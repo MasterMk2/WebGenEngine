@@ -175,6 +175,7 @@ use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Editions;
+use WebGenEngine\Server\FormRules;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Integrity;
 use WebGenEngine\Server\Mail;
@@ -501,8 +502,21 @@ if ($cli && in_array($args[0] ?? '', ['--update', '--rollback'], true)) {
         : 'wge: back to ' . $done['to'] . "\n");
     exit(0);
 }
-// The site's posts and pages from a WordPress export, as drafts (wp-import.md).
-$wpImport = new WpImport($db, $api, $format, $timeZone);
+// The site's posts and pages from a WordPress export, as drafts (wp-import.md). The forms of Contact Form
+// 7 it puts take no name the site's rules name (rules.json's on.form, any rule, whether its file is
+// right or not: wp-plugin-data.md §2.11).
+$ruleForms = static function () use ($data): array {
+    $file = $data . '/' . FormRules::FILE;
+    $doc = is_file($file) ? json_decode((string) file_get_contents($file), true, 64) : null;
+    $names = [];
+    foreach (is_array($doc) && is_array($doc['rules'] ?? null) ? $doc['rules'] : [] as $rule) {
+        if (is_string($rule['on']['form'] ?? null)) {
+            $names[] = $rule['on']['form'];
+        }
+    }
+    return $names;
+};
+$wpImport = new WpImport($db, $api, $format, $timeZone, ruleForms: $ruleForms);
 if ($cli && ($args[0] ?? '') === '--import-wxr') {
     // The file, then in any order: --dry-run, --links <links.json> (one of the migration plugin's split
     // files: where the posts and pages of the others are, wp-import.md §12.1), --yoast <yoast.json>

@@ -1722,7 +1722,7 @@ check($s === 200 && ($large22r['report']['listsDropped'] ?? false) === true && (
 // D2a question 1: taken, never found by a hash).
 if ($hasForms22) {
     $list22 = WebGenEngine\Server\ImportForms::read([...$all22, $like22(1234567, null, 'E のフォーム', 'form-e'), $like22(70, '1234567abcdef0', 'F のフォーム', 'form-f'), $like22(80, 'fedcba98', '予約', 'form-g')], $format);
-    $find22 = new WebGenEngine\Server\ImportForms($list22, [], []);
+    $find22 = new WebGenEngine\Server\ImportForms($list22, [], [], []);
     $found22 = static fn (array $atts): ?int => $find22->find($atts)['id'] ?? null;
     $ways22 = [
         'the hash itself' => [['id' => 'a1b2c3d'], 50], 'the start of a hash' => [['id' => 'fedcba9'], 80], 'in upper case' => [['id' => 'FEDCBA9'], 80],
@@ -1738,8 +1738,14 @@ if ($hasForms22) {
     foreach (json_decode((string) file_get_contents($packages . '/source/fixtures/cf7/names.json'), true, 512, JSON_THROW_ON_ERROR) as $c) {
         check(WebGenEngine\Server\ImportForms::nameAmong($c['base'], array_fill_keys($c['taken'], true)) === $c['name'], 'a name as the editor\'s nameAmong gives it: ' . json_encode($c));
     }
-    $named22 = new WebGenEngine\Server\ImportForms($list22, [50 => 'kept'], ['contact' => true, 'all-tags' => true, 'kept' => true]);
-    check(array_slice($named22->names(), 0, 3, true) === [50 => 'kept', 101 => 'all-tags-2', 102 => 'contact-2'] && $named22->another('kept', ['kept' => true]) === 'kept-2' && $find22->another('contact', ['contact' => true]) === 'contact-3', 'a remembered name is kept; a new one passes the names on the site; a second on a page passes every form\'s: ' . json_encode($named22->names()));
+    // (Since §2.11: what is remembered with the pages it was put in, the names on the pages with theirs;
+    // a copy of before it is told by its TypeError, not stopped by it.)
+    try {
+        $named22 = new WebGenEngine\Server\ImportForms($list22, [50 => ['name' => 'kept', 'pages' => ['kept-page']]], ['contact' => ['mine' => true], 'all-tags' => ['other' => true], 'kept' => ['kept-page' => true]], []);
+        check(array_slice($named22->names(), 0, 3, true) === [50 => 'kept', 101 => 'all-tags-2', 102 => 'contact-2'] && $named22->another('kept', ['kept' => true]) === 'kept-2' && $find22->another('contact', ['contact' => true]) === 'contact-3', 'a remembered name is kept; a new one passes the names on the site; a second on a page passes every form\'s: ' . json_encode($named22->names()));
+    } catch (TypeError $e) {
+        check(false, 'the names remembered and on the pages, as §2.11 gives them: ' . $e->getMessage());
+    }
 }
 
 // What the server takes (§5): only what toImport gives, checked again (the sender's). 422, saying where.
@@ -1803,7 +1809,7 @@ check($s === 200 && ($k22['block']['source'] ?? null) === "<Text>[contact-form-7
 
 // What the screen is told of each (D2c labels them): sentences of the screen's words.
 $said22 = $hasForms22 ? WpContent::FORM_MESSAGES : [];
-check(array_keys($said22) === ['cf7-inline', 'cf7-missing', 'cf7-limit', 'cf7-twice', 'cf7-old', 'cf7-in-part'], 'the kinds of note of the forms: ' . json_encode(array_keys($said22)));
+check(array_keys($said22) === ['cf7-inline', 'cf7-missing', 'cf7-limit', 'cf7-twice', 'cf7-old', 'cf7-in-part', 'cf7-moved'], 'the kinds of note of the forms (cf7-moved: §2.11): ' . json_encode(array_keys($said22)));
 $open22 = array_filter($said22, static fn (string $m): bool => !str_ends_with($m, '。') || preg_match('/足す|外す|外し|消す|確かめ|打つ|書き出|取り込|写す|写し|下見|中身/u', $m) === 1);
 check($said22 !== [] && $open22 === [], 'each ends with 「。」, in the screen\'s words (wording.md): ' . json_encode($open22, JSON_UNESCAPED_UNICODE));
 
@@ -1818,7 +1824,176 @@ check($code === 1 && str_contains($err, 'usage') && str_contains($err, '--forms'
 check($code === 1 && str_contains($err, 'Contact Form 7'), '--forms with a file that is not the forms: refused (' . $err . ')');
 [$db22, $api22, $imp22] = [null, null, null];
 
-$db16 = $api16 =$db = $api = $importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
+// ------------------------------------------------- part 23: the security review of D2b (2026-12-11, wp-plugin-data.md §2.11)
+
+$importForms23 = WebGenEngine\Server\ImportForms::class;
+$maxParts23 = defined($importForms23 . '::MAX_PARTS') ? constant($importForms23 . '::MAX_PARTS') : null;
+// Middle 1: the forms' trees were all kept to the end (a component of a form is some 670 bytes held):
+// 32 forms the core makes of a body of "<p>a</p>" x 3,000 (3,002 components each, 1.8 MB) ran 128M
+// out. A form is now at most MAX_PARTS components (the core's LIMITS.parts, the same number), kept as
+// its words, its tree made when it is put. At 128M, as a server of the smallest memory_limit: 200
+// forms of 999 components each put in 40 posts, then those 32 forms refused.
+preg_match('/^\s*parts: ([0-9_]+),/m', (string) file_get_contents($packages . '/editor/cf7-core.mjs'), $coreParts23);
+check($maxParts23 === 1000 && (int) str_replace('_', '', $coreParts23[1] ?? '0') === $maxParts23, 'a form is at most ' . json_encode($maxParts23) . ' components, as many as the core makes (cf7-core.mjs LIMITS.parts: ' . json_encode($coreParts23[1] ?? null) . ')');
+[$code23, $out23] = $isolated(<<<'PHP'
+    $text = str_repeat("  <Text>a</Text>\n", 997);
+    $forms = [];
+    for ($i = 1; $i <= 200; $i++) {
+        $forms[] = ['id' => $i, 'hash' => null, 'title' => 't' . $i, 'name' => 'f-' . $i, 'source' => "<Form name=\"f-{$i}\">\n{$text}  <Submit>送信</Submit>\n</Form>\n"];
+    }
+    $items = [];
+    for ($p = 1; $p <= 40; $p++) {
+        $items[] = $item($p, implode("\n\n", array_map(static fn (int $k): string => '[contact-form-7 id="' . (($p - 1) * 5 + $k) . '"]', range(1, 5))));
+    }
+    $body = json_encode(['name' => 'e.xml', 'data' => base64_encode($export($items)), 'dryRun' => false, 'forms' => $forms]);
+    $bytes = strlen($body);
+    unset($forms, $items);
+    [$s1, $r1] = $imp->handle('POST', '/api/import', $body, 'chief');
+    unset($body);
+    $peak1 = memory_get_peak_usage(true);
+    $big = str_repeat("  <Text>a</Text>\n", 3_000);
+    $bigForms = array_map(static fn (int $i): array => ['id' => $i, 'hash' => null, 'title' => 't', 'name' => 'g-' . $i, 'source' => "<Form name=\"g-{$i}\">\n{$big}  <Submit>送信</Submit>\n</Form>\n"], range(1, 32));
+    [$s2, $r2] = $imp->handle('POST', '/api/import', json_encode(['name' => 'e.xml', 'data' => base64_encode($export([$item(900, '[contact-form-7 id="1"]')])), 'dryRun' => true, 'forms' => $bigForms]), 'chief');
+    echo json_encode([$s1, $r1['reason'] ?? null, $r1['report']['forms']['placed'] ?? null, $s2, $r2['code'] ?? null, $r2['message'] ?? '', $peak1, memory_get_peak_usage(true), $bytes], JSON_UNESCAPED_UNICODE);
+    PHP, '128M');
+$mem23 = json_decode($out23, true) ?? [];
+check($code23 === 0 && ($mem23[0] ?? null) === 200 && ($mem23[2] ?? null) === 200, 'at 128M: 200 forms of 999 components each, put in 40 posts, taken in (' . $code23 . ' ' . substr($out23, 0, 300) . ')');
+check(($mem23[3] ?? null) === 422 && ($mem23[4] ?? null) === 'forms' && str_contains($mem23[5] ?? '', '（詳細: forms[0].source）'), 'forms past the components a form may have: 422, before they are kept (' . json_encode(array_slice($mem23, 3, 3), JSON_UNESCAPED_UNICODE) . ')');
+$one23 = $forms22[0];
+$parts23 = static fn (int $texts): array => ['source' => str_replace("  <Submit>", str_repeat("  <Text>a</Text>\n", $texts) . "  <Submit>", $one23['source'])] + $one23;
+[$db23, $api23] = $siteWithBlog('cf7-review');
+$imp23 = new WpImport($db23, $api23, $format, now: $now);
+// The fixture's form 50: Form, four Fields and a Submit (6); with 994 Texts, 1,000; with 995, past it.
+[$s1, $r1] = $imp23->handle('POST', '/api/import', $sendF($fileA22, true, [$parts23(994)]), 'chief');
+[$s2, $r2] = $imp23->handle('POST', '/api/import', $sendF($fileA22, true, [$parts23(995)]), 'chief');
+check($s1 === 200 && $s2 === 422 && ($r2['code'] ?? null) === 'forms', 'a form of ' . json_encode($maxParts23) . ' components is taken, one more is refused: ' . json_encode([$s1, $s2]));
+
+// Low 4: a Text of the form with a slot (a part's, publishing refuses it in a page: part-slot) is refused.
+[$s, $r] = $imp23->handle('POST', '/api/import', $sendF($fileA22, true, [['source' => str_replace('  <Submit>', "  <Text slot=\"header\">s</Text>\n  <Submit>", $one23['source'])] + $one23]), 'chief');
+check($s === 422 && ($r['code'] ?? null) === 'forms' && str_contains($r['message'] ?? '', '（詳細: forms[0].source）'), 'a Text with a slot: 422 (' . $s . ')');
+$db23 = $api23 = $imp23 = null;
+
+// Low 1: a name remembered is kept only while no other page has a form of that name. The admin
+// renamed the imported form ("inquiry"), then made a "contact" of their own: the next file's form 50
+// is given a new name (and the record follows it), never the same name as another page's form.
+[$db23b, $api23b] = $siteWithBlog('cf7-renamed');
+$imp23b = new WpImport($db23b, $api23b, $format, now: $now);
+[, $a23] = $imp23b->handle('POST', '/api/import', $sendF($fileA22, false, $all22), 'chief');
+$pageA23 = (string) (itemOf($a23['report'] ?? ['items' => []], 21)['id'] ?? '');
+$draftA23 = (string) $db23b->query('SELECT draft_source FROM pages WHERE id = ' . $db23b->quote($pageA23))->fetchColumn();
+[$sR23] = $api23b->handle('POST', '/api/pages/' . $pageA23 . '/draft', json_encode(['source' => str_replace('<Form name="contact"', '<Form name="inquiry"', $draftA23), 'baseRevision' => 0]), $json);
+$api23b->handle('POST', '/api/pages/mine/load', json_encode(['initialSource' => "<Form name=\"contact\">\n  <Submit>送信</Submit>\n</Form>\n", 'meta' => ['title' => '自分のフォーム', 'path' => 'mine/index.html']]), $json);
+[$s, $b23] = $imp23b->handle('POST', '/api/import', $sendF($fileB22, false, $all22), 'chief');
+$byPage23 = [];
+foreach ($db23b->query('SELECT id, draft_source FROM pages ORDER BY id')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+    foreach ($formsOf22((string) $r['draft_source']) as $name) {
+        $byPage23[$name][] = (string) $r['id'];
+    }
+}
+$item23 = $b23['report']['forms']['items'][0] ?? [];
+check($sR23 === 200 && $s === 200 && ($item23['name'] ?? null) === 'contact-3' && ($item23['known'] ?? null) === false && ($item23['before'] ?? null) === 'contact' && count($byPage23['contact'] ?? []) === 1, 'a name remembered that another page has now is not given again: a new one, the one before said: ' . json_encode([$item23, $byPage23], JSON_UNESCAPED_UNICODE));
+// (Its columns as §2.11 has them: a table of before, without "pages", is told, not stopped by.)
+$columns23 = in_array('wp_import_forms', tablesOf($db23b), true) ? array_column($db23b->query('PRAGMA table_info(wp_import_forms)')->fetchAll(PDO::FETCH_ASSOC), 'name') : [];
+$row23 = in_array('pages', $columns23, true) ? $db23b->query('SELECT name, pages FROM wp_import_forms WHERE cf7 = 50')->fetchAll(PDO::FETCH_NUM) : [];
+check(count($row23) === 1 && $row23[0][0] === 'contact-3' && json_decode((string) $row23[0][1], true) === [(string) (itemOf($b23['report'] ?? ['items' => []], 22)['id'] ?? '')], 'and the record follows the new name, with the page it is on: ' . json_encode($row23, JSON_UNESCAPED_UNICODE));
+[$db23b, $api23b, $imp23b] = [null, null, null];
+
+// Low 2: the old site is what the export says of itself: another export saying it is the same site,
+// with a form 50 of another hash (or none), is another form: never given the name remembered.
+[$db23c, $api23c] = $siteWithBlog('cf7-other-site');
+$imp23c = new WpImport($db23c, $api23c, $format, now: $now);
+$imp23c->handle('POST', '/api/import', $sendF($fileA22, false, $all22), 'chief');
+$other23 = ['hash' => 'deadbee0', 'title' => '別のサイトのフォーム', 'source' => str_replace('name="your-subject" label="題名"', 'name="card" label="カード番号"', $one23['source'])] + $one23;
+$elsewhere23 = static fn (int $wpId): string => $export([$wp($wpId, 'page', '[contact-form-7 id="50"]', ['title' => '別のサイト', 'guid' => 'https://other.example/?p=' . $wpId, 'link' => 'https://other.example/?p=' . $wpId])]);
+[, $c23] = $imp23c->handle('POST', '/api/import', $sendF($elsewhere23(31), false, [$other23]), 'chief');
+[, $d23] = $imp23c->handle('POST', '/api/import', $sendF($elsewhere23(32), false, [['hash' => null] + $other23]), 'chief');
+$names23 = [$c23['report']['forms']['items'][0]['name'] ?? null, $c23['report']['forms']['items'][0]['known'] ?? null, $d23['report']['forms']['items'][0]['name'] ?? null, $d23['report']['forms']['items'][0]['known'] ?? null];
+check($names23 === ['contact-2', false, 'contact-3', false], 'a form 50 of another hash, or of none, is another form: a name of its own: ' . json_encode($names23));
+check(in_array('wp_import_forms', tablesOf($db23c), true) && (int) $db23c->query('SELECT COUNT(*) FROM wp_import_forms WHERE cf7 = 50')->fetchColumn() === 3, 'each remembered apart, by its hash');
+[$db23c, $api23c, $imp23c] = [null, null, null];
+
+// Low 3: the names the site's rules name (rules.json's on.form; a rule may be left for a form no page
+// has now) and those of a version scheduled are not taken either.
+$takesRules23 = in_array('ruleForms', array_map(static fn (ReflectionParameter $p): string => $p->getName(), (new ReflectionMethod(WpImport::class, '__construct'))->getParameters()), true);
+check($takesRules23, 'the import is told the names the rules name (ruleForms)');
+if ($takesRules23) {
+    [$db23d, $api23d] = $siteWithBlog('cf7-rules');
+    [, $e23] = (new WpImport($db23d, $api23d, $format, now: $now, ruleForms: static fn (): array => ['contact']))->handle('POST', '/api/import', $sendF($fileA22, true, $all22), 'chief');
+    check(($e23['report']['forms']['items'][0]['name'] ?? null) === 'contact-3', 'a name a rule names is not given (its rule would run for the form): ' . json_encode($e23['report']['forms']['items'][0]['name'] ?? null));
+    [$db23d, $api23d] = [null, null];
+}
+$db23e = PageStore::openDatabase('sqlite::memory:');
+$api23e = new Api($db23e, $tmp . '/cf7-scheduled', $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の喫茶店', $schema), schedules: new Schedules($db23e));
+$api23e->handle('POST', '/api/pages/sched/load', json_encode(['initialSource' => "<Text>a</Text>\n", 'meta' => ['title' => '予約', 'path' => 'sched/index.html']]), $json);
+[$s1] = $api23e->handle('POST', '/api/pages/sched/draft', json_encode(['source' => "<Form name=\"contact\">\n  <Field type=\"text\" name=\"x\" label=\"x\" />\n  <Submit>送信</Submit>\n</Form>\n", 'baseRevision' => 0]), $json);
+[$s2] = $api23e->handle('POST', '/api/pages/sched/schedule', json_encode(['revision' => 1, 'at' => '2027-01-10T10:00']), $json);
+[$s3] = $api23e->handle('POST', '/api/pages/sched/draft', json_encode(['source' => "<Text>予約のあとの下書き</Text>\n", 'baseRevision' => 1]), $json);
+[, $f23] = (new WpImport($db23e, $api23e, $format, now: $now))->handle('POST', '/api/import', $sendF($fileA22, true, $all22), 'chief');
+check([$s1, $s2, $s3] === [200, 200, 200] && ($f23['report']['forms']['items'][0]['name'] ?? null) === 'contact-3', 'a name of a version scheduled is not given: ' . json_encode([$s1, $s2, $s3, $f23['report']['forms']['items'][0]['name'] ?? null]));
+[$db23e, $api23e] = [null, null];
+// The command line takes the rules from the data folder's rules.json.
+file_put_contents($entryData . '/rules.json', json_encode(['version' => 1, 'rules' => [['id' => 'old-contact', 'label' => '前のフォームの通知', 'enabled' => true, 'on' => ['form' => 'contact'], 'do' => [['action' => 'notify', 'subject' => '前のフォームの件名']]]]], JSON_UNESCAPED_UNICODE));
+file_put_contents($tmp . '/cf7-rules.xml', $export([$wp(33, 'page', '[contact-form-7 id="a1b2c3d"]', ['title' => '規則'])]));
+[$code, $out, $err] = $runEntry(['--import-wxr', $tmp . '/cf7-rules.xml', '--forms', $tmp . '/forms.json']);
+$edb23 = PageStore::openDatabase('sqlite:' . $entryData . '/wge.sqlite');
+$cli23 = in_array('wp_import_forms', tablesOf($edb23), true) ? $edb23->query('SELECT name FROM wp_import_forms WHERE cf7 = 50')->fetchColumn() : null;
+check($code === 0 && $cli23 === 'contact-3', 'the command line: a name the data folder\'s rules name is not given (' . $code . ' ' . json_encode($cli23) . ' ' . $err . ')');
+$edb23 = null;
+unlink($entryData . '/rules.json');
+
+// Middle 2: the names of the site's forms were read under the import's lock by parsing every page
+// with a form: 50 pages of two forms of 51 KB held it 2.78 s, 100 pages 8.3 s, and a message sent to
+// a published form meanwhile was refused (error-busy, at SQLite's 5 s). They are read now from the
+// sources without parsing them (ImportForms::namesInSource). 40 such pages here: the lock is held
+// for well under a second (measured from the import's "planned" to its "write").
+$scans23 = method_exists($importForms23, 'namesInSource');
+check($scans23, 'the names of the site\'s forms are read without parsing the pages (namesInSource)');
+if ($scans23) {
+    $seen23 = [];
+    WebGenEngine\Server\ImportForms::namesInSource("<Form name=\"a\" aria-label=\"x > y\">\n  <Submit>s</Submit>\n</Form>\n<Stack>\n  <Form aria-label=\"z\" name=\"c&#111;ntact\" />\n</Stack>\n<!-- <Form name=\"in-a-comment\"> \" -->\n<Html><Form name=\"in-html\"></Html>\n<Text>&lt;Form name=\"in-words\"&gt;</Text>\n", $seen23);
+    check(array_keys($seen23) === ['a', 'contact'], 'every form\'s name, read as the parser reads it (an entity, a ">" in a value), none of a comment, an Html box or words: ' . json_encode(array_keys($seen23)));
+}
+[$db23l, $api23l] = $siteWithBlog('cf7-lock');
+$bigForm23 = static fn (string $name): string => "<Form name=\"{$name}\">\n" . str_repeat("  <Text>a</Text>\n", 3_000) . "  <Submit>送信</Submit>\n</Form>\n";
+for ($i = 1; $i <= 40; $i++) {
+    $api23l->handle('POST', '/api/pages/big-' . $i . '/load', json_encode(['initialSource' => $bigForm23('a-' . $i) . $bigForm23('b-' . $i), 'meta' => ['title' => 'p' . $i, 'path' => 'big-' . $i . '/index.html']]), $json);
+}
+$times23 = [];
+[$s] = (new WpImport($db23l, $api23l, $format, now: $now, testHook: static function (string $at) use (&$times23): void {
+    $times23[$at] = microtime(true);
+}))->handle('POST', '/api/import', $sendF($fileA22, false, $all22), 'chief');
+$held23 = ($times23['write'] ?? 0.0) - ($times23['planned'] ?? 0.0);
+check($s === 200 && (int) $db23l->query("SELECT COUNT(*) FROM pages WHERE id LIKE 'big-%'")->fetchColumn() === 40 && $held23 > 0 && $held23 < 1.0, sprintf('40 pages of two forms of 3,002 components on the site: the lock held %.2f s (%d)', $held23, $s));
+[$db23l, $api23l] = [null, null];
+
+// Low 5: a second on a page (cf7-twice) is named again under the lock too: another screen naming a
+// form so meanwhile (here "contact-3", the second "contact"'s name): 409, nothing made.
+[$db23r, $api23r] = $siteWithBlog('cf7-copy-race');
+[$s, $race23] = (new WpImport($db23r, $api23r, $format, now: $now, testHook: static function (string $at) use ($api23r, $json): void {
+    if ($at === 'planned') {
+        $api23r->handle('POST', '/api/pages/meanwhile/load', json_encode(['initialSource' => "<Form name=\"contact-3\">\n  <Submit>送信</Submit>\n</Form>\n", 'meta' => ['title' => 'その間に', 'path' => 'meanwhile/index.html']]), $json);
+    }
+}))->handle('POST', '/api/import', $sendF($export([$wp(61, 'page', "[contact-form-7 id=\"a1b2c3d\"]\n\n[contact-form-7 id=\"a1b2c3d\"]", ['title' => '2 回'])]), false, $all22), 'chief');
+check($s === 409 && ($race23['reason'] ?? null) === 'import-busy' && (int) $db23r->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 1, 'a form named as the second on a page by another screen meanwhile: 409, nothing made: ' . json_encode([$s, $race23['reason'] ?? null]));
+[$db23r, $api23r] = [null, null];
+
+// Information: a shortcode amid words too long for the reading of text() (its regex gives up at the
+// JIT's stack: a title of 20,000 characters) is still said; one in a quote or in details, whose form
+// is put after the box (the box takes no form), is said too.
+[$db23g, $api23g] = $siteWithBlog('cf7-said');
+[, $g23] = (new WpImport($db23g, $api23g, $format, now: $now))->handle('POST', '/api/import', $sendF($export([
+    $wp(51, 'post', '<p>x [contact-form-7 id="a1b2c3d" title="' . str_repeat('a', 20_000) . '"] y</p>'),
+    $wp(52, 'page', "<!-- wp:details -->\n<details class=\"wp-block-details\"><summary>開く</summary><!-- wp:paragraph -->\n<p>[contact-form-7 id=\"a1b2c3d\"]</p>\n<!-- /wp:paragraph --></details>\n<!-- /wp:details -->", ['title' => '折りたたみ']),
+    $wp(53, 'page', "<!-- wp:quote -->\n<blockquote class=\"wp-block-quote\"><!-- wp:paragraph -->\n<p>[contact-form-7 id=\"a1b2c3d\"]</p>\n<!-- /wp:paragraph --></blockquote>\n<!-- /wp:quote -->", ['title' => '引用']),
+]), false, $all22), 'chief');
+$src23 = static fn (int $wpId): string => (string) $db23g->query('SELECT draft_source FROM pages WHERE id = ' . $db23g->quote((string) (itemOf($g23['report'] ?? ['items' => []], $wpId)['id'] ?? '')))->fetchColumn();
+check(kindsOf(itemOf($g23['report'] ?? ['items' => []], 51)) === ['cf7-inline'] && ($g23['report']['forms']['notPlaced'] ?? 0) + ($g23['report']['forms']['missing'] ?? 0) >= 1, 'a shortcode amid words too long to read is said all the same: ' . json_encode(kindsOf(itemOf($g23['report'] ?? ['items' => []], 51))));
+// (A box left empty is written closed at once: <Details summary="開く" />.)
+$inBox23 = static fn (string $src): bool => preg_match('#<(Quote|Details)\b[^>]*(?<!/)>(?:(?!</(?:Quote|Details)>).)*<Form#s', $src) === 1;
+check(kindsOf(itemOf($g23['report'] ?? ['items' => []], 52)) === ['cf7-moved'] && kindsOf(itemOf($g23['report'] ?? ['items' => []], 53)) === ['cf7-moved'] && $formsOf22($src23(52)) === ['contact'] && $formsOf22($src23(53)) === ['contact'] && !$inBox23($src23(52)) && !$inBox23($src23(53)), 'a form in details or in a quote is put after it (the box takes no form), said: ' . json_encode([kindsOf(itemOf($g23['report'] ?? ['items' => []], 52)), kindsOf(itemOf($g23['report'] ?? ['items' => []], 53))]));
+[$db23g, $api23g] = [null, null];
+
+$db16 = $api16 = $db = $api =$importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
 removeTree($tmp);
 

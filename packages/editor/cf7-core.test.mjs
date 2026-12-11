@@ -492,3 +492,20 @@ test('the forms the server is sent, and the names it gives, are the core\'s and 
     assert.equal(nameAmong(c.base, new Set(c.taken)), c.name, JSON.stringify(c));
   }
 });
+
+// The security review of D2b (wp-plugin-data.md §2.11): a form of very many small pieces (each
+// paragraph a Text) was made, and the server kept its tree whole (some 670 bytes a component): 32 of
+// "<p>a</p>" x 3,000 ran 128M out. One form is LIMITS.parts components at most, the Form and the
+// Submit added counted (the server refuses more: ImportForms::MAX_PARTS).
+test('one form is LIMITS.parts components at most', () => {
+  assert.equal(LIMITS.parts, 1000);
+  const parts = (src) => (src.match(/<[A-Z]/g) ?? []).length;
+  const most = one('<p>a</p>'.repeat(LIMITS.parts - 2));
+  assert.notEqual(most.source, null);
+  assert.equal(parts(most.source), LIMITS.parts);
+  for (const n of [LIMITS.parts - 1, 3000]) {
+    const f = one('<p>a</p>'.repeat(n));
+    assert.equal(f.source, null, `${n} paragraphs`);
+    assert.ok(has(f, 'cf7-unread'), `${n} paragraphs: ${codes(f)}`);
+  }
+});

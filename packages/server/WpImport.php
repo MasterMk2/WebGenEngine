@@ -32,8 +32,10 @@ final class ImportRefused extends \RuntimeException
  * plugins/cf7.json, one Form each, checked again here as the sender's. A form is found as Contact
  * Form 7 finds one for its shortcode (a hash, an id, a title), and named so that it never takes the
  * name of a form on the site already, and keeps its name over the export's files and a second import
- * (wp_import_forms). Nothing else of Contact Form 7 comes here: its addresses and the mail's settings
- * stay in the browser (§2.1), and a form sent with anything more is refused.
+ * (wp_import_forms: by the old site, the form's id and its hash). Nothing else of Contact Form 7 comes
+ * here: its addresses and the mail's settings stay in the browser (§2.1), and a form sent with anything
+ * more is refused. A form is kept as its words (a JSON string of its tree) until it is put: a tree is
+ * some 670 bytes a component in PHP, and every form's tree kept whole ran 128M out (§2.11).
  */
 final class ImportForms
 {
@@ -43,6 +45,12 @@ final class ImportForms
     public const MAX_TITLE = 1_000;
     /** Fields of one form at most (as publishing takes them, Forms::MAX_FIELDS). */
     public const MAX_FIELDS = 30;
+    /**
+     * Components of one form at most, the Form included (text not counted, as the format counts its
+     * nodes): as many as the core makes (cf7-core.mjs LIMITS.parts). Five on a page are then far within
+     * what a page may have (schema.json's limits.nodes), and a form's tree, made when it is put, small.
+     */
+    public const MAX_PARTS = 1_000;
     /** What one is, and no more. */
     private const KEYS = ['hash', 'id', 'name', 'source', 'title'];
     /** The pages listed for a form in the report at most (all are counted). */
@@ -52,36 +60,50 @@ final class ImportForms
 
     /** @var array<int, string> each form's name here, by its id, in the order sent */
     private array $names = [];
-    /** @var array<int, true> the forms whose names were remembered from an import before */
+    /** @var array<int, true> the forms whose names were remembered from an import before, and kept */
     private array $known = [];
-    /** @var array<string, true> the names no new one may take: the site's forms', those remembered, these forms' */
+    /** @var array<int, string> the names remembered that could not be kept (another page has a form of that name now) */
+    private array $before = [];
+    /** @var array<string, true> the names no new one may take: the site's forms', those remembered, the rules', these forms' */
     private array $taken;
     /** @var array<int, int> each form's place in the list, by its id */
     private array $byId = [];
 
     /**
-     * @param list<array{id: int, hash: ?string, title: string, name: string, form: array}> $forms as read() gives them
-     * @param array<int, string> $recorded the names remembered for this old site's forms, by their ids
-     * @param array<string, true> $inUse the names of the forms on the site's pages, and every name remembered
+     * @param list<array{id: int, hash: ?string, title: string, name: string, tree: string}> $forms as read() gives them
+     * @param array<int, array{name: string, pages: list<string>}> $recorded what was remembered of this old site's forms (by their ids, of the same hash): the name, and the pages it was put in under it
+     * @param array<string, array<string, true>> $onPages the names of the forms on the site's pages (drafts, published and scheduled versions, the bin's), each with the pages that have it
+     * @param array<string, true> $taken more names a new one may not take: every name remembered, those the site's rules name
      */
-    public function __construct(private readonly array $forms, array $recorded, array $inUse)
+    public function __construct(private readonly array $forms, private readonly array $recorded, array $onPages, array $taken)
     {
-        // A remembered name stays; a new form keeps the core's name unless the site has it, and then
-        // takes the first free one past every name here and every new form's own: a form whose name
-        // is free keeps it, whichever forms are renamed before it.
-        $this->taken = $inUse;
+        // A remembered name stays while no page but those it was put in has a form of that name (an
+        // admin may have renamed the form put, then named another so). A new form keeps the core's
+        // name unless the site has it, and then takes the first free one past every name here and every
+        // new form's own: a form whose name is free keeps it, whichever forms are renamed before it.
+        $this->taken = $taken;
+        foreach ($onPages as $name => $pages) {
+            $this->taken[(string) $name] = true;
+        }
         $own = [];
+        $kept = [];
         foreach ($forms as $i => $f) {
             $this->byId[$f['id']] = $i;
-            if (isset($recorded[$f['id']])) {
+            $was = $recorded[$f['id']] ?? null;
+            if ($was !== null && array_diff_key($onPages[$was['name']] ?? [], array_flip($was['pages'])) === []) {
+                $kept[$f['id']] = $was['name'];
                 $this->known[$f['id']] = true;
-                $this->taken[$recorded[$f['id']]] = true;
+                $this->taken[$was['name']] = true;
             } else {
+                if ($was !== null) {
+                    $this->before[$f['id']] = $was['name'];
+                    $this->taken[$was['name']] = true;
+                }
                 $own[$f['name']] = true;
             }
         }
         foreach ($forms as $f) {
-            $name = $recorded[$f['id']] ?? (isset($this->taken[$f['name']]) ? self::nameAmong($f['name'], $this->taken + $own) : $f['name']);
+            $name = $kept[$f['id']] ?? (isset($this->taken[$f['name']]) ? self::nameAmong($f['name'], $this->taken + $own) : $f['name']);
             $this->names[$f['id']] = $name;
             $this->taken[$name] = true;
         }
@@ -92,11 +114,12 @@ final class ImportForms
      * MAX_FORMS at most, each {id, hash, title, name, source} and nothing more: an id of 1 or more, once;
      * a hash of 7 to 40 hex digits, or null (the core sends none it cannot trust, and such a form is
      * never found by a hash: §2.10); a name of the format's own, once; a source of MAX_SOURCE bytes at
-     * most, written as the format writes it, of one Form named so, of Field, Submit and Text only, with
-     * a Submit and MAX_FIELDS fields at most of names of their own. Null when none was sent. Refused
-     * (422, code "forms"), saying where.
+     * most, written as the format writes it, of one Form named so, of Field, Submit and Text only (no
+     * slot: a part's, refused in a page), with a Submit, MAX_FIELDS fields at most of names of their own
+     * and MAX_PARTS components at most. Null when none was sent. Refused (422, code "forms"), saying
+     * where. Each kept as its tree's JSON (a string), not its tree.
      *
-     * @return list<array{id: int, hash: ?string, title: string, name: string, form: array}>|null
+     * @return list<array{id: int, hash: ?string, title: string, name: string, tree: string}>|null
      */
     public static function read(mixed $forms, SourceFormat $format): ?array
     {
@@ -134,18 +157,26 @@ final class ImportForms
                 $wrong($at . '.name');
             }
             $names[$f['name']] = true;
-            $form = is_string($f['source']) && strlen($f['source']) <= self::MAX_SOURCE && mb_check_encoding($f['source'], 'UTF-8') ? self::formOf($format, $f['source'], $f['name']) : null;
-            if ($form === null) {
+            $tree = is_string($f['source']) && strlen($f['source']) <= self::MAX_SOURCE && mb_check_encoding($f['source'], 'UTF-8') ? self::treeOf($format, $f['source'], $f['name']) : null;
+            if ($tree === null) {
                 $wrong($at . '.source');
             }
-            $out[] = ['id' => $f['id'], 'hash' => $f['hash'], 'title' => $f['title'], 'name' => $f['name'], 'form' => $form];
+            $out[] = ['id' => $f['id'], 'hash' => $f['hash'], 'title' => $f['title'], 'name' => $f['name'], 'tree' => $tree];
         }
         return $out;
     }
 
-    /** The Form of a source as the core writes one (read()), as the components' JSON; null for anything else. */
-    private static function formOf(SourceFormat $format, string $source, string $name): ?array
+    /**
+     * The Form of a source as the core writes one (read()), as its tree's JSON (a string: the tree is
+     * made only when the form is put, form()); null for anything else. The source is parsed once here,
+     * its document let go before the next.
+     */
+    private static function treeOf(SourceFormat $format, string $source, string $name): ?string
     {
+        // Past MAX_PARTS before it is parsed: a component is written with "<" at least once.
+        if (substr_count($source, '<') > 2 * self::MAX_PARTS + 2) {
+            return null;
+        }
         try {
             $doc = $format->parse($source);
         } catch (SourceError) {
@@ -165,15 +196,34 @@ final class ImportForms
                 $fields[$c->props['name']] = true;
             } elseif ($c->type === 'Submit') {
                 $submit = true;
-            } elseif ($c->type !== 'Text') {
+            } elseif ($c->type !== 'Text' || isset($c->props['slot'])) {
+                // A comment, or words with a slot (a part's: publishing refuses it in a page, part-slot).
                 return null;
             }
         }
-        if (!$submit || count($fields) > self::MAX_FIELDS) {
+        if (!$submit || count($fields) > self::MAX_FIELDS || self::parts($form) > self::MAX_PARTS) {
             return null;
         }
-        // The tree as SourceFormat::insert takes it (its props as arrays, not objects).
-        return json_decode((string) json_encode($format->toJSON($form), JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
+        return json_encode($format->toJSON($form), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    }
+
+    /** The components of a tree, itself included (text and comments not counted). */
+    private static function parts(Node $node): int
+    {
+        if ($node->type === 'text' || $node->type === 'comment') {
+            return 0;
+        }
+        $n = 1;
+        foreach ($node->children ?? [] as $child) {
+            $n += self::parts($child);
+        }
+        return $n;
+    }
+
+    /** A form's tree as SourceFormat::insert takes it (its props as arrays, not objects), made now. */
+    public function form(int $id): array
+    {
+        return json_decode($this->forms[$this->byId[$id]]['tree'], true, 512, JSON_THROW_ON_ERROR);
     }
 
     /**
@@ -183,7 +233,7 @@ final class ImportForms
      * when none is.
      *
      * @param array<string, string> $atts the shortcode's attributes
-     * @return array{id: int, title: string, name: string, form: array}|null
+     * @return array{id: int, title: string, name: string}|null (its tree: form())
      */
     public function find(array $atts): ?array
     {
@@ -214,7 +264,7 @@ final class ImportForms
             return null;
         }
         $f = $this->forms[$found];
-        return ['id' => $f['id'], 'title' => $f['title'], 'name' => $this->names[$f['id']], 'form' => $f['form']];
+        return ['id' => $f['id'], 'title' => $f['title'], 'name' => $this->names[$f['id']]];
     }
 
     /** A name for a form put on a page a second time ($name's): one no form here has, nor one on that page. */
@@ -230,9 +280,39 @@ final class ImportForms
     }
 
     /**
+     * What is remembered of the forms put (wp_import_forms), by their ids: the hash ('' for none), the
+     * name, and the pages put in under it (those remembered before added, while the name is kept).
+     *
+     * @param list<array{page: string, title: string, refs: list<array{id: ?int, name: ?string, placed: bool, kind: ?string}>}> $uses
+     * @return array<int, array{hash: string, name: string, pages: list<string>}>
+     */
+    public function record(array $uses): array
+    {
+        $pages = [];
+        foreach ($uses as $u) {
+            foreach ($u['refs'] as $r) {
+                // Under its own name (a second on a page, renamed, is not this name's).
+                if ($r['placed'] && $r['name'] === ($this->names[$r['id']] ?? null)) {
+                    $pages[$r['id']][$u['page']] = true;
+                }
+            }
+        }
+        $out = [];
+        foreach ($this->forms as $f) {
+            if (!isset($pages[$f['id']])) {
+                continue;
+            }
+            $before = isset($this->known[$f['id']]) ? array_fill_keys($this->recorded[$f['id']]['pages'], true) : [];
+            $out[$f['id']] = ['hash' => $f['hash'] ?? '', 'name' => $this->names[$f['id']], 'pages' => array_map('strval', array_keys($before + $pages[$f['id']]))];
+        }
+        return $out;
+    }
+
+    /**
      * What the report says of the forms (§2.5): how many were sent, put, left as words where found,
-     * and not found; and by form, its name (remembered from before, or new), the pages it was put in
-     * and those it was left as words in (LISTED of each; all counted).
+     * and not found; and by form, its name (remembered from before, or new; "before": the name
+     * remembered that another page has now), the pages it was put in and those it was left as words in
+     * (LISTED of each; all counted).
      *
      * @param list<array{page: string, title: string, refs: list<array{id: ?int, name: ?string, placed: bool, kind: ?string}>}> $uses the pages made, and the forms each shows
      */
@@ -240,7 +320,9 @@ final class ImportForms
     {
         $items = [];
         foreach ($this->forms as $f) {
-            $items[$f['id']] = ['id' => $f['id'], 'title' => mb_substr($f['title'], 0, self::SHOWN_TITLE), 'name' => $this->names[$f['id']], 'known' => isset($this->known[$f['id']]), 'placed' => 0, 'pages' => [], 'notPlaced' => 0, 'notPlacedPages' => []];
+            $items[$f['id']] = ['id' => $f['id'], 'title' => mb_substr($f['title'], 0, self::SHOWN_TITLE), 'name' => $this->names[$f['id']], 'known' => isset($this->known[$f['id']])]
+                + (isset($this->before[$f['id']]) ? ['before' => $this->before[$f['id']]] : [])
+                + ['placed' => 0, 'pages' => [], 'notPlaced' => 0, 'notPlacedPages' => []];
         }
         $counts = ['placed' => 0, 'notPlaced' => 0, 'missing' => 0];
         foreach ($uses as $u) {
@@ -282,6 +364,34 @@ final class ImportForms
             $name = $n === 1 ? $base : rtrim(substr($base, 0, SourceFormat::MAX_IDENT - strlen($tail)), '-') . $tail;
             if (!isset($taken[$name])) {
                 return $name;
+            }
+        }
+    }
+
+    /** Whether no form here, on the site, remembered or named by a rule has $name (a second on a page, checked again under the import's lock). */
+    public function free(string $name): bool
+    {
+        return !isset($this->taken[$name]);
+    }
+
+    /**
+     * The names of the forms in a page's source, added to $names, read without parsing it (a page may be
+     * 2 MB, and the import reads them all under its lock: §2.11). The format writes a tag's attributes
+     * as name="value" only, the value's " and its text's < escaped: every <Form …> tag is found, its
+     * name read as the parser reads it (entities decoded). Comments and Html boxes are taken out first
+     * (what they hold is not the format's: an unclosed " there would make the reading go far for each
+     * "<Form" in it).
+     */
+    public static function namesInSource(string $source, array &$names): void
+    {
+        if (!str_contains($source, '<Form')) {
+            return;
+        }
+        $source = preg_replace(['#<!--.*?-->#s', '#<Html\b[^>]*+>.*?</Html>#s'], '', $source) ?? $source;
+        preg_match_all('#<Form\b((?:\s++[A-Za-z][A-Za-z0-9-]*+="[^"]*+")*+)\s*+/?>#', $source, $tags);
+        foreach ($tags[1] as $attrs) {
+            if (preg_match('#\sname="([^"]*+)"#', $attrs, $m) === 1) {
+                $names[html_entity_decode($m[1], ENT_QUOTES | ENT_XML1, 'UTF-8')] = true;
             }
         }
     }
@@ -424,6 +534,14 @@ final class WpImport
         ?\Closure $now = null,
         /** For the tests only: called at a point of the import ("planned": before the lock; "write": all written, before COMMIT); it may throw */
         private readonly ?\Closure $testHook = null,
+        /**
+         * The names of the forms the site's rules name (rules.json's on.form, FormRules; rules.md), read
+         * when the forms of Contact Form 7 are named: a rule left for a form no page has now would run for
+         * a form put under its name (wp-plugin-data.md §2.11). Null: no rules here.
+         *
+         * @var (\Closure(): list<string>)|null
+         */
+        private readonly ?\Closure $ruleForms = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -757,8 +875,11 @@ final class WpImport
             $ids = array_fill_keys($site['ids'], true);
             $taken = $this->db->prepare('SELECT 1 FROM ' . self::ITEMS . ' i JOIN pages p ON p.id = i.page WHERE i.source = ?');
             // The names of the forms put (wp-plugin-data.md §2.5), decided again: another screen may
-            // have put a form of that name meanwhile, or another import remembered one.
-            $renamed = $plan['formNames'] !== [] && array_intersect_key($this->importForms($plan['forms'], $plan['base'])->names(), $plan['formNames']) !== $plan['formNames'];
+            // have put a form of that name meanwhile, or another import remembered one. A second on a
+            // page (cf7-twice) too: its name still no one's (§2.11).
+            $again = $plan['formNames'] === [] ? null : $this->importForms($plan['forms'], $plan['base']);
+            $renamed = $again !== null && (array_intersect_key($again->names(), $plan['formNames']) !== $plan['formNames']
+                || array_filter($plan['formCopies'], static fn (string $name): bool => !$again->free($name)) !== []);
             foreach ($plan['writes'] as $w) {
                 $taken->execute([$w['key']]);
                 if ($renamed || isset($ids[$w['id']]) || ($w['meta']['path'] !== null && isset($site['paths'][$w['meta']['path']])) || $taken->fetchColumn() !== false) {
@@ -784,19 +905,23 @@ final class WpImport
                 $item->execute([$w['key'], $w['id'], $run, $w['wp'], $w['kind'], json_encode($w['terms'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $file['sha256']]);
             }
             // The forms of Contact Form 7 put, under their names (§2.5): the table made when one is first
-            // put, in the transaction (a failure takes it back too). Written out: test-operations.php reads
-            // every CREATE TABLE for Backups' lists.
-            if ($plan['formNames'] !== []) {
+            // put, in the transaction (a failure takes it back too). A form is the old site's, its id and
+            // its hash ('' for none): another export saying it is the same site, with a form of the same id
+            // and another hash, is another form (§2.11). Written out: test-operations.php reads every
+            // CREATE TABLE for Backups' lists.
+            if ($again !== null) {
                 $this->db->exec('CREATE TABLE IF NOT EXISTS wp_import_forms (
                     site TEXT NOT NULL,
                     cf7 INTEGER NOT NULL,
+                    hash TEXT NOT NULL,
                     name TEXT NOT NULL,
+                    pages TEXT NOT NULL,
                     run INTEGER NOT NULL,
-                    PRIMARY KEY (site, cf7)
+                    PRIMARY KEY (site, cf7, hash)
                 )');
-                $form = $this->db->prepare('INSERT OR IGNORE INTO ' . self::FORMS . ' (site, cf7, name, run) VALUES (?, ?, ?, ?)');
-                foreach ($plan['formNames'] as $cf7 => $name) {
-                    $form->execute([$plan['base'], $cf7, $name, $run]);
+                $form = $this->db->prepare('INSERT OR REPLACE INTO ' . self::FORMS . ' (site, cf7, hash, name, pages, run) VALUES (?, ?, ?, ?, ?, ?)');
+                foreach ($again->record($plan['formUses']) as $cf7 => $r) {
+                    $form->execute([$plan['base'], $cf7, $r['hash'], $r['name'], json_encode($r['pages'], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $run]);
                 }
             }
             $this->termsGiven = null;
@@ -1284,10 +1409,11 @@ final class WpImport
      * pages to write and the posts to give their terms. $extras: the export's table of addresses
      * ("links", readLinks), when the file is one of several (§12.1), its Yoast SEO's data
      * ("yoast", readYoast, §12.2), and the forms of Contact Form 7 ("forms", ImportForms::read,
-     * wp-plugin-data.md §2.5): sent back with the old site's address and the names of those put
-     * ("formNames", by id), for the import to decide them again under its lock and remember them.
+     * wp-plugin-data.md §2.5): sent back with the old site's address, the names of those put
+     * ("formNames", by id) and where each page made shows a form ("formUses"), for the import to decide
+     * them again under its lock and remember them.
      *
-     * @return array{report: array, writes: list<array>, posts: list<array{0: string, 1: array}>, existing: list<array{0: string, 1: string, 2: array}>, termLists: array, forms: ?list<array>, base: string, formNames: array<int, string>}
+     * @return array{report: array, writes: list<array>, posts: list<array{0: string, 1: array}>, existing: list<array{0: string, 1: string, 2: array}>, termLists: array, forms: ?list<array>, base: string, formNames: array<int, string>, formUses: list<array>}
      */
     private function plan(\Closure $read, array $file, array $extras = []): array
     {
@@ -1536,6 +1662,15 @@ final class WpImport
             }
         }
         $formNames = $importForms === null ? [] : array_intersect_key($importForms->names(), $placed);
+        // The names given to a form's second on a page (cf7-twice): checked again under the lock too.
+        $formCopies = [];
+        foreach ($formUses as $u) {
+            foreach ($u['refs'] as $r) {
+                if ($r['placed'] && $r['name'] !== ($formNames[$r['id']] ?? null)) {
+                    $formCopies[$r['name']] = true;
+                }
+            }
+        }
 
         // The old addresses of the posts and pages made or taken in before, each kept to go on to its
         // page where the site keeps redirects (redirects.md §2); none where it is the new one already.
@@ -1620,39 +1755,60 @@ final class WpImport
             // in no page are said from it (D2c).
             $report['forms'] = $importForms->report($formUses);
         }
-        return ['report' => self::fitReport(self::utf8Deep($report)), 'writes' => $writes, 'posts' => $posts, 'existing' => $existing, 'termLists' => $lists, 'redirects' => array_values($redirects), 'noRedirect' => $noRedirect, 'forms' => $forms, 'base' => $base, 'formNames' => $formNames];
+        return ['report' => self::fitReport(self::utf8Deep($report)), 'writes' => $writes, 'posts' => $posts, 'existing' => $existing, 'termLists' => $lists, 'redirects' => array_values($redirects), 'noRedirect' => $noRedirect, 'forms' => $forms, 'base' => $base, 'formNames' => $formNames, 'formCopies' => array_map('strval', array_keys($formCopies)), 'formUses' => $formUses];
     }
 
     // ------------------------------------------------------------ the forms of Contact Form 7 (wp-plugin-data.md §2.5)
 
     /**
-     * The forms sent, named for this site: a form remembered for this old site keeps its name; a new one
-     * takes none of a form on the site's pages (drafts, published versions, the bin's) nor any remembered.
+     * The forms sent, named for this site. What was remembered of this old site's forms (wp_import_forms),
+     * each by its id and hash: the export says which site it is, and another one may say the same
+     * (§2.11). The names of the forms on the site's pages, by page: drafts, published versions and
+     * versions scheduled (the bin's too). Every name remembered, and those the site's rules name.
      *
-     * @param list<array{id: int, hash: ?string, title: string, name: string, form: array}> $forms
+     * @param list<array{id: int, hash: ?string, title: string, name: string, tree: string}> $forms
      */
     private function importForms(array $forms, string $base): ImportForms
     {
-        $recorded = [];
-        $names = [];
+        $rows = [];
+        $taken = [];
         if ($this->hasTable(self::FORMS)) {
-            foreach ($this->db->query('SELECT site, cf7, name FROM ' . self::FORMS)->fetchAll(PDO::FETCH_ASSOC) as $r) {
-                $names[(string) $r['name']] = true;
+            foreach ($this->db->query('SELECT site, cf7, hash, name, pages FROM ' . self::FORMS)->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $taken[(string) $r['name']] = true;
                 if ((string) $r['site'] === $base) {
-                    $recorded[(int) $r['cf7']] = (string) $r['name'];
+                    $pages = json_decode((string) $r['pages'], true);
+                    $rows[(int) $r['cf7']][(string) $r['hash']] = ['name' => (string) $r['name'], 'pages' => is_array($pages) ? array_map('strval', $pages) : []];
                 }
             }
         }
-        $sources = $this->db->query("SELECT draft_source FROM pages WHERE instr(draft_source, '<Form') > 0
-            UNION ALL SELECT v.source FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published WHERE instr(v.source, '<Form') > 0");
-        foreach ($sources->fetchAll(PDO::FETCH_COLUMN) as $source) {
-            try {
-                ImportForms::namesIn($this->format->parse((string) $source), $names);
-            } catch (SourceError) {
-                // A page the format cannot read has no form a name could meet.
+        $recorded = [];
+        foreach ($forms as $f) {
+            if (isset($rows[$f['id']][$f['hash'] ?? ''])) {
+                $recorded[$f['id']] = $rows[$f['id']][$f['hash'] ?? ''];
             }
         }
-        return new ImportForms($forms, $recorded, $names);
+        $onPages = [];
+        $sql = "SELECT id, draft_source FROM pages WHERE instr(draft_source, '<Form') > 0
+            UNION ALL SELECT p.id, v.source FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published WHERE instr(v.source, '<Form') > 0";
+        if ($this->hasTable('schedules')) {
+            $sql .= " UNION ALL SELECT page, source FROM schedules WHERE instr(source, '<Form') > 0";
+        }
+        // One page's source at a time (a page may be 2 MB), its forms' names read without parsing it:
+        // this runs under the import's lock too, and parsing them all held it for seconds (§2.11).
+        $sources = $this->db->query($sql);
+        while (($row = $sources->fetch(PDO::FETCH_NUM)) !== false) {
+            $here = [];
+            ImportForms::namesInSource((string) $row[1], $here);
+            foreach (array_keys($here) as $name) {
+                $onPages[(string) $name][(string) $row[0]] = true;
+            }
+        }
+        foreach ($this->ruleForms === null ? [] : ($this->ruleForms)() as $name) {
+            if (is_string($name)) {
+                $taken[$name] = true;
+            }
+        }
+        return new ImportForms($forms, $recorded, $onPages, $taken);
     }
 
     // ------------------------------------------------------------ the export's other files (§12.1)

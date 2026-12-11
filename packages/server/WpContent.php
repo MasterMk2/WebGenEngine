@@ -130,6 +130,7 @@ final class WpContent
         'cf7-twice' => '同じ Contact Form 7 のフォームがこのページに 2 回以上あるため、2 回目からは識別名を変更しました。フォームのルールは、元の識別名のフォームにだけ使われます。',
         'cf7-old' => '古い形式の Contact Form 7 のショートコード（[contact-form …]）は、フォームにせず、文字のまま残しました。お問い合わせフォームの部品で作成してください。',
         'cf7-in-part' => '共通パーツ（ヘッダー・フッター・サイドバー）のフォームは送信できないため、Contact Form 7 のフォームを文字のまま残しました。フォームはページに置いてください。',
+        'cf7-moved' => '引用・折りたたみの中にはフォームを置けないため、Contact Form 7 のフォームをその直後に置きました。位置を確認してください。',
     ];
     /** Forms on one page at most (as publishing takes them, Forms::MAX_FORMS). */
     private const MAX_FORMS = 5;
@@ -1536,7 +1537,8 @@ final class WpContent
         }
         $this->formsHere[$name] = $words;
         $this->formRefs[] = ['id' => $found['id'], 'name' => $name, 'placed' => true, 'kind' => null];
-        $form = $found['form'];
+        // Its tree made now, for this page only (each form is kept as its words until it is put: §2.11).
+        $form = $this->forms->form($found['id']);
         $form['props']['name'] = $name;
         // Its links go where the page's own go (an old page taken in at its new address, the rest said).
         $form['children'] = $this->formLinks($form['children'] ?? []);
@@ -1710,6 +1712,7 @@ final class WpContent
             }
         }
         [$in, $spill] = $this->fit($this->blocks($el, $depth), 'Quote');
+        $this->formsMoved($spill);
         if ($in === [] && $source === '') {
             return $spill;
         }
@@ -1724,6 +1727,16 @@ final class WpContent
         return [['type' => 'Quote', 'props' => $props, 'children' => $in], ...$spill];
     }
 
+    /** The forms of Contact Form 7 a quote or details could not take, put after it: said, one by one (§2.11). */
+    private function formsMoved(array $spill): void
+    {
+        foreach ($spill as $b) {
+            if ($b['type'] === 'Form') {
+                $this->note('cf7-moved', (string) ($b['props']['name'] ?? ''));
+            }
+        }
+    }
+
     private function details(\DOMElement $el, int $depth): array
     {
         $summary = '';
@@ -1734,6 +1747,7 @@ final class WpContent
             }
         }
         [$in, $spill] = $this->fit($this->blocks($el, $depth), 'Details');
+        $this->formsMoved($spill);
         $props = ['summary' => $summary !== '' ? $summary : '詳細'];
         if ($el->hasAttribute('open')) {
             $props['open'] = 'true';
@@ -2454,7 +2468,16 @@ final class WpContent
     private function text(string $value): array
     {
         if (str_contains($value, '[')) {
-            preg_match_all('/\[(\[?)([a-z][a-z0-9_-]*)(?=[\s\]\/])((?:[^\[\]]|\[[^\[\]]*\])*)\](\]?)/', $value, $m, PREG_SET_ORDER);
+            $read = preg_match_all('/\[(\[?)([a-z][a-z0-9_-]*)(?=[\s\]\/])((?:[^\[\]]|\[[^\[\]]*\])*)\](\]?)/', $value, $m, PREG_SET_ORDER);
+            // The reading gave up (PCRE's stack, on a shortcode of very long attributes: some 10,000
+            // characters): one of Contact Form 7's is said all the same, its form not looked for (§2.11).
+            if ($read === false && ($this->forms !== null || $this->inPart) && ($at = strpos($value, '[contact-form-7')) !== false) {
+                $shown = mb_substr(substr($value, $at), 0, 120);
+                if (!$this->inPart) {
+                    $this->formLeft(static fn (): ?int => null, 'cf7-inline');
+                }
+                $this->note($this->inPart ? 'cf7-in-part' : 'cf7-inline', $shown);
+            }
             foreach ($m as $x) {
                 if ($x[1] === '[' && $x[4] === ']') {
                     continue;
