@@ -95,6 +95,7 @@ test('the check\'s summary, the files not read, the preview, the result', () => 
 test('every kind of a theme\'s note the server says has a label on the screen', () => {
   const php = readFileSync(new URL('../server/WpContent.php', import.meta.url), 'utf8');
   const kinds = [...php.matchAll(/^\s*'(theme-[a-z-]+)' => '/gm)].map((m) => m[1]);
-  assert.equal(kinds.length, 15);
+  // (21: the six of the templates made layouts, theme-import.md §12, after the fifteen of the parts.)
+  assert.equal(kinds.length, 21);
   for (const kind of kinds) assert.ok(KIND_LABELS[kind], kind);
 });

@@ -257,12 +257,12 @@ foreach ([$headerSource, $footerSource] as $source) {
     check($format->serializeCanonical($format->parse($source)) === $source, 'what would be written reads back as it is (the form Api keeps)');
 }
 $state = $tp->state();
-check($state['available'] === true && !isset($state['refused']) && array_column($state['parts'], 'state') === ['none', 'none'] && !isset($state['parts'][0]['draft']) && $state['limits'] === ['files' => 40, 'bytes' => 1_000_000, 'total' => WpThemeParts::limit((string) ini_get('post_max_size'), (string) ini_get('memory_limit'))], 'the state: available, both parts not made, the limits (and never a draft\'s source)');
+check($state['available'] === true && !isset($state['refused']) && array_column($state['parts'], 'state') === ['none', 'none'] && !isset($state['parts'][0]['draft']) && $state['limits'] === ['files' => 300, 'bytes' => 1_000_000, 'total' => WpThemeParts::limit((string) ini_get('post_max_size'), (string) ini_get('memory_limit'))], 'the state: available, both parts not made, the limits (and never a draft\'s source)');
 $core = (string) file_get_contents($packages . '/editor/import-core.mjs');
 preg_match('/export const KIND_LABELS = \{(.*?)\n\};/s', $core, $m);
 preg_match_all("/^\s*'?([a-z0-9-]+)'?:/m", $m[1] ?? '', $labelled);
 $themeKinds = array_filter(array_keys(WpContent::MESSAGES), static fn (string $k): bool => str_starts_with($k, 'theme-'));
-check(count($themeKinds) === 15 &&array_diff($themeKinds, $labelled[1]) === [], 'every kind of a theme\'s note has a label on the screen: missing ' . json_encode(array_values(array_diff($themeKinds, $labelled[1]))));
+check(count($themeKinds) === 21 && array_diff($themeKinds, $labelled[1]) === [], 'every kind of a theme\'s note has a label on the screen: missing ' . json_encode(array_values(array_diff($themeKinds, $labelled[1]))));
 
 // A pattern's header (a theme of WordPress 6.5 on: the part is only the pattern).
 [$status, $report] = $post($tp, $send([$file('header-pattern.html'), $file('pattern-header.php')], true));
@@ -377,8 +377,11 @@ foreach (['not json', json_encode(['files' => []]), json_encode(['files' => 'x',
 }
 [$status, $a] = $post($tp7, $send([], true));
 check($status === 422 && $a['reason'] === 'import-invalid', 'no file: 422');
-[$status, $a] = $post($tp7, $send(array_fill(0, 41, $text('a.html', '<p>a</p>')), true));
-check($status === 422 && str_contains($a['message'], '40 個'), 'more than 40 files: 422 ' . json_encode($a, JSON_UNESCAPED_UNICODE));
+// (300 since a theme's whole folder is chosen, theme-import.md §12.2: 40 before.)
+[$status, $a] = $post($tp7, $send(array_fill(0, 301, $text('a.html', '<p>a</p>')), true));
+check($status === 422 && str_contains($a['message'], '300 個'), 'more than 300 files: 422 ' . json_encode($a, JSON_UNESCAPED_UNICODE));
+[$status, $a] = $post($tp7, $send(array_fill(0, 300, $text('a.html', '<p>a</p>')), true));
+check($status === 200 && count($a['files']) === 300, '300 files: read (each said)');
 [$status, $a] = $post($tp7, $send([$text('header.html', str_repeat('a', 1_000_001))], true));
 check($status === 413 && $a['reason'] === 'import-too-large' && str_contains($a['message'], 'header.html'), 'a file over 1,000,000 bytes: 413 naming it');
 [$status, $a] = $post($tp7, $send(array_map(static fn (int $i): array => ['name' => "p{$i}.html", 'text' => str_repeat('a', 900_000)], range(1, 5)), true));
@@ -731,6 +734,221 @@ $saidL7['no kind of site'] = (string) $refusedFor->invoke(null, ['edition' => fa
 $saidL7['too large'] = (string) (new ReflectionMethod(WpThemeParts::class, 'tooLarge'))->invoke(null, 4_000_000);
 $openL7 = array_filter($saidL7, static fn (string $m): bool => !str_ends_with($m, '。'));
 check(count($literalL7[1]) >= 5 && $openL7 === [], 'every sentence the screen shows ends with 「。」 (' . count($saidL7) . ' of them): ' . json_encode(array_slice($openL7, 0, 4), JSON_UNESCAPED_UNICODE));
+
+// ------------------------------------------------------------ a block theme's templates (theme-import.md §12)
+
+// The theme's folder as the screen sends it: each file with its folder (fixtures/wp-block-theme/, written
+// by hand after Twenty Twenty-Four's and Twenty Twenty-Five's ways, from memory; none is a real one).
+$blockDir = __DIR__ . '/fixtures/wp-block-theme';
+$blockFiles = static function (array $only = []) use ($blockDir): array {
+    $out = [];
+    foreach (['parts', 'templates', 'patterns'] as $folder) {
+        foreach (glob("{$blockDir}/{$folder}/*") ?: [] as $path) {
+            $name = $folder . '/' . basename($path);
+            if ($only === [] || in_array($name, $only, true)) {
+                $out[] = ['name' => $name, 'text' => (string) file_get_contents($path)];
+            }
+        }
+    }
+    return $out;
+};
+$expectedOf = static function (array $report): array {
+    $out = [];
+    foreach ($report['parts'] as $p) {
+        if (in_array($p['action'], ['create', 'replace'], true)) {
+            $out[$p['id']] = $p['now']['revision'] ?? null;
+        }
+    }
+    return $out;
+};
+$postLayout = <<<'WGE'
+<Grid columns="2" gap="lg" sizes="2-1">
+  <Stack gap="md">
+    <PostTitle />
+    <Stack direction="horizontal" align="center">
+      <PostDate />
+      <PostTerms kind="categories" />
+      <PostTerms kind="tags" />
+    </Stack>
+    <Content />
+    <PostPager />
+  </Stack>
+  <Aside aria-label="サイドバー">
+    <Part name="sidebar" />
+  </Aside>
+</Grid>
+
+WGE;
+$postsLayout = "<Section>\n  <ListTitle />\n  <PostList view=\"cards\" columns=\"3\" thumb=\"top\" />\n</Section>\n";
+$frontLayout = <<<'WGE'
+<Section width="narrow">
+  <Heading level="2">ようこそ、合成の本屋へ</Heading>
+  <Text>小さな町の本屋です。</Text>
+  <Stack direction="horizontal" gap="sm">
+    <Button href="/contact.html">お問い合わせ</Button>
+  </Stack>
+</Section>
+<Content />
+<Section width="narrow">
+  <Heading level="2">最近の記事</Heading>
+  <RecentPosts view="cards" columns="3" thumb="top" count="3" />
+</Section>
+
+WGE;
+$sidebarPart = "<Stack gap=\"lg\">\n  <Heading level=\"3\">最近の投稿</Heading>\n  <RecentPosts view=\"titles\" count=\"4\" />\n  <Heading level=\"3\">カテゴリー</Heading>\n  <TermList kind=\"categories\" />\n</Stack>\n";
+
+[$dbB, $apiB, , $tpB] = $cafe('block', ['siteName' => '合成の本屋']);
+[$status, $b] = $post($tpB, $send($blockFiles(), true));
+check($status === 200 && $b['assign'] === ['header' => 'parts/header.html', 'footer' => 'parts/footer.html', 'post' => 'templates/single.html', 'posts' => 'templates/home.html', 'page' => 'templates/page.html', 'front' => 'templates/front-page.html'], 'templates: each layout of the first template there (single, home, page, front-page): ' . json_encode($b['assign'] ?? $b, JSON_UNESCAPED_UNICODE));
+check(array_column(array_values(array_filter($b['files'], static fn (array $f): bool => $f['kind'] === 'template')), 'name') === ['templates/404.html', 'templates/front-page.html', 'templates/home.html', 'templates/index.html', 'templates/page.html', 'templates/single.html'], 'templates: read by their folder, each named with it');
+check(array_column($b['parts'], 'area') === ['header', 'footer', 'post', 'posts', 'page', 'front', 'part'], 'templates: the parts, then the layouts, then the sidebar: ' . json_encode(array_column($b['parts'], 'area')));
+check((partOf($b, 'post')['source'] ?? null) === $postLayout && partOf($b, 'post')['action'] === 'create' && kindsOf(partOf($b, 'post')) === ['dynamic'] && array_column(partOf($b, 'post')['notes'], 'detail') === ['core/post-featured-image', 'core/comments-title'], 'the post\'s layout: two columns (2:1) of its title, date, terms, text and pager, and its sidebar; the picture and comments said: ' . (partOf($b, 'post')['source'] ?? json_encode(partOf($b, 'post'), JSON_UNESCAPED_UNICODE)));
+check((partOf($b, 'posts')['source'] ?? null) === $postsLayout && kindsOf(partOf($b, 'posts')) === ['theme-post-template'], 'the list\'s layout: its title and its posts as cards of three, the post template said once: ' . (partOf($b, 'posts')['source'] ?? ''));
+check(partOf($b, 'page')['action'] === 'refused' && partOf($b, 'page')['reason'] === 'plain' && str_contains(partOf($b, 'page')['message'], '本文だけ') && kindsOf(partOf($b, 'page')) === ['theme-page-title'] && !isset(partOf($b, 'page')['source']), 'the page\'s template of its title and text alone: not made, said (the title is the page\'s own heading): ' . json_encode(partOf($b, 'page'), JSON_UNESCAPED_UNICODE));
+check((partOf($b, 'front')['source'] ?? null) === $frontLayout && kindsOf(partOf($b, 'front')) === ['theme-color', 'heading1', 'theme-post-template', 'dynamic'], 'the top page\'s layout: the pattern\'s words, the page\'s text, the newest posts; the ground, the heading 1, the search said: ' . (partOf($b, 'front')['source'] ?? '') . json_encode(kindsOf(partOf($b, 'front'))));
+$sideB = partOf($b, 'part');
+check(($sideB['source'] ?? null) === $sidebarPart && $sideB['id'] === 'part-sidebar' && $sideB['name'] === 'sidebar' && $sideB['label'] === 'サイドバー' && $sideB['file'] === 'parts/sidebar.html' && $sideB['action'] === 'create' && $sideB['confirm'] === false, 'the sidebar: a part people make of its own, its newest posts and categories: ' . json_encode($sideB, JSON_UNESCAPED_UNICODE));
+check($b['counts']['write'] === 6 && $row($dbB, 'part-post') === null && $row($dbB, 'part-sidebar') === null, 'templates: the check writes nothing');
+// Written: all six drafts, none published; each layout holds a page's body as the server puts it in.
+[$status, $w] = $post($tpB, $send($blockFiles(), false, ['expected' => $expectedOf($b), 'confirm' => []]));
+$writtenIds = array_column($w['written'] ?? [], 'id');
+sort($writtenIds);
+check($status === 200 && $writtenIds === ['part-footer', 'part-front', 'part-header', 'part-post', 'part-posts', 'part-sidebar'], 'templates written: the header, footer, three layouts and the sidebar: ' . json_encode($w, JSON_UNESCAPED_UNICODE));
+check(($row($dbB, 'part-post')['draft_source'] ?? null) === $postLayout && $row($dbB, 'part-post')['published'] === null && ($row($dbB, 'part-sidebar')['draft_source'] ?? null) === $sidebarPart && $row($dbB, 'part-page') === null, 'templates written as drafts, never published; no page layout');
+$templatesB = new WebGenEngine\Source\Templates($format);
+foreach (['post' => 'part-post', 'posts' => 'part-posts', 'front' => 'part-front'] as $kindB => $idB) {
+    $docB = $format->parse((string) ($row($dbB, $idB)['draft_source'] ?? ''));
+    $bodyB = $kindB === 'posts' ? null : $format->parse("<Section width=\"narrow\">\n  <Text>ページの本文</Text>\n</Section>\n");
+    $wholeB = $format->serializeCanonical($templatesB->expandTemplate($docB, $bodyB));
+    check($templatesB->templateProblem($docB, $kindB) === null && ($kindB === 'posts' || substr_count($wholeB, 'ページの本文') === 1), "the {$kindB} layout holds a page's body as the server puts it in: " . $wholeB);
+}
+// What a header's and footer's files alone are told is as before: no layout, nothing of templates.
+[$status, $hf] = $post($tpB, $send($blockFiles(['parts/header.html', 'parts/footer.html']), true));
+check($status === 200 && array_keys($hf['assign']) === ['header', 'footer'] && array_column($hf['parts'], 'area') === ['header', 'footer'], 'a header\'s and footer\'s files alone: told of them only, as before');
+// A file in no folder is a part, as before; one in another folder is not read.
+[$status, $fo] = $post($tpB, $send([['name' => 'single.html', 'text' => (string) file_get_contents($blockDir . '/templates/single.html')], ['name' => 'other/x.html', 'text' => '<p>x</p>'], ['name' => 'Block-Templates/Page.html', 'text' => '<!-- wp:post-content /-->']], true));
+check($status === 200 && array_column($fo['files'], 'kind') === ['part', 'ignored', 'template'] && $fo['files'][2]['name'] === 'block-templates/Page.html', 'the folders: none a part, another not read, block-templates/ a template: ' . json_encode($fo['files'] ?? $fo, JSON_UNESCAPED_UNICODE));
+
+// The template blocks are a layout's alone: a header's part and an export's page say them as before.
+$layoutBlocks = "<!-- wp:post-title /-->\n<!-- wp:post-content /-->\n<!-- wp:query {\"query\":{\"inherit\":true}} --><div class=\"wp-block-query\"><!-- wp:post-template --><!-- wp:post-title /--><!-- /wp:post-template --></div><!-- /wp:query -->\n<!-- wp:paragraph --><p>ここまで</p><!-- /wp:paragraph -->";
+[$status, $hd] = $post($tpB, $send([$text('header.html', $layoutBlocks)], true));
+$hdPart = partOf($hd, 'header');
+// (The query's own HTML stays: its post template's title is said in it.)
+check(array_column($hdPart['notes'] ?? [], 'detail') === ['core/post-title', 'core/post-content', 'core/post-title'] && !preg_match('/<(Content|PostTitle|PostList|RecentPosts)\b/', $hdPart['source'] ?? ''), 'a header\'s template blocks: said as WordPress\'s own blocks, as before: ' . json_encode($hdPart, JSON_UNESCAPED_UNICODE));
+$exportB = new WpContent($format, WpContent::sanitizerFor($format), [], [], static fn (string $u): ?string => null, ['old.example.com'], 'https://old.example.com', 6553);
+$pageB = $exportB->page('記事', $layoutBlocks, 'narrow', null, 'https://old.example.com/p/', 1);
+check(array_values(array_column(array_filter($pageB['notes'], static fn (array $n): bool => $n['kind'] === 'dynamic'), 'detail')) === ['core/post-title', 'core/post-content', 'core/post-title'] && !preg_match('/<(Content|PostTitle|PostList)\b/', $pageB['source']), 'an export\'s page: the template blocks said, as before: ' . json_encode(array_column($pageB['notes'], 'kind')));
+
+// The site editor's changes (from the export, edited: true) come before the theme's files of their names.
+$editedFooter = ['name' => 'parts/footer.html', 'text' => "<!-- wp:paragraph --><p>サイトエディターで変更したフッター</p><!-- /wp:paragraph -->", 'edited' => true];
+$editedPage = ['name' => 'templates/page.html', 'text' => "<!-- wp:post-content /-->\n<!-- wp:paragraph --><p>ページの下の案内</p><!-- /wp:paragraph -->", 'edited' => true];
+[$status, $ed] = $post($tpB, $send([...$blockFiles(), $editedFooter, $editedPage], true));
+$theirs = array_values(array_filter($ed['files'] ?? [], static fn (array $f): bool => in_array($f['name'], ['parts/footer.html', 'templates/page.html'], true)));
+check($status === 200 && str_contains(partOf($ed, 'footer')['source'] ?? '', 'サイトエディターで変更したフッター') && (partOf($ed, 'page')['source'] ?? null) === "<Content />\n<Section width=\"narrow\">\n  <Text>ページの下の案内</Text>\n</Section>\n", 'the site editor\'s footer and page template are used: ' . json_encode([partOf($ed, 'footer')['source'] ?? null, partOf($ed, 'page')], JSON_UNESCAPED_UNICODE));
+check(array_map(static fn (array $f): string => $f['kind'] . (($f['edited'] ?? false) ? '+edited' : '') . ':' . ($f['reason'] ?? ''), $theirs) === ['part+edited:', 'template+edited:', 'ignored:サイトエディターで変更した同じ名前のパーツを使います。', 'ignored:サイトエディターで変更した同じ名前のテンプレートを使います。'], 'the theme\'s files of those names are not used, said: ' . json_encode($theirs, JSON_UNESCAPED_UNICODE));
+foreach (['no folder' => ['name' => 'footer.html', 'text' => 'x', 'edited' => true], 'a pattern' => ['name' => 'patterns/x.php', 'text' => 'x', 'edited' => true]] as $whatB => $fileB) {
+    [$status, $ig] = $post($tpB, $send([...$blockFiles(['parts/header.html']), $fileB], true));
+    $igOne = array_values(array_filter($ig['files'] ?? [], static fn (array $f): bool => $f['name'] === $fileB['name']));
+    check($status === 200 && array_column($igOne, 'kind') === ['ignored'], "the site editor's file with {$whatB}: not read " . json_encode($ig['files'] ?? $ig, JSON_UNESCAPED_UNICODE));
+}
+[$status] = $post($tpB, $send([['name' => 'parts/footer.html', 'text' => 'x', 'edited' => 'yes']], true));
+check($status === 400, 'edited not true or false: 400');
+
+// Chosen again: the list of the index (rows), no top page's layout; a template that is not one: 422.
+[$status, $as] = $post($tpB, $send($blockFiles(), true, ['assign' => ['header' => 'parts/header.html', 'footer' => 'parts/footer.html', 'posts' => 'templates/index.html', 'front' => null]]));
+check($status === 200 && (partOf($as, 'posts')['source'] ?? null) === "<Section>\n  <PostList view=\"rows\" thumb=\"none\" />\n</Section>\n" && partOf($as, 'front')['action'] === 'none' && $as['assign']['post'] === 'templates/single.html', 'chosen again: the index\'s rows; the top page\'s none; the post\'s as before: ' . json_encode([partOf($as, 'posts')['source'] ?? null, $as['assign'] ?? $as], JSON_UNESCAPED_UNICODE));
+foreach (['templates/nope.html', 'parts/header.html', 3] as $badB) {
+    [$status] = $post($tpB, $send($blockFiles(), true, ['assign' => ['header' => null, 'footer' => null, 'post' => $badB]]));
+    check($status === 422, 'a post\'s layout of no template chosen: 422 (' . json_encode($badB) . ')');
+}
+
+// Kinds of site: a blog alone takes no layout (as a classic theme's); pages alone none of a blog's, and
+// no list of posts (said where it stood).
+[, , , $tpBlog] = $cafe('block-blog', ['site' => false]);
+[$status, $bl] = $post($tpBlog, $send($blockFiles(), true));
+check($status === 200 && array_values(array_unique(array_column(array_filter($bl['parts'] ?? [], static fn (array $p): bool => in_array($p['area'], ['post', 'posts', 'page', 'front'], true)), 'reason'))) === ['no-layout'], 'a blog alone: no layout made (no-layout)');
+[, , , $tpPages] = $cafe('block-pages', ['blog' => false]);
+[$status, $pg] = $post($tpPages, $send($blockFiles(), true));
+check($status === 200 && partOf($pg, 'post')['reason'] === 'no-layout' && partOf($pg, 'posts')['reason'] === 'no-layout' && !str_contains(partOf($pg, 'front')['source'] ?? 'RecentPosts', 'RecentPosts') && in_array('core/query', array_column(partOf($pg, 'front')['notes'] ?? [], 'detail'), true), 'pages alone: no post\'s or list\'s layout, the top page\'s newest posts said: ' . (partOf($pg, 'front')['source'] ?? ''));
+
+// Hostile templates: a thousand texts, attributes of the wrong kind or out of range, lists in lists, a
+// sidebar of another name, one that puts in itself, too many patterns, custom HTML, a script's link.
+$one = static fn (string $name, string $markup, array $more = []): array => [...$blockFiles(['parts/header.html', 'parts/footer.html', 'parts/sidebar.html']), ['name' => $name, 'text' => $markup], ...$more];
+[$status, $h1] = $post($tpB, $send($one('templates/single.html', str_repeat("<!-- wp:post-content /-->\n", 1000)), true));
+$h1p = partOf($h1, 'post');
+check($status === 200 && ($h1p['source'] ?? null) === "<Section width=\"narrow\">\n  <PostTitle />\n</Section>\n<Content />\n" && kindsOf($h1p) === ['theme-template-twice', 'theme-title-added'] && count($h1p['notes']) === 2, 'a thousand texts: one, said once; a title added: ' . json_encode($h1p, JSON_UNESCAPED_UNICODE));
+[$status, $h2] = $post($tpB, $send($one('templates/home.html', '<!-- wp:query {"query":"x","layout":5} --><div class="wp-block-query"><!-- wp:post-template {"layout":{"type":["grid"],"columnCount":"3"}} --><!-- wp:post-title /--><!-- /wp:post-template --></div><!-- /wp:query -->'), true));
+check($status === 200 && (partOf($h2, 'posts')['reason'] ?? null) === 'template-missing' && str_contains(partOf($h2, 'posts')['message'] ?? '', '記事の一覧'), 'a query of attributes of the wrong kind: not the page\'s list, no list\'s layout: ' . json_encode(partOf($h2, 'posts'), JSON_UNESCAPED_UNICODE));
+[$status, $h3] = $post($tpB, $send($one('templates/front-page.html', '<!-- wp:post-content /--><!-- wp:query {"query":{"perPage":1e300,"inherit":false}} --><div class="wp-block-query"><!-- wp:post-template {"layout":{"type":"grid","columnCount":1e9}} --><!-- wp:post-featured-image /--><!-- /wp:post-template --></div><!-- /wp:query --><!-- wp:query {"query":{"perPage":-5}} --><div class="wp-block-query"></div><!-- /wp:query --><!-- wp:latest-posts {"postsToShow":1e400,"columns":-1,"postLayout":"grid"} /-->'), true));
+$h3s = partOf($h3, 'front')['source'] ?? '';
+check($status === 200 && str_contains($h3s, '<RecentPosts view="cards" columns="3" thumb="top" count="20" />') && str_contains($h3s, '<RecentPosts view="titles" count="1" />') && str_contains($h3s, '<RecentPosts view="cards" columns="2" thumb="none" count="5" />'), 'numbers out of range made within it, a number past JSON\'s the default: ' . ($h3s !== '' ? $h3s : json_encode($h3, JSON_UNESCAPED_UNICODE)));
+[$status, $h4] = $post($tpB, $send($one('templates/home.html', '<!-- wp:query {"query":{"inherit":true}} --><div class="wp-block-query"><!-- wp:query {"query":{"inherit":true}} --><div class="wp-block-query"><!-- wp:post-template /--></div><!-- /wp:query --><!-- wp:post-template /--></div><!-- /wp:query -->'), true));
+check($status === 200 && substr_count(partOf($h4, 'posts')['source'] ?? '', '<PostList') === 1 && in_array('theme-template-twice', kindsOf(partOf($h4, 'posts')), true), 'a list in a list: one PostList, said: ' . (partOf($h4, 'posts')['source'] ?? ''));
+[$status, $h5] = $post($tpB, $send($one('templates/single.html', '<!-- wp:post-content /--><!-- wp:template-part {"slug":"my_sidebar-2"} /--><!-- wp:template-part {"slug":"sidebar-loop"} /-->', [['name' => 'parts/my_sidebar-2.html', 'text' => '<!-- wp:categories /-->'], ['name' => 'parts/sidebar-loop.html', 'text' => '<!-- wp:template-part {"slug":"sidebar-loop"} /--><!-- wp:paragraph --><p>ループ</p><!-- /wp:paragraph -->']]), true));
+$h5parts = array_values(array_filter($h5['parts'] ?? [], static fn (array $p): bool => $p['area'] === 'part'));
+check($status === 200 && array_column($h5parts, 'name') === ['my-sidebar-2', 'sidebar-loop'] && str_contains(partOf($h5, 'post')['source'] ?? '', '<Part name="my-sidebar-2" />') && in_array('theme-part-missing', kindsOf($h5parts[1] ?? []), true), 'sidebars of other names, one that puts in itself (not again, said): ' . json_encode(array_map(static fn (array $p): array => [$p['area'], $p['action'], $p['source'] ?? null, kindsOf($p)], $h5['parts'] ?? []), JSON_UNESCAPED_UNICODE));
+[$status, $h6] = $post($tpB, $send($one('templates/single.html', '<!-- wp:post-content /-->' . str_repeat('<!-- wp:pattern {"slug":"wge-sample/post-navigation"} /-->', 201), $blockFiles(['patterns/post-navigation.php'])), true));
+check($status === 200 && (partOf($h6, 'post')['action'] ?? null) === 'refused' && (partOf($h6, 'post')['reason'] ?? null) === 'too-big', 'more than 200 patterns put in: not made (too-big): ' . json_encode(partOf($h6, 'post'), JSON_UNESCAPED_UNICODE));
+[$status, $h7] = $post($tpB, $send($one('templates/front-page.html', '<!-- wp:post-content /--><!-- wp:html --><p onclick="alert(1)">x</p><script>alert(1)</script><!-- /wp:html --><!-- wp:paragraph --><p><a href="javascript:alert(1)">押す</a></p><!-- /wp:paragraph -->'), true));
+$h7s = partOf($h7, 'front')['source'] ?? '';
+check($status === 200 && !str_contains($h7s, 'script') && !str_contains($h7s, 'onclick') && !str_contains($h7s, 'javascript:') && str_contains($h7s, '押す') && in_array('unsafe-link', kindsOf(partOf($h7, 'front')), true), 'custom HTML made safe, a script\'s link made words: ' . $h7s . json_encode(kindsOf(partOf($h7, 'front'))));
+
+// Fuzz: hostile words in a template's words and attributes; every source made parses, is a layout of its
+// kind, and holds no script, no handler, no link of a scheme that runs.
+$payloads = ['<script>alert(1)</script>', '"><img src=x onerror=alert(1)>', "'><svg onload=alert(1)>", '</Text><Html><script>alert(1)</script></Html><Text>', '-->', '<!--', 'javascript:alert(1)', "java\tscript:alert(1)", '//127.0.0.1:9/x', "\u{202E}x", '{{x}}', '${x}', str_repeat('あ', 300)];
+$sites = [
+    'words' => static fn (string $p): array => ['templates/single.html', '<!-- wp:post-content /--><!-- wp:paragraph --><p>' . htmlspecialchars($p) . '</p><!-- /wp:paragraph -->'],
+    'heading' => static fn (string $p): array => ['templates/home.html', '<!-- wp:heading {"level":1} --><h1>' . $p . '</h1><!-- /wp:heading --><!-- wp:query {"query":{"inherit":true}} --><div class="wp-block-query"><!-- wp:post-template /--></div><!-- /wp:query -->'],
+    'query' => static fn (string $p): array => ['templates/home.html', '<!-- wp:query ' . json_encode(['query' => ['inherit' => true, 'perPage' => $p], 'layout' => ['type' => $p]]) . ' --><div class="wp-block-query"><!-- wp:post-template ' . json_encode(['layout' => ['type' => 'grid', 'columnCount' => $p]]) . ' /--></div><!-- /wp:query -->'],
+    'terms' => static fn (string $p): array => ['templates/single.html', '<!-- wp:post-content /--><!-- wp:post-terms ' . json_encode(['term' => $p]) . ' /-->'],
+    'part' => static fn (string $p): array => ['templates/single.html', '<!-- wp:post-content /--><!-- wp:template-part ' . json_encode(['slug' => 'sidebar' . $p, 'tagName' => $p]) . ' /-->'],
+    'link' => static fn (string $p): array => ['templates/front-page.html', '<!-- wp:post-content /--><!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link" href="' . htmlspecialchars($p) . '">' . htmlspecialchars($p) . '</a></div><!-- /wp:button --></div><!-- /wp:buttons -->'],
+    'latest' => static fn (string $p): array => ['templates/front-page.html', '<!-- wp:post-content /--><!-- wp:latest-posts ' . json_encode(['postsToShow' => $p, 'columns' => $p, 'postLayout' => $p]) . ' /--><!-- wp:tag-cloud ' . json_encode(['taxonomy' => $p]) . ' /-->'],
+];
+$fuzzBad = [];
+$fuzzMade = 0;
+foreach ($sites as $siteB => $make) {
+    foreach ($payloads as $p) {
+        [$nameF, $markupF] = $make($p);
+        [$status, $fz] = $post($tpB, $send($one($nameF, $markupF), true));
+        if ($status !== 200) {
+            $fuzzBad[] = "{$siteB} " . json_encode($p) . " status {$status}";
+            continue;
+        }
+        foreach ($fz['parts'] as $part) {
+            $src = $part['source'] ?? null;
+            if (!is_string($src)) {
+                continue;
+            }
+            $fuzzMade++;
+            $doc = $format->parse($src);
+            $kindF = in_array($part['area'], ['post', 'posts', 'page', 'front'], true) ? $part['area'] : null;
+            $problemF = $kindF === null ? null : $templatesB->templateProblem($doc, $kindF);
+            // Words are words (escaped where they are written); what could run is an address or an Html box's HTML.
+            $runs = [];
+            $stackF = [$doc];
+            while ($stackF !== []) {
+                $n = array_pop($stackF);
+                foreach (['href', 'src'] as $at) {
+                    $v = $n->props[$at] ?? null;
+                    if (is_string($v) && (preg_match('#^(/|https?://|mailto:|tel:|\#|sample/photo\.svg$)#', $v) !== 1 || str_starts_with($v, '//'))) {
+                        $runs[] = "{$n->type} {$at}={$v}";
+                    }
+                }
+                if ($n->type === 'Html' && preg_match('/<script|\son[a-z]+\s*=|javascript:/i', (string) ($n->raw ?? '')) === 1) {
+                    $runs[] = 'Html ' . $n->raw;
+                }
+                foreach ($n->children ?? [] as $kid) {
+                    $stackF[] = $kid;
+                }
+            }
+            if ($format->serializeCanonical($doc) !== $src || $problemF !== null || $runs !== []) {
+                $fuzzBad[] = "{$siteB} " . json_encode($p) . " {$part['area']}: " . json_encode($problemF) . ' ' . mb_substr($src, 0, 200);
+            }
+        }
+    }
+}
+check($fuzzBad === [] && $fuzzMade > 100, 'fuzz: ' . (count($sites) * count($payloads)) . " templates of hostile words, {$fuzzMade} sources made, none parses otherwise, breaks a layout's rules or holds a script, a handler or a link that runs: " . json_encode(array_slice($fuzzBad, 0, 3), JSON_UNESCAPED_UNICODE));
 
 removeTree($tmp);
 foreach ($failures as $f) {
