@@ -279,19 +279,34 @@ async function sample() {
   return got;
 }
 const planOf = (checked) => classicPlan(checked, { schema, defaults, current: defaults, fonts, date: DATE });
+// A post's body as the blog writes it (blog.md §7): what a layout's Content takes.
+const POST_BODY = fmt.parse('<Section padding="lg" width="narrow">\n  <Stack gap="md">\n    <Heading level="1">題名</Heading>\n    <Text>本文です。</Text>\n  </Stack>\n</Section>\n');
 
 test('checkExport → inferClassicTheme → the drafts: each parses as itself, the trial\'s comment at its head', async () => {
   const checked = await sample();
   const plan = planOf(checked);
-  for (const area of ['header', 'footer', 'top']) {
+  // The sample's theme: a post, a list and a top page in their layouts, the post's and the top page's
+  // with the sidebar; its page is the body alone (no layout: layout-plain).
+  for (const area of ['header', 'footer', 'post', 'posts', 'front']) {
     const src = plan.drafts[area];
     assert.equal(typeof src, 'string', area);
     assert.ok(src.startsWith(HEAD), `${area}: ${src.slice(0, 80)}`);
     assert.equal(fmt.serializeCanonical(fmt.parse(src)), src, area);
   }
+  assert.equal(plan.drafts.page, null);
+  assert.match(plan.notMade.page, /本文だけのため、作成していません/);
+  assert.deepEqual(plan.drafts.sidebars.map((s) => [s.name, s.label]), [['sidebar', 'サイドバー']]);
+  assert.ok(plan.drafts.sidebars[0].source.startsWith(HEAD));
+  assert.ok(!('top' in plan.drafts), 'the top page\'s body is not written (§2.9.6 の 1)');
   assert.ok(plan.changes.length > 0);
-  assert.deepEqual(sourcesOf(plan.drafts, new Set(['header', 'top'])), { header: plan.drafts.header, footer: null, top: plan.drafts.top });
-  assert.deepEqual(sourcesOf(plan.drafts), plan.drafts);
+  // What is sent: the areas chosen, and the sidebars the layouts chosen use (each once).
+  const side = [{ name: 'sidebar', label: 'サイドバー', source: plan.drafts.sidebars[0].source }];
+  assert.deepEqual(sourcesOf(plan.drafts, new Set(['header'])), { header: plan.drafts.header, footer: null, post: null, posts: null, page: null, front: null, parts: [] });
+  for (const kind of ['post', 'posts', 'front']) assert.match(plan.drafts[kind], /<Part name="sidebar" \/>/, kind);
+  assert.deepEqual(sourcesOf(plan.drafts, new Set(['post', 'front'])).parts, side);
+  assert.deepEqual(sourcesOf(plan.drafts), { header: plan.drafts.header, footer: plan.drafts.footer, post: plan.drafts.post, posts: plan.drafts.posts, page: null, front: plan.drafts.front, parts: side });
+  assert.ok(core.anyDraft(plan.drafts));
+  assert.ok(!core.anyDraft({ header: null, footer: null, post: null, posts: null, page: null, front: null, sidebars: [] }));
 });
 
 test('the report by area: in order, with how many places, a line to choose said only (left as it is, the editor)', async () => {
@@ -301,8 +316,11 @@ test('the report by area: in order, with how many places, a line to choose said 
     { code: 'sidebar', area: 'sidebar', kind: 'skip', title: 'd', why: 'e', next: 'f', count: 1 },
     { code: 'x', area: 'page', kind: 'guess', title: 'g', why: 'h', next: '', count: 1 },
     { code: 'y', area: 'unknown-area', kind: 'skip', title: 'i', why: 'j', next: '', count: 1 },
+    { code: 'z', area: 'top', kind: 'skip', title: 'k', why: 'l', next: '', count: 1 },
+    { code: 'w', area: 'layout-front', kind: 'skip', title: 'm', why: 'n', next: '', count: 1 },
   ]);
-  assert.deepEqual(groups.map((g) => [g.area, g.later]), [['page', false], ['header', false], ['footer', false], ['sidebar', true], ['unknown-area', false]]);
+  // The sidebar and the layouts are written now (E3b); the top page's body made from the measured page is not.
+  assert.deepEqual(groups.map((g) => [g.area, g.unused]), [['page', false], ['header', false], ['footer', false], ['sidebar', false], ['layout-front', false], ['top', true], ['unknown-area', false]]);
   assert.equal(groups[1].lines[0].many, '（3 か所）');
   assert.equal(groups[1].lines[0].tag, '近い値');
   assert.equal(groups[2].lines[0].tag, '要確認');
@@ -313,14 +331,23 @@ test('the report by area: in order, with how many places, a line to choose said 
 });
 
 test('the pictures of the drafts, each once with its old address; the pages measured and why not', async () => {
+  // The header's, the layouts' and the sidebar's; not the top page's body (not written). A box's key
+  // is its place in its own page: the same key on two pages is two pictures, the same box in two
+  // areas (the top page's body and its layout) one.
   const rows = pictureRows([
-    { url: 'https://shop.example.com/logo.png', alt: 'ロゴ', area: 'header', key: '0/1', logo: true },
-    { url: 'https://shop.example.com/a.jpg', alt: 'a', area: 'top', key: '0/2' },
-    { url: 'https://shop.example.com/a.jpg', alt: 'a', area: 'layout-front', key: '0/2' },
-    { url: 'https://shop.example.com/b.jpg', alt: 'b', area: 'sidebar', key: '0/3' },
-    { url: 'https://shop.example.com/a.jpg', alt: 'a', area: 'top', key: '0/2' },
+    { url: 'https://shop.example.com/logo.png', alt: 'ロゴ', area: 'header', key: '0/1', logo: true, page: 'single-1280' },
+    { url: 'https://shop.example.com/a.jpg', alt: 'a', area: 'top', key: '0/2', page: 'front-1280' },
+    { url: 'https://shop.example.com/a.jpg', alt: 'a', area: 'layout-front', key: '0/2', page: 'front-1280' },
+    { url: 'https://shop.example.com/b.jpg', alt: 'b', area: 'sidebar', key: '0/3', page: 'single-1280' },
+    { url: 'https://shop.example.com/c.jpg', alt: 'c', area: 'layout-post', key: '0/2', page: 'single-1280' },
+    { url: 'https://shop.example.com/b.jpg', alt: 'b', area: 'layout-post', key: '0/3', page: 'single-1280' },
   ]);
-  assert.deepEqual(rows, [{ url: 'https://shop.example.com/logo.png', alt: 'ロゴ', logo: true, where: 'ヘッダー' }, { url: 'https://shop.example.com/a.jpg', alt: 'a', logo: false, where: 'トップページの本文' }]);
+  assert.deepEqual(rows, [
+    { url: 'https://shop.example.com/logo.png', alt: 'ロゴ', logo: true, where: 'ヘッダー' },
+    { url: 'https://shop.example.com/a.jpg', alt: 'a', logo: false, where: 'レイアウト（トップ）' },
+    { url: 'https://shop.example.com/b.jpg', alt: 'b', logo: false, where: 'サイドバー・レイアウト（記事）' },
+    { url: 'https://shop.example.com/c.jpg', alt: 'c', logo: false, where: 'レイアウト（記事）' },
+  ]);
   const checked = await sample();
   const views = pageViews(checked);
   assert.deepEqual(views.map((v) => v.kind), ['front', 'single', 'page', 'list']);
@@ -374,62 +401,187 @@ test('the imports taken together, and whether they make the top page', () => {
   assert.equal(contentTotals([{ counts: {}, items: [{ id: 'top', action: 'exists' }] }]).top, false);
 });
 
-test('the preview of each kind: the header and footer, the top page\'s body, a note for the layouts to come', async () => {
+test('the preview of each kind: the header and footer around the layout of its kind, or the fixed look and why', async () => {
   const plan = planOf(await sample());
-  assert.equal(previewParts(plan, 'front').main, plan.drafts.top);
-  const single = previewParts(plan, 'single');
-  assert.equal(single.main, null);
-  assert.match(single.note, /記事のレイアウトは次の版で反映します/);
-  assert.match(previewParts(plan, 'page').note, /ページのレイアウト/);
-  assert.match(previewParts({ drafts: { ...plan.drafts, top: null } }, 'front').note, /作成していません/);
+  const at = (kind) => previewParts(plan, kind);
+  assert.deepEqual(['front', 'single', 'list'].map((k) => [at(k).kind, at(k).main]), [['front', plan.drafts.front], ['post', plan.drafts.post], ['posts', plan.drafts.posts]]);
+  assert.deepEqual(at('single').sidebars, plan.drafts.sidebars);
+  assert.equal(at('single').content, '記事の本文');
+  // No page layout (the theme's page is its body alone): the fixed look, and why.
+  assert.equal(at('page').main, null);
+  assert.match(at('page').explain, /^ページのレイアウト：元のテーマの固定ページは本文だけのため/);
+  assert.match(at('page').note, /ページの本文/);
+  // No top page's layout: the page's, as the server does.
+  const noFront = previewParts({ ...plan, drafts: { ...plan.drafts, front: null, page: 'P' } }, 'front');
+  assert.equal(noFront.main, 'P');
+  assert.match(noFront.explain, /ページのレイアウトで表示しています/);
+  assert.match(previewParts({ ...plan, drafts: { ...plan.drafts, front: null } }, 'front').explain, /^トップページのレイアウト：/);
 });
 
-const part = (area, action, now, more = {}) => ({ id: { header: 'part-header', footer: 'part-footer', top: 'top' }[area], area, action, now, ...more });
+test('the preview drawn as the server writes a page in its layout: the sidebar in place of its Part, the boxes it fills as frames', async () => {
+  const { createRenderer } = await import('../source/js/render.mjs');
+  const { createTemplates } = await import('../source/js/templates.mjs');
+  const { createParts } = await import('../source/js/parts.mjs');
+  const plan = planOf(await sample());
+  const renderer = createRenderer(schema, defaults, read('../source/render/base.css'));
+  const sheet = renderer.stylesheet({ forms: true, layout: true });
+  assert.ok(sheet.length > renderer.stylesheet({ forms: true }).length, 'the layouts\' styles (Aside, sizes) are in');
+  for (const kind of ['front', 'single', 'list']) {
+    const parts = previewParts(plan, kind);
+    const defs = Object.fromEntries(parts.sidebars.map((s) => [s.name, fmt.parse(s.source)]));
+    const options = { inert: true, parts: defs, partsLenient: true, layoutLabel: core.frameWords, contentHtml: `<p class="wpi-preview-main">${parts.content}</p>` };
+    const doc = core.previewDocument(parts, { fragment: (src) => renderer.renderFragment(fmt.parse(src), '  ', options), stylesheet: sheet });
+    assert.ok(doc.startsWith('<!doctype html><html lang="ja"><head><meta http-equiv="Content-Security-Policy"'), kind);
+    assert.ok(!/<script|<link|<Part|<Content/i.test(doc), kind);
+    if (kind === 'list') {
+      assert.match(doc, /（ここに記事の一覧が入ります）/);
+      assert.ok(!doc.includes('wpi-preview-main">'), 'a list has no body of its own');
+    } else {
+      assert.match(doc, new RegExp(`<p class="wpi-preview-main">${parts.content}</p>`));
+      // The sidebar, expanded as the server expands it: its words, in the layout's Aside.
+      const side = fmt.parse(plan.drafts.sidebars[0].source);
+      const expanded = createParts(schema).expandParts(createTemplates(schema).expandTemplate(fmt.parse(parts.main), POST_BODY), defs);
+      assert.ok(!JSON.stringify(expanded).includes('"type":"Part"'));
+      assert.ok(side.children.length > 0 && doc.includes('<aside'), kind);
+      assert.match(doc, /最近の記事|カテゴリー|アーカイブ|サイドバー/, kind);
+    }
+    if (kind === 'single') assert.match(doc, /2026年12月11日（見本の日付）/);
+  }
+});
+
+const IDS = { header: 'part-header', footer: 'part-footer', top: 'top', post: 'part-post', posts: 'part-posts', page: 'part-page', front: 'part-front' };
+const part = (area, action, now, more = {}) => ({ id: IDS[area], area, action, now, ...more });
+// A sidebar as the server's check names it (area "part").
+const side = (name, action, now, more = {}) => ({ id: `part-${name}`, area: 'part', name, label: 'サイドバー', action, now, ...more });
+const NONE = { state: 'none', revision: null };
+// Drafts with a sidebar: the post's layout uses it, the list's does not.
+const SIDE_DRAFTS = {
+  header: 'h', footer: 'f', post: '<Content />\n<Aside>\n  <Part name="sidebar" />\n</Aside>\n', posts: '<PostList />\n', page: null, front: null,
+  sidebars: [{ name: 'sidebar', label: 'サイドバー', source: 's', page: 'single-1280' }],
+};
 
 test('the drafts to choose: made, replaced without asking, replaced only when chosen, the same, refused, not made', () => {
-  const drafts = { header: 'h', footer: 'f', top: null };
+  const drafts = { header: 'h', footer: 'f', post: null, posts: null, page: null, front: null, sidebars: [] };
   const choices = draftChoices([
-    part('header', 'create', { state: 'none', revision: null }),
+    part('header', 'create', NONE),
     part('footer', 'replace', { state: 'draft', revision: 3 }, { confirm: true }),
-    part('top', 'none', { state: 'untouched', revision: 0 }),
-  ], drafts);
-  assert.deepEqual(choices.map((c) => [c.area, c.can, c.checked, c.confirm]), [['header', true, true, false], ['footer', true, false, true], ['top', false, false, false]]);
+  ], drafts, '', { post: '元のテーマの記事は本文だけのため、作成していません（今の WebGenEngine の形のままです）。' });
+  assert.deepEqual(choices.map((c) => [c.area, c.can, c.checked, c.confirm]), [['header', true, true, false], ['footer', true, false, true], ['post', false, false, false], ['posts', false, false, false], ['page', false, false, false], ['front', false, false, false]]);
   assert.match(choices[1].reason, /インポート前の下書き/);
-  assert.match(choices[2].reason, /作成していません/);
   assert.equal(choices[1].line, '今のフッター：下書きがあります（公開していません）。');
-  const more = draftChoices([part('header', 'same', { state: 'draft', revision: 1 }), part('footer', 'refused', { state: 'none', revision: null }, { message: '断りの文。' }), part('top', 'replace', { state: 'untouched', revision: 0 }, { confirm: false })], { header: 'h', footer: 'f', top: 't' });
-  assert.deepEqual(more.map((c) => [c.can, c.checked]), [[false, false], [false, false], [true, true]]);
+  // A layout not made says why (the conversion's report: layout-plain, layout-same, no-content…).
+  assert.match(choices[2].reason, /本文だけのため、作成していません/);
+  assert.equal(choices[3].reason, 'レイアウト（記事一覧）は作成していません。');
+  const more = draftChoices([part('header', 'same', { state: 'draft', revision: 1 }), part('footer', 'refused', NONE, { message: '断りの文。' })], drafts);
+  assert.deepEqual(more.slice(0, 2).map((c) => [c.can, c.checked]), [[false, false], [false, false]]);
   assert.equal(more[1].reason, '断りの文。');
   assert.equal(nowWords('top', { state: 'published' }), '今のトップページ：公開中です。');
+  assert.equal(nowWords('post', { state: 'untouched' }), '今のレイアウト（記事）：作成したときのまま（何も入力されていません）。');
 });
 
-test('what is written: as the check saw it, stopped when someone changed a part since, but the top page this import made', () => {
-  const drafts = { header: 'h', footer: 'f', top: 't' };
-  const seen = [part('header', 'create', { state: 'none', revision: null }), part('footer', 'replace', { state: 'draft', revision: 2 }, { confirm: true }), part('top', 'create', { state: 'none', revision: null })];
-  const all = new Set(['header', 'footer', 'top']);
-  const ok = writePlan(seen, seen, drafts, all);
-  assert.deepEqual(ok, { ok: true, sources: drafts, expected: { 'part-header': null, 'part-footer': 2, top: null }, confirm: ['part-footer'], count: 3 });
-  const some = writePlan(seen, seen, drafts, new Set(['header']));
-  assert.deepEqual(some.sources, { header: 'h', footer: null, top: null });
-  assert.deepEqual(some.expected, { 'part-header': null });
-  // The footer saved by another screen since the check: nothing written.
-  const moved = writePlan(seen, [seen[0], part('footer', 'replace', { state: 'draft', revision: 3 }, { confirm: true }), seen[2]], drafts, all);
+test('a layout and the sidebar it uses: chosen together; a sidebar that cannot be written keeps the layout from being written', () => {
+  const ok = draftChoices([part('post', 'create', NONE), part('posts', 'create', NONE), side('sidebar', 'create', NONE)], SIDE_DRAFTS);
+  const post = ok.find((c) => c.area === 'post');
+  assert.deepEqual([post.can, post.checked], [true, true]);
+  assert.match(post.reason, /^レイアウト（記事）の下書きを作成します（公開はしません）。サイドバー（共通パーツ「サイドバー」。ソースでの名前：sidebar）の下書きも作成します。$/);
+  assert.equal(ok.find((c) => c.area === 'posts').reason, 'レイアウト（記事一覧）の下書きを作成します（公開はしません）。');
+  for (const [sidebar, why] of [
+    [side('sidebar', 'refused', NONE, { message: 'このサイトでは、共通パーツを作成できません。' }), /作成できないため、このレイアウトも作成できません。このサイトでは、共通パーツを作成できません。/],
+    [side('sidebar', 'replace', { state: 'draft', revision: 2 }, { confirm: true }), /名前を決められませんでした/],
+    [null, /確認できませんでした/],
+  ]) {
+    const c = draftChoices([part('post', 'create', NONE), ...(sidebar ? [sidebar] : [])], SIDE_DRAFTS).find((x) => x.area === 'post');
+    assert.deepEqual([c.can, c.checked], [false, false]);
+    assert.match(c.reason, why);
+  }
+  // A part of that name, even one never saved since it was made (a part is made with its words): never
+  // replaced (the screen renames the sidebar; still there after the rounds, the layout waits). The same: kept.
+  const untouched = draftChoices([part('post', 'create', NONE), side('sidebar', 'replace', { state: 'untouched', revision: 0 }, { confirm: false })], SIDE_DRAFTS)[2];
+  assert.deepEqual([untouched.can, untouched.checked], [false, false]);
+  assert.match(untouched.reason, /名前を決められませんでした/);
+  assert.match(draftChoices([part('post', 'create', NONE), side('sidebar', 'same', { state: 'published', revision: 1 })], SIDE_DRAFTS)[2].reason, /今の下書きと同じ内容です/);
+});
+
+test('a sidebar whose name the site has: the next name, the layouts written so; the same zip again keeps the name it got', () => {
+  const tried = new Set();
+  // "sidebar" is someone's part (they wrote in it); "sidebar-2" a plugin's.
+  const first = core.renameSidebars(SIDE_DRAFTS, [side('sidebar', 'replace', { state: 'draft', revision: 4 }, { confirm: true })], tried);
+  assert.equal(first.renamed, 1);
+  assert.deepEqual(first.drafts.sidebars.map((s) => [s.name, s.from]), [['sidebar-2', 'sidebar']]);
+  assert.match(first.drafts.post, /<Part name="sidebar-2" \/>/);
+  assert.equal(SIDE_DRAFTS.post.includes('sidebar-2'), false, 'the drafts given are not changed');
+  const doc = fmt.parse(first.drafts.post);
+  assert.equal(fmt.serializeCanonical(doc), first.drafts.post);
+  const second = core.renameSidebars(first.drafts, [side('sidebar-2', 'refused', NONE, { reason: 'part-plugin', message: 'x' })], tried);
+  assert.deepEqual(second.drafts.sidebars.map((s) => [s.name, s.from]), [['sidebar-3', 'sidebar']]);
+  assert.match(second.drafts.post, /<Part name="sidebar-3" \/>/);
+  // Free, or the same as its draft (the same zip again): kept.
+  for (const p of [side('sidebar-3', 'create', NONE), side('sidebar-3', 'same', { state: 'published', revision: 1 })]) {
+    assert.equal(core.renameSidebars(second.drafts, [p], tried).renamed, 0, p.action);
+  }
+  // A part of that name never saved since it was made: renamed too (a part is made with its words, by
+  // 「共通パーツとして保存…」, unlike the header; PageStore::load leaves draft_saved_at null).
+  const kept = core.renameSidebars(second.drafts, [side('sidebar-3', 'replace', { state: 'untouched', revision: 0 }, { confirm: false })], tried);
+  assert.deepEqual(kept.drafts.sidebars.map((s) => s.name), ['sidebar-4']);
+  const words = draftChoices([part('post', 'create', NONE), side('sidebar-3', 'create', NONE)], second.drafts).find((c) => c.area === 'post').reason;
+  assert.match(words, /ソースでの名前：sidebar-3。同じ名前「sidebar」の共通パーツがすでにあるため/);
+  // Not a layout's own part refused by another reason: not renamed (said as the sidebar refused).
+  assert.equal(core.renameSidebars(SIDE_DRAFTS, [side('sidebar', 'refused', NONE, { reason: 'invalid' })]).renamed, 0);
+  assert.equal(core.RENAME_ROUNDS, 5);
+  // The name to show, as the server takes a part's (Api::partLabelOk: one line, 1–40 characters).
+  assert.equal(core.partLabel('  ウィジェット\n エリア\t'), 'ウィジェット エリア');
+  assert.equal(core.partLabel(''), 'サイドバー');
+  const long = core.partLabel('𠮷'.repeat(50));
+  assert.equal([...long].length, 40);
+  assert.ok(long.endsWith('…'));
+});
+
+test('what is written: as the check saw it, stopped when someone changed a part, a layout or a sidebar since', () => {
+  const seen = [part('header', 'create', NONE), part('footer', 'replace', { state: 'draft', revision: 2 }, { confirm: true }), part('post', 'create', NONE), part('posts', 'create', NONE), side('sidebar', 'create', NONE)];
+  const all = new Set(['header', 'footer', 'post', 'posts']);
+  const ok = writePlan(seen, seen, SIDE_DRAFTS, all);
+  assert.deepEqual(ok, {
+    ok: true,
+    sources: { header: 'h', footer: 'f', post: SIDE_DRAFTS.post, posts: SIDE_DRAFTS.posts, page: null, front: null, parts: [{ name: 'sidebar', label: 'サイドバー', source: 's' }] },
+    expected: { 'part-header': null, 'part-footer': 2, 'part-post': null, 'part-posts': null, 'part-sidebar': null },
+    confirm: ['part-footer'],
+    count: 5,
+  });
+  // The list's layout only: no sidebar sent.
+  const some = writePlan(seen, seen, SIDE_DRAFTS, new Set(['posts']));
+  assert.deepEqual(some.sources.parts, []);
+  assert.deepEqual(some.expected, { 'part-posts': null });
+  // The footer, or the sidebar, saved by another screen since the check: nothing written.
+  const moved = writePlan(seen, [seen[0], part('footer', 'replace', { state: 'draft', revision: 3 }, { confirm: true }), ...seen.slice(2)], SIDE_DRAFTS, all);
   assert.equal(moved.ok, false);
   assert.match(moved.why, /ほかの画面でフッターが変更されました/);
-  // The top page made by this import's posts and pages (WordPress's front page, as WpImport makes a
-  // page: revision 0, nobody wrote in it): replaced, as chosen.
-  const fresh = [seen[0], seen[1], part('top', 'replace', { state: 'untouched', revision: 0 }, { confirm: false })];
-  assert.equal(writePlan(seen, fresh, drafts, all).ok, false);
-  const made = writePlan(seen, fresh, drafts, all, true);
-  assert.equal(made.ok, true);
-  assert.deepEqual(made.expected, { 'part-header': null, 'part-footer': 2, top: 0 });
-  assert.deepEqual(made.confirm, ['part-footer']);
+  const sideMoved = writePlan(seen, [...seen.slice(0, 4), side('sidebar', 'replace', { state: 'draft', revision: 0 }, { confirm: true })], SIDE_DRAFTS, all);
+  assert.match(sideMoved.why, /ほかの画面で共通パーツ「サイドバー」が変更されました/);
   // The same by now: not sent; refused: said.
-  const same = writePlan(seen, [part('header', 'same', { state: 'none', revision: null }), seen[1], seen[2]], drafts, all);
+  const same = writePlan(seen, [part('header', 'same', NONE), ...seen.slice(1, 4), side('sidebar', 'same', NONE)], SIDE_DRAFTS, all);
   assert.equal(same.sources.header, null);
-  assert.equal(same.count, 2);
-  assert.equal(writePlan(seen, [seen[0], seen[1], part('top', 'refused', { state: 'none', revision: null }, { message: 'だめ。' })], drafts, all).why, 'だめ。');
-  assert.equal(writePlan(seen, [], drafts, all).ok, false);
+  assert.deepEqual(same.sources.parts, []);
+  assert.equal(same.count, 3);
+  assert.equal(writePlan(seen, [...seen.slice(0, 4), side('sidebar', 'refused', NONE, { message: 'だめ。' })], SIDE_DRAFTS, all).why, 'だめ。');
+  assert.equal(writePlan(seen, [], SIDE_DRAFTS, all).ok, false);
+});
+
+test('the top page\'s body: WordPress\'s front page\'s (the import of the posts and pages), never sent from here', () => {
+  // The check of the posts and pages says where WordPress's front page goes (WpImport's notes).
+  const became = { items: [{ id: 'top', action: 'create', title: 'ようこそ', notes: [{ kind: 'became-top' }] }] };
+  const page = { items: [{ id: 'post-1', action: 'create', title: 'x', notes: [] }, { id: 'home', action: 'create', title: 'ホーム', notes: [{ kind: 'front-page' }] }] };
+  assert.deepEqual(core.frontPageOf([became]), { kind: 'top', id: 'top', title: 'ようこそ' });
+  assert.deepEqual(core.frontPageOf([{ items: [] }, page]), { kind: 'page', id: 'home', title: 'ホーム' });
+  assert.equal(core.frontPageOf([{ items: [{ id: 'home', action: 'exists', notes: [] }] }]), null);
+  assert.match(core.frontPageWords(core.frontPageOf([became])), /^トップページの本文は、記事とページのインポートで WordPress のトップページから作成します。$/);
+  const words = core.frontPageWords(core.frontPageOf([page]));
+  assert.match(words, /ページ「ホーム」に作成します。トップページに使うには、エディタでページ「ホーム」の「ソース」を開いて内容をコピーし、トップページの「ソース」に貼り付けてください。$/);
+  assert.match(core.frontPageWords(core.frontPageOf([page]), true), /ページ「ホーム」に作成しました。/);
+  assert.equal(core.frontPageWords(null), '');
+  // Nothing of the top page in what is sent, whatever is chosen.
+  const drafts = { ...SIDE_DRAFTS, top: 't' };
+  assert.ok(!('top' in sourcesOf(drafts)));
+  assert.ok(!('top' in sourcesOf(drafts, new Set(['top', 'header']))));
 });
 
 test('the major plugins\' data: Yoast SEO with the posts and pages, Contact Form 7 and ACF later', async () => {
@@ -495,7 +647,8 @@ test('M1: the converted preview is a sandboxed frame (allow-same-origin only) un
   assert.match(frames[0], /sandbox: PREVIEW_SANDBOX/);
   assert.match(frames[0], /inert: true/);
   const writes = [...screen.matchAll(/srcdoc = ([^;]+);/g)].map((m) => m[1].trim());
-  assert.deepEqual(writes.sort(), ['PREVIEW_FAILED', 'previewDocument(parts, { fragment, stylesheet: renderer.stylesheet({ forms: true }) })'].sort());
+  // (E3b: the layouts' styles too.)
+  assert.deepEqual(writes.sort(), ['PREVIEW_FAILED', 'previewDocument(parts, { fragment, stylesheet: renderer.stylesheet({ forms: true, layout: true }) })'].sort());
 });
 
 test('L1: a page of thousands of marks is refused before the conversion, which then ends at once', { timeout: 60_000 }, async () => {
@@ -546,32 +699,26 @@ test('I1: only the keys of the theme the conversion sets are taken from the hand
   for (const key of ['color.primary', 'color.on-inverse', 'fontSize.lg', 'width.narrow', 'radius', 'breakpoint', 'decor.header', 'decor.heading2', 'decor.heading3', 'font.lineHeight']) assert.notEqual(handedTheme(raw(key), now), null, key);
 });
 
-test('I7: the top page this import made is replaced without asking only while it is as the import made it', () => {
-  const drafts = { header: 'h', footer: 'f', top: 't' };
-  const all = new Set(['top']);
-  const seen = [part('top', 'create', { state: 'none', revision: null })];
-  // As WpImport makes a page: revision 0, nobody wrote in it.
-  assert.equal(writePlan(seen, [part('top', 'replace', { state: 'untouched', revision: 0 }, { confirm: false })], drafts, all, true).ok, true);
-  // Written in by another screen just after the import: stopped (checked again, it asks first).
-  for (const now of [{ state: 'draft', revision: 1 }, { state: 'untouched', revision: 1 }, { state: 'published', revision: 0 }]) {
-    const r = writePlan(seen, [part('top', 'replace', now, { confirm: now.state !== 'untouched' })], drafts, all, true);
-    assert.equal(r.ok, false, JSON.stringify(now));
-    assert.match(r.why, /ほかの画面でトップページが変更されました/);
-  }
-});
-
-test('I2: the server takes for these drafts only the parts the conversion makes', () => {
-  // The list the server holds (WpThemeParts::SOURCE_COMPONENTS), and every part the conversion made of
-  // every sample (the header, the footer and the top page): each of the latter is in the former.
+test('I2: the server takes for these drafts only the parts the conversion makes (a layout\'s own parts in layouts only)', () => {
+  // The lists the server holds (WpThemeParts::SOURCE_COMPONENTS for the header, the footer and the
+  // sidebars; with LAYOUT_COMPONENTS for the layouts), and every part the conversion made of every
+  // sample: each of the latter is in the former. (The conversion makes parts from its roles too, not
+  // only by name in its code: the samples, not a search of the code, bind the lists.)
   const php = read('../server/WpThemeParts.php');
-  const m = /const SOURCE_COMPONENTS = \[([^\]]*)\]/.exec(php);
-  assert.ok(m, 'WpThemeParts::SOURCE_COMPONENTS');
-  const allowed = new Set([...m[1].matchAll(/'([A-Za-z]+)'/g)].map((x) => x[1]));
-  for (const risky of ['Html', 'Embed', 'Form', 'Field', 'Submit', 'Collection', 'Part', 'Content', 'PostTitle']) assert.ok(!allowed.has(risky), risky);
+  const list = (name) => {
+    const m = new RegExp(`const ${name} = \\[([^\\]]*)\\]`).exec(php);
+    assert.ok(m, `WpThemeParts::${name}`);
+    return new Set([...m[1].matchAll(/'([A-Za-z]+)'/g)].map((x) => x[1]));
+  };
+  const allowed = list('SOURCE_COMPONENTS');
+  const inLayouts = new Set([...allowed, ...list('LAYOUT_COMPONENTS')]);
+  for (const risky of ['Html', 'Embed', 'Form', 'Field', 'Submit', 'Collection', 'Part', 'Content', 'PostTitle', 'Aside']) assert.ok(!allowed.has(risky), risky);
+  for (const risky of ['Html', 'Embed', 'Form', 'Field', 'Submit', 'Collection']) assert.ok(!inLayouts.has(risky), risky);
   const used = new Set();
-  const walkTypes = (n) => {
-    if (n.type !== 'text' && n.type !== 'comment' && n.type !== 'document') used.add(n.type);
-    for (const k of n.children ?? []) walkTypes(k);
+  const usedInLayouts = new Set();
+  const walkTypes = (n, into = used) => {
+    if (n.type !== 'text' && n.type !== 'comment' && n.type !== 'document') into.add(n.type);
+    for (const k of n.children ?? []) walkTypes(k, into);
   };
   const { cases } = JSON.parse(read('../source/fixtures/classic-theme/cases.json'));
   for (const c of cases) {
@@ -579,8 +726,13 @@ test('I2: the server takes for these drafts only the parts the conversion makes'
     const data = { manifest: c.files.manifest ? at(c.files.manifest) : null, site: c.files.site ? at(c.files.site) : null, menus: c.files.menus ? at(c.files.menus) : null, widgets: c.files.widgets ? at(c.files.widgets) : null, pages: {} };
     for (const [name, f] of Object.entries(c.files.pages)) data.pages[name] = at(f);
     const r = inferClassicTheme(data, { schema, defaults, fonts, date: DATE });
-    for (const src of [r.header?.source, r.footer?.source, r.top?.source]) if (src) walkTypes(fmt.parse(src));
+    for (const src of [r.header?.source, r.footer?.source, r.top?.source, ...(r.sidebars ?? []).map((s) => s.source)]) if (src) walkTypes(fmt.parse(src));
+    for (const l of Object.values(r.layouts ?? {})) if (l) walkTypes(fmt.parse(l.source), usedInLayouts);
   }
   assert.ok(used.size >= 8, [...used].join(' '));
   assert.deepEqual([...used].filter((t) => !allowed.has(t)), []);
+  // The samples' layouts use the layouts' own parts (each in the list, none unused by them all but
+  // those the conversion places by role only on pages the samples do not have).
+  assert.ok(['Content', 'Aside', 'Part', 'PostList'].every((t) => usedInLayouts.has(t)), [...usedInLayouts].join(' '));
+  assert.deepEqual([...usedInLayouts].filter((t) => !inLayouts.has(t)), []);
 });

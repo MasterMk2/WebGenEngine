@@ -102,6 +102,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-redirects.php
       - name: Update tests (signed releases, the switch, the trial, the rollbacks)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-update.php
+      - name: Portable SQL tests (statements written for MySQL too give on SQLite what they gave)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-sql-portable.php
       - name: Entries parse
         run: php -l packages/server/trusted-front.php && php -l packages/server/router.php && php -l packages/server/standalone-entry.php && php -l tools/build-rental.php && php -l tools/build-installer.php && php -l tools/installer.php && php -l tools/build-update.php
 

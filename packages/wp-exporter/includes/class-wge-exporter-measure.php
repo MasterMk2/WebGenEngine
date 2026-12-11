@@ -40,8 +40,13 @@ class WGE_Exporter_Measure {
 	/** The measuring's arguments (and the former ones), never left in what WordPress reads of the request. */
 	const ARGS = array( 'wge_measure', '_wpnonce', 'wge_frame' );
 
+	/** Cookies of a signed-in user (or of one who commented, or opened a protected post), by their names' start. */
+	const SIGNED_IN = array( 'wordpress_', 'wp-settings-', 'wp-postpass_', 'comment_author_' );
+
 	/** @var string|null The mark of the frame being measured, once its cookie is checked. */
 	private static $frame = null;
+	/** @var array The values of the frame's two metas (head, end), given to the screen with the mark. */
+	private static $says = array( 'head' => '', 'end' => '' );
 	/** @var bool Whether the user was set to someone while the frame was measured. */
 	private static $spoiled = false;
 	/** @var bool Whether the page said, in its head, that it is measured. */
@@ -55,25 +60,33 @@ class WGE_Exporter_Measure {
 	}
 
 	/**
-	 * The frame's address of a page (the screen's request, checked: WGE_Exporter::ajax()): the page's
-	 * address with a mark for one request; the cookie that goes with it is set in this answer.
+	 * The frame of a page (the screen's request, checked: WGE_Exporter::ajax()): array( 'url' => the
+	 * page's address with a mark for one request, 'head' and 'end' => the values the page's two metas
+	 * will carry, new for each frame ); the cookie that goes with the mark is set in this answer. The
+	 * screen takes a page only when its metas carry these values (a meta a post carries cannot).
 	 *
 	 * @param string $url The page's address.
-	 * @return string
+	 * @return array
 	 */
 	public static function frame( $url ) {
 		$mark   = bin2hex( random_bytes( 16 ) );
 		$secret = bin2hex( random_bytes( 32 ) );
+		$says   = array(
+			'head' => bin2hex( random_bytes( 12 ) ),
+			'end'  => bin2hex( random_bytes( 12 ) ),
+		);
 		set_transient(
 			self::FRAME . '_' . $mark,
 			array(
 				'user'   => get_current_user_id(),
 				'secret' => hash( 'sha256', $secret ),
+				'head'   => $says['head'],
+				'end'    => $says['end'],
 			),
 			self::FRAME_LIFE
 		);
 		self::cookie( self::FRAME . '_' . $mark, $secret, time() + self::FRAME_LIFE );
-		return add_query_arg( self::FRAME, $mark, remove_query_arg( self::ARGS, $url ) );
+		return array( 'url' => add_query_arg( self::FRAME, $mark, remove_query_arg( self::ARGS, $url ) ) ) + $says;
 	}
 
 	/**
@@ -174,7 +187,54 @@ class WGE_Exporter_Measure {
 			self::cookie( $name, '', time() - 3600 );
 		}
 		self::$frame = $mark;
+		self::$says  = array(
+			'head' => isset( $data['head'] ) ? (string) $data['head'] : '',
+			'end'  => isset( $data['end'] ) ? (string) $data['end'] : '',
+		);
+		// From here nothing of the request says who the user was: a plugin that reads the log-in cookie
+		// itself (wp_validate_auth_cookie()) finds no one.
+		self::forget_signed_in();
 		return true;
+	}
+
+	/**
+	 * The cookies of a signed-in user taken out of $_COOKIE and of the cookies' header: the log-in ones
+	 * (AUTH_COOKIE, SECURE_AUTH_COOKIE, LOGGED_IN_COOKIE, and the test, user and password ones, by their
+	 * constants and by WordPress's names), the user's settings, a protected post's password, a commenter's.
+	 */
+	private static function forget_signed_in() {
+		$names = array();
+		foreach ( array( 'AUTH_COOKIE', 'SECURE_AUTH_COOKIE', 'LOGGED_IN_COOKIE', 'TEST_COOKIE', 'USER_COOKIE', 'PASS_COOKIE' ) as $constant ) {
+			if ( defined( $constant ) ) {
+				$names[] = (string) constant( $constant );
+			}
+		}
+		$signed = static function ( $name ) use ( $names ) {
+			$name = trim( (string) $name );
+			if ( in_array( $name, $names, true ) ) {
+				return true;
+			}
+			foreach ( self::SIGNED_IN as $start ) {
+				if ( 0 === strpos( $name, $start ) ) {
+					return true;
+				}
+			}
+			return false;
+		};
+		foreach ( array_keys( $_COOKIE ) as $name ) {
+			if ( $signed( $name ) ) {
+				unset( $_COOKIE[ $name ] );
+			}
+		}
+		if ( isset( $_SERVER['HTTP_COOKIE'] ) && is_string( $_SERVER['HTTP_COOKIE'] ) ) {
+			$kept = array();
+			foreach ( explode( ';', $_SERVER['HTTP_COOKIE'] ) as $pair ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+				if ( ! $signed( explode( '=', $pair, 2 )[0] ) ) {
+					$kept[] = $pair;
+				}
+			}
+			$_SERVER['HTTP_COOKIE'] = ltrim( implode( ';', $kept ) );
+		}
 	}
 
 	/** A mark without its cookie, to a user who may export: refused, never measured as them. */
@@ -227,6 +287,7 @@ class WGE_Exporter_Measure {
 		foreach ( $_SERVER as $key => $value ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
 			$_SERVER[ $key ] = self::forget_in( (string) $key, $value );
 		}
+		self::forget_signed_in();
 	}
 
 	/**
@@ -316,15 +377,16 @@ class WGE_Exporter_Measure {
 			PHP_INT_MAX
 		);
 		// For the export screen: the page was written in measuring, as a visitor's, from its head to the end
-		// of its footer (the screen takes a page with both, and only then). Neither is written once the user
-		// was set to someone on the way (watch()); the end only after the head. A theme that does not call
-		// wp_footer() gives pages that are not measured.
+		// of its footer (the screen takes a page with both, carrying the values it was given with the mark,
+		// the first in the head and the second in the body, and only then). Neither is written once the
+		// user was set to someone on the way (watch()); the end only after the head. A theme that does not
+		// call wp_footer() gives pages that are not measured.
 		add_action(
 			'wp_head',
 			static function () {
-				if ( self::visitor_all_along() ) {
+				if ( '' !== self::$says['head'] && self::visitor_all_along() ) {
 					self::$headed = true;
-					echo '<meta name="wge-measure" content="1">' . "\n";
+					echo '<meta name="wge-measure" content="' . esc_attr( self::$says['head'] ) . '">' . "\n";
 				}
 			},
 			0
@@ -332,8 +394,8 @@ class WGE_Exporter_Measure {
 		add_action(
 			'wp_footer',
 			static function () {
-				if ( self::$headed && self::visitor_all_along() ) {
-					echo '<meta name="wge-measure-end" content="1">' . "\n";
+				if ( self::$headed && '' !== self::$says['end'] && self::visitor_all_along() ) {
+					echo '<meta name="wge-measure-end" content="' . esc_attr( self::$says['end'] ) . '">' . "\n";
 				}
 			},
 			PHP_INT_MAX

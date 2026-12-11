@@ -1,6 +1,6 @@
 # MySQL・MariaDB への対応（D13）v0
 
-- 状態: 設計 v0（2026-12-11）。コードは変えていない。持ち主の判断を待つことがある（§7）
+- 状態: 設計 v0（2026-12-11）。持ち主の決定（2026-12-12）は §7.1。実装の進み具合は §6
 - 元にした決定:
   - 要件 D13：SQLite が既定。pdo_sqlite が無いか古すぎる環境では、インストーラーが MySQL/MariaDB に切り替える。データベースの作成を必須にしない。スキーマは SQLite 3.26 で動く範囲
   - 要件 §5（依存は同梱、PHP 8.3 以上）・R6（公開側で PHP を動かさない）・R7（FTP で 1 ファイル、決まったフォルダのコピーで移設）
@@ -13,9 +13,10 @@
 - **方式：薄い方言の層（§2）。**
   - SQL は今の SQLite の書き方のまま書く。MySQL のときだけ、PDO を継いだクラスが決まった形の SQL を読み替える
   - SQLite のときは今と同じ素の PDO で、層を通らない。依存は増やさない
-- **型：SQLite の `TEXT` は MySQL ではバイト列（`VARBINARY`・`LONGBLOB`）、`INTEGER` は `BIGINT`（§3.3）。**
-  - 比べ方・並べ方・末尾の空白の扱いが SQLite と同じになることを確かめた
-  - MySQL 8 と MariaDB で照合順序の名前が違う問題にも、文字コードの設定にも左右されない
+- **型：SQLite の `TEXT` は MySQL では utf8mb4 の文字の型（`VARCHAR`・`LONGTEXT`）、`INTEGER` は `BIGINT`（§3.3）。**
+  - 照合順序は、末尾の空白を区別する 2 進のもの：MySQL は `utf8mb4_0900_bin`（8.0.17 から）、MariaDB は `utf8mb4_nopad_bin`（10.2.2 から）。持ち主の決定（§7.1。phpMyAdmin で読みやすいため）
+  - MariaDB 11.8 の `utf8mb4_nopad_bin` で、比べ方・並べ方・末尾の空白・大小の区別が SQLite と同じになることを確かめた（§8.5）。正しくない UTF-8 のバイトを入れられないことだけが違う
+  - バイト列（`VARBINARY`・`LONGBLOB`）は選ばなかった案として §3.3 に残す
 - **書き込みは「データベース 1 つにつき書き手 1 人」を再現する（§2.5）。**
   - 錠の行を、トランザクションの中のどの読み取りよりも前に取る
   - トランザクションの外の 1 文の書き込みも、同じ錠を取る
@@ -55,12 +56,12 @@
 |---|---|---|---|---|
 | `CREATE TABLE IF NOT EXISTS` | 48 表 | Accounts 7・PageStore 6・Api 4 ほか 22 ファイル | §3.3 の型で読み替える | 層（§2.3・§2.4） |
 | `ALTER TABLE … ADD COLUMN`（開くたびの列の追加） | 5 | PageStore 2・Editions・Notices・WpImport | 設置・更新のときに最新の形で作る。**`page_meta.path` は `ALTER` にしか無い**ので、`CREATE` の文だけを読むと漏れる（§8.1） | 層（§2.4） |
-| `TEXT` の主キー・一意・索引・参照の列 | 45 列 | ほぼ全部の表 | `VARBINARY(n)`。長さは §3.4 | 層 |
-| ほかの `TEXT`（本文・版・JSON など） | 95 列 | `versions.source`・`pages.draft_source` など | `LONGBLOB`（MySQL の `TEXT` は 64KB まで） | 層 |
+| `TEXT` の主キー・一意・索引・参照の列 | 45 列 | ほぼ全部の表 | `VARCHAR(n)`（utf8mb4・§3.3 の照合順序）。長さと、索引に入らない 3 列の扱いは §3.4 | 層 |
+| ほかの `TEXT`（本文・版・JSON など） | 95 列 | `versions.source`・`pages.draft_source` など | `LONGTEXT`（MySQL の `TEXT` は 64KB まで） | 層 |
 | `INTEGER`（時刻はミリ秒） | 107 列 | 全表 | `BIGINT`（`INT` ではミリ秒があふれて誤り 1264。§8.2 P11） | 層 |
 | `INTEGER PRIMARY KEY`・`AUTOINCREMENT` | 14・4 | Accounts・Design・FormNotices ほか | `BIGINT AUTO_INCREMENT`（12 表）。`CHECK (id = 1)` の 1 行だけの表（`design_draft`・`form_notify`）には付けない（付けると誤り 1901） | 層 |
 | 部分索引 `… WHERE state = 'live'` | 1 | Editions（公開中は 1 行だけ） | 生成列＋一意索引（確かめた） | 層 |
-| `CHECK (…)` | 7 | Editions 2・Passkeys 2 ほか | そのまま。MariaDB 10.2 以上・MySQL 8.0.16 以上で効く（MariaDB で確かめた） | 層 |
+| `CHECK (…)` | 7 | Editions 2・Passkeys 2 ほか | そのまま。MariaDB 10.2 以上・MySQL 8.0.16 以上で効く（MariaDB で確かめた。対象の版は §7.1 で MySQL 8.0.17 以上） | 層 |
 | 列の中の `REFERENCES`・`ON DELETE CASCADE` | 文 14（制約 15）・5 | PageStore 4・Api 4・Accounts 3 ほか | 表の `FOREIGN KEY` にして出す。MySQL 8.0 は列の中の `REFERENCES` を読み捨てる、と資料にある（未確認） | 層 |
 | `TEXT` の既定値 `DEFAULT ''` など | 9 列 | PageStore・Accounts・WpImport・Taxonomy ほか | `DEFAULT ('')`（式の形）。MySQL 8.0.13 以上と MariaDB で通る形で、MariaDB で確かめた | 層 |
 | `CREATE INDEX IF NOT EXISTS` | 9 | Accounts 3・FormRules 2 ほか | 表を作る文の中の `KEY`。MySQL 8 には `CREATE INDEX IF NOT EXISTS` が無い、と資料にある | 層 |
@@ -73,8 +74,8 @@
 | `ON CONFLICT(…) DO UPDATE SET x = excluded.x` | 7 | Api 4・Notices 2・Schedules 1 | `ON DUPLICATE KEY UPDATE x = VALUES(x)`。MariaDB は行の別名 `AS new` を持たない（§8.2 P8） | 層 |
 | `rowid` | 4 | Cron 3（`cron_runs`）・Backups 1（SQLite の写しだけ） | `cron_runs` にだけ、`rowid` という名前の `AUTO_INCREMENT` の列を足す（SQL は変えない。MariaDB で流していない。§9） | 層 |
 | 列名 `"of"`（二重引用符） | 8 | Api 7・EditionCopy 1 | セッションの `sql_mode` に `ANSI_QUOTES`。無いと `"of"` は文字列になり、`WHERE "of" = ?` が**誤りなく 0 件**になる（§8.2 P5） | 接続の設定 |
-| `LIKE` | 9 | Api 5・SiteFiles 2 ほか | バイト列では大小を区別する（SQLite は ASCII の大小を区別しない）。ただ今の使い方は、どれも小文字の印（`'part-%'`・`'data-%'`・`'review-%'`）を、小文字だけの値（ページの id は `[a-z0-9-]`）に当てるので、結果は同じ | そのまま |
-| `substr`・`instr`・`COALESCE`・`CASE`・`MAX`・`COUNT` | 5・3・9・1・18・47 | — | 同じ名前で動く。`substr`・`instr` はバイトで数えるが、使っている値はどれも ASCII | そのまま |
+| `LIKE` | 9 | Api 5・SiteFiles 2 ほか | 2 進の照合順序では大小を区別する（SQLite は ASCII の大小を区別しない）。ただ今の使い方は、どれも小文字の印（`'part-%'`・`'data-%'`・`'review-%'`）を、小文字だけの値（ページの id は `[a-z0-9-]`）に当てるので、結果は同じ | そのまま |
+| `substr`・`instr`・`COALESCE`・`CASE`・`MAX`・`COUNT` | 5・3・9・1・18・47 | — | 同じ名前で動く。`substr`・`instr` は SQLite と同じく文字で数える | そのまま |
 | `ATTACH DATABASE` | 2 | Backups（写しと復元） | 無い | §4.2 で別の形に |
 | 無かったもの | 0 | — | `RETURNING`・`datetime()`・`strftime`・SQL の `json_*`・`COLLATE`・`GLOB`・SQL の `\|\|`・`OFFSET`・`UNION`・`WITH`・`typeof`・`CAST`・全文検索・`DROP TABLE` | — |
 
@@ -102,6 +103,8 @@
 - 文の数は、重なりを除いて 8＋1＋4＋1＝14
 - 直した形は、PHP 8.3（SQLite 3.46.1）と PHP 8.5（SQLite 3.53.4）で、直す前と同じ結果になることを確かめた（§8.4）
 - SQLite 3.26 では回していない。ただし派生表と `RELEASE SAVEPOINT` は 3.26 より前からある機能
+- `ROLLBACK TO x`（`SAVEPOINT` の語なし）は両方で通るので、そのままにした（§8.2 P18）
+- 2026-12-12 に PR1 で直した（§6）。FormNotices の 2 文は同じ文なので、`trim()` の 1 か所にまとめた。試験 `test-sql-portable.php` が、古い形と新しい形を同じ表（乱数で埋めた、上限の前後と同じ値の並びを含むもの）に流して、結果の SHA-256 が同じことと、コードが新しい形を持ち古い形を持たないことを確かめる
 
 ### 1.4 表の一覧
 
@@ -249,7 +252,7 @@
 | 項目 | 値 | 理由・確かめたこと |
 |---|---|---|
 | `sql_mode` | `ANSI_QUOTES,STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION,ONLY_FULL_GROUP_BY` | 各社で違うので、サーバーの既定に任せない。`ANSI_QUOTES` は `"of"` と `Backups::quote()` の二重引用符のため（無いと黙って違う結果になる。P5）。厳しいモードは、長すぎる値と整数の列の `''` を誤りにする（P11・§8.1） |
-| 文字コード | `SET NAMES utf8mb4` | 列はバイト列なので値は変換されない。文字の定数と誤りの文のため |
+| 文字コード | `SET NAMES utf8mb4 COLLATE <§3.3 の照合順序>` | 接続の文字コードが utf8mb4 でないと、絵文字などの 4 バイトの文字が化けるか、誤りになる。文字の定数（`'part-%'` など）の照合順序も列と同じにする |
 | `time_zone` | `'+00:00'` | 日時は PHP で作るミリ秒なので、ほぼ影響しない |
 | `innodb_lock_wait_timeout` | 5 | 今の `busy_timeout` と同じ |
 | `lock_wait_timeout` | 10 | 移行のときだけ流す DDL が、1 日待たないように（MariaDB の既定 86400 を確かめた） |
@@ -258,44 +261,50 @@
 - PHP 8.4 で `Pdo\Mysql::ATTR_FOUND_ROWS` ができた。`PDO::MYSQL_ATTR_*` の定数がどの版で非推奨になるかは未確認なので、`defined()` で選ぶ
 - 返る値の型：PHP 8.1 から、pdo_mysql は整数を `int` で返す（資料による）。mysqli の文字列のやり取り（テキストプロトコル）では文字列で返った。PDO では未確認（§9）
 
-### 3.3 型と照合：SQLite の `TEXT` はバイト列にする
+### 3.3 型と照合：SQLite の `TEXT` は utf8mb4 の文字の型と、末尾の空白を区別する 2 進の照合順序（§7.1 の決定 8）
 
-SQLite の比べ方（`BINARY`）は、バイトで比べ、末尾の空白も区別し、バイトの順に並べる。これに合わせるため、**文字の列はすべて MySQL のバイト列にする**。鍵に使う列は `VARBINARY(n)`、ほかは `LONGBLOB`。
+SQLite の比べ方（`BINARY`）は、バイトで比べ、末尾の空白も区別し、バイトの順に並べる。これに合わせるため、**文字の列は utf8mb4 の文字の型にし、NO PAD で 2 進の照合順序を付ける**。鍵に使う列は `VARCHAR(n)`、ほかは `LONGTEXT`。
 
-確かめたこと（§8.2 P6、§8.4）：
+- **照合順序の名前は製品で違う。** 層が接続したときに `VERSION()` で製品を見て選び、表を作る文と接続の `SET NAMES` に同じ名前を書く
+  - MySQL 8.0.17 以上：`utf8mb4_0900_bin`（8.0.17 から。§7.1）。重みは utf8mb4 のバイト、NO PAD（資料による。手元に MySQL が無いので確かめていない）
+  - MariaDB 10.5 以上：`utf8mb4_nopad_bin`（10.2.2 から。§7.1）。重みは符号位置、NO PAD。正しい UTF-8 では、符号位置の順とバイトの順は同じ
+- **SQL の中で本文を比べる所がある**（EditionSwitch の `p.draft_source != (SELECT v.source …)` など）。末尾の空白を無視する照合順序（`utf8mb4_bin` など PAD SPACE のもの）では、空白だけが違う版を「同じ」とみなしてしまう
+- **既定の照合順序に任せない。** MariaDB 11.8 の既定は `utf8mb4_uca1400_ai_ci`（大小と濁点を区別しない）だった。指定しなければ、主キーの `Page` と `page` が重複になる
 
-| 比べたこと | SQLite | `utf8mb4_bin` | `utf8mb4_nopad_bin` | `VARBINARY`・`LONGBLOB` |
+確かめたこと（MariaDB 11.8 の `utf8mb4_nopad_bin`。§8.5。ほかの列は §8.2 P6・§8.4）：
+
+| 比べたこと | SQLite | `utf8mb4_bin`（PAD SPACE） | **`utf8mb4_nopad_bin`（採った）** | バイト列（選ばなかった案） |
 |---|---|---|---|---|
-| 主キーの `'a'` と `'a '` | 別の行 | 同じ（重複の誤り） | 別の行 | 別の行 |
-| `LONGTEXT` の `'x' = 'x '` | 違う | 同じとみなす | — | 違う |
-| 並べ方（b・B・あ・a） | B,a,b,あ | — | — | B,a,b,あ（同じ） |
-| 正しくない UTF-8 のバイト | そのまま持つ | — | — | そのまま持つ |
-| `'Part-x' LIKE 'part-%'` | 真 | 偽 | — | 偽（§1.2 の `LIKE` の行） |
+| 主キーの `'a'` と `'a '`・`'A'` | 別の行 | `'a'` と `'a '` が重複の誤り | 別の行 | 別の行 |
+| `LONGTEXT` の `'x' = 'x '`・`'x' = 'X'` | 違う・違う | 同じとみなす | 違う・違う | 違う・違う |
+| 並べ方（B・a・b・あ・絵文字） | B,a,b,あ,絵文字（絵文字の位置は、BINARY が memcmp で比べることからの推論） | — | B,a,b,あ,絵文字（同じ） | 同じ |
+| 4 バイトの文字（絵文字） | 持てる | — | 持てる | 持てる |
+| 正しくない UTF-8 のバイト | そのまま持つ | — | **誤り（入らない）** | そのまま持つ |
+| `'Part-x' LIKE 'part-%'` | 真 | 偽 | 偽（§1.2 の `LIKE` の行） | 偽 |
 
-- **文字の型で合わせない理由：**
-  - 文字の型で合わせるには、末尾の空白を区別する照合順序が要る。その名前が製品で違う（MySQL 8 は `utf8mb4_0900_bin`、MariaDB は `utf8mb4_nopad_bin`）
-  - MariaDB 11.8 には `utf8mb4_0900_bin` という名前もあったが、レンタルサーバーの 10.5・10.11 にあるかは確かめていない。MySQL 5.7 には、どちらも無い
-  - バイト列なら、どの版でも同じになる
-- **SQL の中で本文を比べる所がある**（EditionSwitch の `p.draft_source != (SELECT v.source …)` など）。末尾の空白を無視する照合順序では、空白だけが違う版を「同じ」とみなしてしまう
-- **MariaDB 11.8 の既定の照合順序は `utf8mb4_uca1400_ai_ci`**（大小と濁点を区別しない）だった。指定しなければ、主キーの `Page` と `page` が重複になる
+- **SQLite と違うのは、正しくない UTF-8 を入れられないことだけ。** WGE の入力の多くは `mb_check_encoding` で UTF-8 を確かめている。確かめていない所があれば、MariaDB で試験を回すと誤りになって見つかる。SQLite から MySQL へ移すときは、そうした値があれば止める（§4.2）
+  - 要求から来る値をそのまま入れそうな列を、コードで確かめた（2026-12-12）：`session_info.agent`（User-Agent）は印字できる ASCII だけにしてから入れる（`Accounts::newSession`）。`media.name` は `mb_check_encoding` で断る（`Media.php`）。`wp_imports.file` は `WpImport::line` が正しい UTF-8 に直す。`passkeys.public_key` は PEM、`user_handle` は base64url、`second_factors.secret` は base32 で、どれも ASCII。全部の列は見ていない（§9）
 - **費用：**
-  - phpMyAdmin では中身が 16 進や「BLOB」と出て読みにくい。ただ、WGE はデータベースを直接触ることを想定していない
-  - `LONGBLOB` の `ORDER BY` は、先頭の `max_sort_length`（既定 1024 バイト）だけで並べる。並べている列はどれも短い
-  - 全文検索は使えないが、使う予定は無い（サイト内検索は静的な方式）
+  - 照合順序の名前を製品で分ける（層の 1 か所）
+  - 索引が 1 文字 4 バイトで数えられる（§3.4。3 列は索引に入らないので、ハッシュの生成列か ASCII の列にする）
+  - `LONGTEXT` の `ORDER BY` は、先頭の `max_sort_length`（既定 1,024 バイト）だけで並べる。並べている列はどれも短い
+- **選ばなかった案：バイト列（`VARBINARY`・`LONGBLOB`）**（設計 v0 の推奨）
+  - SQLite と同じ比べ方・並べ方になり、正しくない UTF-8 もそのまま持てる。照合順序の名前を選ぶ必要が無く、どの版でも同じ（§8.1・§8.2 で確かめた）。長さをバイトで数えるので、コードの上限（多くはバイト）とも合う
+  - 選ばなかった理由：phpMyAdmin では中身が 16 進や「BLOB」と出て読みにくい（持ち主の決定。§7.1）
 
-型の読み替えの規則（試作で 48 表に当てた。§8.1）：
+型の読み替えの規則（バイト列の形を試作で 48 表に当てた。§8.1。文字の型の形は 14 文の表で確かめた。§8.5）：
 
 | SQLite | MySQL |
 |---|---|
 | `INTEGER` | `BIGINT` |
 | `INTEGER PRIMARY KEY`（`CHECK` なし） | `BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY` |
 | `INTEGER PRIMARY KEY CHECK (id = 1)` | `BIGINT NOT NULL PRIMARY KEY CHECK (id = 1)` |
-| `TEXT` で鍵（主キー・一意・索引・参照）に使う列 | `VARBINARY(n)`（§3.4） |
-| ほかの `TEXT` | `LONGBLOB`（既定値は `DEFAULT ('…')`） |
+| `TEXT` で鍵（主キー・一意・索引・参照）に使う列 | `VARCHAR(n)`（§3.4） |
+| ほかの `TEXT` | `LONGTEXT`（既定値は `DEFAULT ('…')`） |
 | 列の中の `REFERENCES t(c) [ON DELETE CASCADE]` | 表の `FOREIGN KEY (列) REFERENCES 前置きt (c) …` |
 | `CREATE [UNIQUE] INDEX` | 表の中の `[UNIQUE] KEY` |
 | `CREATE UNIQUE INDEX i ON t (state) WHERE state = 'live'` | 生成列 `i TINYINT AS (CASE WHEN state = 'live' THEN 1 END) STORED` と `UNIQUE KEY (i)` |
-| 表の付け足し | `ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin` |
+| 表の付け足し | `ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=<上の照合順序>` |
 
 - `AUTO_INCREMENT` は番号を使い回さない
   - SQLite は、取り消したトランザクションの番号も、最大の行を消したあとの番号も使い回す（どちらも確かめた。SQLite は 1,2、MariaDB は 1,4）
@@ -304,22 +313,24 @@ SQLite の比べ方（`BINARY`）は、バイトで比べ、末尾の空白も�
 
 ### 3.4 鍵の長さ
 
-- InnoDB の索引は、合計 3,072 バイトまで（確かめた。`VARBINARY(3072)` は通り、3073 と、合計が超える複合の鍵は誤り 1071）
-- バイト列なので、長さはバイトで数える。コードの上限も、バイトかそれに近い数え方
+- InnoDB の索引は、合計 3,072 バイトまで（確かめた。§8.2 P17）
+- utf8mb4 の `VARCHAR(n)` は、索引では 1 文字 4 バイトで数える。1 列は 768 文字まで（`VARCHAR(768)` は通り、769 は誤り 1071。§8.5）
+- 長さ `n` は文字で数える。コードの上限はバイトのものと文字のものがある
 
-| 列 | 長さ | コードの上限 |
-|---|---|---|
-| 既定（ページ・利用者・エディション・プラグイン・分類の id、トークンのハッシュ、nonce、ファイル名など） | `VARBINARY(255)` | ページの id 64 文字（`[a-z0-9-]`）、利用者 32、エディション 32、プラグイン 32、分類の slug 64、nonce 64、ハッシュ 64、`archive_path` 129、`media.file` 21 |
-| 道：`site_files.path`・`moved_pages.path`・`moved_pages_hidden.path`・`stopped_pages.path`・`redirects.from_path` | `VARBINARY(1000)` | `Redirects::MAX_PATH` は 1,000 バイト（デコードした UTF-8）。ページの道は `Site::PATH` で 265 文字まで |
-| `passkeys.credential`（一意） | `VARBINARY(1400)` | 資格情報の id は 1,023 バイトまで。base64url で 1,364 文字 |
-| `wp_import_items.source`（主キー） | `LONGBLOB` と、生成列 `source_key BINARY(32) AS (UNHEX(SHA2(source, 256))) STORED` の `UNIQUE` | 下の注を参照 |
+| 列 | MySQL の型 | 索引のバイト | コードの上限 |
+|---|---|---|---|
+| 既定（ページ・利用者・エディション・プラグイン・分類の id、トークンのハッシュ、nonce、ファイル名など） | `VARCHAR(255)` | 1,020 | ページの id 64 文字（`[a-z0-9-]`）、利用者 32、エディション 32、プラグイン 32、分類の slug 64、nonce 64、ハッシュ 64、`archive_path` 129、`media.file` 21 |
+| 道：`site_files.path`・`moved_pages.path`・`moved_pages_hidden.path`・`stopped_pages.path` | `VARCHAR(768)` | 3,072 | ページの道は `Site::PATH` で 265 文字まで。ほかの道（`media/`・`blog/` の下など）の上限は数えていない（768 文字を超えれば誤り 1406 で、黙って切れない） |
+| `redirects.from_path`（主キー） | `VARCHAR(1000)` と、生成列 `from_key BINARY(32) AS (UNHEX(SHA2(from_path, 256))) STORED` の `UNIQUE` | 32 | `Redirects::MAX_PATH` は 1,000 バイト（デコードした UTF-8）。ASCII だけなら 1,000 文字で、768 文字を超えうる |
+| `passkeys.credential`（一意） | `VARCHAR(1400) CHARACTER SET ascii COLLATE ascii_bin` | 1,400 | 資格情報の id は 1,023 バイトまで、base64url で 1,364 文字。base64url は ASCII だけで空白を含まないので、ASCII の列でも比べ方は変わらない（`ascii_bin` は PAD SPACE だが、末尾の空白が無い） |
+| `wp_import_items.source`（主キー） | `LONGTEXT` と、生成列 `source_key BINARY(32) AS (UNHEX(SHA2(source, 256))) STORED` の `UNIQUE` | 32 | WordPress の guid は 2,048 文字（`mb_strlen`）まで |
 
-- `wp_import_items.source` を生成列で持つ理由：
-  - WordPress の guid は 2,048 文字（`mb_strlen`）まで、つまり最大 8,192 バイトで、索引に入らない
-  - MariaDB は生成列を主キーにできない（誤り 1903）ので、主キーは置かない
-  - `REPLACE` は一意の鍵で置き換わる（確かめた）
-- 複合の鍵（`login_devices`・`terms`・`versions`・`post_terms` など）は、合計 510 バイト以下
-- 上限をコードで確かめていない列もある（`integrity_state.k`・`operator_files.name`・`passkey_secrets.name`・`login_attempts.name`）。どれも値は短い固定の形で、255 バイトを超えれば厳しいモードで誤り 1406 になり、黙って切れない（確かめた）
+- 生成列のハッシュを鍵にする列（2 つ）：
+  - MariaDB は生成列を主キーにできない（誤り 1903）ので、主キーは置かず `UNIQUE` にする
+  - `REPLACE`・`INSERT IGNORE` は一意の鍵で働く（確かめた。§8.1・§8.5）。ハッシュは NO PAD の列の値からとるので、末尾の空白だけが違う値は別の鍵になる（確かめた）
+  - `WHERE from_path = ?` のような読み取りは、表を順に読む。`redirects` は多くて 1 万行（`Redirects::MAX_ROWS`）、`wp_import_items` はインポートした記事の数。遅ければ、層が `WHERE from_key = UNHEX(SHA2(?, 256))` を足す（PR 4 で測る）
+- 複合の鍵（`login_devices`・`terms`・`versions`・`post_terms` など）は、文字の列が 2 つまで＝合計 2,040 バイト以下
+- 上限をコードで確かめていない列もある（`integrity_state.k`・`operator_files.name`・`passkey_secrets.name`・`login_attempts.name`）。どれも値は短い固定の形で、255 文字を超えれば厳しいモードで誤り 1406 になり、黙って切れない（確かめた。§8.1）
 
 ### 3.5 エディション
 
@@ -366,7 +377,8 @@ SQLite の比べ方（`BINARY`）は、バイトで比べ、末尾の空白も�
 
 - **文字コード：**
   - さくらは既定が utf8mb4 ◎。エックスサーバー・シンは作るときに選べる ◎。ほかは「UTF-8」とだけある ◎
-  - WGE は列をバイト列にし、接続で utf8mb4 を指定するので、DB の既定の文字コードに左右されない（§3.3）
+  - WGE は表を作るときに文字コードと照合順序を表ごとに書き、接続でも utf8mb4 を指定するので、DB の既定の文字コードに左右されない（§3.3）
+  - さくらの MySQL 8.0 の DB が 8.0.17 以上かは、公式の資料では確かめていない（§7.1 の下限。インストーラーが接続して版を確かめる）
 - 6 社とも phpMyAdmin がある ◎
 - **設計に効くこと：**
   - **MySQL 8 系（ConoHa・ロリポップ・さくら）と MariaDB 10.5 以上（エックスサーバー・シン・mixhost）の両方が要る**
@@ -395,13 +407,13 @@ SQLite の比べ方（`BINARY`）は、バイトで比べ、末尾の空白も�
      - パスワード
      - 表の名前の前置き（既定 `wge_`。畳んでおく）
    - 「接続を確認」を押すと、サーバーが接続して次を確かめる：
-     - 版（§7 の判断 1）
+     - 版（MySQL 8.0.17 以上か MariaDB 10.5 以上。§7.1）と、§3.3 の照合順序があること
      - InnoDB
      - 表を作る・変える・消す・参照を張る権限（使い捨ての表 `{前置き}_probe` を作って消す）
      - その前置きの表が無いか、あっても空であること（§3.6）
    - 失敗は「何が起きたか」と「どうするか」を 1〜2 文で示す。例：
      - 「ユーザー名かパスワードが違います。管理画面で確認してください。」
-     - 「このデータベースの版（MySQL 5.7）は使えません。管理画面で新しいデータベースを作成してください。」
+     - 「このデータベースの版（MySQL 5.7）は使えません。管理画面で MySQL 8 のデータベースを作成してください（ConoHa WING では、データベースのマイグレーションで移行できます）。」（§7.1 の決定 1：MySQL 8 への移行を案内して止める）
    - 通ったら `settings.php` の `database` に書く。**表はインストーラーでは作らない。** 入口が最初に開いたときの移行（§2.4）が作る。設置のやり直しで、インストーラーが作った表が残って自分を止めることがないように。空の表が残ったときは §3.6 のとおり使い続ける
 4. あとは今までどおり（切り替え → 最初の管理者 → 2 段階認証 → サイトの種類 → cron）
 
@@ -420,7 +432,7 @@ SQLite の比べ方（`BINARY`）は、バイトで比べ、末尾の空白も�
 
 ```
 WGE_DATA/backups/20261211-150000-auto/
-  tables/<表>.jsonl       1 行 1 件。列の名前 → 値。正しい UTF-8 でない値は {"b64": "…"}
+  tables/<表>.jsonl       1 行 1 件。列の名前 → 値。正しい UTF-8 でない値（SQLite から書き出したときだけありうる）は {"b64": "…"}
   data/theme.json など     今と同じ
   manifest.json           今の中身に、形（"jsonl"）・表ごとの行数と SHA-256・目録の版
 ```
@@ -438,6 +450,7 @@ WGE_DATA/backups/20261211-150000-auto/
   - 同じ jsonl の形で、片方で全部の表を書き出し、もう片方で**全部の表**（`KEPT` も含めて）を入れる
   - まずはコマンド（`php index.php --db-export <フォルダ>`・`--db-import <フォルダ>`）だけを作る（§7 の判断 4）
   - SQLite から書き出すときも、同じ jsonl を作れるようにする
+  - MySQL の列は utf8mb4 の文字の型（§3.3）なので、正しい UTF-8 でない値は入らない。SQLite から MySQL へ入れるとき、そうした値（`b64`）があれば、表と行を挙げて止める（入れる前に全部を読んで確かめる）
 - **MySQL では、R7 の「決まったフォルダのコピーだけで移設」は成り立たない。**
   - データがフォルダの外（DB）にあるため
   - operations.md §3.2 の「バックアップの `wge.sqlite` を、運営者が手で置き直して戻す」も同じく成り立たない
@@ -465,7 +478,7 @@ WGE_DATA/backups/20261211-150000-auto/
 - **CI**：
   - `shivammathur/setup-php` の `extensions` に `pdo_mysql` を足し、`services:` で DB を起こす
   - `services:` のイメージは GitHub の側で取得するので、手元の取得の判断（判断 2）とは別に決められる
-  - 案：PHP 8.3 の 1 版だけで、DB の版を並べる（MariaDB 10.5・10.11、MySQL 8.0・8.4。6 社の版）。並列に回るので、待ち時間はほぼ今のまま（1 回 1.5〜2 分）
+  - PHP 8.3 の 1 版だけで、DB の版を並べる（MariaDB 10.5・10.11、MySQL 8.0・8.4。6 社の版。§7.1 の決定 5）。MySQL 8.0 の組は 8.0.17 以上の版にする（照合順序 `utf8mb4_0900_bin` のため。§7.1 の決定 1）。並列に回るので、待ち時間はほぼ今のまま（1 回 1.5〜2 分）
 - **新しい試験**：
   - `test-db.php`（方言の試験）：同じ筋書きを SQLite と（設定があれば）MySQL に流し、答えを比べる。比べるもの：
     - 錠（2 つの接続で、待つこと・錠の外の書き込みも待つこと）
@@ -486,7 +499,7 @@ WGE_DATA/backups/20261211-150000-auto/
 | 順 | PR | 中身 | SQLite の挙動 | 衝突しやすさ |
 |---|---|---|---|---|
 | 1 | 両方で動く SQL へ | §1.3 の 14 文 | 変わらない（確かめた形） | 低い（触る行が決まっている） |
-| 2 | 開き方を 1 か所に | `Db::open($settings, $dataDir)`。SQLite のときは今の `openDatabase` と同じ。呼ぶ所は 4 か所。`settings.php` の `database` を読み、MySQL なら「まだ使えません」で止める | 変わらない | 低い |
+| 2 | 開き方を 1 か所に | `Db::open($dataDir, $database, $busyMs)` と `Db::connect($dsn)`（§6.1）。SQLite のときは今の `openDatabase` と同じ。呼ぶ所は入口 3 つ・`Editions.php`・`Backups.php` の 3 か所。`settings.php` の `database` を読み、MySQL なら「まだ使えません」で止める | 変わらない | 低い |
 | 3 | 表の目録 | 各クラスの DDL を定数にする、目録のクラス、取りこぼしの試験 | 変わらない（DDL の文字列は同じ） | 中（22 ファイルの `CREATE TABLE` の行。表を足す PR と重なりうる） |
 | 4 | MySQL の層 | `MysqlDb`・文のクラス・読み替え・台帳・錠・移行・接続の設定。`test-db.php`。CI に DB の組（まず `test-db.php` と `test.php`） | 変わらない（層を通らない） | 低い（新しいファイル） |
 | 5 | 試験を両方で | 試験の開き方を寄せ、CI の MySQL の組を広げる（ファイルごと） | 変わらない | 中（試験のファイル） |
@@ -497,7 +510,23 @@ WGE_DATA/backups/20261211-150000-auto/
 - 表を足す PR が並行で入り続けても、3 の取りこぼしの試験が落ちるので気づける（直すのは目録に 1 行足すだけ）。4 のあとは、CI の MySQL の組もその表で落ちる
 - エディションの MySQL 対応は、単独の形にエディションを足すときに、§3.5 の方針で行う（上の 7 つには入れない）
 
+### 6.1 進み具合
+
+| 順 | ブランチ | 状態（2026-12-12） |
+|---|---|---|
+| 1 | `feat/sql-portable-20261212` | 実装した。§1.3 の 14 文を直し、試験 `test-sql-portable.php` を足した（CI と `test-docker.sh` に 1 行ずつ）。持ち主の決定（§7.1）の記録と §3.3・§3.4 の書き直しも、このブランチに入れた |
+| 2 | `feat/db-open-20261212`（1 のブランチから） | 実装した。`Db`（`Db::connect` と `Db::open`）を `PageStore.php` に置き、WebGenEngine が PDO を作る所をすべてそこに寄せた：`PageStore::openDatabase`・入口 3 つ（`standalone-entry.php`・`trusted-front.php`・`router.php`）・`Editions.php`（新しいエディション）・`Backups.php`（写しの 3 か所）。`busy_timeout` は `Db::open` が入れる（今までどおり、入口 2 つは 5 秒、開発用の `router.php` と新しいエディションは入れない）。`settings.php` の `database` は、null か無いときだけ通し、MySQL を名指しすると「この版では使えません」で止める（何も作らない）。試験は `test-standalone.php` に 3 件 |
+| 3〜7 | — | まだ（3 は、多くのクラスに触るので、並行の作業が落ち着いてから） |
+
+- `Db` を別のファイルにせず `PageStore.php` に置いた理由：`Reviews` と同じく、`PageStore.php` を読むすべての入口と試験がそのまま使える。別のファイルにすると、`tools/build-rental.php` の本体の一覧と、本体の一部を写して動かす試験（`test-wp-import.php`・`test-operations.php`）の一覧も変える必要があり、並行の作業と重なる。MySQL の層（PR 4）は新しいファイルにし、そのときに一覧へ足す
+- まだ `new PDO` があるのは、`tools/diagnose.php` と `tools/installer.php`（PHP 7.0 で読める単独のファイル。SQLite が使えるかを調べるだけ）と、試験のファイル（PR 5 で寄せる）
+- `test-sql-portable.php` は、14 文の今の文字列がコードにあることも確かめる。`WpImport.php`（3 文）・`FormRules.php`（1 文）など、その文を書き換える PR はこの試験も落とすので、試験の `now` の文字列を合わせる（書き換えた文が両方の DB で動く形のままであることを確かめてから）
+- PR 2 で回していない試験：`test-update.php`（一式の `--self-check` と cron が新しい開き方を通る）、`test-switch.php`・`test-editions-admin.php`・`test-edition-visibility.php`（`trusted-front.php` の開き方を通る）、Apache・インストーラー・PHP 8.4・8.5（CI）
+- PR 2 で回した試験（PHP 8.3.36）：`test-standalone.php` 906（足した 3 件のうち MySQL を断る 1 件は、直す前のコードで落ちることを先に確かめた）・`test.php` 1,723・`test-operations.php` 198・`test-site-source.php` 176・`test-security.php` 343・`test-editions.php` 82 件がすべて通った。`router.php` は構文の確かめだけ
+
 ## 7. 持ち主の判断
+
+2026-12-12 にすべて決まった（§7.1）。下の表は、聞いたときの選択肢と推奨のまま残す。
 
 | # | 論点 | 選択肢 | 推奨 |
 |---|---|---|---|
@@ -511,7 +540,26 @@ WGE_DATA/backups/20261211-150000-auto/
 | 8 | 文字の列の型 | A：バイト列（`VARBINARY`・`LONGBLOB`）／B：utf8mb4 の文字の型と、末尾の空白を区別する照合順序（MySQL 8 と MariaDB で名前を変える） | **A**。SQLite と同じ比べ方・並べ方になることを確かめた。B は版ごとに照合順序の名前を選ぶ必要があり、5.7 にはその照合順序が無い。A の費用は、phpMyAdmin で読みにくいこと（§3.3） |
 | 9 | 更新の自己試験を、MySQL でどう回すか | A：使い捨ての前置きの表にバックアップを入れて回す（DB を一時的に 2 倍使う）／B：MySQL では、DB を使う部分の自己試験を飛ばす | **A**。入れられないときは、今の決まりどおり飛ばす（版の失敗にしない） |
 
-## 8. 確かめたこと（2026-12-11）
+### 7.1 持ち主の決定（2026-12-12）
+
+| # | 論点 | 決定 | 推奨との違い・補足 |
+|---|---|---|---|
+| 1 | 対象の版 | **MySQL 8.0.17 以上と MariaDB 10.5 以上。** MySQL 5.7 は、インストーラーが MySQL 8 への移行を案内して止める | 推奨は 8.0.16 以上だった。照合順序 `utf8mb4_0900_bin`（決定 8）が 8.0.17 からのため、8.0.16 から上げた（2026-12-12）。根拠は MySQL 公式のリリースノート「Changes in MySQL 8.0.17 (2019-07-22)」（`utf8mb4` に新しい 2 進の照合順序 `utf8mb4_0900_bin`。`utf8mb4_bin` との違いは PAD SPACE でなく NO PAD であること）。MariaDB の `utf8mb4_nopad_bin` などの NO PAD の照合順序は 10.2.2 から（MariaDB の Jira「MDEV-9711 NO PAD collations」の Fix Version）なので、10.5 にある |
+| 2 | MySQL 8 のイメージを手元に取得してよいか | **B**：手元には取らず、MySQL 8 は CI の `services:` だけで回す | 推奨どおり |
+| 3 | 表の名前の前置きの付け方 | **A**：層が SQL の中の表名を位置で読み替える | 推奨どおり |
+| 4 | SQLite ⇄ MySQL の移し替え | **A**：最初はコマンドだけ | 推奨どおり |
+| 5 | CI の DB の組 | **A**：PHP 8.3 の 1 版で、MariaDB 10.5・10.11・MySQL 8.0・8.4 を並べる（`services:` で GitHub の側が取得）。MySQL 8.0 の組は 8.0.17 以上の版で | 推奨どおり |
+| 6 | 手元に pdo_mysql 入りのイメージを作るか | **B**：作らず CI に任せる | 推奨どおり |
+| 7 | 前置きの既定と、変えられるか | **B**：既定は `wge_` で、インストーラーで変えられる | 推奨どおり |
+| 8 | 文字の列の型 | **B**：utf8mb4 の文字の型と、末尾の空白を区別する 2 進の照合順序（MySQL は `utf8mb4_0900_bin`、MariaDB は `utf8mb4_nopad_bin`）。phpMyAdmin で読みやすいほうを選んだ | **推奨（A：バイト列）と違う。** §3.3 をこの決定で書き直し、バイト列の案は選ばなかった案として残した。MariaDB 11.8 で、この照合順序が SQLite と同じに比べ・並べることを確かめた（§8.5） |
+| 9 | 更新の自己試験 | **A**：使い捨ての前置きの表で回す | 推奨どおり |
+
+出典：
+
+- MySQL：[MySQL 8.0 Release Notes – Changes in MySQL 8.0.17 (2019-07-22)](https://dev.mysql.com/doc/relnotes/mysql/8.0/en/news-8-0-17.html)
+- MariaDB：[MDEV-9711 NO PAD collations](https://jira.mariadb.org/browse/MDEV-9711)（Fix Version 10.2.2）
+
+## 8. 確かめたこと（2026-12-11・12）
 
 条件：
 
@@ -520,6 +568,7 @@ WGE_DATA/backups/20261211-150000-auto/
 - MySQL 8 と、レンタルサーバーの MariaDB 10.5・10.11 では回していない
 - pdo_mysql では回していない（mysqli と MariaDB のクライアントだけ）
 - 確かめに使ったスクリプトは、作業コピーに残していない
+- §8.1〜§8.4 は 2026-12-11 の確かめで、文字の列はバイト列の形（設計 v0 の推奨）で流した。持ち主の決定（§7.1 の 8）の形、utf8mb4 と `utf8mb4_nopad_bin` は §8.5（2026-12-12）
 
 ### 8.1 48 表の読み替え（試作）
 
@@ -602,13 +651,32 @@ WGE_DATA/backups/20261211-150000-auto/
 - PDO を継いだクラスは `PDO` の型の引数に渡り、`exec()` と、`ATTR_STATEMENT_CLASS` の文の `execute()` を横取りできる（PHP 8.3 と 8.5。SQLite の PDO で）
 - 手元の PHP のイメージ 4 つに pdo_mysql が無い（§5）
 
+### 8.5 持ち主の決定の形と PR1 の 14 文（2026-12-12、MariaDB 11.8.10 のクライアント）
+
+| # | 確かめたこと | 結果 |
+|---|---|---|
+| N1 | `utf8mb4_nopad_bin` の主キーに `a`・`a `・`A`・`b`・`B`・`あ`・絵文字 | 7 行とも別の行として入る |
+| N1 | `LONGTEXT`（同じ照合順序）の `= 'x'`・`= 'x '`・`= 'X'` | どれも 1 行だけに当たる（末尾の空白と大小を区別する） |
+| N1 | 並べ方（16 進） | `41,42,61,6120,62,E38182,F09F9880`＝バイトの順（SQLite の BINARY と同じ） |
+| N1 | `LIKE 'part-%'` | `Part-x` は偽、`part-x` は真。`ESCAPE '!'` も通る |
+| N1 | 正しくない UTF-8（`FF`） | 誤り 1366（入らない） |
+| N1 | `LONGTEXT` の `DEFAULT ('')`・`DEFAULT ('[]')` | 通り、値を省くと既定値が入る |
+| N2 | 鍵の長さ | `VARCHAR(768)` は通り、769 は誤り 1071。`VARCHAR(255)` の 3 列の複合の鍵は通る |
+| N2 | `passkeys.credential` の形（`VARCHAR(1400) CHARACTER SET ascii COLLATE ascii_bin` の一意） | 作れて、1,364 文字が入る |
+| N2 | `redirects.from_path` の形（`VARCHAR(1000)` と、SHA-256 の生成列の一意） | 1,000 バイトの道で、同じ道の `REPLACE` は置き換わり、末尾の空白だけが違う道は別の行（`INSERT IGNORE` で入る） |
+| M1〜M13 | PR1 で直した 14 文（§1.3）を、utf8mb4・`utf8mb4_nopad_bin` の表と `ONLY_FULL_GROUP_BY` で流す | 14 文とも誤り無く通り、残る行・読む行が期待どおり（PageStore・Cron・ログインした端末・通知・インポートの記録・FormNotices の整理と集計・FormRules・2 つの savepoint・予約） |
+
+- MariaDB の `information_schema.COLLATIONS` には `PAD_ATTRIBUTE` の列が無かった（MySQL 8 にはある、と資料にある）。層が照合順序の有無を確かめるときは、名前だけを見る
+- PHP の側（PR1 の試験。PHP 8.3.36・SQLite 3.46.1）：`test-sql-portable.php` 151 件、関係する試験 `test.php` 1,723・`test-operations.php` 198・`test-taxonomy.php` 157・`test-mail.php` 211・`test-forms.php` 506・`test-wp-import.php` 346・`test-passkeys.php` 292 件がすべて通った。`test-sql-portable.php` は、新しい形を 1 つ変えた写し（Cron の `LIMIT 100` を 99 に）と、`RELEASE taxonomy` に戻した写しで、それぞれ落ちることを確かめた（3 件と 2 件）
+
 ## 9. 確かめていないこと
 
 - **MySQL 8.0・8.4 と、MariaDB 10.5・10.11 で回すこと。** 版に依りうるものは次のとおり。どれも §1.3・§2・§3 の形で、版に頼らずに済むようにした
   - 同じ表の副問い合わせの `DELETE`（MySQL は誤り 1093、と資料にある）
   - 列の中の `REFERENCES`
-  - `LONGBLOB` の既定値の書き方
+  - `LONGTEXT` の既定値の書き方
   - `CREATE INDEX IF NOT EXISTS`
+  - **`utf8mb4_0900_bin` の比べ方・並べ方**（§3.3。手元に MySQL が無いので、MariaDB の `utf8mb4_nopad_bin` だけで確かめた。資料では、`utf8mb4_bin` と並べ方が同じで、NO PAD。CI の MySQL の組で確かめる）
   - `innodb_snapshot_isolation`（11.8 の既定）
   - 準備文の文字列の `LIMIT`
   - `ONLY_FULL_GROUP_BY` の判定
@@ -623,9 +691,11 @@ WGE_DATA/backups/20261211-150000-auto/
 - `GET_LOCK`（§2.4 の移行）と `START TRANSACTION WITH CONSISTENT SNAPSHOT`（§4.2 の写し）。どちらも回していない
 - `cron_runs` に足す `rowid` の列（§2.3）と、Cron の 3 文をその列で流すこと
 - `form_notify` の直した形（`design_draft` と同じ形）
+- **持ち主の決定の形（utf8mb4・`VARCHAR`・`LONGTEXT`・外部キー）で 48 表を作ること。** §8.1 はバイト列の形で流した。決定の形で流したのは、§8.5 の 14 文の表と鍵の形 3 つだけ
+- 正しくない UTF-8 が入りうる列が、§3.3 で確かめた 6 列のほかに無いこと（全部の列は見ていない）
 - WGE のコードそのものを MySQL で動かすこと（層がまだ無い）
 - MariaDB で、別の接続の DDL（§2.4 の採らなかった案）が錠を待たなかったことが、MySQL 8 でも同じか
-- `LONGBLOB` の `ORDER BY` が 1,024 バイトで切れて、並べ方が変わる列が無いこと（並べている列は短いと見ているが、数えていない）
+- `LONGTEXT` の `ORDER BY` が `max_sort_length`（既定 1,024 バイト）で切れて、並べ方が変わる列が無いこと（並べている列は短いと見ているが、数えていない）
 
 ## 10. 出典（2026-12-11 に読んだ）
 

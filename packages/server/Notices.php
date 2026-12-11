@@ -589,7 +589,8 @@ final class Notices
             ON CONFLICT(token_hash, user) DO UPDATE SET last_at = excluded.last_at, kind = excluded.kind, session = COALESCE(excluded.session, session)')
             ->execute([hash('sha256', $token), $name, $now, $now, self::deviceKind($agent), $session]);
         $this->db->prepare('DELETE FROM login_devices WHERE last_at <= ?')->execute([$now - self::DEVICE_SECONDS * 1000]);
-        $this->db->prepare('DELETE FROM login_devices WHERE user = ? AND token_hash NOT IN (SELECT token_hash FROM login_devices WHERE user = ? ORDER BY last_at DESC, first_at DESC LIMIT ' . (int) $this->limits['devices'] . ')')->execute([$name, $name]);
+        // The LIMIT in a table of its own: MySQL takes no LIMIT in an IN (docs/design/mysql.md §1.3).
+        $this->db->prepare('DELETE FROM login_devices WHERE user = ? AND token_hash NOT IN (SELECT token_hash FROM (SELECT token_hash FROM login_devices WHERE user = ? ORDER BY last_at DESC, first_at DESC LIMIT ' . (int) $this->limits['devices'] . ') AS keep)')->execute([$name, $name]);
         return $token;
     }
 
@@ -958,8 +959,9 @@ final class Notices
             $this->stalled = true;
         }
         $this->db->prepare('UPDATE mail_notices SET ok = ?, error = ? WHERE id = ?')->execute([$result === true ? 1 : 0, $result === true ? null : $result, $id]);
-        // Rows past KEEP go, but never those of the hour: they are what the limits count.
-        $this->db->prepare('DELETE FROM mail_notices WHERE at <= ? AND id <= (SELECT MAX(id) FROM mail_notices) - ' . self::KEEP)->execute([$since]);
+        // Rows past KEEP go, but never those of the hour: they are what the limits count. MAX(id) is
+        // read in a table of its own: MySQL deletes from no table its subquery reads (mysql.md §1.3).
+        $this->db->prepare('DELETE FROM mail_notices WHERE at <= ? AND id <= (SELECT m FROM (SELECT MAX(id) - ' . self::KEEP . ' AS m FROM mail_notices) AS x)')->execute([$since]);
         return $result === true ? 'sent' : 'failed';
     }
 
