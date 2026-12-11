@@ -72,6 +72,7 @@ export const KIND_LABELS = {
   'theme-title-added': '記事のタイトル',
   'theme-sidebar': 'サイドバー',
   'theme-header-footer': 'ヘッダー・フッター（テンプレートの中）',
+  'theme-media': '音声・動画（テーマのファイル）',
   // Contact Form 7's forms put in the pages (WpContent::FORM_MESSAGES; wp-plugin-data.md §2.10, D2c).
   'cf7-inline': 'Contact Form 7（文の途中）',
   'cf7-missing': 'Contact Form 7（見つからないフォーム）',
@@ -138,6 +139,9 @@ export function summaryLines(report, done) {
   if (c.skip > 0) lines.push(`インポートできないもの ${c.skip} 件があります（理由は下の一覧）。`);
   if (c.images > 0) lines.push(`画像 ${c.images} 枚は仮の写真${done ? 'にしました' : 'で入ります'}。仮の写真のままでは公開できないので、ページごとに差し替えてください。`);
   if (c.notes > 0) lines.push(`修正が必要な箇所が ${c.notes} か所あります。`);
+  // The pages made with a page builder, by their count (wp-import.md §4.4): not to be lost among each page's notes.
+  const built = builtPages(report);
+  if (built > 0) lines.push(`ページビルダーで作られたページが ${built} 件あります。ビルダーの配置・部品・見た目は変換できないため、本文に残っていた文と画像だけを${done ? 'インポートしました' : 'インポートします'}（一覧の「ページビルダー」）。`);
   if (report.listsDropped) {
     // Still too large without its pages: the lists of names went too (their numbers stay, termLines).
     lines.push('報告が大きいため、ページの一覧と、インポートしなかったもの（フォーム・カスタムフィールドなど）の一覧は省きました。');
@@ -332,8 +336,12 @@ export function nextSteps(report) {
     if (report.redirects.made + report.redirects.kept > 0) steps.push('旧アドレスからの転送は、転送先を公開すると始まります。「アドレスの転送」の画面で確認・削除できます。');
   } else if (addressRows(report).some((r) => !r.same)) steps.push('アドレスが変わったページは、旧アドレスからの転送をサーバーで設定してください（「アドレスの対応表」）。');
   if (report.others?.menus > 0) steps.push('メニューはインポートしていません。ヘッダーのメニューを作成してください。');
+  if (builtPages(report) > 0) steps.push('ページビルダーで作られたページは、元のページと比べて、エディタで部品を追加してください。');
   return steps;
 }
+
+/** The pages made with a page builder, as counted (the report's notes by kind: its list may show some). */
+const builtPages = (report) => Number(report?.noteKinds?.['page-builder'] ?? 0);
 
 /** A past import's line: when, who, which file, how many made. */
 export function runLabel(run, now = new Date()) {

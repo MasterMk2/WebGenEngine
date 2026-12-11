@@ -559,7 +559,7 @@ final class WpImport
         'was-protected' => 'WordPress ではパスワードで保護されていました。公開すると誰でも読めます。',
         'was-future' => 'WordPress では予約投稿でした。「日時を指定して公開」で予約できます。',
         // A page builder's page (wp-import.md §4.4): found by its marks, never guessed from how it looks.
-        'page-builder' => 'ページビルダーで作られたページです。ビルダーの配置・部品・見た目は変換できないため、本文に残っていた文と画像だけをインポートしました。元のページと比べて作り直してください。',
+        'page-builder' => 'ページビルダーで作られたページです。ビルダーの配置・部品・見た目は変換できないため、本文に残っていた文と画像だけをインポートしました。元のページと比べて、エディタで部品を追加してください。',
         'path-changed' => 'WordPress のアドレスの形が WebGenEngine で使えないため、アドレスが変わります。',
         'path-taken' => '同じアドレスのページがすでにあるため、別のアドレスにしました。',
         'front-page' => 'WordPress ではトップページでした。このサイトにトップページがすでにあるため、ふつうのページにしました。',
@@ -2888,9 +2888,12 @@ final class WpImport
 
     /**
      * The page builders an item was made with (wp-import.md §4.4), in the report's words, or null: by the
-     * post meta they keep a page's design in (Wxr's "builderMeta") or the shortcodes they write its content
-     * as ("[[vc_row]]" is the words of one, not one). Never guessed from how the page looks. The names of
-     * the meta and the shortcodes are from memory, not checked against the builders.
+     * post meta they keep a page's design in (Wxr's "builderMeta"), the shortcodes they write its content
+     * as ("[[vc_row]]" is the words of one, not one) or the blocks that hold a builder's layout (Divi 5's,
+     * SiteOrigin's layout block: a page of blocks may have no meta; a library of blocks, Kadence's and the
+     * like, is no builder: WpContent's 'plugin-block', block by block). Never guessed from how the page
+     * looks. The names of the meta, the shortcodes and the blocks are from memory, not checked against the
+     * builders.
      */
     private static function builderOf(array $it): ?string
     {
@@ -2904,7 +2907,7 @@ final class WpImport
         if (($meta['_wpb_vc_js_status'] ?? '') === 'true' || $has('/(?<!\[)\[vc_(?:row|column|section)\b/')) {
             $found[] = 'WPBakery Page Builder';
         }
-        if (($meta['_et_pb_use_builder'] ?? '') === 'on' || $has('/(?<!\[)\[et_pb_section\b/')) {
+        if (($meta['_et_pb_use_builder'] ?? '') === 'on' || $has('/(?<!\[)\[et_pb_section\b/') || $has('/<!--\s+wp:divi\//')) {
             $found[] = 'Divi Builder';
         }
         if (($meta['_fl_builder_enabled'] ?? '') === '1') {
@@ -2919,7 +2922,7 @@ final class WpImport
         if (isset($meta['ct_builder_shortcodes']) || $has('/(?<!\[)\[ct_section\b/')) {
             $found[] = 'Oxygen';
         }
-        if (isset($meta['panels_data'])) {
+        if (isset($meta['panels_data']) || $has('/<!--\s+wp:siteorigin-panels\//')) {
             $found[] = 'SiteOrigin Page Builder';
         }
         if (isset($meta['tve_updated_post'])) {

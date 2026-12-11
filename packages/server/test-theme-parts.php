@@ -262,7 +262,7 @@ $core = (string) file_get_contents($packages . '/editor/import-core.mjs');
 preg_match('/export const KIND_LABELS = \{(.*?)\n\};/s', $core, $m);
 preg_match_all("/^\s*'?([a-z0-9-]+)'?:/m", $m[1] ?? '', $labelled);
 $themeKinds = array_filter(array_keys(WpContent::MESSAGES), static fn (string $k): bool => str_starts_with($k, 'theme-'));
-check(count($themeKinds) === 22 && array_diff($themeKinds, $labelled[1]) === [], 'every kind of a theme\'s note has a label on the screen: missing ' . json_encode(array_values(array_diff($themeKinds, $labelled[1]))));
+check(count($themeKinds) === 23 && array_diff($themeKinds, $labelled[1]) === [], 'every kind of a theme\'s note has a label on the screen: missing ' . json_encode(array_values(array_diff($themeKinds, $labelled[1]))));
 
 // A pattern's header (a theme of WordPress 6.5 on: the part is only the pattern).
 [$status, $report] = $post($tp, $send([$file('header-pattern.html'), $file('pattern-header.php')], true));
@@ -938,6 +938,14 @@ foreach (['a right-to-left override' => "\u{202E}x", 'an isolate' => "x\u{2066}y
     [$status, $l1s] = $post($tpB, $send($one('templates/single.html', '<!-- wp:post-content /--><!-- wp:template-part {"slug":"nav-sidebar"} /-->', [['name' => 'parts/nav-sidebar.html', 'text' => $navL1]]), true));
     check($status === 200 && (partOf($l1s, 'part')['reason'] ?? null) === 'unexpected' && (partOf($l1s, 'post')['reason'] ?? null) === 'part-refused', "{$whatL1} in a sidebar's menu: the sidebar refused, its layout with it");
 }
+// A theme's audio and video (WordPress's [audio] and [video], and the blocks): no link to the theme's own
+// address (THEME_BASE), their names alone, said with the address as the theme wrote it (B8).
+$mediaT = '<!-- wp:shortcode -->[audio src="/assets/a.mp3"]<!-- /wp:shortcode --><!-- wp:video --><figure class="wp-block-video"><video controls src="/assets/v.mp4"></video></figure><!-- /wp:video -->';
+[$status, $mt] = $post($tpB, $send([['name' => 'parts/header.html', 'text' => $mediaT], ['name' => 'templates/single.html', 'text' => '<!-- wp:post-content /-->' . $mediaT]], true));
+$mtSources = (partOf($mt, 'header')['source'] ?? '') . (partOf($mt, 'post')['source'] ?? '');
+$mtNotes = array_column(array_values(array_filter([...partOf($mt, 'header')['notes'] ?? [], ...partOf($mt, 'post')['notes'] ?? []], static fn (array $n): bool => $n['kind'] === 'theme-media')), 'detail');
+check($status === 200 && !str_contains($mtSources, 'theme.invalid') && !str_contains($mtSources, '<Link') && substr_count($mtSources, '音声：a.mp3') === 2 && substr_count($mtSources, '動画：v.mp4') === 2 && $mtNotes === ['/assets/a.mp3', '/assets/v.mp4', '/assets/a.mp3', '/assets/v.mp4'], 'a theme\'s audio and video: their names, no link, said with the theme\'s address: ' . $mtSources . json_encode($mtNotes));
+
 // The review of #200, information 4: a text too deep to be read is said so (not "no text in it").
 [$status, $d4] = $post($tpB, $send($one('templates/single.html', str_repeat('<!-- wp:group --><div class="wp-block-group">', 60) . '<!-- wp:post-content /-->' . str_repeat('</div><!-- /wp:group -->', 60)), true));
 check($status === 200 && (partOf($d4, 'post')['reason'] ?? null) === 'deep' && str_contains(partOf($d4, 'post')['message'] ?? '', '入れ子が深すぎる'), 'a text 60 groups deep: not made, said as too deep: ' . json_encode(partOf($d4, 'post'), JSON_UNESCAPED_UNICODE));

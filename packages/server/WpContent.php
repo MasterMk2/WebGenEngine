@@ -125,6 +125,7 @@ final class WpContent
         'theme-title-added' => 'テンプレートに記事のタイトルが無かったため、本文の前に追加しました。',
         'theme-sidebar' => 'サイドバーのパーツを、共通パーツとして置けなかった所があります（名前が共通パーツに使えない、1 つのレイアウトに 4 つ以上ある、同じものが 2 回以上ある）。4 つ目と名前の使えないものはレイアウトの中に展開し、2 回目からは置いていません。',
         'theme-header-footer' => 'テンプレートが使っている別のヘッダー・フッターのパーツの代わりに、サイトの共通パーツのヘッダー・フッターを使います。',
+        'theme-media' => 'テーマのフォルダの音声・動画のファイルはインポートしていないため、ファイルの名前だけを残しました。ファイルをアップロードして、リンクを追加してください。',
     ];
     /** A template's sidebars (parts people make) at most (theme-import.md §12.4): past them, put in where they stand. */
     public const MAX_SIDEBARS = 3;
@@ -1547,7 +1548,7 @@ final class WpContent
         return "\n\n<figure class=\"wp-block-{$kind}\"><{$kind} controls src=\"" . htmlspecialchars($src) . "\"></{$kind}></figure>\n\n";
     }
 
-    /** [playlist] (audio, or type="video"): each of its attachments (ids, else the page's own of the kind) as mediaHtml makes one. */
+    /** [playlist] (audio, or type="video"): each of its attachments of that kind (ids, else the page's own) as mediaHtml makes one. */
     private function playlistHtml(string $whole, array $attrs): string
     {
         $kind = ($attrs['type'] ?? '') === 'video' ? 'video' : 'audio';
@@ -1557,7 +1558,8 @@ final class WpContent
         // Each once, MAX_GALLERY at most; what they add counts against the page's expansion (as [gallery]).
         $html = '';
         foreach (array_slice(array_values(array_unique($ids)), 0, self::MAX_GALLERY) as $id) {
-            if (isset($this->attachments[$id])) {
+            // Of its kind only (as WordPress lists them: a picture is in no playlist).
+            if (isset($this->attachments[$id]) && preg_match(self::MEDIA_FILES[$kind], (string) parse_url($this->attachments[$id]['url'], PHP_URL_PATH)) === 1) {
                 $html .= "<figure class=\"wp-block-{$kind}\"><{$kind} controls src=\"" . htmlspecialchars($this->attachments[$id]['url']) . "\"></{$kind}></figure>";
             }
         }
@@ -2525,13 +2527,19 @@ final class WpContent
             $src = $source?->getAttribute('src') ?? '';
         }
         $abs = $src === '' ? null : $this->resolve($src);
-        $this->note('media', (string) $abs);
+        // A theme's file (its own address, THEME_BASE: part(), template()) is no one's to link to: its words
+        // alone, said with the address as the theme wrote it (as its pictures are, theme-import.md §11.4).
+        $theirs = $abs !== null && $this->theme !== null && str_starts_with($abs, self::THEME_BASE . '/');
+        $this->note($theirs ? 'theme-media' : 'media', $theirs ? substr($abs, strlen(self::THEME_BASE)) : (string) $abs);
         $href = $abs === null ? null : self::cleanUrl($abs);
         if ($href === null) {
             return [];
         }
         $label = self::decoded(basename((string) parse_url($href, PHP_URL_PATH)));
         $label = (strtolower($el->tagName) === 'audio' ? '音声' : '動画') . ($label !== '' ? '：' . $label : '');
+        if ($theirs) {
+            return [['type' => 'Text', 'children' => [$this->text($label)]]];
+        }
         return [['type' => 'Text', 'children' => [['type' => 'Link', 'props' => ['href' => $href], 'children' => [$this->text($label)]]]]];
     }
 

@@ -2739,7 +2739,7 @@ $s29 = $source29(301);
 $kinds29 = array_column(itemOf($done29['report'] ?? [], 301)['notes'] ?? [], 'kind');
 check($status === 200 && str_contains($s29, '<Link href="https://old.example.com/wp-content/uploads/2024/06/talk.mp3">音声：talk.mp3</Link>') && str_contains($s29, '<Link href="https://old.example.com/wp-content/uploads/2024/06/lesson.mp4">動画：lesson.mp4</Link>'), '[audio] and [video] (an address from the root read as the old site\'s): links to the old site\'s files: ' . $s29);
 check(str_contains($s29, '<Embed src="https://www.youtube-nocookie.com/embed/abcdefghijk" title="YouTube の動画" />'), '[video] of YouTube: embedded');
-check(substr_count($s29, '音声：talk.mp3') === 2 && substr_count($s29, '動画：lesson.mp4') === 2 && substr_count($s29, '音声：lesson.mp4') === 1 && !str_contains($s29, 'room.jpg'), '[playlist ids]: each attachment; [playlist type="video"]: the post\'s videos (not its picture)');
+check(substr_count($s29, '音声：talk.mp3') === 2 && substr_count($s29, '動画：lesson.mp4') === 2 && !str_contains($s29, '音声：lesson.mp4') && !str_contains($s29, 'room.jpg'), '[playlist ids]: each attachment of its kind (a video not in a playlist of audio); [playlist type="video"]: the post\'s videos (not its picture)');
 check(str_contains($s29, '<Text>[audio] は、音声のショートコードの書き方の例です。</Text>') && in_array('media', $kinds29, true) && !in_array('shortcode', $kinds29, true), '[[audio]] is the words [audio]; the files said (media), no shortcode left: ' . json_encode($kinds29));
 check($builder29($done29['report'] ?? [], 311) === 'Elementor' && str_contains($source29(311), 'ピアノとギターのレッスンがあります。'), 'the import says the builder too, the words of the page kept');
 // Hostile: a script's address, one from the root of another host, attachments that are not there or many
@@ -2750,7 +2750,26 @@ check(!str_contains($m29['source'], 'javascript:') && str_contains($m29['source'
 $t29 = microtime(true);
 $m29b = $content29->page('音', str_repeat('[video]', 10_000) . str_repeat('[audio src="x', 3000) . '[audio mp3="https://old.example.com/' . str_repeat('a', 100_000) . '.mp3"]', 'narrow', null, 'https://old.example.com/?p=6', 6);
 check(microtime(true) - $t29 < 10 && is_string($m29b['source']), 'ten thousand [video] never closed and a long address: made in time (' . round(microtime(true) - $t29, 2) . ' s)');
-$db29 = $api29 = $imp29 = $content29 = null;
+// A builder's design as large as a real one (Elementor's data of 200,000 bytes, past Wxr's MAX_TEXT, read
+// as empty before): the file is taken, both pages made and said, in Elementor's mode or by its data alone.
+// The blocks that hold a builder's layout (Divi 5's, SiteOrigin's) are its marks too; a library of blocks,
+// and a block whose name only starts so, are not.
+$big29 = '[' . str_repeat('{"id":"a1b2c3","elType":"widget","settings":{"title":"x"}},', 3400) . '{}]';
+$meta29 = static fn (array $kv): string => implode('', array_map(static fn (string $k, string $v): string => '<wp:postmeta><wp:meta_key><![CDATA[' . $k . ']]></wp:meta_key><wp:meta_value><![CDATA[' . $v . ']]></wp:meta_value></wp:postmeta>', array_keys($kv), $kv));
+$xml29 = $export([
+    $wp(401, 'page', '<div class="elementor"><p>大きなページ</p></div>', ['extra' => $meta29(['_elementor_edit_mode' => 'builder', '_elementor_data' => $big29])]),
+    $wp(402, 'page', '<div class="elementor"><p>モードの無いページ</p></div>', ['extra' => $meta29(['_elementor_data' => $big29])]),
+    $wp(403, 'page', '<!-- wp:divi/section --><!-- wp:divi/text {"content":"x"} /--><!-- /wp:divi/section --><!-- wp:paragraph --><p>Divi 5</p><!-- /wp:paragraph -->'),
+    $wp(404, 'page', '<!-- wp:siteorigin-panels/layout-block {"panelsData":{}} /--><!-- wp:paragraph --><p>SiteOrigin</p><!-- /wp:paragraph -->'),
+    $wp(405, 'page', '<!-- wp:kadence/rowlayout --><div class="kb-row"><p>Kadence</p></div><!-- /wp:kadence/rowlayout --><!-- wp:divider-blocks/line /--><!-- wp:paragraph --><p>&lt;!-- wp:divi/section --&gt;</p><!-- /wp:paragraph -->'),
+]);
+[$db29b, $api29b] = $siteWithBlog('builders-big');
+$imp29b = new WpImport($db29b, $api29b, $format, now: $now);
+[$status, $big29r] = $imp29b->handle('POST', '/api/import', $send($xml29, true, 'big.xml'), 'chief');
+check(strlen($big29) > 200_000 && $status === 200 && itemOf($big29r['report'] ?? [], 401)['action'] === 'create' && itemOf($big29r['report'] ?? [], 402)['action'] === 'create' && $builder29($big29r['report'], 401) === 'Elementor', 'Elementor\'s data of ' . strlen($big29) . ' bytes: the file taken, both pages made, the one in its mode said: ' . json_encode([$status, $builder29($big29r['report'] ?? [], 401), $builder29($big29r['report'] ?? [], 402), $big29r['reason'] ?? null], JSON_UNESCAPED_UNICODE));
+check($builder29($big29r['report'], 402) === 'Elementor', 'its data alone (past the text Wxr reads whole) with "elementor" in the page: said too');
+check($builder29($big29r['report'], 403) === 'Divi Builder' && $builder29($big29r['report'], 404) === 'SiteOrigin Page Builder' && $builder29($big29r['report'], 405) === null && in_array('plugin-block', kindsOf(itemOf($big29r['report'], 405)), true), 'the blocks of a builder\'s layout are its marks; a library of blocks, a name that only starts so and the words of one are not: ' . json_encode([$builder29($big29r['report'], 403), $builder29($big29r['report'], 404), $builder29($big29r['report'], 405), kindsOf(itemOf($big29r['report'], 405))], JSON_UNESCAPED_UNICODE));
+$db29 = $api29 = $imp29 = $content29 = $db29b = $api29b = $imp29b = null;
 
 $db16 = $api16 = $db = $api = $importer = $db7 =$api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;

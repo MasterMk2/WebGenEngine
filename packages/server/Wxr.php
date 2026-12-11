@@ -253,17 +253,21 @@ final class Wxr
                     continue;
                 }
                 $value = $r->value;
-                $field = $fields !== null && $meta !== null && end($stack) === 'wp:meta_value';
+                $metaValue = $meta !== null && end($stack) === 'wp:meta_value';
+                $field = $fields !== null && $metaValue;
                 $limit = in_array(end($stack), ['content:encoded', 'excerpt:encoded'], true) ? self::MAX_CONTENT : ($field ? self::MAX_FIELD : self::MAX_TEXT);
                 if (strlen($text) + strlen($value) > $limit) {
                     $long = true;
-                    $text = '';
                     if ($item !== null && $limit === self::MAX_CONTENT) {
                         $item['tooLong'] = true;
                     }
-                    if ($field) {
+                    if ($metaValue) {
+                        // Kept out, but not empty: its start kept (a page builder's design is often this
+                        // long, BUILDER_META: Elementor's data of a real page is 200,000 bytes and more).
                         $meta['long'] = true;
+                        $meta['head'] = substr($text, 0, 160) . substr($value, 0, max(0, 160 - strlen($text)));
                     }
+                    $text = '';
                     continue;
                 }
                 $text .= $value;
@@ -331,7 +335,7 @@ final class Wxr
                 case 'wp:postmeta':
                     if ($meta !== null && $meta['key'] !== '') {
                         if (in_array($meta['key'], self::BUILDER_META, true)) {
-                            $item['builderMeta'][$meta['key']] ??= mb_substr($meta['value'], 0, 40);
+                            $item['builderMeta'][$meta['key']] ??= mb_substr(($meta['long'] ?? false) ? $meta['head'] : $meta['value'], 0, 40);
                         }
                         if (in_array($meta['key'], self::META, true)) {
                             $item['meta'][$meta['key']] ??= $meta['value'];
