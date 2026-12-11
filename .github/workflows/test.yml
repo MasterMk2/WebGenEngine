@@ -116,6 +116,8 @@ jobs:
   # for now; the whole set of tests on MySQL is §6, 5. The password is this job's own.
   mysql:
     runs-on: ubuntu-latest
+    # A wait on a lock that never ends stops the job, not the day.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -140,7 +142,8 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: mbstring, pdo_sqlite, pdo_mysql
+          # The php job's, and pdo_mysql: the tests run here read the same classes.
+          extensions: mbstring, pdo_sqlite, pdo_mysql, dom, xmlreader, openssl, sodium, curl
           coverage: none
           ini-values: opcache.jit=disable, opcache.jit_buffer_size=0
       # The layer's tests, then the tests that run on both (their data in MySQL through

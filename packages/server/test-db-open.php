@@ -91,28 +91,40 @@ final class TestDb
         return false;
     }
 
-    /** The prefixes dropped and the line told at the end of a run on MySQL (a shutdown function). */
+    /**
+     * The prefixes dropped and the line told at the end of a run on MySQL (a shutdown function). The
+     * test's connections may still be open then, one in a transaction if the test stopped inside one:
+     * a table it holds is left, after a few seconds' wait (admin()), and the line is told all the same.
+     */
     public static function end(): void
     {
         $dropped = 0;
+        $left = [];
         try {
             $admin = self::admin();
             $admin->exec('SET FOREIGN_KEY_CHECKS = 0');
+            $q = $admin->prepare('SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE ?');
             foreach (array_keys(self::$users) as $prefix) {
-                $q = $admin->prepare('SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE ?');
                 $q->execute([str_replace('_', '\\_', $prefix) . '%']);
                 foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $table) {
-                    $admin->exec('DROP TABLE `' . $table . '`');
+                    try {
+                        $admin->exec('DROP TABLE `' . $table . '`');
+                        $dropped++;
+                    } catch (\PDOException $e) {
+                        $left[] = $table . ' (' . $e->getMessage() . ')';
+                    }
                 }
-                $dropped++;
             }
         } catch (\Throwable $e) {
-            echo '  mysql: the run\'s tables not all dropped: ' . $e->getMessage() . "\n";
+            $left[] = $e->getMessage();
         }
         $skipped = array_sum(self::$skipped);
-        printf("  mysql: %s; prefixes made %d, emptied for reuse %d, dropped %d; %.1f s opening; checks of SQLite's own skipped: %d%s\n",
+        printf("  mysql: %s; prefixes made %d, emptied for reuse %d; tables dropped %d; %.1f s opening; checks of SQLite's own skipped: %d%s\n",
             self::$server, self::$made, self::$emptied, $dropped, self::$seconds, $skipped,
             $skipped === 0 ? '' : ' (' . implode('; ', array_map(static fn (string $what, int $n): string => "{$what} ×{$n}", array_keys(self::$skipped), self::$skipped)) . ')');
+        if ($left !== []) {
+            echo '  mysql: not dropped: ' . implode('; ', array_slice($left, 0, 3)) . (count($left) > 3 ? ' …' : '') . "\n";
+        }
     }
 
     private static function mysql(string $dsn): MysqlDb
@@ -206,10 +218,19 @@ final class TestDb
         return $numbered;
     }
 
-    /** A connection of the tests' own, to empty and drop the run's tables. */
+    /**
+     * A connection of the tests' own, to empty and drop the run's tables. It waits for a lock a few
+     * seconds at most (the servers' own waits are a day or more): a table a test still holds is
+     * then said, not waited for.
+     */
     private static function admin(): PDO
     {
-        $s = self::$settings;
-        return self::$admin ??= new PDO('mysql:host=' . $s['host'] . ';port=' . (int) ($s['port'] ?? 3306) . ';dbname=' . $s['name'] . ';charset=utf8mb4', (string) $s['user'], (string) $s['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        if (self::$admin === null) {
+            $s = self::$settings;
+            self::$admin = new PDO('mysql:host=' . $s['host'] . ';port=' . (int) ($s['port'] ?? 3306) . ';dbname=' . $s['name'] . ';charset=utf8mb4', (string) $s['user'], (string) $s['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            self::$admin->exec('SET SESSION lock_wait_timeout = 5');
+            self::$admin->exec('SET SESSION innodb_lock_wait_timeout = 5');
+        }
+        return self::$admin;
     }
 }

@@ -131,7 +131,8 @@ final class Redirects
         $this->make();
         $count = $this->count();
         // The page put at the old address (stub) stays with it when the address is taken again: read
-        // first, not by a subquery of the table written (MySQL refuses one, error 1093; mysql.md §1.3).
+        // first, not by a subquery of the table written (MariaDB takes one; MySQL may refuse it,
+        // error 1093, not yet run; mysql.md §8.8).
         $has = $this->db->prepare('SELECT stub, stub_sha FROM ' . self::TABLE . ' WHERE from_path = ?');
         $insert = $this->db->prepare(($origin === 'moved' ? 'INSERT OR REPLACE' : 'INSERT OR IGNORE') . ' INTO ' . self::TABLE . ' (from_path, to_kind, to_id, origin, run, at, stub, stub_sha) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
         foreach ($rows as $r) {

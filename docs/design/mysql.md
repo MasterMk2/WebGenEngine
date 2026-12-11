@@ -553,7 +553,7 @@ WGE_DATA/backups/20261211-150000-auto/
     - `test-site-source`・`test-theme-parts`：入口を読む所と、SQLite のファイルを読む所がある。第 2 段で見る
     - `test-review.php`：CI の一覧に無い（今の CI でも回っていない）ので触っていない
   - CI の `mysql` の組は 1 つのステップで全部を回し、落ちたファイルを最後にまとめて返す（1 つ落ちても残りを回す）。ファイルごとの秒を出す
-  - 手元の確かめで見つけて直したもの（§8.8）：台帳の列 `sql` が MySQL の予約語（層が引用符で囲む）、`Redirects::add` の同じ表の副問い合わせ（MySQL の 1093）、別名の無い派生表 2 つ（`Api.php`・`FormRules.php`。1248）。どれも SQLite の答えは変わらない
+  - 手元の確かめで見つけて直したもの（§8.8）：台帳の列 `sql` が予約語（層が引用符で囲む）、別名の無い派生表 2 つ（`Api.php`・`FormRules.php`。MariaDB で構文の誤り）、`Redirects::add` の同じ表の副問い合わせ（MySQL では 1093 になりうる。未確認）。どれも SQLite の答えは変わらない
 
 - **§6 の 3 で入れたもの**：
   - `Schema.php`（新しいファイル。`tools/build-rental.php` の一覧と `standalone-entry.php` に、`MysqlDb.php` と並べて足した）：`Schema::TABLES`（49 表・63 文）、`digest()`（目録の版）、`has()`（目録の文か）
@@ -776,9 +776,11 @@ WGE_DATA/backups/20261211-150000-auto/
   - `SELECT … sql FROM sqlite_master`（`Backups.php:497`・`EditionSwitch.php:1659`・`test-taxonomy.php`）：`sql` は MySQL・MariaDB の予約語。層が、台帳を読む文の `sql` を `"sql"` にする（`test-db.php` の part 3 に 2 通り）
   - `Backups.php` の SQLite の写しの文（`sqlite_version()`・`wgebk.`・`main.`）：MySQL の形は §6 の 6
   - `test.php` の古い版の表への `INSERT`（列の数が違う）：MySQL では飛ばす確かめ
-- **PREPARE に通らない形を、目で探して直した**（文字列をつないだ文は上の確かめに入らない）：
-  - `Redirects::add`：`INSERT … VALUES (…, (SELECT stub FROM redirects …))` は、書く表をその文の副問い合わせで読むので、MySQL は誤り 1093 にする（MariaDB 11.8 では通る）。先に `SELECT stub, stub_sha` で読み、値として渡す形にした
-  - `Api::ruleDraftsByType` と `FormRules::unseenBoth`：`FROM (SELECT … LIMIT …)` に別名が無い。MySQL・MariaDB とも誤り 1248。`AS drafts` を付けた
+- **文字列をつないだ文（上の確かめに入らない）を目で探して直し、直す前と後を MariaDB 11.8.10 で流した**（層で読み替え、`PREPARE` と値つきの `EXECUTE`）：
+  - `Api::ruleDraftsByType` と `FormRules::unseenBoth`：`FROM (SELECT … LIMIT …)` に別名が無い。直す前は MariaDB で構文の誤り（1064。MySQL では 1248 のはずだが、未確認）。`AS drafts` を付けた後は、どちらも数を返した
+  - `Redirects::add`：`INSERT … VALUES (…, (SELECT stub FROM redirects …))` は、書く表をその文の副問い合わせで読む。MariaDB では直す前も通った。MySQL は誤り 1093 にしうる（未確認。CI で見る）。先に `SELECT stub, stub_sha` で読み、値として渡す形にした。直した後の形で、置き換えた行に前の `stub` が残ることを MariaDB で確かめた
+  - 台帳の読み取り：`sql` をそのまま書くと MariaDB で構文の誤り（1064）。層が `"sql"` にした後の形（`Backups.php` と `test-taxonomy.php` の 2 つ）は行を返した
+- **後片付けの待ち**：別のセッションがトランザクションの中で書いている表の `DROP` は、錠を待つ。`TestDb` の管理用の接続と同じく `lock_wait_timeout` と `innodb_lock_wait_timeout` を 5 秒にすると、MariaDB 11.8.10 では 5 秒で誤り 1205 になって戻った（既定の 1 日を待たない）。`TestDb::end()` は、消せない表を 1 行で言い、残りを続け、最後の行を必ず出す。CI の `mysql` の組には `timeout-minutes: 30` を付けた
 - **`TestDb` の空にする SQL を MariaDB 11.8.10 で流した**：台帳の表の行を消し、`AUTO_INCREMENT = 1` のあとの採番が 1 から、目録に無い表が消え、台帳が空になった。層の `information_schema` を前置きの `LIKE … ESCAPE '!'` で絞る形も、その前置きの 49 表だけを数えた
 - **SQLite の側**（PHP 8.3.36。main の同じ試験と件数を並べた）：`test.php` 1,971・`test-notfound.php` 86・`test-redirects.php` 149・`test-media.php` 83・`test-taxonomy.php` 157・`test-forms.php` 506・`test-wp-import.php` 541・`test-sql-portable.php` 151 件で、main と同じ。`test-db.php` は 174 件（main は 172。足した 2 件）
 
