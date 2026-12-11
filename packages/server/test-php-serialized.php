@@ -6,12 +6,14 @@
 //   2  values made at random (seeds fixed): serialize() of them read the same by both
 //   3  what is not read refused with its reason (the first word of each case's name), and every
 //      text cut short refused
-//   4  each limit: at it read, one past it refused
+//   4  each limit: at it read, one past it refused (1,000 elements in one array, 10,000 in all)
 //   5  texts broken at random: never a warning or an exception; what the reader takes, unserialize()
 //      takes the same without a warning
 //   6  WordPress's rule for what is serialized (is_serialized, strict and not), written out by hand
 //      from its source; a postmeta value stored as WordPress stores it read back once as it was given
-//   7  the largest texts of each shape read or refused in little time and memory, under 128M
+//   7  the largest texts of each shape read or refused in little time and memory, under 128M, keys
+//      that fall in one place of PHP's hash table among them
+//   8  no unserialize() in WebGenEngine's own PHP
 // Every warning and notice is turned into an exception, here and in the reader.
 // Usage: php packages/server/test-php-serialized.php
 
@@ -98,6 +100,48 @@ function listOf(int $n, string $value): string
     $out = 'a:' . $n . ':{';
     for ($k = 0; $k < $n; $k++) {
         $out .= 'i:' . $k . ';' . $value;
+    }
+    return $out . '}';
+}
+
+/**
+ * $n elements "i:<k>;" then $value in all, in arrays of $per at most (the last may hold fewer), the
+ * arrays the elements of one array: ceil($n / $per) + $n elements in all.
+ */
+function rows(int $n, string $value, int $per = 1000): string
+{
+    $arrays = intdiv($n + $per - 1, $per);
+    $out = 'a:' . $arrays . ':{';
+    for ($a = 0; $a < $arrays; $a++) {
+        $out .= 'i:' . $a . ';' . listOf(min($per, $n - $a * $per), $value);
+    }
+    return $out . '}';
+}
+
+/** An array of $n nulls whose integer keys are 0, $step, 2 × $step…: one bucket of PHP's hash table for $step a power of 2 at least twice the table. */
+function sameBucket(int $n, int $step): string
+{
+    $out = 'a:' . $n . ':{';
+    for ($k = 0; $k < $n; $k++) {
+        $out .= 'i:' . ($k * $step) . ';N;';
+    }
+    return $out . '}';
+}
+
+/**
+ * An array of $n nulls whose string keys all have one hash in PHP (DJBX33A: "Ez" and "FY" hash the
+ * same, so any string of them of one length does): 2 × ceil(log2 $n) bytes each.
+ */
+function sameHash(int $n): string
+{
+    $blocks = max(1, (int) ceil(log($n, 2)));
+    $out = 'a:' . $n . ':{';
+    for ($k = 0; $k < $n; $k++) {
+        $key = '';
+        for ($b = 0; $b < $blocks; $b++) {
+            $key .= ($k >> $b) & 1 ? 'FY' : 'Ez';
+        }
+        $out .= 's:' . strlen($key) . ':"' . $key . '";N;';
     }
     return $out . '}';
 }
@@ -285,6 +329,10 @@ $cases = [
     'too-many: a count of 7 digits' => 'a:1000000:{}',
     'too-many: a count of 20 digits' => 'a:99999999999999999999:{}',
     'too-many: one past the limit' => 'a:10001:{}',
+    'too-many: one array of 1,001' => 'a:1001:{}',
+    'too-many: one array of 1,001 deep in arrays' => 'a:1:{i:0;a:1:{s:1:"x";' . listOf(1_001, 'N;') . '}}',
+    'too-many: 1,001 keys of one hash bucket' => sameBucket(1_001, 2048),
+    'too-many: 1,001 string keys of one hash' => sameHash(1_001),
     'bad-int: +1' => 'i:+1;',
     'bad-int: -0' => 'i:-0;',
     'bad-int: 007' => 'i:007;',
@@ -309,6 +357,7 @@ $cases = [
     'bad-float: INF in an array' => 'a:1:{i:0;d:INF;}',
     'bad-float: a point alone' => 'd:.;',
     'bad-float: no digits' => 'd:;',
+    'bad-float: + and - before the digits' => 'd:+-1;',
     'bad-float: E without digits' => 'd:1E;',
     'bad-float: E with a sign and no digits' => 'd:1E+;',
     'bad-float: 101 bytes' => 'd:' . str_repeat('1', 101) . ';',
@@ -392,14 +441,16 @@ check(strlen($atBytes) === 100_000 && differs($atBytes) === null, 'a text of 100
 check(strlen($cases['too-big: one byte past']) === 100_001, 'the text refused as too big is 100,001 bytes');
 check(differs(nested(16)) === null && refusal(nested(17)) === 'too-deep', '16 arrays deep read, 17 refused');
 check(differs(str_repeat('a:1:{i:0;', 15) . 'a:0:{}' . str_repeat('}', 15)) === null, '16 arrays deep, the last empty, read');
-$tenThousand = listOf(10_000, 'N;');
-check(strlen($tenThousand) < 100_000 && differs($tenThousand) === null && count(PhpSerialized::read($tenThousand)['value']) === 10_000, 'an array of 10,000 elements read: ' . strlen($tenThousand) . ' bytes');
-check(refusal(listOf(10_001, 'N;')) === 'too-many', 'an array of 10,001 elements refused');
-$split = static fn (int $a, int $b): string => 'a:2:{i:0;' . listOf($a, 'N;') . 'i:1;' . listOf($b, 'N;') . '}';
-check(differs($split(4_999, 4_999)) === null, '10,000 elements in all (2 + 4,999 + 4,999) read');
-check(refusal($split(4_999, 5_000)) === 'too-many', '10,001 elements in all (2 + 4,999 + 5,000) refused');
-$deepMany = 'a:2:{i:0;' . nested(15) . 'i:1;' . listOf(9_983, 'N;') . '}';
-check(differs($deepMany) === null && refusal('a:2:{i:0;' . nested(15) . 'i:1;' . listOf(9_984, 'N;') . '}') === 'too-many', 'the elements of nested arrays counted with the others (2 + 15 + 9,983 read, 9,984 refused)');
+// One array: 1,000 elements read, 1,001 refused, whatever its keys.
+$oneArray = listOf(1_000, 'N;');
+check(differs($oneArray) === null && count(PhpSerialized::read($oneArray)['value']) === 1_000 && refusal(listOf(1_001, 'N;')) === 'too-many', 'an array of 1,000 elements read, of 1,001 refused');
+check(differs(sameBucket(1_000, 2048)) === null && differs(sameHash(1_000)) === null, 'an array of 1,000 keys of one hash read (integers in one bucket, strings of one hash)');
+// All the arrays together: 10,000 elements read, 10,001 refused.
+$tenThousand = rows(9_990, 'N;', 999);
+check(strlen($tenThousand) < 100_000 && differs($tenThousand) === null, '10,000 elements in all (10 arrays of 999 in one) read: ' . strlen($tenThousand) . ' bytes');
+check(refusal(rows(9_991, 'N;')) === 'too-many', '10,001 elements in all (10 arrays holding 9,991 in one) refused');
+$deepMany = 'a:2:{i:0;' . nested(15) . 'i:1;' . rows(9_973, 'N;') . '}';
+check(differs($deepMany) === null && refusal('a:2:{i:0;' . nested(15) . 'i:1;' . rows(9_974, 'N;') . '}') === 'too-many', 'the elements of nested arrays counted with the others (2 + 15 + 10 + 9,973 read, 9,974 refused)');
 check(differs('d:' . str_repeat('1', 100) . ';') === null, 'a float of 100 bytes read');
 check(differs('i:' . PHP_INT_MAX . ';') === null && differs('i:' . PHP_INT_MIN . ';') === null, 'PHP\'s largest and smallest integers read');
 
@@ -482,12 +533,29 @@ $rules = [
     ['O:8:"stdClass":0:{}', true, true], ['E:7:"Foo:Bar";', true, true],
     ['C:3:"Foo":0:{}', false, false], ['r:1;', false, false], ['R:1;', false, false], ['S:1:"a";', false, false], ['x:1;', false, false],
     ['hello', false, false], ['', false, false], ['    ', false, false], ['a:1:{i:0;s:1:"a";} ', true, true],
+    // A semicolon or a brace is wanted when not strict; only the start and the end are looked at.
+    ['a:1:xx', false, false], ['a:1:{', false, false], ['a:1:{;', true, true], ['a:1:}', true, true], ['a:1}x', false, false],
+    ['a:2:{s:1:"x";}', true, true], ['s:0:"";', true, true], ['s:1:"', false, false], ['s:1:x;"', false, true],
+    ["\x0Bs:1:\"a\";\0", true, true], ['s:1:"a";  ', true, true], ['E:1:"x";', true, true], ['O:1:', false, false],
+    ['b:;1;', false, false], ['i:5;;', false, true], ['i:1;i:2;', false, true], ['d:.;', true, true], ['d:-;', true, true],
+    ['N; ', true, true], ['N;;', false, false], ['a:}', false, false],
 ];
 foreach ($rules as [$text, $strict, $loose]) {
     check(PhpSerialized::isSerialized($text) === $strict && PhpSerialized::isSerialized($text, false) === $loose, 'is_serialized(' . json_encode($text) . ') strict ' . json_encode($strict) . ', not strict ' . json_encode($loose));
 }
+check(count($rules) >= 70, 'the table has 70 texts at least: ' . count($rules));
+// Each text stored as the table says WordPress stores it (serialized again when not strict takes it
+// for serialized), apart from the reader's own rule, and read back once: the text.
+foreach ($rules as [$text, , $loose]) {
+    $back = PhpSerialized::readMeta($loose ? serialize($text) : $text);
+    check($back === ['ok' => true, 'value' => $text], 'stored as WordPress stores it and read back: ' . json_encode($text));
+}
 
-/** What update_metadata() stores for a string or an array (maybe_serialize). */
+/**
+ * What update_metadata() stores for a string or an array (maybe_serialize), by the reader's own rule
+ * (isSerialized, not strict): what this checks is that readMeta() undoes it. The rule itself is checked
+ * by the table above (and was compared once with WordPress's own code, §9.6.1).
+ */
 function stored(string|array $value): string
 {
     return is_array($value) || PhpSerialized::isSerialized($value, false) ? serialize($value) : $value;
@@ -532,28 +600,48 @@ $info[] = "postmeta values (seed 11): {$metaTried} stored as WordPress does and 
 
 // ------------------------------------------------------------ part 7: time and memory at the limits
 
+/** $arrays arrays made by $one (given the array's place) in one array. */
+function arraysOf(int $arrays, callable $one): string
+{
+    $out = 'a:' . $arrays . ':{';
+    for ($a = 0; $a < $arrays; $a++) {
+        $out .= 'i:' . $a . ';' . $one($a);
+    }
+    return $out . '}';
+}
+
+// Keys that fall in one place of PHP's hash table make each new key walk all those before it: the
+// shapes marked "one hash" are what the limit of 1,000 to an array is for (review of 2026-12-11: one
+// array of 7,627 such keys took 0.11 s to read, 32 times its keys 0..n-1).
+$oneHash = [
+    'integer keys of one bucket, as many as fit' => [sameBucket(7_000, 16_384), false],
+    '8 arrays of 1,000 integer keys of one bucket' => [arraysOf(8, static fn (): string => sameBucket(1_000, 2048)), true],
+    '3 arrays of 1,000 string keys of one hash' => [arraysOf(3, static fn (): string => sameHash(1_000)), true],
+    'a key twice, the last of 1,000 of one bucket' => ['a:1000:{' . substr(sameBucket(999, 2048), strlen('a:999:{'), -1) . 'i:0;N;}', false],
+];
 $largest = [
-    'an array of 10,000 nulls' => [$tenThousand, true],
+    '10,000 nulls in 10 arrays' => [$tenThousand, true],
     'a string of 99,989 bytes' => [$atBytes, true],
-    '7,000 floats' => [listOf(7_000, 'd:0.1;'), true],
+    '7,000 floats' => [rows(7_000, 'd:0.1;'), true],
     '900 floats of 100 bytes' => [listOf(900, 'd:' . str_repeat('7', 98) . '.1;'), true],
-    '4,900 arrays of one' => [listOf(4_900, 'a:1:{i:0;N;}'), true],
-    '7,000 empty arrays' => [listOf(7_000, 'a:0:{}'), true],
-    '5,000 string keys' => [(static function (): string {
-        $out = 'a:5000:{';
-        for ($k = 0; $k < 5000; $k++) {
-            $key = 'key-' . $k;
+    '4,900 arrays of one' => [rows(4_900, 'a:1:{i:0;N;}'), true],
+    '7,000 empty arrays' => [rows(7_000, 'a:0:{}'), true],
+    '5,000 string keys' => [arraysOf(5, static function (int $a): string {
+        $out = 'a:1000:{';
+        for ($k = 0; $k < 1000; $k++) {
+            $key = 'key-' . ($a * 1000 + $k);
             $out .= 's:' . strlen($key) . ':"' . $key . '";b:1;';
         }
         return $out . '}';
-    })(), true],
-    '5,000 strings of 3 bytes' => [listOf(5_000, 's:3:"あ";'), true],
+    }), true],
+    '5,000 strings of 3 bytes' => [rows(5_000, 's:3:"あ";'), true],
     'arrays opened 11,111 times' => [str_repeat('a:1:{i:0;', 11_111), false],
     'an integer of 99,996 digits' => ['i:' . str_repeat('9', 99_996) . ';', false],
     'a float of 99,996 digits' => ['d:' . str_repeat('9', 99_996) . ';', false],
-    'a count that lies' => ['a:10000:{' . str_repeat(' ', 99_990), false],
+    'a count that lies' => ['a:1000:{' . str_repeat(' ', 99_990), false],
     'a length that lies' => ['s:99990:"' . str_repeat('x', 99_980), false],
-    'a key twice, the last of 10,000' => ['a:10000:{' . substr(listOf(9_999, 'N;'), strlen('a:9999:{'), -1) . 'i:0;N;}', false],
+    'a key twice, the last of 1,000' => ['a:1000:{' . substr(listOf(999, 'N;'), strlen('a:999:{'), -1) . 'i:0;N;}', false],
+    ...$oneHash,
 ];
 $slowest = 0.0;
 $heaviest = 0;
@@ -576,9 +664,62 @@ foreach ($largest as $what => [$text, $reads]) {
     $slowest = max($slowest, $best);
     $r = null;
     check($best < 0.25, sprintf('%s: in less than 0.25 s (%.4f s)', $what, $best));
+    if (isset($oneHash[$what])) {
+        check($best < 0.05, sprintf('%s (one hash): in less than 0.05 s (%.4f s)', $what, $best));
+        $info[] = sprintf('one hash: %s, %s in %.4f s', $what, $reads ? 'read' : 'refused', $best);
+    }
 }
 check($heaviest < 16_000_000, 'no text at the limits takes 16 MB to read: ' . $heaviest);
 $info[] = sprintf('texts at the limits: %d, the slowest %.4f s, the most memory %.1f MB (memory_limit %s)', count($largest), $slowest, $heaviest / 1_048_576, ini_get('memory_limit'));
+// ------------------------------------------------------------ part 8: no unserialize() in WebGenEngine
+
+// WebGenEngine's own PHP under packages/ (tests, their fixtures and the local data/ left out) never
+// calls unserialize(), with allowed_classes or without: read by PHP's tokenizer, so that the word in a
+// comment is not a call, and a name written \unserialize, Unserialize or as a string ('unserialize',
+// for a callable) is.
+/** The lines of $code naming unserialize as code: a name (any case, any namespace) or a string. */
+function unserializeAt(string $code): array
+{
+    $lines = [];
+    foreach (token_get_all($code) as $token) {
+        if (!is_array($token)) {
+            continue;
+        }
+        [$id, $text, $line] = $token;
+        $name = match (true) {
+            in_array($id, [T_STRING, T_NAME_FULLY_QUALIFIED, T_NAME_QUALIFIED, T_NAME_RELATIVE], true) => substr($text, (int) strrpos('\\' . $text, '\\')),
+            $id === T_CONSTANT_ENCAPSED_STRING => ltrim(substr($text, 1, -1), '\\'),
+            default => '',
+        };
+        if (strtolower($name) === 'unserialize') {
+            $lines[] = $line;
+        }
+    }
+    return $lines;
+}
+
+$root = dirname(__DIR__);
+$scanned = 0;
+$calls = [];
+if (!function_exists('token_get_all')) {
+    check(false, 'PHP\'s tokenizer is there to look for unserialize()');
+} else {
+    $probe = "<?php\n// unserialize(\$a) in a comment\n\$b = \\UnSerialize(\$c);\n\$d = call_user_func('unserialize', \$e);\n/** unserialize() */\n\$f = \"unserialize\";\n";
+    check(unserializeAt($probe) === [3, 4, 6], 'the look for unserialize() finds a call, a callable and a string, not a comment: ' . json_encode(unserializeAt($probe)));
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)) as $file) {
+        $path = str_replace('\\', '/', substr($file->getPathname(), strlen($root) + 1));
+        if (!str_ends_with($path, '.php') || str_starts_with(basename($path), 'test') || preg_match('#(^|/)(tests|fixtures|node_modules)/#', $path) === 1 || str_starts_with($path, 'server/data/')) {
+            continue;
+        }
+        $scanned++;
+        foreach (unserializeAt((string) file_get_contents($file->getPathname())) as $line) {
+            $calls[] = "{$path}:{$line}";
+        }
+    }
+}
+check($scanned >= 70 && $calls === [], "no unserialize() in WebGenEngine's own PHP ({$scanned} files read): " . implode(', ', $calls));
+$info[] = "WebGenEngine's own PHP read for unserialize(): {$scanned} files, none";
+
 $info[] = sprintf('all of it: %.1f s, %.1f MB at most', (hrtime(true) - $started) / 1e9, memory_get_peak_usage() / 1_048_576);
 
 foreach ($info as $line) {
