@@ -7,7 +7,7 @@
   - `settings.php` に空でない値があれば、それが優先。画面ではその項目を読むだけにして「設定ファイルで決まっています」と出す。空は「未設定」として画面の値を使う。既存の設置は何も変わらない
   - ファイルに残す（画面では変えない）: `editorUrl`・`siteUrl`・`siteDir`・`secondFactor`・`sameOriginScripts`・`siteHtaccess`・`backups`（管理者のアカウントが奪われたときの被害の範囲が変わるため）
   - 画面に移す: `siteName`・`blogTitle`・`siteLangs`・`siteNameEn`／`siteNameJa`・`siteIcon`・`siteImage`・`sitePageType`
-  - 次の段で、この設定に Search Console の確認の文字列と Google アナリティクスの測定 ID を足す（§8。今回は足しやすい形にしておくだけ）→ 2026-12-09 に足した（analytics.md。鍵は `verification`・`analytics`、`settings.php` では `siteVerification`・`siteAnalytics`）
+  - 次の段で、この設定に Search Console の確認の文字列と Google アナリティクスの測定 ID を足す（§8。今回は足しやすい形にしておくだけ）→ 2026-12-09 に足した（analytics.md。鍵は `verification`・`analytics`、`settings.php` では `siteVerification`・`siteAnalytics`）。2026-12-11 に、同じ手順（§8）で Google タグ マネージャーのコンテナ ID を足した（tag-manager.md。鍵は `tagManager`、`settings.php` では `siteTagManager`）
 
 ## 1. 何をするか・しないか
 

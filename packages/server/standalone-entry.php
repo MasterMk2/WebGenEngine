@@ -13,6 +13,7 @@
 //   siteNameEn, siteNameJa  as WGE_SITE_NAME_EN and WGE_SITE_NAME_JA below
 //   siteIcon, siteImage, sitePageType  as WGE_SITE_ICON, WGE_SITE_IMAGE, WGE_SITE_PAGE_TYPE below
 //   siteVerification, siteAnalytics  as WGE_SITE_VERIFICATION and WGE_SITE_ANALYTICS below
+//   siteTagManager     as WGE_SITE_TAG_MANAGER below
 //   sameOriginScripts  true lets plugins' scripts run on a site that shares the editor's origin (§8.3);
 //                      without it, only those that come with WebGenEngine, as it ships them (plugins.md §9)
 //   siteHtaccess       the site's .htaccess block: "auto" (default: not over scripts the site has of its
@@ -60,6 +61,9 @@
 //                   written in the head of the site's top page (docs/design/analytics.md)
 //   WGE_SITE_ANALYTICS  Google Analytics' measurement ID (G-…): every published page loads Google's tag.
 //                   Only where plugins' scripts may run (WGE_SAME_ORIGIN_SCRIPTS below, standalone.md §8.3)
+//   WGE_SITE_TAG_MANAGER  Google Tag Manager's container ID (GTM-…): every published page loads the
+//                   container, as Google Analytics' tag is loaded and where it may be; never with
+//                   WGE_SITE_ANALYTICS (docs/design/tag-manager.md)
 //   WGE_SAME_ORIGIN_SCRIPTS  "1" as sameOriginScripts above
 //   WGE_SAME_ORIGIN_PASSKEYS  "1" as sameOriginPasskeys above
 //   WGE_SITE_HTACCESS  auto, always or never, as siteHtaccess above
@@ -70,7 +74,7 @@
 //   WGE_SMTP_FILE   a PHP file that returns smtp above (the password is never an environment variable)
 //
 // Where settings.php (or the environment) leaves siteName, blogTitle, siteLangs, siteNameEn/Ja,
-// siteIcon, siteImage, sitePageType, siteVerification or siteAnalytics empty, admins choose them on
+// siteIcon, siteImage, sitePageType, siteVerification, siteAnalytics or siteTagManager empty, admins choose them on
 // the screen ("サイトの設定"), kept
 // in the data folder's site.json; a value written here always comes first, and the screen shows it
 // read only (docs/design/site-settings.md).
@@ -119,6 +123,8 @@ if (PHP_SAPI !== 'cli') {
 require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
+// MySQL or MariaDB, where settings.php names one (Db::open; docs/design/mysql.md).
+require __DIR__ . '/MysqlDb.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
 require __DIR__ . '/Taxonomy.php';
@@ -276,9 +282,10 @@ foreach ($skip as $folder) {
     }
 }
 // The database (docs/design/mysql.md): SQLite in the data folder. settings.php's database (MySQL or
-// MariaDB, D13) is refused by this version, before anything is made there.
+// MariaDB, D13) is refused, before anything is made there: one written wrong, and, until the table
+// catalog and the tests on MySQL are in (mysql.md §6, 3 and 5), one written right too (Db::NOT_YET).
 $database = $home !== null ? ($file['database'] ?? null) : null;
-$databaseProblem = Db::databaseProblem($database);
+$databaseProblem = Db::databaseProblem($database) ?? ($database !== null ? Db::NOT_YET : null);
 if ($databaseProblem !== null) {
     return $refuse($databaseProblem);
 }
@@ -619,7 +626,7 @@ $standalone = new Standalone(
     secondFactorRequired: $secondFactor === 'required',
     secondFactorResetFile: $data . '/reset-second-factor.txt',
     // The site's settings, theme and data types from the admins' screen (site-settings.md).
-    // Google Analytics only where plugins' scripts may run (analytics.md).
+    // Google Analytics and Google Tag Manager only where plugins' scripts may run (analytics.md, tag-manager.md).
     siteAdmin: new SiteAdmin($data, $operator, $open, $db, $packages . '/source', scriptsAllowed: $viewerScripts),
     // The same plugins as Api's: WGE's own are told by the bytes read once, here (plugins.md §9).
     plugins: $plugins,

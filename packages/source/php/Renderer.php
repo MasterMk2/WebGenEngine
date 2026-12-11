@@ -37,7 +37,7 @@ final class Renderer
     private const FONT_STYLESHEET = '{^https://[a-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~:/?#@!$&()*+,;=%-]*$}D';
     /** One stylesheet, or a list of up to four: the operator's and a design's (design.md §3). */
     private const MAX_FONT_STYLESHEETS = 4;
-    private const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots', 'verification', 'analytics', 'structuredData'];
+    private const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots', 'verification', 'analytics', 'tagManager', 'structuredData'];
     /** Structured data (rendering.md §5.1): a date of schema.org, a day or a time with its offset. */
     private const ISO_DATE = '/^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])(?:T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9]))?$/D';
     private const MAX_CRUMBS = 8;
@@ -47,6 +47,10 @@ final class Renderer
     /** Google Analytics (GA4): its measurement ID, and the site's file that sets it up (rendering.md §5). */
     private const MEASUREMENT_ID = '/^G-[A-Z0-9]{4,20}$/D';
     private const ANALYTICS_SRC = '#^(?:(?:\.\./){0,4}|/(?:(?!\.{1,2}/)[A-Za-z0-9._~-]+/){0,8})_wge/analytics\.js\?v=[0-9a-f]{16}$#D';
+    /** Google Tag Manager (a web container): its ID, and the site's file that sets its queue up first
+     *  (rendering.md §5, tag-manager.md). */
+    private const CONTAINER_ID = '/^GTM-[A-Z0-9]{4,20}$/D';
+    private const TAG_MANAGER_SRC = '#^(?:(?:\.\./){0,4}|/(?:(?!\.{1,2}/)[A-Za-z0-9._~-]+/){0,8})_wge/tag-manager\.js\?v=[0-9a-f]{16}$#D';
     /** Where Google's tag comes from: fixed here, never given (Google's own guide for a CSP). */
     private const GOOGLE_TAG = 'https://www.googletagmanager.com';
     /** The site's icon (site.md §10): an http(s) address, a path relative to the page, or (the page
@@ -842,7 +846,7 @@ final class Renderer
         if (preg_match(self::LANG, $lang) !== 1) {
             throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
         }
-        [$policy, $scriptTags] = self::scriptLines($scripts, isset($head['analytics']));
+        [$policy, $scriptTags] = self::scriptLines($scripts, isset($head['analytics']), isset($head['tagManager']));
         // A form in the header or footer never sends: where a form sends is the page's own forms' (§7.15).
         $parts = $this->withFormAction(null);
         // The page, the header and the footer are expanded and written one at a time, so that one
@@ -859,6 +863,9 @@ final class Renderer
         }
         unset($x, $raws);
         $part = static fn (string $tag, string $class, ?string $html): array => $html === null ? [] : ['<' . $tag . ' class="' . $class . '">', $html . '</' . $tag . '>'];
+        // The head is checked here, as before (after the page), so that what is written above it
+        // (Google Tag Manager's lines) is only ever what was checked.
+        $headLines = $this->headLines($title, $head, $lang);
         return implode("\n", [
             '<!doctype html>',
             '<html lang="' . $lang . '">',
@@ -866,8 +873,10 @@ final class Renderer
             '<meta charset="utf-8">',
             '<meta name="viewport" content="width=device-width, initial-scale=1">',
             ...$policy,
+            // Google Tag Manager (head.tagManager) as high as may be: after the policy, which must come first to hold.
+            ...self::tagManagerLines($head),
             '<title>' . self::escapeText($title) . '</title>',
-            ...$this->headLines($title, $head, $lang),
+            ...$headLines,
             // The theme's fonts, before the site's own stylesheet (rendering.md §4).
             ...array_map(static fn (string $href): string => '<link rel="stylesheet" href="' . self::escapeAttr($href) . '">', (array) ($this->theme()['font']['stylesheet'] ?? [])),
             '<link rel="stylesheet" href="' . self::escapeAttr($stylesheetHref) . '">',
@@ -897,11 +906,12 @@ final class Renderer
      * and each file with the hash of what it must be. None ([]) writes nothing, so pages without
      * them are as before. A page with Google Analytics ($analytics: head.analytics) lets in two more,
      * fixed, never given: Google's tag, and the site's file that sets it up, beside the plugins'
-     * folder (…/_wge/analytics.js; 'self' has it).
+     * folder (…/_wge/analytics.js; 'self' has it). One with Google Tag Manager ($tagManager:
+     * head.tagManager) the same, its file …/_wge/tag-manager.js.
      *
      * @return array{0: list<string>, 1: list<string>}
      */
-    private static function scriptLines(array $scripts, bool $analytics = false): array
+    private static function scriptLines(array $scripts, bool $analytics = false, bool $tagManager = false): array
     {
         if ($scripts === []) {
             return [[], []];
@@ -938,27 +948,49 @@ final class Renderer
             $tags[] = '<script src="' . self::escapeAttr($src) . '" integrity="' . $integrity . '" defer></script>';
         }
         $sources = $source;
-        if ($analytics) {
-            if ($source !== "'self'" && !str_ends_with($source, '/_wge/plugins/')) {
-                throw new RenderError('E_SCRIPTS', 'scripts.source', 'アクセス解析のファイル（_wge/analytics.js）を読み込めない読み込み元です');
+        foreach ([[$analytics, 'analytics.js', 'アクセス解析のファイル（_wge/analytics.js）'], [$tagManager, 'tag-manager.js', 'タグ マネージャーのファイル（_wge/tag-manager.js）']] as [$on, $file, $words]) {
+            if (!$on) {
+                continue;
             }
-            $sources .= ($source === "'self'" ? '' : ' ' . substr($source, 0, -strlen('plugins/')) . 'analytics.js') . ' ' . self::GOOGLE_TAG;
+            if ($source !== "'self'" && !str_ends_with($source, '/_wge/plugins/')) {
+                throw new RenderError('E_SCRIPTS', 'scripts.source', $words . 'を読み込めない読み込み元です');
+            }
+            $sources .= ($source === "'self'" ? '' : ' ' . substr($source, 0, -strlen('plugins/')) . $file) . ' ' . self::GOOGLE_TAG;
         }
         return [['<meta http-equiv="Content-Security-Policy" content="script-src ' . self::escapeAttr($sources) . '; object-src \'none\'; base-uri \'none\'">'], $tags];
     }
 
-    /** Google Analytics (rendering.md §5): {id, src, integrity}, nothing more. */
-    private static function analyticsOk(mixed $v): bool
+    /** Google Analytics and Google Tag Manager (rendering.md §5): {id, src, integrity}, nothing more. */
+    private static function googleTagOk(mixed $v, string $idPattern, string $srcPattern): bool
     {
         if (!is_array($v) || count($v) !== 3) {
             return false;
         }
-        foreach (['id' => self::MEASUREMENT_ID, 'src' => self::ANALYTICS_SRC, 'integrity' => self::INTEGRITY] as $k => $pattern) {
+        foreach (['id' => $idPattern, 'src' => $srcPattern, 'integrity' => self::INTEGRITY] as $k => $pattern) {
             if (!is_string($v[$k] ?? null) || preg_match($pattern, $v[$k]) !== 1) {
                 return false;
             }
         }
         return true;
+    }
+
+    /**
+     * Google Tag Manager (tag-manager.md): the site's file that sets the queue up, run before anything
+     * else may (no async, no defer: the parser waits for it), then the container, as Google's own code
+     * runs them. Right after the policy, as high in the head as may be (Google's guide).
+     *
+     * @return list<string>
+     */
+    private static function tagManagerLines(array $head): array
+    {
+        $t = $head['tagManager'] ?? null;
+        if ($t === null) {
+            return [];
+        }
+        return [
+            '<script src="' . self::escapeAttr($t['src']) . '" integrity="' . $t['integrity'] . '"></script>',
+            '<script async src="' . self::GOOGLE_TAG . '/gtm.js?id=' . self::escapeAttr($t['id']) . '"></script>',
+        ];
     }
 
     /**
@@ -1127,13 +1159,19 @@ final class Renderer
                 'icon' => is_string($v) && preg_match(self::ICON, $v) === 1,
                 'robots' => $v === 'noindex',
                 'verification' => is_string($v) && preg_match(self::VERIFICATION, $v) === 1,
-                'analytics' => self::analyticsOk($v),
+                'analytics' => self::googleTagOk($v, self::MEASUREMENT_ID, self::ANALYTICS_SRC),
+                'tagManager' => self::googleTagOk($v, self::CONTAINER_ID, self::TAG_MANAGER_SRC),
                 'structuredData' => self::structuredDataOk($v),
                 default => is_string($v),
             };
             if (!$ok) {
                 throw new RenderError('E_HEAD', "head.{$k}", '使えない値です');
             }
+        }
+        // Both would queue Google's start twice in one dataLayer (and count each view twice when the
+        // container has Google Analytics too): one or the other (tag-manager.md §4).
+        if ($has('analytics') && $has('tagManager')) {
+            throw new RenderError('E_HEAD', 'head.tagManager', 'Google アナリティクス（head.analytics）と一緒には使えません');
         }
         $meta = static fn (string $attr, string $name, string $content): string => '<meta ' . $attr . '="' . $name . '" content="' . self::escapeAttr($content) . '">';
         $description = $has('description') ? $head['description'] : '';

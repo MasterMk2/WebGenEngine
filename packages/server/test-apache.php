@@ -436,6 +436,9 @@ check($status === 409 && (json_decode($body, true)['reason'] ?? null) === 'same-
 $got = json_decode($body, true);
 [$status, , $body] = http('POST', "{$b}/cms/api/settings", ['settings' => ['analytics' => 'G-T1ABC2DE3F'], 'expectedHash' => $got['hash'] ?? null], $as);
 check(($got['analyticsAllowed'] ?? null) === false && $status === 422 && (json_decode($body, true)['key'] ?? null) === 'analytics' && str_contains($body, 'オリジン'), "B: on one origin, Google Analytics is refused too, saying why ({$status} {$body})");
+// And Google Tag Manager (docs/design/tag-manager.md): the container's scripts would run as the editor does.
+[$status, , $body] = http('POST', "{$b}/cms/api/settings", ['settings' => ['tagManager' => 'GTM-XXXXXXX'], 'expectedHash' => $got['hash'] ?? null], $as);
+check($status === 422 && (json_decode($body, true)['key'] ?? null) === 'tagManager' && str_contains($body, 'オリジン'), "B: on one origin, Google Tag Manager is refused too, saying why ({$status} {$body})");
 // WebGenEngine's own are not (the owner's decision of 2026-12-09, plugins.md §9): listed without being
 // copied, and the operator's copy of the same bytes is WGE's own too.
 [, , $body] = http('GET', "{$b}/cms/api/plugins", null, $as);
@@ -731,6 +734,19 @@ check($jsStatus === 200 && str_contains($js, "gtag('config', 'G-T1ABC2DE3F');") 
 [, , $html] = http('GET', "{$siteD}/");
 [$jsStatus] = http('GET', "{$siteD}/_wge/analytics.js");
 check($status === 200 && !str_contains($html, 'google') && $jsStatus === 404, "D: taken away, the page says nothing of Google and the file is gone ({$status} {$jsStatus})");
+// Google Tag Manager the same way (docs/design/tag-manager.md): the site's file first, then the
+// container, before the title; Apache serves the file as the page's hash says. Taken away again after.
+[, , $body] = http('GET', "{$d}/api/settings", null, $asD);
+$got = json_decode($body, true);
+[$status, , $body] = http('POST', "{$d}/api/settings", ['settings' => ['name' => '画面で作った店', 'icon' => $iconD, 'tagManager' => 'GTM-XXXXXXX'], 'expectedHash' => $got['hash'] ?? null], $asD);
+$saved = json_decode($body, true);
+[$siteStatus, , $html] = http('GET', "{$siteD}/");
+[$jsStatus, $jsHeaders, $js] = http('GET', "{$siteD}/_wge/tag-manager.js");
+check($status === 200 && $siteStatus === 200 && $jsStatus === 200 && str_contains($jsHeaders['content-type'] ?? '', 'javascript') && preg_match('#<script src="_wge/tag-manager\.js\?v=[0-9a-f]{16}" integrity="(sha384-[^"]+)"></script>\n<script async src="https://www\.googletagmanager\.com/gtm\.js\?id=GTM-XXXXXXX"></script>\n<title>#', $html, $m) === 1 && $m[1] === 'sha384-' . base64_encode(hash('sha384', $js, true)), "D: Google Tag Manager: the site's file, then the container, before the title; the file served as a script, its hash the page's ({$status} {$siteStatus} {$jsStatus} " . ($jsHeaders['content-type'] ?? '') . ')');
+[$status] = http('POST', "{$d}/api/settings", ['settings' => ['name' => '画面で作った店', 'icon' => $iconD], 'expectedHash' => $saved['hash'] ?? null], $asD);
+[, , $html] = http('GET', "{$siteD}/");
+[$jsStatus] = http('GET', "{$siteD}/_wge/tag-manager.js");
+check($status === 200 && !str_contains($html, 'google') && $jsStatus === 404, "D: Google Tag Manager taken away, the page says nothing of Google and the file is gone ({$status} {$jsStatus})");
 // A blog added to it, with a category and a tag on a post (docs/design/taxonomy.md): the kit has
 // Taxonomy.php and the screens' files, and Apache serves the pages of each from blog/, as --rebuild
 // writes them again.

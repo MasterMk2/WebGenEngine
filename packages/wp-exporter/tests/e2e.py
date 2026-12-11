@@ -30,6 +30,8 @@ thrown away, against the WordPress at --base only (any other request is refused 
     measured, --phase cleanup); a measured page's request
     carries none of the signed-in user's cookies (a plugin that reads the log-in cookie finds no one); a
     job gives a bounded number of frames.
+  - the review's fifth round: a page whose head a plugin closes early in wp_head (an element of the body
+    at priority -100) is still measured: the start meta comes first (--phase cleanup).
 
 Usage: python -B -P e2e.py --base http://127.0.0.1:8792 --secrets <secrets.json> --out <folder> --mode latest
 (-B: Python writes no bytecode beside the tests.)
@@ -330,6 +332,17 @@ def cleanup_phase(a, base):
             results['metas_moved'][how] = said.count('測定できませんでした')
             check(results['metas_moved'][how] == 2, f'front pages measured with the {how} meta out of its place (2 must fail): {said[:300]}')
         admin.request.post(ajax, form={'action': 'wge_test', 'do': 'movemetas', 'how': ''})
+        # The review's fifth round: a plugin that prints an element of the body in wp_head at -100 (the
+        # parser closes the head there): the start meta comes before it, and the front pages are measured.
+        admin.request.post(ajax, form={'action': 'wge_test', 'do': 'headdiv', 'on': '1'})
+        page.goto(screen)
+        for kind in ('single', 'page', 'list'):
+            page.select_option(f'#wge-page-{kind}', 'none')
+        page.click('#wge-start')
+        said = done(page)
+        results['head_div'] = {'ready': '準備ができました' in said, 'not_measured': said.count('測定できませんでした')}
+        check(results['head_div'] == {'ready': True, 'not_measured': 0}, f'front pages with a div printed in the head at -100 (both must be measured): {said[:300]}')
+        admin.request.post(ajax, form={'action': 'wge_test', 'do': 'headdiv', 'on': ''})
 
         # A file put in the finished job as the plugin never writes one: the download refuses the job (a
         # page that says so) rather than leaving the file out of the zip.

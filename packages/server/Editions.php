@@ -32,6 +32,8 @@ final class Editions
         // Search Console's token and Google Analytics' measurement ID (2026-12-09, analytics.md).
         'verification' => 'WGE_SITE_VERIFICATION',
         'analytics' => 'WGE_SITE_ANALYTICS',
+        // Google Tag Manager's container ID (2026-12-11, tag-manager.md).
+        'tagManager' => 'WGE_SITE_TAG_MANAGER',
     ];
     /** The operator's files an edition may start with, copied from another (editions.md §8). */
     private const FILES = ['theme.json', 'types.json'];
@@ -460,7 +462,7 @@ final class Editions
      *  the screen writes them, site-settings.md §3): the languages, the names in each and the share
      *  without a name. They are used as soon as the operator gives a name or languages, and a site
      *  whose settings are wrong is not served then.
-     * @return array{blogTitle: string, siteName: string, langs: list<string>|null, names: array<string, string>, share: array<string, string>, google: array{verification?: string, analytics?: string}}|string
+     * @return array{blogTitle: string, siteName: string, langs: list<string>|null, names: array<string, string>, share: array<string, string>, google: array{verification?: string, analytics?: string, tagManager?: string}}|string
      */
     public static function checkSettings(\Closure $get, \Closure $nameOf, ?string &$key = null, bool $unused = false): array|string
     {
@@ -515,6 +517,21 @@ final class Editions
                 return $nameOf('analytics') . ' must be a Google Analytics measurement ID: G- and 4 to 20 capital letters and digits';
             }
             $google['analytics'] = $analytics;
+        }
+        // Google Tag Manager's container ID (tag-manager.md): as Google Analytics', and never with it.
+        $tagManager = $get('tagManager');
+        if ($tagManager !== '') {
+            if (!Site::validContainerId($tagManager)) {
+                $key = 'tagManager';
+                return $nameOf('tagManager') . ' must be a Google Tag Manager container ID: GTM- and 4 to 20 capital letters and digits';
+            }
+            // Both would start Google's queue twice, and count each view twice where the container has
+            // Google Analytics too: one or the other (tag-manager.md §4).
+            if ($analytics !== '') {
+                $key = 'tagManager';
+                return $nameOf('tagManager') . ' and ' . $nameOf('analytics') . ' cannot both be set: leave the measurement ID empty, and set Google Analytics up in the container';
+            }
+            $google['tagManager'] = $tagManager;
         }
         return ['blogTitle' => $blogTitle, 'siteName' => $siteName, 'langs' => $langs, 'names' => $names, 'share' => $share, 'google' => $google];
     }

@@ -30,7 +30,7 @@ const FONT_STYLESHEET = /^https:\/\/[a-z0-9.-]+(:[0-9]+)?\/[A-Za-z0-9._~:\/?#@!$
 const MAX_FONT_STYLESHEETS = 4;
 const fontStylesheetsOk = (v) => (typeof v === 'string' && FONT_STYLESHEET.test(v))
   || (Array.isArray(v) && v.length >= 1 && v.length <= MAX_FONT_STYLESHEETS && v.every((s) => typeof s === 'string' && FONT_STYLESHEET.test(s)));
-const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots', 'verification', 'analytics', 'structuredData'];
+const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots', 'verification', 'analytics', 'tagManager', 'structuredData'];
 // Structured data (rendering.md §5.1): a date of schema.org, a day or a time with its offset.
 const ISO_DATE = /^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])(?:T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9]))?$/;
 const MAX_CRUMBS = 8;
@@ -40,6 +40,10 @@ const VERIFICATION = /^[A-Za-z0-9_-]{43}$/;
 // Google Analytics (GA4): its measurement ID, and the site's file that sets it up (rendering.md §5).
 const MEASUREMENT_ID = /^G-[A-Z0-9]{4,20}$/;
 const ANALYTICS_SRC = /^(?:(?:\.\.\/){0,4}|\/(?:(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/){0,8})_wge\/analytics\.js\?v=[0-9a-f]{16}$/;
+// Google Tag Manager (a web container): its ID, and the site's file that sets its queue up first
+// (rendering.md §5, tag-manager.md).
+const CONTAINER_ID = /^GTM-[A-Z0-9]{4,20}$/;
+const TAG_MANAGER_SRC = /^(?:(?:\.\.\/){0,4}|\/(?:(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/){0,8})_wge\/tag-manager\.js\?v=[0-9a-f]{16}$/;
 // Where Google's tag comes from: fixed here, never given (Google's own guide for a CSP).
 const GOOGLE_TAG = 'https://www.googletagmanager.com';
 // The site's icon (site.md §10): an http(s) address, a path relative to the page, or (the page shown
@@ -67,8 +71,9 @@ function blogHrefs({ blogHref = null, feedHref = null }) {
 // The plugins' scripts: a policy that lets scripts come only from the source, and each file with
 // the hash of what it must be. None writes nothing, so pages without them are as before. A page
 // with Google Analytics (head.analytics) lets in two more, fixed, never given: Google's tag, and the
-// site's file that sets it up, beside the plugins' folder (…/_wge/analytics.js; 'self' has it).
-function scriptLines(scripts, analytics = false) {
+// site's file that sets it up, beside the plugins' folder (…/_wge/analytics.js; 'self' has it). One
+// with Google Tag Manager (head.tagManager) the same, its file …/_wge/tag-manager.js.
+function scriptLines(scripts, analytics = false, tagManager = false) {
   // As PHP reads them, an empty list and an empty object are both none.
   if (scripts == null || (typeof scripts === 'object' && Object.keys(scripts).length === 0)) return [[], []];
   if (typeof scripts !== 'object' || Array.isArray(scripts)) throw new RenderError('E_SCRIPTS', 'scripts', 'オブジェクトにしてください');
@@ -86,21 +91,34 @@ function scriptLines(scripts, analytics = false) {
     return `<script src="${escapeAttr(src)}" integrity="${f.integrity}" defer></script>`;
   });
   let sources = source;
-  if (analytics) {
-    if (source !== "'self'" && !source.endsWith('/_wge/plugins/')) throw new RenderError('E_SCRIPTS', 'scripts.source', 'アクセス解析のファイル（_wge/analytics.js）を読み込めない読み込み元です');
-    sources += `${source === "'self'" ? '' : ` ${source.slice(0, -'plugins/'.length)}analytics.js`} ${GOOGLE_TAG}`;
+  for (const [on, file, words] of [[analytics, 'analytics.js', 'アクセス解析のファイル（_wge/analytics.js）'], [tagManager, 'tag-manager.js', 'タグ マネージャーのファイル（_wge/tag-manager.js）']]) {
+    if (!on) continue;
+    if (source !== "'self'" && !source.endsWith('/_wge/plugins/')) throw new RenderError('E_SCRIPTS', 'scripts.source', `${words}を読み込めない読み込み元です`);
+    sources += `${source === "'self'" ? '' : ` ${source.slice(0, -'plugins/'.length)}${file}`} ${GOOGLE_TAG}`;
   }
   return [[`<meta http-equiv="Content-Security-Policy" content="script-src ${escapeAttr(sources)}; object-src 'none'; base-uri 'none'">`], tags];
 }
 
-// Google Analytics (rendering.md §5): {id, src, integrity}, nothing more.
-function analyticsOk(v) {
+// Google Analytics and Google Tag Manager (rendering.md §5): {id, src, integrity}, nothing more.
+function googleTagOk(v, idPattern, srcPattern) {
   if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
   const keys = Object.keys(v);
   if (keys.length !== 3 || !['id', 'src', 'integrity'].every((k) => keys.includes(k))) return false;
-  return typeof v.id === 'string' && MEASUREMENT_ID.test(v.id)
-    && typeof v.src === 'string' && ANALYTICS_SRC.test(v.src)
+  return typeof v.id === 'string' && idPattern.test(v.id)
+    && typeof v.src === 'string' && srcPattern.test(v.src)
     && typeof v.integrity === 'string' && INTEGRITY.test(v.integrity);
+}
+
+// Google Tag Manager (tag-manager.md): the site's file that sets the queue up, run before anything
+// else may (no async, no defer: the parser waits for it), then the container, as Google's own code
+// runs them. Right after the policy, as high in the head as may be (Google's guide).
+function tagManagerLines(head) {
+  const t = head?.tagManager;
+  if (t === null || t === undefined) return [];
+  return [
+    `<script src="${escapeAttr(t.src)}" integrity="${t.integrity}"></script>`,
+    `<script async src="${GOOGLE_TAG}/gtm.js?id=${escapeAttr(t.id)}"></script>`,
+  ];
 }
 
 // Google's tag, then the site's file that sets it up (no script is written in the page itself).
@@ -195,11 +213,15 @@ function headLines(title, head, lang) {
           : k === 'icon' ? typeof v === 'string' && ICON.test(v)
             : k === 'robots' ? v === 'noindex'
               : k === 'verification' ? typeof v === 'string' && VERIFICATION.test(v)
-                : k === 'analytics' ? analyticsOk(v)
-                  : k === 'structuredData' ? structuredDataOk(v)
-                    : typeof v === 'string';
+                : k === 'analytics' ? googleTagOk(v, MEASUREMENT_ID, ANALYTICS_SRC)
+                  : k === 'tagManager' ? googleTagOk(v, CONTAINER_ID, TAG_MANAGER_SRC)
+                    : k === 'structuredData' ? structuredDataOk(v)
+                      : typeof v === 'string';
     if (!ok) throw new RenderError('E_HEAD', `head.${k}`, '使えない値です');
   }
+  // Both would queue Google's start twice in one dataLayer (and count each view twice when the
+  // container has Google Analytics too): one or the other (tag-manager.md §4).
+  if (has('analytics') && has('tagManager')) throw new RenderError('E_HEAD', 'head.tagManager', 'Google アナリティクス（head.analytics）と一緒には使えません');
   const meta = (attr, name, content) => `<meta ${attr}="${name}" content="${escapeAttr(content)}">`;
   const description = has('description') ? head.description : '';
   // Next to the canonical address, or after the description when the page has no address.
@@ -643,7 +665,8 @@ export function createRenderer(schema, theme, baseCss) {
   // and `feedHref` where links to the blog and its feed go from the page, in its header and footer too.
   function renderPage(doc, { title, lang = 'ja', stylesheetHref = 'style.css', trustRaw = false, head = {}, header = null, footer = null, scripts = null, formAction = null, parts = null, partsLenient = false, template = null, blogHref = null, feedHref = null }) {
     if (!LANG.test(lang)) throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
-    const [policy, scriptTags] = scriptLines(scripts, head?.analytics !== null && head?.analytics !== undefined);
+    const given = (k) => head?.[k] !== null && head?.[k] !== undefined;
+    const [policy, scriptTags] = scriptLines(scripts, given('analytics'), given('tagManager'));
     const hrefs = blogHrefs({ blogHref, feedHref });
     // The page, the header and the footer are expanded and written one at a time, so that one
     // expansion is held at once (rendering.md §7.20); a skip link is looked for in each as it is expanded.
@@ -656,6 +679,9 @@ export function createRenderer(schema, theme, baseCss) {
       written[k] = fragment(x.doc, '  ', options, x.raws);
     }
     const part = (tag, cls, html) => (html === undefined ? [] : [`<${tag} class="${cls}">`, `${html}</${tag}>`]);
+    // The head is checked here, as before (after the page), so that what is written above it
+    // (Google Tag Manager's lines) is only ever what was checked.
+    const headPart = headLines(title, head, lang);
     return [
       '<!doctype html>',
       `<html lang="${lang}">`,
@@ -663,8 +689,10 @@ export function createRenderer(schema, theme, baseCss) {
       '<meta charset="utf-8">',
       '<meta name="viewport" content="width=device-width, initial-scale=1">',
       ...policy,
+      // Google Tag Manager (head.tagManager) as high as may be: after the policy, which must come first to hold.
+      ...tagManagerLines(head),
       `<title>${escapeText(title)}</title>`,
-      ...headLines(title, head, lang),
+      ...headPart,
       // The theme's fonts, before the site's own stylesheet (rendering.md §4).
       ...[theme.font.stylesheet ?? []].flat().map((href) => `<link rel="stylesheet" href="${escapeAttr(href)}">`),
       `<link rel="stylesheet" href="${escapeAttr(stylesheetHref)}">`,

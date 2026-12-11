@@ -24,7 +24,7 @@ import {
   planLines, postsToChoose, problemWords, readList, readPlan, readPreview, readSettings, readUndoLook, refusal, removeOutcome, rootPathOf, sameSettings,
   serverRoot, settingsBody, settingsProblems, settingsRefusal, stateLine, switchBody, switchDetails, switchOutcome, timeText, undoDetails, undoOutcome,
   leftWords, revokeDone, sweepDone, viewLinkOf, visibilityBadge, visibilityBody, visibilityChoices, visibilityDone, visibilityEffects, visibilityOutcome, visibilityRefusal,
-  analyticsFrom, searchValue, verificationFrom,
+  pastedFrom, SEARCH_KEYS, searchValue,
 } from './editions-core.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -350,9 +350,11 @@ const SETTING_FIELDS = [
   ['icon', 'アイコン', 'サイト内の場所（例: /img/icon.png）か、https:// で始まるアドレスを入力します。'],
   ['image', '共有用の画像', 'SNS などで共有されたときに表示される画像です。入力方法はアイコンと同じです。'],
   ['pageType', 'ページの種類', 'SNS などに伝えるページの種類です。通常は「サイト」のままにします。'],
-  // Search Console and Google Analytics (analytics.md): pasted as Google gives them; written only while the edition is shown to everyone.
+  // Search Console, Google Analytics and Google Tag Manager (analytics.md, tag-manager.md): pasted as
+  // Google gives them; written only while the edition is shown to everyone.
   ['verification', 'Search Console の所有権の確認', 'Search Console の確認方法「HTML タグ」で表示されるタグを、そのまま貼り付けます（中の文字列だけを取り出します）。公開範囲が「公開」のあいだ、トップページに書き込みます。'],
   ['analytics', 'Google アナリティクスの測定 ID', '「G-」で始まる測定 ID か、「Google タグ」のコードを貼り付けます。公開範囲が「公開」のあいだ、すべてのページに書き込みます。公開したページを開くと、閲覧者の端末が Google に接続し、閲覧の記録が Google に送られます。プライバシーポリシーなどで、サイトを見る人に知らせることをおすすめします。'],
+  ['tagManager', 'Google タグ マネージャー', '「GTM-」で始まるコンテナ ID か、設置用のコードを貼り付けます（以前の形のコードでもかまいません）。公開範囲が「公開」のあいだ、すべてのページに書き込みます。Google アナリティクスとはどちらか一方だけです（Google アナリティクスはコンテナの中で設定します）。公開したページを開くと、閲覧者の端末が Google に接続し、コンテナに入れたタグが閲覧の記録を送ります。プライバシーポリシーなどで、サイトを見る人に知らせることをおすすめします。'],
 ];
 
 function settingsPanel(e) {
@@ -361,8 +363,8 @@ function settingsPanel(e) {
   el.append(body);
   let loaded = null;
   let inputs = null;
-  // Search Console's token and Google Analytics' ID as they are sent (taken out of a paste, in capitals).
-  const draft = () => Object.fromEntries(Object.entries(inputs ?? {}).map(([k, f]) => [k, k === 'verification' || k === 'analytics' ? searchValue(k, f.input.value) : f.input.value]));
+  // Search Console's token and Google's IDs as they are sent (taken out of a paste, in capitals).
+  const draft = () => Object.fromEntries(Object.entries(inputs ?? {}).map(([k, f]) => [k, SEARCH_KEYS.includes(k) ? searchValue(k, f.input.value) : f.input.value]));
   const dirty = () => loaded !== null && inputs !== null && !sameSettings(loaded.settings, draft());
 
   async function read() {
@@ -394,14 +396,14 @@ function settingsPanel(e) {
         input = h('select', {}, choices.map(([v, w]) => h('option', { value: v, text: w })), choices.some(([v]) => v === value) ? null : h('option', { value, text: value }));
         input.value = value;
       } else {
-        input = h('input', { value: loaded.settings[key], autocomplete: 'off', spellcheck: ['icon', 'image', 'verification', 'analytics'].includes(key) ? 'false' : null, inputmode: key === 'icon' || key === 'image' ? 'url' : null, lang: key === 'nameEn' ? 'en' : null });
+        input = h('input', { value: loaded.settings[key], autocomplete: 'off', spellcheck: ['icon', 'image', ...SEARCH_KEYS].includes(key) ? 'false' : null, inputmode: key === 'icon' || key === 'image' ? 'url' : null, lang: key === 'nameEn' ? 'en' : null });
       }
       // A tag pasted whole: its value taken out at once (R2), before the form checks it; left, the
       // field shows what is sent (a small g typed, in capitals).
-      if (key === 'verification' || key === 'analytics') {
+      if (SEARCH_KEYS.includes(key)) {
         const at = input;
         at.addEventListener('input', () => {
-          const got = key === 'verification' ? verificationFrom(at.value) : analyticsFrom(at.value);
+          const got = pastedFrom(key, at.value);
           if (got.picked) at.value = got.value;
         });
         at.addEventListener('change', () => {
