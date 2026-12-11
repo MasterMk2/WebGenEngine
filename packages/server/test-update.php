@@ -1510,6 +1510,18 @@ $sBackups = new Backups($gdb, $data, "{$tmp}/gate-site", now: $now);
 $items = (new Security($gAccounts, $sCron, $sBackups, null, ['updates' => $gUpdates->item(...)], $now))->report()['items'];
 $items2 = (new Security($gAccounts, $sCron, $sBackups, null, [], $now))->report()['items'];
 check(in_array('updates', array_column($items, 'id'), true) && !in_array('updates', array_column($items2, 'id'), true), 'the security status has the updates\' item where the updater is, and not elsewhere');
+// The pages not all written again (site.md §3.3) reach the screens as they are: GET /api/updates and the security status.
+$gRewrite = is_file("{$data}/rewrite.json") ? (string) file_get_contents("{$data}/rewrite.json") : null;
+put("{$data}/rewrite.json", json_encode(['v' => 1, 'writtenBy' => null, 'queue' => ['why' => 'update', 'version' => '0.1.0', 'since' => 1, 'left' => ['page:a', 'page:b', 'page:c'], 'written' => 0, 'pages' => 0, 'failed' => [], 'stalled' => 5]]));
+[, $reply] = $as('admin', 'GET', '/api/updates');
+$items = (new Security($gAccounts, $sCron, $sBackups, null, ['updates' => $gUpdates->item(...)], $now))->report()['items'];
+$gItem = array_values(array_filter($items, static fn (array $i): bool => $i['id'] === 'updates'))[0] ?? [];
+check(($reply['rewrite'] ?? null) === ['left' => 3, 'stalled' => true] && ($gItem['rewrite'] ?? null) === ['left' => 3, 'stalled' => true], 'what is left of the rewrite reaches the update\'s screen and the security status: ' . json_encode([$reply['rewrite'] ?? 'none', $gItem]));
+if ($gRewrite === null) {
+    unlink("{$data}/rewrite.json");
+} else {
+    put("{$data}/rewrite.json", $gRewrite);
+}
 
 // ------------------------------------------------- part 11: the main checks, each taken out (mutants)
 
