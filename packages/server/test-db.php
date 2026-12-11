@@ -182,6 +182,19 @@ $cases = [
     ['LEFT JOIN, NOT LIKE, a string with a table\'s name', "SELECT COUNT(*) FROM pages p LEFT JOIN page_meta m ON m.id = p.id WHERE p.id != 'top' AND p.id NOT LIKE 'part-%' AND m.title <> 'pages'",
         "SELECT COUNT(*) FROM wge_pages p LEFT JOIN wge_page_meta m ON m.id = p.id WHERE p.id != 'top' AND p.id NOT LIKE 'part-%' AND m.title <> 'pages'", 'read'],
     ['a table named in double quotes', 'DELETE FROM "pages" WHERE id = ?', 'DELETE FROM wge_pages WHERE id = ?', 'write'],
+    // A name with its schema (schema.table) is not WebGenEngine's table: not prefixed, either part.
+    ['information_schema.TABLES, as it is', "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'x\\_%'",
+        "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'x\\_%'", 'read'],
+    ['information_schema.COLUMNS, as it is', 'SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION',
+        'SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION', 'read'],
+    ['information_schema.STATISTICS, its name in double quotes', 'SELECT 1 FROM information_schema."STATISTICS" WHERE "INDEX_NAME" = ?',
+        'SELECT 1 FROM information_schema."STATISTICS" WHERE "INDEX_NAME" = ?', 'read'],
+    ['a JOIN of a table with its schema, beside WebGenEngine\'s', 'SELECT p.id, t.TABLE_ROWS FROM pages p JOIN information_schema.TABLES t ON t.TABLE_NAME = p.id LEFT JOIN performance_schema.threads h ON h.NAME = p.id',
+        'SELECT p.id, t.TABLE_ROWS FROM wge_pages p JOIN information_schema.TABLES t ON t.TABLE_NAME = p.id LEFT JOIN performance_schema.threads h ON h.NAME = p.id', 'read'],
+    ['a column qualified by its table, after SELECT, in WHERE and in SET', 'UPDATE pages SET draft_revision = pages.draft_revision + 1 WHERE pages.id = ? AND pages.published IS NOT NULL',
+        'UPDATE wge_pages SET draft_revision = wge_pages.draft_revision + 1 WHERE wge_pages.id = ? AND wge_pages.published IS NOT NULL', 'write'],
+    ['a column qualified by its table, in the select list', 'SELECT pages.id, page_meta.title FROM pages LEFT JOIN page_meta ON page_meta.id = pages.id',
+        'SELECT wge_pages.id, wge_page_meta.title FROM wge_pages LEFT JOIN wge_page_meta ON wge_page_meta.id = wge_pages.id', 'read'],
     ['BEGIN IMMEDIATE', 'BEGIN IMMEDIATE', 'BEGIN IMMEDIATE', 'begin'],
     ['COMMIT', 'COMMIT', 'COMMIT', 'commit'],
     ['ROLLBACK', 'ROLLBACK', 'ROLLBACK', 'rollback'],
@@ -209,7 +222,9 @@ foreach ([
     check(MysqlSql::pragma($sql, 'wge_') === $expected, "{$sql}: " . implode(' ', MysqlSql::pragma($sql, 'wge_')));
 }
 [$form, $columns] = MysqlSql::pragma('PRAGMA table_info("page_meta")', 'wge_');
-check($form === 'query' && str_contains($columns, "TABLE_NAME = 'wge_page_meta'") && str_contains($columns, 'COLUMN_NAME AS name'), 'PRAGMA table_info: the columns\' names from information_schema, as "name"');
+check($form === 'query' && str_contains($columns, "\"TABLE_NAME\" = 'wge_page_meta'") && str_contains($columns, '"COLUMN_NAME" AS "name"') && str_contains($columns, 'FROM information_schema."COLUMNS"'), 'PRAGMA table_info: the columns\' names from information_schema, as "name": ' . $columns);
+// What the layer sends of its own goes as it is written: not read again (information_schema not prefixed).
+check(MysqlSql::statement($columns, 'wge_')[0] === $columns, 'PRAGMA table_info\'s query, read again, is the same');
 check(MysqlSql::statement('SELECT * FROM pages', 'site2_')[0] === 'SELECT * FROM site2_pages', 'another prefix');
 $read = 0;
 $refused = [];

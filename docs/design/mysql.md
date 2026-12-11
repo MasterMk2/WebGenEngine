@@ -688,6 +688,15 @@ WGE_DATA/backups/20261211-150000-auto/
 - **`test-db.php`（サーバーなしの部分）**：PHP 8.3.36 と 8.5.12 で 142 件が通った。ソースで文を始める 700 の SQL の文字列がすべて読み替えられ、表は `Backups::KEPT`・`RESTORED` の 49 と同じ
 - **SQLite の側**（PHP 8.3.36）：`test-standalone.php` 906・`test.php` 1,958・`test-update.php` 207・`test-sql-portable.php` 151 件が通った（`PageStore::makeTables` に分けたこと、入口が `MysqlDb.php` を読むこと、`tools/build-rental.php` の一覧）
 - **サーバーありの部分（part 5）は手元で回していない**（手元の PHP に pdo_mysql が無い）。CI の `mysql` の組で回す
+- **CI の初回（PR #169）で直したこと**：
+  - 誤り：`information_schema.TABLES` のように、スキーマで修飾した名前にも前置きを付けていた。MariaDB は誤り 1146、MySQL は 1049 になった（試験の中の文から）
+  - 直し方：FROM・JOIN・INTO・UPDATE の直後の名前に `.` が続くときは、どちらの部分にも前置きを付けない。列の修飾（`表.列`）は今までどおり、その文で表として出てきた名前だけに付ける
+  - 試験：`test-db.php` に 6 通りを足した（`information_schema` の `TABLES`・`COLUMNS`・`STATISTICS`、スキーマで修飾した JOIN、列の修飾 2 通り）。スキーマの 4 通りは、直す前に落ちることを確かめた
+  - `PRAGMA table_info` の読み替えは、名前をすべて二重引用符で囲んだ
+  - 層が書く文を、MariaDB 11.8.10 のクライアントで流した。どれも誤りなく、期待どおりの行になった：
+    - 表を作る文、`table_info`、`information_schema` の 2 通り、台帳
+    - `INSERT OR IGNORE`、整理の `DELETE`、`ON DUPLICATE KEY UPDATE` と表の修飾
+    - スキーマの JOIN、`表.列` の `UPDATE`
 
 ## 9. 確かめていないこと
 

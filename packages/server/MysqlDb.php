@@ -95,6 +95,11 @@ final class MysqlSql
             if ($name === null || preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $name) !== 1) {
                 continue;
             }
+            // A name with its schema (information_schema.TABLES): not one of WebGenEngine's tables,
+            // neither part prefixed.
+            if (isset($at[$k + 2]) && $t[$at[$k + 2]][1] === '.') {
+                continue;
+            }
             $places[$at[$k + 1]] = $name;
             $tables[$name] = true;
             $alias = $up($k + 2) === 'AS' ? $nameAt($k + 3) : $nameAt($k + 2);
@@ -192,7 +197,7 @@ final class MysqlSql
             return ['exec', 'SET SESSION innodb_lock_wait_timeout = ' . max(1, (int) ceil((int) $m[1] / 1000))];
         }
         if (preg_match('/^\s*PRAGMA\s+table_info\s*\(\s*"?([a-z_][a-z0-9_]*)"?\s*\)\s*;?\s*$/iD', $sql, $m) === 1) {
-            return ['query', "SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, IS_NULLABLE = 'NO' AS notnull, COLUMN_DEFAULT AS dflt_value FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '" . $prefix . $m[1] . "' ORDER BY ORDINAL_POSITION"];
+            return ['query', "SELECT \"COLUMN_NAME\" AS \"name\", \"COLUMN_TYPE\" AS \"type\", \"IS_NULLABLE\" = 'NO' AS \"notnull\", \"COLUMN_DEFAULT\" AS \"dflt_value\" FROM information_schema.\"COLUMNS\" WHERE \"TABLE_SCHEMA\" = DATABASE() AND \"TABLE_NAME\" = '" . $prefix . $m[1] . "' ORDER BY \"ORDINAL_POSITION\""];
         }
         throw new \InvalidArgumentException('a PRAGMA not read for MySQL: ' . self::shown($sql));
     }
