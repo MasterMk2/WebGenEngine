@@ -114,6 +114,9 @@ foreach (['8.0.16', '8.0.17', '8.0.46-log', '8.4.3', '5.7.44', '10.4.34-MariaDB'
     }
 }
 check($judged === [], 'diagnose.php takes the versions MysqlDb takes, and no other: ' . json_encode($judged));
+// An error's number read out of its words as MysqlDb reads it (diagnose.php stands alone, PHP 7.0: a copy of the pattern).
+$layerNumber = preg_match("/function errorNumberIn.*?preg_match\\('([^']+)'/s", (string) file_get_contents(__DIR__ . '/MysqlDb.php'), $m) === 1 ? $m[1] : '';
+check($layerNumber !== '' && str_contains($source, "preg_match('{$layerNumber}'"), 'diagnose.php reads an error\'s number out of its words as MysqlDb::errorNumberIn does: ' . $layerNumber);
 
 // ------------------------------------------------- the page, signed in
 $tmp = sys_get_temp_dir() . '/wge-diag-test-' . bin2hex(random_bytes(6));

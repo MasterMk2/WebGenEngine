@@ -240,7 +240,7 @@ final class Security
         } catch (\Throwable $e) {
             return ['id' => 'database', 'level' => 'alert', 'state' => 'unreachable', 'code' => MysqlOutage::code($e), 'now' => $now];
         }
-        $noted = MysqlOutage::read((string) ($this->setup['data'] ?? ''));
+        $noted = MysqlOutage::read((string) ($this->setup['data'] ?? ''), $now);
         if ($noted !== null && $now - $noted['last'] < MysqlOutage::SHOWN_MS) {
             return ['id' => 'database', 'level' => 'notice', 'state' => 'was-unreachable', 'last' => $noted['last'], 'count' => $noted['count'], 'code' => $noted['code'], 'now' => $now];
         }
