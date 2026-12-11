@@ -317,7 +317,7 @@ if ($check !== null && ($database !== null || isset($checkMore['db-prefix']))) {
     }
     $database = ['prefix' => $throwaway] + $database;
 }
-$databaseProblem =Db::databaseProblem($database) ?? ($database !== null && $testDatabase === null ? Db::NOT_YET : null);
+$databaseProblem = Db::databaseProblem($database) ?? ($database !== null && $testDatabase === null ? Db::NOT_YET : null);
 if ($databaseProblem !== null) {
     return $refuse($databaseProblem);
 }
