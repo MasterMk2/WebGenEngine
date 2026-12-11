@@ -1835,3 +1835,7 @@ WordPress
 - 直す前に落ちた試験
   - node：`wp-export-core.test.mjs` の site.json の件（断る 17 通りが通っていた）、`acf-import-core.test.mjs` に足した件（13 通りの一覧を送っていた）
   - `test-plugin-data.php`：読み手が断る区切り 11 通りを書いていた（PHP 7.4 と 8.3 の両方で 11 件落ちた）
+
+**2. 向きを上書きする制御文字を、1 行のメタデータから外す**
+
+- 説明文と報告の注記の詳細から、U+202A〜202E・U+2066〜2069 を外す。RLM・LRM とページのタイトル・本文は残す。詳細は wp-import.md §12.8
