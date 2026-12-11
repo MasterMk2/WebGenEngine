@@ -198,6 +198,28 @@ file_put_contents($kitSweep . '/data/updates/' . \WebGenEngine\Server\Updates::C
 $swept = thrown(static fn () => (new \WebGenEngine\Server\Updates($kitSweep, $kitSweep, null, $kitSweep . '/data', 'off', database: $closedPort))->cronStep());
 check($swept === null && json_decode((string) file_get_contents($kitSweep . '/data/updates/' . \WebGenEngine\Server\Updates::CHECK_PREFIXES), true) === [$throwaway], 'cron\'s sweep, the server not there: nothing thrown, the throwaway prefix still noted for the next run');
 removeTree($kitSweep);
+// A server's error number, taken one way wherever it is wanted (the installer's check, the outages
+// noted, a self-check's database): the driver's, else the one in its words, "[2002]" as a
+// connection says it or "error: 2006" as a statement does; 0 for none. Never the words themselves.
+$withInfo = new \PDOException('SQLSTATE[HY000]: General error: 1205 Lock wait timeout exceeded');
+$withInfo->errorInfo = ['HY000', 1205, 'Lock wait timeout exceeded'];
+$errors = [
+    'a connection\'s' => [new \PDOException('SQLSTATE[HY000] [2002] Connection refused (wge_user@db.example.com)'), 2002],
+    'the driver\'s' => [$withInfo, 1205],
+    'a statement\'s' => [new \PDOException('SQLSTATE[HY000]: General error: 2006 MySQL server has gone away'), 2006],
+    'none' => [new \RuntimeException('nothing of a server\'s'), 0],
+];
+$numbers = [];
+foreach ($errors as $what => [$error, $number]) {
+    try {
+        $numbers[$what] = [MysqlDb::errorNumber($error), \WebGenEngine\Server\MysqlOutage::code($error), MysqlDb::errorNumberIn($error->getMessage())];
+    } catch (\Error $e) {
+        $numbers[$what] = 'not there: ' . $e->getMessage();
+    }
+}
+check($numbers === ['a connection\'s' => [2002, 2002, 2002], 'the driver\'s' => [1205, 1205, 1205], 'a statement\'s' => [2006, 2006, 2006], 'none' => [0, 0, 0]], 'the error\'s number, one way: ' . json_encode($numbers));
+$numberSource = (string) file_get_contents(__DIR__ . '/MysqlDb.php');
+check(substr_count($numberSource, '\d{4}') === 1, 'MysqlDb.php reads an error\'s number out of its words in one place (errorNumberIn)');
 foreach ([
     'not an array' => 'mysql://example',
     'a key it does not know' => $good + ['charset' => 'utf8'],
