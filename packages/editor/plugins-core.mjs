@@ -1,7 +1,8 @@
 // What the list of plugins shows for each one (docs/design/plugins.md §4): its state in words, the
 // button that changes it, and a note under it. Kept apart from the page so that it is tested. And the
-// words of a plugin added from a zip on this list (nocode-plugins.md §4.4), and the check before one
-// whose parts pages use is turned off (§4.5). Taking one out is plugin-export-core.mjs.
+// words of a plugin added from a zip on this list (nocode-plugins.md §4.4), the check before one
+// whose parts pages use is turned off (§4.5), and a plugin's rules (§5.9). Taking one out is
+// plugin-export-core.mjs.
 
 const STATES = {
   on: '有効',
@@ -80,6 +81,41 @@ export function partsLine(plugin) {
   return parts.length === 0 ? '' : `追加するもの: 共通パーツ ${parts.map((p) => `「${p.label}」`).join('')}`;
 }
 
+// ------------------------------------------------------------ a plugin's rules (nocode-plugins.md §5.9)
+
+// A condition in words, by the field's name (the plugin's list knows no form's labels). As rules-core.mjs
+// says them, kept here so that this page needs no other file.
+const OPS = { equals: 'と等しい', contains: 'を含む', filled: 'が空でない', empty: 'が空' };
+const conditionLine = (c) => (c.is === 'equals' || c.is === 'contains' ? `欄「${c.field}」が「${c.value}」${OPS[c.is]}` : `欄「${c.field}」${OPS[c.is] ?? ''}`);
+
+/**
+ * What one of a plugin's rules does, in a line, as it is declared (the admin reads it before allowing
+ * its rights): the form it is on, its conditions, and each action with what it takes from the form.
+ *
+ * @param {{label: string, enabled?: boolean, on: {form: string}, if?: {all?: object[], any?: object[]}, do: object[]}} rule
+ */
+export function ruleLine(rule) {
+  const rows = rule.if?.all ?? rule.if?.any ?? [];
+  const when = rows.length === 0 ? '' : `（条件: ${rows.map(conditionLine).join(rule.if?.all ? '、かつ ' : '、または ')}）`;
+  const actions = (rule.do ?? []).map((a) => {
+    if (a.action === 'notify') {
+      const fields = Array.isArray(a.fields) ? (a.fields.length === 0 ? '、内容を含めない' : `、含める欄: ${a.fields.join('・')}`) : '';
+      return `メールで通知（件名「${a.subject}」${fields}）`;
+    }
+    return `データ「${a.typeLabel ?? a.type}」の下書きを作成（コピーする欄: ${Object.values(a.map ?? {}).join('・')}）`;
+  });
+  const off = rule.enabled === false ? '（プラグインで無効にされています）' : '';
+  return `ルール「${rule.label}」${off}：フォーム「${rule.on?.form ?? ''}」が送信されたとき${when}、${actions.join('、')}`;
+}
+
+/** A plugin's rules, a line each (none without rules). */
+export function rulesLines(plugin) {
+  return (Array.isArray(plugin?.rules) ? plugin.rules : []).map(ruleLine);
+}
+
+/** Who sees what a plugin's rules copy into data, and where it stays (as the rules screen says it). */
+export const RULES_PRIVACY = 'ルールがデータの下書きにコピーした内容は、データを編集できるすべての人（書き手を含む）に表示され、変更履歴・バックアップ・サイトのエクスポートにも残ります。メールアドレスと電話番号の入力形式の欄はコピーしません。';
+
 /** Pages as one line: 「A」「B」ほか 2 ページ (the first $max by their titles). */
 export function pagesLine(pages, max = 3) {
   const titles = (Array.isArray(pages) ? pages : []).map((p) => `「${p.title || p.id}」`);
@@ -134,6 +170,10 @@ export function checkLines(res) {
     ...(p.types ?? []).map((x) => `データの種類「${x.label}」`),
   ];
   if (what.length > 0) lines.push(`追加するもの: ${what.join('、')}${p.media > 0 ? `（共通パーツが使う画像 ${p.media} 個を含みます）` : ''}`);
+  // Its rules (§5.9): each as declared, what copying into data means, and what this site makes of them.
+  lines.push(...rulesLines(p));
+  if ((p.rules ?? []).some((r) => (r.do ?? []).some((a) => a.action === 'entry'))) lines.push(RULES_PRIVACY);
+  lines.push(...(Array.isArray(res?.ruleNotes) ? res.ruleNotes : []));
   if (res?.update) lines.push(`インストール済みの「${res.previous?.name ?? p.name}」${res.previous?.version ? `（バージョン ${res.previous.version}）` : ''}を置き換えます。`);
   lines.push(afterWords(res?.after));
   if (Array.isArray(res?.stops) && res.stops.length > 0) lines.push(`共通パーツを使っている ${res.stops.length} ページ（${pagesLine(res.stops)}）は、次に公開するときに「共通パーツがありません」と断られます。`);

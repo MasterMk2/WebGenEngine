@@ -75,6 +75,10 @@ function showList() {
       : 'ルールはまだありません。「＋ ルールを追加」から、フォームが送信されたときの動作を設定できます。' }));
   }
   rules.forEach((rule, i) => list.append(ruleLine(rule, i)));
+  // The plugins' rules that run after these (nocode-plugins.md §5.9): shown, never changed here.
+  const plugin = state.pluginRules ?? [];
+  $('plugin-rules').hidden = plugin.length === 0;
+  $('plugin-rule-list').replaceChildren(...plugin.map(pluginRuleLine));
   $('list-actions').hidden = false;
   $('add').disabled = noForms || rules.length >= MAX_RULES;
   $('add').title = noForms ? 'フォームのあるページを公開すると追加できます' : rules.length >= MAX_RULES ? `ルールは ${MAX_RULES} 個までです` : '';
@@ -117,6 +121,30 @@ function ruleLine(rule, i) {
   del.addEventListener('click', () => remove(i));
   actions.append(edit, up, del);
   li.append(head, body, actions);
+  return li;
+}
+
+// A plugin's rule as the list shows the site's, without what changes it: whose it is, its form, its
+// conditions and actions, what it names that the site has not, and its last run.
+function pluginRuleLine(rule) {
+  const fields = fieldsOf(rule.on.form);
+  const form = formOf(rule.on.form);
+  const li = el('li', { className: rule.enabled === false ? 'rule off' : 'rule' });
+  li.append(el('div', { className: 'rule-head' },
+    el('span', { className: 'rule-name', textContent: rule.label }),
+    el('span', { className: 'post-meta', textContent: `プラグイン「${rule.plugin?.name ?? ''}」${rule.enabled === false ? '・無効（プラグインで設定）' : ''}` })));
+  const where = form ? `フォーム「${rule.on.form}」（${form.pages.map((p) => `ページ「${p.title}」`).join('、')}）` : `フォーム「${rule.on.form}」（公開中のページにありません）`;
+  const body = el('div', { className: 'rule-body' },
+    el('p', { className: 'post-meta', textContent: where }),
+    el('p', { textContent: `条件：${ifWords(rule, fields)}` }),
+    el('p', { textContent: `動作：${doWords(rule, state.types)}` }));
+  for (const p of rule.problems ?? []) body.append(el('p', { className: 'rule-warn', textContent: `注意：${p.message}` }));
+  const runs = runOf(state.runs, rule.id);
+  for (const f of runs?.failed ?? []) {
+    body.append(el('p', { className: 'rule-warn', textContent: `最後の${f.action === 'notify' ? 'メール通知' : 'データの作成'}が失敗しました（${timeWords(f.at)}。${reasonWords(f.reason)}）` }));
+  }
+  if (runs && (runs.failed ?? []).length === 0) body.append(el('p', { className: 'posts-hint', textContent: `最後に実行した日時：${timeWords(runs.at)}` }));
+  li.append(body);
   return li;
 }
 

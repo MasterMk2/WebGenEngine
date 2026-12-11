@@ -1413,6 +1413,12 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .rule-warn { color: var(--warn); }
 .rule-buttons { align-items: center; }
 .rule-buttons .link { display: inline-flex; align-items: center; min-height: 36px; padding: 0 4px; }
+/* The plugins' rules (nocode-plugins.md §5.9): after the site's, shown without buttons. */
+.rule-plugins { display: grid; gap: 6px; margin-top: 24px; }
+.rule-plugins[hidden] { display: none; }
+.rule-plugins h2 { margin: 0; font-size: 16px; }
+.rule-plugins > .posts-hint { margin: 0; }
+.rule-plugins .rule-head .post-meta { font-size: 13px; }
 .rule-view { width: min(860px, 100%); }
 .rule-view h1 { font-size: 18px; margin: 0; }
 .rule-view h3 { margin: 0; font-size: 15px; }

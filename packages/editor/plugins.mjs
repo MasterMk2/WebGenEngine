@@ -6,7 +6,7 @@
 // copy them to the site (§4.5). A plugin without scripts is added from a zip: checked first, then
 // added, off until it is turned on here.
 
-import { changedText, checkLines, copiedText, deletable, describePlugin, disableCheck, importRefusal, originText, partsLine } from './plugins-core.mjs';
+import { changedText, checkLines, copiedText, deletable, describePlugin, disableCheck, importRefusal, originText, partsLine, rulesLines } from './plugins-core.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -85,6 +85,15 @@ function render(plugins) {
       li.append(text('p', 'plugin-adds', `追加するもの: データの種類 ${p.types.map((t) => `「${t.label}」`).join('')}`));
     }
     if (partsLine(p)) li.append(text('p', 'plugin-adds', partsLine(p)));
+    // Its rules (nocode-plugins.md §5.9), each as declared, above the rights they need.
+    const rules = rulesLines(p);
+    if (rules.length > 0) {
+      li.append(text('p', 'plugin-adds', `追加するもの: フォームのルール ${rules.length} 個（サイトのルールのあとに実行されます）`));
+      const ul = document.createElement('ul');
+      ul.className = 'plugin-import-lines';
+      ul.append(...rules.map((line) => text('li', '', line)));
+      li.append(ul);
+    }
     if (Array.isArray(p.scripts) && p.scripts.length > 0) {
       li.append(text('p', 'plugin-adds', `追加するもの: スクリプト ${p.scripts.map((s) => `${s.file}（${SCRIPT_ON[s.on] ?? s.on}）`).join('、')}`));
     }

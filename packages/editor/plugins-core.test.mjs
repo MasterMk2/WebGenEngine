@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { afterWords, changedText, checkLines, copiedText, deletable, describePlugin, disableCheck, importRefusal, originText, pagesLine, partsLine } from './plugins-core.mjs';
+import { afterWords, changedText, checkLines, copiedText, deletable, describePlugin, disableCheck, importRefusal, originText, pagesLine, partsLine, ruleLine, rulesLines, RULES_PRIVACY } from './plugins-core.mjs';
 
 test('a plugin that is off offers to be turned on with its rights', () => {
   const d = describePlugin({ state: 'off', permissions: [{ id: 'data-types', label: '…' }] });
@@ -124,6 +124,19 @@ test('the check of a zip in lines: what it adds, what becomes of it, what stops,
   assert.match(afterWords('clash'), /インポートしても動作しません/);
   assert.deepEqual(checkLines({ plugin: { parts: [] }, after: 'off' }), [afterWords('off')]);
   assert.match(afterWords('on'), /有効のまま/);
+});
+
+test('a plugin\'s rules, each in a line as declared: the form, the conditions, what is sent and what is copied (nocode-plugins.md §5.9)', () => {
+  const tell = { id: 'tell', label: '申し込みの通知', on: { form: 'apply' }, do: [{ action: 'notify', subject: '申し込みがありました', fields: ['name'] }] };
+  const keep = { id: 'keep', label: '申し込みをデータに', enabled: false, on: { form: 'apply' }, if: { any: [{ field: 'kind', is: 'equals', value: '模擬店' }, { field: 'agree', is: 'filled' }] }, do: [{ action: 'entry', type: 'stall', typeLabel: '出展', map: { name: 'name', about: 'message' } }, { action: 'notify', subject: 'x', fields: [] }] };
+  assert.equal(ruleLine(tell), 'ルール「申し込みの通知」：フォーム「apply」が送信されたとき、メールで通知（件名「申し込みがありました」、含める欄: name）');
+  assert.equal(ruleLine(keep), 'ルール「申し込みをデータに」（プラグインで無効にされています）：フォーム「apply」が送信されたとき（条件: 欄「kind」が「模擬店」と等しい、または 欄「agree」が空でない）、データ「出展」の下書きを作成（コピーする欄: name・message）、メールで通知（件名「x」、内容を含めない）');
+  assert.deepEqual(rulesLines({ rules: [tell] }), [ruleLine(tell)]);
+  assert.deepEqual(rulesLines({ parts: [] }), []);
+  // The check: each rule, what copying into data means (only with a draft), and what the site makes of them.
+  const lines = checkLines({ plugin: { rules: [tell, keep] }, after: 'off', ruleNotes: ['ルール「申し込みをデータに」：x。'] });
+  assert.deepEqual(lines.slice(0, 4), [ruleLine(tell), ruleLine(keep), RULES_PRIVACY, 'ルール「申し込みをデータに」：x。']);
+  assert.ok(!checkLines({ plugin: { rules: [tell] }, after: 'off' }).includes(RULES_PRIVACY));
 });
 
 test('why a zip was refused: the server\'s words for scripts and ids, the place for a plugin that does not read', () => {
