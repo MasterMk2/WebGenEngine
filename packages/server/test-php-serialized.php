@@ -292,6 +292,9 @@ $cases = [
     'bad-int: one past the largest' => 'i:9223372036854775808;',
     'bad-int: one past the smallest' => 'i:-9223372036854775809;',
     'bad-int: 25 digits' => 'i:9999999999999999999999999;',
+    'bad-int: 19 digits past the largest' => 'i:9999999999999999999;',
+    'bad-int: 20 digits' => 'i:10000000000000000000;',
+    'bad-int: -0 as a key' => 'a:1:{i:-0;N;}',
     'bad-int: no digits' => 'i:;',
     'bad-int: a minus alone' => 'i:-;',
     'bad-int: a space before' => 'i: 1;',
@@ -408,8 +411,8 @@ function broken(string $text): string
         2 => substr_replace($text, '', $at, mt_rand(1, 8)),
         3 => substr_replace($text, INSERTS[mt_rand(0, count(INSERTS) - 1)], $at, 0),
         4 => substr_replace($text, substr($text, mt_rand(0, $n), mt_rand(1, 20)), $at, 0),
-        // A number in it made another.
-        5 => (string) preg_replace_callback('/[0-9]+/', static fn (array $m): string => mt_rand(0, 5) === 0 ? (string) ((int) $m[0] + mt_rand(-2, 2)) : $m[0], $text),
+        // A number in it made another (one of 18 digits at most: a longer one is never cast here).
+        5 => (string) preg_replace_callback('/[0-9]+/', static fn (array $m): string => strlen($m[0]) <= 18 && mt_rand(0, 5) === 0 ? (string) ((int) $m[0] + mt_rand(-2, 2)) : $m[0], $text),
         default => substr($text, 0, $at),
     };
 }

@@ -230,15 +230,17 @@ final class PhpSerialized
     }
 
     /**
-     * An integer as serialize() writes it: a minus or not, then digits with no 0 before them, within
-     * PHP's integers. Whether the text is the integer's own is told by turning it into the integer
-     * and back: +1, -0, 007 and one past PHP_INT_MAX (which unserialize() takes with a warning, as
-     * PHP_INT_MAX) do not come back the same.
+     * An integer as serialize() writes it: a minus or not, then digits with no 0 before them (0 alone
+     * is one, -0 is not), within PHP's integers. unserialize() also takes +1 and 007, and one past
+     * PHP_INT_MAX with a warning, as PHP_INT_MAX. The range is told by comparing the digits with
+     * PHP_INT_MAX's (or PHP_INT_MIN's) as text, so that only an integer's own text is ever cast:
+     * casting one out of range is not left to what a PHP version does with it.
      */
     private function int(): int
     {
         $start = $this->at;
-        if ($this->at < $this->end && $this->text[$this->at] === '-') {
+        $negative = $this->at < $this->end && $this->text[$this->at] === '-';
+        if ($negative) {
             $this->at++;
         }
         $digits = strspn($this->text, self::DIGITS, $this->at, self::MAX_INT_DIGITS);
@@ -246,13 +248,16 @@ final class PhpSerialized
             $this->peek();
             $this->refuse('bad-int', $start);
         }
+        $number = substr($this->text, $this->at, $digits);
         $this->at += $digits;
-        $written = substr($this->text, $start, $this->at - $start);
-        $value = (int) $written;
-        if ((string) $value !== $written) {
+        if (($digits > 1 && $number[0] === '0') || ($negative && $number === '0')) {
             $this->refuse('bad-int', $start);
         }
-        return $value;
+        $limit = $negative ? substr((string) PHP_INT_MIN, 1) : (string) PHP_INT_MAX;
+        if ($digits > strlen($limit) || ($digits === strlen($limit) && strcmp($number, $limit) > 0)) {
+            $this->refuse('bad-int', $start);
+        }
+        return (int) substr($this->text, $start, $this->at - $start);
     }
 
     /**
