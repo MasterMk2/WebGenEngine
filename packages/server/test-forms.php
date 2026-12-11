@@ -4,13 +4,14 @@
 // the limits, and the list of messages in the editor; and e-mail (Mail.php) and the notices that a
 // form took a message (FormNotices.php, docs/design/mail.md), caught before they leave (catch-mail.php);
 // and the forms' rules (FormRules.php, docs/design/rules.md).
-// Usage: php packages/server/test-forms.php
+// Usage: php packages/server/test-forms.php (WGE_TEST_MYSQL: its data in MySQL, the entry's too; test-db-open.php)
 
 declare(strict_types=1);
 
 require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
+require __DIR__ . '/test-db-open.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
 require __DIR__ . '/Taxonomy.php';
@@ -103,7 +104,7 @@ SRC;
 // ------------------------------------------------- part 1: where a form sends, in each kind of site
 
 // A site of pages, with the forms' styles asked of the database, as standalone-entry.php does.
-$db = PageStore::openDatabase('sqlite::memory:');
+$db = TestDb::open('sqlite::memory:');
 $styled = $plain->withFormStyles(static fn (): bool => Forms::anyPublished($db));
 $siteDir = $tmp . '/site';
 $siteUrl = 'https://example.com/';
@@ -140,13 +141,13 @@ check(str_contains($html, '<form class="wge-form" method="post">') && str_contai
 $call($api, '/api/pages/part-header/undo-publish', ['versionId' => 1, 'unpublish' => true]);
 
 // A blog alone, and pages as they were before sites: the form's page is the post's or page's id.
-$bDb = PageStore::openDatabase('sqlite::memory:');
+$bDb = TestDb::open('sqlite::memory:');
 $bForms = new Forms($bDb, $format, $plain, $tmp . '/blog', 'https://blog.example.com/', $editor, [$editor], null, $now);
 $bApi = new Api($bDb, $tmp . '/blog', $format, $plain, $now, hosts: [$host], siteUrl: 'https://blog.example.com/', blog: new Blog('合成の日記', $format, $plain, 'https://blog.example.com/'), formAction: $bForms->actionFor(...));
 $call($bApi, '/api/pages/p-1/load', ['initialSource' => $contact, 'meta' => ['title' => '連絡', 'date' => '2026-12-02']]);
 $call($bApi, '/api/pages/p-1/publish', ['revision' => 0]);
 check(str_contains((string) file_get_contents($tmp . '/blog/p-1/index.html'), 'action="https://cms.example.com/api/forms/p-1/inquiry"'), 'a blog\'s post sends with its own id');
-$oDb = PageStore::openDatabase('sqlite::memory:');
+$oDb = TestDb::open('sqlite::memory:');
 $oApi = new Api($oDb, $tmp . '/old', $format, $plain, $now, hosts: [$host]);
 $call($oApi, '/api/pages/top/load', ['initialSource' => $contact]);
 $call($oApi, '/api/pages/top/publish', ['revision' => 0]);
@@ -412,7 +413,7 @@ check($location === $sent, 'and the form takes messages again');
 check($status === 200 && !isset($body['forms']) && !isset($body['inquiries']), 'ping says nothing new: the editor knows forms are sent from "account" and "siteUrl"');
 
 // Without forms (no site address), the list is not there, and a form's way in is refused.
-$nDb = PageStore::openDatabase('sqlite::memory:');
+$nDb = TestDb::open('sqlite::memory:');
 $nAccounts = new Accounts($nDb, $now, hashOptions: $cheap);
 $nAccounts->addUser('editor', 'editor', $pw['editor']);
 $nSa = new Standalone($nAccounts, new Api($nDb, $tmp . '/none', $format, $plain, $now, hosts: [$host]), $nDb, $packages, $tmp . '/none', [$editor], null, $now);
@@ -424,7 +425,7 @@ check($status === 404 && $formStatus === 403, 'without forms: no list (404), and
 
 // ------------------------------------------------- part 5: a site in two languages (i18n.md)
 
-$lDb = PageStore::openDatabase('sqlite::memory:');
+$lDb = TestDb::open('sqlite::memory:');
 $lSite = new Site('合成の祭', $schema, Site::parseLangs('ja,en'));
 $lForms = new Forms($lDb, $format, $plain, $tmp . '/langs', 'https://example.com/site/', $editor, [$editor], ['ja', 'en'], $now);
 $lApi = new Api($lDb, $tmp . '/langs', $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/site/', site: $lSite, formAction: $lForms->actionFor(...));
@@ -444,7 +445,7 @@ check($post('contact-en')[1]['Location'] === 'https://example.com/site/_wge/form
 $xDir = $tmp . '/occupied';
 mkdir($xDir . '/_wge/forms', 0775, true);
 file_put_contents($xDir . '/_wge/forms/sent.html', 'the site\'s own');
-$xDb = PageStore::openDatabase('sqlite::memory:');
+$xDb = TestDb::open('sqlite::memory:');
 $xForms = new Forms($xDb, $format, $plain, $xDir, 'https://example.com/', $editor, [$editor], null, $now);
 $xApi = new Api($xDb, $xDir, $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('x', $schema), formAction: $xForms->actionFor(...));
 $call($xApi, '/api/pages/top/load', ['initialSource' => $contact]);
@@ -454,7 +455,7 @@ check(file_get_contents($xDir . '/_wge/forms/sent.html') === 'the site\'s own' &
 
 // ------------------------------------------------- part 6: the longest a browser sends, and pages published another way
 
-$gDb = PageStore::openDatabase('sqlite::memory:');
+$gDb = TestDb::open('sqlite::memory:');
 $gDir = $tmp . '/long';
 $gForms = new Forms($gDb, $format, $plain, $gDir, 'https://example.com/', $editor, [$editor], null, $now);
 $gApi = new Api($gDb, $gDir, $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('x', $schema), formAction: $gForms->actionFor(...));
@@ -483,15 +484,17 @@ $three = ['name' => 'a', 't1' => str_repeat('a', 4000), 't2' => str_repeat('b', 
 check($gSend('three', $three) === 'https://example.com/_wge/forms/error-invalid.html' && is_file($gDir . '/_wge/forms/error-invalid.html'), 'a message over ' . Forms::MAX_TOTAL . ' characters in all is refused; the answer\'s pages were written for it');
 check($gSend('three', ['t3' => str_repeat('c', 1999)] + $three) === 'https://example.com/_wge/forms/sent.html', 'at ' . Forms::MAX_TOTAL . ', taken');
 // The database refusing to write (busy, or the disk full): the page that says to try later, and a
-// fixed line in the log, without what was typed.
-$errors = $tmp . '/php-errors.log';
-$logWas = ini_set('error_log', $errors);
-$gDb->exec('PRAGMA query_only = ON');
-$busy = $gSend('two', ['name' => 'typed-name-7341', 't1' => 'typed-text-7341', 't2' => '']);
-$gDb->exec('PRAGMA query_only = OFF');
-ini_set('error_log', $logWas === false ? '' : $logWas);
-$logged = is_file($errors) ? (string) file_get_contents($errors) : '';
-check($busy === 'https://example.com/_wge/forms/error-busy.html' && str_contains($logged, 'wge: a contact form could not take a message') && !str_contains($logged, '7341'), 'the database not writing: "try later", and the log says so without what was typed');
+// fixed line in the log, without what was typed. (Made to refuse by SQLite's PRAGMA query_only.)
+if (TestDb::sqliteOnly('a database made to refuse writes (SQLite\'s PRAGMA query_only)')) {
+    $errors = $tmp . '/php-errors.log';
+    $logWas = ini_set('error_log', $errors);
+    $gDb->exec('PRAGMA query_only = ON');
+    $busy = $gSend('two', ['name' => 'typed-name-7341', 't1' => 'typed-text-7341', 't2' => '']);
+    $gDb->exec('PRAGMA query_only = OFF');
+    ini_set('error_log', $logWas === false ? '' : $logWas);
+    $logged = is_file($errors) ? (string) file_get_contents($errors) : '';
+    check($busy === 'https://example.com/_wge/forms/error-busy.html' && str_contains($logged, 'wge: a contact form could not take a message') && !str_contains($logged, '7341'), 'the database not writing: "try later", and the log says so without what was typed');
+}
 
 // ------------------------------------------------- part 7: behind a front (Api's noForms, forms.md §8)
 // Nothing takes what a form sends there: a source with a form is neither saved nor published, by any
@@ -501,7 +504,7 @@ check($busy === 'https://example.com/_wge/forms/error-busy.html' && str_contains
 require_once __DIR__ . '/Schedules.php';
 require_once __DIR__ . '/SvcAuth.php';
 
-$fDb = PageStore::openDatabase('sqlite::memory:');
+$fDb = TestDb::open('sqlite::memory:');
 $fDir = $tmp . '/front';
 $fApi = new Api($fDb, $fDir, $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('x', $schema), schedules: new Schedules($fDb), noForms: true);
 // The same site without it, as the database was before this change (and as router.php still is).
@@ -549,49 +552,52 @@ check($call($fApi, '/api/pages/c2/undo-publish', ['versionId' => (int) $fDb->que
 check($call($fBefore, '/api/pages/c1/draft', ['source' => $contact, 'baseRevision' => 2])[0] === 200 && $call($fBefore, '/api/pages/c1/publish', ['revision' => 3])[0] === 200, 'without noForms, a form is saved and published as before');
 
 // trusted-front.php turns it on, and --rebuild still writes a page published with a form before.
-$eData = $tmp . '/entry';
-mkdir($eData, 0775, true);
-$eKey = random_bytes(32);
-file_put_contents($eData . '/svc.key', bin2hex($eKey));
-$eDb = PageStore::openDatabase('sqlite:' . $eData . '/wge.sqlite');
-$eApi = new Api($eDb, $eData . '/site', $format, $plain, $now);
-$call($eApi, '/api/pages/top/load', ['initialSource' => $contact]);
-$call($eApi, '/api/pages/top/publish', ['revision' => 0]);
-$eDb = null;
-$eApi = null;
-unlink($eData . '/site/index.html');
-$eEnv = ['WGE_SVC_KEY_FILE' => $eData . '/svc.key', 'WGE_SVC_CLIENT' => 'test-front', 'WGE_DATA' => $eData] + array_diff_key(getenv(), ['WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1]);
-$proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', __DIR__ . '/trusted-front.php', '--rebuild'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $eEnv);
-fclose($pipes[0]);
-$out = stream_get_contents($pipes[1]);
-$err = stream_get_contents($pipes[2]);
-$code = proc_close($proc);
-$html = (string) @file_get_contents($eData . '/site/index.html');
-check($code === 0 && str_contains($html, '<p class="wge-form-closed">') && !str_contains($html, 'action='), "trusted-front.php --rebuild writes a page published with a form as one that cannot send ({$code} {$out} {$err})");
-// Over HTTP, signed as a front signs (server.md §6): a draft with a form is refused, one without saved.
-$port = random_int(20000, 59999);
-$server = proc_open([PHP_BINARY, '-S', "127.0.0.1:{$port}", __DIR__ . '/trusted-front.php'], [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, $eEnv);
-for ($i = 0; $i < 100 && ($sock = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.1)) === false; $i++) {
-    usleep(50_000);
+// (The front keeps its data in SQLite: editions are out of MySQL's scope, mysql.md §3.5.)
+if (TestDb::sqliteOnly('trusted-front.php, whose data is SQLite\'s (mysql.md §3.5)')) {
+    $eData = $tmp . '/entry';
+    mkdir($eData, 0775, true);
+    $eKey = random_bytes(32);
+    file_put_contents($eData . '/svc.key', bin2hex($eKey));
+    $eDb = TestDb::open('sqlite:' . $eData . '/wge.sqlite');
+    $eApi = new Api($eDb, $eData . '/site', $format, $plain, $now);
+    $call($eApi, '/api/pages/top/load', ['initialSource' => $contact]);
+    $call($eApi, '/api/pages/top/publish', ['revision' => 0]);
+    $eDb = null;
+    $eApi = null;
+    unlink($eData . '/site/index.html');
+    $eEnv = ['WGE_SVC_KEY_FILE' => $eData . '/svc.key', 'WGE_SVC_CLIENT' => 'test-front', 'WGE_DATA' => $eData] + array_diff_key(getenv(), ['WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1]);
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', __DIR__ . '/trusted-front.php', '--rebuild'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $eEnv);
+    fclose($pipes[0]);
+    $out = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    $code = proc_close($proc);
+    $html = (string) @file_get_contents($eData . '/site/index.html');
+    check($code === 0 && str_contains($html, '<p class="wge-form-closed">') && !str_contains($html, 'action='), "trusted-front.php --rebuild writes a page published with a form as one that cannot send ({$code} {$out} {$err})");
+    // Over HTTP, signed as a front signs (server.md §6): a draft with a form is refused, one without saved.
+    $port = random_int(20000, 59999);
+    $server = proc_open([PHP_BINARY, '-S', "127.0.0.1:{$port}", __DIR__ . '/trusted-front.php'], [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, $eEnv);
+    for ($i = 0; $i < 100 && ($sock = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.1)) === false; $i++) {
+        usleep(50_000);
+    }
+    if ($sock !== false) {
+        fclose($sock);
+    }
+    $ask = static function (string $path, array $input) use ($port, $eKey): array {
+        $body = json_encode($input, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $ts = (string) (int) floor(microtime(true) * 1000);
+        $nonce = rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
+        $headers = ['x-svc-client: test-front', "x-svc-timestamp: {$ts}", "x-svc-nonce: {$nonce}", 'x-svc-actor: writer-1', 'x-svc-signature: ' . SvcAuth::sign($eKey, 'test-front', 'POST', $path, $ts, $nonce, 'writer-1', $body), 'content-type: application/json', 'x-wge-request: 1'];
+        $context = stream_context_create(['http' => ['method' => 'POST', 'header' => implode("\r\n", $headers), 'content' => $body, 'ignore_errors' => true, 'timeout' => 10]]);
+        $text = @file_get_contents("http://127.0.0.1:{$port}{$path}", false, $context);
+        $head = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
+        return [preg_match('#^HTTP/\S+ (\d{3})#', $head[0] ?? '', $m) === 1 ? (int) $m[1] : 0, json_decode((string) $text, true) ?? []];
+    };
+    check($closed($ask('/api/pages/top/draft', ['source' => $contact . "\n", 'baseRevision' => 0]), '保存'), 'behind trusted-front.php, a draft with a form is refused (422 form-closed)');
+    check($closed($ask('/api/pages/top/publish', ['revision' => 0]), '公開'), 'and a draft saved with a form before is not published');
+    check($ask('/api/pages/top/draft', ['source' => $fPage, 'baseRevision' => 0])[0] === 200, 'a draft without one is saved');
+    proc_terminate($server);
+    proc_close($server);
 }
-if ($sock !== false) {
-    fclose($sock);
-}
-$ask = static function (string $path, array $input) use ($port, $eKey): array {
-    $body = json_encode($input, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-    $ts = (string) (int) floor(microtime(true) * 1000);
-    $nonce = rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
-    $headers = ['x-svc-client: test-front', "x-svc-timestamp: {$ts}", "x-svc-nonce: {$nonce}", 'x-svc-actor: writer-1', 'x-svc-signature: ' . SvcAuth::sign($eKey, 'test-front', 'POST', $path, $ts, $nonce, 'writer-1', $body), 'content-type: application/json', 'x-wge-request: 1'];
-    $context = stream_context_create(['http' => ['method' => 'POST', 'header' => implode("\r\n", $headers), 'content' => $body, 'ignore_errors' => true, 'timeout' => 10]]);
-    $text = @file_get_contents("http://127.0.0.1:{$port}{$path}", false, $context);
-    $head = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
-    return [preg_match('#^HTTP/\S+ (\d{3})#', $head[0] ?? '', $m) === 1 ? (int) $m[1] : 0, json_decode((string) $text, true) ?? []];
-};
-check($closed($ask('/api/pages/top/draft', ['source' => $contact . "\n", 'baseRevision' => 0]), '保存'), 'behind trusted-front.php, a draft with a form is refused (422 form-closed)');
-check($closed($ask('/api/pages/top/publish', ['revision' => 0]), '公開'), 'and a draft saved with a form before is not published');
-check($ask('/api/pages/top/draft', ['source' => $fPage, 'baseRevision' => 0])[0] === 200, 'a draft without one is saved');
-proc_terminate($server);
-proc_close($server);
 
 // ------------------------------------------------- part 8: e-mail (Mail.php, mail.md §2, §3)
 
@@ -731,7 +737,7 @@ $transport = static function (string $to, string $subject, string $body, array $
 };
 // A mail not there (a notice that was not sent): the checks fail rather than stop the tests.
 $none = ['to' => '', 'subject' => '', 'body' => '', 'headers' => [], 'params' => '', 'seen' => null];
-$mDb = PageStore::openDatabase('sqlite::memory:');
+$mDb = TestDb::open('sqlite::memory:');
 $mDir = $tmp . '/mail-site';
 $listUrl = 'https://cms.example.com/editor/inquiries.html';
 // A message's notice waits for the visitor's answer, as the entry has it wait (mail.md §22): $mSend
@@ -960,7 +966,7 @@ check($marks[$newest + 2] === 'sent' && $marks[$newest] === 'failed' && $listed[
 check($body['last']['state'] === 'sent' && $body['last']['count'] === 1, 'the settings say how the last notice went');
 
 // A server that cannot send (no sender's address): kept, and recorded as not sent.
-$cantDb = PageStore::openDatabase('sqlite::memory:');
+$cantDb = TestDb::open('sqlite::memory:');
 $cantLater = new Outbox();
 $cantNotices = new FormNotices($cantDb, new Mail(null, '', $transport), 'x', $listUrl, 'Asia/Tokyo', $now, outbox: $cantLater);
 $cantForms = new Forms($cantDb, $format, $plain, $tmp . '/cant', 'https://example.com/', $editor, [$editor], null, $now, notices: $cantNotices);
@@ -976,23 +982,25 @@ check($location === $sent && (int) $cantDb->query('SELECT COUNT(*) FROM form_mes
 [$status, $body] = $cantNotices->manage('POST', '/api/inquiries/notify/test', ['to' => ['admin@example.jp']]);
 check($status === 409 && $body['reason'] === 'mail-not-ready' && $body['why'] === 'no-from' && str_contains($body['message'], 'mailFrom'), 'and its test says why it cannot send (' . json_encode($body, JSON_UNESCAPED_UNICODE) . ')');
 // The notices' own table broken: the message is still kept and answered as sent, and the log says
-// so in a fixed line, without what was typed.
-$brokenDb = PageStore::openDatabase('sqlite::memory:');
-$brokenLater = new Outbox();
-$brokenNotices = new FormNotices($brokenDb, new Mail('noreply@example.com', '', $transport), 'x', $listUrl, 'Asia/Tokyo', $now, outbox: $brokenLater);
-$brokenForms = new Forms($brokenDb, $format, $plain, $tmp . '/broken', 'https://example.com/', $editor, [$editor], null, $now, notices: $brokenNotices);
-$brokenApi = new Api($brokenDb, $tmp . '/broken', $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('x', $schema), formAction: $brokenForms->actionFor(...));
-$call($brokenApi, '/api/pages/top/load', ['initialSource' => $contact]);
-$call($brokenApi, '/api/pages/top/publish', ['revision' => 0]);
-$brokenNotices->manage('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp'], 'content' => true]);
-$brokenDb->exec('CREATE VIEW form_notices AS SELECT 1 AS last');
-$errors = $tmp . '/notice-errors.log';
-$logWas = ini_set('error_log', $errors);
-$location = $brokenForms->receive('top', 'inquiry', http_build_query(['name' => 'typed-name-5512'] + $good), ['content-type' => 'application/x-www-form-urlencoded']);
-$brokenLater->run();
-ini_set('error_log', $logWas === false ? '' : $logWas);
-$logged = is_file($errors) ? (string) file_get_contents($errors) : '';
-check($location === $sent && (int) $brokenDb->query('SELECT COUNT(*) FROM form_messages')->fetchColumn() === 1 && str_contains($logged, 'wge: a contact form notice could not be sent') && !str_contains($logged, '5512') && !str_contains($logged, 'admin@example.jp'), 'the notices failing in the database: the message is kept, the visitor told it was sent, the log a fixed line (' . trim($logged) . ')');
+// so in a fixed line, without what was typed. (Broken by a view of SQLite's in its place.)
+if (TestDb::sqliteOnly('a table broken by a view in its place (SQLite\'s CREATE VIEW)')) {
+    $brokenDb = TestDb::open('sqlite::memory:');
+    $brokenLater = new Outbox();
+    $brokenNotices = new FormNotices($brokenDb, new Mail('noreply@example.com', '', $transport), 'x', $listUrl, 'Asia/Tokyo', $now, outbox: $brokenLater);
+    $brokenForms = new Forms($brokenDb, $format, $plain, $tmp . '/broken', 'https://example.com/', $editor, [$editor], null, $now, notices: $brokenNotices);
+    $brokenApi = new Api($brokenDb, $tmp . '/broken', $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('x', $schema), formAction: $brokenForms->actionFor(...));
+    $call($brokenApi, '/api/pages/top/load', ['initialSource' => $contact]);
+    $call($brokenApi, '/api/pages/top/publish', ['revision' => 0]);
+    $brokenNotices->manage('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp'], 'content' => true]);
+    $brokenDb->exec('CREATE VIEW form_notices AS SELECT 1 AS last');
+    $errors = $tmp . '/notice-errors.log';
+    $logWas = ini_set('error_log', $errors);
+    $location = $brokenForms->receive('top', 'inquiry', http_build_query(['name' => 'typed-name-5512'] + $good), ['content-type' => 'application/x-www-form-urlencoded']);
+    $brokenLater->run();
+    ini_set('error_log', $logWas === false ? '' : $logWas);
+    $logged = is_file($errors) ? (string) file_get_contents($errors) : '';
+    check($location === $sent && (int) $brokenDb->query('SELECT COUNT(*) FROM form_messages')->fetchColumn() === 1 && str_contains($logged, 'wge: a contact form notice could not be sent') && !str_contains($logged, '5512') && !str_contains($logged, 'admin@example.jp'), 'the notices failing in the database: the message is kept, the visitor told it was sent, the log a fixed line (' . trim($logged) . ')');
+}
 
 // "試しに送る": to the addresses on the screen, saved or not; a few an hour; not a notice.
 $clock += 3_600_000;
@@ -1051,7 +1059,7 @@ check(!str_contains($front, 'FormNotices') && !str_contains($front, 'Mail.php') 
 
 $cData = $tmp . '/entry-mail';
 mkdir($cData, 0775, true);
-$cDb = PageStore::openDatabase('sqlite:' . $cData . '/wge.sqlite');
+$cDb = TestDb::open('sqlite:' . $cData . '/wge.sqlite');
 $cOutbox = [];
 $cNotices = new FormNotices($cDb, new Mail('noreply@example.com', '', static function () use (&$cOutbox): bool {
     $cOutbox[] = 1;
@@ -1073,7 +1081,7 @@ $cCaught = $tmp . '/entry-caught';
 $entry = static function (array $args, array $env = []) use ($cData, $cCaught, $catchMail): array {
     $inherited = array_diff_key(getenv(), ['WGE_ORIGIN' => 1, 'WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1, 'WGE_TIME_ZONE' => 1, 'WGE_MAIL_FROM' => 1, 'WGE_BASE' => 1]);
     $env += ['WGE_DATA' => $cData, 'WGE_SITE_DIR' => $cData . '/site', 'WGE_ORIGIN' => 'https://cms.example.com', 'WGE_SITE_URL' => 'https://www.example.com/', 'WGE_SITE_NAME' => '合成の祭', 'WGE_BACKUPS' => '0'] + $inherited;
-    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-d', 'sendmail_path=' . $catchMail($cCaught), __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-d', 'sendmail_path=' . $catchMail($cCaught), ...TestDb::entryArgs($cData), __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
     fclose($pipes[0]);
     $out = stream_get_contents($pipes[1]);
     $err = stream_get_contents($pipes[2]);
@@ -1142,7 +1150,7 @@ check(FormRules::meets(['if' => ['any' => [$c('tel', 'filled'), $c('kind', 'equa
 // A site with a form, data of one type, the notices, and its rules. The data folder is a folder of its own (rules.json).
 $rData = $tmp . '/rules-site';
 mkdir($rData, 0775, true);
-$rDb = PageStore::openDatabase('sqlite:' . $rData . '/wge.sqlite');
+$rDb = TestDb::open('sqlite:' . $rData . '/wge.sqlite');
 $rSite = $rData . '/site';
 $rTypes = Data::fromDeclaration(['version' => 1, 'types' => [[
     'id' => 'stall', 'label' => '出展', 'title' => 'name', 'fields' => [
@@ -1249,7 +1257,7 @@ $rSave = static function (?array $rules, string $as = 'admin') use ($rReq): arra
 // a twin made without FormRules takes the same messages.
 $tData = $tmp . '/twin-site';
 mkdir($tData, 0775, true);
-$tDb = PageStore::openDatabase('sqlite:' . $tData . '/wge.sqlite');
+$tDb = TestDb::open('sqlite:' . $tData . '/wge.sqlite');
 $tLater = new Outbox();
 $tNotices = new FormNotices($tDb, new Mail('noreply@example.com', '合成の祭', $transport), '合成の祭', $listUrl, 'Asia/Tokyo', $now, ['perHour' => 3], $tLater);
 $tForms = new Forms($tDb, $format, $plain, $tData . '/site', 'https://example.com/', $editor, [$editor], null, $now, notices: $tNotices);
@@ -1574,7 +1582,7 @@ $lTypes = Data::fromDeclaration(['version' => 1, 'types' => [
 $lSite = static function (string $name, array $limits = [], ?\Closure $hook = null) use ($tmp, $format, $plain, $editor, $host, $schema, $now, $lTypes, $call, $apply, $transport, $listUrl): array {
     $dir = $tmp . '/' . $name;
     mkdir($dir, 0775, true);
-    $db = PageStore::openDatabase('sqlite:' . $dir . '/wge.sqlite');
+    $db = TestDb::open('sqlite:' . $dir . '/wge.sqlite');
     $notices = new FormNotices($db, new Mail('noreply@example.com', '合成の祭', $transport), '合成の祭', $listUrl, 'Asia/Tokyo', $now);
     $late = ['api' => null, 'data' => null];
     $make = static function (?\Closure $h) use ($db, $dir, $notices, &$late, $now, $limits): FormRules {
@@ -1690,11 +1698,14 @@ check(str_contains(json_encode($reply, JSON_UNESCAPED_SLASHES), '"runs":{}'), 'n
 // Backups: rules.json is copied with theme.json and types.json; what the rules did is not (it is about
 // the messages, which are not copied either), and a restore keeps it as it is.
 require_once __DIR__ . '/Schedules.php';
-$rBackups = new \WebGenEngine\Server\Backups($rDb, $rData, $rSite);
-$taken = $rBackups->take('manual');
-$copy = new PDO('sqlite:' . $rBackups->dir() . '/' . $taken['id'] . '/wge.sqlite');
-check(is_file($rBackups->dir() . '/' . $taken['id'] . '/data/rules.json') && $copy->query("SELECT 1 FROM sqlite_master WHERE name = 'rule_runs'")->fetchColumn() === false && $copy->query("SELECT 1 FROM sqlite_master WHERE name = 'pages'")->fetchColumn() !== false, 'a backup has rules.json, and no record of the rules');
-$copy = null;
+// (A backup is a copy of SQLite's file; MySQL's form is still to come, mysql.md §6, 6.)
+if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+    $rBackups = new \WebGenEngine\Server\Backups($rDb, $rData, $rSite);
+    $taken = $rBackups->take('manual');
+    // The tables it holds, as its manifest lists them.
+    $copied = array_keys($rBackups->manifest($taken['id'])['tables'] ?? []);
+    check(is_file($rBackups->dir() . '/' . $taken['id'] . '/data/rules.json') && !in_array('rule_runs', $copied, true) && in_array('pages', $copied, true), 'a backup has rules.json, and no record of the rules');
+}
 check(in_array('rule_runs', \WebGenEngine\Server\Backups::KEPT, true) && in_array('rule_runs', \WebGenEngine\Server\Backups::NOT_COPIED, true), 'a restore keeps the record as it is');
 check(in_array('rule_entries', \WebGenEngine\Server\Backups::RESTORED, true) && !in_array('rule_entries', \WebGenEngine\Server\Backups::NOT_COPIED, true), 'which data the rules made goes back with the pages');
 check(!str_contains($front, 'FormRules') && !str_contains((string) file_get_contents(__DIR__ . '/router.php'), 'FormRules'), 'behind a front and with router.php there are no rules (no forms)');
@@ -1720,7 +1731,7 @@ $psSite = static function (string $name, array $limits = [], bool $withRules = t
     $s->dir = $tmp . '/' . $name;
     mkdir($s->dir . '/plugins', 0775, true);
     mkdir($s->dir . '/' . Plugins::ADDED, 0775, true);
-    $s->db = PageStore::openDatabase('sqlite:' . $s->dir . '/wge.sqlite');
+    $s->db = TestDb::open('sqlite:' . $s->dir . '/wge.sqlite');
     $s->notices = new FormNotices($s->db, new Mail('noreply@example.com', '合成の祭', $transport), '合成の祭', $listUrl, 'Asia/Tokyo', $now, ['perHour' => 100]);
     $s->notices->manage('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp'], 'content' => false]);
     $s->late = ['api' => null, 'data' => null, 'plugins' => null];

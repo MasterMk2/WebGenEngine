@@ -28,8 +28,11 @@ final class MysqlSql
     /** Collations that compare and order as SQLite's BINARY: by bytes, trailing spaces kept (§3.3, §7.1). */
     public const COLLATION_MYSQL = 'utf8mb4_0900_bin';
     public const COLLATION_MARIADB = 'utf8mb4_nopad_bin';
-    /** ANSI_QUOTES: "of" is a name, as in SQLite (§1.2). */
-    public const SQL_MODE = 'ANSI_QUOTES,STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION,ONLY_FULL_GROUP_BY';
+    /**
+     * ANSI_QUOTES: "of" is a name, as in SQLite (§1.2). PIPES_AS_CONCAT: "a || b" joins strings, as
+     * in SQLite; MySQL's own meaning is OR, which SQLite never gives it (no error, another answer).
+     */
+    public const SQL_MODE = 'ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION,ONLY_FULL_GROUP_BY';
     /** Text keys that need more than VARCHAR(255) (§3.4). */
     private const KEY_LENGTH = ['site_files.path' => 768, 'moved_pages.path' => 768, 'moved_pages_hidden.path' => 768, 'stopped_pages.path' => 768];
     /** Keys too long for an index: kept unique by the SHA-256 of their value, in a generated column (§3.4). */
