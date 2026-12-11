@@ -262,7 +262,7 @@ $core = (string) file_get_contents($packages . '/editor/import-core.mjs');
 preg_match('/export const KIND_LABELS = \{(.*?)\n\};/s', $core, $m);
 preg_match_all("/^\s*'?([a-z0-9-]+)'?:/m", $m[1] ?? '', $labelled);
 $themeKinds = array_filter(array_keys(WpContent::MESSAGES), static fn (string $k): bool => str_starts_with($k, 'theme-'));
-check(count($themeKinds) === 21 && array_diff($themeKinds, $labelled[1]) === [], 'every kind of a theme\'s note has a label on the screen: missing ' . json_encode(array_values(array_diff($themeKinds, $labelled[1]))));
+check(count($themeKinds) === 22 && array_diff($themeKinds, $labelled[1]) === [], 'every kind of a theme\'s note has a label on the screen: missing ' . json_encode(array_values(array_diff($themeKinds, $labelled[1]))));
 
 // A pattern's header (a theme of WordPress 6.5 on: the part is only the pattern).
 [$status, $report] = $post($tp, $send([$file('header-pattern.html'), $file('pattern-header.php')], true));
@@ -893,6 +893,39 @@ check($status === 200 && (partOf($h6, 'post')['action'] ?? null) === 'refused' &
 $h7s = partOf($h7, 'front')['source'] ?? '';
 check($status === 200 && !str_contains($h7s, 'script') && !str_contains($h7s, 'onclick') && !str_contains($h7s, 'javascript:') && str_contains($h7s, '押す') && in_array('unsafe-link', kindsOf(partOf($h7, 'front')), true), 'custom HTML made safe, a script\'s link made words: ' . $h7s . json_encode(kindsOf(partOf($h7, 'front'))));
 
+// Sidebars: three a layout, each once (the same put again said once), ten in all (past them refused, and
+// the layouts that use them).
+$sidebarFiles = static fn (string $prefix, int $n): array => array_map(static fn (int $i): array => ['name' => "parts/{$prefix}sidebar-{$i}.html", 'text' => "<!-- wp:paragraph --><p>{$prefix}{$i}</p><!-- /wp:paragraph -->"], range(1, $n));
+$sidebarsIn = static fn (string $prefix, int $n): string => implode('', array_map(static fn (int $i): string => "<!-- wp:template-part {\"slug\":\"{$prefix}sidebar-{$i}\"} /-->", range(1, $n)));
+[$status, $s1] = $post($tpB, $send($one('templates/single.html', '<!-- wp:post-content /-->' . $sidebarsIn('', 50), $sidebarFiles('', 50)), true));
+$s1p = partOf($s1, 'post');
+check($status === 200 && substr_count($s1p['source'] ?? '', '<Part name=') === 3 && count(array_filter($s1['parts'], static fn (array $p): bool => $p['area'] === 'part')) === 3 && str_contains($s1p['source'] ?? '', '<Text>4</Text>') && count(array_filter($s1p['notes'], static fn (array $n): bool => $n['kind'] === 'theme-sidebar')) === 47, 'fifty sidebars: three parts people make, the rest put in, each said: ' . json_encode(kindsOf($s1p)));
+[$status, $s2] = $post($tpB, $send($one('templates/single.html', '<!-- wp:post-content /-->' . str_repeat('<!-- wp:template-part {"slug":"sidebar"} /-->', 1000)), true));
+$s2p = partOf($s2, 'post');
+check($status === 200 && substr_count($s2p['source'] ?? '', '<Part name="sidebar" />') === 1 && count(array_filter($s2p['notes'], static fn (array $n): bool => $n['kind'] === 'theme-sidebar')) === 1, 'one sidebar put a thousand times: once, said once');
+$four = [
+    ['name' => 'templates/single.html', 'text' => '<!-- wp:post-content /-->' . $sidebarsIn('a', 3)],
+    ['name' => 'templates/home.html', 'text' => '<!-- wp:query {"query":{"inherit":true}} --><div class="wp-block-query"><!-- wp:post-template /--></div><!-- /wp:query -->' . $sidebarsIn('b', 3)],
+    ['name' => 'templates/page.html', 'text' => '<!-- wp:post-content /-->' . $sidebarsIn('c', 3)],
+    ['name' => 'templates/front-page.html', 'text' => '<!-- wp:post-content /-->' . $sidebarsIn('d', 3)],
+];
+[$status, $s3] = $post($tpB, $send([...$blockFiles(['parts/header.html', 'parts/footer.html']), ...$four, ...$sidebarFiles('a', 3), ...$sidebarFiles('b', 3), ...$sidebarFiles('c', 3), ...$sidebarFiles('d', 3)], true));
+$s3parts = array_values(array_filter($s3['parts'], static fn (array $p): bool => $p['area'] === 'part'));
+check($status === 200 && count($s3parts) === 12 && array_column(array_slice($s3parts, 10), 'reason') === ['too-many-parts', 'too-many-parts'] && $s3parts[9]['label'] === 'サイドバー 10' && partOf($s3, 'front')['reason'] === 'part-refused' && partOf($s3, 'page')['action'] === 'create', 'twelve sidebars: ten made (numbered), two refused, and the top page\'s layout with them: ' . json_encode(array_map(static fn (array $p): array => [$p['area'], $p['action'], $p['reason'] ?? null, $p['label'] ?? null], $s3['parts'] ?? []), JSON_UNESCAPED_UNICODE));
+// The header and footer: the chosen ones, or ones named so, are the site's parts (another said); a part
+// whose name only holds the word is put in.
+[$status, $hfp] = $post($tpB, $send($one('templates/single.html', '<!-- wp:post-content /--><!-- wp:template-part {"slug":"post-footer"} /--><!-- wp:template-part {"slug":"header-large-title"} /--><!-- wp:template-part {"slug":"x","tagName":"footer"} /-->', [['name' => 'parts/post-footer.html', 'text' => '<!-- wp:post-date /-->']]), true));
+$hfpPost = partOf($hfp, 'post');
+check($status === 200 && str_contains($hfpPost['source'] ?? '', '<PostDate />') && array_column(array_values(array_filter($hfpPost['notes'], static fn (array $n): bool => $n['kind'] === 'theme-header-footer')), 'detail') === ['header-large-title', 'x'], 'a post footer put in; another header and a footer by its tag said: ' . json_encode($hfpPost, JSON_UNESCAPED_UNICODE));
+// Sent again: nothing to write; a layout and a sidebar written are replaced only when confirmed.
+[$status, $again] = $post($tpB, $send($blockFiles(), true));
+check($status === 200 && array_unique(array_column(array_filter($again['parts'], static fn (array $p): bool => in_array($p['area'], ['header', 'footer', 'post', 'posts', 'front', 'part'], true)), 'action')) === ['same'] && $again['counts']['write'] === 0, 'the same theme sent again: nothing to write');
+$changed = array_map(static fn (array $f): array => in_array($f['name'], ['templates/single.html', 'parts/sidebar.html'], true) ? ['name' => $f['name'], 'text' => $f['text'] . '<!-- wp:paragraph --><p>追加</p><!-- /wp:paragraph -->'] : $f, $blockFiles());
+[$status, $ch] = $post($tpB, $send($changed, true));
+check($status === 200 && partOf($ch, 'post')['action'] === 'replace' && partOf($ch, 'post')['confirm'] === true && partOf($ch, 'part')['action'] === 'replace' && partOf($ch, 'part')['confirm'] === true, 'a written layout and sidebar changed: replaced only when confirmed');
+[$status, $no] = $post($tpB, $send($changed, false, ['expected' => $expectedOf($ch), 'confirm' => ['part-post']]));
+check($status === 409 && $no['reason'] === 'import-confirm' && ($row($dbB, 'part-post')['draft_source'] ?? null) === $postLayout && ($row($dbB, 'part-sidebar')['draft_source'] ?? null) === $sidebarPart, 'the sidebar not confirmed: 409, nothing written (the post\'s layout neither)');
+
 // Fuzz: hostile words in a template's words and attributes; every source made parses, is a layout of its
 // kind, and holds no script, no handler, no link of a scheme that runs.
 $payloads = ['<script>alert(1)</script>', '"><img src=x onerror=alert(1)>', "'><svg onload=alert(1)>", '</Text><Html><script>alert(1)</script></Html><Text>', '-->', '<!--', 'javascript:alert(1)', "java\tscript:alert(1)", '//127.0.0.1:9/x', "\u{202E}x", '{{x}}', '${x}', str_repeat('あ', 300)];
@@ -904,13 +937,16 @@ $sites = [
     'part' => static fn (string $p): array => ['templates/single.html', '<!-- wp:post-content /--><!-- wp:template-part ' . json_encode(['slug' => 'sidebar' . $p, 'tagName' => $p]) . ' /-->'],
     'link' => static fn (string $p): array => ['templates/front-page.html', '<!-- wp:post-content /--><!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link" href="' . htmlspecialchars($p) . '">' . htmlspecialchars($p) . '</a></div><!-- /wp:button --></div><!-- /wp:buttons -->'],
     'latest' => static fn (string $p): array => ['templates/front-page.html', '<!-- wp:post-content /--><!-- wp:latest-posts ' . json_encode(['postsToShow' => $p, 'columns' => $p, 'postLayout' => $p]) . ' /--><!-- wp:tag-cloud ' . json_encode(['taxonomy' => $p]) . ' /-->'],
+    'menu' => static fn (string $p): array => ['templates/single.html', '<!-- wp:post-content /--><!-- wp:navigation ' . json_encode(['ariaLabel' => $p]) . ' --><!-- wp:navigation-link ' . json_encode(['label' => $p, 'url' => $p]) . ' /--><!-- /wp:navigation -->'],
+    'alt' => static fn (string $p): array => ['templates/front-page.html', '<!-- wp:post-content /--><!-- wp:image --><figure class="wp-block-image"><img src="' . htmlspecialchars($p) . '" alt="' . htmlspecialchars($p) . '"/></figure><!-- /wp:image -->'],
+    'pattern' => static fn (string $p): array => ['templates/front-page.html', '<!-- wp:post-content /--><!-- wp:pattern {"slug":"wge-sample/fuzz"} /-->', [['name' => 'patterns/fuzz.php', 'text' => "<?php\n/**\n * Title: Fuzz\n * Slug: wge-sample/fuzz\n */\n?>\n<!-- wp:heading --><h2><?php esc_html_e( '" . addcslashes($p, "'\\") . "', 'x' ); ?></h2><!-- /wp:heading -->"]]],
 ];
 $fuzzBad = [];
 $fuzzMade = 0;
 foreach ($sites as $siteB => $make) {
     foreach ($payloads as $p) {
-        [$nameF, $markupF] = $make($p);
-        [$status, $fz] = $post($tpB, $send($one($nameF, $markupF), true));
+        $madeF = $make($p);
+        [$status, $fz] = $post($tpB, $send($one($madeF[0], $madeF[1], $madeF[2] ?? []), true));
         if ($status !== 200) {
             $fuzzBad[] = "{$siteB} " . json_encode($p) . " status {$status}";
             continue;

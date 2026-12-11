@@ -121,7 +121,8 @@ async function exportChosen() {
       noteExport(siteEditorWords(taken));
     }
   }
-  if (themeFiles !== null) await check(report?.assign);
+  // Chosen again by their names: a template the site editor made (none in the theme) is then used.
+  if (themeFiles !== null) await check(undefined);
 }
 
 /** An export's posts as the site editor's templates and parts are read of them (type, slug, status, theme, text); null where it is not XML. */

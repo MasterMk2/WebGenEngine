@@ -123,8 +123,11 @@ final class WpContent
         'theme-page-title' => 'ページのタイトルは各ページの本文の見出し 1 で表示されるため、レイアウトには追加していません。',
         'theme-post-template' => '記事の一覧の 1 件ごとの表示（タイトル・画像・抜粋などの並べ方）は、WebGenEngine の一覧の形（行・カード）にしました。',
         'theme-title-added' => 'テンプレートに記事のタイトルが無かったため、本文の前に追加しました。',
-        'theme-sidebar' => 'サイドバーのパーツの名前を共通パーツの名前にできないため、レイアウトの中に展開しました。',
+        'theme-sidebar' => 'サイドバーのパーツを、共通パーツとして置けなかった所があります（名前が共通パーツに使えない、1 つのレイアウトに 4 つ以上ある、同じものが 2 回以上ある）。4 つ目と名前の使えないものはレイアウトの中に展開し、2 回目からは置いていません。',
+        'theme-header-footer' => 'テンプレートが使っている別のヘッダー・フッターのパーツの代わりに、サイトの共通パーツのヘッダー・フッターを使います。',
     ];
+    /** A template's sidebars (parts people make) at most (theme-import.md §12.4): past them, put in where they stand. */
+    public const MAX_SIDEBARS = 3;
     /**
      * What is said of Contact Form 7's forms (wp-plugin-data.md §2.5, §2.10): where an import is sent
      * them, and in block markup (T5, a part's). Kept apart from MESSAGES until the import's screen has a
@@ -940,9 +943,14 @@ final class WpContent
             case 'core/template-part':
                 $slug = is_string($a['slug'] ?? null) ? $a['slug'] : '';
                 $tag = is_string($a['tagName'] ?? null) ? strtolower($a['tagName']) : '';
-                // The site's header and footer are its own parts (§11): not in a layout, nothing said.
-                if (in_array($slug, $this->theme['skip'] ?? [], true) || preg_match('/header|footer/', $slug) === 1 || in_array($tag, ['header', 'footer'], true)) {
+                // The site's header and footer are its own parts (§11): not in a layout. Another of the
+                // theme's (named so, "header-large-title", or put as one) said once; a part whose name
+                // only holds the word ("post-footer", "entry-header") is put in as any other.
+                if (in_array($slug, $this->theme['skip'] ?? [], true)) {
                     return '';
+                }
+                if (preg_match('/^(header|footer)/', $slug) === 1 || in_array($tag, ['header', 'footer'], true)) {
+                    return $this->theme['area'] === 'template' ? $this->placeholder('note', 'theme-header-footer', $slug) : '';
                 }
                 if ($this->theme['area'] === 'template' && str_contains($slug, 'sidebar')) {
                     return $this->sidebarPlace($slug, $expand);
@@ -1034,7 +1042,16 @@ final class WpContent
             return $this->placeholder('note', 'theme-part-missing', $slug);
         }
         $name = trim((string) preg_replace('/[^a-z0-9]+/', '-', strtolower($slug)), '-');
-        if (preg_match('/^[a-z][a-z0-9-]{0,39}$/D', $name) !== 1) {
+        // One Aside a sidebar in a layout; a name the site's parts cannot have, or one past MAX_SIDEBARS, put in.
+        if (isset($this->sidebarNames[$name])) {
+            // (Said once however many times it is put again.)
+            if (isset($this->saidOnce['sidebar-again'])) {
+                return '';
+            }
+            $this->saidOnce['sidebar-again'] = true;
+            return $this->placeholder('note', 'theme-sidebar', $slug);
+        }
+        if (preg_match('/^[a-z][a-z0-9-]{0,39}$/D', $name) !== 1 || count($this->sidebarNames) >= self::MAX_SIDEBARS) {
             return $this->placeholder('note', 'theme-sidebar', $slug) . $this->expandTheme('part', $slug, $expand);
         }
         $this->sidebarNames[$name] = $slug;

@@ -586,7 +586,14 @@ final class WpThemeParts
         $n = 0;
         foreach ($sidebars as $name => $partSlug) {
             $id = Site::PART_PREFIX . $name;
-            $label = $n++ === 0 ? 'サイドバー' : 'サイドバー（' . $name . '）';
+            // (Numbered: a name of the theme's in the name to show could be longer than a part's name may be.)
+            $label = ++$n === 1 ? 'サイドバー' : 'サイドバー ' . $n;
+            // The parts people make an import may make at once, as a classic theme's (MAX_SOURCE_PARTS):
+            // past them, refused, and the layouts that use them with them.
+            if ($n > self::MAX_SOURCE_PARTS) {
+                $parts[] = ['id' => $id, 'area' => 'part', 'name' => $name, 'label' => $label, 'file' => $files['parts'][$partSlug]['name'], 'now' => $this->partState($id), 'action' => 'refused', 'reason' => 'too-many-parts', 'message' => '一度に作成できるサイドバーの共通パーツは ' . self::MAX_SOURCE_PARTS . ' 個までです。'];
+                continue;
+            }
             [$out, $reason] = $made(fn (): array => $content->sidebar($files['parts'][$partSlug]['markup'], $theme + ['self' => 'part:' . $partSlug]), '共通パーツ「' . $label . '」');
             $more = ['name' => $name, 'label' => $label] + $info($out, $files['parts'][$partSlug]['name']);
             if ($out !== null && $reason === null && $out['empty']) {
