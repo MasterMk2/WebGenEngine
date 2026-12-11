@@ -77,11 +77,16 @@ function step(string $url, array $body, array $browser): array
     return [$status, is_array($answer) ? $answer : ['raw' => $out]];
 }
 
-/** PHP's built-in server on a free port of this computer, for $root: [process, origin]. */
-function serve(string $root): array
+/** PHP's built-in server on a free port of this computer, for $root ($ini: -d settings): [process, origin]. */
+function serve(string $root, array $ini = []): array
 {
     $port = freePort();
-    $run = proc_open([PHP_BINARY, '-S', "127.0.0.1:{$port}", '-t', $root], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+    $args = [PHP_BINARY];
+    foreach ($ini as $setting) {
+        $args[] = '-d';
+        $args[] = $setting;
+    }
+    $run = proc_open([...$args, '-S', "127.0.0.1:{$port}", '-t', $root], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
     for ($i = 0; $i < 50; $i++) {
         $socket = @fsockopen('127.0.0.1', $port, $errno, $error, 0.2);
         if ($socket !== false) {
@@ -126,13 +131,13 @@ function mode(string $path): string
  * An installer of $build put alone in a public folder of its own, its server started, the FTP check
  * passed (the file renamed for this browser): [url, browser, the editor's folder, the place, process].
  */
-function begin(string $build, string $what): array
+function begin(string $build, string $what, array $ini = []): array
 {
     $place = sys_get_temp_dir() . '/wge-idb-' . bin2hex(random_bytes(6));
     mkdir("{$place}/cms", 0755, true);
     mkdir("{$place}/public_html", 0755);
     copy($build, "{$place}/cms/wge-install.php");
-    [$run, $origin] = serve("{$place}/cms");
+    [$run, $origin] = serve("{$place}/cms", $ini);
     [$status, $cookies, $out] = http('POST', "{$origin}/wge-install.php", ['do' => 'state', 'fresh' => true], ['Origin' => $origin]);
     $cookie = null;
     foreach ($cookies as $c) {
@@ -142,8 +147,17 @@ function begin(string $build, string $what): array
     }
     $name = (string) (json_decode($out, true)['name'] ?? '');
     check($status === 200 && $cookie !== null && preg_match('/^wge-install-[0-9a-f]{20}\.php$/D', $name) === 1, "{$what}: the installer answers through PHP's built-in server, with a cookie and the name to rename to ({$status})");
+    // Before the FTP check, nothing of this server's PHP beyond the checks (not whether it has pdo_mysql).
+    check(!array_key_exists('mysql', (array) json_decode($out, true)), "{$what}: before the FTP check, nothing is said of MySQL");
     rename("{$place}/cms/wge-install.php", "{$place}/cms/{$name}");
     return ["{$origin}/{$name}", ['Cookie' => (string) $cookie, 'Origin' => $origin], "{$place}/cms", $place, $run];
+}
+
+/** WebGenEngine's folder the installer made: outside the editor's folder, or in it (whose a folder is cannot be told). */
+function homeOf(string $place): ?string
+{
+    $homes = array_merge(glob("{$place}/wge-[0-9a-f]*", GLOB_ONLYDIR) ?: [], glob("{$place}/cms/wge-[0-9a-f]*", GLOB_ONLYDIR) ?: []);
+    return count($homes) === 1 ? $homes[0] : null;
 }
 
 /** The steps from the site's place to the files put in place: the site's answer. */
@@ -151,7 +165,7 @@ function prepare(string $url, array $browser, string $place, array $more, string
 {
     $origin = $browser['Origin'];
     [$status, $site] = step($url, ['do' => 'site', 'editorUrl' => "{$origin}/", 'siteUrl' => 'http://localhost:9/', 'site' => ['path' => 'public_html']] + $more, $browser);
-    check($status === 200 && ($site['progress']['stage'] ?? '') === 'check' && count(glob("{$place}/wge-*") ?: []) === 1, "{$what}: the site's place taken, WebGenEngine's folder made ({$status} " . json_encode($site, JSON_UNESCAPED_UNICODE) . ')');
+    check($status === 200 && ($site['progress']['stage'] ?? '') === 'check' && homeOf($place) !== null, "{$what}: the site's place taken, WebGenEngine's folder made ({$status} " . json_encode($site, JSON_UNESCAPED_UNICODE) . ')');
     // What the browser would have seen: believed, as only the one through the FTP check reports it.
     [$status] = step($url, ['do' => 'checked', 'control' => true, 'editor' => true, 'deny' => true, 'site' => true, 'siteScript' => true, 'home' => true, 'image' => true], $browser);
     $requests = 0;
@@ -192,6 +206,33 @@ $try = (string) @file_get_contents($builds['try']);
 $entryTakes = !defined(Db::class . '::NOT_YET');
 check(str_contains($release, "define('WGE_MYSQL', " . ($entryTakes ? 'true' : 'false') . ');') && str_contains($try, "define('WGE_MYSQL', true);"), 'the release\'s installer offers MySQL as the entry takes it (' . ($entryTakes ? 'it does' : 'Db::NOT_YET') . '); the build for the tests always');
 check(str_contains((string) file_get_contents(__DIR__ . '/standalone-entry.php'), 'Db::NOT_YET') === !$entryTakes, 'the entry refuses MySQL by Db::NOT_YET while it is there (test-db.php runs that refusal)');
+// The switch read as PHP reads it, not as a string: Db::NOT_YET written as a typed constant (PHP 8.3)
+// keeps it closed (a copy of packages/ and tools/ with that one line changed, built).
+$copyOf = static function (string $from, string $to) use (&$copyOf): void {
+    mkdir($to, 0755, true);
+    foreach (scandir($from) ?: [] as $name) {
+        if ($name === '.' || $name === '..' || $name === 'node_modules' || ($name === 'data' && str_ends_with($from, '/server'))) {
+            continue;
+        }
+        is_dir("{$from}/{$name}") ? $copyOf("{$from}/{$name}", "{$to}/{$name}") : copy("{$from}/{$name}", "{$to}/{$name}");
+    }
+};
+if (!$entryTakes) {
+    $typed = "{$tmp}/typed";
+    $copyOf(dirname(__DIR__, 2) . '/packages', "{$typed}/packages");
+    $copyOf(dirname(__DIR__, 2) . '/tools', "{$typed}/tools");
+    $pageStoreText = (string) file_get_contents("{$typed}/packages/server/PageStore.php");
+    file_put_contents("{$typed}/packages/server/PageStore.php", str_replace('public const NOT_YET = ', 'public const string NOT_YET = ', $pageStoreText));
+    $run = proc_open([PHP_BINARY, "{$typed}/tools/build-installer.php", "{$tmp}/typed.php"], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $typed);
+    $said = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+    $code = proc_close($run);
+    check(substr_count($pageStoreText, 'public const NOT_YET = ') === 1 && $code === 0 && str_contains((string) @file_get_contents("{$tmp}/typed.php"), "define('WGE_MYSQL', false);"), 'Db::NOT_YET as a typed constant: the release\'s installer still does not offer MySQL: ' . trim($said));
+}
+// Whatever has the hidden attribute is not shown, whatever else its CSS says (a label is display:
+// block: "フォルダの場所" was shown with nothing to type in).
+check(preg_match('/\[hidden\]\s*\{\s*display:\s*none\s*!important;?\s*\}/', $release) === 1, 'the page hides what has the hidden attribute, a label too');
+// Where the password is taken, PHP 8.2's traces leave it out (an attribute PHP 7.0 reads as a comment, on a line of its own).
+check(preg_match_all('/^\s*#\[\\\\SensitiveParameter\]\n\s*\$(?:in|value|database)\b/m', $try) >= 3,'the functions that take the password mark it #[\SensitiveParameter]');
 $runs = [];
 $places = [$tmp];
 
@@ -230,14 +271,17 @@ if (!$entryTakes) {
 check($seen >= 200 && $seen < 500 && $status === 200 && ($got['done'] ?? null) === true, "R: index.php answers ({$seen}); switched to the editor ({$status} " . ($got['reason'] ?? '') . ')');
 
 // ------------------------------------------------- T: the build for the tests, MySQL
-[$urlT, $browserT, $cmsT, $placeT, $runs[]] = begin($builds['try'], 'T');
+// On a server where whose a file is cannot be told (fileowner disabled, as N in test-installer.sh):
+// the installer then keeps its files as they come, but settings.php with the password is the
+// owner's alone all the same.
+[$urlT, $browserT, $cmsT, $placeT, $runs[]] = begin($builds['try'], 'T', ['disable_functions=fileowner']);
 $places[] = $placeT;
 $stateT = "{$cmsT}/" . basename(parse_url($urlT, PHP_URL_PATH), '.php') . '.state.php';
 $driver = in_array('mysql', PDO::getAvailableDrivers(), true);
 [$status, $got] = step($urlT, ['do' => 'state'], $browserT);
 check(($got['mysql'] ?? null) === ['ready' => true, 'driver' => $driver], 'T: MySQL offered, and whether this PHP can connect to it: ' . json_encode($got['mysql'] ?? null));
 $siteT = prepare($urlT, $browserT, $placeT, ['database' => 'mysql'], 'T');
-$homeT = (glob("{$placeT}/wge-*") ?: ['/nowhere'])[0];
+$homeT = homeOf($placeT) ?? '/nowhere';
 [$status, $got] = step($urlT, ['do' => 'state'], $browserT);
 check(($siteT['progress']['database'] ?? '') === 'mysql' && ($got['progress']['stage'] ?? '') === 'configure' && ($got['progress']['database'] ?? '') === 'mysql', 'T: MySQL chosen; the step of the settings next, which asks for it: ' . json_encode($got['progress'] ?? null));
 [$status, $got] = step($urlT, ['do' => 'configure'], $browserT);
@@ -248,7 +292,7 @@ $password = 'change-me-' . bin2hex(random_bytes(6));
 $fields = ['host' => '127.0.0.1', 'port' => '3306', 'name' => 'example_wge', 'user' => 'example_wge', 'password' => $password, 'prefix' => 'wge_'];
 $wrong = [
     'db-host' => [['host' => ''], ['host' => 'db.example.com:3306'], ['host' => 'a b'], ['host' => 'db;x=1']],
-    'db-port' => [['port' => '0'], ['port' => '65536'], ['port' => 'abc']],
+    'db-port' => [['port' => '0'], ['port' => '65536'], ['port' => 'abc'], ['port' => 1e300], ['port' => true], ['port' => ['3306']]],
     'db-name' => [['name' => ''], ['name' => 'a;b'], ['name' => 'a`b']],
     'db-user' => [['user' => ''], ['user' => "a'b"], ['user' => 'a b']],
     'db-password' => [['password' => '']],
@@ -262,6 +306,20 @@ foreach ($wrong as $reason => $cases) {
 }
 [, $got] = step($urlT, ['do' => 'configure', 'database' => ['host' => 'db.example.com:3306'] + $fields], $browserT);
 check(str_contains((string) ($got['message'] ?? ''), '「ポート」'), 'T: a host with a port says where the port goes');
+// A server that takes the connection and then says nothing: the check gives up within its own
+// bounds (the 5 s of connecting do not cover what is read after), never as long as the other side
+// holds on (here 40 s, past this test's 30 s of waiting for an answer).
+if ($driver) {
+    $silent = freePort();
+    $listener = proc_open([PHP_BINARY, '-r', '$s = stream_socket_server("tcp://127.0.0.1:' . $silent . '"); while ($c = @stream_socket_accept($s, 120)) { sleep(40); fclose($c); }'], [], $pipes);
+    usleep(300_000);
+    $started = microtime(true);
+    [$status, $got] = step($urlT, ['do' => 'configure', 'database' => ['port' => (string) $silent] + $fields], $browserT);
+    $took = microtime(true) - $started;
+    proc_terminate($listener);
+    proc_close($listener);
+    check($status === 409 && in_array($got['reason'] ?? '', ['db-unreachable', 'db-connect'], true) && $took < 25 && !is_file("{$homeT}/settings.php"), 'T: a server that says nothing: given up after ' . round($took, 1) . " s ({$status} " . ($got['reason'] ?? '') . ': ' . ($got['message'] ?? '') . ')');
+}
 
 $server = getenv('WGE_TEST_MYSQL');
 if ($server === false || $server === '') {
@@ -316,7 +374,8 @@ if ($server === false || $server === '') {
     [$status, $got] = step($urlT, ['do' => 'configure', 'database' => $real], $browserT);
     $settingsT = (string) @file_get_contents("{$homeT}/settings.php");
     $file = is_file("{$homeT}/settings.php") ? (static fn (string $f): mixed => require $f)("{$homeT}/settings.php") : [];
-    check($status === 200 && ($got['preflight'] ?? '') === 'index.php' && mode("{$homeT}/settings.php") === '0600', "T: the server checked, the settings written, the owner's alone ({$status} " . ($got['reason'] ?? '') . ': ' . ($got['message'] ?? '') . ')');
+    // fileowner disabled here: the installer's other files are as they come, settings.php with the password is not.
+    check($status === 200 && ($got['preflight'] ?? '') === 'index.php' && mode("{$homeT}/settings.php") === '0600' && ($got['settingsOpen'] ?? null) === false, "T: the server checked, the settings written, the owner's alone where whose a file is cannot be told ({$status} " . mode("{$homeT}/settings.php") . ' ' . ($got['reason'] ?? '') . ': ' . ($got['message'] ?? '') . ')');
     check(($file['database'] ?? null) === ['driver' => 'mysql', 'host' => $real['host'], 'port' => (int) $real['port'], 'name' => $real['name'], 'user' => $real['user'], 'password' => $real['password'], 'prefix' => $prefix]
         && \WebGenEngine\Server\MysqlDb::problem($file['database']) === null && !str_contains($settingsT, "'database' => null,"), 'T: settings.php has the database as the entry reads it: ' . json_encode(array_keys((array) ($file['database'] ?? []))));
     check($tables() === $before && $before === ["{$prefix}users"], 'T: the check made no table (its own taken away): ' . json_encode($tables()));
@@ -335,7 +394,7 @@ if ($server === false || $server === '') {
 }
 check(!str_contains($heard, $password) && !str_contains((string) @file_get_contents($stateT), $password) && !str_contains((string) @file_get_contents($stateT), 'password'), 'T: the password is in no answer, nor in the state file');
 [$status] = step($urlT, ['do' => 'reset'], $browserT);
-check($status === 200 && glob("{$placeT}/wge-*") === [] && !is_file($stateT), "T: starting again takes WebGenEngine's folder away, settings.php with it ({$status})");
+check($status === 200 && homeOf($placeT) === null && !is_dir($homeT) && !is_file($stateT), "T: starting again takes WebGenEngine's folder away, settings.php with it ({$status})");
 
 foreach ($runs as $run) {
     proc_terminate($run);
