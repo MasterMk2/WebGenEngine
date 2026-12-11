@@ -701,10 +701,22 @@ $state = stateOf($data);
 check(($state['trial']['checked'] ?? null) === 'before' && preg_match('/-update$/', (string) $state['trial']['backup']) === 1 && is_dir("{$data}/backups/{$state['trial']['backup']}") && array_column($state['history'], 'event') === ['found', 'applied'], 'tried before the switch, a backup taken for it, told in the history: ' . json_encode($state));
 check(glob("{$data}/updates/check-*") === [] && glob("{$public}/.wge-index-*") === [], 'nothing left of the self-check nor of writing index.php');
 check(found($fx, $home, $public, $data) === [], 'the files check: the new version by its own (signed) list, the kit as made by its own: ' . json_encode(found($fx, $home, $public, $data)));
+// The version before noted that the pages were written by it (site.md §3.2). A page of the site
+// published then, and its file as a version before #150 left it: the new version writes it again once
+// its trial is over (the update a success), not during the trial.
+$rewriteOf = static fn (): array => json_decode((string) @file_get_contents("{$data}/rewrite.json"), true) ?? [];
+check(($rewriteOf()['writtenBy'] ?? null) === '0.1.0', 'the version before noted that the published pages are its own: ' . json_encode($rewriteOf()));
+$kitDb = PageStore::openDatabase('sqlite:' . $data . '/wge.sqlite');
+(new PageStore($kitDb, 'top'))->load("<Section>\n  <Heading level=\"1\">合成のトップ</Heading>\n</Section>\n");
+(new PageStore($kitDb, 'top'))->publish(0);
+$kitDb = null;
+$kitOld = "<!doctype html>\n<p>OLD</p>\n</html>\n";
+put("{$kitDir}/site/index.html", $kitOld);
 // The next cron run is the new version's: its self-check again, through index.php as it is.
 [$code, , $err] = runPhp(["{$public}/index.php", '--cron']);
 $report = lastReport($data);
 check($code === 0 && ($report['update'] ?? null) === ['ok' => true, 'trial' => '0.1.1'] && (stateOf($data)['trial']['checked'] ?? null) === 'after', "the version on trial checks itself again: " . json_encode($report['update'] ?? null) . $err);
+check((string) @file_get_contents("{$kitDir}/site/index.html") === $kitOld && !isset($report['rewrite']) && ($rewriteOf()['writtenBy'] ?? null) === '0.1.0', 'on trial, the published pages are not written again: ' . json_encode($report['rewrite'] ?? null));
 // The files checked by cron itself (through the entry, with the keys written in the kit's code), the
 // new version running: nothing found; its signed manifest moved away: said (and put back).
 @unlink("{$data}/integrity.json");
@@ -730,7 +742,13 @@ put("{$data}/updates/state.json", json_encode($state));
 [$code] = runPhp(["{$public}/index.php", '--cron']);
 $report = lastReport($data);
 check($code === 0 && ($report['update']['kept'] ?? null) === '0.1.1' && !is_file("{$program}/trial.json") && is_file("{$program}/before.json") && array_key_exists('trial', stateOf($data)) && stateOf($data)['trial'] === null
-    && array_column(stateOf($data)['history'], 'event') === ['found', 'applied', 'kept'], 'kept: no trial any more, the way back kept: ' . json_encode($report['update'] ?? null) . json_encode(array_column(stateOf($data)['history'], 'event')));
+    && array_column(stateOf($data)['history'], 'event') === ['found', 'applied', 'kept', 'rewritten'], 'kept: no trial any more, the way back kept: ' . json_encode($report['update'] ?? null) . json_encode(array_column(stateOf($data)['history'], 'event')));
+// Kept, the same run writes the published pages again with the new version, and says so.
+$kitIndex = (string) @file_get_contents("{$kitDir}/site/index.html");
+$rewritten = array_values(array_filter(stateOf($data)['history'], static fn (array $h): bool => $h['event'] === 'rewritten'))[0] ?? [];
+check($kitIndex !== $kitOld && str_contains($kitIndex, '合成のトップ') && ($report['rewrite']['finished'] ?? null) === true && ($rewriteOf()['writtenBy'] ?? null) === '0.1.1'
+    && ($rewritten['version'] ?? null) === '0.1.1' && ($rewritten['pages'] ?? null) === 1 && !isset($rewritten['failed']),
+    'kept: the published pages written again by the new version, told in the history: ' . json_encode([$report['rewrite'] ?? null, $rewritten]));
 $u = updatesFor($fx, $home, $public, $data);
 $item = $u->item();
 check($u->status()['state'] === 'current' && $u->status()['previous'] === ['version' => '0.1.0'] && $item === ['id' => 'updates', 'level' => 'ok', 'state' => 'current', 'version' => '0.1.1', 'policy' => 'patch', 'latest' => '0.1.1', 'okAt' => $item['okAt'], 'reason' => null, 'now' => $item['now']] && is_int($item['okAt']), 'the screen: up to date, 0.1.0 before it: ' . json_encode($item));

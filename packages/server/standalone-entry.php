@@ -195,6 +195,7 @@ use WebGenEngine\Server\Outbox;
 use WebGenEngine\Server\Passkeys;
 use WebGenEngine\Server\PluginFiles;
 use WebGenEngine\Server\Redirects;
+use WebGenEngine\Server\Rewrites;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Security;
 use WebGenEngine\Server\SiteAdmin;
@@ -414,6 +415,8 @@ if ($home !== null && !in_array($autoUpdate, Updates::POLICIES, true)) {
     return $refuse('settings.php: autoUpdate must be "patch", "all", "manual" or "off"');
 }
 $indexFile = realpath((string) (get_included_files()[0] ?? ''));
+// What is left of the published pages to write again, and the version that last wrote them all (site.md §3.2).
+$rewrites = new Rewrites($data . '/' . Rewrites::FILE);
 $updates = $kit !== null && $check === null
     ? new Updates($kit, $home, $indexFile !== false && basename($indexFile) === 'index.php' ? $indexFile : null, $data, $autoUpdate, backups: $backups, php: $cli ? PHP_BINARY : null)
     : null;
@@ -481,7 +484,7 @@ if ($check !== null) {
 }
 if ($cli && ($args[0] ?? '') === '--cron') {
     // A restore the server stopped before the site's folder agreed is settled first (operations.md §3.2).
-    $report = $cron->run($api, static function () use ($api, $backups, $notices, $security, $updates): array {
+    $report = $cron->run($api, static function () use ($api, $backups, $notices, $security, $updates, $rewrites, $forms): array {
         $done = $api->finishRestore() + $backups->cronStep();
         // The forms' messages that waited for the hour's e-mail notices, told of together (mail.md §4.3).
         $told = $notices?->cronStep() ?? [];
@@ -489,7 +492,22 @@ if ($cli && ($args[0] ?? '') === '--cron') {
         // WebGenEngine's own files, once a day: how many findings (or what stopped the check), in the
         // record only (no output). It never throws, so the backup and the notices above are recorded.
         // Then WebGenEngine's own updates (updates.md §6): the same, never throwing, in the record only.
-        return ($errors === [] ? [] : ['errors' => $errors]) + $done + $told + $security->cronStep() + ($updates?->cronStep() ?? []);
+        $report = ($errors === [] ? [] : ['errors' => $errors]) + $done + $told + $security->cronStep() + ($updates?->cronStep() ?? []);
+        // Then the published pages written again a step at a time (site.md §3.2): every page once the
+        // version running is out of its trial and did not write them (an update a success), and what a
+        // request left of a post's change. Written all, the pages a contact form answers with too, and
+        // the update's history says how many, and which stayed as they were. Never throwing either.
+        try {
+            $rewrite = $rewrites->cronStep($api, Updates::VERSION, $updates?->onTrial() ?? false);
+            $done = $rewrite['rewrite'] ?? null;
+            if (is_array($done) && $done['finished'] && $done['why'] === 'update') {
+                $forms?->writePages();
+                $updates?->rewritten((string) $done['version'], $done['pages'], $done['failed']);
+            }
+        } catch (\Throwable $e) {
+            $rewrite = ['rewrite' => ['error' => mb_scrub($e->getMessage(), 'UTF-8')]];
+        }
+        return $report + $rewrite;
     });
     // Another run holds the lock: it does the work.
     if ($report === null) {
@@ -575,6 +593,8 @@ if ($cli && ($args[0] ?? '') === '--import-wxr') {
 if ($cli && ($args[0] ?? '') === '--rebuild') {
     $ids = $api->rebuildSite();
     $forms?->writePages();
+    // Every page written by this version: cron has nothing left to write again (site.md §3.2).
+    $rewrites->markWritten(Updates::VERSION);
     fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress(), $api->redirectLines(), $security));
     exit(0);
 }

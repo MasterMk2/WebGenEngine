@@ -30,6 +30,7 @@ use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Rewrites;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\Standalone;
@@ -856,6 +857,115 @@ check($status === 200 && $plabel() === 'カード' && str_contains($pdraft, 'お
 [$status] = $call($papi, 'POST', '/api/backups/' . $none . '/restore', []);
 check($status === 200 && (int) $pdb->query("SELECT COUNT(*) FROM pages WHERE id = 'part-card'")->fetchColumn() === 0 && (int) $pdb->query('SELECT COUNT(*) FROM part_meta')->fetchColumn() === 0 && !array_key_exists('userParts', $call($papi, 'GET', '/api/pages')[1]), 'put back to before any part: no part, and no name of one left');
 $pdb = $papi = $pb = null;
+
+// ------------------------------------------------- part 12: the published pages written again a step at a time
+// (site.md §3.2, classic-theme-import.md §8.3 の 6). After a new version, its trial over: every page, by
+// cron, in steps that fit a run, a step stopped taken up again where it stood; a page is the old file or
+// the new one meanwhile, never half. After a post changed where pages list the posts: what a request
+// does not write, by cron. A page that cannot be written again stays as it was, and is said.
+$rwHas = class_exists(Rewrites::class);
+check($rwHas, 'the published pages are written again a step at a time (Rewrites)');
+if ($rwHas) {
+    $rwDir = $tmp . '/rewrite';
+    @mkdir("{$rwDir}/data", 0775, true);
+    $rwFile = "{$rwDir}/data/" . Rewrites::FILE;
+    $rwDb = PageStore::openDatabase('sqlite::memory:');
+    $rwMake = static fn (Rewrites $rw): Api => new Api(...['db' => $rwDb, 'siteDir' => "{$rwDir}/site", 'format' => $format, 'renderer' => $renderer, 'now' => $now, 'siteUrl' => 'https://site.example/',
+        'site' => new Site('合成の祭', $schema), 'blog' => new Blog('合成のお知らせ', $format, $renderer, 'https://site.example/blog/'), 'rewrites' => $rw]);
+    $rw = new Rewrites($rwFile, $now);
+    $rwApi = $rwMake($rw);
+    $call($rwApi, 'POST', '/api/pages/top/load', ['initialSource' => "<Section>\n  <Button href=\"/javascript:alert(document.domain)\">押す</Button>\n</Section>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+    $call($rwApi, 'POST', '/api/pages/top/publish', ['revision' => 0]);
+    // As a version before #150 wrote the top page.
+    $rwOld = "<!doctype html>\n<main><a class=\"wge-button\" href=\"javascript:alert(document.domain)\">押す</a></main>\n</html>\n";
+    file_put_contents("{$rwDir}/site/index.html", $rwOld);
+    $rw->markWritten('0.0.9');
+    $report = $rw->cronStep($rwApi, '0.1.0', true);
+    check($report === [] && file_get_contents("{$rwDir}/site/index.html") === $rwOld && $rw->writtenBy() === '0.0.9' && $rw->pending() === null, 'while the new version is on trial, nothing is written again: ' . json_encode($report));
+    $report = $rw->cronStep($rwApi, '0.1.0', false);
+    $rwIndex = (string) file_get_contents("{$rwDir}/site/index.html");
+    check(($report['rewrite']['why'] ?? null) === 'update' && ($report['rewrite']['finished'] ?? null) === true && ($report['rewrite']['pages'] ?? 0) >= 1 && ($report['rewrite']['failed'] ?? null) === []
+        && !str_contains($rwIndex, '"javascript:') && str_contains($rwIndex, 'href="./javascript:alert(document.domain)"') && $rw->writtenBy() === '0.1.0' && $rw->pending() === null,
+        'its trial over, the first cron run writes every page again: the top page of before is a path of this site: ' . json_encode($report));
+    check($rw->cronStep($rwApi, '0.1.0', false) === [], 'the next run writes nothing again');
+
+    // Many pages, a few at a time: each step leaves every page whole (the old file or the new), and one
+    // stopped halfway (an error in it, as a run cut short) is taken up again where it stood by the next.
+    $rwOldPage = static fn (string $id): string => "<!doctype html>\n<p>OLD {$id}</p>\n</html>\n";
+    $rwIds = [];
+    foreach (range(1, 10) as $n) {
+        $id = sprintf('p%02d', $n);
+        $rwIds[] = $id;
+        $call($rwApi, 'POST', "/api/pages/{$id}/load", ['initialSource' => "<Text>新しい {$id}</Text>\n", 'meta' => ['title' => $id, 'path' => "{$id}.html"]]);
+        $call($rwApi, 'POST', "/api/pages/{$id}/publish", ['revision' => 0]);
+    }
+    foreach ($rwIds as $id) {
+        file_put_contents("{$rwDir}/site/{$id}.html", $rwOldPage($id));
+    }
+    $rwWhole = static function () use ($rwIds, $rwDir, $rwOldPage): array {
+        $state = ['old' => 0, 'new' => 0, 'broken' => []];
+        foreach ($rwIds as $id) {
+            $text = (string) @file_get_contents("{$rwDir}/site/{$id}.html");
+            if ($text === $rwOldPage($id)) {
+                $state['old']++;
+            } elseif (str_contains($text, "新しい {$id}") && str_ends_with($text, "</html>\n")) {
+                $state['new']++;
+            } else {
+                $state['broken'][] = $id;
+            }
+        }
+        return $state;
+    };
+    $rwSmall = new Rewrites($rwFile, $now, batch: 2);
+    $rwSmall->startAll('0.2.0', $rwApi->rebuildUnits());
+    $rwLeft = count($rwSmall->pending()['left'] ?? []);
+    $first = $rwSmall->step(static fn (string $unit): array => $rwApi->rebuildUnit($unit), 60.0, 3);
+    $mid = $rwWhole();
+    check($rwLeft > 10 && ($first['written'] ?? null) === 3 && count((new Rewrites($rwFile, $now))->pending()['left'] ?? []) === $rwLeft - 3 && $mid['broken'] === [], 'a step of three: three fewer left, every page whole: ' . json_encode([$rwLeft, $first, $mid]));
+    $calls = 0;
+    try {
+        $rwSmall->step(static function (string $unit) use ($rwApi, &$calls): array {
+            if (++$calls === 4) {
+                throw new RuntimeException('the run is cut short');
+            }
+            return $rwApi->rebuildUnit($unit);
+        }, 60.0);
+        check(false, 'the step cut short throws');
+    } catch (RuntimeException) {
+        $mid = $rwWhole();
+        check(count((new Rewrites($rwFile, $now))->pending()['left'] ?? []) === $rwLeft - 5 && $mid['broken'] === [], 'cut short in its second batch: what the first wrote is noted, every page whole: ' . json_encode($mid));
+    }
+    $rwAgain = new Rewrites($rwFile, $now);
+    $rwSteps = 0;
+    do {
+        $done = $rwAgain->step(static fn (string $unit): array => $rwApi->rebuildUnit($unit), 60.0, 4);
+        $rwSteps++;
+    } while (($done['finished'] ?? false) !== true && $rwSteps < 20);
+    check(($done['finished'] ?? null) === true && $rwWhole() === ['old' => 0, 'new' => 10, 'broken' => []] && $rwAgain->writtenBy() === '0.2.0' && $rwAgain->pending() === null, 'taken up again where it stood, it ends: every page new: ' . json_encode([$rwSteps, $done, $rwWhole()]));
+
+    // A page whose source cannot be read any more is left as it was, and said.
+    $call($rwApi, 'POST', '/api/pages/bad/load', ['initialSource' => "<Text>読める</Text>\n", 'meta' => ['title' => 'bad', 'path' => 'bad.html']]);
+    $call($rwApi, 'POST', '/api/pages/bad/publish', ['revision' => 0]);
+    $rwBad = (string) file_get_contents("{$rwDir}/site/bad.html");
+    $rwDb->exec("UPDATE versions SET source = '<Nope />' WHERE page = 'bad'");
+    $report = $rw->cronStep($rwApi, '0.3.0', false);
+    check(($report['rewrite']['finished'] ?? null) === true && ($report['rewrite']['failed'] ?? null) === ['bad'] && file_get_contents("{$rwDir}/site/bad.html") === $rwBad, 'a page that cannot be written again stays as it was, and is said: ' . json_encode($report));
+    $rwDb->exec("UPDATE versions SET source = '<Text>読める</Text>' WHERE page = 'bad'");
+
+    // A post published where a page lists the posts: the request writes what its time allows (none here),
+    // cron the rest; the version's mark is not touched.
+    $rwQuick = new Rewrites($rwFile, $now, requestSeconds: 0.0);
+    $rwApi2 = $rwMake($rwQuick);
+    $call($rwApi2, 'POST', '/api/pages/news/load', ['initialSource' => "<Section>\n  <RecentPosts />\n</Section>\n", 'meta' => ['title' => 'お知らせ', 'path' => 'news.html']]);
+    $call($rwApi2, 'POST', '/api/pages/news/publish', ['revision' => 0]);
+    $call($rwApi2, 'POST', '/api/pages/20261210-aaaa/load', ['initialSource' => "<Text>本文</Text>\n", 'meta' => ['title' => '合成の新しい記事', 'date' => '2026-12-10']]);
+    [$status] = $call($rwApi2, 'POST', '/api/pages/20261210-aaaa/publish', ['revision' => 0]);
+    check($status === 200 && !str_contains((string) file_get_contents("{$rwDir}/site/news.html"), '合成の新しい記事') && ($rwQuick->pending()['why'] ?? null) === 'blog-lists', 'a post published: the page listing the posts waits for cron (the request\'s time used up)');
+    $report = $rwQuick->cronStep($rwApi2, '0.3.0', false);
+    check(($report['rewrite']['why'] ?? null) === 'blog-lists' && ($report['rewrite']['finished'] ?? null) === true && str_contains((string) file_get_contents("{$rwDir}/site/news.html"), '合成の新しい記事') && $rwQuick->writtenBy() === '0.3.0' && $rwQuick->pending() === null,
+        'cron writes it: the page lists the new post: ' . json_encode($report));
+    $rwApi = $rwApi2 = $rwDb = null;
+}
 
 $db = null;
 $api = null;

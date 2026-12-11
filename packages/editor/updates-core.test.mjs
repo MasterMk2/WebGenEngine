@@ -54,6 +54,9 @@ test('each event of the history', () => {
   assert.equal(eventWords({ event: 'reverted', version: '1.2.3', from: '1.2.4', by: '#command-line' }), 'バージョン 1.2.4 から 1.2.3 に戻しました（コマンドライン）。');
   assert.equal(eventWords({ event: 'reverted', version: '1.2.3', from: '1.2.4', by: '#operator' }), 'バージョン 1.2.4 から 1.2.3 に戻しました（サーバー管理者）。');
   assert.equal(eventWords({ event: 'refused', version: '1.2.4', reason: 'php', minPhp: '8.4.0' }), 'バージョン 1.2.4 に更新できませんでした。このバージョンには PHP 8.4.0 以上が必要です。サーバーの管理画面で PHP のバージョンを切り替えてください。');
+  // The published pages written again by the new version (site.md §3.2), and those left as they were.
+  assert.equal(eventWords({ event: 'rewritten', version: '1.2.4', pages: 12 }), 'バージョン 1.2.4 で、公開中のページ 12 件を書き直しました。');
+  assert.equal(eventWords({ event: 'rewritten', version: '1.2.4', pages: 12, failed: ['about', 'news'] }), 'バージョン 1.2.4 で、公開中のページ 12 件を書き直しました。ページ「about」「news」は、ソースを読めないため書き直せず、前のファイルのままです。エディタで開いて直し、公開し直してください。');
 });
 
 test('every reason the server gives has words, and a code not known is shown as one', () => {

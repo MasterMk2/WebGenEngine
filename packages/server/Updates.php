@@ -375,6 +375,35 @@ final class Updates
         ];
     }
 
+    /**
+     * Whether the version running is on trial (its own trial.json): the published pages are written
+     * again by it only once it is not (Rewrites, site.md §3.2: after the update is a success).
+     */
+    public function onTrial(): bool
+    {
+        return $this->trialFile() !== null;
+    }
+
+    /**
+     * Told in the history: the published pages written again by $version after it was switched to
+     * (Rewrites, site.md §3.2), how many, and those left as they were (their sources cannot be read).
+     * Nothing is told when there was no page to write.
+     *
+     * @param list<string> $failed
+     */
+    public function rewritten(string $version, int $pages, array $failed): void
+    {
+        if ($pages === 0 && $failed === []) {
+            return;
+        }
+        $this->locked(function () use ($version, $pages, $failed): array {
+            $state = $this->state();
+            $this->event($state, 'rewritten', ['version' => $version, 'pages' => $pages] + ($failed === [] ? [] : ['failed' => array_slice($failed, 0, 50)]));
+            $this->save($state);
+            return ['ok' => true];
+        });
+    }
+
     /** trial.json written again with these values changed (the version's own folder). */
     private function writeTrial(array $changes): void
     {
@@ -535,7 +564,9 @@ final class Updates
             return $trial['stuck'] ? 'stuck' : 'trial';
         }
         $latest = is_array($state['latest']) ? (string) $state['latest']['version'] : null;
-        $last = end($state['history']);
+        // The last event of the versions (the pages written again after one, Rewrites, is none of them).
+        $events = array_filter($state['history'], static fn (array $h): bool => $h['event'] !== 'rewritten');
+        $last = end($events);
         if (is_array($last) && ($last['event'] ?? null) === 'rolled-back' && ($this->now)() - (int) $last['at'] < self::STALE_MS) {
             return 'rolled-back';
         }

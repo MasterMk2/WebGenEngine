@@ -121,6 +121,13 @@ export function eventWords(h) {
       return `バージョン ${h.version} に更新できませんでした。${reasonWords(h.reason, h)}`;
     case 'stuck':
       return `バージョン ${h.version} の動作確認に失敗しましたが、前のバージョンに戻せませんでした。${reasonWords(h.reason, h)}`;
+    // The published pages written again by the new version (site.md §3.2), and those left as they were.
+    case 'rewritten': {
+      const failed = Array.isArray(h.failed) && h.failed.length > 0
+        ? `ページ${h.failed.map((id) => `「${id}」`).join('')}は、ソースを読めないため書き直せず、前のファイルのままです。エディタで開いて直し、公開し直してください。`
+        : '';
+      return `バージョン ${h.version} で、公開中のページ ${h.pages} 件を書き直しました。${failed}`;
+    }
     default:
       return `${h.event}（${h.version ?? ''}）`;
   }
