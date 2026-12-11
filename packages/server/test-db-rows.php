@@ -240,6 +240,14 @@ check(str_contains((string) (Backups::export($src, $tmp . '/there', $tmp . '/www
 check(str_contains((string) (Backups::export($src, $tmp . '/www/src-site/out', $tmp . '/www/src-site')['reason'] ?? ''), 'public'), 'not into the published site');
 check(str_contains((string) (Backups::export($src, $tmp . '/www/db-export', $tmp . '/www/src-site')['reason'] ?? ''), 'public'), 'nor beside it, in its parent folder (a public_html of other sites): ' . json_encode(Backups::export($src, $tmp . '/www/db-export2', $tmp . '/www/src-site')));
 check(!is_dir($tmp . '/www/db-export') && !is_dir($tmp . '/www/db-export2'), 'nothing made there');
+// A site two levels down (www/sites/main): the public folder above its parent, known by its name
+// (public_html, www, htdocs and their like), is refused too; the data folder there is still allowed.
+mkdir($tmp . '/www/sites/main', 0775, true);
+mkdir($tmp . '/www/sites/data', 0700, true);
+$twoDown = Backups::export($src, $tmp . '/www/db-export3', $tmp . '/www/sites/main');
+check(!$twoDown['ok'] && str_contains((string) ($twoDown['reason'] ?? ''), 'public') && !is_dir($tmp . '/www/db-export3'), 'a site two levels down: not in the public folder above its parent either: ' . json_encode($twoDown));
+$twoDownData = Backups::export($src, $tmp . '/www/sites/data/out', $tmp . '/www/sites/main', null, $tmp . '/www/sites/data');
+check($twoDownData['ok'] && is_dir((string) ($twoDownData['folder'] ?? '')), 'but in the data folder there, yes: ' . json_encode($twoDownData['reason'] ?? null));
 $over = Backups::import($to, $dir, false);
 check(!$over['ok'] && str_contains($over['reason'] ?? '', 'rows already') && str_contains($over['reason'] ?? '', '--replace'), 'not over rows, unless --replace: ' . ($over['reason'] ?? ''));
 check(Backups::import($to, $dir, true)['ok'] && state($to, true, $exported) === state($src, true, $exported), 'with --replace, replaced: the same rows');

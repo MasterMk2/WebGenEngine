@@ -90,6 +90,8 @@ final class Backups
     public const MAX_LINE = 16_777_216;
     /** The problems said of such files, at most. */
     private const MAX_PROBLEMS = 100;
+    /** The names a web server's public folder goes by: an export is never written below one above the site. */
+    public const PUBLIC_FOLDERS = ['public_html', 'www', 'htdocs', 'html', 'httpdocs', 'wwwroot', 'web', 'public'];
     /**
      * Tables --db-export leaves out: those of the moment, which a move does not need (sessions and
      * their own, the attempts at signing in, the nonces and tickets, the passkeys' challenges and
@@ -676,7 +678,8 @@ final class Backups
      * second step's secrets and recovery codes, passkeys): everything is made for its owner alone
      * (umask 077: 0700, the files 0600 from the start), with $deny, the .htaccess that refuses every
      * request, and never in the published site nor beside it (the site's parent folder, a public
-     * folder of other sites too), but in the data folder ($dataDir), which holds them already.
+     * folder of other sites too, and any folder above it named as a public folder is, PUBLIC_FOLDERS),
+     * but in the data folder ($dataDir), which holds them already.
      * A failure leaves the folder as far as it was written, and says so.
      *
      * @return array{ok: bool, reason?: string, failed?: bool, tables?: array<string, int>, folder?: string}
@@ -693,7 +696,12 @@ final class Backups
         $data = $dataDir === null ? false : realpath($dataDir);
         $inData = $data !== false && str_starts_with($where . '/', $data . '/');
         $below = static fn (string $base): bool => $where === $base || str_starts_with($where . '/', rtrim($base, '/') . '/');
-        if ($site !== false && ($below($site) || (!$inData && $below(dirname($site))))) {
+        // A site further down (public_html/sites/main): the public folder above it, known by its name.
+        $public = false;
+        for ($up = $site === false ? '' : dirname($site, 2); $up !== '' && $up !== dirname($up); $up = dirname($up)) {
+            $public = $public || (in_array(strtolower(basename($up)), self::PUBLIC_FOLDERS, true) && $below($up));
+        }
+        if ($site !== false && ($below($site) || (!$inData && ($below(dirname($site)) || $public)))) {
             return ['ok' => false, 'reason' => 'not in the published site nor beside it, in its parent folder (a public folder, perhaps of other sites): what signs people in is in an export; write it outside, or in the data folder'];
         }
         if (file_exists($folder) || is_link($folder)) {
