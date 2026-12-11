@@ -1676,6 +1676,47 @@ check($s === 500 && !in_array('wp_import_forms', tablesOf($db22g), true) && (int
 check($s === 409 && ($busy22['reason'] ?? null) === 'import-busy' && (int) $db22g->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 1 && !in_array('wp_import_forms', tablesOf($db22g), true), 'a form named "contact" by another screen meanwhile: 409, nothing made: ' . json_encode([$s, $busy22['reason'] ?? null]));
 [$db22g, $api22g] = [null, null];
 
+// A box's own line (a group's words, a line break after); the block saved without its shortcode (its
+// attributes); the block in a list's item, where only words go: its words kept, said, never lost.
+[$db22k, $api22k] = $siteWithBlog('cf7-more');
+[$s, $more22] = (new WpImport($db22k, $api22k, $format, now: $now))->handle('POST', '/api/import', $sendF($export([
+    $wp(41, 'page', "<!-- wp:group -->\n<div class=\"wp-block-group\">[contact-form-7 id=\"a1b2c3d\"]<br>あとの文</div>\n<!-- /wp:group -->", ['title' => '箱']),
+    $wp(42, 'page', '<!-- wp:contact-form-7/contact-form-selector {"id":101,"title":"全部の欄"} /-->', ['title' => '属性だけ']),
+    $wp(43, 'page', "<!-- wp:list -->\n<ul class=\"wp-block-list\"><!-- wp:list-item -->\n<li>項目 " . $cf7Block(50, 'a1b2c3d', 'お問い合わせ') . "</li>\n<!-- /wp:list-item --></ul>\n<!-- /wp:list -->", ['title' => 'リスト']),
+]), false, $all22), 'chief');
+$srcK22 = static fn (int $wpId): string => (string) $db22k->query('SELECT draft_source FROM pages WHERE id = ' . $db22k->quote((string) (itemOf($more22['report'] ?? ['items' => []], $wpId)['id'] ?? '')))->fetchColumn();
+check($s === 200 && $formsOf22($srcK22(41)) === ['contact'] && str_contains($srcK22(41), "    </Form>\n    <Text>あとの文</Text>") && kindsOf(itemOf($more22['report'], 41)) === [], 'a line of its own in a box: the form, the words after it without the line break: ' . $srcK22(41));
+check($formsOf22($srcK22(42)) === ['all-tags'] && kindsOf(itemOf($more22['report'], 42)) === [], 'the block without its shortcode: found by its attributes (its id)');
+check($formsOf22($srcK22(43)) === [] && str_contains($srcK22(43), '<ListItem>項目 <Br />[contact-form-7 id="a1b2c3d" title="お問い合わせ"]</ListItem>') && kindsOf(itemOf($more22['report'], 43)) === ['cf7-inline'] && ($more22['report']['forms']['items'][0]['notPlacedPages'] ?? null) === [['id' => 'item-43-index', 'title' => 'リスト', 'kind' => 'cf7-inline']], 'the block in a list\'s item: its words stay, said as amid words, and the report says where: ' . $srcK22(43));
+[$db22k, $api22k] = [null, null];
+
+// A restore to before the import takes the names back with the pages (Backups::RESTORED); taken in
+// again, the same names are made again.
+$kData22 = $tmp . '/cf7-restore-data';
+mkdir($kData22, 0775, true);
+$kdb22 = PageStore::openDatabase('sqlite:' . $kData22 . '/wge.sqlite');
+$kapi22 = new Api($kdb22, $tmp . '/cf7-restore-site', $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の喫茶店', $schema));
+$kbackups22 = new Backups($kdb22, $kData22, $tmp . '/cf7-restore-site', now: $now, deny: Htaccess::denyAll());
+$kapi22->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Text>前から</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]), $json);
+$klock22 = $kbackups22->lock();
+$kbefore22 = $kbackups22->take('manual');
+$kbackups22->unlock($klock22);
+$kimp22 = new WpImport($kdb22, $kapi22, $format, now: $now);
+$kimp22->handle('POST', '/api/import', $sendF($fileA22, false, $all22), 'chief');
+$kept22 = $count($kdb22, 'wp_import_forms');
+$kbackups22->restoreDatabase($kbefore22['id']);
+$restored22 = $count($kdb22, 'wp_import_forms');
+[, $kagain22] = $kimp22->handle('POST', '/api/import', $sendF($fileA22, false, $all22), 'chief');
+check($kept22 === 1 && $restored22 === 0 && ($kagain22['report']['forms']['items'][0]['known'] ?? null) === false && $count($kdb22, 'wp_import_forms') === 1 && $kdb22->query('SELECT name FROM wp_import_forms')->fetchColumn() === 'contact', 'a restore to before the import takes its forms\' names back; taken in again, made again: ' . json_encode([$kept22, $restored22]));
+[$kdb22, $kapi22, $kbackups22, $kimp22] = [null, null, null, null];
+
+// A report too large to keep (part 18's file, with a form on its post): the forms' lists of pages go
+// before the pages' list, their numbers stay.
+[$db22r, $api22r] = $siteWithBlog('cf7-large-report');
+[$s, $large22r] = (new WpImport($db22r, $api22r, $format, now: $now))->handle('POST', '/api/import', $sendF($terms16([$wp(1, 'post', "<p>[contact-form-7 id=\"a1b2c3d\"]</p>", ['terms' => $on('category', 'news', 'お知らせ')])], $channel18), true, $all22), 'chief');
+check($s === 200 && ($large22r['report']['listsDropped'] ?? false) === true && ($large22r['report']['forms']['placed'] ?? null) === 1 && ($large22r['report']['forms']['items'][0]['placed'] ?? null) === 1 && ($large22r['report']['forms']['items'][0]['pages'] ?? null) === [], 'a report too large: the forms\' lists of pages go, their numbers stay: ' . json_encode($large22r['report']['forms']['items'][0] ?? null, JSON_UNESCAPED_UNICODE));
+[$db22r, $api22r, $large22r] = [null, null, null];
+
 // How a form is found (§2.5, as Contact Form 7 finds it): a hash-like id (7 or more hex digits, either
 // case) by the start of a hash; then a number by the id; then the title. A form without a hash (the
 // D2a question 1: taken, never found by a hash).

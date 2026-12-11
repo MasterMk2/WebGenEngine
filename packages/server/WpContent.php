@@ -2366,6 +2366,12 @@ final class WpContent
             return [$this->text($n->textContent)];
         }
         if ($this->isPlaceholder($n)) {
+            // Contact Form 7's block amid words (in a list's item, a table's cell, where what is not
+            // words is left out): its shortcode's words, said as amid words (text()), never lost.
+            $side = $this->side[(int) $n->getAttribute('data-wge-' . $this->nonce)] ?? null;
+            if (($side['kind'] ?? null) === 'cf7') {
+                return [$this->text($side['value'])];
+            }
             return [['type' => '@marker', 'el' => $n, 'link' => null]];
         }
         $tag = strtolower($n->tagName);
