@@ -22,6 +22,7 @@
 // mail-tags of mail.php and mail-tag.php, contact-form.php's additional_setting() and is_true().
 
 import { createSourceFormat } from '../source/js/source-format.mjs';
+import { plainLabel } from './classic-theme-core.mjs';
 import { fieldNameBase, nameAmong, NAME_MAX } from './forms-core.mjs';
 import { validAddress } from './inquiries-core.mjs';
 import { checkRules, MAX_LABEL, MAX_SUBJECT } from './rules-core.mjs';
@@ -1027,10 +1028,12 @@ const EDGE_MARKS = new RegExp(`^[ ${WIDE_SPACE}\\-–—:：|｜/／・,，、.�
 /**
  * A rule's subject from Contact Form 7's (§2.6): its tags taken out ([_site_title] too: WebGenEngine
  * puts 【site】 first), quotes and brackets left empty taken out, the rest one line. { subject, fixed }:
- * `fixed` when words are left; else the subject is "フォーム「title」の送信".
+ * `fixed` when words are left; else the subject is "フォーム「title」の送信". The export's words keep
+ * nothing that turns or hides the words around them, and 「」 become 『』 (plainLabel, as a classic
+ * theme's sidebar's name; the review of D2c, low-2): the subject is the site's notices'.
  */
 export function ruleSubject(subject, title) {
-  let s = oneLine(clean(subject).replace(MAIL_TAG, ' '));
+  let s = oneLine(plainLabel(clean(subject)).replace(MAIL_TAG, ' '));
   for (let k = 0; k < 16; k++) {
     const next = s.replace(PAIRS, '');
     if (next === s) break;
@@ -1038,7 +1041,8 @@ export function ruleSubject(subject, title) {
   }
   s = oneLine(s).replace(EDGE_MARKS, '');
   if (/[\p{L}\p{N}]/u.test(s)) return { subject: cut(s, MAX_SUBJECT).replace(SPACE_END, ''), fixed: true };
-  return { subject: `フォーム「${cut(title, MAX_SUBJECT - 7)}」の送信`, fixed: false };
+  // (「フォーム「」の送信」 is 9 characters.)
+  return { subject: `フォーム「${cut(plainLabel(title), MAX_SUBJECT - 9).replace(SPACE_END, '')}」の送信`, fixed: false };
 }
 
 function readMail(props, out, { byCf7, fields, report, title, ruleIds, isTrue }) {
@@ -1126,7 +1130,9 @@ function readRecipients(recipient, headers, out, { byCf7, fields, report }) {
 
 function ruleOf(subject, body, out, { byCf7, fields, report, title, ruleIds }) {
   if (fields.length === 0) return null;
-  const sub = ruleSubject(subject, title === '' ? out.name : title);
+  // The title as the label and the subject say it (plainLabel); the form's name when nothing is left.
+  const shown = plainLabel(title) || out.name;
+  const sub = ruleSubject(subject, shown);
   if (tagsIn(subject).some((n) => byCf7.has(fieldOf(n)) || !n.startsWith('_'))) report('cf7-mail', W.subjectFields);
   const named = new Set();
   for (const n of tagsIn(body)) for (const x of byCf7.get(fieldOf(n))?.names ?? []) named.add(x);
@@ -1135,7 +1141,7 @@ function ruleOf(subject, body, out, { byCf7, fields, report, title, ruleIds }) {
   if (inBody.length !== fields.length) notify.fields = inBody;
   const base = `wp-${out.name}`.slice(0, NAME_MAX).replace(/-+$/, '');
   const id = nameAmong(base, ruleIds);
-  const label = `${cut(title === '' ? out.name : title, MAX_LABEL - 3).replace(SPACE_END, '')}の通知`;
+  const label = `${cut(shown, MAX_LABEL - 3).replace(SPACE_END, '')}の通知`;
   const rule = { id, label, enabled: true, on: { form: out.name }, do: [notify] };
   if (checkRules({ version: 1, rules: [rule] }) !== null) {
     report('cf7-mail', W.rulesRefused);

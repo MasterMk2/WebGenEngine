@@ -63,6 +63,15 @@ export const KIND_LABELS = {
   'theme-part-missing': 'パーツ（ファイルなし）',
   'theme-pattern-missing': 'パターン（ファイルなし）',
   'theme-php': 'PHP の処理',
+  // Contact Form 7's forms put in the pages (WpContent::FORM_MESSAGES; wp-plugin-data.md §2.10, D2c).
+  'cf7-inline': 'Contact Form 7（文の途中）',
+  'cf7-missing': 'Contact Form 7（見つからないフォーム）',
+  'cf7-limit': 'Contact Form 7（6 つ目から）',
+  'cf7-twice': 'Contact Form 7（同じフォームの 2 回目）',
+  'cf7-old': 'Contact Form 7（古い形式）',
+  'cf7-in-part': 'Contact Form 7（共通パーツの中）',
+  'cf7-moved': 'Contact Form 7（置いた位置）',
+  'cf7-total': 'Contact Form 7（多い分）',
 };
 
 // What each becomes here: WordPress's 固定ページ is a page of the site (ページ), as the list says it.

@@ -627,12 +627,14 @@ test('the top page\'s body: WordPress\'s front page\'s (the import of the posts 
   assert.ok(!('top' in sourcesOf(drafts, new Set(['top', 'header']))));
 });
 
-test('the major plugins\' data: Yoast SEO with the posts and pages, Contact Form 7 and ACF later', async () => {
+test('the major plugins\' data: Yoast SEO with the posts and pages, Contact Form 7 in its own section, ACF later', async () => {
   const checked = await sample();
   const lines = pluginLines(checked);
   assert.match(lines[0], /^Yoast SEO のデータ（記事・ページ 5 件）/);
-  assert.equal(lines[1], 'Contact Form 7 のフォーム（1 個）と ACF のフィールドグループ（1 個）は、次の版で対応します。');
+  assert.equal(lines[1], 'ACF のフィールドグループ（1 個）は、次の版で対応します。');
+  assert.equal(lines.length, 2, 'Contact Form 7 is said in its own section (cf7-import-core.mjs)');
   assert.deepEqual(pluginLines({ plugins: { yoast: null, cf7: null, acf: null } }), ['主要プラグイン（Yoast SEO・Contact Form 7・ACF）のデータはありません。']);
+  assert.deepEqual(pluginLines({ plugins: { yoast: null, cf7: { forms: [] }, acf: null } }), []);
   assert.equal(dayWords(new Date(2026, 11, 1)), '2026-12-01');
 });
 

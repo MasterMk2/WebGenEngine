@@ -13,6 +13,7 @@
 // directory. Reading is through read(start, end) → Uint8Array, so that a File is read a slice at a
 // time on the page and a Buffer in the tests.
 
+import { formsBytes, mentionsCf7 } from './cf7-import-core.mjs';
 import { inferClassicTheme, plainLabel } from './classic-theme-core.mjs';
 import { previewFailed } from './preview-core.mjs';
 import { checkEntries, checkExport, LIMITS, shownName } from './wp-export-core.mjs';
@@ -245,15 +246,20 @@ const jsonBytes = (v) => (v === null || v === undefined ? 0 : new TextEncoder().
 /**
  * What is sent to the import for each WXR file of a checked export (classic-theme-import.md §2.7: the
  * import as it is, one file after another, each with the table of addresses, §7 D0, and Yoast SEO's
- * data, D1): { items: [{ name, bytes }], extras: { links, yoast }, extraBytes, tooLarge: [names] }.
- * `limit` is the server's (GET /api/import's limits.bytes), counted as it counts them: the file and
- * what goes with it.
+ * data, D1): { items: [{ name, bytes, forms }], extras: { links, yoast }, extraBytes, tooLarge: [names] }.
+ * `forms` (wp-plugin-data.md D2c): Contact Form 7's forms as toImport makes them, sent only with the
+ * files that name Contact Form 7 (mentionsCf7; null for the others). `limit` is the server's (GET
+ * /api/import's limits.bytes), counted as it counts them: the file and what goes with it.
  */
-export function wxrSends(checked, limit) {
+export function wxrSends(checked, limit, forms = null) {
   const extras = { links: checked.links ?? null, yoast: checked.plugins?.yoast ?? null };
   const extraBytes = jsonBytes(extras.links) + jsonBytes(extras.yoast);
-  const items = (checked.wxr ?? []).map((name) => ({ name, bytes: checked.files.get(name) }));
-  const tooLarge = Number.isFinite(limit) ? items.filter((i) => i.bytes.length + extraBytes > limit).map((i) => i.name) : [];
+  const sent = forms && forms.length > 0 ? forms : null;
+  const items = (checked.wxr ?? []).map((name) => {
+    const bytes = checked.files.get(name);
+    return { name, bytes, forms: sent !== null && mentionsCf7(bytes) ? sent : null };
+  });
+  const tooLarge = Number.isFinite(limit) ? items.filter((i) => i.bytes.length + extraBytes + formsBytes(i.forms) > limit).map((i) => i.name) : [];
   return { items, extras, extraBytes, tooLarge };
 }
 
@@ -266,8 +272,8 @@ export const checkedItems = (sends) => ({ check: sends.items.slice(0, CHECK_FILE
 /** What the check says of the files it did not check. */
 export const restWords = (rest) => `ファイルが多いため、${CHECK_FILES + 1} 個目からの ${rest} 個は、事前チェックを省きました。インポートのときに作成します。`;
 
-/** The body of POST /api/import for one WXR file of the zip (its data in base64). */
-export const wxrBody = (zipName, item, data, extras, dryRun) => ({ name: `${zipName} / ${item.name}`, data, dryRun, links: extras.links, yoast: extras.yoast });
+/** The body of POST /api/import for one WXR file of the zip (its data in base64), with the forms when it names them. */
+export const wxrBody = (zipName, item, data, extras, dryRun) => ({ name: `${zipName} / ${item.name}`, data, dryRun, links: extras.links, yoast: extras.yoast, ...(item.forms ? { forms: item.forms } : {}) });
 
 /**
  * The WXR files' checks (or imports) taken together: how many posts and pages are made, whether there
@@ -760,13 +766,11 @@ export function pluginLines(checked) {
   const p = checked.plugins ?? {};
   const lines = [];
   if (p.yoast) lines.push(`Yoast SEO のデータ（記事・ページ ${p.yoast.posts.length} 件）は、記事とページのインポートで使います（説明文を各ページの説明文に入れます。検索結果用のタイトルは報告だけです）。`);
-  const later = [];
-  if (p.cf7) later.push(`Contact Form 7 のフォーム（${p.cf7.forms.length} 個）`);
-  if (p.acf) later.push(`ACF のフィールドグループ（${p.acf.groups.length} 個）`);
-  if (later.length > 0) lines.push(`${later.join('と ')}は、次の版で対応します。`);
+  // (Contact Form 7's forms have a section of their own below: cf7-import-core.mjs, D2c.)
+  if (p.acf) lines.push(`ACF のフィールドグループ（${p.acf.groups.length} 個）は、次の版で対応します。`);
   const refused = (checked.refused ?? []).filter((r) => r.name.startsWith('plugins/'));
   for (const r of refused) lines.push(r.why);
-  if (lines.length === 0) lines.push('主要プラグイン（Yoast SEO・Contact Form 7・ACF）のデータはありません。');
+  if (lines.length === 0 && !p.cf7) lines.push('主要プラグイン（Yoast SEO・Contact Form 7・ACF）のデータはありません。');
   return lines;
 }
 
