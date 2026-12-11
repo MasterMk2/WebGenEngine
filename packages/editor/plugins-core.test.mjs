@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { afterWords, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, pagesLine, partsLine, ruleLine, rulesLines, RULES_PRIVACY, segmentsText } from './plugins-core.mjs';
+import { afterWords, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, pagesLine, partsLine, ruleLine, rulesLines, RULES_PRIVACY, segmentsText, typesLine } from './plugins-core.mjs';
 import { PRIVACY_NOTE } from './rules-core.mjs';
 
 test('a plugin that is off offers to be turned on with its rights', () => {
@@ -90,8 +90,21 @@ test('a part of the same name keeps one off: said as a clash of parts', () => {
 });
 
 test('its parts in one line, and nothing for one without', () => {
-  assert.equal(partsLine({ parts: [{ name: 'a', label: 'カード' }, { name: 'b', label: '帯' }] }), '追加するもの: 共通パーツ 「カード」「帯」');
-  assert.equal(partsLine({}), '');
+  assert.equal(segmentsText(partsLine({ parts: [{ name: 'a', label: 'カード' }, { name: 'b', label: '帯' }] })), '追加するもの: 共通パーツ 「カード」「帯」');
+  assert.deepEqual(partsLine({}), []);
+});
+
+test('the second review of ⑤b (低-b): what it adds says each name the plugin wrote apart (its parts, its data types)', () => {
+  const parts = partsLine({ parts: [{ name: 'a', label: 'カード」「偽' }] });
+  assert.deepEqual(parts.filter((s) => s.value).map((s) => s.text), ['カード」「偽']);
+  const types = typesLine({ types: [{ id: 'stall', label: '出展' }, { id: 'zz', label: '名簿' }] });
+  assert.equal(segmentsText(types), '追加するもの: データの種類 「出展」「名簿」');
+  assert.deepEqual(types.filter((s) => s.value).map((s) => s.text), ['出展', '名簿']);
+  assert.deepEqual(typesLine({ types: [] }), []);
+  // The check's line too.
+  const what = checkLines({ plugin: { parts: [{ label: 'スタッフ' }], types: [{ label: '出展」（偽' }], media: 0 }, after: 'off' })[0];
+  assert.equal(segmentsText(what), '追加するもの: 共通パーツ「スタッフ」、データの種類「出展」（偽」');
+  assert.deepEqual(what.filter((s) => s.value).map((s) => s.text), ['スタッフ', '出展」（偽']);
 });
 
 test('before turning off one whose parts pages use: where, and the two ways', () => {
@@ -117,7 +130,7 @@ test('the check of a zip in lines: what it adds, what becomes of it, what stops,
     update: true, previous: { name: 'カード', version: '1.0.0' }, after: 'changed',
     stops: [{ id: 'a', title: 'A', live: true }], clashes: ['共通パーツ「card」は、サイトの共通パーツと同じ名前です。'], ignored: ['card/x.php'],
   });
-  assert.equal(lines[0], '追加するもの: 共通パーツ「スタッフ」、データの種類「出展」（共通パーツが使う画像 2 個を含みます）');
+  assert.equal(segmentsText(lines[0]), '追加するもの: 共通パーツ「スタッフ」、データの種類「出展」（共通パーツが使う画像 2 個を含みます）');
   assert.match(lines[1], /インストール済みの「カード」（バージョン 1\.0\.0）を置き換えます/);
   assert.match(lines[2], /権限を許可し直す/);
   assert.match(lines[3], /1 ページ（「A」）は、次に公開するとき/);

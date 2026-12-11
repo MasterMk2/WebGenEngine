@@ -1361,7 +1361,8 @@ final class Api
         // How many drafts the forms' rules made in each plugin's types that no one has looked at yet
         // (nocode-plugins.md §5.9; the review of ⑤b, 中-1): said before it is turned off or deleted, as
         // they stay unseen (and uncounted) while its types are gone. Only for those that have some.
-        $drafts = $this->ruleDraftsByType();
+        $typeIds = array_values(array_unique(array_merge([], ...array_map(static fn (array $row): array => array_column($row['types'] ?? [], 'id'), $list))));
+        $drafts = $this->ruleDraftsByType($typeIds);
         foreach ($drafts === [] ? [] : $list as $i => $row) {
             $n = array_sum(array_map(static fn (array $t): int => $drafts[$t['id']] ?? 0, $row['types'] ?? []));
             if ($n > 0) {
@@ -1371,21 +1372,30 @@ final class Api
         return $list;
     }
 
+    /** The most drafts of one type counted for the list (more is said as this many: no more need be read). */
+    private const RULE_DRAFTS_SHOWN = 10_000;
+
     /**
      * The drafts the forms' rules made (FormRules' rule_entries, rules.md §3.3) not published nor in the
-     * bin, by data type (data-<type>-<key>); none where no rule has made one.
+     * bin, of each of the plugins' data types $typeIds (only those: none asked without plugins' types).
+     * Each read by the range of its page ids (data-<type>-…), which the key's index finds, and up to
+     * RULE_DRAFTS_SHOWN (the second review of ⑤b, 情報: an expression on every id read all the table).
      *
+     * @param list<string> $typeIds
      * @return array<string, int>
      */
-    private function ruleDraftsByType(): array
+    private function ruleDraftsByType(array $typeIds): array
     {
-        if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rule_entries'")->fetchColumn() === false) {
+        if ($typeIds === [] || $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rule_entries'")->fetchColumn() === false) {
             return [];
         }
+        $q = $this->db->prepare('SELECT COUNT(*) FROM (SELECT 1 FROM rule_entries e JOIN pages p ON p.id = e.page
+            WHERE e.page >= ? AND e.page < ? AND p.published IS NULL AND e.page NOT IN (SELECT id FROM deleted_pages) LIMIT ' . self::RULE_DRAFTS_SHOWN . ')');
         $out = [];
-        foreach ($this->db->query("SELECT substr(e.page, 6, instr(substr(e.page, 6), '-') - 1) AS type, COUNT(*) AS n FROM rule_entries e JOIN pages p ON p.id = e.page
-            WHERE p.published IS NULL AND e.page NOT IN (SELECT id FROM deleted_pages) GROUP BY 1")->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $out[(string) $r['type']] = (int) $r['n'];
+        foreach ($typeIds as $type) {
+            // data-<type>- up to data-<type>. ("." comes after "-"): the drafts of that type alone.
+            $q->execute([Data::PREFIX . $type . '-', Data::PREFIX . $type . '.']);
+            $out[(string) $type] = (int) $q->fetchColumn();
         }
         return $out;
     }

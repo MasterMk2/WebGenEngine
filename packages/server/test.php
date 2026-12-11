@@ -1494,7 +1494,13 @@ check(str_contains(Plugins::RIGHTS['rule-entries'], 'ほかの欄（1 行の文�
 // The review of ⑤b (低-1, PoC B): words a plugin shows before it is approved (its name, a rule's label, subject
 // and a condition's value) take no character that hides or turns what is shown (bidi controls, C1, the line
 // and paragraph separators), nor only what cannot be seen.
-$spoofs = ["通知\u{202E}効無", "通知\u{2066}x\u{2069}", "通知\u{200F}", "通知\u{2028}2 行目", "通知\u{2029}", "通知\u{0085}2 行目", "通知\u{009B}", "\u{200B}\u{200B}", "\u{00A0}", "\u{FEFF}\u{3000}"];
+// The second review of ⑤b (低-a, PoC H1): nor any format character (Cf: zero widths, tags, the soft hyphen,
+// WJ, the BOM, U+180E), variation selector (the emoji's U+FE0F too), Hangul filler or CGJ anywhere; and a
+// word must have a character to see (a letter, digit, punctuation or symbol, not the braille blank).
+// (低-b) The labels of a plugin's data types and of their fields (and their translations) as well.
+$spoofs = ["通知\u{202E}効無", "通知\u{2066}x\u{2069}", "通知\u{200F}", "通知\u{2028}2 行目", "通知\u{2029}", "通知\u{0085}2 行目", "通知\u{009B}", "\u{200B}\u{200B}", "\u{00A0}", "\u{FEFF}\u{3000}",
+    "\u{3164}\u{3164}", "\u{115F}\u{1160}", "\u{FFA0}", "\u{2800}\u{2800}", "\u{FE0F}", "\u{E0100}", "\u{0301}\u{0301}", "\u{034F}", "\u{20DD}", "\u{E0041}\u{E0042}",
+    "通\u{200B}知", "通知\u{E0049}\u{E0047}\u{E004E}", "通知\u{180E}", "通知\u{00AD}", "通知\u{2060}", "通知\u{FEFF}", "通知\u{034F}", "通知\u{3164}", "通知\u{FE0F}", "通知 \u{1F600}\u{FE0F}", "通知\u{E0100}"];
 foreach ($spoofs as $i => $word) {
     $where = [
         'rules[0].label' => $withRules(['rules' => [array_merge($notifyRule, ['label' => $word])]]),
@@ -1502,6 +1508,10 @@ foreach ($spoofs as $i => $word) {
         'rules[0].if.all[0].value' => $withRules(['permissions' => ['rule-entries'], 'rules' => [array_merge($entryRule, ['if' => ['all' => [['field' => 'kind', 'is' => 'equals', 'value' => $word]]]])]]),
         'name' => $withRules(['name' => $word]),
         'description' => $withRules(['description' => $word]),
+        'types[0].label' => $withManifest(['types' => [array_merge($stallType, ['label' => $word])]]),
+        'types[0].fields[0].label' => $withManifest(['types' => [array_merge($stallType, ['fields' => [array_merge($stallType['fields'][0], ['label' => $word])]])]]),
+        'types[0].i18n.en.label' => $withManifest(['types' => [$stallType + ['i18n' => ['en' => ['label' => $word]]]]]),
+        'types[0].i18n.en.fields.name.label' => $withManifest(['types' => [$stallType + ['i18n' => ['en' => ['fields' => ['name' => ['label' => $word]]]]]]]),
     ];
     foreach ($where as $key => $manifest) {
         $problem = Plugins::check('stalls', $manifest);
@@ -1509,6 +1519,15 @@ foreach ($spoofs as $i => $word) {
     }
 }
 check(Plugins::check('stalls', $withRules(['name' => '申し込み「通知」（無効）', 'rules' => [array_merge($notifyRule, ['label' => '集計の通知」（無効', 'do' => [['action' => 'notify', 'subject' => 'Ａ　Ｂ「ｃ」']]])]])) === null, 'brackets, wide letters and the wide space between words are still taken (the screen shows them apart)');
+// Letters of other scripts (right to left too, with no control), an emoji without a selector, a symbol, a combining
+// mark on a letter: still taken, in each place.
+foreach (['通知 אבג 123', 'تنبيه 123 通知', "通知 \u{1F600}", '★ 通知', "e\u{0301}（e と結合文字）"] as $word) {
+    $taken = [$withRules(['name' => $word, 'description' => $word, 'rules' => [array_merge($notifyRule, ['label' => $word, 'do' => [['action' => 'notify', 'subject' => $word]]])]]),
+        $withManifest(['types' => [array_merge($stallType, ['label' => $word, 'fields' => [array_merge($stallType['fields'][0], ['label' => $word])]])]])];
+    check(Plugins::check('stalls', $taken[0]) === null && Plugins::check('stalls', $taken[1]) === null, 'still taken: ' . json_encode($word) . ' ' . json_encode([Plugins::check('stalls', $taken[0]), Plugins::check('stalls', $taken[1])], JSON_UNESCAPED_UNICODE));
+}
+// The site's own types.json is not held to these (its admins write it): the same label still reads there.
+check(Data::fromDeclaration(['version' => 1, 'types' => [array_merge($stallType, ['label' => "名簿\u{200B}"])]])->typeIds() === ['stall'], 'types.json is not held to the plugins\' check of words');
 $badRules = [
     'rules as an object' => [$withRules(['rules' => ['a' => $notifyRule]]), 'rules'],
     'no rules in the list' => [$withRules(['rules' => []]), 'rules'],
