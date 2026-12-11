@@ -828,6 +828,41 @@ check(!$mTable('form_notify') && $mNotices->settings()['on'] === false, 'and not
 // On, to two, without what was typed (the default).
 [$status, $body] = $mReq('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp', 'staff@example.com'], 'content' => false], 'admin');
 check($status === 200 && $body['on'] === true && $body['to'] === ['admin@example.jp', 'staff@example.com'] && $body['content'] === false && $outbox === [], 'an admin turns them on, to two addresses; the message that came before is not told of now');
+// Recipients only added (the import of Contact Form 7's forms, wp-plugin-data.md §2.13; the review of
+// D2c, low-1): POST …/notify/add adds to the recipients as they are when it is written, in one write,
+// and changes nothing else, so that another admin's change made meanwhile is kept, not written over.
+[$status, $body] = $mReq('POST', '/api/inquiries/notify/add', ['to' => ['new@example.com', 'STAFF@example.com']], 'admin');
+check($status === 200 && $body['to'] === ['admin@example.jp', 'staff@example.com', 'new@example.com'] && $body['on'] === true && $body['content'] === false && ($body['added'] ?? null) === ['new@example.com'], 'recipients added: after those there, one there (letter case aside) once, on and content as they are: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+$mReq('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['replaced@example.com'], 'content' => true], 'admin');
+[$status, $body] = $mReq('POST', '/api/inquiries/notify/add', ['to' => ['owner@example.com']], 'admin');
+check($status === 200 && $body['to'] === ['replaced@example.com', 'owner@example.com'] && $body['content'] === true, 'another admin\'s change meanwhile is kept (the recipients taken out stay out, content as they set it): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+check(str_contains((string) file_get_contents($mAudit), '"path":"/api/inquiries/notify/add"'), 'the addition is in the record of changes');
+foreach ([
+    'six in all' => [['to' => ['b1@example.com', 'b2@example.com', 'b3@example.com', 'b4@example.com', 'b5@example.com']], 422, 'too-many'],
+    'not an address' => [['to' => ['a@b']], 422, 'invalid-address'],
+    'a header slipped in' => [['to' => ["a@example.com\r\nBcc: evil@example.com"]], 422, 'invalid-address'],
+    'none' => [['to' => []], 400, 'bad-request'],
+    'something more' => [['to' => ['x@example.com'], 'content' => false], 400, 'bad-request'],
+] as $what => [$input, $code, $reason]) {
+    [$status, $body] = $mReq('POST', '/api/inquiries/notify/add', $input, 'admin');
+    check($status === $code && ($body['problem'] ?? $body['reason']) === $reason, "adding: {$what}: refused ({$status} " . json_encode($body, JSON_UNESCAPED_UNICODE) . ')');
+}
+[$s7] = $mReq('POST', '/api/inquiries/notify/add', ['to' => ['editor@example.com']], 'editor');
+check($s7 === 403 && $mNotices->settings()['to'] === ['replaced@example.com', 'owner@example.com'], 'an editor may not add; nothing added by the refusals');
+[$status] = $mReq('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp', 'staff@example.com'], 'content' => false], 'admin');
+check($status === 200, 'and back as they were');
+// The settings' screen saves with the hash it read (as the rules): an addition (or another admin's
+// save) made meanwhile is not written over; it is told to read them again.
+[, $read] = $mReq('GET', '/api/inquiries/notify', null, 'admin');
+check(is_string($read['hash'] ?? null) && strlen($read['hash']) === 64, 'the settings come with their hash');
+$mReq('POST', '/api/inquiries/notify/add', ['to' => ['added@example.com']], 'admin');
+[$status, $body] = $mReq('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp'], 'content' => true, 'expectedHash' => $read['hash']], 'admin');
+check($status === 409 && $body['reason'] === 'notify-changed' && $body['message'] !== '' && $mNotices->settings()['to'] === ['admin@example.jp', 'staff@example.com', 'added@example.com'] && $mNotices->settings()['content'] === false, 'saved with the hash read before the addition: refused (409), the addition kept: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[, $again] = $mReq('GET', '/api/inquiries/notify', null, 'admin');
+[$status, $body] = $mReq('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp', 'staff@example.com'], 'content' => false, 'expectedHash' => $again['hash']], 'admin');
+check($status === 200 && $body['to'] === ['admin@example.jp', 'staff@example.com'] && $body['hash'] !== $again['hash'], 'read again, saved; the answer has the new hash');
+[$status] = $mReq('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp', 'staff@example.com'], 'content' => false, 'expectedHash' => 'x'], 'admin');
+check($status === 400, 'a hash that is not one: refused');
 check(str_contains((string) file_get_contents($mAudit), '"path":"/api/inquiries/notify"'), 'the change is in the record of changes');
 $atSend = static fn (): int => $mCount();
 $clock += 1_000;

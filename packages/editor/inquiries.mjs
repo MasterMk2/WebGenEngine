@@ -10,6 +10,10 @@ import { call, currentAccount, goToLogin, loginNeeded, offerSignIn, said, showAc
 
 const $ = (id) => document.getElementById(id);
 const TITLE = 'お問い合わせ – WebGenEngine';
+// The hash of the notices' settings read: a save made with it is refused (409) when they were changed
+// meanwhile (another admin's save, or recipients added by the import of WordPress's forms). (Here, before
+// the module's first await: the panel may be opened from the address, #notify, before the rest is read.)
+let notifyHash = null;
 
 function text(tag, className, content) {
   const el = document.createElement(tag);
@@ -242,8 +246,9 @@ function toProblem(words) {
 
 const TO_PROBLEMS = new Set(['too-many', 'invalid-address', 'address-twice', 'no-recipients']);
 
-// The settings as the server has them, into the panel.
+// The settings as the server has them, into the panel (and their hash: notifyHash).
 function fillNotify(res) {
+  notifyHash = typeof res.hash === 'string' ? res.hash : null;
   $('notify-on').checked = res.on;
   $('notify-to').value = res.to.join('\n');
   $('notify-content').checked = res.content;
@@ -300,7 +305,7 @@ $('notify-form').addEventListener('submit', async (event) => {
   const button = event.submitter ?? $('notify-form').querySelector('button[type="submit"]');
   button.disabled = true;
   notifyStatus('保存しています…');
-  const res = await call('/inquiries/notify', { on, to, content: $('notify-content').checked });
+  const res = await call('/inquiries/notify', { on, to, content: $('notify-content').checked, ...(notifyHash === null ? {} : { expectedHash: notifyHash }) });
   button.disabled = false;
   if (!res.ok) {
     if (signedOut(res)) offerSignIn();

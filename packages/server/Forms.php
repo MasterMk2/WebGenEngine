@@ -664,8 +664,8 @@ final class Forms
             return [200, ['ok' => true, 'inquiries' => $listed, 'unread' => $this->unread(), 'kept' => $this->kept(), 'limit' => $this->limits['kept']]
                 + ($this->notices !== null ? ['notify' => $this->notices->summary()] : [])];
         }
-        // The e-mail notices' settings and the test (admins only, Standalone::ROUTES).
-        if ($target === '/api/inquiries/notify' || $target === '/api/inquiries/notify/test') {
+        // The e-mail notices' settings, an addition to the recipients and the test (admins only, Standalone::ROUTES).
+        if ($target === '/api/inquiries/notify' || $target === '/api/inquiries/notify/add' || $target === '/api/inquiries/notify/test') {
             return $this->notices === null ? [404, ['ok' => false, 'reason' => 'not-found']] : $this->notices->manage($method, $target, $input);
         }
         // Only how many: the list of pages asks this each time it opens, without reading them all.
