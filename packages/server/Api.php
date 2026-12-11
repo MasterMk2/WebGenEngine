@@ -53,6 +53,10 @@ final class Api
     private ?bool $titlesTable = null;
     /** Whether part_meta is there (made with the first part, nocode-plugins.md §2.6); null until asked. */
     private ?bool $partMetaThere = null;
+    /** Whether part_problems is there (made with the first page a part does not go into as written, §2.5); asked until it is. */
+    private bool $partProblemsThere = false;
+    /** For the tests only: how many part definitions publishedParts read and parsed in this process (a count, nothing else). */
+    public static int $partsParsed = 0;
     /** A part's name to show and each slot's: one line of 40 characters at most, as plugin.json's (§4.2). */
     private const MAX_PART_LABEL = 40;
     private const MAX_PART_SLOTS = 50;
@@ -695,6 +699,10 @@ final class Api
         }
         $pages = [];
         $unfit = [];
+        // The site's other parts the pages name, as published, each read once for all of them (the review
+        // of #204; read as written, nothing changes them: an expansion copies them). The part itself is its draft.
+        $others = [];
+        $read = [$name => true];
         foreach ($this->partUsers()[$name] ?? [] as $id => $where) {
             $id = (string) $id;
             if (!$where['published'] && !$where['scheduled']) {
@@ -711,11 +719,14 @@ final class Api
             } catch (SourceError) {
                 continue;
             }
-            [$defs] = $this->publishedParts($this->parts()->partNames($doc), null);
-            $defs[$name] = $def;
+            $names = array_values(array_filter($this->parts()->partNames($doc), static fn (string $n): bool => !isset($read[$n])));
+            if ($names !== []) {
+                $others += $this->publishedParts($names, null)[0];
+                $read += array_fill_keys($names, true);
+            }
             $notices = [];
             try {
-                $this->parts()->expand($doc, $defs, true, $notices);
+                $this->parts()->expand($doc, [$name => $def] + $others, true, $notices);
             } catch (PartError $e) {
                 if ($e->part === $name) {
                     $unfit[] = ['id' => $id, 'title' => $title, 'code' => 'kept', 'reason' => $e->errorCode, 'slot' => $e->slot];
@@ -732,49 +743,90 @@ final class Api
     }
 
     /**
-     * The published pages the site's parts do not go into as written (nocode-plugins.md §2.5, v1's A8):
-     * each judged now as it would be written again (lenient), with the parts as published. A page one of
-     * its parts cannot be put in at all ("kept": the part gone or taken off the site, or too large) is
-     * left as its file was when it was last written; one whose Fill its slot does not take ("part-fill")
-     * shows the slot's own content. Said in the list of pages (GET /api/pages "partProblems"), so that
-     * whatever wrote the pages again (a part published, a plugin turned off, --rebuild, cron) is seen.
-     * A Fill for a slot the part no longer has is not said here: the editor says it on the page.
+     * The published pages the site's parts did not go into as written when they were last written
+     * (nocode-plugins.md §2.5, v1's A8), as that writing noted them (notePartProblems). A page one of
+     * its parts could not be put in at all ("kept": the part gone or taken off the site, or too large; its
+     * header's or footer's too, which are listed by their own ids as well) was left as its file was; one
+     * whose Fill its slot did not take ("part-fill") shows the slot's own content. Said in the list of
+     * pages (GET /api/pages "partProblems"), so that whatever wrote the pages again (a part published, a
+     * plugin turned off, --rebuild, cron) is seen. Only read: no page is expanded here (the review of
+     * #204: writers open the list too, and judging each page there made it as slow as the site is
+     * large). A page last written before the table was there says nothing until it is written again. A
+     * Fill for a slot the part no longer has is not said here: the editor says it on the page.
      *
      * @return list<array{id: string, title: string, code: string, part: string, slot: ?string, reason?: string}>
      */
     private function partProblems(): array
     {
+        if (!$this->hasPartProblems()) {
+            return [];
+        }
         $out = [];
-        $q = $this->db->query('SELECT p.id, v.source FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published WHERE p.id NOT IN (SELECT id FROM deleted_pages) ORDER BY p.id');
+        $q = $this->db->query('SELECT r.id, r.problems FROM part_problems r JOIN pages p ON p.id = r.id WHERE p.published IS NOT NULL AND r.id NOT IN (SELECT id FROM deleted_pages) ORDER BY r.id');
         while (($r = $q->fetch(PDO::FETCH_NUM)) !== false) {
-            [$id, $source] = [(string) $r[0], (string) $r[1]];
-            if (!str_contains($source, '<Part') || $this->isUserPart($id) || $this->isEntryId($id)) {
-                continue;
-            }
-            try {
-                $doc = $this->format->parse($source);
-            } catch (SourceError) {
-                continue;
-            }
-            $names = $this->parts()->partNames($doc);
-            if ($names === []) {
-                continue;
-            }
-            [$defs] = $this->publishedParts($names, null);
-            $notices = [];
-            try {
-                $this->parts()->expand($doc, $defs, true, $notices);
-            } catch (PartError $e) {
-                $out[] = ['id' => $id, 'title' => $this->titleOfPage($id), 'code' => 'kept', 'reason' => $e->errorCode, 'part' => $e->part, 'slot' => $e->slot];
-                continue;
-            }
-            foreach ($notices as $n) {
-                if ($n['code'] === 'part-fill') {
-                    $out[] = ['id' => $id, 'title' => $this->titleOfPage($id), 'code' => 'part-fill', 'part' => $n['part'], 'slot' => $n['slot']];
+            $id = (string) $r[0];
+            $title = null;
+            foreach (json_decode((string) $r[1], true) ?: [] as $p) {
+                if (is_array($p)) {
+                    $out[] = ['id' => $id, 'title' => $title ??= $this->titleOfPage($id)] + $p;
                 }
             }
         }
         return $out;
+    }
+
+    private function hasPartProblems(): bool
+    {
+        return $this->partProblemsThere = $this->partProblemsThere || $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'part_problems'")->fetchColumn() !== false;
+    }
+
+    /**
+     * What writing $id (a page, a post, a header or footer) found of its parts, for the list
+     * (partProblems): each {code, part, slot} of a Fill its slot did not take, or the one {code: "kept",
+     * reason, part, slot} of a part that could not be put in at all; [] when they went in as written.
+     * Read by its key first and written only when it changed, so writing every page again writes nothing
+     * where nothing changed; the table is made with the first problem, so a site that has none keeps its
+     * database as it was. It follows the files (as site_files): a restore keeps it, the pages written
+     * again then note theirs.
+     *
+     * @param list<array<string, mixed>> $problems
+     */
+    private function notePartProblems(string $id, array $problems): void
+    {
+        if (!$this->takesParts()) {
+            return;
+        }
+        if (!$this->hasPartProblems()) {
+            if ($problems === []) {
+                return;
+            }
+            $this->db->exec('CREATE TABLE IF NOT EXISTS part_problems (
+                id TEXT PRIMARY KEY,
+                problems TEXT NOT NULL,
+                at INTEGER NOT NULL
+            )');
+            $this->partProblemsThere = true;
+        }
+        $q = $this->db->prepare('SELECT problems FROM part_problems WHERE id = ?');
+        $q->execute([$id]);
+        $was = $q->fetchColumn();
+        $q->closeCursor();
+        $now = $problems === [] ? false : json_encode($problems, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        if ($was === $now) {
+            return;
+        }
+        if ($now === false) {
+            $this->db->prepare('DELETE FROM part_problems WHERE id = ?')->execute([$id]);
+            return;
+        }
+        $this->db->prepare('INSERT INTO part_problems (id, problems, at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET problems = excluded.problems, at = excluded.at')
+            ->execute([$id, $now, $this->nowMs()]);
+    }
+
+    /** A part that could not be put in at all, as notePartProblems notes it: the page keeps the file it had. */
+    private static function keptProblem(PartError $e): array
+    {
+        return ['code' => 'kept', 'reason' => $e->errorCode, 'part' => $e->part, 'slot' => $e->slot];
     }
 
     /**
@@ -832,6 +884,7 @@ final class Api
                 if ($source === null) {
                     continue;
                 }
+                self::$partsParsed++;
                 try {
                     $def = $this->format->parse($source);
                 } catch (SourceError) {
@@ -853,6 +906,7 @@ final class Api
                 $unpublished[$name] = true;
                 continue;
             }
+            self::$partsParsed++;
             try {
                 $def = $this->format->parse($source);
             } catch (SourceError) {
@@ -871,24 +925,40 @@ final class Api
      * (nocode-plugins.md §2.5): the parts' published versions, their addresses made relative as the
      * page's own (Site::relink, which the page had already). Written again after a part changed, a
      * Fill that no longer fits keeps the part's own content (lenient, logged); a part that is not
-     * there throws PartError, and the page keeps the file it had (the writers catch it).
+     * there throws PartError, and the page keeps the file it had (the writers catch it). What it found is
+     * noted for $owner (the page, post, header or footer being written; notePartProblems), the list's.
      */
-    private function expandIn(Document $doc, int|string $depth): Document
+    private function expandIn(Document $doc, int|string $depth, ?string $owner = null): Document
     {
         if (!$this->takesParts()) {
             return $doc;
         }
         $names = $this->parts()->partNames($doc);
         if ($names === []) {
+            if ($owner !== null) {
+                $this->notePartProblems($owner, []);
+            }
             return $doc;
         }
         [$defs] = $this->publishedParts($names, $depth);
         $notices = [];
-        $out = $this->parts()->expandParts($doc, $defs, true, $notices);
+        try {
+            $out = $this->parts()->expandParts($doc, $defs, true, $notices);
+        } catch (PartError $e) {
+            if ($owner !== null) {
+                $this->notePartProblems($owner, [self::keptProblem($e)]);
+            }
+            throw $e;
+        }
+        $problems = [];
         foreach ($notices as $n) {
             if ($n['code'] === 'part-fill') {
                 error_log('wge: ' . $n['message']);
+                $problems[] = ['code' => 'part-fill', 'part' => $n['part'], 'slot' => $n['slot']];
             }
+        }
+        if ($owner !== null) {
+            $this->notePartProblems($owner, $problems);
         }
         return $out;
     }
@@ -2315,7 +2385,8 @@ final class Api
             $entries += $layouts === [] ? [] : ['layouts' => $layouts];
             // The published pages their parts do not go into as written, once there is one (nocode-plugins.md §2.5).
             $problems = $this->takesParts() ? $this->partProblems() : [];
-            $entries += $problems === [] ? [] : ['partProblems' => $problems];            if ($this->withBlog()) {
+            $entries += $problems === [] ? [] : ['partProblems' => $problems];
+            if ($this->withBlog()) {
                 return self::reply(200, ['ok' => true, 'pages' => $this->listPages(false, 'post'), 'sitePages' => $this->listPages(false, 'page'), 'parts' => $this->listParts()] + $entries);
             }
             return self::reply(200, ['ok' => true, 'pages' => $this->listPages(false)] + ($this->hasParts() ? ['parts' => $this->listParts()] : []) + $entries);
@@ -4574,6 +4645,7 @@ final class Api
             if (is_dir(dirname($file)) && (scandir(dirname($file)) ?: []) === ['.', '..']) {
                 rmdir(dirname($file));
             }
+            $this->notePartProblems($pageId, []);
             return;
         }
         $meta = $this->metaOf($pageId);
@@ -4592,7 +4664,7 @@ final class Api
             if ($layout !== null) {
                 $doc = $this->inLayout($layout, $doc, $title);
             }
-            $doc = $this->expandIn($doc, 2);
+            $doc = $this->expandIn($doc, 2, $pageId);
             // Its title moved out of its text, or never in it (a post made while the posts' layout was
             // published: no heading 1 at all, its Html boxes' <h1> counted, its parts put in: though a part
             // holds none, part-heading1), the frame writes it (§8.3 の 2). A post with a heading 1
@@ -4610,6 +4682,10 @@ final class Api
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             $this->notWritten[] = $pageId;
+            // Its own parts or its header's or footer's: kept as it was, whichever (the list says it).
+            if ($e instanceof PartError) {
+                $this->notePartProblems($pageId, [self::keptProblem($e)]);
+            }
             return;
         }
         // One not written whole leaves the file there as it was (writeAtomically notes it).
@@ -4712,12 +4788,14 @@ final class Api
             return null;
         }
         if ($source === null) {
+            $this->notePartProblems($partId, []);
             return null;
         }
         $doc = $this->format->parse($source);
         $this->relink($doc, $depth);
         // The site's parts in it (nocode-plugins.md §2.5); one not there throws PartError, as for a page.
-        return $this->expandIn($doc, $depth);
+        // What it found is noted by its own id (the list's), each page it is written into again.
+        return $this->expandIn($doc, $depth, $partId);
     }
 
     // Every published post again, after the blog's header or footer is published or taken back.
@@ -4757,6 +4835,7 @@ final class Api
             if ($live !== null) {
                 $this->removeOwned($live);
             }
+            $this->notePartProblems($pageId, []);
             return;
         }
         $path = $move || $live === null ? $this->pathOf($pageId) : $live;
@@ -4782,8 +4861,9 @@ final class Api
             if ($layout !== null) {
                 $doc = $this->inLayout($layout, $doc);
             }
-            // The site's parts in their places (nocode-plugins.md §2.5).
-            $doc = $this->expandIn($doc, $depth);
+            // The site's parts in their places (nocode-plugins.md §2.5), its layout's too: what they found
+            // is noted for this page (the list's).
+            $doc = $this->expandIn($doc, $depth, $pageId);
             // Not for search engines nor sharing: no address of its own, said noindex (site.md §11).
             $icon = $notFound ? $this->site->iconAt($depth) : null;
             $head = $notFound ? ['robots' => 'noindex', 'description' => $meta['description'] ?? ''] + ($icon === null ? [] : ['icon' => $icon]) : $this->siteHead($path, $doc, $meta['description'] ?? '', $lang);
@@ -4806,6 +4886,10 @@ final class Api
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             $this->notWritten[] = $pageId;
+            // Its own parts or its header's or footer's: kept as it was, whichever (the list says it).
+            if ($e instanceof PartError) {
+                $this->notePartProblems($pageId, [self::keptProblem($e)]);
+            }
             return;
         }
         if (!$this->writeOwned('style.css', '', $this->renderer->stylesheet()) || !$this->writeOwned($path, $pageId, $html)) {

@@ -3469,7 +3469,9 @@ $pc('/api/pages/part-staff-card/draft', ['source' => $pcRoleImage, 'baseRevision
 // Before it is published (nocode-plugins.md §2.6, v1's A7): the pages on the site its draft would change,
 // by name, and the Fills that would not fit it as it is now. Nothing is written.
 $pcStaffBefore = $pcFile('about/team/staff.html');
+Api::$partsParsed = 0;
 [$status, $reply] = $pcApi->handle('GET', '/api/pages/part-staff-card/impact', '', $json);
+check(Api::$partsParsed === 0, 'its pages name no other part: none is read, nor the part itself again for each page (the review of #204): ' . Api::$partsParsed);
 $pcImpactPages = array_column($reply['pages'] ?? [], 'title', 'id');
 check($status === 200 && isset($pcImpactPages['staff'], $pcImpactPages['p0'], $pcImpactPages['part-header']) && $pcImpactPages['staff'] === 'スタッフ' && !isset($pcImpactPages['draftonly'])
     && ($reply['unfit'] ?? null) === [['id' => 'staff', 'title' => 'スタッフ', 'code' => 'part-fill', 'slot' => 'role']] && $pcFile('about/team/staff.html') === $pcStaffBefore,
@@ -3477,11 +3479,15 @@ check($status === 200 && isset($pcImpactPages['staff'], $pcImpactPages['p0'], $p
 check($pcApi->handle('GET', '/api/pages/staff/impact', '', $json)[0] === 404 && $pcApi->handle('GET', '/api/pages/part-header/impact', '', $json)[0] === 404, 'only a part people made says it (a page, a header: 404)');
 check($pc('/api/pages/part-staff-card/publish', ['revision' => 2])[0] === 200 && str_contains($pcFile('about/team/staff.html'), 'src="../../media/fedcba9876543210.png"') && !str_contains($pcFile('about/team/staff.html'), '店長'), 'a Fill that no longer fits: the page is written with the part\'s own content there');
 check($pcRefused($pc('/api/pages/staff/publish', ['revision' => $pcRevision('staff')]), 'part-fill', 4, 5), 'and its next publish is refused (part-fill)');
-// The list of pages says so (nocode-plugins.md §2.5, v1's A8): which page, which part and slot.
+// The list of pages says so (nocode-plugins.md §2.5, v1's A8): which page, which part and slot. It says
+// what the pages' last writing found, and expands none of them (the review of #204: a writer opens it).
+\WebGenEngine\Source\Parts::$expanded = 0;
 [, $reply] = $pcApi->handle('GET', '/api/pages', '', $json);
 check(($reply['partProblems'] ?? null) === [['id' => 'staff', 'title' => 'スタッフ', 'code' => 'part-fill', 'part' => 'staff-card', 'slot' => 'role']], 'the list of pages says the page whose Fill its slot no longer takes: ' . json_encode($reply['partProblems'] ?? null, JSON_UNESCAPED_UNICODE));
+check(\WebGenEngine\Source\Parts::$expanded === 0, 'and expands no page to say it: ' . \WebGenEngine\Source\Parts::$expanded);
 $pc('/api/pages/part-staff-card/draft', ['source' => $pcCard4, 'baseRevision' => 2]);
 check($pc('/api/pages/part-staff-card/publish', ['revision' => 3])[0] === 200 && str_contains($pcFile('about/team/staff.html'), '店長'), 'its slot back as it was, the page shows its own words again');
+check(!array_key_exists('partProblems', $pcApi->handle('GET', '/api/pages', '', $json)[1]), 'and the list says nothing of it any more');
 // A slot taken away: the Fills for it would not be shown (said before), on each page that has one.
 $pc('/api/pages/part-staff-card/draft', ['source' => str_replace(' slot="name"', '', $pcCard4), 'baseRevision' => 3]);
 [$status, $reply] = $pcApi->handle('GET', '/api/pages/part-staff-card/impact', '', $json);
@@ -3501,6 +3507,14 @@ check($pc('/api/pages/part-staff-card/undo-publish', ['versionId' => $pcLive('pa
 [$status, $reply] = $pcApi->handle('GET', '/api/pages', '', $json);
 $pcListed = array_column($reply['userParts'] ?? [], null, 'id')['part-staff-card'] ?? [];
 check(($pcListed['published'] ?? null) === true && ($pcListed['uses'] ?? null) === 4 && ($pcListed['usesLive'] ?? null) === 3 && ($pcListed['label'] ?? null) === 'スタッフのカード' && is_string($pcListed['source'] ?? null), 'the list says how many pages use it, and how many of them on the site: ' . json_encode($pcListed, JSON_UNESCAPED_UNICODE));
+// Pages naming another part too: before the part is published, that one is read once for all of them (the review of #204).
+foreach (['twin1', 'twin2'] as $pcTwin) {
+    $pc("/api/pages/{$pcTwin}/load", ['initialSource' => "<Part name=\"staff-card\" />\n<Part name=\"menu\" />\n", 'meta' => ['title' => $pcTwin, 'path' => "{$pcTwin}.html"]]);
+    $pc("/api/pages/{$pcTwin}/publish", ['revision' => 0]);
+}
+Api::$partsParsed = 0;
+[$status, $reply] = $pcApi->handle('GET', '/api/pages/part-staff-card/impact', '', $json);
+check($status === 200 && count(array_intersect(['twin1', 'twin2'], array_column($reply['pages'] ?? [], 'id'))) === 2 && Api::$partsParsed === 1, 'another part their pages name is read once for all of them: ' . Api::$partsParsed . ' ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
 // A part no page uses: taken off the site, then deleted.
 $pc('/api/pages/part-spare/load', ['initialSource' => "<Text slot=\"words\">予備</Text>\n"]);
 $pc('/api/pages/part-spare/publish', ['revision' => 0]);
@@ -3532,6 +3546,8 @@ check($pc('/api/pages/back/undo-publish', ['versionId' => $pcLive('back'), 'unpu
 // A part gone meanwhile (as a plugin's turned off would be): the pages keep the files they had.
 $pcBefore = $pcFile('about/team/staff.html');
 $pcDb->exec("INSERT INTO deleted_pages (id, at) VALUES ('part-staff-card', 1)");
+// Until the pages are written again, the list says nothing of it: it says what their last writing found.
+check(!in_array('kept', array_column($pcApi->handle('GET', '/api/pages', '', $json)[1]['partProblems'] ?? [], 'code'), true), 'the part gone, the pages not written again yet: the list says nothing of it');
 $pcApi->rebuildSite();
 check($pcFile('about/team/staff.html') === $pcBefore && str_contains($pcBefore, '合成 花子'), 'written again with its part gone, a page keeps the file it had');
 // And the list of pages says which pages kept the files they had, and why (v1's A8).
@@ -3540,6 +3556,10 @@ $pcKept = array_values(array_filter($reply['partProblems'] ?? [], static fn (arr
 check(in_array(['id' => 'staff', 'title' => 'スタッフ', 'code' => 'kept', 'reason' => 'part-missing', 'part' => 'staff-card', 'slot' => null], $pcKept, true) && in_array('part-header', array_column($pcKept, 'id'), true),
     'the list of pages says the pages left as they were, the part gone: ' . json_encode($pcKept, JSON_UNESCAPED_UNICODE));
 $pcDb->exec("DELETE FROM deleted_pages WHERE id = 'part-staff-card'");
+$pcApi->rebuildSite();
+// (Its live version is the one whose role is a picture again, since it was taken back: staff's Fill for it does not fit.)
+$pcAfter = $pcApi->handle('GET', '/api/pages', '', $json)[1]['partProblems'] ?? null;
+check($pcAfter === [['id' => 'staff', 'title' => 'スタッフ', 'code' => 'part-fill', 'part' => 'staff-card', 'slot' => 'role']] && str_contains($pcFile('about/team/staff.html'), 'ヘッダーの人'), 'the part back and the pages written again: the list says none kept any more: ' . json_encode($pcAfter, JSON_UNESCAPED_UNICODE));
 $pcApi = null;
 removeTree($pcDir);
 
