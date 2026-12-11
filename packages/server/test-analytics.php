@@ -375,7 +375,7 @@ $ssRead = static fn (string $path): string => (string) @file_get_contents($ssDir
 $siteJson = static fn (): ?array => is_file($ssDir . '/site.json') ? json_decode((string) file_get_contents($ssDir . '/site.json'), true) : null;
 
 [$status, $body] = $ss('GET', '/api/settings');
-check($status === 200 && $body['analyticsAllowed'] === false && $body['settings']['verification'] === '' && $body['settings']['analytics'] === '' && count($body['settings']) === 10, 'the settings say both (empty), and that Google Analytics may not be on here (the site shares the editor\'s origin): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+check($status === 200 && $body['analyticsAllowed'] === false && $body['settings']['verification'] === '' && $body['settings']['analytics'] === '' && count($body['settings']) === 11, 'the settings say both (empty), and that Google Analytics may not be on here (the site shares the editor\'s origin): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 [$status, $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'analytics' => $id], 'expectedHash' => null]);
 check($status === 422 && $body['reason'] === 'site-settings' && $body['key'] === 'analytics' && $body['message'] === SiteAdmin::ANALYTICS_REFUSED && $siteJson() === null, 'where the site shares the editor\'s origin, Google Analytics is refused, saying why, and nothing is written');
 [$status, $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'verification' => 'not-a-token'], 'expectedHash' => null]);

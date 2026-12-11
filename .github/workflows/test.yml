@@ -78,6 +78,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-notfound.php
       - name: Search Console and Google Analytics tests (the token, the tag, where the site may run scripts)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-analytics.php
+      - name: Google Tag Manager tests (the container ID, never with Google Analytics, the site's file first)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-tag-manager.php
       - name: Passkey tests (CBOR, COSE keys, a real browser's answers, signing in with one)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-passkeys.php
       - name: Security status tests (WGE's own files checked, moved aside and back; Cache-Control everywhere)

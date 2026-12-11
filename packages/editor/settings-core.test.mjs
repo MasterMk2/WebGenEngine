@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { SETTING_KEYS } from './editions-core.mjs';
+import { PASTE_PROBLEMS, SETTING_KEYS } from './editions-core.mjs';
 import {
   ANALYTICS_BLOCKED, ANALYTICS_PRIVACY, analyticsState, CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, kindOf, MAX_SIDES, mediaSetting, pastedValue, previewOf,
-  readSiteSettings, sameValues, sentValues, shownFields, siteProblems, siteRefusal, siteSettingsBody, withKind,
+  readSiteSettings, sameValues, SCRIPT_KEYS, sentValues, shownFields, siteProblems, siteRefusal, siteSettingsBody, TAG_MANAGER_PRIVACY, withKind,
 } from './settings-core.mjs';
 
 const empty = Object.fromEntries(SETTING_KEYS.map((k) => [k, '']));
@@ -57,10 +57,10 @@ test('choosing a kind lets go of what it has no use for, but never the operator\
 
 test('the fields shown follow the kind and the languages', () => {
   assert.deepEqual(shownFields('none', ''), []);
-  assert.deepEqual(shownFields('blog', ''), ['blogTitle', 'verification', 'analytics'], 'Search Console and Google Analytics: any kind of site');
-  assert.deepEqual(shownFields('site', ''), ['name', 'langs', 'icon', 'image', 'pageType', 'verification', 'analytics']);
-  assert.deepEqual(shownFields('site', 'ja,en'), ['name', 'langs', 'nameEn', 'icon', 'image', 'pageType', 'verification', 'analytics']);
-  assert.deepEqual(shownFields('site-blog', 'en,ja'), ['name', 'blogTitle', 'langs', 'nameJa', 'icon', 'image', 'pageType', 'verification', 'analytics']);
+  assert.deepEqual(shownFields('blog', ''), ['blogTitle', 'verification', 'analytics', 'tagManager'], 'Search Console, Google Analytics and Google Tag Manager: any kind of site');
+  assert.deepEqual(shownFields('site', ''), ['name', 'langs', 'icon', 'image', 'pageType', 'verification', 'analytics', 'tagManager']);
+  assert.deepEqual(shownFields('site', 'ja,en'), ['name', 'langs', 'nameEn', 'icon', 'image', 'pageType', 'verification', 'analytics', 'tagManager']);
+  assert.deepEqual(shownFields('site-blog', 'en,ja'), ['name', 'blogTitle', 'langs', 'nameJa', 'icon', 'image', 'pageType', 'verification', 'analytics', 'tagManager']);
 });
 
 test('what is wrong: the kind, the names a kind needs, and each value as the server checks it', () => {
@@ -138,7 +138,7 @@ test('Search Console and Google Analytics: shown for any kind, kept when the kin
   assert.deepEqual(siteProblems({ ...empty, name: '喫茶', analytics: 'UA-12345-1' }, 'site', ['analytics']), {}, 'the operator\'s are not said');
   assert.equal(pastedValue('verification', `<meta name="google-site-verification" content="${token}" />`).value, token);
   assert.equal(pastedValue('analytics', 'g-t1abc2de3f').value, 'G-T1ABC2DE3F');
-  assert.equal(FIELDS.filter(([, , , group]) => group === 'search').length, 2);
+  assert.equal(FIELDS.filter(([, , , group]) => group === 'search').length, 3);
 });
 
 test('Google Analytics where the site shares the editor\'s origin: not offered, or held', () => {
@@ -152,4 +152,30 @@ test('Google Analytics where the site shares the editor\'s origin: not offered, 
   assert.match(ANALYTICS_PRIVACY, /Google に送られます/);
   assert.match(ANALYTICS_PRIVACY, /プライバシーポリシー/);
   assert.doesNotMatch(ANALYTICS_PRIVACY, /義務|違法|法律/, 'no legal advice');
+});
+
+test('Google Tag Manager: a field of its own in the search group, held as Google Analytics is, never with it', () => {
+  const gtm = 'GTM-XXXXXXX';
+  const site = { ...empty, name: '喫茶', tagManager: gtm };
+  assert.deepEqual(SCRIPT_KEYS, ['analytics', 'tagManager']);
+  assert.deepEqual(withKind(site, 'blog'), { ...empty, tagManager: gtm }, 'a blog alone keeps it');
+  assert.equal(sentValues({ ...site, blogTitle: '日記' }, 'blog').tagManager, gtm, 'and sends it');
+  assert.equal(pastedValue('tagManager', 'gtm-xxxxxxx').value, gtm, 'typed in small letters: sent in capitals');
+  assert.equal(pastedValue('tagManager', `<script async src="https://www.googletagmanager.com/gtm.js?id=${gtm}"></script>`).value, gtm);
+  assert.deepEqual(Object.keys(siteProblems({ ...empty, blogTitle: '日記', tagManager: 'G-T1ABC2DE3F' }, 'blog')), ['tagManager'], 'a measurement ID in its field: said there');
+  assert.deepEqual(siteProblems({ ...site, analytics: 'G-T1ABC2DE3F' }, 'site'), { tagManager: PASTE_PROBLEMS.tagManager.both }, 'both: said on Tag Manager\'s field');
+  assert.deepEqual(siteProblems({ ...site, analytics: 'G-T1ABC2DE3F' }, 'site', ['tagManager']), { analytics: PASTE_PROBLEMS.tagManager.both }, 'Tag Manager the operator\'s: said on the field that may change');
+  assert.deepEqual(siteProblems({ ...site, analytics: 'G-T1ABC2DE3F' }, 'site', ['analytics']), { tagManager: PASTE_PROBLEMS.tagManager.both }, 'Google Analytics the operator\'s: said on Tag Manager\'s');
+  assert.deepEqual(siteProblems({ ...site, analytics: '' }, 'site'), {}, 'Google Analytics taken away in the same save: none');
+  const read = (over) => readSiteSettings(answer({ kind: 'site', firstTime: false, ...over }));
+  assert.equal(analyticsState(read({ analyticsAllowed: true }), 'tagManager'), 'on', 'where Google\'s scripts may run (the same answer for both)');
+  assert.equal(analyticsState(read({ analyticsAllowed: false }), 'tagManager'), 'blocked');
+  assert.equal(analyticsState(read({ analyticsAllowed: false, settings: { ...empty, tagManager: gtm } }), 'tagManager'), 'held');
+  assert.equal(analyticsState(read({ analyticsAllowed: false, settings: { ...empty, analytics: 'G-T1ABC2DE3F' } }), 'tagManager'), 'blocked', 'Google Analytics held is not Tag Manager held');
+  assert.match(TAG_MANAGER_PRIVACY, /Google に接続/);
+  assert.match(TAG_MANAGER_PRIVACY, /プライバシーポリシー/);
+  assert.doesNotMatch(TAG_MANAGER_PRIVACY, /義務|違法|法律/, 'no legal advice');
+  const [, label, hint] = FIELDS.find(([k]) => k === 'tagManager');
+  assert.match(label, /タグ マネージャー/);
+  assert.match(hint, /どちらか一方/, 'the hint says one or the other');
 });

@@ -1141,6 +1141,695 @@
     }
   },
   {
+    "name": "page head: Google Tag Manager without the plugins' policy: the site's file, then the container, first in the head",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "description": "d",
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<script src=\"_wge/tag-manager.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\"></script>\n<script async src=\"https://www.googletagmanager.com/gtm.js?id=GTM-XXXXXXX\"></script>\n<title>t</title>\n<meta name=\"description\" content=\"d\">\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: Google Tag Manager with the plugins' policy of this origin: right after it, Google's tag let in",
+    "source": "",
+    "page": {
+      "title": "t",
+      "stylesheetHref": "../style.css",
+      "head": {
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "../_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      },
+      "scripts": {
+        "source": "'self'",
+        "files": [
+          {
+            "src": "../_wge/plugins/nav-menu/menu.js?v=0123456789abcdef",
+            "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+          }
+        ]
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'self' https://www.googletagmanager.com; object-src 'none'; base-uri 'none'\">\n<script src=\"../_wge/tag-manager.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\"></script>\n<script async src=\"https://www.googletagmanager.com/gtm.js?id=GTM-XXXXXXX\"></script>\n<title>t</title>\n<link rel=\"stylesheet\" href=\"../style.css\">\n<script src=\"../_wge/plugins/nav-menu/menu.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: Google Tag Manager with the site's folder of scripts: the site's file beside it and Google's tag let in",
+    "source": "",
+    "page": {
+      "title": "t",
+      "stylesheetHref": "../style.css",
+      "head": {
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "../_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      },
+      "scripts": {
+        "source": "https://site.example/fest/_wge/plugins/",
+        "files": [
+          {
+            "src": "../_wge/plugins/nav-menu/menu.js?v=0123456789abcdef",
+            "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+          }
+        ]
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src https://site.example/fest/_wge/plugins/ https://site.example/fest/_wge/tag-manager.js https://www.googletagmanager.com; object-src 'none'; base-uri 'none'\">\n<script src=\"../_wge/tag-manager.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\"></script>\n<script async src=\"https://www.googletagmanager.com/gtm.js?id=GTM-XXXXXXX\"></script>\n<title>t</title>\n<link rel=\"stylesheet\" href=\"../style.css\">\n<script src=\"../_wge/plugins/nav-menu/menu.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: Google Tag Manager with a site at a port",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      },
+      "scripts": {
+        "source": "http://127.0.0.1:8771/_wge/plugins/",
+        "files": [
+          {
+            "src": "_wge/plugins/nav-menu/menu.js?v=0123456789abcdef",
+            "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+          }
+        ]
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src http://127.0.0.1:8771/_wge/plugins/ http://127.0.0.1:8771/_wge/tag-manager.js https://www.googletagmanager.com; object-src 'none'; base-uri 'none'\">\n<script src=\"_wge/tag-manager.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\"></script>\n<script async src=\"https://www.googletagmanager.com/gtm.js?id=GTM-XXXXXXX\"></script>\n<title>t</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n<script src=\"_wge/plugins/nav-menu/menu.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: Google Tag Manager from the host's root, for the page shown at any address (site.md §11)",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "icon": "/fest/img/icon.png",
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "/fest/_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      },
+      "scripts": {
+        "source": "https://site.example/fest/_wge/plugins/",
+        "files": [
+          {
+            "src": "/fest/_wge/plugins/nav-menu/menu.js?v=0123456789abcdef",
+            "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+          }
+        ]
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src https://site.example/fest/_wge/plugins/ https://site.example/fest/_wge/tag-manager.js https://www.googletagmanager.com; object-src 'none'; base-uri 'none'\">\n<script src=\"/fest/_wge/tag-manager.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\"></script>\n<script async src=\"https://www.googletagmanager.com/gtm.js?id=GTM-XXXXXXX\"></script>\n<title>t</title>\n<link rel=\"icon\" href=\"/fest/img/icon.png\">\n<link rel=\"stylesheet\" href=\"style.css\">\n<script src=\"/fest/_wge/plugins/nav-menu/menu.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: Google Tag Manager from the host's root, a site at the root",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "/_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<script src=\"/_wge/tag-manager.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\"></script>\n<script async src=\"https://www.googletagmanager.com/gtm.js?id=GTM-XXXXXXX\"></script>\n<title>t</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: Google Tag Manager four folders down",
+    "source": "",
+    "page": {
+      "title": "t",
+      "stylesheetHref": "../../../../style.css",
+      "head": {
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "../../../../_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<script src=\"../../../../_wge/tag-manager.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\"></script>\n<script async src=\"https://www.googletagmanager.com/gtm.js?id=GTM-XXXXXXX\"></script>\n<title>t</title>\n<link rel=\"stylesheet\" href=\"../../../../style.css\">\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: Google Tag Manager with the token, the address, the icon and the plugins' scripts: each in its place",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "description": "d",
+        "url": "https://site.example/",
+        "icon": "img/icon.png",
+        "verification": "R_Z7pqPBpMwQmt63k8omtACYztwnsqmoM9lIUmLcjw0",
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      },
+      "scripts": {
+        "source": "https://site.example/_wge/plugins/",
+        "files": [
+          {
+            "src": "_wge/plugins/nav-menu/menu.js?v=0123456789abcdef",
+            "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+          }
+        ]
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src https://site.example/_wge/plugins/ https://site.example/_wge/tag-manager.js https://www.googletagmanager.com; object-src 'none'; base-uri 'none'\">\n<script src=\"_wge/tag-manager.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\"></script>\n<script async src=\"https://www.googletagmanager.com/gtm.js?id=GTM-XXXXXXX\"></script>\n<title>t</title>\n<meta name=\"description\" content=\"d\">\n<link rel=\"canonical\" href=\"https://site.example/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"t\">\n<meta property=\"og:url\" content=\"https://site.example/\">\n<meta property=\"og:description\" content=\"d\">\n<meta name=\"twitter:card\" content=\"summary\">\n<link rel=\"icon\" href=\"img/icon.png\">\n<meta name=\"google-site-verification\" content=\"R_Z7pqPBpMwQmt63k8omtACYztwnsqmoM9lIUmLcjw0\">\n<link rel=\"stylesheet\" href=\"style.css\">\n<script src=\"_wge/plugins/nav-menu/menu.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: Google Tag Manager null is none",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        },
+        "tagManager": null
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>t</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n<script async src=\"https://www.googletagmanager.com/gtag/js?id=G-T1ABC2DE3F\"></script>\n<script src=\"_wge/analytics.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: Google Tag Manager with a Google Analytics measurement ID",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": {
+          "id": "G-T1ABC2DE3F",
+          "src": "_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: Google Tag Manager with a lower-case ID",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": {
+          "id": "gtm-xxxxxxx",
+          "src": "_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: Google Tag Manager with an ID that closes the attribute",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": {
+          "id": "GTM-ABC1\"><x",
+          "src": "_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: Google Tag Manager with an ID too short",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": {
+          "id": "GTM-ABC",
+          "src": "_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: Google Tag Manager with an ID too long",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": {
+          "id": "GTM-AAAAAAAAAAAAAAAAAAAAA",
+          "src": "_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: Google Tag Manager with an environment's query after the ID",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": {
+          "id": "GTM-XXXXXXX&gtm_auth=x",
+          "src": "_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: Google Tag Manager with Google Analytics' file",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: Google Tag Manager with a file in the plugins' folder",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "_wge/plugins/x/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: Google Tag Manager with a file at another host",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "//evil.example/_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: Google Tag Manager with a file at an address",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "https://site.example/_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: Google Tag Manager with a file without its version",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "_wge/tag-manager.js",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: Google Tag Manager five folders down",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "../../../../../_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: Google Tag Manager through a dot folder",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "/fest/../_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: Google Tag Manager with a sha256 hash",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: Google Tag Manager with more",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9",
+          "async": true
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: Google Tag Manager with less",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "_wge/tag-manager.js?v=0123456789abcdef"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: Google Tag Manager as its ID alone",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": "GTM-XXXXXXX"
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: Google Tag Manager as an empty list",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": []
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: Google Tag Manager with Google Analytics: one or the other",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        },
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: Google Analytics is checked before Google Tag Manager",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": "x",
+        "tagManager": "x"
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: and Google Tag Manager before structured data and unknown keys",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": "x",
+        "structuredData": "x",
+        "zzz": 1
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page head: both of Google's tags are refused after unknown keys",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        },
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        },
+        "zzz": 1
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.zzz"
+    }
+  },
+  {
+    "name": "page scripts: Google Tag Manager with a source that is not the plugins' folder",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      },
+      "scripts": {
+        "source": "https://site.example/js/",
+        "files": [
+          {
+            "src": "_wge/plugins/nav-menu/menu.js?v=0123456789abcdef",
+            "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+          }
+        ]
+      }
+    },
+    "renderError": {
+      "code": "E_SCRIPTS",
+      "key": "scripts.source"
+    }
+  },
+  {
+    "name": "page scripts: checked before the head, Google Tag Manager there however wrong it is",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": "x"
+      },
+      "scripts": {
+        "source": "https://site.example/js/",
+        "files": [
+          {
+            "src": "_wge/plugins/nav-menu/menu.js?v=0123456789abcdef",
+            "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+          }
+        ]
+      }
+    },
+    "renderError": {
+      "code": "E_SCRIPTS",
+      "key": "scripts.source"
+    }
+  },
+  {
+    "name": "page scripts: a right policy, then a wrong Google Tag Manager in the head",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "tagManager": "x"
+      },
+      "scripts": {
+        "source": "'self'",
+        "files": [
+          {
+            "src": "_wge/plugins/nav-menu/menu.js?v=0123456789abcdef",
+            "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+          }
+        ]
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
+    "name": "page scripts: a right policy, then both of Google's tags in the head",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        },
+        "tagManager": {
+          "id": "GTM-XXXXXXX",
+          "src": "_wge/tag-manager.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      },
+      "scripts": {
+        "source": "https://site.example/_wge/plugins/",
+        "files": [
+          {
+            "src": "_wge/plugins/nav-menu/menu.js?v=0123456789abcdef",
+            "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+          }
+        ]
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.tagManager"
+    }
+  },
+  {
     "name": "structured data (rendering.md §5.1): the site's top page is a WebSite with its name, address and language, after the sharing and before the icon",
     "source": "",
     "page": {

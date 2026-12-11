@@ -6,7 +6,7 @@ import {
   settingsProblems, settingsRefusal, stateLine, switchBody, switchDetails, switchOutcome, timeText, undoDetails, undoOutcome,
   OWN_VISIBILITY, leftWords, placeWords, revokeDone, sweepDone, viewLinkOf, visibilityBadge, visibilityBody, visibilityChoices, visibilityDone, visibilityEffects,
   visibilityOutcome, visibilityRefusal,
-  analyticsFrom, PASTE_PROBLEMS, searchProblem, searchValue, verificationFrom,
+  analyticsFrom, PASTE_PROBLEMS, pastedFrom, SEARCH_KEYS, searchProblem, searchValue, tagManagerFrom, verificationFrom,
 } from './editions-core.mjs';
 
 test('the server\'s own ways are at its root, also from an edition\'s editor', () => {
@@ -179,7 +179,7 @@ test('the managing ways\' refusals in the screen\'s words', () => {
   assert.match(manageRefusal({ reason: 'backup-failed' }), /何も変更していません/);
 });
 
-const SETTINGS = { name: '合成の祭 2027', nameEn: 'Synthetic fest', nameJa: '', langs: 'ja,en', icon: '', image: '/img/ogp.png', pageType: '', blogTitle: '合成のブログ', verification: '', analytics: '' };
+const SETTINGS = { name: '合成の祭 2027', nameEn: 'Synthetic fest', nameJa: '', langs: 'ja,en', icon: '', image: '/img/ogp.png', pageType: '', blogTitle: '合成のブログ', verification: '', analytics: '', tagManager: '' };
 
 test('the settings, as read', () => {
   const read = readSettings({ wge: 1, ok: true, settings: { ...SETTINGS, name: ' 合成の祭 2027 ', extra: 'x' }, fromEnvironment: false, hash: 'a'.repeat(64) });
@@ -521,4 +521,76 @@ test('the server\'s refusal of the token or the ID goes on its field', () => {
   assert.deepEqual(settingsRefusal({ reason: 'site-settings', key: 'analytics', message: refused }), { field: 'analytics', text: refused }, 'its own words, where the site shares the editor\'s origin');
   assert.deepEqual(settingsRefusal({ reason: 'site-settings', key: 'analytics', message: 'settings.analytics must be a Google Analytics measurement ID' }), { field: 'analytics', text: PASTE_PROBLEMS.analytics.form });
   assert.deepEqual(settingsRefusal({ reason: 'site-settings', key: 'verification', message: 'settings.verification must be …' }), { field: 'verification', text: PASTE_PROBLEMS.verification.form });
+});
+
+// ------------------------------------------------------------ Google Tag Manager (tag-manager.md)
+
+// Made up: the placeholder of Google's own guides, and another.
+const GTM = 'GTM-XXXXXXX';
+// The code Google gives to install a web container, the new form (no <noscript> part) …
+const GTM_NEW = `<!-- Google Tag Manager -->
+<script async src="https://www.googletagmanager.com/gtm.js?id=${GTM}"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+</script>
+<!-- End Google Tag Manager -->`;
+// … and the old one: a script for the head, with the ID in quotes, and a <noscript> frame for the body.
+const GTM_OLD_HEAD = `<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','${GTM}');</script>
+<!-- End Google Tag Manager -->`;
+const GTM_OLD_BODY = `<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=${GTM}"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->`;
+
+test('Google Tag Manager\'s container ID is taken out of the code Google gives, the new or the old', () => {
+  assert.deepEqual(SEARCH_KEYS, ['verification', 'analytics', 'tagManager']);
+  assert.deepEqual(tagManagerFrom(GTM), { value: GTM, picked: false, problem: null }, 'the ID alone');
+  assert.deepEqual(tagManagerFrom('gtm-xxxxxxx'), { value: GTM, picked: false, problem: null }, 'typed in small letters: made capital, not picked (the field is not written over)');
+  assert.equal(tagManagerFrom('gtm-x').picked, false, 'nor while it is typed');
+  for (const [code, words] of [[GTM_NEW, 'the new form'], [GTM_NEW.replace(/\n/g, ''), 'pasted in one line'], [GTM_OLD_HEAD, 'the old form\'s script'], [GTM_OLD_BODY, 'the old form\'s <noscript>'], [`${GTM_OLD_HEAD}\n${GTM_OLD_BODY}`, 'both of the old form, the ID twice'], [`${GTM_NEW}\n${GTM_OLD_BODY}`, 'the new with the old <noscript>']]) {
+    assert.deepEqual(tagManagerFrom(code), { value: GTM, picked: true, problem: null }, words);
+  }
+  assert.equal(searchValue('tagManager', GTM_OLD_HEAD), GTM, 'what is sent');
+  assert.equal(searchValue('tagManager', 'gtm-xxxxxxx'), GTM, 'in capitals');
+  assert.deepEqual(pastedFrom('tagManager', GTM_NEW), tagManagerFrom(GTM_NEW));
+  assert.equal(tagManagerFrom(`${GTM_NEW}${GTM_NEW.replace(GTM, 'GTM-YYYYYYY')}`).problem, 'several', 'two containers: none is chosen');
+  // An environment's code loads a version that is not published (its own query): not here.
+  assert.equal(tagManagerFrom(GTM_OLD_HEAD.replace("'+i+dl", "'+i+dl+ '&gtm_auth=AbCdEf&gtm_preview=env-2&gtm_cookies_win=x'")).problem, 'env');
+  assert.equal(tagManagerFrom(`<iframe src="https://www.googletagmanager.com/ns.html?id=${GTM}&amp;gtm_auth=AbCdEf&amp;gtm_preview=env-2"></iframe>`).problem, 'env', 'written with &amp;');
+  assert.equal(tagManagerFrom(GTAG).problem, 'ga', 'Google Analytics\' tag: the other field');
+  assert.equal(tagManagerFrom('G-T1ABC2DE3F').problem, 'ga');
+  assert.equal(tagManagerFrom('UA-12345-1').problem, 'ua');
+  assert.equal(tagManagerFrom('AW-123456789').problem, 'aw');
+  assert.equal(tagManagerFrom('XGTM-ABCD1234').picked, false, 'not the end of another word');
+  assert.equal(tagManagerFrom(`GTM-${'A'.repeat(21)}`).picked, false, 'too long to be one');
+  assert.deepEqual(tagManagerFrom(''), { value: '', picked: false, problem: null });
+  // And the measurement ID's field sends it here.
+  assert.equal(analyticsFrom(GTM_NEW).problem, 'gtm');
+  assert.match(PASTE_PROBLEMS.analytics.gtm, /「Google タグ マネージャー」の欄/);
+});
+
+test('the container ID is checked as the server checks it; never with a measurement ID', () => {
+  assert.equal(searchProblem('tagManager', GTM), null);
+  assert.equal(searchProblem('tagManager', GTM_OLD_HEAD), null);
+  assert.equal(searchProblem('tagManager', 'GTM-ABC'), PASTE_PROBLEMS.tagManager.form, 'too short');
+  assert.equal(searchProblem('tagManager', `GTM-${'A'.repeat(21)}`), PASTE_PROBLEMS.tagManager.form, 'too long');
+  assert.equal(searchProblem('tagManager', 'G-T1ABC2DE3F'), PASTE_PROBLEMS.tagManager.ga);
+  for (const words of Object.values(PASTE_PROBLEMS.tagManager)) assert.match(words, /[ぁ-ん]/, 'in Japanese');
+  assert.deepEqual(settingsProblems({ ...SETTINGS, tagManager: GTM }, SETTINGS), {});
+  assert.deepEqual(Object.keys(settingsProblems({ ...SETTINGS, name: '', tagManager: 'x' }, { ...SETTINGS, name: '' })), ['tagManager'], 'a blog alone');
+  assert.deepEqual(settingsProblems({ ...SETTINGS, analytics: GA, tagManager: GTM }, SETTINGS), { tagManager: PASTE_PROBLEMS.tagManager.both }, 'both: one or the other');
+  assert.deepEqual(settingsProblems({ ...SETTINGS, analytics: 'UA-1-1', tagManager: GTM }, SETTINGS), { analytics: PASTE_PROBLEMS.analytics.ua }, 'a wrong ID is said first, as it is');
+  assert.equal(settingsBody({ ...SETTINGS, tagManager: ` ${GTM} ` }, null).settings.tagManager, GTM);
+  assert.equal(sameSettings(SETTINGS, { ...SETTINGS, tagManager: GTM }), false);
+  const refused = 'Google タグ マネージャーは、ここでは有効にできません。…';
+  assert.deepEqual(settingsRefusal({ reason: 'site-settings', key: 'tagManager', message: refused }), { field: 'tagManager', text: refused }, 'its own words, where the site shares the editor\'s origin');
+  assert.deepEqual(settingsRefusal({ reason: 'site-settings', key: 'tagManager', message: 'settings.tagManager must be a Google Tag Manager container ID: GTM- and 4 to 20 capital letters and digits' }), { field: 'tagManager', text: PASTE_PROBLEMS.tagManager.form });
+  assert.deepEqual(settingsRefusal({ reason: 'site-settings', key: 'tagManager', message: 'settings.tagManager and settings.analytics cannot both be set: leave the measurement ID empty, and set Google Analytics up in the container' }), { field: 'tagManager', text: PASTE_PROBLEMS.tagManager.both }, 'Editions::checkSettings\' words for both');
 });

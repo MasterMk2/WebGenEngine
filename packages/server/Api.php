@@ -64,8 +64,13 @@ final class Api
     private bool $scriptsCopied = false;
     /** Where they are written in the site: never a page's path, which starts with a letter or digit. */
     private const SCRIPTS_DIR = '_wge/plugins/';
-    /** Whether the file that sets Google Analytics up was written in this request (null: not yet tried). */
-    private ?bool $analyticsWritten = null;
+    /**
+     * Whether the files that set Google Analytics and Google Tag Manager up were written in this
+     * request, by their path (none: not yet tried).
+     *
+     * @var array<string, bool>
+     */
+    private array $googleWritten = [];
     /** The blog's categories and tags (taxonomy.md), made when first needed. */
     private ?Taxonomy $taxonomy = null;
     /** What they are and which posts have them, read once until they change (termsNow). */
@@ -157,6 +162,12 @@ final class Api
          * scripts may run (standalone.md §8.3). Null: none, as before.
          */
         private readonly ?string $analytics = null,
+        /**
+         * Google Tag Manager's container ID (docs/design/tag-manager.md): each page loads the site's file
+         * that sets its queue up (Site::TAG_MANAGER_FILE), then the container, as Google Analytics is
+         * loaded and where it would be (never with it: Editions::checkSettings). Null: none, as before.
+         */
+        private readonly ?string $tagManager = null,
         /**
          * The uploaded files listed to be chosen again, and taken away when unused (media.md): GET
          * /api/media and POST /api/media/<file>/delete, and the uploads' own names noted. Null: no
@@ -1651,13 +1662,14 @@ final class Api
         return "'self'";
     }
 
-    // ------------------------------------------------------------ Search Console and Google Analytics (analytics.md)
+    // ------------------------------------------------------------ Search Console, Google Analytics and Google Tag Manager (analytics.md, tag-manager.md)
 
     /**
      * What a page $depth folders down says of Google (rendering.md §5): Search Console's token on the
-     * site's top page ($top), and Google Analytics on every page. Neither on pages not for everyone
-     * (an edition being prepared, only searched away from, or private: editions.md §5.1), nor the
-     * token in a past edition's folder (not the site's top). [] without them: the page as before.
+     * site's top page ($top), and Google Analytics or Google Tag Manager on every page. None on pages
+     * not for everyone (an edition being prepared, only searched away from, or private: editions.md
+     * §5.1), nor the token in a past edition's folder (not the site's top). [] without them: the page
+     * as before.
      *
      * @return array<string, mixed>
      */
@@ -1671,8 +1683,11 @@ final class Api
             $head['verification'] = $this->verification;
         }
         // Only once the site's file is there: a page never loads one WGE could not write.
-        if ($this->analytics !== null && $this->writeAnalytics()) {
+        if ($this->analytics !== null && $this->writeGoogleFile(Site::ANALYTICS_FILE, Site::ANALYTICS_HEADER, Site::analyticsScript($this->analytics))) {
             $head['analytics'] = Site::analyticsHead($this->analytics, $depth);
+        }
+        if ($this->tagManager !== null && $this->writeGoogleFile(Site::TAG_MANAGER_FILE, Site::TAG_MANAGER_HEADER, Site::tagManagerScript())) {
+            $head['tagManager'] = Site::tagManagerHead($this->tagManager, $depth);
         }
         return $head;
     }
@@ -1725,49 +1740,50 @@ final class Api
     }
 
     /**
-     * Writes the file that sets Google Analytics up, once a request: in a site of pages as a file of
-     * its ledger (site.md §4: never over one WGE did not write), elsewhere (a blog alone) as its
-     * style.css is. Whether it is there.
+     * Writes a file that sets Google Analytics or Google Tag Manager up ($path, whose first line is
+     * $header), once a request: in a site of pages as a file of its ledger (site.md §4: never over one
+     * WGE did not write), elsewhere (a blog alone) as its style.css is. Whether it is there.
      */
-    private function writeAnalytics(): bool
+    private function writeGoogleFile(string $path, string $header, string $bytes): bool
     {
-        if ($this->analyticsWritten !== null || $this->analytics === null) {
-            return $this->analyticsWritten ?? false;
+        if (isset($this->googleWritten[$path])) {
+            return $this->googleWritten[$path];
         }
-        $bytes = Site::analyticsScript($this->analytics);
         if ($this->site !== null) {
-            return $this->analyticsWritten = $this->writeOwned(Site::ANALYTICS_FILE, '', $bytes);
+            return $this->googleWritten[$path] = $this->writeOwned($path, '', $bytes);
         }
-        $file = $this->siteDir . '/' . Site::ANALYTICS_FILE;
-        if (file_exists($file) && !str_starts_with((string) @file_get_contents($file, false, null, 0, strlen(Site::ANALYTICS_HEADER)), Site::ANALYTICS_HEADER)) {
-            error_log('wge: not writing ' . Site::ANALYTICS_FILE . ': a file WGE did not write is there');
-            return $this->analyticsWritten = false;
+        $file = $this->siteDir . '/' . $path;
+        if (file_exists($file) && !str_starts_with((string) @file_get_contents($file, false, null, 0, strlen($header)), $header)) {
+            error_log('wge: not writing ' . $path . ': a file WGE did not write is there');
+            return $this->googleWritten[$path] = false;
         }
         self::writeAtomically($file, $bytes);
-        return $this->analyticsWritten = true;
+        return $this->googleWritten[$path] = true;
     }
 
     /**
-     * When every page is written again (rebuildSite): the file is written again with the first page
+     * When every page is written again (rebuildSite): each file is written again with the first page
      * that loads it (a site with nothing published gets none, and stays one whose kind may change,
-     * site-settings.md §3.2), or taken away when Google Analytics is off or the pages are not for
-     * everyone (only one WGE wrote).
+     * site-settings.md §3.2), or taken away when its setting is off or the pages are not for everyone
+     * (only one WGE wrote).
      */
-    private function syncAnalytics(): void
+    private function syncGoogleFiles(): void
     {
-        $this->analyticsWritten = null;
-        if ($this->analytics !== null && !$this->noindex) {
-            return;
-        }
-        if ($this->site !== null) {
-            $this->removeOwned(Site::ANALYTICS_FILE);
-            return;
-        }
-        $file = $this->siteDir . '/' . Site::ANALYTICS_FILE;
-        if (is_file($file) && str_starts_with((string) @file_get_contents($file, false, null, 0, strlen(Site::ANALYTICS_HEADER)), Site::ANALYTICS_HEADER)) {
-            unlink($file);
-            if ((scandir(dirname($file)) ?: []) === ['.', '..']) {
-                rmdir(dirname($file));
+        $this->googleWritten = [];
+        foreach ([[Site::ANALYTICS_FILE, Site::ANALYTICS_HEADER, $this->analytics], [Site::TAG_MANAGER_FILE, Site::TAG_MANAGER_HEADER, $this->tagManager]] as [$path, $header, $on]) {
+            if ($on !== null && !$this->noindex) {
+                continue;
+            }
+            if ($this->site !== null) {
+                $this->removeOwned($path);
+                continue;
+            }
+            $file = $this->siteDir . '/' . $path;
+            if (is_file($file) && str_starts_with((string) @file_get_contents($file, false, null, 0, strlen($header)), $header)) {
+                unlink($file);
+                if ((scandir(dirname($file)) ?: []) === ['.', '..']) {
+                    rmdir(dirname($file));
+                }
             }
         }
     }
@@ -4452,7 +4468,8 @@ final class Api
             // Not for search engines nor sharing: no address of its own, said noindex (site.md §11).
             $icon = $notFound ? $this->site->iconAt($depth) : null;
             $head = $notFound ? ['robots' => 'noindex', 'description' => $meta['description'] ?? ''] + ($icon === null ? [] : ['icon' => $icon]) : $this->siteHead($path, $doc, $meta['description'] ?? '', $lang);
-            // Search Console's token on the site's top page; Google Analytics on each (analytics.md). The
+            // Search Console's token on the site's top page; Google Analytics or Google Tag Manager on each
+            // (analytics.md, tag-manager.md). The
             // top page says it is the site's for search engines (rendering.md §5.1).
             $head += $this->googleHead($depth, !$notFound && $path === 'index.html') + $this->siteData(!$notFound && $path === 'index.html');
             if ($lang !== null && !$notFound) {
@@ -4710,8 +4727,9 @@ final class Api
         $this->copyScripts();
         // The pictures the plugins' parts use, put back if one went (nocode-plugins.md §4.2).
         $this->addPluginMedia();
-        // Google Analytics' file as the settings say now: written again with the first page, or taken away.
-        $this->syncAnalytics();
+        // Google Analytics' and Google Tag Manager's files as the settings say now: written again with
+        // the first page, or taken away.
+        $this->syncGoogleFiles();
         if ($this->withBlog()) {
             $this->rewriteAll();
             // A past edition has no blog of its own any more: it stays the root's (editions.md §9.1).

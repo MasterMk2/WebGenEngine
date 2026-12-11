@@ -161,7 +161,7 @@ return [
     // The site's public folder on this server, which WebGenEngine writes the pages to, such as
     // __DIR__ . '/../public_html'.
     'siteDir' => '',
-    // The rest of these, down to 'siteAnalytics', may be left '': admins then choose them on the
+    // The rest of these, down to 'siteTagManager', may be left '': admins then choose them on the
     // editor's screen ("サイト設定"), right after the first admin is made. A value written here
     // comes first, and the screen shows it without letting it be changed (site-settings.md).
     // A site of pages with a header and footer: its name ('' for none). With a blog in it, the
@@ -185,7 +185,11 @@ return [
     // sameOriginScripts below). '' for none (docs/design/analytics.md).
     'siteVerification' => '',
     'siteAnalytics' => '',
-    // Plugins' scripts (and Google Analytics) on the published pages when the editor and the site
+    // Google Tag Manager's container ID ('GTM-…'), loaded by every published page as Google
+    // Analytics' tag is, and where it may be; not with 'siteAnalytics' (set Google Analytics up in
+    // the container then). '' for none (docs/design/tag-manager.md).
+    'siteTagManager' => '',
+    // Plugins' scripts (and Google Analytics or Tag Manager) on the published pages when the editor and the site
     // share one origin. They then run with the editor's rights; leave it false unless you have read §8.3.
     'sameOriginScripts' => false,
     // The .htaccess block that runs no script in the site's folder (§8.2): 'auto' writes it only
@@ -332,6 +336,8 @@ WebGenEngine をレンタルサーバーに置く（docs/design/standalone.md §
    あとから「サイト設定」などの画面で変えられるので、settings.php に書かなくてかまいません（書けば、そちらが先です）。
    Search Console の所有権の確認と Google アナリティクスも「サイト設定」で決めます。Google アナリティクスは、
    編集画面と公開サイトを別のアドレス（サブドメインなど）に分けたときだけ使えます。
+   Google タグ マネージャーも同じで、「サイト設定」で決め、別のアドレスに分けたときだけ使えます。
+   Google アナリティクスとどちらか一方だけで、タグ マネージャーを使うときは Google アナリティクスをコンテナの中で設定します。
 6. 公開サイトのフォルダの .htaccess に、WebGenEngine が区画（そのフォルダでスクリプトを動かさない設定）を足します。
    そのフォルダにすでに PHP などのスクリプト（問い合わせフォームなど）があるときは、止めないよう区画を足さず、
    画面でそのことを知らせます。足すかどうかは settings.php の siteHtaccess で決められます。

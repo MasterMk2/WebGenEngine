@@ -54,7 +54,7 @@
 
 `theme.json`・`types.json`・`plugins/` も `trusted-front.php` と同じく `WGE_DATA` に置く。最初の管理者の合言葉は `WGE_DATA/first-admin.txt`（§8.4）。
 
-サイトの名前などの 8 つ（`WGE_SITE_NAME`・`WGE_BLOG_TITLE`・`WGE_SITE_LANGS`・`WGE_SITE_NAME_EN`・`WGE_SITE_NAME_JA`・`WGE_SITE_ICON`・`WGE_SITE_IMAGE`・`WGE_SITE_PAGE_TYPE`。`settings.php` では `siteName` など）は、空なら管理者が画面で決め、`WGE_DATA/site.json` に入る。2026-12-09 から `WGE_SITE_VERIFICATION`・`WGE_SITE_ANALYTICS`（`siteVerification`・`siteAnalytics`。Search Console の確認の文字列と Google アナリティクスの測定 ID、analytics.md）も同じ。測定 ID は、プラグインのスクリプトと同じく、サイトが別のオリジンにあるか `WGE_SAME_ORIGIN_SCRIPTS` のときだけ書く（§8.3）。`theme.json`・`types.json` も画面から書ける。空でない設定の値が先（2026-12-09。site-settings.md §2）。
+サイトの名前などの 8 つ（`WGE_SITE_NAME`・`WGE_BLOG_TITLE`・`WGE_SITE_LANGS`・`WGE_SITE_NAME_EN`・`WGE_SITE_NAME_JA`・`WGE_SITE_ICON`・`WGE_SITE_IMAGE`・`WGE_SITE_PAGE_TYPE`。`settings.php` では `siteName` など）は、空なら管理者が画面で決め、`WGE_DATA/site.json` に入る。2026-12-09 から `WGE_SITE_VERIFICATION`・`WGE_SITE_ANALYTICS`（`siteVerification`・`siteAnalytics`。Search Console の確認の文字列と Google アナリティクスの測定 ID、analytics.md）も同じ。測定 ID は、プラグインのスクリプトと同じく、サイトが別のオリジンにあるか `WGE_SAME_ORIGIN_SCRIPTS` のときだけ書く（§8.3）。2026-12-11 から `WGE_SITE_TAG_MANAGER`（`siteTagManager`。Google タグ マネージャーのコンテナ ID、tag-manager.md）も同じで、書く置き方も測定 ID と同じ。測定 ID と一緒には決められない。`theme.json`・`types.json` も画面から書ける。空でない設定の値が先（2026-12-09。site-settings.md §2）。
 
 ## 3. 道と権限の表
 
@@ -323,6 +323,8 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 
 **Google アナリティクス（2026-12-09、analytics.md §4）**: Google のスクリプトも閲覧者のブラウザで動くので、同じ決まりにした。同じオリジンで `sameOriginScripts` が無ければ、画面から測定 ID を新しく決めると 422（`site-settings`、`key: analytics`）。前から決まっていた値（置き方が変わった、`settings.php` の値）は残すが書かない（同梱のプラグインの `held` と同じ考え方）。判断は同じ `$viewerScripts`。Search Console の確認の文字列はスクリプトではないので、どの置き方でも書く
 
+**Google タグ マネージャー（2026-12-11、tag-manager.md §5）**: 同じ決まり（422 の `key: tagManager`、止めている値は残すが書かない）。コンテナを公開できる人は任意のスクリプトを入れられるので、断る理由はアナリティクスより強い。答えの `analyticsAllowed` を両方の欄に使う
+
 ### 8.4 画面からの最初の管理者
 
 - 運営者が WGE のデータのフォルダに `first-admin.txt` を置き、合言葉（**20 文字以上**）を 1 行で書く。WGE は読むだけで、作らない
@@ -342,6 +344,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
   - 2026-12-02：cron・予約・バックアップ（operations.md）の PHP 3 つ（`Schedules.php`・`Cron.php`・`Backups.php`）とエディタの 4 つを足した。サーバーの PHP は 14 個、一式は 65 ファイル（`README.txt` を含む。足す前の main では 58）。`settings.php` に `timeZone` と `backups`、`README.txt` に cron の登録の手順
   - 2026-12-09：サイトの設定・テーマ・型の画面（site-settings.md）のために、サーバーの PHP 3 つ（`Editions.php`・`SiteFiles.php`・`SiteAdmin.php`）を足した（エディタの `settings.html`・`settings.mjs`・`settings-core.mjs` はエディタのフォルダごと入る）。`settings.php` のひな形に「`siteName` から `sitePageType` までは空のままでよく、最初の管理者のあとに画面で決める」と書いた
   - 2026-12-09（analytics.md）：`settings.php` のひな形に `siteVerification`・`siteAnalytics`（空のままでよく、画面で決める。測定 ID は別のオリジンか `sameOriginScripts` のときだけ書く）、`README.txt` にその 2 行。足したファイルは無い（`Site.php` などの中）ので、`$server` と `Dockerfile` は変えていない
+  - 2026-12-11（tag-manager.md）：`settings.php` のひな形に `siteTagManager`（空のままでよく、画面で決める。`siteAnalytics` と一緒には書けない）、`README.txt` にその 2 行。足したファイルは無い
   - 2026-12-11（updates.md）：`Updates.php` と、署名の検証の純 PHP 実装 `packages/sodium-compat/`（13 ファイル）を足した。`index.php` のひな形に、試用中の版が致命的なエラーで止まったときに前の版へ戻す見張り、`settings.php` に `autoUpdate`、`README.txt` に更新の説明。更新のあとは `index.php` の `$home` が `wge-<乱数>/versions/<版>-<乱数>` を指し、`settings.php` とデータは `wge-<乱数>/` のまま（updates.md §4）
   - 2026-12-10（security-status.md）：サーバーの PHP 2 つ（`Integrity.php`・`Security.php`）を足した。一式を書き終えたあとで、WGE のフォルダに配ったファイルの SHA-256 の一覧 `checksums.json` を書く（形は security-status.md §4.1。インストーラーもこれを使う）。`README.txt` にその説明。`index.php` は最初に `Cache-Control` を送る。前段の形は使わないので `Dockerfile` は変えていない
 - **入れないもの：`router.php`（だれでも保存・公開できる開発用）、`trusted-front.php` などの前段の形、テスト、fixtures、`run-*.sh`**

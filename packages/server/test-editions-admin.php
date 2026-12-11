@@ -225,7 +225,7 @@ check(array_column($list['editions'] ?? [], 'switchedAt', 'id') === ['2026' => n
 // ------------------------------------------------- the settings (editions.md §4)
 
 [$status, , $body] = $get('/api/editions/2026/settings');
-check($status === 200 && ($body['fromEnvironment'] ?? null) === true && $body['settings'] === ['name' => '合成の祭', 'nameEn' => 'Synthetic fest', 'nameJa' => '', 'langs' => 'ja,en', 'icon' => '', 'image' => '', 'pageType' => '', 'blogTitle' => '合成の祭ブログ', 'verification' => '', 'analytics' => ''], 'the first edition: the environment\'s settings, read only (Search Console\'s token and Google Analytics too, analytics.md): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+check($status === 200 && ($body['fromEnvironment'] ?? null) === true && $body['settings'] === ['name' => '合成の祭', 'nameEn' => 'Synthetic fest', 'nameJa' => '', 'langs' => 'ja,en', 'icon' => '', 'image' => '', 'pageType' => '', 'blogTitle' => '合成の祭ブログ', 'verification' => '', 'analytics' => '', 'tagManager' => ''], 'the first edition: the environment\'s settings, read only (Search Console\'s token, Google Analytics and Google Tag Manager too, analytics.md, tag-manager.md): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 [$status, , $body] = $post('/api/editions/2026/settings', ['settings' => ['name' => 'x']]);
 check($status === 409 && ($body['reason'] ?? null) === 'edition-first-settings', 'its settings are not changed here');
 [$status, , $body] = $get('/api/editions/2027/settings');
@@ -306,6 +306,29 @@ check($code === 0 && !str_contains((string) file_get_contents($root . '/index.ht
 check($code === 1 && str_contains($err, 'WGE_SITE_ANALYTICS'), 'an ID not of its form stops it, naming the variable: ' . trim($err));
 [$status] = $post('/api/editions/2027/settings', ['settings' => $new]);
 check($status === 200 && json_decode((string) file_get_contents($siteJson), true) === $new, 'and taken away from the edition again');
+
+// Google Tag Manager (2026-12-11, tag-manager.md): the same way, and never with Google Analytics.
+$gtmId = 'GTM-XXXXXXX';
+check($refused($new + ['tagManager' => $gaId]) === [422, 'site-settings', 'tagManager'], 'a container ID not of its form (a measurement ID) is refused, the key named');
+[$status, , $body] = $post('/api/editions/2027/settings', ['settings' => $new + ['analytics' => $gaId, 'tagManager' => $gtmId]]);
+check($status === 422 && ($body['key'] ?? null) === 'tagManager' && str_contains((string) ($body['message'] ?? ''), 'settings.analytics') && json_decode((string) file_get_contents($siteJson), true) === $new, 'with a measurement ID too: refused, naming both, nothing written: ' . json_encode($body));
+[$status, $raw, $body] = $post('/api/editions/2027/settings', ['settings' => $new + ['tagManager' => $gtmId]]);
+check($status === 200 && ($body['settings']['tagManager'] ?? null) === $gtmId && json_decode((string) file_get_contents($siteJson), true) === $new + ['tagManager' => $gtmId], 'an edition keeps it in its site.json: ' . $explain($status, $raw));
+$prepared = (string) file_get_contents($preview . '/2027/index.html');
+check(!str_contains($prepared, 'googletagmanager') && !file_exists($preview . '/2027/_wge/tag-manager.js'), 'being prepared, it is not written');
+[$status, $raw] = $post('/api/editions/2027/visibility', ['visibility' => 'public']);
+$shown = (string) file_get_contents($preview . '/2027/index.html');
+check($status === 200 && str_contains($shown, '<script async src="https://www.googletagmanager.com/gtm.js?id=' . $gtmId . '"></script>') && is_file($preview . '/2027/_wge/tag-manager.js') && !str_contains($shown, 'gtag/js'), 'shown to everyone, the container is loaded, with the site\'s file: ' . $explain($status, $raw));
+[$status] = $post('/api/editions/2027/visibility', ['visibility' => 'noindex']);
+check($status === 200 && !str_contains((string) file_get_contents($preview . '/2027/index.html'), 'googletagmanager') && !file_exists($preview . '/2027/_wge/tag-manager.js'), 'searched away from again: gone, the file with it');
+[$code, , $err] = $cli(['--rebuild'], ['WGE_SITE_TAG_MANAGER' => $gtmId]);
+check($code === 0 && str_contains((string) file_get_contents($root . '/index.html'), 'gtm.js?id=' . $gtmId) && is_file($root . '/_wge/tag-manager.js'), 'the live edition, from the environment: --rebuild writes it: ' . $err);
+[$code, , $err] = $cli(['--rebuild'], ['WGE_SITE_TAG_MANAGER' => $gtmId, 'WGE_SITE_ANALYTICS' => $gaId]);
+check($code === 1 && str_contains($err, 'WGE_SITE_TAG_MANAGER') && str_contains($err, 'WGE_SITE_ANALYTICS'), 'with a measurement ID too, it stops, naming both: ' . trim($err));
+[$code] = $cli(['--rebuild']);
+check($code === 0 && !str_contains((string) file_get_contents($root . '/index.html'), 'googletagmanager') && !file_exists($root . '/_wge/tag-manager.js'), 'without it in the environment: taken away again');
+[$status] = $post('/api/editions/2027/settings', ['settings' => $new]);
+check($status === 200 && json_decode((string) file_get_contents($siteJson), true) === $new, 'and taken away from the edition again (Google Tag Manager)');
 
 // ------------------------------------------------- the theme (editions.md §4, rendering.md §4)
 

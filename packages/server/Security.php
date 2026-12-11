@@ -463,7 +463,7 @@ final class Security
     }
 
     // The editor and the site apart (the advised way), or on one origin; there, whether the operator let
-    // other plugins' scripts and Google Analytics run anyway (standalone.md §8.3), and whether they let
+    // other plugins' scripts, Google Analytics and Google Tag Manager run anyway (standalone.md §8.3), and whether they let
     // people sign in with passkeys anyway ("passkeys", only then: passkey.md §2.4; a site whose address
     // is not given counts as on one origin, as the entry counts it).
     private function sameOriginItem(): array

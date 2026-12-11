@@ -24,6 +24,9 @@
 //                     page) and Google Analytics' measurement ID (G-…, every page): the first edition's;
 //                     the others' are in their site.json. Not written on pages that are not for
 //                     everyone (being prepared, noindex, private) (docs/design/analytics.md)
+//   WGE_SITE_TAG_MANAGER  Google Tag Manager's container ID (GTM-…, every page, as Google Analytics'
+//                     and never with it): the first edition's; the others' in their site.json
+//                     (docs/design/tag-manager.md)
 //   WGE_PREVIEW_DIR, WGE_PREVIEW_URL  where editions being prepared are written and seen, each in a
 //                     folder of its id (docs/design/editions.md §5). Without the folder, each is
 //                     written to WGE_DATA/editions/<id>/site/; without the address, none is linked
@@ -356,7 +359,7 @@ $open = static function (string $dataDir, string $siteDir, ?string $url, \Closur
     // A published page's old address goes on to it by a page put there (redirects.md §6: no .htaccess
     // is written here); not where the server keeps editions, whose folders a switch moves (as site.md
     // §11): Api stops them there, and takes away the pages put before editions were made.
-    $api = new Api($edDb, $siteDir, $format, $renderer, siteUrl: $url, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($edDb, $timeZone), cron: $cron, backups: $backups, design: $design, noForms: true, edition: $said, noindex: $noindex, past: $outer !== null, reserved: $reserved, moved: $moved, verification: $google['verification'] ?? null, analytics: $google['analytics'] ?? null, media: new \WebGenEngine\Server\Media($edDb, $siteDir, static fn (): array => ['icon' => $get('icon'), 'image' => $get('image')]), redirects: new Redirects($edDb));
+    $api = new Api($edDb, $siteDir, $format, $renderer, siteUrl: $url, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($edDb, $timeZone), cron: $cron, backups: $backups, design: $design, noForms: true, edition: $said, noindex: $noindex, past: $outer !== null, reserved: $reserved, moved: $moved, verification: $google['verification'] ?? null, analytics: $google['analytics'] ?? null, tagManager: $google['tagManager'] ?? null, media: new \WebGenEngine\Server\Media($edDb, $siteDir, static fn (): array => ['icon' => $get('icon'), 'image' => $get('image')]), redirects: new Redirects($edDb));
     return [
         'api' => $api,
         'backups' => $backups,
