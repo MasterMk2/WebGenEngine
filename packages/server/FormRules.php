@@ -886,12 +886,12 @@ final class FormRules
         $now = ($this->now)();
         $this->db->exec('BEGIN IMMEDIATE');
         try {
-            [$hour, $day, $all] = $this->counted($now, false);
-            $over = self::over([$hour, $day, $all], $this->limits);
+            [$all, $plugins] = $this->counted($now);
+            $over = self::over($all, $this->limits);
             // A plugin's rule ("<plugin>:<rule>") may take half of each limit at most, the plugins' rules
             // together, so they never leave the site's own rules none (the review of ⑤b, 低-3).
             if ($over === null && str_contains($rule, ':')) {
-                $over = self::over($this->counted($now, true), self::pluginShare($this->limits));
+                $over = self::over($plugins, self::pluginShare($this->limits));
             }
             if ($over !== null) {
                 $this->db->exec('ROLLBACK');
@@ -909,17 +909,29 @@ final class FormRules
 
     /**
      * The drafts of the hour, of the day, and those not looked at yet, each with those being made now
-     * (pending, the hour's): of all the rules, or of the plugins' rules alone ("<plugin>:<rule>").
+     * (pending, the hour's): of all the rules, and of the plugins' rules alone ("<plugin>:<rule>"), read
+     * together (each table once; the second review of ⑤b, 情報).
      *
-     * @return array{0: int, 1: int, 2: int}
+     * @return array{0: array{0: int, 1: int, 2: int}, 1: array{0: int, 1: int, 2: int}}
      */
-    private function counted(int $now, bool $plugins): array
+    private function counted(int $now): array
     {
-        $of = $plugins ? " AND rule LIKE '%:%'" : '';
-        $pending = (int) $this->one("SELECT COUNT(*) FROM rule_runs WHERE action = 'entry' AND state = 'pending' AND at > ?{$of}", [$now - $this->limits['windowMs']]);
-        $hour = $pending + (int) $this->one("SELECT COUNT(*) FROM rule_entries WHERE at > ?{$of}", [$now - $this->limits['windowMs']]);
-        $day = $pending + (int) $this->one("SELECT COUNT(*) FROM rule_entries WHERE at > ?{$of}", [$now - $this->limits['dayMs']]);
-        return [$hour, $day, $pending + $this->unseen($plugins)];
+        $both = "COUNT(*), COALESCE(SUM(rule LIKE '%:%'), 0)";
+        $pending = $this->two("SELECT {$both} FROM rule_runs WHERE action = 'entry' AND state = 'pending' AND at > ?", [$now - $this->limits['windowMs']]);
+        $hour = $this->two("SELECT {$both} FROM rule_entries WHERE at > ?", [$now - $this->limits['windowMs']]);
+        $day = $this->two("SELECT {$both} FROM rule_entries WHERE at > ?", [$now - $this->limits['dayMs']]);
+        // Not looked at: read up to the limit they are held to, no further.
+        $unseen = $this->unseenBoth($this->limits['entries']);
+        return [[$pending[0] + $hour[0], $pending[0] + $day[0], $pending[0] + $unseen[0]], [$pending[1] + $hour[1], $pending[1] + $day[1], $pending[1] + $unseen[1]]];
+    }
+
+    /** @return array{0: int, 1: int} the first two columns of a query's row */
+    private function two(string $sql, array $args): array
+    {
+        $q = $this->db->prepare($sql);
+        $q->execute($args);
+        $row = $q->fetch(PDO::FETCH_NUM) ?: [0, 0];
+        return [(int) $row[0], (int) $row[1]];
     }
 
     /** Which limit the counts reach (the hour's, the day's, all not looked at), or null. @param array{0: int, 1: int, 2: int} $counts */
@@ -942,19 +954,49 @@ final class FormRules
      * The drafts the rules made that no one has looked at yet: not published, not in the bin, and of a
      * data type the site has now. One of a type that is gone (its plugin turned off or deleted) can be
      * neither seen nor deleted, so it is not counted (the review of ⑤b, 中-1); with its type back, it is
-     * seen and counted again. $plugins: those the plugins' rules made only.
+     * seen and counted again.
      */
-    private function unseen(bool $plugins = false): int
+    private function unseen(): int
     {
-        $types = ($this->site)()['data']?->typeIds() ?? [];
-        if ($types === []) {
-            return 0;
+        return $this->unseenBoth(PHP_INT_MAX)[0];
+    }
+
+    /**
+     * The drafts not looked at yet (unseen()), and of them those the plugins' rules made, read once and
+     * up to $cap of them (the limit they are held to: past it, how many more need not be read; below it,
+     * both counts are whole).
+     *
+     * @return array{0: int, 1: int}
+     */
+    private function unseenBoth(int $cap): array
+    {
+        [$where, $args] = self::ofTypes(($this->site)()['data']?->typeIds() ?? []);
+        if ($where === null) {
+            return [0, 0];
         }
-        // The type of data-<type>-<key> (Data::PREFIX): what comes before the second hyphen.
-        $typeOf = "substr(e.page, 6, instr(substr(e.page, 6), '-') - 1)";
-        return (int) $this->one("SELECT COUNT(*) FROM rule_entries e JOIN pages p ON p.id = e.page
-            WHERE p.published IS NULL AND e.page NOT IN (SELECT id FROM deleted_pages)
-            AND {$typeOf} IN (" . implode(', ', array_fill(0, count($types), '?')) . ')' . ($plugins ? " AND e.rule LIKE '%:%'" : ''), array_values($types));
+        return $this->two("SELECT COUNT(*), COALESCE(SUM(rule LIKE '%:%'), 0) FROM (SELECT e.rule FROM rule_entries e JOIN pages p ON p.id = e.page
+            WHERE ({$where}) AND p.published IS NULL AND e.page NOT IN (SELECT id FROM deleted_pages) LIMIT ?)", [...$args, $cap]);
+    }
+
+    /**
+     * The drafts of the types $types among rule_entries, as ranges of their page ids (data-<type>-…, up to
+     * data-<type>.: "." comes after "-"), so that the key's index reads only theirs (the second review of
+     * ⑤b, 情報: an expression on each id read all of the table). [null, []] without types.
+     *
+     * @param list<string> $types
+     * @return array{0: ?string, 1: list<string>}
+     */
+    public static function ofTypes(array $types, string $column = 'e.page'): array
+    {
+        if ($types === []) {
+            return [null, []];
+        }
+        $args = [];
+        foreach ($types as $t) {
+            $args[] = Data::PREFIX . $t . '-';
+            $args[] = Data::PREFIX . $t . '.';
+        }
+        return [implode(' OR ', array_fill(0, count($types), "({$column} >= ? AND {$column} < ?)")), $args];
     }
 
     /** A draft made: its row settled and the draft marked as the rules', in one write. */
@@ -1182,7 +1224,7 @@ final class FormRules
         $made = [];
         // The drafts' limits as reserve() counts them, nothing written.
         // And the plugins' rules' own, against their share (reserve()).
-        [$counts, $pluginCounts] = $this->hasTable() ? [$this->counted(($this->now)(), false), $this->counted(($this->now)(), true)] : [[0, 0, 0], [0, 0, 0]];
+        [$counts, $pluginCounts] = $this->hasTable() ? $this->counted(($this->now)()) : [[0, 0, 0], [0, 0, 0]];
         $pluginMade = 0;
         foreach ($rules as $rule) {
             $applies = ($rule['enabled'] ?? true) === true && $rule['on']['form'] === $form;
