@@ -104,8 +104,47 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-update.php
       - name: Portable SQL tests (statements written for MySQL too give on SQLite what they gave)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-sql-portable.php
+      - name: MySQL layer tests without a server (the reading as strings, every table and statement read)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-db.php
       - name: Entries parse
         run: php -l packages/server/trusted-front.php && php -l packages/server/router.php && php -l packages/server/standalone-entry.php && php -l tools/build-rental.php && php -l tools/build-installer.php && php -l tools/installer.php && php -l tools/build-update.php
+
+  # The MySQL layer against the servers of the rental servers (docs/design/mysql.md §3.8, §7.1): MariaDB
+  # 10.5 and 10.11, MySQL 8.0 (8.0.17 or later: the tag is the newest 8.0) and 8.4. Only test-db.php
+  # for now; the whole set of tests on MySQL is §6, 5. The password is this job's own.
+  mysql:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        db: ['mariadb:10.5', 'mariadb:10.11', 'mysql:8.0', 'mysql:8.4']
+    services:
+      db:
+        image: ${{ matrix.db }}
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only-password
+          MARIADB_ROOT_PASSWORD: ci-only-password
+          MYSQL_DATABASE: wge_test
+          MARIADB_DATABASE: wge_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pci-only-password || mariadb-admin ping -h 127.0.0.1 -pci-only-password"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite, pdo_mysql
+          coverage: none
+          ini-values: opcache.jit=disable, opcache.jit_buffer_size=0
+      - name: MySQL layer tests on ${{ matrix.db }}
+        env:
+          WGE_TEST_MYSQL: '{"host": "127.0.0.1", "port": 3306, "name": "wge_test", "user": "root", "password": "ci-only-password"}'
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-db.php
 
   # The files for a rental server under Apache: what is served and what is refused (standalone.md §8.6).
   apache:

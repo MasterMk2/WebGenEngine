@@ -1,0 +1,455 @@
+<?php
+// Tests for the MySQL layer (MysqlDb.php; docs/design/mysql.md §2, §3, §6 PR 4):
+//   1  SQLite does not go through it: Db::open gives a plain PDO, as before
+//   2  settings.php's database: what is refused and why, never saying its password
+//   3  the reading, as strings: the tables' names prefixed where they stand as tables (not "terms"
+//      the column, not in strings), sqlite_master as the ledger, INSERT OR IGNORE and OR REPLACE,
+//      ON CONFLICT … DO UPDATE, RELEASE, the PRAGMAs, what is refused (ATTACH, DROP, …); and every
+//      SQL string of WebGenEngine's PHP that starts a statement is read without an error
+//   4  the tables: every CREATE TABLE, CREATE INDEX and ADD COLUMN of WebGenEngine's PHP is read
+//      (the tables those of Backups::KEPT and RESTORED), and the rules of §3.3 and §3.4 on some
+//   5  with a server (WGE_TEST_MYSQL: settings.php's database as JSON, the prefix made here; CI's
+//      MariaDB and MySQL): the version and its collation; the pages' tables made through Db::open
+//      and noted in the ledger; a page saved, published and its autosaves pruned through PageStore;
+//      keys, order and counts the same as SQLite's (the same statements run on both); a write
+//      outside a transaction waits for another's lock; a second transaction refused; a table made
+//      inside a transaction (on a second connection) taken back from the ledger by its rollback;
+//      a column added; an index on a long text column; one live edition
+// Usage: php packages/server/test-db.php [--sql]
+//   --sql prints the tables as MySQL makes them (prefix wge_, MariaDB's collation), for a server's
+//   client; nothing is tested.
+
+declare(strict_types=1);
+
+require __DIR__ . '/PageStore.php';
+require __DIR__ . '/MysqlDb.php';
+require __DIR__ . '/Backups.php';
+
+use WebGenEngine\Server\Backups;
+use WebGenEngine\Server\Db;
+use WebGenEngine\Server\MysqlDb;
+use WebGenEngine\Server\MysqlSql;
+use WebGenEngine\Server\PageStore;
+
+set_error_handler(static function (int $no, string $message, string $file, int $line): bool {
+    throw new ErrorException($message, 0, $no, $file, $line);
+});
+
+$failures = [];
+$passed = 0;
+$info = [];
+
+function check(bool $ok, string $what): void
+{
+    global $failures, $passed;
+    if ($ok) {
+        $passed++;
+    } else {
+        $failures[] = $what;
+    }
+}
+
+/** The message of what $run throws, or null when it throws nothing. */
+function thrown(\Closure $run): ?string
+{
+    try {
+        $run();
+    } catch (\Throwable $e) {
+        return $e->getMessage();
+    }
+    return null;
+}
+
+/**
+ * The SQL strings of WebGenEngine's PHP (not its tests), as written: [file, line, text]. Strings
+ * with "$" in double quotes are left out (they are put together at run time).
+ *
+ * @return list<array{0: string, 1: int, 2: string}>
+ */
+function sqlStrings(): array
+{
+    $out = [];
+    foreach (glob(__DIR__ . '/*.php') ?: [] as $file) {
+        if (str_starts_with(basename($file), 'test')) {
+            continue;
+        }
+        foreach (token_get_all((string) file_get_contents($file)) as $t) {
+            if (!is_array($t) || $t[0] !== T_CONSTANT_ENCAPSED_STRING) {
+                continue;
+            }
+            $raw = $t[1];
+            $text = $raw[0] === "'"
+                ? strtr(substr($raw, 1, -1), ['\\\\' => '\\', "\\'" => "'"])
+                : stripcslashes(substr($raw, 1, -1));
+            $out[] = [basename($file), $t[2], $text];
+        }
+    }
+    return $out;
+}
+
+/** @return list<string> the statements of WebGenEngine's PHP that $pattern begins */
+function statementsLike(string $pattern): array
+{
+    return array_values(array_map(static fn (array $s): string => $s[2], array_filter(sqlStrings(), static fn (array $s): bool => preg_match($pattern, $s[2]) === 1)));
+}
+
+$squash = static fn (string $s): string => trim((string) preg_replace('/\s+/', ' ', $s));
+
+// ------------------------------------------------- --sql: the tables as MySQL makes them
+
+if (($argv[1] ?? '') === '--sql') {
+    $types = [];
+    echo "SET SESSION sql_mode = '" . MysqlSql::SQL_MODE . "';\nSET FOREIGN_KEY_CHECKS = 0;\n";
+    foreach (array_unique(statementsLike('/^\s*CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+[a-z_]+\s*\(/i')) as $sql) {
+        [$name, $create, $columns] = MysqlSql::createTable($sql, 'wge_', MysqlSql::COLLATION_MARIADB);
+        if (!isset($types[$name])) {
+            $types[$name] = $columns;
+            echo $create, ";\n";
+        }
+    }
+    foreach (array_unique(statementsLike('/^\s*CREATE\s+(UNIQUE\s+)?INDEX\s/i')) as $sql) {
+        $index = MysqlSql::createIndex($sql);
+        foreach (MysqlSql::indexStatements($index, 'wge_', $types[$index['table']] ?? []) as $statement) {
+            echo $statement, ";\n";
+        }
+    }
+    foreach (array_unique(statementsLike('/^\s*ALTER\s+TABLE\s+[a-z_]+\s+ADD\s+COLUMN\s/i')) as $sql) {
+        [$table, $column, $alter] = MysqlSql::addColumn($sql, 'wge_', MysqlSql::COLLATION_MARIADB);
+        if (!isset($types[$table][$column])) {
+            echo $alter, ";\n";
+        }
+    }
+    exit(0);
+}
+
+// ------------------------------------------------- part 1: SQLite does not go through the layer
+
+$tmp = sys_get_temp_dir() . '/wge-test-db-' . bin2hex(random_bytes(4));
+mkdir($tmp);
+$sqlite = Db::open($tmp);
+check(get_class($sqlite) === PDO::class && is_file($tmp . '/wge.sqlite'), 'SQLite: Db::open gives a plain PDO on wge.sqlite, as before (' . get_class($sqlite) . ')');
+check((int) $sqlite->query('PRAGMA busy_timeout')->fetchColumn() === Db::BUSY_MS && (int) $sqlite->query('PRAGMA foreign_keys')->fetchColumn() === 1, 'SQLite: the busy timeout and the foreign keys as before');
+check(Db::databaseProblem(null) === null && str_contains(Db::NOT_YET, 'database'), 'settings.php without a database: SQLite; the entry\'s words for one while MySQL is not ready');
+$sqlite = null;
+
+// ------------------------------------------------- part 2: settings.php's database
+
+$good = ['driver' => 'mysql', 'host' => 'localhost', 'port' => 3306, 'name' => 'example_wge', 'user' => 'example_wge', 'password' => 'change-me', 'prefix' => 'wge_'];
+check(MysqlDb::problem($good) === null && Db::databaseProblem($good) === null, 'MySQL\'s settings as mysql.md §3.1 has them are taken');
+check(MysqlDb::problem(array_diff_key($good, ['port' => 1, 'prefix' => 1])) === null, 'the port and the prefix may be left out');
+foreach ([
+    'not an array' => 'mysql://example',
+    'a key it does not know' => $good + ['charset' => 'utf8'],
+    'another driver' => ['driver' => 'pgsql'] + $good,
+    'no host' => array_diff_key($good, ['host' => 1]),
+    'a name with ";"' => ['name' => 'a;b'] + $good,
+    'no user' => ['user' => ''] + $good,
+    'a password not a string' => ['password' => 12] + $good,
+    'a port out of range' => ['port' => 70000] + $good,
+    'a port as a string' => ['port' => '3306'] + $good,
+    'a prefix with a capital' => ['prefix' => 'Wge_'] + $good,
+    'a prefix without "_"' => ['prefix' => 'wge'] + $good,
+    'a prefix too long' => ['prefix' => 'abcdefghijklm_'] + $good,
+] as $what => $settings) {
+    $problem = Db::databaseProblem($settings);
+    check(is_string($problem) && str_starts_with($problem, 'settings.php: database') && !str_contains($problem, 'change-me'), "refused, saying why and not the password: {$what} (" . ($problem ?? 'taken') . ')');
+}
+check(str_contains((string) thrown(static fn () => Db::open($tmp, ['driver' => 'mysql'] + $good + ['x' => 1])), 'does not know'), 'Db::open refuses settings refused');
+
+// ------------------------------------------------- part 3: the reading, as strings
+
+$cases = [
+    // [what, SQLite's SQL, MySQL's, kind]
+    ['tables after FROM and JOIN, aliases kept, a subquery\'s table', "SELECT p.id, v.source FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published WHERE p.id LIKE ? ESCAPE '!' AND p.id NOT IN (SELECT id FROM deleted_pages)",
+        "SELECT p.id, v.source FROM wge_pages p JOIN wge_versions v ON v.page = p.id AND v.id = p.published WHERE p.id LIKE ? ESCAPE '!' AND p.id NOT IN (SELECT id FROM wge_deleted_pages)", 'read'],
+    ['sqlite_master is the ledger; a table\'s name in a string is not touched', "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schedules'",
+        "SELECT 1 FROM wge__master WHERE type = 'table' AND name = 'schedules'", 'read'],
+    ['the ledger asked for two tables in strings', "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('terms', 'post_terms')",
+        "SELECT COUNT(*) FROM wge__master WHERE type = 'table' AND name IN ('terms', 'post_terms')", 'read'],
+    ['INSERT OR REPLACE: REPLACE; the column terms (also a table) not touched', 'INSERT OR REPLACE INTO wp_import_items (source, page, run, wp_id, kind, terms, sha256) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        'REPLACE INTO wge_wp_import_items (source, page, run, wp_id, kind, terms, sha256) VALUES (?, ?, ?, ?, ?, ?, ?)', 'write'],
+    ['the column terms read from its table', 'SELECT terms FROM wp_import_items WHERE source = ?', 'SELECT terms FROM wge_wp_import_items WHERE source = ?', 'read'],
+    ['the table terms', 'SELECT id, kind, name, slug FROM terms WHERE kind = ? ORDER BY name', 'SELECT id, kind, name, slug FROM wge_terms WHERE kind = ? ORDER BY name', 'read'],
+    ['INSERT OR IGNORE: an INSERT, a duplicate key being nothing inserted', 'INSERT OR IGNORE INTO svc_nonces (nonce, at) VALUES (?, ?)', 'INSERT INTO wge_svc_nonces (nonce, at) VALUES (?, ?)', 'ignore'],
+    ['ON CONFLICT … DO UPDATE: excluded as VALUES(), the table as a qualifier', "INSERT INTO page_meta (id, title, date, description, path) VALUES (?, ?, ?, COALESCE(?, ''), ?) ON CONFLICT(id) DO UPDATE SET title = excluded.title, date = excluded.date, description = COALESCE(?, page_meta.description), path = COALESCE(?, page_meta.path)",
+        "INSERT INTO wge_page_meta (id, title, date, description, path) VALUES (?, ?, ?, COALESCE(?, ''), ?) ON DUPLICATE KEY UPDATE title = VALUES(title), date = VALUES(date), description = COALESCE(?, wge_page_meta.description), path = COALESCE(?, wge_page_meta.path)", 'write'],
+    ['ON CONFLICT of two columns, a column kept', 'INSERT INTO login_devices (token_hash, user, first_at, last_at, kind, session) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(token_hash, user) DO UPDATE SET last_at = excluded.last_at, kind = excluded.kind, session = COALESCE(excluded.session, session)',
+        'INSERT INTO wge_login_devices (token_hash, user, first_at, last_at, kind, session) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE last_at = VALUES(last_at), kind = VALUES(kind), session = COALESCE(VALUES(session), session)', 'write'],
+    ['UPDATE … SET … (SELECT … FROM …)', 'UPDATE page_lang SET based_on = (SELECT published FROM pages WHERE id = ?) WHERE id = ?', 'UPDATE wge_page_lang SET based_on = (SELECT published FROM wge_pages WHERE id = ?) WHERE id = ?', 'write'],
+    ['a derived table of the same table (mysql.md §1.3)', 'DELETE FROM cron_runs WHERE rowid NOT IN (SELECT k FROM (SELECT rowid AS k FROM cron_runs ORDER BY started_at DESC, rowid DESC LIMIT 100) AS keep)',
+        'DELETE FROM wge_cron_runs WHERE rowid NOT IN (SELECT k FROM (SELECT rowid AS k FROM wge_cron_runs ORDER BY started_at DESC, rowid DESC LIMIT 100) AS keep)', 'write'],
+    ['"of", a name in double quotes, not a table', 'SELECT lang, "of", based_on FROM page_lang WHERE "of" = ? AND lang = ?', 'SELECT lang, "of", based_on FROM wge_page_lang WHERE "of" = ? AND lang = ?', 'read'],
+    ['LEFT JOIN, NOT LIKE, a string with a table\'s name', "SELECT COUNT(*) FROM pages p LEFT JOIN page_meta m ON m.id = p.id WHERE p.id != 'top' AND p.id NOT LIKE 'part-%' AND m.title <> 'pages'",
+        "SELECT COUNT(*) FROM wge_pages p LEFT JOIN wge_page_meta m ON m.id = p.id WHERE p.id != 'top' AND p.id NOT LIKE 'part-%' AND m.title <> 'pages'", 'read'],
+    ['a table named in double quotes', 'DELETE FROM "pages" WHERE id = ?', 'DELETE FROM wge_pages WHERE id = ?', 'write'],
+    ['BEGIN IMMEDIATE', 'BEGIN IMMEDIATE', 'BEGIN IMMEDIATE', 'begin'],
+    ['COMMIT', 'COMMIT', 'COMMIT', 'commit'],
+    ['ROLLBACK', 'ROLLBACK', 'ROLLBACK', 'rollback'],
+    ['ROLLBACK TO a savepoint, as it is', 'ROLLBACK TO taxonomy', 'ROLLBACK TO taxonomy', 'savepoint'],
+    ['RELEASE alone: RELEASE SAVEPOINT (MySQL needs it)', 'RELEASE taxonomy', 'RELEASE SAVEPOINT taxonomy', 'savepoint'],
+    ['RELEASE SAVEPOINT, as it is', 'RELEASE SAVEPOINT wp_terms', 'RELEASE SAVEPOINT wp_terms', 'savepoint'],
+];
+foreach ($cases as [$what, $sql, $mysql, $kind]) {
+    [$got, $gotKind] = MysqlSql::statement($sql, 'wge_');
+    check($got === $mysql && $gotKind === $kind, "{$what}: {$gotKind} {$got}");
+}
+foreach ([
+    'ATTACH DATABASE ? AS wgebk', 'DETACH DATABASE wgebk', 'VACUUM', 'DROP TABLE pages', 'WITH x AS (SELECT 1) SELECT * FROM x',
+    'INSERT INTO pages (id) VALUES (?) ON CONFLICT(id) DO NOTHING', 'PRAGMA journal_mode', 'PRAGMA quick_check',
+] as $sql) {
+    check(thrown(static fn () => MysqlSql::statement($sql, 'wge_') && MysqlSql::pragma($sql, 'wge_')) !== null, "refused for MySQL: {$sql}");
+}
+foreach ([
+    ['PRAGMA foreign_keys = ON', ['exec', 'SET FOREIGN_KEY_CHECKS = 1']],
+    ['PRAGMA foreign_keys = OFF', ['exec', 'SET FOREIGN_KEY_CHECKS = 0']],
+    ['PRAGMA foreign_keys', ['query', 'SELECT @@FOREIGN_KEY_CHECKS AS foreign_keys']],
+    ['PRAGMA busy_timeout = 5000', ['exec', 'SET SESSION innodb_lock_wait_timeout = 5']],
+    ['PRAGMA busy_timeout = 300', ['exec', 'SET SESSION innodb_lock_wait_timeout = 1']],
+] as [$sql, $expected]) {
+    check(MysqlSql::pragma($sql, 'wge_') === $expected, "{$sql}: " . implode(' ', MysqlSql::pragma($sql, 'wge_')));
+}
+[$form, $columns] = MysqlSql::pragma('PRAGMA table_info("page_meta")', 'wge_');
+check($form === 'query' && str_contains($columns, "TABLE_NAME = 'wge_page_meta'") && str_contains($columns, 'COLUMN_NAME AS name'), 'PRAGMA table_info: the columns\' names from information_schema, as "name"');
+check(MysqlSql::statement('SELECT * FROM pages', 'site2_')[0] === 'SELECT * FROM site2_pages', 'another prefix');
+$read = 0;
+$refused = [];
+foreach (sqlStrings() as [$file, $line, $text]) {
+    if (preg_match('/^\s*(SELECT|INSERT|UPDATE|DELETE|REPLACE|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)\b/i', $text) !== 1) {
+        continue;
+    }
+    if (str_starts_with(basename($file), 'Backups') && preg_match('/\b(main|wgebk)\./', $text) === 1) {
+        continue; // SQLite's copies of a backup (mysql.md §4.2: another form on MySQL)
+    }
+    $problem = thrown(static fn () => MysqlSql::statement($text, 'wge_'));
+    $problem === null ? $read++ : $refused[] = "{$file}:{$line} {$problem}";
+}
+check($read > 600 && $refused === [], "every statement of WebGenEngine's PHP is read ({$read}): " . implode('; ', array_slice($refused, 0, 5)));
+$info[] = "statements of WebGenEngine's PHP read: {$read}";
+
+// ------------------------------------------------- part 4: the tables
+
+$tables = [];
+foreach (statementsLike('/^\s*CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+[a-z_]+\s*\(/i') as $sql) {
+    $problem = thrown(static function () use ($sql, &$tables): void {
+        [$name, $create, $types] = MysqlSql::createTable($sql, 'wge_', MysqlSql::COLLATION_MYSQL);
+        $tables[$name] ??= [$create, $types];
+    });
+    check($problem === null, 'a CREATE TABLE read: ' . ($problem ?? substr($squash($sql), 0, 60)));
+}
+$listed = [...Backups::KEPT, ...Backups::RESTORED];
+sort($listed);
+$readTables = array_keys($tables);
+sort($readTables);
+check($readTables === $listed, 'every table WebGenEngine makes is read, as Backups::KEPT and RESTORED name them (' . count($readTables) . '): ' . implode(', ', array_diff($listed, $readTables)) . ' / ' . implode(', ', array_diff($readTables, $listed)));
+$info[] = 'tables read: ' . count($readTables);
+$indexes = [];
+foreach (statementsLike('/^\s*CREATE\s+(UNIQUE\s+)?INDEX\s/i') as $sql) {
+    $problem = thrown(static function () use ($sql, &$indexes, $tables): void {
+        $index = MysqlSql::createIndex($sql);
+        $indexes[$index['name']] = MysqlSql::indexStatements($index, 'wge_', $tables[$index['table']][1] ?? []);
+    });
+    check($problem === null, 'a CREATE INDEX read: ' . ($problem ?? substr($squash($sql), 0, 60)));
+}
+check(count($indexes) >= 9, 'the indexes: ' . count($indexes) . ' (9 when this was written)');
+$added = 0;
+foreach (statementsLike('/^\s*ALTER\s+TABLE\s+[a-z_]+\s+ADD\s+COLUMN\s/i') as $sql) {
+    $problem = thrown(static fn () => MysqlSql::addColumn($sql, 'wge_', MysqlSql::COLLATION_MYSQL));
+    check($problem === null, 'an ADD COLUMN read: ' . ($problem ?? substr($squash($sql), 0, 60)));
+    $added++;
+}
+check($added >= 4, "the columns added when a table is opened: {$added}");
+$table = static fn (string $name): string => $squash($tables[$name][0] ?? '');
+check(str_contains($table('pages'), '"id" VARCHAR(255) PRIMARY KEY') && str_contains($table('pages'), '"draft_source" LONGTEXT NOT NULL') && str_contains($table('pages'), '"draft_revision" BIGINT NOT NULL') && str_ends_with($table('pages'), 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin'), 'pages: a text key VARCHAR(255), text LONGTEXT, INTEGER BIGINT, utf8mb4 and the binary NO PAD collation: ' . $table('pages'));
+check(str_contains($table('versions'), 'PRIMARY KEY ("page", "id")') && str_contains($table('versions'), 'FOREIGN KEY ("page") REFERENCES "wge_pages" ("id")'), 'versions: the composite key, REFERENCES as the table\'s foreign key');
+check(str_contains($table('sessions'), 'FOREIGN KEY ("user") REFERENCES "wge_users" ("name") ON DELETE CASCADE'), 'sessions: ON DELETE CASCADE kept');
+check(str_contains($table('users'), "CHECK (role IN ('admin', 'editor', 'writer'))") && str_contains($table('users'), '"disabled" BIGINT NOT NULL DEFAULT 0'), 'users: CHECK kept, an INTEGER default as it is');
+check(str_contains($table('design_draft'), '"id" BIGINT NOT NULL PRIMARY KEY CHECK (id = 1)') && !str_contains($table('design_draft'), 'AUTO_INCREMENT'), 'design_draft: a row of its own, no AUTO_INCREMENT beside its CHECK (error 1901)');
+check(str_contains($table('form_notices'), '"id" BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY') && !str_contains($table('form_notices'), 'AUTOINCREMENT '), 'form_notices: AUTOINCREMENT as AUTO_INCREMENT');
+check(str_contains($table('cron_runs'), '"rowid" BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY'), 'cron_runs, the one table with no key: a rowid, as SQLite\'s');
+check(str_contains($table('page_meta'), "\"description\" LONGTEXT NOT NULL DEFAULT ('')"), 'a text default as an expression (MySQL 8.0.13 and later)');
+check(str_contains($table('site_files'), '"path" VARCHAR(768) PRIMARY KEY'), 'site_files: a path of 768 characters (3,072 bytes, §3.4)');
+check(str_contains($table('redirects'), '"from_path" VARCHAR(1000) NOT NULL') && str_contains($table('redirects'), '"from_path_key" BINARY(32) AS (UNHEX(SHA2("from_path", 256))) STORED') && str_contains($table('redirects'), 'UNIQUE KEY "from_path_key" ("from_path_key")'), 'redirects: an old address of 1,000 bytes, unique by its SHA-256');
+check(str_contains($table('wp_import_items'), '"source" LONGTEXT NOT NULL') && str_contains($table('wp_import_items'), 'UNIQUE KEY "source_key"') && !str_contains($table('wp_import_items'), 'PRIMARY KEY'), 'wp_import_items: a guid of 2,048 characters, unique by its SHA-256 (no generated primary key, error 1903)');
+check(str_contains($table('passkeys'), '"credential" VARCHAR(1400) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE'), 'passkeys: a credential\'s id in ASCII');
+check(str_contains($table('page_lang'), '"of" VARCHAR(255) NOT NULL') && str_contains($table('page_lang'), 'FOREIGN KEY ("of") REFERENCES "wge_pages" ("id")'), 'page_lang: "of" a key, referring to pages');
+check(($indexes['editions_one_live'] ?? []) === ['ALTER TABLE "wge_editions" ADD COLUMN "editions_one_live" TINYINT AS (CASE WHEN "state" = \'live\' THEN 1 END) STORED, ADD UNIQUE KEY "editions_one_live" ("editions_one_live")'], 'one live edition: a generated column and a unique key in place of the partial index');
+check(($indexes['login_attempts_name'] ?? []) === ['ALTER TABLE "wge_login_attempts" MODIFY COLUMN "name" VARCHAR(255) NOT NULL', 'CREATE INDEX "login_attempts_name" ON "wge_login_attempts" ("name", "at")'], 'an index on a text column: VARCHAR first (no index on LONGTEXT)');
+check(($indexes['sessions_user'] ?? []) === ['CREATE INDEX "sessions_user" ON "wge_sessions" ("user")'], 'an index on a key column as it is');
+[$t, $c, $alter] = MysqlSql::addColumn("ALTER TABLE page_meta ADD COLUMN description TEXT NOT NULL DEFAULT ''", 'wge_', MysqlSql::COLLATION_MYSQL);
+check([$t, $c, $alter] === ['page_meta', 'description', 'ALTER TABLE "wge_page_meta" ADD COLUMN "description" LONGTEXT NOT NULL DEFAULT (\'\')'], 'ADD COLUMN: ' . $alter);
+check(thrown(static fn () => MysqlSql::createTable('CREATE TABLE t (x REAL)', 'wge_', MysqlSql::COLLATION_MYSQL)) !== null, 'a column of a type the code does not use is refused');
+check(MysqlDb::serverOf('11.8.3-MariaDB-ubu2404') === [true, MysqlSql::COLLATION_MARIADB] && MysqlDb::serverOf('10.5.27-MariaDB') === [true, MysqlSql::COLLATION_MARIADB] && MysqlDb::serverOf('8.0.17') === [false, MysqlSql::COLLATION_MYSQL] && MysqlDb::serverOf('8.4.3') === [false, MysqlSql::COLLATION_MYSQL], 'the collation by the server (§7.1)');
+foreach (['8.0.16', '5.7.44-log', '10.4.34-MariaDB', '10.3.39-MariaDB'] as $old) {
+    check(str_contains((string) thrown(static fn () => MysqlDb::serverOf($old)), 'MySQL 8.0.17 or later, or MariaDB 10.5 or later'), "a server too old is refused: {$old}");
+}
+
+// ------------------------------------------------- part 5: with a server
+
+$given = getenv('WGE_TEST_MYSQL');
+if (!is_string($given) || $given === '') {
+    $info[] = 'part 5 not run: no server (WGE_TEST_MYSQL)';
+} elseif (!in_array('mysql', PDO::getAvailableDrivers(), true)) {
+    check(false, 'part 5: WGE_TEST_MYSQL is given, but PHP has no pdo_mysql');
+} else {
+    $settings = json_decode($given, true, 4, JSON_THROW_ON_ERROR) + ['driver' => 'mysql'];
+    $settings['prefix'] = 't' . bin2hex(random_bytes(3)) . '_';
+    $p = $settings['prefix'];
+    // The prefix in a LIKE, its "_" not a wildcard.
+    $like = str_replace('_', '\\_', $p) . '%';
+    // The service may still be starting.
+    $db = null;
+    for ($try = 0; $db === null; $try++) {
+        try {
+            $db = Db::open($tmp, $settings);
+        } catch (\PDOException $e) {
+            if ($try >= 30) {
+                throw $e;
+            }
+            usleep(1_000_000);
+        }
+    }
+    check($db instanceof MysqlDb, 'Db::open with MySQL\'s settings: MysqlDb');
+    $info[] = 'server: ' . $db->server() . ', collation ' . $db->collation() . ', prefix ' . $p;
+    check($db->collation() === (str_contains(strtolower($db->server()), 'mariadb') ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin'), 'the collation for the server');
+    $made = $db->query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN);
+    check($made === ['deleted_pages', 'page_meta', 'pages', 'site_files', 'versions'], 'the pages\' tables made and noted in the ledger, read as sqlite_master: ' . implode(', ', $made));
+    $physical = $db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE '{$like}'")->fetchColumn();
+    check((int) $physical === 7, "the tables on the server: the pages' 5, the ledger and the lock ({$physical})");
+    $columns = array_column($db->query('PRAGMA table_info(page_meta)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+    check(in_array('description', $columns, true) && in_array('path', $columns, true), 'page_meta\'s columns, path added as the code adds it (PRAGMA table_info, ALTER TABLE): ' . implode(', ', $columns));
+    check((int) $db->query('PRAGMA foreign_keys')->fetchColumn() === 1, 'foreign keys on');
+    $again = Db::open($tmp, $settings);
+    check($again->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'")->fetchColumn() == 5, 'opened again: nothing made twice');
+    $again = null;
+
+    // A page through PageStore: saved, autosaves pruned (keepAuto 2), published, a stale save refused.
+    $clock = 1_765_400_000_000;
+    $store = new PageStore($db, 'top', static function () use (&$clock): int {
+        return $clock += 1000;
+    }, 0, 2);
+    $store->load('<p>a</p>');
+    $revision = 0;
+    foreach (['b', 'c', 'd', 'e'] as $letter) {
+        $saved = $store->saveDraft("<p>{$letter}</p>", $revision);
+        $revision = $saved['revision'] ?? -1;
+    }
+    $published = $store->publish($revision);
+    $kinds = array_count_values(array_column($store->listVersions(), 'kind'));
+    check(($published['ok'] ?? false) && $store->publishedSource() === '<p>e</p>' && ($kinds['auto'] ?? 0) === 2 && ($kinds['publish'] ?? 0) === 1, 'PageStore on MySQL: saved, the newest 2 autosaves kept, published (' . json_encode($kinds) . ')');
+    check(($store->saveDraft('<p>x</p>', 1)['reason'] ?? null) === 'conflict', 'a save from an old revision is a conflict');
+
+    // The same statements on SQLite and on MySQL: the same answers.
+    $both = static function (PDO $on): array {
+        $out = [];
+        $on->exec('CREATE TABLE IF NOT EXISTS t_keys (k TEXT PRIMARY KEY, v TEXT, n INTEGER NOT NULL DEFAULT 0)');
+        foreach (['a', 'a ', 'A', 'b', 'あ', '😀'] as $k) {
+            $on->prepare('INSERT INTO t_keys (k, v) VALUES (?, ?)')->execute([$k, $k]);
+        }
+        $out['order'] = array_map('bin2hex', $on->query('SELECT k FROM t_keys ORDER BY k')->fetchAll(PDO::FETCH_COLUMN));
+        $out['a'] = $on->query("SELECT COUNT(*) FROM t_keys WHERE v = 'a'")->fetchColumn();
+        // A lower-case mark on lower-case keys, as the code's LIKEs are (mysql.md §1.2: SQLite's LIKE
+        // is blind to ASCII case, a binary collation's is not).
+        $out['like'] = $on->query("SELECT COUNT(*) FROM t_keys WHERE k LIKE 'b%'")->fetchColumn();
+        $ignore = $on->prepare('INSERT OR IGNORE INTO t_keys (k, v) VALUES (?, ?)');
+        $ignore->execute(['a', 'again']);
+        $out['ignored'] = $ignore->rowCount();
+        $ignore->execute(['c', 'c']);
+        $out['inserted'] = $ignore->rowCount();
+        $out['exec ignored'] = $on->exec("INSERT OR IGNORE INTO t_keys (k, v) VALUES ('b', 'again')");
+        $same = $on->prepare('UPDATE t_keys SET v = ? WHERE k = ?');
+        $same->execute(['b', 'b']);
+        $out['update same'] = $same->rowCount();
+        $on->prepare('INSERT INTO t_keys (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, n = t_keys.n + 1')->execute(['b', 'upserted']);
+        $on->prepare('INSERT OR REPLACE INTO t_keys (k, v) VALUES (?, ?)')->execute(['c', 'replaced']);
+        $out['rows'] = $on->query('SELECT k, v, n FROM t_keys ORDER BY k')->fetchAll(PDO::FETCH_NUM);
+        $out['rows'] = array_map(static fn (array $r): array => [bin2hex((string) $r[0]), (string) $r[1], (int) $r[2]], $out['rows']);
+        $out['counts'] = [(int) $out['a'], (int) $out['like'], (int) $out['ignored'], (int) $out['inserted'], (int) $out['exec ignored'], (int) $out['update same']];
+        unset($out['a'], $out['like'], $out['ignored'], $out['inserted'], $out['exec ignored'], $out['update same']);
+        return $out;
+    };
+    $lite = $both(Db::connect('sqlite::memory:'));
+    $mine = $both($db);
+    check($lite === $mine, 'the same statements, the same answers as SQLite (keys with trailing spaces and case apart, byte order, LIKE, OR IGNORE and its counts, the count of an UPDATE that changes nothing, ON CONFLICT, OR REPLACE): ' . json_encode(['sqlite' => $lite, 'mysql' => $mine], JSON_UNESCAPED_UNICODE));
+    check(str_contains((string) thrown(static fn () => $db->prepare('INSERT OR IGNORE INTO t_keys (k, v) VALUES (?, ?)')->execute([str_repeat('x', 300), 'long'])), '1406'), 'INSERT OR IGNORE of a key too long: an error, not a value cut (MySQL\'s INSERT IGNORE would cut it)');
+    check(thrown(static fn () => $db->prepare('INSERT OR IGNORE INTO t_keys (k, v, n) VALUES (?, ?, ?)')->execute(['z', 'z', null])) !== null, 'INSERT OR IGNORE of a NULL where it is not taken: an error, not 0');
+
+    // One writer at a time: a write outside a transaction waits for another's lock.
+    $other = new MysqlDb($settings);
+    $other->exec('PRAGMA busy_timeout = 1000');
+    $db->exec('BEGIN IMMEDIATE');
+    $started = microtime(true);
+    $waited = thrown(static fn () => $other->exec("INSERT INTO t_keys (k, v) VALUES ('w', 'w')"));
+    $ms = (int) ((microtime(true) - $started) * 1000);
+    check($waited !== null && str_contains($waited, '1205') && $ms >= 800, "a write outside a transaction waits for the lock another holds, then gives up ({$ms} ms): " . ($waited ?? 'it did not wait'));
+    check((int) $other->query("SELECT COUNT(*) FROM t_keys WHERE k = 'a'")->fetchColumn() === 1, 'reading does not wait');
+    check(str_contains((string) thrown(static fn () => $db->exec('BEGIN IMMEDIATE')), 'open already'), 'a second transaction on one connection is refused (MySQL would commit the first)');
+    $db->exec('COMMIT');
+    check($other->exec("INSERT INTO t_keys (k, v) VALUES ('w', 'w')") === 1, 'after the commit, the write goes through');
+
+    // A table made inside a transaction: on a second connection, noted in the transaction.
+    $hasChild = static fn (PDO $on): int => (int) $on->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 't_child'")->fetchColumn();
+    $db->exec('BEGIN IMMEDIATE');
+    $db->exec("UPDATE pages SET draft_saved_at = draft_saved_at WHERE id = 'top'");
+    $madeIn = thrown(static fn () => $db->exec('CREATE TABLE IF NOT EXISTS t_child (id INTEGER PRIMARY KEY, page TEXT NOT NULL REFERENCES pages(id))'));
+    check($madeIn === null, 'a table referring to pages made inside a transaction that wrote pages (a second connection): ' . ($madeIn ?? 'made'));
+    if ($madeIn === null) {
+        $db->exec("INSERT INTO t_child (page) VALUES ('top')");
+        check($hasChild($db) === 1, 'inside the transaction, the table is there');
+        $db->exec('ROLLBACK');
+        check($hasChild($db) === 0 && $hasChild($other) === 0, 'rolled back: the table is not there for the code, as on SQLite');
+        $db->exec('CREATE TABLE IF NOT EXISTS t_child (id INTEGER PRIMARY KEY, page TEXT NOT NULL REFERENCES pages(id))');
+        check($hasChild($db) === 1 && (int) $db->query('SELECT COUNT(*) FROM t_child')->fetchColumn() === 0, 'made again outside: there, and empty');
+        check(thrown(static fn () => $db->exec("INSERT INTO t_child (page) VALUES ('nobody')")) !== null, 'its foreign key holds');
+    } else {
+        $db->exec('ROLLBACK');
+    }
+    // Known to fail on InnoDB, told here rather than tested: a table made inside a transaction that
+    // has read already (its snapshot is older than the table) cannot be read in it (error 1412). The
+    // code does so once (Reviews::request); making every table when the database is first opened
+    // (mysql.md §2.4, with the table catalog, §6 3) takes this away.
+    $db->exec('BEGIN IMMEDIATE');
+    $db->query("SELECT COUNT(*) FROM pages WHERE id = 'top'")->fetchColumn();
+    $db->exec('CREATE TABLE IF NOT EXISTS t_late (id INTEGER PRIMARY KEY, note TEXT)');
+    $late = thrown(static fn () => $db->query('SELECT COUNT(*) FROM t_late')->fetchColumn());
+    $db->exec('ROLLBACK');
+    $info[] = 'a table made inside a transaction that had read, read in it: ' . ($late ?? 'read');
+
+    // A column added, an index on a text column, one live edition.
+    $db->exec('ALTER TABLE t_keys ADD COLUMN note TEXT');
+    $db->exec('ALTER TABLE t_keys ADD COLUMN note TEXT');
+    check(in_array('note', array_column($db->query('PRAGMA table_info(t_keys)')->fetchAll(PDO::FETCH_ASSOC), 'name'), true), 'ADD COLUMN, twice as the code may: once');
+    $db->exec('CREATE TABLE IF NOT EXISTS t_attempts (id INTEGER PRIMARY KEY, name TEXT NOT NULL, at INTEGER NOT NULL)');
+    $db->exec('CREATE INDEX IF NOT EXISTS t_attempts_name ON t_attempts (name, at)');
+    $db->exec('CREATE INDEX IF NOT EXISTS t_attempts_name ON t_attempts (name, at)');
+    check((int) $db->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 't_attempts_name'")->fetchColumn() === 1, 'an index on a text column made (VARCHAR first), noted once');
+    $db->exec("CREATE TABLE IF NOT EXISTS t_editions (id TEXT PRIMARY KEY, state TEXT NOT NULL CHECK (state IN ('live', 'preparing', 'past')))");
+    $db->exec("CREATE UNIQUE INDEX IF NOT EXISTS t_editions_one_live ON t_editions (state) WHERE state = 'live'");
+    $db->exec("INSERT INTO t_editions (id, state) VALUES ('a', 'live'), ('b', 'preparing'), ('c', 'preparing')");
+    check(thrown(static fn () => $db->exec("UPDATE t_editions SET state = 'live' WHERE id = 'b'")) !== null, 'one live edition: a second one is refused');
+    check(thrown(static fn () => $db->exec("UPDATE t_editions SET state = 'bad' WHERE id = 'b'")) !== null, 'CHECK holds');
+
+    // Away with this run's tables.
+    $other = null;
+    $db = null;
+    $clean = new PDO('mysql:host=' . $settings['host'] . ';port=' . (int) ($settings['port'] ?? 3306) . ';dbname=' . $settings['name'], (string) $settings['user'], (string) $settings['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $clean->exec('SET FOREIGN_KEY_CHECKS = 0');
+    $names = $clean->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE '{$like}'")->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($names as $name) {
+        $clean->exec('DROP TABLE `' . $name . '`');
+    }
+    $info[] = 'tables of this run dropped: ' . count($names);
+}
+
+foreach (glob($tmp . '/*') ?: [] as $file) {
+    unlink($file);
+}
+rmdir($tmp);
+
+foreach ($info as $line) {
+    echo "  {$line}\n";
+}
+foreach ($failures as $f) {
+    echo "FAIL {$f}\n";
+}
+echo 'php ' . PHP_VERSION . " (db): {$passed} passed, " . count($failures) . " failed\n";
+exit($failures === [] ? 0 : 1);
