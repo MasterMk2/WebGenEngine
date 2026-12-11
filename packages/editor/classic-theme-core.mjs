@@ -244,7 +244,11 @@ export function plainLabel(v) {
 export const plainWords = (v) => cleanWords(String(v ?? '').replace(SPOOF, ' ').replace(HIDDEN, ''));
 
 export function cleanWords(v) {
-  return String(v ?? '').replace(LONE, '\ufffd').replace(CONTROL, ' ').replace(/[ \t\r\n]+/g, ' ').trim();
+  return spacedWords(v).trim();
+}
+// The same, its spaces at the start and end kept (a run of a box's words among its children: runsOf).
+function spacedWords(v) {
+  return String(v ?? '').replace(LONE, '\ufffd').replace(CONTROL, ' ').replace(/[ \t\r\n]+/g, ' ');
 }
 const shown = (s, max = 40) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 const wide = (cp) => cp !== undefined && ((cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3)
@@ -288,6 +292,34 @@ export function linkTarget(raw, home, base = home) {
 
 // ------------------------------------------------------------ the measured page as a tree
 
+/**
+ * A box's own words in their places among its children (the measuring's texts: [{ at, text }], at the
+ * child written before which they stand; classic-theme-import.md §1.4.7, §2.8.5), each run's spaces as
+ * measured (one for a run, none cut but at the box's start and end). Null, and the words are placed as
+ * before (first), when there are none or they cannot be trusted: not a list, a run not { at, text },
+ * an `at` out of the children, two runs in one place or going back (the measuring writes one run a
+ * place, in order), a run of no words, more than 500 characters, or runs that do not spell the box's
+ * text, spaces aside (the measuring writes both; it leaves out a run of spaces alone, and it cuts the
+ * two at 500 characters each its own way, so a box cut there is placed as before).
+ */
+export function runsOf(b, kids, text) {
+  const texts = b?.texts;
+  if (!Array.isArray(texts) || texts.length === 0 || texts.length > kids + 1) return null;
+  const runs = [];
+  let last = -1;
+  let total = 0;
+  for (const t of texts) {
+    if (!isObject(t) || !Number.isInteger(t.at) || t.at <= last || t.at > kids || typeof t.text !== 'string') return null;
+    total += t.text.length;
+    const words = spacedWords(t.text);
+    if (total > 500 || words.trim() === '') return null;
+    last = t.at;
+    runs.push({ at: t.at, text: words });
+  }
+  const bare = (s) => s.replace(/ /g, '');
+  return bare(runs.map((r) => r.text).join('')) === bare(text) ? runs : null;
+}
+
 function loadPage(name, box) {
   const page = { name, kind: name.split('-')[0], width: Number(name.split('-')[1]), box, viewport: box.viewport, byKey: new Map(), ranges: [], broken: [], hasMarks: false };
   const wrap = (b, parent, index) => {
@@ -297,6 +329,8 @@ function loadPage(name, box) {
     };
     page.byKey.set(n.key, n);
     n.kids = (Array.isArray(b.kids) ? b.kids : []).map((k, i) => wrap(k, n, i));
+    // Its own words in their places among the children (the measuring's texts), when they hold.
+    n.runs = n.kids.length > 0 ? runsOf(b, n.kids.length, n.text) : null;
     return n;
   };
   page.root = wrap(box.body, null, 0);
@@ -403,9 +437,35 @@ const offscreen = (n) => {
   return r.x + r.w <= 0 || r.y + r.h <= 0 || r.x >= n.page.viewport || (r.w <= 1 && r.h <= 1);
 };
 const shows = (n) => n.text !== '' || SHOWING.has(n.tag);
+// A box's words and its children's: its own first, a space between each; or, where its own are
+// measured in their places (runsOf), in those places, a run's spaces its own.
 const textOf = (n) => {
+  if (n.runs) {
+    let s = '';
+    let glued = true;
+    const runsAt = (i) => {
+      for (const r of n.runs) {
+        if (r.at !== i) continue;
+        s += r.text;
+        glued = true;
+      }
+    };
+    n.kids.forEach((k, i) => {
+      runsAt(i);
+      const t = textOf(k);
+      if (t === '') return;
+      s += glued || s === '' ? t : ` ${t}`;
+      glued = false;
+    });
+    runsAt(n.kids.length);
+    return cleanWords(s);
+  }
   const parts = [];
-  for (const x of walk(n)) if (x.text !== '') parts.push(x.text);
+  if (n.text !== '') parts.push(n.text);
+  for (const k of n.kids) {
+    const t = textOf(k);
+    if (t !== '') parts.push(t);
+  }
   return parts.join(' ');
 };
 const NO_RANGES = Object.freeze([]);
@@ -836,8 +896,9 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       return [C(` WordPress の画像: ${said} `), E('Image', props)];
     }
 
-    // Inline words of a box: its own words, then its inline children's (the measuring keeps a box's
-    // own words apart from its children's, so their order is guessed: words first).
+    // Inline words of a box: its own words in their places among its inline children's, as measured
+    // (its texts: runsOf). Where the places are not known (a box measured before texts, or texts that do
+    // not hold), its own words first, then its children's, said.
     function inlineOf(n, { links = true } = {}) {
       const out = [];
       const add = (part) => {
@@ -867,13 +928,48 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
         out.push(part);
       };
       use(n);
-      if (n.text !== '') add(T(n.text));
-      const kids = n.kids.filter((k) => !offscreen(k));
-      if (n.text !== '' && kids.some((k) => textOf(k) !== '')) tell('words-order', area, 'guess', '文とリンクなどの並び順', '文と、その中のリンクや強調の並び順は測った結果に無いため、文を先にしました', '元のページと比べてください。', [n]);
-      for (const k of kids) {
+      const runs = n.runs ?? null;
+      if (runs === null) {
+        if (n.text !== '') add(T(n.text));
+        if (n.text !== '' && n.kids.some((k) => !offscreen(k) && textOf(k) !== '')) tell('words-order', area, 'guess', '文とリンクなどの並び順', '文と、その中のリンクや強調の並び順は測った結果に無いため、文を先にしました', '元のページと比べてください。', [n]);
+      }
+      // In the measured order: a run's spaces are its own (it joins as it is, and what comes after it
+      // too; one space where two meet, none at a line break); between two children with no run, the
+      // space is guessed as before.
+      let glued = true;
+      const push = (part) => {
+        const last = out[out.length - 1];
+        if (part.type === 'text' && last?.type === 'Br') part = T(part.value.replace(/^ +/, ''));
+        if (part.type === 'text' && last?.type === 'text') last.value = `${last.value}${part.value}`.replace(/ {2,}/g, ' ');
+        else out.push(part);
+      };
+      const place = (parts) => {
+        if (runs === null) {
+          for (const part of parts) add(part);
+          return;
+        }
+        parts.forEach((part, i) => (i === 0 && !glued && out.length > 0 ? add(part) : push(part)));
+        glued = false;
+      };
+      const runsAt = (i) => {
+        for (const r of runs ?? []) {
+          if (r.at !== i) continue;
+          push(T(r.text));
+          glued = true;
+        }
+      };
+      for (let i = 0; i < n.kids.length; i++) {
+        runsAt(i);
+        const k = n.kids[i];
+        if (offscreen(k)) continue;
         if (k.tag === 'br') {
           use(k);
-          if (out.length > 0) out.push(E('Br'));
+          if (out.length > 0) {
+            const last = out[out.length - 1];
+            if (runs !== null && last.type === 'text') last.value = last.value.replace(/ +$/, '');
+            out.push(E('Br'));
+            glued = true;
+          }
           continue;
         }
         const inner2 = inlineOf(k, { links: links && k.tag !== 'a' });
@@ -881,23 +977,30 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
         if (k.tag === 'a' && links) {
           const t = linkTarget(k.attrs.href, home, page.box.url);
           if (t.href) {
-            add(E('Link', { href: t.href }, inner2));
+            place([E('Link', { href: t.href }, inner2)]);
             continue;
           }
           tell('link', area, 'skip', `リンク「${shown(textOf(k))}」`, `${t.refused}。リンクを解除して文字だけにしました`, '必要なら、エディタでリンクを設定してください。', [k]);
         } else if (['strong', 'b'].includes(k.tag)) {
-          add(E('Strong', {}, inner2));
+          place([E('Strong', {}, inner2)]);
           continue;
         } else if (['em', 'i'].includes(k.tag)) {
-          add(E('Em', {}, inner2));
+          place([E('Em', {}, inner2)]);
           continue;
         } else if (k.tag === 'small') {
-          add(E('Small', {}, inner2));
+          place([E('Small', {}, inner2)]);
           continue;
         }
-        for (const part of inner2) add(part);
+        place(inner2);
       }
+      runsAt(n.kids.length);
       while (out.length > 0 && out[out.length - 1].type !== 'text' && out[out.length - 1].type === 'Br') out.pop();
+      if (runs !== null) {
+        // The words' spaces at the box's start and end, cut (as the measuring cuts them).
+        if (out[0]?.type === 'text') out[0].value = out[0].value.replace(/^ +/, '');
+        if (out[out.length - 1]?.type === 'text') out[out.length - 1].value = out[out.length - 1].value.replace(/ +$/, '');
+        return out.filter((x) => x.type !== 'text' || x.value !== '');
+      }
       return out;
     }
     const flat = (x) => (x.type === 'text' ? x.value : (x.children ?? []).map(flat).join(''));
@@ -1165,11 +1268,21 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       return boxes(n);
     }
 
-    // A box laid out as the boxes in it, after its own words.
+    // A box laid out as the boxes in it, after its own words (or before them: as measured).
     function boxes(n) {
       use(n);
       const laid = layout(n);
       if (n.text === '') return laid;
+      // Its words all before its boxes, or after them, or both, as measured (texts): there, nothing said.
+      // Words between its boxes (which the layout may set in rows and columns): first, said, as before.
+      const runs = n.runs ?? null;
+      if (runs !== null && runs.every((r) => r.at === 0 || r.at === n.kids.length)) {
+        const props = textProps(n);
+        const words = (at) => cleanWords(runs.filter((r) => r.at === at).map((r) => r.text).join(''));
+        const before = words(0);
+        const after = words(n.kids.length);
+        return [...(before ? [E('Text', props, [T(before)])] : []), ...laid, ...(after ? [E('Text', { ...props }, [T(after)])] : [])];
+      }
       // A box's own words beside its boxes: their order is not measured, so the words go first.
       tell('words-order', area, 'guess', '文とほかの部品の並び順', '文と、同じ所にあるほかの部品の並び順は測った結果に無いため、文を先にしました', '元のページと比べてください。', [n]);
       return [E('Text', textProps(n), [T(n.text)]), ...laid];

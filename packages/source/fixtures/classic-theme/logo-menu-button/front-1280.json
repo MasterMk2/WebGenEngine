@@ -555,6 +555,12 @@
          "color": "rgb(85, 85, 85)"
         },
         "text": "© 北の工房 · Powered by",
+        "texts": [
+         {
+          "at": 0,
+          "text": "© 北の工房 · Powered by "
+         }
+        ],
         "kids": [
          {
           "key": "0/1/2/0/0",

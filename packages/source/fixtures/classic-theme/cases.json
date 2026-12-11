@@ -46,7 +46,7 @@
         "    <Nav aria-label=\"フッターメニュー\" narrow=\"list\" current=\"auto\">",
         "      <NavLink href=\"/privacy-policy/\">プライバシーポリシー</NavLink>",
         "    </Nav>",
-        "    <Text size=\"sm\" align=\"center\">© 合成の商店</Text>",
+        "    <Text size=\"sm\" align=\"center\">© 2026 <Link href=\"/\">合成の商店</Link>. All rights reserved.</Text>",
         "  </Stack>",
         "</Section>"
       ],
@@ -380,7 +380,6 @@
         "menu-sub/header/skip: メニューの 2 段目: 「木の器」",
         "nav-narrow/header/guess: メニュー「ヘッダーのメニュー」のスマホ表示",
         "round-space/footer/round: フッターの上下の余白 20px → 中（16px）",
-        "words-order/footer/guess: 文とリンクなどの並び順",
         "front-posts/top/skip: トップページ",
         "round-space/layout-posts/round: セクションの上下の余白 40px → 大（32px）",
         "post-list/layout-posts/guess: 記事一覧: 行（画像なし）",
@@ -425,7 +424,7 @@
       ],
       "footer": [
         "<Section padding=\"md\" background=\"subtle\">",
-        "  <Text size=\"sm\">© 2026 &lt;shop&gt;</Text>",
+        "  <Text size=\"sm\">© 2026 <Link href=\"/shop/\">店</Link> &lt;shop&gt;</Text>",
         "</Section>"
       ],
       "top": [
