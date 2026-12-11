@@ -89,6 +89,17 @@ check(Site::relative('/exhibitors.html', '/fest/') === '/fest/exhibitors.html' &
 check(Site::relative('/https://x.example/a.png', '') === './https://x.example/a.png' && Site::relative('/http:x.example/', '') === './http:x.example/' && Site::relative('/mailto:a@x.example', '') === './mailto:a@x.example'
     && Site::relative('/\\\\x.example/', '') === './\\\\x.example/' && Site::relative('/\\x', '') === './\\x' && Site::relative('/a.html', '') === 'a.html' && Site::relative('/a:b/', '') === './a:b/' && Site::relative('/a/b:c', '') === 'a/b:c'
     && Site::relative('/https://x.example/', '../') === '../https://x.example/', 'at the top, a path that would read as another site (a scheme, a "\") keeps "./" before it; deeper, "../" does');
+// From the host's root ("/", the page shown at any address of a site at its host's root, site.md §11), a
+// "\" after it would make "/\": another host (the review of #150). And a tab or a line break, which a
+// browser drops, is dropped before anything is judged (/<tab>/x would be "//x").
+check(Site::relative('/\\evil.example/x', '/') === '/./\\evil.example/x' && Site::relative('/\\\\evil.example/x', '/') === '/./\\\\evil.example/x' && Site::relative('/a.html', '/') === '/a.html' && Site::relative('/javascript:x', '/') === '/javascript:x',
+    'from the host\'s root, a "\" after it keeps "./" before it: a path of this site');
+check(Site::relative("/java\tscript:x", '') === './javascript:x' && Site::relative("/java\r\nscript:x", '/') === '/javascript:x' && Site::relative("\t/a.html", '') === 'a.html' && Site::relative("/\t/evil.example/x", '/') === '//evil.example/x',
+    'tabs and line breaks are dropped first, as a browser does: what is judged is what it reads ("/java<tab>script:" a path of this site; "/<tab>/x" another host, as "//x" is)');
+// A space or another control character after the "/", which a browser drops from the front once the "/"
+// is gone (" javascript:x" is javascript:), keeps "./" before it at the top (the review of #150, PoC 14).
+check(Site::relative('/ javascript:x', '') === './ javascript:x' && Site::relative("/\x0cjavascript:x", '') === "./\x0cjavascript:x" && Site::relative("/\x00x", '') === "./\x00x" && Site::relative('/ a.html', '../') === '../ a.html',
+    'at the top, a space or a control character after the "/" keeps "./" before it');
 check(Site::defaultPath(Site::NOT_FOUND) === '404.html' && Site::defaultPath('top') === 'index.html' && Site::defaultPath('a') === 'a/index.html', 'its path is fixed; the others\' as before');
 
 // ------------------------------------------------- part 2: without a site address (or as before)

@@ -158,6 +158,9 @@ function runRenderCase(c) {
     }
     if (c.source !== undefined) {
       const doc = fmt.parse(c.source);
+      // `unchecked` puts values on the tree as they are, past the checks of the source (as a rewrite of
+      // the server's might leave them, site.md §3.1): each a path of child indexes, a prop and its value.
+      for (const u of c.unchecked ?? []) u.path.reduce((n, i) => n.children[i], doc).props[u.name] = u.value;
       // `trustRaw` marks a case rendered for an author who may publish raw HTML.
       const trustRaw = c.trustRaw === true;
       // `formAction` is where the server says a form sends: the address before the form's name.

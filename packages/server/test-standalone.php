@@ -1909,7 +1909,49 @@ $pzFree = $pzSmall('pa', ['other' => 'A の別のもの'], ['pluginVersion' => '
 $pzS = $pzStateOf($h2);
 check($status === 200 && array_column($checked['offToo'] ?? [], 'id') === ['pb'] && $status2 === 200 && ($pzS['pb'] ?? null) === 'off' && ($pzS['pc'] ?? null) === 'on' && $h['plugins']->approvedFor('pb') === null,
     'pa\'s version without card is not refused for pc: pb is turned off, pc stays on: ' . json_encode([$status, $checked['reason'] ?? null, $checked['message'] ?? null, $status2, $pzS], JSON_UNESCAPED_UNICODE));
-$a = $b = $c = $d = $d2 = $e = $f1 = $f2 = $f3 = $g1 = $g2 = $g3 = $g4 = $h = $h2 = null;
+// Turning one off says which approvals it forgot (offToo), as the check before an update does (the
+// review of #150, PoC 17): two of the operator's approved by a version before, the one off by a name taken.
+$j = $pzSite('j');
+foreach (['aa-op' => '運営者 aa', 'zz-op' => '運営者 zz'] as $pzId => $pzWord) {
+    @mkdir("{$j['dir']}/data/plugins/{$pzId}", 0775, true);
+    file_put_contents("{$j['dir']}/data/plugins/{$pzId}/plugin.json", json_encode(['version' => 1, 'id' => $pzId, 'name' => "名前 {$pzId}", 'permissions' => ['parts'], 'parts' => [['name' => 'card', 'label' => 'card', 'file' => 'card.wge']]]));
+    file_put_contents("{$j['dir']}/data/plugins/{$pzId}/card.wge", "<Text>{$pzWord} のカード</Text>\n");
+}
+$j['db']->exec("INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at) VALUES ('zz-op', '[\"parts\"]', 1000), ('aa-op', '[\"parts\"]', 2000)");
+$j2 = $pzSite('j', null, $j['db']);
+[$status, $reply] = $j2['req']('POST', '/api/plugins/aa-op/disable', []);
+check($status === 200 && ($reply['offToo'] ?? null) === [['id' => 'zz-op', 'name' => '名前 zz-op']] && $j['plugins']->approvedFor('zz-op') === null && (array_column($reply['plugins'] ?? [], 'state', 'id')['zz-op'] ?? null) === 'off',
+    'turning one off says which approval it forgot, of one that would have come on by itself: ' . json_encode([$status, $reply['offToo'] ?? null], JSON_UNESCAPED_UNICODE));
+$j['db']->exec("INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at) VALUES ('zz-op', '[\"parts\"]', 1000), ('aa-op', '[\"parts\"]', 2000)");
+$j3 = $pzSite('j', null, $j['db']);
+[$status, $reply] = $j3['req']('POST', '/api/plugins/aa-op/disable', ['copy' => true]);
+check($status === 200 && ($reply['copied'] ?? null) === ['card'] && ($reply['offToo'] ?? null) === [['id' => 'zz-op', 'name' => '名前 zz-op']] && $j['plugins']->approvedFor('zz-op') === null,
+    'and so does turning one off with its parts copied to the site: ' . json_encode([$status, $reply['copied'] ?? null, $reply['offToo'] ?? null], JSON_UNESCAPED_UNICODE));
+// What an editor writes on the top page (depth 0) and on the page shown at any address (from the host's
+// root, "/"): no address of it leaves for another kind or another host (the review of #150, PoC 16).
+$pzTop = "<Section>\n  <Heading level=\"1\">トップ</Heading>\n  <Button href=\"/javascript:alert(document.domain)\">押す</Button>\n  <Button href=\"/https://evil.example/\">外へ</Button>\n  <Button href=\"/\\evil.example/x\">裏から</Button>\n  <Embed src=\"/javascript:alert(document.domain)\" title=\"x\" />\n</Section>\n";
+$j2['req']('POST', '/api/pages/top/load', ['initialSource' => $pzTop], 'editor');
+$pzPub = [$j2['req']('POST', '/api/pages/top/publish', ['revision' => 0], 'editor')[0]];
+$j2['req']('POST', '/api/pages/part-404/load', ['initialSource' => $pzTop]);
+$pzPub[] = $j2['req']('POST', '/api/pages/part-404/publish', ['revision' => 0])[0];
+$pzGone = [];
+foreach (['index.html', '404.html'] as $pzFile) {
+    preg_match_all('/(?:href|src)="([^"]*)"/', (string) preg_replace('#.*<main[^>]*>(.*)</main>.*#s', '$1', (string) @file_get_contents("{$j['dir']}/site/{$pzFile}")), $pzM);
+    foreach ($pzM[1] as $pzV) {
+        $pzV = html_entity_decode($pzV, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        if (preg_match('/^[A-Za-z][A-Za-z0-9+.\-]*:/', $pzV) === 1 || Plugins::hostOf($pzV) !== null) {
+            $pzGone[] = "{$pzFile}: {$pzV}";
+        }
+    }
+}
+check($pzPub === [200, 200] && $pzGone === [], 'the top page and the page shown at any address keep every address of an editor\'s a path of this site: ' . json_encode([$pzPub, $pzGone], JSON_UNESCAPED_UNICODE));
+// A page published before #150 kept "javascript:…" at the top: written again (as --rebuild and the next
+// publishing do), its source is read as it is (not refused) and the file becomes a path of this site.
+file_put_contents("{$j['dir']}/site/index.html", "<!doctype html>\n<main><a class=\"wge-button\" href=\"javascript:alert(document.domain)\">押す</a></main>\n");
+$j2['api']->rebuildSite();
+$pzIndex = (string) @file_get_contents("{$j['dir']}/site/index.html");
+check(!str_contains($pzIndex, '"javascript:') && str_contains($pzIndex, 'href="./javascript:alert(document.domain)"'), 'a file of before, with "javascript:" in it, is written again as a path of this site');
+$a = $b = $c = $d = $d2 = $e = $f1 = $f2 = $f3 = $g1 = $g2 = $g3 = $g4 = $h = $h2 = $j = $j2 = $j3 = null;
 removeTree($pzRoot);
 
 

@@ -1272,16 +1272,32 @@ final class Api
             if ($action === 'disable' && array_key_exists('copy', $input)) {
                 return $this->copyPartsAndDisable($id);
             }
+            $forgotten = [];
             $refused = $action === 'enable'
                 ? $this->plugins->enable($id, $input['permissions'] ?? null, $this->now !== null ? ($this->now)() : (int) floor(microtime(true) * 1000))
-                : $this->plugins->disable($id);
+                : $this->plugins->disable($id, $forgotten);
             if ($refused !== null) {
                 return $refused;
             }
             $this->pluginsChanged();
-            return [200, ['ok' => true, 'plugins' => $this->pluginList()]];
+            $list = $this->pluginList();
+            return [200, ['ok' => true, 'plugins' => $list] + ($action === 'disable' ? ['offToo' => self::offToo($forgotten, $list)] : [])];
         });
         return self::reply($status, $answer);
+    }
+
+    /**
+     * The plugins whose approvals turning one off forgot (Plugins::disable; the review of #150), as the
+     * check before an update says them: each id with its name, so the screen can say they are off.
+     *
+     * @param list<string> $ids
+     * @param list<array<string, mixed>> $list the plugins as pluginList() gives them
+     * @return list<array{id: string, name: string}>
+     */
+    private static function offToo(array $ids, array $list): array
+    {
+        $names = array_column($list, 'name', 'id');
+        return array_map(static fn (string $one): array => ['id' => $one, 'name' => (string) ($names[$one] ?? $one)], $ids);
     }
 
     /**
@@ -1459,7 +1475,8 @@ final class Api
                 $this->db->exec('ROLLBACK');
                 return self::reply(409, ['ok' => false, 'reason' => 'part-exists', 'parts' => array_map('strval', $taken)]);
             }
-            $refused = $this->plugins->disable($id);
+            $forgotten = [];
+            $refused = $this->plugins->disable($id, $forgotten);
             if ($refused !== null) {
                 $this->db->exec('ROLLBACK');
                 return self::reply($refused[0], $refused[1]);
@@ -1477,7 +1494,8 @@ final class Api
             throw $e;
         }
         $this->pluginsChanged();
-        return self::reply(200, ['ok' => true, 'copied' => $copied, 'plugins' => $this->pluginList()]);
+        $list = $this->pluginList();
+        return self::reply(200, ['ok' => true, 'copied' => $copied, 'plugins' => $list, 'offToo' => self::offToo($forgotten, $list)]);
     }
 
     /**
