@@ -981,7 +981,7 @@ final class FormRules
     // The newest KEEP rows, and every row of the hour the drafts' limit is counted in.
     private function trim(): void
     {
-        $this->db->prepare('DELETE FROM rule_runs WHERE id <= (SELECT MAX(id) FROM rule_runs) - ' . self::KEEP . ' AND at <= ?')->execute([($this->now)() - $this->limits['windowMs']]);
+        $this->db->prepare('DELETE FROM rule_runs WHERE id <= (SELECT m FROM (SELECT MAX(id) - ' . self::KEEP . ' AS m FROM rule_runs) AS x) AND at <= ?')->execute([($this->now)() - $this->limits['windowMs']]);
     }
 
     private function one(string $sql, array $args): mixed

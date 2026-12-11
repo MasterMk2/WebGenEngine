@@ -550,11 +550,12 @@ final class Taxonomy
             if (!($result['ok'] ?? true)) {
                 $this->db->exec('ROLLBACK TO taxonomy');
             }
-            $this->db->exec('RELEASE taxonomy');
+            // "RELEASE SAVEPOINT": SQLite takes RELEASE alone too, MySQL does not (docs/design/mysql.md §1.3).
+            $this->db->exec('RELEASE SAVEPOINT taxonomy');
             return $result;
         } catch (\Throwable $e) {
             $this->db->exec('ROLLBACK TO taxonomy');
-            $this->db->exec('RELEASE taxonomy');
+            $this->db->exec('RELEASE SAVEPOINT taxonomy');
             throw $e;
         }
     }

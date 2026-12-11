@@ -341,7 +341,7 @@ final class FormNotices
             $result = 'error';
         }
         $this->settle($row, $result);
-        $this->db->exec('DELETE FROM form_notices WHERE id <= (SELECT MAX(id) FROM form_notices) - ' . self::KEEP);
+        $this->trim();
         if (!$alone) {
             return ['skipped', 'together'];
         }
@@ -419,13 +419,20 @@ final class FormNotices
             $result = 'error';
         }
         $this->settle($id, $result);
-        $this->db->exec('DELETE FROM form_notices WHERE id <= (SELECT MAX(id) FROM form_notices) - ' . self::KEEP);
+        $this->trim();
         return $result === true ? 'sent' : 'failed';
     }
 
     private function settle(int $id, true|string $result): void
     {
         $this->db->prepare('UPDATE form_notices SET ok = ?, error = ? WHERE id = ?')->execute([$result === true ? 1 : 0, $result === true ? null : $result, $id]);
+    }
+
+    // The newest KEEP notices are kept. MAX(id) is read in a table of its own: MySQL deletes from no
+    // table its subquery reads (docs/design/mysql.md §1.3).
+    private function trim(): void
+    {
+        $this->db->exec('DELETE FROM form_notices WHERE id <= (SELECT m FROM (SELECT MAX(id) - ' . self::KEEP . ' AS m FROM form_notices) AS x)');
     }
 
     /**
@@ -467,7 +474,9 @@ final class FormNotices
             $lines[] = $link;
             $subject = $this->subject('お問い合わせが届きました');
         } else {
-            $q = $this->db->prepare('SELECT m.page, m.form, t.title, COUNT(*) AS n, MIN(m.at) AS first, MAX(m.at) AS last FROM form_messages m LEFT JOIN page_meta t ON t.id = m.page
+            // MAX(t.title): a page has one title at most, and MySQL takes no column outside the
+            // GROUP BY (ONLY_FULL_GROUP_BY, docs/design/mysql.md §1.3).
+            $q = $this->db->prepare('SELECT m.page, m.form, MAX(t.title) AS title, COUNT(*) AS n, MIN(m.at) AS first, MAX(m.at) AS last FROM form_messages m LEFT JOIN page_meta t ON t.id = m.page
                 WHERE m.id > ? AND m.id <= ? GROUP BY m.page, m.form ORDER BY MIN(m.id)');
             $q->execute([$from, $newest]);
             $groups = $q->fetchAll(PDO::FETCH_ASSOC);
