@@ -215,6 +215,16 @@ check($status === 400 && ($got['reason'] ?? '') === 'bad-request' && !is_file("{
 [$status, $got] = step($urlR, ['do' => 'configure'], $browserR);
 $settingsR = (string) @file_get_contents("{$homeR}/settings.php");
 check($status === 200 && ($got['preflight'] ?? '') === 'index.php' && substr_count($settingsR, "'database' => null,") === 1 && mode("{$homeR}/settings.php") === '0600', "R: the settings written, the database null (SQLite), the owner's alone ({$status} " . mode("{$homeR}/settings.php") . ')');
+// What makes a build for the tests stop before the switch: with MySQL's settings in settings.php (of
+// the right form), index.php answers 503 while the entry refuses MySQL; the check before the switch
+// takes nothing from 500 up (as T, with a server, sees through to the end).
+if (!$entryTakes) {
+    $mysqlLine = "'database' => ['driver' => 'mysql', 'host' => '127.0.0.1', 'port' => " . freePort() . ", 'name' => 'example_wge', 'user' => 'example_wge', 'password' => 'change-me', 'prefix' => 'wge_'],";
+    file_put_contents("{$homeR}/settings.php", str_replace("'database' => null,", $mysqlLine, $settingsR));
+    [$refusedStatus, , $refusedBody] = http('GET', "{$browserR['Origin']}/index.php");
+    check($refusedStatus === 503 && !str_contains($refusedBody, 'change-me'), "R: with MySQL's settings, index.php answers 503 while the entry refuses MySQL ({$refusedStatus}), never saying the password");
+    file_put_contents("{$homeR}/settings.php", $settingsR);
+}
 [$seen] = http('GET', "{$browserR['Origin']}/index.php");
 [$status, $got] = step($urlR, ['do' => 'activate', 'preflight' => $seen], $browserR);
 check($seen >= 200 && $seen < 500 && $status === 200 && ($got['done'] ?? null) === true, "R: index.php answers ({$seen}); switched to the editor ({$status} " . ($got['reason'] ?? '') . ')');

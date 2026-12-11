@@ -1419,7 +1419,7 @@ function wgi_database($value, $home)
     }
     $prefix = $text['prefix'] === '' ? 'wge_' : $text['prefix'];
     if (preg_match('/^[a-z][a-z0-9]{0,11}_$/D', $prefix) !== 1) {
-        return wgi_db_no(400, 'db-prefix', '表の名前の前置きは、英小文字で始まる英小文字と数字（12 文字まで）のあとに「_」を付けて入力してください（例: wge_）。');
+        return wgi_db_no(400, 'db-prefix', 'テーブル接頭辞は、英小文字で始まる英小文字と数字（12 文字まで）のあとに「_」を付けて入力してください（例: wge_）。');
     }
     $settings = array('driver' => 'mysql', 'host' => $host, 'port' => $port, 'name' => $text['name'], 'user' => $text['user'], 'password' => $password, 'prefix' => $prefix);
     // Nothing thrown goes out as it is (a message of PDO's names the user and the host).
@@ -1457,18 +1457,18 @@ function wgi_db_said($result, $prefix)
         case 'unreachable':
             return wgi_db_no(409, 'db-unreachable', 'データベースのサーバーに接続できませんでした。ホスト名とポートが、サーバーの管理画面に表示されるものと同じか確認してください' . $code . '。');
         case 'mysql5':
-            return wgi_db_no(409, 'db-mysql5', 'このデータベースの版（' . $version . '）は使えません。サーバーの管理画面で MySQL 8 のデータベースを作成してください（ConoHa WING では、データベースのマイグレーションで移行できます）。');
+            return wgi_db_no(409, 'db-mysql5', 'このデータベースのバージョン（' . $version . '）は使えません。サーバーの管理画面で MySQL 8 のデータベースを作成してください（ConoHa WING では、データベースのマイグレーションで移行できます）。');
         case 'old':
-            return wgi_db_no(409, 'db-old', 'このデータベースの版（' . $version . '）は使えません。MySQL 8.0.17 以上か MariaDB 10.5 以上のデータベースを使ってください。');
+            return wgi_db_no(409, 'db-old', 'このデータベースのバージョン（' . $version . '）は使えません。MySQL 8.0.17 以上か MariaDB 10.5 以上のデータベースを使ってください。');
         case 'collation':
             return wgi_db_no(409, 'db-collation', 'このデータベースでは、WebGenEngine が使う照合順序が使えません。サーバー会社に確認してください（詳細: ' . (isset($result['collation']) && is_string($result['collation']) && preg_match('/^[a-z0-9_]{1,64}$/D', $result['collation']) === 1 ? $result['collation'] : 'collation') . '）。');
         case 'innodb':
-            return wgi_db_no(409, 'db-innodb', 'このデータベースでは、WebGenEngine が使う保存の方式（InnoDB）が使えません。サーバー会社に確認してください。');
+            return wgi_db_no(409, 'db-innodb', 'このデータベースでは、WebGenEngine が使うストレージエンジン（InnoDB）が使えません。サーバー会社に確認してください。');
         case 'in-use':
-            return wgi_db_no(409, 'db-in-use', 'このデータベースには、表の名前の前置き「' . $prefix . '」で、すでに WebGenEngine のデータがあります。「詳細な設定」で別の前置き（例: wge2_）を入力するか、別のデータベースを使ってください。');
+            return wgi_db_no(409, 'db-in-use', 'このデータベースには、テーブル接頭辞「' . $prefix . '」で、すでに WebGenEngine のデータがあります。「詳細な設定」で別のテーブル接頭辞（例: wge2_）を入力するか、別のデータベースを使ってください。');
         case 'privileges':
             $step = isset($result['step']) && is_string($result['step']) && isset($rights[$result['step']]) ? $rights[$result['step']] : 'ALL';
-            return wgi_db_no(409, 'db-privileges', 'このユーザーには、表を作る・変える・消すなどの権限が足りません。サーバーの管理画面で、このユーザーにデータベースのすべての権限を付与してください（詳細: ' . $step . '）。');
+            return wgi_db_no(409, 'db-privileges', 'このユーザーには、テーブルの作成・変更・削除などの権限が足りません。サーバーの管理画面で、このユーザーにデータベースのすべての権限を付与してください（詳細: ' . $step . '）。');
         case 'query':
             return wgi_db_no(409, 'db-query', 'データベースの確認の途中でエラーになりました。このユーザーの権限を確認してください' . $code . '。');
         default:
@@ -1730,13 +1730,13 @@ summary { cursor: pointer; color: var(--accent); }
       <label for="db-password">パスワード</label>
       <input type="password" id="db-password" autocomplete="off">
       <details id="db-more">
-        <summary>詳細な設定（ポート・表の名前の前置き）</summary>
+        <summary>詳細な設定（ポート・テーブル接頭辞）</summary>
         <label for="db-port">ポート</label>
         <input type="text" id="db-port" value="3306" inputmode="numeric" autocomplete="off" aria-describedby="db-port-hint">
         <p class="hint" id="db-port-hint">通常は 3306 のままで構いません。</p>
-        <label for="db-prefix">表の名前の前置き</label>
+        <label for="db-prefix">テーブル接頭辞</label>
         <input type="text" id="db-prefix" value="wge_" autocomplete="off" spellcheck="false" aria-describedby="db-prefix-hint">
-        <p class="hint" id="db-prefix-hint">1 つのデータベースをほかのソフトと共有するときに、表の名前が重ならないよう付けます（例: wge_）。</p>
+        <p class="hint" id="db-prefix-hint">1 つのデータベースをほかのソフトと共有するときに、テーブル名が重ならないよう先頭に付けます（例: wge_）。</p>
       </details>
       <p class="field-error" id="db-error" role="alert"></p>
       <div class="actions"><button type="submit" class="primary" id="db-go">接続を確認して続ける</button></div>
