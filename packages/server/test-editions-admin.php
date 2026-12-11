@@ -10,7 +10,9 @@
 declare(strict_types=1);
 
 require __DIR__ . '/SvcAuth.php';
+require __DIR__ . '/SiteFiles.php';
 
+use WebGenEngine\Server\SiteFiles;
 use WebGenEngine\Server\SvcAuth;
 
 $failures = 0;
@@ -388,6 +390,16 @@ for ($i = 0; $i < 21; $i++) {
     $post('/api/editions/2027/theme', ['theme' => $t, 'expectedHash' => $sha($themeFile)]);
 }
 check(count(glob($data . '/editions/2027/history/theme-*.json') ?: []) === 20 && str_contains((string) file_get_contents($themeFile), '#100014'), 'the newest 20 versions before are kept');
+// More versions kept in one second than are kept at all (a fast machine): a name the pruning freed
+// is never taken again, or the newest would sort as the oldest of its second and be lost.
+$keepDir = $data . '/keep-one-second';
+mkdir($keepDir);
+for ($i = 0; $i < 25; $i++) {
+    SiteFiles::keep($keepDir, 'theme', (string) $i, '20261212-120000');
+}
+$keptBytes = array_map(static fn (string $path): string => (string) file_get_contents($path), glob($keepDir . '/history/theme-*.json') ?: []);
+sort($keptBytes, SORT_NUMERIC);
+check($keptBytes === array_map('strval', range(5, 24)), 'kept 25 times in one second: the newest 20 stay: ' . json_encode($keptBytes));
 [$status, , $body] = $post('/api/editions/2027/theme', ['theme' => null, 'expectedHash' => $sha($themeFile)]);
 check($status === 200 && $body['hash'] === null && $body['theme'] === null && !is_file($themeFile), 'null takes the theme away: the default one again');
 check(str_contains((string) file_get_contents($preview . '/2027/style.css'), strtolower((string) $defaultTheme['color']['primary'])) || str_contains((string) file_get_contents($preview . '/2027/style.css'), (string) $defaultTheme['color']['primary']), 'its pages are written with the default theme');

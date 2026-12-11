@@ -533,17 +533,29 @@ final class SiteFiles
 
     /**
      * Keeps a file's bytes before it is replaced: history/<kind>-<UTC>.json, the newest HISTORY of the
-     * kind. The forms' rules keep theirs here too (FormRules.php, "rules").
+     * kind. The forms' rules keep theirs here too (FormRules.php, "rules"). $stamp: the tests' second
+     * (as gmdate('Ymd-His') gives it).
      */
-    public static function keep(string $dataDir, string $kind, string $bytes): string
+    public static function keep(string $dataDir, string $kind, string $bytes, ?string $stamp = null): string
     {
         $dir = $dataDir . '/history';
         if (!is_dir($dir)) {
             mkdir($dir, 0775, true);
         }
-        $stamp = gmdate('Ymd-His');
-        $file = $dir . '/' . $kind . '-' . $stamp . '.json';
-        for ($i = 2; file_exists($file); $i++) {
+        if ($stamp !== null && preg_match('/^\d{8}-\d{6}$/D', $stamp) !== 1) {
+            throw new \InvalidArgumentException('a stamp is Ymd-His');
+        }
+        $stamp ??= gmdate('Ymd-His');
+        // The number after the second: one past the highest kept in it. A name the pruning below freed
+        // is never taken again: the newest would sort as the oldest of its second, and be the one pruned.
+        $taken = 0;
+        foreach (glob($dir . '/' . $kind . '-' . $stamp . '*.json') ?: [] as $path) {
+            if (preg_match('/-' . $stamp . '(?:-(\d+))?\.json$/D', $path, $m) === 1) {
+                $taken = max($taken, (int) ($m[1] ?? 1));
+            }
+        }
+        $file = $dir . '/' . $kind . '-' . $stamp . ($taken === 0 ? '' : '-' . ($taken + 1)) . '.json';
+        for ($i = $taken + 2; file_exists($file); $i++) {
             $file = $dir . '/' . $kind . '-' . $stamp . '-' . $i . '.json';
         }
         if (file_put_contents($file, $bytes) === false) {
