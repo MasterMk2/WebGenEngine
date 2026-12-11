@@ -501,6 +501,9 @@ final class Site
 
     public static function relative(string $value, string $up): string
     {
+        // Judged as a browser reads it: the tabs and line breaks it drops, dropped first (the review of
+        // #150; the source's checks let none through, this is for what comes another way).
+        $value = str_replace(["\t", "\n", "\r"], '', $value);
         if (str_starts_with($value, '../media/')) {
             return $up . substr($value, 3);
         }
@@ -511,9 +514,16 @@ final class Site
         // At the root, "" or "#x" alone would mean this page, not the site's first one. And a path that,
         // its "/" taken off, a browser would read as another site's address (a scheme before the first
         // "/": "/https://x", "/http:x"; a "\", read as "/": "/\\x") stays this site's path with "./"
-        // (site.md §3.1; the second review of the plugins' parts, 2026-12-11): an Embed's too.
-        if ($up === '' && ($rest === '' || $rest[0] === '#' || $rest[0] === '?' || $rest[0] === '\\' || preg_match('#^[A-Za-z][A-Za-z0-9+.\-]*:#', $rest) === 1)) {
+        // (site.md §3.1; the second review of the plugins' parts, 2026-12-11): an Embed's too. So does one
+        // that starts with a space or a control character, which a browser drops from the front (the
+        // review of #150: " javascript:x" would be javascript:).
+        if ($up === '' && ($rest === '' || $rest[0] === '#' || $rest[0] === '?' || $rest[0] === '\\' || ord($rest[0]) <= 0x20 || preg_match('#^[A-Za-z][A-Za-z0-9+.\-]*:#', $rest) === 1)) {
             return './' . $rest;
+        }
+        // From the host's root ("/", a page shown at any address of a site at its host's root, §11), a
+        // "\" after it would make "/\", another host: "./" between keeps it a path (the review of #150).
+        if ($up === '/' && $rest !== '' && $rest[0] === '\\') {
+            return '/./' . $rest;
         }
         return $up . $rest;
     }
