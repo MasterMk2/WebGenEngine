@@ -60,6 +60,14 @@ final class Updates
      * stopped on its way leaves is taken away by the next (sweepChecks()).
      */
     public const CHECK_PREFIXES = 'check-prefixes.json';
+    /**
+     * What a version's self-check says, and exits with, when its copy of the data could not be made
+     * ready (its database not opened, or the server refusing the rows: the server's limit of
+     * connections, a full disk; mysql.md §4.2): not the version's failure, as "prepare" (updates.md §5).
+     * A version that says it falsely gains nothing: it is not switched to, or its trial goes on unchecked.
+     */
+    public const NOT_PREPARED = 'wge: self-check not prepared: ';
+    public const NOT_PREPARED_CODE = 3;
 
     private const VERSION_RE = '/^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$/D';
     /** index.php's one line naming the program, as Integrity reads it (security-status.md §4.1). */
@@ -1599,15 +1607,29 @@ final class Updates
      * The self-check's own database filled from a backup's rows (--rows; mysql.md §4.2): $db is the
      * new version's, empty (SQLite's file made new, or MySQL's tables of a throwaway prefix), and
      * the rows go in as an import puts them (Backups::import: checked whole first, every table the
-     * version knows). Throws when they cannot all go in: the check fails, as one that cannot open
-     * its copy of the data does.
+     * version knows). Null when they are in; else why not, and whether it is the version's
+     * failure: rows it cannot read back or does not know fail it ("prepared" true); the server
+     * refusing them (its limits, a full disk) does not ("prepared" false, NOT_PREPARED).
+     *
+     * @return array{prepared: bool, reason: string}|null
      */
-    public static function fillCheck(\PDO $db, string $rows): void
+    public static function fillCheck(\PDO $db, string $rows): ?array
     {
         $done = Backups::import($db, $rows, false);
-        if (!$done['ok']) {
-            throw new \RuntimeException('the backup\'s rows could not be put in: ' . (string) ($done['reason'] ?? ''));
-        }
+        return $done['ok'] ? null : ['prepared' => empty($done['failed']) || !self::serverWouldNot((string) ($done['reason'] ?? '')), 'reason' => 'the backup\'s rows could not be put in: ' . (string) ($done['reason'] ?? '')];
+    }
+
+    /**
+     * Whether a database's error (its words, as PDO gives them) is the server's own condition, not
+     * what a version did: MySQL's or MariaDB's limits of connections (1040, 1203, 1226), not reached
+     * or gone (2002, 2003, 2005, 2006, 2013), a lock waited for too long (1205), out of room or
+     * memory (1021, 1037, 1038, 1041, 1114); SQLite's full disk (13). Only those make a self-check
+     * "not prepared" (NOT_PREPARED); anything else a version's open or rows run into fails it.
+     */
+    public static function serverWouldNot(string $words): bool
+    {
+        return preg_match('/(?:\[|error: )(1040|1203|1226|2002|2003|2005|2006|2013|1205|1021|1037|1038|1041|1114)\b/', $words) === 1
+            || preg_match('/General error: 13 database or disk is full/', $words) === 1;
     }
 
     // Runs the self-check (no shell: the command as a list), at most SELF_CHECK_SECONDS.
@@ -1651,6 +1673,10 @@ final class Updates
         // Only this check's own time, or PHP's fatal line for them with its exit code 255.
         if (!$ok && ($tooLong || ($code === 255 && preg_match(self::LIMITS, $out) === 1))) {
             return ['ok' => null, 'output' => $shown, 'why' => 'resources'];
+        }
+        // Its copy of the data could not be made ready (its database, mysql.md §4.2): not the version's failure either.
+        if (!$ok && $code === self::NOT_PREPARED_CODE && str_contains($out, self::NOT_PREPARED)) {
+            return ['ok' => null, 'output' => $shown, 'why' => 'prepare'];
         }
         return ['ok' => $ok, 'output' => $shown];
     }

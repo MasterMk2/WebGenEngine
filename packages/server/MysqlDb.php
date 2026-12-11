@@ -716,15 +716,24 @@ final class MysqlDb extends PDO
      * database), through a connection of its own: the layer neither drops nor names another prefix's
      * tables. Only a prefix of THROWAWAY's form and not the site's own (false, nothing done); only
      * the tables whose names start with it. True when none is left; false when the server could not
-     * be asked (never an exception, never its words).
+     * be asked, or a table was held too long (never an exception, never its words; the caller keeps
+     * the prefix noted, to try again). It runs inside the updates' lock, in cron: every wait is
+     * bounded (connecting 5 s, each read 10 s, a table's lock 10 s).
      */
     public static function dropThrowaway(#[\SensitiveParameter] array $settings, string $prefix): bool
     {
         if (preg_match(self::THROWAWAY, $prefix) !== 1 || $prefix === (string) ($settings['prefix'] ?? MysqlSql::DEFAULT_PREFIX) || self::problem($settings) !== null) {
             return false;
         }
+        $read = ini_get('mysqlnd.net_read_timeout');
+        if ($read !== false) {
+            ini_set('mysqlnd.net_read_timeout', '10');
+        }
         try {
             $db = new PDO(self::dsn($settings), (string) $settings['user'], (string) $settings['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 5]);
+            // A table still held by the check's own connection (a run stopped on its way): not waited for a year.
+            $db->exec('SET SESSION lock_wait_timeout = 10');
+            $db->exec('SET SESSION innodb_lock_wait_timeout = 10');
             $db->exec('SET FOREIGN_KEY_CHECKS = 0');
             $ours = $db->prepare("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE ? ESCAPE '!'");
             $ours->execute([str_replace('_', '!_', $prefix) . '%']);
@@ -737,6 +746,10 @@ final class MysqlDb extends PDO
             return $ours->fetchAll(PDO::FETCH_COLUMN) === [];
         } catch (\Throwable) {
             return false;
+        } finally {
+            if ($read !== false) {
+                ini_set('mysqlnd.net_read_timeout', $read);
+            }
         }
     }
 

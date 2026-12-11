@@ -324,16 +324,32 @@ if ($databaseProblem !== null) {
 if (!is_dir($data)) {
     mkdir($data, 0775, true);
 }
-$db = Db::open($data, $database);
+try {
+    $db = Db::open($data, $database);
+} catch (\PDOException $e) {
+    // A self-check whose database the server would not open (its limit of connections, not reached,
+    // full; Updates::serverWouldNot): its copy of the data not made ready, not the version's failure
+    // (Updates::NOT_PREPARED). The server's words are not said (they name the user and the host).
+    // Anything else (the version's own making of its tables) fails it, as before.
+    if ($check !== null && Updates::serverWouldNot($e->getMessage())) {
+        fwrite(STDERR, Updates::NOT_PREPARED . "its database could not be opened\n");
+        exit(Updates::NOT_PREPARED_CODE);
+    }
+    throw $e;
+}
 $accounts = new Accounts($db);
 
 // The self-check's own database filled from the backup's rows (--rows; Updates::fillCheck), before
-// anything reads it.
+// anything reads it: rows it cannot read back or does not know fail the version; the server
+// refusing them (its limits, a full disk) is its copy not made ready.
 if ($check !== null && isset($checkMore['rows'])) {
-    try {
-        Updates::fillCheck($db, $checkMore['rows']);
-    } catch (\Throwable $e) {
-        return $refuse('self-check: ' . $e->getMessage());
+    $unfilled = Updates::fillCheck($db, $checkMore['rows']);
+    if ($unfilled !== null && !$unfilled['prepared']) {
+        fwrite(STDERR, Updates::NOT_PREPARED . "the database refused the backup's rows\n");
+        exit(Updates::NOT_PREPARED_CODE);
+    }
+    if ($unfilled !== null) {
+        return $refuse('self-check: ' . $unfilled['reason']);
     }
 }
 
