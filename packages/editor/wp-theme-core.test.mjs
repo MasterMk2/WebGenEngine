@@ -252,6 +252,13 @@ test('a palette\'s slugs named as an object\'s own words (__proto__, constructor
   assert.equal(Object.prototype.md, undefined);
 });
 
+test('keys named as an object\'s own words (toString, valueOf): said by their names, never as a function\'s words', () => {
+  const result = convertWpTheme({ styles: { elements: { toString: { color: { text: '#fff' } } }, valueOf: { x: 1 }, typography: { toString: '1' } } }, { schema, defaults, current: defaults, fonts });
+  const titles = result.report.map((r) => r.title);
+  assert.ok(titles.every((t) => !t.includes('native code') && !t.includes('function')), titles.join('\n'));
+  assert.ok(titles.includes('toString: 文字色（#fff）'), titles.join('\n'));
+});
+
 test('the invariant is not empty: a report left out is found', () => {
   const { input, result } = convert('block-theme-v3.json');
   const missing = uncoveredLeaves(input, { ...result, reported: [] });

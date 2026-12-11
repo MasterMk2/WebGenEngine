@@ -141,8 +141,20 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
     const draft = getDraft();
     if (fromHand !== null) converted = applyHanded(draft, fromHand, { schema, defaults });
     else if (fromBlock !== null) {
-      // As a chosen theme.json is converted; what the laying did not use said first.
-      const r = convertWpTheme(fromBlock.data, { schema, defaults, current: draft, fonts: fontList ?? null });
+      // As a chosen theme.json is converted; what the laying did not use said first. One that cannot be
+      // converted is said and let go: kept, it would be offered again on each visit within the hour.
+      let r;
+      try {
+        r = convertWpTheme(fromBlock.data, { schema, defaults, current: draft, fonts: fontList ?? null });
+      } catch {
+        fromBlock = null;
+        converted = null;
+        handedNote.hidden = true;
+        result.hidden = true;
+        letGo();
+        status(line, '「WordPress からインポート」の画面から渡されたテーマの色とスタイルを、変換できませんでした。「色・スタイル」の画面で theme.json を選択してください。', 'error');
+        return;
+      }
       converted = { ...r, report: [...fromBlock.report, ...r.report] };
     } else {
       const style = chosen >= 0 ? sorted.styles[chosen] : null;
@@ -280,7 +292,7 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
       fromBlock = handedBlock;
       const named = handedBlock.theme !== '' ? `（テーマ「${handedBlock.theme}」）` : '';
       showHanded('ブロックテーマから変換した値', handedBlock.base && handedBlock.user
-        ? `「WordPress からインポート」の画面で選んだテーマの theme.json に、サイトエディターで変更した色・スタイル${named}を重ねた値です。`
+        ? `「WordPress からインポート」の画面で選んだテーマの theme.json を、サイトエディターで変更した色・スタイル${named}で上書きした値です。`
         : handedBlock.base ? '「WordPress からインポート」の画面で選んだテーマの theme.json の値です。'
           : `サイトエディターで変更した色・スタイル${named}だけの値です。テーマの theme.json が無いため、テーマの色を指す値は読み込めないことがあります（下の「インポートできなかった項目」）。`);
       loadFonts().then(() => convert());

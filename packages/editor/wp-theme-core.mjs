@@ -497,7 +497,9 @@ function propWords(rest) {
   const state = rest.length > 0 && Object.hasOwn(STATE_WORDS, rest[0]) ? STATE_WORDS[rest[0]] : null;
   const p = state === null ? rest : rest.slice(1);
   const two = p.slice(0, 2).join('.');
-  const words = PROP_WORDS[two] ?? PROP_WORDS[p[0]] ?? p.slice(0, 2).join('.');
+  // The file's keys: words of the table's own only (a key "toString" is no function's words).
+  const own = (k) => (Object.hasOwn(PROP_WORDS, k) ? PROP_WORDS[k] : undefined);
+  const words = own(two) ?? own(p[0]) ?? p.slice(0, 2).join('.');
   return state ? `${state}の${words}` : words;
 }
 
@@ -1075,7 +1077,7 @@ function reportRest(data, used, reported, tell) {
       }
       case 'element': {
         const el = ls[0].path[2];
-        tell('element', `${ELEMENT_WORDS[el] ?? el}: ${props(3)}`, 'WebGenEngine ではまだテーマで変えられない項目です', '', paths);
+        tell('element', `${Object.hasOwn(ELEMENT_WORDS, el) ? ELEMENT_WORDS[el] : el}: ${props(3)}`, 'WebGenEngine ではまだテーマで変えられない項目です', '', paths);
         break;
       }
       case 'variations':

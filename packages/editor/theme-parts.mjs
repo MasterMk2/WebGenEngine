@@ -204,14 +204,18 @@ async function exportChosen() {
   if (themeFiles !== null) await check(undefined);
 }
 
-/** An export's posts as the site editor's templates, parts and styles are read of them (type, slug, status, theme, date, text); null where it is not XML. */
+/**
+ * An export's posts as the site editor's templates, parts and styles are read of them (type, slug, status,
+ * theme: its wp_theme's slug, themeName: its name, which WordPress looks the styles up by; date, text);
+ * null where it is not XML.
+ */
 function siteEditorItems(xml) {
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
   if (doc.getElementsByTagName('parsererror').length > 0) return null;
   const one = (el, tag) => el.getElementsByTagName(tag)[0]?.textContent ?? '';
   return [...doc.getElementsByTagName('item')].map((item) => {
     const theme = [...item.getElementsByTagName('category')].find((c) => c.getAttribute('domain') === 'wp_theme');
-    return { type: one(item, 'wp:post_type'), slug: one(item, 'wp:post_name'), status: one(item, 'wp:status'), theme: theme ? theme.getAttribute('nicename') || theme.textContent : '', date: one(item, 'wp:post_date'), text: one(item, 'content:encoded') };
+    return { type: one(item, 'wp:post_type'), slug: one(item, 'wp:post_name'), status: one(item, 'wp:status'), theme: theme ? theme.getAttribute('nicename') || theme.textContent : '', themeName: theme ? theme.textContent : '', date: one(item, 'wp:post_date'), text: one(item, 'content:encoded') };
   });
 }
 

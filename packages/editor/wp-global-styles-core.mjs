@@ -10,7 +10,9 @@
 // true (get_user_data); it is laid over the theme by array_replace_recursive, the user's values winning,
 // and each preset (WP_Theme_JSON::PRESETS_METADATA) is a list per origin ("default", "blocks",
 // "theme", "custom"): a plain list is the "custom" origin, the user's "theme" list replaces the
-// theme's, and on one slug the later origin wins (WP_Theme_JSON::__construct, merge).
+// theme's (WP_Theme_JSON::__construct, merge), and on one slug the later origin wins
+// (get_settings_values_by_slug). A style variation chosen in the site editor becomes the user's
+// (block-editor.js: setUserConfig(variation)), its presets the "theme" origin's.
 
 import { LIMITS, mergeStyle, readFile, shapeProblem, shortName } from './wp-theme-core.mjs';
 
@@ -46,10 +48,11 @@ function unset(root, path) {
 
 /**
  * The site editor's colours and styles for the theme, of an export's posts (`items`: { type, slug,
- * status, theme, date, text }): published, of the theme whose folder was chosen ($folder), else of the
- * theme the site editor's templates and parts are of ($siteTheme), else the only theme there is; the
- * newest of it (the later in the file on the same time), as WordPress takes it. { item, theme, how
- * ("folder" | "site" | "only" | null), themes (the names of all with one), tooLarge, drafts }.
+ * status, theme (its wp_theme's slug), themeName (its name), date, text }): published, of the theme whose
+ * folder was chosen ($folder: its wp_theme's name, as WordPress looks it up, or slug), else of the theme
+ * the site editor's templates and parts are of ($siteTheme), else the only theme there is; the newest of
+ * it (the later in the file on the same time), as WordPress takes it. { item, theme, how ("folder" |
+ * "site" | "only" | null), themes (the slugs of all with one), tooLarge, drafts }.
  */
 export function globalStylesOf(items, { folder = '', siteTheme = '' } = {}) {
   const all = (items ?? []).filter((it) => it?.type === 'wp_global_styles');
@@ -60,7 +63,9 @@ export function globalStylesOf(items, { folder = '', siteTheme = '' } = {}) {
   let theme = null;
   let how = null;
   const folderName = String(folder ?? '');
-  if (folderName !== '' && themes.includes(folderName)) [theme, how] = [folderName, 'folder'];
+  const named = folderName === '' ? undefined : usable.find((it) => String(it.themeName ?? '') === folderName);
+  if (named !== undefined) [theme, how] = [themeOf(named), 'folder'];
+  else if (folderName !== '' && themes.includes(folderName)) [theme, how] = [folderName, 'folder'];
   else if (folderName !== '' && themes.some((t) => t.toLowerCase() === folderName.toLowerCase())) [theme, how] = [themes.find((t) => t.toLowerCase() === folderName.toLowerCase()), 'folder'];
   else if (siteTheme && themes.includes(String(siteTheme))) [theme, how] = [String(siteTheme), 'site'];
   else if (themes.length === 1) [theme, how] = [themes[0], 'only'];

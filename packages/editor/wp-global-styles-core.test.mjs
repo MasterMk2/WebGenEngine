@@ -40,6 +40,9 @@ test('the theme\'s post: of the folder\'s name, else of the site editor\'s theme
   assert.equal(none.item, null);
   assert.deepEqual(none.themes, ['alpha', 'beta']);
   assert.match(globalStylesWords(none, true), /2 個のテーマ（「alpha」・「beta」）にあり、どれがこのテーマのものか分からないため、使いません/);
+  // WordPress looks the post up by its wp_theme's name (the folder's), which may differ from the slug.
+  const byName = globalStylesOf([post('my_theme-2', { themeName: 'My_Theme.2', text: 'n' }), post('beta', { text: 'b' })], { folder: 'My_Theme.2' });
+  assert.deepEqual([byName.item.text, byName.how, byName.theme], ['n', 'folder', 'my_theme-2']);
   assert.equal(globalStylesOf([], {}).item, null);
   assert.match(globalStylesWords(globalStylesOf([], {}), true), /ありませんでした/);
 });
