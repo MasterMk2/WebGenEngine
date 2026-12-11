@@ -560,7 +560,7 @@ WGE_DATA/backups/20261211-150000-auto/
   - `TestDb::end()` は、試験が開いたまま残したトランザクションを、表を消す前に取り消し、その数を言う（落ちた試験が錠を持ったまま後片付けを待たせないため）
   - 入口：**持ち主の判断は (b)**。入口を読む前に定数 `WGE_TEST_DATABASE` を定めたときだけ、`settings.php` を使わない形（`WGE_HOME` なし）で、その MySQL の設定を `Db::NOT_YET` を通して使う。`WGE_HOME` がある形（レンタルサーバーの `index.php`）では読まない。本番では誰も定めない。環境変数（案 a）は本番の環境でも通る道になるので選ばなかった
   - `TestDb::entryArgs($dataDir)`：入口のコマンドに足す `-d auto_prepend_file=…`。その中で定数を、`$dataDir/wge.sqlite` のデータベースの前置きで定める。親の `TestDb::open('sqlite:' . $dataDir . '/wge.sqlite')` と同じ前置きになる（入口は MySQL ではファイルを作らないので、ファイルが一度もできていない間も同じ前置き）
-  - 載せた試験に足したもの：`test-wp-import.php`・`test-standalone.php`。MySQL で飛ばす確かめ：バックアップと復元（`test-wp-import` 3・`test-standalone` 1）、古い版の表を手で作る確かめ（`test-wp-import` 1）。`test-wp-import` の、メモリを測るために別の PHP で動かす所は、その中で SQLite のまま
+  - 載せた試験に足したもの：`test-wp-import.php`・`test-standalone.php`。MySQL で飛ばす確かめ：バックアップと復元（`test-wp-import` 3・`test-standalone` 1）、古い版の表を手で作る確かめ（`test-wp-import` 1）。`test-wp-import` の、メモリを測るために別の PHP で動かす所は、その中で SQLite のまま。`test-standalone` の入口の `--cron` は、MySQL では `WGE_BACKUPS=0` で回す（cron は既定で日ごとのバックアップを取るが、その MySQL の形がまだ無い。**`NOT_YET` を外す前の条件**：§6 の 6）
   - `test-db.php`：part 2 に、定数を定めても `WGE_HOME` があれば断ること、part 5 に、定数で入口が MySQL を使い `wge.sqlite` を作らないこと
   - CI の `mysql` の組は、4 つの DB すべてで 7 つの試験を回す（第 1 段の時間から見積もって 1 つの組で数分。延びすぎたら、重いものを MariaDB 10.11 と MySQL 8.4 だけにする）
   - まだ載せていない：`test-forms.php`（`PRAGMA query_only`、`trusted-front.php` を子のプロセスで動かす所、`type || ' ' || name` の連結＝MySQL では OR、バックアップの写しを開く所の手当てが要る）、`test-operations.php`（第 8 部から後がバックアップの写し。第 6 部の `--cron` が日ごとのバックアップを取る）

@@ -708,19 +708,29 @@ if (!is_string($given) || $given === '') {
     check(thrown(static fn () => $db->exec("UPDATE t_editions SET state = 'bad' WHERE id = 'b'")) !== null, 'CHECK holds');
 
     // The entry on this server, as the tests run it (TestDb::entryArgs): the constant
-    // WGE_TEST_DATABASE defined before it is read, in the environment's mode. It opens this prefix
-    // and makes no wge.sqlite.
+    // WGE_TEST_DATABASE defined before it is read, in the environment's mode. On a prefix of its
+    // own, empty: it makes the catalog and the pages' tables there, and no wge.sqlite.
     $entryData = $tmp . '-entry';
     mkdir($entryData, 0777, true);
     $prepend = $tmp . '-entry.php';
-    file_put_contents($prepend, "<?php\ndefine('WGE_TEST_DATABASE', " . var_export($settings, true) . ");\n");
+    $entryPrefix = 't' . bin2hex(random_bytes(3)) . 'e_';
+    file_put_contents($prepend, "<?php\ndefine('WGE_TEST_DATABASE', " . var_export(['prefix' => $entryPrefix] + $settings, true) . ");\n");
     $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-d', 'auto_prepend_file=' . $prepend, __DIR__ . '/standalone-entry.php', '--rebuild'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['WGE_DATA' => $entryData] + array_diff_key(getenv(), ['WGE_DATA' => 1, 'WGE_SITE_DIR' => 1]));
     fclose($pipes[0]);
     $said = (string) stream_get_contents($pipes[1]) . (string) stream_get_contents($pipes[2]);
     $code = proc_close($proc);
-    check($code === 0 && str_contains($said, 'wrote') && !is_file($entryData . '/wge.sqlite'), 'the entry with the tests\' constant: on this server, no wge.sqlite made: ' . trim($said));
+    try {
+        $entryLedger = (int) $raw->query("SELECT COUNT(*) FROM `{$entryPrefix}_master` WHERE type = 'table'")->fetchColumn();
+    } catch (\PDOException) {
+        $entryLedger = -1;
+    }
+    check($code === 0 && str_contains($said, 'wrote') && !is_file($entryData . '/wge.sqlite') && $entryLedger >= 5, 'the entry with the tests\' constant: on this server, its pages\' tables noted, no wge.sqlite made: ' . trim($said));
     unlink($prepend);
     removeTree($entryData);
+    $raw->exec('SET FOREIGN_KEY_CHECKS = 0');
+    foreach ($raw->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE '" . str_replace('_', '\\_', $entryPrefix) . "%'")->fetchAll(PDO::FETCH_COLUMN) as $name) {
+        $raw->exec('DROP TABLE `' . $name . '`');
+    }
 
     // Away with this run's tables.
     $other = null;
