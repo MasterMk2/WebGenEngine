@@ -2,12 +2,14 @@
 // Tests for the PHP save API. Usage: php packages/server/test.php
 // Part 1 runs the scenarios in fixtures/store.json, shared with the editor's store.mjs.
 // Part 2 calls Api::handle with requests as the editor sends them.
+// WGE_TEST_MYSQL: the data in MySQL or MariaDB (test-db-open.php).
 
 declare(strict_types=1);
 
 require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
+require __DIR__ . '/test-db-open.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
 require __DIR__ . '/Taxonomy.php';
@@ -84,7 +86,7 @@ foreach ($fixture['scenarios'] as $s) {
     $clock = 1000;
     $options = $s['options'] ?? [];
     $store = new PageStore(
-        PageStore::openDatabase('sqlite::memory:'),
+        TestDb::open('sqlite::memory:'),
         'top',
         static function () use (&$clock): int {
             return $clock;
@@ -110,7 +112,7 @@ foreach ($fixture['scenarios'] as $s) {
 $packages = dirname(__DIR__);
 $site = sys_get_temp_dir() . '/wge-test-site-' . bin2hex(random_bytes(4));
 $api = new Api(
-    PageStore::openDatabase('sqlite::memory:'),
+    TestDb::open('sqlite::memory:'),
     $site,
     SourceFormat::fromSchemaFile($packages . '/source/schema.json'),
     Renderer::fromFiles($packages . '/source'),
@@ -122,7 +124,7 @@ $page = "<Section>\n  <Heading level=\"1\">喫茶 こもれび</Heading>\n</Sect
 [$status, $body] = $api->handle('GET', '/api/ping', '', []);
 check($status === 200 && $body['wge'] === 1, 'ping answers with the wge marker');
 
-$local = new Api(PageStore::openDatabase('sqlite::memory:'), $site, SourceFormat::fromSchemaFile($packages . '/source/schema.json'), Renderer::fromFiles($packages . '/source'), hosts: ['127.0.0.1:8766', 'localhost:8766']);
+$local = new Api(TestDb::open('sqlite::memory:'), $site, SourceFormat::fromSchemaFile($packages . '/source/schema.json'), Renderer::fromFiles($packages . '/source'), hosts: ['127.0.0.1:8766', 'localhost:8766']);
 [$status] = $local->handle('GET', '/api/ping', '', ['host' => 'LOCALHOST:8766']);
 check($status === 200, 'a listed Host is accepted, in any case');
 [$status] = $local->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => '']), $json + ['host' => 'evil.example:8766']);
@@ -215,7 +217,7 @@ check(SvcAuth::parseKey(str_repeat('ab', 32)) === null, 'a key of one repeated b
 check(SvcAuth::parseKey('not a key!') === null, 'text that is neither hex nor base64 is refused');
 
 $clock = 1_795_431_331_287;
-$authDb = PageStore::openDatabase('sqlite::memory:');
+$authDb = TestDb::open('sqlite::memory:');
 $auth = new SvcAuth($key, 'front-app', $authDb, static function () use (&$clock): int {
     return $clock;
 });
@@ -255,7 +257,7 @@ check(($auth->verify('GET', '/api/ping', '', [])['reason'] ?? '') === 'client', 
 
 $site = sys_get_temp_dir() . '/wge-test-front-' . bin2hex(random_bytes(4));
 $audit = $site . '-audit.jsonl';
-$frontDb = PageStore::openDatabase('sqlite::memory:');
+$frontDb = TestDb::open('sqlite::memory:');
 $front = new Front(
     new SvcAuth($key, 'front-app', $frontDb, static function () use (&$clock): int {
         return $clock;
@@ -302,7 +304,7 @@ unlink($audit);
 $site = sys_get_temp_dir() . '/wge-test-blog-' . bin2hex(random_bytes(4));
 $format = SourceFormat::fromSchemaFile($packages . '/source/schema.json');
 $renderer = Renderer::fromFiles($packages . '/source');
-$blogDb = PageStore::openDatabase('sqlite::memory:');
+$blogDb = TestDb::open('sqlite::memory:');
 $blogApi = new Api($blogDb, $site, $format, $renderer, siteUrl: 'https://site.example/blog/', blog: new Blog('合成のお知らせ', $format, $renderer, 'https://site.example/blog/'));
 $bpost = static fn (string $path, array $body) => $blogApi->handle('POST', $path, json_encode($body), $json);
 $post = "<Section padding=\"lg\" width=\"narrow\">\n  <Heading level=\"1\">合成の記事</Heading>\n</Section>\n";
@@ -392,20 +394,23 @@ check(array_column($body['pages'], 'description', 'id')['20261123-a1b2'] === '�
 foreach ([['https://s.example/a/b/', '../media/x.png', 'https://s.example/a/media/x.png'], ['https://s.example/a/b/', '/m/x.png?v=1', 'https://s.example/m/x.png?v=1'], ['https://s.example/', 'x.png', 'https://s.example/x.png'], ['https://s.example/', '../../x.png', 'https://s.example/x.png'], ['https://s.example/a/', 'https://cdn.example/x.png', 'https://cdn.example/x.png'], ['https://s.example/a/', 'javascript:alert(1)', null], ['https://s.example/a/', '//evil.example/x.png', null], ['https://s.example/a/', 'a b.png', null]] as [$base, $ref, $want]) {
     check(Api::resolveUrl($base, $ref) === $want, "a picture's address is resolved: {$ref}");
 }
-// A database made before the description gets the column, keeping its rows.
-$oldFile = sys_get_temp_dir() . '/wge-test-old-' . bin2hex(random_bytes(4)) . '.sqlite';
-$old = new PDO('sqlite:' . $oldFile);
-$old->exec("CREATE TABLE pages (id TEXT PRIMARY KEY, draft_source TEXT NOT NULL, draft_revision INTEGER NOT NULL, draft_saved_at INTEGER, published INTEGER, next_id INTEGER NOT NULL)");
-$old->exec("CREATE TABLE page_meta (id TEXT PRIMARY KEY REFERENCES pages(id), title TEXT NOT NULL, date TEXT NOT NULL)");
-$old->exec("INSERT INTO pages VALUES ('20261101-0000', '', 0, NULL, NULL, 1)");
-$old->exec("INSERT INTO page_meta VALUES ('20261101-0000', '合成の古い題', '2026-11-01')");
-$old = null;
-$oldApi = new Api(PageStore::openDatabase('sqlite:' . $oldFile), $site, $format, $renderer, blog: new Blog('合成', $format, $renderer));
-[, $body] = $oldApi->handle('GET', '/api/pages', '', []);
-check(($body['pages'][0]['title'] ?? null) === '合成の古い題' && $body['pages'][0]['description'] === '', 'an older database gets the description column');
-$oldApi = null;
-gc_collect_cycles();
-@unlink($oldFile);
+// A database made before the description gets the column, keeping its rows. (A table of an older
+// version is made by hand: on MySQL the catalog makes every table as this version has it, §2.4.)
+if (TestDb::sqliteOnly('a table of an older version, made by hand')) {
+    $oldFile = sys_get_temp_dir() . '/wge-test-old-' . bin2hex(random_bytes(4)) . '.sqlite';
+    $old = TestDb::connect('sqlite:' . $oldFile);
+    $old->exec("CREATE TABLE pages (id TEXT PRIMARY KEY, draft_source TEXT NOT NULL, draft_revision INTEGER NOT NULL, draft_saved_at INTEGER, published INTEGER, next_id INTEGER NOT NULL)");
+    $old->exec("CREATE TABLE page_meta (id TEXT PRIMARY KEY REFERENCES pages(id), title TEXT NOT NULL, date TEXT NOT NULL)");
+    $old->exec("INSERT INTO pages VALUES ('20261101-0000', '', 0, NULL, NULL, 1)");
+    $old->exec("INSERT INTO page_meta VALUES ('20261101-0000', '合成の古い題', '2026-11-01')");
+    $old = null;
+    $oldApi = new Api(TestDb::open('sqlite:' . $oldFile), $site, $format, $renderer, blog: new Blog('合成', $format, $renderer));
+    [, $body] = $oldApi->handle('GET', '/api/pages', '', []);
+    check(($body['pages'][0]['title'] ?? null) === '合成の古い題' && $body['pages'][0]['description'] === '', 'an older database gets the description column');
+    $oldApi = null;
+    gc_collect_cycles();
+    @unlink($oldFile);
+}
 // Back to the post's first published version, as before the description.
 [, $versions] = $blogApi->handle('GET', '/api/pages/20261123-a1b2/versions', '', []);
 [$status] = $bpost('/api/pages/20261123-a1b2/undo-publish', ['versionId' => array_values(array_filter($versions['versions'], static fn (array $v) => $v['live']))[0]['id']]);
@@ -566,14 +571,14 @@ function removeTree(string $dir): void
 $schema = json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR);
 $siteDir = sys_get_temp_dir() . '/wge-test-pages-' . bin2hex(random_bytes(4));
 mkdir($siteDir);
-$siteDb = PageStore::openDatabase('sqlite::memory:');
+$siteDb = TestDb::open('sqlite::memory:');
 $siteApi = new Api($siteDb, $siteDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema));
 $spost = static fn (string $path, array $body) => $siteApi->handle('POST', $path, json_encode($body), $json);
 // Another site: a sitemap.xml it did not write, then none and no site URL.
 $mapDir = sys_get_temp_dir() . '/wge-test-map-' . bin2hex(random_bytes(4));
 mkdir($mapDir);
 file_put_contents($mapDir . '/sitemap.xml', 'not written by WGE');
-$mapApi = new Api(PageStore::openDatabase('sqlite::memory:'), $mapDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema));
+$mapApi = new Api(TestDb::open('sqlite::memory:'), $mapDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema));
 $mapApi->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Text>合成</Text>\n", 'meta' => ['title' => '合成', 'path' => 'index.html']]), $json);
 [$status] = $mapApi->handle('POST', '/api/pages/top/publish', json_encode(['revision' => 0]), $json);
 check($status === 200 && is_file($mapDir . '/index.html') && file_get_contents($mapDir . '/sitemap.xml') === 'not written by WGE', 'a sitemap.xml WGE did not write stays, and does not stop a publish');
@@ -583,7 +588,7 @@ check(file_get_contents($mapDir . '/sitemap.xml') === 'not written by WGE', 'nor
 removeTree($mapDir);
 $bareDir = sys_get_temp_dir() . '/wge-test-bare-' . bin2hex(random_bytes(4));
 mkdir($bareDir);
-$bareApi = new Api(PageStore::openDatabase('sqlite::memory:'), $bareDir, $format, $renderer, site: new Site('合成の祭', $schema));
+$bareApi = new Api(TestDb::open('sqlite::memory:'), $bareDir, $format, $renderer, site: new Site('合成の祭', $schema));
 $bareApi->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Text>合成</Text>\n", 'meta' => ['title' => '合成', 'path' => 'index.html']]), $json);
 [$status] = $bareApi->handle('POST', '/api/pages/top/publish', json_encode(['revision' => 0]), $json);
 check($status === 200 && is_file($bareDir . '/index.html') && !is_file($bareDir . '/sitemap.xml'), 'without a site URL there is no sitemap');
@@ -733,7 +738,7 @@ check($status === 200 && !str_contains($sread('index.html'), 'wge-site-header') 
 $plainDir = sys_get_temp_dir() . '/wge-test-pages-' . bin2hex(random_bytes(4));
 mkdir($plainDir);
 file_put_contents($plainDir . '/style.css', 'theirs');
-$plainApi = new Api(PageStore::openDatabase('sqlite::memory:'), $plainDir, $format, $renderer, site: new Site('合成', $schema));
+$plainApi = new Api(TestDb::open('sqlite::memory:'), $plainDir, $format, $renderer, site: new Site('合成', $schema));
 [, $body] = $plainApi->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => $links]), $json);
 check($body['meta'] === ['title' => 'トップページ', 'date' => '', 'description' => '', 'path' => 'index.html', 'livePath' => null], 'a page opened without its title gets the fields as it is written now');
 [$status, $body] = $plainApi->handle('POST', '/api/pages/top/publish', json_encode(['revision' => 0]), $json);
@@ -745,22 +750,24 @@ check($status === 200 && $body['meta']['path'] === 'index.html', 'a title change
 $plainApi = null;
 removeTree($plainDir);
 
-// A database made before paths gets the column and the list of files.
-$oldFile = sys_get_temp_dir() . '/wge-test-old-' . bin2hex(random_bytes(4)) . '.sqlite';
-$old = new PDO('sqlite:' . $oldFile);
-$old->exec("CREATE TABLE pages (id TEXT PRIMARY KEY, draft_source TEXT NOT NULL, draft_revision INTEGER NOT NULL, draft_saved_at INTEGER, published INTEGER, next_id INTEGER NOT NULL)");
-$old->exec("CREATE TABLE page_meta (id TEXT PRIMARY KEY REFERENCES pages(id), title TEXT NOT NULL, date TEXT NOT NULL, description TEXT NOT NULL DEFAULT '')");
-$old->exec("INSERT INTO pages VALUES ('top', '', 0, NULL, NULL, 1)");
-$old->exec("INSERT INTO page_meta VALUES ('top', '合成の古いトップ', '', '')");
-$old = null;
-$oldDb = PageStore::openDatabase('sqlite:' . $oldFile);
-$columns = array_column($oldDb->query('PRAGMA table_info(page_meta)')->fetchAll(PDO::FETCH_ASSOC), 'name');
-$tables = $oldDb->query("SELECT name FROM sqlite_master WHERE type = 'table'")->fetchAll(PDO::FETCH_COLUMN);
-$kept = $oldDb->query("SELECT title, path FROM page_meta WHERE id = 'top'")->fetch(PDO::FETCH_ASSOC);
-check(in_array('path', $columns, true) && in_array('site_files', $tables, true) && $kept === ['title' => '合成の古いトップ', 'path' => null], 'an older database gets the path column and the list of files, keeping its rows');
-$oldDb = null;
-gc_collect_cycles();
-@unlink($oldFile);
+// A database made before paths gets the column and the list of files. (Made by hand, as above.)
+if (TestDb::sqliteOnly('a table of an older version, made by hand')) {
+    $oldFile = sys_get_temp_dir() . '/wge-test-old-' . bin2hex(random_bytes(4)) . '.sqlite';
+    $old = TestDb::connect('sqlite:' . $oldFile);
+    $old->exec("CREATE TABLE pages (id TEXT PRIMARY KEY, draft_source TEXT NOT NULL, draft_revision INTEGER NOT NULL, draft_saved_at INTEGER, published INTEGER, next_id INTEGER NOT NULL)");
+    $old->exec("CREATE TABLE page_meta (id TEXT PRIMARY KEY REFERENCES pages(id), title TEXT NOT NULL, date TEXT NOT NULL, description TEXT NOT NULL DEFAULT '')");
+    $old->exec("INSERT INTO pages VALUES ('top', '', 0, NULL, NULL, 1)");
+    $old->exec("INSERT INTO page_meta VALUES ('top', '合成の古いトップ', '', '')");
+    $old = null;
+    $oldDb = TestDb::open('sqlite:' . $oldFile);
+    $columns = array_column($oldDb->query('PRAGMA table_info(page_meta)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+    $tables = $oldDb->query("SELECT name FROM sqlite_master WHERE type = 'table'")->fetchAll(PDO::FETCH_COLUMN);
+    $kept = $oldDb->query("SELECT title, path FROM page_meta WHERE id = 'top'")->fetch(PDO::FETCH_ASSOC);
+    check(in_array('path', $columns, true) && in_array('site_files', $tables, true) && $kept === ['title' => '合成の古いトップ', 'path' => null], 'an older database gets the path column and the list of files, keeping its rows');
+    $oldDb = null;
+    gc_collect_cycles();
+    @unlink($oldFile);
+}
 
 // An Embed of a page of this site is made relative at each depth, keeping its query (rendering.md §7.2).
 $embedSource = "<Section>\n  <Embed src=\"/map/viewer.html?v=1\" title=\"全体マップ\" ratio=\"3:4\" />\n  <Embed src=\"https://www.google.com/maps/embed?pb=1&amp;z=2\" title=\"地図\" />\n</Section>\n";
@@ -777,7 +784,7 @@ removeTree($siteDir);
 // ------------------------------------------------------- part 7: a blog's header and footer (blog.md §8)
 
 $partsDir = sys_get_temp_dir() . '/wge-test-blog-parts-' . bin2hex(random_bytes(4));
-$partsDb = PageStore::openDatabase('sqlite::memory:');
+$partsDb = TestDb::open('sqlite::memory:');
 $partsApi = new Api($partsDb, $partsDir, $format, $renderer, siteUrl: 'https://fest.example/blog/', blog: new Blog('合成のお知らせ', $format, $renderer, 'https://fest.example/blog/'));
 $ppost = static fn (string $path, array $body) => $partsApi->handle('POST', $path, json_encode($body), $json);
 $pread = static fn (string $path): string => (string) @file_get_contents($partsDir . '/' . $path);
@@ -788,7 +795,7 @@ $livePart = static function (string $id) use ($partsApi): int {
 
 [$status, $body] = $partsApi->handle('GET', '/api/ping', '', []);
 check($status === 200 && ($body['parts'] ?? null) === true && ($body['blog'] ?? null) === true && !isset($body['site']), 'ping says a blog has a header and footer too');
-[, $body] = (new Api(PageStore::openDatabase('sqlite::memory:'), $partsDir . '-plain', $format, $renderer))->handle('GET', '/api/ping', '', []);
+[, $body] = (new Api(TestDb::open('sqlite::memory:'), $partsDir . '-plain', $format, $renderer))->handle('GET', '/api/ping', '', []);
 check(!isset($body['parts']), 'a single page has no parts');
 
 $ppost('/api/pages/20261120-aaaa/load', ['initialSource' => $post, 'meta' => ['title' => '合成の記事', 'date' => '2026-11-20']]);
@@ -863,7 +870,7 @@ mkdir($sbDir . '/css');
 file_put_contents($sbDir . '/index.html', 'not written by WGE');
 file_put_contents($sbDir . '/css/style.css', 'not written by WGE');
 $sbFile = sys_get_temp_dir() . '/wge-test-siteblog-' . bin2hex(random_bytes(4)) . '.sqlite';
-$sbDb = PageStore::openDatabase('sqlite:' . $sbFile);
+$sbDb = TestDb::open('sqlite:' . $sbFile);
 $asBlog = new Api($sbDb, $sbDir . '/blog', $format, $renderer, siteUrl: 'https://fest.example/blog/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'));
 $bp = static fn (Api $api, string $path, array $body) => $api->handle('POST', $path, json_encode($body), $json);
 [, $media] = $bp($asBlog, '/api/media', ['data' => base64_encode("\x89PNG\r\n\x1A\n" . str_repeat("\1", 40))]);
@@ -947,7 +954,7 @@ removeTree($sbDir);
 // ------------------------------------------------------- part 9: the posts on either side (blog.md §10)
 
 $pgDir = sys_get_temp_dir() . '/wge-test-pager-' . bin2hex(random_bytes(4));
-$pg = new Api(PageStore::openDatabase('sqlite::memory:'), $pgDir, $format, $renderer, siteUrl: 'https://fest.example/blog/', blog: new Blog('合成のお知らせ', $format, $renderer, 'https://fest.example/blog/'));
+$pg = new Api(TestDb::open('sqlite::memory:'), $pgDir, $format, $renderer, siteUrl: 'https://fest.example/blog/', blog: new Blog('合成のお知らせ', $format, $renderer, 'https://fest.example/blog/'));
 $pgPost = static fn (string $path, array $body) => $pg->handle('POST', $path, json_encode($body), $json);
 $pgRead = static fn (string $id): string => (string) @file_get_contents($pgDir . '/' . $id . '/index.html');
 $pgBody = static fn (string $title): string => "<Section padding=\"lg\" width=\"narrow\">\n  <Heading level=\"1\">{$title}</Heading>\n</Section>\n";
@@ -984,7 +991,7 @@ removeTree($pgDir);
 // In a site with a blog, the posts are under blog/ and link to each other the same way.
 $psDir = sys_get_temp_dir() . '/wge-test-pager-site-' . bin2hex(random_bytes(4));
 mkdir($psDir);
-$ps = new Api(PageStore::openDatabase('sqlite::memory:'), $psDir, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema));
+$ps = new Api(TestDb::open('sqlite::memory:'), $psDir, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema));
 $psPost = static fn (string $path, array $body) => $ps->handle('POST', $path, json_encode($body), $json);
 $psPost('/api/pages/top/load', ['initialSource' => "<Text>合成</Text>\n", 'meta' => ['title' => '合成の祭', 'path' => 'index.html']]);
 $psPost('/api/pages/top/publish', ['revision' => 0]);
@@ -1002,7 +1009,7 @@ removeTree($psDir);
 // In a site, a logo that links to the top is found from every depth, the blog's posts too.
 $ilDir = sys_get_temp_dir() . '/wge-test-imagelink-' . bin2hex(random_bytes(4));
 mkdir($ilDir);
-$il = new Api(PageStore::openDatabase('sqlite::memory:'), $ilDir, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema));
+$il = new Api(TestDb::open('sqlite::memory:'), $ilDir, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema));
 $ilPost = static fn (string $path, array $body) => $il->handle('POST', $path, json_encode($body), $json);
 $ilPost('/api/pages/part-header/load', ['initialSource' => "<Section>\n  <Image src=\"../media/0123456789abcdef.png\" alt=\"合成の祭\" width=\"78\" height=\"32\" href=\"/\" />\n</Section>\n"]);
 $ilPost('/api/pages/part-header/publish', ['revision' => 0]);
@@ -1224,7 +1231,7 @@ $declared = Data::fromDeclaration(['version' => 1, 'types' => [[
 ]]]);
 $dtDir = sys_get_temp_dir() . '/wge-test-data-' . bin2hex(random_bytes(4));
 mkdir($dtDir);
-$dtDb = PageStore::openDatabase('sqlite::memory:');
+$dtDb = TestDb::open('sqlite::memory:');
 $dtClock = 1_000_000;
 $dt = new Api($dtDb, $dtDir, $format, $renderer, static function () use (&$dtClock): int {
     return $dtClock += 1000;
@@ -1238,7 +1245,7 @@ check(($body['types'] ?? null) === $declared->forEditor() && !isset($body['types
 // The same site without types: nothing of this shows, and data-… is a page id as before.
 $noTypesDir = sys_get_temp_dir() . '/wge-test-nodata-' . bin2hex(random_bytes(4));
 mkdir($noTypesDir);
-$noTypes = new Api(PageStore::openDatabase('sqlite::memory:'), $noTypesDir, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema));
+$noTypes = new Api(TestDb::open('sqlite::memory:'), $noTypesDir, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema));
 [, $body] = $noTypes->handle('GET', '/api/ping', '', []);
 check(!array_key_exists('types', $body), 'without types.json, ping is as before');
 [$status] = $noTypes->handle('POST', '/api/pages/data-event-a/load', json_encode(['initialSource' => "<Text>合成</Text>\n", 'meta' => ['title' => '合成', 'path' => 'a.html']]), $json);
@@ -1619,7 +1626,7 @@ $prPut('plugins', 'ruled', ['name' => '運営者のルール', 'permissions' => 
 $prPut('plugins', 'clashy', ['name' => '種類がぶつかるルール', 'permissions' => ['data-types', 'rule-entries'], 'types' => [$stallType], 'rules' => [$entryRule]], []);
 $prPut('plugins-added', 'zz-early', ['name' => '先に承認したルール', 'permissions' => ['rule-mail', 'rule-entries'], 'rules' => [$bothRule]], []);
 $prPut('plugins-added', 'aa-late', ['name' => '後に承認したルール', 'permissions' => ['rule-mail'], 'rules' => [$notifyRule, array_merge($notifyRule, ['id' => 'off', 'enabled' => false])]], []);
-$prDb = PageStore::openDatabase('sqlite::memory:');
+$prDb = TestDb::open('sqlite::memory:');
 $prRead = Plugins::open($prDb, "{$prDir}/plugins", null, null, false, "{$prDir}/plugins-added", $format);
 $prList = array_column($prRead->resolve()['list'], null, 'id');
 $prProblem = static fn (string $id): string => ($prList[$id]['problem']['key'] ?? '') . ' ' . ($prList[$id]['problem']['message'] ?? '');
@@ -1705,7 +1712,7 @@ $putPlugin('Bad_Name', json_encode($okManifest));
 $putPlugin('.hidden', json_encode($okManifest));
 file_put_contents($plFolder . '/README.md', "plugins go here\n");
 $eventDecl = ['version' => 1, 'types' => [$okType]];
-$plDb = PageStore::openDatabase('sqlite::memory:');
+$plDb = TestDb::open('sqlite::memory:');
 $plClock = 2_000_000;
 $plNow = static function () use (&$plClock): int {
     return $plClock += 1000;
@@ -1785,14 +1792,14 @@ $byId = array_column($clashing['list'], null, 'id');
 check(($byId['stalls']['state'] ?? null) === 'clash' && $clashing['data']->typeIds() === ['event', 'stall'], 'a type that comes to clash leaves the plugin off, and types.json wins');
 
 // Without the folder: nothing of this, and no table is made.
-$noPl = new Api(PageStore::openDatabase('sqlite::memory:'), $plSite, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema));
+$noPl = new Api(TestDb::open('sqlite::memory:'), $plSite, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema));
 [, $body] = $noPl->handle('GET', '/api/ping', '', []);
 [$status] = $noPl->handle('GET', '/api/plugins', '', []);
 check(!array_key_exists('plugins', $body) && $status === 404, 'without plugins, ping is as before and there is no list of them');
-$blogOnly = new Api(PageStore::openDatabase('sqlite::memory:'), $plSite, $format, $renderer, blog: new Blog('合成のブログ', $format, $renderer), plugins: $plugins);
+$blogOnly = new Api(TestDb::open('sqlite::memory:'), $plSite, $format, $renderer, blog: new Blog('合成のブログ', $format, $renderer), plugins: $plugins);
 [$status] = $blogOnly->handle('GET', '/api/plugins', '', []);
 check($status === 404, 'plugins are a site\'s only, not a blog\'s');
-$fresh = PageStore::openDatabase('sqlite::memory:');
+$fresh = TestDb::open('sqlite::memory:');
 check($fresh->query("SELECT 1 FROM sqlite_master WHERE name = 'plugin_state'")->fetchColumn() === false, 'the database has no table for them until there is a folder of plugins');
 $pl = $noPl = $blogOnly = $plugins = null;
 removeTree($plDir);
@@ -1810,7 +1817,7 @@ foreach (['plugin.json', 'filter.js'] as $f) {
 }
 mkdir($scFolder . '/nofile', 0775, true);
 file_put_contents($scFolder . '/nofile/plugin.json', json_encode(['version' => 1, 'id' => 'nofile', 'name' => 'ファイルが無い', 'permissions' => ['viewer-script'], 'scripts' => [['file' => 'gone.js', 'on' => 'collection']]]));
-$scDb = PageStore::openDatabase('sqlite::memory:');
+$scDb = TestDb::open('sqlite::memory:');
 $scPlugins = Plugins::open($scDb, $scFolder, $eventDecl);
 $sc = new Api($scDb, $scSite, $format, $renderer, $plNow, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), data: $scPlugins->resolve()['data'], plugins: $scPlugins);
 $scp = static fn (string $path, array $body) => $sc->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
@@ -1864,7 +1871,7 @@ check(str_contains($scr('list.html'), "content=\"script-src 'self'; object-src '
 // A post of the site's blog with a list (site.md §9): framed as posts are, loading from two folders up.
 $sbDir = $scDir . '/with-blog';
 mkdir($sbDir . '/site', 0775, true);
-$sbDb = PageStore::openDatabase('sqlite::memory:');
+$sbDb = TestDb::open('sqlite::memory:');
 $sbPlugins = Plugins::open($sbDb, $scFolder, $eventDecl);
 $sb = new Api($sbDb, $sbDir . '/site', $format, $renderer, $plNow, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema), data: $sbPlugins->resolve()['data'], plugins: $sbPlugins);
 $sbp = static fn (string $path, array $body) => $sb->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
@@ -1996,7 +2003,7 @@ $viewDecl = ['version' => 1, 'types' => [
 ]];
 $vwDir = sys_get_temp_dir() . '/wge-test-views-' . bin2hex(random_bytes(4));
 mkdir($vwDir);
-$vwDb = PageStore::openDatabase('sqlite::memory:');
+$vwDb = TestDb::open('sqlite::memory:');
 $vwClock = 3_000_000;
 $vwNow = static function () use (&$vwClock): int {
     return $vwClock += 1000;
@@ -2171,7 +2178,7 @@ $lgDecl = ['version' => 1, 'types' => [$sponsorType, ['id' => 'news', 'label' =>
 $lgDir = sys_get_temp_dir() . '/wge-test-logos-' . bin2hex(random_bytes(4));
 mkdir($lgDir);
 $lgClock = 4_000_000;
-$lg = new Api(PageStore::openDatabase('sqlite::memory:'), $lgDir, $format, $renderer, static function () use (&$lgClock): int {
+$lg = new Api(TestDb::open('sqlite::memory:'), $lgDir, $format, $renderer, static function () use (&$lgClock): int {
     return $lgClock += 1000;
 }, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), data: Data::fromDeclaration($lgDecl));
 $lgp = static fn (string $path, array $body): array => $lg->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
@@ -2273,7 +2280,7 @@ $lnPage = "<Section>\n  <Heading level=\"1\">合成の出展</Heading>\n  <LangS
 // no part, and lang and of given to load are left alone as before.
 $plainDir = sys_get_temp_dir() . '/wge-test-onelang-' . bin2hex(random_bytes(4));
 mkdir($plainDir);
-$plainDb = PageStore::openDatabase('sqlite::memory:');
+$plainDb = TestDb::open('sqlite::memory:');
 $tablesBefore = $lnTables($plainDb);
 $plain = new Api($plainDb, $plainDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema));
 $plp = static fn (string $path, array $body) => $plain->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
@@ -2297,7 +2304,7 @@ removeTree($plainDir);
 // A site in Japanese and English, with its URL.
 $lnDir = sys_get_temp_dir() . '/wge-test-langs-' . bin2hex(random_bytes(4));
 mkdir($lnDir);
-$lnDb = PageStore::openDatabase('sqlite::memory:');
+$lnDb = TestDb::open('sqlite::memory:');
 $ln = new Api($lnDb, $lnDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema, ['ja', 'en']));
 // Each Api below is $ln, in its folder $lnDir; these follow them.
 $lnp = static function (string $path, array $body) use (&$ln, $json): array {
@@ -2488,7 +2495,7 @@ removeTree($lnDir);
 // Without the site's URL there are no absolute addresses, so no links in the head; the switch is relative.
 $lnDir = sys_get_temp_dir() . '/wge-test-langs-' . bin2hex(random_bytes(4));
 mkdir($lnDir);
-$ln = new Api(PageStore::openDatabase('sqlite::memory:'), $lnDir, $format, $renderer, site: new Site('合成の祭', $schema, ['ja', 'en']));
+$ln = new Api(TestDb::open('sqlite::memory:'), $lnDir, $format, $renderer, site: new Site('合成の祭', $schema, ['ja', 'en']));
 $lnp('/api/pages/exh/load', ['initialSource' => $lnPage, 'meta' => ['title' => '出展', 'path' => 'exhibitors.html']]);
 $lnp('/api/pages/en-exh/load', ['initialSource' => $lnPage, 'meta' => $enMeta]);
 $lnp('/api/pages/exh/publish', ['revision' => 0]);
@@ -2500,7 +2507,7 @@ removeTree($lnDir);
 // English first (en,ja): the main pages are in English and the translations in Japanese.
 $lnDir = sys_get_temp_dir() . '/wge-test-langs-' . bin2hex(random_bytes(4));
 mkdir($lnDir);
-$ln = new Api(PageStore::openDatabase('sqlite::memory:'), $lnDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('Synthetic fest', $schema, ['en', 'ja']));
+$ln = new Api(TestDb::open('sqlite::memory:'), $lnDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('Synthetic fest', $schema, ['en', 'ja']));
 $lnp('/api/pages/exh/load', ['initialSource' => $lnPage, 'meta' => ['title' => 'Exhibitors', 'path' => 'exhibitors.html']]);
 [$status, $body] = $lnp('/api/pages/ja-exh/load', ['initialSource' => $lnPage, 'meta' => ['title' => '出展', 'path' => 'ja/exhibitors.html', 'lang' => 'ja', 'of' => 'exh']]);
 $lnp('/api/pages/exh/publish', ['revision' => 0]);
@@ -2516,7 +2523,7 @@ removeTree($lnDir);
 $lnDir = sys_get_temp_dir() . '/wge-test-langs-' . bin2hex(random_bytes(4));
 mkdir($lnDir);
 $lnDeclared = Data::fromDeclaration(['version' => 1, 'types' => [['id' => 'event', 'label' => '企画', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]]);
-$ln = new Api(PageStore::openDatabase('sqlite::memory:'), $lnDir, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema, ['ja', 'en']), data: $lnDeclared);
+$ln = new Api(TestDb::open('sqlite::memory:'), $lnDir, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema, ['ja', 'en']), data: $lnDeclared);
 $lnp('/api/pages/20261130-aaaa/load', ['initialSource' => $lnPage, 'meta' => ['title' => '記事', 'date' => '2026-11-30']]);
 $lnp('/api/pages/data-event-chorus/load', ['initialSource' => "{\"v\": 1, \"fields\": {\"name\": \"合成の合唱\"}}\n", 'create' => true]);
 $lnp('/api/pages/exh/load', ['initialSource' => $lnPage, 'meta' => ['title' => '出展', 'path' => 'exhibitors.html']]);
@@ -2573,7 +2580,7 @@ $lkDecl = ['version' => 1, 'types' => [
 $lkDir = sys_get_temp_dir() . '/wge-test-looks-' . bin2hex(random_bytes(4));
 mkdir($lkDir);
 $lkClock = 5_000_000;
-$lk = new Api(PageStore::openDatabase('sqlite::memory:'), $lkDir, $format, $renderer, static function () use (&$lkClock): int {
+$lk = new Api(TestDb::open('sqlite::memory:'), $lkDir, $format, $renderer, static function () use (&$lkClock): int {
     return $lkClock += 1000;
 }, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), data: Data::fromDeclaration($lkDecl));
 $lkp = static fn (string $path, array $body): array => $lk->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
@@ -2679,7 +2686,7 @@ $tnDecl = ['version' => 1, 'types' => [['id' => 'slot', 'label' => '合成の枠
 $tnDir = sys_get_temp_dir() . '/wge-test-narrow-' . bin2hex(random_bytes(4));
 mkdir($tnDir);
 $tnClock = 6_000_000;
-$tn = new Api(PageStore::openDatabase('sqlite::memory:'), $tnDir, $format, $renderer, static function () use (&$tnClock): int {
+$tn = new Api(TestDb::open('sqlite::memory:'), $tnDir, $format, $renderer, static function () use (&$tnClock): int {
     return $tnClock += 1000;
 }, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), data: Data::fromDeclaration($tnDecl));
 $tnp = static fn (string $path, array $body): array => $tn->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
@@ -2714,7 +2721,7 @@ mkdir($mnDir . '/plugins/nav-menu', 0775, true);
 foreach (['plugin.json', 'menu.js'] as $f) {
     copy($packages . '/plugins/nav-menu/' . $f, $mnDir . '/plugins/nav-menu/' . $f);
 }
-$mnDb = PageStore::openDatabase('sqlite::memory:');
+$mnDb = TestDb::open('sqlite::memory:');
 $mnPlugins = Plugins::open($mnDb, $mnDir . '/plugins', null);
 $mnClock = 7_000_000;
 $mnSiteObj = new Site('合成の祭', $schema, null, Site::parseShare('/img/icon.png', '/img/ogp.png', 'article'));
@@ -2864,7 +2871,7 @@ $trDecl = ['version' => 1, 'types' => [
 $trSource = static fn (array $fields, array $tr = []): string => json_encode(['v' => 1, 'fields' => (object) $fields] + ($tr === [] ? [] : ['tr' => (object) array_map(static fn (array $f): object => (object) $f, $tr)]), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
 $trDir = sys_get_temp_dir() . '/wge-test-trdata-' . bin2hex(random_bytes(4));
 mkdir($trDir);
-$tr = new Api(PageStore::openDatabase('sqlite::memory:'), $trDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema, ['ja', 'en']), data: Data::fromDeclaration($trDecl));
+$tr = new Api(TestDb::open('sqlite::memory:'), $trDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema, ['ja', 'en']), data: Data::fromDeclaration($trDecl));
 $trp = static function (string $path, array $body) use (&$tr, $json): array {
     return $tr->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
 };
@@ -2918,7 +2925,7 @@ check(str_contains($trEn, '<p class="wge-collection-empty">Coming soon.</p>') &&
 // The Japanese page is as in a site in one language, whose things have no translations.
 $trPlainDir = sys_get_temp_dir() . '/wge-test-trplain-' . bin2hex(random_bytes(4));
 mkdir($trPlainDir);
-$trPlain = new Api(PageStore::openDatabase('sqlite::memory:'), $trPlainDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), data: Data::fromDeclaration($trDecl));
+$trPlain = new Api(TestDb::open('sqlite::memory:'), $trPlainDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), data: Data::fromDeclaration($trDecl));
 $tpp = static fn (string $path, array $body): array => $trPlain->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
 foreach (['a' => ['name' => '合成あの合唱', 'kind' => 'ステージ', 'about' => "歌います\n2 回", 'site' => '/about.html'], 'd' => ['name' => '合成いの劇', 'kind' => 'ステージ'], 'b' => ['name' => '合成の展示', 'kind' => '屋内', 'about' => '見てください'], 'c' => ['name' => '合成の模擬店']] as $key => $fields) {
     $tpp("/api/pages/data-exhibitor-{$key}/load", ['initialSource' => $trSource($fields), 'create' => true]);
@@ -3008,7 +3015,7 @@ $enFirst = ['version' => 1, 'types' => [
     ], 'i18n' => ['ja' => ['label' => '出展', 'fields' => ['kind' => ['label' => '区分', 'values' => ['Stage' => 'ステージ']]]]]],
     ['id' => 'news', 'label' => 'News', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => 'Title', 'type' => 'text']]],
 ]];
-$tr = new Api(PageStore::openDatabase('sqlite::memory:'), $trDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('Synthetic fest', $schema, ['en', 'ja']), data: Data::fromDeclaration($enFirst));
+$tr = new Api(TestDb::open('sqlite::memory:'), $trDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('Synthetic fest', $schema, ['en', 'ja']), data: Data::fromDeclaration($enFirst));
 $trMake('data-exhibitor-a', $trSource(['name' => 'Choir', 'kind' => 'Stage'], ['ja' => ['name' => '合成の合唱']]));
 $trMake('data-exhibitor-b', $trSource(['name' => 'Stall']));
 $enFirstPage = "<Section>\n  <Collection type=\"exhibitor\" group=\"kind\" />\n  <Collection type=\"news\" />\n</Section>\n";
@@ -3055,7 +3062,7 @@ mkdir($v2Dir . '/plugins/nav-menu', 0775, true);
 foreach (['plugin.json', 'menu.js'] as $f) {
     copy($packages . '/plugins/nav-menu/' . $f, $v2Dir . '/plugins/nav-menu/' . $f);
 }
-$v2Db = PageStore::openDatabase('sqlite::memory:');
+$v2Db = TestDb::open('sqlite::memory:');
 $v2Plugins = Plugins::open($v2Db, $v2Dir . '/plugins', null);
 $v2Clock = 8_000_000;
 $v2 = new Api($v2Db, $v2Site, $format, $renderer, static function () use (&$v2Clock): int {
@@ -3138,7 +3145,7 @@ check($lkKey(['button' => 'site']) === null && $lkKey(['button' => 'place']) ===
 $lkDir = sys_get_temp_dir() . '/wge-test-links-' . bin2hex(random_bytes(4));
 mkdir($lkDir);
 $lkClock = 9_000_000;
-$lk = new Api(PageStore::openDatabase('sqlite::memory:'), $lkDir, $format, $renderer, static function () use (&$lkClock): int {
+$lk = new Api(TestDb::open('sqlite::memory:'), $lkDir, $format, $renderer, static function () use (&$lkClock): int {
     return $lkClock += 1000;
 }, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema, ['ja', 'en']), data: Data::fromDeclaration($lkDecl));
 $lkp = static fn (string $path, array $body): array => $lk->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
@@ -3203,7 +3210,7 @@ foreach (['600.0' => 600.0, '1e3' => 1e3] as $what => $side) {
 // The editor gets it through ping; a declaration without one is given as before.
 $sideDir = sys_get_temp_dir() . '/wge-test-side-' . bin2hex(random_bytes(4));
 mkdir($sideDir);
-$sideApi = new Api(PageStore::openDatabase('sqlite::memory:'), $sideDir, $format, $renderer, site: new Site('合成の祭', $schema), data: Data::fromDeclaration($sideOf(['name' => 'logo', 'label' => 'ロゴ', 'type' => 'image', 'maxSide' => 600])));
+$sideApi = new Api(TestDb::open('sqlite::memory:'), $sideDir, $format, $renderer, site: new Site('合成の祭', $schema), data: Data::fromDeclaration($sideOf(['name' => 'logo', 'label' => 'ロゴ', 'type' => 'image', 'maxSide' => 600])));
 [$status, $body] = $sideApi->handle('GET', '/api/ping', '', []);
 check($status === 200 && ($body['types'][0]['fields'][1] ?? null) === ['name' => 'logo', 'label' => 'ロゴ', 'type' => 'image', 'required' => false, 'maxSide' => 600], 'ping gives the editor an image field\'s maxSide: ' . json_encode($body['types'] ?? null, JSON_UNESCAPED_UNICODE));
 $sideNone = Data::fromDeclaration($sideOf(['name' => 'logo', 'label' => 'ロゴ', 'type' => 'image']))->forEditor();
@@ -3227,7 +3234,7 @@ $sdClock = (new DateTimeImmutable('2026-12-11T10:00:00+09:00'))->getTimestamp() 
 $sdNow = static function () use (&$sdClock): int {
     return $sdClock += 1000;
 };
-$sdDb = PageStore::openDatabase('sqlite::memory:');
+$sdDb = TestDb::open('sqlite::memory:');
 $sd = new Api($sdDb, $sdDir, $format, $renderer, $sdNow, siteUrl: 'https://blog.example/', blog: new Blog('合成の日記', $format, $renderer, 'https://blog.example/'));
 $sdp = static fn (string $path, array $body): array => $sd->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
 $sdr = static fn (string $path): string => (string) @file_get_contents($sdDir . '/' . $path);
@@ -3277,7 +3284,7 @@ removeTree($sdDir);
 $sdDir = sys_get_temp_dir() . '/wge-test-sd-' . bin2hex(random_bytes(4));
 mkdir($sdDir);
 $sdr = static fn (string $path): string => (string) @file_get_contents($sdDir . '/' . $path);
-$sdPlain = new Api(PageStore::openDatabase('sqlite::memory:'), $sdDir, $format, $renderer, $sdNow, siteUrl: 'https://plain.example/');
+$sdPlain = new Api(TestDb::open('sqlite::memory:'), $sdDir, $format, $renderer, $sdNow, siteUrl: 'https://plain.example/');
 $sdPlain->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Text>合成</Text>\n"]), $json);
 [$status, $body] = $sdPlain->handle('POST', '/api/pages/top/publish', json_encode(['revision' => 0]), $json);
 check(str_contains($sdr('index.html'), '<link rel="canonical" href="https://plain.example/">') && !str_contains($sdr('index.html'), 'application/ld+json'), "a page of no blog nor site says nothing (it has no site name) ({$status}): " . json_encode($body, JSON_UNESCAPED_UNICODE) . $sdr('index.html'));
@@ -3288,7 +3295,7 @@ removeTree($sdDir);
 $sdDir = sys_get_temp_dir() . '/wge-test-sd-' . bin2hex(random_bytes(4));
 mkdir($sdDir);
 $sdr = static fn (string $path): string => (string) @file_get_contents($sdDir . '/' . $path);
-$sdDb = PageStore::openDatabase('sqlite::memory:');
+$sdDb = TestDb::open('sqlite::memory:');
 $sdSite = new Api($sdDb, $sdDir, $format, $renderer, $sdNow, siteUrl: 'https://fest.example/', site: new Site('合成の祭 "2026"', $schema));
 $sdSite->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Text>合成</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']], JSON_UNESCAPED_UNICODE), $json);
 [$status, $body] = $sdSite->handle('POST', '/api/pages/top/publish', json_encode(['revision' => 0]), $json);
@@ -3316,7 +3323,7 @@ $ptPlain = "<Section>\n  <Heading level=\"1\">合成のお店</Heading>\n</Secti
 $ptClosed = static fn (array $r, string $words): bool => $r[0] === 422 && ($r[1]['reason'] ?? '') === 'part-closed' && str_contains($r[1]['message'] ?? '', '共通パーツ') && str_contains($r[1]['message'], $words);
 foreach (['behind a front' => true] as $ptWhere => $ptFront) {
     $ptDir = sys_get_temp_dir() . '/wge-test-pt-' . bin2hex(random_bytes(4));
-    $ptDb = PageStore::openDatabase('sqlite::memory:');
+    $ptDb = TestDb::open('sqlite::memory:');
     $ptSchedules = new \WebGenEngine\Server\Schedules($ptDb);
     $ptApi = new Api($ptDb, $ptDir, $format, $renderer, $ptNow, siteUrl: 'https://example.com/', site: new Site('合成', $schema), schedules: $ptSchedules, noForms: $ptFront);
     $ptCall = static fn (string $path, array $body): array => $ptApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
@@ -3359,7 +3366,7 @@ $pcNow = static function () use (&$pcClock): int {
     return $pcClock;
 };
 $pcDir = sys_get_temp_dir() . '/wge-test-pc-' . bin2hex(random_bytes(4));
-$pcDb = PageStore::openDatabase('sqlite::memory:');
+$pcDb = TestDb::open('sqlite::memory:');
 $pcSchedules = new \WebGenEngine\Server\Schedules($pcDb);
 $pcApi = new Api($pcDb, $pcDir, $format, $renderer, $pcNow, siteUrl: 'https://example.com/', site: new Site('合成', $schema), schedules: $pcSchedules);
 $pc = static fn (string $path, array $body): array => $pcApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
@@ -3532,7 +3539,7 @@ $ltRefused = static fn (array $r, int $line, int $column, string $words): bool =
     && ($r[1]['line'] ?? null) === $line && ($r[1]['column'] ?? null) === $column && str_contains($r[1]['message'] ?? '', 'レイアウトの中だけで使えます。') && str_contains($r[1]['message'], $words) && str_ends_with($r[1]['message'], '。');
 foreach (['on a site of its own' => false, 'behind a front' => true] as $ltWhere => $ltFront) {
     $ltDir = sys_get_temp_dir() . '/wge-test-lt-' . bin2hex(random_bytes(4));
-    $ltDb = PageStore::openDatabase('sqlite::memory:');
+    $ltDb = TestDb::open('sqlite::memory:');
     $ltSchedules = new \WebGenEngine\Server\Schedules($ltDb);
     $ltApi = new Api($ltDb, $ltDir, $format, $renderer, $ltNow, siteUrl: 'https://example.com/', site: new Site('合成', $schema), schedules: $ltSchedules, noForms: $ltFront);
     $ltCall = static fn (string $path, array $body): array => $ltApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
@@ -3582,7 +3589,7 @@ $lyNow = static function () use (&$lyClock): int {
     return $lyClock += 1000;
 };
 $lyDir = sys_get_temp_dir() . '/wge-test-ly-' . bin2hex(random_bytes(4));
-$lyDb = PageStore::openDatabase('sqlite::memory:');
+$lyDb = TestDb::open('sqlite::memory:');
 $lyRenderer = $renderer->withLayoutStyles(static fn (): bool => Api::layoutsUsed($lyDb));
 $lyApi = new Api($lyDb, $lyDir, $format, $lyRenderer, $lyNow, siteUrl: 'https://example.com/', blog: new Blog('合成の便り', $format, $lyRenderer, 'https://example.com/blog/'), site: new Site('合成', $schema), schedules: new \WebGenEngine\Server\Schedules($lyDb));
 $ly = static fn (string $path, array $body = []): array => $lyApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
@@ -3729,54 +3736,57 @@ $lyP1Live = (int) $lyDb->query("SELECT published FROM pages WHERE id = 'p1'")->f
 check($ly('/api/pages/p1/undo-publish', ['versionId' => $lyP1Live])[0] === 200 && str_contains((string) $lyLiveSource('p1'), '<Heading level="1">一つ目の記事</Heading>') && substr_count($lyFile('blog/p1/index.html'), '<h1') === 1, "taking the move back puts its title in its text again, written once");
 
 // Behind a front, and on a site without a blog: no layout of posts there.
-$lyFront = new Api(PageStore::openDatabase('sqlite::memory:'), $lyDir . '-front', $format, $renderer, siteUrl: 'https://example.com/', site: new Site('合成', $schema), noForms: true);
+$lyFront = new Api(TestDb::open('sqlite::memory:'), $lyDir . '-front', $format, $renderer, siteUrl: 'https://example.com/', site: new Site('合成', $schema), noForms: true);
 check($lyFront->handle('POST', '/api/pages/part-page/load', json_encode(['initialSource' => "<Content />\n"]), $json)[0] === 404, 'behind a front there are no layouts (not found)');
 $lyApi = null;
 $lyFront = null;
 removeTree($lyDir);
 
 // A backup puts back the layouts with the pages, which pages are without one and which titles moved.
+// (A backup is a copy of SQLite's file; MySQL's form is still to come, mysql.md §6, 6.)
 require_once __DIR__ . '/Backups.php';
-$lbDir =sys_get_temp_dir() . '/wge-test-lyb-' . bin2hex(random_bytes(4));
-mkdir($lbDir . '/site', 0775, true);
-$lbDb = PageStore::openDatabase('sqlite:' . $lbDir . '/wge.sqlite');
-$lbClock = 1_765_400_000_000;
-$lbNow = static function () use (&$lbClock): int {
-    return $lbClock += 1000;
-};
-$lbApi = new Api($lbDb, $lbDir . '/site', $format, $renderer, $lbNow, blog: new Blog('合成の便り', $format, $renderer), site: new Site('合成', $schema), backups: new \WebGenEngine\Server\Backups($lbDb, $lbDir, $lbDir . '/site', now: $lbNow));
-$lb = static fn (string $path, array $body = []): array => $lbApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
-$lbRev = static fn (string $id): int => (int) $lbDb->query("SELECT draft_revision FROM pages WHERE id = '{$id}'")->fetchColumn();
-$lb('/api/pages/q1/load', ['initialSource' => $lyPost('記事の題'), 'meta' => ['title' => '記事の題', 'date' => '2026-12-01']]);
-$lb('/api/pages/q1/publish', ['revision' => 0]);
-$lb('/api/pages/about/load', ['initialSource' => "<Text>紹介</Text>\n", 'meta' => ['title' => '紹介', 'path' => 'about.html']]);
-$lb('/api/pages/about/publish', ['revision' => 0]);
-$lb('/api/pages/part-post/load', ['initialSource' => "<Stack>\n  <PostTitle />\n  <Content />\n</Stack>\n"]);
-$lb('/api/pages/part-post/publish', ['revision' => 0]);
-$lb('/api/pages/part-page/load', ['initialSource' => "<Stack>\n  <Text>ページの枠</Text>\n  <Content />\n</Stack>\n"]);
-$lb('/api/pages/part-page/publish', ['revision' => 0]);
-$lb('/api/pages/about/meta', ['title' => '紹介', 'layout' => 'none']);
-[$status, $lbTaken] = $lb('/api/backups', []);
-$lbId = $lbTaken['backup']['id'] ?? '';
-check($status === 200 && $lbId !== '', 'a backup is taken with the layouts');
-$lbClock += 60_000;
-$lb('/api/pages/part-post/undo-publish', ['versionId' => (int) $lbDb->query("SELECT published FROM pages WHERE id = 'part-post'")->fetchColumn(), 'unpublish' => true]);
-$lb('/api/pages/about/meta', ['title' => '紹介', 'layout' => 'auto']);
-$lbDb->exec('DELETE FROM post_titles');
-check(str_contains((string) @file_get_contents($lbDir . '/site/about.html'), 'ページの枠') && !str_contains((string) @file_get_contents($lbDir . '/site/blog/q1/index.html'), 'wge-blog-post-title'), 'then the posts\' layout is taken off and the page is in its layout again');
-$lbClock += 60_000;
-[$status] = $lb('/api/backups/' . $lbId . '/restore', []);
-$lbQ1 = (string) @file_get_contents($lbDir . '/site/blog/q1/index.html');
-check($status === 200 && $lbDb->query("SELECT published FROM pages WHERE id = 'part-post'")->fetchColumn() !== null && str_contains($lbQ1, 'wge-blog-post-title') && substr_count($lbQ1, '<h1') === 1
-    && !str_contains((string) @file_get_contents($lbDir . '/site/about.html'), 'ページの枠') && (int) $lbDb->query('SELECT count(*) FROM post_titles')->fetchColumn() === 1,
-    'put back, the posts\' layout is on the site again, the page without one again, the moved title recorded again, and the site written as it was');
-$lbApi = null;
-removeTree($lbDir);
+if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+    $lbDir =sys_get_temp_dir() . '/wge-test-lyb-' . bin2hex(random_bytes(4));
+    mkdir($lbDir . '/site', 0775, true);
+    $lbDb = TestDb::open('sqlite:' . $lbDir . '/wge.sqlite');
+    $lbClock = 1_765_400_000_000;
+    $lbNow = static function () use (&$lbClock): int {
+        return $lbClock += 1000;
+    };
+    $lbApi = new Api($lbDb, $lbDir . '/site', $format, $renderer, $lbNow, blog: new Blog('合成の便り', $format, $renderer), site: new Site('合成', $schema), backups: new \WebGenEngine\Server\Backups($lbDb, $lbDir, $lbDir . '/site', now: $lbNow));
+    $lb = static fn (string $path, array $body = []): array => $lbApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+    $lbRev = static fn (string $id): int => (int) $lbDb->query("SELECT draft_revision FROM pages WHERE id = '{$id}'")->fetchColumn();
+    $lb('/api/pages/q1/load', ['initialSource' => $lyPost('記事の題'), 'meta' => ['title' => '記事の題', 'date' => '2026-12-01']]);
+    $lb('/api/pages/q1/publish', ['revision' => 0]);
+    $lb('/api/pages/about/load', ['initialSource' => "<Text>紹介</Text>\n", 'meta' => ['title' => '紹介', 'path' => 'about.html']]);
+    $lb('/api/pages/about/publish', ['revision' => 0]);
+    $lb('/api/pages/part-post/load', ['initialSource' => "<Stack>\n  <PostTitle />\n  <Content />\n</Stack>\n"]);
+    $lb('/api/pages/part-post/publish', ['revision' => 0]);
+    $lb('/api/pages/part-page/load', ['initialSource' => "<Stack>\n  <Text>ページの枠</Text>\n  <Content />\n</Stack>\n"]);
+    $lb('/api/pages/part-page/publish', ['revision' => 0]);
+    $lb('/api/pages/about/meta', ['title' => '紹介', 'layout' => 'none']);
+    [$status, $lbTaken] = $lb('/api/backups', []);
+    $lbId = $lbTaken['backup']['id'] ?? '';
+    check($status === 200 && $lbId !== '', 'a backup is taken with the layouts');
+    $lbClock += 60_000;
+    $lb('/api/pages/part-post/undo-publish', ['versionId' => (int) $lbDb->query("SELECT published FROM pages WHERE id = 'part-post'")->fetchColumn(), 'unpublish' => true]);
+    $lb('/api/pages/about/meta', ['title' => '紹介', 'layout' => 'auto']);
+    $lbDb->exec('DELETE FROM post_titles');
+    check(str_contains((string) @file_get_contents($lbDir . '/site/about.html'), 'ページの枠') && !str_contains((string) @file_get_contents($lbDir . '/site/blog/q1/index.html'), 'wge-blog-post-title'), 'then the posts\' layout is taken off and the page is in its layout again');
+    $lbClock += 60_000;
+    [$status] = $lb('/api/backups/' . $lbId . '/restore', []);
+    $lbQ1 = (string) @file_get_contents($lbDir . '/site/blog/q1/index.html');
+    check($status === 200 && $lbDb->query("SELECT published FROM pages WHERE id = 'part-post'")->fetchColumn() !== null && str_contains($lbQ1, 'wge-blog-post-title') && substr_count($lbQ1, '<h1') === 1
+        && !str_contains((string) @file_get_contents($lbDir . '/site/about.html'), 'ページの枠') && (int) $lbDb->query('SELECT count(*) FROM post_titles')->fetchColumn() === 1,
+        'put back, the posts\' layout is on the site again, the page without one again, the moved title recorded again, and the site written as it was');
+    $lbApi = null;
+    removeTree($lbDir);
+}
 
 // The blog's boxes and links in the site's footer, on the blog's own contents page and a category's
 // (no layout of lists): filled as on every other page. And the list's layout keeps their heads.
 $lfDir = sys_get_temp_dir() . '/wge-test-lyf-' . bin2hex(random_bytes(4));
-$lfDb = PageStore::openDatabase('sqlite::memory:');
+$lfDb = TestDb::open('sqlite::memory:');
 $lfApi = new Api($lfDb, $lfDir, $format, $renderer, siteUrl: 'https://example.com/', blog: new Blog('合成の便り', $format, $renderer, 'https://example.com/blog/'), site: new Site('合成', $schema));
 $lf = static fn (string $path, array $body = []): array => $lfApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
 $lf('/api/pages/part-footer/load', ['initialSource' => "<Section>\n  <RecentPosts view=\"titles\" count=\"1\" />\n  <Text><BlogLink>ブログへ</BlogLink></Text>\n</Section>\n"]);
@@ -3801,7 +3811,7 @@ removeTree($lfDir);
 
 // A site in two languages: each language's own layout of pages (§8.3 の 5).
 $lnDir = sys_get_temp_dir() . '/wge-test-lyl-' . bin2hex(random_bytes(4));
-$lnDb = PageStore::openDatabase('sqlite::memory:');
+$lnDb = TestDb::open('sqlite::memory:');
 $lnApi = new Api($lnDb, $lnDir, $format, $renderer, siteUrl: 'https://example.com/', site: new Site('合成', $schema, ['ja', 'en']));
 $lnCall = static fn (string $path, array $body): array => $lnApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
 $lnRev = static fn (string $id): int => (int) $lnDb->query("SELECT draft_revision FROM pages WHERE id = '{$id}'")->fetchColumn();
@@ -3851,7 +3861,7 @@ $ppPut = static function (string $id, string $name, array $parts, ?array $permis
 };
 $ppPut('cards', '合成のカード', ['staff-card' => $ppCard('お名前')]);
 $ppPut('cards-two', '同じ名前のカード', ['staff-card' => $ppCard('二つ目')]);
-$ppDb = PageStore::openDatabase('sqlite::memory:');
+$ppDb = TestDb::open('sqlite::memory:');
 $ppPlugins = Plugins::open($ppDb, "{$ppDir}/plugins", null, null, false, $ppAdded, $format);
 $ppMedia = new \WebGenEngine\Server\Media($ppDb, $ppSite, null, $ppNow, others: static fn (): array => Plugins::mediaOwners($ppPlugins->resolve()['parts']));
 $ppApi = new Api($ppDb, $ppSite, $format, $renderer, $ppNow, siteUrl: 'https://example.com/', site: new Site('合成', $schema), plugins: $ppPlugins, media: $ppMedia);
@@ -3974,7 +3984,7 @@ $poCard = static fn (string $words): array => ['card.wge' => "<Section>\n  <Head
 $poEvent = ['id' => 'event', 'label' => 'イベント', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true]]];
 $poPut('plugins', 'zz-op', ['name' => '運営者のカード', 'permissions' => ['parts'], 'parts' => [['name' => 'card', 'label' => 'カード', 'file' => 'card.wge']]], $poCard('運営者の正しいカード'));
 $poPut('plugins', 'zz-types', ['name' => '運営者のイベント', 'permissions' => ['data-types'], 'types' => [$poEvent]]);
-$poDb = PageStore::openDatabase('sqlite::memory:');
+$poDb = TestDb::open('sqlite::memory:');
 $poPlugins = Plugins::open($poDb, "{$poDir}/plugins", null, null, false, "{$poDir}/plugins-added", $format);
 $poApi = new Api($poDb, "{$poDir}/site", $format, $renderer, $plNow, siteUrl: 'https://example.com/', site: new Site('合成', $schema), plugins: $poPlugins);
 $po = static fn (string $path, array $body): array => $poApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
