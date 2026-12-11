@@ -12,17 +12,18 @@
 - 有効インストール数は、WordPress.org が丸めた**世界全体**の数（「200 万以上」の形）。国ごとの内訳は公開されていない
 - 国内の手がかりは 4 つ
   - WPカタログ：国内の WordPress サイト約 34.7 万件のトップページと REST API の一覧から数えた、プラグインごとの「使われていることを確認できたサイトの数」（下限。2026 年 10 月のデータ）
-  - WP-Search：国内のサイト（発表では 8 万以上）から集計したプラグインの国内シェア（2026 年 1 月）。分母と数え方の詳細は公開されていない
+  - WP-Search：国内のサイト（発表では 8 万以上）から集計したプラグインの国内シェア。記事の公開は 2026-01-14 だが、表の注は「2025年1月」で、どちらの時点の数かははっきりしない。分母と数え方の詳細は公開されていない
   - 開発元が国内か（作者・説明が日本語か）
   - 国内のレンタルサーバー・制作会社の記事
 - **観測の限界：** トップページと REST API から数える方法では、管理画面だけで動くもの（ACF・CPT UI・Smart Custom Fields など）は数えられない。フォームのプラグインも、フォームを置いたページにしか痕跡が出ないので少なく出る。これらは WordPress.org の数と国内の手がかりで判断した
 - データの持ち方は、開発元の文書と公開の記事によった。**プラグインのファイル（zip・ソース）は取得していない。** WordPress を動かしての確認もしていない
+- 国内の実測は、ほぼ WPカタログ 1 つに依っている（WP-Search は分母と時点が分からず、Nurevo は制作会社のサイトだけ）
 
 | 印 | 確度 |
 |---|---|
-| ◎ | WordPress.org の公開の API・開発元の文書 |
-| ○ | 方法を書いた第三者の調査（WPカタログ・WP-Search） |
-| △ | 第三者の記事 |
+| ◎ | WordPress.org の公開の API・開発元の文書。本文を取得して読んだ |
+| ○ | 方法を書いた第三者の調査（WPカタログ・WP-Search・Nurevo）。WPカタログの SEO の記事は 181 行のうち 120 行、WP-Search の記事は 385 行のうち 160 行（上位 30 の表まで）を読んだ |
+| △ | 第三者の記事。**多くは検索結果の抜粋だけで、本文を読んでいない**（ラッコサーバーの記事だけは本文の一部を読んだ） |
 | 推測 | 上から読み取ったもので、明記はない |
 
 ## 1. 結論（推奨の要約）
@@ -31,14 +32,14 @@
 
 1. **All in One SEO**（タイトル・説明文・noindex・canonical）：国内で最も多い SEO プラグイン（SEO プラグインを確認できたサイトの 60.5%）○。受け皿は Yoast SEO と同じ。データは独自の表で WXR に入らないため、移行用プラグインに書き出しを足す
 2. **SEO SIMPLE PACK**：国内の SEO プラグインの 3 位（16.3%）で、SWELL のサイトの 72.6% が使う ○。投稿ごとの値は投稿のカスタムフィールド（`ssp_meta_*`）△。受け皿は 1 と同じ
-3. **Custom Post Type UI（CPT UI）の型の定義**：100 万以上 ◎。カスタム投稿タイプの名前・スラッグ・一覧の有無を、今の ACF の取り込み（データの種類の名前と一覧のページの場所）に渡す。小さい
+3. **登録済みの投稿タイプの定義の書き出し**（CPT UI を含む）：CPT UI だけで 100 万以上 ◎。カスタム投稿タイプの名前・一覧の有無・アドレスを、WordPress 自身から読んで書き出し、今の ACF の取り込み（データの種類の名前と一覧のページの場所）に渡す。CPT UI の設定を読むのではなく、どのプラグインやコードで作った型も同じ扱いにする。小さい
 4. **MW WP Form**：国産、20 万以上 ◎。2023 年に開発が終わり、今は脆弱性の修正だけが続いている ◎。乗り換えが必要なサイトが多く、移行先として WGE を選ぶ理由になる。ショートコードの形なので、Contact Form 7 の当て方（D2）を流用できる見込み（推測）
 5. **Smart Custom Fields**：国産、5 万以上 ◎。値は投稿のカスタムフィールド、定義は投稿 △。受け皿は ACF と同じ（データの種類・記事の表）
-6. **Snow Monkey Forms**：国産、3 万以上 ◎。MW WP Form の開発元が後継として案内している ◎。フォームはブロックで作る
+6. **Snow Monkey Forms**：国産、3 万以上 ◎。MW WP Form の保守を引き継いだ会社が、MW WP Form の作者の後継プラグインとして乗り換え先に挙げている ◎。フォームはブロックで作る
 7. **Redirection**（転送の一覧）：200 万以上 ◎、国内シェア 2.2% ○。WGE の転送にそのまま入る。データは独自の表 ◎
 8. **TablePress**（表）と **Polylang**（多言語）：どちらも WXR に入る形で持つ（推測）。WGE の表・対訳に当てられるが、国内の手がかりが弱い
 
-取り込まない（報告だけ）とするもの：ページビルダー（Elementor など）、会員制のプラグイン、ほかのフォーム（WPForms など）、送信内容を保存するもの、ほかの SEO（Rank Math など）、表示や運用だけのプラグイン（§4）。
+取り込まない（報告だけ）とするもの：ページビルダー（Elementor など）、会員制のプラグイン、ほかのフォーム（WPForms など）、送信内容を保存するもの、ほかの SEO（Rank Math など）、EC（WooCommerce・Welcart）、表示や運用だけのプラグイン（§4）。本文にショートコードを残すもの（Rinker・目次など）は B10 に引き継ぐ（§4）。
 
 ## 2. 一覧表
 
@@ -61,7 +62,7 @@
 |---|---|---|---|---|
 | Contact Form 7（`contact-form-7`、国産） | 1,000 万以上 | 国内シェア 8.2%（全プラグインで 1 位）○ | フォームは投稿、設定は投稿のカスタムフィールド | **取り込み済み**（`plugins/cf7.json`） |
 | MW WP Form（`mw-wp-form`、国産） | 20 万以上 | 国産。2023 年に開発終了、同年から別の会社が脆弱性の修正だけを続け、乗り換えを勧めている ◎ | ショートコード（`[mwform_text]` など）でフォームを作る ◎。フォームは投稿（推測）。問い合わせを保存する設定では、フォームごとの投稿タイプ（`mwf_<番号>`）に入る △ | 推奨 4 |
-| Snow Monkey Forms（`snow-monkey-forms`、国産） | 3 万以上 | MW WP Form の開発元が後継として案内 ◎ | ブロックエディターで作るフォーム ◎。設定は投稿のカスタムフィールド △ | 推奨 6 |
+| Snow Monkey Forms（`snow-monkey-forms`、国産） | 3 万以上 | MW WP Form の保守元が、作者の後継プラグインとして案内 ◎ | ブロックエディターで作るフォーム ◎。設定は投稿のカスタムフィールド（公式フォーラムの回答の抜粋）△ | 推奨 6 |
 | WPForms（`wpforms-lite`） | 500 万以上 | 国内シェア 0.6% ○ | — | 報告だけ |
 | Fluent Forms（`fluentform`） | 80 万以上 | 上位 30 に無い ○ | — | 報告だけ |
 | Forminator（`forminator`） | 60 万以上 | 同上 | — | 報告だけ |
@@ -77,7 +78,8 @@
 |---|---|---|---|---|
 | Advanced Custom Fields（`advanced-custom-fields`） | 200 万以上（作者は WP Engine）◎ | 国内のレンタルサーバーの記事でも定番 △ | 値は投稿のカスタムフィールド、定義は投稿 | **取り込み済み**（`plugins/acf.json`） |
 | Secure Custom Fields（`secure-custom-fields`） | 10 万以上（作者は WordPress.org）◎ | 国内の記事で ACF と並べて紹介 △ | ACF から分かれたもの（推測：ACF と同じ形） | 今の ACF の道で動くかを確かめる（推測） |
-| Custom Post Type UI（`custom-post-type-ui`） | 100 万以上 | — | 型と分類の定義は設定（`cptui_post_types`・`cptui_taxonomies`）△。投稿そのものはふつうの投稿で WXR に入る | 推奨 3 |
+| Custom Post Type UI（`custom-post-type-ui`） | 100 万以上 | — | 型と分類の定義は設定（`cptui_post_types`・`cptui_taxonomies`）△で、WordPress に登録される。投稿そのものはふつうの投稿で WXR に入る | 推奨 3（登録済みの投稿タイプとして） |
+| Custom Field Template（`custom-field-template`、国産） | 3 万以上 | 国産の古い定番 | — | 報告だけ（投稿のカスタムフィールドとして名前と数は出る） |
 | Smart Custom Fields（`smart-custom-fields`、国産） | 5 万以上 | 国内の記事で国産の選択肢として紹介。2026 年 7 月にも保守が続いている △ | 定義は投稿タイプ `smart-custom-fields` の投稿と、その投稿のカスタムフィールド `smart-cf-setting` △。値は投稿のカスタムフィールド（チェックボックスなどは同じ鍵の複数の行）△ | 推奨 5 |
 | Meta Box（`meta-box`） | 50 万以上 | — | — | あと |
 | Pods（`pods`） | 10 万以上 | — | — | 報告だけ |
@@ -101,7 +103,7 @@
 
 | プラグイン（slug） | 有効インストール数 | 国内の手がかり | データの持ち方 | WGE で |
 |---|---|---|---|---|
-| Polylang（`polylang`） | 90 万以上 | — | 言語と対訳の組は WordPress の分類（`language`・`post_translations`）で持つ △ | 推奨 8（WXR に入る見込み。推測） |
+| Polylang（`polylang`） | 90 万以上 | — | 言語と対訳の組は WordPress の分類（`language`・`post_translations`）で持つ（第三者の記事の抜粋）△ | 推奨 8（WXR に入る見込み。推測） |
 | TranslatePress（`translatepress-multilingual`） | 40 万以上 | — | — | 報告だけ |
 | Weglot（`weglot`） | 5 万以上 | — | 翻訳は外部のサービス | 報告だけ |
 | Bogo（`bogo`、国産） | 1 万以上 | Contact Form 7 と同じ開発元 | — | 報告だけ |
@@ -115,6 +117,10 @@
 | TablePress（`tablepress`） | 60 万以上 | — | 表は投稿タイプ `tablepress_table` の投稿で、本文が行の JSON △ | 推奨 8 |
 | Ultimate Member・Members・WP-Members・Simple Membership | 20 万・30 万・5 万・4 万以上 | — | 利用者と見せる範囲の設定 | 報告だけ（§4） |
 | Table of Contents Plus・Easy Table of Contents | 20 万・60 万以上 | TOC+ は国内シェア 1.1% ○ | 設定とショートコード | 報告だけ |
+| Rinker（国産、WordPress.org に無い） | —（WordPress.org に無いので数が無い） | 国内シェア 0.6%（上位 30 の 30 位）○ | 商品の情報を持ち、本文にショートコードで置く（推測） | 報告だけ（B10 へ。§4） |
+| Pochipp（`pochipp`、国産） | 3 万以上 | — | 同じく商品のリンク（推測） | 報告だけ（B10 へ） |
+| WooCommerce（`woocommerce`） | 700 万以上 | — | 商品・注文・顧客（独自の表を含む） | 報告だけ（WGE に EC は無い） |
+| Welcart（`usc-e-shop`、国産） | 1 万以上 | 国産の EC | 同上 | 報告だけ |
 | XML Sitemap Generator for Google・Site Kit・Akismet・SiteGuard（国産）・WP Multibyte Patch（国産）など | 100 万以上など | 国内シェアの上位 ○ | 内容のデータは持たない | 何もしない |
 
 ## 3. 取り込む対象の推奨（順番と理由）
@@ -127,10 +133,13 @@
    - データは独自の表で WXR に入らない ◎。計算済みの値は REST API の `aioseo_head_json` で取れる ◎ので、移行用プラグインはそれと同じ値を書き出す
 2. **SEO SIMPLE PACK**
    - 国内 3 位、SWELL のサイトの 72.6% ○（SWELL は WP-Search の 2026 年の国内テーマのシェアで 1 位 ○。開発元はどちらも LOOS）。国内に偏ったプラグイン
+   - WPカタログ自身が、SEO SIMPLE PACK は HTML のコメントでしか数えられず少なめに出ると書いている ○。WP-Search の国内シェアでは Yoast SEO より上（1.9% と 1.5%）○
    - 投稿ごとの値は投稿のカスタムフィールドで、WXR に入る（推測）。ただし空の項目はサイトの設定（題名の形など）から作られるので、出力どおりの値にするには移行用プラグインで計算して書くほうが確実（推測）。受け皿は 1 と同じ
-3. **CPT UI の型の定義**
-   - 100 万以上 ◎。ACF を使わずに CPT UI でカスタム投稿タイプを作るサイトは多い（推測）。今の ACF の取り込み（wp-plugin-data.md §9）は、ACF が作った投稿タイプでないと、データの種類の名前を投稿タイプの英字の名前から作り、一覧のページの場所も推測になる
-   - 定義は設定（`cptui_post_types`・`cptui_taxonomies`）△にあり WXR に入らない。移行用プラグインで、名前・スラッグ・一覧の有無・アドレスの形を書き出し、核の計画（`planOf`）に渡す。小さい
+3. **登録済みの投稿タイプの定義の書き出し**（CPT UI を含む）
+   - CPT UI だけで 100 万以上 ◎。ACF を使わずに CPT UI やテーマ・コードでカスタム投稿タイプを作るサイトは多い（推測）
+   - 今の様子（このリポジトリで確かめた）：移行用プラグインは、書き出す投稿タイプを `get_post_types( array( 'can_export' => true ) )` で選ぶが、型の名前や一覧の有無は書き出していない。名前と一覧のアドレスを書き出すのは、ACF で作った投稿タイプ（`plugins/acf.json` の `postTypes`）だけ。サーバーの要約（`ImportData::summary`）の `label` は空で、`archive` は無い。核（`acf-core.mjs` の `readSummary`）には `label`・`archive` の受け口がある
+   - そのため、ACF で作っていない投稿タイプは、データの種類の名前が投稿タイプの英字の名前から作られ、一覧のページの場所も `/<スラッグ>/` の推測（`known: false`）になる（wp-plugin-data.md §9）
+   - 推奨：CPT UI の設定（`cptui_post_types`）を読むのではなく、移行用プラグインが WordPress に登録済みの投稿タイプの定義（`get_post_type_object` の名前・`has_archive`・`rewrite` のスラッグ）を書き出し、要約の `label`・`archive` に入れる。CPT UI・テーマ・コード・Pods などで作った型が同じ扱いになる。小さい（推測）
 4. **MW WP Form**
    - 国産で 20 万以上 ◎、作者が国内の人。2023 年に開発が終わり、今の保守元も乗り換えを勧めている ◎。「MW WP Form をやめたい」サイトが WGE へ移る理由になる
    - ショートコードでフォームを作る形 ◎は Contact Form 7 と同じなので、D2 の「タグ → WGE のフォームの部品」の当て方と報告を流用できる見込み（推測）。確認画面・問い合わせ番号など、WGE のフォームに無いものは報告
@@ -139,7 +148,7 @@
    - 国産で 5 万以上 ◎。CPT UI と組んで使う形が国内の記事に多い △
    - 値は投稿のカスタムフィールドで WXR に入る。定義も投稿（`smart-custom-fields`）とそのカスタムフィールド（`smart-cf-setting`）△なので、WXR に入る見込み（推測）。受け皿は ACF と同じ（データの種類・記事の表）で、核の当て方（`acf-core.mjs`）を流用できる見込み（推測）
 6. **Snow Monkey Forms**
-   - 国産で 3 万以上 ◎。MW WP Form の保守元が乗り換え先の例に挙げる ◎ので、これから増える見込み（推測）
+   - 国産で 3 万以上 ◎。MW WP Form の保守を引き継いだ会社が、作者の後継プラグインとして乗り換え先に挙げる ◎ので、これから増える見込み（推測）
    - ブロックで作るフォーム ◎。ブロックの変換（WpContent）とフォームの受け皿（D2）の両方に関わる
 7. **Redirection**
    - 世界で 200 万以上 ◎、国内シェア 2.2%（全プラグインで 6 位）○。転送を移さないと、検索結果や外からのリンクが 404 になる
@@ -164,11 +173,21 @@
 - **多言語のうち Polylang 以外**（TranslatePress・Weglot・Bogo・WPML）：翻訳を独自の表や外部のサービスに持つもの、利用の少ないもの
 - **目次**（Table of Contents Plus・Easy Table of Contents）：本文のショートコード（`[toc]` など）は報告
 - **内容を持たないもの**（サイトマップ・キャッシュ・セキュリティ・アクセス解析・スパム対策・WP Multibyte Patch・Classic Editor など）：WGE に同じ働きがあるか、要らない。報告も要らない（推奨）
+- **EC**（WooCommerce・Welcart）：WGE に EC は無い。商品のページは投稿として入るが、カートと注文は移らないことを報告する
+
+**B10（国内のテーマ・プラグインのショートコード）への引き継ぎ：** 本文にショートコードを残すプラグインは、データを移さなくても、変換で本文に残る記号の扱いが要る。この調査で見つかったものは次のとおり。どれも国内シェアの上位か国産（○・◎）
+
+- 商品のリンク：Rinker（国内シェア 0.6% ○、WordPress.org に無い）、Pochipp（3 万以上 ◎）
+- 目次：Table of Contents Plus（国内シェア 1.1% ○）、Easy Table of Contents
+- 表とフォーム：TablePress（`[table id=… /]`）、MW WP Form（`[mwform_formkey key="…"]`）。Contact Form 7 のショートコードは取り込み済み
+- 書き方の正確な形は調べていない（推測を含む）
 
 ## 5. 確かめられなかったこと
 
 - **国内の実数：** 管理画面だけで動くもの（ACF・Secure Custom Fields・CPT UI・Smart Custom Fields・Meta Box）と、フォームのページにしか出ないもの（MW WP Form・Snow Monkey Forms など）は、公開の調査では数えられていない。順番は WordPress.org の数・国産かどうか・国内の記事で付けた
-- **WP-Search の数え方：** 「国内シェア」の分母と、どのページを見たかは公開されていない
+- **WP-Search の数え方：** 「国内シェア」の分母と、どのページを見たかは公開されていない。時点も、記事の公開（2026-01-14）と表の注（2025 年 1 月）で食い違う
+- **サイトの種類の別：** 依頼は企業サイト・ブログ・小規模メディアを挙げたが、種類ごとには分けていない（公開の調査に種類の別が無い）。テーマ別の傾向（SWELL のサイトでは SEO SIMPLE PACK が多い）だけを使った
+- **国内の実測の偏り：** 国内の実測は、ほぼ WPカタログ 1 つに依る
 - **データの持ち方：** 開発元の文書と公開の記事によった。プラグインのファイルは取得しておらず、WordPress を動かしての確認もしていない。特に次は推測
   - MW WP Form のフォームが投稿（投稿タイプ `mw-wp-form`）であること（公式マニュアルのフックの名前からの推測）
   - Smart Custom Fields・MW WP Form・Snow Monkey Forms・TablePress の投稿タイプが、WordPress の標準のエクスポート（WXR）に入るか（投稿タイプの `can_export` による）
@@ -195,7 +214,6 @@ WordPress.org（2026-12-12 に取得）
 - MW WP Form の保守の引き継ぎ（2023-09）：https://web-soudan.co.jp/topics/4230
 - MW WP Form の PHP の対応と乗り換えの勧め（Snow Monkey Forms を例示）：https://web-soudan.co.jp/topics/4722/
 - Redirection の表：https://redirection.me/developer/database/
-- Polylang の投稿タイプと分類：https://polylang.pro/documentation/support/guides/multilingual-custom-post-types-and-taxonomies/
 
 国内の調査（○）
 
@@ -211,7 +229,7 @@ WordPress.org（2026-12-12 に取得）
 - CPT UI の設定の名前：https://wp-masquerade.com/features/camouflaged-plugins/custom-post-type-ui
 - MW WP Form の開発終了の経緯：https://cubrick.co.jp/tech_blog/mw-wp-form-end-of-development/
 - MW WP Form の保存先の投稿タイプ（`mwf_<番号>`）：https://securavita.net/mw-wp-form-data-order-name
-- Snow Monkey Forms の設定の保存先（作者の回答）：https://snow-monkey.2inc.org/forums/topic/snow-monkey-forms-%E3%83%95%E3%82%A9%E3%83%BC%E3%83%A0%E8%A8%AD%E5%AE%9A%E3%81%8C%E4%BF%9D%E5%AD%98%E3%81%95%E3%82%8C%E3%81%AA%E3%81%84/
+- Snow Monkey Forms の設定の保存先（公式フォーラムの回答の抜粋）：https://snow-monkey.2inc.org/forums/topic/snow-monkey-forms-%E3%83%95%E3%82%A9%E3%83%BC%E3%83%A0%E8%A8%AD%E5%AE%9A%E3%81%8C%E4%BF%9D%E5%AD%98%E3%81%95%E3%82%8C%E3%81%AA%E3%81%84/
 - Smart Custom Fields の定義の保存先：https://teratail.com/questions/126420 。値の持ち方：https://b-risk.jp/blog/2020/10/smart-custom-fields/
 - カスタムフィールドのプラグインの比較（ラッコサーバー、2026 年 7 月時点の保守の状況）：https://rakkoserver.com/plus/wordpress-custom-field-plugin-recommend/
 - Elementor の `_elementor_data`：https://datacram.com/wordpress-to-nextjs/elementor-to-nextjs
