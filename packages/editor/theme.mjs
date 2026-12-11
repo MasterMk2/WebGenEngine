@@ -168,19 +168,23 @@ function render() {
 function mountImporter(readOnly) {
   importer = null;
   $('import').hidden = true;
-  Promise.all([import('./theme-import.mjs'), import('./classic-handoff-core.mjs')]).then(([{ mountImport }, { HAND_KEY, handedTheme }]) => {
+  // The values a classic theme's import handed over (classic-handoff-core.mjs), read apart: without
+  // that file (a front that passes the files on one by one) the part is there as before, without them.
+  const handoff = import('./classic-handoff-core.mjs').catch(() => null);
+  Promise.all([import('./theme-import.mjs'), handoff]).then(([{ mountImport }, hand]) => {
     // A classic theme's values handed from 「WordPress からインポート」 (classic-theme-import.md §2.7), within the hour.
     let handed = null;
     try {
-      handed = readOnly ? null : handedTheme(sessionStorage.getItem(HAND_KEY), Date.now());
+      handed = readOnly || hand === null ? null : hand.handedTheme(sessionStorage.getItem(hand.HAND_KEY), Date.now());
     } catch {
       handed = null;
     }
     importer = mountImport({
       handed,
+      applyHanded: hand?.applyHanded ?? null,
       letGo: () => {
         try {
-          sessionStorage.removeItem(HAND_KEY);
+          sessionStorage.removeItem(hand.HAND_KEY);
         } catch {
           // Nothing kept to let go.
         }

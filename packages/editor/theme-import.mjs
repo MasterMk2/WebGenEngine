@@ -7,9 +7,10 @@
 // A classic theme's values handed from 「WordPress からインポート」 (the migration plugin's zip,
 // classic-theme-import.md §2.7; classic-handoff-core.mjs) are shown the same way, in place of a file's:
 // what would change from the draft as it is, the fonts, how readable; let go once put into the draft.
+// theme.mjs reads that module apart and hands it here, so that a front that passes the editor's files
+// on one by one without it still has this part (theme-import.md §6).
 
 import { h, newId, status, text } from './admin-dom.mjs';
-import { applyHanded } from './classic-handoff-core.mjs';
 import { failureWords, readability } from './palette-core.mjs';
 import { checkFiles, convertWpTheme, mergeStyle, readFile, REPORT_GROUPS, SCREEN, sortFiles } from './wp-theme-core.mjs';
 
@@ -40,10 +41,11 @@ function swatch(color) {
 /**
  * Draws the part in $host. $getDraft() is the screen's draft, $setDraft(theme) gives it a new one (the
  * screen then fills its fields and calls update). $fieldWords(key) is a field's name on the screen.
- * $handed: a classic theme's values handed over (classic-handoff-core.mjs's handedTheme), shown first;
- * $letGo() is called once they are put into the draft. Returns { update(draft, { sending }) }.
+ * $handed: a classic theme's values handed over (classic-handoff-core.mjs's handedTheme), shown first,
+ * with $applyHanded (its applyHanded); $letGo() is called once they are put into the draft. Returns
+ * { update(draft, { sending }) }.
  */
-export function mountImport({ host, schema, defaults, readOnly, getDraft, setDraft, fieldWords, handed = null, letGo = () => {} }) {
+export function mountImport({ host, schema, defaults, readOnly, getDraft, setDraft, fieldWords, handed = null, applyHanded = null, letGo = () => {} }) {
   const inputId = newId('wi');
   const input = h('input', { type: 'file', id: inputId, accept: '.json,application/json', multiple: true, disabled: readOnly });
   const line = h('p', { class: 'posts-status', role: 'status', 'aria-live': 'polite' });
@@ -246,7 +248,7 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
     convert();
   });
 
-  if (handed !== null) {
+  if (handed !== null && applyHanded !== null) {
     fromHand = handed;
     handedNote.hidden = false;
     convert();
