@@ -251,8 +251,11 @@ check(str_contains(WpContent::autop("<pre>a\n\nb</pre>\n\n文"), "<pre>a\n\nb</p
 $core = (string) file_get_contents($packages . '/editor/import-core.mjs');
 preg_match('/export const KIND_LABELS = \{(.*?)\n\};/s', $core, $m);
 preg_match_all("/^\s*'?([a-z0-9-]+)'?:/m", $m[1] ?? '', $labelled);
-// (Contact Form 7's notes too, since the screen of the migration plugin's zip shows them: D2c.)
-$unlabelled = array_diff([...array_keys(WpContent::MESSAGES), ...array_keys(WpImport::MESSAGES), ...array_keys(WpContent::FORM_MESSAGES)], $labelled[1]);
+// (Contact Form 7's notes too, since the screen of the migration plugin's zip shows them: D2c; and the
+// notes of ACF's tables on the posts and pages, ImportData's acf-…: D3c.)
+$acfNotes3 = array_values(array_filter(array_keys(ImportData::MESSAGES), static fn (string $k): bool => str_starts_with($k, 'acf-')));
+$unlabelled = array_diff([...array_keys(WpContent::MESSAGES), ...array_keys(WpImport::MESSAGES), ...array_keys(WpContent::FORM_MESSAGES), ...$acfNotes3], $labelled[1]);
+check(count($acfNotes3) === 4, 'the notes of ACF\'s tables: ' . json_encode($acfNotes3));
 check(($m[1] ?? '') !== '' && $unlabelled === [], 'every kind of note has a label on the screen: missing ' . json_encode(array_values($unlabelled)));
 check(WpImport::pageIdFor('company/history/index.html', []) === 'company-history-index' && WpImport::pageIdFor('index.html', []) === 'top' && WpImport::pageIdFor('part-x/index.html', []) === 'page-part-x-index' && WpImport::pageIdFor('about.html', ['about' => true, 'about-2' => true]) === 'about-3', 'page ids as the editor\'s pageIdFor makes them');
 

@@ -19,6 +19,7 @@
 // "__proto__" or a "constructor" is a name like any other) and never made keys of a plain object;
 // choices and layouts are read whether they came as a list or as an object.
 
+import { plainLabel } from './classic-theme-core.mjs';
 import { entryId } from './data-core.mjs';
 import { idFromName, LIMITS as TYPE_LIMITS, uniqueId } from './types-core.mjs';
 
@@ -82,6 +83,14 @@ function labelOf(v, max) {
   const t = s.slice(0, LIMITS.read).replace(LONE, '').replace(CONTROLS, ' ').replace(/ {2,}/g, ' ').trim();
   return clip(t, max).text.trim();
 }
+
+/**
+ * A name read (a group's title, a post type's, a taxonomy's or a field's label, a hint), as the
+ * screens and the declaration say it: labelOf's, with nothing that turns or hides the words around it
+ * and 「」 as 『』 (plainLabel, as a classic theme's sidebar's name and Contact Form 7's rules: D3c).
+ * Not the choices' words (values compared with the server's reading of the values).
+ */
+const nameOf = (v, max) => plainLabel(labelOf(v, max));
 
 /**
  * A value for a text field (one line): controls (tabs and line ends too) as spaces, trimmed, at most
@@ -260,10 +269,10 @@ function readFields(list, depth, state) {
     const field = {
       key,
       name: scalar(f.name)?.slice(0, 200) ?? '',
-      label: labelOf(f.label, LIMITS.read),
+      label: nameOf(f.label, LIMITS.read),
       type,
       required: yes(f.required),
-      hint: labelOf(htmlToText(scalar(f.instructions)?.slice(0, LIMITS.hint) ?? ''), TYPE_LIMITS.hint),
+      hint: nameOf(htmlToText(scalar(f.instructions)?.slice(0, LIMITS.hint) ?? ''), TYPE_LIMITS.hint),
       conditional: Array.isArray(f.conditional_logic) ? f.conditional_logic.length > 0 : isObject(f.conditional_logic) || yes(f.conditional_logic),
     };
     if (['select', 'checkbox', 'radio', 'button_group'].includes(type)) field.choices = readChoices(f.choices);
@@ -324,7 +333,7 @@ export function readGroups(acf) {
       report.push(tell('acf-unread', 'warn', `${index + 1} 番目のフィールドグループは形が正しくないため、読み込みませんでした。`));
       return;
     }
-    const title = labelOf(g.title, 200) || labelOf(g.key, 100) || `${index + 1} 番目のフィールドグループ`;
+    const title = nameOf(g.title, 200) || nameOf(g.key, 100) || `${index + 1} 番目のフィールドグループ`;
     const state = { count: 0, bad: 0, many: false, deep: false };
     const fields = readFields(g.fields, 1, state);
     if (state.many || state.deep) {
@@ -339,7 +348,7 @@ export function readGroups(acf) {
   });
   if (list.length > LIMITS.groups) {
     const rest = list.slice(LIMITS.groups);
-    const titles = rest.slice(0, 10).map((g) => labelOf(g?.title, 40)).filter((t) => t !== '');
+    const titles = rest.slice(0, 10).map((g) => nameOf(g?.title, 40)).filter((t) => t !== '');
     report.push(tell('acf-unread', 'warn', `フィールドグループが ${LIMITS.groups} 個を超えるため、残りの ${number(rest.length)} 個（${titles.map((t) => `「${t}」`).join('')}${rest.length > titles.length ? 'ほか' : ''}）は読み込みませんでした。`));
   }
   groups.sort((a, b) => a.order - b.order || a.index - b.index);
@@ -471,12 +480,12 @@ function readSummary(s) {
     const taxonomy = isObject(t) ? scalar(t.taxonomy) : null;
     if (taxonomy === null || taxonomy === '' || taxonomy.length > 200) return [];
     const terms = (Array.isArray(t.terms) ? t.terms : []).slice(0, LIMITS.terms).map(scalar).filter((x) => x !== null);
-    return [{ taxonomy, label: labelOf(t.label, TYPE_LIMITS.label), terms, most: count(t.most) ?? 0, more: Array.isArray(t.terms) && t.terms.length > LIMITS.terms }];
+    return [{ taxonomy, label: nameOf(t.label, TYPE_LIMITS.label), terms, most: count(t.most) ?? 0, more: Array.isArray(t.terms) && t.terms.length > LIMITS.terms }];
   });
   return {
     type,
     count: count(s.count) ?? 0,
-    label: labelOf(s.label, TYPE_LIMITS.label),
+    label: nameOf(s.label, TYPE_LIMITS.label),
     bodies: count(s.bodies),
     images: count(s.images),
     metaKeys: (Array.isArray(s.metaKeys) ? s.metaKeys : []).slice(0, LIMITS.metaKeys).map(scalar).filter((x) => x !== null).map((x) => x.slice(0, 200)),
@@ -540,7 +549,7 @@ function readMade(acf) {
     const slug = isObject(p) ? scalar(p.post_type) : null;
     if (slug === null || slug === '' || types.has(slug)) continue;
     const labels = isObject(p.labels) ? p.labels : {};
-    const label = labelOf(labels.name, TYPE_LIMITS.label) || labelOf(p.title, TYPE_LIMITS.label) || labelOf(labels.singular_name, TYPE_LIMITS.label);
+    const label = nameOf(labels.name, TYPE_LIMITS.label) || nameOf(p.title, TYPE_LIMITS.label) || nameOf(labels.singular_name, TYPE_LIMITS.label);
     let archive = null;
     if (yes(p.has_archive)) {
       const named = scalar(p.has_archive_slug) ?? '';
@@ -553,7 +562,7 @@ function readMade(acf) {
     const slug = isObject(t) ? scalar(t.taxonomy) : null;
     if (slug === null || slug === '' || taxes.has(slug)) continue;
     const labels = isObject(t.labels) ? t.labels : {};
-    taxes.set(slug, labelOf(labels.name, TYPE_LIMITS.label) || labelOf(t.title, TYPE_LIMITS.label));
+    taxes.set(slug, nameOf(labels.name, TYPE_LIMITS.label) || nameOf(t.title, TYPE_LIMITS.label));
   }
   return { types, taxes };
 }
@@ -663,7 +672,7 @@ export function markWords(mark, label) {
 function specOf(item, at, said, report) {
   const { field: f, path, labels } = item;
   const how0 = own(ACF_KINDS, f.type) ? ACF_KINDS[f.type] : 'unknown';
-  const label = labelOf(labels.join('：'), TYPE_LIMITS.label) || labelOf(f.name, TYPE_LIMITS.label) || '項目';
+  const label = nameOf(labels.join('：'), TYPE_LIMITS.label) || nameOf(f.name, TYPE_LIMITS.label) || '項目';
   const where = { group: at.group, field: label, key: f.key };
   const once = (code, level, text) => {
     if (said.has(`${code}|${f.key}`)) return;
@@ -676,7 +685,7 @@ function specOf(item, at, said, report) {
     return null;
   }
   if (how0 === 'unknown') {
-    once('acf-dropped', 'warn', `「${label}」（種類: ${labelOf(f.type, 64) || '不明'}）は、当てはまる入力形式が無いため移せません。`);
+    once('acf-dropped', 'warn', `「${label}」（種類: ${nameOf(f.type, 64) || '不明'}）は、当てはまる入力形式が無いため移せません。`);
     return null;
   }
   if (f.conditional) once('acf-condition', 'info', `「${label}」の条件つきの表示（ほかの項目の値で表示を切り替える設定）は移しません。`);
@@ -869,7 +878,7 @@ export function planOf(acf, summaries = [], opts = {}) {
       continue;
     }
     const groups = byDest.get(s.type) ?? [];
-    const label = s.label || made.types.get(s.type)?.label || labelOf(s.type, TYPE_LIMITS.label) || 'データ';
+    const label = s.label || made.types.get(s.type)?.label || nameOf(s.type, TYPE_LIMITS.label) || 'データ';
     const fields = groups.flatMap((g) => flatten(g.fields));
     const marks = personalMarks(s.type, label, fields, s.metaKeys);
     const chosen = ownChoice(choices.types, s.type);
@@ -978,7 +987,7 @@ function typeFields(c, groups, made, ids, choices, said, report, budget) {
     }
   }
   for (const t of s.taxonomies) {
-    const label = t.label || made.taxes.get(t.taxonomy) || labelOf(t.taxonomy, TYPE_LIMITS.label) || '分類';
+    const label = t.label || made.taxes.get(t.taxonomy) || nameOf(t.taxonomy, TYPE_LIMITS.label) || '分類';
     const values = [...new Set(t.terms.map((x) => labelOf(x, TYPE_LIMITS.label + 1)))];
     const fits = !t.more && t.most <= 1 && values.length > 0 && values.length <= TYPE_LIMITS.values && values.every((v) => v !== '' && [...v].length <= TYPE_LIMITS.label);
     specs.push(fits
