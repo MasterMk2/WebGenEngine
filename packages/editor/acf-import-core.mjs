@@ -286,12 +286,23 @@ export function typesToSave(plan, site) {
 
 const said = (res) => (typeof res?.message === 'string' && res.message !== '' ? res.message : refusalWords(res));
 
+/** The pages a first declaration would close, from POST /types' dry run (its dataPages), or null. */
+export function closedOf(dry) {
+  const dp = dry?.dataPages;
+  if (!isObject(dp) || count(dp.count) === 0) return null;
+  return { count: count(dp.count), pages: (Array.isArray(dp.pages) ? dp.pages : []).filter(isObject).slice(0, 20).map((p) => ({ id: str(p.id), title: str(p.title) })) };
+}
+
 /**
  * Before the WXR files (§4 の 3 の 1), with `call` (session.mjs's, or a test's): the site's data types
  * read again (GET /types), the plan made again with them (another admin's change since the check taken
  * in), and the new types saved: a dry run, then with the hash just read (POST /types). Returns { plan,
  * data (the "acf" sent with each file: without the new types when they could not be saved), added (the
- * new types' names), why }. Nothing is sent where the site could not have data types at the check.
+ * new types' names), why, dataPages (the pages a first declaration would close, when that is why) }.
+ * A first declaration that closes pages of data- ids is saved only when the check said them (as many)
+ * and the admin chose to go on (state.closeOk): the review of D3c, low-1 (a second check that failed
+ * said nothing, and the declaration was saved all the same). Nothing is sent where the site could not
+ * have data types at the check.
  */
 export async function saveTypes(state, call) {
   const site = state.site.ok ? typesThere(await call('/types')) : state.site;
@@ -302,9 +313,14 @@ export async function saveTypes(state, call) {
   if (save.body === null) return { plan, data, added: [], why: '' };
   const dry = await call('/types', { ...save.body, dryRun: true });
   if (!dry?.ok) return { plan, data: withoutNew(data), added: [], why: said(dry) };
+  const closes = closedOf(dry);
+  if (closes !== null && !(state.closeOk === true && state.facts?.dataPages?.count === closes.count)) {
+    return { plan, data: withoutNew(data), added: [], why: `データの種類を初めて保存すると、識別名が「data-」で始まるページ ${closes.count} 件がエディタで開けなくなるため、データの種類は保存していません。`, dataPages: closes };
+  }
   const res = await call('/types', save.body);
   if (!res?.ok) return { plan, data: withoutNew(data), added: [], why: said(res) };
-  return { plan, data, added: save.added, why: '' };
+  // (The pages closed, the admin having chosen to go on: said in the result too.)
+  return { plan, data, added: save.added, why: '', ...(closes !== null ? { dataPages: closes } : {}) };
 }
 
 /**

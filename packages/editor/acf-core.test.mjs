@@ -422,11 +422,43 @@ test('import.json: what the server is sent (acf) and the declaration saved, as t
   assert.deepEqual(shared.acf.types.map((t) => [t.id, t.label]), [['product', 'product'], ['shop', 'shop'], ['event', 'イベント'], ['staff', 'スタッフ']], 'each type with its name, for the list\'s page');
 });
 
+test('the choices\' words (a select\'s, a true/false\'s, a taxonomy\'s terms) keep nothing that turns or hides words, 「」 as 『』 (the review of D3c, low-2)', () => {
+  const TURNS = /[\u{0080}-\u{009F}\u{061C}\u{200B}-\u{200F}\u{202A}-\u{202E}\u{2066}-\u{2069}\u{2028}\u{2029}\u{FEFF}]/u;
+  const hostile = structuredClone(acf);
+  const group = { key: 'group_ev2', title: 'イベントの情報', active: true, menu_order: 0, location: [[{ param: 'post_type', operator: '==', value: 'event' }]], fields: [
+    { key: 'field_ev_kind2', label: '種類', name: 'kind2', type: 'select', choices: { a: '<img src=x onerror=1>', b: '\u{202E}見本」の「', c: '\u{200B}' }, multiple: 0 },
+    { key: 'field_ev_open2', label: '受付', name: 'open2', type: 'true_false', ui: 1, ui_on_text: '\u{2066}受付中\u{2069}', ui_off_text: '「終了」' },
+  ] };
+  hostile.groups.push(group);
+  const sum = structuredClone(summary);
+  sum.find((s) => s.type === 'event').taxonomies = [{ taxonomy: 'event_area', label: '地域', terms: ['\u{202E}見本「x」の\u{200B}地区\u{2066}', '北地区'], most: 1 }];
+  const plan = planOf(hostile, sum);
+  const event = plan.types.find((t) => t.cpt === 'event');
+  const kind = event.fields.find((f) => f.key === 'field_ev_kind2');
+  const open = event.fields.find((f) => f.key === 'field_ev_open2');
+  const area = event.fields.find((f) => f.from === 'tax');
+  assert.deepEqual(kind.map, [['a', '<img src=x onerror=1>'], ['b', '見本』の『'], ['c', 'c']], 'markup is words (the renderer writes it as text); nothing left: the key');
+  assert.deepEqual(kind.values, ['<img src=x onerror=1>', '見本』の『', 'c']);
+  assert.deepEqual([open.on, open.off, open.values], ['受付中', '『終了』', ['受付中', '『終了』']]);
+  assert.deepEqual(area.values, ['見本『x』の地区', '北地区']);
+  for (const w of [...declarationOf(plan).types.flatMap((t) => t.fields.flatMap((f) => f.values ?? [])), ...importData(plan).types.flatMap((t) => t.fields.flatMap((f) => [...(f.values ?? []), ...(f.map ?? []).map((p) => p[1]), f.on ?? '', f.off ?? '']))]) {
+    assert.ok(!TURNS.test(w), JSON.stringify(w));
+  }
+  // The item's value is the words as the core made them (the server's AcfValue the same: values.json).
+  assert.equal(convertValue(kind, 'b').value, '見本』の『');
+  assert.equal(convertValue(area, ['\u{202E}見本「x」の\u{200B}地区\u{2066}']).value, '見本『x』の地区');
+  assert.equal(convertValue(open, '1').value, '受付中');
+});
+
+// A case "escaped": its raw's and value's \uXXXX read as those characters (values.json's about).
+const unescaped = (v) => (typeof v === 'string' ? v.replace(/\\u([0-9a-fA-F]{4})/g, (_, x) => String.fromCodePoint(parseInt(x, 16))) : Array.isArray(v) ? v.map(unescaped) : v);
+
 for (const c of values.cases) {
   test(`values.json: ${c.name}`, () => {
     const spec = typeof c.spec === 'string' ? values.specs[c.spec] : c.spec;
     assert.ok(spec, c.spec);
-    assert.deepEqual(convertValue(spec, c.raw, values.ctx), { value: c.value, notes: c.notes });
+    const [raw, value] = c.escaped === true ? [unescaped(c.raw), unescaped(c.value)] : [c.raw, c.value];
+    assert.deepEqual(convertValue(spec, raw, values.ctx), { value, notes: c.notes });
     if (c.stored !== undefined) assert.equal(phpSerialize(c.raw), c.stored, 'stored is the serialized form of raw');
   });
 }

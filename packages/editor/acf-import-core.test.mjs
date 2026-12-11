@@ -138,6 +138,42 @@ test('the declaration saved before the WXR files: read again, a dry run, then wi
   assert.deepEqual([calls.length, done.data.types.length], [0, 0]);
 });
 
+test('low-1: a first declaration that closes pages of data- ids is saved only when the check said them and the admin chose to go on', async () => {
+  const summaries = summariesOf(REPORTS);
+  const state = { acf: GROUPS, summaries, site: SITE, choices: newChoices() };
+  const fresh = { ok: true, types: null, hash: null, pluginTypes: [] };
+  const dp = { count: 1, pages: [{ id: 'data-old', title: '前からあるページ' }] };
+  const calls = [];
+  const fake = (answers) => async (path, body) => {
+    calls.push(body === undefined ? 'GET' : body.dryRun === true ? 'dry' : 'save');
+    return answers.shift();
+  };
+  // The second check failed (nothing said at the check): the dry run names the pages; not saved, said why.
+  let done = await saveTypes({ ...state, facts: null }, fake([fresh, { ok: true, affected: [], dataPages: dp }]));
+  assert.deepEqual(calls, ['GET', 'dry']);
+  assert.deepEqual([done.added, done.data.types], [[], []]);
+  assert.match(done.why, /data-/);
+  assert.deepEqual(done.dataPages, dp);
+  assert.ok(done.data.posts.length > 0, 'the tables made all the same');
+  // Said at the check, the admin not choosing to go on: not saved.
+  calls.length = 0;
+  done = await saveTypes({ ...state, facts: { types: new Map(), dataPages: dp }, closeOk: false }, fake([fresh, { ok: true, dataPages: dp }]));
+  assert.deepEqual([calls, done.added], [['GET', 'dry'], []]);
+  // Chosen to go on: saved.
+  calls.length = 0;
+  done = await saveTypes({ ...state, facts: { types: new Map(), dataPages: dp }, closeOk: true }, fake([fresh, { ok: true, dataPages: dp }, { ok: true }]));
+  assert.deepEqual([calls, done.why], [['GET', 'dry', 'save'], '']);
+  // More pages than were said (one made since): not saved.
+  calls.length = 0;
+  done = await saveTypes({ ...state, facts: { types: new Map(), dataPages: dp }, closeOk: true }, fake([fresh, { ok: true, dataPages: { count: 2, pages: [...dp.pages, { id: 'data-new', title: '' }] } }]));
+  assert.deepEqual([calls, done.added], [['GET', 'dry'], []]);
+  assert.equal(done.dataPages.count, 2);
+  // None closed (a declaration there, or no such page): as before.
+  calls.length = 0;
+  done = await saveTypes({ ...state, facts: null }, fake([fresh, { ok: true, affected: [] }, { ok: true }]));
+  assert.deepEqual(calls, ['GET', 'dry', 'save']);
+});
+
 test('without the new types: those kept and the tables stay; nothing left is null', () => {
   const data = { v: 1, types: [{ cpt: 'a', isNew: true }, { cpt: 'b', isNew: false }], posts: [], pages: [] };
   assert.deepEqual(withoutNew(data).types, [{ cpt: 'b', isNew: false }]);

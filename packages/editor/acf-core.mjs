@@ -226,12 +226,16 @@ const LISTS = new Set(['choices', 'posts', 'terms']);
 
 const yes = (v) => v === true || v === 1 || v === '1';
 
-/** A field group's choices (a select's, a checkbox's): [[value, label]], from a list (its index the value) or an object. */
+/**
+ * A field group's choices (a select's, a checkbox's): [[value, label]], from a list (its index the
+ * value) or an object. The labels are the words the data keeps and the screens show: made plain
+ * (nameOf; the review of D3c, low-2). The values (WordPress's keys) are what the items hold: as they are.
+ */
 function readChoices(v) {
   const pairs = [];
-  if (Array.isArray(v)) v.slice(0, LIMITS.choices).forEach((label, i) => pairs.push([String(i), labelOf(label, LIMITS.read) || String(i)]));
+  if (Array.isArray(v)) v.slice(0, LIMITS.choices).forEach((label, i) => pairs.push([String(i), nameOf(label, LIMITS.read) || String(i)]));
   else if (isObject(v)) {
-    for (const k of Object.keys(v).slice(0, LIMITS.choices)) pairs.push([k, labelOf(v[k], LIMITS.read) || labelOf(k, LIMITS.read)]);
+    for (const k of Object.keys(v).slice(0, LIMITS.choices)) pairs.push([k, nameOf(v[k], LIMITS.read) || nameOf(k, LIMITS.read)]);
   }
   return pairs;
 }
@@ -280,8 +284,8 @@ function readFields(list, depth, state) {
     if (type === 'radio') field.other = yes(f.other_choice);
     if (type === 'number' || type === 'range') field.step = scalar(f.step) ?? '';
     if (type === 'true_false') {
-      field.on = labelOf(f.ui_on_text, TYPE_LIMITS.label);
-      field.off = labelOf(f.ui_off_text, TYPE_LIMITS.label);
+      field.on = nameOf(f.ui_on_text, TYPE_LIMITS.label);
+      field.off = nameOf(f.ui_off_text, TYPE_LIMITS.label);
     }
     if (type === 'post_object' || type === 'page_link' || type === 'relationship') field.postTypes = names(f.post_type);
     // A group's fields are its own (flattened); a repeater's, a flexible content's and a clone's are
@@ -988,7 +992,8 @@ function typeFields(c, groups, made, ids, choices, said, report, budget) {
   }
   for (const t of s.taxonomies) {
     const label = t.label || made.taxes.get(t.taxonomy) || nameOf(t.taxonomy, TYPE_LIMITS.label) || '分類';
-    const values = [...new Set(t.terms.map((x) => labelOf(x, TYPE_LIMITS.label + 1)))];
+    // (The terms' names made plain as a value is: fit's choice, and the server's AcfValue::fit.)
+    const values = [...new Set(t.terms.map((x) => nameOf(x, TYPE_LIMITS.label + 1)))];
     const fits = !t.more && t.most <= 1 && values.length > 0 && values.length <= TYPE_LIMITS.values && values.every((v) => v !== '' && [...v].length <= TYPE_LIMITS.label);
     specs.push(fits
       ? { from: 'tax', taxonomy: t.taxonomy, label, how: 'tax', kind: 'choice', values, alternatives: ['choice', 'text'] }
@@ -1283,7 +1288,9 @@ function fit(spec, s, notes) {
   if (s === '') return '';
   switch (spec.kind) {
     case 'choice': {
-      const v = textValue(s, 'text', TYPE_LIMITS.label + 1, []);
+      // The words as the choices' are made (plainLabel: a taxonomy's term named with marks that turn
+      // or hide words, or 「」, is the choice made of it; the review of D3c, low-2).
+      const v = plainLabel(textValue(s, 'text', TYPE_LIMITS.label + 1, []));
       if (Array.isArray(spec.values) && spec.values.includes(v)) return v;
       notes.push({ code: 'not-choice' });
       return '';

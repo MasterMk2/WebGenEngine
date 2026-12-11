@@ -1307,6 +1307,18 @@ check($status === 200 && $body['types'] === null && $body['pluginTypes'] === [],
 $decl = ['version' => 1, 'types' => [['id' => 'sponsors', 'label' => '協賛', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]];
 [$status, , $body] = $ss('POST', '/api/types', ['types' => $decl, 'expectedHash' => null, 'dryRun' => true]);
 check($status === 200 && $body['affected'] === [] && !is_file($ssDir . '/types.json'), 'a dry run writes nothing');
+check(!array_key_exists('dataPages', $body), 'with no page of a data- id, the dry run names none');
+// A first declaration keeps the ids of data- for things: the pages of such ids are no longer opened
+// (data.md §7). The dry run says which, so that the import of WordPress's data types asks first
+// (wp-plugin-data.md §9.12; the review of D3c, low-1).
+[$status] = $ss('POST', '/api/pages/data-old/load', ['initialSource' => "<Text>前からあるページ</Text>\n"]);
+[$s2, , $body] = $ss('POST', '/api/types', ['types' => $decl, 'expectedHash' => null, 'dryRun' => true]);
+check($status === 200 && $s2 === 200 && ($body['dataPages']['count'] ?? null) === 1 && ($body['dataPages']['pages'][0]['id'] ?? null) === 'data-old' && is_string($body['dataPages']['pages'][0]['title'] ?? null) && !is_file($ssDir . '/types.json'), 'a first declaration: the dry run names the pages of data- ids it would close: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[$s3, , $body] = $ss('POST', '/api/types', ['types' => null, 'expectedHash' => null, 'dryRun' => true]);
+check($s3 === 200 && !array_key_exists('dataPages', $body), 'no declaration: none named');
+[$s4] = $ss('POST', '/api/pages/data-old/delete', []);
+[, , $body] = $ss('POST', '/api/types', ['types' => $decl, 'expectedHash' => null, 'dryRun' => true]);
+check($s4 === 200 && !array_key_exists('dataPages', $body), 'a page deleted (in the trash) is not named');
 [$status, , $body] = $ss('POST', '/api/types', ['types' => ['version' => 2, 'types' => []], 'expectedHash' => null]);
 check($status === 422 && $body['reason'] === 'types-invalid', 'types are checked as they are read');
 [$status, , $body] = $ss('POST', '/api/types', ['types' => $decl, 'expectedHash' => null]);

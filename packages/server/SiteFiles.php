@@ -263,6 +263,28 @@ final class SiteFiles
         }
     }
 
+    /**
+     * The pages a first declaration would close (data.md §7: the ids of data- are the things' once
+     * types are declared, and such a page is no longer opened): their number and up to 20 of them,
+     * when the site has no types.json and $types declares one; null otherwise (or none). Said by a dry
+     * run of POST …/types, so that the import of WordPress's data types asks first (wp-plugin-data.md
+     * §9.12; the review of D3c, low-1).
+     *
+     * @return array{count: int, pages: list<array{id: string, title: string}>}|null
+     */
+    public function closedPages(mixed $types): ?array
+    {
+        if (!is_array($types) || !is_array($types['types'] ?? null) || $types['types'] === [] || is_file($this->dataDir . '/types.json')) {
+            return null;
+        }
+        $rows = ($this->database)()->query("SELECT p.id, m.title FROM pages p LEFT JOIN page_meta m ON m.id = p.id
+            WHERE p.id LIKE 'data-%' AND p.id NOT IN (SELECT id FROM deleted_pages) ORDER BY p.id")->fetchAll(PDO::FETCH_NUM);
+        if ($rows === []) {
+            return null;
+        }
+        return ['count' => count($rows), 'pages' => array_map(static fn (array $r): array => ['id' => (string) $r[0], 'title' => mb_substr((string) $r[1], 0, 200)], array_slice($rows, 0, 20))];
+    }
+
     /** The pages that have no path of their own: in a site given a blog, they would be its posts (site.md §9). */
     public function pathless(): int
     {

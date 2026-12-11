@@ -34,7 +34,10 @@ export function checkNodes(state, change) {
   if (state.factsWhy) out.push(text('p', 'posts-status warn', `データの件数を事前チェックできませんでした：${state.factsWhy}`));
   for (const l of limitLines(plan)) out.push(text('p', 'posts-status warn', sentence(l)));
   if (state.tooLarge.length > 0) out.push(text('p', 'posts-status error', `${state.tooLarge.join('・')} は、選択したカスタムフィールドの項目と合わせると大きすぎるため、インポートできないことがあります。選択する投稿タイプや項目を減らしてください。`));
-  if (facts?.dataPages && plan.types.some((t) => t.use && !t.kept)) out.push(dataPagesNodes(facts.dataPages, false));
+  const making = site.ok && site.existing === null && plan.types.some((t) => t.use && !t.kept);
+  if (making && facts?.dataPages) out.push(dataPagesNodes(facts.dataPages, 'check', state));
+  // The second check failed: whether a first declaration would close pages is known when it is saved.
+  else if (making && facts === null) out.push(text('p', 'posts-status warn', '識別名が「data-」で始まるページがあるかは、インポートのときに確認します。あれば、データの種類は保存せず、記事とページ・表だけを作成します（そのページは、データの種類を初めて保存するとエディタで開けなくなるためです）。'));
   out.push(typesNodes(state, change));
   for (const dest of ['post', 'page']) {
     if (plan.posts[dest].fields.length > 0) out.push(tableNodes(state, dest, change));
@@ -47,14 +50,25 @@ export function checkNodes(state, change) {
   return out;
 }
 
-/** The pages a first declaration closes (data.md §7): their number, and up to 20 of them. */
-function dataPagesNodes(dp, done) {
-  const lead = done
-    ? `データの種類を初めて保存したため、識別名が「data-」で始まるページ ${dp.count} 件は、エディタで開けなくなりました。`
-    : `データの種類を初めて保存すると、識別名が「data-」で始まるページ ${dp.count} 件は、エディタで開けなくなります。内容が要るページは、インポートの前に識別名を変えるか、内容を控えてください。`;
-  return h('div', { class: 'acf-data-pages' }, text('p', 'posts-status warn', lead),
+/**
+ * The pages a first declaration closes (data.md §7): their number, and up to 20 of them. `when`:
+ * 'check' (with the check box the declaration is saved by: the review of D3c, low-1), 'done' (saved),
+ * 'kept' (not saved for them).
+ */
+function dataPagesNodes(dp, when, state = null) {
+  const lead = {
+    check: `データの種類を初めて保存すると、識別名が「data-」で始まるページ ${dp.count} 件は、エディタで開けなくなります。内容が要るページは、インポートの前に識別名を変えるか、内容を控えてください。`,
+    done: `データの種類を初めて保存したため、識別名が「data-」で始まるページ ${dp.count} 件は、エディタで開けなくなりました。`,
+    kept: `データの種類を初めて保存すると、識別名が「data-」で始まるページ ${dp.count} 件がエディタで開けなくなるため、データの種類は保存していません。新しいデータの種類のデータも作成していません。内容が要るページの識別名を変えるか内容を控えてから、もう一度 zip を選択し、事前チェックでこの注意を確認してインポートしてください（インポート済みの記事とページは作成しません）。`,
+  }[when];
+  const box = when === 'check'
+    ? h('label', { class: 'wpi-confirm acf-close-ok', for: 'acf-close-ok' },
+      h('input', { type: 'checkbox', id: 'acf-close-ok', checked: state?.closeOk === true, onchange: (e) => { state.closeOk = e.target.checked; } }),
+      text('span', '', 'これらのページが開けなくなることを確認しました（選択しないと、データの種類は保存しません。記事とページ・表は作成します）'))
+    : null;
+  return h('div', { class: 'acf-data-pages' }, text('p', when === 'done' ? 'posts-status warn' : 'posts-status error', lead),
     h('ul', { class: 'wpi-notes' }, dp.pages.map((p) => text('li', '', `${nameWords(p.title, '（タイトルなし）')}（識別名 ${sentence(p.id)}）`))),
-    dp.count > dp.pages.length ? text('p', 'wpi-detail', `ほか ${dp.count - dp.pages.length} 件`) : null);
+    dp.count > dp.pages.length ? text('p', 'wpi-detail', `ほか ${dp.count - dp.pages.length} 件`) : null, box);
 }
 
 /** The post types offered as data types: a check box each; under one chosen, its fields. */
@@ -150,7 +164,8 @@ export function resultNodes(done, reports) {
   const all = acfReports(reports);
   const lines = [];
   if (done.added.length > 0) lines.push(text('li', '', `データの種類 ${done.added.map((l) => `「${nameWords(l)}」`).join('')}を保存しました。`));
-  if (done.why) lines.push(h('li', { class: 'problem', text: savedWhy(done.why) }));
+  // (Not saved for the pages of data- ids it would close: said with them, under the list.)
+  if (done.why && !done.dataPages) lines.push(h('li', { class: 'problem', text: savedWhy(done.why) }));
   if (all.refused?.message) lines.push(h('li', { class: 'problem', text: sentence(all.refused.message) }));
   for (const [, t] of all.types) {
     if (t.state === 'refused') {
@@ -165,7 +180,7 @@ export function resultNodes(done, reports) {
   if (all.counts.tables > 0) lines.push(text('li', '', `記事・固定ページ ${all.counts.tables.toLocaleString('en-US')} 件の下書きに、カスタムフィールドの値の表を追加しました。`));
   if (lines.length === 0) lines.push(text('li', '', '作成したデータの種類・データ・表はありません。'));
   out.push(h('ul', { class: 'wpi-summary' }, lines));
-  if (all.dataPages) out.push(dataPagesNodes(all.dataPages, true));
+  if (done.dataPages) out.push(dataPagesNodes(done.dataPages, done.why ? 'kept' : 'done'));
   const noted = all.entries.filter((e) => e.action !== 'create' || (Array.isArray(e.notes) && e.notes.length > 0) || (Array.isArray(e.images) && e.images.length > 0));
   if (noted.length > 0) {
     out.push(h('details', { class: 'wpi-more' }, text('summary', '', `確認が要るデータ（${noted.length} 件${all.entriesTrimmed ? '。報告が大きいため一部' : ''}）`),
