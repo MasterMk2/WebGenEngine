@@ -1057,6 +1057,33 @@ final class ImportData
         return $q->fetchColumn() !== false;
     }
 
+    /**
+     * The lists' pages that will be at their old addresses, as things() decides them below (the ids and
+     * paths the posts and pages take, $ids and $paths, known before any value is made): a value's
+     * address of one of them goes there, in the posts' and pages' tables and in the things alike
+     * (classic-theme-import.md §3.12, 4). Called once, before table() and things(). A list left for the
+     * file's size (too-big-file) is not foreseen: its address is still given.
+     *
+     * @param array<string, true> $ids
+     * @param array<string, string> $paths
+     */
+    public function planLists(array $ids, array $paths): void
+    {
+        $lists = [];
+        foreach ($this->types as $t) {
+            $archive = $t['spec']['archive'];
+            if ($t['type'] === null || $archive === null) {
+                continue;
+            }
+            $was = $this->known[self::LIST_SOURCE . $this->base . ':' . $t['spec']['cpt']] ?? null;
+            $path = self::listPath($archive['path']);
+            if ($path !== null && (($was !== null && isset($ids[$was])) || (!isset($paths[$path]) && !Data::reserved(WpImport::pageIdFor($path, $ids))))) {
+                $lists[rtrim($archive['path'], '/') . '/'] = '/' . substr($path, 0, -strlen('index.html'));
+            }
+        }
+        $this->addresses = $this->addressesWith($lists);
+    }
+
     // ------------------------------------------------------------ a post's or a page's table (§3.6)
 
     /**
@@ -1290,21 +1317,6 @@ final class ImportData
                 $plan[] = [$n, $index, $key, $entry + ['action' => 'create', 'id' => $id]];
             }
         }
-        // The lists' pages that will be at their old addresses (as decided below): a value's address of one
-        // of them goes there (classic-theme-import.md §3.12, 4).
-        $lists = [];
-        foreach ($this->types as $t) {
-            $archive = $t['spec']['archive'];
-            if ($t['type'] === null || $archive === null) {
-                continue;
-            }
-            $was = $this->known[self::LIST_SOURCE . $this->base . ':' . $t['spec']['cpt']] ?? null;
-            $path = self::listPath($archive['path']);
-            if ($path !== null && (($was !== null && isset($ids[$was])) || (!isset($paths[$path]) && !Data::reserved(WpImport::pageIdFor($path, $ids))))) {
-                $lists[rtrim($archive['path'], '/') . '/'] = '/' . substr($path, 0, -strlen('index.html'));
-            }
-        }
-        $this->addresses = $this->addressesWith($lists);
         foreach ($plan as [$n, $index, $key, $entry]) {
             $t = $this->types[$n];
             $it = $this->wxr['items'][$index];
@@ -1470,10 +1482,12 @@ final class ImportData
     private function addressesWith(array $lists): \Closure
     {
         $basePath = rtrim((string) parse_url($this->base, PHP_URL_PATH), '/');
-        $hosts = array_map('strtolower', $this->hosts !== [] ? $this->hosts : [(string) parse_url($this->base, PHP_URL_HOST)]);
+        // A host as the import compares them (WpImport::host: lower case, no "www.", no port).
+        $hostOf = static fn (string $u): string => (string) preg_replace('/^www\./', '', strtolower((string) parse_url($u, PHP_URL_HOST)));
+        $hosts = $this->hosts !== [] ? $this->hosts : [$hostOf($this->base)];
         $linkTo = $this->linkTo;
-        return static function (string $url) use ($lists, $basePath, $hosts, $linkTo): string|false|null {
-            if (!in_array(strtolower((string) parse_url($url, PHP_URL_HOST)), $hosts, true)) {
+        return static function (string $url) use ($lists, $basePath, $hosts, $hostOf, $linkTo): string|false|null {
+            if (!in_array($hostOf($url), $hosts, true)) {
                 return null;
             }
             $path = (string) parse_url($url, PHP_URL_PATH);

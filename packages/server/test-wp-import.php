@@ -2583,29 +2583,40 @@ check($code25 === 0 && is_array($maps25) && array_slice($maps25, 0, 4) === [413,
 [$db25b, $api25b, $imp25b] = $acfSite25('acf-links', $shared25['declaration']);
 $xml25b = $export25([
     $wp(2, 'page', '<p>会社の紹介。</p>', ['title' => '会社概要', 'name' => 'company', 'link' => 'https://old.example.com/company/']),
-    $wp(31, 'product', '', ['title' => 'スニーカー', 'name' => 'sneaker', 'extra' => $f25('guide_page', 'field_prod_guide', '70') . $f25('related', 'field_prod_related', serialize(['99']))]),
+    $wp(31, 'product', '', ['title' => 'スニーカー', 'name' => 'sneaker', 'extra' => $f25('guide_page', 'field_prod_guide', '70') . $f25('related', 'field_prod_related', serialize(['99', '98']))]),
     $wp(36, 'product', '', ['title' => '一覧へ', 'name' => 'to-list', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://old.example.com/product/')]),
     $wp(37, 'product', '', ['title' => '会社へ', 'name' => 'to-company', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://old.example.com/company/')]),
     $wp(38, 'product', '', ['title' => 'どこにも', 'name' => 'to-gone', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://old.example.com/gone/')]),
     $wp(39, 'product', '', ['title' => 'よそへ', 'name' => 'to-other', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://other.example.org/page/')]),
+    // The old site's host as the import takes it: "www.", a port and no last "/" are the same list.
+    $wp(40, 'product', '', ['title' => 'wwwへ', 'name' => 'to-www', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://www.old.example.com:8443/product')]),
+    // A post's table (made before the things): the list's address too.
+    $wp(63, 'post', '<p>本文。</p>', ['title' => '一覧のお知らせ', 'extra' => $f25('list_link', 'field_post_list', 'https://old.example.com/product/')]),
 ]);
 $links25b = ['version' => 1, 'base' => 'https://old.example.com', 'items' => [
     ['id' => 70, 'type' => 'post', 'status' => 'publish', 'guid' => 'https://old.example.com/?p=70', 'link' => 'https://old.example.com/2026/12/far/', 'date' => '2026-12-01 10:00:00', 'name' => 'far', 'parent' => 0, 'file' => 2],
     ['id' => 99, 'type' => 'product', 'status' => 'publish', 'guid' => 'https://old.example.com/?p=99', 'link' => 'https://old.example.com/product/far/', 'date' => '2026-12-01 10:00:00', 'name' => 'far', 'parent' => 0, 'file' => 2],
+    // One the table puts in no file: not said to be in another.
+    ['id' => 98, 'type' => 'product', 'status' => 'publish', 'guid' => 'https://old.example.com/?p=98', 'link' => 'https://old.example.com/product/nowhere/', 'date' => '2026-12-01 10:00:00', 'name' => 'nowhere', 'parent' => 0, 'file' => null],
 ]];
-$sendL25b = static fn (bool $dryRun): string => json_encode(['name' => 'acf.xml', 'data' => base64_encode($xml25b), 'dryRun' => $dryRun, 'acf' => $acf25, 'links' => $links25b]);
+$acfL25b = $acf25;
+$acfL25b['posts'][] = ['label' => '一覧へのリンク', 'kind' => 'text', 'how' => 'post', 'from' => 'acf', 'key' => 'field_post_list', 'meta' => 'list_link', 'max' => 500];
+$sendL25b = static fn (bool $dryRun): string => json_encode(['name' => 'acf.xml', 'data' => base64_encode($xml25b), 'dryRun' => $dryRun, 'acf' => $acfL25b, 'links' => $links25b]);
 [$s, $done25b] = $imp25b->handle('POST', '/api/import', $sendL25b(false), 'chief');
 $r25b = $done25b['report'] ?? null;
 check($s === 200 && ($r25b['acf'] ?? null) !== null, 'with the table of addresses: 200: ' . json_encode([$s, $done25b['reason'] ?? null, $done25b['message'] ?? null], JSON_UNESCAPED_UNICODE));
-check($codes25($entryOf25($r25b, 31)) === ['guide_page:elsewhere', 'related:elsewhere'], 'a post and a product of another of the export\'s files: said as such, not as missing: ' . json_encode($entryOf25($r25b, 31), JSON_UNESCAPED_UNICODE));
+check($codes25($entryOf25($r25b, 31)) === ['guide_page:elsewhere', 'related:elsewhere', 'related:missing'], 'a post and a product of another of the export\'s files: said as such, not as missing (one of no file: missing): ' . json_encode($entryOf25($r25b, 31), JSON_UNESCAPED_UNICODE));
 check(str_contains(AcfValue::NOTES['elsewhere'] ?? '', '別の WordPress のエクスポートファイル'), 'and in words that say so: ' . (AcfValue::NOTES['elsewhere'] ?? '(none)'));
 check(($fields25($db25b, 'data-product-to-list')['guide_page'] ?? null) === '/product/' && $codes25($entryOf25($r25b, 36)) === [], 'a page link to the old list of the post type: the list the import made (/product/): ' . json_encode([$fields25($db25b, 'data-product-to-list'), $entryOf25($r25b, 36)], JSON_UNESCAPED_UNICODE));
 check(($fields25($db25b, 'data-product-to-company')['guide_page'] ?? null) === '/company/' && $codes25($entryOf25($r25b, 37)) === [], 'a page link to a page taken in: its new address: ' . json_encode($fields25($db25b, 'data-product-to-company'), JSON_UNESCAPED_UNICODE));
 check(($fields25($db25b, 'data-product-to-gone')['guide_page'] ?? null) === 'https://old.example.com/gone/' && $codes25($entryOf25($r25b, 38)) === ['guide_page:old-address'], 'an address of the old site where nothing was taken in: kept, and said: ' . json_encode([$fields25($db25b, 'data-product-to-gone'), $entryOf25($r25b, 38)], JSON_UNESCAPED_UNICODE));
 check(($fields25($db25b, 'data-product-to-other')['guide_page'] ?? null) === 'https://other.example.org/page/' && $codes25($entryOf25($r25b, 39)) === [], 'an address of another site: as it is, nothing said');
+check(($fields25($db25b, 'data-product-to-www')['guide_page'] ?? null) === '/product/', 'the old site\'s host with "www.", a port, no last "/": the same list: ' . json_encode($fields25($db25b, 'data-product-to-www'), JSON_UNESCAPED_UNICODE));
+$post25b = $sourceOf($db25b, itemOf($r25b, 63)['id'] ?? null);
+check(str_contains($post25b, '<Cell>/product/</Cell>') && !str_contains($post25b, 'old.example.com/product'), 'a post\'s table, made before the things: the list\'s address too: ' . $post25b);
 // Without the table of addresses, as before: the post of the other file is "missing".
 [$dbN25b, , $impN25b] = $acfSite25('acf-nolinks', $shared25['declaration']);
-[$s, $noLinks25b] = $impN25b->handle('POST', '/api/import', $send25($xml25b, false, $acf25), 'chief');
+[$s, $noLinks25b] = $impN25b->handle('POST', '/api/import', $send25($xml25b, false, $acfL25b), 'chief');
 check($s === 200 && $codes25($entryOf25($noLinks25b['report'] ?? null, 31)) === ['guide_page:missing', 'related:missing'], 'without the table of addresses: missing, as before: ' . json_encode($entryOf25($noLinks25b['report'] ?? null, 31), JSON_UNESCAPED_UNICODE));
 [$db25b, $api25b, $imp25b, $dbN25b, $impN25b] = [null, null, null, null, null];
 

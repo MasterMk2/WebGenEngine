@@ -1725,6 +1725,8 @@ final class WpImport
         // with them, then the things of the data types.
         $acf = $extras['acf'] ?? null;
         $data = $acf === null ? null : new ImportData($this->db, $this->format, $acf, $wxr, $site, $this->api->dataTypes(), $base, $known, $knownKind, ($extras['check'] ?? false) === true, elsewhere: $links['all'] ?? [], linkTo: $linkTo, hosts: $hosts);
+        // The lists' pages its values may point to, before the posts' and pages' tables are made (their ids and paths are planned).
+        $data?->planLists($ids, $paths);
 
         $memory = (string) ini_get('memory_limit');
         $this->elements = WpContent::elementsFor($memory);
@@ -2290,9 +2292,12 @@ final class WpImport
             if (($it['type'] === 'post' || $it['type'] === 'page') && !in_array($it['status'], self::LEFT, true)) {
                 $out[] = ['id' => $it['id'], 'type' => $it['type'], 'status' => $it['status'], 'guid' => $it['guid'], 'link' => $it['link'], 'date' => $it['date'], 'name' => $it['name'], 'parent' => $it['parent'], 'file' => $file];
             }
-            $all[(string) $it['id']] = $it['type'];
+            if ($file !== null) {
+                $all[(string) $it['id']] = $it['type'];
+            }
         }
-        // Every item's id and type too: what a value of ACF may point to in another file (ImportData).
+        // Every item's id and type too, of those the table puts in a file: what a value of ACF may point
+        // to in another of the export's files (ImportData; one of no file is not said to be in one).
         return ['base' => $links['base'], 'items' => $out, 'all' => $all];
     }
 
