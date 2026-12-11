@@ -6,15 +6,15 @@ thrown away, against the WordPress at --base only (any other request is refused 
     zip; WGE's check (check-export.mjs, wp-export-core.mjs) takes it whole, and its files are taken out
     for WGE's import check of the WXR files (run-wp.sh does that);
   - each page measured with the section marks measures the same as without them, but for the marks;
-  - the marks are only written for the request of the screen (its nonce, an administrator): not with
-    another nonce, not for a visitor with the screen's nonce;
+  - the marks are only written for the frame's address the screen got (an administrator's, its cookie):
+    not at the measuring's former address (?wge_measure=1 and a nonce, any nonce), not for a visitor;
   - who may not export (a visitor, an editor, a role with "export" but not "manage_options") reaches
     neither the screen, its requests, the download nor the marks, with the administrator's nonce or with
     their own (the test's mu-plugin gives it); a request without the nonce, or a GET, is refused;
   - no nonce and no measuring address is anywhere in the zip (page links carry the address's query on),
     not even where a site's script wrote the addresses into words, labels or links, percent-encoded or in
     base64 (the review's second round);
-  - the frame is sent on to an address for one request, with nothing of the nonce; a measured page is
+  - the frame's address is for one request, with nothing of the nonce; a measured page is
     written with nothing of the measuring's arguments left in the request, as a visitor's from before
     init, and not to be cached;
   - the job's files on a server that does not read .htaccess, or does not run PHP, give nothing in the

@@ -609,6 +609,9 @@ class WGE_Exporter {
 				$plugin = $active[ $at[0] ];
 				if ( 'yoast' === $plugin ) {
 					$next = WGE_Exporter_Plugins::write_yoast( $job, (int) $at[1] );
+					if ( is_wp_error( $next ) ) {
+						return $next;
+					}
 					return null === $next ? array( $at[0] + 1, 0 ) : array( $at[0], $next );
 				}
 				if ( 'cf7' === $plugin ) {
