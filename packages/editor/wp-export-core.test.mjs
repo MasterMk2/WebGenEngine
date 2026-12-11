@@ -330,6 +330,29 @@ test('json files: what readers rely on', () => {
   assert.deepEqual(r.refused, []);
 });
 
+test('site.json: the post types registered (wp-plugin-data.md §10.1), and an export of an older plugin without them', () => {
+  const types = [
+    { name: 'product', label: '商品', hasArchive: true, archive: '/products/' },
+    { name: 'staff', label: 'スタッフ', hasArchive: false, archive: null },
+    { name: 'news-jp', label: 'ニュース', hasArchive: true, archive: '/%E3%83%8B%E3%83%A5%E3%83%BC%E3%82%B9/' },
+    { name: 'plain', label: '', hasArchive: true, archive: null },
+  ];
+  const ok = checkExport(withJson('site/site.json', (s) => { s.postTypes = types; }));
+  assert.deepEqual(ok.refused, []);
+  assert.deepEqual(ok.site.postTypes, types);
+  assert.equal(checkExport(sample()).site.postTypes, undefined, 'the sample has none: read as before');
+  const refused = (change) => refusedOf(checkExport(withJson('site/site.json', (s) => { s.postTypes = types.map((t) => ({ ...t })); change(s.postTypes); })), 'site/site.json');
+  assert.match(refused((t) => { t[1].name = 'product'; }).why, /postTypes\[1\]\.name/, 'a name twice');
+  for (const name of ['', 'Product', 'a'.repeat(21), '__proto__x?', 1]) assert.ok(refused((t) => { t[0].name = name; }), `name ${String(name)}`);
+  assert.match(refused((t) => { t[0].label = 'x'.repeat(1001); }).why, /postTypes\[0\]\.label/);
+  assert.ok(refused((t) => { t[0].hasArchive = 'yes'; }));
+  for (const archive of ['products/', '//evil.example.com/', '/a//b/', '/../', '/a/./', '/products', '/a b/', 'javascript:alert(1)', '/<b>/', `/${'a'.repeat(200)}/`, '', '/', 1]) {
+    assert.ok(refused((t) => { t[0].archive = archive; }), `archive ${String(archive)}`);
+  }
+  assert.ok(refused((t) => { t.length = 0; for (let i = 0; i <= LIMITS.postTypes; i++) t.push({ name: `t${i}`, label: '', hasArchive: false, archive: null }); }), `more than ${LIMITS.postTypes}`);
+  assert.ok(refused((t) => { t[0] = 'product'; }));
+});
+
 // ------------------------------------------------------------ a measured page
 
 const box = () => json(sample(), 'pages/front-1280.json');

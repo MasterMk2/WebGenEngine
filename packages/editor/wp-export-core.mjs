@@ -100,6 +100,8 @@ export const LIMITS = {
   page: { elements: 20000, depth: 64, text: 500, id: 200, cls: 1000, value: 2048, marks: 200, marksPage: 1000, media: 500, mediaText: 500, coordinate: 10000000 },
   // How deep ACF's fields may nest (sub_fields, layouts).
   acfNesting: 16,
+  // The post types site.json lists at most (the plugin writes as many: WGE_Exporter_Site::POST_TYPES).
+  postTypes: 200,
 };
 
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype']);
@@ -629,6 +631,22 @@ const CHECKS = {
         int(p.id, `pages.${k}.id`);
       });
     }
+    // The post types registered (wp-plugin-data.md §10.1; an export of an older plugin has none): each
+    // name once, its label, whether it has a list, the list's path or null.
+    opt(d, 'postTypes', (v) => {
+      const names = new Set();
+      arr(v, 'postTypes', LIMITS.postTypes).forEach((t, i) => {
+        const at = `postTypes[${i}]`;
+        obj(t, at);
+        if (typeof t.name !== 'string' || !/^[a-z0-9_-]{1,20}$/.test(t.name) || names.has(t.name)) wrong(`${at}.name`);
+        names.add(t.name);
+        str(t.label, `${at}.label`, 1000);
+        bool(t.hasArchive, `${at}.hasArchive`);
+        // A path from the home address: segments of letters, digits and "_%.-" (not "." nor ".."), each
+        // ending with "/"; no "//" (another host's address as a browser reads it).
+        if (t.archive !== null && !(typeof t.archive === 'string' && t.archive.length <= 201 && /^\/(?:(?!\.\.?\/)[A-Za-z0-9_%.-]+\/)+$/.test(t.archive))) wrong(`${at}.archive`);
+      });
+    });
   },
   menus(d) {
     obj(d, 'menus');
