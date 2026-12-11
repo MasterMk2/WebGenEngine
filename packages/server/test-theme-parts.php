@@ -511,6 +511,83 @@ $rows = array_values(array_filter(Standalone::ROUTES, static fn (array $r): bool
 check(array_map(static fn (array $r): string => $r[0] . ' ' . $r[2], $rows) === ['GET admin', 'POST admin'] && Standalone::routeOf('POST', '/api/import/theme-parts') === $rows[1] && Standalone::routeOf('GET', '/api/import/theme-parts/x') === null, 'the ways in are in the table, for admins');
 $sa = $plainSa = $accounts = null;
 
+// ------------------------------------------------- part 10: a classic theme's sources (classic-theme-import.md §3.6, E3a)
+
+// Converted in the browser from the migration plugin's zip: sent as sources, checked as a draft saved
+// from the editor is, written as the block theme's parts are (all or none, never published, a draft
+// someone wrote in replaced only when the admin said so and kept in its history).
+$trial = "<!-- WordPress のテーマ（従来型）から変換（試験提供）・2026-12-11 -->\n";
+$cHeader = $trial . "<Section padding=\"sm\">\n  <Text>合成の商店のヘッダー</Text>\n</Section>\n";
+$cFooter = $trial . "<Section padding=\"md\" background=\"inverse\">\n  <Text>© 合成の商店</Text>\n</Section>\n";
+$cTop = $trial . "<Section>\n  <Heading level=\"1\">合成の商店へようこそ</Heading>\n</Section>\n";
+$sendSources = static fn (array $sources, bool $dryRun, array $more = []): string => json_encode(['sources' => $sources, 'dryRun' => $dryRun] + $more, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+[$dbC, $apiC, $dirC, $tpC] = $cafe('classic');
+[$status, $a] = $post($tpC, $sendSources(['header' => $cHeader, 'footer' => $cFooter, 'top' => $cTop], true));
+check($status === 200 && array_column($a['parts'], 'area') === ['header', 'footer', 'top'] && array_column($a['parts'], 'action') === ['create', 'create', 'replace'] && partOf($a, 'top')['confirm'] === false && partOf($a, 'top')['now'] === ['state' => 'untouched', 'revision' => 0] && $a['counts']['write'] === 3 && $a['site'] === ['pages' => true, 'blog' => true], 'the check: the parts made, the top page opened and left as it was replaced without asking: ' . json_encode($a, JSON_UNESCAPED_UNICODE));
+check($row($dbC, Site::HEADER) === null && $row($dbC, 'top')['draft_source'] === "<Text>本文</Text>\n" && !str_contains(json_encode($a), '合成の商店'), 'the check writes nothing, and sends no source back');
+$clock += 60_000;
+[$status, $done] = $post($tpC, $sendSources(['header' => $cHeader, 'footer' => $cFooter, 'top' => $cTop], false, ['expected' => [Site::HEADER => null, Site::FOOTER => null, 'top' => 0]]));
+check($status === 200 && array_column($done['written'] ?? [], 'id') === [Site::HEADER, Site::FOOTER, 'top'] && array_column($done['written'], 'replaced') === [false, false, true], 'all three written: ' . json_encode($done['written'] ?? $done, JSON_UNESCAPED_UNICODE));
+$t = $row($dbC, 'top');
+check($row($dbC, Site::HEADER)['draft_source'] === $cHeader && $row($dbC, Site::FOOTER)['draft_source'] === $cFooter && $t['draft_source'] === $cTop && $t['published'] === null && (int) $t['draft_saved_at'] === $clock && $filesIn($dirC) === [], 'each a draft as sent, the comment of the trial at its head; nothing published, no file of the site written');
+[, $topVersions] = $apiC->handle('GET', '/api/pages/top/versions', '', []);
+$keptTop = array_values(array_filter($topVersions['versions'], static fn (array $v): bool => $v['kind'] === 'import'));
+[, $keptSource] = $apiC->handle('GET', '/api/pages/top/versions/' . ($keptTop[0]['id'] ?? 0), '', []);
+check(count($keptTop) === 1 && ($keptSource['source'] ?? null) === "<Text>本文</Text>\n", 'the top page\'s draft before is kept in its history ("import")');
+[$status, $opened] = $apiC->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Text>x</Text>\n"]), $json);
+check($status === 200 && $opened['draft']['source'] === $cTop && ($opened['meta']['title'] ?? null) === 'トップ', 'the editor opens the top page as the draft, its title kept');
+[$status, $again] = $post($tpC, $sendSources(['header' => $cHeader, 'footer' => null, 'top' => $cTop], true));
+check($status === 200 && array_column($again['parts'], 'action') === ['same', 'none', 'same'] && $again['counts']['write'] === 0, 'the same again: nothing to write; null is "not this one"');
+// Someone writes in the top page: replaced only when the admin says so.
+[$status] = $apiC->handle('POST', '/api/pages/top/draft', json_encode(['source' => "<Text>手で直したトップ</Text>\n", 'baseRevision' => 1], JSON_UNESCAPED_UNICODE), $json);
+[$status, $check] = $post($tpC, $sendSources(['top' => $cTop], true));
+check($status === 200 && partOf($check, 'top')['action'] === 'replace' && partOf($check, 'top')['confirm'] === true && partOf($check, 'top')['now'] === ['state' => 'draft', 'revision' => 2], 'a top page someone wrote in: to replace when the admin says so: ' . json_encode($check['parts'] ?? $check));
+[$status, $refused] = $post($tpC, $sendSources(['top' => $cTop], false, ['expected' => ['top' => 2]]));
+check($status === 409 && $refused['reason'] === 'import-confirm' && str_contains($refused['message'], 'トップページ') && $row($dbC, 'top')['draft_source'] === "<Text>手で直したトップ</Text>\n", 'not confirmed: 409, nothing written: ' . json_encode($refused, JSON_UNESCAPED_UNICODE));
+[$status, $busy] = $post($tpC, $sendSources(['top' => $cTop], false, ['expected' => ['top' => 1], 'confirm' => ['top']]));
+check($status === 409 && $busy['reason'] === 'import-busy' && str_contains($busy['message'], 'トップページ'), 'a revision the check did not see: 409 import-busy');
+[$status, $done] = $post($tpC, $sendSources(['top' => $cTop], false, ['expected' => ['top' => 2], 'confirm' => ['top']]));
+check($status === 200 && $row($dbC, 'top')['draft_source'] === $cTop && (int) $dbC->query("SELECT COUNT(*) FROM versions WHERE page = 'top' AND kind = 'import'")->fetchColumn() === 2, 'confirmed: replaced, the written draft kept too');
+// What a draft may not be saved with is not written; the rest is.
+[$status, $a] = $post($tpC, $sendSources(['header' => "<Section>\n  <Text>閉じていない\n</Section>\n", 'footer' => $trial . "<Section>\n  <PostTitle />\n</Section>\n", 'top' => $cTop . "<Text>足した</Text>\n"], true));
+check($status === 200 && array_column($a['parts'], 'action') === ['refused', 'refused', 'replace'] && partOf($a, 'header')['reason'] === 'invalid' && str_contains(partOf($a, 'header')['message'], 'ヘッダー') && str_contains(partOf($a, 'footer')['message'], 'template-only') && $a['counts']['write'] === 1, 'a source that does not parse, a part of a layout only: not written, said; the top page is: ' . json_encode(array_column($a['parts'], 'message'), JSON_UNESCAPED_UNICODE));
+// Parts the conversion never makes (the review of E3a, I2): not written, said. Published they would be
+// made harmless, but a classic theme's drafts are only what the conversion writes.
+[$status, $a] = $post($tpC, $sendSources([
+    'header' => $trial . "<Section>\n  <Html><b>x</b></Html>\n</Section>\n",
+    'footer' => $trial . "<Section>\n  <Embed src=\"/m.html\" title=\"地図\" />\n</Section>\n",
+    'top' => $trial . "<Section>\n  <Form name=\"contact\">\n    <Field type=\"text\" name=\"name\" label=\"お名前\" />\n    <Submit>送信</Submit>\n  </Form>\n</Section>\n",
+], true));
+check($status === 200 && array_column($a['parts'], 'action') === ['refused', 'refused', 'refused'] && array_column($a['parts'], 'reason') === ['unexpected', 'unexpected', 'unexpected'] && str_contains(partOf($a, 'header')['message'], 'Html') && str_ends_with(partOf($a, 'top')['message'], '。') && $a['counts']['write'] === 0, 'Html, Embed and Form in a classic theme\'s drafts: refused, said: ' . json_encode(array_column($a['parts'], 'message') ?: $a, JSON_UNESCAPED_UNICODE));
+$allowedC = (new ReflectionClassConstant(WpThemeParts::class, 'SOURCE_COMPONENTS'))->getValue();
+check(array_intersect(['Html', 'Embed', 'Form', 'Field', 'Submit', 'Part', 'Content'], $allowedC) === [] && in_array('Nav', $allowedC, true) && in_array('RecentPosts', $allowedC, true), 'the parts taken: those the conversion makes (classic-import-core.test.mjs holds every sample\'s to them)');
+// The shape asked for.
+foreach ([
+    'no sources' => ['sources' => [], 'dryRun' => true],
+    'a list' => ['sources' => [$cHeader], 'dryRun' => true],
+    'an unknown area' => ['sources' => ['sidebar' => $cHeader], 'dryRun' => true],
+    'a number' => ['sources' => ['header' => 1], 'dryRun' => true],
+    'files too' => ['sources' => ['header' => $cHeader], 'files' => [], 'dryRun' => true],
+    'no dryRun' => ['sources' => ['header' => $cHeader]],
+] as $what => $bad) {
+    [$status, $a] = $post($tpC, json_encode($bad, JSON_UNESCAPED_UNICODE));
+    check($status === 400 && $a['reason'] === 'bad-request', "{$what}: 400 ({$status})");
+}
+[$status, $a] = $post($tpC, $sendSources(['header' => $cHeader . "<Text>2</Text>\n"], false, ['expected' => [], 'confirm' => [Site::HEADER]]));
+check($status === 409 && $a['reason'] === 'import-busy' && $row($dbC, Site::HEADER)['draft_source'] === $cHeader, 'a part to write that the check did not say: 409, nothing written');
+// The kinds of site: a blog alone has no top page; a site without its top page yet gets it made.
+[$dbB, , , $tpB] = $cafe('classic-blog', ['site' => false, 'pages' => []]);
+[$status, $a] = $post($tpB, $sendSources(['header' => $cHeader, 'top' => $cTop], true));
+check($status === 200 && array_column($a['parts'], 'action') === ['create', 'refused'] && partOf($a, 'top')['reason'] === 'no-top' && str_ends_with(partOf($a, 'top')['message'], '。') && $a['counts']['write'] === 1, 'a blog alone: no top page: ' . json_encode(partOf($a, 'top'), JSON_UNESCAPED_UNICODE));
+[$dbD, $apiD, , $tpD] = $cafe('classic-no-top', ['pages' => [['about-index', 'about/index.html', '店について']]]);
+[$status, $a] = $post($tpD, $sendSources(['top' => $cTop], true));
+[$status2] = $post($tpD, $sendSources(['top' => $cTop], false, ['expected' => ['top' => null]]));
+[$status3, $opened] = $apiD->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Text>x</Text>\n"]), $json);
+check($status === 200 && partOf($a, 'top')['action'] === 'create' && $status2 === 200 && $status3 === 200 && $opened['draft']['source'] === $cTop && ($opened['meta']['title'] ?? null) === 'トップページ' && ($opened['meta']['path'] ?? null) === 'index.html', 'no top page yet: made, and the editor opens it with the title and path of the top page: ' . json_encode($opened['meta'] ?? $opened, JSON_UNESCAPED_UNICODE));
+[$dbE, , , $tpE] = $cafe('classic-edition', ['edition' => ['id' => '2026', 'label' => '2026', 'state' => 'live'], 'pages' => []]);
+[$status, $a] = $post($tpE, $sendSources(['header' => $cHeader], true));
+check($status === 409 && $a['reason'] === 'import-site', 'an edition: refused (409)');
+
 // The third review (L7): every sentence the screen shows from here ends with 「。」, as its own do
 // (wording.md §3.6): why a part is not made, the notes of a theme, the refusals.
 $saidL7 = [];

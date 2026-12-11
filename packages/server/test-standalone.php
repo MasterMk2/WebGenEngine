@@ -1567,7 +1567,9 @@ $pzRoot = $site . '-zip';
 // A site as the entry opens it: the operator's plugins/, WGE's own, plugins-added/ and the source format.
 // $db given: another request to the same site (its own Plugins, read when it starts). $limits: lower
 // limits of a plugin's zip and of the plugins added (PluginFiles), for the tests of them.
-$pzSite = static function (string $name, ?array $types = null, ?PDO $db = null, array $limits = []) use ($pzRoot, $packages, $format, $renderer, $now, $host, $json, $cheap, $pw): array {
+// $forms: the forms the site publishes (Forms::publishedForms), that a plugin's rules are checked against
+// (⑤b); null: the site takes no forms.
+$pzSite = static function (string $name, ?array $types = null, ?PDO $db = null, array $limits = [], ?\Closure $forms = null) use ($pzRoot, $packages, $format, $renderer, $now, $host, $json, $cheap, $pw): array {
     $dir = "{$pzRoot}/{$name}";
     @mkdir("{$dir}/data/plugins", 0775, true);
     @mkdir("{$dir}/site", 0775, true);
@@ -1578,11 +1580,11 @@ $pzSite = static function (string $name, ?array $types = null, ?PDO $db = null, 
         $accounts->addUser('editor', 'editor', $pw['editor']);
     }
     $declared = $types === null ? null : ['version' => 1, 'types' => $types];
-    $plugins = Plugins::open($db, "{$dir}/data/plugins", $declared, $packages . '/plugins', false, "{$dir}/data/" . Plugins::ADDED, $format);
+    $plugins = Plugins::open($db, "{$dir}/data/plugins", $declared, $packages . '/plugins', false, "{$dir}/data/" . Plugins::ADDED, $format, true);
     $media = new \WebGenEngine\Server\Media($db, "{$dir}/site", null, $now, others: static fn (): array => Plugins::mediaOwners($plugins->resolve()['parts']));
     $schema = json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR);
     $api = new Api($db, "{$dir}/site", $format, $renderer, $now, hosts: [$host], siteUrl: 'https://fest.example/', site: new Site($name, $schema), data: $plugins->resolve()['data'], plugins: $plugins, media: $media);
-    $files = new \WebGenEngine\Server\PluginFiles($api, $plugins, $format, "{$dir}/site", 'Asia/Tokyo', static fn (): int => 1_765_500_000, limits: $limits);
+    $files = new \WebGenEngine\Server\PluginFiles($api, $plugins, $format, "{$dir}/site", 'Asia/Tokyo', static fn (): int => 1_765_500_000, limits: $limits, forms: $forms);
     $sa = new Standalone($accounts, $api, $db, $packages, "{$dir}/site", ['http://127.0.0.1:8770'], null, $now, copySamples: false, viewerScripts: true, plugins: $plugins, pluginFiles: $files);
     $jar = [];
     $raw = static function (string $method, string $target, ?array $body, string $as) use ($sa, &$jar, $json, $host): array {
@@ -1832,6 +1834,76 @@ $pzForged = $pzImport($d, $pzBuild('forge', ['name' => '記録の偽物', 'permi
 $pzRecord = json_decode((string) @file_get_contents("{$d['added']}/forge/" . Plugins::CHECKED), true);
 check($pzForged[0] === 200 && is_array($pzRecord) && !array_key_exists('forged', $pzRecord) && ($pzRecord['version'] ?? null) === 1 && array_keys($pzRecord['parts'] ?? []) === ['forged']
     && ($pzRecord['parts']['forged']['sha256'] ?? null) === hash('sha256', "<Text>x</Text>\n"), 'a record in a zip added is not written: the one there is this server\'s: ' . json_encode([$pzForged[0], $pzRecord], JSON_UNESCAPED_UNICODE));
+
+// ⑤b: a plugin with rules (nocode-plugins.md §5.9), added from the screen. The check says each rule as
+// declared (the form it is on, what it does), the rights in WGE's words, and what this site's forms
+// make of it; what it judged that by is in the fingerprint; the rules added from the screen have a limit.
+$pzForms = ['apply' => ['pages' => [['id' => 'apply', 'title' => '出展の申し込み']], 'fields' => [
+    ['name' => 'name', 'label' => 'お名前', 'type' => 'text'],
+    ['name' => 'email', 'label' => 'メールアドレス', 'type' => 'email'],
+    ['name' => 'kind', 'label' => '種類', 'type' => 'select', 'options' => ['模擬店', '展示']],
+]]];
+$rl = $pzSite('rl', [$pzStall], null, ['addedRules' => 3], static function () use (&$pzForms): array {
+    return $pzForms;
+});
+$pzTell = ['id' => 'tell', 'label' => '申し込みの通知', 'on' => ['form' => 'apply'], 'do' => [['action' => 'notify', 'subject' => '申し込みがありました', 'fields' => ['name']]]];
+$pzKeep = ['id' => 'keep', 'label' => '申し込みをデータに', 'on' => ['form' => 'apply'], 'do' => [['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'email']]]];
+$pzElse = ['id' => 'else', 'label' => '別のフォーム', 'on' => ['form' => 'contact'], 'do' => [['action' => 'notify', 'subject' => '別のフォームの通知']]];
+$pzRuled = static fn (array $rules, array $rights, string $version = '1.0.0', string $id = 'rules'): string => $pzBuild($id, ['name' => '申し込みのルール', 'pluginVersion' => $version, 'permissions' => $rights, 'rules' => $rules], []);
+$pzV1 = $pzRuled([$pzTell, $pzKeep], ['rule-mail', 'rule-entries']);
+[$status, $checked] = $rl['req']('POST', '/api/plugin-files/check', ['zip' => $pzV1]);
+check($status === 200 && ($checked['plugin']['permissions'] ?? null) === [['id' => 'rule-mail', 'label' => Plugins::RIGHTS['rule-mail']], ['id' => 'rule-entries', 'label' => Plugins::RIGHTS['rule-entries']]] && ($checked['after'] ?? null) === 'off' && ($checked['plugin']['parts'] ?? null) === [], 'a plugin of rules alone is checked: its rights in WGE\'s words, off until turned on: ' . json_encode($checked, JSON_UNESCAPED_UNICODE));
+check(($checked['plugin']['rules'][0] ?? null) === $pzTell && ($checked['plugin']['rules'][1]['do'][0] ?? null) === ['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'email'], 'typeLabel' => '出展', 'typeFrom' => 'site'], 'each rule is said as declared (the form, the subject, what is copied where), the data type by its name and whose it is');
+// The review of ⑤b (7, PoC D4): a condition that reads an e-mail address or a telephone number field is said.
+[, $pzProbe] = $rl['req']('POST', '/api/plugin-files/check', ['zip' => $pzRuled([['id' => 'probe', 'label' => '判定', 'on' => ['form' => 'apply'], 'if' => ['all' => [['field' => 'email', 'is' => 'contains', 'value' => '@example.org']]], 'do' => [['action' => 'notify', 'subject' => '判定']]]], ['rule-mail'], '1.0.0', 'probe')]);
+check(($pzProbe['ruleNotes'] ?? null) === ['ルール「判定」：条件で、メールアドレスの欄「メールアドレス」の内容を読みます（データにはコピーしません）。'], 'a rule whose condition reads the e-mail address field says so: ' . json_encode($pzProbe['ruleNotes'] ?? $pzProbe, JSON_UNESCAPED_UNICODE));
+check(count($checked['ruleNotes'] ?? []) === 1 && str_contains($checked['ruleNotes'][0], 'ルール「申し込みをデータに」') && str_contains($checked['ruleNotes'][0], 'メールアドレスの欄のため') && str_contains($checked['ruleNotes'][0], '下書きを作成しません'), 'and what this site\'s forms make of it: a rule copying the e-mail address field makes no draft here: ' . json_encode($checked['ruleNotes'] ?? null, JSON_UNESCAPED_UNICODE));
+// The forms changed since the check (the field is a line of words now): the plan changes, nothing written.
+$pzForms['apply']['fields'][1]['type'] = 'text';
+[$status, $reply] = $rl['req']('POST', '/api/plugin-files/import', ['zip' => $pzV1, 'plan' => $checked['plan']]);
+check($status === 409 && ($reply['reason'] ?? null) === 'plan-changed' && ($reply['ruleNotes'] ?? null) === [] && !is_dir("{$rl['added']}/rules"), 'what the check said of the site\'s forms is in its fingerprint: changed since, refused, the new check said');
+[$status, $reply] = $rl['req']('POST', '/api/plugin-files/import', ['zip' => $pzV1, 'plan' => $reply['plan'] ?? '']);
+$pzOnDisk = array_values(array_diff(scandir("{$rl['added']}/rules") ?: [], ['.', '..']));
+check($status === 200 && (array_column($reply['plugins'] ?? [], 'state', 'id')['rules'] ?? null) === 'off' && $pzOnDisk === [Plugins::CHECKED, 'plugin.json'], 'added: off, only plugin.json written (and the record): ' . json_encode($pzOnDisk));
+$pzRow = array_column($rl['req']('GET', '/api/plugins')[1]['plugins'] ?? [], null, 'id')['rules'] ?? [];
+check(($pzRow['rules'] ?? null) === [$pzTell, array_replace($pzKeep, ['do' => [$pzKeep['do'][0] + ['typeLabel' => '出展', 'typeFrom' => 'site']]])] && $rl['req']('POST', '/api/plugins/rules/enable', ['permissions' => ['rule-mail', 'rule-entries']])[0] === 200, 'the list says its rules beside its rights; turned on with them: ' . json_encode($pzRow['rules'] ?? null, JSON_UNESCAPED_UNICODE));
+// An update with the same rights stays on (a rule on a form this site does not publish said so); one asking
+// for other rights waits for an admin.
+[, $checked] = $rl['req']('POST', '/api/plugin-files/check', ['zip' => $pzRuled([$pzTell, $pzKeep, $pzElse], ['rule-mail', 'rule-entries'], '1.1.0')]);
+check(($checked['after'] ?? null) === 'on' && ($checked['update'] ?? null) === true && count($checked['ruleNotes'] ?? []) === 1 && str_contains($checked['ruleNotes'][0], 'フォーム「contact」は公開中のページにありません'), 'an update with the same rights stays on; a rule on a form not published is said: ' . json_encode($checked['ruleNotes'] ?? $checked, JSON_UNESCAPED_UNICODE));
+check($rl['req']('POST', '/api/plugin-files/import', ['zip' => $pzRuled([$pzTell, $pzKeep, $pzElse], ['rule-mail', 'rule-entries'], '1.1.0'), 'plan' => $checked['plan'] ?? ''])[0] === 200, 'and is added');
+[, $checked] = $rl['req']('POST', '/api/plugin-files/check', ['zip' => $pzRuled([$pzTell], ['rule-mail'], '2.0.0')]);
+check(($checked['after'] ?? null) === 'changed', 'a version asking for other rights waits for an admin again');
+// The rights are exactly what the rules do.
+[$status, $reply] = $rl['req']('POST', '/api/plugin-files/check', ['zip' => $pzRuled([$pzTell, $pzKeep], ['rule-entries'], '3.0.0')]);
+check($status === 422 && ($reply['reason'] ?? null) === 'invalid' && ($reply['problem']['key'] ?? null) === 'permissions' && str_contains($reply['problem']['message'] ?? '', 'rule-mail'), 'a rule that tells by e-mail without rule-mail is refused: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+// The rules added from the screen together (3 here): the one of the same id is not counted, being replaced.
+[$status, $reply] = $rl['req']('POST', '/api/plugin-files/check', ['zip' => $pzRuled([$pzTell], ['rule-mail'], '1.0.0', 'more-rules')]);
+check($status === 409 && ($reply['reason'] ?? null) === 'too-many' && ($reply['what'] ?? null) === 'rules' && ($reply['limit'] ?? null) === 3, 'past the rules that may be added from the screen: refused: ' . json_encode([$status, $reply], JSON_UNESCAPED_UNICODE));
+[$status] = $rl['req']('POST', '/api/plugin-files/check', ['zip' => $pzRuled([$pzTell, $pzKeep, $pzElse], ['rule-mail', 'rule-entries'], '1.2.0')]);
+check($status === 200, 'an update of the one with three is not counted against itself');
+// Where the site takes no forms, the check says the rules do not run here.
+[, $checked] = $b['req']('POST', '/api/plugin-files/check', ['zip' => $pzV1]);
+check(($checked['ruleNotes'] ?? null) === ['このサイトでは公開サイトのフォームを受け付けていないため、ルールは実行されません。'], 'a site that takes no forms says its rules do not run: ' . json_encode($checked['ruleNotes'] ?? $checked, JSON_UNESCAPED_UNICODE));
+// A plugin with rules left off by a name taken (its data type) is as any other (#150's offToo): an update
+// freeing the name turns it off, its approval forgotten, and none of its rules run.
+$pzTick = array_merge($pzStall, ['id' => 'tick', 'label' => '時刻']);
+$rmStateOf = static fn (array $s): array => array_column($s['req']('GET', '/api/plugins')[1]['plugins'] ?? [], 'state', 'id');
+$rm = $pzSite('rm', null, null, [], static function () use (&$pzForms): array {
+    return $pzForms;
+});
+check($pzImport($rm, $pzBuild('ta', ['name' => '種類だけ', 'permissions' => ['data-types'], 'types' => [$pzTick]], []))[0] === 200 && $rm['req']('POST', '/api/plugins/ta/enable', ['permissions' => ['data-types']])[0] === 200
+    && $pzImport($rm, $pzBuild('rb', ['name' => '種類とルール', 'permissions' => ['data-types', 'rule-mail'], 'types' => [$pzTick], 'rules' => [$pzTell]], []))[0] === 200, 'ta (type tick) is on; rb (tick and a rule) is added');
+$rm['db']->exec("INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at) VALUES ('rb', '[\"data-types\",\"rule-mail\"]', 9999999999999)");
+$rm2 = $pzSite('rm', null, $rm['db'], [], static fn (): array => $pzForms);
+check(($rmStateOf($rm2)['rb'] ?? null) === 'clash' && !in_array('rb', array_column($rm2['plugins']->resolve()['rules'], 'plugin'), true), 'rb approved and left off by ta\'s tick runs none of its rules');
+$pzFreeTick = $pzBuild('ta', ['name' => '種類だけ', 'pluginVersion' => '2', 'permissions' => ['data-types'], 'types' => [array_merge($pzStall, ['id' => 'tock', 'label' => '別の時刻'])]], []);
+[, $checked] = $rm2['req']('POST', '/api/plugin-files/check', ['zip' => $pzFreeTick]);
+[$status] = $rm2['req']('POST', '/api/plugin-files/import', ['zip' => $pzFreeTick, 'plan' => $checked['plan'] ?? '']);
+$rm3 = $pzSite('rm', null, $rm['db'], [], static fn (): array => $pzForms);
+check(array_column($checked['offToo'] ?? [], 'id') === ['rb'] && $status === 200 && ($rmStateOf($rm3)['rb'] ?? null) === 'off' && $rm3['plugins']->approvedFor('rb') === null && !in_array('rb', array_column($rm3['plugins']->resolve()['rules'], 'plugin'), true),
+    'ta freeing tick says rb is turned off, and rb stays off, its rules not run: ' . json_encode([$checked['offToo'] ?? $checked, $status, $rmStateOf($rm3)], JSON_UNESCAPED_UNICODE));
+
 // Any number of "/" and "\" before a host, as a browser reads them, in the attributes and in Html: said.
 [$status, $pzP] = $pzOuter('hidden', "  <Image src=\"https://shown.example/a.gif\" alt=\"\" />\n  <Image src=\"///hidden-one.example/a.gif\" alt=\"\" />\n  <Image src=\"//\\hidden-two.example/a.gif\" alt=\"\" />\n"
     . "  <Button href=\"\\\\\\hidden-three.example/\">x</Button>\n  <Html>\n<img src=\"///hidden-four.example/a.gif\"><a href=\"/\\/hidden-five.example/\">y</a>\n  </Html>\n");
@@ -1909,7 +1981,49 @@ $pzFree = $pzSmall('pa', ['other' => 'A の別のもの'], ['pluginVersion' => '
 $pzS = $pzStateOf($h2);
 check($status === 200 && array_column($checked['offToo'] ?? [], 'id') === ['pb'] && $status2 === 200 && ($pzS['pb'] ?? null) === 'off' && ($pzS['pc'] ?? null) === 'on' && $h['plugins']->approvedFor('pb') === null,
     'pa\'s version without card is not refused for pc: pb is turned off, pc stays on: ' . json_encode([$status, $checked['reason'] ?? null, $checked['message'] ?? null, $status2, $pzS], JSON_UNESCAPED_UNICODE));
-$a = $b = $c = $d = $d2 = $e = $f1 = $f2 = $f3 = $g1 = $g2 = $g3 = $g4 = $h = $h2 = null;
+// Turning one off says which approvals it forgot (offToo), as the check before an update does (the
+// review of #150, PoC 17): two of the operator's approved by a version before, the one off by a name taken.
+$j = $pzSite('j');
+foreach (['aa-op' => '運営者 aa', 'zz-op' => '運営者 zz'] as $pzId => $pzWord) {
+    @mkdir("{$j['dir']}/data/plugins/{$pzId}", 0775, true);
+    file_put_contents("{$j['dir']}/data/plugins/{$pzId}/plugin.json", json_encode(['version' => 1, 'id' => $pzId, 'name' => "名前 {$pzId}", 'permissions' => ['parts'], 'parts' => [['name' => 'card', 'label' => 'card', 'file' => 'card.wge']]]));
+    file_put_contents("{$j['dir']}/data/plugins/{$pzId}/card.wge", "<Text>{$pzWord} のカード</Text>\n");
+}
+$j['db']->exec("INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at) VALUES ('zz-op', '[\"parts\"]', 1000), ('aa-op', '[\"parts\"]', 2000)");
+$j2 = $pzSite('j', null, $j['db']);
+[$status, $reply] = $j2['req']('POST', '/api/plugins/aa-op/disable', []);
+check($status === 200 && ($reply['offToo'] ?? null) === [['id' => 'zz-op', 'name' => '名前 zz-op']] && $j['plugins']->approvedFor('zz-op') === null && (array_column($reply['plugins'] ?? [], 'state', 'id')['zz-op'] ?? null) === 'off',
+    'turning one off says which approval it forgot, of one that would have come on by itself: ' . json_encode([$status, $reply['offToo'] ?? null], JSON_UNESCAPED_UNICODE));
+$j['db']->exec("INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at) VALUES ('zz-op', '[\"parts\"]', 1000), ('aa-op', '[\"parts\"]', 2000)");
+$j3 = $pzSite('j', null, $j['db']);
+[$status, $reply] = $j3['req']('POST', '/api/plugins/aa-op/disable', ['copy' => true]);
+check($status === 200 && ($reply['copied'] ?? null) === ['card'] && ($reply['offToo'] ?? null) === [['id' => 'zz-op', 'name' => '名前 zz-op']] && $j['plugins']->approvedFor('zz-op') === null,
+    'and so does turning one off with its parts copied to the site: ' . json_encode([$status, $reply['copied'] ?? null, $reply['offToo'] ?? null], JSON_UNESCAPED_UNICODE));
+// What an editor writes on the top page (depth 0) and on the page shown at any address (from the host's
+// root, "/"): no address of it leaves for another kind or another host (the review of #150, PoC 16).
+$pzTop = "<Section>\n  <Heading level=\"1\">トップ</Heading>\n  <Button href=\"/javascript:alert(document.domain)\">押す</Button>\n  <Button href=\"/https://evil.example/\">外へ</Button>\n  <Button href=\"/\\evil.example/x\">裏から</Button>\n  <Embed src=\"/javascript:alert(document.domain)\" title=\"x\" />\n</Section>\n";
+$j2['req']('POST', '/api/pages/top/load', ['initialSource' => $pzTop], 'editor');
+$pzPub = [$j2['req']('POST', '/api/pages/top/publish', ['revision' => 0], 'editor')[0]];
+$j2['req']('POST', '/api/pages/part-404/load', ['initialSource' => $pzTop]);
+$pzPub[] = $j2['req']('POST', '/api/pages/part-404/publish', ['revision' => 0])[0];
+$pzGone = [];
+foreach (['index.html', '404.html'] as $pzFile) {
+    preg_match_all('/(?:href|src)="([^"]*)"/', (string) preg_replace('#.*<main[^>]*>(.*)</main>.*#s', '$1', (string) @file_get_contents("{$j['dir']}/site/{$pzFile}")), $pzM);
+    foreach ($pzM[1] as $pzV) {
+        $pzV = html_entity_decode($pzV, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        if (preg_match('/^[A-Za-z][A-Za-z0-9+.\-]*:/', $pzV) === 1 || Plugins::hostOf($pzV) !== null) {
+            $pzGone[] = "{$pzFile}: {$pzV}";
+        }
+    }
+}
+check($pzPub === [200, 200] && $pzGone === [], 'the top page and the page shown at any address keep every address of an editor\'s a path of this site: ' . json_encode([$pzPub, $pzGone], JSON_UNESCAPED_UNICODE));
+// A page published before #150 kept "javascript:…" at the top: written again (as --rebuild and the next
+// publishing do), its source is read as it is (not refused) and the file becomes a path of this site.
+file_put_contents("{$j['dir']}/site/index.html", "<!doctype html>\n<main><a class=\"wge-button\" href=\"javascript:alert(document.domain)\">押す</a></main>\n");
+$j2['api']->rebuildSite();
+$pzIndex = (string) @file_get_contents("{$j['dir']}/site/index.html");
+check(!str_contains($pzIndex, '"javascript:') && str_contains($pzIndex, 'href="./javascript:alert(document.domain)"'), 'a file of before, with "javascript:" in it, is written again as a path of this site');
+$a = $b = $c = $d = $d2 = $e = $f1 = $f2 = $f3 = $g1 = $g2 = $g3 = $g4 = $h = $h2 = $j = $j2 = $j3 = $rl = $rm = $rm2 = $rm3 = null;
 removeTree($pzRoot);
 
 

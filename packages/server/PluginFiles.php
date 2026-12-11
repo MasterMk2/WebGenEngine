@@ -38,6 +38,9 @@ final class PluginFiles
         'addedCount' => 20,
         'addedBytes' => 33_554_432,
         'addedDefinitions' => 4_194_304,
+        // The rules of all added from the screen (nocode-plugins.md §5.9): twice the site's own (20).
+        // Each message runs those of its form, ten actions at most; this keeps the rest small too.
+        'addedRules' => 40,
     ];
     /** The words of a refusal the screen shows as they are (each ends with "。", wording.md §3.6). */
     public const MESSAGES = [
@@ -60,6 +63,13 @@ final class PluginFiles
         private readonly ?int $limitBytes = null,
         /** Lower limits of a plugin and of the plugins added, by name (the tests) */
         private readonly array $limits = [],
+        /**
+         * The forms the site publishes (Forms::publishedForms), that a plugin's rules are checked against
+         * before it is added (nocode-plugins.md §5.9); null: the site takes no forms, and rules never run.
+         *
+         * @var (\Closure(): array<string, array{pages: list<array<string, string>>, fields: list<array<string, mixed>>}>)|null
+         */
+        private readonly ?\Closure $forms = null,
     ) {
     }
 
@@ -405,8 +415,8 @@ final class PluginFiles
         if ($id === null && is_array($raw) && !array_key_exists('scripts', $raw)) {
             return $invalid('id', '英小文字で始まる英小文字・数字・ハイフン 32 文字までにしてください');
         }
-        // Scripts never come in this way (the reader refuses them too, Plugins::decode).
-        [$manifest, $problem] = Plugins::decode((string) $id, $text, true);
+        // Scripts never come in this way (the reader refuses them too, Plugins::decode). Rules where they are read.
+        [$manifest, $problem] = Plugins::decode((string) $id, $text, true, $this->plugins->readsRules());
         if ($problem !== null) {
             return $problem[0] === 'scripts' ? $refuse(422, 'scripts') : $invalid($problem[0], $problem[1]);
         }
@@ -453,6 +463,10 @@ final class PluginFiles
         if ($all + $size > $limits['addedBytes'] || $allDefinitions + $definitions > $limits['addedDefinitions']) {
             return $tooLarge('added', $all + $size > $limits['addedBytes'] ? $limits['addedBytes'] : $limits['addedDefinitions'], 'インポートしたプラグインが合わせて大きすぎるため、インポートできません。使わないプラグインを削除してから、もう一度選択してください。');
         }
+        $ruleCount = count($manifest['rules'] ?? []);
+        if ($ruleCount > 0 && $this->plugins->addedRuleCount($id) + $ruleCount > $limits['addedRules']) {
+            return [[409, ['ok' => false, 'reason' => 'too-many', 'what' => 'rules', 'limit' => $limits['addedRules'], 'message' => '画面からインポートしたプラグインのルールが、合わせて上限（' . $limits['addedRules'] . ' 個）を超えるため、インポートできません。使わないプラグインを削除してから、もう一度選択してください。']], null];
+        }
         // What becomes of it, tried with resolve() as it would be read (the one place the order of the
         // names is decided; the review of 2026-12-11, high). New here: off, any approval of its id
         // forgotten. An update: kept on with the same rights, else waits; refused when it would leave
@@ -493,6 +507,10 @@ final class PluginFiles
         // Turned on later as the newest approval: what would keep it off (said, as enable() refuses it).
         $clashes = $after === 'on' ? [] : $this->plugins->clashesFor($id, $candidate);
         $approved = $approvals[$id] ?? null;
+        // Its rules (nocode-plugins.md §5.9) as the list will say them (the data types by name), and what
+        // this site's forms make of them now (a form not published, a field not there, a copy refused).
+        $rules = isset($manifest['rules']) ? (array_column($tried['list'], null, 'id')[$id]['rules'] ?? $manifest['rules']) : null;
+        $ruleNotes = $rules === null ? [] : $this->ruleNotes($manifest, $tried['data']);
         $plan = [
             'id' => $id,
             'bytes' => $bytes,
@@ -509,15 +527,18 @@ final class PluginFiles
                 'types' => array_map(static fn (array $t): array => ['id' => $t['id'], 'label' => $t['label']], $manifest['types'] ?? []),
                 'media' => count(array_filter(array_keys($write), static fn (string $n): bool => str_starts_with($n, 'media/'))),
                 // The other sites its parts show or link to (the review of 2026-12-11): said before it is added.
-            ] + self::externalOf($parts),
+            ] + self::externalOf($parts) + ($rules === null ? [] : ['rules' => $rules]),
             'previous' => $before === null || $before['manifest'] === null ? null : ['name' => $before['manifest']['name'], 'version' => $before['manifest']['pluginVersion'] ?? ''],
             'after' => $after,
             'clashes' => $clashes,
             'stops' => $this->api->pagesUsingParts(array_map('strval', $gone)),
             'offToo' => $offToo,
             'ignored' => $ignored,
-        ];
-        $plan['hash'] = hash('sha256', json_encode([hash('sha256', $bytes), $write, $before === null ? null : [$before['manifest'], array_map(static fn (array $p): string => (string) ($p['sha256'] ?? ''), $before['parts'])], $approved, $wasOn, $after, $clashes, $plan['stops'], $offToo], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        ] + ($rules === null ? [] : ['ruleNotes' => $ruleNotes]);
+        // What it was judged by: what this site's forms make of its rules too (they change apart from it).
+        // Without rules, the fingerprint is as before ⑤b.
+        $plan['hash'] = hash('sha256', json_encode([hash('sha256', $bytes), $write, $before === null ? null : [$before['manifest'], array_map(static fn (array $p): string => (string) ($p['sha256'] ?? ''), $before['parts'])], $approved, $wasOn, $after, $clashes, $plan['stops'], $offToo]
+            + ($rules === null ? [] : [9 => $ruleNotes]), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
         $plan['parts'] = $parts;
         $plan['text'] = $text;
         $plan['forget'] = $forget;
@@ -577,7 +598,51 @@ final class PluginFiles
     /** What the admin is shown of a plan (never its bytes). */
     private static function said(array $plan): array
     {
-        return ['plan' => $plan['hash']] + array_intersect_key($plan, array_flip(['plugin', 'update', 'previous', 'after', 'clashes', 'stops', 'offToo', 'ignored']));
+        return ['plan' => $plan['hash']] + array_intersect_key($plan, array_flip(['plugin', 'update', 'previous', 'after', 'clashes', 'stops', 'offToo', 'ignored', 'ruleNotes']));
+    }
+
+    /**
+     * What this site makes of a plugin's rules (nocode-plugins.md §5.9), each a sentence naming the rule:
+     * where the site takes no forms, that they never run; else what they name that the site's published
+     * forms and data types have not (FormRules::pluginRefs), the plugin's own types counted as there.
+     *
+     * @param array<string, mixed> $manifest
+     * @return list<string>
+     */
+    private function ruleNotes(array $manifest, ?Data $data): array
+    {
+        if ($this->forms === null) {
+            return ['このサイトでは公開サイトのフォームを受け付けていないため、ルールは実行されません。'];
+        }
+        $types = $data?->forEditor() ?? [];
+        $have = array_column($types, 'id');
+        foreach (isset($manifest['types']) ? Data::fromDeclaration(['version' => 1, 'types' => $manifest['types']])->forEditor() : [] as $own) {
+            if (!in_array($own['id'], $have, true)) {
+                $types[] = $own;
+            }
+        }
+        $fields = array_map(static fn (array $f): array => $f['fields'], ($this->forms)());
+        $out = [];
+        foreach (FormRules::pluginRefs($manifest['rules'], $fields, $types) as $i => $problems) {
+            foreach ($problems as $p) {
+                $out[] = "ルール「{$manifest['rules'][$i]['label']}」：{$p['message']}。";
+            }
+        }
+        // A condition that reads an e-mail address or a telephone number field: never copied, yet read
+        // (which rule runs may tell some of it; the review of ⑤b, 7).
+        foreach ($manifest['rules'] as $rule) {
+            $said = [];
+            foreach ($rule['if']['all'] ?? $rule['if']['any'] ?? [] as $c) {
+                foreach ($fields[$rule['on']['form']] ?? [] as $f) {
+                    if ($f['name'] === $c['field'] && in_array($f['type'], FormRules::PRIVATE, true) && !isset($said[$f['name']])) {
+                        $said[$f['name']] = true;
+                        $what = $f['type'] === 'email' ? 'メールアドレス' : '電話番号';
+                        $out[] = "ルール「{$rule['label']}」：条件で、{$what}の欄「{$f['label']}」の内容を読みます（データにはコピーしません）。";
+                    }
+                }
+            }
+        }
+        return $out;
     }
 
     /**

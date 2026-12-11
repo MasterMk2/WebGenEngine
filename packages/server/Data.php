@@ -885,9 +885,10 @@ final class Data
             $v = fn (string $name): mixed => $this->shown($type, $name, $thing, $at['tr']);
             $has = static fn (?string $name): bool => $name !== null && !self::isEmpty($v($name));
             $out .= $in . '  <li class="wge-card" id="' . self::h(self::keyOf($thing['id'])) . '">' . "\n";
-            if ($has($card['image'] ?? null)) {
+            $src = $has($card['image'] ?? null) ? self::safe(($at['relative'])((string) $v($card['image'])), 'src') : null;
+            if ($src !== null) {
                 // Right above its title, which says the same: screen readers skip it.
-                $out .= $in . '    <img class="wge-card-image" src="' . self::h(($at['relative'])((string) $v($card['image']))) . '" alt="" loading="lazy" decoding="async">' . "\n";
+                $out .= $in . '    <img class="wge-card-image" src="' . self::h($src) . '" alt="" loading="lazy" decoding="async">' . "\n";
             }
             $out .= $in . '    <div class="wge-card-body">' . "\n";
             $badge = $card['badge'] ?? null;
@@ -917,9 +918,10 @@ final class Data
             }
             // A button at its foot to where its address says (data.md §9.13), named by the thing's
             // title and the field's label, so that no two buttons of a list read the same.
-            if ($has($card['button'] ?? null)) {
+            $href = $has($card['button'] ?? null) ? self::safe(($at['relative'])((string) $v($card['button'])), 'href') : null;
+            if ($href !== null) {
                 $words = self::text($v($type['title'])) . ' ' . $this->fieldWord($type, $card['button'], $at['tr']);
-                $out .= $in . '      <p class="wge-card-action"><a class="wge-button wge-variant-secondary wge-button-width-full" href="' . self::h(($at['relative'])((string) $v($card['button']))) . '"' . $at['tab'] . '>' . self::h($words) . "</a></p>\n";
+                $out .= $in . '      <p class="wge-card-action"><a class="wge-button wge-variant-secondary wge-button-width-full" href="' . self::h($href) . '"' . $at['tab'] . '>' . self::h($words) . "</a></p>\n";
             }
             $out .= $in . "    </div>\n";
             $out .= $in . "  </li>\n";
@@ -974,8 +976,8 @@ final class Data
         foreach ($things as $thing) {
             $v = $thing['values'];
             $name = self::h(self::text($this->shown($type, $type['title'], $thing, $at['tr'])));
-            $url = isset($logo['url']) && !self::isEmpty($v[$logo['url']] ?? '') ? ($at['relative'])((string) $v[$logo['url']]) : null;
-            $image = self::isEmpty($v[$logo['image']] ?? '') ? null : ($at['relative'])((string) $v[$logo['image']]);
+            $url = isset($logo['url']) && !self::isEmpty($v[$logo['url']] ?? '') ? self::safe(($at['relative'])((string) $v[$logo['url']]), 'href') : null;
+            $image = self::isEmpty($v[$logo['image']] ?? '') ? null : self::safe(($at['relative'])((string) $v[$logo['image']]), 'src');
             $inside = $image === null ? $name : '<img class="wge-logo-image" src="' . self::h($image) . '" alt="' . ($url === null ? '' : $name) . '" loading="lazy" decoding="async">';
             $frame = $url === null ? '<span class="wge-logo-link">' . $inside . '</span>' : '<a class="wge-logo-link" href="' . self::h($url) . '"' . $at['tab'] . '>' . $inside . '</a>';
             $under = $image === null ? '' : '<p class="wge-logo-name">' . $name . '</p>';
@@ -1129,7 +1131,19 @@ final class Data
     // what opens it in a new tab (NEW_TAB), or "".
     private static function link(string $url, \Closure $relative, string $tab = ''): string
     {
-        return '<a href="' . self::h($relative($url)) . '"' . $tab . '>' . self::h($url) . '</a>';
+        $href = self::safe($relative($url), 'href');
+        return $href === null ? self::h($url) : '<a href="' . self::h($href) . '"' . $tab . '>' . self::h($url) . '</a>';
+    }
+
+    /**
+     * An address or a picture a list writes, checked again as it is written (site.md §3.1; the review of
+     * #150): its value was checked when it was saved, by the type as it was then, and a type changed
+     * since may take a text as an address. Null where a browser would not be given it
+     * (Renderer::safeUrl: http, https, a path; a link's mailto and tel too): not written.
+     */
+    private static function safe(string $value, string $kind): ?string
+    {
+        return \WebGenEngine\Source\Renderer::safeUrl($value, $kind) ? $value : null;
     }
 
     private static function h(string $s): string

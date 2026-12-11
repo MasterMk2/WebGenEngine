@@ -133,11 +133,15 @@ class WGE_Exporter_Content {
 	 * The plan (plan.json).
 	 *
 	 * @param WGE_Exporter_Job $job The job.
-	 * @return array
+	 * @return array|WP_Error An error when it cannot be read (never an empty plan to go on with).
 	 */
 	public static function read_plan( WGE_Exporter_Job $job ) {
-		$plan = json_decode( (string) $job->read( 'plan.json' ), true );
-		return is_array( $plan ) ? $plan : array( 'files' => array( array() ), 'home' => array() );
+		$text = $job->read( 'plan.json' );
+		$plan = is_string( $text ) ? json_decode( $text, true ) : null;
+		if ( ! is_array( $plan ) || ! isset( $plan['files'], $plan['home'] ) || ! is_array( $plan['files'] ) || ! is_array( $plan['home'] ) ) {
+			return new WP_Error( 'wge-plan', 'エクスポートの途中のデータ（計画）を読めませんでした。もう一度エクスポートしてください。' );
+		}
+		return $plan;
 	}
 
 	/**
@@ -149,6 +153,9 @@ class WGE_Exporter_Content {
 	 */
 	public static function write_file( WGE_Exporter_Job $job, $index ) {
 		$plan = self::read_plan( $job );
+		if ( is_wp_error( $plan ) ) {
+			return $plan;
+		}
 		$ids  = isset( $plan['files'][ $index ] ) ? array_map( 'intval', $plan['files'][ $index ] ) : array();
 		$name = sprintf( 'content/wxr-%03d.xml', $index + 1 );
 		$out  = $job->open( $name, 'wb' );
@@ -227,11 +234,14 @@ class WGE_Exporter_Content {
 	 *
 	 * @param WGE_Exporter_Job $job    The job.
 	 * @param int              $offset How many items are written.
-	 * @return int|null
+	 * @return int|null|WP_Error
 	 */
 	public static function write_links( WGE_Exporter_Job $job, $offset ) {
 		global $wpdb;
 		$plan = self::read_plan( $job );
+		if ( is_wp_error( $plan ) ) {
+			return $plan;
+		}
 		$ids  = array_keys( $plan['home'] );
 		sort( $ids, SORT_NUMERIC );
 		$part = 'content/links.part';

@@ -15,6 +15,9 @@
  *   - the zip: a job with a file it did not write, or larger than the zip may be, is refused before
  *     anything is sent; the zip holds every file as written; a file changed on disk leaves it without its
  *     end.
+ * From its third round:
+ *   - a sealed file's records swapped, cut at a record's end, cut to the first, or one twice, and an
+ *     empty file cut of its records, are refused; a plan that cannot be read is an error.
  *
  * Run with PHP 7.4 and 8.3 (run-wp.sh does): php test-job.php. With WGE_TEST_SODIUM_COMPAT set to
  * WordPress's sodium_compat/autoload.php and PHP's own functions disabled, the same with sodium_compat.
@@ -345,6 +348,48 @@ ob_start();
 WGE_Exporter_Package::stream( $job );
 $zip = (string) ob_get_clean();
 check( false === unzip( $zip ), 'a zip with a file changed on disk is left without its end' );
+WGE_Exporter_Job::remove( $job->id );
+
+// ------------------------------------------------------------ a sealed file's records (third round)
+
+$job   = WGE_Exporter_Job::create( array( 'pages' => array() ) );
+$plain = str_repeat( "<wp:comment_author_email>visitor@example.com</wp:comment_author_email>\n", 4000 );
+$job->write( 'content/wxr-001.xml', $plain );
+$bytes = (string) file_get_contents( $job->path( 'content/wxr-001.xml' ) );
+$recs  = array();
+for ( $at = strlen( WGE_Exporter_Job::GUARD ); $at + 4 <= strlen( $bytes ); ) {
+	$len    = unpack( 'N', substr( $bytes, $at, 4 ) )[1];
+	$recs[] = substr( $bytes, $at, 4 + 24 + $len );
+	$at    += 4 + 24 + $len;
+}
+$put_back = static function ( $name, $records ) use ( $job ) {
+	file_put_contents( $job->path( $name ), WGE_Exporter_Job::GUARD . $records );
+	return $job->read( $name );
+};
+$all = implode( '', $recs );
+check( count( $recs ) > 2 && $plain === $put_back( 'content/wxr-001.xml', $all ), 'a file\'s records put back as they were are read' );
+check( false === $put_back( 'content/wxr-001.xml', $recs[1] . $recs[0] . implode( '', array_slice( $recs, 2 ) ) ), 'a file with two records swapped is refused' );
+check( false === $put_back( 'content/wxr-001.xml', implode( '', array_slice( $recs, 0, -1 ) ) ), 'a file cut at a record\'s end is refused' );
+check( false === $put_back( 'content/wxr-001.xml', $recs[0] ), 'a file cut to its first record is refused' );
+check( false === $put_back( 'content/wxr-001.xml', $recs[0] . $all ), 'a file with a record twice is refused' );
+file_put_contents( $job->path( 'content/wxr-001.xml' ), WGE_Exporter_Job::GUARD . $recs[0] );
+check( false === $job->digest( 'content/wxr-001.xml' ), 'a file cut at a record\'s end is not put in the manifest' );
+$job->write( 'site/site.json', '' );
+file_put_contents( $job->path( 'site/site.json' ), WGE_Exporter_Job::GUARD );
+check( false === $job->read( 'site/site.json' ), 'an empty file cut of its records is refused (not read as empty)' );
+
+// ------------------------------------------------------------ a plan that cannot be read (third round)
+
+require __DIR__ . '/../includes/class-wge-exporter-content.php';
+if ( ! function_exists( 'home_url' ) ) {
+	function home_url( $path = '' ) {
+		return 'http://shop.example.test' . $path;
+	}
+}
+$job->write( 'plan.json', json_encode( array( 'files' => array( array( 1, 2 ) ), 'home' => array( '1' => 1, '2' => 1 ) ) ) );
+$flip( $job->path( 'plan.json' ) );
+$links = WGE_Exporter_Content::write_links( $job, 0 );
+check( is_wp_error( $links ), 'a plan that cannot be read is an error, never an empty plan' );
 WGE_Exporter_Job::remove( $job->id );
 
 // ------------------------------------------------------------ the end

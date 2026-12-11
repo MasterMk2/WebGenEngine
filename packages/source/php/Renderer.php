@@ -69,6 +69,9 @@ final class Renderer
     /** @var array<string, HtmlSanitizer> by raw component name */
     private array $sanitizers = [];
 
+    /** @var array<string, array<string, string>> by component, its attributes of an address and their kind (safeUrl) */
+    private array $urlKinds = [];
+
     /**
      * Writes the inside of a Collection (data.md §4): given its attributes and the indent of its
      * start tag, the lines to put in it, or null to leave it empty. Only the server publishing a
@@ -171,7 +174,60 @@ final class Renderer
             if ($c['kind'] === 'raw') {
                 $this->sanitizers[$c['name']] = new HtmlSanitizer($c['sanitize'], $schema['urlSchemes']);
             }
+            foreach ($c['attributes'] ?? [] as $a) {
+                if (($a['type'] ?? null) === 'embed' || ($a['type'] ?? null) === 'url') {
+                    $this->urlKinds[$c['name']][$a['name']] = $a['type'] === 'embed' ? 'embed' : ($a['name'] === 'src' ? 'src' : 'href');
+                }
+            }
         }
+    }
+
+    /**
+     * Whether an address may be written where a browser follows or loads it: the last check, just before
+     * it is written, after the server rewrote the page's addresses for its depth (site.md §3.1; the review
+     * of the plugins' parts, 2026-12-11). Read as a browser reads it (the C0 controls and spaces at either
+     * end and every tab and line break dropped): one with a scheme only http or https, and a link's
+     * ("href": a link's address, a quotation's source) mailto or tel too. An embed's ("embed") is a path of
+     * this site (not "//" nor "\\", another host from the root) or one of the places it may load
+     * ($embedSources with a scheme). The source's checks let nothing else through; one that is not so
+     * is not written (Renderer::renderNode). Shared with render.mjs's safeUrl.
+     *
+     * @param list<string> $embedSources
+     */
+    public static function safeUrl(string $value, string $kind, array $embedSources = []): bool
+    {
+        $read = str_replace(["\t", "\n", "\r"], '', trim($value, "\x00..\x20"));
+        if (preg_match('/^([A-Za-z][A-Za-z0-9+.\-]*):/', $read, $m) === 1) {
+            $scheme = strtolower($m[1]);
+            if ($kind === 'embed') {
+                foreach ($embedSources as $source) {
+                    if (preg_match('/^[A-Za-z][A-Za-z0-9+.\-]*:/', $source) === 1 && str_starts_with($read, $source)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            return $scheme === 'http' || $scheme === 'https' || ($kind === 'href' && ($scheme === 'mailto' || $scheme === 'tel'));
+        }
+        return $kind !== 'embed' || preg_match('#^[/\\\\]{2}#', $read) !== 1;
+    }
+
+    /** $node without the addresses safeUrl would not write (the same node when there is none). */
+    private function withSafeUrls(Node $node): Node
+    {
+        $drop = [];
+        foreach ($this->urlKinds[$node->type] ?? [] as $attr => $kind) {
+            $value = $node->props[$attr] ?? null;
+            if (is_string($value) && !self::safeUrl($value, $kind, $this->schema['embedSources'] ?? [])) {
+                $drop[$attr] = true;
+            }
+        }
+        if ($drop === []) {
+            return $node;
+        }
+        $safe = clone $node;
+        $safe->props = array_diff_key($node->props, $drop);
+        return $safe;
     }
 
     /** The same renderer, filling each Collection with what $collection writes (data.md §4). */
@@ -658,6 +714,8 @@ final class Renderer
         if ($comp['kind'] === 'raw') {
             return $trustRaw && !isset($ctx['partRaws'][spl_object_id($node)]) ? $node->raw : $this->sanitizers[$node->type]->sanitize($node->raw);
         }
+        // An address safeUrl would not write is left out, as if it were not there.
+        $node = $this->withSafeUrls($node);
         // A layout's Content left as it is (no page put in it) writes nothing (rendering.md §7.21).
         if ($comp['render']['content'] ?? false) {
             return null;

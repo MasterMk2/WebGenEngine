@@ -632,8 +632,9 @@ $standalone = new Standalone(
     // A block theme's header and footer as drafts of the site's, admins only (theme-import.md §11).
     themeParts: new WpThemeParts($db, $api, $format),
     // A plugin as a zip: the site's parts and types taken out, and one without scripts added from the
-    // screen in the data folder's plugins-added/, admins only (nocode-plugins.md §4.3, §4.4).
-    pluginFiles: $plugins === null ? null : new PluginFiles($api, $plugins, $format, $site, $timeZone),
+    // screen in the data folder's plugins-added/, admins only (nocode-plugins.md §4.3, §4.4). Its rules are
+    // checked against the forms the site publishes before it is added (§5.9).
+    pluginFiles: $plugins === null ? null : new PluginFiles($api, $plugins, $format, $site, $timeZone, forms: $forms === null ? null : $forms->publishedForms(...)),
 );
 // Changing them writes every published page again: let it finish however long it takes, and if the
 // browser goes meanwhile (as an edition's are, editions.md §6). A rental server may have turned

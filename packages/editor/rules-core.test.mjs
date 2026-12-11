@@ -110,3 +110,12 @@ test('the test\'s answer in words: nothing is sent or made', () => {
   assert.ok(text.includes('メール：ルール「A」の通知。件名「【合成の祭】出展」で admin@example.jp 宛てに送信します。通知の設定で内容を含めないため、件名だけが変わります。'));
   assert.equal(text.at(-1), 'テストでは、メールの送信もデータの作成もしていません。');
 });
+
+test('the test says whose a plugin\'s rule is (nocode-plugins.md §5.9)', () => {
+  const text = testWords({
+    rules: [{ label: '通知', enabled: true, applies: true, meets: true, actions: [], plugin: { id: 'notes', name: '申し込みのルール' } }],
+    mail: { by: 'rule', rule: '通知', plugin: '申し込みのルール', subject: '【合成の祭】x', to: ['admin@example.jp'], content: false, fields: [], state: 'would' },
+  }).map((l) => l.text);
+  assert.ok(text.includes('プラグイン「申し込みのルール」のルール「通知」：条件に合います。'));
+  assert.ok(text.some((t) => t.startsWith('メール：プラグイン「申し込みのルール」のルール「通知」の通知。')));
+});
