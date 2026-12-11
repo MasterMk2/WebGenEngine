@@ -634,7 +634,7 @@ Contact Form 7 の Mail の項目は `recipient`・`sender`・`subject`・`body`
 
 **確かめていないこと**
 
-- 実在の WordPress の Contact Form 7 の書き出し（移行用プラグインの zip）での通し
+- 実在の WordPress の Contact Form 7 の書き出し（移行用プラグインの zip）での通し → 2026-12-12 に、手元の WordPress 7.2・Contact Form 7 6.2.6 の合成のサイトで通した（classic-theme-import.md §3.12）：ショートコードのブロックとブロックエディタの保存したブロックの 2 通りで、フォームがそのページに置かれ、ルール 2 つができた。実在のサイトは未
 - 事前チェックした 20 個より後のファイルにだけ置かれるフォーム（ルールの案に出ないこと）
 - ルールの保存の 409（ほかの画面がルールを変えた）。そのときは理由を結果に出すだけで、やり直しは「フォームのルール」の画面で行う
 - P0 の通しは、宛先の候補の文を「追加したアドレスは…」に直す前と、`placeOf`・`rulesThere` を足す前に回した（合成の見本の通しは直したあと）
@@ -943,6 +943,7 @@ P0（main）─┬─ D2a ── D2b ─┐
 - 手元の試験は、変えたファイルに関係するものだけ（`node --test` の該当のファイル、その PHP の試験、Playwright の筋書き）。全部の試験と全部の PHP の版は CI に任せる（担当への依頼文にも書く）
 - **WordPress の実物の試験**は、移行用プラグインの担当の手元の Docker の道具（`packages/wp-exporter/tests/run-wp.sh`）を使う。`seed.php` に、Contact Form 7 のフォーム（中核のタグを全部・パイプ・`subscribers_only`・mail_2 が有効）を置いたページと記事、ACF の無料版のグループ（記事に付くもの・CPT に付くもの）と値を足し、書き出した zip を核で変換し、WGE のインポートの事前チェックと本番（`php:8.3-apache`）に通す。Docker は `wsl -d Ubuntu -- flock /tmp/wge-docker.lock docker run --rm --pull never …` の錠を通す（担当全員で同時に 1 本）。イメージは取得しない（許可された取得は classic-theme-import.md §8.2 の 11 のものだけ）
 - 確かめたいこと：ブロック `contact-form-7/contact-form-selector` の保存の形（§8.2）、`choices`・`layouts` の JSON の形、真偽と時刻の保存の形、CPT の件と postmeta が WXR に入ること
+- → 2026-12-12 に通した（B16。classic-theme-import.md §3.12）。道具は `run-wp.sh` の `WGE_TEST_PART=wge`（`e2e.py --phase wge`）と `wge-import.sh`。Docker は錠ではなく共有の枠（`wge-docker-slot`、3 本まで）。WGE の側は、ここに書いた「核で変換して事前チェックと本番に通す」ではなく、WGE の「WordPress からインポート」の画面に zip を通し、WGE が持ったものを読み戻した。上の 4 つの答えは §8.2 と §9.9 に書いた（`layouts` は PRO の種類なので手元に無く、未）
 - ACF PRO の種類は手元に無い（無料版だけ）。PRO は合成の見本だけで確かめる
 - 担当（サブエージェント）には、アプリ内のブラウザを使わせず、Playwright の一時のプロファイルだけを使うよう依頼文に書く。実在の WordPress のサイトに当てない
 
@@ -1013,21 +1014,21 @@ P0（main）─┬─ D2a ── D2b ─┐
 ### 8.2 確かめていないこと
 
 - D2a の核は作った（§2.9。確かめていないことも §2.9）。サーバーの置き換え（D2b）も作った（§2.10。確かめていないことも §2.10）。画面（D2c）・D3 は作っていない。§2.3 のソースの案は、核が P0 の見本から作るソースと同じ（試験で確かめた）
-- 実物の書き出し（Contact Form 7 と ACF のデータを持つ WordPress から、プラグインで書いた zip）。D2a・D3a・W4 の試験で確かめる（§6）
+- 実物の書き出し（Contact Form 7 と ACF のデータを持つ WordPress から、プラグインで書いた zip）。D2a・D3a・W4 の試験で確かめる（§6）→ 2026-12-12 に確かめた（B16。WordPress 7.2・Contact Form 7 6.2.6・ACF 6.8.13 の合成のサイト。classic-theme-import.md §3.12）。下の項目のうち、確かめたものはその行に書いた
 - Contact Form 7
   - 公式の文書（contactform7.com のタグの書き方・メールの設定・特別なメールタグ・設定の検査・追加設定・メッセージ）は 403 で読めなかった。§2 の事実はソース（trunk 6.2.6）による
-  - 「差出人にはサイトのドメインのアドレスを使い、送った人のアドレスは Reply-To に入れる」という公式の説明、5.8 からの 7 文字の hash の id、`unsafe_email_without_protection` が 5.8.1 から入ったことは、検索の抜粋だけ
-  - ブロックの中の `<div>` の class の名前、既定の値の属性（`output`）を区切りのコメントで省くことは、WordPress の慣習からの推測。5.8 より前のブロックの保存の形は見ていない
+  - 「差出人にはサイトのドメインのアドレスを使い、送った人のアドレスは Reply-To に入れる」という公式の説明、5.8 からの 7 文字の hash の id、`unsafe_email_without_protection` が 5.8.1 から入ったことは、検索の抜粋だけ → 6.2.6 で 7 文字の hash を確かめた：フォームごとの hash（`a1b7b58` など。保存のときにフォームのメタ `_hash` に入る）が、プラグインの書くショートコード（`[contact-form-7 id="551e6f9" title="…"]`）とブロックの属性 `hash` に入る。いつ入ったかは確かめていない
+  - ブロックの中の `<div>` の class の名前、既定の値の属性（`output`）を区切りのコメントで省くことは、WordPress の慣習からの推測。5.8 より前のブロックの保存の形は見ていない → 6.2.6 で確かめた：ブロックエディタが保存した形は `<!-- wp:contact-form-7/contact-form-selector {"id":28,"hash":"551e6f9","title":"全部の欄のフォーム"} -->` の次に `<div class="wp-block-contact-form-7-contact-form-selector">[contact-form-7 id="551e6f9" title="全部の欄のフォーム"]</div>`、`<!-- /wp:contact-form-7/contact-form-selector -->`。既定の `output`（`form`）は区切りのコメントに書かれない。ブロックの属性は `id`（整数）・`hash`・`title`・`htmlId`・`htmlName`・`htmlTitle`・`htmlClass`・`output`（既定 `form`）。WGE はこの形のページに、そのフォームを `<Form>` として置いた。5.8 より前の形は今も見ていない
   - フォーラムに、メールの欄でないタグで `unsafe_email_without_protection` が出たという報告が検索の結果にあり、読んだソースの判定と合わない（版の違いかもしれない）
   - 追加設定の鍵とプロパティを足すフィルターは、読んだファイルの範囲の一覧（全体の検索ではない）
   - 条件つきの表示のプラグイン（Conditional Fields for Contact Form 7）が条件をどこに持つか
 - ACF
   - PRO の 4 種類（`repeater`・`flexible_content`・`gallery`・`clone`）の保存の形と、表示の条件の `options_page`・`block` は、派生の Secure Custom Fields で確かめたもの
-  - `true_false` の `1`/`0`、`time_picker` の `H:i:s`、`password`・`wysiwyg`・`text` などが入力のまま入ることは推測
+  - `true_false` の `1`/`0`、`time_picker` の `H:i:s`、`password`・`wysiwyg`・`text` などが入力のまま入ることは推測 → 6.8.13 で確かめた。商品 1 件を ACF の編集の画面（ブロックエディタの下のメタボックス）で保存し直し、postmeta を読んだ：`true_false` は `1`、`time_picker` は `10:00:00`（`H:i:s`）、`date_picker` は `20261212`（`Ymd`）、`date_time_picker` は `2026-12-12 09:30:00`、`text`・`password`・`email`・`url`・`color_picker`・`select`・`radio`・`button_group`・`number`・`range` は入力のまま、`checkbox`・`link` は直列化した配列、`post_object`・`image` は id の文字列、`page_link` はアドレスの文字列（アーカイブなら一覧のアドレス）、1 つの `taxonomy`（選択）は id の文字列（`update_field()` に配列を渡すと直列化した配列になるが、画面で保存すると `6`）。画面で保存すると、`textarea` の改行は `\r\n` になり、`wysiwyg` は `<p>` の無い形（`<strong>…</strong>の説明です。`）になる。`true_false` の `0` は画面では見ていない（`update_field( false )` で入れた件だけ）。これらは WXR の postmeta にそのまま入り、WGE はそれぞれ「はい」・「10:00」・「2026-12-12」・「2026-12-12 09:30」・改行 `\n`・文字（`<p>` の有り無しどちらも）にした
   - 表示の条件の 21 種類のうち 17 種類の `param` の名前は、ファイルの名前からの推定
-  - `flexible_content` の `layouts` が、書き出しで配列かキーつきのオブジェクトか
+  - `flexible_content` の `layouts` が、書き出しで配列かキーつきのオブジェクトか（PRO の種類なので手元で書き出せず、未）。無料版の `choices` は、`acf.json` でキーつきのオブジェクト（`{"s":"小","m":"中","l":"大"}`、数字のキーでも `{"250":"250ml","500":"500ml"}`）だった（2026-12-12）
   - PRO の Datastore（6.8.1 から、試験的で任意）を有効にしたサイトでは、`名前`・`_名前` の組が残るか
-  - W4 で使う `get_field( キー, id, false )`（書式を当てない値）が、種類ごとにどんな値を返すか（調査では読んでいない。記憶による。W4 で実物を書き出して確かめる）
+  - W4 で使う `get_field( キー, id, false )`（書式を当てない値）が、種類ごとにどんな値を返すか（調査では読んでいない。記憶による。W4 で実物を書き出して確かめる）（W4 は作らないことになった（§7.1 の 6 が C）ので、今は要らない。値は上のとおり postmeta から読む）
   - 国内のサイトで ACF をどう使っているか（CPT に付けるか記事に付けるか）の割合
 - WGE
   - `POST /api/types` の `dryRun` の答えに、`data-` で始まる今のページの数が入るか（§3.7）
@@ -1286,9 +1287,9 @@ WordPress
 
 ### 9.9 確かめていないこと
 
-- 実物の ACF の書き出しと WXR（移行用プラグイン #138 の今の書き出しで、ACF の無料版のグループと値を持つ WordPress から）。§6 の手元の Docker の WordPress での通しの試験は D3b のあと
-- `acf.json` の `postTypes`・`taxonomies` の形（`post_type`・`labels.name`・`has_archive`・`has_archive_slug`・`taxonomy`）は ACF のソースの記憶による
-- ACF の値の保存の形（§8.2 のまま）。`number` の `step` が空のときにブラウザが整数しか受けないこと、`page_link` がアーカイブのアドレスを文字で持つこと、1 つの `taxonomy` が id の文字列で入ること
+- 実物の ACF の書き出しと WXR（移行用プラグイン #138 の今の書き出しで、ACF の無料版のグループと値を持つ WordPress から）。§6 の手元の Docker の WordPress での通しの試験は D3b のあと → 2026-12-12 に確かめた（B16。ACF 6.8.13。classic-theme-import.md §3.12）：ACF で作った投稿タイプ `product` の 2 件が WXR（15 個に分けたうちの 1 つ）に入り、値は `名前`・`_名前`（フィールドのキー）の組の postmeta で入る。WGE の画面で選ぶと、データの種類「商品」・下書きの件 2 件・一覧のページ（`/products/`）・記事の表ができた
+- `acf.json` の `postTypes`・`taxonomies` の形（`post_type`・`labels.name`・`has_archive`・`has_archive_slug`・`taxonomy`）は ACF のソースの記憶による → 6.8.13 の書き出しで確かめた：`postTypes` の 1 件は `key`・`title`・`post_type`・`labels`（`name`・`singular_name`）・`public`・`has_archive`（真偽）・`has_archive_slug`・`taxonomies`・`supports`・`rewrite`・`can_export` など。`taxonomies` の 1 件は `key`・`title`・`taxonomy`・`object_type`・`labels`・`hierarchical`・`public` など。どちらも ACF の画面の書き出しと同じ `acf_prepare_internal_post_type_for_export()` の形
+- ACF の値の保存の形（§8.2 のまま）。`number` の `step` が空のときにブラウザが整数しか受けないこと、`page_link` がアーカイブのアドレスを文字で持つこと、1 つの `taxonomy` が id の文字列で入ること → 後の 2 つは確かめた（§8.2 の行）。`page_link` の値は旧サイトのアドレスのまま件に入る（classic-theme-import.md §3.12 の見つけたことの 4）。`number` の `step` が空のときのブラウザは見ていない（値は `480` で、整数だけ）
 - WordPress の `maybe_serialize` の二重の直列化（§9.6 の 3）
 - 注意の印の語の取りこぼし・誤検知の割合（実在のサイトでは試していない。合成の見本と語の試験だけ）
 - 上限いっぱいの `acf.json` での時間
@@ -1422,7 +1423,7 @@ WordPress
 
 **確かめていないこと**
 
-- 実物の ACF の書き出しと WXR（手元の WordPress での通し。§6）。ACF の値の保存の形は §8.2・§9.9 のまま
+- 実物の ACF の書き出しと WXR（手元の WordPress での通し。§6）。ACF の値の保存の形は §8.2・§9.9 のまま → 2026-12-12 に通した（§8.2・§9.9 に書いた）。参照の項目（`post_object`）がほかの WXR ファイルの記事を指すと「エクスポートファイルに無い」と言って移らない（§9.11 の決めたとおり、値の読み手は同じファイルだけを見る。classic-theme-import.md §3.12 の見つけたことの 3）
 - PHP 8.4・8.5、`test-docker.sh` の一式、MySQL・MariaDB（CI と MySQL の担当に任せる）
 - 試験の無い道（コードを読んで決めただけ）
   - 表だけならページに収まり、本文と合わせると大きすぎるときに表なしで作り直す道（`acf-table-left`。表だけで多すぎる道は査読のあとに試験を足した）
@@ -1625,7 +1626,7 @@ WordPress
 
 **確かめていないこと**
 
-- 実物の ACF の書き出し（WordPress での通し。§6）
+- 実物の ACF の書き出し（WordPress での通し。§6）→ 2026-12-12 に、この画面で通した（classic-theme-import.md §3.12）：印（メールアドレスの項目）のある投稿タイプは既定で選ばれず、選ぶと種類・件・一覧のページ・記事の表ができた
 - 事前チェックを省いた 21 個目からのファイルにだけある投稿タイプ（候補に出ない）
 - `types.json` を読み込めないサイト、ブログだけのサイトの画面（node で判定だけ）。保存の 409・422 の画面の文（node で判定だけ）
 - `dataPages` の画面（宣言の無いサイトに `data-` のページを置いた通しはしていない）
