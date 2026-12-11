@@ -143,7 +143,7 @@ WXR は RSS 2.0 に WordPress の名前空間を足したもの。公式の仕�
 - `channel` から読むもの: `title`・`link`・`language`・`wp:wxr_version`・`wp:base_site_url`・`wp:base_blog_url`・`wp:author`（`author_login`・`author_display_name`。メールアドレスは読まない）・`wp:category`（`category_nicename`・`category_parent`・`cat_name`・`category_description`）・`wp:tag`（`tag_slug`・`tag_name`・`tag_description`）・`wp:term`（`term_taxonomy`・`term_slug`・`term_parent`・`term_name`・`term_description`）
 - `item` から読むもの: `title`・`link`・`guid`・`dc:creator`・`content:encoded`・`excerpt:encoded`・`wp:post_id`・`wp:post_date`・`wp:post_name`・`wp:status`・`wp:post_parent`・`wp:post_type`・`wp:post_password`・`wp:attachment_url`・`category`（属性 `domain`・`nicename`）・`wp:postmeta`（`meta_key`・`meta_value`）・`wp:comment` の数
 - 分類のスラッグは 400 バイトまで読む（WordPress は 200 バイトで作る）。長いものは一覧にも記事の分類にも入れず、それを親と言う分類は親なしにする
-- `wp:postmeta` で使うのは `_yoast_wpseo_metadesc`・`_thumbnail_id`・`_wp_attachment_image_alt`。`_` で始まらない鍵（カスタムフィールド）は名前と数だけ数えて報告する
+- `wp:postmeta` で使うのは `_yoast_wpseo_metadesc`・`_yoast_wpseo_title`（2026-12-11 から。§12.2）・`_thumbnail_id`・`_wp_attachment_image_alt`。`_` で始まらない鍵（カスタムフィールド）は名前と数だけ数えて報告する
 - 中間の形（PHP の配列）
 
 ```
@@ -252,7 +252,8 @@ items:    id, type, status, title, link, guid, creator, date, name, parent, pass
 |---|---|---|
 | `GET /api/import` | — | `available`（拡張があるか）、`site`（`blog`・`pages`）、取り込めないサイトなら `refused`（理由の文）、`limits`、`runs`（過去の取り込みの一覧：番号・時刻・だれ・ファイルの名前・作った数。新しい順に 20 件。残すのも 20 回分） |
 | `GET /api/import/runs/{番号}` | — | その回の報告（作ったページがまだあるかを付ける） |
-| `POST /api/import` | `name`（ファイルの名前）、`data`（base64）、`dryRun`（真なら事前チェックだけ） | 事前チェック：報告。取り込み：報告と回の番号 |
+| `POST /api/import` | `name`（ファイルの名前）、`data`（base64）、`dryRun`（真なら事前チェックだけ）。任意で `links`（移行用プラグインの対応表、§12.1）・`yoast`（Yoast SEO のデータ、§12.2） | 事前チェック：報告。取り込み：報告と回の番号 |
+| `POST /api/import/blocks` | `base`・`items`（`key`・`markup`）・任意で `links`（§12.3。2026-12-11） | 個ごとの部品のソース・修正が必要な箇所・画像。何も書かない |
 
 - 答えるのは `Standalone`（サイトの設定の道と同じ形）。`Api` は変えない（前段の形の答えは前と同じ）。`Api` に足したのは、取り込みが要るサイトの形とページの id・書き出し先を返す `forImport()` だけ（`checkPathFree` と同じ数え方を 1 か所に保つため）
 - 画面の上限（GET の `limits.bytes`）は、8 MiB・サーバーの `post_max_size` から base64 の分を引いた大きさ（既定の 8M なら約 6 MiB）・`memory_limit` の 1/20（128M なら 6.4 MiB）のいちばん小さいもの。画面は送る前に断り、サーバーも同じ値で断る（メモリが尽きると PHP が途中で止まり、何も書かないが答えも返らないため）
@@ -262,8 +263,10 @@ items:    id, type, status, title, link, guid, creator, date, name, parent, pass
 ### 6.2 コマンドライン
 
 ```
-php packages/server/standalone-entry.php --import-wxr <ファイル> [--dry-run]
+php packages/server/standalone-entry.php --import-wxr <ファイル> [--links <links.json>] [--yoast <yoast.json>] [--dry-run]
 ```
+
+- `--links`・`--yoast`（2026-12-11。§12.1・§12.2）は、移行用プラグインの zip を展開した `content/links.json`・`plugins/yoast.json`。順は問わない。大きさは WXR と合わせて同じ上限
 
 - 64 MiB まで（`memory_limit` の 1/20 を超えない。`php -d memory_limit=…` で増やせる）。結果を数行で出し、手で直す所の数と、カテゴリーとタグを付けた記事の数を出す（詳しくは画面の「過去の取り込み」で開く）。断れば終了コード 1
 - 記録の「だれ」は `#command-line`
@@ -445,3 +448,83 @@ php packages/server/standalone-entry.php --import-wxr <ファイル> [--dry-run]
 16. **ファイル全体の予算**（2026-12-10）：作ったソースは `memory_limit` の 1/8（256 MiB まで）、展開は 32 MB・2,000 回。超えた件から後は作らず、もう一度インポートすると続きを作る。ソースをメモリに持たない作り（一時表に書いてトランザクションで移す）にすれば、上限は展開だけでよくなる
 17. **1 ページの要素の上限を `memory_limit` から決めること**：その 1/4 を 1 要素 5 KB で割る（128M で 6,553）。前の 20,000 より小さく、長い表のページなどが作られなくなる。1 要素の見積もりを、形ごと（画像は重く、区切り線は軽い）に変える案もある
 18. **分類の作り方**：付ける記事が使うものと親だけ、10 段まで、1 回 500 個まで（§8 の 3）。ファイルの分類を全部作る（WordPress のインポーターと同じ）案もある
+
+## 12. 分けたエクスポート・Yoast のタイトル・ブロックの変換の道（2026-12-11）
+
+classic-theme-import.md §7 の D0・D1・T5。ブランチ `feat/wp-import-links-yoast-20261211`。移行用プラグインの zip（classic-theme-import.md §1.4.2）を受ける画面は E3a が作るので、ここではサーバーの道と関数として受けられるようにした。今の画面（WXR を 1 つ送る）は変えていない（注記の種類の名前を 2 つ足しただけ）。
+
+### 12.1 分けた WXR の対応表（D0）
+
+- 受け取り方
+  - 画面：`POST /api/import` の本文の任意の欄 `links`（`content/links.json` の中身。JSON のオブジェクトのまま）。WXR（`data`）と同じ本文で送る。E3a は、WXR のファイルごとに同じ `links` を添えて、001 から順に呼ぶ
+  - コマンドライン：`--import-wxr <ファイル> --links <links.json>`
+  - 送らないときの答えと報告は前と同じ（報告に `links` の欄が無い）
+- サーバーでもう一度検査する（ブラウザの検査は wp-export-core.mjs。送り手の値なので）：`version` が 1、`base` が http(s) のアドレス、`items` は 20,000 件まで（`WpImport::MAX_LINKS`）、各件の `id`（1 以上・重ならない）・`type`・`status`（20 文字まで）・`guid`（2,048 文字まで）・`link`（http(s) か空、2,048 文字まで）・`date`（19 文字まで）・`name`（400 文字まで）・`parent`（0 以上）・`file`（任意、1〜999）。合わなければ 422 `import-invalid`（`code: links`。「…（詳細: items[3].link）。」）。`base` のホストが WXR のホスト（`www.` の有無は同じとみなす）でなければ 422（`code: links-site`）
+- 使うのは記事と固定ページで、ゴミ箱・自動の下書き・`inherit` でないものだけ（画像・再利用ブロック・メニュー・フォームの件はリンクの行き先にならない）
+- 行き先の決め方：このファイルの件（前と同じ）のあと、対応表の順に、このファイルに無い件を
+  - 前にインポート済み（記録に guid があり、ページがある）：そのページの今のアドレス（記録の種類で決める。§2.6 と同じ）
+  - まだ：その件のファイルをインポートしたときと同じ決まり（`pagePath`・`pageIdFor`・`postIdFor`）で作るアドレス。このファイルの件が使うアドレスと id はふさがっているものとして数える
+  - ただし、行き先のアドレスか id が今ふさがっている件（インポートすると `-2` や次の id にずらす件）は決めない。間にほかの画面やファイルで作られると、ずらし方が変わるため。その件へのリンクは前と同じく旧サイトのアドレスのまま報告する（`old-link`）。転送のあるサイトでは、その件をインポートすると旧アドレスから転送される
+  - ブログの無いサイトの記事・ページの無いサイトのページは決めない（作らないため）
+- リンクに書くのは、サーバーが決めた WGE のアドレスだけ。対応表の `link`・`guid`（と `?p=`・`?page_id=`）は、本文のリンクを見つける鍵にだけ使う。鍵は WXR のホストのアドレスにだけ当たる。対応表の名前が WGE のアドレスにできない形なら、ふつうのページと同じく `page-<id>` にする（試験で確かめた）
+- 転送（redirects.md）との合わせ方：転送の行は、その件を作るインポート（その件のファイル）で作る。対応表からは作らない（まだ無いページへの転送を作ると、決めたアドレスが外れたときに直らないため）。リンクの行き先と、のちに作る転送の行き先は、同じ決まりで決めるので同じページになる（試験で、002 を先に入れてから 001 を入れ、リンクの行き先・作った記事のアドレス・旧アドレスの転送の行き先が同じことを確かめた）
+- 報告の `links`：`read`（対応表の記事とページ）・`other`（このファイルに無いもの）・`known`（インポート済み）・`planned`（まだ。アドレスを決めた）・`none`（決めなかった）・`used`（ほかのファイルの件へ書き換えたリンクの数）・`usedPlanned`（そのうち、まだの件へ）・`laterFiles`（まだの件があるファイルの番号）。E3a は「まだインポートしていないファイルの記事・ページへのリンクがあります。続けてインポートしてください」のように言える。`GET /api/import` の `limits.links` は件数の上限
+- 決めたアドレスが外れる場合（試験していない）：その件のファイルをインポートする前に、同じアドレスか id のページがほかで作られたとき。その件が本文の大きさなどで作られなかったとき（§2.7。同じファイルの中のリンクでも前から同じ）。日付の無い下書きを、日をまたいでインポートしたとき。どれも、リンクはまだ無いアドレスを指す
+- 大きさ：対応表（と §12.2 の Yoast のデータ）は、インポートの間ファイルと一緒にメモリに持つので、JSON にした大きさをファイルの大きさに足して、画面の上限（`limits.bytes`）と比べる。超えれば 413 `import-too-large`（「…合わせて大きすぎます…コマンドラインでインポートできます（詳細: --import-wxr --links --yoast）。」）。添えないときは前と同じ。画面は「ファイル＋添える JSON ≤ `limits.bytes`」で送る前に断れる。サーバーの `post_max_size` を超えた本文は、前と同じく空で届き 413。コマンドラインの `--links`・`--yoast` のファイルも、WXR と合わせてコマンドラインの上限まで
+  - そのため、移行用プラグインの分け方（classic-theme-import.md §1.4.5。画面の上限の約 6 MiB）に、対応表の分の余裕が要る。画面は、このファイルに無い記事とページだけを送り、多いときは、このファイルが指す件だけに絞ってよい（サーバーは、送られた件だけを使う）
+
+### 12.2 Yoast SEO のタイトル（D1）
+
+- 入れ先：**報告だけ**にした。WGE には「検索結果用のタイトル」が無い。書き出す `<title>` と `og:title` はページのタイトル（`page_meta.title`）で、記事一覧・フィード・エディタの一覧も同じ値を使う。`page_meta.title` に入れると一覧の題名が変わる。新しい鍵にすると、書き出し器（JS と PHP の `<title>`）・保存の検査・エディタの欄・サイト一式の zip まで変えることになり、この作業の外。欄を作るかは持ち主の判断（§12.5）
+- WXR の postmeta の `_yoast_wpseo_title`（Yoast でその記事に決めたタイトル。無ければ Yoast はひな形を使う）を読む。あれば件の注記 `yoast-title`（詳細にそのタイトル）。ページのタイトル・Yoast のひな形の結果と同じなら出さない。置き換えられない変数が残れば `yoast-title-variables`（詳細に残った形）
+- `yoast.json`（P0 の形）：`POST /api/import` の任意の欄 `yoast`、コマンドラインの `--yoast <yoast.json>`。サーバーで検査し直す（`version` 1、`titles` はオブジェクト、`posts` は 20,000 件まで、各件の `id`・`title`・`description`（10,000 文字まで）・`type`・`noindex`）。合わなければ 422（`code: yoast`）
+  - 同じ id と種類の件があれば、そのタイトルと説明文（Yoast が実際に書き出す、変数を解いた値）を使う。説明文は `page_meta.description` に入る（前は `_yoast_wpseo_metadesc` をそのまま入れ、変数があれば報告だけだった）
+  - その件が無ければ、変数をこちらで埋める：`%%title%%`（記事のタイトル）・`%%sitename%%`（WXR のサイト名）・`%%sep%%`（`titles.separator` のコードの文字）・`%%page%%`・`%%pagenumber%%`・`%%pagetotal%%`（空）・`%%excerpt%%`（抜粋があれば）・`%%category%%`（カテゴリーがあれば、名前を「, 」でつなぐ）。ほかの変数（`%%primary_category%%` など）は残して報告する。ひな形（`titles.title-post`・`title-page`）は、決めたタイトルがひな形どおりかを見るのに使う
+  - `titles.separator` のコードと文字の表（`sc-dash` → `-` など 14 個）は記憶による。Yoast のコードでは確かめていない。知らないコードは `-`（Yoast の既定）
+  - 無いとき（WXR だけ）は前と同じ。変数は埋めず、報告する（タイトルの変数は `yoast-title-variables`）
+- 報告の `yoast`：`posts`（`yoast.json` の件数）・`used`（その値を説明文かタイトルに使った件数）
+- `noindex`（Yoast の「検索結果に表示しない」）は形だけ確かめて使わない（ページごとの公開範囲に入れるかは決めていない。§12.5）
+
+### 12.3 ブロックのマークアップの変換の道（T5）
+
+- `POST /api/import/blocks`（管理者。`Standalone::ROUTES` に足した）。何も書かない（事前チェックと同じく、サーバーの時間の上限のまま）
+- 本文：`{base: 旧サイトのアドレス（manifest.json の site.url）, items: [{key: 1〜100 文字, markup: ブロックのマークアップ}], links?: links.json の中身}`
+- 答え：`items`（送った順。`{key, ok: true, source, notes, images, imageCount}` か `{key, ok: false, reason, message}`）、`counts`（`items`・`made`・`refused`・`notes`・`images`）。`links` を送ったときは §12.1 と同じ数
+- `source` は、WXR のインポートが記事の本文から作るのと同じ部品を、ページの枠（`Section`・`Stack`）の外に出し、字下げなしの正規形で書いたもの（`WpContent::markup`）。決まりの確かめは、インポートのページと同じ形（`Section width="normal"` の中の `Stack`）で行い、外に出したあと読み直して同じになることも確かめる。画面（E2a・E3a）は、これをパースしてサイドバーのパーツやトップに入れる。注記と画像はインポートの報告と同じ形
+- 上限（インポートと同じ考え）：1 回 100 個まで（`WpImport::MAX_BLOCKS`）、合わせて（`links` を JSON にした大きさも足して）画面のファイルの上限（`screenLimit`）まで（413）、1 個 1,000,000 バイト（`Wxr::MAX_CONTENT`）まで、要素の数は `memory_limit` から（`elementsFor`）、部品とコメントはパーサーの上限、展開はインポートのファイル全体の予算（1 回の要求で）、作ったソースは合わせて `sourceBudget` まで。超えた個は作らず理由を言い（`too-long`・`too-big`・`too-many`・`too-big-file`・`unconvertible`）、隣の個は作る
+- 旧サイトのリンク：`base` のホストのリンクを、`links` があれば §12.1 の行き先に、無ければ旧サイトのアドレスのまま報告する。画像は仮の写真と元のアドレスのコメント（インポートと同じ）
+- 再利用ブロック（`core/block`）は展開しない（WXR が無いので中身が無い。`reusable-missing` と報告）。ギャラリーの `ids` も、添付ファイルが無いので画像にならない
+- 断る答え：本文の形が違う（`base` が無い・アドレスでない、`items` が配列でない、`key` が空など）400、個の数 422、合わせて大きすぎる・本文が空（`post_max_size` を超えた）413、`links` の誤り 422、サイトの形 409、拡張が無い 503、途中のエラー 500
+- `Standalone` の `/api/import…` の枝では、インポートのあとの `.htaccess` の区画の書き直しを `/api/import` の本番だけにした（前は `/api/import/` の下の POST でも書き直していた。この道は何も書かないので書き直さない）
+
+### 12.4 確かめたこと
+
+見本は P0 の合成の書き出し（`packages/source/fixtures/wp-export/`。WXR 2 つ・`links.json`・`yoast.json`・`widgets.json`）を読むだけで使い（書き換えていない）、足りない所は試験の中で合成した（`_yoast_wpseo_title`、001 から 002 へのリンク、偽の対応表の件）。
+
+- `test-wp-import.php` の part 19〜21（PHP 8.3.36）
+  - part 19（D0）：対応表なしでは前と同じ（旧サイトのアドレスと `old-link`、報告に `links` が無い）。001 → 002 の順で、002 のリンクがインポート済みの記事とページへ。002 → 001 の順で、002 のリンクが決めたアドレスへ行き、001 がちょうどそのアドレスに記事とページを作り、旧アドレスの転送の行き先も同じ記事（002 のインポートの時点では 001 の件の転送は無い）。001 から 002 へのリンク（アドレスと `?p=`、`#` つき）。アドレスがふさがっている件は旧サイトのアドレスのまま（`none`）。事前チェックと本番で `links` が同じ。対応表の誤り 7 通りと 20,001 件と別のサイトを 422 で断り、断りの文が「。」で終わる。WGE のアドレスにできない名前の件は `page-<id>`。記事とページだけを読む。コマンドラインの `--links`（使い方の誤り・対応表でないファイル）
+  - part 20（D1）：`_yoast_wpseo_title` を読む。`yoast.json` なしでは変数を埋めず報告。ありでは、同じ件のタイトル（注記）と説明文（`page_meta.description`）を使い、無い件は区切りの文字で変数を埋め、ひな形どおりのものは言わない。知らない変数は残して報告。同じ id の別の種類の件は使わない。`yoast.json` の誤り 6 通りを 422 で断る。コマンドラインの `--yoast`（`--links` と一緒・順不同、Yoast のデータでないファイル）
+  - part 21（T5）：ウィジェット（block-3）・トップの本文・記事の本文・画像・カスタム HTML・再利用ブロック・空を 1 回で変換。トップと記事の本文は、インポートが作ったページの部品と同じ（ファイルを入れる前と後のどちらでも。記事のリンクは決めたアドレスとインポート済みのアドレス）。何も書かない（表も作らない）。405・空の本文 413・形の誤り 6 通り 400・0 個と 101 個 422・合わせて 7 MB 413・別のサイトの対応表と誤った対応表 422・長すぎる個と要素の多すぎる個は理由つきで作らず隣は作る・要素の数を言う・理由の文が「。」で終わる・エディションは 409。part 12 に、道の行（管理者だけ）と、単独の形を通した変換・編集者は 403
+  - 大きさ（part 21 の最後）：上限の内の WXR に約 7 MB の対応表（長い名前の 12,000 件）を添えると、`memory_limit=128M`・`post_max_size` 既定（8M）の別の PHP で 413（`--links` を案内する文）を返し、止まらない。小さい対応表なら 200。T5 の道も同じ対応表で 413。コマンドラインも、WXR と対応表のファイルを合わせて上限で断る
+  - 前からの part も通る（part 12 の行の数を 3 に、part 18 の断りの文の数を 5 にした）
+- 回した試験の数（PHP 8.3.36、手元の Docker）：`test-wp-import.php` 346 件（失敗 0。大きさの試験を足したあと。足す前の 343 件で下の 4 本と一緒に回した）、`test-security.php` 316 件、`test-standalone.php` 770 件、`test-theme-parts.php` 112 件、`test-redirects.php` 149 件（どれも失敗 0）。エディタ：`import-core.test.mjs` 16 件（Windows の node）
+- `test-redirects.php` は大きさの直しのあとにもう一度回した（149 件、失敗 0）
+- 守りを外した複製で落ちること（PHP 8.3.36、大きさの直しの前のコードで、3 つを 1 つの複製に入れて 1 回回した。343 件のうち 19 件が落ちた）：ほかのファイルの件を対応表から引かない → part 19 の 9 件と part 21 のリンクの 3 件、`yoast.json` を使わない → part 20 の 6 件、T5 の合わせた大きさを見ない → part 21 の 1 件
+
+### 12.5 確かめていないこと・持ち主の判断
+
+確かめていないこと
+
+- 移行用プラグイン（W）の実物の書き出しと `links.json`・`yoast.json`（P0 の合成の見本だけ）。E3a の画面から呼ぶ通し、E2a が T5 の道を呼ぶ通し
+- 決めたアドレスが外れる場合（§12.1 の最後の項）。日付の無い下書きの予測
+- 上限の内の大きな対応表（`post_max_size` を上げたサーバーで数万件）を WXR と同じ本文で送ったときのメモリと時間（試験は、20,001 件を断ること、約 7 MB を 128M で 413 にすることまで）。T5 の道を上限近く（100 個・合わせて約 6 MB）で呼んだときのメモリと時間
+- Yoast の実物（版ごとの postmeta、`%%sep%%` の表、`yoast.json` の解いた値）
+- PHP 8.4・8.5、`test-docker.sh` の一式、Apache（CI に任せる）
+
+持ち主の判断を待つこと
+
+1. **検索結果用のタイトルの入れ先**：(a) 報告だけ（今）、(b) `page_meta` に欄（例 `seoTitle`）を足し、書き出しの `<title>`・`og:title` に使う（書き出し器 JS と PHP、保存の検査、エディタの欄、サイト一式の zip、共通テストデータ）、(c) インポートの記録（`wp_import_items`）に持っておき、欄ができたら移す。(b) は Yoast 以外（WGE で作るページ）にも効く機能になる
+2. **Yoast の `noindex`**（検索結果に表示しない）：今は使わない（形だけ確かめて捨てる）。ページごとに「検索エンジンに表示しない」を持てるなら、それに入れる案
+3. **対応表の上限 20,000 件と、アドレスがふさがっている件を決めないこと**：ずらしたアドレス（`-2`・次の id）を予測して書く案もある（外れたときにまだ無いアドレスを指す）
+4. **T5 の道で再利用ブロックを展開するか**：画面が WXR の `wp_block` を添えて送る形を足せば展開できる。今は `reusable-missing` と報告するだけ
+5. **T5 の 1 回 100 個の上限**

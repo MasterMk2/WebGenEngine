@@ -18,10 +18,10 @@ use PDO;
 
 final class Backups
 {
-    /** A backup's id: when it was taken (UTC) and why. */
-    public const ID = '[0-9]{8}-[0-9]{6}-(?:auto|manual|restore)(?:-[2-9])?';
-    /** Kept: the newest seven of the daily ones, then one a week for four weeks; the newest three taken by hand, and three taken before restores. */
-    public const KEEP = ['daily' => 7, 'weekly' => 4, 'manual' => 3, 'restore' => 3];
+    /** A backup's id: when it was taken (UTC) and why ("update": before WebGenEngine switched to a new version, updates.md §5). */
+    public const ID = '[0-9]{8}-[0-9]{6}-(?:auto|manual|restore|update)(?:-[2-9])?';
+    /** Kept: the newest seven of the daily ones, then one a week for four weeks; the newest three taken by hand, three taken before restores, and three before updates. */
+    public const KEEP = ['daily' => 7, 'weekly' => 4, 'manual' => 3, 'restore' => 3, 'update' => 3];
     /**
      * Tables not copied: they last minutes or hours, and hold nothing to put back (session_info: the
      * sessions' own); and the messages the site's forms took, which a restore never puts back
@@ -42,8 +42,11 @@ final class Backups
      * people made and of their slots (nocode-plugins.md §2.6): put back with the parts' rows, which
      * are pages, so the two never disagree. And which data the forms' rules made (rules.md §3.3): put
      * back with the pages, so the drafts no one has looked at are counted as the pages put back have them.
+     * And which pages are written without a layout, and which posts had their titles moved to the
+     * layout's (classic-theme-import.md §3.7): put back with the pages and their versions. The layouts
+     * themselves are pages.
      */
-    public const RESTORED = ['pages', 'versions', 'page_meta', 'deleted_pages', 'page_lang', 'schedules', 'review_requests', 'design_draft', 'design_versions', 'terms', 'post_terms', 'wp_import_items', 'part_meta', 'rule_entries'];
+    public const RESTORED = ['pages', 'versions', 'page_meta', 'deleted_pages', 'page_lang', 'schedules', 'review_requests', 'design_draft', 'design_versions', 'terms', 'post_terms', 'wp_import_items', 'part_meta', 'rule_entries', 'page_layout', 'post_titles'];
     /**
      * Tables a restore keeps as they are now. The people and how they sign in (putting them back
      * would bring back someone who was disabled, or a password that was changed because it leaked),
@@ -230,7 +233,7 @@ final class Backups
      */
     public function take(string $kind): array
     {
-        if (!in_array($kind, ['auto', 'manual', 'restore'], true)) {
+        if (!in_array($kind, ['auto', 'manual', 'restore', 'update'], true)) {
             throw new \InvalidArgumentException('kind: ' . $kind);
         }
         $deadline = microtime(true) + $this->budgetMs / 1000;
@@ -308,7 +311,7 @@ final class Backups
     {
         $now = ($this->now)();
         $keep = [];
-        $byKind = ['auto' => [], 'manual' => [], 'restore' => []];
+        $byKind = ['auto' => [], 'manual' => [], 'restore' => [], 'update' => []];
         $gone = [];
         foreach ($this->list() as $b) {
             if ($b['complete']) {
@@ -329,7 +332,7 @@ final class Backups
                 $keep[$b['id']] = true;
             }
         }
-        foreach (['manual', 'restore'] as $kind) {
+        foreach (['manual', 'restore', 'update'] as $kind) {
             foreach (array_slice($byKind[$kind], 0, self::KEEP[$kind]) as $b) {
                 $keep[$b['id']] = true;
             }
