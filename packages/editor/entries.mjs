@@ -26,6 +26,9 @@ const NO_TITLE = '（タイトルなし）';
  *   site in one language, whose things have no translations
  * @param {object|null} [deps.media] media-library.mjs, to choose a picture uploaded before (media.md);
  *   none where it could not be loaded
+ * @param {object|null} [deps.schedules] operations-ui.mjs scheduleInEntries(): 「日時を指定して公開」 for
+ *   the thing shown (operations.md §2.3): show(thing or null), draw(), afterPublish(); none where the
+ *   screen has none
  */
 export function createEntries(types, deps) {
   const byId = new Map(types.map((t) => [t.id, t]));
@@ -267,10 +270,18 @@ export function createEntries(types, deps) {
   // Counts the opening of things: a thing read after another was opened leaves the form alone.
   let opening = 0;
 
-  function entryStatus(text, kind = '') {
+  // The line under the form, with a button when there is something to do next (予約を取り消す).
+  function entryStatus(text, kind = '', action = null) {
     const el = $('entry-status');
     el.textContent = text;
     el.className = `posts-status ${kind}`;
+    if (action) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = action.label;
+      button.addEventListener('click', action.run, { once: true });
+      el.append(' ', button);
+    }
   }
 
   function saveState(text, kind = '') {
@@ -299,6 +310,7 @@ export function createEntries(types, deps) {
     // written there was sent to this thing with the last one's content and version.)
     clearTimeout(form.timer);
     Object.assign(form, { id: null, ready: false, timer: null, revision: 0, savedSource: null, live: false, changed: false, savedHere: false });
+    deps.schedules?.show(null);
     form.listTitle ??= document.title;
     $('posts').hidden = true;
     $('entry').hidden = false;
@@ -339,6 +351,24 @@ export function createEntries(types, deps) {
     $('entry-actions').hidden = false;
     showState();
     document.title = `${of.type.label}：${titleNow()} – WebGenEngine`;
+    // Publishing at a set time (operations.md §2.3), as the editor's: the draft saved, at its revision.
+    deps.schedules?.show({ id, revision: () => form.revision, ready: () => scheduleReady(id), status: entryStatus });
+  }
+
+  // Before 「日時を指定して公開」 sends: what is written saved, and checked as 「公開」 checks it. Null
+  // when it may be scheduled, else why not (said in the dialog).
+  async function scheduleReady(id) {
+    await flush();
+    if (!form.ready || form.id !== id) return '開いている内容が変わったため、予約しませんでした。';
+    const source = check();
+    if (source === null) return '修正するまで予約できません。赤字の欄を修正してください。';
+    if (source !== form.savedSource) return '保存できていないため、予約できません。しばらくしてから、もう一度押してください。';
+    const missing = firstMissing(form.type, form.savedSource);
+    if (missing !== null) {
+      const field = form.type.fields.find((f) => f.name === missing);
+      return `「${field?.label ?? missing}」を入力してから予約してください。下書きは保存されています。`;
+    }
+    return null;
   }
 
   const titleNow = () => {
@@ -711,6 +741,8 @@ export function createEntries(types, deps) {
       form.savedHere = true;
       saveState(...savedLine());
       showState();
+      // A schedule of an older revision: its line says the draft has moved on.
+      deps.schedules?.draw();
       return true;
     }
     if (res.reason === 'conflict') {
@@ -726,6 +758,7 @@ export function createEntries(types, deps) {
         clashes.push(...one.clashes);
       }
       Object.assign(form, { revision: res.draft.revision, savedSource: res.draft.source });
+      deps.schedules?.draw();
       fill(merged, mergedTr);
       saveState('');
       entryStatus(clashes.length > 0
@@ -775,7 +808,11 @@ export function createEntries(types, deps) {
       if (form.id !== id) return;
       if (res.ok) {
         Object.assign(form, { live: true, changed: false });
-        entryStatus(`公開しました。${form.type.label}の一覧を置いたページに表示されます。`, 'ok');
+        const done = `公開しました。${form.type.label}の一覧を置いたページに表示されます。`;
+        entryStatus(done, 'ok');
+        // A schedule of this draft or an older one has nothing left to do (operations.md §2.2).
+        const note = await deps.schedules?.afterPublish();
+        if (note && form.id === id) entryStatus(`${done}${note}。`, 'ok');
       } else if (res.reason === 'incomplete') {
         missingField(res.field);
       } else if (res.reason === 'stale') {
@@ -827,6 +864,7 @@ export function createEntries(types, deps) {
       await flushAll(ticket);
       if (ticket !== opening) return;
       Object.assign(form, { id: null, ready: false });
+      deps.schedules?.show(null);
       if (form.listTitle !== null) document.title = form.listTitle;
       $('entry').hidden = true;
       $('posts').hidden = false;
