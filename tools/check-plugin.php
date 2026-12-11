@@ -23,14 +23,23 @@
 
 declare(strict_types=1);
 
-// Whatever stops it is said in one line, with 2 (stopped()): a warning, an exception, and from the shutdown, an
-// error PHP cannot go on after (its memory: what is kept aside here lets it say so). PHP says nothing itself.
+// Whatever stops it is said in one line, with 2 (stopped()): an exception, and from the shutdown, an error PHP
+// cannot go on after (its memory: what is kept aside here lets it say so). PHP says nothing itself. A warning
+// stops it only while the preview writes ($strict, preview()): elsewhere the server's code reads as on the
+// server, where a warning stops nothing (a folder beside it that cannot be read is "broken"; the second review
+// of #195), and the warnings are kept to be said ($warnings).
 ini_set('display_errors', '0');
 ini_set('log_errors', '0');
 $asJson = in_array('--json', array_slice($argv, 1), true);
 $keptAside = str_repeat(' ', 1 << 20);
+$strict = false;
+$warnings = [];
 set_error_handler(static function (int $level, string $message): bool {
     if ((error_reporting() & $level) === 0 || $level === E_DEPRECATED || $level === E_USER_DEPRECATED) {
+        return true;
+    }
+    if (!$GLOBALS['strict']) {
+        $GLOBALS['warnings'][] = str_replace(["\r", "\n"], ' ', $message);
         return true;
     }
     throw new \ErrorException($message, 0, $level);
@@ -291,6 +300,8 @@ function preview(array $parts, string $title, SourceFormat $format, string $dir)
     $renderer = Renderer::fromFiles(__DIR__ . '/../packages/source');
     $expander = new Parts($format);
     [$head, $tail] = frame($renderer, $format, $title);
+    // From here it writes: a warning stops it (the server's reading is done).
+    $GLOBALS['strict'] = true;
     $made = !is_dir($dir);
     if ($made && !mkdir($dir, 0775, true)) {
         throw new \RuntimeException("cannot make {$dir}");
@@ -388,6 +399,7 @@ function preview(array $parts, string $title, SourceFormat $format, string $dir)
         if ($made && $drawn === 0 && is_dir($dir) && array_diff(scandir($dir) ?: [], ['.', '..']) === []) {
             rmdir($dir);
         }
+        $GLOBALS['strict'] = false;
     }
 }
 
@@ -614,6 +626,8 @@ if ($problem === null) {
     }
 }
 
+// What PHP warned of while the server's code read (each once): the server goes on after them, and so did this.
+$out['warnings'] = array_values(array_unique($warnings));
 if ($json) {
     fwrite(STDOUT, json_encode($out, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
     exit($problem === null ? 0 : 1);
@@ -683,6 +697,12 @@ if ($problem !== null) {
             }
         }
         $lines[] = '  （メールの送信も、データの作成もしていません）';
+    }
+}
+if ($out['warnings'] !== []) {
+    $lines[] = 'PHP の警告（サーバーと同じく、読むのは続けました。同じフォルダのほかのプラグインのものもあります）:';
+    foreach ($out['warnings'] as $w) {
+        $lines[] = "  - {$w}";
     }
 }
 // Said to a terminal: no name of a file nor any word of the plugin moves it (shown()).

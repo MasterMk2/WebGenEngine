@@ -1058,6 +1058,32 @@ foreach ([[], ['--json']] as $more) {
         && ($more === [] ? $out === '' && substr_count(trim($err), "\n") === 0 && str_starts_with($err, 'check-plugin: ') : ($said['ok'] ?? null) === false && is_string($said['error'] ?? null)),
         'what stops it (here PHP\'s memory) is said in one line, with 2' . ($more === [] ? '' : ', as JSON') . ": {$exit} " . substr($out . $err, 0, 300));
 }
+// The second review of #195 (low): a folder beside it whose plugin.json cannot be read stops nothing. The
+// server's reading goes on after a warning (that one is "broken"), and so does the check: the warning is said.
+// Unreadable by its mode; where the tests run as root, which reads it all the same, the check runs as www-data.
+mkdir("{$base}-sibling", 0755);
+foreach (['mine', 'other'] as $id) {
+    mkdir("{$base}-sibling/{$id}", 0755);
+    foreach (Plugins::starter($id) as $file => $bytes) {
+        file_put_contents("{$base}-sibling/{$id}/{$file}", $bytes);
+    }
+}
+chmod("{$base}-sibling/other/plugin.json", 0000);
+clearstatcache();
+$asOther = is_readable("{$base}-sibling/other/plugin.json") ? ['setpriv', '--reuid=www-data', '--regid=www-data', '--init-groups'] : [];
+$proc = proc_open([...$asOther, PHP_BINARY, '-d', 'error_reporting=-1', '-d', 'display_errors=stderr', dirname(__DIR__, 2) . '/tools/check-plugin.php', "{$base}-sibling/mine", '--json'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+fclose($pipes[0]);
+$out = (string) stream_get_contents($pipes[1]);
+$err = (string) stream_get_contents($pipes[2]);
+fclose($pipes[1]);
+fclose($pipes[2]);
+$exit = proc_close($proc);
+$said = json_decode($out, true);
+check($exit === 0 && $err === '' && ($said['ok'] ?? null) === true && array_key_exists('problem', $said) && $said['problem'] === null && count($said['plugin']['parts'] ?? []) === 1
+    && count(array_filter($said['warnings'] ?? [], static fn (string $w): bool => str_contains($w, 'other/plugin.json'))) >= 1,
+    'a folder beside it that cannot be read stops nothing; the warning is said (' . ($asOther === [] ? 'as this user' : 'as www-data') . "): {$exit} " . json_encode([$said['problem'] ?? null, $said['warnings'] ?? null, $err], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+chmod("{$base}-sibling/other/plugin.json", 0644);
+removeTree("{$base}-sibling");
 // The review of #195 (low 3): a file's name is said as text without the terminal's control characters.
 mkdir("{$base}-esc/esc", 0775, true);
 foreach (Plugins::starter('esc') as $file => $bytes) {
