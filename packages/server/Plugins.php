@@ -1271,9 +1271,11 @@ final class Plugins
     /**
      * Turns a plugin off: what it added is no longer used, and nothing kept is removed. One left off by a
      * name it had (approved, clash) is not turned on by this: its approval is forgotten too (comingOn),
-     * in the same write.
+     * in the same write, and its id put in $forgotten (said, "offToo"; the review of #150).
+     *
+     * @param list<string> $forgotten
      */
-    public function disable(string $id): ?array
+    public function disable(string $id, array &$forgotten = []): ?array
     {
         if ($this->find($id) === null) {
             return [404, ['ok' => false, 'reason' => 'not-found']];
@@ -1281,6 +1283,7 @@ final class Plugins
         $approvals = $this->approved();
         unset($approvals[$id]);
         [, $forget] = $this->comingOn($this->resolve(), $approvals);
+        $forgotten = $forget;
         $ids = [$id, ...$forget];
         $this->db->prepare('DELETE FROM plugin_state WHERE id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ')')->execute($ids);
         return null;

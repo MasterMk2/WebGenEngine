@@ -248,6 +248,15 @@ function runRenderCase(SourceFormat $fmt, array $schema, array $defaultTheme, st
         }
         if (array_key_exists('source', $c)) {
             $doc = $fmt->parse($c['source']);
+            // "unchecked" puts values on the tree as they are, past the checks of the source (as a rewrite of
+            // the server's might leave them, site.md §3.1): each a path of child indexes, a prop and its value.
+            foreach ($c['unchecked'] ?? [] as $u) {
+                $n = $doc;
+                foreach ($u['path'] as $i) {
+                    $n = $n->children[$i];
+                }
+                $n->props[$u['name']] = $u['value'];
+            }
             // `trustRaw` marks a case rendered for an author who may publish raw HTML.
             $trustRaw = ($c['trustRaw'] ?? false) === true;
             // "formAction" is where the server says a form sends: the address before the form's name.
