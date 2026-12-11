@@ -129,17 +129,21 @@ final class SiteFiles
         }
         $this->hook('write');
         $bytes = $theme === null ? null : self::encode($raw->theme);
-        [$error, $rewrote, $unserved] = $this->replace($file, $bytes, 'theme');
+        [$error, $rewrote, $unserved, $more] = $this->replace($file, $bytes, 'theme');
         if ($error !== null) {
             return $error;
         }
-        return [200, ['ok' => true, 'theme' => $theme === null ? null : $raw->theme, 'hash' => $bytes === null ? null : hash('sha256', $bytes), 'rewrote' => $rewrote] + ($unserved === null ? [] : ['unserved' => $unserved])];
+        return [200, ['ok' => true, 'theme' => $theme === null ? null : $raw->theme, 'hash' => $bytes === null ? null : hash('sha256', $bytes), 'rewrote' => $rewrote] + ($unserved === null ? [] : ['unserved' => $unserved]) + $more];
     }
 
     // ------------------------------------------------------------ the theme's versions before (site-settings.md §6)
 
     /** A version kept in history/ (keep()): its name as GET …/theme/history gives it and POST …/theme/restore takes it. */
     public const THEME_VERSION = '/^theme-(\d{8})-(\d{6})(?:-(\d{1,4}))?\.json$/D';
+    /** A version's bytes at most: a theme is a few kilobytes; one larger is not read (the review of #196). */
+    public const VERSION_BYTES = 65536;
+    /** The versions listed (and put back) at most, the newest: keep() leaves HISTORY; more are put there by hand. */
+    public const VERSIONS_LISTED = 50;
 
     /**
      * GET …/theme/history: the theme's versions kept before it was replaced (keep(), the newest
@@ -152,7 +156,10 @@ final class SiteFiles
         $now = is_file($this->dataDir . '/theme.json') ? hash_file('sha256', $this->dataDir . '/theme.json') : null;
         $versions = [];
         foreach ($this->themeVersions() as $name => $at) {
-            [$theme, $hash, $problem] = self::readJson($this->dataDir . '/history/' . $name);
+            // One larger than a theme is (put there by hand) is not read: said so (the review of #196).
+            [$theme, $hash, $problem] = (int) @filesize($this->dataDir . '/history/' . $name) > self::VERSION_BYTES
+                ? [null, null, 'larger than ' . intdiv(self::VERSION_BYTES, 1024) . ' KB']
+                : self::readJson($this->dataDir . '/history/' . $name);
             $versions[] = ['name' => $name, 'at' => $at, 'hash' => $hash, 'theme' => $theme, 'current' => $hash !== null && $hash === $now] + ($problem === null ? [] : ['problem' => $problem]);
         }
         return [200, ['ok' => true, 'versions' => $versions, 'hash' => $now, 'kept' => self::HISTORY]];
@@ -185,8 +192,12 @@ final class SiteFiles
         if (!array_key_exists($name, $this->themeVersions())) {
             return [404, ['ok' => false, 'reason' => 'version-unknown', 'message' => 'その版は見つかりません。履歴に残るのは新しい ' . self::HISTORY . ' 件までです。再読み込みしてください']];
         }
+        // Not read past the size a theme has (the review of #196): one larger is not one.
+        if ((int) @filesize($this->dataDir . '/history/' . $name) > self::VERSION_BYTES) {
+            return [422, ['ok' => false, 'reason' => 'theme-invalid', 'message' => 'この版は大きすぎるため、復元できません']];
+        }
         // Read once, as arrays (to check) and as objects (to write as it was: {} stays {}).
-        $read = @file_get_contents($this->dataDir . '/history/' . $name);
+        $read = @file_get_contents($this->dataDir . '/history/' . $name, false, null, 0, self::VERSION_BYTES + 1);
         try {
             $theme = is_string($read) ? json_decode($read, true, 64, JSON_THROW_ON_ERROR) : null;
             $raw = is_string($read) ? json_decode($read, false, 64, JSON_THROW_ON_ERROR) : null;
@@ -210,11 +221,11 @@ final class SiteFiles
         }
         $this->hook('write');
         $bytes = self::encode($raw);
-        [$error, $rewrote, $unserved] = $this->replace($file, $bytes, 'theme');
+        [$error, $rewrote, $unserved, $more] = $this->replace($file, $bytes, 'theme');
         if ($error !== null) {
             return $error;
         }
-        return [200, ['ok' => true, 'theme' => $raw, 'hash' => hash('sha256', $bytes), 'rewrote' => $rewrote, 'restored' => $name] + ($unserved === null ? [] : ['unserved' => $unserved])];
+        return [200, ['ok' => true, 'theme' => $raw, 'hash' => hash('sha256', $bytes), 'rewrote' => $rewrote, 'restored' => $name] + ($unserved === null ? [] : ['unserved' => $unserved]) + $more];
     }
 
     /**
@@ -238,7 +249,7 @@ final class SiteFiles
             $found[$name] = [$m[1] . $m[2], (int) ($m[3] ?? 1), $at->getTimestamp() * 1000];
         }
         uasort($found, static fn (array $a, array $b): int => [$b[0], $b[1]] <=> [$a[0], $a[1]]);
-        return array_map(static fn (array $v): int => $v[2], $found);
+        return array_map(static fn (array $v): int => $v[2], array_slice($found, 0, self::VERSIONS_LISTED, true));
     }
 
     // ------------------------------------------------------------ the data types (data.md §2)
@@ -331,11 +342,11 @@ final class SiteFiles
         }
         $this->hook('write');
         $bytes = $types === null ? null : self::encode($raw->types);
-        [$error, $rewrote, $unserved] = $this->replace($file, $bytes, 'types');
+        [$error, $rewrote, $unserved, $more] = $this->replace($file, $bytes, 'types');
         if ($error !== null) {
             return $error;
         }
-        return [200, ['ok' => true, 'types' => $types === null ? null : $raw->types, 'hash' => $bytes === null ? null : hash('sha256', $bytes), 'rewrote' => $rewrote, 'affected' => $affected] + ($unserved === null ? [] : ['unserved' => $unserved])];
+        return [200, ['ok' => true, 'types' => $types === null ? null : $raw->types, 'hash' => $bytes === null ? null : hash('sha256', $bytes), 'rewrote' => $rewrote, 'affected' => $affected] + ($unserved === null ? [] : ['unserved' => $unserved]) + $more];
     }
 
     private static function typesInvalid(string $message, ?string $key = null): array
@@ -452,16 +463,27 @@ final class SiteFiles
     /**
      * Puts $bytes in $file (null: takes it away), the file before kept in history/ when $kind says
      * so, and writes the site's published pages again with it (editions.md §4). Returns [refusal or
-     * null, the pages written, why it cannot be opened (or null)]. While nothing was ever published
-     * ($published), the site is only opened again with it.
+     * null, the pages written, why it cannot be opened (or null), what more the answer says]. While
+     * nothing was ever published ($published), the site is only opened again with it.
      *
-     * @return array{0: array{0: int, 1: array<string, mixed>}|null, 1: int, 2: string|null}
+     * The file before that cannot be kept (the data folder full, say) refuses it as storage, nothing
+     * changed nor left half kept (keep()). A file of the site the pages could not write whole (the site's
+     * folder full: Api::writeAtomically leaves each as it was) is said in the answer ("unsaved"), and every
+     * published page is left to write again once it can be ("later": Rewrites, by cron or the editors'
+     * requests), so that the site and the file do not stay apart (the review of #196).
+     *
+     * @return array{0: array{0: int, 1: array<string, mixed>}|null, 1: int, 2: string|null, 3: array{unsaved?: list<string>, later?: bool}}
      */
     public function replace(string $file, ?string $bytes, ?string $kind): array
     {
         $opened = !is_string(($this->open)());
         $old = is_file($file) ? (string) file_get_contents($file) : null;
-        $kept = $kind !== null && $old !== null ? $this->keep(dirname($file), $kind, $old) : null;
+        try {
+            $kept = $kind !== null && $old !== null ? self::keep(dirname($file), $kind, $old) : null;
+        } catch (\RuntimeException $e) {
+            error_log('wge: ' . $this->name . ': ' . $e->getMessage() . '; ' . basename($file) . ' is left as it was');
+            return [[500, ['ok' => false, 'reason' => 'storage', 'message' => '変更前の内容を履歴に残せなかったため、変更していません。サーバーの空き容量を確認してください']], 0, null, []];
+        }
         $put = static function (?string $content) use ($file): void {
             if ($content === null) {
                 if (is_file($file) && !unlink($file)) {
@@ -469,8 +491,9 @@ final class SiteFiles
                 }
                 return;
             }
+            // Written whole, or not at all (the folder full: the file there stays as it was).
             $tmp = dirname($file) . '/.' . basename($file) . '.' . bin2hex(random_bytes(4));
-            if (file_put_contents($tmp, $content) === false || !rename($tmp, $file)) {
+            if (@file_put_contents($tmp, $content) !== strlen($content) || !@rename($tmp, $file)) {
                 @unlink($tmp);
                 throw new \RuntimeException('cannot write ' . basename($file));
             }
@@ -481,23 +504,23 @@ final class SiteFiles
             if ($kept !== null) {
                 @unlink($kept);
             }
-            return [[500, ['ok' => false, 'reason' => 'storage', 'message' => $e->getMessage()]], 0, null];
+            return [[500, ['ok' => false, 'reason' => 'storage', 'message' => $e->getMessage()]], 0, null, []];
         }
         $site = ($this->open)();
         if (is_string($site)) {
             if (!$opened) {
                 // It could not be served before either (another file of it is wrong): this one is checked, and kept.
-                return [null, 0, $site];
+                return [null, 0, $site, []];
             }
             $put($old);
             if ($kept !== null) {
                 @unlink($kept);
             }
             error_log('wge: ' . $this->name . ' could not be opened with the new ' . basename($file) . ': ' . $site);
-            return [[500, ['ok' => false, 'reason' => 'storage', 'message' => '保存したあとにファイルを開けなかったため、元のファイルに戻しました: ' . $site]], 0, null];
+            return [[500, ['ok' => false, 'reason' => 'storage', 'message' => '保存したあとにファイルを開けなかったため、元のファイルに戻しました: ' . $site]], 0, null, []];
         }
         if ($this->published !== null && !($this->published)()) {
-            return [null, 0, null];
+            return [null, 0, null, []];
         }
         try {
             $this->hook('rebuild');
@@ -505,7 +528,9 @@ final class SiteFiles
             if ($this->rebuilt !== null) {
                 ($this->rebuilt)($site);
             }
-            return [null, $written, null];
+            // A file of the site not written whole: said, and the pages left to write again once they can be.
+            $unsaved = $site['api']->unsaved();
+            return [null, $written, null, $unsaved === [] ? [] : ['unsaved' => $unsaved, 'later' => $site['api']->rewriteLater()]];
         } catch (\Throwable $e) {
             // Stopped while the pages were written again: the file before, and the pages written
             // with it again, as far as that goes.
@@ -527,20 +552,21 @@ final class SiteFiles
             } catch (\Throwable $back) {
                 error_log('wge: and putting ' . $this->name . ' back failed: ' . $back->getMessage());
             }
-            return [[500, ['ok' => false, 'reason' => 'storage', 'restored' => $restored, 'message' => 'ページの更新の途中で止まりました' . ($restored ? '。元のファイルに戻して更新し直しました' : '。元のファイルに戻せませんでした（サーバー管理者に --rebuild の実行を依頼してください）') . ': ' . $e->getMessage()]], 0, null];
+            return [[500, ['ok' => false, 'reason' => 'storage', 'restored' => $restored, 'message' => 'ページの更新の途中で止まりました' . ($restored ? '。元のファイルに戻して更新し直しました' : '。元のファイルに戻せませんでした（サーバー管理者に --rebuild の実行を依頼してください）') . ': ' . $e->getMessage()]], 0, null, []];
         }
     }
 
     /**
      * Keeps a file's bytes before it is replaced: history/<kind>-<UTC>.json, the newest HISTORY of the
      * kind. The forms' rules keep theirs here too (FormRules.php, "rules"). $stamp: the tests' second
-     * (as gmdate('Ymd-His') gives it).
+     * (as gmdate('Ymd-His') gives it). Throws a RuntimeException when it cannot be kept whole (history/
+     * not made, the folder full): nothing is left of it, and the caller changes nothing.
      */
     public static function keep(string $dataDir, string $kind, string $bytes, ?string $stamp = null): string
     {
         $dir = $dataDir . '/history';
-        if (!is_dir($dir)) {
-            mkdir($dir, 0775, true);
+        if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
+            throw new \RuntimeException('cannot keep the ' . $kind . ' before: history/ cannot be made');
         }
         if ($stamp !== null && preg_match('/^\d{8}-\d{6}$/D', $stamp) !== 1) {
             throw new \InvalidArgumentException('a stamp is Ymd-His');
@@ -558,7 +584,10 @@ final class SiteFiles
         for ($i = $taken + 2; file_exists($file); $i++) {
             $file = $dir . '/' . $kind . '-' . $stamp . '-' . $i . '.json';
         }
-        if (file_put_contents($file, $bytes) === false) {
+        // Kept whole, or not at all: one written in part (the folder full) is taken away, never left
+        // to be listed as a version (the review of #196).
+        if (@file_put_contents($file, $bytes) !== strlen($bytes)) {
+            @unlink($file);
             throw new \RuntimeException('cannot keep the ' . $kind . ' before');
         }
         // Newest first: by the time, then by the number after it (none is 1).

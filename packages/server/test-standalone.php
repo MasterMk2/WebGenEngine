@@ -1404,6 +1404,89 @@ check(count($body['versions']) === 2 && $back !== null && ($body['versions'][1][
 check($status === 200 && str_contains((string) file_get_contents($ssSite . '/style.css'), '#2b6cb0'), 'and can be gone back from');
 $themeHash = $body['hash'];
 
+// The review of #196 (lows). A request that throws is said here as what it threw.
+$ssTry = static function (string $method, string $target, mixed $body = null) use (&$ss): array {
+    try {
+        return $ss($method, $target, $body);
+    } catch (\Throwable $e) {
+        return [get_class($e), [], ['message' => $e->getMessage()]];
+    }
+};
+[, , $body] = $ss('GET', '/api/theme/history');
+$names = array_column($body['versions'], 'name');
+// Low 1: the theme now cannot be kept (here history/ is a file; the folder full alike, below): a save or a
+// version put back is refused as storage, in JSON, the theme as it was, nothing half kept.
+rename($ssDir . '/history', $ssDir . '/history.kept');
+file_put_contents($ssDir . '/history', 'not a folder');
+$other = $theme;
+$other['color']['primary'] = '#a0522d';
+[$s1, , $b1] = $ssTry('POST', '/api/theme', ['theme' => $other, 'expectedHash' => $themeHash]);
+[$s2, , $b2] = $ssTry('POST', '/api/theme/restore', ['name' => $names[0], 'expectedHash' => $themeHash]);
+unlink($ssDir . '/history');
+rename($ssDir . '/history.kept', $ssDir . '/history');
+// (With no history/ folder there is no version to put back: 404. Putting one back where it cannot keep the theme now is tried below, the folder full.)
+check($s1 === 500 && ($b1['reason'] ?? null) === 'storage' && $s2 === 404 && hash_file('sha256', $ssDir . '/theme.json') === $themeHash && str_contains((string) file_get_contents($ssSite . '/style.css'), '#2b6cb0'),
+    'the theme now not kept: a save is refused as storage, in JSON, the theme as it was: ' . json_encode([$s1, $b1, $s2, $b2], JSON_UNESCAPED_UNICODE));
+// Low 3: a version too large to be one (a theme is a few kilobytes) is not read: listed as not readable, not put back.
+file_put_contents($ssDir . '/history/theme-20000106-000000.json', '{"x":"' . str_repeat('a', 70_000) . '"}');
+[, , $body] = $ss('GET', '/api/theme/history');
+$large = array_values(array_filter($body['versions'], static fn (array $v): bool => $v['name'] === 'theme-20000106-000000.json'))[0] ?? [];
+[$status, , $refused] = $ss('POST', '/api/theme/restore', ['name' => 'theme-20000106-000000.json', 'expectedHash' => $themeHash]);
+check(array_key_exists('theme', $large) && $large['theme'] === null && is_string($large['problem'] ?? null) && $large['hash'] === null && $status === 422 && $refused['reason'] === 'theme-invalid' && hash_file('sha256', $ssDir . '/theme.json') === $themeHash,
+    'a version over the size a theme has: not read (listed so), not put back: ' . json_encode([$large['problem'] ?? null, $status, $refused['reason'] ?? null]));
+unlink($ssDir . '/history/theme-20000106-000000.json');
+// Low 2: a file of the site not written (here style.css a folder; the folder full alike): the answer says
+// which, and every published page is left to write again (cron, or the editors' requests) once it can be.
+$css = (string) file_get_contents($ssSite . '/style.css');
+unlink($ssSite . '/style.css');
+mkdir($ssSite . '/style.css/in', 0775, true);
+[$s1, , $b1] = $ss('POST', '/api/theme', ['theme' => $other, 'expectedHash' => $themeHash]);
+[$s2, , $b2] = $ss('POST', '/api/theme/restore', ['name' => $names[0], 'expectedHash' => $b1['hash'] ?? null]);
+$queued = json_decode((string) @file_get_contents($ssDir . '/rewrite.json'), true);
+check($s1 === 200 && ($b1['unsaved'] ?? null) === ['style.css'] && ($b1['later'] ?? null) === true && $s2 === 200 && ($b2['unsaved'] ?? null) === ['style.css'] && ($b2['later'] ?? null) === true
+    && ($queued['queue']['why'] ?? null) === 'unsaved' && in_array('@prepare', $queued['queue']['left'] ?? [], true),
+    'a file of the site not written: said (unsaved), every published page left to write again: ' . json_encode([$s1, $b1['unsaved'] ?? null, $b1['later'] ?? null, $s2, $b2['unsaved'] ?? null, $queued['queue']['why'] ?? null], JSON_UNESCAPED_UNICODE));
+removeTree($ssSite . '/style.css');
+[$status, , $body] = $ss('POST', '/api/theme/restore', ['name' => $names[0], 'expectedHash' => $b2['hash'] ?? null]);
+check($status === 200 && !isset($body['unsaved']) && str_contains((string) file_get_contents($ssSite . '/style.css'), '#8a2be2'), 'written again once it can be: nothing said');
+foreach (['', '.lock', '.step'] as $end) {
+    @unlink($ssDir . '/rewrite.json' . $end);
+}
+$themeHash = $body['hash'];
+unset($css);
+// Low 1 with the data folder full (a small tmpfs at /small2, where the run has one; elsewhere, as CI, not tried):
+// no version left empty or half written, the theme as it was, nothing beside it.
+if (is_dir('/small2') && is_writable('/small2')) {
+    $fullDir = '/small2/theme-' . bin2hex(random_bytes(3));
+    $ssFull = $ssMake($fullDir);
+    $ssFull('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶'], 'expectedHash' => null]);
+    [, , $t] = $ssFull('GET', '/api/theme');
+    $t1 = $t['default'];
+    $t1['color']['primary'] = '#112233';
+    [, , $r1] = $ssFull('POST', '/api/theme', ['theme' => $t1, 'expectedHash' => null]);
+    $ssFull('POST', '/api/pages/top/load', ['initialSource' => $page]);
+    $ssFull('POST', '/api/pages/top/publish', ['revision' => 0]);
+    $t1['color']['primary'] = '#445566';
+    [, , $r2] = $ssFull('POST', '/api/theme', ['theme' => $t1, 'expectedHash' => $r1['hash'] ?? null]);
+    [, , $h] = $ssFull('GET', '/api/theme/history');
+    $fill = fopen('/small2/filler-' . basename($fullDir), 'w');
+    while (@fwrite($fill, str_repeat('x', 4096)) === 4096) {
+    }
+    fclose($fill);
+    try {
+        [$status, , $body] = $ssFull('POST', '/api/theme/restore', ['name' => $h['versions'][0]['name'] ?? '', 'expectedHash' => $r2['hash'] ?? null]);
+    } catch (\Throwable $e) {
+        [$status, $body] = [get_class($e), ['message' => $e->getMessage()]];
+    }
+    $empty = array_values(array_filter(scandir($fullDir . '/history') ?: [], static fn (string $n): bool => is_file("{$fullDir}/history/{$n}") && filesize("{$fullDir}/history/{$n}") === 0));
+    $hidden = array_values(array_filter(scandir($fullDir) ?: [], static fn (string $n): bool => str_starts_with($n, '.theme.json')));
+    check($status === 500 && ($body['reason'] ?? null) === 'storage' && $empty === [] && $hidden === [] && hash_file('sha256', $fullDir . '/theme.json') === ($r2['hash'] ?? ''),
+        'the data folder full: refused as storage, no version left empty, the theme as it was: ' . json_encode([$status, $body, $empty, $hidden], JSON_UNESCAPED_UNICODE));
+    unlink('/small2/filler-' . basename($fullDir));
+    $ssFull = null;
+    removeTree($fullDir);
+}
+
 // What settings.php gives comes first, and is shown read only.
 $ssOperator = ['name' => '運営者の喫茶'];
 [, , $body] = $ss('GET', '/api/settings');

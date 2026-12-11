@@ -506,11 +506,11 @@ final class SiteAdmin
             $bytes = $object === [] ? null : SiteFiles::encode((object) $object);
             $this->hook('write');
             // Nothing ever published: nothing is written again (files() says so); the site is only opened with them.
-            [$error, $rewrote, $unserved] = $this->files()->replace($file, $bytes, null);
+            [$error, $rewrote, $unserved, $more] = $this->files()->replace($file, $bytes, null);
             if ($error !== null) {
                 return $error;
             }
-            return [200, ['ok' => true] + $this->said($after) + ['hash' => $bytes === null ? null : hash('sha256', $bytes), 'rewrote' => $rewrote] + ($unserved === null ? [] : ['unserved' => $unserved])];
+            return [200, ['ok' => true] + $this->said($after) + ['hash' => $bytes === null ? null : hash('sha256', $bytes), 'rewrote' => $rewrote] + ($unserved === null ? [] : ['unserved' => $unserved]) + $more];
         });
     }
 

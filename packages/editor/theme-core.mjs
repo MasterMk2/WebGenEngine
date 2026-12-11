@@ -283,6 +283,17 @@ export function restoreQuestion(label, unsaved) {
   return `「${label}」の色・スタイルを復元しますか？\n公開中のページも更新します。今の色・スタイルは履歴に残るので、あとで戻せます。${unsaved ? '\nこの画面で保存していない変更は失われます。' : ''}`;
 }
 
+/**
+ * Saved or put back ($done, "…しました"), but files of the site not written (the server's folder full;
+ * the answer's "unsaved", the review of #196): the site looks as before. $later: the server left the
+ * pages to write again by itself (Rewrites) once it can. '' when none was left unwritten.
+ */
+export function themeUnsavedWords(done, paths, later) {
+  if (!Array.isArray(paths) || paths.length === 0) return '';
+  const more = paths.length > 1 ? ` ほか ${paths.length - 1} 件` : '';
+  return `${done}が、サーバーに書き込めなかったファイルがあります（${paths[0]}${more}）。公開中のページは前の見た目のままです。サーバーの空き容量を確認してください。${later ? '書き込めるようになれば、自動で書き直します。' : '空きができたら、もう一度操作してください。'}`;
+}
+
 /** Said once a version is put back, with the published pages written again. */
 export function restoredWords(label, rewrote) {
   return `「${label}」の色・スタイルを復元しました。${Number.isInteger(rewrote) && rewrote > 0 ? `公開中のページ ${rewrote} 件を更新しました。` : ''}`;

@@ -10,7 +10,7 @@ import { manageRefusal } from './editions-core.mjs';
 import { mountPalette } from './theme-palette.mjs';
 import {
   colorForPicker, colorFromPicker, historyLabel, historySwatches, markedOptional, otherProblem, readHistory, readTheme, restoredWords, restoreQuestion, restoreRefusal, sameJson,
-  themeBody, themeFields, themeGroups, themeProblems, themeRefusal, themeValue, withDefaults, withThemeValue,
+  themeBody, themeFields, themeGroups, themeProblems, themeRefusal, themeUnsavedWords, themeValue, withDefaults, withThemeValue,
 } from './theme-core.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -266,7 +266,10 @@ async function restoreVersion(v, label) {
   if (res.ok === true && res.theme !== null && typeof res.theme === 'object') {
     saved(res.theme, res.hash ?? null, '');
     fill();
+    // A file of the site not written (the server's folder full): said in red, the site looking as before.
+    const unsaved = themeUnsavedWords(restoredWords(label, 0).replace(/。$/, ''), res.unsaved, res.later === true);
     if (typeof res.unserved === 'string') status($('history-status'), `${restoredWords(label, 0)}ただし、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
+    else if (unsaved !== '') status($('history-status'), unsaved, 'error');
     else status($('history-status'), restoredWords(label, res.rewrote), 'ok');
     await readVersions();
     return;
@@ -321,7 +324,10 @@ async function save(event) {
   if (res.ok === true) {
     const rewrote = Number.isInteger(res.rewrote) && res.rewrote > 0 ? `公開中のページ ${res.rewrote} 件を更新しました。` : '';
     const theme = res.theme !== null && typeof res.theme === 'object' ? res.theme : sent;
+    // A file of the site not written (the server's folder full): said in red, the site looking as before.
+    const unsaved = themeUnsavedWords('色・スタイルを保存しました', res.unsaved, res.later === true);
     if (typeof res.unserved === 'string') saved(theme, res.hash ?? null, `色・スタイルを保存しましたが、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
+    else if (unsaved !== '') saved(theme, res.hash ?? null, unsaved, 'error');
     else saved(theme, res.hash ?? null, `色・スタイルを保存しました。${rewrote}`);
     // The theme before is now one of the versions kept (site-settings.md §6).
     status($('history-status'), '');

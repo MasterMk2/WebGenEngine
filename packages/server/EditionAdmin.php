@@ -182,7 +182,7 @@ final class EditionAdmin
             }
             $bytes = json_encode((object) $settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
             $this->hook('write');
-            [$error, $rewrote, $unserved] = $this->files($row)->replace($file, $bytes, null);
+            [$error, $rewrote, $unserved, $more] = $this->files($row)->replace($file, $bytes, null);
             if ($error !== null) {
                 return $error;
             }
@@ -190,7 +190,7 @@ final class EditionAdmin
             foreach (array_keys(Editions::SETTINGS) as $k) {
                 $out[$k] = $settings[$k] ?? '';
             }
-            return [200, ['ok' => true, 'edition' => Editions::said($row) + ['url' => $this->editions->siteUrlOf($row), 'createdAt' => $row['created_at']], 'settings' => $out, 'hash' => hash('sha256', $bytes), 'rewrote' => $rewrote] + ($unserved === null ? [] : ['unserved' => $unserved])];
+            return [200, ['ok' => true, 'edition' => Editions::said($row) + ['url' => $this->editions->siteUrlOf($row), 'createdAt' => $row['created_at']], 'settings' => $out, 'hash' => hash('sha256', $bytes), 'rewrote' => $rewrote] + ($unserved === null ? [] : ['unserved' => $unserved]) + $more];
         });
     }
 

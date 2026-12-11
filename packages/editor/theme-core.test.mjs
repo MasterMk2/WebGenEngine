@@ -5,7 +5,7 @@ import { validateTheme } from '../source/js/render.mjs';
 import { manageRefusal } from './editions-core.mjs';
 import {
   colorForPicker, colorFromPicker, historyLabel, historySwatches, markedOptional, otherProblem, readHistory, readTheme, restoredWords, restoreQuestion, restoreRefusal, sameJson,
-  themeBody, themeFields, themeGroups, themeProblems, themeRefusal, themeValue, WEIGHTS, withDefaults, withThemeValue,
+  themeBody, themeFields, themeGroups, themeProblems, themeRefusal, themeUnsavedWords, themeValue, WEIGHTS, withDefaults, withThemeValue,
 } from './theme-core.mjs';
 
 const schema = JSON.parse(readFileSync(new URL('../source/schema.json', import.meta.url), 'utf8'));
@@ -222,4 +222,11 @@ test('the theme\'s versions before (site-settings.md §6): read, named by their 
   assert.match(restoreRefusal({ ok: false, reason: 'theme-invalid', message: 'x' }, manageRefusal), /この版は今の色・スタイルの決まりに合わないため、復元できません。/);
   assert.match(restoreRefusal({ ok: false, reason: 'theme-stylesheet' }, manageRefusal), /フォントの読み込み先が今と違うため/);
   assert.equal(restoreRefusal({ ok: false, reason: 'whatever' }, manageRefusal), '復元できませんでした。もう一度試してください。');
+});
+
+test('saved or put back, but a file of the site not written (the folder full; the review of #196): said, and what comes next', () => {
+  assert.equal(themeUnsavedWords('色・スタイルを保存しました', ['style.css'], true), '色・スタイルを保存しましたが、サーバーに書き込めなかったファイルがあります（style.css）。公開中のページは前の見た目のままです。サーバーの空き容量を確認してください。書き込めるようになれば、自動で書き直します。');
+  assert.match(themeUnsavedWords('「2026/12/12 10:15:05」の色・スタイルを復元しました', ['style.css', 'index.html'], false), /^「2026\/12\/12 10:15:05」の色・スタイルを復元しましたが、.*（style\.css ほか 1 件）。.*空きができたら、もう一度操作してください。$/);
+  assert.equal(themeUnsavedWords('色・スタイルを保存しました', [], true), '');
+  assert.equal(themeUnsavedWords('色・スタイルを保存しました', undefined, true), '');
 });
