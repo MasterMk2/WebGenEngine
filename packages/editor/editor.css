@@ -1352,6 +1352,16 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .wpi-images th:nth-child(2) { width: 44%; }
 .wpi-addresses th:nth-child(1) { width: 30%; }
 .wpi-addresses th:nth-child(4) { width: 5em; }
+/* ACF's fields of a data type (wp-plugin-data.md D3c): whether each is used (a target of 32px), its kind. */
+.acf-field-table th:nth-child(1) { width: 4.5em; }
+.acf-field-table th:nth-child(3) { width: 11em; }
+.acf-use { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 32px; cursor: pointer; }
+.acf-use input { width: 18px; height: 18px; margin: 0; }
+.acf-field-table select { min-height: 32px; max-width: 100%; }
+.acf-type > .posts-status, .acf-type > .acf-fields { margin-left: 26px; }
+@media (max-width: 640px) {
+  .acf-field-table td:empty { display: none; }
+}
 /* A narrow screen: each row of a table as a block, each value after its column's name. */
 @media (max-width: 640px) {
   .wpi-table, .wpi-table tbody, .wpi-table tr, .wpi-table td { display: block; width: auto; }

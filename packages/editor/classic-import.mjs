@@ -12,13 +12,15 @@
 
 import { createRenderer } from '../source/js/render.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
+import { acfBytes, acfData, acfEmpty, acfOf, acfPlan, acfReports, dataMade, fileWants, newChoices, probeData, summariesOf, withoutDataTypes } from './acf-import-core.mjs';
+import * as acfUi from './acf-import.mjs';
 import { h, newId, status, text } from './admin-dom.mjs';
 import { cf7Of, FORMS_REFUSAL, isFormsRefusal } from './cf7-import-core.mjs';
 import * as cf7Ui from './cf7-import.mjs';
 import { HAND_KEY, handOver } from './classic-handoff-core.mjs';
 import {
   anyDraft, checkedItems, classicPlan, contentTotals, dayWords, DRAFT_AREAS, draftChoices, frameWords, frontPageOf, frontPageWords, openExport, PAGE_WORDS, pluginLines, PREVIEW_FAILED,
-  PREVIEW_SANDBOX, previewDocument, previewParts, refusedLines, RENAME_ROUNDS, renameSidebars, restWords, skeleton, sourcesOf, tooLargeWords, writePlan, wxrBody, wxrSends,
+  PREVIEW_SANDBOX, previewDocument, previewParts, refusedLines, RENAME_ROUNDS, renameSidebars, restWords, skeleton, sourcesOf, tooLargeOf, tooLargeWords, writePlan, wxrBody, wxrSends,
 } from './classic-import-core.mjs';
 import { refusalWords, sizeLabel } from './import-core.mjs';
 import { base64Of } from './media.mjs';
@@ -34,7 +36,8 @@ const WIDTH_WORDS = { 1280: 'パソコン', 375: 'スマホ表示' };
 
 // From import.mjs: the server's limits, its check and result as elements, busy, and what to do after.
 let ctx = null;
-// The zip checked: { file, checked, plan, sends, tooLarge, reports, parts, partsWhy, assets }.
+// The zip checked: { file, checked, plan, sends, tooLarge, reports, parts, partsWhy, assets, front, cf7,
+// site, acf (ACF's state: acfCheck) }.
 let cur = null;
 // What is shown: the kind of page and the width.
 let view = { kind: 'front', width: 1280, mark: null };
@@ -97,9 +100,11 @@ export async function checkZip(file, context) {
   } catch {
     plan = null;
   }
-  // Contact Form 7's forms (wp-plugin-data.md D2c): sent with the WXR files that name them.
+  // Contact Form 7's forms (wp-plugin-data.md D2c): sent with the WXR files that name them. ACF's
+  // fields (D3c): each file checked first with an empty "acf", which brings its summary.
   const cf7 = cf7Of(checked, assets.schema);
-  const sends = wxrSends(checked, ctx.limits?.bytes, cf7?.ok ? cf7.send : null);
+  const acf = acfOf(checked);
+  const sends = wxrSends(checked, ctx.limits?.bytes, cf7?.ok ? cf7.send : null, acf ? acfBytes(acfEmpty()) : 0);
   const tooLarge = tooLargeWords(sends, ctx.limits?.bytes, sizeLabel);
   const reports = [];
   // The first CHECK_FILES files are checked; the rest only when they are imported (the review of E3a, L2).
@@ -107,7 +112,7 @@ export async function checkZip(file, context) {
   if (tooLarge === null) {
     for (const [i, item] of check.entries()) {
       status(line, `記事とページを事前チェックしています…（${i + 1} / ${check.length}）`);
-      const res = await call('/import', wxrBody(file.name, item, await base64Of(new Blob([item.bytes])), sends.extras, true));
+      const res = await call('/import', wxrBody(file.name, item, await base64Of(new Blob([item.bytes])), sends.extras, true, acf ? acfEmpty() : null));
       if (!res.ok) {
         if (signedOut(res)) offerSignIn(() => checkZip(file, context));
         reports.push({ name: item.name, why: isFormsRefusal(res) ? FORMS_REFUSAL : refusalWords(res) });
@@ -137,14 +142,72 @@ export async function checkZip(file, context) {
       plan = { ...plan, drafts: renamed.drafts };
     }
   }
+  // ACF's fields: the plan of the summaries, and the files that have anything for it checked again.
+  const acfState = acf === null ? null : await acfCheck(acf, reports, sends, check, file, line);
   const front = frontPageOf(reports.filter((r) => r.report).map((r) => r.report));
   // The rules there and the notices' settings, for the rules and the recipients offered.
   const site = cf7?.ok ? await cf7Ui.readSite() : null;
   ctx.busy(false);
   status(line, '');
-  cur = { file, checked, plan, sends, tooLarge, reports, rest, parts, partsWhy, assets, front, cf7, site };
+  cur = { file, checked, plan, sends, tooLarge, reports, rest, parts, partsWhy, assets, front, cf7, site, acf: acfState };
   view = { kind: 'front', width: 1280, mark: null };
   showCheck();
+}
+
+/**
+ * ACF's part of the check (wp-plugin-data.md §4, D3c): the site's data types read, the plan made of the
+ * files' summaries, then each file checked had anything for it checked again with every candidate
+ * chosen (probeData: how many each makes, a site that cannot have data types, the pages of data- ids).
+ * That check's report of the file is the one the posts and pages are shown from (its tables' notes).
+ */
+async function acfCheck(acf, reports, sends, check, file, line) {
+  const site = await acfUi.readTypes();
+  const summaries = summariesOf(reports.filter((r) => r.report).map((r) => r.report));
+  const choices = newChoices();
+  const state = { acf, summaries, site, choices, plan: acfPlan(acf, summaries, site, choices), facts: null, factsWhy: '', tooLarge: [], open: new Set() };
+  const probe = probeData(acf, summaries, site, choices);
+  const again = [];
+  for (const [i, item] of check.entries()) {
+    const r = reports[i];
+    if (probe === null || !r?.report || !fileWants(r.report.acf?.summary, probe)) continue;
+    status(line, `カスタムフィールド（ACF）を事前チェックしています…（${i + 1} / ${check.length}）`);
+    const res = await call('/import', wxrBody(file.name, item, await base64Of(new Blob([item.bytes])), sends.extras, true, probe));
+    if (!res.ok) {
+      state.factsWhy = isFormsRefusal(res) ? FORMS_REFUSAL : refusalWords(res);
+      break;
+    }
+    r.report = res.report;
+    again.push(res.report);
+  }
+  if (probe !== null && state.factsWhy === '') state.facts = acfReports(again);
+  state.tooLarge = tooLargeOf(sends.items, sends.extraBytes, ctx.limits?.bytes, acfBytes(acfData(state.plan)));
+  return state;
+}
+
+/** The ACF section drawn again (a choice changed: planned again), the focus kept on the control changed. */
+function drawAcf(focus = null) {
+  const el = $('zip-acf');
+  const s = cur?.acf ?? null;
+  if (s === null) {
+    el.replaceChildren();
+    el.hidden = true;
+    return;
+  }
+  el.replaceChildren(...acfUi.checkNodes(s, (choices, id) => {
+    s.choices = choices;
+    s.plan = acfPlan(s.acf, s.summaries, s.site, choices);
+    s.tooLarge = tooLargeOf(cur.sends.items, cur.sends.extraBytes, ctx.limits?.bytes, acfBytes(acfData(s.plan)));
+    drawAcf(id);
+    // The posts and pages as shown (the post types made data are not "other post types"), their lists kept open.
+    const open = [...$('zip-content').querySelectorAll('details')].map((d) => d.open);
+    $('zip-content').replaceChildren(...contentNodes());
+    $('zip-content').querySelectorAll('details').forEach((d, i) => {
+      d.open = open[i] ?? d.open;
+    });
+    updateContent();
+  }));
+  el.hidden = false;
+  if (focus !== null) document.getElementById(focus)?.focus();
 }
 
 function showCheck() {
@@ -160,6 +223,7 @@ function showCheck() {
   const forms = cf7Ui.checkNodes(cur.cf7, cur.reports.filter((r) => r.report).map((r) => r.report), cur.site);
   $('zip-forms').replaceChildren(...(forms ?? []));
   $('zip-forms').hidden = forms === null;
+  drawAcf();
   drawChoices();
   $('zip-check').hidden = false;
   $('zip-check-title').focus();
@@ -173,10 +237,12 @@ function contentNodes() {
   const out = [];
   const many = sends.items.length > 1;
   if (many) out.push(text('p', 'posts-hint', `WordPress のエクスポートファイルが ${sends.items.length} 個に分かれています。インポートは 1 つずつ順に行い、ほかのファイルの記事へのリンクも新しいアドレスにします。`));
+  // (The post types ACF's data types are made of are not among the other post types not taken in.)
+  const cpts = new Set((cur.acf?.plan.types ?? []).filter((t) => t.use).map((t) => t.cpt));
   for (const r of reports) {
     if (many) out.push(text('h4', 'wpi-sub', r.name));
     if (r.why) out.push(text('p', 'posts-status error', `事前チェックできませんでした：${r.why}`));
-    else out.push(...ctx.checkBlock(r.report));
+    else out.push(...ctx.checkBlock(withoutDataTypes(r.report, cpts)));
   }
   if (cur.rest > 0) out.push(text('p', 'posts-hint', restWords(cur.rest)));
   return out;
@@ -428,19 +494,46 @@ window.addEventListener('resize', () => {
 
 // ------------------------------------------------------------ what to import
 
-function drawChoices() {
-  const { plan, reports, tooLarge, parts, partsWhy } = cur;
-  const rows = [];
+/**
+ * The posts and pages: whether they can be imported, and what that makes (with ACF's data, made with
+ * them: wp-plugin-data.md D3c). Said again when ACF's choices change (updateContent).
+ */
+function contentChoice() {
+  const { reports, tooLarge } = cur;
   const totals = contentTotals(reports.filter((r) => r.report).map((r) => r.report));
   const failed = reports.some((r) => r.why);
+  const data = cur.acf ? dataMade(cur.acf.plan, cur.acf.facts) : { count: 0 };
   // Files not checked (past CHECK_FILES) may have something to make: what they make is said after.
-  const contentCan = tooLarge === null && !failed && (totals.create > 0 || cur.rest > 0);
+  const can = tooLarge === null && !failed && (totals.create > 0 || cur.rest > 0 || data.count > 0);
   const made = [];
   if (totals.posts > 0) made.push(`記事 ${totals.posts} 件`);
   if (totals.pages > 0) made.push(`ページ ${totals.pages} 件`);
-  const madeWords = totals.create > 0 ? `${made.join('と') || `${totals.create} 件`}を下書きで作成します（公開はしません）。` : '';
-  rows.push(choice('content', '記事とページ', contentCan, contentCan,
-    contentCan ? `${madeWords}${cur.rest > 0 ? `事前チェックを省いた ${cur.rest} 個のファイルの記事とページも、下書きで作成します。` : ''}` : tooLarge !== null ? '大きすぎるファイルがあるため、インポートできません（上の「記事とページ」）。' : failed ? '事前チェックできなかったファイルがあるため、インポートできません（上の「記事とページ」）。' : '作成するものはありません。'));
+  if (totals.create > 0 && made.length === 0) made.push(`${totals.create} 件`);
+  if (data.count > 0) made.push(`データ ${data.count} 件`);
+  const madeWords = made.length > 0 ? `${made.join('と')}を下書きで作成します（公開はしません）。` : '';
+  return {
+    can,
+    reason: can ? `${madeWords}${cur.rest > 0 ? `事前チェックを省いた ${cur.rest} 個のファイルの記事とページも、下書きで作成します。` : ''}` : tooLarge !== null ? '大きすぎるファイルがあるため、インポートできません（上の「記事とページ」）。' : failed ? '事前チェックできなかったファイルがあるため、インポートできません（上の「記事とページ」）。' : '作成するものはありません。',
+  };
+}
+
+/** The posts and pages' choice said again (ACF's choices changed what is made): the other choices kept as they are. */
+function updateContent() {
+  const box = $('zip-take-content');
+  if (box === null) return;
+  const c = contentChoice();
+  if (c.can && box.disabled) box.checked = true;
+  if (!c.can) box.checked = false;
+  box.disabled = !c.can;
+  $('zip-take-content-why').replaceChildren(c.reason);
+  updateRun();
+}
+
+function drawChoices() {
+  const { plan, parts, partsWhy } = cur;
+  const rows = [];
+  const content = contentChoice();
+  rows.push(choice('content', '記事とページ', content.can, content.can, content.reason));
   // What becomes of WordPress's front page (the top page's body is never the theme's).
   const frontWords = frontPageWords(cur.front);
   if (plan !== null) {
@@ -498,12 +591,18 @@ async function run() {
   $('zip-run').setAttribute('aria-disabled', 'true');
   // Contact Form 7's rules and recipients chosen, read before the section is shut.
   const pick = cf7Ui.chosen($('zip-forms'));
-  for (const b of document.querySelectorAll('#zip-choices input, #zip-forms input')) b.disabled = true;
-  const done = { content: [], contentWhy: '', drafts: null, draftsWhy: '', handed: false, forms: null };
+  for (const b of document.querySelectorAll('#zip-choices input, #zip-forms input, #zip-acf input, #zip-acf select')) b.disabled = true;
+  const done = { content: [], contentWhy: '', drafts: null, draftsWhy: '', handed: false, forms: null, acf: null };
+  // ACF's data types saved before the WXR files (wp-plugin-data.md §4 の 3 の 1), when the posts and
+  // pages are imported: their items are made with them. A failure is said; the posts and pages go on.
+  if (take.has('content') && cur.acf) {
+    status($('zip-run-status'), 'データの種類を保存しています…');
+    done.acf = await acfUi.beforeImport(cur.acf);
+  }
   if (take.has('content')) {
     for (const [i, item] of sends.items.entries()) {
       status($('zip-run-status'), `記事とページをインポートしています…（${i + 1} / ${sends.items.length}）`);
-      const res = await call('/import', wxrBody(file.name, item, await base64Of(new Blob([item.bytes])), sends.extras, false));
+      const res = await call('/import', wxrBody(file.name, item, await base64Of(new Blob([item.bytes])), sends.extras, false, done.acf?.data ?? null));
       if (!res.ok) {
         done.contentWhy = `${item.name} をインポートできませんでした：${isFormsRefusal(res) ? FORMS_REFUSAL : refusalWords(res)}`;
         break;
@@ -599,6 +698,8 @@ function showResult(done, take) {
 
   // Contact Form 7's forms: where they were put, the rules made, the recipients added (D2c).
   if (done.forms !== null) out.push(...cf7Ui.resultNodes(cur.cf7, done.forms));
+  // ACF's data types, their data and the tables (D3c).
+  if (done.acf !== null) out.push(...acfUi.resultNodes(done.acf, done.content.map((c) => c.report)));
 
   // The posts and pages, each file as the import of one file says it. Where the header was made from
   // the menus of the export, its menu items are not "left out" (as the import of a WXR file says).
@@ -614,9 +715,11 @@ function showResult(done, take) {
         ? [h('a', { class: 'link', href: editorHref(front.id), text: `ページ「${front.title}」をエディタで開く` }), h('a', { class: 'link', href: editorHref('top'), text: 'トップページをエディタで開く' })]
         : [h('a', { class: 'link', href: editorHref('top'), text: 'トップページをエディタで開く' })]));
     }
+    const cpts = new Set((done.acf?.data?.types ?? []).map((t) => t.cpt));
     for (const c of done.content) {
       if (many) out.push(text('h4', 'wpi-sub', c.name));
-      const report = menus && c.report.others ? { ...c.report, others: { ...c.report.others, menus: 0 } } : c.report;
+      const shown = withoutDataTypes(c.report, cpts);
+      const report = menus && shown.others ? { ...shown, others: { ...shown.others, menus: 0 } } : shown;
       out.push(...ctx.resultBlock(report, many ? 'h5' : 'h4'));
     }
   }

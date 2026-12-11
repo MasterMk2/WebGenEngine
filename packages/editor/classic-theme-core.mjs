@@ -233,9 +233,15 @@ const HIDDEN = /[\p{Cf}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u{180B}-\u{180D}\u{1
  * screens put a part's name in (「」) made 『』, one line. '' when nothing to see is left.
  */
 export function plainLabel(v) {
-  const line = cleanWords(String(v ?? '').replace(SPOOF, ' ').replace(HIDDEN, '').replace(/[「」]/gu, (c) => (c === '「' ? '『' : '』')));
+  const line = plainWords(String(v ?? '').replace(/[「」]/gu, (c) => (c === '「' ? '『' : '』')));
   return /[\p{L}\p{N}\p{P}\p{S}]/u.test(line.replace(/\u{2800}/gu, '')) ? line : '';
 }
+
+/**
+ * Words made of names read (a sentence that quotes them in 「」 of its own, as the core of ACF's
+ * report says them: D3c): what turns or hides the words around it taken out, one line; the brackets kept.
+ */
+export const plainWords = (v) => cleanWords(String(v ?? '').replace(SPOOF, ' ').replace(HIDDEN, ''));
 
 export function cleanWords(v) {
   return String(v ?? '').replace(LONE, '\ufffd').replace(CONTROL, ' ').replace(/[ \t\r\n]+/g, ' ').trim();

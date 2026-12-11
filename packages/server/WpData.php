@@ -35,6 +35,9 @@ final class AcfValue
     private const KEY = '/^[a-z0-9]+(?:-[a-z0-9]+)*$/D';
     /** What JavaScript's trim() takes away (ECMAScript's WhiteSpace and LineTerminator). */
     private const SPACE = '[\x{0009}-\x{000D}\x{0020}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]';
+    /** What turns or hides the words around it (classic-theme-core.mjs's SPOOF and HIDDEN, as Plugins'). */
+    private const SPOOF = '/[\x{0080}-\x{009F}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{2028}\x{2029}\x{FFF9}-\x{FFFB}]/u';
+    private const HIDDEN = '/[\p{Cf}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}\x{180B}-\x{180D}\x{180F}\x{034F}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{17B4}\x{17B5}]/u';
     private const BLOCKS = ['p' => 1, 'div' => 1, 'h1' => 1, 'h2' => 1, 'h3' => 1, 'h4' => 1, 'h5' => 1, 'h6' => 1, 'blockquote' => 1, 'pre' => 1, 'ul' => 1, 'ol' => 1, 'table' => 1, 'section' => 1, 'article' => 1, 'header' => 1, 'footer' => 1, 'figure' => 1, 'hr' => 1, 'dl' => 1, 'address' => 1];
     private const LINES = ['br' => 1, 'li' => 1, 'tr' => 1, 'dt' => 1, 'dd' => 1, 'figcaption' => 1, 'caption' => 1];
     private const NAMED = ['amp' => '&', 'lt' => '<', 'gt' => '>', 'quot' => '"', 'apos' => "'", 'nbsp' => ' ', '#39' => "'"];
@@ -237,7 +240,9 @@ final class AcfValue
         switch ($spec['kind'] ?? null) {
             case 'choice':
                 $ignored = [];
-                $v = self::textValue($s, 'text', self::LABEL + 1, $ignored);
+                // The words as the core makes the choices' (plain: a taxonomy's term named with marks
+                // that turn or hide words, or 「」, is the choice made of it; the review of D3c, low-2).
+                $v = self::plain(self::textValue($s, 'text', self::LABEL + 1, $ignored));
                 if (is_array($spec['values'] ?? null) && in_array($v, $spec['values'], true)) {
                     return $v;
                 }
@@ -273,6 +278,19 @@ final class AcfValue
             return mb_substr($t, 0, $max);
         }
         return $t;
+    }
+
+    /**
+     * $s as classic-theme-core.mjs's plainLabel makes a name: what turns or hides the words around it
+     * taken out, 「」 as 『』, controls as spaces, one space for a run, trimmed; '' when nothing to see is
+     * left. The choices' words of ACF are made so by the core (acf-core.mjs nameOf): a value is compared
+     * with them so made (values.json holds both to the same words).
+     */
+    public static function plain(string $s): string
+    {
+        $t = str_replace(['「', '」'], ['『', '』'], (string) preg_replace(self::HIDDEN, '', (string) preg_replace(self::SPOOF, ' ', $s)));
+        $t = self::trim((string) preg_replace('/[ \t\r\n]+/', ' ', (string) preg_replace('/[\x00-\x1f\x7f]/', ' ', $t)));
+        return preg_match('/[\p{L}\p{N}\p{P}\p{S}]/u', str_replace("\u{2800}", '', $t)) === 1 ? $t : '';
     }
 
     /** $s without the spaces JavaScript's trim() takes away at either end. */

@@ -1,5 +1,5 @@
 {
-  "about": "ACF の値の直し方の共通の見本（docs/design/wp-plugin-data.md §9.6）。acf-core.mjs の convertValue と、D3b のサーバーの同じ処理の両方で回す。spec は名前（specs の鍵）か、その場の指定。raw は PHP の直列化を読んだあとの値（0 から続く鍵の配列は [ ]、ほかの配列は { }）。stored は WXR の postmeta に入っている形（直列化の読み手の見本）。specs の中身は、groups.json と summary.json に shop を選んで作った計画の importData と同じであること（acf-core.test.mjs が確かめる）",
+  "about": "ACF の値の直し方の共通の見本（docs/design/wp-plugin-data.md §9.6）。acf-core.mjs の convertValue と、D3b のサーバーの同じ処理の両方で回す。spec は名前（specs の鍵）か、その場の指定。raw は PHP の直列化を読んだあとの値（0 から続く鍵の配列は [ ]、ほかの配列は { }）。stored は WXR の postmeta に入っている形（直列化の読み手の見本）。specs の中身は、groups.json と summary.json に shop を選んで作った計画の importData と同じであること（acf-core.test.mjs が確かめる）。escaped が true の件は、raw と value の文字列の \\uXXXX を、その文字として読む（書字方向の文字・見えない文字を、このファイルに直に書かないため）",
   "ctx": {
     "posts": {
       "2": { "title": "会社概要", "type": "page" },
@@ -132,6 +132,9 @@
     { "name": "text: ideographic spaces and no-break spaces trimmed (as JavaScript's trim)", "spec": "product.catch", "raw": "　 春の新作　", "value": "春の新作", "notes": [] },
     { "name": "true/false: a float of 1 (d:1;)", "spec": "product.in_stock", "raw": 1.0, "value": "あり", "notes": [] },
     { "name": "number: a float of no fraction (d:5;) as a whole number", "spec": "product.price", "raw": 5.0, "value": 5, "notes": [] },
-    { "name": "number as text: minus zero (d:-0;) written 0", "spec": "product.rating", "raw": -0.0, "value": "0", "notes": [] }
+    { "name": "number as text: minus zero (d:-0;) written 0", "spec": "product.rating", "raw": -0.0, "value": "0", "notes": [] },
+    { "name": "taxonomy of the post type: a term's name as the core makes the choices' words (direction marks out, 「」 as 『』: plainLabel)", "escaped": true, "spec": { "name": "area", "label": "地域", "kind": "choice", "how": "tax", "from": "tax", "taxonomy": "event_area", "values": ["見本『x』の地区", "北地区"] }, "raw": ["\\u202e見本「x」の\\u200b地区\\u2066"], "value": "見本『x』の地区", "notes": [] },
+    { "name": "taxonomy of the post type: nothing to see left is no choice", "escaped": true, "spec": { "name": "area", "label": "地域", "kind": "choice", "how": "tax", "from": "tax", "taxonomy": "event_area", "values": ["北地区"] }, "raw": ["\\u200b\\u202e"], "value": "", "notes": [{ "code": "not-choice" }] },
+    { "name": "select: the choice's words as the core makes them (plainLabel), kept as they are", "spec": { "name": "kind", "label": "種類", "kind": "choice", "how": "select", "from": "acf", "key": "field_ev_kind", "meta": "kind", "map": [["a", "<img src=x onerror=1>"], ["b", "見本』の『"]], "values": ["<img src=x onerror=1>", "見本』の『"] }, "raw": "b", "value": "見本』の『", "notes": [] }
   ]
 }
