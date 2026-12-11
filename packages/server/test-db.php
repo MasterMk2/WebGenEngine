@@ -219,7 +219,7 @@ foreach ($errors as $what => [$error, $number]) {
 }
 check($numbers === ['a connection\'s' => [2002, 2002, 2002], 'the driver\'s' => [1205, 1205, 1205], 'a statement\'s' => [2006, 2006, 2006], 'none' => [0, 0, 0]], 'the error\'s number, one way: ' . json_encode($numbers));
 $numberSource = (string) file_get_contents(__DIR__ . '/MysqlDb.php');
-check(substr_count($numberSource, '\d{4') === 3 && substr_count($numberSource, 'preg_match(\'/(?<!SQLSTATE)') === 1, 'MysqlDb.php reads an error\'s number out of its words in one place (errorNumberIn, its three forms in one pattern)');
+check(substr_count($numberSource, '\d{4') === 3 && substr_count($numberSource, 'preg_match(\'/SQLSTATE\[') === 1, 'MysqlDb.php reads an error\'s number out of its words in one place (errorNumberIn: after SQLSTATE[…] as PDO writes it, or the records\' own form)');
 
 // The independent review of the layer (2026-12-12; low 1 to 7, its PoC rewrite-cases.php): the layer's
 // edges, without a server.
@@ -274,16 +274,136 @@ check($reason === 'nothing put in; the database refused it (database server erro
 // A line of no number that names the host (PHP's warning as mysqlnd connects, in a self-check's output): the host left out.
 $warning = $shown('PHP Warning:  PDO::__construct(): php_network_getaddresses: getaddrinfo for db.example.com failed: Name or service not known in …/MysqlDb.php on line 9');
 check(!str_contains($warning, 'db.example.com') && str_contains($warning, 'getaddrinfo'), 'low 6: a warning naming the host as it is looked up says it no more: ' . $warning);
-// … and every record an error's words go into says them so: cron's report (the update's, the rewrite's,
-// publishing's and the backups'), an import's or export's reason.
+// The second review (2026-12-12, its low; PoC rewrite-cases2.php): a number read only for an error of
+// the database's (a PDOException, or words of PDO's own form, SQLSTATE[…], or of the records'), never
+// "[1024]" elsewhere; lines of no number leave out the hosts mysqlnd names as it connects.
+$shownAny = static function (\Throwable|string $error): string {
+    try {
+        return Db::errorShown($error);
+    } catch (\TypeError) {
+        return 'takes no Throwable';
+    }
+};
+$hostWords = [
+    "PDO::__construct(): Peer certificate CN=`db.example.com' did not match expected CN=`web.example.com'",
+    'PDO::__construct(): Unable to connect to tcp://db.example.com:3306',
+    "Host 'db.example.com' is blocked because of many connection errors",
+];
+$hostsLeft = array_values(array_filter(array_map($shownAny, $hostWords), static fn (string $s): bool => str_contains($s, 'example.com')));
+check($shownAny('the WXR file: its item[1024] has no title') === 'the WXR file: its item[1024] has no title'
+    && $shownAny(new \RuntimeException('the WXR file: its item[1024] has no title')) === 'the WXR file: its item[1024] has no title'
+    && $shownAny(new \PDOException("SQLSTATE[HY000] [1045] Access denied for user 'wge_user'@'db.example.com' (using password: YES)")) === 'database server error 1045'
+    && $shownAny($withInfo) === 'database server error 1205'
+    && $shownAny(new \PDOException('SQLSTATE[HY000]: General error: 5 database is locked')) === 'SQLSTATE[HY000]: General error: 5 database is locked', 'second review, low: a number read for a database\'s error alone: ' . json_encode([$shownAny('the WXR file: its item[1024] has no title'), $shownAny($withInfo)]));
+check($hostsLeft === [], 'second review, low: a certificate\'s CN, tcp://…, Host \'…\' left out of lines of no number: ' . json_encode($hostsLeft));
+// … and every record an error goes into takes it so: cron's report (the update's, the rewrite's,
+// publishing's, the backups', the integrity check's), an import's or export's reason, an edition not made.
 $recorded = [
-    'Updates.php' => "'error' => Db::errorShown(\$e->getMessage())",
-    'standalone-entry.php' => "'error' => Db::errorShown(\$e->getMessage())",
-    'Cron.php' => "'publish: ' . Db::errorShown(\$e->getMessage())",
-    'Backups.php' => 'Db::errorShown(self::firstLine($e))',
+    'Updates.php' => "'error' => Db::errorShown(\$e)",
+    'standalone-entry.php' => "'error' => Db::errorShown(\$e)",
+    'Cron.php' => "'publish: ' . Db::errorShown(\$e)",
+    'Backups.php' => 'self::firstLine(Db::errorShown($e))',
+    'Security.php' => "'error' => Db::errorShown(\$e)",
+    'Editions.php' => "何も変更していません: ' . Db::errorShown(\$e)",
 ];
 $notSo = array_keys(array_filter($recorded, static fn (string $line, string $file): bool => !str_contains((string) file_get_contents(__DIR__ . '/' . $file), $line), ARRAY_FILTER_USE_BOTH));
-check($notSo === [] && !str_contains((string) file_get_contents(__DIR__ . '/Cron.php'), "'backups: ' . \$e->getMessage()") && !str_contains((string) file_get_contents(__DIR__ . '/Backups.php'), "' . self::firstLine(\$e) . '"), 'low 6: the records take an error\'s words through Db::errorShown: ' . json_encode($notSo));
+check($notSo === [] && !str_contains((string) file_get_contents(__DIR__ . '/Cron.php'), "'backups: ' . \$e->getMessage()") && !str_contains((string) file_get_contents(__DIR__ . '/Backups.php'), "' . self::firstLine(\$e) . '"), 'low 6: the records take an error through Db::errorShown: ' . json_encode($notSo));
+// Every connection MysqlDb makes drops PHP's warnings as it connects (the site's, installCheck's, dropThrowaway's).
+check(substr_count($numberSource, 'set_error_handler(static fn (): bool => true, E_WARNING)') === 3, 'second review, low: the installer\'s check and the throwaway tables\' sweep connect without PHP\'s warnings too');
+// MariaDB reads "\" in a LIKE's pattern as its escape where no ESCAPE is written, NO_BACKSLASH_ESCAPES
+// or not (MySQL then has none, SQLite never): a pattern given as a value, or written with "\", has its ESCAPE.
+$likeLeft = array_values(array_filter([
+    'SELECT id FROM pages WHERE id LIKE ?',
+    'SELECT id FROM pages WHERE id NOT LIKE ? AND id <> ?',
+    "SELECT id FROM pages WHERE id LIKE 'a\\_b'",
+    "SELECT id FROM pages WHERE id LIKE 'data-' || ?",
+    'SELECT COUNT(*) FROM pages WHERE (id LIKE ?)',
+], static fn (string $sql): bool => $edge($sql) !== 'refused'));
+$likeRefused = array_values(array_filter([
+    "SELECT id FROM pages WHERE id LIKE 'part-%' AND id NOT IN (SELECT id FROM deleted_pages) ORDER BY id",
+    "SELECT id FROM pages WHERE id LIKE ? ESCAPE '!' AND id <> ?",
+    "SELECT COUNT(*), COALESCE(SUM(rule LIKE '%:%'), 0) FROM rule_entries",
+    "SELECT id FROM pages WHERE id LIKE 'data-' || ? ESCAPE '!'",
+    "SELECT id FROM pages WHERE id LIKE 'a\\_b' ESCAPE '!'",
+    "SELECT CASE WHEN id LIKE 'a%' THEN 1 ELSE 0 END FROM pages",
+    "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
+], static fn (string $sql): bool => $edge($sql) === 'refused'));
+check($likeLeft === [] && $likeRefused === [], 'MariaDB\'s LIKE: one of a value\'s pattern, or of "\", without ESCAPE refused; a fixed pattern of no "\", or one with ESCAPE, taken: ' . json_encode([$likeLeft, $likeRefused]));
+// Every SQL of the server's code (its string literals, joined where they are joined with ".", anything
+// else between them standing as "__x__"; the reviews' scan-sql.php), as MysqlDb reads it: none
+// refused (LIKE's ESCAPE, a comma of a FROM's list, two statements), no table left unprefixed.
+$scan = ['statements' => 0, 'refused' => [], 'unprefixed' => []];
+$names = implode('|', array_map('preg_quote', [...array_keys(Schema::TABLES), 'sqlite_master']));
+$literal = static function (mixed $t): ?string {
+    if (!is_array($t) || $t[0] !== T_CONSTANT_ENCAPSED_STRING) {
+        return null;
+    }
+    $s = substr($t[1], 1, -1);
+    return $t[1][0] === "'" ? str_replace(["\\'", '\\\\'], ["'", '\\'], $s) : stripcslashes($s);
+};
+foreach (glob(__DIR__ . '/*.php') as $file) {
+    $base = basename($file);
+    if (str_starts_with($base, 'test') || $base === 'MysqlDb.php') {
+        continue;
+    }
+    $tokens = array_values(array_filter(token_get_all((string) file_get_contents($file)), static fn ($t): bool => !(is_array($t) && in_array($t[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true))));
+    $n = count($tokens);
+    for ($i = 0; $i < $n; $i++) {
+        if ($tokens[$i] === '"') {
+            $sql = '';
+            for ($j = $i + 1; $j < $n && $tokens[$j] !== '"'; $j++) {
+                $sql .= is_array($tokens[$j]) && $tokens[$j][0] === T_ENCAPSED_AND_WHITESPACE ? stripcslashes($tokens[$j][1]) : (is_array($tokens[$j]) && in_array($tokens[$j][0], [T_VARIABLE, T_STRING, T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true) ? '"__x__"' : '');
+            }
+        } else {
+            $sql = $literal($tokens[$i]);
+            if ($sql === null) {
+                continue;
+            }
+            $j = $i;
+        }
+        if (preg_match('/^\s*(SELECT|INSERT|UPDATE|DELETE|REPLACE)\b/i', $sql) !== 1) {
+            continue;
+        }
+        // The chain: . operand . operand …, an operand a literal, or anything else up to the next "."
+        $j++;
+        while ($j < $n && $tokens[$j] === '.') {
+            $j++;
+            $piece = $j < $n ? $literal($tokens[$j]) : null;
+            if ($piece !== null) {
+                $sql .= $piece;
+                $j++;
+                continue;
+            }
+            $sql .= '"__x__"';
+            for ($depth = 0; $j < $n; $j++) {
+                $tk = $tokens[$j];
+                if ($tk === '(' || $tk === '[') {
+                    $depth++;
+                } elseif ($tk === ')' || $tk === ']') {
+                    if ($depth-- === 0) {
+                        break;
+                    }
+                } elseif ($depth === 0 && in_array($tk, ['.', ',', ';'], true)) {
+                    break;
+                }
+            }
+        }
+        $i = max($i, $j - 1);
+        $scan['statements']++;
+        try {
+            [$mysql] = MysqlSql::statement($sql, 'pfx_');
+        } catch (\Throwable $e) {
+            $scan['refused'][] = $base . ': ' . MysqlSql::shown($sql) . ' — ' . strtok($e->getMessage(), ':');
+            continue;
+        }
+        $flat = (string) preg_replace('/\s+/', ' ', $mysql);
+        if (preg_match('/\b(?:FROM|JOIN|INTO|UPDATE)\s+"?(' . $names . ')"?(?![A-Za-z0-9_])/i', $flat, $m) === 1
+            || preg_match('/(?<![A-Za-z0-9_."])(' . $names . ')\s*\.\s*"?[a-z_]/i', $flat, $m) === 1) {
+            $scan['unprefixed'][] = $base . ': ' . MysqlSql::shown($flat) . ' [' . $m[1] . ']';
+        }
+    }
+}
+check($scan['statements'] > 500 && $scan['refused'] === [] && $scan['unprefixed'] === [], "every SQL of the server's code ({$scan['statements']}) read for MySQL: none refused, no table left unprefixed: " . json_encode(array_slice([...$scan['refused'], ...$scan['unprefixed']], 0, 5), JSON_UNESCAPED_UNICODE));
 // 7. A prefix of the throwaway ones' form (wgck…, an update's self-check) is never the site's own.
 check(is_string(MysqlDb::problem(['prefix' => 'wgck_'] + $good)) && is_string(MysqlDb::problem(['prefix' => 'wgck0123abcd_'] + $good)) && MysqlDb::problem(['prefix' => 'wgc_'] + $good) === null, 'low 7: a site\'s prefix starting as the self-check\'s throwaway ones (wgck) is refused');
 // settings.php's, as the entry checks it (before a self-check puts its throwaway prefix in): one of the
@@ -926,9 +1046,22 @@ if (!is_string($given) || $given === '') {
     $backslash = thrown(static fn () => $db->query("SELECT 'x\\' AS v")->fetchColumn());
     $odd = "a'b\\c\\";
     check($backslash === null && $db->query("SELECT 'x\\' AS v")->fetchColumn() === 'x\\' && $db->quote($odd) === "'a''b\\c\\'" && $db->query('SELECT ' . $db->quote($odd) . ' AS v')->fetchColumn() === $odd, 'low 2: a backslash is a character in a string, as in SQLite; quote() doubles the quote: ' . json_encode([$backslash, $db->quote($odd)]));
-    // LIKE with no ESCAPE has no escape, as SQLite's: "a\_b" is four characters to match, "a_b" not one
-    // of them (with "\" as the escape, "\_" would be the "_" and it would match).
-    check((int) $db->query("SELECT 'a_b' LIKE 'a\\_b' AS v")->fetchColumn() === 0 && (int) $db->query("SELECT 'a\\_b' LIKE 'a\\_b' AS v")->fetchColumn() === 1, 'low 2: LIKE has no escape but the one ESCAPE names, as in SQLite');
+    // LIKE. With ESCAPE written, the same answers on MySQL and MariaDB as on SQLite: "!" the escape,
+    // "\" a character like any other.
+    $escaped = ["SELECT 'a_b' LIKE 'a!_b' ESCAPE '!' AS v", "SELECT 'axb' LIKE 'a!_b' ESCAPE '!' AS v", "SELECT 'a\\_b' LIKE 'a\\_b' ESCAPE '!' AS v", "SELECT 'a_b' LIKE 'a\\_b' ESCAPE '!' AS v"];
+    $lite = new PDO('sqlite::memory:');
+    $onServer = array_map(static fn (string $sql): int => (int) $db->query($sql)->fetchColumn(), $escaped);
+    $onLite = array_map(static fn (string $sql): int => (int) $lite->query($sql)->fetchColumn(), $escaped);
+    check($onServer === [1, 0, 1, 0] && $onServer === $onLite, 'low 2: LIKE with ESCAPE answers as SQLite does: ' . json_encode([$onServer, $onLite]));
+    // Without ESCAPE they part, with sql_mode as the layer sets it: MySQL then has no escape
+    // (NO_BACKSLASH_ESCAPES), MariaDB keeps "\" as one ("\_" the "_"). The layer refuses those whose
+    // pattern is a value's or has "\" (CI's MariaDB, 2026-12-12; mysql.md §2.3).
+    $mariaDb = MysqlDb::serverOf($db->server())[0];
+    $mode = (string) $raw->query('SELECT @@SESSION.sql_mode')->fetchColumn();
+    $raw->exec("SET SESSION sql_mode = '" . MysqlSql::SQL_MODE . "'");
+    $noEscape = [(int) $raw->query("SELECT 'a_b' LIKE 'a\\_b'")->fetchColumn(), (int) $raw->query("SELECT 'a\\_b' LIKE 'a\\_b'")->fetchColumn()];
+    $raw->exec("SET SESSION sql_mode = '" . $mode . "'");
+    check($noEscape === ($mariaDb ? [1, 0] : [0, 1]) && thrown(static fn () => $db->query("SELECT 'a_b' LIKE 'a\\_b' AS v")) !== null, 'LIKE without ESCAPE: ' . ($mariaDb ? 'MariaDB keeps "\\" as its escape' : 'MySQL has none') . ' ' . json_encode($noEscape) . '; the layer refuses a pattern of "\\" without ESCAPE');
     // Connecting to a host that cannot be looked up: no PHP warning (mysqlnd's names the host); the
     // error's number in what is thrown (low 6).
     $warned = [];
@@ -939,6 +1072,16 @@ if (!is_string($given) || $given === '') {
     $unknownSaid = thrown(static fn () => new MysqlDb(['host' => 'wge-no-such-host.invalid'] + $settings, 3));
     restore_error_handler();
     check($unknownSaid !== null && $warned === [] && MysqlDb::errorNumberIn($unknownSaid) >= 2000 && !str_contains(Db::errorShown($unknownSaid), 'wge-no-such-host'), 'low 6: a host that cannot be looked up: no warning naming it, the number thrown: ' . json_encode([$warned, Db::errorShown((string) $unknownSaid)]));
+    // … nor from the installer's check, nor the sweep of an update's throwaway tables (the second review's low).
+    $warned = [];
+    set_error_handler(static function (int $level, string $message) use (&$warned): bool {
+        $warned[] = $message;
+        return true;
+    });
+    $checked = MysqlDb::installCheck(['host' => 'wge-no-such-host.invalid'] + $settings, 3);
+    $swept = MysqlDb::dropThrowaway(['host' => 'wge-no-such-host.invalid'] + $settings, 'wgck0123abcd_');
+    restore_error_handler();
+    check(($checked['ok'] ?? null) === false && $swept === false && $warned === [], 'second review, low: the installer\'s check and the sweep, to a host that cannot be looked up: no warning naming it: ' . json_encode([$checked, $warned]));
     $opened = (new \ReflectionMethod(MysqlDb::class, 'options'))->invoke(null, $settings);
     check(($opened[PDO::MYSQL_ATTR_MULTI_STATEMENTS] ?? null) === false && ($opened[PDO::ATTR_TIMEOUT] ?? null) === MysqlDb::CONNECT_SECONDS, 'low 3, 4: the connection takes one statement a string, and connecting is bounded');
     $silentPort = (static function (): int {

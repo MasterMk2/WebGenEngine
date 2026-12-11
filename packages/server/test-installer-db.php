@@ -305,6 +305,8 @@ foreach ($wrong as $reason => $cases) {
         check($status === 400 && ($got['reason'] ?? '') === $reason && !is_file("{$homeT}/settings.php"), "T: " . json_encode($case) . " is refused as {$reason} ({$status} " . ($got['reason'] ?? '') . ': ' . ($got['message'] ?? '') . ')');
     }
 }
+// The installer runs alone (PHP 7.0, no MysqlDb loaded before the check): its stem written out, the same as MysqlDb's.
+check(str_contains((string) file_get_contents(__DIR__ . '/../../tools/installer.php'), "strncmp(\$prefix, '" . \WebGenEngine\Server\MysqlDb::THROWAWAY_STEM . "', " . strlen(\WebGenEngine\Server\MysqlDb::THROWAWAY_STEM) . ') === 0'), 'the installer refuses the throwaway prefixes\' stem as MysqlDb names it (THROWAWAY_STEM)');
 [, $got] = step($urlT, ['do' => 'configure', 'database' => ['host' => 'db.example.com:3306'] + $fields], $browserT);
 check(str_contains((string) ($got['message'] ?? ''), '「ポート」'), 'T: a host with a port says where the port goes');
 // A server that takes the connection and then says nothing: the check gives up within its own
