@@ -732,6 +732,27 @@ test('words in their places around a line break, a strong of its own words and a
   assert.equal(old.report.find((l) => l.code === 'words-order' && l.area === 'top').keys.length, 2);
 });
 
+test('a sidebar\'s words (E2b) in their places too; measured before texts, as before', () => {
+  const c = cases.find((x) => x.dir === 'classic-theme/left-sidebar');
+  // The text widget's paragraph, on every page measured: "Open <strong>10:00</strong> to 19:00".
+  const hours = (n) => {
+    if (!String(n.cls ?? '').split(' ').includes('textwidget')) return;
+    const p = n.kids[0];
+    p.texts = [{ at: 0, text: 'Open ' }, { at: 1, text: ' to 19:00' }];
+    p.text = 'Open to 19:00';
+    p.kids = [{ key: `${p.key}/0`, tag: 'strong', rect: { ...p.rect, w: 40 }, s: { display: 'inline' }, text: '10:00' }];
+  };
+  const d = stripped(load(c), hours);
+  const line = (r) => r.sidebars.map((s) => s.source).join('\n').split('\n').find((l) => l.includes('19:00'))?.trim();
+  const r = inferClassicTheme(d, opts);
+  assert.equal(line(r), '<Text size="sm">Open <Strong>10:00</Strong> to 19:00</Text>');
+  assert.deepEqual(ORDER(r), []);
+  layoutsHold(r);
+  const old = inferClassicTheme(stripped(d, (n) => delete n.texts), opts);
+  assert.equal(line(old), '<Text size="sm">Open to 19:00 <Strong>10:00</Strong></Text>');
+  assert.deepEqual(ORDER(old), ['sidebar']);
+});
+
 test('a button\'s words, "<strong>Free</strong> trial": in their places; measured before texts, its own first (as before)', () => {
   const data = load(P0);
   const d = plain(data);
