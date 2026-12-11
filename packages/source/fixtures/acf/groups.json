@@ -1,0 +1,218 @@
+{
+  "version": 1,
+  "plugin": "6.8.13",
+  "groups": [
+    {
+      "key": "group_prod",
+      "title": "商品の項目",
+      "fields": [
+        { "key": "field_prod_catch", "label": "キャッチコピー", "name": "catch", "type": "text", "instructions": "一覧に表示する\n短い文", "required": 0, "maxlength": "" },
+        { "key": "field_prod_notes", "label": "注意書き", "name": "notes", "type": "textarea", "instructions": "", "required": 0 },
+        { "key": "field_prod_price", "label": "価格", "name": "price", "type": "number", "instructions": "税込みの円", "required": 1, "min": 0, "max": "", "step": "" },
+        { "key": "field_prod_rating", "label": "評価", "name": "rating", "type": "range", "instructions": "", "required": 0, "min": 0, "max": 5, "step": "0.5" },
+        { "key": "field_prod_maker", "label": "メーカーのサイト", "name": "maker_site", "type": "url", "instructions": "", "required": 0 },
+        { "key": "field_prod_secret", "label": "管理用のパスワード", "name": "secret", "type": "password", "instructions": "", "required": 0 },
+        { "key": "field_prod_photo", "label": "写真", "name": "photo", "type": "image", "instructions": "", "required": 0, "return_format": "array" },
+        { "key": "field_prod_manual", "label": "説明書（PDF）", "name": "manual", "type": "file", "instructions": "", "required": 0 },
+        { "key": "field_prod_detail", "label": "詳しい説明", "name": "detail", "type": "wysiwyg", "instructions": "", "required": 0 },
+        { "key": "field_prod_video", "label": "紹介動画", "name": "video", "type": "oembed", "instructions": "", "required": 0 },
+        { "key": "field_prod_photos", "label": "写真の一覧", "name": "photos", "type": "gallery", "instructions": "", "required": 0 },
+        { "key": "field_prod_size", "label": "サイズ", "name": "size", "type": "select", "instructions": "", "required": 0, "choices": { "s": "小", "m": "中", "l": "大", "xl": "特大" }, "multiple": 0 },
+        { "key": "field_prod_colors", "label": "色", "name": "colors", "type": "select", "instructions": "", "required": 0, "choices": ["赤", "青", "緑"], "multiple": 1 },
+        { "key": "field_prod_options", "label": "対応", "name": "options", "type": "checkbox", "instructions": "", "required": 0, "choices": { "gift": "ギフト対応", "eco": "エコ包装" }, "allow_custom": 1 },
+        { "key": "field_prod_condition", "label": "状態", "name": "condition", "type": "radio", "instructions": "", "required": 0, "choices": { "new": "新品", "used": "中古" }, "other_choice": 1, "save_other_choice": 0 },
+        { "key": "field_prod_align", "label": "向き", "name": "align", "type": "button_group", "instructions": "", "required": 0, "choices": { "left": "左", "right": "右" } },
+        { "key": "field_prod_stock", "label": "在庫", "name": "in_stock", "type": "true_false", "instructions": "", "required": 0, "ui": 1, "ui_on_text": "あり", "ui_off_text": "なし" },
+        { "key": "field_prod_buy", "label": "購入ページ", "name": "buy_link", "type": "link", "instructions": "", "required": 0, "return_format": "array" },
+        { "key": "field_prod_shop", "label": "取扱店", "name": "shop", "type": "post_object", "instructions": "", "required": 0, "post_type": ["shop"], "multiple": 0, "return_format": "object" },
+        { "key": "field_prod_guide", "label": "案内ページ", "name": "guide_page", "type": "page_link", "instructions": "", "required": 0, "post_type": ["page"], "multiple": 0, "allow_archives": 1 },
+        { "key": "field_prod_related", "label": "関連商品", "name": "related", "type": "relationship", "instructions": "", "required": 0, "post_type": ["product"], "max": "" },
+        { "key": "field_prod_tags", "label": "追加の分類", "name": "tags_extra", "type": "taxonomy", "instructions": "", "required": 0, "taxonomy": "product_tag", "field_type": "checkbox", "save_terms": 0, "load_terms": 0 },
+        { "key": "field_prod_owner", "label": "担当者", "name": "owner", "type": "user", "instructions": "", "required": 0, "multiple": 0 },
+        { "key": "field_prod_release", "label": "発売日", "name": "release", "type": "date_picker", "instructions": "", "required": 0, "display_format": "Y/m/d", "return_format": "Ymd" },
+        { "key": "field_prod_sale", "label": "セールの開始", "name": "sale_start", "type": "date_time_picker", "instructions": "", "required": 0 },
+        { "key": "field_prod_open", "label": "受付の開始時刻", "name": "open_time", "type": "time_picker", "instructions": "", "required": 0 },
+        { "key": "field_prod_color", "label": "テーマの色", "name": "theme_color", "type": "color_picker", "instructions": "", "required": 0 },
+        { "key": "field_prod_icon", "label": "アイコン", "name": "icon", "type": "icon_picker", "instructions": "", "required": 0 },
+        { "key": "field_prod_msg", "label": "入力の案内", "name": "", "type": "message", "instructions": "", "required": 0, "message": "写真は横長で" },
+        { "key": "field_prod_acc", "label": "詳しい設定", "name": "", "type": "accordion", "instructions": "", "required": 0 },
+        { "key": "field_prod_tab", "label": "仕様", "name": "", "type": "tab", "instructions": "", "required": 0 },
+        {
+          "key": "field_prod_specs",
+          "label": "仕様",
+          "name": "specs",
+          "type": "group",
+          "instructions": "",
+          "required": 0,
+          "layout": "block",
+          "sub_fields": [
+            { "key": "field_prod_specs_size", "label": "大きさ", "name": "size", "type": "text", "instructions": "", "required": 0, "conditional_logic": [[{ "field": "field_prod_size", "operator": "!=empty" }]] },
+            { "key": "field_prod_specs_origin", "label": "産地", "name": "origin", "type": "select", "instructions": "", "required": 0, "choices": ["国内", "海外"], "multiple": 0 },
+            {
+              "key": "field_prod_specs_inner",
+              "label": "素材",
+              "name": "inner",
+              "type": "group",
+              "instructions": "",
+              "required": 0,
+              "sub_fields": [
+                { "key": "field_prod_specs_inner_main", "label": "主な素材", "name": "material", "type": "text", "instructions": "", "required": 0 }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "field_prod_faq",
+          "label": "よくある質問",
+          "name": "faq",
+          "type": "repeater",
+          "instructions": "",
+          "required": 0,
+          "sub_fields": [
+            { "key": "field_prod_faq_q", "label": "質問", "name": "q", "type": "text", "instructions": "", "required": 0 },
+            { "key": "field_prod_faq_a", "label": "答え", "name": "a", "type": "textarea", "instructions": "", "required": 0 }
+          ]
+        },
+        {
+          "key": "field_prod_blocks",
+          "label": "自由な区画",
+          "name": "blocks",
+          "type": "flexible_content",
+          "instructions": "",
+          "required": 0,
+          "layouts": {
+            "layout_prod_heading": { "key": "layout_prod_heading", "name": "heading", "label": "見出し", "display": "block", "sub_fields": [{ "key": "field_prod_blocks_h", "label": "見出し", "name": "text", "type": "text", "instructions": "", "required": 0 }] },
+            "layout_prod_photo": { "key": "layout_prod_photo", "name": "photo", "label": "写真", "display": "block", "sub_fields": [{ "key": "field_prod_blocks_p", "label": "写真", "name": "image", "type": "image", "instructions": "", "required": 0 }] }
+          }
+        },
+        { "key": "field_prod_clone", "label": "共通の項目", "name": "common", "type": "clone", "instructions": "", "required": 0, "clone": ["group_common"], "display": "seamless" }
+      ],
+      "location": [[{ "param": "post_type", "operator": "==", "value": "product" }]],
+      "menu_order": 0,
+      "active": true
+    },
+    {
+      "key": "group_shop",
+      "title": "店舗の項目",
+      "fields": [
+        { "key": "field_shop_map", "label": "地図", "name": "map", "type": "google_map", "instructions": "", "required": 0 },
+        { "key": "field_shop_mail", "label": "メール", "name": "mail", "type": "email", "instructions": "", "required": 0 },
+        { "key": "field_shop_tel", "label": "電話番号", "name": "tel", "type": "text", "instructions": "", "required": 0 },
+        { "key": "field_shop_featured", "label": "おすすめの商品", "name": "featured", "type": "post_object", "instructions": "", "required": 0, "post_type": "product", "multiple": 0 },
+        { "key": "field_shop_seats", "label": "席の数", "name": "seats", "type": "number", "instructions": "", "required": 0, "step": "1" }
+      ],
+      "location": [[{ "param": "post_type", "operator": "==", "value": "shop" }]],
+      "menu_order": 0,
+      "active": true
+    },
+    {
+      "key": "group_post",
+      "title": "記事の追加情報",
+      "fields": [
+        { "key": "field_post_sub", "label": "サブタイトル", "name": "subtitle", "type": "text", "instructions": "", "required": 0 },
+        { "key": "field_post_pick", "label": "おすすめ", "name": "featured", "type": "true_false", "instructions": "", "required": 0 },
+        { "key": "field_post_mail", "label": "連絡先", "name": "contact_mail", "type": "email", "instructions": "", "required": 0 },
+        { "key": "field_post_hero", "label": "大きな画像", "name": "hero", "type": "image", "instructions": "", "required": 0 },
+        { "key": "field_post_mood", "label": "雰囲気", "name": "mood", "type": "select", "instructions": "", "required": 0, "choices": { "calm": "落ち着いた", "pop": "にぎやか" } },
+        { "key": "field_post_aside", "label": "補足", "name": "aside", "type": "wysiwyg", "instructions": "", "required": 0 }
+      ],
+      "location": [
+        [{ "param": "post_type", "operator": "==", "value": "post" }],
+        [{ "param": "page_template", "operator": "==", "value": "templates/wide.php" }]
+      ],
+      "menu_order": 0,
+      "active": true
+    },
+    {
+      "key": "group_user",
+      "title": "ユーザーの追加情報",
+      "fields": [{ "key": "field_user_kana", "label": "ふりがな", "name": "kana", "type": "text", "instructions": "", "required": 0 }],
+      "location": [[{ "param": "user_form", "operator": "==", "value": "all" }]],
+      "menu_order": 0,
+      "active": true
+    },
+    {
+      "key": "group_notpost",
+      "title": "記事以外",
+      "fields": [{ "key": "field_notpost_x", "label": "メモ", "name": "memo", "type": "text", "instructions": "", "required": 0 }],
+      "location": [[{ "param": "post_type", "operator": "!=", "value": "post" }]],
+      "menu_order": 0,
+      "active": true
+    },
+    {
+      "key": "group_event",
+      "title": "イベントの項目",
+      "fields": [
+        { "key": "field_event_day", "label": "開催日", "name": "day", "type": "date_picker", "instructions": "", "required": 1 },
+        { "key": "field_event_place", "label": "会場", "name": "place", "type": "text", "instructions": "", "required": 0 },
+        { "key": "field_event_area", "label": "地域", "name": "area", "type": "taxonomy", "instructions": "", "required": 0, "taxonomy": "event_area", "field_type": "select" }
+      ],
+      "location": [[{ "param": "post_type", "operator": "==", "value": "event" }, { "param": "current_user_role", "operator": "==", "value": "administrator" }]],
+      "menu_order": 0,
+      "active": true
+    },
+    {
+      "key": "group_common",
+      "title": "商品とイベントの共通",
+      "fields": [{ "key": "field_common_memo", "label": "共通メモ", "name": "memo", "type": "text", "instructions": "", "required": 0 }],
+      "location": [
+        [{ "param": "post_type", "operator": "==", "value": "product" }],
+        [{ "param": "post_type", "operator": "==", "value": "event" }]
+      ],
+      "menu_order": 5,
+      "active": true
+    },
+    {
+      "key": "group_options",
+      "title": "サイト全体の設定",
+      "fields": [{ "key": "field_options_notice", "label": "お知らせ", "name": "notice", "type": "text", "instructions": "", "required": 0 }],
+      "location": [[{ "param": "options_page", "operator": "==", "value": "acf-options-site" }]],
+      "menu_order": 0,
+      "active": true
+    },
+    {
+      "key": "group_off",
+      "title": "使っていない項目",
+      "fields": [{ "key": "field_off_x", "label": "古いメモ", "name": "old_memo", "type": "text", "instructions": "", "required": 0 }],
+      "location": [[{ "param": "post_type", "operator": "==", "value": "product" }]],
+      "menu_order": 0,
+      "active": false
+    },
+    {
+      "key": "group_unknown_rule",
+      "title": "独自の条件",
+      "fields": [{ "key": "field_unknown_extra", "label": "追加", "name": "extra", "type": "text", "instructions": "", "required": 0 }],
+      "location": [[{ "param": "post_type", "operator": "==", "value": "event" }, { "param": "plugin_rule", "operator": "==", "value": "x" }]],
+      "menu_order": 9,
+      "active": true
+    },
+    {
+      "key": "group_order",
+      "title": "注文の項目",
+      "fields": [{ "key": "field_order_note", "label": "注文のメモ", "name": "order_note", "type": "text", "instructions": "", "required": 0 }],
+      "location": [[{ "param": "post_type", "operator": "==", "value": "shop_order" }]],
+      "menu_order": 0,
+      "active": true
+    }
+  ],
+  "postTypes": [
+    {
+      "key": "post_type_event",
+      "title": "イベント",
+      "post_type": "event",
+      "labels": { "name": "イベント", "singular_name": "イベント" },
+      "public": true,
+      "has_archive": true,
+      "has_archive_slug": "events"
+    }
+  ],
+  "taxonomies": [
+    {
+      "key": "taxonomy_event_area",
+      "title": "地域",
+      "taxonomy": "event_area",
+      "labels": { "name": "地域", "singular_name": "地域" },
+      "object_type": ["event"]
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+[
+  [
+    { "type": "post", "count": 3, "bodies": 3, "images": 1, "metaKeys": ["subtitle", "_subtitle", "featured", "_featured", "_thumbnail_id"], "fields": { "field_post_sub": { "longest": 40, "notInt": 1 } } },
+    { "type": "page", "count": 2, "bodies": 2, "images": 0, "metaKeys": ["_wp_page_template"] },
+    {
+      "type": "product",
+      "count": 12,
+      "bodies": 10,
+      "images": 3,
+      "metaKeys": ["catch", "_catch", "price", "_price", "specs_size", "_specs_size", "faq", "_faq", "faq_0_q", "_faq_0_q"],
+      "taxonomies": [{ "taxonomy": "product_cat", "label": "商品カテゴリー", "terms": ["靴", "鞄", "帽子"], "most": 1 }],
+      "fields": {
+        "field_prod_catch": { "longest": 120, "notInt": 12 },
+        "field_prod_notes": { "longest": 6000, "notInt": 12 },
+        "field_prod_price": { "longest": 5, "notInt": 0 },
+        "field_prod_rating": { "longest": 3, "notInt": 4 }
+      }
+    },
+    { "type": "attachment", "count": 20 },
+    { "type": "nav_menu_item", "count": 5 },
+    { "type": "shop_order", "count": 40, "bodies": 0, "images": 0, "metaKeys": ["_billing_email", "_billing_phone", "_billing_address_1", "_order_total"] },
+    { "type": "wp_block", "count": 1 }
+  ],
+  [
+    { "type": "product", "count": 3, "bodies": 0, "images": 0, "metaKeys": ["catch", "_catch", "price", "_price"], "fields": { "field_prod_catch": { "longest": 80, "notInt": 3 }, "field_prod_price": { "longest": 4, "notInt": 0 } } },
+    { "type": "shop", "count": 3, "bodies": 0, "images": 0, "metaKeys": ["map", "_map", "mail", "_mail", "tel", "_tel", "seats", "_seats"], "fields": { "field_shop_seats": { "longest": 2, "notInt": 0 } } },
+    { "type": "event", "count": 5, "bodies": 5, "images": 0, "taxonomies": [{ "taxonomy": "event_area", "terms": ["北地区", "南地区"], "most": 1 }] },
+    { "type": "staff", "count": 4, "bodies": 4, "images": 4, "label": "スタッフ", "metaKeys": ["position", "_edit_last"] },
+    { "type": "flamingo_inbound", "count": 7, "bodies": 7, "images": 0, "metaKeys": ["_subject", "_from"] },
+    { "type": "wpcf7_contact_form", "count": 1 },
+    { "type": "wp_navigation", "count": 1 },
+    { "type": "acf-field-group", "count": 11 }
+  ]
+]
