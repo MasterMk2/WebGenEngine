@@ -628,6 +628,20 @@ final class PluginFiles
                 $out[] = "ルール「{$manifest['rules'][$i]['label']}」：{$p['message']}。";
             }
         }
+        // A condition that reads an e-mail address or a telephone number field: never copied, yet read
+        // (which rule runs may tell some of it; the review of ⑤b, 7).
+        foreach ($manifest['rules'] as $rule) {
+            $said = [];
+            foreach ($rule['if']['all'] ?? $rule['if']['any'] ?? [] as $c) {
+                foreach ($fields[$rule['on']['form']] ?? [] as $f) {
+                    if ($f['name'] === $c['field'] && in_array($f['type'], FormRules::PRIVATE, true) && !isset($said[$f['name']])) {
+                        $said[$f['name']] = true;
+                        $what = $f['type'] === 'email' ? 'メールアドレス' : '電話番号';
+                        $out[] = "ルール「{$rule['label']}」：条件で、{$what}の欄「{$f['label']}」の内容を読みます（データにはコピーしません）。";
+                    }
+                }
+            }
+        }
         return $out;
     }
 

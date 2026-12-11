@@ -1463,7 +1463,8 @@ $rManyForms = new Forms($rDb, $format, $plain, $rSite, 'https://example.com/', $
 $entriesBefore = count($rEntries());
 $rManyForms->receive('apply', 'apply', http_build_query($applicant), ['content-type' => 'application/x-www-form-urlencoded']);
 $states = array_count_values(array_map(static fn (array $r): string => $r['state'] . ':' . ($r['reason'] ?? ''), $rRuns($rNewest())));
-check(count($rEntries()) === $entriesBefore + 10 && $states === ['ok:' => 10, 'skipped:too-many' => 2] && array_column(array_slice($rRuns($rNewest()), 10), 'rule') === ['many-4', 'many-4'], 'ten actions a message at most: ten drafts, the last two not run, recorded so: ' . json_encode($states));
+// Past them nothing more is looked at, and what was not run is one row (the review of ⑤b, 6: 1,500 rows a message before).
+check(count($rEntries()) === $entriesBefore + 10 && $states === ['ok:' => 10, 'skipped:too-many' => 1] && array_column(array_slice($rRuns($rNewest()), 10), 'rule') === ['many-4'], 'ten actions a message at most: ten drafts, the rest not run, recorded in one row: ' . json_encode($states));
 $rSave([$stall, $food]);
 
 // A rule never runs inside another: a message taken while a rule runs (here, from its draft) is told of
@@ -1851,7 +1852,63 @@ $psl = $psSite('plugin-rules-limit', ['entriesPerHour' => 1]);
 $clock += 600_001;
 ($psl->send)($applicant);
 check($psRan($psl) === ['own entry ok', 'notes:keep entry failed limit-hour'] && count(($psl->drafts)()) === 1, 'one draft an hour (here): the site\'s is made, the plugin\'s refused: ' . json_encode($psRan($psl)));
-$ps = $psl = null;
+
+// The review of ⑤b (中-1, PoC D5・F2・G2): the drafts made in a data type that is gone (its plugin turned off
+// or deleted) cannot be seen nor deleted, so they are not counted as not looked at: the site's own rule
+// makes its drafts again. Back on, they are seen and counted again.
+// (As PoC G2: the site's own rule makes them in the plugin's type, out of the plugins' share; a plugin's
+// own rule in its own type, PoC D5, is counted the same way.)
+$psZz = ['id' => 'zz', 'label' => '名簿', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]];
+$psu = $psSite('plugin-rules-unseen', ['entries' => 3]);
+($psu->put)('plugins', 'roster', ['name' => '名簿', 'permissions' => ['data-types'], 'types' => [$psZz]]);
+($psu->enable)('roster', ['data-types']);
+($psu->write)([
+    ['id' => 'roster', 'label' => '名簿に', 'on' => ['form' => 'apply'], 'if' => ['all' => [['field' => 'kind', 'is' => 'equals', 'value' => '模擬店']]], 'do' => [['action' => 'entry', 'type' => 'zz', 'map' => ['name' => 'name']]]],
+    ['id' => 'own', 'label' => 'サイトの下書き', 'on' => ['form' => 'apply'], 'if' => ['all' => [['field' => 'kind', 'is' => 'equals', 'value' => '展示']]], 'do' => [['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'name']]]],
+]);
+foreach (range(1, 3) as $n) {
+    $clock += 600_001;
+    ($psu->send)(['name' => "名簿 {$n}"] + $applicant);
+}
+[, $psList] = $psu->api->handle('GET', '/api/plugins', '', ['host' => $host]);
+check((array_column($psList['plugins'] ?? [], 'ruleDrafts', 'id')['roster'] ?? null) === 3, 'the list says how many drafts the rules left in its types not looked at yet, to say before it is turned off: ' . json_encode(array_column($psList['plugins'] ?? [], 'ruleDrafts', 'id')));
+$call($psu->api, '/api/plugins/roster/disable', []);
+($psu->open)();
+[, $psList] = $psu->api->handle('GET', '/api/plugins', '', ['host' => $host]);
+check((array_column($psList['plugins'] ?? [], 'ruleDrafts', 'id')['roster'] ?? null) === 3 && count(array_filter($psList['plugins'] ?? [], static fn (array $p): bool => isset($p['ruleDrafts']))) === 1, 'and still when it is off (they are kept, seen again when it is on); none on a plugin without such drafts');
+[, $psShown] = $psu->rules->manage('GET', '/api/rules', '', $psu->forms->publishedForms());
+$clock += 600_001;
+($psu->send)(['kind' => '展示'] + $applicant);
+check(count(($psu->drafts)()) === 4 && ($psShown['unseen'] ?? null) === 0 && $psRan($psu) === ['own entry ok'], 'the plugin turned off: its type\'s three drafts are not counted, the site\'s rule makes its draft: ' . json_encode([$psShown['unseen'] ?? null, $psRan($psu)]));
+($psu->enable)('roster', ['data-types']);
+[, $psShown] = $psu->rules->manage('GET', '/api/rules', '', $psu->forms->publishedForms());
+$clock += 600_001;
+($psu->send)(['kind' => '展示'] + $applicant);
+check(($psShown['unseen'] ?? null) === 4 && $psRan($psu) === ['own entry failed limit-all'], 'on again: they are counted again (4 of 3), and the next is refused: ' . json_encode([$psShown['unseen'] ?? null, $psRan($psu)]));
+
+// The review of ⑤b (低-3, PoC D2): the plugins' rules may take half of each of the drafts' limits at most, so
+// a plugin's rule that meets every message never leaves the site's own rules none.
+$psh = $psSite('plugin-rules-share', ['entriesPerHour' => 5]);
+($psh->put)('plugins', 'greedy', ['name' => '全部を下書きに', 'permissions' => ['rule-entries'], 'rules' => [['id' => 'all', 'label' => 'すべて', 'on' => ['form' => 'apply'], 'do' => array_fill(0, 3, ['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'name']])]]]);
+($psh->enable)('greedy', ['rule-entries']);
+($psh->write)([['id' => 'own', 'label' => '展示の申し込み', 'on' => ['form' => 'apply'], 'if' => ['all' => [['field' => 'kind', 'is' => 'equals', 'value' => '展示']]], 'do' => [['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'name']]]]]);
+$psShare = [];
+foreach (['模擬店', '模擬店', '展示'] as $kind) {
+    $clock += 1_000;
+    ($psh->send)(['kind' => $kind] + $applicant);
+    $psShare[] = $psRan($psh);
+}
+check($psShare[0] === ['greedy:all entry ok', 'greedy:all entry ok', 'greedy:all entry failed limit-hour'] && $psShare[1] === array_fill(0, 3, 'greedy:all entry failed limit-hour') && ($psShare[2][0] ?? null) === 'own entry ok' && count(($psh->drafts)()) === 3,
+    'a plugin\'s rules take two of the hour\'s five (half), the site\'s rule still makes its draft: ' . json_encode($psShare));
+
+// The review of ⑤b (6, PoC E2): of the notices not sent, one e-mail being sent already, one row a message.
+$psw = $psSite('plugin-rules-wide');
+($psw->put)('plugins', 'wide', ['name' => '多くの通知', 'permissions' => ['rule-mail'], 'rules' => array_map(static fn (int $n): array => ['id' => "tell-{$n}", 'label' => "通知 {$n}", 'on' => ['form' => 'apply'], 'do' => [['action' => 'notify', 'subject' => "通知 {$n}"]]], range(1, 6))]);
+($psw->enable)('wide', ['rule-mail']);
+$clock += 600_001;
+($psw->send)($applicant);
+check($psRan($psw) === ['wide:tell-2 notify skipped one-mail', 'wide:tell-1 notify ok'], 'six notices that meet: one sent, the rest one row: ' . json_encode($psRan($psw)));
+$ps = $psl = $psu = $psh = $psw = null;
 
 removeTree($tmp);
 if (is_file($audit)) {

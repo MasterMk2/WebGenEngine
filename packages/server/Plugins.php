@@ -38,6 +38,12 @@ final class Plugins
     private const RULE_RIGHTS = ['notify' => 'rule-mail', 'entry' => 'rule-entries'];
     /** Why a plugin with rules does not read where rules are not read (behind a front, router.php: no forms there). */
     private const NO_RULES_HERE = 'この置き方では、ルールを持つプラグインは使えません';
+    /**
+     * What may never be in the words a plugin shows before it is approved (its name and description, a
+     * rule's label, subject and a condition's value; the review of ⑤b, 低-1): what turns or hides the text
+     * around it (the bidi controls), C1 controls, and the line and paragraph separators.
+     */
+    private const SPOOF = '/[\x{0080}-\x{009F}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{2028}\x{2029}\x{FFF9}-\x{FFFB}]/u';
     /** A script is a file in the plugin's own folder (no folders below it), run on the pages it is for. */
     private const SCRIPT_FILE = '/^[a-z0-9][a-z0-9_-]{0,63}\.js$/D';
     /** Which pages a script goes in: those with a list of data, those with a menu that folds (plugins.md §8). */
@@ -69,7 +75,8 @@ final class Plugins
         'parts' => 'ページに置ける共通パーツを追加します。共通パーツはこのサイトの部品（見出し・文章・ボタン・画像など）を組み合わせたもので、スクリプトは含みません。共通パーツが使う画像は、サイトの画像に追加されます。ほかのサイトの画像や埋め込みを表示したり、ほかのサイトへリンクしたりすることがあります',
         // The rules (nocode-plugins.md §5.9): they attach to the site's forms by their names, as a site's own rule does.
         'rule-mail' => 'このサイトのフォームが送信されたとき、ルールの条件に合えば、管理者が決めた宛先（お問い合わせの通知の設定の宛先）にメールで知らせます。宛先はプラグインでは決められません。件名と、含める欄はプラグインが決め、その送信では組み込みの通知の代わりになります（1 回の送信でメールは 1 通まで。サイトのルールが先です）。お問い合わせのメール通知がオフでも送信します。内容を含めるかは通知の設定に従います',
-        'rule-entries' => 'このサイトのフォームが送信されたとき、ルールの条件に合えば、送信内容からデータの下書きを作成します。公開はしません。メールアドレスと電話番号の欄はコピーしません。コピーした内容は、データを編集できるすべての人（書き手を含む）に表示され、変更履歴・バックアップ・サイトのエクスポートにも残ります',
+        // As the rules screen says it (rules-core.mjs's PRIVACY_NOTE; the review of ⑤b, 低-4), and the limits shared (低-3).
+        'rule-entries' => 'このサイトのフォームが送信されたとき、ルールの条件に合えば、送信内容からデータの下書きを作成します。公開はしません。メールアドレスと電話番号の入力形式の欄はコピーしませんが、ほかの欄（1 行の文字・複数行の文字など）に書かれたメールアドレスや電話番号、氏名はそのままコピーされます。コピーした内容は、データを編集できるすべての人（書き手を含む）に表示され、変更履歴・バックアップ・サイトのエクスポートにも残ります。下書きの数の上限（1 時間・1 日・未確認の全体）はサイトのルールと共有し、プラグインのルールが使えるのはそれぞれの半分までです',
     ];
 
     /**
@@ -496,6 +503,11 @@ final class Plugins
         if (($m['id'] ?? null) !== $folder) {
             return ['id', "フォルダの名前（{$folder}）と同じにしてください"];
         }
+        foreach (['name' => true, 'description' => false] as $key => $needed) {
+            if (($needed || array_key_exists($key, $m)) && is_string($m[$key] ?? null) && ($problem = self::wordsProblem($m[$key])) !== null) {
+                return [$key, $problem];
+            }
+        }
         if (!self::oneLine($m['name'] ?? null, self::MAX_NAME)) {
             return ['name', '1 行で ' . self::MAX_NAME . ' 文字までにしてください'];
         }
@@ -660,7 +672,47 @@ final class Plugins
             return ['rules', self::NO_RULES_HERE];
         }
         $problem = FormRules::checkEach($raw, 'rules');
-        return $problem === null ? null : [$problem['at'], $problem['message']];
+        if ($problem !== null) {
+            return [$problem['at'], $problem['message']];
+        }
+        // The words of the rules an admin reads before approving them: never one that can pass for other
+        // words (the review of ⑤b, 低-1). Only here: rules.json, written by the site's own admins, is as it was.
+        foreach ($raw as $i => $rule) {
+            $words = ["rules[{$i}].label" => $rule->label];
+            foreach (['all', 'any'] as $how) {
+                foreach (isset($rule->if) && is_array($rule->if->{$how} ?? null) ? $rule->if->{$how} : [] as $j => $c) {
+                    if (isset($c->value)) {
+                        $words["rules[{$i}].if.{$how}[{$j}].value"] = $c->value;
+                    }
+                }
+            }
+            foreach ($rule->do as $k => $action) {
+                if (isset($action->subject)) {
+                    $words["rules[{$i}].do[{$k}].subject"] = $action->subject;
+                }
+            }
+            foreach ($words as $at => $word) {
+                if (($bad = self::wordsProblem((string) $word)) !== null) {
+                    return [$at, $bad];
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * What is wrong with words a plugin shows before it is approved (SPOOF), or null: a character that
+     * turns or hides the words around it, or nothing that can be seen (spaces, zero widths, the BOM only).
+     */
+    private static function wordsProblem(string $s): ?string
+    {
+        if (preg_match(self::SPOOF, $s) === 1) {
+            return '書字方向を変える制御文字、改行に当たる文字、C1 制御文字は使えません';
+        }
+        if (preg_match('/^[\p{Z}\p{Cf}\s]*$/uD', $s) === 1) {
+            return '見える文字を含めてください';
+        }
+        return null;
     }
 
     /**
@@ -1144,6 +1196,8 @@ final class Plugins
         foreach ($this->base as $t) {
             $from[$t['id']] = 'types.json';
         }
+        // Which plugin took each type (a rule's draft says whose type it goes in).
+        $typeOwner = [];
         $partFrom = [];
         $anyParts = array_filter($found, static fn (array $p): bool => ($p['parts'] ?? []) !== []) !== [];
         foreach ($anyParts ? $this->siteParts() : [] as $name) {
@@ -1221,6 +1275,7 @@ final class Plugins
             }
             foreach ($m['types'] ?? [] as $t) {
                 $from[$t['id']] = "プラグイン「{$m['name']}」";
+                $typeOwner[$t['id']] = ['id' => $p['id'], 'name' => $m['name']];
             }
             $types = array_merge($types, $m['types'] ?? []);
             foreach ($m['scripts'] ?? [] as $s) {
@@ -1240,15 +1295,20 @@ final class Plugins
             }
             $list[$p['id']] = $row + ['state' => 'on'];
         }
-        // A rule's draft is said with its data type's name: the site's as resolved, else the plugin's own.
+        // A rule's draft is said with its data type's name and whose it is (the review of ⑤b, 低-2): the
+        // site's (types.json) or a plugin's as resolved, this plugin's own ("self"), or another plugin's.
         $labels = array_column($types, 'label', 'id');
         foreach ($declared as $id => $own) {
             $labelOf = $labels + array_column($own, 'label', 'id');
             foreach ($list[$id]['rules'] as $i => $rule) {
                 foreach ($rule['do'] as $k => $a) {
-                    if ($a['action'] === 'entry' && isset($labelOf[$a['type']])) {
-                        $list[$id]['rules'][$i]['do'][$k]['typeLabel'] = $labelOf[$a['type']];
+                    if ($a['action'] !== 'entry' || !isset($labelOf[$a['type']])) {
+                        continue;
                     }
+                    $owner = $typeOwner[$a['type']] ?? null;
+                    $list[$id]['rules'][$i]['do'][$k]['typeLabel'] = $labelOf[$a['type']];
+                    $list[$id]['rules'][$i]['do'][$k]['typeFrom'] = ($from[$a['type']] ?? null) === 'types.json' ? 'site'
+                        : ($owner === null || $owner['id'] === $id ? 'self' : ['plugin' => $owner['name']]);
                 }
             }
         }
@@ -1452,8 +1512,10 @@ final class Plugins
         return $a === $b;
     }
 
+    // One line of words a plugin shows (its name, description, its parts' and slots' labels): nor any
+    // character of SPOOF, nor nothing that can be seen (the review of ⑤b, 低-1).
     private static function oneLine(mixed $s, int $max): bool
     {
-        return is_string($s) && trim($s) !== '' && mb_check_encoding($s, 'UTF-8') && mb_strlen($s) <= $max && preg_match('/[\x00-\x1f\x7f]/', $s) !== 1;
+        return is_string($s) && trim($s) !== '' && mb_check_encoding($s, 'UTF-8') && mb_strlen($s) <= $max && preg_match('/[\x00-\x1f\x7f]/', $s) !== 1 && self::wordsProblem($s) === null;
     }
 }

@@ -1465,7 +1465,28 @@ check(Plugins::check('stalls', $withRules(['permissions' => ['rule-entries'], 'r
 check(Plugins::check('stalls', $withRules(['permissions' => ['rule-entries', 'rule-mail'], 'rules' => [$notifyRule, $entryRule]])) === null && Plugins::check('stalls', $withRules(['permissions' => ['rule-mail', 'rule-entries'], 'rules' => [$bothRule]])) === null, 'plugin.json: both, in two rules or in one, the rights in any order');
 check(Plugins::check('stalls', $withRules(['permissions' => ['parts', 'data-types', 'rule-mail'], 'types' => [$stallType], 'parts' => [$okPart]])) === null, 'plugin.json: rules beside types and parts, each with its right');
 check(Plugins::check('stalls', $withRules(['rules' => array_map(static fn (int $i): array => array_merge($notifyRule, ['id' => "tell-{$i}"]), range(1, 10))])) === null, 'plugin.json: ten rules');
-check(array_keys(array_intersect_key(Plugins::RIGHTS, ['rule-mail' => 1, 'rule-entries' => 1])) === ['rule-mail', 'rule-entries'] && str_contains(Plugins::RIGHTS['rule-mail'], '宛先はプラグインでは決められません') && str_contains(Plugins::RIGHTS['rule-entries'], 'メールアドレスと電話番号の欄はコピーしません'), 'the two rights of rules, in WGE\'s words');
+check(array_keys(array_intersect_key(Plugins::RIGHTS, ['rule-mail' => 1, 'rule-entries' => 1])) === ['rule-mail', 'rule-entries'] && str_contains(Plugins::RIGHTS['rule-mail'], '宛先はプラグインでは決められません') && str_contains(Plugins::RIGHTS['rule-entries'], 'メールアドレスと電話番号の入力形式の欄はコピーしません'), 'the two rights of rules, in WGE\'s words');
+// The review of ⑤b (低-4, 低-3): the right says what the rules screen says (an address typed in a line of words
+// is copied), and that the drafts' limits are shared, the plugins' rules taking half at most.
+check(str_contains(Plugins::RIGHTS['rule-entries'], 'ほかの欄（1 行の文字・複数行の文字など）に書かれたメールアドレスや電話番号、氏名はそのままコピーされます') && str_contains(Plugins::RIGHTS['rule-entries'], 'プラグインのルールが使えるのはそれぞれの半分まで'), 'rule-entries says an address in a line of words is copied, and the shared limits');
+// The review of ⑤b (低-1, PoC B): words a plugin shows before it is approved (its name, a rule's label, subject
+// and a condition's value) take no character that hides or turns what is shown (bidi controls, C1, the line
+// and paragraph separators), nor only what cannot be seen.
+$spoofs = ["通知\u{202E}効無", "通知\u{2066}x\u{2069}", "通知\u{200F}", "通知\u{2028}2 行目", "通知\u{2029}", "通知\u{0085}2 行目", "通知\u{009B}", "\u{200B}\u{200B}", "\u{00A0}", "\u{FEFF}\u{3000}"];
+foreach ($spoofs as $i => $word) {
+    $where = [
+        'rules[0].label' => $withRules(['rules' => [array_merge($notifyRule, ['label' => $word])]]),
+        'rules[0].do[0].subject' => $withRules(['rules' => [array_merge($notifyRule, ['do' => [['action' => 'notify', 'subject' => $word]]])]]),
+        'rules[0].if.all[0].value' => $withRules(['permissions' => ['rule-entries'], 'rules' => [array_merge($entryRule, ['if' => ['all' => [['field' => 'kind', 'is' => 'equals', 'value' => $word]]]])]]),
+        'name' => $withRules(['name' => $word]),
+        'description' => $withRules(['description' => $word]),
+    ];
+    foreach ($where as $key => $manifest) {
+        $problem = Plugins::check('stalls', $manifest);
+        check(($problem[0] ?? null) === $key, "plugin.json: the word #{$i} (" . json_encode($word) . ") is refused at {$key}: " . json_encode($problem, JSON_UNESCAPED_UNICODE));
+    }
+}
+check(Plugins::check('stalls', $withRules(['name' => '申し込み「通知」（無効）', 'rules' => [array_merge($notifyRule, ['label' => '集計の通知」（無効', 'do' => [['action' => 'notify', 'subject' => 'Ａ　Ｂ「ｃ」']]])]])) === null, 'brackets, wide letters and the wide space between words are still taken (the screen shows them apart)');
 $badRules = [
     'rules as an object' => [$withRules(['rules' => ['a' => $notifyRule]]), 'rules'],
     'no rules in the list' => [$withRules(['rules' => []]), 'rules'],
@@ -1597,7 +1618,11 @@ $prDb->exec("INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at) 
 $prClash = Plugins::open($prDb, "{$prDir}/plugins", ['version' => 1, 'types' => [$stallType]], null, false, "{$prDir}/plugins-added", $format, true)->resolve();
 $prNoClash = $prRules->resolve();
 check((array_column($prClash['list'], 'state', 'id')['clashy'] ?? null) === 'clash' && array_values(array_unique(array_column($prClash['rules'], 'plugin'))) === ['ruled']
-    && (array_column($prNoClash['list'], 'state', 'id')['clashy'] ?? null) === 'on' && array_values(array_unique(array_column($prNoClash['rules'], 'plugin'))) === ['clashy', 'ruled'],'a plugin whose type clashes runs none of its rules (the same approval without the clash runs them): ' . json_encode(array_column($prClash['rules'], 'plugin')));
+    && (array_column($prNoClash['list'], 'state', 'id')['clashy'] ?? null) === 'on' && array_values(array_unique(array_column($prNoClash['rules'], 'plugin'))) === ['clashy', 'ruled'], 'a plugin whose type clashes runs none of its rules (the same approval without the clash runs them): ' . json_encode(array_column($prClash['rules'], 'plugin')));
+// The review of ⑤b (低-2): a draft's data type is said with whose it is: the site's, the plugin's own, or another plugin's.
+$prRows = array_column($prNoClash['list'], null, 'id');
+check(($prRows['clashy']['rules'][0]['do'][0]['typeFrom'] ?? null) === 'self' && ($prRows['zz-early']['rules'][0]['do'][1]['typeFrom'] ?? null) === ['plugin' => '種類がぶつかるルール']
+    && (array_column($prClash['list'], null, 'id')['clashy']['rules'][0]['do'][0]['typeFrom'] ?? null) === 'site', 'a rule\'s draft says whose data type it goes in (its own, another plugin\'s, the site\'s): ' . json_encode($prRows['zz-early']['rules'][0]['do'][1] ?? null, JSON_UNESCAPED_UNICODE));
 check($prRules->hasRules() && !Plugins::open($prDb, "{$prDir}/starter-none", null, null, false, null, $format, true)->hasRules(), 'whether any plugin read has rules (none without plugins)');
 // The smallest plugin to start from (tools/new-plugin.php, §4.2): two files of about 15 lines that read.
 foreach (['hello-card' => 'hello-card.wge', 'header-x' => 'hello.wge', 'a--b' => 'hello.wge', 'page-en' => 'hello.wge', 'front' => 'hello.wge'] as $id => $partFile) {
