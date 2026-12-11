@@ -256,12 +256,17 @@ const besideWrapper = (data) => {
 test('boxes beside the theme\'s wrapper in the body: the same header, the wrapper\'s sections still found', () => {
   const data = load(P0);
   const base = inferClassicTheme(data, opts);
-  const r = inferClassicTheme(besideWrapper(data), opts);
+  const beside = besideWrapper(data);
+  const r = inferClassicTheme(beside, opts);
   assert.ok(r.header, `the header made: ${r.report.filter((l) => l.code === 'no-header').map(lineOf)}`);
   assert.equal(r.header.source, base.header.source);
   assert.ok(r.footer);
   assert.equal(r.layouts.post.source, base.layouts.post.source);
   assert.ok(!r.report.some((l) => l.code === 'no-header'));
+  // The banner placed over the page is said, once; the line after the page is the footer's last.
+  assert.deepEqual(r.report.filter((l) => l.code === 'overlay').map((l) => l.title), ['「お知らせの帯」']);
+  assert.ok(r.footer.source.includes('このサイトはプラグインを使っています'), r.footer.source);
+  assert.deepEqual(uncovered(beside, r), []);
 });
 
 // The top page's title outside its text (a theme's entry-title over a static front page): in WGE the
