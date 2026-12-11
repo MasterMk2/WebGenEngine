@@ -1412,7 +1412,7 @@ final class Api
             return [];
         }
         $q = $this->db->prepare('SELECT COUNT(*) FROM (SELECT 1 FROM rule_entries e JOIN pages p ON p.id = e.page
-            WHERE e.page >= ? AND e.page < ? AND p.published IS NULL AND e.page NOT IN (SELECT id FROM deleted_pages) LIMIT ' . self::RULE_DRAFTS_SHOWN . ')');
+            WHERE e.page >= ? AND e.page < ? AND p.published IS NULL AND e.page NOT IN (SELECT id FROM deleted_pages) LIMIT ' . self::RULE_DRAFTS_SHOWN . ') AS drafts');
         $out = [];
         foreach ($typeIds as $type) {
             // data-<type>- up to data-<type>. ("." comes after "-"): the drafts of that type alone.

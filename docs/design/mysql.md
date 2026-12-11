@@ -507,7 +507,7 @@ WGE_DATA/backups/20261211-150000-auto/
     - 台帳の表の有無（取り消すと「無い」に戻る）
     - 末尾の空白と並べ方
   - 目録の試験（`test-db.php` の part 4・5。§2.4）：ソースの `CREATE TABLE`・`CREATE INDEX`・`ALTER TABLE … ADD COLUMN` を全部読み、目録に同じ文で入っていることを両向きに確かめる。目録の全部を読み替えて、MySQL で作れることも確かめる（part 5 は、開いたときに 49 表すべてを作る）
-  - 今の試験を MySQL でも回す：試験が SQLite を直接開く 205 か所を、設定に従って開く小さな関数に寄せる。ファイルごとの PR にし、終わったものから CI の MySQL の組に足す
+  - 今の試験を MySQL でも回す：試験が SQLite を直接開く 205 か所を、設定に従って開く小さな関数（`test-db-open.php` の `TestDb`）に寄せる。ファイルごとに寄せ、終わったものから CI の MySQL の組に足す（§6.1）
 - **手元の Docker**：
   - `wsl -d Ubuntu -- flock /tmp/wge-docker.lock timeout 600 …` と `--pull never` で、1 回ずつ回し、終わったら止める
   - 今回の確かめ（§8）は、MariaDB の起動を含めて 1 回 1〜2 分だった
@@ -536,7 +536,24 @@ WGE_DATA/backups/20261211-150000-auto/
 | 2 | `feat/db-open-20261212`（1 のブランチから） | 実装した。`Db`（`Db::connect` と `Db::open`）を `PageStore.php` に置き、WebGenEngine が PDO を作る所をすべてそこに寄せた：`PageStore::openDatabase`・入口 3 つ（`standalone-entry.php`・`trusted-front.php`・`router.php`）・`Editions.php`（新しいエディション）・`Backups.php`（写しの 3 か所）。`busy_timeout` は `Db::open` が入れる（今までどおり、入口 2 つは 5 秒、開発用の `router.php` と新しいエディションは入れない）。`settings.php` の `database` は、null か無いときだけ通し、MySQL を名指しすると「この版では使えません」で止める（何も作らない）。試験は `test-standalone.php` に 3 件 |
 | 4 | `feat/mysql-layer-20261212`（2 の、main を取り込んだ origin のブランチから。2 がまだ main に無いため） | 目録に依らない部分を実装した（下）。表を作るのは §2.4 の「PR 4 の形」。入口は `settings.php` の MySQL を断ったまま（`Db::NOT_YET`） |
 | 3 | `feat/table-catalog-20261212`（main から） | 実装した（下）。入口は `settings.php` の MySQL を断ったまま（`Db::NOT_YET`。§6 の 5 のあとで外す） |
-| 5〜7 | — | まだ |
+| 5 | `feat/mysql-tests-20261212`（main から） | 第 1 段（下）。入口を子のプロセスで動かさない 5 つの試験を、CI の `mysql` の組でも回す。入口を動かす試験は、入口の判断待ち（下） |
+| 6・7 | — | まだ |
+
+- **§6 の 5 の第 1 段で入れたもの（2026-12-12）**：
+  - `test-db-open.php`（新しいファイル。名前が `test` で始まるので、ソースを読む試験は拾わない）：`TestDb::open($dsn)`・`TestDb::connect($dsn)`・`TestDb::sqliteOnly($what)`
+    - SQLite のときは `PageStore::openDatabase`・`Db::connect` そのもの。何も出力しない
+    - `WGE_TEST_MYSQL` があるときは MySQL で開く。`sqlite::memory:` は新しい空のデータベース（その回の前置きのうち、接続がもう無いものを空にして使い回す。無ければ新しい前置き）。`sqlite:<ファイル>` はそのファイルのデータベース（ファイルがある間は同じ前置き。SQLite と同じく空のファイルを作る）
+    - 空にするのは、台帳にある表の行。採番は 1 に戻す（SQLite の `INTEGER PRIMARY KEY` は行が無くなると 1 から）。目録に無い表は消し、台帳を空にする。目録の表と版は残す
+    - 終わりに、その回の前置きの表をすべて消し、「作った前置き・空にした回数・開くのにかかった秒・飛ばした SQLite に固有の確かめ」を 1 行出す
+  - 載せた試験（CI の `mysql` の組。小さい順、最後に `test.php`）：`test-notfound.php`・`test-redirects.php`・`test-media.php`・`test-taxonomy.php`・`test.php`。開き方を `TestDb` に寄せた（`PageStore::openDatabase` の 79 か所と、古い版の表を手で作る 2 か所の `new PDO`）。ほかの試験の `new PDO`・`openDatabase` は、並行の作業と重ならないよう、載せるときに寄せる
+  - MySQL で飛ばす確かめ（`TestDb::sqliteOnly`）：古い版の表を手で作る確かめ 2 つ（`test.php`。MySQL では目録が今の版の形で作るため）、バックアップと復元 3 つ（`test.php`・`test-taxonomy.php`・`test-media.php`。バックアップは SQLite のファイルの写しで、MySQL の形は §6 の 6）。`test-media.php` の「台帳の差は `media` とその鍵の索引」は、MySQL では `media` だけ（SQLite だけが鍵の索引を台帳に持つ）
+  - 載せていない試験と理由：
+    - 入口（`standalone-entry.php`）を子のプロセスで動かす試験（`test-standalone`・`test-operations`・`test-update`・`test-forms`・`test-mail`・`test-wp-import`・`test-design`・`test-analytics`・`test-tag-manager`・`test-security`・`test-passkeys` など）：入口は `settings.php` の `database` を `Db::NOT_YET` で断る。試験のために通す道（環境変数・定数）は、`NOT_YET` をどうするかの判断の一部なので入れていない。子が SQLite に書き、親が MySQL を読む食い違いにもなる
+    - エディション（`test-editions`・`test-switch`・`test-editions-admin`・`test-edition-visibility`）：範囲の外（§3.5）
+    - `test-site-source`・`test-theme-parts`：入口を読む所と、SQLite のファイルを読む所がある。第 2 段で見る
+    - `test-review.php`：CI の一覧に無い（今の CI でも回っていない）ので触っていない
+  - CI の `mysql` の組は 1 つのステップで全部を回し、落ちたファイルを最後にまとめて返す（1 つ落ちても残りを回す）。ファイルごとの秒を出す
+  - 手元の確かめで見つけて直したもの（§8.8）：台帳の列 `sql` が MySQL の予約語（層が引用符で囲む）、`Redirects::add` の同じ表の副問い合わせ（MySQL の 1093）、別名の無い派生表 2 つ（`Api.php`・`FormRules.php`。1248）。どれも SQLite の答えは変わらない
 
 - **§6 の 3 で入れたもの**：
   - `Schema.php`（新しいファイル。`tools/build-rental.php` の一覧と `standalone-entry.php` に、`MysqlDb.php` と並べて足した）：`Schema::TABLES`（49 表・63 文）、`digest()`（目録の版）、`has()`（目録の文か）
@@ -753,9 +770,23 @@ WGE_DATA/backups/20261211-150000-auto/
   - `pages` を読んで書いたトランザクションの中で、目録の `review_requests` を作り、読み、書けること（1205 も 1412 も出ない。待たない）。取り消すと台帳から消え、行も消えること
   - 目録に無い表をトランザクションの中で作ると、案内の文で断り、トランザクションが続いていること
 
+### 8.8 §6 の 5 の第 1 段（2026-12-12。手元。MySQL の PHP は一度も動かしていない）
+
+- **ソースの SQL を MariaDB 11.8.10 で PREPARE した**：目録の 49 表と台帳を作ったうえで、試験でない PHP の文字列のうち 1 つで完結する文 432 と、載せる 5 つの試験の文 70 を、層で読み替えて `PREPARE` に通した（表・列の名前と構文、`ONLY_FULL_GROUP_BY` まで見る）。誤りは次だけだった：
+  - `SELECT … sql FROM sqlite_master`（`Backups.php:497`・`EditionSwitch.php:1659`・`test-taxonomy.php`）：`sql` は MySQL・MariaDB の予約語。層が、台帳を読む文の `sql` を `"sql"` にする（`test-db.php` の part 3 に 2 通り）
+  - `Backups.php` の SQLite の写しの文（`sqlite_version()`・`wgebk.`・`main.`）：MySQL の形は §6 の 6
+  - `test.php` の古い版の表への `INSERT`（列の数が違う）：MySQL では飛ばす確かめ
+- **PREPARE に通らない形を、目で探して直した**（文字列をつないだ文は上の確かめに入らない）：
+  - `Redirects::add`：`INSERT … VALUES (…, (SELECT stub FROM redirects …))` は、書く表をその文の副問い合わせで読むので、MySQL は誤り 1093 にする（MariaDB 11.8 では通る）。先に `SELECT stub, stub_sha` で読み、値として渡す形にした
+  - `Api::ruleDraftsByType` と `FormRules::unseenBoth`：`FROM (SELECT … LIMIT …)` に別名が無い。MySQL・MariaDB とも誤り 1248。`AS drafts` を付けた
+- **`TestDb` の空にする SQL を MariaDB 11.8.10 で流した**：台帳の表の行を消し、`AUTO_INCREMENT = 1` のあとの採番が 1 から、目録に無い表が消え、台帳が空になった。層の `information_schema` を前置きの `LIKE … ESCAPE '!'` で絞る形も、その前置きの 49 表だけを数えた
+- **SQLite の側**（PHP 8.3.36。main の同じ試験と件数を並べた）：`test.php` 1,971・`test-notfound.php` 86・`test-redirects.php` 149・`test-media.php` 83・`test-taxonomy.php` 157・`test-forms.php` 506・`test-wp-import.php` 541・`test-sql-portable.php` 151 件で、main と同じ。`test-db.php` は 174 件（main は 172。足した 2 件）
+
 ## 9. 確かめていないこと
 
-- **MySQL 8.0・8.4 と、MariaDB 10.5・10.11 で、`test-db.php` の外のもの。** 2026-12-12 の CI（§8.6）で、層の試験（`test-db.php`）は 4 つの版で回った。§1.3 の 14 文と、`ONLY_FULL_GROUP_BY`・同じ表の副問い合わせを含む今の試験一式を MySQL で回すのは §6 の 5
+- **MySQL 8.0・8.4 と、MariaDB 10.5・10.11 で、`test-db.php` の外のもの。** 2026-12-12 の CI（§8.6）で、層の試験（`test-db.php`）は 4 つの版で回った。§6 の 5 の第 1 段（§6.1）で、5 つの試験を CI の `mysql` の組に載せた（結果はまだ）。入口を子のプロセスで動かす試験は、入口の判断待ち
+- `INSERT OR IGNORE` の重複で、MySQL は採番を 1 つ使う（InnoDB の `AUTO_INCREMENT` は、入らなかった行の番号も戻さない）。SQLite は使わない。番号が続くことを確かめる試験があれば、MySQL だけで落ちうる
+- 文字列をつないで組み立てる文（§8.8 の PREPARE に入らない）に、§8.8 で直した 3 つのほか、MySQL で通らない形が残っていないこと（目で探しただけ）
 - `innodb_snapshot_isolation`（MariaDB 11.8 の既定）が、錠を最初に取る規則（§2.5）の外で効く所が無いこと
 - **pdo_mysql の PHP 8.4・8.5**：CI の `mysql` の組は PHP 8.3 だけ。`Pdo\Mysql::ATTR_FOUND_ROWS`（8.4 から）の道は、まだ通っていない
 - レンタルサーバーの実機（接続数の上限、権限、接続先のホスト、容量の上限に達したときの誤り）

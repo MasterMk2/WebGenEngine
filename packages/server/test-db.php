@@ -263,6 +263,9 @@ $cases = [
     ['ROLLBACK TO a savepoint, as it is', 'ROLLBACK TO taxonomy', 'ROLLBACK TO taxonomy', 'savepoint'],
     ['RELEASE alone: RELEASE SAVEPOINT (MySQL needs it)', 'RELEASE taxonomy', 'RELEASE SAVEPOINT taxonomy', 'savepoint'],
     ['RELEASE SAVEPOINT, as it is', 'RELEASE SAVEPOINT wp_terms', 'RELEASE SAVEPOINT wp_terms', 'savepoint'],
+    ['the ledger\'s column sql, a word MySQL keeps for itself, quoted; "sql" in a string not', "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sql%' ORDER BY type DESC",
+        "SELECT type, name, tbl_name, \"sql\" FROM wge__master WHERE \"sql\" IS NOT NULL AND name NOT LIKE 'sql%' ORDER BY type DESC", 'read'],
+    ['sql of another table, as it is', 'SELECT sql FROM t_notes', 'SELECT sql FROM wge_t_notes', 'read'],
 ];
 foreach ($cases as [$what, $sql, $mysql, $kind]) {
     [$got, $gotKind] = MysqlSql::statement($sql, 'wge_');

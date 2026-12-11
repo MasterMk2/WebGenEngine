@@ -1,0 +1,215 @@
+<?php
+// Where the tests keep their data (docs/design/mysql.md §6, 5): in SQLite, as always, or, where
+// WGE_TEST_MYSQL names a server (CI's mysql jobs: settings.php's database as JSON, its prefix made
+// here), in MySQL or MariaDB through MysqlDb. Read by the tests that run on both (the list in
+// .github/workflows/test.yml, job mysql); not a test itself.
+//
+// On SQLite, TestDb::open is PageStore::openDatabase and TestDb::connect is Db::connect: nothing
+// else changes, and nothing is printed. On MySQL a database of SQLite's is a prefix of the server's
+// tables:
+//   sqlite::memory:   a new, empty database: a prefix of this run whose connections are all gone,
+//                     emptied, or else a new prefix (MysqlDb makes the catalog's tables on it)
+//   sqlite:<file>     the database of that file: the same prefix while the file is there (the file
+//                     made, empty, as SQLite makes one); once it is gone, a new empty database
+// Emptied: the rows of the tables the code made (the ledger's), their numbering back to 1 (as
+// SQLite's INTEGER PRIMARY KEY once the rows are gone), the tables not in the catalog dropped, the
+// ledger emptied; the catalog's tables and its version kept. Every prefix of the run is dropped at
+// the end. A check of SQLite's own (its files, a table of an older version made by hand, a backup,
+// which is a copy of SQLite's file) is skipped on MySQL (TestDb::sqliteOnly), counted, and told at
+// the end with the prefixes made, emptied and the seconds spent opening.
+
+declare(strict_types=1);
+
+use WebGenEngine\Server\Db;
+use WebGenEngine\Server\MysqlDb;
+use WebGenEngine\Server\MysqlSql;
+use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Schema;
+
+final class TestDb
+{
+    /** @var array<string, mixed>|null settings.php's database of the server, without its prefix; null: SQLite */
+    private static ?array $settings = null;
+    private static bool $read = false;
+    private static ?PDO $admin = null;
+    private static string $run = '';
+    private static int $made = 0;
+    private static int $emptied = 0;
+    private static float $seconds = 0.0;
+    private static string $server = '';
+    /** @var array<string, int> the checks skipped on MySQL, by what */
+    private static array $skipped = [];
+    /** @var array<string, list<WeakReference<PDO>>> the connections made to each prefix of the run */
+    private static array $users = [];
+    /** @var array<string, string> the prefix of each file's database, by the file's path */
+    private static array $files = [];
+
+    /** Whether the tests run on MySQL or MariaDB (WGE_TEST_MYSQL). */
+    public static function onMysql(): bool
+    {
+        if (!self::$read) {
+            self::$read = true;
+            $given = getenv('WGE_TEST_MYSQL');
+            if (is_string($given) && $given !== '') {
+                if (!in_array('mysql', PDO::getAvailableDrivers(), true)) {
+                    throw new RuntimeException('WGE_TEST_MYSQL is given, but PHP has no pdo_mysql');
+                }
+                class_exists(MysqlDb::class, false) || require __DIR__ . '/MysqlDb.php';
+                class_exists(Schema::class, false) || require __DIR__ . '/Schema.php';
+                $settings = json_decode($given, true, 4, JSON_THROW_ON_ERROR);
+                unset($settings['prefix']);
+                self::$settings = $settings + ['driver' => 'mysql'];
+                self::$run = bin2hex(random_bytes(3));
+                register_shutdown_function([self::class, 'end']);
+            }
+        }
+        return self::$settings !== null;
+    }
+
+    /** A database with the pages' tables, as PageStore::openDatabase($dsn) gives it on SQLite. */
+    public static function open(string $dsn = 'sqlite::memory:'): PDO
+    {
+        return self::onMysql() ? PageStore::makeTables(self::mysql($dsn)) : PageStore::openDatabase($dsn);
+    }
+
+    /** A database as Db::connect($dsn) gives it on SQLite: no table made. */
+    public static function connect(string $dsn): PDO
+    {
+        return self::onMysql() ? self::mysql($dsn) : Db::connect($dsn);
+    }
+
+    /**
+     * Whether to run a check of SQLite's own: always on SQLite; never on MySQL, where it is counted
+     * as skipped, by $what, and told at the end.
+     */
+    public static function sqliteOnly(string $what): bool
+    {
+        if (!self::onMysql()) {
+            return true;
+        }
+        self::$skipped[$what] = (self::$skipped[$what] ?? 0) + 1;
+        return false;
+    }
+
+    /** The prefixes dropped and the line told at the end of a run on MySQL (a shutdown function). */
+    public static function end(): void
+    {
+        $dropped = 0;
+        try {
+            $admin = self::admin();
+            $admin->exec('SET FOREIGN_KEY_CHECKS = 0');
+            foreach (array_keys(self::$users) as $prefix) {
+                $q = $admin->prepare('SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE ?');
+                $q->execute([str_replace('_', '\\_', $prefix) . '%']);
+                foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $table) {
+                    $admin->exec('DROP TABLE `' . $table . '`');
+                }
+                $dropped++;
+            }
+        } catch (\Throwable $e) {
+            echo '  mysql: the run\'s tables not all dropped: ' . $e->getMessage() . "\n";
+        }
+        $skipped = array_sum(self::$skipped);
+        printf("  mysql: %s; prefixes made %d, emptied for reuse %d, dropped %d; %.1f s opening; checks of SQLite's own skipped: %d%s\n",
+            self::$server, self::$made, self::$emptied, $dropped, self::$seconds, $skipped,
+            $skipped === 0 ? '' : ' (' . implode('; ', array_map(static fn (string $what, int $n): string => "{$what} ×{$n}", array_keys(self::$skipped), self::$skipped)) . ')');
+    }
+
+    private static function mysql(string $dsn): MysqlDb
+    {
+        $started = microtime(true);
+        if ($dsn === 'sqlite::memory:') {
+            $prefix = self::free() ?? self::newPrefix();
+        } elseif (str_starts_with($dsn, 'sqlite:')) {
+            $path = substr($dsn, strlen('sqlite:'));
+            $prefix = is_file($path) ? (self::$files[$path] ?? null) : null;
+            if ($prefix === null) {
+                if (is_file($path)) {
+                    throw new RuntimeException("a SQLite file this run did not make, which MySQL cannot read ({$path}): read it inside TestDb::sqliteOnly");
+                }
+                $prefix = self::free() ?? self::newPrefix();
+                self::$files[$path] = $prefix;
+                touch($path);
+            }
+        } else {
+            throw new InvalidArgumentException('not a DSN of SQLite: ' . $dsn);
+        }
+        $db = new MysqlDb(['prefix' => $prefix] + self::$settings);
+        self::$server = $db->server();
+        self::$users[$prefix][] = WeakReference::create($db);
+        self::$seconds += microtime(true) - $started;
+        return $db;
+    }
+
+    /** A prefix of the run no connection uses (nor a file there), emptied; or null. */
+    private static function free(): ?string
+    {
+        gc_collect_cycles();
+        foreach (self::$users as $prefix => $users) {
+            if (array_filter($users, static fn (WeakReference $u): bool => $u->get() !== null) !== []) {
+                continue;
+            }
+            $path = array_search($prefix, self::$files, true);
+            if ($path !== false) {
+                if (is_file($path)) {
+                    continue;
+                }
+                unset(self::$files[$path]);
+            }
+            self::empty($prefix);
+            self::$users[$prefix] = [];
+            return $prefix;
+        }
+        return null;
+    }
+
+    private static function newPrefix(): string
+    {
+        // "t", the run's 6 hex digits, a number: 12 characters at most before the "_" (mysql.md §3.6).
+        $prefix = 't' . self::$run . base_convert((string) self::$made, 10, 36) . '_';
+        self::$made++;
+        self::$users[$prefix] = [];
+        return $prefix;
+    }
+
+    /** The rows of the tables the code made gone, their numbering from 1, the ledger empty. */
+    private static function empty(string $prefix): void
+    {
+        $admin = self::admin();
+        $admin->exec('SET FOREIGN_KEY_CHECKS = 0');
+        foreach ($admin->query("SELECT name FROM `{$prefix}_master` WHERE type = 'table'")->fetchAll(PDO::FETCH_COLUMN) as $table) {
+            if (!isset(Schema::TABLES[$table])) {
+                $admin->exec("DROP TABLE IF EXISTS `{$prefix}{$table}`");
+                continue;
+            }
+            $admin->exec("DELETE FROM `{$prefix}{$table}`");
+            if (isset(self::numbered()[$table])) {
+                $admin->exec("ALTER TABLE `{$prefix}{$table}` AUTO_INCREMENT = 1");
+            }
+        }
+        $admin->exec("DELETE FROM `{$prefix}_master`");
+        self::$emptied++;
+    }
+
+    /** @return array<string, true> the catalog's tables numbered by MySQL (AUTO_INCREMENT) */
+    private static function numbered(): array
+    {
+        static $numbered = null;
+        if ($numbered === null) {
+            $numbered = [];
+            foreach (Schema::TABLES as $table => $statements) {
+                if (str_contains(MysqlSql::createTable($statements[0], '', MysqlSql::COLLATION_MYSQL)[1], 'AUTO_INCREMENT')) {
+                    $numbered[$table] = true;
+                }
+            }
+        }
+        return $numbered;
+    }
+
+    /** A connection of the tests' own, to empty and drop the run's tables. */
+    private static function admin(): PDO
+    {
+        $s = self::$settings;
+        return self::$admin ??= new PDO('mysql:host=' . $s['host'] . ';port=' . (int) ($s['port'] ?? 3306) . ';dbname=' . $s['name'] . ';charset=utf8mb4', (string) $s['user'], (string) $s['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    }
+}

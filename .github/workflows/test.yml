@@ -143,10 +143,20 @@ jobs:
           extensions: mbstring, pdo_sqlite, pdo_mysql
           coverage: none
           ini-values: opcache.jit=disable, opcache.jit_buffer_size=0
-      - name: MySQL layer tests on ${{ matrix.db }}
+      # The layer's tests, then the tests that run on both (their data in MySQL through
+      # test-db-open.php; mysql.md §6, 5), the small ones first: one step, every file run, the
+      # failures told at the end. Each file says how long it took, and what of SQLite's own it skipped.
+      - name: MySQL layer tests, and the tests on both, on ${{ matrix.db }}
         env:
           WGE_TEST_MYSQL: '{"host": "127.0.0.1", "port": 3306, "name": "wge_test", "user": "root", "password": "ci-only-password"}'
-        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-db.php
+        run: |
+          status=0
+          for test in test-db.php test-notfound.php test-redirects.php test-media.php test-taxonomy.php test.php; do
+            started=$(date +%s)
+            php -d error_reporting=-1 -d display_errors=1 "packages/server/$test" || { status=1; echo "FAILED: $test"; }
+            echo "$test: $(( $(date +%s) - started )) s"
+          done
+          exit $status
 
   # The files for a rental server under Apache: what is served and what is refused (standalone.md §8.6).
   apache:

@@ -5,13 +5,14 @@
 // addresses (in the ledger of the site's files), the site's own pages first; listed and deleted by
 // admins (Standalone); the security status reading the block with them as WebGenEngine's.
 // The exports are synthetic, written here; none is a real one.
-// Usage: php packages/server/test-redirects.php
+// Usage: php packages/server/test-redirects.php (WGE_TEST_MYSQL: its data in MySQL, test-db-open.php)
 
 declare(strict_types=1);
 
 require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
+require __DIR__ . '/test-db-open.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Taxonomy.php';
 require __DIR__ . '/Blog.php';
@@ -230,7 +231,7 @@ foreach ([
 // ------------------------------------------------- part 3: a WordPress import into a site with a blog
 
 $siteDir = $tmp . '/site';
-$db = PageStore::openDatabase('sqlite::memory:');
+$db = TestDb::open('sqlite::memory:');
 $redirects = new Redirects($db);
 $api = new Api($db, $siteDir, $format, $renderer, $now, siteUrl: 'https://fest.example/fest/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/fest/blog/'), site: new Site('合成の祭', $schema), redirects: $redirects);
 $post = static fn (string $path, array $body = []): array => $api->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
@@ -410,7 +411,7 @@ $db->exec("DELETE FROM redirects WHERE from_path LIKE '/fill/%'");
 // ------------------------------------------------- part 5: a blog on its own
 
 $blogDir = $tmp . '/blog';
-$bdb = PageStore::openDatabase('sqlite::memory:');
+$bdb = TestDb::open('sqlite::memory:');
 $bRedirects = new Redirects($bdb);
 $bApi = new Api($bdb, $blogDir, $format, $renderer, $now, siteUrl: 'https://blog.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://blog.example/'), redirects: $bRedirects);
 [$status, $bDone] = (new WpImport($bdb, $bApi, $format, now: $now))->handle('POST', '/api/import', $send($xml, false), 'chief');
@@ -431,7 +432,7 @@ $bApi = $bdb = $bRedirects = null;
 // ------------------------------------------------- part 6: without them (another entry, a front's editions): as before
 
 $plainDir = $tmp . '/plain';
-$pdb = PageStore::openDatabase('sqlite::memory:');
+$pdb = TestDb::open('sqlite::memory:');
 $plain = new Api($pdb, $plainDir, $format, $renderer, $now, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema));
 $plain->handle('POST', '/api/pages/a/load', json_encode(['initialSource' => "<Text>a</Text>\n", 'meta' => ['title' => 'a', 'path' => 'a.html']]), $json);
 $plain->handle('POST', '/api/pages/a/publish', json_encode(['revision' => 0]), $json);
@@ -449,7 +450,7 @@ $plain = $withRedirects = $pdb = null;
 // A front's site that comes to keep editions (editions.md): none goes out there, a page's path that
 // changes adds none, the ways are not there, and the pages put at old addresses before go.
 $edDir = $tmp . '/edition';
-$edb = PageStore::openDatabase('sqlite::memory:');
+$edb = TestDb::open('sqlite::memory:');
 $beforeEditions = new Api($edb, $edDir, $format, $renderer, $now, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), redirects: new Redirects($edb));
 $beforeEditions->handle('POST', '/api/pages/a/load', json_encode(['initialSource' => "<Text>合成のエー</Text>\n", 'meta' => ['title' => 'a', 'path' => 'a.html']]), $json);
 $beforeEditions->handle('POST', '/api/pages/a/publish', json_encode(['revision' => 0]), $json);
