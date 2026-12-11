@@ -134,6 +134,36 @@ final class MysqlSql
                 $after = $take($after + 1);
             }
         }
+        // A comma of a FROM's (or UPDATE's) list, in its own brackets, before the next part (WHERE,
+        // GROUP, …, SET, an upsert's ON CONFLICT), whose next is not a table read above (after a
+        // subquery, a schema's name, a join's ON or USING): refused, never sent with the table after
+        // it unprefixed (the review of the layer, low 1). The code joins no tables by commas.
+        $ends = ['WHERE', 'GROUP', 'ORDER', 'HAVING', 'LIMIT', 'UNION', 'EXCEPT', 'INTERSECT', 'SET', 'WINDOW', 'FOR'];
+        for ($k = 0; $k < count($at); $k++) {
+            if (!in_array($up($k), ['FROM', 'UPDATE'], true)) {
+                continue;
+            }
+            $depth = 0;
+            for ($j = $k + 1; $j < count($at); $j++) {
+                $text = $t[$at[$j]][1];
+                if ($text === '(' || $text === ')') {
+                    $depth += $text === '(' ? 1 : -1;
+                    if ($depth < 0) {
+                        break;
+                    }
+                    continue;
+                }
+                if ($depth > 0) {
+                    continue;
+                }
+                if (in_array($up($j), $ends, true) || ($up($j) === 'ON' && in_array($up($j + 1), ['CONFLICT', 'DUPLICATE'], true))) {
+                    break;
+                }
+                if ($text === ',' && !isset($places[$at[$j + 1] ?? -1])) {
+                    throw new \InvalidArgumentException('a list of tables by commas is read for MySQL only as table names (docs/design/mysql.md §2.3): ' . self::shown($sql));
+                }
+            }
+        }
         $table = static fn (string $name): string => $name === 'sqlite_master' ? $prefix . '_master' : $prefix . $name;
         $kind = match ($up(0)) {
             'SELECT' => 'read',
@@ -649,9 +679,14 @@ final class MysqlDb extends PDO
         if ($read !== false) {
             ini_set('mysqlnd.net_read_timeout', (string) $readSeconds);
         }
+        // PHP's warnings as it connects dropped: mysqlnd's name the host (a name not looked up), and
+        // they would go where errors are logged, a self-check's into an update's history (low 6).
+        // What is thrown says the error's number (Db::errorShown shows no more).
+        set_error_handler(static fn (): bool => true, E_WARNING);
         try {
             parent::__construct(self::dsn($settings), (string) $settings['user'], (string) $settings['password'], self::options($settings));
         } finally {
+            restore_error_handler();
             if ($read !== false) {
                 ini_set('mysqlnd.net_read_timeout', $read);
             }

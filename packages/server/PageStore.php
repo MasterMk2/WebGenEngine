@@ -689,7 +689,7 @@ final class Db
      * export's reason; the review of the MySQL layer, low 6): MySQL's or MariaDB's by its number
      * alone, since their words name the user and the host (MysqlDb::errorNumberIn, read only where
      * MysqlDb is loaded, the only place such an error comes from); others (SQLite's) as they are, but
-     * for a user and a host in them.
+     * for a user and a host in them ('user'@'host', a name being looked up, where mysqlnd connects).
      */
     public static function errorShown(string $words): string
     {
@@ -697,6 +697,6 @@ final class Db
         if ($number >= 1000) {
             return 'database server error ' . $number;
         }
-        return mb_scrub((string) preg_replace("/'[^'\\n]*'@'[^'\\n]*'/", "'…'@'…'", $words), 'UTF-8');
+        return mb_scrub((string) preg_replace(["/'[^'\\n]*'@'[^'\\n]*'/", '/getaddrinfo for \S+ failed/', '/connect via [^\s)]+/'], ["'…'@'…'", 'getaddrinfo for … failed', 'connect via …'], $words), 'UTF-8');
     }
 }
