@@ -351,9 +351,11 @@ check(count($cases) >= 100, 'at least 100 texts refused, each for one thing: ' .
 check(array_diff(PhpSerialized::REASONS, array_keys($reasons)) === [] && array_diff(array_keys($reasons), PhpSerialized::REASONS) === [], 'every reason is given by a case, and no other: ' . json_encode(array_values(array_diff(PhpSerialized::REASONS, array_keys($reasons)))));
 
 // Forms unserialize() reads that the reader does not (it reads only what serialize() writes, and no
-// key twice): said here so that a change in either is seen.
+// key twice): said here so that a change in either is seen. PHP 8.4 deprecated the "S" form, so from
+// 8.4 on unserialize() warns on it (the reader refuses it in every version).
+$forms = ['i:+1;', 'i:-0;', 'i:007;', 's:01:"a";', 'a:01:{i:0;i:1;}', 'a:2:{i:5;s:1:"a";s:1:"5";s:1:"b";}', 'S:3:"\\61bc";', 'a:2:{i:0;i:1;i:1;R:2;}', 'd:INF;', 'd:NAN;'];
 $phpTakes = [];
-foreach (['i:+1;', 'i:-0;', 'i:007;', 's:01:"a";', 'a:01:{i:0;i:1;}', 'a:2:{i:5;s:1:"a";s:1:"5";s:1:"b";}', 'S:3:"\\61bc";', 'a:2:{i:0;i:1;i:1;R:2;}', 'd:INF;', 'd:NAN;'] as $text) {
+foreach ($forms as $text) {
     try {
         $php = unserialize($text, ['allowed_classes' => false]);
         $phpTakes[] = ($php !== false) ? $text : null;
@@ -361,7 +363,12 @@ foreach (['i:+1;', 'i:-0;', 'i:007;', 's:01:"a";', 'a:01:{i:0;i:1;}', 'a:2:{i:5;
         $phpTakes[] = null;
     }
 }
-check(count(array_filter($phpTakes)) === 10, 'unserialize() reads, without a warning, the 10 forms the reader refuses: ' . json_encode(array_values(array_filter($phpTakes))));
+$phpWants = PHP_VERSION_ID >= 80400 ? array_values(array_filter($forms, static fn (string $t): bool => $t[0] !== 'S')) : $forms;
+check(array_values(array_filter($phpTakes)) === $phpWants, 'unserialize() reads, without a warning, the ' . count($phpWants) . ' forms the reader refuses (the "S" one before PHP 8.4 only): ' . json_encode(array_values(array_filter($phpTakes))));
+foreach ($forms as $text) {
+    $got = PhpSerialized::read($text);
+    check(!$got['ok'], "the reader refuses {$text}, whatever PHP does with it");
+}
 
 // Every text cut short is refused (a value ends with ; or }, so no part of one is one). Texts of 3,000
 // bytes at most: each cut is read from the start.
