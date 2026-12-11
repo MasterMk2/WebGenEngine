@@ -73,6 +73,27 @@ test('the post types the export says are registered (site.json postTypes, wp-plu
   assert.equal(acfPlan(GROUPS, odd, SITE, newChoices()).types.find((t) => t.cpt === 'product').archive.known, false);
 });
 
+test('a list\'s address the server could not make a page of is not sent: none made, said with the address (the review of #207)', () => {
+  const planOfPath = (archive) => {
+    const plan = acfPlan(GROUPS, summariesOf(REPORTS, [{ name: 'product', label: '商品', hasArchive: true, archive }]), SITE, newChoices());
+    return { archive: plan.types.find((t) => t.cpt === 'product').archive, lines: typeLines(plan, 'product') };
+  };
+  // Decoded as the server decodes it (ImportData::listPath): each segment, lower case, "_" as "-", of
+  // [a-z0-9-] (starting with a letter or digit), 1 to 4 segments.
+  for (const archive of ['/%2e%2e/x/', '/x/%2E%2E/', '/%2F/', '/..%2F/', '/x%00/', '/.htaccess/', '/x/.../', '/%E5%95%86%E5%93%81/', '/products/%E5%95%86%E5%93%81/', '/a/b/c/d/e/', '/v1.2/', '/%E3%81/', '/-/']) {
+    const { archive: made, lines } = planOfPath(archive);
+    assert.equal(made, null, `${archive}: no list's page`);
+    assert.ok(lines.some((l) => l.includes(`（${archive}）`) && /一覧のページは作成しません。$/.test(l)), `${archive}: said with the address: ${JSON.stringify(lines)}`);
+  }
+  for (const archive of ['/product/', '/shop/items/', '/Product_List/', '/a/b/c/d/']) {
+    const { archive: made, lines } = planOfPath(archive);
+    assert.deepEqual(made, { path: archive, known: true }, archive);
+    assert.ok(!lines.some((l) => l.includes('一覧のページは作成しません')), archive);
+  }
+  // The guessed one ("/<post type>/") is read the same way, and kept when it is of a page's form.
+  assert.deepEqual(acfPlan(GROUPS, summariesOf(REPORTS), SITE, newChoices()).types.find((t) => t.cpt === 'product').archive, { path: '/product/', known: false });
+});
+
 test('what the screen chooses goes into the plan (planOf\'s choices); a post type named __proto__ is a key like any other', () => {
   const summaries = summariesOf(REPORTS);
   let c = newChoices();

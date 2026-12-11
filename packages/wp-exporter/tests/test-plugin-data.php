@@ -233,11 +233,15 @@ foreach (
 check( null === WGE_Exporter_Site::archive_path( false, $home ), 'false (no list)' );
 check( '/a/b/' === WGE_Exporter_Site::archive_path( 'https://EXAMPLE.com/shop/a//b', $home ), 'the host in any case; empty segments left out; a trailing slash added' );
 check( '/%3Cb%3E/%22q%22/%7E/' === WGE_Exporter_Site::archive_path( 'https://example.com/shop/<b>/"q"/~/', $home ), 'every other character percent-encoded (no markup, no quote)' );
-$path = WGE_Exporter_Site::archive_path( 'https://example.com/shop/a%2Fb/', $home );
-check( '/a%2Fb/' === $path, 'an encoded "/" stays one segment: ' . $path );
 foreach ( array( 'https://example.com/shop/a/../b/', 'https://example.com/shop/./a/', 'https://example.com/shop/a/%2E%2E/' ) as $link ) {
 	check( null === WGE_Exporter_Site::archive_path( $link, $home ), 'a segment "." or ".." (as WGE refuses it): ' . $link );
 }
+// What WGE's check of site.json refuses decoded (the review of #207) is not written: an encoded "/", "\",
+// "%", "?", "#", a space or a control character, a name starting with ".", bytes that are not UTF-8.
+foreach ( array( 'a%2Fb', 'a%5Cb', 'a%2525', 'a%3Fb', 'a%23b', 'a%20b', 'x%00', 'x%7F', '.htaccess', '%2Ehtaccess', '%FF' ) as $segment ) {
+	check( null === WGE_Exporter_Site::archive_path( 'https://example.com/shop/' . $segment . '/', $home ), 'a segment WGE refuses: ' . $segment );
+}
+check( '/%E3%83%8B%E3%83%A5%E3%83%BC%E3%82%B9%E3%83%BB%E5%91%8A%E7%9F%A5/v1.2/' === WGE_Exporter_Site::archive_path( 'https://example.com/shop/ニュース・告知/v1.2/', $home ), 'a Japanese name (with "・") and a dot inside are written' );
 // A label not in UTF-8 is written without what is not (site.json stays JSON WGE reads).
 $GLOBALS['wge_test']['types'] = array( 'product' => type( "商品\xff\xfe", false ) );
 $bad = WGE_Exporter_Site::post_types();
