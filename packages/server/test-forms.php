@@ -1320,6 +1320,16 @@ check(($body['forms'][0]['name'] ?? null) === 'apply' && array_column($body['typ
 [$status, $body] = $rReq('POST', '/api/rules', ['rules' => ['version' => 1, 'rules' => []], 'expectedHash' => null], 'admin');
 check($status === 409 && $body['reason'] === 'rules-changed' && $body['hash'] === hash('sha256', $bytes) && (string) file_get_contents($rData . '/rules.json') === $bytes, 'saved over with an old hash: 409, and the rules as they were');
 check(str_contains((string) file_get_contents($rAudit), '"path":"/api/rules"'), 'the change is in the record of changes');
+// The rules before cannot be kept (here history/ is a file; the folder full alike): refused as storage,
+// said in JSON, the rules as they were (the review of #196). Before, the request ended in an exception.
+file_put_contents($rData . '/history', 'not a folder');
+try {
+    [$status, $body] = $rReq('POST', '/api/rules', ['rules' => ['version' => 1, 'rules' => []], 'expectedHash' => hash('sha256', $bytes)], 'admin');
+} catch (\Throwable $e) {
+    [$status, $body] = [get_class($e), ['message' => $e->getMessage()]];
+}
+check($status === 500 && ($body['reason'] ?? null) === 'storage' && (string) file_get_contents($rData . '/rules.json') === $bytes, 'the rules before not kept: 500 storage, the rules as they were: ' . json_encode([$status, $body]));
+unlink($rData . '/history');
 
 // A message that meets the rule: the draft, then one notice in the rule's words. The notices do not put
 // in what was typed until the setting says so, and then only the fields the rule names.
