@@ -130,14 +130,18 @@ final class Redirects
         }
         $this->make();
         $count = $this->count();
-        $has = $this->db->prepare('SELECT 1 FROM ' . self::TABLE . ' WHERE from_path = ?');
-        $insert = $this->db->prepare(($origin === 'moved' ? 'INSERT OR REPLACE' : 'INSERT OR IGNORE') . ' INTO ' . self::TABLE . ' (from_path, to_kind, to_id, origin, run, at, stub, stub_sha) VALUES (?, ?, ?, ?, ?, ?, (SELECT stub FROM ' . self::TABLE . ' WHERE from_path = ?), (SELECT stub_sha FROM ' . self::TABLE . ' WHERE from_path = ?))');
+        // The page put at the old address (stub) stays with it when the address is taken again: read
+        // first, not by a subquery of the table written (MariaDB takes one; MySQL may refuse it,
+        // error 1093, not yet run; mysql.md §8.8).
+        $has = $this->db->prepare('SELECT stub, stub_sha FROM ' . self::TABLE . ' WHERE from_path = ?');
+        $insert = $this->db->prepare(($origin === 'moved' ? 'INSERT OR REPLACE' : 'INSERT OR IGNORE') . ' INTO ' . self::TABLE . ' (from_path, to_kind, to_id, origin, run, at, stub, stub_sha) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
         foreach ($rows as $r) {
             if (!in_array($r['kind'], ['page', 'term'], true) || self::fromPath($r['from'])[0] !== $r['from']) {
                 throw new \InvalidArgumentException('not an old address to keep: ' . $r['from']);
             }
             $has->execute([$r['from']]);
-            $there = $has->fetchColumn() !== false;
+            $stub = $has->fetch(PDO::FETCH_NUM);
+            $there = $stub !== false;
             if ($there && $origin !== 'moved') {
                 $out['existing']++;
                 continue;
@@ -146,7 +150,7 @@ final class Redirects
                 $out['full']++;
                 continue;
             }
-            $insert->execute([$r['from'], $r['kind'], $r['id'], $origin, $run, $at, $r['from'], $r['from']]);
+            $insert->execute([$r['from'], $r['kind'], $r['id'], $origin, $run, $at, $there ? $stub[0] : null, $there ? $stub[1] : null]);
             $out['added']++;
             $count += $there ? 0 : 1;
         }

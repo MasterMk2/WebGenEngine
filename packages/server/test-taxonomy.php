@@ -3,13 +3,14 @@
 // the posts' links and the pages of each (a blog alone and a site's blog), the ledger, publishing at
 // a set time, --rebuild, a restore, the roles on its own (Standalone), the import's functions, and
 // that a site which uses none stays as it was.
-// Usage: php packages/server/test-taxonomy.php
+// Usage: php packages/server/test-taxonomy.php (WGE_TEST_MYSQL: its data in MySQL, test-db-open.php)
 
 declare(strict_types=1);
 
 require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
+require __DIR__ . '/test-db-open.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
 require __DIR__ . '/Taxonomy.php';
@@ -101,7 +102,7 @@ $body = static fn (string $title): string => "<Section>\n  <Heading level=\"1\">
 /** A blog alone ($siteDir) or a site with its blog, with its own clock; [api, db, post(), get()]. */
 $make = static function (string $dir, bool $inSite = false, array $more = []) use ($format, $renderer, $schema, $json): array {
     mkdir($dir, 0775, true);
-    $db = PageStore::openDatabase('sqlite::memory:');
+    $db = TestDb::open('sqlite::memory:');
     $clock = 1_764_000_000_000;
     $now = static function () use (&$clock): int {
         return $clock += 1000;
@@ -158,8 +159,8 @@ check(!array_key_exists('terms', $listed['pages'][0]) && !array_key_exists('term
 [$status, $reply] = $noneGet('/api/terms/1');
 check($status === 405 && $reply['reason'] === 'method', 'one is not read by itself (the list has them all)');
 // A site with no blog, and an edition's: no such ways (as before: not found), and no table.
-$siteOnly = new Api(PageStore::openDatabase('sqlite::memory:'), $tmp . '/site-only', $format, $renderer, site: new Site('合成の祭', $schema));
-$edition = new Api($edDb = PageStore::openDatabase('sqlite::memory:'), $tmp . '/edition', $format, $renderer, blog: new Blog('合成のブログ', $format, $renderer), site: new Site('合成の祭', $schema), edition: ['id' => 'y2026', 'label' => '2026', 'state' => 'live']);
+$siteOnly = new Api(TestDb::open('sqlite::memory:'), $tmp . '/site-only', $format, $renderer, site: new Site('合成の祭', $schema));
+$edition = new Api($edDb = TestDb::open('sqlite::memory:'), $tmp . '/edition', $format, $renderer, blog: new Blog('合成のブログ', $format, $renderer), site: new Site('合成の祭', $schema), edition: ['id' => 'y2026', 'label' => '2026', 'state' => 'live']);
 foreach ([$siteOnly, $edition] as $i => $other) {
     [$status, $reply] = $other->handle('GET', '/api/terms', '', []);
     [$status2, $reply2] = $other->handle('POST', '/api/terms', json_encode(['kind' => 'tag', 'name' => 'x']), $json);
@@ -413,7 +414,7 @@ check($sDb->query("SELECT COUNT(*) FROM site_files WHERE path LIKE 'blog/%'")->f
 // ------------------------------------------------- part 6: published at a set time
 
 $schedDir = $tmp . '/scheduled';
-$sdb = PageStore::openDatabase('sqlite::memory:');
+$sdb = TestDb::open('sqlite::memory:');
 $sclock = 1_764_633_600_000; // 2025-12-02T00:00:00Z
 $snow = static function () use (&$sclock): int {
     return $sclock;
@@ -436,34 +437,37 @@ check(snapshot($schedDir) === $snap, 'as a publish or --rebuild writes it');
 
 // ------------------------------------------------- part 7: a backup put back
 
-$data = $tmp . '/backup-data';
-$bsite = $tmp . '/backup-site';
-mkdir($data);
-mkdir($bsite);
-$bdb = PageStore::openDatabase('sqlite:' . $data . '/wge.sqlite');
-$bclock = 1_764_633_600_000;
-$bnow = static function () use (&$bclock): int {
-    return $bclock += 1000;
-};
-$backups = new Backups($bdb, $data, $bsite, now: $bnow, deny: Htaccess::denyAll());
-$bApi = new Api($bdb, $bsite, $format, $renderer, $bnow, siteUrl: 'https://blog.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://blog.example/'), backups: $backups);
-$bp = static fn (string $path, array $b = []): array => $bApi->handle('POST', $path, json_encode($b, JSON_UNESCAPED_UNICODE), $json);
-$bp('/api/pages/20261201-d001/load', ['initialSource' => $body('復元'), 'meta' => ['title' => '合成の復元', 'date' => '2026-12-01']]);
-$bp('/api/pages/20261201-d001/publish', ['revision' => 0]);
-[, $taken] = $bp('/api/backups');
-$plainFiles = snapshot($bsite);
-[, $bc] = $bp('/api/terms', ['kind' => 'category', 'name' => 'Back']);
-$bp('/api/pages/20261201-d001/terms', ['categories' => [$bc['term']['id']], 'tags' => []]);
-check(is_file($bsite . '/category/back/index.html'), 'before the restore, its page is there');
-$withTerms = snapshot($bsite);
-[, $second] = $bp('/api/backups');
-$bclock += 86_400_000;
-[$status, $reply] = $bp('/api/backups/' . $taken['backup']['id'] . '/restore');
-check($status === 200 && !is_dir($bsite . '/category') && snapshot($bsite) === $plainFiles, 'put back to before there were any: the page goes, and the site is as it was then: ' . json_encode($reply));
-check((int) $bdb->query('SELECT COUNT(*) FROM terms')->fetchColumn() === 0 && $bdb->query("SELECT COUNT(*) FROM site_files WHERE path LIKE 'category/%'")->fetchColumn() === 0, 'its rows are gone (the tables are put back), and so is its line in the ledger');
-[$status] = $bp('/api/backups/' . $second['backup']['id'] . '/restore');
-check($status === 200 && snapshot($bsite) === $withTerms, 'put back to after: the category, its post\'s link and its page are back');
-$bApi = $bdb = $backups = null;
+// A backup is a copy of SQLite's file; MySQL's form is still to come (mysql.md §6, 6).
+if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+    $data = $tmp . '/backup-data';
+    $bsite = $tmp . '/backup-site';
+    mkdir($data);
+    mkdir($bsite);
+    $bdb = TestDb::open('sqlite:' . $data . '/wge.sqlite');
+    $bclock = 1_764_633_600_000;
+    $bnow = static function () use (&$bclock): int {
+        return $bclock += 1000;
+    };
+    $backups = new Backups($bdb, $data, $bsite, now: $bnow, deny: Htaccess::denyAll());
+    $bApi = new Api($bdb, $bsite, $format, $renderer, $bnow, siteUrl: 'https://blog.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://blog.example/'), backups: $backups);
+    $bp = static fn (string $path, array $b = []): array => $bApi->handle('POST', $path, json_encode($b, JSON_UNESCAPED_UNICODE), $json);
+    $bp('/api/pages/20261201-d001/load', ['initialSource' => $body('復元'), 'meta' => ['title' => '合成の復元', 'date' => '2026-12-01']]);
+    $bp('/api/pages/20261201-d001/publish', ['revision' => 0]);
+    [, $taken] = $bp('/api/backups');
+    $plainFiles = snapshot($bsite);
+    [, $bc] = $bp('/api/terms', ['kind' => 'category', 'name' => 'Back']);
+    $bp('/api/pages/20261201-d001/terms', ['categories' => [$bc['term']['id']], 'tags' => []]);
+    check(is_file($bsite . '/category/back/index.html'), 'before the restore, its page is there');
+    $withTerms = snapshot($bsite);
+    [, $second] = $bp('/api/backups');
+    $bclock += 86_400_000;
+    [$status, $reply] = $bp('/api/backups/' . $taken['backup']['id'] . '/restore');
+    check($status === 200 && !is_dir($bsite . '/category') && snapshot($bsite) === $plainFiles, 'put back to before there were any: the page goes, and the site is as it was then: ' . json_encode($reply));
+    check((int) $bdb->query('SELECT COUNT(*) FROM terms')->fetchColumn() === 0 && $bdb->query("SELECT COUNT(*) FROM site_files WHERE path LIKE 'category/%'")->fetchColumn() === 0, 'its rows are gone (the tables are put back), and so is its line in the ledger');
+    [$status] = $bp('/api/backups/' . $second['backup']['id'] . '/restore');
+    check($status === 200 && snapshot($bsite) === $withTerms, 'put back to after: the category, its post\'s link and its page are back');
+    $bApi = $bdb = $backups = null;
+}
 
 // ------------------------------------------------- part 8: on its own, who may do what (Standalone)
 
@@ -473,7 +477,7 @@ foreach ($rows as [$method, $path, $need, $live]) {
     check($route !== null && $route[2] === $need && ($route[3] ?? null) === $live, "{$method} {$path} needs {$need}" . ($live ? ", {$live} when published" : ''));
 }
 check(Standalone::routeOf('GET', '/api/terms/12') === null && Standalone::routeOf('POST', '/api/terms/12/rename') === null, 'other ways are not in the table');
-$adb = PageStore::openDatabase('sqlite::memory:');
+$adb = TestDb::open('sqlite::memory:');
 $aclock = 1_000_000_000_000;
 $anow = static function () use (&$aclock): int {
     return $aclock += 1000;

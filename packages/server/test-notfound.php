@@ -3,13 +3,14 @@
 // published as a page, written at 404.html with its addresses from the site's path on its host (it
 // is shown at any address, however deep), noindex, out of the sitemap and the list of pages; the
 // site's .htaccess shows it (Htaccess.php, standalone.md §8.2); without it, all is as before.
-// Usage: php packages/server/test-notfound.php
+// Usage: php packages/server/test-notfound.php (WGE_TEST_MYSQL: its data in MySQL, test-db-open.php)
 
 declare(strict_types=1);
 
 require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
+require __DIR__ . '/test-db-open.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
 require __DIR__ . '/Taxonomy.php';
@@ -106,7 +107,7 @@ check(Site::defaultPath(Site::NOT_FOUND) === '404.html' && Site::defaultPath('to
 
 $bare = $tmp . '/bare';
 mkdir($bare);
-$bareDb = PageStore::openDatabase('sqlite::memory:');
+$bareDb = TestDb::open('sqlite::memory:');
 $bareApi = new Api($bareDb, $bare, $format, $renderer, site: new Site('合成の祭', $schema));
 [$status, $body] = $bareApi->handle('POST', '/api/pages/part-404/load', json_encode(['initialSource' => $notFoundPage]), $json);
 check($status === 404 && $body['reason'] === 'not-found', 'without the site\'s address there is no page for addresses not found (part-… are not pages, as before)');
@@ -118,11 +119,11 @@ $urlApi = new Api($bareDb, $bare, $format, $renderer, siteUrl: 'https://fest.exa
 check(array_keys($ping) === ['wge', 'ok', 'siteUrl', 'site', 'siteName', 'parts'] && !array_key_exists('notFound', $pages) && array_keys($pages) === ['wge', 'ok', 'pages', 'parts'], 'with an address but not made: ping and the list say nothing new: ' . json_encode([array_keys($ping), array_keys($pages)]));
 check($tablesBefore === $bareDb->query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN), 'nor are tables made');
 // An edition's site (editions.md): its folders are moved by a switch, so no such page there.
-$edApi = new Api(PageStore::openDatabase('sqlite::memory:'), $bare, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), edition: ['id' => 'y2026', 'label' => '2026', 'state' => 'live']);
+$edApi = new Api(TestDb::open('sqlite::memory:'), $bare, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), edition: ['id' => 'y2026', 'label' => '2026', 'state' => 'live']);
 [$status] = $edApi->handle('POST', '/api/pages/part-404/load', json_encode(['initialSource' => $notFoundPage]), $json);
 check($status === 404, 'an edition\'s site has none');
 // A blog alone has none either.
-$blogApi = new Api(PageStore::openDatabase('sqlite::memory:'), $bare, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/'));
+$blogApi = new Api(TestDb::open('sqlite::memory:'), $bare, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/'));
 [$status] = $blogApi->handle('POST', '/api/pages/part-404/load', json_encode(['initialSource' => $notFoundPage]), $json);
 check($status === 404, 'nor a blog alone');
 $bareApi = $urlApi = $edApi = $blogApi = $bareDb = null;
@@ -131,7 +132,7 @@ $bareApi = $urlApi = $edApi = $blogApi = $bareDb = null;
 
 $siteDir = $tmp . '/site';
 mkdir($siteDir);
-$db = PageStore::openDatabase('sqlite::memory:');
+$db = TestDb::open('sqlite::memory:');
 $plugins = Plugins::open($db, $tmp . '/no-plugins', null, $packages . '/plugins');
 $site = new Site('合成の祭', $schema, null, Site::parseShare('/img/icon.png', '/img/ogp.png', ''));
 $clock = 9_000_000;
@@ -203,7 +204,7 @@ check(is_file($siteDir . '/404.html') && $api->notFoundAddress() === '/fest/404.
 
 $takenDir = $tmp . '/taken';
 mkdir($takenDir);
-$takenApi = new Api(PageStore::openDatabase('sqlite::memory:'), $takenDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema));
+$takenApi = new Api(TestDb::open('sqlite::memory:'), $takenDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema));
 $takenApi->handle('POST', '/api/pages/mine/load', json_encode(['initialSource' => "<Text>合成</Text>\n", 'meta' => ['title' => '合成の自前', 'path' => '404.html']]), $json);
 [$status, $body] = $takenApi->handle('POST', '/api/pages/part-404/load', json_encode(['initialSource' => $notFoundPage]), $json);
 check($status === 409 && $body['reason'] === 'path-taken', 'a page of a person\'s at 404.html (as main allows): the page for addresses not found is not made');
@@ -212,7 +213,7 @@ $takenApi = null;
 $ownDir = $tmp . '/own';
 mkdir($ownDir);
 file_put_contents($ownDir . '/404.html', 'the operator\'s own');
-$ownApi = new Api(PageStore::openDatabase('sqlite::memory:'), $ownDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema));
+$ownApi = new Api(TestDb::open('sqlite::memory:'), $ownDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema));
 $ownApi->handle('POST', '/api/pages/part-404/load', json_encode(['initialSource' => $notFoundPage]), $json);
 [$status, $body] = $ownApi->handle('POST', '/api/pages/part-404/publish', json_encode(['revision' => 0]), $json);
 check($status === 409 && $body['reason'] === 'path-occupied' && file_get_contents($ownDir . '/404.html') === 'the operator\'s own' && $ownApi->notFoundAddress() === null, 'a 404.html of the operator\'s own is not written over (path-occupied), and the web server is not pointed at it');
@@ -222,7 +223,7 @@ $ownApi = null;
 
 $sbDir = $tmp . '/site-blog';
 mkdir($sbDir);
-$sb = new Api(PageStore::openDatabase('sqlite::memory:'), $sbDir, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema));
+$sb = new Api(TestDb::open('sqlite::memory:'), $sbDir, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema));
 $sb->handle('POST', '/api/pages/part-404/load', json_encode(['initialSource' => $notFoundPage]), $json);
 [, $list] = $sb->handle('GET', '/api/pages', '', []);
 check(!in_array('part-404', array_column($list['pages'], 'id'), true) && !in_array('part-404', array_column($list['sitePages'], 'id'), true) && ($list['notFound']['id'] ?? null) === 'part-404', 'with a blog, it is neither a post (it has no path written) nor one of the site\'s pages');
@@ -231,7 +232,7 @@ check($status === 200 && is_file($sbDir . '/404.html') && !is_dir($sbDir . '/blo
 $sb = null;
 $i18nDir = $tmp . '/i18n';
 mkdir($i18nDir);
-$i18n = new Api(PageStore::openDatabase('sqlite::memory:'), $i18nDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema, ['ja', 'en']));
+$i18n = new Api(TestDb::open('sqlite::memory:'), $i18nDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema, ['ja', 'en']));
 [$status, $body] = $i18n->handle('POST', '/api/pages/part-404/load', json_encode(['initialSource' => $notFoundPage, 'meta' => ['title' => 'Not found', 'path' => 'en/404.html', 'lang' => 'en', 'of' => 'top']]), $json);
 check($status === 409 && $body['reason'] === 'not-found-page', 'it is not a translation');
 $i18n->handle('POST', '/api/pages/part-404/load', json_encode(['initialSource' => $notFoundPage]), $json);

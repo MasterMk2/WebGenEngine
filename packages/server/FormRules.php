@@ -975,7 +975,7 @@ final class FormRules
             return [0, 0];
         }
         return $this->two("SELECT COUNT(*), COALESCE(SUM(rule LIKE '%:%'), 0) FROM (SELECT e.rule FROM rule_entries e JOIN pages p ON p.id = e.page
-            WHERE ({$where}) AND p.published IS NULL AND e.page NOT IN (SELECT id FROM deleted_pages) LIMIT ?)", [...$args, $cap]);
+            WHERE ({$where}) AND p.published IS NULL AND e.page NOT IN (SELECT id FROM deleted_pages) LIMIT ?) AS drafts", [...$args, $cap]);
     }
 
     /**
