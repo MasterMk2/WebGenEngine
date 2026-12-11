@@ -466,7 +466,8 @@ export function destinationsOf(group, posts = {}) {
 /**
  * The summary of a post type in the WXR files, read (§9.5): { type, count, label, bodies, images,
  * metaKeys, taxonomies: [{ taxonomy, terms, most }], stats: Map(field key → { longest, notInt }),
- * archive }. Counts not given are null (not known).
+ * archive }. Counts not given are null (not known). archive: its list's path ("/product/"), false when
+ * it is known to have none (the export's registered post types, wp-plugin-data.md §10.1), else null.
  */
 function readSummary(s) {
   if (!isObject(s)) return null;
@@ -495,7 +496,7 @@ function readSummary(s) {
     metaKeys: (Array.isArray(s.metaKeys) ? s.metaKeys : []).slice(0, LIMITS.metaKeys).map(scalar).filter((x) => x !== null).map((x) => x.slice(0, 200)),
     taxonomies,
     stats,
-    archive: typeof s.archive === 'string' && /^\/[a-z0-9/_%.-]{0,200}$/i.test(s.archive) ? s.archive : null,
+    archive: s.archive === false ? false : typeof s.archive === 'string' && /^\/[a-z0-9/_%.-]{0,200}$/i.test(s.archive) ? s.archive : null,
   };
 }
 
@@ -947,7 +948,9 @@ export function planOf(acf, summaries = [], opts = {}) {
     const image = used.find((f) => f.kind === 'image');
     const declaration = { id, label: c.label, title: 'title', fields: used.map(declField), ...(image !== undefined ? { card: { image: image.name } } : {}) };
     const m = made.types.get(c.type);
-    const archive = c.summary.archive !== null ? { path: c.summary.archive, known: true } : m?.archiveKnown ? (m.archive !== null ? { path: m.archive, known: true } : null) : { path: `/${c.type}/`, known: false };
+    // The list's address: as the export's registered post type says it (none when it has none), else as
+    // ACF's own post type says it, else guessed (wp-plugin-data.md §10.1).
+    const archive = c.summary.archive === false ? null : c.summary.archive !== null ? { path: c.summary.archive, known: true } : m?.archiveKnown ? (m.archive !== null ? { path: m.archive, known: true } : null) : { path: `/${c.type}/`, known: false };
     return { cpt: c.type, id, label: c.label, count: c.count, use, kept: isKept, archive, fields, declaration };
   });
 

@@ -311,10 +311,10 @@ items:    id, type, status, title, link, guid, creator, date, name, parent, pass
 ### 6.2 コマンドライン
 
 ```
-php packages/server/standalone-entry.php --import-wxr <ファイル> [--links <links.json>] [--yoast <yoast.json>] [--forms <forms.json>] [--dry-run]
+php packages/server/standalone-entry.php --import-wxr <ファイル> [--links <links.json>] [--yoast <yoast.json>] [--aioseo <aioseo.json>] [--forms <forms.json>] [--dry-run]
 ```
 
-- `--links`・`--yoast`（2026-12-11。§12.1・§12.2）は、移行用プラグインの zip を展開した `content/links.json`・`plugins/yoast.json`。順は問わない。大きさは WXR と合わせて同じ上限
+- `--links`・`--yoast`（2026-12-11。§12.1・§12.2）・`--aioseo`（2026-12-12。§12.7）は、移行用プラグインの zip を展開した `content/links.json`・`plugins/yoast.json`・`plugins/aioseo.json`。順は問わない。大きさは WXR と合わせて同じ上限
 - `--forms`（2026-12-11。wp-plugin-data.md §2.10）は、エディタの核（`cf7-core.mjs` の `toImport`）が `plugins/cf7.json` から作ったフォームを JSON にしたファイル（zip の中には無い）
 
 - 64 MiB まで（`memory_limit` の 1/20 を超えない。`php -d memory_limit=…` で増やせる）。結果を数行で出し、手で直す所の数と、カテゴリーとタグを付けた記事の数を出す（詳しくは画面の「過去の取り込み」で開く）。断れば終了コード 1
@@ -601,3 +601,92 @@ classic-theme-import.md §7 の D0・D1・T5。ブランチ `feat/wp-import-link
    - **決めていない（2026-12-12）：推奨が書かれていない。** 今の形（展開せず `reusable-missing` と報告する）のまま。持ち主に聞く（owner-calls-2026-12-12.md §3）
 5. **T5 の 1 回 100 個の上限**
    - **決めていない（2026-12-12）：推奨が書かれていない。** 今の形（1 回 100 個）のまま。持ち主に聞く（owner-calls-2026-12-12.md §3）
+
+### 12.6 SEO SIMPLE PACK の説明文とタイトル、SEO プラグインの優先する順（2026-12-12）
+
+調査（`docs/research/wp-plugins-2026-12.md`）の推奨 2。持ち主の指示（2026-12-12「判断系は一旦お勧めで進めよう」）により、優先する順は推奨で決めた。
+
+- 入れ先は Yoast SEO と同じにした（§12.2）
+  - 説明文は `page_meta.description` に入れる
+  - 検索結果用のタイトルは報告だけにする（注記）
+  - 「検索結果に表示しない」（`ssp_meta_robots`）は読まない。Yoast の `noindex` と同じく §12.5 の 2 の判断を待つ
+  - 依頼には「題名・説明・noindex」とあったが、Yoast と同じ扱いにそろえた。WGE にはタイトルと noindex の入れ先がまだ無いため
+- 読むもの：WXR の postmeta の `ssp_meta_description`・`ssp_meta_title`（`Wxr::META` に足した）
+  - プラグインのファイルは読んでいない。鍵の名前は調査のときに公開の資料で確かめた。スニペットタグは開発元の使い方のページ（loos.co.jp の「SEO SIMPLE PACK の使い方」、2026-12-12 に読んだ）の一覧による
+  - この 2 つは「カスタムフィールド」として数えなくなった。ほかの `ssp_meta_*`（`robots`・`canonical`・`image`・`keyword`）は、今までどおり取り込まないカスタムフィールドとして報告に出る
+- スニペットタグ：`%_page_title_%`（記事のタイトル）と `%_site_title_%`（WXR のサイト名）だけを埋める
+  - 区切り文字（`%_sep_%`）・キャッチフレーズなどは SSP の設定にあり、WXR に無い。埋めずに残す
+  - 説明文に残れば注記 `ssp-variables`
+  - タイトルに残れば `ssp-title-variables`（詳細に埋めたあとの形）。残らず、ページのタイトルと違えば `ssp-title`
+  - 投稿ごとの値が空の項目は、SSP が設定のひな形から作る。その値は WXR に無いので、抜粋に戻る（Yoast の書き出しが無いときと同じ）
+- 確かめ：Yoast の postmeta と同じ道を通す。`line()` がタグ・文字参照・制御文字・空白を 1 行にし、説明文は 300 文字まで（`description-long`）。注記の詳細は 200 文字まで
+- 報告：`ssp: {used}`（説明文に SSP の値を使ったページの数）。0 のときは出さない
+
+**優先する順（推奨で決定）**
+
+1. Yoast SEO の書き出し（`yoast.json` の、その記事の説明文）
+2. All in One SEO の書き出し（`aioseo.json`。§12.7 で足した）
+3. Yoast SEO の postmeta（`_yoast_wpseo_metadesc`。`yoast.json` があれば変数を埋める）
+4. SEO SIMPLE PACK の postmeta（`ssp_meta_description`）
+5. 抜粋
+
+- 考え方：書き出しのファイルは、書き出しのときに有効だったプラグインがあるときだけできるので、そのサイトで実際に出ていた値として最初に置く。WXR だけでは、どのプラグインが有効だったか分からない。そこで、前からある Yoast を先にした。Yoast だけのサイトの答えは前と同じになる（part 20 がそのまま通る）
+- 書き出し同士（Yoast と All in One SEO が同時に有効なサイト）は、前からある Yoast を先にした。Yoast から All in One SEO に乗り換えたサイトでは、残った Yoast の postmeta より All in One SEO の書き出しが先になる
+- 2 つのプラグインの説明文があり、空でなく、違うときは、使わなかったほうを注記 `seo-other` で言う（詳細に「SEO SIMPLE PACK：説明文」）。同じ文なら言わない
+- 分かっている弱み：Yoast から SSP に乗り換えたサイトで、Yoast の postmeta が残っていると、古い Yoast の説明文が使われる。そのときも `seo-other` に SSP の説明文が出る
+- 検索結果用のタイトルは、それぞれのプラグインの注記を別々に出す（両方にあれば両方）
+- `description()` の変わったところ：前は、Yoast の postmeta が空白だけのときは説明文が空になった。今は空として扱い、抜粋に進む
+
+**確かめたこと（2026-12-12。PHP 8.3.36、手元の Docker）**
+
+- `test-wp-import.php` の part 30（合成の WXR。postmeta は試験の中で作った。main の part 29＝音声・動画とページビルダーと重なったので、マージのときに 29 から付け替えた）
+  - 説明文を埋めて入れる。タイトルを言う。残る区切り文字をタグとして言う。ページのタイトルと同じなら言わない
+  - Yoast が先で、違う SSP の説明文を `seo-other` で言う。同じなら言わない
+  - 知らないタグは残して `ssp-variables` で言う。空白だけは無いものとする
+  - 報告の `ssp.used` を数える
+  - 移行元の文字の扱い：タグ・`<script>`・DEL・改行を除き、300 文字で切る
+  - カスタムフィールドの数え方（読んだ鍵は外し、`ssp_meta_robots` は残す）
+  - `yoast.json` を送ったときは Yoast の書き出しの説明文が先になり、SSP を言う
+  - 事前チェックとインポートで注記が同じ
+  - part 3（画面が注記の種類をすべて名付けている）と part 20（Yoast だけの答えが前と同じ）も通る。全体で 558 件、失敗 0
+- `import-core.test.mjs`・`classic-import-core.test.mjs`（Windows の node 22.19.0）46 件、失敗 0。画面の注記の名前（`KIND_LABELS`）に 4 つを足した
+
+**確かめていないこと**
+
+- SSP の実物の書き出し（版ごとの鍵の違い、旧いスニペットタグ `%_phrase_%` などの扱い）。プラグインを入れた WordPress では試していない
+- タームの SSP の値（カテゴリー・タグの説明文など）。WGE のインポートはタームの説明文を SEO に使っていない
+
+### 12.7 All in One SEO の書き出しの受け取り（2026-12-12）
+
+調査の推奨 1。All in One SEO の値は自分の表（`aioseo_posts`）にあり、WXR に入らない。移行用プラグインが書き出す値（`plugins/aioseo.json`。形は wp-plugin-data.md §10.3）を、Yoast SEO と同じ入れ先に入れる。
+
+- 送り方：`POST /api/import` の任意の欄 `aioseo`（画面は、書き出しにあるときだけ足す）。コマンドラインの `--aioseo <aioseo.json>`（推奨で決定。画面の 413 の文がコマンドラインを案内するので、`--yoast` と同じに足した。§6.2）
+- 大きさ：`links`・`yoast` と同じく、ファイルと合わせて画面の上限で数える（`extraBytes`）。超えれば 413 で、文は「アドレスの対応表・SEO プラグインのデータ」と `--aioseo` を言う
+- サーバーで検査し直す（`readAioseo`。書き出しは信用できない入力として、乗っ取られた移行元が作れるものとして読む）。合わなければ 422（`code: aioseo`。詳細に場所）
+  - `version` 1、`plugin` は 50 文字までの文字列、`unread` は 0〜10,000,000 の整数
+  - `posts` は配列で 20,000 件まで（対応表と同じ `MAX_LINKS`）
+  - 各件：`id` は 1 以上で重ならない。`title`・`description` は 10,000 文字まで。`type` は空か投稿タイプの名前の形。`noindex` は真偽
+  - `canonical` は空か、2,048 バイトまでの http(s) のアドレス。空白・制御文字は断る。`Renderer::safeUrl` も通す
+- 使い方
+  - 同じ id と種類の件の説明文を、§12.6 の順の 2 番目に使う。変数の注記は出さない（プラグインが置き換えたあとの値のため）
+  - タイトル：書き出しにあるのは、その記事に独自のタイトルがあるときだけ。ページのタイトルと違えば注記 `aioseo-title`（報告だけ。Yoast と同じ）
+  - `noindex` と `canonical` は確かめるだけで使わない（Yoast と同じ。§12.5 の 2）
+  - 文字の扱いは Yoast の書き出しと同じ（`line()` で 1 行にし、説明文は 300 文字まで）
+- 報告：`aioseo: {posts, used, unread}`。`used` は、説明文かタイトルにその値を使ったページの数。`unread` は、移行用プラグインが読めなかった記事・ページの数
+- 画面の事前チェックの「主要プラグインのデータ」に、件数と、読めなかった件数を出す（`classic-import-core.mjs` の `pluginLines`）
+
+**確かめたこと（2026-12-12。PHP 8.3.36、手元の Docker）**
+
+- `test-wp-import.php` の part 31（`aioseo.json` は試験の中で合成。マージのときに 30 から付け替えた）
+  - 書き出しの説明文が SSP より先に入り、SSP の説明文を `seo-other` で言う。独自のタイトルを言い、無ければ言わない
+  - 別の種類の同じ id は使わない。Yoast の postmeta より先で、Yoast の説明文を言う。ページのタイトルと同じタイトルは言わない
+  - 報告の `aioseo`・`ssp` の数。説明文の `%` を Yoast の変数として読まない
+  - `yoast.json` と両方を送ると Yoast が先になる
+  - 誤った形 9 通りと、http(s) でない・空白や制御文字を含む・長すぎる `canonical` 11 通りを 422 で断る。断りの文は「。」で終わる
+  - 小さな件で 20,001 件を 422（「20000 件まで」）で断り、20,000 件は受ける。画面の上限を超える大きさ（128M の別の PHP）で 413 になり、`--aioseo` を言う
+  - コマンドラインの `--aioseo`（`--yoast` と一緒・順不同。All in One SEO のデータでないファイルは断る）
+  - 全体で 598 件、失敗 0（part 3・part 20・part 30（SSP）も通る。part 25 に、登録の投稿タイプの一覧のアドレス 7 通りを足した。wp-plugin-data.md §10.1）
+- node（Windows の node 22.19.0）
+  - `wp-export-core.test.mjs`：`aioseo.json` の受け入れと、断る形 16 通り
+  - `classic-import-core.test.mjs`：送るときに足す・数える・無ければ足さない、事前チェックの行、413 の文
+  - `import-core.test.mjs`・`acf-import-core.test.mjs`・`cf7-import-core.test.mjs` と合わせて 99 件、失敗 0

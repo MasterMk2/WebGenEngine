@@ -246,15 +246,16 @@ const jsonBytes = (v) => (v === null || v === undefined ? 0 : new TextEncoder().
 /**
  * What is sent to the import for each WXR file of a checked export (classic-theme-import.md §2.7: the
  * import as it is, one file after another, each with the table of addresses, §7 D0, and Yoast SEO's
- * data, D1): { items: [{ name, bytes, forms }], extras: { links, yoast }, extraBytes, tooLarge: [names] }.
+ * data, D1, and All in One SEO's, wp-plugin-data.md §10.3): { items: [{ name, bytes, forms }], extras:
+ * { links, yoast, aioseo }, extraBytes, tooLarge: [names] }.
  * `forms` (wp-plugin-data.md D2c): Contact Form 7's forms as toImport makes them, sent only with the
  * files that name Contact Form 7 (mentionsCf7; null for the others). `acf` (D3c): the bytes of the
  * "acf" sent with every file (acf-import-core.mjs acfBytes; 0 without ACF). `limit` is the server's
  * (GET /api/import's limits.bytes), counted as it counts them: the file and what goes with it.
  */
 export function wxrSends(checked, limit, forms = null, acf = 0) {
-  const extras = { links: checked.links ?? null, yoast: checked.plugins?.yoast ?? null };
-  const extraBytes = jsonBytes(extras.links) + jsonBytes(extras.yoast);
+  const extras = { links: checked.links ?? null, yoast: checked.plugins?.yoast ?? null, aioseo: checked.plugins?.aioseo ?? null };
+  const extraBytes = jsonBytes(extras.links) + jsonBytes(extras.yoast) + jsonBytes(extras.aioseo);
   const sent = forms && forms.length > 0 ? forms : null;
   const items = (checked.wxr ?? []).map((name) => {
     const bytes = checked.files.get(name);
@@ -277,9 +278,10 @@ export const restWords = (rest) => `ファイルが多いため、${CHECK_FILES 
 
 /**
  * The body of POST /api/import for one WXR file of the zip (its data in base64), with the forms when it
- * names them and ACF's "acf" when there is one (acf-import-core.mjs: acfEmpty at the first check).
+ * names them, ACF's "acf" when there is one (acf-import-core.mjs: acfEmpty at the first check) and All
+ * in One SEO's data only when the export has it.
  */
-export const wxrBody = (zipName, item, data, extras, dryRun, acf = null) => ({ name: `${zipName} / ${item.name}`, data, dryRun, links: extras.links, yoast: extras.yoast, ...(item.forms ? { forms: item.forms } : {}), ...(acf ? { acf } : {}) });
+export const wxrBody = (zipName, item, data, extras, dryRun, acf = null) => ({ name: `${zipName} / ${item.name}`, data, dryRun, links: extras.links, yoast: extras.yoast, ...(extras.aioseo ? { aioseo: extras.aioseo } : {}), ...(item.forms ? { forms: item.forms } : {}), ...(acf ? { acf } : {}) });
 
 /**
  * The WXR files' checks (or imports) taken together: how many posts and pages are made, whether there
@@ -305,7 +307,7 @@ export function contentTotals(reports) {
 /** Why the posts and pages cannot be imported from this screen (a file too large), or null. */
 export function tooLargeWords(sends, limit, sizeLabel) {
   if (sends.tooLarge.length === 0) return null;
-  return `${sends.tooLarge.join('・')} は、アドレスの対応表・Yoast SEO のデータと合わせると大きすぎるため、画面からはインポートできません（このサーバーでは ${sizeLabel(limit)} まで）。記事とページは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr --links --yoast）。`;
+  return `${sends.tooLarge.join('・')} は、アドレスの対応表・SEO プラグインのデータと合わせると大きすぎるため、画面からはインポートできません（このサーバーでは ${sizeLabel(limit)} まで）。記事とページは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr --links --yoast --aioseo）。`;
 }
 
 // ------------------------------------------------------------ the theme's look
@@ -774,11 +776,16 @@ export function pluginLines(checked) {
   const p = checked.plugins ?? {};
   const lines = [];
   if (p.yoast) lines.push(`Yoast SEO のデータ（記事・ページ ${p.yoast.posts.length} 件）は、記事とページのインポートで使います（説明文を各ページの説明文に入れます。検索結果用のタイトルは報告だけです）。`);
+  // All in One SEO's (wp-plugin-data.md §10.3): the posts and pages whose values were not read, said.
+  if (p.aioseo) {
+    lines.push(`All in One SEO のデータ（記事・ページ ${p.aioseo.posts.length} 件）は、記事とページのインポートで使います（説明文を各ページの説明文に入れます。検索結果用のタイトルは報告だけです）。`);
+    if (p.aioseo.unread > 0) lines.push(`All in One SEO の値を読めなかった記事・ページが ${p.aioseo.unread} 件あります。それらは抜粋か、ほかの SEO プラグインの説明文を使います。WordPress の画面で確認してください（All in One SEO の版が古いと読めないことがあります）。`);
+  }
   // (Contact Form 7's forms and ACF's fields have sections of their own below: cf7-import-core.mjs,
   // D2c; acf-import-core.mjs, D3c.)
   const refused = (checked.refused ?? []).filter((r) => r.name.startsWith('plugins/'));
   for (const r of refused) lines.push(r.why);
-  if (lines.length === 0 && !p.cf7 && !p.acf) lines.push('主要プラグイン（Yoast SEO・Contact Form 7・ACF）のデータはありません。');
+  if (lines.length === 0 && !p.cf7 && !p.acf) lines.push('主要プラグイン（Yoast SEO・All in One SEO・Contact Form 7・ACF）のデータはありません。');
   return lines;
 }
 

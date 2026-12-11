@@ -109,11 +109,12 @@ wge-export-<サイトの名前の英字>-<日付>.zip
   manifest.json          目録（下の表）
   content/wxr-001.xml    WXR（大きいサイトは 002, 003 … に分ける）
   content/links.json     分けた WXR の全件の対応表（§1.4.5、§7 の D0。形は §1.4.7）
-  site/site.json         サイトの設定・テーマ・ロゴ・アイコン・表示の設定
+  site/site.json         サイトの設定・テーマ・ロゴ・アイコン・表示の設定・登録済みの投稿タイプ（wp-plugin-data.md §10.1）
   site/menus.json        メニューの位置 → メニュー → 項目の木
   site/widgets.json      ウィジェットの場所 → ウィジェット（種類・設定・表示した HTML の印の名前）
   pages/<種類>-<幅>.json 箱の JSON（§2.3。種類は front・single・page・list、幅は 1280・375）
   plugins/yoast.json     Yoast SEO（有効なときだけ。§1.5）
+  plugins/aioseo.json    All in One SEO（同。wp-plugin-data.md §10.3）
   plugins/cf7.json       Contact Form 7（同）
   plugins/acf.json       ACF（同）
 ```

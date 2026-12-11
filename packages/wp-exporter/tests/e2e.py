@@ -780,7 +780,7 @@ def main():
                                   ('list-1280', ['excerpt'])):
                     check(all(w in marks.get(key, []) for w in want), f'{key}: marks {marks.get(key)}, wanted {want}')
                 if a.mode == 'latest':
-                    check(summary['plugins'] == {'yoast': True, 'cf7': True, 'acf': True}, f'the plugins\' data: {summary["plugins"]}')
+                    check(summary['plugins'] == {'yoast': True, 'aioseo': False, 'cf7': True, 'acf': True}, f'the plugins\' data: {summary["plugins"]}')
                     check('お問い合わせ' in (summary['forms'] or []), f'the forms: {summary["forms"]}')
                     check('商品の情報' in (summary['groups'] or []), f'the field groups: {summary["groups"]}')
 
