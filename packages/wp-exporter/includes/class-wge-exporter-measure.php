@@ -1,11 +1,18 @@
 <?php
 /**
- * A page of the site as it is measured (docs/design/classic-theme-import.md §1.4.3): asked for with
- * ?wge_measure=1 and a nonce by the export screen's iframe, by a user who may export. Then, and only
- * then, the page is written as a visitor sees it (the user set to none once the nonce is checked, and
- * the measuring's arguments taken out of the request), without the admin bar and the edit links, is not
- * cached, and carries the section marks: HTML comments around WordPress's output, which change nothing
- * of how the page looks and tell WGE where the content, the menus, the widgets and the logo are.
+ * A page of the site as it is measured (docs/design/classic-theme-import.md §1.4.3, §1.4.7): asked for
+ * with ?wge_measure=1 and a nonce by the export screen's iframe, by a user who may export. That request
+ * writes no page: it sends the frame on (302) to the same address with a mark of its own instead of the
+ * nonce (?wge_frame=…), and gives a cookie for it (HttpOnly, two minutes). So the page's own address,
+ * which its scripts read and copy (share buttons), has nothing that could be used again.
+ *
+ * The mark's request, with its cookie, is the measured page, once: the mark and the cookie are used up.
+ * It is a visitor's from the moment WordPress asks who the user is (determine_current_user), with
+ * nothing left of the measuring's arguments in what WordPress reads of the request, without the admin
+ * bar and the edit links, not to be cached, and carries the section marks: HTML comments around
+ * WordPress's output, which change nothing of how the page looks and tell WGE where the content, the
+ * menus, the widgets and the logo are. A mark without its cookie (asked again, or never given) is
+ * refused to a user who may export, never measured as them; to anyone else it is an ordinary page.
  *
  * Any other request (every visitor's) is left exactly as it was.
  *
@@ -23,42 +30,216 @@ class WGE_Exporter_Measure {
 
 	/** The nonce's action. */
 	const NONCE = 'wge_measure';
+	/** The frame's mark: the argument of the address the frame is sent on to, and its cookie's prefix. */
+	const FRAME = 'wge_frame';
+	/** How long a frame's mark and cookie last, in seconds. */
+	const FRAME_LIFE = 120;
+	/** The measuring's arguments, never left in what WordPress reads of the measured page's request. */
+	const ARGS = array( 'wge_measure', '_wpnonce', 'wge_frame' );
 
-	/** Hooked on init: marks the page when the request is the export screen's. */
+	/** @var string|null The mark of the frame being measured, once its cookie is checked. */
+	private static $frame = null;
+
+	/** Hooks, added when the plugin is loaded (before WordPress can ask who the user is). */
+	public static function hooks() {
+		add_filter( 'determine_current_user', array( __CLASS__, 'as_visitor' ), 1000 );
+		add_action( 'init', array( __CLASS__, 'maybe_start' ), 1 );
+	}
+
+	/**
+	 * Hooked on determine_current_user: a frame's request with its cookie is a visitor's from the start.
+	 * (Nothing here asks who the user is, or what they may: that would ask this filter again.)
+	 *
+	 * @param int|false $user_id The user WordPress found.
+	 * @return int|false
+	 */
+	public static function as_visitor( $user_id ) {
+		if ( null !== self::$frame || ! $user_id || ! self::frame_request() ) {
+			return $user_id;
+		}
+		return self::claim( (int) $user_id ) ? 0 : $user_id;
+	}
+
+	/** Hooked on init: the measuring's first request sent on, a frame's request measured. */
 	public static function maybe_start() {
-		if ( is_admin() || wp_doing_ajax() || ! isset( $_GET['wge_measure'], $_GET['_wpnonce'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( is_admin() || wp_doing_ajax() ) {
+			return;
+		}
+		if ( isset( $_GET[ self::FRAME ] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			if ( null === self::$frame ) {
+				// The user was set before this plugin could say (a plugin's own wp_set_current_user()):
+				// checked here, and the user set to none.
+				$user = get_current_user_id();
+				if ( $user && self::frame_request() && self::claim( $user ) ) {
+					wp_set_current_user( 0 );
+				} elseif ( $user && WGE_Exporter::allowed() ) {
+					self::refuse();
+				} else {
+					return;
+				}
+			}
+			// From here the page is written as a visitor sees it (what a classic theme's conversion wants),
+			// with nothing of the signed-in administrator (their nonces, log-out and admin links, private
+			// posts), and without the measuring's own arguments (so that the page's links to itself, such
+			// as its page links, carry nothing of them on).
+			self::forget();
+			self::start();
+			return;
+		}
+		if ( ! isset( $_GET['wge_measure'], $_GET['_wpnonce'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 			return;
 		}
 		$nonce = sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		if ( ! is_string( $nonce ) || ! wp_verify_nonce( $nonce, self::NONCE ) || ! WGE_Exporter::allowed() ) {
 			return;
 		}
-		// Checked: from here the page is written as a visitor sees it (what a classic theme's conversion
-		// wants), with nothing of the signed-in administrator (their nonces, log-out and admin links,
-		// private posts), and without the measuring's own arguments (so that the page's links to itself,
-		// such as its page links, do not carry the nonce on).
-		self::forget_query();
-		wp_set_current_user( 0 );
-		self::start();
+		self::send_on();
 	}
 
-	/** The arguments of the measuring request, taken out of what WordPress reads of the request. */
-	private static function forget_query() {
-		$names = array( 'wge_measure', '_wpnonce' );
-		foreach ( $names as $name ) {
+	/** The measuring's first request, checked: the frame sent on to the page's address with a mark. */
+	private static function send_on() {
+		$mark   = bin2hex( random_bytes( 16 ) );
+		$secret = bin2hex( random_bytes( 32 ) );
+		set_transient(
+			self::FRAME . '_' . $mark,
+			array(
+				'user'   => get_current_user_id(),
+				'secret' => hash( 'sha256', $secret ),
+			),
+			self::FRAME_LIFE
+		);
+		$uri   = isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : '/'; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		$parts = explode( '?', $uri, 2 );
+		$query = isset( $parts[1] ) ? self::without( $parts[1], self::ARGS ) : '';
+		self::cookie( self::FRAME . '_' . $mark, $secret, time() + self::FRAME_LIFE );
+		nocache_headers();
+		header( 'Cache-Control: no-store, no-cache, must-revalidate, max-age=0, private' );
+		wp_safe_redirect( $parts[0] . '?' . ( '' === $query ? '' : $query . '&' ) . self::FRAME . '=' . $mark, 302 );
+		exit;
+	}
+
+	/**
+	 * Whether the request is a frame's: a page's GET with a mark.
+	 *
+	 * @return bool
+	 */
+	private static function frame_request() {
+		return ! is_admin() && ! wp_doing_ajax() && ! wp_doing_cron()
+			&& isset( $_SERVER['REQUEST_METHOD'] ) && 'GET' === $_SERVER['REQUEST_METHOD']
+			&& isset( $_GET[ self::FRAME ] ) && is_string( $_GET[ self::FRAME ] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+	}
+
+	/**
+	 * Uses up the frame's mark and cookie: whether they are this user's, as the first request gave them.
+	 *
+	 * @param int $user_id The user.
+	 * @return bool
+	 */
+	private static function claim( $user_id ) {
+		$mark = (string) $_GET[ self::FRAME ]; // phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput
+		if ( ! preg_match( '/^[a-f0-9]{32}$/', $mark ) ) {
+			return false;
+		}
+		$name   = self::FRAME . '_' . $mark;
+		$secret = isset( $_COOKIE[ $name ] ) && is_string( $_COOKIE[ $name ] ) ? (string) $_COOKIE[ $name ] : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		$data   = get_transient( $name );
+		if ( '' === $secret || ! is_array( $data ) || ! isset( $data['user'], $data['secret'] ) || (int) $data['user'] !== $user_id || ! hash_equals( (string) $data['secret'], hash( 'sha256', $secret ) ) ) {
+			return false;
+		}
+		delete_transient( $name );
+		unset( $_COOKIE[ $name ] );
+		if ( ! headers_sent() ) {
+			self::cookie( $name, '', time() - 3600 );
+		}
+		self::$frame = $mark;
+		return true;
+	}
+
+	/** A mark without its cookie, to a user who may export: refused, never measured as them. */
+	private static function refuse() {
+		nocache_headers();
+		wp_die(
+			esc_html( '測定用のアドレスの有効期限が切れたか、正しくありません。エクスポートの画面から、もう一度お試しください。' ),
+			'',
+			array( 'response' => 403 )
+		);
+	}
+
+	/**
+	 * Sets the frame's cookie (HttpOnly, for this site's path).
+	 *
+	 * @param string $name    The name.
+	 * @param string $value   The value.
+	 * @param int    $expires When it ends.
+	 */
+	private static function cookie( $name, $value, $expires ) {
+		$path = (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH );
+		setcookie(
+			$name,
+			$value,
+			array(
+				'expires'  => $expires,
+				'path'     => '' === $path ? '/' : $path,
+				'domain'   => defined( 'COOKIE_DOMAIN' ) && COOKIE_DOMAIN ? COOKIE_DOMAIN : '',
+				'secure'   => is_ssl(),
+				'httponly' => true,
+				'samesite' => 'Lax',
+			)
+		);
+	}
+
+	/**
+	 * The measuring's arguments taken out of everything WordPress (or a theme, or a plugin) reads of the
+	 * request: $_GET, $_REQUEST, the frame's cookie, and any value of $_SERVER that names them
+	 * (QUERY_STRING, REQUEST_URI, REDIRECT_QUERY_STRING, HTTP_COOKIE, argv…), whatever its name.
+	 */
+	private static function forget() {
+		foreach ( self::ARGS as $name ) {
 			unset( $_GET[ $name ], $_REQUEST[ $name ] );
 		}
-		if ( isset( $_SERVER['QUERY_STRING'] ) ) {
-			$_SERVER['QUERY_STRING'] = self::without( (string) $_SERVER['QUERY_STRING'], $names ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
-		}
-		if ( isset( $_SERVER['REQUEST_URI'] ) ) {
-			$uri   = (string) $_SERVER['REQUEST_URI']; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
-			$parts = explode( '?', $uri, 2 );
-			if ( isset( $parts[1] ) ) {
-				$query                  = self::without( $parts[1], $names );
-				$_SERVER['REQUEST_URI'] = $parts[0] . ( '' === $query ? '' : '?' . $query );
+		foreach ( array_keys( $_COOKIE ) as $name ) {
+			if ( 0 === strpos( (string) $name, self::FRAME ) ) {
+				unset( $_COOKIE[ $name ] );
 			}
 		}
+		foreach ( $_SERVER as $key => $value ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+			$_SERVER[ $key ] = self::forget_in( (string) $key, $value );
+		}
+	}
+
+	/**
+	 * A value of $_SERVER without the measuring's arguments (an address's query, a query string, the
+	 * cookies' header; a list, each of its values).
+	 *
+	 * @param string $key   Its name.
+	 * @param mixed  $value The value.
+	 * @return mixed
+	 */
+	private static function forget_in( $key, $value ) {
+		if ( is_array( $value ) ) {
+			foreach ( $value as $k => $v ) {
+				$value[ $k ] = self::forget_in( $key, $v );
+			}
+			return $value;
+		}
+		if ( ! is_string( $value ) || ! preg_match( '/wge_measure|_wpnonce|wge_frame/', $value ) ) {
+			return $value;
+		}
+		if ( 'HTTP_COOKIE' === $key ) {
+			$kept = array();
+			foreach ( explode( ';', $value ) as $pair ) {
+				if ( 0 !== strpos( ltrim( $pair ), self::FRAME ) ) {
+					$kept[] = $pair;
+				}
+			}
+			return ltrim( implode( ';', $kept ) );
+		}
+		$parts = explode( '?', $value, 2 );
+		if ( isset( $parts[1] ) ) {
+			$query = self::without( $parts[1], self::ARGS );
+			return $parts[0] . ( '' === $query ? '' : '?' . $query );
+		}
+		return self::without( $value, self::ARGS );
 	}
 
 	/**
@@ -108,8 +289,12 @@ class WGE_Exporter_Measure {
 
 	/** The hooks of a measured page. */
 	private static function start() {
-		if ( ! defined( 'DONOTCACHEPAGE' ) ) {
-			define( 'DONOTCACHEPAGE', true );
+		// What the page caches and optimizers known to WordPress read (WP Super Cache, W3 Total Cache,
+		// WP Rocket, LiteSpeed Cache and others): not this page.
+		foreach ( array( 'DONOTCACHEPAGE', 'DONOTCACHEOBJECT', 'DONOTCACHEDB', 'DONOTMINIFY', 'DONOTCDN' ) as $name ) {
+			if ( ! defined( $name ) ) {
+				define( $name, true );
+			}
 		}
 		add_filter( 'show_admin_bar', '__return_false', PHP_INT_MAX );
 		show_admin_bar( false );
@@ -120,9 +305,18 @@ class WGE_Exporter_Measure {
 			'send_headers',
 			static function () {
 				nocache_headers();
-				header( 'Cache-Control: no-store, no-cache, must-revalidate, max-age=0' );
+				header( 'Cache-Control: no-store, no-cache, must-revalidate, max-age=0, private' );
 			},
 			PHP_INT_MAX
+		);
+		// For the export screen: the page was written in measuring (a page without this, such as the
+		// refusal of a mark without its cookie, is not measured).
+		add_action(
+			'wp_head',
+			static function () {
+				echo '<meta name="wge-measure" content="1">' . "\n";
+			},
+			0
 		);
 		/**
 		 * Whether a measured page carries the section marks (the plugin's tests measure a page without

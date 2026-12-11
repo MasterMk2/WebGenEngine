@@ -80,8 +80,8 @@ class WGE_Exporter_Plugins {
 		if ( '' !== $lines ) {
 			$add = $job->open( $part, 'ab' );
 			if ( false !== $add ) {
-				fwrite( $add, $lines ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
-				fclose( $add ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+				$add->write( $lines );
+				$add->close();
 			}
 		}
 		if ( count( $ids ) === self::YOAST_BATCH ) {
@@ -89,14 +89,14 @@ class WGE_Exporter_Plugins {
 		}
 		$posts = array();
 		$in    = $job->reader( $part );
-		while ( false !== $in && false !== ( $line = fgets( $in ) ) ) { // phpcs:ignore WordPress.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition
+		while ( false !== $in && false !== ( $line = $in->line() ) ) { // phpcs:ignore WordPress.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition
 			$line = rtrim( $line, "\n" );
 			if ( '' !== $line ) {
 				$posts[] = json_decode( $line, true );
 			}
 		}
 		if ( false !== $in ) {
-			fclose( $in ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+			$in->close();
 		}
 		$job->delete( $part );
 		$titles = get_option( 'wpseo_titles' );

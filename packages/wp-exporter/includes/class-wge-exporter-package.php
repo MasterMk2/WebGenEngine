@@ -5,7 +5,8 @@
  * others were not, the theme and the active plugins. The zip is not kept anywhere: the download writes it
  * as it goes, file after file read from the job's folder (deflated with PHP's zlib when there is one,
  * else stored; each entry's sizes and CRC after its data, in a data descriptor, and all of them again in
- * the central directory, which is what WGE reads).
+ * the central directory, which is what WGE reads). Before anything is sent, check() sees that every file
+ * is the job's and that the zip cannot be larger than WGE takes.
  *
  * @package WGE_Exporter
  */
@@ -26,6 +27,9 @@ class WGE_Exporter_Package {
 	/** The pages and widths measured. */
 	const PAGES = array( 'front', 'single', 'page', 'list' );
 	const WIDTHS = array( 1280, 375 );
+	/** The zip's bytes and entries at most (WGE's: wp-export-core.mjs LIMITS). */
+	const ZIP_BYTES = 1073741824;
+	const ENTRIES   = 1100;
 
 	/**
 	 * The export's files (names relative to the job's folder, as the zip names them), in the manifest's
@@ -51,9 +55,10 @@ class WGE_Exporter_Package {
 	}
 
 	/**
-	 * Writes manifest.json.
+	 * Writes manifest.json, then checks the job can be zipped (check()).
 	 *
 	 * @param WGE_Exporter_Job $job The job.
+	 * @return true|WP_Error
 	 */
 	public static function write_manifest( WGE_Exporter_Job $job ) {
 		if ( ! function_exists( 'get_plugins' ) ) {
@@ -72,10 +77,14 @@ class WGE_Exporter_Package {
 		}
 		$files = array();
 		foreach ( self::files( $job ) as $name ) {
+			$digest = $job->digest( $name );
+			if ( false === $digest ) {
+				return self::refused();
+			}
 			$files[] = array(
 				'path'   => $name,
-				'size'   => $job->size( $name ),
-				'sha256' => $job->sha256( $name ),
+				'size'   => $digest[0],
+				'sha256' => $digest[1],
 			);
 		}
 		$measured = array();
@@ -123,7 +132,67 @@ class WGE_Exporter_Package {
 			'measured'  => $measured,
 			'warnings'  => $warnings,
 		);
-		$job->write( 'manifest.json', WGE_Exporter::json( $manifest, JSON_PRETTY_PRINT ) );
+		if ( ! $job->write( 'manifest.json', WGE_Exporter::json( $manifest, JSON_PRETTY_PRINT ) ) ) {
+			return self::refused();
+		}
+		return self::check( $job );
+	}
+
+	/**
+	 * Whether the job can be zipped, before anything of the zip is sent: every file one the job wrote and
+	 * the manifest lists (and the other way round), and the zip, at its largest (stored, or deflate's
+	 * worst), not over what WGE takes (1 GiB, 1,100 entries; wp-export-core.mjs LIMITS). So the zip has no
+	 * need of ZIP64, and is never cut short for something that could be known before.
+	 *
+	 * @param WGE_Exporter_Job $job   The job.
+	 * @param int              $limit The zip's bytes at most (WGE's; lower only in the tests).
+	 * @return true|WP_Error
+	 */
+	public static function check( WGE_Exporter_Job $job, $limit = self::ZIP_BYTES ) {
+		$names = array_merge( array( 'manifest.json' ), self::files( $job ) );
+		if ( count( $names ) > self::ENTRIES ) {
+			return self::refused( 'ファイルが多すぎます。' );
+		}
+		$text     = $job->read( 'manifest.json' );
+		$manifest = is_string( $text ) ? json_decode( $text, true ) : null;
+		if ( ! is_array( $manifest ) || ! isset( $manifest['files'] ) || ! is_array( $manifest['files'] ) ) {
+			return self::refused();
+		}
+		$sizes = array( 'manifest.json' => strlen( $text ) );
+		foreach ( $manifest['files'] as $file ) {
+			if ( ! is_array( $file ) || ! isset( $file['path'], $file['size'] ) || ! is_int( $file['size'] ) || $file['size'] < 0 ) {
+				return self::refused();
+			}
+			$sizes[ (string) $file['path'] ] = $file['size'];
+		}
+		if ( count( $sizes ) !== count( $names ) ) {
+			return self::refused();
+		}
+		$bytes = 22;
+		foreach ( $names as $name ) {
+			$in = isset( $sizes[ $name ] ) ? $job->reader( $name ) : false;
+			if ( false === $in ) {
+				return self::refused();
+			}
+			$in->close();
+			$size   = $sizes[ $name ];
+			$bytes += 30 + 16 + 46 + 2 * strlen( $name ) + $size + intdiv( $size, 16000 ) * 5 + 64;
+		}
+		if ( $bytes > $limit ) {
+			return self::refused( 'zip ファイルが大きくなりすぎます（WebGenEngine が読み込めるのは 1 GB まで）。' );
+		}
+		return true;
+	}
+
+	/**
+	 * Why the zip cannot be made.
+	 *
+	 * @param string $why What is wrong ('' for what the job's files are not).
+	 * @return WP_Error
+	 */
+	private static function refused( $why = '' ) {
+		$why = '' === $why ? 'エクスポートの途中のファイルが、書いたときのままではありません。' : $why;
+		return new WP_Error( 'wge-zip', 'zip ファイルを作成できませんでした。' . $why . 'もう一度エクスポートしてください。' );
 	}
 
 	/**
@@ -143,9 +212,13 @@ class WGE_Exporter_Package {
 	}
 
 	/**
-	 * Writes the zip of manifest.json and the files to the response (echo), as it goes.
+	 * Writes the zip of manifest.json and the files to the response (echo), as it goes: whether it was
+	 * written whole. check() comes first (before anything is sent); a file that is not one the job wrote,
+	 * or is found changed as it is read, ends the zip there, without its central directory (a zip no one
+	 * takes, never a whole zip with a file left out or wrong).
 	 *
 	 * @param WGE_Exporter_Job $job The job.
+	 * @return bool
 	 */
 	public static function stream( WGE_Exporter_Job $job ) {
 		$names   = array_merge( array( 'manifest.json' ), self::files( $job ) );
@@ -162,7 +235,7 @@ class WGE_Exporter_Package {
 		foreach ( $names as $name ) {
 			$in = $job->reader( $name );
 			if ( false === $in ) {
-				continue;
+				return false;
 			}
 			$local = pack( 'VvvvvvVVVvv', 0x04034b50, 20, $flags, $method, $time, $date, 0, 0, 0, strlen( $name ), 0 ) . $name;
 			echo $local; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- the zip's bytes.
@@ -170,9 +243,13 @@ class WGE_Exporter_Package {
 			$ctx    = $deflate ? deflate_init( ZLIB_ENCODING_RAW, array( 'level' => 6 ) ) : null;
 			$size   = 0;
 			$packed = 0;
-			while ( ! feof( $in ) ) {
-				$chunk = fread( $in, 262144 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread
-				if ( false === $chunk || '' === $chunk ) {
+			while ( true ) {
+				$chunk = $in->read( 262144 );
+				if ( false === $chunk ) {
+					$in->close();
+					return false;
+				}
+				if ( '' === $chunk ) {
 					break;
 				}
 				hash_update( $crc, $chunk );
@@ -181,7 +258,7 @@ class WGE_Exporter_Package {
 				$packed += strlen( $out );
 				echo $out; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- the zip's bytes.
 			}
-			fclose( $in ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+			$in->close();
 			if ( $deflate ) {
 				$out     = deflate_add( $ctx, '', ZLIB_FINISH );
 				$packed += strlen( $out );
@@ -196,5 +273,6 @@ class WGE_Exporter_Package {
 		}
 		echo $central; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- the zip's bytes.
 		echo pack( 'VvvvvVVv', 0x06054b50, 0, 0, $count, $count, strlen( $central ), $offset, 0 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- the zip's bytes.
+		return true;
 	}
 }
