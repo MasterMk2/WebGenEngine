@@ -483,10 +483,13 @@ WGE_DATA/backups/20261211-150000-auto/
   - 形：`Backups` の `format`（`sqlite`／`jsonl`）。既定は、SQLite なら今のファイルの写し（挙動は変えない）、MySQL・MariaDB なら `tables/<表>.jsonl`。`manifest.json` には `format: "jsonl"`・表ごとの行数（`tables`）・SHA-256（`sha256`）・台帳の行（`ledger`：表と索引を作る SQLite の文）を書く。目録の版は書いていない
   - 書き出し（`Backups::writeTables`）：列は `PRAGMA table_info` のもの（MySQL だけの列＝`rowid`・ハッシュの鍵・公開中のエディションの列は書かない）、行は主キーの順（主キーの無い `cron_runs` は `rowid` の順）。同じ行なら SQLite と MySQL で同じバイトになる。正しい UTF-8 でない値は `{"b64": …}`
   - **写すときの一貫性は、層の書き込みの錠を取ったトランザクションの中で読む形にした**（書き手は、SQLite の写しのときと同じく待つ）。`START TRANSACTION WITH CONSISTENT SNAPSHOT` で書き手を止めない形は、層に読み取り専用の口が要るので、まだ入れていない
+  - **MySQL では、表を読む結果が丸ごとメモリに載る**（pdo_mysql の既定はバッファする。`MYSQL_ATTR_USE_BUFFERED_QUERY`）。日ごとのバックアップのたびに `versions` の全部が載る。SQLite の写しには無かった上限で、`NOT_YET` を外す前の条件（バッファしない読み方にする）
   - 戻すとき：行の形のバックアップは、先に全部を読んで確かめる（`Backups::checkTables`：表ごとの行数と SHA-256、MySQL に入れるなら `b64` の値が無いこと）。そのあと、今の SQLite の写しの戻し方と同じく、1 つの書き込みのトランザクション・外部キーを切って、`RESTORED` の表を空にして入れ直し、時刻の過ぎた予約を落とす。表が無ければ、SQLite では書き出しの台帳の文で、MySQL では目録（Schema.php）の今の文で作る（MySQL のトランザクションの中では目録の文しか流せないため）
   - **SQLite の写し（`wge.sqlite`）のバックアップは、今までどおり読める**。SQLite では今の `ATTACH` の道のまま。MySQL では、その写しを pdo_sqlite の別の接続で開いて、同じ戻し方で入れる
   - `--db-export <フォルダ>`・`--db-import <フォルダ> [--replace]`（`standalone-entry.php`）：書き出しは全部の表（`NOT_COPIED` も。移し替えなので）。パスワードのハッシュ・鍵・セッションが入るので、フォルダは 0700・ファイルは 0600・`.htaccess` で拒否、公開のサイトの中と、空でないフォルダは断る。入れるときは全部を確かめてから 1 つのトランザクションで。入れ先の表にもう行があれば断る（`--replace` で置き換える）。監査の記録に `/command-line/db-export`・`db-import` を書く
-  - `NOT_YET` がある間、MySQL への `--db-import` は、試験の定数（`WGE_TEST_DATABASE`）のときしか通らない
+  - `NOT_YET` がある間、MySQL への `--db-import` は、試験の定数（`WGE_TEST_DATABASE`）のときしか通らない。SQLite では、マージした時点で動く
+  - `--db-export` が断るのは、公開サイトのフォルダの中だけ。レンタルサーバーの公開フォルダ（`index.php` のある側）は断っていない。独立の安全性レビューで見る所
+  - 入れている途中の DB の誤り（長すぎる鍵など）は、トランザクションごと巻き戻るが、生の例外のまま終わる。MySQL では、戻したあとの採番が続きからになる（SQLite は最大＋1）
   - **見送ったもの**：更新の自己試験を使い捨ての前置きの表で回すこと、`Updates::backupDigest` を `tables/*.jsonl` に広げること。どちらも `Updates.php` で、並行の担当がその周りを直しているため。MySQL で版の更新を動かす前の条件（`NOT_YET` を外す前に要る）
 
 ### 4.3 版の更新での形の変更
@@ -545,7 +548,7 @@ WGE_DATA/backups/20261211-150000-auto/
 | 2 | `feat/db-open-20261212`（1 のブランチから） | 実装した。`Db`（`Db::connect` と `Db::open`）を `PageStore.php` に置き、WebGenEngine が PDO を作る所をすべてそこに寄せた：`PageStore::openDatabase`・入口 3 つ（`standalone-entry.php`・`trusted-front.php`・`router.php`）・`Editions.php`（新しいエディション）・`Backups.php`（写しの 3 か所）。`busy_timeout` は `Db::open` が入れる（今までどおり、入口 2 つは 5 秒、開発用の `router.php` と新しいエディションは入れない）。`settings.php` の `database` は、null か無いときだけ通し、MySQL を名指しすると「この版では使えません」で止める（何も作らない）。試験は `test-standalone.php` に 3 件 |
 | 4 | `feat/mysql-layer-20261212`（2 の、main を取り込んだ origin のブランチから。2 がまだ main に無いため） | 目録に依らない部分を実装した（下）。表を作るのは §2.4 の「PR 4 の形」。入口は `settings.php` の MySQL を断ったまま（`Db::NOT_YET`） |
 | 3 | `feat/table-catalog-20261212`（main から） | 実装した（下）。入口は `settings.php` の MySQL を断ったまま（`Db::NOT_YET`。§6 の 5 のあとで外す） |
-| 5 | `feat/mysql-tests-20261212`（main から。PR #178、マージ済み）と `feat/mysql-backups-20261212` | 第 1 段・第 2 段・第 3 段（下）。CI の `mysql` の組で 9 つの試験を回す |
+| 5 | `feat/mysql-tests-20261212`（main から。PR #178、マージ済み）と `feat/mysql-backups-20261212` | 第 1 段・第 2 段・第 3 段（下）。CI の `mysql` の組で 11 のファイル（`test-db`・`test-db-rows` と 9 つの試験）を回す |
 | 6 | `feat/mysql-backups-20261212` | バックアップの行の形、`--db-export`・`--db-import`（§4.2 の「実装したこと」）。更新の自己試験と `backupDigest` は見送り。試験 `test-db-rows.php`（新しい） |
 | 7 | — | まだ |
 
@@ -570,13 +573,13 @@ WGE_DATA/backups/20261211-150000-auto/
   - `TestDb::end()` は、試験が開いたまま残したトランザクションを、表を消す前に取り消し、その数を言う（落ちた試験が錠を持ったまま後片付けを待たせないため）
   - 入口：**持ち主の判断は (b)**。入口を読む前に定数 `WGE_TEST_DATABASE` を定めたときだけ、`settings.php` を使わない形（`WGE_HOME` なし）で、その MySQL の設定を `Db::NOT_YET` を通して使う。`WGE_HOME` がある形（レンタルサーバーの `index.php`）では読まない。本番では誰も定めない。環境変数（案 a）は本番の環境でも通る道になるので選ばなかった
   - `TestDb::entryArgs($dataDir)`：入口のコマンドに足す `-d auto_prepend_file=…`。その中で定数を、`$dataDir/wge.sqlite` のデータベースの前置きで定める。親の `TestDb::open('sqlite:' . $dataDir . '/wge.sqlite')` と同じ前置きになる（入口は MySQL ではファイルを作らないので、ファイルが一度もできていない間も同じ前置き）
-  - 載せた試験に足したもの：`test-wp-import.php`・`test-standalone.php`。MySQL で飛ばす確かめ：バックアップと復元（`test-wp-import` 3・`test-standalone` 1）、古い版の表を手で作る確かめ（`test-wp-import` 1）。`test-wp-import` の、メモリを測るために別の PHP で動かす所は、その中で SQLite のまま。`test-standalone` の入口の `--cron` は、MySQL では `WGE_BACKUPS=0` で回す（cron は既定で日ごとのバックアップを取るが、その MySQL の形がまだ無い。**`NOT_YET` を外す前の条件**：§6 の 6）
+  - 載せた試験に足したもの：`test-wp-import.php`・`test-standalone.php`。MySQL で飛ばす確かめ：バックアップと復元（`test-wp-import` 3・`test-standalone` 1）、古い版の表を手で作る確かめ（`test-wp-import` 1）。`test-wp-import` の、メモリを測るために別の PHP で動かす所は、その中で SQLite のまま。`test-standalone` の入口の `--cron` は、MySQL では `WGE_BACKUPS=0` で回していた（cron は既定で日ごとのバックアップを取るが、その MySQL の形がまだ無かった。§6 の 6 で行の形を入れ、76d3538 で外した）
   - `test-db.php`：part 2 に、定数を定めても `WGE_HOME` があれば断ること、part 5 に、定数で入口が MySQL を使い `wge.sqlite` を作らないこと
   - CI の `mysql` の組は、4 つの DB すべてで 7 つの試験を回す（第 1 段の時間から見積もって 1 つの組で数分。延びすぎたら、重いものを MariaDB 10.11 と MySQL 8.4 だけにする）
   - まだ載せていない：`test-forms.php`（`PRAGMA query_only`、`trusted-front.php` を子のプロセスで動かす所、`type || ' ' || name` の連結＝MySQL では OR、バックアップの写しを開く所の手当てが要る）、`test-operations.php`（第 8 部から後がバックアップの写し。第 6 部の `--cron` が日ごとのバックアップを取る）。第 3 段で載せた（下）
 - **第 3 段（2026-12-12、`feat/mysql-backups-20261212`）**：`test-forms.php`・`test-operations.php` を載せた
   - 層の `sql_mode` に `PIPES_AS_CONCAT` を足した（§3.2）。`a || b` が SQLite と同じ文字列の連結になる。本体の SQL に `||` は無く（文字列を読んで確かめた）、試験の `type || ' ' || name` はそのまま両方で動く。`test-db.php` の part 5 に、同じ文が SQLite と同じ答えになる確かめを足した
-  - MySQL で飛ばす確かめ：`PRAGMA query_only` で書き込みを断らせる所、`CREATE VIEW` で表を壊す所、`trusted-front.php`（データは SQLite。§3.5）、バックアップ（`test-forms` 1・`test-operations` の第 6 部の 1 と第 8 部から後）。`test-operations` の第 6 部の入口の `--cron` は、MySQL では `WGE_BACKUPS=0`。バックアップの確かめは、§6 の 6 のあとで MySQL にも載せる
+  - MySQL で飛ばす確かめ：`PRAGMA query_only` で書き込みを断らせる所、`CREATE VIEW` で表を壊す所、`trusted-front.php`（データは SQLite。§3.5）、バックアップ（`test-forms` 1・`test-operations` の第 8 部から後）。§6 の 6 のあと（76d3538）、`test-standalone`・`test-operations` の第 6 部の入口の `--cron` は MySQL でも日ごとのバックアップを取る（行の形）。ほかのバックアップの確かめ（6 か所と第 8 部から後）は、まだ SQLite だけ。Api を通して取る・戻すことは、MySQL では CI でも確かめていない
   - `test-forms` のバックアップの確かめは、表の有無を写しのファイルではなく `manifest.json` の `tables` で見る形にした（SQLite での答えは同じ）
 
 - **§6 の 3 で入れたもの**：
