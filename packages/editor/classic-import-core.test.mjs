@@ -545,7 +545,7 @@ test('L-1 (the review of E3b): a sidebar\'s name to show keeps nothing that turn
   // From the export: an area's name and a sidebar's aria-label with them. Neither the part's name to show
   // nor the layouts' Aside (read aloud on the site) keeps them.
   const checked = await sample();
-  const odd = (s) => `\u{202E}${s}\u{200B}\u{2066}」`;
+  const odd = (s) => `\u{202E}${s}\u{200B}\u{2066}\u{FE0F}」`;
   for (const a of checked.widgets?.areas ?? []) a.name = odd(a.name ?? '');
   for (const page of Object.values(checked.pages)) {
     const walk = (n) => {
@@ -562,6 +562,10 @@ test('L-1 (the review of E3b): a sidebar\'s name to show keeps nothing that turn
     const asides = [...plan.drafts[kind].matchAll(/aria-label="([^"]*)"/g)].map((m) => m[1]);
     assert.ok(asides.length > 0 && asides.every((l) => !bad.test(l)), `${kind}: ${JSON.stringify(asides)}`);
   }
+  // Nor any other name read aloud the conversion writes (the menus' Nav in the header and footer, the
+  // sidebars'): the server refuses a source with one (WpThemeParts::componentsOutside).
+  const named = [plan.drafts.header, plan.drafts.footer, ...plan.drafts.sidebars.map((s) => s.source)].flatMap((src) => [...src.matchAll(/aria-label="([^"]*)"/g)].map((m) => m[1]));
+  assert.ok(named.length > 0 && named.every((l) => !bad.test(l) && !/\u{FE0F}/u.test(l)), JSON.stringify(named));
 });
 
 test('what is written: as the check saw it, stopped when someone changed a part, a layout or a sidebar since', () => {
@@ -585,6 +589,12 @@ test('what is written: as the check saw it, stopped when someone changed a part,
   assert.match(moved.why, /ほかの画面でフッターが変更されました/);
   const sideMoved = writePlan(seen, [...seen.slice(0, 4), side('sidebar', 'replace', { state: 'draft', revision: 0 }, { confirm: true })], SIDE_DRAFTS, all);
   assert.match(sideMoved.why, /ほかの画面で共通パーツ「サイドバー」が変更されました/);
+  // A part the server would replace is never sent from here, even one as it was made the check saw so
+  // (the review of E3b, L-2: the screen gives a sidebar another name instead).
+  const asMadeSide = side('sidebar', 'replace', { state: 'untouched', revision: 0 }, { confirm: true });
+  const replaced = writePlan([...seen.slice(0, 4), asMadeSide], [...seen.slice(0, 4), asMadeSide], SIDE_DRAFTS, all);
+  assert.equal(replaced.ok, false);
+  assert.match(replaced.why, /ほかの画面で共通パーツ「サイドバー」が変更されました/);
   // The same by now: not sent; refused: said.
   const same = writePlan(seen, [part('header', 'same', NONE), ...seen.slice(1, 4), side('sidebar', 'same', NONE)], SIDE_DRAFTS, all);
   assert.equal(same.sources.header, null);

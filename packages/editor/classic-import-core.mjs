@@ -692,12 +692,14 @@ export function writePlan(seen, fresh, drafts, chosen) {
   const expected = {};
   const confirm = [];
   let count = 0;
-  const one = (id, words) => {
+  const one = (id, words, part = false) => {
     const before = (seen ?? []).find((p) => p.id === id);
     const now = (fresh ?? []).find((p) => p.id === id);
     if (!before || !now) return `${words}を確認できませんでした。もう一度ファイルを選択して、事前チェックからやり直してください。何も作成していません。`;
     const moved = before.now?.revision !== now.now?.revision || before.now?.state !== now.now?.state;
-    if (moved) return `事前チェックのあとで、ほかの画面で${words}が変更されました。もう一度ファイルを選択して、事前チェックからやり直してください。テーマの見た目は何も作成していません。`;
+    // A part people made is never replaced from here (nameTaken gives the sidebar another name; the
+    // review of E3b, L-2): one the server would replace stops it, whatever the check said.
+    if (moved || (part && now.action === 'replace')) return `事前チェックのあとで、ほかの画面で${words}が変更されました。もう一度ファイルを選択して、事前チェックからやり直してください。テーマの見た目は何も作成していません。`;
     if (now.action === 'refused') return now.message || `${words}はインポートできません。`;
     if (now.action !== 'create' && now.action !== 'replace') return null;
     expected[id] = now.now?.revision ?? null;
@@ -713,7 +715,7 @@ export function writePlan(seen, fresh, drafts, chosen) {
   }
   const kept = [];
   for (const s of sources.parts) {
-    const r = one(`part-${s.name}`, partWords(s));
+    const r = one(`part-${s.name}`, partWords(s), true);
     if (typeof r === 'string') return { ok: false, why: r };
     if (r === true) kept.push(s);
   }

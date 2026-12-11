@@ -952,7 +952,8 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       const menuId = location ? location.menu : /^#[0-9]+$/.test(loc ?? '') ? Number(loc.slice(1)) : null;
       const menu = menuId === null ? null : (menus?.menus ?? []).find((m) => m.id === menuId) ?? null;
       const links = [...walk(n)].filter((x) => x.tag === 'a' && !offscreen(x));
-      const label = cleanWords(n.attrs['aria-label'] ?? '') || cleanWords(location?.label ?? '') || cleanWords(menu?.name ?? '') || (area === 'header' ? 'メインメニュー' : 'フッターのメニュー');
+      // (Read aloud: plainLabel, as a sidebar's; the server takes no name that turns or hides words.)
+      const label = plainLabel(n.attrs['aria-label'] ?? '') || plainLabel(location?.label ?? '') || plainLabel(menu?.name ?? '') || (area === 'header' ? 'メインメニュー' : 'フッターのメニュー');
       const items = [];
       if (menu) {
         const top = (Array.isArray(menu.items) ? menu.items : []).filter((it) => it.parent === 0).sort((a, b) => a.order - b.order);
