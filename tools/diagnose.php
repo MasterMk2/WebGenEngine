@@ -574,7 +574,8 @@ function wge_mysql_problem($in)
     return '';
 }
 
-// 例外のエラー番号。文（ユーザー名やホスト名を含む）は表に出さない
+// 例外のエラー番号。文（ユーザー名やホスト名を含む）は表に出さない。文からの読み方は MysqlDb::errorNumberIn と同じ
+// （このファイルは単独で PHP 7.0 で動くので写し。test-diagnose.php が同じことを確かめる）
 function wge_mysql_code($e)
 {
     if ($e instanceof PDOException && is_array($e->errorInfo) && isset($e->errorInfo[1]) && is_int($e->errorInfo[1]) && $e->errorInfo[1] > 0) {
@@ -583,7 +584,7 @@ function wge_mysql_code($e)
     if (is_int($e->getCode()) && $e->getCode() > 0) {
         return $e->getCode();
     }
-    return preg_match('/\[(\d{4})\]/', (string)$e->getMessage(), $m) ? (int)$m[1] : 0;
+    return preg_match('/(?:\[|error: )(\d{4})\b/', (string)$e->getMessage(), $m) ? (int)$m[1] : 0;
 }
 
 // MySQL・MariaDB に接続して、WebGenEngine が使えるかを確かめる（mysql.md §4.1。MysqlDb::installCheck と同じ判定）。

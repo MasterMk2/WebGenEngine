@@ -180,6 +180,28 @@ $sqlite = null;
 $good = ['driver' => 'mysql', 'host' => 'localhost', 'port' => 3306, 'name' => 'example_wge', 'user' => 'example_wge', 'password' => 'change-me', 'prefix' => 'wge_'];
 check(MysqlDb::problem($good) === null && Db::databaseProblem($good) === null, 'MySQL\'s settings as mysql.md §3.1 has them are taken');
 check(MysqlDb::problem(array_diff_key($good, ['port' => 1, 'prefix' => 1])) === null, 'the port and the prefix may be left out');
+// A server's error number, taken one way wherever it is wanted (the installer's check, the outages
+// noted, a self-check's database): the driver's, else the one in its words, "[2002]" as a
+// connection says it or "error: 2006" as a statement does; 0 for none. Never the words themselves.
+$withInfo = new \PDOException('SQLSTATE[HY000]: General error: 1205 Lock wait timeout exceeded');
+$withInfo->errorInfo = ['HY000', 1205, 'Lock wait timeout exceeded'];
+$errors = [
+    'a connection\'s' => [new \PDOException('SQLSTATE[HY000] [2002] Connection refused (wge_user@db.example.com)'), 2002],
+    'the driver\'s' => [$withInfo, 1205],
+    'a statement\'s' => [new \PDOException('SQLSTATE[HY000]: General error: 2006 MySQL server has gone away'), 2006],
+    'none' => [new \RuntimeException('nothing of a server\'s'), 0],
+];
+$numbers = [];
+foreach ($errors as $what => [$error, $number]) {
+    try {
+        $numbers[$what] = [MysqlDb::errorNumber($error), \WebGenEngine\Server\MysqlOutage::code($error), MysqlDb::errorNumberIn($error->getMessage())];
+    } catch (\Error $e) {
+        $numbers[$what] = 'not there: ' . $e->getMessage();
+    }
+}
+check($numbers === ['a connection\'s' => [2002, 2002, 2002], 'the driver\'s' => [1205, 1205, 1205], 'a statement\'s' => [2006, 2006, 2006], 'none' => [0, 0, 0]], 'the error\'s number, one way: ' . json_encode($numbers));
+$numberSource = (string) file_get_contents(__DIR__ . '/MysqlDb.php');
+check(substr_count($numberSource, '\d{4}') === 1, 'MysqlDb.php reads an error\'s number out of its words in one place (errorNumberIn)');
 foreach ([
     'not an array' => 'mysql://example',
     'a key it does not know' => $good + ['charset' => 'utf8'],
