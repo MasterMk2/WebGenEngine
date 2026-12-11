@@ -463,8 +463,19 @@ final class PluginFiles
         if ($before === null) {
             unset($approvals[$id]);
         }
-        $tried = $this->plugins->resolve($approvals, [$id => $candidate]);
         $wasOn = in_array($id, array_column(array_filter($now['list'], static fn (array $r): bool => $r['state'] === 'on'), 'id'), true);
+        // One not on now never comes on by itself, nor keeps an approval while left off by a name taken
+        // (the second review, 2026-12-11): this one, not on and updated to a version that would be in a
+        // clash, is off, its approval forgotten; another approved and left off that this update would
+        // let come on (a name freed) is off too, its approval forgotten, and the check says which
+        // ("offToo"). Settled first: what the update would stop is judged as it would be then.
+        $forget = [];
+        if (!$wasOn && (array_column($this->plugins->resolve($approvals, [$id => $candidate])['list'], 'state', 'id')[$id] ?? null) === 'clash') {
+            unset($approvals[$id]);
+            $forget[] = $id;
+        }
+        [$tried, $others] = $this->plugins->comingOn($now, $approvals, [$id => $candidate], $id);
+        $forget = [...$forget, ...$others];
         $after = array_column($tried['list'], 'state', 'id')[$id] ?? 'off';
         $stopped = Plugins::stopped($now, $tried);
         $stopped = array_values(array_filter($stopped, static fn (array $s): bool => $s['id'] !== $id || $after === 'clash'));
@@ -473,18 +484,6 @@ final class PluginFiles
             $message = $s['id'] === $id ? "この版を入れると、このプラグインの名前がほかのものと重なって止まります（{$s['problem']['message']}）" : "この版を入れると、先に有効なプラグイン「{$s['name']}」が止まります（{$s['problem']['message']}）";
             return [[409, ['ok' => false, 'reason' => 'clash', 'problem' => ['key' => $s['problem']['key'], 'message' => $message], 'message' => $message . '。名前を変えた版を選択してください。']], null];
         }
-        // One not on now never comes on by itself, nor keeps an approval while left off by a name taken
-        // (the review of 2026-12-11): this one, updated to a version that would be in a clash, is off,
-        // its approval forgotten; another approved and left off that this update would let come on (a
-        // name freed) is off too, its approval forgotten, and the check says which ("offToo").
-        $forget = [];
-        if (!$wasOn && $after === 'clash') {
-            unset($approvals[$id]);
-            $forget[] = $id;
-        }
-        [$tried, $others] = $this->plugins->comingOn($now, $approvals, [$id => $candidate], $id);
-        $forget = [...$forget, ...$others];
-        $after = array_column($tried['list'], 'state', 'id')[$id] ?? 'off';
         $names = array_column($now['list'], 'name', 'id');
         $offToo = array_map(static fn (string $one): array => ['id' => $one, 'name' => (string) ($names[$one] ?? $one)], $others);
         // Pages that lose a part: those served before that are not after (it waits, or has them no more).
