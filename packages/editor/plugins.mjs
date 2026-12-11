@@ -1,8 +1,12 @@
 // The site's plugins (docs/design/plugins.md §4): those the operator put on the server and, on its
-// own, those that come with WebGenEngine (§9), each with the rights it asks for in WGE's words. An admin turns one on by allowing those rights, and off
-// again; turning off loses nothing, so it is not asked twice and can be undone from the line above.
+// own, those that come with WebGenEngine (§9) and those added here from a zip (nocode-plugins.md
+// §4.4), each with the rights it asks for in WGE's words. An admin turns one on by allowing those
+// rights, and off again; turning off loses nothing, so it is not asked twice and can be undone from
+// the line above, unless pages use its parts: then what that does is said first, with the way to
+// copy them to the site (§4.5). A plugin without scripts is added from a zip: checked first, then
+// added, off until it is turned on here.
 
-import { changedText, describePlugin, originText } from './plugins-core.mjs';
+import { changedText, checkLines, copiedText, deletable, describePlugin, disableCheck, importRefusal, originText, partsLine } from './plugins-core.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -23,8 +27,8 @@ async function call(path, body) {
 
 const said = (res, fallback) => (typeof res.message === 'string' && res.message ? res.message : fallback);
 
-function status(text, kind = '', action = null) {
-  const el = $('status');
+function status(text, kind = '', action = null, where = 'status') {
+  const el = $(where);
   el.replaceChildren(text);
   el.className = `posts-status ${kind}`;
   if (action) {
@@ -43,11 +47,24 @@ const text = (tag, className, content) => {
   return el;
 };
 
+// A button of a plugin's row: its name says whose it is (two rows may show the same words).
+const actionButton = (label, aria, className, run) => {
+  const button = text('button', className, label);
+  button.type = 'button';
+  button.setAttribute('aria-label', aria);
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    await run(button);
+    button.disabled = false;
+  });
+  return button;
+};
+
 function render(plugins) {
   const list = $('plugin-list');
   list.replaceChildren();
   if (plugins.length === 0) {
-    const li = text('li', 'empty', 'プラグインはまだありません。サーバー管理者がサーバーの WGE_DATA/plugins/ にプラグインのフォルダを置くと、ここに表示されます。');
+    const li = text('li', 'empty', 'プラグインはまだありません。サーバー管理者がサーバーの WGE_DATA/plugins/ にプラグインのフォルダを置くか、下の「プラグインをインポート」でインポートすると、ここに表示されます。');
     list.append(li);
     return;
   }
@@ -67,6 +84,7 @@ function render(plugins) {
     if (Array.isArray(p.types) && p.types.length > 0) {
       li.append(text('p', 'plugin-adds', `追加するもの: データの種類 ${p.types.map((t) => `「${t.label}」`).join('')}`));
     }
+    if (partsLine(p)) li.append(text('p', 'plugin-adds', partsLine(p)));
     if (Array.isArray(p.scripts) && p.scripts.length > 0) {
       li.append(text('p', 'plugin-adds', `追加するもの: スクリプト ${p.scripts.map((s) => `${s.file}（${SCRIPT_ON[s.on] ?? s.on}）`).join('、')}`));
     }
@@ -86,24 +104,15 @@ function render(plugins) {
       li.append(rights);
     }
     if (d.note) li.append(text('p', ['broken', 'clash', 'held'].includes(p.state) || p.sameOrigin === true ? 'plugin-note problem' : 'plugin-note', d.note));
+    const actions = document.createElement('div');
+    actions.className = 'plugin-actions';
     if (d.action) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = d.action.primary ? 'primary' : '';
-      button.textContent = d.action.text;
-      // Two plugins may show the same button: its name says whose it is (the words seen come first).
-      button.setAttribute('aria-label', `${d.action.text}（${p.name}）`);
+      const button = actionButton(d.action.text, `${d.action.text}（${p.name}）`, d.action.primary ? 'primary' : '', () => (d.action.kind === 'disable' && disableCheck(p) ? askBeforeDisable(p, li) : change(p, d.action.kind)));
       if (d.action.kind === 'enable') button.setAttribute('aria-describedby', `rights-${p.id}`);
-      button.addEventListener('click', async () => {
-        button.disabled = true;
-        await change(p, d.action.kind);
-        button.disabled = false;
-      });
-      const actions = document.createElement('div');
-      actions.className = 'plugin-actions';
       actions.append(button);
-      li.append(actions);
     }
+    if (deletable(p)) actions.append(actionButton('削除', `削除（${p.name}）`, 'danger', () => remove(p)));
+    if (actions.childElementCount > 0) li.append(actions);
     list.append(li);
   }
 }
@@ -117,7 +126,9 @@ async function change(p, kind, undo = false) {
     // The button pressed is drawn again; the one that takes its place keeps the focus.
     document.querySelector(`li[data-id="${p.id}"] .plugin-actions button`)?.focus();
     const back = kind === 'disable' ? 'enable' : 'disable';
-    status(changedText(p.name, kind), '', undo ? null : { label: '元に戻す', run: () => change(p, back, true) });
+    // Turned on again with pages placing its parts, it is turned off by its row (with the check before it).
+    const again = res.plugins.find((q) => q.id === p.id);
+    status(changedText(p.name, kind), '', undo || (back === 'disable' && disableCheck(again)) ? null : { label: '元に戻す', run: () => change(p, back, true) });
     return;
   }
   if (res.reason === 'permissions') {
@@ -134,6 +145,53 @@ async function change(p, kind, undo = false) {
   status(said(res, kind === 'enable' ? '有効にできませんでした。もう一度押してください。' : '無効にできませんでした。もう一度押してください。'), 'error');
 }
 
+/**
+ * Before turning off one whose parts pages use (nocode-plugins.md §4.5): what it does, under the
+ * plugin's row, with the way that keeps the pages as they are first.
+ */
+function askBeforeDisable(p, li) {
+  li.querySelector('.plugin-check')?.remove();
+  const check = disableCheck(p);
+  const box = document.createElement('div');
+  box.className = 'plugin-check';
+  box.setAttribute('role', 'group');
+  box.setAttribute('aria-label', `「${p.name}」を無効にする前の確認`);
+  box.append(text('p', 'plugin-note problem', check.words), text('p', 'plugin-note', check.copy), text('p', 'plugin-note', check.plain));
+  const actions = document.createElement('div');
+  actions.className = 'plugin-actions';
+  const copy = actionButton('サイトにコピーしてから無効にする', `サイトにコピーしてから無効にする（${p.name}）`, 'primary', async () => {
+    const res = await call(`/plugins/${p.id}/disable`, { copy: true });
+    if (!res.ok) {
+      status(res.reason === 'part-exists' ? `同じ名前の共通パーツ（${(res.parts ?? []).join('、')}）がサイトにあるため、コピーできませんでした。` : said(res, '無効にできませんでした。もう一度押してください。'), 'error');
+      return;
+    }
+    render(res.plugins);
+    document.querySelector(`li[data-id="${p.id}"] .plugin-actions button`)?.focus();
+    status(copiedText(p.name, res.copied), 'ok');
+  });
+  const plain = actionButton('そのまま無効にする', `そのまま無効にする（${p.name}）`, '', () => change(p, 'disable', true));
+  const cancel = actionButton('キャンセル', `キャンセル（${p.name}）`, '', () => {
+    box.remove();
+    li.querySelector('.plugin-actions button')?.focus();
+  });
+  actions.append(copy, plain, cancel);
+  box.append(actions);
+  li.append(box);
+  copy.focus();
+}
+
+// Deleting one added here cannot be undone (its files go from the server): asked first.
+async function remove(p) {
+  if (!window.confirm(`プラグイン「${p.name}」を削除しますか？\nインポートしたファイルはサーバーから削除され、元に戻せません（もう一度使うときは、zip ファイルをインポートし直します）。`)) return;
+  const res = await call(`/plugin-files/${p.id}/delete`, {});
+  if (!res.ok) {
+    status(importRefusal(res) ?? said(res, '削除できませんでした。もう一度押してください。'), 'error');
+    return;
+  }
+  render(res.plugins);
+  status(`プラグイン「${p.name}」を削除しました。`);
+}
+
 async function load() {
   const res = await call('/plugins');
   if (!res.ok) {
@@ -142,6 +200,116 @@ async function load() {
   }
   render(res.plugins);
   return true;
+}
+
+// ------------------------------------------------------------ adding one from a zip (nocode-plugins.md §4.4)
+
+/** The zip's limit (GET /api/plugin-files), and the zip chosen (base64) with the check's plan; null before. */
+let importInfo = null;
+let chosen = null;
+// The words of a zip's sizes and refusals (source-core.mjs), loaded with the section: a front that
+// passes the editor's files one by one, and not that one, leaves this page as it was.
+let zipCore = null;
+
+// Shown only where the server adds plugins from the screen (on its own; never behind a front).
+async function showImport() {
+  const res = await call('/plugin-files');
+  if (!res.ok || res.adds !== true) return;
+  zipCore = await import('./source-core.mjs').catch(() => null);
+  if (zipCore === null) return;
+  importInfo = res;
+  $('import').hidden = false;
+  $('import-choose').addEventListener('click', () => $('import-file').click());
+  $('import-file').addEventListener('change', chooseFile);
+  $('import-run').addEventListener('click', runImport);
+}
+
+function base64Of(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+// The words of a refusal of a zip as a whole, or of the plugin in it.
+const zipWords = (res) => importRefusal(res) ?? (res.reason === 'zip' && res.zip === 'not-zip' ? 'zip ファイルとして読めません。プラグインの zip ファイルを選択してください。' : zipCore.zipRefusal(res, importInfo.limit))
+  ?? said(res, '確認できませんでした。もう一度選択してください。');
+
+async function chooseFile() {
+  const file = $('import-file').files?.[0];
+  // The same file may be chosen again (after fixing it).
+  $('import-file').value = '';
+  if (!file) return;
+  chosen = null;
+  $('import-report').hidden = true;
+  $('import-name').textContent = `${file.name}（${zipCore.sizeLabel(file.size)}）`;
+  const tooLarge = zipCore.fileRefusal(file.size, importInfo.limit);
+  if (tooLarge) {
+    status(tooLarge, 'error', null, 'import-status');
+    return;
+  }
+  status('確認しています…', '', null, 'import-status');
+  $('import-choose').disabled = true;
+  try {
+    chosen = { zip: await base64Of(file), plan: null };
+    const res = await call('/plugin-files/check', { zip: chosen.zip });
+    if (res.ok) {
+      showCheck(res);
+      status('', '', null, 'import-status');
+    } else {
+      status(zipWords(res), 'error', null, 'import-status');
+    }
+  } catch {
+    status('ファイルを読み込めませんでした。もう一度選択してください。', 'error', null, 'import-status');
+  } finally {
+    $('import-choose').disabled = false;
+    $('import-choose').textContent = '別の ZIP ファイルを選択…';
+  }
+}
+
+function showCheck(res) {
+  chosen.plan = res.plan;
+  const p = res.plugin;
+  $('import-plugin').textContent = `「${p.name}」（${[p.id, p.version ? `バージョン ${p.version}` : ''].filter(Boolean).join('・')}）`;
+  $('import-description').textContent = p.description ?? '';
+  $('import-description').hidden = !p.description;
+  $('import-rights').replaceChildren(...p.permissions.map((r) => {
+    const item = document.createElement('li');
+    item.append(`${r.label} `, text('span', 'plugin-right-id', `（${r.id}）`));
+    return item;
+  }));
+  $('import-lines').replaceChildren(...checkLines(res).map((line) => text('li', '', line)));
+  $('import-run').textContent = res.update ? 'インポートして更新' : 'インポート';
+  $('import-report').hidden = false;
+}
+
+async function runImport() {
+  if (!chosen?.plan) return;
+  $('import-run').disabled = true;
+  status('インポートしています…', '', null, 'import-status');
+  const res = await call('/plugin-files/import', { zip: chosen.zip, plan: chosen.plan });
+  $('import-run').disabled = false;
+  if (res.reason === 'plan-changed') {
+    showCheck(res);
+    status('確認したあとに、サイトかプラグインが変わりました。新しい確認の結果を見てから、もう一度押してください。', 'error', null, 'import-status');
+    return;
+  }
+  if (!res.ok) {
+    status(zipWords(res), 'error', null, 'import-status');
+    return;
+  }
+  const row = res.plugins.find((q) => q.id === res.id);
+  chosen = null;
+  $('import-report').hidden = true;
+  $('import-name').textContent = '';
+  $('import-choose').textContent = 'ZIP ファイルを選択…';
+  status('', '', null, 'import-status');
+  render(res.plugins);
+  // On to turning it on: the button is next to its rights, in its row.
+  document.querySelector(`li[data-id="${res.id}"] .plugin-actions button`)?.focus();
+  status(row?.state === 'off' ? `「${row.name}」をインポートしました。必要な権限を確認して「上の権限を許可して有効にする」を押すと、使えるようになります。` : `「${row?.name ?? res.id}」を更新しました。`, 'ok');
 }
 
 const ping = await call('/ping');
@@ -155,5 +323,5 @@ if (ping.ok === false) {
     $('site-name').textContent = `${ping.siteName} のプラグイン`;
     document.title = `${ping.siteName} – プラグイン`;
   }
-  await load();
+  if (await load()) await showImport();
 }

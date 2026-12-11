@@ -39,6 +39,14 @@ final class Media
          */
         private readonly ?\Closure $settings = null,
         ?\Closure $now = null,
+        /**
+         * What uses files apart from the pages: the parts of the plugins that are on (docs/design/
+         * nocode-plugins.md §4.2), file => the names they are listed under ("plugin:<id>"), each
+         * described as a page is and counted as published. Null: none, as before.
+         *
+         * @var (\Closure(): array<string, list<string>>)|null
+         */
+        private readonly ?\Closure $others = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -243,6 +251,15 @@ final class Media
             $q = $this->db->query('SELECT page, source FROM schedules');
             while (($r = $q->fetch(PDO::FETCH_NUM)) !== false) {
                 $add((string) $r[1], (string) $r[0], 'scheduled');
+            }
+        }
+        // A plugin's part that is on uses its pictures wherever pages place it, and from the plugin's
+        // folder: never taken away while it is on (the pages written with it would lose them).
+        foreach ($this->others === null ? [] : ($this->others)() as $file => $owners) {
+            if (isset($known[$file])) {
+                foreach ($owners as $owner) {
+                    $uses[$file][$owner]['published'] = true;
+                }
             }
         }
         return $uses;

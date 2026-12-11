@@ -508,8 +508,11 @@ final class Site
             return $value;
         }
         $rest = substr($value, 1);
-        // At the root, "" or "#x" alone would mean this page, not the site's first one.
-        if ($up === '' && ($rest === '' || $rest[0] === '#' || $rest[0] === '?')) {
+        // At the root, "" or "#x" alone would mean this page, not the site's first one. And a path that,
+        // its "/" taken off, a browser would read as another site's address (a scheme before the first
+        // "/": "/https://x", "/http:x"; a "\", read as "/": "/\\x") stays this site's path with "./"
+        // (site.md §3.1; the second review of the plugins' parts, 2026-12-11): an Embed's too.
+        if ($up === '' && ($rest === '' || $rest[0] === '#' || $rest[0] === '?' || $rest[0] === '\\' || preg_match('#^[A-Za-z][A-Za-z0-9+.\-]*:#', $rest) === 1)) {
             return './' . $rest;
         }
         return $up . $rest;

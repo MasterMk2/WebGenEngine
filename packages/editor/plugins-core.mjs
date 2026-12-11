@@ -1,5 +1,7 @@
 // What the list of plugins shows for each one (docs/design/plugins.md §4): its state in words, the
-// button that changes it, and a note under it. Kept apart from the page so that it is tested.
+// button that changes it, and a note under it. Kept apart from the page so that it is tested. And the
+// words of a plugin added from a zip on this list (nocode-plugins.md §4.4), and the check before one
+// whose parts pages use is turned off (§4.5). Taking one out is plugin-export-core.mjs.
 
 const STATES = {
   on: '有効',
@@ -15,24 +17,27 @@ const SAME_ORIGIN = '編集画面と公開サイトが同じアドレス（オ�
 
 /**
  * Where a plugin comes from, after its id and version (plugins.md §9): WebGenEngine's own (its bytes
- * are the ones WGE ships), and whether the operator put the copy that is used. Nothing for another
- * plugin the operator put, as before.
+ * are the ones WGE ships), and whether the operator put the copy that is used; one an admin added
+ * from this screen (nocode-plugins.md §4.4). Nothing for another plugin the operator put, as before.
  *
  * @param {{bundled?: boolean, from?: string}} plugin
  */
 export function originText(plugin) {
+  if (plugin.from === 'added') return '画面からインポート';
   if (plugin.bundled === true) return plugin.from === 'wge' ? 'WebGenEngine に同梱' : 'WebGenEngine に同梱（サーバー管理者が置いたコピー）';
   if (plugin.bundled === false) return plugin.from === 'wge' ? 'WebGenEngine のフォルダにあるが、同梱のものと内容が異なる' : '同梱のものと同じ名前の、サーバー管理者が置いたもの（内容が異なる）';
   return '';
 }
 
 /**
- * @param {{state: string, problem?: {key: string, message: string}, approved?: string[], permissions?: {id: string, label: string}[], id?: string, bundled?: boolean, sameOrigin?: boolean}} plugin
+ * @param {{state: string, problem?: {key: string, message: string}, approved?: string[], permissions?: {id: string, label: string}[], id?: string, bundled?: boolean, sameOrigin?: boolean, from?: string}} plugin
  * @returns {{state: string, action: null | {kind: 'enable' | 'disable', text: string, primary: boolean}, note: string}}
  */
 export function describePlugin(plugin) {
-  const state = STATES[plugin.state] ?? plugin.state;
+  const state = plugin.state === 'clash' && plugin.problem?.key === 'parts' ? '無効（共通パーツの名前が重複しています）' : (STATES[plugin.state] ?? plugin.state);
   const problem = plugin.problem ? `${plugin.problem.key}: ${plugin.problem.message}` : '';
+  // One added from this screen is fixed by whoever made it, and added again (or deleted) here.
+  const fixer = plugin.from === 'added' ? 'プラグインを修正してインポートし直すか、削除してください。' : null;
   // Not WebGenEngine's own bytes, where only those may run: why, and no button that would be refused.
   if (plugin.sameOrigin === true && (plugin.state === 'off' || plugin.state === 'changed')) {
     return { state, action: null, note: plugin.bundled === false ? `${SAME_ORIGIN}このプラグインは、同梱のものと同じ名前ですが内容が異なります。` : SAME_ORIGIN };
@@ -53,9 +58,9 @@ export function describePlugin(plugin) {
         note: `内容が WebGenEngine に同梱のものと異なるため、公開サイトでは動作していません（ページはこのプラグインなしで表示されます）。サーバー管理者がサーバーの WGE_DATA/plugins/${plugin.id ?? ''}/ にあるコピーを削除すると、同梱のものが使われます。`,
       };
     case 'clash':
-      return { state, action: null, note: `${problem}。サーバー管理者に、プラグインか types.json のデータの種類の名前を変更するよう依頼してください。` };
+      return { state, action: null, note: `${problem}。${fixer ?? (plugin.problem?.key === 'parts' ? 'サイトの共通パーツか、プラグインの共通パーツの名前を変更してください。' : 'サーバー管理者に、プラグインか types.json のデータの種類の名前を変更するよう依頼してください。')}` };
     case 'broken':
-      return { state, action: null, note: `${problem}。サーバー管理者に、プラグインのフォルダの修正を依頼してください。` };
+      return { state, action: null, note: `${problem}。${fixer ?? 'サーバー管理者に、プラグインのフォルダの修正を依頼してください。'}` };
     default:
       return { state, action: null, note: problem };
   }
@@ -64,4 +69,93 @@ export function describePlugin(plugin) {
 /** The line after a change, and whether it can be undone from there. */
 export function changedText(name, kind) {
   return kind === 'enable' ? `「${name}」を有効にしました。` : `「${name}」を無効にしました。入力したデータは削除されていません。もう一度有効にすると元どおり表示されます。`;
+}
+
+/** Whether a plugin may be deleted here: one added from this screen that is not on (nocode-plugins.md §4.4). */
+export const deletable = (plugin) => plugin?.from === 'added' && plugin.state !== 'on';
+
+/** What a plugin adds besides types and scripts: its parts, as one line (nothing without them). */
+export function partsLine(plugin) {
+  const parts = Array.isArray(plugin?.parts) ? plugin.parts : [];
+  return parts.length === 0 ? '' : `追加するもの: 共通パーツ ${parts.map((p) => `「${p.label}」`).join('')}`;
+}
+
+/** Pages as one line: 「A」「B」ほか 2 ページ (the first $max by their titles). */
+export function pagesLine(pages, max = 3) {
+  const titles = (Array.isArray(pages) ? pages : []).map((p) => `「${p.title || p.id}」`);
+  return titles.length > max ? `${titles.slice(0, max).join('')}ほか ${titles.length - max} ページ` : titles.join('');
+}
+
+/**
+ * The check before turning off a plugin whose parts pages use (nocode-plugins.md §4.5, §8 の 6 A):
+ * what it does to them, said in words, or null when no page uses one (turned off at once, as before).
+ */
+export function disableCheck(plugin) {
+  const pages = Array.isArray(plugin?.pages) ? plugin.pages : [];
+  if (plugin?.state !== 'on' || pages.length === 0) return null;
+  const live = pages.filter((p) => p.live);
+  const where = live.length > 0 ? `公開中のページ ${live.length} 件（${pagesLine(live)}）` : `下書きのページ ${pages.length} 件（${pagesLine(pages)}）`;
+  // Its data types go with it either way (only the parts are copied): their lists on the pages empty.
+  const types = Array.isArray(plugin.types) ? plugin.types : [];
+  const typesWords = types.length === 0 ? '' : `ただし、このプラグインのデータの種類（${types.map((t) => `「${t.label}」`).join('')}）は無効になるため、ページの「データ一覧」は空になります（入力したデータは削除されません）。`;
+  return {
+    pages,
+    words: `「${plugin.name}」の共通パーツは、${where}で使われています。`,
+    copy: `「サイトにコピーしてから無効にする」と、同じ名前の作成した共通パーツとしてサイトに残り、ページは今のまま表示されます（おすすめ）。${typesWords}`,
+    plain: '「そのまま無効にする」と、公開中のページは今のファイルのまま残りますが、次にそのページを公開するときに「共通パーツがありません」と断られます。',
+  };
+}
+
+/** The line after turning one off with its parts copied to the site. */
+export function copiedText(name, copied) {
+  const parts = Array.isArray(copied) ? copied.length : 0;
+  return `「${name}」の共通パーツ ${parts} 個をサイトにコピーしてから、無効にしました。コピーした共通パーツは、ページ一覧の「作成した共通パーツ」で編集できます。`;
+}
+
+// ------------------------------------------------------------ adding one from a zip (§4.4)
+
+/** What the check says of what adding it does: off until turned on, kept on, or waiting for new rights. */
+export function afterWords(after) {
+  return {
+    off: 'インポートしたあと、一覧の「上の権限を許可して有効にする」を押すまで動作しません。',
+    on: '有効のまま新しいバージョンに更新します。共通パーツを使っているページは、すぐに新しい内容で更新されます。',
+    changed: '必要な権限が変わるため、インポートすると無効になり、権限を許可し直すまで動作しません。',
+    // Approved before but left off now, a name taken (the lines below say which): it stays so.
+    clash: '名前がほかのものと重なるため、インポートしても動作しません（理由は下に表示します）。',
+  }[after] ?? '';
+}
+
+/** The check's result as lines: the plugin, what it adds, what becomes of the one before, what stops. */
+export function checkLines(res) {
+  const p = res?.plugin ?? {};
+  const lines = [];
+  const what = [
+    ...(p.parts ?? []).map((x) => `共通パーツ「${x.label}」`),
+    ...(p.types ?? []).map((x) => `データの種類「${x.label}」`),
+  ];
+  if (what.length > 0) lines.push(`追加するもの: ${what.join('、')}${p.media > 0 ? `（共通パーツが使う画像 ${p.media} 個を含みます）` : ''}`);
+  if (res?.update) lines.push(`インストール済みの「${res.previous?.name ?? p.name}」${res.previous?.version ? `（バージョン ${res.previous.version}）` : ''}を置き換えます。`);
+  lines.push(afterWords(res?.after));
+  if (Array.isArray(res?.stops) && res.stops.length > 0) lines.push(`共通パーツを使っている ${res.stops.length} ページ（${pagesLine(res.stops)}）は、次に公開するときに「共通パーツがありません」と断られます。`);
+  // The server says which one stops (this one: the one on first keeps the name); the way out is a version renamed.
+  for (const clash of res?.clashes ?? []) lines.push(`${clash}名前を変更した版をインポートしてください。`);
+  // Those left off by a name this one frees are not turned on by it (the review of 2026-12-11): they are turned off.
+  for (const o of res?.offToo ?? []) lines.push(`名前が重なって止まっていたプラグイン「${o.name}」は、無効になります。使うときは、一覧でもう一度有効にしてください。`);
+  // The other sites its parts show or link to (the review of 2026-12-11): those past 30 and those whose
+  // names cannot be shown are counted, never left out.
+  const hosts = Array.isArray(p.external) ? p.external : [];
+  const others = Number.isInteger(p.externalOthers) && p.externalOthers > 0 ? p.externalOthers : 0;
+  if (hosts.length + others > 0) lines.push(`ほかのサイトの画像・埋め込み・リンクを含みます: ${[...hosts, ...(others > 0 ? [`ほか ${others} 件`] : [])].join('、')}`);
+  if (Array.isArray(res?.ignored) && res.ignored.length > 0) lines.push(`plugin.json に書かれていないため読み込まないファイル: ${res.ignored.join('、')}`);
+  return lines.filter((l) => l !== '');
+}
+
+/** Why a zip was not checked or added, in words; null when the reason is not one of these (said as the server says it). */
+export function importRefusal(res) {
+  if (['scripts', 'reserved-id', 'manifest', 'storage', 'on', 'too-many', 'too-large', 'clash'].includes(res?.reason) && typeof res.message === 'string') return res.message;
+  if (res?.reason === 'invalid') {
+    const key = res.problem?.key ?? '';
+    return `プラグインを読み込めません（plugin.json の ${key}）: ${res.problem?.message ?? ''}。`;
+  }
+  return null;
 }

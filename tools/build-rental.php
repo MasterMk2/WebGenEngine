@@ -107,6 +107,8 @@ $server[] = 'Outbox.php';
 $server[] = 'Passkeys.php';
 // The site's source as a zip, taken out and put back (docs/design/site-export.md).
 $server = [...$server, 'Zip.php', 'SiteSource.php'];
+// A plugin as a zip, taken out and added from the screen (docs/design/nocode-plugins.md §4.3, §4.4).
+$server[] = 'PluginFiles.php';
 // WebGenEngine's own updates, signed (docs/design/updates.md); its version, keys and the releases'
 // address as given here (Updates::stamp).
 $server[] = 'Updates.php';

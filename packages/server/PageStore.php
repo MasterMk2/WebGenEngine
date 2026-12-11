@@ -244,6 +244,18 @@ final class PageStore
         return $this->state($this->page());
     }
 
+    // A page made published at once with a source published elsewhere (a plugin's part copied to the
+    // site before the plugin is turned off, docs/design/nocode-plugins.md §4.5), the server's only:
+    // its draft and its published version are that source. The caller holds the write lock (BEGIN
+    // IMMEDIATE) and has checked that no page of this id is there, in the bin either.
+    public function importPublished(string $source): array
+    {
+        $this->run('INSERT INTO pages (id, draft_source, draft_revision, draft_saved_at, published, next_id) VALUES (?, ?, 0, NULL, NULL, 1)', [$this->pageId, $source]);
+        $version = $this->addVersion('publish', ($this->now)(), 0, $source, null);
+        $this->run('UPDATE pages SET published = ? WHERE id = ?', [$version['id'], $this->pageId]);
+        return $this->state($this->page());
+    }
+
     // A version put in place of the live one, the server's only (a post's title moved to the posts'
     // layout, docs/design/classic-theme-import.md §3.7.11): $source published as a version of its own,
     // at the revision of the live one it replaces (so that a publish set for a later draft still goes
