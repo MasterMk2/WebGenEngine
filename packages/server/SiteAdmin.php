@@ -243,8 +243,9 @@ final class SiteAdmin
             ? new FormNotices($db, $mail, $siteName ?: ($blogTitle ?: (string) parse_url($siteUrl, PHP_URL_HOST)), $origins[0] . $base . '/editor/inquiries.html', $timeZone, outbox: $outbox)
             : null;
         // The forms' rules (rules.md): what admins write in rules.json, run after a message is kept. They
-        // make drafts through the Api made below, and read the data types it has.
-        $late = ['api' => null, 'data' => null];
+        // make drafts through the Api made below, and read the data types it has; then the rules of the
+        // plugins that are on, read below too (nocode-plugins.md §5.9).
+        $late = ['api' => null, 'data' => null, 'plugins' => null];
         $rules = $notices !== null ? new FormRules($db, $data, $notices, static function () use (&$late): array {
             return $late;
         }, outbox: $outbox) : null;
@@ -269,7 +270,7 @@ final class SiteAdmin
             others: $plugins === null ? null : static fn (): array => Plugins::mediaOwners($plugins->resolve()['parts']));
         $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, media: $media, redirects: $redirects);
         // Data is a site's only (data.md §2): a blog's rules make no drafts.
-        $late = ['api' => $api, 'data' => $sitePages !== null ? $types : null];
+        $late = ['api' => $api, 'data' => $sitePages !== null ? $types : null, 'plugins' => $plugins];
         return [
             'api' => $api,
             'forms' => $forms,
@@ -565,12 +566,13 @@ final class SiteAdmin
     /**
      * The site's plugins, read as the site is opened (open(), and the data types' screen, SiteFiles):
      * the operator's plugins/, WGE's own (packages/plugins) and those added from the screen
-     * (plugins-added/, with their parts' definitions); null when there is none of the three folders.
+     * (plugins-added/, with their parts' definitions and their rules); null when there is none of the
+     * three folders.
      */
     public static function plugins(string $packages, string $data, PDO $db, ?array $declared, bool $onlyBundled, SourceFormat $format): ?Plugins
     {
         return is_dir($data . '/plugins') || is_dir($packages . '/plugins') || is_dir($data . '/' . Plugins::ADDED)
-            ? Plugins::open($db, $data . '/plugins', $declared, $packages . '/plugins', $onlyBundled, $data . '/' . Plugins::ADDED, $format) : null;
+            ? Plugins::open($db, $data . '/plugins', $declared, $packages . '/plugins', $onlyBundled, $data . '/' . Plugins::ADDED, $format, rules: true) : null;
     }
 
     /**

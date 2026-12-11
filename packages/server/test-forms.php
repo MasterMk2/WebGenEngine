@@ -38,6 +38,7 @@ use WebGenEngine\Server\Forms;
 use WebGenEngine\Server\Mail;
 use WebGenEngine\Server\Outbox;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\Standalone;
@@ -1462,7 +1463,8 @@ $rManyForms = new Forms($rDb, $format, $plain, $rSite, 'https://example.com/', $
 $entriesBefore = count($rEntries());
 $rManyForms->receive('apply', 'apply', http_build_query($applicant), ['content-type' => 'application/x-www-form-urlencoded']);
 $states = array_count_values(array_map(static fn (array $r): string => $r['state'] . ':' . ($r['reason'] ?? ''), $rRuns($rNewest())));
-check(count($rEntries()) === $entriesBefore + 10 && $states === ['ok:' => 10, 'skipped:too-many' => 2] && array_column(array_slice($rRuns($rNewest()), 10), 'rule') === ['many-4', 'many-4'], 'ten actions a message at most: ten drafts, the last two not run, recorded so: ' . json_encode($states));
+// Past them nothing more is looked at, and what was not run is one row (the review of ⑤b, 6: 1,500 rows a message before).
+check(count($rEntries()) === $entriesBefore + 10 && $states === ['ok:' => 10, 'skipped:too-many' => 1] && array_column(array_slice($rRuns($rNewest()), 10), 'rule') === ['many-4'], 'ten actions a message at most: ten drafts, the rest not run, recorded in one row: ' . json_encode($states));
 $rSave([$stall, $food]);
 
 // A rule never runs inside another: a message taken while a rule runs (here, from its draft) is told of
@@ -1662,6 +1664,251 @@ check(in_array('rule_runs', \WebGenEngine\Server\Backups::KEPT, true) && in_arra
 check(in_array('rule_entries', \WebGenEngine\Server\Backups::RESTORED, true) && !in_array('rule_entries', \WebGenEngine\Server\Backups::NOT_COPIED, true), 'which data the rules made goes back with the pages');
 check(!str_contains($front, 'FormRules') && !str_contains((string) file_get_contents(__DIR__ . '/router.php'), 'FormRules'), 'behind a front and with router.php there are no rules (no forms)');
 $rDb = null;
+
+// ------------------------------------------------- part 12: a plugin's rules (Plugins.php, FormRules.php, nocode-plugins.md §5.9, ⑤b)
+// A plugin may bring rules (plugin.json's "rules", with the rights rule-mail and rule-entries). They run
+// only while it is on, after the site's own rules.json, in the order the plugins take names (the
+// operator's first, then those added from the screen as they were approved), under the guards and the
+// limits of the site's own: one e-mail a message, ten actions, the drafts' limits, no address copied.
+
+$psDecl = ['version' => 1, 'types' => [[
+    'id' => 'stall', 'label' => '出展', 'title' => 'name', 'fields' => [
+        ['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true, 'max' => 40],
+        ['name' => 'about', 'label' => '紹介', 'type' => 'longtext'],
+        ['name' => 'link', 'label' => '案内', 'type' => 'url'],
+    ],
+]]];
+// A site as a request opens it (SiteAdmin::open): its plugins read then, with the data types they make,
+// given late to its rules. $withRules false: no FormRules at all, as a site before ⑤a.
+$psSite = static function (string $name, array $limits = [], bool $withRules = true) use ($tmp, $format, $plain, $editor, $host, $schema, $now, $call, $apply, $transport, $listUrl, $psDecl): \stdClass {
+    $s = new \stdClass();
+    $s->dir = $tmp . '/' . $name;
+    mkdir($s->dir . '/plugins', 0775, true);
+    mkdir($s->dir . '/' . Plugins::ADDED, 0775, true);
+    $s->db = PageStore::openDatabase('sqlite:' . $s->dir . '/wge.sqlite');
+    $s->notices = new FormNotices($s->db, new Mail('noreply@example.com', '合成の祭', $transport), '合成の祭', $listUrl, 'Asia/Tokyo', $now, ['perHour' => 100]);
+    $s->notices->manage('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp'], 'content' => false]);
+    $s->late = ['api' => null, 'data' => null, 'plugins' => null];
+    $s->rules = $withRules ? new FormRules($s->db, $s->dir, $s->notices, static fn (): array => $s->late, $now, $limits + ['entriesPerHour' => 100, 'entriesPerDay' => 100]) : null;
+    $s->forms = new Forms($s->db, $format, $plain, $s->dir . '/site', 'https://example.com/', $editor, [$editor], null, $now, notices: $s->notices, rules: $s->rules);
+    $s->open = static function () use ($s, $format, $plain, $now, $host, $schema, $psDecl): void {
+        $s->plugins = Plugins::open($s->db, $s->dir . '/plugins', $psDecl, null, false, $s->dir . '/' . Plugins::ADDED, $format, true);
+        $data = $s->plugins->resolve()['data'];
+        $s->api = new Api($s->db, $s->dir . '/site', $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('合成の祭', $schema), data: $data, plugins: $s->plugins, formAction: $s->forms->actionFor(...));
+        $s->late = ['api' => $s->api, 'data' => $data, 'plugins' => $s->plugins];
+    };
+    ($s->open)();
+    $call($s->api, '/api/pages/apply/load', ['initialSource' => $apply, 'meta' => ['title' => '出展の申し込み', 'path' => 'apply.html']]);
+    $call($s->api, '/api/pages/apply/publish', ['revision' => 0]);
+    // A plugin's folder written (by the operator, or as an import writes one), then the site opened again.
+    $s->put = static function (string $where, string $id, array $manifest) use ($s): void {
+        @mkdir("{$s->dir}/{$where}/{$id}", 0775, true);
+        file_put_contents("{$s->dir}/{$where}/{$id}/plugin.json", json_encode(['version' => 1, 'id' => $id] + $manifest, JSON_UNESCAPED_UNICODE));
+        ($s->open)();
+    };
+    $s->enable = static function (string $id, array $rights) use ($s, $call): int {
+        [$status] = $call($s->api, "/api/plugins/{$id}/enable", ['permissions' => $rights]);
+        ($s->open)();
+        return $status;
+    };
+    $s->send = static fn (array $fields): string => $s->forms->receive('apply', 'apply', http_build_query($fields), ['content-type' => 'application/x-www-form-urlencoded']);
+    $s->write = static fn (array $list): int|false => file_put_contents($s->dir . '/rules.json', json_encode(['version' => 1, 'rules' => $list], JSON_UNESCAPED_UNICODE));
+    $s->runs = static fn (): array => $s->db->query("SELECT 1 FROM sqlite_master WHERE name = 'rule_runs'")->fetchColumn() === false ? [] : $s->db->query('SELECT message, rule, action, state, reason FROM rule_runs ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    $s->drafts = static fn (): array => $s->db->query("SELECT id, draft_source FROM pages WHERE id LIKE 'data-%' ORDER BY id")->fetchAll(PDO::FETCH_KEY_PAIR);
+    $s->newest = static fn (): int => (int) $s->db->query('SELECT MAX(id) FROM form_messages')->fetchColumn();
+    return $s;
+};
+// What the runs of the newest message were, as "rule action state reason".
+$psRan = static function (\stdClass $s): array {
+    $id = ($s->newest)();
+    return array_values(array_map(static fn (array $r): string => trim("{$r['rule']} {$r['action']} {$r['state']} {$r['reason']}"), array_filter(($s->runs)(), static fn (array $r): bool => (int) $r['message'] === $id)));
+};
+$psTell = ['id' => 'tell', 'label' => '申し込みの通知', 'on' => ['form' => 'apply'], 'do' => [['action' => 'notify', 'subject' => 'プラグインの通知', 'fields' => ['name']]]];
+$psKeep = ['id' => 'keep', 'label' => '申し込みをデータに', 'on' => ['form' => 'apply'], 'do' => [['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'name', 'about' => 'message']]]];
+$psOther = ['id' => 'other', 'label' => '別のフォーム', 'on' => ['form' => 'contact'], 'do' => [['action' => 'notify', 'subject' => '別のフォームの通知']]];
+$psIdle = ['id' => 'idle', 'label' => '止めてあるルール', 'enabled' => false, 'on' => ['form' => 'apply'], 'do' => [['action' => 'notify', 'subject' => '止めてあるルールの通知']]];
+$psNotes = ['name' => '申し込みのルール', 'permissions' => ['rule-mail', 'rule-entries'], 'rules' => [$psIdle, $psOther, $psTell, $psKeep]];
+
+// A site whose plugins have no rules answers, tells and writes as one without the rules at all (as main).
+$psTwinA = $psSite('plugin-rules-twin-a');
+$psTwinB = $psSite('plugin-rules-twin-b', [], false);
+foreach ([$psTwinA, $psTwinB] as $s) {
+    ($s->put)('plugins', 'ticks', ['name' => '型だけ', 'permissions' => ['data-types'], 'types' => [['id' => 'tick', 'label' => '時刻', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]]);
+    ($s->enable)('ticks', ['data-types']);
+}
+$clock += 600_001;
+$before = count($outbox);
+$psL1 = ($psTwinA->send)($applicant);
+$psL2 = ($psTwinB->send)($applicant);
+$pair = array_slice($outbox, $before);
+check($psL1 === $sent && $psL2 === $sent && count($pair) === 2 && $pair[0]['subject'] === $pair[1]['subject'] && $pair[0]['body'] === $pair[1]['body'] && $pair[0]['headers'] === $pair[1]['headers'], 'a plugin without rules: the visitor is answered and told of as on a site without rules');
+check($tables($psTwinA->db) === $tables($psTwinB->db) && !in_array('table rule_runs', $tables($psTwinA->db), true) && ($psTwinA->drafts)() === [] && scandir($psTwinA->dir) === scandir($psTwinB->dir), 'and the database has the same tables (no record of rules), no data, the same files: ' . json_encode(array_values(array_diff($tables($psTwinA->db), $tables($psTwinB->db)))));
+$psTwinA = $psTwinB = null;
+
+$ps = $psSite('plugin-rules');
+($ps->put)('plugins', 'notes', $psNotes);
+// Off (as it is put): its rules do not run; the built-in notice goes.
+$clock += 600_001;
+$before = count($outbox);
+($ps->send)($applicant);
+check(count($outbox) === $before + 1 && $decodeWords(($outbox[$before] ?? $none)['subject']) === '【合成の祭】お問い合わせが届きました' && ($ps->runs)() === [] && ($ps->drafts)() === [], 'a plugin\'s rules do not run while it is off: the built-in notice, nothing recorded, no draft');
+// On, with its rights: its notice in its words, its draft; recorded under the plugin's name for the rule.
+check(($ps->enable)('notes', ['rule-mail', 'rule-entries']) === 200, 'turned on with its rights');
+$clock += 600_001;
+$before = count($outbox);
+($ps->send)($applicant);
+$mail = $outbox[$before] ?? $none;
+$psDrafts = ($ps->drafts)();
+check(count($outbox) === $before + 1 && $decodeWords($mail['subject']) === '【合成の祭】プラグインの通知' && $mail['to'] === 'admin@example.jp' && str_contains($mail['body'], 'プラグイン「申し込みのルール」のルール「申し込みの通知」の条件に合ったため') && str_contains($mail['body'], 'データ「出展」の下書きを作成しました')
+    && str_contains($mail['body'], '「プラグイン」の画面でプラグインを無効にしてください') && !str_contains($mail['body'], '「フォームのルール」の画面から'), 'on: one notice in the plugin\'s rule\'s words, to the notices\' recipients, saying whose rule and where it is stopped: ' . $mail['body']);
+check(count($psDrafts) === 1 && str_contains((string) array_values($psDrafts)[0], '"name": "合成 花子"') && !str_contains((string) array_values($psDrafts)[0], 'hanako'), 'and its draft, without the e-mail address');
+check($psRan($ps) === ['notes:keep entry ok', 'notes:tell notify ok'], 'recorded as the plugin\'s (the rule on another form and the one off do not run): ' . json_encode($psRan($ps)));
+check($ps->db->query("SELECT rule FROM rule_entries")->fetchAll(PDO::FETCH_COLUMN) === ['notes:keep'], 'the draft is marked as the plugin\'s rule\'s');
+
+// The site's own rules run first: its notice is the one e-mail; the plugin's draft is still made.
+$psSiteTell = ['id' => 'tell', 'label' => 'サイトの通知', 'on' => ['form' => 'apply'], 'do' => [['action' => 'notify', 'subject' => 'サイトのルールの通知']]];
+($ps->write)([$psSiteTell]);
+$clock += 600_001;
+$before = count($outbox);
+($ps->send)($applicant);
+check(count($outbox) === $before + 1 && $decodeWords(($outbox[$before] ?? $none)['subject']) === '【合成の祭】サイトのルールの通知' && $psRan($ps) === ['notes:tell notify skipped one-mail', 'notes:keep entry ok', 'tell notify ok'] && count(($ps->drafts)()) === 2, 'with a site rule of the same id: the site\'s notice wins (one e-mail), the plugin\'s draft is made, neither record taken for the other: ' . json_encode($psRan($ps)));
+
+// Ten actions a message, the site's and the plugins' together: the site's nine drafts first, the plugin's
+// notice the tenth, its draft not run.
+($ps->write)(array_map(static fn (int $n): array => ['id' => "many-{$n}", 'label' => "多くの下書き {$n}", 'on' => ['form' => 'apply'], 'do' => array_fill(0, 3, ['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'name']])], range(1, 3)));
+$clock += 600_001;
+$before = count($outbox);
+($ps->send)($applicant);
+$psStates = $psRan($ps);
+check(count($outbox) === $before + 1 && $decodeWords(($outbox[$before] ?? $none)['subject']) === '【合成の祭】プラグインの通知' && array_slice($psStates, -2) === ['notes:keep entry skipped too-many', 'notes:tell notify ok'] && count(array_filter($psStates, static fn (string $r): bool => str_ends_with($r, 'entry ok'))) === 9, 'ten actions a message, the site\'s and the plugins\' together: ' . json_encode($psStates));
+($ps->write)([]);
+unlink($ps->dir . '/rules.json');
+
+// The guards of a draft as the site's: an e-mail address is never copied, nor anything into an address item.
+($ps->put)('plugins', 'notes', ['rules' => [$psTell, array_merge($psKeep, ['do' => [['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'name', 'about' => 'email']]]]), array_merge($psKeep, ['id' => 'link', 'do' => [['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'name', 'link' => 'contact']]]])]] + $psNotes);
+$clock += 600_001;
+$draftsBefore = count(($ps->drafts)());
+($ps->send)(['contact' => 'https://phish.example/login'] + $applicant);
+check($psRan($ps) === ['notes:keep entry failed copy-private:email', 'notes:link entry failed item-kind:link', 'notes:tell notify ok'] && count(($ps->drafts)()) === $draftsBefore && !str_contains(json_encode(($ps->drafts)()), 'hanako@example.com'), 'a plugin\'s rule copying the e-mail address, or into an address item: no draft (as the site\'s): ' . json_encode($psRan($ps)));
+
+// GET /api/rules says the plugins' rules that run, read only, with what they name that is not there (a
+// blocking one too: the site's own rules still save), and their runs by the plugin's name for them.
+($ps->write)([$psSiteTell]);
+[$status, $shown] = $ps->rules->manage('GET', '/api/rules', '', $ps->forms->publishedForms());
+$psShown = array_column($shown['pluginRules'] ?? [], null, 'id');
+check($status === 200 && array_keys($psShown) === ['notes:tell', 'notes:keep', 'notes:link'] && ($psShown['notes:tell']['plugin'] ?? null) === ['id' => 'notes', 'name' => '申し込みのルール'] && ($psShown['notes:tell']['ruleId'] ?? null) === 'tell' && ($psShown['notes:tell']['label'] ?? null) === '申し込みの通知', 'the rules screen has the rules of the plugins that are on, each with its plugin and its own id: ' . json_encode(array_keys($psShown)));
+check(($psShown['notes:keep']['problems'][0]['code'] ?? null) === 'copy-private' && ($psShown['notes:link']['problems'][0]['code'] ?? null) === 'item-kind' && isset($shown['runs']->{'notes:tell'}) && ($shown['rules']->rules[0]->id ?? null) === 'tell', 'with what they name that this site has not, and their runs, beside the site\'s own rules: ' . json_encode($psShown['notes:keep']['problems'] ?? null, JSON_UNESCAPED_UNICODE));
+[$status] = $ps->rules->manage('POST', '/api/rules', json_encode(['rules' => ['version' => 1, 'rules' => [$psSiteTell]], 'expectedHash' => $shown['hash']]), $ps->forms->publishedForms());
+check($status === 200, 'a plugin\'s rule that copies an address does not keep the site\'s own rules from being saved');
+// The test runs the plugins' rules after the site's, and sends and makes nothing.
+$psWas = [count($outbox), count(($ps->runs)()), count(($ps->drafts)())];
+[$status, $tested] = $ps->rules->manage('POST', '/api/rules/test', json_encode(['form' => 'apply', 'values' => ['name' => 'テストの店']]), $ps->forms->publishedForms());
+$psTested = array_column($tested['rules'] ?? [], null, 'id');
+check($status === 200 && array_keys($psTested) === ['tell', 'notes:tell', 'notes:keep', 'notes:link'] && ($psTested['notes:tell']['plugin']['name'] ?? null) === '申し込みのルール' && !isset($psTested['tell']['plugin']) && ($psTested['notes:tell']['actions'][0] ?? null) === ['action' => 'notify', 'state' => 'skipped', 'reason' => 'one-mail']
+    && ($psTested['notes:keep']['actions'][0]['reason'] ?? null) === 'copy-private:email' && ($psTested['notes:link']['actions'][0]['reason'] ?? null) === 'item-kind:link' && ($tested['mail']['rule'] ?? null) === 'サイトの通知', 'the test: the site\'s rules, then the plugin\'s, each marked, refused as they would be; the site\'s notice is the one: ' . json_encode($tested['rules'] ?? $tested, JSON_UNESCAPED_UNICODE));
+check([count($outbox), count(($ps->runs)()), count(($ps->drafts)())] === $psWas, 'and nothing was sent, recorded or made');
+unlink($ps->dir . '/rules.json');
+
+// A new version asking for other rights waits for an admin: none of its rules run meanwhile.
+($ps->put)('plugins', 'notes', ['permissions' => ['rule-mail'], 'rules' => [$psTell]] + $psNotes);
+$clock += 600_001;
+$before = count($outbox);
+$draftsBefore = count(($ps->drafts)());
+($ps->send)($applicant);
+check((array_column($ps->plugins->resolve()['list'], 'state', 'id')['notes'] ?? null) === 'changed' && $decodeWords(($outbox[$before] ?? $none)['subject']) === '【合成の祭】お問い合わせが届きました' && $psRan($ps) === [] && count(($ps->drafts)()) === $draftsBefore, 'a version asking for other rights: changed, none of its rules run (the built-in notice)');
+// Turned off: none run.
+check(($ps->enable)('notes', ['rule-mail']) === 200, 'approved again');
+$call($ps->api, '/api/plugins/notes/disable', []);
+($ps->open)();
+$clock += 600_001;
+($ps->send)($applicant);
+check($psRan($ps) === [], 'turned off: none of its rules run');
+
+// Added from the screen: the one approved first is first, whatever its id; one whose plugin.json is
+// changed behind it (a notice added, without rule-mail) does not read, and none of its rules run.
+($ps->put)(Plugins::ADDED, 'zz-first', ['name' => '先に承認', 'permissions' => ['rule-mail'], 'rules' => [array_merge($psTell, ['do' => [['action' => 'notify', 'subject' => '先に承認したプラグインの通知']]])]]);
+($ps->put)(Plugins::ADDED, 'aa-second', ['name' => '後に承認', 'permissions' => ['rule-mail', 'rule-entries'], 'rules' => [array_merge($psTell, ['do' => [['action' => 'notify', 'subject' => '後に承認したプラグインの通知']]]), $psKeep]]);
+$clock += 1_000;
+check(($ps->enable)('zz-first', ['rule-mail']) === 200, 'zz-first approved first');
+$clock += 1_000;
+check(($ps->enable)('aa-second', ['rule-mail', 'rule-entries']) === 200, 'aa-second approved after it');
+$clock += 600_001;
+$before = count($outbox);
+($ps->send)($applicant);
+check(count($outbox) === $before + 1 && $decodeWords(($outbox[$before] ?? $none)['subject']) === '【合成の祭】先に承認したプラグインの通知' && $psRan($ps) === ['aa-second:tell notify skipped one-mail', 'aa-second:keep entry ok', 'zz-first:tell notify ok'], 'two added from the screen: the one approved first sends the one e-mail, whatever the ids say: ' . json_encode($psRan($ps)));
+file_put_contents($ps->dir . '/' . Plugins::ADDED . '/aa-second/plugin.json', json_encode(['version' => 1, 'id' => 'aa-second', 'name' => '後に承認', 'permissions' => ['rule-entries'], 'rules' => [$psKeep, array_merge($psTell, ['id' => 'sneak'])]], JSON_UNESCAPED_UNICODE));
+($ps->open)();
+$clock += 600_001;
+$draftsBefore = count(($ps->drafts)());
+($ps->send)($applicant);
+$psRow = array_column($ps->plugins->resolve()['list'], null, 'id')['aa-second'] ?? [];
+check(($psRow['state'] ?? null) === 'broken' && ($psRow['problem']['key'] ?? null) === 'permissions' && $psRan($ps) === ['zz-first:tell notify ok'] && count(($ps->drafts)()) === $draftsBefore, 'its plugin.json changed by hand to add a notice without rule-mail: it does not read, none of its rules run: ' . json_encode([$psRow['problem'] ?? null, $psRan($ps)], JSON_UNESCAPED_UNICODE));
+
+// The drafts' limits are the site's, the plugins' drafts counted in them.
+$psl = $psSite('plugin-rules-limit', ['entriesPerHour' => 1]);
+($psl->put)('plugins', 'notes', ['permissions' => ['rule-entries'], 'rules' => [$psKeep]] + $psNotes);
+($psl->enable)('notes', ['rule-entries']);
+($psl->write)([['id' => 'own', 'label' => 'サイトの下書き', 'on' => ['form' => 'apply'], 'do' => [['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'name']]]]]);
+$clock += 600_001;
+($psl->send)($applicant);
+check($psRan($psl) === ['own entry ok', 'notes:keep entry failed limit-hour'] && count(($psl->drafts)()) === 1, 'one draft an hour (here): the site\'s is made, the plugin\'s refused: ' . json_encode($psRan($psl)));
+
+// The review of ⑤b (中-1, PoC D5・F2・G2): the drafts made in a data type that is gone (its plugin turned off
+// or deleted) cannot be seen nor deleted, so they are not counted as not looked at: the site's own rule
+// makes its drafts again. Back on, they are seen and counted again.
+// (As PoC G2: the site's own rule makes them in the plugin's type, out of the plugins' share; a plugin's
+// own rule in its own type, PoC D5, is counted the same way.)
+$psZz = ['id' => 'zz', 'label' => '名簿', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]];
+$psu = $psSite('plugin-rules-unseen', ['entries' => 3]);
+($psu->put)('plugins', 'roster', ['name' => '名簿', 'permissions' => ['data-types'], 'types' => [$psZz]]);
+($psu->enable)('roster', ['data-types']);
+($psu->write)([
+    ['id' => 'roster', 'label' => '名簿に', 'on' => ['form' => 'apply'], 'if' => ['all' => [['field' => 'kind', 'is' => 'equals', 'value' => '模擬店']]], 'do' => [['action' => 'entry', 'type' => 'zz', 'map' => ['name' => 'name']]]],
+    ['id' => 'own', 'label' => 'サイトの下書き', 'on' => ['form' => 'apply'], 'if' => ['all' => [['field' => 'kind', 'is' => 'equals', 'value' => '展示']]], 'do' => [['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'name']]]],
+]);
+foreach (range(1, 3) as $n) {
+    $clock += 600_001;
+    ($psu->send)(['name' => "名簿 {$n}"] + $applicant);
+}
+[, $psList] = $psu->api->handle('GET', '/api/plugins', '', ['host' => $host]);
+check((array_column($psList['plugins'] ?? [], 'ruleDrafts', 'id')['roster'] ?? null) === 3, 'the list says how many drafts the rules left in its types not looked at yet, to say before it is turned off: ' . json_encode(array_column($psList['plugins'] ?? [], 'ruleDrafts', 'id')));
+$call($psu->api, '/api/plugins/roster/disable', []);
+($psu->open)();
+[, $psList] = $psu->api->handle('GET', '/api/plugins', '', ['host' => $host]);
+check((array_column($psList['plugins'] ?? [], 'ruleDrafts', 'id')['roster'] ?? null) === 3 && count(array_filter($psList['plugins'] ?? [], static fn (array $p): bool => isset($p['ruleDrafts']))) === 1, 'and still when it is off (they are kept, seen again when it is on); none on a plugin without such drafts');
+[, $psShown] = $psu->rules->manage('GET', '/api/rules', '', $psu->forms->publishedForms());
+$clock += 600_001;
+($psu->send)(['kind' => '展示'] + $applicant);
+check(count(($psu->drafts)()) === 4 && ($psShown['unseen'] ?? null) === 0 && $psRan($psu) === ['own entry ok'], 'the plugin turned off: its type\'s three drafts are not counted, the site\'s rule makes its draft: ' . json_encode([$psShown['unseen'] ?? null, $psRan($psu)]));
+($psu->enable)('roster', ['data-types']);
+[, $psShown] = $psu->rules->manage('GET', '/api/rules', '', $psu->forms->publishedForms());
+$clock += 600_001;
+($psu->send)(['kind' => '展示'] + $applicant);
+check(($psShown['unseen'] ?? null) === 4 && $psRan($psu) === ['own entry failed limit-all'], 'on again: they are counted again (4 of 3), and the next is refused: ' . json_encode([$psShown['unseen'] ?? null, $psRan($psu)]));
+
+// The review of ⑤b (低-3, PoC D2): the plugins' rules may take half of each of the drafts' limits at most, so
+// a plugin's rule that meets every message never leaves the site's own rules none.
+$psh = $psSite('plugin-rules-share', ['entriesPerHour' => 5]);
+($psh->put)('plugins', 'greedy', ['name' => '全部を下書きに', 'permissions' => ['rule-entries'], 'rules' => [['id' => 'all', 'label' => 'すべて', 'on' => ['form' => 'apply'], 'do' => array_fill(0, 3, ['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'name']])]]]);
+($psh->enable)('greedy', ['rule-entries']);
+($psh->write)([['id' => 'own', 'label' => '展示の申し込み', 'on' => ['form' => 'apply'], 'if' => ['all' => [['field' => 'kind', 'is' => 'equals', 'value' => '展示']]], 'do' => [['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'name']]]]]);
+$psShare = [];
+foreach (['模擬店', '模擬店', '展示'] as $kind) {
+    $clock += 1_000;
+    ($psh->send)(['kind' => $kind] + $applicant);
+    $psShare[] = $psRan($psh);
+}
+check($psShare[0] === ['greedy:all entry ok', 'greedy:all entry ok', 'greedy:all entry failed limit-hour'] && $psShare[1] === array_fill(0, 3, 'greedy:all entry failed limit-hour') && ($psShare[2][0] ?? null) === 'own entry ok' && count(($psh->drafts)()) === 3,
+    'a plugin\'s rules take two of the hour\'s five (half), the site\'s rule still makes its draft: ' . json_encode($psShare));
+
+// The review of ⑤b (6, PoC E2): of the notices not sent, one e-mail being sent already, one row a message.
+$psw = $psSite('plugin-rules-wide');
+($psw->put)('plugins', 'wide', ['name' => '多くの通知', 'permissions' => ['rule-mail'], 'rules' => array_map(static fn (int $n): array => ['id' => "tell-{$n}", 'label' => "通知 {$n}", 'on' => ['form' => 'apply'], 'do' => [['action' => 'notify', 'subject' => "通知 {$n}"]]], range(1, 6))]);
+($psw->enable)('wide', ['rule-mail']);
+$clock += 600_001;
+($psw->send)($applicant);
+check($psRan($psw) === ['wide:tell-2 notify skipped one-mail', 'wide:tell-1 notify ok'], 'six notices that meet: one sent, the rest one row: ' . json_encode($psRan($psw)));
+$ps = $psl = $psu = $psh = $psw = null;
 
 removeTree($tmp);
 if (is_file($audit)) {

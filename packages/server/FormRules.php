@@ -98,6 +98,8 @@ final class FormRules
     private readonly \Closure $now;
     /** While a message's rules run: one never runs inside another (nocode-plugins.md §5.4). */
     private bool $running = false;
+    /** The record's tables made by this one already (makeTable). */
+    private bool $tableMade = false;
 
     public function __construct(
         private readonly PDO $db,
@@ -163,10 +165,22 @@ final class FormRules
         if (!is_array($rules) || count($rules) > self::MAX_RULES) {
             return self::wrong('rules', 'rules');
         }
+        return self::checkEach($rules, 'rules');
+    }
+
+    /**
+     * What is wrong with each rule of a list (decoded as objects), or null: the rules of rules.json and
+     * those a plugin.json declares (Plugins::check, nocode-plugins.md §4.2), by the same rules, each
+     * named as "<$at>[<n>]…". How many there may be is the caller's.
+     *
+     * @param list<mixed> $rules
+     * @return array{at: string, code: string, message: string}|null
+     */
+    public static function checkEach(array $rules, string $at): ?array
+    {
         $ids = [];
         foreach ($rules as $i => $rule) {
-            $at = "rules[{$i}]";
-            if (($bad = self::checkRule($rule, $at, $ids)) !== null) {
+            if (($bad = self::checkRule($rule, "{$at}[{$i}]", $ids)) !== null) {
                 return $bad;
             }
         }
@@ -506,7 +520,52 @@ final class FormRules
         if ($now['problem'] !== null) {
             error_log('wge: rules.json is not right; the forms\' rules do not run');
         }
-        return array_values(array_filter($now['rules'] ?? [], static fn (array $r): bool => ($r['enabled'] ?? true) === true && $r['on']['form'] === $form));
+        // The site's own first, then the plugins' (nocode-plugins.md §5.9): a plugin's never comes before them.
+        return array_values(array_filter([...$now['rules'] ?? [], ...$this->pluginRules()], static fn (array $r): bool => ($r['enabled'] ?? true) === true && $r['on']['form'] === $form));
+    }
+
+    /**
+     * The rules of the plugins that are on (Plugins::resolve, nocode-plugins.md §5.9), in the order the
+     * plugins take names: each as a rule of rules.json, recorded as "<plugin>:<rule>" (a site rule's id
+     * has no ":", so the two never meet in rule_runs), with the plugin it is of and its own id. None
+     * where no plugin read has rules (resolve() is not asked then), or when they cannot be read.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function pluginRules(): array
+    {
+        $plugins = ($this->site)()['plugins'] ?? null;
+        if (!$plugins instanceof Plugins || !$plugins->hasRules()) {
+            return [];
+        }
+        try {
+            $out = [];
+            foreach ($plugins->resolve()['rules'] as $r) {
+                $out[] = array_replace($r['rule'], ['id' => $r['plugin'] . ':' . $r['rule']['id']]) + ['plugin' => ['id' => $r['plugin'], 'name' => $r['pluginName']], 'ruleId' => $r['rule']['id']];
+            }
+            return $out;
+        } catch (\Throwable) {
+            error_log('wge: the plugins\' rules could not be read; they do not run');
+            return [];
+        }
+    }
+
+    /**
+     * What a plugin's rules name that this site has not, or must not do (refs()), by rule (its index
+     * in $rules): each code and words. A copy refused (an e-mail address or a telephone number) blocks
+     * no saving here, as the site's own rules do: it is said that the draft is not made on this site,
+     * as it runs (draft()).
+     *
+     * @param list<array<string, mixed>> $rules
+     * @return array<int, list<array{code: string, message: string}>>
+     */
+    public static function pluginRefs(array $rules, array $forms, array $types): array
+    {
+        $out = [];
+        foreach (self::refs($rules, $forms, $types) as $p) {
+            $out[$p['rule']][] = ['code' => $p['code'], 'message' => $p['blocking'] ? $p['message'] . '。このサイトでは、このルールはデータの下書きを作成しません' : $p['message']];
+        }
+        return $out;
     }
 
     /** Objects decoded as arrays, once checked: what the rules hold is read as arrays from here on. */
@@ -552,6 +611,9 @@ final class FormRules
         $made = [];
         try {
             $count = 0;
+            // What was not run is one row a message for each reason, of the first rule it was of (the review
+            // of ⑤b, 6: 1,500 rows a message with 500 rules of plugins that meet, before).
+            $oneMail = false;
             foreach ($rules as $rule) {
                 if (!self::meets($rule, $values)) {
                     continue;
@@ -560,12 +622,16 @@ final class FormRules
                 foreach ($rule['do'] as $action) {
                     try {
                         if ($action['action'] === 'notify' && $mail !== null) {
-                            $this->record($id, $rule['id'], 'notify', 'skipped', 'one-mail');
+                            if (!$oneMail) {
+                                $oneMail = true;
+                                $this->record($id, $rule['id'], 'notify', 'skipped', 'one-mail');
+                            }
                             continue;
                         }
                         if ($count >= self::MAX_RUN) {
+                            // Ten have run: no more can, so nothing more is looked at.
                             $this->record($id, $rule['id'], $action['action'], 'skipped', 'too-many');
-                            continue;
+                            break 2;
                         }
                         $count++;
                         if ($action['action'] === 'notify') {
@@ -595,7 +661,7 @@ final class FormRules
                 $this->record($id, $rule['id'], 'notify', 'failed', 'no-notices');
                 return;
             }
-            [$state, $reason] = $this->notices->tellRule($id, ['label' => (string) $rule['label'], 'subject' => (string) $mail['action']['subject'], 'fields' => $mail['action']['fields'] ?? null, 'made' => $made]);
+            [$state, $reason] = $this->notices->tellRule($id, ['label' => (string) $rule['label'], 'subject' => (string) $mail['action']['subject'], 'fields' => $mail['action']['fields'] ?? null, 'made' => $made] + (isset($rule['plugin']['name']) ? ['plugin' => (string) $rule['plugin']['name']] : []));
             $this->record($id, $rule['id'], 'notify', $state, $reason);
         } catch (\Throwable) {
             error_log('wge: a contact form notice could not be sent');
@@ -767,9 +833,14 @@ final class FormRules
     // ------------------------------------------------------------ the record (rule_runs)
 
     // A row an action: when, which message (by number) and rule, what it did. Made with the first
-    // rule that runs, so a site that never has one keeps the database it had.
+    // rule that runs, so a site that never has one keeps the database it had; once a request (the review
+    // of ⑤b, 6: not at each row).
     private function makeTable(): void
     {
+        if ($this->tableMade) {
+            return;
+        }
+        $this->tableMade = true;
         $this->db->exec('CREATE TABLE IF NOT EXISTS rule_runs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             at INTEGER NOT NULL,
@@ -815,12 +886,13 @@ final class FormRules
         $now = ($this->now)();
         $this->db->exec('BEGIN IMMEDIATE');
         try {
-            $pending = (int) $this->one("SELECT COUNT(*) FROM rule_runs WHERE action = 'entry' AND state = 'pending' AND at > ?", [$now - $this->limits['windowMs']]);
-            $hour = $pending + (int) $this->one('SELECT COUNT(*) FROM rule_entries WHERE at > ?', [$now - $this->limits['windowMs']]);
-            $day = $pending + (int) $this->one('SELECT COUNT(*) FROM rule_entries WHERE at > ?', [$now - $this->limits['dayMs']]);
-            $all = $pending + $this->unseen();
-            $over = $hour >= $this->limits['entriesPerHour'] ? 'limit-hour'
-                : ($day >= $this->limits['entriesPerDay'] ? 'limit-day' : ($all >= $this->limits['entries'] ? 'limit-all' : null));
+            [$hour, $day, $all] = $this->counted($now, false);
+            $over = self::over([$hour, $day, $all], $this->limits);
+            // A plugin's rule ("<plugin>:<rule>") may take half of each limit at most, the plugins' rules
+            // together, so they never leave the site's own rules none (the review of ⑤b, 低-3).
+            if ($over === null && str_contains($rule, ':')) {
+                $over = self::over($this->counted($now, true), self::pluginShare($this->limits));
+            }
             if ($over !== null) {
                 $this->db->exec('ROLLBACK');
                 return $over;
@@ -835,11 +907,54 @@ final class FormRules
         return $row;
     }
 
-    /** The drafts the rules made that no one has looked at yet: not published, not in the bin. */
-    private function unseen(): int
+    /**
+     * The drafts of the hour, of the day, and those not looked at yet, each with those being made now
+     * (pending, the hour's): of all the rules, or of the plugins' rules alone ("<plugin>:<rule>").
+     *
+     * @return array{0: int, 1: int, 2: int}
+     */
+    private function counted(int $now, bool $plugins): array
     {
-        return (int) $this->one('SELECT COUNT(*) FROM rule_entries e JOIN pages p ON p.id = e.page
-            WHERE p.published IS NULL AND e.page NOT IN (SELECT id FROM deleted_pages)', []);
+        $of = $plugins ? " AND rule LIKE '%:%'" : '';
+        $pending = (int) $this->one("SELECT COUNT(*) FROM rule_runs WHERE action = 'entry' AND state = 'pending' AND at > ?{$of}", [$now - $this->limits['windowMs']]);
+        $hour = $pending + (int) $this->one("SELECT COUNT(*) FROM rule_entries WHERE at > ?{$of}", [$now - $this->limits['windowMs']]);
+        $day = $pending + (int) $this->one("SELECT COUNT(*) FROM rule_entries WHERE at > ?{$of}", [$now - $this->limits['dayMs']]);
+        return [$hour, $day, $pending + $this->unseen($plugins)];
+    }
+
+    /** Which limit the counts reach (the hour's, the day's, all not looked at), or null. @param array{0: int, 1: int, 2: int} $counts */
+    private static function over(array $counts, array $limits): ?string
+    {
+        return $counts[0] >= $limits['entriesPerHour'] ? 'limit-hour'
+            : ($counts[1] >= $limits['entriesPerDay'] ? 'limit-day' : ($counts[2] >= $limits['entries'] ? 'limit-all' : null));
+    }
+
+    /** The plugins' rules' share of the limits: half of each, one at least. */
+    private static function pluginShare(array $limits): array
+    {
+        foreach (['entriesPerHour', 'entriesPerDay', 'entries'] as $k) {
+            $limits[$k] = max(1, intdiv($limits[$k], 2));
+        }
+        return $limits;
+    }
+
+    /**
+     * The drafts the rules made that no one has looked at yet: not published, not in the bin, and of a
+     * data type the site has now. One of a type that is gone (its plugin turned off or deleted) can be
+     * neither seen nor deleted, so it is not counted (the review of ⑤b, 中-1); with its type back, it is
+     * seen and counted again. $plugins: those the plugins' rules made only.
+     */
+    private function unseen(bool $plugins = false): int
+    {
+        $types = ($this->site)()['data']?->typeIds() ?? [];
+        if ($types === []) {
+            return 0;
+        }
+        // The type of data-<type>-<key> (Data::PREFIX): what comes before the second hyphen.
+        $typeOf = "substr(e.page, 6, instr(substr(e.page, 6), '-') - 1)";
+        return (int) $this->one("SELECT COUNT(*) FROM rule_entries e JOIN pages p ON p.id = e.page
+            WHERE p.published IS NULL AND e.page NOT IN (SELECT id FROM deleted_pages)
+            AND {$typeOf} IN (" . implode(', ', array_fill(0, count($types), '?')) . ')' . ($plugins ? " AND e.rule LIKE '%:%'" : ''), array_values($types));
     }
 
     /** A draft made: its row settled and the draft marked as the rules', in one write. */
@@ -942,7 +1057,13 @@ final class FormRules
         $now = $this->current();
         $types = $this->types();
         $notify = $this->notices?->preview();
-        return [
+        // The plugins' rules that run after the site's (nocode-plugins.md §5.9), only when there are any.
+        // The screen shows them without changing them: a plugin's rules change with a new version of it,
+        // and stop when it is turned off.
+        $plugin = $this->pluginRules();
+        $refs = $plugin === [] ? [] : self::pluginRefs($plugin, $forms, $types);
+        $pluginShown = array_map(static fn (int $i, array $r): array => $r + ['problems' => $refs[$i] ?? []], array_keys($plugin), $plugin);
+        return ($pluginShown === [] ? [] : ['pluginRules' => $pluginShown]) + [
             'rules' => $now['raw'],
             'hash' => $now['hash'],
             'problems' => $now['rules'] === null ? [] : self::refs($now['rules'], $forms, $types),
@@ -1046,6 +1167,8 @@ final class FormRules
         } else {
             $rules = $this->current()['rules'] ?? [];
         }
+        // The plugins' rules run after the site's, as they would (nocode-plugins.md §5.9).
+        $rules = [...$rules, ...$this->pluginRules()];
         $shown = self::formsShown($published);
         $fields = array_column($shown, 'fields', 'name')[$form] ?? null;
         if ($fields === null) {
@@ -1058,14 +1181,9 @@ final class FormRules
         $results = [];
         $made = [];
         // The drafts' limits as reserve() counts them, nothing written.
-        [$hour, $day, $all] = [0, 0, 0];
-        if ($this->hasTable()) {
-            $at = ($this->now)();
-            $pending = (int) $this->one("SELECT COUNT(*) FROM rule_runs WHERE action = 'entry' AND state = 'pending' AND at > ?", [$at - $this->limits['windowMs']]);
-            $hour = $pending + (int) $this->one('SELECT COUNT(*) FROM rule_entries WHERE at > ?', [$at - $this->limits['windowMs']]);
-            $day = $pending + (int) $this->one('SELECT COUNT(*) FROM rule_entries WHERE at > ?', [$at - $this->limits['dayMs']]);
-            $all = $pending + $this->unseen();
-        }
+        // And the plugins' rules' own, against their share (reserve()).
+        [$counts, $pluginCounts] = $this->hasTable() ? [$this->counted(($this->now)(), false), $this->counted(($this->now)(), true)] : [[0, 0, 0], [0, 0, 0]];
+        $pluginMade = 0;
         foreach ($rules as $rule) {
             $applies = ($rule['enabled'] ?? true) === true && $rule['on']['form'] === $form;
             [$meets, $each] = self::rows($rule, $message);
@@ -1102,20 +1220,23 @@ final class FormRules
                     continue;
                 }
                 $n = count($made);
-                $over = $hour + $n >= $this->limits['entriesPerHour'] ? 'limit-hour'
-                    : ($day + $n >= $this->limits['entriesPerDay'] ? 'limit-day' : ($all + $n >= $this->limits['entries'] ? 'limit-all' : null));
+                $over = self::over(array_map(static fn (int $c): int => $c + $n, $counts), $this->limits);
+                if ($over === null && isset($rule['plugin'])) {
+                    $over = self::over(array_map(static fn (int $c): int => $c + $pluginMade, $pluginCounts), self::pluginShare($this->limits));
+                }
                 if ($over !== null) {
                     $actions[] = $a + ['state' => 'refused', 'reason' => $over];
                     continue;
                 }
                 $made[] = $type['label'];
+                $pluginMade += isset($rule['plugin']) ? 1 : 0;
                 $shownValues = [];
                 foreach (Data::valuesOf((string) $source) as $item => $value) {
                     $shownValues[] = ['name' => (string) $item, 'label' => (string) ($type['fields'][$item]['label'] ?? $item), 'value' => $value];
                 }
                 $actions[] = $a + ['state' => 'would', 'values' => $shownValues];
             }
-            $results[] = ['id' => $rule['id'], 'label' => $rule['label'], 'enabled' => ($rule['enabled'] ?? true) === true, 'applies' => $applies, 'meets' => $applies && $meets, 'conditions' => $each, 'actions' => $actions];
+            $results[] = ['id' => $rule['id'], 'label' => $rule['label'], 'enabled' => ($rule['enabled'] ?? true) === true, 'applies' => $applies, 'meets' => $applies && $meets, 'conditions' => $each, 'actions' => $actions] + (isset($rule['plugin']) ? ['plugin' => $rule['plugin']] : []);
         }
         $notify = $this->notices?->preview();
         if ($notify === null) {
@@ -1127,7 +1248,8 @@ final class FormRules
             $labels = array_values(array_map(static fn (array $f): string => $f['label'], array_filter($fields, static fn (array $f): bool => $names === null || in_array($f['name'], $names, true))));
             $state = $notify['to'] === [] ? 'no-recipients'
                 : ($notify['used'] >= $notify['perHour'] ? ($notify['on'] ? 'held' : 'limit') : ($notify['on'] && $notify['waiting'] > 0 ? 'together' : 'would'));
-            $mail = ['by' => 'rule', 'rule' => $chosen['rule']['label'], 'subject' => $notify['prefix'] . $chosen['action']['subject'], 'on' => $notify['on'], 'to' => $notify['to'], 'content' => $notify['content'], 'fields' => $notify['content'] ? $labels : [], 'state' => $state];
+            $mail = ['by' => 'rule', 'rule' => $chosen['rule']['label'], 'subject' => $notify['prefix'] . $chosen['action']['subject'], 'on' => $notify['on'], 'to' => $notify['to'], 'content' => $notify['content'], 'fields' => $notify['content'] ? $labels : [], 'state' => $state]
+                + (isset($chosen['rule']['plugin']['name']) ? ['plugin' => $chosen['rule']['plugin']['name']] : []);
         }
         return [200, ['ok' => true, 'form' => $form, 'rules' => $results, 'mail' => $mail]];
     }

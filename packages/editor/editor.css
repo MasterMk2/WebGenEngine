@@ -679,6 +679,8 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .plugin-import { margin-top: 24px; }
 .plugin-import .plugin-rights, .plugin-import .plugin-description { justify-self: stretch; }
 .plugin-import-lines { margin: 0; padding-left: 1.2em; overflow-wrap: anywhere; }
+/* A plugin's rules in its row (nocode-plugins.md §5.9): a list as its rights are, not rows of the list. */
+.plugin-list .plugin-import-lines li { display: list-item; padding: 0; border: 0; }
 .parts-export { margin: 8px 0 0; }
 .parts-export button { min-height: 32px; }
 .plugin-export-warnings { margin: 0; padding: 0; list-style: none; }
@@ -1459,6 +1461,18 @@ a.button-link.primary:hover { background: #0842a0; }
 .rule-warn { color: var(--warn); }
 .rule-buttons { align-items: center; }
 .rule-buttons .link { display: inline-flex; align-items: center; min-height: 36px; padding: 0 4px; }
+/* The plugins' rules (nocode-plugins.md §5.9): after the site's, shown without buttons. */
+.rule-plugins { display: grid; gap: 6px; margin-top: 24px; }
+.rule-plugins[hidden] { display: none; }
+.rule-plugins h2 { margin: 0; font-size: 16px; }
+.rule-plugins > .posts-hint { margin: 0; }
+.rule-plugins .rule-head .post-meta { font-size: 13px; }
+/* A plugin's rule (the review of ⑤b, 低-1): its state as WGE says it, a mark before what the plugin wrote;
+   what the plugin wrote isolated and set apart from WGE's words. */
+.rule-state { display: inline-block; margin-right: 6px; padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; font-size: 13px; line-height: 1.6; }
+.rule-state-on { color: var(--ok); }
+.rule-state-off { color: var(--muted); }
+.rule-value { unicode-bidi: isolate; font-weight: 600; }
 .rule-view { width: min(860px, 100%); }
 .rule-view h1 { font-size: 18px; margin: 0; }
 .rule-view h3 { margin: 0; font-size: 15px; }
