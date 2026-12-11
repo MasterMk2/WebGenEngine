@@ -1229,18 +1229,20 @@ final class Api
     /**
      * After the blog's posts or their categories and tags changed: where a published page, part or
      * layout lists them, the site's pages again (§8.3 の 6: at once), and the posts too unless the
-     * caller writes them anyway. Nothing where none lists them. With Rewrites (a site on its own) where
-     * cron runs, the request writes what its time allows (Rewrites::REQUEST_SECONDS) and leaves the rest
-     * to cron, so that a site of many pages answers in time (site.md §3.3). Where cron does not run (none
-     * would write the rest), what is left stopped at a file it could not write (cron would not reach
-     * these soon), or the rest cannot be noted, all at once, as before.
+     * caller writes them anyway. Nothing where none lists them. With Rewrites (a site on its own), the
+     * request writes what its time allows (Rewrites::REQUEST_SECONDS) and leaves the rest, so that a site
+     * of many pages answers in time (site.md §3.3): to cron where it runs, else to the editors' requests
+     * (GET /api/ping, where Rewrites has the version running), even while a unit waits for its files to
+     * be written (the others go on). Where none would write the rest (the front, or no cron and no
+     * version), or the rest cannot be noted, all at once, as before.
      */
     private function rewriteBlogLists(bool $posts): void
     {
         if (!$this->listsBlog()) {
             return;
         }
-        if ($this->rewrites === null || $this->cron === null || Cron::stateOf($this->db, $this->nowMs()) !== 'ok' || $this->rewrites->stalled()) {
+        $later = $this->rewrites !== null && (($this->cron !== null && Cron::stateOf($this->db, $this->nowMs()) === 'ok') || $this->rewrites->onRequests());
+        if (!$later) {
             $this->rewriteAll();
             if ($posts) {
                 $this->rewritePosts();
@@ -1252,8 +1254,9 @@ final class Api
             $units[] = 'post:' . $id;
         }
         $until = microtime(true) + $this->rewrites->requestSeconds();
+        $most = $this->rewrites->requestUnits();
         foreach ($units as $i => $unit) {
-            if (microtime(true) >= $until) {
+            if (microtime(true) >= $until || ($most !== null && $i >= $most)) {
                 $rest = array_slice($units, $i);
                 try {
                     $this->rewrites->add('blog-lists', $rest);
@@ -5580,18 +5583,20 @@ final class Api
  *   version running starts it again, whatever way the new version came (the updater, or files put by
  *   hand). A site that never noted one is written again once;
  * - after a post changed where pages list the posts (RecentPosts, TermList): the pages a request did
- *   not write in its time (Api::rewriteBlogLists), left to cron.
+ *   not write in its time (Api::rewriteBlogLists), left to cron or to the editors' requests.
  * Cron writes what is left in steps that fit a run (CRON_SECONDS, and below MEMORY_SHARE of PHP's
  * memory), noting what is done every batch: a step stopped halfway (cut short, an error) is taken up
  * again by the next where it stood, what it wrote after its last note written once more. Each page is
  * written whole or not at all (Api writes a file beside it and renames it over it), so the site is
  * never broken meanwhile: a page is the old file or the new. A page whose source cannot be read any
  * more stays as it was, and is said ("failed"). A file that cannot be written whole (the folder full,
- * say) is left as it was too, and the step stops there ("stalled"): that unit goes after the others
- * left, and the next run tries again; the rewrite is not finished (nor the version noted) until it is
- * written. Where cron does not run, the editor's requests (GET /api/ping) write a few at a time
- * (requestStep). One step at a time (a lock beside the file): another finds it taken and leaves it.
- * In this file, as Api is what it writes with.
+ * say) is left as it was too, and its unit set apart ("stuck", the queue "stalled"): the others are
+ * written on, each step first tries the stuck ones again, and two failing in a row stop it (the folder
+ * full). "@prepare" (what the pages load) is never set apart: not written, it stays first and the step
+ * stops, so that no page is written before it. The rewrite is not finished (nor the version noted)
+ * until every unit is written. Where cron does not run, the editors' requests (GET /api/ping) write a
+ * few at a time (requestStep). One step at a time (a lock beside the file): another finds it taken and
+ * leaves it. In this file, as Api is what it writes with.
  */
 final class Rewrites
 {
@@ -5618,7 +5623,7 @@ final class Rewrites
         private readonly float $requestSeconds = self::REQUEST_SECONDS,
         /** The units written between two notes of what is left. */
         private readonly int $batch = 25,
-        /** The units a request writes at most where cron does not run (requestStep); null: as its time allows (the tests give a few). */
+        /** The units a request writes at most (requestStep, Api::rewriteBlogLists); null: as its time allows (the tests give a few). */
         private readonly ?int $requestUnits = null,
         /** The version running (Updates::VERSION; the tests give another); null: requests write nothing and progress() says nothing of a version. */
         private readonly ?string $version = null,
@@ -5635,7 +5640,19 @@ final class Rewrites
         return $this->requestSeconds;
     }
 
-    /** Whether a step stopped at a file it could not write (the folder full, say), and none was written since. */
+    /** The units a request writes at most (null: as its time allows). */
+    public function requestUnits(): ?int
+    {
+        return $this->requestUnits;
+    }
+
+    /** Whether the editors' requests write what is left where cron does not run (requestStep): with the version running given. */
+    public function onRequests(): bool
+    {
+        return $this->version !== null;
+    }
+
+    /** Whether a unit could not be written whole (the folder full, say) and waits to be tried again: set apart, or "@prepare". */
     public function stalled(): bool
     {
         return ($this->read()['queue']['stalled'] ?? null) !== null;
@@ -5645,8 +5662,8 @@ final class Rewrites
      * What the screens say (the update's, the security status's): null when the published pages were
      * all written again by the version running (or it is on trial: they are after it; or no version
      * ever noted it wrote them: a site from before, whose first run says how many); else how many units
-     * are left (null: not counted yet, the rewrite not started) and whether it stopped at a file it
-     * could not write.
+     * are left, those set apart among them (null: not counted yet, the rewrite not started), and
+     * whether one could not be written whole.
      *
      * @return array{left: ?int, stalled: bool}|null
      */
@@ -5657,7 +5674,7 @@ final class Rewrites
         }
         $s = $this->read();
         if ($s['queue'] !== null) {
-            return ['left' => count($s['queue']['left']), 'stalled' => $s['queue']['stalled'] !== null];
+            return ['left' => count($s['queue']['left']) + count($s['queue']['stuck']), 'stalled' => $s['queue']['stalled'] !== null];
         }
         return $this->version !== null && $s['writtenBy'] !== null && $s['writtenBy'] !== $this->version ? ['left' => null, 'stalled' => false] : null;
     }
@@ -5670,10 +5687,11 @@ final class Rewrites
 
     /**
      * What is left: why ("update", "blog-lists"), the version it is for (an update's), since when, the
-     * units left, how many were written, the pages among them, those that could not be written, and
-     * since when it stopped at a file it could not write (null: it did not).
+     * units left, how many were written, the pages among them, those that could not be written, the
+     * units set apart (a file of theirs not written whole), and since when a unit could not be written
+     * whole (null: none waits).
      *
-     * @return array{why: string, version: ?string, since: int, left: list<string>, written: int, pages: int, failed: list<string>, stalled: ?int}|null
+     * @return array{why: string, version: ?string, since: int, left: list<string>, written: int, pages: int, failed: list<string>, stuck: list<string>, stalled: ?int}|null
      */
     public function pending(): ?array
     {
@@ -5689,31 +5707,34 @@ final class Rewrites
     /** Every page to be written again for $version ($units, Api::rebuildUnits): whatever was left is among them. */
     public function startAll(string $version, array $units): void
     {
-        $this->change(fn (array $s): array => ['queue' => ['why' => 'update', 'version' => $version, 'since' => ($this->now)(), 'left' => array_values(array_unique($units)), 'written' => 0, 'pages' => 0, 'failed' => [], 'stalled' => null]] + $s);
+        $this->change(fn (array $s): array => ['queue' => ['why' => 'update', 'version' => $version, 'since' => ($this->now)(), 'left' => array_values(array_unique($units)), 'written' => 0, 'pages' => 0, 'failed' => [], 'stuck' => [], 'stalled' => null]] + $s);
     }
 
-    /** $units to be written after those left, for $why (what a request did not write). */
+    /** $units to be written after those left, for $why (what a request did not write); one set apart is tried again first anyway. */
     public function add(string $why, array $units): void
     {
         $this->change(function (array $s) use ($why, $units): array {
-            $q = $s['queue'] ?? ['why' => $why, 'version' => null, 'since' => ($this->now)(), 'left' => [], 'written' => 0, 'pages' => 0, 'failed' => [], 'stalled' => null];
-            $q['left'] = array_values(array_unique([...$q['left'], ...$units]));
+            $q = $s['queue'] ?? ['why' => $why, 'version' => null, 'since' => ($this->now)(), 'left' => [], 'written' => 0, 'pages' => 0, 'failed' => [], 'stuck' => [], 'stalled' => null];
+            $q['left'] = array_values(array_unique([...$q['left'], ...array_diff($units, $q['stuck'])]));
             return ['queue' => $q] + $s;
         });
     }
 
     /**
-     * Writes what is left, in order, with $write (Api::rebuildUnit: what it could not make, "failed",
-     * and the files it could not write whole, "unsaved"), for $seconds at most and $limit units at most,
-     * noting what is done after each batch. A unit with a file not written stops the step: it goes after
-     * the others left, to be tried again by the next. Null when nothing is left or another step is
-     * writing; else what was done: why, the version, the units written now, those left, the pages
-     * written in all, those that could not be, the files not written now, whether it stopped at one,
-     * and whether it is finished (an update's version then noted as the one that wrote the pages, and
-     * $finished told).
+     * Writes what is left with $write (Api::rebuildUnit: what it could not make, "failed", and the files
+     * it could not write whole, "unsaved"), for $seconds at most and $limit units at most, noting what is
+     * done after each batch: first the units set apart (the oldest first, until one fails again: it goes
+     * last among them), then those left, in order. A unit with a file not written is set apart, and the
+     * others are written on; two in a row stop the step (the folder full: a run fails twice at most).
+     * "@prepare" not written stays first and stops the step (the pages load what it writes). Each unit is
+     * tried once in a step. Null when nothing is left or another step is writing; else what was done:
+     * why, the version, the units written now, those left (those set apart among them), the pages written
+     * in all, those that could not be, the files not written now, whether a unit waits for its files to
+     * be written, and whether it is finished (an update's version then noted as the one that wrote the
+     * pages, and $finished told).
      *
      * @param \Closure(string): array{failed?: list<string>, unsaved?: list<string>, skipped?: bool} $write
-     * @return array{why: string, version: ?string, written: int, left: int, pages: int, failed: list<string>, unsaved: list<string>, stalled: bool, finished: bool}|null
+     * @return array{why: string, version: ?string, written: int, left: int, stuck: int, pages: int, failed: list<string>, unsaved: list<string>, stalled: bool, finished: bool}|null
      */
     public function step(\Closure $write, float $seconds, ?int $limit = null): ?array
     {
@@ -5747,22 +5768,38 @@ final class Rewrites
     {
         $until = microtime(true) + $seconds;
         $memory = self::memoryLimit();
-        // The units tried (for $limit), and those written.
-        $tried = 0;
+        // The units tried in this step (each once), and those written.
+        $tried = [];
         $count = 0;
         $report = null;
         $unsaved = [];
+        // Units in a row not written whole (two: the folder taken for full), and whether one set apart
+        // failed again in this step (the others set apart wait for the next: it fails once a step).
+        $inRow = 0;
+        $skipStuck = false;
         while (true) {
-            $left = $this->read()['queue']['left'] ?? null;
-            if ($left === null) {
+            $q = $this->read()['queue'];
+            if ($q === null) {
                 return $report;
             }
-            $take = array_slice($left, 0, $limit === null ? $this->batch : min($this->batch, $limit - $tried));
+            $next = array_values(array_filter([...($skipStuck ? [] : $q['stuck']), ...$q['left']], static fn (string $u): bool => !isset($tried[$u])));
+            $take = array_slice($next, 0, $limit === null ? $this->batch : min($this->batch, $limit - count($tried)));
+            if ($take === []) {
+                // Nothing to try now; a queue with nothing in it at all (none of its units readable) ends.
+                if ($q['left'] === [] && $q['stuck'] === []) {
+                    $report = $this->noteDone([], [], false, 0, 0, [], $count) ?? $report;
+                    if ($report !== null) {
+                        $report['unsaved'] = self::names($unsaved);
+                    }
+                }
+                return $report;
+            }
             $done = [];
+            $stuck = [];
+            $hold = false;
             $wrote = 0;
             $pages = 0;
             $failed = [];
-            $again = null;
             $stop = false;
             foreach ($take as $unit) {
                 if (microtime(true) >= $until || ($memory !== null && memory_get_usage() > $memory * self::MEMORY_SHARE)) {
@@ -5770,14 +5807,29 @@ final class Rewrites
                     break;
                 }
                 $r = $write($unit);
-                $tried++;
+                $tried[$unit] = true;
                 if (($r['unsaved'] ?? []) !== []) {
-                    // Not written whole: left as it was, tried again by the next step, after the others.
+                    // Not written whole: left as it was, and tried again by the next step.
                     $unsaved = [...$unsaved, ...$r['unsaved']];
-                    $again = $unit;
-                    $stop = true;
-                    break;
+                    if ($unit === '@prepare') {
+                        // What the pages load (the plugins' scripts and pictures, Google's files): no page
+                        // is written before it. It stays first, and the step stops.
+                        $hold = true;
+                        $stop = true;
+                        break;
+                    }
+                    $stuck[] = $unit;
+                    if (++$inRow >= 2) {
+                        $stop = true;
+                        break;
+                    }
+                    if (in_array($unit, $q['stuck'], true)) {
+                        $skipStuck = true;
+                        break;
+                    }
+                    continue;
                 }
+                $inRow = 0;
                 $done[] = $unit;
                 // One this site does not make (Api::rebuildUnit passed over it) is taken off, not counted.
                 if ($r['skipped'] ?? false) {
@@ -5788,11 +5840,11 @@ final class Rewrites
                 $wrote++;
                 $count++;
             }
-            $report = $this->noteDone($done, $again, $wrote, $pages, $failed, $count) ?? $report;
+            $report = $this->noteDone($done, $stuck, $hold, $wrote, $pages, $failed, $count) ?? $report;
             if ($report !== null) {
                 $report['unsaved'] = self::names($unsaved);
             }
-            if ($report === null || $report['finished'] || $stop || $done === [] || ($limit !== null && $tried >= $limit)) {
+            if ($report === null || $report['finished'] || $stop || ($limit !== null && count($tried) >= $limit)) {
                 return $report;
             }
         }
@@ -5856,31 +5908,32 @@ final class Rewrites
         return true;
     }
 
-    // What a step wrote, noted: taken from what is left now (read again: a request may have added some
-    // meanwhile), those written ($wrote of $done: not those passed over) and the pages counted, those that
-    // could not be written kept; the unit with a file not written ($again) put after the others, and the
-    // step said stopped there (none: not stopped; $done empty: as it was). Finished, an update's version
-    // is noted as the one that wrote the pages.
-    private function noteDone(array $done, ?string $again, int $wrote, int $pages, array $failed, int $count): ?array
+    // What a step wrote, noted: taken from what is left now and from those set apart (read again: a request
+    // may have added some meanwhile), those written ($wrote of $done: not those passed over) and the pages
+    // counted, those that could not be written kept; the units with a file not written ($stuck) set apart,
+    // last among them. "stalled" is the time a unit last could not be written whole ($stuck, or "@prepare"
+    // held: $hold), until none waits. Finished (none left, none set apart), an update's version is noted as
+    // the one that wrote the pages.
+    private function noteDone(array $done, array $stuck, bool $hold, int $wrote, int $pages, array $failed, int $count): ?array
     {
         $report = null;
-        $this->change(function (array $s) use ($done, $again, $wrote, $pages, $failed, $count, &$report): array {
+        $this->change(function (array $s) use ($done, $stuck, $hold, $wrote, $pages, $failed, $count, &$report): array {
             $q = $s['queue'];
             if ($q === null) {
                 return $s;
             }
-            $q['left'] = array_values(array_diff($q['left'], $done, $again === null ? [] : [$again]));
-            if ($again !== null) {
-                $q['left'][] = $again;
+            $q['left'] = array_values(array_diff($q['left'], $done, $stuck));
+            $q['stuck'] = array_values(array_unique([...array_diff($q['stuck'], $done, $stuck), ...$stuck]));
+            if ($stuck !== [] || $hold) {
                 $q['stalled'] = ($this->now)();
-            } elseif ($done !== []) {
+            } elseif ($q['stuck'] === [] && $done !== []) {
                 $q['stalled'] = null;
             }
             $q['written'] += $wrote;
             $q['pages'] += $pages;
             $q['failed'] = self::names([...$q['failed'], ...$failed]);
-            $finished = $q['left'] === [];
-            $report = ['why' => $q['why'], 'version' => $q['version'], 'written' => $count, 'left' => count($q['left']), 'pages' => $q['pages'], 'failed' => $q['failed'], 'stalled' => $q['stalled'] !== null, 'finished' => $finished];
+            $finished = $q['left'] === [] && $q['stuck'] === [];
+            $report = ['why' => $q['why'], 'version' => $q['version'], 'written' => $count, 'left' => count($q['left']) + count($q['stuck']), 'stuck' => count($q['stuck']), 'pages' => $q['pages'], 'failed' => $q['failed'], 'stalled' => $q['stalled'] !== null, 'finished' => $finished];
             if (!$finished) {
                 return ['queue' => $q] + $s;
             }
@@ -5922,6 +5975,7 @@ final class Rewrites
         // Only what this writes: a version's name, units as Api::rebuildUnits makes them (one put there
         // by hand is not taken for a page to write).
         $version = static fn (mixed $v): ?string => is_string($v) && preg_match('/^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$/D', $v) === 1 ? $v : null;
+        $units = static fn (mixed $list): array => is_array($list) ? array_values(array_unique(array_filter($list, static fn (mixed $u): bool => is_string($u) && preg_match(self::UNIT, $u) === 1))) : [];
         $q = is_array($s['queue'] ?? null) && in_array($s['queue']['why'] ?? null, ['update', 'blog-lists'], true) ? $s['queue'] : null;
         return [
             'writtenBy' => $version($s['writtenBy'] ?? null),
@@ -5929,10 +5983,11 @@ final class Rewrites
                 'why' => $q['why'],
                 'version' => $version($q['version'] ?? null),
                 'since' => is_int($q['since'] ?? null) ? $q['since'] : 0,
-                'left' => is_array($q['left'] ?? null) ? array_values(array_filter($q['left'], static fn (mixed $u): bool => is_string($u) && preg_match(self::UNIT, $u) === 1)) : [],
+                'left' => $units($q['left'] ?? null),
                 'written' => is_int($q['written'] ?? null) ? $q['written'] : 0,
                 'pages' => is_int($q['pages'] ?? null) ? $q['pages'] : 0,
                 'failed' => is_array($q['failed'] ?? null) ? self::names($q['failed']) : [],
+                'stuck' => $units($q['stuck'] ?? null),
                 'stalled' => is_int($q['stalled'] ?? null) ? $q['stalled'] : null,
             ],
         ];

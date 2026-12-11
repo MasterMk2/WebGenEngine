@@ -1081,30 +1081,65 @@ if ($rwHas) {
     $shapes = null;
 
     // A file that cannot be written whole (here a folder where a page's file goes; the folder full is
-    // tried below): the page is left as it was, the step stops there and is not said finished, nor the
-    // version noted; the next goes on with the others, and tries that one last, and again until it is.
+    // tried below): the page is left as it was, set apart ("stuck"), and the others are written on in the
+    // same step; the rewrite is not said finished, nor the version noted, until that one is written (each
+    // step tries it again first).
     $rwFull = new Rewrites($rwFile, $now, version: '0.5.0');
     file_put_contents("{$rwDir}/site/p05.html", $rwOldPage('p05'));
-    $rwP03 = (string) file_get_contents("{$rwDir}/site/p03.html");
     unlink("{$rwDir}/site/p03.html");
     mkdir("{$rwDir}/site/p03.html/in", 0775, true);
     $report = $rwFull->cronStep($rwApi2, '0.5.0', false);
     $first = $report['rewrite'] ?? [];
+    $p05 = (string) file_get_contents("{$rwDir}/site/p05.html");
     $report = $rwFull->cronStep($rwApi2, '0.5.0', false);
     $second = $report['rewrite'] ?? [];
     check(($first['finished'] ?? null) === false && ($first['stalled'] ?? null) === true && ($first['unsaved'] ?? null) === ['p03.html'] && $rwFull->writtenBy() === '0.4.0'
-        && ($second['finished'] ?? null) === false && ($rwFull->pending()['left'] ?? null) === ['page:p03'] && $rwFull->stalled() && $rwFull->progress() === ['left' => 1, 'stalled' => true]
-        && !str_contains((string) file_get_contents("{$rwDir}/site/p05.html"), 'OLD') && is_dir("{$rwDir}/site/p03.html/in")
+        && !str_contains($p05, 'OLD') && ($rwFull->pending()['left'] ?? null) === [] && ($rwFull->pending()['stuck'] ?? null) === ['page:p03']
+        && ($second['finished'] ?? null) === false && ($second['written'] ?? null) === 0 && $rwFull->stalled() && $rwFull->progress() === ['left' => 1, 'stalled' => true] && is_dir("{$rwDir}/site/p03.html/in")
         && array_values(array_filter(scandir("{$rwDir}/site") ?: [], static fn (string $n): bool => str_starts_with($n, '.p0'))) === [],
-        'a file not written whole: left as it was, not finished, the version not noted; the others written on, that one last: ' . json_encode([$first, $second, $rwFull->pending()]));
+        'a file not written whole: left as it was and set apart, the others written on in the same step; not finished, the version not noted: ' . json_encode([$first, $second, $rwFull->pending()]));
+    // While it is stuck, a post's publishing writes what its time allows (here none) and leaves the rest, as
+    // ever: the next step writes those, the stuck one aside (before, the request wrote every page, and the
+    // step stopped at the stuck one first).
     $rwCron->run($rwApi2);
     $status = $rwPost($rwApi2, '20261212-dddd', '合成の四つ目の記事');
-    check($status === 200 && str_contains($rwNews(), '合成の四つ目の記事') && ($rwFull->pending()['left'] ?? null) === ['page:p03'], 'what is left stopped there (cron running): a post\'s pages are not left behind it, the request writes them');
+    $deferred = !str_contains($rwNews(), '合成の四つ目の記事') && in_array('page:news', $rwFull->pending()['left'] ?? [], true);
+    $report = $rwFull->cronStep($rwApi2, '0.5.0', false);
+    check($status === 200 && $deferred && str_contains($rwNews(), '合成の四つ目の記事') && ($rwFull->pending()['left'] ?? null) === [] && ($rwFull->pending()['stuck'] ?? null) === ['page:p03']
+        && ($report['rewrite']['finished'] ?? null) === false, 'while one is stuck, a post\'s pages are left to the next step as ever, which writes them: ' . json_encode([$status, $deferred, $report, $rwFull->pending()]));
     removeTree("{$rwDir}/site/p03.html");
     $report = $rwFull->cronStep($rwApi2, '0.5.0', false);
     check(($report['rewrite']['finished'] ?? null) === true && ($report['rewrite']['stalled'] ?? null) === false && $rwFull->writtenBy() === '0.5.0' && $rwFull->progress() === null
         && str_contains((string) file_get_contents("{$rwDir}/site/p03.html"), '新しい p03'), 'written once it can be, it ends: ' . json_encode($report));
-    unset($rwP03);
+
+    // "@prepare" not written whole (the plugins' scripts and pictures, Google's files: what the pages
+    // load): no page is written before it. It stays first, and the steps stop there until it is written.
+    $rwPrep = new Rewrites($rwFile, $now);
+    $rwPrep->startAll('0.6.0', $rwApi2->rebuildUnits());
+    file_put_contents("{$rwDir}/site/p01.html", $rwOldPage('p01'));
+    $prepFails = static fn (string $unit): array => $unit === '@prepare' ? ['failed' => [], 'unsaved' => ['_wge/plugins/synthetic.js']] : $rwApi2->rebuildUnit($unit);
+    $a = $rwPrep->step($prepFails, 60.0);
+    $b = $rwPrep->step($prepFails, 60.0);
+    check(file_get_contents("{$rwDir}/site/p01.html") === $rwOldPage('p01') && ($rwPrep->pending()['left'][0] ?? null) === '@prepare' && ($a['finished'] ?? null) === false && ($b['finished'] ?? null) === false
+        && ($b['stalled'] ?? null) === true && $rwPrep->writtenBy() === '0.5.0', '"@prepare" not written: no page written before it, it stays first: ' . json_encode([$a, $b, array_slice($rwPrep->pending()['left'] ?? [], 0, 3)]));
+    $c = $rwPrep->step(static fn (string $unit): array => $rwApi2->rebuildUnit($unit), 60.0);
+    check(($c['finished'] ?? null) === true && !str_contains((string) file_get_contents("{$rwDir}/site/p01.html"), 'OLD') && $rwPrep->writtenBy() === '0.6.0', 'written, the pages follow: ' . json_encode($c));
+
+    // Where cron does not run but the editors' requests write what is left (the version running given), a
+    // post's publishing too writes what its time allows (here two units) and leaves the rest: the requests
+    // (GET /api/ping) write it, a few at a time (before, the request wrote every page, whatever their number).
+    $rwV = new Rewrites($rwFile, $now, requestUnits: 2, version: '0.6.0');
+    $rwApiV = $rwMake($rwV, ['cron' => $rwCron]);
+    $clock += 20 * 60_000;
+    $status = $rwPost($rwApiV, '20261213-eeee', '合成の五つ目の記事');
+    $deferred = !str_contains($rwNews(), '合成の五つ目の記事') && in_array('page:news', $rwV->pending()['left'] ?? [], true);
+    $pings = 0;
+    while ($rwV->pending() !== null && $pings < 40) {
+        $call($rwApiV, 'GET', '/api/ping');
+        $pings++;
+    }
+    check($status === 200 && $deferred && $pings > 1 && str_contains($rwNews(), '合成の五つ目の記事') && $rwV->pending() === null, 'where cron does not run, a post\'s pages beyond its time are left to the editors\' requests, which write them: ' . json_encode([$status, $deferred, $pings]));
+    $rwApiV = null;
     // A publish that cannot write its page's file whole answers so (the version is published; publishing again writes it).
     unlink("{$rwDir}/site/p04.html");
     mkdir("{$rwDir}/site/p04.html/in", 0775, true);
