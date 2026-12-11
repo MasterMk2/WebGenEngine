@@ -301,6 +301,56 @@ export function publishImpactWords(label, usesLive) {
   return `共通パーツ「${label}」は公開中のページ ${usesLive} 件で使われています。公開すると、それらのページもすぐに更新されます。公開しますか？`;
 }
 
+/**
+ * The published pages their parts do not go into as written, from GET …/api/pages "partProblems"
+ * (nocode-plugins.md §2.5, v1's A8): [{id, title, code ("kept" or "part-fill"), reason, part, slot}],
+ * only those of a page's id and a part's name, in the order given.
+ */
+export function partProblemsFrom(listed) {
+  return (Array.isArray(listed?.partProblems) ? listed.partProblems : []).filter((p) => p && /^[a-z0-9][a-z0-9-]{0,63}$/.test(p.id) && ['kept', 'part-fill'].includes(p.code) && typeof p.part === 'string').map((p) => ({
+    id: p.id,
+    title: typeof p.title === 'string' ? p.title : '',
+    code: p.code,
+    reason: typeof p.reason === 'string' ? p.reason : null,
+    part: p.part,
+    slot: typeof p.slot === 'string' ? p.slot : null,
+  }));
+}
+
+/** What became of a page its part did not go into as written, in the list's words ($labelOf names a part, $slotLabel a part's slot). */
+export function partProblemWords(problem, labelOf = (name) => name, slotLabel = (part, slot) => slot) {
+  const part = `共通パーツ「${labelOf(problem.part)}」`;
+  if (problem.code === 'part-fill') return `${part}の「${slotLabel(problem.part, problem.slot)}」に入れた内容が合わないため、共通パーツの元の内容で表示されています。`;
+  const why = problem.reason === 'part-too-large' ? 'を入れるとページが大きくなりすぎるため' : problem.reason === 'part-missing' ? 'がないため' : 'を入れられないため';
+  return `${part}${why}、更新できず、前の内容のまま公開されています。`;
+}
+
+/** The Fills listed before a part is published, at most (the rest counted). */
+const UNFIT_SHOWN = 5;
+
+/**
+ * What publishing a part does to the site, said before it is published (§2.6, v1's A7), from GET
+ * …/<part>/impact: the pages on the site that use it, by name (the first few, and how many more),
+ * and those whose Fills would not fit it as it is now (a slot gone: not shown; content its slot no
+ * longer takes: the part's own shown; the page not written at all: it stays as it was). $slotLabel
+ * names a slot by its name (the part's slots before and after). Null when no page on the site uses it.
+ */
+export function partImpactWords(label, impact, slotLabel = (name) => name) {
+  const pages = Array.isArray(impact?.pages) ? impact.pages : [];
+  if (pages.length === 0) return null;
+  const head = `共通パーツ「${label}」は公開中のページ ${pages.length} 件（${pagesWords(pages)}）で使われています。公開すると、それらのページもすぐに更新されます。`;
+  const unfit = (Array.isArray(impact?.unfit) ? impact.unfit : []).filter((u) => u && ['part-unused', 'part-fill', 'kept'].includes(u.code));
+  if (unfit.length === 0) return `${head}公開しますか？`;
+  const line = (u) => {
+    const page = `「${u.title || u.id}」`;
+    if (u.code === 'part-unused') return `・${page}の「${slotLabel(u.slot)}」：差し込み口がなくなるため、入れた内容は表示されません。`;
+    if (u.code === 'part-fill') return `・${page}の「${slotLabel(u.slot)}」：入れた内容が合わないため、共通パーツの元の内容で表示されます。`;
+    return `・${page}：${u.reason === 'part-too-large' ? 'ページが大きくなりすぎるため' : '共通パーツを入れられないため'}、前の内容のまま更新されません。`;
+  };
+  const more = unfit.length > UNFIT_SHOWN ? `ほか ${unfit.length - UNFIT_SHOWN} 件\n` : '';
+  return `${head}\n次のページでは、差し込み口が合わなくなります。\n${unfit.slice(0, UNFIT_SHOWN).map(line).join('\n')}\n${more}公開しますか？`;
+}
+
 /** The words of a refusal of a page's publish because of its parts (§2.5), with the part's name to show. */
 export function partRefusalWords(res, labelOf = (name) => name) {
   const label = typeof res?.part === 'string' ? labelOf(res.part) : '';

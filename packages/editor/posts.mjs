@@ -291,6 +291,45 @@ function renderLayouts(listed) {
 
 // The parts people made, under the header and footer: each opened in the editor, with how many pages
 // use it, and publishing, taking off the site and deleting here. Only where they are offered.
+/** The published pages shown at most in the notice of parts that do not go in as written (the rest counted). */
+const PROBLEMS_SHOWN = 10;
+
+/**
+ * The published pages their parts do not go into as written (nocode-plugins.md §2.5, v1's A8): left as
+ * they were (the part gone, too large), or a Fill shown as the part's own content. Above the lists, each
+ * page linked to its editor; nothing when there is none (or the server does not say: a front before it).
+ */
+function renderPartProblems(listed) {
+  const box = $('part-problems');
+  const problems = partsCore?.partProblemsFrom ? partsCore.partProblemsFrom(listed) : [];
+  box.hidden = problems.length === 0;
+  if (problems.length === 0) {
+    box.replaceChildren();
+    return;
+  }
+  const parts = partsCore.allPartsFrom(listed);
+  const labelOf = (name) => parts.get(name)?.label ?? name;
+  const slotLabel = (part, slot) => parts.get(part)?.slots.find((s) => s.name === slot)?.label ?? slot;
+  const head = document.createElement('p');
+  head.className = 'part-problems-head';
+  head.textContent = '共通パーツの都合で、意図どおりに公開できていないページがあります。ページを開いて、共通パーツか、そのページに入れた内容を直してください。';
+  const list = document.createElement('ul');
+  for (const p of problems.slice(0, PROBLEMS_SHOWN)) {
+    const li = document.createElement('li');
+    const a = document.createElement('a');
+    a.href = `index.html#p=${p.id}`;
+    a.textContent = p.title || p.id;
+    li.append(a, `：${partsCore.partProblemWords(p, labelOf, slotLabel)}`);
+    list.append(li);
+  }
+  if (problems.length > PROBLEMS_SHOWN) {
+    const li = document.createElement('li');
+    li.textContent = `ほか ${problems.length - PROBLEMS_SHOWN} 件`;
+    list.append(li);
+  }
+  box.replaceChildren(head, list);
+}
+
 function renderUserParts(listed) {
   const list = $('user-part-list');
   list.replaceChildren();
@@ -556,6 +595,7 @@ async function refresh() {
     if (Array.isArray(listed.parts)) renderParts(listed.parts);
     await partsCoreRead;
     renderUserParts(listed);
+    renderPartProblems(listed);
     await layoutCoreRead;
     renderLayouts(listed);
     if (entries && Array.isArray(listed.entries)) entries.renderLists(listed.entries);
