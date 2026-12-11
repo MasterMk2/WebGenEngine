@@ -7,17 +7,18 @@
 // cf7-import-core.mjs's.
 
 import { h, newId, text } from './admin-dom.mjs';
-import { fieldRows, formsAcross, formsSummary, notifyAfter, RECIPIENT_NOTE, recipientChoices, rulePlans, rulesToSave } from './cf7-import-core.mjs';
+import { fieldRows, formsAcross, formsSummary, notifyAfter, placeOf, RECIPIENT_NOTE, recipientChoices, rulePlans, rulesThere, rulesToSave } from './cf7-import-core.mjs';
 import { KIND_LABELS, refusalWords } from './import-core.mjs';
 import { call } from './session.mjs';
 
-/** What the section needs read before it is drawn: the rules there and the notices' settings (null where not read). */
+/** What the section needs read before it is drawn: the rules there (rulesThere) and the notices' settings (null where not read). */
 export async function readSite() {
   const [rules, notify] = await Promise.all([call('/rules'), call('/inquiries/notify')]);
-  return { rules: rules.ok ? rules : null, notify: notify.ok ? notify : null };
+  return { rules: rulesThere(rules), notify: notify.ok ? notify : null };
 }
 
-const currentRules = (site) => site?.rules?.rules?.rules ?? [];
+// A note's label by the server's kind (own keys only: the kind is the server's word).
+const labelOf = (kind) => (Object.hasOwn(KIND_LABELS, kind) ? KIND_LABELS[kind] : kind);
 
 /**
  * The section's nodes at the check: `cf7` (cf7Of), `reports` (the WXR files' checks), `site`
@@ -44,13 +45,15 @@ export function checkNodes(cf7, reports, site) {
 function formDetails(f, m) {
   const title = f.title || f.name;
   const pages = m?.pages ?? [];
-  const where = f.source === null ? '作成できません' : pages.length > 0 ? `${pages.length} ページに置きます` : 'どのページにも置きません';
+  const place = placeOf(m);
+  const where = f.source === null ? '作成できません' : place === 'put' ? `${pages.length} ページに置きます` : place === 'before' ? '前のインポートで置いています' : 'どのページにも置きません';
   const body = [];
   if (f.source === null) body.push(text('p', 'posts-status error', 'このフォームは作成できません（理由は下の報告にあります）。'));
-  else if (pages.length > 0) body.push(text('p', 'wpi-detail', `置くページ：${pages.map((p) => `「${p.title}」`).join('・')}（識別名 ${m.name}）`));
+  else if (place === 'put') body.push(text('p', 'wpi-detail', `置くページ：${pages.map((p) => `「${p.title}」`).join('・')}（識別名 ${m.name}）`));
+  else if (place === 'before') body.push(text('p', 'wpi-detail', `前のインポートでページに置いています（識別名 ${m.name}）。インポート済みのページは作成し直さないため、今回は置きません。`));
   else body.push(text('p', 'wpi-detail', `どのページにも置きません（WordPress のページに、このフォームのショートコードやブロックがありません）。フォームを使うときは、エディタでお問い合わせフォームの部品を置いてください（識別名 ${m?.name ?? f.name}）。`));
   if (m?.before) body.push(text('p', 'wpi-detail', `前のインポートでは識別名「${m.before}」でしたが、ほかのページがその名前を使っているため、新しい名前にしました。前の名前のフォームのルールがあれば、フォームのルールの画面で確認してください。`));
-  for (const p of m?.notPlacedPages ?? []) body.push(text('p', 'wpi-detail', `置かなかった所：「${p.title}」（${KIND_LABELS[p.kind] ?? p.kind}）`));
+  for (const p of m?.notPlacedPages ?? []) body.push(text('p', 'wpi-detail', `置かなかった所：「${p.title}」（${labelOf(p.kind)}）`));
   if (f.members) body.push(text('p', 'posts-status warn', 'WordPress ではログインした人だけが送れるフォームでした。WebGenEngine では誰でも送れます。'));
   const rows = fieldRows(f);
   if (rows.length > 0) {
@@ -69,11 +72,11 @@ function formDetails(f, m) {
 /** The rules proposed, for the forms put (each a check box; those whose subject keeps fixed words chosen at first). */
 function rulesNodes(cf7, across, site) {
   const box = h('fieldset', { class: 'wpi-part cf7-rules' }, h('legend', { text: '通知のルール' }));
-  if (site?.rules === null || site === null) {
-    box.append(text('p', 'posts-hint', 'フォームのルールを読めなかったため、ルールは作成しません（フォームのルールを使えないサイトか、読み込みに失敗しました）。'));
+  if (!site?.rules?.ok) {
+    box.append(text('p', 'posts-hint', site?.rules?.why ? `${site.rules.why}` : 'フォームのルールを読めなかったため、ルールは作成しません。'));
     return box;
   }
-  const plans = rulePlans(cf7, across, currentRules(site));
+  const plans = rulePlans(cf7, across, site.rules.rules);
   if (plans.length === 0) {
     box.append(text('p', 'posts-hint', 'メールで通知していたフォームはありません。'));
     return box;
@@ -134,14 +137,16 @@ export async function afterImport(cf7, reports, pick) {
   const across = formsAcross(reports);
   const done = { across, rules: { added: [], why: '' }, recipients: { added: [], why: '' } };
   if (pick.rules.size > 0) {
-    const now = await call('/rules');
-    if (!now.ok) done.rules.why = `フォームのルールを読めませんでした：${refusalWords(now)}`;
+    const res0 = await call('/rules');
+    // (rules.json that cannot be read is never written over from here: rulesThere.)
+    const now = rulesThere(res0);
+    if (!now.ok) done.rules.why = res0.ok ? now.why : `フォームのルールを読めませんでした：${refusalWords(res0)}`;
     else {
-      const plans = rulePlans(cf7, across, now.rules?.rules ?? []);
-      const save = rulesToSave(now.rules?.rules ?? [], plans, pick.rules);
+      const plans = rulePlans(cf7, across, now.rules);
+      const save = rulesToSave(now.rules, plans, pick.rules);
       if (!save.ok) done.rules.why = save.why;
       else if (save.doc !== null) {
-        const res = await call('/rules', { rules: save.doc, expectedHash: now.hash ?? null });
+        const res = await call('/rules', { rules: save.doc, expectedHash: now.hash });
         if (res.ok) done.rules.added = save.added;
         else done.rules.why = typeof res.message === 'string' ? res.message : refusalWords(res);
       }
@@ -170,10 +175,14 @@ export function resultNodes(cf7, done) {
   if (cf7 === null || !cf7.ok) return [];
   const out = [text('h3', 'wpi-sub', 'お問い合わせフォーム（Contact Form 7）')];
   const lines = [];
-  for (const f of cf7.forms) {
+  // (Only where the posts and pages were imported this time: their reports are the forms'.)
+  for (const f of done.across.size > 0 ? cf7.forms : []) {
     const m = done.across.get(f.id);
     if (f.source === null) continue;
-    lines.push(text('li', '', m && m.pages.length > 0 ? `「${f.title || f.name}」を ${m.pages.length} ページに置きました（識別名 ${m.name}）：${m.pages.map((p) => `「${p.title}」`).join('・')}` : `「${f.title || f.name}」は、どのページにも置いていません。`));
+    const title = f.title || f.name;
+    const place = placeOf(m);
+    lines.push(text('li', '', place === 'put' ? `「${title}」を ${m.pages.length} ページに置きました（識別名 ${m.name}）：${m.pages.map((p) => `「${p.title}」`).join('・')}`
+      : place === 'before' ? `「${title}」は、前のインポートでページに置いたものです（識別名 ${m.name}）。` : `「${title}」は、どのページにも置いていません。`));
   }
   for (const r of done.rules.added) lines.push(text('li', '', `通知のルール「${r.label}」を作成しました。`));
   if (done.rules.why) lines.push(h('li', { class: 'problem', text: done.rules.why }));

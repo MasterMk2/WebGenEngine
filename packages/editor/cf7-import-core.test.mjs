@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { toImport } from './cf7-core.mjs';
 import {
-  ADMIN_NOTE, cf7Of, fieldRows, formsAcross, formsBytes, formsSummary, isFormsRefusal, mentionsCf7, notifyAfter, RECIPIENT_NOTE, recipientChoices, rulePlans, rulesToSave,
+  ADMIN_NOTE, cf7Of, fieldRows, formsAcross, formsBytes, formsSummary, isFormsRefusal, mentionsCf7, notifyAfter, placeOf, RECIPIENT_NOTE, recipientChoices, rulePlans, rulesThere, rulesToSave,
 } from './cf7-import-core.mjs';
 import { wxrBody, wxrSends } from './classic-import-core.mjs';
 import { checkRules } from './rules-core.mjs';
@@ -53,10 +53,11 @@ test('the forms go only with the WXR files that name Contact Form 7, and count a
 test('the server\'s report taken together across the files: the last name, the pages each once, before', () => {
   const across = formsAcross([
     report([item(101, 'all-tags', ['p1']), item(102, 'contact-2')]),
-    report([item(101, 'all-tags', ['p1', 'p2']), item(102, 'contact-3', [], { before: 'contact-2', known: true })]),
+    // (A name remembered that another page has now: a new name, the one before said; not known.)
+    report([item(101, 'all-tags', ['p1', 'p2']), item(102, 'contact-3', [], { before: 'contact-2' })]),
   ]);
   assert.deepEqual(across.get(101).pages.map((p) => p.id), ['p1', 'p2']);
-  assert.deepEqual([across.get(102).name, across.get(102).before, across.get(102).known, across.get(102).pages], ['contact-3', 'contact-2', true, []]);
+  assert.deepEqual([across.get(102).name, across.get(102).before, across.get(102).known, across.get(102).pages], ['contact-3', 'contact-2', false, []]);
   const c = cf7Of({ plugins: { cf7: SYNTH } }, schema);
   assert.equal(formsSummary(c, across), 'お問い合わせフォーム（Contact Form 7）：4 件。1 件はページに置かれます（2 ページ）。3 件はどのページにも置かれません。');
   assert.equal(formsSummary(null, across), '');
@@ -104,6 +105,28 @@ test('the recipients: fixed addresses only, none chosen at first, those there al
   assert.match(notifyAfter({ to: [] }, ['not an address']).why, /メールアドレスの形ではありません/);
   assert.match(notifyAfter({ to: ['1@example.com', '2@example.com', '3@example.com', '4@example.com'] }, ['5@example.com', '6@example.com']).why, /5 件まで/);
   assert.equal(recipientChoices(null, null).length, 0);
+});
+
+test('the same zip again: a form put by the import before (no page this time, known) is said so, and its rule can still be made', () => {
+  const c = cf7Of({ plugins: { cf7: SYNTH } }, schema);
+  // The server's answer to a second import: the pages are in already (not converted), the names known.
+  const across = formsAcross([report([item(101, 'all-tags', [], { known: true }), item(102, 'contact-2'), item(103, 'no-labels', ['p9'])])]);
+  assert.deepEqual([101, 102, 103].map((id) => placeOf(across.get(id))), ['before', 'none', 'put']);
+  assert.equal(formsSummary(c, across), 'お問い合わせフォーム（Contact Form 7）：4 件。1 件はページに置かれます（1 ページ）。1 件は前のインポートでページに置いています。2 件はどのページにも置かれません。');
+  const plans = rulePlans(c, across, []);
+  assert.deepEqual(plans.map((p) => [p.formId, p.state]), [[101, 'new'], [102, 'unplaced'], [103, 'new']]);
+  assert.equal(plans[0].rule.on.form, 'all-tags');
+  // Made once already: not again.
+  assert.equal(rulePlans(c, across, [plans[0].rule])[0].state, 'same');
+});
+
+test('rules.json that cannot be read is never written over from the import', () => {
+  assert.deepEqual(rulesThere({ ok: true, rules: { version: 1, rules: [{ id: 'a' }] }, hash: 'h' }), { ok: true, rules: [{ id: 'a' }], hash: 'h' });
+  assert.deepEqual(rulesThere({ ok: true, rules: null, hash: null }), { ok: true, rules: [], hash: null });
+  const broken = rulesThere({ ok: true, rules: null, hash: 'h', problem: { at: '', message: 'x' } });
+  assert.equal(broken.ok, false);
+  assert.match(broken.why, /rules\.json）を読み込めないため、ルールは作成しません/);
+  assert.equal(rulesThere({ ok: false, reason: 'not-found' }).ok, false);
 });
 
 test('a refusal of the forms sent (422 code forms) is the screen\'s own mistake', () => {

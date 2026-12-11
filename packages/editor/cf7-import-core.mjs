@@ -72,17 +72,29 @@ export function formsAcross(reports) {
   return out;
 }
 
-/** The section's first line: how many forms, how many are put on pages (on how many), how many on none. */
+/**
+ * Where a form is, by the report taken together: 'put' (on pages this time), 'before' (put by an
+ * import before: the pages are in already, so not converted again, and the server answers it with no
+ * page and known: §2.10), or 'none'.
+ */
+export function placeOf(m) {
+  if ((m?.pages.length ?? 0) > 0) return 'put';
+  return m?.known ? 'before' : 'none';
+}
+
+/** The section's first line: how many forms, how many are put on pages (on how many), put before, on none. */
 export function formsSummary(cf7, across) {
   if (cf7 === null) return '';
   if (!cf7.ok) return cf7.why;
   const total = cf7.forms.length + cf7.skipped.length;
   const made = cf7.forms.filter((f) => f.source !== null);
-  const put = made.filter((f) => (across.get(f.id)?.pages.length ?? 0) > 0);
+  const put = made.filter((f) => placeOf(across.get(f.id)) === 'put');
+  const before = made.filter((f) => placeOf(across.get(f.id)) === 'before');
   const pages = new Set(put.flatMap((f) => across.get(f.id).pages.map((p) => p.id)));
   const parts = [`お問い合わせフォーム（Contact Form 7）：${total} 件。`];
   if (put.length > 0) parts.push(`${put.length} 件はページに置かれます（${pages.size} ページ）。`);
-  if (made.length - put.length > 0) parts.push(`${made.length - put.length} 件はどのページにも置かれません。`);
+  if (before.length > 0) parts.push(`${before.length} 件は前のインポートでページに置いています。`);
+  if (made.length - put.length - before.length > 0) parts.push(`${made.length - put.length - before.length} 件はどのページにも置かれません。`);
   if (total - made.length > 0) parts.push(`${total - made.length} 件は作成できません（理由はフォームごとの報告にあります）。`);
   return parts.join('');
 }
@@ -96,8 +108,9 @@ export function fieldRows(form) {
 }
 
 /**
- * The rules proposed (§2.6), for the forms put on a page only (D2b's hand-over: the import avoids a
- * rule's on.form, so a rule made for a form not put yet would push it to another name). Each: { formId,
+ * The rules proposed (§2.6), for the forms put on a page only, this time or by an import before (placeOf;
+ * D2b's hand-over: the import avoids a rule's on.form, so a rule made for a form not put yet would push
+ * it to another name). Each: { formId,
  * title, state, checked, rule?, why }. state: 'new' (offered: on.form the server's name, the id
  * wp-<name>, -2… past the rules there and those proposed before it), 'same' (a rule for that form with
  * that subject is there: not made again), 'unplaced', 'full' (past MAX_RULES with those there).
@@ -112,7 +125,7 @@ export function rulePlans(cf7, across, current = []) {
     if (f.rule === null || f.source === null) continue;
     const m = across.get(f.id);
     const base = { formId: f.id, title: f.title || f.name, checked: false };
-    if (!m || m.pages.length === 0) {
+    if (placeOf(m) === 'none') {
       out.push({ ...base, state: 'unplaced', why: 'どのページにも置かれないため、通知のルールは作成しません。' });
       continue;
     }
@@ -136,6 +149,17 @@ export function rulePlans(cf7, across, current = []) {
     out.push({ ...base, state: 'new', checked: f.rule.checked, rule, why: '' });
   }
   return out;
+}
+
+/**
+ * The rules there, from GET /api/rules: { ok: true, rules, hash } or { ok: false, why } when rules.json
+ * cannot be read (its `problem`): the import never writes over it (the rules' screen would replace it,
+ * and says so; the admin mends it there first).
+ */
+export function rulesThere(res) {
+  if (!res?.ok) return { ok: false, why: 'フォームのルールを読めませんでした。' };
+  if (res.problem) return { ok: false, why: 'フォームのルールのファイル（rules.json）を読み込めないため、ルールは作成しません。フォームのルールの画面で確認してから作成してください。' };
+  return { ok: true, rules: Array.isArray(res.rules?.rules) ? res.rules.rules : [], hash: res.hash ?? null };
 }
 
 /**
