@@ -1952,6 +1952,15 @@ if ($scans23) {
     $seen23 = [];
     WebGenEngine\Server\ImportForms::namesInSource("<Form name=\"a\" aria-label=\"x > y\">\n  <Submit>s</Submit>\n</Form>\n<Stack>\n  <Form aria-label=\"z\" name=\"c&#111;ntact\" />\n</Stack>\n<!-- <Form name=\"in-a-comment\"> \" -->\n<Html><Form name=\"in-html\"></Html>\n<Text>&lt;Form name=\"in-words\"&gt;</Text>\n", $seen23);
     check(array_keys($seen23) === ['a', 'contact'], 'every form\'s name, read as the parser reads it (an entity, a ">" in a value), none of a comment, an Html box or words: ' . json_encode(array_keys($seen23)));
+    // Against the parser itself: values holding "<!--", "-->", "<Html>", "</Html>" and " name=" (the
+    // parser takes them as words of the value) hide no form. Taking comments and boxes out before
+    // reading the tags found only "x" here (the final review).
+    $tricky23 = "<Form name=\"x\" aria-label=\"a <!-- b\">\n  <Submit>s</Submit>\n</Form>\n<Form name=\"hidden\">\n  <Submit>s</Submit>\n</Form>\n<Form name=\"y\" aria-label=\"c --> d <Html> e\">\n  <Submit>s</Submit>\n</Form>\n<Form aria-label=\"z name=\" name=\"z\">\n  <Submit>&lt;/Html&gt;</Submit>\n</Form>\n<!-- a comment -->\n<Html><Form name=\"in-html\"></Html>\n";
+    $parsed23 = [];
+    WebGenEngine\Server\ImportForms::namesIn($format->parse($tricky23), $parsed23);
+    $scanned23 = [];
+    WebGenEngine\Server\ImportForms::namesInSource($tricky23, $scanned23);
+    check(array_keys($parsed23) === ['x', 'hidden', 'y', 'z'] && array_keys($scanned23) === array_keys($parsed23), 'the names read without parsing are the parser\'s, whatever the values hold: ' . json_encode([array_keys($parsed23), array_keys($scanned23)]));
 }
 [$db23l, $api23l] = $siteWithBlog('cf7-lock');
 $bigForm23 = static fn (string $name): string => "<Form name=\"{$name}\">\n" . str_repeat("  <Text>a</Text>\n", 3_000) . "  <Submit>送信</Submit>\n</Form>\n";

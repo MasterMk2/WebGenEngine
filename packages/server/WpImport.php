@@ -377,21 +377,28 @@ final class ImportForms
     /**
      * The names of the forms in a page's source, added to $names, read without parsing it (a page may be
      * 2 MB, and the import reads them all under its lock: §2.11). The format writes a tag's attributes
-     * as name="value" only, the value's " and its text's < escaped: every <Form …> tag is found, its
-     * name read as the parser reads it (entities decoded). Comments and Html boxes are taken out first
-     * (what they hold is not the format's: an unclosed " there would make the reading go far for each
-     * "<Form" in it).
+     * as name="value" only (a value may hold a raw "<", even "<!--"), its text's "<" escaped. So the
+     * source is read forward once, as the parser reads it: a comment, an Html box (what it holds is not
+     * the format's) or a whole tag, its quoted values with it; a Form's name read as the parser reads
+     * it (entities decoded). A "<!--" in a value is the value's, never a comment that hides a form.
      */
     public static function namesInSource(string $source, array &$names): void
     {
         if (!str_contains($source, '<Form')) {
             return;
         }
-        $source = preg_replace(['#<!--.*?-->#s', '#<Html\b[^>]*+>.*?</Html>#s'], '', $source) ?? $source;
-        preg_match_all('#<Form\b((?:\s++[A-Za-z][A-Za-z0-9-]*+="[^"]*+")*+)\s*+/?>#', $source, $tags);
-        foreach ($tags[1] as $attrs) {
-            if (preg_match('#\sname="([^"]*+)"#', $attrs, $m) === 1) {
-                $names[html_entity_decode($m[1], ENT_QUOTES | ENT_XML1, 'UTF-8')] = true;
+        $attrs = '(?:\s++[A-Za-z][A-Za-z0-9-]*+="[^"]*+")*+';
+        preg_match_all('#<!--.*?-->|<Html\b' . $attrs . '\s*+>.*?</Html>|<([A-Z][A-Za-z0-9]*+)(' . $attrs . ')\s*+/?>#s', $source, $all, PREG_SET_ORDER);
+        foreach ($all as $m) {
+            if (($m[1] ?? '') !== 'Form') {
+                continue;
+            }
+            // Its attributes one after the other (a value ending in ' name=' is no name).
+            preg_match_all('#\s++([A-Za-z][A-Za-z0-9-]*+)="([^"]*+)"#', $m[2], $pairs, PREG_SET_ORDER);
+            foreach ($pairs as [, $key, $value]) {
+                if ($key === 'name') {
+                    $names[html_entity_decode($value, ENT_QUOTES | ENT_XML1, 'UTF-8')] = true;
+                }
             }
         }
     }
