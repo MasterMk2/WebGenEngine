@@ -272,10 +272,6 @@ function readFields(list, depth, state) {
       field.off = labelOf(f.ui_off_text, TYPE_LIMITS.label);
     }
     if (type === 'post_object' || type === 'page_link' || type === 'relationship') field.postTypes = names(f.post_type);
-    if (type === 'taxonomy') {
-      field.taxonomy = scalar(f.taxonomy)?.slice(0, 200) ?? '';
-      field.many = ['checkbox', 'multi_select'].includes(scalar(f.field_type));
-    }
     // A group's fields are its own (flattened); a repeater's, a flexible content's and a clone's are
     // read only to count them (none is taken).
     if (Object.hasOwn(f, 'sub_fields')) {
