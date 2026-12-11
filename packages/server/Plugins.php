@@ -734,9 +734,10 @@ final class Plugins
      * What is wrong with words a plugin shows before it is approved (SPOOF, HIDDEN), or null: a character
      * that turns or hides the words around it, one that shows nothing, or no character to see at all (a
      * letter, a digit, a punctuation mark or a symbol other than the braille blank; the second review of
-     * ⑤b, 低-a: spaces, combining marks, enclosing marks alone are none).
+     * ⑤b, 低-a: spaces, combining marks, enclosing marks alone are none). The names to show of the parts
+     * people make hold to it too (Api::partLabelOk; the review of E3b, L-1).
      */
-    private static function wordsProblem(string $s): ?string
+    public static function wordsProblem(string $s): ?string
     {
         if (preg_match(self::SPOOF, $s) === 1) {
             return '書字方向を変える制御文字、改行に当たる文字、C1 制御文字は使えません';

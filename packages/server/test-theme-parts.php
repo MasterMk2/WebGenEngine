@@ -661,6 +661,47 @@ check($status === 200 && array_column($a['parts'], 'action') === ['create', 'ref
 [$status] = $post($tpBL, $sendSources(['parts' => $allL['parts']], false, ['expected' => ['part-sidebar' => null]]));
 check($row($dbBL, 'part-sidebar') === null, 'and nothing of it written (' . $status . ')');
 
+// ------------------------------------------------- part 12: the review of E3b (2026-12-12)
+
+[$dbR, $apiR, , $tpR] = $cafe('classic-layouts-review');
+$side = static fn (string $name, string $label = 'サイドバー', ?string $source = null): array => ['name' => $name, 'label' => $label, 'source' => $source ?? $sSide];
+// L-1: a sidebar's name to show holds to a plugin's words (Plugins::wordsProblem), and the brackets the
+// screen puts it in (「…」) are not in it: none of these is written, each said.
+$badLabels = ["\u{202E}ーバドイサ", "サ\u{200B}イド", "\u{0085}x", "サイド\u{2028}バー", "\u{2066}x\u{2069}", "\u{FEFF}", "」を置き換えます「", "\u{3000}"];
+[$status, $a] = $post($tpR, $sendSources(['parts' => array_map(static fn (int $i): array => $side("s{$i}", $badLabels[$i]), array_keys($badLabels))], true));
+check($status === 200 && array_unique(array_column($a['parts'], 'action')) === ['refused'] && array_unique($reasons($a)) === ['invalid-label'] && $a['counts']['write'] === 0, 'L-1: a name to show that turns, hides or brackets words: refused: ' . json_encode([array_column($a['parts'], 'action'), $reasons($a)]));
+[$status, $a] = $post($tpR, $sendSources(['parts' => [$side('ok', 'ウィジェット 1（右）')]], true));
+check($status === 200 && partOf($a, 'part')['action'] === 'create', 'L-1: a plain name to show is taken');
+// L-2: a part people made, never saved since (made with its words, as 「共通パーツとして保存…」 makes
+// one): replaced only when the admin says so, as one someone wrote in.
+$apiR->handle('POST', '/api/pages/part-cta/load', json_encode(['initialSource' => "<Section>\n  <Text>人が作ったパーツ</Text>\n</Section>\n", 'meta' => ['label' => '人の CTA']], JSON_UNESCAPED_UNICODE), $json);
+[$status, $a] = $post($tpR, $sendSources(['parts' => [$side('cta')]], true));
+$cta = partOf($a, 'part');
+check($status === 200 && $cta['action'] === 'replace' && $cta['now']['state'] === 'untouched' && $cta['confirm'] === true, 'L-2: a part never saved since it was made: replaced only when confirmed: ' . json_encode($cta, JSON_UNESCAPED_UNICODE));
+[$status, $a] = $post($tpR, $sendSources(['parts' => [$side('cta')]], false, ['expected' => ['part-cta' => 0]]));
+check($status === 409 && $a['reason'] === 'import-confirm' && $row($dbR, 'part-cta')['draft_source'] === "<Section>\n  <Text>人が作ったパーツ</Text>\n</Section>\n", 'L-2: not confirmed: 409, the part as it was');
+// Information: a layout naming a sidebar this request's check refuses is not written alone (it could
+// not be published), said.
+$lSide = $trial . "<Grid columns=\"2\" sizes=\"3-1\">\n  <Stack>\n    <PostList view=\"rows\" thumb=\"none\" />\n  </Stack>\n  <Aside aria-label=\"サイドバー\">\n    <Part name=\"side-x\" />\n  </Aside>\n</Grid>\n";
+[$status, $a] = $post($tpR, $sendSources(['posts' => $lSide, 'parts' => [$side('side-x', '')]], true));
+check($status === 200 && array_column($a['parts'], 'action') === ['refused', 'refused'] && $reasons($a) === ['part-refused', 'invalid-label'] && str_contains($a['parts'][0]['message'], '共通パーツ「」') === false && str_contains($a['parts'][0]['message'], 'side-x'), 'a layout naming a sidebar refused in the same request: refused too: ' . json_encode(array_column($a['parts'], 'message'), JSON_UNESCAPED_UNICODE));
+[$status, $a] = $post($tpR, $sendSources(['posts' => $lSide, 'parts' => [$side('side-x', '')]], false, ['expected' => ['part-posts' => null]]));
+check($row($dbR, 'part-posts') === null && $row($dbR, 'part-side-x') === null, 'and neither is written (' . $status . ')');
+// Information: what the conversion never writes in a sidebar or a layout: a slot (a page fills none of
+// a sidebar's), a picture of another host (the converter writes the placeholder), words that turn or
+// hide the words around them in a name read aloud.
+foreach ([
+    'a slot' => ['parts' => [$side('s-slot', 'x', "<Text slot=\"a\">x</Text>\n")]],
+    'a picture of another host' => ['parts' => [$side('s-img', 'x', "<Image src=\"https://127.0.0.1:8799/x.png\" alt=\"\" />\n")]],
+    'a picture from the root of another host' => ['parts' => [$side('s-img2', 'x', "<Image src=\"//127.0.0.1:8799/x.png\" alt=\"\" />\n")]],
+    'an Aside named with a turn of the words' => ['posts' => str_replace('aria-label="サイドバー"', "aria-label=\"\u{202E}ーバドイサ\"", $lSide), 'parts' => [$side('side-x')]],
+] as $what => $sources) {
+    [$status, $a] = $post($tpR, $sendSources($sources, true));
+    check($status === 200 && $a['parts'][0]['action'] === 'refused' && $a['parts'][0]['reason'] === 'unexpected', "{$what}: refused (unexpected): " . json_encode($a['parts'][0] ?? $a, JSON_UNESCAPED_UNICODE));
+}
+[$status, $a] = $post($tpR, $sendSources(['parts' => [$side('s-ph', 'x', "<Image src=\"sample/photo.svg\" alt=\"\" />\n")]], true));
+check($status === 200 && partOf($a, 'part')['action'] === 'create', 'the placeholder picture (this site\'s) is taken: ' . json_encode(partOf($a, 'part'), JSON_UNESCAPED_UNICODE));
+
 // The third review (L7): every sentence the screen shows from here ends with 「。」, as its own do
 // (wording.md §3.6): why a part is not made, the notes of a theme, the refusals.
 $saidL7 = [];

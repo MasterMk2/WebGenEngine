@@ -192,8 +192,17 @@ export function blockWord(node) {
 /** Whether $name is one a source writes (an ident of 32 characters at most). */
 export const nameOk = (name) => typeof name === 'string' && name.length <= NAME_MAX && IDENT.test(name);
 
-/** A name to show: one line, 1 to 40 characters, no control characters. */
-export const labelOk = (label) => typeof label === 'string' && label.trim() !== '' && [...label].length <= LABEL_MAX && !/[\x00-\x1f\x7f]/.test(label);
+// What turns or hides the words around it (the server's Plugins::SPOOF and HIDDEN).
+const TURNS = /[\u{0080}-\u{009F}\u{061C}\u{200E}\u{200F}\u{202A}-\u{202E}\u{2066}-\u{2069}\u{2028}\u{2029}\u{FFF9}-\u{FFFB}]/u;
+const HIDES = /[\p{Cf}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u{180B}-\u{180D}\u{180F}\u{034F}\u{115F}\u{1160}\u{3164}\u{FFA0}\u{17B4}\u{17B5}]/u;
+
+/**
+ * A name to show, as the server holds it (Api::partLabelOk): one line, 1 to 40 characters, no control
+ * characters, nothing that turns or hides the words around it, something to see (Plugins::wordsProblem;
+ * the review of E3b, L-1). `kept`: the name the part has already, taken as it is (one made before).
+ */
+export const labelOk = (label, kept = null) => typeof label === 'string' && label.trim() !== '' && [...label].length <= LABEL_MAX && !/[\x00-\x1f\x7f]/.test(label)
+  && (label === kept || (!TURNS.test(label) && !HIDES.test(label) && /[\p{L}\p{N}\p{P}\p{S}]/u.test(label.replace(/\u{2800}/gu, ''))));
 
 /**
  * What a block may not be as a part, as the server says (nocode-plugins.md §2.4, Parts::definitionProblem),
