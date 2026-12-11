@@ -426,7 +426,38 @@
        "fontSize": "14px",
        "lineHeight": "20px"
       },
-      "text": "© 2026 <shop>"
+      "text": "© 2026 <shop>",
+      "texts": [
+       {
+        "at": 0,
+        "text": "© 2026 "
+       },
+       {
+        "at": 1,
+        "text": " <shop>"
+       }
+      ],
+      "kids": [
+       {
+        "key": "0/2/1/0",
+        "tag": "a",
+        "attrs": {
+         "href": "https://shop.example.com/shop/"
+        },
+        "rect": {
+         "x": 150,
+         "y": 566,
+         "w": 20,
+         "h": 20
+        },
+        "s": {
+         "display": "inline",
+         "fontSize": "14px",
+         "lineHeight": "20px"
+        },
+        "text": "店"
+       }
+      ]
      }
     ]
    }
