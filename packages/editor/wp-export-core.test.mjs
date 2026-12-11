@@ -156,8 +156,9 @@ test('entries: sizes of a file, of all, of the zip, and the ratio of a zip bomb'
   assert.equal(checkEntries([{ name: 'site/site.json', size: LIMITS.bytes.site + 1 }]).code, 'too-large');
   assert.equal(checkEntries([{ name: 'pages/front-1280.json', size: LIMITS.bytes.page }]).ok, true);
   assert.equal(checkEntries([{ name: 'pages/front-1280.json', size: LIMITS.bytes.page + 1 }]).code, 'too-large');
+  // (2 GB in all is reached no more: the WXR files are bounded first, below.)
   const many = Array.from({ length: 40 }, (_, i) => ({ name: `content/wxr-${String(i + 1).padStart(3, '0')}.xml`, size: LIMITS.bytes.wxr }));
-  assert.equal(checkEntries(many).code, 'total');
+  assert.equal(checkEntries(many).code, 'wxr-total');
   assert.equal(checkEntries(Array.from({ length: LIMITS.entries + 1 }, () => ({ name: 'content/', size: 0 }))).code, 'too-many-files');
   assert.equal(checkEntries([], LIMITS.zipBytes + 1).code, 'zip-too-large');
   // 32 MB out of 100 KB is a bomb; 2 MB out of 100 KB is JSON that compresses well.
@@ -165,6 +166,28 @@ test('entries: sizes of a file, of all, of the zip, and the ratio of a zip bomb'
   assert.equal(checkEntries([{ name: 'pages/front-1280.json', size: 2 * 1024 * 1024, compressedSize: 100 * 1024 }]).ok, true);
   // A small file may compress as well as it does.
   assert.equal(checkEntries([{ name: 'site/site.json', size: 100000, compressedSize: 10 }]).ok, true);
+});
+
+test('entries: what a small zip may make the screen hold and send (the review of E3a, L2)', () => {
+  const wxr = (n, size, packed) => Array.from({ length: n }, (_, i) => ({ name: `content/wxr-${String(i + 1).padStart(3, '0')}.xml`, size, ...(packed === undefined ? {} : { compressedSize: packed }) }));
+  const MiB = 1024 * 1024;
+  assert.deepEqual([LIMITS.wxrCount, LIMITS.wxrTotalBytes, LIMITS.ratioTotal, LIMITS.ratioTotalFrom], [100, 512 * MiB, 50, 16 * MiB]);
+  // The review's zips: 999 WXR files of 1 MiB in 3.9 MB (each at most 1 MiB, so no ratio of its own),
+  // and 31 of 64 MiB in 12.8 MB (each under 200 times).
+  assert.equal(checkEntries(wxr(999, MiB, 4000), 3_900_000).code, 'wxr-many');
+  assert.equal(checkEntries(wxr(31, 64 * MiB, 400_000), 12_800_000).code, 'wxr-total');
+  // WXR files the plugin writes (300 items, about 3 MB each): a site of 5,000 posts is some 17.
+  assert.equal(checkEntries(wxr(LIMITS.wxrCount, 3 * MiB, MiB), 100 * MiB).ok, true);
+  assert.equal(checkEntries(wxr(LIMITS.wxrCount + 1, 3 * MiB, MiB), 101 * MiB).code, 'wxr-many');
+  assert.equal(checkEntries(wxr(8, 64 * MiB, 8 * MiB), 64 * MiB).ok, true);
+  assert.equal(checkEntries(wxr(9, 64 * MiB, 8 * MiB), 72 * MiB).code, 'wxr-total');
+  // All that comes out of the zip, against the zip's own size (past 16 MB): 50 times at most.
+  assert.equal(checkEntries(wxr(5, 10 * MiB, 200 * 1024), Math.round(0.9 * MiB)).code, 'ratio-total');
+  assert.equal(checkEntries(wxr(5, 10 * MiB, 200 * 1024), Math.round(1.1 * MiB)).ok, true);
+  assert.equal(checkEntries(wxr(1, 15 * MiB, 100 * 1024), 100 * 1024).ok, true);
+  // Without the zip's size (files handed over as they are), only the other limits.
+  assert.equal(checkEntries(wxr(5, 10 * MiB)).ok, true);
+  for (const r of [checkEntries(wxr(101, 1)), checkEntries(wxr(9, 64 * MiB)), checkEntries(wxr(5, 10 * MiB, 1), MiB)]) assert.ok(r.why.endsWith('。'), r.why);
 });
 
 // ------------------------------------------------------------ the manifest
@@ -372,6 +395,28 @@ test('page: keys follow the document, and marks stand between the children', () 
   assert.match(pageRefused((b) => { b.body.marks = [{ at: 2, mark: 'content' }, { at: 1, mark: '/content' }]; }), /marks\[1\]\.at/);
   assert.match(pageRefused((b) => { b.body.marks = [{ at: 0, mark: 'slider' }]; }), /mark/);
   assert.match(pageRefused((b) => { b.body.marks = Array.from({ length: LIMITS.page.marks + 1 }, () => ({ at: 0, mark: 'logo' })); }), /marks/);
+});
+
+test('page: the marks of the whole page are bounded too, not only each box\'s (the review of E3a, L1)', () => {
+  // The review's page: thousands of boxes of 200 marks each made the conversion stop the screen for
+  // half a minute (each picture looked through every range). A page the plugin writes has some tens.
+  assert.equal(LIMITS.page.marksPage, 1000);
+  const holders = (marks) => {
+    const out = [];
+    for (let left = marks, i = 0; left > 0; i++, left -= LIMITS.page.marks) {
+      out.push({ ...node(`0/${10 + i}`), marks: Array.from({ length: Math.min(LIMITS.page.marks, left) }, (_, j) => ({ at: 0, mark: j % 2 ? '/logo' : 'logo' })) });
+    }
+    return out;
+  };
+  let had = 0;
+  const count = (n) => {
+    had += (n.marks ?? []).length;
+    (n.kids ?? []).forEach(count);
+  };
+  count(box().body);
+  assert.ok(had > 0 && had < 100, `the sample's page has ${had}`);
+  assert.equal(pageRefused((b) => { b.body.kids.push(...holders(LIMITS.page.marksPage - had)); }), null);
+  assert.match(pageRefused((b) => { b.body.kids.push(...holders(LIMITS.page.marksPage - had + 1)); }), /印の数/);
 });
 
 test('page: text in its places among the children', () => {
