@@ -405,6 +405,11 @@ foreach (Schema::TABLES as $table => $statements) {
 }
 check($stale === [], 'nothing in the catalog that no class writes (take it out of ' . $where . ', or write it as the class now does; MySQL never takes a table, an index or a column away, updates.md §11): ' . implode('; ', $stale));
 check(count($source) >= 60, 'the statements of the classes read: ' . count($source));
+// Schema::has, by which MysqlDb only notes a table of the catalog (no DDL): each statement of the
+// classes as written (lines and spaces as they are), and nothing else.
+$notHad = array_values(array_filter(ddlPieces(), static fn (array $piece): bool => $piece[3] && !Schema::has($piece[2])));
+check($notHad === [] && !Schema::has('CREATE TABLE IF NOT EXISTS t_late (id INTEGER PRIMARY KEY, note TEXT)') && !Schema::has('CREATE TABLE IF NOT EXISTS pages (id TEXT PRIMARY KEY)'), 'Schema::has: every statement of the classes as written, no other: ' . json_encode(array_map(static fn (array $piece): string => "{$piece[0]}:{$piece[1]}", $notHad)));
+check(strlen(Schema::digest()) === 64, 'the catalog\'s version fits its column ({prefix}_lock.catalog, VARCHAR(64))');
 $info[] = 'the catalog: ' . count(Schema::TABLES) . ' tables, ' . count($source) . ' statements';
 check(thrown(static fn () => MysqlSql::catalog(Schema::TABLES, 'wge_', MysqlSql::COLLATION_MYSQL, [])) === null, 'each table of the catalog begins with its CREATE TABLE, then its own indexes and columns, each read for MySQL');
 $catalogTables = array_keys(Schema::TABLES);
