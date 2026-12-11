@@ -17,6 +17,8 @@
 
 ルールは管理者が画面（`rules.html`。お問い合わせ一覧から）で作る。式は持たない（nocode-plugins.md §8 の 10 A）。単独の形だけ（§8 の 14 A。前段の形・`router.php` にはフォームが無いので、ルールも無い）。
 
+2026-12-11（⑤b）から、有効なプラグインも同じ形のルールを持てる（plugin.json の `rules`、権限 `rule-mail`・`rule-entries`）。この文書のルールのあとに実行され、記録では `<プラグインの id>:<ルールの id>` と呼ぶ。この画面には、一覧の下に読むだけで出る。詳しくは nocode-plugins.md §5.9。
+
 ## 2. `rules.json`
 
 データのフォルダの `rules.json`。画面から、読んだときの hash（`expectedHash`）つきでファイルまるごと書く。前の版は `history/rules-<UTC>.json` に新しい 20 個まで残す（`SiteFiles::keep`。`theme`・`types` と同じ）。ルールを全部削除すると、ファイルを消す（ルールの無いサイトと同じになる）。
