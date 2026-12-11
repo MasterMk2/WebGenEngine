@@ -9,11 +9,13 @@
 // the words check-plugin says it with. The first time the plugin has parts and the site no top page, one
 // is made placing each of them, and published. A plugin with scripts is not turned on by itself.
 //
-//   php tools/plugin-dev.php <plugin folder> [--port=8790] [--data=<folder>] [--listen=127.0.0.1]
+//   php tools/plugin-dev.php <plugin folder> [--port=8790] [--data=<folder>] [--listen=127.0.0.1 | --listen-unsafe=<address>]
 //
 // For this machine only, as packages/server/router.php: there are no accounts, so whoever can open it can
 // save and publish. It answers only the Host 127.0.0.1:<port> or localhost:<port>, on every path, and
-// listens on 127.0.0.1; --listen=0.0.0.0 only in a container whose port is published on 127.0.0.1 alone.
+// listens on this machine's own address (--listen takes 127.x only). Any other address only by
+// --listen-unsafe, said loudly: there every machine of the network reaches it, with whatever Host it writes
+// (in a container whose port is published on 127.0.0.1 alone).
 // Its data (a database and the site's files) go in packages/server/data/plugin-dev/<id>/, which Git
 // ignores, or in --data (never in the plugin's folder). Run as PHP's built-in server's router, this file
 // serves the requests (PHP_SAPI "cli-server"); run from the command line, it starts that server.
@@ -46,7 +48,20 @@ use WebGenEngine\Server\StaticFiles;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
 
-const USAGE = "usage: php tools/plugin-dev.php <plugin folder> [--port=8790] [--data=<folder>] [--listen=127.0.0.1]\n";
+const USAGE = "usage: php tools/plugin-dev.php <plugin folder> [--port=8790] [--data=<folder>] [--listen=127.0.0.1 | --listen-unsafe=<address>]\n";
+/**
+ * On every answer, as the site on its own sends them (Standalone::HEADERS; the review of #206): never kept,
+ * never put in another page's frame.
+ */
+const HEADERS = [
+    'Cache-Control' => 'no-store',
+    'X-Content-Type-Options' => 'nosniff',
+    'X-Frame-Options' => 'DENY',
+    'Content-Security-Policy' => "frame-ancestors 'none'",
+    'Referrer-Policy' => 'same-origin',
+];
+/** Within this long of the last look at the plugin's folder, its answer is given again (seconds). */
+const LOOK_AGAIN = 0.5;
 const DEFAULT_PORT = 8790;
 /** The site's name here (a site of pages, so that parts are taken; Api::takesParts). */
 const SITE_NAME = 'プラグインの開発';
@@ -105,7 +120,15 @@ function launch(array $args): int
         } elseif (str_starts_with($arg, '--data=') && strlen($arg) > 7) {
             $data = rtrim(substr($arg, 7), '/\\');
         } elseif (preg_match('/^--listen=((?:\d{1,3}\.){3}\d{1,3})$/D', $arg, $m) === 1) {
+            // This machine's own addresses only (the review of #206, low 2): any other is reached by every
+            // machine of its network, which writes whatever Host it likes, so the Host's check keeps no one out.
+            if (!str_starts_with($m[1], '127.')) {
+                cannot("--listen takes this machine's own addresses (127.x.x.x) only; to listen on {$m[1]}, which the other machines of its network reach too, give --listen-unsafe={$m[1]} (in a container whose port is published on 127.0.0.1 alone)");
+            }
             $listen = $m[1];
+        } elseif (preg_match('/^--listen-unsafe=((?:\d{1,3}\.){3}\d{1,3})$/D', $arg, $m) === 1) {
+            $listen = $m[1];
+            fwrite(STDERR, "plugin-dev: 警告: {$m[1]} で待ち受けます。アカウントが無いので、この機械に届く人は誰でも、Host を書き換えて、保存・公開・プラグインの有効化ができます。ポートを 127.0.0.1 だけに公開したコンテナの中でだけ使ってください。\n");
         } elseif ($folder === null && $arg !== '' && !str_starts_with($arg, '--')) {
             $folder = $arg;
         } else {
@@ -157,6 +180,9 @@ function serveRequest(): bool
     // Warnings go to the server's terminal, never in an answer (they would break the editor's JSON).
     ini_set('display_errors', '0');
     ini_set('log_errors', '1');
+    foreach (HEADERS as $name => $value) {
+        header("{$name}: {$value}");
+    }
     $plugin = (string) getenv('WGE_PLUGIN_DEV');
     $data = (string) getenv('WGE_PLUGIN_DEV_DATA');
     $port = (string) getenv('WGE_PLUGIN_DEV_PORT');
@@ -325,9 +351,11 @@ final class DevSite
      * with the rights it declares when it is not (never one with scripts: an admin does that on the
      * plugins' screen), the site's pages written again with it, the top page made with its parts the first
      * time; or why it cannot be read. One request at a time (a lock in the data folder). The new version is
-     * said only once the pages are written.
+     * said only once the pages are written. Within LOOK_AGAIN of the last look, the folder is not looked at
+     * again (the review of #206, low 1: every page asks each second, and a page of another site may too);
+     * "hashed" says how many of its files' contents were read this time.
      *
-     * @return array{ok: bool, version: int, id: string, name: ?string, problem: ?array{key: string, message: string}, notes: list<string>}
+     * @return array{ok: bool, version: int, id: string, name: ?string, problem: ?array{key: string, message: string}, notes: list<string>, hashed: int}
      */
     public function status(): array
     {
@@ -339,7 +367,19 @@ final class DevSite
             $file = $this->data . '/plugin-dev.json';
             $kept = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
             $state = is_array($kept) ? $kept : ['version' => 0, 'fingerprint' => null, 'seeded' => false];
-            $now = self::fingerprint($this->plugin);
+            $at = microtime(true);
+            $last = (float) ($state['lookedAt'] ?? 0);
+            $hashed = 0;
+            if ($at < $last || $at - $last >= LOOK_AGAIN) {
+                [$now, $hashed] = $this->fingerprint();
+                $state['lookedAt'] = $at;
+                if ($now === ($state['fingerprint'] ?? null)) {
+                    file_put_contents($file . '.new', json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+                    rename($file . '.new', $file);
+                }
+            } else {
+                $now = $state['fingerprint'] ?? null;
+            }
             if ($now !== ($state['fingerprint'] ?? null)) {
                 $seeded = (bool) ($state['seeded'] ?? false);
                 try {
@@ -350,12 +390,12 @@ final class DevSite
                     error_log('plugin-dev: reading the plugin again stopped: ' . $e->getMessage());
                     $read = ['ok' => false, 'name' => null, 'problem' => ['key' => '', 'message' => '読み直す途中で止まりました（' . str_replace(["\r", "\n"], ' ', $e->getMessage()) . '）。ファイルを保存し直すと、もう一度読みます'], 'notes' => [], 'seeded' => $seeded];
                 }
-                $state = ['version' => (int) ($state['version'] ?? 0) + 1, 'fingerprint' => $now] + $read;
+                $state = ['version' => (int) ($state['version'] ?? 0) + 1, 'fingerprint' => $now, 'lookedAt' => $state['lookedAt'] ?? $at] + $read;
                 file_put_contents($file . '.new', json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
                 rename($file . '.new', $file);
             }
             return ['ok' => (bool) ($state['ok'] ?? false), 'version' => (int) $state['version'], 'id' => $this->id(), 'name' => $state['name'] ?? null,
-                'problem' => $state['problem'] ?? null, 'notes' => array_values(array_filter($state['notes'] ?? [], 'is_string'))];
+                'problem' => $state['problem'] ?? null, 'notes' => array_values(array_filter($state['notes'] ?? [], 'is_string')), 'hashed' => $hashed];
         } finally {
             flock($lock, LOCK_UN);
             fclose($lock);
@@ -429,15 +469,41 @@ final class DevSite
     }
 
     /**
-     * What the plugin's folder holds now: each file's name, size and content (its SHA-256; past
-     * FINGERPRINT_CONTENT, its size and time), FINGERPRINT_FILES at most, FINGERPRINT_DEPTH folders down.
-     * Never what starts with "." nor what a link points to (a link counts by its name).
+     * What the plugin's folder holds now, and how many files' contents were read for it: each file's name,
+     * size and content (its SHA-256; past FINGERPRINT_CONTENT, its size and time), FINGERPRINT_FILES at most,
+     * FINGERPRINT_DEPTH folders down. Never what starts with "." nor what a link points to (a link counts by
+     * its name). A content is read again only when its file's size or time is not what it was when it was
+     * read last (kept in plugin-dev-files.json; the review of #206, low 1), or its time is within a second of
+     * that reading: a file saved again in the same second keeps its time, so it is read until it is older.
+     *
+     * @return array{0: string, 1: int}
      */
-    private static function fingerprint(string $folder): string
+    private function fingerprint(): array
     {
+        clearstatcache();
+        $kept = $this->data . '/plugin-dev-files.json';
+        $before = is_file($kept) ? json_decode((string) file_get_contents($kept), true) : null;
+        $before = is_array($before) ? $before : [];
+        $after = [];
+        $read = 0;
         $hash = hash_init('sha256');
         $count = 0;
-        $walk = static function (string $dir, string $prefix, int $depth) use (&$walk, $hash, &$count): void {
+        $sumOf = static function (string $path, string $name, int $size) use ($before, &$after, &$read): string {
+            $time = (int) @filemtime($path);
+            if ($size > FINGERPRINT_CONTENT) {
+                return $size . ' ' . $time;
+            }
+            $was = $before[$name] ?? null;
+            if (is_array($was) && count($was) === 4 && $was[0] === $size && $was[1] === $time && $time < $was[2] - 1 && is_string($was[3])) {
+                $after[$name] = $was;
+                return $was[3];
+            }
+            $read++;
+            $sum = (string) @hash_file('sha256', $path);
+            $after[$name] = [$size, $time, time(), $sum];
+            return $sum;
+        };
+        $walk = static function (string $dir, string $prefix, int $depth) use (&$walk, $hash, &$count, $sumOf): void {
             $names = scandir($dir) ?: [];
             // A folder's own files (and links) first, then the folders in it: what the server reads (plugin.json,
             // the scripts, the parts, at the top) is always counted, whatever folders come before them by name.
@@ -456,13 +522,17 @@ final class DevSite
                     }
                 } else {
                     $size = (int) @filesize($path);
-                    $sum = $size <= FINGERPRINT_CONTENT ? (string) @hash_file('sha256', $path) : $size . ' ' . (int) @filemtime($path);
+                    $sum = $sumOf($path, "{$prefix}{$name}", $size);
                     hash_update($hash, "file {$prefix}{$name} {$size} {$sum}\n");
                 }
             }
         };
-        $walk($folder, '', 0);
-        return hash_final($hash);
+        $walk($this->plugin, '', 0);
+        if ($after !== $before) {
+            file_put_contents($kept . '.new', json_encode($after, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+            rename($kept . '.new', $kept);
+        }
+        return [hash_final($hash), $read];
     }
 
     /**

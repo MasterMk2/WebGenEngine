@@ -1219,6 +1219,11 @@ $status = static function () use (&$port, &$host): array {
     [$code, , $body] = http($port, 'GET', '/dev/status', $host);
     return ['code' => $code] + (json_decode($body, true) ?? []);
 };
+// After a file is saved, asked as the pages ask (past the half second within which the last answer is given again).
+$saved = static function () use ($status): array {
+    usleep(600_000);
+    return $status();
+};
 try {
     // The starter read as the site on its own reads it, turned on, and placed in the top page, published.
     $first = $status();
@@ -1243,7 +1248,7 @@ try {
     // Saved: the next question reads it again, and the site's page is written again with the part as it is now.
     $wge = "{$dev}/plugins/hello/hello.wge";
     file_put_contents($wge, str_replace('ようこそ、私たちのサイトへ。', '保存した新しい文', (string) file_get_contents($wge)));
-    $second = $status();
+    $second = $saved();
     [, , $html] = http($port, 'GET', '/site/index.html', $host);
     check($second['ok'] === true && $second['version'] === 2 && str_contains($html, '保存した新しい文') && !str_contains($html, 'ようこそ、私たちのサイトへ。'),
         'a file saved: the next question has a new version, the site\'s page the new part: ' . json_encode($second, JSON_UNESCAPED_UNICODE));
@@ -1251,7 +1256,7 @@ try {
     $json = "{$dev}/plugins/hello/plugin.json";
     $good = (string) file_get_contents($json);
     file_put_contents($json, str_replace('"name": "あいさつ"', '"name": ""', $good));
-    $third = $status();
+    $third = $saved();
     [, $checked] = tool("{$dev}/plugins/hello", '--json');
     [, , $html] = http($port, 'GET', '/site/index.html', $host);
     check($third['ok'] === false && $third['version'] === 3 && $third['problem'] !== null && $third['problem'] === (json_decode($checked, true)['problem'] ?? 'none') && str_contains($html, '保存した新しい文'),
@@ -1259,7 +1264,7 @@ try {
     [, , $html] = http($port, 'GET', '/dev/', $host);
     check(str_contains($html, 'hello は読めません — plugin.json の name: ' . htmlspecialchars((string) ($third['problem']['message'] ?? ''), ENT_QUOTES)), 'the server\'s own page says why: ' . substr($html, 0, 400));
     file_put_contents($json, $good);
-    $fourth = $status();
+    $fourth = $saved();
     check($fourth['ok'] === true && $fourth['version'] === 4, 'read again once mended');
     // Only this machine's names at its port, on every path; nothing but what it serves.
     $refused = [];
@@ -1289,12 +1294,38 @@ try {
     for ($i = 0; $i < 2100; $i++) {
         file_put_contents("{$dev}/plugins/hello/aaa-docs/note{$i}.txt", "{$i}\n");
     }
-    $fifth = $status();
+    $fifth = $saved();
     file_put_contents($wge, str_replace('保存した新しい文', '大きなフォルダの後ろでも', (string) file_get_contents($wge)));
-    $sixth = $status();
+    $sixth = $saved();
     [, , $html] = http($port, 'GET', '/site/index.html', $host);
     check($fifth['version'] === 5 && $sixth['version'] === 6 && $sixth['ok'] === true && str_contains($html, '大きなフォルダの後ろでも'),
         'a part saved after a folder of 2,100 files: still seen: ' . json_encode([$fifth['version'], $sixth['version']]));
+    // The review of #206 (low 1): a question does not read the folder's files again. Within half a second of
+    // the last, its answer is given again; after it, a file's content is read only when its size or time
+    // changed (or changed within the last second, which a time cannot tell apart).
+    // (Files saved within a second of their reading are read once more when older; then not again.)
+    usleep(2_100_000);
+    $status();
+    $quiet = $saved();
+    file_put_contents($wge, str_replace('大きなフォルダの後ろでも', '急いで保存', (string) file_get_contents($wge)));
+    $soon = $status();
+    $later = $saved();
+    [, , $html] = http($port, 'GET', '/site/index.html', $host);
+    check(($quiet['version'] ?? null) === 6 && ($quiet['hashed'] ?? null) === 0 && ($soon['version'] ?? null) === 6 && ($later['version'] ?? null) === 7 && ($later['hashed'] ?? null) === 1 && str_contains($html, '急いで保存'),
+        'the files read again only when changed; within half a second, the last answer: ' . json_encode([$quiet['version'] ?? null, $quiet['hashed'] ?? null, $soon['version'] ?? null, $later['version'] ?? null, $later['hashed'] ?? null]));
+    // The review of #206 (information): no page of it in another site's frame, as the site on its own sends them.
+    $framed = [];
+    foreach (['/dev/', '/dev/status', '/dev/live.js', '/editor/', '/site/index.html', '/api/ping', '/source/theme.json', '/nothing'] as $path) {
+        [$code, $head] = http($port, 'GET', $path, $host);
+        if (stripos($head, "\r\nX-Frame-Options: DENY") === false || stripos($head, "frame-ancestors 'none'") === false || stripos($head, "\r\nX-Content-Type-Options: nosniff") === false) {
+            $framed[] = "{$path} {$code}";
+        }
+    }
+    [, $head] = http($port, 'GET', '/editor/', 'evil.example');
+    if (stripos($head, 'X-Frame-Options: DENY') === false) {
+        $framed[] = 'refused';
+    }
+    check($framed === [], 'every answer says it is never put in a frame: ' . implode(', ', $framed));
 } finally {
     devStop($server);
 }
@@ -1320,6 +1351,16 @@ foreach ([[[], 'give the folder'], [["{$dev}/nothing"], 'is not a folder'], [["{
 mkdir("{$dev}/Bad_Name");
 [$exit, , $err] = toolOf('plugin-dev.php', "{$dev}/Bad_Name");
 check($exit === 2 && str_contains($err, "folder's name is the plugin's id"), 'plugin-dev refuses a folder not named as an id: ' . $err);
+// The review of #206 (low 2): --listen takes this machine's own addresses (127.x) only; another, which any
+// machine of the network could reach with whatever Host it writes, only by --listen-unsafe, said loudly.
+foreach (['0.0.0.0', '192.0.2.10', '198.51.100.7'] as $address) {
+    [$exit, $out, $err] = toolOf('plugin-dev.php', "{$dev}/nothing", "--listen={$address}");
+    check($exit === 2 && $out === '' && str_contains($err, '--listen-unsafe'), "--listen={$address} is refused, --listen-unsafe named: {$err}");
+}
+[$exit, $out, $err] = toolOf('plugin-dev.php', "{$dev}/nothing", '--listen=127.0.0.2');
+check($exit === 2 && str_contains($err, 'is not a folder') && !str_contains($err, 'unsafe'), '--listen=127.0.0.2 is taken (this machine): ' . $err);
+[$exit, $out, $err] = toolOf('plugin-dev.php', "{$dev}/nothing", '--listen-unsafe=0.0.0.0');
+check($exit === 2 && str_contains($err, '警告') && str_contains($err, '0.0.0.0') && str_contains($err, 'is not a folder'), '--listen-unsafe is taken, with a warning first: ' . $err);
 removeTree($dev);
 
 foreach ($failures as $f) {
