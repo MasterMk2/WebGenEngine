@@ -123,8 +123,10 @@ if (PHP_SAPI !== 'cli') {
 require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
-// MySQL or MariaDB, where settings.php names one (Db::open; docs/design/mysql.md).
+// MySQL or MariaDB, where settings.php names one (Db::open; docs/design/mysql.md), and the tables it
+// makes beforehand (the catalog, §2.4).
 require __DIR__ . '/MysqlDb.php';
+require __DIR__ . '/Schema.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
 require __DIR__ . '/Taxonomy.php';

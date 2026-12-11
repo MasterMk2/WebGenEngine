@@ -1,38 +1,49 @@
 <?php
-// Tests for the MySQL layer (MysqlDb.php; docs/design/mysql.md §2, §3, §6 PR 4):
+// Tests for the MySQL layer (MysqlDb.php; docs/design/mysql.md §2, §3, §6 PR 4) and the table
+// catalog (Schema.php; §2.4, §6 3):
 //   1  SQLite does not go through it: Db::open gives a plain PDO, as before
 //   2  settings.php's database: what is refused and why, never saying its password; the entry
-//      refuses one written right too (Db::NOT_YET) until the table catalog is in (mysql.md §2.4)
+//      refuses one written right too (Db::NOT_YET) until the tests run whole on MySQL (§6, 5)
 //   3  the reading, as strings: the tables' names prefixed where they stand as tables (not "terms"
 //      the column, not in strings), sqlite_master as the ledger, INSERT OR IGNORE and OR REPLACE,
 //      ON CONFLICT … DO UPDATE, RELEASE, the PRAGMAs, what is refused (ATTACH, DROP, …); and every
 //      SQL string of WebGenEngine's PHP that starts a statement is read without an error
-//   4  the tables: every CREATE TABLE, CREATE INDEX and ADD COLUMN of WebGenEngine's PHP is read
-//      (the tables those of Backups::KEPT and RESTORED), and the rules of §3.3 and §3.4 on some
+//   4  the tables: every CREATE TABLE, CREATE INDEX and ADD COLUMN of WebGenEngine's PHP is read,
+//      and the rules of §3.3 and §3.4 on some. The catalog: each of those statements is in it as
+//      the class writes it, and nothing else is (what to put where, said on a failure); none is put
+//      together where the test cannot read it, but those named; its tables those of Backups and
+//      SiteSource; what it makes on a server that has none, some or all of it (strings); its
+//      columns as SQLite's PRAGMA table_info gives them (on SQLite)
 //   5  with a server (WGE_TEST_MYSQL: settings.php's database as JSON, the prefix made here; CI's
-//      MariaDB and MySQL): the version and its collation; the pages' tables made through Db::open
-//      and noted in the ledger; a page saved, published and its autosaves pruned through PageStore;
-//      keys, order and counts the same as SQLite's (the same statements run on both); a write
-//      outside a transaction waits for another's lock; a second transaction refused; a table made
-//      inside a transaction (on a second connection) taken back from the ledger by its rollback
-//      (MariaDB; on MySQL 8 the known limit 1205, told); a table made inside a transaction that had
-//      read, read in it (1412 on all four, the known limit, told); a column added; an index on a
-//      long text column; one live edition
+//      MariaDB and MySQL): the version and its collation; every table of the catalog made at the
+//      first opening, with its columns and indexes, the pages' tables alone noted in the ledger;
+//      PRAGMA table_info from the catalog; a new version's tables, columns and indexes added at the
+//      next opening, the rows kept; a page saved, published and its autosaves pruned through
+//      PageStore; keys, order and counts the same as SQLite's (the same statements run on both); a
+//      write outside a transaction waits for another's lock; a second transaction refused; a table
+//      of the catalog made inside a transaction that had read and written pages, then read and
+//      written in it (no 1205, no 1412) and taken back from the ledger by its rollback; a table not
+//      in the catalog refused inside a transaction, the transaction kept; a column added; an index
+//      on a long text column; one live edition
 // Usage: php packages/server/test-db.php [--sql]
-//   --sql prints the tables as MySQL makes them (prefix wge_, MariaDB's collation), for a server's
-//   client; nothing is tested.
+//   --sql prints the catalog as MySQL makes it on an empty database (prefix wge_, MariaDB's
+//   collation), for a server's client; nothing is tested.
 
 declare(strict_types=1);
 
 require __DIR__ . '/PageStore.php';
 require __DIR__ . '/MysqlDb.php';
+require __DIR__ . '/Schema.php';
 require __DIR__ . '/Backups.php';
+require __DIR__ . '/SiteSource.php';
 
 use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Db;
 use WebGenEngine\Server\MysqlDb;
 use WebGenEngine\Server\MysqlSql;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Schema;
+use WebGenEngine\Server\SiteSource;
 
 set_error_handler(static function (int $no, string $message, string $file, int $line): bool {
     throw new ErrorException($message, 0, $no, $file, $line);
@@ -74,8 +85,9 @@ function thrown(\Closure $run): ?string
 }
 
 /**
- * The SQL strings of WebGenEngine's PHP (not its tests), as written: [file, line, text]. Strings
- * with "$" in double quotes are left out (they are put together at run time).
+ * The SQL strings of WebGenEngine's PHP (not its tests, nor the catalog, Schema.php, which repeats
+ * the classes' DDL), as written: [file, line, text]. Strings with "$" in double quotes are left out
+ * (they are put together at run time).
  *
  * @return list<array{0: string, 1: int, 2: string}>
  */
@@ -83,7 +95,7 @@ function sqlStrings(): array
 {
     $out = [];
     foreach (glob(__DIR__ . '/*.php') ?: [] as $file) {
-        if (str_starts_with(basename($file), 'test')) {
+        if (str_starts_with(basename($file), 'test') || basename($file) === 'Schema.php') {
             continue;
         }
         foreach (token_get_all((string) file_get_contents($file)) as $t) {
@@ -100,6 +112,41 @@ function sqlStrings(): array
     return $out;
 }
 
+/**
+ * The pieces of string of WebGenEngine's PHP (not its tests, the layer's own MysqlDb.php nor the
+ * catalog) that begin a statement making or changing a table: [file, line, text, whole]. whole: a
+ * string of its own, not put together with "." nor with a "$" in double quotes.
+ *
+ * @return list<array{0: string, 1: int, 2: string, 3: bool}>
+ */
+function ddlPieces(): array
+{
+    $out = [];
+    foreach (glob(__DIR__ . '/*.php') ?: [] as $file) {
+        $base = basename($file);
+        if (str_starts_with($base, 'test') || in_array($base, ['MysqlDb.php', 'Schema.php'], true)) {
+            continue;
+        }
+        $tokens = array_values(array_filter(token_get_all((string) file_get_contents($file)), static fn ($t): bool => !is_array($t) || !in_array($t[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)));
+        foreach ($tokens as $i => $t) {
+            if (!is_array($t) || !in_array($t[0], [T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE], true)) {
+                continue;
+            }
+            $whole = $t[0] === T_CONSTANT_ENCAPSED_STRING;
+            $text = $whole
+                ? ($t[1][0] === "'" ? strtr(substr($t[1], 1, -1), ['\\\\' => '\\', "\\'" => "'"]) : stripcslashes(substr($t[1], 1, -1)))
+                : $t[1];
+            if (preg_match('/^\s*(CREATE\s+(TEMP\w*\s+)?(TABLE|INDEX|UNIQUE\s+INDEX|VIEW|TRIGGER)|ALTER\s+TABLE|DROP\s+(TABLE|INDEX|VIEW|TRIGGER))\b/i', $text) !== 1) {
+                continue;
+            }
+            $before = $tokens[$i - 1] ?? null;
+            $whole = $whole && $before !== '.' && !(is_array($before) && $before[0] === T_CONCAT_EQUAL) && ($tokens[$i + 1] ?? null) !== '.';
+            $out[] = [$base, $t[2], $text, $whole];
+        }
+    }
+    return $out;
+}
+
 /** @return list<string> the statements of WebGenEngine's PHP that $pattern begins */
 function statementsLike(string $pattern): array
 {
@@ -111,26 +158,9 @@ $squash = static fn (string $s): string => trim((string) preg_replace('/\s+/', '
 // ------------------------------------------------- --sql: the tables as MySQL makes them
 
 if (($argv[1] ?? '') === '--sql') {
-    $types = [];
     echo "SET SESSION sql_mode = '" . MysqlSql::SQL_MODE . "';\nSET FOREIGN_KEY_CHECKS = 0;\n";
-    foreach (array_unique(statementsLike('/^\s*CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+[a-z_]+\s*\(/i')) as $sql) {
-        [$name, $create, $columns] = MysqlSql::createTable($sql, 'wge_', MysqlSql::COLLATION_MARIADB);
-        if (!isset($types[$name])) {
-            $types[$name] = $columns;
-            echo $create, ";\n";
-        }
-    }
-    foreach (array_unique(statementsLike('/^\s*CREATE\s+(UNIQUE\s+)?INDEX\s/i')) as $sql) {
-        $index = MysqlSql::createIndex($sql);
-        foreach (MysqlSql::indexStatements($index, 'wge_', $types[$index['table']] ?? []) as $statement) {
-            echo $statement, ";\n";
-        }
-    }
-    foreach (array_unique(statementsLike('/^\s*ALTER\s+TABLE\s+[a-z_]+\s+ADD\s+COLUMN\s/i')) as $sql) {
-        [$table, $column, $alter] = MysqlSql::addColumn($sql, 'wge_', MysqlSql::COLLATION_MARIADB);
-        if (!isset($types[$table][$column])) {
-            echo $alter, ";\n";
-        }
+    foreach (MysqlSql::catalog(Schema::TABLES, 'wge_', MysqlSql::COLLATION_MARIADB, []) as $statement) {
+        echo $statement, ";\n";
     }
     exit(0);
 }
@@ -168,10 +198,9 @@ foreach ([
     check(is_string($problem) && str_starts_with($problem, 'settings.php: database') && !str_contains($problem, 'change-me'), "refused, saying why and not the password: {$what} (" . ($problem ?? 'taken') . ')');
 }
 check(str_contains((string) thrown(static fn () => Db::open($tmp, ['driver' => 'mysql'] + $good + ['x' => 1])), 'does not know'), 'Db::open refuses settings refused');
-// The entry refuses MySQL's settings written right too (Db::NOT_YET), before anything is made: on
-// MySQL 8, a table cannot be made while a transaction writes the table it refers to (1205), and on
-// both a table made inside a transaction cannot be read in it (1412; part 5, mysql.md §2.4). Until
-// the table catalog makes every table outside any transaction (§6, 3), this must hold.
+// The entry refuses MySQL's settings written right too (Db::NOT_YET), before anything is made: the
+// layer and the catalog are tested here (part 5), but the code as a whole is not yet run on MySQL
+// (mysql.md §6, 5). Until it is, this must hold.
 $kit = $tmp . '-kit';
 mkdir($kit . '/site', 0777, true);
 file_put_contents($kit . '/settings.php', "<?php\nreturn ['siteDir' => __DIR__ . '/site', 'data' => 'data', 'database' => " . var_export($good, true) . "];\n");
@@ -181,8 +210,13 @@ fclose($pipes[0]);
 stream_get_contents($pipes[1]);
 $said = (string) stream_get_contents($pipes[2]);
 $code = proc_close($proc);
-check($code === 1 && str_contains($said, Db::NOT_YET) && !str_contains($said, 'change-me') && !is_dir($kit . '/data'), 'the entry refuses MySQL\'s settings written right, until the table catalog is in (Db::NOT_YET), making nothing: ' . trim($said));
+check($code === 1 && str_contains($said, Db::NOT_YET) && !str_contains($said, 'change-me') && !is_dir($kit . '/data'), 'the entry refuses MySQL\'s settings written right, until the tests run whole on MySQL (Db::NOT_YET), making nothing: ' . trim($said));
 removeTree($kit);
+// The layer needs its catalog: the entry reads both, and a rental server's files have both (the
+// entry's refusal above comes first, so nothing else would show one missing).
+$entryText = (string) file_get_contents(__DIR__ . '/standalone-entry.php');
+$rentalText = (string) file_get_contents(dirname(__DIR__, 2) . '/tools/build-rental.php');
+check(str_contains($entryText, "require __DIR__ . '/MysqlDb.php';\nrequire __DIR__ . '/Schema.php';") && str_contains($rentalText, "'MysqlDb.php', 'Schema.php'"), 'the entry reads MysqlDb.php and its catalog, Schema.php; tools/build-rental.php puts both in a rental server\'s files');
 
 // ------------------------------------------------- part 3: the reading, as strings
 
@@ -326,6 +360,125 @@ foreach (['8.0.16', '5.7.44-log', '10.4.34-MariaDB', '10.3.39-MariaDB'] as $old)
     check(str_contains((string) thrown(static fn () => MysqlDb::serverOf($old)), 'MySQL 8.0.17 or later, or MariaDB 10.5 or later'), "a server too old is refused: {$old}");
 }
 
+// The catalog (Schema.php, mysql.md §2.4): every table, index and column the classes make, as they
+// write them, and nothing else. A class that makes a new one fails here until its statement is put
+// in the catalog under its table; the failure says which and where.
+$where = 'packages/server/Schema.php, Schema::TABLES';
+// Statements put together where this test cannot read them whole: named, with why MySQL needs
+// nothing of them. Any other fails (written whole, it is read and held to the catalog).
+$together = [
+    'Editions.php' => ['ALTER TABLE ' => 'edition_visibility\'s since and written, added to a table of an older version: in its CREATE TABLE, in the catalog'],
+];
+$source = [];
+$apart = [];
+foreach (ddlPieces() as [$file, $line, $text, $whole]) {
+    if (!$whole) {
+        if (!isset($together[$file][$text])) {
+            $apart[] = "{$file}:{$line} '" . $squash($text) . "'";
+        }
+        continue;
+    }
+    $source[Schema::squash($text)] ??= "{$file}:{$line}";
+}
+check($apart === [], 'no statement making or changing a table is put together where this test cannot read it (write it whole, as one string, and put it in ' . $where . '; or name it in test-db.php\'s $together, saying why MySQL needs nothing of it): ' . implode('; ', $apart));
+$tableOf = static function (string $sql): string {
+    preg_match('/^\s*(?:CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-z_][a-z0-9_]*)|CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?"?[a-z_][a-z0-9_]*"?\s+ON\s+"?([a-z_][a-z0-9_]*)|ALTER\s+TABLE\s+"?([a-z_][a-z0-9_]*))/i', $sql, $m);
+    return array_values(array_filter(array_slice($m, 1)))[0] ?? '?';
+};
+$missing = [];
+foreach ($source as $sql => $at) {
+    $table = $tableOf($sql);
+    if (!in_array($sql, array_map(Schema::squash(...), Schema::TABLES[$table] ?? []), true)) {
+        $missing[] = isset(Schema::TABLES[$table])
+            ? "{$at}: put in {$where}['{$table}'] the line " . var_export($sql, true) . ', as the class writes it'
+            : "{$at}: put in {$where} the table '{$table}' => [" . var_export($sql, true) . '], under its file (its CREATE TABLE first, then its CREATE INDEXes and ADD COLUMNs)';
+    }
+}
+check($missing === [], 'every table, index and column WebGenEngine\'s PHP makes is in the catalog, as the class writes it: ' . implode('; ', $missing));
+$stale = [];
+foreach (Schema::TABLES as $table => $statements) {
+    foreach ($statements as $sql) {
+        if (!isset($source[Schema::squash($sql)])) {
+            $stale[] = "{$table}: " . var_export(Schema::squash($sql), true);
+        }
+    }
+}
+check($stale === [], 'nothing in the catalog that no class writes (take it out of ' . $where . ', or write it as the class now does; MySQL never takes a table, an index or a column away, updates.md §11): ' . implode('; ', $stale));
+check(count($source) >= 60, 'the statements of the classes read: ' . count($source));
+$info[] = 'the catalog: ' . count(Schema::TABLES) . ' tables, ' . count($source) . ' statements';
+check(thrown(static fn () => MysqlSql::catalog(Schema::TABLES, 'wge_', MysqlSql::COLLATION_MYSQL, [])) === null, 'each table of the catalog begins with its CREATE TABLE, then its own indexes and columns, each read for MySQL');
+$catalogTables = array_keys(Schema::TABLES);
+sort($catalogTables);
+$exported = array_keys(SiteSource::TABLES);
+sort($exported);
+check($catalogTables === $listed, 'the catalog\'s tables are those Backups::KEPT and RESTORED name: ' . implode(', ', array_diff($listed, $catalogTables)) . ' / ' . implode(', ', array_diff($catalogTables, $listed)));
+check($catalogTables === $exported, 'the catalog\'s tables are those SiteSource::TABLES names: ' . implode(', ', array_diff($exported, $catalogTables)) . ' / ' . implode(', ', array_diff($catalogTables, $exported)));
+check(array_diff(Backups::NOT_COPIED, $catalogTables) === [], 'those Backups::NOT_COPIED names are in it');
+
+// What the catalog makes on a server, as strings: all of it on an empty database; on one that has
+// it all, nothing; on one of an older version, what that version had not (a column, a table, an index).
+$all = MysqlSql::catalog(Schema::TABLES, 'wge_', MysqlSql::COLLATION_MYSQL, []);
+$creates = array_values(array_filter($all, static fn (string $s): bool => str_starts_with($s, 'CREATE TABLE IF NOT EXISTS "wge_')));
+check(count($creates) === count(Schema::TABLES), 'an empty database: every table of the catalog made (' . count($creates) . ')');
+$alters = array_values(array_filter($all, static fn (string $s): bool => preg_match('/^ALTER TABLE "[a-z_]+" ADD COLUMN "(?!editions_one_live")/', $s) === 1));
+check($alters === ['ALTER TABLE "wge_page_meta" ADD COLUMN "path" LONGTEXT'], 'an empty database: the columns no CREATE TABLE has, added after it (page_meta.path alone): ' . json_encode($alters));
+$indexNames = [];
+foreach (Schema::TABLES as $statements) {
+    foreach ($statements as $sql) {
+        if (preg_match('/^\s*CREATE\s+(UNIQUE\s+)?INDEX\s/i', $sql) === 1) {
+            $indexNames[] = MysqlSql::createIndex($sql)['name'];
+        }
+    }
+}
+check(count($indexNames) >= 9 && array_filter($indexNames, static fn (string $n): bool => array_filter($all, static fn (string $s): bool => str_contains($s, 'KEY "' . $n . '"') || str_contains($s, 'INDEX "' . $n . '"')) === []) === [], 'an empty database: every index made (' . implode(', ', $indexNames) . ')');
+check(array_search('ALTER TABLE "wge_login_attempts" MODIFY COLUMN "name" VARCHAR(255) NOT NULL', $all, true) < array_search('CREATE INDEX "login_attempts_name" ON "wge_login_attempts" ("name", "at")', $all, true), 'an index on a text column: VARCHAR first');
+$have = ['tables' => [], 'columns' => [], 'indexes' => []];
+foreach (Schema::TABLES as $table => $statements) {
+    $have['tables']['wge_' . $table] = true;
+    $have['columns']['wge_' . $table] = MysqlSql::createTable($statements[0], 'wge_', MysqlSql::COLLATION_MYSQL)[2];
+    foreach (array_slice($statements, 1) as $sql) {
+        if (preg_match('/^\s*ALTER\s/i', $sql) === 1) {
+            $have['columns']['wge_' . $table][MysqlSql::addColumn($sql, 'wge_', MysqlSql::COLLATION_MYSQL)[1]] ??= ['type' => 'longtext', 'null' => true];
+        } else {
+            $have['indexes']['wge_' . $table][MysqlSql::createIndex($sql)['name']] = true;
+        }
+    }
+}
+$on = static fn (array $server): array => MysqlSql::catalog(Schema::TABLES, 'wge_', MysqlSql::COLLATION_MYSQL, $server);
+check($on($have) === [], 'a database that has it all: nothing made');
+$older = $have;
+unset($older['columns']['wge_page_meta']['path']);
+check($on($older) === ['ALTER TABLE "wge_page_meta" ADD COLUMN "path" LONGTEXT'], 'a database of a version before page_meta.path: that column alone added: ' . json_encode($on($older)));
+$older = $have;
+unset($older['tables']['wge_media'], $older['columns']['wge_media']);
+$made = $on($older);
+check(count($made) === 1 && str_starts_with($made[0], 'CREATE TABLE IF NOT EXISTS "wge_media"'), 'a database of a version before media: that table alone made: ' . json_encode($made));
+$older = $have;
+unset($older['indexes']['wge_form_messages']['form_messages_at']);
+check($on($older) === ['CREATE INDEX "form_messages_at" ON "wge_form_messages" ("at")'], 'a database without an index of the catalog: that index alone made: ' . json_encode($on($older)));
+
+// PRAGMA table_info, which MySQL answers from the catalog: the columns of each table as SQLite gives
+// them, the catalog's statements run on SQLite as the code runs them (a column added where missing).
+$lite = Db::connect('sqlite::memory:');
+$differ = [];
+foreach (Schema::TABLES as $table => $statements) {
+    $pragma = static fn (): array => $lite->query("PRAGMA table_info(\"{$table}\")")->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($statements as $sql) {
+        $column = preg_match('/^\s*ALTER\s/i', $sql) === 1 ? MysqlSql::addColumn($sql, '', MysqlSql::COLLATION_MYSQL)[1] : null;
+        if ($column === null || !in_array($column, array_column($pragma(), 'name'), true)) {
+            $lite->exec($sql);
+        }
+    }
+    $sqlite = array_map(static fn (array $r): array => [(int) $r['cid'], (string) $r['name'], (string) $r['type'], (int) $r['notnull'], $r['dflt_value'] === null ? null : (string) $r['dflt_value'], (int) $r['pk']], $pragma());
+    $mine = array_map(static fn (array $c): array => [$c['cid'], $c['name'], $c['type'], $c['notnull'], $c['dflt_value'], $c['pk']], MysqlSql::sqliteColumns($statements));
+    if ($sqlite !== $mine) {
+        $differ[] = "{$table}: " . json_encode(['sqlite' => $sqlite, 'catalog' => $mine]);
+    }
+}
+check($differ === [], 'every table\'s columns from the catalog as SQLite\'s PRAGMA table_info gives them (cid, name, type, notnull, dflt_value, pk): ' . implode('; ', array_slice($differ, 0, 3)));
+check(array_column(MysqlSql::sqliteColumns(Schema::TABLES['page_meta']), 'name') === ['id', 'title', 'date', 'description', 'path'] && !in_array('rowid', array_column(MysqlSql::sqliteColumns(Schema::TABLES['cron_runs']), 'name'), true), 'page_meta with path, added after; cron_runs without MySQL\'s rowid');
+$lite = null;
+
 // ------------------------------------------------- part 5: with a server
 
 $given = getenv('WGE_TEST_MYSQL');
@@ -354,16 +507,72 @@ if (!is_string($given) || $given === '') {
     check($db instanceof MysqlDb, 'Db::open with MySQL\'s settings: MysqlDb');
     $info[] = 'server: ' . $db->server() . ', collation ' . $db->collation() . ', prefix ' . $p;
     check($db->collation() === (str_contains(strtolower($db->server()), 'mariadb') ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin'), 'the collation for the server');
+    // A connection of the layer's own, to see the server as it is and to make an older version.
+    $raw = new PDO('mysql:host=' . $settings['host'] . ';port=' . (int) ($settings['port'] ?? 3306) . ';dbname=' . $settings['name'], (string) $settings['user'], (string) $settings['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $serverTables = static fn (): array => $raw->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE '{$like}' ORDER BY TABLE_NAME")->fetchAll(PDO::FETCH_COLUMN);
+    $serverColumns = static function () use ($raw, $like): array {
+        $out = [];
+        foreach ($raw->query("SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE '{$like}'")->fetchAll(PDO::FETCH_NUM) as [$table, $column]) {
+            $out[$table][$column] = true;
+        }
+        return $out;
+    };
+    $serverIndexes = static fn (): array => array_fill_keys($raw->query("SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE '{$like}'")->fetchAll(PDO::FETCH_COLUMN), true);
+    $noted = static fn (PDO $on, string $table): int => (int) $on->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '{$table}'")->fetchColumn();
+    // The catalog's columns missing on the server, and indexes: none, once it is made.
+    $catalogMissing = static function () use ($serverTables, $serverColumns, $serverIndexes, $p): array {
+        $tables = array_fill_keys($serverTables(), true);
+        $columns = $serverColumns();
+        $indexes = $serverIndexes();
+        $out = [];
+        foreach (Schema::TABLES as $table => $statements) {
+            if (!isset($tables[$p . $table])) {
+                $out[] = $table;
+                continue;
+            }
+            foreach (MysqlSql::sqliteColumns($statements) as $c) {
+                isset($columns[$p . $table][$c['name']]) || $out[] = "{$table}.{$c['name']}";
+            }
+            foreach (array_slice($statements, 1) as $sql) {
+                if (preg_match('/^\s*CREATE\s/i', $sql) === 1 && !isset($indexes[MysqlSql::createIndex($sql)['name']])) {
+                    $out[] = MysqlSql::createIndex($sql)['name'];
+                }
+            }
+        }
+        return $out;
+    };
+
+    // The first opening: the catalog made, all of it, its version noted; the ledger has only what the
+    // code has made (the pages' tables, PageStore::makeTables), as sqlite_master on SQLite.
     $made = $db->query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN);
-    check($made === ['deleted_pages', 'page_meta', 'pages', 'site_files', 'versions'], 'the pages\' tables made and noted in the ledger, read as sqlite_master: ' . implode(', ', $made));
-    $physical = $db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE '{$like}'")->fetchColumn();
-    check((int) $physical === 7, "the tables on the server: the pages' 5, the ledger and the lock ({$physical})");
+    check($made === ['deleted_pages', 'page_meta', 'pages', 'site_files', 'versions'], 'the ledger, read as sqlite_master: the pages\' tables alone, those the code has made: ' . implode(', ', $made));
+    check(count($serverTables()) === count(Schema::TABLES) + 2, 'the tables on the server: every one of the catalog (' . count(Schema::TABLES) . '), the ledger and the lock (' . count($serverTables()) . ')');
+    check($catalogMissing() === [], 'every column and index of the catalog on the server: ' . implode(', ', $catalogMissing()));
+    check($raw->query("SELECT `catalog` FROM {$p}_lock WHERE id = 1")->fetchColumn() === Schema::digest(), 'the catalog\'s version noted');
     $columns = array_column($db->query('PRAGMA table_info(page_meta)')->fetchAll(PDO::FETCH_ASSOC), 'name');
-    check(in_array('description', $columns, true) && in_array('path', $columns, true), 'page_meta\'s columns, path added as the code adds it (PRAGMA table_info, ALTER TABLE): ' . implode(', ', $columns));
+    check($columns === ['id', 'title', 'date', 'description', 'path'], 'PRAGMA table_info(page_meta), from the catalog: path, added after, among them: ' . implode(', ', $columns));
+    check($db->query('PRAGMA table_info(cron_runs)')->fetchAll() === [], 'PRAGMA table_info of a table the code has not made yet: no columns, as on SQLite');
+    $db->exec(Schema::TABLES['cron_runs'][0]);
+    $columns = array_column($db->query('PRAGMA table_info(cron_runs)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+    check($noted($db, 'cron_runs') === 1 && $columns === ['started_at', 'finished_at', 'sapi', 'php', 'php_version', 'report'], 'made by the code: noted, its columns as SQLite\'s (no rowid): ' . implode(', ', $columns));
     check((int) $db->query('PRAGMA foreign_keys')->fetchColumn() === 1, 'foreign keys on');
     $again = Db::open($tmp, $settings);
-    check($again->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'")->fetchColumn() == 5, 'opened again: nothing made twice');
+    check($again->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'")->fetchColumn() == 6 && count($serverTables()) === count(Schema::TABLES) + 2, 'opened again: nothing made twice');
     $again = null;
+
+    // A new version: what an older one had not (a table, a column, an index) is added at the next
+    // opening, the rows kept. The older version made here by taking them away.
+    $db->exec("INSERT INTO site_files (path, page) VALUES ('index.html', 'top')");
+    $raw->exec('SET FOREIGN_KEY_CHECKS = 0');
+    $raw->exec("DROP TABLE {$p}media");
+    $raw->exec("ALTER TABLE {$p}page_meta DROP COLUMN path");
+    $raw->exec("DROP INDEX form_messages_at ON {$p}form_messages");
+    $raw->exec("UPDATE {$p}_lock SET `catalog` = 'an older version' WHERE id = 1");
+    check(count($catalogMissing()) === 3, 'an older version made: ' . implode(', ', $catalogMissing()));
+    $newer = new MysqlDb($settings);
+    check($catalogMissing() === [] && $raw->query("SELECT `catalog` FROM {$p}_lock WHERE id = 1")->fetchColumn() === Schema::digest(), 'the next opening adds what the older version had not (media, page_meta.path, form_messages_at), and notes the version: ' . implode(', ', $catalogMissing()));
+    check($newer->query("SELECT page FROM site_files WHERE path = 'index.html'")->fetchColumn() === 'top', 'the rows kept');
+    $newer = null;
 
     // A page through PageStore: saved, autosaves pruned (keepAuto 2), published, a stale save refused.
     $clock = 1_765_400_000_000;
@@ -429,44 +638,39 @@ if (!is_string($given) || $given === '') {
     $db->exec('COMMIT');
     check($other->exec("INSERT INTO t_keys (k, v) VALUES ('w', 'w')") === 1, 'after the commit, the write goes through');
 
-    // A table made inside a transaction: on a second connection, noted in the transaction. MariaDB
-    // makes it. MySQL 8 does not (known, mysql.md §2.4 and §8.6): no table referring to one that a
-    // transaction is writing can be made on another connection until that transaction ends (1205);
-    // the table catalog (§6, 3) makes every table outside any transaction, and until then the entry
-    // refuses MySQL (part 2).
-    $mariaDb = str_contains(strtolower($db->server()), 'mariadb');
-    $hasChild = static fn (PDO $on): int => (int) $on->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 't_child'")->fetchColumn();
-    $db->exec('BEGIN IMMEDIATE');
-    $db->exec("UPDATE pages SET draft_saved_at = draft_saved_at WHERE id = 'top'");
-    $madeIn = thrown(static fn () => $db->exec('CREATE TABLE IF NOT EXISTS t_child (id INTEGER PRIMARY KEY, page TEXT NOT NULL REFERENCES pages(id))'));
-    if ($mariaDb) {
-        check($madeIn === null, 'MariaDB: a table referring to pages made inside a transaction that wrote pages (a second connection): ' . ($madeIn ?? 'made'));
-    } else {
-        check($madeIn === null || str_contains($madeIn, '1205'), 'MySQL: a table referring to pages, inside a transaction that wrote pages, made or waits (1205, the known limit): ' . ($madeIn ?? 'made'));
-        $info[] = 'MySQL, known limit until the table catalog (mysql.md §2.4): a table referring to pages made inside a transaction that wrote pages (a second connection): ' . ($madeIn ?? 'made, the limit did not show');
-    }
-    if ($madeIn === null) {
-        $db->exec("INSERT INTO t_child (page) VALUES ('top')");
-        check($hasChild($db) === 1, 'inside the transaction, the table is there');
-        $db->exec('ROLLBACK');
-        check($hasChild($db) === 0 && $hasChild($other) === 0, 'rolled back: the table is not there for the code, as on SQLite');
-        $db->exec('CREATE TABLE IF NOT EXISTS t_child (id INTEGER PRIMARY KEY, page TEXT NOT NULL REFERENCES pages(id))');
-        check($hasChild($db) === 1 && (int) $db->query('SELECT COUNT(*) FROM t_child')->fetchColumn() === 0, 'made again outside: there, and empty');
-        check(thrown(static fn () => $db->exec("INSERT INTO t_child (page) VALUES ('nobody')")) !== null, 'its foreign key holds');
-    } else {
-        $db->exec('ROLLBACK');
-    }
-    // Known on InnoDB, MySQL and MariaDB alike (CI, 2026-12-12: MariaDB 10.5, 10.11, MySQL 8.0, 8.4):
-    // a table made inside a transaction that has read already (its snapshot is older than the table)
-    // cannot be read in it (1412). The code does so once (Reviews::request); the table catalog (§6, 3)
-    // takes it away. Told, and held to be that error or a read.
+    // A table of the catalog made by the code inside a transaction that has read pages (its snapshot
+    // taken) and written them, as Reviews::request does with review_requests: before the catalog, on
+    // a second connection, MySQL 8 waited for this transaction (1205) and all four could not read
+    // the table in it (1412; mysql.md §2.4, §8.6). Now the table is there before the transaction:
+    // the code's CREATE TABLE notes it in the ledger alone, it is read and written at once, and a
+    // rollback takes it back from the ledger, as on SQLite. The same on all four.
+    check($noted($db, 'review_requests') === 0, 'review_requests not made by the code yet');
     $db->exec('BEGIN IMMEDIATE');
     $db->query("SELECT COUNT(*) FROM pages WHERE id = 'top'")->fetchColumn();
-    $db->exec('CREATE TABLE IF NOT EXISTS t_late (id INTEGER PRIMARY KEY, note TEXT)');
-    $late = thrown(static fn () => $db->query('SELECT COUNT(*) FROM t_late')->fetchColumn());
+    $db->exec("UPDATE pages SET draft_saved_at = draft_saved_at WHERE id = 'top'");
+    $started = microtime(true);
+    $madeIn = thrown(static fn () => $db->exec(Schema::TABLES['review_requests'][0]));
+    $readIn = thrown(static fn () => $db->query('SELECT COUNT(*) FROM review_requests')->fetchColumn());
+    $wroteIn = thrown(static fn () => $db->prepare('INSERT INTO review_requests (page, version, note, requested_by, at, state) VALUES (?, ?, ?, ?, ?, ?)')->execute(['top', 1, '', 'a', 1, 'pending']));
+    $ms = (int) ((microtime(true) - $started) * 1000);
+    $notedIn = $noted($db, 'review_requests');
+    $rowsIn = (int) $db->query('SELECT COUNT(*) FROM review_requests')->fetchColumn();
     $db->exec('ROLLBACK');
-    check($late === null || str_contains($late, '1412'), 'a table made inside a transaction that had read: read in it, or 1412 (the known limit): ' . ($late ?? 'read'));
-    $info[] = ($mariaDb ? 'MariaDB' : 'MySQL') . ', known limit until the table catalog (mysql.md §2.4): a table made inside a transaction that had read, read in it: ' . ($late ?? 'read');
+    check($madeIn === null && $readIn === null && $wroteIn === null && $notedIn === 1 && $rowsIn === 1 && $ms < 2000, "a table of the catalog made inside a transaction that read and wrote pages, then read and written in it: no wait, no 1205, no 1412 ({$ms} ms): " . json_encode([$madeIn, $readIn, $wroteIn, $notedIn, $rowsIn]));
+    check($noted($db, 'review_requests') === 0 && $noted($other, 'review_requests') === 0 && (int) $raw->query("SELECT COUNT(*) FROM {$p}review_requests")->fetchColumn() === 0, 'rolled back: not in the ledger, for this connection and another, and its row gone');
+    check($db->query('PRAGMA table_info(review_requests)')->fetchAll() === [], 'rolled back: PRAGMA table_info has no columns, as on SQLite');
+    $db->exec(Schema::TABLES['review_requests'][0]);
+    $db->exec(Schema::TABLES['review_requests'][1]);
+    check($noted($db, 'review_requests') === 1 && (int) $db->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'review_requests_page'")->fetchColumn() === 1, 'made again outside: noted, its index too');
+    check(thrown(static fn () => $db->prepare('INSERT INTO review_requests (page, version, note, requested_by, at, state) VALUES (?, ?, ?, ?, ?, ?)')->execute(['nobody', 1, '', 'a', 1, 'pending'])) !== null, 'its foreign key holds');
+    // A table not in the catalog cannot be made inside a transaction: refused, saying where it goes,
+    // the transaction kept (MySQL would have committed it).
+    $db->exec('BEGIN IMMEDIATE');
+    $db->exec("INSERT INTO t_keys (k, v) VALUES ('in', 'in')");
+    $refused = thrown(static fn () => $db->exec('CREATE TABLE IF NOT EXISTS t_late (id INTEGER PRIMARY KEY, note TEXT)'));
+    $db->exec('ROLLBACK');
+    check(str_contains((string) $refused, 'inside a transaction') && str_contains((string) $refused, 'Schema.php'), 'a table not in the catalog, inside a transaction: refused, saying where to put it: ' . ($refused ?? 'made'));
+    check((int) $db->query("SELECT COUNT(*) FROM t_keys WHERE k = 'in'")->fetchColumn() === 0 && !in_array($p . 't_late', $serverTables(), true), 'the transaction kept, then rolled back; the table not made');
 
     // A column added, an index on a text column, one live edition.
     $db->exec('ALTER TABLE t_keys ADD COLUMN note TEXT');
@@ -485,11 +689,10 @@ if (!is_string($given) || $given === '') {
     // Away with this run's tables.
     $other = null;
     $db = null;
-    $clean = new PDO('mysql:host=' . $settings['host'] . ';port=' . (int) ($settings['port'] ?? 3306) . ';dbname=' . $settings['name'], (string) $settings['user'], (string) $settings['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-    $clean->exec('SET FOREIGN_KEY_CHECKS = 0');
-    $names = $clean->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE '{$like}'")->fetchAll(PDO::FETCH_COLUMN);
+    $raw->exec('SET FOREIGN_KEY_CHECKS = 0');
+    $names = $serverTables();
     foreach ($names as $name) {
-        $clean->exec('DROP TABLE `' . $name . '`');
+        $raw->exec('DROP TABLE `' . $name . '`');
     }
     $info[] = 'tables of this run dropped: ' . count($names);
 }
