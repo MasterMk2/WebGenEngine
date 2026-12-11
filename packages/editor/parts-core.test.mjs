@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { allPartsFrom, blockProblem, blockWord, definitionFrom, fillIndex, fillUsed, inUseWords, isUserPartId, nameFor, nameOk, labelOk, pagesWords, partNode, partRefusalWords, partsOffered, partStateWords, pluginPartsFrom, publishImpactWords, slotCandidates, slotLabels, slotsOf, slotWrite, userPartsFrom } from './parts-core.mjs';
+import { allPartsFrom, blockProblem, blockWord, definitionFrom, fillIndex, fillUsed, inUseWords, isUserPartId, nameFor, nameOk, labelOk, pagesWords, partImpactWords, partNode, partRefusalWords, partsOffered, partStateWords, pluginPartsFrom, publishImpactWords, slotCandidates, slotLabels, slotsOf, slotWrite, userPartsFrom } from './parts-core.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
 import { createParts } from '../source/js/parts.mjs';
 
@@ -188,6 +188,31 @@ test('the list\'s words, the refusals and the publish\'s question', () => {
   assert.equal(partRefusalWords({ reason: 'stale' }), null);
 });
 
+test('before a part is published: the pages it changes by name, and the Fills that would not fit (nocode-plugins.md §2.6, v1\'s A7)', () => {
+  const slot = (name) => ({ photo: '写真', name: '名前' })[name] ?? name;
+  const pages = [1, 2, 3, 4].map((n) => ({ id: `p${n}`, title: `P${n}` }));
+  assert.equal(partImpactWords('カード', { pages: [], unfit: [] }, slot), null);
+  assert.equal(partImpactWords('カード', { pages, unfit: [] }, slot), '共通パーツ「カード」は公開中のページ 4 件（「P1」「P2」「P3」ほか 1 ページ）で使われています。公開すると、それらのページもすぐに更新されます。公開しますか？');
+  const ask = partImpactWords('カード', {
+    pages,
+    unfit: [
+      { id: 'p1', title: 'P1', code: 'part-unused', slot: 'photo' },
+      { id: 'p2', title: 'P2', code: 'part-fill', slot: 'name' },
+      { id: 'p3', title: 'P3', code: 'kept', reason: 'part-too-large', slot: null },
+    ],
+  }, slot);
+  assert.match(ask, /^共通パーツ「カード」は公開中のページ 4 件/);
+  assert.match(ask, /\n次のページでは、差し込み口が合わなくなります。\n/);
+  assert.match(ask, /・「P1」の「写真」：差し込み口がなくなるため、入れた内容は表示されません。\n/);
+  assert.match(ask, /・「P2」の「名前」：入れた内容が合わないため、共通パーツの元の内容で表示されます。\n/);
+  assert.match(ask, /・「P3」：ページが大きくなりすぎるため、前の内容のまま更新されません。\n/);
+  assert.match(ask, /公開しますか？$/);
+  // Many: the first few, and how many more.
+  const many = partImpactWords('カード', { pages, unfit: Array.from({ length: 7 }, (_, i) => ({ id: `q${i}`, title: `Q${i}`, code: 'part-unused', slot: 'photo' })) }, slot);
+  assert.match(many, /・「Q4」の「写真」/);
+  assert.doesNotMatch(many, /「Q5」/);
+  assert.match(many, /ほか 2 件\n/);
+});
 test('the editor\'s preview draws each Part where it stands: the page\'s paths, its slots marked, a frame for one that cannot be drawn', async () => {
   const { createRenderer } = await import('../source/js/render.mjs');
   const theme = JSON.parse(readFileSync(new URL('../source/theme.default.json', import.meta.url), 'utf8'));

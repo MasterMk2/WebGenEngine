@@ -669,6 +669,69 @@ final class Api
     }
 
     /**
+     * GET /api/pages/<part>/impact (nocode-plugins.md §2.6, v1's A7): before a part's draft is published,
+     * the pages on the site it would be written into (published, or waiting for their time), and those
+     * whose Fills would not fit it as it is now: a Fill for a slot it no longer has ("part-unused": not
+     * shown), one its slot no longer takes ("part-fill": the slot's own content shown), or a page it
+     * could not be put in at all ("kept", with the reason: the page stays as it was). Judged as the
+     * pages would be written again (lenient), with the site's other parts as published, from each page's
+     * published version (one only waiting for its time is listed, not judged). Nothing is written.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private function partImpact(string $pageId): array
+    {
+        $name = Site::partName($pageId);
+        $q = $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?');
+        $q->execute([$pageId]);
+        $draft = $q->fetchColumn();
+        if (!is_string($draft)) {
+            return self::reply(404, ['ok' => false, 'reason' => 'not-loaded']);
+        }
+        try {
+            $def = $this->format->parse($draft);
+        } catch (SourceError) {
+            $def = null;
+        }
+        $pages = [];
+        $unfit = [];
+        foreach ($this->partUsers()[$name] ?? [] as $id => $where) {
+            $id = (string) $id;
+            if (!$where['published'] && !$where['scheduled']) {
+                continue;
+            }
+            $title = $this->titleOfPage($id);
+            $pages[] = ['id' => $id, 'title' => $title];
+            $source = $where['published'] ? (new PageStore($this->db, $id, $this->now))->publishedSource() : null;
+            if ($def === null || $source === null) {
+                continue;
+            }
+            try {
+                $doc = $this->format->parse($source);
+            } catch (SourceError) {
+                continue;
+            }
+            [$defs] = $this->publishedParts($this->parts()->partNames($doc), null);
+            $defs[$name] = $def;
+            $notices = [];
+            try {
+                $this->parts()->expand($doc, $defs, true, $notices);
+            } catch (PartError $e) {
+                if ($e->part === $name) {
+                    $unfit[] = ['id' => $id, 'title' => $title, 'code' => 'kept', 'reason' => $e->errorCode, 'slot' => $e->slot];
+                }
+                continue;
+            }
+            foreach ($notices as $n) {
+                if ($n['part'] === $name && in_array($n['code'], ['part-unused', 'part-fill'], true)) {
+                    $unfit[] = ['id' => $id, 'title' => $title, 'code' => $n['code'], 'slot' => $n['slot']];
+                }
+            }
+        }
+        return self::reply(200, ['ok' => true, 'pages' => $pages, 'unfit' => $unfit]);
+    }
+
+    /**
      * The parts people made, for the list (GET /api/pages "userParts", only when there is one): each
      * with its names, whether it is published, its published source (which the editor expands pages
      * with, as it draws the header around them) and how many pages use it.
@@ -2203,8 +2266,7 @@ final class Api
             $entries += $pluginParts === [] ? [] : ['pluginParts' => $pluginParts];
             // The layouts, apart from both, once there is one (classic-theme-import.md §3.7.5).
             $layouts = $this->takesParts() ? $this->listLayouts() : [];
-            $entries += $layouts === [] ? [] : ['layouts' => $layouts];
-            if ($this->withBlog()) {
+            $entries += $layouts === [] ? [] : ['layouts' => $layouts];            if ($this->withBlog()) {
                 return self::reply(200, ['ok' => true, 'pages' => $this->listPages(false, 'post'), 'sitePages' => $this->listPages(false, 'page'), 'parts' => $this->listParts()] + $entries);
             }
             return self::reply(200, ['ok' => true, 'pages' => $this->listPages(false)] + ($this->hasParts() ? ['parts' => $this->listParts()] : []) + $entries);
@@ -2289,6 +2351,10 @@ final class Api
                 return $source === null
                     ? self::reply(404, ['ok' => false, 'reason' => 'not-found'])
                     : self::reply(200, ['ok' => true, 'source' => $source]);
+            }
+            // A part's: the pages its draft would change once published, and the Fills that would not fit (nocode-plugins.md §2.6).
+            if ($action === 'impact' && $versionId === null && $this->isUserPart($pageId)) {
+                return $this->partImpact($pageId);
             }
             return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
         }

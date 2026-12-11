@@ -3466,10 +3466,26 @@ check($pc('/api/pages/part-staff-card/publish', ['revision' => 1])[0] === 200 &&
 // and that page's next publish is refused until its Fill is changed.
 $pcRoleImage = str_replace('<Text tone="muted" slot="role">役割</Text>', '<Image src="../media/fedcba9876543210.png" alt="役割の絵" slot="role" />', $pcCard4);
 $pc('/api/pages/part-staff-card/draft', ['source' => $pcRoleImage, 'baseRevision' => 1]);
+// Before it is published (nocode-plugins.md §2.6, v1's A7): the pages on the site its draft would change,
+// by name, and the Fills that would not fit it as it is now. Nothing is written.
+$pcStaffBefore = $pcFile('about/team/staff.html');
+[$status, $reply] = $pcApi->handle('GET', '/api/pages/part-staff-card/impact', '', $json);
+$pcImpactPages = array_column($reply['pages'] ?? [], 'title', 'id');
+check($status === 200 && isset($pcImpactPages['staff'], $pcImpactPages['p0'], $pcImpactPages['part-header']) && $pcImpactPages['staff'] === 'スタッフ' && !isset($pcImpactPages['draftonly'])
+    && ($reply['unfit'] ?? null) === [['id' => 'staff', 'title' => 'スタッフ', 'code' => 'part-fill', 'slot' => 'role']] && $pcFile('about/team/staff.html') === $pcStaffBefore,
+    'before a part is published: the pages its draft would change, and the Fill that would not fit it: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+check($pcApi->handle('GET', '/api/pages/staff/impact', '', $json)[0] === 404 && $pcApi->handle('GET', '/api/pages/part-header/impact', '', $json)[0] === 404, 'only a part people made says it (a page, a header: 404)');
 check($pc('/api/pages/part-staff-card/publish', ['revision' => 2])[0] === 200 && str_contains($pcFile('about/team/staff.html'), 'src="../../media/fedcba9876543210.png"') && !str_contains($pcFile('about/team/staff.html'), '店長'), 'a Fill that no longer fits: the page is written with the part\'s own content there');
 check($pcRefused($pc('/api/pages/staff/publish', ['revision' => $pcRevision('staff')]), 'part-fill', 4, 5), 'and its next publish is refused (part-fill)');
 $pc('/api/pages/part-staff-card/draft', ['source' => $pcCard4, 'baseRevision' => 2]);
 check($pc('/api/pages/part-staff-card/publish', ['revision' => 3])[0] === 200 && str_contains($pcFile('about/team/staff.html'), '店長'), 'its slot back as it was, the page shows its own words again');
+// A slot taken away: the Fills for it would not be shown (said before), on each page that has one.
+$pc('/api/pages/part-staff-card/draft', ['source' => str_replace(' slot="name"', '', $pcCard4), 'baseRevision' => 3]);
+[$status, $reply] = $pcApi->handle('GET', '/api/pages/part-staff-card/impact', '', $json);
+$pcUnfit = array_map(static fn (array $u): string => "{$u['id']} {$u['code']} {$u['slot']}", $reply['unfit'] ?? []);
+sort($pcUnfit);
+check($status === 200 && $pcUnfit === ['part-header part-unused name', 'staff part-unused name'], 'a slot taken away: each page\'s Fill for it said: ' . json_encode($reply['unfit'] ?? null, JSON_UNESCAPED_UNICODE));
+$pc('/api/pages/part-staff-card/draft', ['source' => $pcCard4, 'baseRevision' => 4]);
 
 // A page whose draft only names it uses it too (not on the site).
 check($pc('/api/pages/draftonly/load', ['initialSource' => "<Part name=\"staff-card\" />\n", 'meta' => ['title' => '下書きだけ', 'path' => 'draftonly.html']])[0] === 200, 'a page whose draft names the part');

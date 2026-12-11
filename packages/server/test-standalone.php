@@ -315,6 +315,8 @@ $ways = [
     ['POST', '/api/pages/live/meta', 'publish'],
     ['GET', '/api/pages/nopage/versions', 'edit'],
     ['GET', '/api/pages/nopage/versions/1', 'edit'],
+    // A part's: the pages its publishing would change (nocode-plugins.md §2.6): those who publish.
+    ['GET', '/api/pages/part-nopart/impact', 'publish'],
     ['POST', '/api/pages/nopage/publish', 'publish'],
     ['POST', '/api/pages/nopage/undo-publish', 'publish'],
     ['POST', '/api/pages/nopage/delete', 'publish'],

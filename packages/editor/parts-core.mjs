@@ -301,6 +301,32 @@ export function publishImpactWords(label, usesLive) {
   return `共通パーツ「${label}」は公開中のページ ${usesLive} 件で使われています。公開すると、それらのページもすぐに更新されます。公開しますか？`;
 }
 
+/** The Fills listed before a part is published, at most (the rest counted). */
+const UNFIT_SHOWN = 5;
+
+/**
+ * What publishing a part does to the site, said before it is published (§2.6, v1's A7), from GET
+ * …/<part>/impact: the pages on the site that use it, by name (the first few, and how many more),
+ * and those whose Fills would not fit it as it is now (a slot gone: not shown; content its slot no
+ * longer takes: the part's own shown; the page not written at all: it stays as it was). $slotLabel
+ * names a slot by its name (the part's slots before and after). Null when no page on the site uses it.
+ */
+export function partImpactWords(label, impact, slotLabel = (name) => name) {
+  const pages = Array.isArray(impact?.pages) ? impact.pages : [];
+  if (pages.length === 0) return null;
+  const head = `共通パーツ「${label}」は公開中のページ ${pages.length} 件（${pagesWords(pages)}）で使われています。公開すると、それらのページもすぐに更新されます。`;
+  const unfit = (Array.isArray(impact?.unfit) ? impact.unfit : []).filter((u) => u && ['part-unused', 'part-fill', 'kept'].includes(u.code));
+  if (unfit.length === 0) return `${head}公開しますか？`;
+  const line = (u) => {
+    const page = `「${u.title || u.id}」`;
+    if (u.code === 'part-unused') return `・${page}の「${slotLabel(u.slot)}」：差し込み口がなくなるため、入れた内容は表示されません。`;
+    if (u.code === 'part-fill') return `・${page}の「${slotLabel(u.slot)}」：入れた内容が合わないため、共通パーツの元の内容で表示されます。`;
+    return `・${page}：${u.reason === 'part-too-large' ? 'ページが大きくなりすぎるため' : '共通パーツを入れられないため'}、前の内容のまま更新されません。`;
+  };
+  const more = unfit.length > UNFIT_SHOWN ? `ほか ${unfit.length - UNFIT_SHOWN} 件\n` : '';
+  return `${head}\n次のページでは、差し込み口が合わなくなります。\n${unfit.slice(0, UNFIT_SHOWN).map(line).join('\n')}\n${more}公開しますか？`;
+}
+
 /** The words of a refusal of a page's publish because of its parts (§2.5), with the part's name to show. */
 export function partRefusalWords(res, labelOf = (name) => name) {
   const label = typeof res?.part === 'string' ? labelOf(res.part) : '';
