@@ -33,18 +33,29 @@ export function sourceText(s) {
   return String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }
 
-/** A new post's first source: its title as the heading, and a paragraph to write over. */
-export function postTemplate(title) {
+/**
+ * A new post's (or page's) first source: its title as the heading, and a paragraph to write over.
+ * `heading` false: no heading of the title (a post while the posts' layout is published: its
+ * PostTitle writes the title; classic-theme-import.md §8.3 の 2, §3.7.8).
+ */
+export function postTemplate(title, heading = true) {
   return [
     '<Section padding="lg" width="narrow">',
     '  <Stack gap="md">',
-    `    <Heading level="1">${sourceText(title)}</Heading>`,
+    ...(heading ? [`    <Heading level="1">${sourceText(title)}</Heading>`] : []),
     '    <Text>ここに本文を書きます。</Text>',
     '  </Stack>',
     '</Section>',
     '',
   ].join('\n');
 }
+
+/**
+ * Whether the posts' layout is published (GET /api/pages' layouts: kind "post", published): a new post
+ * is then made without a heading of its title (postTemplate), as the server's import of WordPress's
+ * posts makes them (Api::postsInLayout).
+ */
+export const postsInLayout = (listed) => (Array.isArray(listed?.layouts) ? listed.layouts : []).some((l) => l !== null && typeof l === 'object' && l.kind === 'post' && l.published === true);
 
 /** A title the server takes (one line, 1–120 characters), trimmed; null otherwise. */
 export function cleanTitle(value) {
