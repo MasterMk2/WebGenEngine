@@ -661,13 +661,15 @@ final class MysqlDb extends PDO
      *   in-use       the prefix's tables hold people or pages (§3.6: empty ones are a setting up's left over)
      *   privileges   a right the layer needs is not given (step: create, references, alter, index,
      *                write, update, delete, drop)
+     *   query        a question about the server refused after connecting (code)
      * Nothing is left: the rights are seen on two tables of its own, {prefix}_probe and
      * {prefix}_probe2, made and taken away; no table of WebGenEngine's is made (the entry makes them,
-     * §2.4). Connecting waits $seconds at most.
+     * §2.4). Connecting waits $seconds at most. No exception leaves it: a PDOException's message
+     * names the user and the host.
      *
      * @return array{ok: bool, reason: string, code?: int, version?: string, collation?: string, step?: string}
      */
-    public static function installCheck(mixed $settings, int $seconds = 5): array
+    public static function installCheck(#[\SensitiveParameter] mixed $settings, int $seconds = 5): array
     {
         if (!in_array('mysql', PDO::getAvailableDrivers(), true)) {
             return ['ok' => false, 'reason' => 'no-driver'];
@@ -679,7 +681,7 @@ final class MysqlDb extends PDO
         try {
             $db = new PDO(self::dsn($settings), (string) $settings['user'], (string) $settings['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => $seconds]);
         } catch (\PDOException $e) {
-            $code = is_int($e->getCode()) && $e->getCode() > 0 ? $e->getCode() : (preg_match('/\[(\d{4})\]/', $e->getMessage(), $m) === 1 ? (int) $m[1] : 0);
+            $code = self::errorNumber($e);
             $reason = match (true) {
                 in_array($code, [1044, 1045, 1698], true) => 'auth',
                 $code === 1049 => 'no-database',
@@ -688,6 +690,29 @@ final class MysqlDb extends PDO
             };
             return ['ok' => false, 'reason' => $reason, 'code' => $code];
         }
+        try {
+            return self::installCheckOn($db, $prefix);
+        } catch (\PDOException $e) {
+            return ['ok' => false, 'reason' => 'query', 'code' => self::errorNumber($e)];
+        }
+    }
+
+    /** The server's error number of a PDOException (the driver's, else the one in its message), or 0. */
+    private static function errorNumber(\PDOException $e): int
+    {
+        if (is_array($e->errorInfo) && is_int($e->errorInfo[1] ?? null) && $e->errorInfo[1] > 0) {
+            return $e->errorInfo[1];
+        }
+        return is_int($e->getCode()) && $e->getCode() > 0 ? $e->getCode() : (preg_match('/\[(\d{4})\]/', $e->getMessage(), $m) === 1 ? (int) $m[1] : 0);
+    }
+
+    /**
+     * installCheck past the connection: the version, the collation, InnoDB, the prefix's tables, the rights.
+     *
+     * @return array{ok: bool, reason: string, version?: string, collation?: string, step?: string}
+     */
+    private static function installCheckOn(PDO $db, string $prefix): array
+    {
         $version = (string) $db->query('SELECT VERSION()')->fetchColumn();
         try {
             $collation = self::serverOf($version)[1];
