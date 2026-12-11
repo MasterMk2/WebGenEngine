@@ -197,3 +197,12 @@ test('information: a candidate from Cc or Bcc says so', () => {
   const two = { ...P0, forms: [withMail({ recipient: 'owner@shop.example.com', additional_headers: 'Bcc: both@shop.example.com' }).forms[0], { ...withMail({ recipient: 'both@shop.example.com' }).forms[0], id: P0.forms[0].id + 1, hash: 'b2c3d4e' }] };
   assert.deepEqual(recipientChoices(cf7Of({ plugins: { cf7: two } }, schema), null).map((r) => [r.address, r.via]), [['owner@shop.example.com', ''], ['both@shop.example.com', '']]);
 });
+
+test('the rules not there for want of the site\'s address: said so, and what to ask (classic-theme-import.md §3.12, 5)', () => {
+  const r = rulesThere({ ok: false, reason: 'no-site-url', message: 'x' });
+  assert.equal(r.ok, false);
+  assert.ok(r.why.includes('サイトのアドレスが設定されていない'), r.why);
+  assert.ok(r.why.includes('（設定名: siteUrl）'), r.why);
+  // Another refusal: as before.
+  assert.equal(rulesThere({ ok: false, reason: 'not-found' }).why, 'フォームのルールを読めませんでした。');
+});

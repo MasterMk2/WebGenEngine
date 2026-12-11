@@ -2574,6 +2574,41 @@ check($code25 === 0 && is_array($maps25) && array_slice($maps25, 0, 4) === [413,
 
 [$db25, $api25, $imp25] = [null, null, null];
 
+// ------------------------------------------------- part 25b: what ACF's values point to, across the export's files (classic-theme-import.md §3.12, 3 and 4)
+// Found in a real export: a reference to a post of another of the export's WXR files was said to be
+// "not in the export", and a page link to the old site's list of a post type kept the old address
+// though the import made that list. With the export's table of addresses (content/links.json) sent:
+// a post of another file is said as such (not moved: its title is not in this file), and an address of
+// the old site goes where the import put it (a page, the list of a data type), else is said.
+[$db25b, $api25b, $imp25b] = $acfSite25('acf-links', $shared25['declaration']);
+$xml25b = $export25([
+    $wp(2, 'page', '<p>会社の紹介。</p>', ['title' => '会社概要', 'name' => 'company', 'link' => 'https://old.example.com/company/']),
+    $wp(31, 'product', '', ['title' => 'スニーカー', 'name' => 'sneaker', 'extra' => $f25('guide_page', 'field_prod_guide', '70') . $f25('related', 'field_prod_related', serialize(['99']))]),
+    $wp(36, 'product', '', ['title' => '一覧へ', 'name' => 'to-list', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://old.example.com/product/')]),
+    $wp(37, 'product', '', ['title' => '会社へ', 'name' => 'to-company', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://old.example.com/company/')]),
+    $wp(38, 'product', '', ['title' => 'どこにも', 'name' => 'to-gone', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://old.example.com/gone/')]),
+    $wp(39, 'product', '', ['title' => 'よそへ', 'name' => 'to-other', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://other.example.org/page/')]),
+]);
+$links25b = ['version' => 1, 'base' => 'https://old.example.com', 'items' => [
+    ['id' => 70, 'type' => 'post', 'status' => 'publish', 'guid' => 'https://old.example.com/?p=70', 'link' => 'https://old.example.com/2026/12/far/', 'date' => '2026-12-01 10:00:00', 'name' => 'far', 'parent' => 0, 'file' => 2],
+    ['id' => 99, 'type' => 'product', 'status' => 'publish', 'guid' => 'https://old.example.com/?p=99', 'link' => 'https://old.example.com/product/far/', 'date' => '2026-12-01 10:00:00', 'name' => 'far', 'parent' => 0, 'file' => 2],
+]];
+$sendL25b = static fn (bool $dryRun): string => json_encode(['name' => 'acf.xml', 'data' => base64_encode($xml25b), 'dryRun' => $dryRun, 'acf' => $acf25, 'links' => $links25b]);
+[$s, $done25b] = $imp25b->handle('POST', '/api/import', $sendL25b(false), 'chief');
+$r25b = $done25b['report'] ?? null;
+check($s === 200 && ($r25b['acf'] ?? null) !== null, 'with the table of addresses: 200: ' . json_encode([$s, $done25b['reason'] ?? null, $done25b['message'] ?? null], JSON_UNESCAPED_UNICODE));
+check($codes25($entryOf25($r25b, 31)) === ['guide_page:elsewhere', 'related:elsewhere'], 'a post and a product of another of the export\'s files: said as such, not as missing: ' . json_encode($entryOf25($r25b, 31), JSON_UNESCAPED_UNICODE));
+check(str_contains(AcfValue::NOTES['elsewhere'] ?? '', '別の WordPress のエクスポートファイル'), 'and in words that say so: ' . (AcfValue::NOTES['elsewhere'] ?? '(none)'));
+check(($fields25($db25b, 'data-product-to-list')['guide_page'] ?? null) === '/product/' && $codes25($entryOf25($r25b, 36)) === [], 'a page link to the old list of the post type: the list the import made (/product/): ' . json_encode([$fields25($db25b, 'data-product-to-list'), $entryOf25($r25b, 36)], JSON_UNESCAPED_UNICODE));
+check(($fields25($db25b, 'data-product-to-company')['guide_page'] ?? null) === '/company/' && $codes25($entryOf25($r25b, 37)) === [], 'a page link to a page taken in: its new address: ' . json_encode($fields25($db25b, 'data-product-to-company'), JSON_UNESCAPED_UNICODE));
+check(($fields25($db25b, 'data-product-to-gone')['guide_page'] ?? null) === 'https://old.example.com/gone/' && $codes25($entryOf25($r25b, 38)) === ['guide_page:old-address'], 'an address of the old site where nothing was taken in: kept, and said: ' . json_encode([$fields25($db25b, 'data-product-to-gone'), $entryOf25($r25b, 38)], JSON_UNESCAPED_UNICODE));
+check(($fields25($db25b, 'data-product-to-other')['guide_page'] ?? null) === 'https://other.example.org/page/' && $codes25($entryOf25($r25b, 39)) === [], 'an address of another site: as it is, nothing said');
+// Without the table of addresses, as before: the post of the other file is "missing".
+[$dbN25b, , $impN25b] = $acfSite25('acf-nolinks', $shared25['declaration']);
+[$s, $noLinks25b] = $impN25b->handle('POST', '/api/import', $send25($xml25b, false, $acf25), 'chief');
+check($s === 200 && $codes25($entryOf25($noLinks25b['report'] ?? null, 31)) === ['guide_page:missing', 'related:missing'], 'without the table of addresses: missing, as before: ' . json_encode($entryOf25($noLinks25b['report'] ?? null, 31), JSON_UNESCAPED_UNICODE));
+[$db25b, $api25b, $imp25b, $dbN25b, $impN25b] = [null, null, null, null, null];
+
 // ------------------------------------------------- part 26: a top page as it was made (classic-theme-import.md §3.11)
 
 // The top page the editor makes when it is first opened (nobody wrote in it, never published, not

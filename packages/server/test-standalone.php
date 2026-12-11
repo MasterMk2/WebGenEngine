@@ -183,6 +183,17 @@ check($rows === [hash('sha256', $token)], 'only the token\'s hash is kept');
 check($status === 200 && $body['ok'] === true && $body['account']['name'] === 'admin' && !isset($headers['Set-Cookie']), 'signed in, ping is the API\'s with the account');
 [$status, , $body] = $req('GET', '/api/pages', null, 'admin');
 check($status === 200 && $body['ok'] === true, 'signed in, the save API answers');
+// No contact forms (none made here): their rules and notices are not there, 404 as before. Without the
+// site's address (siteUrl) the forms are off, and the answer says why, for a screen to say it
+// (classic-theme-import.md §3.12, 5: 「WordPress からインポート」 said only that the rules could not be read).
+[$status, , $body] = $req('GET', '/api/rules', null, 'admin');
+check($status === 404 && ($body['reason'] ?? null) === 'not-found', 'no forms here: the rules not found, as before');
+$saNoUrl = new Standalone($accounts, $api, $db, $packages, $site, ['http://127.0.0.1:8770'], null, $now, formsOff: 'no-site-url');
+foreach (['/api/rules', '/api/inquiries/notify'] as $path) {
+    [$status, , $out] = $saNoUrl->handle('GET', $path, '', ['host' => $host, 'cookie' => 'wge-session=' . $jar['admin']]);
+    $body = json_decode($out, true);
+    check($status === 404 && ($body['reason'] ?? null) === 'no-site-url' && str_contains($body['message'] ?? '', 'サイトのアドレス') && str_contains($body['message'] ?? '', '（設定名: siteUrl）'), "without the site's address, {$path}: 404 and why: " . json_encode($body, JSON_UNESCAPED_UNICODE));
+}
 
 $first = $jar['admin'];
 $login('admin', $pw['admin']);
