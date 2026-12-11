@@ -172,13 +172,13 @@ require __DIR__ . '/WpThemeParts.php';
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Cron;
+use WebGenEngine\Server\Db;
 use WebGenEngine\Server\Editions;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Integrity;
 use WebGenEngine\Server\Mail;
 use WebGenEngine\Server\Notices;
 use WebGenEngine\Server\Outbox;
-use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Passkeys;
 use WebGenEngine\Server\PluginFiles;
 use WebGenEngine\Server\Redirects;
@@ -270,12 +270,17 @@ foreach ($skip as $folder) {
         return $refuse('the site\'s folder (siteDir) is the editor\'s public folder or WebGenEngine\'s own; give the site a folder of its own');
     }
 }
+// The database (docs/design/mysql.md): SQLite in the data folder. settings.php's database (MySQL or
+// MariaDB, D13) is refused by this version, before anything is made there.
+$database = $home !== null ? ($file['database'] ?? null) : null;
+$databaseProblem = Db::databaseProblem($database);
+if ($databaseProblem !== null) {
+    return $refuse($databaseProblem);
+}
 if (!is_dir($data)) {
     mkdir($data, 0775, true);
 }
-$db = PageStore::openDatabase('sqlite:' . $data . '/wge.sqlite');
-// The built-in server may run several workers (PHP_CLI_SERVER_WORKERS); they wait for each other's writes.
-$db->exec('PRAGMA busy_timeout = 5000');
+$db = Db::open($data, $database);
 $accounts = new Accounts($db);
 
 if ($cli && ($args[0] ?? '') === '--add-admin') {

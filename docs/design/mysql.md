@@ -514,8 +514,12 @@ WGE_DATA/backups/20261211-150000-auto/
 | 順 | ブランチ | 状態（2026-12-12） |
 |---|---|---|
 | 1 | `feat/sql-portable-20261212` | 実装した。§1.3 の 14 文を直し、試験 `test-sql-portable.php` を足した（CI と `test-docker.sh` に 1 行ずつ）。持ち主の決定（§7.1）の記録と §3.3・§3.4 の書き直しも、このブランチに入れた |
-| 2 | `feat/db-open-20261212`（1 のブランチから） | 着手 |
+| 2 | `feat/db-open-20261212`（1 のブランチから） | 実装した。`Db`（`Db::connect` と `Db::open`）を `PageStore.php` に置き、WebGenEngine が PDO を作る所をすべてそこに寄せた：`PageStore::openDatabase`・入口 3 つ（`standalone-entry.php`・`trusted-front.php`・`router.php`）・`Editions.php`（新しいエディション）・`Backups.php`（写しの 3 か所）。`busy_timeout` は `Db::open` が入れる（今までどおり、入口 2 つは 5 秒、開発用の `router.php` と新しいエディションは入れない）。`settings.php` の `database` は、null か無いときだけ通し、MySQL を名指しすると「この版では使えません」で止める（何も作らない）。試験は `test-standalone.php` に 3 件 |
 | 3〜7 | — | まだ（3 は、多くのクラスに触るので、並行の作業が落ち着いてから） |
+
+- `Db` を別のファイルにせず `PageStore.php` に置いた理由：`Reviews` と同じく、`PageStore.php` を読むすべての入口と試験がそのまま使える。別のファイルにすると、`tools/build-rental.php` の本体の一覧と、本体の一部を写して動かす試験（`test-wp-import.php`・`test-operations.php`）の一覧も変える必要があり、並行の作業と重なる。MySQL の層（PR 4）は新しいファイルにし、そのときに一覧へ足す
+- まだ `new PDO` があるのは、`tools/diagnose.php` と `tools/installer.php`（PHP 7.0 で読める単独のファイル。SQLite が使えるかを調べるだけ）と、試験のファイル（PR 5 で寄せる）
+- PR 2 で回した試験（PHP 8.3.36）：`test-standalone.php` 906（足した 3 件のうち MySQL を断る 1 件は、直す前のコードで落ちることを先に確かめた）・`test.php` 1,723・`test-operations.php` 198・`test-site-source.php` 176・`test-security.php` 343・`test-editions.php` 82 件がすべて通った。`router.php` は構文の確かめだけ
 
 ## 7. 持ち主の判断
 
