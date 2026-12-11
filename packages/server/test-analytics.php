@@ -457,6 +457,9 @@ $runEntry = static function (array $env) use ($entryDir, $token): array {
 };
 [$code, $said, $html] = $runEntry(['WGE_ORIGIN' => 'http://127.0.0.1:8770', 'WGE_SITE_ANALYTICS' => $id]);
 check($code === 0 && str_contains($html, $fileLine($id, '')) && str_contains($html, $verifyLine), '--rebuild with the editor on another origin than the site\'s: written: ' . $said);
+// It notes that this version wrote every page, so cron does not write them again (site.md §3.3).
+$noted = json_decode((string) @file_get_contents($entryDir . '/rewrite.json'), true);
+check(is_array($noted) && preg_match('/^[0-9]+\.[0-9]+\.[0-9]+$/D', (string) ($noted['writtenBy'] ?? '')) === 1 && array_key_exists('queue', $noted) && $noted['queue'] === null, '--rebuild notes the version that wrote every page, nothing left: ' . json_encode($noted));
 [$code, $said, $html] = $runEntry(['WGE_SITE_ANALYTICS' => $id]);
 check($code === 0 && !str_contains($html, 'googletagmanager') && str_contains($html, $verifyLine) && !is_file($entryDir . '/site/_wge/analytics.js'), '--rebuild not knowing where the editor is: as if it shared the site\'s origin (the safe side): not written, the token is: ' . $said);
 [$code, $said, $html] = $runEntry(['WGE_ORIGIN' => 'http://127.0.0.1:8771', 'WGE_SITE_ANALYTICS' => $id]);

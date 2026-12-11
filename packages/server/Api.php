@@ -1199,16 +1199,17 @@ final class Api
     /**
      * After the blog's posts or their categories and tags changed: where a published page, part or
      * layout lists them, the site's pages again (§8.3 の 6: at once), and the posts too unless the
-     * caller writes them anyway. Nothing where none lists them. With Rewrites (a site on its own), the
-     * request writes what its time allows (Rewrites::REQUEST_SECONDS) and leaves the rest to cron, so
-     * that a site of many pages answers in time (site.md §3.2); without, all at once, as before.
+     * caller writes them anyway. Nothing where none lists them. With Rewrites (a site on its own) where
+     * cron runs, the request writes what its time allows (Rewrites::REQUEST_SECONDS) and leaves the rest
+     * to cron, so that a site of many pages answers in time (site.md §3.3). Where cron does not run (none
+     * would write the rest), or the rest cannot be noted, all at once, as before.
      */
     private function rewriteBlogLists(bool $posts): void
     {
         if (!$this->listsBlog()) {
             return;
         }
-        if ($this->rewrites === null) {
+        if ($this->rewrites === null || $this->cron === null || Cron::stateOf($this->db, $this->now !== null ? ($this->now)() : (int) floor(microtime(true) * 1000)) !== 'ok') {
             $this->rewriteAll();
             if ($posts) {
                 $this->rewritePosts();
@@ -1219,8 +1220,22 @@ final class Api
         foreach ($posts ? array_column($this->listPages(true, 'post'), 'id') : [] as $id) {
             $units[] = 'post:' . $id;
         }
-        $this->rewrites->add('blog-lists', $units);
-        $this->rewrites->step(fn (string $unit): array => $this->rebuildUnit($unit), $this->rewrites->requestSeconds());
+        $until = microtime(true) + $this->rewrites->requestSeconds();
+        foreach ($units as $i => $unit) {
+            if (microtime(true) >= $until) {
+                $rest = array_slice($units, $i);
+                try {
+                    $this->rewrites->add('blog-lists', $rest);
+                } catch (\Throwable $e) {
+                    error_log('wge: the pages to write again could not be noted, written now: ' . $e->getMessage());
+                    foreach ($rest as $left) {
+                        $this->rebuildUnit($left);
+                    }
+                }
+                return;
+            }
+            $this->rebuildUnit($unit);
+        }
     }
 
     /**
@@ -5543,8 +5558,11 @@ final class Rewrites
 
     /**
      * One cron run's step: for $version (the one running), once it is not on trial and the pages were
-     * not written by it, every page is to be written again ($api->rebuildUnits()); then what is left is
-     * written for CRON_SECONDS at most. [] when nothing was to be written.
+     * not written by it, every page is to be written again ($api->rebuildUnits()); a full rewrite left for
+     * another version (one gone back from) is started again as its own. Then what is left is written for
+     * CRON_SECONDS at most. On trial, a full rewrite is neither started nor written on (only after the
+     * update is a success: a version that goes back leaves no page written by it). [] when nothing was
+     * to be written.
      *
      * @return array<string, mixed>
      */
@@ -5552,7 +5570,12 @@ final class Rewrites
     {
         $s = $this->read();
         $q = $s['queue'];
-        if (!$trial && $s['writtenBy'] !== $version && !($q !== null && $q['why'] === 'update' && $q['version'] === $version)) {
+        $update = $q !== null && $q['why'] === 'update';
+        if ($trial) {
+            if ($update) {
+                return [];
+            }
+        } elseif (!($update && $q['version'] === $version) && ($s['writtenBy'] !== $version || $update)) {
             $this->startAll($version, $api->rebuildUnits());
         }
         $report = $this->step(static fn (string $unit): array => $api->rebuildUnit($unit), self::CRON_SECONDS);
