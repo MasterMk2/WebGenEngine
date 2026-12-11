@@ -50,7 +50,7 @@ class WGE_Exporter_Plugins {
 	 *
 	 * @param WGE_Exporter_Job $job    The job.
 	 * @param int              $offset How many posts are written.
-	 * @return int|null
+	 * @return int|null|WP_Error An error when the part cannot be written or read back whole.
 	 */
 	public static function write_yoast( WGE_Exporter_Job $job, $offset ) {
 		$part = 'plugins/yoast.part';
@@ -77,11 +77,15 @@ class WGE_Exporter_Plugins {
 				$lines .= wp_json_encode( $post, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) . "\n";
 			}
 		}
+		$broken = new WP_Error( 'wge-write', 'Yoast SEO のデータを書き込めませんでした。もう一度エクスポートしてください。' );
 		if ( '' !== $lines ) {
 			$add = $job->open( $part, 'ab' );
-			if ( false !== $add ) {
-				$add->write( $lines );
-				$add->close();
+			if ( false === $add ) {
+				return $broken;
+			}
+			$add->write( $lines );
+			if ( ! $add->close() ) {
+				return $broken;
 			}
 		}
 		if ( count( $ids ) === self::YOAST_BATCH ) {
@@ -96,7 +100,11 @@ class WGE_Exporter_Plugins {
 			}
 		}
 		if ( false !== $in ) {
+			$failed = $in->failed();
 			$in->close();
+			if ( $failed ) {
+				return $broken;
+			}
 		}
 		$job->delete( $part );
 		$titles = get_option( 'wpseo_titles' );

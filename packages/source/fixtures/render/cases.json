@@ -1847,5 +1847,51 @@
       "code": "E_HEAD",
       "key": "head.structuredData"
     }
+  },
+  {
+    "name": "url guard: a link's address of another kind than http, https, mailto and tel is not written",
+    "source": "<Section>\n  <Button href=\"/a\">a</Button>\n  <Button href=\"/b\">b</Button>\n  <Button href=\"/c\">c</Button>\n  <Button href=\"/d\">d</Button>\n  <Button href=\"/e\">e</Button>\n  <Button href=\"/f\">f</Button>\n</Section>\n",
+    "unchecked": [
+      {"path": [0, 0], "name": "href", "value": "javascript:alert(document.domain)"},
+      {"path": [0, 1], "name": "href", "value": "JaVaScRiPt:alert(1)"},
+      {"path": [0, 2], "name": "href", "value": "java\tscript:alert(1)"},
+      {"path": [0, 3], "name": "href", "value": " \u0001javascript:alert(1)"},
+      {"path": [0, 4], "name": "href", "value": "data:text/html,x"},
+      {"path": [0, 5], "name": "href", "value": "vbscript:x"}
+    ],
+    "html": "<section class=\"wge-section\">\n  <a class=\"wge-button\">a</a>\n  <a class=\"wge-button\">b</a>\n  <a class=\"wge-button\">c</a>\n  <a class=\"wge-button\">d</a>\n  <a class=\"wge-button\">e</a>\n  <a class=\"wge-button\">f</a>\n</section>\n"
+  },
+  {
+    "name": "url guard: what a link may go to is written as it is",
+    "source": "<Section>\n  <Button href=\"/a\">a</Button>\n  <Button href=\"/b\">b</Button>\n  <Button href=\"/c\">c</Button>\n  <Button href=\"/d\">d</Button>\n  <Button href=\"/e\">e</Button>\n  <Button href=\"/f\">f</Button>\n  <Button href=\"/g\">g</Button>\n  <Text>x <Link href=\"/h\">h</Link></Text>\n</Section>\n",
+    "unchecked": [
+      {"path": [0, 0], "name": "href", "value": "./javascript:alert(1)"},
+      {"path": [0, 1], "name": "href", "value": "mailto:a@example.com"},
+      {"path": [0, 2], "name": "href", "value": "TEL:+81-3-0000-0000"},
+      {"path": [0, 3], "name": "href", "value": "https://example.com/a"},
+      {"path": [0, 4], "name": "href", "value": "//example.com/b"},
+      {"path": [0, 5], "name": "href", "value": "12:00.html"},
+      {"path": [0, 6], "name": "href", "value": "#top"},
+      {"path": [0, 7, 1], "name": "href", "value": "javascript:alert(2)"}
+    ],
+    "html": "<section class=\"wge-section\">\n  <a class=\"wge-button\" href=\"./javascript:alert(1)\">a</a>\n  <a class=\"wge-button\" href=\"mailto:a@example.com\">b</a>\n  <a class=\"wge-button\" href=\"TEL:+81-3-0000-0000\">c</a>\n  <a class=\"wge-button\" href=\"https://example.com/a\">d</a>\n  <a class=\"wge-button\" href=\"//example.com/b\">e</a>\n  <a class=\"wge-button\" href=\"12:00.html\">f</a>\n  <a class=\"wge-button\" href=\"#top\">g</a>\n  <p class=\"wge-text\">x <a>h</a></p>\n</section>\n"
+  },
+  {
+    "name": "url guard: a picture's, its link's, an embed's and a quotation's",
+    "source": "<Stack>\n  <Image src=\"/a.png\" alt=\"\" />\n  <Image src=\"/b.png\" alt=\"\" />\n  <Image src=\"/c.png\" alt=\"\" href=\"/c\" />\n  <Embed src=\"/m\" title=\"m\" />\n  <Embed src=\"/n\" title=\"n\" />\n  <Embed src=\"/o\" title=\"o\" />\n  <Embed src=\"/p\" title=\"p\" />\n  <Quote cite=\"/q\" source=\"出典\">\n    <Text>q</Text>\n  </Quote>\n  <Nav>\n    <NavLink href=\"/r\">r</NavLink>\n  </Nav>\n  <Embed src=\"/s\" title=\"s\" />\n  <Embed src=\"/t\" title=\"t\" />\n</Stack>\n",
+    "unchecked": [
+      {"path": [0, 0], "name": "src", "value": "javascript:alert(1)"},
+      {"path": [0, 1], "name": "src", "value": "mailto:a@example.com"},
+      {"path": [0, 2], "name": "href", "value": "javascript:alert(1)"},
+      {"path": [0, 3], "name": "src", "value": "javascript:alert(document.domain)"},
+      {"path": [0, 4], "name": "src", "value": "//evil.example/x"},
+      {"path": [0, 5], "name": "src", "value": "\\\\evil.example/x"},
+      {"path": [0, 6], "name": "src", "value": "./javascript:alert(1)"},
+      {"path": [0, 7], "name": "cite", "value": "javascript:alert(1)"},
+      {"path": [0, 8, 0], "name": "href", "value": "javascript:alert(1)"},
+      {"path": [0, 9], "name": "src", "value": "https://evil.example/x"},
+      {"path": [0, 10], "name": "src", "value": "https://www.google.com/maps/embed?pb=1"}
+    ],
+    "html": "<div class=\"wge-stack\">\n  <img class=\"wge-image\" alt=\"\" loading=\"lazy\" decoding=\"async\">\n  <img class=\"wge-image\" alt=\"\" loading=\"lazy\" decoding=\"async\">\n  <img class=\"wge-image\" src=\"/c.png\" alt=\"\" loading=\"lazy\" decoding=\"async\">\n  <iframe class=\"wge-embed\" title=\"m\" loading=\"lazy\"></iframe>\n  <iframe class=\"wge-embed\" title=\"n\" loading=\"lazy\"></iframe>\n  <iframe class=\"wge-embed\" title=\"o\" loading=\"lazy\"></iframe>\n  <iframe class=\"wge-embed\" src=\"./javascript:alert(1)\" title=\"p\" loading=\"lazy\"></iframe>\n  <figure class=\"wge-quote-figure\">\n    <blockquote class=\"wge-quote\">\n      <p class=\"wge-text\">q</p>\n    </blockquote>\n    <figcaption class=\"wge-quote-source\">出典</figcaption>\n  </figure>\n  <nav class=\"wge-nav\">\n    <a class=\"wge-nav-link\">r</a>\n  </nav>\n  <iframe class=\"wge-embed\" title=\"s\" loading=\"lazy\"></iframe>\n  <iframe class=\"wge-embed\" src=\"https://www.google.com/maps/embed?pb=1\" title=\"t\" loading=\"lazy\"></iframe>\n</div>\n"
   }
 ]

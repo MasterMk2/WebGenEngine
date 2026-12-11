@@ -1014,6 +1014,28 @@ removeTree($ilDir);
 
 // ------------------------------------------------------- part 11: a site's data types (data.md)
 
+// What a list writes from a thing's address or picture is checked again as it is written (site.md §3.1):
+// the values were checked when saved, by the type as it was then, and a type changed since may take a
+// text as an address. One of another kind than http, https (and a link's mailto, tel) is not written.
+$guardData = Data::fromDeclaration(['version' => 1, 'types' => [[
+    'id' => 'sponsor', 'label' => '協賛', 'title' => 'name',
+    'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true], ['name' => 'photo', 'label' => '写真', 'type' => 'image'], ['name' => 'site', 'label' => 'サイト', 'type' => 'url']],
+    'card' => ['image' => 'photo', 'meta' => ['site'], 'button' => 'site'], 'table' => ['name', 'site'], 'logo' => ['image' => 'photo', 'url' => 'site'],
+]]]);
+$guardThings = [
+    ['id' => 'data-sponsor-a', 'values' => ['name' => 'A', 'photo' => 'javascript:alert(1)', 'site' => 'javascript:alert(document.domain)']],
+    ['id' => 'data-sponsor-b', 'values' => ['name' => 'B', 'photo' => 'data:image/svg+xml,x', 'site' => " JAVA\tSCRIPT:alert(2)"]],
+    ['id' => 'data-sponsor-c', 'values' => ['name' => 'C', 'photo' => '../media/0123456789abcdef.png', 'site' => 'https://ok.example/']],
+];
+$guardOut = '';
+foreach (['cards', 'table', 'logos'] as $guardView) {
+    $guardOut .= (string) $guardData->render(['type' => 'sponsor', 'view' => $guardView], static fn (string $t): array => $guardThings, '', static fn (string $v): string => Site::relative($v, ''), 'index.html');
+}
+preg_match_all('/(?:href|src)="([^"]*)"/', $guardOut, $guardM);
+check($guardM[1] !== [] && array_filter($guardM[1], static fn (string $v): bool => preg_match('/^\s*(?:java|data|vb)/i', html_entity_decode($v)) === 1) === [] && in_array('https://ok.example/', $guardM[1], true) && in_array('media/0123456789abcdef.png', $guardM[1], true),
+    'a list writes no address of a thing that is not of a kind a browser may follow or load (a type changed since it was saved): ' . json_encode($guardM[1], JSON_UNESCAPED_UNICODE));
+check(str_contains($guardOut, '>javascript:alert(document.domain)</') && str_contains($guardOut, 'wge-logo-link'), 'such an address is shown as words, not a link; the logo is there without a link');
+
 // The shared cases (fixtures/data.json), run by data-core.mjs too.
 $dataFixture = json_decode((string) file_get_contents(__DIR__ . '/fixtures/data.json'), true, 512, JSON_THROW_ON_ERROR);
 $fixtureData = Data::fromDeclaration(['version' => 1, 'types' => [$dataFixture['declared']]]);

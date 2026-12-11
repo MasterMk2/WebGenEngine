@@ -1,18 +1,23 @@
 <?php
 /**
- * A page of the site as it is measured (docs/design/classic-theme-import.md §1.4.3, §1.4.7): asked for
- * with ?wge_measure=1 and a nonce by the export screen's iframe, by a user who may export. That request
- * writes no page: it sends the frame on (302) to the same address with a mark of its own instead of the
- * nonce (?wge_frame=…), and gives a cookie for it (HttpOnly, two minutes). So the page's own address,
- * which its scripts read and copy (share buttons), has nothing that could be used again.
+ * A page of the site as it is measured (docs/design/classic-theme-import.md §1.4.3, §1.4.7). The export
+ * screen asks the server for the frame's address of a page (admin-ajax, its nonce, a user who may export:
+ * frame()): the page's address with a mark of its own (?wge_frame=…, for one request), and, in that
+ * answer, an HttpOnly cookie for it (two minutes). The iframe is opened at that address: nothing in the
+ * screen, nor in the page's own address (which its scripts read and copy, as share buttons do), could be
+ * used again. (Before, the iframe was opened with ?wge_measure=1 and a nonce, and sent on with a 302;
+ * that address measures nothing now.)
  *
  * The mark's request, with its cookie, is the measured page, once: the mark and the cookie are used up.
- * It is a visitor's from the moment WordPress asks who the user is (determine_current_user), with
- * nothing left of the measuring's arguments in what WordPress reads of the request, without the admin
- * bar and the edit links, not to be cached, and carries the section marks: HTML comments around
- * WordPress's output, which change nothing of how the page looks and tell WGE where the content, the
- * menus, the widgets and the logo are. A mark without its cookie (asked again, or never given) is
- * refused to a user who may export, never measured as them; to anyone else it is an ordinary page.
+ * It is a visitor's from the moment WordPress asks who the user is (determine_current_user, last of its
+ * filters), with nothing left of the measuring's arguments in what WordPress reads of the request,
+ * without the admin bar and the edit links, not to be cached, and carries the section marks: HTML
+ * comments around WordPress's output, which change nothing of how the page looks and tell WGE where the
+ * content, the menus, the widgets and the logo are. It says it was measured with a meta in its head and
+ * another at the end of its footer, each only while the user is none and has been none since the mark
+ * was used (set_current_user is watched): a page another plugin wrote for a user on the way is not
+ * taken. A mark without its cookie (asked again, or never given) is refused to a user who may export,
+ * never measured as them; to anyone else it is an ordinary page.
  *
  * Any other request (every visitor's) is left exactly as it was.
  *
@@ -28,22 +33,69 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class WGE_Exporter_Measure {
 
-	/** The nonce's action. */
-	const NONCE = 'wge_measure';
-	/** The frame's mark: the argument of the address the frame is sent on to, and its cookie's prefix. */
+	/** The frame's mark: the argument of the frame's address, and its cookie's prefix. */
 	const FRAME = 'wge_frame';
 	/** How long a frame's mark and cookie last, in seconds. */
 	const FRAME_LIFE = 120;
-	/** The measuring's arguments, never left in what WordPress reads of the measured page's request. */
+	/** The measuring's arguments (and the former ones), never left in what WordPress reads of the request. */
 	const ARGS = array( 'wge_measure', '_wpnonce', 'wge_frame' );
 
 	/** @var string|null The mark of the frame being measured, once its cookie is checked. */
 	private static $frame = null;
+	/** @var bool Whether the user was set to someone while the frame was measured. */
+	private static $spoiled = false;
+	/** @var bool Whether the page said, in its head, that it is measured. */
+	private static $headed = false;
 
 	/** Hooks, added when the plugin is loaded (before WordPress can ask who the user is). */
 	public static function hooks() {
-		add_filter( 'determine_current_user', array( __CLASS__, 'as_visitor' ), 1000 );
+		add_filter( 'determine_current_user', array( __CLASS__, 'as_visitor' ), PHP_INT_MAX );
+		add_action( 'set_current_user', array( __CLASS__, 'watch' ), PHP_INT_MAX );
 		add_action( 'init', array( __CLASS__, 'maybe_start' ), 1 );
+	}
+
+	/**
+	 * The frame's address of a page (the screen's request, checked: WGE_Exporter::ajax()): the page's
+	 * address with a mark for one request; the cookie that goes with it is set in this answer.
+	 *
+	 * @param string $url The page's address.
+	 * @return string
+	 */
+	public static function frame( $url ) {
+		$mark   = bin2hex( random_bytes( 16 ) );
+		$secret = bin2hex( random_bytes( 32 ) );
+		set_transient(
+			self::FRAME . '_' . $mark,
+			array(
+				'user'   => get_current_user_id(),
+				'secret' => hash( 'sha256', $secret ),
+			),
+			self::FRAME_LIFE
+		);
+		self::cookie( self::FRAME . '_' . $mark, $secret, time() + self::FRAME_LIFE );
+		return add_query_arg( self::FRAME, $mark, remove_query_arg( self::ARGS, $url ) );
+	}
+
+	/**
+	 * Hooked on set_current_user: while a frame is measured, a user set to anyone but none spoils the page
+	 * (another plugin decided the user again): it will not say it is measured.
+	 */
+	public static function watch() {
+		if ( null !== self::$frame && 0 !== get_current_user_id() ) {
+			self::$spoiled = true;
+		}
+	}
+
+	/**
+	 * Whether the page is still a visitor's, as it was when the mark was used.
+	 *
+	 * @return bool
+	 */
+	private static function visitor_all_along() {
+		if ( 0 !== get_current_user_id() ) {
+			self::$spoiled = true;
+		}
+		return ! self::$spoiled;
 	}
 
 	/**
@@ -60,62 +112,32 @@ class WGE_Exporter_Measure {
 		return self::claim( (int) $user_id ) ? 0 : $user_id;
 	}
 
-	/** Hooked on init: the measuring's first request sent on, a frame's request measured. */
+	/** Hooked on init: a frame's request measured. */
 	public static function maybe_start() {
-		if ( is_admin() || wp_doing_ajax() ) {
+		if ( is_admin() || wp_doing_ajax() || ! isset( $_GET[ self::FRAME ] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 			return;
 		}
-		if ( isset( $_GET[ self::FRAME ] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			if ( null === self::$frame ) {
-				// The user was set before this plugin could say (a plugin's own wp_set_current_user()):
-				// checked here, and the user set to none.
-				$user = get_current_user_id();
-				if ( $user && self::frame_request() && self::claim( $user ) ) {
-					wp_set_current_user( 0 );
-				} elseif ( $user && WGE_Exporter::allowed() ) {
-					self::refuse();
-				} else {
-					return;
-				}
+		if ( null === self::$frame ) {
+			// The user was set before this plugin could say (a plugin's own wp_set_current_user()):
+			// checked here, and the user set to none.
+			$user = get_current_user_id();
+			if ( $user && self::frame_request() && self::claim( $user ) ) {
+				wp_set_current_user( 0 );
+			} elseif ( $user && WGE_Exporter::allowed() ) {
+				self::refuse();
+			} else {
+				return;
 			}
-			// From here the page is written as a visitor sees it (what a classic theme's conversion wants),
-			// with nothing of the signed-in administrator (their nonces, log-out and admin links, private
-			// posts), and without the measuring's own arguments (so that the page's links to itself, such
-			// as its page links, carry nothing of them on).
-			self::forget();
-			self::start();
-			return;
+		} elseif ( 0 !== get_current_user_id() ) {
+			// Set to someone between the mark's use and init: not measured as them.
+			self::$spoiled = true;
 		}
-		if ( ! isset( $_GET['wge_measure'], $_GET['_wpnonce'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			return;
-		}
-		$nonce = sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		if ( ! is_string( $nonce ) || ! wp_verify_nonce( $nonce, self::NONCE ) || ! WGE_Exporter::allowed() ) {
-			return;
-		}
-		self::send_on();
-	}
-
-	/** The measuring's first request, checked: the frame sent on to the page's address with a mark. */
-	private static function send_on() {
-		$mark   = bin2hex( random_bytes( 16 ) );
-		$secret = bin2hex( random_bytes( 32 ) );
-		set_transient(
-			self::FRAME . '_' . $mark,
-			array(
-				'user'   => get_current_user_id(),
-				'secret' => hash( 'sha256', $secret ),
-			),
-			self::FRAME_LIFE
-		);
-		$uri   = isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : '/'; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
-		$parts = explode( '?', $uri, 2 );
-		$query = isset( $parts[1] ) ? self::without( $parts[1], self::ARGS ) : '';
-		self::cookie( self::FRAME . '_' . $mark, $secret, time() + self::FRAME_LIFE );
-		nocache_headers();
-		header( 'Cache-Control: no-store, no-cache, must-revalidate, max-age=0, private' );
-		wp_safe_redirect( $parts[0] . '?' . ( '' === $query ? '' : $query . '&' ) . self::FRAME . '=' . $mark, 302 );
-		exit;
+		// From here the page is written as a visitor sees it (what a classic theme's conversion wants), with
+		// nothing of the signed-in administrator (their nonces, log-out and admin links, private posts),
+		// and without the measuring's own arguments (so that the page's links to itself, such as its page
+		// links, carry nothing of them on).
+		self::forget();
+		self::start();
 	}
 
 	/**
@@ -261,22 +283,6 @@ class WGE_Exporter_Measure {
 	}
 
 	/**
-	 * The address the export screen opens to measure a page.
-	 *
-	 * @param string $url The page's address.
-	 * @return string
-	 */
-	public static function url( $url ) {
-		return add_query_arg(
-			array(
-				'wge_measure' => '1',
-				'_wpnonce'    => wp_create_nonce( self::NONCE ),
-			),
-			$url
-		);
-	}
-
-	/**
 	 * A mark's argument as the marks allow it (letters, digits and _ . : # -, 100 at most), or ''.
 	 *
 	 * @param mixed $name A menu's location, a widget area's or a widget's id.
@@ -309,14 +315,28 @@ class WGE_Exporter_Measure {
 			},
 			PHP_INT_MAX
 		);
-		// For the export screen: the page was written in measuring (a page without this, such as the
-		// refusal of a mark without its cookie, is not measured).
+		// For the export screen: the page was written in measuring, as a visitor's, from its head to the end
+		// of its footer (the screen takes a page with both, and only then). Neither is written once the user
+		// was set to someone on the way (watch()); the end only after the head. A theme that does not call
+		// wp_footer() gives pages that are not measured.
 		add_action(
 			'wp_head',
 			static function () {
-				echo '<meta name="wge-measure" content="1">' . "\n";
+				if ( self::visitor_all_along() ) {
+					self::$headed = true;
+					echo '<meta name="wge-measure" content="1">' . "\n";
+				}
 			},
 			0
+		);
+		add_action(
+			'wp_footer',
+			static function () {
+				if ( self::$headed && self::visitor_all_along() ) {
+					echo '<meta name="wge-measure-end" content="1">' . "\n";
+				}
+			},
+			PHP_INT_MAX
 		);
 		/**
 		 * Whether a measured page carries the section marks (the plugin's tests measure a page without

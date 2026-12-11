@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { afterWords, changedText, checkLines, copiedText, deletable, describePlugin, disableCheck, importRefusal, originText, pagesLine, partsLine } from './plugins-core.mjs';
+import { afterWords, changedText, checkLines, copiedText, deletable, describePlugin, disableCheck, importRefusal, offTooText, originText, pagesLine, partsLine } from './plugins-core.mjs';
 
 test('a plugin that is off offers to be turned on with its rights', () => {
   const d = describePlugin({ state: 'off', permissions: [{ id: 'data-types', label: '…' }] });
@@ -59,6 +59,12 @@ test('a copy of WebGenEngine\'s own with other bytes is held: why, and how it co
 test('the line after a change', () => {
   assert.equal(changedText('出展', 'enable'), '「出展」を有効にしました。');
   assert.match(changedText('出展', 'disable'), /削除されていません/);
+});
+
+test('turning one off says the approvals it forgot (offToo, the review of #150): none, nothing', () => {
+  assert.equal(offTooText([]), '');
+  assert.equal(offTooText(undefined), '');
+  assert.equal(offTooText([{ id: 'zz-op', name: '運営者の部品' }, { id: 'b', name: 'B' }]), '名前が重なって止まっていたプラグイン「運営者の部品」「B」も無効にしました（ひとりでに有効にはなりません）。使うときは、一覧でもう一度有効にしてください。');
 });
 
 // ------------------------------------------------------------ plugins' parts and those added from a zip (nocode-plugins.md §4.4, §4.5)
