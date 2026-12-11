@@ -536,6 +536,34 @@ test('a sidebar whose name the site has: the next name, the layouts written so; 
   assert.ok(long.endsWith('…'));
 });
 
+test('L-1 (the review of E3b): a sidebar\'s name to show keeps nothing that turns, hides or brackets the words around it', async () => {
+  // As the server holds it (Plugins::wordsProblem, and no 「」 in an import's: Api::partLabelValid).
+  for (const [from, to] of [
+    ['\u{202E}ーバドイサ', 'ーバドイサ'], ['サ\u{200B}イド', 'サイド'], ['\u{0085}x', 'x'], ['サイド\u{2028}バー', 'サイド バー'], ['\u{2066}x\u{2069}', 'x'],
+    ['」を置き換えます「', '』を置き換えます『'], ['\u{FEFF}', 'サイドバー'], ['\u{2800}', 'サイドバー'], ['\u{00AD}ウィ\u{FE0F}ジェット\u{E0041}', 'ウィジェット'],
+  ]) assert.equal(core.partLabel(from), to, JSON.stringify(from));
+  // From the export: an area's name and a sidebar's aria-label with them. Neither the part's name to show
+  // nor the layouts' Aside (read aloud on the site) keeps them.
+  const checked = await sample();
+  const odd = (s) => `\u{202E}${s}\u{200B}\u{2066}」`;
+  for (const a of checked.widgets?.areas ?? []) a.name = odd(a.name ?? '');
+  for (const page of Object.values(checked.pages)) {
+    const walk = (n) => {
+      if (n?.attrs && typeof n.attrs['aria-label'] === 'string') n.attrs['aria-label'] = odd(n.attrs['aria-label']);
+      for (const k of n?.kids ?? []) walk(k);
+    };
+    walk(page.body);
+  }
+  const plan = planOf(checked);
+  const bad = /[\u{0080}-\u{009F}\u{061C}\u{200B}-\u{200F}\u{202A}-\u{202E}\u{2066}-\u{2069}\u{2028}\u{2029}\u{FEFF}]/u;
+  assert.ok(plan.drafts.sidebars.length > 0);
+  for (const s of plan.drafts.sidebars) assert.ok(!bad.test(s.label) && !/[「」]/.test(s.label), JSON.stringify(s.label));
+  for (const kind of ['post', 'posts', 'front']) {
+    const asides = [...plan.drafts[kind].matchAll(/aria-label="([^"]*)"/g)].map((m) => m[1]);
+    assert.ok(asides.length > 0 && asides.every((l) => !bad.test(l)), `${kind}: ${JSON.stringify(asides)}`);
+  }
+});
+
 test('what is written: as the check saw it, stopped when someone changed a part, a layout or a sidebar since', () => {
   const seen = [part('header', 'create', NONE), part('footer', 'replace', { state: 'draft', revision: 2 }, { confirm: true }), part('post', 'create', NONE), part('posts', 'create', NONE), side('sidebar', 'create', NONE)];
   const all = new Set(['header', 'footer', 'post', 'posts']);
@@ -716,10 +744,16 @@ test('I2: the server takes for these drafts only the parts the conversion makes 
   for (const risky of ['Html', 'Embed', 'Form', 'Field', 'Submit', 'Collection']) assert.ok(!inLayouts.has(risky), risky);
   const used = new Set();
   const usedInLayouts = new Set();
+  // And what the server holds of their attributes (the review of E3b, information): no slot, every
+  // picture the placeholder (WpContent::PLACEHOLDER), no name read aloud that turns or hides words.
+  const odd = [];
   const walkTypes = (n, into = used) => {
     if (n.type !== 'text' && n.type !== 'comment' && n.type !== 'document') into.add(n.type);
+    const p = n.props ?? {};
+    if ('slot' in p || (n.type === 'Image' && p.src !== 'sample/photo.svg') || (typeof p['aria-label'] === 'string' && /[\p{Cf}\u{0080}-\u{009F}\u{2028}\u{2029}]/u.test(p['aria-label']))) odd.push(`${n.type} ${JSON.stringify(p)}`);
     for (const k of n.children ?? []) walkTypes(k, into);
   };
+  assert.match(php, /WpContent::PLACEHOLDER/);
   const { cases } = JSON.parse(read('../source/fixtures/classic-theme/cases.json'));
   for (const c of cases) {
     const at = (f) => JSON.parse(read(`../source/fixtures/${c.dir}/${f}`));
@@ -735,4 +769,5 @@ test('I2: the server takes for these drafts only the parts the conversion makes 
   // those the conversion places by role only on pages the samples do not have).
   assert.ok(['Content', 'Aside', 'Part', 'PostList'].every((t) => usedInLayouts.has(t)), [...usedInLayouts].join(' '));
   assert.deepEqual([...usedInLayouts].filter((t) => !inLayouts.has(t)), []);
+  assert.deepEqual(odd, []);
 });

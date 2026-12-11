@@ -3625,8 +3625,9 @@ function showPartMeta(meta) {
 
 async function savePartMeta() {
   const label = $('page-title').value.trim();
-  if (!partsUi.core.labelOk(label)) {
-    status('共通パーツの名前は、1 行・40 文字以内で入力してください', 'error');
+  // (The name the part has already is taken as it is, as the server does: one made before the rule.)
+  if (!partsUi.core.labelOk(label, partMetaNow?.label ?? null)) {
+    status('共通パーツの名前は、1 行・40 文字以内で入力してください。書字方向を変える文字や表示されない文字は使えません', 'error');
     return;
   }
   const res = await postJson(`../api/pages/${pageId}/meta`, { label, slots: partMetaNow.slots });

@@ -475,25 +475,35 @@ final class Api
         return ['label' => $row === false ? Site::partName($pageId) : (string) $row['label'], 'slots' => is_array($slots) ? $slots : []];
     }
 
-    // A label of one line, 1–40 characters.
-    private static function partLabelOk(mixed $label): bool
+    /**
+     * A label of one line, 1–40 characters, holding to a plugin's words (Plugins::wordsProblem: nothing
+     * that turns or hides the words around it, no C1, no line separator, something to see; the review of
+     * E3b, L-1): the lists and the screens' sentences show it, and a sidebar's is read aloud on the site.
+     * `$kept`: the label the part has already, taken again as it is (one made before this rule).
+     */
+    private static function partLabelOk(mixed $label, ?string $kept = null): bool
     {
-        return is_string($label) && mb_check_encoding($label, 'UTF-8') && trim($label) !== '' && mb_strlen($label) <= self::MAX_PART_LABEL && preg_match('/[\x00-\x1f\x7f]/', $label) !== 1;
+        return is_string($label) && mb_check_encoding($label, 'UTF-8') && trim($label) !== '' && mb_strlen($label) <= self::MAX_PART_LABEL && preg_match('/[\x00-\x1f\x7f]/', $label) !== 1
+            && ($label === $kept || Plugins::wordsProblem($label) === null);
     }
 
-    /** {label, slots?}: a label, and the slots' names (each a name a source writes, once) with theirs. */
-    private function checkPartMeta(mixed $meta): ?array
+    /**
+     * {label, slots?}: a label, and the slots' names (each a name a source writes, once) with theirs.
+     * `$kept`: the part's names now (partMetaOf), whose labels are taken again as they are.
+     */
+    private function checkPartMeta(mixed $meta, ?array $kept = null): ?array
     {
-        if (!is_array($meta) || !self::partLabelOk($meta['label'] ?? null) || array_diff(array_keys($meta), ['label', 'slots']) !== []) {
+        if (!is_array($meta) || !self::partLabelOk($meta['label'] ?? null, $kept['label'] ?? null) || array_diff(array_keys($meta), ['label', 'slots']) !== []) {
             return self::reply(422, ['ok' => false, 'reason' => 'invalid', 'field' => 'label']);
         }
+        $keptSlots = array_column($kept['slots'] ?? [], 'label', 'name');
         $slots = $meta['slots'] ?? [];
         $names = [];
         $ok = is_array($slots) && array_is_list($slots) && count($slots) <= self::MAX_PART_SLOTS;
         foreach ($ok ? $slots : [] as $s) {
             $name = is_array($s) ? ($s['name'] ?? null) : null;
             // A slot's name as a source writes it (an ident, SourceFormat::IDENT and MAX_IDENT).
-            if (!is_array($s) || count($s) !== 2 || !is_string($name) || strlen($name) > SourceFormat::MAX_IDENT || preg_match(SourceFormat::IDENT, $name) !== 1 || isset($names[$name]) || !self::partLabelOk($s['label'] ?? null)) {
+            if (!is_array($s) || count($s) !== 2 || !is_string($name) || strlen($name) > SourceFormat::MAX_IDENT || preg_match(SourceFormat::IDENT, $name) !== 1 || isset($names[$name]) || !self::partLabelOk($s['label'] ?? null, is_string($keptSlots[$name] ?? null) ? $keptSlots[$name] : null)) {
                 $ok = false;
                 break;
             }
@@ -540,7 +550,8 @@ final class Api
     // Opened again, as it is; the names given then are not taken (POST …/meta changes them).
     private function loadPart(PageStore $store, string $pageId, string $source, mixed $meta): array
     {
-        if ($meta !== null && ($problem = $this->checkPartMeta($meta)) !== null) {
+        // (A part opened again keeps its names: those sent are checked against them, as POST …/meta does.)
+        if ($meta !== null && ($problem = $this->checkPartMeta($meta, $this->isLoaded($pageId) ? $this->partMetaOf($pageId) : null)) !== null) {
             return $problem;
         }
         // A plugin that is on has a part of that name (nocode-plugins.md §4.2): pages naming it mean
@@ -568,7 +579,7 @@ final class Api
         if ($this->isDeleted($pageId)) {
             throw new PageDeleted("page {$pageId} is deleted");
         }
-        if (($problem = $this->checkPartMeta($input)) !== null) {
+        if (($problem = $this->checkPartMeta($input, $this->partMetaOf($pageId))) !== null) {
             return $problem;
         }
         $this->setPartMeta($pageId, $input['label'], $input['slots'] ?? []);
@@ -3277,10 +3288,14 @@ final class Api
         return $plugin === null ? null : ['part-plugin', 'ソースでの名前「' . Site::partName($pageId) . '」は、プラグイン「' . $plugin['pluginName'] . '」の共通パーツが使っています。'];
     }
 
-    /** Whether $label may be a part's name to show (one line, 1–40 characters). */
+    /**
+     * Whether $label may be the name to show of a part an import makes (a classic theme's sidebar, read
+     * from someone else's export): a part's (partLabelOk, none kept), and none of the brackets the screens
+     * put a part's name in (「共通パーツ「…」」), so that it cannot close them and say more (the review of E3b, L-1).
+     */
     public static function partLabelValid(mixed $label): bool
     {
-        return self::partLabelOk($label);
+        return self::partLabelOk($label) && preg_match('/[「」]/u', (string) $label) !== 1;
     }
 
     /**

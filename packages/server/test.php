@@ -3400,6 +3400,19 @@ check($status === 200 && ($reply['meta'] ?? null) === ['label' => 'スタッフ�
 [$status, $reply] = $pc('/api/pages/part-staff-card/meta', ['label' => 'スタッフのカード', 'slots' => $pcSlots]);
 check($status === 200 && ($reply['meta']['label'] ?? null) === 'スタッフのカード', 'its names are changed');
 check(($pc('/api/pages/part-staff-card/meta', ['label' => 'x', 'slots' => [['name' => 'A', 'label' => 'a']]])[1]['field'] ?? null) === 'slots', 'a slot\'s name is one a source writes');
+// The names to show hold to a plugin's words (Plugins::wordsProblem; the review of E3b, L-1): nothing that
+// turns or hides the words around it, no C1, no line separator, something to see. A name the part has
+// already (kept from before this rule) is taken again as it is, so that its slots can still be renamed.
+foreach (["\u{202E}カード", "カ\u{200B}ード", "\u{0085}カード", "カ\u{2028}ード", "\u{2066}カード\u{2069}", "\u{FEFF}", "\u{2800}"] as $pcBad) {
+    check(($pc('/api/pages/part-staff-card/meta', ['label' => $pcBad, 'slots' => $pcSlots])[1]['field'] ?? null) === 'label', 'a name to show ' . json_encode($pcBad) . ' is refused');
+}
+check(($pc('/api/pages/part-staff-card/meta', ['label' => 'スタッフのカード', 'slots' => [['name' => 'photo', 'label' => "写\u{202E}真"]]])[1]['field'] ?? null) === 'slots', 'a slot\'s name to show too');
+check(($pc('/api/pages/part-new/load', ['initialSource' => "<Text>x</Text>\n", 'meta' => ['label' => "\u{202E}新しい"]])[1]['field'] ?? null) === 'label', 'and a new part\'s');
+$pcDb->prepare('UPDATE part_meta SET label = ?, slots = ? WHERE id = ?')->execute(["\u{202E}前からの名前", json_encode([['name' => 'photo', 'label' => "写\u{200B}真"]], JSON_UNESCAPED_UNICODE), 'part-staff-card']);
+[$status, $reply] = $pc('/api/pages/part-staff-card/meta', ['label' => "\u{202E}前からの名前", 'slots' => [['name' => 'photo', 'label' => "写\u{200B}真"], ['name' => 'name', 'label' => '名前']]]);
+check($status === 200 && ($reply['meta']['label'] ?? null) === "\u{202E}前からの名前", 'names kept from before are taken again as they are: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+check(($pc('/api/pages/part-staff-card/meta', ['label' => "\u{202E}前からの名前", 'slots' => [['name' => 'name', 'label' => "写\u{200B}真"]]])[1]['field'] ?? null) === 'slots', 'a slot\'s kept name is its own slot\'s only');
+check($pc('/api/pages/part-staff-card/meta', ['label' => 'スタッフのカード', 'slots' => $pcSlots])[0] === 200, 'and changed to a name of the rule');
 check($pcRefused($pc('/api/pages/part-staff-card/draft', ['source' => "<Heading level=\"1\">題</Heading>\n", 'baseRevision' => 0]), 'part-heading1', 1, 1) && $pcRevision('part-staff-card') === 0, 'a draft against the rules is not saved');
 [$status, $reply] = $pcApi->handle('GET', '/api/pages', '', $json);
 check(!in_array('part-staff-card', array_column($reply['pages'], 'id'), true) && ($reply['userParts'][0]['id'] ?? null) === 'part-staff-card' && $reply['userParts'][0]['published'] === false && $reply['userParts'][0]['uses'] === 0, 'it is listed apart from the pages, not published, used by none');

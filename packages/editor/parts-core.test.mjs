@@ -106,6 +106,11 @@ test('names a source writes, from what people read', () => {
   assert.equal(labelOk(''), false);
   assert.equal(labelOk('a'.repeat(41)), false);
   assert.equal(labelOk('a\nb'), false);
+  // As the server holds it (Api::partLabelOk, Plugins::wordsProblem; the review of E3b, L-1): nothing
+  // that turns or hides the words around it, something to see; the name the part has already, as it is.
+  for (const bad of ['\u{202E}カード', 'カ\u{200B}ード', '\u{0085}カード', 'カ\u{2028}ード', '\u{2066}カード\u{2069}', '\u{FEFF}', '\u{2800}', '\u{3000}']) assert.equal(labelOk(bad), false, JSON.stringify(bad));
+  assert.equal(labelOk('\u{202E}前からの名前', '\u{202E}前からの名前'), true);
+  assert.equal(labelOk('「お知らせ」の枠'), true);
 });
 
 test('a block with a part, a form or a first heading cannot be a part, as the server says', () => {

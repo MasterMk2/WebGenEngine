@@ -13,7 +13,7 @@
 // directory. Reading is through read(start, end) → Uint8Array, so that a File is read a slice at a
 // time on the page and a Buffer in the tests.
 
-import { inferClassicTheme } from './classic-theme-core.mjs';
+import { inferClassicTheme, plainLabel } from './classic-theme-core.mjs';
 import { previewFailed } from './preview-core.mjs';
 import { checkEntries, checkExport, LIMITS, shownName } from './wp-export-core.mjs';
 
@@ -325,9 +325,13 @@ const UNMEASURED = {
 };
 const PAGE_KINDS = ['front', 'single', 'page', 'list'];
 
-/** A sidebar's name to show, as a part's (one line, 40 characters at most; Api::partLabelOk). */
+/**
+ * A sidebar's name to show, as the server takes an import's (Api::partLabelValid): one line, 40
+ * characters at most, nothing that turns or hides the words around it, and none of the brackets the
+ * screens put a part's name in (plainLabel; the review of E3b, L-1).
+ */
 export function partLabel(title) {
-  const line = String(title ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim();
+  const line = plainLabel(title).replace(/\s+/gu, ' ').trim();
   const words = [...line];
   return words.length === 0 ? 'サイドバー' : words.length > 40 ? `${words.slice(0, 39).join('')}…` : line;
 }

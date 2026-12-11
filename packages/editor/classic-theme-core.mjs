@@ -222,6 +222,21 @@ export function headingLook(level, { ground, start, under }) {
 const CONTROL = /[\u0000-\u001f\u007f]/g;
 const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 /** Measured words as the source keeps them: no control characters or lone surrogates, one space for a run. */
+// What turns or hides the words around it (as the server's Plugins::SPOOF and HIDDEN: bidi controls, C1,
+// line separators; format characters, variation selectors, fillers), never in a name to show.
+const SPOOF = /[\u{0080}-\u{009F}\u{061C}\u{200E}\u{200F}\u{202A}-\u{202E}\u{2066}-\u{2069}\u{2028}\u{2029}\u{FFF9}-\u{FFFB}]/gu;
+const HIDDEN = /[\p{Cf}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u{180B}-\u{180D}\u{180F}\u{034F}\u{115F}\u{1160}\u{3164}\u{FFA0}\u{17B4}\u{17B5}]/gu;
+
+/**
+ * A name read from the export (a sidebar's aria-label or its area's name) made fit to show and to read
+ * aloud (the review of E3b, L-1): what turns or hides the words around it taken out, the brackets the
+ * screens put a part's name in (「」) made 『』, one line. '' when nothing to see is left.
+ */
+export function plainLabel(v) {
+  const line = cleanWords(String(v ?? '').replace(SPOOF, ' ').replace(HIDDEN, '').replace(/[「」]/gu, (c) => (c === '「' ? '『' : '』')));
+  return /[\p{L}\p{N}\p{P}\p{S}]/u.test(line.replace(/\u{2800}/gu, '')) ? line : '';
+}
+
 export function cleanWords(v) {
   return String(v ?? '').replace(LONE, '\ufffd').replace(CONTROL, ' ').replace(/[ \t\r\n]+/g, ' ').trim();
 }
@@ -1551,7 +1566,8 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   const sidebars = [];
   for (const [p, sb] of sidebarAt) {
     if (sb === null) continue;
-    const label = cleanWords(sb.node?.attrs['aria-label'] ?? '') || cleanWords((widgets?.areas ?? []).find((a) => a.id === sb.area)?.name ?? '') || 'サイドバー';
+    // Its name: the part's name to show and its Aside's aria-label (plainLabel: nothing that turns or hides words).
+    const label = plainLabel(sb.node?.attrs['aria-label'] ?? '') || plainLabel((widgets?.areas ?? []).find((a) => a.id === sb.area)?.name ?? '') || 'サイドバー';
     const known = sidebarParts.get(sb.key);
     const before = snapshot(p);
     const conv = converter(p, 'sidebar');
