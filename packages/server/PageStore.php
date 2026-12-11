@@ -27,10 +27,11 @@ final class PageStore
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
 
-    // Opens (and creates when missing) the database. Times are milliseconds, as in JS.
+    // Opens (and creates when missing) the database. Times are milliseconds, as in JS. The entries
+    // open the site's through Db::open, which comes here.
     public static function openDatabase(string $dsn): PDO
     {
-        $db = new PDO($dsn, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $db = Db::connect($dsn);
         $db->exec('PRAGMA foreign_keys = ON');
         $db->exec('CREATE TABLE IF NOT EXISTS pages (
             id TEXT PRIMARY KEY,
@@ -617,5 +618,57 @@ final class Reviews
         $stmt->execute($params);
         $v = $stmt->fetchColumn();
         return $v === false ? null : $v;
+    }
+}
+
+/**
+ * Where WebGenEngine opens its databases (docs/design/mysql.md §6, PR 2): every PDO it makes is made
+ * here. Kept in this file, beside the pages' tables PageStore::openDatabase makes, so that every entry
+ * and test that reads PageStore has it (as Reviews). SQLite only for now: a database named in
+ * settings.php ("database": MySQL or MariaDB, requirements D13) is refused by this version, until the
+ * MySQL layer is in (mysql.md §6, PR 4).
+ */
+final class Db
+{
+    /**
+     * How long a write waits for another's (ms) where the entries open the site's database: the
+     * built-in server may run several workers (PHP_CLI_SERVER_WORKERS), and the web server several
+     * requests at once.
+     */
+    public const BUSY_MS = 5000;
+
+    /** A PDO on $dsn, its errors thrown; nothing else set (a backup's copy is opened so, Backups). */
+    public static function connect(string $dsn): PDO
+    {
+        return new PDO($dsn, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    }
+
+    /**
+     * The site's database in $dataDir: wge.sqlite, made when missing, opened as PageStore::openDatabase
+     * opens it (foreign keys on, the pages' tables), waiting $busyMs for another's write (null: as
+     * SQLite does by itself, not waiting; the development router and a new edition's database).
+     * $database is settings.php's "database"; only null is taken (databaseProblem).
+     */
+    public static function open(string $dataDir, mixed $database = null, ?int $busyMs = self::BUSY_MS): PDO
+    {
+        $problem = self::databaseProblem($database);
+        if ($problem !== null) {
+            throw new \InvalidArgumentException($problem);
+        }
+        $db = PageStore::openDatabase('sqlite:' . $dataDir . '/wge.sqlite');
+        if ($busyMs !== null) {
+            $db->exec('PRAGMA busy_timeout = ' . $busyMs);
+        }
+        return $db;
+    }
+
+    /**
+     * Why settings.php's "database" cannot be used, or null when it can: null (or none) keeps the data
+     * in SQLite. Never says what it holds (a password may be in it).
+     */
+    public static function databaseProblem(mixed $database): ?string
+    {
+        return $database === null ? null
+            : 'settings.php: database (MySQL or MariaDB) cannot be used by this version of WebGenEngine yet; leave it out, or null, to keep the data in SQLite (docs/design/mysql.md)';
     }
 }

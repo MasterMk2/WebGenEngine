@@ -386,7 +386,7 @@ final class Backups
         if ($this->manifest($id) === null || !is_file($file)) {
             throw new \RuntimeException('no finished backup ' . $id);
         }
-        $check = new PDO('sqlite:' . $file, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $check = Db::connect('sqlite:' . $file);
         $ok = $check->query('PRAGMA quick_check')->fetchColumn();
         $check = null;
         if ($ok !== 'ok') {
@@ -496,7 +496,7 @@ final class Backups
         $journal = (string) $this->db->query('PRAGMA journal_mode')->fetchColumn();
         $objects = $this->db->query("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type DESC, rowid")->fetchAll(PDO::FETCH_ASSOC);
         $tables = [];
-        $copy = new PDO('sqlite:' . $file, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $copy = Db::connect('sqlite:' . $file);
         foreach ($objects as $o) {
             if (in_array($o['tbl_name'], self::NOT_COPIED, true) || !in_array($o['type'], ['table', 'index'], true)) {
                 continue;
@@ -529,7 +529,7 @@ final class Backups
             $this->db->exec('DETACH DATABASE wgebk');
             $this->db->exec('PRAGMA foreign_keys = ' . ($keys === 1 ? 'ON' : 'OFF'));
         }
-        $copy = new PDO('sqlite:' . $file, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $copy = Db::connect('sqlite:' . $file);
         $ok = $copy->query('PRAGMA quick_check')->fetchColumn();
         foreach ($counts as $table => $n) {
             if ((int) $copy->query('SELECT COUNT(*) FROM ' . self::quote($table))->fetchColumn() !== $n) {

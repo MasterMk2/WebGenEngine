@@ -117,10 +117,10 @@ use WebGenEngine\Server\Editions;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\DataError;
+use WebGenEngine\Server\Db;
 use WebGenEngine\Server\Front;
 use WebGenEngine\Server\MovedPages;
 use WebGenEngine\Server\Redirects;
-use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\PrivateView;
 use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Site;
@@ -237,10 +237,7 @@ $openDatabase = static function (string $dir): PDO {
     if (isset($open[$dir])) {
         return $open[$dir];
     }
-    $db = PageStore::openDatabase('sqlite:' . $dir . '/wge.sqlite');
-    // The built-in server may run several workers (PHP_CLI_SERVER_WORKERS); they wait for each other's writes.
-    $db->exec('PRAGMA busy_timeout = 5000');
-    return $open[$dir] = $db;
+    return $open[$dir] = Db::open($dir);
 };
 $db = $openDatabase($data);
 

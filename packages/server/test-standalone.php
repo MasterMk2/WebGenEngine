@@ -809,6 +809,29 @@ check($code === 0 && str_contains($out, 'taken off') && !$made->hasSecondFactor(
 check($code === 1 && str_contains($err, 'no one'), 'not for a name that is no one\'s');
 $made = null;
 
+// settings.php's database (docs/design/mysql.md §6, PR 2): MySQL or MariaDB is refused by this version,
+// before anything is made in the data folder; none, or null, keeps the data in SQLite as before.
+$dbKit = $site . '-db-kit';
+$runKit = static function (string $database) use ($dbKit): array {
+    removeTree($dbKit);
+    mkdir($dbKit . '/site', 0777, true);
+    file_put_contents($dbKit . '/settings.php', "<?php\nreturn ['siteDir' => __DIR__ . '/site', 'data' => 'data'{$database}];\n");
+    $inherited = array_diff_key(getenv(), ['WGE_DATA' => 1, 'WGE_SITE_DIR' => 1]);
+    $code = 'define("WGE_HOME", ' . var_export($dbKit, true) . '); require ' . var_export(__DIR__ . '/standalone-entry.php', true) . ';';
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-r', $code, '--', '--rebuild'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $inherited);
+    fclose($pipes[0]);
+    $out = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    return [proc_close($proc), $out, $err, is_file($dbKit . '/data/wge.sqlite')];
+};
+[$code, $out, $err, $dbMade] = $runKit('');
+check($code === 0 && str_contains($out, 'wrote 0') && $dbMade, 'settings.php without a database: the data in SQLite, as before (' . trim($err) . ')');
+[$code, $out, , $dbMade] = $runKit(", 'database' => null");
+check($code === 0 && str_contains($out, 'wrote 0') && $dbMade, 'settings.php with database null: the same');
+[$code, , $err, $dbMade] = $runKit(", 'database' => ['driver' => 'mysql', 'host' => 'localhost', 'name' => 'example_wge', 'user' => 'example_wge', 'password' => 'change-me']");
+check($code === 1 && str_contains($err, 'database') && !str_contains($err, 'change-me') && !$dbMade, 'settings.php naming MySQL: refused by this version, the password not said, no wge.sqlite made (' . trim($err) . ')');
+removeTree($dbKit);
+
 // ------------------------------------------------- part 15: the second step of signing in (standalone.md §10)
 
 // RFC 6238 appendix B (SHA-1, 8 digits), and the 6 digits the apps show; RFC 4648's base32.
