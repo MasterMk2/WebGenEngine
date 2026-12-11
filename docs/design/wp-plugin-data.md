@@ -1024,7 +1024,11 @@ P0（main）─┬─ D2a ── D2b ─┐
   - 条件つきの表示のプラグイン（Conditional Fields for Contact Form 7）が条件をどこに持つか
 - ACF
   - PRO の 4 種類（`repeater`・`flexible_content`・`gallery`・`clone`）の保存の形と、表示の条件の `options_page`・`block` は、派生の Secure Custom Fields で確かめたもの
-  - `true_false` の `1`/`0`、`time_picker` の `H:i:s`、`password`・`wysiwyg`・`text` などが入力のまま入ることは推測 → 6.8.13 で確かめた。商品 1 件を ACF の編集の画面（ブロックエディタの下のメタボックス）で保存し直し、postmeta を読んだ：`true_false` は `1`、`time_picker` は `10:00:00`（`H:i:s`）、`date_picker` は `20261212`（`Ymd`）、`date_time_picker` は `2026-12-12 09:30:00`、`text`・`password`・`email`・`url`・`color_picker`・`select`・`radio`・`button_group`・`number`・`range` は入力のまま、`checkbox`・`link` は直列化した配列、`post_object`・`image` は id の文字列、`page_link` はアドレスの文字列（アーカイブなら一覧のアドレス）、1 つの `taxonomy`（選択）は id の文字列（`update_field()` に配列を渡すと直列化した配列になるが、画面で保存すると `6`）。画面で保存すると、`textarea` の改行は `\r\n` になり、`wysiwyg` は `<p>` の無い形（`<strong>…</strong>の説明です。`）になる。`true_false` の `0` は画面では見ていない（`update_field( false )` で入れた件だけ）。これらは WXR の postmeta にそのまま入り、WGE はそれぞれ「はい」・「10:00」・「2026-12-12」・「2026-12-12 09:30」・改行 `\n`・文字（`<p>` の有り無しどちらも）にした
+  - `true_false` の `1`/`0`、`time_picker` の `H:i:s`、`password`・`wysiwyg`・`text` などが入力のまま入ることは推測 → 6.8.13 で一部を確かめた（2026-12-12）。`update_field()` で値を入れた商品 1 件を、ACF の編集の画面（ブロックエディタの下のメタボックス）で何も変えずに保存し直し、前と後の postmeta を比べた。画面は自分の欄に今の値を描き、送られたものを保存するので、保存し直した値は「画面が書く形」になる。ただし日付・日時・時刻のピッカーは操作していない
+    - 画面が書き換えたもの：1 つの `taxonomy`（選択）は id の文字列 `6`（`update_field()` に配列を渡したときは直列化した配列）、`textarea` の改行は `\r\n`、`wysiwyg` は `<p>` の無い形（`<strong>…</strong>の説明です。`）
+    - 入れた形のまま保たれたもの（画面が同じ形で書き戻した）：`true_false` の `1`、`time_picker` の `10:00:00`（`H:i:s`）、`date_picker` の `20261212`（`Ymd`）、`date_time_picker` の `2026-12-12 09:30:00`、`text`・`password`・`email`・`url`・`color_picker`・`select`・`radio`・`button_group`・`number`・`range` の文字、`checkbox`・`link` の直列化した配列、`post_object`・`image` の id の文字列、`page_link` のアドレスの文字列（アーカイブなら一覧のアドレス）
+    - 見ていないもの：ピッカーで選んだときの形、画面で外した `true_false` の `0`（`update_field( false )` で入れた件は空の文字になり、WGE の件ではその項目が無くなる）
+    - これらは WXR の postmeta にそのまま入り、WGE はそれぞれ「はい」・「10:00」・「2026-12-12」・「2026-12-12 09:30」・改行 `\n`・文字（`<p>` の有り無しどちらも）にした
   - 表示の条件の 21 種類のうち 17 種類の `param` の名前は、ファイルの名前からの推定
   - `flexible_content` の `layouts` が、書き出しで配列かキーつきのオブジェクトか（PRO の種類なので手元で書き出せず、未）。無料版の `choices` は、`acf.json` でキーつきのオブジェクト（`{"s":"小","m":"中","l":"大"}`、数字のキーでも `{"250":"250ml","500":"500ml"}`）だった（2026-12-12）
   - PRO の Datastore（6.8.1 から、試験的で任意）を有効にしたサイトでは、`名前`・`_名前` の組が残るか
@@ -1289,7 +1293,7 @@ WordPress
 
 - 実物の ACF の書き出しと WXR（移行用プラグイン #138 の今の書き出しで、ACF の無料版のグループと値を持つ WordPress から）。§6 の手元の Docker の WordPress での通しの試験は D3b のあと → 2026-12-12 に確かめた（B16。ACF 6.8.13。classic-theme-import.md §3.12）：ACF で作った投稿タイプ `product` の 2 件が WXR（15 個に分けたうちの 1 つ）に入り、値は `名前`・`_名前`（フィールドのキー）の組の postmeta で入る。WGE の画面で選ぶと、データの種類「商品」・下書きの件 2 件・一覧のページ（`/products/`）・記事の表ができた
 - `acf.json` の `postTypes`・`taxonomies` の形（`post_type`・`labels.name`・`has_archive`・`has_archive_slug`・`taxonomy`）は ACF のソースの記憶による → 6.8.13 の書き出しで確かめた：`postTypes` の 1 件は `key`・`title`・`post_type`・`labels`（`name`・`singular_name`）・`public`・`has_archive`（真偽）・`has_archive_slug`・`taxonomies`・`supports`・`rewrite`・`can_export` など。`taxonomies` の 1 件は `key`・`title`・`taxonomy`・`object_type`・`labels`・`hierarchical`・`public` など。どちらも ACF の画面の書き出しと同じ `acf_prepare_internal_post_type_for_export()` の形
-- ACF の値の保存の形（§8.2 のまま）。`number` の `step` が空のときにブラウザが整数しか受けないこと、`page_link` がアーカイブのアドレスを文字で持つこと、1 つの `taxonomy` が id の文字列で入ること → 後の 2 つは確かめた（§8.2 の行）。`page_link` の値は旧サイトのアドレスのまま件に入る（classic-theme-import.md §3.12 の見つけたことの 4）。`number` の `step` が空のときのブラウザは見ていない（値は `480` で、整数だけ）
+- ACF の値の保存の形（§8.2 のまま）。`number` の `step` が空のときにブラウザが整数しか受けないこと、`page_link` がアーカイブのアドレスを文字で持つこと、1 つの `taxonomy` が id の文字列で入ること → 1 つの `taxonomy` は画面が id の文字列で書くことを確かめた。`page_link` は、入れたアーカイブのアドレスの文字を画面がそのまま書き戻した（§8.2 の行。どちらも画面で選び直してはいない）。`page_link` の値は旧サイトのアドレスのまま件に入る（classic-theme-import.md §3.12 の見つけたことの 4）。`number` の `step` が空のときのブラウザは見ていない（値は `480` で、整数だけ）
 - WordPress の `maybe_serialize` の二重の直列化（§9.6 の 3）
 - 注意の印の語の取りこぼし・誤検知の割合（実在のサイトでは試していない。合成の見本と語の試験だけ）
 - 上限いっぱいの `acf.json` での時間
