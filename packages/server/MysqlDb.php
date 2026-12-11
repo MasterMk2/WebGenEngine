@@ -808,11 +808,11 @@ final class MysqlDb extends PDO
      * The server's error number in a database's words as PDO gives them: "[2002]" as a connection
      * says it, "SQLSTATE[42000]: Syntax error or access violation: 1142 …" as a statement does (the
      * number after SQLSTATE's class, whatever its words; never SQLSTATE's five characters), and
-     * "the database refused it (error 1045)" as WebGenEngine's records say it (Db::errorShown); 0 for none.
+     * "database server error 1045" as WebGenEngine's records say it (Db::errorShown); 0 for none.
      */
     public static function errorNumberIn(string $words): int
     {
-        if (preg_match('/(?<!SQLSTATE)\[(\d{4,5})\]|SQLSTATE\[[0-9A-Z]{5}\]: [^:\n]*: (\d{4,5})\b|refused it \(error (\d{4,5})\)/', $words, $m) !== 1) {
+        if (preg_match('/(?<!SQLSTATE)\[(\d{4,5})\]|SQLSTATE\[[0-9A-Z]{5}\]: [^:\n]*: (\d{4,5})\b|database server error (\d{4,5})\b/', $words, $m) !== 1) {
             return 0;
         }
         foreach ([1, 2, 3] as $group) {

@@ -254,9 +254,13 @@ foreach (['not a list' => 'yes', 'a key it does not know' => ['ca' => '/x.pem', 
 // 6. What goes into a record (cron's report, the update's history, an import's reason): a server's
 //    error by its number alone, never its words (they name the user and the host); SQLite's as they are.
 $shown = static fn (string $words): string => method_exists(Db::class, 'errorShown') ? Db::errorShown($words) : $words;
-check($shown("SQLSTATE[HY000] [1045] Access denied for user 'wge_user'@'db.example.com' (using password: YES)") === 'the database refused it (error 1045)'
-    && $shown("SQLSTATE[42000]: Syntax error or access violation: 1142 SELECT command denied to user 'wge_user'@'web.example.com' for table 'wge_pages'") === 'the database refused it (error 1142)'
+check($shown("SQLSTATE[HY000] [1045] Access denied for user 'wge_user'@'db.example.com' (using password: YES)") === 'database server error 1045'
+    && $shown("SQLSTATE[42000]: Syntax error or access violation: 1142 SELECT command denied to user 'wge_user'@'web.example.com' for table 'wge_pages'") === 'database server error 1142'
     && $shown('SQLSTATE[HY000]: General error: 5 database is locked') === 'SQLSTATE[HY000]: General error: 5 database is locked', 'low 6: a server\'s error said by its number alone, never the user nor the host; SQLite\'s words kept');
+// An import's reason, as an update's self-check reads it (Backups::importRows → Updates::fillCheck →
+// serverWouldNot): said once, its number still read.
+$reason = 'nothing put in; the database refused it (' . $shown('SQLSTATE[HY000] [1040] Too many connections') . ')';
+check($reason === 'nothing put in; the database refused it (database server error 1040)' && MysqlDb::errorNumberIn($reason) === 1040, 'low 6: an import\'s reason says the server\'s error once, and its number is still read: ' . $reason);
 // … and every record an error's words go into says them so: cron's report (the update's, the rewrite's,
 // publishing's and the backups'), an import's or export's reason.
 $recorded = [
@@ -905,6 +909,8 @@ if (!is_string($given) || $given === '') {
     $backslash = thrown(static fn () => $db->query("SELECT 'x\\' AS v")->fetchColumn());
     $odd = "a'b\\c\\";
     check($backslash === null && $db->query("SELECT 'x\\' AS v")->fetchColumn() === 'x\\' && $db->quote($odd) === "'a''b\\c\\'" && $db->query('SELECT ' . $db->quote($odd) . ' AS v')->fetchColumn() === $odd, 'low 2: a backslash is a character in a string, as in SQLite; quote() doubles the quote: ' . json_encode([$backslash, $db->quote($odd)]));
+    // LIKE with no ESCAPE has no escape, as SQLite's: "a\b" matches itself (with "\" as the escape it would not).
+    check((int) $db->query("SELECT 'a\\b' LIKE 'a\\b' AS v")->fetchColumn() === 1, 'low 2: LIKE has no escape but the one ESCAPE names, as in SQLite');
     $opened = (new \ReflectionMethod(MysqlDb::class, 'options'))->invoke(null, $settings);
     check(($opened[PDO::MYSQL_ATTR_MULTI_STATEMENTS] ?? null) === false && ($opened[PDO::ATTR_TIMEOUT] ?? null) === MysqlDb::CONNECT_SECONDS, 'low 3, 4: the connection takes one statement a string, and connecting is bounded');
     $silentPort = (static function (): int {

@@ -695,7 +695,7 @@ final class Db
     {
         $number = class_exists(MysqlDb::class, false) ? MysqlDb::errorNumberIn($words) : 0;
         if ($number >= 1000) {
-            return 'the database refused it (error ' . $number . ')';
+            return 'database server error ' . $number;
         }
         return mb_scrub((string) preg_replace("/'[^'\\n]*'@'[^'\\n]*'/", "'…'@'…'", $words), 'UTF-8');
     }

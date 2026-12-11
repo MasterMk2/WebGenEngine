@@ -760,10 +760,10 @@ WGE_DATA/backups/20261211-150000-auto/
 3. **1 つの文字列の 2 つ目の文を、前置き無しで送っていた**。→ `MysqlSql::statement()` が、文字列の外で後ろに何かが続く `;` を、送る前に断る。接続も `MYSQL_ATTR_MULTI_STATEMENTS => false`
 4. **主の接続に待ちの上限が無かった**。→ 接続は 5 秒（`ATTR_TIMEOUT`、`CONNECT_SECONDS`）、読みは 1 回 120 秒（`mysqlnd.net_read_timeout` を接続を作るあいだだけ `READ_SECONDS` にし、作ったら戻す。mysqlnd は接続を作るときにこの値を取る）。行の形のバックアップは 1 行ずつ来るので、120 秒は 1 行の待ち。目録の表は数秒で作れる。要求と cron の長い処理で当たる所は見当たらない（CI の `mysql` の組で回る試験の中で当たらないことを見る）
 5. **TLS で接続できなかった**。→ `settings.php` の `database.ssl`（§3.1）。`MysqlDb::connectOptions` が、どの接続にも同じに渡す。インストーラーと診断には出さない（推奨で決定）
-6. **誤りの文（ユーザー名とホスト）が記録に入った**。→ `Db::errorShown`：MySQL・MariaDB の誤り（番号 1000 以上）は「the database refused it (error N)」の番号だけ、SQLite の文はそのまま（`'…'@'…'` の形があれば伏せる）。通すのは、cron の報告（`update.error`・`rewrite.error`・`publish:`・`backups:`）、`--db-export`・`--db-import` の理由、版の更新の履歴（自己試験の子の出力を 1 行ずつ。子は `zend.exception_ignore_args=1` で動かし、トレースに引数＝接続の先や利用者名を出さない）
+6. **誤りの文（ユーザー名とホスト）が記録に入った**。→ `Db::errorShown`：MySQL・MariaDB の誤り（番号 1000 以上）は「database server error N」の番号だけ、SQLite の文はそのまま（`'…'@'…'` の形があれば伏せる）。通すのは、cron の報告（`update.error`・`rewrite.error`・`publish:`・`backups:`）、`--db-export`・`--db-import` の理由、版の更新の履歴（自己試験の子の出力を 1 行ずつ。子は `zend.exception_ignore_args=1` で動かし、トレースに引数＝接続の先や利用者名を出さない）
 7. **使い捨ての前置きの形が、サイトの前置きとしても通った**。→ `MysqlDb::problem()` は、`settings.php` の前置きが `wgck`（`THROWAWAY_STEM`）で始まれば断る。インストーラーの欄（`db-prefix`）と診断の入力も同じ。自己試験が開く使い捨ての前置き（`THROWAWAY` の形）は、`MysqlDb` と `Db::open` が、そのときだけ受ける（入口は、差し替える前の `settings.php` の値で確かめる）
-- **あわせて**：`Updates::serverWouldNot` は、番号を `MysqlDb::errorNumberIn` で読む（§6.3 の条件）。`errorNumberIn` は、接続の「[2002]」、文の「SQLSTATE[42000]: …: 1142」（SQLSTATE の分類の言葉によらず。前は「error: 」の形だけで、「access violation: 1142」などを読めなかった）、記録の「(error 1045)」の 3 つの形を 1 つの式で読む。診断の写しも同じ式（`test-diagnose.php` が縛る）
-- **確かめていないこと**：サーバーでの確かめ（`\` の文字列・`quote()`・接続の選択・黙る相手での読みの上限）は CI の `mysql` の組が初回。TLS で実際に繋ぐことは、どこでも試していない（CI の DB に CA が無い）
+- **あわせて**：`Updates::serverWouldNot` は、番号を `MysqlDb::errorNumberIn` で読む（§6.3 の条件）。`errorNumberIn` は、接続の「[2002]」、文の「SQLSTATE[42000]: …: 1142」（SQLSTATE の分類の言葉によらず。前は「error: 」の形だけで、「access violation: 1142」などを読めなかった）、記録の「database server error 1045」（`--db-import` の理由を、版の更新の自己試験が `serverWouldNot` で読む）の 3 つの形を 1 つの式で読む。診断の写しも同じ式（`test-diagnose.php` が縛る）
+- **確かめていないこと**：サーバーでの確かめ（`\` の文字列・`ESCAPE` の無い `LIKE`・`quote()`・接続の選択・黙る相手での読みの上限）は CI の `mysql` の組が初回。TLS で実際に繋ぐことは、どこでも試していない（CI の DB に CA が無い）
 
 ## 7. 持ち主の判断
 
