@@ -55,9 +55,28 @@ export function policyWords(policy) {
 
 /**
  * Where the updates stand, in words, from GET /api/updates: { text, kind } (kind: ok, error, or ''),
- * and which buttons to show.
+ * and which buttons to show. The published pages not all written again yet by the version running
+ * (rewrite, site.md §3.3) are said after: an error when that stopped at a file it could not write.
  */
 export function statusWords(s) {
+  const words = stateWords(s);
+  const more = rewriteWords(s.rewrite);
+  return more === '' ? words : { ...words, text: words.text + more, kind: s.rewrite.stalled ? 'error' : words.kind };
+}
+
+/**
+ * The published pages not all written again yet by the version running (site.md §3.3), in words:
+ * `rewrite` is { left: units left, or null when not counted yet; stalled: stopped at a file it could
+ * not write }, or null ('': nothing to say). The security status's item says it too.
+ */
+export function rewriteWords(rewrite) {
+  if (!rewrite) return '';
+  const left = Number.isInteger(rewrite.left) ? `（残り ${rewrite.left}）` : '';
+  if (rewrite.stalled) return `公開中のページの書き直しが止まっています${left}。サーバーの空き容量と、公開フォルダに書き込めるかを確認してください。書き込めるようになれば、続きから書き直します。`;
+  return `公開中のページの書き直しが済んでいません${left}。cron が動いていれば、数分で終わります。動いていないときは、管理画面を開くたびに少しずつ進みます。`;
+}
+
+function stateWords(s) {
   const since = s.okAt ? ago(s.okAt, s.now) : '';
   const checked = since === '' ? '' : `（${since}${/^\d/.test(since) ? 'に' : ''}確認）`;
   const latest = s.latest?.version;

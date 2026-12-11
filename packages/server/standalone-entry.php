@@ -418,8 +418,16 @@ if ($home !== null && !in_array($autoUpdate, Updates::POLICIES, true)) {
     return $refuse('settings.php: autoUpdate must be "patch", "all", "manual" or "off"');
 }
 $indexFile = realpath((string) (get_included_files()[0] ?? ''));
-// What is left of the published pages to write again, and the version that last wrote them all (site.md §3.2).
-$rewrites = new Rewrites($data . '/' . Rewrites::FILE);
+// What is left of the published pages to write again, and the version that last wrote them all (site.md
+// §3.2, §3.3): by cron, or where it does not run by the editors' requests, for this version once it is
+// out of its trial. Written all for an update, the pages a contact form answers with too, and the
+// update's history says how many, and which stayed as they were.
+$rewrites = new Rewrites($data . '/' . Rewrites::FILE, version: Updates::VERSION, onTrial: static function () use (&$updates): bool {
+    return $updates?->onTrial() ?? false;
+}, finished: static function (array $done) use (&$updates, &$forms): void {
+    $forms?->writePages();
+    $updates?->rewritten((string) $done['version'], $done['pages'], $done['failed']);
+});
 $updates = $kit !== null && $check === null
     ? new Updates($kit, $home, $indexFile !== false && basename($indexFile) === 'index.php' ? $indexFile : null, $data, $autoUpdate, backups: $backups, php: $cli ? PHP_BINARY : null)
     : null;
@@ -431,9 +439,9 @@ $outbox = $cli ? null : new Outbox();
 // forms, and the Api over them. Opened the same way again after the screen changes them (SiteAdmin).
 // Old addresses sent on (redirects.md): none under the editor's folder or WebGenEngine's, where they may be inside the site's.
 $redirects = new Redirects($db, Redirects::foldersUnder($site, $skip));
-$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, $viewerScripts, $smtp, $outbox, $redirects): array|string {
+$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, $viewerScripts, $smtp, $outbox, $redirects, $rewrites): array|string {
     $screen = SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE);
-    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, !$viewerScripts, $smtp, $outbox, $redirects);
+    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, !$viewerScripts, $smtp, $outbox, $redirects, $rewrites);
 };
 $opened = $open();
 if (is_string($opened)) {
@@ -487,7 +495,7 @@ if ($check !== null) {
 }
 if ($cli && ($args[0] ?? '') === '--cron') {
     // A restore the server stopped before the site's folder agreed is settled first (operations.md §3.2).
-    $report = $cron->run($api, static function () use ($api, $backups, $notices, $security, $updates, $rewrites, $forms): array {
+    $report = $cron->run($api, static function () use ($api, $backups, $notices, $security, $updates, $rewrites): array {
         $done = $api->finishRestore() + $backups->cronStep();
         // The forms' messages that waited for the hour's e-mail notices, told of together (mail.md §4.3).
         $told = $notices?->cronStep() ?? [];
@@ -498,15 +506,9 @@ if ($cli && ($args[0] ?? '') === '--cron') {
         $report = ($errors === [] ? [] : ['errors' => $errors]) + $done + $told + $security->cronStep() + ($updates?->cronStep() ?? []);
         // Then the published pages written again a step at a time (site.md §3.2): every page once the
         // version running is out of its trial and did not write them (an update a success), and what a
-        // request left of a post's change. Written all, the pages a contact form answers with too, and
-        // the update's history says how many, and which stayed as they were. Never throwing either.
+        // request left of a post's change ($rewrites says when all are written). Never throwing either.
         try {
             $rewrite = $rewrites->cronStep($api, Updates::VERSION, $updates?->onTrial() ?? false);
-            $done = $rewrite['rewrite'] ?? null;
-            if (is_array($done) && $done['finished'] && $done['why'] === 'update') {
-                $forms?->writePages();
-                $updates?->rewritten((string) $done['version'], $done['pages'], $done['failed']);
-            }
         } catch (\Throwable $e) {
             $rewrite = ['rewrite' => ['error' => mb_scrub($e->getMessage(), 'UTF-8')]];
         }
@@ -596,9 +598,21 @@ if ($cli && ($args[0] ?? '') === '--import-wxr') {
 if ($cli && ($args[0] ?? '') === '--rebuild') {
     $ids = $api->rebuildSite();
     $forms?->writePages();
+    // A file that could not be written whole (the folder full, say) stays as it was: said, and every
+    // page left to write again for this version, so that cron (or the editors' requests) does once it
+    // can, and the screens say it is not done (site.md §3.3).
+    if (($unsaved = $api->unsaved()) !== []) {
+        fwrite(STDERR, 'wge: could not write ' . count($unsaved) . ' files of the site (each left as it was; is the disk full?): ' . implode(', ', array_slice($unsaved, 0, 10)) . "\n");
+        try {
+            $rewrites->startAll(Updates::VERSION, $api->rebuildUnits());
+        } catch (\Throwable $e) {
+            fwrite(STDERR, 'wge: ' . $e->getMessage() . "\n");
+        }
+        exit(1);
+    }
     // Every page written by this version: cron has nothing left to write again (site.md §3.2).
     $rewrites->markWritten(Updates::VERSION);
-    fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress(), $api->redirectLines(), $security));
+    fwrite(STDOUT,'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress(), $api->redirectLines(), $security));
     exit(0);
 }
 // What changed outside WebGenEngine's block of a .htaccess, or in the site's other .htaccess, .user.ini

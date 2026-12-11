@@ -524,6 +524,8 @@ final class Updates
             'failed' => (object) $state['failed'],
             'history' => array_reverse($state['history']),
             'now' => ($this->now)(),
+            // The published pages not all written again yet by this version (site.md §3.3): how many are left.
+            'rewrite' => $this->rewriteProgress(),
         ];
     }
 
@@ -537,6 +539,10 @@ final class Updates
             'not-ready', 'off', 'stale', 'failed', 'retrying' => 'notice',
             default => 'ok',
         };
+        // The pages not all written again: a notice where all was well (an alert stays one).
+        if ($s['rewrite'] !== null && $level === 'ok') {
+            $level = 'notice';
+        }
         $latest = is_array($s['latest']) ? (string) $s['latest']['version'] : null;
         // Why the newest was not switched to, or was gone back from (an admin's own going back: "reverted"),
         // or why the last tries of it failed.
@@ -546,7 +552,22 @@ final class Updates
             default => $s['error']['reason'] ?? null,
         };
         return ['id' => 'updates', 'level' => $level, 'state' => $s['state'], 'version' => $s['version'], 'policy' => $s['policy'],
-            'latest' => $latest, 'okAt' => $s['okAt'], 'reason' => $why, 'now' => $s['now']];
+            'latest' => $latest, 'okAt' => $s['okAt'], 'reason' => $why, 'now' => $s['now']] + ($s['rewrite'] === null ? [] : ['rewrite' => $s['rewrite']]);
+    }
+
+    /**
+     * Rewrites::progress() for the version running, from the data folder's rewrite.json: null when the
+     * pages are all written again (or on trial). Null too where Rewrites is not loaded (it is in Api.php,
+     * which the entry loads first).
+     *
+     * @return array{left: ?int, stalled: bool}|null
+     */
+    private function rewriteProgress(): ?array
+    {
+        if (!class_exists(Rewrites::class, false)) {
+            return null;
+        }
+        return (new Rewrites($this->data . '/' . Rewrites::FILE, version: $this->version, onTrial: fn (): bool => $this->onTrial()))->progress();
     }
 
     // In one word: not-ready (no release key), off (the operator's setting), trial (a new version on

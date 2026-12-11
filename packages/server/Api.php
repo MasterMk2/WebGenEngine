@@ -64,6 +64,8 @@ final class Api
     private bool $scriptsCopied = false;
     /** The pages (or what else) this request could not write again, each left as it was (rebuildUnit). @var list<string> */
     private array $notWritten = [];
+    /** The files this request could not write whole (writeAtomically), each left as it was: their paths in the site's folder. @var list<string> */
+    private array $notSaved = [];
     /** Where they are written in the site: never a page's path, which starts with a letter or digit. */
     private const SCRIPTS_DIR = '_wge/plugins/';
     /**
@@ -1230,14 +1232,15 @@ final class Api
      * caller writes them anyway. Nothing where none lists them. With Rewrites (a site on its own) where
      * cron runs, the request writes what its time allows (Rewrites::REQUEST_SECONDS) and leaves the rest
      * to cron, so that a site of many pages answers in time (site.md §3.3). Where cron does not run (none
-     * would write the rest), or the rest cannot be noted, all at once, as before.
+     * would write the rest), what is left stopped at a file it could not write (cron would not reach
+     * these soon), or the rest cannot be noted, all at once, as before.
      */
     private function rewriteBlogLists(bool $posts): void
     {
         if (!$this->listsBlog()) {
             return;
         }
-        if ($this->rewrites === null || $this->cron === null || Cron::stateOf($this->db, $this->now !== null ? ($this->now)() : (int) floor(microtime(true) * 1000)) !== 'ok') {
+        if ($this->rewrites === null || $this->cron === null || Cron::stateOf($this->db, $this->nowMs()) !== 'ok' || $this->rewrites->stalled()) {
             $this->rewriteAll();
             if ($posts) {
                 $this->rewritePosts();
@@ -1830,8 +1833,7 @@ final class Api
             error_log('wge: not writing ' . $path . ': a file WGE did not write is there');
             return $this->googleWritten[$path] = false;
         }
-        self::writeAtomically($file, $bytes);
-        return $this->googleWritten[$path] = true;
+        return $this->googleWritten[$path] = $this->writeAtomically($file, $bytes);
     }
 
     /**
@@ -2127,8 +2129,16 @@ final class Api
         $this->blogNow = null;
         $this->layoutTable = null;
         $this->titlesTable = null;
+        $this->notSaved = [];
         try {
-            return $this->route($method, $path, $body, $headers);
+            $reply = $this->route($method, $path, $body, $headers);
+            // Done, but a file of the site could not be written whole (the folder full, say): each is
+            // left as it was, and the answer says which (the editor says so after a publish). What was
+            // done (a version published) stays done: publishing again writes them.
+            if ($this->notSaved !== [] && $reply[0] < 300 && ($reply[1]['ok'] ?? null) === true) {
+                $reply[1]['unsaved'] = Rewrites::names($this->notSaved);
+            }
+            return $reply;
         } catch (PageDeleted) {
             // Restored from the list of deleted pages, it opens again (blog.md §2).
             return self::reply(404, ['ok' => false, 'reason' => 'deleted']);
@@ -2920,15 +2930,30 @@ final class Api
 
     // While cron has stopped or never ran (or there is none), opening the editor publishes a few of
     // the pages whose time has come (requirements §3.3). With none due, nothing is made nor written.
+    // Then, as cron would, it writes a few of the published pages again (Rewrites::requestStep, site.md
+    // §3.3): after a new version (out of its trial), and what a post's publishing left. Where cron runs,
+    // neither: cron does both.
     private function catchUp(): void
     {
-        if ($this->schedules === null || ($this->cron !== null && Cron::stateOf($this->db, $this->nowMs()) === 'ok')) {
+        if ($this->cron !== null && Cron::stateOf($this->db, $this->nowMs()) === 'ok') {
             return;
         }
-        try {
-            $this->publishDue(5);
-        } catch (\Throwable $e) {
-            error_log('wge: publishing pages at their time: ' . $e->getMessage());
+        if ($this->schedules !== null) {
+            try {
+                $this->publishDue(5);
+            } catch (\Throwable $e) {
+                error_log('wge: publishing pages at their time: ' . $e->getMessage());
+            }
+        }
+        if ($this->rewrites !== null) {
+            $saved = count($this->notSaved);
+            try {
+                $this->rewrites->requestStep($this);
+            } catch (\Throwable $e) {
+                error_log('wge: writing the published pages again: ' . $e->getMessage());
+            }
+            // A file not written here stays in what is left (and the screens say the rewrite stopped).
+            $this->notSaved = array_slice($this->notSaved, 0, $saved);
         }
     }
 
@@ -4133,7 +4158,10 @@ final class Api
             error_log('wge: not writing ' . $path . ': a file WGE did not write is there');
             return false;
         }
-        self::writeAtomically($this->siteDir . '/' . $path, $content);
+        // Not written whole: the file there stays as it was, and so does the ledger.
+        if (!$this->writeAtomically($this->siteDir . '/' . $path, $content)) {
+            return false;
+        }
         $this->db->prepare('INSERT OR REPLACE INTO site_files (path, page) VALUES (?, ?)')->execute([$path, $owner]);
         // The page a switch put there, if any, is written over: it is no longer kept.
         $this->moved?->written($path);
@@ -4313,8 +4341,9 @@ final class Api
         }
         $name = substr(hash('sha256', $bytes), 0, 16) . '.' . $ext;
         $file = $this->siteDir . '/media/' . $name;
-        if (!is_file($file)) {
-            self::writeAtomically($file, $bytes);
+        // Not written whole (the folder full, say): refused, as nothing could link to it.
+        if (!is_file($file) && !$this->writeAtomically($file, $bytes)) {
+            return self::reply(500, ['ok' => false, 'reason' => 'storage']);
         }
         if ($ext === 'pdf') {
             $this->media?->noteUpload($name, $given, $named, strlen($bytes), null, null);
@@ -4408,8 +4437,10 @@ final class Api
             $this->notWritten[] = $pageId;
             return;
         }
-        self::writeAtomically($this->siteDir . '/style.css', $this->renderer->stylesheet());
-        self::writeAtomically($file, $html);
+        // One not written whole leaves the file there as it was (writeAtomically notes it).
+        if ($this->writeAtomically($this->siteDir . '/style.css', $this->renderer->stylesheet())) {
+            $this->writeAtomically($file, $html);
+        }
     }
 
     // A post of a site's blog (site.md §9), at blog/<id>/index.html: written as a blog writes its
@@ -4463,8 +4494,10 @@ final class Api
             $this->notWritten[] = $pageId;
             return;
         }
-        self::writeAtomically($this->blogDir() . '/style.css', $this->renderer->stylesheet());
-        self::writeAtomically($file, $html);
+        // One not written whole leaves the file there as it was (writeAtomically notes it).
+        if ($this->writeAtomically($this->blogDir() . '/style.css', $this->renderer->stylesheet())) {
+            $this->writeAtomically($file, $html);
+        }
     }
 
     /** Whether $pageId is one of the blog's posts: a blog alone's pages but its contents and parts, or a site's blog's posts. */
@@ -4881,6 +4914,17 @@ final class Api
         return $ids;
     }
 
+    /**
+     * The files of the site this request (or command) could not write whole, each left as it was (the
+     * folder full, say), by their paths in the site's folder: the command line's --rebuild says them.
+     *
+     * @return list<string>
+     */
+    public function unsaved(): array
+    {
+        return Rewrites::names($this->notSaved);
+    }
+
     /** @return list<string> */
     private function rebuildPages(): array
     {
@@ -4932,16 +4976,25 @@ final class Api
     }
 
     /**
-     * Writes one of rebuildUnits() again, as the site is now (a page gone since is passed over).
-     * Returns what could not be written, each left as it was (a page whose source cannot be read any
-     * more, by its id; "blog" for the blog's contents page): none when all was.
+     * Writes one of rebuildUnits() again, as the site is now (a page gone since is passed over). Only
+     * a unit this site's shape makes is written (the review of #182: what is left is read from the data
+     * folder): a page of the ledger that is not a part (a part's would write every page), a post of a
+     * blog of a site, a page of a site without one, and the rest by their names; any other is passed
+     * over. Returns what could not be written, each left as it was: "failed", what could not be made (a
+     * page whose source cannot be read any more, by its id; "blog" for the blog's contents page), and
+     * "unsaved", the files not written whole (the folder full, say: by their paths in the site's folder).
      *
-     * @return list<string>
+     * @return array{failed: list<string>, unsaved: list<string>, skipped?: true}
      */
     public function rebuildUnit(string $unit): array
     {
         $this->notWritten = [];
+        // What this request could not write before stays noted (the answer says it, handle()).
+        $saved = count($this->notSaved);
         [$kind, $id] = array_pad(explode(':', $unit, 2), 2, '');
+        if (!$this->unitMade($kind, $id)) {
+            return ['failed' => [], 'unsaved' => [], 'skipped' => true];
+        }
         $source = fn (): ?string => (new PageStore($this->db, $id, $this->now))->publishedSource();
         try {
             match ($kind) {
@@ -4965,14 +5018,43 @@ final class Api
                 'site' => $this->writeSite($id, $source()),
                 '@blog' => $this->writeBlog(),
                 '@sitemap' => $this->writeSitemap(),
-                '@style' => self::writeAtomically($this->siteDir . '/style.css', $this->renderer->stylesheet()),
+                '@style' => $this->writeAtomically($this->siteDir . '/style.css', $this->renderer->stylesheet()),
                 '@redirects' => $this->syncRedirects(),
                 default => null,
             };
         } catch (PageNotLoaded) {
             // Gone since the list was made: nothing to write.
         }
-        return array_values(array_unique($this->notWritten));
+        return ['failed' => array_values(array_unique($this->notWritten)), 'unsaved' => array_values(array_unique(array_slice($this->notSaved, $saved)))];
+    }
+
+    /**
+     * Whether rebuildUnits() makes a unit of $kind and $id for this site as it is now (rebuildUnit
+     * writes no other): a page of the ledger, not a part (a part's would write every page); a published
+     * post of a blog of a site; a published page of a site without one, as plainPageIds() lists them
+     * (not a blog's header or footer: theirs writes every post); the rest by the shape they are for.
+     */
+    private function unitMade(string $kind, string $id): bool
+    {
+        $published = function () use ($id): bool {
+            $q = $this->db->prepare('SELECT 1 FROM pages WHERE id = ? AND published IS NOT NULL AND id NOT IN (SELECT id FROM deleted_pages)');
+            $q->execute([$id]);
+            return $q->fetchColumn() !== false;
+        };
+        return match ($kind) {
+            '@prepare', '@redirects' => true,
+            '@blog' => $this->site === null || ($this->withBlog() && !$this->past),
+            '@sitemap' => $this->site !== null,
+            '@style' => $this->site === null,
+            'page' => $this->site !== null && !$this->isPart($id) && (function () use ($id): bool {
+                $q = $this->db->prepare('SELECT 1 FROM site_files WHERE page = ? LIMIT 1');
+                $q->execute([$id]);
+                return $q->fetchColumn() !== false;
+            })(),
+            'post' => $this->site !== null && $this->withBlog() && !$this->past && $this->isPost($id) && $published(),
+            'site' => $this->site === null && !($this->hasParts() && $this->isPart($id)) && !$this->isEntryId($id) && !$this->isNotFoundId($id) && !($this->blog !== null && $id === 'top') && $published(),
+            default => false,
+        };
     }
 
     /** The pages of a site WGE wrote (the ledger, site.md §4), by id. @return list<string> */
@@ -5044,14 +5126,15 @@ final class Api
             return;
         }
         $dir = $this->blogDir();
-        self::writeAtomically($dir . '/style.css', $this->renderer->stylesheet());
+        // Each written whole or left as it was (writeAtomically notes the one that is not).
+        $this->writeAtomically($dir . '/style.css', $this->renderer->stylesheet());
         foreach ($files as $name => $content) {
             if ($content === null) {
                 if (is_file($dir . '/' . $name)) {
                     unlink($dir . '/' . $name);
                 }
             } else {
-                self::writeAtomically($dir . '/' . $name, $content);
+                $this->writeAtomically($dir . '/' . $name, $content);
             }
         }
         // Every way that writes the contents page writes these too, so all agree (taxonomy.md §2.8).
@@ -5320,7 +5403,8 @@ final class Api
                 }
             });
             foreach ($write as $path => $html) {
-                self::writeAtomically($this->siteDir . '/' . $path, $html);
+                // Written whole or left as it was (writeAtomically notes the one that is not).
+                $this->writeAtomically($this->siteDir . '/' . $path, $html);
             }
         }
         if ($gone !== []) {
@@ -5440,15 +5524,33 @@ final class Api
         return $out;
     }
 
-    private static function writeAtomically(string $file, string $content): void
+    /**
+     * Writes $file whole or not at all: another file beside it, renamed over it once every byte of it is
+     * written. One that cannot be written whole (the folder full, say) leaves the file there as it was,
+     * the other taken away, said in the log and noted (notSaved): false. Before, a folder full made a
+     * page empty, and the write was taken for done (the review of #182).
+     */
+    private function writeAtomically(string $file, string $content): bool
     {
         $dir = dirname($file);
-        if (!is_dir($dir)) {
-            mkdir($dir, 0775, true);
+        if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
+            return $this->notSaved($file, 'cannot make its folder');
         }
         $tmp = $dir . '/.' . basename($file) . '.' . bin2hex(random_bytes(4));
-        file_put_contents($tmp, $content);
-        rename($tmp, $file);
+        $written = @file_put_contents($tmp, $content);
+        if ($written !== strlen($content) || !@rename($tmp, $file)) {
+            @unlink($tmp);
+            return $this->notSaved($file, $written === false ? 'cannot write' : 'written in part only');
+        }
+        return true;
+    }
+
+    // A file not written (writeAtomically): said in the log, and its path in the site's folder noted.
+    private function notSaved(string $file, string $why): bool
+    {
+        error_log('wge: ' . $why . ': ' . $file . ' (the file there, if any, is left as it was)');
+        $this->notSaved[] = str_starts_with($file, $this->siteDir . '/') ? substr($file, strlen($this->siteDir) + 1) : basename($file);
+        return false;
     }
 
     // Every reply carries "wge", so the editor can tell this API's answers from pages a
@@ -5473,15 +5575,23 @@ final class Api
  * again by the next where it stood, what it wrote after its last note written once more. Each page is
  * written whole or not at all (Api writes a file beside it and renames it over it), so the site is
  * never broken meanwhile: a page is the old file or the new. A page whose source cannot be read any
- * more stays as it was, and is said ("failed"). In this file, as Api is what it writes with.
+ * more stays as it was, and is said ("failed"). A file that cannot be written whole (the folder full,
+ * say) is left as it was too, and the step stops there ("stalled"): that unit goes after the others
+ * left, and the next run tries again; the rewrite is not finished (nor the version noted) until it is
+ * written. Where cron does not run, the editor's requests (GET /api/ping) write a few at a time
+ * (requestStep). One step at a time (a lock beside the file): another finds it taken and leaves it.
+ * In this file, as Api is what it writes with.
  */
 final class Rewrites
 {
     public const FILE = 'rewrite.json';
     /** A cron run's time for writing, at most: a step stops after the page it is on (a page takes milliseconds). */
     public const CRON_SECONDS = 20.0;
-    /** A request's (an editor publishing a post) before the rest is left to cron. */
+    /** A request's (an editor publishing a post, or opening a screen where cron does not run) before the rest is left. */
     public const REQUEST_SECONDS = 3.0;
+    /** The pages said not written again kept, at most, each cut to so many bytes (the review of #182). */
+    public const FAILED_KEPT = 50;
+    public const FAILED_BYTES = 200;
     /** The share of PHP's memory_limit a step stops at. */
     private const MEMORY_SHARE = 0.6;
     /** A unit as Api::rebuildUnits makes it. */
@@ -5497,6 +5607,14 @@ final class Rewrites
         private readonly float $requestSeconds = self::REQUEST_SECONDS,
         /** The units written between two notes of what is left. */
         private readonly int $batch = 25,
+        /** The units a request writes at most where cron does not run (requestStep); null: as its time allows (the tests give a few). */
+        private readonly ?int $requestUnits = null,
+        /** The version running (Updates::VERSION; the tests give another); null: requests write nothing and progress() says nothing of a version. */
+        private readonly ?string $version = null,
+        /** @var (\Closure(): bool)|null whether the version running is on trial (Updates::onTrial); null: never */
+        private readonly ?\Closure $onTrial = null,
+        /** @var (\Closure(array): void)|null told when every page was written again for an update (the report of step()): the forms' pages, the update's history */
+        private readonly ?\Closure $finished = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -5504,6 +5622,33 @@ final class Rewrites
     public function requestSeconds(): float
     {
         return $this->requestSeconds;
+    }
+
+    /** Whether a step stopped at a file it could not write (the folder full, say), and none was written since. */
+    public function stalled(): bool
+    {
+        return ($this->read()['queue']['stalled'] ?? null) !== null;
+    }
+
+    /**
+     * What the screens say (the update's, the security status's): null when the published pages were
+     * all written again by the version running (or it is on trial: they are after it; or no version
+     * ever noted it wrote them: a site from before, whose first run says how many); else how many units
+     * are left (null: not counted yet, the rewrite not started) and whether it stopped at a file it
+     * could not write.
+     *
+     * @return array{left: ?int, stalled: bool}|null
+     */
+    public function progress(): ?array
+    {
+        if ($this->onTrial !== null && ($this->onTrial)()) {
+            return null;
+        }
+        $s = $this->read();
+        if ($s['queue'] !== null) {
+            return ['left' => count($s['queue']['left']), 'stalled' => $s['queue']['stalled'] !== null];
+        }
+        return $this->version !== null && $s['writtenBy'] !== null && $s['writtenBy'] !== $this->version ? ['left' => null, 'stalled' => false] : null;
     }
 
     /** The version that last wrote every published page, or null (none noted). */
@@ -5514,9 +5659,10 @@ final class Rewrites
 
     /**
      * What is left: why ("update", "blog-lists"), the version it is for (an update's), since when, the
-     * units left, how many were written, the pages among them, and those that could not be written.
+     * units left, how many were written, the pages among them, those that could not be written, and
+     * since when it stopped at a file it could not write (null: it did not).
      *
-     * @return array{why: string, version: ?string, since: int, left: list<string>, written: int, pages: int, failed: list<string>}|null
+     * @return array{why: string, version: ?string, since: int, left: list<string>, written: int, pages: int, failed: list<string>, stalled: ?int}|null
      */
     public function pending(): ?array
     {
@@ -5532,58 +5678,110 @@ final class Rewrites
     /** Every page to be written again for $version ($units, Api::rebuildUnits): whatever was left is among them. */
     public function startAll(string $version, array $units): void
     {
-        $this->change(fn (array $s): array => ['queue' => ['why' => 'update', 'version' => $version, 'since' => ($this->now)(), 'left' => array_values(array_unique($units)), 'written' => 0, 'pages' => 0, 'failed' => []]] + $s);
+        $this->change(fn (array $s): array => ['queue' => ['why' => 'update', 'version' => $version, 'since' => ($this->now)(), 'left' => array_values(array_unique($units)), 'written' => 0, 'pages' => 0, 'failed' => [], 'stalled' => null]] + $s);
     }
 
     /** $units to be written after those left, for $why (what a request did not write). */
     public function add(string $why, array $units): void
     {
         $this->change(function (array $s) use ($why, $units): array {
-            $q = $s['queue'] ?? ['why' => $why, 'version' => null, 'since' => ($this->now)(), 'left' => [], 'written' => 0, 'pages' => 0, 'failed' => []];
+            $q = $s['queue'] ?? ['why' => $why, 'version' => null, 'since' => ($this->now)(), 'left' => [], 'written' => 0, 'pages' => 0, 'failed' => [], 'stalled' => null];
             $q['left'] = array_values(array_unique([...$q['left'], ...$units]));
             return ['queue' => $q] + $s;
         });
     }
 
     /**
-     * Writes what is left, in order, with $write (it returns what it could not write: none when all was),
-     * for $seconds at most and $limit units at most, noting what is done after each batch. Null when
-     * nothing is left; else what was done: why, the version, the units written now, those left, the
-     * pages written in all, those that could not be, and whether it is finished (an update's version
-     * then noted as the one that wrote the pages).
+     * Writes what is left, in order, with $write (Api::rebuildUnit: what it could not make, "failed",
+     * and the files it could not write whole, "unsaved"), for $seconds at most and $limit units at most,
+     * noting what is done after each batch. A unit with a file not written stops the step: it goes after
+     * the others left, to be tried again by the next. Null when nothing is left or another step is
+     * writing; else what was done: why, the version, the units written now, those left, the pages
+     * written in all, those that could not be, the files not written now, whether it stopped at one,
+     * and whether it is finished (an update's version then noted as the one that wrote the pages, and
+     * $finished told).
      *
-     * @param \Closure(string): list<string> $write
-     * @return array{why: string, version: ?string, written: int, left: int, pages: int, failed: list<string>, finished: bool}|null
+     * @param \Closure(string): array{failed?: list<string>, unsaved?: list<string>, skipped?: bool} $write
+     * @return array{why: string, version: ?string, written: int, left: int, pages: int, failed: list<string>, unsaved: list<string>, stalled: bool, finished: bool}|null
      */
     public function step(\Closure $write, float $seconds, ?int $limit = null): ?array
     {
+        if ($this->read()['queue'] === null) {
+            return null;
+        }
+        // One step at a time: cron and the editors' requests may come together. The pages would stay
+        // whole either way; the counts would not.
+        $lock = @fopen($this->file . '.step', 'c');
+        if ($lock === false) {
+            throw new \RuntimeException('cannot lock ' . $this->file . '.step');
+        }
+        if (!flock($lock, LOCK_EX | LOCK_NB)) {
+            fclose($lock);
+            return null;
+        }
+        try {
+            $report = $this->steps($write, $seconds, $limit);
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+        if ($report !== null && $report['finished'] && $report['why'] === 'update' && $report['version'] !== null && $this->finished !== null) {
+            ($this->finished)($report);
+        }
+        return $report;
+    }
+
+    /** @return array<string, mixed>|null step()'s, under its lock */
+    private function steps(\Closure $write, float $seconds, ?int $limit): ?array
+    {
         $until = microtime(true) + $seconds;
         $memory = self::memoryLimit();
+        // The units tried (for $limit), and those written.
+        $tried = 0;
         $count = 0;
         $report = null;
+        $unsaved = [];
         while (true) {
             $left = $this->read()['queue']['left'] ?? null;
             if ($left === null) {
                 return $report;
             }
-            $take = array_slice($left, 0, $limit === null ? $this->batch : min($this->batch, $limit - $count));
+            $take = array_slice($left, 0, $limit === null ? $this->batch : min($this->batch, $limit - $tried));
             $done = [];
+            $wrote = 0;
             $pages = 0;
             $failed = [];
+            $again = null;
             $stop = false;
             foreach ($take as $unit) {
                 if (microtime(true) >= $until || ($memory !== null && memory_get_usage() > $memory * self::MEMORY_SHARE)) {
                     $stop = true;
                     break;
                 }
-                $not = $write($unit);
-                $failed = [...$failed, ...$not];
-                $pages += !str_starts_with($unit, '@') && $not === [] ? 1 : 0;
+                $r = $write($unit);
+                $tried++;
+                if (($r['unsaved'] ?? []) !== []) {
+                    // Not written whole: left as it was, tried again by the next step, after the others.
+                    $unsaved = [...$unsaved, ...$r['unsaved']];
+                    $again = $unit;
+                    $stop = true;
+                    break;
+                }
                 $done[] = $unit;
+                // One this site does not make (Api::rebuildUnit passed over it) is taken off, not counted.
+                if ($r['skipped'] ?? false) {
+                    continue;
+                }
+                $failed = [...$failed, ...($r['failed'] ?? [])];
+                $pages += !str_starts_with($unit, '@') && ($r['failed'] ?? []) === [] ? 1 : 0;
+                $wrote++;
                 $count++;
             }
-            $report = $this->noteDone($done, $pages, $failed, $count) ?? $report;
-            if ($report === null || $report['finished'] || $stop || $done === [] || ($limit !== null && $count >= $limit)) {
+            $report = $this->noteDone($done, $again, $wrote, $pages, $failed, $count) ?? $report;
+            if ($report !== null) {
+                $report['unsaved'] = self::names($unsaved);
+            }
+            if ($report === null || $report['finished'] || $stop || $done === [] || ($limit !== null && $tried >= $limit)) {
                 return $report;
             }
         }
@@ -5595,49 +5793,105 @@ final class Rewrites
      * another version (one gone back from) is started again as its own. Then what is left is written for
      * CRON_SECONDS at most. On trial, a full rewrite is neither started nor written on (only after the
      * update is a success: a version that goes back leaves no page written by it). [] when nothing was
-     * to be written.
+     * to be written (or another step is writing).
      *
      * @return array<string, mixed>
      */
     public function cronStep(Api $api, string $version, bool $trial): array
     {
-        $s = $this->read();
-        $q = $s['queue'];
-        $update = $q !== null && $q['why'] === 'update';
-        if ($trial) {
-            if ($update) {
-                return [];
-            }
-        } elseif (!($update && $q['version'] === $version) && ($s['writtenBy'] !== $version || $update)) {
-            $this->startAll($version, $api->rebuildUnits());
+        if (!$this->begin($api, $version, $trial)) {
+            return [];
         }
         $report = $this->step(static fn (string $unit): array => $api->rebuildUnit($unit), self::CRON_SECONDS);
         return $report === null ? [] : ['rewrite' => $report];
     }
 
+    /**
+     * An editor's request where cron does not run (Api, GET /api/ping, as it publishes the pages due):
+     * as a cron run would, for the version running, for the request's time (and requestUnits) at most.
+     * Null when nothing was written, or without a version (the tests' and the front's).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function requestStep(Api $api): ?array
+    {
+        if ($this->version === null || !$this->begin($api, $this->version, $this->onTrial !== null && ($this->onTrial)())) {
+            return null;
+        }
+        return $this->step(static fn (string $unit): array => $api->rebuildUnit($unit), $this->requestSeconds, $this->requestUnits);
+    }
+
+    // Whether a step may write now, the full rewrite started first when the version running did not write
+    // the pages (cronStep says how). On trial, a full rewrite is not written on: what a request left is.
+    private function begin(Api $api, string $version, bool $trial): bool
+    {
+        $s = $this->read();
+        $q = $s['queue'];
+        $update = $q !== null && $q['why'] === 'update';
+        if ($trial) {
+            return !$update;
+        }
+        if (!($update && $q['version'] === $version) && ($s['writtenBy'] !== $version || $update)) {
+            $this->startAll($version, $api->rebuildUnits());
+        }
+        return true;
+    }
+
     // What a step wrote, noted: taken from what is left now (read again: a request may have added some
-    // meanwhile), the pages counted, those that could not be written kept. Finished, an update's version
+    // meanwhile), those written ($wrote of $done: not those passed over) and the pages counted, those that
+    // could not be written kept; the unit with a file not written ($again) put after the others, and the
+    // step said stopped there (none: not stopped; $done empty: as it was). Finished, an update's version
     // is noted as the one that wrote the pages.
-    private function noteDone(array $done, int $pages, array $failed, int $count): ?array
+    private function noteDone(array $done, ?string $again, int $wrote, int $pages, array $failed, int $count): ?array
     {
         $report = null;
-        $this->change(function (array $s) use ($done, $pages, $failed, $count, &$report): array {
+        $this->change(function (array $s) use ($done, $again, $wrote, $pages, $failed, $count, &$report): array {
             $q = $s['queue'];
             if ($q === null) {
                 return $s;
             }
-            $q['left'] = array_values(array_diff($q['left'], $done));
-            $q['written'] += count($done);
+            $q['left'] = array_values(array_diff($q['left'], $done, $again === null ? [] : [$again]));
+            if ($again !== null) {
+                $q['left'][] = $again;
+                $q['stalled'] = ($this->now)();
+            } elseif ($done !== []) {
+                $q['stalled'] = null;
+            }
+            $q['written'] += $wrote;
             $q['pages'] += $pages;
-            $q['failed'] = array_values(array_unique([...$q['failed'], ...$failed]));
+            $q['failed'] = self::names([...$q['failed'], ...$failed]);
             $finished = $q['left'] === [];
-            $report = ['why' => $q['why'], 'version' => $q['version'], 'written' => $count, 'left' => count($q['left']), 'pages' => $q['pages'], 'failed' => $q['failed'], 'finished' => $finished];
+            $report = ['why' => $q['why'], 'version' => $q['version'], 'written' => $count, 'left' => count($q['left']), 'pages' => $q['pages'], 'failed' => $q['failed'], 'stalled' => $q['stalled'] !== null, 'finished' => $finished];
             if (!$finished) {
                 return ['queue' => $q] + $s;
             }
             return ['queue' => null] + ($q['why'] === 'update' && $q['version'] !== null ? ['writtenBy' => $q['version']] : []) + $s;
         });
         return $report;
+    }
+
+    /**
+     * Page ids and paths as said (failed, unsaved): strings only, each once, FAILED_KEPT at most, each
+     * cut to FAILED_BYTES (whole characters: a page's file is UTF-8) without control characters.
+     *
+     * @return list<string>
+     */
+    public static function names(array $names): array
+    {
+        $out = [];
+        foreach ($names as $n) {
+            if (!is_string($n) || !mb_check_encoding($n, 'UTF-8')) {
+                continue;
+            }
+            $n = mb_strcut((string) preg_replace('/[\x00-\x1f\x7f]/', '', $n), 0, self::FAILED_BYTES, 'UTF-8');
+            if ($n !== '' && !in_array($n, $out, true)) {
+                $out[] = $n;
+            }
+            if (count($out) >= self::FAILED_KEPT) {
+                break;
+            }
+        }
+        return $out;
     }
 
     /** @return array{writtenBy: ?string, queue: ?array} the file as it is; nothing noted when it cannot be read */
@@ -5659,7 +5913,8 @@ final class Rewrites
                 'left' => is_array($q['left'] ?? null) ? array_values(array_filter($q['left'], static fn (mixed $u): bool => is_string($u) && preg_match(self::UNIT, $u) === 1)) : [],
                 'written' => is_int($q['written'] ?? null) ? $q['written'] : 0,
                 'pages' => is_int($q['pages'] ?? null) ? $q['pages'] : 0,
-                'failed' => is_array($q['failed'] ?? null) ? array_values(array_filter($q['failed'], 'is_string')) : [],
+                'failed' => is_array($q['failed'] ?? null) ? self::names($q['failed']) : [],
+                'stalled' => is_int($q['stalled'] ?? null) ? $q['stalled'] : null,
             ],
         ];
     }

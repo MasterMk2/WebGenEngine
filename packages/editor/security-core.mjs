@@ -4,6 +4,7 @@
 // milliseconds with the server's "now", so the words do not depend on the browser's clock.
 
 import { ago, localLabel } from './operations-core.mjs';
+import { rewriteWords } from './updates-core.mjs';
 
 export const LEVEL_WORDS = { alert: '要対応', notice: '確認', ok: 'OK' };
 export const PLACE_WORDS = { home: 'WebGenEngine のフォルダ', public: '編集画面の公開フォルダ', data: 'データのフォルダ', site: '公開サイトのフォルダ', above: '編集画面と公開サイトのフォルダの上のフォルダ', 'public-path': '編集画面の公開フォルダ（リンクをたどる前の場所）', 'site-path': '公開サイトのフォルダ（settings.php の siteDir に書かれた、リンクをたどる前の場所）' };
@@ -121,8 +122,11 @@ export function itemWords(item, now, thisYear = null) {
     }
     case 'browser':
       return browserWords(item);
-    case 'updates':
-      return updatesWords(item, now);
+    case 'updates': {
+      // The published pages not all written again yet by the version running (site.md §3.3), after.
+      const words = updatesWords(item, now);
+      return { ...words, text: words.text + rewriteWords(item.rewrite) };
+    }
     default:
       return { title: item.id, text: '' };
   }

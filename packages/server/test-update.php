@@ -752,6 +752,14 @@ check($kitIndex !== $kitOld && str_contains($kitIndex, '合成のトップ') && 
 $u = updatesFor($fx, $home, $public, $data);
 $item = $u->item();
 check($u->status()['state'] === 'current' && $u->status()['previous'] === ['version' => '0.1.0'] && $item === ['id' => 'updates', 'level' => 'ok', 'state' => 'current', 'version' => '0.1.1', 'policy' => 'patch', 'latest' => '0.1.1', 'okAt' => $item['okAt'], 'reason' => null, 'now' => $item['now']] && is_int($item['okAt']), 'the screen: up to date, 0.1.0 before it: ' . json_encode($item));
+// The published pages not all written again yet by the version running: said on the update's screen and
+// in the security status (a notice), until they are (site.md §3.3).
+check(array_key_exists('rewrite', $u->status()) && $u->status()['rewrite'] === null, 'every page written again: nothing said: ' . json_encode($u->status()['rewrite'] ?? 'none'));
+$rewriteFile = (string) file_get_contents("{$data}/rewrite.json");
+put("{$data}/rewrite.json", json_encode(['v' => 1, 'writtenBy' => '0.1.0', 'queue' => ['why' => 'update', 'version' => '0.1.1', 'since' => 1, 'left' => ['page:a', 'page:b'], 'written' => 0, 'pages' => 0, 'failed' => []]]));
+$item = $u->item();
+check(($u->status()['rewrite'] ?? null) === ['left' => 2, 'stalled' => false] && ($item['rewrite'] ?? null) === ['left' => 2, 'stalled' => false] && $item['level'] === 'notice', 'some left: said, and the item is a notice: ' . json_encode([$u->status()['rewrite'] ?? null, $item]));
+put("{$data}/rewrite.json", $rewriteFile);
 // The files check under the new version: changed, strangers, and its list rewritten to hide a change.
 put("{$program}/packages/server/x.php", '<?php');
 file_put_contents("{$program}/packages/server/Blog.php", "\n", FILE_APPEND);
