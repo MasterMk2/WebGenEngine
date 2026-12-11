@@ -215,6 +215,10 @@ wge-export-<サイトの名前の英字>-<日付>.zip
 - フォルダの項目（`content/` など）は中身が空（大きさ 0、圧縮後 2 バイトまで）のものだけ（レビューの PoC で、4 GiB と申告したフォルダの項目が通った）
 - E3a（zip を開く画面）の決まり: `checkEntries` が見る大きさは、zip の中央ディレクトリの**申告**にすぎない。展開するときは、申告の大きさを超えたところで止め、展開したバイト数で `checkExport` に渡す（`checkExport` は渡されたバイト列の長さで目録と照らす）。ローカルヘッダーの名前と大きさは使わず、中央ディレクトリの項目だけを使う
 - 上限: zip 1 GiB、展開後の合計 2 GiB、項目 1,100、1 MiB を超えるファイルは圧縮の 200 倍まで。1 ファイルは目録 1 MiB・WXR 64 MiB（WGE のコマンドラインの上限）・`links` 32 MiB・`site` と `menus` 8 MiB・`widgets` 16 MiB・ページ 32 MiB・`yoast` 32 MiB・`cf7` と `acf` 16 MiB。各 JSON は種類ごとの深さ・値の数・配列の長さ・文字列の長さと、`__proto__`・`constructor`・`prototype` の鍵（theme-import.md §2.1 と同じ考え）。値は実装で決めた仮の値で、実際のサイトの大きさでは測っていない
+  - E3a のレビュー（2026-12-11）で、次の上限を足した（§3.8 の「独立の安全性レビューの直し」）
+    - ページ全体の印 1,000 個
+    - WXR 100 個まで、合わせて 512 MB まで
+    - 展開後の合計は、16 MB を超えるとき zip の大きさの 50 倍まで
 - SHA-256 は同期の自前の実装（`crypto.subtle` は http のページに無く、非同期のため）。試験で node の `crypto` と照合した
 - `content/links.json`（D0 用）: `{version, base, items[{id, type, status, guid, link, date, name, parent, file}]}`。`file` はその件が入った WXR の番号。WGE のインポートが旧アドレスを見つける鍵（`link`・`guid`・`?p=`・`?page_id=`。`WpImport::urlKey`）と、ほかのファイルの件の新しいアドレスを先に決めるための値（日付・スラッグ・親）を持つ。WXR が 1 つでも書く
 - `site.json`・`menus.json`・`widgets.json`・`yoast.json`・`cf7.json`・`acf.json`: 読み手が頼る外側（版・一覧・id・名前・アドレス・印の名前）だけを厳密に見て、中の設定（テーマの設定・ウィジェットの設定・Contact Form 7 のプロパティ・ACF のフィールド）は上限つきの JSON として通す。知らない鍵は断らず、読まない。メニューは項目の平らな一覧と `parent`（親が同じメニューにあり、たどると一番上に着く）。`cf7.json` の `properties` は Contact Form 7 の `get_properties()`、`acf.json` の `groups` は ACF の書き出しと同じ形（`acf_prepare_field_group_for_export()`）。`site.json` の `mods` は見た目に使う WordPress 本体のテーマの設定だけ（`custom_logo`・`header_textcolor`・`header_image`・`header_image_data`（`url`・`thumbnail_url`・`width`・`height`・`attachment_id`・`alt_text`）・`background_*`。値は 1 つの値だけ）。`widgets.json` の `settings` は、WordPress 本体の種類のウィジェットが表示する項目だけ（テキストは `title`・`text`・`filter`・`visual`、ブロックは `content`、最近の投稿は `title`・`number`・`show_date` など 18 種類。RSS のフィードのアドレスなどは書かない）で、ほかの種類は `null`（2026-12-11 のレビュー。持ち主の判断の 6）
@@ -1681,6 +1685,92 @@ R4 との関係: テンプレートを直しても、記事とページのソー
   - 仮の写真（`pictureRows`）にサイドバーとレイアウトの area を足す
 - トップ：レイアウトを反映するときは、E2a の `top` を書かず、`layouts.front` と WXR の本文にする。トップの無いサイトでは、WXR のインポートが作るトップがそのまま本文になる。`madeTop` の例外は要らなくなる
 - 骨組みに `roles`（部品の名前）を重ねて出す口は、まだ無い（`skeleton` は箱と文字だけ）
+- 書き先の部品：`WpThemeParts::SOURCE_COMPONENTS`（下の I2）に、レイアウトの部品（`Content`・`PostTitle`・`Aside`・`Part` など）を、種類ごとに足す。`classic-import-core.test.mjs` の I2 の試験が、見本の出力がこの一覧に収まることを見る
+
+**独立の安全性レビューの直し（2026-12-11、PR #153）**
+
+レビューの結果は、重大・高 0 件、中 1 件、低 3 件、情報 3 件。zip の中身から管理画面のオリジンでスクリプトを動かす道は、Node で 15,552 通り・ブラウザでも見つからなかった。直したことは次のとおり。どれも、直す前に落ちる試験を先に書いた。
+
+- **中 M1：変換後のプレビューの iframe に sandbox が無かった**
+  - `sandbox="allow-same-origin"` を付けた（エディタのほかのプレビューと同じ）
+  - srcdoc の head の先頭に `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'">` を置いた
+    - 仮の写真（`sample/photo.svg`）はこのサイトのもので、`img-src 'self'` で出る
+    - フォントは読み込まないので、広げていない
+  - プレビューの文書は `previewDocument` に、描けなかったときの文書は `PREVIEW_FAILED` にまとめ、どちらも CSP で始まる
+  - 試験：属性がちょうど `allow-same-origin` であること、CSP の meta が先頭にあること、画面の iframe が 1 つだけで、srcdoc にはこの 2 つしか入れないこと
+- **低 L1：変換が主スレッドで数十秒止まった**
+  - 検査（`pageProblem`）に、ページ全体の印の数の上限 1,000 を足した。プラグインが測るページは数十個
+  - 推定の核では、印の範囲を名前ごと・箱の親ごとの索引にした（`rangesOf`・`rangesWith`・`inRange`・`inMarked`）。印の範囲を箱ごとに全部たどることは無くなった
+  - あわせて、プロファイルで見つかった 2 か所も直した。出力はどの見本でも同じ
+    - 行のまとめ（`rowsOf`）が、行の上端と下端を箱ごとに測り直していた
+    - メニューごとに、スマホ表示のページの全部の箱をたどっていた（`togglesOf`）
+  - レビューの形を Node の `classicPlan` で測った結果（直す前 → 直したあと）
+
+| 形 | 直す前 | 直したあと |
+|---|---|---|
+| logo-marks | 187 s（レビューの値） | 検査で断る（変換は 1 ms） |
+| flat-links | 14.6 s | 2.0〜3.5 s |
+| flat-imgs | 12.3 s | 0.6 s |
+| wide-nav | 9.1 s | 1.2 s |
+| grid-rows・deep | 1.9 s・2.6 s | 1.8 s・2.5 s（変わらない） |
+
+  - ブラウザでは flat-links の zip が、開くまで 11.2 s → 2.6 s、最長の停止が 8.0 s → 1.3 s になった
+- **低 L2：小さな zip で 1〜2 GB を持ち、事前チェックを 999 回送った**
+  - `checkEntries` に次の上限を足した
+    - WXR は 100 個まで、合わせて 512 MB まで。プラグインは 1 ファイル 300 件（約 3 MB）に分けるので、記事 5,000 件のサイトで約 17 個
+    - 展開後の合計は、16 MB を超えるとき、zip の大きさの 50 倍まで
+  - 確認のあとは WXR のバイト列だけを持つ（ほかのファイルは読んだ値だけ）
+  - 事前チェックは最初の 20 個のファイルだけにした。残りはインポートのときに作り、画面にそう書く
+  - レビューの zip（1 MiB × 999、64 MiB × 31）は、どちらも 0.1 秒で断り、`/api/import` への送信は 0 回
+  - 2 GB の上限は、WXR の上限が先に効くので、もう届かない（残した）
+- **低 L3：旧サイトの自分のアドレスの `//`・`\` が、別のホストへのリンクになった**
+  - `linkTarget` で、root より後ろの path の先頭の `/` を 1 つにまとめた（`\` は URL の読み方で `/` になる）
+  - `https://shop.example.com//127.0.0.1:8799/x` は `/127.0.0.1:8799/x` になる。このサイトの中のページへのリンクで、存在しなければ 404 になるだけ
+  - path の途中の `//` はそのまま
+- **情報 I1：受け渡しの鍵の許可リスト**
+  - `handedTheme` が受ける鍵は、変換が入れるものだけにした：`color.*`・`fontSize.sm|md|lg`・`width.narrow|normal`・`radius`・`breakpoint`・`decor.header|heading2|heading3`・`font.lineHeight`
+  - `font.stylesheet`・`font.body` などがあれば、受け渡し全体を読まない
+- **情報 I2：サーバーが受ける部品**
+  - `sources` の中の部品は `WpThemeParts::SOURCE_COMPONENTS` だけにした：`Section`・`Stack`・`Grid`・`Heading`・`Text`・`Button`・`Image`・`Link`・`Nav`・`NavLink`・`List`・`ListItem`・`SkipLink`・`Strong`・`Em`・`Small`・`Br`・`RecentPosts`・`TermList`
+  - `Html`・`Embed`・`Form` などは `unexpected` で断り、部品の名前を画面に出す
+  - node の試験で、見本 7 通りのヘッダー・フッター・トップの部品が、すべてこの一覧にあることを見る
+- **情報：`madeTop` の例外の隙**
+  - このインポートが作ったトップを確かめずに置き換えるのは、作られたままのとき（`untouched`・revision 0。WpImport がページを作る形）だけにした
+  - 直後に別の画面で書かれていれば止まり、もう一度の事前チェックで、承認を求める形になる
+
+**確かめたこと**（2026-12-11、レビューの直しのあと）
+
+- node
+  - `node --test packages/editor/*.test.mjs`：991 件通過（main の取り込みで増えた）
+    - 足した試験は次の 10 件で、直す前はどれも落ちた
+    - `classic-import-core.test.mjs` の M1・L1・L2・I1・I7・I2
+    - `classic-theme-core.test.mjs` の L3
+    - `wp-export-core.test.mjs` の L1・L2 と、上限が変わった 1 件
+  - `node packages/source/js/run-fixtures.mjs`：753 件通過
+- PHP：`test-theme-parts.php`（php:8.3-apache、PHP 8.3.36）で 136 件通過
+  - I2 の 2 件を足した。直す前は 1 件落ち、定数が無いため止まった
+  - この日は、Docker がこの worktree の場所を古い中身のまま見せていた（bind mount で前の日のファイルが見えた）。そのため、作業コピーの `packages` を tar でコンテナに渡して回した
+- レビューの PoC を写して当て直した。写しの置き場は `packages/server/data/e3a/tools/`（Git 管理外）
+  - Node
+    - handoff-poc：`font.stylesheet`・`font.body`・`constructor.prototype` を読まない
+    - linkTarget：`//`・`\` の 2 つが `/127.0.0.1:8799/x` になる
+    - bomb many・big：0.1 秒以内に断り、何も持たない
+    - perf：上の表
+  - ブラウザ（`recheck.py`。作業コピーを写した単独の形のサーバーと、127.0.0.1:8799 の記録係）
+    - hostile-all・hostile-urls：sandbox と CSP があり、8 つの表示すべてで高さが取れ、仮の写真が出て、スクリプトが動かない。記録係への要求は 0 件。インポート・エディタ・「色・スタイル」の画面でも `top.__x` は無い
+    - handoff：受け渡しの値を出さず、区画は残る
+    - bomb-many・bomb-big：断り、`/api/import` への送信は 0 回
+    - perf-logo-marks：展開の比率で断る
+    - perf-flat-links：開くまで 2.6 s、最長の停止 1.3 s
+    - hostile-dslash：下書きのリンクに `//` で始まるものが無い
+  - 画面の通し（`e2e.py`）：トップの無いサイトと、トップに人が書いた下書きのサイトで、30 項目ずつすべて通過
+
+**確かめていないこと（レビューの直し）**
+
+- 20,000 箱のページで、変換はまだ主スレッドで 1〜3 秒止まる（grid-rows・deep・flat-links の形）。止めないには Web Worker に移す必要がある
+- 印の上限 1,000・WXR 100 個・512 MB・50 倍は、実在のサイトで測った値ではない。実在の WordPress のプラグインの出力では回していない
+- 事前チェックを省いた 21 個目からのファイルの画面は、node の組み立てだけを見た（ブラウザで 21 個以上の zip は作っていない）
+- 同じ画面のブロックテーマのヘッダー・フッターのプレビュー（`import.html` の `#theme-preview`）にも sandbox が無い。E3a の前からあるもので、このレビューの対象外のため変えていない
 
 ## 4. 試作の結果（2026-12-11）
 
