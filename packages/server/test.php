@@ -3477,6 +3477,9 @@ check($status === 200 && isset($pcImpactPages['staff'], $pcImpactPages['p0'], $p
 check($pcApi->handle('GET', '/api/pages/staff/impact', '', $json)[0] === 404 && $pcApi->handle('GET', '/api/pages/part-header/impact', '', $json)[0] === 404, 'only a part people made says it (a page, a header: 404)');
 check($pc('/api/pages/part-staff-card/publish', ['revision' => 2])[0] === 200 && str_contains($pcFile('about/team/staff.html'), 'src="../../media/fedcba9876543210.png"') && !str_contains($pcFile('about/team/staff.html'), '店長'), 'a Fill that no longer fits: the page is written with the part\'s own content there');
 check($pcRefused($pc('/api/pages/staff/publish', ['revision' => $pcRevision('staff')]), 'part-fill', 4, 5), 'and its next publish is refused (part-fill)');
+// The list of pages says so (nocode-plugins.md §2.5, v1's A8): which page, which part and slot.
+[, $reply] = $pcApi->handle('GET', '/api/pages', '', $json);
+check(($reply['partProblems'] ?? null) === [['id' => 'staff', 'title' => 'スタッフ', 'code' => 'part-fill', 'part' => 'staff-card', 'slot' => 'role']], 'the list of pages says the page whose Fill its slot no longer takes: ' . json_encode($reply['partProblems'] ?? null, JSON_UNESCAPED_UNICODE));
 $pc('/api/pages/part-staff-card/draft', ['source' => $pcCard4, 'baseRevision' => 2]);
 check($pc('/api/pages/part-staff-card/publish', ['revision' => 3])[0] === 200 && str_contains($pcFile('about/team/staff.html'), '店長'), 'its slot back as it was, the page shows its own words again');
 // A slot taken away: the Fills for it would not be shown (said before), on each page that has one.
@@ -3531,6 +3534,11 @@ $pcBefore = $pcFile('about/team/staff.html');
 $pcDb->exec("INSERT INTO deleted_pages (id, at) VALUES ('part-staff-card', 1)");
 $pcApi->rebuildSite();
 check($pcFile('about/team/staff.html') === $pcBefore && str_contains($pcBefore, '合成 花子'), 'written again with its part gone, a page keeps the file it had');
+// And the list of pages says which pages kept the files they had, and why (v1's A8).
+[, $reply] = $pcApi->handle('GET', '/api/pages', '', $json);
+$pcKept = array_values(array_filter($reply['partProblems'] ?? [], static fn (array $p): bool => $p['code'] === 'kept'));
+check(in_array(['id' => 'staff', 'title' => 'スタッフ', 'code' => 'kept', 'reason' => 'part-missing', 'part' => 'staff-card', 'slot' => null], $pcKept, true) && in_array('part-header', array_column($pcKept, 'id'), true),
+    'the list of pages says the pages left as they were, the part gone: ' . json_encode($pcKept, JSON_UNESCAPED_UNICODE));
 $pcDb->exec("DELETE FROM deleted_pages WHERE id = 'part-staff-card'");
 $pcApi = null;
 removeTree($pcDir);

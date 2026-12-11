@@ -732,6 +732,52 @@ final class Api
     }
 
     /**
+     * The published pages the site's parts do not go into as written (nocode-plugins.md §2.5, v1's A8):
+     * each judged now as it would be written again (lenient), with the parts as published. A page one of
+     * its parts cannot be put in at all ("kept": the part gone or taken off the site, or too large) is
+     * left as its file was when it was last written; one whose Fill its slot does not take ("part-fill")
+     * shows the slot's own content. Said in the list of pages (GET /api/pages "partProblems"), so that
+     * whatever wrote the pages again (a part published, a plugin turned off, --rebuild, cron) is seen.
+     * A Fill for a slot the part no longer has is not said here: the editor says it on the page.
+     *
+     * @return list<array{id: string, title: string, code: string, part: string, slot: ?string, reason?: string}>
+     */
+    private function partProblems(): array
+    {
+        $out = [];
+        $q = $this->db->query('SELECT p.id, v.source FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published WHERE p.id NOT IN (SELECT id FROM deleted_pages) ORDER BY p.id');
+        while (($r = $q->fetch(PDO::FETCH_NUM)) !== false) {
+            [$id, $source] = [(string) $r[0], (string) $r[1]];
+            if (!str_contains($source, '<Part') || $this->isUserPart($id) || $this->isEntryId($id)) {
+                continue;
+            }
+            try {
+                $doc = $this->format->parse($source);
+            } catch (SourceError) {
+                continue;
+            }
+            $names = $this->parts()->partNames($doc);
+            if ($names === []) {
+                continue;
+            }
+            [$defs] = $this->publishedParts($names, null);
+            $notices = [];
+            try {
+                $this->parts()->expand($doc, $defs, true, $notices);
+            } catch (PartError $e) {
+                $out[] = ['id' => $id, 'title' => $this->titleOfPage($id), 'code' => 'kept', 'reason' => $e->errorCode, 'part' => $e->part, 'slot' => $e->slot];
+                continue;
+            }
+            foreach ($notices as $n) {
+                if ($n['code'] === 'part-fill') {
+                    $out[] = ['id' => $id, 'title' => $this->titleOfPage($id), 'code' => 'part-fill', 'part' => $n['part'], 'slot' => $n['slot']];
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
      * The parts people made, for the list (GET /api/pages "userParts", only when there is one): each
      * with its names, whether it is published, its published source (which the editor expands pages
      * with, as it draws the header around them) and how many pages use it.
@@ -2266,7 +2312,10 @@ final class Api
             $entries += $pluginParts === [] ? [] : ['pluginParts' => $pluginParts];
             // The layouts, apart from both, once there is one (classic-theme-import.md §3.7.5).
             $layouts = $this->takesParts() ? $this->listLayouts() : [];
-            $entries += $layouts === [] ? [] : ['layouts' => $layouts];            if ($this->withBlog()) {
+            $entries += $layouts === [] ? [] : ['layouts' => $layouts];
+            // The published pages their parts do not go into as written, once there is one (nocode-plugins.md §2.5).
+            $problems = $this->takesParts() ? $this->partProblems() : [];
+            $entries += $problems === [] ? [] : ['partProblems' => $problems];            if ($this->withBlog()) {
                 return self::reply(200, ['ok' => true, 'pages' => $this->listPages(false, 'post'), 'sitePages' => $this->listPages(false, 'page'), 'parts' => $this->listParts()] + $entries);
             }
             return self::reply(200, ['ok' => true, 'pages' => $this->listPages(false)] + ($this->hasParts() ? ['parts' => $this->listParts()] : []) + $entries);

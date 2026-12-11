@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { allPartsFrom, blockProblem, blockWord, definitionFrom, fillIndex, fillUsed, inUseWords, isUserPartId, nameFor, nameOk, labelOk, pagesWords, partImpactWords, partNode, partRefusalWords, partsOffered, partStateWords, pluginPartsFrom, publishImpactWords, slotCandidates, slotLabels, slotsOf, slotWrite, userPartsFrom } from './parts-core.mjs';
+import { allPartsFrom, blockProblem, blockWord, definitionFrom, fillIndex, fillUsed, inUseWords, isUserPartId, nameFor, nameOk, labelOk, pagesWords, partImpactWords, partNode, partProblemsFrom, partProblemWords, partRefusalWords, partsOffered, partStateWords, pluginPartsFrom, publishImpactWords, slotCandidates, slotLabels, slotsOf, slotWrite, userPartsFrom } from './parts-core.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
 import { createParts } from '../source/js/parts.mjs';
 
@@ -212,6 +212,25 @@ test('before a part is published: the pages it changes by name, and the Fills th
   assert.match(many, /・「Q4」の「写真」/);
   assert.doesNotMatch(many, /「Q5」/);
   assert.match(many, /ほか 2 件\n/);
+});
+
+test('the published pages their parts do not go into as written, in the list (nocode-plugins.md §2.5, v1\'s A8)', () => {
+  const listed = {
+    partProblems: [
+      { id: 'team', title: 'チーム', code: 'kept', reason: 'part-missing', part: 'staff-card', slot: null },
+      { id: 'about', title: '', code: 'part-fill', part: 'staff-card', slot: 'photo' },
+      { id: '../x', title: 'x', code: 'kept', reason: 'part-missing', part: 'y', slot: null },
+      { id: 'b', title: 'B', code: 'something', part: 'y', slot: null },
+    ],
+  };
+  const problems = partProblemsFrom(listed);
+  assert.deepEqual(problems.map((p) => p.id), ['team', 'about']);
+  const label = (name) => (name === 'staff-card' ? 'スタッフ紹介' : name);
+  const slot = (part, name) => (name === 'photo' ? '写真' : name);
+  assert.equal(partProblemWords(problems[0], label, slot), '共通パーツ「スタッフ紹介」がないため、更新できず、前の内容のまま公開されています。');
+  assert.equal(partProblemWords(problems[1], label, slot), '共通パーツ「スタッフ紹介」の「写真」に入れた内容が合わないため、共通パーツの元の内容で表示されています。');
+  assert.match(partProblemWords({ id: 'c', title: 'C', code: 'kept', reason: 'part-too-large', part: 'staff-card', slot: null }, label, slot), /大きくなりすぎるため、更新できず、前の内容のまま/);
+  assert.deepEqual(partProblemsFrom({}), []);
 });
 test('the editor\'s preview draws each Part where it stands: the page\'s paths, its slots marked, a frame for one that cannot be drawn', async () => {
   const { createRenderer } = await import('../source/js/render.mjs');

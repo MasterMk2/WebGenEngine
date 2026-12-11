@@ -301,6 +301,30 @@ export function publishImpactWords(label, usesLive) {
   return `共通パーツ「${label}」は公開中のページ ${usesLive} 件で使われています。公開すると、それらのページもすぐに更新されます。公開しますか？`;
 }
 
+/**
+ * The published pages their parts do not go into as written, from GET …/api/pages "partProblems"
+ * (nocode-plugins.md §2.5, v1's A8): [{id, title, code ("kept" or "part-fill"), reason, part, slot}],
+ * only those of a page's id and a part's name, in the order given.
+ */
+export function partProblemsFrom(listed) {
+  return (Array.isArray(listed?.partProblems) ? listed.partProblems : []).filter((p) => p && /^[a-z0-9][a-z0-9-]{0,63}$/.test(p.id) && ['kept', 'part-fill'].includes(p.code) && typeof p.part === 'string').map((p) => ({
+    id: p.id,
+    title: typeof p.title === 'string' ? p.title : '',
+    code: p.code,
+    reason: typeof p.reason === 'string' ? p.reason : null,
+    part: p.part,
+    slot: typeof p.slot === 'string' ? p.slot : null,
+  }));
+}
+
+/** What became of a page its part did not go into as written, in the list's words ($labelOf names a part, $slotLabel a part's slot). */
+export function partProblemWords(problem, labelOf = (name) => name, slotLabel = (part, slot) => slot) {
+  const part = `共通パーツ「${labelOf(problem.part)}」`;
+  if (problem.code === 'part-fill') return `${part}の「${slotLabel(problem.part, problem.slot)}」に入れた内容が合わないため、共通パーツの元の内容で表示されています。`;
+  const why = problem.reason === 'part-too-large' ? 'を入れるとページが大きくなりすぎるため' : problem.reason === 'part-missing' ? 'がないため' : 'を入れられないため';
+  return `${part}${why}、更新できず、前の内容のまま公開されています。`;
+}
+
 /** The Fills listed before a part is published, at most (the rest counted). */
 const UNFIT_SHOWN = 5;
 
