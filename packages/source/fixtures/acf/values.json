@@ -128,6 +128,10 @@
     { "name": "html: a style, then a script not closed", "spec": "product.detail", "raw": "<style>p{}</style>見える<script>no()", "value": "見える", "notes": [] },
     { "name": "html: a script's end in other letters' case", "spec": "product.detail", "raw": "İİ<Script>no()</SCRIPT >後", "value": "İİ後", "notes": [] },
     { "name": "html: references out of range and not known", "spec": "product.detail", "raw": "&#0;&#xD800;&#x1F600;&unknown;&nbsp;x", "value": "😀&unknown; x", "notes": [] },
-    { "name": "html: blocks and lines", "spec": "product.detail", "raw": "<h2>見出し</h2>本文<br>次の行<table><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></table>", "value": "見出し\n\n本文\n次の行\n\nab\nc", "notes": [] }
+    { "name": "html: blocks and lines", "spec": "product.detail", "raw": "<h2>見出し</h2>本文<br>次の行<table><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></table>", "value": "見出し\n\n本文\n次の行\n\nab\nc", "notes": [] },
+    { "name": "text: ideographic spaces and no-break spaces trimmed (as JavaScript's trim)", "spec": "product.catch", "raw": "　 春の新作　", "value": "春の新作", "notes": [] },
+    { "name": "true/false: a float of 1 (d:1;)", "spec": "product.in_stock", "raw": 1.0, "value": "あり", "notes": [] },
+    { "name": "number: a float of no fraction (d:5;) as a whole number", "spec": "product.price", "raw": 5.0, "value": 5, "notes": [] },
+    { "name": "number as text: minus zero (d:-0;) written 0", "spec": "product.rating", "raw": -0.0, "value": "0", "notes": [] }
   ]
 }

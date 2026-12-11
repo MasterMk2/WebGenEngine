@@ -26,14 +26,20 @@ require __DIR__ . '/Backups.php';
 require __DIR__ . '/Redirects.php';
 require __DIR__ . '/Wxr.php';
 require __DIR__ . '/WpContent.php';
+require __DIR__ . '/PhpSerialized.php';
+require __DIR__ . '/WpData.php';
 require __DIR__ . '/WpImport.php';
 
 use WebGenEngine\Server\Accounts;
+use WebGenEngine\Server\AcfValue;
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Blog;
+use WebGenEngine\Server\Data;
 use WebGenEngine\Server\Htaccess;
+use WebGenEngine\Server\ImportData;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\PhpSerialized;
 use WebGenEngine\Server\Redirects;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
@@ -152,7 +158,7 @@ $isolated = static function (string $code, string $memory) use ($tmp, $packages)
     $file = $tmp . '/isolated-' . bin2hex(random_bytes(4)) . '.php';
     $prelude = '<?php declare(strict_types=1); $packages = ' . var_export($packages, true) . ';' . <<<'PHP'
 
-        foreach (['source/php/SourceFormat.php', 'source/php/Renderer.php', 'server/PageStore.php', 'server/Api.php', 'server/Taxonomy.php', 'server/Blog.php', 'server/Site.php', 'server/Data.php', 'server/Plugins.php', 'server/StaticFiles.php', 'server/Accounts.php', 'server/Htaccess.php', 'server/Standalone.php', 'server/Schedules.php', 'server/Backups.php', 'server/Wxr.php', 'server/WpContent.php', 'server/WpImport.php'] as $f) {
+        foreach (['source/php/SourceFormat.php', 'source/php/Renderer.php', 'server/PageStore.php', 'server/Api.php', 'server/Taxonomy.php', 'server/Blog.php', 'server/Site.php', 'server/Data.php', 'server/Plugins.php', 'server/StaticFiles.php', 'server/Accounts.php', 'server/Htaccess.php', 'server/Standalone.php', 'server/Schedules.php', 'server/Backups.php', 'server/Wxr.php', 'server/WpContent.php', 'server/PhpSerialized.php', 'server/WpData.php', 'server/WpImport.php'] as $f) {
             require $packages . '/' . $f;
         }
         $format = WebGenEngine\Source\SourceFormat::fromSchemaFile($packages . '/source/schema.json');
@@ -2120,6 +2126,422 @@ try {
 [$s, $after24] = $kimp24->handle('POST', '/api/import', $sendF($fileB22, false, $all22), 'chief');
 check(is_array($restored24) && array_map(static fn (array $r): array => [(string) $r[0], (int) $r[1], (string) $r[2], (string) $r[3], (string) $r[4]], $restored24) === [['https://old.example.com', 50, '', 'contact', '[]']] && $s === 200 && ($after24['report']['forms']['items'][0]['name'] ?? null) === 'contact-3', 'a backup of the record before its new columns is put back, and the next import works: ' . json_encode([$restored24, $s, $after24['report']['forms']['items'][0]['name'] ?? null], JSON_UNESCAPED_UNICODE));
 [$kdb24, $kapi24, $kbackups24, $kimp24] = [null, null, null, null];
+
+// ------------------------------------------------- part 25: ACF's values taken in (acf, wp-plugin-data.md §9.6, §9.11)
+
+$hasAcf25 = class_exists(AcfValue::class) && class_exists(ImportData::class);
+check($hasAcf25, 'the server takes ACF\'s values in (AcfValue, ImportData)');
+$values25 = json_decode((string) file_get_contents($packages . '/source/fixtures/acf/values.json'), true, 512, JSON_THROW_ON_ERROR);
+// What the browser's core sends for the synthetic site with its shops chosen, and the declaration it saves first (import.json; acf-core.test.mjs holds both to the core).
+$shared25 = json_decode((string) file_get_contents($packages . '/source/fixtures/acf/import.json'), true, 512, JSON_THROW_ON_ERROR);
+$acf25 = $shared25['acf'];
+
+// The shared cases (values.json), as the core's convertValue gives them; those kept serialized read
+// from their stored form too, as the import reads a postmeta value (PhpSerialized::readMeta).
+$wrong25 = [];
+foreach ($values25['cases'] as $c) {
+    $spec = is_string($c['spec']) ? $values25['specs'][$c['spec']] : $c['spec'];
+    $want = ['value' => $c['value'], 'notes' => $c['notes']];
+    $got = $hasAcf25 ? AcfValue::convert($spec, $c['raw'], $values25['ctx']) : null;
+    if ($got !== $want) {
+        $wrong25[] = $c['name'] . ': ' . json_encode($got, JSON_UNESCAPED_UNICODE);
+    }
+    if (isset($c['stored'])) {
+        $read = PhpSerialized::readMeta($c['stored']);
+        $again = $hasAcf25 && $read['ok'] ? AcfValue::convert($spec, $read['value'], $values25['ctx']) : null;
+        if ($again !== $want) {
+            $wrong25[] = $c['name'] . ' (stored): ' . json_encode($again, JSON_UNESCAPED_UNICODE);
+        }
+    }
+}
+check(count($values25['cases']) === 77 && $wrong25 === [], 'values.json: the 77 cases as the core converts them (those stored, read from their serialized form too): ' . json_encode(array_slice($wrong25, 0, 4), JSON_UNESCAPED_UNICODE));
+$floats25 = $hasAcf25 ? [AcfValue::convert($values25['specs']['product.in_stock'], PhpSerialized::readMeta('d:1;')['value'])['value'], AcfValue::convert($values25['specs']['product.rating'], PhpSerialized::readMeta('d:-0;')['value'])['value'], AcfValue::convert($values25['specs']['product.price'], PhpSerialized::readMeta('d:5;')['value'])['value']] : null;
+check($floats25 === ['あり', '0', 5], 'floats read from d: as the core reads the numbers JSON gives it: ' . json_encode($floats25, JSON_UNESCAPED_UNICODE));
+
+// The synthetic old site: shops, products, an event and the staff (custom post types), a post and
+// pages with ACF's fields, two attachments and the terms of the channel. Each value as WordPress
+// keeps it: its meta, and "_" its name holding the field's key (written after it, or before).
+$cd25 = static fn (string $s): string => '<![CDATA[' . str_replace(']]>', ']]]]><![CDATA[>', $s) . ']]>';
+$meta25 = static fn (string $k, string $v): string => '<wp:postmeta><wp:meta_key>' . $cd25($k) . '</wp:meta_key><wp:meta_value>' . $cd25($v) . '</wp:meta_value></wp:postmeta>';
+$f25 = static fn (string $name, string $key, string $value, bool $keyFirst = false): string => $keyFirst ? $meta25('_' . $name, $key) . $meta25($name, $value) : $meta25($name, $value) . $meta25('_' . $name, $key);
+$term25 = static fn (int $id, string $tax, string $slug, string $name): string => "<wp:term><wp:term_id>{$id}</wp:term_id><wp:term_taxonomy>{$tax}</wp:term_taxonomy><wp:term_slug>{$slug}</wp:term_slug><wp:term_name>" . $cd25($name) . '</wp:term_name></wp:term>';
+$export25 = static fn (array $items, array $channel = []): string => '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:wp="http://wordpress.org/export/1.2/" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>old</title><link>https://old.example.com</link><wp:wxr_version>1.2</wp:wxr_version><wp:base_site_url>https://old.example.com</wp:base_site_url><wp:base_blog_url>https://old.example.com</wp:base_blog_url>' . implode('', $channel) . implode('', $items) . '</channel></rss>';
+$upload25 = 'https://old.example.com/wp-content/uploads/2026/12/';
+$items25 = [
+    $wp(11, 'attachment', '', ['title' => '靴', 'extra' => '<wp:attachment_url>' . $upload25 . 'shoe.jpg</wp:attachment_url>']),
+    $wp(12, 'attachment', '', ['title' => '説明書', 'extra' => '<wp:attachment_url>' . $upload25 . 'manual.pdf</wp:attachment_url>']),
+    $wp(2, 'page', '<p>会社の紹介。</p>', ['title' => '会社概要', 'name' => 'company']),
+    $wp(21, 'shop', '', ['title' => '駅前店', 'name' => 'ekimae', 'extra' => $f25('map', 'field_shop_map', serialize(['address' => '合成県見本市 1-2-3', 'lat' => 35.5, 'lng' => 135.5])) . $f25('mail', 'field_shop_mail', 'info@shop.example.com') . $f25('tel', 'field_shop_tel', '000-0000-0000') . $f25('featured', 'field_shop_featured', '31') . $f25('seats', 'field_shop_seats', 'i:40;')]),
+    $wp(22, 'shop', '', ['title' => '港の店', 'name' => '%e6%b8%af', 'extra' => $f25('featured', 'field_shop_featured', '32', true)]),
+    $wp(31, 'product', '<p>はき心地の<strong>よい</strong>靴です。</p>', ['title' => 'スニーカー', 'name' => 'sneaker', 'extra' => implode('', [
+        $f25('catch', 'field_prod_catch', "春の\t新作"), $f25('notes', 'field_prod_notes', "1行目\r\n2行目", true), $f25('price', 'field_prod_price', '1200'), $f25('rating', 'field_prod_rating', '4.5'),
+        $f25('maker_site', 'field_prod_maker', 'https://maker.example.com/shoes'), $f25('photo', 'field_prod_photo', '11'), $f25('manual', 'field_prod_manual', '12'),
+        $f25('detail', 'field_prod_detail', '<p>説明&amp;注意</p><script>alert(1)</script>'), $f25('video', 'field_prod_video', 'https://video.example.com/watch?v=abc'),
+        $f25('size', 'field_prod_size', 'm'), $f25('colors', 'field_prod_colors', serialize(['0', '2'])), $f25('options', 'field_prod_options', serialize(['gift', '手書きのカード'])),
+        $f25('condition', 'field_prod_condition', '訳あり'), $f25('align', 'field_prod_align', 'right'), $f25('in_stock', 'field_prod_stock', '1'),
+        $f25('buy_link', 'field_prod_buy', serialize(['title' => '購入', 'url' => 'https://store.example.com/item/1', 'target' => ''])), $f25('shop', 'field_prod_shop', '21'), $f25('guide_page', 'field_prod_guide', '2'),
+        $f25('related', 'field_prod_related', serialize(['32', '99'])), $f25('tags_extra', 'field_prod_tags', serialize(['5', '6'])), $f25('release', 'field_prod_release', '20261211'),
+        $f25('sale_start', 'field_prod_sale', '2026-12-11 10:00:00'), $f25('open_time', 'field_prod_open', '09:30:00'), $f25('theme_color', 'field_prod_color', '#c0392b'),
+        $f25('specs', 'field_prod_specs', ''), $f25('specs_size', 'field_prod_specs_size', '27cm'), $f25('specs_origin', 'field_prod_specs_origin', '1'), $f25('specs_inner_material', 'field_prod_specs_inner_main', '綿'),
+        $f25('secret', 'field_prod_secret', 'not-kept-anywhere-24'), $meta25('_thumbnail_id', '11'), $meta25('price_note', 'a custom field of no ACF field: never read'),
+    ])]),
+    $wp(32, 'product', '', ['title' => 'ブーツ', 'name' => 'boots', 'status' => 'private', 'extra' => $f25('price', 'field_prod_price', '12.5') . $f25('shop', 'field_prod_shop', '22') . $f25('in_stock', 'field_prod_stock', 'b:1;') . $f25('colors', 'field_prod_colors', 'a:1:{i:0;s:5:"0";}')]),
+    $wp(33, 'product', '', ['title' => '古い商品', 'name' => 'Old_Item', 'extra' => implode('', [
+        $f25('catch', 'field_prod_catch', str_repeat('x', 300)), $f25('maker_site', 'field_prod_maker', 'javascript:alert(1)'), $f25('colors', 'field_prod_colors', 'O:8:"stdClass":0:{}'),
+        $f25('options', 'field_prod_options', 'a:2:{i:0;s:4:"gift";'), $f25('notes', 'field_prod_notes', str_repeat('あ', 40_000)), $f25('related', 'field_prod_related', serialize(array_map('strval', range(1000, 1249)))),
+    ])]),
+    $wp(34, 'product', '', ['title' => '捨てた商品', 'status' => 'trash']),
+    $wp(41, 'event', '<p>春のお祭りです。</p>', ['title' => '春祭り', 'name' => 'haru', 'terms' => '<category domain="event_area" nicename="north"><![CDATA[北地区]]></category>', 'extra' => $f25('day', 'field_event_day', '20260401') . $f25('place', 'field_event_place', '公園') . $f25('area', 'field_event_area', '6') . $f25('memo', 'field_common_memo', 'メモ') . $f25('extra', 'field_unknown_extra', '追加')]),
+    $wp(51, 'staff', '<p>店長です。</p>', ['title' => '店長', 'name' => 'tencho', 'extra' => $meta25('_thumbnail_id', '11')]),
+    $wp(61, 'post', '<p>お知らせの本文。</p>', ['title' => 'お知らせ', 'extra' => $f25('subtitle', 'field_post_sub', '副題') . $f25('featured', 'field_post_pick', '1') . $f25('contact_mail', 'field_post_mail', 'x@shop.example.com') . $f25('hero', 'field_post_hero', '11') . $f25('mood', 'field_post_mood', 'pop') . $f25('aside', 'field_post_aside', "<p>補足の<b>文</b></p>\n<p>2 行目</p>")]),
+    $wp(62, 'page', '<p>案内の本文。</p>', ['title' => '案内', 'name' => 'guide', 'extra' => $f25('subtitle', 'field_post_sub', '固定ページの副題') . $f25('mood', 'field_post_mood', 'calm') . $f25('aside', 'field_post_aside', 'O:1:"x":0:{}')]),
+];
+$channel25 = [$term25(5, 'product_tag', 'limited', '限定'), $term25(6, 'product_tag', 'new', '新作'), $term25(7, 'event_area', 'north', '北地区')];
+$xml25 = $export25($items25, $channel25);
+/** A site of pages and a blog, with its data types declared (null: none). */
+$acfSite25 = static function (string $name, ?array $declaration, bool $pages = true) use ($tmp, $format, $renderer, $schema, $now): array {
+    $db = PageStore::openDatabase('sqlite::memory:');
+    $api = new Api($db, $tmp . '/' . $name, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: $pages ? new Site('合成の商店', $schema) : null, data: $declaration === null ? null : Data::fromDeclaration($declaration));
+    return [$db, $api, new WpImport($db, $api, $format, now: $now)];
+};
+$send25 = static fn (string $xml, bool $dryRun, mixed $acf, string $name = 'acf.xml'): string => json_encode(['name' => $name, 'data' => base64_encode($xml), 'dryRun' => $dryRun, 'acf' => $acf]);
+$empty25 = ['v' => 1, 'types' => [], 'posts' => [], 'pages' => []];
+/** A thing's fields as kept (its draft), or null. */
+$fields25 = static function (PDO $db, string $id): ?array {
+    $src = $db->query('SELECT draft_source FROM pages WHERE id = ' . $db->quote($id))->fetchColumn();
+    return $src === false ? null : (json_decode((string) $src, true)['fields'] ?? null);
+};
+$entryOf25 = static function (?array $report, int $wpId): ?array {
+    foreach ($report['acf']['entries'] ?? [] as $e) {
+        if ($e['wp'] === $wpId) {
+            return $e;
+        }
+    }
+    return null;
+};
+$codes25 = static fn (?array $entry): array => array_map(static fn (array $n): string => ($n['field'] === '' ? '' : $n['field'] . ':') . $n['code'], $entry['notes'] ?? []);
+
+[$db25, $api25, $imp25] = $acfSite25('acf', $shared25['declaration']);
+// A page at /shop/ already: the shops' list's page is not made there.
+$api25->handle('POST', '/api/pages/shops/load', json_encode(['initialSource' => "<Text>店の一覧</Text>\n", 'meta' => ['title' => '店', 'path' => 'shop/index.html']]), $json);
+
+// Without "acf", the answer is as before: no "acf" in it; "acf": null is the same, byte for byte.
+[$s, $none25] = $imp25->handle('POST', '/api/import', $send($xml25, true), 'chief');
+[$s2, $null25] = $imp25->handle('POST', '/api/import', $send25($xml25, true, null, 'export.xml'), 'chief');
+check($s === 200 && $s2 === 200 && !array_key_exists('acf', $none25['report'] ?? []) && json_encode($none25) === json_encode($null25), 'without acf the answer has none, and acf: null is the same answer');
+
+// The summary (§9.5): sent with an empty acf, before the screen has a plan. Nothing written.
+$tables25 = tablesOf($db25);
+[$s, $sum25] = $imp25->handle('POST', '/api/import', $send25($xml25, true, $empty25), 'chief');
+$byType25 = array_column($sum25['report']['acf']['summary'] ?? [], null, 'type');
+check($s === 200 && tablesOf($db25) === $tables25 && array_keys($byType25) === ['attachment', 'page', 'shop', 'product', 'event', 'staff', 'post'], 'the summary, by post type in the order seen: ' . json_encode([$s, $sum25['message'] ?? null, array_keys($byType25)], JSON_UNESCAPED_UNICODE));
+$product25 = $byType25['product'] ?? [];
+check(($product25['count'] ?? null) === 3 && ($product25['bodies'] ?? null) === 1 && ($product25['images'] ?? null) === 1, 'the products: 3 (not the one in the bin), 1 with a body, 1 with a featured image: ' . json_encode(array_intersect_key($product25, ['count' => 1, 'bodies' => 1, 'images' => 1])));
+check(($product25['fields']['field_prod_price'] ?? null) === ['longest' => 4, 'notInt' => 1] && ($product25['fields']['field_prod_catch'] ?? null) === ['longest' => 300, 'notInt' => 2] && !isset($product25['fields']['field_prod_specs_size_x']), 'each field key\'s longest value and how many are not whole numbers: ' . json_encode([$product25['fields']['field_prod_price'] ?? null, $product25['fields']['field_prod_catch'] ?? null]));
+check(array_intersect(['catch', '_catch', '_thumbnail_id', 'price_note', 'secret'], $product25['metaKeys'] ?? []) === ['catch', '_catch', '_thumbnail_id', 'price_note', 'secret'], 'the meta keys by name (those of "_" too): ' . json_encode(array_slice($product25['metaKeys'] ?? [], 0, 6)));
+check(($byType25['event']['taxonomies'] ?? null) === [['taxonomy' => 'event_area', 'label' => '', 'terms' => ['北地区'], 'most' => 1]], 'the taxonomies: their terms\' names and the most one item has: ' . json_encode($byType25['event']['taxonomies'] ?? null, JSON_UNESCAPED_UNICODE));
+check(!str_contains((string) json_encode($sum25), 'not-kept-anywhere-24') && !str_contains((string) json_encode($sum25), '000-0000-0000') && !str_contains((string) json_encode($sum25, JSON_UNESCAPED_UNICODE), '合成県見本市'), 'no value is in the summary (only names and numbers)');
+
+// A line end (\r\n) in a meta value's CDATA: with the image's libxml2 it comes as it is and a
+// serialized string with one is read; a libxml2 that makes it \n (as XML says) makes it shorter, and
+// it is refused as of a wrong length (bad-length, counted). Either is taken here (the version varies).
+$crlf25 = serialize(["赤\r\n青"]);
+$kept25 = Wxr::fromString($export25([$wp(91, 'product', '', ['extra' => $f25('colors', 'field_prod_colors', $crlf25)])]), ['field_prod_colors' => true])['items'][0]['fields']['field_prod_colors'] ?? null;
+$crlfRead25 = PhpSerialized::readMeta((string) $kept25);
+check(($kept25 === $crlf25 && ($crlfRead25['value'] ?? null) === ["赤\r\n青"]) || ($kept25 === str_replace("\r\n", "\n", $crlf25) && ($crlfRead25['reason'] ?? null) === 'bad-length'), 'a line end in a CDATA meta value: as it is and read, or made \n and refused as of a wrong length (libxml2 ' . LIBXML_DOTTED_VERSION . '): ' . json_encode($kept25, JSON_UNESCAPED_UNICODE));
+$plain25 = Wxr::fromString($export25([$wp(92, 'product', '', ['extra' => $f25('colors', 'field_prod_colors', $crlf25)])]));
+check(!array_key_exists('fields', $plain25['items'][0]) && !array_key_exists('metaKeys', $plain25['items'][0]) && !array_key_exists('termIds', $plain25), 'read without acf: no field, no meta key, no term id (as before)');
+
+// The check with the plan: what would be made, nothing written.
+[$s, $check25] = $imp25->handle('POST', '/api/import', $send25($xml25, true, $acf25), 'chief');
+check($s === 200 && tablesOf($db25) === $tables25 && (int) $db25->query("SELECT COUNT(*) FROM pages WHERE id LIKE 'data-%'")->fetchColumn() === 0, 'the check with acf: 200, nothing written: ' . json_encode([$s, $check25['reason'] ?? null, $check25['message'] ?? null], JSON_UNESCAPED_UNICODE));
+$types25 = static fn (?array $r): array => array_map(static fn (array $t): array => [$t['id'], $t['state'], $t['create'], $t['exists'], $t['skip'], $t['archive']['state'] ?? null], $r['acf']['types'] ?? []);
+check($types25($check25['report'] ?? null) === [['product', 'ok', 3, 0, 0, 'create'], ['shop', 'ok', 2, 0, 0, 'taken'], ['event', 'ok', 1, 0, 0, 'create'], ['staff', 'ok', 1, 0, 0, 'create']], 'by type: the things to make, and each list\'s page (not where a page is): ' . json_encode($types25($check25['report'] ?? null)));
+
+// The import.
+[$s, $done25] = $imp25->handle('POST', '/api/import', $send25($xml25, false, $acf25), 'chief');
+$r25 = $done25['report'] ?? [];
+check($s === 200 && $types25($r25) === $types25($check25['report'] ?? null), 'taken in: as the check said: ' . json_encode([$s, $done25['reason'] ?? null, $done25['message'] ?? null, $types25($r25)], JSON_UNESCAPED_UNICODE));
+check(($r25['acf']['entries'] ?? null) === ($check25['report']['acf']['entries'] ?? false), 'each thing and what is said of it, as the check said');
+check(($r25['counts']['create'] ?? null) === 3 && ($r25['counts']['createPosts'] ?? null) === 1 && ($r25['counts']['createPages'] ?? null) === 2, 'the counts of posts and pages are as before (the things and the lists\' pages are counted apart): ' . json_encode($r25['counts'] ?? null));
+$sneaker25 = $fields25($db25, 'data-product-sneaker');
+$expected25 = ['title' => 'スニーカー', 'body' => 'はき心地のよい靴です。', 'catch' => '春の 新作', 'notes' => "1行目\n2行目", 'price' => 1200, 'rating' => '4.5', 'maker_site' => 'https://maker.example.com/shoes', 'manual' => $upload25 . 'manual.pdf',
+    'detail' => '説明&注意', 'video' => 'https://video.example.com/watch?v=abc', 'size' => '中', 'colors' => '赤、緑', 'options' => 'ギフト対応、手書きのカード', 'condition' => '訳あり', 'align' => '右', 'in_stock' => 'あり',
+    'buy_link' => 'https://store.example.com/item/1', 'shop' => 'ekimae', 'guide_page' => '会社概要', 'related' => 'ブーツ', 'tags_extra' => '限定、新作', 'release' => '2026-12-11', 'sale_start' => '2026-12-11 10:00', 'open_time' => '09:30',
+    'theme_color' => '#c0392b', 'specs_size' => '27cm', 'specs_origin' => '海外', 'specs_inner_material' => '綿'];
+check($sneaker25 === $expected25, 'a product\'s values, each made as the core makes it, in the declared order: ' . json_encode($sneaker25, JSON_UNESCAPED_UNICODE));
+check($codes25($entryOf25($r25, 31)) === ['image:image', 'photo:image', 'related:missing'] && ($entryOf25($r25, 31)['images'] ?? null) === [['url' => $upload25 . 'shoe.jpg', 'alt' => '', 'where' => 'acf', 'near' => 'アイキャッチ画像'], ['url' => $upload25 . 'shoe.jpg', 'alt' => '', 'where' => 'acf', 'near' => '写真']], 'and what is said of it: its pictures (their old addresses), a related post not in the file: ' . json_encode($entryOf25($r25, 31), JSON_UNESCAPED_UNICODE));
+$shops25 = array_map('strval', $db25->query("SELECT id FROM pages WHERE id LIKE 'data-shop-%' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN));
+$harbour25 = array_values(array_diff($shops25, ['data-shop-ekimae']))[0] ?? '';
+check(count($shops25) === 2 && preg_match('/^data-shop-[0-9a-f]{4}$/D', $harbour25) === 1, 'a post\'s name not of a thing\'s form: four hexadecimal digits: ' . json_encode($shops25));
+$boots25 = $fields25($db25, 'data-product-boots');
+check($boots25 === ['title' => 'ブーツ', 'in_stock' => 'あり', 'shop' => substr($harbour25, strlen('data-shop-'))] && $codes25($entryOf25($r25, 32)) === ['was-private', 'price:not-int', 'colors:unread'], 'another: a ref to the thing another item of the file becomes, a price not whole left empty, a serialized value of a wrong length not read, said as private: ' . json_encode([$boots25, $codes25($entryOf25($r25, 32))], JSON_UNESCAPED_UNICODE));
+$old25 = array_values(array_filter(array_map('strval', $db25->query("SELECT id FROM pages WHERE id LIKE 'data-product-%' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN)), static fn (string $id): bool => !in_array($id, ['data-product-sneaker', 'data-product-boots'], true)));
+$oldFields25 = $fields25($db25, $old25[0] ?? '');
+check(count($old25) === 1 && $oldFields25 === ['title' => '古い商品', 'catch' => str_repeat('x', 200)] && $codes25($entryOf25($r25, 33)) === ['catch:cut', 'notes:unread', 'maker_site:not-url', 'colors:unread', 'options:unread', 'related:cut', 'related:missing'], 'values not read (an object, a cut serialized value, one past 100,000 bytes) left empty and said; one cut, an address not one, a list past 200: ' . json_encode([$old25, $oldFields25, $codes25($entryOf25($r25, 33))], JSON_UNESCAPED_UNICODE));
+check(($r25['acf']['counts']['unread'] ?? null) === ['bad-length' => 1, 'object' => 2, 'too-big' => 1, 'truncated' => 1], 'why values were not read, counted (the things\' and the tables\'): ' . json_encode($r25['acf']['counts']['unread'] ?? null));
+check($fields25($db25, 'data-shop-ekimae') === ['title' => '駅前店', 'map' => '合成県見本市 1-2-3', 'mail' => 'info@shop.example.com', 'tel' => '000-0000-0000', 'featured' => 'sneaker', 'seats' => 40] && $fields25($db25, 'data-event-haru') === ['title' => '春祭り', 'body' => '春のお祭りです。', 'day' => '2026-04-01', 'place' => '公園', 'area' => '新作', 'memo' => 'メモ', 'extra' => '追加', 'event_area' => '北地区'] && $fields25($db25, 'data-staff-tencho') === ['title' => '店長', 'body' => '店長です。'], 'a shop (an address read from a map, an int read from i:), an event (a term by its id, the item\'s own term as a choice), the staff');
+$checked25 = true;
+foreach ($db25->query("SELECT id, draft_source FROM pages WHERE id LIKE 'data-%'")->fetchAll(PDO::FETCH_NUM) as [$id, $src]) {
+    $of = explode('-', (string) $id)[1];
+    $checked25 = $checked25 && Data::checkEntry($api25->dataTypes()['data']?->type($of) ?? [], (string) $src) === null && str_ends_with((string) $src, "\n");
+}
+check($checked25 && (int) $db25->query("SELECT COUNT(*) FROM pages WHERE id LIKE 'data-%'")->fetchColumn() === 7, 'every thing made is one its type takes (Data::checkEntry), as the editor writes it');
+check((int) $db25->query("SELECT COUNT(*) FROM page_meta WHERE id LIKE 'data-%'")->fetchColumn() === 0 && (int) $db25->query("SELECT COUNT(*) FROM pages WHERE id LIKE 'data-%' AND published IS NOT NULL")->fetchColumn() === 0, 'things have no page meta (data.md §3) and are drafts');
+$items24r = $db25->query("SELECT kind, COUNT(*) FROM wp_import_items GROUP BY kind ORDER BY kind")->fetchAll(PDO::FETCH_KEY_PAIR);
+check($items24r === ['entry' => 7, 'page' => 5, 'post' => 1], 'remembered: the things, the pages and the lists\' pages (wp_import_items): ' . json_encode($items24r));
+[, $list25] = $api25->handle('GET', '/api/pages', '', []);
+check(count(array_filter($list25['entries'] ?? [], static fn (array $e): bool => $e['type'] === 'product')) === 3, 'the things are listed as the site\'s things');
+$listPage25 = (string) $db25->query("SELECT p.draft_source FROM pages p JOIN page_meta m ON m.id = p.id WHERE m.path = 'events/index.html'")->fetchColumn();
+check(str_contains($listPage25, '<Heading level="1">イベント</Heading>') && str_contains($listPage25, '<Collection type="event" />') && $format->serializeCanonical($format->parse($listPage25)) === $listPage25 && $db25->query("SELECT title FROM page_meta WHERE path = 'product/index.html'")->fetchColumn() === 'product' && $db25->query("SELECT p.id FROM pages p JOIN page_meta m ON m.id = p.id WHERE m.path = 'shop/index.html'")->fetchColumn() === 'shops', 'each list\'s page: a draft at the old list\'s address with its things\' list; not where a page is already: ' . $listPage25);
+// The post's and the page's table (§3.6): at the end of the draft, after its comment; the picture listed, not in it.
+$post25 = $sourceOf($db25, itemOf($r25, 61)['id'] ?? null);
+check(str_contains($post25, "    <!-- WordPress のカスタムフィールド（ACF） -->\n    <Table>\n      <Row>\n        <HeaderCell scope=\"row\">サブタイトル</HeaderCell>\n        <Cell>副題</Cell>\n      </Row>\n      <Row>\n        <HeaderCell scope=\"row\">おすすめ</HeaderCell>\n        <Cell>はい</Cell>\n      </Row>\n      <Row>\n        <HeaderCell scope=\"row\">雰囲気</HeaderCell>\n        <Cell>にぎやか</Cell>\n      </Row>\n      <Row>\n        <HeaderCell scope=\"row\">補足</HeaderCell>\n        <Cell>補足の文<Br />2 行目</Cell>\n      </Row>\n    </Table>") && !str_contains($post25, 'x@shop.example.com') && $format->serializeCanonical($format->parse($post25)) === $post25, 'the post\'s table: a row a value (not the e-mail address, not chosen), lines as line breaks: ' . $post25);
+check(in_array('acf-table', kindsOf(itemOf($r25, 61)), true) && in_array(['url' => $upload25 . 'shoe.jpg', 'alt' => '', 'where' => 'acf', 'near' => '大きな画像'], itemOf($r25, 61)['images'] ?? [], true) && str_contains($sourceOf($db25, itemOf($r25, 62)['id'] ?? null), '<Cell>固定ページの副題</Cell>') && !str_contains($sourceOf($db25, itemOf($r25, 2)['id'] ?? null), 'Table'), 'said on the post, its picture listed; the page\'s table too; none where a page has no value');
+$value25 = array_values(array_filter(itemOf($r25, 62)['notes'] ?? [], static fn (array $n): bool => $n['kind'] === 'acf-value'));
+check(kindsOf(itemOf($r25, 62)) === ['acf-table', 'acf-value'] && ($value25[0]['detail'] ?? null) === '補足：値の形が想定と違うため、空にしました。' && !str_contains($sourceOf($db25, itemOf($r25, 62)['id'] ?? null), '補足'), 'a value of a page\'s table not read: no row, said with the field\'s name: ' . json_encode(itemOf($r25, 62)['notes'] ?? null, JSON_UNESCAPED_UNICODE));
+check(!str_contains((string) json_encode($r25), 'not-kept-anywhere-24') && !str_contains((string) $db25->query('SELECT group_concat(draft_source) FROM pages')->fetchColumn(), 'not-kept-anywhere-24') && !str_contains((string) $db25->query('SELECT report FROM wp_imports')->fetchColumn(), '000-0000-0000'), 'a password is never read; no value is in the report or the record');
+
+// The same file again: nothing twice.
+$pages25 = (int) $db25->query('SELECT COUNT(*) FROM pages')->fetchColumn();
+[$s, $again25] = $imp25->handle('POST', '/api/import', $send25($xml25, false, $acf25), 'chief');
+check($s === 200 && $types25($again25['report'] ?? null) === [['product', 'ok', 0, 3, 0, 'exists'], ['shop', 'ok', 0, 2, 0, 'taken'], ['event', 'ok', 0, 1, 0, 'exists'], ['staff', 'ok', 0, 1, 0, 'exists']] && (int) $db25->query('SELECT COUNT(*) FROM pages')->fetchColumn() === $pages25, 'the same file again: every thing and list\'s page there already, nothing made: ' . json_encode($types25($again25['report'] ?? null)));
+
+// A site of a blog only: no thing, said in one of two ways; the posts' tables all the same.
+[$dbB25, $apiB25, $impB25] = $acfSite25('acf-blog', null, false);
+[$s, $blog25] = $impB25->handle('POST', '/api/import', $send25($xml25, false, $acf25), 'chief');
+check($s === 200 && ($blog25['report']['acf']['refused']['code'] ?? null) === 'no-pages' && str_contains($blog25['report']['acf']['refused']['message'] ?? '', 'サイトの形を「ホームページとブログ」にすると') && (int) $dbB25->query("SELECT COUNT(*) FROM pages WHERE id LIKE 'data-%'")->fetchColumn() === 0 && str_contains($sourceOf($dbB25, itemOf($blog25['report'] ?? ['items' => []], 61)['id'] ?? null), '<Cell>副題</Cell>'), 'a blog alone, never published: no thing, told how to have data types; the post\'s table made: ' . json_encode($blog25['report']['acf']['refused'] ?? null, JSON_UNESCAPED_UNICODE));
+$dbB25->prepare("INSERT INTO versions (page, id, kind, at, revision, source) VALUES (?, 99, 'publish', 0, 0, '')")->execute([itemOf($blog25['report'] ?? ['items' => []], 61)['id'] ?? '']);
+[$s, $blog24b] = $impB25->handle('POST', '/api/import', $send25($xml25, true, $acf25), 'chief');
+check(($blog24b['report']['acf']['refused']['message'] ?? null) === 'このサイト（ブログだけ）では、データの種類を作成できません。', 'published once: said it cannot: ' . json_encode($blog24b['report']['acf']['refused'] ?? null, JSON_UNESCAPED_UNICODE));
+[$dbB25, $apiB25, $impB25] = [null, null, null];
+
+// A site whose types are not saved: the check reads the plan's own; the import makes none (import-types).
+// The pages whose ids a declaration would keep for things (data.md §7) are said.
+[$dbN25, $apiN25, $impN25] = $acfSite25('acf-undeclared', null);
+(new PageStore($dbN25, 'data-old'))->load("<Text>古いページ</Text>\n");
+$dbN25->prepare('INSERT INTO page_meta (id, title, date, description, path) VALUES (?, ?, ?, ?, ?)')->execute(['data-old', '古いページ', '', '', 'data-old/index.html']);
+[$s, $checkN25] = $impN25->handle('POST', '/api/import', $send25($xml25, true, $acf25), 'chief');
+check($s === 200 && $types25($checkN25['report'] ?? null) === [['product', 'ok', 3, 0, 0, 'create'], ['shop', 'ok', 2, 0, 0, 'create'], ['event', 'ok', 1, 0, 0, 'create'], ['staff', 'ok', 1, 0, 0, 'create']] && ($checkN25['report']['acf']['dataPages'] ?? null) === ['count' => 1, 'pages' => [['id' => 'data-old', 'title' => '古いページ']]], 'types not saved yet: the check reads the plan\'s, and says the page a declaration would hide: ' . json_encode([$types25($checkN25['report'] ?? null), $checkN25['report']['acf']['dataPages'] ?? null], JSON_UNESCAPED_UNICODE));
+check(($checkN25['report']['acf']['entries'] ?? null) === ($r25['acf']['entries'] ?? false), 'and says of each thing what the import with the types saved says');
+[$s, $doneN25] = $impN25->handle('POST', '/api/import', $send25($xml25, false, $acf25), 'chief');
+$statesN25 = array_map(static fn (array $t): array => [$t['id'], $t['state'], $t['reason'] ?? null], $doneN25['report']['acf']['types'] ?? []);
+check($s === 200 && $statesN25 === [['product', 'refused', 'import-types'], ['shop', 'refused', 'import-types'], ['event', 'refused', 'import-types'], ['staff', 'refused', 'import-types']] && (int) $dbN25->query("SELECT COUNT(*) FROM pages WHERE id LIKE 'data-%' AND id != 'data-old'")->fetchColumn() === 0 && ($doneN25['report']['counts']['create'] ?? null) === 3, 'the import without the types saved: no thing, each type said; the posts and pages made: ' . json_encode($statesN25));
+[$dbN25, $apiN25, $impN25] = [null, null, null];
+
+// A type saved otherwise than the plan says (another screen changed it): that type's things not made.
+$changed25 = $shared25['declaration'];
+$changed25['types'][0]['fields'][5] = ['name' => 'price', 'label' => '価格', 'type' => 'text', 'max' => 50];
+[$dbC25, $apiC25, $impC25] = $acfSite25('acf-changed', $changed25);
+[$s, $doneC25] = $impC25->handle('POST', '/api/import', $send25($xml25, false, $acf25), 'chief');
+check($s === 200 && array_map(static fn (array $t): array => [$t['id'], $t['state']], $doneC25['report']['acf']['types'] ?? []) === [['product', 'refused'], ['shop', 'ok'], ['event', 'ok'], ['staff', 'ok']] && (int) $dbC25->query("SELECT COUNT(*) FROM pages WHERE id LIKE 'data-product-%'")->fetchColumn() === 0 && !array_key_exists('featured', $fields25($dbC25, 'data-shop-ekimae') ?? ['featured' => true]), 'a type saved otherwise: its things not made, the others made (a ref to one not made left empty): ' . json_encode($doneC25['report']['acf']['types'] ?? null, JSON_UNESCAPED_UNICODE));
+[$dbC25, $apiC25, $impC25] = [null, null, null];
+
+// Under the lock (§2.11's way): a thing of the same id made meanwhile → 409, nothing made.
+[$dbR25, $apiR25] = $acfSite25('acf-race', $shared25['declaration']);
+[$s, $race25] = (new WpImport($dbR25, $apiR25, $format, now: $now, testHook: static function (string $at) use ($dbR25): void {
+    if ($at === 'planned') {
+        (new PageStore($dbR25, 'data-product-sneaker'))->load("{\"v\": 1, \"fields\": {}}\n");
+    }
+}))->handle('POST', '/api/import', $send25($xml25, false, $acf25), 'chief');
+check($s === 409 && ($race25['reason'] ?? null) === 'import-busy' && (int) $dbR25->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 1, 'a thing of the same id made meanwhile: 409, nothing made: ' . json_encode([$s, $race25['reason'] ?? null]));
+[$dbR25, $apiR25] = [null, null];
+
+// What is sent is checked as the sender's: 422 (code acf) saying where; too large: 413.
+$bad25 = [
+    'not an object' => 'x',
+    'a key of its own' => $empty25 + ['extra' => 1],
+    'another version' => ['v' => 2] + $empty25,
+    'a type\'s id' => ['types' => [['id' => 'Product'] + $acf25['types'][0]]] + $acf25,
+    'two types of one id' => ['types' => [$acf25['types'][3], $acf25['types'][3]]] + $acf25,
+    'a field of a key of its own' => ['types' => [array_replace($acf25['types'][3], ['fields' => [$acf25['types'][3]['fields'][0] + ['secret' => 'x']]])]] + $acf25,
+    'a kind not known' => ['types' => [array_replace($acf25['types'][3], ['fields' => [array_replace($acf25['types'][3]['fields'][0], ['kind' => 'date'])]])]] + $acf25,
+    'no title' => ['types' => [array_replace($acf25['types'][3], ['fields' => [$acf25['types'][3]['fields'][1]]])]] + $acf25,
+    '31 fields' => ['types' => [array_replace($acf25['types'][3], ['fields' => [$acf25['types'][3]['fields'][0], ...array_map(static fn (int $n): array => ['name' => 'f' . $n, 'label' => 'F', 'kind' => 'text', 'how' => 'text', 'from' => 'acf', 'key' => 'field_x' . $n, 'meta' => 'f' . $n, 'max' => 10], range(1, 30))]])]] + $acf25,
+    'a ref to no type sent' => ['types' => [$acf25['types'][0]]] + $acf25,
+    'a table\'s ref' => ['posts' => [['label' => 'x', 'kind' => 'ref', 'how' => 'post', 'from' => 'acf', 'key' => 'field_x', 'meta' => 'x', 'to' => 'shop', 'target' => 'shop']]] + $empty25,
+    'a field key not of ACF\'s' => ['posts' => [['label' => 'x', 'kind' => 'text', 'how' => 'text', 'from' => 'acf', 'key' => 'price', 'meta' => 'x', 'max' => 10]]] + $empty25,
+    'a post type the import takes otherwise' => ['types' => [array_replace($acf25['types'][3], ['cpt' => 'post'])]] + $acf25,
+    // The review of D3b (2026-12-12): a ref's post type another type's than its "to"'s, or none sent;
+    // two specs of one field key in one list; the choices' pairs past 20,000 in all (ImportData::MAX_MAPS).
+    'a ref whose post type is another type\'s' => ['types' => [array_replace($acf25['types'][0], ['fields' => array_replace($acf25['types'][0]['fields'], [19 => array_replace($acf25['types'][0]['fields'][19], ['target' => 'product'])])]), $acf25['types'][1]]] + $acf25,
+    'a ref to a post type not sent' => ['types' => [array_replace($acf25['types'][0], ['fields' => array_replace($acf25['types'][0]['fields'], [19 => array_replace($acf25['types'][0]['fields'][19], ['target' => 'store'])])]), $acf25['types'][1]]] + $acf25,
+    'two rows of a table of one key' => ['posts' => [$acf25['posts'][0], array_replace($acf25['posts'][0], ['label' => '別の副題'])]] + $empty25,
+    'two fields of a type of one key' => ['types' => [array_replace($acf25['types'][3], ['fields' => [...$acf25['types'][3]['fields'], ['name' => 'a', 'label' => 'A', 'kind' => 'text', 'how' => 'text', 'from' => 'acf', 'key' => 'field_same', 'meta' => 'a', 'max' => 10], ['name' => 'b', 'label' => 'B', 'kind' => 'text', 'how' => 'text', 'from' => 'acf', 'key' => 'field_same', 'meta' => 'b', 'max' => 10]]])]] + $acf25,
+    'choices past 20,000 pairs in all' => ['posts' => array_map(static fn (int $i): array => ['label' => 'c' . $i, 'kind' => 'text', 'how' => 'select', 'from' => 'acf', 'key' => 'field_c' . $i, 'meta' => 'c' . $i, 'max' => 500, 'map' => array_map(static fn (int $j): array => ['k' . $j, 'L' . $j], range(0, 999))], range(0, 20))] + $empty25,
+];
+$refusals25 = [];
+$where25 = [];
+foreach ($bad25 as $what => $acf) {
+    [$s, $r] = $imp25->handle('POST', '/api/import', $send25($xml25, true, $acf), 'chief');
+    $refusals25[$what] = [$s, $r['reason'] ?? null, $r['code'] ?? null, str_ends_with($r['message'] ?? '', '。')];
+    $where25[$what] = preg_match('/（詳細: ([^）]*)）/u', $r['message'] ?? '', $m) === 1 ? $m[1] : null;
+}
+check(count($refusals25) === 18 && array_filter($refusals25, static fn (array $r): bool => $r !== [422, 'import-invalid', 'acf', true]) === [], 'what is not of the form: 422 (code acf), each said in a sentence: ' . json_encode(array_filter($refusals25, static fn (array $r): bool => $r !== [422, 'import-invalid', 'acf', true]), JSON_UNESCAPED_UNICODE));
+$whereWant25 = ['a ref whose post type is another type\'s' => 'acf.types[0].fields[19].target', 'a ref to a post type not sent' => 'acf.types[0].fields[19].target', 'two rows of a table of one key' => 'acf.posts[1].key', 'two fields of a type of one key' => 'acf.types[0].fields[4].key', 'choices past 20,000 pairs in all' => 'acf.posts[20].map'];
+check(array_intersect_key($where25, $whereWant25) === $whereWant25, 'each said where: ' . json_encode(array_intersect_key($where25, $whereWant25)));
+// A choice's label looked up in a table made once (AcfValue::labels): the first pair of a key wins, as the core's find does.
+$pairs25 = [['1', 'いち'], ['1', '二度目'], ['01', 'ゼロいち'], ['2', 'に']];
+$byMap25 = $hasAcf25 ? AcfValue::convert(['how' => 'choices', 'kind' => 'text', 'max' => 500, 'map' => $pairs25], ['1', '01', '3']) : null;
+$byLabels25 = $hasAcf25 && method_exists(AcfValue::class, 'labels') ? AcfValue::convert(['how' => 'choices', 'kind' => 'text', 'max' => 500, 'labels' => AcfValue::labels($pairs25)], ['1', '01', '3']) : null;
+check($byMap25 === ['value' => 'いち、ゼロいち、3', 'notes' => []] && $byLabels25 === $byMap25, 'a choice\'s labels from their pairs or from the table made of them once: the same, the first pair of a key winning: ' . json_encode([$byMap25, $byLabels25], JSON_UNESCAPED_UNICODE));
+[$s, $large25] = $imp25->handle('POST', '/api/import', $send25($xml25, true, ['v' => 1, 'x' => str_repeat('a', 9_000_000)]), 'chief');
+check($s === 413 && str_contains($large25['message'] ?? '', 'ACF'), 'acf counted with the file: past the limit, 413 saying ACF\'s values: ' . json_encode([$s, $large25['message'] ?? null], JSON_UNESCAPED_UNICODE));
+
+// One record a guid (wp_import_items): an item of a custom post type with a post's guid is not made a
+// thing (the post keeps its record); a post with the guid of a thing made before is not made a post.
+$staff25 = ['types' => [$acf25['types'][3]], 'posts' => [], 'pages' => [], 'v' => 1];
+[$dbG25, $apiG25, $impG25] = $acfSite25('acf-guid', $shared25['declaration']);
+[$s, $guid25] = $impG25->handle('POST', '/api/import', $send25($export25([$wp(81, 'post', '<p>記事。</p>'), $wp(82, 'staff', '<p>同じ guid。</p>', ['guid' => 'https://old.example.com/?p=81'])]), false, $staff25), 'chief');
+$rows25 = $dbG25->query("SELECT kind, page FROM wp_import_items WHERE source = 'https://old.example.com/?p=81'")->fetchAll(PDO::FETCH_NUM);
+check($s === 200 && ($guid25['report']['counts']['createPosts'] ?? null) === 1 && (($entryOf25($guid25['report'] ?? null, 82)['reason'] ?? null) === 'duplicate') && count($rows25) === 1 && $rows25[0][0] === 'post', 'a thing of a post\'s guid: a duplicate, the post\'s record kept: ' . json_encode([$s, $rows25, $entryOf25($guid25['report'] ?? null, 82)], JSON_UNESCAPED_UNICODE));
+[, $first25] = $impG25->handle('POST', '/api/import', $send25($export25([$wp(83, 'staff', '<p>先に件。</p>', ['name' => 'first'])]), false, $staff25), 'chief');
+[$s, $later25] = $impG25->handle('POST', '/api/import', $send($export25([$wp(84, 'post', '<p>あとから記事。</p>', ['guid' => 'https://old.example.com/?p=83'])]), false), 'chief');
+check($s === 200 && (itemOf($later25['report'] ?? ['items' => []], 84)['reason'] ?? null) === 'duplicate' && ($later25['report']['counts']['create'] ?? null) === 0 && $dbG25->query("SELECT kind FROM wp_import_items WHERE source = 'https://old.example.com/?p=83'")->fetchColumn() === 'entry', 'a post of the guid of a thing made before: a duplicate, not made, the thing\'s record kept: ' . json_encode(itemOf($later25['report'] ?? ['items' => []], 84), JSON_UNESCAPED_UNICODE));
+// A list's address of no page's form: no page, said; more things than a report lists: all counted.
+$many25 = array_map(static fn (int $i): string => $wp(1000 + $i, 'staff', '', ['name' => 's' . $i]), range(1, 201));
+[$dbG25, $apiG25, $impG25] = $acfSite25('acf-many', $shared25['declaration']);
+[$s, $listed25] = $impG25->handle('POST', '/api/import', $send25($export25($many25), true, ['types' => [array_replace($acf25['types'][3], ['archive' => ['path' => '/日本語/', 'known' => false]])]] + $staff25), 'chief');
+check($s === 200 && ($listed25['report']['acf']['types'][0]['archive']['state'] ?? null) === 'invalid' && count($listed25['report']['acf']['entries'] ?? []) === 200 && ($listed25['report']['acf']['entriesTrimmed'] ?? false) === true && ($listed25['report']['acf']['counts']['create'] ?? null) === 201, 'a list\'s address of no page\'s form: none made, said; 201 things: 200 listed, all counted: ' . json_encode([$s, $listed25['report']['acf']['types'][0]['archive'] ?? null, $listed25['report']['acf']['counts']['create'] ?? null]));
+[$dbG25, $apiG25, $impG25] = [null, null, null];
+
+// One record a guid, the lists' pages' too (the review of D3b, 2026-12-12): a list's page is remembered
+// by "wge-acf-list:", the old site and its post type; an item of a guid of that form (a page's, a
+// thing's) is a duplicate, in the file of the list's page, the same file again, before it and after.
+$listKey25 = 'wge-acf-list:https://old.example.com:staff';
+$crafted25 = $wp(1102, 'page', '<p>細工したページ。</p>', ['title' => '細工', 'name' => 'crafted', 'guid' => $listKey25]);
+$keyed25 = $export25([$wp(1101, 'staff', '<p>件。</p>', ['name' => 'mika']), $crafted25, $wp(1103, 'staff', '<p>件。</p>', ['name' => 'other', 'guid' => 'wge-acf-list:https://old.example.com:shop'])]);
+$listRows25 = static fn (PDO $db): array => $db->query("SELECT source, page, kind FROM wp_import_items WHERE source LIKE 'wge-acf-list:%' ORDER BY source")->fetchAll(PDO::FETCH_NUM);
+$pagesIn25 = static fn (PDO $db): int => (int) $db->query('SELECT COUNT(*) FROM pages')->fetchColumn();
+[$dbK25, $apiK25, $impK25] = $acfSite25('acf-list-key', $shared25['declaration']);
+[$s, $keyedR25] = $impK25->handle('POST', '/api/import', $send25($keyed25, false, $staff25), 'chief');
+$listId25 = (string) $dbK25->query("SELECT id FROM page_meta WHERE path = 'staff/index.html'")->fetchColumn();
+check($s === 200 && (itemOf($keyedR25['report'] ?? ['items' => []], 1102)['reason'] ?? null) === 'duplicate' && ($entryOf25($keyedR25['report'] ?? null, 1103)['reason'] ?? null) === 'duplicate' && ($keyedR25['report']['acf']['types'][0]['archive']['state'] ?? null) === 'create' && $listId25 !== '' && $listRows25($dbK25) === [[$listKey25, $listId25, 'page']] && $pagesIn25($dbK25) === 2, 'a page and a thing of a list\'s page\'s guid: duplicates; the list\'s page made and its record its own: ' . json_encode([$s, itemOf($keyedR25['report'] ?? ['items' => []], 1102)['reason'] ?? null, $keyedR25['report']['acf']['types'][0]['archive'] ?? null, $listRows25($dbK25)], JSON_UNESCAPED_UNICODE));
+[$s, $keyedAgain25] = $impK25->handle('POST', '/api/import', $send25($keyed25, false, $staff25), 'chief');
+check($s === 200 && (itemOf($keyedAgain25['report'] ?? ['items' => []], 1102)['reason'] ?? null) === 'duplicate' && ($keyedAgain25['report']['acf']['types'][0]['archive'] ?? null) === ['path' => '/staff/', 'state' => 'exists', 'id' => $listId25] && $listRows25($dbK25) === [[$listKey25, $listId25, 'page']] && $pagesIn25($dbK25) === 2, 'the same file again: the page a duplicate still, the list\'s page there already: ' . json_encode([$s, itemOf($keyedAgain25['report'] ?? ['items' => []], 1102), $keyedAgain25['report']['acf']['types'][0]['archive'] ?? null], JSON_UNESCAPED_UNICODE));
+[$dbK25, $apiK25, $impK25] = $acfSite25('acf-list-key-2', $shared25['declaration']);
+[$s1, $before25] = $impK25->handle('POST', '/api/import', $send($export25([$crafted25]), false), 'chief');
+[$s2, $made25] = $impK25->handle('POST', '/api/import', $send25($export25([$wp(1101, 'staff', '<p>件。</p>', ['name' => 'mika'])]), false, $staff25), 'chief');
+[$s3, $after25] = $impK25->handle('POST', '/api/import', $send($export25([$crafted25]), false), 'chief');
+$listId25 = (string) $dbK25->query("SELECT id FROM page_meta WHERE path = 'staff/index.html'")->fetchColumn();
+check([$s1, $s2, $s3] === [200, 200, 200] && (itemOf($before25['report'] ?? ['items' => []], 1102)['reason'] ?? null) === 'duplicate' && ($made25['report']['acf']['types'][0]['archive']['state'] ?? null) === 'create' && (itemOf($after25['report'] ?? ['items' => []], 1102)['reason'] ?? null) === 'duplicate' && $listRows25($dbK25) === [[$listKey25, $listId25, 'page']] && $pagesIn25($dbK25) === 2, 'such a page before the list\'s page (an import without acf) and after it: a duplicate both times, the list\'s page made and its record kept: ' . json_encode([itemOf($before25['report'] ?? ['items' => []], 1102)['reason'] ?? null, $made25['report']['acf']['types'][0]['archive'] ?? null, itemOf($after25['report'] ?? ['items' => []], 1102)['reason'] ?? null, $listRows25($dbK25)], JSON_UNESCAPED_UNICODE));
+[$dbK25, $apiK25, $impK25] = [null, null, null];
+
+// A cell of many lines (the review of D3b): its first 49 lines as lines, the rest one line, said.
+[$dbL25, $apiL25, $impL25] = $acfSite25('acf-lines', null);
+$memo25 = implode("\n", array_map(static fn (int $n): string => '行' . $n, range(1, 120)));
+[$s, $linesR25] = $impL25->handle('POST', '/api/import', $send25($export25([$wp(71, 'post', '<p>本文。</p>', ['extra' => $f25('memo', 'field_post_memo', $memo25)])]), false, ['v' => 1, 'types' => [], 'posts' => [['label' => 'メモ', 'kind' => 'longtext', 'how' => 'longtext', 'from' => 'acf', 'key' => 'field_post_memo', 'meta' => 'memo', 'max' => 5000]], 'pages' => []]), 'chief');
+$linesSrc25 = $sourceOf($dbL25, itemOf($linesR25['report'] ?? ['items' => []], 71)['id'] ?? null);
+check($s === 200 && substr_count($linesSrc25, '<Br />') === 49 && str_contains($linesSrc25, '行49<Br />行50 行51 行52') && str_contains($linesSrc25, '行119 行120</Cell>') && kindsOf(itemOf($linesR25['report'] ?? ['items' => []], 71)) === ['acf-table', 'acf-lines'], 'a value of 120 lines in a cell: 50 lines, the last of them the rest, said: ' . json_encode([$s, substr_count($linesSrc25, '<Br />'), kindsOf(itemOf($linesR25['report'] ?? ['items' => []], 71))]));
+[$dbL25, $apiL25, $impL25] = [null, null, null];
+
+// The sentences said (wording.md): each ends with 「。」, none with the words replaced.
+$said25 = $hasAcf25 ? [...array_values(AcfValue::NOTES), ...array_values(ImportData::MESSAGES)] : [];
+preg_match_all("/ImportRefused\\(\\d+, '[a-z-]+', '([^']*)'(?:\\)|, \\[)/u", (string) @file_get_contents(__DIR__ . '/WpData.php'), $thrown25);
+$said25 = [...$said25, ...$thrown25[1]];
+preg_match_all("/(?:取り込|固定ページ|箱（Html）|確かめ|書き出)/u", implode("\n", $said25), $old24w);
+check(count($said25) > 10 && array_filter($said25, static fn (string $m): bool => !str_ends_with($m, '。')) === [] && $old24w[0] === [], 'every sentence of ACF\'s import ends with 「。」 and uses the screens\' words: ' . json_encode(array_values(array_filter($said25, static fn (string $m): bool => !str_ends_with($m, '。'))), JSON_UNESCAPED_UNICODE));
+
+// The memory (§9.6.1): each value read is converted and let go. 60 values of 98 KB nested 12 deep
+// (4,095 arrays each), some 1.5 MB each read: held all, past 128M; read one by one, far within it.
+[$code25, $out25] = $isolated(<<<'PHP'
+    $node = static function (int $depth) use (&$node): string {
+        return $depth === 0 ? 'N;' : 'a:2:{s:1:"a";' . $node($depth - 1) . 's:1:"b";' . $node($depth - 1) . '}';
+    };
+    $big = $node(12);
+    $items = [];
+    for ($i = 1; $i <= 60; $i++) {
+        $items[] = $item($i, '', 'product', '<wp:postmeta><wp:meta_key>colors</wp:meta_key><wp:meta_value><![CDATA[' . $big . ']]></wp:meta_value></wp:postmeta><wp:postmeta><wp:meta_key>_colors</wp:meta_key><wp:meta_value>field_prod_colors</wp:meta_value></wp:postmeta>');
+    }
+    $acf = ['v' => 1, 'types' => [['cpt' => 'product', 'id' => 'product', 'label' => '商品', 'isNew' => true, 'archive' => null, 'fields' => [['name' => 'title', 'label' => 'タイトル', 'kind' => 'text', 'how' => 'title', 'from' => 'title', 'max' => 500], ['name' => 'colors', 'label' => '色', 'kind' => 'text', 'how' => 'choices', 'from' => 'acf', 'key' => 'field_prod_colors', 'meta' => 'colors', 'max' => 500, 'map' => [['0', '赤']]]]]], 'posts' => [], 'pages' => []];
+    [$s, $r] = $imp->handle('POST', '/api/import', json_encode(['name' => 'e.xml', 'data' => base64_encode($export($items)), 'dryRun' => true, 'acf' => $acf]), 'chief');
+    echo json_encode([$s, $r['message'] ?? null, $r['report']['acf']['types'][0]['create'] ?? null, strlen($big), round(memory_get_peak_usage() / 1048576)]);
+    PHP, '128M');
+$mem25 = json_decode($out25, true);
+check($code25 === 0 && is_array($mem25) && $mem25[0] === 200 && $mem25[2] === 60 && $mem25[3] < 100_000 && $mem25[4] < 100, '60 values of 98 KB nested deep, checked at 128M: each read and let go (' . $out25 . ')');
+
+// The review of D3b (2026-12-12), at 128M. A picture's old address in the report cut to 300
+// characters, the report within MAX_REPORT (fitReport trims the things' notes and pictures too): one
+// attachment's address of 60,000 bytes named by the 10 image fields of each of 20, then 200 things (the
+// check, then the import), and of the tables of 30, then 300 posts.
+[$code25, $out25] = $isolated(<<<'PHP'
+    $cd = static fn (string $s): string => '<![CDATA[' . $s . ']]>';
+    $meta = static fn (string $k, string $v): string => '<wp:postmeta><wp:meta_key>' . $cd($k) . '</wp:meta_key><wp:meta_value>' . $cd($v) . '</wp:meta_value></wp:postmeta>';
+    $fields = [['name' => 'title', 'label' => 'タイトル', 'type' => 'text', 'max' => 500]];
+    $specs = [['name' => 'title', 'label' => 'タイトル', 'kind' => 'text', 'how' => 'title', 'from' => 'title', 'max' => 500]];
+    $rows = [];
+    $extra = '';
+    for ($i = 1; $i <= 10; $i++) {
+        $fields[] = ['name' => 'img' . $i, 'label' => '画像' . $i, 'type' => 'image'];
+        $specs[] = ['name' => 'img' . $i, 'label' => '画像' . $i, 'kind' => 'image', 'how' => 'image', 'from' => 'acf', 'key' => 'field_i' . $i, 'meta' => 'img' . $i];
+        $rows[] = ['label' => '画像' . $i, 'kind' => 'image', 'how' => 'image', 'from' => 'acf', 'key' => 'field_i' . $i, 'meta' => 'img' . $i];
+        $extra .= $meta('img' . $i, '9') . $meta('_img' . $i, 'field_i' . $i);
+    }
+    $picture = $item(9, '', 'attachment', '<wp:attachment_url>https://old.example.com/wp-content/uploads/' . str_repeat('画', 20_000) . '.jpg</wp:attachment_url>');
+    $file = static fn (int $n, string $type): string => $export([$picture, ...array_map(static fn (int $p): string => $item(100 + $p, '<p>本文</p>', $type, $extra), range(1, $n))]);
+    $acf = ['v' => 1, 'types' => [['cpt' => 'product', 'id' => 'product', 'label' => '商品', 'isNew' => false, 'archive' => null, 'fields' => $specs]], 'posts' => [], 'pages' => []];
+    $db2 = WebGenEngine\Server\PageStore::openDatabase('sqlite::memory:');
+    $api2 = new WebGenEngine\Server\Api($db2, sys_get_temp_dir() . '/wge-isolated-' . bin2hex(random_bytes(3)), $format, $renderer, null, siteUrl: 'https://new.example.com/', blog: new WebGenEngine\Server\Blog('b', $format, $renderer, 'https://new.example.com/blog/'), site: new WebGenEngine\Server\Site('s', $schema), data: WebGenEngine\Server\Data::fromDeclaration(['version' => 1, 'types' => [['id' => 'product', 'label' => '商品', 'title' => 'title', 'fields' => $fields]]]));
+    $imp2 = new WebGenEngine\Server\WpImport($db2, $api2, $format);
+    $longest = static fn (array $urls): int => max([0, ...array_map('mb_strlen', $urls)]);
+    $out = [];
+    foreach ([[20, true], [200, true], [200, false]] as [$n, $dry]) {
+        [$s, $r] = $imp2->handle('POST', '/api/import', json_encode(['name' => 'e.xml', 'data' => base64_encode($file($n, 'product')), 'dryRun' => $dry, 'acf' => $acf]), 'chief');
+        $urls = array_merge([], ...array_map(static fn (array $e): array => [...array_column($e['notes'], 'url'), ...array_column($e['images'], 'url')], $r['report']['acf']['entries'] ?? []));
+        $out[] = [$s, strlen((string) json_encode($r, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) <= 2_000_000, $r['report']['trimmed'] ?? false, count($r['report']['acf']['entries'] ?? []), $r['report']['acf']['counts']['images'] ?? null, $longest($urls)];
+    }
+    $out[] = (int) $db2->query('SELECT length(report) FROM wp_imports')->fetchColumn() <= 2_000_000;
+    foreach ([30, 300] as $n) {
+        [$s, $r] = $imp->handle('POST', '/api/import', json_encode(['name' => 'e.xml', 'data' => base64_encode($file($n, 'post')), 'dryRun' => true, 'acf' => ['v' => 1, 'types' => [], 'posts' => $rows, 'pages' => []]]), 'chief');
+        $out[] = [$s, strlen((string) json_encode($r, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) <= 2_000_000, $r['report']['trimmed'] ?? false, $r['report']['counts']['images'] ?? null, $longest(array_merge([], ...array_map(static fn (array $i): array => array_column($i['images'], 'url'), $r['report']['items'] ?? [])))];
+    }
+    $out[] = round(memory_get_peak_usage(true) / 1048576);
+    echo json_encode($out);
+    PHP, '128M');
+$urls25 = json_decode($out25, true);
+check($code25 === 0 && is_array($urls25) && $urls25[0] === [200, true, false, 20, 200, 300] && $urls25[1] === [200, true, true, 200, 2000, 0] && $urls25[2] === [200, true, true, 200, 2000, 0] && $urls25[3] === true && $urls25[4] === [200, true, false, 300, 300] && $urls25[5] === [200, true, true, 3000, 0] && $urls25[6] < 100,'a long old address named by many pictures: cut in the report, the report (and the record) within 2 MB, all counted (' . substr($out25, 0, 400) . ')');
+
+// A table of too many parts for a page (190 values of 2,500 lines each, the core's own output): not
+// added, said; counted as it is made, never made whole. At 128M, the check and the import.
+[$code25, $out25] = $isolated(<<<'PHP'
+    $cd = static fn (string $s): string => '<![CDATA[' . $s . ']]>';
+    $meta = static fn (string $k, string $v): string => '<wp:postmeta><wp:meta_key>' . $cd($k) . '</wp:meta_key><wp:meta_value>' . $cd($v) . '</wp:meta_value></wp:postmeta>';
+    $specs = [];
+    $extra = '';
+    for ($i = 1; $i <= 190; $i++) {
+        $specs[] = ['label' => '文' . $i, 'kind' => 'longtext', 'how' => 'longtext', 'from' => 'acf', 'key' => 'field_t' . $i, 'meta' => 't' . $i, 'max' => 5000];
+        $extra .= $meta('t' . $i, str_repeat("x\n", 2_500)) . $meta('_t' . $i, 'field_t' . $i);
+    }
+    $xml = $export([$item(1, '<p>本文</p>', 'post', $extra)]);
+    $out = [];
+    foreach ([true, false] as $dry) {
+        [$s, $r] = $imp->handle('POST', '/api/import', json_encode(['name' => 'e.xml', 'data' => base64_encode($xml), 'dryRun' => $dry, 'acf' => ['v' => 1, 'types' => [], 'posts' => $specs, 'pages' => []]]), 'chief');
+        $it = $r['report']['items'][0] ?? [];
+        $out[] = [$s, $it['action'] ?? null, array_values(array_unique(array_column($it['notes'] ?? [], 'kind'))), $r['report']['acf']['counts']['tables'] ?? null];
+    }
+    $source = (string) $db->query('SELECT draft_source FROM pages WHERE id = ' . $db->quote((string) ($it['id'] ?? '')))->fetchColumn();
+    $out[] = [str_contains($source, '本文'), str_contains($source, '<Table>')];
+    $out[] = round(memory_get_peak_usage(true) / 1048576);
+    echo json_encode($out);
+    PHP, '128M');
+$parts25 = json_decode($out25, true);
+check($code25 === 0 && is_array($parts25) && $parts25[0] === [200, 'create', ['acf-table-left'], 0] && $parts25[1] === [200, 'create', ['acf-table-left'], 0] && $parts25[2] === [true, false] && $parts25[3] < 100, 'a table of too many parts: the post made without it, said, at 128M (' . substr($out25, 0, 300) . ')');
+
+// The choices sent: their pairs counted before what is sent is measured (decoded, a pair is some 20
+// times its JSON): 190 + 190 table rows of 1,000 pairs each (the core's own output then): 422 at 128M.
+[$code25, $out25] = $isolated(<<<'PHP'
+    $map = '[' . implode(',', array_map(static fn (int $j): string => '["k' . $j . '","L' . $j . '"]', range(0, 999))) . ']';
+    $specs = implode(',', array_map(static fn (int $i): string => '{"label":"c' . $i . '","kind":"text","how":"select","from":"acf","key":"field_s' . $i . '","meta":"s' . $i . '","max":500,"map":' . $map . '}', range(0, 189)));
+    $body = '{"name":"e.xml","data":"' . base64_encode($export([$item(1, '<p>本文</p>')])) . '","dryRun":true,"acf":{"v":1,"types":[],"posts":[' . $specs . '],"pages":[' . $specs . ']}}';
+    $bytes = strlen($body);
+    unset($specs, $map);
+    [$s, $r] = $imp->handle('POST', '/api/import', $body, 'chief');
+    echo json_encode([$s, $r['code'] ?? null, str_contains($r['message'] ?? '', 'acf.posts[20].map'), $bytes > 5_000_000, round(memory_get_peak_usage(true) / 1048576)]);
+    PHP, '128M');
+$maps25 = json_decode($out25, true);
+check($code25 === 0 && is_array($maps25) && array_slice($maps25, 0, 4) === [422, 'acf', true, true], 'choices of 380,000 pairs in all: 422 before they are measured, at 128M (' . substr($out25, 0, 300) . ')');
+
+[$db25, $api25, $imp25] = [null, null, null];
 
 // ------------------------------------------------- part 26: a top page as it was made (classic-theme-import.md §3.11)
 

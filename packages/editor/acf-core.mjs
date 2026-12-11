@@ -48,6 +48,9 @@ export const LIMITS = {
   // A name or a label read before it is cleaned, and a field's instructions.
   read: 1000,
   hint: 10000,
+  // The choices' pairs sent to the server in all (the types' fields, then the posts' and the pages'
+  // tables; ImportData::MAX_MAPS): read there, a pair is some 20 times its JSON.
+  maps: 20000,
 };
 
 // ------------------------------------------------------------ words
@@ -884,7 +887,8 @@ export function planOf(acf, summaries = [], opts = {}) {
   // The types: ids first (a ref names the id of the type it points to), then the fields.
   const chosenOnes = candidates.filter((c) => c.selected);
   const existingIds = existing.map((t) => t.id);
-  const fieldsOf = (c, ids) => typeFields(c, byDest.get(c.type) ?? [], made, ids, choices, new Set(), []);
+  // Every field the screen chose, here (the choices' limit not applied): a type kept takes them all.
+  const fieldsOf = (c, ids) => typeFields(c, byDest.get(c.type) ?? [], made, ids, choices, new Set(), [], null);
   const tentative = new Map();
   for (const c of chosenOnes) tentative.set(c.type, idFromName(c.type, 'type') ?? idFromName(c.label, 'type') ?? 'type');
   // A type already declared under the id (or one uniqueId would have made of it: product2, …) is
@@ -919,8 +923,10 @@ export function planOf(acf, summaries = [], opts = {}) {
     types.push({ c, id, use, kept: isKept });
   }
   const said = new Set();
+  // The choices' pairs sent, in the order the server counts them (LIMITS.maps).
+  const budget = { maps: 0, full: false };
   const out = types.map(({ c, id, use, kept: isKept }) => {
-    const fields = use ? typeFields(c, byDest.get(c.type) ?? [], made, ids, choices, said, report) : [];
+    const fields = use ? typeFields(c, byDest.get(c.type) ?? [], made, ids, choices, said, report, budget) : [];
     const base = tentative.get(c.type);
     if (use && isKept) report.push(tell('acf-kept', 'info', `データの種類「${c.label}」（識別名: ${id}）は作成済みのため、データをそこに追加します。`, { type: c.type }));
     else if (use && id !== base) report.push(tell('acf-same-id', 'warn', `識別名「${base}」は項目の違うデータの種類が使っているため、データの種類「${c.label}」は識別名「${id}」で作成します。`, { type: c.type }));
@@ -944,7 +950,8 @@ export function planOf(acf, summaries = [], opts = {}) {
         // At first, not the e-mail addresses, the addresses and the files (§3.6); never the pictures (they are listed).
         const chosen = ownChoice(ownChoice(choices.table, dest), spec.key);
         const first = !['email', 'url', 'link', 'file', 'image'].includes(spec.how);
-        fields.push({ ...spec, use: spec.how !== 'image' && (typeof chosen === 'boolean' ? chosen : first) });
+        const use = spec.how !== 'image' && (typeof chosen === 'boolean' ? chosen : first);
+        fields.push({ ...spec, use: use && takeMaps(budget, spec, report, { group: g.title }) });
       }
       report.push(tell('acf-table', 'info', `フィールドグループ「${g.title}」の値は、${dest === 'post' ? '記事' : '固定ページ'}ごとに、下書きの本文の最後に表として追加します。表に含める項目は選べます。`, { group: g.title }));
     }
@@ -959,7 +966,7 @@ export function planOf(acf, summaries = [], opts = {}) {
  * names (types-core.mjs's idFromName, as the data types' screen makes ids), and used in that order up
  * to 30 unless the screen chose otherwise.
  */
-function typeFields(c, groups, made, ids, choices, said, report) {
+function typeFields(c, groups, made, ids, choices, said, report, budget) {
   const s = c.summary;
   const specs = [{ from: 'title', label: 'タイトル', how: 'title', kind: 'text', max: 500, required: true }];
   if (s.bodies !== 0) specs.push({ from: 'body', label: '本文', how: 'body', kind: 'longtext', max: TYPE_LIMITS.max.longtext });
@@ -1006,9 +1013,26 @@ function typeFields(c, groups, made, ids, choices, said, report) {
         report.push(tell('acf-too-many', 'warn', `データの種類「${c.label}」の項目が ${TYPE_LIMITS.fields} 個を超えるため、${TYPE_LIMITS.fields + 1} 個目からは選んでいません。使う項目を選び直してください。`, { type: c.type }));
       }
     }
+    if (use && !takeMaps(budget, spec, report, { type: c.type })) use = false;
     if (use) n++;
     return { ...spec, use };
   });
+}
+
+/**
+ * Whether the choices of $spec (its map) are sent: while all those sent are within LIMITS.maps (the
+ * server's ImportData::MAX_MAPS), in the order planOf makes the fields; from the first past it, no
+ * field of choices is (whatever the screen chose), said once. $budget: { maps, full }, or null (no limit).
+ */
+function takeMaps(budget, spec, report, where) {
+  if (budget === null || !Array.isArray(spec.map)) return true;
+  if (!budget.full && budget.maps + spec.map.length <= LIMITS.maps) {
+    budget.maps += spec.map.length;
+    return true;
+  }
+  if (!budget.full) report.push(tell('acf-choices-limit', 'warn', `選択肢が合わせて ${number(LIMITS.maps)} 個を超えるため、「${spec.label}」から後の選択肢のある項目は選んでいません。使う項目を選び直してください。`, where));
+  budget.full = true;
+  return false;
 }
 
 /** The declaration to save: the one read with the types made added after its own (§3.7). */
@@ -1028,14 +1052,15 @@ function specToSend(s) {
 }
 
 /**
- * What the screen sends the server with the WXR files (POST /api/import's data, §9.6): the types to
- * fill (the post type, the data type's id, whether it is new, the list's address, the specs used) and
- * the posts' and pages' specs (those chosen for the table, and the pictures, whose addresses are listed).
+ * What the screen sends the server with the WXR files (POST /api/import's "acf", §9.6, §9.11): the
+ * types to fill (the post type, the data type's id and name, whether it is new, the list's address,
+ * the specs used) and the posts' and pages' specs (those chosen for the table, and the pictures, whose
+ * addresses are listed).
  */
 export function importData(plan) {
   return {
     v: 1,
-    types: plan.types.filter((t) => t.use).map((t) => ({ cpt: t.cpt, id: t.id, isNew: !t.kept, archive: t.archive, fields: t.fields.filter((f) => f.use).map(specToSend) })),
+    types: plan.types.filter((t) => t.use).map((t) => ({ cpt: t.cpt, id: t.id, label: t.label, isNew: !t.kept, archive: t.archive, fields: t.fields.filter((f) => f.use).map(specToSend) })),
     posts: plan.posts.post.fields.filter((f) => f.use || f.how === 'image').map(specToSend),
     pages: plan.posts.page.fields.filter((f) => f.use || f.how === 'image').map(specToSend),
   };

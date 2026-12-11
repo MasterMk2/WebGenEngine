@@ -414,6 +414,14 @@ test('values.json: its specs are those the plan sends', () => {
   for (const [name, spec] of Object.entries(values.specs)) assert.deepEqual(specOf(name), spec, name);
 });
 
+test('import.json: what the server is sent (acf) and the declaration saved, as the core makes them (test-wp-import.php sends them)', () => {
+  const shared = JSON.parse(read('../source/fixtures/acf/import.json'));
+  const plan = planOf(acf, summary, { choices: { types: { shop: true } } });
+  assert.deepEqual(shared.acf, importData(plan));
+  assert.deepEqual(shared.declaration, declarationOf(plan));
+  assert.deepEqual(shared.acf.types.map((t) => [t.id, t.label]), [['product', 'product'], ['shop', 'shop'], ['event', 'イベント'], ['staff', 'スタッフ']], 'each type with its name, for the list\'s page');
+});
+
 for (const c of values.cases) {
   test(`values.json: ${c.name}`, () => {
     const spec = typeof c.spec === 'string' ? values.specs[c.spec] : c.spec;
@@ -456,6 +464,29 @@ test('what the server is sent: the types filled, the posts\' and the pages\' tab
   for (const k of ['field_prod_secret', 'field_prod_owner', 'alternatives', '"use"']) assert.ok(!text.includes(k), k);
   const chosen = importData(planOf(acf, summary, { choices: { table: { post: { field_post_mail: true, field_post_sub: false } } } }));
   assert.deepEqual(chosen.posts.map((f) => f.key), ['field_post_pick', 'field_post_mail', 'field_post_hero', 'field_post_mood', 'field_post_aside']);
+});
+
+test('the choices sent at most: 20,000 pairs in all (as ImportData::MAX_MAPS); those past them not chosen, and said', () => {
+  const choices = Object.fromEntries(Array.from({ length: 1000 }, (_, j) => [`k${j}`, `L${j}`]));
+  const fields = Array.from({ length: 25 }, (_, i) => ({ key: `field_s${i}`, label: `選択${i}`, name: `s${i}`, type: 'select', instructions: '', required: 0, choices, multiple: 1 }));
+  const many = { version: 1, plugin: '6.3.0', groups: [{ key: 'group_many', title: '多い', location: [[{ param: 'post_type', operator: '==', value: 'post' }], [{ param: 'post_type', operator: '==', value: 'shop' }]], fields }], postTypes: [], taxonomies: [] };
+  const sums = [{ type: 'shop', count: 2 }, { type: 'post', count: 1 }];
+  const pairs = (s) => [...s.types.flatMap((t) => t.fields), ...s.posts, ...s.pages].reduce((n, f) => n + (f.map?.length ?? 0), 0);
+  assert.equal(LIMITS.maps, 20000);
+  const plan = planOf(many, sums);
+  const sentMany = importData(plan);
+  assert.equal(pairs(sentMany), 20000, 'the types\' first, up to the limit');
+  assert.equal(plan.types[0].fields.filter((f) => f.use && f.map !== undefined).length, 20);
+  assert.equal(sentMany.posts.length, 0, 'the posts\' table: none past the limit');
+  assert.equal(plan.report.filter((r) => r.code === 'acf-choices-limit').length, 1);
+  // Chosen on the screen past the limit: still not sent, and said.
+  const chosen = planOf(many, sums, { choices: { types: { shop: false }, table: { post: { field_s24: true } } } });
+  const sentChosen = importData(chosen);
+  assert.equal(pairs(sentChosen), 20000);
+  assert.deepEqual(sentChosen.posts.map((f) => f.key), fields.slice(0, 20).map((f) => f.key));
+  const said = chosen.report.filter((r) => r.code === 'acf-choices-limit');
+  assert.equal(said.length, 1);
+  assert.ok(said[0].level === 'warn' && said[0].text.endsWith('。') && said[0].text.includes('「選択20」'), said[0].text);
 });
 
 test('values not of the shape a kind is kept in, and values too long', () => {

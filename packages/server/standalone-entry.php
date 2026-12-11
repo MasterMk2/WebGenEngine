@@ -166,9 +166,11 @@ require __DIR__ . '/Zip.php';
 require __DIR__ . '/SiteSource.php';
 // A plugin as a zip, taken out and added from the screen (nocode-plugins.md §4.3, §4.4).
 require __DIR__ . '/PluginFiles.php';
-// Taking a WordPress export in (wp-import.md).
+// Taking a WordPress export in (wp-import.md), with ACF's values (wp-plugin-data.md §9.11).
 require __DIR__ . '/Wxr.php';
 require __DIR__ . '/WpContent.php';
+require __DIR__ . '/PhpSerialized.php';
+require __DIR__ . '/WpData.php';
 require __DIR__ . '/WpImport.php';
 // WebGenEngine's own updates, signed (updates.md).
 require __DIR__ . '/Updates.php';

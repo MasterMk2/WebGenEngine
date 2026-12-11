@@ -688,10 +688,17 @@ final class WpImport
         if (!is_string($bytes) || strlen($bytes) > $limit) {
             return is_string($bytes) ? [413, self::refusal('import-too-large', self::tooLarge($limit))] : [400, ['ok' => false, 'reason' => 'bad-request']];
         }
+        // ACF's choices, read some 20 times their JSON: their pairs counted before what comes with the
+        // file is measured as JSON again (ImportData::MAX_MAPS, wp-plugin-data.md §9.11).
+        try {
+            ImportData::countMaps($input['acf'] ?? null);
+        } catch (ImportRefused $e) {
+            return [$e->status, self::refusal($e->reason, $e->getMessage()) + $e->extra];
+        }
         // What the file comes with (§12.1, §12.2; the forms of Contact Form 7, wp-plugin-data.md §2.5)
         // is held beside it: counted with it, as JSON.
         if (strlen($bytes) + self::extraBytes($input) > $limit) {
-            return [413, self::refusal('import-too-large', self::tooLargeWith($limit, isset($input['forms'])))];
+            return [413, self::refusal('import-too-large', isset($input['acf']) ? ImportData::tooLarge(self::megabytes($limit)) : self::tooLargeWith($limit, isset($input['forms'])))];
         }
         unset($input['data']);
         $file = ['name' => self::fileName($input['name'] ?? ''), 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
@@ -699,8 +706,12 @@ final class WpImport
             // The export's table of addresses, Yoast SEO's data and the forms its core made of Contact
             // Form 7's, when the screen has them (the migration plugin's zip, §12.1, §12.2).
             $extras = ['links' => self::readLinks($input['links'] ?? null), 'yoast' => self::readYoast($input['yoast'] ?? null), 'forms' => ImportForms::read($input['forms'] ?? null, $this->format)];
-            unset($input['links'], $input['yoast'], $input['forms']);
-            $read = static fn (): array => Wxr::fromString($bytes);
+            // ACF's values, as the browser's core planned them (wp-plugin-data.md §9.11): the file is
+            // then read with the field keys it names.
+            $extras += ['acf' => ImportData::read($input['acf'] ?? null)];
+            unset($input['links'], $input['yoast'], $input['forms'], $input['acf']);
+            $fields = ImportData::wanted($extras['acf']);
+            $read = static fn (): array => Wxr::fromString($bytes, $fields);
             return [200, ['ok' => true] + (($input['dryRun'] ?? false) ? ['dryRun' => true, 'report' => $this->check($read, $file, $extras)] : $this->import($read, $file, $actor, $extras))];
         } catch (ImportRefused $e) {
             return [$e->status, self::refusal($e->reason, $e->getMessage()) + $e->extra];
@@ -905,7 +916,7 @@ final class WpImport
     /** What taking it in would make: the report, nothing written. */
     private function check(\Closure $read, array $file, array $extras = []): array
     {
-        $plan = $this->plan($read, $file, $extras);
+        $plan = $this->plan($read, $file, ['check' => true] + $extras);
         $report = $plan['report'];
         [$posts, $kept] = $this->termPosts($plan, $file['sha256']);
         foreach ($kept as $pageId) {
@@ -986,11 +997,14 @@ final class WpImport
             $again = $plan['formNames'] === [] ? null : $this->importForms($plan['forms'], $plan['base']);
             $renamed = $again !== null && (array_intersect_key($again->names(), $plan['formNames']) !== $plan['formNames']
                 || array_filter($plan['formCopies'], static fn (string $name): bool => !$again->free($name)) !== []);
+            // The things of ACF's values and their lists' pages (wp-plugin-data.md §9.11), counted again too.
+            $busy = $renamed || ($plan['data'] !== null && ImportData::busy($plan['data'], $ids, $site['paths'], $taken));
             foreach ($plan['writes'] as $w) {
                 $taken->execute([$w['key']]);
-                if ($renamed || isset($ids[$w['id']]) || ($w['meta']['path'] !== null && isset($site['paths'][$w['meta']['path']])) || $taken->fetchColumn() !== false) {
-                    throw new ImportRefused(409, 'import-busy', 'インポートの間に、ほかの画面で同じアドレスのページが作成されたか、同じファイルがインポートされました。もう一度インポートしてください。');
-                }
+                $busy = $busy || isset($ids[$w['id']]) || ($w['meta']['path'] !== null && isset($site['paths'][$w['meta']['path']])) || $taken->fetchColumn() !== false;
+            }
+            if ($busy) {
+                throw new ImportRefused(409, 'import-busy', 'インポートの間に、ほかの画面で同じアドレスのページが作成されたか、同じファイルがインポートされました。もう一度インポートしてください。');
             }
             // The posts to give their terms, read here, under the lock (termPosts).
             [$posts, $kept] = $this->termPosts($plan, $file['sha256']);
@@ -1044,6 +1058,10 @@ final class WpImport
                     $form->execute([$plan['base'], $cf7, $r['hash'], $r['name'], json_encode($r['pages'], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $run, json_encode($r['fields'], JSON_THROW_ON_ERROR)]);
                 }
             }
+            // The things of ACF's values and their lists' pages, as drafts, remembered as the pages are.
+            if ($plan['data'] !== null) {
+                ImportData::write($this->db, $plan['data'], $run, $file['sha256']);
+            }
             $this->termsGiven = null;
             $report['terms']['result'] = $this->giveTerms($plan['termLists'], $posts);
             // The old addresses kept, to go on to what they were (redirects.md §2), with the pages.
@@ -1057,7 +1075,7 @@ final class WpImport
             }
             // Read back as the site tells its pages apart: each one is the kind it was made as.
             $kinds = $this->api->forCopy()['pages'];
-            foreach ($plan['writes'] as $w) {
+            foreach ([...$plan['writes'], ...($plan['data'] ?? [])] as $w) {
                 if (($kinds[$w['id']]['kind'] ?? null) !== $w['kind']) {
                     throw new \RuntimeException('the page ' . $w['id'] . ' is not read back as a ' . $w['kind']);
                 }
@@ -1634,11 +1652,17 @@ final class WpImport
                 'images' => [],
                 'terms' => array_map(static fn (array $t): array => ['taxonomy' => $t['taxonomy'], 'slug' => $t['slug']], $it['terms']),
             ];
-            if (isset($seen[$key])) {
+            // A guid of a list's page's form (ImportData::LIST_SOURCE) is that page's record alone (wp-plugin-data.md §9.11).
+            if (isset($seen[$key]) || str_starts_with($key, ImportData::LIST_SOURCE)) {
                 $entries[] = $entry + ['reason' => 'duplicate', 'message' => self::SKIPS['duplicate']];
                 continue;
             }
             $seen[$key] = true;
+            // One record a guid: an item of a guid taken in as a thing of a data type (wp-plugin-data.md §9.11) is not made again as a post or a page.
+            if (isset($known[$key]) && isset($ids[$known[$key]]) && ($knownKind[$key] ?? null) === 'entry') {
+                $entries[] = $entry + ['reason' => 'duplicate', 'message' => self::SKIPS['duplicate']];
+                continue;
+            }
             if (isset($known[$key]) && isset($ids[$known[$key]])) {
                 $id = $known[$key];
                 $reason = isset($trash[$id]) ? 'exists-trash' : 'exists';
@@ -1692,6 +1716,10 @@ final class WpImport
         $forms = $extras['forms'] ?? null;
         $importForms = $forms === null ? null : $this->importForms($forms, $base);
         $formUses = [];
+        // ACF's values sent with the file (wp-plugin-data.md §9.11): the posts' and pages' tables made
+        // with them, then the things of the data types.
+        $acf = $extras['acf'] ?? null;
+        $data = $acf === null ? null : new ImportData($this->db, $this->format, $acf, $wxr, $site, $this->api->dataTypes(), $base, $known, $knownKind, ($extras['check'] ?? false) === true);
 
         $memory = (string) ini_get('memory_limit');
         $this->elements = WpContent::elementsFor($memory);
@@ -1743,8 +1771,18 @@ final class WpImport
                 $entries[$n] = ['action' => 'skip', 'reason' => 'too-big-file', 'message' => $this->skipMessage('too-big-file')] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
                 continue;
             }
+            // Its ACF values' table, at the end (§3.6): one that makes the page too large is left out, said.
+            $table = $data?->table($it, $e['kind'], $this->elements);
             try {
-                $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? 'normal' : 'narrow', $featured, $it['link'], $it['id']);
+                try {
+                    $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? 'normal' : 'narrow', $featured, $it['link'], $it['id'], $table['nodes'] ?? []);
+                } catch (ContentTooBig $tooBig) {
+                    if (($table['nodes'] ?? []) === [] || $tooBig->reason === 'too-big-file') {
+                        throw $tooBig;
+                    }
+                    $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? 'normal' : 'narrow', $featured, $it['link'], $it['id']);
+                    $table = ['nodes' => [], 'notes' => [ImportData::tableLeft()], 'images' => $table['images']];
+                }
             } catch (ContentTooBig $tooBig) {
                 $full = $tooBig->reason === 'too-big-file';
                 $entries[$n] = ['action' => 'skip', 'reason' => $tooBig->reason, 'message' => $this->skipMessage($tooBig->reason)] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
@@ -1764,10 +1802,11 @@ final class WpImport
             }
             $kept += strlen($made['source']);
             $entries[$n]['title'] = $title;
-            $entries[$n]['notes'] = [...$notes, ...$made['notes']];
-            // The pictures listed are the first IMAGES_LISTED; all are counted.
-            $entries[$n]['images'] = array_slice($made['images'], 0, self::IMAGES_LISTED);
-            $entries[$n]['imageCount'] = count($made['images']);
+            $entries[$n]['notes'] = [...$notes, ...$made['notes'], ...($table['notes'] ?? [])];
+            // The pictures listed are the first IMAGES_LISTED; all are counted (those of ACF's values too).
+            $pictures = [...$made['images'], ...($table['images'] ?? [])];
+            $entries[$n]['images'] = array_slice($pictures, 0, self::IMAGES_LISTED);
+            $entries[$n]['imageCount'] = count($pictures);
             $writes[] = [
                 'id' => $e['id'],
                 'kind' => $e['kind'],
@@ -1785,6 +1824,9 @@ final class WpImport
                 $formUses[] = ['page' => $e['id'], 'title' => $title, 'refs' => $made['forms'] ?? []];
             }
         }
+        // The things of ACF's values and their lists' pages (§9.11), after the posts and pages: their
+        // ids and paths taken, within what is left of the sources' budget.
+        $dataWrites = $data?->things($ids, $paths, $budget - $kept, $seen);
         // The forms put in the pages made, by their ids: their names are remembered when written.
         $placed = [];
         foreach ($formUses as $u) {
@@ -1888,7 +1930,12 @@ final class WpImport
             // in no page are said from it (D2c).
             $report['forms'] = $importForms->report($formUses);
         }
-        return ['report' => self::fitReport(self::utf8Deep($report)), 'writes' => $writes, 'posts' => $posts, 'existing' => $existing, 'termLists' => $lists, 'redirects' => array_values($redirects), 'noRedirect' => $noRedirect, 'forms' => $forms, 'base' => $base, 'formNames' => $formNames, 'formCopies' => array_map('strval', array_keys($formCopies)), 'formUses' => $formUses, 'topAsMade' => $topAsMade];
+        if ($data !== null) {
+            // The types, their things and lists' pages, the tables; at the check, the summary of the
+            // file's post types for the screen's plan (§9.5).
+            $report['acf'] = $data->report();
+        }
+        return ['report' => self::fitReport(self::utf8Deep($report)), 'writes' => $writes, 'posts' => $posts, 'existing' => $existing, 'termLists' => $lists, 'redirects' => array_values($redirects), 'noRedirect' => $noRedirect, 'forms' => $forms, 'base' => $base, 'formNames' => $formNames, 'formCopies' => array_map('strval', array_keys($formCopies)), 'formUses' => $formUses, 'data' => $dataWrites, 'topAsMade' => $topAsMade];
     }
 
     // ------------------------------------------------------------ the forms of Contact Form 7 (wp-plugin-data.md §2.5)
@@ -2052,6 +2099,11 @@ final class WpImport
             }
             $seen[$key] = true;
             $entry = ['wp' => $l['id'], 'type' => $l['type'], 'kind' => $l['type'], 'oldUrl' => $l['link'], 'key' => $key, 'file' => $l['file'], 'address' => null, 'planned' => false];
+            // A guid taken in as a thing of a data type, or of a list's page's form (wp-plugin-data.md §9.11): no page's address, nor one to be.
+            if (str_starts_with($key, ImportData::LIST_SOURCE) || (isset($known[$key]) && isset($ids[$known[$key]]) && ($knownKind[$key] ?? null) === 'entry')) {
+                $out[] = $entry;
+                continue;
+            }
             if (isset($known[$key]) && isset($ids[$known[$key]])) {
                 $id = $known[$key];
                 $kind = $knownKind[$key] ?? $l['type'];
@@ -2259,7 +2311,7 @@ final class WpImport
     private static function extraBytes(array $input): int
     {
         $bytes = 0;
-        foreach (['links', 'yoast', 'forms'] as $key) {
+        foreach (['links', 'yoast', 'forms', 'acf'] as $key) {
             if (($input[$key] ?? null) !== null) {
                 $bytes += strlen((string) json_encode($input[$key], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
             }
@@ -2737,11 +2789,12 @@ final class WpImport
 
     /**
      * The report within MAX_REPORT as JSON ("trimmed" when cut; the counts stay whole): past it, each
-     * page lists 20 notes and pictures, then none; then the file's categories and tags are listed
-     * without their descriptions, TERMS_KEPT of each, and its custom fields and other types 100 of
-     * each, and the forms of Contact Form 7 list no pages (their numbers stay); at last, the pages
-     * listed are halved until it fits. A heading copied into every note
-     * made one of 24 MB; a file naming thousands of terms, one past 2 MB.
+     * page lists 20 notes and pictures, then none (and each thing of ACF's data types, as the pages);
+     * then the file's categories and tags are listed without their descriptions, TERMS_KEPT of each,
+     * and its custom fields and other types 100 of each, and the forms of Contact Form 7 list no pages
+     * (their numbers stay); at last, the pages listed (and the things) are halved until it fits. A
+     * heading copied into every note made one of 24 MB; a file naming thousands of terms, one past
+     * 2 MB; a picture's address of 60 KB named by 2,000 fields of things, one of 18 MB.
      */
     private static function fitReport(array $report): array
     {
@@ -2755,6 +2808,13 @@ final class WpImport
                 $item['images'] = array_slice($item['images'], 0, $keep);
             }
             unset($item);
+            if (isset($report['acf']['entries'])) {
+                foreach ($report['acf']['entries'] as &$entry) {
+                    $entry['notes'] = array_slice($entry['notes'], 0, $keep);
+                    $entry['images'] = array_slice($entry['images'], 0, $keep);
+                }
+                unset($entry);
+            }
             $report['trimmed'] = true;
         }
         if ($fits($report)) {
@@ -2770,9 +2830,15 @@ final class WpImport
             $report['forms']['items'][$n]['pages'] = [];
             $report['forms']['items'][$n]['notPlacedPages'] = [];
         }
-        while (!$fits($report) && $report['items'] !== []) {
-            $report['items'] = array_slice($report['items'], 0, intdiv(count($report['items']), 2));
-            $report['itemsTrimmed'] = true;
+        while (!$fits($report) && ($report['items'] !== [] || ($report['acf']['entries'] ?? []) !== [])) {
+            if ($report['items'] !== []) {
+                $report['items'] = array_slice($report['items'], 0, intdiv(count($report['items']), 2));
+                $report['itemsTrimmed'] = true;
+            }
+            if (($report['acf']['entries'] ?? []) !== []) {
+                $report['acf']['entries'] = array_slice($report['acf']['entries'], 0, intdiv(count($report['acf']['entries']), 2));
+                $report['acf']['entriesTrimmed'] = true;
+            }
         }
         if (!$fits($report)) {
             // Still: the lists of names go (each was cut where it was read, yet thousands of them add
