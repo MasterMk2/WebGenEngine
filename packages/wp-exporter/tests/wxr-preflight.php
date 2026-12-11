@@ -7,7 +7,7 @@
 declare(strict_types=1);
 
 $packages = $argv[1] ?? '';
-foreach (['source/php/SourceFormat.php', 'source/php/Renderer.php', 'server/PageStore.php', 'server/Api.php', 'server/Taxonomy.php', 'server/Blog.php', 'server/Site.php', 'server/Data.php', 'server/Plugins.php', 'server/StaticFiles.php', 'server/Accounts.php', 'server/Htaccess.php', 'server/Standalone.php', 'server/Schedules.php', 'server/Backups.php', 'server/Wxr.php', 'server/WpContent.php', 'server/WpImport.php'] as $f) {
+foreach (['source/php/SourceFormat.php', 'source/php/Renderer.php', 'server/PageStore.php', 'server/Api.php', 'server/Taxonomy.php', 'server/Blog.php', 'server/Site.php', 'server/Data.php', 'server/Plugins.php', 'server/StaticFiles.php', 'server/Accounts.php', 'server/Htaccess.php', 'server/Standalone.php', 'server/Schedules.php', 'server/Backups.php', 'server/Wxr.php', 'server/WpContent.php', 'server/PhpSerialized.php', 'server/WpData.php', 'server/WpImport.php'] as $f) {
     require $packages . '/' . $f;
 }
 

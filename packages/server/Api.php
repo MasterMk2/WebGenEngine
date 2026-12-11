@@ -3517,6 +3517,26 @@ final class Api
         ];
     }
 
+    /**
+     * The data types things may be made of by an import (wp-plugin-data.md §9.11): the site's (as read
+     * when this was made; null where it keeps none), and the ids of the types of the plugins that are
+     * on, which an import never fills.
+     *
+     * @return array{data: ?Data, plugins: list<string>}
+     */
+    public function dataTypes(): array
+    {
+        $plugins = [];
+        foreach ($this->hasPlugins() ? $this->plugins->resolve()['list'] : [] as $plugin) {
+            if (($plugin['state'] ?? null) === 'on') {
+                foreach ($plugin['types'] ?? [] as $t) {
+                    $plugins[] = (string) $t['id'];
+                }
+            }
+        }
+        return ['data' => $this->hasData() ? $this->data : null, 'plugins' => $plugins];
+    }
+
     /** Whether this writes a site of pages with its blog in blog/ (site.md §9). */
     public function hasSiteBlog(): bool
     {

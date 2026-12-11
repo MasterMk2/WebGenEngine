@@ -286,12 +286,14 @@ final class WpContent
 
     /**
      * The page: its title as its first heading (as the editor's new post), the featured picture,
-     * then the content. Throws when the source made does not read back as it was written.
+     * then the content, then $tail as it is (ACF's table, wp-plugin-data.md §9.11). Throws when the
+     * source made does not read back as it was written.
      *
      * @param array{url: string, alt: string}|null $featured
+     * @param list<array<string, mixed>> $tail
      * @return array{source: string, notes: list<array{kind: string, message: string, detail: string, near: string}>, images: list<array{url: string, alt: string, where: string, near: string}>}
      */
-    public function page(string $title, string $content, string $width, ?array $featured, string $pageUrl, int $itemId): array
+    public function page(string $title, string $content, string $width, ?array $featured, string $pageUrl, int $itemId, array $tail = []): array
     {
         $this->begin($pageUrl, $itemId);
 
@@ -304,6 +306,7 @@ final class WpContent
         if (trim($html) !== '') {
             array_push($blocks, ...$this->convert($html));
         }
+        array_push($blocks, ...$tail);
 
         $heading = ['type' => 'Heading', 'props' => ['level' => '1'], 'children' => [['type' => 'text', 'value' => $title]]];
         $page = static fn (array $children): array => ['type' => 'Section', 'props' => ['padding' => 'lg', 'width' => $width], 'children' => [['type' => 'Stack', 'props' => ['gap' => 'md'], 'children' => $children]]];

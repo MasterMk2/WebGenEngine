@@ -48,6 +48,16 @@ final class Wxr
     private const NS_WP = 'http://wordpress.org/export/1.';
     /** The post meta that is read; a key without "_" is a custom field, only counted. */
     private const META = ['_yoast_wpseo_metadesc', '_yoast_wpseo_title', '_thumbnail_id', '_wp_attachment_image_alt'];
+    /**
+     * Read for ACF's fields ($fields, wp-plugin-data.md §9.11): a meta value at most, in bytes, as a
+     * serialized one is read at most (PhpSerialized::LIMITS bytes); a longer one is kept as false (not
+     * read, said). An item's meta keys' names kept at most, and its field keys counted.
+     */
+    public const MAX_FIELD = 100_000;
+    private const MAX_META_KEYS = 500;
+    private const MAX_FIELD_KEYS = 2_000;
+    /** An ACF field's key, as "_" a meta's name holds it (ImportData::FIELD_KEY). */
+    private const FIELD_KEY = '/^field_[\x21-\x7e]{1,100}$/D';
 
     /**
      * What a file that is not a WordPress export is told (wording.md §3.5: what to do, then the
@@ -63,19 +73,26 @@ final class Wxr
     }
 
     /**
+     * With $fields (ACF's field keys whose values are wanted; wp-plugin-data.md §9.11), each item also
+     * has its meta keys' names ("metaKeys"), by each ACF field key its value's length and whether it is
+     * not a whole number ("fieldStats": [longest, notInt]), and the values of the wanted keys ("fields":
+     * a string, or false when longer than MAX_FIELD); a meta value K is ACF's when the item's "_K" holds
+     * a field key. And the terms' names by their ids ("termIds"). Without, what is read is as before.
+     *
+     * @param array<string, true>|null $fields
      * @return array{site: array<string, string>, authors: array<string, string>, terms: array<string, array<string, array{name: string, slug: string, parent: string, description: string}>>, items: list<array<string, mixed>>}
      */
-    public static function fromString(string $xml): array
+    public static function fromString(string $xml, ?array $fields = null): array
     {
         if (trim($xml) === '') {
             throw new WxrError('empty', 'ファイルが空です。');
         }
         self::checkProlog($xml);
-        return self::read(static fn (\XMLReader $r): bool => $r->XML($xml, null, LIBXML_NONET));
+        return self::read(static fn (\XMLReader $r): bool => $r->XML($xml, null, LIBXML_NONET), $fields);
     }
 
     /** As fromString, from a file (read as it goes). */
-    public static function fromFile(string $path): array
+    public static function fromFile(string $path, ?array $fields = null): array
     {
         $head = @file_get_contents($path, false, null, 0, 65_536);
         if (!is_string($head)) {
@@ -85,7 +102,7 @@ final class Wxr
             throw new WxrError('empty', 'ファイルが空です。');
         }
         self::checkProlog($head);
-        return self::read(static fn (\XMLReader $r): bool => $r->open($path, null, LIBXML_NONET));
+        return self::read(static fn (\XMLReader $r): bool => $r->open($path, null, LIBXML_NONET), $fields);
     }
 
     /**
@@ -117,7 +134,7 @@ final class Wxr
     }
 
     /** @param \Closure(\XMLReader): bool $open */
-    private static function read(\Closure $open): array
+    private static function read(\Closure $open, ?array $fields = null): array
     {
         $errors = libxml_use_internal_errors(true);
         libxml_clear_errors();
@@ -129,7 +146,7 @@ final class Wxr
             if (!$open($r)) {
                 throw new WxrError('unreadable', 'ファイルを読めません。');
             }
-            return self::walk($r);
+            return self::walk($r, $fields);
         } finally {
             $r->close();
             libxml_set_external_entity_loader($loader);
@@ -138,12 +155,14 @@ final class Wxr
         }
     }
 
-    private static function walk(\XMLReader $r): array
+    private static function walk(\XMLReader $r, ?array $fields = null): array
     {
         $site = ['title' => '', 'link' => '', 'language' => '', 'version' => '', 'baseSiteUrl' => '', 'baseBlogUrl' => ''];
         $authors = [];
         $terms = [];
         $items = [];
+        // ACF's (with $fields): the terms' names by their ids.
+        $termIds = [];
         $sawRss = false;
         $sawChannel = false;
         /** @var list<string> the open elements' names, as key() gives them */
@@ -196,6 +215,10 @@ final class Wxr
                         }
                         $item = ['id' => 0, 'type' => '', 'status' => '', 'title' => '', 'link' => '', 'guid' => '', 'creator' => '', 'date' => '', 'name' => '', 'parent' => 0, 'protected' => false,
                             'content' => '', 'excerpt' => '', 'terms' => [], 'moreTerms' => 0, 'meta' => [], 'customFields' => [], 'comments' => 0, 'attachmentUrl' => '', 'tooLong' => false];
+                        if ($fields !== null) {
+                            // Gathered while the item is read ("_" names and values may come in either order), sorted when it ends.
+                            $item += ['metaKeys' => [], 'fieldStats' => [], 'fields' => [], '_keys' => [], '_values' => [], '_refs' => []];
+                        }
                     } elseif (in_array($key, ['wp:author', 'wp:category', 'wp:tag', 'wp:term'], true)) {
                         $group = [];
                     }
@@ -213,7 +236,7 @@ final class Wxr
                 $long = false;
                 if ($r->isEmptyElement) {
                     // Nothing in it: as an element opened and closed.
-                    self::close($key, $depth, $stack[$depth - 1] ?? null, '', $site, $authors, $terms, $items, $item, $group, $meta, $category, $inComment);
+                    self::close($key, $depth, $stack[$depth - 1] ?? null, '', $site, $authors, $terms, $items, $item, $group, $meta, $category, $inComment, $fields);
                 } else {
                     $stack[$depth] = $key;
                 }
@@ -224,12 +247,16 @@ final class Wxr
                     continue;
                 }
                 $value = $r->value;
-                $limit = in_array(end($stack), ['content:encoded', 'excerpt:encoded'], true) ? self::MAX_CONTENT : self::MAX_TEXT;
+                $field = $fields !== null && $meta !== null && end($stack) === 'wp:meta_value';
+                $limit = in_array(end($stack), ['content:encoded', 'excerpt:encoded'], true) ? self::MAX_CONTENT : ($field ? self::MAX_FIELD : self::MAX_TEXT);
                 if (strlen($text) + strlen($value) > $limit) {
                     $long = true;
                     $text = '';
                     if ($item !== null && $limit === self::MAX_CONTENT) {
                         $item['tooLong'] = true;
+                    }
+                    if ($field) {
+                        $meta['long'] = true;
                     }
                     continue;
                 }
@@ -240,7 +267,10 @@ final class Wxr
                 $depth = $r->depth;
                 $key = $stack[$depth] ?? '';
                 unset($stack[$depth]);
-                self::close($key, $depth, $stack[$depth - 1] ?? null, $long ? '' : $text, $site, $authors, $terms, $items, $item, $group, $meta, $category, $inComment);
+                if ($fields !== null && $depth === 2 && $group !== null && in_array($key, ['wp:category', 'wp:tag', 'wp:term'], true)) {
+                    self::termId($key, $group, $termIds);
+                }
+                self::close($key, $depth, $stack[$depth - 1] ?? null, $long ? '' : $text, $site, $authors, $terms, $items, $item, $group, $meta, $category, $inComment, $fields);
                 $text = '';
                 $long = false;
             }
@@ -251,16 +281,19 @@ final class Wxr
         if ($site['version'] === '' && array_filter($items, static fn (array $i): bool => $i['type'] !== '') === []) {
             throw new WxrError('not-wxr', 'WordPress のエクスポートファイルではありません。RSS のフィードはインポートできません。WordPress の「ツール → エクスポート」でエクスポートしたファイルを選択してください。');
         }
-        return ['site' => $site, 'authors' => $authors, 'terms' => $terms, 'items' => $items];
+        return ['site' => $site, 'authors' => $authors, 'terms' => $terms, 'items' => $items] + ($fields !== null ? ['termIds' => $termIds] : []);
     }
 
     /** What an element closing (or empty) means for what is being read. */
-    private static function close(string $key, int $depth, ?string $parent, string $text, array &$site, array &$authors, array &$terms, array &$items, ?array &$item, ?array &$group, ?array &$meta, ?array &$category, bool &$inComment): void
+    private static function close(string $key, int $depth, ?string $parent, string $text, array &$site, array &$authors, array &$terms, array &$items, ?array &$item, ?array &$group, ?array &$meta, ?array &$category, bool &$inComment, ?array $fields = null): void
     {
         $text = self::utf8($text);
         if ($depth === 2 && $parent === 'channel') {
             if ($key === 'item') {
                 if ($item !== null && $item['type'] !== '') {
+                    if ($fields !== null) {
+                        self::fieldsOf($item, $fields);
+                    }
                     $items[] = $item;
                 }
                 $item = null;
@@ -295,6 +328,9 @@ final class Wxr
                             $item['meta'][$meta['key']] ??= $meta['value'];
                         } elseif (!str_starts_with($meta['key'], '_')) {
                             $item['customFields'][] = $meta['key'];
+                        }
+                        if ($fields !== null) {
+                            self::fieldMeta($item, $meta);
                         }
                     }
                     $meta = null;
@@ -338,6 +374,65 @@ final class Wxr
             } elseif ($key === 'wp:meta_value') {
                 $meta['value'] = $text;
             }
+        }
+    }
+
+    /**
+     * A meta of an item read for ACF's fields: its name kept (MAX_META_KEYS); "_K" holding a field key
+     * says K is that field's; a value of a name without "_" held until the item ends (the first of a
+     * name), false when it was longer than MAX_FIELD.
+     */
+    private static function fieldMeta(array &$item, array $meta): void
+    {
+        $k = $meta['key'];
+        if (count($item['_keys']) < self::MAX_META_KEYS && strlen($k) <= 200) {
+            $item['_keys'][$k] = true;
+        }
+        if (str_starts_with($k, '_')) {
+            $ref = trim($meta['value']);
+            if (preg_match(self::FIELD_KEY, $ref) === 1) {
+                $item['_refs'][substr($k, 1)] ??= $ref;
+            }
+            return;
+        }
+        if (!array_key_exists($k, $item['_values'])) {
+            $item['_values'][$k] = ($meta['long'] ?? false) ? false : $meta['value'];
+        }
+    }
+
+    /**
+     * An item's ACF fields, when it ends: of each field key its value's length (characters; one longer
+     * than MAX_FIELD counted as MAX_FIELD) and whether it is not a whole number of ±10^9 (the summary,
+     * wp-plugin-data.md §9.5); the values of the keys wanted ($fields) kept, the others let go.
+     */
+    private static function fieldsOf(array &$item, array $fields): void
+    {
+        foreach ($item['_refs'] as $name => $key) {
+            if (!array_key_exists($name, $item['_values'])) {
+                continue;
+            }
+            $value = $item['_values'][$name];
+            if (isset($item['fieldStats'][$key]) || count($item['fieldStats']) < self::MAX_FIELD_KEYS) {
+                $length = $value === false ? self::MAX_FIELD : mb_strlen($value);
+                $whole = is_string($value) && preg_match('/^-?([0-9]{1,10})$/D', $value, $m) === 1 && (int) $m[1] <= 1_000_000_000;
+                $was = $item['fieldStats'][$key] ?? [0, 0];
+                $item['fieldStats'][$key] = [max($was[0], $length), $was[1] + ($value !== '' && !$whole ? 1 : 0)];
+            }
+            if (isset($fields[$key]) && !array_key_exists($key, $item['fields'])) {
+                $item['fields'][$key] = $value;
+            }
+        }
+        $item['metaKeys'] = array_map('strval', array_keys($item['_keys']));
+        unset($item['_keys'], $item['_values'], $item['_refs']);
+    }
+
+    /** A term of the channel by its id (wp:term_id), for ACF's taxonomy fields, which keep ids. */
+    private static function termId(string $key, array $group, array &$termIds): void
+    {
+        $id = self::int((string) ($group['wp:term_id'] ?? ''));
+        $name = trim((string) ($group[['wp:category' => 'wp:cat_name', 'wp:tag' => 'wp:tag_name'][$key] ?? 'wp:term_name'] ?? ''));
+        if ($id > 0 && $name !== '' && (isset($termIds[$id]) || count($termIds) < 4 * self::MAX_TERMS)) {
+            $termIds[$id] = mb_substr($name, 0, self::MAX_TERM_NAME);
         }
     }
 

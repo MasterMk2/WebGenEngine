@@ -1,0 +1,98 @@
+{
+  "about": "ACF の指定の共通の見本（docs/design/wp-plugin-data.md §9.11）。acf は groups.json と summary.json に shop を選んで作った計画の importData（POST /api/import の acf）、declaration はその declarationOf（POST /api/types で保存する宣言）。acf-core.test.mjs が核の出力と同じことを確かめ、test-wp-import.php の part 24 がそのまま送る",
+  "acf": {
+    "v": 1,
+    "types": [
+      {
+        "cpt": "product", "id": "product", "label": "product", "isNew": true, "archive": {"path": "/product/", "known": false},
+        "fields": [
+          {"name": "title", "label": "タイトル", "kind": "text", "how": "title", "from": "title", "max": 500},
+          {"name": "body", "label": "本文", "kind": "longtext", "how": "body", "from": "body", "max": 5000},
+          {"name": "image", "label": "アイキャッチ画像", "kind": "image", "how": "thumbnail", "from": "image"},
+          {"name": "catch", "label": "キャッチコピー", "kind": "text", "how": "text", "from": "acf", "key": "field_prod_catch", "meta": "catch", "max": 200},
+          {"name": "notes", "label": "注意書き", "kind": "longtext", "how": "longtext", "from": "acf", "key": "field_prod_notes", "meta": "notes", "max": 5000},
+          {"name": "price", "label": "価格", "kind": "int", "how": "number", "from": "acf", "key": "field_prod_price", "meta": "price"},
+          {"name": "rating", "label": "評価", "kind": "text", "how": "number", "from": "acf", "key": "field_prod_rating", "meta": "rating", "max": 200},
+          {"name": "maker_site", "label": "メーカーのサイト", "kind": "url", "how": "url", "from": "acf", "key": "field_prod_maker", "meta": "maker_site"},
+          {"name": "photo", "label": "写真", "kind": "image", "how": "image", "from": "acf", "key": "field_prod_photo", "meta": "photo"},
+          {"name": "manual", "label": "説明書（PDF）", "kind": "url", "how": "file", "from": "acf", "key": "field_prod_manual", "meta": "manual"},
+          {"name": "detail", "label": "詳しい説明", "kind": "longtext", "how": "html", "from": "acf", "key": "field_prod_detail", "meta": "detail", "max": 5000},
+          {"name": "video", "label": "紹介動画", "kind": "url", "how": "url", "from": "acf", "key": "field_prod_video", "meta": "video"},
+          {"name": "size", "label": "サイズ", "kind": "choice", "how": "select", "from": "acf", "key": "field_prod_size", "meta": "size", "map": [["s", "小"],["m", "中"],["l", "大"],["xl", "特大"]], "values": ["小", "中", "大", "特大"]},
+          {"name": "colors", "label": "色", "kind": "text", "how": "choices", "from": "acf", "key": "field_prod_colors", "meta": "colors", "max": 500, "map": [["0", "赤"],["1", "青"],["2", "緑"]]},
+          {"name": "options", "label": "対応", "kind": "text", "how": "choices", "from": "acf", "key": "field_prod_options", "meta": "options", "max": 500, "map": [["gift", "ギフト対応"],["eco", "エコ包装"]]},
+          {"name": "condition", "label": "状態", "kind": "text", "how": "other", "from": "acf", "key": "field_prod_condition", "meta": "condition", "max": 500, "map": [["new", "新品"],["used", "中古"]]},
+          {"name": "align", "label": "向き", "kind": "choice", "how": "select", "from": "acf", "key": "field_prod_align", "meta": "align", "map": [["left", "左"],["right", "右"]], "values": ["左", "右"]},
+          {"name": "in_stock", "label": "在庫", "kind": "choice", "how": "bool", "from": "acf", "key": "field_prod_stock", "meta": "in_stock", "on": "あり", "off": "なし", "values": ["あり", "なし"]},
+          {"name": "buy_link", "label": "購入ページ", "kind": "url", "how": "link", "from": "acf", "key": "field_prod_buy", "meta": "buy_link"},
+          {"name": "shop", "label": "取扱店", "kind": "ref", "how": "post", "from": "acf", "key": "field_prod_shop", "meta": "shop", "to": "shop", "target": "shop"},
+          {"name": "guide_page", "label": "案内ページ", "kind": "text", "how": "post", "from": "acf", "key": "field_prod_guide", "meta": "guide_page", "max": 500},
+          {"name": "related", "label": "関連商品", "kind": "text", "how": "posts", "from": "acf", "key": "field_prod_related", "meta": "related", "max": 500},
+          {"name": "tags_extra", "label": "追加の分類", "kind": "text", "how": "terms", "from": "acf", "key": "field_prod_tags", "meta": "tags_extra", "max": 500},
+          {"name": "release", "label": "発売日", "kind": "text", "how": "date", "from": "acf", "key": "field_prod_release", "meta": "release", "max": 500},
+          {"name": "sale_start", "label": "セールの開始", "kind": "text", "how": "datetime", "from": "acf", "key": "field_prod_sale", "meta": "sale_start", "max": 500},
+          {"name": "open_time", "label": "受付の開始時刻", "kind": "text", "how": "time", "from": "acf", "key": "field_prod_open", "meta": "open_time", "max": 500},
+          {"name": "theme_color", "label": "テーマの色", "kind": "text", "how": "color", "from": "acf", "key": "field_prod_color", "meta": "theme_color", "max": 500},
+          {"name": "specs_size", "label": "仕様：大きさ", "kind": "text", "how": "text", "from": "acf", "key": "field_prod_specs_size", "meta": "specs_size", "max": 500},
+          {"name": "specs_origin", "label": "仕様：産地", "kind": "choice", "how": "select", "from": "acf", "key": "field_prod_specs_origin", "meta": "specs_origin", "map": [["0", "国内"],["1", "海外"]], "values": ["国内", "海外"]},
+          {"name": "specs_inner_material", "label": "仕様：素材：主な素材", "kind": "text", "how": "text", "from": "acf", "key": "field_prod_specs_inner_main", "meta": "specs_inner_material", "max": 500}
+        ]
+      },
+      {
+        "cpt": "shop", "id": "shop", "label": "shop", "isNew": true, "archive": {"path": "/shop/", "known": false},
+        "fields": [
+          {"name": "title", "label": "タイトル", "kind": "text", "how": "title", "from": "title", "max": 500},
+          {"name": "map", "label": "地図", "kind": "text", "how": "map", "from": "acf", "key": "field_shop_map", "meta": "map", "max": 500},
+          {"name": "mail", "label": "メール", "kind": "text", "how": "email", "from": "acf", "key": "field_shop_mail", "meta": "mail", "max": 500},
+          {"name": "tel", "label": "電話番号", "kind": "text", "how": "text", "from": "acf", "key": "field_shop_tel", "meta": "tel", "max": 500},
+          {"name": "featured", "label": "おすすめの商品", "kind": "ref", "how": "post", "from": "acf", "key": "field_shop_featured", "meta": "featured", "to": "product", "target": "product"},
+          {"name": "seats", "label": "席の数", "kind": "int", "how": "number", "from": "acf", "key": "field_shop_seats", "meta": "seats"}
+        ]
+      },
+      {
+        "cpt": "event", "id": "event", "label": "イベント", "isNew": true, "archive": {"path": "/events/", "known": true},
+        "fields": [
+          {"name": "title", "label": "タイトル", "kind": "text", "how": "title", "from": "title", "max": 500},
+          {"name": "body", "label": "本文", "kind": "longtext", "how": "body", "from": "body", "max": 5000},
+          {"name": "day", "label": "開催日", "kind": "text", "how": "date", "from": "acf", "key": "field_event_day", "meta": "day", "max": 500},
+          {"name": "place", "label": "会場", "kind": "text", "how": "text", "from": "acf", "key": "field_event_place", "meta": "place", "max": 500},
+          {"name": "area", "label": "地域", "kind": "text", "how": "terms", "from": "acf", "key": "field_event_area", "meta": "area", "max": 500},
+          {"name": "memo", "label": "共通メモ", "kind": "text", "how": "text", "from": "acf", "key": "field_common_memo", "meta": "memo", "max": 500},
+          {"name": "extra", "label": "追加", "kind": "text", "how": "text", "from": "acf", "key": "field_unknown_extra", "meta": "extra", "max": 500},
+          {"name": "event_area", "label": "地域", "kind": "choice", "how": "tax", "from": "tax", "taxonomy": "event_area", "values": ["北地区", "南地区"]}
+        ]
+      },
+      {
+        "cpt": "staff", "id": "staff", "label": "スタッフ", "isNew": true, "archive": {"path": "/staff/", "known": false},
+        "fields": [
+          {"name": "title", "label": "タイトル", "kind": "text", "how": "title", "from": "title", "max": 500},
+          {"name": "body", "label": "本文", "kind": "longtext", "how": "body", "from": "body", "max": 5000},
+          {"name": "image", "label": "アイキャッチ画像", "kind": "image", "how": "thumbnail", "from": "image"}
+        ]
+      }
+    ],
+    "posts": [
+      {"label": "サブタイトル", "kind": "text", "how": "text", "from": "acf", "key": "field_post_sub", "meta": "subtitle", "max": 500},
+      {"label": "おすすめ", "kind": "text", "how": "bool", "from": "acf", "key": "field_post_pick", "meta": "featured", "max": 500, "on": "はい", "off": "いいえ"},
+      {"label": "大きな画像", "kind": "image", "how": "image", "from": "acf", "key": "field_post_hero", "meta": "hero"},
+      {"label": "雰囲気", "kind": "text", "how": "select", "from": "acf", "key": "field_post_mood", "meta": "mood", "max": 500, "map": [["calm", "落ち着いた"],["pop", "にぎやか"]]},
+      {"label": "補足", "kind": "longtext", "how": "html", "from": "acf", "key": "field_post_aside", "meta": "aside", "max": 5000}
+    ],
+    "pages": [
+      {"label": "サブタイトル", "kind": "text", "how": "text", "from": "acf", "key": "field_post_sub", "meta": "subtitle", "max": 500},
+      {"label": "おすすめ", "kind": "text", "how": "bool", "from": "acf", "key": "field_post_pick", "meta": "featured", "max": 500, "on": "はい", "off": "いいえ"},
+      {"label": "大きな画像", "kind": "image", "how": "image", "from": "acf", "key": "field_post_hero", "meta": "hero"},
+      {"label": "雰囲気", "kind": "text", "how": "select", "from": "acf", "key": "field_post_mood", "meta": "mood", "max": 500, "map": [["calm", "落ち着いた"],["pop", "にぎやか"]]},
+      {"label": "補足", "kind": "longtext", "how": "html", "from": "acf", "key": "field_post_aside", "meta": "aside", "max": 5000}
+    ]
+  },
+  "declaration": {
+    "version": 1,
+    "types": [
+      {"id": "product", "label": "product", "title": "title", "fields": [{"name": "title", "label": "タイトル", "type": "text", "required": true, "max": 500},{"name": "body", "label": "本文", "type": "longtext", "max": 5000},{"name": "image", "label": "アイキャッチ画像", "type": "image"},{"name": "catch", "label": "キャッチコピー", "type": "text", "hint": "一覧に表示する 短い文", "max": 200},{"name": "notes", "label": "注意書き", "type": "longtext", "max": 5000},{"name": "price", "label": "価格", "type": "int", "required": true, "hint": "税込みの円"},{"name": "rating", "label": "評価", "type": "text", "max": 200},{"name": "maker_site", "label": "メーカーのサイト", "type": "url"},{"name": "photo", "label": "写真", "type": "image"},{"name": "manual", "label": "説明書（PDF）", "type": "url"},{"name": "detail", "label": "詳しい説明", "type": "longtext", "max": 5000},{"name": "video", "label": "紹介動画", "type": "url"},{"name": "size", "label": "サイズ", "type": "choice", "values": ["小", "中", "大", "特大"]},{"name": "colors", "label": "色", "type": "text", "max": 500},{"name": "options", "label": "対応", "type": "text", "max": 500},{"name": "condition", "label": "状態", "type": "text", "max": 500},{"name": "align", "label": "向き", "type": "choice", "values": ["左", "右"]},{"name": "in_stock", "label": "在庫", "type": "choice", "values": ["あり", "なし"]},{"name": "buy_link", "label": "購入ページ", "type": "url"},{"name": "shop", "label": "取扱店", "type": "ref", "to": "shop"},{"name": "guide_page", "label": "案内ページ", "type": "text", "max": 500},{"name": "related", "label": "関連商品", "type": "text", "max": 500},{"name": "tags_extra", "label": "追加の分類", "type": "text", "max": 500},{"name": "release", "label": "発売日", "type": "text", "max": 500},{"name": "sale_start", "label": "セールの開始", "type": "text", "max": 500},{"name": "open_time", "label": "受付の開始時刻", "type": "text", "max": 500},{"name": "theme_color", "label": "テーマの色", "type": "text", "max": 500},{"name": "specs_size", "label": "仕様：大きさ", "type": "text", "max": 500},{"name": "specs_origin", "label": "仕様：産地", "type": "choice", "values": ["国内", "海外"]},{"name": "specs_inner_material", "label": "仕様：素材：主な素材", "type": "text", "max": 500}], "card": {"image": "image"}},
+      {"id": "shop", "label": "shop", "title": "title", "fields": [{"name": "title", "label": "タイトル", "type": "text", "required": true, "max": 500},{"name": "map", "label": "地図", "type": "text", "max": 500},{"name": "mail", "label": "メール", "type": "text", "max": 500},{"name": "tel", "label": "電話番号", "type": "text", "max": 500},{"name": "featured", "label": "おすすめの商品", "type": "ref", "to": "product"},{"name": "seats", "label": "席の数", "type": "int"}]},
+      {"id": "event", "label": "イベント", "title": "title", "fields": [{"name": "title", "label": "タイトル", "type": "text", "required": true, "max": 500},{"name": "body", "label": "本文", "type": "longtext", "max": 5000},{"name": "day", "label": "開催日", "type": "text", "required": true, "max": 500},{"name": "place", "label": "会場", "type": "text", "max": 500},{"name": "area", "label": "地域", "type": "text", "max": 500},{"name": "memo", "label": "共通メモ", "type": "text", "max": 500},{"name": "extra", "label": "追加", "type": "text", "max": 500},{"name": "event_area", "label": "地域", "type": "choice", "values": ["北地区", "南地区"]}]},
+      {"id": "staff", "label": "スタッフ", "title": "title", "fields": [{"name": "title", "label": "タイトル", "type": "text", "required": true, "max": 500},{"name": "body", "label": "本文", "type": "longtext", "max": 5000},{"name": "image", "label": "アイキャッチ画像", "type": "image"}], "card": {"image": "image"}}
+    ]
+  }
+}
