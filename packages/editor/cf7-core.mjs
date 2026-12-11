@@ -36,6 +36,9 @@ export const LIMITS = {
   hint: 200,
   title: 200, // the form's name for screen readers (aria-label)
   sourceBytes: 64 * 1024, // one form's source, in UTF-8
+  // One form's components, the Form included (text not counted, as the format counts its nodes): the
+  // server takes no more (ImportForms::MAX_PARTS, the same number; wp-plugin-data.md §2.11).
+  parts: 1000,
   mailChars: 65536, // one string of the mail's settings
   addresses: 100, // To, Cc and Bcc of one form, together
   shown: 2000, // words of the auto-reply and the messages kept for the screen
@@ -950,6 +953,11 @@ function convertOne(f, ctx) {
 
   const shownTitle = cut(oneLine(title), LIMITS.title).replace(SPACE_END, '');
   const form = w.E('Form', { name, 'aria-label': shownTitle === '' ? null : shownTitle }, children);
+  const parts = (n) => (n.type === 'text' ? 0 : 1 + (n.children ?? []).reduce((sum, c) => sum + parts(c), 0));
+  if (parts(form) > LIMITS.parts) {
+    report('cf7-unread', W.bigSource);
+    return out;
+  }
   const source = w.write(form);
   if (new TextEncoder().encode(source).length > LIMITS.sourceBytes) {
     report('cf7-unread', W.bigSource);

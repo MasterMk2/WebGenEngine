@@ -1,0 +1,11 @@
+[
+  { "base": "contact", "taken": [], "name": "contact" },
+  { "base": "contact", "taken": ["contact"], "name": "contact-2" },
+  { "base": "contact", "taken": ["contact", "contact-2"], "name": "contact-3" },
+  { "base": "contact", "taken": ["contact", "contact-3"], "name": "contact-2" },
+  { "base": "contact-2", "taken": ["contact-2"], "name": "contact-2-2" },
+  { "base": "a", "taken": ["a", "a-2", "a-3", "a-4", "a-5", "a-6", "a-7", "a-8", "a-9"], "name": "a-10" },
+  { "base": "abcdefghijklmnopqrstuvwxyzabcdef", "taken": ["abcdefghijklmnopqrstuvwxyzabcdef"], "name": "abcdefghijklmnopqrstuvwxyzabcd-2" },
+  { "base": "abcdefghijklmnopqrstuvwxyzabc-ef", "taken": ["abcdefghijklmnopqrstuvwxyzabc-ef"], "name": "abcdefghijklmnopqrstuvwxyzabc-2" },
+  { "base": "abcdefghijklmnopqrstuvwxyzabcdef", "taken": ["abcdefghijklmnopqrstuvwxyzabcdef", "abcdefghijklmnopqrstuvwxyzabcd-2", "abcdefghijklmnopqrstuvwxyzabcd-3", "abcdefghijklmnopqrstuvwxyzabcd-4", "abcdefghijklmnopqrstuvwxyzabcd-5", "abcdefghijklmnopqrstuvwxyzabcd-6", "abcdefghijklmnopqrstuvwxyzabcd-7", "abcdefghijklmnopqrstuvwxyzabcd-8", "abcdefghijklmnopqrstuvwxyzabcd-9"], "name": "abcdefghijklmnopqrstuvwxyzabc-10" }
+]
