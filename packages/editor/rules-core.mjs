@@ -447,15 +447,17 @@ export function notifyWords(notify) {
 export function testWords(result, fields) {
   const lines = [];
   for (const r of result.rules.filter((x) => x.applies || x.enabled === false)) {
+    // A plugin's rule (nocode-plugins.md §5.9) says whose it is; they come after the site's.
+    const name = r.plugin ? `プラグイン「${r.plugin.name}」のルール「${r.label}」` : `ルール「${r.label}」`;
     if (!r.applies) {
-      lines.push({ kind: 'off', text: `ルール「${r.label}」：無効のため実行されません。` });
+      lines.push({ kind: 'off', text: `${name}：無効のため実行されません。` });
       continue;
     }
     if (!r.meets) {
-      lines.push({ kind: 'no', text: `ルール「${r.label}」：条件に合いません。` });
+      lines.push({ kind: 'no', text: `${name}：条件に合いません。` });
       continue;
     }
-    lines.push({ kind: 'yes', text: `ルール「${r.label}」：条件に合います。` });
+    lines.push({ kind: 'yes', text: `${name}：条件に合います。` });
     for (const a of r.actions) {
       if (a.action === 'entry') {
         if (a.state === 'would') lines.push({ kind: 'act', text: `データ「${a.typeLabel}」の下書きを作成します：${a.values.map((v) => `${v.label}「${v.value}」`).join('、') || '（コピーする内容なし）'}` });
@@ -477,7 +479,7 @@ export function testWords(result, fields) {
       held: '1 時間の通知の上限に達しているため、上限が空いてから、ほかのお問い合わせとまとめて通知します（内容は含めません）。',
       together: '通知を待っているお問い合わせがあるため、それらとまとめて 1 通で通知します（内容は含めません）。',
     }[m.state] ?? '';
-    lines.push({ kind: 'mail', text: `メール：ルール「${m.rule}」の通知。${state}` });
+    lines.push({ kind: 'mail', text: `メール：${m.plugin ? `プラグイン「${m.plugin}」の` : ''}ルール「${m.rule}」の通知。${state}` });
   } else if (m.by === 'built-in') {
     lines.push({ kind: 'mail', text: m.state === 'off' ? 'メール：送信しません（組み込みの通知はオフで、ルールの通知も当たりません）。' : `メール：組み込みの通知を ${to} 宛てに送信します${m.state === 'held' ? '（1 時間の上限のため、あとでまとめて）' : m.state === 'together' ? '（待っているお問い合わせとまとめて）' : ''}。` });
   } else {

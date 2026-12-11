@@ -31,7 +31,19 @@ final class Plugins
     private const MAX_NAME = 60;
     private const MAX_DESCRIPTION = 300;
     private const VERSION = '/^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/D';
-    private const KEYS = ['version', 'id', 'name', 'description', 'pluginVersion', 'permissions', 'types', 'scripts', 'parts'];
+    private const KEYS = ['version', 'id', 'name', 'description', 'pluginVersion', 'permissions', 'types', 'scripts', 'parts', 'rules'];
+    /** A plugin's rules for the site's forms (nocode-plugins.md §5.9): as rules.json's, this many at most. */
+    public const MAX_RULES = 10;
+    /** The right each action of a rule needs (nocode-plugins.md §4.2). */
+    private const RULE_RIGHTS = ['notify' => 'rule-mail', 'entry' => 'rule-entries'];
+    /** Why a plugin with rules does not read where rules are not read (behind a front, router.php: no forms there). */
+    private const NO_RULES_HERE = 'この置き方では、ルールを持つプラグインは使えません';
+    /**
+     * What may never be in the words a plugin shows before it is approved (its name and description, a
+     * rule's label, subject and a condition's value; the review of ⑤b, 低-1): what turns or hides the text
+     * around it (the bidi controls), C1 controls, and the line and paragraph separators.
+     */
+    private const SPOOF = '/[\x{0080}-\x{009F}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{2028}\x{2029}\x{FFF9}-\x{FFFB}]/u';
     /** A script is a file in the plugin's own folder (no folders below it), run on the pages it is for. */
     private const SCRIPT_FILE = '/^[a-z0-9][a-z0-9_-]{0,63}\.js$/D';
     /** Which pages a script goes in: those with a list of data, those with a menu that folds (plugins.md §8). */
@@ -61,6 +73,10 @@ final class Plugins
         'data-types' => '独自のデータの種類を追加し、画面でデータを 1 件ずつ入力して公開できるようにします。データの種類を追加するだけで、ほかのデータは読みません',
         'viewer-script' => 'サイトを見る人のブラウザで、このプラグインのスクリプトを動かします。スクリプトはそのページの内容を読み書きでき、ログインしている人が公開ページを開いたときにも動きます。読み込めるのは、このプラグインのファイルだけです',
         'parts' => 'ページに置ける共通パーツを追加します。共通パーツはこのサイトの部品（見出し・文章・ボタン・画像など）を組み合わせたもので、スクリプトは含みません。共通パーツが使う画像は、サイトの画像に追加されます。ほかのサイトの画像や埋め込みを表示したり、ほかのサイトへリンクしたりすることがあります',
+        // The rules (nocode-plugins.md §5.9): they attach to the site's forms by their names, as a site's own rule does.
+        'rule-mail' => 'このサイトのフォームが送信されたとき、ルールの条件に合えば、管理者が決めた宛先（お問い合わせの通知の設定の宛先）にメールで知らせます。宛先はプラグインでは決められません。件名と、含める欄はプラグインが決め、その送信では組み込みの通知の代わりになります（1 回の送信でメールは 1 通まで。サイトのルールが先です）。お問い合わせのメール通知がオフでも送信します。内容を含めるかは通知の設定に従います',
+        // As the rules screen says it (rules-core.mjs's PRIVACY_NOTE; the review of ⑤b, 低-4), and the limits shared (低-3).
+        'rule-entries' => 'このサイトのフォームが送信されたとき、ルールの条件に合えば、送信内容からデータの下書きを作成します。公開はしません。メールアドレスと電話番号の入力形式の欄はコピーしませんが、ほかの欄（1 行の文字・複数行の文字など）に書かれたメールアドレスや電話番号、氏名はそのままコピーされます。コピーした内容は、データを編集できるすべての人（書き手を含む）に表示され、変更履歴・バックアップ・サイトのエクスポートにも残ります。下書きの数の上限（1 時間・1 日・未確認の全体）はサイトのルールと共有し、プラグインのルールが使えるのはそれぞれの半分までです',
     ];
 
     /**
@@ -96,6 +112,7 @@ final class Plugins
         private readonly bool $onlyBundled,
         private readonly ?string $added,
         private readonly ?SourceFormat $format,
+        private readonly bool $rules,
     ) {
         $this->found = $this->readAll();
     }
@@ -118,15 +135,19 @@ final class Plugins
      * §4.4), read where WGE runs on its own: listed after the operator's and WGE's own, never in
      * place of one of the same id. $format reads the parts' definitions; without it (behind a front,
      * where a source with a Part is refused, §8 の 14) a plugin with parts cannot be read.
+     *
+     * $rules: the plugins' rules for the site's forms are read (where WGE runs on its own and takes the
+     * forms, FormRules.php loaded; nocode-plugins.md §5.9). Without (behind a front, router.php: no
+     * forms there), a plugin with rules cannot be read, as one with parts.
      */
-    public static function open(PDO $db, string $dir, ?array $base, ?string $bundled = null, bool $onlyBundled = false, ?string $added = null, ?SourceFormat $format = null): self
+    public static function open(PDO $db, string $dir, ?array $base, ?string $bundled = null, bool $onlyBundled = false, ?string $added = null, ?SourceFormat $format = null, bool $rules = false): self
     {
         $db->exec('CREATE TABLE IF NOT EXISTS plugin_state (
             id TEXT PRIMARY KEY,
             permissions TEXT NOT NULL,
             approved_at INTEGER NOT NULL
         )');
-        return new self($db, $dir, $base['types'] ?? [], $bundled, $onlyBundled, $added, $format);
+        return new self($db, $dir, $base['types'] ?? [], $bundled, $onlyBundled, $added, $format, $rules);
     }
 
     /**
@@ -193,6 +214,38 @@ final class Plugins
     public function readsParts(): bool
     {
         return $this->format !== null;
+    }
+
+    /** Whether the plugins' rules are read here (the site on its own, open()'s $rules). */
+    public function readsRules(): bool
+    {
+        return $this->rules;
+    }
+
+    /**
+     * Whether a plugin read has rules (on or not): without any, the forms need not ask resolve() for
+     * them (FormRules), and a site runs as before ⑤b.
+     */
+    public function hasRules(): bool
+    {
+        foreach ($this->found as $p) {
+            if (isset($p['manifest']['rules'])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** How many rules the plugins added from the screen have, but the one of $except (it is replaced). */
+    public function addedRuleCount(string $except): int
+    {
+        $n = 0;
+        foreach ($this->found as $p) {
+            if ($p['from'] === 'added' && $p['id'] !== $except && is_array($p['manifest']['rules'] ?? null)) {
+                $n += count($p['manifest']['rules']);
+            }
+        }
+        return $n;
     }
 
     /** The types of types.json (an export offers those, never a plugin's). @return list<array<string, mixed>> */
@@ -355,7 +408,7 @@ final class Plugins
             return $broken('plugin.json', '64 KB までにしてください');
         }
         $text = (string) file_get_contents($file);
-        [$manifest, $problem] = self::decode($name, $text, $from === 'added');
+        [$manifest, $problem] = self::decode($name, $text, $from === 'added', $this->rules);
         if ($problem !== null) {
             return $broken($problem[0], $problem[1]);
         }
@@ -395,9 +448,13 @@ final class Plugins
      * screen refuses one with (PluginFiles), kept here too so that no file put in plugins-added/
      * by any way runs a script on the site.
      *
+     * $rules: rules are read here (open()'s $rules); else one with rules is refused before they are
+     * checked. Its rules are checked as rules.json's (FormRules), read from the text as objects, so
+     * that {} is told from [] as there.
+     *
      * @return array{0: ?array<string, mixed>, 1: ?array{0: string, 1: string}}
      */
-    public static function decode(string $folder, string $text, bool $added): array
+    public static function decode(string $folder, string $text, bool $added, bool $rules = false): array
     {
         if (!mb_check_encoding($text, 'UTF-8')) {
             return [null, ['plugin.json', 'UTF-8 で書いてください']];
@@ -410,18 +467,27 @@ final class Plugins
         if ($added && is_array($manifest) && array_key_exists('scripts', $manifest)) {
             return [null, ['scripts', 'スクリプトを含むプラグインは、画面から追加できません。サーバー管理者がサーバーに置きます']];
         }
-        $problem = self::check($folder, $manifest);
+        $raw = null;
+        if (is_array($manifest) && array_key_exists('rules', $manifest)) {
+            if (!$rules) {
+                return [null, ['rules', self::NO_RULES_HERE]];
+            }
+            $object = json_decode($text, false, 64);
+            $raw = $object instanceof \stdClass && property_exists($object, 'rules') ? $object->rules : null;
+        }
+        $problem = self::check($folder, $manifest, $raw);
         return $problem === null ? [$manifest, null] : [null, $problem];
     }
 
     /**
      * What is wrong with a manifest, as [where, why], or null (plugins.md §2, nocode-plugins.md
      * §4.2). Unknown names are refused too, so a mistyped one is never silently left out. The parts'
-     * files are read by readParts().
+     * files are read by readParts(). The rules are checked as rules.json's (FormRules::checkEach), from
+     * $rawRules (decoded as objects, decode()) when given, else from the arrays of $m.
      *
      * @return array{0: string, 1: string}|null
      */
-    public static function check(string $folder, mixed $m): ?array
+    public static function check(string $folder, mixed $m, mixed $rawRules = null): ?array
     {
         if (!is_array($m) || array_is_list($m)) {
             return ['plugin.json', '全体を { } で囲んだ形にしてください'];
@@ -436,6 +502,11 @@ final class Plugins
         }
         if (($m['id'] ?? null) !== $folder) {
             return ['id', "フォルダの名前（{$folder}）と同じにしてください"];
+        }
+        foreach (['name' => true, 'description' => false] as $key => $needed) {
+            if (($needed || array_key_exists($key, $m)) && is_string($m[$key] ?? null) && ($problem = self::wordsProblem($m[$key])) !== null) {
+                return [$key, $problem];
+            }
         }
         if (!self::oneLine($m['name'] ?? null, self::MAX_NAME)) {
             return ['name', '1 行で ' . self::MAX_NAME . ' 文字までにしてください'];
@@ -455,8 +526,8 @@ final class Plugins
                 return ["permissions[{$i}]", implode('・', array_keys(self::RIGHTS)) . ' のどれかにしてください'];
             }
         }
-        if (!array_key_exists('types', $m) && !array_key_exists('scripts', $m) && !array_key_exists('parts', $m)) {
-            return ['types', '追加するもの（types・scripts・parts のどれか）がありません'];
+        if (!array_key_exists('types', $m) && !array_key_exists('scripts', $m) && !array_key_exists('parts', $m) && !array_key_exists('rules', $m)) {
+            return ['types', '追加するもの（types・scripts・parts・rules のどれか）がありません'];
         }
         if (array_key_exists('types', $m)) {
             try {
@@ -496,8 +567,14 @@ final class Plugins
         if (array_key_exists('parts', $m) && ($problem = self::checkParts($m['parts'])) !== null) {
             return $problem;
         }
-        // The rights must be exactly what the plugin uses: approving them is approving all it does.
-        $needs = array_merge(array_key_exists('types', $m) ? ['data-types'] : [], array_key_exists('scripts', $m) ? ['viewer-script'] : [], array_key_exists('parts', $m) ? ['parts'] : []);
+        if (array_key_exists('rules', $m) && ($problem = self::checkRules($m['rules'], $rawRules)) !== null) {
+            return $problem;
+        }
+        // The rights must be exactly what the plugin uses: approving them is approving all it does. A
+        // rule that tells by e-mail needs rule-mail, one that makes a draft rule-entries (§4.2).
+        $actions = array_merge([], ...array_map(static fn (array $r): array => array_column($r['do'], 'action'), array_key_exists('rules', $m) ? $m['rules'] : []));
+        $needs = array_merge(array_key_exists('types', $m) ? ['data-types'] : [], array_key_exists('scripts', $m) ? ['viewer-script'] : [], array_key_exists('parts', $m) ? ['parts'] : [],
+            array_values(array_unique(array_map(static fn (string $a): string => self::RULE_RIGHTS[$a], $actions))));
         foreach ($needs as $right) {
             if (!in_array($right, $asked, true)) {
                 return ['permissions', "使う機能に必要な権限 {$right} がありません"];
@@ -569,6 +646,71 @@ final class Plugins
                     return ["parts[{$i}].slots[{$j}].label", '1 行で ' . self::MAX_PART_LABEL . ' 文字までにしてください'];
                 }
             }
+        }
+        return null;
+    }
+
+    /**
+     * The rules in plugin.json (nocode-plugins.md §5.9): 1–10, each by the very rules of rules.json
+     * (FormRules::checkEach, the cases of fixtures/rules.json), at the same places ("rules[0].do[1]…").
+     * $raw is the list decoded as objects ({} told from []); without it, the arrays of a manifest made in
+     * code are read so. Where FormRules is not loaded (behind a front) none is ever checked here: one
+     * with rules is refused before (decode()), and this refuses it too rather than stop.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private static function checkRules(mixed $rules, mixed $raw): ?array
+    {
+        if ($raw === null) {
+            $json = json_encode($rules, JSON_UNESCAPED_UNICODE);
+            $raw = $json === false ? null : json_decode($json, false, 64);
+        }
+        if (!is_array($raw) || !is_array($rules) || !array_is_list($rules) || $raw === [] || count($raw) > self::MAX_RULES) {
+            return ['rules', 'ルールを 1〜' . self::MAX_RULES . ' 個、[ ] で囲んで並べてください'];
+        }
+        if (!class_exists(FormRules::class, false)) {
+            return ['rules', self::NO_RULES_HERE];
+        }
+        $problem = FormRules::checkEach($raw, 'rules');
+        if ($problem !== null) {
+            return [$problem['at'], $problem['message']];
+        }
+        // The words of the rules an admin reads before approving them: never one that can pass for other
+        // words (the review of ⑤b, 低-1). Only here: rules.json, written by the site's own admins, is as it was.
+        foreach ($raw as $i => $rule) {
+            $words = ["rules[{$i}].label" => $rule->label];
+            foreach (['all', 'any'] as $how) {
+                foreach (isset($rule->if) && is_array($rule->if->{$how} ?? null) ? $rule->if->{$how} : [] as $j => $c) {
+                    if (isset($c->value)) {
+                        $words["rules[{$i}].if.{$how}[{$j}].value"] = $c->value;
+                    }
+                }
+            }
+            foreach ($rule->do as $k => $action) {
+                if (isset($action->subject)) {
+                    $words["rules[{$i}].do[{$k}].subject"] = $action->subject;
+                }
+            }
+            foreach ($words as $at => $word) {
+                if (($bad = self::wordsProblem((string) $word)) !== null) {
+                    return [$at, $bad];
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * What is wrong with words a plugin shows before it is approved (SPOOF), or null: a character that
+     * turns or hides the words around it, or nothing that can be seen (spaces, zero widths, the BOM only).
+     */
+    private static function wordsProblem(string $s): ?string
+    {
+        if (preg_match(self::SPOOF, $s) === 1) {
+            return '書字方向を変える制御文字、改行に当たる文字、C1 制御文字は使えません';
+        }
+        if (preg_match('/^[\p{Z}\p{Cf}\s]*$/uD', $s) === 1) {
+            return '見える文字を含めてください';
         }
         return null;
     }
@@ -1022,10 +1164,15 @@ final class Plugins
      * name, which pages place as the site's own (§4.5), each with its definition's file and hash (the
      * bytes are read when used, partSource).
      *
+     * And the rules of the plugins that are on (nocode-plugins.md §5.9), in claimOrder(): the order they
+     * run in after the site's own rules.json (FormRules), so one approved later never comes before one on
+     * before it. Each as declared, its actions those its approved rights allow (they are all, as check()
+     * made the rights exactly what the rules do). A row lists the rules a plugin declares, on or not.
+     *
      * @param array<string, list<string>>|null $approved by id, in place of what is saved (to try a change first)
      * @param array<string, array<string, mixed>|null>|null $instead plugins as read, by id, in place of those read (null: none), to try one first (candidate())
      * @param string|null $newest the one approved now, after all the others (to try turning it on)
-     * @return array{data: ?Data, list: list<array<string, mixed>>, scripts: list<array{plugin: string, file: string, on: string, path: string, bytes?: string}>, parts: array<string, array<string, mixed>>}
+     * @return array{data: ?Data, list: list<array<string, mixed>>, scripts: list<array{plugin: string, file: string, on: string, path: string, bytes?: string}>, parts: array<string, array<string, mixed>>, rules: list<array{plugin: string, pluginName: string, rule: array<string, mixed>}>}
      */
     public function resolve(?array $approved = null, ?array $instead = null, ?string $newest = null): array
     {
@@ -1049,12 +1196,16 @@ final class Plugins
         foreach ($this->base as $t) {
             $from[$t['id']] = 'types.json';
         }
+        // Which plugin took each type (a rule's draft says whose type it goes in).
+        $typeOwner = [];
         $partFrom = [];
         $anyParts = array_filter($found, static fn (array $p): bool => ($p['parts'] ?? []) !== []) !== [];
         foreach ($anyParts ? $this->siteParts() : [] as $name) {
             $partFrom[$name] = 'サイトの共通パーツ';
         }
         $list = [];
+        $rules = [];
+        $declared = [];
         foreach ($this->claimOrder(array_values($found), $approved, $newest) as $p) {
             $m = $p['manifest'];
             // Where it was read from and whether it is WGE's own (plugins.md §9), or added from the
@@ -1072,7 +1223,11 @@ final class Plugins
                 'permissions' => array_map(static fn (string $r): array => ['id' => $r, 'label' => self::RIGHTS[$r]], $m['permissions']),
                 'types' => array_map(static fn (array $t): array => ['id' => $t['id'], 'label' => $t['label']], $m['types'] ?? []),
                 'scripts' => array_map(static fn (array $s): array => ['file' => $s['file'], 'on' => $s['on']], $m['scripts'] ?? []),
-            ] + (isset($m['parts']) ? ['parts' => array_map(static fn (array $q): array => ['name' => $q['name'], 'label' => $q['label']], array_values($p['parts']))] : []) + $marks;
+            ] + (isset($m['parts']) ? ['parts' => array_map(static fn (array $q): array => ['name' => $q['name'], 'label' => $q['label']], array_values($p['parts']))] : [])
+              + (isset($m['rules']) ? ['rules' => $m['rules']] : []) + $marks;
+            if (isset($m['rules'])) {
+                $declared[$p['id']] = $m['types'] ?? [];
+            }
             // On a site that shares the editor's origin, only WGE's own scripts run (standalone.md §8.3).
             $sameOrigin = $this->onlyBundled && isset($m['scripts']) && $p['bundled'] !== true;
             if ($sameOrigin) {
@@ -1120,6 +1275,7 @@ final class Plugins
             }
             foreach ($m['types'] ?? [] as $t) {
                 $from[$t['id']] = "プラグイン「{$m['name']}」";
+                $typeOwner[$t['id']] = ['id' => $p['id'], 'name' => $m['name']];
             }
             $types = array_merge($types, $m['types'] ?? []);
             foreach ($m['scripts'] ?? [] as $s) {
@@ -1130,10 +1286,34 @@ final class Plugins
                 $partFrom[$name] = "プラグイン「{$m['name']}」の共通パーツ";
                 $partsOf[$p['id']][$name] = ['plugin' => $p['id'], 'pluginName' => $m['name']] + array_diff_key($part, ['file' => true, 'source' => true]) + ['dir' => $p['dir']];
             }
+            // Its rules, in the order the plugins take names; each action only with its right approved.
+            foreach ($m['rules'] ?? [] as $rule) {
+                $do = array_values(array_filter($rule['do'], static fn (array $a): bool => in_array(self::RULE_RIGHTS[$a['action']] ?? null, $was, true)));
+                if ($do !== []) {
+                    $rules[] = ['plugin' => $p['id'], 'pluginName' => $m['name'], 'rule' => array_replace($rule, ['do' => $do])];
+                }
+            }
             $list[$p['id']] = $row + ['state' => 'on'];
         }
+        // A rule's draft is said with its data type's name and whose it is (the review of ⑤b, 低-2): the
+        // site's (types.json) or a plugin's as resolved, this plugin's own ("self"), or another plugin's.
+        $labels = array_column($types, 'label', 'id');
+        foreach ($declared as $id => $own) {
+            $labelOf = $labels + array_column($own, 'label', 'id');
+            foreach ($list[$id]['rules'] as $i => $rule) {
+                foreach ($rule['do'] as $k => $a) {
+                    if ($a['action'] !== 'entry' || !isset($labelOf[$a['type']])) {
+                        continue;
+                    }
+                    $owner = $typeOwner[$a['type']] ?? null;
+                    $list[$id]['rules'][$i]['do'][$k]['typeLabel'] = $labelOf[$a['type']];
+                    $list[$id]['rules'][$i]['do'][$k]['typeFrom'] = ($from[$a['type']] ?? null) === 'types.json' ? 'site'
+                        : ($owner === null || $owner['id'] === $id ? 'self' : ['plugin' => $owner['name']]);
+                }
+            }
+        }
         // The list, the scripts and the parts in the order of the ids, as they always were. The types in
-        // the order they were taken (checked together so): the operator's first, as before.
+        // the order they were taken (checked together so): the operator's first, as before. The rules too.
         ksort($list, SORT_STRING);
         ksort($scriptsOf, SORT_STRING);
         ksort($partsOf, SORT_STRING);
@@ -1142,6 +1322,7 @@ final class Plugins
             'list' => array_values($list),
             'scripts' => array_merge([], ...array_values($scriptsOf)),
             'parts' => array_merge([], ...array_values($partsOf)),
+            'rules' => $rules,
         ];
     }
 
@@ -1334,8 +1515,10 @@ final class Plugins
         return $a === $b;
     }
 
+    // One line of words a plugin shows (its name, description, its parts' and slots' labels): nor any
+    // character of SPOOF, nor nothing that can be seen (the review of ⑤b, 低-1).
     private static function oneLine(mixed $s, int $max): bool
     {
-        return is_string($s) && trim($s) !== '' && mb_check_encoding($s, 'UTF-8') && mb_strlen($s) <= $max && preg_match('/[\x00-\x1f\x7f]/', $s) !== 1;
+        return is_string($s) && trim($s) !== '' && mb_check_encoding($s, 'UTF-8') && mb_strlen($s) <= $max && preg_match('/[\x00-\x1f\x7f]/', $s) !== 1 && self::wordsProblem($s) === null;
     }
 }

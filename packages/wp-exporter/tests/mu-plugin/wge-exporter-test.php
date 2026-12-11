@@ -70,6 +70,59 @@ if ( $GLOBALS['wge_test_measuring'] && get_option( 'wge_test_drop_frame_cookie' 
 	}
 }
 
+// The review's third round: other plugins that decide the user again on a measured page, when the tests
+// ask for it (the option wge_test_user_back): "restore" takes the user back from the log-in cookie in a
+// determine_current_user filter after the migration plugin's (priority 2000); "late" sets the user on
+// template_redirect; "midway" sets the user while the posts are written and sets none again after. A
+// page written so is not to be measured (or, for "restore", measured as a visitor all the same).
+if ( $GLOBALS['wge_test_measuring'] ) {
+	$wge_test_back = (string) get_option( 'wge_test_user_back', '' );
+	if ( 'restore' === $wge_test_back ) {
+		add_filter(
+			'determine_current_user',
+			static function ( $user ) {
+				if ( ! $user ) {
+					$again = wp_validate_auth_cookie( '', 'logged_in' );
+					return $again ? $again : $user;
+				}
+				return $user;
+			},
+			2000
+		);
+	} elseif ( 'late' === $wge_test_back ) {
+		add_action(
+			'template_redirect',
+			static function () {
+				wp_set_current_user( 1 );
+			},
+			0
+		);
+	} elseif ( 'midway' === $wge_test_back ) {
+		add_action(
+			'loop_start',
+			static function () {
+				wp_set_current_user( 1 );
+			}
+		);
+		add_action(
+			'loop_end',
+			static function () {
+				wp_set_current_user( 0 );
+			}
+		);
+	}
+	// Who the page is written for, at the start of its footer.
+	add_action(
+		'wp_footer',
+		static function () {
+			if ( get_current_user_id() > 0 ) {
+				echo '<p class="wge-test-user-at-footer">' . (int) get_current_user_id() . '</p>';
+			}
+		},
+		1
+	);
+}
+
 // Who the user is before init (setup_theme, after every plugin is loaded): a measured page is a visitor's
 // from the start, so that nothing decided before init is the administrator's.
 $GLOBALS['wge_test_user_before_init'] = 0;
@@ -128,9 +181,11 @@ add_action(
 
 // A site's script on a measured page (share buttons are often made so): links and words made from the
 // page's own address, and from the frame's address as the export screen gave it (window.frameElement,
-// which a script of the same origin can read): encoded once and four times, in base64, as words and as
-// an aria-label. None of the measuring's nonce may reach the export. (Out of the page's flow, so that
-// the words, longer or shorter with the address, move nothing else of the page.)
+// and the screen's own iframe, which a script of the same origin can read), and from the screen's nonce
+// (a script that reads the screen): encoded once and four times, in base64 (in a query, in a path, cut
+// by line breaks, three times over), in hex, as words and as an aria-label. None of the nonces may reach
+// the export. The frame's address as read is kept for the tests (localStorage, wge_test_frame_src). (Out
+// of the page's flow, so that the words, longer or shorter with the address, move nothing else.)
 add_action(
 	'wp_footer',
 	static function () {
@@ -148,20 +203,37 @@ add_action(
     if (label) a.setAttribute('aria-label', label);
     box.appendChild(a);
   };
+  var hex = function (s) {
+    var out = '';
+    for (var i = 0; i < s.length; i++) out += ('0' + s.charCodeAt(i).toString(16)).slice(-2);
+    return out;
+  };
   var copies = function (name, address) {
     var e4 = address;
     for (var i = 0; i < 4; i++) e4 = encodeURIComponent(e4);
     add('https://share.example.com/?u=' + encodeURIComponent(address), name + '-share-1');
     add('https://share.example.com/?u=' + e4, name + '-share-4');
     add('https://share.example.com/?b=' + btoa(address), name + '-share-b64', 'Share ' + address);
+    add('https://share.example.com/s/' + btoa(address), name + '-share-b64-path');
+    add('https://share.example.com/t/' + btoa(btoa(btoa(address))), name + '-share-b64-thrice');
     var p = document.createElement('p');
-    p.textContent = name + '-words ' + address + ' ' + btoa(address);
+    p.textContent = name + '-words ' + address + ' ' + btoa(address) + ' ' + hex(address) + ' ' + btoa(address).replace(/(.{8})/g, '$1\n');
     box.appendChild(p);
   };
   copies('here', location.href);
   var frame = null;
   try { frame = window.frameElement; } catch (e) { frame = null; }
   if (frame) copies('frame', frame.getAttribute('src') || '');
+  try {
+    var screen = window.parent !== window ? window.parent.document : null;
+    var own = screen ? screen.querySelector('#wge-frames iframe') : null;
+    if (own) {
+      copies('screen-frame', own.getAttribute('src') || '');
+      window.parent.localStorage.setItem('wge_test_frame_src', own.getAttribute('src') || '');
+    }
+    var config = screen ? screen.getElementById('wge-exporter-config') : null;
+    if (config) copies('screen-nonce', 'nonce=' + JSON.parse(config.textContent).nonce);
+  } catch (e) { /* not in the screen */ }
 })();
 </script></div>
 		<?php
@@ -265,6 +337,10 @@ add_action(
 		}
 		if ( 'dropcookie' === $do ) {
 			update_option( 'wge_test_drop_frame_cookie', ! empty( $_POST['on'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+			wp_send_json( array( 'ok' => true ) );
+		}
+		if ( 'userback' === $do ) {
+			update_option( 'wge_test_user_back', isset( $_POST['how'] ) ? sanitize_key( wp_unslash( $_POST['how'] ) ) : '' ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
 			wp_send_json( array( 'ok' => true ) );
 		}
 		// A file put in the current user's job as the job never writes one (no first line, in the clear):

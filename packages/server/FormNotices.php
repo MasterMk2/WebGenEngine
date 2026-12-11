@@ -283,7 +283,7 @@ final class FormNotices
      * §4.3), and not in the rule's words; past the hour's limit, it waits as any message does. While
      * off, a notice past the limit is not sent (nothing tells of it later).
      *
-     * @param array{label: string, subject: string, fields: list<string>|null, made: list<string>} $mail
+     * @param array{label: string, subject: string, fields: list<string>|null, made: list<string>, plugin?: string} $mail plugin: the name of the plugin whose rule it is
      * @return array{0: string, 1: string|null} [ok|failed|skipped, why]
      */
     public function tellRule(int $id, array $mail): array
@@ -514,7 +514,8 @@ final class FormNotices
         $extra = [];
         $lines = [
             "{$this->siteName}のお問い合わせフォームに、新しいお問い合わせが届きました。",
-            self::oneLine("ルール「{$mail['label']}」の条件に合ったため、このルールの件名で通知しています。"),
+            // A plugin's rule says whose it is (nocode-plugins.md §5.9).
+            self::oneLine((isset($mail['plugin']) ? "プラグイン「{$mail['plugin']}」の" : '') . "ルール「{$mail['label']}」の条件に合ったため、このルールの件名で通知しています。"),
             '',
             '届いた日時：' . $this->time((int) $m['at']),
             'フォーム：' . self::where((string) $m['page'], $m['title'], (string) $m['form']),
@@ -554,7 +555,10 @@ final class FormNotices
         $lines[] = isset($extra['Reply-To'])
             ? 'このメールは WebGenEngine が自動で送信しています。このメールに返信すると、お問い合わせを送信した人（' . $extra['Reply-To'] . '）に届きます。'
             : 'このメールは WebGenEngine が自動で送信しています。このメールへの返信は受け付けていません。';
-        $lines[] = '通知の宛先の変更は、お問い合わせ一覧の「通知の設定」から、ルールの変更は「フォームのルール」の画面から行えます（管理者のみ）。';
+        // A plugin's rule is not changed on the rules' screen: it stops with its plugin (nocode-plugins.md §5.9).
+        $lines[] = isset($mail['plugin'])
+            ? '通知の宛先の変更は、お問い合わせ一覧の「通知の設定」から行えます。このルールを止めるときは、「プラグイン」の画面でプラグインを無効にしてください（どちらも管理者のみ）。'
+            : '通知の宛先の変更は、お問い合わせ一覧の「通知の設定」から、ルールの変更は「フォームのルール」の画面から行えます（管理者のみ）。';
         return [$this->subject(self::oneLine($mail['subject'])), implode("\n", $lines) . "\n", $extra];
     }
 

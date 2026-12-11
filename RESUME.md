@@ -644,6 +644,36 @@ main に入ったもの（#141〜#151。どれも CI の 6 段が通過）：
 - レビュー担当の PoC（自分自身を含む配列をたどる）が止まらず、共有の Docker の錠を握ったまま 17 分。担当の `docker kill` は権限の判定で断られ、利用者の承認を得て主担当が止めた。依頼文に「1 回の docker run に `timeout`」を足した
 - PHP 8.4 から `unserialize()` の `S:` の形が非推奨（警告）。手元は 8.3 だけなので CI で分かった
 
+### 中断した時点（2026-12-11 深夜。利用者が Claude を再起動するため、全担当を切りのよい所で止めた）
+
+main（75b808e）に入ったもの（夜の分のあと。どれも CI の 6 段が通過）：
+- #152 直列化の読み手（`PhpSerialized.php`。D3b の 1 本目）。独立のレビュー 2 回（1 回目 中 2・低 1 → 1 つの配列の要素に上限 1,000・重なる鍵は `count()` で・製品のコードに `unserialize(` が無いことの試験。2 回目 重大・高・中 0）。メモリ（読んだ値は元の約 28 倍）は D3b の 2 本目への引き継ぎ（wp-plugin-data.md §9.6.1）
+- #157 書き出すアドレスの多重の守り（PHP と JS の書き出し器の `safeUrl`、データの一覧のリンク、`Site::relative` の残り、無効化の `offToo`。site.md §3.2）。見直しで守りに重大・高・中 0
+- #158 移行用プラグインの 3 回目の低の直し（`admin-ajax` の `do=frame`、始まりと終わりの印、暗号化したレコードを順番に結ぶ）。4 回目の見直しで重大・高・中 0、低 2 件は下の続き
+- #155 RESUME（夜の分）
+
+**下書きの PR と、止めた担当の作業（再開するときはここから）**。作業コピーはどれも `_worktrees/WebGenEngine/` の下（リポジトリの外。`git worktree list` で見える）。担当はどれもローカルにコミットして止めた（push していないものは主担当が push する）：
+
+1. **#153 zip を受け取る画面（E3a）**：作業コピー `WebGenEngine-classic-ui`、ブランチ `feat/classic-import-ui-20261211`、**最後 98855d5（主担当が push した。PR の本文は 4ead6b8 の時点のままで、直しのことはまだ書いていない。main はまだ取り込んでいない）**。独立のレビュー（重大・高 0、中 1・低 3・情報 4）の 7 件をすべて直した：プレビューの iframe に `sandbox="allow-same-origin"` と CSP の meta（M1）、ページ全体の印 1,000 個と索引（L1）、WXR 100 個・512 MB・展開後の比率 50 倍（L2）、`linkTarget` の `//`（L3）、受け渡しの鍵の許可リスト（I1）、`sources` は `WpThemeParts::SOURCE_COMPONENTS` だけ（I2）、トップの置き換えは untouched・revision 0 だけ（madeTop）。node 991・共通テストデータ 753・test-theme-parts 136 件通過。残り：レビューの PoC の zip-poc.mjs と review.py の api・publish の当て直し、50 倍の上限の余裕の計測、途中失敗とブログだけのサイトの画面の通し。**判断待ち**：同じ画面のブロックテーマのプレビュー（`import.html` の `#theme-preview`）にも sandbox が無い（E3a の前から。直すのがよい）。次の一手：main を取り込み → push → レビュー担当（PoC は `WebGenEngine-review-e3a/packages/server/data/review-e3a/`）に見直しを頼む → マージ
+2. **#154 プラグインのルール（⑤b）**：作業コピー `WebGenEngine-plugin-rules`、ブランチ `feat/plugin-rules-20261211`、head 0ccb80a（push 済み。レビューの中 1・低 4・資源・情報をすべて直し、main の #157・#158 を取り込んだ。test 1,723・test-forms 506・test-standalone 903・test-notfound 86・node 970 件通過）。直しの見直しは **差分を読んだところで止めた**：重大・高・中は未発見、見込みで低 2（断る文字の取りこぼし＝ハングルの埋め字 U+3164 など・点字の空白 U+2800・異体字セレクタ・結合文字だけ、見える文字と混ぜたゼロ幅やタグ文字。プラグインのデータの種類のラベルが検査の外で `<bdi>` に入っていない）と情報（`ruleNotes` の「」、`pluginShare` の `max(1, 半分)`、`rule_entries` を索引なしで数える問い合わせの重さ）。残り：PoC（`WebGenEngine-review-rules/packages/server/data/poc-rules-b/`、`launch.sh a b c d e f g`）の当て直し（`ui-lines.mjs` は `segmentsText` に直してから）、新しい `poc-h.php`（取りこぼしの文字・取り分の抜け・`rule_entries` 10 万行での `GET /api/plugins` の時間）
+3. **#156 CF7 のサーバー（D2b）**：作業コピー `WebGenEngine-cf7-server`、ブランチ `feat/cf7-server-20261211`、head 3131c4d（push 済み）。独立のレビューを途中で止めた：注入と受け口の操りは無し。**中 1**：`ImportForms` が `forms` の木（`toJSON`）をインポートの終わりまで持ち、核が作る正しいフォーム（51 KB・部品 3,002 個）を 32 個送ると 128M で Fatal（PoC `poc6-core-memory.php`。直し：`read()` は検査だけにして文字列を持ち、木は置くときに作る、部品の合計に上限、核の側でもフォームの部品の数に上限）。**低 4**：覚えた名前を今のページの名前と照らさない（改名したあとに同じ名前の別のフォームができる）、サイトの鍵が WXR の自称（記録に hash も持たせる）、ルールの `on.form`・予約の版の名前を避けない、`Text` の `slot` を受けて公開で 422。情報：前の問い合わせとの混ざり、長いショートコードで JIT stack limit、`<details>` の中のフォームが外へ出る、報告の題名は画面で `textContent`。まだ見ていない：錠を持つ時間（`poc10-lock.php` は書いてあり未実行。5 秒を超えると公開フォームが error-busy）、同時のインポートと復元。PoC は `WebGenEngine-review-cf7-server/packages/server/data/review-cf7/`（`docker.sh <タグ> <poc>`、環境変数 MEM・COUNT・PER・MODE・OLD・DRY）。次の一手：残りの観点を回し、中 1・低 4 を実装担当に直させる
+4. **移行用プラグインの 4 回目の低 2 件**（PR はまだ無い）：作業コピー `WebGenEngine-wp-exporter`、ブランチ `fix/wp-exporter-marks-20261211`（main 75b808e から）、**ローカルの最後 f09de85（WIP。push していない）**。f8b1ada で直す前に落ちる試験を先に入れた（まだ回していない）。済み：`do=frame` が目印ごとの乱数 `head`・`end` を返し 2 つの meta の `content` に入れる（サーバー側）、目印を使ったあとログインに関わる Cookie を `$_COOKIE` と `HTTP_COOKIE` から外す、目印の数はジョブごとに「ページ数 × 幅 × 3」で 429。残り：`admin.js` で値の一致と meta の置き場所（始まりは head、終わりは body）を確かめる、直す前の回（前の版は `packages/server/data/wp-exporter-work/old-75b808e/`、`env WGE_TEST_PLUGIN=… flock … timeout 600 sh …/run-wp.sh latest` と min）、直したあとの回、レビューの PoC（`WebGenEngine-review-exporter/packages/server/data/review-exporter-poc/` の poc4.*）の当て直し、`clean.js` の予算の前提を設計書に 1 行、dist の zip
+5. **MySQL・MariaDB の設計書**（`docs/design/mysql.md`、PR はまだ無い）：作業コピー `WebGenEngine-mysql`、ブランチ `docs/mysql-design-20261211`、**ローカルの最後 5fce10e（WIP。push していない）**。書き終えたのは §1 の棚卸し（`packages/server/` の試験でない SQL のかけら 776 個・37 ファイル・47 表を種類ごとに数えた。`sqlite_master` 44・`BEGIN IMMEDIATE` 23・`INSERT OR REPLACE` 18・`PRAGMA` 19 など。層では直せず SQL を直す所：`IN (SELECT … LIMIT)` 3・同じ表を見る副問い合わせの `DELETE` 7・`GROUP BY` の外の列 1・`rowid` 4。黙って誤動作しうる所：列名 `"of"`、ミリ秒の時刻が `INT` であふれる）。§2〜§7 は骨組みだけ。暫定の推奨：(a) 薄い方言の層 `Db`（SQLite は素通し、MySQL のときだけ決まった書き方を読み替える）、表は設置と版の更新でまとめて作る（コードの `CREATE TABLE` は MySQL では台帳に 1 行）、書き込みの錠は前置きごとの錠の行を `SELECT … FOR UPDATE`、`sql_mode` に `ANSI_QUOTES`、照合順序はバイナリで末尾の空白も区別（MySQL 8 は `utf8mb4_0900_bin`、MariaDB は `utf8mb4_nopad_bin`）、バックアップは DB に依らない表ごとの JSON Lines、PR は 7 本（1〜3 は SQLite のまま入れられる）。**MariaDB での確かめはまだ 1 つも回していない**（手元の PHP のイメージには pdo_mysql が無い）。残り：設計書 §9 の手順（§8 の未確認を `mariadb:11` で、鍵の列の長さ、`true`/`false` を `execute` に渡す所、エディションの表、出典、冒頭の「書きかけ」）。**レンタルサーバー 6 社の出典の URL は、設計の担当が使った下調べの担当の報告にしか無く、再起動で読めなくなる**（調べ直す）。持ち主の判断の候補：対象の版（MySQL 8.0 以上・MariaDB 10.5 以上か、5.7 も）、MySQL 8 のイメージの取得、表の名前の前置きの付け方と既定（`wge_`）、移し替えを画面に出すか、CI に MariaDB を足すか（PHP 8.3 の 1 版だけ）、pdo_mysql 入りのイメージを作るか（拡張の取得が要る）
+
+このあと（担当が空いたら）：D3b の 2 本目（ACF の値を WXR に組み込む。D2b が入ってから。予算は読んだあとの大きさで）、E3b（テンプレートとサイドバーの下書き）、D2c・D3c（画面）、E2a を `texts` に合わせる、MySQL・MariaDB の実装（設計書のあと）、管理画面の英語化（最後に単独で）
+
+持ち主の判断を待っているもの（夜の分に足す。どれも推奨の側で実装し、設計書に書いた）：
+- **版の更新では公開中のページが書き直されない**（#157 の見直しで中）。#150 より前に公開した深さ 0 のページは `href="javascript:…"` を持ったまま残りうる（リリースはまだ無い）。更新の手順に `--rebuild` を足すか、この直しを含む版への更新で書き直すか、公開フォルダの HTML の `javascript:` を改ざん検知で知らせるか。パーサー（保存のとき）で `/` の後ろのスキームを断るか（site.md §3.2）
+- ⑤b（nocode-plugins.md §5.9）：種類が消えた下書きを消す道（「完全に削除」が無い。rules.md §7 の 6 と一緒に）、プラグインのルールの下書きを自分の種類に限るか、プラグインの取り分（今は上限のそれぞれ半分）
+- 直列化の読み手：1 つの配列の上限 1,000（256 も候補）
+- 移行用プラグイン（§1.4.7 の 14・15）：`wp_footer()` を呼ばないテーマでは測れない、古い版のファイルをまるごと戻されたときの検出は見送った
+- D2b（wp-plugin-data.md §2.10）：`hash: null` を受けること、トップの CF7 のフォームは T5 の道で置き換わらない、コマンドラインの `--forms`、名前の決め方
+- E3a：ブロックテーマのプレビューにも sandbox を付けるか（上の 1）
+
+この回で起きたこと（深夜の分）：
+- 担当の 1 人が「Docker の bind mount が前日の古いファイルを見せ、偽の合格が出た」と報告した。主担当が同じファイルを WSL とコンテナの中で比べたところ、行数も SHA-256 も Windows 側と同じで、**再現しなかった**。疑わしいときは、コンテナの中で `sha256sum` を比べてから試験を回す。マージした PR は CI（GitHub Actions）で全部の試験が通っている
+- 担当に拒まれた操作（`docker kill`）を代わりにやるよう頼まれたときは、そのまま実行せず利用者に聞いた（承認を得て止めた）
+
 ## 次の一手
 
 2026-12-02 に、利用者の選択で次の 4 つを並べて進め、主担当がレビューと統合をして 1 本ずつ main に入れた：2 段階認証（#52）→ 承認フロー（#53）→ 予約投稿とバックアップ（#54）→ お問い合わせフォーム（#55）。2 段階認証とフォームの受け口は、別のエージェントの独立のセキュリティレビューを通した。

@@ -1358,7 +1358,36 @@ final class Api
                 $list[$i]['pages'][] = ['id' => $page, 'title' => $this->titleOfPage($page), 'live' => $live];
             }
         }
+        // How many drafts the forms' rules made in each plugin's types that no one has looked at yet
+        // (nocode-plugins.md §5.9; the review of ⑤b, 中-1): said before it is turned off or deleted, as
+        // they stay unseen (and uncounted) while its types are gone. Only for those that have some.
+        $drafts = $this->ruleDraftsByType();
+        foreach ($drafts === [] ? [] : $list as $i => $row) {
+            $n = array_sum(array_map(static fn (array $t): int => $drafts[$t['id']] ?? 0, $row['types'] ?? []));
+            if ($n > 0) {
+                $list[$i]['ruleDrafts'] = $n;
+            }
+        }
         return $list;
+    }
+
+    /**
+     * The drafts the forms' rules made (FormRules' rule_entries, rules.md §3.3) not published nor in the
+     * bin, by data type (data-<type>-<key>); none where no rule has made one.
+     *
+     * @return array<string, int>
+     */
+    private function ruleDraftsByType(): array
+    {
+        if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rule_entries'")->fetchColumn() === false) {
+            return [];
+        }
+        $out = [];
+        foreach ($this->db->query("SELECT substr(e.page, 6, instr(substr(e.page, 6), '-') - 1) AS type, COUNT(*) AS n FROM rule_entries e JOIN pages p ON p.id = e.page
+            WHERE p.published IS NULL AND e.page NOT IN (SELECT id FROM deleted_pages) GROUP BY 1")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $out[(string) $r['type']] = (int) $r['n'];
+        }
+        return $out;
     }
 
     /** A page's title as the lists say it (a header or footer by its name, a part by the name it shows). */
@@ -3206,6 +3235,16 @@ final class Api
         $q = $this->db->prepare('SELECT 1 FROM pages WHERE id = ?');
         $q->execute([$pageId]);
         return $q->fetchColumn() !== false;
+    }
+
+    /**
+     * What $pageId's draft may not be saved with, as the editor's "draft" refuses it (checkSource, then
+     * closed): the refusal ([status, body]), or null. For drafts made in a screen and written by the
+     * server (a classic theme's header, footer and top page; WpThemeParts, classic-theme-import.md §3.6).
+     */
+    public function draftProblem(string $pageId, mixed $source): ?array
+    {
+        return $this->checkSource($source) ?? $this->closed($pageId, is_string($source) ? $source : null, 'save');
     }
 
     // Drafts must read back as a page, so the public page can always be written from one.

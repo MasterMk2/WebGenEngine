@@ -6,21 +6,25 @@ thrown away, against the WordPress at --base only (any other request is refused 
     zip; WGE's check (check-export.mjs, wp-export-core.mjs) takes it whole, and its files are taken out
     for WGE's import check of the WXR files (run-wp.sh does that);
   - each page measured with the section marks measures the same as without them, but for the marks;
-  - the marks are only written for the request of the screen (its nonce, an administrator): not with
-    another nonce, not for a visitor with the screen's nonce;
+  - the marks are only written for the frame's address the screen got (an administrator's, its cookie):
+    not at the measuring's former address (?wge_measure=1 and a nonce, any nonce), not for a visitor;
   - who may not export (a visitor, an editor, a role with "export" but not "manage_options") reaches
     neither the screen, its requests, the download nor the marks, with the administrator's nonce or with
     their own (the test's mu-plugin gives it); a request without the nonce, or a GET, is refused;
   - no nonce and no measuring address is anywhere in the zip (page links carry the address's query on),
     not even where a site's script wrote the addresses into words, labels or links, percent-encoded or in
     base64 (the review's second round);
-  - the frame is sent on to an address for one request, with nothing of the nonce; a measured page is
+  - the frame's address is for one request, with nothing of the nonce; a measured page is
     written with nothing of the measuring's arguments left in the request, as a visitor's from before
     init, and not to be cached;
   - the job's files on a server that does not read .htaccess, or does not run PHP, give nothing in the
     clear;
   - (--phase cleanup) the frame's cookie not sent back: no page measured; a file planted in a finished
     job: the download refused.
+  - the review's third round: the screen gets the frame's address from the server, with no nonce in it
+    (also as a site's script reads it from the screen); the measuring's former address measures nothing;
+    a page is measured from its head to its end, and not at all when another plugin sets the user on
+    the way (--phase cleanup too); the screen's nonce, copied by a site's script, does not reach the zip.
 
 Usage: python -B -P e2e.py --base http://127.0.0.1:8792 --secrets <secrets.json> --out <folder> --mode latest
 (-B: Python writes no bytecode beside the tests.)
@@ -57,8 +61,9 @@ def strip_marks(node):
 
 
 def variants(s, depth=0):
-    """A string as it is, percent-decoded again and again, and its base64 runs decoded (a site's script
-    can write an address in any of these)."""
+    """A string as it is, percent-decoded again and again, without its white space (base64 cut by line
+    breaks), and its base64 runs (at each of the 4 places a run can start) and hex runs decoded, three
+    levels down (a site's script can write an address in any of these)."""
     out = [s]
     cur = s
     for _ in range(8):
@@ -67,16 +72,35 @@ def variants(s, depth=0):
             break
         out.append(nxt)
         cur = nxt
-    if depth < 2:
+    out += [re.sub(r'\s+', '', v) for v in list(out) if re.search(r'\s', v)]
+    if depth < 3:
         for v in list(out):
             for m in re.finditer(r'[A-Za-z0-9+/_-]{16,}={0,2}', v):
-                t = m.group(0).replace('-', '+').replace('_', '/')
-                try:
-                    d = base64.b64decode(t + '=' * (-len(t) % 4)).decode('utf-8')
-                except (ValueError, UnicodeDecodeError):
-                    continue
-                out += variants(d, depth + 1)
+                run = m.group(0).replace('-', '+').replace('_', '/').rstrip('=')
+                for skip in range(4):
+                    t = run[skip:]
+                    t = t[:-1] if len(t) % 4 == 1 else t + '=' * (-len(t) % 4)
+                    try:
+                        d = base64.b64decode(t).decode('latin-1')
+                    except ValueError:
+                        continue
+                    out += variants(d, depth + 1)
+            for m in re.finditer(r'[0-9a-fA-F]{32,}', v):
+                h = m.group(0)[: len(m.group(0)) // 2 * 2]
+                for skip in (0, 1):
+                    try:
+                        out += variants(bytes.fromhex(h[skip:len(h) - skip]).decode('latin-1'), depth + 1)
+                    except ValueError:
+                        continue
     return out
+
+
+def hidden_in(text, needles):
+    """Which of the needles a string carries, in any of its variants."""
+    found = set()
+    for v in variants(text):
+        found.update(w for w in needles if w and w in v)
+    return found
 
 
 def strings_of(v):
@@ -126,13 +150,69 @@ MEASURE_BOTH = """async () => {
     frame.src = src;
     document.body.append(frame);
   });
+  // The frame's address, as the screen gets it: from the server, one page at a time (the review's third
+  // round); a plugin without that is asked at its targets' measuring address (how the tests ran on the
+  // code before).
+  const frameOf = async (t) => {
+    const got = await post({ do: 'frame', job: started.job, page: t.page });
+    return got && typeof got.url === 'string' ? got.url : t.measure;
+  };
   const out = [];
   for (const t of started.targets) {
-    out.push({ key: `${t.page}-${t.width}`, marked: await load(t.measure, t), bare: await load(`${t.measure}&wge_nomarks=1`, t) });
+    const marked = await load(await frameOf(t), t);
+    const bare = await load(`${await frameOf(t)}&wge_nomarks=1`, t);
+    out.push({ key: `${t.page}-${t.width}`, marked, bare });
   }
   await post({ do: 'cancel', job: started.job });
-  return { out, measure: started.targets[0].measure, url: started.targets[0].url, nonce: config.nonce };
+  return { out, url: started.targets[0].url, nonce: config.nonce };
 }"""
+
+# The measured pages (1280px, or only the first) as the server writes them, asked for as the screen asks
+# for them: a job started, the frame's address got (as frameOf above), then the page itself. Returns, for
+# each, the address the screen got, where the page was, its status, its Cache-Control and its HTML.
+RAW_PAGES = """async (onlyFirst) => {
+  const config = JSON.parse(document.getElementById('wge-exporter-config').textContent);
+  const post = async (fields) => {
+    const body = new FormData();
+    body.append('action', 'wge_exporter');
+    body.append('nonce', config.nonce);
+    for (const [k, v] of Object.entries(fields)) body.append(k, v);
+    const r = await fetch(config.ajax, { method: 'POST', body, credentials: 'same-origin' });
+    return (await r.json()).data;
+  };
+  const pages = {};
+  for (const kind of ['front', 'single', 'page', 'list']) pages[kind] = document.getElementById(`wge-page-${kind}`).options[0].value;
+  const started = await post({ do: 'start', pages: JSON.stringify(pages) });
+  const out = [];
+  for (const t of started.targets) {
+    if (t.width !== 1280) continue;
+    const got = await post({ do: 'frame', job: started.job, page: t.page });
+    const given = got && typeof got.url === 'string' ? got.url : t.measure;
+    const r = await fetch(given, { credentials: 'same-origin' });
+    out.push({ page: t.page, url: t.url, given, at: r.url, status: r.status, cache: r.headers.get('cache-control') || '', html: await r.text() });
+    if (onlyFirst) break;
+  }
+  await post({ do: 'cancel', job: started.job });
+  return out;
+}"""
+
+START = """async () => {
+  const config = JSON.parse(document.getElementById('wge-exporter-config').textContent);
+  const body = new FormData();
+  body.append('action', 'wge_exporter');
+  body.append('nonce', config.nonce);
+  body.append('do', 'start');
+  const pages = {};
+  for (const kind of ['front', 'single', 'page', 'list']) pages[kind] = document.getElementById(`wge-page-${kind}`).options[0].value;
+  body.append('pages', JSON.stringify(pages));
+  const r = await fetch(config.ajax, { method: 'POST', body, credentials: 'same-origin' });
+  return (await r.json()).data;
+}"""
+
+
+def is_measured(html):
+    """Whether the server wrote the page in measuring, from its start to its end (both of its metas)."""
+    return '<meta name="wge-measure"' in html and '<meta name="wge-measure-end"' in html
 
 
 def login(page, base, user, password):
@@ -195,6 +275,19 @@ def cleanup_phase(a, base):
         results['without_cookie'] = said.count('測定できませんでした')
         check(results['without_cookie'] == 8, f'pages measured without the frame\'s cookie (8 must fail): {said[:300]}')
         admin.request.post(ajax, form={'action': 'wge_test', 'do': 'dropcookie', 'on': ''})
+
+        # The review's third round: another plugin that sets the user on template_redirect ("late"), or
+        # while the posts are written and none again after ("midway"): no page is measured, and the
+        # screen says so.
+        results['user_set_again'] = {}
+        for how in ('late', 'midway'):
+            admin.request.post(ajax, form={'action': 'wge_test', 'do': 'userback', 'how': how})
+            page.goto(screen)
+            page.click('#wge-start')
+            said = done(page)
+            results['user_set_again'][how] = said.count('測定できませんでした')
+            check(results['user_set_again'][how] == 8, f'pages measured while another plugin sets the user ({how}; 8 must fail): {said[:300]}')
+        admin.request.post(ajax, form={'action': 'wge_test', 'do': 'userback', 'how': ''})
 
         # A file put in the finished job as the plugin never writes one: the download refuses the job (a
         # page that says so) rather than leaving the file out of the zip.
@@ -374,16 +467,21 @@ def main():
                     if name.startswith('pages/'):
                         leaks += [f'{name}: {w.decode()}' for w in in_pages if w in data]
                         kept_link = kept_link or b'wge_fav=1' in data
-                        script_ran = script_ran or (b'here-share-b64' in data and b'frame-share-1' in data)
-                        # Any string of the page (words, labels, every attribute), percent-decoded and
-                        # base64-decoded: the site's script copies the addresses so (the mu-plugin).
+                        script_ran = script_ran or (b'here-share-b64' in data and b'frame-share-1' in data and b'screen-frame-share-1' in data and b'screen-nonce-share-1' in data)
+                        # Any string of the page (words, labels, every attribute), decoded every way the
+                        # site's script writes them (the mu-plugin): neither the measuring's nonce nor the
+                        # screen's.
                         hidden = set()
                         for s in strings_of(json.loads(data)):
-                            for v in variants(s):
-                                hidden.update(w for w in ('wge_measure', '_wpnonce', own['measure']) if w in v)
+                            hidden |= hidden_in(s, ('wge_measure', '_wpnonce', own['measure'], own['exporter']))
                         leaks += [f'{name}: {w} (decoded)' for w in sorted(hidden)]
             check(leaks == [], f'nonces, admin addresses or settings not for showing in the zip: {leaks[:12]}')
-            check(script_ran, 'the test\'s site script ran in the measured pages (its copies of the page\'s and of the frame\'s address are there)')
+            check(script_ran, 'the test\'s site script ran in the measured pages (its copies of the page\'s, the frame\'s, the screen\'s frame\'s address and of the screen\'s nonce are there)')
+            # The review's third round: the address of the screen's own iframe, as a site's script reads it
+            # from the screen, has no nonce.
+            src = page.evaluate("() => localStorage.getItem('wge_test_frame_src')") or ''
+            results['screen_frame_src'] = re.sub(r'=[0-9a-f]{10,}', '=…', src)
+            check(src != '' and 'wge_frame=' in src and '_wpnonce' not in src and 'wge_measure' not in src, f'the screen\'s iframe src, as a site\'s script reads it: {results["screen_frame_src"]}')
             # The link with arguments named like nonces is kept, without them (mu-plugin, "favourite").
             check(kept_link, 'a link of this site with nonce-like arguments is kept without them')
             # The server's side alone, before the screen's clean(): a measured page is written as a visitor
@@ -394,44 +492,50 @@ def main():
             # page's own address, which its scripts read, has none); the server holds nothing of the
             # measuring's arguments when it writes the page (any value of the request: REDIRECT_QUERY_STRING,
             # the cookie's header...); the user is a visitor before init already; the page is not to be
-            # kept by any cache.
+            # kept by any cache. The review's third round: the screen gets the frame's address from the
+            # server with nothing of a nonce in it, and the page is measured from its head to its end.
             raw_bad = []
-            for m in summary.get('measured', []):
-                if m.get('width') != 1280 or not m.get('url'):
-                    continue
-                u = m['url'] + ('&' if '?' in m['url'] else '?') + 'wge_measure=1&_wpnonce=' + own['measure']
-                r = admin.request.get(u)
-                html = r.text()
-                html = re.sub(r'<p class="wge-test-early">.*?</p>', '', html, flags=re.S)
+            for one in page.evaluate(RAW_PAGES, False):
+                html = re.sub(r'<p class="wge-test-early">.*?</p>', '', one['html'], flags=re.S)
                 html = re.sub(r'<div class="wge-test-js".*?</div>', '', html, flags=re.S)
-                raw_bad += [f'{m["page"]}: {w}' for w in ('wge-test-links', 'wge-test-server-args', 'wge-test-early-user', 'wge-test-cache-missing', 'wge_measure', '_wpnonce', own['measure']) if w in html]
-                raw_bad += [f'{m["page"]}: {x}' for x in re.findall(r'<p class="wge-test-(?:server-args|early-user|cache-missing)">(.*?)</p>', r.text())]
-                if '<!-- wge:' not in html:
-                    raw_bad.append(f'{m["page"]}: no marks')
-                if own['measure'] in r.url or 'wge_measure' in r.url:
-                    raw_bad.append(f'{m["page"]}: the frame\'s address has the nonce ({r.url})')
-                cache = r.headers.get('cache-control', '')
-                if 'no-store' not in cache or 'private' not in cache:
-                    raw_bad.append(f'{m["page"]}: Cache-Control {cache}')
+                raw_bad += [f'{one["page"]}: {w}' for w in ('wge-test-links', 'wge-test-server-args', 'wge-test-early-user', 'wge-test-cache-missing', 'wge-test-user-at-footer', 'wge_measure', '_wpnonce', own['measure'], 'wpadminbar') if w in html]
+                raw_bad += [f'{one["page"]}: {x}' for x in re.findall(r'<p class="wge-test-(?:server-args|early-user|cache-missing|user-at-footer)">(.*?)</p>', one['html'])]
+                if '<!-- wge:' not in html or not is_measured(html):
+                    raw_bad.append(f'{one["page"]}: not measured from its head to its end (marks, meta wge-measure and wge-measure-end)')
+                for label, address in (('the address the screen got', one['given']), ('the frame\'s address', one['at'])):
+                    if own['measure'] in address or 'wge_measure' in address or '_wpnonce' in address:
+                        raw_bad.append(f'{one["page"]}: {label} has the nonce ({re.sub(r"=[0-9a-f]{10,}", "=…", address)})')
+                if 'no-store' not in one['cache'] or 'private' not in one['cache']:
+                    raw_bad.append(f'{one["page"]}: Cache-Control {one["cache"]}')
             results['raw_pages_bad'] = raw_bad
             check(raw_bad == [], f'a measured page as the server writes it (before the screen\'s clean()): {raw_bad[:16]}')
-            # The address the frame is sent on to is for one request: asked again, or with a mark the
-            # server did not give, it is refused to the administrator (never measured as them), and is an
-            # ordinary page to a visitor.
+            # The frame's address is the server's, for one request: given with an HttpOnly cookie in the
+            # answer to the screen's request (admin-ajax, its nonce); asked again, or with a mark the server
+            # did not give, it is refused to the administrator (never measured as them), and is an ordinary
+            # page to a visitor. The measuring's former address (?wge_measure=1 and a nonce) measures nothing.
             u = summary['measured'][0]['url']
             u = u + ('&' if '?' in u else '?')
-            first = admin.request.get(u + 'wge_measure=1&_wpnonce=' + own['measure'], max_redirects=0)
-            to = urljoin(u, first.headers.get('location', '')) if first.headers.get('location') else ''
             frame_bad = []
-            if first.status != 302 or 'wge_frame=' not in to or '_wpnonce' in to or 'wge_measure' in to:
-                frame_bad.append(f'the measuring address: {first.status} -> {to}')
+            started = page.evaluate(START)
+            got = admin.request.post(ajax, form={'action': 'wge_exporter', 'nonce': own['exporter'], 'do': 'frame', 'job': started['job'], 'page': 'front'})
+            to = (got.json().get('data') or {}).get('url', '') if got.status == 200 else ''
+            cookie = ' '.join(h['value'] for h in got.headers_array if h['name'].lower() == 'set-cookie')
+            if not to or 'wge_frame=' not in to or '_wpnonce' in to or 'wge_measure' in to or 'HttpOnly' not in cookie:
+                frame_bad.append(f'the frame\'s address from the server: {got.status} {to[:80]} {re.sub(r"=[0-9a-f]{20,}", "=…", cookie)[:120]}')
             else:
                 once = admin.request.get(to, max_redirects=0)
-                if once.status != 200 or '<!-- wge:' not in once.text():
+                if once.status != 200 or not is_measured(once.text()):
                     frame_bad.append(f'the frame\'s address, the first time: {once.status}')
                 again = admin.request.get(to, max_redirects=0)
                 if again.status != 403 or '<!-- wge:' in again.text() or 'wpadminbar' in again.text():
                     frame_bad.append(f'the frame\'s address, again: {again.status}')
+            r = admin.request.post(ajax, form={'action': 'wge_exporter', 'nonce': own['exporter'], 'do': 'frame', 'job': started['job'], 'page': 'nothing'})
+            if r.status == 200:
+                frame_bad.append('a frame for a page the job did not choose: 200')
+            admin.request.post(ajax, form={'action': 'wge_exporter', 'nonce': own['exporter'], 'do': 'cancel', 'job': started['job']})
+            former = admin.request.get(u + 'wge_measure=1&_wpnonce=' + own['measure'], max_redirects=0)
+            if former.status != 200 or '<!-- wge:' in former.text() or '<meta name="wge-measure"' in former.text():
+                frame_bad.append(f'the measuring\'s former address: {former.status} {former.headers.get("location", "")[:60]}')
             bogus = admin.request.get(u + 'wge_frame=0123456789abcdef', max_redirects=0)
             if bogus.status != 403 or '<!-- wge:' in bogus.text():
                 frame_bad.append(f'a frame\'s address the server did not give, to the administrator: {bogus.status}')
@@ -467,17 +571,36 @@ def main():
             check(json.dumps(strip_marks(one['marked']['body'])) == json.dumps(strip_marks(one['bare']['body'])), f'{one["key"]}: the page measures otherwise without its marks')
             check(len(marks_of(one['marked']['body'])) > 0 and marks_of(one['bare']['body']) == [], f'{one["key"]}: marks with, none without')
         results['marks_compared'] = len(both['out'])
-        marked = admin.request.get(both['measure']).text()
-        check('<!-- wge:content -->' in marked and 'id="wpadminbar"' not in marked, 'the screen\'s request: marks, no admin bar')
+        admin_own = admin.request.post(ajax, form={'action': 'wge_test_nonces'}).json()
+        front = page.evaluate(RAW_PAGES, True)[0]
+        check('<!-- wge:content -->' in front['html'] and 'id="wpadminbar"' not in front['html'], 'the screen\'s request: marks, no admin bar')
         plain = admin.request.get(both['url']).text()
         check('<!-- wge:' not in plain and 'id="wpadminbar"' in plain, 'an administrator\'s ordinary request: no marks (and the admin bar)')
-        forged = admin.request.get(both['measure'].split('_wpnonce=')[0] + '_wpnonce=0123456789').text()
+        measuring_url = both['url'] + ('&' if '?' in both['url'] else '?') + 'wge_measure=1&_wpnonce='
+        forged = admin.request.get(measuring_url + '0123456789').text()
         check('<!-- wge:' not in forged, 'another nonce: no marks')
+
+        # ---------------------------------------------- another plugin that decides the user again
+        # The review's third round (the test's mu-plugin, option wge_test_user_back): a filter after the
+        # plugin's that takes the user back is overruled (the page is a visitor's); a plugin that sets the
+        # user on template_redirect, or while the posts are written and none again after, gives a page
+        # that is not measured (the screen says so: --phase cleanup).
+        back = {}
+        for how in ('restore', 'late', 'midway'):
+            admin.request.post(ajax, form={'action': 'wge_test', 'do': 'userback', 'how': how})
+            one = page.evaluate(RAW_PAGES, True)[0]
+            back[how] = {'status': one['status'], 'measured': is_measured(one['html']), 'head_meta': '<meta name="wge-measure"' in one['html'], 'user_at_footer': re.findall(r'<p class="wge-test-user-at-footer">(\d+)</p>', one['html'])}
+        admin.request.post(ajax, form={'action': 'wge_test', 'do': 'userback', 'how': ''})
+        results['user_back'] = back
+        check(back['restore']['measured'] and back['restore']['user_at_footer'] == [], f'a filter that takes the user back: {back["restore"]}')
+        for how in ('late', 'midway'):
+            # A page with the measuring's meta in its head must have been written for no user at all.
+            check(not back[how]['measured'] and (not back[how]['head_meta'] or back[how]['user_at_footer'] == []), f'a plugin that sets the user ({how}): {back[how]}')
 
         # ---------------------------------------------- who may not
         anon = browser.new_context()
         guard(anon)
-        r = anon.request.get(both['measure'])
+        r = anon.request.get(measuring_url + admin_own['measure'])
         check('<!-- wge:' not in r.text(), 'a visitor with the screen\'s nonce: no marks')
         r = anon.request.post(ajax, form={'action': 'wge_exporter', 'do': 'start', 'nonce': both['nonce']})
         check(r.status == 400 and r.text().strip() == '0', f'a visitor\'s request: {r.status} {r.text()[:80]}')
@@ -508,13 +631,14 @@ def main():
             own = ctx.request.post(ajax, form={'action': 'wge_test_nonces'}).json()
             r = ctx.request.post(ajax, form={'action': 'wge_exporter', 'do': 'start', 'nonce': own['exporter']})
             check(r.status == 403 and r.json().get('data', {}).get('code') == 'forbidden', f'{who}: a request with their own nonce {r.status} {r.text()[:120]}')
+            r = ctx.request.post(ajax, form={'action': 'wge_exporter', 'do': 'frame', 'nonce': own['exporter'], 'job': 'a' * 32, 'page': 'front'})
+            check(r.status == 403, f'{who}: a frame asked for with their own nonce {r.status}')
             r = ctx.request.post(f'{base}/wp-admin/admin-post.php', form={'action': 'wge_exporter_download', 'nonce': own['exporter'], 'job': 'a' * 32})
             check(r.status == 403, f'{who}: a download with their own nonce {r.status}')
             page_url = both['url'] + ('&' if '?' in both['url'] else '?') + f'wge_measure=1&_wpnonce={own["measure"]}'
             r = ctx.request.get(page_url)
             check('<!-- wge:' not in r.text(), f'{who}: a measuring request with their own nonce has marks')
             ctx.close()
-        results['measure_nonce'] = both['measure'].split('_wpnonce=')[1]
         browser.close()
 
     results['outside'] = sorted(set(outside))
