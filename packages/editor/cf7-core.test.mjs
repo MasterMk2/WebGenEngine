@@ -17,6 +17,7 @@ import { createSourceFormat } from '../source/js/source-format.mjs';
 import { readFile } from './wp-export-core.mjs';
 import { checkRefs, checkRules } from './rules-core.mjs';
 import { validAddress } from './inquiries-core.mjs';
+import { nameAmong } from './forms-core.mjs';
 
 const { classifyRecipient, CODES, convertCf7, identFrom, LIMITS, parseAtts, ruleSubject, scanForm, toImport } = await import(new URL(process.env.WGE_CF7_CORE ?? './cf7-core.mjs', import.meta.url));
 
@@ -478,5 +479,33 @@ test('the report\'s words: sentences of the screen\'s words (wording.md)', () =>
   for (const x of all) {
     assert.match(x.text, /。$/, x.text);
     for (const banned of ['足す', '外す', '外し', '消す', '確かめ', '打つ', '書き出', '取り込', '写す', '写し', '下見', '名札', '中身']) assert.ok(!x.text.includes(banned), `${banned}: ${x.text}`);
+  }
+});
+
+// What the server is sent (D2b, wp-plugin-data.md §2.10): fixtures/cf7/import.json is what toImport
+// gives for the two cf7.json above, so that test-wp-import.php takes in the core's own output; and the
+// server names a form's second copy on a page as nameAmong does (fixtures/cf7/names.json, read there too).
+test('the forms the server is sent, and the names it gives, are the core\'s and the editor\'s', () => {
+  const sent = JSON.parse(read('../source/fixtures/cf7/import.json').toString('utf8'));
+  assert.deepEqual(sent, [...toImport(convert(sample)), ...toImport(convert(synthetic))]);
+  for (const c of JSON.parse(read('../source/fixtures/cf7/names.json').toString('utf8'))) {
+    assert.equal(nameAmong(c.base, new Set(c.taken)), c.name, JSON.stringify(c));
+  }
+});
+
+// The security review of D2b (wp-plugin-data.md §2.11): a form of very many small pieces (each
+// paragraph a Text) was made, and the server kept its tree whole (some 670 bytes a component): 32 of
+// "<p>a</p>" x 3,000 ran 128M out. One form is LIMITS.parts components at most, the Form and the
+// Submit added counted (the server refuses more: ImportForms::MAX_PARTS).
+test('one form is LIMITS.parts components at most', () => {
+  assert.equal(LIMITS.parts, 1000);
+  const parts = (src) => (src.match(/<[A-Z]/g) ?? []).length;
+  const most = one('<p>a</p>'.repeat(LIMITS.parts - 2));
+  assert.notEqual(most.source, null);
+  assert.equal(parts(most.source), LIMITS.parts);
+  for (const n of [LIMITS.parts - 1, 3000]) {
+    const f = one('<p>a</p>'.repeat(n));
+    assert.equal(f.source, null, `${n} paragraphs`);
+    assert.ok(has(f, 'cf7-unread'), `${n} paragraphs: ${codes(f)}`);
   }
 });

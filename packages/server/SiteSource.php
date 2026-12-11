@@ -90,9 +90,11 @@ final class SiteSource
         'user_mail' => 'left',
         'login_devices' => 'left',
         'mail_notices' => 'left',
-        // Which WordPress items became which pages, and each import's record and report (wp-import.md
-        // §6.3): what was done here, not the site's source. The pages themselves go out as pages.
+        // Which WordPress items became which pages, the names given to Contact Form 7's forms, and each
+        // import's record and report (wp-import.md §6.3, wp-plugin-data.md §2.5): what was done here,
+        // not the site's source. The pages themselves (and the forms in them) go out as pages.
         'wp_import_items' => 'left',
+        'wp_import_forms' => 'left',
         'wp_imports' => 'left',
         // The people's passkeys, the challenges in flight and their key (passkey.md §4): how they sign
         // in, as their passwords are, never the site's source.
