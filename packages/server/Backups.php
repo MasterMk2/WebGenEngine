@@ -1,7 +1,9 @@
 <?php
 // The site's backups (docs/design/operations.md §3, requirements R6): taken once a day by cron and
 // by hand, kept in WGE_DATA/backups/, and put back from the admins' screen. One backup is a folder:
-//   <id>/wge.sqlite      the database, copied by SQLite itself inside one read transaction
+//   <id>/wge.sqlite      the database, copied by SQLite itself inside one read transaction; or, on
+//                        MySQL or MariaDB, <id>/tables/<table>.jsonl, its tables' rows, which
+//                        either database puts back (docs/design/mysql.md §4.2; writeTables())
 //   <id>/data/…          the operator's files of the data folder: theme.json, types.json, plugins/,
 //                        and the plugins admins added from the screen, plugins-added/
 //   <id>/manifest.json   what is in it, and the pictures it needs
@@ -82,6 +84,8 @@ final class Backups
     /** The site's files written before a restore that has not settled the site's folder yet. */
     private const SETTLE = '.settle.json';
     private const PARTIAL = '.partial';
+    /** A backup's tables as rows (format "jsonl"): <id>/tables/<table>.jsonl. */
+    private const TABLES = 'tables';
     /**
      * The operator's files of the data folder, and its plugins' folder (never first-admin.txt, the
      * audit log, keys); the forms' rules beside them (rules.md), copied and, as these, never put back.
@@ -120,7 +124,16 @@ final class Backups
          * stays out of its backups, as it always did).
          */
         private readonly ?string $settingsFile = null,
+        /**
+         * The database's form in a backup: "sqlite", a copy of SQLite's file (wge.sqlite), or
+         * "jsonl", its tables' rows, a file each (tables/<table>.jsonl; docs/design/mysql.md §4.2).
+         * Null: SQLite's file on SQLite, as always, the rows on MySQL or MariaDB.
+         */
+        private readonly ?string $format = null,
     ) {
+        if ($format !== null && !in_array($format, ['sqlite', 'jsonl'], true)) {
+            throw new \InvalidArgumentException('format: ' . $format);
+        }
         $this->zone = new \DateTimeZone($timeZone);
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -247,7 +260,14 @@ final class Backups
         $dir = $this->dir() . '/' . $id . self::PARTIAL;
         mkdir($dir . '/data', 0775, true);
         try {
-            [$counts, $journal] = $this->copyDatabase($dir . '/wge.sqlite');
+            if ($this->format() === 'jsonl') {
+                $rows = self::writeTables($this->db, $dir . '/' . self::TABLES, self::NOT_COPIED);
+                $counts = $rows['tables'];
+                $form = ['format' => 'jsonl', 'sha256' => $rows['sha256'], 'ledger' => $rows['ledger']];
+            } else {
+                [$counts, $journal] = $this->copyDatabase($dir . '/wge.sqlite');
+                $form = ['journalMode' => $journal, 'sqlite' => (string) $this->db->query('SELECT sqlite_version()')->fetchColumn()];
+            }
             $pluginMedia = [];
             $files = $this->copyDataFiles($dir . '/data', $pluginMedia);
             $progress = [
@@ -255,8 +275,7 @@ final class Backups
                 'id' => $id,
                 'kind' => $kind,
                 'at' => $at,
-                'journalMode' => $journal,
-                'sqlite' => (string) $this->db->query('SELECT sqlite_version()')->fetchColumn(),
+                ...$form,
                 'tables' => $counts,
                 'pages' => $counts['pages'] ?? 0,
                 'published' => $this->publishedCount(),
@@ -382,16 +401,30 @@ final class Backups
      */
     public function restoreDatabase(string $id): array
     {
+        $manifest = $this->manifest($id);
         $file = $this->dir() . '/' . $id . '/wge.sqlite';
-        if ($this->manifest($id) === null || !is_file($file)) {
+        // The rows of each table (mysql.md §4.2): checked whole first, then put back as SQLite's are.
+        if ($manifest !== null && ($manifest['format'] ?? 'sqlite') === 'jsonl') {
+            $dir = $this->dir() . '/' . $id . '/' . self::TABLES;
+            $problems = self::checkTables($dir, $manifest, self::onMysql($this->db));
+            if ($problems !== []) {
+                throw new \RuntimeException('the backup\'s tables do not read back whole: ' . implode('; ', array_slice($problems, 0, 3)));
+            }
+            return $this->putBack(self::filesSource($dir, $manifest));
+        }
+        if ($manifest === null || !is_file($file)) {
             throw new \RuntimeException('no finished backup ' . $id);
         }
         $check = Db::connect('sqlite:' . $file);
         $ok = $check->query('PRAGMA quick_check')->fetchColumn();
-        $check = null;
         if ($ok !== 'ok') {
             throw new \RuntimeException('the backup\'s database does not read back whole: ' . $ok);
         }
+        // SQLite's file put back on MySQL: read through a connection of its own (no ATTACH there).
+        if (self::onMysql($this->db)) {
+            return $this->putBack(self::sqliteSource($check));
+        }
+        $check = null;
         $keys = (int) $this->db->query('PRAGMA foreign_keys')->fetchColumn();
         $this->db->prepare('ATTACH DATABASE ? AS wgebk')->execute([$file]);
         try {
@@ -481,6 +514,352 @@ final class Backups
     public function forgetWritten(): void
     {
         @unlink($this->dir() . '/' . self::SETTLE);
+    }
+
+    // ------------------------------------------------------------ the tables' rows (docs/design/mysql.md §4.2)
+
+    /**
+     * Every table of $db but $skip, written as its rows, one JSON object a line (column => value), in
+     * $dir/<table>.jsonl, in the order of its key (cron_runs, which has none, in its rowid's), inside
+     * one transaction: one moment, the writers waiting for it as for SQLite's copy. A value that is
+     * not UTF-8 (only SQLite holds one) is written {"b64": …}. The columns are those PRAGMA table_info
+     * gives: MySQL's own (a rowid, a hash's) are not written. The same rows give the same bytes on
+     * SQLite and on MySQL.
+     *
+     * @param list<string> $skip
+     * @return array{tables: array<string, int>, sha256: array<string, string>, ledger: list<array{type: string, name: string, tbl_name: string, sql: string}>}
+     */
+    public static function writeTables(PDO $db, string $dir, array $skip = []): array
+    {
+        $ledger = [];
+        foreach ($db->query("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type DESC, name")->fetchAll(PDO::FETCH_ASSOC) as $o) {
+            if (in_array($o['type'], ['table', 'index'], true) && !in_array((string) $o['tbl_name'], $skip, true)) {
+                $ledger[] = ['type' => (string) $o['type'], 'name' => (string) $o['name'], 'tbl_name' => (string) $o['tbl_name'], 'sql' => (string) $o['sql']];
+            }
+        }
+        if (!is_dir($dir)) {
+            mkdir($dir, 0775, true);
+        }
+        $counts = [];
+        $sha = [];
+        $db->exec('BEGIN');
+        try {
+            foreach ($ledger as $o) {
+                if ($o['type'] !== 'table') {
+                    continue;
+                }
+                $table = $o['name'];
+                $info = $db->query('PRAGMA table_info(' . self::quote($table) . ')')->fetchAll(PDO::FETCH_ASSOC);
+                $keys = array_values(array_filter($info, static fn (array $c): bool => (int) ($c['pk'] ?? 0) > 0));
+                usort($keys, static fn (array $a, array $b): int => (int) $a['pk'] <=> (int) $b['pk']);
+                $order = $keys === [] ? 'rowid' : implode(', ', array_map(static fn (array $c): string => self::quote((string) $c['name']), $keys));
+                $columns = implode(', ', array_map(static fn (array $c): string => self::quote((string) $c['name']), $info));
+                $out = fopen($dir . '/' . $table . '.jsonl', 'wb');
+                $hash = hash_init('sha256');
+                $n = 0;
+                $q = $db->query('SELECT ' . $columns . ' FROM ' . self::quote($table) . ' ORDER BY ' . $order);
+                while (($row = $q->fetch(PDO::FETCH_ASSOC)) !== false) {
+                    $line = json_encode(array_map(static fn (mixed $v): mixed => is_string($v) && !mb_check_encoding($v, 'UTF-8') ? ['b64' => base64_encode($v)] : $v, $row), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+                    fwrite($out, $line);
+                    hash_update($hash, $line);
+                    $n++;
+                }
+                fclose($out);
+                $counts[$table] = $n;
+                $sha[$table] = hash_final($hash);
+            }
+            $db->exec('COMMIT');
+        } catch (\Throwable $e) {
+            $db->exec('ROLLBACK');
+            throw $e;
+        }
+        return ['tables' => $counts, 'sha256' => $sha, 'ledger' => $ledger];
+    }
+
+    /**
+     * What is wrong with the rows in $dir for what $manifest says of them: a table's file missing, its
+     * lines' count or SHA-256 not the one said, a line not a row; and, where MySQL is to take them
+     * ($utf8Only: its text takes nothing but UTF-8), each value that is not UTF-8, by table, line and
+     * column. [] when all is well. Read line by line, nothing put anywhere.
+     *
+     * @return list<string>
+     */
+    public static function checkTables(string $dir, array $manifest, bool $utf8Only): array
+    {
+        $problems = [];
+        foreach (is_array($manifest['tables'] ?? null) ? $manifest['tables'] : [] as $table => $count) {
+            $table = (string) $table;
+            $file = $dir . '/' . $table . '.jsonl';
+            if (preg_match('/^[a-z_][a-z0-9_]*$/D', $table) !== 1 || !is_file($file) || is_link($file)) {
+                $problems[] = "{$table}: no file of its rows";
+                continue;
+            }
+            $hash = hash_init('sha256');
+            $n = 0;
+            $in = fopen($file, 'rb');
+            while (($line = fgets($in)) !== false) {
+                hash_update($hash, $line);
+                $n++;
+                $row = json_decode($line, true);
+                if (!is_array($row) || array_is_list($row)) {
+                    $problems[] = "{$table}: line {$n} is not a row";
+                    continue;
+                }
+                foreach ($row as $column => $value) {
+                    if (is_array($value) && (!is_string($value['b64'] ?? null) || base64_decode($value['b64'], true) === false)) {
+                        $problems[] = "{$table}: line {$n}, {$column}: not a value";
+                    } elseif (is_array($value) && $utf8Only) {
+                        $problems[] = "{$table}: line {$n}, {$column}: not UTF-8, which MySQL's text does not take";
+                    }
+                }
+            }
+            fclose($in);
+            if ($n !== (int) $count) {
+                $problems[] = "{$table}: {$n} rows, not {$count}";
+            } elseif (hash_final($hash) !== ($manifest['sha256'][$table] ?? null)) {
+                $problems[] = "{$table}: its rows are not those written (SHA-256)";
+            }
+        }
+        return $problems;
+    }
+
+    /**
+     * Every table of $db written to $folder (--db-export): its rows as a backup's (tables/<table>.jsonl)
+     * and manifest.json, for --db-import on another server or into the other database. They hold
+     * what signs people in (password hashes, keys, sessions): the folder is made for its owner alone
+     * (0700, the files 0600, with $deny, the .htaccess that refuses every request), never in the
+     * published site, and must be new or empty.
+     *
+     * @return array{ok: bool, reason?: string, tables?: array<string, int>}
+     */
+    public static function export(PDO $db, string $folder, string $siteDir, ?string $deny = null): array
+    {
+        $folder = rtrim($folder, '/');
+        $parent = realpath(dirname($folder));
+        $site = realpath($siteDir);
+        if ($folder === '' || $parent === false) {
+            return ['ok' => false, 'reason' => "no folder {$folder} can be made there"];
+        }
+        $where = $parent . '/' . basename($folder);
+        if ($site !== false && ($where === $site || str_starts_with($where . '/', $site . '/'))) {
+            return ['ok' => false, 'reason' => 'not in the published site (what signs people in is in it)'];
+        }
+        if (file_exists($folder) && (!is_dir($folder) || is_link($folder) || array_diff(scandir($folder) ?: [], ['.', '..']) !== [])) {
+            return ['ok' => false, 'reason' => "{$folder} is there already and not an empty folder"];
+        }
+        if (!is_dir($folder)) {
+            mkdir($folder, 0700, true);
+        }
+        @chmod($folder, 0700);
+        $rows = self::writeTables($db, $folder . '/' . self::TABLES);
+        self::writeJson($folder . '/' . self::MANIFEST, ['wge' => 1, 'format' => 'jsonl', 'kind' => 'export', 'at' => (int) floor(microtime(true) * 1000), 'tables' => $rows['tables'], 'sha256' => $rows['sha256'], 'ledger' => $rows['ledger']]);
+        if ($deny !== null) {
+            file_put_contents($folder . '/.htaccess', $deny);
+        }
+        @chmod($folder . '/' . self::TABLES, 0700);
+        foreach ([$folder . '/' . self::MANIFEST, ...(glob($folder . '/' . self::TABLES . '/*.jsonl') ?: [])] as $file) {
+            @chmod($file, 0600);
+        }
+        return ['ok' => true, 'tables' => $rows['tables']];
+    }
+
+    /**
+     * The tables of an export (export()) put in $db (--db-import): every row checked first (each
+     * table's count and SHA-256; for MySQL, no value that is not UTF-8), then, inside one write
+     * transaction, foreign keys off, each table made where it is not, emptied and filled with the
+     * columns both have. A table of the export that has rows here already is refused, unless
+     * $replace: nothing is put in then.
+     *
+     * @return array{ok: bool, reason?: string, tables?: array<string, int>}
+     */
+    public static function import(PDO $db, string $folder, bool $replace): array
+    {
+        $folder = rtrim($folder, '/');
+        $manifest = self::readJson($folder . '/' . self::MANIFEST);
+        if ($manifest === null || ($manifest['format'] ?? null) !== 'jsonl' || !is_array($manifest['tables'] ?? null)) {
+            return ['ok' => false, 'reason' => "{$folder} holds no export (its manifest.json)"];
+        }
+        $problems = self::checkTables($folder . '/' . self::TABLES, $manifest, self::onMysql($db));
+        if ($problems !== []) {
+            return ['ok' => false, 'reason' => 'nothing put in; the export does not read back whole, or holds what this database does not take: ' . implode('; ', array_slice($problems, 0, 10)) . (count($problems) > 10 ? ' (and ' . (count($problems) - 10) . ' more)' : '')];
+        }
+        $tables = array_map('strval', array_keys($manifest['tables']));
+        if (!$replace) {
+            $full = array_values(array_filter($tables, static fn (string $t): bool => self::hasTable($db, $t) && (int) $db->query('SELECT COUNT(*) FROM ' . self::quote($t))->fetchColumn() > 0));
+            if ($full !== []) {
+                return ['ok' => false, 'reason' => 'nothing put in; this database has rows already in ' . implode(', ', $full) . ' (--replace to replace them)'];
+            }
+        }
+        $source = self::filesSource($folder . '/' . self::TABLES, $manifest);
+        $counts = [];
+        self::withoutForeignKeys($db, static function () use ($db, $source, $tables, &$counts): void {
+            foreach ($tables as $table) {
+                $counts[$table] = self::fillTable($db, $source, $table);
+            }
+        });
+        return ['ok' => true, 'tables' => $counts];
+    }
+
+    /**
+     * RESTORED put back from $source (a backup's rows, or SQLite's file read on MySQL), as the copy of
+     * SQLite's file is put back: one write transaction, foreign keys off, each table made where it
+     * is not, emptied and filled; then the schedules whose time passed meanwhile dropped.
+     *
+     * @return list<string> the pages whose schedule was dropped
+     */
+    private function putBack(array $source): array
+    {
+        $dropped = [];
+        self::withoutForeignKeys($this->db, function () use ($source, &$dropped): void {
+            foreach (self::RESTORED as $table) {
+                if (self::hasTable($this->db, $table) || ($source['has'])($table)) {
+                    self::fillTable($this->db, $source, $table);
+                }
+            }
+            if (self::hasTable($this->db, Schedules::TABLE)) {
+                $q = $this->db->prepare('SELECT page FROM ' . self::quote(Schedules::TABLE) . ' WHERE failed IS NULL AND at <= ? ORDER BY page');
+                $q->execute([($this->now)()]);
+                $dropped = array_map('strval', $q->fetchAll(PDO::FETCH_COLUMN));
+                $this->db->prepare('DELETE FROM ' . self::quote(Schedules::TABLE) . ' WHERE failed IS NULL AND at <= ?')->execute([($this->now)()]);
+            }
+        });
+        return $dropped;
+    }
+
+    /** $run inside one write transaction with foreign keys off (set before it: SQLite takes it only so), then as they were. */
+    private static function withoutForeignKeys(PDO $db, \Closure $run): void
+    {
+        $keys = (int) $db->query('PRAGMA foreign_keys')->fetchColumn();
+        $db->exec('PRAGMA foreign_keys = OFF');
+        try {
+            $db->exec('BEGIN IMMEDIATE');
+            try {
+                $run();
+                $db->exec('COMMIT');
+            } catch (\Throwable $e) {
+                $db->exec('ROLLBACK');
+                throw $e;
+            }
+        } finally {
+            $db->exec('PRAGMA foreign_keys = ' . ($keys === 1 ? 'ON' : 'OFF'));
+        }
+    }
+
+    /**
+     * $table made where $db has it not (as $source made it; on MySQL as the catalog makes it now,
+     * Schema.php, which takes no other statement inside a transaction), emptied, and filled from
+     * $source when it has the table, with the columns both have. Returns the rows put in.
+     *
+     * @param array{has: \Closure(string): bool, make: \Closure(string): list<string>, rows: \Closure(string): iterable<array<string, mixed>>} $source
+     */
+    private static function fillTable(PDO $db, array $source, string $table): int
+    {
+        if (!self::hasTable($db, $table)) {
+            $make = self::onMysql($db) && class_exists(Schema::class) && isset(Schema::TABLES[$table]) ? Schema::TABLES[$table] : ($source['make'])($table);
+            foreach ($make as $sql) {
+                $db->exec($sql);
+            }
+        }
+        $db->exec('DELETE FROM ' . self::quote($table));
+        if (!($source['has'])($table)) {
+            return 0;
+        }
+        $columns = array_flip(array_map(static fn (array $c): string => (string) $c['name'], $db->query('PRAGMA table_info(' . self::quote($table) . ')')->fetchAll(PDO::FETCH_ASSOC)));
+        $inserts = [];
+        $n = 0;
+        foreach (($source['rows'])($table) as $row) {
+            $row = array_intersect_key($row, $columns);
+            if ($row === []) {
+                continue;
+            }
+            $key = implode(',', array_keys($row));
+            $inserts[$key] ??= $db->prepare('INSERT INTO ' . self::quote($table) . ' (' . implode(', ', array_map(self::quote(...), array_keys($row))) . ') VALUES (' . implode(', ', array_fill(0, count($row), '?')) . ')');
+            $inserts[$key]->execute(array_values($row));
+            $n++;
+        }
+        return $n;
+    }
+
+    /**
+     * Rows read from the files of writeTables() (checked first, checkTables()).
+     *
+     * @return array{has: \Closure(string): bool, make: \Closure(string): list<string>, rows: \Closure(string): iterable<array<string, mixed>>}
+     */
+    private static function filesSource(string $dir, array $manifest): array
+    {
+        $tables = is_array($manifest['tables'] ?? null) ? $manifest['tables'] : [];
+        $ledger = is_array($manifest['ledger'] ?? null) ? $manifest['ledger'] : [];
+        return [
+            'has' => static fn (string $table): bool => isset($tables[$table]),
+            'make' => static fn (string $table): array => self::statementsOf($ledger, $table),
+            'rows' => static function (string $table) use ($dir): \Generator {
+                $in = fopen($dir . '/' . $table . '.jsonl', 'rb');
+                try {
+                    while (($line = fgets($in)) !== false) {
+                        yield array_map(static fn (mixed $v): mixed => is_array($v) ? (string) base64_decode((string) $v['b64'], true) : $v, (array) json_decode($line, true, 512, JSON_THROW_ON_ERROR));
+                    }
+                } finally {
+                    fclose($in);
+                }
+            },
+        ];
+    }
+
+    /**
+     * Rows read from a copy of SQLite's file, on a connection of its own (MySQL has no ATTACH).
+     *
+     * @return array{has: \Closure(string): bool, make: \Closure(string): list<string>, rows: \Closure(string): iterable<array<string, mixed>>}
+     */
+    private static function sqliteSource(PDO $copy): array
+    {
+        $ledger = $copy->query("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'")->fetchAll(PDO::FETCH_ASSOC);
+        $tables = array_column(array_filter($ledger, static fn (array $o): bool => $o['type'] === 'table'), 'name');
+        return [
+            'has' => static fn (string $table): bool => in_array($table, $tables, true),
+            'make' => static fn (string $table): array => self::statementsOf($ledger, $table),
+            'rows' => static function (string $table) use ($copy): \Generator {
+                $q = $copy->query('SELECT * FROM ' . self::quote($table));
+                while (($row = $q->fetch(PDO::FETCH_ASSOC)) !== false) {
+                    yield $row;
+                }
+            },
+        ];
+    }
+
+    /**
+     * The statements that make $table as a ledger has it: the table, then its indexes.
+     *
+     * @param list<array<string, mixed>> $ledger
+     * @return list<string>
+     */
+    private static function statementsOf(array $ledger, string $table): array
+    {
+        $out = [];
+        foreach (['table', 'index'] as $type) {
+            foreach ($ledger as $o) {
+                if (($o['type'] ?? null) === $type && ($type === 'table' ? ($o['name'] ?? null) : ($o['tbl_name'] ?? null)) === $table) {
+                    $out[] = (string) $o['sql'];
+                }
+            }
+        }
+        return $out;
+    }
+
+    private static function hasTable(PDO $db, string $table): bool
+    {
+        $q = $db->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
+        $q->execute([$table]);
+        return $q->fetchColumn() !== false;
+    }
+
+    private static function onMysql(PDO $db): bool
+    {
+        return $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+    }
+
+    private function format(): string
+    {
+        return $this->format ?? (self::onMysql($this->db) ? 'jsonl' : 'sqlite');
     }
 
     // ------------------------------------------------------------ helpers

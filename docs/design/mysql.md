@@ -479,6 +479,15 @@ WGE_DATA/backups/20261211-150000-auto/
   - DB の容量を一時的に 2 倍使う（さくらのスタンダードは契約全体で 3GB）
   - 入れられないとき（容量・権限）は「自己試験の準備ができない」と同じ扱いにする（版の失敗にしない。updates.md §5 の今の決まり）
   - バックアップの中身のハッシュ（`Updates::backupDigest`。updates.md §6 の N1 の守り）は、jsonl の形では `tables/*.jsonl` を対象に含める（今の `wge.sqlite` の代わり）
+- **実装したこと（§6 の 6、2026-12-12、`feat/mysql-backups-20261212`）**：
+  - 形：`Backups` の `format`（`sqlite`／`jsonl`）。既定は、SQLite なら今のファイルの写し（挙動は変えない）、MySQL・MariaDB なら `tables/<表>.jsonl`。`manifest.json` には `format: "jsonl"`・表ごとの行数（`tables`）・SHA-256（`sha256`）・台帳の行（`ledger`：表と索引を作る SQLite の文）を書く。目録の版は書いていない
+  - 書き出し（`Backups::writeTables`）：列は `PRAGMA table_info` のもの（MySQL だけの列＝`rowid`・ハッシュの鍵・公開中のエディションの列は書かない）、行は主キーの順（主キーの無い `cron_runs` は `rowid` の順）。同じ行なら SQLite と MySQL で同じバイトになる。正しい UTF-8 でない値は `{"b64": …}`
+  - **写すときの一貫性は、層の書き込みの錠を取ったトランザクションの中で読む形にした**（書き手は、SQLite の写しのときと同じく待つ）。`START TRANSACTION WITH CONSISTENT SNAPSHOT` で書き手を止めない形は、層に読み取り専用の口が要るので、まだ入れていない
+  - 戻すとき：行の形のバックアップは、先に全部を読んで確かめる（`Backups::checkTables`：表ごとの行数と SHA-256、MySQL に入れるなら `b64` の値が無いこと）。そのあと、今の SQLite の写しの戻し方と同じく、1 つの書き込みのトランザクション・外部キーを切って、`RESTORED` の表を空にして入れ直し、時刻の過ぎた予約を落とす。表が無ければ、SQLite では書き出しの台帳の文で、MySQL では目録（Schema.php）の今の文で作る（MySQL のトランザクションの中では目録の文しか流せないため）
+  - **SQLite の写し（`wge.sqlite`）のバックアップは、今までどおり読める**。SQLite では今の `ATTACH` の道のまま。MySQL では、その写しを pdo_sqlite の別の接続で開いて、同じ戻し方で入れる
+  - `--db-export <フォルダ>`・`--db-import <フォルダ> [--replace]`（`standalone-entry.php`）：書き出しは全部の表（`NOT_COPIED` も。移し替えなので）。パスワードのハッシュ・鍵・セッションが入るので、フォルダは 0700・ファイルは 0600・`.htaccess` で拒否、公開のサイトの中と、空でないフォルダは断る。入れるときは全部を確かめてから 1 つのトランザクションで。入れ先の表にもう行があれば断る（`--replace` で置き換える）。監査の記録に `/command-line/db-export`・`db-import` を書く
+  - `NOT_YET` がある間、MySQL への `--db-import` は、試験の定数（`WGE_TEST_DATABASE`）のときしか通らない
+  - **見送ったもの**：更新の自己試験を使い捨ての前置きの表で回すこと、`Updates::backupDigest` を `tables/*.jsonl` に広げること。どちらも `Updates.php` で、並行の担当がその周りを直しているため。MySQL で版の更新を動かす前の条件（`NOT_YET` を外す前に要る）
 
 ### 4.3 版の更新での形の変更
 
@@ -537,7 +546,8 @@ WGE_DATA/backups/20261211-150000-auto/
 | 4 | `feat/mysql-layer-20261212`（2 の、main を取り込んだ origin のブランチから。2 がまだ main に無いため） | 目録に依らない部分を実装した（下）。表を作るのは §2.4 の「PR 4 の形」。入口は `settings.php` の MySQL を断ったまま（`Db::NOT_YET`） |
 | 3 | `feat/table-catalog-20261212`（main から） | 実装した（下）。入口は `settings.php` の MySQL を断ったまま（`Db::NOT_YET`。§6 の 5 のあとで外す） |
 | 5 | `feat/mysql-tests-20261212`（main から。PR #178、マージ済み）と `feat/mysql-backups-20261212` | 第 1 段・第 2 段・第 3 段（下）。CI の `mysql` の組で 9 つの試験を回す |
-| 6・7 | — | まだ |
+| 6 | `feat/mysql-backups-20261212` | バックアップの行の形、`--db-export`・`--db-import`（§4.2 の「実装したこと」）。更新の自己試験と `backupDigest` は見送り。試験 `test-db-rows.php`（新しい） |
+| 7 | — | まだ |
 
 - **§6 の 5 の第 1 段で入れたもの（2026-12-12）**：
   - `test-db-open.php`（新しいファイル。名前が `test` で始まるので、ソースを読む試験は拾わない）：`TestDb::open($dsn)`・`TestDb::connect($dsn)`・`TestDb::sqliteOnly($what)`
