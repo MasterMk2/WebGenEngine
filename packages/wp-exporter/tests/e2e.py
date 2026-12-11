@@ -11,20 +11,30 @@ thrown away, against the WordPress at --base only (any other request is refused 
   - who may not export (a visitor, an editor, a role with "export" but not "manage_options") reaches
     neither the screen, its requests, the download nor the marks, with the administrator's nonce or with
     their own (the test's mu-plugin gives it); a request without the nonce, or a GET, is refused;
-  - no nonce and no measuring address is anywhere in the zip (page links carry the address's query on).
+  - no nonce and no measuring address is anywhere in the zip (page links carry the address's query on),
+    not even where a site's script wrote the addresses into words, labels or links, percent-encoded or in
+    base64 (the review's second round);
+  - the frame is sent on to an address for one request, with nothing of the nonce; a measured page is
+    written with nothing of the measuring's arguments left in the request, as a visitor's from before
+    init, and not to be cached;
+  - the job's files on a server that does not read .htaccess, or does not run PHP, give nothing in the
+    clear;
+  - (--phase cleanup) the frame's cookie not sent back: no page measured; a file planted in a finished
+    job: the download refused.
 
 Usage: python -P e2e.py --base http://127.0.0.1:8792 --secrets <secrets.json> --out <folder> --mode latest
 Writes <folder>/results.json and <folder>/export.zip; exits 1 when something failed.
 """
 
 import argparse
+import base64
 import json
 import re
 import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
 from playwright.sync_api import sync_playwright
 
@@ -32,16 +42,53 @@ HERE = Path(__file__).resolve().parent
 
 
 def strip_marks(node):
-    """A box without its marks, and its links without the measuring's query (page links carry it on)."""
+    """A box without its marks, and its links without the measuring's query (page links carry it on);
+    without what the test's mu-plugin writes of the page's own address either (it differs)."""
     node = {k: v for k, v in node.items() if k != 'marks'}
     href = node.get('attrs', {}).get('href')
     if href and '?' in href:
         parts = urlsplit(href)
-        query = urlencode([(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k not in ('wge_measure', 'wge_nomarks', '_wpnonce')])
+        query = urlencode([(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k not in ('wge_measure', 'wge_nomarks', '_wpnonce', 'wge_frame')])
         node['attrs'] = dict(node['attrs'], href=urlunsplit(parts._replace(query=query)))
     if 'kids' in node:
-        node['kids'] = [strip_marks(k) for k in node['kids']]
+        node['kids'] = [strip_marks(k) for k in node['kids'] if not re.search(r'wge-test-(js|early)', k.get('cls') or '')]
     return node
+
+
+def variants(s, depth=0):
+    """A string as it is, percent-decoded again and again, and its base64 runs decoded (a site's script
+    can write an address in any of these)."""
+    out = [s]
+    cur = s
+    for _ in range(8):
+        nxt = unquote(cur)
+        if nxt == cur:
+            break
+        out.append(nxt)
+        cur = nxt
+    if depth < 2:
+        for v in list(out):
+            for m in re.finditer(r'[A-Za-z0-9+/_-]{16,}={0,2}', v):
+                t = m.group(0).replace('-', '+').replace('_', '/')
+                try:
+                    d = base64.b64decode(t + '=' * (-len(t) % 4)).decode('utf-8')
+                except (ValueError, UnicodeDecodeError):
+                    continue
+                out += variants(d, depth + 1)
+    return out
+
+
+def strings_of(v):
+    """Every string of a JSON value (its keys too)."""
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, dict):
+        for k, x in v.items():
+            yield k
+            yield from strings_of(x)
+    elif isinstance(v, list):
+        for x in v:
+            yield from strings_of(x)
 
 
 def marks_of(node, out=None):
@@ -133,6 +180,37 @@ def cleanup_phase(a, base):
         results['after_failure'] = jobs()
         check(results['after_failure'] == 0, f'job folders after a failed export: {results["after_failure"]}')
         admin.request.post(ajax, form={'action': 'wge_test', 'do': 'break', 'on': ''})
+
+        def done(tab):
+            tab.wait_for_function("document.getElementById('wge-progress').textContent.startsWith('エクスポートできませんでした') || !document.getElementById('wge-result').hidden", timeout=10 * 60 * 1000)
+            return tab.inner_text('#wge-result') if tab.is_visible('#wge-result') else tab.inner_text('#wge-progress')
+
+        # The review's second round: the frame's cookie not sent back (the mu-plugin drops it when asked):
+        # no page is measured, as the administrator or otherwise, and the screen says so.
+        admin.request.post(ajax, form={'action': 'wge_test', 'do': 'dropcookie', 'on': '1'})
+        page.goto(screen)
+        page.click('#wge-start')
+        said = done(page)
+        results['without_cookie'] = said.count('測定できませんでした')
+        check(results['without_cookie'] == 8, f'pages measured without the frame\'s cookie (8 must fail): {said[:300]}')
+        admin.request.post(ajax, form={'action': 'wge_test', 'do': 'dropcookie', 'on': ''})
+
+        # A file put in the finished job as the plugin never writes one: the download refuses the job (a
+        # page that says so) rather than leaving the file out of the zip.
+        page.goto(screen)
+        page.click('#wge-start')
+        done(page)
+        planted = admin.request.post(ajax, form={'action': 'wge_test', 'do': 'plant'}).json().get('planted', [])
+        got = {'download': False}
+        page.once('download', lambda d: got.__setitem__('download', True))
+        try:
+            with page.expect_navigation(timeout=30000):
+                page.click('#wge-download button')
+            said = page.inner_text('body')
+        except Exception:  # noqa: BLE001 - a download is no navigation: the wait runs out
+            said = ''
+        results['tampered'] = {'planted': planted, 'download': got['download'], 'said': said[:200]}
+        check(len(planted) == 1 and not got['download'] and 'zip ファイルを作成できませんでした' in said, f'a download of a job with a planted file: {results["tampered"]}')
 
         def measuring(tab):
             tab.goto(screen)
@@ -241,21 +319,28 @@ def main():
         check(exported, f'the export: {progress}')
         zip_path = out / 'export.zip'
         # The job's files, asked for by a visitor at their addresses on a server that does not read
-        # .htaccess, while the zip is ready and not yet downloaded (the temporary folder is wp-content/).
+        # .htaccess (PHP runs there), and at /raw/ (the same files served without PHP, as a server that
+        # does not run PHP in wp-content would), while the zip is ready and not yet downloaded (the
+        # temporary folder is wp-content/). What is given must hold nothing of the export in the clear.
         if alt and exported:
             files = admin.request.post(ajax, form={'action': 'wge_test', 'do': 'files'}).json()
             results['temp_base'] = files['base']
             check(len(files['urls']) > 0, f'the jobs are under the site ({files["base"]}), so their addresses can be asked for')
             pre = browser.new_context()
             guard(pre)
+            clear = (b'@example.com', b'<rss', b'<?xml', b'"version"', b'"format"', b'"step"', b'"files"', b'"body"', b'"items"', b'"menus"', b'"areas"', b'"pages"', b'"home"')
             exposed = []
+            asked = 0
             for u in files['urls']:
-                r = pre.request.get(alt + u[len(base):], max_redirects=0)
-                body = r.body()
-                if r.status == 200 and len(body) > 0:
-                    exposed.append(f'{u[len(base):]}: {len(body)} bytes')
-            results['direct'] = {'asked': len(files['urls']), 'exposed': exposed}
-            check(exposed == [], f'what a server without .htaccess gives of the job\'s files: {exposed}')
+                path = u[len(base):]
+                for where in (alt + path, alt + '/raw/' + path.split('/wp-content/', 1)[-1]):
+                    asked += 1
+                    r = pre.request.get(where, max_redirects=0)
+                    body = r.body()
+                    if r.status == 200 and any(w in body for w in clear):
+                        exposed.append(f'{where[len(alt):]}: {len(body)} bytes')
+            results['direct'] = {'asked': asked, 'exposed': exposed}
+            check(exposed == [], f'what a server without .htaccess, or without PHP, gives of the job\'s files in the clear: {exposed[:8]}')
             pre.close()
         if exported:
             results['result_text'] = page.inner_text('#wge-result')
@@ -279,6 +364,7 @@ def main():
             in_pages = (b'security=', b'my_nonce', b'wp-login.php', b'/wp-admin/')
             leaks = []
             kept_link = False
+            script_ran = False
             for f in (out / 'extracted').rglob('*'):
                 if f.is_file():
                     data = f.read_bytes()
@@ -287,23 +373,75 @@ def main():
                     if name.startswith('pages/'):
                         leaks += [f'{name}: {w.decode()}' for w in in_pages if w in data]
                         kept_link = kept_link or b'wge_fav=1' in data
+                        script_ran = script_ran or b'here-share-b64' in data
+                        # Any string of the page (words, labels, every attribute), percent-decoded and
+                        # base64-decoded: the site's script copies the addresses so (the mu-plugin).
+                        hidden = set()
+                        for s in strings_of(json.loads(data)):
+                            for v in variants(s):
+                                hidden.update(w for w in ('wge_measure', '_wpnonce', own['measure']) if w in v)
+                        leaks += [f'{name}: {w} (decoded)' for w in sorted(hidden)]
             check(leaks == [], f'nonces, admin addresses or settings not for showing in the zip: {leaks[:12]}')
+            check(script_ran, 'the test\'s site script ran in the measured pages')
             # The link with arguments named like nonces is kept, without them (mu-plugin, "favourite").
             check(kept_link, 'a link of this site with nonce-like arguments is kept without them')
             # The server's side alone, before the screen's clean(): a measured page is written as a visitor
             # sees it (none of the links the mu-plugin writes for a signed-in user) and without the
             # measuring's arguments (a list's page links carry the address's query on). The links the
             # mu-plugin keeps from before the plugin takes the arguments out are left aside.
+            # The review's second round: the frame is sent on to an address without the nonce (so that the
+            # page's own address, which its scripts read, has none); the server holds nothing of the
+            # measuring's arguments when it writes the page (any value of the request: REDIRECT_QUERY_STRING,
+            # the cookie's header...); the user is a visitor before init already; the page is not to be
+            # kept by any cache.
             raw_bad = []
             for m in summary.get('measured', []):
                 if m.get('width') != 1280 or not m.get('url'):
                     continue
                 u = m['url'] + ('&' if '?' in m['url'] else '?') + 'wge_measure=1&_wpnonce=' + own['measure']
-                html = admin.request.get(u).text()
+                r = admin.request.get(u)
+                html = r.text()
                 html = re.sub(r'<p class="wge-test-early">.*?</p>', '', html, flags=re.S)
-                raw_bad += [f'{m["page"]}: {w}' for w in ('wge-test-links', 'wge_measure', '_wpnonce', own['measure']) if w in html]
+                html = re.sub(r'<div class="wge-test-js".*?</div>', '', html, flags=re.S)
+                raw_bad += [f'{m["page"]}: {w}' for w in ('wge-test-links', 'wge-test-server-args', 'wge-test-early-user', 'wge-test-cache-missing', 'wge_measure', '_wpnonce', own['measure']) if w in html]
+                raw_bad += [f'{m["page"]}: {x}' for x in re.findall(r'<p class="wge-test-(?:server-args|early-user|cache-missing)">(.*?)</p>', r.text())]
+                if '<!-- wge:' not in html:
+                    raw_bad.append(f'{m["page"]}: no marks')
+                if own['measure'] in r.url or 'wge_measure' in r.url:
+                    raw_bad.append(f'{m["page"]}: the frame\'s address has the nonce ({r.url})')
+                cache = r.headers.get('cache-control', '')
+                if 'no-store' not in cache or 'private' not in cache:
+                    raw_bad.append(f'{m["page"]}: Cache-Control {cache}')
             results['raw_pages_bad'] = raw_bad
-            check(raw_bad == [], f'a measured page as the server writes it (before the screen\'s clean()): {raw_bad}')
+            check(raw_bad == [], f'a measured page as the server writes it (before the screen\'s clean()): {raw_bad[:16]}')
+            # The address the frame is sent on to is for one request: asked again, or with a mark the
+            # server did not give, it is refused to the administrator (never measured as them), and is an
+            # ordinary page to a visitor.
+            u = summary['measured'][0]['url']
+            u = u + ('&' if '?' in u else '?')
+            first = admin.request.get(u + 'wge_measure=1&_wpnonce=' + own['measure'], max_redirects=0)
+            to = urljoin(u, first.headers.get('location', '')) if first.headers.get('location') else ''
+            frame_bad = []
+            if first.status != 302 or 'wge_frame=' not in to or '_wpnonce' in to or 'wge_measure' in to:
+                frame_bad.append(f'the measuring address: {first.status} -> {to}')
+            else:
+                once = admin.request.get(to, max_redirects=0)
+                if once.status != 200 or '<!-- wge:' not in once.text():
+                    frame_bad.append(f'the frame\'s address, the first time: {once.status}')
+                again = admin.request.get(to, max_redirects=0)
+                if again.status != 403 or '<!-- wge:' in again.text() or 'wpadminbar' in again.text():
+                    frame_bad.append(f'the frame\'s address, again: {again.status}')
+            bogus = admin.request.get(u + 'wge_frame=0123456789abcdef', max_redirects=0)
+            if bogus.status != 403 or '<!-- wge:' in bogus.text():
+                frame_bad.append(f'a frame\'s address the server did not give, to the administrator: {bogus.status}')
+            stranger = browser.new_context()
+            guard(stranger)
+            r = stranger.request.get(u + 'wge_frame=0123456789abcdef', max_redirects=0)
+            if r.status != 200 or '<!-- wge:' in r.text():
+                frame_bad.append(f'a frame\'s address the server did not give, to a visitor: {r.status}')
+            stranger.close()
+            results['frame_bad'] = frame_bad
+            check(frame_bad == [], f'the frame\'s address: {frame_bad}')
             # A menu item whose address is of a scheme that runs (seed.php) is written without it.
             menus = json.loads((out / 'extracted' / 'site' / 'menus.json').read_text(encoding='utf-8'))
             scripted = [it for m in menus.get('menus', []) for it in m.get('items', []) if it.get('title') == 'スクリプト']

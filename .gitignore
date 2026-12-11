@@ -11,6 +11,8 @@ node_modules/
 vendor/
 dist/
 /wge-install.php
+# Python's caches (they hold the path of the file they were made from)
+__pycache__/
 
 # Local settings and secrets
 .env
