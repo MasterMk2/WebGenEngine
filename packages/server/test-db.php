@@ -204,14 +204,19 @@ check(str_contains((string) thrown(static fn () => Db::open($tmp, ['driver' => '
 $kit = $tmp . '-kit';
 mkdir($kit . '/site', 0777, true);
 file_put_contents($kit . '/settings.php', "<?php\nreturn ['siteDir' => __DIR__ . '/site', 'data' => 'data', 'database' => " . var_export($good, true) . "];\n");
-$entry = 'define("WGE_HOME", ' . var_export($kit, true) . '); require ' . var_export(__DIR__ . '/standalone-entry.php', true) . ';';
-$proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-r', $entry, '--', '--rebuild'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, array_diff_key(getenv(), ['WGE_DATA' => 1, 'WGE_SITE_DIR' => 1]));
-fclose($pipes[0]);
-stream_get_contents($pipes[1]);
-$said = (string) stream_get_contents($pipes[2]);
-$code = proc_close($proc);
-check($code === 1 && str_contains($said, Db::NOT_YET) && !str_contains($said, 'change-me') && !is_dir($kit . '/data'), 'the entry refuses MySQL\'s settings written right, until the tests run whole on MySQL (Db::NOT_YET), making nothing: ' . trim($said));
+// The tests' constant (WGE_TEST_DATABASE, test-db-open.php) does not let settings.php's by: with
+// WGE_HOME it is not read at all.
+foreach (['' => 'settings.php\'s', 'define("WGE_TEST_DATABASE", ' . var_export($good, true) . '); ' => 'settings.php\'s, the tests\' constant defined too,'] as $before => $what) {
+    $entry = $before . 'define("WGE_HOME", ' . var_export($kit, true) . '); require ' . var_export(__DIR__ . '/standalone-entry.php', true) . ';';
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-r', $entry, '--', '--rebuild'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, array_diff_key(getenv(), ['WGE_DATA' => 1, 'WGE_SITE_DIR' => 1]));
+    fclose($pipes[0]);
+    stream_get_contents($pipes[1]);
+    $said = (string) stream_get_contents($pipes[2]);
+    $code = proc_close($proc);
+    check($code === 1 && str_contains($said, Db::NOT_YET) && !str_contains($said, 'change-me') && !is_dir($kit . '/data'), "the entry refuses MySQL's settings written right ({$what}), until it is decided (Db::NOT_YET), making nothing: " . trim($said));
+}
 removeTree($kit);
+check(str_contains((string) file_get_contents(__DIR__ . '/standalone-entry.php'), "\$testDatabase = \$home === null && defined('WGE_TEST_DATABASE')"), 'the entry reads the tests\' constant only without WGE_HOME (a server\'s index.php defines WGE_HOME)');
 // The layer needs its catalog: the entry reads both, and a rental server's files have both (the
 // entry's refusal above comes first, so nothing else would show one missing).
 $entryText = (string) file_get_contents(__DIR__ . '/standalone-entry.php');
@@ -701,6 +706,21 @@ if (!is_string($given) || $given === '') {
     $db->exec("INSERT INTO t_editions (id, state) VALUES ('a', 'live'), ('b', 'preparing'), ('c', 'preparing')");
     check(thrown(static fn () => $db->exec("UPDATE t_editions SET state = 'live' WHERE id = 'b'")) !== null, 'one live edition: a second one is refused');
     check(thrown(static fn () => $db->exec("UPDATE t_editions SET state = 'bad' WHERE id = 'b'")) !== null, 'CHECK holds');
+
+    // The entry on this server, as the tests run it (TestDb::entryArgs): the constant
+    // WGE_TEST_DATABASE defined before it is read, in the environment's mode. It opens this prefix
+    // and makes no wge.sqlite.
+    $entryData = $tmp . '-entry';
+    mkdir($entryData, 0777, true);
+    $prepend = $tmp . '-entry.php';
+    file_put_contents($prepend, "<?php\ndefine('WGE_TEST_DATABASE', " . var_export($settings, true) . ");\n");
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-d', 'auto_prepend_file=' . $prepend, __DIR__ . '/standalone-entry.php', '--rebuild'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['WGE_DATA' => $entryData] + array_diff_key(getenv(), ['WGE_DATA' => 1, 'WGE_SITE_DIR' => 1]));
+    fclose($pipes[0]);
+    $said = (string) stream_get_contents($pipes[1]) . (string) stream_get_contents($pipes[2]);
+    $code = proc_close($proc);
+    check($code === 0 && str_contains($said, 'wrote') && !is_file($entryData . '/wge.sqlite'), 'the entry with the tests\' constant: on this server, no wge.sqlite made: ' . trim($said));
+    unlink($prepend);
+    removeTree($entryData);
 
     // Away with this run's tables.
     $other = null;

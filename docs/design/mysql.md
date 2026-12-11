@@ -536,7 +536,7 @@ WGE_DATA/backups/20261211-150000-auto/
 | 2 | `feat/db-open-20261212`（1 のブランチから） | 実装した。`Db`（`Db::connect` と `Db::open`）を `PageStore.php` に置き、WebGenEngine が PDO を作る所をすべてそこに寄せた：`PageStore::openDatabase`・入口 3 つ（`standalone-entry.php`・`trusted-front.php`・`router.php`）・`Editions.php`（新しいエディション）・`Backups.php`（写しの 3 か所）。`busy_timeout` は `Db::open` が入れる（今までどおり、入口 2 つは 5 秒、開発用の `router.php` と新しいエディションは入れない）。`settings.php` の `database` は、null か無いときだけ通し、MySQL を名指しすると「この版では使えません」で止める（何も作らない）。試験は `test-standalone.php` に 3 件 |
 | 4 | `feat/mysql-layer-20261212`（2 の、main を取り込んだ origin のブランチから。2 がまだ main に無いため） | 目録に依らない部分を実装した（下）。表を作るのは §2.4 の「PR 4 の形」。入口は `settings.php` の MySQL を断ったまま（`Db::NOT_YET`） |
 | 3 | `feat/table-catalog-20261212`（main から） | 実装した（下）。入口は `settings.php` の MySQL を断ったまま（`Db::NOT_YET`。§6 の 5 のあとで外す） |
-| 5 | `feat/mysql-tests-20261212`（main から） | 第 1 段（下）。入口を子のプロセスで動かさない 5 つの試験を、CI の `mysql` の組でも回す。入口を動かす試験は、入口の判断待ち（下） |
+| 5 | `feat/mysql-tests-20261212`（main から。PR #178） | 第 1 段・第 2 段（下）。CI の `mysql` の組で 7 つの試験を回す |
 | 6・7 | — | まだ |
 
 - **§6 の 5 の第 1 段で入れたもの（2026-12-12）**：
@@ -548,12 +548,22 @@ WGE_DATA/backups/20261211-150000-auto/
   - 載せた試験（CI の `mysql` の組。小さい順、最後に `test.php`）：`test-notfound.php`・`test-redirects.php`・`test-media.php`・`test-taxonomy.php`・`test.php`。開き方を `TestDb` に寄せた（`PageStore::openDatabase` の 79 か所と、古い版の表を手で作る 2 か所の `new PDO`）。ほかの試験の `new PDO`・`openDatabase` は、並行の作業と重ならないよう、載せるときに寄せる
   - MySQL で飛ばす確かめ（`TestDb::sqliteOnly`）：古い版の表を手で作る確かめ 2 つ（`test.php`。MySQL では目録が今の版の形で作るため）、バックアップと復元 3 つ（`test.php`・`test-taxonomy.php`・`test-media.php`。バックアップは SQLite のファイルの写しで、MySQL の形は §6 の 6）。`test-media.php` の「台帳の差は `media` とその鍵の索引」は、MySQL では `media` だけ（SQLite だけが鍵の索引を台帳に持つ）
   - 載せていない試験と理由：
-    - 入口（`standalone-entry.php`）を子のプロセスで動かす試験（`test-standalone`・`test-operations`・`test-update`・`test-forms`・`test-mail`・`test-wp-import`・`test-design`・`test-analytics`・`test-tag-manager`・`test-security`・`test-passkeys` など）：入口は `settings.php` の `database` を `Db::NOT_YET` で断る。試験のために通す道（環境変数・定数）は、`NOT_YET` をどうするかの判断の一部なので入れていない。子が SQLite に書き、親が MySQL を読む食い違いにもなる
+    - 入口（`standalone-entry.php`）を子のプロセスで動かす試験（`test-standalone`・`test-operations`・`test-update`・`test-forms`・`test-mail`・`test-wp-import`・`test-design`・`test-analytics`・`test-tag-manager`・`test-security`・`test-passkeys` など）：入口は `settings.php` の `database` を `Db::NOT_YET` で断る。試験のために通す道（環境変数・定数）は、`NOT_YET` をどうするかの判断の一部なので入れていない。子が SQLite に書き、親が MySQL を読む食い違いにもなる（第 2 段で、持ち主の判断 (b) の定数により `test-standalone`・`test-wp-import` を載せた。下）
     - エディション（`test-editions`・`test-switch`・`test-editions-admin`・`test-edition-visibility`）：範囲の外（§3.5）
     - `test-site-source`・`test-theme-parts`：入口を読む所と、SQLite のファイルを読む所がある。第 2 段で見る
     - `test-review.php`：CI の一覧に無い（今の CI でも回っていない）ので触っていない
   - CI の `mysql` の組は 1 つのステップで全部を回し、落ちたファイルを最後にまとめて返す（1 つ落ちても残りを回す）。ファイルごとの秒を出す
   - 手元の確かめで見つけて直したもの（§8.8）：台帳の列 `sql` が予約語（層が引用符で囲む）、別名の無い派生表 2 つ（`Api.php`・`FormRules.php`。MariaDB で構文の誤り）、`Redirects::add` の同じ表の副問い合わせ（MySQL では 1093 になりうる。未確認）。どれも SQLite の答えは変わらない
+- **第 1 段の CI（run 48823220277、4 つの組とも同じ）**：`test-db` 209・`test-notfound` 86・`test-media` 80（飛ばした 1）・`test.php` 1,966（飛ばした 3）が通った。MySQL 8.4 で `test.php` 29 秒（開くのに 12.4 秒、前置き 38 個）、`test-taxonomy` 12 秒。MariaDB 10.5 で 14 秒・9 秒。`test-redirects`・`test-taxonomy` は WordPress の取り込みで落ちた（下）
+- **第 2 段（2026-12-12）**：
+  - 取り込みの落ちた理由：`Api::inOneWrite` と `Taxonomy::locked` は、自分の `BEGIN IMMEDIATE` が SQLite に「cannot start a transaction within a transaction」で断られることで、呼び手のトランザクションの中にいると知る（そのときはその一部として動く。`Taxonomy` は SAVEPOINT）。層の断りの文が違ったので、取り込みのトランザクションの中で落ちていた。層は SQLite と同じ文で断る（開いているトランザクションはそのまま続く）。コードの文を読むのはこの 2 か所だけ（grep）
+  - `TestDb::end()` は、試験が開いたまま残したトランザクションを、表を消す前に取り消し、その数を言う（落ちた試験が錠を持ったまま後片付けを待たせないため）
+  - 入口：**持ち主の判断は (b)**。入口を読む前に定数 `WGE_TEST_DATABASE` を定めたときだけ、`settings.php` を使わない形（`WGE_HOME` なし）で、その MySQL の設定を `Db::NOT_YET` を通して使う。`WGE_HOME` がある形（レンタルサーバーの `index.php`）では読まない。本番では誰も定めない。環境変数（案 a）は本番の環境でも通る道になるので選ばなかった
+  - `TestDb::entryArgs($dataDir)`：入口のコマンドに足す `-d auto_prepend_file=…`。その中で定数を、`$dataDir/wge.sqlite` のデータベースの前置きで定める。親の `TestDb::open('sqlite:' . $dataDir . '/wge.sqlite')` と同じ前置きになる（入口は MySQL ではファイルを作らないので、ファイルが一度もできていない間も同じ前置き）
+  - 載せた試験に足したもの：`test-wp-import.php`・`test-standalone.php`。MySQL で飛ばす確かめ：バックアップと復元（`test-wp-import` 3・`test-standalone` 1）、古い版の表を手で作る確かめ（`test-wp-import` 1）。`test-wp-import` の、メモリを測るために別の PHP で動かす所は、その中で SQLite のまま
+  - `test-db.php`：part 2 に、定数を定めても `WGE_HOME` があれば断ること、part 5 に、定数で入口が MySQL を使い `wge.sqlite` を作らないこと
+  - CI の `mysql` の組は、4 つの DB すべてで 7 つの試験を回す（第 1 段の時間から見積もって 1 つの組で数分。延びすぎたら、重いものを MariaDB 10.11 と MySQL 8.4 だけにする）
+  - まだ載せていない：`test-forms.php`（`PRAGMA query_only`、`trusted-front.php` を子のプロセスで動かす所、`type || ' ' || name` の連結＝MySQL では OR、バックアップの写しを開く所の手当てが要る）、`test-operations.php`（第 8 部から後がバックアップの写し。第 6 部の `--cron` が日ごとのバックアップを取る）
 
 - **§6 の 3 で入れたもの**：
   - `Schema.php`（新しいファイル。`tools/build-rental.php` の一覧と `standalone-entry.php` に、`MysqlDb.php` と並べて足した）：`Schema::TABLES`（49 表・63 文）、`digest()`（目録の版）、`has()`（目録の文か）

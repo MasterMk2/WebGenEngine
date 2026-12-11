@@ -9,8 +9,12 @@
 // tables:
 //   sqlite::memory:   a new, empty database: a prefix of this run whose connections are all gone,
 //                     emptied, or else a new prefix (MysqlDb makes the catalog's tables on it)
-//   sqlite:<file>     the database of that file: the same prefix while the file is there (the file
-//                     made, empty, as SQLite makes one); once it is gone, a new empty database
+//   sqlite:<file>     the database of that file: the same prefix while the file is there, or until
+//                     it has been there (the file made, empty, where its folder is, as SQLite makes
+//                     one); once it was there and is gone, a new empty database
+// standalone-entry.php run as a command with WGE_DATA=<folder> takes the database of
+// <folder>/wge.sqlite through TestDb::entryArgs: an auto_prepend_file that defines the constant
+// WGE_TEST_DATABASE, the entry's only way past Db::NOT_YET, which no server defines.
 // Emptied: the rows of the tables the code made (the ledger's), their numbering back to 1 (as
 // SQLite's INTEGER PRIMARY KEY once the rows are gone), the tables not in the catalog dropped, the
 // ledger emptied; the catalog's tables and its version kept. Every prefix of the run is dropped at
@@ -41,8 +45,10 @@ final class TestDb
     private static array $skipped = [];
     /** @var array<string, list<WeakReference<PDO>>> the connections made to each prefix of the run */
     private static array $users = [];
-    /** @var array<string, string> the prefix of each file's database, by the file's path */
+    /** @var array<string, array{prefix: string, seen: bool}> each file's database, by the file's path; seen: the file was there */
     private static array $files = [];
+    /** @var list<string> the auto_prepend_files of entryArgs(), taken away at the end */
+    private static array $prepends = [];
 
     /** Whether the tests run on MySQL or MariaDB (WGE_TEST_MYSQL). */
     public static function onMysql(): bool
@@ -76,6 +82,29 @@ final class TestDb
     public static function connect(string $dsn): PDO
     {
         return self::onMysql() ? self::mysql($dsn) : Db::connect($dsn);
+    }
+
+    /**
+     * What a command line that runs standalone-entry.php with WGE_DATA=$dataDir adds before the
+     * entry's path: nothing on SQLite; on MySQL, an auto_prepend_file that defines WGE_TEST_DATABASE
+     * as the server's settings with the prefix of $dataDir/wge.sqlite's database, the one
+     * TestDb::open('sqlite:' . $dataDir . '/wge.sqlite') opens (the entry's only way past
+     * Db::NOT_YET; standalone-entry.php).
+     *
+     * @return list<string>
+     */
+    public static function entryArgs(string $dataDir): array
+    {
+        if (!self::onMysql()) {
+            return [];
+        }
+        $prefix = self::prefixOfFile($dataDir . '/wge.sqlite');
+        $file = sys_get_temp_dir() . '/wge-test-db-' . self::$run . '-' . $prefix . 'entry.php';
+        if (!is_file($file)) {
+            file_put_contents($file, "<?php\ndefine('WGE_TEST_DATABASE', " . var_export(['prefix' => $prefix] + self::$settings, true) . ");\n");
+            self::$prepends[] = $file;
+        }
+        return ['-d', 'auto_prepend_file=' . $file];
     }
 
     /**
@@ -136,6 +165,9 @@ final class TestDb
         } catch (\Throwable $e) {
             $left[] = $e->getMessage();
         }
+        foreach (self::$prepends as $file) {
+            @unlink($file);
+        }
         $skipped = array_sum(self::$skipped);
         printf("  mysql: %s; prefixes made %d, emptied for reuse %d; tables dropped %d; %.1f s opening; checks of SQLite's own skipped: %d%s\n",
             self::$server, self::$made, self::$emptied, $dropped, self::$seconds, $skipped,
@@ -151,16 +183,7 @@ final class TestDb
         if ($dsn === 'sqlite::memory:') {
             $prefix = self::free() ?? self::newPrefix();
         } elseif (str_starts_with($dsn, 'sqlite:')) {
-            $path = substr($dsn, strlen('sqlite:'));
-            $prefix = is_file($path) ? (self::$files[$path] ?? null) : null;
-            if ($prefix === null) {
-                if (is_file($path)) {
-                    throw new RuntimeException("a SQLite file this run did not make, which MySQL cannot read ({$path}): read it inside TestDb::sqliteOnly");
-                }
-                $prefix = self::free() ?? self::newPrefix();
-                self::$files[$path] = $prefix;
-                touch($path);
-            }
+            $prefix = self::prefixOfFile(substr($dsn, strlen('sqlite:')));
         } else {
             throw new InvalidArgumentException('not a DSN of SQLite: ' . $dsn);
         }
@@ -171,7 +194,30 @@ final class TestDb
         return $db;
     }
 
-    /** A prefix of the run no connection uses (nor a file there), emptied; or null. */
+    /**
+     * The prefix of a file's database: the same while the file is there, and while it has not been
+     * there yet (an entry run on MySQL makes none, nor the folder at first); once it was there and is
+     * gone, a new empty one. The file is made, empty, where its folder is, as SQLite makes one.
+     */
+    private static function prefixOfFile(string $path): string
+    {
+        $known = self::$files[$path] ?? null;
+        if ($known !== null && (is_file($path) || !$known['seen'])) {
+            $prefix = $known['prefix'];
+        } else {
+            if ($known === null && is_file($path)) {
+                throw new RuntimeException("a SQLite file this run did not make, which MySQL cannot read ({$path}): read it inside TestDb::sqliteOnly");
+            }
+            $prefix = self::free() ?? self::newPrefix();
+        }
+        if (!is_file($path) && is_dir(dirname($path))) {
+            touch($path);
+        }
+        self::$files[$path] = ['prefix' => $prefix, 'seen' => is_file($path)];
+        return $prefix;
+    }
+
+    /** A prefix of the run no connection uses (nor a file's database), emptied; or null. */
     private static function free(): ?string
     {
         gc_collect_cycles();
@@ -179,9 +225,15 @@ final class TestDb
             if (array_filter($users, static fn (WeakReference $u): bool => $u->get() !== null) !== []) {
                 continue;
             }
-            $path = array_search($prefix, self::$files, true);
-            if ($path !== false) {
-                if (is_file($path)) {
+            $path = null;
+            foreach (self::$files as $file => $of) {
+                if ($of['prefix'] === $prefix) {
+                    $path = $file;
+                    break;
+                }
+            }
+            if ($path !== null) {
+                if (is_file($path) || !self::$files[$path]['seen']) {
                     continue;
                 }
                 unset(self::$files[$path]);
@@ -202,11 +254,19 @@ final class TestDb
         return $prefix;
     }
 
-    /** The rows of the tables the code made gone, their numbering from 1, the ledger empty. */
+    /**
+     * The rows of the tables the code made gone, their numbering from 1, the ledger empty. A prefix
+     * never opened (entryArgs() gave it to an entry that did not run) has no tables: nothing to do.
+     */
     private static function empty(string $prefix): void
     {
         $admin = self::admin();
         $admin->exec('SET FOREIGN_KEY_CHECKS = 0');
+        $ledger = $admin->prepare('SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?');
+        $ledger->execute([$prefix . '_master']);
+        if ((int) $ledger->fetchColumn() === 0) {
+            return;
+        }
         foreach ($admin->query("SELECT name FROM `{$prefix}_master` WHERE type = 'table'")->fetchAll(PDO::FETCH_COLUMN) as $table) {
             if (!isset(Schema::TABLES[$table])) {
                 $admin->exec("DROP TABLE IF EXISTS `{$prefix}{$table}`");
