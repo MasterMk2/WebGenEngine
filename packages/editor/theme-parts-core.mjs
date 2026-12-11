@@ -4,11 +4,76 @@
 // not, what is sent to write, and what was done. The server converts and decides; these only put its
 // report in words (the notes' sentences are the server's own).
 
-/** The server's limits as the screen knows them before asking (GET says them too). */
-export const THEME_LIMITS = { files: 40, bytes: 1_000_000, total: 4_000_000 };
+/** The server's limits as the screen knows them before asking (GET says them too; theme-import.md §12.2). */
+export const THEME_LIMITS = { files: 300, bytes: 1_000_000, total: 4_000_000 };
 
-/** Each area in the screen's words. */
-export const AREA_WORDS = { header: 'ヘッダー', footer: 'フッター' };
+/** Each area in the screen's words (the layouts as wording.md §3.8 names them). */
+export const AREA_WORDS = { header: 'ヘッダー', footer: 'フッター', post: 'レイアウト（記事）', posts: 'レイアウト（記事一覧）', page: 'レイアウト（ページ）', front: 'レイアウト（トップ）' };
+
+/** The layouts, in the order the check lists them. */
+export const LAYOUT_AREAS = ['post', 'posts', 'page', 'front'];
+
+/** A part of the check in the screen's words: an area, or a part people make (a sidebar) with its name. */
+export const partWords = (part) => (part.area === 'part' ? `共通パーツ「${part.label ?? ''}」` : AREA_WORDS[part.area] ?? '');
+
+/** Whether the check speaks of layouts (a theme's templates were chosen). */
+export const hasLayouts = (report) => (report?.parts ?? []).some((p) => LAYOUT_AREAS.includes(p.area));
+
+/** A theme's folders the screen sends, and the files kept of each (theme-import.md §12.2). */
+const THEME_FOLDERS = { parts: '.html', 'block-template-parts': '.html', templates: '.html', 'block-templates': '.html', patterns: '.php' };
+
+/**
+ * The files of a theme's folder chosen whole that are sent (its parts, templates and patterns), each
+ * named with its folder as the server sorts them ("templates/single.html"), and how many are not.
+ * `list` are { name, path, size } (path: the File's webkitRelativePath).
+ */
+export function folderFiles(list) {
+  const picked = [];
+  let skipped = 0;
+  for (const f of list ?? []) {
+    const segments = String(f.path || f.name || '').split('/');
+    const base = segments[segments.length - 1];
+    const folder = segments.length >= 2 ? segments[segments.length - 2].toLowerCase() : '';
+    const ext = Object.hasOwn(THEME_FOLDERS, folder) ? THEME_FOLDERS[folder] : null;
+    if (ext !== null && base.toLowerCase().endsWith(ext)) picked.push({ file: f, name: `${folder}/${base}` });
+    else skipped++;
+  }
+  return { picked, skipped };
+}
+
+/** The site editor's templates and parts taken at most (theme-import.md §12.6). */
+export const SITE_EDITOR_MAX = 100;
+
+/**
+ * The site editor's templates and parts read from an export (`items`: { type, slug, status, theme, text }
+ * of its posts), as files sent with the theme's: published ones of the theme most of them are of, each
+ * slug once, SITE_EDITOR_MAX at most, each of a file's size at most. { files, theme, otherThemes }.
+ */
+export function siteEditorFiles(items, limits = THEME_LIMITS) {
+  const bytes = { ...THEME_LIMITS, ...(limits ?? {}) }.bytes;
+  const usable = (items ?? []).filter((it) => ['wp_template', 'wp_template_part'].includes(it?.type) && it.status === 'publish'
+    && /^[a-z0-9][a-z0-9_-]{0,99}$/.test(String(it.slug ?? '')) && typeof it.text === 'string' && new TextEncoder().encode(it.text).length <= bytes);
+  const counts = new Map();
+  for (const it of usable) counts.set(String(it.theme ?? ''), (counts.get(String(it.theme ?? '')) ?? 0) + 1);
+  const theme = [...counts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))[0]?.[0] ?? null;
+  const files = [];
+  const seen = new Set();
+  for (const it of usable) {
+    if (String(it.theme ?? '') !== theme) continue;
+    const name = `${it.type === 'wp_template' ? 'templates' : 'parts'}/${it.slug}.html`;
+    if (seen.has(name) || files.length >= SITE_EDITOR_MAX) continue;
+    seen.add(name);
+    files.push({ name, text: it.text, edited: true });
+  }
+  return { files, theme, otherThemes: usable.filter((it) => String(it.theme ?? '') !== theme).length };
+}
+
+/** What was taken of an export, one line. */
+export function siteEditorWords(taken) {
+  if (taken.files.length === 0) return 'エクスポートファイルに、サイトエディターで変更したテンプレート・パーツはありませんでした。';
+  const theme = taken.theme ? `（テーマ「${taken.theme}」）` : '';
+  return `サイトエディターで変更したテンプレート・パーツ ${taken.files.length} 個${theme}を、テーマのファイルより先に使います。${taken.otherThemes > 0 ? `ほかのテーマの ${taken.otherThemes} 個は使いません。` : ''}`;
+}
 
 /** The site's other languages, in the screen's words. */
 const LANG_WORDS = { en: '英語' };
@@ -29,13 +94,14 @@ export function themeFilesProblem(files, limits = THEME_LIMITS) {
   if (big) return `「${big.name}」は大きすぎます（1 つのファイルは ${sizeLabel(max.bytes)} まで）。`;
   const total = list.reduce((sum, f) => sum + f.size, 0);
   if (total > max.total) return `ファイルが大きすぎます（合わせて ${sizeLabel(max.total)} まで）。ヘッダー・フッターと、その中で使われているパーツとパターンだけを選択してください。`;
+  // (A theme's folder: its parts and templates, named with their folders.)
+  if (list.some((f) => /^(parts|templates|block-template-parts|block-templates)\/[^/]+\.html$/i.test(f.name))) return null;
   if (!list.some((f) => /\.html$/i.test(f.name))) return 'parts フォルダのヘッダー・フッター（header.html・footer.html などの .html）を選択してください。パターン（.php）だけでは作成できません。';
   return null;
 }
 
-/** What a site's part is now (GET's and the check's "now"), as one line. */
-export function nowWords(area, now) {
-  const name = AREA_WORDS[area];
+/** What a site's part is now (GET's and the check's "now"), as one line (`name`: a part's own words, partWords). */
+export function nowWords(area, now, name = AREA_WORDS[area]) {
   switch (now?.state) {
     case 'none': return `今の${name}：まだありません。`;
     case 'untouched': return `今の${name}：作成したときのまま（何も入力されていません）。`;
@@ -48,9 +114,9 @@ export function nowWords(area, now) {
 
 /** What the import does to a part, as the check says it (one line). */
 export function actionWords(part) {
-  const name = AREA_WORDS[part.area];
+  const name = partWords(part);
   switch (part.action) {
-    case 'none': return `${name}にするファイルを選択していないため、${name}は変更しません。`;
+    case 'none': return `${name}にする${LAYOUT_AREAS.includes(part.area) ? 'テンプレート' : 'ファイル'}を選択していないため、${name}は変更しません。`;
     case 'create': return `${name}の下書きを作成します（公開はしません）。`;
     case 'same': return `今の${name}の下書きと同じ内容のため、変更しません。`;
     case 'replace':
@@ -69,11 +135,14 @@ export const confirmNeeded = (report) => (report?.parts ?? []).filter((p) => p.a
  * someone wrote in confirmed (`confirmed`: a Set of part ids).
  */
 export function canImport(report, confirmed = new Set()) {
-  if (!report || !(report.counts?.write > 0)) return { ok: false, reason: '作成・変更するヘッダー・フッターがありません。' };
+  if (!report || !(report.counts?.write > 0)) return { ok: false, reason: `作成・変更するヘッダー・フッター${hasLayouts(report) ? '・レイアウト' : ''}がありません。` };
   const waiting = confirmNeeded(report).filter((p) => !confirmed.has(p.id));
-  if (waiting.length > 0) return { ok: false, reason: `${waiting.map((p) => AREA_WORDS[p.area]).join('と')}を置き換えるときは、「今の下書きを置き換える」を選択してください。` };
+  if (waiting.length > 0) return { ok: false, reason: `${joined(waiting.map(partWords))}を置き換えるときは、「今の下書きを置き換える」を選択してください。` };
   return { ok: true, reason: '' };
 }
+
+// Names joined as the screen says them: two with 「と」, more with 「・」.
+const joined = (names) => names.join(names.length > 2 ? '・' : 'と');
 
 /**
  * What is sent to write: the same files and choice of files as the check, each part to write with the
@@ -91,15 +160,17 @@ export function importBody(files, report, confirmed = new Set()) {
 export function themeSummary(report) {
   const files = report.files ?? [];
   const partsRead = files.filter((f) => f.kind === 'part').length;
+  const templates = files.filter((f) => f.kind === 'template').length;
   const patterns = files.filter((f) => f.kind === 'pattern').length;
   const ignored = files.filter((f) => f.kind === 'ignored').length;
-  const lines = [`パーツ ${partsRead} 個${patterns > 0 ? `・パターン ${patterns} 個` : ''}を読み込みました。${ignored > 0 ? `読み込まなかったファイルが ${ignored} 個あります（下の一覧）。` : ''}`];
+  const edited = files.filter((f) => f.edited === true).length;
+  const lines = [`パーツ ${partsRead} 個${templates > 0 ? `・テンプレート ${templates} 個` : ''}${patterns > 0 ? `・パターン ${patterns} 個` : ''}を読み込みました。${edited > 0 ? `そのうち ${edited} 個はサイトエディターで変更したものです。` : ''}${ignored > 0 ? `読み込まなかったファイルが ${ignored} 個あります（下の一覧）。` : ''}`];
   const parts = report.parts ?? [];
-  const named = (action) => parts.filter((p) => p.action === action).map((p) => AREA_WORDS[p.area]).join('と');
+  const named = (action) => joined(parts.filter((p) => p.action === action).map(partWords));
   const made = [];
   if (named('create') !== '') made.push(`${named('create')}の下書きを作成します。`);
   if (named('replace') !== '') made.push(`${named('replace')}の下書きを置き換えます。`);
-  lines.push(made.length > 0 ? `${made.join('')}公開はしません。` : '作成・変更するヘッダー・フッターはありません。');
+  lines.push(made.length > 0 ? `${made.join('')}公開はしません。` : `作成・変更するヘッダー・フッター${hasLayouts(report) ? '・レイアウト' : ''}はありません。`);
   // The pictures of what is written (a part the same as its draft has had its pictures already).
   const images = parts.filter((p) => p.action === 'create' || p.action === 'replace').reduce((n, p) => n + (p.imageCount ?? 0), 0);
   if (images > 0) lines.push(`画像 ${images} 枚は仮の写真になります。仮の写真のままでは公開できないので、エディタで差し替えてください。`);
@@ -113,20 +184,41 @@ export const ignoredLines = (report) => (report.files ?? []).filter((f) => f.kin
 /** The parts' files the admin may choose as the header or the footer. */
 export const partFiles = (report) => (report.files ?? []).filter((f) => f.kind === 'part').map((f) => f.name);
 
+/** The templates' files the admin may choose for a layout. */
+export const templateFiles = (report) => (report.files ?? []).filter((f) => f.kind === 'template').map((f) => f.name);
+
 /** The sources the preview shows (the converted header and footer; null where none is made). */
 export function previewSources(report) {
   const out = { header: null, footer: null };
   for (const p of report.parts ?? []) {
-    if (typeof p.source === 'string' && ['create', 'replace', 'same'].includes(p.action)) out[p.area] = p.source;
+    if (Object.hasOwn(out, p.area) && typeof p.source === 'string' && ['create', 'replace', 'same'].includes(p.action)) out[p.area] = p.source;
   }
   return out;
+}
+
+/**
+ * The check as the classic theme's preview takes a plan (classic-import-core.mjs previewParts): the
+ * drafts made (header, footer, each layout, the sidebars) and why a layout was not made.
+ */
+export function previewPlan(report) {
+  const drafts = { ...previewSources(report), post: null, posts: null, page: null, front: null, sidebars: [] };
+  const notMade = {};
+  for (const p of report.parts ?? []) {
+    const made = typeof p.source === 'string' && ['create', 'replace', 'same'].includes(p.action);
+    if (LAYOUT_AREAS.includes(p.area)) {
+      if (made) drafts[p.area] = p.source;
+      else notMade[p.area] = p.action === 'none' ? 'テンプレートを選択していません。' : p.message ?? '作成していません。';
+    } else if (p.area === 'part' && made) drafts.sidebars.push({ name: p.name, source: p.source });
+  }
+  return { drafts, notMade };
 }
 
 /** What the import did, one line for each part, and where to go next. */
 export function resultLines(answer) {
   const written = answer?.written ?? [];
-  if (written.length === 0) return ['ヘッダー・フッターは変更していません。'];
-  return written.map((w) => `${AREA_WORDS[w.area]}の下書きを${w.replaced ? '置き換えました' : '作成しました'}。`);
+  if (written.length === 0) return [`ヘッダー・フッター${hasLayouts(answer) ? '・レイアウト' : ''}は変更していません。`];
+  const byId = new Map((answer.parts ?? []).map((p) => [p.id, p]));
+  return written.map((w) => `${partWords(byId.get(w.id) ?? w)}の下書きを${w.replaced ? '置き換えました' : '作成しました'}。`);
 }
 
 /** A part's link in the editor. */
