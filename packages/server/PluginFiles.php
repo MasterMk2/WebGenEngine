@@ -113,10 +113,8 @@ final class PluginFiles
             return [400, ['ok' => false, 'reason' => 'bad-request']];
         }
         return $this->locked(function () use ($bytes, $expected): array {
-            // Judged again with the folders as they are now, holding the lock (the review of
+            // Judged again with the folders as they are now, holding the lock (locked(); the review of
             // 2026-12-11): another request may have added, updated or deleted one meanwhile.
-            $this->plugins->reread();
-            $this->api->pluginsRead();
             [$refused, $plan] = $this->plan($bytes);
             if ($refused !== null) {
                 return $refused;
@@ -465,8 +463,19 @@ final class PluginFiles
         if ($before === null) {
             unset($approvals[$id]);
         }
-        $tried = $this->plugins->resolve($approvals, [$id => $candidate]);
         $wasOn = in_array($id, array_column(array_filter($now['list'], static fn (array $r): bool => $r['state'] === 'on'), 'id'), true);
+        // One not on now never comes on by itself, nor keeps an approval while left off by a name taken
+        // (the second review, 2026-12-11): this one, not on and updated to a version that would be in a
+        // clash, is off, its approval forgotten; another approved and left off that this update would
+        // let come on (a name freed) is off too, its approval forgotten, and the check says which
+        // ("offToo"). Settled first: what the update would stop is judged as it would be then.
+        $forget = [];
+        if (!$wasOn && (array_column($this->plugins->resolve($approvals, [$id => $candidate])['list'], 'state', 'id')[$id] ?? null) === 'clash') {
+            unset($approvals[$id]);
+            $forget[] = $id;
+        }
+        [$tried, $others] = $this->plugins->comingOn($now, $approvals, [$id => $candidate], $id);
+        $forget = [...$forget, ...$others];
         $after = array_column($tried['list'], 'state', 'id')[$id] ?? 'off';
         $stopped = Plugins::stopped($now, $tried);
         $stopped = array_values(array_filter($stopped, static fn (array $s): bool => $s['id'] !== $id || $after === 'clash'));
@@ -475,6 +484,8 @@ final class PluginFiles
             $message = $s['id'] === $id ? "この版を入れると、このプラグインの名前がほかのものと重なって止まります（{$s['problem']['message']}）" : "この版を入れると、先に有効なプラグイン「{$s['name']}」が止まります（{$s['problem']['message']}）";
             return [[409, ['ok' => false, 'reason' => 'clash', 'problem' => ['key' => $s['problem']['key'], 'message' => $message], 'message' => $message . '。名前を変えた版を選択してください。']], null];
         }
+        $names = array_column($now['list'], 'name', 'id');
+        $offToo = array_map(static fn (string $one): array => ['id' => $one, 'name' => (string) ($names[$one] ?? $one)], $others);
         // Pages that lose a part: those served before that are not after (it waits, or has them no more).
         $servedBefore = array_keys(array_filter($now['parts'], static fn (array $p): bool => $p['plugin'] === $id));
         $servedAfter = array_keys(array_filter($tried['parts'], static fn (array $p): bool => $p['plugin'] === $id));
@@ -503,11 +514,13 @@ final class PluginFiles
             'after' => $after,
             'clashes' => $clashes,
             'stops' => $this->api->pagesUsingParts(array_map('strval', $gone)),
+            'offToo' => $offToo,
             'ignored' => $ignored,
         ];
-        $plan['hash'] = hash('sha256', json_encode([hash('sha256', $bytes), $write, $before === null ? null : [$before['manifest'], array_map(static fn (array $p): string => (string) ($p['sha256'] ?? ''), $before['parts'])], $approved, $wasOn, $after, $clashes, $plan['stops']], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        $plan['hash'] = hash('sha256', json_encode([hash('sha256', $bytes), $write, $before === null ? null : [$before['manifest'], array_map(static fn (array $p): string => (string) ($p['sha256'] ?? ''), $before['parts'])], $approved, $wasOn, $after, $clashes, $plan['stops'], $offToo], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
         $plan['parts'] = $parts;
         $plan['text'] = $text;
+        $plan['forget'] = $forget;
         return [null, $plan];
     }
 
@@ -564,7 +577,7 @@ final class PluginFiles
     /** What the admin is shown of a plan (never its bytes). */
     private static function said(array $plan): array
     {
-        return ['plan' => $plan['hash']] + array_intersect_key($plan, array_flip(['plugin', 'update', 'previous', 'after', 'clashes', 'stops', 'ignored']));
+        return ['plan' => $plan['hash']] + array_intersect_key($plan, array_flip(['plugin', 'update', 'previous', 'after', 'clashes', 'stops', 'offToo', 'ignored']));
     }
 
     /**
@@ -632,6 +645,10 @@ final class PluginFiles
         if (!$plan['update']) {
             $this->plugins->forget($plan['id']);
         }
+        // The approvals of those that would come on by themselves, or stay approved in a clash (plan()).
+        foreach ($plan['forget'] as $one) {
+            $this->plugins->forget($one);
+        }
         $this->plugins->reread();
         // One that was on (approved) is written with its new parts and pictures, or without them as it waits.
         if ($plan['update'] && $this->plugins->approvedFor($plan['id']) !== null) {
@@ -650,9 +667,7 @@ final class PluginFiles
     private function delete(string $id): array
     {
         return $this->locked(function () use ($id): array {
-            // Judged with the folders as they are now, holding the lock (the review of 2026-12-11).
-            $this->plugins->reread();
-            $this->api->pluginsRead();
+            // Judged with the folders as they are now, holding the lock (locked(); the review of 2026-12-11).
             if ($this->plugins->addedOne($id) === null) {
                 return [404, ['ok' => false, 'reason' => 'not-found']];
             }
@@ -675,8 +690,9 @@ final class PluginFiles
     }
 
     /**
-     * Runs $change holding plugins-added/.lock: one adding or deleting at a time (a second waits,
-     * then finds its plan changed). The folder is made here when it is not there yet.
+     * Runs $change holding plugins-added/.lock (Plugins::locked, as turning one on or off does): one
+     * change at a time (a second waits, then finds its plan changed), the folders read again first and
+     * what this request had of them forgotten. The folder is made here when it is not there yet.
      *
      * @param \Closure(): array{0: int, 1: array<string, mixed>} $change
      * @return array{0: int, 1: array<string, mixed>}
@@ -684,19 +700,14 @@ final class PluginFiles
     private function locked(\Closure $change): array
     {
         $added = (string) $this->plugins->addedDir();
+        $cannot = [500, ['ok' => false, 'reason' => 'storage', 'message' => self::MESSAGES['storage']]];
         if (is_link($added) || (file_exists($added) && !is_dir($added)) || (!is_dir($added) && !@mkdir($added, 0775, true))) {
-            return [500, ['ok' => false, 'reason' => 'storage', 'message' => self::MESSAGES['storage']]];
+            return $cannot;
         }
-        $lock = @fopen($added . '/.lock', 'c');
-        if ($lock === false || !flock($lock, LOCK_EX)) {
-            return [500, ['ok' => false, 'reason' => 'storage', 'message' => self::MESSAGES['storage']]];
-        }
-        try {
+        return $this->plugins->locked(function () use ($change): array {
+            $this->api->pluginsRead();
             return $change();
-        } finally {
-            flock($lock, LOCK_UN);
-            fclose($lock);
-        }
+        }, $cannot);
     }
 
     /** Removes a folder this made (and what is in it), never following a link out of it. */
