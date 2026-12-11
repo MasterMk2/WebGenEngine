@@ -341,7 +341,16 @@ final class DevSite
             $state = is_array($kept) ? $kept : ['version' => 0, 'fingerprint' => null, 'seeded' => false];
             $now = self::fingerprint($this->plugin);
             if ($now !== ($state['fingerprint'] ?? null)) {
-                $state = ['version' => (int) ($state['version'] ?? 0) + 1, 'fingerprint' => $now] + $this->readAgain((bool) ($state['seeded'] ?? false));
+                $seeded = (bool) ($state['seeded'] ?? false);
+                try {
+                    $read = $this->readAgain($seeded);
+                } catch (\Throwable $e) {
+                    // Said as the plugin's problem (and in the terminal), kept with this fingerprint: every request
+                    // after it is not stopped by it again; the next save tries again.
+                    error_log('plugin-dev: reading the plugin again stopped: ' . $e->getMessage());
+                    $read = ['ok' => false, 'name' => null, 'problem' => ['key' => '', 'message' => '読み直す途中で止まりました（' . str_replace(["\r", "\n"], ' ', $e->getMessage()) . '）。ファイルを保存し直すと、もう一度読みます'], 'notes' => [], 'seeded' => $seeded];
+                }
+                $state = ['version' => (int) ($state['version'] ?? 0) + 1, 'fingerprint' => $now] + $read;
                 file_put_contents($file . '.new', json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
                 rename($file . '.new', $file);
             }
@@ -430,7 +439,9 @@ final class DevSite
         $count = 0;
         $walk = static function (string $dir, string $prefix, int $depth) use (&$walk, $hash, &$count): void {
             $names = scandir($dir) ?: [];
-            sort($names, SORT_STRING);
+            // A folder's own files (and links) first, then the folders in it: what the server reads (plugin.json,
+            // the scripts, the parts, at the top) is always counted, whatever folders come before them by name.
+            usort($names, static fn (string $a, string $b): int => (is_dir("{$dir}/{$a}") && !is_link("{$dir}/{$a}")) <=> (is_dir("{$dir}/{$b}") && !is_link("{$dir}/{$b}")) ?: strcmp($a, $b));
             foreach ($names as $name) {
                 if ($name === '' || $name[0] === '.' || ++$count > FINGERPRINT_FILES) {
                     continue;

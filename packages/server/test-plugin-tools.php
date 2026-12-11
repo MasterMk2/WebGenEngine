@@ -1283,6 +1283,18 @@ try {
     }
     check($served === [], 'nothing outside what it serves: ' . implode(', ', $served));
     check($status()['version'] === 4, 'the refused requests read nothing again');
+    // A folder of many files before them by name (documents, examples): the plugin's own files are still
+    // watched (each folder's files first, then its folders; the fingerprint's limit is 2,000).
+    mkdir("{$dev}/plugins/hello/aaa-docs");
+    for ($i = 0; $i < 2100; $i++) {
+        file_put_contents("{$dev}/plugins/hello/aaa-docs/note{$i}.txt", "{$i}\n");
+    }
+    $fifth = $status();
+    file_put_contents($wge, str_replace('保存した新しい文', '大きなフォルダの後ろでも', (string) file_get_contents($wge)));
+    $sixth = $status();
+    [, , $html] = http($port, 'GET', '/site/index.html', $host);
+    check($fifth['version'] === 5 && $sixth['version'] === 6 && $sixth['ok'] === true && str_contains($html, '大きなフォルダの後ろでも'),
+        'a part saved after a folder of 2,100 files: still seen: ' . json_encode([$fifth['version'], $sixth['version']]));
 } finally {
     devStop($server);
 }
