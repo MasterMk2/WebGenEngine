@@ -90,7 +90,7 @@ final class AcfValue
                 $s = $one;
                 break;
             case 'other':
-                $s = self::labelIn($spec['map'] ?? null, $one);
+                $s = self::labelIn(self::labelsOf($spec), $one);
                 break;
             case 'html':
             case 'body':
@@ -132,7 +132,8 @@ final class AcfValue
                 return ['value' => '', 'notes' => [$url !== null ? ['code' => 'image', 'url' => $url] : ['code' => 'image']]];
             case 'select':
             case 'choices':
-                $s = implode('、', array_map(static fn (string $k): string => self::labelIn($spec['map'] ?? null, $k), self::listOf($raw, $notes)));
+                $labels = self::labelsOf($spec);
+                $s = implode('、', array_map(static fn (string $k): string => self::labelIn($labels, $k), self::listOf($raw, $notes)));
                 break;
             case 'bool':
                 if ($raw === true || $one === '1') {
@@ -339,15 +340,34 @@ final class AcfValue
         return $items;
     }
 
-    /** A choice's value's label: its key looked up in the pairs ([[key, label]]), or the key itself. */
-    private static function labelIn(mixed $map, string $key): string
+    /**
+     * A choice's labels by key, made once of its pairs ([[key, label]]): the first pair of a key wins,
+     * as the core's search (find) finds it; a pair without a label gives the key itself (null here).
+     * ImportData::read makes them of each spec's map, so a value of many keys is not a search each.
+     *
+     * @return array<string, ?string>
+     */
+    public static function labels(mixed $map): array
     {
+        $out = [];
         foreach (is_array($map) ? $map : [] as $p) {
-            if (is_array($p) && ($p[0] ?? null) === $key) {
-                return isset($p[1]) ? (string) self::scalar($p[1]) : $key;
+            if (is_array($p) && is_string($p[0] ?? null) && !array_key_exists($p[0], $out)) {
+                $out[$p[0]] = isset($p[1]) ? (string) self::scalar($p[1]) : null;
             }
         }
-        return $key;
+        return $out;
+    }
+
+    /** A spec's labels: those read made (its "labels"), or made of its map. */
+    private static function labelsOf(array $spec): array
+    {
+        return is_array($spec['labels'] ?? null) ? $spec['labels'] : self::labels($spec['map'] ?? null);
+    }
+
+    /** A choice's value's label: its key looked up in labels(), or the key itself. */
+    private static function labelIn(array $labels, string $key): string
+    {
+        return $labels[$key] ?? $key;
     }
 
     /** Whether $key may name a thing of $type (Data.php's isKeyOf). */
@@ -448,6 +468,12 @@ final class ImportData
     public const MAX_TABLE = 200;
     public const MAX_MAP = 1_000;
     public const MAX_VALUES = 50;
+    /**
+     * The choices' pairs of all the specs together (acf-core.mjs LIMITS.maps): decoded, a pair is some
+     * 20 times its JSON, and "acf" is held while the file is read (the review of D3b: 380,000 pairs in
+     * a body of 6 MB ran 128M out). Counted before the body is measured (countMaps).
+     */
+    public const MAX_MAPS = 20_000;
     /** The kinds of a field (Data.php), and those a table's may be (its cells are words; a picture is listed). */
     private const KINDS = ['text', 'longtext', 'choice', 'image', 'url', 'int', 'ref'];
     private const TABLE_KINDS = ['text', 'longtext', 'image'];
@@ -493,15 +519,27 @@ final class ImportData
     private const LISTED = 200;
     private const NOTES_LISTED = 10;
     private const IMAGES_LISTED = 5;
+    /**
+     * A picture's old address in a report, in characters at most (cut with "…"): one attachment's
+     * address (up to Wxr's 65,536 bytes) may be named by many fields of many items, each listed.
+     */
+    private const REPORTED_URL = 300;
+    /** The lines of a table's cell at most: the rest are its last line, joined by spaces (and said). */
+    private const CELL_LINES = 50;
     /** The comment before a post's table (§3.6). */
     private const TABLE_COMMENT = ' WordPress のカスタムフィールド（ACF） ';
-    /** What a list's page is remembered by (wp_import_items' source): the old site and the post type after it. */
-    private const LIST_SOURCE = 'wge-acf-list:';
+    /**
+     * What a list's page is remembered by (wp_import_items' source): the old site and the post type
+     * after it. An item whose guid begins with it is a duplicate, never taken in (WpImport, things()):
+     * the record of a guid is the list page's alone.
+     */
+    public const LIST_SOURCE = 'wge-acf-list:';
 
     /** What is said, by kind: a page's notes (acf-table, acf-value, acf-table-left) and the refusals. */
     public const MESSAGES = [
         'acf-table' => 'WordPress のカスタムフィールド（ACF）の値を、本文の最後に表として追加しました。',
         'acf-table-left' => 'WordPress のカスタムフィールド（ACF）の値の表を追加すると大きすぎるため、表は追加していません。',
+        'acf-lines' => 'カスタムフィールド（ACF）の値の行が多いため、表では 50 行目から後を 1 行にまとめました。',
         'acf-value' => 'カスタムフィールド（ACF）の値に、移せないものがあります。',
         'no-pages' => 'このサイトはブログだけです。サイトの設定で、サイトの形を「ホームページとブログ」にすると、データの種類を作成できます。',
         'no-pages-published' => 'このサイト（ブログだけ）では、データの種類を作成できません。',
@@ -519,6 +557,8 @@ final class ImportData
     private array $posts = [];
     /** @var array<string, string> attachments' addresses, by id */
     private array $files = [];
+    /** @var array<string, string> a long address as a report lists it (shown()), made once */
+    private array $cut = [];
     /** @var array<string, string> terms' names, by id */
     private array $terms = [];
     /** @var list<array<string, mixed>> each type sent, with whether it is taken and the type it is checked against */
@@ -583,7 +623,7 @@ final class ImportData
             return null;
         }
         $wrong = static function (string $where): never {
-            throw new ImportRefused(422, 'import-invalid', 'ACF のフィールドのデータの内容が正しくありません。エクスポートファイルを選択し直してから、もう一度インポートしてください（詳細: ' . $where . '）。', ['code' => 'acf']);
+            self::refuse($where);
         };
         if (!self::isMap($acf) || array_diff(array_keys($acf), ['v', 'types', 'posts', 'pages']) !== []) {
             $wrong('acf');
@@ -624,12 +664,18 @@ final class ImportData
                 $wrong($at . '.fields');
             }
             $names = [];
+            $keys = [];
             foreach ($t['fields'] as $j => $f) {
                 self::spec($f, "{$at}.fields[{$j}]", false, $wrong);
                 if (isset($names[$f['name']])) {
                     $wrong("{$at}.fields[{$j}].name");
                 }
+                // One spec a field key in a list (the core makes no other): never one value read many times.
+                if (isset($f['key']) && isset($keys[$f['key']])) {
+                    $wrong("{$at}.fields[{$j}].key");
+                }
                 $names[$f['name']] = true;
+                $keys[$f['key'] ?? ''] = true;
             }
             $title = $t['fields'][0];
             if ($title['name'] !== 'title' || $title['from'] !== 'title' || $title['kind'] !== 'text') {
@@ -640,10 +686,26 @@ final class ImportData
             $types[] = $t;
         }
         foreach (['posts', 'pages'] as $k) {
+            $keys = [];
             foreach ($acf[$k] as $j => $f) {
                 self::spec($f, "acf.{$k}[{$j}]", true, $wrong);
+                if (isset($f['key']) && isset($keys[$f['key']])) {
+                    $wrong("acf.{$k}[{$j}].key");
+                }
+                $keys[$f['key'] ?? ''] = true;
             }
         }
+        // A ref points to the things of the type whose post type it names (the core's: "to" is that
+        // type's id): never a type's id with another's post type (its things would be named otherwise).
+        $byCpt = array_column($types, 'id', 'cpt');
+        foreach ($types as $i => $t) {
+            foreach ($t['fields'] as $j => $f) {
+                if ($f['kind'] === 'ref' && ($byCpt[$f['target']] ?? null) !== $f['to']) {
+                    $wrong("acf.types[{$i}].fields[{$j}].target");
+                }
+            }
+        }
+        self::countMaps($acf);
         // The types as a declaration of their own specs: what the check holds the things to while
         // the types are not saved (§3.7), and a ref to a type not sent refused here.
         $declaration = ['version' => 1, 'types' => array_map(static fn (array $t): array => [
@@ -661,7 +723,46 @@ final class ImportData
                 $wrong('acf.' . $e->key);
             }
         }
-        return ['types' => $types, 'posts' => $acf['posts'], 'pages' => $acf['pages'], 'derived' => $derived];
+        // Each choice's pairs as a table of labels, made once (AcfValue::labels): a value of many keys is
+        // then no search each, and the pairs read are let go.
+        $labelled = static fn (array $specs): array => array_map(static fn (array $f): array => isset($f['map']) ? ['labels' => AcfValue::labels($f['map'])] + array_diff_key($f, ['map' => true]) : $f, $specs);
+        foreach ($types as $i => $t) {
+            $types[$i]['fields'] = $labelled($t['fields']);
+        }
+        return ['types' => $types, 'posts' => $labelled($acf['posts']), 'pages' => $labelled($acf['pages']), 'derived' => $derived];
+    }
+
+    /**
+     * The choices' pairs of what is sent, counted in the order the core counts them (the types'
+     * fields, the posts', the pages'): past MAX_MAPS refused (422, saying the spec where they pass
+     * it). Of anything sent: WpImport counts them before the body is measured (as JSON again).
+     */
+    public static function countMaps(mixed $acf): void
+    {
+        if (!is_array($acf)) {
+            return;
+        }
+        $lists = [];
+        foreach (is_array($acf['types'] ?? null) ? $acf['types'] : [] as $i => $t) {
+            $lists["acf.types[{$i}].fields"] = is_array($t) && is_array($t['fields'] ?? null) ? $t['fields'] : [];
+        }
+        $lists['acf.posts'] = is_array($acf['posts'] ?? null) ? $acf['posts'] : [];
+        $lists['acf.pages'] = is_array($acf['pages'] ?? null) ? $acf['pages'] : [];
+        $pairs = 0;
+        foreach ($lists as $at => $specs) {
+            foreach ($specs as $j => $f) {
+                $pairs += is_array($f) && is_array($f['map'] ?? null) ? count($f['map']) : 0;
+                if ($pairs > self::MAX_MAPS) {
+                    self::refuse("{$at}[{$j}].map");
+                }
+            }
+        }
+    }
+
+    /** "acf" refused as not of its form: 422, code "acf", saying where. */
+    private static function refuse(string $where): never
+    {
+        throw new ImportRefused(422, 'import-invalid', 'ACF のフィールドのデータの内容が正しくありません。エクスポートファイルを選択し直してから、もう一度インポートしてください（詳細: ' . $where . '）。', ['code' => 'acf']);
     }
 
     /** One spec (a field's, or a table's row's) checked; refused by $wrong, saying where. */
@@ -920,17 +1021,27 @@ final class ImportData
      * old address listed. Null when the item has no value to show. Notes as a page's (kind, message,
      * detail, near).
      *
+     * Its parts are counted as they are made (as SourceFormat counts a page's: elements and comments,
+     * not words): past $most (the elements of a page at this memory, WpContent::elementsFor) or the
+     * format's own limit, the table is not made (acf-table-left), the values still read for their
+     * pictures. A cell has CELL_LINES lines at most.
+     *
      * @return array{nodes: list<array<string, mixed>>, notes: list<array<string, string>>, images: list<array<string, string>>}|null
      */
-    public function table(array $it, string $kind): ?array
+    public function table(array $it, string $kind, int $most = PHP_INT_MAX): ?array
     {
         $specs = $kind === 'post' ? $this->acf['posts'] : $this->acf['pages'];
         if ($specs === []) {
             return null;
         }
+        $most = min($most, (int) $this->format->schema()['limits']['nodes']);
         $rows = [];
         $images = [];
         $lost = [];
+        // The comment and the table, then each row's.
+        $parts = 2;
+        $left = false;
+        $joined = [];
         foreach ($specs as $spec) {
             [$value, $notes] = $this->value($spec, $it);
             foreach ($notes as $n) {
@@ -942,11 +1053,24 @@ final class ImportData
                     $lost[] = $spec['label'] . '：' . AcfValue::NOTES[$n['code']];
                 }
             }
-            if ($spec['how'] === 'image' || $value === '') {
+            if ($spec['how'] === 'image' || $value === '' || $left) {
+                continue;
+            }
+            $lines = preg_split('/\n+/', (string) $value) ?: [];
+            if (count($lines) > self::CELL_LINES) {
+                // A line end in a word is not a page's (it would not read back): the rest joined by spaces.
+                $lines = [...array_slice($lines, 0, self::CELL_LINES - 1), implode(' ', array_slice($lines, self::CELL_LINES - 1))];
+                $joined[] = $spec['label'];
+            }
+            // The row, its header and its cell, and a line break between two lines.
+            $parts += 2 + count($lines);
+            if ($parts > $most) {
+                $left = true;
+                $rows = [];
                 continue;
             }
             $cell = [];
-            foreach (preg_split('/\n+/', (string) $value) ?: [] as $k => $line) {
+            foreach ($lines as $k => $line) {
                 if ($k > 0) {
                     $cell[] = ['type' => 'Br'];
                 }
@@ -957,13 +1081,18 @@ final class ImportData
                 ['type' => 'Cell', 'children' => $cell],
             ]];
         }
-        if ($rows === [] && $images === [] && $lost === []) {
+        if ($rows === [] && $images === [] && $lost === [] && !$left) {
             return null;
         }
         $notes = [];
-        if ($rows !== []) {
+        if ($left) {
+            $notes[] = self::tableLeft();
+        } elseif ($rows !== []) {
             $this->tables++;
             $notes[] = self::note('acf-table', count($rows) . ' 項目');
+            if ($joined !== []) {
+                $notes[] = self::note('acf-lines', implode('、', $joined));
+            }
         }
         foreach (array_slice($lost, 0, 10) as $detail) {
             $notes[] = self::note('acf-value', $detail);
@@ -1033,7 +1162,21 @@ final class ImportData
         }
         $made = AcfValue::convert($spec, $raw, ['posts' => $this->posts, 'attachments' => $this->files, 'terms' => $this->terms]);
         unset($raw);
+        foreach ($made['notes'] as $n => $note) {
+            if (isset($note['url'])) {
+                $made['notes'][$n]['url'] = $this->shown($note['url']);
+            }
+        }
         return [$made['value'], $made['notes']];
+    }
+
+    /** A picture's old address as a report lists it: REPORTED_URL characters at most, each address cut once (its copies one string). */
+    private function shown(string $url): string
+    {
+        if (strlen($url) <= self::REPORTED_URL) {
+            return $url;
+        }
+        return $this->cut[$url] ??= mb_strlen($url) > self::REPORTED_URL ? mb_substr($url, 0, self::REPORTED_URL - 1) . '…' : $url;
     }
 
     // ------------------------------------------------------------ the things, and the lists' pages
@@ -1047,7 +1190,8 @@ final class ImportData
      * free. $ids and $paths are the site's with what this import makes; $room the sources' budget left.
      *
      * One record a guid (wp_import_items): an item whose guid this file's posts and pages take
-     * ($taken), or one taken in before as a post or a page, is a duplicate.
+     * ($taken), or one taken in before as a post or a page, is a duplicate; so is one whose guid is of
+     * a list's page's form (LIST_SOURCE).
      *
      * @param array<string, true> $ids
      * @param array<string, string> $paths
@@ -1073,7 +1217,7 @@ final class ImportData
                 }
                 $key = $it['guid'] !== '' ? $it['guid'] : $this->base . '/?p=' . $it['id'];
                 $entry = ['wp' => $it['id'], 'cpt' => $spec['cpt'], 'type' => $spec['id'], 'title' => mb_substr(self::line($it['title']), 0, 200)];
-                if (isset($seen[$key])) {
+                if (isset($seen[$key]) || str_starts_with($key, self::LIST_SOURCE)) {
                     $plan[] = [$n, $index, $key, $entry + ['action' => 'skip', 'reason' => 'duplicate']];
                     continue;
                 }

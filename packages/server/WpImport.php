@@ -688,6 +688,13 @@ final class WpImport
         if (!is_string($bytes) || strlen($bytes) > $limit) {
             return is_string($bytes) ? [413, self::refusal('import-too-large', self::tooLarge($limit))] : [400, ['ok' => false, 'reason' => 'bad-request']];
         }
+        // ACF's choices, read some 20 times their JSON: their pairs counted before what comes with the
+        // file is measured as JSON again (ImportData::MAX_MAPS, wp-plugin-data.md §9.11).
+        try {
+            ImportData::countMaps($input['acf'] ?? null);
+        } catch (ImportRefused $e) {
+            return [$e->status, self::refusal($e->reason, $e->getMessage()) + $e->extra];
+        }
         // What the file comes with (§12.1, §12.2; the forms of Contact Form 7, wp-plugin-data.md §2.5)
         // is held beside it: counted with it, as JSON.
         if (strlen($bytes) + self::extraBytes($input) > $limit) {
@@ -1621,7 +1628,8 @@ final class WpImport
                 'images' => [],
                 'terms' => array_map(static fn (array $t): array => ['taxonomy' => $t['taxonomy'], 'slug' => $t['slug']], $it['terms']),
             ];
-            if (isset($seen[$key])) {
+            // A guid of a list's page's form (ImportData::LIST_SOURCE) is that page's record alone (wp-plugin-data.md §9.11).
+            if (isset($seen[$key]) || str_starts_with($key, ImportData::LIST_SOURCE)) {
                 $entries[] = $entry + ['reason' => 'duplicate', 'message' => self::SKIPS['duplicate']];
                 continue;
             }
@@ -1736,7 +1744,7 @@ final class WpImport
                 continue;
             }
             // Its ACF values' table, at the end (§3.6): one that makes the page too large is left out, said.
-            $table = $data?->table($it, $e['kind']);
+            $table = $data?->table($it, $e['kind'], $this->elements);
             try {
                 try {
                     $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? 'normal' : 'narrow', $featured, $it['link'], $it['id'], $table['nodes'] ?? []);
@@ -2038,8 +2046,8 @@ final class WpImport
             }
             $seen[$key] = true;
             $entry = ['wp' => $l['id'], 'type' => $l['type'], 'kind' => $l['type'], 'oldUrl' => $l['link'], 'key' => $key, 'file' => $l['file'], 'address' => null, 'planned' => false];
-            // A guid taken in as a thing of a data type (wp-plugin-data.md §9.11): no page's address, nor one to be.
-            if (isset($known[$key]) && isset($ids[$known[$key]]) && ($knownKind[$key] ?? null) === 'entry') {
+            // A guid taken in as a thing of a data type, or of a list's page's form (wp-plugin-data.md §9.11): no page's address, nor one to be.
+            if (str_starts_with($key, ImportData::LIST_SOURCE) || (isset($known[$key]) && isset($ids[$known[$key]]) && ($knownKind[$key] ?? null) === 'entry')) {
                 $out[] = $entry;
                 continue;
             }
@@ -2728,11 +2736,12 @@ final class WpImport
 
     /**
      * The report within MAX_REPORT as JSON ("trimmed" when cut; the counts stay whole): past it, each
-     * page lists 20 notes and pictures, then none; then the file's categories and tags are listed
-     * without their descriptions, TERMS_KEPT of each, and its custom fields and other types 100 of
-     * each, and the forms of Contact Form 7 list no pages (their numbers stay); at last, the pages
-     * listed are halved until it fits. A heading copied into every note
-     * made one of 24 MB; a file naming thousands of terms, one past 2 MB.
+     * page lists 20 notes and pictures, then none (and each thing of ACF's data types, as the pages);
+     * then the file's categories and tags are listed without their descriptions, TERMS_KEPT of each,
+     * and its custom fields and other types 100 of each, and the forms of Contact Form 7 list no pages
+     * (their numbers stay); at last, the pages listed (and the things) are halved until it fits. A
+     * heading copied into every note made one of 24 MB; a file naming thousands of terms, one past
+     * 2 MB; a picture's address of 60 KB named by 2,000 fields of things, one of 18 MB.
      */
     private static function fitReport(array $report): array
     {
@@ -2746,6 +2755,13 @@ final class WpImport
                 $item['images'] = array_slice($item['images'], 0, $keep);
             }
             unset($item);
+            if (isset($report['acf']['entries'])) {
+                foreach ($report['acf']['entries'] as &$entry) {
+                    $entry['notes'] = array_slice($entry['notes'], 0, $keep);
+                    $entry['images'] = array_slice($entry['images'], 0, $keep);
+                }
+                unset($entry);
+            }
             $report['trimmed'] = true;
         }
         if ($fits($report)) {
@@ -2761,9 +2777,15 @@ final class WpImport
             $report['forms']['items'][$n]['pages'] = [];
             $report['forms']['items'][$n]['notPlacedPages'] = [];
         }
-        while (!$fits($report) && $report['items'] !== []) {
-            $report['items'] = array_slice($report['items'], 0, intdiv(count($report['items']), 2));
-            $report['itemsTrimmed'] = true;
+        while (!$fits($report) && ($report['items'] !== [] || ($report['acf']['entries'] ?? []) !== [])) {
+            if ($report['items'] !== []) {
+                $report['items'] = array_slice($report['items'], 0, intdiv(count($report['items']), 2));
+                $report['itemsTrimmed'] = true;
+            }
+            if (($report['acf']['entries'] ?? []) !== []) {
+                $report['acf']['entries'] = array_slice($report['acf']['entries'], 0, intdiv(count($report['acf']['entries']), 2));
+                $report['acf']['entriesTrimmed'] = true;
+            }
         }
         if (!$fits($report)) {
             // Still: the lists of names go (each was cut where it was read, yet thousands of them add
