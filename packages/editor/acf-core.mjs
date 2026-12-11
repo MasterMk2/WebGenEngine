@@ -1247,8 +1247,15 @@ export function convertValue(spec, raw, ctx = {}) {
         return done(key);
       }
       if (post !== null && scalar(post.title) !== null) s = scalar(post.title);
-      else if (id === null && items.length === 1) s = items[0];
-      else {
+      else if (id === null && items.length === 1) {
+        // An address (a page link to a list, say): where the import put it (ctx.linkTo: a new address,
+        // false for the old site's where nothing was taken in, null for another site's), else said
+        // (classic-theme-import.md §3.12, 4).
+        s = items[0];
+        const to = typeof ctx.linkTo === 'function' && /^https?:\/\//i.test(s.trim()) ? ctx.linkTo(s.trim()) : null;
+        if (typeof to === 'string') s = to;
+        else if (to === false) notes.push({ code: 'old-address' });
+      } else {
         notes.push(lost(id));
         return done('');
       }
@@ -1321,6 +1328,7 @@ export const NOTE_WORDS = {
   'not-choice': '選択肢に無い値のため、空にしました。',
   missing: '参照先（記事・ファイル・カテゴリーなど）がエクスポートファイルに無いため、移せない値があります。',
   elsewhere: '参照先（記事・ファイルなど）が別の WordPress のエクスポートファイルにあるため、移せない値があります。',
+  'old-address': 'インポートしたページを指していないため、旧サイトのアドレスのままです。',
   unread: '値の形が想定と違うため、空にしました。',
   'as-is': '日付・時刻の形が想定と違うため、書かれたままの文字にしました。',
   image: '画像は移りません。元の画像のアドレスを一覧に表示します。',

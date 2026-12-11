@@ -52,6 +52,7 @@ final class AcfValue
         'not-choice' => '選択肢に無い値のため、空にしました。',
         'missing' => '参照先（記事・ファイル・カテゴリーなど）がエクスポートファイルに無いため、移せない値があります。',
         'elsewhere' => '参照先（記事・ファイルなど）が別の WordPress のエクスポートファイルにあるため、移せない値があります。',
+        'old-address' => 'インポートしたページを指していないため、旧サイトのアドレスのままです。',
         'unread' => '値の形が想定と違うため、空にしました。',
         'as-is' => '日付・時刻の形が想定と違うため、書かれたままの文字にしました。',
         'image' => '画像は移りません。元の画像のアドレスを一覧に表示します。',
@@ -195,7 +196,15 @@ final class AcfValue
                 if ($post !== null && self::scalar($post['title'] ?? null) !== null) {
                     $s = self::scalar($post['title']);
                 } elseif ($id === null && count($items) === 1) {
+                    // An address (a page link to a list, say): where the import put it; one of the old site
+                    // where nothing was taken in is kept, and said (classic-theme-import.md §3.12, 4).
                     $s = $items[0];
+                    $to = ($ctx['linkTo'] ?? null) instanceof \Closure && preg_match('#^https?://#i', self::trim($s)) === 1 ? $ctx['linkTo'](self::trim($s)) : null;
+                    if (is_string($to)) {
+                        $s = $to;
+                    } elseif ($to === false) {
+                        $notes[] = ['code' => 'old-address'];
+                    }
                 } else {
                     return ['value' => '', 'notes' => [...$notes, $notHere($id)]];
                 }
@@ -596,6 +605,8 @@ final class ImportData
     private ?array $refused = null;
     /** @var array{count: int, pages: list<array{id: string, title: string}>}|null pages a first declaration keeps for things (data.md §7) */
     private ?array $dataPages = null;
+    /** @var \Closure(string): (string|false|null) what an address of a value becomes (addressesWith) */
+    private \Closure $addresses;
 
     /**
      * @param array{types: list<array<string, mixed>>, posts: list<array<string, mixed>>, pages: list<array<string, mixed>>, derived: ?Data} $acf read()'s
@@ -604,6 +615,8 @@ final class ImportData
      * @param array<string, string> $knownKind and as what
      * @param bool $check the check before the import (the summary said; the types not saved yet checked by the specs' own)
      * @param array<string, string> $elsewhere the ids of the export's other files (content/links.json: id => type)
+     * @param ?\Closure(string): ?string $linkTo the import's: an old address to where it is now (WpImport::linkToOf)
+     * @param list<string> $hosts the old site's hosts
      */
     public function __construct(
         private readonly PDO $db,
@@ -617,7 +630,10 @@ final class ImportData
         private readonly array $knownKind,
         private readonly bool $check,
         private readonly array $elsewhere = [],
+        private readonly ?\Closure $linkTo = null,
+        private readonly array $hosts = [],
     ) {
+        $this->addresses = $this->addressesWith([]);
         // What a value may name (convertValue's ctx), of this file only: the export's other files
         // (content/links.json) list their items without titles (§9.11). A value naming one of them is
         // said as such ($elsewhere; classic-theme-import.md §3.12, 3).
@@ -1188,7 +1204,7 @@ final class ImportData
                     unset($read);
                 }
         }
-        $made = AcfValue::convert($spec, $raw, ['posts' => $this->posts, 'attachments' => $this->files, 'terms' => $this->terms, 'elsewhere' => $this->elsewhere]);
+        $made = AcfValue::convert($spec, $raw, ['posts' => $this->posts, 'attachments' => $this->files, 'terms' => $this->terms, 'elsewhere' => $this->elsewhere, 'linkTo' => $this->addresses]);
         unset($raw);
         foreach ($made['notes'] as $n => $note) {
             if (isset($note['url'])) {
@@ -1274,6 +1290,21 @@ final class ImportData
                 $plan[] = [$n, $index, $key, $entry + ['action' => 'create', 'id' => $id]];
             }
         }
+        // The lists' pages that will be at their old addresses (as decided below): a value's address of one
+        // of them goes there (classic-theme-import.md §3.12, 4).
+        $lists = [];
+        foreach ($this->types as $t) {
+            $archive = $t['spec']['archive'];
+            if ($t['type'] === null || $archive === null) {
+                continue;
+            }
+            $was = $this->known[self::LIST_SOURCE . $this->base . ':' . $t['spec']['cpt']] ?? null;
+            $path = self::listPath($archive['path']);
+            if ($path !== null && (($was !== null && isset($ids[$was])) || (!isset($paths[$path]) && !Data::reserved(WpImport::pageIdFor($path, $ids))))) {
+                $lists[rtrim($archive['path'], '/') . '/'] = '/' . substr($path, 0, -strlen('index.html'));
+            }
+        }
+        $this->addresses = $this->addressesWith($lists);
         foreach ($plan as [$n, $index, $key, $entry]) {
             $t = $this->types[$n];
             $it = $this->wxr['items'][$index];
@@ -1426,6 +1457,36 @@ final class ImportData
             }
         }
         return null;
+    }
+
+    /**
+     * What an address in a value becomes (convert's ctx linkTo): the address of the list's page made at
+     * the old list's ($lists: old path => new address), else the import's (a page, a post), else false
+     * for an address of the old site where nothing was taken in and null for another site's.
+     *
+     * @param array<string, string> $lists
+     * @return \Closure(string): (string|false|null)
+     */
+    private function addressesWith(array $lists): \Closure
+    {
+        $basePath = rtrim((string) parse_url($this->base, PHP_URL_PATH), '/');
+        $hosts = array_map('strtolower', $this->hosts !== [] ? $this->hosts : [(string) parse_url($this->base, PHP_URL_HOST)]);
+        $linkTo = $this->linkTo;
+        return static function (string $url) use ($lists, $basePath, $hosts, $linkTo): string|false|null {
+            if (!in_array(strtolower((string) parse_url($url, PHP_URL_HOST)), $hosts, true)) {
+                return null;
+            }
+            $path = (string) parse_url($url, PHP_URL_PATH);
+            if ($basePath !== '' && str_starts_with($path, $basePath . '/')) {
+                $path = substr($path, strlen($basePath));
+            }
+            $path = rtrim($path, '/') . '/';
+            if (isset($lists[$path])) {
+                return $lists[$path];
+            }
+            $to = $linkTo === null ? null : $linkTo($url);
+            return is_string($to) ? $to : false;
+        };
     }
 
     /** A list's page's path from the old list's address ("/product/" → product/index.html), as a page's is made (WpImport::pagePath); null when none can be made of it. */

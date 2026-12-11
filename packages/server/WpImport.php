@@ -1724,7 +1724,7 @@ final class WpImport
         // ACF's values sent with the file (wp-plugin-data.md §9.11): the posts' and pages' tables made
         // with them, then the things of the data types.
         $acf = $extras['acf'] ?? null;
-        $data = $acf === null ? null : new ImportData($this->db, $this->format, $acf, $wxr, $site, $this->api->dataTypes(), $base, $known, $knownKind, ($extras['check'] ?? false) === true, elsewhere: $links['all'] ?? []);
+        $data = $acf === null ? null : new ImportData($this->db, $this->format, $acf, $wxr, $site, $this->api->dataTypes(), $base, $known, $knownKind, ($extras['check'] ?? false) === true, elsewhere: $links['all'] ?? [], linkTo: $linkTo, hosts: $hosts);
 
         $memory = (string) ini_get('memory_limit');
         $this->elements = WpContent::elementsFor($memory);
