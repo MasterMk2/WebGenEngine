@@ -89,7 +89,7 @@ final class Front
             }
             [$api, $siteDir, $theme, $copySamples] = [$edition['api'], $edition['siteDir'], $edition['theme'], $edition['copySamples']];
             $target = $m[2];
-        } elseif ($this->editions !== null && preg_match('#^/api/editions(?:/' . Editions::ID . '/(?:switch(?:/preview)?|settings|theme|types|remove|visibility)|/undo-switch)?$#D', $target) === 1) {
+        } elseif ($this->editions !== null && preg_match('#^/api/editions(?:/' . Editions::ID . '/(?:switch(?:/preview)?|settings|theme|types|remove|visibility|theme/history|theme/restore)|/undo-switch)?$#D', $target) === 1) {
             $answer = ($this->editions)($method, $target, $body, $headers);
             if ($answer !== null) {
                 if ($method === 'POST') {

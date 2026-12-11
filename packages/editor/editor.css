@@ -1026,6 +1026,18 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .look-more[open] > summary::before { content: "▾"; }
 .look-more[open] > summary { margin-bottom: 8px; }
 .look-more > .look-groups { display: grid; gap: 16px; }
+/* The theme's versions before (site-settings.md §6): each one's time, three of its colours, and a button to restore it. */
+.look-history { margin-top: 16px; }
+.look-history[hidden] { display: none; }
+.look-history-list { display: grid; gap: 6px; margin: 0 0 8px; padding: 0; list-style: none; }
+.look-history-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 40px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.look-history-list .look-history-when { min-width: 9.5em; font-variant-numeric: tabular-nums; }
+.look-history-list .look-history-tag { color: var(--muted); font-size: 13px; }
+.look-history-list button { min-height: 36px; margin-left: auto; }
+.look-swatches { display: inline-flex; gap: 3px; }
+.look-swatch { display: inline-block; width: 18px; height: 18px; border: 1px solid var(--line); border-radius: 3px; }
+.look-history .posts-status.ok { color: var(--ok); }
+.look-history .posts-status.warn { color: var(--warn); }
 .look-warn { flex-basis: 100%; margin: 0; color: var(--warn); font-size: 13px; }
 .look-warn[hidden] { display: none; }
 .look-warn button { min-height: 32px; }
