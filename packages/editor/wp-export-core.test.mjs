@@ -101,14 +101,11 @@ test('sample: the pages carry the marks the plugin writes, in the order of the p
   };
   walk(r.pages['front-1280'].body);
   assert.deepEqual(marks, ['logo', '/logo', 'menu primary', '/menu', 'content', '/content', 'sidebar sidebar-1', 'widget text-2', '/widget', 'widget recent-posts-2', '/widget', '/sidebar', 'menu footer', '/menu']);
-  // At 375px the menu is folded: its container is hidden, and its marks with it.
-  const narrow = [];
-  const walk2 = (n) => {
-    for (const m of n.marks ?? []) narrow.push(m.mark);
-    for (const k of n.kids ?? []) walk2(k);
-  };
-  walk2(r.pages['front-375'].body);
-  assert.equal(narrow.includes('menu primary'), false);
+  // At 375px the menu is folded: its container is hidden, its marks stay around nothing.
+  const nav = r.pages['front-375'].body.kids[1].kids[0].kids[1];
+  assert.equal(nav.id, 'site-navigation');
+  assert.deepEqual(nav.marks, [{ at: 1, mark: 'menu primary' }, { at: 1, mark: '/menu' }]);
+  assert.deepEqual(nav.kids.map((k) => k.cls), ['menu-toggle']);
   // The same element has the same key at both widths: the header's toggle and menu.
   const byKey = (box) => {
     const m = new Map();
@@ -375,6 +372,65 @@ test('page: keys follow the document, and marks stand between the children', () 
   assert.match(pageRefused((b) => { b.body.marks = [{ at: 2, mark: 'content' }, { at: 1, mark: '/content' }]; }), /marks\[1\]\.at/);
   assert.match(pageRefused((b) => { b.body.marks = [{ at: 0, mark: 'slider' }]; }), /mark/);
   assert.match(pageRefused((b) => { b.body.marks = Array.from({ length: LIMITS.page.marks + 1 }, () => ({ at: 0, mark: 'logo' })); }), /marks/);
+});
+
+test('page: text in its places among the children', () => {
+  // The sample's footer line made "© 合成の商店。Powered by <a>WordPress</a>." (the sample itself is
+  // left as E2a's case reads it).
+  const footer = (b) => {
+    const info = b.body.kids[1].kids[2].kids[1];
+    assert.equal(info.cls, 'site-info');
+    info.text = '© 合成の商店。Powered by .';
+    info.kids = [{ key: `${info.key}/0`, tag: 'a', attrs: { href: 'https://wordpress.org/' }, rect: { x: 660, y: 1000, w: 70, h: 20 }, s: { display: 'inline' }, text: 'WordPress' }];
+    return info;
+  };
+  assert.equal(pageRefused((b) => { footer(b).texts = [{ at: 0, text: '© 合成の商店。Powered by ' }, { at: 1, text: '.' }]; }), null);
+  const at = (texts) => pageRefused((b) => { footer(b).texts = texts; });
+  assert.equal(at([{ at: 1, text: 'x' }]), null);
+  assert.match(at([{ at: 2, text: 'x' }]), /texts\[0\]\.at/);
+  assert.match(at([{ at: 1, text: 'x' }, { at: 0, text: 'y' }]), /texts\[1\]\.at/);
+  assert.match(at([{ at: 0, text: '' }]), /texts\[0\]\.text/);
+  assert.match(at([{ at: 0, text: 'x', extra: 1 }]), /texts\[0\]\.extra/);
+  assert.match(at([{ at: 0, text: 'あ'.repeat(300) }, { at: 1, text: 'い'.repeat(201) }]), /texts$/);
+  assert.match(at([{ at: 0, text: 'a' }, { at: 0, text: 'b' }, { at: 1, text: 'c' }]), /texts/);
+});
+
+// The review of the plugin (2026-12-11): a folder's entry declaring a size, the reason quoting the file,
+// and links of schemes that run.
+test('entries: a folder\'s entry is empty', () => {
+  const base = [{ name: 'manifest.json', size: 10 }];
+  assert.equal(checkEntries([...base, { name: 'content/', size: 0, compressedSize: 0 }]).ok, true);
+  assert.equal(checkEntries([...base, { name: 'content/', size: 4 * 1024 * 1024 * 1024 - 1, compressedSize: 1024 }]).code, 'not-zip');
+  assert.equal(checkEntries([...base, { name: 'pages/', size: 0, compressedSize: 5 }]).code, 'not-zip');
+});
+
+test('why: a key of the file is quoted short, as text', () => {
+  const quoted = (key) => {
+    const b = box();
+    b.body.attrs = { [key]: 'x' };
+    const r = readFile('pages/front-1280.json', bytesOf(b));
+    assert.equal(r.ok, false);
+    return r.why;
+  };
+  const why = quoted(`<img src=x onerror=alert(1)>${'k'.repeat(100000)}`);
+  assert.ok(why.length < 300, `why is ${why.length} characters`);
+  assert.equal(why.includes('<img'), false);
+  assert.equal(/[\u0000-\u001f‮<>"']/.test(quoted('\u0000‮<b>"x\'').replace(/。$/, '')), false);
+});
+
+test('links: schemes that run are refused, in a page and in the menus', () => {
+  for (const href of ['javascript:alert(1)', 'JavaScript:alert(1)', ' javascript:x', 'java\tscript:x', 'vbscript:x', 'data:text/html,x', 'file:///etc/passwd']) {
+    assert.match(pageRefused((b) => { b.body.kids[0].attrs.href = href; }) ?? '', /attrs\.href/, href);
+  }
+  for (const href of ['#primary', 'https://shop.example.com/a?b=1', 'http://x.example.com/', 'mailto:shop@example.com', 'tel:0120000000']) {
+    assert.equal(pageRefused((b) => { b.body.kids[0].attrs.href = href; }), null, href);
+  }
+  assert.match(pageRefused((b) => { b.body.kids[0].attrs.src = 'data:image/png;base64,AAAA'; }) ?? '', /attrs\.src/);
+  assert.match(pageRefused((b) => { b.body.kids[0].attrs.src = '/a.png'; }) ?? '', /attrs\.src/);
+  const menu = (url) => refusedOf(checkExport(withJson('site/menus.json', (m) => { m.menus[0].items[0].url = url; })), 'site/menus.json');
+  assert.ok(menu('javascript:alert(1)'));
+  assert.ok(menu('data:text/html,x'));
+  for (const url of ['', '#', '/about/', 'https://shop.example.com/', 'mailto:shop@example.com']) assert.equal(menu(url), undefined, url);
 });
 
 test('marks: their names and arguments', () => {

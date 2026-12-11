@@ -139,9 +139,6 @@
            {
             "key": "0/0/1/0/1/0",
             "tag": "a",
-            "attrs": {
-             "href": "javascript:alert(1)"
-            },
             "rect": {
              "x": 790,
              "y": 30,
@@ -345,9 +342,6 @@
             "key": "0/1/0/0/2/0",
             "tag": "a",
             "cls": "button",
-            "attrs": {
-             "href": "javascript:void(0)"
-            },
             "rect": {
              "x": 90,
              "y": 396,
