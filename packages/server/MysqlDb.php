@@ -4,8 +4,9 @@
 // forms is read again (mysql.md §2.3) and anything else goes as it is written. On SQLite none of this
 // is used: Db::open gives a plain PDO.
 //   MysqlSql        the reading, pure (tested without a server, test-db.php)
-//   MysqlDb         the connection: its settings, one writer at a time (§2.5), tables made when the
-//                   code first makes them (the ledger {prefix}_master in place of sqlite_master, §2.4)
+//   MysqlDb         the connection: its settings, one writer at a time (§2.5), every table of the
+//                   catalog (Schema.php) made beforehand, outside any transaction, and noted in the
+//                   ledger {prefix}_master (in place of sqlite_master) when the code makes it (§2.4)
 //   MysqlStatement  a prepared statement that takes the lock for a write outside a transaction
 
 declare(strict_types=1);
@@ -200,6 +201,116 @@ final class MysqlSql
             return ['query', "SELECT \"COLUMN_NAME\" AS \"name\", \"COLUMN_TYPE\" AS \"type\", \"IS_NULLABLE\" = 'NO' AS \"notnull\", \"COLUMN_DEFAULT\" AS \"dflt_value\" FROM information_schema.\"COLUMNS\" WHERE \"TABLE_SCHEMA\" = DATABASE() AND \"TABLE_NAME\" = '" . $prefix . $m[1] . "' ORDER BY \"ORDINAL_POSITION\""];
         }
         throw new \InvalidArgumentException('a PRAGMA not read for MySQL: ' . self::shown($sql));
+    }
+
+    /**
+     * The statements that make on a server what it has not of a catalog (Schema::TABLES' form: by
+     * table, its CREATE TABLE, then its CREATE INDEXes and ADD COLUMNs): a table missing, a column
+     * missing (page_meta.path, added after), an index missing. Nothing is changed or taken away
+     * (updates.md §11). $server is what the server has, by the tables' names as they are there
+     * (prefixed): tables, their columns (MySQL's types, as createTable gives them) and indexes; an
+     * empty one gives every statement, those of a new database.
+     *
+     * @param array<string, list<string>> $catalog
+     * @param array{tables?: array<string, true>, columns?: array<string, array<string, array{type: string, null: bool}>>, indexes?: array<string, array<string, true>>} $server
+     * @return list<string>
+     */
+    public static function catalog(array $catalog, string $prefix, string $collation, array $server): array
+    {
+        $out = [];
+        foreach ($catalog as $table => $statements) {
+            [$name, $create, $types] = self::createTable($statements[0], $prefix, $collation);
+            if ($name !== $table) {
+                throw new \InvalidArgumentException("the catalog's {$table} begins with the CREATE TABLE of {$name}");
+            }
+            $there = $prefix . $table;
+            if (isset($server['tables'][$there])) {
+                $types = $server['columns'][$there] ?? [];
+            } else {
+                $out[] = $create;
+            }
+            // The columns first: an index may be on one added.
+            $indexes = [];
+            foreach (array_slice($statements, 1) as $sql) {
+                if (preg_match('/^\s*ALTER\s/i', $sql) === 1) {
+                    [$on, $column, $alter] = self::addColumn($sql, $prefix, $collation);
+                    if ($on !== $table) {
+                        throw new \InvalidArgumentException("the catalog's {$table} adds a column to {$on}");
+                    }
+                    if (!isset($types[$column])) {
+                        $out[] = $alter;
+                        $types[$column] = self::addedType($sql);
+                    }
+                } else {
+                    $indexes[] = self::createIndex($sql);
+                }
+            }
+            foreach ($indexes as $index) {
+                if ($index['table'] !== $table) {
+                    throw new \InvalidArgumentException("the catalog's {$table} has an index on {$index['table']}");
+                }
+                if (!isset($server['indexes'][$there][$index['name']])) {
+                    array_push($out, ...self::indexStatements($index, $prefix, $types));
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The columns of a table of the catalog as SQLite's PRAGMA table_info gives them (cid, name, type,
+     * notnull, dflt_value, pk): its CREATE TABLE's, then those its ADD COLUMNs add. MySQL's own columns
+     * (a rowid, a hash's, one live edition's) are not among them, as on SQLite.
+     *
+     * @param list<string> $statements the catalog's for the table
+     * @return list<array{cid: int, name: string, type: string, notnull: int, dflt_value: string|null, pk: int}>
+     */
+    public static function sqliteColumns(array $statements): array
+    {
+        if (preg_match('/^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?[a-z_][a-z0-9_]*"?\s*\((.*)\)\s*;?\s*$/isD', $statements[0] ?? '', $m) !== 1) {
+            throw new \InvalidArgumentException('a CREATE TABLE not read: ' . self::shown($statements[0] ?? ''));
+        }
+        $parts = self::parts($m[1]);
+        foreach ($statements as $sql) {
+            if (preg_match('/^\s*ALTER\s+TABLE\s+"?[a-z_][a-z0-9_]*"?\s+ADD\s+(?:COLUMN\s+)?(.+?)\s*;?\s*$/isD', $sql, $a) === 1) {
+                $parts[] = $a[1];
+            }
+        }
+        $keys = [];
+        foreach ($parts as $part) {
+            if (preg_match('/^PRIMARY\s+KEY\s*\(([^)]*)\)$/i', $part, $c) === 1) {
+                foreach (explode(',', $c[1]) as $i => $column) {
+                    $keys[trim($column, " \"\t\n")] = $i + 1;
+                }
+            }
+        }
+        $out = [];
+        $seen = [];
+        foreach ($parts as $part) {
+            // A column in the CREATE TABLE and added too (page_meta.description) is one column.
+            if (preg_match('/^"?([a-z_][a-z0-9_]*)"?\s+(TEXT|INTEGER)\b(.*)$/isD', trim($part), $c) !== 1 || isset($seen[$c[1]])) {
+                continue;
+            }
+            $seen[$c[1]] = true;
+            $default = preg_match("/\\bDEFAULT\\s+('(?:[^']|'')*'|-?\\d+)/i", $c[3], $d) === 1 ? $d[1] : null;
+            $out[] = [
+                'cid' => count($out),
+                'name' => $c[1],
+                'type' => strtoupper($c[2]),
+                'notnull' => preg_match('/\bNOT\s+NULL\b/i', $c[3]) === 1 ? 1 : 0,
+                'dflt_value' => $default,
+                'pk' => preg_match('/\bPRIMARY\s+KEY\b/i', $c[3]) === 1 ? 1 : ($keys[$c[1]] ?? 0),
+            ];
+        }
+        return $out;
+    }
+
+    /** @return array{type: string, null: bool} the MySQL type of the column an ADD COLUMN adds */
+    private static function addedType(string $sql): array
+    {
+        preg_match('/^\s*ALTER\s+TABLE\s+"?([a-z_][a-z0-9_]*)"?\s+ADD\s+(?:COLUMN\s+)?(.+?)\s*;?\s*$/isD', $sql, $m);
+        $more = self::column($m[1], $m[2], [], self::COLLATION_MYSQL)[3];
+        return ['type' => $more['type'], 'null' => $more['null']];
     }
 
     /**
@@ -442,7 +553,7 @@ final class MysqlSql
     }
 
     /** The start of a statement, for an error: never its values (they are bound, or are the code's own). */
-    private static function shown(string $sql): string
+    public static function shown(string $sql): string
     {
         $one = trim((string) preg_replace('/\s+/', ' ', $sql));
         return mb_strlen($one) > 120 ? mb_substr($one, 0, 120) . '…' : $one;
@@ -452,15 +563,23 @@ final class MysqlSql
 /**
  * A connection to MySQL or MariaDB that takes WebGenEngine's SQLite SQL (mysql.md §2). One writer at
  * a time, as SQLite: a write transaction takes the row of {prefix}_lock first, before it reads
- * anything (§2.5), and so does a write outside a transaction. Tables are made when the code first
- * makes them, and noted in {prefix}_master, which the code reads as sqlite_master (§2.4): inside a
- * transaction, on a second connection (MySQL commits a transaction at a CREATE TABLE), the note in
- * the transaction, so that a rollback takes the table back from the code's view.
+ * anything (§2.5), and so does a write outside a transaction.
+ *
+ * The tables (§2.4): every one of the catalog (Schema.php), with its indexes and columns, is made
+ * when the database is first opened and when the catalog has changed (a new version), outside any
+ * transaction: MySQL commits a transaction at a CREATE TABLE, and a table made inside one cannot be
+ * read in it (1412) nor, on MySQL 8, made while another writes the table it refers to (1205). The
+ * code's CREATE TABLE of a table of the catalog then only notes it in {prefix}_master, which the code
+ * reads as sqlite_master, in the code's transaction if one is open: a rollback takes the table back
+ * from the code's view, as on SQLite. A table not in the catalog (the tests') is made when the code
+ * makes it, outside a transaction; inside one it is refused.
  */
 final class MysqlDb extends PDO
 {
     /** The settings' keys: settings.php's database (mysql.md §3.1). */
     public const KEYS = ['driver', 'host', 'port', 'name', 'user', 'password', 'prefix'];
+    /** Seconds the catalog's making waits: for another request making it, and for a table in use. */
+    public const CATALOG_WAIT = 30;
 
     private readonly string $prefix;
     private readonly string $collation;
@@ -470,7 +589,6 @@ final class MysqlDb extends PDO
     private ?array $made = null;
     /** @var list<string> those noted in the transaction open, forgotten if it is rolled back */
     private array $madeNow = [];
-    private ?PDO $side = null;
 
     /** @param array<string, mixed> $settings settings.php's database, checked (problem()) */
     public function __construct(private readonly array $settings)
@@ -487,7 +605,9 @@ final class MysqlDb extends PDO
         foreach (self::session($this->collation) as $sql) {
             parent::exec($sql);
         }
-        $this->ownTables();
+        if ($this->catalogMade() !== Schema::digest()) {
+            $this->makeCatalog();
+        }
     }
 
     /**
@@ -606,6 +726,7 @@ final class MysqlDb extends PDO
                 parent::exec($sql);
                 $sql = 'SELECT 1 FROM DUAL WHERE FALSE';
             }
+            $sql = $this->tableInfo($query) ?? $sql;
         } elseif (!in_array($kind, ['read', 'write', 'ignore'], true)) {
             throw new \InvalidArgumentException('PDO::query is for reading and writing rows; ' . $kind . ' goes through exec()');
         }
@@ -625,6 +746,7 @@ final class MysqlDb extends PDO
             if ($form !== 'query') {
                 throw new \InvalidArgumentException('a PRAGMA that sets something goes through exec()');
             }
+            $sql = $this->tableInfo($query) ?? $sql;
             $kind = 'read';
         } elseif (!in_array($kind, ['read', 'write', 'ignore'], true)) {
             throw new \InvalidArgumentException('PDO::prepare is for reading and writing rows; ' . $kind . ' goes through exec()');
@@ -712,32 +834,93 @@ final class MysqlDb extends PDO
         parent::query('SELECT "id" FROM "' . $this->prefix . '_lock" WHERE "id" = 1 FOR UPDATE')->fetchAll();
     }
 
-    /** The ledger and the lock, made with the first connection to an empty database. */
-    private function ownTables(): void
+    /** The version of the catalog made on this database (Schema::digest()), or null before any. */
+    private function catalogMade(): ?string
     {
         try {
-            if (parent::query('SELECT "id" FROM "' . $this->prefix . '_lock" WHERE "id" = 1')->fetchColumn() !== false) {
-                return;
-            }
+            $made = parent::query('SELECT "catalog" FROM "' . $this->prefix . '_lock" WHERE "id" = 1')->fetchColumn();
         } catch (\PDOException) {
-            // The tables are not there yet.
+            return null; // The ledger and the lock are not there yet.
         }
-        parent::exec('CREATE TABLE IF NOT EXISTS "' . $this->prefix . '_master" ("type" VARCHAR(16) NOT NULL, "name" VARCHAR(255) NOT NULL, "tbl_name" VARCHAR(255) NOT NULL, "sql" LONGTEXT NOT NULL, PRIMARY KEY ("type", "name")) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=' . $this->collation);
-        parent::exec('CREATE TABLE IF NOT EXISTS "' . $this->prefix . '_lock" ("id" TINYINT NOT NULL PRIMARY KEY) ENGINE=InnoDB');
-        parent::exec('INSERT IGNORE INTO "' . $this->prefix . '_lock" ("id") VALUES (1)');
+        return is_string($made) ? $made : null;
     }
 
     /**
-     * A table, an index or a column the code makes: made on the server when it is not there (on a
-     * second connection inside a transaction), and a table or an index noted in the ledger in the
-     * code's transaction, or in one of its own.
+     * The catalog made (§2.4): the ledger and the lock, then what of the catalog the server has not,
+     * then its version noted, last. One request at a time (GET_LOCK; its names are the server's, not
+     * the database's, so the database's name and the prefix are in it); another waits, then finds it
+     * made. Every step makes only what is not there, by information_schema: one stopped halfway (a
+     * table in use past CATALOG_WAIT, as one another request is writing) goes on at the next opening.
+     */
+    private function makeCatalog(): void
+    {
+        $name = 'wge_catalog_' . substr(hash('sha256', $this->settings['name'] . "\0" . $this->prefix), 0, 32);
+        $lock = parent::prepare('SELECT GET_LOCK(?, ' . self::CATALOG_WAIT . ')');
+        $lock->execute([$name]);
+        if ((int) $lock->fetchColumn() !== 1) {
+            throw new \RuntimeException('the tables are being made by another request (waited ' . self::CATALOG_WAIT . ' s): open the page again in a moment');
+        }
+        $wait = (int) parent::query('SELECT @@SESSION.lock_wait_timeout')->fetchColumn();
+        try {
+            parent::exec('SET SESSION lock_wait_timeout = ' . self::CATALOG_WAIT);
+            parent::exec('CREATE TABLE IF NOT EXISTS "' . $this->prefix . '_master" ("type" VARCHAR(16) NOT NULL, "name" VARCHAR(255) NOT NULL, "tbl_name" VARCHAR(255) NOT NULL, "sql" LONGTEXT NOT NULL, PRIMARY KEY ("type", "name")) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=' . $this->collation);
+            parent::exec('CREATE TABLE IF NOT EXISTS "' . $this->prefix . '_lock" ("id" TINYINT NOT NULL PRIMARY KEY, "catalog" VARCHAR(64) NOT NULL DEFAULT \'\') ENGINE=InnoDB DEFAULT CHARSET=ascii COLLATE=ascii_bin');
+            parent::exec('INSERT IGNORE INTO "' . $this->prefix . '_lock" ("id") VALUES (1)');
+            if ($this->catalogMade() === Schema::digest()) {
+                return; // Made by another request while this one waited.
+            }
+            $this->ddl(MysqlSql::catalog(Schema::TABLES, $this->prefix, $this->collation, $this->serverHas()), 'the catalog (Schema.php)');
+            parent::prepare('UPDATE "' . $this->prefix . '_lock" SET "catalog" = ? WHERE "id" = 1')->execute([Schema::digest()]);
+        } finally {
+            parent::exec('SET SESSION lock_wait_timeout = ' . $wait);
+            $release = parent::prepare('SELECT RELEASE_LOCK(?)');
+            $release->execute([$name]);
+            $release->fetchAll();
+        }
+    }
+
+    /**
+     * What the server has of this prefix's tables, as MysqlSql::catalog takes it.
+     *
+     * @return array{tables: array<string, true>, columns: array<string, array<string, array{type: string, null: bool}>>, indexes: array<string, array<string, true>>}
+     */
+    private function serverHas(): array
+    {
+        $has = ['tables' => [], 'columns' => [], 'indexes' => []];
+        $ours = fn (mixed $table): bool => str_starts_with((string) $table, $this->prefix);
+        foreach (parent::query('SELECT "TABLE_NAME" FROM information_schema."TABLES" WHERE "TABLE_SCHEMA" = DATABASE()')->fetchAll(PDO::FETCH_COLUMN) as $table) {
+            if ($ours($table)) {
+                $has['tables'][(string) $table] = true;
+            }
+        }
+        foreach (parent::query('SELECT "TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "IS_NULLABLE" FROM information_schema."COLUMNS" WHERE "TABLE_SCHEMA" = DATABASE()')->fetchAll(PDO::FETCH_NUM) as [$table, $column, $type, $null]) {
+            if ($ours($table)) {
+                $has['columns'][(string) $table][(string) $column] = ['type' => strtolower((string) $type), 'null' => $null === 'YES'];
+            }
+        }
+        foreach (parent::query('SELECT "TABLE_NAME", "INDEX_NAME" FROM information_schema."STATISTICS" WHERE "TABLE_SCHEMA" = DATABASE()')->fetchAll(PDO::FETCH_NUM) as [$table, $index]) {
+            if ($ours($table)) {
+                $has['indexes'][(string) $table][(string) $index] = true;
+            }
+        }
+        return $has;
+    }
+
+    /**
+     * A table, an index or a column the code makes. One of the catalog (Schema::has) is on the server
+     * already: a table or an index is only noted in the ledger, in the code's transaction or in one of
+     * its own, and a column is there. Another (the tests') is made where it is not there, outside a
+     * transaction only (ddl()), and noted the same way.
      */
     private function make(string $kind, string $sql): void
     {
+        $known = Schema::has($sql);
         if ($kind === 'column') {
-            [$table, $column, $alter] = MysqlSql::addColumn($sql, $this->prefix, $this->collation);
-            if (!isset($this->columnsOf($table)[$column])) {
-                $this->ddl([$alter]);
+            if (!$known) {
+                [$table, $column, $alter] = MysqlSql::addColumn($sql, $this->prefix, $this->collation);
+                if (!isset($this->columnsOf($table)[$column])) {
+                    $this->ddl([$alter], $sql);
+                }
             }
             return;
         }
@@ -752,7 +935,13 @@ final class MysqlDb extends PDO
         if (isset($this->made()["{$type}:{$name}"])) {
             return;
         }
-        $this->ddl($kind === 'table' ? [$create] : ($this->indexThere($table, $name) ? [] : MysqlSql::indexStatements($index, $this->prefix, $this->columnsOf($table))));
+        if (!$known) {
+            if ($kind === 'table') {
+                $this->ddl($this->columnsOf($table) === [] ? [$create] : [], $sql);
+            } elseif (!$this->indexThere($table, $name)) {
+                $this->ddl(MysqlSql::indexStatements($index, $this->prefix, $this->columnsOf($table)), $sql);
+            }
+        }
         $this->writing(function () use ($type, $name, $table, $sql): void {
             parent::prepare('INSERT IGNORE INTO "' . $this->prefix . '_master" ("type", "name", "tbl_name", "sql") VALUES (?, ?, ?, ?)')->execute([$type, $name, $table, trim($sql)]);
         }, false);
@@ -762,42 +951,29 @@ final class MysqlDb extends PDO
         }
     }
 
-    /** DDL, with foreign keys not checked (SQLite's REFERENCES name tables yet to be made). */
-    private function ddl(array $statements): void
+    /**
+     * DDL, outside a transaction only (MySQL would commit it; a table made inside one cannot be read
+     * in it, 1412), with foreign keys not checked (SQLite's REFERENCES name tables yet to be made).
+     *
+     * @param list<string> $statements
+     */
+    private function ddl(array $statements, string $what): void
     {
         if ($statements === []) {
             return;
         }
-        $on = parent::inTransaction() ? $this->side() : null;
-        $checks = $on === null ? (int) parent::query('SELECT @@FOREIGN_KEY_CHECKS')->fetchColumn() : 0;
-        $run = fn (string $sql) => $on === null ? parent::exec($sql) : $on->exec($sql);
-        if ($on === null) {
-            parent::exec('SET FOREIGN_KEY_CHECKS = 0');
+        if (parent::inTransaction()) {
+            throw new \LogicException('MySQL makes no table, index or column inside a transaction (it would commit it, docs/design/mysql.md §2.4): ' . MysqlSql::shown($what) . ' — a table of WebGenEngine is made beforehand from packages/server/Schema.php: put its statements in Schema::TABLES, as its class writes them');
         }
+        $checks = (int) parent::query('SELECT @@FOREIGN_KEY_CHECKS')->fetchColumn();
+        parent::exec('SET FOREIGN_KEY_CHECKS = 0');
         try {
             foreach ($statements as $sql) {
-                $run($sql);
+                parent::exec($sql);
             }
         } finally {
-            if ($on === null) {
-                parent::exec('SET FOREIGN_KEY_CHECKS = ' . $checks);
-            }
+            parent::exec('SET FOREIGN_KEY_CHECKS = ' . $checks);
         }
-    }
-
-    /** A second connection, for DDL while a transaction is open on this one. */
-    private function side(): PDO
-    {
-        if ($this->side === null) {
-            $this->side = new PDO(self::dsn($this->settings), (string) $this->settings['user'], (string) $this->settings['password'], self::options());
-            foreach (self::session($this->collation) as $sql) {
-                $this->side->exec($sql);
-            }
-            $this->side->exec('SET FOREIGN_KEY_CHECKS = 0');
-            // DDL waits for this connection's transaction at most a little (it may never end first).
-            $this->side->exec('SET SESSION lock_wait_timeout = 3');
-        }
-        return $this->side;
     }
 
     /** @return array<string, true> */
@@ -810,6 +986,31 @@ final class MysqlDb extends PDO
             }
         }
         return $this->made;
+    }
+
+    /**
+     * PRAGMA table_info of a table of the catalog, answered from it (§2.4): its columns as SQLite
+     * gives them once the code has made the table (noted in the ledger), none before, as on SQLite;
+     * MySQL's own columns (a rowid, a hash's) are not among them. Null for another table:
+     * information_schema answers (MysqlSql::pragma).
+     */
+    private function tableInfo(string $query): ?string
+    {
+        if (preg_match('/^\s*PRAGMA\s+table_info\s*\(\s*"?([a-z_][a-z0-9_]*)"?\s*\)\s*;?\s*$/iD', $query, $m) !== 1 || !isset(Schema::TABLES[$m[1]])) {
+            return null;
+        }
+        $table = $m[1];
+        if (!isset($this->made()["table:{$table}"])) {
+            // Noted by another connection since this one read the ledger?
+            $noted = parent::prepare('SELECT 1 FROM "' . $this->prefix . '_master" WHERE "type" = \'table\' AND "name" = ?');
+            $noted->execute([$table]);
+            if ($noted->fetchColumn() === false) {
+                return 'SELECT 0 AS "cid", \'\' AS "name", \'\' AS "type", 0 AS "notnull", NULL AS "dflt_value", 0 AS "pk" FROM DUAL WHERE FALSE';
+            }
+            $this->made["table:{$table}"] = true;
+        }
+        return implode(' UNION ALL ', array_map(fn (array $c): string => 'SELECT ' . $c['cid'] . ' AS "cid", ' . $this->quote($c['name']) . ' AS "name", '
+            . $this->quote($c['type']) . ' AS "type", ' . $c['notnull'] . ' AS "notnull", ' . ($c['dflt_value'] === null ? 'NULL' : $this->quote($c['dflt_value'])) . ' AS "dflt_value", ' . $c['pk'] . ' AS "pk"', MysqlSql::sqliteColumns(Schema::TABLES[$table])));
     }
 
     /** @return array<string, array{type: string, null: bool}> the table's columns on the server, by name */
