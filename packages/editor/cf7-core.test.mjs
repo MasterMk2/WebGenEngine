@@ -443,6 +443,9 @@ test('hostile input: not trusted, no prototype reached, forward reading', () => 
   const g = one('<label>a\u0001&#13;b&#0;\ud800c &#x1F600;</label>[text x "v"] <p>\u0007&#xD800;z</p>');
   sound({ ok: true, forms: [g] });
   assert.equal(g.fields[0].label, `a b${REPLACEMENT}${REPLACEMENT}c \u{1F600}`, '&#0; and the lone surrogate');
+  // Entities are read before control characters are left out.
+  assert.deepEqual(one('<label>x&#1;y&#x7F;z&#x85;w</label>[text q] <p>a&#8;b</p>').fields[0].label, 'xyzw');
+  assert.match(one('<p>a&#8;b</p>[text q]').source, /<Text>ab<\/Text>/);
   const sent = JSON.stringify(toImport({ ok: true, forms: [g] }));
   assert.ok(sent.includes('\u{1F600}') && !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]|\\ud[89a-f]/i.test(sent), 'no lone surrogate goes to the server');
   // Quotes, ampersands and angle brackets are written by the source's writer.
@@ -452,14 +455,19 @@ test('hostile input: not trusted, no prototype reached, forward reading', () => 
 });
 
 test('hostile input: the readers go forward once', () => {
-  const n = 60000;
-  const cases = ['[a'.repeat(n / 2), '<a'.repeat(n / 2), '[['.repeat(n / 2), '<!--' + 'x'.repeat(n), '<script>' + '<'.repeat(n), '[text a "'.repeat(n / 10), '&#'.repeat(n / 2), `[text a ${'"x" '.repeat(n / 4)}]`, `<a href="${'"'.repeat(n)}">`, '\n\n'.repeat(n / 2), '<label>'.repeat(n / 7)];
+  const n = 64800;
+  const cases = [
+    '[a'.repeat(n / 2), '[a '.repeat(n / 3), '[text a "'.repeat(n / 9), '[['.repeat(n / 2), '<a'.repeat(n / 2), '<a '.repeat(n / 3), '<p x'.repeat(n / 4),
+    '<!--' + 'x'.repeat(n), '<script>' + '<'.repeat(n), '&#'.repeat(n / 2), `[text a ${'"x" '.repeat(n / 4)}]`, `<a href="${'"'.repeat(n)}">`, '\n\n'.repeat(n / 2), '<label>'.repeat(n / 7),
+  ];
   for (const form of cases) {
+    assert.ok(form.length <= LIMITS.formChars);
     const t = performance.now();
     const f = one(form);
     const ms = performance.now() - t;
-    // Each takes some milliseconds here (Node 22); reading back over the input would take seconds.
-    assert.ok(ms < 1000, `${form.slice(0, 12)}…: ${ms.toFixed(0)} ms`);
+    // Each takes some milliseconds here (Node 22, 15 at most); a reader that went back over the input
+    // took 300 ms to seconds ("[a " and "<a" in §2.9's broken copies).
+    assert.ok(ms < 300, `${form.slice(0, 12)}…: ${ms.toFixed(0)} ms`);
     if (f.source !== null) sound({ ok: true, forms: [f] });
   }
 });
