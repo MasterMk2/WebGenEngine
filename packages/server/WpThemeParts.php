@@ -499,6 +499,12 @@ final class WpThemeParts
                 continue;
             }
             $source = $made['source'];
+            // The names read aloud, the pictures and the slots held as a classic theme's (the review of #200, L-1).
+            $other = $this->componentsOutside($source, false, true);
+            if ($other !== []) {
+                $parts[] = $part + ['action' => 'refused', 'reason' => 'unexpected', 'message' => self::unexpected($other, self::AREA_WORDS[$area])];
+                continue;
+            }
             $action = match (true) {
                 $now['state'] === 'none' => 'create',
                 $now['draft'] === $source => 'same',
@@ -572,7 +578,7 @@ final class WpThemeParts
             [$out, $reason] = $made(fn (): array => $content->template($files['templates'][$slug]['markup'], $kind, $theme + ['self' => 'template:' . $slug, 'skip' => $skip]), self::AREA_WORDS[$kind]);
             $more = $info($out, $file);
             if ($out !== null && $reason === null && $out['source'] === null) {
-                $reason = $out['plain'] ? 'plain' : 'template-missing';
+                $reason = $out['plain'] ? 'plain' : (($out['deep'] ?? false) ? 'deep' : 'template-missing');
             }
             if ($reason !== null) {
                 $parts[] = ['id' => $id, 'area' => $kind] + $more + ['now' => $this->partState($id), 'action' => 'refused', 'reason' => $reason, 'message' => self::notMade($reason, $kind, $out['missing'] ?? null)];
@@ -614,6 +620,7 @@ final class WpThemeParts
         $words = self::AREA_WORDS[$kind];
         return match ($reason) {
             'plain' => 'テンプレートは本文だけのため、' . $words . 'は作成しません（今の決まった見た目と同じです）。',
+            'deep' => 'テンプレートのグループなどの入れ子が深すぎるため、' . ($missing === 'PostList' ? '記事の一覧' : '本文') . 'の場所を読めませんでした。' . $words . 'は作成しません。',
             'template-missing' => $missing === 'PostList'
                 ? 'テンプレートに記事の一覧（クエリーループのブロック）が無いため、' . $words . 'は作成しません。'
                 : 'テンプレートに本文（投稿コンテンツのブロック）が無いため、' . $words . 'は作成しません。',
@@ -806,12 +813,20 @@ final class WpThemeParts
             return ['invalid', 'このサイトでは、変換した' . $words . 'を下書きとして保存できません（エラーコード: ' . (string) ($said['code'] ?? $said['reason'] ?? 'invalid') . '）。'];
         }
         // A source sent converted (a classic theme's, made in the browser) holds only what that conversion
-        // writes; one converted here (a block theme's, $ours) is held by the converter's tests instead.
-        $other = $ours ? [] : $this->componentsOutside($source, isset(self::LAYOUT_AREAS[$area]));
+        // writes; one converted here (a block theme's, $ours) is held by the converter's tests instead, but
+        // for the names read aloud, the pictures and the slots, held to the same as a classic theme's (the
+        // review of #200, L-1: a menu's name of the theme's with what turns the words around it).
+        $other = $this->componentsOutside($source, isset(self::LAYOUT_AREAS[$area]), $ours);
         if ($other !== []) {
-            return ['unexpected', 'WordPress のテーマの変換が作らない部品（' . implode('・', $other) . '）があるため、' . $words . 'はインポートできません。'];
+            return ['unexpected', self::unexpected($other, $words)];
         }
         return null;
+    }
+
+    /** Why a source holding what componentsOutside found is not written, in the screen's words. */
+    private static function unexpected(array $other, string $words): string
+    {
+        return 'WordPress のテーマの変換が作らない部品（' . implode('・', $other) . '）があるため、' . $words . 'はインポートできません。';
     }
 
     /**
@@ -819,11 +834,12 @@ final class WpThemeParts
      * a layout), each once, five at most; and what the conversion never writes in those it does (the
      * review of E3b, information): a slot (a page fills none of these), a picture other than the
      * placeholder (WpContent::PLACEHOLDER, this site's), a name read aloud (aria-label) with words that
-     * turn or hide those around them (Plugins::wordsProblem).
+     * turn or hide those around them (Plugins::wordsProblem). $marksOnly: those three alone, whatever the
+     * components (a block theme's source, converted here: the review of #200, L-1).
      *
      * @return list<string>
      */
-    private function componentsOutside(string $source, bool $layout = false): array
+    private function componentsOutside(string $source, bool $layout = false, bool $marksOnly = false): array
     {
         $allowed = $layout ? [...self::SOURCE_COMPONENTS, ...self::LAYOUT_COMPONENTS] : self::SOURCE_COMPONENTS;
         $out = [];
@@ -831,7 +847,7 @@ final class WpThemeParts
         while ($stack !== []) {
             $n = array_pop($stack);
             if (!in_array($n->type, ['document', 'text', 'comment'], true)) {
-                if (!in_array($n->type, $allowed, true)) {
+                if (!$marksOnly && !in_array($n->type, $allowed, true)) {
                     $out[$n->type] = true;
                 }
                 if (array_key_exists('slot', $n->props)) {

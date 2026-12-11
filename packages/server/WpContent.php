@@ -424,7 +424,8 @@ final class WpContent
             $own = ['posts' => 'PostList'][$kind] ?? 'Content';
             $none = ['source' => null, 'notes' => $this->notes, 'images' => $this->images, 'oneByOne' => false, 'plain' => false, 'sidebars' => []];
             if (!self::holds($blocks, $own)) {
-                return ['missing' => $own] + $none;
+                // (Too deep to be read where it stood, it is said so: the review of #200, information 4.)
+                return ['missing' => $own, 'deep' => in_array('deep', array_column($this->notes, 'kind'), true)] + $none;
             }
             // A post's title: before its text where the template has none (classic-theme-import.md §3.7.8).
             if ($kind === 'post' && !self::holds($blocks, 'PostTitle')) {
