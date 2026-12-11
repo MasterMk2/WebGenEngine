@@ -558,7 +558,7 @@ WGE_DATA/backups/20261211-150000-auto/
 | 3 | `feat/table-catalog-20261212`（main から） | 実装した（下）。入口は `settings.php` の MySQL を断ったまま（`Db::NOT_YET`。§6 の 5 のあとで外す） |
 | 5 | `feat/mysql-tests-20261212`（main から。PR #178、マージ済み）と `feat/mysql-backups-20261212` | 第 1 段・第 2 段・第 3 段（下）。CI の `mysql` の組で 11 のファイル（`test-db`・`test-db-rows` と 9 つの試験）を回す |
 | 6 | `feat/mysql-backups-20261212` | バックアップの行の形、`--db-export`・`--db-import`（§4.2 の「実装したこと」）。更新の自己試験と `backupDigest` は見送り。試験 `test-db-rows.php`（新しい） |
-| 7 | — | まだ |
+| 7 | `feat/installer-db-20261212` | データベースの設定の段（§6.2）。入口と同じスイッチ（`Db::NOT_YET`）で、今のリリースのビルドには出ない。試験 `test-installer-db.php`（新しい）。`tools/diagnose.php` と安全性の状態の項目はまだ |
 
 - **§6 の 5 の第 1 段で入れたもの（2026-12-12）**：
   - `test-db-open.php`（新しいファイル。名前が `test` で始まるので、ソースを読む試験は拾わない）：`TestDb::open($dsn)`・`TestDb::connect($dsn)`・`TestDb::sqliteOnly($what)`
@@ -653,8 +653,16 @@ WGE_DATA/backups/20261211-150000-auto/
   - `test-installer.sh`：Apache 212・fileowner なし 5（PHP 8.3.36）、PHP 7.0.33 の古い PHP の画面 1
   - `test-db.php` 176（8.3.37・8.5.12）・`test-update.php` 207・`test-security.php` 343・`test-standalone.php` 913（8.3.37）
   - `php -l`：`tools/installer.php` を PHP 7.0.33 と 8.3 で
+  - 画面の通し（main を取り込んだあとに 1 回。Playwright の使い捨てのプロファイル、Chromium 1255、Apache と PHP 8.3.36）：13 件
+    - リリースのビルドでは「データベース」の欄が出ない
+    - 試験のためのビルド：欄が出て SQLite が選ばれている。pdo_mysql が無いので MySQL は選べず、その理由が出る
+    - 展開のあと「設定を書き込み」で止まり、見出しに移る。既定値（localhost・3306・wge_）
+    - 空の欄は画面で止め、その欄に戻る。ポートの断りはサーバーの文で、畳みが開いてポートに戻る。pdo_mysql が無いことは欄の下に出て、入力は残る
+    - 状態のファイルにパスワードが無い。再読み込みでは欄が出直し、パスワードは残らない。「最初からやり直す」で WebGenEngine のフォルダが消える
+    - 幅 375 でも崩れない
+    - コンソールに出たのは、決まった応答の状態（404 が 2 つ、拒否の確かめの 403 が 2 つ、ポートの断りの 400、pdo_mysql が無いことの 409）だけで、スクリプトの誤りと CSP の違反は無かった
 - **まだのもの・確かめていないもの**：
-  - 実サーバーへの接続（パスワード違い・権限・通ったあとの `settings.php`）は、手元で一度も動かしていない。手元の PHP のイメージに pdo_mysql が無いため。CI の `mysql` の組が初めて
+  - 実サーバーへの接続（パスワード違い・権限・通ったあとの `settings.php`）は、手元で一度も動かしていない。手元の PHP のイメージに pdo_mysql が無いため（§7.1 の決定 6）。CI の `mysql` の組が初めて
   - §4.1 の 1（SQLite が無く pdo_mysql があるサーバーで、止めずに MySQL で進む）：`wgi_checks` は今までどおり SQLite が無ければ止める。`NOT_YET` を外すときに入れる
   - §6 の 7 の `tools/diagnose.php` と、安全性の状態の「保存先に接続できない」（§3.7）
   - WebGenEngine のフォルダを公開フォルダの中に置く形（installer.md の F・J）では、`settings.php` のパスワードを守るのは `.htaccess` と 0600 だけ（SQLite のデータと同じ扱い）
