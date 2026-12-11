@@ -612,7 +612,7 @@ const C = (value) => ({ type: 'comment', value });
  * layouts ({ post, posts, page, front }: each { source, page (the measured page), sidebar: 'start' |
  * 'end' | 'below' | null } or null), sidebars ([{ name, title, area, source, page }]: parts the
  * layouts refer to; title the name the screens show), theme ({ theme, changes: [{ key, from, to, basis }], same, fonts, refusal }), images ([{ url,
- * alt, area, key, logo }]), report ([{ code, area, kind, title, why, next, keys, page, rect, count }]),
+ * alt, area, key, logo, page }]: key is the box's in the measured page `page`), report ([{ code, area, kind, title, why, next, keys, page, rect, count }]),
  * roles ([{ page, key, part }]: the boxes a part the server fills stands for), used, filled, reported
  * (box keys by page: of front-1280, of the reference page's header and footer and of the bodies of the
  * pages the layouts come from) }.
@@ -796,7 +796,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       if (url.length > MAX_URL) url = `${url.slice(0, MAX_URL - 1)}…`;
       const alt = cleanWords(img.attrs.alt ?? '');
       const logo = inMarked(img, 'logo') || img.cls.includes('custom-logo');
-      images.push({ url, alt, area, key: img.key, logo });
+      images.push({ url, alt, area, key: img.key, logo, page: page.name });
       use(img);
       if (logo) tell('logo', area, 'guess', 'ロゴ', 'ロゴの画像は仮の写真にしました（画像のファイルはインポートしません）', 'ロゴの画像をアップロードして差し替えてください。', [img]);
       const said = url === '' ? '（アドレスなし）' : url.replace(/-->/g, '--%3E');

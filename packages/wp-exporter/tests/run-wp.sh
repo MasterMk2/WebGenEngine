@@ -17,6 +17,11 @@
 # with these tests (the tests' folder is laid over its own): how the tests ran on the code before a fix.
 #   wsl -d Ubuntu -- env WGE_TEST_PLUGIN=<WSL path> flock /tmp/wge-docker.lock sh <...>/run-wp.sh latest
 #
+# WGE_TEST_PART runs one part after the install, so that a run fits in a time limit (timeout 600): export
+# (the export through the screen, WGE's checks, the temporary files) or cleanup (the clean-up phase). Unset,
+# both. A part's data is in wp-exporter-test/<mode>-<part>/. Stopped by a signal (timeout), it still removes
+# its containers.
+#
 # What it needs, fetched beforehand (never into Git): the Docker images wordpress:php8.3-apache,
 # wordpress:cli (only its WP-CLI is used), php:7.4, mariadb:11, php:8.3-apache; and, unpacked under
 # packages/server/data/wp-exporter-downloads/<name>/x/: WordPress 6.0 and the three plugins from
@@ -38,7 +43,12 @@ MORE="${2:-0}"
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 DL="$ROOT/packages/server/data/wp-exporter-downloads"
-DATA="$ROOT/packages/server/data/wp-exporter-test/$MODE"
+PART="${WGE_TEST_PART:-}"
+case "$PART" in
+	'' | export | cleanup) ;;
+	*) echo "WGE_TEST_PART: export or cleanup"; exit 2 ;;
+esac
+DATA="$ROOT/packages/server/data/wp-exporter-test/$MODE${PART:+-$PART}"
 PLUGIN="${WGE_TEST_PLUGIN:-$ROOT/packages/wp-exporter}"
 case "$MODE" in
 	latest) PORT=8792; ALT_PORT=8793 ;;
@@ -63,6 +73,7 @@ stop() {
 	docker network rm "$NET" >/dev/null 2>&1 || true
 }
 trap stop EXIT
+trap 'exit 143' TERM INT HUP
 stop
 rm -rf "$DATA"
 mkdir -p "$DATA/out"
@@ -186,64 +197,70 @@ done < "$DATA/urls.txt"
 ok "a visitor's HTML the same before and after the plugin: $same of $n pages"
 wpc cron event list --fields=hook --format=csv | grep -q '^wge_exporter_cleanup$' && ok "the clean-up is scheduled" || fail "the clean-up is not scheduled"
 
-echo "== the export through the screen (Playwright on Windows)"
 WIN_OUT=$(wslpath -w "$DATA/out")
 E2E=$(wslpath -w "$HERE/e2e.py")
 SECRETS=$(wslpath -w "$DATA/secrets.json")
-if python.exe -B -P "$E2E" --base "$URL" ${ALT:+--alt "$ALT"} --secrets "$SECRETS" --out "$WIN_OUT" --mode "$MODE"; then
-	ok "the export, WGE's check of the zip, the marks, who may not, what a server without .htaccess gives"
-else
-	fail "e2e.py (see $DATA/out/results.json)"
-fi
-left=$(jobs_left)
-[ "$left" -eq 0 ] && ok "no temporary files after the download" || fail "$left job folders left after the download"
-
-if ls "$DATA/out/extracted/content/"wxr-*.xml >/dev/null 2>&1; then
-	echo "== WGE's import check of each WXR file (php:8.3-apache)"
-	if docker run --rm --pull never -v "$ROOT/packages:/w/packages:ro" -v "$DATA/out:/out:ro" -w /w php:8.3-apache \
-		sh -c 'php -d error_reporting=-1 -d display_errors=1 packages/wp-exporter/tests/wxr-preflight.php /w/packages /out/extracted/content/wxr-*.xml'; then
-		ok "every WXR file passes WGE's import check"
+if [ "$PART" != cleanup ]; then
+	echo "== the export through the screen (Playwright on Windows)"
+	if python.exe -B -P "$E2E" --base "$URL" ${ALT:+--alt "$ALT"} --secrets "$SECRETS" --out "$WIN_OUT" --mode "$MODE"; then
+		ok "the export, WGE's check of the zip, the marks, who may not, what a server without .htaccess gives"
 	else
-		fail "a WXR file is refused by WGE's import check"
+		fail "e2e.py (see $DATA/out/results.json)"
+	fi
+	left=$(jobs_left)
+	[ "$left" -eq 0 ] && ok "no temporary files after the download" || fail "$left job folders left after the download"
+
+	if ls "$DATA/out/extracted/content/"wxr-*.xml >/dev/null 2>&1; then
+		echo "== WGE's import check of each WXR file (php:8.3-apache)"
+		if docker run --rm --pull never -v "$ROOT/packages:/w/packages:ro" -v "$DATA/out:/out:ro" -w /w php:8.3-apache \
+			sh -c 'php -d error_reporting=-1 -d display_errors=1 packages/wp-exporter/tests/wxr-preflight.php /w/packages /out/extracted/content/wxr-*.xml'; then
+			ok "every WXR file passes WGE's import check"
+		else
+			fail "a WXR file is refused by WGE's import check"
+		fi
 	fi
 fi
 
-echo "== the clean-up without WP-Cron, after a failure and after the tab is closed (e2e.py --phase cleanup)"
-wpc cron event delete wge_exporter_cleanup >/dev/null 2>&1 || true
-aged=$(wpc eval --user=editor "$NEWJOB")
-wpc eval '$jobs = get_option( "wge_exporter_jobs" ); foreach ( $jobs as $id => $j ) { $jobs[ $id ]["created"] -= 2 * HOUR_IN_SECONDS; } update_option( "wge_exporter_jobs", $jobs, false );' >/dev/null
-docker exec "$WP" touch -d '2 hours ago' "$aged"
-if python.exe -B -P "$E2E" --base "$URL" --secrets "$SECRETS" --out "$WIN_OUT" --mode "$MODE" --phase cleanup; then
-	ok "a failed export and a closed tab leave no job folder"
-else
-	fail "e2e.py --phase cleanup (see $DATA/out/results-cleanup.json)"
+if [ "$PART" != export ]; then
+	echo "== the clean-up without WP-Cron, after a failure and after the tab is closed (e2e.py --phase cleanup)"
+	wpc cron event delete wge_exporter_cleanup >/dev/null 2>&1 || true
+	aged=$(wpc eval --user=editor "$NEWJOB")
+	wpc eval '$jobs = get_option( "wge_exporter_jobs" ); foreach ( $jobs as $id => $j ) { $jobs[ $id ]["created"] -= 2 * HOUR_IN_SECONDS; } update_option( "wge_exporter_jobs", $jobs, false );' >/dev/null
+	docker exec "$WP" touch -d '2 hours ago' "$aged"
+	if python.exe -B -P "$E2E" --base "$URL" --secrets "$SECRETS" --out "$WIN_OUT" --mode "$MODE" --phase cleanup; then
+		ok "a failed export and a closed tab leave no job folder"
+	else
+		fail "e2e.py --phase cleanup (see $DATA/out/results-cleanup.json)"
+	fi
+	wpc cron event list --fields=hook --format=csv | grep -q '^wge_exporter_cleanup$' && ok "opening the screen schedules the clean-up again" || fail "the clean-up is not scheduled again"
+	docker exec "$WP" test -d "$aged" && fail "a job of two hours ago is left after the screen was opened" || ok "opening the screen removes a job of two hours ago"
 fi
-wpc cron event list --fields=hook --format=csv | grep -q '^wge_exporter_cleanup$' && ok "opening the screen schedules the clean-up again" || fail "the clean-up is not scheduled again"
-docker exec "$WP" test -d "$aged" && fail "a job of two hours ago is left after the screen was opened" || ok "opening the screen removes a job of two hours ago"
 
-echo "== the temporary files"
-dir=$(wpc eval --user=admin "$NEWJOB")
-mode=$(docker exec "$WP" stat -c %a "$dir")
-[ "$mode" = 700 ] && ok "a job's folder is 700 ($dir)" || fail "a job's folder is $mode"
-wpc eval 'WGE_Exporter_Job::cleanup();' >/dev/null
-docker exec "$WP" test -d "$dir" && ok "a new job is kept by the clean-up" || fail "a new job was removed by the clean-up"
-wpc eval '$jobs = get_option( "wge_exporter_jobs" ); foreach ( $jobs as $id => $j ) { $jobs[ $id ]["created"] -= 2 * HOUR_IN_SECONDS; } update_option( "wge_exporter_jobs", $jobs, false );' >/dev/null
-wpc cron event run wge_exporter_cleanup >/dev/null || fail "the scheduled clean-up is not there to run"
-docker exec "$WP" test -d "$dir" && fail "a job of two hours ago is left after the scheduled clean-up" || ok "the scheduled clean-up removes a job of two hours ago"
-dir=$(wpc eval --user=admin "$NEWJOB")
-# Fresh job folders of other sites sharing the temporary folder: one of the older version's name, one of
-# this version's with another site's mark.
-OTHERS="$BASE/wge-export-0ther0site0job0abcdefghijklmnopq $BASE/wge-export-0123456789ab-0ther0site0job0abcdefghijklm"
-for o in $OTHERS; do wpc eval "wp_mkdir_p( '$o' ); file_put_contents( '$o/export.zip.php', 'x' );" >/dev/null; done
-wpc plugin deactivate wge-exporter >/dev/null
-docker exec "$WP" test -d "$dir" && fail "a job is left after deactivation" || ok "deactivation removes the jobs"
-for o in $OTHERS; do docker exec "$WP" test -d "$o" && ok "deactivation keeps another site's fresh job ($(basename "$o"))" || fail "deactivation removed another site's fresh job ($(basename "$o"))"; done
-docker exec "$WP" rm -rf $OTHERS
-wpc cron event list --fields=hook --format=csv | grep -q '^wge_exporter_cleanup$' && fail "the clean-up is still scheduled after deactivation" || ok "deactivation unschedules the clean-up"
-dir=$(wpc eval --user=admin 'require_once WP_PLUGIN_DIR . "/wge-exporter/includes/class-wge-exporter-job.php"; '"$NEWJOB")
-wpc plugin uninstall wge-exporter --skip-delete >/dev/null
-docker exec "$WP" test -d "$dir" && fail "a job's folder is left after deletion" || ok "deletion (uninstall.php) removes the jobs' folders"
-[ -z "$(wpc option get wge_exporter_jobs 2>/dev/null || true)" ] && ok "deletion removes the option" || fail "the option is left after deletion"
+if [ "$PART" != cleanup ]; then
+	echo "== the temporary files"
+	dir=$(wpc eval --user=admin "$NEWJOB")
+	mode=$(docker exec "$WP" stat -c %a "$dir")
+	[ "$mode" = 700 ] && ok "a job's folder is 700 ($dir)" || fail "a job's folder is $mode"
+	wpc eval 'WGE_Exporter_Job::cleanup();' >/dev/null
+	docker exec "$WP" test -d "$dir" && ok "a new job is kept by the clean-up" || fail "a new job was removed by the clean-up"
+	wpc eval '$jobs = get_option( "wge_exporter_jobs" ); foreach ( $jobs as $id => $j ) { $jobs[ $id ]["created"] -= 2 * HOUR_IN_SECONDS; } update_option( "wge_exporter_jobs", $jobs, false );' >/dev/null
+	wpc cron event run wge_exporter_cleanup >/dev/null || fail "the scheduled clean-up is not there to run"
+	docker exec "$WP" test -d "$dir" && fail "a job of two hours ago is left after the scheduled clean-up" || ok "the scheduled clean-up removes a job of two hours ago"
+	dir=$(wpc eval --user=admin "$NEWJOB")
+	# Fresh job folders of other sites sharing the temporary folder: one of the older version's name, one of
+	# this version's with another site's mark.
+	OTHERS="$BASE/wge-export-0ther0site0job0abcdefghijklmnopq $BASE/wge-export-0123456789ab-0ther0site0job0abcdefghijklm"
+	for o in $OTHERS; do wpc eval "wp_mkdir_p( '$o' ); file_put_contents( '$o/export.zip.php', 'x' );" >/dev/null; done
+	wpc plugin deactivate wge-exporter >/dev/null
+	docker exec "$WP" test -d "$dir" && fail "a job is left after deactivation" || ok "deactivation removes the jobs"
+	for o in $OTHERS; do docker exec "$WP" test -d "$o" && ok "deactivation keeps another site's fresh job ($(basename "$o"))" || fail "deactivation removed another site's fresh job ($(basename "$o"))"; done
+	docker exec "$WP" rm -rf $OTHERS
+	wpc cron event list --fields=hook --format=csv | grep -q '^wge_exporter_cleanup$' && fail "the clean-up is still scheduled after deactivation" || ok "deactivation unschedules the clean-up"
+	dir=$(wpc eval --user=admin 'require_once WP_PLUGIN_DIR . "/wge-exporter/includes/class-wge-exporter-job.php"; '"$NEWJOB")
+	wpc plugin uninstall wge-exporter --skip-delete >/dev/null
+	docker exec "$WP" test -d "$dir" && fail "a job's folder is left after deletion" || ok "deletion (uninstall.php) removes the jobs' folders"
+	[ -z "$(wpc option get wge_exporter_jobs 2>/dev/null || true)" ] && ok "deletion removes the option" || fail "the option is left after deletion"
+fi
 
 echo "== PHP's notices of the plugin (WP_DEBUG_LOG and the server's log)"
 { docker exec "$WP" sh -c 'cat /var/www/html/wp-content/debug.log 2>/dev/null' || true; docker logs "$WP" 2>&1 || true; } | grep -E 'PHP (Warning|Notice|Deprecated|Fatal error|Parse error)' | grep 'plugins/wge-exporter/' > "$DATA/php-notices.txt" || true

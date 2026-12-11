@@ -3257,6 +3257,46 @@ final class Api
         return $this->checkSource($source) ?? $this->closed($pageId, is_string($source) ? $source : null, 'save');
     }
 
+    /**
+     * Why a part people make, $pageId (part-<name>), cannot be made here by a screen that writes it as
+     * a draft itself (a classic theme's sidebar, classic-theme-import.md §3.7.6, E3b), as loadPart refuses
+     * it: the site takes no parts (no-parts), the id is no part's of people (part-name), or a plugin that
+     * is on has a part of that name (part-plugin). [reason, words], or null.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    public function userPartRefusal(string $pageId): ?array
+    {
+        if (!$this->takesParts()) {
+            return ['no-parts', 'このサイトでは、共通パーツを作成できません。'];
+        }
+        if (!$this->isUserPart($pageId)) {
+            return ['part-name', 'ソースでの名前「' . Site::partName($pageId) . '」は、共通パーツには使えません。'];
+        }
+        $plugin = $this->isLoaded($pageId) ? null : ($this->pluginParts()[Site::partName($pageId)] ?? null);
+        return $plugin === null ? null : ['part-plugin', 'ソースでの名前「' . Site::partName($pageId) . '」は、プラグイン「' . $plugin['pluginName'] . '」の共通パーツが使っています。'];
+    }
+
+    /** Whether $label may be a part's name to show (one line, 1–40 characters). */
+    public static function partLabelValid(mixed $label): bool
+    {
+        return self::partLabelOk($label);
+    }
+
+    /**
+     * A part people make, written as a draft by such a screen (WpThemeParts::write, in its transaction):
+     * its name to show, as loadPart gives it, unless it has its row of names already (kept, as loadPart
+     * keeps it when the part is opened again).
+     */
+    public function importedPartLabel(string $pageId, string $label): void
+    {
+        $q = $this->hasPartMeta() ? $this->db->prepare('SELECT 1 FROM part_meta WHERE id = ?') : null;
+        $q?->execute([$pageId]);
+        if ($q === null || $q->fetchColumn() === false) {
+            $this->setPartMeta($pageId, $label, []);
+        }
+    }
+
     // Drafts must read back as a page, so the public page can always be written from one.
     private function checkSource(mixed $source): ?array
     {
