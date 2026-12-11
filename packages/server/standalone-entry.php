@@ -119,6 +119,8 @@ if (PHP_SAPI !== 'cli') {
 require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
+// MySQL or MariaDB, where settings.php names one (Db::open; docs/design/mysql.md).
+require __DIR__ . '/MysqlDb.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
 require __DIR__ . '/Taxonomy.php';
@@ -274,9 +276,10 @@ foreach ($skip as $folder) {
     }
 }
 // The database (docs/design/mysql.md): SQLite in the data folder. settings.php's database (MySQL or
-// MariaDB, D13) is refused by this version, before anything is made there.
+// MariaDB, D13) is refused, before anything is made there: one written wrong, and, until the table
+// catalog and the tests on MySQL are in (mysql.md §6, 3 and 5), one written right too (Db::NOT_YET).
 $database = $home !== null ? ($file['database'] ?? null) : null;
-$databaseProblem = Db::databaseProblem($database);
+$databaseProblem = Db::databaseProblem($database) ?? ($database !== null ? Db::NOT_YET : null);
 if ($databaseProblem !== null) {
     return $refuse($databaseProblem);
 }

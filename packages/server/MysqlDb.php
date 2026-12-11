@@ -1,0 +1,879 @@
+<?php
+// WebGenEngine's database on MySQL 8.0.17 or later, or MariaDB 10.5 or later (requirements D13,
+// docs/design/mysql.md). The code writes SQLite's SQL; MysqlDb, a PDO, sends MySQL's: a fixed set of
+// forms is read again (mysql.md §2.3) and anything else goes as it is written. On SQLite none of this
+// is used: Db::open gives a plain PDO.
+//   MysqlSql        the reading, pure (tested without a server, test-db.php)
+//   MysqlDb         the connection: its settings, one writer at a time (§2.5), tables made when the
+//                   code first makes them (the ledger {prefix}_master in place of sqlite_master, §2.4)
+//   MysqlStatement  a prepared statement that takes the lock for a write outside a transaction
+
+declare(strict_types=1);
+
+namespace WebGenEngine\Server;
+
+use PDO;
+use PDOStatement;
+
+/**
+ * SQLite's SQL as MySQL takes it (mysql.md §2.3, §3.3, §3.4). Every function is pure: what it is
+ * given and the prefix of the tables' names decide what it gives.
+ */
+final class MysqlSql
+{
+    /** A prefix of the tables' names: a lower-case letter, letters and digits, then "_" (mysql.md §3.6). */
+    public const PREFIX = '/^[a-z][a-z0-9]{0,11}_$/D';
+    public const DEFAULT_PREFIX = 'wge_';
+    /** Collations that compare and order as SQLite's BINARY: by bytes, trailing spaces kept (§3.3, §7.1). */
+    public const COLLATION_MYSQL = 'utf8mb4_0900_bin';
+    public const COLLATION_MARIADB = 'utf8mb4_nopad_bin';
+    /** ANSI_QUOTES: "of" is a name, as in SQLite (§1.2). */
+    public const SQL_MODE = 'ANSI_QUOTES,STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION,ONLY_FULL_GROUP_BY';
+    /** Text keys that need more than VARCHAR(255) (§3.4). */
+    private const KEY_LENGTH = ['site_files.path' => 768, 'moved_pages.path' => 768, 'moved_pages_hidden.path' => 768, 'stopped_pages.path' => 768];
+    /** Keys too long for an index: kept unique by the SHA-256 of their value, in a generated column (§3.4). */
+    private const HASHED = ['redirects.from_path' => 'VARCHAR(1000)', 'wp_import_items.source' => 'LONGTEXT'];
+    /** Keys of ASCII only (base64url), longer than 768 characters of utf8mb4 would allow (§3.4). */
+    private const ASCII = ['passkeys.credential' => 1400];
+    /** Words after which a name is not a table's alias. */
+    private const NOT_ALIAS = ['WHERE', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'CROSS', 'NATURAL', 'JOIN', 'ON', 'USING', 'ORDER', 'GROUP', 'HAVING', 'LIMIT', 'SET', 'VALUES', 'SELECT', 'UNION', 'AND', 'OR', 'NOT', 'AS', 'DEFAULT', 'FOR', 'WINDOW'];
+
+    /**
+     * What a statement is and the SQL to send for it: [sql, kind]. Kinds: read, write, ignore (an
+     * INSERT OR IGNORE: a duplicate key is nothing inserted), begin, commit, rollback, savepoint (sent
+     * as it is), pragma, table, index, column (made by MysqlDb).
+     *
+     * @return array{0: string, 1: string}
+     */
+    public static function statement(string $sql, string $prefix): array
+    {
+        $words = self::words($sql, 3);
+        $first = $words[0] ?? '';
+        return match (true) {
+            $first === 'BEGIN' => [$sql, 'begin'],
+            $first === 'COMMIT' || $first === 'END' => [$sql, 'commit'],
+            $first === 'ROLLBACK' => ($words[1] ?? '') === 'TO' ? [$sql, 'savepoint'] : [$sql, 'rollback'],
+            $first === 'SAVEPOINT' => [$sql, 'savepoint'],
+            // SQLite takes RELEASE alone; MySQL needs RELEASE SAVEPOINT (§1.3).
+            $first === 'RELEASE' => [($words[1] ?? '') === 'SAVEPOINT' ? $sql : (string) preg_replace('/^\s*RELEASE\b/i', 'RELEASE SAVEPOINT', $sql), 'savepoint'],
+            $first === 'PRAGMA' => [$sql, 'pragma'],
+            $first === 'CREATE' && ($words[1] ?? '') === 'TABLE' => [$sql, 'table'],
+            $first === 'CREATE' && (($words[1] ?? '') === 'INDEX' || (($words[1] ?? '') === 'UNIQUE' && ($words[2] ?? '') === 'INDEX')) => [$sql, 'index'],
+            $first === 'ALTER' && ($words[1] ?? '') === 'TABLE' => [$sql, 'column'],
+            in_array($first, ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'REPLACE'], true) => self::dml($sql, $prefix),
+            default => throw new \InvalidArgumentException('not written for MySQL (docs/design/mysql.md §2.3): ' . self::shown($sql)),
+        };
+    }
+
+    /**
+     * A SELECT, INSERT, UPDATE, DELETE or REPLACE with the tables' names prefixed where they stand
+     * as tables (after FROM, JOIN, INTO, UPDATE, and as the qualifier of a column), never as columns
+     * ("terms" is both) nor in strings; sqlite_master as the ledger; INSERT OR IGNORE as INSERT (kind
+     * ignore), INSERT OR REPLACE as REPLACE, ON CONFLICT … DO UPDATE as ON DUPLICATE KEY UPDATE.
+     *
+     * @return array{0: string, 1: string}
+     */
+    public static function dml(string $sql, string $prefix): array
+    {
+        $t = self::tokens($sql);
+        $at = array_keys(array_filter($t, static fn (array $x): bool => $x[0] !== ' '));
+        $up = static fn (int $k): string => isset($at[$k]) && $t[$at[$k]][0] === 'w' ? strtoupper($t[$at[$k]][1]) : '';
+        $nameAt = static fn (int $k): ?string => !isset($at[$k]) ? null : match ($t[$at[$k]][0]) {
+            'w' => in_array(strtoupper($t[$at[$k]][1]), self::NOT_ALIAS, true) ? null : $t[$at[$k]][1],
+            'q' => str_replace('""', '"', substr($t[$at[$k]][1], 1, -1)),
+            default => null,
+        };
+        // Pass 1: the tables where they stand as tables, and their aliases.
+        $tables = [];
+        $aliases = [];
+        $places = [];
+        for ($k = 0; $k < count($at); $k++) {
+            if (!in_array($up($k), ['FROM', 'JOIN', 'INTO', 'UPDATE'], true)) {
+                continue;
+            }
+            $name = $nameAt($k + 1);
+            if ($name === null || preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $name) !== 1) {
+                continue;
+            }
+            // A name with its schema (information_schema.TABLES): not one of WebGenEngine's tables,
+            // neither part prefixed.
+            if (isset($at[$k + 2]) && $t[$at[$k + 2]][1] === '.') {
+                continue;
+            }
+            $places[$at[$k + 1]] = $name;
+            $tables[$name] = true;
+            $alias = $up($k + 2) === 'AS' ? $nameAt($k + 3) : $nameAt($k + 2);
+            if ($alias !== null) {
+                $aliases[$alias] = true;
+            }
+        }
+        $table = static fn (string $name): string => $name === 'sqlite_master' ? $prefix . '_master' : $prefix . $name;
+        $kind = match ($up(0)) {
+            'SELECT' => 'read',
+            'INSERT' => $up(1) === 'OR' && $up(2) === 'IGNORE' ? 'ignore' : 'write',
+            default => 'write',
+        };
+        // Pass 2: the SQL again.
+        $out = '';
+        $n = count($t);
+        for ($i = 0; $i < $n; $i++) {
+            [$type, $text] = $t[$i];
+            if (isset($places[$i])) {
+                $out .= $table($places[$i]);
+                continue;
+            }
+            if ($type !== 'w') {
+                $out .= $text;
+                continue;
+            }
+            $word = strtoupper($text);
+            $next = self::nextSolid($t, $i);
+            // INSERT OR IGNORE: a plain INSERT, whose duplicate key MysqlDb takes as nothing inserted
+            // (MySQL's INSERT IGNORE would also cut a value too long, or make a NULL ''). INSERT OR
+            // REPLACE: REPLACE, which deletes and inserts as SQLite's does.
+            if ($word === 'INSERT' && $next !== null && strtoupper($t[$next][1]) === 'OR') {
+                $how = self::nextSolid($t, $next);
+                $what = $how === null ? '' : strtoupper($t[$how][1]);
+                if ($what === 'IGNORE' || $what === 'REPLACE') {
+                    $out .= $what === 'IGNORE' ? 'INSERT' : 'REPLACE';
+                    $i = $how;
+                    continue;
+                }
+            }
+            // ON CONFLICT (…) DO UPDATE SET → ON DUPLICATE KEY UPDATE (the tables here have one unique key, §2.3)
+            if ($word === 'ON' && $next !== null && strtoupper($t[$next][1]) === 'CONFLICT') {
+                $j = $next;
+                $depth = 0;
+                while (++$j < $n) {
+                    if ($t[$j][1] === '(') {
+                        $depth++;
+                    } elseif ($t[$j][1] === ')' && --$depth === 0) {
+                        break;
+                    }
+                }
+                $do = self::nextSolid($t, $j);
+                $what = $do === null ? null : self::nextSolid($t, $do);
+                $set = $what === null ? null : self::nextSolid($t, $what);
+                if ($do === null || strtoupper($t[$do][1]) !== 'DO' || $what === null || strtoupper($t[$what][1]) !== 'UPDATE' || $set === null || strtoupper($t[$set][1]) !== 'SET') {
+                    throw new \InvalidArgumentException('only ON CONFLICT (…) DO UPDATE SET is read for MySQL: ' . self::shown($sql));
+                }
+                $out .= 'ON DUPLICATE KEY UPDATE';
+                $i = $set;
+                continue;
+            }
+            // excluded.x → VALUES(x)
+            if ($word === 'EXCLUDED' && $next !== null && $t[$next][1] === '.') {
+                $column = self::nextSolid($t, $next);
+                if ($column !== null) {
+                    $out .= 'VALUES(' . $t[$column][1] . ')';
+                    $i = $column;
+                    continue;
+                }
+            }
+            // A table's name as the qualifier of a column (page_meta.description), not an alias.
+            if ($next === $i + 1 && $t[$next][1] === '.' && isset($tables[$text]) && !isset($aliases[$text])) {
+                $out .= $table($text);
+                continue;
+            }
+            $out .= $text;
+        }
+        return [$out, $kind];
+    }
+
+    /**
+     * A PRAGMA as MySQL does it: [form, sql]; form "exec" (nothing read) or "query" (rows read).
+     *
+     * @return array{0: string, 1: string}
+     */
+    public static function pragma(string $sql, string $prefix): array
+    {
+        if (preg_match('/^\s*PRAGMA\s+foreign_keys\s*=\s*(ON|OFF|1|0|TRUE|FALSE)\s*;?\s*$/iD', $sql, $m) === 1) {
+            return ['exec', 'SET FOREIGN_KEY_CHECKS = ' . (in_array(strtoupper($m[1]), ['ON', '1', 'TRUE'], true) ? '1' : '0')];
+        }
+        if (preg_match('/^\s*PRAGMA\s+foreign_keys\s*;?\s*$/iD', $sql) === 1) {
+            return ['query', 'SELECT @@FOREIGN_KEY_CHECKS AS foreign_keys'];
+        }
+        if (preg_match('/^\s*PRAGMA\s+busy_timeout\s*=\s*(\d{1,9})\s*;?\s*$/iD', $sql, $m) === 1) {
+            return ['exec', 'SET SESSION innodb_lock_wait_timeout = ' . max(1, (int) ceil((int) $m[1] / 1000))];
+        }
+        if (preg_match('/^\s*PRAGMA\s+table_info\s*\(\s*"?([a-z_][a-z0-9_]*)"?\s*\)\s*;?\s*$/iD', $sql, $m) === 1) {
+            return ['query', "SELECT \"COLUMN_NAME\" AS \"name\", \"COLUMN_TYPE\" AS \"type\", \"IS_NULLABLE\" = 'NO' AS \"notnull\", \"COLUMN_DEFAULT\" AS \"dflt_value\" FROM information_schema.\"COLUMNS\" WHERE \"TABLE_SCHEMA\" = DATABASE() AND \"TABLE_NAME\" = '" . $prefix . $m[1] . "' ORDER BY \"ORDINAL_POSITION\""];
+        }
+        throw new \InvalidArgumentException('a PRAGMA not read for MySQL: ' . self::shown($sql));
+    }
+
+    /**
+     * A CREATE TABLE of SQLite as MySQL's: [table, sql, types], types each column's MySQL type (lower
+     * case, without its length) and whether it takes NULL, by name. The rules of mysql.md §3.3 and §3.4: INTEGER as BIGINT (AUTO_INCREMENT for an INTEGER
+     * PRIMARY KEY with no CHECK), TEXT as VARCHAR where it is a key and LONGTEXT elsewhere, REFERENCES
+     * as the table's FOREIGN KEY, a rowid for a table with no primary key (as SQLite's).
+     *
+     * @return array{0: string, 1: string, 2: array<string, array{type: string, null: bool}>}
+     */
+    public static function createTable(string $sql, string $prefix, string $collation): array
+    {
+        if (preg_match('/^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-z_][a-z0-9_]*)"?\s*\((.*)\)\s*;?\s*$/isD', $sql, $m) !== 1) {
+            throw new \InvalidArgumentException('a CREATE TABLE not read for MySQL: ' . self::shown($sql));
+        }
+        $name = $m[1];
+        $parts = self::parts($m[2]);
+        $keys = [];
+        $hasKey = false;
+        foreach ($parts as $part) {
+            if (preg_match('/^(PRIMARY\s+KEY|UNIQUE)\s*\(([^)]*)\)$/i', $part, $c) === 1) {
+                foreach (explode(',', $c[2]) as $column) {
+                    $keys[trim($column, " \"\t\n")] = true;
+                }
+                $hasKey = $hasKey || stripos($c[1], 'PRIMARY') === 0;
+            }
+        }
+        $columns = [];
+        $tail = [];
+        $foreign = [];
+        $types = [];
+        foreach ($parts as $part) {
+            if (preg_match('/^(PRIMARY\s+KEY|UNIQUE)\s*\(([^)]*)\)$/i', $part, $c) === 1) {
+                $tail[] = (stripos($c[1], 'PRIMARY') === 0 ? 'PRIMARY KEY' : 'UNIQUE') . ' (' . implode(', ', array_map(static fn (string $x): string => '"' . trim($x, " \"\t\n") . '"', explode(',', $c[2]))) . ')';
+                continue;
+            }
+            [$column, $type, $extra, $more] = self::column($name, $part, $keys, $collation);
+            $hasKey = $hasKey || preg_match('/\bPRIMARY\s+KEY\b/i', $part) === 1 || isset(self::HASHED["{$name}.{$column}"]);
+            $columns[] = $type;
+            $types[$column] = ['type' => $more['type'], 'null' => $more['null']];
+            foreach ($extra as $line) {
+                $columns[] = $line;
+            }
+            foreach ($more['tail'] as $line) {
+                $tail[] = $line;
+            }
+            if ($more['references'] !== null) {
+                $foreign[] = 'FOREIGN KEY ("' . $column . '") REFERENCES "' . $prefix . $more['references'][0] . '" ("' . $more['references'][1] . '")' . ($more['references'][2] ? ' ON DELETE CASCADE' : '');
+            }
+        }
+        if (!$hasKey) {
+            // SQLite gives every table a rowid; the code reads cron_runs' (§1.2).
+            $columns[] = '"rowid" BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY';
+            $types['rowid'] = ['type' => 'bigint', 'null' => false];
+        }
+        $mysql = 'CREATE TABLE IF NOT EXISTS "' . $prefix . $name . "\" (\n  " . implode(",\n  ", [...$columns, ...$tail, ...$foreign]) . "\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE={$collation}";
+        return [$name, $mysql, $types];
+    }
+
+    /**
+     * A CREATE INDEX of SQLite: [name, table, unique, columns, where]; where is [column, value] for a
+     * partial unique index (one live edition), made in MySQL as a generated column with a unique key.
+     *
+     * @return array{name: string, table: string, unique: bool, columns: list<string>, where: array{0: string, 1: string}|null}
+     */
+    public static function createIndex(string $sql): array
+    {
+        if (preg_match('/^\s*CREATE\s+(UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-z_][a-z0-9_]*)"?\s+ON\s+"?([a-z_][a-z0-9_]*)"?\s*\(([^)]*)\)\s*(?:WHERE\s+"?([a-z_][a-z0-9_]*)"?\s*=\s*\'([a-z0-9_-]*)\')?\s*;?\s*$/isD', $sql, $m) !== 1) {
+            throw new \InvalidArgumentException('a CREATE INDEX not read for MySQL: ' . self::shown($sql));
+        }
+        return [
+            'name' => $m[2],
+            'table' => $m[3],
+            'unique' => trim($m[1]) !== '',
+            'columns' => array_map(static fn (string $x): string => trim($x, " \"\t\n"), explode(',', $m[4])),
+            'where' => ($m[5] ?? '') !== '' ? [$m[5], $m[6]] : null,
+        ];
+    }
+
+    /**
+     * The statements that make an index of createIndex() on a table whose columns have $types (MySQL's,
+     * by name): a LONGTEXT column in it becomes VARCHAR(255) first (an index takes no LONGTEXT).
+     *
+     * @param array<string, array{type: string, null: bool}> $types
+     * @return list<string>
+     */
+    public static function indexStatements(array $index, string $prefix, array $types): array
+    {
+        $table = '"' . $prefix . $index['table'] . '"';
+        if ($index['where'] !== null) {
+            [$column, $value] = $index['where'];
+            return ["ALTER TABLE {$table} ADD COLUMN \"{$index['name']}\" TINYINT AS (CASE WHEN \"{$column}\" = '{$value}' THEN 1 END) STORED, ADD UNIQUE KEY \"{$index['name']}\" (\"{$index['name']}\")"];
+        }
+        $out = [];
+        foreach ($index['columns'] as $column) {
+            if (isset($types[$column]) && in_array(strtolower($types[$column]['type']), ['longtext', 'mediumtext', 'text'], true)) {
+                $out[] = "ALTER TABLE {$table} MODIFY COLUMN \"{$column}\" VARCHAR(255)" . ($types[$column]['null'] ? '' : ' NOT NULL');
+            }
+        }
+        $out[] = 'CREATE ' . ($index['unique'] ? 'UNIQUE ' : '') . "INDEX \"{$index['name']}\" ON {$table} (" . implode(', ', array_map(static fn (string $c): string => '"' . $c . '"', $index['columns'])) . ')';
+        return $out;
+    }
+
+    /**
+     * An ALTER TABLE … ADD COLUMN of SQLite: [table, column, the MySQL statement].
+     *
+     * @return array{0: string, 1: string, 2: string}
+     */
+    public static function addColumn(string $sql, string $prefix, string $collation): array
+    {
+        if (preg_match('/^\s*ALTER\s+TABLE\s+"?([a-z_][a-z0-9_]*)"?\s+ADD\s+(?:COLUMN\s+)?(.+?)\s*;?\s*$/isD', $sql, $m) !== 1) {
+            throw new \InvalidArgumentException('an ALTER TABLE not read for MySQL (columns are only added, updates.md §11): ' . self::shown($sql));
+        }
+        [$column, $type] = self::column($m[1], $m[2], [], $collation);
+        return [$m[1], $column, 'ALTER TABLE "' . $prefix . $m[1] . '" ADD COLUMN ' . $type];
+    }
+
+    /**
+     * One column of a CREATE TABLE: [name, its MySQL definition, lines added after it, more].
+     *
+     * @param array<string, true> $keys the columns of the table's keys
+     * @return array{0: string, 1: string, 2: list<string>, 3: array{type: string, null: bool, tail: list<string>, references: array{0: string, 1: string, 2: bool}|null}}
+     */
+    private static function column(string $table, string $part, array $keys, string $collation): array
+    {
+        if (preg_match('/^"?([a-z_][a-z0-9_]*)"?\s+(TEXT|INTEGER)\b(.*)$/isD', trim($part), $c) !== 1) {
+            throw new \InvalidArgumentException('a column not read for MySQL in ' . $table . ': ' . self::shown($part));
+        }
+        [, $name, $type, $rest] = $c;
+        $references = null;
+        if (preg_match('/\s*REFERENCES\s+"?([a-z_][a-z0-9_]*)"?\s*\(\s*"?([a-z_][a-z0-9_]*)"?\s*\)(\s+ON\s+DELETE\s+CASCADE)?/i', $rest, $r) === 1) {
+            $references = [$r[1], $r[2], ($r[3] ?? '') !== ''];
+            $rest = str_replace($r[0], '', $rest);
+        }
+        $rest = (string) preg_replace('/\s*\bAUTOINCREMENT\b/i', '', $rest);
+        $primary = preg_match('/\bPRIMARY\s+KEY\b/i', $rest) === 1;
+        $isKey = $primary || preg_match('/\bUNIQUE\b/i', $rest) === 1 || $references !== null || isset($keys[$name]);
+        $extra = [];
+        $tail = [];
+        $at = "{$table}.{$name}";
+        if (strtoupper($type) === 'INTEGER') {
+            $sqlType = $primary ? (preg_match('/\bCHECK\b/i', $rest) === 1 ? 'BIGINT NOT NULL' : 'BIGINT NOT NULL AUTO_INCREMENT') : 'BIGINT';
+            $plain = 'BIGINT';
+        } elseif (isset(self::HASHED[$at])) {
+            $sqlType = self::HASHED[$at];
+            $plain = strtolower(explode('(', $sqlType)[0]);
+            $rest = (string) preg_replace('/\s*\bPRIMARY\s+KEY\b/i', ' NOT NULL', $rest);
+            $extra[] = '"' . $name . '_key" BINARY(32) AS (UNHEX(SHA2("' . $name . '", 256))) STORED';
+            $tail[] = 'UNIQUE KEY "' . $name . '_key" ("' . $name . '_key")';
+        } elseif (isset(self::ASCII[$at])) {
+            $sqlType = 'VARCHAR(' . self::ASCII[$at] . ') CHARACTER SET ascii COLLATE ascii_bin';
+            $plain = 'varchar';
+        } elseif ($isKey) {
+            $sqlType = 'VARCHAR(' . (self::KEY_LENGTH[$at] ?? 255) . ')';
+            $plain = 'varchar';
+        } else {
+            $sqlType = 'LONGTEXT';
+            $plain = 'longtext';
+            // MySQL takes a default for LONGTEXT only as an expression (8.0.13 and later; MariaDB too).
+            $rest = (string) preg_replace("/\\bDEFAULT\\s+('(?:[^']|'')*')/i", 'DEFAULT ($1)', $rest);
+        }
+        $definition = trim('"' . $name . '" ' . $sqlType . ' ' . trim((string) preg_replace('/\s+/', ' ', $rest)));
+        $null = preg_match('/\bNOT\s+NULL\b|\bPRIMARY\s+KEY\b/i', $sqlType . ' ' . $rest) !== 1;
+        return [$name, $definition, $extra, ['type' => $plain, 'null' => $null, 'tail' => $tail, 'references' => $references]];
+    }
+
+    /** The top-level parts of a CREATE TABLE's body, split at its commas. @return list<string> */
+    private static function parts(string $body): array
+    {
+        $out = [];
+        $depth = 0;
+        $current = '';
+        foreach (self::tokens($body) as [$type, $text]) {
+            if ($text === '(') {
+                $depth++;
+            } elseif ($text === ')') {
+                $depth--;
+            }
+            if ($text === ',' && $depth === 0) {
+                $out[] = trim($current);
+                $current = '';
+                continue;
+            }
+            $current .= $text;
+        }
+        if (trim($current) !== '') {
+            $out[] = trim($current);
+        }
+        return $out;
+    }
+
+    /**
+     * The SQL in tokens: [type, text]; type w a word, q a "quoted" name, s a 'string', n a number,
+     * " " spaces, p anything else (one character, or a two-character operator).
+     *
+     * @return list<array{0: string, 1: string}>
+     */
+    public static function tokens(string $sql): array
+    {
+        preg_match_all('/(\s+)|(\'(?:[^\']|\'\')*\')|("(?:[^"]|"")*")|([A-Za-z_][A-Za-z0-9_]*)|(\d+(?:\.\d+)?)|(<>|!=|<=|>=|\|\||.)/s', $sql, $m, PREG_SET_ORDER);
+        $out = [];
+        foreach ($m as $x) {
+            $type = match (true) {
+                ($x[1] ?? '') !== '' => ' ',
+                ($x[2] ?? '') !== '' => 's',
+                ($x[3] ?? '') !== '' => 'q',
+                ($x[4] ?? '') !== '' => 'w',
+                ($x[5] ?? '') !== '' => 'n',
+                default => 'p',
+            };
+            $out[] = [$type, $x[0]];
+        }
+        return $out;
+    }
+
+    /** The first $count words of the SQL, upper-cased. @return list<string> */
+    private static function words(string $sql, int $count): array
+    {
+        $out = [];
+        foreach (self::tokens($sql) as [$type, $text]) {
+            if ($type === ' ') {
+                continue;
+            }
+            if ($type !== 'w' || count($out) === $count) {
+                break;
+            }
+            $out[] = strtoupper($text);
+        }
+        return $out;
+    }
+
+    private static function nextSolid(array $t, int $i): ?int
+    {
+        for ($j = $i + 1; $j < count($t); $j++) {
+            if ($t[$j][0] !== ' ') {
+                return $j;
+            }
+        }
+        return null;
+    }
+
+    /** The start of a statement, for an error: never its values (they are bound, or are the code's own). */
+    private static function shown(string $sql): string
+    {
+        $one = trim((string) preg_replace('/\s+/', ' ', $sql));
+        return mb_strlen($one) > 120 ? mb_substr($one, 0, 120) . '…' : $one;
+    }
+}
+
+/**
+ * A connection to MySQL or MariaDB that takes WebGenEngine's SQLite SQL (mysql.md §2). One writer at
+ * a time, as SQLite: a write transaction takes the row of {prefix}_lock first, before it reads
+ * anything (§2.5), and so does a write outside a transaction. Tables are made when the code first
+ * makes them, and noted in {prefix}_master, which the code reads as sqlite_master (§2.4): inside a
+ * transaction, on a second connection (MySQL commits a transaction at a CREATE TABLE), the note in
+ * the transaction, so that a rollback takes the table back from the code's view.
+ */
+final class MysqlDb extends PDO
+{
+    /** The settings' keys: settings.php's database (mysql.md §3.1). */
+    public const KEYS = ['driver', 'host', 'port', 'name', 'user', 'password', 'prefix'];
+
+    private readonly string $prefix;
+    private readonly string $collation;
+    private readonly bool $mariaDb;
+    private readonly string $server;
+    /** @var array<string, true>|null the ledger's tables and indexes, "type:name" */
+    private ?array $made = null;
+    /** @var list<string> those noted in the transaction open, forgotten if it is rolled back */
+    private array $madeNow = [];
+    private ?PDO $side = null;
+
+    /** @param array<string, mixed> $settings settings.php's database, checked (problem()) */
+    public function __construct(private readonly array $settings)
+    {
+        $problem = self::problem($settings);
+        if ($problem !== null) {
+            throw new \InvalidArgumentException($problem);
+        }
+        $this->prefix = (string) ($settings['prefix'] ?? MysqlSql::DEFAULT_PREFIX);
+        parent::__construct(self::dsn($settings), (string) $settings['user'], (string) $settings['password'], self::options());
+        $this->setAttribute(PDO::ATTR_STATEMENT_CLASS, [MysqlStatement::class, [$this]]);
+        $this->server = (string) parent::query('SELECT VERSION()')->fetchColumn();
+        [$this->mariaDb, $this->collation] = self::serverOf($this->server);
+        foreach (self::session($this->collation) as $sql) {
+            parent::exec($sql);
+        }
+        $this->ownTables();
+    }
+
+    /**
+     * Why settings.php's database cannot be used, or null: driver "mysql", host, name, user and
+     * password strings, a port, a prefix (§3.6). Never says what a value is (the password).
+     */
+    public static function problem(mixed $settings): ?string
+    {
+        if (!is_array($settings)) {
+            return 'settings.php: database must be null, or the MySQL settings as an array';
+        }
+        $unknown = array_diff(array_keys($settings), self::KEYS);
+        if ($unknown !== []) {
+            return 'settings.php: database has keys it does not know: ' . implode(', ', array_map('strval', $unknown)) . ' (it knows ' . implode(', ', self::KEYS) . ')';
+        }
+        if (($settings['driver'] ?? null) !== 'mysql') {
+            return 'settings.php: database.driver must be "mysql" (for MySQL and MariaDB)';
+        }
+        foreach (['host', 'name', 'user'] as $key) {
+            if (!is_string($settings[$key] ?? null) || trim($settings[$key]) === '' || preg_match('/[;\x00-\x1f]/', $settings[$key]) === 1) {
+                return "settings.php: database.{$key} is needed (a name, with no \";\")";
+            }
+        }
+        if (!is_string($settings['password'] ?? null)) {
+            return 'settings.php: database.password must be a string';
+        }
+        if (array_key_exists('port', $settings) && (!is_int($settings['port']) || $settings['port'] < 1 || $settings['port'] > 65535)) {
+            return 'settings.php: database.port must be a number from 1 to 65535';
+        }
+        if (array_key_exists('prefix', $settings) && (!is_string($settings['prefix']) || preg_match(MysqlSql::PREFIX, $settings['prefix']) !== 1)) {
+            return 'settings.php: database.prefix must be a lower-case letter, letters and digits (12 at most), then "_" (such as wge_)';
+        }
+        return null;
+    }
+
+    /**
+     * Whether the server is MariaDB, and the collation for it: MySQL 8.0.17 or later
+     * (utf8mb4_0900_bin is from 8.0.17), MariaDB 10.5 or later (mysql.md §7.1).
+     *
+     * @return array{0: bool, 1: string}
+     */
+    public static function serverOf(string $version): array
+    {
+        $mariaDb = stripos($version, 'mariadb') !== false;
+        preg_match('/(\d+)\.(\d+)\.(\d+)/', $version, $m);
+        $number = isset($m[3]) ? sprintf('%d.%d.%d', $m[1], $m[2], $m[3]) : '0.0.0';
+        if ($mariaDb ? version_compare($number, '10.5.0', '<') : version_compare($number, '8.0.17', '<')) {
+            throw new \RuntimeException('WebGenEngine needs MySQL 8.0.17 or later, or MariaDB 10.5 or later; this server is ' . ($mariaDb ? 'MariaDB ' : 'MySQL ') . $number);
+        }
+        return [$mariaDb, $mariaDb ? MysqlSql::COLLATION_MARIADB : MysqlSql::COLLATION_MYSQL];
+    }
+
+    /** What each connection is set to (§3.2). @return list<string> */
+    public static function session(string $collation): array
+    {
+        return [
+            "SET NAMES utf8mb4 COLLATE {$collation}",
+            "SET SESSION sql_mode = '" . MysqlSql::SQL_MODE . "'",
+            "SET time_zone = '+00:00'",
+            'SET SESSION innodb_lock_wait_timeout = 5',
+            'SET SESSION lock_wait_timeout = 10',
+        ];
+    }
+
+    public function prefix(): string
+    {
+        return $this->prefix;
+    }
+
+    public function collation(): string
+    {
+        return $this->collation;
+    }
+
+    /** The server's version, as it says it (SELECT VERSION()). */
+    public function server(): string
+    {
+        return $this->server;
+    }
+
+    public function exec(string $statement): int|false
+    {
+        [$sql, $kind] = MysqlSql::statement($statement, $this->prefix);
+        switch ($kind) {
+            case 'begin':
+                $this->beginTransaction();
+                return 0;
+            case 'commit':
+                $this->commit();
+                return 0;
+            case 'rollback':
+                $this->rollBack();
+                return 0;
+            case 'pragma':
+                [, $set] = MysqlSql::pragma($statement, $this->prefix);
+                return parent::exec($set);
+            case 'table':
+            case 'index':
+            case 'column':
+                $this->make($kind, $statement);
+                return 0;
+            case 'write':
+            case 'ignore':
+                return $this->writing(fn () => parent::exec($sql), $kind === 'ignore') ?? 0;
+            default:
+                return parent::exec($sql);
+        }
+    }
+
+    public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false
+    {
+        [$sql, $kind] = MysqlSql::statement($query, $this->prefix);
+        if ($kind === 'pragma') {
+            [$form, $sql] = MysqlSql::pragma($query, $this->prefix);
+            if ($form === 'exec') {
+                parent::exec($sql);
+                $sql = 'SELECT 1 FROM DUAL WHERE FALSE';
+            }
+        } elseif (!in_array($kind, ['read', 'write', 'ignore'], true)) {
+            throw new \InvalidArgumentException('PDO::query is for reading and writing rows; ' . $kind . ' goes through exec()');
+        }
+        $run = fn () => $fetchMode === null ? parent::query($sql) : parent::query($sql, $fetchMode, ...$fetchModeArgs);
+        if (!in_array($kind, ['write', 'ignore'], true)) {
+            return $run();
+        }
+        // A duplicate key of an INSERT OR IGNORE: a statement of no rows, as SQLite's.
+        return $this->writing($run, $kind === 'ignore') ?? parent::query('SELECT 1 FROM DUAL WHERE FALSE');
+    }
+
+    public function prepare(string $query, array $options = []): PDOStatement|false
+    {
+        [$sql, $kind] = MysqlSql::statement($query, $this->prefix);
+        if ($kind === 'pragma') {
+            [$form, $sql] = MysqlSql::pragma($query, $this->prefix);
+            if ($form !== 'query') {
+                throw new \InvalidArgumentException('a PRAGMA that sets something goes through exec()');
+            }
+            $kind = 'read';
+        } elseif (!in_array($kind, ['read', 'write', 'ignore'], true)) {
+            throw new \InvalidArgumentException('PDO::prepare is for reading and writing rows; ' . $kind . ' goes through exec()');
+        }
+        $statement = parent::prepare($sql, $options);
+        if ($statement instanceof MysqlStatement) {
+            $statement->kind = $kind;
+        }
+        return $statement;
+    }
+
+    /** A write transaction: the lock first, before anything is read (§2.5). A second one is refused. */
+    public function beginTransaction(): bool
+    {
+        if (parent::inTransaction()) {
+            throw new \PDOException('a transaction is open already: MySQL would commit it at a second one (docs/design/mysql.md §2.5)');
+        }
+        parent::beginTransaction();
+        try {
+            $this->lock();
+        } catch (\Throwable $e) {
+            parent::rollBack();
+            throw $e;
+        }
+        $this->madeNow = [];
+        return true;
+    }
+
+    public function commit(): bool
+    {
+        $done = parent::commit();
+        $this->madeNow = [];
+        return $done;
+    }
+
+    public function rollBack(): bool
+    {
+        $done = parent::rollBack();
+        foreach ($this->madeNow as $key) {
+            unset($this->made[$key]);
+        }
+        $this->madeNow = [];
+        return $done;
+    }
+
+    /**
+     * Runs a write: in the caller's transaction as it is (the lock is held), else in a transaction of
+     * its own that takes the lock first, as SQLite makes a write wait for another's. For an INSERT OR
+     * IGNORE ($ignore), a duplicate key is nothing inserted: null, as no row; InnoDB takes back that
+     * statement alone, and the transaction goes on. Any other error is an error (a value too long, a
+     * NULL, a reference that fails: MySQL's INSERT IGNORE would let them by, §2.3).
+     */
+    public function writing(\Closure $run, bool $ignore): mixed
+    {
+        $own = !parent::inTransaction();
+        if ($own) {
+            parent::beginTransaction();
+        }
+        try {
+            if ($own) {
+                $this->lock();
+            }
+            try {
+                $result = $run();
+            } catch (\PDOException $e) {
+                if (!$ignore || (int) ($e->errorInfo[1] ?? 0) !== 1062) {
+                    throw $e;
+                }
+                $result = null;
+            }
+            if ($own) {
+                parent::commit();
+            }
+            return $result;
+        } catch (\Throwable $e) {
+            if ($own && parent::inTransaction()) {
+                parent::rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    private function lock(): void
+    {
+        parent::query('SELECT "id" FROM "' . $this->prefix . '_lock" WHERE "id" = 1 FOR UPDATE')->fetchAll();
+    }
+
+    /** The ledger and the lock, made with the first connection to an empty database. */
+    private function ownTables(): void
+    {
+        try {
+            if (parent::query('SELECT "id" FROM "' . $this->prefix . '_lock" WHERE "id" = 1')->fetchColumn() !== false) {
+                return;
+            }
+        } catch (\PDOException) {
+            // The tables are not there yet.
+        }
+        parent::exec('CREATE TABLE IF NOT EXISTS "' . $this->prefix . '_master" ("type" VARCHAR(16) NOT NULL, "name" VARCHAR(255) NOT NULL, "tbl_name" VARCHAR(255) NOT NULL, "sql" LONGTEXT NOT NULL, PRIMARY KEY ("type", "name")) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=' . $this->collation);
+        parent::exec('CREATE TABLE IF NOT EXISTS "' . $this->prefix . '_lock" ("id" TINYINT NOT NULL PRIMARY KEY) ENGINE=InnoDB');
+        parent::exec('INSERT IGNORE INTO "' . $this->prefix . '_lock" ("id") VALUES (1)');
+    }
+
+    /**
+     * A table, an index or a column the code makes: made on the server when it is not there (on a
+     * second connection inside a transaction), and a table or an index noted in the ledger in the
+     * code's transaction, or in one of its own.
+     */
+    private function make(string $kind, string $sql): void
+    {
+        if ($kind === 'column') {
+            [$table, $column, $alter] = MysqlSql::addColumn($sql, $this->prefix, $this->collation);
+            if (!isset($this->columnsOf($table)[$column])) {
+                $this->ddl([$alter]);
+            }
+            return;
+        }
+        if ($kind === 'table') {
+            [$name, $create] = MysqlSql::createTable($sql, $this->prefix, $this->collation);
+            [$type, $table] = ['table', $name];
+        } else {
+            $index = MysqlSql::createIndex($sql);
+            [$type, $name, $table] = ['index', $index['name'], $index['table']];
+        }
+        // Noted already: nothing is written (the code makes its tables on every request).
+        if (isset($this->made()["{$type}:{$name}"])) {
+            return;
+        }
+        $this->ddl($kind === 'table' ? [$create] : ($this->indexThere($table, $name) ? [] : MysqlSql::indexStatements($index, $this->prefix, $this->columnsOf($table))));
+        $this->writing(function () use ($type, $name, $table, $sql): void {
+            parent::prepare('INSERT IGNORE INTO "' . $this->prefix . '_master" ("type", "name", "tbl_name", "sql") VALUES (?, ?, ?, ?)')->execute([$type, $name, $table, trim($sql)]);
+        }, false);
+        $this->made["{$type}:{$name}"] = true;
+        if (parent::inTransaction()) {
+            $this->madeNow[] = "{$type}:{$name}";
+        }
+    }
+
+    /** DDL, with foreign keys not checked (SQLite's REFERENCES name tables yet to be made). */
+    private function ddl(array $statements): void
+    {
+        if ($statements === []) {
+            return;
+        }
+        $on = parent::inTransaction() ? $this->side() : null;
+        $checks = $on === null ? (int) parent::query('SELECT @@FOREIGN_KEY_CHECKS')->fetchColumn() : 0;
+        $run = fn (string $sql) => $on === null ? parent::exec($sql) : $on->exec($sql);
+        if ($on === null) {
+            parent::exec('SET FOREIGN_KEY_CHECKS = 0');
+        }
+        try {
+            foreach ($statements as $sql) {
+                $run($sql);
+            }
+        } finally {
+            if ($on === null) {
+                parent::exec('SET FOREIGN_KEY_CHECKS = ' . $checks);
+            }
+        }
+    }
+
+    /** A second connection, for DDL while a transaction is open on this one. */
+    private function side(): PDO
+    {
+        if ($this->side === null) {
+            $this->side = new PDO(self::dsn($this->settings), (string) $this->settings['user'], (string) $this->settings['password'], self::options());
+            foreach (self::session($this->collation) as $sql) {
+                $this->side->exec($sql);
+            }
+            $this->side->exec('SET FOREIGN_KEY_CHECKS = 0');
+            // DDL waits for this connection's transaction at most a little (it may never end first).
+            $this->side->exec('SET SESSION lock_wait_timeout = 3');
+        }
+        return $this->side;
+    }
+
+    /** @return array<string, true> */
+    private function made(): array
+    {
+        if ($this->made === null) {
+            $this->made = [];
+            foreach (parent::query('SELECT "type", "name" FROM "' . $this->prefix . '_master"')->fetchAll(PDO::FETCH_NUM) as [$type, $name]) {
+                $this->made["{$type}:{$name}"] = true;
+            }
+        }
+        return $this->made;
+    }
+
+    /** @return array<string, array{type: string, null: bool}> the table's columns on the server, by name */
+    private function columnsOf(string $table): array
+    {
+        $q = parent::prepare('SELECT "COLUMN_NAME", "DATA_TYPE", "IS_NULLABLE" FROM information_schema."COLUMNS" WHERE "TABLE_SCHEMA" = DATABASE() AND "TABLE_NAME" = ?');
+        $q->execute([$this->prefix . $table]);
+        $out = [];
+        foreach ($q->fetchAll(PDO::FETCH_NUM) as [$name, $type, $null]) {
+            $out[(string) $name] = ['type' => strtolower((string) $type), 'null' => $null === 'YES'];
+        }
+        return $out;
+    }
+
+    private function indexThere(string $table, string $name): bool
+    {
+        $q = parent::prepare('SELECT 1 FROM information_schema."STATISTICS" WHERE "TABLE_SCHEMA" = DATABASE() AND "TABLE_NAME" = ? AND "INDEX_NAME" = ? LIMIT 1');
+        $q->execute([$this->prefix . $table, $name]);
+        return $q->fetchColumn() !== false;
+    }
+
+    private static function dsn(array $settings): string
+    {
+        return 'mysql:host=' . $settings['host'] . ';port=' . (int) ($settings['port'] ?? 3306) . ';dbname=' . $settings['name'] . ';charset=utf8mb4';
+    }
+
+    /** @return array<int, mixed> */
+    private static function options(): array
+    {
+        // The rows an UPDATE matched, as SQLite counts them, not those it changed (§3.2). Pdo\Mysql's
+        // constant from PHP 8.4; PDO's before it.
+        $foundRows = defined('Pdo\Mysql::ATTR_FOUND_ROWS') ? constant('Pdo\Mysql::ATTR_FOUND_ROWS') : (defined('PDO::MYSQL_ATTR_FOUND_ROWS') ? constant('PDO::MYSQL_ATTR_FOUND_ROWS') : null);
+        if ($foundRows === null) {
+            throw new \RuntimeException('PHP has no pdo_mysql: MySQL cannot be used');
+        }
+        return [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false, $foundRows => true];
+    }
+}
+
+/** A statement of MysqlDb: a write outside a transaction takes the lock first (MysqlDb::writing). */
+final class MysqlStatement extends PDOStatement
+{
+    /** read, write or ignore (MysqlSql::statement); null for MysqlDb's own statements */
+    public ?string $kind = null;
+    /** Whether the last execution was an INSERT OR IGNORE of a key there already: no row. */
+    private bool $ignored = false;
+
+    protected function __construct(private readonly MysqlDb $db)
+    {
+    }
+
+    public function execute(?array $params = null): bool
+    {
+        $this->ignored = false;
+        if ($this->kind === 'write' || $this->kind === 'ignore') {
+            $done = $this->db->writing(fn () => parent::execute($params), $this->kind === 'ignore');
+            $this->ignored = $done === null;
+            return $done ?? true;
+        }
+        return parent::execute($params);
+    }
+
+    public function rowCount(): int
+    {
+        return $this->ignored ? 0 : parent::rowCount();
+    }
+}
