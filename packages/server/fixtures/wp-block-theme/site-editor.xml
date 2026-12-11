@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- A synthetic export (written by hand; no real site's) with what a site editor changed: the page's
+     template and the footer of the sample theme "wge-sample", a draft of another, and one of another
+     theme. Read by the import screen (theme-import.md §12.6). -->
+<rss version="2.0"
+	xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/"
+	xmlns:content="http://purl.org/rss/1.0/modules/content/"
+	xmlns:wfw="http://wellformedweb.org/CommentAPI/"
+	xmlns:dc="http://purl.org/dc/elements/1.1/"
+	xmlns:wp="http://wordpress.org/export/1.2/"
+>
+<channel>
+	<title>合成の本屋</title>
+	<link>https://shop.example.com</link>
+	<wp:wxr_version>1.2</wp:wxr_version>
+	<wp:base_site_url>https://shop.example.com</wp:base_site_url>
+	<wp:base_blog_url>https://shop.example.com</wp:base_blog_url>
+	<item>
+		<title><![CDATA[ページ]]></title>
+		<content:encoded><![CDATA[<!-- wp:template-part {"slug":"header","tagName":"header"} /-->
+
+<!-- wp:group {"tagName":"main","layout":{"type":"constrained"}} -->
+<main class="wp-block-group"><!-- wp:post-title {"level":1} /-->
+
+<!-- wp:post-content {"layout":{"type":"constrained"}} /-->
+
+<!-- wp:paragraph -->
+<p>ご来店をお待ちしています。</p>
+<!-- /wp:paragraph --></main>
+<!-- /wp:group -->
+
+<!-- wp:template-part {"slug":"footer","tagName":"footer"} /-->]]></content:encoded>
+		<wp:post_id>101</wp:post_id>
+		<wp:post_name><![CDATA[page]]></wp:post_name>
+		<wp:status><![CDATA[publish]]></wp:status>
+		<wp:post_type><![CDATA[wp_template]]></wp:post_type>
+		<category domain="wp_theme" nicename="wge-sample"><![CDATA[wge-sample]]></category>
+	</item>
+	<item>
+		<title><![CDATA[フッター]]></title>
+		<content:encoded><![CDATA[<!-- wp:group {"tagName":"footer","backgroundColor":"contrast","layout":{"type":"constrained"}} -->
+<footer class="wp-block-group has-contrast-background-color has-background"><!-- wp:paragraph {"align":"center"} -->
+<p class="has-text-align-center">© 2026 合成の本屋（サイトエディターで変更）</p>
+<!-- /wp:paragraph --></footer>
+<!-- /wp:group -->]]></content:encoded>
+		<wp:post_id>102</wp:post_id>
+		<wp:post_name><![CDATA[footer]]></wp:post_name>
+		<wp:status><![CDATA[publish]]></wp:status>
+		<wp:post_type><![CDATA[wp_template_part]]></wp:post_type>
+		<category domain="wp_theme" nicename="wge-sample"><![CDATA[wge-sample]]></category>
+		<category domain="wp_template_part_area" nicename="footer"><![CDATA[footer]]></category>
+	</item>
+	<item>
+		<title><![CDATA[下書きのヘッダー]]></title>
+		<content:encoded><![CDATA[<!-- wp:paragraph --><p>下書き</p><!-- /wp:paragraph -->]]></content:encoded>
+		<wp:post_id>103</wp:post_id>
+		<wp:post_name><![CDATA[header]]></wp:post_name>
+		<wp:status><![CDATA[draft]]></wp:status>
+		<wp:post_type><![CDATA[wp_template_part]]></wp:post_type>
+		<category domain="wp_theme" nicename="wge-sample"><![CDATA[wge-sample]]></category>
+	</item>
+	<item>
+		<title><![CDATA[ほかのテーマの記事]]></title>
+		<content:encoded><![CDATA[<!-- wp:post-content /-->]]></content:encoded>
+		<wp:post_id>104</wp:post_id>
+		<wp:post_name><![CDATA[single]]></wp:post_name>
+		<wp:status><![CDATA[publish]]></wp:status>
+		<wp:post_type><![CDATA[wp_template]]></wp:post_type>
+		<category domain="wp_theme" nicename="another-theme"><![CDATA[another-theme]]></category>
+	</item>
+</channel>
+</rss>
