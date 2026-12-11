@@ -374,7 +374,7 @@ def main():
                     if name.startswith('pages/'):
                         leaks += [f'{name}: {w.decode()}' for w in in_pages if w in data]
                         kept_link = kept_link or b'wge_fav=1' in data
-                        script_ran = script_ran or b'here-share-b64' in data
+                        script_ran = script_ran or (b'here-share-b64' in data and b'frame-share-1' in data)
                         # Any string of the page (words, labels, every attribute), percent-decoded and
                         # base64-decoded: the site's script copies the addresses so (the mu-plugin).
                         hidden = set()
@@ -383,7 +383,7 @@ def main():
                                 hidden.update(w for w in ('wge_measure', '_wpnonce', own['measure']) if w in v)
                         leaks += [f'{name}: {w} (decoded)' for w in sorted(hidden)]
             check(leaks == [], f'nonces, admin addresses or settings not for showing in the zip: {leaks[:12]}')
-            check(script_ran, 'the test\'s site script ran in the measured pages')
+            check(script_ran, 'the test\'s site script ran in the measured pages (its copies of the page\'s and of the frame\'s address are there)')
             # The link with arguments named like nonces is kept, without them (mu-plugin, "favourite").
             check(kept_link, 'a link of this site with nonce-like arguments is kept without them')
             # The server's side alone, before the screen's clean(): a measured page is written as a visitor
