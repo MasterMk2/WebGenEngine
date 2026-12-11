@@ -3555,6 +3555,7 @@ check($pcFile('about/team/staff.html') === $pcBefore && str_contains($pcBefore, 
 $pcKept = array_values(array_filter($reply['partProblems'] ?? [], static fn (array $p): bool => $p['code'] === 'kept'));
 check(in_array(['id' => 'staff', 'title' => 'スタッフ', 'code' => 'kept', 'reason' => 'part-missing', 'part' => 'staff-card', 'slot' => null], $pcKept, true) && in_array('part-header', array_column($pcKept, 'id'), true),
     'the list of pages says the pages left as they were, the part gone: ' . json_encode($pcKept, JSON_UNESCAPED_UNICODE));
+check(in_array(['id' => 'nav0', 'title' => 'メニュー', 'code' => 'kept', 'reason' => 'part-missing', 'part' => 'staff-card', 'slot' => null], $pcKept, true), 'a page whose own parts are there, its header\'s gone, is said too: its file was left as it was');
 $pcDb->exec("DELETE FROM deleted_pages WHERE id = 'part-staff-card'");
 $pcApi->rebuildSite();
 // (Its live version is the one whose role is a picture again, since it was taken back: staff's Fill for it does not fit.)
