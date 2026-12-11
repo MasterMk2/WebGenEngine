@@ -1,0 +1,253 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "types.json as Data::fromDeclaration reads it (docs/design/data.md §2). What it cannot say (the names a type's places point to, a ref's type, a name twice) is the server's alone. test-plugin-tools.php holds it to the server's checks; its definitions are those of plugin.schema.json, word for word.",
+  "title": "WebGenEngine の types.json（データの種類の宣言）",
+  "description": "データの種類の宣言（data.md §2）。WGE はこのほかに、タイトル・並べる順・カード・リンク・表・ロゴ・訳が指す項目とその種類、ref の参照先、id と名前の重なりを確かめます。types.json の最上位には $schema を書けません（WGE が読まなくなります）。エディタの設定で結び付けてください（nocode-plugins.md §4.8）。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "types"],
+  "properties": {
+    "version": {
+      "description": "形式の版。1",
+      "const": 1
+    },
+    "types": {
+      "description": "データの種類の並び。1〜20 個",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": { "$ref": "#/definitions/type" }
+    }
+  },
+  "definitions": {
+    "type": {
+      "description": "データの種類",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "title", "fields"],
+      "properties": {
+        "id": {
+          "description": "データの種類の id。英小文字で始まる英小文字・数字 16 文字まで。ほかのデータの種類と重ねない",
+          "allOf": [{ "$ref": "#/definitions/typeId" }]
+        },
+        "label": {
+          "description": "画面に出す名前。1 行 40 文字まで",
+          "allOf": [{ "$ref": "#/definitions/dataLabel" }]
+        },
+        "title": {
+          "description": "タイトルにする項目の名前（入力形式 text の項目）",
+          "allOf": [{ "$ref": "#/definitions/fieldName" }]
+        },
+        "fields": {
+          "description": "入力項目の並び。1〜30 個",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "items": { "$ref": "#/definitions/field" }
+        },
+        "sort": {
+          "description": "一覧を並べる順にする項目の名前（choice・int・text の項目）。5 つまで",
+          "type": "array",
+          "maxItems": 5,
+          "items": { "$ref": "#/definitions/fieldName" }
+        },
+        "card": {
+          "description": "カードに出す項目の名前。image は image、badge と sub は choice か text、meta は 10 個まで、text は longtext か text、button は url の項目",
+          "type": ["object", "array"],
+          "maxItems": 0,
+          "additionalProperties": false,
+          "properties": {
+            "image": { "$ref": "#/definitions/fieldName" },
+            "badge": { "$ref": "#/definitions/fieldName" },
+            "sub": { "$ref": "#/definitions/fieldName" },
+            "meta": {
+              "type": "array",
+              "maxItems": 10,
+              "items": { "$ref": "#/definitions/fieldName" }
+            },
+            "text": { "$ref": "#/definitions/fieldName" },
+            "button": { "$ref": "#/definitions/fieldName" }
+          }
+        },
+        "page": {
+          "description": "このデータの種類の一覧ページの場所（例: exhibitors.html）。media/ と blog/ の下は使えません",
+          "type": "string",
+          "pattern": "^(?:[a-z0-9][a-z0-9-]{0,63}/){0,3}[a-z0-9][a-z0-9-]{0,63}\\.html$",
+          "not": { "pattern": "^(?:media|blog)/" }
+        },
+        "links": {
+          "description": "リンクにする項目（text・choice）の名前と、リンク先にする ref の項目の名前",
+          "type": ["object", "array"],
+          "maxItems": 0,
+          "propertyNames": { "$ref": "#/definitions/fieldName" },
+          "additionalProperties": { "$ref": "#/definitions/fieldName" }
+        },
+        "table": {
+          "description": "表の列にする項目の名前。1〜8 個、重ねない",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/fieldName" }
+        },
+        "logo": {
+          "description": "ロゴとして出すときの画像（image の項目）とリンク先（url の項目）",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["image"],
+          "properties": {
+            "image": { "$ref": "#/definitions/fieldName" },
+            "url": { "$ref": "#/definitions/fieldName" }
+          }
+        },
+        "i18n": {
+          "description": "ほかの言語の名前。言語（ja・en）ごとに書く",
+          "type": ["object", "array"],
+          "maxItems": 0,
+          "propertyNames": { "enum": ["ja", "en"] },
+          "additionalProperties": { "$ref": "#/definitions/typeWords" }
+        }
+      }
+    },
+    "field": {
+      "description": "入力項目",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "label", "type"],
+      "properties": {
+        "name": {
+          "description": "項目の名前。英小文字で始まる英小文字・数字・_ 32 文字まで。同じデータの種類の中で重ねない",
+          "allOf": [{ "$ref": "#/definitions/fieldName" }]
+        },
+        "label": {
+          "description": "画面に出す名前。1 行 40 文字まで",
+          "allOf": [{ "$ref": "#/definitions/dataLabel" }]
+        },
+        "type": {
+          "description": "入力形式",
+          "enum": ["text", "longtext", "choice", "image", "url", "int", "ref"]
+        },
+        "required": {
+          "description": "公開に必要か",
+          "type": "boolean"
+        },
+        "hint": {
+          "description": "入力欄の下に出す説明。1 行 200 文字まで",
+          "allOf": [{ "$ref": "#/definitions/dataHint" }]
+        },
+        "max": {
+          "description": "文字数の上限。text は 1〜500（書かなければ 200）、longtext は 1〜5000（書かなければ 2000）",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5000
+        },
+        "maxSide": {
+          "description": "image だけ。送る前に縮める長い辺の長さ。160〜4000",
+          "type": "integer",
+          "minimum": 160,
+          "maximum": 4000
+        },
+        "values": {
+          "description": "choice だけ（必須）。選べる値。1〜50 個、重ねない",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/dataLabel" }
+        },
+        "notes": {
+          "description": "choice だけ。値ごとの補足（values にある値ごとに 1 行 200 文字まで）",
+          "type": ["object", "array"],
+          "maxItems": 0,
+          "additionalProperties": { "$ref": "#/definitions/dataHint" }
+        },
+        "to": {
+          "description": "ref だけ（必須）。参照先のデータの種類の id（同じファイルの中の、ほかのデータの種類）",
+          "allOf": [{ "$ref": "#/definitions/typeId" }]
+        },
+        "translate": {
+          "description": "text・longtext だけ。値の訳を持てるか",
+          "type": "boolean"
+        }
+      },
+      "allOf": [
+        {
+          "if": { "required": ["type"], "properties": { "type": { "const": "choice" } } },
+          "then": { "required": ["values"] },
+          "else": { "properties": { "values": false, "notes": false } }
+        },
+        {
+          "if": { "required": ["type"], "properties": { "type": { "const": "ref" } } },
+          "then": { "required": ["to"] },
+          "else": { "properties": { "to": false } }
+        },
+        {
+          "if": { "required": ["type"], "properties": { "type": { "const": "image" } } },
+          "else": { "properties": { "maxSide": false } }
+        },
+        {
+          "if": { "required": ["type"], "properties": { "type": { "enum": ["text", "longtext"] } } },
+          "else": { "properties": { "max": false, "translate": false } }
+        },
+        {
+          "if": { "required": ["type"], "properties": { "type": { "const": "text" } } },
+          "then": { "properties": { "max": { "maximum": 500 } } }
+        }
+      ]
+    },
+    "typeWords": {
+      "description": "ひとつの言語の名前: データの種類の名前と、項目ごとの名前・choice の値の訳・値ごとの補足",
+      "type": ["object", "array"],
+      "maxItems": 0,
+      "additionalProperties": false,
+      "properties": {
+        "label": { "$ref": "#/definitions/dataLabel" },
+        "fields": {
+          "type": ["object", "array"],
+          "maxItems": 0,
+          "propertyNames": { "$ref": "#/definitions/fieldName" },
+          "additionalProperties": {
+            "type": ["object", "array"],
+            "maxItems": 0,
+            "additionalProperties": false,
+            "properties": {
+              "label": { "$ref": "#/definitions/dataLabel" },
+              "values": {
+                "type": ["object", "array"],
+                "maxItems": 0,
+                "additionalProperties": { "$ref": "#/definitions/dataLabel" }
+              },
+              "notes": {
+                "type": ["object", "array"],
+                "maxItems": 0,
+                "additionalProperties": { "$ref": "#/definitions/dataHint" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "typeId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{0,15}$",
+      "patternErrorMessage": "英小文字で始まる英小文字・数字 16 文字までにしてください"
+    },
+    "fieldName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$",
+      "patternErrorMessage": "英小文字で始まる英小文字・数字・_ 32 文字までにしてください"
+    },
+    "dataLabel": {
+      "type": "string",
+      "maxLength": 40,
+      "pattern": "^[^\\x00-\\x1f\\x7f]*[^\\x00-\\x20\\x7f][^\\x00-\\x1f\\x7f]*$",
+      "patternErrorMessage": "1 行で 40 文字までにしてください"
+    },
+    "dataHint": {
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^[^\\x00-\\x1f\\x7f]*[^\\x00-\\x20\\x7f][^\\x00-\\x1f\\x7f]*$",
+      "patternErrorMessage": "1 行で 200 文字までにしてください"
+    }
+  }
+}

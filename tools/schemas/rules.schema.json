@@ -1,0 +1,192 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "rules.json as FormRules::check reads it (docs/design/rules.md, the cases of packages/server/fixtures/rules.json). What it cannot say (a rule's id twice, two notices in a rule) is the server's alone. test-plugin-tools.php holds it to the server's checks; its definitions are those of plugin.schema.json, word for word.",
+  "title": "WebGenEngine の rules.json（フォームのルール）",
+  "description": "サイトのフォームのルール（rules.md）。WGE はこのほかに、ルールの id の重なりと、1 つのルールにメールで通知する動作が 2 つあることを断ります。rules.json の最上位には $schema を書けません（WGE が読まなくなります）。エディタの設定で結び付けてください（nocode-plugins.md §4.8）。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "rules"],
+  "properties": {
+    "version": {
+      "description": "形式の版。1",
+      "const": 1
+    },
+    "rules": {
+      "description": "ルールの並び。20 個まで。上から順に動きます",
+      "type": "array",
+      "maxItems": 20,
+      "items": { "$ref": "#/definitions/rule" }
+    }
+  },
+  "definitions": {
+    "rule": {
+      "description": "ルール: フォームが送信されたとき（on）、条件（if）に合えば、動作（do）をする",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "on", "do"],
+      "properties": {
+        "id": {
+          "description": "ルールの識別名。英小文字で始まり、英小文字・数字・ハイフンでつないだ 32 文字まで。ほかのルールと重ねない",
+          "allOf": [{ "$ref": "#/definitions/ident" }]
+        },
+        "label": {
+          "description": "画面に出す名前。空白だけでない 1〜40 文字の 1 行",
+          "allOf": [{ "$ref": "#/definitions/ruleLabel" }]
+        },
+        "enabled": {
+          "description": "動かすか。書かなければ true",
+          "type": "boolean"
+        },
+        "on": {
+          "description": "きっかけ: このフォームが送信されたとき",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["form"],
+          "properties": {
+            "form": {
+              "description": "フォームの識別名（Form の name）",
+              "allOf": [{ "$ref": "#/definitions/ident" }]
+            }
+          }
+        },
+        "if": {
+          "description": "条件。all（すべてに合う）か any（どれかに合う）のどちらか 1 つ。書かなければ、すべての送信",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "all": { "$ref": "#/definitions/conditions" },
+            "any": { "$ref": "#/definitions/conditions" }
+          },
+          "oneOf": [{ "required": ["all"] }, { "required": ["any"] }]
+        },
+        "do": {
+          "description": "動作。1〜3 個。メールで通知する動作（notify）は 1 つまで",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": { "$ref": "#/definitions/action" }
+        }
+      }
+    },
+    "conditions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": { "$ref": "#/definitions/condition" }
+    },
+    "condition": {
+      "description": "条件: 欄（field）を、比べ方（is）で、値（value）と比べる",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "is"],
+      "properties": {
+        "field": {
+          "description": "フォームの欄の識別名",
+          "allOf": [{ "$ref": "#/definitions/ident" }]
+        },
+        "is": {
+          "description": "equals（と同じ）・contains（を含む）・filled（入力あり）・empty（入力なし）",
+          "enum": ["equals", "contains", "filled", "empty"]
+        },
+        "value": {
+          "description": "equals・contains だけ（必須）。空白だけでない 1〜100 文字の 1 行",
+          "allOf": [{ "$ref": "#/definitions/value" }]
+        }
+      },
+      "if": { "required": ["is"], "properties": { "is": { "enum": ["equals", "contains"] } } },
+      "then": { "required": ["value"] },
+      "else": { "not": { "required": ["value"] } }
+    },
+    "action": {
+      "description": "動作: notify（管理者が決めた宛先にメールで知らせる）か entry（データの下書きを作る）",
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "enum": ["notify", "entry"] }
+      },
+      "allOf": [
+        {
+          "if": { "required": ["action"], "properties": { "action": { "const": "notify" } } },
+          "then": { "$ref": "#/definitions/notify" }
+        },
+        {
+          "if": { "required": ["action"], "properties": { "action": { "const": "entry" } } },
+          "then": { "$ref": "#/definitions/entry" }
+        }
+      ]
+    },
+    "notify": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "subject"],
+      "properties": {
+        "action": { "const": "notify" },
+        "subject": {
+          "description": "メールの件名。空白だけでない 1〜60 文字の 1 行",
+          "allOf": [{ "$ref": "#/definitions/subject" }]
+        },
+        "fields": {
+          "description": "メールに含める欄の識別名。30 個まで、重ねない。書かなければすべての欄",
+          "type": "array",
+          "maxItems": 30,
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/ident" }
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "type", "map"],
+      "properties": {
+        "action": { "const": "entry" },
+        "type": {
+          "description": "下書きを作るデータの種類の id",
+          "allOf": [{ "$ref": "#/definitions/typeId" }]
+        },
+        "map": {
+          "description": "データの項目の名前と、そこに入れるフォームの欄の識別名。1〜30 組",
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 30,
+          "propertyNames": { "$ref": "#/definitions/fieldName" },
+          "additionalProperties": { "$ref": "#/definitions/ident" }
+        }
+      }
+    },
+    "ident": {
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+      "patternErrorMessage": "英小文字で始まり、英小文字・数字・ハイフンでつないだ 32 文字までの名前にしてください"
+    },
+    "ruleLabel": {
+      "type": "string",
+      "maxLength": 40,
+      "pattern": "^[^\\x00-\\x1f\\x7f]*[^\\x00-\\x20\\x7f　][^\\x00-\\x1f\\x7f]*$",
+      "patternErrorMessage": "空白だけでない 1〜40 文字の 1 行にしてください"
+    },
+    "subject": {
+      "type": "string",
+      "maxLength": 60,
+      "pattern": "^[^\\x00-\\x1f\\x7f]*[^\\x00-\\x20\\x7f　][^\\x00-\\x1f\\x7f]*$",
+      "patternErrorMessage": "空白だけでない 1〜60 文字の 1 行にしてください"
+    },
+    "value": {
+      "type": "string",
+      "maxLength": 100,
+      "pattern": "^[^\\x00-\\x1f\\x7f]*[^\\x00-\\x20\\x7f　][^\\x00-\\x1f\\x7f]*$",
+      "patternErrorMessage": "空白だけでない 1〜100 文字の 1 行にしてください"
+    },
+    "typeId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{0,15}$",
+      "patternErrorMessage": "英小文字で始まる英小文字・数字 16 文字までにしてください"
+    },
+    "fieldName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$",
+      "patternErrorMessage": "英小文字で始まる英小文字・数字・_ 32 文字までにしてください"
+    }
+  }
+}

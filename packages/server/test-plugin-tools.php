@@ -1,0 +1,926 @@
+<?php
+// Tests for what a plugin's developer is given (docs/design/nocode-plugins.md §4.8): the JSON Schemas of
+// tools/schemas/ held to the server's own checks both ways (every sample the server reads, its schema takes;
+// every one the server refuses, its schema refuses too, but the named few a schema cannot say, which it is
+// shown to take), bound to the server's names and limits, and tools/check-plugin.php saying of a folder what
+// the server says when it reads it. The schemas are read here by a small validator of the draft-07 keywords
+// they use, which stops at any other (a keyword passed over unseen would make every refusal here empty).
+// Usage: php packages/server/test-plugin-tools.php
+
+declare(strict_types=1);
+
+require __DIR__ . '/../source/php/SourceFormat.php';
+require __DIR__ . '/../source/php/Renderer.php';
+require __DIR__ . '/Site.php';
+require __DIR__ . '/Data.php';
+require __DIR__ . '/Api.php';
+require __DIR__ . '/Plugins.php';
+require __DIR__ . '/FormRules.php';
+require __DIR__ . '/PluginFiles.php';
+
+use WebGenEngine\Server\Data;
+use WebGenEngine\Server\DataError;
+use WebGenEngine\Server\FormRules;
+use WebGenEngine\Server\Plugins;
+use WebGenEngine\Server\Site;
+use WebGenEngine\Source\SourceFormat;
+
+$failures = [];
+$passed = 0;
+
+function check(bool $ok, string $what): void
+{
+    global $failures, $passed;
+    if ($ok) {
+        $passed++;
+    } else {
+        $failures[] = $what;
+    }
+}
+
+function removeTree(string $dir): void
+{
+    foreach (scandir($dir) ?: [] as $name) {
+        if ($name !== '.' && $name !== '..') {
+            is_dir("{$dir}/{$name}") && !is_link("{$dir}/{$name}") ? removeTree("{$dir}/{$name}") : unlink("{$dir}/{$name}");
+        }
+    }
+    rmdir($dir);
+}
+
+/**
+ * JSON Schema draft-07, the keywords tools/schemas/ uses and no other; instances as json_decode($text, false)
+ * gives them (an object a stdClass, so {} is told from []). Patterns are ECMA-262's as these are written:
+ * read with /u, and with $ at the very end only (D), as a browser reads them.
+ */
+final class MiniSchema
+{
+    private const KEYWORDS = ['type', 'enum', 'const', 'properties', 'required', 'additionalProperties', 'propertyNames', 'minProperties', 'maxProperties',
+        'items', 'minItems', 'maxItems', 'uniqueItems', 'contains', 'minLength', 'maxLength', 'pattern', 'minimum', 'maximum',
+        'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', '$ref', 'definitions'];
+    /** What only says (to people, or to an editor's messages), never what is valid. */
+    private const NOTES = ['$schema', '$comment', 'title', 'description', 'errorMessage', 'patternErrorMessage'];
+
+    public function __construct(public readonly \stdClass $root)
+    {
+    }
+
+    public static function file(string $path): self
+    {
+        return new self(json_decode((string) file_get_contents($path), false, 512, JSON_THROW_ON_ERROR));
+    }
+
+    /** The first place where $v is not as the schema (or its part at $pointer, "#/definitions/…") says, or null. */
+    public function error(mixed $v, string $pointer = '#'): ?string
+    {
+        $out = [];
+        $this->at($this->resolve($pointer), $v, '', $out);
+        return $out[0] ?? null;
+    }
+
+    public function valid(mixed $v, string $pointer = '#'): bool
+    {
+        return $this->error($v, $pointer) === null;
+    }
+
+    /** Each keyword of each schema in it that this does not know, and each $ref with others beside it. @return list<string> */
+    public function unknown(): array
+    {
+        $out = [];
+        $this->walk($this->root, '#', $out);
+        return $out;
+    }
+
+    private function walk(mixed $s, string $where, array &$out): void
+    {
+        if (is_bool($s)) {
+            return;
+        }
+        if (!$s instanceof \stdClass) {
+            $out[] = "{$where}: not a schema";
+            return;
+        }
+        $keys = array_map('strval', array_keys(get_object_vars($s)));
+        foreach ($keys as $k) {
+            if (!in_array($k, self::KEYWORDS, true) && !in_array($k, self::NOTES, true)) {
+                $out[] = "{$where}: {$k}";
+            }
+        }
+        if (property_exists($s, '$ref') && array_diff($keys, ['$ref'], self::NOTES) !== []) {
+            $out[] = "{$where}: \$ref beside other keywords";
+        }
+        foreach (['properties', 'definitions'] as $k) {
+            foreach (property_exists($s, $k) ? get_object_vars($s->{$k}) : [] as $name => $sub) {
+                $this->walk($sub, "{$where}/{$k}/{$name}", $out);
+            }
+        }
+        foreach (['additionalProperties', 'propertyNames', 'items', 'contains', 'not', 'if', 'then', 'else'] as $k) {
+            if (property_exists($s, $k)) {
+                $this->walk($s->{$k}, "{$where}/{$k}", $out);
+            }
+        }
+        foreach (['allOf', 'anyOf', 'oneOf'] as $k) {
+            foreach (property_exists($s, $k) ? $s->{$k} : [] as $i => $sub) {
+                $this->walk($sub, "{$where}/{$k}/{$i}", $out);
+            }
+        }
+    }
+
+    private function resolve(string $pointer): mixed
+    {
+        if (!str_starts_with($pointer, '#')) {
+            throw new \LogicException("only a pointer into the same schema: {$pointer}");
+        }
+        $s = $this->root;
+        foreach (array_filter(explode('/', substr($pointer, 1)), static fn (string $p): bool => $p !== '') as $part) {
+            if (!$s instanceof \stdClass || !property_exists($s, $part)) {
+                throw new \LogicException("no {$pointer}");
+            }
+            $s = $s->{$part};
+        }
+        return $s;
+    }
+
+    /** @param list<string> $out added to: "<where> <keyword>" */
+    private function at(mixed $s, mixed $v, string $where, array &$out): void
+    {
+        if ($s === true) {
+            return;
+        }
+        if ($s === false) {
+            $out[] = trim("{$where} false");
+            return;
+        }
+        $keys = array_map('strval', array_keys(get_object_vars($s)));
+        foreach ($keys as $k) {
+            if (!in_array($k, self::KEYWORDS, true) && !in_array($k, self::NOTES, true)) {
+                throw new \LogicException("{$where}: a keyword not known here: {$k}");
+            }
+        }
+        if (property_exists($s, '$ref')) {
+            $this->at($this->resolve($s->{'$ref'}), $v, $where, $out);
+            return;
+        }
+        $fail = static function (string $keyword) use (&$out, $where): void {
+            $out[] = trim("{$where} {$keyword}");
+        };
+        if (property_exists($s, 'type') && array_filter((array) $s->type, static fn (string $t): bool => self::is($v, $t)) === []) {
+            $fail('type');
+        }
+        if (property_exists($s, 'enum') && array_filter($s->enum, static fn (mixed $e): bool => self::same($e, $v)) === []) {
+            $fail('enum');
+        }
+        if (property_exists($s, 'const') && !self::same($s->const, $v)) {
+            $fail('const');
+        }
+        if (is_string($v)) {
+            $length = mb_strlen($v, 'UTF-8');
+            if (property_exists($s, 'minLength') && $length < $s->minLength) {
+                $fail('minLength');
+            }
+            if (property_exists($s, 'maxLength') && $length > $s->maxLength) {
+                $fail('maxLength');
+            }
+            if (property_exists($s, 'pattern') && preg_match('/' . str_replace('/', '\/', $s->pattern) . '/uD', $v) !== 1) {
+                $fail('pattern');
+            }
+        }
+        if (is_int($v) || is_float($v)) {
+            if (property_exists($s, 'minimum') && $v < $s->minimum) {
+                $fail('minimum');
+            }
+            if (property_exists($s, 'maximum') && $v > $s->maximum) {
+                $fail('maximum');
+            }
+        }
+        if (is_array($v)) {
+            if (property_exists($s, 'minItems') && count($v) < $s->minItems) {
+                $fail('minItems');
+            }
+            if (property_exists($s, 'maxItems') && count($v) > $s->maxItems) {
+                $fail('maxItems');
+            }
+            if (($s->uniqueItems ?? false) === true) {
+                foreach ($v as $i => $a) {
+                    foreach (array_slice($v, $i + 1) as $b) {
+                        if (self::same($a, $b)) {
+                            $fail('uniqueItems');
+                            break 2;
+                        }
+                    }
+                }
+            }
+            if (property_exists($s, 'items')) {
+                foreach ($v as $i => $item) {
+                    $this->at($s->items, $item, "{$where}/{$i}", $out);
+                }
+            }
+            if (property_exists($s, 'contains') && array_filter($v, fn (mixed $item): bool => $this->passes($s->contains, $item)) === []) {
+                $fail('contains');
+            }
+        }
+        if ($v instanceof \stdClass) {
+            $props = [];
+            foreach (get_object_vars($v) as $k => $x) {
+                $props[(string) $k] = $x;
+            }
+            if (property_exists($s, 'minProperties') && count($props) < $s->minProperties) {
+                $fail('minProperties');
+            }
+            if (property_exists($s, 'maxProperties') && count($props) > $s->maxProperties) {
+                $fail('maxProperties');
+            }
+            foreach ($s->required ?? [] as $k) {
+                if (!array_key_exists($k, $props)) {
+                    $fail("required {$k}");
+                }
+            }
+            $declared = property_exists($s, 'properties') ? get_object_vars($s->properties) : [];
+            foreach ($props as $k => $x) {
+                if (property_exists($s, 'propertyNames')) {
+                    $this->at($s->propertyNames, $k, "{$where}/{$k} (name)", $out);
+                }
+                if (array_key_exists($k, $declared)) {
+                    $this->at($declared[$k], $x, "{$where}/{$k}", $out);
+                } elseif (property_exists($s, 'additionalProperties')) {
+                    $this->at($s->additionalProperties, $x, "{$where}/{$k}", $out);
+                }
+            }
+        }
+        foreach ($s->allOf ?? [] as $sub) {
+            $this->at($sub, $v, $where, $out);
+        }
+        if (property_exists($s, 'anyOf') && array_filter($s->anyOf, fn (mixed $sub): bool => $this->passes($sub, $v)) === []) {
+            $fail('anyOf');
+        }
+        if (property_exists($s, 'oneOf') && count(array_filter($s->oneOf, fn (mixed $sub): bool => $this->passes($sub, $v))) !== 1) {
+            $fail('oneOf');
+        }
+        if (property_exists($s, 'not') && $this->passes($s->not, $v)) {
+            $fail('not');
+        }
+        if (property_exists($s, 'if')) {
+            $branch = $this->passes($s->if, $v) ? 'then' : 'else';
+            if (property_exists($s, $branch)) {
+                $this->at($s->{$branch}, $v, $where, $out);
+            }
+        }
+    }
+
+    private function passes(mixed $s, mixed $v): bool
+    {
+        $out = [];
+        $this->at($s, $v, '', $out);
+        return $out === [];
+    }
+
+    private static function is(mixed $v, string $type): bool
+    {
+        return match ($type) {
+            'object' => $v instanceof \stdClass,
+            'array' => is_array($v),
+            'string' => is_string($v),
+            'integer' => is_int($v) || (is_float($v) && is_finite($v) && floor($v) === $v),
+            'number' => is_int($v) || is_float($v),
+            'boolean' => is_bool($v),
+            'null' => $v === null,
+            default => throw new \LogicException("a type not known here: {$type}"),
+        };
+    }
+
+    /** JSON's equality: numbers by value, objects whatever the order of their names. */
+    private static function same(mixed $a, mixed $b): bool
+    {
+        if ((is_int($a) || is_float($a)) && (is_int($b) || is_float($b))) {
+            return $a == $b;
+        }
+        if (is_array($a) && is_array($b)) {
+            if (count($a) !== count($b)) {
+                return false;
+            }
+            foreach ($a as $i => $x) {
+                if (!self::same($x, $b[$i])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if ($a instanceof \stdClass && $b instanceof \stdClass) {
+            $x = get_object_vars($a);
+            $y = get_object_vars($b);
+            if (count($x) !== count($y)) {
+                return false;
+            }
+            foreach ($x as $k => $value) {
+                if (!array_key_exists($k, $y) || !self::same($value, $y[$k])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return $a === $b;
+    }
+}
+
+/** $text decoded as the schemas read it (objects as stdClass), or null when it is not JSON. */
+function asObjects(string $text): mixed
+{
+    try {
+        return json_decode($text, false, 512, JSON_THROW_ON_ERROR);
+    } catch (\JsonException) {
+        return null;
+    }
+}
+
+/** What the server says of plugin.json $text in a folder named $id (where the site on its own reads rules): null when it reads it. */
+function serverOn(string $id, string $text): ?array
+{
+    return Plugins::decode($id, $text, false, true)[1];
+}
+
+/** What Data says of a types.json decoded: null when it reads it, else where. */
+function dataOn(mixed $decl): ?string
+{
+    try {
+        Data::fromDeclaration($decl);
+        return null;
+    } catch (DataError $e) {
+        return $e->key;
+    }
+}
+
+$repo = dirname(__DIR__, 2);
+$format = SourceFormat::fromSchemaFile($repo . '/packages/source/schema.json');
+$schemas = [];
+foreach (['plugin', 'types', 'rules'] as $name) {
+    $schemas[$name] = MiniSchema::file("{$repo}/tools/schemas/{$name}.schema.json");
+}
+[$plugin, $types, $rules] = [$schemas['plugin'], $schemas['types'], $schemas['rules']];
+
+// ------------------------------------------------- part 1: the schemas themselves
+foreach ($schemas as $name => $s) {
+    check(($s->root->{'$schema'} ?? null) === 'http://json-schema.org/draft-07/schema#', "{$name}.schema.json is a draft-07 schema");
+    check($s->unknown() === [], "{$name}.schema.json uses only the keywords read here, no \$ref beside another: " . implode(', ', $s->unknown()));
+    check(!property_exists($s->root, '$id'), "{$name}.schema.json names no address of its own (it is read from where it is)");
+}
+// What plugin.json shares with types.json and rules.json is theirs word for word: the three never drift apart.
+$pluginDefs = get_object_vars($plugin->root->definitions);
+foreach (['types' => $types, 'rules' => $rules] as $name => $s) {
+    foreach (get_object_vars($s->root->definitions) as $def => $body) {
+        check(isset($pluginDefs[$def]) && json_encode($pluginDefs[$def]) === json_encode($body), "plugin.schema.json's definition {$def} is {$name}.schema.json's");
+    }
+}
+check(json_encode($plugin->root->properties->types->items->allOf[0]) === json_encode($types->root->properties->types->items) && $plugin->root->properties->types->items->allOf[0]->{'$ref'} === '#/definitions/type',
+    'a plugin\'s types are types.json\'s types');
+check($plugin->root->properties->rules->items->allOf[0]->{'$ref'} === '#/definitions/rule' && $rules->root->properties->rules->items->{'$ref'} === '#/definitions/rule', 'a plugin\'s rules are rules.json\'s rules');
+
+// ------------------------------------------------- part 2: bound to the server's names and limits
+$const = static fn (string $class, string $name): mixed => (new \ReflectionClassConstant($class, $name))->getValue();
+$sorted = static function (array $a): array {
+    sort($a, SORT_STRING);
+    return $a;
+};
+$pp = $plugin->root->properties;
+$pd = $plugin->root->definitions;
+$rd = $rules->root->definitions;
+check($sorted(array_keys(get_object_vars($pp))) === $sorted($const(Plugins::class, 'KEYS')), 'plugin.json\'s names are Plugins::KEYS ($schema among them)');
+check($pp->permissions->items->enum === array_keys(Plugins::RIGHTS), 'the rights are Plugins::RIGHTS');
+check($pd->script->properties->on->enum === $const(Plugins::class, 'SCRIPT_ON'), 'the pages a script goes in are Plugins::SCRIPT_ON');
+check($pd->field->properties->type->enum === $const(Data::class, 'TYPES'), 'the kinds of field are Data::TYPES');
+check($sorted(array_keys(get_object_vars($pd->type->properties->card->properties))) === $sorted(array_keys($const(Data::class, 'CARD'))), 'the places of a card are Data::CARD\'s');
+check($pd->type->properties->i18n->propertyNames->enum === array_keys(Site::LANG_NAMES), 'the languages are Site::LANG_NAMES');
+check($rd->condition->properties->is->enum === FormRules::OPS, 'the ways to compare are FormRules::OPS');
+foreach ([
+    'name' => [$pp->name->maxLength, $const(Plugins::class, 'MAX_NAME')],
+    'description' => [$pp->description->maxLength, $const(Plugins::class, 'MAX_DESCRIPTION')],
+    'types' => [$pp->types->maxItems, $const(Data::class, 'MAX_TYPES')],
+    'types.json types' => [$types->root->properties->types->maxItems, $const(Data::class, 'MAX_TYPES')],
+    'scripts' => [$pp->scripts->maxItems, $const(Plugins::class, 'MAX_SCRIPTS')],
+    'parts' => [$pp->parts->maxItems, Plugins::MAX_PARTS],
+    'slots' => [$pd->part->properties->slots->maxItems, $const(Plugins::class, 'MAX_SLOTS')],
+    'part label' => [$pd->part->properties->label->maxLength, $const(Plugins::class, 'MAX_PART_LABEL')],
+    'slot label' => [$pd->slot->properties->label->maxLength, $const(Plugins::class, 'MAX_PART_LABEL')],
+    'plugin rules' => [$pp->rules->maxItems, Plugins::MAX_RULES],
+    'rules.json rules' => [$rules->root->properties->rules->maxItems, FormRules::MAX_RULES],
+    'conditions' => [$rd->conditions->maxItems, FormRules::MAX_CONDITIONS],
+    'actions' => [$rd->rule->properties->do->maxItems, FormRules::MAX_ACTIONS],
+    'rule label' => [$rd->ruleLabel->maxLength, FormRules::MAX_LABEL],
+    'subject' => [$rd->subject->maxLength, FormRules::MAX_SUBJECT],
+    'value' => [$rd->value->maxLength, FormRules::MAX_VALUE],
+    'fields told' => [$rd->notify->properties->fields->maxItems, FormRules::MAX_FIELDS],
+    'map' => [$rd->entry->properties->map->maxProperties, FormRules::MAX_FIELDS],
+    'ident' => [$rd->ident->maxLength, $const(FormRules::class, 'MAX_IDENT')],
+    'slot name' => [$rd->ident->maxLength, SourceFormat::MAX_IDENT],
+    'fields' => [$pd->type->properties->fields->maxItems, $const(Data::class, 'MAX_FIELDS')],
+    'values' => [$pd->field->properties->values->maxItems, $const(Data::class, 'MAX_VALUES')],
+    'data label' => [$pd->dataLabel->maxLength, $const(Data::class, 'MAX_LABEL')],
+    'data hint' => [$pd->dataHint->maxLength, $const(Data::class, 'MAX_HINT')],
+    'least side' => [$pd->field->properties->maxSide->minimum, $const(Data::class, 'MIN_SIDE')],
+    'most side' => [$pd->field->properties->maxSide->maximum, $const(Data::class, 'MAX_SIDE')],
+    'columns' => [$pd->type->properties->table->maxItems, $const(Data::class, 'MAX_COLUMNS')],
+    'card meta' => [$pd->type->properties->card->properties->meta->maxItems, 10],
+    'sort' => [$pd->type->properties->sort->maxItems, 5],
+] as $what => [$said, $kept]) {
+    check($said === $kept, "the schema's limit of {$what} is the server's ({$kept}): " . json_encode($said));
+}
+// The names and words of each kind, tried on the same strings: the schema takes what the server takes.
+$names = ['a', 'a1', 'ab-c', 'a-b-c', 'a--b', '-a', 'a-', 'A', 'aB', '1a', '1', '0abc', 'a_b', 'a.b', 'a b', 'á', "a\n", '', 'é1',
+    str_repeat('a', 15), str_repeat('a', 16), str_repeat('a', 17), str_repeat('a', 31), str_repeat('a', 32), str_repeat('a', 33), str_repeat('a', 64), str_repeat('a', 65),
+    'header', 'footer', 'post', 'posts', 'page', 'front', 'header-x', 'footer-1', 'headers', 'footer2', 'page-en', 'page-ja', 'front-en', 'front-ja', 'page-fr', 'pages', 'x-header',
+    'x.js', 'x.wge', 'a-b_c.js', '_x.js', 'X.js', 'x.JS', 'a/x.js', str_repeat('a', 64) . '.js', str_repeat('a', 63) . '.js', 'x.html', 'a/b.html', 'a/b/c/d.html', 'a/b/c/d/e.html',
+    'media.html', 'media/x.html', 'blog/x.html', 'blogs/x.html', 'a//b.html', '/a.html', 'a.html/', 'A.html', 'a-b/c-d.html',
+    '1.0.0', '1.0.0-beta+3', '.1', 'v2', 'a b', '1.0 beta', str_repeat('1', 32), str_repeat('1', 33), 'stall', 'stall2', 'stall_2', 'name_2', '_x'];
+$sameNames = [
+    'a plugin\'s id' => [static fn (string $s): bool => preg_match('/^' . Plugins::ID . '$/D', $s) === 1, '#/properties/id'],
+    'a version' => [static fn (string $s): bool => preg_match($const(Plugins::class, 'VERSION'), $s) === 1, '#/properties/pluginVersion'],
+    'a script\'s file' => [static fn (string $s): bool => preg_match($const(Plugins::class, 'SCRIPT_FILE'), $s) === 1, '#/definitions/script/properties/file'],
+    'a part\'s file' => [static fn (string $s): bool => preg_match(Plugins::PART_FILE, $s) === 1, '#/definitions/part/properties/file'],
+    'a part\'s name' => [static fn (string $s): bool => Site::isUserPart(Site::PART_PREFIX . $s), '#/definitions/partName'],
+    'a slot\'s name' => [static fn (string $s): bool => strlen($s) <= SourceFormat::MAX_IDENT && preg_match(SourceFormat::IDENT, $s) === 1, '#/definitions/ident'],
+    'a type\'s id' => [static fn (string $s): bool => preg_match($const(Data::class, 'TYPE_ID'), $s) === 1, '#/definitions/typeId'],
+    'a rule\'s type' => [static fn (string $s): bool => preg_match($const(FormRules::class, 'TYPE_ID'), $s) === 1, '#/definitions/typeId'],
+    'a field\'s name' => [static fn (string $s): bool => preg_match($const(Data::class, 'FIELD_NAME'), $s) === 1, '#/definitions/fieldName'],
+    'a rule\'s item' => [static fn (string $s): bool => preg_match($const(FormRules::class, 'ITEM'), $s) === 1, '#/definitions/fieldName'],
+    'a rule\'s names' => [static fn (string $s): bool => strlen($s) <= $const(FormRules::class, 'MAX_IDENT') && preg_match($const(FormRules::class, 'IDENT'), $s) === 1, '#/definitions/ident'],
+    'a list\'s page' => [static fn (string $s): bool => Site::validPath($s), '#/definitions/type/properties/page'],
+];
+foreach ($sameNames as $what => [$server, $pointer]) {
+    $differ = array_values(array_filter($names, static fn (string $s): bool => $server($s) !== $plugin->valid($s, $pointer)));
+    check($differ === [], "{$what}: the schema takes the strings the server takes: " . json_encode($differ, JSON_UNESCAPED_UNICODE));
+}
+// Words of one line, as Data, FormRules and Plugins read them (spaces, the wide one, controls, lengths).
+$words = ['a', ' a ', ' ', '  ', "\u{3000}", "\u{3000}a", "a\tb", "a\nb", "a\r", "\x7f", "\x00", "a\u{a0}", "\u{a0}", 'あ', str_repeat('あ', 40), str_repeat('あ', 41), str_repeat('😀', 40), str_repeat('😀', 41), ''];
+$checkLabel = new \ReflectionMethod(Data::class, 'checkLabel');
+$line = new \ReflectionMethod(FormRules::class, 'line');
+$sameWords = [
+    'a data type\'s label' => [static function (string $s) use ($checkLabel): bool {
+        try {
+            $checkLabel->invoke(null, $s, 'x', 40);
+            return true;
+        } catch (DataError) {
+            return false;
+        }
+    }, '#/definitions/dataLabel'],
+    'a rule\'s label' => [static fn (string $s): bool => $line->invoke(null, $s, 40), '#/definitions/ruleLabel'],
+];
+foreach ($sameWords as $what => [$server, $pointer]) {
+    $differ = array_values(array_filter($words, static fn (string $s): bool => $server($s) !== $plugin->valid($s, $pointer)));
+    check($differ === [], "{$what}: the schema takes the words the server takes: " . json_encode($differ, JSON_UNESCAPED_UNICODE));
+}
+// The characters a plugin's words may not have (Plugins::wordsProblem's SPOOF and HIDDEN), each of the
+// basic plane: the schema refuses exactly those. (Past it, and words with nothing to see, the server alone.)
+$differ = [];
+for ($cp = 0x80; $cp <= 0xFFFF; $cp++) {
+    if ($cp >= 0xD800 && $cp <= 0xDFFF) {
+        continue;
+    }
+    $word = 'a' . mb_chr($cp, 'UTF-8');
+    if ((Plugins::wordsProblem($word) !== null) !== !$plugin->valid($word, '#/definitions/shown')) {
+        $differ[] = sprintf('U+%04X', $cp);
+    }
+}
+check($differ === [], 'the schema refuses in a plugin\'s words the very characters of the basic plane the server refuses: ' . implode(' ', array_slice($differ, 0, 20)));
+
+// ------------------------------------------------- part 3: what the server reads, the schema takes
+$rich = <<<'JSON'
+{
+  "$schema": "../../tools/schemas/plugin.schema.json",
+  "version": 1,
+  "id": "rich",
+  "name": "見本のプラグイン",
+  "description": "データの種類・共通パーツ・ルールを持つ見本",
+  "pluginVersion": "1.2.0-beta+3",
+  "permissions": ["data-types", "parts", "rule-mail", "rule-entries"],
+  "types": [
+    {
+      "id": "stall", "label": "出展", "title": "name",
+      "fields": [
+        { "name": "name", "label": "名前", "type": "text", "required": true, "max": 80, "translate": true, "hint": "店の名前" },
+        { "name": "kind", "label": "区分", "type": "choice", "values": ["模擬店", "物販"], "notes": { "模擬店": "屋外です" } },
+        { "name": "about", "label": "紹介", "type": "longtext", "max": 5000 },
+        { "name": "photo", "label": "写真", "type": "image", "maxSide": 1200 },
+        { "name": "site", "label": "サイト", "type": "url" },
+        { "name": "seats", "label": "席数", "type": "int" },
+        { "name": "host", "label": "主催", "type": "ref", "to": "group" }
+      ],
+      "sort": ["kind", "name"],
+      "card": { "image": "photo", "badge": "kind", "sub": "name", "meta": ["seats", "host"], "text": "about", "button": "site" },
+      "page": "fair/stalls.html",
+      "links": { "name": "host" },
+      "table": ["name", "kind", "seats"],
+      "logo": { "image": "photo", "url": "site" },
+      "i18n": { "en": { "label": "Stalls", "fields": { "kind": { "label": "Kind", "values": { "模擬店": "Food" }, "notes": { "模擬店": "Outdoors" } } } } }
+    },
+    { "id": "group", "label": "団体", "title": "name", "fields": [{ "name": "name", "label": "団体名", "type": "text" }] }
+  ],
+  "parts": [
+    { "name": "stall-card", "label": "出展のカード", "file": "stall-card.wge", "slots": [{ "name": "title", "label": "見出し" }, { "name": "photo", "label": "写真" }] }
+  ],
+  "rules": [
+    {
+      "id": "apply", "label": "申し込みを下書きにする", "enabled": true, "on": { "form": "apply" },
+      "if": { "all": [{ "field": "kind", "is": "equals", "value": "模擬店" }, { "field": "name", "is": "filled" }] },
+      "do": [
+        { "action": "notify", "subject": "出展の申し込み", "fields": ["name", "kind"] },
+        { "action": "entry", "type": "stall", "map": { "name": "name", "kind": "kind" } }
+      ]
+    },
+    { "id": "any-note", "label": "問い合わせを知らせる", "on": { "form": "contact" }, "if": { "any": [{ "field": "topic", "is": "contains", "value": "出展" }, { "field": "memo", "is": "empty" }] }, "do": [{ "action": "notify", "subject": "問い合わせ" }] }
+  ]
+}
+JSON;
+$samples = [
+    'with every part of a plugin (and $schema)' => ['rich', $rich],
+    // nocode-plugins.md §4.2: the smallest a developer writes by hand, and the part with three slots.
+    'the smallest by hand (§4.2)' => ['hello', '{"version": 1, "id": "hello", "name": "あいさつ", "permissions": ["parts"], "parts": [{ "name": "hello", "label": "あいさつ", "file": "hello.wge", "slots": [{ "name": "message", "label": "あいさつの文" }] }]}'],
+    'a part of three slots (§4.2)' => ['staff', '{"version": 1, "id": "staff", "name": "スタッフ紹介", "description": "写真・名前・役割を入れるカード", "pluginVersion": "1.0.0", "permissions": ["parts"], "parts": [{"name": "staff-card", "label": "スタッフ紹介のカード", "file": "staff-card.wge", "slots": [{ "name": "photo", "label": "写真" }, { "name": "name", "label": "名前" }, { "name": "role", "label": "役割" }]}]}'],
+    // plugins.md §2: a type of data.
+    'a type of data (plugins.md §2)' => ['stalls', '{"version": 1, "id": "stalls", "name": "出展の一覧", "description": "模擬店と物販の出展を、店ごとに入力してカードで並べる型", "pluginVersion": "1.0.0", "permissions": ["data-types"], "types": [{ "id": "stall", "label": "出展", "title": "name", "fields": [{ "name": "name", "label": "店名", "type": "text", "required": true }] }]}'],
+    // As PHP writes a map with nothing in it ([]), which the server reads as one (an export of the site's types).
+    'empty maps written as []' => ['plain', '{"version": 1, "id": "plain", "name": "空の対応", "permissions": ["data-types"], "types": [{ "id": "note", "label": "メモ", "title": "title", "fields": [{ "name": "title", "label": "題", "type": "text" }, { "name": "kind", "label": "種類", "type": "choice", "values": ["a"], "notes": [] }], "card": [], "links": [], "i18n": [] }]}'],
+    'a rule with no conditions, off' => ['quiet', '{"version": 1, "id": "quiet", "name": "止めたルール", "permissions": ["rule-entries"], "rules": [{ "id": "keep", "label": "すべて保存", "enabled": false, "on": { "form": "contact" }, "do": [{ "action": "entry", "type": "inquiry", "map": { "body": "message" } }] }]}'],
+    'scripts and a type' => ['both', '{"version": 1, "id": "both", "name": "両方", "permissions": ["data-types", "viewer-script"], "types": [{ "id": "item", "label": "品", "title": "name", "fields": [{ "name": "name", "label": "名前", "type": "text" }] }], "scripts": [{ "file": "a.js", "on": "collection" }, { "file": "b_2.js", "on": "nav" }]}'],
+];
+foreach (array_keys(Plugins::BUNDLED) as $id) {
+    $samples["WebGenEngine's own {$id}"] = [$id, (string) file_get_contents("{$repo}/packages/plugins/{$id}/plugin.json")];
+}
+foreach (['hello', 'hello-card', 'header-x', 'page-en'] as $id) {
+    $samples["the starter of {$id} (tools/new-plugin.php)"] = [$id, Plugins::starter($id)['plugin.json']];
+}
+foreach ($samples as $what => [$id, $text]) {
+    $server = serverOn($id, $text);
+    check($server === null, "the sample plugin.json {$what} is read by the server: " . json_encode($server, JSON_UNESCAPED_UNICODE));
+    check($plugin->valid(asObjects($text)), "the sample plugin.json {$what} is taken by the schema: " . $plugin->error(asObjects($text)));
+}
+// rules.json: the cases of fixtures/rules.json the server reads; types.json: the declarations of the fixtures.
+$ruleCases = json_decode((string) file_get_contents(__DIR__ . '/fixtures/rules.json'), true, 512, JSON_THROW_ON_ERROR)['cases'];
+$declCases = json_decode((string) file_get_contents(__DIR__ . '/fixtures/declarations.json'), true, 512, JSON_THROW_ON_ERROR);
+$dataCases = json_decode((string) file_get_contents(__DIR__ . '/fixtures/data.json'), true, 512, JSON_THROW_ON_ERROR);
+$read = 0;
+foreach ($ruleCases as $case) {
+    if ($case['error'] === null) {
+        $read++;
+        check(FormRules::read($case['source'])[1] === null && $rules->valid(asObjects($case['source'])), "fixtures/rules.json \"{$case['name']}\": read by the server, taken by the schema: " . $rules->error(asObjects($case['source'])));
+    }
+}
+check($read >= 8, "the rules.json the server reads are tried ({$read})");
+$decls = [];
+foreach ($declCases['operations'] as $op) {
+    $decls["{$op['name']} (before)"] = $op['before'];
+    $decls["{$op['name']} (after)"] = $op['after'];
+}
+$decls['data.json\'s type'] = ['version' => 1, 'types' => [$dataCases['declared']]];
+$decls['data.json\'s refs'] = ['version' => 1, 'types' => $dataCases['refs']['declared']];
+$decls['data.json\'s translations'] = ['version' => 1, 'types' => [$dataCases['translations']['declared']]];
+foreach ($decls as $what => $decl) {
+    $text = json_encode($decl, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $problem = dataOn(json_decode($text, true));
+    check($problem === null, "the declaration {$what} is read by the server: {$problem}");
+    check($types->valid(asObjects($text)), "the declaration {$what} is taken by the schema: " . $types->error(asObjects($text)));
+}
+
+// ------------------------------------------------- part 4: what the server refuses, the schema refuses
+// plugin.json changed in one place from the sample with every part. Each is refused by the server; each
+// by the schema too, but those marked: what a schema cannot say (an id the folder's, a name twice, words
+// with nothing to see, a name pointing at another, a whole number written 1.0), which it is shown to take.
+// $path's names and places in lists by "." ("rules.0.do.1"); the value "<unset>" takes the name out.
+$set = static function (\stdClass $root, string $path, mixed $value): void {
+    $parts = explode('.', $path);
+    $last = array_pop($parts);
+    $o = &$root;
+    foreach ($parts as $p) {
+        if (is_array($o)) {
+            $o = &$o[(int) $p];
+        } else {
+            $o = &$o->{$p};
+        }
+    }
+    if (is_array($o)) {
+        if ($value === '<unset>') {
+            unset($o[(int) $last]);
+        } else {
+            $o[(int) $last] = $value;
+        }
+    } elseif ($value === '<unset>') {
+        unset($o->{$last});
+    } else {
+        $o->{$last} = $value;
+    }
+};
+$o = static fn (string $json): mixed => json_decode($json, false, 512, JSON_THROW_ON_ERROR);
+$long = static fn (int $n): string => str_repeat('あ', $n);
+$changes = [
+    // [what, [[path, value], …], gap?]
+    ['an unknown name', [['color', 'red']]],
+    ['version 2', [['version', 2]]],
+    ['version as words', [['version', '1']]],
+    ['no version', [['version', '<unset>']]],
+    ['an id not of the form', [['id', 'Rich']]],
+    ['no id', [['id', '<unset>']]],
+    ['no name', [['name', '<unset>']]],
+    ['a name of spaces', [['name', '   ']]],
+    ['a name of two lines', [['name', "見本\nのプラグイン"]]],
+    ['a name of 61', [['name', $long(61)]]],
+    ['a name as a number', [['name', 1]]],
+    ['a description of 301', [['description', $long(301)]]],
+    ['an empty description', [['description', '']]],
+    ['a version with a space', [['pluginVersion', '1.0 beta']]],
+    ['a version starting with a point', [['pluginVersion', '.1']]],
+    ['a name that turns the words around', [['name', "見本\u{202E}のプラグイン"]]],
+    ['a name with a zero width space', [['name', "見本\u{200B}のプラグイン"]]],
+    ['a description with a C1 control', [['description', "説明\u{0085}"]]],
+    ['no rights', [['permissions', '<unset>']]],
+    ['rights as words', [['permissions', 'parts']]],
+    ['a right twice', [['permissions', $o('["data-types", "parts", "parts", "rule-mail", "rule-entries"]')]]],
+    ['a right not known', [['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "admin"]')]]],
+    ['a right missing (parts)', [['permissions', $o('["data-types", "rule-mail", "rule-entries"]')]]],
+    ['a right missing (rule-mail)', [['permissions', $o('["data-types", "parts", "rule-entries"]')]]],
+    ['a right not used (viewer-script)', [['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "viewer-script"]')]]],
+    ['a right not used (rule-entries)', [['rules', $o('[{"id": "a", "label": "a", "on": {"form": "a"}, "do": [{"action": "notify", "subject": "a"}]}]')]]],
+    ['nothing added', [['types', '<unset>'], ['parts', '<unset>'], ['rules', '<unset>'], ['permissions', $o('[]')]]],
+    ['no types', [['types', $o('[]')]]],
+    ['a type with an unknown name', [['types.1.color', 'red']]],
+    ['a type of an id not of the form', [['types.1.id', 'Group']]],
+    ['a type without a name', [['types.1.label', '<unset>']]],
+    ['a type without fields', [['types.1.fields', $o('[]')]]],
+    ['a field of an unknown kind', [['types.1.fields.0.type', 'date']]],
+    ['a field with an unknown name', [['types.1.fields.0.width', 3]]],
+    ['a field of a name not of the form', [['types.1.fields.0.name', 'Name']]],
+    ['a choice without values', [['types.0.fields.1.values', '<unset>']]],
+    ['values twice', [['types.0.fields.1.values', $o('["模擬店", "模擬店"]')]]],
+    ['values on a text', [['types.0.fields.0.values', $o('["a"]')]]],
+    ['notes on a text', [['types.0.fields.0.notes', $o('{"a": "b"}')]]],
+    ['a length on a number', [['types.0.fields.5.max', 10]]],
+    ['a text of 501', [['types.0.fields.0.max', 501]]],
+    ['a long text of 5001', [['types.0.fields.2.max', 5001]]],
+    ['a length of 0', [['types.0.fields.0.max', 0]]],
+    ['a side on a text', [['types.0.fields.0.maxSide', 800]]],
+    ['a side too small', [['types.0.fields.3.maxSide', 100]]],
+    ['a ref without its type', [['types.0.fields.6.to', '<unset>']]],
+    ['a type on a text', [['types.0.fields.0.to', 'group']]],
+    ['translated, a number', [['types.0.fields.5.translate', true]]],
+    ['required as words', [['types.0.fields.0.required', 'yes']]],
+    ['a hint on two lines', [['types.0.fields.0.hint', "店の\n名前"]]],
+    ['sorted by six', [['types.0.sort', $o('["kind", "name", "seats", "kind", "name", "seats"]')]]],
+    ['a card of an unknown place', [['types.0.card.corner', 'name']]],
+    ['a card\'s meta as words', [['types.0.card.meta', 'seats']]],
+    ['a page in the blog', [['types.0.page', 'blog/stalls.html']]],
+    ['a page not of the form', [['types.0.page', 'stalls.htm']]],
+    ['a table column twice', [['types.0.table', $o('["name", "name"]')]]],
+    ['an empty table', [['types.0.table', $o('[]')]]],
+    ['a logo without its picture', [['types.0.logo', $o('{"url": "site"}')]]],
+    ['words in a language the site cannot have', [['types.0.i18n.fr', $o('{"label": "Stands"}')]]],
+    ['an English name of 41', [['types.0.i18n.en.label', str_repeat('a', 41)]]],
+    ['a type\'s name with a zero width space', [['types.1.label', "団\u{200B}体"]]],
+    ['a field\'s name that turns the words around', [['types.1.fields.0.label', "団体\u{202E}名"]]],
+    ['an English name with a soft hyphen', [['types.0.i18n.en.label', "Stal\u{AD}ls"]]],
+    ['no parts', [['parts', $o('[]')]]],
+    ['21 parts', [['parts', json_decode(json_encode(array_map(static fn (int $i): array => ['name' => "p{$i}", 'label' => "パーツ{$i}", 'file' => "p{$i}.wge"], range(1, 21))))]]],
+    ['a part with an unknown name', [['parts.0.color', 'red']]],
+    ['a part named header', [['parts.0.name', 'header']]],
+    ['a part named header-…', [['parts.0.name', 'header-wide']]],
+    ['a part named as an English page\'s layout', [['parts.0.name', 'page-en']]],
+    ['a part of a name not of the form', [['parts.0.name', 'Stall']]],
+    ['a part\'s name of 41', [['parts.0.label', $long(41)]]],
+    ['a part without a name to show', [['parts.0.label', '<unset>']]],
+    ['a part\'s name with a variation selector', [['parts.0.label', "出展\u{FE0F}"]]],
+    ['a part\'s file not a .wge', [['parts.0.file', 'stall-card.html']]],
+    ['a part\'s file in a folder', [['parts.0.file', 'parts/stall-card.wge']]],
+    ['slots as words', [['parts.0.slots', 'title']]],
+    ['a slot with an unknown name', [['parts.0.slots.0.hint', 'x']]],
+    ['a slot of a name not of the form', [['parts.0.slots.0.name', 'Title']]],
+    ['a slot without a name to show', [['parts.0.slots.0.label', '<unset>']]],
+    ['51 slots', [['parts.0.slots', json_decode(json_encode(array_map(static fn (int $i): array => ['name' => "s{$i}", 'label' => "口{$i}"], range(1, 51))))]]],
+    ['a script of a file not .js', [['scripts', $o('[{"file": "a.ts", "on": "nav"}]')], ['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "viewer-script"]')]]],
+    ['a script on a page not known', [['scripts', $o('[{"file": "a.js", "on": "page"}]')], ['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "viewer-script"]')]]],
+    ['a script with an unknown name', [['scripts', $o('[{"file": "a.js", "on": "nav", "defer": true}]')], ['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "viewer-script"]')]]],
+    ['six scripts', [['scripts', json_decode(json_encode(array_map(static fn (int $i): array => ['file' => "s{$i}.js", 'on' => 'nav'], range(1, 6))))], ['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "viewer-script"]')]]],
+    ['no rules', [['rules', $o('[]')]]],
+    ['eleven rules', [['rules', json_decode(json_encode(array_map(static fn (int $i): array => ['id' => "r{$i}", 'label' => "ルール{$i}", 'on' => ['form' => 'a'], 'do' => [['action' => 'notify', 'subject' => '件名'], ['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'name']]]], range(1, 11))))]]],
+    ['a rule with an unknown name', [['rules.0.when', 'now']]],
+    ['a rule of an id not of the form', [['rules.0.id', 'Apply']]],
+    ['a rule\'s name of spaces, the wide one too', [['rules.0.label', " \u{3000} "]]],
+    ['a rule\'s name of 41', [['rules.0.label', $long(41)]]],
+    ['on as words', [['rules.0.enabled', 'yes']]],
+    ['a rule for no form', [['rules.0.on', '<unset>']]],
+    ['a form\'s name not of the form', [['rules.0.on.form', 'Apply']]],
+    ['all and any', [['rules.0.if.any', $o('[{"field": "a", "is": "filled"}]')]]],
+    ['neither all nor any', [['rules.0.if', $o('{}')]]],
+    ['no conditions', [['rules.0.if.all', $o('[]')]]],
+    ['a way to compare not known', [['rules.0.if.all.0.is', 'gt']]],
+    ['equals without a value', [['rules.0.if.all.0.value', '<unset>']]],
+    ['filled with a value', [['rules.0.if.all.1.value', 'x']]],
+    ['a value of a tab', [['rules.0.if.all.0.value', "a\tb"]]],
+    ['a value with a zero width space', [['rules.0.if.all.0.value', "模擬\u{200B}店"]]],
+    ['no actions', [['rules.0.do', $o('[]')]]],
+    ['four actions', [['rules.0.do', $o('[{"action": "notify", "subject": "a"}, {"action": "entry", "type": "stall", "map": {"name": "name"}}, {"action": "entry", "type": "stall", "map": {"name": "name"}}, {"action": "entry", "type": "stall", "map": {"name": "name"}}]')]]],
+    ['an action not known', [['rules.0.do.0.action', 'mail']]],
+    ['a notice without a subject', [['rules.0.do.0.subject', '<unset>']]],
+    ['a subject with a header after it', [['rules.0.do.0.subject', "件名\r\nBcc: x@example.com"]]],
+    ['a subject that turns the words around', [['rules.0.do.0.subject', "出展\u{202E}の申し込み"]]],
+    ['a field told twice', [['rules.0.do.0.fields', $o('["name", "name"]')]]],
+    ['a notice with an unknown name', [['rules.0.do.0.to', 'x@example.com']]],
+    ['a draft without its map', [['rules.0.do.1.map', '<unset>']]],
+    ['a draft of an empty map', [['rules.0.do.1.map', $o('{}')]]],
+    ['a draft into an item not of the form', [['rules.0.do.1.map', $o('{"Name": "name"}')]]],
+    ['a draft of a type not of the form', [['rules.0.do.1.type', 'Stall']]],
+    // What a schema cannot say: the server alone refuses these, and the schema is shown to take them.
+    ['an id not the folder\'s', [['id', 'other']], 'gap'],
+    ['version 1.0', [['version', 1.0]], 'gap'],
+    ['a name with nothing to see', [['name', "\u{A0}"]], 'gap'],
+    ['a name of a braille blank', [['name', "\u{2800}"]], 'gap'],
+    ['a name with a tag character past the basic plane', [['name', "見本\u{E0041}"]], 'gap'],
+    ['two types of one id', [['types.1.id', 'stall']], 'gap'],
+    ['two fields of one name', [['types.1.fields', $o('[{"name": "name", "label": "団体名", "type": "text"}, {"name": "name", "label": "略称", "type": "text"}]')]], 'gap'],
+    ['a title not a text', [['types.0.title', 'kind']], 'gap'],
+    ['sorted by a picture', [['types.0.sort', $o('["photo"]')]], 'gap'],
+    ['a badge of a picture', [['types.0.card.badge', 'photo']], 'gap'],
+    ['a ref to a type not declared', [['types.0.fields.6.to', 'nowhere']], 'gap'],
+    ['a ref to its own type', [['types.0.fields.6.to', 'stall']], 'gap'],
+    ['a note of a value it has not', [['types.0.fields.1.notes', $o('{"ステージ": "体育館"}')]], 'gap'],
+    ['a length of 80.0', [['types.0.fields.0.max', 80.0]], 'gap'],
+    ['words of a field the type has not', [['types.0.i18n.en.fields', $o('{"gone": {"label": "Gone"}}')]], 'gap'],
+    ['two parts of one name', [['parts', $o('[{"name": "card", "label": "a", "file": "a.wge"}, {"name": "card", "label": "b", "file": "b.wge"}]')]], 'gap'],
+    ['two slots of one name', [['parts.0.slots.1.name', 'title']], 'gap'],
+    ['two scripts of one file', [['scripts', $o('[{"file": "a.js", "on": "nav"}, {"file": "a.js", "on": "collection"}]')], ['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "viewer-script"]')]], 'gap'],
+    ['two rules of one id', [['rules.1.id', 'apply']], 'gap'],
+    ['two notices in a rule', [['rules.0.do.1', $o('{"action": "notify", "subject": "二通目"}')], ['permissions', $o('["data-types", "parts", "rule-mail"]')]], 'gap'],
+];
+$gaps = 0;
+foreach ($changes as $change) {
+    [$what, $steps] = $change;
+    $gap = ($change[2] ?? null) === 'gap';
+    $m = asObjects($rich);
+    foreach ($steps as [$path, $value]) {
+        $set($m, $path, $value);
+    }
+    $text = json_encode($m, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
+    $server = serverOn('rich', $text);
+    check($server !== null, "plugin.json with {$what} is refused by the server");
+    if ($gap) {
+        $gaps++;
+        check($plugin->valid(asObjects($text)), "plugin.json with {$what}: a schema cannot say it, and takes it (the server alone refuses it: " . json_encode($server, JSON_UNESCAPED_UNICODE) . '): ' . $plugin->error(asObjects($text)));
+    } else {
+        check(!$plugin->valid(asObjects($text)), "plugin.json with {$what} is refused by the schema too (the server: " . json_encode($server, JSON_UNESCAPED_UNICODE) . ')');
+    }
+}
+check($gaps === 20, "the things a schema cannot say are named ({$gaps})");
+// And the two ways the schema is stricter than the server: $schema not words, slots written as {} (read as []).
+$stricter = [
+    '$schema as a number' => static fn (\stdClass $m) => $m->{'$schema'} = 5,
+    'slots written as {}' => static fn (\stdClass $m) => $m->parts[0]->slots = new \stdClass(),
+];
+foreach ($stricter as $what => $change) {
+    $m = asObjects($rich);
+    $change($m);
+    $text = json_encode($m, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    check(serverOn('rich', $text) === null && !$plugin->valid(asObjects($text)), "plugin.json with {$what}: the server reads it, the schema does not");
+}
+// rules.json: each case of fixtures/rules.json the server refuses, the schema refuses; but an id twice and two
+// notices in a rule, which the schema is shown to take. A source PHP cannot read as JSON is no case for either.
+$ruleGaps = 0;
+foreach ($ruleCases as $case) {
+    if ($case['error'] === null || asObjects($case['source']) === null && $case['error']['code'] === 'json') {
+        continue;
+    }
+    $gap = $case['error']['code'] === 'notify-twice' || ($case['error']['code'] === 'twice' && preg_match('/^rules\[\d+\]\.id$/D', $case['error']['at']) === 1);
+    $ruleGaps += $gap ? 1 : 0;
+    $taken = $rules->valid(asObjects($case['source']));
+    check(FormRules::read($case['source'])[1] !== null && $taken === $gap, "fixtures/rules.json \"{$case['name']}\": refused by the server, " . ($gap ? 'taken by the schema (it cannot say it)' : 'and by the schema'));
+}
+check($ruleGaps === 2, "the rules.json a schema cannot refuse are the two named ({$ruleGaps})");
+// types.json: each refused declaration of fixtures/declarations.json, refused by the schema too, but those named.
+$declGaps = ['two types of one id', 'two fields of one name', 'a ref to its own type', 'a ref to a type not declared', 'sorted by a picture', 'a badge of a picture',
+    'a link through a field that is no ref', 'a logo of an address field', 'words of a field the type has not', 'the English of a value it has not'];
+$seenGaps = [];
+foreach ($declCases['refused'] as $case) {
+    $text = json_encode($case['declaration'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $gap = in_array($case['name'], $declGaps, true);
+    if ($gap) {
+        $seenGaps[] = $case['name'];
+    }
+    check(dataOn(json_decode($text, true)) === $case['key'] && $types->valid(asObjects($text)) === $gap, "fixtures/declarations.json \"{$case['name']}\": refused by the server, " . ($gap ? 'taken by the schema (it cannot say it)' : 'and by the schema') . ': ' . $types->error(asObjects($text)));
+}
+check($seenGaps === $declGaps, 'the declarations a schema cannot refuse are all among the cases: ' . json_encode(array_values(array_diff($declGaps, $seenGaps))));
+// types.json and rules.json take no $schema (Data and FormRules refuse a name not known): their schemas neither.
+check(dataOn(['$schema' => 'x', 'version' => 1, 'types' => $dataCases['refs']['declared']]) === '$schema' && !$types->valid(asObjects('{"$schema": "x", "version": 1, "types": []}'))
+    && FormRules::read('{"$schema": "x", "version": 1, "rules": []}')[1] !== null && !$rules->valid(asObjects('{"$schema": "x", "version": 1, "rules": []}')), 'types.json and rules.json take no $schema, nor do their schemas');
+
+// ------------------------------------------------- part 5: $schema in plugin.json, its content not read
+foreach (['"../schemas/plugin.schema.json"', '"https://example.com/plugin.schema.json"', '5', 'null', '{"a": 1}', '[]'] as $value) {
+    $text = '{"$schema": ' . $value . ', "version": 1, "id": "hello", "name": "あいさつ", "permissions": ["parts"], "parts": [{ "name": "hello", "label": "あいさつ", "file": "hello.wge", "slots": [{ "name": "message", "label": "あいさつの文" }] }]}';
+    check(serverOn('hello', $text) === null && Plugins::decode('hello', $text, true, true)[1] === null, "plugin.json with \$schema {$value} is read (from the screen too), its value not looked at");
+}
+$base = sys_get_temp_dir() . '/wge-test-plugin-tools-' . bin2hex(random_bytes(4));
+mkdir($base . '/plugins/hello', 0775, true);
+$starter = Plugins::starter('hello');
+file_put_contents($base . '/plugins/hello/plugin.json', str_replace("{\n", "{\n  \"\$schema\": \"../../tools/schemas/plugin.schema.json\",\n", $starter['plugin.json']));
+file_put_contents($base . '/plugins/hello/hello.wge', $starter['hello.wge']);
+$row = array_column(Plugins::open(new PDO('sqlite::memory:'), $base . '/plugins', null, null, false, null, $format, true)->resolve()['list'], null, 'id')['hello'] ?? [];
+check(($row['state'] ?? null) === 'off' && count($row['parts'] ?? []) === 1, 'a plugin whose plugin.json names its schema is read from its folder: ' . json_encode($row['problem'] ?? null, JSON_UNESCAPED_UNICODE));
+removeTree($base);
+
+// ------------------------------------------------- part 6: tools/check-plugin.php
+/** Runs the check (or another of tools/, $script) with $args: [exit status, what it wrote out, what it wrote to the errors]. */
+function tool(string ...$args): array
+{
+    return toolOf('check-plugin.php', ...$args);
+}
+
+function toolOf(string $script, string ...$args): array
+{
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-d', 'display_errors=stderr', dirname(__DIR__, 2) . '/tools/' . $script, ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    fclose($pipes[0]);
+    $out = (string) stream_get_contents($pipes[1]);
+    $err = (string) stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    return [proc_close($proc), $out, $err];
+}
+
+$base = sys_get_temp_dir() . '/wge-test-check-plugin-' . bin2hex(random_bytes(4));
+mkdir($base);
+$png = "\x89PNG\r\n\x1A\n" . str_repeat("\3", 40);
+$pngName = substr(hash('sha256', $png), 0, 16) . '.png';
+$card = "<Section>\n  <Heading level=\"2\" slot=\"title\">出展</Heading>\n  <Image slot=\"photo\" src=\"../media/{$pngName}\" alt=\"写真\" />\n  <Image src=\"https://other.example/b.png\" alt=\"よそ\" />\n</Section>\n";
+$folders = [
+    // [files, exit status, …what must be in the answer]
+    'hello' => [$starter + ['README.txt' => "メモ\n"], 0],
+    'rich' => [['plugin.json' => $rich, 'stall-card.wge' => $card, "media/{$pngName}" => $png, 'media/0000000000000000.png' => $png], 0],
+    'named' => [['plugin.json' => $starter['plugin.json'], 'hello.wge' => $starter['hello.wge']], 1],
+    'unclosed' => [['plugin.json' => Plugins::starter('unclosed')['plugin.json'], 'unclosed.wge' => "<Section>\n  <Text slot=\"message\">ようこそ\n</Section>\n"], 1],
+    'no-slot' => [['plugin.json' => Plugins::starter('no-slot')['plugin.json'], 'no-slot.wge' => "<Section>\n  <Text>ようこそ</Text>\n</Section>\n"], 1],
+    'no-media' => [['plugin.json' => str_replace('"id": "rich"', '"id": "no-media"', $rich), 'stall-card.wge' => $card], 1],
+    'nav-menu' => [['plugin.json' => (string) file_get_contents("{$repo}/packages/plugins/nav-menu/plugin.json"), 'menu.js' => (string) file_get_contents("{$repo}/packages/plugins/nav-menu/menu.js")], 0],
+    'my-menu' => [['plugin.json' => '{"version": 1, "id": "my-menu", "name": "メニュー", "permissions": ["viewer-script"], "scripts": [{"file": "menu.js", "on": "nav"}]}', 'menu.js' => "// menu\n"], 0],
+    'elsewhere' => [['plugin.json' => '{"version": 1, "id": "elsewhere", "name": "よその種類へ", "permissions": ["rule-entries"], "rules": [{"id": "keep", "label": "保存する", "on": {"form": "contact"}, "do": [{"action": "entry", "type": "inquiry", "map": {"body": "message"}}]}]}'], 0],
+    'no-json' => [['plugin.json' => '{"version": 1,'], 1],
+];
+foreach ($folders as $name => [$files]) {
+    foreach ($files as $file => $bytes) {
+        @mkdir(dirname("{$base}/{$name}/{$file}"), 0775, true);
+        file_put_contents("{$base}/{$name}/{$file}", $bytes);
+    }
+}
+// The starter a developer makes (tools/new-plugin.php), checked as it is written.
+[$exit, $out] = toolOf('new-plugin.php', 'made', $base);
+check($exit === 0 && str_contains($out, "php tools/check-plugin.php {$base}/made"), 'new-plugin says how to check what it made: ' . $out);
+$folders['made'] = [[], 0];
+// What the server says of each, reading the folder they are in as the site on its own does, and behind a front.
+$server =array_column(Plugins::open(new PDO('sqlite::memory:'), $base, null, null, false, null, $format, true)->resolve()['list'], null, 'id');
+$front = array_column(Plugins::open(new PDO('sqlite::memory:'), $base, null)->resolve()['list'], null, 'id');
+$answers = [];
+foreach ($folders as $name => [, $status]) {
+    [$exit, $out, $err] = tool("{$base}/{$name}", '--json');
+    $answer = json_decode($out, true);
+    $answers[$name] = $answer;
+    $said = ($server[$name]['state'] ?? null) === 'broken' ? $server[$name]['problem'] : null;
+    $saidFront = ($front[$name]['state'] ?? null) === 'broken' ? $front[$name]['problem'] : null;
+    check($exit === $status && $err === '' && is_array($answer) && ($answer['ok'] ?? null) === ($status === 0) && array_key_exists('problem', $answer) && $answer['problem'] === $said,
+        "check-plugin on {$name}: exits {$status} and says what the server says (" . json_encode($said, JSON_UNESCAPED_UNICODE) . '): ' . $exit . ' ' . json_encode($answer['problem'] ?? null, JSON_UNESCAPED_UNICODE) . ' ' . $err);
+    check(($answer['plain']['problem'] ?? null) === $saidFront, "check-plugin on {$name}: says what the server behind a front says (" . json_encode($saidFront, JSON_UNESCAPED_UNICODE) . ')');
+}
+check(($answers['named']['problem']['key'] ?? null) === 'id' && preg_match('/^unclosed\.wge \d+ 行 \d+ 列: /u', $answers['unclosed']['problem']['message'] ?? '') === 1 && ($answers['no-slot']['problem']['key'] ?? null) === 'parts[0].slots'
+    && str_contains($answers['no-media']['problem']['message'] ?? '', "media/{$pngName}") && ($answers['no-json']['problem']['key'] ?? null) === 'plugin.json',
+    'the problems are the server\'s, where they are: ' . json_encode(array_map(static fn (array $a): mixed => $a['problem'], $answers), JSON_UNESCAPED_UNICODE));
+$hello = $answers['hello'];
+check($hello['import']['ok'] === true && $hello['plain']['ok'] === false && $hello['plugin']['parts'] === [['name' => 'hello', 'label' => 'あいさつ', 'slots' => [['name' => 'message', 'label' => 'あいさつの文']], 'media' => [], 'external' => []]]
+    && array_column($hello['plugin']['permissions'], 'label', 'id') === ['parts' => Plugins::RIGHTS['parts']] && count($hello['notes']) === 1 && str_contains($hello['notes'][0], 'README.txt'),
+    'the starter: read, may be added from the screen, not behind a front; its part and slot, its right in WGE\'s words, the file not read: ' . json_encode($hello, JSON_UNESCAPED_UNICODE));
+$richAnswer = $answers['rich'];
+check($richAnswer['import']['ok'] === true && ($richAnswer['plugin']['parts'][0]['media'] ?? null) === [$pngName] && ($richAnswer['plugin']['parts'][0]['external'] ?? null) === ['other.example']
+    && array_column($richAnswer['plugin']['types'], 'id') === ['stall', 'group'] && array_column($richAnswer['plugin']['rules'], 'id') === ['apply', 'any-note']
+    && ($richAnswer['plugin']['rules'][0]['do'][1]['typeLabel'] ?? null) === '出展' && count(array_filter($richAnswer['notes'], static fn (string $n): bool => str_contains($n, 'media/0000000000000000.png'))) === 1
+    && count(array_filter($richAnswer['notes'], static fn (string $n): bool => str_contains($n, 'other.example'))) === 1,
+    'a plugin with every part: its picture, the other site its part shows, its types and rules (a draft into its own type named), the picture not used: ' . json_encode($richAnswer['notes'], JSON_UNESCAPED_UNICODE));
+check($answers['nav-menu']['import']['ok'] === false && count($answers['nav-menu']['import']['reasons']) === 2 && $answers['nav-menu']['plain']['ok'] === true
+    && $answers['my-menu']['import']['reasons'] === [\WebGenEngine\Server\PluginFiles::MESSAGES['scripts']],
+    'a plugin with scripts is not added from the screen (nor one of WebGenEngine\'s own ids), and is read behind a front: ' . json_encode($answers['nav-menu']['import'], JSON_UNESCAPED_UNICODE));
+check(count(array_filter($answers['elsewhere']['notes'], static fn (string $n): bool => str_contains($n, 'inquiry'))) === 1, 'a rule\'s draft into a data type the plugin does not declare is noted');
+check($answers['made']['import']['ok'] === true && $answers['made']['notes'] === [] && count($answers['made']['plugin']['parts']) === 1, 'the starter new-plugin made: read, may be added from the screen, nothing to note');
+// Said as text, the same.
+[$exit, $out] = tool("{$base}/hello");
+check($exit === 0 && str_contains($out, 'hello「あいさつ」は読めます') && str_contains($out, '差し込み口: message「あいさつの文」') && str_contains($out, Plugins::RIGHTS['parts']) && str_contains($out, 'README.txt'), 'said as text: ' . $out);
+[$exit, $out] = tool("{$base}/named");
+check($exit === 1 && str_contains($out, 'named は読めません') && str_contains($out, 'plugin.json の id: ' . $server['named']['problem']['message']), 'a problem said as text: ' . $out);
+// What it cannot check: no such folder, a file, a folder the server never reads, no folder given, a word not known.
+mkdir($base . '/.hidden');
+file_put_contents($base . '/file.txt', 'x');
+foreach ([["{$base}/nothing"], ["{$base}/file.txt"], ["{$base}/.hidden"], [], ["{$base}/hello", '--yaml']] as $args) {
+    [$exit, $out, $err] = tool(...$args);
+    check($exit === 2 && $out === '' && str_starts_with($err, 'check-plugin: '), 'check-plugin cannot check ' . json_encode($args) . ': ' . $err);
+}
+// The folder given as "." from inside it, or with a slash after it, is the same folder.
+$cwd = getcwd();
+chdir("{$base}/hello");
+[$exit, $out] = tool('.', '--json');
+chdir((string) $cwd);
+[$exit2, $out2] = tool("{$base}/hello/", '--json');
+check($exit === 0 && $exit2 === 0 && (json_decode($out, true)['id'] ?? null) === 'hello' && (json_decode($out2, true)['id'] ?? null) === 'hello', 'the folder given as "." or with a slash after it');
+removeTree($base);
+
+foreach ($failures as $f) {
+    echo "FAIL: {$f}\n";
+}
+echo $passed . ' passed, ' . count($failures) . " failed\n";
+exit($failures === [] ? 0 : 1);
