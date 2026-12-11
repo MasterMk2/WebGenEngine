@@ -108,17 +108,39 @@ foreach ( $wge_posts as $wge_i => $wge_title ) {
 $wge_out['posts'] = $wge_ids;
 $wge_more         = isset( $wge_args[2] ) ? (int) $wge_args[2] : 0;
 $wge_out['more']  = $wge_more;
+// The large site's posts, put in the tables directly, 250 rows a statement (wp_insert_post() one by one
+// takes most of the run's 600 seconds for 5,000): the same columns wp_insert_post() writes for a plain
+// published post of the category, with its address made unique by its number.
+global $wpdb;
+$wge_rows = array();
+$wge_flush = static function () use ( &$wge_rows, $wpdb, $wge_news ) {
+	if ( array() === $wge_rows ) {
+		return;
+	}
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- each row prepared below.
+	$wpdb->query( "INSERT INTO {$wpdb->posts} (post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status, comment_status, ping_status, post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES " . implode( ',', $wge_rows ) );
+	$first = (int) $wpdb->insert_id;
+	$pairs = array();
+	for ( $i = 0; $i < count( $wge_rows ); $i++ ) {
+		$pairs[] = $wpdb->prepare( '(%d, %d, 0)', $first + $i, (int) get_term( $wge_news, 'category' )->term_taxonomy_id );
+	}
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- prepared above.
+	$wpdb->query( "INSERT INTO {$wpdb->term_relationships} (object_id, term_taxonomy_id, term_order) VALUES " . implode( ',', $pairs ) );
+	$wge_rows = array();
+};
 for ( $wge_i = 0; $wge_i < $wge_more; $wge_i++ ) {
-	wp_insert_post(
-		array(
-			'post_type'     => 'post',
-			'post_status'   => 'publish',
-			'post_title'    => '合成の記事 ' . ( $wge_i + 1 ),
-			'post_content'  => $wge_block( str_repeat( '合成の本文です。', 20 ) ),
-			'post_date'     => gmdate( 'Y-m-d H:i:s', strtotime( '2020-01-01' ) + $wge_i * 3600 ),
-			'post_category' => array( $wge_news ),
-		)
-	);
+	$wge_date   = gmdate( 'Y-m-d H:i:s', strtotime( '2020-01-01' ) + $wge_i * 3600 );
+	$wge_rows[] = $wpdb->prepare( '(1, %s, %s, %s, %s, \'\', \'publish\', \'open\', \'open\', %s, \'\', \'\', %s, %s, \'\', 0, \'\', 0, \'post\', \'\', 0)', $wge_date, $wge_date, $wge_block( str_repeat( '合成の本文です。', 20 ) ), '合成の記事 ' . ( $wge_i + 1 ), 'wge-more-' . ( $wge_i + 1 ), $wge_date, $wge_date );
+	if ( count( $wge_rows ) >= 250 ) {
+		$wge_flush();
+	}
+}
+$wge_flush();
+if ( $wge_more > 0 ) {
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- the addresses WordPress gives, once the ids are known.
+	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->posts} SET guid = CONCAT(%s, ID) WHERE guid = '' AND post_name LIKE 'wge-more-%'", home_url( '/?p=' ) ) );
+	wp_update_term_count_now( array( (int) get_term( $wge_news, 'category' )->term_taxonomy_id ), 'category' );
+	wp_cache_flush();
 }
 $wge_out['thumbnail'] = $wge_image( 'photo-1.png', $wge_ids[0] );
 set_post_thumbnail( $wge_ids[0], $wge_out['thumbnail'] );
