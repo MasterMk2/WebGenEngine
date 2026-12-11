@@ -1,0 +1,37 @@
+[
+  {
+    "id": 50,
+    "hash": "a1b2c3d",
+    "title": "お問い合わせ",
+    "name": "contact",
+    "source": "<Form name=\"contact\" aria-label=\"お問い合わせ\">\n  <Field type=\"text\" name=\"your-name\" label=\"お名前\" required=\"true\" autocomplete=\"name\" />\n  <Field type=\"email\" name=\"your-email\" label=\"メールアドレス\" required=\"true\" autocomplete=\"email\" />\n  <Field type=\"text\" name=\"your-subject\" label=\"題名\" required=\"true\" />\n  <Field type=\"textarea\" name=\"your-message\" label=\"メッセージ本文 (任意)\" />\n  <Submit>送信</Submit>\n</Form>\n"
+  },
+  {
+    "id": 101,
+    "hash": "0a1b2c3",
+    "title": "全部の欄",
+    "name": "all-tags",
+    "source": "<Form name=\"all-tags\" aria-label=\"全部の欄\">\n  <Text>以下のフォームからお問い合わせください。<Link href=\"https://example.com/privacy/\">個人情報の取り扱い</Link>をご確認ください。</Text>\n  <Field type=\"text\" name=\"your-name\" label=\"お名前\" required=\"true\" autocomplete=\"name\" hint=\"山田 太郎\" />\n  <Field type=\"email\" name=\"your-email\" label=\"メールアドレス\" required=\"true\" autocomplete=\"email\" />\n  <Field type=\"tel\" name=\"your-tel\" label=\"電話番号\" autocomplete=\"tel\" />\n  <Field type=\"text\" name=\"your-site\" label=\"ウェブサイト\" />\n  <Field type=\"text\" name=\"your-count\" label=\"人数\" />\n  <Field type=\"text\" name=\"your-score\" label=\"満足度\" />\n  <Field type=\"text\" name=\"your-date\" label=\"希望日\" hint=\"例：2026-12-11\" />\n  <Field type=\"select\" name=\"your-topic\" label=\"ご用件\" required=\"true\" options=\"見積もり|取材|その他\" />\n  <Field type=\"select\" name=\"your-department\" label=\"担当部署\" options=\"営業|採用\" />\n  <Field type=\"select\" name=\"your-products\" label=\"関心のある製品\" options=\"製品 A|製品 B\" />\n  <Field type=\"select\" name=\"your-gender\" label=\"性別（任意）\" required=\"true\" options=\"回答しない|女性|男性\" />\n  <Text>ご興味のある分野</Text>\n  <Field type=\"checkbox\" name=\"your-areas-1\" label=\"デザイン\" />\n  <Field type=\"checkbox\" name=\"your-areas-2\" label=\"開発\" />\n  <Field type=\"checkbox\" name=\"your-areas-3\" label=\"運用\" />\n  <Field type=\"checkbox\" name=\"your-news\" label=\"お知らせを受け取る\" />\n  <Field type=\"select\" name=\"your-contact\" label=\"連絡方法\" options=\"メール|電話\" />\n  <Field type=\"text\" name=\"your-subject\" label=\"件名\" required=\"true\" />\n  <Field type=\"textarea\" name=\"your-message\" label=\"メッセージ本文\" required=\"true\" />\n  <Text><Link href=\"https://example.com/terms/\">利用規約</Link>に同意します</Text>\n  <Field type=\"checkbox\" name=\"your-consent\" label=\"利用規約に同意します\" required=\"true\" />\n  <Submit>送信する</Submit>\n</Form>\n"
+  },
+  {
+    "id": 102,
+    "hash": "1b2c3d4",
+    "title": "旧形式のフォーム",
+    "name": "contact-2",
+    "source": "<Form name=\"contact-2\" aria-label=\"旧形式のフォーム\">\n  <Field type=\"text\" name=\"your-name\" label=\"お名前\" required=\"true\" />\n  <Field type=\"email\" name=\"your-email\" label=\"メールアドレス\" required=\"true\" hint=\"you@example.com\" />\n  <Field type=\"text\" name=\"your-subject\" label=\"題名\" />\n  <Field type=\"textarea\" name=\"your-message\" label=\"メッセージ本文\" />\n  <Field type=\"checkbox\" name=\"accept-this-1\" label=\"個人情報の取り扱いに同意します\" required=\"true\" />\n  <Submit>送信</Submit>\n</Form>\n"
+  },
+  {
+    "id": 103,
+    "hash": "2c3d4e5",
+    "title": "見出しの無いフォーム",
+    "name": "no-labels",
+    "source": "<Form name=\"no-labels\" aria-label=\"見出しの無いフォーム\">\n  <Field type=\"text\" name=\"your-name\" label=\"お名前\" required=\"true\" />\n  <Field type=\"email\" name=\"your-email\" label=\"メールアドレス\" required=\"true\" />\n  <Field type=\"tel\" name=\"your-tel\" label=\"your-tel\" />\n  <Field type=\"textarea\" name=\"your-message\" label=\"お問い合わせ内容（必須）\" />\n  <Submit>送信</Submit>\n</Form>\n"
+  },
+  {
+    "id": 104,
+    "hash": null,
+    "title": "囲む形と知らないタグ",
+    "name": "wrapped",
+    "source": "<Form name=\"wrapped\" aria-label=\"囲む形と知らないタグ\">\n  <Text>[text not-a-tag] は文字として表示されます。[Note] と [必須] も文字です。</Text>\n  <Field type=\"text\" name=\"company\" label=\"会社名\" autocomplete=\"organization\" />\n  <Field type=\"textarea\" name=\"your-message\" label=\"your-message\" />\n  <Field type=\"checkbox\" name=\"your-consent\" label=\"案内を受け取らない\" />\n  <Text>[text 1bad-name]</Text>\n  <Text>囲んだ文</Text>\n  <Text>危ないリンク</Text>\n  <Submit>送信</Submit>\n</Form>\n"
+  }
+]

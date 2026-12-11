@@ -283,7 +283,7 @@ final class FormNotices
      * §4.3), and not in the rule's words; past the hour's limit, it waits as any message does. While
      * off, a notice past the limit is not sent (nothing tells of it later).
      *
-     * @param array{label: string, subject: string, fields: list<string>|null, made: list<string>} $mail
+     * @param array{label: string, subject: string, fields: list<string>|null, made: list<string>, plugin?: string} $mail plugin: the name of the plugin whose rule it is
      * @return array{0: string, 1: string|null} [ok|failed|skipped, why]
      */
     public function tellRule(int $id, array $mail): array
@@ -341,7 +341,7 @@ final class FormNotices
             $result = 'error';
         }
         $this->settle($row, $result);
-        $this->db->exec('DELETE FROM form_notices WHERE id <= (SELECT MAX(id) FROM form_notices) - ' . self::KEEP);
+        $this->trim();
         if (!$alone) {
             return ['skipped', 'together'];
         }
@@ -419,13 +419,20 @@ final class FormNotices
             $result = 'error';
         }
         $this->settle($id, $result);
-        $this->db->exec('DELETE FROM form_notices WHERE id <= (SELECT MAX(id) FROM form_notices) - ' . self::KEEP);
+        $this->trim();
         return $result === true ? 'sent' : 'failed';
     }
 
     private function settle(int $id, true|string $result): void
     {
         $this->db->prepare('UPDATE form_notices SET ok = ?, error = ? WHERE id = ?')->execute([$result === true ? 1 : 0, $result === true ? null : $result, $id]);
+    }
+
+    // The newest KEEP notices are kept. MAX(id) is read in a table of its own: MySQL deletes from no
+    // table its subquery reads (docs/design/mysql.md §1.3).
+    private function trim(): void
+    {
+        $this->db->exec('DELETE FROM form_notices WHERE id <= (SELECT m FROM (SELECT MAX(id) - ' . self::KEEP . ' AS m FROM form_notices) AS x)');
     }
 
     /**
@@ -467,7 +474,9 @@ final class FormNotices
             $lines[] = $link;
             $subject = $this->subject('お問い合わせが届きました');
         } else {
-            $q = $this->db->prepare('SELECT m.page, m.form, t.title, COUNT(*) AS n, MIN(m.at) AS first, MAX(m.at) AS last FROM form_messages m LEFT JOIN page_meta t ON t.id = m.page
+            // MAX(t.title): a page has one title at most, and MySQL takes no column outside the
+            // GROUP BY (ONLY_FULL_GROUP_BY, docs/design/mysql.md §1.3).
+            $q = $this->db->prepare('SELECT m.page, m.form, MAX(t.title) AS title, COUNT(*) AS n, MIN(m.at) AS first, MAX(m.at) AS last FROM form_messages m LEFT JOIN page_meta t ON t.id = m.page
                 WHERE m.id > ? AND m.id <= ? GROUP BY m.page, m.form ORDER BY MIN(m.id)');
             $q->execute([$from, $newest]);
             $groups = $q->fetchAll(PDO::FETCH_ASSOC);
@@ -514,7 +523,8 @@ final class FormNotices
         $extra = [];
         $lines = [
             "{$this->siteName}のお問い合わせフォームに、新しいお問い合わせが届きました。",
-            self::oneLine("ルール「{$mail['label']}」の条件に合ったため、このルールの件名で通知しています。"),
+            // A plugin's rule says whose it is (nocode-plugins.md §5.9).
+            self::oneLine((isset($mail['plugin']) ? "プラグイン「{$mail['plugin']}」の" : '') . "ルール「{$mail['label']}」の条件に合ったため、このルールの件名で通知しています。"),
             '',
             '届いた日時：' . $this->time((int) $m['at']),
             'フォーム：' . self::where((string) $m['page'], $m['title'], (string) $m['form']),
@@ -554,7 +564,10 @@ final class FormNotices
         $lines[] = isset($extra['Reply-To'])
             ? 'このメールは WebGenEngine が自動で送信しています。このメールに返信すると、お問い合わせを送信した人（' . $extra['Reply-To'] . '）に届きます。'
             : 'このメールは WebGenEngine が自動で送信しています。このメールへの返信は受け付けていません。';
-        $lines[] = '通知の宛先の変更は、お問い合わせ一覧の「通知の設定」から、ルールの変更は「フォームのルール」の画面から行えます（管理者のみ）。';
+        // A plugin's rule is not changed on the rules' screen: it stops with its plugin (nocode-plugins.md §5.9).
+        $lines[] = isset($mail['plugin'])
+            ? '通知の宛先の変更は、お問い合わせ一覧の「通知の設定」から行えます。このルールを止めるときは、「プラグイン」の画面でプラグインを無効にしてください（どちらも管理者のみ）。'
+            : '通知の宛先の変更は、お問い合わせ一覧の「通知の設定」から、ルールの変更は「フォームのルール」の画面から行えます（管理者のみ）。';
         return [$this->subject(self::oneLine($mail['subject'])), implode("\n", $lines) . "\n", $extra];
     }
 

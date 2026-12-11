@@ -764,7 +764,7 @@ final class Editions
                     self::copyTree($source . '/plugins', $dir . '/plugins');
                 }
             }
-            $db = PageStore::openDatabase('sqlite:' . $dir . '/wge.sqlite');
+            $db = Db::open($dir, null, null);
             unset($db);
             if ($plan !== null) {
                 // Its pictures are where it is written: that folder is made first (WGE_PREVIEW_DIR may be apart).

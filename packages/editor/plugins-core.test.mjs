@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { afterWords, changedText, checkLines, copiedText, deletable, describePlugin, disableCheck, importRefusal, offTooText, originText, pagesLine, partsLine } from './plugins-core.mjs';
+import { afterWords, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, pagesLine, partsLine, ruleLine, rulesLines, RULES_PRIVACY, segmentsText, typesLine } from './plugins-core.mjs';
+import { PRIVACY_NOTE } from './rules-core.mjs';
 
 test('a plugin that is off offers to be turned on with its rights', () => {
   const d = describePlugin({ state: 'off', permissions: [{ id: 'data-types', label: '…' }] });
@@ -89,8 +90,21 @@ test('a part of the same name keeps one off: said as a clash of parts', () => {
 });
 
 test('its parts in one line, and nothing for one without', () => {
-  assert.equal(partsLine({ parts: [{ name: 'a', label: 'カード' }, { name: 'b', label: '帯' }] }), '追加するもの: 共通パーツ 「カード」「帯」');
-  assert.equal(partsLine({}), '');
+  assert.equal(segmentsText(partsLine({ parts: [{ name: 'a', label: 'カード' }, { name: 'b', label: '帯' }] })), '追加するもの: 共通パーツ 「カード」「帯」');
+  assert.deepEqual(partsLine({}), []);
+});
+
+test('the second review of ⑤b (低-b): what it adds says each name the plugin wrote apart (its parts, its data types)', () => {
+  const parts = partsLine({ parts: [{ name: 'a', label: 'カード」「偽' }] });
+  assert.deepEqual(parts.filter((s) => s.value).map((s) => s.text), ['カード」「偽']);
+  const types = typesLine({ types: [{ id: 'stall', label: '出展' }, { id: 'zz', label: '名簿' }] });
+  assert.equal(segmentsText(types), '追加するもの: データの種類 「出展」「名簿」');
+  assert.deepEqual(types.filter((s) => s.value).map((s) => s.text), ['出展', '名簿']);
+  assert.deepEqual(typesLine({ types: [] }), []);
+  // The check's line too.
+  const what = checkLines({ plugin: { parts: [{ label: 'スタッフ' }], types: [{ label: '出展」（偽' }], media: 0 }, after: 'off' })[0];
+  assert.equal(segmentsText(what), '追加するもの: 共通パーツ「スタッフ」、データの種類「出展」（偽」');
+  assert.deepEqual(what.filter((s) => s.value).map((s) => s.text), ['スタッフ', '出展」（偽']);
 });
 
 test('before turning off one whose parts pages use: where, and the two ways', () => {
@@ -116,7 +130,7 @@ test('the check of a zip in lines: what it adds, what becomes of it, what stops,
     update: true, previous: { name: 'カード', version: '1.0.0' }, after: 'changed',
     stops: [{ id: 'a', title: 'A', live: true }], clashes: ['共通パーツ「card」は、サイトの共通パーツと同じ名前です。'], ignored: ['card/x.php'],
   });
-  assert.equal(lines[0], '追加するもの: 共通パーツ「スタッフ」、データの種類「出展」（共通パーツが使う画像 2 個を含みます）');
+  assert.equal(segmentsText(lines[0]), '追加するもの: 共通パーツ「スタッフ」、データの種類「出展」（共通パーツが使う画像 2 個を含みます）');
   assert.match(lines[1], /インストール済みの「カード」（バージョン 1\.0\.0）を置き換えます/);
   assert.match(lines[2], /権限を許可し直す/);
   assert.match(lines[3], /1 ページ（「A」）は、次に公開するとき/);
@@ -133,6 +147,52 @@ test('the check of a zip in lines: what it adds, what becomes of it, what stops,
   assert.ok(checkLines({ plugin: {}, after: 'on', offToo: [{ id: 'pb', name: 'B の部品' }] }).includes('名前が重なって止まっていたプラグイン「B の部品」は、無効になります。使うときは、一覧でもう一度有効にしてください。'));
   assert.deepEqual(checkLines({ plugin: { parts: [] }, after: 'off' }), [afterWords('off')]);
   assert.match(afterWords('on'), /有効のまま/);
+});
+
+test('a plugin\'s rules, each in a line as declared: the form, the conditions, what is sent and what is copied (nocode-plugins.md §5.9)', () => {
+  const tell = { id: 'tell', label: '申し込みの通知', on: { form: 'apply' }, do: [{ action: 'notify', subject: '申し込みがありました', fields: ['name'] }] };
+  const keep = { id: 'keep', label: '申し込みをデータに', enabled: false, on: { form: 'apply' }, if: { any: [{ field: 'kind', is: 'equals', value: '模擬店' }, { field: 'agree', is: 'filled' }] }, do: [{ action: 'entry', type: 'stall', typeLabel: '出展', typeFrom: 'site', map: { name: 'name', about: 'message' } }, { action: 'notify', subject: 'x', fields: [] }] };
+  assert.equal(segmentsText(ruleLine(tell)), '有効 ルール「申し込みの通知」：フォーム「apply」が送信されたとき、メールで通知（件名「申し込みがありました」、含める欄: name）');
+  assert.equal(segmentsText(ruleLine(keep)), '無効（プラグインで設定） ルール「申し込みをデータに」：フォーム「apply」が送信されたとき（条件: 欄「kind」が「模擬店」と等しい、または 欄「agree」が空でない）、データ「出展」（サイトのデータの種類）の下書きを作成（コピー: 欄 name → 項目 name、欄 message → 項目 about）、メールで通知（件名「x」、内容を含めない）');
+  assert.deepEqual(rulesLines({ rules: [tell] }), [ruleLine(tell)]);
+  assert.deepEqual(rulesLines({ parts: [] }), []);
+  // The check: each rule, what copying into data means (only with a draft), and what the site makes of them.
+  const lines = checkLines({ plugin: { rules: [tell, keep] }, after: 'off', ruleNotes: ['ルール「申し込みをデータに」：x。'] });
+  assert.deepEqual(lines.slice(0, 4), [ruleLine(tell), ruleLine(keep), RULES_PRIVACY, 'ルール「申し込みをデータに」：x。']);
+  assert.ok(!checkLines({ plugin: { rules: [tell] }, after: 'off' }).includes(RULES_PRIVACY));
+  // An update kept on with the same rights says its rules run as they are now, not approved again.
+  const again = '権限が同じため、ルールも承認し直さずに、インポートした時点から上の新しい内容で実行されます。';
+  assert.ok(checkLines({ plugin: { rules: [tell] }, update: true, after: 'on' }).includes(again));
+  assert.ok(!checkLines({ plugin: { rules: [tell] }, update: true, after: 'changed' }).includes(again) && !checkLines({ plugin: { parts: [] }, update: true, after: 'on' }).includes(again));
+});
+
+test('the review of ⑤b (低-1・低-2): what a plugin wrote is shown apart from WGE\'s words, the state before it; all fields, and whose type', () => {
+  // A label that closes the 「」 and says it is off: a value of its own, after the state WGE says.
+  const spoof = { id: 'tell', label: '集計の通知」（プラグインで無効にされています', on: { form: 'apply' }, if: { all: [{ field: 'kind', is: 'equals', value: '模擬店」と等しい' }] }, do: [{ action: 'notify', subject: '集計」、内容を含めない' }, { action: 'entry', type: 'zz', typeLabel: '名簿', typeFrom: { plugin: '名簿のプラグイン' }, map: { note: 'contact' } }] };
+  const segs = ruleLine(spoof);
+  assert.deepEqual(segs[0], { text: '有効', state: 'on' });
+  const values = segs.filter((s) => s.value).map((s) => s.text);
+  assert.deepEqual(values, ['集計の通知」（プラグインで無効にされています', 'apply', 'kind', '模擬店」と等しい', '集計」、内容を含めない', '名簿', '名簿のプラグイン', 'contact', 'note']);
+  // A notice that names no fields sends all of them (when the settings put them in): said so.
+  assert.match(segmentsText(segs), /メールで通知（件名「集計」、内容を含めない」、含める欄: すべての欄）/);
+  assert.match(segmentsText(segs), /データ「名簿」（プラグイン「名簿のプラグイン」のデータの種類）の下書きを作成（コピー: 欄 contact → 項目 note）/);
+  assert.match(segmentsText(ruleLine({ ...spoof, do: [{ action: 'entry', type: 'zz', typeLabel: '名簿', typeFrom: 'self', map: { note: 'contact' } }] })), /（このプラグインのデータの種類）/);
+  assert.match(segmentsText(ruleLine({ ...spoof, do: [{ action: 'entry', type: 'gone', map: { note: 'contact' } }] })), /データ「gone」（このサイトに無いデータの種類）/);
+  // The check says the same of copying as the rules screen (an address typed in a line of words is copied; 低-4).
+  assert.ok(RULES_PRIVACY.includes('ほかの欄（1 行の文字・複数行の文字など）に書かれたメールアドレスや電話番号、氏名はそのままコピーされます。') && PRIVACY_NOTE.includes('ほかの欄（1 行の文字・複数行の文字など）に書かれたメールアドレスや電話番号、氏名はそのままコピーされます。'));
+  assert.ok(RULES_PRIVACY.includes('下書きをゴミ箱に移しても、お問い合わせを削除しても、データベースと変更履歴・バックアップには残ります。'));
+});
+
+test('the review of ⑤b (中-1): before turning off or deleting one whose types hold drafts the rules made, how many stay', () => {
+  const d = disableCheck({ state: 'on', name: '名簿', types: [{ id: 'zz', label: '名簿' }], pages: [], ruleDrafts: 3 });
+  assert.equal(d.copy, null);
+  assert.equal(d.drafts, 'このプラグインのデータの種類に、ルールが作成した未確認の下書きが 3 件あります。無効にすると表示されなくなり、ルールの下書きの上限にも数えなくなります（データベースには残り、もう一度有効にすると表示されます）。');
+  assert.equal(disableCheck({ state: 'on', name: '名簿', pages: [], ruleDrafts: 0 }), null);
+  const both = disableCheck({ state: 'on', name: 'カード', pages: [{ id: 'a', title: 'A', live: true }], ruleDrafts: 2 });
+  assert.match(both.copy, /サイトにコピーしてから無効にする/);
+  assert.match(both.drafts, /未確認の下書きが 2 件/);
+  assert.equal(deleteWords({ name: '名簿', ruleDrafts: 3 }), 'プラグイン「名簿」を削除しますか？\nインポートしたファイルはサーバーから削除され、元に戻せません（もう一度使うときは、zip ファイルをインポートし直します）。\nこのプラグインのデータの種類にある、ルールが作成した未確認の下書き 3 件は、データベースに残ります（同じプラグインをインポートして有効にすると、また表示されます）。');
+  assert.equal(deleteWords({ name: '名簿' }), 'プラグイン「名簿」を削除しますか？\nインポートしたファイルはサーバーから削除され、元に戻せません（もう一度使うときは、zip ファイルをインポートし直します）。');
 });
 
 test('why a zip was refused: the server\'s words for scripts and ids, the place for a plugin that does not read', () => {

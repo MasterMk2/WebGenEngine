@@ -6,7 +6,7 @@
 // copy them to the site (§4.5). A plugin without scripts is added from a zip: checked first, then
 // added, off until it is turned on here.
 
-import { changedText, checkLines, copiedText, deletable, describePlugin, disableCheck, importRefusal, offTooText, originText, partsLine } from './plugins-core.mjs';
+import { changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, partsLine, rulesLines, typesLine } from './plugins-core.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -47,6 +47,22 @@ const text = (tag, className, content) => {
   return el;
 };
 
+// A line of the list or of the check: words, or segments (plugins-core.mjs's ruleLine, partsLine, typesLine;
+// the reviews of ⑤b, 低-1・低-b): what the plugin wrote each in a <bdi> of its own, a rule's state as a mark
+// before it.
+const segmented = (tag, className, content) => {
+  if (!Array.isArray(content)) return text(tag, className, content);
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  for (const s of content) {
+    if (s.state) el.append(text('span', `rule-state rule-state-${s.state}`, s.text));
+    else if (s.value) el.append(text('bdi', 'rule-value', s.text));
+    else el.append(s.text);
+  }
+  return el;
+};
+const line = (content) => segmented('li', '', content);
+
 // A button of a plugin's row: its name says whose it is (two rows may show the same words).
 const actionButton = (label, aria, className, run) => {
   const button = text('button', className, label);
@@ -81,10 +97,17 @@ function render(plugins) {
     const about = [p.id, p.version ? `バージョン ${p.version}` : '', originText(p)].filter(Boolean).join('・');
     li.append(text('p', 'plugin-id', about));
     if (p.description) li.append(text('p', 'plugin-description', p.description));
-    if (Array.isArray(p.types) && p.types.length > 0) {
-      li.append(text('p', 'plugin-adds', `追加するもの: データの種類 ${p.types.map((t) => `「${t.label}」`).join('')}`));
+    if (typesLine(p).length > 0) li.append(segmented('p', 'plugin-adds', typesLine(p)));
+    if (partsLine(p).length > 0) li.append(segmented('p', 'plugin-adds', partsLine(p)));
+    // Its rules (nocode-plugins.md §5.9), each as declared, above the rights they need.
+    const rules = rulesLines(p);
+    if (rules.length > 0) {
+      li.append(text('p', 'plugin-adds', `追加するもの: フォームのルール ${rules.length} 個（サイトのルールのあとに実行されます）`));
+      const ul = document.createElement('ul');
+      ul.className = 'plugin-import-lines';
+      ul.append(...rules.map(line));
+      li.append(ul);
     }
-    if (partsLine(p)) li.append(text('p', 'plugin-adds', partsLine(p)));
     if (Array.isArray(p.scripts) && p.scripts.length > 0) {
       li.append(text('p', 'plugin-adds', `追加するもの: スクリプト ${p.scripts.map((s) => `${s.file}（${SCRIPT_ON[s.on] ?? s.on}）`).join('、')}`));
     }
@@ -146,8 +169,9 @@ async function change(p, kind, undo = false) {
 }
 
 /**
- * Before turning off one whose parts pages use (nocode-plugins.md §4.5): what it does, under the
- * plugin's row, with the way that keeps the pages as they are first.
+ * Before turning off one whose parts pages use (nocode-plugins.md §4.5), or whose types hold drafts the
+ * rules made (§5.9): what it does, under the plugin's row, with the way that keeps the pages as they are
+ * first when pages use its parts.
  */
 function askBeforeDisable(p, li) {
   li.querySelector('.plugin-check')?.remove();
@@ -156,9 +180,24 @@ function askBeforeDisable(p, li) {
   box.className = 'plugin-check';
   box.setAttribute('role', 'group');
   box.setAttribute('aria-label', `「${p.name}」を無効にする前の確認`);
-  box.append(text('p', 'plugin-note problem', check.words), text('p', 'plugin-note', check.copy), text('p', 'plugin-note', check.plain));
+  for (const [words, className] of [[check.words, 'plugin-note problem'], [check.copy, 'plugin-note'], [check.plain, 'plugin-note'], [check.drafts, 'plugin-note problem']]) {
+    if (words) box.append(text('p', className, words));
+  }
   const actions = document.createElement('div');
   actions.className = 'plugin-actions';
+  const plain = actionButton('そのまま無効にする', `そのまま無効にする（${p.name}）`, check.copy ? '' : 'primary', () => change(p, 'disable', true));
+  const cancel = actionButton('キャンセル', `キャンセル（${p.name}）`, '', () => {
+    box.remove();
+    li.querySelector('.plugin-actions button')?.focus();
+  });
+  if (!check.copy) {
+    // No page uses its parts: turned off as it is, or not.
+    actions.append(plain, cancel);
+    box.append(actions);
+    li.append(box);
+    plain.focus();
+    return;
+  }
   const copy = actionButton('サイトにコピーしてから無効にする', `サイトにコピーしてから無効にする（${p.name}）`, 'primary', async () => {
     const res = await call(`/plugins/${p.id}/disable`, { copy: true });
     if (!res.ok) {
@@ -169,11 +208,6 @@ function askBeforeDisable(p, li) {
     document.querySelector(`li[data-id="${p.id}"] .plugin-actions button`)?.focus();
     status(copiedText(p.name, res.copied) + offTooText(res.offToo), 'ok');
   });
-  const plain = actionButton('そのまま無効にする', `そのまま無効にする（${p.name}）`, '', () => change(p, 'disable', true));
-  const cancel = actionButton('キャンセル', `キャンセル（${p.name}）`, '', () => {
-    box.remove();
-    li.querySelector('.plugin-actions button')?.focus();
-  });
   actions.append(copy, plain, cancel);
   box.append(actions);
   li.append(box);
@@ -182,7 +216,7 @@ function askBeforeDisable(p, li) {
 
 // Deleting one added here cannot be undone (its files go from the server): asked first.
 async function remove(p) {
-  if (!window.confirm(`プラグイン「${p.name}」を削除しますか？\nインポートしたファイルはサーバーから削除され、元に戻せません（もう一度使うときは、zip ファイルをインポートし直します）。`)) return;
+  if (!window.confirm(deleteWords(p))) return;
   const res = await call(`/plugin-files/${p.id}/delete`, {});
   if (!res.ok) {
     status(importRefusal(res) ?? said(res, '削除できませんでした。もう一度押してください。'), 'error');
@@ -280,7 +314,7 @@ function showCheck(res) {
     item.append(`${r.label} `, text('span', 'plugin-right-id', `（${r.id}）`));
     return item;
   }));
-  $('import-lines').replaceChildren(...checkLines(res).map((line) => text('li', '', line)));
+  $('import-lines').replaceChildren(...checkLines(res).map(line));
   $('import-run').textContent = res.update ? 'インポートして更新' : 'インポート';
   $('import-report').hidden = false;
 }

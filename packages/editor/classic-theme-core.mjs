@@ -255,7 +255,9 @@ export function linkTarget(raw, home, base = home) {
   if (h !== null && u.origin === h.origin) {
     const root = h.pathname.endsWith('/') ? h.pathname : `${h.pathname}/`;
     if (u.pathname === h.pathname || u.pathname.startsWith(root)) {
-      const path = `/${u.pathname.slice(root.length)}`;
+      // The slashes after the root as one ("https://site//host/x", and "\" read as "/"): else the
+      // path "//host/x" is another host's address (the review of E3a, L3).
+      const path = `/${u.pathname.slice(root.length).replace(/^\/+/, '')}`;
       if (path === '/' && u.hash !== '' && u.search === '' && base && new URL(base).pathname === u.pathname) return { refused: 'ページの中の場所へのリンクです' };
       return { href: `${path}${u.search}${u.hash}` };
     }
@@ -298,6 +300,16 @@ function loadPage(name, box) {
       page.ranges.push({ name: o.name, arg: o.arg, parent: n, from: o.at, to: m.at, boxes: n.kids.slice(o.at, m.at) });
     }
     if (open.length > 0) page.broken.push(n);
+  }
+  // The ranges by name and by the box whose children they hold, each list in the page's order: looked
+  // up for each box, they are never looked through whole (the review of E3a, L1).
+  page.rangesBy = new Map();
+  page.rangesAt = new Map();
+  for (const r of page.ranges) {
+    if (!page.rangesBy.has(r.name)) page.rangesBy.set(r.name, []);
+    page.rangesBy.get(r.name).push(r);
+    if (!page.rangesAt.has(r.parent)) page.rangesAt.set(r.parent, []);
+    page.rangesAt.get(r.parent).push(r);
   }
   return page;
 }
@@ -375,8 +387,27 @@ const textOf = (n) => {
   for (const x of walk(n)) if (x.text !== '') parts.push(x.text);
   return parts.join(' ');
 };
-const rangesOf = (page, name) => page.ranges.filter((r) => r.name === name);
-const inRange = (n, r) => r.boxes.some((b) => within(n, b));
+const NO_RANGES = Object.freeze([]);
+/** The page's ranges of one name, in the page's order (not to be changed). */
+const rangesOf = (page, name) => page.rangesBy.get(name) ?? NO_RANGES;
+/** The ranges that hold the box itself (among its parent's children), in the page's order. */
+const rangesWith = (n) => (n.parent === null ? NO_RANGES : (n.page.rangesAt.get(n.parent) ?? NO_RANGES).filter((r) => r.from <= n.index && n.index < r.to));
+/** Whether the box is in the range: it, or one of its ancestors, is one of the range's boxes. */
+const inRange = (n, r) => {
+  for (let x = n; x; x = x.parent) if (x.parent === r.parent && r.from <= x.index && x.index < r.to) return true;
+  return false;
+};
+const toggles = new WeakMap();
+/** The buttons of a page that open something (aria-controls), found once a page (not for each menu: the review of E3a, L1). */
+const togglesOf = (page) => {
+  if (!toggles.has(page)) toggles.set(page, [...page.byKey.values()].filter((x) => (x.tag === 'button' || x.attrs.role === 'button') && typeof x.attrs['aria-controls'] === 'string'));
+  return toggles.get(page);
+};
+/** Whether the box is in a range of the name (it, or an ancestor, held by one). */
+const inMarked = (n, name) => {
+  for (let x = n; x; x = x.parent) if (rangesWith(x).some((r) => r.name === name)) return true;
+  return false;
+};
 const inner = (n) => {
   const l = px(st(n, 'paddingLeft')) ?? 0;
   const r = px(st(n, 'paddingRight')) ?? 0;
@@ -581,7 +612,7 @@ const C = (value) => ({ type: 'comment', value });
  * layouts ({ post, posts, page, front }: each { source, page (the measured page), sidebar: 'start' |
  * 'end' | 'below' | null } or null), sidebars ([{ name, title, area, source, page }]: parts the
  * layouts refer to; title the name the screens show), theme ({ theme, changes: [{ key, from, to, basis }], same, fonts, refusal }), images ([{ url,
- * alt, area, key, logo }]), report ([{ code, area, kind, title, why, next, keys, page, rect, count }]),
+ * alt, area, key, logo, page }]: key is the box's in the measured page `page`), report ([{ code, area, kind, title, why, next, keys, page, rect, count }]),
  * roles ([{ page, key, part }]: the boxes a part the server fills stands for), used, filled, reported
  * (box keys by page: of front-1280, of the reference page's header and footer and of the bodies of the
  * pages the layouts come from) }.
@@ -764,8 +795,8 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       url = cleanWords(url);
       if (url.length > MAX_URL) url = `${url.slice(0, MAX_URL - 1)}…`;
       const alt = cleanWords(img.attrs.alt ?? '');
-      const logo = rangesOf(page, 'logo').some((r) => inRange(img, r)) || img.cls.includes('custom-logo');
-      images.push({ url, alt, area, key: img.key, logo });
+      const logo = inMarked(img, 'logo') || img.cls.includes('custom-logo');
+      images.push({ url, alt, area, key: img.key, logo, page: page.name });
       use(img);
       if (logo) tell('logo', area, 'guess', 'ロゴ', 'ロゴの画像は仮の写真にしました（画像のファイルはインポートしません）', 'ロゴの画像をアップロードして差し替えてください。', [img]);
       const said = url === '' ? '（アドレスなし）' : url.replace(/-->/g, '--%3E');
@@ -947,7 +978,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       if (narrow !== null) {
         const there = narrow.byKey.get(n.key) ?? null;
         const ids = new Set([...walk(n)].map((x) => x.id).filter(Boolean));
-        const toggle = [...narrow.byKey.values()].some((x) => (x.tag === 'button' || x.attrs.role === 'button') && typeof x.attrs['aria-controls'] === 'string' && (ids.has(x.attrs['aria-controls']) || (there && within(x, there))));
+        const toggle = togglesOf(narrow).some((x) => ids.has(x.attrs['aria-controls']) || (there && within(x, there)));
         fold = toggle ? 'menu' : there && [...walk(there)].some((x) => x.tag === 'a') ? 'list' : fold;
       } else if (opts.firstNav !== false) {
         tell('nav-narrow', area, 'guess', `メニュー「${shown(label, 20)}」のスマホ表示`, `スマホ表示を測っていないため、${fold === 'menu' ? 'ボタンで開閉するメニュー' : '縦に並ぶメニュー'}にしました`, '', [n]);
@@ -1044,7 +1075,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
         tell('slider', area, 'choose', 'スライダー', 'スライダーは移せません', '最初の画像を 1 枚の画像として置くこともできます。', [n]);
         return [];
       }
-      const widget = rangesOf(page, 'widget').find((r) => r.boxes.includes(n));
+      const widget = rangesWith(n).find((r) => r.name === 'widget');
       if (widget) {
         const w = (widgets?.areas ?? []).flatMap((a2) => a2.widgets ?? []).find((x) => x.id === widget.arg) ?? null;
         if (w && !PLAIN_WIDGETS.has(w.type) && !WIDGET_PARTS.has(w.type)) {
@@ -1069,14 +1100,14 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
         tell('bg-image', area, 'skip', '背景の画像', '背景の画像は移せません', '必要なら、画像の部品で追加してください。', [n]);
       }
       if (n.tag === 'img') return picture(n, n.parent?.tag === 'a' ? n.parent : null);
-      const menu = page.ranges.find((r) => r.name === 'menu' && r.boxes[0] === n);
+      const menu = rangesWith(n).find((r) => r.name === 'menu' && r.boxes[0] === n);
       if (menu) {
         const nav = navNode(n, menu);
         return nav ? [nav] : [];
       }
-      if (page.ranges.some((r) => r.name === 'menu' && r.boxes.includes(n))) return [];
+      if (rangesWith(n).some((r) => r.name === 'menu')) return [];
       if (n.tag === 'nav' || n.attrs.role === 'navigation') {
-        const inside = page.ranges.find((r) => r.name === 'menu' && within(r.parent, n));
+        const inside = rangesOf(page, 'menu').find((r) => within(r.parent, n));
         const nav = navNode(n, inside ?? null);
         return nav ? [nav] : [];
       }
@@ -1286,17 +1317,21 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     function rowsOf(items) {
       const sorted = [...items].sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x);
       const rows = [];
+      // The last row's top and bottom, kept as it grows (not measured again for each box: a row of
+      // thousands of boxes stopped the screen; the review of E3a, L1).
+      let top = 0;
+      let bottom = 0;
       for (const it of sorted) {
         const row = rows[rows.length - 1];
-        if (row) {
-          const top = Math.min(...row.map((x) => x.rect.y));
-          const bottom = Math.max(...row.map((x) => x.rect.y + x.rect.h));
-          if (Math.min(bottom, it.rect.y + it.rect.h) - Math.max(top, it.rect.y) > 1) {
-            row.push(it);
-            continue;
-          }
+        if (row && Math.min(bottom, it.rect.y + it.rect.h) - Math.max(top, it.rect.y) > 1) {
+          row.push(it);
+          top = Math.min(top, it.rect.y);
+          bottom = Math.max(bottom, it.rect.y + it.rect.h);
+          continue;
         }
         rows.push([it]);
+        top = it.rect.y;
+        bottom = it.rect.y + it.rect.h;
       }
       return rows.map((row) => row.sort((a, b) => a.rect.x - b.rect.x));
     }
@@ -1365,7 +1400,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   // a link, a form, a slider, a picture or a box the plugin marked as a part.
   function plainBox(k) {
     return k.text === '' && k.kids.some((x) => !INLINE_TAGS.has(x.tag)) && !['nav', 'ul', 'ol', 'a', 'form', 'img', 'p'].includes(k.tag) && !/^h[1-6]$/.test(k.tag)
-      && k.attrs.role !== 'navigation' && !slider(k) && !k.page.ranges.some((r) => r.boxes.includes(k) && r.name !== 'content');
+      && k.attrs.role !== 'navigation' && !slider(k) && !rangesWith(k).some((r) => r.name !== 'content');
   }
 
   // ---- a band as a section (§2.4 7)

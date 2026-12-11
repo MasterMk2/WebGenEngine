@@ -17,11 +17,14 @@ require __DIR__ . '/Plugins.php';
 require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/SvcAuth.php';
 require __DIR__ . '/Front.php';
+// A plugin's rules are checked as rules.json's (part 12, nocode-plugins.md §5.9).
+require __DIR__ . '/FormRules.php';
 
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\DataError;
+use WebGenEngine\Server\FormRules;
 use WebGenEngine\Server\Front;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Plugins;
@@ -1466,12 +1469,113 @@ $badParts = [
     'a slot without a label' => [$withPart(['slots' => [['name' => 'name', 'label' => ' ']]]), 'parts[0].slots[0].label'],
     'parts without their right' => [$withParts(['permissions' => []]), 'permissions'],
     'the right parts without parts' => [array_merge(array_diff_key($partsManifest, ['parts' => 1]), ['permissions' => ['parts', 'data-types'], 'types' => [$stallType]]), 'permissions'],
-    'rules (not yet: ⑤b)' => [$withParts(['rules' => []]), 'rules'],
 ];
 foreach ($badParts as $what => [$manifest, $key]) {
     $problem = Plugins::check('stalls', $manifest);
     check($problem !== null && $problem[0] === $key, "plugin.json: {$what} is refused at {$key}: " . json_encode($problem, JSON_UNESCAPED_UNICODE));
 }
+
+// Rules (nocode-plugins.md §4.2, §5.9; ⑤b): 1–10, each as rules.json's (FormRules), and the rights
+// rule-mail and rule-entries exactly when a rule tells by e-mail or makes a draft.
+$notifyRule = ['id' => 'tell', 'label' => '申し込みの通知', 'on' => ['form' => 'apply'], 'do' => [['action' => 'notify', 'subject' => '申し込みがありました']]];
+$entryRule = ['id' => 'keep', 'label' => '申し込みをデータに', 'on' => ['form' => 'apply'], 'if' => ['all' => [['field' => 'kind', 'is' => 'equals', 'value' => '模擬店']]], 'do' => [['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'name']]]];
+$bothRule = ['id' => 'both', 'label' => '通知とデータ', 'on' => ['form' => 'apply'], 'do' => [$notifyRule['do'][0], $entryRule['do'][0]]];
+$rulesManifest = ['version' => 1, 'id' => 'stalls', 'name' => '合成のルール', 'permissions' => ['rule-mail'], 'rules' => [$notifyRule]];
+$withRules = static fn (array $change): array => array_merge($rulesManifest, $change);
+check(Plugins::check('stalls', $rulesManifest) === null, 'plugin.json: rules alone, a notice by e-mail with rule-mail');
+check(Plugins::check('stalls', $withRules(['permissions' => ['rule-entries'], 'rules' => [$entryRule]])) === null, 'plugin.json: a draft with rule-entries');
+check(Plugins::check('stalls', $withRules(['permissions' => ['rule-entries', 'rule-mail'], 'rules' => [$notifyRule, $entryRule]])) === null && Plugins::check('stalls', $withRules(['permissions' => ['rule-mail', 'rule-entries'], 'rules' => [$bothRule]])) === null, 'plugin.json: both, in two rules or in one, the rights in any order');
+check(Plugins::check('stalls', $withRules(['permissions' => ['parts', 'data-types', 'rule-mail'], 'types' => [$stallType], 'parts' => [$okPart]])) === null, 'plugin.json: rules beside types and parts, each with its right');
+check(Plugins::check('stalls', $withRules(['rules' => array_map(static fn (int $i): array => array_merge($notifyRule, ['id' => "tell-{$i}"]), range(1, 10))])) === null, 'plugin.json: ten rules');
+check(array_keys(array_intersect_key(Plugins::RIGHTS, ['rule-mail' => 1, 'rule-entries' => 1])) === ['rule-mail', 'rule-entries'] && str_contains(Plugins::RIGHTS['rule-mail'], '宛先はプラグインでは決められません') && str_contains(Plugins::RIGHTS['rule-entries'], 'メールアドレスと電話番号の入力形式の欄はコピーしません'), 'the two rights of rules, in WGE\'s words');
+// The review of ⑤b (低-4, 低-3): the right says what the rules screen says (an address typed in a line of words
+// is copied), and that the drafts' limits are shared, the plugins' rules taking half at most.
+check(str_contains(Plugins::RIGHTS['rule-entries'], 'ほかの欄（1 行の文字・複数行の文字など）に書かれたメールアドレスや電話番号、氏名はそのままコピーされます') && str_contains(Plugins::RIGHTS['rule-entries'], 'プラグインのルールが使えるのはそれぞれの半分まで'), 'rule-entries says an address in a line of words is copied, and the shared limits');
+// The review of ⑤b (低-1, PoC B): words a plugin shows before it is approved (its name, a rule's label, subject
+// and a condition's value) take no character that hides or turns what is shown (bidi controls, C1, the line
+// and paragraph separators), nor only what cannot be seen.
+// The second review of ⑤b (低-a, PoC H1): nor any format character (Cf: zero widths, tags, the soft hyphen,
+// WJ, the BOM, U+180E), variation selector (the emoji's U+FE0F too), Hangul filler or CGJ anywhere; and a
+// word must have a character to see (a letter, digit, punctuation or symbol, not the braille blank).
+// (低-b) The labels of a plugin's data types and of their fields (and their translations) as well.
+$spoofs = ["通知\u{202E}効無", "通知\u{2066}x\u{2069}", "通知\u{200F}", "通知\u{2028}2 行目", "通知\u{2029}", "通知\u{0085}2 行目", "通知\u{009B}", "\u{200B}\u{200B}", "\u{00A0}", "\u{FEFF}\u{3000}",
+    "\u{3164}\u{3164}", "\u{115F}\u{1160}", "\u{FFA0}", "\u{2800}\u{2800}", "\u{FE0F}", "\u{E0100}", "\u{0301}\u{0301}", "\u{034F}", "\u{20DD}", "\u{E0041}\u{E0042}",
+    "通\u{200B}知", "通知\u{E0049}\u{E0047}\u{E004E}", "通知\u{180E}", "通知\u{00AD}", "通知\u{2060}", "通知\u{FEFF}", "通知\u{034F}", "通知\u{3164}", "通知\u{FE0F}", "通知 \u{1F600}\u{FE0F}", "通知\u{E0100}"];
+foreach ($spoofs as $i => $word) {
+    $where = [
+        'rules[0].label' => $withRules(['rules' => [array_merge($notifyRule, ['label' => $word])]]),
+        'rules[0].do[0].subject' => $withRules(['rules' => [array_merge($notifyRule, ['do' => [['action' => 'notify', 'subject' => $word]]])]]),
+        'rules[0].if.all[0].value' => $withRules(['permissions' => ['rule-entries'], 'rules' => [array_merge($entryRule, ['if' => ['all' => [['field' => 'kind', 'is' => 'equals', 'value' => $word]]]])]]),
+        'name' => $withRules(['name' => $word]),
+        'description' => $withRules(['description' => $word]),
+        'types[0].label' => $withManifest(['types' => [array_merge($stallType, ['label' => $word])]]),
+        'types[0].fields[0].label' => $withManifest(['types' => [array_merge($stallType, ['fields' => [array_merge($stallType['fields'][0], ['label' => $word])]])]]),
+        'types[0].i18n.en.label' => $withManifest(['types' => [$stallType + ['i18n' => ['en' => ['label' => $word]]]]]),
+        'types[0].i18n.en.fields.name.label' => $withManifest(['types' => [$stallType + ['i18n' => ['en' => ['fields' => ['name' => ['label' => $word]]]]]]]),
+    ];
+    foreach ($where as $key => $manifest) {
+        $problem = Plugins::check('stalls', $manifest);
+        check(($problem[0] ?? null) === $key, "plugin.json: the word #{$i} (" . json_encode($word) . ") is refused at {$key}: " . json_encode($problem, JSON_UNESCAPED_UNICODE));
+    }
+}
+check(Plugins::check('stalls', $withRules(['name' => '申し込み「通知」（無効）', 'rules' => [array_merge($notifyRule, ['label' => '集計の通知」（無効', 'do' => [['action' => 'notify', 'subject' => 'Ａ　Ｂ「ｃ」']]])]])) === null, 'brackets, wide letters and the wide space between words are still taken (the screen shows them apart)');
+// Letters of other scripts (right to left too, with no control), an emoji without a selector, a symbol, a combining
+// mark on a letter: still taken, in each place.
+foreach (['通知 אבג 123', 'تنبيه 123 通知', "通知 \u{1F600}", '★ 通知', "e\u{0301}（e と結合文字）"] as $word) {
+    $taken = [$withRules(['name' => $word, 'description' => $word, 'rules' => [array_merge($notifyRule, ['label' => $word, 'do' => [['action' => 'notify', 'subject' => $word]]])]]),
+        $withManifest(['types' => [array_merge($stallType, ['label' => $word, 'fields' => [array_merge($stallType['fields'][0], ['label' => $word])]])]])];
+    check(Plugins::check('stalls', $taken[0]) === null && Plugins::check('stalls', $taken[1]) === null, 'still taken: ' . json_encode($word) . ' ' . json_encode([Plugins::check('stalls', $taken[0]), Plugins::check('stalls', $taken[1])], JSON_UNESCAPED_UNICODE));
+}
+// The site's own types.json is not held to these (its admins write it): the same label still reads there.
+check(Data::fromDeclaration(['version' => 1, 'types' => [array_merge($stallType, ['label' => "名簿\u{200B}"])]])->typeIds() === ['stall'], 'types.json is not held to the plugins\' check of words');
+$badRules = [
+    'rules as an object' => [$withRules(['rules' => ['a' => $notifyRule]]), 'rules'],
+    'no rules in the list' => [$withRules(['rules' => []]), 'rules'],
+    'eleven rules' => [$withRules(['rules' => array_map(static fn (int $i): array => array_merge($notifyRule, ['id' => "tell-{$i}"]), range(1, 11))]), 'rules'],
+    'a rule as a string' => [$withRules(['rules' => ['tell']]), 'rules[0]'],
+    'a rule with more' => [$withRules(['rules' => [$notifyRule + ['priority' => 1]]]), 'rules[0].priority'],
+    'a notice with recipients of its own' => [$withRules(['rules' => [array_merge($notifyRule, ['do' => [['action' => 'notify', 'subject' => 'x', 'to' => ['someone@example.com']]]])]]), 'rules[0].do[0].to'],
+    'an action not known (a webhook)' => [$withRules(['rules' => [array_merge($notifyRule, ['do' => [['action' => 'webhook', 'url' => 'https://example.com/']]])]]), 'rules[0].do[0].action'],
+    'a rule twice' => [$withRules(['rules' => [$notifyRule, $notifyRule]]), 'rules[1].id'],
+    'a mistake inside, with its place' => [$withRules(['permissions' => ['rule-mail', 'rule-entries'], 'rules' => [array_merge($bothRule, ['do' => [$notifyRule['do'][0], ['action' => 'entry', 'type' => 'stall', 'map' => ['Name' => 'name']]]])]]), 'rules[0].do[1].map.Name'],
+    'a subject of two lines' => [$withRules(['rules' => [array_merge($notifyRule, ['do' => [['action' => 'notify', 'subject' => "a\nBcc: x@example.com"]]])]]), 'rules[0].do[0].subject'],
+    'a notice without rule-mail' => [$withRules(['permissions' => []]), 'permissions'],
+    'a notice with rule-entries only' => [$withRules(['permissions' => ['rule-entries']]), 'permissions'],
+    'a draft without rule-entries' => [$withRules(['rules' => [$entryRule]]), 'permissions'],
+    'both, without rule-entries' => [$withRules(['rules' => [$bothRule]]), 'permissions'],
+    'rule-entries it does not use' => [$withRules(['permissions' => ['rule-mail', 'rule-entries']]), 'permissions'],
+    'rule-mail without rules' => [$withManifest(['permissions' => ['data-types', 'rule-mail']]), 'permissions'],
+    'rule-entries without rules' => [$withManifest(['permissions' => ['data-types', 'rule-entries']]), 'permissions'],
+];
+foreach ($badRules as $what => [$manifest, $key]) {
+    $problem = Plugins::check('stalls', $manifest);
+    check($problem !== null && $problem[0] === $key, "plugin.json: {$what} is refused at {$key}: " . json_encode($problem, JSON_UNESCAPED_UNICODE));
+}
+// The very check of rules.json (fixtures/rules.json, run by FormRules and rules-core.mjs): each case's
+// rules, 1–10 of them, put in a plugin.json are refused at the same place in the same words, or read
+// (with the rights they need). Read from the text, {} is told from [] as rules.json tells it.
+$rulesFixture = json_decode((string) file_get_contents(__DIR__ . '/fixtures/rules.json'), true, 512, JSON_THROW_ON_ERROR);
+$sameCases = 0;
+foreach ($rulesFixture['cases'] as $c) {
+    $doc = json_decode($c['source'], false);
+    if (!$doc instanceof \stdClass || !is_array($doc->rules ?? null) || $doc->rules === [] || count($doc->rules) > 10 || ($c['error'] !== null && !str_starts_with($c['error']['at'], 'rules['))) {
+        continue;
+    }
+    $actions = $c['error'] === null ? array_merge([], ...array_map(static fn (\stdClass $r): array => array_column(array_map(static fn (\stdClass $a): array => (array) $a, $r->do), 'action'), $doc->rules)) : [];
+    $rights = array_merge(in_array('notify', $actions, true) ? ['rule-mail'] : [], in_array('entry', $actions, true) ? ['rule-entries'] : []);
+    $text = '{"version":1,"id":"same","name":"同じ検査","permissions":' . json_encode($rights) . ',"rules":' . json_encode($doc->rules, JSON_UNESCAPED_UNICODE) . '}';
+    [$manifest, $problem] = Plugins::decode('same', $text, false, true);
+    $expected = $c['error'] === null ? null : [$c['error']['at'], $c['error']['message']];
+    check($problem === $expected && ($manifest === null) === ($expected !== null), "plugin.json rules as rules.json: {$c['name']}: " . json_encode($problem, JSON_UNESCAPED_UNICODE));
+    $sameCases++;
+}
+check($sameCases >= 50, "the cases of rules.json run as a plugin's rules ({$sameCases})");
+$emptyFields = '{"version":1,"id":"same","name":"同じ検査","permissions":["rule-mail"],"rules":[{"id":"tell","label":"x","on":{"form":"apply"},"do":[{"action":"notify","subject":"x","fields":{}}]}]}';
+check(Plugins::decode('same', $emptyFields, false, true)[1] === ['rules[0].do[0].fields', FormRules::read('{"version":1,"rules":' . substr($emptyFields, (int) strpos($emptyFields, '[{"id"'), -1) . '}')[1]['message']], 'fields written {} are refused as rules.json refuses them (read from the text, not as arrays)');
+// Where rules are not read (behind a front, router.php: no forms there, §8 の 14), a plugin with rules
+// does not read; one without does as before.
+$rulesJson = json_encode($rulesManifest, JSON_UNESCAPED_UNICODE);
+check(Plugins::decode('stalls', $rulesJson, false)[1] === ['rules', 'この置き方では、ルールを持つプラグインは使えません'] && Plugins::decode('stalls', $rulesJson, false, true)[1] === null && Plugins::decode('stalls', json_encode($okManifest, JSON_UNESCAPED_UNICODE), false)[1] === null, 'rules are read only where the reader says so');
 // One added from the screen never has scripts, whatever else it is (nocode-plugins.md §4.4).
 $scriptedJson = json_encode(['version' => 1, 'id' => 'f', 'name' => 'f', 'permissions' => ['viewer-script'], 'scripts' => [['file' => 'a.js', 'on' => 'nav']]]);
 check(Plugins::decode('f', $scriptedJson, true)[1][0] === 'scripts' && Plugins::decode('f', $scriptedJson, false)[1] === null, 'a plugin.json with scripts is refused for one added from the screen, not for the operator\'s');
@@ -1510,6 +1614,11 @@ $prPut('plugins-added', 'scripted', ['name' => '流れる文字', 'permissions' 
 $prPut('plugins-added', 'cards', ['name' => '同じ id'] + $prManifest, ['staff-card.wge' => $prCard, "media/{$prPngName}" => $prPng]);
 $prPut('plugins-added', 'nav-menu', ['name' => '同梱と同じ id'] + $prManifest, ['staff-card.wge' => $prCard, "media/{$prPngName}" => $prPng]);
 $prPut('plugins-added', 'extra', ['name' => '追加のカード', 'permissions' => ['parts'], 'parts' => [array_merge($okPart, ['name' => 'extra-card'])]], ['staff-card.wge' => $prCard, "media/{$prPngName}" => $prPng]);
+// Rules: the operator's, and two added from the screen (the one whose id comes first approved last).
+$prPut('plugins', 'ruled', ['name' => '運営者のルール', 'permissions' => ['rule-mail'], 'rules' => [$notifyRule]], []);
+$prPut('plugins', 'clashy', ['name' => '種類がぶつかるルール', 'permissions' => ['data-types', 'rule-entries'], 'types' => [$stallType], 'rules' => [$entryRule]], []);
+$prPut('plugins-added', 'zz-early', ['name' => '先に承認したルール', 'permissions' => ['rule-mail', 'rule-entries'], 'rules' => [$bothRule]], []);
+$prPut('plugins-added', 'aa-late', ['name' => '後に承認したルール', 'permissions' => ['rule-mail'], 'rules' => [$notifyRule, array_merge($notifyRule, ['id' => 'off', 'enabled' => false])]], []);
 $prDb = PageStore::openDatabase('sqlite::memory:');
 $prRead = Plugins::open($prDb, "{$prDir}/plugins", null, null, false, "{$prDir}/plugins-added", $format);
 $prList = array_column($prRead->resolve()['list'], null, 'id');
@@ -1528,6 +1637,34 @@ check($prRead->reservedBy('cards') === 'operator' && $prRead->reservedBy('nav-me
 // Without the source format (behind a front, §8 の 14), a plugin with parts does not read.
 $prFront = array_column(Plugins::open($prDb, "{$prDir}/plugins", null)->resolve()['list'], null, 'id');
 check(($prFront['cards']['state'] ?? null) === 'broken' && ($prFront['cards']['problem']['key'] ?? null) === 'parts' && ($prFront['plain']['state'] ?? null) === 'off', 'without a source format, one with parts does not read; one without does');
+// Rules (⑤b): not read where the reader does not take them (behind a front, and as $prRead was opened);
+// where it does, listed as declared, and none runs until its plugin is on.
+check(($prList['ruled']['state'] ?? null) === 'broken' && ($prList['ruled']['problem'] ?? null) === ['key' => 'rules', 'message' => 'この置き方では、ルールを持つプラグインは使えません'] && ($prFront['ruled']['problem']['key'] ?? null) === 'rules' && ($prList['zz-early']['problem']['key'] ?? null) === 'rules', 'where rules are not read, a plugin with rules does not read (the operator\'s, or added)');
+$prRules = Plugins::open($prDb, "{$prDir}/plugins", null, null, false, "{$prDir}/plugins-added", $format, true);
+$prRuled = array_column($prRules->resolve()['list'], null, 'id');
+check(($prRuled['ruled']['state'] ?? null) === 'off' && ($prRuled['ruled']['rules'] ?? null) === [$notifyRule] && ($prRuled['zz-early']['from'] ?? null) === 'added' && ($prRuled['cards']['state'] ?? null) === 'off' && !isset($prRuled['cards']['rules']) && $prRules->resolve()['rules'] === [], 'where they are read, a plugin lists its rules as declared (none for one without); none runs while it is off: ' . json_encode($prRuled['ruled'] ?? null, JSON_UNESCAPED_UNICODE));
+// The order rules run in is the order names are taken (claimOrder; the review of 2026-12-11): the
+// operator's first, then those added from the screen as they were approved, never by their ids.
+check($prRules->enable('zz-early', ['rule-mail', 'rule-entries'], 1_000) === null && $prRules->enable('aa-late', ['rule-mail'], 2_000) === null && $prRules->enable('ruled', ['rule-mail'], 3_000) === null, 'the three with rules are turned on, the operator\'s last');
+$prRan = $prRules->resolve()['rules'];
+check(array_map(static fn (array $r): string => $r['plugin'] . ':' . $r['rule']['id'], $prRan) === ['ruled:tell', 'zz-early:both', 'aa-late:tell', 'aa-late:off'] && ($prRan[1]['pluginName'] ?? null) === '先に承認したルール' && ($prRan[1]['rule'] ?? null) === $bothRule, 'the rules of those on, the operator\'s first, then by approval (each as declared, a rule off too, which runs nothing): ' . json_encode(array_column($prRan, 'plugin')));
+// A plugin whose approval is not of the rights it declares now waits, its rules with it.
+$prDb->exec("UPDATE plugin_state SET permissions = '[\"rule-entries\"]' WHERE id = 'aa-late'");
+check(array_values(array_unique(array_column($prRules->resolve()['rules'], 'plugin'))) === ['ruled', 'zz-early'] && (array_column($prRules->resolve()['list'], 'state', 'id')['aa-late'] ?? null) === 'changed', 'one approved with other rights than it declares runs none of its rules');
+$prRules->disable('zz-early');
+check(array_values(array_unique(array_column($prRules->resolve()['rules'], 'plugin'))) === ['ruled'], 'one turned off runs none');
+// One approved whose data type comes to clash (types.json gained one of its name) is left off, its rules
+// with it: a draft of it never goes into the site's type of that name. Without that type, it runs.
+$prDb->exec("INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at) VALUES ('clashy', '[\"data-types\",\"rule-entries\"]', 4000)");
+$prClash = Plugins::open($prDb, "{$prDir}/plugins", ['version' => 1, 'types' => [$stallType]], null, false, "{$prDir}/plugins-added", $format, true)->resolve();
+$prNoClash = $prRules->resolve();
+check((array_column($prClash['list'], 'state', 'id')['clashy'] ?? null) === 'clash' && array_values(array_unique(array_column($prClash['rules'], 'plugin'))) === ['ruled']
+    && (array_column($prNoClash['list'], 'state', 'id')['clashy'] ?? null) === 'on' && array_values(array_unique(array_column($prNoClash['rules'], 'plugin'))) === ['clashy', 'ruled'], 'a plugin whose type clashes runs none of its rules (the same approval without the clash runs them): ' . json_encode(array_column($prClash['rules'], 'plugin')));
+// The review of ⑤b (低-2): a draft's data type is said with whose it is: the site's, the plugin's own, or another plugin's.
+$prRows = array_column($prNoClash['list'], null, 'id');
+check(($prRows['clashy']['rules'][0]['do'][0]['typeFrom'] ?? null) === 'self' && ($prRows['zz-early']['rules'][0]['do'][1]['typeFrom'] ?? null) === ['plugin' => '種類がぶつかるルール']
+    && (array_column($prClash['list'], null, 'id')['clashy']['rules'][0]['do'][0]['typeFrom'] ?? null) === 'site', 'a rule\'s draft says whose data type it goes in (its own, another plugin\'s, the site\'s): ' . json_encode($prRows['zz-early']['rules'][0]['do'][1] ?? null, JSON_UNESCAPED_UNICODE));
+check($prRules->hasRules() && !Plugins::open($prDb, "{$prDir}/starter-none", null, null, false, null, $format, true)->hasRules(), 'whether any plugin read has rules (none without plugins)');
 // The smallest plugin to start from (tools/new-plugin.php, §4.2): two files of about 15 lines that read.
 foreach (['hello-card' => 'hello-card.wge', 'header-x' => 'hello.wge', 'a--b' => 'hello.wge', 'page-en' => 'hello.wge', 'front' => 'hello.wge'] as $id => $partFile) {
     $starter = Plugins::starter($id);
@@ -3735,6 +3872,10 @@ check(($ppRow['parts'][0] ?? null) === ['name' => 'staff-card', 'label' => '合�
 // The site's own part of that name is not made while it is on (the clash, the other way).
 [$status, $reply] = $pp('/api/pages/part-staff-card/load', ['initialSource' => "<Text>x</Text>\n"]);
 check($status === 409 && ($reply['reason'] ?? null) === 'part-plugin' && str_contains($reply['message'] ?? '', '合成のカード') && $ppDb->query("SELECT 1 FROM pages WHERE id = 'part-staff-card'")->fetchColumn() === false, 'the site\'s own part of that name is not made while the plugin is on: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+// Nor by the import of a classic theme's sidebar (WpThemeParts, classic-theme-import.md E3b): it is told
+// why (part-plugin), and the screen gives the sidebar another name.
+$ppWhy = $ppApi->userPartRefusal('part-staff-card');
+check(($ppWhy[0] ?? null) === 'part-plugin' && str_contains($ppWhy[1] ?? '', '合成のカード') && $ppApi->userPartRefusal('part-staff-card-2') === null, 'the import of a sidebar of that name is told the plugin has it: ' . json_encode($ppWhy, JSON_UNESCAPED_UNICODE));
 // Another plugin with a part of the same name clashes.
 [$status, $reply] = $pp('/api/plugins/cards-two/enable', ['permissions' => ['parts']]);
 check($status === 409 && ($reply['reason'] ?? null) === 'clash' && ($reply['problem']['key'] ?? null) === 'parts' && str_contains($reply['problem']['message'], '合成のカード'), 'another plugin\'s part of that name is refused (clash): ' . json_encode($reply, JSON_UNESCAPED_UNICODE));

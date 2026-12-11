@@ -30,6 +30,12 @@
   <div class="account-actions" id="list-actions" hidden>
     <button type="button" class="primary" id="add">＋ ルールを追加</button>
   </div>
+  <!-- The rules of the plugins that are on (nocode-plugins.md §5.9): after the site's, shown, not changed here. -->
+  <section class="rule-plugins" id="plugin-rules" aria-labelledby="plugin-rules-title" hidden>
+    <h2 id="plugin-rules-title">プラグインのルール</h2>
+    <p class="posts-hint">有効なプラグインのルールです。上のルールのあとに、この順で実行されます。この画面では編集できません。止めるときは、<a class="link" href="plugins.html">プラグイン</a>の画面でプラグインを無効にしてください。</p>
+    <ul class="post-list rule-list" id="plugin-rule-list" aria-labelledby="plugin-rules-title"></ul>
+  </section>
 </main>
 <!-- One rule: its form, its conditions and its actions, tested before it is saved. -->
 <main class="posts rule-view" id="edit-view" aria-labelledby="edit-title" hidden>

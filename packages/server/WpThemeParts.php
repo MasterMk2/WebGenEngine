@@ -7,6 +7,13 @@
 // (PageStore::importDraft), and only while it is still what the check saw. PHP in a pattern is never
 // run: its words are read from the translation calls that only print a quoted string, the rest is
 // taken out and said. Answers the way in of the site on its own (Standalone, admins only).
+//
+// A classic theme's header, footer and top page (docs/design/classic-theme-import.md §3.6, E3a) come
+// converted already: the screen infers them in the browser from the migration plugin's zip and sends
+// the sources ("sources" in place of "files"). Each is checked as a draft saved from the editor is
+// (Api::draftProblem), then written the same way, all or none: never published, a draft someone wrote
+// in replaced only when the admin said so and kept in its history. The top page only where the site
+// has pages.
 
 declare(strict_types=1);
 
@@ -27,8 +34,28 @@ final class WpThemeParts
     public const MENU_PAGES = 8;
     /** The site's parts this makes, by a theme's area. */
     public const AREAS = ['header' => Site::HEADER, 'footer' => Site::FOOTER];
-    /** Each area in the screen's words. */
-    private const AREA_WORDS = ['header' => 'ヘッダー', 'footer' => 'フッター'];
+    /** The layouts a classic theme's sources may make (classic-theme-import.md §3.7, E3b), by their kind. */
+    public const LAYOUT_AREAS = ['post' => 'part-post', 'posts' => 'part-posts', 'page' => 'part-page', 'front' => 'part-front'];
+    /**
+     * What a classic theme's sources may make (classic-theme-import.md §3.6): the header and footer, the
+     * top page, the layouts; and (sources.parts) the parts people make its sidebars become.
+     */
+    public const SOURCE_AREAS = self::AREAS + ['top' => 'top'] + self::LAYOUT_AREAS;
+    /**
+     * The components a classic theme's conversion writes in a header, a footer, a top page or a sidebar
+     * (classic-theme-core.mjs; classic-import-core.test.mjs holds every sample's to this list): no other
+     * is taken in these drafts, Html, Embed and Form among them (the review of E3a, I2).
+     */
+    public const SOURCE_COMPONENTS = ['Section', 'Stack', 'Grid', 'Heading', 'Text', 'Button', 'Image', 'Link', 'Nav', 'NavLink', 'List', 'ListItem', 'SkipLink', 'Strong', 'Em', 'Small', 'Br', 'RecentPosts', 'TermList'];
+    /** And in a layout, the layouts' own parts too, its sidebar and the part a sidebar is. */
+    public const LAYOUT_COMPONENTS = ['Content', 'PostTitle', 'PostDate', 'PostTerms', 'PostPager', 'ListTitle', 'PostList', 'Aside', 'Part'];
+    /** The parts people make a classic theme's import may make at once at most (its sidebars). */
+    public const MAX_SOURCE_PARTS = 10;
+    /** Each area in the screen's words (wording.md §3.8 for the layouts). */
+    private const AREA_WORDS = [
+        'header' => 'ヘッダー', 'footer' => 'フッター', 'top' => 'トップページ',
+        'post' => 'レイアウト（記事）', 'posts' => 'レイアウト（記事一覧）', 'page' => 'レイアウト（ページ）', 'front' => 'レイアウト（トップ）',
+    ];
     /** A part's pictures listed at most (all are counted). */
     private const IMAGES_LISTED = 50;
     /** The PHP a pattern may print as its words: a translation call that prints, or one echoed. */
@@ -62,7 +89,8 @@ final class WpThemeParts
      * GET /api/import/theme-parts (whether this site takes them, its parts as they are now), POST
      * /api/import/theme-parts ({files: [{name, text}], assign: {header, footer}, dryRun}; to write,
      * dryRun false with expected: {part id: the revision the check saw, or null} and confirm: [part
-     * ids whose draft may be replaced]).
+     * ids whose draft may be replaced]). A classic theme's: {sources: {header, footer, top: each a
+     * source or null}, dryRun, and to write expected and confirm as above}, with no files.
      *
      * @param array<string, string> $headers the request's, lower-case names (host is passed on to Api)
      * @return array{0: int, 1: array<string, mixed>}
@@ -75,6 +103,11 @@ final class WpThemeParts
         if ($method !== 'POST') {
             return [405, ['ok' => false, 'reason' => 'method']];
         }
+        $input = json_decode($body, true, 16);
+        // A classic theme's sources, converted already (no theme files read here).
+        if (is_array($input) && array_key_exists('sources', $input)) {
+            return $this->fromSources($input);
+        }
         if (!class_exists(\DOMDocument::class)) {
             return [503, self::refusal('import-unavailable', 'このサーバーの PHP には、テーマのファイルを読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 DOM）。')];
         }
@@ -83,7 +116,6 @@ final class WpThemeParts
         if ($body === '') {
             return [413, self::refusal('import-too-large', self::tooLarge($limit))];
         }
-        $input = json_decode($body, true, 16);
         if (!is_array($input) || !is_bool($input['dryRun'] ?? null) || !is_array($input['files'] ?? null)) {
             return [400, ['ok' => false, 'reason' => 'bad-request']];
         }
@@ -421,6 +453,182 @@ final class WpThemeParts
         return ['report' => $report, 'writes' => $writes];
     }
 
+    // ------------------------------------------------------------ a classic theme's sources
+
+    /**
+     * POST with "sources" (a classic theme's header, footer and top page, classic-theme-import.md §3.6):
+     * checked, or written as write() writes a block theme's parts.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private function fromSources(array $input): array
+    {
+        if (!is_bool($input['dryRun'] ?? null) || !is_array($input['sources']) || array_key_exists('files', $input)) {
+            return [400, ['ok' => false, 'reason' => 'bad-request']];
+        }
+        try {
+            $plan = $this->planSources($input['sources']);
+            if ($input['dryRun']) {
+                return [200, ['ok' => true, 'dryRun' => true] + $plan['report']];
+            }
+            return [200, ['ok' => true] + $this->write($plan, $input)];
+        } catch (ImportRefused $e) {
+            return [$e->status, self::refusal($e->reason, $e->getMessage()) + $e->extra];
+        } catch (\Throwable $e) {
+            error_log('wge: a classic theme\'s header, footer and top page: ' . get_class($e) . ': ' . $e->getMessage());
+            return [500, self::refusal('import-failed', 'インポートの途中でサーバーのエラーが起きたため、インポートできませんでした。何も作成していません。もう一度試しても同じなら、サーバー管理者に相談してください。')];
+        }
+    }
+
+    /**
+     * Each source sent with what it would do, as plan() says it of a block theme's parts: make the part,
+     * layout or top page, replace its draft (asking first where someone wrote in it or it is published),
+     * nothing (the same), or refused (a source this site would not save as a draft, the top page of a
+     * site without pages, a layout or a part of people where the site takes none). sources: {header,
+     * footer, top, post, posts, page, front: a source, or null for "not this one"; parts: [{name, label,
+     * source}], the parts people make (a classic theme's sidebars, part-<name>, label their name to show)}.
+     */
+    private function planSources(array $sources): array
+    {
+        $for = $this->api->forImport();
+        $refused = self::refusedFor($for);
+        if ($refused !== null) {
+            throw new ImportRefused(409, 'import-site', $refused);
+        }
+        $bad = static fn () => new ImportRefused(400, 'bad-request', '要求の形が正しくありません。');
+        if ($sources === [] || array_is_list($sources) || array_diff(array_keys($sources), [...array_keys(self::SOURCE_AREAS), 'parts']) !== []) {
+            throw $bad();
+        }
+        $userParts = $sources['parts'] ?? [];
+        unset($sources['parts']);
+        if (!is_array($userParts) || !array_is_list($userParts) || count($userParts) > self::MAX_SOURCE_PARTS) {
+            throw $bad();
+        }
+        $limit = self::limit((string) ini_get('post_max_size'), (string) ini_get('memory_limit'));
+        $total = 0;
+        foreach ($sources as $source) {
+            if ($source !== null && !is_string($source)) {
+                throw $bad();
+            }
+            $total += strlen((string) $source);
+        }
+        $names = [];
+        foreach ($userParts as $p) {
+            if (!is_array($p) || count($p) !== 3 || array_diff(['name', 'label', 'source'], array_keys($p)) !== [] || !is_string($p['name']) || !is_string($p['source']) || isset($names[$p['name']])) {
+                throw $bad();
+            }
+            $names[$p['name']] = true;
+            $total += strlen($p['source']);
+        }
+        if ($total > $limit) {
+            throw new ImportRefused(413, 'import-too-large', '変換したヘッダー・フッター・トップページ・レイアウト・サイドバーが大きすぎます（このサーバーでは、合わせて ' . self::megabytes($limit) . ' まで）。');
+        }
+        $parts = [];
+        $writes = [];
+        // One area or part people make: what it would do, and what to write.
+        $plan = function (string $area, string $id, ?string $source, array $more = []) use ($for, &$parts, &$writes): void {
+            $now = $this->partState($id);
+            $part = ['id' => $id, 'area' => $area] + $more + ['now' => $now];
+            if ($source === null) {
+                $parts[] = $part + ['action' => 'none'];
+                return;
+            }
+            $why = $this->refusedSource($area, $id, $source, $for, $more['label'] ?? null);
+            if ($why !== null) {
+                $parts[] = $part + ['action' => 'refused', 'reason' => $why[0], 'message' => $why[1]];
+                return;
+            }
+            $action = match (true) {
+                $now['state'] === 'none' => 'create',
+                $now['draft'] === $source => 'same',
+                default => 'replace',
+            };
+            $confirm = $action === 'replace' && $now['state'] !== 'untouched';
+            $parts[] = $part + ['action' => $action, 'confirm' => $confirm];
+            if ($action !== 'same') {
+                $writes[$id] = ['area' => $area, 'words' => self::wordsOf($area, $more['label'] ?? null), 'source' => $source, 'revision' => $now['revision'], 'confirm' => $confirm]
+                    + (isset($more['label']) ? ['label' => $more['label']] : []);
+            }
+        };
+        foreach (self::SOURCE_AREAS as $area => $id) {
+            if (array_key_exists($area, $sources)) {
+                $plan($area, $id, $sources[$area]);
+            }
+        }
+        foreach ($userParts as $p) {
+            $plan('part', Site::PART_PREFIX . $p['name'], $p['source'], ['name' => $p['name'], 'label' => $p['label']]);
+        }
+        foreach ($parts as &$p) {
+            unset($p['now']['draft']);
+        }
+        unset($p);
+        $report = ['site' => ['pages' => $for['site'], 'blog' => $for['blog']], 'parts' => $parts, 'counts' => ['write' => count($writes)]];
+        return ['report' => $report, 'writes' => $writes];
+    }
+
+    /** An area, or a part people make (area "part") with its name to show, in the screen's words. */
+    private static function wordsOf(string $area, mixed $label = null): string
+    {
+        return $area === 'part' ? '共通パーツ「' . (is_string($label) ? $label : '') . '」' : self::AREA_WORDS[$area];
+    }
+
+    /** Why a classic theme's source is not written: [reason, the screen's words], or null. */
+    private function refusedSource(string $area, string $id, string $source, array $for, mixed $label = null): ?array
+    {
+        $words = self::wordsOf($area, $label);
+        // (Neither the parts nor the top page can be deleted: none is in the bin.)
+        if ($area === 'top' && !$for['site']) {
+            return ['no-top', 'このサイトにはトップページがありません（ブログだけのサイトのため）。'];
+        }
+        // A layout only where the site takes it (its own parts; a post's and a list's with its blog).
+        if (isset(self::LAYOUT_AREAS[$area]) && $this->api->layoutKind($id) === null) {
+            return ['no-layout', 'このサイトでは、' . $words . 'を作成できません。'];
+        }
+        if ($area === 'part') {
+            if (!Api::partLabelValid($label)) {
+                return ['invalid-label', '共通パーツの表示名は、1 行で 40 文字までにしてください。'];
+            }
+            $why = $this->api->userPartRefusal($id);
+            if ($why !== null) {
+                return $why;
+            }
+        }
+        $problem = $this->api->draftProblem($id, $source);
+        if ($problem !== null) {
+            // The editor's words for it speak of what is typed in the editor: the code alone here.
+            $said = $problem[1];
+            return ['invalid', 'このサイトでは、変換した' . $words . 'を下書きとして保存できません（エラーコード: ' . (string) ($said['code'] ?? $said['reason'] ?? 'invalid') . '）。'];
+        }
+        $other = $this->componentsOutside($source, isset(self::LAYOUT_AREAS[$area]));
+        if ($other !== []) {
+            return ['unexpected', 'WordPress のテーマの変換が作らない部品（' . implode('・', $other) . '）があるため、' . $words . 'はインポートできません。'];
+        }
+        return null;
+    }
+
+    /**
+     * The components of a source (one that parses) not in SOURCE_COMPONENTS (with LAYOUT_COMPONENTS in
+     * a layout), each once, five at most.
+     *
+     * @return list<string>
+     */
+    private function componentsOutside(string $source, bool $layout = false): array
+    {
+        $allowed = $layout ? [...self::SOURCE_COMPONENTS, ...self::LAYOUT_COMPONENTS] : self::SOURCE_COMPONENTS;
+        $out = [];
+        $stack = [$this->format->parse($source)];
+        while ($stack !== []) {
+            $n = array_pop($stack);
+            if (!in_array($n->type, ['document', 'text', 'comment'], true) && !in_array($n->type, $allowed, true)) {
+                $out[$n->type] = true;
+            }
+            foreach ($n->children ?? [] as $kid) {
+                $stack[] = $kid;
+            }
+        }
+        return array_slice(array_keys($out), 0, 5);
+    }
+
     // ------------------------------------------------------------ the import
 
     /**
@@ -439,12 +647,13 @@ final class WpThemeParts
             if (array_key_exists($id, $expected) && $expected[$id] !== null && !is_int($expected[$id])) {
                 throw new ImportRefused(400, 'bad-request', '要求の形が正しくありません。');
             }
+            $words = $w['words'] ?? self::AREA_WORDS[$w['area']];
             // A part the check had nothing to write for (the same as its draft), changed since: as below.
             if (!array_key_exists($id, $expected)) {
-                throw new ImportRefused(409, 'import-busy', self::busy($w['area']));
+                throw new ImportRefused(409, 'import-busy', self::busy($words));
             }
             if ($w['confirm'] && !in_array($id, $confirmed, true)) {
-                throw new ImportRefused(409, 'import-confirm', self::AREA_WORDS[$w['area']] . 'には、すでに内容があります。置き換えるときは「今の下書きを置き換える」を選択してください。何も作成していません。');
+                throw new ImportRefused(409, 'import-confirm', $words . 'には、すでに内容があります。置き換えるときは「今の下書きを置き換える」を選択してください。何も作成していません。');
             }
         }
         $report = $plan['report'];
@@ -458,9 +667,13 @@ final class WpThemeParts
                 // Read again under the lock: another screen may have saved the part since the check.
                 $now = $this->partState($id);
                 if ($now['revision'] !== $expected[$id] || $now['revision'] !== $w['revision']) {
-                    throw new ImportRefused(409, 'import-busy', self::busy($w['area']));
+                    throw new ImportRefused(409, 'import-busy', self::busy($w['words'] ?? self::AREA_WORDS[$w['area']]));
                 }
                 $state = (new PageStore($this->db, $id, $this->now))->importDraft($w['source']);
+                // A part people make: its name to show (as loadPart gives it), in the same transaction.
+                if (isset($w['label'])) {
+                    $this->api->importedPartLabel($id, $w['label']);
+                }
                 $written[] = ['id' => $id, 'area' => $w['area'], 'revision' => $state['draft']['revision'], 'replaced' => $now['state'] !== 'none'];
             }
             $this->db->exec('COMMIT');
@@ -567,9 +780,9 @@ final class WpThemeParts
         return 'ファイルが大きすぎます（このサーバーでは、合わせて ' . self::megabytes($limit) . ' まで）。ヘッダーとフッター、その中で使われているパーツとパターンだけを選択してください。';
     }
 
-    private static function busy(string $area): string
+    private static function busy(string $words): string
     {
-        return '事前チェックのあとで、ほかの画面で' . self::AREA_WORDS[$area] . 'が変更されました。もう一度事前チェックしてください。何も作成していません。';
+        return '事前チェックのあとで、ほかの画面で' . $words . 'が変更されました。もう一度事前チェックしてください。何も作成していません。';
     }
 
     private static function refusal(string $reason, string $message): array

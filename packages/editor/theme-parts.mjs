@@ -3,12 +3,14 @@
 // server at once (nothing written), shown with what each site's part is now, what would happen to it,
 // what could not be converted and a preview; then written as drafts. The server decides who may
 // (admins) and writes; words read from the files are only ever shown as text, and the preview is a
-// frame of the page's own drawing, inert.
+// frame of the page's own drawing: inert, sandboxed (no script) and under a CSP of its own, as the
+// classic theme's (preview-core.mjs; import.html gives the frame its sandbox).
 
 import { createRenderer } from '../source/js/render.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
 import { h, status, text } from './admin-dom.mjs';
 import { groupNotes, refusalWords } from './import-core.mjs';
+import { previewDocument, previewFailed } from './preview-core.mjs';
 import { call, offerSignIn, signedOut } from './session.mjs';
 import {
   actionWords, AREA_WORDS, canImport, confirmNeeded, ignoredLines, importBody, nowWords, partFiles, partHref, previewSources, resultLines, themeFilesProblem, themeSummary,
@@ -19,8 +21,6 @@ const fetchText = (p) => fetch(p, { cache: 'no-store' }).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
   return r.text();
 });
-// The preview shows the parts as published, inert: Html and embeds as frames, nothing else loaded.
-const PREVIEW_CSS = '.wge-edit-raw { padding: 12px; border: 1px dashed currentColor; font: 12px ui-monospace, monospace; opacity: 0.7; } .wpi-preview-main { padding: 24px 16px; color: #6b6b6b; font: 14px/1.6 system-ui, sans-serif; text-align: center; border-block: 1px dashed #c8c8c8; }';
 
 let limits;
 // The files as sent (name and text), the check's report, the parts confirmed, and whether a request is out.
@@ -167,18 +167,12 @@ async function drawPreview() {
       fetchText('../source/render/base.css'),
     ]).then(([schema, theme, baseCss]) => ({ sf: createSourceFormat(schema), renderer: createRenderer(schema, theme, baseCss) }));
     const { sf, renderer } = await drawing;
-    const part = (tag, cls, source) => (source === null ? '' : `<${tag} class="${cls}">\n${renderer.renderFragment(sf.parse(source), '  ', { inert: true })}</${tag}>`);
-    frame.srcdoc = [
-      '<!doctype html><html lang="ja"><head><meta charset="utf-8">',
-      `<style>${renderer.stylesheet({ forms: true })}${PREVIEW_CSS}</style></head><body>`,
-      part('header', 'wge-site-header', sources.header),
-      '<main class="wge-page"><p class="wpi-preview-main">ページの本文</p></main>',
-      part('footer', 'wge-site-footer', sources.footer),
-      '</body></html>',
-    ].join('\n');
+    // The parts as published, inert: Html and embeds as frames (placeholders), nothing else loaded.
+    const parts = { header: sources.header, main: null, note: 'ページの本文', footer: sources.footer };
+    frame.srcdoc = previewDocument(parts, { fragment: (source) => renderer.renderFragment(sf.parse(source), '  ', { inert: true }), stylesheet: renderer.stylesheet({ forms: true }) });
   } catch {
     drawing = null;
-    frame.srcdoc = '<!doctype html><html lang="ja"><body style="font: 14px/1.6 system-ui, sans-serif; padding: 12px">プレビューを表示できませんでした。下書きとしてインポートしたあと、エディタで確認してください。</body></html>';
+    frame.srcdoc = previewFailed('プレビューを表示できませんでした。下書きとしてインポートしたあと、エディタで確認してください。');
   }
 }
 

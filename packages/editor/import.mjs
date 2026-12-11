@@ -3,7 +3,8 @@
 // chosen, checked at once (nothing written), then taken in as drafts; the report says, page by page,
 // what to fix by hand, with the pictures' old addresses, the old and new addresses, and what was not
 // taken in. Past imports' reports open again. The server decides who may (admins) and writes; words
-// read from the export are only ever shown as text.
+// read from the export are only ever shown as text. The migration plugin's zip (classic-theme-import.md
+// E3a) is the part classic-import.mjs, read with import() once a zip is chosen.
 
 import { base64Of } from './media.mjs';
 import { h, status, text } from './admin-dom.mjs';
@@ -54,7 +55,13 @@ async function check() {
   checked = null;
   $('check').hidden = true;
   $('result').hidden = true;
+  $('zip-check').hidden = true;
+  $('zip-result').hidden = true;
   if (!file) return;
+  if (/\.zip$/i.test(file.name)) {
+    checkZip(file);
+    return;
+  }
   const problem = fileProblem(file, state.limits?.bytes);
   noteFile(problem);
   if (problem) return;
@@ -93,17 +100,57 @@ function noteFile(problem) {
 }
 
 function showCheck(report) {
-  $('check-summary').replaceChildren(...[...summaryLines(report, false), ...termLines(report.terms, false), ...redirectLines(report.redirects, false)].map((line) => text('li', '', line)));
+  fillCheck({ summary: $('check-summary'), label: $('check-more-label'), items: $('check-items') }, report);
   const work = hasWork(report);
   $('run').disabled = !work;
   $('run').textContent = '下書きとしてインポート';
   status($('run-status'), work ? '' : '作成するものが無いため、インポートできません。');
-  $('check-more-label').textContent = checkListLabel(report);
-  // Pages to make but none listed (a report too large): said, as the result says it.
-  const made = madeItems(report);
-  $('check-items').replaceChildren(...(made.length === 0 && work ? [text('li', 'empty', noPagesWords(report))] : made.map((item) => pageLine(item, false))), ...otherItems(report).map(otherLine));
   $('check').hidden = false;
   $('check-title').focus();
+}
+
+/** A check's summary and its list of what is (and is not) made, in the elements given. */
+function fillCheck(t, report) {
+  t.summary.replaceChildren(...[...summaryLines(report, false), ...termLines(report.terms, false), ...redirectLines(report.redirects, false)].map((line) => text('li', '', line)));
+  t.label.textContent = checkListLabel(report);
+  // Pages to make but none listed (a report too large): said, as the result says it.
+  const made = madeItems(report);
+  t.items.replaceChildren(...(made.length === 0 && hasWork(report) ? [text('li', 'empty', noPagesWords(report))] : made.map((item) => pageLine(item, false))), ...otherItems(report).map(otherLine));
+}
+
+/** A check as new elements (each WXR file of the migration plugin's zip). */
+function checkBlock(report) {
+  const t = { summary: h('ul', { class: 'wpi-summary' }), label: h('summary', {}), items: h('ul', { class: 'post-list wpi-pages' }) };
+  fillCheck(t, report);
+  return [t.summary, h('details', { class: 'wpi-more' }, t.label, t.items)];
+}
+
+// ------------------------------------------------------------ the migration plugin's zip
+
+/** The zip's part (classic-import.mjs), read the first time a zip is chosen; what it needs of this page is handed to it. */
+async function checkZip(file) {
+  let zip;
+  try {
+    zip = await import('./classic-import.mjs');
+  } catch {
+    status($('status'), '画面の一部を読み込めませんでした。再読み込みしてから、もう一度選択してください。', 'error');
+    return;
+  }
+  noteFile(null);
+  zip.checkZip(file, {
+    limits: state.limits,
+    checkBlock,
+    resultBlock,
+    busy: (on) => {
+      busy = on;
+      $('file').disabled = on;
+    },
+    done: async () => {
+      $('file').value = '';
+      const again = await call('/import');
+      if (again.ok) showRuns(again.runs);
+    },
+  });
 }
 
 // ------------------------------------------------------------ the import
@@ -138,10 +185,24 @@ async function run() {
 
 function showResult(report, justNow) {
   $('result-title').textContent = justNow ? 'インポートの結果' : `インポートの結果（${runLabel({ at: report.at, by: report.by, file: report.file.name, created: report.counts.create, already: report.counts.exists })}）`;
-  $('result-summary').replaceChildren(...[...summaryLines(report, true), ...redirectLines(report.redirects, true)].map((line) => text('li', '', line)));
-  $('result-next').replaceChildren(...nextSteps(report).map((line) => text('li', '', line)));
+  fillResult({ summary: $('result-summary'), next: $('result-next'), pages: $('result-pages'), more: $('result-more') }, report);
+  $('result').hidden = false;
+  $('result-title').focus();
+}
+
+/** A result as new elements (each WXR file of the migration plugin's zip), its headings at `level`. */
+function resultBlock(report, level = 'h4') {
+  const t = { summary: h('ul', { class: 'wpi-summary' }), next: h('ol', { class: 'wpi-summary' }), pages: h('ul', { class: 'post-list wpi-pages' }), more: h('div', {}) };
+  fillResult(t, report);
+  return [t.summary, text(level, 'wpi-sub', '次にすること'), t.next, text(level, 'wpi-sub', '作成したページと修正が必要な箇所'), t.pages, t.more];
+}
+
+/** A result's summary, what to do next, the pages made and the rest, in the elements given. */
+function fillResult(t, report) {
+  t.summary.replaceChildren(...[...summaryLines(report, true), ...redirectLines(report.redirects, true)].map((line) => text('li', '', line)));
+  t.next.replaceChildren(...nextSteps(report).map((line) => text('li', '', line)));
   const made = madeItems(report);
-  $('result-pages').replaceChildren(...(made.length > 0 ? made.map((item) => pageLine(item, true)) : [text('li', 'empty', noPagesWords(report))]));
+  t.pages.replaceChildren(...(made.length > 0 ? made.map((item) => pageLine(item, true)) : [text('li', 'empty', noPagesWords(report))]));
   const more = [];
   const others = otherItems(report);
   if (others.length > 0) {
@@ -167,9 +228,7 @@ function showResult(report, justNow) {
     more.push(details('カテゴリーとタグ', h('ul', { class: 'wpi-summary' }, terms.map((line) => text('li', '', line))),
       h('p', { class: 'posts-hint' }, '名前の変更や削除は「', h('a', { href: 'terms.html', text: 'カテゴリー・タグを管理' }), '」でできます。')));
   }
-  $('result-more').replaceChildren(...more);
-  $('result').hidden = false;
-  $('result-title').focus();
+  t.more.replaceChildren(...more);
 }
 
 /** A page made (or to be made): its title (a link in the editor once made), its line, what to fix. */

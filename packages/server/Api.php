@@ -1358,7 +1358,46 @@ final class Api
                 $list[$i]['pages'][] = ['id' => $page, 'title' => $this->titleOfPage($page), 'live' => $live];
             }
         }
+        // How many drafts the forms' rules made in each plugin's types that no one has looked at yet
+        // (nocode-plugins.md §5.9; the review of ⑤b, 中-1): said before it is turned off or deleted, as
+        // they stay unseen (and uncounted) while its types are gone. Only for those that have some.
+        $typeIds = array_values(array_unique(array_merge([], ...array_map(static fn (array $row): array => array_column($row['types'] ?? [], 'id'), $list))));
+        $drafts = $this->ruleDraftsByType($typeIds);
+        foreach ($drafts === [] ? [] : $list as $i => $row) {
+            $n = array_sum(array_map(static fn (array $t): int => $drafts[$t['id']] ?? 0, $row['types'] ?? []));
+            if ($n > 0) {
+                $list[$i]['ruleDrafts'] = $n;
+            }
+        }
         return $list;
+    }
+
+    /** The most drafts of one type counted for the list (more is said as this many: no more need be read). */
+    private const RULE_DRAFTS_SHOWN = 10_000;
+
+    /**
+     * The drafts the forms' rules made (FormRules' rule_entries, rules.md §3.3) not published nor in the
+     * bin, of each of the plugins' data types $typeIds (only those: none asked without plugins' types).
+     * Each read by the range of its page ids (data-<type>-…), which the key's index finds, and up to
+     * RULE_DRAFTS_SHOWN (the second review of ⑤b, 情報: an expression on every id read all the table).
+     *
+     * @param list<string> $typeIds
+     * @return array<string, int>
+     */
+    private function ruleDraftsByType(array $typeIds): array
+    {
+        if ($typeIds === [] || $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rule_entries'")->fetchColumn() === false) {
+            return [];
+        }
+        $q = $this->db->prepare('SELECT COUNT(*) FROM (SELECT 1 FROM rule_entries e JOIN pages p ON p.id = e.page
+            WHERE e.page >= ? AND e.page < ? AND p.published IS NULL AND e.page NOT IN (SELECT id FROM deleted_pages) LIMIT ' . self::RULE_DRAFTS_SHOWN . ')');
+        $out = [];
+        foreach ($typeIds as $type) {
+            // data-<type>- up to data-<type>. ("." comes after "-"): the drafts of that type alone.
+            $q->execute([Data::PREFIX . $type . '-', Data::PREFIX . $type . '.']);
+            $out[(string) $type] = (int) $q->fetchColumn();
+        }
+        return $out;
     }
 
     /** A page's title as the lists say it (a header or footer by its name, a part by the name it shows). */
@@ -3206,6 +3245,56 @@ final class Api
         $q = $this->db->prepare('SELECT 1 FROM pages WHERE id = ?');
         $q->execute([$pageId]);
         return $q->fetchColumn() !== false;
+    }
+
+    /**
+     * What $pageId's draft may not be saved with, as the editor's "draft" refuses it (checkSource, then
+     * closed): the refusal ([status, body]), or null. For drafts made in a screen and written by the
+     * server (a classic theme's header, footer and top page; WpThemeParts, classic-theme-import.md §3.6).
+     */
+    public function draftProblem(string $pageId, mixed $source): ?array
+    {
+        return $this->checkSource($source) ?? $this->closed($pageId, is_string($source) ? $source : null, 'save');
+    }
+
+    /**
+     * Why a part people make, $pageId (part-<name>), cannot be made here by a screen that writes it as
+     * a draft itself (a classic theme's sidebar, classic-theme-import.md §3.7.6, E3b), as loadPart refuses
+     * it: the site takes no parts (no-parts), the id is no part's of people (part-name), or a plugin that
+     * is on has a part of that name (part-plugin). [reason, words], or null.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    public function userPartRefusal(string $pageId): ?array
+    {
+        if (!$this->takesParts()) {
+            return ['no-parts', 'このサイトでは、共通パーツを作成できません。'];
+        }
+        if (!$this->isUserPart($pageId)) {
+            return ['part-name', 'ソースでの名前「' . Site::partName($pageId) . '」は、共通パーツには使えません。'];
+        }
+        $plugin = $this->isLoaded($pageId) ? null : ($this->pluginParts()[Site::partName($pageId)] ?? null);
+        return $plugin === null ? null : ['part-plugin', 'ソースでの名前「' . Site::partName($pageId) . '」は、プラグイン「' . $plugin['pluginName'] . '」の共通パーツが使っています。'];
+    }
+
+    /** Whether $label may be a part's name to show (one line, 1–40 characters). */
+    public static function partLabelValid(mixed $label): bool
+    {
+        return self::partLabelOk($label);
+    }
+
+    /**
+     * A part people make, written as a draft by such a screen (WpThemeParts::write, in its transaction):
+     * its name to show, as loadPart gives it, unless it has its row of names already (kept, as loadPart
+     * keeps it when the part is opened again).
+     */
+    public function importedPartLabel(string $pageId, string $label): void
+    {
+        $q = $this->hasPartMeta() ? $this->db->prepare('SELECT 1 FROM part_meta WHERE id = ?') : null;
+        $q?->execute([$pageId]);
+        if ($q === null || $q->fetchColumn() === false) {
+            $this->setPartMeta($pageId, $label, []);
+        }
     }
 
     // Drafts must read back as a page, so the public page can always be written from one.

@@ -252,7 +252,7 @@ items:    id, type, status, title, link, guid, creator, date, name, parent, pass
 |---|---|---|
 | `GET /api/import` | — | `available`（拡張があるか）、`site`（`blog`・`pages`）、取り込めないサイトなら `refused`（理由の文）、`limits`、`runs`（過去の取り込みの一覧：番号・時刻・だれ・ファイルの名前・作った数。新しい順に 20 件。残すのも 20 回分） |
 | `GET /api/import/runs/{番号}` | — | その回の報告（作ったページがまだあるかを付ける） |
-| `POST /api/import` | `name`（ファイルの名前）、`data`（base64）、`dryRun`（真なら事前チェックだけ）。任意で `links`（移行用プラグインの対応表、§12.1）・`yoast`（Yoast SEO のデータ、§12.2） | 事前チェック：報告。取り込み：報告と回の番号 |
+| `POST /api/import` | `name`（ファイルの名前）、`data`（base64）、`dryRun`（真なら事前チェックだけ）。任意で `links`（移行用プラグインの対応表、§12.1）・`yoast`（Yoast SEO のデータ、§12.2）・`forms`（Contact Form 7 のフォーム。wp-plugin-data.md §2.10） | 事前チェック：報告。取り込み：報告と回の番号 |
 | `POST /api/import/blocks` | `base`・`items`（`key`・`markup`）・任意で `links`（§12.3。2026-12-11） | 個ごとの部品のソース・修正が必要な箇所・画像。何も書かない |
 
 - 答えるのは `Standalone`（サイトの設定の道と同じ形）。`Api` は変えない（前段の形の答えは前と同じ）。`Api` に足したのは、取り込みが要るサイトの形とページの id・書き出し先を返す `forImport()` だけ（`checkPathFree` と同じ数え方を 1 か所に保つため）
@@ -263,10 +263,11 @@ items:    id, type, status, title, link, guid, creator, date, name, parent, pass
 ### 6.2 コマンドライン
 
 ```
-php packages/server/standalone-entry.php --import-wxr <ファイル> [--links <links.json>] [--yoast <yoast.json>] [--dry-run]
+php packages/server/standalone-entry.php --import-wxr <ファイル> [--links <links.json>] [--yoast <yoast.json>] [--forms <forms.json>] [--dry-run]
 ```
 
 - `--links`・`--yoast`（2026-12-11。§12.1・§12.2）は、移行用プラグインの zip を展開した `content/links.json`・`plugins/yoast.json`。順は問わない。大きさは WXR と合わせて同じ上限
+- `--forms`（2026-12-11。wp-plugin-data.md §2.10）は、エディタの核（`cf7-core.mjs` の `toImport`）が `plugins/cf7.json` から作ったフォームを JSON にしたファイル（zip の中には無い）
 
 - 64 MiB まで（`memory_limit` の 1/20 を超えない。`php -d memory_limit=…` で増やせる）。結果を数行で出し、手で直す所の数と、カテゴリーとタグを付けた記事の数を出す（詳しくは画面の「過去の取り込み」で開く）。断れば終了コード 1
 - 記録の「だれ」は `#command-line`
@@ -277,6 +278,7 @@ php packages/server/standalone-entry.php --import-wxr <ファイル> [--links <l
 |---|---|---|
 | `wp_import_items` | WordPress の件の識別（`source`）・作ったページの id・回の番号・WordPress の id・種類・分類（JSON）・作ったファイルの SHA-256（`sha256`。2026-12-10 に足した。前からの表には取り込むときに `ALTER TABLE` で足し、前からの行は空） | **戻す**（`Backups::RESTORED`） |
 | `wp_imports` | 回の番号・時刻・だれ・ファイルの名前・SHA-256・報告（JSON）。新しい 20 回分だけ残す（取り込むたびに古いものを消す） | **戻さない**（`Backups::KEPT`） |
+| `wp_import_forms` | Contact Form 7 のフォームを置いたとき、移行元のサイト・フォームの id・hash → WGE の名前・その名前で置いたページ・回の番号（2026-12-11。wp-plugin-data.md §2.10・§2.11）。最初にフォームを置いた本番のインポートで、トランザクションの中で作る | **戻す**（`Backups::RESTORED`） |
 
 - どちらも、最初に取り込んだとき（事前チェックでは作らない）に作る。取り込みを使わないサイトのデータベースは main と同じ
 - カテゴリーとタグの表（`terms`・`post_terms`）は taxonomy.md のもの（戻す）。取り込みは、記事に 1 つでも付けるときだけ作る（§8）
