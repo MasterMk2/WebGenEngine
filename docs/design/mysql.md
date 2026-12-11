@@ -283,6 +283,7 @@ SQLite の比べ方（`BINARY`）は、バイトで比べ、末尾の空白も�
 | `'Part-x' LIKE 'part-%'` | 真 | 偽 | 偽（§1.2 の `LIKE` の行） | 偽 |
 
 - **SQLite と違うのは、正しくない UTF-8 を入れられないことだけ。** WGE の入力の多くは `mb_check_encoding` で UTF-8 を確かめている。確かめていない所があれば、MariaDB で試験を回すと誤りになって見つかる。SQLite から MySQL へ移すときは、そうした値があれば止める（§4.2）
+  - 要求から来る値をそのまま入れそうな列を、コードで確かめた（2026-12-12）：`session_info.agent`（User-Agent）は印字できる ASCII だけにしてから入れる（`Accounts::newSession`）。`media.name` は `mb_check_encoding` で断る（`Media.php`）。`wp_imports.file` は `WpImport::line` が正しい UTF-8 に直す。`passkeys.public_key` は PEM、`user_handle` は base64url、`second_factors.secret` は base32 で、どれも ASCII。全部の列は見ていない（§9）
 - **費用：**
   - 照合順序の名前を製品で分ける（層の 1 か所）
   - 索引が 1 文字 4 バイトで数えられる（§3.4。3 列は索引に入らないので、ハッシュの生成列か ASCII の列にする）
@@ -477,7 +478,7 @@ WGE_DATA/backups/20261211-150000-auto/
 - **CI**：
   - `shivammathur/setup-php` の `extensions` に `pdo_mysql` を足し、`services:` で DB を起こす
   - `services:` のイメージは GitHub の側で取得するので、手元の取得の判断（判断 2）とは別に決められる
-  - 案：PHP 8.3 の 1 版だけで、DB の版を並べる（MariaDB 10.5・10.11、MySQL 8.0・8.4。6 社の版）。並列に回るので、待ち時間はほぼ今のまま（1 回 1.5〜2 分）
+  - PHP 8.3 の 1 版だけで、DB の版を並べる（MariaDB 10.5・10.11、MySQL 8.0・8.4。6 社の版。§7.1 の決定 5）。MySQL 8.0 の組は 8.0.17 以上の版にする（照合順序 `utf8mb4_0900_bin` のため。§7.1 の決定 1）。並列に回るので、待ち時間はほぼ今のまま（1 回 1.5〜2 分）
 - **新しい試験**：
   - `test-db.php`（方言の試験）：同じ筋書きを SQLite と（設定があれば）MySQL に流し、答えを比べる。比べるもの：
     - 錠（2 つの接続で、待つこと・錠の外の書き込みも待つこと）
@@ -498,7 +499,7 @@ WGE_DATA/backups/20261211-150000-auto/
 | 順 | PR | 中身 | SQLite の挙動 | 衝突しやすさ |
 |---|---|---|---|---|
 | 1 | 両方で動く SQL へ | §1.3 の 14 文 | 変わらない（確かめた形） | 低い（触る行が決まっている） |
-| 2 | 開き方を 1 か所に | `Db::open($settings, $dataDir)`。SQLite のときは今の `openDatabase` と同じ。呼ぶ所は 4 か所。`settings.php` の `database` を読み、MySQL なら「まだ使えません」で止める | 変わらない | 低い |
+| 2 | 開き方を 1 か所に | `Db::open($dataDir, $database, $busyMs)` と `Db::connect($dsn)`（§6.1）。SQLite のときは今の `openDatabase` と同じ。呼ぶ所は入口 3 つ・`Editions.php`・`Backups.php` の 3 か所。`settings.php` の `database` を読み、MySQL なら「まだ使えません」で止める | 変わらない | 低い |
 | 3 | 表の目録 | 各クラスの DDL を定数にする、目録のクラス、取りこぼしの試験 | 変わらない（DDL の文字列は同じ） | 中（22 ファイルの `CREATE TABLE` の行。表を足す PR と重なりうる） |
 | 4 | MySQL の層 | `MysqlDb`・文のクラス・読み替え・台帳・錠・移行・接続の設定。`test-db.php`。CI に DB の組（まず `test-db.php` と `test.php`） | 変わらない（層を通らない） | 低い（新しいファイル） |
 | 5 | 試験を両方で | 試験の開き方を寄せ、CI の MySQL の組を広げる（ファイルごと） | 変わらない | 中（試験のファイル） |
@@ -514,8 +515,14 @@ WGE_DATA/backups/20261211-150000-auto/
 | 順 | ブランチ | 状態（2026-12-12） |
 |---|---|---|
 | 1 | `feat/sql-portable-20261212` | 実装した。§1.3 の 14 文を直し、試験 `test-sql-portable.php` を足した（CI と `test-docker.sh` に 1 行ずつ）。持ち主の決定（§7.1）の記録と §3.3・§3.4 の書き直しも、このブランチに入れた |
-| 2 | `feat/db-open-20261212`（1 のブランチから） | 着手 |
+| 2 | `feat/db-open-20261212`（1 のブランチから） | 実装した。`Db`（`Db::connect` と `Db::open`）を `PageStore.php` に置き、WebGenEngine が PDO を作る所をすべてそこに寄せた：`PageStore::openDatabase`・入口 3 つ（`standalone-entry.php`・`trusted-front.php`・`router.php`）・`Editions.php`（新しいエディション）・`Backups.php`（写しの 3 か所）。`busy_timeout` は `Db::open` が入れる（今までどおり、入口 2 つは 5 秒、開発用の `router.php` と新しいエディションは入れない）。`settings.php` の `database` は、null か無いときだけ通し、MySQL を名指しすると「この版では使えません」で止める（何も作らない）。試験は `test-standalone.php` に 3 件 |
 | 3〜7 | — | まだ（3 は、多くのクラスに触るので、並行の作業が落ち着いてから） |
+
+- `Db` を別のファイルにせず `PageStore.php` に置いた理由：`Reviews` と同じく、`PageStore.php` を読むすべての入口と試験がそのまま使える。別のファイルにすると、`tools/build-rental.php` の本体の一覧と、本体の一部を写して動かす試験（`test-wp-import.php`・`test-operations.php`）の一覧も変える必要があり、並行の作業と重なる。MySQL の層（PR 4）は新しいファイルにし、そのときに一覧へ足す
+- まだ `new PDO` があるのは、`tools/diagnose.php` と `tools/installer.php`（PHP 7.0 で読める単独のファイル。SQLite が使えるかを調べるだけ）と、試験のファイル（PR 5 で寄せる）
+- `test-sql-portable.php` は、14 文の今の文字列がコードにあることも確かめる。`WpImport.php`（3 文）・`FormRules.php`（1 文）など、その文を書き換える PR はこの試験も落とすので、試験の `now` の文字列を合わせる（書き換えた文が両方の DB で動く形のままであることを確かめてから）
+- PR 2 で回していない試験：`test-update.php`（一式の `--self-check` と cron が新しい開き方を通る）、`test-switch.php`・`test-editions-admin.php`・`test-edition-visibility.php`（`trusted-front.php` の開き方を通る）、Apache・インストーラー・PHP 8.4・8.5（CI）
+- PR 2 で回した試験（PHP 8.3.36）：`test-standalone.php` 906（足した 3 件のうち MySQL を断る 1 件は、直す前のコードで落ちることを先に確かめた）・`test.php` 1,723・`test-operations.php` 198・`test-site-source.php` 176・`test-security.php` 343・`test-editions.php` 82 件がすべて通った。`router.php` は構文の確かめだけ
 
 ## 7. 持ち主の判断
 
@@ -684,6 +691,8 @@ WGE_DATA/backups/20261211-150000-auto/
 - `GET_LOCK`（§2.4 の移行）と `START TRANSACTION WITH CONSISTENT SNAPSHOT`（§4.2 の写し）。どちらも回していない
 - `cron_runs` に足す `rowid` の列（§2.3）と、Cron の 3 文をその列で流すこと
 - `form_notify` の直した形（`design_draft` と同じ形）
+- **持ち主の決定の形（utf8mb4・`VARCHAR`・`LONGTEXT`・外部キー）で 48 表を作ること。** §8.1 はバイト列の形で流した。決定の形で流したのは、§8.5 の 14 文の表と鍵の形 3 つだけ
+- 正しくない UTF-8 が入りうる列が、§3.3 で確かめた 6 列のほかに無いこと（全部の列は見ていない）
 - WGE のコードそのものを MySQL で動かすこと（層がまだ無い）
 - MariaDB で、別の接続の DDL（§2.4 の採らなかった案）が錠を待たなかったことが、MySQL 8 でも同じか
 - `LONGTEXT` の `ORDER BY` が `max_sort_length`（既定 1,024 バイト）で切れて、並べ方が変わる列が無いこと（並べている列は短いと見ているが、数えていない）

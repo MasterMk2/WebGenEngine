@@ -1,8 +1,10 @@
 // The part of 「WordPress からインポート」 that takes the migration plugin's zip (docs/design/classic-theme-
-// import.md §3.5, E3a): the zip opened and checked in the browser, the classic theme's look inferred
-// there; the posts and pages checked by the import as it is (each WXR file with the table of addresses
-// and Yoast SEO's data), the drafts of the header, footer and top page by the server; then what the
-// admin chose written as drafts (never published) and the theme's values handed to 「色・スタイル」.
+// import.md §3.5, E3a, E3b): the zip opened and checked in the browser, the classic theme's look
+// inferred there; the posts and pages checked by the import as it is (each WXR file with the table of
+// addresses and Yoast SEO's data), the drafts of the header, the footer, the layouts and their sidebars
+// by the server; then what the admin chose written as drafts (never published) and the theme's values
+// handed to 「色・スタイル」. The top page's body is WordPress's front page's (the import of the posts and
+// pages), never the theme's (§2.9.6 の 1).
 // Read by import.mjs with import() once a zip is chosen. What is read from the zip is only ever shown
 // as text, the measured pages as outlines of lines and words (never their HTML), and the preview is a
 // frame of WebGenEngine's own drawing: inert, sandboxed (no script) and under a CSP of its own. The work
@@ -13,8 +15,8 @@ import { createSourceFormat } from '../source/js/source-format.mjs';
 import { h, newId, status, text } from './admin-dom.mjs';
 import { HAND_KEY, handOver } from './classic-handoff-core.mjs';
 import {
-  checkedItems, classicPlan, contentTotals, dayWords, draftChoices, openExport, PAGE_WORDS, pluginLines, PREVIEW_FAILED, PREVIEW_SANDBOX, previewDocument, previewParts, refusedLines, restWords,
-  skeleton, sourcesOf, tooLargeWords, writePlan, wxrBody, wxrSends,
+  anyDraft, checkedItems, classicPlan, contentTotals, dayWords, DRAFT_AREAS, draftChoices, frameWords, frontPageOf, frontPageWords, openExport, PAGE_WORDS, pluginLines, PREVIEW_FAILED,
+  PREVIEW_SANDBOX, previewDocument, previewParts, refusedLines, RENAME_ROUNDS, renameSidebars, restWords, skeleton, sourcesOf, tooLargeWords, writePlan, wxrBody, wxrSends,
 } from './classic-import-core.mjs';
 import { refusalWords, sizeLabel } from './import-core.mjs';
 import { base64Of } from './media.mjs';
@@ -112,15 +114,29 @@ export async function checkZip(file, context) {
   }
   let parts = null;
   let partsWhy = '';
-  if (plan !== null && Object.values(plan.drafts).some((s) => s !== null)) {
-    status(line, 'ヘッダー・フッター・トップページを事前チェックしています…');
-    const res = await call('/import/theme-parts', { sources: sourcesOf(plan.drafts), dryRun: true });
-    if (res.ok) parts = res.parts;
-    else partsWhy = refusalWords(res);
+  if (plan !== null && anyDraft(plan.drafts)) {
+    status(line, 'ヘッダー・フッター・レイアウトを事前チェックしています…');
+    // A sidebar whose name the site has (someone's part, or a plugin's) is given the next name, and
+    // checked again (classic-theme-import.md §2.9.7).
+    const tried = new Set();
+    for (let round = 0; ; round += 1) {
+      const res = await call('/import/theme-parts', { sources: sourcesOf(plan.drafts), dryRun: true });
+      if (!res.ok) {
+        parts = null;
+        partsWhy = refusalWords(res);
+        break;
+      }
+      parts = res.parts;
+      if (round === RENAME_ROUNDS) break;
+      const renamed = renameSidebars(plan.drafts, parts, tried);
+      if (renamed.renamed === 0) break;
+      plan = { ...plan, drafts: renamed.drafts };
+    }
   }
+  const front = frontPageOf(reports.filter((r) => r.report).map((r) => r.report));
   ctx.busy(false);
   status(line, '');
-  cur = { file, checked, plan, sends, tooLarge, reports, rest, parts, partsWhy, assets };
+  cur = { file, checked, plan, sends, tooLarge, reports, rest, parts, partsWhy, assets, front };
   view = { kind: 'front', width: 1280, mark: null };
   showCheck();
 }
@@ -230,34 +246,34 @@ function themeNodes() {
     out.push(text('p', 'posts-hint', 'フォントは変更しません。近いフォントを「フォント」の画面で選んでください。'));
   }
 
-  // What could not be converted, by area: what this version writes first, the layouts' after.
+  // What could not be converted, by area; the top page's body made from the measured page apart (not written).
   out.push(...reportNodes(plan, 'h5', true));
   if (plan.images.length > 0) {
     out.push(h('details', { class: 'wpi-more' }, text('summary', '', `仮の写真（${plan.images.length} 枚）`),
-      text('p', 'posts-hint', 'ヘッダー・フッター・トップページの画像は仮の写真になります。WebGenEngine は旧サイトから画像を取得しません。旧サイトやお手元から画像を用意して、エディタで差し替えてください。'),
+      text('p', 'posts-hint', 'ヘッダー・フッター・レイアウト・サイドバーの画像は仮の写真になります。WebGenEngine は旧サイトから画像を取得しません。旧サイトやお手元から画像を用意して、エディタで差し替えてください（仮の写真のままでは公開できません）。'),
       table(['旧サイトの画像', '代替テキスト', '場所'], plan.images.map((r) => [r.url || '（アドレスなし）', r.alt || '（なし）', `${r.where}${r.logo ? '（ロゴ）' : ''}`]), 'cti-images')));
   }
   return out;
 }
 
 /**
- * The report as two lists: what could not be converted in what this version writes (open), and what
- * the sidebar and the layouts' conversion said, which a later version writes (closed). `places`: each
- * line with a button to show its place on the outline (the check; not the result).
+ * The report as two lists: what could not be converted in what is written (open), and what the
+ * conversion of the top page's body said, which is not written (closed: the body is WordPress's front
+ * page's). `places`: each line with a button to show its place on the outline (the check; not the result).
  */
 function reportNodes(plan, level, places) {
-  const now = plan.groups.filter((g) => !g.later);
-  const later = plan.groups.filter((g) => g.later);
+  const now = plan.groups.filter((g) => !g.unused);
+  const unused = plan.groups.filter((g) => g.unused);
   const count = (gs) => gs.reduce((n, g) => n + g.lines.length, 0);
   const group = (g) => h('section', { class: 'cti-group' }, text(level, 'cti-group-title', g.words),
     h('ul', { class: 'wpi-notes cti-lines' }, g.lines.map((l) => reportLine(l, places))));
   const out = [h('details', { class: 'wpi-more', open: places }, text('summary', '', `変換できなかった箇所（${count(now)} 件）`),
     ...(places ? [text('p', 'posts-hint', '「場所」を押すと、上の元のページにその場所の枠を表示します。')] : []),
     ...(now.length > 0 ? now.map(group) : [text('p', 'posts-hint', 'ありません。')]))];
-  if (later.length > 0) {
-    out.push(h('details', { class: 'wpi-more' }, text('summary', '', `サイドバーとレイアウトの変換の結果（次の版で反映・${count(later)} 件）`),
-      text('p', 'posts-hint', 'サイドバーと、記事・記事一覧・ページ・トップページのレイアウトは、次の版で反映します。この版ではインポートしません。'),
-      ...later.map(group)));
+  if (unused.length > 0) {
+    out.push(h('details', { class: 'wpi-more' }, text('summary', '', `トップページの本文の変換の結果（使いません・${count(unused)} 件）`),
+      text('p', 'posts-hint', 'トップページの本文には、WordPress のトップページの本文（記事とページのインポート）を使います。テーマの見た目から変換した本文はインポートしません。トップページの周りの区画は「トップページのレイアウト」に入ります。'),
+      ...unused.map(group)));
   }
   return out;
 }
@@ -351,15 +367,20 @@ function drawPreview(kind, width) {
       renderer = createRenderer(schema, theme, baseCss);
       renderers.set(cur.plan, renderer);
     }
-    const fragment = (src) => renderer.renderFragment(sf.parse(src), '  ', { inert: true });
-    frame.srcdoc = previewDocument(parts, { fragment, stylesheet: renderer.stylesheet({ forms: true }) });
+    // The layout as the server puts a page in it (classic-theme-import.md §2.9.7): its sidebars in
+    // place of their Parts, the page's body (not known here) as a band where its Content is, and each
+    // box the server fills (the date, the list of posts…) as a frame with sample words.
+    const defs = Object.fromEntries(parts.sidebars.map((s) => [s.name, sf.parse(s.source)]));
+    const options = { inert: true, parts: defs, partsLenient: true, layoutLabel: frameWords, contentHtml: `<p class="wpi-preview-main">${parts.content}</p>` };
+    const fragment = (src) => renderer.renderFragment(sf.parse(src), '  ', options);
+    frame.srcdoc = previewDocument(parts, { fragment, stylesheet: renderer.stylesheet({ forms: true, layout: true }) });
   } catch {
     frame.srcdoc = PREVIEW_FAILED;
   }
   frame.dataset.width = String(width);
   const notes = [];
-  if (kind !== 'front') notes.push('ヘッダーとフッターだけを変換しています。');
-  else if (parts.main === null) notes.push(parts.note);
+  if (parts.main === null) notes.push(parts.explain);
+  else notes.push(`${parts.explain}点線の枠には、ページごとの内容（本文・日付・記事の一覧など）が入ります。`);
   if (width === 375) notes.push('スマホ表示のメニューは、プレビューでは開いた状態で表示します。');
   $('cti-new-note').textContent = notes.join('');
   fitFrame();
@@ -411,8 +432,10 @@ function drawChoices() {
   const madeWords = totals.create > 0 ? `${made.join('と') || `${totals.create} 件`}を下書きで作成します（公開はしません）。` : '';
   rows.push(choice('content', '記事とページ', contentCan, contentCan,
     contentCan ? `${madeWords}${cur.rest > 0 ? `事前チェックを省いた ${cur.rest} 個のファイルの記事とページも、下書きで作成します。` : ''}` : tooLarge !== null ? '大きすぎるファイルがあるため、インポートできません（上の「記事とページ」）。' : failed ? '事前チェックできなかったファイルがあるため、インポートできません（上の「記事とページ」）。' : '作成するものはありません。'));
+  // What becomes of WordPress's front page (the top page's body is never the theme's).
+  const frontWords = frontPageWords(cur.front);
   if (plan !== null) {
-    const choices = draftChoices(parts ?? [], plan.drafts, partsWhy);
+    const choices = draftChoices(parts ?? [], plan.drafts, partsWhy, plan.notMade);
     for (const c of choices) {
       rows.push(choice(c.area, c.confirm ? `${c.words}（今の下書きを置き換える）` : c.words, c.can, c.checked, c.reason, c.line));
     }
@@ -421,7 +444,12 @@ function drawChoices() {
     rows.push(choice('theme', '色とスタイル', themeCan, themeCan,
       themeCan ? `${plan.changes.length} 項目を「色・スタイル」の画面に渡します。その画面で反映して保存します。` : refusal !== null ? `変換した値に、使えない値があります（設定名: ${refusal.key}）。` : '今の色・スタイルと同じです。'));
   }
-  $('zip-choices').replaceChildren(h('fieldset', { class: 'wpi-part cti-apply' }, h('legend', { text: 'インポートするものを選択してください' }), ...rows));
+  const notes = [];
+  if (frontWords) notes.push(text('p', 'posts-hint', frontWords));
+  if (plan !== null && DRAFT_AREAS.some(([a]) => a !== 'header' && a !== 'footer' && (plan.drafts[a] ?? null) !== null)) {
+    notes.push(text('p', 'posts-hint', 'レイアウトは、公開すると、その種類のページすべての見た目が変わります。公開するときは、サイドバーの共通パーツを先に、レイアウトをあとに公開してください。'));
+  }
+  $('zip-choices').replaceChildren(h('fieldset', { class: 'wpi-part cti-apply' }, h('legend', { text: 'インポートするものを選択してください' }), ...rows, ...notes));
   updateRun();
 }
 
@@ -472,13 +500,13 @@ async function run() {
       done.content.push({ name: item.name, report: res.report });
     }
   }
-  const areas = new Set(['header', 'footer', 'top'].filter((a) => take.has(a)));
+  const areas = new Set(DRAFT_AREAS.map(([a]) => a).filter((a) => take.has(a)));
   if (done.contentWhy === '' && areas.size > 0) {
-    status($('zip-run-status'), 'ヘッダー・フッター・トップページの下書きを作成しています…');
+    status($('zip-run-status'), 'ヘッダー・フッター・レイアウトの下書きを作成しています…');
     const fresh = await call('/import/theme-parts', { sources: sourcesOf(plan.drafts), dryRun: true });
     if (!fresh.ok) done.draftsWhy = refusalWords(fresh);
     else {
-      const wp = writePlan(cur.parts, fresh.parts, plan.drafts, areas, contentTotals(done.content.map((c) => c.report)).top);
+      const wp = writePlan(cur.parts, fresh.parts, plan.drafts, areas);
       if (!wp.ok) done.draftsWhy = wp.why;
       else if (wp.count === 0) done.drafts = [];
       else {
@@ -506,9 +534,15 @@ async function run() {
 
 // ------------------------------------------------------------ the result
 
-const DRAFT_HREF = { header: 'part-header', footer: 'part-footer', top: 'top' };
-const OPEN_WORDS = { header: 'ヘッダーをエディタで開く', footer: 'フッターをエディタで開く', top: 'トップページをエディタで開く' };
-const NAME_WORDS = { header: 'ヘッダー', footer: 'フッター', top: 'トップページ' };
+const NAME_WORDS = Object.fromEntries(DRAFT_AREAS);
+const editorHref = (id) => `index.html#p=${encodeURIComponent(id)}`;
+
+/** What one draft written is called (a sidebar: its name to show), from what was sent. */
+function writtenWords(w) {
+  if (w.area !== 'part') return NAME_WORDS[w.area] ?? w.area;
+  const s = (cur.plan?.drafts.sidebars ?? []).find((x) => `part-${x.name}` === w.id);
+  return `共通パーツ「${s?.label ?? w.id.slice(5)}」`;
+}
 
 function showResult(done, take) {
   const out = [];
@@ -525,15 +559,18 @@ function showResult(done, take) {
     out.push(h('h3', { class: 'wpi-sub' }, 'テーマの見た目 ', text('span', 'trial-tag', '試験提供')));
     out.push(text('p', 'posts-hint', '試験提供の変換です。エディタで元のページと見比べ、修正してから公開してください。'));
     const theme = [];
-    const madeTop = contentTotals(done.content.map((c) => c.report)).top;
-    for (const w of done.drafts ?? []) {
-      if (w.area === 'top' && madeTop) theme.push(text('li', '', 'トップページは、記事とページのインポートで WordPress のトップページから作成したあと、テーマの見た目から変換した本文に置き換えました（記事とページのインポートで作成した下書きは、エディタの公開履歴に「インポート前の下書き」として残っています）。公開はしていません。'));
-      else theme.push(text('li', '', `${NAME_WORDS[w.area]}の下書きを${w.replaced ? '置き換えました（置き換える前の下書きは、エディタの公開履歴に「インポート前の下書き」として残っています）' : '作成しました'}。公開はしていません。`));
+    // The sidebars first: they are published before the layouts that use them.
+    const written = [...(done.drafts ?? [])].sort((a, b) => (a.area === 'part' ? 0 : 1) - (b.area === 'part' ? 0 : 1));
+    for (const w of written) {
+      theme.push(text('li', '', `${writtenWords(w)}の下書きを${w.replaced ? '置き換えました（置き換える前の下書きは、エディタの公開履歴に「インポート前の下書き」として残っています）' : '作成しました'}。公開はしていません。`));
     }
-    if (done.drafts !== null && done.drafts.length === 0) theme.push(text('li', '', 'ヘッダー・フッター・トップページは、今の下書きと同じ内容のため変更していません。'));
-    if (done.draftsWhy) theme.push(h('li', { class: 'problem' }, `ヘッダー・フッター・トップページの下書きを作成できませんでした：${done.draftsWhy}`));
+    if (done.drafts !== null && done.drafts.length === 0) theme.push(text('li', '', 'ヘッダー・フッター・レイアウトは、今の下書きと同じ内容のため変更していません。'));
+    if (done.draftsWhy) theme.push(h('li', { class: 'problem' }, `ヘッダー・フッター・レイアウトの下書きを作成できませんでした：${done.draftsWhy}`));
     out.push(h('ul', { class: 'wpi-summary' }, theme));
-    const opens = (done.drafts ?? []).map((w) => h('a', { class: 'link', href: `index.html#p=${encodeURIComponent(DRAFT_HREF[w.area])}`, text: OPEN_WORDS[w.area] }));
+    if (written.some((w) => w.area === 'part') && written.some((w) => w.area !== 'part' && w.area !== 'header' && w.area !== 'footer')) {
+      out.push(text('p', 'posts-hint', '公開するときは、サイドバーの共通パーツを先に、レイアウトをあとに公開してください（共通パーツを公開していないと、レイアウトを公開できません）。レイアウトを公開すると、その種類のページすべての見た目が変わります。'));
+    }
+    const opens = written.map((w) => h('a', { class: 'link', href: editorHref(w.id), text: `${writtenWords(w)}をエディタで開く` }));
     if (opens.length > 0) out.push(h('div', { class: 'wpi-actions wpi-open' }, opens));
     if (done.handed) {
       out.push(text('p', 'posts-hint', '色とスタイルは、「色・スタイル」の画面で「この内容を反映」を押して「保存」すると、サイトに反映されます（1 時間以内に開いてください）。フォントは「フォント」の画面で選んでください。'));
@@ -550,6 +587,14 @@ function showResult(done, take) {
     const menus = (done.drafts ?? []).some((w) => w.area === 'header') || cur.parts?.some((p) => p.area === 'header' && p.action === 'same');
     const many = cur.sends.items.length > 1;
     out.push(text('h3', 'wpi-sub', '記事とページ'));
+    // WordPress's front page: the site's top page, or a page of its own to copy into the top page.
+    const front = frontPageOf(done.content.map((c) => c.report));
+    if (front !== null) {
+      out.push(text('p', 'posts-hint', frontPageWords(front, true)));
+      out.push(h('div', { class: 'wpi-actions wpi-open' }, front.kind === 'page'
+        ? [h('a', { class: 'link', href: editorHref(front.id), text: `ページ「${front.title}」をエディタで開く` }), h('a', { class: 'link', href: editorHref('top'), text: 'トップページをエディタで開く' })]
+        : [h('a', { class: 'link', href: editorHref('top'), text: 'トップページをエディタで開く' })]));
+    }
     for (const c of done.content) {
       if (many) out.push(text('h4', 'wpi-sub', c.name));
       const report = menus && c.report.others ? { ...c.report, others: { ...c.report.others, menus: 0 } } : c.report;

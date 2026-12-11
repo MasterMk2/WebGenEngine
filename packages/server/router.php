@@ -28,9 +28,9 @@ require __DIR__ . '/Media.php';
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Data;
+use WebGenEngine\Server\Db;
 use WebGenEngine\Server\Design;
 use WebGenEngine\Server\Media;
-use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\StaticFiles;
@@ -51,7 +51,7 @@ if (str_starts_with($path, '/api/')) {
     if (!is_dir($data)) {
         mkdir($data, 0775, true);
     }
-    $db = PageStore::openDatabase('sqlite:' . $data . '/wge.sqlite');
+    $db = Db::open($data, null, null);
     // The port the browser uses, which differs from the container's (run-dev.sh sets it).
     $port = getenv('WGE_PORT') ?: '8766';
     $format = SourceFormat::fromSchemaFile($packages . '/source/schema.json');
@@ -121,7 +121,7 @@ if ($path === '/source/theme.json') {
     header('Cache-Control: no-store');
     $theme = devTheme($data) ?? json_decode((string) file_get_contents($packages . '/source/theme.default.json'), true);
     if (is_file($data . '/wge.sqlite')) {
-        $theme = devDesign(PageStore::openDatabase('sqlite:' . $data . '/wge.sqlite'), $data, $packages)->theme();
+        $theme = devDesign(Db::open($data, null, null), $data, $packages)->theme();
     }
     echo json_encode($theme, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     return true;
