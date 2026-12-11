@@ -1736,8 +1736,72 @@ WordPress
 - node（Windows の node 22.19.0）：`wp-export-core.test.mjs`（`postTypes` の受け入れ・前の版の書き出し・名前の重なり・誤った名前とラベルと真偽・一覧のパス 13 通り・201 件・配列でない件）、`acf-import-core.test.mjs`（名前と一覧の当て方、ACF の投稿タイプの一覧が残る場合、WXR に無い種類、前の版と同じ答え、核が読み直す）。`acf-core.test.mjs`・`classic-import-core.test.mjs` も合わせて 176 件、失敗 0
 - 移行用プラグイン：`packages/wp-exporter/tests/test-plugin-data.php`（WordPress を使わず、呼ぶ関数を代わりに書いた試験）を PHP 7.4.33 と 8.3.37 で 20 件、失敗 0。サブフォルダのサイト、プレーンのパーマリンク、日本語のスラッグ、別のホスト、ホームのフォルダの外、ホームそのもの、長すぎる、符号になる文字、200 件まで。`php -l` も両方の版で通した
 - `run-wp.sh`（実物の WordPress での通し）には、この試験をつないでいない。別の担当が同じ時期に `run-wp.sh` を作り直しているため
+- 実物の WordPress 7.2（手元の `wordpress:php8.3-apache` と `mariadb:11`、別の名前のコンテナで 1 回だけ。WP-CLI の `eval-file`。Git の外の使い捨てのスクリプト）で `post_types()` を呼んだ（§10.3 の作業のあと）
+  - `/%postname%/` のとき：`product` は `/product/`、`has_archive` が `events` の型は `/events/`、日本語のスラッグは `/%E3%81%8A%E7%9F%A5%E3%82%89%E3%81%9B/`、一覧の無い型は `null`。公開でない型は入らない。名前の文字参照は解けた
+  - プレーンのパーマリンクのとき：一覧はどれも `null`
+  - 分かったこと：管理画面の外でパーマリンクがプレーンのときに登録された型は、`rewrite` が配列にならず、一覧のアドレスは `?post_type=` になる（WordPress の `register_post_type` の決まり）。書き出しは管理画面の中で動くので、ふつうは起きない
 
 ### 10.2 SEO SIMPLE PACK（推奨 2）
 
 - 値は postmeta（`ssp_meta_*`）で WXR に入るので、移行用プラグインは変えていない。サーバーが WXR から読み、Yoast SEO と同じ入れ先に入れる
 - 入れ先・確かめ・Yoast SEO と両方あるときの優先する順（推奨で決定）は wp-import.md §12.6
+
+### 10.3 All in One SEO（推奨 1）
+
+値は All in One SEO の表（`aioseo_posts`）にあり、WXR に入らない。移行用プラグインが、プラグインの置き換えたあとの値を書き出す。受け取りは wp-import.md §12.7。
+
+**書き出し（`class-wge-exporter-plugins.php` の `write_aioseo`・`aioseo_post`）**
+
+- 有効の見分け：関数 `aioseo` があるとき。版は定数 `AIOSEO_VERSION`（無ければ空。目録の `plugins` にも版が残る）
+- 読み方：All in One SEO が WordPress の REST API に足す欄を、同じ要求の中で `rest_do_request` で読む（HTTP は使わない。今の利用者＝管理者の権限）。欄の名前は開発元の資料による（`aioseo_head_json`：タグを置き換えたあとの値、`aioseo_meta_data`：その記事について持っている値。2026-12-12 に aioseo.com の REST API の資料とお知らせを読んだ）。`_fields` でこの 2 つの欄と `id` だけを求めるので、本文は描かない
+- 選んだ理由（推奨で決定）
+  - プラグインの内部の関数・クラスは、資料が無く、プラグインのファイルを読まない決まりなので使わない
+  - 表を SQL で直に読むと、タグ（`#post_title` など）が残り、置き換えはプラグインの中にしか無い
+  - REST の欄は資料に載った外向きの形で、版が変わっても残りやすいと考えた
+- 1 件：`{id, type, title, description, noindex, canonical}`（`yoast.json` の件と同じ形）
+  - `aioseo_head_json` の `title`・`description`・`canonical_url`・`robots` を読む。鍵の名前は、Web 検索の結果の抜粋に出ていた、ある公開サイトの応答の例による（そのページ自体は読めなかった）。開発元の資料には鍵の一覧が無く、実物のプラグインでも確かめていない
+  - `title` は、`aioseo_meta_data.title`（その記事に独自のタイトル）が空でないときだけ書く。空なら `''`（ひな形の結果を毎回「タイトルが別に設定されていました」と言わないため。Yoast の扱いと同じ）
+  - `title`・`description` は 10,000 バイトで、文字の途中で切らずに切る（`mb_strcut`）。UTF-8 でない部分は除く
+  - `noindex` は `robots` に語 `noindex` があるか
+  - `canonical` は、2,048 バイトまでの、空白・制御文字の無い http(s) のアドレスだけ。ほかは `''`
+- 読めない件：欄が無い（無料版で REST API が使えなかった版。開発元のお知らせでは 4.9.8 から無料版にも入った）、REST のエラー、例外。`{id, unread: true}` として数え、ファイルには `unread`（件数）だけを書く。画面の事前チェックで件数を言い、それらの記事・ページは抜粋かほかの SEO プラグインの説明文になる
+- 1 回に 50 件（`AIOSEO_BATCH`。Yoast の 100 件より少ない。1 件ごとに REST の応答を作るため）。`plugins/aioseo.part` に 1 行 1 件で足し、最後に `plugins/aioseo.json` にまとめる（Yoast と同じ作り）
+- 対象は記事と固定ページ（`post`・`page`。公開・予約・下書き・レビュー待ち・非公開）。WGE のインポートが作るのはこの 2 つだけ
+
+**`aioseo.json` の形**
+
+```json
+{ "version": 1, "plugin": "4.9.8", "posts": [ { "id": 10, "type": "post", "title": "", "description": "…", "noindex": false, "canonical": "https://…" } ], "unread": 0 }
+```
+
+- 置き場所は `plugins/aioseo.json`。zip の名前の一覧（`wp-export-core.mjs` の `fileKind`）・大きさ（32 MB。形の上限は `yoast.json` と同じ）・`PLUGINS` に足した
+- 読み手の検査：`version` 1、`plugin`、`posts` の各件（`id` が重ならない、`type` は空か名前の形、`title`・`description` は 10,000 文字まで、`noindex` は真偽、`canonical` は空か http(s) のアドレスで制御文字なし）、`unread` は 0 以上の整数。サーバーも同じことを確かめ直す（wp-import.md §12.7）
+- `format` は 1 のまま（推奨で決定）。新しいファイル名なので、この版より前の WGE は、`aioseo.json` のある zip を「移行用プラグインが作成しない名前のファイル」として断る。移行用プラグインと WGE は同じリポジトリから一緒に配る前提で、版を上げると今の書き出しも断ることになるため上げなかった
+- `classic-theme-import.md` §1.4.2 のファイルの一覧に 1 行足した
+
+**画面（`classic-import-core.mjs`）**
+
+- `wxrSends` の `extras` に `aioseo` を足し、ファイルの大きさと合わせて数える。`wxrBody` は、書き出しにあるときだけ `aioseo` を添える
+- 事前チェックの「主要プラグインのデータ」に「All in One SEO のデータ（記事・ページ N 件）は…」と、読めなかった件数を出す。データが無いときの文にも名前を足した
+- 画面から送れない大きさのときの文は「アドレスの対応表・SEO プラグインのデータ」と `--aioseo` を言う
+
+**確かめたこと（2026-12-12）**
+
+- 移行用プラグイン：`packages/wp-exporter/tests/test-plugin-data.php` に足し、PHP 7.4.33 と 8.3.37 で 34 件、失敗 0。REST API の答えは試験の中で作った（All in One SEO そのものではない）
+  - 独自のタイトルがある件・無い件、`robots` の `noindex`（語の一部は数えない）、http(s) でない・空白のある・長すぎる `canonical`
+  - 欄の無い版・REST のエラー・例外・経路の無い件を読めないものとして数える
+  - 10,000 バイトで文字の途中で切らない
+  - 50 件ずつの 2 回の書き出しで、読めた件と読めなかった件数が `aioseo.json` に入り、途中のファイルが消える
+  - `_fields` で欄だけを求める
+- 実物の WordPress 7.2（§10.1 と同じ使い捨ての環境）。All in One SEO は入れず、資料にある名前の REST の欄を試験の中で登録した
+  - 欄が無いときは読めない件になる
+  - 欄があるときは、公開・下書き・非公開の固定ページの値を管理者として読める。下書きの `noindex` を読む
+  - `_fields` のため本文のフィルター（`the_content`）は一度も呼ばれない
+- `e2e.py`（`run-wp.sh` の通し）の「プラグインのデータ」の期待に `aioseo: False` を足した（`check-export.mjs` が `PLUGINS` の全部を真偽で出すため）。`run-wp.sh` そのものは回していない
+
+**確かめていないこと**
+
+- All in One SEO の実物（無料版・有料版、版ごとの `aioseo_head_json` の鍵、`aioseo_meta_data.title` の意味、`robots` の書き方、4.9.8 より前の版で欄が無いこと）。プラグインのファイルを取得しない決まりのため、入れた WordPress では試していない
+- 古い版（All in One SEO 3 系以前）の値が表にどう残っているか。読めない件として数えるだけで、移さない
+- 大きなサイト（数千件）で 50 件ずつ REST の応答を作る時間とメモリ
+- タームの値（カテゴリーなどの SEO の設定）。WGE のインポートはタームの説明文を SEO に使っていない

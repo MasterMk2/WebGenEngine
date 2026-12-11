@@ -5,6 +5,11 @@
  *   - the post types registered (site.json postTypes): the public ones not WordPress's own, their labels,
  *     whether they have a list and the list's path from the home address (a site in a subfolder, plain
  *     permalinks, a Japanese slug, another host), POST_TYPES at most.
+ *   - All in One SEO's values (plugins/aioseo.json): read through the fields it adds to the REST API, as
+ *     its documents name them (aioseo_head_json, aioseo_meta_data); its title only when the post has one
+ *     of its own; noindex from its robots; a canonical address only when http(s); those not read
+ *     counted; written in batches. The REST API's answers are made up here: no plugin's files, and not
+ *     checked against All in One SEO itself.
  *
  * Run with PHP 7.4 and 8.3: php test-plugin-data.php. Not run by run-wp.sh.
  *
@@ -41,7 +46,124 @@ function get_post_type_archive_link( $name ) {
 	return $GLOBALS['wge_test']['links'][ $name ] ?? false;
 }
 
+// For All in One SEO's: the REST API as WordPress answers within a request, its answers made up.
+class WP_Error {
+	public $code;
+	public function __construct( $code = '', $message = '' ) {
+		$this->code = $code;
+	}
+}
+function is_wp_error( $v ) {
+	return $v instanceof WP_Error;
+}
+class WP_REST_Request {
+	public $method;
+	public $route;
+	public $params = array();
+	public function __construct( $method, $route ) {
+		$this->method = $method;
+		$this->route  = $route;
+	}
+	public function set_param( $key, $value ) {
+		$this->params[ $key ] = $value;
+	}
+}
+class WGE_Test_Response {
+	public $data;
+	public $error;
+	public function __construct( $data, $error = false ) {
+		$this->data  = $data;
+		$this->error = $error;
+	}
+	public function is_error() {
+		return $this->error;
+	}
+}
+class WGE_Test_Server {
+	public function response_to_data( $response, $embed ) {
+		return $response->data;
+	}
+}
+function rest_get_route_for_post( $id ) {
+	return isset( $GLOBALS['wge_test']['rest'][ $id ] ) || 999 === $id ? '/wp/v2/posts/' . $id : '';
+}
+function rest_do_request( $request ) {
+	$GLOBALS['wge_test']['requests'][] = $request;
+	$id   = (int) substr( $request->route, strlen( '/wp/v2/posts/' ) );
+	$data = $GLOBALS['wge_test']['rest'][ $id ] ?? null;
+	if ( 'throw' === $data ) {
+		throw new RuntimeException( 'made up' );
+	}
+	return null === $data ? new WGE_Test_Response( array( 'code' => 'rest_post_invalid_id' ), true ) : new WGE_Test_Response( $data );
+}
+function rest_get_server() {
+	return new WGE_Test_Server();
+}
+function wp_json_encode( $value, $flags = 0 ) {
+	return json_encode( $value, $flags );
+}
+function wp_check_invalid_utf8( $s, $strip = false ) {
+	return 1 === preg_match( '//u', $s ) ? $s : ( $strip ? (string) iconv( 'UTF-8', 'UTF-8//IGNORE', $s ) : '' );
+}
+function wp_reset_postdata() {
+	++$GLOBALS['wge_test']['reset'];
+}
+function get_post_type( $id ) {
+	return 2 === $id ? 'page' : 'post';
+}
+function get_posts( $args ) {
+	return array_slice( $GLOBALS['wge_test']['ids'], $args['offset'], $args['posts_per_page'] );
+}
+// The job and WGE_Exporter::json, as the plugin uses them here.
+class WGE_Exporter {
+	public static function json( $value, $flags = 0 ) {
+		return json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | $flags ) . "\n";
+	}
+}
+class WGE_Test_File {
+	public $name;
+	public function __construct( $name ) {
+		$this->name = $name;
+	}
+	public function write( $text ) {
+		$GLOBALS['wge_test']['files'][ $this->name ] = ( $GLOBALS['wge_test']['files'][ $this->name ] ?? '' ) . $text;
+	}
+	public function close() {
+		return true;
+	}
+}
+class WGE_Test_Reader {
+	public $lines;
+	public function __construct( $text ) {
+		$this->lines = preg_split( '/(?<=\n)/', $text, -1, PREG_SPLIT_NO_EMPTY );
+	}
+	public function line() {
+		return array() === $this->lines ? false : array_shift( $this->lines );
+	}
+	public function failed() {
+		return false;
+	}
+	public function close() {
+	}
+}
+class WGE_Exporter_Job {
+	public function delete( $name ) {
+		unset( $GLOBALS['wge_test']['files'][ $name ] );
+	}
+	public function open( $name, $mode ) {
+		return new WGE_Test_File( $name );
+	}
+	public function reader( $name ) {
+		return isset( $GLOBALS['wge_test']['files'][ $name ] ) ? new WGE_Test_Reader( $GLOBALS['wge_test']['files'][ $name ] ) : false;
+	}
+	public function write( $name, $text ) {
+		$GLOBALS['wge_test']['files'][ $name ] = $text;
+		return true;
+	}
+}
+
 require __DIR__ . '/../includes/class-wge-exporter-site.php';
+require __DIR__ . '/../includes/class-wge-exporter-plugins.php';
 
 $failures = array();
 $passed   = 0;
@@ -120,6 +242,101 @@ for ( $i = 0; $i < WGE_Exporter_Site::POST_TYPES + 5; $i++ ) {
 	$GLOBALS['wge_test']['types'][ 't' . $i ] = type( 'T' . $i, false );
 }
 check( WGE_Exporter_Site::POST_TYPES === count( WGE_Exporter_Site::post_types() ), 'POST_TYPES at most' );
+
+// ------------------------------------------------------------ All in One SEO's values
+
+$head = static function ( $title, $description, $robots = 'max-image-preview:large', $canonical = 'https://shop.example.com/hello/' ) {
+	return array(
+		'title'         => $title,
+		'description'   => $description,
+		'canonical_url' => $canonical,
+		'robots'        => $robots,
+	);
+};
+$GLOBALS['wge_test']['reset'] = 0;
+$GLOBALS['wge_test']['rest']  = array(
+	// A title of its own; the description its template's.
+	1  => array(
+		'id'               => 1,
+		'aioseo_head_json' => $head( '春のセール | 合成の商店', '春のセールのご案内。' ),
+		'aioseo_meta_data' => array(
+			'title'       => '#post_title #separator_sa #site_title',
+			'description' => '',
+		),
+	),
+	// No title of its own: its title is the template's, not written; noindex.
+	2  => array(
+		'id'               => 2,
+		'aioseo_head_json' => $head( '会社概要 | 合成の商店', '会社の概要。', 'noindex, nofollow' ),
+		'aioseo_meta_data' => array( 'title' => '' ),
+	),
+	// A canonical address that is not http(s), robots naming "noindex" only inside a word.
+	3  => array(
+		'id'               => 3,
+		'aioseo_head_json' => $head( 'x', 'y', 'max-snippet:-1, noindexx', 'javascript:alert(1)' ),
+		'aioseo_meta_data' => array( 'title' => 'x' ),
+	),
+	// A version without the fields (before they were in the free version): not read.
+	4  => array( 'id' => 4 ),
+	// An error of the REST API, a throw.
+	5  => 'throw',
+	// Long words, cut at 10,000 bytes on a character's edge; a canonical address with a space or too long.
+	7  => array(
+		'id'               => 7,
+		'aioseo_head_json' => $head( str_repeat( 'あ', 4000 ), str_repeat( 'い', 4000 ), '', 'https://shop.example.com/a b' ),
+		'aioseo_meta_data' => array( 'title' => 'own' ),
+	),
+	8  => array(
+		'id'               => 8,
+		'aioseo_head_json' => $head( '', '', '', 'https://shop.example.com/' . str_repeat( 'a', 2048 ) ),
+	),
+);
+$one = WGE_Exporter_Plugins::aioseo_post( 1 );
+check(
+	array(
+		'id'          => 1,
+		'type'        => 'post',
+		'title'       => '春のセール | 合成の商店',
+		'description' => '春のセールのご案内。',
+		'noindex'     => false,
+		'canonical'   => 'https://shop.example.com/hello/',
+	) === $one,
+	'a post with a title of its own: its values as written out: ' . json_encode( $one, JSON_UNESCAPED_UNICODE )
+);
+$request = end( $GLOBALS['wge_test']['requests'] );
+check( 'GET' === $request->method && '/wp/v2/posts/1' === $request->route && array( '_fields' => 'id,aioseo_head_json,aioseo_meta_data' ) === $request->params, 'asked through the REST API within the request, its fields only (no content rendered)' );
+$two = WGE_Exporter_Plugins::aioseo_post( 2 );
+check( '' === $two['title'] && '会社の概要。' === $two['description'] && true === $two['noindex'] && 'page' === $two['type'], 'no title of its own: none written; noindex read from its robots: ' . json_encode( $two, JSON_UNESCAPED_UNICODE ) );
+$three = WGE_Exporter_Plugins::aioseo_post( 3 );
+check( '' === $three['canonical'] && false === $three['noindex'], 'a canonical address that is not http(s) is left out; "noindex" only as a word' );
+foreach ( array( 4, 5, 6, 999 ) as $id ) {
+	check( array( 'id' => $id, 'unread' => true ) === WGE_Exporter_Plugins::aioseo_post( $id ), "not read: post {$id} (no fields, a throw, no route, an error)" );
+}
+check( 6 <= $GLOBALS['wge_test']['reset'], 'the post data reset after each' );
+$seven = WGE_Exporter_Plugins::aioseo_post( 7 );
+check( 9999 === strlen( $seven['title'] ) && 1 === preg_match( '//u', $seven['title'] ) && 9999 === strlen( $seven['description'] ) && '' === $seven['canonical'], 'cut at 10,000 bytes on a character\'s edge (UTF-8 kept); a canonical address with a space left out' );
+check( '' === WGE_Exporter_Plugins::aioseo_post( 8 )['canonical'] && '' === WGE_Exporter_Plugins::aioseo_post( 8 )['title'], 'a canonical address over 2,048 bytes left out; no title of its own' );
+
+// Written in batches of AIOSEO_BATCH: the posts read, and how many were not.
+$GLOBALS['wge_test']['files'] = array();
+$GLOBALS['wge_test']['ids']   = array_merge( range( 1, 8 ), range( 100, 100 + WGE_Exporter_Plugins::AIOSEO_BATCH ) );
+foreach ( range( 100, 100 + WGE_Exporter_Plugins::AIOSEO_BATCH ) as $id ) {
+	$GLOBALS['wge_test']['rest'][ $id ] = array(
+		'id'               => $id,
+		'aioseo_head_json' => $head( 't', 'd' . $id ),
+	);
+}
+$job    = new WGE_Exporter_Job();
+$offset = 0;
+$rounds = 0;
+do {
+	$offset = WGE_Exporter_Plugins::write_aioseo( $job, $offset );
+	++$rounds;
+} while ( null !== $offset && $rounds < 10 );
+$written = json_decode( $GLOBALS['wge_test']['files']['plugins/aioseo.json'] ?? 'null', true );
+check( 2 === $rounds && ! isset( $GLOBALS['wge_test']['files']['plugins/aioseo.part'] ), 'two batches, the part removed: ' . $rounds );
+check( is_array( $written ) && 1 === $written['version'] && '' === $written['plugin'] && 3 === $written['unread'] && 5 + WGE_Exporter_Plugins::AIOSEO_BATCH + 1 === count( $written['posts'] ), 'aioseo.json: the posts read, and how many not (4, 5 and 6): ' . json_encode( array( $written['unread'] ?? null, count( $written['posts'] ?? array() ) ) ) );
+check( is_array( $written ) && array( 1, 2, 3, 7, 8, 100 ) === array_slice( array_column( $written['posts'], 'id' ), 0, 6 ) && ! array_key_exists( 'unread', $written['posts'][0] ), 'in the order of their ids, without the mark of those not read' );
 
 // ------------------------------------------------------------ the end
 

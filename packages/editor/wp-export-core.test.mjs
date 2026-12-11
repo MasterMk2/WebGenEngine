@@ -330,6 +330,37 @@ test('json files: what readers rely on', () => {
   assert.deepEqual(r.refused, []);
 });
 
+test('aioseo.json: All in One SEO\'s values (wp-plugin-data.md §10.3), each checked as the server checks them again', () => {
+  const aioseo = {
+    version: 1, plugin: '4.9.8', unread: 2,
+    posts: [
+      { id: 10, type: 'post', title: '', description: '春のセールのご案内。', noindex: false, canonical: 'https://shop.example.com/2026/12/hello/' },
+      { id: 2, type: 'page', title: '会社概要 | 合成の商店', description: '', noindex: true, canonical: '' },
+    ],
+  };
+  assert.deepEqual(fileKind('plugins/aioseo.json'), { kind: 'aioseo' });
+  const ok = checkExport(withFile('plugins/aioseo.json', bytesOf(aioseo)));
+  assert.deepEqual(ok.refused, []);
+  assert.deepEqual(ok.plugins.aioseo, aioseo);
+  assert.equal(checkExport(sample()).plugins.aioseo, null, 'the sample has none');
+  const refused = (change) => {
+    const a = structuredClone(aioseo);
+    change(a);
+    return refusedOf(checkExport(withFile('plugins/aioseo.json', bytesOf(a))), 'plugins/aioseo.json');
+  };
+  assert.match(refused((a) => { a.posts[1].id = 10; }).why, /posts\[1\]\.id/, 'an id twice');
+  for (const canonical of ['javascript:alert(1)', 'data:text/html,x', '//evil.example.com/', '/relative/', 'https://shop.example.com/a\u0000b', 'https://shop.example.com/a\u007fb', `https://shop.example.com/${'a'.repeat(2048)}`, null]) {
+    assert.ok(refused((a) => { a.posts[0].canonical = canonical; }), `canonical ${JSON.stringify(canonical)}`);
+  }
+  assert.ok(refused((a) => { a.posts[0].title = 'x'.repeat(10001); }));
+  assert.ok(refused((a) => { a.posts[0].description = 1; }));
+  assert.ok(refused((a) => { a.posts[0].noindex = 'no'; }));
+  assert.ok(refused((a) => { a.posts[0].type = 'Post?'; }));
+  assert.ok(refused((a) => { delete a.unread; }), 'how many were not read is always said');
+  assert.ok(refused((a) => { a.unread = -1; }));
+  assert.ok(refused((a) => { a.version = 2; }));
+});
+
 test('site.json: the post types registered (wp-plugin-data.md §10.1), and an export of an older plugin without them', () => {
   const types = [
     { name: 'product', label: '商品', hasArchive: true, archive: '/products/' },

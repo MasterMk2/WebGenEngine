@@ -1,7 +1,9 @@
 <?php
 /**
  * The major plugins' data (docs/design/classic-theme-import.md §1.5): plugins/yoast.json (Yoast SEO's
- * titles and descriptions as it writes them, and its templates), plugins/cf7.json (Contact Form 7's
+ * titles and descriptions as it writes them, and its templates), plugins/aioseo.json (All in One SEO's,
+ * as it writes them: its data is in tables of its own, not in the WXR; wp-plugin-data.md §10.3),
+ * plugins/cf7.json (Contact Form 7's
  * forms with their settings, unserialized) and plugins/acf.json (ACF's field groups as its own export
  * writes them, those registered in code included). Each only when its plugin is active. WordPress keeps
  * the settings of Contact Form 7 and ACF serialized by PHP; here they become JSON, so WGE never reads
@@ -24,6 +26,8 @@ class WGE_Exporter_Plugins {
 
 	/** Yoast's posts read at a time. */
 	const YOAST_BATCH = 100;
+	/** All in One SEO's posts read at a time (each through the REST API, within the request). */
+	const AIOSEO_BATCH = 50;
 
 	/**
 	 * Which of the plugins are active.
@@ -34,6 +38,9 @@ class WGE_Exporter_Plugins {
 		$out = array();
 		if ( defined( 'WPSEO_VERSION' ) ) {
 			$out[] = 'yoast';
+		}
+		if ( function_exists( 'aioseo' ) ) {
+			$out[] = 'aioseo';
 		}
 		if ( class_exists( 'WPCF7_ContactForm' ) ) {
 			$out[] = 'cf7';
@@ -157,6 +164,141 @@ class WGE_Exporter_Plugins {
 			'description' => substr( $description, 0, 10000 ),
 			'noindex'     => $noindex,
 			'canonical'   => strlen( $canonical ) <= 2048 ? $canonical : '',
+		);
+	}
+
+	/**
+	 * Writes the next part of aioseo.json from $offset (plugins/aioseo.part, a line of JSON a post); at
+	 * the end, aioseo.json (docs/design/wp-plugin-data.md §10.3): the posts and pages whose values were
+	 * read, in the shape of yoast.json's, and how many could not be read ("unread"). Returns the next
+	 * offset, or null when done.
+	 *
+	 * @param WGE_Exporter_Job $job    The job.
+	 * @param int              $offset How many posts are written.
+	 * @return int|null|WP_Error An error when the part cannot be written or read back whole.
+	 */
+	public static function write_aioseo( WGE_Exporter_Job $job, $offset ) {
+		$part = 'plugins/aioseo.part';
+		if ( 0 === $offset ) {
+			$job->delete( $part );
+		}
+		$ids   = get_posts(
+			array(
+				'post_type'        => array( 'post', 'page' ),
+				'post_status'      => array( 'publish', 'future', 'draft', 'pending', 'private' ),
+				'orderby'          => 'ID',
+				'order'            => 'ASC',
+				'fields'           => 'ids',
+				'posts_per_page'   => self::AIOSEO_BATCH,
+				'offset'           => $offset,
+				'suppress_filters' => true,
+				'no_found_rows'    => true,
+			)
+		);
+		$lines = '';
+		foreach ( $ids as $id ) {
+			$lines .= wp_json_encode( self::aioseo_post( (int) $id ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) . "\n";
+		}
+		$broken = new WP_Error( 'wge-write', 'All in One SEO のデータを書き込めませんでした。もう一度エクスポートしてください。' );
+		if ( '' !== $lines ) {
+			$add = $job->open( $part, 'ab' );
+			if ( false === $add ) {
+				return $broken;
+			}
+			$add->write( $lines );
+			if ( ! $add->close() ) {
+				return $broken;
+			}
+		}
+		if ( count( $ids ) === self::AIOSEO_BATCH ) {
+			return $offset + count( $ids );
+		}
+		$posts  = array();
+		$unread = 0;
+		$in     = $job->reader( $part );
+		while ( false !== $in && false !== ( $line = $in->line() ) ) { // phpcs:ignore WordPress.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition
+			$post = json_decode( rtrim( $line, "\n" ), true );
+			if ( ! is_array( $post ) ) {
+				continue;
+			}
+			if ( ! empty( $post['unread'] ) ) {
+				++$unread;
+			} else {
+				$posts[] = $post;
+			}
+		}
+		if ( false !== $in ) {
+			$failed = $in->failed();
+			$in->close();
+			if ( $failed ) {
+				return $broken;
+			}
+		}
+		$job->delete( $part );
+		$job->write(
+			'plugins/aioseo.json',
+			WGE_Exporter::json(
+				array(
+					'version' => 1,
+					'plugin'  => defined( 'AIOSEO_VERSION' ) ? substr( (string) AIOSEO_VERSION, 0, 50 ) : '',
+					'posts'   => $posts,
+					'unread'  => $unread,
+				)
+			)
+		);
+		return null;
+	}
+
+	/**
+	 * A post's values as All in One SEO writes them in the page's head, read through the fields it adds
+	 * to WordPress's REST API (aioseo_head_json: the values with its tags replaced; aioseo_meta_data:
+	 * what it keeps of the post), within this request (rest_do_request; no HTTP, the current user's
+	 * rights): { id, type, title, description, noindex, canonical }. title is there only when the post
+	 * has one of its own (else ''): the rest are its template's. Or { id, unread: true } when they
+	 * cannot be read (a version without these fields, an error).
+	 *
+	 * @param int $id The post's id.
+	 * @return array
+	 */
+	public static function aioseo_post( $id ) {
+		$unread = array(
+			'id'     => $id,
+			'unread' => true,
+		);
+		$route  = function_exists( 'rest_get_route_for_post' ) ? rest_get_route_for_post( $id ) : '';
+		if ( '' === $route ) {
+			return $unread;
+		}
+		try {
+			$request = new WP_REST_Request( 'GET', $route );
+			$request->set_param( '_fields', 'id,aioseo_head_json,aioseo_meta_data' );
+			$response = rest_do_request( $request );
+			$data     = $response->is_error() ? null : json_decode( (string) wp_json_encode( rest_get_server()->response_to_data( $response, false ) ), true );
+		} catch ( Throwable $e ) {
+			$data = null;
+		}
+		wp_reset_postdata();
+		$head = is_array( $data ) && isset( $data['aioseo_head_json'] ) && is_array( $data['aioseo_head_json'] ) ? $data['aioseo_head_json'] : null;
+		if ( null === $head ) {
+			return $unread;
+		}
+		$own       = is_array( $data['aioseo_meta_data'] ?? null ) ? $data['aioseo_meta_data'] : array();
+		$text      = static function ( $value ) {
+			if ( ! is_string( $value ) ) {
+				return '';
+			}
+			$cut = function_exists( 'mb_strcut' ) ? mb_strcut( $value, 0, 10000, 'UTF-8' ) : substr( $value, 0, 10000 );
+			return (string) wp_check_invalid_utf8( $cut, true );
+		};
+		$canonical = is_string( $head['canonical_url'] ?? null ) ? $head['canonical_url'] : '';
+		$robots    = is_string( $head['robots'] ?? null ) ? $head['robots'] : '';
+		return array(
+			'id'          => $id,
+			'type'        => (string) get_post_type( $id ),
+			'title'       => is_string( $own['title'] ?? null ) && '' !== trim( $own['title'] ) ? $text( $head['title'] ?? '' ) : '',
+			'description' => $text( $head['description'] ?? '' ),
+			'noindex'     => 1 === preg_match( '/(^|[\s,])noindex([\s,]|$)/i', $robots ),
+			'canonical'   => strlen( $canonical ) <= 2048 && preg_match( '#^https?://[^\s\x00-\x1f\x7f]+$#i', $canonical ) ? $canonical : '',
 		);
 	}
 

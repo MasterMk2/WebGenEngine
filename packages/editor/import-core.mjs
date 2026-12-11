@@ -39,6 +39,7 @@ export const KIND_LABELS = {
   'ssp-variables': 'SEO SIMPLE PACK のスニペットタグ',
   'ssp-title': 'SEO SIMPLE PACK のタイトル',
   'ssp-title-variables': 'SEO SIMPLE PACK のタイトル（スニペットタグ）',
+  'aioseo-title': 'All in One SEO のタイトル',
   'seo-other': '使わなかった説明文',
   'date-missing': '日付なし',
   'was-private': '非公開',

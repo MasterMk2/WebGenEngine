@@ -2756,6 +2756,80 @@ $item29 = itemOf($y29['report'] ?? ['items' => []], 1);
 check($s === 200 && array_values(array_filter($item29['notes'] ?? [], static fn (array $n): bool => $n['kind'] === 'seo-other'))[0]['detail'] === 'SEO SIMPLE PACK：春のセールのご案内です（old）。' && ($y29['report']['yoast'] ?? null) === ['posts' => 1, 'used' => 1] && ($y29['report']['ssp'] ?? null) === ['used' => 3], 'Yoast\'s data first: the post\'s description is Yoast\'s, SSP\'s said: ' . json_encode([kindsOf($item29), $y29['report']['ssp'] ?? null]));
 [$db29, $api29, $imp29] = [null, null, null];
 
+// ------------------------------------------------- part 30: All in One SEO's data (plugins/aioseo.json, wp-import.md §12.7)
+
+// Its values as the migration plugin writes them (made up here: no plugin's files). Post 1 has a title
+// of its own and a description; page 3's id is given as a post's (another kind: not used); post 4 has
+// Yoast's post meta too; post 6 is not in it.
+$aioseo30 = ['version' => 1, 'plugin' => '4.9.8', 'unread' => 2, 'posts' => [
+    ['id' => 1, 'type' => 'post', 'title' => '春のセール | old', 'description' => 'All in One SEO の説明文です。', 'noindex' => false, 'canonical' => 'https://old.example.com/?p=1'],
+    ['id' => 2, 'type' => 'post', 'title' => '', 'description' => '夏の説明文です。', 'noindex' => true, 'canonical' => ''],
+    ['id' => 3, 'type' => 'post', 'title' => '別の種類', 'description' => '使わない説明文です。', 'noindex' => false, 'canonical' => ''],
+    ['id' => 4, 'type' => 'post', 'title' => '両方', 'description' => 'AIOSEO の説明文です。', 'noindex' => false, 'canonical' => ''],
+]];
+$send30 = static fn (array $aioseo, bool $dryRun = true, array $more = []): string => json_encode(['name' => 'export.xml', 'data' => base64_encode($xml29), 'dryRun' => $dryRun, 'aioseo' => $aioseo] + $more);
+[$db30, $api30] = $siteWithBlog('aioseo');
+$imp30 = new WpImport($db30, $api30, $format, now: $now);
+[$s, $done30] = $imp30->handle('POST', '/api/import', $send30($aioseo30, false), 'chief');
+$r30 = $done30['report'] ?? ['items' => []];
+$desc30 = static fn (int $wp): ?string => ($d = $db30->query('SELECT description FROM page_meta WHERE id = ' . $db30->quote((string) (itemOf($r30, $wp)['id'] ?? '')))->fetchColumn()) === false ? null : (string) $d;
+$note30 = static fn (int $wp, string $kind): ?string => array_values(array_filter(itemOf($r30, $wp)['notes'] ?? [], static fn (array $n): bool => $n['kind'] === $kind))[0]['detail'] ?? null;
+check($s === 200 && $desc30(1) === 'All in One SEO の説明文です。' && $note30(1, 'seo-other') === 'SEO SIMPLE PACK：春のセールのご案内です（old）。', 'its description as it wrote it out goes in, before SEO SIMPLE PACK\'s (said): ' . json_encode([$s, $desc30(1), kindsOf(itemOf($r30, 1))], JSON_UNESCAPED_UNICODE));
+check($note30(1, 'aioseo-title') === '春のセール | old' && $desc30(2) === '夏の説明文です。' && !in_array('aioseo-title', kindsOf(itemOf($r30, 2)), true), 'its title of the post\'s own is said; none without one');
+check($desc30(3) === '会社の概要です。' && !in_array('aioseo-title', kindsOf(itemOf($r30, 3)), true), 'a post of another kind with the page\'s id is not the page\'s');
+check($desc30(4) === 'AIOSEO の説明文です。' && $note30(4, 'seo-other') === 'Yoast SEO：Yoast の説明文です。' && !in_array('aioseo-title', kindsOf(itemOf($r30, 4)), true), 'before Yoast SEO\'s post meta (said); a title that is the page\'s not said: ' . json_encode([$desc30(4), kindsOf(itemOf($r30, 4))], JSON_UNESCAPED_UNICODE));
+check(($r30['aioseo'] ?? null) === ['posts' => 4, 'used' => 3, 'unread' => 2] && ($r30['ssp'] ?? null) === ['used' => 3], 'the report: its posts, the pages its values went to, those it could not read: ' . json_encode([$r30['aioseo'] ?? null, $r30['ssp'] ?? null]));
+check(!str_contains((string) $desc30(1), '%') && !in_array('yoast-variables', kindsOf(itemOf($r30, 1)), true), 'its words are not read for another plugin\'s variables');
+// Yoast's data first, when both were sent (two plugins active at once).
+[$db30b, $api30b] = $siteWithBlog('aioseo-yoast');
+[$s, $both30] = (new WpImport($db30b, $api30b, $format, now: $now))->handle('POST', '/api/import', $send30($aioseo30, true, ['yoast' => ['version' => 1, 'plugin' => '26.0', 'titles' => [], 'posts' => [['id' => 2, 'type' => 'post', 'title' => '', 'description' => 'Yoast が書き出す説明文。', 'noindex' => false]]]]), 'chief');
+$item30 = itemOf($both30['report'] ?? ['items' => []], 2);
+check($s === 200 && array_values(array_filter($item30['notes'] ?? [], static fn (array $n): bool => $n['kind'] === 'seo-other'))[0]['detail'] === 'All in One SEO：夏の説明文です。' && ($both30['report']['aioseo']['used'] ?? null) === 2, 'Yoast\'s data before All in One SEO\'s: ' . json_encode([kindsOf($item30), $both30['report']['aioseo'] ?? null]));
+[$db30b, $api30b] = [null, null];
+// Its data is the sender's (a migration source taken over writes what it likes): checked again here, as Yoast's.
+[$db30c, $api30c] = $siteWithBlog('aioseo-checked');
+$imp30c = new WpImport($db30c, $api30c, $format, now: $now);
+$post30 = $aioseo30['posts'][0];
+$said30 = [];
+foreach ([
+    'version' => ['version' => 2] + $aioseo30,
+    'plugin' => ['plugin' => str_repeat('9', 51)] + $aioseo30,
+    'unread' => ['unread' => -1] + $aioseo30,
+    'posts' => ['posts' => ['a' => $post30]] + $aioseo30,
+    'posts[0].title' => ['posts' => [['title' => str_repeat('長', 10_001)] + $post30]] + $aioseo30,
+    'posts[0].description' => ['posts' => [['description' => null] + $post30]] + $aioseo30,
+    'posts[1].id' => ['posts' => [$post30, $post30]] + $aioseo30,
+    'posts[0].type' => ['posts' => [['type' => 'Post'] + $post30]] + $aioseo30,
+    'posts[0].noindex' => ['posts' => [['noindex' => 'no'] + $post30]] + $aioseo30,
+] as $where => $bad) {
+    [$status, $reply] = $imp30c->handle('POST', '/api/import', $send30($bad), 'chief');
+    $said30[] = (string) ($reply['message'] ?? '');
+    check($status === 422 && ($reply['code'] ?? null) === 'aioseo' && str_contains($reply['message'] ?? '', '（詳細: ' . $where . '）'), "All in One SEO's data that is not that is refused, saying where ({$where}): {$status}");
+}
+foreach (['javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html,x', '//evil.example.com/', '/relative', "https://old.example.com/a\tb", "https://old.example.com/a\x00b", "https://old.example.com/a b", 'https://old.example.com/' . str_repeat('a', 2048), 'mailto:a@example.com', 1] as $canonical) {
+    [$status, $reply] = $imp30c->handle('POST', '/api/import', $send30(['posts' => [['canonical' => $canonical] + $post30]] + $aioseo30), 'chief');
+    $said30[] = (string) ($reply['message'] ?? '');
+    check($status === 422 && ($reply['code'] ?? null) === 'aioseo' && str_contains($reply['message'] ?? '', 'posts[0].canonical'), 'a canonical address that is not http(s) is refused: ' . json_encode($canonical) . " {$status}");
+}
+check(array_filter($said30, static fn (string $m): bool => !str_ends_with($m, '。')) === [], 'each refusal ends with 「。」');
+[$status] = $imp30c->handle('POST', '/api/import', $send30(['posts' => array_map(static fn (int $i): array => ['id' => $i] + $post30, range(1, WpImport::MAX_LINKS + 1))] + $aioseo30), 'chief');
+check($status === 422 || $status === 413, 'more posts than the table of addresses may have: refused (' . $status . ')');
+[$db30c, $api30c, $imp30c] = [null, null, null];
+// Counted with the file against the screen's limit, as Yoast's (extraBytes): too large together is 413, naming --aioseo.
+[$code30, $out30] = $isolated('$big = ["version" => 1, "plugin" => "4.9.8", "unread" => 0, "posts" => array_map(static fn (int $i): array => ["id" => $i, "type" => "post", "title" => str_repeat("あ", 3000), "description" => str_repeat("い", 3000), "noindex" => false, "canonical" => ""], range(1, 500))];'
+    . '[$status, $reply] = $imp->handle("POST", "/api/import", json_encode(["name" => "x.xml", "data" => base64_encode($export([])), "dryRun" => true, "aioseo" => $big], JSON_UNESCAPED_UNICODE), "chief");'
+    . 'echo json_encode([$status, $reply["message"] ?? ""], JSON_UNESCAPED_UNICODE);', '128M');
+$said = json_decode((string) $out30, true);
+check($code30 === 0 && is_array($said) && $said[0] === 413 && str_contains((string) $said[1], '--aioseo'), 'with its data too large for the screen: 413, naming --aioseo (' . $code30 . ' ' . mb_substr((string) $out30, 0, 200) . ')');
+// The command line: --aioseo (with --yoast, in any order); a file that is not its data, refused.
+file_put_contents($tmp . '/aioseo.json', json_encode($aioseo30));
+file_put_contents($tmp . '/wxr-ssp.xml', $xml29);
+[$code, $out, $err] = $runEntry(['--import-wxr', $tmp . '/wxr-ssp.xml', '--aioseo', $tmp . '/aioseo.json', '--dry-run', '--yoast', $packages . '/source/fixtures/wp-export/plugins/yoast.json']);
+check($code === 0 && preg_match('/would make \d+ drafts/', $out) === 1, '--import-wxr --aioseo --yoast (' . $code . ' ' . $out . $err . ')');
+[$code, , $err] = $runEntry(['--import-wxr', $tmp . '/wxr-ssp.xml', '--aioseo', $packages . '/source/fixtures/wp-export/plugins/yoast.json']);
+check($code === 1 && str_contains($err, 'plugins/aioseo.json'), '--aioseo with a file that is not its data: refused (' . $err . ')');
+[$db30, $api30, $imp30] = [null, null, null];
+
 $db16 = $api16 = $db = $api = $importer = $db7 =$api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
 removeTree($tmp);

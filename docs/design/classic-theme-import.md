@@ -114,6 +114,7 @@ wge-export-<サイトの名前の英字>-<日付>.zip
   site/widgets.json      ウィジェットの場所 → ウィジェット（種類・設定・表示した HTML の印の名前）
   pages/<種類>-<幅>.json 箱の JSON（§2.3。種類は front・single・page・list、幅は 1280・375）
   plugins/yoast.json     Yoast SEO（有効なときだけ。§1.5）
+  plugins/aioseo.json    All in One SEO（同。wp-plugin-data.md §10.3）
   plugins/cf7.json       Contact Form 7（同）
   plugins/acf.json       ACF（同）
 ```

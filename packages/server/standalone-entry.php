@@ -93,11 +93,12 @@
 //   php packages/server/standalone-entry.php --reset-2fa <name>   takes off someone's second step of
 //       signing in (they lost their phone and their recovery codes); they set it up again (§10.6).
 //       Without a command line: put the name in the data folder's reset-second-factor.txt
-//   php packages/server/standalone-entry.php --import-wxr <file> [--links <links.json>] [--yoast <yoast.json>] [--forms <forms.json>] [--dry-run]
+//   php packages/server/standalone-entry.php --import-wxr <file> [--links <links.json>] [--yoast <yoast.json>] [--aioseo <aioseo.json>] [--forms <forms.json>] [--dry-run]
 //       takes a WordPress export in: its posts and pages as drafts (docs/design/wp-import.md); --dry-run
 //       only says what it would make; --links names the migration plugin's table of addresses, so that
 //       links to the posts and pages of its other files go to their new addresses too (§12.1); --yoast
-//       its Yoast SEO's data, the descriptions and titles as Yoast writes them out (§12.2); --forms the
+//       its Yoast SEO's data, the descriptions and titles as Yoast writes them out (§12.2); --aioseo its
+//       All in One SEO's, the same (§12.7); --forms the
 //       forms the editor's core made of its Contact Form 7's (cf7-core.mjs toImport, as JSON: not in the
 //       zip), put where the pages show them (wp-plugin-data.md §2.5). The report is on the screen
 //       "WordPress からインポート"
@@ -619,10 +620,10 @@ $wpImport = new WpImport($db, $api, $format, $timeZone, ruleForms: $ruleForms);
 if ($cli && ($args[0] ?? '') === '--import-wxr') {
     // The file, then in any order: --dry-run, --links <links.json> (one of the migration plugin's split
     // files: where the posts and pages of the others are, wp-import.md §12.1), --yoast <yoast.json>
-    // (its Yoast SEO's data, §12.2) and --forms <forms.json> (the forms of its Contact Form 7, as the
-    // editor's core makes them: wp-plugin-data.md §2.5).
+    // (its Yoast SEO's data, §12.2), --aioseo <aioseo.json> (its All in One SEO's, §12.7) and --forms
+    // <forms.json> (the forms of its Contact Form 7, as the editor's core makes them: wp-plugin-data.md §2.5).
     $dryRun = false;
-    $side = ['--links' => null, '--yoast' => null, '--forms' => null];
+    $side = ['--links' => null, '--yoast' => null, '--aioseo' => null, '--forms' => null];
     $usage = ($args[1] ?? '') === '' || str_starts_with($args[1], '--');
     for ($i = 2; $i < count($args) && !$usage; $i++) {
         if ($args[$i] === '--dry-run' && !$dryRun) {
@@ -634,9 +635,9 @@ if ($cli && ($args[0] ?? '') === '--import-wxr') {
         }
     }
     if ($usage) {
-        $refuse('usage: php packages/server/standalone-entry.php --import-wxr <file> [--links <links.json>] [--yoast <yoast.json>] [--forms <forms.json>] [--dry-run]');
+        $refuse('usage: php packages/server/standalone-entry.php --import-wxr <file> [--links <links.json>] [--yoast <yoast.json>] [--aioseo <aioseo.json>] [--forms <forms.json>] [--dry-run]');
     }
-    [$status, $out] = $wpImport->fromFile($args[1], $dryRun, '#command-line', $side['--links'], $side['--yoast'], $side['--forms']);
+    [$status, $out] = $wpImport->fromFile($args[1], $dryRun, '#command-line', $side['--links'], $side['--yoast'], $side['--forms'], $side['--aioseo']);
     if ($status !== 200) {
         $refuse((string) ($out['message'] ?? $out['reason'] ?? 'refused'));
     }

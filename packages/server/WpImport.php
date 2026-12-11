@@ -558,8 +558,10 @@ final class WpImport
         'ssp-variables' => '説明文に SEO SIMPLE PACK のスニペットタグ（%_sep_% など）があります。そのままでは文字として表示されるので、修正してください。',
         'ssp-title' => 'SEO SIMPLE PACK で、検索結果用のタイトルが別に設定されていました。WebGenEngine にはこの設定が無いため、ページのタイトルは WordPress のタイトルのままです。必要ならタイトルを変更してください。',
         'ssp-title-variables' => 'SEO SIMPLE PACK の検索結果用のタイトルに、置き換えられないスニペットタグ（%_sep_% など）があります。WebGenEngine にはこの設定が無いため、インポートしていません。WordPress の画面で実際のタイトルを確認してください。',
+        // All in One SEO's title for search results (§12.7), as it wrote it out: the same as Yoast SEO's.
+        'aioseo-title' => 'All in One SEO で、検索結果用のタイトルが別に設定されていました。WebGenEngine にはこの設定が無いため、ページのタイトルは WordPress のタイトルのままです。必要ならタイトルを変更してください。',
         // Two SEO plugins with a description of the page (§12.6): the one not used, said.
-        'seo-other' => 'ほかの SEO プラグインにも説明文がありましたが、使っていません（優先する順は、Yoast SEO・SEO SIMPLE PACK）。必要なら説明文を変更してください。',
+        'seo-other' => 'ほかの SEO プラグインにも説明文がありましたが、使っていません（優先する順は、Yoast SEO・All in One SEO・SEO SIMPLE PACK）。必要なら説明文を変更してください。',
         'date-missing' => 'WordPress に日付が無かったため、インポートした日にしました。',
         'was-private' => 'WordPress では非公開でした。公開すると誰でも読めます。',
         'was-protected' => 'WordPress ではパスワードで保護されていました。公開すると誰でも読めます。',
@@ -714,13 +716,14 @@ final class WpImport
         unset($input['data']);
         $file = ['name' => self::fileName($input['name'] ?? ''), 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
         try {
-            // The export's table of addresses, Yoast SEO's data and the forms its core made of Contact
-            // Form 7's, when the screen has them (the migration plugin's zip, §12.1, §12.2).
-            $extras = ['links' => self::readLinks($input['links'] ?? null), 'yoast' => self::readYoast($input['yoast'] ?? null), 'forms' => ImportForms::read($input['forms'] ?? null, $this->format)];
+            // The export's table of addresses, Yoast SEO's and All in One SEO's data and the forms its
+            // core made of Contact Form 7's, when the screen has them (the migration plugin's zip, §12.1,
+            // §12.2, §12.7).
+            $extras = ['links' => self::readLinks($input['links'] ?? null), 'yoast' => self::readYoast($input['yoast'] ?? null), 'aioseo' => self::readAioseo($input['aioseo'] ?? null), 'forms' => ImportForms::read($input['forms'] ?? null, $this->format)];
             // ACF's values, as the browser's core planned them (wp-plugin-data.md §9.11): the file is
             // then read with the field keys it names.
             $extras += ['acf' => ImportData::read($input['acf'] ?? null)];
-            unset($input['links'], $input['yoast'], $input['forms'], $input['acf']);
+            unset($input['links'], $input['yoast'], $input['aioseo'], $input['forms'], $input['acf']);
             $fields = ImportData::wanted($extras['acf']);
             $read = static fn (): array => Wxr::fromString($bytes, $fields);
             return [200, ['ok' => true] + (($input['dryRun'] ?? false) ? ['dryRun' => true, 'report' => $this->check($read, $file, $extras)] : $this->import($read, $file, $actor, $extras))];
@@ -735,11 +738,12 @@ final class WpImport
      * The command line (--import-wxr): the file read as it goes. The answer as handle's POST gives it.
      * $linksPath: the export's table of addresses (content/links.json of the migration plugin's zip, --links);
      * $yoastPath: its Yoast SEO's data (plugins/yoast.json, --yoast); $formsPath: the forms the
-     * browser's core made of its plugins/cf7.json (toImport's output as JSON, --forms; not in the zip).
+     * browser's core made of its plugins/cf7.json (toImport's output as JSON, --forms; not in the zip);
+     * $aioseoPath: its All in One SEO's data (plugins/aioseo.json, --aioseo, §12.7).
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function fromFile(string $path, bool $dryRun, string $actor, ?string $linksPath = null, ?string $yoastPath = null, ?string $formsPath = null): array
+    public function fromFile(string $path, bool $dryRun, string $actor, ?string $linksPath = null, ?string $yoastPath = null, ?string $formsPath = null, ?string $aioseoPath = null): array
     {
         if (!Wxr::available()) {
             return [503, self::refusal('import-unavailable', 'this PHP has no XMLReader or DOM')];
@@ -759,7 +763,8 @@ final class WpImport
             $links = self::sideFile($linksPath, $room);
             $yoast = self::sideFile($yoastPath, $room);
             $forms = self::sideFile($formsPath, $room);
-            $extras = ['links' => self::readLinks($links), 'yoast' => self::readYoast($yoast), 'forms' => ImportForms::read($forms, $this->format)];
+            $aioseo = self::sideFile($aioseoPath, $room);
+            $extras = ['links' => self::readLinks($links), 'yoast' => self::readYoast($yoast), 'aioseo' => self::readAioseo($aioseo), 'forms' => ImportForms::read($forms, $this->format)];
             $read = static fn (): array => Wxr::fromFile($path);
             return [200, ['ok' => true] + ($dryRun ? ['dryRun' => true, 'report' => $this->check($read, $file, $extras)] : $this->import($read, $file, $actor, $extras))];
         } catch (ImportRefused $e) {
@@ -1557,7 +1562,8 @@ final class WpImport
      * Everything an import would do, decided from the file and the site as it is now: the report, the
      * pages to write and the posts to give their terms. $extras: the export's table of addresses
      * ("links", readLinks), when the file is one of several (§12.1), its Yoast SEO's data
-     * ("yoast", readYoast, §12.2), and the forms of Contact Form 7 ("forms", ImportForms::read,
+     * ("yoast", readYoast, §12.2), its All in One SEO's ("aioseo", readAioseo, §12.7), and the forms
+     * of Contact Form 7 ("forms", ImportForms::read,
      * wp-plugin-data.md §2.5): sent back with the old site's address, the names of those put
      * ("formNames", by id) and where each page made shows a form ("formUses"), for the import to decide
      * them again under its lock and remember them.
@@ -1748,6 +1754,8 @@ final class WpImport
         $lists = self::termLists($termsRead);
         $yoast = $extras['yoast'] ?? null;
         $yoastUsed = 0;
+        $aioseo = $extras['aioseo'] ?? null;
+        $aioseoUsed = 0;
         $sspUsed = 0;
         $writes = [];
         $posts = [];
@@ -1767,11 +1775,14 @@ final class WpImport
                 $notes[] = self::note('terms-cut', 'カテゴリー ' . count($give['category']) . ' 個・タグ ' . count($give['tag']) . ' 個');
             }
             $title = self::title($it['title'], $notes);
-            // The SEO plugins' description, and their titles for search results said (§12.2, §12.6).
+            // The SEO plugins' description, and their titles for search results said (§12.2, §12.6,
+            // §12.7): the exports first (written by the plugins active then), then the post meta.
             $seo = self::yoast($it, $e['kind'], $yoast, $source['title'], $notes);
             $yoastUsed += $seo['used'] ? 1 : 0;
+            $aio = self::aioseo($it, $e['kind'], $aioseo, $notes);
             $ssp = self::ssp($it, $source['title'], $notes);
-            [$metadesc, $from] = self::firstDescription([['yoast', $seo['data']], ['yoast', $seo['meta']], ['ssp', $ssp]], $notes);
+            [$metadesc, $from] = self::firstDescription([['yoast', $seo['data']], ['aioseo', $aio['description']], ['yoast', $seo['meta']], ['ssp', $ssp]], $notes);
+            $aioseoUsed += $from === 'aioseo' || $aio['title'] ? 1 : 0;
             $sspUsed += $from === 'ssp' ? 1 : 0;
             $description = self::description($metadesc, $from, $it['excerpt'], $notes);
             if ($it['status'] === 'private') {
@@ -1944,6 +1955,10 @@ final class WpImport
         if ($yoast !== null) {
             // Its posts, and the pages made whose description or title for search results came from them.
             $report['yoast'] = ['posts' => count($yoast['posts']), 'used' => $yoastUsed];
+        }
+        if ($aioseo !== null) {
+            // The same of All in One SEO's, and how many posts and pages of the export it could not read (§12.7).
+            $report['aioseo'] = ['posts' => count($aioseo['posts']), 'used' => $aioseoUsed, 'unread' => $aioseo['unread']];
         }
         if ($sspUsed > 0) {
             // The pages made whose description came from SEO SIMPLE PACK's post meta (§12.6).
@@ -2335,7 +2350,7 @@ final class WpImport
     private static function extraBytes(array $input): int
     {
         $bytes = 0;
-        foreach (['links', 'yoast', 'forms', 'acf'] as $key) {
+        foreach (['links', 'yoast', 'aioseo', 'forms', 'acf'] as $key) {
             if (($input[$key] ?? null) !== null) {
                 $bytes += strlen((string) json_encode($input[$key], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
             }
@@ -2687,6 +2702,27 @@ final class WpImport
         return ['data' => $data, 'meta' => $meta, 'used' => $used];
     }
 
+    /**
+     * All in One SEO's of a page to make (§12.7), as its data ($aioseo, readAioseo) gives the post
+     * (same id and kind): its description as it wrote it out, and whether its title for search results
+     * (there only when the post has one of its own) was said (when it is not the page's title).
+     *
+     * @return array{description: string, title: bool}
+     */
+    private static function aioseo(array $it, string $kind, ?array $aioseo, array &$notes): array
+    {
+        $post = $aioseo['posts'][$it['id']] ?? null;
+        if ($post === null || ($post['type'] !== '' && $post['type'] !== $kind)) {
+            return ['description' => '', 'title' => false];
+        }
+        $title = self::line($post['title']);
+        $said = $title !== '' && $title !== self::line($it['title']);
+        if ($said) {
+            $notes[] = self::note('aioseo-title', $title);
+        }
+        return ['description' => $post['description'], 'title' => $said];
+    }
+
     /** SEO SIMPLE PACK's snippet tags (%_page_title_%), as its documents list them (§12.6). */
     private const SSP_TAG = '/%_([a-z][a-z_]*?)_%/';
 
@@ -2726,7 +2762,7 @@ final class WpImport
 
     /**
      * Of the SEO plugins' descriptions of a page, in the order taken (§12.6: [plugin, text], the plugin
-     * "yoast" or "ssp"), the first that is not empty, and its plugin ('' when none is: description()
+     * "yoast", "aioseo" or "ssp"), the first that is not empty, and its plugin ('' when none is: description()
      * takes the excerpt). Another plugin's that is not empty and not the same is said (seo-other), with
      * its plugin's name.
      *
@@ -2735,7 +2771,7 @@ final class WpImport
      */
     private static function firstDescription(array $taken, array &$notes): array
     {
-        $names = ['yoast' => 'Yoast SEO', 'ssp' => 'SEO SIMPLE PACK'];
+        $names = ['yoast' => 'Yoast SEO', 'aioseo' => 'All in One SEO', 'ssp' => 'SEO SIMPLE PACK'];
         [$text, $from] = ['', ''];
         foreach ($taken as [$plugin, $candidate]) {
             $line = self::line($candidate);
@@ -2835,15 +2871,85 @@ final class WpImport
     }
 
     /**
+     * All in One SEO's data of the migration plugin's export (plugins/aioseo.json, §12.7, as
+     * wp-export-core.mjs checks it), sent with a file: checked again here (it is the sender's: a
+     * migration source taken over can write anything). As readYoast checks Yoast's, and each post's
+     * canonical address too ('' or an http(s) address of 2,048 bytes at most, no space nor control
+     * character, as Renderer::safeUrl writes a link). Its posts by id (their kind, title and
+     * description; noindex and the canonical address are checked, not used), and how many of the
+     * export's posts and pages the plugin could not read. Null when none was sent.
+     *
+     * @return array{posts: array<int, array{type: string, title: string, description: string}>, unread: int}|null
+     */
+    public static function readAioseo(mixed $aioseo): ?array
+    {
+        if ($aioseo === null) {
+            return null;
+        }
+        $wrong = static function (string $where): never {
+            throw new ImportRefused(422, 'import-invalid', 'All in One SEO のデータ（plugins/aioseo.json）の内容が正しくありません。移行用プラグインでもう一度エクスポートしてください（詳細: ' . $where . '）。', ['code' => 'aioseo']);
+        };
+        if (!is_array($aioseo) || ($aioseo['version'] ?? null) !== 1) {
+            $wrong('version');
+        }
+        if (!is_string($aioseo['plugin'] ?? null) || strlen($aioseo['plugin']) > 50) {
+            $wrong('plugin');
+        }
+        $unread = $aioseo['unread'] ?? null;
+        if (!is_int($unread) || $unread < 0 || $unread > 10_000_000) {
+            $wrong('unread');
+        }
+        if (!is_array($aioseo['posts'] ?? null) || !array_is_list($aioseo['posts'])) {
+            $wrong('posts');
+        }
+        if (count($aioseo['posts']) > self::MAX_LINKS) {
+            $wrong('posts（' . self::MAX_LINKS . ' 件まで）');
+        }
+        $posts = [];
+        foreach ($aioseo['posts'] as $i => $p) {
+            $at = 'posts[' . $i . ']';
+            if (!is_array($p)) {
+                $wrong($at);
+            }
+            if (!is_int($p['id'] ?? null) || $p['id'] < 1 || isset($posts[$p['id']])) {
+                $wrong($at . '.id');
+            }
+            foreach (['title', 'description'] as $field) {
+                if (!is_string($p[$field] ?? null) || mb_strlen($p[$field]) > 10_000) {
+                    $wrong($at . '.' . $field);
+                }
+            }
+            $type = $p['type'] ?? null;
+            if (!is_string($type) || ($type !== '' && preg_match('/^[a-z0-9_-]{1,20}$/D', $type) !== 1)) {
+                $wrong($at . '.type');
+            }
+            if (!is_bool($p['noindex'] ?? null)) {
+                $wrong($at . '.noindex');
+            }
+            $canonical = $p['canonical'] ?? null;
+            if (!is_string($canonical) || ($canonical !== '' && (strlen($canonical) > 2048 || preg_match('#^https?://[^\x00-\x20\x7f]+$#iD', $canonical) !== 1 || !\WebGenEngine\Source\Renderer::safeUrl($canonical, 'href')))) {
+                $wrong($at . '.canonical');
+            }
+            $posts[$p['id']] = ['type' => $type, 'title' => $p['title'], 'description' => $p['description']];
+        }
+        return ['posts' => $posts, 'unread' => $unread];
+    }
+
+    /**
      * The description: an SEO plugin's ($from: firstDescription's), else the excerpt; one line, 300
      * characters at most. Variables left are said: SEO SIMPLE PACK's snippet tags in its description,
-     * else Yoast SEO's (in the excerpt too, as before).
+     * none in All in One SEO's (it wrote its tags out), else Yoast SEO's (in the excerpt too, as before).
      */
     private static function description(string $seo, string $from, string $excerpt, array &$notes): string
     {
         $text = self::line($seo !== '' ? $seo : $excerpt);
-        if ($from === 'ssp' ? preg_match(self::SSP_TAG, $text) === 1 : str_contains($text, '%%')) {
-            $notes[] = self::note($from === 'ssp' ? 'ssp-variables' : 'yoast-variables', $text);
+        $left = match ($from) {
+            'aioseo' => null,
+            'ssp' => preg_match(self::SSP_TAG, $text) === 1 ? 'ssp-variables' : null,
+            default => str_contains($text, '%%') ? 'yoast-variables' : null,
+        };
+        if ($left !== null) {
+            $notes[] = self::note($left, $text);
         }
         if (mb_strlen($text) > self::MAX_DESCRIPTION) {
             $notes[] = self::note('description-long');
@@ -3066,8 +3172,8 @@ final class WpImport
     private static function tooLargeWith(int $limit, bool $forms = false): string
     {
         return $forms
-            ? 'エクスポートファイルと、一緒に送るアドレスの対応表・Yoast SEO のデータ・Contact Form 7 のフォームが、合わせて大きすぎます（このサーバーでは、画面からは ' . self::megabytes($limit) . ' まで）。大きなものは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr --links --yoast --forms）。'
-            : 'エクスポートファイルと、一緒に送るアドレスの対応表・Yoast SEO のデータが、合わせて大きすぎます（このサーバーでは、画面からは ' . self::megabytes($limit) . ' まで）。大きなものは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr --links --yoast）。';
+            ? 'エクスポートファイルと、一緒に送るアドレスの対応表・SEO プラグインのデータ・Contact Form 7 のフォームが、合わせて大きすぎます（このサーバーでは、画面からは ' . self::megabytes($limit) . ' まで）。大きなものは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr --links --yoast --aioseo --forms）。'
+            : 'エクスポートファイルと、一緒に送るアドレスの対応表・SEO プラグインのデータが、合わせて大きすぎます（このサーバーでは、画面からは ' . self::megabytes($limit) . ' まで）。大きなものは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr --links --yoast --aioseo）。';
     }
 
     private static function tooLarge(int $limit): string
