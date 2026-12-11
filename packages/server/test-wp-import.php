@@ -733,7 +733,8 @@ $db21 = $api21 = null;
 $imp23 = new WpImport($db23, $api23, $format, now: $now);
 $longHeading = '<h2>' . str_repeat('見', 10_000) . '</h2>' . str_repeat('<p>[a]</p>', 200) . str_repeat('<img src="https://old.example.com/i.jpg">', 300);
 [$status, $r23] = $imp23->handle('POST', '/api/import', $send($export([$wp(1, 'post', $longHeading), $wp(2, 'post', $longHeading)]), false), 'chief');
-$kept = (int) $db23->query('SELECT MAX(LENGTH(report)) FROM wp_imports')->fetchColumn();
+// Counted here, in characters as SQLite's LENGTH() of text counts (MySQL's LENGTH() counts bytes).
+$kept = max([0, ...array_map('mb_strlen', $db23->query('SELECT report FROM wp_imports')->fetchAll(PDO::FETCH_COLUMN))]);
 $nears = [];
 foreach ($r23['report']['items'] ?? [] as $i) {
     foreach ([...$i['notes'], ...$i['images']] as $n) {
@@ -964,7 +965,8 @@ for ($i = 1; $i <= 1_500; $i++) {
 }
 [$db16, $api16b] = $siteWithBlog('terms-report');
 [$status, $big16] = (new WpImport($db16, $api16b, $format, now: $now))->handle('POST', '/api/import', $send($terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $refs])], $channel), false), 'chief');
-$kept16 = (int) $db16->query('SELECT MAX(LENGTH(CAST(report AS BLOB))) FROM wp_imports')->fetchColumn();
+// The bytes counted here (SQLite's CAST(… AS BLOB) is not MySQL's).
+$kept16 = max([0, ...array_map('strlen', $db16->query('SELECT report FROM wp_imports')->fetchAll(PDO::FETCH_COLUMN))]);
 $res16 = $big16['report']['terms']['result'] ?? [];
 check($status === 200 && $kept16 > 0 && $kept16 <= 2_000_000 && ($big16['report']['trimmed'] ?? false) === true && ($res16['category']['count'] ?? 0) === 1_500 && count($big16['report']['terms']['category']) === 200, 'a report of a file heavy in categories is kept within 2 MB, the names listed in part, the numbers whole (' . $kept16 . ' bytes)');
 check(($big16['report']['counts']['create'] ?? 0) === 1 && ($res16['tag']['count'] ?? 0) === Wxr::MAX_ITEM_TERMS && ($res16['cut'] ?? 0) === 1 && count($api16b->taxonomy()->termsOf(itemOf($big16['report'], 1)['id'])['tags']) === 50, 'a post naming 5,000 tags: 100 are read, 50 given, counted as cut (its note is left out of a report this large)');
@@ -2314,7 +2316,7 @@ check(str_contains($post25, "    <!-- WordPress のカスタムフィールド�
 check(in_array('acf-table', kindsOf(itemOf($r25, 61)), true) && in_array(['url' => $upload25 . 'shoe.jpg', 'alt' => '', 'where' => 'acf', 'near' => '大きな画像'], itemOf($r25, 61)['images'] ?? [], true) && str_contains($sourceOf($db25, itemOf($r25, 62)['id'] ?? null), '<Cell>固定ページの副題</Cell>') && !str_contains($sourceOf($db25, itemOf($r25, 2)['id'] ?? null), 'Table'), 'said on the post, its picture listed; the page\'s table too; none where a page has no value');
 $value25 = array_values(array_filter(itemOf($r25, 62)['notes'] ?? [], static fn (array $n): bool => $n['kind'] === 'acf-value'));
 check(kindsOf(itemOf($r25, 62)) === ['acf-table', 'acf-value'] && ($value25[0]['detail'] ?? null) === '補足：値の形が想定と違うため、空にしました。' && !str_contains($sourceOf($db25, itemOf($r25, 62)['id'] ?? null), '補足'), 'a value of a page\'s table not read: no row, said with the field\'s name: ' . json_encode(itemOf($r25, 62)['notes'] ?? null, JSON_UNESCAPED_UNICODE));
-check(!str_contains((string) json_encode($r25), 'not-kept-anywhere-24') && !str_contains((string) $db25->query('SELECT group_concat(draft_source) FROM pages')->fetchColumn(), 'not-kept-anywhere-24') && !str_contains((string) $db25->query('SELECT report FROM wp_imports')->fetchColumn(), '000-0000-0000'), 'a password is never read; no value is in the report or the record');
+check(!str_contains((string) json_encode($r25), 'not-kept-anywhere-24') && !str_contains(implode("\n", $db25->query('SELECT draft_source FROM pages')->fetchAll(PDO::FETCH_COLUMN)), 'not-kept-anywhere-24') && !str_contains((string) $db25->query('SELECT report FROM wp_imports')->fetchColumn(), '000-0000-0000'), 'a password is never read; no value is in the report or the record');
 
 // The same file again: nothing twice.
 $pages25 = (int) $db25->query('SELECT COUNT(*) FROM pages')->fetchColumn();
