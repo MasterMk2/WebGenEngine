@@ -7,6 +7,8 @@
 //   php tools/build-installer.php [<out file>]          (default: wge-install.php)
 //       [--index-history=<folder>]   the index.php templates (default: tools/index-templates/): the
 //       kit's index.php must be one of them, as tools/build-update.php needs (docs/design/updates.md §7)
+//       [--try-mysql]   for the tests alone: the database's step lets MySQL be chosen though this
+//       version's entry refuses it (Db::NOT_YET; docs/design/mysql.md §4.1), never for a release
 //
 // The packed bytes: "WGEKIT1\n", a manifest of one JSON line, "\n", then each file gzdeflate'd.
 // In the file they are base64 in lines of 76, so an FTP program sending it as text (changing the
@@ -24,17 +26,21 @@ use WebGenEngine\Server\Integrity;
 // writes the real one in its place on each server (§3: nothing differs from server to server here).
 const HOME_MARK = 'wge-installer-home';
 const SHA_LINE = "define('WGE_PAYLOAD_SHA256', '');";
+const MYSQL_LINE = "define('WGE_MYSQL', false);";
 
 $out = null;
+$tryMysql = false;
 // The index.php WebGenEngine's kits have had (tools/build-update.php): the kit's must be one of them.
 $templates = __DIR__ . '/index-templates';
 foreach (array_slice($argv, 1) as $arg) {
     if (str_starts_with($arg, '--index-history=')) {
         $templates = substr($arg, 16);
+    } elseif ($arg === '--try-mysql') {
+        $tryMysql = true;
     } elseif ($out === null && !str_starts_with($arg, '--')) {
         $out = $arg;
     } else {
-        fail('usage: php tools/build-installer.php [<out file>] [--index-history=<folder>]');
+        fail('usage: php tools/build-installer.php [<out file>] [--index-history=<folder>] [--try-mysql]');
     }
 }
 $out ??= 'wge-install.php';
@@ -42,8 +48,8 @@ if (file_exists($out)) {
     fail("{$out} is there already; nothing was written");
 }
 $template = read(__DIR__ . '/installer.php');
-if (substr_count($template, SHA_LINE) !== 1 || !str_ends_with(rtrim($template), '__halt_compiler();')) {
-    fail('tools/installer.php must have one empty WGE_PAYLOAD_SHA256 and end with __halt_compiler();');
+if (substr_count($template, SHA_LINE) !== 1 || substr_count($template, MYSQL_LINE) !== 1 || !str_ends_with(rtrim($template), '__halt_compiler();')) {
+    fail('tools/installer.php must have one empty WGE_PAYLOAD_SHA256, one WGE_MYSQL false, and end with __halt_compiler();');
 }
 
 $tmp = sys_get_temp_dir() . '/wge-build-installer-' . bin2hex(random_bytes(6));
@@ -67,7 +73,22 @@ foreach (['editorUrl', 'siteUrl', 'siteDir'] as $key) {
         fail("settings.php does not have '{$key}' => '', exactly once");
     }
 }
-foreach (['home/.htaccess', 'home/data/.htaccess', 'public/.htaccess', 'home/packages/server/Htaccess.php', 'home/packages/server/Standalone.php'] as $need) {
+// The database's line, where the installer writes MySQL's settings (docs/design/mysql.md §4.1).
+if (substr_count($files['home/settings.php'] ?? '', "'database' => null,") !== 1) {
+    fail("settings.php does not have 'database' => null, exactly once");
+}
+// One switch for the entry and the installer (docs/design/mysql.md §4.1): MySQL may be chosen in the
+// installer only where the kit's entry takes it, that is where its class Db has no NOT_YET; closed
+// when that cannot be told. --try-mysql opens it for the tests: the entry still refuses MySQL there,
+// so such a build stops before the switch (the check of index.php answers 503).
+$entryTakesMysql = entryTakesMysql($files['home/packages/server/PageStore.php'] ?? '');
+if ($entryTakesMysql === null) {
+    fail('home/packages/server/PageStore.php does not have the class Db that says whether the entry takes MySQL');
+}
+if ($tryMysql || $entryTakesMysql) {
+    $template = str_replace(MYSQL_LINE, "define('WGE_MYSQL', true);", $template);
+}
+foreach (['home/.htaccess', 'home/data/.htaccess', 'public/.htaccess', 'home/packages/server/Htaccess.php', 'home/packages/server/Standalone.php', 'home/packages/server/MysqlDb.php'] as $need) {
     if (!isset($files[$need])) {
         fail("the kit has no {$need}");
     }
@@ -184,6 +205,34 @@ function removeTree(string $path): void
         }
     }
     rmdir($path);
+}
+
+/**
+ * Whether the kit's entry takes MySQL, read as PHP reads it (not as a string: a typed constant, or
+ * one written any other way, is still the constant): its PageStore.php loaded by a PHP of its own,
+ * and asked whether the class Db has NOT_YET. Null where there is no class Db, or the file cannot be
+ * loaded; the caller then closes.
+ */
+function entryTakesMysql(string $pageStore): ?bool
+{
+    if ($pageStore === '') {
+        return null;
+    }
+    $file = sys_get_temp_dir() . '/wge-build-pagestore-' . bin2hex(random_bytes(6)) . '.php';
+    if (file_put_contents($file, $pageStore) !== strlen($pageStore)) {
+        @unlink($file);
+        return null;
+    }
+    $ask = 'require $argv[1]; $db = "WebGenEngine\\\\Server\\\\Db"; echo class_exists($db, false) ? (defined($db . "::NOT_YET") ? "closed" : "open") : "none";';
+    $run = proc_open([PHP_BINARY, '-r', $ask, $file], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    $said = is_resource($run) ? trim((string) stream_get_contents($pipes[1])) : '';
+    $code = is_resource($run) ? proc_close($run) : 1;
+    unlink($file);
+    return $code !== 0 ? null : match ($said) {
+        'closed' => false,
+        'open' => true,
+        default => null,
+    };
 }
 
 function fail(string $why): never
