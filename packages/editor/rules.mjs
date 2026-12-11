@@ -130,9 +130,12 @@ function pluginRuleLine(rule) {
   const fields = fieldsOf(rule.on.form);
   const form = formOf(rule.on.form);
   const li = el('li', { className: rule.enabled === false ? 'rule off' : 'rule' });
+  // What the plugin wrote (its name, the rule's label) each isolated, the state as WGE says it before them
+  // (the review of ⑤b, 低-1).
   li.append(el('div', { className: 'rule-head' },
-    el('span', { className: 'rule-name', textContent: rule.label }),
-    el('span', { className: 'post-meta', textContent: `プラグイン「${rule.plugin?.name ?? ''}」${rule.enabled === false ? '・無効（プラグインで設定）' : ''}` })));
+    el('span', { className: `rule-state rule-state-${rule.enabled === false ? 'off' : 'on'}`, textContent: rule.enabled === false ? '無効（プラグインで設定）' : '有効' }),
+    el('bdi', { className: 'rule-name', textContent: rule.label }),
+    el('span', { className: 'post-meta' }, 'プラグイン「', el('bdi', { textContent: rule.plugin?.name ?? '' }), '」')));
   const where = form ? `フォーム「${rule.on.form}」（${form.pages.map((p) => `ページ「${p.title}」`).join('、')}）` : `フォーム「${rule.on.form}」（公開中のページにありません）`;
   const body = el('div', { className: 'rule-body' },
     el('p', { className: 'post-meta', textContent: where }),

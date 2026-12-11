@@ -86,35 +86,71 @@ export function partsLine(plugin) {
 // A condition in words, by the field's name (the plugin's list knows no form's labels). As rules-core.mjs
 // says them, kept here so that this page needs no other file.
 const OPS = { equals: 'と等しい', contains: 'を含む', filled: 'が空でない', empty: 'が空' };
-const conditionLine = (c) => (c.is === 'equals' || c.is === 'contains' ? `欄「${c.field}」が「${c.value}」${OPS[c.is]}` : `欄「${c.field}」${OPS[c.is] ?? ''}`);
 
 /**
- * What one of a plugin's rules does, in a line, as it is declared (the admin reads it before allowing
- * its rights): the form it is on, its conditions, and each action with what it takes from the form.
+ * What one of a plugin's rules does, as it is declared (the admin reads it before allowing its rights),
+ * in segments (the review of ⑤b, 低-1): WGE's words ({text}), what the plugin wrote ({text, value: true}:
+ * its label, form, fields, subject, a condition's value, a data type's name — the page shows each apart,
+ * isolated in <bdi>, so that it can never pass for WGE's words), and first the rule's state as WGE says
+ * it ({text, state}). The form it is on, its conditions, and each action: the subject and the fields put in
+ * (all of them when it names none), the data type and whose it is, and which field goes in which item.
  *
  * @param {{label: string, enabled?: boolean, on: {form: string}, if?: {all?: object[], any?: object[]}, do: object[]}} rule
+ * @returns {{text: string, value?: boolean, state?: 'on'|'off'}[]}
  */
 export function ruleLine(rule) {
+  const w = (text) => ({ text });
+  const v = (text) => ({ text: String(text ?? ''), value: true });
+  const off = rule.enabled === false;
+  const out = [{ text: off ? '無効（プラグインで設定）' : '有効', state: off ? 'off' : 'on' }, w(' ルール「'), v(rule.label), w('」：フォーム「'), v(rule.on?.form), w('」が送信されたとき')];
   const rows = rule.if?.all ?? rule.if?.any ?? [];
-  const when = rows.length === 0 ? '' : `（条件: ${rows.map(conditionLine).join(rule.if?.all ? '、かつ ' : '、または ')}）`;
-  const actions = (rule.do ?? []).map((a) => {
-    if (a.action === 'notify') {
-      const fields = Array.isArray(a.fields) ? (a.fields.length === 0 ? '、内容を含めない' : `、含める欄: ${a.fields.join('・')}`) : '';
-      return `メールで通知（件名「${a.subject}」${fields}）`;
-    }
-    return `データ「${a.typeLabel ?? a.type}」の下書きを作成（コピーする欄: ${Object.values(a.map ?? {}).join('・')}）`;
+  rows.forEach((c, i) => {
+    out.push(w(i === 0 ? '（条件: ' : (rule.if?.all ? '、かつ ' : '、または ')), w('欄「'), v(c.field));
+    out.push(...(c.is === 'equals' || c.is === 'contains' ? [w('」が「'), v(c.value), w(`」${OPS[c.is]}`)] : [w(`」${OPS[c.is] ?? ''}`)]));
+    if (i === rows.length - 1) out.push(w('）'));
   });
-  const off = rule.enabled === false ? '（プラグインで無効にされています）' : '';
-  return `ルール「${rule.label}」${off}：フォーム「${rule.on?.form ?? ''}」が送信されたとき${when}、${actions.join('、')}`;
+  for (const a of rule.do ?? []) {
+    out.push(w('、'));
+    if (a.action === 'notify') {
+      out.push(w('メールで通知（件名「'), v(a.subject));
+      if (!Array.isArray(a.fields)) out.push(w('」、含める欄: すべての欄）'));
+      else if (a.fields.length === 0) out.push(w('」、内容を含めない）'));
+      else out.push(w('」、含める欄: '), ...a.fields.flatMap((f, i) => [...(i > 0 ? [w('・')] : []), v(f)]), w('）'));
+      continue;
+    }
+    out.push(w('データ「'), v(a.typeLabel ?? a.type));
+    if (a.typeFrom === 'site') out.push(w('」（サイトのデータの種類）'));
+    else if (a.typeFrom === 'self') out.push(w('」（このプラグインのデータの種類）'));
+    else if (a.typeFrom?.plugin) out.push(w('」（プラグイン「'), v(a.typeFrom.plugin), w('」のデータの種類）'));
+    else out.push(w('」（このサイトに無いデータの種類）'));
+    out.push(w('の下書きを作成（コピー: '), ...Object.entries(a.map ?? {}).flatMap(([item, field], i) => [...(i > 0 ? [w('、')] : []), w('欄 '), v(field), w(' → 項目 '), v(item)]), w('）'));
+  }
+  return out;
 }
+
+/** Segments as plain words (the tests, and what a screen reader of the whole line reads). */
+export const segmentsText = (segments) => (Array.isArray(segments) ? segments.map((s) => s.text).join('') : String(segments ?? ''));
 
 /** A plugin's rules, a line each (none without rules). */
 export function rulesLines(plugin) {
   return (Array.isArray(plugin?.rules) ? plugin.rules : []).map(ruleLine);
 }
 
-/** Who sees what a plugin's rules copy into data, and where it stays (as the rules screen says it). */
-export const RULES_PRIVACY = 'ルールがデータの下書きにコピーした内容は、データを編集できるすべての人（書き手を含む）に表示され、変更履歴・バックアップ・サイトのエクスポートにも残ります。メールアドレスと電話番号の入力形式の欄はコピーしません。';
+/**
+ * Who sees what a plugin's rules copy into data, and where it stays: the facts the rules screen says
+ * (rules-core.mjs's PRIVACY_NOTE; the review of ⑤b, 低-4), without what only the site's own rule's
+ * author can do (choose the fields).
+ */
+export const RULES_PRIVACY = 'ルールがデータの下書きにコピーした内容は、データを編集できるすべての人（書き手を含む）に表示され、変更履歴に残り、バックアップとサイトのエクスポートにも含まれます。下書きをゴミ箱に移しても、お問い合わせを削除しても、データベースと変更履歴・バックアップには残ります。メールアドレスと電話番号の入力形式の欄はコピーしませんが、ほかの欄（1 行の文字・複数行の文字など）に書かれたメールアドレスや電話番号、氏名はそのままコピーされます。';
+
+/** What stays of the drafts the rules made in a plugin's types, said before it is turned off (中-1). */
+const draftsWords = (n) => `このプラグインのデータの種類に、ルールが作成した未確認の下書きが ${n} 件あります。無効にすると表示されなくなり、ルールの下書きの上限にも数えなくなります（データベースには残り、もう一度有効にすると表示されます）。`;
+
+/** The question before deleting one added from the screen, with what stays of its types' drafts. */
+export function deleteWords(plugin) {
+  const n = Number.isInteger(plugin?.ruleDrafts) ? plugin.ruleDrafts : 0;
+  return `プラグイン「${plugin?.name ?? ''}」を削除しますか？\nインポートしたファイルはサーバーから削除され、元に戻せません（もう一度使うときは、zip ファイルをインポートし直します）。${n > 0 ? `\nこのプラグインのデータの種類にある、ルールが作成した未確認の下書き ${n} 件は、データベースに残ります（同じプラグインをインポートして有効にすると、また表示されます）。` : ''}`;
+}
 
 /** Pages as one line: 「A」「B」ほか 2 ページ (the first $max by their titles). */
 export function pagesLine(pages, max = 3) {
@@ -123,12 +159,16 @@ export function pagesLine(pages, max = 3) {
 }
 
 /**
- * The check before turning off a plugin whose parts pages use (nocode-plugins.md §4.5, §8 の 6 A):
- * what it does to them, said in words, or null when no page uses one (turned off at once, as before).
+ * The check before turning off a plugin whose parts pages use (nocode-plugins.md §4.5, §8 の 6 A), or
+ * whose types hold drafts the rules made not looked at yet (§5.9; the review of ⑤b, 中-1): what it does
+ * to them, said in words, or null when there is neither (turned off at once, as before). "copy" (the way
+ * that keeps the pages) only when pages use its parts; "drafts" only when there are such drafts.
  */
 export function disableCheck(plugin) {
   const pages = Array.isArray(plugin?.pages) ? plugin.pages : [];
-  if (plugin?.state !== 'on' || pages.length === 0) return null;
+  const drafts = Number.isInteger(plugin?.ruleDrafts) ? plugin.ruleDrafts : 0;
+  if (plugin?.state !== 'on' || (pages.length === 0 && drafts === 0)) return null;
+  if (pages.length === 0) return { pages, words: '', copy: null, plain: '', drafts: draftsWords(drafts) };
   const live = pages.filter((p) => p.live);
   const where = live.length > 0 ? `公開中のページ ${live.length} 件（${pagesLine(live)}）` : `下書きのページ ${pages.length} 件（${pagesLine(pages)}）`;
   // Its data types go with it either way (only the parts are copied): their lists on the pages empty.
@@ -139,6 +179,7 @@ export function disableCheck(plugin) {
     words: `「${plugin.name}」の共通パーツは、${where}で使われています。`,
     copy: `「サイトにコピーしてから無効にする」と、同じ名前の作成した共通パーツとしてサイトに残り、ページは今のまま表示されます（おすすめ）。${typesWords}`,
     plain: '「そのまま無効にする」と、公開中のページは今のファイルのまま残りますが、次にそのページを公開するときに「共通パーツがありません」と断られます。',
+    drafts: drafts > 0 ? draftsWords(drafts) : '',
   };
 }
 
