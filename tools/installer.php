@@ -16,6 +16,9 @@
 
 // Filled in by tools/build-installer.php: the SHA-256 of the files packed after __halt_compiler().
 define('WGE_PAYLOAD_SHA256', '');
+// Filled in by tools/build-installer.php: whether MySQL or MariaDB may be chosen (docs/design/mysql.md
+// §4.1). Only where the kit's entry takes it (its class Db has no NOT_YET), or in a build for the tests.
+define('WGE_MYSQL', false);
 define('WGE_MIN_PHP', '8.3.0');
 define('WGE_MIN_SQLITE', '3.26.0');
 define('WGE_MAX_BODY', 16384);
@@ -671,12 +674,18 @@ function wgi_write($base, $file, $content, $private = false)
     return !$private || @chmod($file, 0600);
 }
 
-// Written aside and renamed: a reader never finds half of it. Aside under a name starting ".ht", which
-// web servers give no one (not "index.php.wge-…", which one would serve as it is).
+// Where a file is written aside before it is renamed in place: under a name starting ".ht", which web
+// servers give no one (not "index.php.wge-…", which one would serve as it is).
+function wgi_aside($file)
+{
+    return dirname($file) . '/.ht-wge-' . bin2hex(random_bytes(6));
+}
+
+// Written aside and renamed: a reader never finds half of it.
 function wgi_write_whole($file, $content, $private = false)
 {
     $private = $private && wgi_private();
-    $tmp = dirname($file) . '/.ht-wge-' . bin2hex(random_bytes(6));
+    $tmp = wgi_aside($file);
     if (@file_put_contents($tmp, $content) !== strlen($content) || ($private && !@chmod($tmp, 0600)) || !@rename($tmp, $file)) {
         @unlink($tmp);
         return false;
@@ -685,6 +694,36 @@ function wgi_write_whole($file, $content, $private = false)
         @opcache_invalidate($file, true);
     }
     return true;
+}
+
+// A file with a secret in it (MySQL's password in settings.php, mysql.md §4.1): its owner's alone
+// whoever PHP runs as and whether that can be told (not as wgi_private() says), from its first byte:
+// written aside under umask 077, then 0600, then renamed. Whether it ended so is wgi_secret_open's.
+function wgi_write_secret($file, $content)
+{
+    $tmp = wgi_aside($file);
+    $mask = function_exists('umask') ? umask(077) : null;
+    $written = @file_put_contents($tmp, $content) === strlen($content);
+    if ($mask !== null) {
+        umask($mask);
+    }
+    @chmod($tmp, 0600);
+    if (!$written || !@rename($tmp, $file)) {
+        @unlink($tmp);
+        return false;
+    }
+    if (function_exists('opcache_invalidate')) {
+        @opcache_invalidate($file, true);
+    }
+    return true;
+}
+
+// Whether others than its owner may read a file (a server where 0600 cannot be made): said on the screen.
+function wgi_secret_open($file)
+{
+    clearstatcache(true, $file);
+    $mode = @fileperms($file);
+    return !is_int($mode) || ($mode & 0077) !== 0;
 }
 
 // WebGenEngine's folder as the installer made it: its .htaccess that refuses everything and the mark
@@ -838,6 +877,7 @@ function wgi_state_answer($token, $withName)
     $out['siteDefault'] = wgi_default_site($choices);
     $out['siteInFolder'] = wgi_webroot() !== wgi_dir();
     $out['base'] = wgi_base();
+    $out['mysql'] = array('ready' => WGE_MYSQL, 'driver' => wgi_mysql_driver());
     $out['progress'] = wgi_progress($state);
     return $out;
 }
@@ -847,7 +887,7 @@ function wgi_progress($state)
     if (empty($state['home'])) {
         return array('stage' => 'site');
     }
-    $p = array('siteUrl' => $state['siteUrl'], 'site' => $state['siteLabel'], 'inside' => $state['home']['inside']);
+    $p = array('siteUrl' => $state['siteUrl'], 'site' => $state['siteLabel'], 'inside' => $state['home']['inside'], 'database' => wgi_state_database($state));
     if (empty($state['checked'])) {
         $p['stage'] = 'check';
         $p['probes'] = wgi_probes($state);
@@ -1049,6 +1089,14 @@ function wgi_do_site($in, $kit, $state)
     if (is_array($siteDir)) {
         return wgi_fail(400, $siteDir[0], $siteDir[1], $state);
     }
+    // The database (mysql.md §4.1): only the choice is kept; MySQL's settings come with "configure".
+    $database = isset($in['database']) ? $in['database'] : 'sqlite';
+    if ($database !== 'sqlite' && $database !== 'mysql') {
+        return wgi_fail(400, 'bad-request', '操作の形が正しくありません。', $state);
+    }
+    if ($database === 'mysql' && !WGE_MYSQL) {
+        return wgi_fail(409, 'db-not-yet', wgi_db_not_yet(), $state);
+    }
     // A choice made again starts again from here.
     wgi_clean($state);
     wgi_clean_others();
@@ -1061,6 +1109,7 @@ function wgi_do_site($in, $kit, $state)
         'siteUrl' => $siteUrl,
         'siteDir' => $siteDir,
         'siteLabel' => wgi_label($siteDir),
+        'database' => $database,
         'home' => $home,
         'check' => array('name' => 'wge-install-check-' . bin2hex(random_bytes(8)), 'mark' => bin2hex(random_bytes(8)), 'gif' => ''),
         'checked' => false,
@@ -1245,9 +1294,15 @@ function wgi_do_extract($in, $kit, $state)
 }
 
 // settings.php with the three addresses and folders, the passphrase for the first admin, and the
-// editor's index.php; the browser then fetches index.php before the switch (§9).
-function wgi_do_configure($in, $kit, $state)
-{
+// editor's index.php; the browser then fetches index.php before the switch (§9). Where MySQL's
+// password comes in, PHP 8.2's traces leave it out (the attribute alone on its line: PHP 7.0 reads it
+// as a comment).
+function wgi_do_configure(
+    #[\SensitiveParameter]
+    $in,
+    $kit,
+    $state
+) {
     if (empty($state['extracted'])) {
         return wgi_fail(409, 'not-extracted', 'ファイルの展開が終わっていません。', $state);
     }
@@ -1266,7 +1321,20 @@ function wgi_do_configure($in, $kit, $state)
     if (\WebGenEngine\Server\Standalone::editorAt($state['editorUrl']) === null) {
         return wgi_fail(409, 'editor-url', '編集画面のアドレスが WebGenEngine の決まりに合いません（https:// で始まるアドレスで開いてください）。', $state);
     }
-    $settings = wgi_settings((string) wgi_kit_file($kit, 'home/settings.php'), array('editorUrl' => $state['editorUrl'], 'siteUrl' => $state['siteUrl'], 'siteDir' => $state['siteDir']));
+    // The database (mysql.md §4.1): MySQL's settings come with this request, every time (they are
+    // never in the state file), are checked on the server before anything is written, and go into
+    // settings.php alone. One chosen and not sent is refused: never SQLite instead, unsaid.
+    $database = null;
+    if (wgi_state_database($state) === 'mysql') {
+        $checked = wgi_database(isset($in['database']) ? $in['database'] : null, $home);
+        if (isset($checked['reason'])) {
+            return wgi_fail($checked['status'], $checked['reason'], $checked['message'], $state);
+        }
+        $database = $checked['settings'];
+    } elseif (isset($in['database'])) {
+        return wgi_fail(400, 'bad-request', '操作の形が正しくありません。', $state);
+    }
+    $settings = wgi_settings((string) wgi_kit_file($kit, 'home/settings.php'), array('editorUrl' => $state['editorUrl'], 'siteUrl' => $state['siteUrl'], 'siteDir' => $state['siteDir']), $database);
     $index = wgi_index((string) wgi_kit_file($kit, 'public/index.php'), $kit['homeMark'], str_repeat('../', $state['home']['up']) . basename($home));
     if ($settings === null || $index === null) {
         return wgi_fail(409, 'kit', wgi_kit_message('broken'), $state);
@@ -1290,17 +1358,30 @@ function wgi_do_configure($in, $kit, $state)
         }
     }
     $passphrase = bin2hex(random_bytes(16));
-    if (!wgi_write_whole($home . '/settings.php', $settings, true) || !wgi_write_whole($home . '/data/first-admin.txt', $passphrase . "\n", true)
+    // With MySQL's password in it, settings.php is its owner's alone on every server (wgi_write_secret);
+    // where 0600 could not be made, the screen says so (settingsOpen).
+    $wroteSettings = $database === null ? wgi_write_whole($home . '/settings.php', $settings, true) : wgi_write_secret($home . '/settings.php', $settings);
+    if (!$wroteSettings || !wgi_write_whole($home . '/data/first-admin.txt', $passphrase . "\n", true)
         || !wgi_write_whole(wgi_dir() . '/index.php', $index)) {
         return wgi_fail(507, 'write', '設定のファイルを書き込めませんでした。「続きから試す」を押してください。', $state);
     }
     $state['configured'] = true;
-    return array(200, array('ok' => true, 'progress' => wgi_progress($state), 'preflight' => 'index.php'), $state);
+    $state['settingsOpen'] = $database !== null && wgi_secret_open($home . '/settings.php');
+    $answer = array('ok' => true, 'progress' => wgi_progress($state), 'preflight' => 'index.php');
+    if ($database !== null) {
+        $answer['settingsOpen'] = $state['settingsOpen'];
+    }
+    return array(200, $answer, $state);
 }
 
-// The kit's settings.php with these values in place of its three empty ones, each exactly once.
-function wgi_settings($template, $values)
-{
+// The kit's settings.php with these values in place of its three empty ones, each exactly once; and
+// MySQL's settings, when given, in place of its "'database' => null," (exactly once too).
+function wgi_settings(
+    $template,
+    $values,
+    #[\SensitiveParameter]
+    $database = null
+) {
     foreach ($values as $key => $value) {
         $empty = "'" . $key . "' => '',";
         if ($template === '' || substr_count($template, $empty) !== 1) {
@@ -1308,7 +1389,161 @@ function wgi_settings($template, $values)
         }
         $template = str_replace($empty, "'" . $key . "' => " . var_export($value, true) . ',', $template);
     }
+    if ($database !== null) {
+        $none = "'database' => null,";
+        if (substr_count($template, $none) !== 1) {
+            return null;
+        }
+        $lines = array();
+        foreach ($database as $key => $value) {
+            $lines[] = '        ' . var_export($key, true) . ' => ' . var_export($value, true) . ',';
+        }
+        $template = str_replace($none, "'database' => array(\n" . implode("\n", $lines) . "\n    ),", $template);
+    }
     return $template;
+}
+
+// What the state says was chosen for the database: "mysql", or "sqlite" (a setting up begun before
+// there was a choice too).
+function wgi_state_database($state)
+{
+    return isset($state['database']) && $state['database'] === 'mysql' ? 'mysql' : 'sqlite';
+}
+
+// Whether this PHP can connect to MySQL or MariaDB.
+function wgi_mysql_driver()
+{
+    return class_exists('PDO') && in_array('mysql', PDO::getAvailableDrivers(), true);
+}
+
+function wgi_db_not_yet()
+{
+    return 'このバージョンの WebGenEngine では、MySQL・MariaDB はまだ使えません。データベースは SQLite を選んでください。';
+}
+
+function wgi_db_no($status, $reason, $message)
+{
+    return array('status' => $status, 'reason' => $reason, 'message' => $message);
+}
+
+// MySQL's settings from the screen (mysql.md §4.1), each field as the server's admin page shows it,
+// then the server itself checked by WebGenEngine's own MysqlDb::installCheck (of the files just
+// checked): ['settings' => …], or why not ['status', 'reason', 'message']. No message says the
+// password; none is the server's own (it names the user and the host).
+function wgi_database(
+    #[\SensitiveParameter]
+    $value,
+    $home
+) {
+    if (!WGE_MYSQL) {
+        return wgi_db_no(409, 'db-not-yet', wgi_db_not_yet());
+    }
+    if (!is_array($value)) {
+        return wgi_db_no(400, 'db-missing', 'データベースの情報を入力してください。');
+    }
+    // The port as a number or its digits: anything else (1e300, true, a list) is refused, never taken for the default.
+    if (isset($value['port']) && !is_string($value['port']) && !is_int($value['port'])) {
+        return wgi_db_no(400, 'db-port', 'ポートは 1〜65535 の数字で入力してください（通常は 3306 のままで構いません）。');
+    }
+    $text = array();
+    foreach (array('host', 'port', 'name', 'user', 'prefix') as $key) {
+        $text[$key] = isset($value[$key]) && (is_string($value[$key]) || is_int($value[$key])) ? trim((string) $value[$key]) : '';
+    }
+    // The password as it was typed: spaces at its ends may be part of it.
+    $password = isset($value['password']) && is_string($value['password']) ? $value['password'] : '';
+    $host = $text['host'];
+    if ($host === '') {
+        return wgi_db_no(400, 'db-host', 'ホスト名を入力してください（サーバーの管理画面に表示されるホスト名です。例: localhost）。');
+    }
+    if (preg_match('/^[A-Za-z0-9._-]+:[0-9]+$/D', $host) === 1) {
+        return wgi_db_no(400, 'db-host', 'ホスト名にはポート番号を付けずに入力し、ポートは「詳細な設定」の「ポート」に入力してください。');
+    }
+    if (strlen($host) > 255 || preg_match('/^[A-Za-z0-9._-]+$/D', $host) !== 1) {
+        return wgi_db_no(400, 'db-host', 'ホスト名に使えない文字が含まれています。サーバーの管理画面に表示されるホスト名を、そのまま入力してください。');
+    }
+    $port = $text['port'] === '' ? 3306 : (preg_match('/^[0-9]{1,5}$/D', $text['port']) === 1 ? (int) $text['port'] : 0);
+    if ($port < 1 || $port > 65535) {
+        return wgi_db_no(400, 'db-port', 'ポートは 1〜65535 の数字で入力してください（通常は 3306 のままで構いません）。');
+    }
+    $names = array('name' => 'データベース名', 'user' => 'ユーザー名');
+    foreach ($names as $key => $words) {
+        if ($text[$key] === '') {
+            return wgi_db_no(400, 'db-' . $key, $words . 'を入力してください。');
+        }
+        // As the server's admin page shows them: no spaces, nothing that would end the connection's settings.
+        if (strlen($text[$key]) > 80 || preg_match('/[\x00-\x20\x7f;`\'"\\\\]/', $text[$key]) === 1) {
+            return wgi_db_no(400, 'db-' . $key, $words . 'に使えない文字が含まれています。サーバーの管理画面に表示される' . $words . 'を、そのまま入力してください。');
+        }
+    }
+    if ($password === '') {
+        return wgi_db_no(400, 'db-password', 'パスワードを入力してください。');
+    }
+    $prefix = $text['prefix'] === '' ? 'wge_' : $text['prefix'];
+    if (preg_match('/^[a-z][a-z0-9]{0,11}_$/D', $prefix) !== 1) {
+        return wgi_db_no(400, 'db-prefix', 'テーブル接頭辞は、英小文字で始まる英小文字と数字（12 文字まで）のあとに「_」を付けて入力してください（例: wge_）。');
+    }
+    $settings = array('driver' => 'mysql', 'host' => $host, 'port' => $port, 'name' => $text['name'], 'user' => $text['user'], 'password' => $password, 'prefix' => $prefix);
+    // Nothing thrown goes out as it is (a message of PDO's names the user and the host).
+    if (!is_file($home . '/packages/server/MysqlDb.php')) {
+        return wgi_db_no(409, 'kit', wgi_kit_message('broken'));
+    }
+    try {
+        require_once $home . '/packages/server/MysqlDb.php';
+        $result = \WebGenEngine\Server\MysqlDb::installCheck($settings);
+    } catch (Throwable $e) {
+        $result = array('ok' => false, 'reason' => 'connect');
+    }
+    if (is_array($result) && isset($result['ok']) && $result['ok'] === true) {
+        return array('settings' => $settings);
+    }
+    return wgi_db_said(is_array($result) ? $result : array(), $prefix);
+}
+
+// What the check of the server found, in words of what happened and what to do (mysql.md §4.1).
+function wgi_db_said($result, $prefix)
+{
+    $reason = isset($result['reason']) && is_string($result['reason']) ? $result['reason'] : 'connect';
+    $code = isset($result['code']) && is_int($result['code']) && $result['code'] > 0 ? '（エラーコード: ' . $result['code'] . '）' : '';
+    $version = wgi_db_version(isset($result['version']) && is_string($result['version']) ? $result['version'] : '');
+    $rights = array('drop' => 'DROP', 'create' => 'CREATE', 'references' => 'REFERENCES', 'alter' => 'ALTER', 'index' => 'INDEX', 'write' => 'INSERT', 'update' => 'UPDATE', 'delete' => 'DELETE');
+    switch ($reason) {
+        case 'no-driver':
+            return wgi_db_no(409, 'db-no-driver', 'このサーバーの PHP には、MySQL に接続する機能（pdo_mysql）がありません。「最初からやり直す」で、データベースに SQLite を選んでください。');
+        case 'settings':
+            return wgi_db_no(400, 'db-settings', 'データベースの情報の形が正しくありません。入力を確認してください。');
+        case 'auth':
+            return wgi_db_no(409, 'db-auth', 'ユーザー名かパスワードが違うか、このユーザーにはそのデータベースを使う権限がありません。サーバーの管理画面で確認してください。');
+        case 'no-database':
+            return wgi_db_no(409, 'db-no-database', 'そのデータベース名のデータベースが見つかりません。サーバーの管理画面に表示されるデータベース名を確認してください。');
+        case 'unreachable':
+            return wgi_db_no(409, 'db-unreachable', 'データベースのサーバーに接続できませんでした。ホスト名とポートが、サーバーの管理画面に表示されるものと同じか確認してください' . $code . '。');
+        case 'mysql5':
+            return wgi_db_no(409, 'db-mysql5', 'このデータベースのバージョン（' . $version . '）は使えません。サーバーの管理画面で MySQL 8 のデータベースを作成してください（ConoHa WING では、データベースのマイグレーションで移行できます）。');
+        case 'old':
+            return wgi_db_no(409, 'db-old', 'このデータベースのバージョン（' . $version . '）は使えません。MySQL 8.0.17 以上か MariaDB 10.5 以上のデータベースを使ってください。');
+        case 'collation':
+            return wgi_db_no(409, 'db-collation', 'このデータベースでは、WebGenEngine が使う照合順序が使えません。サーバー会社に確認してください（詳細: ' . (isset($result['collation']) && is_string($result['collation']) && preg_match('/^[a-z0-9_]{1,64}$/D', $result['collation']) === 1 ? $result['collation'] : 'collation') . '）。');
+        case 'innodb':
+            return wgi_db_no(409, 'db-innodb', 'このデータベースでは、WebGenEngine が使うストレージエンジン（InnoDB）が使えません。サーバー会社に確認してください。');
+        case 'in-use':
+            return wgi_db_no(409, 'db-in-use', 'このデータベースには、テーブル接頭辞「' . $prefix . '」で、すでに WebGenEngine のデータがあります。「詳細な設定」で別のテーブル接頭辞（例: wge2_）を入力するか、別のデータベースを使ってください。');
+        case 'privileges':
+            $step = isset($result['step']) && is_string($result['step']) && isset($rights[$result['step']]) ? $rights[$result['step']] : 'ALL';
+            return wgi_db_no(409, 'db-privileges', 'このユーザーには、テーブルの作成・変更・削除などの権限が足りません。サーバーの管理画面で、このユーザーにデータベースのすべての権限を付与してください（詳細: ' . $step . '）。');
+        case 'query':
+            return wgi_db_no(409, 'db-query', 'データベースの確認の途中でエラーになりました。このユーザーの権限を確認してください' . $code . '。');
+        default:
+            return wgi_db_no(409, 'db-connect', 'データベースに接続できませんでした。入力を確認し、続くときはサーバー会社に確認してください' . $code . '。');
+    }
+}
+
+// A server's version as the screen says it: "MySQL 5.7", "MariaDB 10.4"; never the rest of what it says.
+function wgi_db_version($said)
+{
+    if (preg_match('/([0-9]{1,3})\.([0-9]{1,3})/', $said, $m) !== 1) {
+        return '不明';
+    }
+    return (stripos($said, 'mariadb') !== false ? 'MariaDB ' : 'MySQL ') . (int) $m[1] . '.' . (int) $m[2];
 }
 
 // The kit's index.php with the way to WebGenEngine's folder in place of the mark, exactly once.
@@ -1347,7 +1582,7 @@ function wgi_do_activate($in, $kit, $state)
     }
     $deleted = @unlink(__FILE__);
     return array(200, array('ok' => true, 'done' => true, 'passphrase' => $passphrase, 'setup' => 'editor/setup.html', 'ping' => 'api/setup',
-        'selfDeleted' => $deleted, 'inside' => $state['home']['inside']), null);
+        'selfDeleted' => $deleted, 'inside' => $state['home']['inside'], 'settingsOpen' => !empty($state['settingsOpen'])), null);
 }
 
 function wgi_do_reset($in, $kit, $state)
@@ -1376,6 +1611,8 @@ function wgi_page()
 <style nonce="@NONCE@">
 :root { --bg: #f6f7f9; --fg: #1f2328; --muted: #57606a; --line: #d7dbe0; --accent: #0b57d0; --ok: #1a7f37; --warn: #8a5a00; --ng: #c62828; }
 * { box-sizing: border-box; }
+/* Whatever has the hidden attribute is not shown, whatever its own rule says (label is display: block). */
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.7 system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", Meiryo, sans-serif; }
 header { display: flex; gap: 12px; align-items: baseline; padding: 10px 20px; background: #fff; border-bottom: 1px solid var(--line); }
 header span { color: var(--muted); }
@@ -1416,7 +1653,9 @@ legend { font-weight: 600; padding: 0; }
 .choice input { margin-top: 3px; width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
 .choice span { word-break: break-all; }
 .sub-label { font-weight: 600; margin-top: 10px; }
-input[type="text"], input[type="url"] { font: inherit; width: 100%; padding: 8px 10px; border: 1px solid #8c939c; border-radius: 6px; margin-top: 4px; }
+input[type="text"], input[type="url"], input[type="password"] { font: inherit; width: 100%; padding: 8px 10px; border: 1px solid #8c939c; border-radius: 6px; margin-top: 4px; }
+.guide dt { font-weight: 600; margin-top: 10px; }
+.guide dd { margin: 2px 0 0; }
 .hint { color: var(--muted); font-size: 14px; }
 .field-error { color: var(--ng); font-size: 14px; }
 .tasks { list-style: none; padding: 0; margin: 12px 0; }
@@ -1504,6 +1743,12 @@ summary { cursor: pointer; color: var(--accent); }
       <label for="site-url">公開サイトのアドレス</label>
       <input type="url" id="site-url" inputmode="url" autocomplete="off" spellcheck="false" aria-describedby="site-url-hint" required>
       <p class="hint" id="site-url-hint">例: https://example.com/ 。選んだフォルダが表示されるアドレスです。</p>
+      <fieldset id="db-choice" hidden>
+        <legend>データベース</legend>
+        <label class="choice"><input type="radio" name="database" value="sqlite" id="db-sqlite" checked><span>SQLite（このサーバーの中のファイルに保存します。準備は不要です）</span></label>
+        <label class="choice"><input type="radio" name="database" value="mysql" id="db-mysql" aria-describedby="db-mysql-note"><span>MySQL・MariaDB（サーバーの管理画面で作成したデータベースに保存します）</span></label>
+        <p class="hint" id="db-mysql-note" hidden>このサーバーの PHP には、MySQL に接続する機能（pdo_mysql）がないため選べません。</p>
+      </fieldset>
       <p class="field-error" id="site-error" role="alert"></p>
       <div class="actions"><button type="submit" class="primary" id="site-go">設置を始める</button></div>
     </form>
@@ -1518,6 +1763,47 @@ summary { cursor: pointer; color: var(--accent); }
       <li id="t-configure">設定を書き込み</li>
       <li id="t-activate">編集画面に切り替え</li>
     </ol>
+    <form id="db-form" novalidate hidden aria-labelledby="h-db">
+      <h2 id="h-db" tabindex="-1">データベースの設定</h2>
+      <p>サーバーの管理画面で作成した MySQL（または MariaDB）のデータベースに接続します。まだの場合は、先に管理画面でデータベースとユーザーを作成し、ユーザーにそのデータベースのすべての権限を付与してください。</p>
+      <details>
+        <summary>サーバー会社ごとの作成の手順</summary>
+        <dl class="guide">
+          <dt>エックスサーバー・シン・レンタルサーバー</dt>
+          <dd>サーバーパネルの「MySQL設定」で、データベースの追加、ユーザーの追加、ユーザーへのアクセス権の付与を順に行います。ホスト名は localhost です。<a href="https://www.xserver.ne.jp/manual/man_db_setting.php" target="_blank" rel="noopener noreferrer">エックスサーバーのマニュアル</a>・<a href="https://www.shin-server.jp/support/manual/man_db_setting.php" target="_blank" rel="noopener noreferrer">シン・レンタルサーバーのマニュアル</a></dd>
+          <dt>ConoHa WING</dt>
+          <dd>コントロールパネルの「サイト管理」→「データベース」でデータベースを作成し、ユーザーを作成するときに接続するデータベースを選びます。ホスト名は mysqlXXX.conoha.ne.jp の形です。MySQL 5.7 のデータベースは使えないため、データベースのマイグレーションで MySQL 8 に移行してください。<a href="https://support.conoha.jp/w/createdatabase/" target="_blank" rel="noopener noreferrer">データベースの作成</a>・<a href="https://support.conoha.jp/w/createdatabaseuser/" target="_blank" rel="noopener noreferrer">ユーザーの作成</a>・<a href="https://support.conoha.jp/w/databasemigration/" target="_blank" rel="noopener noreferrer">マイグレーション</a></dd>
+          <dt>ロリポップ！</dt>
+          <dd>ユーザー専用ページの「データベース」で作成します。ユーザーはデータベースと一緒に作成されます。ホスト名は mysqlNNN.phy.lolipop.lan の形です。<a href="https://lolipop.jp/manual/blog/wordpress/" target="_blank" rel="noopener noreferrer">作成の手順（WordPress の設置方法の中）</a></dd>
+          <dt>さくらのレンタルサーバ</dt>
+          <dd>コントロールパネルの「Webサイト/データ」→「データベース」→「新規追加」で作成します。ユーザーはデータベースごとに作成されます。ホスト名は mysql80.（アカウント名）.sakura.ne.jp の形です。<a href="https://help.sakura.ad.jp/rs/2190/" target="_blank" rel="noopener noreferrer">さくらのサポート</a></dd>
+          <dt>mixhost</dt>
+          <dd>cPanel の「MySQLデータベースウィザード」で、データベース、ユーザー、権限の順に設定します。ホスト名は localhost です。<a href="https://help.mixhost.jp/articles/115003742232" target="_blank" rel="noopener noreferrer">データベースの仕様</a></dd>
+          <dt>そのほかのサーバー</dt>
+          <dd>MySQL 8.0.17 以上か MariaDB 10.5 以上のデータベースを作成し、ユーザーにそのデータベースのすべての権限を付与してください。</dd>
+        </dl>
+      </details>
+      <label for="db-host">ホスト名</label>
+      <input type="text" id="db-host" value="localhost" autocomplete="off" spellcheck="false" aria-describedby="db-host-hint">
+      <p class="hint" id="db-host-hint">サーバーの管理画面に表示されるホスト名です。</p>
+      <label for="db-name">データベース名</label>
+      <input type="text" id="db-name" autocomplete="off" spellcheck="false">
+      <label for="db-user">ユーザー名</label>
+      <input type="text" id="db-user" autocomplete="off" spellcheck="false">
+      <label for="db-password">パスワード</label>
+      <input type="password" id="db-password" autocomplete="off">
+      <details id="db-more">
+        <summary>詳細な設定（ポート・テーブル接頭辞）</summary>
+        <label for="db-port">ポート</label>
+        <input type="text" id="db-port" value="3306" inputmode="numeric" autocomplete="off" aria-describedby="db-port-hint">
+        <p class="hint" id="db-port-hint">通常は 3306 のままで構いません。</p>
+        <label for="db-prefix">テーブル接頭辞</label>
+        <input type="text" id="db-prefix" value="wge_" autocomplete="off" spellcheck="false" aria-describedby="db-prefix-hint">
+        <p class="hint" id="db-prefix-hint">1 つのデータベースをほかのソフトと共有するときに、テーブル名が重ならないよう先頭に付けます（例: wge_）。</p>
+      </details>
+      <p class="field-error" id="db-error" role="alert"></p>
+      <div class="actions"><button type="submit" class="primary" id="db-go">接続を確認して続ける</button></div>
+    </form>
     <div id="install-problem" class="problem" hidden>
       <p id="install-message"></p>
       <div class="actions">
@@ -1718,6 +2004,12 @@ summary { cursor: pointer; color: var(--accent); }
       box.append(label);
     }
     if (!state.siteDefault) $('site-other').checked = state.sites.length === 0;
+    // MySQL or MariaDB: only where this installer may offer it, and this PHP can connect to one.
+    const mysql = state.mysql || {};
+    $('db-choice').hidden = !mysql.ready;
+    $('db-mysql').disabled = !mysql.driver;
+    $('db-mysql-note').hidden = !mysql.ready || !!mysql.driver;
+    if (!mysql.ready || !mysql.driver) $('db-sqlite').checked = true;
     togglePath();
     if (!$('site-url').value) {
       if (state.siteInFolder) $('site-url').value = `${location.origin}/`;
@@ -1746,7 +2038,8 @@ summary { cursor: pointer; color: var(--accent); }
     $('site-go').disabled = true;
     status('準備しています…');
     const site = picked.value === 'other' ? { path: $('site-path').value.trim() } : { id: picked.value };
-    const res = await post({ do: 'site', editorUrl: location.origin + folder, siteUrl: $('site-url').value.trim(), site });
+    const database = $('db-mysql').checked && !$('db-choice').hidden ? 'mysql' : 'sqlite';
+    const res = await post({ do: 'site', editorUrl: location.origin + folder, siteUrl: $('site-url').value.trim(), site, database });
     setBusy(false);
     $('site-go').disabled = false;
     if (!res.ok) {
@@ -1782,6 +2075,7 @@ summary { cursor: pointer; color: var(--accent); }
     if (busy) return;
     setBusy(true);
     $('install-problem').hidden = true;
+    $('db-form').hidden = true;
     $('install-where').textContent = `公開サイト: ${p.siteUrl}（${p.site}）。WebGenEngine のフォルダは${p.inside ? 'この編集画面のフォルダの中に置き、ブラウザから読み取れないことを確認します。' : '公開フォルダの外に置きます（ほかのサイトの公開フォルダの中に当たる場合も、.htaccess で読み取りを禁止しています）。'}`;
     try { await steps(p); } finally { setBusy(false); }
   }
@@ -1833,12 +2127,63 @@ summary { cursor: pointer; color: var(--accent); }
       task('extract', 'done');
     }
     if (p.stage !== 'activate') {
+      // MySQL's settings are asked for here every time: they are never kept on the server but in
+      // settings.php, written once the server has checked them (mysql.md §4.1).
+      if (p.database === 'mysql') { askDatabase(); return; }
       task('configure', 'doing');
       status('設定を書き込んでいます…');
       const res = await post({ do: 'configure' });
       if (!res.ok) { task('configure', 'failed'); problem(res.message); return; }
       task('configure', 'done');
     }
+    await activate();
+  }
+
+  function askDatabase() {
+    task('configure', 'doing');
+    status('');
+    $('db-error').textContent = '';
+    $('db-form').hidden = false;
+    $('h-db').focus();
+  }
+
+  // The fields a refusal is about, to go back to.
+  const dbFields = { 'db-host': 'db-host', 'db-unreachable': 'db-host', 'db-port': 'db-port', 'db-name': 'db-name', 'db-no-database': 'db-name', 'db-user': 'db-user', 'db-auth': 'db-user', 'db-password': 'db-password', 'db-prefix': 'db-prefix', 'db-in-use': 'db-prefix' };
+  $('db-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    $('db-error').textContent = '';
+    for (const [id, words] of [['db-host', 'ホスト名'], ['db-name', 'データベース名'], ['db-user', 'ユーザー名'], ['db-password', 'パスワード']]) {
+      if (!$(id).value.trim()) { $('db-error').textContent = `${words}を入力してください。`; $(id).focus(); return; }
+    }
+    setBusy(true);
+    $('db-go').disabled = true;
+    status('データベースに接続して確認しています…');
+    const database = { host: $('db-host').value.trim(), port: $('db-port').value.trim(), name: $('db-name').value.trim(), user: $('db-user').value.trim(), password: $('db-password').value, prefix: $('db-prefix').value.trim() };
+    const res = await post({ do: 'configure', database });
+    $('db-go').disabled = false;
+    if (!res.ok) {
+      setBusy(false);
+      status('');
+      if (String(res.reason || '').startsWith('db-')) {
+        $('db-error').textContent = res.message || '接続できませんでした。';
+        const at = dbFields[res.reason];
+        if (at === 'db-port' || at === 'db-prefix') $('db-more').open = true;
+        if (at) $(at).focus();
+        return;
+      }
+      $('db-form').hidden = true;
+      task('configure', 'failed');
+      problem(res.message);
+      return;
+    }
+    $('db-password').value = '';
+    $('db-form').hidden = true;
+    task('configure', 'done');
+    try { await activate(); } finally { setBusy(false); }
+  });
+
+  async function activate() {
     task('activate', 'doing');
     status('編集画面に切り替えています…');
     let seen = 0;
@@ -1867,6 +2212,7 @@ summary { cursor: pointer; color: var(--accent); }
     $('to-setup').href = folder + res.setup;
     const notes = [];
     notes.push(res.selfDeleted ? 'インストーラーのファイルは削除しました。' : 'インストーラーのファイルを削除できませんでした。FTP で削除してください（このままでも、編集画面の設定で動かないようになっています）。');
+    if (res.settingsOpen) notes.push('WebGenEngine のフォルダの settings.php（データベースのパスワードが書かれています）を、持ち主だけが読める状態にできませんでした。FTP で settings.php の権限（パーミッション）を 600 に変更してください。');
     let answers = false;
     try {
       const ping = await fetch(folder + res.ping, { cache: 'no-store' });
@@ -1898,6 +2244,7 @@ summary { cursor: pointer; color: var(--accent); }
     const res = await post({ do: 'reset' });
     if (!res.ok) { status(res.message || 'やり直せませんでした。', 'error'); return; }
     $('site-url').value = '';
+    $('db-password').value = '';
     load();
   });
 
