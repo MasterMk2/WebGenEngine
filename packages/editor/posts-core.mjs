@@ -33,6 +33,20 @@ export function unsavedWords(paths) {
   return `公開しましたが、サーバーに書き込めなかったファイルがあります（${paths[0]}${more}）。サイトでは前のファイルのままです。サーバーの空き容量を確認してから、もう一度公開してください。`;
 }
 
+/** Said after a page is published, its publishing taken back or taken off the site (requirements §3.3, editor-ux.md §6). */
+export const SHOWN_LATER = 'サイトの表示が変わるまで、数分かかることがあります';
+
+/**
+ * `text` (a publish's or an unpublish's result) with SHOWN_LATER after it, on a server (`server`):
+ * a rental server's cache in front of the site keeps the page as it was for some minutes (Xserver
+ * 2, Shin 5). Said on every server, as the editor cannot tell whether one has a cache there; not on
+ * the editor alone, which publishes to no site. A text ending with "。" gets one after it too.
+ */
+export function shownLater(text, server = true) {
+  if (!server || text === '' || text.includes(SHOWN_LATER)) return text;
+  return text.endsWith('。') ? `${text}${SHOWN_LATER}。` : `${text}。${SHOWN_LATER}`;
+}
+
 /** Today's date in the given time zone, as YYYY-MM-DD. */
 export function today(now = new Date(), timeZone = 'Asia/Tokyo') {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now).map((p) => [p.type, p.value]));

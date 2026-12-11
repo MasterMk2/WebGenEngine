@@ -7,6 +7,7 @@
 
 import { askButton, barWords, cleanText, countChanges, foldDiff, lineDiff, markOf, MAX_TEXT, offersAsk, ownToSee, REFUSED, reviewsAnswered, waiting } from './review-core.mjs';
 import { call, said } from './session.mjs';
+import { shownLater } from './posts-core.mjs';
 
 const clock = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const when = (at) => (typeof at === 'number' ? clock.format(at) : '');
@@ -206,7 +207,8 @@ export function reviewList(deps) {
       }
       d.close();
       await deps.refresh();
-      deps.status(`「${title}」を公開しました。`, 'ok', { label: '公開を取り消す', run: () => undoPublish(review.page, title, res.version.id) });
+      // The site may show it only some minutes later (a cache in front, requirements §3.3).
+      deps.status(shownLater(`「${title}」を公開しました。`), 'ok', { label: '公開を取り消す', run: () => undoPublish(review.page, title, res.version.id) });
     });
     const send = async () => {
       const text = cleanText(reason.value, true);
@@ -249,7 +251,7 @@ export function reviewList(deps) {
   async function undoPublish(page, title, versionId) {
     const res = await deps.call(`/pages/${page}/undo-publish`, { versionId });
     await deps.refresh();
-    deps.status(res.ok ? `「${title}」の公開を取り消しました。` : said(res, 'ほかの版が公開されたため、取り消せませんでした。エディタの履歴から復元してください。'), res.ok ? '' : 'error');
+    deps.status(res.ok ? shownLater(`「${title}」の公開を取り消しました。`) : said(res, 'ほかの版が公開されたため、取り消せませんでした。エディタの履歴から復元してください。'), res.ok ? '' : 'error');
   }
 
   return { show };

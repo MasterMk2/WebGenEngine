@@ -3,7 +3,7 @@
 // and restore it. Needs the save API (packages/server); the editor opens a page with
 // index.html#p=<id>.
 
-import { addressShown, cleanTitle, dateLabel, foldersOf, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, mayBeAdmin, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, pageIdFor, pairPages, partLang, postsInLayout, postTemplate, readAddress, today, translationPath } from './posts-core.mjs';
+import { addressShown, cleanTitle, dateLabel, foldersOf, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, mayBeAdmin, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, pageIdFor, pairPages, partLang, postsInLayout, postTemplate, readAddress, shownLater, today, translationPath } from './posts-core.mjs';
 import { createEntries } from './entries.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { markScheduled, showOperations } from './operations-ui.mjs';
@@ -607,7 +607,8 @@ async function unpublish(page) {
   }
   const res = await call(`/pages/${page.id}/undo-publish`, { versionId: live.id, unpublish: true });
   await refresh();
-  if (res.ok) status(`「${page.title}」を非公開にしました。下書きとして一覧にあります。`);
+  // The site may show it only some minutes later (a cache in front, requirements §3.3).
+  if (res.ok) status(shownLater(`「${page.title}」を非公開にしました。下書きとして一覧にあります。`));
   else status(res.reason === 'not-live' ? 'ほかの人が公開し直したため、非公開にできませんでした。もう一度押してください。' : said(res, '非公開にできませんでした。もう一度押してください。'), 'error');
 }
 
