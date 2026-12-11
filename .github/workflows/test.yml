@@ -108,6 +108,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-sql-portable.php
       - name: MySQL layer tests without a server (the reading as strings, every table and statement read)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-db.php
+      - name: Installer's database step without a server (the switch, the fields, the refusals)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-installer-db.php
       - name: Entries parse
         run: php -l packages/server/trusted-front.php && php -l packages/server/router.php && php -l packages/server/standalone-entry.php && php -l tools/build-rental.php && php -l tools/build-installer.php && php -l tools/installer.php && php -l tools/build-update.php
 
@@ -146,7 +148,8 @@ jobs:
           extensions: mbstring, pdo_sqlite, pdo_mysql, dom, xmlreader, openssl, sodium, curl
           coverage: none
           ini-values: opcache.jit=disable, opcache.jit_buffer_size=0
-      # The layer's tests, then the tests that run on both (their data in MySQL through
+      # The layer's tests and the installer's database step (mysql.md §4.1, against this server), then
+      # the tests that run on both (their data in MySQL through
       # test-db-open.php; mysql.md §6, 5), the small ones first: one step, every file run, the
       # failures told at the end. Each file says how long it took, and what of SQLite's own it skipped.
       - name: MySQL layer tests, and the tests on both, on ${{ matrix.db }}
@@ -154,7 +157,7 @@ jobs:
           WGE_TEST_MYSQL: '{"host": "127.0.0.1", "port": 3306, "name": "wge_test", "user": "root", "password": "ci-only-password"}'
         run: |
           status=0
-          for test in test-db.php test-notfound.php test-redirects.php test-media.php test-taxonomy.php test-wp-import.php test-standalone.php test.php; do
+          for test in test-db.php test-installer-db.php test-notfound.php test-redirects.php test-media.php test-taxonomy.php test-wp-import.php test-standalone.php test.php; do
             started=$(date +%s)
             php -d error_reporting=-1 -d display_errors=1 "packages/server/$test" || { status=1; echo "FAILED: $test"; }
             echo "$test: $(( $(date +%s) - started )) s"
