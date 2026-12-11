@@ -32,6 +32,10 @@ thrown away, against the WordPress at --base only (any other request is refused 
     job gives a bounded number of frames.
   - the review's fifth round: a page whose head a plugin closes early in wp_head (an element of the body
     at priority -100) is still measured: the start meta comes first (--phase cleanup).
+  - --phase wge (--seed <seed.json>): the export WGE's import is tried with (wge-import.sh), from the site
+    with the test plugin's own words and links off: Contact Form 7's block put by the block editor, an ACF
+    item saved again through its edit screen, the requests' times and memory, the pages measured drawn as
+    a visitor sees them (out/originals/). Writes out/export.zip and out/results-wge.json.
 
 Usage: python -B -P e2e.py --base http://127.0.0.1:8792 --secrets <secrets.json> --out <folder> --mode latest
 (-B: Python writes no bytecode beside the tests.)
@@ -243,6 +247,155 @@ def login(page, base, user, password):
     page.wait_for_load_state('load')
 
 
+CF7_BLOCK = """async ([id, hash, title]) => {
+  const ready = () => window.wp?.data && window.wp?.blocks?.getBlockType?.('contact-form-7/contact-form-selector');
+  for (let i = 0; i < 120 && !ready(); i++) await new Promise((r) => setTimeout(r, 500));
+  const type = window.wp.blocks.getBlockType('contact-form-7/contact-form-selector');
+  if (!type) return { error: 'no block type contact-form-7/contact-form-selector' };
+  const defs = type.attributes;
+  const attrs = {};
+  if ('id' in defs) attrs.id = id;
+  if ('hash' in defs) attrs.hash = hash;
+  if ('title' in defs) attrs.title = title;
+  window.wp.data.dispatch('core/block-editor').insertBlocks(window.wp.blocks.createBlock('contact-form-7/contact-form-selector', attrs));
+  await window.wp.data.dispatch('core/editor').savePost();
+  for (let i = 0; i < 120 && (window.wp.data.select('core/editor').isSavingPost() || window.wp.data.select('core/edit-post').isSavingMetaBoxes()); i++) await new Promise((r) => setTimeout(r, 500));
+  return { attributes: Object.fromEntries(Object.entries(defs).map(([k, v]) => [k, { type: v.type ?? null, default: v.default ?? null }])), given: attrs };
+}"""
+
+SAVE_AGAIN = """async () => {
+  for (let i = 0; i < 120 && !(window.wp?.data?.select('core/editor')?.getCurrentPostId?.()); i++) await new Promise((r) => setTimeout(r, 500));
+  await new Promise((r) => setTimeout(r, 1500));
+  const boxes = window.wp.data.select('core/edit-post').hasMetaBoxes?.() ?? null;
+  await window.wp.data.dispatch('core/editor').savePost();
+  for (let i = 0; i < 120 && (window.wp.data.select('core/editor').isSavingPost() || window.wp.data.select('core/edit-post').isSavingMetaBoxes()); i++) await new Promise((r) => setTimeout(r, 500));
+  return { metaBoxes: boxes };
+}"""
+
+
+def wge_phase(a, base):
+    """The export WGE's import is tried with (wge-import.sh), from a quiet site (the test plugin's own words
+    and links off): Contact Form 7's block put in a page with the block editor, an ACF item saved again
+    through its edit screen, the export through the screen with its requests' times and memory recorded,
+    and the WordPress pages measured, drawn as a visitor sees them at 1280px and 375px (originals/)."""
+    import zipfile
+    secrets = json.loads(Path(a.secrets).read_text(encoding='utf-8'))
+    seed = json.loads(Path(a.seed).read_text(encoding='utf-8')) if a.seed else {}
+    out = Path(a.out)
+    (out / 'originals').mkdir(parents=True, exist_ok=True)
+    ajax = f'{base}/wp-admin/admin-ajax.php'
+    failures = []
+    results = {'mode': a.mode, 'phase': 'wge', 'outside': []}
+
+    def check(ok, what):
+        if not ok:
+            failures.append(what)
+
+    def keep_in(context):
+        context.set_default_timeout(120000)
+        context.set_default_navigation_timeout(120000)
+
+        def route(r):
+            if r.request.url == base or r.request.url.startswith(base + '/'):
+                r.continue_()
+            else:
+                results['outside'].append(r.request.url)
+                r.abort()
+        context.route('**/*', route)
+
+    with sync_playwright() as p:
+        browser = launch(p)
+        admin = browser.new_context(viewport={'width': 1400, 'height': 1000}, accept_downloads=True)
+        keep_in(admin)
+        page = admin.new_page()
+        login(page, base, secrets['user'], secrets['password'])
+        test = lambda **form: admin.request.post(ajax, form={'action': 'wge_test', **form}).json()
+        test(do='quiet', on='1')
+        # The large site's run (run-wp.sh latest <more posts>) is for the export's times and memory alone.
+        small = int(seed.get('more') or 0) == 0
+        results['more'] = int(seed.get('more') or 0)
+
+        # Contact Form 7's block, put by the block editor (its own save writes the markup).
+        if small and seed.get('inquiry') and seed.get('formAll'):
+            page.goto(f'{base}/wp-admin/post.php?post={seed["inquiry"]}&action=edit')
+            put = page.evaluate(CF7_BLOCK, [seed['formAll'], seed.get('formAllHash', ''), '全部の欄のフォーム'])
+            saved = test(do='content', id=str(seed['inquiry']))['content'] or ''
+            results['cf7_block'] = {**put, 'saved': saved}
+            check('<!-- wp:contact-form-7/contact-form-selector' in saved, f'the block editor saved the form\'s block: {json.dumps(put, ensure_ascii=False)[:300]} {saved[-400:]}')
+
+        # An ACF item saved again through its edit screen: its values as the screen writes them.
+        if small and seed.get('products'):
+            pid = seed['products'][0]
+            before = test(do='meta', id=str(pid))['meta']
+            page.goto(f'{base}/wp-admin/post.php?post={pid}&action=edit')
+            again = page.evaluate(SAVE_AGAIN)
+            after = test(do='meta', id=str(pid))['meta']
+            results['acf_saved'] = {'metaBoxes': again.get('metaBoxes'), 'before': before, 'after': after,
+                                    'changed': {k: [before.get(k), after.get(k)] for k in sorted(set(before) | set(after)) if before.get(k) != after.get(k)}}
+            check(again.get('metaBoxes') is not False and len(after) >= len(before), f'the item saved again through its edit screen: {json.dumps(results["acf_saved"], ensure_ascii=False)[:400]}')
+
+        # The export through the screen, its requests recorded.
+        test(do='record', on='1')
+        steps = []
+
+        def finished(req):
+            if req.url == ajax and req.method == 'POST' and 'name="do"\r\n\r\nstep' in (req.post_data or ''):
+                t = req.timing
+                steps.append(round(t['responseEnd'] - t['requestStart']) if t['responseEnd'] > 0 else -1)
+        page.on('requestfinished', finished)
+        page.goto(f'{base}/wp-admin/tools.php?page=wge-exporter')
+        started = time.time()
+        page.click('#wge-start')
+        page.wait_for_function("!document.getElementById('wge-result').hidden || document.getElementById('wge-progress').textContent.startsWith('エクスポートできませんでした')", timeout=20 * 60 * 1000)
+        results['seconds'] = round(time.time() - started, 1)
+        results['steps_ms'] = steps
+        progress = page.inner_text('#wge-progress')
+        check(not progress.startswith('エクスポートできませんでした'), f'the export: {progress}')
+        zip_path = out / 'export.zip'
+        if not progress.startswith('エクスポートできませんでした'):
+            with page.expect_download() as d:
+                page.click('#wge-download button')
+            d.value.save_as(zip_path)
+        results['requests'] = test(do='requests')['requests']
+        test(do='record', on='')
+        reqs = results['requests']
+        results['request_most'] = {
+            'ms': max((r['ms'] for r in reqs if r['do'] != 'download'), default=0),
+            'download_ms': max((r['ms'] for r in reqs if r['do'] == 'download'), default=0),
+            'peak_mb': round(max((r['peak'] for r in reqs), default=0) / 1048576, 1),
+            'memory_limit': sorted({r['memory'] for r in reqs}),
+            'max_execution_time': sorted({r['time'] for r in reqs}),
+            'count': len(reqs),
+        }
+
+        # The pages measured, as a visitor sees them (the originals to set beside the converted ones).
+        if small and zip_path.exists():
+            with zipfile.ZipFile(zip_path) as z:
+                manifest = json.loads(z.read('manifest.json'))
+            results['measured'] = [{k: m.get(k) for k in ('page', 'width', 'ok', 'url')} for m in manifest.get('measured', [])]
+            visitor = browser.new_context()
+            keep_in(visitor)
+            shot = visitor.new_page()
+            for m in manifest.get('measured', []):
+                if not m.get('url'):
+                    continue
+                shot.set_viewport_size({'width': int(m['width']), 'height': 812 if int(m['width']) < 600 else 800})
+                shot.goto(m['url'])
+                shot.wait_for_load_state('load')
+                shot.evaluate('document.fonts ? document.fonts.ready.then(() => true) : true')
+                shot.wait_for_timeout(500)
+                shot.screenshot(path=str(out / 'originals' / f'{m["page"]}-{m["width"]}.png'), full_page=True)
+            visitor.close()
+        test(do='quiet', on='')
+        browser.close()
+
+    results['outside'] = sorted(set(results['outside']))
+    results['failures'] = failures
+    (out / 'results-wge.json').write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding='utf-8')
+    print(json.dumps({k: results.get(k) for k in ('seconds', 'request_most', 'failures')}, ensure_ascii=False, indent=1))
+    return 1 if failures else 0
+
+
 def cleanup_phase(a, base):
     """No job folder is left after an export that failed or a tab closed in the middle; opening the screen
     removes an old job and schedules the clean-up again (run-wp.sh made the old job, unscheduled WP-Cron and
@@ -407,11 +560,14 @@ def main():
     ap.add_argument('--mode', default='latest')
     ap.add_argument('--alt', default='')
     ap.add_argument('--phase', default='main')
+    ap.add_argument('--seed', default='')
     a = ap.parse_args()
     base = a.base.rstrip('/')
     alt = a.alt.rstrip('/')
     if a.phase == 'cleanup':
         return cleanup_phase(a, base)
+    if a.phase == 'wge':
+        return wge_phase(a, base)
     secrets = json.loads(Path(a.secrets).read_text(encoding='utf-8'))
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -624,7 +780,7 @@ def main():
                                   ('list-1280', ['excerpt'])):
                     check(all(w in marks.get(key, []) for w in want), f'{key}: marks {marks.get(key)}, wanted {want}')
                 if a.mode == 'latest':
-                    check(summary['plugins'] == {'yoast': True, 'cf7': True, 'acf': True}, f'the plugins\' data: {summary["plugins"]}')
+                    check(summary['plugins'] == {'yoast': True, 'aioseo': False, 'cf7': True, 'acf': True}, f'the plugins\' data: {summary["plugins"]}')
                     check('お問い合わせ' in (summary['forms'] or []), f'the forms: {summary["forms"]}')
                     check('商品の情報' in (summary['groups'] or []), f'the field groups: {summary["groups"]}')
 

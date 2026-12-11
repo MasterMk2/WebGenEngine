@@ -17,7 +17,7 @@ WordPress のサイトを WebGenEngine に移すための zip ファイルをエ
 * 本文: WordPress のエクスポートファイル（WXR）。記事が多いサイトでは複数に分けます
 * テーマの見た目: 代表的なページ（トップページ・投稿・固定ページ・一覧ページ）を管理画面の中で開き、幅 1280px と 375px で測った結果
 * サイトの設定・メニュー・ウィジェット
-* 主要プラグインのデータ（有効なときだけ）: Yoast SEO・Contact Form 7・Advanced Custom Fields
+* 主要プラグインのデータ（有効なときだけ）: Yoast SEO・All in One SEO・Contact Form 7・Advanced Custom Fields
 
 作成した zip は、WebGenEngine の「WordPress からインポート」で読み込みます。
 
