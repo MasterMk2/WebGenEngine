@@ -86,6 +86,18 @@ final class Backups
     private const PARTIAL = '.partial';
     /** A backup's tables as rows (format "jsonl"): <id>/tables/<table>.jsonl. */
     private const TABLES = 'tables';
+    /** A row's line in those files, at most (a page's source is 2 MB at most, escaped a few times over). */
+    public const MAX_LINE = 16_777_216;
+    /** The problems said of such files, at most. */
+    private const MAX_PROBLEMS = 100;
+    /**
+     * Tables --db-export leaves out: those of the moment, which a move does not need (sessions and
+     * their own, the attempts at signing in, the nonces and tickets, the passkeys' challenges and
+     * their key, the browsers people signed in from, this server's own check of its files). The
+     * people, their second step's secrets, recovery codes and passkeys are written: they sign in
+     * after the move as before (docs/design/mysql.md §4.2).
+     */
+    public const EXPORT_SKIPPED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'view_tickets', 'passkey_challenges', 'passkey_secrets', 'login_devices', 'integrity_state'];
     /**
      * The operator's files of the data folder, and its plugins' folder (never first-admin.txt, the
      * audit log, keys); the forms' rules beside them (rules.md), copied and, as these, never put back.
@@ -263,7 +275,7 @@ final class Backups
             if ($this->format() === 'jsonl') {
                 $rows = self::writeTables($this->db, $dir . '/' . self::TABLES, self::NOT_COPIED);
                 $counts = $rows['tables'];
-                $form = ['format' => 'jsonl', 'sha256' => $rows['sha256'], 'ledger' => $rows['ledger']];
+                $form = ['format' => 'jsonl', 'sha256' => $rows['sha256']];
             } else {
                 [$counts, $journal] = $this->copyDatabase($dir . '/wge.sqlite');
                 $form = ['journalMode' => $journal, 'sqlite' => (string) $this->db->query('SELECT sqlite_version()')->fetchColumn()];
@@ -438,12 +450,10 @@ final class Backups
                         continue;
                     }
                     if (!$inMain) {
-                        // Made as the backup has it (and its indexes), in this database.
-                        $q = $this->db->prepare("SELECT sql FROM wgebk.sqlite_master WHERE tbl_name = ? AND sql IS NOT NULL ORDER BY type DESC");
-                        $q->execute([$table]);
-                        foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $sql) {
-                            $this->db->exec((string) $sql);
-                        }
+                        // Made as this version makes it (its indexes and columns too), in this
+                        // database: never by the backup's own statements, which a file put in the
+                        // data folder would have run (a trigger, a VACUUM INTO a script).
+                        self::makeTable($this->db, $table);
                     }
                     $this->db->exec('DELETE FROM main.' . self::quote($table));
                     if ($inCopy) {
@@ -554,15 +564,29 @@ final class Backups
                 usort($keys, static fn (array $a, array $b): int => (int) $a['pk'] <=> (int) $b['pk']);
                 $order = $keys === [] ? 'rowid' : implode(', ', array_map(static fn (array $c): string => self::quote((string) $c['name']), $keys));
                 $columns = implode(', ', array_map(static fn (array $c): string => self::quote((string) $c['name']), $info));
-                $out = fopen($dir . '/' . $table . '.jsonl', 'wb');
+                // A file made new ("x": never one put there before, nor a link followed).
+                $out = fopen($dir . '/' . $table . '.jsonl', 'xb');
                 $hash = hash_init('sha256');
                 $n = 0;
-                $q = $db->query('SELECT ' . $columns . ' FROM ' . self::quote($table) . ' ORDER BY ' . $order);
-                while (($row = $q->fetch(PDO::FETCH_ASSOC)) !== false) {
-                    $line = json_encode(array_map(static fn (mixed $v): mixed => is_string($v) && !mb_check_encoding($v, 'UTF-8') ? ['b64' => base64_encode($v)] : $v, $row), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
-                    fwrite($out, $line);
-                    hash_update($hash, $line);
-                    $n++;
+                // On MySQL the rows are read as they come, not all held first (pdo_mysql buffers
+                // by default): nothing else is sent on the connection until they are all read.
+                $buffered = self::onMysql($db) ? self::bufferedAttribute() : null;
+                if ($buffered !== null) {
+                    $db->setAttribute($buffered, false);
+                }
+                try {
+                    $q = $db->query('SELECT ' . $columns . ' FROM ' . self::quote($table) . ' ORDER BY ' . $order);
+                    while (($row = $q->fetch(PDO::FETCH_ASSOC)) !== false) {
+                        $line = json_encode(array_map(static fn (mixed $v): mixed => is_string($v) && !mb_check_encoding($v, 'UTF-8') ? ['b64' => base64_encode($v)] : $v, $row), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+                        fwrite($out, $line);
+                        hash_update($hash, $line);
+                        $n++;
+                    }
+                    $q->closeCursor();
+                } finally {
+                    if ($buffered !== null) {
+                        $db->setAttribute($buffered, true);
+                    }
                 }
                 fclose($out);
                 $counts[$table] = $n;
@@ -580,124 +604,170 @@ final class Backups
      * What is wrong with the rows in $dir for what $manifest says of them: a table's file missing, its
      * lines' count or SHA-256 not the one said, a line not a row; and, where MySQL is to take them
      * ($utf8Only: its text takes nothing but UTF-8), each value that is not UTF-8, by table, line and
-     * column. [] when all is well. Read line by line, nothing put anywhere.
+     * column. [] when all is well. Read line by line, a line $maxLine bytes at most (a longer one is
+     * said, not read whole), nothing put anywhere; a hundred problems said at most, and that there
+     * are more.
      *
      * @return list<string>
      */
-    public static function checkTables(string $dir, array $manifest, bool $utf8Only): array
+    public static function checkTables(string $dir, array $manifest, bool $utf8Only, int $maxLine = self::MAX_LINE): array
     {
         $problems = [];
+        $say = static function (string $problem) use (&$problems): void {
+            if (count($problems) < self::MAX_PROBLEMS) {
+                $problems[] = $problem;
+            } elseif (count($problems) === self::MAX_PROBLEMS) {
+                $problems[] = 'and more';
+            }
+        };
         foreach (is_array($manifest['tables'] ?? null) ? $manifest['tables'] : [] as $table => $count) {
+            if (count($problems) > self::MAX_PROBLEMS) {
+                break;
+            }
             $table = (string) $table;
             $file = $dir . '/' . $table . '.jsonl';
             if (preg_match('/^[a-z_][a-z0-9_]*$/D', $table) !== 1 || !is_file($file) || is_link($file)) {
-                $problems[] = "{$table}: no file of its rows";
+                $say("{$table}: no file of its rows");
                 continue;
             }
             $hash = hash_init('sha256');
             $n = 0;
             $in = fopen($file, 'rb');
-            while (($line = fgets($in)) !== false) {
-                hash_update($hash, $line);
+            while (($line = fgets($in, $maxLine + 1)) !== false) {
                 $n++;
+                if (strlen($line) > $maxLine || (!str_ends_with($line, "\n") && !feof($in))) {
+                    $say("{$table}: line {$n} is longer than {$maxLine} bytes");
+                    $n = -1;
+                    break;
+                }
+                hash_update($hash, $line);
                 $row = json_decode($line, true);
                 if (!is_array($row) || array_is_list($row)) {
-                    $problems[] = "{$table}: line {$n} is not a row";
+                    $say("{$table}: line {$n} is not a row");
                     continue;
                 }
                 foreach ($row as $column => $value) {
                     if (is_array($value) && (!is_string($value['b64'] ?? null) || base64_decode($value['b64'], true) === false)) {
-                        $problems[] = "{$table}: line {$n}, {$column}: not a value";
+                        $say("{$table}: line {$n}, {$column}: not a value");
                     } elseif (is_array($value) && $utf8Only) {
-                        $problems[] = "{$table}: line {$n}, {$column}: not UTF-8, which MySQL's text does not take";
+                        $say("{$table}: line {$n}, {$column}: not UTF-8, which MySQL's text does not take");
                     }
                 }
             }
             fclose($in);
+            if ($n === -1) {
+                continue;
+            }
             if ($n !== (int) $count) {
-                $problems[] = "{$table}: {$n} rows, not {$count}";
+                $say("{$table}: {$n} rows, not {$count}");
             } elseif (hash_final($hash) !== ($manifest['sha256'][$table] ?? null)) {
-                $problems[] = "{$table}: its rows are not those written (SHA-256)";
+                $say("{$table}: its rows are not those written (SHA-256)");
             }
         }
         return $problems;
     }
 
     /**
-     * Every table of $db written to $folder (--db-export): its rows as a backup's (tables/<table>.jsonl)
-     * and manifest.json, for --db-import on another server or into the other database. They hold
-     * what signs people in (password hashes, keys, sessions): the folder is made for its owner alone
-     * (0700, the files 0600, with $deny, the .htaccess that refuses every request), never in the
-     * published site, and must be new or empty.
+     * The site's tables written for --db-import on another server or into the other database
+     * (--db-export): their rows as a backup's (tables/<table>.jsonl) and manifest.json, in a folder
+     * of a name no one guesses (wge-export-<20 hex digits>) inside $folder, which is made new
+     * (one there already is refused, empty or not, as one that may be another's or a link). Not the
+     * tables of the moment (EXPORT_SKIPPED). They hold what signs people in (password hashes, the
+     * second step's secrets and recovery codes, passkeys): everything is made for its owner alone
+     * (umask 077: 0700, the files 0600 from the start), with $deny, the .htaccess that refuses every
+     * request, and never in the published site nor beside it (the site's parent folder, a public
+     * folder of other sites too), but in the data folder ($dataDir), which holds them already.
+     * A failure leaves the folder as far as it was written, and says so.
      *
-     * @return array{ok: bool, reason?: string, tables?: array<string, int>}
+     * @return array{ok: bool, reason?: string, failed?: bool, tables?: array<string, int>, folder?: string}
      */
-    public static function export(PDO $db, string $folder, string $siteDir, ?string $deny = null): array
+    public static function export(PDO $db, string $folder, string $siteDir, ?string $deny = null, ?string $dataDir = null): array
     {
         $folder = rtrim($folder, '/');
-        $parent = realpath(dirname($folder));
-        $site = realpath($siteDir);
-        if ($folder === '' || $parent === false) {
-            return ['ok' => false, 'reason' => "no folder {$folder} can be made there"];
+        $parent = $folder === '' ? false : realpath(dirname($folder));
+        if ($parent === false) {
+            return ['ok' => false, 'reason' => "no folder {$folder} can be made there (the folder above it is not there)"];
         }
         $where = $parent . '/' . basename($folder);
-        if ($site !== false && ($where === $site || str_starts_with($where . '/', $site . '/'))) {
-            return ['ok' => false, 'reason' => 'not in the published site (what signs people in is in it)'];
+        $site = realpath($siteDir);
+        $data = $dataDir === null ? false : realpath($dataDir);
+        $inData = $data !== false && str_starts_with($where . '/', $data . '/');
+        $below = static fn (string $base): bool => $where === $base || str_starts_with($where . '/', rtrim($base, '/') . '/');
+        if ($site !== false && ($below($site) || (!$inData && $below(dirname($site))))) {
+            return ['ok' => false, 'reason' => 'not in the published site nor beside it, in its parent folder (a public folder, perhaps of other sites): what signs people in is in an export; write it outside, or in the data folder'];
         }
-        if (file_exists($folder) && (!is_dir($folder) || is_link($folder) || array_diff(scandir($folder) ?: [], ['.', '..']) !== [])) {
-            return ['ok' => false, 'reason' => "{$folder} is there already and not an empty folder"];
+        if (file_exists($folder) || is_link($folder)) {
+            return ['ok' => false, 'reason' => "{$folder} is there already: give a folder to be made new"];
         }
-        if (!is_dir($folder)) {
-            mkdir($folder, 0700, true);
+        $umask = umask(077);
+        try {
+            if (!@mkdir($folder, 0700)) {
+                return ['ok' => false, 'reason' => "no folder {$folder} can be made there"];
+            }
+            $inner = $folder . '/wge-export-' . bin2hex(random_bytes(10));
+            mkdir($inner, 0700);
+            if ($deny !== null) {
+                file_put_contents($folder . '/.htaccess', $deny);
+            }
+            mkdir($inner . '/' . self::TABLES, 0700);
+            $rows = self::writeTables($db, $inner . '/' . self::TABLES, self::EXPORT_SKIPPED);
+            self::writeJson($inner . '/' . self::MANIFEST, ['wge' => 1, 'format' => 'jsonl', 'kind' => 'export', 'at' => (int) floor(microtime(true) * 1000), 'tables' => $rows['tables'], 'sha256' => $rows['sha256']]);
+            return ['ok' => true, 'tables' => $rows['tables'], 'folder' => $inner];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'failed' => true, 'reason' => 'not written whole (' . self::firstLine($e) . '); take away ' . $folder . ' and try again'];
+        } finally {
+            umask($umask);
         }
-        @chmod($folder, 0700);
-        $rows = self::writeTables($db, $folder . '/' . self::TABLES);
-        self::writeJson($folder . '/' . self::MANIFEST, ['wge' => 1, 'format' => 'jsonl', 'kind' => 'export', 'at' => (int) floor(microtime(true) * 1000), 'tables' => $rows['tables'], 'sha256' => $rows['sha256'], 'ledger' => $rows['ledger']]);
-        if ($deny !== null) {
-            file_put_contents($folder . '/.htaccess', $deny);
-        }
-        @chmod($folder . '/' . self::TABLES, 0700);
-        foreach ([$folder . '/' . self::MANIFEST, ...(glob($folder . '/' . self::TABLES . '/*.jsonl') ?: [])] as $file) {
-            @chmod($file, 0600);
-        }
-        return ['ok' => true, 'tables' => $rows['tables']];
     }
 
     /**
-     * The tables of an export (export()) put in $db (--db-import): every row checked first (each
-     * table's count and SHA-256; for MySQL, no value that is not UTF-8), then, inside one write
-     * transaction, foreign keys off, each table made where it is not, emptied and filled with the
-     * columns both have. A table of the export that has rows here already is refused, unless
-     * $replace: nothing is put in then.
+     * The tables of an export (export()) put in $db (--db-import). What it holds is rows, never
+     * statements: a table or a column this version does not know is refused (WebGenEngine never
+     * takes one away, updates.md §11: one is a later version's, or made by hand), and a table not
+     * made here yet is made as this version makes it (Schema.php), never by what the manifest says.
+     * Every row is checked first (each table's count and SHA-256; for MySQL, no value that is not
+     * UTF-8), then, inside one write transaction, foreign keys off, each table is emptied and
+     * filled. A table that has rows here already is refused, unless $replace (which replaces the
+     * people and their second step too). On a refusal or a failure nothing is put in.
      *
-     * @return array{ok: bool, reason?: string, tables?: array<string, int>}
+     * @return array{ok: bool, reason?: string, failed?: bool, tables?: array<string, int>}
      */
     public static function import(PDO $db, string $folder, bool $replace): array
     {
         $folder = rtrim($folder, '/');
         $manifest = self::readJson($folder . '/' . self::MANIFEST);
         if ($manifest === null || ($manifest['format'] ?? null) !== 'jsonl' || !is_array($manifest['tables'] ?? null)) {
-            return ['ok' => false, 'reason' => "{$folder} holds no export (its manifest.json)"];
+            return ['ok' => false, 'reason' => "nothing put in; {$folder} holds no export (its manifest.json)"];
+        }
+        $tables = array_map('strval', array_keys($manifest['tables']));
+        $unknown = array_values(array_filter($tables, static fn (string $t): bool => !isset(self::schema()[$t])));
+        if ($unknown !== []) {
+            return ['ok' => false, 'reason' => 'nothing put in; tables this version does not know: ' . implode(', ', array_slice($unknown, 0, 10))];
         }
         $problems = self::checkTables($folder . '/' . self::TABLES, $manifest, self::onMysql($db));
         if ($problems !== []) {
-            return ['ok' => false, 'reason' => 'nothing put in; the export does not read back whole, or holds what this database does not take: ' . implode('; ', array_slice($problems, 0, 10)) . (count($problems) > 10 ? ' (and ' . (count($problems) - 10) . ' more)' : '')];
+            return ['ok' => false, 'reason' => 'nothing put in; the export does not read back whole, or holds what this database does not take: ' . implode('; ', array_slice($problems, 0, 10)) . (count($problems) > 10 ? ' (and more)' : '')];
         }
-        $tables = array_map('strval', array_keys($manifest['tables']));
-        if (!$replace) {
-            $full = array_values(array_filter($tables, static fn (string $t): bool => self::hasTable($db, $t) && (int) $db->query('SELECT COUNT(*) FROM ' . self::quote($t))->fetchColumn() > 0));
-            if ($full !== []) {
-                return ['ok' => false, 'reason' => 'nothing put in; this database has rows already in ' . implode(', ', $full) . ' (--replace to replace them)'];
+        try {
+            if (!$replace) {
+                $full = array_values(array_filter($tables, static fn (string $t): bool => self::hasTable($db, $t) && (int) $db->query('SELECT COUNT(*) FROM ' . self::quote($t))->fetchColumn() > 0));
+                if ($full !== []) {
+                    return ['ok' => false, 'reason' => 'nothing put in; this database has rows already in ' . implode(', ', $full) . ' (--replace to replace them, the people and their second step among them)'];
+                }
             }
+            $source = self::filesSource($folder . '/' . self::TABLES, $manifest);
+            $counts = [];
+            self::withoutForeignKeys($db, static function () use ($db, $source, $tables, &$counts): void {
+                foreach ($tables as $table) {
+                    $counts[$table] = self::fillTable($db, $source, $table, true);
+                }
+            });
+            return ['ok' => true, 'tables' => $counts];
+        } catch (\DomainException $e) {
+            return ['ok' => false, 'reason' => 'nothing put in; ' . $e->getMessage()];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'failed' => true, 'reason' => 'nothing put in; the database refused it (' . self::firstLine($e) . ')'];
         }
-        $source = self::filesSource($folder . '/' . self::TABLES, $manifest);
-        $counts = [];
-        self::withoutForeignKeys($db, static function () use ($db, $source, $tables, &$counts): void {
-            foreach ($tables as $table) {
-                $counts[$table] = self::fillTable($db, $source, $table);
-            }
-        });
-        return ['ok' => true, 'tables' => $counts];
     }
 
     /**
@@ -713,7 +783,7 @@ final class Backups
         self::withoutForeignKeys($this->db, function () use ($source, &$dropped): void {
             foreach (self::RESTORED as $table) {
                 if (self::hasTable($this->db, $table) || ($source['has'])($table)) {
-                    self::fillTable($this->db, $source, $table);
+                    self::fillTable($this->db, $source, $table, false);
                 }
             }
             if (self::hasTable($this->db, Schedules::TABLE)) {
@@ -746,19 +816,17 @@ final class Backups
     }
 
     /**
-     * $table made where $db has it not (as $source made it; on MySQL as the catalog makes it now,
-     * Schema.php, which takes no other statement inside a transaction), emptied, and filled from
-     * $source when it has the table, with the columns both have. Returns the rows put in.
+     * $table made where $db has it not (makeTable(): as this version makes it, never by what the
+     * source says), emptied, and filled from $source when it has the table. A column the table has
+     * not: refused where $strict (an export), left out otherwise (a backup of a later version, put
+     * back after its update was undone). Returns the rows put in.
      *
-     * @param array{has: \Closure(string): bool, make: \Closure(string): list<string>, rows: \Closure(string): iterable<array<string, mixed>>} $source
+     * @param array{has: \Closure(string): bool, rows: \Closure(string): iterable<array<string, mixed>>} $source
      */
-    private static function fillTable(PDO $db, array $source, string $table): int
+    private static function fillTable(PDO $db, array $source, string $table, bool $strict): int
     {
         if (!self::hasTable($db, $table)) {
-            $make = self::onMysql($db) && class_exists(Schema::class) && isset(Schema::TABLES[$table]) ? Schema::TABLES[$table] : ($source['make'])($table);
-            foreach ($make as $sql) {
-                $db->exec($sql);
-            }
+            self::makeTable($db, $table);
         }
         $db->exec('DELETE FROM ' . self::quote($table));
         if (!($source['has'])($table)) {
@@ -768,6 +836,10 @@ final class Backups
         $inserts = [];
         $n = 0;
         foreach (($source['rows'])($table) as $row) {
+            $more = array_diff_key($row, $columns);
+            if ($strict && $more !== []) {
+                throw new \DomainException('a column this version does not know: ' . $table . '.' . implode(', ' . $table . '.', array_map('strval', array_keys($more))));
+            }
             $row = array_intersect_key($row, $columns);
             if ($row === []) {
                 continue;
@@ -781,21 +853,20 @@ final class Backups
     }
 
     /**
-     * Rows read from the files of writeTables() (checked first, checkTables()).
+     * Rows read from the files of writeTables() (checked first, checkTables()). The manifest's ledger
+     * is never read: what an export or a backup holds is rows, not statements.
      *
-     * @return array{has: \Closure(string): bool, make: \Closure(string): list<string>, rows: \Closure(string): iterable<array<string, mixed>>}
+     * @return array{has: \Closure(string): bool, rows: \Closure(string): iterable<array<string, mixed>>}
      */
     private static function filesSource(string $dir, array $manifest): array
     {
         $tables = is_array($manifest['tables'] ?? null) ? $manifest['tables'] : [];
-        $ledger = is_array($manifest['ledger'] ?? null) ? $manifest['ledger'] : [];
         return [
             'has' => static fn (string $table): bool => isset($tables[$table]),
-            'make' => static fn (string $table): array => self::statementsOf($ledger, $table),
             'rows' => static function (string $table) use ($dir): \Generator {
                 $in = fopen($dir . '/' . $table . '.jsonl', 'rb');
                 try {
-                    while (($line = fgets($in)) !== false) {
+                    while (($line = fgets($in, self::MAX_LINE + 1)) !== false) {
                         yield array_map(static fn (mixed $v): mixed => is_array($v) ? (string) base64_decode((string) $v['b64'], true) : $v, (array) json_decode($line, true, 512, JSON_THROW_ON_ERROR));
                     }
                 } finally {
@@ -806,17 +877,16 @@ final class Backups
     }
 
     /**
-     * Rows read from a copy of SQLite's file, on a connection of its own (MySQL has no ATTACH).
+     * Rows read from a copy of SQLite's file, on a connection of its own (MySQL has no ATTACH); its
+     * own statements are never read.
      *
-     * @return array{has: \Closure(string): bool, make: \Closure(string): list<string>, rows: \Closure(string): iterable<array<string, mixed>>}
+     * @return array{has: \Closure(string): bool, rows: \Closure(string): iterable<array<string, mixed>>}
      */
     private static function sqliteSource(PDO $copy): array
     {
-        $ledger = $copy->query("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'")->fetchAll(PDO::FETCH_ASSOC);
-        $tables = array_column(array_filter($ledger, static fn (array $o): bool => $o['type'] === 'table'), 'name');
+        $tables = array_map('strval', $copy->query("SELECT name FROM sqlite_master WHERE type = 'table'")->fetchAll(PDO::FETCH_COLUMN));
         return [
             'has' => static fn (string $table): bool => in_array($table, $tables, true),
-            'make' => static fn (string $table): array => self::statementsOf($ledger, $table),
             'rows' => static function (string $table) use ($copy): \Generator {
                 $q = $copy->query('SELECT * FROM ' . self::quote($table));
                 while (($row = $q->fetch(PDO::FETCH_ASSOC)) !== false) {
@@ -827,22 +897,51 @@ final class Backups
     }
 
     /**
-     * The statements that make $table as a ledger has it: the table, then its indexes.
-     *
-     * @param list<array<string, mixed>> $ledger
-     * @return list<string>
+     * $table made as this version makes it: its statements of the catalog (Schema.php, the same as
+     * its class's), the table, its indexes, and a column added only where the table has it not
+     * (SQLite takes no column twice). Never by a statement an export or a backup brings. A table
+     * this version does not know is refused (\DomainException).
      */
-    private static function statementsOf(array $ledger, string $table): array
+    private static function makeTable(PDO $db, string $table): void
     {
-        $out = [];
-        foreach (['table', 'index'] as $type) {
-            foreach ($ledger as $o) {
-                if (($o['type'] ?? null) === $type && ($type === 'table' ? ($o['name'] ?? null) : ($o['tbl_name'] ?? null)) === $table) {
-                    $out[] = (string) $o['sql'];
+        $statements = self::schema()[$table] ?? null;
+        if ($statements === null) {
+            throw new \DomainException('a table this version does not know: ' . $table);
+        }
+        foreach ($statements as $sql) {
+            if (preg_match('/^\s*ALTER\s+TABLE\s+\S+\s+ADD\s+COLUMN\s+"?([a-z_][a-z0-9_]*)/i', $sql, $m) === 1) {
+                $there = array_map(static fn (array $c): string => (string) $c['name'], $db->query('PRAGMA table_info(' . self::quote($table) . ')')->fetchAll(PDO::FETCH_ASSOC));
+                if (in_array($m[1], $there, true)) {
+                    continue;
                 }
             }
+            $db->exec($sql);
         }
-        return $out;
+    }
+
+    /** @return array<string, list<string>> the catalog's tables (Schema.php, read here where no entry read it) */
+    private static function schema(): array
+    {
+        if (!class_exists(Schema::class, false)) {
+            require_once __DIR__ . '/Schema.php';
+        }
+        return Schema::TABLES;
+    }
+
+    /** pdo_mysql's attribute for reading a result as it comes (PHP 8.4 named it anew), or null. */
+    private static function bufferedAttribute(): ?int
+    {
+        if (defined('Pdo\Mysql::ATTR_USE_BUFFERED_QUERY')) {
+            return (int) constant('Pdo\Mysql::ATTR_USE_BUFFERED_QUERY');
+        }
+        return defined('PDO::MYSQL_ATTR_USE_BUFFERED_QUERY') ? (int) constant('PDO::MYSQL_ATTR_USE_BUFFERED_QUERY') : null;
+    }
+
+    /** An exception's first line, short, for a refusal said on one line (never a trace nor a path of PHP's own). */
+    private static function firstLine(\Throwable $e): string
+    {
+        $line = trim(strtok($e->getMessage(), "\n") ?: get_class($e));
+        return mb_strlen($line) > 200 ? mb_substr($line, 0, 200) . '…' : $line;
     }
 
     private static function hasTable(PDO $db, string $table): bool
