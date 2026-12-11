@@ -69,7 +69,7 @@
 | `PRAGMA table_info`・`foreign_keys`・`busy_timeout` ほか | 19 | Backups 10 ほか | `information_schema.COLUMNS`・`SET FOREIGN_KEY_CHECKS`・`innodb_lock_wait_timeout` | 層 |
 | `BEGIN IMMEDIATE` | 23 | Api・FormNotices・Notices ほか 14 ファイル | 錠の行（§2.5） | 層 |
 | `PDO::beginTransaction()`（SQLite では DEFERRED） | 19 | EditionSwitch 5・Editions 4・MovedPages 4 ほか | 同上（書き込みとして扱う） | 層 |
-| `INSERT OR IGNORE` | 11 | Accounts 3・Passkeys 2 ほか | `INSERT IGNORE`＋`SHOW WARNINGS` の確かめ（§2.3） | 層 |
+| `INSERT OR IGNORE` | 11 | Accounts 3・Passkeys 2 ほか | ふつうの `INSERT` と、重複の誤りを「入れなかった」とみなすこと（§2.3） | 層 |
 | `INSERT OR REPLACE` | 18 | Integrity 3・Accounts 2・Api 2 ほか | `REPLACE INTO`。親の行を入れ直すと `ON DELETE CASCADE` の子が消えるのは SQLite と同じ（両方で確かめた）。対象の表に、子を持つ親は無い | 層 |
 | `ON CONFLICT(…) DO UPDATE SET x = excluded.x` | 7 | Api 4・Notices 2・Schedules 1 | `ON DUPLICATE KEY UPDATE x = VALUES(x)`。MariaDB は行の別名 `AS new` を持たない（§8.2 P8） | 層 |
 | `rowid` | 4 | Cron 3（`cron_runs`）・Backups 1（SQLite の写しだけ） | `cron_runs` にだけ、`rowid` という名前の `AUTO_INCREMENT` の列を足す（SQL は変えない。MariaDB で流していない。§9） | 層 |
@@ -163,7 +163,7 @@
 | `PRAGMA foreign_keys = ON/OFF` | `SET FOREIGN_KEY_CHECKS = 1/0`（トランザクションをコミットしない。確かめた） |
 | `PRAGMA busy_timeout = n` | `SET SESSION innodb_lock_wait_timeout = ⌈n/1000⌉` |
 | `BEGIN IMMEDIATE`・`BEGIN`・`beginTransaction()`／`COMMIT`・`ROLLBACK` | §2.5 |
-| `INSERT OR IGNORE` | `INSERT IGNORE`。実行のあと `SHOW WARNINGS` を見て、重複（1062）以外の警告があれば例外にする。`INSERT IGNORE` は、長すぎる値を切り詰め、NOT NULL の列に `''` を入れ、参照の誤りを黙って飛ばすため（確かめた。§8.2 P7）。取り消す範囲：呼び手のトランザクションの中なら、例外を受けた呼び手がトランザクション全体を取り消す（今のコードは例外で `ROLLBACK` している）。トランザクションの外なら、その 1 文を包んだ層のトランザクションを層が取り消す |
+| `INSERT OR IGNORE` | ふつうの `INSERT` にし、重複の誤り（1062）だけを「入れなかった」（`rowCount()` 0）とみなす。InnoDB は誤りになったその 1 文だけを取り消し、トランザクションは続く。ほかの誤り（長すぎる値・NULL・参照の誤り）は誤りのまま。MySQL の `INSERT IGNORE` は、長すぎる値を切り詰め、NOT NULL の列に `''` を入れ、参照の誤りを黙って飛ばすので使わない（確かめた。§8.2 P7）。2026-12-12 に PR 4 で、初めの案（`INSERT IGNORE` と `SHOW WARNINGS`）からこの形に変えた：準備文の形（`ATTR_EMULATE_PREPARES => false`）で流す `SHOW WARNINGS` が、前の文の警告を読めるかが確かでないため。SQLite の `OR IGNORE` は NOT NULL と `CHECK` の違反も黙って飛ばすが、今のコードはそれに頼っていない |
 | `INSERT OR REPLACE` | `REPLACE INTO` |
 | `ON CONFLICT(k) DO UPDATE SET a = excluded.a` | `ON DUPLICATE KEY UPDATE a = VALUES(a)`。表の名前の修飾（`page_meta.description`）にも前置きを付ける。対象の 7 表は一意の鍵が主キーだけなので、衝突の対象は同じ |
 
@@ -198,6 +198,13 @@
 - 採らなかった案：DDL を、使う時に別の接続で流す
   - MariaDB 11.8 では、親の表に書いているトランザクションがあっても、別の接続から参照つきの表を作れた（§8.3 C4）
   - ただし MySQL 8 の錠の待ち方は確かめていない。それに、毎回の要求に DDL の権限が要る
+- **PR 4 の形（目録が入るまで、2026-12-12）**：目録（§6 の 3）がまだ無いので、PR 4 の層は上の「採らなかった案」で動く
+  - コードが `CREATE TABLE`・`CREATE INDEX`・`ALTER TABLE … ADD COLUMN` を流したときに、台帳に無ければ、その場で MySQL の形に読み替えて作る（§3.3・§3.4）。トランザクションの外なら同じ接続で、中なら 2 つ目の接続で（DDL の暗黙のコミットを避ける）。台帳の行は、コードのトランザクションの中に書く（取り消せば「表は無い」に戻る）
+  - 索引の列が `LONGTEXT` なら、先に `VARCHAR(255)` に変える（`login_attempts.name`。作る時には、あとで索引になる列かが分からないため）
+  - **この形は MySQL 8 では成り立たない**（CI、2026-12-12。§8.6）：
+    - **1205（MySQL 8.0・8.4）**：外部キーの先の表に書いているトランザクションがある間は、別の接続でその表を参照する表を作れない。作る側がトランザクションの終わりを待ち、待ち時間（3 秒）で誤りになる。MariaDB 10.5・10.11・11.8 は待たずに作れた
+    - **1412（MySQL 8.0・8.4、MariaDB 10.5・10.11 とも）**：もう読んだトランザクションの中で作った表を、同じトランザクションで読むと誤りになる（スナップショットが表より古い）。今のコードでは `Reviews::request` がそうする
+  - だから **§6 の 3（表の目録）で、設置のあとに最初に開いたときと版の更新のときに、トランザクションの外でまとめて作る形（この節の初め）が必須**。それまで、入口は `settings.php` の MySQL を断ったまま（`Db::NOT_YET`）。`test-db.php` がこの断りを縛る（形の正しい MySQL の設定で入口が断り、何も作らないこと）
 
 ### 2.5 書き込みの錠
 
@@ -483,7 +490,7 @@ WGE_DATA/backups/20261211-150000-auto/
   - `test-db.php`（方言の試験）：同じ筋書きを SQLite と（設定があれば）MySQL に流し、答えを比べる。比べるもの：
     - 錠（2 つの接続で、待つこと・錠の外の書き込みも待つこと）
     - `rowCount()`
-    - `INSERT IGNORE` の警告で例外になること
+    - `INSERT OR IGNORE` の重複だけが「入れなかった」になり、長すぎる値や NULL は誤りになること
     - `ON DUPLICATE KEY UPDATE`
     - 前置きの読み替え（`terms` の列は読み替えない）
     - 台帳の表の有無（取り消すと「無い」に戻る）
@@ -516,7 +523,16 @@ WGE_DATA/backups/20261211-150000-auto/
 |---|---|---|
 | 1 | `feat/sql-portable-20261212` | 実装した。§1.3 の 14 文を直し、試験 `test-sql-portable.php` を足した（CI と `test-docker.sh` に 1 行ずつ）。持ち主の決定（§7.1）の記録と §3.3・§3.4 の書き直しも、このブランチに入れた |
 | 2 | `feat/db-open-20261212`（1 のブランチから） | 実装した。`Db`（`Db::connect` と `Db::open`）を `PageStore.php` に置き、WebGenEngine が PDO を作る所をすべてそこに寄せた：`PageStore::openDatabase`・入口 3 つ（`standalone-entry.php`・`trusted-front.php`・`router.php`）・`Editions.php`（新しいエディション）・`Backups.php`（写しの 3 か所）。`busy_timeout` は `Db::open` が入れる（今までどおり、入口 2 つは 5 秒、開発用の `router.php` と新しいエディションは入れない）。`settings.php` の `database` は、null か無いときだけ通し、MySQL を名指しすると「この版では使えません」で止める（何も作らない）。試験は `test-standalone.php` に 3 件 |
-| 3〜7 | — | まだ（3 は、多くのクラスに触るので、並行の作業が落ち着いてから） |
+| 4 | `feat/mysql-layer-20261212`（2 の、main を取り込んだ origin のブランチから。2 がまだ main に無いため） | 目録に依らない部分を実装した（下）。表を作るのは §2.4 の「PR 4 の形」。入口は `settings.php` の MySQL を断ったまま（`Db::NOT_YET`） |
+| 3・5〜7 | — | まだ（3 は、多くのクラスに触るので、並行の作業が落ち着いてから） |
+
+- **PR 4 で入れたもの**：
+  - `MysqlDb.php`（新しいファイル。`tools/build-rental.php` の一覧に足し、`standalone-entry.php` が読む）：`MysqlSql`（読み替え。純粋な関数だけ）・`MysqlDb`（PDO を継ぐ）・`MysqlStatement`（PDOStatement を継ぐ）
+  - 読み替え：表の名前の前置き（位置で）、`sqlite_master` → `{前置き}_master`、`INSERT OR IGNORE`（ふつうの INSERT と重複の扱い）・`INSERT OR REPLACE`・`ON CONFLICT … DO UPDATE`・`RELEASE`・`PRAGMA`（`foreign_keys`・`busy_timeout`・`table_info`）、`CREATE TABLE`・`CREATE INDEX`・`ADD COLUMN` の型（§3.3・§3.4）。`ATTACH`・`DROP`・`VACUUM`・`WITH`・ほかの `PRAGMA` は断る
+  - 接続：§3.2 の設定、版と照合順序（MySQL 8.0.17 以上は `utf8mb4_0900_bin`、MariaDB 10.5 以上は `utf8mb4_nopad_bin`。古ければ断る）、錠（`{前置き}_lock` の 1 行。トランザクションの外の書き込みも錠を取る。2 つ目のトランザクションは断る）
+  - `Db::open` は、`settings.php` の `database` があれば `MysqlDb` で開く。`Db::databaseProblem` は形を確かめる（キー・driver・host・name・user・password・port・prefix。パスワードを言わない）。入口は、形が正しくても `Db::NOT_YET` で断る（§6 の 3 と 5 のあとで外す）
+  - `PageStore::openDatabase` を、PDO を作る所と表を作る所（`PageStore::makeTables`）に分けた
+  - 試験 `test-db.php`（下）。CI の PHP の組（8.3・8.4・8.5）でサーバーなしの部分を、新しい組 `mysql`（PHP 8.3、MariaDB 10.5・10.11、MySQL 8.0・8.4 を `services:` で）でサーバーありの部分を回す。CI の DB のパスワードは、その組の中だけの仮の値
 
 - `Db` を別のファイルにせず `PageStore.php` に置いた理由：`Reviews` と同じく、`PageStore.php` を読むすべての入口と試験がそのまま使える。別のファイルにすると、`tools/build-rental.php` の本体の一覧と、本体の一部を写して動かす試験（`test-wp-import.php`・`test-operations.php`）の一覧も変える必要があり、並行の作業と重なる。MySQL の層（PR 4）は新しいファイルにし、そのときに一覧へ足す
 - まだ `new PDO` があるのは、`tools/diagnose.php` と `tools/installer.php`（PHP 7.0 で読める単独のファイル。SQLite が使えるかを調べるだけ）と、試験のファイル（PR 5 で寄せる）
@@ -669,32 +685,51 @@ WGE_DATA/backups/20261211-150000-auto/
 - MariaDB の `information_schema.COLLATIONS` には `PAD_ATTRIBUTE` の列が無かった（MySQL 8 にはある、と資料にある）。層が照合順序の有無を確かめるときは、名前だけを見る
 - PHP の側（PR1 の試験。PHP 8.3.36・SQLite 3.46.1）：`test-sql-portable.php` 151 件、関係する試験 `test.php` 1,723・`test-operations.php` 198・`test-taxonomy.php` 157・`test-mail.php` 211・`test-forms.php` 506・`test-wp-import.php` 346・`test-passkeys.php` 292 件がすべて通った。`test-sql-portable.php` は、新しい形を 1 つ変えた写し（Cron の `LIMIT 100` を 99 に）と、`RELEASE taxonomy` に戻した写しで、それぞれ落ちることを確かめた（3 件と 2 件）
 
+### 8.6 PR 4 の層（2026-12-12）
+
+- **層が書く表を MariaDB 11.8.10 で作った**：`test-db.php --sql`（ソースのすべての `CREATE TABLE`・`CREATE INDEX`・`ADD COLUMN` を層の規則で読み替えたもの。前置き `wge_`、`utf8mb4_nopad_bin`）を MariaDB のクライアントに流した。49 表（main に表が 1 つ増えていた）が誤り無く作れ、外部キー 15・主キーでない索引 16。列の照合順序は `utf8mb4_nopad_bin` 145 列と `ascii_bin` 1 列（資格情報）、型は `varchar` 46・`longtext` 100・`bigint` 110・`binary` 2（ハッシュの鍵）・`tinyint` 1（公開中のエディション）
+- **`test-db.php`（サーバーなしの部分）**：PHP 8.3.36 と 8.5.12 で 142 件が通った。ソースで文を始める 700 の SQL の文字列がすべて読み替えられ、表は `Backups::KEPT`・`RESTORED` の 49 と同じ
+- **SQLite の側**（PHP 8.3.36）：`test-standalone.php` 906・`test.php` 1,958・`test-update.php` 207・`test-sql-portable.php` 151 件が通った（`PageStore::makeTables` に分けたこと、入口が `MysqlDb.php` を読むこと、`tools/build-rental.php` の一覧）
+- **サーバーありの部分（part 5）は手元で回していない**（手元の PHP に pdo_mysql が無い）。CI の `mysql` の組で回す
+- **CI の初回（PR #169）で直したこと**：
+  - 誤り：`information_schema.TABLES` のように、スキーマで修飾した名前にも前置きを付けていた。MariaDB は誤り 1146、MySQL は 1049 になった（試験の中の文から）
+  - 直し方：FROM・JOIN・INTO・UPDATE の直後の名前に `.` が続くときは、どちらの部分にも前置きを付けない。列の修飾（`表.列`）は今までどおり、その文で表として出てきた名前だけに付ける
+  - 試験：`test-db.php` に 6 通りを足した（`information_schema` の `TABLES`・`COLUMNS`・`STATISTICS`、スキーマで修飾した JOIN、列の修飾 2 通り）。スキーマの 4 通りは、直す前に落ちることを確かめた
+  - `PRAGMA table_info` の読み替えは、名前をすべて二重引用符で囲んだ
+  - 層が書く文を、MariaDB 11.8.10 のクライアントで流した。どれも誤りなく、期待どおりの行になった：
+    - 表を作る文、`table_info`、`information_schema` の 2 通り、台帳
+    - `INSERT OR IGNORE`、整理の `DELETE`、`ON DUPLICATE KEY UPDATE` と表の修飾
+    - スキーマの JOIN、`表.列` の `UPDATE`
+- **CI の 2 回目（PR #169、c3e7a3c。PHP 8.3.37 と pdo_mysql）**：
+  - 版と照合順序：MariaDB 10.5.29・10.11.20 は `utf8mb4_nopad_bin`、MySQL 8.0.46・8.4.13 は `utf8mb4_0900_bin` を選んだ。MySQL 8.4 の `caching_sha2_password` でも pdo_mysql が接続できた
+  - MariaDB 10.5・10.11：175 件すべて通過。MySQL 8.0・8.4：170 件通過、1 件失敗（下の 1205）
+  - 4 つとも通ったもの：
+    - 49 表の読み替えと、`Db::open` で作るページの表と台帳
+    - PageStore の保存・公開・自動保存の整理
+    - SQLite と同じ文を流して、同じ答えになること（末尾の空白と大小を区別する鍵・バイトの順・`LIKE`・`INSERT OR IGNORE` とその件数・値の変わらない `UPDATE` の件数・`ON CONFLICT`・`OR REPLACE`）。MySQL の `utf8mb4_0900_bin` も SQLite と同じに比べ・並べた
+    - 長すぎる値と NULL が `INSERT OR IGNORE` で誤りになること
+    - 錠：トランザクションの外の書き込みが錠を待って 1205 で止まる、読み取りは待たない、2 つ目のトランザクションは断る
+    - 列の追加、テキスト列への索引、公開中のエディションは 1 つだけ、`CHECK`
+  - MySQL と MariaDB で違ったもの：
+    - **1205**：外部キーの先（`pages`）に書いているトランザクションの間に、2 つ目の接続で、`pages` を参照する表を作ること。MySQL 8.0・8.4 は待って誤り、MariaDB は作れた。そのため、MariaDB で走るトランザクションの中の表の確かめ 4 件が、MySQL では走らない（175 件と 171 件の差）
+    - 消した表の数：MySQL 11・MariaDB 12（MySQL では上の表が作られないため）
+  - 4 つとも同じに出たもの：**1412**。もう読んだトランザクションの中で作った表を、同じトランザクションで読むと誤り
+  - 直したこと（2026-12-12）：`test-db.php` で、1205 は MySQL では既知の限界として info の行に出す（その誤りであることは確かめる）。MariaDB では今の確かめのまま。1412 は 4 つとも info の行に出し、その誤りか読めたかのどちらかであることを確かめる。入口が形の正しい MySQL の設定を `Db::NOT_YET` で断り、何も作らないことも試験で縛った（§2.4）
+
 ## 9. 確かめていないこと
 
-- **MySQL 8.0・8.4 と、MariaDB 10.5・10.11 で回すこと。** 版に依りうるものは次のとおり。どれも §1.3・§2・§3 の形で、版に頼らずに済むようにした
-  - 同じ表の副問い合わせの `DELETE`（MySQL は誤り 1093、と資料にある）
-  - 列の中の `REFERENCES`
-  - `LONGTEXT` の既定値の書き方
-  - `CREATE INDEX IF NOT EXISTS`
-  - **`utf8mb4_0900_bin` の比べ方・並べ方**（§3.3。手元に MySQL が無いので、MariaDB の `utf8mb4_nopad_bin` だけで確かめた。資料では、`utf8mb4_bin` と並べ方が同じで、NO PAD。CI の MySQL の組で確かめる）
-  - `innodb_snapshot_isolation`（11.8 の既定）
-  - 準備文の文字列の `LIMIT`
-  - `ONLY_FULL_GROUP_BY` の判定
-- **pdo_mysql で回すこと**：
-  - `ATTR_EMULATE_PREPARES => false`
-  - `MYSQL_ATTR_FOUND_ROWS`（mysqli の同じ旗では確かめた）
-  - 返る値の型
-  - `ATTR_STATEMENT_CLASS` が、MySQL の PDO でも同じに動くこと
-  - PHP 8.4・8.5 での定数の名前
+- **MySQL 8.0・8.4 と、MariaDB 10.5・10.11 で、`test-db.php` の外のもの。** 2026-12-12 の CI（§8.6）で、層の試験（`test-db.php`）は 4 つの版で回った。§1.3 の 14 文と、`ONLY_FULL_GROUP_BY`・同じ表の副問い合わせを含む今の試験一式を MySQL で回すのは §6 の 5
+- `innodb_snapshot_isolation`（MariaDB 11.8 の既定）が、錠を最初に取る規則（§2.5）の外で効く所が無いこと
+- **pdo_mysql の PHP 8.4・8.5**：CI の `mysql` の組は PHP 8.3 だけ。`Pdo\Mysql::ATTR_FOUND_ROWS`（8.4 から）の道は、まだ通っていない
 - レンタルサーバーの実機（接続数の上限、権限、接続先のホスト、容量の上限に達したときの誤り）
 - cron（コマンドラインの PHP）からの接続。Web の PHP と版や拡張が違いうる（調査メモでは、エックスサーバーのコマンドラインの既定は 8.0）。`localhost` で使うソケットの設定が違う可能性もある
 - `GET_LOCK`（§2.4 の移行）と `START TRANSACTION WITH CONSISTENT SNAPSHOT`（§4.2 の写し）。どちらも回していない
 - `cron_runs` に足す `rowid` の列（§2.3）と、Cron の 3 文をその列で流すこと
 - `form_notify` の直した形（`design_draft` と同じ形）
-- **持ち主の決定の形（utf8mb4・`VARCHAR`・`LONGTEXT`・外部キー）で 48 表を作ること。** §8.1 はバイト列の形で流した。決定の形で流したのは、§8.5 の 14 文の表と鍵の形 3 つだけ
+- **持ち主の決定の形の 49 表すべてを、MySQL 8 と MariaDB 10.5・10.11 で作ること。** MariaDB 11.8 では作れた（§8.6）。CI では、ページの表と試験の表だけを作った（`test-db.php --sql` の全部を流すのは §6 の 3 の目録のあと）
 - 正しくない UTF-8 が入りうる列が、§3.3 で確かめた 6 列のほかに無いこと（全部の列は見ていない）
 - WGE のコードそのものを MySQL で動かすこと（層がまだ無い）
-- MariaDB で、別の接続の DDL（§2.4 の採らなかった案）が錠を待たなかったことが、MySQL 8 でも同じか
+- （確かめた、2026-12-12）MariaDB で、別の接続の DDL が錠を待たなかったことは、MySQL 8.0・8.4 では成り立たなかった（1205。§2.4・§8.6）
 - `LONGTEXT` の `ORDER BY` が `max_sort_length`（既定 1,024 バイト）で切れて、並べ方が変わる列が無いこと（並べている列は短いと見ているが、数えていない）
 
 ## 10. 出典（2026-12-11 に読んだ）

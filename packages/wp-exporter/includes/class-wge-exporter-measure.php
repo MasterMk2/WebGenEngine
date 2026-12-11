@@ -380,7 +380,8 @@ class WGE_Exporter_Measure {
 		// of its footer (the screen takes a page with both, carrying the values it was given with the mark,
 		// the first in the head and the second in the body, and only then). Neither is written once the
 		// user was set to someone on the way (watch()); the end only after the head. A theme that does not
-		// call wp_footer() gives pages that are not measured.
+		// call wp_footer() gives pages that are not measured. The head's first of wp_head: a plugin that
+		// prints an element of the body in wp_head (the parser closes the head there) comes after it.
 		add_action(
 			'wp_head',
 			static function () {
@@ -389,7 +390,7 @@ class WGE_Exporter_Measure {
 					echo '<meta name="wge-measure" content="' . esc_attr( self::$says['head'] ) . '">' . "\n";
 				}
 			},
-			0
+			PHP_INT_MIN
 		);
 		add_action(
 			'wp_footer',
