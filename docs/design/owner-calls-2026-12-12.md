@@ -145,7 +145,7 @@ mysql.md・foundation.md・standalone.md・data.md・blog.md・i18n.md・server.
 | security-status.md | §10 | 24 上のフォルダの `.htaccess` | 根まで（16 段）見る | 文 | 同じ（コード：`server/Integrity.php` の `ABOVE_LEVELS`） |
 | tag-manager.md | §11 | 1 Google アナリティクスと両方 | 両方は断る | 文 | 同じ（コード：`Editions.php`・`render.mjs`・`Renderer.php`） |
 | tag-manager.md | §11 | 4 書く位置 | ビューポートの meta（あれば CSP の meta）の直後、`<title>` の前 | 文 | 同じ（コード） |
-| align.md | §7 | 1 R5 の受け入れ基準 | 提案のとおり、表をエディタ（座標を持たない）と取り込み（8px・4px・25%）に分ける | 文 | コードは同じ。要件の文書は未修正（§2.2） |
+| align.md | §7 | 1 R5 の受け入れ基準 | 提案のとおり、表をエディタ（座標を持たない）と取り込み（8px・4px・25%）に分ける | 文 | コードは同じ。要件の文書も直した（2026-12-12） |
 | analytics.md | §10 | 6 確認の文字列 | トップだけに書く | 文 | 同じ（コード：`Api.php`） |
 | editions.md | §12 | 前の版に戻されたときの守り | 目印の守りは入れず、確かめのコマンド（§11）だけ | 文 | 同じ（コード：`trusted-front.php` の `--edition-visibility-check`） |
 | palettes.md | §7 | 読みにくい組で保存を止めるか | 止めずに知らせるだけ | 文 | 同じ（コード：`editor/theme-palette.mjs`） |
@@ -163,13 +163,15 @@ mysql.md・foundation.md・standalone.md・data.md・blog.md・i18n.md・server.
 
 RESUME.md にはもう 1 つの案（公開フォルダの HTML の `javascript:` を改ざん検知で知らせる）があるが、設計書には無いので扱っていない。
 
+**実装した（2026-12-12、ブランチ `feat/rebuild-after-update-20261212`）。** 上の項目と、§2.3 の classic-theme-import.md §8.3 の 6（cron で分ける書き直し）を同じしくみで作った。作りと確かめたことは site.md §3.3、updates.md §6 にある。
+
 ほかの 66 件は、今の実装のままで推奨どおり。
 
 ### 2.2 文書の直しが要るもの（コードではない）
 
 | 設計書・項目 | 推奨 | 今 | 要る変更 | 大きさ |
 |---|---|---|---|---|
-| align.md §7 の 1 | R5 の受け入れ基準の表を、エディタと取り込みに分ける | 要件の文書（`docs/requirements.md` の R5）は 1 つの表のまま | 要件の文書の R5 の表を書き換える | 小 |
+| align.md §7 の 1 | R5 の受け入れ基準の表を、エディタと取り込みに分ける | 要件の文書（`docs/requirements.md` の R5）は 1 つの表のまま | 要件の文書の R5 の表を書き換える | 小。**直した（2026-12-12、ブランチ `docs/r5-split-20261212`）**：R5 の「ずれ」をエディタ（配置の属性の不揃い・中身の無い箱・空の段落・改行で空けた行）と取り込み（今の表）に分けた |
 
 ### 2.3 参考：前から決まっていて、まだ作っていないもの
 

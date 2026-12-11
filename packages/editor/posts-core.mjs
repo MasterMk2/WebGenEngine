@@ -22,6 +22,17 @@ export function deletedWords({ site, blog, post = false, id = '', types = false 
   return `この${isPost ? '記事' : 'ページ'}は削除されています。${list}の「${trash}」から復元すると、また開いて保存できます。`;
 }
 
+/**
+ * A publish whose files of the site could not all be written (the server's folder full, say): the
+ * version is published, each file left as it was (site.md §3.3). `paths`: the answer's "unsaved"
+ * ('' when there are none).
+ */
+export function unsavedWords(paths) {
+  if (!Array.isArray(paths) || paths.length === 0) return '';
+  const more = paths.length > 1 ? ` ほか ${paths.length - 1} 件` : '';
+  return `公開しましたが、サーバーに書き込めなかったファイルがあります（${paths[0]}${more}）。サイトでは前のファイルのままです。サーバーの空き容量を確認してから、もう一度公開してください。`;
+}
+
 /** Today's date in the given time zone, as YYYY-MM-DD. */
 export function today(now = new Date(), timeZone = 'Asia/Tokyo') {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now).map((p) => [p.type, p.value]));
