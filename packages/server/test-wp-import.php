@@ -2530,6 +2530,8 @@ check($code25 === 0 && is_array($parts25) && $parts25[0] === [200, 'create', ['a
 
 // The choices sent: their pairs counted before what is sent is measured (decoded, a pair is some 20
 // times its JSON): 190 + 190 table rows of 1,000 pairs each (the core's own output then): 422 at 128M.
+// Since part 27 (the review of D3, 2026-12-12) refused before it is decoded: it would decode to some
+// 114 MB of the 128M (Api::jsonFits), 413; pairs past 20,000 that decode are still 422 (above).
 [$code25, $out25] = $isolated(<<<'PHP'
     $map = '[' . implode(',', array_map(static fn (int $j): string => '["k' . $j . '","L' . $j . '"]', range(0, 999))) . ']';
     $specs = implode(',', array_map(static fn (int $i): string => '{"label":"c' . $i . '","kind":"text","how":"select","from":"acf","key":"field_s' . $i . '","meta":"s' . $i . '","max":500,"map":' . $map . '}', range(0, 189)));
@@ -2540,7 +2542,7 @@ check($code25 === 0 && is_array($parts25) && $parts25[0] === [200, 'create', ['a
     echo json_encode([$s, $r['code'] ?? null, str_contains($r['message'] ?? '', 'acf.posts[20].map'), $bytes > 5_000_000, round(memory_get_peak_usage(true) / 1048576)]);
     PHP, '128M');
 $maps25 = json_decode($out25, true);
-check($code25 === 0 && is_array($maps25) && array_slice($maps25, 0, 4) === [422, 'acf', true, true], 'choices of 380,000 pairs in all: 422 before they are measured, at 128M (' . substr($out25, 0, 300) . ')');
+check($code25 === 0 && is_array($maps25) && array_slice($maps25, 0, 4) === [413, null, false, true] && $maps25[4] < 64, 'choices of 380,000 pairs in all: 413 before they are decoded, at 128M (' . substr($out25, 0, 300) . ')');
 
 [$db25, $api25, $imp25] = [null, null, null];
 
@@ -2602,6 +2604,46 @@ $api26z->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "
 [$status, $z26] = (new WpImport($db26z, $api26z, $format, now: $now))->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
 check($status === 200 && kindsOf(itemOf($z26['report'] ?? ['items' => []], 202)) === ['front-page'] && $db26z->query("SELECT draft_source FROM pages WHERE id = 'top'")->fetchColumn() === "<Section>\n  <Text>zip からのトップ</Text>\n</Section>\n" && $db26z->query("SELECT COUNT(*) FROM versions WHERE page = 'top'")->fetchColumn() == 0, 'low-2: a top page made with its names (as a site\'s zip makes one) stays: ' . json_encode([$status, kindsOf(itemOf($z26['report'] ?? ['items' => []], 202))]));
 $db26 = $api26 = $imp26 = $db26p = $api26p = $db26r = $api26r = $racing26 = $db26m = $api26m = $db26z = $api26z = null;
+
+// ------------------------------------------------- part 27: a body counted before it is decoded (the review of D3, low)
+
+// A body within the screen's limit may decode to some 60 times its bytes (a list of [0], an array
+// each): 1.4 million of them (5.6 MB) in "acf" ran 128M out in json_decode, before its size or its
+// pairs were counted; so in "links", "yoast" or "forms". What decoding would take is counted first,
+// outside the strings (Api::jsonFits): past half the memory left, 413, before it is decoded.
+$dense27 = '[' . rtrim(str_repeat('[0],', 150_000), ',') . ']';
+$fits27 = method_exists(Api::class, 'jsonFits') ? static fn (string $j): bool => Api::jsonFits($j, 100 * 1048576) : static fn (string $j): ?bool => null;
+check($fits27($dense27) === false, 'a list of 150,000 [0] (0.6 MB, some 35 MB decoded) where 100 MB is left: it does not fit');
+check($fits27(json_encode(['s' => str_repeat('[0],{"a":1},', 150_000)])) === true, 'the same characters in a string are words: not counted');
+check($fits27(json_encode(['s' => str_repeat('\\"[0],', 150_000)])) === true, 'nor after a quote escaped in the string');
+check($fits27('{"a":"\\\\","b":' . $dense27 . '}') === false, 'a string ending in a backslash (escaped) ends at its quote: what follows is counted');
+$links27 = json_encode(['version' => 1, 'base' => 'https://old.example.com', 'items' => array_map(static fn (int $i): array => ['id' => $i, 'type' => 'post', 'status' => 'publish', 'guid' => 'https://old.example.com/?p=' . $i, 'link' => 'https://old.example.com/2020/01/post-' . $i . '/', 'date' => '2020-01-01 00:00:00', 'name' => 'post-' . $i, 'parent' => 0, 'file' => null], range(1, 20_000))], JSON_UNESCAPED_SLASHES);
+check($fits27($links27) === true && $fits27(json_encode(['data' => base64_encode(str_repeat("\xff", 6_290_000))])) === true, 'what the screen sends fits: a table of 20,000 addresses (4.4 MB, 26 MB decoded), a file\'s base64 at the limit');
+unset($links27);
+// At 128M, as the review sent them, each in a PHP of its own: refused (413, said), never PHP run out.
+$send27 = <<<'PHP'
+    $dense = '[' . rtrim(str_repeat('[0],', 1_400_000), ',') . ']';
+    $data = base64_encode($export([$item(1, '<p>x</p>')]));
+    $value = ['acf' => '{"v":1,"types":[],"posts":[{"label":"c","kind":"text","how":"choices","from":"acf","key":"field_c","meta":"c","max":500,"map":' . $dense . '}],"pages":[]}', 'links' => '{"version":1,"base":"https://old.example.com","items":' . $dense . '}', 'yoast' => '{"version":1,"posts":' . $dense . '}', 'forms' => $dense, 'blocks' => $dense][KEY];
+    unset($dense);
+    [$s, $r] = KEY === 'blocks'
+        ? $imp->handle('POST', '/api/import/blocks', '{"base":"https://old.example.com","items":[{"key":"a","markup":"<p>a</p>"}],"links":{"version":1,"base":"https://old.example.com","items":' . $value . '}}', 'chief')
+        : $imp->handle('POST', '/api/import', '{"name":"e.xml","data":"' . $data . '","dryRun":true,"' . KEY . '":' . $value . '}', 'chief');
+    echo json_encode([$s, $r['reason'] ?? null, $r['message'] ?? ''], JSON_UNESCAPED_UNICODE);
+    PHP;
+foreach (['acf', 'links', 'yoast', 'forms', 'blocks'] as $key) {
+    [$code27, $out27] = $isolated(str_replace('KEY', var_export($key, true), $send27), '128M');
+    $got27 = json_decode($out27, true);
+    check($code27 === 0 && ($got27[0] ?? null) === 413 && ($got27[1] ?? null) === 'import-too-large' && str_contains($got27[2] ?? '', '大きすぎます') && str_ends_with($got27[2] ?? '', '。'), "1,400,000 [0] (5.6 MB) in {$key}, at 128M: 413, said, never PHP run out: " . ($got27 === null ? $code27 . ' ' . substr($out27, 0, 200) : json_encode($got27, JSON_UNESCAPED_UNICODE)));
+}
+// And a table of 20,000 addresses with a file, at 128M, is taken as before.
+[$code27, $out27] = $isolated(<<<'PHP'
+    $data = base64_encode($export([$item(1, '<p>x</p>')]));
+    $links = json_encode(['version' => 1, 'base' => 'https://old.example.com', 'items' => array_map(static fn (int $i): array => ['id' => $i, 'type' => 'post', 'status' => 'publish', 'guid' => 'https://old.example.com/?p=' . $i, 'link' => 'https://old.example.com/2020/01/post-' . $i . '/', 'date' => '2020-01-01 00:00:00', 'name' => 'post-' . $i, 'parent' => 0, 'file' => null], range(1, 20_000))], JSON_UNESCAPED_SLASHES);
+    [$s, $r] = $imp->handle('POST', '/api/import', '{"name":"e.xml","data":"' . $data . '","dryRun":true,"links":' . $links . '}', 'chief');
+    echo json_encode([$s, $r['reason'] ?? null, count($r['report']['items'] ?? [])]);
+    PHP, '128M');
+check($code27 === 0 && json_decode($out27, true) === [200, null, 1], 'a table of 20,000 addresses (4.4 MB) with a file, at 128M: taken as before: ' . $code27 . ' ' . substr($out27, 0, 200));
 
 $db16 = $api16 = $db = $api = $importer = $db7 =$api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;

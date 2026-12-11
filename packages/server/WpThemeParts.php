@@ -103,6 +103,11 @@ final class WpThemeParts
         if ($method !== 'POST') {
             return [405, ['ok' => false, 'reason' => 'method']];
         }
+        // What decoding it takes, counted before it is decoded: within the limit in bytes, a body may
+        // decode to some 60 times them (Api::jsonFits).
+        if (!Api::jsonFits($body)) {
+            return [413, self::refusal('import-too-large', self::tooLarge(self::limit((string) ini_get('post_max_size'), (string) ini_get('memory_limit'))))];
+        }
         $input = json_decode($body, true, 16);
         // A classic theme's sources, converted already (no theme files read here).
         if (is_array($input) && array_key_exists('sources', $input)) {

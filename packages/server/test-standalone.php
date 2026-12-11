@@ -1610,9 +1610,10 @@ $pzSite = static function (string $name, ?array $types = null, ?PDO $db = null, 
     $files = new \WebGenEngine\Server\PluginFiles($api, $plugins, $format, "{$dir}/site", 'Asia/Tokyo', static fn (): int => 1_765_500_000, limits: $limits, forms: $forms);
     $sa = new Standalone($accounts, $api, $db, $packages, "{$dir}/site", ['http://127.0.0.1:8770'], null, $now, copySamples: false, viewerScripts: true, plugins: $plugins, pluginFiles: $files);
     $jar = [];
-    $raw = static function (string $method, string $target, ?array $body, string $as) use ($sa, &$jar, $json, $host): array {
+    // $body: what is sent as JSON, or a body as it is (a string).
+    $raw = static function (string $method, string $target, array|string|null $body, string $as) use ($sa, &$jar, $json, $host): array {
         $h = ['host' => $host] + ($method === 'POST' ? $json : []) + (isset($jar[$as]) ? ['cookie' => 'wge-session=' . $jar[$as]] : []);
-        [$status, $headers, $out] = $sa->handle($method, $target, $body === null ? '' : json_encode($body, JSON_UNESCAPED_UNICODE), $h);
+        [$status, $headers, $out] = $sa->handle($method, $target, $body === null ? '' : (is_string($body) ? $body : json_encode($body, JSON_UNESCAPED_UNICODE)), $h);
         if (preg_match('/^wge-session=([^;]+)/', $headers['Set-Cookie'] ?? '', $m) === 1) {
             $jar[$as] = $m[1];
         }
@@ -1819,6 +1820,25 @@ check($status === 409 && ($reply['reason'] ?? null) === 'too-many', 'a third is 
 check($pzImport($e, $pzSmall('two', ['p2' => 'y'], ['pluginVersion' => '2']))[0] === 200, 'an update of one added is not a new one');
 [$status, $reply] = $e['req']('POST', '/api/plugin-files/check', ['zip' => $pzSmall('two', ['p2' => str_repeat('う', 80)], ['pluginVersion' => '3', 'description' => str_repeat('説', 290)])]);
 check($status === 413 && ($reply['reason'] ?? null) === 'too-large' && ($reply['what'] ?? null) === 'added', 'one that would make all added over the limit is refused: ' . json_encode([$status, $reply], JSON_UNESCAPED_UNICODE));
+// A body within the limit in bytes may decode to some 60 times them (a list of [0], an array each;
+// the review of D3, low): what decoding would take is counted first (Api::jsonFits). 150,000 of them
+// (0.6 MB, some 35 MB decoded) where 64 MB is left: 413, before it is decoded.
+$pzMemory = (string) ini_get('memory_limit');
+ini_set('memory_limit', (string) (memory_get_usage(true) + 64 * 1048576));
+[$status, , $out] = $e['raw']('POST', '/api/plugin-files/check', '{"zip":"' . base64_encode('x') . '","pad":[' . rtrim(str_repeat('[0],', 150_000), ',') . ']}', 'admin');
+ini_set('memory_limit', $pzMemory);
+$reply = json_decode($out, true);
+check($status === 413 && ($reply['reason'] ?? null) === 'too-large' && is_int($reply['limit'] ?? null), 'a body that decodes to far more than its bytes, past half the memory left: 413 before it is decoded: ' . json_encode([$status, $reply], JSON_UNESCAPED_UNICODE));
+// And where most ways decode it: the save API's (Api::postInput: a draft) and this one's own
+// (Standalone::input: signing in). 413 "too-large", as the save API says a body too large.
+$pzDense = '[' . rtrim(str_repeat('[0],', 150_000), ',') . ']';
+ini_set('memory_limit', (string) (memory_get_usage(true) + 64 * 1048576));
+[$draftStatus, , $draftOut] = $e['raw']('POST', '/api/pages/dense/draft', '{"source":"<Text>x</Text>\n","baseRevision":0,"pad":' . $pzDense . '}', 'admin');
+[$loginStatus, , $loginOut] = $e['raw']('POST', '/api/login', '{"name":"admin","password":"x","pad":' . $pzDense . '}', 'admin');
+ini_set('memory_limit', $pzMemory);
+check($draftStatus === 413 && (json_decode($draftOut, true)['reason'] ?? null) === 'too-large', 'the save API\'s POST (a draft): 413 too-large before it is decoded: ' . $draftStatus . ' ' . substr($draftOut, 0, 200));
+check($loginStatus === 413 && (json_decode($loginOut, true)['reason'] ?? null) === 'too-large', 'this one\'s own (signing in): 413 too-large before it is decoded: ' . $loginStatus . ' ' . substr($loginOut, 0, 200));
+unset($pzDense);
 
 // (low) Two requests at once: the adding judges again with the folders as they are when it holds the lock.
 $f1 = $pzSite('f');

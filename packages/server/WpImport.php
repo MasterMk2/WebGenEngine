@@ -677,6 +677,11 @@ final class WpImport
         if ($body === '') {
             return [413, self::refusal('import-too-large', self::tooLarge($limit))];
         }
+        // What decoding it takes, counted before it is decoded: within the limit in bytes, what comes
+        // with the file may decode to some 60 times them (Api::jsonFits).
+        if (!Api::jsonFits($body)) {
+            return [413, self::refusal('import-too-large', ImportData::tooLarge(self::megabytes($limit)))];
+        }
         $input = json_decode($body, true);
         if (!is_array($input) || !is_string($input['data'] ?? null) || !is_bool($input['dryRun'] ?? false)) {
             return [400, ['ok' => false, 'reason' => 'bad-request']];
@@ -781,7 +786,7 @@ final class WpImport
         $limit = self::screenLimit((string) ini_get('post_max_size'), $memory);
         $tooLarge = '変換するブロック（一緒に送るアドレスの対応表を含む）が大きすぎます（このサーバーでは、合わせて ' . self::megabytes($limit) . ' まで）。何回かに分けて変換してください。';
         // A body over the server's post_max_size arrives empty.
-        if ($body === '') {
+        if ($body === '' || !Api::jsonFits($body)) {
             return [413, self::refusal('import-too-large', $tooLarge)];
         }
         $input = json_decode($body, true, 16);
