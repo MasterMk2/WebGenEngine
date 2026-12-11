@@ -131,6 +131,7 @@ final class WpContent
         'cf7-old' => '古い形式の Contact Form 7 のショートコード（[contact-form …]）は、フォームにせず、文字のまま残しました。お問い合わせフォームの部品で作成してください。',
         'cf7-in-part' => '共通パーツ（ヘッダー・フッター・サイドバー）のフォームは送信できないため、Contact Form 7 のフォームを文字のまま残しました。フォームはページに置いてください。',
         'cf7-moved' => '引用・折りたたみの中にはフォームを置けないため、Contact Form 7 のフォームをその直後に置きました。位置を確認してください。',
+        'cf7-total' => '1 回のインポートで置けるフォームの部品は合わせて 100,000 個までのため、ここから後はフォームにせず、ショートコードを文字のまま残しました。お問い合わせフォームの部品で作成してください。',
     ];
     /** Forms on one page at most (as publishing takes them, Forms::MAX_FORMS). */
     private const MAX_FORMS = 5;
@@ -228,6 +229,8 @@ final class WpContent
     private array $formsHere = [];
     /** @var list<array{id: ?int, name: ?string, placed: bool, kind: ?string}> every form of Contact Form 7 the page shows, put or not */
     private array $formRefs = [];
+    /** The components of the forms put with this converter (one import's): never set back (ImportForms::MAX_PLACED). */
+    private int $placedParts = 0;
 
     public function __construct(
         private readonly SourceFormat $format,
@@ -1530,6 +1533,14 @@ final class WpContent
             $this->note('cf7-limit', $shown);
             return $text;
         }
+        // The components one import puts, together (§2.12): past them, the words stay.
+        $parts = $this->forms->partsOf($found['id']);
+        if ($this->placedParts + $parts > ImportForms::MAX_PLACED) {
+            $this->formLeft(static fn (): ?int => $found['id'], 'cf7-total');
+            $this->note('cf7-total', $shown);
+            return $text;
+        }
+        $this->placedParts += $parts;
         $name = $found['name'];
         if (isset($this->formsHere[$name])) {
             $name = $this->forms->another($name, $this->formsHere);
