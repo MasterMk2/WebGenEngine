@@ -264,6 +264,8 @@
 - パスワードは、画面・応答・変更の記録・バックアップの一覧・エラーの文に出さない
 - バックアップは `settings.php` を写さない（今の `DATA_FILES` の外）
 - 前段の形（Docker）は pdo_sqlite が必ずあるので、MySQL の設定は単独の形だけで読む
+- **TLS（任意。2026-12-12、MySQL の層のレビューの低 5）**：`'ssl' => ['ca' => 'CA のファイル', 'verify' => true]`。サーバーの証明書を CA で確かめる（`verify` は既定で true）。サイトの接続・インストーラーの接続の確かめ（`installCheck`）・使い捨ての前置きの掃除（`dropThrowaway`）の、どの接続にも同じに効く（`MysqlDb::connectOptions`）。レンタルサーバーの DB は同じ機械の `localhost` か内部のネットワークなので、**インストーラーの画面と診断には欄を出さない**（推奨で決定）。別の機械の DB に TLS で繋ぐときは、設置のあとに `settings.php` に書き足す
+- 表の名前の前置きは、`wgck` で始まるものを断る（版の更新の自己試験の使い捨ての前置き。低 7。§3.6・§4.2）
 
 ### 3.2 接続ごとの設定
 
@@ -727,26 +729,41 @@ WGE_DATA/backups/20261211-150000-auto/
 - §6 の 1〜6：SQL を両方で動く形に、`Db::open`、表の目録、MySQL の層、試験を両方で（CI の `mysql` の組、MariaDB 10.5・10.11、MySQL 8.0・8.4）、バックアップの行の形と `--db-export`・`--db-import`
 - §6 の 7：インストーラーのデータベースの段（#186。独立のレビューの低 3・情報 4 を直した）、サーバー診断の MySQL の確かめと、安全性の状態の「保存先のサーバー」（#190。レビューは高・中・低 0、情報 5）
 - メモリの件：書き出しのあいだだけ `ATTR_USE_BUFFERED_QUERY` を外す（#184）
+- 版の更新の MySQL 対応（#197）：自己試験を使い捨ての前置きの表で回して消す、`Updates::backupDigest` を行の形に（§4.2 の「更新の自己試験の実装」）
+- 小さな直し（#198）：保存先に接続できなかった書き留め（`MysqlOutage`）をリンク越しに読み書きしない・ありえない値を受けない、エラー番号の読み方を 1 か所に
+- **MySQL の層の独立の安全性レビュー**（#197 の acfdb58 と #198 を含めて）：重大・高・中 0、低 7、情報 3。レビュー担当は `NOT_YET` を外すことに反対しない（外す前に低 1〜4 を入れることを勧めた）
 
 **ブランチがあり、入るのを待つもの**
-- 版の更新の MySQL 対応（`feat/mysql-update-20261212`）：自己試験を使い捨ての前置きの表で回して消す、`Updates::backupDigest` を行の形に（§4.2 の「更新の自己試験の実装」）。MySQL の層の独立のレビューにかける
-- 小さな直し（`fix/mysql-small-20261212`）：保存先に接続できなかった書き留め（`MysqlOutage`）をリンク越しに読み書きしない・ありえない値を受けない、エラー番号の読み方を `MysqlDb::errorNumber`・`errorNumberIn` の 1 か所に（#190 の情報 2 件）
+- レビューの低 7 件の直しと、`Updates::serverWouldNot` を `MysqlDb::errorNumberIn` に寄せること（`fix/mysql-layer-lows-20261212`。§6.4）。同じレビュー担当の短い見直しにかける
 
 **まだのもの（外す前に要る）**
-1. **MySQL の層の独立の安全性レビュー**（最後の段）。上の 2 つのブランチを含めて
-2. **エラー番号の読み方の残り 1 か所**：版の更新のブランチの `Updates::serverWouldNot`（誤りの文から番号を読む）を、2 つのブランチがどちらも入ったあと `MysqlDb::errorNumberIn` に寄せる
-3. **`NOT_YET` を外す PR で、一緒に入れるもの**：
+1. **`NOT_YET` を外す PR で、一緒に入れるもの**：
    - 入口の `Db::NOT_YET` を外す（インストーラーの `WGE_MYSQL` は、同じビルドで自動で開く。§6.2）
    - `test-update.php` を CI の `mysql` の組に載せ、MySQL での版の更新（自己試験・試用・巻き戻し）の通しを試験で縛る（今は一式の入口が MySQL を断るので、一度も通っていない）
    - 入口が MySQL に接続できないときの Web の 503（JSON とテキスト。#190）を通る試験
    - **移設と手での復元の手順**を、README か standalone.md に書く（§4.2：MySQL の契約では、フォルダの写しだけでは移せず、`--db-export`・`--db-import` がその代わり。#194 で書き直した README は、MySQL を「作りかけ」としか書いていない）
    - インストーラーの §4.1 の 1（SQLite が無く pdo_mysql があるサーバーで、止めずに MySQL で進む）。`wgi_checks` は今、SQLite が無ければ止める
-4. **統合試験の MySQL での飛ばし**（§6.1）：バックアップと復元を「SQLite のファイルの写し」として飛ばしている 8 か所（`test`・`test-standalone`・`test-taxonomy`・`test-media`・`test-forms`・`test-wp-import`×2・`test-operations` の第 8 部から）を、行の形のバックアップで回す。MySQL の組に載っていない試験（`test-site-source`・`test-theme-parts`・`test-mail`・`test-design`・`test-analytics`・`test-tag-manager`・`test-security`・`test-passkeys` など。エディションは範囲の外、§3.5）を載せるか、載せない理由を書く
+2. **統合試験の MySQL での飛ばし**（§6.1）：バックアップと復元を「SQLite のファイルの写し」として飛ばしている 8 か所（`test`・`test-standalone`・`test-taxonomy`・`test-media`・`test-forms`・`test-wp-import`×2・`test-operations` の第 8 部から）を、行の形のバックアップで回す。MySQL の組に載っていない試験（`test-site-source`・`test-theme-parts`・`test-mail`・`test-design`・`test-analytics`・`test-tag-manager`・`test-security`・`test-passkeys` など。エディションは範囲の外、§3.5）を載せるか、載せない理由を書く
 
 **外す前か後か、持ち主が決めるもの（§9 の確かめていないこと。推奨を添える）**
 - PHP 8.4・8.5 の pdo_mysql（CI の `mysql` の組は 8.3 だけ。`Pdo\Mysql::ATTR_FOUND_ROWS` の道は未通過）：**外す前**を推奨（CI の組を足すだけ）
 - レンタルサーバーの実機（権限・接続数・接続先のホスト・容量の上限での誤り）と、cron（コマンドラインの PHP）からの接続：**外す前**を推奨（要件 R7。§3.8 の 6 社のうち少なくとも MySQL 8 と MariaDB の 1 社ずつ）
 - 2 つの要求が同時に開いたときの `GET_LOCK`、別の接続の 1412、`INSERT OR IGNORE` の採番の飛び、`max_sort_length` で並べ方が変わる列、UTF-8 でない値が入りうる列の全数、`START TRANSACTION WITH CONSISTENT SNAPSHOT`：外したあとでよい（推奨。SQLite のサイトには影響しない）
+- TLS をインストーラーの画面と診断に出すこと（§3.1）：出さない（推奨で決定。`settings.php` に書き足せる）
+
+### 6.4 MySQL の層の独立の安全性レビュー（2026-12-12）と、低 7 件の直し（`fix/mysql-layer-lows-20261212`）
+
+レビューは #197 の acfdb58 と #198 の 031c5e7 を見て、**重大・高・中 0、低 7、情報 3**。サーバーのコードの SQL 607 文を層の読み替えに通し、前置きの無い表の名前が表の位置に残ったもの・カンマのつなぎ・2 つの文・層が断ったものは、どれも 0 だった。直したもの（どれも直す前に落ちる試験を先に入れた。1〜3 はレビューの PoC `rewrite-cases.php` を写した）：
+
+1. **`FROM a, b` の 2 つ目に前置きが付かなかった**（`MysqlSql::dml()` の 1 回目の読みが、FROM・JOIN・INTO・UPDATE の直後の 1 つしか見ていなかった）。→ FROM と UPDATE のあとは、カンマで続く表の並びの 1 つずつを表として読む（別名も）。並びの外のカンマ（`IN (1, 2)`・`ORDER BY a, b`・`SET a = 1, b = 2`）は表にしない
+2. **文字列の読み方が MySQL と違った**（層は `''` だけを読み、MySQL は `\'` も読む）。→ `SQL_MODE` に `NO_BACKSLASH_ESCAPES`。MySQL でも、文字列の `\` はただの文字、`LIKE` は `ESCAPE` の無いかぎりエスケープ無し（SQLite と同じ）、`PDO::quote` は `'` を `''` にする。`Editions.php` の `quote()` は SQLite のときだけ動く（エディションは §3.5 の範囲の外）ので、答えは変わらない
+3. **1 つの文字列の 2 つ目の文を、前置き無しで送っていた**。→ `MysqlSql::statement()` が、文字列の外で後ろに何かが続く `;` を、送る前に断る。接続も `MYSQL_ATTR_MULTI_STATEMENTS => false`
+4. **主の接続に待ちの上限が無かった**。→ 接続は 5 秒（`ATTR_TIMEOUT`、`CONNECT_SECONDS`）、読みは 1 回 120 秒（`mysqlnd.net_read_timeout` を接続を作るあいだだけ `READ_SECONDS` にし、作ったら戻す。mysqlnd は接続を作るときにこの値を取る）。行の形のバックアップは 1 行ずつ来るので、120 秒は 1 行の待ち。目録の表は数秒で作れる。要求と cron の長い処理で当たる所は見当たらない（CI の `mysql` の組で回る試験の中で当たらないことを見る）
+5. **TLS で接続できなかった**。→ `settings.php` の `database.ssl`（§3.1）。`MysqlDb::connectOptions` が、どの接続にも同じに渡す。インストーラーと診断には出さない（推奨で決定）
+6. **誤りの文（ユーザー名とホスト）が記録に入った**。→ `Db::errorShown`：MySQL・MariaDB の誤り（番号 1000 以上）は「the database refused it (error N)」の番号だけ、SQLite の文はそのまま（`'…'@'…'` の形があれば伏せる）。通すのは、cron の報告（`update.error`・`rewrite.error`・`publish:`・`backups:`）、`--db-export`・`--db-import` の理由、版の更新の履歴（自己試験の子の出力を 1 行ずつ。子は `zend.exception_ignore_args=1` で動かし、トレースに引数＝接続の先や利用者名を出さない）
+7. **使い捨ての前置きの形が、サイトの前置きとしても通った**。→ `MysqlDb::problem()` は、`settings.php` の前置きが `wgck`（`THROWAWAY_STEM`）で始まれば断る。インストーラーの欄（`db-prefix`）と診断の入力も同じ。自己試験が開く使い捨ての前置き（`THROWAWAY` の形）は、`MysqlDb` と `Db::open` が、そのときだけ受ける（入口は、差し替える前の `settings.php` の値で確かめる）
+- **あわせて**：`Updates::serverWouldNot` は、番号を `MysqlDb::errorNumberIn` で読む（§6.3 の条件）。`errorNumberIn` は、接続の「[2002]」、文の「SQLSTATE[42000]: …: 1142」（SQLSTATE の分類の言葉によらず。前は「error: 」の形だけで、「access violation: 1142」などを読めなかった）、記録の「(error 1045)」の 3 つの形を 1 つの式で読む。診断の写しも同じ式（`test-diagnose.php` が縛る）
+- **確かめていないこと**：サーバーでの確かめ（`\` の文字列・`quote()`・接続の選択・黙る相手での読みの上限）は CI の `mysql` の組が初回。TLS で実際に繋ぐことは、どこでも試していない（CI の DB に CA が無い）
 
 ## 7. 持ち主の判断
 
