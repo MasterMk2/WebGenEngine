@@ -379,6 +379,7 @@ SQLite の比べ方（`BINARY`）は、バイトで比べ、末尾の空白も�
   - 入口：`Db::open` が MySQL に接続できない（`PDOException`）とき、データのフォルダの `database-unreachable.json` に書き留める（`MysqlOutage::note`。最初と最後の時刻・回数・エラーの番号だけ。サーバーの文は書かない）。そのうえで、cron（コマンド）は `wge: the database (MySQL or MariaDB) could not be reached (error N); nothing was done` を標準エラーに出して終了コード 1、編集画面と API は上の文で 503（`Retry-After: 60`。API は JSON の `reason: database-unreachable`）。データベースは届かないものなので、書き留める先はデータのフォルダにした
   - pdo_mysql の無い PHP は「届かない」ではなくサーバーの設定なので、接続の前に今までどおりの断り（「not configured」の 503、コマンドは終了コード 1）にし、書き留めない
   - 安全性の状態：項目 `database`（「保存先のサーバー」）。MySQL のときだけ出す（入口が `settings.php` の `database` があるときだけ `mysql: true` を渡す）。最初に並べる。今 `SELECT 1` が通らなければ要対応（`unreachable`。番号つき）、書き留めた最後が 1 週間以内なら確認（`was-unreachable`。最後の時刻・回数・番号）、そのほかは OK。1 週間より前の分は数えず、次に書き留めるときは 1 回目から数え直す。言葉は `security-core.mjs`（技術用語を出さず、番号は「詳細: エラー N」）
+  - 書き留め（`database-unreachable.json`）は、リンクなら読み書きしない（開いたあとも `fstat` と `lstat` を比べる）。ありえない値（回数が 1 未満・最初が最後より後・最後が今より 5 分を超えて後・番号が負）は受けない（#190 のレビューの情報、`fix/mysql-small-20261212`）。エラー番号は `MysqlDb::errorNumber`（ドライバの番号、無ければ文の「[2002]」か「error: 2006」の番号。`errorNumberIn`）の 1 か所で読む
   - **今は出る道が無い**：入口は `Db::NOT_YET` で MySQL を断るので、`mysql: true` を渡すのは試験の定数（`WGE_TEST_DATABASE`）の形だけ。`test-security.php` で、SQLite では項目が無いこと、入口が `mysql` を `database` があるときだけ渡し `NOT_YET` で断っていることを縛った
 - 1 つの要求で 1 回だけ接続する。持続的な接続は使わない。単独の形では 1 要求 1 接続
 - **各社の制限**（§3.8）：
@@ -481,7 +482,7 @@ WGE_DATA/backups/20261211-150000-auto/
   - MySQL の契約では、全部の表を入れるコマンドがその代わりになる。README とサーバー管理者向けの説明に書く
 - **更新の自己試験**（updates.md §5）：
   - 今は、バックアップの `wge.sqlite` を `data/updates/check-*/` に写し、新しい版をそれに当てて動かす
-  - MySQL では、バックアップの jsonl を使い捨ての前置き（例 `wge_chk1_`）の表に入れて動かし、終わったら消す
+  - MySQL では、バックアップの jsonl を使い捨ての前置き（`wgck<16 進 8 桁>_`。下の「更新の自己試験の実装」）の表に入れて動かし、終わったら消す
   - DB の容量を一時的に 2 倍使う（さくらのスタンダードは契約全体で 3GB）
   - 入れられないとき（容量・権限）は「自己試験の準備ができない」と同じ扱いにする（版の失敗にしない。updates.md §5 の今の決まり）
   - バックアップの中身のハッシュ（`Updates::backupDigest`。updates.md §6 の N1 の守り）は、jsonl の形では `tables/*.jsonl` を対象に含める（今の `wge.sqlite` の代わり）
@@ -503,7 +504,19 @@ WGE_DATA/backups/20261211-150000-auto/
     - 案として残すもの：書き出しを合言葉で暗号化すること（今回は入れていない）
   - `NOT_YET` がある間、MySQL への `--db-import` は、試験の定数（`WGE_TEST_DATABASE`）のときしか通らない。SQLite では、マージした時点で動く
   - MySQL では、戻したあとの採番が続きからになる（SQLite は最大＋1）
-  - **見送ったもの**：更新の自己試験を使い捨ての前置きの表で回すこと、`Updates::backupDigest` を `tables/*.jsonl` に広げること。どちらも `Updates.php` で、並行の担当がその周りを直しているため。MySQL で版の更新を動かす前の条件（`NOT_YET` を外す前に要る）
+  - **見送ったもの**：更新の自己試験を使い捨ての前置きの表で回すこと、`Updates::backupDigest` を `tables/*.jsonl` に広げること。どちらも `Updates.php` で、並行の担当がその周りを直しているため。MySQL で版の更新を動かす前の条件（`NOT_YET` を外す前に要る）→ 下で実装した
+- **更新の自己試験の実装（2026-12-12、`feat/mysql-update-20261212`。#182 のあと）**：
+  - **行の形のバックアップでの自己試験**：バックアップが行の形（`format: "jsonl"`。MySQL のバックアップ）なら、更新する側（動いている版の `Updates::selfCheck`）は、`wge.sqlite` の代わりに `tables/` と、マニフェストのうち行を言う所（`format`・`tables`・`sha256`。`Backups::rowsOf`）を、試験のフォルダの `rows/` に写し、試される版に `--self-check <データ> <サイト> --rows=<rows/>` で渡す。試される版の入口は、自分の DB を開いて（SQLite なら試験のデータのフォルダに新しい `wge.sqlite`、MySQL なら下の使い捨ての前置きの表）、その行を `--db-import` と同じ確かめと入れ方（`Backups::import`、`Updates::fillCheck`）で入れてから、今までどおりページを書き出す
+  - **準備ができないのと、版の失敗を分ける**（上の「入れられないときは準備ができないのと同じ扱い」）：試される版は、DB を開けないか行を入れられない理由が**サーバーの事情**（接続数の上限 1040・1203・1226、届かない・切れた 2002・2003・2005・2006・2013、錠の待ちすぎ 1205、容量・メモリ 1021・1037・1038・1041・1114、SQLite の容量 13。`Updates::serverWouldNot` が誤りの文の番号で見る）のときだけ、決まった 1 行（`wge: self-check not prepared: …`、サーバーの文は出さない）と終了コード 3 で終わる（`Updates::NOT_PREPARED`）。更新する側はそれを「準備ができない」（`prepare`）と読む：切り替えの前なら `write`（1 時間後にもう一度。版を失敗にしない）、試用中なら試験なしで試用を続ける（巻き戻さない）。行が読み戻せない・知らない表や列・版自身の表の作り方の誤りは、今までどおり版の失敗。版がこの 1 行を偽って出しても、切り替わらないか、試験なしで試用が続くだけ（今の「準備ができない」と同じ）
+  - **MySQL の使い捨ての前置き（持ち主の決定）**：`wgck` と 16 進 8 桁と `_`（`MysqlDb::THROWAWAY`。層の前置きの決まりに合う 12 文字。毎回ランダムで、推測できる必要の無い名前）。更新する側が作って `--db-prefix=` で渡す。試される版の入口は、`settings.php` の接続のまま前置きだけをそれに替える。**サイトの本物の表には決して触らない**：MySQL のサイトの自己試験は、その形の使い捨ての前置き（サイトの前置きと違うもの）が無ければ、何も開く前に断る（`--rows` が無いとき・前置きの形が違うとき・サイトの前置きと同じとき。SQLite で前置きが来たときも断る）
+  - **消し方と掃除**：前置きは、表を作る前に更新のフォルダの `check-prefixes.json` に書き、試験のあと（成否にかかわらず、`finally`）その前置きの表を全部消してから、書いたものを消す。消すのは更新する側が、層を通らない別の接続で行う（`MysqlDb::dropThrowaway`：`THROWAWAY` の形で、サイトの前置きでないものだけ、その前置きで始まる名前の表だけ。外部キーを切って `DROP TABLE`。更新のロックの中・cron の中で動くので、待ちはすべて縛る：接続 5 秒、読み込み 10 秒（`mysqlnd.net_read_timeout`、終わったら戻す）、表の錠 10 秒（`lock_wait_timeout`・`innodb_lock_wait_timeout`）。待ち切れなければ false で、書いたものは残して次に回す）。途中で止まって表が残ったとき（cron の打ち切り・サーバーが落ちた）は、書いた前置きが残るので、次の自己試験の前と、次の cron（試験の写しを消す所と同じ、更新のロックの中）が消す（`Updates::sweepChecks`）。書いたものに無い前置きは消さない（同じ DB にほかの WGE があっても、その表は消さない）
+  - **`Updates::backupDigest`**：行の形では、マニフェストの行を言う所（JSON）と `tables/` の各ファイルの SHA-256 を、今までの `wge.sqlite` の代わりに入れる（`data/` のファイルは今までどおり）。写真の一覧と大きさは入れない（写真を写し終えるとマニフェストに足されるので、切り替えのときの写しの途中と試用のときで変わらないように）
+  - **`NOT_YET` のあいだ**：入口は `settings.php` の MySQL を断るので、MySQL のサイトの自己試験は、上の確かめのあとで `Db::NOT_YET` で止まる（試験で縛った）。MySQL のサイトはまだ無いので、更新が MySQL で通るところまでの通しは、`NOT_YET` を外すまで動かない
+  - **試験**：
+    - `test-update.php` part 15（SQLite で、`Backups` の形を `jsonl` にして）：切り替えの自己試験が行から自分の DB を作って通り、試用の cron の試験も同じバックアップで通ること（`checked: after`）、試験の間に行が変わると `backup-changed` で切り替えないこと、自己試験の引数の断り（前置きだけ・SQLite に前置き・MySQL で前置きが無い・形が違う・サイトの前置き）と、正しい前置きでも今は `NOT_YET` で止まること、「準備ができない」の 1 行で、切り替えの前は `write`（失敗にしない）・試用中は `skipped`（巻き戻さない）になること、サーバーの事情と版の誤りの見分け。足した 15 件のうち、main（9823ab6）のコードで回せる 13 件を先に回し、12 件が落ちることを確かめた（行の 4 件は `write`、引数の断りの 6 件は main の使い方の断りか `NOT_YET`、準備ができない 2 件は版の失敗と巻き戻し。前置きだけの引数の 1 件は、main でも使い方の断りになるので通る）。残り 2 件（定数と `serverWouldNot`）は新しいものを読むので、直す前のコードでは回らない
+    - `test-db.php` part 2（サーバーなし）：使い捨ての前置きの形、`dropThrowaway` がサイトの前置きと形の違う前置きを断り、サーバーが無ければ false（例外を出さない）、サーバーが無いときの cron の掃除が例外を出さず、書いたものを残すこと
+    - `test-db.php` part 5（CI の `mysql` の組）：使い捨ての前置きの表を開いて行を入れ（`Updates::fillCheck`）、`dropThrowaway` で消え、サイトの表は変わらないこと。書いた前置きの表が残っていれば cron（`Updates::cronStep`）が消し、書いたものの中のサイトの前置きは消さないこと
+    - CI の `mysql` の組に `test-update.php` は載せていない：版の更新は一式（`WGE_HOME`）の入口で動き、入口は `settings.php` の MySQL を `NOT_YET` で断るので、MySQL では通らない（試験の定数は `WGE_HOME` の無いときだけ）
 
 ### 4.3 版の更新での形の変更
 
@@ -705,6 +718,35 @@ WGE_DATA/backups/20261211-150000-auto/
   - T の組み込みサーバーを fileowner なし（`disable_functions=fileowner`。WebGenEngine のフォルダは編集画面のフォルダの中）で動かし、`WGE_TEST_MYSQL` があるときは、通ったあとの `settings.php` が 0600 で `settingsOpen` が false であること（CI の `mysql` の組だけ。直す前に落ちることは手元では確かめられない）
   - pdo_mysql があるときは、受けて 40 秒黙る相手に、25 秒より前に `db-unreachable`（か `db-connect`）で返ること（CI の組だけ。同上）
 - **回した試験（main 9b460cd・df0418d を取り込んだあと）**：`test-installer-db.php` 51（PHP 8.3.37。直す前は 45 通過・6 落ち）、`test-installer.sh` の Apache 212・fileowner なし 5・PHP 7.0.33 の画面 1、`php -l tools/installer.php`（PHP 7.0.33）。レビューの PoC（poc1〜3）を当て直し、型付きの定数のビルドが `WGE_MYSQL` false、`port` の小数が `db-port` になった。画面の通しは回していない（`[hidden]` は CSS の規則があることを試験で見た）
+
+### 6.3 `NOT_YET` を外す前の条件（2026-12-12。持ち主に伝える一覧）
+
+入口は今、`settings.php` の MySQL を `Db::NOT_YET` で断る（インストーラーも、同じビルドの `WGE_MYSQL` で MySQL を出さない）。外す前の条件を、ここにまとめる。
+
+**済み（main に入っている）**
+- §6 の 1〜6：SQL を両方で動く形に、`Db::open`、表の目録、MySQL の層、試験を両方で（CI の `mysql` の組、MariaDB 10.5・10.11、MySQL 8.0・8.4）、バックアップの行の形と `--db-export`・`--db-import`
+- §6 の 7：インストーラーのデータベースの段（#186。独立のレビューの低 3・情報 4 を直した）、サーバー診断の MySQL の確かめと、安全性の状態の「保存先のサーバー」（#190。レビューは高・中・低 0、情報 5）
+- メモリの件：書き出しのあいだだけ `ATTR_USE_BUFFERED_QUERY` を外す（#184）
+
+**ブランチがあり、入るのを待つもの**
+- 版の更新の MySQL 対応（`feat/mysql-update-20261212`）：自己試験を使い捨ての前置きの表で回して消す、`Updates::backupDigest` を行の形に（§4.2 の「更新の自己試験の実装」）。MySQL の層の独立のレビューにかける
+- 小さな直し（`fix/mysql-small-20261212`）：保存先に接続できなかった書き留め（`MysqlOutage`）をリンク越しに読み書きしない・ありえない値を受けない、エラー番号の読み方を `MysqlDb::errorNumber`・`errorNumberIn` の 1 か所に（#190 の情報 2 件）
+
+**まだのもの（外す前に要る）**
+1. **MySQL の層の独立の安全性レビュー**（最後の段）。上の 2 つのブランチを含めて
+2. **エラー番号の読み方の残り 1 か所**：版の更新のブランチの `Updates::serverWouldNot`（誤りの文から番号を読む）を、2 つのブランチがどちらも入ったあと `MysqlDb::errorNumberIn` に寄せる
+3. **`NOT_YET` を外す PR で、一緒に入れるもの**：
+   - 入口の `Db::NOT_YET` を外す（インストーラーの `WGE_MYSQL` は、同じビルドで自動で開く。§6.2）
+   - `test-update.php` を CI の `mysql` の組に載せ、MySQL での版の更新（自己試験・試用・巻き戻し）の通しを試験で縛る（今は一式の入口が MySQL を断るので、一度も通っていない）
+   - 入口が MySQL に接続できないときの Web の 503（JSON とテキスト。#190）を通る試験
+   - **移設と手での復元の手順**を、README か standalone.md に書く（§4.2：MySQL の契約では、フォルダの写しだけでは移せず、`--db-export`・`--db-import` がその代わり。#194 で書き直した README は、MySQL を「作りかけ」としか書いていない）
+   - インストーラーの §4.1 の 1（SQLite が無く pdo_mysql があるサーバーで、止めずに MySQL で進む）。`wgi_checks` は今、SQLite が無ければ止める
+4. **統合試験の MySQL での飛ばし**（§6.1）：バックアップと復元を「SQLite のファイルの写し」として飛ばしている 8 か所（`test`・`test-standalone`・`test-taxonomy`・`test-media`・`test-forms`・`test-wp-import`×2・`test-operations` の第 8 部から）を、行の形のバックアップで回す。MySQL の組に載っていない試験（`test-site-source`・`test-theme-parts`・`test-mail`・`test-design`・`test-analytics`・`test-tag-manager`・`test-security`・`test-passkeys` など。エディションは範囲の外、§3.5）を載せるか、載せない理由を書く
+
+**外す前か後か、持ち主が決めるもの（§9 の確かめていないこと。推奨を添える）**
+- PHP 8.4・8.5 の pdo_mysql（CI の `mysql` の組は 8.3 だけ。`Pdo\Mysql::ATTR_FOUND_ROWS` の道は未通過）：**外す前**を推奨（CI の組を足すだけ）
+- レンタルサーバーの実機（権限・接続数・接続先のホスト・容量の上限での誤り）と、cron（コマンドラインの PHP）からの接続：**外す前**を推奨（要件 R7。§3.8 の 6 社のうち少なくとも MySQL 8 と MariaDB の 1 社ずつ）
+- 2 つの要求が同時に開いたときの `GET_LOCK`、別の接続の 1412、`INSERT OR IGNORE` の採番の飛び、`max_sort_length` で並べ方が変わる列、UTF-8 でない値が入りうる列の全数、`START TRANSACTION WITH CONSISTENT SNAPSHOT`：外したあとでよい（推奨。SQLite のサイトには影響しない）
 
 ## 7. 持ち主の判断
 

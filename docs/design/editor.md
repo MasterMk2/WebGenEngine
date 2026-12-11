@@ -88,7 +88,9 @@ node --test packages/editor/slots.test.mjs packages/editor/inline-dom.test.mjs
   - → 2026-11-25 に作った（Ctrl+K。rendering.md §7.5、editor-ux.md §3.2）
 - タッチ操作での確認。Pointer Events で書いているが、スマートフォンの実機では試していない。プレビューの上ではタッチによるスクロールもできない
 - キーボードだけでのドラッグの代わり（選んだ部品のツールバーの ↑↓ と Alt+↑↓ はあるが、別の箱へ移す操作がない）
+  - → 2026-12-12: Ctrl+X → 移動先を選ぶ → Ctrl+V（editor-ux.md §4.3.1）
 - キーボードだけで文字を直すこと。右の欄の文字の入力欄をやめたので、プレビューの部品をキーボードで選べるようになるまで（editor-ux.md §4.3）、ソースで直すしかない
+  - → 2026-12-12: Tab でプレビューに移り、↑↓ で選んで Enter で書き始める（editor-ux.md §4.3.1）
 - 保存先のサーバーは、開発用として作った（server.md）。ログインがないので 127.0.0.1 の外には出せない。Node の `serve.mjs` で開いたときは、今までどおりブラウザの localStorage に保存する
   - → ログインと役割のある形は 2026-11-30 に入った（standalone.md）。開発用の `router.php` は今もログインを持たず、127.0.0.1 だけで答える
 - Html の中身を書けるのを管理者だけにする仕組み（rendering.md §7）
