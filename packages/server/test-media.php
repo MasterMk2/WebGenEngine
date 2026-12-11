@@ -5,13 +5,14 @@
 // used (drafts, the version published, the others kept, schedules, the trash, the site's settings);
 // taking away only what nothing uses, never outside media/; without it, all as before; and the site
 // written the same with the table as without it.
-// Usage: php packages/server/test-media.php
+// Usage: php packages/server/test-media.php (WGE_TEST_MYSQL: its data in MySQL, test-db-open.php)
 
 declare(strict_types=1);
 
 require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
+require __DIR__ . '/test-db-open.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Taxonomy.php';
 require __DIR__ . '/Blog.php';
@@ -134,7 +135,7 @@ check(preg_match('/^' . Media::FILE . '$/D', '0123456789abcdef.png') === 1 && pr
 // ------------------------------------------------- part 2: without it, as before
 
 $oldDir = $tmp . '/old';
-$oldDb = PageStore::openDatabase('sqlite::memory:');
+$oldDb = TestDb::open('sqlite::memory:');
 $old = new Api($oldDb, $oldDir, $format, $renderer, site: new Site('合成の祭', $schema));
 $oldTables = $tables($oldDb);
 [$status, $body] = $old->handle('GET', '/api/media', '', []);
@@ -159,7 +160,7 @@ touch($dir . '/media/' . $nameOf($pdf, 'pdf'), 1_700_000_100);
 file_put_contents($dir . '/media/notes.txt', 'x');
 file_put_contents($dir . '/media/.' . $nameOf($logo, 'png') . '.tmp', 'x');
 mkdir($dir . '/media/fedcba9876543210.png');
-$db = PageStore::openDatabase('sqlite:' . $tmp . '/wge.sqlite');
+$db = TestDb::open('sqlite:' . $tmp . '/wge.sqlite');
 $clock = $noon;
 $now = static function () use (&$clock): int {
     return $clock += 1000;
@@ -359,7 +360,7 @@ check($status === 200 && $body['deletable'] === false && $status2 === 409 && $bo
 $story = static function (string $name, bool $named) use ($tmp, $format, $renderer, $schema, $json, $logo, $photo, $pdf, $page, $image, $nameOf, $noon): array {
     $siteDir = $tmp . '/' . $name;
     mkdir($siteDir, 0775, true);
-    $db = PageStore::openDatabase('sqlite:' . $tmp . '/' . $name . '.sqlite');
+    $db = TestDb::open('sqlite:' . $tmp . '/' . $name . '.sqlite');
     $clock = $noon;
     $now = static function () use (&$clock): int {
         return $clock += 1000;
@@ -391,31 +392,36 @@ $without = $story('without-table', false);
 check($withTable['answers'] === $without['answers'], 'every answer is the same with the table as without it (uploads, publishing, the schedule, writing it again)');
 check($withTable['files'] === $without['files'] && isset($withTable['files']['index.html'], $withTable['files']['guide/index.html'], $withTable['files']['media/' . $nameOf($pdf, 'pdf')]), 'the published folder is the same, byte for byte, after publishing, a schedule and writing it again: ' . json_encode(array_keys($withTable['files'])));
 check($withTable['rows'] === $without['rows'], 'and so are the pages\' tables');
-check(array_values(array_diff($withTable['tables'], $without['tables'])) === ['media', 'sqlite_autoindex_media_1'] && array_diff($without['tables'], $withTable['tables']) === [], 'the one difference is the table "media" (and its key\'s index): ' . json_encode([$withTable['tables'], $without['tables']]));
+// SQLite lists its key's own index too; MySQL's ledger has only what the code made (mysql.md §2.4).
+$mediaAdds = TestDb::onMysql() ? ['media'] : ['media', 'sqlite_autoindex_media_1'];
+check(array_values(array_diff($withTable['tables'], $without['tables'])) === $mediaAdds && array_diff($without['tables'], $withTable['tables']) === [], 'the one difference is the table "media" (and its key\'s index): ' . json_encode([$withTable['tables'], $without['tables']]));
 
 // ------------------------------------------------- part 7: a backup put back brings a file back, without its row
 
-$bkData = $tmp . '/bk-data';
-$bkSite = $tmp . '/bk-data/site';
-mkdir($bkSite, 0775, true);
-$bkDb = PageStore::openDatabase('sqlite:' . $bkData . '/wge.sqlite');
-$bkClock = $noon;
-$bkNow = static function () use (&$bkClock): int {
-    return $bkClock += 1000;
-};
-$bkApi = new Api($bkDb, $bkSite, $format, $renderer, $bkNow, site: new Site('合成の祭', $schema), backups: new Backups($bkDb, $bkData, $bkSite, now: $bkNow), media: new Media($bkDb, $bkSite, null, $bkNow));
-$bkPost = static fn (string $path, array $body) => $bkApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
-$bkPost('/api/media', ['data' => base64_encode($logo), 'name' => 'logo.png']);
-[$status, $body] = $bkPost('/api/backups', []);
-$bkId = $body['backup']['id'] ?? '';
-check($status === 200 && $body['backup']['complete'] === true, 'a backup is taken with the named picture');
-$bkClock += 60_000;
-[$status] = $bkPost('/api/media/' . $nameOf($logo, 'png') . '/delete', []);
-check($status === 200 && !is_file($bkSite . '/media/' . $nameOf($logo, 'png')) && is_file($bkData . '/backups/media/' . $nameOf($logo, 'png')), 'taken away from the site, it stays in the backups (media.md §2.4)');
-$bkClock += 60_000;
-[$status, $body] = $bkPost('/api/backups/' . $bkId . '/restore', []);
-[, $listed] = $bkApi->handle('GET', '/api/media', '', []);
-check($status === 200 && is_file($bkSite . '/media/' . $nameOf($logo, 'png')) && ($listed['files'][0]['file'] ?? null) === $nameOf($logo, 'png') && $listed['files'][0]['name'] === null, 'putting the backup back brings the file back, listed without its name (the table is kept as it is): ' . json_encode($listed['files'] ?? null));
+// A backup is a copy of SQLite's file; MySQL's form is still to come (mysql.md §6, 6).
+if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+    $bkData = $tmp . '/bk-data';
+    $bkSite = $tmp . '/bk-data/site';
+    mkdir($bkSite, 0775, true);
+    $bkDb = TestDb::open('sqlite:' . $bkData . '/wge.sqlite');
+    $bkClock = $noon;
+    $bkNow = static function () use (&$bkClock): int {
+        return $bkClock += 1000;
+    };
+    $bkApi = new Api($bkDb, $bkSite, $format, $renderer, $bkNow, site: new Site('合成の祭', $schema), backups: new Backups($bkDb, $bkData, $bkSite, now: $bkNow), media: new Media($bkDb, $bkSite, null, $bkNow));
+    $bkPost = static fn (string $path, array $body) => $bkApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+    $bkPost('/api/media', ['data' => base64_encode($logo), 'name' => 'logo.png']);
+    [$status, $body] = $bkPost('/api/backups', []);
+    $bkId = $body['backup']['id'] ?? '';
+    check($status === 200 && $body['backup']['complete'] === true, 'a backup is taken with the named picture');
+    $bkClock += 60_000;
+    [$status] = $bkPost('/api/media/' . $nameOf($logo, 'png') . '/delete', []);
+    check($status === 200 && !is_file($bkSite . '/media/' . $nameOf($logo, 'png')) && is_file($bkData . '/backups/media/' . $nameOf($logo, 'png')), 'taken away from the site, it stays in the backups (media.md §2.4)');
+    $bkClock += 60_000;
+    [$status, $body] = $bkPost('/api/backups/' . $bkId . '/restore', []);
+    [, $listed] = $bkApi->handle('GET', '/api/media', '', []);
+    check($status === 200 && is_file($bkSite . '/media/' . $nameOf($logo, 'png')) && ($listed['files'][0]['file'] ?? null) === $nameOf($logo, 'png') && $listed['files'][0]['name'] === null, 'putting the backup back brings the file back, listed without its name (the table is kept as it is): ' . json_encode($listed['files'] ?? null));
+}
 check(in_array('media', Backups::KEPT, true) && !in_array('media', Backups::RESTORED, true), 'the table is kept by a restore, as site_files');
 
 // ------------------------------------------------- part 8: on its own (SiteAdmin::open and the table of ways)
@@ -424,7 +430,7 @@ $pw = ['admin' => 'admin-password-1', 'editor' => 'editor-password-1', 'writer' 
 $host = '127.0.0.1:8770';
 $saDir = $tmp . '/standalone';
 mkdir($saDir . '/site', 0775, true);
-$saDb = PageStore::openDatabase('sqlite:' . $saDir . '/wge.sqlite');
+$saDb = TestDb::open('sqlite:' . $saDir . '/wge.sqlite');
 $saNow = static fn (): int => $noon;
 $accounts = new Accounts($saDb, $saNow, hashOptions: ['cost' => 4]);
 foreach ($pw as $role => $password) {

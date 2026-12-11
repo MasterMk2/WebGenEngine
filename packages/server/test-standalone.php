@@ -1,13 +1,14 @@
 <?php
 // Tests for running on its own: accounts, sessions, the limit on sign-ins, and the table of ways in
 // (Accounts.php, Standalone.php, standalone-entry.php; docs/design/standalone.md).
-// Usage: php packages/server/test-standalone.php
+// Usage: php packages/server/test-standalone.php (WGE_TEST_MYSQL: its data in MySQL, the entry's too; test-db-open.php)
 
 declare(strict_types=1);
 
 require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
+require __DIR__ . '/test-db-open.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
 require __DIR__ . '/Taxonomy.php';
@@ -107,7 +108,7 @@ $clock = 1_000_000_000_000;
 $now = static function () use (&$clock): int {
     return $clock;
 };
-$db = PageStore::openDatabase('sqlite::memory:');
+$db = TestDb::open('sqlite::memory:');
 $accounts = new Accounts($db, $now, idleMs: 7_200_000, lifetimeMs: 43_200_000, nameLimit: 5, allLimit: 30, windowMs: 900_000, hashOptions: $cheap);
 check(!$accounts->hasUsers(), 'no users at first');
 check($accounts->addUser('admin', 'admin', $pw['admin'])['ok'] && $accounts->addUser('editor', 'editor', $pw['editor'])['ok'] && $accounts->addUser('writer', 'writer', $pw['writer'])['ok'], 'users of the three roles are made');
@@ -477,7 +478,7 @@ mkdir($plData . '/plugins/collection-filter', 0775, true);
 foreach (['plugin.json', 'filter.js'] as $f) {
     copy($packages . '/plugins/collection-filter/' . $f, $plData . '/plugins/collection-filter/' . $f);
 }
-$plDb = PageStore::openDatabase('sqlite::memory:');
+$plDb = TestDb::open('sqlite::memory:');
 $plAccounts = new Accounts($plDb, $now, hashOptions: $cheap);
 $plAccounts->addUser('admin', 'admin', $pw['admin']);
 $plAccounts->addUser('editor', 'editor', $pw['editor']);
@@ -690,7 +691,7 @@ check(Htaccess::ensureSite($htDir . '/cms', true, [$htDir . '/cms']) === ['state
 removeTree($htDir);
 
 // In a folder, over https: the cookie keeps to the folder, and __Secure- (no __Host-, which needs the path "/").
-$fDb = PageStore::openDatabase('sqlite::memory:');
+$fDb = TestDb::open('sqlite::memory:');
 $fAccounts = new Accounts($fDb, $now, hashOptions: $cheap);
 $fSite = $site . '-folder';
 mkdir($fSite);
@@ -748,7 +749,7 @@ file_put_contents($fPass, $phrase);
 check($body['open'] === false && $body['reason'] === 'done' && $status === 409 && $again['reason'] === 'done' && count($fAccounts->users()) === 1, 'once there is someone, the passphrase makes no one again, even if its file comes back');
 check($fAccounts->addFirstAdmin('third', 'third-password-1')['reason'] === 'done', 'nor does anything else make a "first" admin');
 unlink($fPass);
-$fDb2 = PageStore::openDatabase('sqlite::memory:');
+$fDb2 = TestDb::open('sqlite::memory:');
 $fSa2 = new Standalone(new Accounts($fDb2, $now, hashOptions: $cheap), new Api($fDb2, $fSite, $format, $renderer, $now, hosts: ['example.com']), $fDb2, $packages, $fSite, ['https://example.com'], null, $now, passphraseFile: $fPass);
 file_put_contents($fPass, $phrase);
 for ($i = 0; $i < 5; $i++) {
@@ -772,7 +773,7 @@ $data = $site . '-data';
 $run = static function (array $args, string $stdin, array $env = []) use ($data): array {
     // The environment as it is (CI's PHP may need its own), with this data folder and no origin.
     $inherited = array_diff_key(getenv(), ['WGE_ORIGIN' => 1, 'WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1, 'WGE_SECOND_FACTOR' => 1]);
-    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['WGE_DATA' => $data] + $env + $inherited);
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', ...TestDb::entryArgs($data), __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['WGE_DATA' => $data] + $env + $inherited);
     fwrite($pipes[0], $stdin);
     fclose($pipes[0]);
     $out = stream_get_contents($pipes[1]);
@@ -780,7 +781,7 @@ $run = static function (array $args, string $stdin, array $env = []) use ($data)
     return [proc_close($proc), $out, $err];
 };
 [$code, $out] = $run(['--add-admin', 'Chief'], "chief-password-1\n");
-$made = new Accounts(PageStore::openDatabase('sqlite:' . $data . '/wge.sqlite'));
+$made = new Accounts(TestDb::open('sqlite:' . $data . '/wge.sqlite'));
 check($code === 0 && str_contains($out, 'chief') && $made->users()[0]['role'] === 'admin' && $made->signIn('chief', 'chief-password-1')['ok'], '--add-admin makes an admin, the password from standard input');
 [$code, , $err] = $run(['--add-admin', 'chief'], "chief-password-1\n");
 check($code === 1 && str_contains($err, 'already'), 'not twice');
@@ -851,7 +852,7 @@ $tfClock = 1_800_000_000_000;
 $tfNow = static function () use (&$tfClock): int {
     return $tfClock;
 };
-$tfDb = PageStore::openDatabase('sqlite::memory:');
+$tfDb = TestDb::open('sqlite::memory:');
 $tfAccounts = new Accounts($tfDb, $tfNow, nameLimit: 5, allLimit: 100, hashOptions: $cheap);
 $tfSite = $site . '-2fa';
 mkdir($tfSite, 0775, true);
@@ -1103,7 +1104,7 @@ check($status === 409 && json_decode($out, true)['reason'] === 'no-second-factor
 // The first admin from the screen, where it is required: the page is told the second step comes next.
 $tfPass = $tfSite . '-first-admin.txt';
 file_put_contents($tfPass, 'a passphrase that is long enough');
-$suDb = PageStore::openDatabase('sqlite::memory:');
+$suDb = TestDb::open('sqlite::memory:');
 $suSa = new Standalone(new Accounts($suDb, $tfNow, hashOptions: $cheap), new Api($suDb, $tfSite, $format, $renderer, $tfNow, hosts: [$host]), $suDb, $packages, $tfSite, ['http://127.0.0.1:8770'], null, $tfNow, passphraseFile: $tfPass, siteHtaccess: false, secondFactorRequired: true);
 [$status, $headers, $out] = $suSa->handle('POST', '/api/setup', json_encode(['passphrase' => 'a passphrase that is long enough', 'name' => 'first', 'password' => 'first-password-1']), $opHeaders);
 preg_match('/^wge-session=([^;]*)/', $headers['Set-Cookie'] ?? '', $m);
@@ -1217,7 +1218,7 @@ $ssOperator = [];
 $ssPng = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
 $ssMake = static function (string $dir) use (&$ssOperator, $packages, $format, $now, $cheap, $pw, $json, $host): \Closure {
     mkdir($dir . '/site', 0775, true);
-    $db = PageStore::openDatabase('sqlite:' . $dir . '/wge.sqlite');
+    $db = TestDb::open('sqlite:' . $dir . '/wge.sqlite');
     $accounts = new Accounts($db, $now, hashOptions: $cheap);
     $accounts->addUser('admin', 'admin', $pw['admin']);
     $accounts->addUser('editor', 'editor', $pw['editor']);
@@ -1371,13 +1372,16 @@ file_put_contents($ssDir . '/site.json', json_encode($kept + ['laterKey' => 'x']
 check($status === 200 && json_decode((string) file_get_contents($ssDir . '/site.json'), true) == ['name' => '合成の喫茶', 'blogTitle' => 'ニュース', 'laterKey' => 'x'], 'a key this version does not know is kept; an icon taken away goes');
 
 // The backups take site.json with theme.json and types.json; a restore does not put them back (site-settings.md §6).
-[$status, , $body] = $ss('POST', '/api/backups', []);
-$backupId = $body['backup']['id'] ?? '';
-check($status === 200 && is_file($ssDir . '/backups/' . $backupId . '/data/site.json') && is_file($ssDir . '/backups/' . $backupId . '/data/theme.json') && is_file($ssDir . '/backups/' . $backupId . '/data/types.json'), 'a backup has site.json, theme.json and types.json: ' . $backupId);
-[, , $body] = $ss('GET', '/api/settings');
-$ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'blogTitle' => '新しいお知らせ'], 'expectedHash' => $body['hash']]);
-[$status] = $ss('POST', '/api/backups/' . $backupId . '/restore', []);
-check($status === 200 && json_decode((string) file_get_contents($ssDir . '/site.json'), true)['blogTitle'] === '新しいお知らせ', 'a restore leaves the settings as they are now');
+// (A backup is a copy of SQLite's file; MySQL's form is still to come, mysql.md §6, 6.)
+if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+    [$status, , $body] = $ss('POST', '/api/backups', []);
+    $backupId = $body['backup']['id'] ?? '';
+    check($status === 200 && is_file($ssDir . '/backups/' . $backupId . '/data/site.json') && is_file($ssDir . '/backups/' . $backupId . '/data/theme.json') && is_file($ssDir . '/backups/' . $backupId . '/data/types.json'), 'a backup has site.json, theme.json and types.json: ' . $backupId);
+    [, , $body] = $ss('GET', '/api/settings');
+    $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'blogTitle' => '新しいお知らせ'], 'expectedHash' => $body['hash']]);
+    [$status] = $ss('POST', '/api/backups/' . $backupId . '/restore', []);
+    check($status === 200 && json_decode((string) file_get_contents($ssDir . '/site.json'), true)['blogTitle'] === '新しいお知らせ', 'a restore leaves the settings as they are now');
+}
 [$status, , $body] = $ss('GET', '/api/types', null, 'editor');
 check($status === 403, 'nor does an editor see the types');
 
@@ -1412,7 +1416,7 @@ $ssEntry = $site . '-screen-entry';
 mkdir($ssEntry, 0775, true);
 $runIn = static function (array $args, array $env = [], string $stdin = '') use ($ssEntry): array {
     $inherited = array_diff_key(getenv(), ['WGE_ORIGIN' => 1, 'WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1, 'WGE_SECOND_FACTOR' => 1]);
-    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['WGE_DATA' => $ssEntry] + $env + $inherited);
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', ...TestDb::entryArgs($ssEntry), __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['WGE_DATA' => $ssEntry] + $env + $inherited);
     fwrite($pipes[0], $stdin);
     fclose($pipes[0]);
     $out = stream_get_contents($pipes[1]);
@@ -1424,7 +1428,8 @@ file_put_contents($ssEntry . '/site.json', json_encode(['blogTitle' => '画面�
 check($code === 0 && str_contains((string) @file_get_contents($ssEntry . '/site/index.html'), '画面のブログ'), '--rebuild writes the blog the screen chose (its contents page): ' . $out);
 [$code, $out] = $runIn(['--rebuild'], ['WGE_BLOG_TITLE' => '運営者のブログ']);
 check($code === 0 && str_contains((string) file_get_contents($ssEntry . '/site/index.html'), '運営者のブログ'), 'what the environment says comes first');
-[$code] = $runIn(['--cron']);
+// (On MySQL without the day's backup: a backup is a copy of SQLite's file, MySQL's form is still to come, mysql.md §6, 6.)
+[$code] = $runIn(['--cron'], TestDb::onMysql() ? ['WGE_BACKUPS' => '0'] : []);
 check($code === 0, '--cron runs with it');
 file_put_contents($ssEntry . '/site.json', '{"blogTitle":');
 [$code, , $err] = $runIn(['--rebuild']);
@@ -1493,7 +1498,7 @@ foreach (['collection-filter', 'nav-menu'] as $id) {
 mkdir($bd . '/data/plugins/ticker', 0775, true);
 file_put_contents($bd . '/data/plugins/ticker/plugin.json', json_encode(['version' => 1, 'id' => 'ticker', 'name' => '合成の流れる文字', 'permissions' => ['viewer-script'], 'scripts' => [['file' => 'ticker.js', 'on' => 'nav']]], JSON_UNESCAPED_UNICODE));
 file_put_contents($bd . '/data/plugins/ticker/ticker.js', "// synthetic\n");
-$bdDb = PageStore::openDatabase('sqlite::memory:');
+$bdDb = TestDb::open('sqlite::memory:');
 $bdAccounts = new Accounts($bdDb, $now, hashOptions: $cheap);
 $bdAccounts->addUser('admin', 'admin', $pw['admin']);
 $bdSite = $bd . '/site';
@@ -1608,7 +1613,7 @@ $pzSite = static function (string $name, ?array $types = null, ?PDO $db = null, 
     $dir = "{$pzRoot}/{$name}";
     @mkdir("{$dir}/data/plugins", 0775, true);
     @mkdir("{$dir}/site", 0775, true);
-    $db ??= PageStore::openDatabase('sqlite::memory:');
+    $db ??= TestDb::open('sqlite::memory:');
     $accounts = new Accounts($db, $now, hashOptions: $cheap);
     if (!$accounts->hasUsers()) {
         $accounts->addUser('admin', 'admin', $pw['admin']);

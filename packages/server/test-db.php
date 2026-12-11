@@ -204,14 +204,19 @@ check(str_contains((string) thrown(static fn () => Db::open($tmp, ['driver' => '
 $kit = $tmp . '-kit';
 mkdir($kit . '/site', 0777, true);
 file_put_contents($kit . '/settings.php', "<?php\nreturn ['siteDir' => __DIR__ . '/site', 'data' => 'data', 'database' => " . var_export($good, true) . "];\n");
-$entry = 'define("WGE_HOME", ' . var_export($kit, true) . '); require ' . var_export(__DIR__ . '/standalone-entry.php', true) . ';';
-$proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-r', $entry, '--', '--rebuild'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, array_diff_key(getenv(), ['WGE_DATA' => 1, 'WGE_SITE_DIR' => 1]));
-fclose($pipes[0]);
-stream_get_contents($pipes[1]);
-$said = (string) stream_get_contents($pipes[2]);
-$code = proc_close($proc);
-check($code === 1 && str_contains($said, Db::NOT_YET) && !str_contains($said, 'change-me') && !is_dir($kit . '/data'), 'the entry refuses MySQL\'s settings written right, until the tests run whole on MySQL (Db::NOT_YET), making nothing: ' . trim($said));
+// The tests' constant (WGE_TEST_DATABASE, test-db-open.php) does not let settings.php's by: with
+// WGE_HOME it is not read at all.
+foreach (['' => 'settings.php\'s', 'define("WGE_TEST_DATABASE", ' . var_export($good, true) . '); ' => 'settings.php\'s, the tests\' constant defined too,'] as $before => $what) {
+    $entry = $before . 'define("WGE_HOME", ' . var_export($kit, true) . '); require ' . var_export(__DIR__ . '/standalone-entry.php', true) . ';';
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-r', $entry, '--', '--rebuild'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, array_diff_key(getenv(), ['WGE_DATA' => 1, 'WGE_SITE_DIR' => 1]));
+    fclose($pipes[0]);
+    stream_get_contents($pipes[1]);
+    $said = (string) stream_get_contents($pipes[2]);
+    $code = proc_close($proc);
+    check($code === 1 && str_contains($said, Db::NOT_YET) && !str_contains($said, 'change-me') && !is_dir($kit . '/data'), "the entry refuses MySQL's settings written right ({$what}), until it is decided (Db::NOT_YET), making nothing: " . trim($said));
+}
 removeTree($kit);
+check(str_contains((string) file_get_contents(__DIR__ . '/standalone-entry.php'), "\$testDatabase = \$home === null && defined('WGE_TEST_DATABASE')"), 'the entry reads the tests\' constant only without WGE_HOME (a server\'s index.php defines WGE_HOME)');
 // The layer needs its catalog: the entry reads both, and a rental server's files have both (the
 // entry's refusal above comes first, so nothing else would show one missing).
 $entryText = (string) file_get_contents(__DIR__ . '/standalone-entry.php');
@@ -263,6 +268,9 @@ $cases = [
     ['ROLLBACK TO a savepoint, as it is', 'ROLLBACK TO taxonomy', 'ROLLBACK TO taxonomy', 'savepoint'],
     ['RELEASE alone: RELEASE SAVEPOINT (MySQL needs it)', 'RELEASE taxonomy', 'RELEASE SAVEPOINT taxonomy', 'savepoint'],
     ['RELEASE SAVEPOINT, as it is', 'RELEASE SAVEPOINT wp_terms', 'RELEASE SAVEPOINT wp_terms', 'savepoint'],
+    ['the ledger\'s column sql, a word MySQL keeps for itself, quoted; "sql" in a string not', "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sql%' ORDER BY type DESC",
+        "SELECT type, name, tbl_name, \"sql\" FROM wge__master WHERE \"sql\" IS NOT NULL AND name NOT LIKE 'sql%' ORDER BY type DESC", 'read'],
+    ['sql of another table, as it is', 'SELECT sql FROM t_notes', 'SELECT sql FROM wge_t_notes', 'read'],
 ];
 foreach ($cases as [$what, $sql, $mysql, $kind]) {
     [$got, $gotKind] = MysqlSql::statement($sql, 'wge_');
@@ -639,8 +647,16 @@ if (!is_string($given) || $given === '') {
     $ms = (int) ((microtime(true) - $started) * 1000);
     check($waited !== null && str_contains($waited, '1205') && $ms >= 800, "a write outside a transaction waits for the lock another holds, then gives up ({$ms} ms): " . ($waited ?? 'it did not wait'));
     check((int) $other->query("SELECT COUNT(*) FROM t_keys WHERE k = 'a'")->fetchColumn() === 1, 'reading does not wait');
-    check(str_contains((string) thrown(static fn () => $db->exec('BEGIN IMMEDIATE')), 'open already'), 'a second transaction on one connection is refused (MySQL would commit the first)');
+    // Refused in SQLite's words, which the code reads as "inside the caller's transaction"
+    // (Api::inOneWrite, Taxonomy::locked); the open one goes on.
+    $db->exec("INSERT INTO t_keys (k, v) VALUES ('before', 'before')");
+    check(str_contains((string) thrown(static fn () => $db->exec('BEGIN IMMEDIATE')), 'within a transaction') && $db->inTransaction(), 'a second transaction on one connection is refused, as SQLite refuses it (MySQL would commit the first), the first still open');
     $db->exec('COMMIT');
+    check((int) $db->query("SELECT COUNT(*) FROM t_keys WHERE k = 'before'")->fetchColumn() === 1, 'its write committed with it');
+    $lite = Db::connect('sqlite::memory:');
+    $lite->exec('BEGIN IMMEDIATE');
+    check(str_contains((string) thrown(static fn () => $lite->exec('BEGIN IMMEDIATE')), 'within a transaction'), 'SQLite\'s own words, the same');
+    $lite = null;
     check($other->exec("INSERT INTO t_keys (k, v) VALUES ('w', 'w')") === 1, 'after the commit, the write goes through');
 
     // A table of the catalog made by the code inside a transaction that has read pages (its snapshot
@@ -690,6 +706,31 @@ if (!is_string($given) || $given === '') {
     $db->exec("INSERT INTO t_editions (id, state) VALUES ('a', 'live'), ('b', 'preparing'), ('c', 'preparing')");
     check(thrown(static fn () => $db->exec("UPDATE t_editions SET state = 'live' WHERE id = 'b'")) !== null, 'one live edition: a second one is refused');
     check(thrown(static fn () => $db->exec("UPDATE t_editions SET state = 'bad' WHERE id = 'b'")) !== null, 'CHECK holds');
+
+    // The entry on this server, as the tests run it (TestDb::entryArgs): the constant
+    // WGE_TEST_DATABASE defined before it is read, in the environment's mode. On a prefix of its
+    // own, empty: it makes the catalog and the pages' tables there, and no wge.sqlite.
+    $entryData = $tmp . '-entry';
+    mkdir($entryData, 0777, true);
+    $prepend = $tmp . '-entry.php';
+    $entryPrefix = 't' . bin2hex(random_bytes(3)) . 'e_';
+    file_put_contents($prepend, "<?php\ndefine('WGE_TEST_DATABASE', " . var_export(['prefix' => $entryPrefix] + $settings, true) . ");\n");
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-d', 'auto_prepend_file=' . $prepend, __DIR__ . '/standalone-entry.php', '--rebuild'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['WGE_DATA' => $entryData] + array_diff_key(getenv(), ['WGE_DATA' => 1, 'WGE_SITE_DIR' => 1]));
+    fclose($pipes[0]);
+    $said = (string) stream_get_contents($pipes[1]) . (string) stream_get_contents($pipes[2]);
+    $code = proc_close($proc);
+    try {
+        $entryLedger = (int) $raw->query("SELECT COUNT(*) FROM `{$entryPrefix}_master` WHERE type = 'table'")->fetchColumn();
+    } catch (\PDOException) {
+        $entryLedger = -1;
+    }
+    check($code === 0 && str_contains($said, 'wrote') && !is_file($entryData . '/wge.sqlite') && $entryLedger >= 5, 'the entry with the tests\' constant: on this server, its pages\' tables noted, no wge.sqlite made: ' . trim($said));
+    unlink($prepend);
+    removeTree($entryData);
+    $raw->exec('SET FOREIGN_KEY_CHECKS = 0');
+    foreach ($raw->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE '" . str_replace('_', '\\_', $entryPrefix) . "%'")->fetchAll(PDO::FETCH_COLUMN) as $name) {
+        $raw->exec('DROP TABLE `' . $name . '`');
+    }
 
     // Away with this run's tables.
     $other = null;

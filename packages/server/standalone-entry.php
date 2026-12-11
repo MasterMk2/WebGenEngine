@@ -284,10 +284,13 @@ foreach ($skip as $folder) {
     }
 }
 // The database (docs/design/mysql.md): SQLite in the data folder. settings.php's database (MySQL or
-// MariaDB, D13) is refused, before anything is made there: one written wrong, and, until the table
-// catalog and the tests on MySQL are in (mysql.md §6, 3 and 5), one written right too (Db::NOT_YET).
-$database = $home !== null ? ($file['database'] ?? null) : null;
-$databaseProblem = Db::databaseProblem($database) ?? ($database !== null ? Db::NOT_YET : null);
+// MariaDB, D13) is refused, before anything is made there: one written wrong, and, until it is
+// decided (mysql.md §6), one written right too (Db::NOT_YET). The tests' only way past it: the
+// constant WGE_TEST_DATABASE, defined before this file is read (test-db-open.php, as the command
+// line's auto_prepend_file), names their server without settings.php; nothing on a server defines it.
+$testDatabase = $home === null && defined('WGE_TEST_DATABASE') ? constant('WGE_TEST_DATABASE') : null;
+$database = $home !== null ? ($file['database'] ?? null) : $testDatabase;
+$databaseProblem = Db::databaseProblem($database) ?? ($database !== null && $testDatabase === null ? Db::NOT_YET : null);
 if ($databaseProblem !== null) {
     return $refuse($databaseProblem);
 }

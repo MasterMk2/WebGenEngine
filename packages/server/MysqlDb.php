@@ -69,7 +69,8 @@ final class MysqlSql
     /**
      * A SELECT, INSERT, UPDATE, DELETE or REPLACE with the tables' names prefixed where they stand
      * as tables (after FROM, JOIN, INTO, UPDATE, and as the qualifier of a column), never as columns
-     * ("terms" is both) nor in strings; sqlite_master as the ledger; INSERT OR IGNORE as INSERT (kind
+     * ("terms" is both) nor in strings; sqlite_master as the ledger (its column sql quoted, a word
+     * MySQL keeps for itself); INSERT OR IGNORE as INSERT (kind
      * ignore), INSERT OR REPLACE as REPLACE, ON CONFLICT … DO UPDATE as ON DUPLICATE KEY UPDATE.
      *
      * @return array{0: string, 1: string}
@@ -129,6 +130,11 @@ final class MysqlSql
             }
             $word = strtoupper($text);
             $next = self::nextSolid($t, $i);
+            // The ledger's column sql (sqlite_master's), a reserved word of MySQL's: quoted.
+            if ($word === 'SQL' && isset($tables['sqlite_master'])) {
+                $out .= '"sql"';
+                continue;
+            }
             // INSERT OR IGNORE: a plain INSERT, whose duplicate key MysqlDb takes as nothing inserted
             // (MySQL's INSERT IGNORE would also cut a value too long, or make a NULL ''). INSERT OR
             // REPLACE: REPLACE, which deletes and inserts as SQLite's does.
@@ -758,11 +764,15 @@ final class MysqlDb extends PDO
         return $statement;
     }
 
-    /** A write transaction: the lock first, before anything is read (§2.5). A second one is refused. */
+    /**
+     * A write transaction: the lock first, before anything is read (§2.5). A second one is refused,
+     * in SQLite's words: the code takes them to mean that it runs inside its caller's transaction
+     * (Api::inOneWrite, Taxonomy::locked), and the open one goes on.
+     */
     public function beginTransaction(): bool
     {
         if (parent::inTransaction()) {
-            throw new \PDOException('a transaction is open already: MySQL would commit it at a second one (docs/design/mysql.md §2.5)');
+            throw new \PDOException('cannot start a transaction within a transaction (as SQLite says; MySQL would commit the one open, docs/design/mysql.md §2.5)');
         }
         parent::beginTransaction();
         try {
@@ -880,7 +890,8 @@ final class MysqlDb extends PDO
     }
 
     /**
-     * What the server has of this prefix's tables, as MysqlSql::catalog takes it.
+     * What the server has of this prefix's tables, as MysqlSql::catalog takes it. Only this prefix's
+     * are read (a database may be shared with other sites and programs, §3.6).
      *
      * @return array{tables: array<string, true>, columns: array<string, array<string, array{type: string, null: bool}>>, indexes: array<string, array<string, true>>}
      */
@@ -888,17 +899,22 @@ final class MysqlDb extends PDO
     {
         $has = ['tables' => [], 'columns' => [], 'indexes' => []];
         $ours = fn (mixed $table): bool => str_starts_with((string) $table, $this->prefix);
-        foreach (parent::query('SELECT "TABLE_NAME" FROM information_schema."TABLES" WHERE "TABLE_SCHEMA" = DATABASE()')->fetchAll(PDO::FETCH_COLUMN) as $table) {
+        $read = function (string $sql): array {
+            $q = parent::prepare($sql . ' WHERE "TABLE_SCHEMA" = DATABASE() AND "TABLE_NAME" LIKE ? ESCAPE \'!\'');
+            $q->execute([str_replace('_', '!_', $this->prefix) . '%']);
+            return $q->fetchAll(PDO::FETCH_NUM);
+        };
+        foreach ($read('SELECT "TABLE_NAME" FROM information_schema."TABLES"') as [$table]) {
             if ($ours($table)) {
                 $has['tables'][(string) $table] = true;
             }
         }
-        foreach (parent::query('SELECT "TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "IS_NULLABLE" FROM information_schema."COLUMNS" WHERE "TABLE_SCHEMA" = DATABASE()')->fetchAll(PDO::FETCH_NUM) as [$table, $column, $type, $null]) {
+        foreach ($read('SELECT "TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "IS_NULLABLE" FROM information_schema."COLUMNS"') as [$table, $column, $type, $null]) {
             if ($ours($table)) {
                 $has['columns'][(string) $table][(string) $column] = ['type' => strtolower((string) $type), 'null' => $null === 'YES'];
             }
         }
-        foreach (parent::query('SELECT "TABLE_NAME", "INDEX_NAME" FROM information_schema."STATISTICS" WHERE "TABLE_SCHEMA" = DATABASE()')->fetchAll(PDO::FETCH_NUM) as [$table, $index]) {
+        foreach ($read('SELECT "TABLE_NAME", "INDEX_NAME" FROM information_schema."STATISTICS"') as [$table, $index]) {
             if ($ours($table)) {
                 $has['indexes'][(string) $table][(string) $index] = true;
             }

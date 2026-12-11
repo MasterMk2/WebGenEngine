@@ -4,13 +4,15 @@
 // editor's content into the source format, the drafts written in one transaction, the same file
 // twice, the kinds of site, a restore, the ways in of the site on its own and the command line.
 // The exports are synthetic, written by hand (fixtures/wxr/); none is a real one.
-// Usage: php packages/server/test-wp-import.php
+// Usage: php packages/server/test-wp-import.php (WGE_TEST_MYSQL: its data in MySQL, the entry's too;
+// test-db-open.php; the runs of a PHP of its own, for memory, keep theirs in SQLite)
 
 declare(strict_types=1);
 
 require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
+require __DIR__ . '/test-db-open.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Taxonomy.php';
 require __DIR__ . '/Blog.php';
@@ -142,7 +144,7 @@ $classicXml = (string) file_get_contents($fixtures . '/classic.xml');
 
 /** A site of pages with a blog (both, as site.md §9), its database in memory. */
 $siteWithBlog = static function (string $name) use ($tmp, $format, $renderer, $schema, $now): array {
-    $db = PageStore::openDatabase('sqlite::memory:');
+    $db = TestDb::open('sqlite::memory:');
     $dir = $tmp . '/' . $name;
     $api = new Api($db, $dir, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の喫茶店', $schema));
     return [$db, $api, $dir];
@@ -452,7 +454,7 @@ check($status === 200 && itemOf($ok8['report'], 200)['address'] === '/company-2/
 
 // ------------------------------------------------- part 9: the kinds of site
 
-$blogOnlyDb = PageStore::openDatabase('sqlite::memory:');
+$blogOnlyDb = TestDb::open('sqlite::memory:');
 $blogOnly = new Api($blogOnlyDb, $tmp . '/blog-only', $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/'));
 [$status, $r9] = (new WpImport($blogOnlyDb, $blogOnly, $format, now: $now))->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
 $r9 = $r9['report'] ?? [];
@@ -461,18 +463,18 @@ $blogPost = $blogOnlyDb->query("SELECT draft_source FROM pages WHERE id = '" . i
 check(str_contains((string) $blogPost, '<Link href="../' . itemOf($r9, 100)['id'] . '/#menu">') && itemOf($r9, 100)['address'] === '/' . itemOf($r9, 100)['id'] . '/', 'in a blog alone, a post links to another one up (posts are one deep)');
 [, $list9] = $blogOnly->handle('GET', '/api/pages', '', []);
 check(count($list9['pages']) === 4, 'and they are the blog\'s posts');
-$siteOnlyDb = PageStore::openDatabase('sqlite::memory:');
+$siteOnlyDb = TestDb::open('sqlite::memory:');
 $siteOnly = new Api($siteOnlyDb, $tmp . '/site-only', $format, $renderer, $now, siteUrl: 'https://new.example.com/', site: new Site('合成', $schema));
 [$status, $r9] = (new WpImport($siteOnlyDb, $siteOnly, $format, now: $now))->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
 $r9 = $r9['report'] ?? [];
 check($status === 200 && $r9['counts']['create'] === 8 && itemOf($r9, 100)['reason'] === 'no-blog', 'a site without a blog: the pages are taken in, the posts are said not to be');
 check(str_contains((string) $siteOnlyDb->query("SELECT draft_source FROM pages WHERE id = 'company-index'")->fetchColumn(), '<Link href="/company/history/">'), 'and its pages link to each other');
-$plainDb = PageStore::openDatabase('sqlite::memory:');
+$plainDb = TestDb::open('sqlite::memory:');
 $plain = new Api($plainDb, $tmp . '/plain', $format, $renderer, $now);
 $plainImporter = new WpImport($plainDb, $plain, $format, now: $now);
 [$status, $refused] = $plainImporter->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
 check($status === 409 && $refused['reason'] === 'import-site' && str_contains($refused['message'], 'サイト設定') && isset($plainImporter->state()['refused']), 'neither a site nor a blog: refused, and GET says why');
-$edDb = PageStore::openDatabase('sqlite::memory:');
+$edDb = TestDb::open('sqlite::memory:');
 $edition = new Api($edDb, $tmp . '/edition', $format, $renderer, $now, siteUrl: 'https://new.example.com/', site: new Site('合成', $schema), edition: ['id' => 'y2026', 'label' => '2026', 'state' => 'live']);
 [$status, $refused] = (new WpImport($edDb, $edition, $format, now: $now))->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
 check($status === 409 && $refused['reason'] === 'import-site', 'an edition: refused');
@@ -483,29 +485,32 @@ check($status === 422 && $refused['code'] === 'broken' && (int) $db->query('SELE
 
 // ------------------------------------------------- part 10: a restore takes the pages back, then they are taken in again
 
-$rData = $tmp . '/restore-data';
-$rSite = $tmp . '/restore-site';
-mkdir($rData, 0775, true);
-$rdb = PageStore::openDatabase('sqlite:' . $rData . '/wge.sqlite');
-$rapi = new Api($rdb, $rSite, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の喫茶店', $schema));
-$backups = new Backups($rdb, $rData, $rSite, now: $now, deny: Htaccess::denyAll());
-$rapi->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Text>前から</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]), $json);
-// Written in (a top page as it was made would be WordPress's front page's: part 26).
-$rapi->handle('POST', '/api/pages/top/draft', json_encode(['source' => "<Text>前から</Text>\n", 'baseRevision' => 0], JSON_UNESCAPED_UNICODE), $json);
-$lock = $backups->lock();
-$before = $backups->take('manual');
-$backups->unlock($lock);
-$rimp = new WpImport($rdb, $rapi, $format, now: $now);
-$rimp->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
-check($count($rdb, 'pages') === 13 && $count($rdb, 'wp_import_items') === 12, 'taken in after the backup');
-$backups->restoreDatabase($before['id']);
-check($count($rdb, 'pages') === 1 && $count($rdb, 'wp_import_items') === 0 && $count($rdb, 'wp_imports') === 1, 'a restore to before it takes the pages and what was taken in back; the record of the import stays');
-[$status, $rrun] = $rimp->handle('GET', '/api/import/runs/1', '', 'chief');
-check($status === 200 && itemOf($rrun['report'], 100)['here'] === false, 'the record says its pages are not here any more');
-[$status, $rdone] = $rimp->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
-check($status === 200 && $rdone['report']['counts']['create'] === 12 && $count($rdb, 'pages') === 13, 'taken in again, all of it is made again');
+// (A backup is a copy of SQLite's file; MySQL's form is still to come, mysql.md §6, 6.)
+if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+    $rData = $tmp . '/restore-data';
+    $rSite = $tmp . '/restore-site';
+    mkdir($rData, 0775, true);
+    $rdb = TestDb::open('sqlite:' . $rData . '/wge.sqlite');
+    $rapi = new Api($rdb, $rSite, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の喫茶店', $schema));
+    $backups = new Backups($rdb, $rData, $rSite, now: $now, deny: Htaccess::denyAll());
+    $rapi->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Text>前から</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]), $json);
+    // Written in (a top page as it was made would be WordPress's front page's: part 26).
+    $rapi->handle('POST', '/api/pages/top/draft', json_encode(['source' => "<Text>前から</Text>\n", 'baseRevision' => 0], JSON_UNESCAPED_UNICODE), $json);
+    $lock = $backups->lock();
+    $before = $backups->take('manual');
+    $backups->unlock($lock);
+    $rimp = new WpImport($rdb, $rapi, $format, now: $now);
+    $rimp->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+    check($count($rdb, 'pages') === 13 && $count($rdb, 'wp_import_items') === 12, 'taken in after the backup');
+    $backups->restoreDatabase($before['id']);
+    check($count($rdb, 'pages') === 1 && $count($rdb, 'wp_import_items') === 0 && $count($rdb, 'wp_imports') === 1, 'a restore to before it takes the pages and what was taken in back; the record of the import stays');
+    [$status, $rrun] = $rimp->handle('GET', '/api/import/runs/1', '', 'chief');
+    check($status === 200 && itemOf($rrun['report'], 100)['here'] === false, 'the record says its pages are not here any more');
+    [$status, $rdone] = $rimp->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+    check($status === 200 && $rdone['report']['counts']['create'] === 12 && $count($rdb, 'pages') === 13, 'taken in again, all of it is made again');
+    $rdb = $rapi = $backups = $rimp = null;
+}
 check(in_array(WpImport::ITEMS, Backups::RESTORED, true) && in_array(WpImport::RUNS, Backups::KEPT, true), 'Backups: what was taken in is put back with the pages, the record kept');
-$rdb = $rapi = $backups = $rimp = null;
 
 // ------------------------------------------------- part 11: categories and tags given to the posts (§8, taxonomy.md §7)
 
@@ -618,14 +623,14 @@ $runEntry = static function (array $args, array $ini = []) use ($entryData, $tmp
     foreach ($ini as $name => $value) {
         array_push($settings, '-d', $name . '=' . $value);
     }
-    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', ...$settings, __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', ...$settings, ...TestDb::entryArgs($entryData), __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
     fclose($pipes[0]);
     $out = stream_get_contents($pipes[1]);
     $err = stream_get_contents($pipes[2]);
     return [proc_close($proc), $out, $err];
 };
 [$code, $out, $err] = $runEntry(['--import-wxr', $fixtures . '/blocks.xml', '--dry-run']);
-$edb = PageStore::openDatabase('sqlite:' . $entryData . '/wge.sqlite');
+$edb = TestDb::open('sqlite:' . $entryData . '/wge.sqlite');
 check($code === 0 && str_contains($out, 'would make 12 drafts') && (int) $edb->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 0 && !in_array('wp_imports', tablesOf($edb), true), '--import-wxr --dry-run says what it would make, writes nothing (' . $code . ' ' . $out . $err . ')');
 [$code, $out, $err] = $runEntry(['--import-wxr', $fixtures . '/blocks.xml']);
 check($code === 0 && str_contains($out, 'made 12 drafts') && str_contains($out, 'import 1') && (int) $edb->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 12, '--import-wxr takes it in (' . $code . ' ' . $out . $err . ')');
@@ -731,7 +736,8 @@ $db21 = $api21 = null;
 $imp23 = new WpImport($db23, $api23, $format, now: $now);
 $longHeading = '<h2>' . str_repeat('見', 10_000) . '</h2>' . str_repeat('<p>[a]</p>', 200) . str_repeat('<img src="https://old.example.com/i.jpg">', 300);
 [$status, $r23] = $imp23->handle('POST', '/api/import', $send($export([$wp(1, 'post', $longHeading), $wp(2, 'post', $longHeading)]), false), 'chief');
-$kept = (int) $db23->query('SELECT MAX(LENGTH(report)) FROM wp_imports')->fetchColumn();
+// Counted here, in characters as SQLite's LENGTH() of text counts (MySQL's LENGTH() counts bytes).
+$kept = max([0, ...array_map('mb_strlen', $db23->query('SELECT report FROM wp_imports')->fetchAll(PDO::FETCH_COLUMN))]);
 $nears = [];
 foreach ($r23['report']['items'] ?? [] as $i) {
     foreach ([...$i['notes'], ...$i['images']] as $n) {
@@ -962,7 +968,8 @@ for ($i = 1; $i <= 1_500; $i++) {
 }
 [$db16, $api16b] = $siteWithBlog('terms-report');
 [$status, $big16] = (new WpImport($db16, $api16b, $format, now: $now))->handle('POST', '/api/import', $send($terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $refs])], $channel), false), 'chief');
-$kept16 = (int) $db16->query('SELECT MAX(LENGTH(CAST(report AS BLOB))) FROM wp_imports')->fetchColumn();
+// The bytes counted here (SQLite's CAST(… AS BLOB) is not MySQL's).
+$kept16 = max([0, ...array_map('strlen', $db16->query('SELECT report FROM wp_imports')->fetchAll(PDO::FETCH_COLUMN))]);
 $res16 = $big16['report']['terms']['result'] ?? [];
 check($status === 200 && $kept16 > 0 && $kept16 <= 2_000_000 && ($big16['report']['trimmed'] ?? false) === true && ($res16['category']['count'] ?? 0) === 1_500 && count($big16['report']['terms']['category']) === 200, 'a report of a file heavy in categories is kept within 2 MB, the names listed in part, the numbers whole (' . $kept16 . ' bytes)');
 check(($big16['report']['counts']['create'] ?? 0) === 1 && ($res16['tag']['count'] ?? 0) === Wxr::MAX_ITEM_TERMS && ($res16['cut'] ?? 0) === 1 && count($api16b->taxonomy()->termsOf(itemOf($big16['report'], 1)['id'])['tags']) === 50, 'a post naming 5,000 tags: 100 are read, 50 given, counted as cut (its note is left out of a report this large)');
@@ -1268,7 +1275,7 @@ $wxr2 = (string) file_get_contents($p0 . '/wxr-002.xml');
 $links19 = json_decode((string) file_get_contents($p0 . '/links.json'), true, 512, JSON_THROW_ON_ERROR);
 /** A site of pages and a blog that keeps redirects (redirects.md), as the site on its own has it. */
 $shop19 = static function (string $name) use ($tmp, $format, $renderer, $schema, $now): array {
-    $db = PageStore::openDatabase('sqlite::memory:');
+    $db = TestDb::open('sqlite::memory:');
     $api = new Api($db, $tmp . '/' . $name, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の商店', $schema), redirects: new Redirects($db));
     return [$db, $api, new WpImport($db, $api, $format, now: $now)];
 };
@@ -1525,7 +1532,7 @@ check(str_contains($m21['many']['message'] ?? '', number_format($elements21)), '
 $refusals21 = (new ReflectionClassConstant(WpImport::class, 'BLOCK_REFUSALS'))->getValue();
 check(count($refusals21) === 5 && array_filter($refusals21, static fn (string $m): bool => !str_ends_with($m, '。')) === [], 'why a piece is not converted, each a sentence that ends (wording.md §3.6)');
 // A site that cannot take an export in cannot have its blocks converted either.
-$edDb21 = PageStore::openDatabase('sqlite::memory:');
+$edDb21 = TestDb::open('sqlite::memory:');
 $edApi21 = new Api($edDb21, $tmp . '/blocks-edition', $format, $renderer, $now, site: new Site('合成の祭', $schema), edition: ['id' => 'y2026', 'label' => '2026', 'state' => 'live']);
 [$s] = (new WpImport($edDb21, $edApi21, $format, now: $now))->handle('POST', '/api/import/blocks', json_encode(['base' => 'https://shop.example.com', 'items' => [['key' => 'a', 'markup' => '<p>a</p>']]]), 'chief');
 check($s === 409, 'an edition: 409');
@@ -1705,24 +1712,26 @@ check($formsOf22($srcK22(43)) === [] && str_contains($srcK22(43), '<ListItem>項
 [$db22k, $api22k] = [null, null];
 
 // A restore to before the import takes the names back with the pages (Backups::RESTORED); taken in
-// again, the same names are made again.
-$kData22 = $tmp . '/cf7-restore-data';
-mkdir($kData22, 0775, true);
-$kdb22 = PageStore::openDatabase('sqlite:' . $kData22 . '/wge.sqlite');
-$kapi22 = new Api($kdb22, $tmp . '/cf7-restore-site', $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の喫茶店', $schema));
-$kbackups22 = new Backups($kdb22, $kData22, $tmp . '/cf7-restore-site', now: $now, deny: Htaccess::denyAll());
-$kapi22->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Text>前から</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]), $json);
-$klock22 = $kbackups22->lock();
-$kbefore22 = $kbackups22->take('manual');
-$kbackups22->unlock($klock22);
-$kimp22 = new WpImport($kdb22, $kapi22, $format, now: $now);
-$kimp22->handle('POST', '/api/import', $sendF($fileA22, false, $all22), 'chief');
-$kept22 = $count($kdb22, 'wp_import_forms');
-$kbackups22->restoreDatabase($kbefore22['id']);
-$restored22 = $count($kdb22, 'wp_import_forms');
-[, $kagain22] = $kimp22->handle('POST', '/api/import', $sendF($fileA22, false, $all22), 'chief');
-check($kept22 === 1 && $restored22 === 0 && ($kagain22['report']['forms']['items'][0]['known'] ?? null) === false && $count($kdb22, 'wp_import_forms') === 1 && $kdb22->query('SELECT name FROM wp_import_forms')->fetchColumn() === 'contact', 'a restore to before the import takes its forms\' names back; taken in again, made again: ' . json_encode([$kept22, $restored22]));
-[$kdb22, $kapi22, $kbackups22, $kimp22] = [null, null, null, null];
+// again, the same names are made again. (A backup is a copy of SQLite's file: mysql.md §6, 6.)
+if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+    $kData22 = $tmp . '/cf7-restore-data';
+    mkdir($kData22, 0775, true);
+    $kdb22 = TestDb::open('sqlite:' . $kData22 . '/wge.sqlite');
+    $kapi22 = new Api($kdb22, $tmp . '/cf7-restore-site', $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の喫茶店', $schema));
+    $kbackups22 = new Backups($kdb22, $kData22, $tmp . '/cf7-restore-site', now: $now, deny: Htaccess::denyAll());
+    $kapi22->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Text>前から</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]), $json);
+    $klock22 = $kbackups22->lock();
+    $kbefore22 = $kbackups22->take('manual');
+    $kbackups22->unlock($klock22);
+    $kimp22 = new WpImport($kdb22, $kapi22, $format, now: $now);
+    $kimp22->handle('POST', '/api/import', $sendF($fileA22, false, $all22), 'chief');
+    $kept22 = $count($kdb22, 'wp_import_forms');
+    $kbackups22->restoreDatabase($kbefore22['id']);
+    $restored22 = $count($kdb22, 'wp_import_forms');
+    [, $kagain22] = $kimp22->handle('POST', '/api/import', $sendF($fileA22, false, $all22), 'chief');
+    check($kept22 === 1 && $restored22 === 0 && ($kagain22['report']['forms']['items'][0]['known'] ?? null) === false && $count($kdb22, 'wp_import_forms') === 1 && $kdb22->query('SELECT name FROM wp_import_forms')->fetchColumn() === 'contact', 'a restore to before the import takes its forms\' names back; taken in again, made again: ' . json_encode([$kept22, $restored22]));
+    [$kdb22, $kapi22, $kbackups22, $kimp22] = [null, null, null, null];
+}
 
 // A report too large to keep (part 18's file, with a form on its post): the forms' lists of pages go
 // before the pages' list, their numbers stay.
@@ -1938,7 +1947,7 @@ if ($takesRules23) {
     check(($e23['report']['forms']['items'][0]['name'] ?? null) === 'contact-3', 'a name a rule names is not given (its rule would run for the form): ' . json_encode($e23['report']['forms']['items'][0]['name'] ?? null));
     [$db23d, $api23d] = [null, null];
 }
-$db23e = PageStore::openDatabase('sqlite::memory:');
+$db23e = TestDb::open('sqlite::memory:');
 $api23e = new Api($db23e, $tmp . '/cf7-scheduled', $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の喫茶店', $schema), schedules: new Schedules($db23e));
 $api23e->handle('POST', '/api/pages/sched/load', json_encode(['initialSource' => "<Text>a</Text>\n", 'meta' => ['title' => '予約', 'path' => 'sched/index.html']]), $json);
 [$s1] = $api23e->handle('POST', '/api/pages/sched/draft', json_encode(['source' => "<Form name=\"contact\">\n  <Field type=\"text\" name=\"x\" label=\"x\" />\n  <Submit>送信</Submit>\n</Form>\n", 'baseRevision' => 0]), $json);
@@ -1951,7 +1960,7 @@ check([$s1, $s2, $s3] === [200, 200, 200] && ($f23['report']['forms']['items'][0
 file_put_contents($entryData . '/rules.json', json_encode(['version' => 1, 'rules' => [['id' => 'old-contact', 'label' => '前のフォームの通知', 'enabled' => true, 'on' => ['form' => 'contact'], 'do' => [['action' => 'notify', 'subject' => '前のフォームの件名']]]]], JSON_UNESCAPED_UNICODE));
 file_put_contents($tmp . '/cf7-rules.xml', $export([$wp(33, 'page', '[contact-form-7 id="a1b2c3d"]', ['title' => '規則'])]));
 [$code, $out, $err] = $runEntry(['--import-wxr', $tmp . '/cf7-rules.xml', '--forms', $tmp . '/forms.json']);
-$edb23 = PageStore::openDatabase('sqlite:' . $entryData . '/wge.sqlite');
+$edb23 = TestDb::open('sqlite:' . $entryData . '/wge.sqlite');
 $cli23 = in_array('wp_import_forms', tablesOf($edb23), true) ? $edb23->query('SELECT name FROM wp_import_forms WHERE cf7 = 50')->fetchColumn() : null;
 check($code === 0 && $cli23 === 'contact-3', 'the command line: a name the data folder\'s rules name is not given (' . $code . ' ' . json_encode($cli23) . ' ' . $err . ')');
 $edb23 = null;
@@ -2088,48 +2097,54 @@ check($more24[0]['source'] !== $all22[0]['source'] && $names24w === ['contact', 
 
 // The record as main (6d0a94c) made it, without "fields": read (its name kept, none of its fields
 // known), and the column added when the next import writes it, its fields and pages then remembered.
-[$db24m, $api24m] = $siteWithBlog('cf7-main-table');
-$imp24m = new WpImport($db24m, $api24m, $format, now: $now);
-[, $m1] = $imp24m->handle('POST', '/api/import', $sendF($fileA22, false, $all22), 'chief');
-$pageA24m = (string) (itemOf($m1['report'] ?? ['items' => []], 21)['id'] ?? '');
-if (in_array('wp_import_forms', tablesOf($db24m), true)) {
-    $db24m->exec('ALTER TABLE wp_import_forms RENAME TO wpf_now');
-    $db24m->exec('CREATE TABLE wp_import_forms (site TEXT NOT NULL, cf7 INTEGER NOT NULL, hash TEXT NOT NULL, name TEXT NOT NULL, pages TEXT NOT NULL, run INTEGER NOT NULL, PRIMARY KEY (site, cf7, hash))');
-    $db24m->exec('INSERT INTO wp_import_forms SELECT site, cf7, hash, name, pages, run FROM wpf_now');
-    $db24m->exec('DROP TABLE wpf_now');
+// (The table of an older version is made by hand: on MySQL the catalog makes it as this version has it.)
+if (TestDb::sqliteOnly('a table of an older version, made by hand')) {
+    [$db24m, $api24m] = $siteWithBlog('cf7-main-table');
+    $imp24m = new WpImport($db24m, $api24m, $format, now: $now);
+    [, $m1] = $imp24m->handle('POST', '/api/import', $sendF($fileA22, false, $all22), 'chief');
+    $pageA24m = (string) (itemOf($m1['report'] ?? ['items' => []], 21)['id'] ?? '');
+    if (in_array('wp_import_forms', tablesOf($db24m), true)) {
+        $db24m->exec('ALTER TABLE wp_import_forms RENAME TO wpf_now');
+        $db24m->exec('CREATE TABLE wp_import_forms (site TEXT NOT NULL, cf7 INTEGER NOT NULL, hash TEXT NOT NULL, name TEXT NOT NULL, pages TEXT NOT NULL, run INTEGER NOT NULL, PRIMARY KEY (site, cf7, hash))');
+        $db24m->exec('INSERT INTO wp_import_forms SELECT site, cf7, hash, name, pages, run FROM wpf_now');
+        $db24m->exec('DROP TABLE wpf_now');
+    }
+    [, $m2] = $imp24m->handle('POST', '/api/import', $sendF($fileB22, true, $all22), 'chief');
+    [$s, $m3] = $imp24m->handle('POST', '/api/import', $sendF($fileB22, false, $all22), 'chief');
+    $columns24m = array_column($db24m->query('PRAGMA table_info(wp_import_forms)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+    $row24m = in_array('fields', $columns24m, true) ? $db24m->query('SELECT name, pages, fields FROM wp_import_forms WHERE cf7 = 50')->fetchAll(PDO::FETCH_NUM) : [];
+    $fields24m = json_decode((string) ($row24m[0][2] ?? ''), true);
+    check(($m2['report']['forms']['items'][0]['name'] ?? null) === 'contact' && ($m2['report']['forms']['items'][0]['known'] ?? null) === true && $s === 200 && count($row24m) === 1 && $row24m[0][0] === 'contact' && json_decode((string) $row24m[0][1], true) === [$pageA24m, (string) (itemOf($m3['report'] ?? ['items' => []], 22)['id'] ?? '')] && is_array($fields24m) && count($fields24m) === 1, 'a record made by main: its name kept, and "fields" added and filled at the next import: ' . json_encode([$m2['report']['forms']['items'][0]['name'] ?? null, $s, $columns24m, $row24m], JSON_UNESCAPED_UNICODE));
+    [$db24m, $api24m, $imp24m] = [null, null, null];
 }
-[, $m2] = $imp24m->handle('POST', '/api/import', $sendF($fileB22, true, $all22), 'chief');
-[$s, $m3] = $imp24m->handle('POST', '/api/import', $sendF($fileB22, false, $all22), 'chief');
-$columns24m = array_column($db24m->query('PRAGMA table_info(wp_import_forms)')->fetchAll(PDO::FETCH_ASSOC), 'name');
-$row24m = in_array('fields', $columns24m, true) ? $db24m->query('SELECT name, pages, fields FROM wp_import_forms WHERE cf7 = 50')->fetchAll(PDO::FETCH_NUM) : [];
-$fields24m = json_decode((string) ($row24m[0][2] ?? ''), true);
-check(($m2['report']['forms']['items'][0]['name'] ?? null) === 'contact' && ($m2['report']['forms']['items'][0]['known'] ?? null) === true && $s === 200 && count($row24m) === 1 && $row24m[0][0] === 'contact' && json_decode((string) $row24m[0][1], true) === [$pageA24m, (string) (itemOf($m3['report'] ?? ['items' => []], 22)['id'] ?? '')] && is_array($fields24m) && count($fields24m) === 1, 'a record made by main: its name kept, and "fields" added and filled at the next import: ' . json_encode([$m2['report']['forms']['items'][0]['name'] ?? null, $s, $columns24m, $row24m], JSON_UNESCAPED_UNICODE));
-[$db24m, $api24m, $imp24m] = [null, null, null];
 
 // Information (a): the record's new columns have defaults: a backup of before them (site, cf7, name,
-// run) is put back over the table as it is now, and the next import works.
-$kData24 = $tmp . '/cf7-old-backup';
-mkdir($kData24, 0775, true);
-$kdb24 = PageStore::openDatabase('sqlite:' . $kData24 . '/wge.sqlite');
-$kapi24 = new Api($kdb24, $tmp . '/cf7-old-backup-site', $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の喫茶店', $schema));
-$kbackups24 = new Backups($kdb24, $kData24, $tmp . '/cf7-old-backup-site', now: $now, deny: Htaccess::denyAll());
-$kdb24->exec('CREATE TABLE wp_import_forms (site TEXT NOT NULL, cf7 INTEGER NOT NULL, name TEXT NOT NULL, run INTEGER NOT NULL, PRIMARY KEY (site, cf7))');
-$kdb24->exec("INSERT INTO wp_import_forms VALUES ('https://old.example.com', 50, 'contact', 1)");
-$klock24 = $kbackups24->lock();
-$kold24 = $kbackups24->take('manual');
-$kbackups24->unlock($klock24);
-$kdb24->exec('DROP TABLE wp_import_forms');
-$kimp24 = new WpImport($kdb24, $kapi24, $format, now: $now);
-$kimp24->handle('POST', '/api/import', $sendF($fileA22, false, $all22), 'chief');
-try {
-    $kbackups24->restoreDatabase($kold24['id']);
-    $restored24 = $kdb24->query('SELECT site, cf7, hash, name, pages FROM wp_import_forms')->fetchAll(PDO::FETCH_NUM);
-} catch (Throwable $e) {
-    $restored24 = get_class($e) . ': ' . mb_substr($e->getMessage(), 0, 80);
+// run) is put back over the table as it is now, and the next import works. (A backup is a copy of
+// SQLite's file, and the table of before is made by hand: mysql.md §6, 6.)
+if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+    $kData24 = $tmp . '/cf7-old-backup';
+    mkdir($kData24, 0775, true);
+    $kdb24 = TestDb::open('sqlite:' . $kData24 . '/wge.sqlite');
+    $kapi24 = new Api($kdb24, $tmp . '/cf7-old-backup-site', $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の喫茶店', $schema));
+    $kbackups24 = new Backups($kdb24, $kData24, $tmp . '/cf7-old-backup-site', now: $now, deny: Htaccess::denyAll());
+    $kdb24->exec('CREATE TABLE wp_import_forms (site TEXT NOT NULL, cf7 INTEGER NOT NULL, name TEXT NOT NULL, run INTEGER NOT NULL, PRIMARY KEY (site, cf7))');
+    $kdb24->exec("INSERT INTO wp_import_forms VALUES ('https://old.example.com', 50, 'contact', 1)");
+    $klock24 = $kbackups24->lock();
+    $kold24 = $kbackups24->take('manual');
+    $kbackups24->unlock($klock24);
+    $kdb24->exec('DROP TABLE wp_import_forms');
+    $kimp24 = new WpImport($kdb24, $kapi24, $format, now: $now);
+    $kimp24->handle('POST', '/api/import', $sendF($fileA22, false, $all22), 'chief');
+    try {
+        $kbackups24->restoreDatabase($kold24['id']);
+        $restored24 = $kdb24->query('SELECT site, cf7, hash, name, pages FROM wp_import_forms')->fetchAll(PDO::FETCH_NUM);
+    } catch (Throwable $e) {
+        $restored24 = get_class($e) . ': ' . mb_substr($e->getMessage(), 0, 80);
+    }
+    [$s, $after24] = $kimp24->handle('POST', '/api/import', $sendF($fileB22, false, $all22), 'chief');
+    check(is_array($restored24) && array_map(static fn (array $r): array => [(string) $r[0], (int) $r[1], (string) $r[2], (string) $r[3], (string) $r[4]], $restored24) === [['https://old.example.com', 50, '', 'contact', '[]']] && $s === 200 && ($after24['report']['forms']['items'][0]['name'] ?? null) === 'contact-3', 'a backup of the record before its new columns is put back, and the next import works: ' . json_encode([$restored24, $s, $after24['report']['forms']['items'][0]['name'] ?? null], JSON_UNESCAPED_UNICODE));
+    [$kdb24, $kapi24, $kbackups24, $kimp24] = [null, null, null, null];
 }
-[$s, $after24] = $kimp24->handle('POST', '/api/import', $sendF($fileB22, false, $all22), 'chief');
-check(is_array($restored24) && array_map(static fn (array $r): array => [(string) $r[0], (int) $r[1], (string) $r[2], (string) $r[3], (string) $r[4]], $restored24) === [['https://old.example.com', 50, '', 'contact', '[]']] && $s === 200 && ($after24['report']['forms']['items'][0]['name'] ?? null) === 'contact-3', 'a backup of the record before its new columns is put back, and the next import works: ' . json_encode([$restored24, $s, $after24['report']['forms']['items'][0]['name'] ?? null], JSON_UNESCAPED_UNICODE));
-[$kdb24, $kapi24, $kbackups24, $kimp24] = [null, null, null, null];
 
 // ------------------------------------------------- part 25: ACF's values taken in (acf, wp-plugin-data.md §9.6, §9.11)
 
@@ -2214,7 +2229,7 @@ $channel25 = [$term25(5, 'product_tag', 'limited', '限定'), $term25(6, 'produc
 $xml25 = $export25($items25, $channel25);
 /** A site of pages and a blog, with its data types declared (null: none). */
 $acfSite25 = static function (string $name, ?array $declaration, bool $pages = true) use ($tmp, $format, $renderer, $schema, $now): array {
-    $db = PageStore::openDatabase('sqlite::memory:');
+    $db = TestDb::open('sqlite::memory:');
     $api = new Api($db, $tmp . '/' . $name, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: $pages ? new Site('合成の商店', $schema) : null, data: $declaration === null ? null : Data::fromDeclaration($declaration));
     return [$db, $api, new WpImport($db, $api, $format, now: $now)];
 };
@@ -2314,7 +2329,7 @@ check(str_contains($post25, "    <!-- WordPress のカスタムフィールド�
 check(in_array('acf-table', kindsOf(itemOf($r25, 61)), true) && in_array(['url' => $upload25 . 'shoe.jpg', 'alt' => '', 'where' => 'acf', 'near' => '大きな画像'], itemOf($r25, 61)['images'] ?? [], true) && str_contains($sourceOf($db25, itemOf($r25, 62)['id'] ?? null), '<Cell>固定ページの副題</Cell>') && !str_contains($sourceOf($db25, itemOf($r25, 2)['id'] ?? null), 'Table'), 'said on the post, its picture listed; the page\'s table too; none where a page has no value');
 $value25 = array_values(array_filter(itemOf($r25, 62)['notes'] ?? [], static fn (array $n): bool => $n['kind'] === 'acf-value'));
 check(kindsOf(itemOf($r25, 62)) === ['acf-table', 'acf-value'] && ($value25[0]['detail'] ?? null) === '補足：値の形が想定と違うため、空にしました。' && !str_contains($sourceOf($db25, itemOf($r25, 62)['id'] ?? null), '補足'), 'a value of a page\'s table not read: no row, said with the field\'s name: ' . json_encode(itemOf($r25, 62)['notes'] ?? null, JSON_UNESCAPED_UNICODE));
-check(!str_contains((string) json_encode($r25), 'not-kept-anywhere-24') && !str_contains((string) $db25->query('SELECT group_concat(draft_source) FROM pages')->fetchColumn(), 'not-kept-anywhere-24') && !str_contains((string) $db25->query('SELECT report FROM wp_imports')->fetchColumn(), '000-0000-0000'), 'a password is never read; no value is in the report or the record');
+check(!str_contains((string) json_encode($r25), 'not-kept-anywhere-24') && !str_contains(implode("\n", $db25->query('SELECT draft_source FROM pages')->fetchAll(PDO::FETCH_COLUMN)), 'not-kept-anywhere-24') && !str_contains((string) $db25->query('SELECT report FROM wp_imports')->fetchColumn(), '000-0000-0000'), 'a password is never read; no value is in the report or the record');
 
 // The same file again: nothing twice.
 $pages25 = (int) $db25->query('SELECT COUNT(*) FROM pages')->fetchColumn();
