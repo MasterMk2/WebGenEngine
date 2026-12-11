@@ -123,6 +123,19 @@ if ( $GLOBALS['wge_test_measuring'] ) {
 	);
 }
 
+// The review's fourth round: a post that carries the two metas of a measured page (an editor may write
+// them: unfiltered_html on a single site), in every post's content on a measured page, when the tests ask
+// for it (option wge_test_post_metas): they must not make the screen take a page.
+if ( $GLOBALS['wge_test_measuring'] && get_option( 'wge_test_post_metas' ) ) {
+	add_filter(
+		'the_content',
+		static function ( $content ) {
+			return '<meta name="wge-measure" content="1"><meta name="wge-measure-end" content="1">' . $content;
+		},
+		1
+	);
+}
+
 // Who the user is before init (setup_theme, after every plugin is loaded): a measured page is a visitor's
 // from the start, so that nothing decided before init is the administrator's.
 $GLOBALS['wge_test_user_before_init'] = 0;
@@ -174,6 +187,24 @@ add_action(
 		}
 		if ( array() !== $missing ) {
 			echo '<p class="wge-test-cache-missing">' . esc_html( implode( ' ', $missing ) ) . '</p>';
+		}
+		// The review's fourth round: who a plugin finds when it reads the log-in cookie itself (without
+		// setting the user), and which cookies of a signed-in user the request still carries.
+		$cookie_user = (int) wp_validate_auth_cookie( '', 'logged_in' );
+		if ( $cookie_user > 0 ) {
+			echo '<p class="wge-test-cookie-user">' . (int) $cookie_user . '</p>';
+		}
+		$signed = array();
+		foreach ( array_keys( $_COOKIE ) as $name ) {
+			if ( preg_match( '/^(wordpress_|wp-settings-|wp-postpass_|comment_author_)/', (string) $name ) ) {
+				$signed[] = 'COOKIE.' . preg_replace( '/_[0-9a-f]{32}$/', '_…', (string) $name );
+			}
+		}
+		if ( isset( $_SERVER['HTTP_COOKIE'] ) && preg_match( '/(^|;\s*)(wordpress_|wp-settings-|wp-postpass_|comment_author_)/', (string) $_SERVER['HTTP_COOKIE'] ) ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+			$signed[] = 'SERVER.HTTP_COOKIE';
+		}
+		if ( array() !== $signed ) {
+			echo '<p class="wge-test-login-cookie">' . esc_html( implode( ' ', $signed ) ) . '</p>';
 		}
 	},
 	90
@@ -341,6 +372,10 @@ add_action(
 		}
 		if ( 'userback' === $do ) {
 			update_option( 'wge_test_user_back', isset( $_POST['how'] ) ? sanitize_key( wp_unslash( $_POST['how'] ) ) : '' ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+			wp_send_json( array( 'ok' => true ) );
+		}
+		if ( 'postmetas' === $do ) {
+			update_option( 'wge_test_post_metas', ! empty( $_POST['on'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
 			wp_send_json( array( 'ok' => true ) );
 		}
 		// A file put in the current user's job as the job never writes one (no first line, in the clear):

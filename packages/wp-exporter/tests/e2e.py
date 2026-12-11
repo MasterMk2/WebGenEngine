@@ -25,6 +25,10 @@ thrown away, against the WordPress at --base only (any other request is refused 
     (also as a site's script reads it from the screen); the measuring's former address measures nothing;
     a page is measured from its head to its end, and not at all when another plugin sets the user on
     the way (--phase cleanup too); the screen's nonce, copied by a site's script, does not reach the zip.
+  - the review's fourth round: the page's two metas carry the values the screen was given for the frame
+    (metas a post carries do not make a page measured, --phase cleanup); a measured page's request
+    carries none of the signed-in user's cookies (a plugin that reads the log-in cookie finds no one); a
+    job gives a bounded number of frames.
 
 Usage: python -B -P e2e.py --base http://127.0.0.1:8792 --secrets <secrets.json> --out <folder> --mode latest
 (-B: Python writes no bytecode beside the tests.)
@@ -189,7 +193,7 @@ RAW_PAGES = """async (onlyFirst) => {
     const got = await post({ do: 'frame', job: started.job, page: t.page });
     const given = got && typeof got.url === 'string' ? got.url : t.measure;
     const r = await fetch(given, { credentials: 'same-origin' });
-    out.push({ page: t.page, url: t.url, given, at: r.url, status: r.status, cache: r.headers.get('cache-control') || '', html: await r.text() });
+    out.push({ page: t.page, url: t.url, given, head: String(got?.head ?? ''), end: String(got?.end ?? ''), at: r.url, status: r.status, cache: r.headers.get('cache-control') || '', html: await r.text() });
     if (onlyFirst) break;
   }
   await post({ do: 'cancel', job: started.job });
@@ -210,9 +214,14 @@ START = """async () => {
 }"""
 
 
-def is_measured(html):
-    """Whether the server wrote the page in measuring, from its start to its end (both of its metas)."""
-    return '<meta name="wge-measure"' in html and '<meta name="wge-measure-end"' in html
+def is_measured(html, head, end):
+    """Whether the server wrote the page in measuring, from its start to its end: its two metas, with the
+    values the screen was given for this frame (the review's fourth round), the first in the head, the
+    second after it."""
+    if not head or not end:
+        return False
+    parts = html.split('</head>', 1)
+    return len(parts) == 2 and f'<meta name="wge-measure" content="{head}"' in parts[0] and f'<meta name="wge-measure-end" content="{end}"' in parts[1]
 
 
 def login(page, base, user, password):
@@ -287,6 +296,16 @@ def cleanup_phase(a, base):
             said = done(page)
             results['user_set_again'][how] = said.count('測定できませんでした')
             check(results['user_set_again'][how] == 8, f'pages measured while another plugin sets the user ({how}; 8 must fail): {said[:300]}')
+        # The review's fourth round: the same "late" plugin, while every post carries the two metas of a
+        # measured page (as an editor may write them): still no page is measured.
+        admin.request.post(ajax, form={'action': 'wge_test', 'do': 'userback', 'how': 'late'})
+        admin.request.post(ajax, form={'action': 'wge_test', 'do': 'postmetas', 'on': '1'})
+        page.goto(screen)
+        page.click('#wge-start')
+        said = done(page)
+        results['user_set_again']['late, metas in posts'] = said.count('測定できませんでした')
+        check(results['user_set_again']['late, metas in posts'] == 8, f'pages measured while another plugin sets the user and the posts carry the metas (8 must fail): {said[:300]}')
+        admin.request.post(ajax, form={'action': 'wge_test', 'do': 'postmetas', 'on': ''})
         admin.request.post(ajax, form={'action': 'wge_test', 'do': 'userback', 'how': ''})
 
         # A file put in the finished job as the plugin never writes one: the download refuses the job (a
@@ -498,10 +517,10 @@ def main():
             for one in page.evaluate(RAW_PAGES, False):
                 html = re.sub(r'<p class="wge-test-early">.*?</p>', '', one['html'], flags=re.S)
                 html = re.sub(r'<div class="wge-test-js".*?</div>', '', html, flags=re.S)
-                raw_bad += [f'{one["page"]}: {w}' for w in ('wge-test-links', 'wge-test-server-args', 'wge-test-early-user', 'wge-test-cache-missing', 'wge-test-user-at-footer', 'wge_measure', '_wpnonce', own['measure'], 'wpadminbar') if w in html]
-                raw_bad += [f'{one["page"]}: {x}' for x in re.findall(r'<p class="wge-test-(?:server-args|early-user|cache-missing|user-at-footer)">(.*?)</p>', one['html'])]
-                if '<!-- wge:' not in html or not is_measured(html):
-                    raw_bad.append(f'{one["page"]}: not measured from its head to its end (marks, meta wge-measure and wge-measure-end)')
+                raw_bad += [f'{one["page"]}: {w}' for w in ('wge-test-links', 'wge-test-server-args', 'wge-test-early-user', 'wge-test-cache-missing', 'wge-test-user-at-footer', 'wge-test-cookie-user', 'wge-test-login-cookie', 'wge_measure', '_wpnonce', own['measure'], 'wpadminbar') if w in html]
+                raw_bad += [f'{one["page"]}: {x}' for x in re.findall(r'<p class="wge-test-(?:server-args|early-user|cache-missing|user-at-footer|cookie-user|login-cookie)">(.*?)</p>', one['html'])]
+                if '<!-- wge:' not in html or not is_measured(html, one['head'], one['end']):
+                    raw_bad.append(f'{one["page"]}: not measured from its head to its end (marks, and the metas wge-measure in the head and wge-measure-end after it, with this frame\'s values)')
                 for label, address in (('the address the screen got', one['given']), ('the frame\'s address', one['at'])):
                     if own['measure'] in address or 'wge_measure' in address or '_wpnonce' in address:
                         raw_bad.append(f'{one["page"]}: {label} has the nonce ({re.sub(r"=[0-9a-f]{10,}", "=…", address)})')
@@ -518,13 +537,14 @@ def main():
             frame_bad = []
             started = page.evaluate(START)
             got = admin.request.post(ajax, form={'action': 'wge_exporter', 'nonce': own['exporter'], 'do': 'frame', 'job': started['job'], 'page': 'front'})
-            to = (got.json().get('data') or {}).get('url', '') if got.status == 200 else ''
+            given = (got.json().get('data') or {}) if got.status == 200 else {}
+            to = given.get('url', '')
             cookie = ' '.join(h['value'] for h in got.headers_array if h['name'].lower() == 'set-cookie')
             if not to or 'wge_frame=' not in to or '_wpnonce' in to or 'wge_measure' in to or 'HttpOnly' not in cookie:
                 frame_bad.append(f'the frame\'s address from the server: {got.status} {to[:80]} {re.sub(r"=[0-9a-f]{20,}", "=…", cookie)[:120]}')
             else:
                 once = admin.request.get(to, max_redirects=0)
-                if once.status != 200 or not is_measured(once.text()):
+                if once.status != 200 or not is_measured(once.text(), given.get('head', ''), given.get('end', '')):
                     frame_bad.append(f'the frame\'s address, the first time: {once.status}')
                 again = admin.request.get(to, max_redirects=0)
                 if again.status != 403 or '<!-- wge:' in again.text() or 'wpadminbar' in again.text():
@@ -532,6 +552,13 @@ def main():
             r = admin.request.post(ajax, form={'action': 'wge_exporter', 'nonce': own['exporter'], 'do': 'frame', 'job': started['job'], 'page': 'nothing'})
             if r.status == 200:
                 frame_bad.append('a frame for a page the job did not choose: 200')
+            # The review's fourth round: a job gives a bounded number of frames (its pages, widths, a few
+            # times each), not as many as it is asked for.
+            allowed = len(started['targets']) * 3
+            more = sum(1 for _ in range(allowed + 6) if admin.request.post(ajax, form={'action': 'wge_exporter', 'nonce': own['exporter'], 'do': 'frame', 'job': started['job'], 'page': 'front'}).status == 200)
+            results['frames_given'] = {'allowed': allowed, 'asked': allowed + 6, 'given': more + 1}
+            if more + 1 > allowed:
+                frame_bad.append(f'frames given to one job: {more + 1} of {allowed + 7} asked (at most {allowed})')
             admin.request.post(ajax, form={'action': 'wge_exporter', 'nonce': own['exporter'], 'do': 'cancel', 'job': started['job']})
             former = admin.request.get(u + 'wge_measure=1&_wpnonce=' + own['measure'], max_redirects=0)
             if former.status != 200 or '<!-- wge:' in former.text() or '<meta name="wge-measure"' in former.text():
@@ -589,7 +616,7 @@ def main():
         for how in ('restore', 'late', 'midway'):
             admin.request.post(ajax, form={'action': 'wge_test', 'do': 'userback', 'how': how})
             one = page.evaluate(RAW_PAGES, True)[0]
-            back[how] = {'status': one['status'], 'measured': is_measured(one['html']), 'head_meta': '<meta name="wge-measure"' in one['html'], 'user_at_footer': re.findall(r'<p class="wge-test-user-at-footer">(\d+)</p>', one['html'])}
+            back[how] = {'status': one['status'], 'measured': is_measured(one['html'], one['head'], one['end']), 'head_meta': '<meta name="wge-measure"' in one['html'], 'user_at_footer': re.findall(r'<p class="wge-test-user-at-footer">(\d+)</p>', one['html'])}
         admin.request.post(ajax, form={'action': 'wge_test', 'do': 'userback', 'how': ''})
         results['user_back'] = back
         check(back['restore']['measured'] and back['restore']['user_at_footer'] == [], f'a filter that takes the user back: {back["restore"]}')
