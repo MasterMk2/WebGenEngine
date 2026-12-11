@@ -70,6 +70,10 @@ final class Standalone
         // The site's plugins, listed and turned on or off by admins (plugins.md §5).
         ['GET', '#^/api/plugins$#D', 'admin'],
         ['POST', '#^/api/plugins/' . Plugins::ID . '/(?:enable|disable)$#D', 'admin'],
+        // A plugin as a zip (PluginFiles, nocode-plugins.md §4.3, §4.4): the site's parts and types
+        // taken out, and one without scripts added from the screen and deleted again, by admins only.
+        ['GET', '#^/api/plugin-files$#D', 'admin'],
+        ['POST', '#^/api/plugin-files/(?:export|check|import|' . Plugins::ID . '/delete)$#D', 'admin'],
         // Asking for a page to be published and taking it back; sending it back is for those who
         // may publish (review.md §5). Publishing what was asked for is "publish" above.
         ['GET', '#^/api/reviews$#D', 'edit'],
@@ -308,6 +312,8 @@ final class Standalone
         private readonly ?FormRules $rules = null,
         /** A block theme's header and footer made the site's drafts (theme-import.md §11); null: that way answers 404 */
         private readonly ?WpThemeParts $themeParts = null,
+        /** A plugin as a zip, taken out and added from the screen (nocode-plugins.md §4.3, §4.4); null: those ways answer 404 */
+        private readonly ?PluginFiles $pluginFiles = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -672,6 +678,23 @@ final class Standalone
             }
             if ($status === 200 && isset($reply['zip'])) {
                 return [200, ['Content-Type' => 'application/zip', 'Content-Disposition' => 'attachment; filename="' . $reply['filename'] . '"', 'X-WGE-Skipped' => (string) ($reply['skipped'] ?? 0)] + self::HEADERS, $reply['zip']];
+            }
+            return self::json($status, $reply);
+        }
+        // A plugin as a zip (nocode-plugins.md §4.3, §4.4): the one taken out is sent as the file it is.
+        if (preg_match('#^/api/plugin-files(?:/(export|check|import)|/(' . Plugins::ID . ')/delete)?$#D', $target, $m) === 1) {
+            if ($this->pluginFiles === null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+            }
+            try {
+                [$status, $reply] = $this->pluginFiles->handle($method, $m[1] ?? '', ($m[2] ?? '') === '' ? null : $m[2], $body, $headers);
+            } catch (\Throwable $e) {
+                // Whatever went wrong is the log's, never the answer's (it names files and lines).
+                error_log('wge: a plugin\'s zip: ' . get_class($e) . ': ' . $e->getMessage());
+                return self::json(500, ['ok' => false, 'reason' => 'failed']);
+            }
+            if ($status === 200 && isset($reply['zip'])) {
+                return [200, ['Content-Type' => 'application/zip', 'Content-Disposition' => 'attachment; filename="' . $reply['filename'] . '"'] + self::HEADERS, $reply['zip']];
             }
             return self::json($status, $reply);
         }

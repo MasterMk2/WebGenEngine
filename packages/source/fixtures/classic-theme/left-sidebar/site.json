@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "name": "海辺の本屋",
+  "tagline": "",
+  "home": "https://books.example.com",
+  "siteurl": "https://books.example.com",
+  "front": {
+    "show": "page",
+    "page": {
+      "id": 2,
+      "title": "ようこそ",
+      "url": "https://books.example.com/"
+    },
+    "posts": {
+      "id": 7,
+      "title": "お知らせ",
+      "url": "https://books.example.com/news/"
+    }
+  },
+  "postsPerPage": 10,
+  "theme": {
+    "name": "Sample Umi",
+    "stylesheet": "sample-umi",
+    "block": false
+  },
+  "pages": {
+    "front": {
+      "id": 2,
+      "title": "ようこそ",
+      "url": "https://books.example.com/"
+    },
+    "single": {
+      "id": 11,
+      "title": "夏の読書会",
+      "url": "https://books.example.com/2026/07/reading/"
+    },
+    "page": {
+      "id": 3,
+      "title": "店について",
+      "url": "https://books.example.com/about/"
+    },
+    "list": {
+      "id": 0,
+      "title": "カテゴリー: イベント",
+      "url": "https://books.example.com/category/event/"
+    }
+  }
+}

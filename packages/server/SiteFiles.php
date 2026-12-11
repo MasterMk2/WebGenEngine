@@ -64,6 +64,15 @@ final class SiteFiles
          * @var (\Closure(): bool)|null
          */
         private readonly ?\Closure $published = null,
+        /**
+         * Opens the site's plugins with types.json as given (decoded, or null), as the site opens them:
+         * on its own with WGE's own and those added from the screen (SiteAdmin::plugins; the review of
+         * 2026-12-11), so a type of types.json never takes a name of a plugin that is on. Null: the
+         * operator's plugins/ alone, as an edition's are.
+         *
+         * @var (\Closure(?array): ?Plugins)|null
+         */
+        private readonly ?\Closure $plugins = null,
     ) {
     }
 
@@ -241,6 +250,10 @@ final class SiteFiles
         try {
             // Checked first, as the entry checks types.json before the plugins read it.
             $data = $base === null ? null : Data::fromDeclaration($base);
+            if ($this->plugins !== null) {
+                $plugins = ($this->plugins)($base);
+                return $plugins === null ? ['data' => $data] : $plugins->resolve();
+            }
             if (is_dir($this->dataDir . '/plugins')) {
                 return Plugins::open(($this->database)(), $this->dataDir . '/plugins', $base)->resolve();
             }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changedText, describePlugin, originText } from './plugins-core.mjs';
+import { afterWords, changedText, checkLines, copiedText, deletable, describePlugin, disableCheck, importRefusal, originText, pagesLine, partsLine } from './plugins-core.mjs';
 
 test('a plugin that is off offers to be turned on with its rights', () => {
   const d = describePlugin({ state: 'off', permissions: [{ id: 'data-types', label: '…' }] });
@@ -58,4 +58,79 @@ test('a copy of WebGenEngine\'s own with other bytes is held: why, and how it co
 test('the line after a change', () => {
   assert.equal(changedText('出展', 'enable'), '「出展」を有効にしました。');
   assert.match(changedText('出展', 'disable'), /削除されていません/);
+});
+
+// ------------------------------------------------------------ plugins' parts and those added from a zip (nocode-plugins.md §4.4, §4.5)
+
+test('one added from the screen says so, and is fixed by importing it again, never by the operator', () => {
+  assert.equal(originText({ from: 'added' }), '画面からインポート');
+  const d = describePlugin({ state: 'broken', from: 'added', problem: { key: 'parts[0].file', message: 'card.wge 2 行 3 列: x' } });
+  assert.match(d.note, /^parts\[0\]\.file: card\.wge 2 行 3 列/);
+  assert.match(d.note, /インポートし直す/);
+  assert.doesNotMatch(d.note, /サーバー管理者/);
+  assert.equal(deletable({ from: 'added', state: 'off' }), true);
+  assert.equal(deletable({ from: 'added', state: 'on' }), false);
+  assert.equal(deletable({ state: 'off' }), false);
+  assert.equal(deletable({ from: 'wge', state: 'off' }), false);
+});
+
+test('a part of the same name keeps one off: said as a clash of parts', () => {
+  const d = describePlugin({ state: 'clash', problem: { key: 'parts', message: '共通パーツ「card」は、サイトの共通パーツと同じ名前です' } });
+  assert.match(d.state, /共通パーツの名前が重複/);
+  assert.match(d.note, /共通パーツの名前を変更/);
+  assert.match(describePlugin({ state: 'clash', problem: { key: 'types', message: 'x' } }).state, /データの種類の名前/);
+});
+
+test('its parts in one line, and nothing for one without', () => {
+  assert.equal(partsLine({ parts: [{ name: 'a', label: 'カード' }, { name: 'b', label: '帯' }] }), '追加するもの: 共通パーツ 「カード」「帯」');
+  assert.equal(partsLine({}), '');
+});
+
+test('before turning off one whose parts pages use: where, and the two ways', () => {
+  assert.equal(disableCheck({ state: 'on', name: 'カード', pages: [] }), null);
+  assert.equal(disableCheck({ state: 'off', name: 'カード', pages: [{ id: 'a', title: 'A', live: true }] }), null);
+  const live = disableCheck({ state: 'on', name: 'カード', pages: [{ id: 'a', title: 'A', live: true }, { id: 'b', title: 'B', live: false }] });
+  assert.equal(live.words, '「カード」の共通パーツは、公開中のページ 1 件（「A」）で使われています。');
+  assert.match(live.copy, /サイトにコピーしてから無効にする/);
+  assert.doesNotMatch(live.copy, /データ一覧/);
+  // Its data types are not copied: their lists empty (nocode-plugins.md §4.7).
+  const typed = disableCheck({ state: 'on', name: '出展', types: [{ id: 'stall', label: '出展' }], pages: [{ id: 'a', title: 'A', live: true }] });
+  assert.match(typed.copy, /データの種類（「出展」）は無効になるため、ページの「データ一覧」は空になります（入力したデータは削除されません）。$/);
+  assert.match(live.plain, /そのまま無効にする/);
+  const drafts = disableCheck({ state: 'on', name: 'カード', pages: [{ id: 'b', title: 'B', live: false }] });
+  assert.match(drafts.words, /下書きのページ 1 件（「B」）/);
+  assert.equal(pagesLine([{ id: 'a', title: 'A' }, { id: 'b', title: '' }, { id: 'c', title: 'C' }, { id: 'd', title: 'D' }]), '「A」「b」「C」ほか 1 ページ');
+  assert.match(copiedText('カード', ['card']), /共通パーツ 1 個をサイトにコピー/);
+});
+
+test('the check of a zip in lines: what it adds, what becomes of it, what stops, what is left out', () => {
+  const lines = checkLines({
+    plugin: { name: 'カード', parts: [{ label: 'スタッフ' }], types: [{ label: '出展' }], media: 2 },
+    update: true, previous: { name: 'カード', version: '1.0.0' }, after: 'changed',
+    stops: [{ id: 'a', title: 'A', live: true }], clashes: ['共通パーツ「card」は、サイトの共通パーツと同じ名前です。'], ignored: ['card/x.php'],
+  });
+  assert.equal(lines[0], '追加するもの: 共通パーツ「スタッフ」、データの種類「出展」（共通パーツが使う画像 2 個を含みます）');
+  assert.match(lines[1], /インストール済みの「カード」（バージョン 1\.0\.0）を置き換えます/);
+  assert.match(lines[2], /権限を許可し直す/);
+  assert.match(lines[3], /1 ページ（「A」）は、次に公開するとき/);
+  assert.match(lines[4], /名前を変更した版をインポートしてください。$/);
+  assert.match(lines[5], /card\/x\.php/);
+  // The other sites its parts show or link to (the review of 2026-12-11).
+  assert.ok(checkLines({ plugin: { external: ['example.org', 'img.example.com'], externalOthers: 0 }, after: 'off' }).includes('ほかのサイトの画像・埋め込み・リンクを含みます: example.org、img.example.com'));
+  // Those past 30, and those whose names cannot be shown, are counted.
+  assert.ok(checkLines({ plugin: { external: ['img.example.com'], externalOthers: 2 }, after: 'off' }).includes('ほかのサイトの画像・埋め込み・リンクを含みます: img.example.com、ほか 2 件'));
+  assert.ok(checkLines({ plugin: { external: [], externalOthers: 1 }, after: 'off' }).includes('ほかのサイトの画像・埋め込み・リンクを含みます: ほか 1 件'));
+  // Approved before and left off now by a name taken: said so.
+  assert.match(afterWords('clash'), /インポートしても動作しません/);
+  assert.deepEqual(checkLines({ plugin: { parts: [] }, after: 'off' }), [afterWords('off')]);
+  assert.match(afterWords('on'), /有効のまま/);
+});
+
+test('why a zip was refused: the server\'s words for scripts and ids, the place for a plugin that does not read', () => {
+  assert.equal(importRefusal({ reason: 'scripts', message: 'スクリプトを含むプラグインは、画面からインポートできません。' }), 'スクリプトを含むプラグインは、画面からインポートできません。');
+  assert.match(importRefusal({ reason: 'invalid', problem: { key: 'parts[0].file', message: 'card.wge 2 行 3 列: x' } }), /plugin\.json の parts\[0\]\.file）: card\.wge 2 行 3 列: x。$/);
+  assert.equal(importRefusal({ reason: 'zip', zip: 'not-zip' }), null);
+  // The limits and a version that would take a name (the review of 2026-12-11): as the server says them.
+  for (const reason of ['too-many', 'too-large', 'clash']) assert.equal(importRefusal({ reason, message: 'x。' }), 'x。');
+  assert.equal(importRefusal({ reason: 'too-large', limit: 1 }), null);
 });

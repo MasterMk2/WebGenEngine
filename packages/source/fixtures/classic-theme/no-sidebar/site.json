@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "name": "丘の写真館",
+  "tagline": "",
+  "home": "https://photo.example.com",
+  "siteurl": "https://photo.example.com",
+  "front": {
+    "show": "page",
+    "page": {
+      "id": 5,
+      "title": "ようこそ",
+      "url": "https://photo.example.com/"
+    }
+  },
+  "postsPerPage": 10,
+  "theme": {
+    "name": "Sample Oka",
+    "stylesheet": "sample-oka",
+    "block": false
+  },
+  "pages": {
+    "front": {
+      "id": 5,
+      "title": "ようこそ",
+      "url": "https://photo.example.com/"
+    },
+    "single": {
+      "id": 21,
+      "title": "春の撮影会",
+      "url": "https://photo.example.com/2026/05/spring/"
+    },
+    "page": {
+      "id": 2,
+      "title": "写真館について",
+      "url": "https://photo.example.com/about/"
+    },
+    "list": {
+      "id": 0,
+      "title": "撮影日記",
+      "url": "https://photo.example.com/category/diary/"
+    }
+  }
+}

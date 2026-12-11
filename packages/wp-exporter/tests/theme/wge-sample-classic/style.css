@@ -1,0 +1,44 @@
+/*
+Theme Name: WGE Sample Classic
+Description: A synthetic classic theme written by hand for the migration plugin's tests (WebGenEngine, packages/wp-exporter/tests). Not a copy of any real theme.
+Version: 1.0.0
+Requires at least: 6.0
+Requires PHP: 7.4
+License: MIT
+Text Domain: wge-sample-classic
+*/
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: #fafafa; color: #333333; font: 16px/1.8 sans-serif; }
+a { color: #c0392b; text-decoration: none; }
+.screen-reader-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(1px, 1px, 1px, 1px); }
+.wrap { max-width: 1100px; margin: 0 auto; }
+.site-header { background: #ffffff; border-bottom: 1px solid #e5e5e5; padding: 13px 0; }
+.site-header .wrap { display: flex; justify-content: space-between; align-items: center; }
+.site-branding { display: flex; align-items: center; column-gap: 12px; }
+.custom-logo { display: block; width: 48px; height: 48px; }
+.site-title { margin: 0; font-size: 24px; font-weight: 700; }
+.site-description { margin: 0; font-size: 14px; color: #777777; }
+.menu-toggle { display: none; width: 44px; height: 44px; border: 0; border-radius: 4px; background: #c0392b; color: #ffffff; }
+.main-navigation ul { display: flex; column-gap: 24px; list-style: none; margin: 0; padding: 0; }
+.site-content { display: flex; column-gap: 40px; padding: 40px 0; }
+.site-main { flex: 1 1 auto; min-width: 0; }
+.widget-area { flex: 0 0 300px; }
+.widget { background: #ffffff; padding: 16px; border-radius: 4px; margin-bottom: 24px; }
+.widget-title { margin: 0 0 8px; font-size: 18px; border-left: 4px solid #c0392b; padding-left: 8px; }
+.entry-title { margin: 0 0 8px; font-size: 30px; }
+.entry-meta { font-size: 14px; color: #777777; }
+.entry-content h2 { background: #faebe9; border-left: 4px solid #c0392b; padding: 8px 12px; font-size: 22px; }
+.posts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.posts article { background: #ffffff; border-radius: 4px; padding: 16px; }
+.site-footer { background: #2c3e50; color: #ecf0f1; padding: 48px 0 16px; }
+.site-footer a { color: #ecf0f1; }
+.site-info { font-size: 12px; text-align: center; }
+@media (max-width: 768px) {
+  .wrap { margin: 0 16px; }
+  .menu-toggle { display: block; }
+  .main-navigation .menu-main-container, .main-navigation > ul { display: none; }
+  .site-content { display: block; }
+  .posts { grid-template-columns: 1fr; }
+}

@@ -173,9 +173,11 @@ export function partPanel(ctx) {
   const { node, row, def } = ctx;
   const out = [];
   const label = row?.label ?? node.props.name;
+  // A plugin's part (nocode-plugins.md §4.1): the plugin decides its content; it is not opened here.
   const state = !row ? 'この名前の共通パーツはありません（削除されたか、名前が違います）。このままでは公開できません。'
-    : !row.published ? 'この共通パーツはまだ公開されていません。公開するまで、このページを公開できません。'
-      : '共通パーツの内容は、すべてのページで共通です。ページごとに変えられるのは、下の差し込み口だけです。';
+    : row.plugin ? `プラグイン「${row.plugin.name}」の共通パーツです。内容はプラグインで決まっていて、ここでは編集できません。ページごとに変えられるのは、下の差し込み口だけです。`
+      : !row.published ? 'この共通パーツはまだ公開されていません。公開するまで、このページを公開できません。'
+        : '共通パーツの内容は、すべてのページで共通です。ページごとに変えられるのは、下の差し込み口だけです。';
   out.push(el('p', { className: 'part-name' }, [el('strong', { textContent: `「${label}」` }), el('span', { className: 'note', textContent: ` ${state}` })]));
   const slots = def ? slotsOf(ctx.sf.toJSON(def).children) : [];
   const slotLabel = (s) => row?.slots.find((m) => m.name === s.name)?.label ?? SLOT_WORDS[s.type] ?? s.name;
@@ -213,13 +215,15 @@ export function partPanel(ctx) {
   });
   if (def && slots.length === 0) out.push(el('p', { className: 'note', textContent: 'この共通パーツには、ページごとに変えられるところがありません。' }));
   const actions = el('div', { className: 'table-actions' });
-  if (row) actions.append(ctx.button('共通パーツを編集', ctx.openPart));
+  if (row && !row.plugin) actions.append(ctx.button('共通パーツを編集', ctx.openPart));
   if (def) {
     const off = ctx.button('切り離す', ctx.detach);
     off.title = 'このページの分だけ、ふつうの部品に戻します。共通パーツを直しても、このページには反映されなくなります';
     actions.append(off);
   }
   out.push(actions);
-  out.push(el('p', { className: 'note', textContent: '「共通パーツを編集」で開いて直し、公開すると、置いたすべてのページに反映されます。「切り離す」と、このページの分だけ、ふつうの部品（見出し・文章など）に戻り、自由に変えられるようになります。' }));
+  out.push(el('p', { className: 'note', textContent: row?.plugin
+    ? 'プラグインを新しいバージョンに更新すると、置いたすべてのページに反映されます。「切り離す」と、このページの分だけ、ふつうの部品（見出し・文章など）に戻り、自由に変えられるようになります。'
+    : '「共通パーツを編集」で開いて直し、公開すると、置いたすべてのページに反映されます。「切り離す」と、このページの分だけ、ふつうの部品（見出し・文章など）に戻り、自由に変えられるようになります。' }));
   return out;
 }
