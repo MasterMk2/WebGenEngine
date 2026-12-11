@@ -3,7 +3,7 @@
 // and restore it. Needs the save API (packages/server); the editor opens a page with
 // index.html#p=<id>.
 
-import { addressShown, cleanTitle, dateLabel, foldersOf, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, mayBeAdmin, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, pageIdFor, pairPages, partLang, postTemplate, readAddress, today, translationPath } from './posts-core.mjs';
+import { addressShown, cleanTitle, dateLabel, foldersOf, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, mayBeAdmin, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, pageIdFor, pairPages, partLang, postsInLayout, postTemplate, readAddress, today, translationPath } from './posts-core.mjs';
 import { createEntries } from './entries.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { markScheduled, showOperations } from './operations-ui.mjs';
@@ -56,6 +56,9 @@ let termsNow = null;
 let termsCore = null;
 // The blog's posts as last listed, shown through the filter.
 let postsNow = [];
+// Whether the posts' layout is published, as last listed: a new post is then made without a heading of
+// its title, its PostTitle writing it (postsInLayout; classic-theme-import.md §8.3 の 2).
+let postsLayoutOn = false;
 const FILTER_KEY = 'wge-posts-category';
 
 // The line under the form; `action` is a button after the text, such as 元に戻す.
@@ -547,6 +550,7 @@ async function refresh() {
   }
   if (listed.ok) {
     postsNow = listed.pages;
+    postsLayoutOn = postsInLayout(listed);
     renderPosts();
     if (withBlog) render(listed.sitePages ?? [], $('page-list'), WORDS.site.empty);
     if (Array.isArray(listed.parts)) renderParts(listed.parts);
@@ -986,7 +990,7 @@ $('new-post').addEventListener('submit', async (event) => {
       return;
     }
     const id = newPostId(date);
-    const res = await call(`/pages/${id}/load`, { initialSource: postTemplate(title), meta: { title, date } });
+    const res = await call(`/pages/${id}/load`, { initialSource: postTemplate(title, !postsLayoutOn), meta: { title, date } });
     if (!res.ok) {
       status(said(res, '記事を作成できませんでした。もう一度押してください。'), 'error');
       return;

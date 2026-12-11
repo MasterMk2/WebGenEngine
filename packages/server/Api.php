@@ -869,6 +869,17 @@ final class Api
         return $doc;
     }
 
+    /**
+     * Whether a new post is written in the posts' layout (published): its title is then the layout's
+     * PostTitle, and the import of WordPress's posts writes no heading 1 of it in its text, as the
+     * editor's new post does not (classic-theme-import.md §8.3 の 2, §3.7.8). False on a site that
+     * cannot have layouts (a blog alone, the front's step before).
+     */
+    public function postsInLayout(): bool
+    {
+        return $this->layoutOf(Site::layoutId('post'), 2) !== null;
+    }
+
     /** Whether the page $pageId is written without a layout ("layout": "none" in its meta). */
     private function layoutOff(string $pageId): bool
     {
@@ -968,6 +979,20 @@ final class Api
             $node = $child;
         }
         return null;
+    }
+
+    /** Whether $node holds a heading 1 anywhere in it. */
+    private static function hasHeading1(Node $node): bool
+    {
+        foreach ($node->children ?? [] as $child) {
+            if ($child->type === 'Heading' && ($child->props['level'] ?? null) === '1') {
+                return true;
+            }
+            if (self::hasHeading1($child)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The words of $node's text (or $text), spaces at the ends left off and each run of them one. */
@@ -4372,8 +4397,10 @@ final class Api
             // In the posts' layout (classic-theme-import.md §3.7): its PostTitle, PostDate and the rest in
             // place of the blog's own frame. A post set to none, and every post while there is none, as before.
             $layout = $this->layoutOff($pageId) ? null : $this->layoutOf(Site::layoutId('post'), 2);
-            // Its title moved out of its text, the frame writes it (§8.3 の 2).
-            $frameTitle = $layout === null && $this->titleMoved($pageId) && self::titleAt($doc) === null ? $title : null;
+            // Its title moved out of its text, or never in it (a post made while the posts' layout was
+            // published: no heading 1 at all), the frame writes it (§8.3 の 2). A post with a heading 1
+            // elsewhere than first keeps it as its title, as before.
+            $frameTitle = $layout === null && self::titleAt($doc) === null && ($this->titleMoved($pageId) || !self::hasHeading1($doc)) ? $title : null;
             // A heading 1 first in its text that says other words than its title stays its title, and
             // the layout's PostTitle is left empty: one heading 1, none of its words lost.
             $ownTitle = self::titleAt($doc) !== null && self::titleAt($doc, $title) === null;

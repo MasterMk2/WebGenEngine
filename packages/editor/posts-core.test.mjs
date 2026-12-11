@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
-import { addressOf, addressShown, cleanPath, cleanTitle, dateLabel, embedLabel, embedSrcFrom, embedTitleFrom, fitWithin, foldersOf, FOOTER, HEADER, isPart, mayBeAdmin, nameOfPath, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, notFoundTemplate, PAGE_ID, pageHref, pageIdFor, partTemplate, pathFromName, postTemplate, readAddress, today, youtubeEmbedFrom } from './posts-core.mjs';
+import { addressOf, addressShown, cleanPath, cleanTitle, dateLabel, embedLabel, embedSrcFrom, embedTitleFrom, fitWithin, foldersOf, FOOTER, HEADER, isPart, mayBeAdmin, nameOfPath, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, notFoundTemplate, PAGE_ID, pageHref, pageIdFor, partTemplate, pathFromName, postsInLayout, postTemplate, readAddress, today, youtubeEmbedFrom } from './posts-core.mjs';
 
 test('the admins\' ways in are asked for only where the one signed in may be an admin', () => {
   // On its own, ping says who is signed in and what they may do: a writer's or an editor's list asks for none.
@@ -117,6 +117,23 @@ test('a new post reads back as a page, its title as the heading', () => {
   const doc = sf.parse(source);
   assert.ok(doc);
   assert.ok(source.includes('<Heading level="1">合成の記事 &lt;b&gt; &amp; &quot;引用&quot;</Heading>'));
+  // As before, to the byte, when the heading is asked for (the default: pages, the top page).
+  assert.equal(postTemplate('題', true), postTemplate('題'));
+  assert.equal(postTemplate('題'), '<Section padding="lg" width="narrow">\n  <Stack gap="md">\n    <Heading level="1">題</Heading>\n    <Text>ここに本文を書きます。</Text>\n  </Stack>\n</Section>\n');
+  // While the posts' layout is published: no heading of the title (its PostTitle writes it), canonical as written.
+  const without = postTemplate('合成の記事', false);
+  assert.equal(without, '<Section padding="lg" width="narrow">\n  <Stack gap="md">\n    <Text>ここに本文を書きます。</Text>\n  </Stack>\n</Section>\n');
+  assert.equal(sf.serializeCanonical(sf.parse(without)), without);
+  assert.ok(!without.includes('Heading'));
+});
+
+test('a new post is made without a heading of its title only while the posts\' layout is published', () => {
+  assert.equal(postsInLayout({ layouts: [{ id: 'part-post', kind: 'post', published: true }] }), true);
+  assert.equal(postsInLayout({ layouts: [{ id: 'part-post', kind: 'post', published: false }] }), false, 'a draft of it: not yet');
+  assert.equal(postsInLayout({ layouts: [{ id: 'part-page', kind: 'page', published: true }, { id: 'part-posts', kind: 'posts', published: true }] }), false, 'the other kinds: not the posts\'');
+  assert.equal(postsInLayout({ ok: true, pages: [] }), false, 'no layout listed (a site that never made one, a blog alone)');
+  assert.equal(postsInLayout(null), false);
+  assert.equal(postsInLayout({ layouts: [null, 'x', { kind: 'post', published: 'yes' }] }), false);
 });
 
 test('titles are one line of 1 to 120 characters', () => {
