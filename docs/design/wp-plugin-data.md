@@ -1108,6 +1108,7 @@ WordPress
   - ファイルの一覧：`PhpSerialized.php`・`WpData.php` を `standalone-entry.php`・`tools/build-rental.php`・`wxr-preflight.php`・`test-wp-import.php`（2 か所）・`test-redirects.php`・`test-theme-parts.php` に足した
   - 核：`importData` が種類の名前（`label`）も送る。共通の見本 `packages/source/fixtures/acf/import.json`（`shop` を選んだ計画の `importData` と `declarationOf`。`acf-core.test.mjs` が核の出力と同じことを確かめ、PHP の試験がそのまま送る）。`values.json` に、PHP と JS の食い違いを縛る件を 4 つ足した（全角空白などの trim、`d:1;` の真偽、`d:5;` の整数、`-0`）
 - 新しい表は作っていない（件と一覧のページは `wp_import_items` に覚える）。新しい道も無い
+- SQL（MySQL の担当の目録のため）：新しいファイルで `sqlite_master` を引くのは `ImportData::hasTable` の 1 か所（`WpImport::hasTable` と同じ形）。ほかは `pages`・`page_meta`・`deleted_pages`・`versions`・`site_files`・`schedules` を読む `SELECT` と、`page_meta`・`wp_import_items` への `INSERT`（今の書き方の `INSERT OR REPLACE`）。`LIMIT` は数を埋め込んだ `LIMIT 1` だけ
 
 **決めたこと**
 
@@ -1131,6 +1132,7 @@ WordPress
    - WordPress の `post_name` が件の名前の形（`^[a-z0-9]+(-[a-z0-9]+)*$`）で、`data-<種類>-<名前>` が 64 文字に収まり、空いていればそれ
    - ほかは guid の SHA-256 の先頭 4 桁（使われていれば次の 4 桁）。乱数ではないので、事前チェックと本番で同じ名前になる
    - インポート済み（`wp_import_items` の `entry`）はもう作らない（`exists`）
+   - **guid 1 つに記録は 1 つ**（`wp_import_items` の主キー）。このファイルの記事・ページと同じ guid の件、前に記事・ページとして取り込んだ guid の件は `duplicate` にする。逆に、前に件として取り込んだ guid の記事・ページも `duplicate`（記録が上書きされ、記事のアドレスや転送がありもしない `data-…` を指すのを防ぐ）。`acf` の種類の `cpt` に、インポートがほかの形で扱う種類（`post`・`page`・`attachment`・`nav_menu_item`・`wp_block`・`wpcf7_contact_form`、WordPress の内部の 11 種類、ACF の設定の 5 種類）を送ると 422
 7. **ref の先**：同じファイルの件の予定の名前と、前にインポートした件の名前。ほかのファイルの件は引かない（`content/links.json` は記事・ページしか載せず、タイトルも無い。`missing`）。添付とタームも同じファイルのものだけ
 8. **件の値**：指定の順に直し、`Data::checkEntry` が断る項目を空にして、通るまで繰り返す（注記 `invalid`）。書き方はエディタと同じ（`FormRules::encodeEntry` と同じ JSON）。`page_meta` は作らない（data.md §3）
    - 非公開・パスワード・予約の件は、記事と同じ注記（`was-private` など）を件に付ける
@@ -1156,7 +1158,7 @@ WordPress
     - `counts`：`create`・`exists`・`skip`・`notes`・`images`・`unread`（理由ごと）・`tables`
     - `refused`・`dataPages`
     - 値そのものは、報告・記録・ログに入れない（符号・項目名・画像のアドレスだけ）。要約の上限は、種類 200、メタの鍵 種類ごと 500・全体 2,000、タクソノミー 20、ターム 51（名前は 41 字で切る。核の choice の 50 個・40 字を超えたことが分かる長さ）・全体 2,000、フィールドキー 種類ごと 2,000・全体 2,000
-16. **見つけたこと：XML の `\r\n`**。手元の PHP 8.3.36（libxml2）では、CDATA の中の `\r\n` がそのまま来た。改行を含む直列化の値も長さが合い、読める（§9.6.1 の「確かめていないこと」の推測は外れた。試験で固定した）
+16. **見つけたこと：XML の `\r\n`**。手元の `php:8.3-apache`（PHP 8.3.36、libxml2 2.9.14）では、CDATA の中の `\r\n` がそのまま来た。改行を含む直列化の値も長さが合い、読める。ただし libxml2 の版に依りうる（XML の決まりでは `\n` に直す）。直す版では長さが合わず `bad-length` で空になり、数えられる。試験はどちらも受ける形にした
 
 **D3c（画面）への引き継ぎ**（§9.7 に足すこと）
 
@@ -1167,13 +1169,15 @@ WordPress
 - ページの注記の種類 `acf-table`・`acf-value`・`acf-table-left` にラベルが要る（`ImportData::MESSAGES`）
 - `acf.dataPages` があれば、宣言を保存すると開けなくなるページとして出す
 - 報告の文字（題名・項目名・画像のアドレス）は移行元のもの（第三者が書いたもの）。`textContent` で出す
+- 過去のインポートの一覧の「作成 N 件」（`wp_imports.created`）は、記事・ページだけの数（件と一覧のページは入らない）。件だけを作った回は 0 と出る。件の数は、その回の報告の `acf.counts.create`
 
 **確かめたこと**（2026-12-12、Docker の `php:8.3-apache`（PHP 8.3.36）、Windows の Node 22。回すたびにコンテナの中で変えたファイルの SHA-256 を出し、Windows 側と同じことを確かめた）
 
-- `test-wp-import.php`：498 件すべて通過。part 24（ACF の値）を足した
+- `test-wp-import.php`：501 件すべて通過。part 24（ACF の値）を足した
   - `values.json` の 77 件を `AcfValue::convert` で（`stored` のある 12 件は `readMeta` から）、核と同じ答え。`d:1;`・`d:-0;`・`d:5;` から読んだ小数も
   - 合成の旧サイト（商品・店舗・イベント・スタッフの投稿タイプ、ACF の値を持つ記事とページ、添付 2 つ、チャンネルのターム）を `import.json` の `acf` と宣言で：要約（件数・本文・アイキャッチ・メタの鍵・タクソノミー・フィールドキーごとの最長と整数でない数。値が入らないこと）、事前チェックと本番が同じ、件の値（30 項目を 1 件ずつ照合）、ref（同じファイルのほかの件がなる名前）、4 桁の名前、注記（画像のアドレス・`missing`・`not-int`・`unread`・`cut`・`not-url`・`was-private`）、読めない値の理由の数、すべての件が `Data::checkEntry` を通り `page_meta` が無く下書き、`wp_import_items` の行、一覧のページ（`Collection`、空いていない所には作らない）、記事とページの表（行・`Br`・画像を入れない・`acf-value`）、2 回目は何も作らない
-  - ブログだけのサイトの 2 通りの文、宣言の無いサイト（事前チェックは指定の型で、`dataPages`、本番は `import-types`）、保存し直された種類、錠の中の 409、422 の 12 通り（どれも句点で終わる）、413（ACF を名指す）、文の言葉、CDATA の `\r\n`、`acf` なしの読みに ACF のものが無いこと
+  - ブログだけのサイトの 2 通りの文、宣言の無いサイト（事前チェックは指定の型で、`dataPages`、本番は `import-types`）、保存し直された種類、錠の中の 409、422 の 13 通り（どれも句点で終わる。`cpt: "post"` を含む）、413（ACF を名指す）、文の言葉、CDATA の `\r\n`（どちらの libxml2 の振る舞いも受ける）、`acf` なしの読みに ACF のものが無いこと
+  - guid 1 つに記録は 1 つ：記事と同じ guid の件は `duplicate` で記事の記録が残る、前に件にした guid の記事は `duplicate` で作らない。一覧の場所がページの形にならない `invalid`、件 201 個は 200 個を載せて `entriesTrimmed`（数はすべて）
   - メモリ：98 KB・12 段の値 60 個の事前チェックを 128M の別の PHP で（ピーク 100 MB 未満を確かめる）
 - 「直す前に落ちる」：part 24 を書いてから、`WpImport.php`・`Wxr.php` などを変える前（`WpData.php` に `AcfValue` だけがある状態）に回すと、462 件通過・33 件失敗（失敗はどれも part 24。通ったのは、値の見本・小数のように `AcfValue` だけで決まるものと、`acf` を読まないので変わらないもの）
 - `acf` なしは前と 1 バイトも違わない：変える前のコード（main 6d0a94c）で 37 通りの答え（blocks.xml をサイト・ブログ・両方で事前チェック・本番・2 回目・状態・回の報告・ページ、blocks.xml の事前チェックと 2 回目は `acf: null` を添えたものも、classic.xml、P0 の WXR 2 つ（`links`・`yoast`・`forms` つき）、400・413・422 の断り、T5、コマンドラインの事前チェックと本番）の SHA-256 を採り、変えたあとと比べて 37 通りすべて同じ。変える前のコードで 2 回回して、毎回同じになることも確かめた
@@ -1187,7 +1191,12 @@ WordPress
 
 - 実物の ACF の書き出しと WXR（手元の WordPress での通し。§6）。ACF の値の保存の形は §8.2・§9.9 のまま
 - PHP 8.4・8.5、`test-docker.sh` の一式、MySQL・MariaDB（CI と MySQL の担当に任せる）
-- 表のせいで大きすぎるときに表なしで作り直す道（`acf-table-left`）：コードを読んで決めただけで、試験は作っていない
+- 試験の無い道（コードを読んで決めただけ）
+  - 表のせいで大きすぎるときに表なしで作り直す道（`acf-table-left`）
+  - プラグインの型の id を名指す種類を断る道（試験のサイトにプラグインを置いていない）
+  - `Data::checkEntry` が断った項目を空にする道（`invalid`）。保存済みの宣言は先に `takes` で照らすので、実際にはほとんど届かない
+  - 件の `too-big-file`（ソースの予算は `memory_limit` の 1/8。試験の PHP は上限なし）
+- 手元で回していないもの：`wxr-preflight.php`、キットの組み立て（`tools/build-rental.php`）、`test.php`、`test-docker.sh` の一式。CI に任せる
 - `types.json` は Api が作られたときに読んだもの。DB の錠（`BEGIN IMMEDIATE`）の中では読み直さない。`SiteAdmin` は型の保存に別のファイルの錠（`.admin.lock`）を使うので、インポートの途中で種類が保存し直されると、作った件が新しい種類に合わないことがありうる（データの種類の画面の `affected` で「合わなくなる」と出る形）
 - 整数の鍵が順不同の配列（`a:2:{i:3;…;i:1;…}`）：PHP は書かれた順、JS のオブジェクトは昇順に並べ替えるので、核と食い違う。WordPress の順は PHP の側なので、JS の限りとした。小数の文字列化も、整数・`-0`・ふつうの小数のほかは JS と違いうる
 - XML の `\r\n` がそのまま来るのは、この PHP の libxml2 で確かめただけ
@@ -1207,6 +1216,8 @@ WordPress
 - 計算の量：`AcfValue::htmlToText` は前から 1 回。`trim` の正規表現は Unicode の空白の文字クラスだけ
 - 書き込み：件と一覧のページの id・場所を錠の中で確かめ直すこと。ほかの画面が同じ id のページを作ったときの 409（試験あり）。`page_meta` を件に作らないこと
 - 公開しない：件・一覧のページ・表を足したページは、どれも下書き
-- 個人情報：値を報告・記録・ログに書かないこと。個人情報らしい種類を選ぶかは、核の注意の印と画面に任せた（サーバーは、送られた種類をそのまま作る）
+- 個人情報：値を報告・記録・ログに書かないこと。ただし件の題名は報告と記録（`wp_imports.report`）に残る（会員・注文の種類なら人名になりうる）。個人情報らしい種類を選ぶかは、核の注意の印と画面に任せた（サーバーは、送られた種類をそのまま作る）
+- guid 1 つに記録は 1 つ：件と記事・ページが同じ guid のとき、どちらかを `duplicate` にして記録の上書きを防ぐ所（`WpImport::plan` の本体のループ、`linked`、`ImportData::things`）と、`cpt` に記事・ページなどを送る指定を 422 にする所
+- `types.json` は Api が作られたときに読んだもので、`SiteAdmin` の型の保存の錠（`.admin.lock`）の外で使っている（「確かめていないこと」）
 - プラグインの型の id を名指す種類を断ること
 - 一覧のページの場所は画面の値（`archive.path`）から作る。ページの場所の決まり（`Site::validPath`、4 段、トップと見つからないページの場所を除く）で検査し、空いていなければ作らない
