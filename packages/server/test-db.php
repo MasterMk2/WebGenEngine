@@ -36,6 +36,9 @@ require __DIR__ . '/MysqlDb.php';
 require __DIR__ . '/Schema.php';
 require __DIR__ . '/Backups.php';
 require __DIR__ . '/SiteSource.php';
+// The updater's self-check on MySQL (part 2 and 5): its throwaway prefix, swept by cron.
+require __DIR__ . '/Integrity.php';
+require __DIR__ . '/Updates.php';
 
 use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Db;
@@ -180,6 +183,14 @@ $sqlite = null;
 $good = ['driver' => 'mysql', 'host' => 'localhost', 'port' => 3306, 'name' => 'example_wge', 'user' => 'example_wge', 'password' => 'change-me', 'prefix' => 'wge_'];
 check(MysqlDb::problem($good) === null && Db::databaseProblem($good) === null, 'MySQL\'s settings as mysql.md §3.1 has them are taken');
 check(MysqlDb::problem(array_diff_key($good, ['port' => 1, 'prefix' => 1])) === null, 'the port and the prefix may be left out');
+// The updater's self-check (updates.md §5, mysql.md §4.2): a throwaway prefix of its own form, one
+// the layer takes; only one of that form, never the site's own, is ever taken away, refused before
+// anything is asked of a server (none listens here).
+$throwaway = MysqlDb::throwawayPrefix();
+check(preg_match(MysqlDb::THROWAWAY, $throwaway) === 1 && preg_match(MysqlSql::PREFIX, $throwaway) === 1 && $throwaway !== MysqlDb::throwawayPrefix(), "a throwaway prefix ({$throwaway}): of its form, one the layer takes, new each time");
+$closedPort = ['host' => '127.0.0.1', 'port' => 9] + $good;
+check(!MysqlDb::dropThrowaway($closedPort, 'wge_') && !MysqlDb::dropThrowaway($closedPort, 'wgck0123abc_') && !MysqlDb::dropThrowaway(['prefix' => 'wgck0123abcd_'] + $closedPort, 'wgck0123abcd_')
+    && !MysqlDb::dropThrowaway(['x' => 1] + $closedPort, $throwaway) && !MysqlDb::dropThrowaway($closedPort, $throwaway), 'tables taken away only for a throwaway prefix, never the site\'s own; false where the server is not there (never an exception)');
 foreach ([
     'not an array' => 'mysql://example',
     'a key it does not know' => $good + ['charset' => 'utf8'],
@@ -733,6 +744,40 @@ if (!is_string($given) || $given === '') {
     foreach ($raw->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE '" . str_replace('_', '\\_', $entryPrefix) . "%'")->fetchAll(PDO::FETCH_COLUMN) as $name) {
         $raw->exec('DROP TABLE `' . $name . '`');
     }
+
+    // The updater's self-check on this server (updates.md §5, mysql.md §4.2): the version checked
+    // fills tables of a throwaway prefix from a backup's rows (Updates::fillCheck), the updater takes
+    // them away after (MysqlDb::dropThrowaway), the site's own left as they were; and the tables of
+    // one noted by a run that was stopped are taken away by the next cron run (Updates::cronStep),
+    // only those of a noted throwaway prefix.
+    $prefixTables = static function (string $prefix) use ($raw): array {
+        $q = $raw->prepare("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE ? ESCAPE '!' ORDER BY TABLE_NAME");
+        $q->execute([str_replace('_', '!_', $prefix) . '%']);
+        return array_map('strval', $q->fetchAll(PDO::FETCH_COLUMN));
+    };
+    $siteBefore = $serverTables();
+    $rowsDir = $tmp . '-rows';
+    $written = Backups::writeTables($db, $rowsDir . '/tables', Backups::NOT_COPIED);
+    file_put_contents($rowsDir . '/manifest.json', json_encode(['format' => 'jsonl', 'tables' => $written['tables'], 'sha256' => $written['sha256']]));
+    $checkPrefix = MysqlDb::throwawayPrefix();
+    $checkDb = Db::open($tmp, ['prefix' => $checkPrefix] + $settings);
+    $filled = thrown(static fn () => \WebGenEngine\Server\Updates::fillCheck($checkDb, $rowsDir));
+    $pagesThere = (int) $raw->query('SELECT COUNT(*) FROM `' . $checkPrefix . 'pages`')->fetchColumn();
+    check($filled === null && ($written['tables']['pages'] ?? 0) > 0 && $pagesThere === $written['tables']['pages'], 'the self-check\'s tables of a throwaway prefix filled from the rows: ' . json_encode([$filled === null ? null : $filled->getMessage(), $written['tables']['pages'] ?? null, $pagesThere]));
+    $checkDb = null;
+    check(!MysqlDb::dropThrowaway($settings, $p) && $serverTables() === $siteBefore, 'the site\'s own prefix is never taken away as a throwaway one');
+    check(MysqlDb::dropThrowaway($settings, $checkPrefix) && $prefixTables($checkPrefix) === [] && $serverTables() === $siteBefore, 'the throwaway prefix\'s tables taken away, the site\'s left as they were');
+    $leftPrefix = MysqlDb::throwawayPrefix();
+    $leftDb = Db::open($tmp, ['prefix' => $leftPrefix] + $settings);
+    $leftDb = null;
+    $kitU = $tmp . '-kit-updates';
+    mkdir($kitU . '/data/updates', 0777, true);
+    file_put_contents($kitU . '/data/updates/' . \WebGenEngine\Server\Updates::CHECK_PREFIXES, json_encode([$leftPrefix, $p, 'wge_']));
+    $leftBefore = count($prefixTables($leftPrefix));
+    (new \WebGenEngine\Server\Updates($kitU, $kitU, null, $kitU . '/data', 'off', database: $settings))->cronStep();
+    check($leftBefore > 0 && $prefixTables($leftPrefix) === [] && !is_file($kitU . '/data/updates/' . \WebGenEngine\Server\Updates::CHECK_PREFIXES) && $serverTables() === $siteBefore, "a throwaway prefix noted by a run that was stopped: its {$leftBefore} tables taken away by cron, the note with them; the site's own prefix in the note not touched");
+    removeTree($rowsDir);
+    removeTree($kitU);
 
     // Away with this run's tables.
     $other = null;
