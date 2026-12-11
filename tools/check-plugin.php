@@ -1,14 +1,21 @@
 <?php
-// Checks a plugin's folder as WebGenEngine reads it (docs/design/nocode-plugins.md §4.8), writing nothing:
-// what the server says of it put in the data folder's plugins/ (Plugins::open, the very reading of the
-// site on its own: plugin.json, its scripts, its parts' definitions and pictures, its rules), what it says
-// behind a front and under router.php (no parts nor rules there), and whether an admin could add it from
-// the screen (no scripts, not the id of one of WebGenEngine's own, within PluginFiles::ADDED_LIMITS). Then
-// what it adds, its rights in the words the admin approves, and notes: files plugin.json does not name,
-// the other sites its parts show, a rule's draft that goes in a data type the plugin does not declare.
-// The server stops at the first problem it finds; so does this: fix it and check again.
+// Checks a plugin's folder as WebGenEngine reads it (docs/design/nocode-plugins.md §4.8): what the server
+// says of it put in the data folder's plugins/ (Plugins::open, the very reading of the site on its own:
+// plugin.json, its scripts, its parts' definitions and pictures, its rules), what it says behind a front
+// and under router.php (no parts nor rules there), and whether an admin could add it from the screen (no
+// scripts, not the id of one of WebGenEngine's own, within PluginFiles::ADDED_LIMITS). Then what it adds,
+// its rights in the words the admin approves, and notes: files plugin.json does not name, the other sites
+// its parts show, a rule's draft that goes in a data type the plugin does not declare. The server stops at
+// the first problem it finds; so does this: fix it and check again.
 //
-//   php tools/check-plugin.php <plugin folder> [--json]
+//   php tools/check-plugin.php <plugin folder> [--json] [--preview=<folder>] [--try=<submission.json>]
+//
+// --preview: its parts drawn as a page that places them is written (Parts::expand, the renderer), each as
+// defined and with words in the slots a page fills with words, in a folder of its own (index.html,
+// style.css, the pictures they use): a new or empty folder, or one this wrote before. Nothing else is written.
+// --try: its rules tried on a form's submission, a JSON file {"form": "<name>", "values": {"<field>":
+// "<value>", …}, "fieldTypes": {"<field>": "email" | "tel" | "checkbox", …}}: which meet their conditions
+// and what each action would do (FormRules::meets, FormRules::draft); nothing is sent nor kept.
 //
 // Exit status: 0 the server reads it, 1 it does not, 2 it could not be checked (no such folder, usage).
 
@@ -23,11 +30,20 @@ require __DIR__ . '/../packages/server/Plugins.php';
 require __DIR__ . '/../packages/server/FormRules.php';
 require __DIR__ . '/../packages/server/PluginFiles.php';
 
+use WebGenEngine\Server\Data;
+use WebGenEngine\Server\FormRules;
 use WebGenEngine\Server\PluginFiles;
 use WebGenEngine\Server\Plugins;
+use WebGenEngine\Source\Node;
+use WebGenEngine\Source\Parts;
+use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
 
-const USAGE = "usage: php tools/check-plugin.php <plugin folder> [--json]\n";
+const USAGE = "usage: php tools/check-plugin.php <plugin folder> [--json] [--preview=<folder>] [--try=<submission.json>]\n";
+/** The mark of a folder --preview wrote, which it may write again. */
+const PREVIEW_MARK = '.check-plugin-preview';
+/** The kinds of a form's field a submission may say for one that is not words (FormRules::PRIVATE, a check box). */
+const FIELD_TYPES = ['email', 'tel', 'checkbox'];
 
 /** Says $message (and the usage) and stops with 2: nothing was checked. */
 function cannot(string $message, bool $usage = false): never
@@ -67,11 +83,175 @@ function filesIn(string $folder, string $prefix = ''): array
     return $out;
 }
 
+/** Words as a source's text writes them. */
+function inSource(string $s): string
+{
+    return str_replace(['&', '<', '>'], ['&amp;', '&lt;', '&gt;'], $s);
+}
+
+/** The element in $list or below it that marks the slot $name, or null. @param list<Node> $list */
+function slotNode(array $list, string $name): ?Node
+{
+    foreach ($list as $n) {
+        if (($n->props['slot'] ?? null) === $name) {
+            return $n;
+        }
+        if ($n->children !== null && ($found = slotNode($n->children, $name)) !== null) {
+            return $found;
+        }
+    }
+    return null;
+}
+
+/** The pictures $node and those in it show (../media/…, as a source one folder down names them), as the preview's own (media/…). */
+function relink(Node $node): void
+{
+    foreach ($node->props as $k => $v) {
+        if (is_string($v) && str_starts_with($v, '../media/')) {
+            $node->props[$k] = substr($v, 3);
+        }
+    }
+    foreach ($node->children ?? [] as $child) {
+        relink($child);
+    }
+}
+
+/**
+ * The plugin's parts drawn as a page that places them is written, in $dir: each as its definition is (its
+ * slots' own content), then with "見本：<the slot's label>" in each slot of words, as a page fills it
+ * (Parts::expand, lenient: a Fill that does not fit keeps the slot's own, and is said). The page, its
+ * stylesheet, the pictures the parts use, and the mark that this wrote it.
+ *
+ * @param array<string, array<string, mixed>> $parts as Plugins::resolve gives them
+ * @return array{files: list<string>, notices: list<string>}
+ */
+function preview(array $parts, string $title, SourceFormat $format, string $dir): array
+{
+    $kinds = array_column($format->schema()['components'], 'kind', 'name');
+    $defs = [];
+    $source = '';
+    foreach ($parts as $name => $part) {
+        $bytes = Plugins::partSource($part);
+        if ($bytes === null) {
+            continue;
+        }
+        $def = $format->parse($bytes);
+        $defs[$name] = $def;
+        $fills = '';
+        foreach ($part['slots'] as $slot) {
+            $node = slotNode($def->children, $slot['name']);
+            if ($node !== null && ($kinds[$node->type] ?? null) === 'text') {
+                $fills .= "  <Fill slot=\"{$slot['name']}\">見本：" . inSource($slot['label']) . "</Fill>\n";
+            }
+        }
+        $source .= "<Section padding=\"lg\">\n  <Heading level=\"2\">" . inSource($part['label']) . "（{$name}）</Heading>\n  <Text tone=\"muted\">定義のまま</Text>\n</Section>\n<Part name=\"{$name}\"></Part>\n";
+        if ($fills !== '') {
+            $source .= "<Section padding=\"lg\">\n  <Text tone=\"muted\">差し込み口に見本の文字を入れたとき</Text>\n</Section>\n<Part name=\"{$name}\">\n{$fills}</Part>\n";
+        }
+    }
+    $notices = [];
+    [$page] = (new Parts($format))->expand($format->parse($source), $defs, true, $notices);
+    relink($page);
+    $renderer = Renderer::fromFiles(__DIR__ . '/../packages/source');
+    $files = ['index.html' => $renderer->renderPage($page, $title), 'style.css' => $renderer->stylesheet()];
+    foreach ($parts as $part) {
+        foreach (array_keys($part['media']) as $m) {
+            $files['media/' . $m] = (string) file_get_contents($part['dir'] . '/media/' . $m);
+        }
+    }
+    if (!is_dir($dir) && !@mkdir($dir, 0775, true)) {
+        cannot("cannot make {$dir}");
+    }
+    file_put_contents($dir . '/' . PREVIEW_MARK, "check-plugin --preview\n");
+    foreach ($files as $name => $bytes) {
+        if (str_starts_with($name, 'media/') && !is_dir($dir . '/media')) {
+            mkdir($dir . '/media', 0775);
+        }
+        file_put_contents($dir . '/' . $name, $bytes);
+    }
+    return [
+        'files' => array_keys($files),
+        'notices' => array_map(static fn (array $n): string => "{$n['part']}" . ($n['slot'] === null ? '' : "（{$n['slot']}）") . ": {$n['message']}", $notices),
+    ];
+}
+
+/**
+ * The plugin's rules tried on a submission of $form with $values (by field name), $fieldTypes saying the
+ * fields that are not words, in the order they run after the site's own (FormRules): whether each is for
+ * this form and on, whether it meets its conditions (FormRules::meets), and what each action would do:
+ * one mail at most, FormRules::MAX_RUN actions at most, a draft into one of the plugin's own types made as
+ * FormRules::draft makes it (nothing kept), one into another type not tried here.
+ *
+ * @param list<array{plugin: string, pluginName: string, rule: array<string, mixed>}> $rules
+ * @param array<string, string> $values
+ * @param array<string, string> $fieldTypes
+ * @return list<array<string, mixed>>
+ */
+function tryRules(array $rules, ?Data $data, string $form, array $values, array $fieldTypes): array
+{
+    $message = [];
+    foreach ($values as $name => $value) {
+        $message[] = ['name' => (string) $name, 'label' => (string) $name, 'type' => $fieldTypes[$name] ?? 'text', 'value' => $value];
+    }
+    $out = [];
+    $mailed = false;
+    $count = 0;
+    foreach ($rules as ['rule' => $rule]) {
+        $on = ($rule['enabled'] ?? true) === true;
+        $applies = $on && $rule['on']['form'] === $form;
+        $meets = $applies && FormRules::meets($rule, $message);
+        $actions = [];
+        foreach ($rule['do'] as $a) {
+            $one = ['action' => $a['action']];
+            if (!$meets) {
+                $actions[] = $one + ['state' => 'none'];
+            } elseif ($a['action'] === 'notify' && $mailed) {
+                $actions[] = $one + ['state' => 'skipped', 'reason' => 'one-mail'];
+            } elseif ($count >= FormRules::MAX_RUN) {
+                $actions[] = $one + ['state' => 'skipped', 'reason' => 'too-many'];
+            } elseif ($a['action'] === 'notify') {
+                $count++;
+                $mailed = true;
+                $actions[] = $one + ['state' => 'would', 'subject' => $a['subject'], 'fields' => $a['fields'] ?? null];
+            } else {
+                $count++;
+                $type = $data?->type($a['type']);
+                if ($type === null) {
+                    $actions[] = $one + ['state' => 'elsewhere', 'type' => $a['type']];
+                    continue;
+                }
+                [$source, $refused] = FormRules::draft($type, $a['map'], $message);
+                $actions[] = $one + ['type' => $a['type'], 'typeLabel' => $type['label']]
+                    + ($refused === null ? ['state' => 'would', 'draft' => (object) json_decode((string) $source, true)['fields']] : ['state' => 'refused', 'reason' => $refused]);
+            }
+        }
+        $out[] = ['rule' => $rule['id'], 'label' => $rule['label'], 'on' => $on, 'applies' => $applies, 'meets' => $meets, 'actions' => $actions];
+    }
+    return $out;
+}
+
+/** Why a draft would not be made (FormRules::draft's reason), as the rules screen says it (rules-core.mjs's reasonWords). */
+function draftRefusal(string $reason): string
+{
+    [$code, $detail] = array_pad(explode(':', $reason, 2), 2, '');
+    return match ($code) {
+        'copy-private' => "メールアドレスか電話番号の欄（{$detail}）はコピーできないため、作成しません",
+        'item-kind' => "項目「{$detail}」には、フォームの内容をコピーできないため、作成しません",
+        default => 'データの検査に通りません' . ($detail === '' ? '' : "（項目「{$detail}」）"),
+    };
+}
+
 $json = false;
 $folder = null;
+$previewDir = null;
+$tryFile = null;
 foreach (array_slice($argv, 1) as $arg) {
     if ($arg === '--json') {
         $json = true;
+    } elseif (str_starts_with($arg, '--preview=') && strlen($arg) > 10 && $previewDir === null) {
+        $previewDir = rtrim(substr($arg, 10), '/\\');
+    } elseif (str_starts_with($arg, '--try=') && strlen($arg) > 6 && $tryFile === null) {
+        $tryFile = substr($arg, 6);
     } elseif ($folder === null && $arg !== '' && !str_starts_with($arg, '--')) {
         $folder = $arg;
     } else {
@@ -95,6 +275,30 @@ $id = basename($path);
 $parent = realpath(dirname($path));
 if ($parent === false) {
     cannot("cannot read the folder {$folder} is in");
+}
+// What was asked besides, checked before anything is read: a submission as said above; a folder of its own
+// for the preview (never one with other files, never in the plugin's folder, which would hold it then).
+$try = null;
+if ($tryFile !== null) {
+    $try = is_file($tryFile) ? json_decode((string) file_get_contents($tryFile), true) : null;
+    $values = $try['values'] ?? null;
+    $kinds = $try['fieldTypes'] ?? [];
+    $ok = is_array($try) && array_diff(array_keys($try), ['form', 'values', 'fieldTypes']) === [] && is_string($try['form'] ?? null)
+        && is_array($values) && ($values === [] || !array_is_list($values)) && array_filter($values, 'is_string') === $values
+        && is_array($kinds) && ($kinds === [] || !array_is_list($kinds)) && array_diff($kinds, FIELD_TYPES) === [];
+    if (!$ok) {
+        cannot("{$tryFile}: give a submission as {\"form\": \"<name>\", \"values\": {\"<field>\": \"<value>\", …}, \"fieldTypes\": {\"<field>\": \"email\" | \"tel\" | \"checkbox\"}} (fieldTypes may be left out)");
+    }
+}
+if ($previewDir !== null) {
+    $inside = realpath($path);
+    $at = (realpath(dirname($previewDir)) ?: dirname($previewDir)) . '/' . basename($previewDir);
+    if ($inside !== false && str_starts_with($at . '/', $inside . '/')) {
+        cannot("put the preview outside the plugin's folder (it would be in the plugin then): {$previewDir}");
+    }
+    if (file_exists($previewDir) && (!is_dir($previewDir) || (array_diff(scandir($previewDir) ?: [], ['.', '..']) !== [] && !is_file($previewDir . '/' . PREVIEW_MARK)))) {
+        cannot("{$previewDir} holds other files: give a new or empty folder, or one --preview wrote before");
+    }
 }
 $format = SourceFormat::fromSchemaFile(__DIR__ . '/../packages/source/schema.json');
 
@@ -190,6 +394,15 @@ if ($problem === null) {
     if (isset($manifest['rules'])) {
         $out['notes'][] = 'ルールは、サイトの公開中のフォームの名前（on.form）と欄の識別名で動きます。サイトに無いフォーム・欄は、インポートの事前チェックで知らせます。';
     }
+
+    if ($previewDir !== null) {
+        $out['preview'] = $parts === [] ? ['folder' => null, 'files' => [], 'notices' => []]
+            : ['folder' => $previewDir] + preview($parts, "{$row['name']}の共通パーツ（見本）", $format, $previewDir);
+    }
+    if ($try !== null) {
+        $mine = array_values(array_filter($on['rules'] ?? [], static fn (array $r): bool => $r['plugin'] === $id));
+        $out['try'] = ['form' => $try['form'], 'rules' => tryRules($mine, $on['data'] ?? null, $try['form'], $try['values'], $try['fieldTypes'] ?? [])];
+    }
 }
 
 if ($json) {
@@ -231,6 +444,32 @@ if ($problem !== null) {
         foreach ($out['notes'] as $n) {
             $lines[] = "  - {$n}";
         }
+    }
+    if (isset($out['preview'])) {
+        $lines[] = $out['preview']['folder'] === null ? '見本: 共通パーツが無いので、書きませんでした'
+            : "見本: {$out['preview']['folder']}/index.html をブラウザで開いてください（" . implode('、', $out['preview']['files']) . ' を書きました）';
+        foreach ($out['preview']['notices'] as $n) {
+            $lines[] = "  - {$n}";
+        }
+    }
+    if (isset($out['try'])) {
+        $lines[] = "試した送信（フォーム {$out['try']['form']}。サイトのルールはこの前に動き、サイトのルールがメールを送るときは、プラグインのメールは送られません）:";
+        if ($out['try']['rules'] === []) {
+            $lines[] = '  このプラグインにルールはありません';
+        }
+        foreach ($out['try']['rules'] as $r) {
+            $lines[] = "  ルール {$r['rule']}「{$r['label']}」: " . (!$r['on'] ? '止めてあります' : (!$r['applies'] ? 'ほかのフォームのルールです' : ($r['meets'] ? '条件に合います' : '条件に合いません')));
+            foreach ($r['meets'] ? $r['actions'] : [] as $a) {
+                $lines[] = '    - ' . match (true) {
+                    $a['action'] === 'notify' && $a['state'] === 'would' => "メールで知らせます（件名「{$a['subject']}」、含める欄: " . ($a['fields'] === null ? 'すべて' : implode('、', $a['fields'])) . '）',
+                    $a['state'] === 'skipped' => ($a['action'] === 'notify' ? 'メールで知らせる' : 'データの下書きを作る') . '動作は動きません（' . ($a['reason'] === 'one-mail' ? '1 回の送信でメールは 1 通まで' : '1 回の送信で動く動作は ' . FormRules::MAX_RUN . ' 個まで') . '）',
+                    $a['state'] === 'elsewhere' => "データの種類 {$a['type']} はこのプラグインに無いため、下書きはここでは試せません",
+                    $a['state'] === 'refused' => "データ「{$a['typeLabel']}」の下書きは作成しません: " . draftRefusal($a['reason']),
+                    default => "データ「{$a['typeLabel']}」の下書きを作成します: " . json_encode($a['draft'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                };
+            }
+        }
+        $lines[] = '  （メールの送信も、データの作成もしていません）';
     }
 }
 fwrite(STDOUT, implode("\n", $lines) . "\n");

@@ -855,6 +855,7 @@ $folders = [
     'my-menu' => [['plugin.json' => '{"version": 1, "id": "my-menu", "name": "メニュー", "permissions": ["viewer-script"], "scripts": [{"file": "menu.js", "on": "nav"}]}', 'menu.js' => "// menu\n"], 0],
     'elsewhere' => [['plugin.json' => '{"version": 1, "id": "elsewhere", "name": "よその種類へ", "permissions": ["rule-entries"], "rules": [{"id": "keep", "label": "保存する", "on": {"form": "contact"}, "do": [{"action": "entry", "type": "inquiry", "map": {"body": "message"}}]}]}'], 0],
     'no-json' => [['plugin.json' => '{"version": 1,'], 1],
+    'mails' => [['plugin.json' => '{"version": 1, "id": "mails", "name": "二つの通知", "permissions": ["rule-mail"], "rules": [{"id": "first", "label": "一通目", "on": {"form": "contact"}, "do": [{"action": "notify", "subject": "一通目"}]}, {"id": "second", "label": "二通目", "on": {"form": "contact"}, "do": [{"action": "notify", "subject": "二通目"}]}, {"id": "off", "label": "止めた", "enabled": false, "on": {"form": "contact"}, "do": [{"action": "notify", "subject": "三通目"}]}]}'], 0],
 ];
 foreach ($folders as $name => [$files]) {
     foreach ($files as $file => $bytes) {
@@ -910,6 +911,65 @@ foreach ([["{$base}/nothing"], ["{$base}/file.txt"], ["{$base}/.hidden"], [], ["
     [$exit, $out, $err] = tool(...$args);
     check($exit === 2 && $out === '' && str_starts_with($err, 'check-plugin: '), 'check-plugin cannot check ' . json_encode($args) . ': ' . $err);
 }
+// --preview: the parts drawn as a page that places them is written, in a folder of its own.
+$outDir = $base . '-out';
+mkdir($outDir);
+[$exit, $out, $err] = tool("{$base}/rich", '--json', "--preview={$outDir}/rich");
+$said = json_decode($out, true)['preview'] ?? null;
+$html = (string) @file_get_contents("{$outDir}/rich/index.html");
+check($exit === 0 && $err === '' && ($said['files'] ?? null) === ['index.html', 'style.css', "media/{$pngName}"] && $said['notices'] === [] && is_file("{$outDir}/rich/.check-plugin-preview")
+    && @file_get_contents("{$outDir}/rich/media/{$pngName}") === $png && @file_get_contents("{$outDir}/rich/style.css") !== '',
+    'a preview: the page, its stylesheet, the picture its part uses, the mark: ' . json_encode($said, JSON_UNESCAPED_UNICODE) . $err);
+check(str_contains($html, '<!doctype html>') && substr_count($html, '出展</h2>') === 1 && substr_count($html, '見本：見出し</h2>') === 1 && substr_count($html, "src=\"media/{$pngName}\"") === 2
+    && !str_contains($html, '../media/') && !str_contains($html, 'slot=') && !str_contains($html, '<Part') && str_contains($html, '出展のカード（stall-card）'),
+    'the part drawn as defined and with words in its slot of words, its picture beside the page: ' . $html);
+[$exit] = tool("{$base}/rich", "--preview={$outDir}/rich");
+check($exit === 0, 'a folder the preview wrote before is written again');
+file_put_contents("{$outDir}/other.txt", 'x');
+[$exit, $out, $err] = tool("{$base}/rich", "--preview={$outDir}");
+check($exit === 2 && $out === '' && str_contains($err, 'holds other files') && !is_file("{$outDir}/index.html"), 'never a folder with other files in it: ' . $err);
+[$exit, , $err] = tool("{$base}/rich", "--preview={$base}/rich/preview");
+check($exit === 2 && str_contains($err, 'outside the plugin') && !is_dir("{$base}/rich/preview"), 'never in the plugin\'s folder: ' . $err);
+[$exit, $out] = tool("{$base}/my-menu", '--json', "--preview={$outDir}/none");
+$said = json_decode($out, true)['preview'] ?? null;
+check($exit === 0 && is_array($said) && array_key_exists('folder', $said) && $said['folder'] === null && $said['files'] === [] && !is_dir("{$outDir}/none"), 'no preview of a plugin without parts: ' . $out);
+[$exit, $out] = tool("{$base}/hello", "--preview={$outDir}/hello");
+$html = (string) @file_get_contents("{$outDir}/hello/index.html");
+check($exit === 0 && str_contains($out, "見本: {$outDir}/hello/index.html") && str_contains($html, 'ようこそ、私たちのサイトへ。') && str_contains($html, '見本：あいさつの文'), 'the starter drawn, said as text: ' . $out);
+// --try: the rules tried on a submission, nothing sent nor kept.
+$submit = static function (array $submission) use ($outDir): string {
+    $file = $outDir . '/submission-' . bin2hex(random_bytes(3)) . '.json';
+    file_put_contents($file, json_encode($submission, JSON_UNESCAPED_UNICODE));
+    return $file;
+};
+[$exit, $out, $err] = tool("{$base}/rich", '--json', '--try=' . $submit(['form' => 'apply', 'values' => ['name' => "山田\n花子", 'kind' => '模擬店', 'memo' => '']]));
+$tried = json_decode($out, true)['try'] ?? null;
+$apply = $tried['rules'][0] ?? [];
+check($exit === 0 && $err === '' && ($tried['form'] ?? null) === 'apply' && $apply['meets'] === true
+    && ($apply['actions'][0] ?? null) === ['action' => 'notify', 'state' => 'would', 'subject' => '出展の申し込み', 'fields' => ['name', 'kind']]
+    && ($apply['actions'][1] ?? null) === ['action' => 'entry', 'type' => 'stall', 'typeLabel' => '出展', 'state' => 'would', 'draft' => ['name' => '山田 花子', 'kind' => '模擬店']]
+    && ($tried['rules'][1]['applies'] ?? null) === false && ($tried['rules'][1]['actions'][0]['state'] ?? null) === 'none',
+    'a submission that meets the rule: the mail and the draft as FormRules makes it (a line end made a space); the other form\'s rule does nothing: ' . json_encode($tried, JSON_UNESCAPED_UNICODE));
+[, $out] = tool("{$base}/rich", '--json', '--try=' . $submit(['form' => 'apply', 'values' => ['name' => '山田', 'kind' => '物販']]));
+check((json_decode($out, true)['try']['rules'][0]['meets'] ?? null) === false, 'a submission that does not meet the conditions');
+[, $out] = tool("{$base}/rich", '--json', '--try=' . $submit(['form' => 'apply', 'values' => ['name' => 'a@example.com', 'kind' => '模擬店'], 'fieldTypes' => ['name' => 'email']]));
+check((json_decode($out, true)['try']['rules'][0]['actions'][1] ?? null) === ['action' => 'entry', 'type' => 'stall', 'typeLabel' => '出展', 'state' => 'refused', 'reason' => 'copy-private:name'], 'an e-mail address is never copied into a draft: ' . $out);
+[, $out] = tool("{$base}/mails", '--json', '--try=' . $submit(['form' => 'contact', 'values' => []]));
+$tried = json_decode($out, true)['try']['rules'] ?? [];
+check(array_column(array_column($tried, 'actions'), 0) === [['action' => 'notify', 'state' => 'would', 'subject' => '一通目', 'fields' => null], ['action' => 'notify', 'state' => 'skipped', 'reason' => 'one-mail'], ['action' => 'notify', 'state' => 'none']]
+    && $tried[2]['on'] === false, 'one mail for a submission; a rule turned off does nothing: ' . json_encode($tried, JSON_UNESCAPED_UNICODE));
+[, $out] = tool("{$base}/elsewhere", '--json', '--try=' . $submit(['form' => 'contact', 'values' => ['message' => 'こんにちは']]));
+check((json_decode($out, true)['try']['rules'][0]['actions'][0] ?? null) === ['action' => 'entry', 'state' => 'elsewhere', 'type' => 'inquiry'], 'a draft into a type the plugin has not is not tried here');
+[$exit, $out] = tool("{$base}/rich", '--try=' . $submit(['form' => 'apply', 'values' => ['name' => '山田', 'kind' => '模擬店']]));
+check($exit === 0 && str_contains($out, 'ルール apply「申し込みを下書きにする」: 条件に合います') && str_contains($out, 'データ「出展」の下書きを作成します: {"name":"山田","kind":"模擬店"}')
+    && str_contains($out, 'ルール any-note「問い合わせを知らせる」: ほかのフォームのルールです') && str_contains($out, 'メールの送信も、データの作成もしていません'), 'a submission tried, said as text: ' . $out);
+foreach ([['form' => 'apply'], ['form' => 'apply', 'values' => ['a', 'b']], ['form' => 'apply', 'values' => ['a' => 1]], ['form' => 'apply', 'values' => [], 'fieldTypes' => ['a' => 'url']], ['form' => 'apply', 'values' => [], 'to' => 'x']] as $wrong) {
+    [$exit, $out, $err] = tool("{$base}/rich", '--try=' . $submit($wrong));
+    check($exit === 2 && $out === '' && str_contains($err, 'give a submission'), 'a submission not of the form is refused: ' . json_encode($wrong));
+}
+[$exit, , $err] = tool("{$base}/rich", "--try={$outDir}/nothing.json");
+check($exit === 2 && str_contains($err, 'give a submission'), 'a submission that is not there');
+removeTree($outDir);
 // The folder given as "." from inside it, or with a slash after it, is the same folder.
 $cwd = getcwd();
 chdir("{$base}/hello");
