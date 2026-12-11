@@ -49,6 +49,12 @@ final class Wxr
     /** The post meta that is read; a key without "_" is a custom field, only counted. */
     private const META = ['_yoast_wpseo_metadesc', '_yoast_wpseo_title', '_thumbnail_id', '_wp_attachment_image_alt'];
     /**
+     * The post meta page builders keep a page's design in (wp-import.md §4.4; their names from memory):
+     * an item that has one is given "builderMeta" (each key once, its value's first 40 characters), and
+     * none otherwise, so that what is read of other items is as before.
+     */
+    private const BUILDER_META = ['_elementor_edit_mode', '_elementor_data', '_et_pb_use_builder', '_wpb_vc_js_status', '_fl_builder_enabled', '_fl_builder_data', '_bricks_page_content_2', '_cornerstone_data', 'ct_builder_shortcodes', 'panels_data', 'tve_updated_post'];
+    /**
      * Read for ACF's fields ($fields, wp-plugin-data.md §9.11): a meta value at most, in bytes, as a
      * serialized one is read at most (PhpSerialized::LIMITS bytes); a longer one is kept as false (not
      * read, said). An item's meta keys' names kept at most, and its field keys counted.
@@ -247,17 +253,21 @@ final class Wxr
                     continue;
                 }
                 $value = $r->value;
-                $field = $fields !== null && $meta !== null && end($stack) === 'wp:meta_value';
+                $metaValue = $meta !== null && end($stack) === 'wp:meta_value';
+                $field = $fields !== null && $metaValue;
                 $limit = in_array(end($stack), ['content:encoded', 'excerpt:encoded'], true) ? self::MAX_CONTENT : ($field ? self::MAX_FIELD : self::MAX_TEXT);
                 if (strlen($text) + strlen($value) > $limit) {
                     $long = true;
-                    $text = '';
                     if ($item !== null && $limit === self::MAX_CONTENT) {
                         $item['tooLong'] = true;
                     }
-                    if ($field) {
+                    if ($metaValue) {
+                        // Kept out, but not empty: its start kept (a page builder's design is often this
+                        // long, BUILDER_META: Elementor's data of a real page is 200,000 bytes and more).
                         $meta['long'] = true;
+                        $meta['head'] = substr($text, 0, 160) . substr($value, 0, max(0, 160 - strlen($text)));
                     }
+                    $text = '';
                     continue;
                 }
                 $text .= $value;
@@ -324,6 +334,9 @@ final class Wxr
                     return;
                 case 'wp:postmeta':
                     if ($meta !== null && $meta['key'] !== '') {
+                        if (in_array($meta['key'], self::BUILDER_META, true)) {
+                            $item['builderMeta'][$meta['key']] ??= mb_substr(($meta['long'] ?? false) ? $meta['head'] : $meta['value'], 0, 40);
+                        }
                         if (in_array($meta['key'], self::META, true)) {
                             $item['meta'][$meta['key']] ??= $meta['value'];
                         } elseif (!str_starts_with($meta['key'], '_')) {

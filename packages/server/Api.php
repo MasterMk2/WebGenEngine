@@ -4939,6 +4939,25 @@ final class Api
             || $this->db->query('SELECT 1 FROM site_files LIMIT 1')->fetchColumn() !== false;
     }
 
+    /**
+     * Every published page left to write again later (Rewrites, "unsaved": by cron, or where it does not
+     * run the editors' requests), after a file of the site could not be written now (the folder full:
+     * SiteFiles::replace, the review of #196). Whether it is noted (none without Rewrites, as behind a front).
+     */
+    public function rewriteLater(): bool
+    {
+        if ($this->rewrites === null) {
+            return false;
+        }
+        try {
+            $this->rewrites->add('unsaved', $this->rebuildUnits());
+            return true;
+        } catch (\Throwable $e) {
+            error_log('wge: the pages to write again could not be noted: ' . $e->getMessage());
+            return false;
+        }
+    }
+
     /** @return list<string> */
     private function rebuildPages(): array
     {
@@ -5583,7 +5602,9 @@ final class Api
  *   version running starts it again, whatever way the new version came (the updater, or files put by
  *   hand). A site that never noted one is written again once;
  * - after a post changed where pages list the posts (RecentPosts, TermList): the pages a request did
- *   not write in its time (Api::rewriteBlogLists), left to cron or to the editors' requests.
+ *   not write in its time (Api::rewriteBlogLists), left to cron or to the editors' requests;
+ * - after a file of the site could not be written when the theme, the types or the settings changed
+ *   (the folder full: Api::rewriteLater, "unsaved"): every page, once it can be.
  * Cron writes what is left in steps that fit a run (CRON_SECONDS, and below MEMORY_SHARE of PHP's
  * memory), noting what is done every batch: a step stopped halfway (cut short, an error) is taken up
  * again by the next where it stood, what it wrote after its last note written once more. Each page is
@@ -5686,7 +5707,7 @@ final class Rewrites
     }
 
     /**
-     * What is left: why ("update", "blog-lists"), the version it is for (an update's), since when, the
+     * What is left: why ("update", "blog-lists", "unsaved"), the version it is for (an update's), since when, the
      * units left, how many were written, the pages among them, those that could not be written, the
      * units set apart (a file of theirs not written whole), and since when a unit could not be written
      * whole (null: none waits).
@@ -5976,7 +5997,7 @@ final class Rewrites
         // by hand is not taken for a page to write).
         $version = static fn (mixed $v): ?string => is_string($v) && preg_match('/^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$/D', $v) === 1 ? $v : null;
         $units = static fn (mixed $list): array => is_array($list) ? array_values(array_unique(array_filter($list, static fn (mixed $u): bool => is_string($u) && preg_match(self::UNIT, $u) === 1))) : [];
-        $q = is_array($s['queue'] ?? null) && in_array($s['queue']['why'] ?? null, ['update', 'blog-lists'], true) ? $s['queue'] : null;
+        $q = is_array($s['queue'] ?? null) && in_array($s['queue']['why'] ?? null, ['update', 'blog-lists', 'unsaved'], true) ? $s['queue'] : null;
         return [
             'writtenBy' => $version($s['writtenBy'] ?? null),
             'queue' => $q === null ? null : [

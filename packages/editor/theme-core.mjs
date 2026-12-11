@@ -239,3 +239,75 @@ export function themeRefusal(res, fields, manageRefusal) {
   return { field: null, text: manageRefusal(res, '保存できませんでした。もう一度試してください。') };
 }
 
+// ------------------------------------------------------------ the versions before (site-settings.md §6)
+
+/** A version's name as the server makes it (SiteFiles::THEME_VERSION). */
+const VERSION_NAME = /^theme-\d{8}-\d{6}(?:-\d{1,4})?\.json$/;
+
+/**
+ * GET …/theme/history read: the versions kept before, the newest first ({ name, at, hash, theme (null
+ * when unreadable), current, problem }), the hash now and how many are kept; null when not answered as
+ * such (a front without the way). A version not named as the server names them is left out.
+ */
+export function readHistory(data) {
+  if (data?.ok !== true || !Array.isArray(data.versions)) return null;
+  const versions = data.versions.filter((v) => isObject(v) && typeof v.name === 'string' && VERSION_NAME.test(v.name) && Number.isFinite(v.at)).map((v) => ({
+    name: v.name,
+    at: v.at,
+    hash: typeof v.hash === 'string' && /^[0-9a-f]{64}$/.test(v.hash) ? v.hash : null,
+    theme: isObject(v.theme) ? v.theme : null,
+    current: v.current === true,
+    problem: typeof v.problem === 'string' && v.problem !== '' ? v.problem : null,
+  }));
+  return { versions, hash: typeof data.hash === 'string' ? data.hash : null, kept: Number.isInteger(data.kept) ? data.kept : null };
+}
+
+/**
+ * When a version was replaced, as the screen shows it ("2026/12/12 10:15:05": with the seconds, as
+ * saves a moment apart are kept apart), in $timeZone (the browser's when undefined).
+ */
+export function historyLabel(at, timeZone = undefined) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(at)).map((p) => [p.type, p.value]));
+  return `${parts.year}/${parts.month}/${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
+}
+
+/** A version's background, text and main colours, to tell them apart (the default's where it has none, or not a colour); only colours. */
+export function historySwatches(theme, defaults) {
+  if (!isObject(theme)) return [];
+  const own = (k) => (isObject(theme.color) && typeof theme.color[k] === 'string' ? colorForPicker(theme.color[k]) : null);
+  return ['background', 'text', 'primary'].map((k) => own(k) ?? colorForPicker(typeof defaults?.color?.[k] === 'string' ? defaults.color[k] : '')).filter((c) => c !== null);
+}
+
+/** Asked before a version is put back; $unsaved: the form holds changes not saved. */
+export function restoreQuestion(label, unsaved) {
+  return `「${label}」の色・スタイルを復元しますか？\n公開中のページも更新します。今の色・スタイルは履歴に残るので、あとで戻せます。${unsaved ? '\nこの画面で保存していない変更は失われます。' : ''}`;
+}
+
+/**
+ * Saved or put back ($done, "…しました"), but files of the site not written (the server's folder full;
+ * the answer's "unsaved", the review of #196): the site looks as before. $later: the server left the
+ * pages to write again by itself (Rewrites) once it can. '' when none was left unwritten.
+ */
+export function themeUnsavedWords(done, paths, later) {
+  if (!Array.isArray(paths) || paths.length === 0) return '';
+  const more = paths.length > 1 ? ` ほか ${paths.length - 1} 件` : '';
+  return `${done}が、サーバーに書き込めなかったファイルがあります（${paths[0]}${more}）。公開中のページは前の見た目のままです。サーバーの空き容量を確認してください。${later ? '書き込めるようになれば、自動で書き直します。' : '空きができたら、もう一度操作してください。'}`;
+}
+
+/** Said once a version is put back, with the published pages written again. */
+export function restoredWords(label, rewrote) {
+  return `「${label}」の色・スタイルを復元しました。${Number.isInteger(rewrote) && rewrote > 0 ? `公開中のページ ${rewrote} 件を更新しました。` : ''}`;
+}
+
+const RESTORE_REFUSED = {
+  'theme-changed': REFUSED['theme-changed'],
+  'version-unknown': 'この版は見つかりません。履歴を再読み込みしてください。',
+  'theme-invalid': 'この版は今の色・スタイルの決まりに合わないため、復元できません。',
+  'theme-stylesheet': 'この版はフォントの読み込み先が今と違うため、この画面では復元できません。フォントは「フォント」の画面で選んでください。',
+};
+
+/** The server's refusal of putting a version back, in the screen's words. */
+export function restoreRefusal(res, manageRefusal) {
+  return Object.hasOwn(RESTORE_REFUSED, res?.reason) ? RESTORE_REFUSED[res.reason] : manageRefusal(res, '復元できませんでした。もう一度試してください。');
+}
+

@@ -9,8 +9,8 @@ import { call, editionNote, holdWhile, settle, thisEdition } from './edition-pag
 import { manageRefusal } from './editions-core.mjs';
 import { mountPalette } from './theme-palette.mjs';
 import {
-  colorForPicker, colorFromPicker, markedOptional, otherProblem, readTheme, sameJson, themeBody, themeFields, themeGroups, themeProblems, themeRefusal, themeValue,
-  withDefaults, withThemeValue,
+  colorForPicker, colorFromPicker, historyLabel, historySwatches, markedOptional, otherProblem, readHistory, readTheme, restoredWords, restoreQuestion, restoreRefusal, sameJson,
+  themeBody, themeFields, themeGroups, themeProblems, themeRefusal, themeUnsavedWords, themeValue, withDefaults, withThemeValue,
 } from './theme-core.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -32,6 +32,8 @@ let sending = false;
 let palette = null;
 // The part that imports a WordPress theme's theme.json into the draft (theme-import.mjs; theme-import.md §5).
 let importer = null;
+// GET …/theme/history as read (site-settings.md §6), or null (not read, or a front without the way).
+let history = null;
 
 const dirty = () => draft !== null && !sameJson(base, draft);
 holdWhile(dirty);
@@ -208,6 +210,7 @@ function mountImporter(readOnly) {
 
 async function read() {
   status($('status'), '色・スタイルを読み込んでいます…');
+  status($('history-status'), '');
   const res = await call(`/editions/${edition.id}/theme`);
   const got = readTheme(res);
   if (got === null) {
@@ -218,6 +221,64 @@ async function read() {
   loaded = got;
   status($('status'), '');
   render();
+  await readVersions();
+}
+
+// ------------------------------------------------------------ the versions before (site-settings.md §6)
+
+/** The theme's versions kept before, read again and shown; the part stays hidden where the way is not there. */
+async function readVersions() {
+  history = readHistory(await call(`/editions/${edition.id}/theme/history`));
+  drawVersions();
+}
+
+function drawVersions() {
+  if (history === null) {
+    $('history').hidden = true;
+    return;
+  }
+  $('history').hidden = false;
+  const readOnly = edition.state === 'past';
+  $('history-hint').textContent = history.versions.length === 0
+    ? '保存すると、それまでの色・スタイルがここに残ります。'
+    : `保存するたびに、それまでの色・スタイルが新しい順に${history.kept === null ? '' : ` ${history.kept} 件まで`}残ります。復元しても今の色・スタイルは残るので、元に戻せます。`;
+  $('history-list').replaceChildren(...history.versions.map((v) => {
+    const label = historyLabel(v.at);
+    const swatches = h('span', { class: 'look-swatches', 'aria-hidden': 'true' }, historySwatches(v.theme, loaded.defaults).map((c) => {
+      const s = h('span', { class: 'look-swatch' });
+      s.style.backgroundColor = c;
+      return s;
+    }));
+    const tag = v.current ? text('span', 'look-history-tag', '今の色・スタイルと同じ') : v.theme === null ? text('span', 'look-history-tag', '読み込めない版です') : null;
+    const restore = readOnly ? null : h('button', { type: 'button', text: 'この版を復元', disabled: sending || v.current || v.theme === null, 'aria-label': `この版を復元（${label}）`, onclick: () => restoreVersion(v, label) });
+    return h('li', {}, text('span', 'look-history-when', label), swatches, tag, restore);
+  }));
+}
+
+async function restoreVersion(v, label) {
+  if (sending || !window.confirm(restoreQuestion(label, dirty()))) return;
+  sending = true;
+  sync();
+  drawVersions();
+  status($('history-status'), edition.state === 'live' ? '復元して、公開中のページを更新しています…' : '復元しています…');
+  const res = await call(`/editions/${edition.id}/theme/restore`, { name: v.name, expectedHash: loaded.hash });
+  sending = false;
+  if (res.ok === true && res.theme !== null && typeof res.theme === 'object') {
+    saved(res.theme, res.hash ?? null, '');
+    fill();
+    // A file of the site not written (the server's folder full): said in red, the site looking as before.
+    const unsaved = themeUnsavedWords(restoredWords(label, 0).replace(/。$/, ''), res.unsaved, res.later === true);
+    if (typeof res.unserved === 'string') status($('history-status'), `${restoredWords(label, 0)}ただし、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
+    else if (unsaved !== '') status($('history-status'), unsaved, 'error');
+    else status($('history-status'), restoredWords(label, res.rewrote), 'ok');
+    await readVersions();
+    return;
+  }
+  sync();
+  drawVersions();
+  status($('history-status'), res.reason === 'no-answer' ? 'サーバーから応答がありませんでした。「再読み込み」を押して、復元されたかを確認してください。' : restoreRefusal(res, manageRefusal), 'error');
+  // Another changed it first, or the list is old: read again (what was typed here is let go).
+  if (['theme-changed', 'version-unknown', 'no-answer'].includes(res.reason)) $('history-status').append(' ', h('button', { type: 'button', text: '再読み込み', onclick: read }));
 }
 
 // ------------------------------------------------------------ saving
@@ -263,8 +324,14 @@ async function save(event) {
   if (res.ok === true) {
     const rewrote = Number.isInteger(res.rewrote) && res.rewrote > 0 ? `公開中のページ ${res.rewrote} 件を更新しました。` : '';
     const theme = res.theme !== null && typeof res.theme === 'object' ? res.theme : sent;
+    // A file of the site not written (the server's folder full): said in red, the site looking as before.
+    const unsaved = themeUnsavedWords('色・スタイルを保存しました', res.unsaved, res.later === true);
     if (typeof res.unserved === 'string') saved(theme, res.hash ?? null, `色・スタイルを保存しましたが、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
+    else if (unsaved !== '') saved(theme, res.hash ?? null, unsaved, 'error');
     else saved(theme, res.hash ?? null, `色・スタイルを保存しました。${rewrote}`);
+    // The theme before is now one of the versions kept (site-settings.md §6).
+    status($('history-status'), '');
+    readVersions();
     return;
   }
   if (res.reason === 'no-answer') {

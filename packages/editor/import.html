@@ -89,12 +89,21 @@
   </section>
 
   <section class="wpi-section" id="theme" aria-labelledby="theme-title" hidden>
-    <h2 id="theme-title">テーマのヘッダー・フッター</h2>
-    <p class="posts-hint">WordPress のブロックテーマのフォルダにある parts フォルダの header.html・footer.html を選択すると、サイトの共通パーツ（ヘッダー・フッター）の下書きを作成します。中で使われているパーツとパターン（patterns フォルダの .php）も一緒に選択してください。公開はしません。</p>
+    <h2 id="theme-title">テーマのヘッダー・フッター・レイアウト</h2>
+    <p class="posts-hint">WordPress のブロックテーマのフォルダを選択すると、ヘッダー・フッター（parts フォルダ）と、記事・記事一覧・ページ・トップのレイアウト（templates フォルダ）を変換して、下書きを作成します。サイトエディターでテンプレートやパーツを変更している場合は、WordPress のエクスポートファイル（.xml）も選択してください。公開はしません。</p>
     <div class="form-field">
-      <label for="theme-files">テーマのファイル（.html・.php。複数選択できます）</label>
+      <label for="theme-folder">テーマのフォルダ</label>
+      <input type="file" id="theme-folder" webkitdirectory multiple aria-describedby="theme-files-note">
+    </div>
+    <div class="form-field">
+      <label for="theme-files">またはファイルを選択（parts フォルダの .html・patterns フォルダの .php。複数選択できます）</label>
       <input type="file" id="theme-files" multiple accept=".html,.php" aria-describedby="theme-files-note">
       <p class="posts-hint" id="theme-files-note">選択すると、変換した結果を事前チェックします（まだ下書きは作成しません）。</p>
+    </div>
+    <div class="form-field">
+      <label for="theme-wxr">WordPress のエクスポートファイル（任意。.xml）</label>
+      <input type="file" id="theme-wxr" accept=".xml" aria-describedby="theme-wxr-note">
+      <p class="posts-hint" id="theme-wxr-note">サイトエディターで変更したテンプレートとパーツを、テーマのファイルより先に使います。ファイルはこの画面の中で読み、送るのはテンプレートとパーツだけです。</p>
     </div>
     <p class="posts-status" id="theme-status" role="status" aria-live="polite"></p>
     <div class="wpi-section" id="theme-check" hidden>
@@ -102,8 +111,17 @@
       <ul class="wpi-summary" id="theme-summary"></ul>
       <div class="wpi-parts" id="theme-parts"></div>
       <h3 class="wpi-sub" id="theme-preview-title">プレビュー</h3>
-      <p class="posts-hint">変換したヘッダーとフッターを、このサイトの色・スタイルで表示しています。見た目の確認用で、プレビューの中は操作できません。</p>
-      <iframe class="wpi-preview" id="theme-preview" title="変換したヘッダーとフッターのプレビュー" sandbox="allow-same-origin" inert></iframe>
+      <div class="form-field" id="theme-preview-pick" hidden>
+        <label for="theme-preview-kind">表示するページ</label>
+        <select id="theme-preview-kind">
+          <option value="front">トップページ</option>
+          <option value="single">記事</option>
+          <option value="list">記事一覧</option>
+          <option value="page">ページ</option>
+        </select>
+      </div>
+      <p class="posts-hint" id="theme-preview-note">変換したヘッダーとフッターを、このサイトの色・スタイルで表示しています。見た目の確認用で、プレビューの中は操作できません。</p>
+      <iframe class="wpi-preview" id="theme-preview" title="変換した内容のプレビュー" sandbox="allow-same-origin" inert></iframe>
       <div id="theme-ignored"></div>
       <div class="wpi-actions">
         <button type="button" class="primary" id="theme-run" aria-describedby="theme-run-status">下書きとしてインポート</button>
@@ -113,7 +131,7 @@
     <div class="wpi-section" id="theme-result" hidden>
       <h3 class="wpi-sub" id="theme-result-title" tabindex="-1">インポートの結果</h3>
       <ul class="wpi-summary" id="theme-result-lines"></ul>
-      <p class="posts-hint">エディタで開いて内容を確認し、問題がなければ公開してください。公開すると、サイトのすべてのページのヘッダー・フッターが変わります。</p>
+      <p class="posts-hint">エディタで開いて内容を確認し、問題がなければ公開してください。ヘッダー・フッターを公開すると、サイトのすべてのページが変わります。レイアウトを公開すると、その種類のページ（記事・記事一覧・ページ・トップ）が変わります。</p>
       <div class="wpi-actions wpi-open" id="theme-result-open"></div>
     </div>
   </section>
