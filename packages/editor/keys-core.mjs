@@ -79,15 +79,17 @@ export function step(order, selected, action) {
 
 /**
  * Where a block cut (`from`) goes when it is pasted with `at` chosen, counted in the tree as it is
- * now (slots.mjs moveArgs makes edit.move's of it): into a box chosen, as its last block; after any
- * other block chosen, in the same box; at the end of the page when none is chosen. `isBox(path)`:
- * whether the block there holds blocks; `count(path)`: the children it has in the tree now, comments
- * too (the page's for []), so the index is its end. { error } when it would go into itself.
+ * now (slots.mjs moveArgs makes edit.move's of it): into a box chosen that takes it, as its last
+ * block; after any other block chosen (a box that does not take it too: a section after a section),
+ * in the same box; at the end of the page when none is chosen. `isBox(path)`: whether the block there
+ * holds blocks; `takes(path)`: whether that box may hold the block cut (true when not given);
+ * `count(path)`: the children it has in the tree now, comments too (the page's for []), so the index
+ * is its end. { error } when it would go into itself.
  */
-export function pasteTarget(from, at, { isBox, count }) {
+export function pasteTarget(from, at, { isBox, count, takes = () => true }) {
   if (at && (same(at, from) || under(from, at))) return { error: 'self' };
   if (!at) return { parent: [], index: count([]) };
-  if (isBox(at)) return { parent: at, index: count(at) };
+  if (isBox(at) && takes(at)) return { parent: at, index: count(at) };
   return { parent: at.slice(0, -1), index: at.at(-1) + 1 };
 }
 
@@ -119,7 +121,7 @@ export const EDGE_WORDS = {
 };
 
 /** What is said of a block cut, waiting for where it goes (Ctrl+X). */
-export const cutWords = (name) => `${name}を移動します。移動先の部品を選んで Ctrl+V を押してください（グループなどの箱を選ぶとその中の最後に、それ以外の部品を選ぶとその後ろに移動します）。Esc で移動をやめます。`;
+export const cutWords = (name) => `${name}を移動します。移動先の部品を選んで Ctrl+V を押してください（セクション・グループ・グリッドなどを選ぶとその中の最後に、それ以外の部品を選ぶとその後ろに移動します）。Esc で移動をやめます。`;
 
 /** What is said when a block cut cannot go where it is pasted. */
 export const pasteRefusal = (why, name, box) => ({

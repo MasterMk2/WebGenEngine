@@ -92,6 +92,8 @@ test('where a block cut goes: into a box chosen (its last), after anything else,
   assert.deepEqual(pasteTarget([0, 0], null, where), { parent: [], index: 3 });
   assert.deepEqual(pasteTarget([0, 1], [0, 1, 0], where), { error: 'self' }, 'never into itself');
   assert.deepEqual(pasteTarget([0, 1], [0, 1], where), { error: 'self' });
+  // A box that may not hold it (a section in a section): after the box instead.
+  assert.deepEqual(pasteTarget([0], [1], { ...where, takes: () => false }), { parent: [], index: 2 });
 });
 
 // Through the source format: what the editor does with them (moveArgs, then edit.move), one step.
@@ -117,7 +119,8 @@ test('the words: what is chosen and where, the ends, a block cut, a paste refuse
   const said = [...Object.values(EDGE_WORDS), cutWords('見出し'), movedWords({ name: '見出し', box: 'ページ', place: 1 }), pasteRefusal('self', '見出し', 'セクション'), pasteRefusal('place', '行', 'グループ'), pasteRefusal('stale', '見出し', ''), pasteRefusal('other', '見出し', '')];
   for (const s of said) {
     assert.ok(s.endsWith('。'), s);
-    for (const old of ['足す', '外す', '下見', '名札', '確かめ', '取り込']) assert.ok(!s.includes(old), `${old}: ${s}`);
+    // 「箱」is the design's word, not the screens' (wording.md: セクション・グループ・グリッド).
+    for (const old of ['足す', '外す', '下見', '名札', '確かめ', '取り込', '箱']) assert.ok(!s.includes(old), `${old}: ${s}`);
   }
   assert.ok(cutWords('見出し').includes('Ctrl+V') && cutWords('見出し').includes('Esc'));
 });

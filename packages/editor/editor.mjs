@@ -1923,7 +1923,7 @@ function renderBlockbar() {
   blockbar.replaceChildren();
   if (!path) return;
   const handle = button('⠿', null, 'handle');
-  handle.title = 'ドラッグで移動（Alt+↑↓ で同じ箱の中を、Ctrl+X → 移動先を選択 → Ctrl+V で別の箱へ移動できます）';
+  handle.title = 'ドラッグで移動（Alt+↑↓ で前後へ、Ctrl+X → 移動先を選択 → Ctrl+V でほかの場所へ移動できます）';
   handle.setAttribute('aria-label', '移動');
   handle.addEventListener('pointerdown', startHandleDrag);
 
@@ -3018,7 +3018,7 @@ function renderProps() {
     // The same by the keyboard alone (editor-ux.md §4.3).
     const keys = document.createElement('p');
     keys.className = 'empty';
-    keys.textContent = 'キーボードでは、Tab でプレビューに移り、↑↓ で部品を選択、Enter で入力を始め、Esc で終えます。Alt+↑↓ で同じ箱の中を、Ctrl+X のあと移動先を選んで Ctrl+V で別の箱へ移動できます。';
+    keys.textContent = 'キーボードでは、Tab でプレビューに移り、↑↓ で部品を選択、Enter で入力を始め、Esc で終えます。Alt+↑↓ で前後へ、Ctrl+X のあと移動先を選んで Ctrl+V でほかの場所へ移動できます。';
     panel.append(p, keys);
     return;
   }
@@ -4466,7 +4466,10 @@ document.addEventListener('keydown', onKey);
 
 function onKey(e) {
   const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement;
-  if (typing) return;
+  // While an input method composes, its keys are its own (R2).
+  if (typing || e.isComposing || e.keyCode === 229) return;
+  // A block cut before the page changed waits no more (its mark is gone): Esc chooses the box again.
+  if (e.key === 'Escape' && state.cut && state.cut.source !== state.source) state.cut = null;
   // Choosing, writing and moving blocks from the keyboard (editor-ux.md §4.3, keys-core.mjs): on the
   // preview itself (its frame, or its page while nothing is written there), never on a button or a menu.
   const onCanvas = e.target === frameWrap || (e.target?.ownerDocument != null && e.target.ownerDocument === previewDoc());
@@ -4577,28 +4580,24 @@ function enterSelected() {
   }
   const inside = step(drawnBlocks(), path, 'child');
   if (inside.path) chooseByKey(inside.path);
-  else say('この部品には、ここで書く文字がありません。設定は右の欄で変更できます。');
+  else say('この部品には、ここで入力する文字がありません。設定は右の欄で変更できます。');
 }
 
-// Ctrl+X: the block waits, marked, for where it goes (nothing is taken out until Ctrl+V).
+// Ctrl+X: the block waits, marked, for where it goes (nothing is taken out until Ctrl+V). Said by the
+// status line (role="status"), once.
 function cutSelected() {
   const path = state.selected;
   const name = blockName(nodeAt(state.doc, path));
   state.cut = { path, source: state.source, name };
   drawOverlay();
-  const words = cutWords(name);
-  status(words, '', { label: '移動をやめる', run: () => canvasKey('cancel-cut') });
-  say(words);
+  status(cutWords(name), '', { label: '移動をやめる', run: () => canvasKey('cancel-cut') });
 }
 
-// Ctrl+V: the block cut goes where pasteTarget says, as one move (one step of 元に戻す).
+// Ctrl+V: the block cut goes where pasteTarget says, as one move (one step of 元に戻す). What becomes
+// of it is said by the status line (role="status").
 function pasteCut() {
   const cut = state.cut;
-  const refuse = (why, box = '') => {
-    const words = pasteRefusal(why, cut.name, box);
-    status(words, 'error');
-    say(words);
-  };
+  const refuse = (why, box = '') => status(pasteRefusal(why, cut.name, box), 'error');
   // Any change of the page since moves the paths: the block is cut again.
   if (cut.source !== state.source) {
     state.cut = null;
@@ -4610,7 +4609,8 @@ function pasteCut() {
     const n = nodeAt(state.doc, p);
     return Boolean(n) && kindOf(n) === 'container' && n.type !== 'Part';
   };
-  const t = pasteTarget(cut.path, state.selected, { isBox, count: (p) => nodeAt(state.doc, p).children.length });
+  const moving = nodeAt(state.doc, cut.path).type;
+  const t = pasteTarget(cut.path, state.selected, { isBox, count: (p) => nodeAt(state.doc, p).children.length, takes: (p) => placeable(nodeAt(state.doc, p).type, moving) });
   if (t.error) {
     refuse(t.error);
     return;
@@ -4634,9 +4634,7 @@ function pasteCut() {
   const before = state.source;
   moveBlock(cut.path, args);
   if (state.source === before) return;
-  const words = movedWords(placeOf(state.selected));
-  status(words, 'ok', { label: '元に戻す', run: undo });
-  say(words);
+  status(movedWords(placeOf(state.selected)), 'ok', { label: '元に戻す', run: undo });
 }
 
 // ------------------------------------------------------------------- start
