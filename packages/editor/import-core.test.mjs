@@ -98,6 +98,18 @@ test('what was not taken in, categories and tags, and what to do next', () => {
   assert.deepEqual(nextSteps({ counts: { images: 0 }, items: [report.items[2]], others: { menus: 0 } }), ['下の一覧から各ページを開き、修正が必要な箇所を確認してから公開してください。']);
 });
 
+test('the pages made with a page builder are said in the summary and what to do next, by their count (wp-import.md §4.4)', () => {
+  const built = { ...report, counts: { ...report.counts, notes: 9 }, noteKinds: { ...report.noteKinds, 'page-builder': 2 } };
+  const line = 'ページビルダーで作られたページが 2 件あります。ビルダーの配置・部品・見た目は変換できないため、本文に残っていた文と画像だけを';
+  assert.ok(summaryLines(built, false).includes(`${line}インポートします（一覧の「ページビルダー」）。`));
+  assert.ok(summaryLines(built, true).includes(`${line}インポートしました（一覧の「ページビルダー」）。`));
+  assert.equal(nextSteps(built).at(-1), 'ページビルダーで作られたページは、元のページと比べて、エディタで部品を追加してください。');
+  // None, or a report of before (no counts by kind): no line.
+  assert.ok(!summaryLines(report, true).some((l) => l.includes('ページビルダー')) && !nextSteps(report).some((l) => l.includes('ページビルダー')));
+  assert.ok(!summaryLines({ ...report, noteKinds: undefined }, true).some((l) => l.includes('ページビルダー')));
+  assert.equal(KIND_LABELS['page-builder'], 'ページビルダー');
+});
+
 test('a chosen file: too big or empty is said before it is sent', () => {
   assert.equal(fileProblem({ size: 100 }, 1000), null);
   assert.match(fileProblem({ size: 9 * 1024 * 1024 }, 8 * 1024 * 1024), /^ファイルが大きすぎます（9 MB。画面からは 8 MB まで）/);

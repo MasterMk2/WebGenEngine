@@ -1165,16 +1165,24 @@ final class FormRules
                 return [409, ['ok' => false, 'reason' => 'rules-changed', 'hash' => $hash, 'message' => 'ルールがほかの人によって変更されました。再読み込みしてから編集してください']];
             }
             $bytes = $input['rules'] === null ? null : SiteFiles::encode($raw->rules);
+            // The rules before that cannot be kept (the data folder full): nothing changed, said as storage
+            // (the review of #196; before, the request ended in an exception).
             if (is_file($file)) {
-                SiteFiles::keep($this->dataDir, 'rules', (string) file_get_contents($file));
+                try {
+                    SiteFiles::keep($this->dataDir, 'rules', (string) file_get_contents($file));
+                } catch (\RuntimeException $e) {
+                    error_log('wge: ' . $e->getMessage() . '; rules.json is left as it was');
+                    return [500, ['ok' => false, 'reason' => 'storage']];
+                }
             }
             if ($bytes === null) {
                 if (is_file($file) && !unlink($file)) {
                     return [500, ['ok' => false, 'reason' => 'storage']];
                 }
             } else {
+                // Written whole, or not at all (the folder full: rules.json stays as it was).
                 $tmp = $this->dataDir . '/.' . self::FILE . '.' . bin2hex(random_bytes(4));
-                if (file_put_contents($tmp, $bytes) === false || !rename($tmp, $file)) {
+                if (@file_put_contents($tmp, $bytes) !== strlen($bytes) || !@rename($tmp, $file)) {
                     @unlink($tmp);
                     return [500, ['ok' => false, 'reason' => 'storage']];
                 }

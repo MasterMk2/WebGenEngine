@@ -117,7 +117,19 @@ final class WpContent
         'theme-part-missing' => '中で使われているパーツのファイルがないため、その部分はインポートしていません。parts フォルダの .html も一緒に選択してください。',
         'theme-pattern-missing' => '中で使われているパターンのファイルがないため、その部分はインポートしていません。patterns フォルダの .php も一緒に選択してください。',
         'theme-php' => 'パターンの中の PHP の処理は実行せず、削除しました。その場所の文やリンクを確認してください。',
+        // A theme's templates made layouts (theme-import.md §12): what template() and sidebar() say.
+        'theme-template-twice' => 'レイアウトに 1 つだけ置ける部品（本文・記事のタイトル・記事の一覧）が 2 つ以上あったため、2 つ目からはインポートしていません。',
+        'theme-template-kind' => 'このブロックは、この種類のレイアウト（またはサイドバー）には置けないため、インポートしていません。',
+        'theme-page-title' => 'ページのタイトルは各ページの本文の見出し 1 で表示されるため、レイアウトには追加していません。',
+        'theme-post-template' => '記事の一覧の 1 件ごとの表示（タイトル・画像・抜粋などの並べ方）は、WebGenEngine の一覧の形（行・カード）にしました。',
+        'theme-title-added' => 'テンプレートに記事のタイトルが無かったため、本文の前に追加しました。',
+        'theme-sidebar' => 'サイドバーのパーツを、共通パーツとして置けなかった所があります（名前が共通パーツに使えない、1 つのレイアウトに 4 つ以上ある、同じものが 2 回以上ある）。4 つ目と名前の使えないものはレイアウトの中に展開し、2 回目からは置いていません。',
+        'theme-header-footer' => 'テンプレートが使っている別のヘッダー・フッターのパーツの代わりに、サイトの共通パーツのヘッダー・フッターを使います。',
+        // Media takes no audio or video (Media::FILE): not to be asked of anyone.
+        'theme-media' => 'テーマのフォルダの音声・動画のファイルはインポートしていないため、ファイルの名前だけを残しました（WebGenEngine のメディアには音声・動画をアップロードできません）。動画は YouTube の埋め込みにするか、ファイルを置いた場所へのリンクを追加してください。',
     ];
+    /** A template's sidebars (parts people make) at most (theme-import.md §12.4): past them, put in where they stand. */
+    public const MAX_SIDEBARS = 3;
     /**
      * What is said of Contact Form 7's forms (wp-plugin-data.md §2.5, §2.10): where an import is sent
      * them, and in block markup (T5, a part's). Kept apart from MESSAGES until the import's screen has a
@@ -183,6 +195,8 @@ final class WpContent
     private array $children = [];
     /** @var array<string, string> each component's kind */
     private array $kinds = [];
+    /** @var array<string, list<string>> the layouts' own components (schema.json "layout"): the kinds of layout each may stand in */
+    private array $layoutKinds = [];
 
     // The page being made.
     private array $notes = [];
@@ -223,6 +237,10 @@ final class WpContent
     private bool $pagesNav = false;
     /** @var array<string, true> notes said once in a part */
     private array $saidOnce = [];
+    /** @var array<string, true> the components a layout holds once (Content, PostTitle, PostList) made in this template */
+    private array $placedOnce = [];
+    /** @var array<string, string> the sidebars a template puts in its Aside: the part's name here → the theme's part's slug */
+    private array $sidebarNames = [];
     /** Block markup made components (markup(), T5): a part's, where no form is put (§2.5 of wp-plugin-data.md). */
     private bool $inPart = false;
     /** @var array<string, string> the forms put in the page being made, by name: the shortcode each was */
@@ -253,6 +271,9 @@ final class WpContent
         foreach ($format->schema()['components'] as $c) {
             $this->kinds[$c['name']] = $c['kind'];
             $this->excludes[$c['name']] = $c['excludes'] ?? [];
+            if (isset($c['layout']['kinds'])) {
+                $this->layoutKinds[$c['name']] = $c['layout']['kinds'];
+            }
             if (isset($c['children'])) {
                 $this->children[$c['name']] = $c['children'];
             }
@@ -381,6 +402,132 @@ final class WpContent
         }
     }
 
+    /**
+     * A theme's template as a layout of $kind (post, posts, page, front; theme-import.md §12): its blocks
+     * as part() makes a part's, the template's own (the post's text, title, date, terms and pager, the
+     * list of posts and its title, the newest posts, the categories) as the layouts' parts where the kind
+     * takes them; the header and footer left to the site's parts; a sidebar's part in an Aside, as a part
+     * people make (its name in "sidebars": made with sidebar()). The Content at the top level, what stands
+     * before and after it each in a Section. Not made (source null) where the kind's own part is missing
+     * ("missing": its name) or where the layout would be the page's text alone ("plain").
+     *
+     * @param array{siteName: string, home: ?string, pages: list<array{href: string, title: string, key: string}>, menu: list<array{href: string, words: string}>, more: int, parts: array<string, array{markup: string, php: list<string>}>, patterns: array<string, array{markup: string, php: list<string>}>, self: string, skip: list<string>} $theme
+     * @return array{source: ?string, notes: list<array>, images: list<array>, oneByOne: bool, missing: ?string, plain: bool, sidebars: array<string, string>}
+     */
+    public function template(string $content, string $kind, array $theme): array
+    {
+        $this->begin('', 0);
+        $this->theme = ['area' => 'template', 'kind' => $kind] + $theme;
+        $this->placeAt = [0];
+        $this->expandingTheme = [$theme['self'] => true];
+        try {
+            $html = $this->toHtml(str_replace(["\r\n", "\r"], "\n", $content));
+            $blocks = trim($html) !== '' ? $this->convert($html) : [];
+            $own = ['posts' => 'PostList'][$kind] ?? 'Content';
+            $none = ['source' => null, 'notes' => $this->notes, 'images' => $this->images, 'oneByOne' => false, 'plain' => false, 'sidebars' => []];
+            if (!self::holds($blocks, $own)) {
+                // (Too deep to be read where it stood, it is said so: the review of #200, information 4.)
+                return ['missing' => $own, 'deep' => in_array('deep', array_column($this->notes, 'kind'), true)] + $none;
+            }
+            // A post's title: before its text where the template has none (classic-theme-import.md §3.7.8).
+            if ($kind === 'post' && !self::holds($blocks, 'PostTitle')) {
+                self::putBefore($blocks, 'Content', ['type' => 'PostTitle']);
+                $this->note('theme-title-added');
+            }
+            $shown = array_values(array_filter($blocks, static fn (array $b): bool => $b['type'] !== 'comment'));
+            if (in_array($kind, ['page', 'front'], true) && count($shown) === 1 && $shown[0]['type'] === 'Content') {
+                return ['missing' => null, 'plain' => true] + $none;
+            }
+            // The page's text where the Content stands, at the top level; what is around it in Sections.
+            $section = $kind === 'posts' ? [] : ['width' => 'narrow'];
+            $nodes = [];
+            $oneByOne = false;
+            $run = [];
+            $flush = function () use (&$run, &$nodes, &$oneByOne, $section): void {
+                if (array_filter($run, static fn (array $b): bool => $b['type'] !== 'comment') !== []) {
+                    [$doc, $one] = $this->made(static fn (array $c): array => ['type' => 'Section', 'props' => $section, 'children' => $c], [], $run);
+                    array_push($nodes, ...$doc->children);
+                    $oneByOne = $oneByOne || $one;
+                }
+                $run = [];
+            };
+            foreach ($blocks as $b) {
+                if (!self::holds([$b], 'Content')) {
+                    $run[] = $b;
+                    continue;
+                }
+                $flush();
+                $kids = $b['children'] ?? null;
+                [$doc, $one] = $kids === null
+                    ? $this->made(static fn (array $c): array => $b, [], [])
+                    : $this->made(static fn (array $c): array => ['type' => $b['type'], 'props' => $b['props'] ?? []] + ['children' => $c], [], $kids);
+                array_push($nodes, ...$doc->children);
+                $oneByOne = $oneByOne || $one;
+            }
+            $flush();
+            $doc = $this->format->parse('');
+            $doc->children = $nodes;
+            return $this->finished($doc, $oneByOne) + ['missing' => null, 'plain' => false, 'sidebars' => $this->sidebarNames];
+        } finally {
+            $this->theme = null;
+            $this->placeAt = [0, 0];
+            $this->expandingTheme = [];
+        }
+    }
+
+    /**
+     * A sidebar's part of a theme's template (a part whose slug says "sidebar") as the definition of a
+     * part people make (theme-import.md §12.4): its blocks in a Stack, the theme's blocks as part() and
+     * template() make them where a part may hold them (the newest posts, the categories); none of the
+     * layouts' own.
+     *
+     * @return array{source: string, notes: list<array>, images: list<array>, oneByOne: bool, empty: bool}
+     */
+    public function sidebar(string $content, array $theme): array
+    {
+        $this->begin('', 0);
+        $this->theme = ['area' => 'sidebar', 'kind' => null] + $theme;
+        $this->placeAt = [0];
+        $this->expandingTheme = [$theme['self'] => true];
+        try {
+            $html = $this->toHtml(str_replace(["\r\n", "\r"], "\n", $content));
+            $blocks = trim($html) !== '' ? $this->convert($html) : [];
+            [$doc, $oneByOne] = $this->made(static fn (array $c): array => ['type' => 'Stack', 'props' => ['gap' => 'lg'], 'children' => $c], [], $blocks);
+            return $this->finished($doc, $oneByOne) + ['empty' => array_filter($blocks, static fn (array $b): bool => $b['type'] !== 'comment') === []];
+        } finally {
+            $this->theme = null;
+            $this->placeAt = [0, 0];
+            $this->expandingTheme = [];
+        }
+    }
+
+    /** Whether one of $blocks, or one inside them, is a $type. */
+    private static function holds(array $blocks, string $type): bool
+    {
+        foreach ($blocks as $b) {
+            if (($b['type'] ?? null) === $type || (is_array($b['children'] ?? null) && self::holds($b['children'], $type))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** $node put before the first $type in $blocks (where it is, in the box that holds it). */
+    private static function putBefore(array &$blocks, string $type, array $node): bool
+    {
+        foreach ($blocks as $i => &$b) {
+            if (($b['type'] ?? null) === $type) {
+                array_splice($blocks, $i, 0, [$node]);
+                return true;
+            }
+            if (is_array($b['children'] ?? null) && self::putBefore($b['children'], $type, $node)) {
+                return true;
+            }
+        }
+        unset($b);
+        return false;
+    }
+
     /** The state of one page made set back. */
     private function begin(string $pageUrl, int $itemId): void
     {
@@ -405,6 +552,8 @@ final class WpContent
         $this->navs = 0;
         $this->pagesNav = false;
         $this->saidOnce = [];
+        $this->placedOnce = [];
+        $this->sidebarNames = [];
         $this->inPart = false;
         $this->formsHere = [];
         $this->formRefs = [];
@@ -544,7 +693,8 @@ final class WpContent
     private function toHtml(string $content): string
     {
         $tree = $this->parseBlocks($content);
-        if ($this->theme !== null) {
+        // A header's or footer's outermost ground is its section's (a template's and a sidebar's are said).
+        if ($this->theme !== null && in_array($this->theme['area'], ['header', 'footer'], true)) {
             $this->takeBackground($tree);
         }
         if (array_filter($tree, static fn (array $b): bool => $b['name'] !== null) === []) {
@@ -719,6 +869,10 @@ final class WpContent
      */
     private function themeBlock(array $block, int $expand): ?string
     {
+        // A template's own blocks, and a sidebar's (theme-import.md §12.4): never a header's or footer's.
+        if (in_array($this->theme['area'], ['template', 'sidebar'], true) && ($html = $this->templateBlock($block, $expand)) !== null) {
+            return $html;
+        }
         $a = $block['attrs'];
         switch ($block['name']) {
             case 'core/site-title':
@@ -748,6 +902,163 @@ final class WpContent
                 return $said . ($layout === null ? $html : $this->placeholder('group', (string) json_encode($layout), '', $html));
         }
         return null;
+    }
+
+    /**
+     * A template's block as HTML for later, or null where it is not a template's own (theme-import.md
+     * §12.4): the layouts' parts (placeholders "layout", each with the block it came from), the header's
+     * and footer's parts left out, a sidebar's part as the part people make it becomes.
+     */
+    private function templateBlock(array $block, int $expand): ?string
+    {
+        $a = $block['attrs'];
+        $name = $block['name'];
+        $part = fn (string $type, array $props = []): string => $this->placeholder('layout', $type, (string) json_encode(['props' => $props, 'block' => $name], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+        // A site without a blog has no posts to list (as WordPress's own lists, said where they stood).
+        if (($this->theme['blog'] ?? true) !== true && in_array($name, ['core/query', 'core/latest-posts', 'core/categories', 'core/tag-cloud'], true)) {
+            return $this->placeholder('note', 'dynamic', $name);
+        }
+        switch ($name) {
+            case 'core/post-content':
+                return $part('Content');
+            case 'core/post-title':
+                return $part('PostTitle');
+            case 'core/post-date':
+                return $part('PostDate');
+            case 'core/post-terms':
+                $kind = ['category' => 'categories', 'post_tag' => 'tags'][is_string($a['term'] ?? null) ? $a['term'] : ''] ?? null;
+                return $kind === null ? $this->placeholder('note', 'dynamic', $name) : $part('PostTerms', ['kind' => $kind]);
+            case 'core/post-navigation-link':
+            case 'core/post-navigation':
+                return $part('PostPager');
+            case 'core/query-title':
+                return $part('ListTitle');
+            case 'core/query':
+                return $this->query($block, $expand);
+            case 'core/latest-posts':
+                $grid = ($a['postLayout'] ?? null) === 'grid';
+                $picture = ($a['displayFeaturedImage'] ?? null) === true;
+                return $part('RecentPosts', self::listLook($grid, self::whole($a['columns'] ?? null, 2, 3, 3), $picture, false) + ['count' => (string) self::whole($a['postsToShow'] ?? null, 1, 20, 5)]);
+            case 'core/categories':
+                return $part('TermList', ['kind' => 'categories']);
+            case 'core/tag-cloud':
+                return $part('TermList', ['kind' => ($a['taxonomy'] ?? null) === 'category' ? 'categories' : 'tags']);
+            case 'core/template-part':
+                $slug = is_string($a['slug'] ?? null) ? $a['slug'] : '';
+                $tag = is_string($a['tagName'] ?? null) ? strtolower($a['tagName']) : '';
+                // The site's header and footer are its own parts (§11): not in a layout. Another of the
+                // theme's (named so, "header-large-title", or put as one) said once; a part whose name
+                // only holds the word ("post-footer", "entry-header") is put in as any other.
+                if (in_array($slug, $this->theme['skip'] ?? [], true)) {
+                    return '';
+                }
+                if (preg_match('/^(header|footer)/', $slug) === 1 || in_array($tag, ['header', 'footer'], true)) {
+                    return $this->theme['area'] === 'template' ? $this->placeholder('note', 'theme-header-footer', $slug) : '';
+                }
+                if ($this->theme['area'] === 'template' && str_contains($slug, 'sidebar')) {
+                    return $this->sidebarPlace($slug, $expand);
+                }
+                return null;
+        }
+        return null;
+    }
+
+    /**
+     * A query loop (core/query) as a list of posts: the page's own (inherit, a list's layout: PostList) or
+     * a set number of the newest (RecentPosts), its look from its post template; what else it holds put
+     * in, its post template's blocks, pages and "nothing found" not (said once for the list).
+     */
+    private function query(array $block, int $expand): string
+    {
+        $a = $block['attrs'];
+        $query = is_array($a['query'] ?? null) ? $a['query'] : [];
+        $own = ($query['inherit'] ?? false) === true && ($this->theme['kind'] ?? null) === 'posts';
+        $template = self::firstBlock($block['inner'], 'core/post-template');
+        $look = is_array($template['attrs']['layout'] ?? null) ? $template['attrs']['layout'] : [];
+        $grid = ($look['type'] ?? null) === 'grid';
+        $picture = $template !== null && self::firstBlock($template['inner'], 'core/post-featured-image') !== null;
+        $props = self::listLook($grid, self::whole($look['columnCount'] ?? null, 2, 3, 3), $picture, $own);
+        if (!$own) {
+            $props['count'] = (string) self::whole($query['perPage'] ?? null, 1, 20, 5);
+        }
+        $list = $this->placeholder('layout', $own ? 'PostList' : 'RecentPosts', (string) json_encode(['props' => $props, 'block' => 'core/query']));
+        $html = $this->placeholder('note', 'theme-post-template');
+        $put = false;
+        foreach ($block['inner'] as $x) {
+            if (is_string($x)) {
+                $html .= $x;
+            } elseif ($x['name'] === 'core/post-template') {
+                $html .= $put ? '' : $list;
+                $put = true;
+            } elseif (!in_array($x['name'], ['core/query-pagination', 'core/query-no-results'], true)) {
+                $html .= $this->blockHtml($x, $expand);
+            }
+        }
+        return $html . ($put ? '' : $list);
+    }
+
+    /** A list's look: cards in columns, or rows (titles alone where neither a grid nor pictures, for the newest). */
+    private static function listLook(bool $grid, int $columns, bool $picture, bool $own): array
+    {
+        if ($grid) {
+            return ['view' => 'cards', 'columns' => (string) $columns, 'thumb' => $picture ? 'top' : 'none'];
+        }
+        if (!$picture && !$own) {
+            return ['view' => 'titles'];
+        }
+        return ['view' => 'rows', 'thumb' => $picture ? 'start' : 'none'];
+    }
+
+    /** A whole number of a block's attributes within [min, max] (else $default). */
+    private static function whole(mixed $v, int $min, int $max, int $default): int
+    {
+        // (Within the range before it is made whole: a float past PHP's integers has no whole value.)
+        return is_int($v) || (is_float($v) && is_finite($v)) ? (int) max($min, min($max, round((float) $v))) : $default;
+    }
+
+    /** The first block named $name in $items (blocks and HTML), looked for inside the blocks too. */
+    private static function firstBlock(array $items, string $name): ?array
+    {
+        foreach ($items as $x) {
+            if (!is_array($x)) {
+                continue;
+            }
+            if ($x['name'] === $name) {
+                return $x;
+            }
+            $found = self::firstBlock($x['inner'], $name);
+            if ($found !== null) {
+                return $found;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A template's sidebar part: an Aside holding the part people make of it (its name from the slug,
+     * kept in sidebarNames to be made with sidebar()); a part not chosen, said; a name the site's parts
+     * cannot have, the part put in where it stands (said).
+     */
+    private function sidebarPlace(string $slug, int $expand): string
+    {
+        if (!isset($this->theme['parts'][$slug])) {
+            return $this->placeholder('note', 'theme-part-missing', $slug);
+        }
+        $name = trim((string) preg_replace('/[^a-z0-9]+/', '-', strtolower($slug)), '-');
+        // One Aside a sidebar in a layout; a name the site's parts cannot have, or one past MAX_SIDEBARS, put in.
+        if (isset($this->sidebarNames[$name])) {
+            // (Said once however many times it is put again.)
+            if (isset($this->saidOnce['sidebar-again'])) {
+                return '';
+            }
+            $this->saidOnce['sidebar-again'] = true;
+            return $this->placeholder('note', 'theme-sidebar', $slug);
+        }
+        if (preg_match('/^[a-z][a-z0-9-]{0,39}$/D', $name) !== 1 || count($this->sidebarNames) >= self::MAX_SIDEBARS) {
+            return $this->placeholder('note', 'theme-sidebar', $slug) . $this->expandTheme('part', $slug, $expand);
+        }
+        $this->sidebarNames[$name] = $slug;
+        return $this->placeholder('layout', 'Aside', (string) json_encode(['props' => ['name' => $name], 'block' => 'core/template-part']));
     }
 
     /**
@@ -1045,7 +1356,7 @@ final class WpContent
         $this->navs++;
         $label = (string) ($nav['label'] ?? '');
         if ($label === '') {
-            $label = ($this->theme['area'] === 'header' ? 'メインメニュー' : 'フッターのメニュー') . ($first ? '' : ' ' . $this->navs);
+            $label = (['header' => 'メインメニュー', 'footer' => 'フッターのメニュー'][$this->theme['area']] ?? 'メニュー') . ($first ? '' : ' ' . $this->navs);
         }
         return [['type' => 'Nav', 'props' => ['aria-label' => $label, 'narrow' => $this->theme['area'] === 'header' && $first ? 'menu' : 'list', 'current' => 'auto'], 'children' => array_values($items)]];
     }
@@ -1202,7 +1513,62 @@ final class WpContent
         $text = preg_replace_callback('/\[caption([^\]]*)\](.*?)\[\/caption\]/s', fn (array $m): string => $this->captionHtml($m[1], $m[2]), $text) ?? $text;
         // Its attributes end at the next "[" too: one never closed would be read to the end each time.
         $text = preg_replace_callback('/(?<!\[)\[gallery((?:\s[^\[\]]*)?)\](?!\])/', fn (array $m): string => $this->galleryHtml($m[0], $m[1]), $text) ?? $text;
-        return preg_replace_callback('/\[embed[^\]]*\](.*?)\[\/embed\]/s', fn (array $m): string => $this->placeholder('embed', trim(strip_tags($m[1]))), $text) ?? $text;
+        $text = preg_replace_callback('/\[embed[^\]]*\](.*?)\[\/embed\]/s', fn (array $m): string => $this->placeholder('embed', trim(strip_tags($m[1]))), $text) ?? $text;
+        // WordPress's own players (wp-import.md §4.2): [audio] and [video] (its address in an attribute, or
+        // between it and its closer, 2,048 characters at most: one never closed is not read on to the end),
+        // as the block editor's audio and video, a link to the old site's file (said); [playlist] each of
+        // its attachments so. Left as words where there is no file (said as a shortcode).
+        $text = preg_replace_callback('/(?<!\[)\[(audio|video)((?:\s[^\[\]]*)?)\](?:([^\[]{0,2048})\[\/\1\])?(?!\])/', fn (array $m): string => $this->mediaHtml($m[0], $m[1], self::attrs($m[2]), $m[3] ?? ''), $text) ?? $text;
+        return preg_replace_callback('/(?<!\[)\[playlist((?:\s[^\[\]]*)?)\](?!\])/', fn (array $m): string => $this->playlistHtml($m[0], self::attrs($m[1])), $text) ?? $text;
+    }
+
+    /** The files WordPress's [audio] and [video] (and [playlist]) take, by the attributes they are named in. */
+    private const MEDIA_KEYS = ['audio' => ['src', 'mp3', 'm4a', 'ogg', 'wav', 'wma', 'flac'], 'video' => ['src', 'mp4', 'm4v', 'webm', 'ogv', 'wmv', 'flv']];
+    /** An attachment's file of each kind, by its extension. */
+    private const MEDIA_FILES = ['audio' => '/\.(mp3|m4a|ogg|oga|wav|wma|flac|aac)$/i', 'video' => '/\.(mp4|m4v|webm|ogv|wmv|flv|mov)$/i'];
+
+    /** [audio] or [video] as the block editor's (a figure of an <audio> or <video>), a video of YouTube embedded; $whole where it names no file. */
+    private function mediaHtml(string $whole, string $kind, array $attrs, string $inner): string
+    {
+        $src = '';
+        foreach (self::MEDIA_KEYS[$kind] as $key) {
+            if (trim($attrs[$key] ?? '') !== '') {
+                $src = trim($attrs[$key]);
+                break;
+            }
+        }
+        if ($src === '') {
+            $src = trim(html_entity_decode(strip_tags($inner), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        }
+        if ($src === '') {
+            return $whole;
+        }
+        if ($kind === 'video' && self::youtube($src) !== null) {
+            return $this->placeholder('embed', $src);
+        }
+        return "\n\n<figure class=\"wp-block-{$kind}\"><{$kind} controls src=\"" . htmlspecialchars($src) . "\"></{$kind}></figure>\n\n";
+    }
+
+    /** [playlist] (audio, or type="video"): each of its attachments of that kind (ids, else the page's own) as mediaHtml makes one. */
+    private function playlistHtml(string $whole, array $attrs): string
+    {
+        $kind = ($attrs['type'] ?? '') === 'video' ? 'video' : 'audio';
+        $ids = isset($attrs['ids'])
+            ? array_map('intval', preg_split('/\s*,\s*/', trim($attrs['ids'])) ?: [])
+            : array_keys(array_filter($this->attachments, fn (array $x): bool => $x['parent'] === $this->itemId && $this->itemId !== 0 && preg_match(self::MEDIA_FILES[$kind], (string) parse_url($x['url'], PHP_URL_PATH)) === 1));
+        // Each once, MAX_GALLERY at most; what they add counts against the page's expansion (as [gallery]).
+        $html = '';
+        foreach (array_slice(array_values(array_unique($ids)), 0, self::MAX_GALLERY) as $id) {
+            // Of its kind only (as WordPress lists them: a picture is in no playlist).
+            if (isset($this->attachments[$id]) && preg_match(self::MEDIA_FILES[$kind], (string) parse_url($this->attachments[$id]['url'], PHP_URL_PATH)) === 1) {
+                $html .= "<figure class=\"wp-block-{$kind}\"><{$kind} controls src=\"" . htmlspecialchars($this->attachments[$id]['url']) . "\"></{$kind}></figure>";
+            }
+        }
+        if ($html === '') {
+            return $whole;
+        }
+        $this->grow(strlen($html));
+        return "\n\n{$html}\n\n";
     }
 
     private function captionHtml(string $attrs, string $inner): string
@@ -1911,6 +2277,36 @@ final class WpContent
         if ($cells === []) {
             return [];
         }
+        // A template's two columns (theme-import.md §12.4): their widths as the sizes nearest, a column of
+        // a sidebar alone the Aside itself (as a classic theme's layouts are, classic-theme-import.md §3.7).
+        if (($this->theme['area'] ?? null) === 'template' && count($cells) === 2) {
+            $widths = [];
+            foreach ($el->childNodes as $c) {
+                if ($c instanceof \DOMElement) {
+                    $widths[] = preg_match('/flex-basis:\s*(\d{1,3}(?:\.\d+)?)%/', $c->getAttribute('style'), $m) === 1 ? (float) $m[1] : null;
+                }
+            }
+            foreach ($cells as $i => $cell) {
+                $shown = array_values(array_filter($cell['children'], static fn (array $b): bool => $b['type'] !== 'comment'));
+                if (count($shown) === 1 && $shown[0]['type'] === 'Aside') {
+                    $cells[$i] = $shown[0];
+                }
+            }
+            $props = ['columns' => '2', 'gap' => 'lg'];
+            if ($widths[0] !== null && $widths[1] !== null && $widths[0] + $widths[1] > 0) {
+                $share = $widths[0] / ($widths[0] + $widths[1]);
+                $best = ['sizes' => null, 'd' => abs($share - 0.5)];
+                foreach (['3-1' => 0.75, '2-1' => 2 / 3, '1-2' => 1 / 3, '1-3' => 0.25] as $sizes => $v) {
+                    if (abs($share - $v) < $best['d'] - 1e-9) {
+                        $best = ['sizes' => $sizes, 'd' => abs($share - $v)];
+                    }
+                }
+                if ($best['sizes'] !== null) {
+                    $props['sizes'] = $best['sizes'];
+                }
+            }
+            return [['type' => 'Grid', 'props' => $props, 'children' => $cells]];
+        }
         return [['type' => 'Grid', 'props' => ['columns' => (string) min(6, count($cells))], 'children' => $cells]];
     }
 
@@ -2132,13 +2528,19 @@ final class WpContent
             $src = $source?->getAttribute('src') ?? '';
         }
         $abs = $src === '' ? null : $this->resolve($src);
-        $this->note('media', (string) $abs);
+        // A theme's file (its own address, THEME_BASE: part(), template()) is no one's to link to: its words
+        // alone, said with the address as the theme wrote it (as its pictures are, theme-import.md §11.4).
+        $theirs = $abs !== null && $this->theme !== null && str_starts_with($abs, self::THEME_BASE . '/');
+        $this->note($theirs ? 'theme-media' : 'media', $theirs ? substr($abs, strlen(self::THEME_BASE)) : (string) $abs);
         $href = $abs === null ? null : self::cleanUrl($abs);
         if ($href === null) {
             return [];
         }
         $label = self::decoded(basename((string) parse_url($href, PHP_URL_PATH)));
         $label = (strtolower($el->tagName) === 'audio' ? '音声' : '動画') . ($label !== '' ? '：' . $label : '');
+        if ($theirs) {
+            return [['type' => 'Text', 'children' => [$this->text($label)]]];
+        }
         return [['type' => 'Text', 'children' => [['type' => 'Link', 'props' => ['href' => $href], 'children' => [$this->text($label)]]]]];
     }
 
@@ -2313,8 +2715,46 @@ final class WpContent
                 return $this->row(is_array($layout) ? $layout : [], $this->blocks($el, $depth));
             case 'theme':
                 return $this->fromTheme($side['value'], $side['detail']);
+            case 'layout':
+                return $this->layoutPart($side['value'], $side['detail']);
         }
         return [];
+    }
+
+    /**
+     * A layout's own part from a template's block (theme-import.md §12.4): made where this kind of layout
+     * takes it (none in a sidebar), once where a layout holds it once; else nothing, said (a page's title
+     * as the page's own heading).
+     */
+    private function layoutPart(string $type, string $data): array
+    {
+        $said = json_decode($data, true);
+        $props = is_array($said['props'] ?? null) ? $said['props'] : [];
+        $block = is_string($said['block'] ?? null) ? $said['block'] : $type;
+        if ($type === 'Aside') {
+            return [['type' => 'Aside', 'props' => ['aria-label' => 'サイドバー'], 'children' => [['type' => 'Part', 'props' => ['name' => (string) ($props['name'] ?? '')]]]]];
+        }
+        $kinds = $this->layoutKinds[$type] ?? null;
+        $kind = $this->theme['kind'] ?? null;
+        if ($kinds !== null && ($kind === null || !in_array($kind, $kinds, true))) {
+            if ($type === 'PostTitle' && in_array($kind, ['page', 'front'], true)) {
+                $this->noteOnce('theme-page-title');
+            } else {
+                $this->note('theme-template-kind', $block);
+            }
+            return [];
+        }
+        if (in_array($type, ['Content', 'PostTitle', 'PostList', 'PostPager'], true)) {
+            if (isset($this->placedOnce[$type])) {
+                // The previous and the next post's links are one pager (said of nothing).
+                if ($type !== 'PostPager') {
+                    $this->noteOnce('theme-template-twice', $block);
+                }
+                return [];
+            }
+            $this->placedOnce[$type] = true;
+        }
+        return [['type' => $type, 'props' => array_map('strval', $props)]];
     }
 
     // ------------------------------------------------------------ words and inline elements

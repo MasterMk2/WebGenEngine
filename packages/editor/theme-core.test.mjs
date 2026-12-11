@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 import { validateTheme } from '../source/js/render.mjs';
 import { manageRefusal } from './editions-core.mjs';
 import {
-  colorForPicker, colorFromPicker, markedOptional, otherProblem, readTheme, sameJson, themeBody, themeFields, themeGroups, themeProblems, themeRefusal, themeValue,
-  WEIGHTS, withDefaults, withThemeValue,
+  colorForPicker, colorFromPicker, historyLabel, historySwatches, markedOptional, otherProblem, readHistory, readTheme, restoredWords, restoreQuestion, restoreRefusal, sameJson,
+  themeBody, themeFields, themeGroups, themeProblems, themeRefusal, themeUnsavedWords, themeValue, WEIGHTS, withDefaults, withThemeValue,
 } from './theme-core.mjs';
 
 const schema = JSON.parse(readFileSync(new URL('../source/schema.json', import.meta.url), 'utf8'));
@@ -183,4 +183,50 @@ test('the same theme in JSON, whatever the order of its keys', () => {
   assert.ok(!sameJson({ a: 1 }, { a: '1' }));
   assert.ok(!sameJson({ a: [1, 2] }, { a: [2, 1] }));
   assert.ok(sameJson(null, null));
+});
+
+test('the theme\'s versions before (site-settings.md §6): read, named by their time, and what restoring says', () => {
+  const hash = (c) => c.repeat(64);
+  const read = readHistory({
+    ok: true, hash: hash('a'), kept: 20,
+    versions: [
+      { name: 'theme-20261212-011500.json', at: Date.UTC(2026, 11, 12, 1, 15), hash: hash('a'), theme: { color: { primary: '#123456' } }, current: true },
+      { name: 'theme-20261211-230000-2.json', at: Date.UTC(2026, 11, 11, 23, 0), hash: hash('b'), theme: null, current: false, problem: 'theme-x.json is not JSON' },
+      // Not of the form a server makes: left out.
+      { name: '../theme.json', at: 1, hash: hash('c'), theme: {}, current: false },
+      { name: 'theme-20261210-000000.json', at: 'soon', hash: hash('d'), theme: {}, current: false },
+    ],
+  });
+  assert.deepEqual(read.versions.map((v) => v.name), ['theme-20261212-011500.json', 'theme-20261211-230000-2.json']);
+  assert.equal(read.kept, 20);
+  assert.equal(read.versions[0].current, true);
+  assert.equal(read.versions[1].theme, null);
+  assert.equal(read.versions[1].problem, 'theme-x.json is not JSON');
+  assert.equal(readHistory({ ok: false, reason: 'not-found' }), null);
+  assert.equal(readHistory({ ok: true }), null);
+  // Its time as the screen shows it, in the time zone given (the browser's on the screen), with the
+  // seconds: two saves within a minute are told apart.
+  assert.equal(historyLabel(Date.UTC(2026, 11, 12, 1, 15, 5), 'Asia/Tokyo'), '2026/12/12 10:15:05');
+  assert.equal(historyLabel(Date.UTC(2026, 11, 11, 23, 0), 'UTC'), '2026/12/11 23:00:00');
+  // Three colours to tell them apart (background, text, main colour), the default's where a version has none; never a value that is no colour.
+  assert.deepEqual(historySwatches({ color: { primary: '#123456', background: 'url(x)' } }, defaults), ['#ffffff', '#1f2328', '#123456']);
+  assert.deepEqual(historySwatches(null, defaults), []);
+  // The question, and what is said after.
+  assert.equal(restoreQuestion('2026/12/12 10:15', false), '「2026/12/12 10:15」の色・スタイルを復元しますか？\n公開中のページも更新します。今の色・スタイルは履歴に残るので、あとで戻せます。');
+  assert.match(restoreQuestion('2026/12/12 10:15', true), /\nこの画面で保存していない変更は失われます。$/);
+  assert.equal(restoredWords('2026/12/12 10:15', 3), '「2026/12/12 10:15」の色・スタイルを復元しました。公開中のページ 3 件を更新しました。');
+  assert.equal(restoredWords('2026/12/12 10:15', 0), '「2026/12/12 10:15」の色・スタイルを復元しました。');
+  // The server's refusals in the screen's words.
+  assert.match(restoreRefusal({ ok: false, reason: 'theme-changed' }, manageRefusal), /ほかの人が先に/);
+  assert.match(restoreRefusal({ ok: false, reason: 'version-unknown' }, manageRefusal), /この版は見つかりません。履歴を再読み込みしてください。/);
+  assert.match(restoreRefusal({ ok: false, reason: 'theme-invalid', message: 'x' }, manageRefusal), /この版は今の色・スタイルの決まりに合わないため、復元できません。/);
+  assert.match(restoreRefusal({ ok: false, reason: 'theme-stylesheet' }, manageRefusal), /フォントの読み込み先が今と違うため/);
+  assert.equal(restoreRefusal({ ok: false, reason: 'whatever' }, manageRefusal), '復元できませんでした。もう一度試してください。');
+});
+
+test('saved or put back, but a file of the site not written (the folder full; the review of #196): said, and what comes next', () => {
+  assert.equal(themeUnsavedWords('色・スタイルを保存しました', ['style.css'], true), '色・スタイルを保存しましたが、サーバーに書き込めなかったファイルがあります（style.css）。公開中のページは前の見た目のままです。サーバーの空き容量を確認してください。書き込めるようになれば、自動で書き直します。');
+  assert.match(themeUnsavedWords('「2026/12/12 10:15:05」の色・スタイルを復元しました', ['style.css', 'index.html'], false), /^「2026\/12\/12 10:15:05」の色・スタイルを復元しましたが、.*（style\.css ほか 1 件）。.*空きができたら、もう一度操作してください。$/);
+  assert.equal(themeUnsavedWords('色・スタイルを保存しました', [], true), '');
+  assert.equal(themeUnsavedWords('色・スタイルを保存しました', undefined, true), '');
 });

@@ -631,16 +631,24 @@ $front = new Front(
             if (preg_match('#^/api/editions/(' . Editions::ID . ')/switch(/preview)?$#D', $path, $m) === 1) {
                 return isset($m[2]) ? $switcher->preview($m[1], json_decode($body, true)) : $switcher->run($m[1], json_decode($body, true));
             }
-            if (preg_match('#^/api/editions/(' . Editions::ID . ')/(settings|theme|types|remove)$#D', $path, $m) === 1) {
+            // The theme's versions before: one put back (site-settings.md §6), as the theme is written.
+            if (preg_match('#^/api/editions/(' . Editions::ID . ')/(settings|theme|types|remove|theme/restore)$#D', $path, $m) === 1) {
                 return $admin->post($m[1], $m[2], $body);
             }
             if (preg_match('#^/api/editions/(' . Editions::ID . ')/visibility$#D', $path, $m) === 1) {
                 return $visibility->change($m[1], json_decode($body, true));
             }
+            // The versions before are only read (GET); only POST /api/editions itself makes one.
+            if ($path !== '/api/editions') {
+                return [405, ['ok' => false, 'reason' => 'method']];
+            }
             return $editions->create(json_decode($body, true), $env, $copier);
         }
-        if (preg_match('#^/api/editions/(' . Editions::ID . ')/(settings|theme|types)$#D', $path, $m) === 1) {
+        if (preg_match('#^/api/editions/(' . Editions::ID . ')/(settings|theme|types|theme/history)$#D', $path, $m) === 1) {
             return $method === 'GET' ? $admin->get($m[1], $m[2]) : [405, ['ok' => false, 'reason' => 'method']];
+        }
+        if (preg_match('#^/api/editions/' . Editions::ID . '/theme/restore$#D', $path) === 1) {
+            return [405, ['ok' => false, 'reason' => 'method']];
         }
         if (preg_match('#^/api/editions/' . Editions::ID . '/visibility$#D', $path) === 1) {
             return [405, ['ok' => false, 'reason' => 'method']];
@@ -686,7 +694,7 @@ $headers = array_change_key_case(function_exists('getallheaders') ? getallheader
 // end, so no switch nor change of how one is shown starts while it writes (§5.1); a switch and its
 // undo take it exclusively themselves, and are only turned away while another runs, as before.
 $uri = (string) ($_SERVER['REQUEST_URI'] ?? '');
-$own = preg_match('#^/api/editions/' . Editions::ID . '/(?:settings|theme|types|remove|visibility)$#D', $uri) === 1;
+$own = preg_match('#^/api/editions/' . Editions::ID . '/(?:settings|theme|types|remove|visibility|theme/restore)$#D', $uri) === 1;
 $exclusive = preg_match('#^/api/editions/(?:' . Editions::ID . '/switch|undo-switch)$#D', $uri) === 1;
 $writing = null;
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !$own) {
