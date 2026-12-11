@@ -278,7 +278,7 @@ php packages/server/standalone-entry.php --import-wxr <ファイル> [--links <l
 |---|---|---|
 | `wp_import_items` | WordPress の件の識別（`source`）・作ったページの id・回の番号・WordPress の id・種類・分類（JSON）・作ったファイルの SHA-256（`sha256`。2026-12-10 に足した。前からの表には取り込むときに `ALTER TABLE` で足し、前からの行は空） | **戻す**（`Backups::RESTORED`） |
 | `wp_imports` | 回の番号・時刻・だれ・ファイルの名前・SHA-256・報告（JSON）。新しい 20 回分だけ残す（取り込むたびに古いものを消す） | **戻さない**（`Backups::KEPT`） |
-| `wp_import_forms` | Contact Form 7 のフォームを置いたとき、移行元のサイト・フォームの id → WGE の名前・回の番号（2026-12-11。wp-plugin-data.md §2.10）。最初にフォームを置いた本番のインポートで、トランザクションの中で作る | **戻す**（`Backups::RESTORED`） |
+| `wp_import_forms` | Contact Form 7 のフォームを置いたとき、移行元のサイト・フォームの id・hash → WGE の名前・その名前で置いたページ・回の番号（2026-12-11。wp-plugin-data.md §2.10・§2.11）。最初にフォームを置いた本番のインポートで、トランザクションの中で作る | **戻す**（`Backups::RESTORED`） |
 
 - どちらも、最初に取り込んだとき（事前チェックでは作らない）に作る。取り込みを使わないサイトのデータベースは main と同じ
 - カテゴリーとタグの表（`terms`・`post_terms`）は taxonomy.md のもの（戻す）。取り込みは、記事に 1 つでも付けるときだけ作る（§8）
