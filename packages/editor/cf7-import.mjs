@@ -7,14 +7,17 @@
 // cf7-import-core.mjs's.
 
 import { h, newId, text } from './admin-dom.mjs';
-import { fieldRows, formsAcross, formsSummary, notifyAfter, placeOf, RECIPIENT_NOTE, recipientChoices, rulePlans, rulesThere, rulesToSave } from './cf7-import-core.mjs';
+import { fieldRows, formsAcross, formsSummary, notifyAfter, notifyOff, placeOf, RECIPIENT_NOTE, recipientChoices, rulePlans, rulesThere, rulesToSave } from './cf7-import-core.mjs';
 import { KIND_LABELS, refusalWords } from './import-core.mjs';
 import { call } from './session.mjs';
 
-/** What the section needs read before it is drawn: the rules there (rulesThere) and the notices' settings (null where not read). */
+/**
+ * What the section needs read before it is drawn: the rules there (rulesThere), the notices' settings
+ * (null where not read) and why recipients cannot be added ('' where they can: notifyOff).
+ */
 export async function readSite() {
   const [rules, notify] = await Promise.all([call('/rules'), call('/inquiries/notify')]);
-  return { rules: rulesThere(rules), notify: notify.ok ? notify : null };
+  return { rules: rulesThere(rules), notify: notify.ok ? notify : null, notifyOff: notifyOff(notify) };
 }
 
 // A note's label by the server's kind (own keys only: the kind is the server's word).
@@ -100,6 +103,11 @@ function rulesNodes(cf7, across, site) {
 function recipientNodes(cf7, site) {
   const box = h('fieldset', { class: 'wpi-part cf7-recipients' }, h('legend', { text: '通知の宛先に追加するアドレス' }));
   const notify = site?.notify ?? null;
+  // Without the site's address no recipient can be added: said, none offered.
+  if (site?.notifyOff) {
+    box.append(text('p', 'posts-hint', site.notifyOff));
+    return box;
+  }
   const choices = recipientChoices(cf7, notify);
   if (notify !== null) {
     box.append(h('p', { class: 'posts-hint' }, `今の通知：${notify.on ? 'オン' : 'オフ'}（内容を含める：${notify.content ? 'オン' : 'オフ'}）。宛先 ${notify.to.length} 件。`, h('a', { class: 'link', href: 'inquiries.html', text: 'お問い合わせの通知の設定を開く' })));
@@ -146,7 +154,7 @@ export async function afterImport(cf7, reports, pick) {
     const res0 = await call('/rules');
     // (rules.json that cannot be read is never written over from here: rulesThere.)
     const now = rulesThere(res0);
-    if (!now.ok) done.rules.why = res0.ok ? now.why : `フォームのルールを読めませんでした：${refusalWords(res0)}`;
+    if (!now.ok) done.rules.why = res0.ok || res0.reason === 'no-site-url' ? now.why : `フォームのルールを読めませんでした：${refusalWords(res0)}`;
     else {
       const plans = rulePlans(cf7, across, now.rules);
       const save = rulesToSave(now.rules, plans, pick.rules);

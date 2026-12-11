@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { toImport } from './cf7-core.mjs';
 import {
-  ADMIN_NOTE, cf7Of, fieldRows, formsAcross, formsBytes, formsSummary, isFormsRefusal, mentionsCf7, notifyAfter, placeOf, RECIPIENT_NOTE, recipientChoices, rulePlans, rulesThere, rulesToSave,
+  ADMIN_NOTE, cf7Of, fieldRows, formsAcross, formsBytes, formsSummary, isFormsRefusal, mentionsCf7, notifyAfter, notifyOff, placeOf, RECIPIENT_NOTE, recipientChoices, rulePlans, rulesThere, rulesToSave,
 } from './cf7-import-core.mjs';
 import { wxrBody, wxrSends } from './classic-import-core.mjs';
 import { checkRules } from './rules-core.mjs';
@@ -201,8 +201,11 @@ test('information: a candidate from Cc or Bcc says so', () => {
 test('the rules not there for want of the site\'s address: said so, and what to ask (classic-theme-import.md §3.12, 5)', () => {
   const r = rulesThere({ ok: false, reason: 'no-site-url', message: 'x' });
   assert.equal(r.ok, false);
-  assert.ok(r.why.includes('サイトのアドレスが設定されていない'), r.why);
-  assert.ok(r.why.includes('（設定名: siteUrl）'), r.why);
+  assert.equal(r.why, '公開サイトのアドレスが設定されていないため、フォームのルールは作成しません。サーバー管理者に、公開サイトのアドレスの設定を依頼してください（設定名: settings.php の siteUrl）。');
   // Another refusal: as before.
   assert.equal(rulesThere({ ok: false, reason: 'not-found' }).why, 'フォームのルールを読めませんでした。');
+  // The recipients: none can be added, said so; '' where they can or the reason is not known.
+  assert.equal(notifyOff({ ok: false, reason: 'no-site-url' }), '公開サイトのアドレスが設定されていないため、通知の宛先は追加しません。サーバー管理者に、公開サイトのアドレスの設定を依頼してください（設定名: settings.php の siteUrl）。');
+  assert.equal(notifyOff({ ok: false, reason: 'not-found' }), '');
+  assert.equal(notifyOff({ ok: true, on: true, content: false, to: [] }), '');
 });
