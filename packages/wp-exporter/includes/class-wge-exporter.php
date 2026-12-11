@@ -367,7 +367,9 @@ class WGE_Exporter {
 		if ( null === $job ) {
 			self::fail( 404, 'job', 'エクスポートの途中のデータが見つかりません。もう一度最初からエクスポートしてください。' );
 		}
-		if ( 'page' === $do ) {
+		if ( 'frame' === $do ) {
+			self::frame( $job );
+		} elseif ( 'page' === $do ) {
 			self::page( $job );
 		} elseif ( 'step' === $do ) {
 			self::step( $job );
@@ -430,12 +432,11 @@ class WGE_Exporter {
 		foreach ( $pages as $kind => $page ) {
 			foreach ( self::SIZES as $width => $height ) {
 				$targets[] = array(
-					'page'    => $kind,
-					'title'   => $page['title'],
-					'width'   => $width,
-					'height'  => $height,
-					'url'     => $page['url'],
-					'measure' => WGE_Exporter_Measure::url( $page['url'] ),
+					'page'   => $kind,
+					'title'  => $page['title'],
+					'width'  => $width,
+					'height' => $height,
+					'url'    => $page['url'],
 				);
 			}
 		}
@@ -445,6 +446,21 @@ class WGE_Exporter {
 				'targets' => $targets,
 			)
 		);
+	}
+
+	/**
+	 * The frame's address of one of the job's pages: the page's address (the job's, never the screen's)
+	 * with a mark for one request, and, in this answer, the HttpOnly cookie that goes with it
+	 * (WGE_Exporter_Measure::frame()). The screen asks for it just before it opens the page.
+	 *
+	 * @param WGE_Exporter_Job $job The job.
+	 */
+	private static function frame( WGE_Exporter_Job $job ) {
+		$kind = isset( $_POST['page'] ) ? sanitize_key( wp_unslash( $_POST['page'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked in ajax().
+		if ( ! isset( $job->state['pages'][ $kind ]['url'] ) || ! preg_match( '#^https?://#', (string) $job->state['pages'][ $kind ]['url'] ) ) {
+			self::fail( 400, 'page', 'このページは測定の対象ではありません。' );
+		}
+		wp_send_json_success( array( 'url' => WGE_Exporter_Measure::frame( (string) $job->state['pages'][ $kind ]['url'] ) ) );
 	}
 
 	/**

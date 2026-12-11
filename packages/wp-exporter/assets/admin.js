@@ -7,9 +7,13 @@
 // The page measured runs the site's scripts: its document is read only through what this window has
 // (the getters of this window's prototypes), never through the page's own names. That keeps what is
 // measured right; it does not keep the site's scripts out of this screen (the iframe is of the same
-// origin, so they can read this screen: classic-theme-import.md §1.4.7).
+// origin, so they can read this screen: classic-theme-import.md §1.4.7). So the iframe is opened at an
+// address the server gives just before (a mark for one request, its cookie HttpOnly), with no nonce in
+// it; a page is taken only when the server says it wrote it in measuring from its head to its end; and
+// the screen's own nonce, which a script can still copy, is searched for in the page (clean.js).
 
 import { measure } from './classic-measure.js';
+import { clean } from './clean.js';
 
 const config = JSON.parse(document.getElementById('wge-exporter-config').textContent);
 const $ = (id) => document.getElementById(id);
@@ -69,108 +73,16 @@ async function post(fields) {
   return answer.data;
 }
 
-// What never leaves this screen in a measured page (the server sends the frame on to an address without
-// the nonce, and writes the page as a visitor sees it without the measuring's arguments; this is the
-// second line, for what a site's script still finds, such as the frame's own src in the screen):
-//   - the measuring's nonce, in any string of the page (its words, their parts, every attribute), as it
-//     is, percent-encoded any number of times, or in base64: an attribute is dropped, a word taken out;
-//   - in this site's addresses, the arguments named like a nonce (…nonce…, …security…) or the measuring's
-//     (wge_measure, wge_frame): taken out;
-//   - this site's addresses of its admin screens and its log-in page: dropped.
-const DROP = /^wge_measure$|^wge_frame$|nonce|security/i;
-const ADMIN = new URL('./', config.ajax).pathname;
-const LOGIN = ADMIN.replace(/wp-admin\/$/, 'wp-login.php');
+// What never leaves this screen in a measured page (clean.js, the second line: the frame's address holds
+// no nonce, and the server writes the page as a visitor sees it without the measuring's arguments; what
+// is left is a site's script that copies what it can read of this screen, such as this screen's nonce):
+// searched in every string of the page, within a bounded amount of work.
+const WHERE = {
+  origin: window.location.origin,
+  admin: new URL('./', config.ajax).pathname,
+  login: new URL('./', config.ajax).pathname.replace(/wp-admin\/$/, 'wp-login.php'),
+};
 const metaOf = Document.prototype.querySelector;
-
-/** A string percent-decoded again and again (8 times at most). */
-const decoded = (s) => {
-  let out = s;
-  for (let i = 0; i < 8; i++) {
-    try {
-      const next = decodeURIComponent(out);
-      if (next === out) break;
-      out = next;
-    } catch {
-      break;
-    }
-  }
-  return out;
-};
-
-/** Whether a string carries the nonce: as it is, percent-decoded, or in a run of base64 (decoded too). */
-function carries(s, nonce, depth = 0) {
-  if (nonce === '' || typeof s !== 'string') return false;
-  for (const v of [s, decoded(s)]) {
-    if (v.includes(nonce)) return true;
-    if (depth >= 2) continue;
-    for (const m of v.matchAll(/[A-Za-z0-9+/_-]{16,}={0,2}/g)) {
-      const t = m[0].replace(/-/g, '+').replace(/_/g, '/');
-      let text;
-      try {
-        text = atob(t + '='.repeat((4 - (t.length % 4)) % 4));
-      } catch {
-        continue;
-      }
-      if (carries(text, nonce, depth + 1)) return true;
-    }
-  }
-  return false;
-}
-
-/** Words without those that carry the nonce. */
-const without = (text, nonce) => text.split(/(\s+)/).filter((w) => !carries(w, nonce)).join('').replace(/\s{2,}/g, ' ').trim();
-
-/** A measured page with what must not leave this screen (above) taken out. */
-function clean(box, nonce) {
-  const stack = [box.body];
-  while (stack.length > 0) {
-    const n = stack.pop();
-    if (typeof n.text === 'string' && carries(n.text, nonce)) {
-      n.text = without(n.text, nonce);
-      if (n.text === '') delete n.text;
-    }
-    if (Array.isArray(n.texts)) {
-      for (const t of n.texts) if (typeof t.text === 'string' && carries(t.text, nonce)) t.text = without(t.text, nonce);
-      n.texts = n.texts.filter((t) => t.text !== '');
-      if (n.texts.length === 0) delete n.texts;
-    }
-    for (const [name, value] of Object.entries(n.attrs ?? {})) {
-      if (carries(value, nonce)) delete n.attrs[name];
-    }
-    for (const name of ['href', 'src']) {
-      const value = n.attrs?.[name];
-      if (typeof value !== 'string' || value.startsWith('#')) continue;
-      let u;
-      try {
-        u = new URL(value);
-      } catch {
-        continue;
-      }
-      if (u.origin !== window.location.origin) continue;
-      if (u.pathname.startsWith(ADMIN) || u.pathname === LOGIN) {
-        delete n.attrs[name];
-        continue;
-      }
-      const names = [...new Set([...u.searchParams.keys()].filter((k) => DROP.test(k)))];
-      if (names.length > 0) {
-        for (const k of names) u.searchParams.delete(k);
-        n.attrs[name] = u.href;
-      }
-    }
-    if (n.attrs !== undefined && Object.keys(n.attrs).length === 0) delete n.attrs;
-    for (const k of n.kids ?? []) stack.push(k);
-  }
-  return box;
-}
-
-/** The measuring's nonce in its address. */
-const nonceOf = (address) => {
-  try {
-    return new URL(address, window.location.href).searchParams.get('_wpnonce') ?? '';
-  } catch {
-    return '';
-  }
-};
 
 /** Asks the server to remove the job, even when this page is going away. */
 function cancelJob() {
@@ -186,8 +98,18 @@ function cancelJob() {
   }
 }
 
-/** One page measured at one width: { data } (the boxes' JSON) or { failed } (why not). */
-function measureOne(target) {
+/**
+ * One page measured at one width: { data } (the boxes' JSON) or { failed } (why not). The frame's address
+ * is the server's, asked for just before (a mark for one request, and an HttpOnly cookie for it in the
+ * answer): this screen never holds an address with a nonce in it.
+ */
+async function measureOne(target) {
+  const given = await post({ do: 'frame', job, page: target.page });
+  return measureAt(target, given.url);
+}
+
+/** One page measured at one width, at the frame's address. */
+function measureAt(target, address) {
   return new Promise((resolve) => {
     const frame = document.createElement('iframe');
     frame.title = `${PAGE_NAMES[target.page]}（${target.width}px）`;
@@ -216,16 +138,16 @@ function measureOne(target) {
         done({ failed: 'frame-refused' });
         return;
       }
-      // A page the server did not write in measuring (a refusal, a page of the administrator's): not
-      // measured.
-      if (metaOf.call(doc, 'meta[name="wge-measure"]') === null) {
+      // A page the server did not write in measuring from its head to its end (a refusal; a page whose
+      // user another plugin set on the way): not measured.
+      if (metaOf.call(doc, 'meta[name="wge-measure"]') === null || metaOf.call(doc, 'meta[name="wge-measure-end"]') === null) {
         done({ failed: 'error' });
         return;
       }
       try {
         if (fontsOf !== null && readyOf !== null) await Promise.race([readyOf.call(fontsOf.call(doc)), wait(10000)]);
         await wait(500);
-        const box = clean(measure(doc, { page: target.page, url: target.url, viewport: target.width, height: target.height }), nonceOf(target.measure));
+        const box = clean(measure(doc, { page: target.page, url: target.url, viewport: target.width, height: target.height }), { needles: [config.nonce], ...WHERE });
         const data = JSON.stringify(box);
         if (new TextEncoder().encode(data).length > config.pageBytes) done({ failed: 'too-large' });
         else done({ data });
@@ -233,7 +155,7 @@ function measureOne(target) {
         done({ failed: 'error' });
       }
     }, { once: true });
-    frame.src = target.measure;
+    frame.src = address;
     frames.replaceChildren(frame);
   });
 }
