@@ -3107,6 +3107,11 @@ final class Api
         if (($headers['x-wge-request'] ?? '') !== '1' || !str_starts_with($headers['content-type'] ?? '', 'application/json')) {
             return [self::reply(403, ['ok' => false, 'reason' => 'forbidden']), null];
         }
+        // What decoding it takes, counted before it is decoded: within post_max_size, a body may decode
+        // to some 60 times its bytes (jsonFits).
+        if (!self::jsonFits($body)) {
+            return [self::reply(413, ['ok' => false, 'reason' => 'too-large']), null];
+        }
         $input = json_decode($body, true);
         if (!is_array($input)) {
             return [self::reply(400, ['ok' => false, 'reason' => 'bad-request']), null];

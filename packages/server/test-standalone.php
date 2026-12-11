@@ -1829,6 +1829,16 @@ ini_set('memory_limit', (string) (memory_get_usage(true) + 64 * 1048576));
 ini_set('memory_limit', $pzMemory);
 $reply = json_decode($out, true);
 check($status === 413 && ($reply['reason'] ?? null) === 'too-large' && is_int($reply['limit'] ?? null), 'a body that decodes to far more than its bytes, past half the memory left: 413 before it is decoded: ' . json_encode([$status, $reply], JSON_UNESCAPED_UNICODE));
+// And where most ways decode it: the save API's (Api::postInput: a draft) and this one's own
+// (Standalone::input: signing in). 413 "too-large", as the save API says a body too large.
+$pzDense = '[' . rtrim(str_repeat('[0],', 150_000), ',') . ']';
+ini_set('memory_limit', (string) (memory_get_usage(true) + 64 * 1048576));
+[$draftStatus, , $draftOut] = $e['raw']('POST', '/api/pages/dense/draft', '{"source":"<Text>x</Text>\n","baseRevision":0,"pad":' . $pzDense . '}', 'admin');
+[$loginStatus, , $loginOut] = $e['raw']('POST', '/api/login', '{"name":"admin","password":"x","pad":' . $pzDense . '}', 'admin');
+ini_set('memory_limit', $pzMemory);
+check($draftStatus === 413 && (json_decode($draftOut, true)['reason'] ?? null) === 'too-large', 'the save API\'s POST (a draft): 413 too-large before it is decoded: ' . $draftStatus . ' ' . substr($draftOut, 0, 200));
+check($loginStatus === 413 && (json_decode($loginOut, true)['reason'] ?? null) === 'too-large', 'this one\'s own (signing in): 413 too-large before it is decoded: ' . $loginStatus . ' ' . substr($loginOut, 0, 200));
+unset($pzDense);
 
 // (low) Two requests at once: the adding judges again with the folders as they are when it holds the lock.
 $f1 = $pzSite('f');
