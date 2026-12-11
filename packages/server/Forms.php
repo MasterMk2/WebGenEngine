@@ -117,6 +117,8 @@ final class Forms
         private readonly ?string $analytics = null,
         /** The site's rules for its forms (FormRules.php, docs/design/rules.md); null: none, as before */
         private readonly ?FormRules $rules = null,
+        /** Google Tag Manager's container ID (docs/design/tag-manager.md): the result pages load it too; null: none, as before */
+        private readonly ?string $tagManager = null,
     ) {
         $site = Standalone::originOf($siteUrl);
         if ($site === null || preg_match('#^https?://[^\s"<>]+$#D', $siteUrl) !== 1) {
@@ -626,6 +628,8 @@ final class Forms
             . "    <Button href=\"{$up}\" variant=\"secondary\">{$esc($words['top'])}</Button>\n  </Stack>\n</Section>\n";
         // Google Analytics as on the site's pages (analytics.md): a message sent is seen there as a visit to sent.html.
         $head = $this->analytics === null ? [] : ['analytics' => Site::analyticsHead($this->analytics, $depth)];
+        // And Google Tag Manager the same way (tag-manager.md; never with Google Analytics: Editions::checkSettings).
+        $head += $this->tagManager === null ? [] : ['tagManager' => Site::tagManagerHead($this->tagManager, $depth)];
         return $this->renderer->renderPage($this->format->parse($source), $title, $lang, $up . 'style.css', false, $head);
     }
 

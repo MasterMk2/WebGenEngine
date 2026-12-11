@@ -6,12 +6,12 @@
 // (POST /api/media), never typed as paths.
 
 import { field, fieldNote, h, status, text } from './admin-dom.mjs';
-import { searchValue } from './editions-core.mjs';
+import { SEARCH_KEYS, searchValue } from './editions-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, said, showAccount } from './session.mjs';
 import {
   ANALYTICS_BLOCKED, ANALYTICS_PRIVACY, ANALYTICS_WHY, analyticsState, CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, MAX_SIDES, mediaSetting, pastedValue, previewOf,
-  readSiteSettings, sameValues, sentValues, shownFields, siteProblems, siteRefusal, siteSettingsBody, withKind,
+  readSiteSettings, sameValues, SCRIPT_KEYS, sentValues, shownFields, siteProblems, siteRefusal, siteSettingsBody, TAG_MANAGER_PRIVACY, withKind,
 } from './settings-core.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -143,13 +143,13 @@ const FIXED_HINT = 'サーバーの設定ファイル（settings.php）で決ま
 const HELD = '設定は保存されていますが、このサーバーの構成では公開ページに書き込んでいません。';
 
 /**
- * Search Console's token or Google Analytics' ID (docs/design/analytics.md): pasted as Google gives it,
- * the value taken out at once and said under the field. Google Analytics where the site shares the
- * editor's origin (the operator did not allow its scripts): not offered, said why; one set before is
- * shown as held, and may be taken away.
+ * Search Console's token, Google Analytics' ID or Google Tag Manager's (docs/design/analytics.md,
+ * tag-manager.md): pasted as Google gives it, the value taken out at once and said under the field.
+ * Google's scripts where the site shares the editor's origin (the operator did not allow its
+ * scripts): not offered, said why; one set before is shown as held, and may be taken away.
  */
 function searchField(key, label, hint, fixed) {
-  const state = key === 'analytics' ? analyticsState(loaded) : 'on';
+  const state = SCRIPT_KEYS.includes(key) ? analyticsState(loaded, key) : 'on';
   const input = h('input', { autocomplete: 'off', spellcheck: 'false', readOnly: fixed || state === 'held', disabled: !fixed && state === 'blocked' });
   const words = fixed
     ? (state === 'on' ? FIXED_HINT : `${FIXED_HINT}${HELD}${ANALYTICS_WHY}`)
@@ -166,11 +166,12 @@ function searchField(key, label, hint, fixed) {
   const said = h('p', { class: 'posts-hint', role: 'status', 'aria-live': 'polite' });
   one.el.append(said);
   if (key === 'analytics') one.el.append(text('p', 'posts-hint', ANALYTICS_PRIVACY));
+  if (key === 'tagManager') one.el.append(text('p', 'posts-hint', TAG_MANAGER_PRIVACY));
   clear?.addEventListener('click', () => {
     draft[key] = '';
     input.value = '';
     clear.hidden = true;
-    said.textContent = '「保存」を押すと、測定 ID を削除します。';
+    said.textContent = key === 'tagManager' ? '「保存」を押すと、コンテナ ID を削除します。' : '「保存」を押すと、測定 ID を削除します。';
     sync();
   });
   input.addEventListener('input', () => {
@@ -195,7 +196,7 @@ function searchField(key, label, hint, fixed) {
 }
 
 function fieldOf(key, label, hint, readOnly) {
-  if (key === 'verification' || key === 'analytics') return searchField(key, label, hint, readOnly);
+  if (SEARCH_KEYS.includes(key)) return searchField(key, label, hint, readOnly);
   if (key === 'icon' || key === 'image') {
     const one = pictureField(key, label, readOnly ? FIXED_HINT : hint, readOnly);
     if (readOnly) one.el.classList.add('fixed');
@@ -308,9 +309,9 @@ function saved(res) {
   const before = loaded.settings;
   loaded = got ?? loaded;
   render();
-  // Search Console's token and Google Analytics go in with the pages: none published yet, none written yet.
-  const searchSet = ['verification', 'analytics'].some((k) => loaded.settings[k] !== '' && loaded.settings[k] !== before[k]);
-  const later = searchSet && !loaded.published ? 'まだ公開したページが無いため、Search Console とアクセス解析のタグは、ページを公開したときに書き込みます（Search Console の確認には、トップページの公開が必要です）。' : '';
+  // Search Console's token, Google Analytics and Google Tag Manager go in with the pages: none published yet, none written yet.
+  const searchSet = SEARCH_KEYS.some((k) => loaded.settings[k] !== '' && loaded.settings[k] !== before[k]);
+  const later = searchSet && !loaded.published ? 'まだ公開したページが無いため、Search Console とアクセス解析・タグ マネージャーのタグは、ページを公開したときに書き込みます（Search Console の確認には、トップページの公開が必要です）。' : '';
   const words = typeof res.unserved === 'string'
     ? `保存しましたが、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`
     : `サイト設定を保存しました。${rewrote}${later}${loaded.kind !== kindWas ? 'サイトの種類が変わったため、一覧を開き直してください。' : ''}`;

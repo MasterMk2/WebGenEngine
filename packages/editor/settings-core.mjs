@@ -4,7 +4,7 @@
 // of an edition's settings (editions.md §4), and their checks are the editions' screen's
 // (editions-core.mjs settingsProblems); what the operator's settings.php gives is shown, never sent.
 
-import { analyticsFrom, LANG_CHOICES, otherNameKey, settingsProblems, settingsRefusal, SETTING_KEYS, verificationFrom } from './editions-core.mjs';
+import { LANG_CHOICES, otherNameKey, PASTE_PROBLEMS, pastedFrom, SEARCH_KEYS, settingsProblems, settingsRefusal, SETTING_KEYS } from './editions-core.mjs';
 
 /** The kinds of site, as the server names them (SiteAdmin::KINDS but none, which is no kind chosen). */
 export const KINDS = ['site', 'blog', 'site-blog'];
@@ -20,7 +20,7 @@ export const KIND_WORDS = {
 /**
  * The fields of the page, in its order: [key, label, hint, group]. The group says where it is shown
  * ("names": by the kind; "langs" and "share": a site with a name only; "search": any kind of site, Search
- * Console's token and Google Analytics, analytics.md). A setting added to the server
+ * Console's token, Google Analytics and Google Tag Manager, analytics.md, tag-manager.md). A setting added to the server
  * (SiteAdmin::KEYS) is shown by adding its row here (site-settings.md §8).
  */
 export const FIELDS = [
@@ -34,28 +34,35 @@ export const FIELDS = [
   ['pageType', 'ページの種類（共有されたときの扱い）', 'リンクが共有されたときに、ページを何として紹介するかを選びます。迷ったときは「サイト」のままにしてください。', 'share'],
   ['verification', 'Search Console の所有権の確認', 'Search Console で「URL プレフィックス」のプロパティを追加し、確認方法で「HTML タグ」を選ぶと表示されるタグ（<meta name="google-site-verification" …>）を、そのまま貼り付けてください。中の文字列だけを取り出して、サイトのトップページに書き込みます。', 'search'],
   ['analytics', 'Google アナリティクスの測定 ID', '「G-」で始まる測定 ID か、Google アナリティクスの「Google タグ」のコードをそのまま貼り付けてください。ID だけを取り出して、公開するすべてのページに書き込みます。', 'search'],
+  ['tagManager', 'Google タグ マネージャー', '「GTM-」で始まるコンテナ ID か、タグ マネージャーの管理画面に表示される設置用のコードをそのまま貼り付けてください（以前の形のコードでもかまいません）。ID だけを取り出して、公開するすべてのページに書き込みます。Google アナリティクスとはどちらか一方だけです。タグ マネージャーを使うときは、Google アナリティクスをコンテナの中で設定し、上の測定 ID の欄は空にしてください。', 'search'],
 ];
 
 /** Said under Google Analytics' field, whatever its state (the owner's words; not legal advice). */
 export const ANALYTICS_PRIVACY = '公開したページを開くと、閲覧者の端末が Google に接続し、閲覧の記録が Google に送られます。プライバシーポリシーなどで、サイトを見る人に知らせることをおすすめします。';
+/** Said under Google Tag Manager's field the same way: what the container's tags send is the admins' choice there. */
+export const TAG_MANAGER_PRIVACY = '公開したページを開くと、閲覧者の端末が Google に接続し、コンテナに入れたタグ（Google アナリティクスなど）が閲覧の記録を Google やタグの送り先に送ります。プライバシーポリシーなどで、サイトを見る人に知らせることをおすすめします。';
 
 /** Why Google Analytics cannot be on here (the server's refusal says the same, SiteAdmin::ANALYTICS_REFUSED). */
 export const ANALYTICS_WHY = '編集画面と公開サイトが同じアドレス（オリジン）にあるため、Google のスクリプトが管理画面と同じ権限で動いてしまいます。公開サイトを別のサブドメインに分けるか、サーバー管理者に相談してください。';
 export const ANALYTICS_BLOCKED = `このサーバーの構成では使えません。${ANALYTICS_WHY}`;
 
 /**
- * The value of Search Console's or Google Analytics' field from what was pasted or typed there:
- * {value, picked, problem} (editions-core.mjs verificationFrom, analyticsFrom).
+ * The value of Search Console's, Google Analytics' or Google Tag Manager's field from what was pasted
+ * or typed there: {value, picked, problem} (editions-core.mjs verificationFrom, analyticsFrom, tagManagerFrom).
  */
-export const pastedValue = (key, text) => (key === 'verification' ? verificationFrom(text) : analyticsFrom(text));
+export const pastedValue = (key, text) => pastedFrom(key, text);
+
+/** The fields of Google's scripts, which run on the pages only where the site's own scripts may (analytics.md §4, tag-manager.md §5). */
+export const SCRIPT_KEYS = ['analytics', 'tagManager'];
 
 /**
- * What Google Analytics' field says of where the site is (GET /api/settings analyticsAllowed): "on"
- * (it may be set), "blocked" (not here, and none is set), "held" (one is set but not written here).
+ * What Google Analytics' (or Google Tag Manager's, $key) field says of where the site is (GET
+ * /api/settings analyticsAllowed, which says it of both): "on" (it may be set), "blocked" (not here,
+ * and none is set), "held" (one is set but not written here).
  */
-export function analyticsState(loaded) {
+export function analyticsState(loaded, key = 'analytics') {
   if (loaded.analyticsAllowed) return 'on';
-  return (loaded.settings.analytics ?? '') === '' ? 'blocked' : 'held';
+  return (loaded.settings[key] ?? '') === '' ? 'blocked' : 'held';
 }
 
 /** The choices of a field that is chosen, not typed: [value, words]. */
@@ -126,8 +133,8 @@ export function shownFields(kind, langs) {
     if (k === 'name') return named(kind);
     if (k === 'blogTitle') return blogged(kind);
     if (k === 'nameEn' || k === 'nameJa') return named(kind) && other === k;
-    // Search Console and Google Analytics: any kind of site's (analytics.md).
-    if (k === 'verification' || k === 'analytics') return kind !== 'none';
+    // Search Console, Google Analytics and Google Tag Manager: any kind of site's (analytics.md).
+    if (SEARCH_KEYS.includes(k)) return kind !== 'none';
     return named(kind);
   });
 }
@@ -152,7 +159,13 @@ export function siteProblems(s, kind, fixed = []) {
   if (kind === 'none') out.kind = 'サイトの種類を選んでください。';
   if (named(kind) && (s.name ?? '').trim() === '') out.name = 'サイト名を入力してください。';
   if (blogged(kind) && (s.blogTitle ?? '').trim() === '') out.blogTitle = 'ブログ名を入力してください。';
-  for (const [k, words] of Object.entries(settingsProblems({ ...Object.fromEntries(SETTING_KEYS.map((x) => [x, ''])), ...s }, null))) {
+  const all = settingsProblems({ ...Object.fromEntries(SETTING_KEYS.map((x) => [x, ''])), ...s }, null);
+  // Google Analytics with Google Tag Manager the operator's file gives: said on the field that may change.
+  if (all.tagManager === PASTE_PROBLEMS.tagManager.both && fixed.includes('tagManager')) {
+    delete all.tagManager;
+    all.analytics ??= PASTE_PROBLEMS.tagManager.both;
+  }
+  for (const [k, words] of Object.entries(all)) {
     if (!fixed.includes(k) && out[k] === undefined && shownFields(kind, s.langs).includes(k)) out[k] = words;
   }
   return out;

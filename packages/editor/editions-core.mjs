@@ -273,8 +273,11 @@ export function manageRefusal(res, fallback = '処理できませんでした。
 
 // ------------------------------------------------------------ an edition's settings (§4)
 
-/** The settings, as GET …/settings says them (editions.md §4; Search Console's token and Google Analytics' measurement ID, analytics.md). */
-export const SETTING_KEYS = ['name', 'nameEn', 'nameJa', 'langs', 'icon', 'image', 'pageType', 'blogTitle', 'verification', 'analytics'];
+/**
+ * The settings, as GET …/settings says them (editions.md §4; Search Console's token and Google
+ * Analytics' measurement ID, analytics.md; Google Tag Manager's container ID, tag-manager.md).
+ */
+export const SETTING_KEYS = ['name', 'nameEn', 'nameJa', 'langs', 'icon', 'image', 'pageType', 'blogTitle', 'verification', 'analytics', 'tagManager'];
 /** The site's languages as the screen offers them (Site::parseLangs: ja and en, the main one first). */
 export const LANG_CHOICES = [['', '日本語だけ'], ['ja,en', '日本語と英語（日本語がメイン）'], ['en,ja', '英語と日本語（英語がメイン）']];
 const MAX_NAME = 120;
@@ -283,11 +286,14 @@ const SHARED = /^(?:https?:\/\/[^\s"<>]+|\/(?!\/)(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const oneLine = (value, max) => [...value].length <= max && !CONTROL.test(value);
 
-// ------------------------------------------------------------ Search Console and Google Analytics (analytics.md)
+// ------------------------------------------------------------ Search Console, Google Analytics and Google Tag Manager (analytics.md, tag-manager.md)
 
-// Site::VERIFICATION and Site::MEASUREMENT_ID: the server takes these alone.
+// Site::VERIFICATION, Site::MEASUREMENT_ID and Site::CONTAINER_ID: the server takes these alone.
 const VERIFICATION = /^[A-Za-z0-9_-]{43}$/;
 const MEASUREMENT_ID = /^G-[A-Z0-9]{4,20}$/;
+const CONTAINER_ID = /^GTM-[A-Z0-9]{4,20}$/;
+/** The settings pasted as Google gives them, each value taken out of what was pasted. */
+export const SEARCH_KEYS = ['verification', 'analytics', 'tagManager'];
 // An ID standing alone in what was pasted (not the end of another word or ID): the second group. The
 // character before is matched, not looked behind (browsers before Safari 16.4 cannot look behind).
 const ALONE = (prefix, rest) => new RegExp(`(^|[^A-Za-z0-9-])(${prefix}-${rest})(?![A-Za-z0-9])`, 'g');
@@ -301,10 +307,19 @@ export const PASTE_PROBLEMS = {
   },
   analytics: {
     several: '測定 ID（G- で始まるもの）が 2 つ以上あります。使う 1 つだけを入力してください。',
-    gtm: 'これは Google タグ マネージャーの ID（GTM- で始まるもの）です。Google アナリティクスの「測定 ID」（G- で始まるもの）を入力してください。',
+    gtm: 'これは Google タグ マネージャーのコンテナ ID（GTM- で始まるもの）です。「Google タグ マネージャー」の欄に貼り付けてください。',
     ua: 'これは以前のユニバーサル アナリティクスの ID（UA- で始まるもの）で、もう使えません。Google アナリティクス 4 の「測定 ID」（G- で始まるもの）を入力してください。',
     aw: 'これは Google 広告の ID（AW- で始まるもの）です。Google アナリティクスの「測定 ID」（G- で始まるもの）を入力してください。',
     form: '「G-」で始まる測定 ID か、Google アナリティクスの「Google タグ」のコードをそのまま貼り付けてください。',
+  },
+  tagManager: {
+    several: 'コンテナ ID（GTM- で始まるもの）が 2 つ以上あります。使う 1 つだけを入力してください。',
+    env: 'これはタグ マネージャーの「環境」のコード（gtm_auth・gtm_preview を含むもの）です。ここでは公開中のコンテナだけを読み込みます。管理画面に表示される設置用のコードか、コンテナ ID を貼り付けてください。',
+    ga: 'これは Google アナリティクスの測定 ID（G- で始まるもの）です。タグ マネージャーの「コンテナ ID」（GTM- で始まるもの）を入力してください。Google アナリティクスだけを使うときは、「Google アナリティクスの測定 ID」の欄に入力してください。',
+    ua: 'これは以前のユニバーサル アナリティクスの ID（UA- で始まるもの）です。タグ マネージャーの「コンテナ ID」（GTM- で始まるもの）を入力してください。',
+    aw: 'これは Google 広告の ID（AW- で始まるもの）です。タグ マネージャーの「コンテナ ID」（GTM- で始まるもの）を入力してください。',
+    form: '「GTM-」で始まるコンテナ ID か、タグ マネージャーの管理画面に表示される設置用のコードをそのまま貼り付けてください。',
+    both: 'Google アナリティクスの測定 ID と一緒には使えません。Google アナリティクスはタグ マネージャーのコンテナの中で設定し、「Google アナリティクスの測定 ID」の欄を空にしてください。',
   },
 };
 
@@ -348,18 +363,48 @@ export function analyticsFrom(text) {
   return { value: t, picked: false, problem: null };
 }
 
-/** What is wrong with the token or the ID as the server checks them: the words, or null. */
+/**
+ * Google Tag Manager's container ID from what was pasted (tag-manager.md §6): the ID (in capitals,
+ * as the measurement ID), or the code Google gives to install it, the new (gtm.js?id=…) or the old
+ * one (the ID in quotes, and ns.html?id=… for <noscript>), whose ID is said once or twice (picked).
+ * problem says why none can be: two IDs, an environment's code (it loads a version not published),
+ * or another of Google's IDs.
+ */
+export function tagManagerFrom(text) {
+  const t = String(text ?? '').trim();
+  if (/^gtm-[a-z0-9]+$/i.test(t)) return { value: t.toUpperCase(), picked: false, problem: null };
+  if (/[?&](?:amp;)?gtm_(?:auth|preview)=/i.test(t)) return { value: t, picked: false, problem: 'env' };
+  const ids = new Set([...t.matchAll(ALONE('GTM', '[A-Z0-9]{4,20}'))].map((m) => m[2]));
+  if (ids.size === 1) return { value: [...ids][0], picked: true, problem: null };
+  if (ids.size > 1) return { value: t, picked: false, problem: 'several' };
+  for (const [prefix, rest, problem] of [['G', '[A-Z0-9]{4,20}', 'ga'], ['UA', '[0-9]+-[0-9]+', 'ua'], ['AW', '[0-9]+', 'aw']]) {
+    if (ALONE(prefix, rest).test(t)) return { value: t, picked: false, problem };
+  }
+  return { value: t, picked: false, problem: null };
+}
+
+// Each pasted setting: what takes its value out of a paste, and the form the server takes.
+const PASTED = {
+  verification: [verificationFrom, VERIFICATION],
+  analytics: [analyticsFrom, MEASUREMENT_ID],
+  tagManager: [tagManagerFrom, CONTAINER_ID],
+};
+
+/** The value of a pasted setting ($key of SEARCH_KEYS) from what was pasted or typed: {value, picked, problem}. */
+export const pastedFrom = (key, text) => PASTED[key][0](text);
+
+/** What is wrong with the token or an ID as the server checks them: the words, or null. */
 export function searchProblem(key, value) {
   const v = String(value ?? '').trim();
   if (v === '') return null;
-  const got = key === 'verification' ? verificationFrom(v) : analyticsFrom(v);
+  const got = pastedFrom(key, v);
   if (got.problem !== null) return PASTE_PROBLEMS[key][got.problem];
-  return (key === 'verification' ? VERIFICATION : MEASUREMENT_ID).test(got.value) ? null : PASTE_PROBLEMS[key].form;
+  return PASTED[key][1].test(got.value) ? null : PASTE_PROBLEMS[key].form;
 }
 
-/** The value the server is sent for the token or the ID: taken out of a paste, in capitals; what cannot be, as it was typed. */
+/** The value the server is sent for the token or an ID: taken out of a paste, in capitals; what cannot be, as it was typed. */
 export function searchValue(key, value) {
-  const got = key === 'verification' ? verificationFrom(value) : analyticsFrom(value);
+  const got = pastedFrom(key, value);
   return got.problem === null ? got.value : String(value ?? '').trim();
 }
 
@@ -396,11 +441,13 @@ export function settingsProblems(s, before = null) {
   if (before !== null && before.blogTitle !== '' && s.blogTitle === '') out.blogTitle = 'ブログの名前は空にできません（サイトの種類が変わるため）。';
   else if (before !== null && before.blogTitle === '' && s.blogTitle !== '' && (before.name === '' || s.name === '')) out.blogTitle = 'サイトの名前の無いサイトには、ブログを付けられません（サイトの種類が変わるため）。';
   else if (s.blogTitle !== '' && !oneLine(s.blogTitle, MAX_NAME)) out.blogTitle = `1 行、${MAX_NAME} 文字以内にしてください。`;
-  // Search Console's token and Google Analytics: any kind of site's (analytics.md).
-  for (const k of ['verification', 'analytics']) {
+  // Search Console's token, Google Analytics and Google Tag Manager: any kind of site's (analytics.md).
+  for (const k of SEARCH_KEYS) {
     const problem = searchProblem(k, s[k]);
     if (problem !== null) out[k] = problem;
   }
+  // Google Analytics or Google Tag Manager, never both (tag-manager.md §4): said on Tag Manager's field.
+  if (out.analytics === undefined && out.tagManager === undefined && (s.analytics ?? '').trim() !== '' && (s.tagManager ?? '').trim() !== '') out.tagManager = PASTE_PROBLEMS.tagManager.both;
   // The rest is read only for a site with a name.
   if (s.name === '') return out;
   const langs = s.langs.replace(/\s/g, '');
@@ -444,6 +491,8 @@ export function settingsRefusal(res) {
     pageType: '「サイト」か「記事」を選んでください。',
     verification: PASTE_PROBLEMS.verification.form,
     analytics: PASTE_PROBLEMS.analytics.form,
+    // Editions::checkSettings names the measurement ID when it refuses the two together.
+    tagManager: /analytics/i.test(message) ? PASTE_PROBLEMS.tagManager.both : PASTE_PROBLEMS.tagManager.form,
   };
   return { field: key, text: key === null ? `${REFUSED['site-settings']}${message ? `（詳細: ${message}）` : ''}` : words[key] };
 }

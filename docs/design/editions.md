@@ -111,7 +111,7 @@ WGE_DATA/
 今は環境変数（`WGE_SITE_NAME`・`WGE_SITE_NAME_EN`・`WGE_SITE_LANGS`・`WGE_SITE_ICON`・`WGE_SITE_IMAGE`・`WGE_SITE_PAGE_TYPE`・`WGE_BLOG_TITLE`）で、サーバーに 1 組。
 
 - 最初のエディションは、今のまま環境変数を使う
-- 2 つ目からは `editions/<id>/site.json` に同じ項目を、どれも文字列で持つ: `name`（`WGE_SITE_NAME`）・`nameEn`・`nameJa`（`WGE_SITE_NAME_EN`・`_JA`）・`langs`（`ja,en` の形）・`icon`・`image`・`pageType`・`blogTitle`。2026-12-09 から `verification`（`WGE_SITE_VERIFICATION`、Search Console の確認の文字列）・`analytics`（`WGE_SITE_ANALYTICS`、Google アナリティクスの測定 ID）も。この 2 つは見せ方が「公開」のエディションにだけ書く（analytics.md §3.3）。知らない項目と文字列でない値は誤り。読み方と断り方は環境変数と同じ（`Editions::checkSettings` を両方で使う。中身は `Site::validName`・`parseLangs`・`parseShare`・`parseNames`）。誤りがあれば、そのエディションだけが 503（`not configured`。ほかのエディションは動く）
+- 2 つ目からは `editions/<id>/site.json` に同じ項目を、どれも文字列で持つ: `name`（`WGE_SITE_NAME`）・`nameEn`・`nameJa`（`WGE_SITE_NAME_EN`・`_JA`）・`langs`（`ja,en` の形）・`icon`・`image`・`pageType`・`blogTitle`。2026-12-09 から `verification`（`WGE_SITE_VERIFICATION`、Search Console の確認の文字列）・`analytics`（`WGE_SITE_ANALYTICS`、Google アナリティクスの測定 ID）も。この 2 つは見せ方が「公開」のエディションにだけ書く（analytics.md §3.3）。2026-12-11 から `tagManager`（`WGE_SITE_TAG_MANAGER`、Google タグ マネージャーのコンテナ ID。同じく「公開」のエディションにだけ書き、`analytics` と一緒には持てない。tag-manager.md）も。知らない項目と文字列でない値は誤り。読み方と断り方は環境変数と同じ（`Editions::checkSettings` を両方で使う。中身は `Site::validName`・`parseLangs`・`parseShare`・`parseNames`）。誤りがあれば、そのエディションだけが 503（`not configured`。ほかのエディションは動く）
 - `site.json` は作るときに書く（作る人が名札と名前を入れ、残りは写し元のエディションから写す）。あとから前段の `manage` の道で丸ごと置き換えられる（`POST /api/editions/{id}/settings`。§6）。サイトの名前やアイコンは、公開ページに出る文字と画像の道で、スクリプトを出す経路ではないので、foundation.md §1 の「運営者が置くもの」には当たらない
   - 楽観の錠（2026-12-06、画面「年のサイト」のため）: GET の答えの `hash` は `site.json` の SHA-256（ファイルが無ければ null。最初のエディションも null）。POST の本文に `expectedHash` があれば、エディションごとの錠の中で今のファイルと比べ、違えば 409 `settings-changed`（今の `hash` つき。何も書かない）。形の違う `expectedHash` は 400。`expectedHash` が無ければ前と同じく比べずに書く（前段の古い画面のため）。答えの `hash` は書いたバイトの SHA-256 で、次の GET と同じ
   - 置き換えの検査は環境変数と同じ `Editions::checkSettings`。最初のエディションは環境変数なので、道では変えない（409 `edition-first-settings`。読むのは `fromEnvironment: true`）
@@ -551,6 +551,7 @@ php packages/server/trusted-front.php --edition-switch-undo [--dry-run]
 ## 11. 前の版の WGE に戻すとき
 
 - **Search Console の確認の文字列と Google アナリティクス（analytics.md、2026-12-09）より前の WGE に戻すとき**: 表もファイルの形も変えていない。ただし、エディションの `site.json` に `verification`・`analytics` の鍵があると、前の版は知らない鍵として読めず、そのエディションが 503 になる。戻す前に、その鍵を消す（画面「年のサイト」の設定で空にして保存すれば、鍵ごと消える）。最初のエディションの環境変数 `WGE_SITE_VERIFICATION`・`WGE_SITE_ANALYTICS` は、前の版は読まないだけ。公開フォルダの `_wge/analytics.js` は台帳に載ったまま残り、前の版の書き直しではページから外れる（ファイルは残る）
+- **Google タグ マネージャー（tag-manager.md、2026-12-11）より前の WGE に戻すとき**: 同じく、エディションの `site.json` に `tagManager` の鍵があると、そのエディションが 503 になる。戻す前に、画面「年のサイト」の設定で空にして保存する。最初のエディションの環境変数 `WGE_SITE_TAG_MANAGER` は、前の版は読まないだけ。公開フォルダの `_wge/tag-manager.js` は台帳に載ったまま残り、前の版の書き直しではページから外れる（ファイルは残る）
 
 - 入れ替えの前なら、戻してよい。前の版は `editions/` と `editions` の表を読まないので、公開中のサイトは今のまま動く。準備中のエディションのデータはディスクに残り、版を上げ直せばまた使える
 - **入れ替えのあとは、エディションを知らない WGE に戻さない。** 前の版は `WGE_DATA/wge.sqlite`（最初のエディション＝過去になったもの）を公開中と見て、次の公開でサイトの根に書き戻してしまう

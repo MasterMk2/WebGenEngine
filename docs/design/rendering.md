@@ -121,9 +121,10 @@ PHP の `renderPage($doc, $title, $lang = 'ja', $stylesheetHref = 'style.css', $
 | `robots`（2026-12-04） | `noindex` だけ | `<meta name="robots" content="noindex, nofollow">`。`head` の行の最初（`<title>` のすぐ後ろ。`url` が無くても書く）。準備中のエディションのページ（editions.md §5） |
 | `verification`（2026-12-09） | 英数字と `-` `_` の 43 文字 | `<meta name="google-site-verification" content="…">`。`head` の行の最後（アイコンの後ろ。`url` が無くても書く）。Search Console の所有権の確認。サーバーはサイトのトップにだけ渡す（analytics.md §3.1） |
 | `analytics`（2026-12-09） | `{id, src, integrity}` だけ。`id` は `G-` と大文字の英数字 4〜20 文字、`src` は `(../)*_wge/analytics.js?v=<16 桁の 16 進>`（`../` は 4 つまで）かホストの根からサイトのフォルダを通る形（`/fest/_wge/analytics.js?v=…`。プラグインのスクリプトと同じ決まり）、`integrity` は `sha384-` と base64 の 64 文字 | `<head>` の最後（サイトの CSS とプラグインのスクリプトの後ろ）に `<script async src="https://www.googletagmanager.com/gtag/js?id=…"></script>` と `<script src="…" integrity="…" defer></script>`。ページの中にスクリプトは書かない。プラグインの CSP があれば、その `script-src` に決まった値を足す（§7.9）。Google アナリティクス（analytics.md §3.2） |
+| `tagManager`（2026-12-11） | `{id, src, integrity}` だけ。`id` は `GTM-` と大文字の英数字 4〜20 文字、`src` は `(../)*_wge/tag-manager.js?v=<16 桁の 16 進>`（`../` は 4 つまで）かホストの根からサイトのフォルダを通る形、`integrity` は `analytics` と同じ。`analytics` と一緒には渡せない（`E_HEAD`、key は `head.tagManager`。ほかの項目の値と知らない項目を調べたあと） | `<head>` の上、ビューポートの meta（プラグインの CSP があればその meta）のすぐ後ろ、`<title>` の前に `<script src="…" integrity="…"></script>`（`async`・`defer` なし）と `<script async src="https://www.googletagmanager.com/gtm.js?id=…"></script>`。ページの中にスクリプトは書かない。プラグインの CSP があれば、その `script-src` に決まった値を足す（§7.9）。Google タグ マネージャー（tag-manager.md §3.2） |
 | `structuredData`（2026-12-11） | `{"type": "WebSite"}` か `{"type": "BlogPosting", "datePublished", "dateModified"（任意）, "breadcrumb"（任意）}`（§5.1） | `<script type="application/ld+json">` を 1 項目 1 行。`twitter:card` のすぐ後ろ（アイコンの前）。`url` が無いとき、`robots` があるときは書かない。構造化データ（§5.1） |
 
-値の誤りと知らない項目は `RenderError`（`E_HEAD`、key は `head.<項目>`）。調べる順は表の順、そのあと知らない項目。`null` は渡さなかったのと同じ。`scripts`（§7.9）は `head` より先に調べる（`head.analytics` があれば、その値が正しいかを見る前に、CSP に足せるかを見る）。
+値の誤りと知らない項目は `RenderError`（`E_HEAD`、key は `head.<項目>`）。調べる順は表の順、そのあと知らない項目。`null` は渡さなかったのと同じ。`scripts`（§7.9）は `head` より先に調べる（`head.analytics` があれば、その値が正しいかを見る前に、CSP に足せるかを見る。`head.tagManager` も同じ）。`head` は今までどおり本文を書いたあとに調べ、`<title>` の前に書く `head.tagManager` の行も、調べたあとで作る。
 
 サイトの共通の部分（2026-11-24、site.md §5）: PHP は `renderPage(..., $head, ?Document $header = null, ?Document $footer = null)`、JS は `renderPage(doc, { ..., header, footer })`。渡したときだけ、`<main>` の前に `<header class="wge-site-header">`、後ろに `<footer class="wge-site-footer">` を書く。中身の書き方は `<main>` と同じ（字下げ 2 つ、空なら開きと閉じのタグだけ、Html は `trustRaw` が偽なら無害化）。渡さなければ、出力は前と 1 バイトも変わらない。
 
@@ -145,7 +146,7 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
 | `BlogPosting` | `type`、`datePublished`、`dateModified`（任意）、`breadcrumb`（任意） | `@context`・`@type`・`headline`（`title`）・`description`（空でなければ）・`image`（あれば）・`datePublished`・`dateModified`（あれば）・`inLanguage`・`url` |
 | （`breadcrumb` があるとき、もう 1 行） | — | `BreadcrumbList`。`itemListElement` は `breadcrumb` の各項目と、最後にそのページ自身（`title`・`url`）。各項目は `@type`（`ListItem`）・`position`（1 から）・`name`・`item` |
 
-- 値の検査（誤りは `E_HEAD`、key は `head.structuredData`。`head` の中では `analytics` のあと、知らない項目の前に調べる）
+- 値の検査（誤りは `E_HEAD`、key は `head.structuredData`。`head` の中では `analytics` のあと（2026-12-11 から `analytics`・`tagManager` のあと）、知らない項目の前に調べる）
   - オブジェクトで、`type` が `WebSite` か `BlogPosting`。`WebSite` はほかの鍵を持たない。`BlogPosting` は表の鍵だけ（`author` なども断る）
   - `datePublished`・`dateModified` は、日付（`2026-11-24`）か、時差の付いた時刻（`2026-12-11T10:02:03+09:00`・`…Z`）。月は 01〜12、日は 01〜31。時差の無い時刻、`/` 区切り、末尾の改行は断る
   - `breadcrumb` は 1〜8 項目の並び。各項目は `name`（空でない文字列）と `url`（`http(s)://` の絶対 URL。§5 の `url` と同じ形）の 2 つだけ
@@ -382,6 +383,8 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
 - 読み込み元が `…/_wge/plugins/` なら、同じ場所の `…/_wge/analytics.js`（ファイル 1 つ）。`'self'` なら足さない（`'self'` に入る）。どちらでもない読み込み元は `E_SCRIPTS`（`scripts.source`）
 
 例: `script-src https://site.example/fest/_wge/plugins/ https://site.example/fest/_wge/analytics.js https://www.googletagmanager.com; object-src 'none'; base-uri 'none'`。`head.analytics` が無ければ、CSP は前と 1 バイトも変わらない。
+
+2026-12-11（tag-manager.md §3.5）: `head.tagManager` があるページも同じ作りで、`…/_wge/tag-manager.js`（`'self'` なら足さない）と `https://www.googletagmanager.com` を足す。どちらでもない読み込み元は `E_SCRIPTS`（`scripts.source`、文は「タグ マネージャーのファイル（_wge/tag-manager.js）を読み込めない読み込み元です」）。例: `script-src https://site.example/fest/_wge/plugins/ https://site.example/fest/_wge/tag-manager.js https://www.googletagmanager.com; …`。`'unsafe-inline'`・`'unsafe-eval'`・`https://tagmanager.google.com` は足さないので、この CSP のあるページではコンテナのカスタム HTML タグ・カスタム JavaScript 変数・プレビューは動かない（tag-manager.md §3.5）。
 
 ## 7.10 言語の切り替え（2026-11-30）
 

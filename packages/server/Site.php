@@ -82,6 +82,15 @@ final class Site
     public const ANALYTICS_FILE = '_wge/analytics.js';
     /** Its first line, by which WGE knows a file it wrote where it keeps no list of them (a blog alone). */
     public const ANALYTICS_HEADER = "// WebGenEngine: Google Analytics, from the site's settings (written by WebGenEngine; do not edit).\n";
+    /** Google Tag Manager's container ID (a web container): "GTM-" and capital letters and digits (as the renderer's check). */
+    private const CONTAINER_ID = '/^GTM-[A-Z0-9]{4,20}$/D';
+    /**
+     * The site's own file that sets Google Tag Manager's queue up (docs/design/tag-manager.md): beside
+     * the plugins' scripts, as Google Analytics' is. Pages load it, then the container.
+     */
+    public const TAG_MANAGER_FILE = '_wge/tag-manager.js';
+    /** Its first line, by which WGE knows a file it wrote where it keeps no list of them (a blog alone). */
+    public const TAG_MANAGER_HEADER = "// WebGenEngine: Google Tag Manager, from the site's settings (written by WebGenEngine; do not edit).\n";
 
     public static function validVerification(string $token): bool
     {
@@ -91,6 +100,42 @@ final class Site
     public static function validMeasurementId(string $id): bool
     {
         return preg_match(self::MEASUREMENT_ID, $id) === 1;
+    }
+
+    public static function validContainerId(string $id): bool
+    {
+        return preg_match(self::CONTAINER_ID, $id) === 1;
+    }
+
+    /**
+     * The file that sets Google Tag Manager up: the lines Google's code runs in the page before the
+     * container comes (a queue, dataLayer, and the time it began), as a file of the site's, so that no
+     * script is written in a page (rendering.md §5). The same for every container (its ID is in the
+     * container's address). ASCII only.
+     */
+    public static function tagManagerScript(): string
+    {
+        return self::TAG_MANAGER_HEADER
+            . "window.dataLayer = window.dataLayer || [];\n"
+            . "function gtag() { dataLayer.push(arguments); }\n"
+            . "gtag('js', new Date());\n";
+    }
+
+    /**
+     * What the head of a page $depth folders down (or at the site's path from the host's root, up())
+     * says of Google Tag Manager (rendering.md §5): the container's ID, the site's file with its
+     * version, and its hash.
+     *
+     * @return array{id: string, src: string, integrity: string}
+     */
+    public static function tagManagerHead(string $id, int|string $depth): array
+    {
+        $bytes = self::tagManagerScript();
+        return [
+            'id' => $id,
+            'src' => self::up($depth) . self::TAG_MANAGER_FILE . '?v=' . substr(hash('sha256', $bytes), 0, 16),
+            'integrity' => 'sha384-' . base64_encode(hash('sha384', $bytes, true)),
+        ];
     }
 
     /**
