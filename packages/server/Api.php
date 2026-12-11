@@ -3183,6 +3183,16 @@ final class Api
         return $q->fetchColumn() !== false;
     }
 
+    /**
+     * What $pageId's draft may not be saved with, as the editor's "draft" refuses it (checkSource, then
+     * closed): the refusal ([status, body]), or null. For drafts made in a screen and written by the
+     * server (a classic theme's header, footer and top page; WpThemeParts, classic-theme-import.md §3.6).
+     */
+    public function draftProblem(string $pageId, mixed $source): ?array
+    {
+        return $this->checkSource($source) ?? $this->closed($pageId, is_string($source) ? $source : null, 'save');
+    }
+
     // Drafts must read back as a page, so the public page can always be written from one.
     private function checkSource(mixed $source): ?array
     {

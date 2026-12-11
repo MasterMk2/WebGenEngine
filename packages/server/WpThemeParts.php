@@ -7,6 +7,13 @@
 // (PageStore::importDraft), and only while it is still what the check saw. PHP in a pattern is never
 // run: its words are read from the translation calls that only print a quoted string, the rest is
 // taken out and said. Answers the way in of the site on its own (Standalone, admins only).
+//
+// A classic theme's header, footer and top page (docs/design/classic-theme-import.md §3.6, E3a) come
+// converted already: the screen infers them in the browser from the migration plugin's zip and sends
+// the sources ("sources" in place of "files"). Each is checked as a draft saved from the editor is
+// (Api::draftProblem), then written the same way, all or none: never published, a draft someone wrote
+// in replaced only when the admin said so and kept in its history. The top page only where the site
+// has pages.
 
 declare(strict_types=1);
 
@@ -27,8 +34,10 @@ final class WpThemeParts
     public const MENU_PAGES = 8;
     /** The site's parts this makes, by a theme's area. */
     public const AREAS = ['header' => Site::HEADER, 'footer' => Site::FOOTER];
+    /** What a classic theme's sources may make (classic-theme-import.md §3.6): the parts, and the top page. */
+    public const SOURCE_AREAS = self::AREAS + ['top' => 'top'];
     /** Each area in the screen's words. */
-    private const AREA_WORDS = ['header' => 'ヘッダー', 'footer' => 'フッター'];
+    private const AREA_WORDS = ['header' => 'ヘッダー', 'footer' => 'フッター', 'top' => 'トップページ'];
     /** A part's pictures listed at most (all are counted). */
     private const IMAGES_LISTED = 50;
     /** The PHP a pattern may print as its words: a translation call that prints, or one echoed. */
@@ -62,7 +71,8 @@ final class WpThemeParts
      * GET /api/import/theme-parts (whether this site takes them, its parts as they are now), POST
      * /api/import/theme-parts ({files: [{name, text}], assign: {header, footer}, dryRun}; to write,
      * dryRun false with expected: {part id: the revision the check saw, or null} and confirm: [part
-     * ids whose draft may be replaced]).
+     * ids whose draft may be replaced]). A classic theme's: {sources: {header, footer, top: each a
+     * source or null}, dryRun, and to write expected and confirm as above}, with no files.
      *
      * @param array<string, string> $headers the request's, lower-case names (host is passed on to Api)
      * @return array{0: int, 1: array<string, mixed>}
@@ -75,6 +85,11 @@ final class WpThemeParts
         if ($method !== 'POST') {
             return [405, ['ok' => false, 'reason' => 'method']];
         }
+        $input = json_decode($body, true, 16);
+        // A classic theme's sources, converted already (no theme files read here).
+        if (is_array($input) && array_key_exists('sources', $input)) {
+            return $this->fromSources($input);
+        }
         if (!class_exists(\DOMDocument::class)) {
             return [503, self::refusal('import-unavailable', 'このサーバーの PHP には、テーマのファイルを読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 DOM）。')];
         }
@@ -83,7 +98,6 @@ final class WpThemeParts
         if ($body === '') {
             return [413, self::refusal('import-too-large', self::tooLarge($limit))];
         }
-        $input = json_decode($body, true, 16);
         if (!is_array($input) || !is_bool($input['dryRun'] ?? null) || !is_array($input['files'] ?? null)) {
             return [400, ['ok' => false, 'reason' => 'bad-request']];
         }
@@ -419,6 +433,113 @@ final class WpThemeParts
             'counts' => ['write' => count($writes), 'notes' => $notes, 'images' => $images],
         ];
         return ['report' => $report, 'writes' => $writes];
+    }
+
+    // ------------------------------------------------------------ a classic theme's sources
+
+    /**
+     * POST with "sources" (a classic theme's header, footer and top page, classic-theme-import.md §3.6):
+     * checked, or written as write() writes a block theme's parts.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private function fromSources(array $input): array
+    {
+        if (!is_bool($input['dryRun'] ?? null) || !is_array($input['sources']) || array_key_exists('files', $input)) {
+            return [400, ['ok' => false, 'reason' => 'bad-request']];
+        }
+        try {
+            $plan = $this->planSources($input['sources']);
+            if ($input['dryRun']) {
+                return [200, ['ok' => true, 'dryRun' => true] + $plan['report']];
+            }
+            return [200, ['ok' => true] + $this->write($plan, $input)];
+        } catch (ImportRefused $e) {
+            return [$e->status, self::refusal($e->reason, $e->getMessage()) + $e->extra];
+        } catch (\Throwable $e) {
+            error_log('wge: a classic theme\'s header, footer and top page: ' . get_class($e) . ': ' . $e->getMessage());
+            return [500, self::refusal('import-failed', 'インポートの途中でサーバーのエラーが起きたため、インポートできませんでした。何も作成していません。もう一度試しても同じなら、サーバー管理者に相談してください。')];
+        }
+    }
+
+    /**
+     * Each source sent ({header, footer, top}: a source, or null for "not this one") with what it would
+     * do, as plan() says it of a block theme's parts: make the part or the top page, replace its draft
+     * (asking first where someone wrote in it or it is published), nothing (the same), or refused (a
+     * source this site would not save as a draft, the top page of a site without pages).
+     */
+    private function planSources(array $sources): array
+    {
+        $for = $this->api->forImport();
+        $refused = self::refusedFor($for);
+        if ($refused !== null) {
+            throw new ImportRefused(409, 'import-site', $refused);
+        }
+        if ($sources === [] || array_is_list($sources) || array_diff(array_keys($sources), array_keys(self::SOURCE_AREAS)) !== []) {
+            throw new ImportRefused(400, 'bad-request', '要求の形が正しくありません。');
+        }
+        $limit = self::limit((string) ini_get('post_max_size'), (string) ini_get('memory_limit'));
+        $total = 0;
+        foreach ($sources as $source) {
+            if ($source !== null && !is_string($source)) {
+                throw new ImportRefused(400, 'bad-request', '要求の形が正しくありません。');
+            }
+            $total += strlen((string) $source);
+        }
+        if ($total > $limit) {
+            throw new ImportRefused(413, 'import-too-large', '変換したヘッダー・フッター・トップページが大きすぎます（このサーバーでは、合わせて ' . self::megabytes($limit) . ' まで）。');
+        }
+        $parts = [];
+        $writes = [];
+        foreach (self::SOURCE_AREAS as $area => $id) {
+            if (!array_key_exists($area, $sources)) {
+                continue;
+            }
+            $now = $this->partState($id);
+            $part = ['id' => $id, 'area' => $area, 'now' => $now];
+            $source = $sources[$area];
+            if ($source === null) {
+                $parts[] = $part + ['action' => 'none'];
+                continue;
+            }
+            $why = $this->refusedSource($area, $id, $source, $for);
+            if ($why !== null) {
+                $parts[] = $part + ['action' => 'refused', 'reason' => $why[0], 'message' => $why[1]];
+                continue;
+            }
+            $action = match (true) {
+                $now['state'] === 'none' => 'create',
+                $now['draft'] === $source => 'same',
+                default => 'replace',
+            };
+            $confirm = $action === 'replace' && $now['state'] !== 'untouched';
+            $parts[] = $part + ['action' => $action, 'confirm' => $confirm];
+            if ($action !== 'same') {
+                $writes[$id] = ['area' => $area, 'source' => $source, 'revision' => $now['revision'], 'confirm' => $confirm];
+            }
+        }
+        foreach ($parts as &$p) {
+            unset($p['now']['draft']);
+        }
+        unset($p);
+        $report = ['site' => ['pages' => $for['site'], 'blog' => $for['blog']], 'parts' => $parts, 'counts' => ['write' => count($writes)]];
+        return ['report' => $report, 'writes' => $writes];
+    }
+
+    /** Why a classic theme's source is not written: [reason, the screen's words], or null. */
+    private function refusedSource(string $area, string $id, string $source, array $for): ?array
+    {
+        // (Neither the parts nor the top page can be deleted: none is in the bin.)
+        if ($area === 'top' && !$for['site']) {
+            return ['no-top', 'このサイトにはトップページがありません（ブログだけのサイトのため）。'];
+        }
+        $problem = $this->api->draftProblem($id, $source);
+        if ($problem === null) {
+            return null;
+        }
+        // The editor's words for it speak of what is typed in the editor: the code alone here.
+        $said = $problem[1];
+        return ['invalid', 'このサイトでは、変換した' . self::AREA_WORDS[$area] . 'を下書きとして保存できません（エラーコード: ' . (string) ($said['code'] ?? $said['reason'] ?? 'invalid') . '）。'];
     }
 
     // ------------------------------------------------------------ the import
