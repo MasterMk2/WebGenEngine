@@ -58,7 +58,34 @@ add_action(
 
 // Whether the request is one of the measuring's (its first address, or the one the plugin sends the
 // frame on to): read before anything takes the arguments out. What follows writes on those pages only.
-$GLOBALS['wge_test_measuring'] = isset( $_GET['wge_measure'] ) || isset( $_GET['wge_frame'] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+// Not when the tests ask for a quiet site (option wge_test_quiet: the export WGE's import is tried with,
+// e2e.py --phase wge): its measured pages are the theme's alone.
+$GLOBALS['wge_test_measuring'] = ( isset( $_GET['wge_measure'] ) || isset( $_GET['wge_frame'] ) ) && ! get_option( 'wge_test_quiet' ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+
+// The export's requests, each with its time, the most memory it took and the limits it ran under, when the
+// tests ask for it (option wge_test_record; e2e.py --phase wge reads them: the large site's 30 seconds and
+// 128M, classic-theme-import.md §5.1).
+if ( get_option( 'wge_test_record' ) && ( wp_doing_ajax() || is_admin() ) ) {
+	add_action(
+		'shutdown',
+		static function () {
+			$action = isset( $_REQUEST['action'] ) ? sanitize_key( wp_unslash( $_REQUEST['action'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			if ( 'wge_exporter' !== $action && 'wge_exporter_download' !== $action ) {
+				return;
+			}
+			$log   = (array) get_option( 'wge_test_requests', array() );
+			$log[] = array(
+				'do'     => 'wge_exporter_download' === $action ? 'download' : ( isset( $_POST['do'] ) ? sanitize_key( wp_unslash( $_POST['do'] ) ) : '' ), // phpcs:ignore WordPress.Security.NonceVerification.Missing
+				'ms'     => (int) round( ( microtime( true ) - (float) $_SERVER['REQUEST_TIME_FLOAT'] ) * 1000 ),
+				'peak'   => memory_get_peak_usage( true ),
+				'memory' => (string) ini_get( 'memory_limit' ),
+				'time'   => (string) ini_get( 'max_execution_time' ),
+			);
+			update_option( 'wge_test_requests', array_slice( $log, -400 ), false );
+		},
+		PHP_INT_MAX
+	);
+}
 
 // The review's second round: the frame's cookie not sent back (a browser or a proxy that drops it), when
 // the tests ask for it (the option wge_test_drop_frame_cookie): the page must not be measured.
@@ -407,6 +434,25 @@ add_action(
 		if ( 'dropcookie' === $do ) {
 			update_option( 'wge_test_drop_frame_cookie', ! empty( $_POST['on'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
 			wp_send_json( array( 'ok' => true ) );
+		}
+		// e2e.py --phase wge: a quiet site, the export's requests recorded, and what a page holds as saved.
+		if ( 'quiet' === $do || 'record' === $do ) {
+			update_option( 'quiet' === $do ? 'wge_test_quiet' : 'wge_test_record', ! empty( $_POST['on'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+			delete_option( 'wge_test_requests' );
+			wp_send_json( array( 'ok' => true ) );
+		}
+		if ( 'requests' === $do ) {
+			wp_send_json( array( 'requests' => (array) get_option( 'wge_test_requests', array() ) ) );
+		}
+		if ( 'content' === $do || 'meta' === $do ) {
+			$post = get_post( isset( $_POST['id'] ) ? (int) $_POST['id'] : 0 ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+			$meta = array();
+			foreach ( $post ? get_post_meta( $post->ID ) : array() as $key => $values ) {
+				if ( '_' !== substr( (string) $key, 0, 1 ) ) {
+					$meta[ $key ] = $values[0];
+				}
+			}
+			wp_send_json( 'content' === $do ? array( 'content' => $post ? $post->post_content : null ) : array( 'meta' => $meta ) );
 		}
 		if ( 'userback' === $do ) {
 			update_option( 'wge_test_user_back', isset( $_POST['how'] ) ? sanitize_key( wp_unslash( $_POST['how'] ) ) : '' ); // phpcs:ignore WordPress.Security.NonceVerification.Missing

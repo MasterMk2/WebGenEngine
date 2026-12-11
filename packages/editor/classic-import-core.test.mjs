@@ -383,10 +383,16 @@ test('what is sent for each WXR file: the file with the table of addresses and Y
   assert.deepEqual(sends.tooLarge, []);
   const small = wxrSends(checked, sends.items[0].bytes.length + sends.extraBytes - 1);
   assert.ok(small.tooLarge.includes('content/wxr-001.xml'));
-  assert.match(tooLargeWords(small, 1000, (n) => `${n} バイト`), /content\/wxr-001\.xml.*--import-wxr --links --yoast/);
+  assert.match(tooLargeWords(small, 1000, (n) => `${n} バイト`), /content\/wxr-001\.xml.*--import-wxr --links --yoast --aioseo/);
   assert.equal(tooLargeWords(sends, 1, String), null);
   const body = wxrBody('wge-export-shop.zip', sends.items[0], 'QUJD', sends.extras, true);
-  assert.deepEqual(Object.keys(body), ['name', 'data', 'dryRun', 'links', 'yoast']);
+  assert.deepEqual(Object.keys(body), ['name', 'data', 'dryRun', 'links', 'yoast'], 'no "aioseo" when the export has none');
+  // All in One SEO's data (wp-plugin-data.md §10.3): sent with each file, and counted.
+  const aioseo = { version: 1, plugin: '4.9.8', posts: [{ id: 10, type: 'post', title: '', description: '説明。', noindex: false, canonical: '' }], unread: 0 };
+  const withAioseo = wxrSends({ ...checked, plugins: { ...checked.plugins, aioseo } }, 8 * 1024 * 1024);
+  assert.equal(withAioseo.extras.aioseo, aioseo);
+  assert.equal(withAioseo.extraBytes, sends.extraBytes + new TextEncoder().encode(JSON.stringify(aioseo)).length);
+  assert.deepEqual(Object.keys(wxrBody('wge-export-shop.zip', sends.items[0], 'QUJD', withAioseo.extras, true)), ['name', 'data', 'dryRun', 'links', 'yoast', 'aioseo']);
   assert.equal(body.name, 'wge-export-shop.zip / content/wxr-001.xml');
   // Without plugins/yoast.json, null (the import reads none).
   assert.equal(wxrSends({ ...checked, plugins: { yoast: null } }, 1e9).extras.yoast, null);
@@ -635,7 +641,12 @@ test('the major plugins\' data: Yoast SEO with the posts and pages, Contact Form
   const lines = pluginLines(checked);
   assert.match(lines[0], /^Yoast SEO のデータ（記事・ページ 5 件）/);
   assert.equal(lines.length, 1, 'Contact Form 7 and ACF are said in their own sections (cf7-import-core.mjs, acf-import-core.mjs)');
-  assert.deepEqual(pluginLines({ plugins: { yoast: null, cf7: null, acf: null } }), ['主要プラグイン（Yoast SEO・Contact Form 7・ACF）のデータはありません。']);
+  assert.deepEqual(pluginLines({ plugins: { yoast: null, cf7: null, acf: null } }), ['主要プラグイン（Yoast SEO・All in One SEO・Contact Form 7・ACF）のデータはありません。']);
+  // All in One SEO's: the posts and pages it has, and those whose values were not read.
+  const aioseo = pluginLines({ plugins: { aioseo: { posts: [{}, {}], unread: 3 } } });
+  assert.match(aioseo[0], /^All in One SEO のデータ（記事・ページ 2 件）/);
+  assert.match(aioseo[1], /読めなかった記事・ページが 3 件/);
+  assert.equal(pluginLines({ plugins: { aioseo: { posts: [], unread: 0 } } }).length, 1);
   assert.deepEqual(pluginLines({ plugins: { yoast: null, cf7: { forms: [] }, acf: null } }), []);
   assert.deepEqual(pluginLines({ plugins: { yoast: null, cf7: null, acf: { groups: [] } } }), []);
   assert.equal(dayWords(new Date(2026, 11, 1)), '2026-12-01');

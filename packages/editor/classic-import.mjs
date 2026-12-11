@@ -143,7 +143,7 @@ export async function checkZip(file, context) {
     }
   }
   // ACF's fields: the plan of the summaries, and the files that have anything for it checked again.
-  const acfState = acf === null ? null : await acfCheck(acf, reports, sends, check, file, line);
+  const acfState = acf === null ? null : await acfCheck(acf, reports, sends, check, file, line, checked.site?.postTypes ?? null);
   const front = frontPageOf(reports.filter((r) => r.report).map((r) => r.report));
   // The rules there and the notices' settings, for the rules and the recipients offered.
   const site = cf7?.ok ? await cf7Ui.readSite() : null;
@@ -160,9 +160,10 @@ export async function checkZip(file, context) {
  * chosen (probeData: how many each makes, a site that cannot have data types, the pages of data- ids).
  * That check's report of the file is the one the posts and pages are shown from (its tables' notes).
  */
-async function acfCheck(acf, reports, sends, check, file, line) {
+async function acfCheck(acf, reports, sends, check, file, line, postTypes = null) {
   const site = await acfUi.readTypes();
-  const summaries = summariesOf(reports.filter((r) => r.report).map((r) => r.report));
+  // With the post types the export says are registered: their names and lists (wp-plugin-data.md §10.1).
+  const summaries = summariesOf(reports.filter((r) => r.report).map((r) => r.report), postTypes);
   const choices = newChoices();
   const state = { acf, summaries, site, choices, plan: acfPlan(acf, summaries, site, choices), facts: null, factsWhy: '', tooLarge: [], open: new Set() };
   const probe = probeData(acf, summaries, site, choices);
