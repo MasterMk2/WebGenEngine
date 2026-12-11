@@ -89,12 +89,14 @@
 //   php packages/server/standalone-entry.php --reset-2fa <name>   takes off someone's second step of
 //       signing in (they lost their phone and their recovery codes); they set it up again (§10.6).
 //       Without a command line: put the name in the data folder's reset-second-factor.txt
-//   php packages/server/standalone-entry.php --import-wxr <file> [--links <links.json>] [--yoast <yoast.json>] [--dry-run]
+//   php packages/server/standalone-entry.php --import-wxr <file> [--links <links.json>] [--yoast <yoast.json>] [--forms <forms.json>] [--dry-run]
 //       takes a WordPress export in: its posts and pages as drafts (docs/design/wp-import.md); --dry-run
 //       only says what it would make; --links names the migration plugin's table of addresses, so that
 //       links to the posts and pages of its other files go to their new addresses too (§12.1); --yoast
-//       its Yoast SEO's data, the descriptions and titles as Yoast writes them out (§12.2). The report
-//       is on the screen "WordPress からインポート"
+//       its Yoast SEO's data, the descriptions and titles as Yoast writes them out (§12.2); --forms the
+//       forms the editor's core made of its Contact Form 7's (cf7-core.mjs toImport, as JSON: not in the
+//       zip), put where the pages show them (wp-plugin-data.md §2.5). The report is on the screen
+//       "WordPress からインポート"
 //   php index.php --accept-htaccess public|site|site-configs|above   on a rental server's kit: what
 //       changed outside WebGenEngine's block of the editor's or the site's .htaccess, in the
 //       .htaccess, .user.ini, php.ini and links below the site's folder, or in the .htaccess of the
@@ -503,10 +505,11 @@ if ($cli && in_array($args[0] ?? '', ['--update', '--rollback'], true)) {
 $wpImport = new WpImport($db, $api, $format, $timeZone);
 if ($cli && ($args[0] ?? '') === '--import-wxr') {
     // The file, then in any order: --dry-run, --links <links.json> (one of the migration plugin's split
-    // files: where the posts and pages of the others are, wp-import.md §12.1) and --yoast <yoast.json>
-    // (its Yoast SEO's data, §12.2).
+    // files: where the posts and pages of the others are, wp-import.md §12.1), --yoast <yoast.json>
+    // (its Yoast SEO's data, §12.2) and --forms <forms.json> (the forms of its Contact Form 7, as the
+    // editor's core makes them: wp-plugin-data.md §2.5).
     $dryRun = false;
-    $side = ['--links' => null, '--yoast' => null];
+    $side = ['--links' => null, '--yoast' => null, '--forms' => null];
     $usage = ($args[1] ?? '') === '' || str_starts_with($args[1], '--');
     for ($i = 2; $i < count($args) && !$usage; $i++) {
         if ($args[$i] === '--dry-run' && !$dryRun) {
@@ -518,9 +521,9 @@ if ($cli && ($args[0] ?? '') === '--import-wxr') {
         }
     }
     if ($usage) {
-        $refuse('usage: php packages/server/standalone-entry.php --import-wxr <file> [--links <links.json>] [--yoast <yoast.json>] [--dry-run]');
+        $refuse('usage: php packages/server/standalone-entry.php --import-wxr <file> [--links <links.json>] [--yoast <yoast.json>] [--forms <forms.json>] [--dry-run]');
     }
-    [$status, $out] = $wpImport->fromFile($args[1], $dryRun, '#command-line', $side['--links'], $side['--yoast']);
+    [$status, $out] = $wpImport->fromFile($args[1], $dryRun, '#command-line', $side['--links'], $side['--yoast'], $side['--forms']);
     if ($status !== 200) {
         $refuse((string) ($out['message'] ?? $out['reason'] ?? 'refused'));
     }
@@ -532,6 +535,8 @@ if ($cli && ($args[0] ?? '') === '--import-wxr') {
         . (($t = $out['report']['terms']['result'] ?? null) !== null && $t['posts'] > 0 ? sprintf("wge: %s %d posts their categories and tags (%d categories and %d tags %s, %d there already, %d left out)\n", $dryRun ? 'would give' : 'gave', $t['posts'], $t['category']['made'], $t['tag']['made'], $dryRun ? 'to make' : 'made', $t['category']['found'] + $t['tag']['found'], $t['skippedCount']) : '')
         // Links to the posts and pages of the export's other files (§12.1): those yet to be made open once their files are taken in.
         . (($l = $out['report']['links'] ?? null) !== null ? sprintf("wge: %d links to the posts and pages of the export's other files go to their new addresses; %d of them are not taken in yet%s\n", $l['used'], $l['usedPlanned'], $l['laterFiles'] === [] ? '' : ' (take in the files ' . implode(', ', $l['laterFiles']) . ' too)') : '')
+        // The forms of Contact Form 7 put in the pages (wp-plugin-data.md §2.5); the rest of their shortcodes stay words.
+        . (($f = $out['report']['forms'] ?? null) !== null ? sprintf("wge: %s %d of the %d forms of Contact Form 7 in the pages (%d places); %d places left as words, %d of them naming no form sent\n", $dryRun ? 'would put' : 'put', count(array_filter($f['items'], static fn (array $i): bool => $i['placed'] > 0)), $f['sent'], $f['placed'], $f['notPlaced'] + $f['missing'], $f['missing']) : '')
         . ($dryRun ? '' : 'wge: the report is on the screen "WordPress からインポート" (import ' . $out['run'] . ")\n")
         // Old addresses that lead to pages published already: their 301 lines in the site's block (redirects.md §4).
         . ($dryRun || !($api->redirects()?->exists() ?? false) ? '' : siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress(), $api->redirectLines(), $security)));

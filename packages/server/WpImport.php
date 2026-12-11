@@ -5,14 +5,17 @@
 // transaction (nothing is left half done), and keeps its report. What was taken in is remembered by
 // WordPress's guid, so the same file taken in twice makes nothing twice. Pictures are never fetched
 // (WpContent). The blog's categories and tags are made from the file's and given to its posts
-// (Taxonomy, §8). Answers the ways in of the site on its own (Standalone, admins only) and the
-// command line.
+// (Taxonomy, §8). The forms of Contact Form 7, when the browser sends what it made of them, are put
+// where the pages show them (ImportForms; wp-plugin-data.md §2.5). Answers the ways in of the site
+// on its own (Standalone, admins only) and the command line.
 
 declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
 use PDO;
+use WebGenEngine\Source\Node;
+use WebGenEngine\Source\SourceError;
 use WebGenEngine\Source\SourceFormat;
 
 final class ImportRefused extends \RuntimeException
@@ -20,6 +23,278 @@ final class ImportRefused extends \RuntimeException
     public function __construct(public readonly int $status, public readonly string $reason, string $message, public readonly array $extra = [])
     {
         parent::__construct($message);
+    }
+}
+
+/**
+ * The forms of Contact Form 7 an import is sent with ("forms"; docs/design/wp-plugin-data.md §2.5,
+ * §2.10): what the browser's core (cf7-core.mjs, toImport) made of the migration plugin's
+ * plugins/cf7.json, one Form each, checked again here as the sender's. A form is found as Contact
+ * Form 7 finds one for its shortcode (a hash, an id, a title), and named so that it never takes the
+ * name of a form on the site already, and keeps its name over the export's files and a second import
+ * (wp_import_forms). Nothing else of Contact Form 7 comes here: its addresses and the mail's settings
+ * stay in the browser (§2.1), and a form sent with anything more is refused.
+ */
+final class ImportForms
+{
+    /** Forms sent at once at most, one's source in bytes, its title in characters (§5; the title as P0 takes it). */
+    public const MAX_FORMS = 200;
+    public const MAX_SOURCE = 65_536;
+    public const MAX_TITLE = 1_000;
+    /** Fields of one form at most (as publishing takes them, Forms::MAX_FIELDS). */
+    public const MAX_FIELDS = 30;
+    /** What one is, and no more. */
+    private const KEYS = ['hash', 'id', 'name', 'source', 'title'];
+    /** The pages listed for a form in the report at most (all are counted). */
+    private const LISTED = 20;
+    /** A form's title in the report, in characters at most. */
+    private const SHOWN_TITLE = 200;
+
+    /** @var array<int, string> each form's name here, by its id, in the order sent */
+    private array $names = [];
+    /** @var array<int, true> the forms whose names were remembered from an import before */
+    private array $known = [];
+    /** @var array<string, true> the names no new one may take: the site's forms', those remembered, these forms' */
+    private array $taken;
+    /** @var array<int, int> each form's place in the list, by its id */
+    private array $byId = [];
+
+    /**
+     * @param list<array{id: int, hash: ?string, title: string, name: string, form: array}> $forms as read() gives them
+     * @param array<int, string> $recorded the names remembered for this old site's forms, by their ids
+     * @param array<string, true> $inUse the names of the forms on the site's pages, and every name remembered
+     */
+    public function __construct(private readonly array $forms, array $recorded, array $inUse)
+    {
+        // A remembered name stays; a new form keeps the core's name unless the site has it, and then
+        // takes the first free one past every name here and every new form's own: a form whose name
+        // is free keeps it, whichever forms are renamed before it.
+        $this->taken = $inUse;
+        $own = [];
+        foreach ($forms as $i => $f) {
+            $this->byId[$f['id']] = $i;
+            if (isset($recorded[$f['id']])) {
+                $this->known[$f['id']] = true;
+                $this->taken[$recorded[$f['id']]] = true;
+            } else {
+                $own[$f['name']] = true;
+            }
+        }
+        foreach ($forms as $f) {
+            $name = $recorded[$f['id']] ?? (isset($this->taken[$f['name']]) ? self::nameAmong($f['name'], $this->taken + $own) : $f['name']);
+            $this->names[$f['id']] = $name;
+            $this->taken[$name] = true;
+        }
+    }
+
+    /**
+     * The forms sent ("forms" of POST /api/import, or the file of --forms), checked: a list of
+     * MAX_FORMS at most, each {id, hash, title, name, source} and nothing more: an id of 1 or more, once;
+     * a hash of 7 to 40 hex digits, or null (the core sends none it cannot trust, and such a form is
+     * never found by a hash: §2.10); a name of the format's own, once; a source of MAX_SOURCE bytes at
+     * most, written as the format writes it, of one Form named so, of Field, Submit and Text only, with
+     * a Submit and MAX_FIELDS fields at most of names of their own. Null when none was sent. Refused
+     * (422, code "forms"), saying where.
+     *
+     * @return list<array{id: int, hash: ?string, title: string, name: string, form: array}>|null
+     */
+    public static function read(mixed $forms, SourceFormat $format): ?array
+    {
+        if ($forms === null) {
+            return null;
+        }
+        $wrong = static function (string $where): never {
+            throw new ImportRefused(422, 'import-invalid', 'Contact Form 7 のフォームのデータの内容が正しくありません。エクスポートファイルを選択し直してから、もう一度インポートしてください（詳細: ' . $where . '）。', ['code' => 'forms']);
+        };
+        if (!is_array($forms) || !array_is_list($forms)) {
+            $wrong('forms');
+        }
+        if (count($forms) > self::MAX_FORMS) {
+            $wrong('forms（' . self::MAX_FORMS . ' 個まで）');
+        }
+        $ids = [];
+        $names = [];
+        $out = [];
+        foreach ($forms as $i => $f) {
+            $at = 'forms[' . $i . ']';
+            if (!is_array($f) || count($f) !== count(self::KEYS) || array_diff(self::KEYS, array_map('strval', array_keys($f))) !== []) {
+                $wrong($at);
+            }
+            if (!is_int($f['id']) || $f['id'] < 1 || isset($ids[$f['id']])) {
+                $wrong($at . '.id');
+            }
+            $ids[$f['id']] = true;
+            if ($f['hash'] !== null && (!is_string($f['hash']) || preg_match('/^[0-9a-f]{7,40}$/D', $f['hash']) !== 1)) {
+                $wrong($at . '.hash');
+            }
+            if (!is_string($f['title']) || !mb_check_encoding($f['title'], 'UTF-8') || mb_strlen($f['title']) > self::MAX_TITLE) {
+                $wrong($at . '.title');
+            }
+            if (!is_string($f['name']) || strlen($f['name']) > SourceFormat::MAX_IDENT || preg_match(SourceFormat::IDENT, $f['name']) !== 1 || isset($names[$f['name']])) {
+                $wrong($at . '.name');
+            }
+            $names[$f['name']] = true;
+            $form = is_string($f['source']) && strlen($f['source']) <= self::MAX_SOURCE && mb_check_encoding($f['source'], 'UTF-8') ? self::formOf($format, $f['source'], $f['name']) : null;
+            if ($form === null) {
+                $wrong($at . '.source');
+            }
+            $out[] = ['id' => $f['id'], 'hash' => $f['hash'], 'title' => $f['title'], 'name' => $f['name'], 'form' => $form];
+        }
+        return $out;
+    }
+
+    /** The Form of a source as the core writes one (read()), as the components' JSON; null for anything else. */
+    private static function formOf(SourceFormat $format, string $source, string $name): ?array
+    {
+        try {
+            $doc = $format->parse($source);
+        } catch (SourceError) {
+            return null;
+        }
+        $form = $doc->children[0] ?? null;
+        if (count($doc->children) !== 1 || $form->type !== 'Form' || ($form->props['name'] ?? null) !== $name || $format->serializeCanonical($doc) !== $source) {
+            return null;
+        }
+        $fields = [];
+        $submit = false;
+        foreach ($form->children ?? [] as $c) {
+            if ($c->type === 'Field') {
+                if (isset($fields[$c->props['name']])) {
+                    return null;
+                }
+                $fields[$c->props['name']] = true;
+            } elseif ($c->type === 'Submit') {
+                $submit = true;
+            } elseif ($c->type !== 'Text') {
+                return null;
+            }
+        }
+        if (!$submit || count($fields) > self::MAX_FIELDS) {
+            return null;
+        }
+        // The tree as SourceFormat::insert takes it (its props as arrays, not objects).
+        return json_decode((string) json_encode($format->toJSON($form), JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    /**
+     * The form a shortcode of Contact Form 7 shows, as Contact Form 7 finds it (its
+     * wpcf7_contact_form_tag_func, §2.5): an id of 7 or more hex digits by the start of a hash (in
+     * either case, as its LIKE in MySQL); then a number by the id; then the title, as it is. Null
+     * when none is.
+     *
+     * @param array<string, string> $atts the shortcode's attributes
+     * @return array{id: int, title: string, name: string, form: array}|null
+     */
+    public function find(array $atts): ?array
+    {
+        $id = trim((string) ($atts['id'] ?? ''));
+        $title = trim((string) ($atts['title'] ?? ''));
+        $found = null;
+        if (strlen($id) >= 7 && ctype_xdigit($id)) {
+            $start = strtolower($id);
+            foreach ($this->forms as $i => $f) {
+                if ($f['hash'] !== null && str_starts_with($f['hash'], $start)) {
+                    $found = $i;
+                    break;
+                }
+            }
+        }
+        if ($found === null && strlen($id) <= 18 && ctype_digit($id) && (int) $id >= 1) {
+            $found = $this->byId[(int) $id] ?? null;
+        }
+        if ($found === null && $title !== '') {
+            foreach ($this->forms as $i => $f) {
+                if ($f['title'] === $title) {
+                    $found = $i;
+                    break;
+                }
+            }
+        }
+        if ($found === null) {
+            return null;
+        }
+        $f = $this->forms[$found];
+        return ['id' => $f['id'], 'title' => $f['title'], 'name' => $this->names[$f['id']], 'form' => $f['form']];
+    }
+
+    /** A name for a form put on a page a second time ($name's): one no form here has, nor one on that page. */
+    public function another(string $name, array $onPage): string
+    {
+        return self::nameAmong($name, $this->taken + $onPage);
+    }
+
+    /** @return array<int, string> each form's name here, by its id, in the order sent */
+    public function names(): array
+    {
+        return $this->names;
+    }
+
+    /**
+     * What the report says of the forms (§2.5): how many were sent, put, left as words where found,
+     * and not found; and by form, its name (remembered from before, or new), the pages it was put in
+     * and those it was left as words in (LISTED of each; all counted).
+     *
+     * @param list<array{page: string, title: string, refs: list<array{id: ?int, name: ?string, placed: bool, kind: ?string}>}> $uses the pages made, and the forms each shows
+     */
+    public function report(array $uses): array
+    {
+        $items = [];
+        foreach ($this->forms as $f) {
+            $items[$f['id']] = ['id' => $f['id'], 'title' => mb_substr($f['title'], 0, self::SHOWN_TITLE), 'name' => $this->names[$f['id']], 'known' => isset($this->known[$f['id']]), 'placed' => 0, 'pages' => [], 'notPlaced' => 0, 'notPlacedPages' => []];
+        }
+        $counts = ['placed' => 0, 'notPlaced' => 0, 'missing' => 0];
+        foreach ($uses as $u) {
+            foreach ($u['refs'] as $r) {
+                if ($r['id'] === null || !isset($items[$r['id']])) {
+                    $counts['missing']++;
+                    continue;
+                }
+                $one = &$items[$r['id']];
+                if ($r['placed']) {
+                    $counts['placed']++;
+                    $one['placed']++;
+                    if (count($one['pages']) < self::LISTED) {
+                        $one['pages'][] = ['id' => $u['page'], 'title' => $u['title'], 'name' => $r['name']];
+                    }
+                } else {
+                    $counts['notPlaced']++;
+                    $one['notPlaced']++;
+                    if (count($one['notPlacedPages']) < self::LISTED) {
+                        $one['notPlacedPages'][] = ['id' => $u['page'], 'title' => $u['title'], 'kind' => $r['kind']];
+                    }
+                }
+                unset($one);
+            }
+        }
+        return ['sent' => count($this->forms)] + $counts + ['items' => array_values($items)];
+    }
+
+    /**
+     * The first of $base, base-2, base-3… not in $taken, cut to the format's names (32 characters, no
+     * hyphen before the number): as the editor's nameAmong (forms-core.mjs; fixtures/cf7/names.json).
+     *
+     * @param array<string, mixed> $taken
+     */
+    public static function nameAmong(string $base, array $taken): string
+    {
+        for ($n = 1; ; $n++) {
+            $tail = '-' . $n;
+            $name = $n === 1 ? $base : rtrim(substr($base, 0, SourceFormat::MAX_IDENT - strlen($tail)), '-') . $tail;
+            if (!isset($taken[$name])) {
+                return $name;
+            }
+        }
+    }
+
+    /** The names of the forms in a page's tree, added to $names. */
+    public static function namesIn(Node $node, array &$names): void
+    {
+        if ($node->type === 'Form' && is_string($node->props['name'] ?? null)) {
+            $names[$node->props['name']] = true;
+        }
+        foreach ($node->children ?? [] as $child) {
+            self::namesIn($child, $names);
+        }
     }
 }
 
@@ -39,6 +314,12 @@ final class WpImport
     public const ITEMS = 'wp_import_items';
     /** Each import and its report (kept by a restore, as the record of what was done). */
     public const RUNS = 'wp_imports';
+    /**
+     * The forms of Contact Form 7 put in pages: the old site and the form's id → its name here, so the
+     * same form keeps it over the export's files and another import (wp-plugin-data.md §2.5; put back
+     * with the pages by a restore, as ITEMS).
+     */
+    public const FORMS = 'wp_import_forms';
     /** As Api's checks of a page's title, description and source. */
     private const MAX_TITLE = 120;
     private const MAX_DESCRIPTION = 300;
@@ -191,17 +472,18 @@ final class WpImport
         if (!is_string($bytes) || strlen($bytes) > $limit) {
             return is_string($bytes) ? [413, self::refusal('import-too-large', self::tooLarge($limit))] : [400, ['ok' => false, 'reason' => 'bad-request']];
         }
-        // What the file comes with (§12.1, §12.2) is held beside it: counted with it, as JSON.
+        // What the file comes with (§12.1, §12.2; the forms of Contact Form 7, wp-plugin-data.md §2.5)
+        // is held beside it: counted with it, as JSON.
         if (strlen($bytes) + self::extraBytes($input) > $limit) {
-            return [413, self::refusal('import-too-large', self::tooLargeWith($limit))];
+            return [413, self::refusal('import-too-large', self::tooLargeWith($limit, isset($input['forms'])))];
         }
         unset($input['data']);
         $file = ['name' => self::fileName($input['name'] ?? ''), 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
         try {
-            // The export's table of addresses and Yoast SEO's data, when the screen has them (the
-            // migration plugin's zip, §12.1, §12.2).
-            $extras = ['links' => self::readLinks($input['links'] ?? null), 'yoast' => self::readYoast($input['yoast'] ?? null)];
-            unset($input['links'], $input['yoast']);
+            // The export's table of addresses, Yoast SEO's data and the forms its core made of Contact
+            // Form 7's, when the screen has them (the migration plugin's zip, §12.1, §12.2).
+            $extras = ['links' => self::readLinks($input['links'] ?? null), 'yoast' => self::readYoast($input['yoast'] ?? null), 'forms' => ImportForms::read($input['forms'] ?? null, $this->format)];
+            unset($input['links'], $input['yoast'], $input['forms']);
             $read = static fn (): array => Wxr::fromString($bytes);
             return [200, ['ok' => true] + (($input['dryRun'] ?? false) ? ['dryRun' => true, 'report' => $this->check($read, $file, $extras)] : $this->import($read, $file, $actor, $extras))];
         } catch (ImportRefused $e) {
@@ -214,11 +496,12 @@ final class WpImport
     /**
      * The command line (--import-wxr): the file read as it goes. The answer as handle's POST gives it.
      * $linksPath: the export's table of addresses (content/links.json of the migration plugin's zip, --links);
-     * $yoastPath: its Yoast SEO's data (plugins/yoast.json, --yoast).
+     * $yoastPath: its Yoast SEO's data (plugins/yoast.json, --yoast); $formsPath: the forms the
+     * browser's core made of its plugins/cf7.json (toImport's output as JSON, --forms; not in the zip).
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function fromFile(string $path, bool $dryRun, string $actor, ?string $linksPath = null, ?string $yoastPath = null): array
+    public function fromFile(string $path, bool $dryRun, string $actor, ?string $linksPath = null, ?string $yoastPath = null, ?string $formsPath = null): array
     {
         if (!Wxr::available()) {
             return [503, self::refusal('import-unavailable', 'this PHP has no XMLReader or DOM')];
@@ -237,7 +520,8 @@ final class WpImport
             $room = $limit - $size;
             $links = self::sideFile($linksPath, $room);
             $yoast = self::sideFile($yoastPath, $room);
-            $extras = ['links' => self::readLinks($links), 'yoast' => self::readYoast($yoast)];
+            $forms = self::sideFile($formsPath, $room);
+            $extras = ['links' => self::readLinks($links), 'yoast' => self::readYoast($yoast), 'forms' => ImportForms::read($forms, $this->format)];
             $read = static fn (): array => Wxr::fromFile($path);
             return [200, ['ok' => true] + ($dryRun ? ['dryRun' => true, 'report' => $this->check($read, $file, $extras)] : $this->import($read, $file, $actor, $extras))];
         } catch (ImportRefused $e) {
@@ -472,9 +756,12 @@ final class WpImport
             $site = $this->api->forImport();
             $ids = array_fill_keys($site['ids'], true);
             $taken = $this->db->prepare('SELECT 1 FROM ' . self::ITEMS . ' i JOIN pages p ON p.id = i.page WHERE i.source = ?');
+            // The names of the forms put (wp-plugin-data.md §2.5), decided again: another screen may
+            // have put a form of that name meanwhile, or another import remembered one.
+            $renamed = $plan['formNames'] !== [] && array_intersect_key($this->importForms($plan['forms'], $plan['base'])->names(), $plan['formNames']) !== $plan['formNames'];
             foreach ($plan['writes'] as $w) {
                 $taken->execute([$w['key']]);
-                if (isset($ids[$w['id']]) || ($w['meta']['path'] !== null && isset($site['paths'][$w['meta']['path']])) || $taken->fetchColumn() !== false) {
+                if ($renamed || isset($ids[$w['id']]) || ($w['meta']['path'] !== null && isset($site['paths'][$w['meta']['path']])) || $taken->fetchColumn() !== false) {
                     throw new ImportRefused(409, 'import-busy', 'インポートの間に、ほかの画面で同じアドレスのページが作成されたか、同じファイルがインポートされました。もう一度インポートしてください。');
                 }
             }
@@ -495,6 +782,22 @@ final class WpImport
                 (new PageStore($this->db, $w['id']))->load($w['source']);
                 $meta->execute([$w['id'], $w['meta']['title'], $w['meta']['date'], $w['meta']['description'], $w['meta']['path']]);
                 $item->execute([$w['key'], $w['id'], $run, $w['wp'], $w['kind'], json_encode($w['terms'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $file['sha256']]);
+            }
+            // The forms of Contact Form 7 put, under their names (§2.5): the table made when one is first
+            // put, in the transaction (a failure takes it back too). Written out: test-operations.php reads
+            // every CREATE TABLE for Backups' lists.
+            if ($plan['formNames'] !== []) {
+                $this->db->exec('CREATE TABLE IF NOT EXISTS wp_import_forms (
+                    site TEXT NOT NULL,
+                    cf7 INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    run INTEGER NOT NULL,
+                    PRIMARY KEY (site, cf7)
+                )');
+                $form = $this->db->prepare('INSERT OR IGNORE INTO ' . self::FORMS . ' (site, cf7, name, run) VALUES (?, ?, ?, ?)');
+                foreach ($plan['formNames'] as $cf7 => $name) {
+                    $form->execute([$plan['base'], $cf7, $name, $run]);
+                }
             }
             $this->termsGiven = null;
             $report['terms']['result'] = $this->giveTerms($plan['termLists'], $posts);
@@ -979,10 +1282,12 @@ final class WpImport
     /**
      * Everything an import would do, decided from the file and the site as it is now: the report, the
      * pages to write and the posts to give their terms. $extras: the export's table of addresses
-     * ("links", readLinks), when the file is one of several (§12.1), and its Yoast SEO's data
-     * ("yoast", readYoast, §12.2).
+     * ("links", readLinks), when the file is one of several (§12.1), its Yoast SEO's data
+     * ("yoast", readYoast, §12.2), and the forms of Contact Form 7 ("forms", ImportForms::read,
+     * wp-plugin-data.md §2.5): sent back with the old site's address and the names of those put
+     * ("formNames", by id), for the import to decide them again under its lock and remember them.
      *
-     * @return array{report: array, writes: list<array>, posts: list<array{0: string, 1: array}>, existing: list<array{0: string, 1: string, 2: array}>, termLists: array}
+     * @return array{report: array, writes: list<array>, posts: list<array{0: string, 1: array}>, existing: list<array{0: string, 1: string, 2: array}>, termLists: array, forms: ?list<array>, base: string, formNames: array<int, string>}
      */
     private function plan(\Closure $read, array $file, array $extras = []): array
     {
@@ -1123,9 +1428,15 @@ final class WpImport
         $usage = ['used' => 0, 'planned' => 0, 'files' => []];
         $linkTo = self::linkToOf($map, $via, $hosts, $usage);
 
+        // The forms of Contact Form 7 sent with the file (wp-plugin-data.md §2.5): named here, put where
+        // the pages show them.
+        $forms = $extras['forms'] ?? null;
+        $importForms = $forms === null ? null : $this->importForms($forms, $base);
+        $formUses = [];
+
         $memory = (string) ini_get('memory_limit');
         $this->elements = WpContent::elementsFor($memory);
-        $content = new WpContent($this->format, WpContent::sanitizerFor($this->format), $attachments, $reusable, $linkTo, $hosts, $base, $this->elements);
+        $content = new WpContent($this->format, WpContent::sanitizerFor($this->format), $attachments, $reusable, $linkTo, $hosts, $base, $this->elements, $importForms);
         // The sources of the pages to write, kept until the transaction: past sourceBudget (or the
         // converter's budget for the file's expanding), the rest wait for another import, not converted.
         $budget = self::sourceBudget($memory);
@@ -1211,7 +1522,20 @@ final class WpImport
                 $posts[] = [$e['id'], $give];
                 $lists['cut'] += $cut ? 1 : 0;
             }
+            if ($importForms !== null) {
+                $formUses[] = ['page' => $e['id'], 'title' => $title, 'refs' => $made['forms'] ?? []];
+            }
         }
+        // The forms put in the pages made, by their ids: their names are remembered when written.
+        $placed = [];
+        foreach ($formUses as $u) {
+            foreach ($u['refs'] as $r) {
+                if ($r['placed']) {
+                    $placed[$r['id']] = true;
+                }
+            }
+        }
+        $formNames = $importForms === null ? [] : array_intersect_key($importForms->names(), $placed);
 
         // The old addresses of the posts and pages made or taken in before, each kept to go on to its
         // page where the site keeps redirects (redirects.md §2); none where it is the new one already.
@@ -1291,7 +1615,44 @@ final class WpImport
             // Its posts, and the pages made whose description or title for search results came from them.
             $report['yoast'] = ['posts' => count($yoast['posts']), 'used' => $yoastUsed];
         }
-        return ['report' => self::fitReport(self::utf8Deep($report)), 'writes' => $writes, 'posts' => $posts, 'existing' => $existing, 'termLists' => $lists, 'redirects' => array_values($redirects), 'noRedirect' => $noRedirect];
+        if ($importForms !== null) {
+            // Each form's name, where it was put and where not (§2.5): the screen's rules and the forms
+            // in no page are said from it (D2c).
+            $report['forms'] = $importForms->report($formUses);
+        }
+        return ['report' => self::fitReport(self::utf8Deep($report)), 'writes' => $writes, 'posts' => $posts, 'existing' => $existing, 'termLists' => $lists, 'redirects' => array_values($redirects), 'noRedirect' => $noRedirect, 'forms' => $forms, 'base' => $base, 'formNames' => $formNames];
+    }
+
+    // ------------------------------------------------------------ the forms of Contact Form 7 (wp-plugin-data.md §2.5)
+
+    /**
+     * The forms sent, named for this site: a form remembered for this old site keeps its name; a new one
+     * takes none of a form on the site's pages (drafts, published versions, the bin's) nor any remembered.
+     *
+     * @param list<array{id: int, hash: ?string, title: string, name: string, form: array}> $forms
+     */
+    private function importForms(array $forms, string $base): ImportForms
+    {
+        $recorded = [];
+        $names = [];
+        if ($this->hasTable(self::FORMS)) {
+            foreach ($this->db->query('SELECT site, cf7, name FROM ' . self::FORMS)->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $names[(string) $r['name']] = true;
+                if ((string) $r['site'] === $base) {
+                    $recorded[(int) $r['cf7']] = (string) $r['name'];
+                }
+            }
+        }
+        $sources = $this->db->query("SELECT draft_source FROM pages WHERE instr(draft_source, '<Form') > 0
+            UNION ALL SELECT v.source FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published WHERE instr(v.source, '<Form') > 0");
+        foreach ($sources->fetchAll(PDO::FETCH_COLUMN) as $source) {
+            try {
+                ImportForms::namesIn($this->format->parse((string) $source), $names);
+            } catch (SourceError) {
+                // A page the format cannot read has no form a name could meet.
+            }
+        }
+        return new ImportForms($forms, $recorded, $names);
     }
 
     // ------------------------------------------------------------ the export's other files (§12.1)
@@ -1543,13 +1904,14 @@ final class WpImport
     }
 
     /**
-     * What a file sent from the screen comes with (its table of addresses, Yoast SEO's data), in
-     * bytes as JSON: held beside the file while it is taken in, so within the same limit with it.
+     * What a file sent from the screen comes with (its table of addresses, Yoast SEO's data, the forms
+     * of Contact Form 7), in bytes as JSON: held beside the file while it is taken in, so within the
+     * same limit with it.
      */
     private static function extraBytes(array $input): int
     {
         $bytes = 0;
-        foreach (['links', 'yoast'] as $key) {
+        foreach (['links', 'yoast', 'forms'] as $key) {
             if (($input[$key] ?? null) !== null) {
                 $bytes += strlen((string) json_encode($input[$key], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
             }
@@ -2029,7 +2391,8 @@ final class WpImport
      * The report within MAX_REPORT as JSON ("trimmed" when cut; the counts stay whole): past it, each
      * page lists 20 notes and pictures, then none; then the file's categories and tags are listed
      * without their descriptions, TERMS_KEPT of each, and its custom fields and other types 100 of
-     * each; at last, the pages listed are halved until it fits. A heading copied into every note
+     * each, and the forms of Contact Form 7 list no pages (their numbers stay); at last, the pages
+     * listed are halved until it fits. A heading copied into every note
      * made one of 24 MB; a file naming thousands of terms, one past 2 MB.
      */
     private static function fitReport(array $report): array
@@ -2054,6 +2417,11 @@ final class WpImport
         }
         $report['others']['customFields'] = array_slice($report['others']['customFields'], 0, 100);
         $report['others']['types'] = array_slice($report['others']['types'], 0, 100);
+        // The pages each form of Contact Form 7 was put in, or not (their numbers stay): before the pages.
+        foreach (array_keys($report['forms']['items'] ?? []) as $n) {
+            $report['forms']['items'][$n]['pages'] = [];
+            $report['forms']['items'][$n]['notPlacedPages'] = [];
+        }
         while (!$fits($report) && $report['items'] !== []) {
             $report['items'] = array_slice($report['items'], 0, intdiv(count($report['items']), 2));
             $report['itemsTrimmed'] = true;
@@ -2185,10 +2553,15 @@ final class WpImport
         return rtrim(rtrim(number_format($bytes / (1024 * 1024), 1, '.', ''), '0'), '.') . ' MB';
     }
 
-    /** A file within the limit, too large with what it comes with (§12.1, §12.2). */
-    private static function tooLargeWith(int $limit): string
+    /**
+     * A file within the limit, too large with what it comes with (§12.1, §12.2; with $forms, the forms
+     * of Contact Form 7 too, wp-plugin-data.md §2.5: without them the words are as they were).
+     */
+    private static function tooLargeWith(int $limit, bool $forms = false): string
     {
-        return 'エクスポートファイルと、一緒に送るアドレスの対応表・Yoast SEO のデータが、合わせて大きすぎます（このサーバーでは、画面からは ' . self::megabytes($limit) . ' まで）。大きなものは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr --links --yoast）。';
+        return $forms
+            ? 'エクスポートファイルと、一緒に送るアドレスの対応表・Yoast SEO のデータ・Contact Form 7 のフォームが、合わせて大きすぎます（このサーバーでは、画面からは ' . self::megabytes($limit) . ' まで）。大きなものは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr --links --yoast --forms）。'
+            : 'エクスポートファイルと、一緒に送るアドレスの対応表・Yoast SEO のデータが、合わせて大きすぎます（このサーバーでは、画面からは ' . self::megabytes($limit) . ' まで）。大きなものは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr --links --yoast）。';
     }
 
     private static function tooLarge(int $limit): string

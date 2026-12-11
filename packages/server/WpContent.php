@@ -8,7 +8,9 @@
 // made a component is kept as an Html box (sanitized here, and again when published) or left out,
 // and every such place is said in the notes, with the heading it is under. A block theme's header
 // and footer (parts/*.html) are made the same way by part() (theme-import.md §11), with the theme's
-// own blocks as WGE has them: the site's name, a menu of the site's pages, a group's row.
+// own blocks as WGE has them: the site's name, a menu of the site's pages, a group's row. Where the
+// import is sent the forms of Contact Form 7 (ImportForms), its block and its shortcodes standing
+// alone become those forms (wp-plugin-data.md §2.5).
 
 declare(strict_types=1);
 
@@ -116,6 +118,25 @@ final class WpContent
         'theme-pattern-missing' => '中で使われているパターンのファイルがないため、その部分はインポートしていません。patterns フォルダの .php も一緒に選択してください。',
         'theme-php' => 'パターンの中の PHP の処理は実行せず、削除しました。その場所の文やリンクを確認してください。',
     ];
+    /**
+     * What is said of Contact Form 7's forms (wp-plugin-data.md §2.5, §2.10): where an import is sent
+     * them, and in block markup (T5, a part's). Kept apart from MESSAGES until the import's screen has a
+     * label for each (D2c; import-core.mjs KIND_LABELS, which test-wp-import.php's part 3 asks of MESSAGES).
+     */
+    public const FORM_MESSAGES = [
+        'cf7-inline' => 'Contact Form 7 のフォームのショートコードが文の途中にあるため、フォームにせず、文字のまま残しました。この場所にお問い合わせフォームの部品を追加し、ショートコードは削除してください。',
+        'cf7-missing' => 'このショートコードの Contact Form 7 のフォームが、エクスポートファイルにありません（削除されたフォームか、変換できなかったフォームです）。ショートコードを文字のまま残しました。必要なら、お問い合わせフォームの部品で作成してください。',
+        'cf7-limit' => '1 つのページに置けるフォームは 5 つまでのため、6 つ目からはフォームにせず、ショートコードを文字のまま残しました。フォームを別のページに分けてください。',
+        'cf7-twice' => '同じ Contact Form 7 のフォームがこのページに 2 回以上あるため、2 回目からは識別名を変更しました。フォームのルールは、元の識別名のフォームにだけ使われます。',
+        'cf7-old' => '古い形式の Contact Form 7 のショートコード（[contact-form …]）は、フォームにせず、文字のまま残しました。お問い合わせフォームの部品で作成してください。',
+        'cf7-in-part' => '共通パーツ（ヘッダー・フッター・サイドバー）のフォームは送信できないため、Contact Form 7 のフォームを文字のまま残しました。フォームはページに置いてください。',
+    ];
+    /** Forms on one page at most (as publishing takes them, Forms::MAX_FORMS). */
+    private const MAX_FORMS = 5;
+    /** Words that are a shortcode of Contact Form 7 and spaces only (a line, a paragraph of its own). */
+    private const CF7_ALONE = '/^[\s\x{00A0}\x{3000}\x{200B}]*+(\[contact-form-7(?:\s[^\[\]]*+)?\])[\s\x{00A0}\x{3000}\x{200B}]*+$/uD';
+    /** The shortcode Contact Form 7's block keeps in its HTML (in a <div>), as WordPress shows it. */
+    private const CF7_SHORTCODE = '/\[contact-form-7(?=[\s\]])[^\[\]]*+\]/';
 
     /** Block-editor blocks that keep no HTML and say nothing of it (§4.2). */
     private const SILENT = ['core/more', 'core/spacer'];
@@ -200,6 +221,12 @@ final class WpContent
     private bool $pagesNav = false;
     /** @var array<string, true> notes said once in a part */
     private array $saidOnce = [];
+    /** Block markup made components (markup(), T5): a part's, where no form is put (§2.5 of wp-plugin-data.md). */
+    private bool $inPart = false;
+    /** @var array<string, string> the forms put in the page being made, by name: the shortcode each was */
+    private array $formsHere = [];
+    /** @var list<array{id: ?int, name: ?string, placed: bool, kind: ?string}> every form of Contact Form 7 the page shows, put or not */
+    private array $formRefs = [];
 
     public function __construct(
         private readonly SourceFormat $format,
@@ -216,6 +243,8 @@ final class WpContent
         private readonly string $oldBase,
         /** HTML elements one page may be read from (elementsFor) */
         private readonly int $maxElements = self::MAX_ELEMENTS,
+        /** The forms of Contact Form 7 an import is sent with (wp-plugin-data.md §2.5), put where the content shows them; null: their shortcodes are words, as before */
+        private readonly ?ImportForms $forms = null,
     ) {
         foreach ($format->schema()['components'] as $c) {
             $this->kinds[$c['name']] = $c['kind'];
@@ -291,6 +320,8 @@ final class WpContent
     public function markup(string $content): array
     {
         $this->begin('', 0);
+        // A part's (a widget's, the header's, the footer's): Contact Form 7's forms stay words, said.
+        $this->inPart = true;
         $html = $this->toHtml(str_replace(["\r\n", "\r"], "\n", $content));
         $blocks = trim($html) !== '' ? $this->convert($html) : [];
         $page = static fn (array $children): array => ['type' => 'Section', 'props' => ['padding' => 'lg', 'width' => 'normal'], 'children' => [['type' => 'Stack', 'props' => ['gap' => 'md'], 'children' => $children]]];
@@ -365,6 +396,9 @@ final class WpContent
         $this->navs = 0;
         $this->pagesNav = false;
         $this->saidOnce = [];
+        $this->inPart = false;
+        $this->formsHere = [];
+        $this->formRefs = [];
     }
 
     /**
@@ -433,7 +467,18 @@ final class WpContent
         if ($this->dropped > 0) {
             $this->notes[] = ['kind' => 'more', 'message' => self::MESSAGES['more'], 'detail' => $this->dropped . ' 件', 'near' => ''];
         }
-        return ['source' => $source, 'notes' => $this->notes, 'images' => $this->images, 'oneByOne' => $oneByOne];
+        if ($this->forms === null) {
+            return ['source' => $source, 'notes' => $this->notes, 'images' => $this->images, 'oneByOne' => $oneByOne];
+        }
+        // The forms put are those the page has (one refused where it stood was made words: fitted, place).
+        $here = [];
+        ImportForms::namesIn($doc, $here);
+        foreach ($this->formRefs as $n => $ref) {
+            if ($ref['placed'] && !isset($here[$ref['name']])) {
+                $this->formRefs[$n] = ['placed' => false, 'kind' => 'invalid'] + $ref;
+            }
+        }
+        return ['source' => $source, 'notes' => $this->notes, 'images' => $this->images, 'oneByOne' => $oneByOne, 'forms' => $this->formRefs];
     }
 
     /**
@@ -455,7 +500,8 @@ final class WpContent
             }
             $error = $e;
         }
-        if (($this->kinds[$block['type']] ?? '') === 'container') {
+        // A form of Contact Form 7 refused is never taken apart: its shortcode's words (formWords).
+        if (($this->kinds[$block['type']] ?? '') === 'container' && $block['type'] !== 'Form') {
             if ($error->errorCode === 'E_TOO_DEEP' && !$this->deepSaid) {
                 $this->note('deep');
                 $this->deepSaid = true;
@@ -470,8 +516,17 @@ final class WpContent
             return $out;
         }
         $this->note('invalid', $block['type'] . '（' . $error->errorCode . '）');
-        $words = isset($block['children']) ? self::plain($block['children']) : '';
+        $words = $this->formWords($block);
         return $words !== '' ? [['type' => 'Text', 'children' => [['type' => 'text', 'value' => $words]]]] : [];
+    }
+
+    /** The words a block refused becomes: a form of Contact Form 7, the shortcode it was; else what it says. */
+    private function formWords(array $block): string
+    {
+        if ($block['type'] === 'Form') {
+            return $this->formsHere[$block['props']['name'] ?? ''] ?? '';
+        }
+        return isset($block['children']) ? self::plain($block['children']) : '';
     }
 
     // ------------------------------------------------------------ blocks and the classic editor's text
@@ -624,6 +679,11 @@ final class WpContent
                 }
                 unset($this->expanding[$ref]);
                 return $html;
+        }
+        // Contact Form 7's block (wp-plugin-data.md §2.5): its form where the import was sent the forms,
+        // its words in a part's markup (T5). Without either, a plugin's block as before.
+        if ($name === 'contact-form-7/contact-form-selector' && ($this->forms !== null || $this->inPart)) {
+            return $this->placeholder('cf7', self::cf7Words($block['attrs'], $inner()));
         }
         if (in_array($name, self::SILENT, true)) {
             return $name === 'core/spacer' ? '' : $inner();
@@ -1328,8 +1388,17 @@ final class WpContent
     {
         $out = [];
         $inline = [];
+        // After a form of Contact Form 7 put here, the words start without the line break between.
+        $afterForm = false;
         foreach (iterator_to_array($parent->childNodes) as $n) {
             if ($n instanceof \DOMText) {
+                // A shortcode of Contact Form 7 on a line of its own, where the forms were sent (§2.5).
+                if ($this->forms !== null && ($words = $this->cf7Alone($n)) !== null) {
+                    array_push($out, ...$this->paragraph(self::trimBreaks($inline)), ...$this->cf7($words));
+                    $inline = [];
+                    $afterForm = true;
+                    continue;
+                }
                 $inline[] = $this->text($n->data);
                 continue;
             }
@@ -1342,11 +1411,169 @@ final class WpContent
                 array_push($inline, ...$this->inline($n, [], $depth + 1, null));
                 continue;
             }
-            array_push($out, ...$this->paragraph($inline));
+            array_push($out, ...$this->paragraph($afterForm ? self::trimBreaks($inline) : $inline));
             $inline = [];
+            $afterForm = false;
             array_push($out, ...($this->isPlaceholder($n) ? $this->fromPlaceholder($n, $depth) : $this->block($n, $depth + 1)));
         }
-        array_push($out, ...$this->paragraph($inline));
+        array_push($out, ...$this->paragraph($afterForm ? self::trimBreaks($inline) : $inline));
+        return $out;
+    }
+
+    // ------------------------------------------------------------ Contact Form 7's forms (wp-plugin-data.md §2.5)
+
+    /**
+     * A paragraph where a shortcode of Contact Form 7 stands on a line of its own (between line breaks,
+     * or at an end): its words cut there, the form put between. Null where none does: then it is read as
+     * any paragraph (nothing of it read twice: its words are read only once it is known to be cut).
+     *
+     * @return list<array>|null
+     */
+    private function formLines(\DOMElement $p, int $depth): ?array
+    {
+        $alone = [];
+        foreach ($p->childNodes as $i => $c) {
+            if ($c instanceof \DOMText && ($words = $this->cf7Alone($c)) !== null) {
+                $alone[$i] = $words;
+            }
+        }
+        if ($alone === []) {
+            return null;
+        }
+        $out = [];
+        $inline = [];
+        foreach (iterator_to_array($p->childNodes) as $i => $c) {
+            if (isset($alone[$i])) {
+                array_push($out, ...$this->paragraph(self::trimBreaks($inline)), ...$this->cf7($alone[$i]));
+                $inline = [];
+                continue;
+            }
+            array_push($inline, ...$this->inline($c, [], $depth + 1, null));
+        }
+        array_push($out, ...$this->paragraph(self::trimBreaks($inline)));
+        return $out;
+    }
+
+    /**
+     * The shortcode of Contact Form 7 a text is, when it is that and spaces only, and stands on a line
+     * of its own: before and after it, nothing, a line break or a block (spaces and comments passed).
+     */
+    private function cf7Alone(\DOMText $text): ?string
+    {
+        if (!str_contains($text->data, '[contact-form-7') || preg_match(self::CF7_ALONE, $text->data, $m) !== 1) {
+            return null;
+        }
+        foreach (['previousSibling', 'nextSibling'] as $way) {
+            $n = $text->{$way};
+            while ($n instanceof \DOMComment || ($n instanceof \DOMText && preg_match('/^[\s\x{00A0}\x{3000}\x{200B}]*$/u', $n->data) === 1)) {
+                $n = $n->{$way};
+            }
+            if ($n !== null && !($n instanceof \DOMElement && (strtolower($n->tagName) === 'br' || $this->isPlaceholder($n) || !in_array(strtolower($n->tagName), self::INLINE, true)))) {
+                return null;
+            }
+        }
+        return $m[1];
+    }
+
+    /** Inline words without the line breaks and spaces at either end (where a form was cut out). */
+    private static function trimBreaks(array $inline): array
+    {
+        $blank = static fn (array $item): bool => $item['type'] === 'Br' || ($item['type'] === 'text' && preg_match('/^[\s\x{00A0}\x{3000}\x{200B}]*$/u', $item['value']) === 1);
+        while ($inline !== [] && $blank($inline[0])) {
+            array_shift($inline);
+        }
+        while ($inline !== [] && $blank($inline[count($inline) - 1])) {
+            array_pop($inline);
+        }
+        return $inline;
+    }
+
+    /**
+     * The words a shortcode of Contact Form 7 is in its block: the shortcode its HTML keeps (as WordPress
+     * shows the block), else one made of the block's attributes (its hash, else its id; its title).
+     */
+    private static function cf7Words(array $attrs, string $html): string
+    {
+        if (preg_match(self::CF7_SHORTCODE, $html, $m) === 1) {
+            return self::words(html_entity_decode($m[0], ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        }
+        $id = is_string($attrs['hash'] ?? null) && $attrs['hash'] !== '' ? $attrs['hash'] : (is_int($attrs['id'] ?? null) ? (string) $attrs['id'] : '');
+        $title = is_string($attrs['title'] ?? null) ? self::words($attrs['title']) : '';
+        return '[contact-form-7 id="' . str_replace(['"', '[', ']'], '', $id) . '"' . ($title !== '' ? ' title="' . str_replace(['"', '[', ']'], '', $title) . '"' : '') . ']';
+    }
+
+    /**
+     * Where a shortcode of Contact Form 7 stood alone (§2.5): its form, found as Contact Form 7 finds it
+     * and named here (the same form a second time on the page anew: cf7-twice); or its words where the
+     * form is not found (cf7-missing), the page has five already (cf7-limit), or the markup is a part's
+     * (cf7-in-part). Each is kept for the report (formRefs).
+     *
+     * @return list<array>
+     */
+    private function cf7(string $words): array
+    {
+        $text = [['type' => 'Text', 'children' => [['type' => 'text', 'value' => $words]]]];
+        $shown = mb_substr($words, 0, 120);
+        if ($this->forms === null) {
+            $this->note('cf7-in-part', $shown);
+            return $text;
+        }
+        $found = $this->forms->find(preg_match('/^\[contact-form-7(.*)\]$/sD', $words, $m) === 1 ? self::attrs($m[1]) : []);
+        if ($found === null) {
+            $this->formLeft(static fn (): ?int => null, 'cf7-missing');
+            $this->note('cf7-missing', $shown);
+            return $text;
+        }
+        if (count($this->formsHere) >= self::MAX_FORMS) {
+            $this->formLeft(static fn (): ?int => $found['id'], 'cf7-limit');
+            $this->note('cf7-limit', $shown);
+            return $text;
+        }
+        $name = $found['name'];
+        if (isset($this->formsHere[$name])) {
+            $name = $this->forms->another($name, $this->formsHere);
+            $this->note('cf7-twice', $found['name'] . ' → ' . $name);
+        }
+        $this->formsHere[$name] = $words;
+        $this->formRefs[] = ['id' => $found['id'], 'name' => $name, 'placed' => true, 'kind' => null];
+        $form = $found['form'];
+        $form['props']['name'] = $name;
+        // Its links go where the page's own go (an old page taken in at its new address, the rest said).
+        $form['children'] = $this->formLinks($form['children'] ?? []);
+        return [$form];
+    }
+
+    /**
+     * A form of Contact Form 7 the page shows but does not have ($kind: why), kept for the report: the
+     * first MAX_NOTES of a page (as its notes), the form found ($id) only for those.
+     *
+     * @param \Closure(): ?int $id
+     */
+    private function formLeft(\Closure $id, string $kind): void
+    {
+        if (count($this->formRefs) < self::MAX_NOTES + self::MAX_FORMS) {
+            $this->formRefs[] = ['id' => $id(), 'name' => null, 'placed' => false, 'kind' => $kind];
+        }
+    }
+
+    /** A form's components with each link's address as href() makes a page's (one that cannot be: its words). */
+    private function formLinks(array $items): array
+    {
+        $out = [];
+        foreach ($items as $item) {
+            if (isset($item['children'])) {
+                $item['children'] = $this->formLinks($item['children']);
+            }
+            if ($item['type'] === 'Link') {
+                $href = $this->href((string) ($item['props']['href'] ?? ''));
+                if ($href === null) {
+                    array_push($out, ...($item['children'] ?? []));
+                    continue;
+                }
+                $item['props']['href'] = $href;
+            }
+            $out[] = $item;
+        }
         return $out;
     }
 
@@ -1359,6 +1586,9 @@ final class WpContent
         $tag = strtolower($el->tagName);
         $class = ' ' . strtolower(preg_replace('/\s+/', ' ', $el->getAttribute('class')) ?? '') . ' ';
         if ($tag === 'p' || $tag === 'address') {
+            if ($tag === 'p' && $this->forms !== null && ($cut = $this->formLines($el, $depth)) !== null) {
+                return $cut;
+            }
             return $this->paragraph($this->inlineOf($el, [], $depth));
         }
         if (preg_match('/^h([1-6])$/D', $tag, $m) === 1) {
@@ -2042,6 +2272,8 @@ final class WpContent
             case 'note':
                 $this->note($side['value'], $side['detail']);
                 return [];
+            case 'cf7':
+                return $this->cf7($side['value']);
             case 'plugin':
                 $this->note('plugin-block', $side['value']);
                 return $this->blocks($el, $depth);
@@ -2208,7 +2440,11 @@ final class WpContent
         return $a->getElementsByTagName('img')->length > 0 && trim($a->textContent) === '';
     }
 
-    /** A text node, the shortcodes in it said (and [[x]] read as WordPress shows it: [x]). */
+    /**
+     * A text node, the shortcodes in it said (and [[x]] read as WordPress shows it: [x]). Contact Form
+     * 7's, where the import was sent its forms, are said as amid words (one alone on its line was its
+     * form already: formLines, blocks) and the old [contact-form] as old; in a part's markup, as a part's.
+     */
     private function text(string $value): array
     {
         if (str_contains($value, '[')) {
@@ -2217,7 +2453,17 @@ final class WpContent
                 if ($x[1] === '[' && $x[4] === ']') {
                     continue;
                 }
-                $this->note('shortcode', mb_substr('[' . $x[2] . $x[3] . ']', 0, 120));
+                $shown = mb_substr('[' . $x[2] . $x[3] . ']', 0, 120);
+                if ($x[2] === 'contact-form-7' && $this->inPart) {
+                    $this->note('cf7-in-part', $shown);
+                } elseif ($x[2] === 'contact-form-7' && $this->forms !== null) {
+                    $this->formLeft(fn (): ?int => $this->forms->find(self::attrs($x[3]))['id'] ?? null, 'cf7-inline');
+                    $this->note('cf7-inline', $shown);
+                } elseif ($x[2] === 'contact-form' && $this->forms !== null) {
+                    $this->note('cf7-old', $shown);
+                } else {
+                    $this->note('shortcode', $shown);
+                }
             }
             $value = preg_replace('/\[\[([a-z][a-z0-9_-]*(?:[^\[\]])*)\]\]/', '[$1]', $value) ?? $value;
         }
@@ -2432,7 +2678,7 @@ final class WpContent
             $error = $e;
         }
         $kind = $this->kinds[$block['type']] ?? '';
-        if ($kind === 'container') {
+        if ($kind === 'container' && $block['type'] !== 'Form') {
             // Deeper than the parser reads (columns in columns make two levels each): the outer
             // container goes, its blocks stay, and it is said.
             if ($error->errorCode === 'E_TOO_DEEP' && !$this->deepSaid) {
@@ -2448,7 +2694,7 @@ final class WpContent
             return;
         }
         $this->note('invalid', $block['type'] . '（' . $error->errorCode . '）');
-        $words = isset($block['children']) ? self::plain($block['children']) : '';
+        $words = $this->formWords($block);
         if ($words !== '') {
             try {
                 $this->format->insert($doc, $this->placeAt, $at, ['type' => 'Text', 'children' => [['type' => 'text', 'value' => $words]]]);
@@ -2507,7 +2753,7 @@ final class WpContent
             $this->dropped++;
             return;
         }
-        $this->notes[] = ['kind' => $kind, 'message' => self::MESSAGES[$kind] ?? $kind, 'detail' => mb_substr(self::utf8($detail), 0, 200), 'near' => $this->near];
+        $this->notes[] = ['kind' => $kind, 'message' => self::MESSAGES[$kind] ?? self::FORM_MESSAGES[$kind] ?? $kind, 'detail' => mb_substr(self::utf8($detail), 0, 200), 'near' => $this->near];
     }
 
     /** A part of an address with its %xx read, when that is UTF-8 (an old site may have EUC-JP or Shift_JIS there); else as it was. */
