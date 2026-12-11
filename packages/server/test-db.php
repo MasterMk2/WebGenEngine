@@ -615,6 +615,8 @@ if (!is_string($given) || $given === '') {
         // A lower-case mark on lower-case keys, as the code's LIKEs are (mysql.md §1.2: SQLite's LIKE
         // is blind to ASCII case, a binary collation's is not).
         $out['like'] = $on->query("SELECT COUNT(*) FROM t_keys WHERE k LIKE 'b%'")->fetchColumn();
+        // "||" joins strings (MySQL's PIPES_AS_CONCAT; its own meaning is OR).
+        $out['concat'] = $on->query("SELECT k || ' ' || v FROM t_keys WHERE k = 'b'")->fetchColumn();
         $ignore = $on->prepare('INSERT OR IGNORE INTO t_keys (k, v) VALUES (?, ?)');
         $ignore->execute(['a', 'again']);
         $out['ignored'] = $ignore->rowCount();

@@ -101,6 +101,13 @@
 //       forms the editor's core made of its Contact Form 7's (cf7-core.mjs toImport, as JSON: not in the
 //       zip), put where the pages show them (wp-plugin-data.md §2.5). The report is on the screen
 //       "WordPress からインポート"
+//   php index.php --db-export <folder>   writes the site's tables' rows in a folder made new there
+//       (not in the published site nor beside it; it holds what signs people in, their second step's
+//       secrets too), to move the site between SQLite and MySQL or MariaDB or to another server
+//       (docs/design/mysql.md §4.2); says the folder inside it to give --db-import
+//   php index.php --db-import <folder> [--replace]   puts the tables of such a folder in, all
+//       checked first, in one transaction; --replace replaces the rows there are, the people and
+//       their second step among them
 //   php index.php --accept-htaccess public|site|site-configs|above   on a rental server's kit: what
 //       changed outside WebGenEngine's block of the editor's or the site's .htaccess, in the
 //       .htaccess, .user.ini, php.ini and links below the site's folder, or in the .htaccess of the
@@ -299,6 +306,25 @@ if (!is_dir($data)) {
 }
 $db = Db::open($data, $database);
 $accounts = new Accounts($db);
+
+// Every table written to a folder, or put in from one (docs/design/mysql.md §4.2): to move the site
+// between SQLite and MySQL or MariaDB, or to another server. The rows alone; the site's files and
+// the data folder's go as files.
+if ($cli && in_array($args[0] ?? '', ['--db-export', '--db-import'], true)) {
+    $folder = (string) ($args[1] ?? '');
+    $replace = $args[0] === '--db-import' && ($args[2] ?? null) === '--replace';
+    if ($folder === '' || str_starts_with($folder, '--') || count($args) !== ($replace ? 3 : 2)) {
+        $refuse('usage: php index.php --db-export <folder> (the site\'s tables written in a folder made new there, never in the published site nor beside it; what signs people in is in it), or --db-import <folder> [--replace] (the tables of an export put in; --replace replaces the rows there are, the people and their second step among them)');
+    }
+    $done = $args[0] === '--db-export' ? Backups::export($db, $folder, $site, Htaccess::denyAll(), $data) : Backups::import($db, $folder, $replace);
+    // Done, refused (409) or failed (500): said in the audit log alike, and on one line.
+    file_put_contents($data . '/audit.jsonl', json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z'), 'actor' => '#command-line', 'path' => '/command-line/' . substr($args[0], 2), 'status' => $done['ok'] ? 200 : (!empty($done['failed']) ? 500 : 409)], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
+    if (!$done['ok']) {
+        $refuse(($args[0] === '--db-export' ? 'not written: ' : 'not put in: ') . str_replace("\n", ' ', (string) $done['reason']));
+    }
+    fwrite(STDOUT, 'wge: ' . ($args[0] === '--db-export' ? 'wrote' : 'put in') . ' ' . count($done['tables']) . ' tables, ' . array_sum($done['tables']) . ' rows' . (isset($done['folder']) ? ' in ' . $done['folder'] : '') . "\n");
+    exit(0);
+}
 
 if ($cli && ($args[0] ?? '') === '--add-admin') {
     $name = strtolower($args[1] ?? '');

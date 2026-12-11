@@ -1,13 +1,14 @@
 <?php
 // Tests for publishing at a set time, cron and the backups (Schedules.php, Cron.php, Backups.php,
 // Api's ways for them, the entries' --cron; docs/design/operations.md).
-// Usage: php packages/server/test-operations.php
+// Usage: php packages/server/test-operations.php (WGE_TEST_MYSQL: its data in MySQL, the entry's too; test-db-open.php)
 
 declare(strict_types=1);
 
 require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
+require __DIR__ . '/test-db-open.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
 require __DIR__ . '/Taxonomy.php';
@@ -94,7 +95,7 @@ $noon = gmmktime(3, 0, 0, 12, 2, 2026) * 1000;
 
 // ------------------------------------------------- part 1: times in the site's zone
 
-$tokyo = new Schedules(PageStore::openDatabase('sqlite::memory:'));
+$tokyo = new Schedules(TestDb::open('sqlite::memory:'));
 check($tokyo->timeZone() === 'Asia/Tokyo', 'the default zone is Asia/Tokyo');
 check(Schedules::validTimeZone('Asia/Tokyo') && Schedules::validTimeZone('UTC') && !Schedules::validTimeZone('Mars/Base') && !Schedules::validTimeZone(''), 'zones are those PHP knows');
 check($tokyo->parseLocal('2026-12-03T10:00') === gmmktime(1, 0, 0, 12, 3, 2026) * 1000, 'a local time in Tokyo is nine hours ahead of UTC');
@@ -102,14 +103,14 @@ check($tokyo->parseLocal('2026-12-03T10:00:30') === gmmktime(1, 0, 30, 12, 3, 20
 foreach (['2026-02-30T10:00', '2026-12-03 10:00', '2026-12-03T24:00', '2026-12-03T10:60', '2026-12-03', '', '2026-12-03T10:00Z', "2026-12-03T10:00\n"] as $bad) {
     check($tokyo->parseLocal($bad) === null, 'not a local time: ' . json_encode($bad));
 }
-$york = new Schedules(PageStore::openDatabase('sqlite::memory:'), 'America/New_York');
+$york = new Schedules(TestDb::open('sqlite::memory:'), 'America/New_York');
 check($york->parseLocal('2026-03-08T02:30') === null && $york->parseLocal('2026-03-08T03:30') !== null, 'an hour skipped when clocks go forward is not a time there');
 check($tokyo->local(gmmktime(1, 0, 0, 12, 3, 2026) * 1000) === '2026-12-03T10:00' && $tokyo->localDate(gmmktime(15, 30, 0, 12, 3, 2026) * 1000) === '2026-12-04', 'times are shown in the site\'s zone, and its date');
 check(Schedules::problemWith($noon, $noon) === 'past' && Schedules::problemWith($noon - 1, $noon) === 'past' && Schedules::problemWith($noon + 60_000, $noon) === null, 'now and before are the past');
 check(Schedules::problemWith($noon + 6 * 366 * 86_400_000, $noon) === 'too-far', 'more than five years ahead is refused');
 $threw = false;
 try {
-    new Schedules(PageStore::openDatabase('sqlite::memory:'), 'Tokyo');
+    new Schedules(TestDb::open('sqlite::memory:'), 'Tokyo');
 } catch (\InvalidArgumentException) {
     $threw = true;
 }
@@ -142,7 +143,7 @@ $now = static function () use (&$clock): int {
 $dataDir = $tmp . '/data';
 mkdir($dataDir, 0775, true);
 $siteDir = $tmp . '/site';
-$db = PageStore::openDatabase('sqlite:' . $dataDir . '/wge.sqlite');
+$db = TestDb::open('sqlite:' . $dataDir . '/wge.sqlite');
 $cron = new Cron($db, $dataDir, $now);
 $api = new Api($db, $siteDir, $format, $renderer, $now, schedules: new Schedules($db), cron: $cron);
 $call = static function (Api $api, string $method, string $path, ?array $body = null) use ($json): array {
@@ -156,7 +157,7 @@ $call($api, 'POST', '/api/pages/top/load', ['initialSource' => $page('合成の�
 $call($api, 'POST', '/api/pages/top/publish', ['revision' => 0]);
 $call($api, 'GET', '/api/pages');
 check(tablesOf($db) === $before && !in_array('schedules', $before, true) && !in_array('cron_runs', $before, true), 'pinging, opening, publishing and listing make no new table');
-$plain = new Api(PageStore::openDatabase('sqlite::memory:'), $tmp . '/plain', $format, $renderer, $now);
+$plain = new Api(TestDb::open('sqlite::memory:'), $tmp . '/plain', $format, $renderer, $now);
 foreach ([['GET', '/api/schedules', null], ['GET', '/api/cron', null], ['POST', '/api/pages/top/schedule', ['revision' => 0, 'at' => '2026-12-03T10:00']], ['POST', '/api/pages/top/unschedule', []]] as [$method, $path, $body]) {
     [$status, $reply] = $call($plain, $method, $path, $body);
     check($status === 404 && $reply['reason'] === 'not-found', "without schedules given, {$method} {$path} is not here, as before ({$status})");
@@ -274,7 +275,7 @@ fclose($held);
 // Cron's state, for the admins' screen.
 $status = (new Cron($db, $dataDir, $now, ['command' => 'php x --cron']))->status();
 check($status['state'] === 'stale' && $status['lastRun']['sapi'] === PHP_SAPI && $status['lastRun']['phpVersion'] === PHP_VERSION && is_int($status['firstRun']) && $status['command'] === ['command' => 'php x --cron'], 'the state, the PHP that ran it and the command: ' . json_encode($status['lastRun']));
-check(Cron::stateOf(PageStore::openDatabase('sqlite::memory:'), $clock) === 'never', 'a database where cron never ran: never');
+check(Cron::stateOf(TestDb::open('sqlite::memory:'), $clock) === 'never', 'a database where cron never ran: never');
 $clock += 60_000;
 $cron->run($api);
 check($cron->status()['state'] === 'ok', 'a run just now: ok');
@@ -283,7 +284,7 @@ check($cron->status()['state'] === 'ok', 'a run just now: ok');
 $quietData = $tmp . '/quiet-data';
 mkdir($quietData);
 $quietSite = $tmp . '/quiet-site';
-$quietDb = PageStore::openDatabase('sqlite:' . $quietData . '/wge.sqlite');
+$quietDb = TestDb::open('sqlite:' . $quietData . '/wge.sqlite');
 $quiet = new Api($quietDb, $quietSite, $format, $renderer, $now, blog: new Blog('合成のお知らせ', $format, $renderer, 'https://blog.example/'), schedules: new Schedules($quietDb), cron: new Cron($quietDb, $quietData, $now));
 $call($quiet, 'POST', '/api/pages/20261201-aaaa/load', ['initialSource' => $page('記事'), 'meta' => ['title' => '記事', 'date' => '2026-12-01']]);
 $call($quiet, 'POST', '/api/pages/20261201-aaaa/publish', ['revision' => 0]);
@@ -309,7 +310,7 @@ foreach ($forms as $form => $parts) {
     foreach (['by hand', 'at its time'] as $way) {
         $clock = $noon;
         $dir = $tmp . '/same-' . md5($form . $way);
-        $fdb = PageStore::openDatabase('sqlite::memory:');
+        $fdb = TestDb::open('sqlite::memory:');
         $fapi = new Api(...['db' => $fdb, 'siteDir' => $dir, 'format' => $format, 'renderer' => $renderer, 'now' => $now, 'siteUrl' => 'https://site.example/', 'schedules' => new Schedules($fdb)] + $parts());
         $isSite = $form === 'site' || $form === 'site and blog';
         $postMeta = static fn (string $title, string $date): ?array => $form === 'plain' ? null : ($form === 'site' ? ['title' => $title, 'path' => 'news/' . substr($date, 8) . '.html'] : ['title' => $title, 'date' => $date]);
@@ -349,7 +350,7 @@ $twice = static function (string $name, array $parts, \Closure $setup, string $i
     foreach (['by hand', 'at its time'] as $way) {
         $clock = $noon;
         $dir = $tmp . '/twice-' . md5($name . $way);
-        $tdb = PageStore::openDatabase('sqlite::memory:');
+        $tdb = TestDb::open('sqlite::memory:');
         $tapi = new Api(...['db' => $tdb, 'siteDir' => $dir, 'format' => $format, 'renderer' => $renderer, 'now' => $now, 'siteUrl' => 'https://site.example/', 'schedules' => new Schedules($tdb)] + $parts);
         $setup($tapi);
         if ($way === 'by hand') {
@@ -391,7 +392,7 @@ check($thing['by hand'][0] === 200 && $thing['at its time'][0] === 200 && str_co
 // appears meanwhile (kept, with why).
 $clock = $noon;
 $occupied = $tmp . '/occupied';
-$odb = PageStore::openDatabase('sqlite::memory:');
+$odb = TestDb::open('sqlite::memory:');
 $oapi = new Api($odb, $occupied, $format, $renderer, $now, site: new Site('合成の祭', $schema), schedules: new Schedules($odb));
 mkdir($occupied . '/form', 0775, true);
 file_put_contents($occupied . '/form/index.html', 'the operator\'s own');
@@ -411,7 +412,7 @@ removeTree($occupied);
 // ------------------------------------------------- part 5: the gate (Standalone::ROUTES)
 
 $clock = $noon;
-$sdb = PageStore::openDatabase('sqlite::memory:');
+$sdb = TestDb::open('sqlite::memory:');
 $accounts = new Accounts($sdb, $now, hashOptions: ['cost' => 4]);
 foreach (['admin', 'editor', 'writer'] as $role) {
     $accounts->addUser($role, $role, "{$role}-password-1");
@@ -471,14 +472,14 @@ check($status === 200, 'once cancelled, a draft\'s title is the writer\'s again'
 $entryData = $tmp . '/entry-data';
 $run = static function (string $entry, array $args, array $env = []) use ($entryData): array {
     $inherited = array_diff_key(getenv(), ['WGE_ORIGIN' => 1, 'WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1, 'WGE_TIME_ZONE' => 1]);
-    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', __DIR__ . '/' . $entry, ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env + ['WGE_DATA' => $entryData] + $inherited);
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', ...TestDb::entryArgs($env['WGE_DATA'] ?? $entryData), __DIR__ . '/' . $entry, ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env + ['WGE_DATA' => $entryData] + $inherited);
     fclose($pipes[0]);
     $out = stream_get_contents($pipes[1]);
     $err = stream_get_contents($pipes[2]);
     return [proc_close($proc), $out, $err];
 };
 [$code, $out, $err] = $run('standalone-entry.php', ['--cron']);
-$edb = PageStore::openDatabase('sqlite:' . $entryData . '/wge.sqlite');
+$edb = TestDb::open('sqlite:' . $entryData . '/wge.sqlite');
 check($code === 0 && $out === '' && $err === '' && (int) $edb->query('SELECT COUNT(*) FROM cron_runs')->fetchColumn() === 1, "standalone-entry.php --cron runs quietly and records the run ({$code} {$out} {$err})");
 $row = $edb->query('SELECT sapi, php_version FROM cron_runs')->fetch(PDO::FETCH_ASSOC);
 check($row['sapi'] === 'cli' && $row['php_version'] === PHP_VERSION, 'the record says the command line\'s PHP ran it');
@@ -490,14 +491,19 @@ flock($held, LOCK_UN);
 fclose($held);
 [$code, , $err] = $run('standalone-entry.php', ['--cron'], ['WGE_TIME_ZONE' => 'Tokyo']);
 check($code === 1 && str_contains($err, 'time zone'), 'a time zone PHP does not know is refused');
-$keyFile = $tmp . '/svc-key';
-file_put_contents($keyFile, bin2hex(random_bytes(32)));
-[$code, , $err] = $run('trusted-front.php', ['--cron'], ['WGE_SVC_KEY_FILE' => $keyFile, 'WGE_SVC_CLIENT' => 'front']);
-check($code === 0 && (int) $edb->query('SELECT COUNT(*) FROM cron_runs')->fetchColumn() === 2, "trusted-front.php --cron runs with the same settings ({$code} {$err})");
-[$code, , $err] = $run('trusted-front.php', ['--cron']);
-check($code === 1 && str_contains($err, 'WGE_SVC_KEY_FILE'), 'and, as --rebuild, refuses without the key');
+// (The front keeps its data in SQLite: editions are out of MySQL's scope, mysql.md §3.5.)
+if (TestDb::sqliteOnly('trusted-front.php, whose data is SQLite\'s (mysql.md §3.5)')) {
+    $keyFile = $tmp . '/svc-key';
+    file_put_contents($keyFile, bin2hex(random_bytes(32)));
+    [$code, , $err] = $run('trusted-front.php', ['--cron'], ['WGE_SVC_KEY_FILE' => $keyFile, 'WGE_SVC_CLIENT' => 'front']);
+    check($code === 0 && (int) $edb->query('SELECT COUNT(*) FROM cron_runs')->fetchColumn() === 2, "trusted-front.php --cron runs with the same settings ({$code} {$err})");
+    [$code, , $err] = $run('trusted-front.php', ['--cron']);
+    check($code === 1 && str_contains($err, 'WGE_SVC_KEY_FILE'), 'and, as --rebuild, refuses without the key');
+}
+// On MySQL too: the day's backup there is the tables' rows (mysql.md §4.2).
 $taken = array_values(array_filter(scandir($entryData . '/backups') ?: [], static fn (string $n): bool => preg_match('/^' . Backups::ID . '$/D', $n) === 1));
 check(count($taken) === 1 && str_ends_with($taken[0], '-auto'), 'the first run took the day\'s backup, the next ones the same day did not: ' . json_encode($taken));
+check(TestDb::onMysql() === is_file($entryData . '/backups/' . ($taken[0] ?? '-') . '/tables/pages.jsonl'), 'as SQLite\'s file on SQLite, as the rows on MySQL');
 [$code] = $run('standalone-entry.php', ['--cron'], ['WGE_BACKUPS' => '0', 'WGE_DATA' => $entryData . '-off']);
 check($code === 0 && !is_dir($entryData . '-off/backups'), 'WGE_BACKUPS=0: cron takes none');
 $edb = null;
@@ -520,6 +526,12 @@ check(in_array('session_info', Backups::NOT_COPIED, true), 'the sessions\' own i
 check(in_array('form_messages', Backups::NOT_COPIED, true), 'the messages from the site\'s forms are not copied: personal data deleted on purpose stays deleted (forms.md §6)');
 check(in_array('schedules', Backups::RESTORED, true) && in_array('site_files', Backups::KEPT, true), 'schedules go back with their pages; the ledger follows the files on the disk');
 
+// From here on, backups taken and put back: copies of SQLite's file. MySQL's form is still to come
+// (mysql.md §6, 6): on MySQL the rest is skipped, to the end.
+if (!TestDb::sqliteOnly('parts 8 on: backups taken and put back (copies of SQLite\'s file; mysql.md §6, 6)')) {
+    goto theEnd;
+}
+
 // ------------------------------------------------- part 8: what a backup holds
 
 $png = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', true);
@@ -528,7 +540,7 @@ $mk = static function (string $name, array $parts, int $budgetMs = 20_000) use (
     $data = "{$tmp}/{$name}-data";
     $site = "{$tmp}/{$name}-site";
     mkdir($data, 0775, true);
-    $db = PageStore::openDatabase('sqlite:' . $data . '/wge.sqlite');
+    $db = TestDb::open('sqlite:' . $data . '/wge.sqlite');
     $db->exec('PRAGMA busy_timeout = 10000');
     $backups = new Backups($db, $data, $site, now: $now, budgetMs: $budgetMs, deny: Htaccess::denyAll());
     $api = new Api(...['db' => $db, 'siteDir' => $site, 'format' => $format, 'renderer' => $renderer, 'now' => $now, 'siteUrl' => 'https://site.example/', 'schedules' => new Schedules($db), 'backups' => $backups] + $parts);
@@ -857,6 +869,7 @@ check($status === 200 && $plabel() === 'カード' && str_contains($pdraft, 'お
 check($status === 200 && (int) $pdb->query("SELECT COUNT(*) FROM pages WHERE id = 'part-card'")->fetchColumn() === 0 && (int) $pdb->query('SELECT COUNT(*) FROM part_meta')->fetchColumn() === 0 && !array_key_exists('userParts', $call($papi, 'GET', '/api/pages')[1]), 'put back to before any part: no part, and no name of one left');
 $pdb = $papi = $pb = null;
 
+theEnd:
 $db = null;
 $api = null;
 $cron = null;
