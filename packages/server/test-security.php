@@ -26,6 +26,8 @@ require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
 require __DIR__ . '/Integrity.php';
 require __DIR__ . '/Security.php';
+// The database's item (MysqlOutage, mysql.md §3.7).
+require __DIR__ . '/MysqlDb.php';
 // Security counts the second step as the gate does (Passkeys::needsMoreThanPassword), and the table's
 // passkey rows are asked too (passkey.md §3, §6).
 require __DIR__ . '/Passkeys.php';
@@ -36,8 +38,10 @@ use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Cron;
+use WebGenEngine\Server\Db;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Integrity;
+use WebGenEngine\Server\MysqlOutage;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Passkeys;
 use WebGenEngine\Server\Security;
@@ -510,6 +514,36 @@ $report = $security()->report();
 check(array_column($report['items'], 'id') === ['cron', 'backups', 'second-factor', 'php', 'https', 'site-scripts', 'same-origin', 'files'] && $report['now'] === $clock, 'the items, in their order: ' . json_encode(array_column($report['items'], 'id')));
 // cron
 check($item($report, 'cron') === ['id' => 'cron', 'level' => 'alert', 'state' => 'never', 'lastRun' => null, 'now' => $clock], 'cron that never ran: an alert');
+// The database (mysql.md §3.7): an item only where the data is on MySQL or MariaDB. The entry asks
+// for it only then, and refuses MySQL while Db::NOT_YET stands: no server shows it yet.
+$entryText = (string) file_get_contents(__DIR__ . '/standalone-entry.php');
+check($item($report, 'database') === null, 'SQLite: no item for the database');
+check(str_contains($entryText, "'mysql' => \$database !== null,") && (defined(Db::class . '::NOT_YET') === str_contains($entryText, '? Db::NOT_YET : null')), 'the entry asks for the database\'s item only with MySQL, and refuses MySQL while Db::NOT_YET stands');
+// With MySQL, as the entry will ask once it takes one (SQLite's PDO standing in for the server here).
+$outage = new \PDOException('SQLSTATE[HY000] [2002] Connection refused (wge_user@db.example.com)');
+$databaseItem = static fn (?\PDO $on = null): ?array => $item((new Security($accounts, $cron, $backups, $integrity, ['mysql' => true] + $setup, $now, $on ?? $db))->report(), 'database');
+$first = (new Security($accounts, $cron, $backups, $integrity, ['mysql' => true] + $setup, $now, $db))->report()['items'][0]['id'] ?? null;
+check($databaseItem() === ['id' => 'database', 'level' => 'ok', 'state' => 'ok'] && $first === 'database', 'MySQL answering, nothing noted: the item first, ok');
+check(MysqlOutage::note($data, $outage, $clock - 3_600_000) === 2002 && MysqlOutage::note($data, $outage, $clock - 60_000) === 2002, 'the times it was not reached noted, with the server\'s error number');
+$noted = (string) file_get_contents("{$data}/" . MysqlOutage::FILE);
+check(MysqlOutage::read($data) === ['first' => $clock - 3_600_000, 'last' => $clock - 60_000, 'count' => 2, 'code' => 2002] && !str_contains($noted, 'wge_user') && !str_contains($noted, 'example.com'), 'noted: when, how many times, the error number; never the server\'s words (the user, the host): ' . trim($noted));
+check($databaseItem() === ['id' => 'database', 'level' => 'notice', 'state' => 'was-unreachable', 'last' => $clock - 60_000, 'count' => 2, 'code' => 2002, 'now' => $clock], 'told the next time the screen opens (a notice): ' . json_encode($databaseItem()));
+$clock += MysqlOutage::SHOWN_MS;
+check($databaseItem() === ['id' => 'database', 'level' => 'ok', 'state' => 'ok'], 'a week after the last: told no more');
+MysqlOutage::note($data, $outage, $clock);
+check((MysqlOutage::read($data)['count'] ?? null) === 1 && (MysqlOutage::read($data)['first'] ?? null) === $clock, 'one noted after that counts from one again');
+$clock -= MysqlOutage::SHOWN_MS;
+unlink("{$data}/" . MysqlOutage::FILE);
+// Not answering now (gone away in the middle of the request): an alert with the number alone.
+$gone = new class ('sqlite::memory:') extends \PDO {
+    public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): \PDOStatement|false
+    {
+        throw new \PDOException('SQLSTATE[HY000] [2006] MySQL server has gone away (wge_user@db.example.com)');
+    }
+};
+$goneItem = $databaseItem($gone);
+check($goneItem === ['id' => 'database', 'level' => 'alert', 'state' => 'unreachable', 'code' => 2006, 'now' => $clock] && !str_contains((string) json_encode($goneItem), 'wge_user'), 'not answering now: an alert, the error number alone: ' . json_encode($goneItem));
+check(MysqlOutage::read($data) === null && MysqlOutage::read("{$data}/nowhere") === null, 'nothing noted: nothing read');
 $format = SourceFormat::fromSchemaFile("{$packages}/source/schema.json");
 $renderer = Renderer::fromFiles("{$packages}/source");
 $apiForCron = new Api($db, $siteDir, $format, $renderer, $now, hosts: ['cms.example.com']);

@@ -6,7 +6,7 @@
 import { addressShown, cleanTitle, dateLabel, foldersOf, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, mayBeAdmin, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, pageIdFor, pairPages, partLang, postsInLayout, postTemplate, readAddress, shownLater, today, translationPath } from './posts-core.mjs';
 import { createEntries } from './entries.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
-import { markScheduled, showOperations } from './operations-ui.mjs';
+import { markScheduled, scheduleInEntries, showOperations } from './operations-ui.mjs';
 import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -803,7 +803,8 @@ if (ping.ok === false) {
   $('media-link').hidden = mediaUi === null;
   // A site's data types, each with a list of its things (data.md §5).
   if (siteMode && Array.isArray(ping.types) && ping.types.length > 0) {
-    entries = createEntries(ping.types, { call, said, rowButton, refresh, status, taken: () => taken, langs: siteLangs, media: mediaUi });
+    // 「日時を指定して公開」 in a thing's form too (operations.md §2.3), where the server has schedules.
+    entries = createEntries(ping.types, { call, said, rowButton, refresh, status, taken: () => taken, langs: siteLangs, media: mediaUi, schedules: scheduleInEntries() });
     $('trash-label').textContent = 'ゴミ箱';
     window.addEventListener('hashchange', route);
   }

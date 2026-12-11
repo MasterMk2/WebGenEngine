@@ -240,3 +240,15 @@ test('a refused restore says which file or folder, and what to do next', () => {
   assert.equal(refusalReloads('occupied', true), true);
   assert.equal(refusalReloads('changed', true), false);
 });
+
+test('the database (MySQL or MariaDB, mysql.md §3.7): reached, not reached before, not reached now; the error number as 詳細, no technical words', () => {
+  const ok = itemWords({ id: 'database', level: 'ok', state: 'ok' }, now);
+  assert.equal(ok.title, '保存先のサーバー');
+  assert.equal(ok.text, '保存先のサーバーに接続できています。');
+  const was = itemWords({ id: 'database', level: 'notice', state: 'was-unreachable', last: now - 3 * 60 * min, count: 4, code: 2002, now }, now).text;
+  assert.match(was, /^保存先のサーバーに接続できなかったことがあります（最後は 3 時間前、計 4 回、詳細: エラー 2002）。その間は編集画面が使えず/);
+  assert.doesNotMatch(itemWords({ id: 'database', state: 'was-unreachable', last: now - min, count: 1, code: 0, now }, now).text, /詳細/);
+  assert.match(itemWords({ id: 'database', level: 'alert', state: 'unreachable', code: 2006, now }, now).text, /^保存先のサーバーに接続できません（詳細: エラー 2006）。/);
+  assert.match(itemWords({ id: 'database', level: 'alert', state: 'error' }, now).text, /この項目を確認できませんでした/);
+  for (const text of [ok.text, was]) assert.doesNotMatch(text, /MySQL|MariaDB|データベース/);
+});
