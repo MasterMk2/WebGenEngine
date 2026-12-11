@@ -1,9 +1,9 @@
 // The migration plugin's zip on the screen 「WordPress からインポート」 (docs/design/classic-theme-import.md
-// §2.7, §3.5, E3a of §7), without the DOM: the zip opened in the browser (nothing of it sent as it is),
-// checked (wp-export-core.mjs), the classic theme's look inferred (classic-theme-core.mjs), and what
-// the screen shows and sends made of it — each WXR file's request to the import as it is (with the
+// §2.7, §3.5, E3a and E3b of §7), without the DOM: the zip opened in the browser (nothing of it sent as
+// it is), checked (wp-export-core.mjs), the classic theme's look inferred (classic-theme-core.mjs), and
+// what the screen shows and sends made of it — each WXR file's request to the import as it is (with the
 // table of addresses and Yoast SEO's data), the report by area, the pictures, the pages' outlines, the
-// drafts of the header, footer and top page, and what is written and confirmed.
+// drafts of the header, the footer, the layouts and their sidebars, and what is written and confirmed.
 //
 // The zip is the user's file and not trusted (§1.4.7, "E3a の決まり"): only its central directory's
 // entries are used; each local header must say the same name, method and encryption (and, without a
@@ -296,11 +296,16 @@ export function tooLargeWords(sends, limit, sizeLabel) {
 
 /** The areas of the report in the order the screen lists them, in its words. */
 export const REPORT_AREAS = [
-  ['page', '測ったページ'], ['header', 'ヘッダー'], ['footer', 'フッター'], ['top', 'トップページの本文'], ['theme', '色とスタイル'],
+  ['page', '測ったページ'], ['header', 'ヘッダー'], ['footer', 'フッター'], ['theme', '色とスタイル'],
   ['sidebar', 'サイドバー'], ['layout-post', '記事のレイアウト'], ['layout-posts', '記事一覧のレイアウト'], ['layout-page', 'ページのレイアウト'], ['layout-front', 'トップページのレイアウト'],
+  ['top', 'トップページの本文'],
 ];
-/** The areas this version writes nothing for (the layouts and the sidebar: E3b). */
-export const LATER_AREAS = new Set(['sidebar', 'layout-post', 'layout-posts', 'layout-page', 'layout-front']);
+/**
+ * The areas whose conversion is not written (E3b, §2.9.6 の 1): the top page's body made from the
+ * measured page. The top page's layout is written, and its body is WordPress's front page's (the import
+ * of the posts and pages).
+ */
+export const UNUSED_AREAS = new Set(['top']);
 /** A report line's kind, as a short tag. */
 export const KIND_WORDS = { skip: '未変換', guess: '推定', round: '近い値', choose: '要確認' };
 /** The pages measured, in the screen's words. */
@@ -316,23 +321,52 @@ const UNMEASURED = {
 };
 const PAGE_KINDS = ['front', 'single', 'page', 'list'];
 
+/** A sidebar's name to show, as a part's (one line, 40 characters at most; Api::partLabelOk). */
+export function partLabel(title) {
+  const line = String(title ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim();
+  const words = [...line];
+  return words.length === 0 ? 'サイドバー' : words.length > 40 ? `${words.slice(0, 39).join('')}…` : line;
+}
+
 /**
  * The look of the classic theme from a checked export (classic-theme-import.md §2.8, §2.9): what
- * inferClassicTheme made, the drafts this version writes (the header, the footer and the top page's
- * body; E2a's "top" until the layouts come, §2.9.6 の 1), the report by area, the pictures, the pages
- * and the major plugins' data. opts as inferClassicTheme's (schema, defaults, current, fonts, date).
+ * inferClassicTheme made, the drafts this version writes (the header, the footer, the layouts of the
+ * post, the list of posts, the page and the top page, and the sidebars the layouts put in their Aside;
+ * not the top page's body, which is WordPress's front page's: §2.9.6 の 1), the report by area, the
+ * pictures, the pages and the major plugins' data. opts as inferClassicTheme's (schema, defaults,
+ * current, fonts, date).
  */
 export function classicPlan(checked, opts) {
   const result = inferClassicTheme(checked, opts);
+  const layout = (kind) => result.layouts?.[kind]?.source ?? null;
   return {
     result,
-    drafts: { header: result.header?.source ?? null, footer: result.footer?.source ?? null, top: result.top?.source ?? null },
+    drafts: {
+      header: result.header?.source ?? null, footer: result.footer?.source ?? null,
+      post: layout('post'), posts: layout('posts'), page: layout('page'), front: layout('front'),
+      sidebars: (result.sidebars ?? []).map((s) => ({ name: s.name, label: partLabel(s.title), source: s.source, page: s.page ?? null })),
+    },
     groups: reportGroups(result.report),
     images: pictureRows(result.images),
     pages: pageViews(checked),
     changes: result.theme?.changes ?? [],
     fonts: result.theme?.fonts ?? [],
+    notMade: notMadeWords(result),
   };
+}
+
+/** Why each layout was not made (the report's layout-plain, layout-same, no-content, no-list, no-layout): { post, posts, page, front }. */
+export function notMadeWords(result) {
+  const out = {};
+  for (const kind of LAYOUT_KINDS) {
+    if (result.layouts?.[kind]) continue;
+    const line = (result.report ?? []).find((l) => l.area === `layout-${kind}` && ['layout-plain', 'layout-same', 'no-content', 'no-list'].includes(l.code));
+    // 「レイアウト（記事・記事一覧）」: the kinds not measured, named in its title.
+    const unmeasured = (result.report ?? []).find((l) => l.code === 'no-layout' && (/（(.*)）/.exec(l.title)?.[1] ?? '').split('・').includes(LAYOUT_KIND_WORDS[kind]));
+    const said = line ?? unmeasured;
+    out[kind] = said ? `${said.why}。${said.next ?? ''}` : '作成していません（理由は「変換できなかった箇所」にあります）。';
+  }
+  return out;
 }
 
 /**
@@ -353,21 +387,27 @@ export function reportGroups(report) {
     });
   }
   const areas = [...REPORT_AREAS.map(([a]) => a), ...[...by.keys()].filter((a) => !known.has(a))];
-  return areas.filter((a) => by.has(a)).map((area) => ({ area, words: known.get(area) ?? area, later: LATER_AREAS.has(area), lines: by.get(area) }));
+  return areas.filter((a) => by.has(a)).map((area) => ({ area, words: known.get(area) ?? area, unused: UNUSED_AREAS.has(area), lines: by.get(area) }));
 }
 
+const PICTURE_WORDS = {
+  header: 'ヘッダー', footer: 'フッター', sidebar: 'サイドバー',
+  'layout-post': 'レイアウト（記事）', 'layout-posts': 'レイアウト（記事一覧）', 'layout-page': 'レイアウト（ページ）', 'layout-front': 'レイアウト（トップ）',
+};
+
 /**
- * The pictures the drafts of this version get as the placeholder (the header's, the footer's and the
- * top page's), each once (the same box in two areas is one picture), with its old address: [{ url,
- * alt, logo, where }].
+ * The pictures the drafts of this version get as the placeholder (the header's, the footer's, the
+ * layouts' and the sidebars'; not the top page's body, which is not written), each once, with its old
+ * address: [{ url, alt, logo, where }]. A box's key is its place in the page it was measured on
+ * (`page`), so the same key on two pages is two pictures, and the same box in two areas one.
  */
 export function pictureRows(images) {
-  const words = { header: 'ヘッダー', footer: 'フッター', top: 'トップページの本文' };
   const out = [];
   const at = new Map();
   for (const img of images ?? []) {
-    if (!(img.area in words)) continue;
-    const k = `${img.key}`;
+    if (!(img.area in PICTURE_WORDS)) continue;
+    const words = { [img.area]: PICTURE_WORDS[img.area] };
+    const k = `${img.page ?? ''} ${img.key}`;
     if (at.has(k)) {
       const row = at.get(k);
       if (!row.where.includes(words[img.area])) row.where.push(words[img.area]);
@@ -468,33 +508,126 @@ export function previewDocument(parts, { fragment, stylesheet }) {
   ].join('\n');
 }
 
-/** What the preview shows for a kind of page: the header, the page's body (the top page's draft, or a note), the footer. */
+/** The kinds of layouts (classic-theme-import.md §3.7), in the order the screen lists them. */
+export const LAYOUT_KINDS = ['post', 'posts', 'page', 'front'];
+// Each kind as the conversion's report names it (classic-theme-core.mjs LAYOUT_WORDS).
+const LAYOUT_KIND_WORDS = { post: '記事', posts: '記事一覧', page: 'ページ', front: 'トップページ' };
+// The layout a measured page is drawn in, by the kind of the page.
+const LAYOUT_OF_PAGE = { front: 'front', single: 'post', page: 'page', list: 'posts' };
+// A layout's words in its frames, in the preview (layout-core.mjs frameWords, without the editor's).
+const FRAME_WORDS = {
+  Content: '（ここに本文が入ります）', PostTitle: '記事のタイトル（見本）', PostDate: '2026年12月11日（見本の日付）', PostPager: '‹ 前の記事（見本）　次の記事 ›（見本）',
+  ListTitle: '一覧の見出し（見本）', PostList: '（ここに記事の一覧が入ります）', RecentPosts: '最近の記事（見本）',
+};
+
+/** The words in a layout's frame in the preview (render.mjs layoutLabel): sample values, said as such. */
+export function frameWords(type, props = {}) {
+  if (type === 'PostTerms') return props.kind === 'tags' ? 'タグ：見本のタグ' : 'カテゴリー：見本のカテゴリー';
+  if (type === 'TermList') return props.kind === 'tags' ? 'タグの一覧（見本）' : 'カテゴリーの一覧（見本）';
+  return FRAME_WORDS[type] ?? type;
+}
+
+/**
+ * What the preview shows for a kind of measured page (front, single, page, list): the header, the
+ * layout it is drawn in (main: its source, with the sidebars' definitions; or null and a note, where
+ * no layout was made: the fixed look stays) and the footer. explain: what to say under the preview.
+ * The top page without a layout of its own is drawn in the page's (as the server does, §8.3 の 4).
+ */
 export function previewParts(plan, kind) {
-  const main = kind === 'front' ? plan.drafts.top : null;
-  const note = kind === 'front'
-    ? (main === null ? 'トップページの本文は作成していません（理由は「変換できなかった箇所」にあります）。' : '')
-    : `${PAGE_WORDS[kind]}の本文。${kind === 'page' ? 'ページ' : PAGE_WORDS[kind]}のレイアウトは次の版で反映します。`;
-  return { header: plan.drafts.header, main, note, footer: plan.drafts.footer };
+  const layoutKind = LAYOUT_OF_PAGE[kind];
+  let main = plan.drafts[layoutKind] ?? null;
+  let explain = '';
+  if (main === null && layoutKind === 'front' && (plan.drafts.page ?? null) !== null) {
+    main = plan.drafts.page;
+    explain = 'トップページのレイアウトは作成していないため、ページのレイアウトで表示しています（トップページには、ページのレイアウトが使われます）。';
+  } else if (main === null) {
+    explain = `${LAYOUT_KIND_WORDS[layoutKind]}のレイアウト：${plan.notMade?.[layoutKind] ?? '作成していません。'}`;
+  }
+  const note = main === null ? `${LAYOUT_KIND_WORDS[layoutKind]}の本文（今の決まった見た目で表示されます）` : '';
+  // What the layout's Content shows: the page's body, which this preview does not have.
+  const content = layoutKind === 'post' ? '記事の本文' : layoutKind === 'front' ? 'トップページの本文' : 'ページの本文';
+  return { header: plan.drafts.header, main, note, footer: plan.drafts.footer, kind: layoutKind, sidebars: plan.drafts.sidebars ?? [], explain, content };
 }
 
 // ------------------------------------------------------------ what is written
 
-/** Each area written as a draft, in the screen's words. */
-export const DRAFT_AREAS = [['header', 'ヘッダー'], ['footer', 'フッター'], ['top', 'トップページの本文']];
+/** Each area written as a draft, in the screen's words (wording.md §3.8 for the layouts). */
+export const DRAFT_AREAS = [['header', 'ヘッダー'], ['footer', 'フッター'], ['post', 'レイアウト（記事）'], ['posts', 'レイアウト（記事一覧）'], ['page', 'レイアウト（ページ）'], ['front', 'レイアウト（トップ）']];
 const AREA_NAME = Object.fromEntries(DRAFT_AREAS);
 // What each is as the server's check names it (its id).
-const AREA_IDS = { header: 'part-header', footer: 'part-footer', top: 'top' };
+const AREA_IDS = { header: 'part-header', footer: 'part-footer', top: 'top', post: 'part-post', posts: 'part-posts', page: 'part-page', front: 'part-front' };
 
-/** The sources sent to check or write the drafts (each made one, or null for "not this one"). */
+/** The parts a source names (<Part name="…">), each once, in order. */
+export function partNamesIn(source) {
+  return [...new Set([...String(source ?? '').matchAll(/<Part name="([a-z0-9-]+)"/g)].map((m) => m[1]))];
+}
+
+/** The sidebars the layouts chosen use (all the layouts made when `chosen` is null). */
+export function sidebarsUsed(drafts, chosen = null) {
+  const names = new Set();
+  for (const kind of LAYOUT_KINDS) {
+    if (drafts[kind] && (chosen === null || chosen.has(kind))) for (const n of partNamesIn(drafts[kind])) names.add(n);
+  }
+  return (drafts.sidebars ?? []).filter((s) => names.has(s.name));
+}
+
+/**
+ * The sources sent to check or write the drafts: { header, footer, post, posts, page, front: each made
+ * and chosen, or null for "not this one"; parts: [{ name, label, source }], the sidebars the chosen
+ * layouts use }. Never the top page's body (§2.9.6 の 1).
+ */
 export function sourcesOf(drafts, chosen = null) {
   const out = {};
-  for (const [area] of DRAFT_AREAS) out[area] = drafts[area] !== null && (chosen === null || chosen.has(area)) ? drafts[area] : null;
+  for (const [area] of DRAFT_AREAS) out[area] = (drafts[area] ?? null) !== null && (chosen === null || chosen.has(area)) ? drafts[area] : null;
+  out.parts = sidebarsUsed(drafts, chosen).map((s) => ({ name: s.name, label: s.label, source: s.source }));
   return out;
 }
 
-/** What one of the site's parts (or its top page) is now, as one line. */
+/** Whether any draft was made (the header, the footer or a layout). */
+export const anyDraft = (drafts) => DRAFT_AREAS.some(([area]) => (drafts?.[area] ?? null) !== null);
+
+/** How many times the screen checks again with other names for the sidebars (renameSidebars). */
+export const RENAME_ROUNDS = 5;
+
+/**
+ * Whether the server's check says another part of the site has the name of the sidebar `name`: one
+ * someone wrote in or published (the import would replace it: "replace" with confirm), or a plugin's.
+ * A part as it was made (untouched) is replaced without asking, as the header is; one the same as the
+ * sidebar is kept (the same zip again makes no new part).
+ */
+export function nameTaken(parts, name) {
+  const p = (parts ?? []).find((x) => x.area === 'part' && x.name === name);
+  return p !== undefined && ((p.action === 'replace' && p.confirm === true) || (p.action === 'refused' && p.reason === 'part-plugin'));
+}
+
+/**
+ * The sidebars renamed where the check says their names are taken (classic-theme-import.md §2.9.7): each
+ * gets the next name not tried ("sidebar-2", "sidebar-3"…), and the layouts' <Part name> are written so.
+ * `tried`: the names given before (a Set, added to). The screen checks again with these, up to
+ * RENAME_ROUNDS times. Each sidebar keeps its first name as `from`. { drafts, renamed: count }.
+ */
+export function renameSidebars(drafts, parts, tried = new Set()) {
+  const sidebars = drafts.sidebars ?? [];
+  for (const s of sidebars) tried.add(s.name);
+  const map = new Map();
+  for (const s of sidebars) {
+    if (!nameTaken(parts, s.name)) continue;
+    const base = (s.from ?? s.name).replace(/-[0-9]+$/, '');
+    let n = 2;
+    while (tried.has(`${base}-${n}`)) n += 1;
+    tried.add(`${base}-${n}`);
+    map.set(s.name, `${base}-${n}`);
+  }
+  if (map.size === 0) return { drafts, renamed: 0 };
+  const rename = (src) => (src == null ? src : src.replace(/<Part name="([a-z0-9-]+)"/g, (m, n) => (map.has(n) ? `<Part name="${map.get(n)}"` : m)));
+  const out = { ...drafts, sidebars: sidebars.map((s) => (map.has(s.name) ? { ...s, name: map.get(s.name), from: s.from ?? s.name } : s)) };
+  for (const kind of LAYOUT_KINDS) out[kind] = rename(drafts[kind] ?? null);
+  return { drafts: out, renamed: map.size };
+}
+
+/** What one of the site's parts, layouts (or its top page) is now, as one line; `area` or a part's name to show. */
 export function nowWords(area, now) {
-  const name = area === 'top' ? 'トップページ' : AREA_NAME[area];
+  const name = area === 'top' ? 'トップページ' : AREA_NAME[area] ?? area;
   switch (now?.state) {
     case 'none': return `今の${name}：まだありません。`;
     case 'untouched': return `今の${name}：作成したときのまま（何も入力されていません）。`;
@@ -505,26 +638,65 @@ export function nowWords(area, now) {
   }
 }
 
+/** A sidebar in the screen's words: 共通パーツ「サイドバー」. */
+const partWords = (s) => `共通パーツ「${s.label}」`;
+
+/**
+ * What the check says of the sidebars a layout uses: { ok, words } (ok: the layout can be written with
+ * them; words: one sentence for each). A sidebar refused, not checked, or whose name the site has (after
+ * RENAME_ROUNDS other names) keeps the layout from being written: without it the layout could not be
+ * published (part-missing).
+ */
+export function sidebarWords(parts, used, unchecked = '') {
+  const words = [];
+  let ok = true;
+  for (const s of used) {
+    const p = (parts ?? []).find((x) => x.area === 'part' && x.name === s.name) ?? null;
+    const named = `サイドバー（${partWords(s)}。ソースでの名前：${s.name}${s.from ? `。同じ名前「${s.from}」の共通パーツがすでにあるため` : ''}）`;
+    if (p === null) {
+      ok = false;
+      words.push(unchecked || `${named}を確認できませんでした。`);
+    } else if (nameTaken(parts, s.name)) {
+      ok = false;
+      words.push(`サイドバーの共通パーツの名前を決められませんでした（「${s.from ?? s.name}」から ${RENAME_ROUNDS} 個の名前が、すでにある共通パーツと同じでした）。`);
+    } else if (p.action === 'refused') {
+      ok = false;
+      words.push(`${named}を作成できないため、このレイアウトも作成できません。${p.message ?? ''}`);
+    } else if (p.action === 'same') {
+      words.push(`${named}は、今の下書きと同じ内容です。`);
+    } else if (p.action === 'replace') {
+      words.push(`${named}の今の下書き（作成したときのまま）も置き換えます。`);
+    } else {
+      words.push(`${named}の下書きも作成します。`);
+    }
+  }
+  return { ok, words: words.join('') };
+}
+
 /**
  * The choices of the drafts, from the server's check (its parts) and the drafts made: [{ area, words,
- * can, checked, confirm, action, line, reason }]. One that would replace a draft someone wrote in (or
- * a published one) is not chosen at first, and choosing it is saying so (confirm). One the same as its
- * draft, refused, or not made cannot be chosen, with why. `unchecked`: why the server could not check
- * one made (its refusal), when it could not.
+ * can, checked, confirm, action, line, reason }] for the header, the footer and each layout. One that
+ * would replace a draft someone wrote in (or a published one) is not chosen at first, and choosing it is
+ * saying so (confirm). One the same as its draft, refused, not made (why, from `notMade`: layout-plain,
+ * layout-same, no-content…), or whose sidebar cannot be written, cannot be chosen, with why. A layout
+ * chosen writes the sidebars it uses with it. `unchecked`: why the server could not check one made.
  */
-export function draftChoices(parts, drafts, unchecked = '') {
+export function draftChoices(parts, drafts, unchecked = '', notMade = {}) {
   return DRAFT_AREAS.map(([area, words]) => {
     const p = (parts ?? []).find((x) => x.area === area) ?? null;
     const base = { area, words, can: false, checked: false, confirm: false, action: p?.action ?? 'none', line: p ? nowWords(area, p.now) : '', reason: '' };
-    // The page itself, where a sentence speaks of its draft (「トップページの下書き」).
-    const name = area === 'top' ? 'トップページ' : words;
-    if (drafts[area] === null) return { ...base, reason: `${words}は作成していません（理由は「変換できなかった箇所」にあります）。` };
+    const layout = LAYOUT_KINDS.includes(area);
+    if ((drafts[area] ?? null) === null) return { ...base, reason: layout ? (notMade[area] ?? `${words}は作成していません。`) : `${words}は作成していません（理由は「変換できなかった箇所」にあります）。` };
     if (p === null) return { ...base, reason: unchecked || `${words}を確認できませんでした。` };
+    const side = layout ? sidebarWords(parts, sidebarsUsed(drafts, new Set([area])), unchecked) : { ok: true, words: '' };
+    const blocked = (why) => ({ ...base, reason: `${why}${side.words}` });
     switch (p.action) {
-      case 'create': return { ...base, can: true, checked: true, reason: `${name}の下書きを作成します（公開はしません）。` };
+      case 'create':
+        return side.ok ? { ...base, can: true, checked: true, reason: `${words}の下書きを作成します（公開はしません）。${side.words}` } : blocked('');
       case 'replace':
-        if (!p.confirm) return { ...base, can: true, checked: true, reason: `今の${name}（作成したときのまま）を、この内容の下書きに置き換えます。` };
-        return { ...base, can: true, checked: false, confirm: true, reason: `選択すると、今の下書きを置き換えます。置き換える前の下書きは、エディタの公開履歴に「インポート前の下書き」として残ります。${p.now?.state === 'published' || p.now?.state === 'changed' ? '公開中のページは、公開するまで変わりません。' : ''}` };
+        if (!side.ok) return blocked('');
+        if (!p.confirm) return { ...base, can: true, checked: true, reason: `今の${words}（作成したときのまま）を、この内容の下書きに置き換えます。${side.words}` };
+        return { ...base, can: true, checked: false, confirm: true, reason: `選択すると、今の下書きを置き換えます。置き換える前の下書きは、エディタの公開履歴に「インポート前の下書き」として残ります。${p.now?.state === 'published' || p.now?.state === 'changed' ? `公開中の${layout ? 'レイアウト' : 'ページ'}は、公開するまで変わりません。` : ''}${side.words}` };
       case 'same': return { ...base, reason: '今の下書きと同じ内容のため、変更しません。' };
       case 'refused': return { ...base, reason: p.message || `${words}はインポートできません。` };
       default: return { ...base, reason: `${words}は変更しません。` };
@@ -535,36 +707,67 @@ export function draftChoices(parts, drafts, unchecked = '') {
 /**
  * What is sent to write the drafts chosen, from the check the admin saw (`seen`: its parts) and the
  * check made just before writing (`fresh`), after the posts and pages were imported: { ok: true,
- * sources, expected, confirm, count } or { ok: false, why }. A part changed between the two by someone
- * else stops it (nothing written; check again). The top page changed by this import itself (WordPress's
- * front page made the site's top page, `madeTop`) is the one exception while it is as the import made
- * it: its draft, just made, is replaced and kept in its history, as the admin chose the top page's body.
+ * sources, expected, confirm, count } or { ok: false, why }. A part, layout or sidebar changed between
+ * the two by someone else stops it (nothing written; check again). The top page's body is never written
+ * here (§2.9.6 の 1), so the import of the posts and pages making the top page changes nothing of it.
  */
-export function writePlan(seen, fresh, drafts, chosen, madeTop = false) {
+export function writePlan(seen, fresh, drafts, chosen) {
   const sources = sourcesOf(drafts, chosen);
   const expected = {};
   const confirm = [];
   let count = 0;
+  const one = (id, words) => {
+    const before = (seen ?? []).find((p) => p.id === id);
+    const now = (fresh ?? []).find((p) => p.id === id);
+    if (!before || !now) return `${words}を確認できませんでした。もう一度ファイルを選択して、事前チェックからやり直してください。何も作成していません。`;
+    const moved = before.now?.revision !== now.now?.revision || before.now?.state !== now.now?.state;
+    if (moved) return `事前チェックのあとで、ほかの画面で${words}が変更されました。もう一度ファイルを選択して、事前チェックからやり直してください。テーマの見た目は何も作成していません。`;
+    if (now.action === 'refused') return now.message || `${words}はインポートできません。`;
+    if (now.action !== 'create' && now.action !== 'replace') return null;
+    expected[id] = now.now?.revision ?? null;
+    if (now.confirm) confirm.push(id);
+    count += 1;
+    return true;
+  };
   for (const [area, words] of DRAFT_AREAS) {
     if (sources[area] === null) continue;
-    const before = (seen ?? []).find((p) => p.area === area);
-    const now = (fresh ?? []).find((p) => p.area === area);
-    if (!before || !now) return { ok: false, why: `${words}を確認できませんでした。もう一度ファイルを選択して、事前チェックからやり直してください。何も作成していません。` };
-    const moved = before.now?.revision !== now.now?.revision || before.now?.state !== now.now?.state;
-    // The top page this import made is as WpImport makes a page (revision 0, nobody wrote in it); one
-    // written in since, by another screen, asks first as any other (the review of E3a).
-    const asMade = area === 'top' && madeTop && before.now?.state === 'none' && now.now?.state === 'untouched' && now.now?.revision === 0;
-    if (moved && !asMade) return { ok: false, why: `事前チェックのあとで、ほかの画面で${words === 'トップページの本文' ? 'トップページ' : words}が変更されました。もう一度ファイルを選択して、事前チェックからやり直してください。テーマの見た目は何も作成していません。` };
-    if (now.action === 'refused') return { ok: false, why: now.message || `${words}はインポートできません。` };
-    if (now.action !== 'create' && now.action !== 'replace') {
-      sources[area] = null;
-      continue;
-    }
-    expected[AREA_IDS[area]] = now.now?.revision ?? null;
-    if (now.confirm) confirm.push(AREA_IDS[area]);
-    count += 1;
+    const r = one(AREA_IDS[area], words);
+    if (typeof r === 'string') return { ok: false, why: r };
+    if (r === null) sources[area] = null;
   }
+  const kept = [];
+  for (const s of sources.parts) {
+    const r = one(`part-${s.name}`, partWords(s));
+    if (typeof r === 'string') return { ok: false, why: r };
+    if (r === true) kept.push(s);
+  }
+  sources.parts = kept;
   return { ok: true, sources, expected, confirm, count };
+}
+
+/**
+ * What becomes of WordPress's front page, from the check (or the import) of the posts and pages
+ * (WpImport's notes became-top and front-page): { kind: 'top' } when it becomes the site's top page;
+ * { kind: 'page', id, title } when the site has one already and it becomes a page; null otherwise (no
+ * front page of its own, or imported before). The top page's body is not made from the theme any more.
+ */
+export function frontPageOf(reports) {
+  for (const r of reports ?? []) {
+    for (const i of r?.items ?? []) {
+      if (i.action !== 'create') continue;
+      const notes = (i.notes ?? []).map((n) => n.kind);
+      if (i.id === 'top' && notes.includes('became-top')) return { kind: 'top', id: 'top', title: i.title ?? '' };
+      if (notes.includes('front-page')) return { kind: 'page', id: i.id, title: i.title || i.id };
+    }
+  }
+  return null;
+}
+
+/** What to say of the top page's body (frontPageOf), at the check (`done` false) or after the import. */
+export function frontPageWords(front, done = false) {
+  if (front === null) return '';
+  if (front.kind === 'top') return done ? 'トップページの本文は、WordPress のトップページから作成しました（記事とページのインポート）。' : 'トップページの本文は、記事とページのインポートで WordPress のトップページから作成します。';
+  return `${done ? `このサイトにはトップページがすでにあったため、WordPress のトップページの本文は、ページ「${front.title}」に作成しました。` : `このサイトにはトップページがすでにあるため、WordPress のトップページの本文は、ページ「${front.title}」に作成します。`}トップページに使うには、エディタでページ「${front.title}」の「ソース」を開いて内容をコピーし、トップページの「ソース」に貼り付けてください。`;
 }
 
 /** The major plugins' data in the export, as one line each (Contact Form 7 and ACF come in a later version). */

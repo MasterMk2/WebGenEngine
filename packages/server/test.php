@@ -3853,6 +3853,10 @@ check(($ppRow['parts'][0] ?? null) === ['name' => 'staff-card', 'label' => '合�
 // The site's own part of that name is not made while it is on (the clash, the other way).
 [$status, $reply] = $pp('/api/pages/part-staff-card/load', ['initialSource' => "<Text>x</Text>\n"]);
 check($status === 409 && ($reply['reason'] ?? null) === 'part-plugin' && str_contains($reply['message'] ?? '', '合成のカード') && $ppDb->query("SELECT 1 FROM pages WHERE id = 'part-staff-card'")->fetchColumn() === false, 'the site\'s own part of that name is not made while the plugin is on: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+// Nor by the import of a classic theme's sidebar (WpThemeParts, classic-theme-import.md E3b): it is told
+// why (part-plugin), and the screen gives the sidebar another name.
+$ppWhy = $ppApi->userPartRefusal('part-staff-card');
+check(($ppWhy[0] ?? null) === 'part-plugin' && str_contains($ppWhy[1] ?? '', '合成のカード') && $ppApi->userPartRefusal('part-staff-card-2') === null, 'the import of a sidebar of that name is told the plugin has it: ' . json_encode($ppWhy, JSON_UNESCAPED_UNICODE));
 // Another plugin with a part of the same name clashes.
 [$status, $reply] = $pp('/api/plugins/cards-two/enable', ['permissions' => ['parts']]);
 check($status === 409 && ($reply['reason'] ?? null) === 'clash' && ($reply['problem']['key'] ?? null) === 'parts' && str_contains($reply['problem']['message'], '合成のカード'), 'another plugin\'s part of that name is refused (clash): ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
