@@ -644,7 +644,7 @@ WGE_DATA/backups/20261211-150000-auto/
 - **試験**：
   - `test-installer-db.php`（新しい）：PHP の組み込みサーバーで、リリースのビルド（R）と試験のためのビルド（T）を、FTP の確認から流す（`checked` は申告を信じる）
     - R：スイッチ（`WGE_MYSQL` が入口の `Db::NOT_YET` の逆であること）、MySQL を断り何も作らないこと、知らない値を断ること、SQLite で切り替えまで（`'database' => null,`、0600）。途中で `settings.php` に形の正しい MySQL の設定を入れると、`index.php` が 503 を返し、パスワードを言わないこと（試験のためのビルドが切り替えの前で止まる理由。サーバーなしで測れる）
-    - T：欄ごとの断り（19 通り）、ホスト名にポートを付けたときの文
+    - T：欄ごとの断り（22 通り）、ホスト名にポートを付けたときの文
     - T、サーバーなし：この PHP に pdo_mysql が無ければ `db-no-driver`、あれば何も待っていないポートで `db-unreachable`（環境ごとに 1 つに決める）
     - T、`WGE_TEST_MYSQL` があるとき（CI の `mysql` の組）：パスワード違い・データベースが無い・利用者のいる前置き・読むだけのユーザー（足りない権限の名前）・空の前置きの表（使う）。通ったあとの `settings.php`（入口が読む形、0600）、表が増えないこと、切り替えの前の確かめで止まること、止まったあとも `database` の無い `configure` を断ること
     - どの返事にも、状態のファイルにも、パスワードが無いこと。「最初からやり直す」で WebGenEngine のフォルダが消えること
@@ -667,7 +667,7 @@ WGE_DATA/backups/20261211-150000-auto/
 - **まだのもの・確かめていないもの**：
   - 実サーバーへの接続（パスワード違い・権限・通ったあとの `settings.php`）は、手元で一度も動かしていない。手元の PHP のイメージに pdo_mysql が無いため（§7.1 の決定 6）。CI の `mysql` の組が初めて
   - §4.1 の 1（SQLite が無く pdo_mysql があるサーバーで、止めずに MySQL で進む）：`wgi_checks` は今までどおり SQLite が無ければ止める。`NOT_YET` を外すときに入れる
-  - §6 の 7 の `tools/diagnose.php` と、安全性の状態の「保存先に接続できない」（§3.7）
+  - §6 の 7 の `tools/diagnose.php` と、安全性の状態の「保存先に接続できない」（§3.7）：別のブランチ（`feat/mysql-diagnose-20261212`）で実装（そちらの §3.7・§4.4）
   - WebGenEngine のフォルダを公開フォルダの中に置く形（installer.md の F・J）では、`settings.php` のパスワードを守るのは `.htaccess` と 0600 だけ（SQLite のデータと同じ扱い）
   - 試験のためのビルドの画面で MySQL を選ぶ所は、pdo_mysql が無いので画面からは選べず、`site` の段をページの要求として送って確かめた
 
@@ -682,7 +682,7 @@ WGE_DATA/backups/20261211-150000-auto/
   - パスワードを受ける `wgi_do_configure`（`$in`）・`wgi_database`（`$value`）・`wgi_settings`（`$database`）に `#[\SensitiveParameter]`。属性はその行だけに置く（PHP 7.0 では `#` からの注釈として読まれる。7.0 の `php -l` で確かめた）
   - `port` が数でも文字列でもない値（`1e300`・`true`・配列）は、黙って 3306 にせず `db-port` で断る
   - `do: state` は、FTP の確認の前には `mysql`（pdo_mysql の有無を含む）を返していなかった（`wgi_state_answer` の確認の前の `return` のあと）。試験で縛った（確認の前の答えに `mysql` が無いこと）
-  - 前からある「そのほかのフォルダ」の見出し（「フォルダの場所」）が、選んでいなくても出ていた（`label { display: block }` が `hidden` に勝つ）。→ `[hidden] { display: none !important; }`
+  - 前からある「そのほかのフォルダ」の見出し（「フォルダの場所」）が、選んでいなくても出ていた（`label { display: block }` が `hidden` に勝つ）。→ `[hidden] { display: none !important; }`。これで変わる所はもう 1 つあり、`button { display: inline-flex }` が勝っていた「このまま進む」（`#install-anyway`）が、どの失敗の枠にも出ていたのが、公開サイトのアドレスの確かめの注意のときだけになる（もとの意図どおり）。`hidden` を持つほかの要素（section・div・p・form・fieldset・input・progress）は CSS で display を決めていないので変わらない。ブラウザでは確かめていない
 - **試験**（`test-installer-db.php`。どれも直す前に落ちることを先に確かめた。下の 2 つは pdo_mysql のある所だけで動く）：
   - 型付きの定数に書き換えた写し（`packages/`・`tools/`）のビルドが `WGE_MYSQL` を false にすること（直す前は true で落ちた）
   - `[hidden]` の規則・`#[\SensitiveParameter]` の 3 か所・`port` の 3 通り（直す前は落ちた。`port` は `db-no-driver` になっていた）
