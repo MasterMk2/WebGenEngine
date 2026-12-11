@@ -135,8 +135,9 @@ final class Schedules
         if (!$this->exists()) {
             return [];
         }
-        $q = $this->db->prepare('SELECT page, at, revision, source, made_at FROM schedules WHERE failed IS NULL AND at <= ? ORDER BY at, page LIMIT ?');
-        $q->execute([$now, $limit]);
+        // A number in the text: a bound one is quoted, and MySQL takes no quoted LIMIT (docs/design/mysql.md §1.3).
+        $q = $this->db->prepare('SELECT page, at, revision, source, made_at FROM schedules WHERE failed IS NULL AND at <= ? ORDER BY at, page LIMIT ' . $limit);
+        $q->execute([$now]);
         return array_map(static fn (array $r): array => ['page' => (string) $r['page'], 'at' => (int) $r['at'], 'revision' => (int) $r['revision'], 'source' => (string) $r['source'], 'madeAt' => (int) $r['made_at']], $q->fetchAll(PDO::FETCH_ASSOC));
     }
 

@@ -76,7 +76,8 @@ final class Cron
             }
             $this->db->prepare('UPDATE cron_runs SET finished_at = ?, report = ? WHERE rowid = ?')
                 ->execute([($this->now)(), json_encode($report, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PARTIAL_OUTPUT_ON_ERROR), $row]);
-            $this->db->exec('DELETE FROM cron_runs WHERE rowid NOT IN (SELECT rowid FROM cron_runs ORDER BY started_at DESC, rowid DESC LIMIT ' . self::KEEP_RUNS . ')');
+            // The LIMIT in a table of its own: MySQL takes no LIMIT in an IN (docs/design/mysql.md §1.3).
+            $this->db->exec('DELETE FROM cron_runs WHERE rowid NOT IN (SELECT k FROM (SELECT rowid AS k FROM cron_runs ORDER BY started_at DESC, rowid DESC LIMIT ' . self::KEEP_RUNS . ') AS keep)');
             return $report;
         } finally {
             flock($lock, LOCK_UN);

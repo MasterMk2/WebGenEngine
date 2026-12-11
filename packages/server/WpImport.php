@@ -902,7 +902,7 @@ final class WpImport
                 ->execute([$at, $actor, $file['name'], $file['sha256'], count($plan['writes']), $report['counts']['exists'], '{}']);
             $run = (int) $this->db->lastInsertId();
             // The records of the latest RUNS_KEPT imports are kept (each holds its report).
-            $this->db->exec('DELETE FROM ' . self::RUNS . ' WHERE id NOT IN (SELECT id FROM ' . self::RUNS . ' ORDER BY id DESC LIMIT ' . self::RUNS_KEPT . ')');
+            $this->db->exec('DELETE FROM ' . self::RUNS . ' WHERE id NOT IN (SELECT id FROM (SELECT id FROM ' . self::RUNS . ' ORDER BY id DESC LIMIT ' . self::RUNS_KEPT . ') AS keep)');
             $meta = $this->db->prepare('INSERT INTO page_meta (id, title, date, description, path) VALUES (?, ?, ?, ?, ?)');
             $item = $this->db->prepare('INSERT OR REPLACE INTO ' . self::ITEMS . ' (source, page, run, wp_id, kind, terms, sha256) VALUES (?, ?, ?, ?, ?, ?, ?)');
             foreach ($plan['writes'] as $w) {
@@ -1241,7 +1241,7 @@ final class WpImport
         if (!$had && $map['categories'] === [] && $map['tags'] === []) {
             // None could be made: no tables either.
             $this->db->exec('ROLLBACK TO wp_terms');
-            $this->db->exec('RELEASE wp_terms');
+            $this->db->exec('RELEASE SAVEPOINT wp_terms');
             return $result;
         }
         $published = $this->db->prepare('SELECT published IS NOT NULL FROM pages WHERE id = ?');
@@ -1258,7 +1258,7 @@ final class WpImport
             $published->execute([$pageId]);
             $result['published'] += (int) $published->fetchColumn();
         }
-        $this->db->exec('RELEASE wp_terms');
+        $this->db->exec('RELEASE SAVEPOINT wp_terms');
         return $result;
     }
 
