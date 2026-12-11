@@ -476,8 +476,10 @@ export function skeleton(page, max = 2000) {
   const boxes = [];
   const queue = page?.body ? [[page.body, 0]] : [];
   let more = 0;
-  while (queue.length > 0) {
-    const [n, depth] = queue.shift();
+  // Read through in order, not taken off the front (shift() moves all the rest: 19,000 children of one
+  // box made it a square; the review of #185).
+  for (let i = 0; i < queue.length; i++) {
+    const [n, depth] = queue[i];
     const r = n.rect ?? {};
     const visible = r.w > 0 && r.h > 0 && r.x + r.w > 0 && r.x < width && r.y + r.h > 0 && (height === 0 || r.y < height);
     if (visible && depth > 0) {

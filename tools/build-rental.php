@@ -162,6 +162,11 @@ return [
     // The site's public folder on this server, which WebGenEngine writes the pages to, such as
     // __DIR__ . '/../public_html'.
     'siteDir' => '',
+    // The database: null keeps the data in SQLite, in the data folder. MySQL or MariaDB
+    // (docs/design/mysql.md §3.1; this version does not use one yet): ['driver' => 'mysql',
+    // 'host' => 'localhost', 'port' => 3306, 'name' => '…', 'user' => '…', 'password' => '…',
+    // 'prefix' => 'wge_'].
+    'database' => null,
     // The rest of these, down to 'siteTagManager', may be left '': admins then choose them on the
     // editor's screen ("サイト設定"), right after the first admin is made. A value written here
     // comes first, and the screen shows it without letting it be changed (site-settings.md).

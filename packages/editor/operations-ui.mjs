@@ -1,8 +1,9 @@
 // The screens' parts for publishing at a set time, cron and the backups (docs/design/operations.md):
-// the editor's 「日時を指定して公開」 and the line under its toolbar, the marks in the list of pages,
-// the admins' way to the backups' page (with a line while cron is not running), and cron's panel
-// (the backups' page and the setup page). Each asks the server first and shows nothing where the
-// server has none of it (with router.php, or behind a front that does not relay these ways).
+// the editor's 「日時を指定して公開」 and the line under its toolbar (and the same in the form of a
+// thing of a data type), the marks in the list of pages, the admins' way to the backups' page (with a
+// line while cron is not running), and cron's panel (the backups' page and the setup page). Each asks
+// the server first and shows nothing where the server has none of it (with router.php, or behind a
+// front that does not relay these ways).
 
 import { call, offerSignIn, said, signedOut } from './session.mjs';
 import { commandNotes, cronWords, fieldValue, localLabel, nextHour, scheduleMark, scheduleRefusal, scheduleWords, zoneWords } from './operations-core.mjs';
@@ -29,30 +30,27 @@ function button(text, run, className = '', label = '') {
 
 const yearOf = (local) => Number(String(local ?? '').slice(0, 4)) || null;
 
-// ------------------------------------------------------------ the editor (index.html)
+// ------------------------------------------------------------ one page's schedule
 
 /**
- * 「日時を指定して公開」 after 「公開」, and a line under the toolbar while the page waits for its
- * time. Writers do not see the button (.needs-publish); they see the line. `ready()` saves what is
- * written and says why it cannot be scheduled (or null); `revision()` is the draft's revision saved;
- * `status(text, tone, actions)` is the editor's line at the bottom. Returns { afterPublish } or
- * null where the server has no schedules.
+ * The schedule of the page a screen shows (the editor's, or a thing's form): the line under its
+ * buttons, the dialog of 「日時を指定して公開」, cancelling, and what publishing by hand leaves of it.
+ * `pageId()` is the page shown (null: none); `revision()` its draft's revision saved; `ready()` saves
+ * what is written and says why it cannot be scheduled (or null); `status(text, tone, action)` is the
+ * screen's line for what was done; `open` is the button that opens the dialog (the focus goes back
+ * to it), `bar` the line. `info` is GET /api/schedules' answer, or null until it is read (nothing is
+ * shown then).
  */
-export async function scheduleInEditor({ pageId, revision, ready, status }) {
-  let info = await call('/schedules');
-  if (info.ok !== true) return null;
-  const open = el('button', { type: 'button', id: 'schedule-open', className: 'needs-publish', textContent: '日時を指定して公開', title: '今の内容を、指定した日時に公開' });
-  open.addEventListener('click', () => openDialog());
-  document.getElementById('publish')?.after(open);
-  const bar = el('p', { className: 'schedule-bar', hidden: true });
-  bar.setAttribute('aria-live', 'polite');
-  document.querySelector('.toolbar')?.append(bar);
-  const mine = () => info.schedules.find((s) => s.id === pageId) ?? null;
+function scheduler({ info: first, pageId, revision, ready, status, open, bar }) {
+  let info = first;
+  const mine = () => info?.schedules.find((s) => s.id === pageId()) ?? null;
 
+  // Whether the server answered with its schedules (read again each time).
   async function reload() {
     const next = await call('/schedules');
     if (next.ok === true) info = next;
     draw();
+    return next.ok === true;
   }
 
   // The draft moves on as it is saved: the line says so from the editor's own revision. Drawn again
@@ -82,18 +80,24 @@ export async function scheduleInEditor({ pageId, revision, ready, status }) {
   }
 
   async function cancel() {
-    const res = await call(`/pages/${pageId}/unschedule`, {});
+    const id = pageId();
+    if (id === null) return;
+    const res = await call(`/pages/${id}/unschedule`, {});
     if (signedOut(res)) offerSignIn(cancel);
     await reload();
+    // Another page shown meanwhile (a thing's form): what is said here is of this one.
+    if (pageId() !== id) return;
     if (res.ok) status('予約を取り消しました。下書きはそのままです', 'ok');
     else status(scheduleRefusal(res) ?? said(res, '予約を取り消せませんでした。もう一度押してください'), res.reason === 'not-scheduled' ? '' : 'error');
   }
 
   // Saves first, then schedules the draft saved: null when done, else the words why not.
   async function schedule(at) {
+    const id = pageId();
     const why = await ready();
     if (why) return why;
-    const res = await call(`/pages/${pageId}/schedule`, { revision: revision(), at });
+    if (id === null || pageId() !== id) return '開いている内容が変わったため、予約しませんでした。';
+    const res = await call(`/pages/${id}/schedule`, { revision: revision(), at });
     if (!res.ok) {
       if (signedOut(res)) offerSignIn();
       return scheduleRefusal(res) ?? said(res, '予約できませんでした。もう一度押してください');
@@ -160,16 +164,17 @@ export async function scheduleInEditor({ pageId, revision, ready, status }) {
     input.focus();
   }
 
-  // Each save changes the line in the header; the schedule's line follows it.
-  const saveState = document.getElementById('save-state');
-  if (saveState) new MutationObserver(draw).observe(saveState, { childList: true, characterData: true, subtree: true });
-  draw();
   return {
+    reload,
+    draw,
+    openDialog,
+    // Whether the server's schedules were read (the button is offered only then).
+    known: () => info !== null,
     // Published by hand: a schedule of this draft or an older one has nothing left to do.
     async afterPublish() {
       const s = mine();
       if (s && !s.failed && s.revision <= revision()) {
-        const res = await call(`/pages/${pageId}/unschedule`, {});
+        const res = await call(`/pages/${s.id}/unschedule`, {});
         await reload();
         if (res.ok) bar.hidden = true;
         return res.ok ? `${localLabel(s.local, yearOf(info.now))} の予約を、今公開したため取り消しました` : null;
@@ -179,17 +184,88 @@ export async function scheduleInEditor({ pageId, revision, ready, status }) {
   };
 }
 
+// ------------------------------------------------------------ the editor (index.html)
+
+/**
+ * 「日時を指定して公開」 after 「公開」, and a line under the toolbar while the page waits for its
+ * time. Writers do not see the button (.needs-publish); they see the line. `ready()` saves what is
+ * written and says why it cannot be scheduled (or null); `revision()` is the draft's revision saved;
+ * `status(text, tone, actions)` is the editor's line at the bottom. Returns { afterPublish } or
+ * null where the server has no schedules.
+ */
+export async function scheduleInEditor({ pageId, revision, ready, status }) {
+  const info = await call('/schedules');
+  if (info.ok !== true) return null;
+  const open = el('button', { type: 'button', id: 'schedule-open', className: 'needs-publish', textContent: '日時を指定して公開', title: '今の内容を、指定した日時に公開' });
+  document.getElementById('publish')?.after(open);
+  const bar = el('p', { className: 'schedule-bar', hidden: true });
+  bar.setAttribute('aria-live', 'polite');
+  document.querySelector('.toolbar')?.append(bar);
+  const s = scheduler({ info, pageId: () => pageId, revision, ready, status, open, bar });
+  open.addEventListener('click', () => s.openDialog());
+  // Each save changes the line in the header; the schedule's line follows it.
+  const saveState = document.getElementById('save-state');
+  if (saveState) new MutationObserver(s.draw).observe(saveState, { childList: true, characterData: true, subtree: true });
+  s.draw();
+  return { afterPublish: s.afterPublish };
+}
+
+// ------------------------------------------------------------ a thing's form (posts.html#e=…)
+
+/**
+ * The same for the form of one thing of a data type (entries.mjs, data.md §5): 「日時を指定して公開」
+ * after its 「公開」, and the line under its buttons while the thing waits for its time. Made at once;
+ * the server is asked each time a thing is shown, and nothing is shown where it has no schedules.
+ * `show({ id, revision, ready, status })` when the form holds a thing (as scheduleInEditor's),
+ * `show(null)` when it leaves it; `draw()` after each save; `afterPublish()` after publishing by hand.
+ */
+export function scheduleInEntries() {
+  const open = el('button', { type: 'button', id: 'entry-schedule', className: 'needs-publish', textContent: '日時を指定して公開', title: '今の内容を、指定した日時に公開', hidden: true });
+  document.getElementById('entry-publish')?.after(open);
+  const bar = el('p', { className: 'schedule-bar', hidden: true });
+  bar.setAttribute('aria-live', 'polite');
+  document.getElementById('entry-actions')?.append(bar);
+  let shown = null;
+  let showing = 0;
+  // The form's lines end with 「。」.
+  const sentence = (text) => (text.endsWith('。') ? text : `${text}。`);
+  const s = scheduler({
+    info: null,
+    pageId: () => shown?.id ?? null,
+    revision: () => shown?.revision() ?? 0,
+    ready: () => shown?.ready() ?? Promise.resolve('開いている内容が変わったため、予約しませんでした。'),
+    status: (text, tone, action) => shown?.status(sentence(text), tone, action),
+    open,
+    bar,
+  });
+  open.addEventListener('click', () => s.openDialog());
+  return {
+    async show(thing) {
+      const ticket = ++showing;
+      shown = thing;
+      open.hidden = true;
+      s.draw();
+      if (thing === null) return;
+      await s.reload();
+      if (ticket === showing) open.hidden = !s.known();
+    },
+    draw: () => s.draw(),
+    afterPublish: () => s.afterPublish(),
+  };
+}
+
 // ------------------------------------------------------------ the list of pages (posts.html)
 
 /**
- * A mark with the time on each page waiting for it, with 「予約を取り消す」 (not for writers).
- * `refresh` reads the lists again after a cancel. Nothing where the server has no schedules.
+ * A mark with the time on each page waiting for it, with 「予約を取り消す」 (not for writers): the
+ * pages' rows and the things' (data types' lists, #e=…). `refresh` reads the lists again after a
+ * cancel. Nothing where the server has no schedules.
  */
 export async function markScheduled(refresh) {
   const info = await call('/schedules');
   if (info.ok !== true) return;
   for (const s of info.schedules) {
-    for (const a of document.querySelectorAll(`a[href="index.html#p=${s.id}"]`)) {
+    for (const a of document.querySelectorAll(`a[href="index.html#p=${s.id}"], a[href="#e=${s.id}"]`)) {
       const li = a.closest('li');
       if (!li || li.querySelector(':scope > .post-scheduled, :scope > .post-side > .post-scheduled')) continue;
       const side = li.querySelector(':scope > .post-side') ?? li;

@@ -139,7 +139,7 @@ function server(things) {
   return { call, saves, drafts, hold };
 }
 
-function makeForm(api) {
+function makeForm(api, more = {}) {
   return createEntries([type], {
     call: api.call,
     said: (res, fallback) => res.message ?? fallback,
@@ -147,6 +147,7 @@ function makeForm(api) {
     refresh: async () => true,
     status: () => {},
     taken: () => new Set(),
+    ...more,
   });
 }
 
@@ -281,4 +282,83 @@ test('back to what is saved, the line no longer says a change waits or cannot be
   typeInto('f-name', '合成の合唱 2');
   assert.equal(saveLine(), '保存しました');
   assert.deepEqual(api.saves.map((s) => nameOf(s.source)), ['合成の合唱 2']);
+});
+
+// ------------------------------------------------------------ publishing at a set time (operations.md §2.3)
+
+// What the form gives 「日時を指定して公開」 (operations-ui.mjs scheduleInEntries), as a stand-in: the
+// thing shown, how often its line was to be drawn again, and the publishes by hand it was told of.
+function schedulesStub(note = null) {
+  const seen = { shown: [], draws: 0, published: 0 };
+  return {
+    seen,
+    show: (thing) => { seen.shown.push(thing); },
+    draw: () => { seen.draws += 1; },
+    afterPublish: async () => {
+      seen.published += 1;
+      return note;
+    },
+  };
+}
+// The forms made by the tests above listen to the same buttons: the next one alone does.
+const alone = () => {
+  for (const id of ['entry-publish', 'entry-unpublish']) document.getElementById(id).listeners = {};
+};
+
+test('the thing shown is given to the schedule with its revision as it is saved, and taken back when the form leaves it', async () => {
+  alone();
+  const api = server({ 'data-event-a': '合成の合唱', 'data-event-b': '合成の展示' });
+  const schedules = schedulesStub();
+  const entries = makeForm(api, { schedules });
+  await entries.open('data-event-a');
+  const a = schedules.seen.shown.at(-1);
+  assert.equal(a.id, 'data-event-a');
+  assert.equal(a.revision(), 1);
+  typeInto('f-name', '合成の合唱（直した）');
+  await sleep(900);
+  assert.equal(a.revision(), 2, 'the revision saved, for the line to say the draft has moved on');
+  assert.ok(schedules.seen.draws >= 1);
+  await entries.open('data-event-b');
+  assert.deepEqual(schedules.seen.shown.slice(-2).map((t) => t?.id ?? null), [null, 'data-event-b'], 'none while the next is read, then the next');
+  await entries.close();
+  assert.equal(schedules.seen.shown.at(-1), null);
+});
+
+test('before it is scheduled, what is written is saved; a field needed to publish, empty, is said by its name', async () => {
+  alone();
+  const api = server({ 'data-event-a': '合成の合唱' });
+  const schedules = schedulesStub();
+  const entries = makeForm(api, { schedules });
+  await entries.open('data-event-a');
+  const thing = schedules.seen.shown.at(-1);
+  // Not waited for: it is saved before the schedule is sent.
+  typeInto('f-name', '合成の合唱 2');
+  assert.equal(await thing.ready(), null);
+  assert.deepEqual(api.saves.map((s) => nameOf(s.source)), ['合成の合唱 2']);
+  assert.equal(thing.revision(), 2);
+  typeInto('f-name', '');
+  assert.equal(await thing.ready(), '「名前」を入力してから予約してください。下書きは保存されています。');
+  typeInto('f-name', 'x'.repeat(201));
+  assert.equal(await thing.ready(), '修正するまで予約できません。赤字の欄を修正してください。');
+  // What is said after scheduling, with the way to cancel it, is the form's line.
+  let cancelled = 0;
+  thing.status('12月3日（木）10:00 に公開を予約しました。', 'ok', { label: '予約を取り消す', run: () => { cancelled += 1; } });
+  const line = document.getElementById('entry-status');
+  const button = line.children.find((c) => c instanceof Element);
+  assert.equal(line.textContent, '12月3日（木）10:00 に公開を予約しました。 予約を取り消す');
+  button.dispatch('click');
+  assert.equal(cancelled, 1);
+});
+
+test('published by hand, the schedule is told, and what it says of itself follows the line under the form', async () => {
+  alone();
+  const api = server({ 'data-event-a': '合成の合唱' });
+  const schedules = schedulesStub('12月3日（木）10:00 の予約を、今公開したため取り消しました');
+  const call = async (path, body) => (/\/publish$/.test(path) ? { ok: true } : api.call(path, body));
+  const entries = makeForm({ ...api, call }, { schedules });
+  await entries.open('data-event-a');
+  document.getElementById('entry-publish').dispatch('click');
+  await sleep(50);
+  assert.equal(schedules.seen.published, 1);
+  assert.equal(document.getElementById('entry-status').textContent, '公開しました。企画の一覧を置いたページに表示されます。12月3日（木）10:00 の予約を、今公開したため取り消しました。');
 });

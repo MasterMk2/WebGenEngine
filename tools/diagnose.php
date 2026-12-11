@@ -11,6 +11,8 @@
  *   3. ブラウザでこのファイルを開き、ACCESS_KEY を入力する
  *   4. cron も確かめる場合は、画面の「cron に登録するコマンド」をサーバーの管理画面で登録し、
  *      10 分ほど待ってから再表示する
+ *   MySQL・MariaDB を使う場合は、画面の「MySQL・MariaDB の接続を確かめる」に、管理画面で作成したデータベースの
+ *      情報を入れる。入力は保存せず、その場で接続して、バージョン・照合順序・InnoDB・権限などを表に足す
  *   5. 「共有用の結果」をコピーして保存する。パス、ホスト名、IP アドレスは伏せてある
  *   6. 終わったら「後片付け」で、テスト用ファイルとこのスクリプトを削除する
  *
@@ -25,9 +27,16 @@ const ACCESS_KEY = '';
 // 外への HTTPS 通信の確認先。PHP の最新版の情報（JSON）を返す。
 const OUTBOUND_TEST_URL = 'https://www.php.net/releases/index.php?json&version=8';
 
-const TOOL_VERSION = '1';
+const TOOL_VERSION = '2';
 const MIN_PHP_VERSION = '8.3.0';
 const MIN_SQLITE_VERSION = '3.26.0';
+// MySQL・MariaDB（docs/design/mysql.md §3.3・§3.6・§7.1）。WebGenEngine の MysqlDb と同じ下限・照合順序・
+// テーブル接頭辞の決まり（test-diagnose.php が MysqlDb と比べる）
+const MIN_MYSQL_VERSION = '8.0.17';
+const MIN_MARIADB_VERSION = '10.5.0';
+const MYSQL_COLLATION = 'utf8mb4_0900_bin';
+const MARIADB_COLLATION = 'utf8mb4_nopad_bin';
+const MYSQL_PREFIX = '/^[a-z][a-z0-9]{0,11}_$/D';
 const COOKIE_NAME = 'wge_diag';
 // テスト用の PHP ファイルが実行されたときだけ応答に出る文字列。そのファイルのソースには、この形では現れない。
 const PROBE_MARKER = 'WGE-PROBE-EXECUTED-42';
@@ -195,6 +204,11 @@ function wge_handle_post()
     if ($op === 'cleanup') {
         wge_remove_tree(wge_work_dir());
         wge_render_message_page('テスト用ファイルを削除しました。', true);
+        return;
+    }
+    if ($op === 'mysql') {
+        // 入力は保存しない。この応答の中で接続して確かめ、結果を診断の表に足す
+        wge_render_report_page(wge_mysql_input());
         return;
     }
     if ($op === 'selfdelete') {
@@ -521,6 +535,189 @@ function wge_sqlite_try($pdo, $sql)
     } catch (Exception $e) {
         return false;
     }
+}
+
+/* ---------- MySQL・MariaDB の接続（入力があったときだけ） ---------- */
+
+// 画面の入力。どれも保存しない。パスワードは前後の空白も含めてそのまま
+function wge_mysql_input()
+{
+    $in = array();
+    foreach (array('host' => 'localhost', 'port' => '3306', 'name' => '', 'user' => '', 'prefix' => 'wge_') as $key => $default) {
+        $value = isset($_POST[$key]) && is_string($_POST[$key]) ? trim($_POST[$key]) : '';
+        $in[$key] = $value === '' ? $default : substr($value, 0, 300);
+    }
+    $in['password'] = isset($_POST['password']) && is_string($_POST['password']) ? substr($_POST['password'], 0, 1000) : '';
+    return $in;
+}
+
+// 入力の形。インストーラーの欄の確かめと同じ決まり。空の文字列なら問題なし
+function wge_mysql_problem($in)
+{
+    if (strlen($in['host']) > 255 || !preg_match('/^[A-Za-z0-9._-]+$/D', $in['host'])) {
+        return 'ホスト名は、管理画面に表示されるものをそのまま入れる（ポート番号は付けない）';
+    }
+    if (!preg_match('/^[0-9]{1,5}$/D', $in['port']) || (int)$in['port'] < 1 || (int)$in['port'] > 65535) {
+        return 'ポートは 1〜65535 の数字';
+    }
+    foreach (array('name' => 'データベース名', 'user' => 'ユーザー名') as $key => $words) {
+        if ($in[$key] === '' || strlen($in[$key]) > 80 || preg_match('/[\x00-\x20\x7f;`\'"\\\\]/', $in[$key])) {
+            return $words . 'が空か、使えない文字がある';
+        }
+    }
+    if ($in['password'] === '') {
+        return 'パスワードが空';
+    }
+    if (!preg_match(MYSQL_PREFIX, $in['prefix'])) {
+        return 'テーブル接頭辞は、英小文字で始まる英小文字と数字（12 文字まで）のあとに「_」（例: wge_）';
+    }
+    return '';
+}
+
+// 例外のエラー番号。文（ユーザー名やホスト名を含む）は表に出さない
+function wge_mysql_code($e)
+{
+    if ($e instanceof PDOException && is_array($e->errorInfo) && isset($e->errorInfo[1]) && is_int($e->errorInfo[1]) && $e->errorInfo[1] > 0) {
+        return $e->errorInfo[1];
+    }
+    if (is_int($e->getCode()) && $e->getCode() > 0) {
+        return $e->getCode();
+    }
+    return preg_match('/\[(\d{4})\]/', (string)$e->getMessage(), $m) ? (int)$m[1] : 0;
+}
+
+// MySQL・MariaDB に接続して、WebGenEngine が使えるかを確かめる（mysql.md §4.1。MysqlDb::installCheck と同じ判定）。
+// 行に出すのはバージョン・照合順序・エラー番号・足りない権限・テーブル接頭辞だけで、ホスト名・データベース名・
+// ユーザー名・パスワード・サーバーの文は出さない。例外は 1 つも外に出さない
+function wge_check_mysql($in)
+{
+    $rows = array();
+    $g = 'MySQL・MariaDB の接続';
+    $drivers = class_exists('PDO') ? PDO::getAvailableDrivers() : array();
+    if (!in_array('mysql', $drivers, true)) {
+        wge_add($rows, $g, 'pdo_mysql', 'ng', '使えない', 'この PHP からは MySQL・MariaDB に接続できない。サーバーの管理画面で PHP の拡張機能を確かめる');
+        return $rows;
+    }
+    $problem = wge_mysql_problem($in);
+    if ($problem !== '') {
+        wge_add($rows, $g, '入力', 'ng', '確かめていない', $problem);
+        return $rows;
+    }
+    // 接続のあとの応答も待ちすぎない（PDO の ATTR_TIMEOUT は接続までの上限。受けて何も言わない相手には
+    // mysqlnd の読み込みの上限 86400 秒まで待つ）。この確かめのあいだだけ縛り、終わったら戻す
+    $readTimeout = function_exists('ini_get') ? ini_get('mysqlnd.net_read_timeout') : false;
+    if ($readTimeout !== false && function_exists('ini_set')) {
+        @ini_set('mysqlnd.net_read_timeout', '10');
+    }
+    $rows = wge_check_mysql_connect($rows, $g, $in);
+    if ($readTimeout !== false && function_exists('ini_set')) {
+        @ini_set('mysqlnd.net_read_timeout', (string)$readTimeout);
+    }
+    return $rows;
+}
+
+function wge_check_mysql_connect($rows, $g, $in)
+{
+    try {
+        $pdo = new PDO('mysql:host=' . $in['host'] . ';port=' . (int)$in['port'] . ';dbname=' . $in['name'] . ';charset=utf8mb4',
+            $in['user'], $in['password'], array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 5));
+    } catch (Throwable $e) {
+        $code = wge_mysql_code($e);
+        if (in_array($code, array(1044, 1045, 1698), true)) {
+            $words = array('ユーザー名かパスワードが違う', 'そのデータベースを使う権限が無い場合も同じ');
+        } elseif ($code === 1049) {
+            $words = array('データベースが無い', '管理画面に表示されるデータベース名を確かめる');
+        } elseif (in_array($code, array(2002, 2003, 2005, 2006, 2013), true)) {
+            $words = array('サーバーに届かない', 'ホスト名とポートを確かめる');
+        } else {
+            $words = array('接続できない', '');
+        }
+        wge_add($rows, $g, '接続', 'ng', $words[0] . ($code > 0 ? '（エラー ' . $code . '）' : ''), $words[1]);
+        return $rows;
+    }
+    wge_add($rows, $g, '接続', 'ok', '接続できた');
+    try {
+        wge_check_mysql_server($rows, $g, $pdo, $in['prefix']);
+    } catch (Throwable $e) {
+        $code = wge_mysql_code($e);
+        wge_add($rows, $g, '確認の途中', 'ng', '問い合わせが断られた' . ($code > 0 ? '（エラー ' . $code . '）' : ''), 'ユーザーの権限を確かめる');
+    }
+    return $rows;
+}
+
+function wge_check_mysql_server(&$rows, $g, $pdo, $prefix)
+{
+    // バージョン。MySQL 8.0.17 以上（utf8mb4_0900_bin がある）か MariaDB 10.5 以上（§7.1）
+    $said = (string)$pdo->query('SELECT VERSION()')->fetchColumn();
+    $mariaDb = stripos($said, 'mariadb') !== false;
+    $number = preg_match('/(\d+)\.(\d+)\.(\d+)/', $said, $m) ? (int)$m[1] . '.' . (int)$m[2] . '.' . (int)$m[3] : '0.0.0';
+    $label = ($mariaDb ? 'MariaDB ' : 'MySQL ') . $number;
+    if (version_compare($number, $mariaDb ? MIN_MARIADB_VERSION : MIN_MYSQL_VERSION, '<')) {
+        wge_add($rows, $g, 'バージョン', 'ng', $label, !$mariaDb && strpos($number, '5.') === 0
+            ? '最低 MySQL ' . MIN_MYSQL_VERSION . '。管理画面で MySQL 8 のデータベースを作る（ConoHa WING ではデータベースのマイグレーション）'
+            : '最低 MySQL ' . MIN_MYSQL_VERSION . ' か MariaDB ' . MIN_MARIADB_VERSION);
+        return;
+    }
+    wge_add($rows, $g, 'バージョン', 'ok', $label);
+
+    // 照合順序（§3.3）と InnoDB
+    $collation = $mariaDb ? MARIADB_COLLATION : MYSQL_COLLATION;
+    $there = $pdo->prepare('SELECT COUNT(*) FROM information_schema.COLLATIONS WHERE COLLATION_NAME = ?');
+    $there->execute(array($collation));
+    $hasCollation = (int)$there->fetchColumn() > 0;
+    wge_add($rows, $g, '照合順序', $hasCollation ? 'ok' : 'ng', $collation, $hasCollation ? '' : 'この照合順序が無い。サーバー会社に確かめる');
+    $innodb = strtoupper((string)$pdo->query("SELECT SUPPORT FROM information_schema.ENGINES WHERE ENGINE = 'InnoDB'")->fetchColumn());
+    $hasInnodb = in_array($innodb, array('YES', 'DEFAULT'), true);
+    wge_add($rows, $g, 'InnoDB', $hasInnodb ? 'ok' : 'ng', $hasInnodb ? '使える' : '使えない');
+    if (!$hasCollation || !$hasInnodb) {
+        return;
+    }
+
+    // テーブル接頭辞の表（§3.6）：利用者かページがあれば、ほかの WebGenEngine かもしれない
+    $ours = $pdo->prepare("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE ? ESCAPE '!'");
+    $ours->execute(array(str_replace('_', '!_', $prefix) . '%'));
+    $tables = array_map('strval', $ours->fetchAll(PDO::FETCH_COLUMN));
+    $inUse = false;
+    foreach (array('users', 'pages') as $table) {
+        if (in_array($prefix . $table, $tables, true) && (int)$pdo->query('SELECT COUNT(*) FROM `' . $prefix . $table . '`')->fetchColumn() > 0) {
+            $inUse = true;
+        }
+    }
+    if ($inUse) {
+        wge_add($rows, $g, 'テーブル接頭辞', 'warn', $prefix, 'この接頭辞の表に、利用者かページがある（ほかの WebGenEngine かもしれない）。インストーラーは止まる。別の接頭辞を使う');
+    } else {
+        wge_add($rows, $g, 'テーブル接頭辞', 'ok', $prefix, $tables ? 'この接頭辞の空の表がある（前の設置の残り。インストーラーはそのまま使う）' : '');
+    }
+
+    // 権限：使い捨ての表 2 つで、WebGenEngine の層が使うものを順に試す（MysqlDb::installCheck と同じ手順）
+    $one = '`' . $prefix . '_probe`';
+    $two = '`' . $prefix . '_probe2`';
+    $table = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=' . $collation;
+    $steps = array(
+        array('DROP', 'DROP TABLE IF EXISTS ' . $two . ', ' . $one),
+        array('CREATE', 'CREATE TABLE ' . $one . ' (id BIGINT NOT NULL PRIMARY KEY, note VARCHAR(255)) ' . $table),
+        array('REFERENCES', 'CREATE TABLE ' . $two . ' (id BIGINT NOT NULL PRIMARY KEY, up BIGINT, FOREIGN KEY (up) REFERENCES ' . $one . ' (id) ON DELETE CASCADE) ' . $table),
+        array('ALTER', 'ALTER TABLE ' . $one . ' ADD COLUMN more LONGTEXT'),
+        array('INDEX', 'CREATE INDEX probe_note ON ' . $one . ' (note)'),
+        array('INSERT', 'INSERT INTO ' . $one . " (id, note) VALUES (1, 'x')"),
+        array('UPDATE', 'UPDATE ' . $one . " SET note = 'y' WHERE id = 1"),
+        array('DELETE', 'DELETE FROM ' . $one),
+        array('DROP', 'DROP TABLE ' . $two . ', ' . $one),
+    );
+    foreach ($steps as $step) {
+        try {
+            $pdo->exec($step[1]);
+        } catch (Throwable $e) {
+            try {
+                $pdo->exec('DROP TABLE IF EXISTS ' . $two . ', ' . $one);
+            } catch (Throwable $ignored) {
+                // それもできない権限。下の行で知らせる
+            }
+            wge_add($rows, $g, '権限', 'ng', $step[0] . ' が無い', '管理画面で、このユーザーにデータベースのすべての権限を付与する');
+            return;
+        }
+    }
+    wge_add($rows, $g, '権限', 'ok', '表の作成・変更・削除・参照・索引・書き込み', '使い捨ての表（' . $prefix . '_probe）で試し、消した');
 }
 
 function wge_check_extensions(&$rows)
@@ -1160,11 +1357,17 @@ function wge_render_message_page($message, $linkBack)
     wge_page_end();
 }
 
-function wge_render_report_page()
+// $mysql: MySQL・MariaDB の接続の入力（画面のフォームから。null なら確かめない）
+function wge_render_report_page($mysql = null)
 {
     $started = microtime(true);
     $workFailed = wge_prepare_work_dir();
     $rows = wge_collect_server_checks($workFailed);
+    if ($mysql !== null) {
+        $rows = array_merge($rows, wge_check_mysql($mysql));
+    }
+    // フォームに戻す値（パスワードは戻さない）
+    $form = $mysql !== null ? $mysql : array('host' => 'localhost', 'port' => '3306', 'name' => '', 'user' => '', 'prefix' => 'wge_');
     $elapsed = round(microtime(true) - $started, 2);
 
     $counts = array('ng' => 0, 'warn' => 0);
@@ -1214,6 +1417,19 @@ function wge_render_report_page()
 <?php } ?>
 </tbody></table></div>
 <?php } ?>
+
+<h2 id="wge-mysql">MySQL・MariaDB の接続を確かめる</h2>
+<p class="muted">サーバーの管理画面で作成したデータベースに接続し、WebGenEngine が使えるか（バージョン・照合順序・InnoDB・テーブル接頭辞・権限）を確かめます。権限を確かめるため、テーブル接頭辞の付いた使い捨ての表（例: wge__probe）を作って、すぐに削除します。入力した内容は保存しません。結果の表と共有用の結果には、ホスト名・データベース名・ユーザー名・パスワードを入れません。</p>
+<form method="post" action="<?= wge_h($self) ?>#wge-mysql" class="mysql-form">
+  <input type="hidden" name="op" value="mysql"><input type="hidden" name="csrf" value="<?= wge_h($csrf) ?>">
+  <p><label>ホスト名<br><input type="text" name="host" value="<?= wge_h($form['host']) ?>" autocomplete="off" spellcheck="false"></label></p>
+  <p><label>ポート<br><input type="text" name="port" value="<?= wge_h($form['port']) ?>" inputmode="numeric" autocomplete="off"></label></p>
+  <p><label>データベース名<br><input type="text" name="name" value="<?= wge_h($form['name']) ?>" autocomplete="off" spellcheck="false"></label></p>
+  <p><label>ユーザー名<br><input type="text" name="user" value="<?= wge_h($form['user']) ?>" autocomplete="off" spellcheck="false"></label></p>
+  <p><label>パスワード<br><input type="password" name="password" autocomplete="off"></label></p>
+  <p><label>テーブル接頭辞<br><input type="text" name="prefix" value="<?= wge_h($form['prefix']) ?>" autocomplete="off" spellcheck="false"></label></p>
+  <p><button type="submit">接続を確かめる</button></p>
+</form>
 
 <h2>cron に登録するコマンド</h2>
 <p>サーバーの管理画面で、次のどれかを 5 分間隔で 1 件だけ登録します。「ある」と出たパスを使ってください。</p>
