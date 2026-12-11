@@ -91,7 +91,7 @@ export function openSaveDialog(ctx) {
     said.textContent = '';
     const name = nameInput.value.trim();
     if (!labelOk(label.value)) {
-      said.textContent = '共通パーツの名前を、1 行・40 文字以内で入力してください。';
+      said.textContent = '共通パーツの名前を、1 行・40 文字以内で入力してください。書字方向を変える文字や表示されない文字は使えません。';
       label.focus();
       return;
     }

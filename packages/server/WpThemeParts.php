@@ -543,7 +543,9 @@ final class WpThemeParts
                 $now['draft'] === $source => 'same',
                 default => 'replace',
             };
-            $confirm = $action === 'replace' && $now['state'] !== 'untouched';
+            // A part people make is made with its words (「共通パーツとして保存…」), so one there is never
+            // replaced without the admin saying so, even one never saved since (the review of E3b, L-2).
+            $confirm = $action === 'replace' && ($area === 'part' || $now['state'] !== 'untouched');
             $parts[] = $part + ['action' => $action, 'confirm' => $confirm];
             if ($action !== 'same') {
                 $writes[$id] = ['area' => $area, 'words' => self::wordsOf($area, $more['label'] ?? null), 'source' => $source, 'revision' => $now['revision'], 'confirm' => $confirm]
@@ -558,6 +560,27 @@ final class WpThemeParts
         foreach ($userParts as $p) {
             $plan('part', Site::PART_PREFIX . $p['name'], $p['source'], ['name' => $p['name'], 'label' => $p['label']]);
         }
+        // A layout naming a part this request's check refused is not written alone: it could not be
+        // published (part-missing) until someone made the part (the review of E3b, information).
+        $refusedParts = [];
+        foreach ($parts as $p) {
+            if ($p['area'] === 'part' && $p['action'] === 'refused') {
+                $refusedParts[$p['name']] = true;
+            }
+        }
+        foreach ($parts as &$p) {
+            if ($refusedParts === [] || !isset(self::LAYOUT_AREAS[$p['area']]) || !in_array($p['action'], ['create', 'replace'], true)) {
+                continue;
+            }
+            $named = array_values(array_filter($this->partNamesIn($writes[$p['id']]['source']), static fn (string $n): bool => isset($refusedParts[$n])));
+            if ($named !== []) {
+                unset($writes[$p['id']], $p['confirm']);
+                $p['action'] = 'refused';
+                $p['reason'] = 'part-refused';
+                $p['message'] = '共通パーツ（ソースでの名前：' . implode('・', $named) . '）を作成できないため、' . self::AREA_WORDS[$p['area']] . 'も作成できません。';
+            }
+        }
+        unset($p);
         foreach ($parts as &$p) {
             unset($p['now']['draft']);
         }
@@ -586,7 +609,7 @@ final class WpThemeParts
         }
         if ($area === 'part') {
             if (!Api::partLabelValid($label)) {
-                return ['invalid-label', '共通パーツの表示名は、1 行で 40 文字までにしてください。'];
+                return ['invalid-label', '共通パーツの表示名は、1 行で 40 文字までにしてください。書字方向を変える文字・表示されない文字・「」は使えません。'];
             }
             $why = $this->api->userPartRefusal($id);
             if ($why !== null) {
@@ -608,7 +631,10 @@ final class WpThemeParts
 
     /**
      * The components of a source (one that parses) not in SOURCE_COMPONENTS (with LAYOUT_COMPONENTS in
-     * a layout), each once, five at most.
+     * a layout), each once, five at most; and what the conversion never writes in those it does (the
+     * review of E3b, information): a slot (a page fills none of these), a picture other than the
+     * placeholder (WpContent::PLACEHOLDER, this site's), a name read aloud (aria-label) with words that
+     * turn or hide those around them (Plugins::wordsProblem).
      *
      * @return list<string>
      */
@@ -619,14 +645,43 @@ final class WpThemeParts
         $stack = [$this->format->parse($source)];
         while ($stack !== []) {
             $n = array_pop($stack);
-            if (!in_array($n->type, ['document', 'text', 'comment'], true) && !in_array($n->type, $allowed, true)) {
-                $out[$n->type] = true;
+            if (!in_array($n->type, ['document', 'text', 'comment'], true)) {
+                if (!in_array($n->type, $allowed, true)) {
+                    $out[$n->type] = true;
+                }
+                if (array_key_exists('slot', $n->props)) {
+                    $out[$n->type . ' の slot'] = true;
+                }
+                if ($n->type === 'Image' && ($n->props['src'] ?? null) !== WpContent::PLACEHOLDER) {
+                    $out['仮の写真でない Image'] = true;
+                }
+                $named = $n->props['aria-label'] ?? null;
+                if (is_string($named) && $named !== '' && Plugins::wordsProblem($named) !== null) {
+                    $out[$n->type . ' の aria-label'] = true;
+                }
             }
             foreach ($n->children ?? [] as $kid) {
                 $stack[] = $kid;
             }
         }
         return array_slice(array_keys($out), 0, 5);
+    }
+
+    /** The parts a source (one that parses) names (<Part name>), each once. @return list<string> */
+    private function partNamesIn(string $source): array
+    {
+        $out = [];
+        $stack = [$this->format->parse($source)];
+        while ($stack !== []) {
+            $n = array_pop($stack);
+            if ($n->type === 'Part' && is_string($n->props['name'] ?? null)) {
+                $out[$n->props['name']] = true;
+            }
+            foreach ($n->children ?? [] as $kid) {
+                $stack[] = $kid;
+            }
+        }
+        return array_keys($out);
     }
 
     // ------------------------------------------------------------ the import
