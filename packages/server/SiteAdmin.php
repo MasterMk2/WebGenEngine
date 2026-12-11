@@ -336,7 +336,9 @@ final class SiteAdmin
         }
         if ($input['dryRun'] ?? false) {
             [$refused, $affected] = $this->files()->lookTypes($input['types']);
-            return $refused ?? [200, ['ok' => true, 'affected' => $affected]];
+            // A first declaration: the pages of data- ids it would close, named (closedPages).
+            $closed = $this->files()->closedPages($input['types']);
+            return $refused ?? [200, ['ok' => true, 'affected' => $affected] + ($closed === null ? [] : ['dataPages' => $closed])];
         }
         return $this->locked(fn (): array => $this->files()->putTypes($input, $raw));
     }

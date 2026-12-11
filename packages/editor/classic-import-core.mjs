@@ -248,10 +248,11 @@ const jsonBytes = (v) => (v === null || v === undefined ? 0 : new TextEncoder().
  * import as it is, one file after another, each with the table of addresses, §7 D0, and Yoast SEO's
  * data, D1): { items: [{ name, bytes, forms }], extras: { links, yoast }, extraBytes, tooLarge: [names] }.
  * `forms` (wp-plugin-data.md D2c): Contact Form 7's forms as toImport makes them, sent only with the
- * files that name Contact Form 7 (mentionsCf7; null for the others). `limit` is the server's (GET
- * /api/import's limits.bytes), counted as it counts them: the file and what goes with it.
+ * files that name Contact Form 7 (mentionsCf7; null for the others). `acf` (D3c): the bytes of the
+ * "acf" sent with every file (acf-import-core.mjs acfBytes; 0 without ACF). `limit` is the server's
+ * (GET /api/import's limits.bytes), counted as it counts them: the file and what goes with it.
  */
-export function wxrSends(checked, limit, forms = null) {
+export function wxrSends(checked, limit, forms = null, acf = 0) {
   const extras = { links: checked.links ?? null, yoast: checked.plugins?.yoast ?? null };
   const extraBytes = jsonBytes(extras.links) + jsonBytes(extras.yoast);
   const sent = forms && forms.length > 0 ? forms : null;
@@ -259,9 +260,11 @@ export function wxrSends(checked, limit, forms = null) {
     const bytes = checked.files.get(name);
     return { name, bytes, forms: sent !== null && mentionsCf7(bytes) ? sent : null };
   });
-  const tooLarge = Number.isFinite(limit) ? items.filter((i) => i.bytes.length + extraBytes + formsBytes(i.forms) > limit).map((i) => i.name) : [];
-  return { items, extras, extraBytes, tooLarge };
+  return { items, extras, extraBytes, tooLarge: tooLargeOf(items, extraBytes, limit, acf) };
 }
+
+/** The files too large with what goes with each (`acf`: the bytes of the "acf" sent with every file). */
+export const tooLargeOf = (items, extraBytes, limit, acf = 0) => (Number.isFinite(limit) ? items.filter((i) => i.bytes.length + extraBytes + formsBytes(i.forms) + acf > limit).map((i) => i.name) : []);
 
 /** The WXR files checked before the import at most (each is sent once to check, and again to import). */
 export const CHECK_FILES = 20;
@@ -272,8 +275,11 @@ export const checkedItems = (sends) => ({ check: sends.items.slice(0, CHECK_FILE
 /** What the check says of the files it did not check. */
 export const restWords = (rest) => `ファイルが多いため、${CHECK_FILES + 1} 個目からの ${rest} 個は、事前チェックを省きました。インポートのときに作成します。`;
 
-/** The body of POST /api/import for one WXR file of the zip (its data in base64), with the forms when it names them. */
-export const wxrBody = (zipName, item, data, extras, dryRun) => ({ name: `${zipName} / ${item.name}`, data, dryRun, links: extras.links, yoast: extras.yoast, ...(item.forms ? { forms: item.forms } : {}) });
+/**
+ * The body of POST /api/import for one WXR file of the zip (its data in base64), with the forms when it
+ * names them and ACF's "acf" when there is one (acf-import-core.mjs: acfEmpty at the first check).
+ */
+export const wxrBody = (zipName, item, data, extras, dryRun, acf = null) => ({ name: `${zipName} / ${item.name}`, data, dryRun, links: extras.links, yoast: extras.yoast, ...(item.forms ? { forms: item.forms } : {}), ...(acf ? { acf } : {}) });
 
 /**
  * The WXR files' checks (or imports) taken together: how many posts and pages are made, whether there
@@ -761,16 +767,16 @@ export function frontPageWords(front, done = false) {
   return `${done ? `このサイトのトップページにはすでに内容があったため、WordPress のトップページの本文は、ページ「${front.title}」に作成しました。` : `このサイトのトップページにはすでに内容があるため、WordPress のトップページの本文は、ページ「${front.title}」に作成します。`}トップページに使うには、エディタでページ「${front.title}」の「ソース」を開いて内容をコピーし、トップページの「ソース」に貼り付けてください。`;
 }
 
-/** The major plugins' data in the export, as one line each (Contact Form 7 and ACF come in a later version). */
+/** The major plugins' data in the export, as one line each (Contact Form 7 and ACF: sections of their own). */
 export function pluginLines(checked) {
   const p = checked.plugins ?? {};
   const lines = [];
   if (p.yoast) lines.push(`Yoast SEO のデータ（記事・ページ ${p.yoast.posts.length} 件）は、記事とページのインポートで使います（説明文を各ページの説明文に入れます。検索結果用のタイトルは報告だけです）。`);
-  // (Contact Form 7's forms have a section of their own below: cf7-import-core.mjs, D2c.)
-  if (p.acf) lines.push(`ACF のフィールドグループ（${p.acf.groups.length} 個）は、次の版で対応します。`);
+  // (Contact Form 7's forms and ACF's fields have sections of their own below: cf7-import-core.mjs,
+  // D2c; acf-import-core.mjs, D3c.)
   const refused = (checked.refused ?? []).filter((r) => r.name.startsWith('plugins/'));
   for (const r of refused) lines.push(r.why);
-  if (lines.length === 0 && !p.cf7) lines.push('主要プラグイン（Yoast SEO・Contact Form 7・ACF）のデータはありません。');
+  if (lines.length === 0 && !p.cf7 && !p.acf) lines.push('主要プラグイン（Yoast SEO・Contact Form 7・ACF）のデータはありません。');
   return lines;
 }
 

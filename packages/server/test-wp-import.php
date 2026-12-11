@@ -253,8 +253,11 @@ check(str_contains(WpContent::autop("<pre>a\n\nb</pre>\n\n文"), "<pre>a\n\nb</p
 $core = (string) file_get_contents($packages . '/editor/import-core.mjs');
 preg_match('/export const KIND_LABELS = \{(.*?)\n\};/s', $core, $m);
 preg_match_all("/^\s*'?([a-z0-9-]+)'?:/m", $m[1] ?? '', $labelled);
-// (Contact Form 7's notes too, since the screen of the migration plugin's zip shows them: D2c.)
-$unlabelled = array_diff([...array_keys(WpContent::MESSAGES), ...array_keys(WpImport::MESSAGES), ...array_keys(WpContent::FORM_MESSAGES)], $labelled[1]);
+// (Contact Form 7's notes too, since the screen of the migration plugin's zip shows them: D2c; and the
+// notes of ACF's tables on the posts and pages, ImportData's acf-…: D3c.)
+$acfNotes3 = array_values(array_filter(array_keys(ImportData::MESSAGES), static fn (string $k): bool => str_starts_with($k, 'acf-')));
+$unlabelled = array_diff([...array_keys(WpContent::MESSAGES), ...array_keys(WpImport::MESSAGES), ...array_keys(WpContent::FORM_MESSAGES), ...$acfNotes3], $labelled[1]);
+check(count($acfNotes3) === 4, 'the notes of ACF\'s tables: ' . json_encode($acfNotes3));
 check(($m[1] ?? '') !== '' && $unlabelled === [], 'every kind of note has a label on the screen: missing ' . json_encode(array_values($unlabelled)));
 check(WpImport::pageIdFor('company/history/index.html', []) === 'company-history-index' && WpImport::pageIdFor('index.html', []) === 'top' && WpImport::pageIdFor('part-x/index.html', []) === 'page-part-x-index' && WpImport::pageIdFor('about.html', ['about' => true, 'about-2' => true]) === 'about-3', 'page ids as the editor\'s pageIdFor makes them');
 
@@ -2155,8 +2158,18 @@ $acf25 = $shared25['acf'];
 // The shared cases (values.json), as the core's convertValue gives them; those kept serialized read
 // from their stored form too, as the import reads a postmeta value (PhpSerialized::readMeta).
 $wrong25 = [];
+// A case "escaped": its raw's and value's \uXXXX read as those characters (values.json's about).
+$unescaped25 = static function (mixed $v) use (&$unescaped25): mixed {
+    if (is_string($v)) {
+        return (string) preg_replace_callback('/\\\\u([0-9a-fA-F]{4})/', static fn (array $m): string => mb_chr((int) hexdec($m[1]), 'UTF-8'), $v);
+    }
+    return is_array($v) ? array_map($unescaped25, $v) : $v;
+};
 foreach ($values25['cases'] as $c) {
     $spec = is_string($c['spec']) ? $values25['specs'][$c['spec']] : $c['spec'];
+    if (($c['escaped'] ?? false) === true) {
+        [$c['raw'], $c['value']] = [$unescaped25($c['raw']), $unescaped25($c['value'])];
+    }
     $want = ['value' => $c['value'], 'notes' => $c['notes']];
     $got = $hasAcf25 ? AcfValue::convert($spec, $c['raw'], $values25['ctx']) : null;
     if ($got !== $want) {
@@ -2170,7 +2183,7 @@ foreach ($values25['cases'] as $c) {
         }
     }
 }
-check(count($values25['cases']) === 77 && $wrong25 === [], 'values.json: the 77 cases as the core converts them (those stored, read from their serialized form too): ' . json_encode(array_slice($wrong25, 0, 4), JSON_UNESCAPED_UNICODE));
+check(count($values25['cases']) === 80 && $wrong25 === [], 'values.json: the 80 cases as the core converts them (those stored, read from their serialized form too): ' . json_encode(array_slice($wrong25, 0, 4), JSON_UNESCAPED_UNICODE));
 $floats25 = $hasAcf25 ? [AcfValue::convert($values25['specs']['product.in_stock'], PhpSerialized::readMeta('d:1;')['value'])['value'], AcfValue::convert($values25['specs']['product.rating'], PhpSerialized::readMeta('d:-0;')['value'])['value'], AcfValue::convert($values25['specs']['product.price'], PhpSerialized::readMeta('d:5;')['value'])['value']] : null;
 check($floats25 === ['あり', '0', 5], 'floats read from d: as the core reads the numbers JSON gives it: ' . json_encode($floats25, JSON_UNESCAPED_UNICODE));
 
