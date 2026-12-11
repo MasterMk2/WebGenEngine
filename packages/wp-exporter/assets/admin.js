@@ -83,6 +83,26 @@ const WHERE = {
   login: new URL('./', config.ajax).pathname.replace(/wp-admin\/$/, 'wp-login.php'),
 };
 const metaOf = Document.prototype.querySelector;
+const headOf = Object.getOwnPropertyDescriptor(Document.prototype, 'head').get;
+const bodyOf = Object.getOwnPropertyDescriptor(Document.prototype, 'body').get;
+const parentOf = Object.getOwnPropertyDescriptor(Node.prototype, 'parentNode').get;
+const containsOf = Node.prototype.contains;
+const HEX = /^[0-9a-f]{16,64}$/;
+
+/**
+ * Whether the server wrote the page in measuring, from its head to its end: its two metas carry the
+ * values this screen was given with the frame (a meta a post or a script wrote cannot know them), the
+ * first in the head, the second in the body. Read with this window's own functions.
+ */
+function writtenInMeasuring(doc, given) {
+  if (!HEX.test(String(given.head ?? '')) || !HEX.test(String(given.end ?? ''))) return false;
+  const start = metaOf.call(doc, `meta[name="wge-measure"][content="${given.head}"]`);
+  const end = metaOf.call(doc, `meta[name="wge-measure-end"][content="${given.end}"]`);
+  const head = headOf.call(doc);
+  const body = bodyOf.call(doc);
+  return start !== null && end !== null && head !== null && body !== null
+    && parentOf.call(start) === head && containsOf.call(body, end);
+}
 
 /** Asks the server to remove the job, even when this page is going away. */
 function cancelJob() {
@@ -105,11 +125,11 @@ function cancelJob() {
  */
 async function measureOne(target) {
   const given = await post({ do: 'frame', job, page: target.page });
-  return measureAt(target, given.url);
+  return measureAt(target, given);
 }
 
-/** One page measured at one width, at the frame's address. */
-function measureAt(target, address) {
+/** One page measured at one width, in the frame given (its address, its metas' values). */
+function measureAt(target, given) {
   return new Promise((resolve) => {
     const frame = document.createElement('iframe');
     frame.title = `${PAGE_NAMES[target.page]}（${target.width}px）`;
@@ -139,8 +159,8 @@ function measureAt(target, address) {
         return;
       }
       // A page the server did not write in measuring from its head to its end (a refusal; a page whose
-      // user another plugin set on the way): not measured.
-      if (metaOf.call(doc, 'meta[name="wge-measure"]') === null || metaOf.call(doc, 'meta[name="wge-measure-end"]') === null) {
+      // user another plugin set on the way, even with metas a post carries): not measured.
+      if (!writtenInMeasuring(doc, given)) {
         done({ failed: 'error' });
         return;
       }
@@ -155,7 +175,7 @@ function measureAt(target, address) {
         done({ failed: 'error' });
       }
     }, { once: true });
-    frame.src = address;
+    frame.src = given.url;
     frames.replaceChildren(frame);
   });
 }
