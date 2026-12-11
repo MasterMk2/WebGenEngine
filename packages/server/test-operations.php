@@ -389,6 +389,40 @@ $thing = $twice('data', ['site' => new Site('合成の祭', $schema), 'data' => 
 }, 'data-event-a', 0);
 check($thing['by hand'][0] === 200 && $thing['at its time'][0] === 200 && str_contains($thing['at its time'][1]['list.html'] ?? '', '合成の企画') && $thing['by hand'][1] === $thing['at its time'][1], 'a thing of a data type published at its time: the pages listing it are the ones publishing writes');
 
+// A thing scheduled from its own form (operations.md §2.3), the ways a page goes: cron publishes the
+// version scheduled and writes the page with its type's list again; while cron has stopped, the
+// editor's ping does.
+$clock = $noon;
+$thingData = $tmp . '/thing-data';
+mkdir($thingData, 0775, true);
+$thingSite = $tmp . '/thing-site';
+$thdb = TestDb::open('sqlite:' . $thingData . '/wge.sqlite');
+$thcron = new Cron($thdb, $thingData, $now);
+$thapi = new Api($thdb, $thingSite, $format, $renderer, $now, siteUrl: 'https://site.example/', site: new Site('合成の祭', $schema), data: $events, schedules: new Schedules($thdb), cron: $thcron);
+$listOf = static fn (): string => (string) @file_get_contents($thingSite . '/list.html');
+$call($thapi, 'POST', '/api/pages/list/load', ['initialSource' => "<Section>\n  <Collection type=\"event\" />\n</Section>\n", 'meta' => ['title' => '企画', 'path' => 'list.html']]);
+$call($thapi, 'POST', '/api/pages/list/publish', ['revision' => 0]);
+$call($thapi, 'POST', '/api/pages/data-event-a/load', ['initialSource' => '{"v": 1, "fields": {"name": "予約した企画"}}', 'create' => true]);
+[$status] = $call($thapi, 'POST', '/api/pages/data-event-a/schedule', ['revision' => 0, 'at' => '2026-12-03T10:00']);
+$call($thapi, 'POST', '/api/pages/data-event-a/draft', ['source' => '{"v": 1, "fields": {"name": "予約のあとの企画"}}', 'baseRevision' => 0]);
+[, $listed] = $call($thapi, 'GET', '/api/schedules');
+check($status === 200 && ($listed['schedules'][0]['id'] ?? null) === 'data-event-a' && ($listed['schedules'][0]['local'] ?? null) === '2026-12-03T10:00' && ($listed['schedules'][0]['newer'] ?? null) === true, 'a thing is scheduled as a page is, in the site\'s time; a draft saved after it is newer: ' . json_encode($listed['schedules'] ?? null));
+check(($thcron->run($thapi)['published'] ?? null) === [] && !str_contains($listOf(), '予約した企画'), 'before its time, cron leaves the list without it');
+$clock = $tenAm + 60_000;
+$report = $thcron->run($thapi);
+check(($report['published'][0]['id'] ?? null) === 'data-event-a' && ($report['published'][0]['ok'] ?? null) === true && str_contains($listOf(), '予約した企画') && !str_contains($listOf(), '予約のあとの企画'), 'at its time cron publishes the version scheduled, and the page with its type\'s list is written again: ' . json_encode($report['published'] ?? null));
+[, $state] = $call($thapi, 'POST', '/api/pages/data-event-a/load', ['initialSource' => '{"v": 1, "fields": {}}']);
+check(($state['draft']['revision'] ?? null) === 1 && str_contains($state['draft']['source'] ?? '', '予約のあとの企画') && ($state['published']['revision'] ?? null) === 0 && ($state['unpublishedChanges'] ?? null) === true, 'the thing\'s newer draft stays a draft: ' . json_encode([$state['reason'] ?? null, $state['draft']['revision'] ?? null, $state['published'] ?? null], JSON_UNESCAPED_UNICODE));
+$call($thapi, 'POST', '/api/pages/data-event-c/load', ['initialSource' => '{"v": 1, "fields": {"name": "遅れた企画"}}', 'create' => true]);
+$call($thapi, 'POST', '/api/pages/data-event-c/schedule', ['revision' => 0, 'at' => '2026-12-03T10:05']);
+$clock = $tenAm + 6 * 60_000;
+$call($thapi, 'GET', '/api/ping');
+check(!str_contains($listOf(), '遅れた企画'), 'cron ran five minutes ago: the ping leaves the thing to cron');
+$clock += Cron::STALE_MS + 60_000;
+[$status] = $call($thapi, 'GET', '/api/ping');
+[, $listed] = $call($thapi, 'GET', '/api/schedules');
+check($status === 200 && str_contains($listOf(), '遅れた企画') && str_contains($listOf(), '予約した企画') && ($listed['schedules'] ?? null) === [], 'cron stopped over fifteen minutes ago: the editor\'s ping publishes the thing, and its list is written again');
+
 // A site's page over a file WGE did not write: refused when scheduled, and failed at its time if one
 // appears meanwhile (kept, with why).
 $clock = $noon;
@@ -467,6 +501,38 @@ check($status === 200, 'an editor can');
 $as('editor', 'POST', '/api/pages/20261201-cccc/unschedule', []);
 [$status] = $as('writer', 'POST', '/api/pages/20261201-cccc/meta', ['title' => '書き手の題名', 'date' => '2026-12-01']);
 check($status === 200, 'once cancelled, a draft\'s title is the writer\'s again');
+
+// A thing of a data type at the gate (its form's 「日時を指定して公開」, operations.md §2.3): scheduling
+// and cancelling are the editors' (publish), as a page's; a writer sees its time and goes on writing
+// its draft, which does not change what was scheduled.
+$tgdb = TestDb::open('sqlite::memory:');
+$tgaccounts = new Accounts($tgdb, $now, hashOptions: ['cost' => 4]);
+foreach (['editor', 'writer'] as $role) {
+    $tgaccounts->addUser($role, $role, "{$role}-password-1");
+}
+$tgapi = new Api($tgdb, $tmp . '/gate-things', $format, $renderer, $now, hosts: ['127.0.0.1:8770'], site: new Site('合成の祭', $schema), data: $events, schedules: new Schedules($tgdb));
+$tggate = new Standalone($tgaccounts, $tgapi, $tgdb, $packages, $tmp . '/gate-things', ['http://127.0.0.1:8770'], null, $now);
+$tgcookies = [];
+foreach (['editor', 'writer'] as $role) {
+    [, $h] = $tggate->handle('POST', '/api/login', json_encode(['name' => $role, 'password' => "{$role}-password-1"]), $json + ['host' => '127.0.0.1:8770']);
+    preg_match('/^wge-session=([^;]*)/', $h['Set-Cookie'], $m);
+    $tgcookies[$role] = $m[1];
+}
+$tgas = static function (string $role, string $method, string $target, ?array $body = null) use ($tggate, $json, &$tgcookies): array {
+    [$status, , $out] = $tggate->handle($method, $target, $body === null ? '' : json_encode($body), $json + ['host' => '127.0.0.1:8770', 'cookie' => 'wge-session=' . $tgcookies[$role]]);
+    return [$status, json_decode($out, true)];
+};
+$tgas('editor', 'POST', '/api/pages/data-event-w/load', ['initialSource' => '{"v": 1, "fields": {"name": "書き手の企画"}}', 'create' => true]);
+[$wStatus, $wReply] = $tgas('writer', 'POST', '/api/pages/data-event-w/schedule', ['revision' => 0, 'at' => '2026-12-03T10:00']);
+[$eStatus] = $tgas('editor', 'POST', '/api/pages/data-event-w/schedule', ['revision' => 0, 'at' => '2026-12-03T10:00']);
+check($wStatus === 403 && ($wReply['need'] ?? null) === 'publish' && $eStatus === 200, 'a thing is scheduled by an editor, not by a writer (403 needing publish)');
+[$status, $listed] = $tgas('writer', 'GET', '/api/schedules');
+[$saved] = $tgas('writer', 'POST', '/api/pages/data-event-w/draft', ['source' => '{"v": 1, "fields": {"name": "書き手の企画・続き"}}', 'baseRevision' => 0]);
+[, $after] = $tgas('writer', 'GET', '/api/schedules');
+check($status === 200 && ($listed['schedules'][0]['id'] ?? null) === 'data-event-w' && $saved === 200 && ($after['schedules'][0]['revision'] ?? null) === 0 && ($after['schedules'][0]['newer'] ?? null) === true, 'a writer sees its time, and may go on with its draft: the version scheduled stays');
+[$wStatus, $wReply] = $tgas('writer', 'POST', '/api/pages/data-event-w/unschedule', []);
+[$eStatus] = $tgas('editor', 'POST', '/api/pages/data-event-w/unschedule', []);
+check($wStatus === 403 && ($wReply['need'] ?? null) === 'publish' && $eStatus === 200, 'and cancelled by an editor, not by a writer');
 
 // ------------------------------------------------- part 6: the entries' --cron
 
