@@ -37,6 +37,8 @@ const MIN_MARIADB_VERSION = '10.5.0';
 const MYSQL_COLLATION = 'utf8mb4_0900_bin';
 const MARIADB_COLLATION = 'utf8mb4_nopad_bin';
 const MYSQL_PREFIX = '/^[a-z][a-z0-9]{0,11}_$/D';
+// 版の更新の確かめが使う使い捨ての前置きの頭（MysqlDb::THROWAWAY_STEM）。サイトの前置きには使えない
+const MYSQL_THROWAWAY_STEM = 'wgck';
 const COOKIE_NAME = 'wge_diag';
 // テスト用の PHP ファイルが実行されたときだけ応答に出る文字列。そのファイルのソースには、この形では現れない。
 const PROBE_MARKER = 'WGE-PROBE-EXECUTED-42';
@@ -571,6 +573,9 @@ function wge_mysql_problem($in)
     if (!preg_match(MYSQL_PREFIX, $in['prefix'])) {
         return 'テーブル接頭辞は、英小文字で始まる英小文字と数字（12 文字まで）のあとに「_」（例: wge_）';
     }
+    if (strpos($in['prefix'], MYSQL_THROWAWAY_STEM) === 0) {
+        return 'テーブル接頭辞は「' . MYSQL_THROWAWAY_STEM . '」で始まらないもの（版の更新の確かめが使う使い捨ての名前）';
+    }
     return '';
 }
 
@@ -584,7 +589,15 @@ function wge_mysql_code($e)
     if (is_int($e->getCode()) && $e->getCode() > 0) {
         return $e->getCode();
     }
-    return preg_match('/(?:\[|error: )(\d{4})\b/', (string)$e->getMessage(), $m) ? (int)$m[1] : 0;
+    if (!preg_match('/(?<!SQLSTATE)\[(\d{4,5})\]|SQLSTATE\[[0-9A-Z]{5}\]: [^:\n]*: (\d{4,5})\b|refused it \(error (\d{4,5})\)/', (string)$e->getMessage(), $m)) {
+        return 0;
+    }
+    foreach (array(1, 2, 3) as $group) {
+        if (isset($m[$group]) && $m[$group] !== '') {
+            return (int)$m[$group];
+        }
+    }
+    return 0;
 }
 
 // MySQL・MariaDB に接続して、WebGenEngine が使えるかを確かめる（mysql.md §4.1。MysqlDb::installCheck と同じ判定）。

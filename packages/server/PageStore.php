@@ -660,7 +660,10 @@ final class Db
      */
     public static function open(string $dataDir, mixed $database = null, ?int $busyMs = self::BUSY_MS): PDO
     {
-        $problem = self::databaseProblem($database);
+        // settings.php's database; or, for an update's self-check, the same with a throwaway prefix in
+        // place of the site's (MysqlDb::THROWAWAY), which settings.php itself never has (databaseProblem).
+        $throwaway = is_array($database) && is_string($database['prefix'] ?? null) && preg_match(MysqlDb::THROWAWAY, $database['prefix']) === 1;
+        $problem = $database === null ? null : MysqlDb::problem($database, $throwaway);
         if ($problem !== null) {
             throw new \InvalidArgumentException($problem);
         }
@@ -679,5 +682,21 @@ final class Db
     public static function databaseProblem(mixed $database): ?string
     {
         return $database === null ? null : MysqlDb::problem($database);
+    }
+
+    /**
+     * An error's words as a record may keep them (cron's report, an update's history, an import's or
+     * export's reason; the review of the MySQL layer, low 6): MySQL's or MariaDB's by its number
+     * alone, since their words name the user and the host (MysqlDb::errorNumberIn, read only where
+     * MysqlDb is loaded, the only place such an error comes from); others (SQLite's) as they are, but
+     * for a user and a host in them.
+     */
+    public static function errorShown(string $words): string
+    {
+        $number = class_exists(MysqlDb::class, false) ? MysqlDb::errorNumberIn($words) : 0;
+        if ($number >= 1000) {
+            return 'the database refused it (error ' . $number . ')';
+        }
+        return mb_scrub((string) preg_replace("/'[^'\\n]*'@'[^'\\n]*'/", "'…'@'…'", $words), 'UTF-8');
     }
 }

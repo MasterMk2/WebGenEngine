@@ -744,7 +744,7 @@ final class Backups
             self::writeJson($inner . '/' . self::MANIFEST, ['wge' => 1, 'format' => 'jsonl', 'kind' => 'export', 'at' => (int) floor(microtime(true) * 1000), 'tables' => $rows['tables'], 'sha256' => $rows['sha256']]);
             return ['ok' => true, 'tables' => $rows['tables'], 'folder' => $inner];
         } catch (\Throwable $e) {
-            return ['ok' => false, 'failed' => true, 'reason' => 'not written whole (' . self::firstLine($e) . '); take away ' . $folder . ' and try again'];
+            return ['ok' => false, 'failed' => true, 'reason' => 'not written whole (' . Db::errorShown(self::firstLine($e)) . '); take away ' . $folder . ' and try again'];
         } finally {
             umask($umask);
         }
@@ -796,7 +796,8 @@ final class Backups
         } catch (\DomainException $e) {
             return ['ok' => false, 'reason' => 'nothing put in; ' . $e->getMessage()];
         } catch (\Throwable $e) {
-            return ['ok' => false, 'failed' => true, 'reason' => 'nothing put in; the database refused it (' . self::firstLine($e) . ')'];
+            // A server's error by its number alone (Db::errorShown: its words name the user and the host).
+            return ['ok' => false, 'failed' => true, 'reason' => 'nothing put in; the database refused it (' . Db::errorShown(self::firstLine($e)) . ')'];
         }
     }
 

@@ -219,7 +219,7 @@ foreach ($errors as $what => [$error, $number]) {
 }
 check($numbers === ['a connection\'s' => [2002, 2002, 2002], 'the driver\'s' => [1205, 1205, 1205], 'a statement\'s' => [2006, 2006, 2006], 'none' => [0, 0, 0]], 'the error\'s number, one way: ' . json_encode($numbers));
 $numberSource = (string) file_get_contents(__DIR__ . '/MysqlDb.php');
-check(substr_count($numberSource, '\d{4}') === 1, 'MysqlDb.php reads an error\'s number out of its words in one place (errorNumberIn)');
+check(substr_count($numberSource, '\d{4') === 3 && substr_count($numberSource, 'preg_match(\'/(?<!SQLSTATE)') === 1, 'MysqlDb.php reads an error\'s number out of its words in one place (errorNumberIn, its three forms in one pattern)');
 
 // The independent review of the layer (2026-12-12; low 1 to 7, its PoC rewrite-cases.php): the layer's
 // edges, without a server.
