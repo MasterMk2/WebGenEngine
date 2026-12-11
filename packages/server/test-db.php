@@ -234,6 +234,16 @@ $edge = static function (string $sql): string {
 check($edge('SELECT pages.id FROM pages, page_meta WHERE pages.id = page_meta.id') === 'SELECT pfx_pages.id FROM pfx_pages, pfx_page_meta WHERE pfx_pages.id = pfx_page_meta.id'
     && $edge('SELECT p.id FROM pages p, page_meta AS m, terms WHERE p.id = m.id') === 'SELECT p.id FROM pfx_pages p, pfx_page_meta AS m, pfx_terms WHERE p.id = m.id'
     && $edge('SELECT id FROM pages WHERE id IN (1, 2) ORDER BY id, at') === 'SELECT id FROM pfx_pages WHERE id IN (1, 2) ORDER BY id, at', 'low 1: a FROM of tables by commas: each prefixed (and no list after it taken for tables): ' . $edge('SELECT pages.id FROM pages, page_meta WHERE pages.id = page_meta.id'));
+// … and a comma of a FROM's list the reading does not follow (after a subquery, a schema's name, a
+// join) refused, never sent with the table after it unprefixed.
+$notFollowed = array_filter([
+    'SELECT x.id FROM (SELECT id FROM pages) AS x, page_meta',
+    'SELECT 1 FROM information_schema.TABLES, pages',
+    'SELECT 1 FROM pages JOIN page_meta ON pages.id = page_meta.id, terms',
+    'SELECT 1 FROM pages p JOIN page_meta m USING (id), terms t',
+], static fn (string $sql): bool => $edge($sql) !== 'refused');
+check($notFollowed === [] && $edge('SELECT 1 FROM pages LEFT JOIN page_meta ON (pages.id = page_meta.id AND page_meta.k IN (1, 2)) WHERE pages.a IN (3, 4) GROUP BY a, b ORDER BY a, b LIMIT 1, 2') !== 'refused'
+    && $edge('UPDATE pages, page_meta SET pages.a = 1, page_meta.b = 2') === 'UPDATE pfx_pages, pfx_page_meta SET pfx_pages.a = 1, pfx_page_meta.b = 2', 'low 1: a comma the reading does not follow is refused; the lists of IN, GROUP, ORDER, LIMIT and SET are not FROM\'s: ' . json_encode(array_map($edge, array_values($notFollowed))));
 // 2. Strings read as MySQL will read them: a backslash is a character there too (NO_BACKSLASH_ESCAPES),
 //    as in SQLite and in the layer's own reading ('' alone escapes a quote).
 check(str_contains(MysqlSql::SQL_MODE, 'NO_BACKSLASH_ESCAPES') && $edge("SELECT id FROM pages WHERE id = 'x\\' AND id IN (SELECT id FROM deleted_pages)") === "SELECT id FROM pfx_pages WHERE id = 'x\\' AND id IN (SELECT id FROM pfx_deleted_pages)", 'low 2: MySQL reads a backslash in a string as SQLite and the layer do (NO_BACKSLASH_ESCAPES in the session\'s sql_mode)');
@@ -261,6 +271,9 @@ check($shown("SQLSTATE[HY000] [1045] Access denied for user 'wge_user'@'db.examp
 // serverWouldNot): said once, its number still read.
 $reason = 'nothing put in; the database refused it (' . $shown('SQLSTATE[HY000] [1040] Too many connections') . ')';
 check($reason === 'nothing put in; the database refused it (database server error 1040)' && MysqlDb::errorNumberIn($reason) === 1040, 'low 6: an import\'s reason says the server\'s error once, and its number is still read: ' . $reason);
+// A line of no number that names the host (PHP's warning as mysqlnd connects, in a self-check's output): the host left out.
+$warning = $shown('PHP Warning:  PDO::__construct(): php_network_getaddresses: getaddrinfo for db.example.com failed: Name or service not known in …/MysqlDb.php on line 9');
+check(!str_contains($warning, 'db.example.com') && str_contains($warning, 'getaddrinfo'), 'low 6: a warning naming the host as it is looked up says it no more: ' . $warning);
 // … and every record an error's words go into says them so: cron's report (the update's, the rewrite's,
 // publishing's and the backups'), an import's or export's reason.
 $recorded = [
@@ -273,6 +286,10 @@ $notSo = array_keys(array_filter($recorded, static fn (string $line, string $fil
 check($notSo === [] && !str_contains((string) file_get_contents(__DIR__ . '/Cron.php'), "'backups: ' . \$e->getMessage()") && !str_contains((string) file_get_contents(__DIR__ . '/Backups.php'), "' . self::firstLine(\$e) . '"), 'low 6: the records take an error\'s words through Db::errorShown: ' . json_encode($notSo));
 // 7. A prefix of the throwaway ones' form (wgck…, an update's self-check) is never the site's own.
 check(is_string(MysqlDb::problem(['prefix' => 'wgck_'] + $good)) && is_string(MysqlDb::problem(['prefix' => 'wgck0123abcd_'] + $good)) && MysqlDb::problem(['prefix' => 'wgc_'] + $good) === null, 'low 7: a site\'s prefix starting as the self-check\'s throwaway ones (wgck) is refused');
+// settings.php's, as the entry checks it (before a self-check puts its throwaway prefix in): one of the
+// throwaway form refused too; that form taken only when the self-check opens its own (MysqlDb, Db::open).
+check(is_string(Db::databaseProblem(['prefix' => 'wgck0123abcd_'] + $good)) && MysqlDb::problem(['prefix' => 'wgck0123abcd_'] + $good, true) === null && is_string(MysqlDb::problem(['prefix' => 'wgck_'] + $good, true))
+    && str_contains((string) file_get_contents(__DIR__ . '/standalone-entry.php'), '$databaseProblem = Db::databaseProblem($siteDatabase)'), 'low 7: settings.php\'s prefix of the throwaway form refused as the entry checks it; that form only for the self-check\'s own');
 foreach ([
     'not an array' => 'mysql://example',
     'a key it does not know' => $good + ['charset' => 'utf8'],
@@ -909,8 +926,19 @@ if (!is_string($given) || $given === '') {
     $backslash = thrown(static fn () => $db->query("SELECT 'x\\' AS v")->fetchColumn());
     $odd = "a'b\\c\\";
     check($backslash === null && $db->query("SELECT 'x\\' AS v")->fetchColumn() === 'x\\' && $db->quote($odd) === "'a''b\\c\\'" && $db->query('SELECT ' . $db->quote($odd) . ' AS v')->fetchColumn() === $odd, 'low 2: a backslash is a character in a string, as in SQLite; quote() doubles the quote: ' . json_encode([$backslash, $db->quote($odd)]));
-    // LIKE with no ESCAPE has no escape, as SQLite's: "a\b" matches itself (with "\" as the escape it would not).
-    check((int) $db->query("SELECT 'a\\b' LIKE 'a\\b' AS v")->fetchColumn() === 1, 'low 2: LIKE has no escape but the one ESCAPE names, as in SQLite');
+    // LIKE with no ESCAPE has no escape, as SQLite's: "a\_b" is four characters to match, "a_b" not one
+    // of them (with "\" as the escape, "\_" would be the "_" and it would match).
+    check((int) $db->query("SELECT 'a_b' LIKE 'a\\_b' AS v")->fetchColumn() === 0 && (int) $db->query("SELECT 'a\\_b' LIKE 'a\\_b' AS v")->fetchColumn() === 1, 'low 2: LIKE has no escape but the one ESCAPE names, as in SQLite');
+    // Connecting to a host that cannot be looked up: no PHP warning (mysqlnd's names the host); the
+    // error's number in what is thrown (low 6).
+    $warned = [];
+    set_error_handler(static function (int $level, string $message) use (&$warned): bool {
+        $warned[] = $message;
+        return true;
+    });
+    $unknownSaid = thrown(static fn () => new MysqlDb(['host' => 'wge-no-such-host.invalid'] + $settings, 3));
+    restore_error_handler();
+    check($unknownSaid !== null && $warned === [] && MysqlDb::errorNumberIn($unknownSaid) >= 2000 && !str_contains(Db::errorShown($unknownSaid), 'wge-no-such-host'), 'low 6: a host that cannot be looked up: no warning naming it, the number thrown: ' . json_encode([$warned, Db::errorShown((string) $unknownSaid)]));
     $opened = (new \ReflectionMethod(MysqlDb::class, 'options'))->invoke(null, $settings);
     check(($opened[PDO::MYSQL_ATTR_MULTI_STATEMENTS] ?? null) === false && ($opened[PDO::ATTR_TIMEOUT] ?? null) === MysqlDb::CONNECT_SECONDS, 'low 3, 4: the connection takes one statement a string, and connecting is bounded');
     $silentPort = (static function (): int {

@@ -1613,7 +1613,7 @@ check(!str_contains($updatesSource, '(?:\[|error: )') && str_contains($updatesSo
 // What a version's check says goes into the history: a server's error by its number alone, never
 // its words (they name the user and the host; the review of the layer, low 6).
 [$s21, $zip21] = repack($fx, '0.1.21', static function (array $files): array {
-    $files['program/packages/server/standalone-entry.php'] = str_replace("if (\$check !== null) {\n", "if (\$check !== null) {\n    fwrite(STDERR, \"PHP Fatal error:  Uncaught PDOException: SQLSTATE[42000]: Syntax error or access violation: 1142 SELECT command denied to user 'wge_user'@'db.example.com' for table 'wge_pages'\\n\");\n    exit(1);\n", $files['program/packages/server/standalone-entry.php']);
+    $files['program/packages/server/standalone-entry.php'] = str_replace("if (\$check !== null) {\n", "if (\$check !== null) {\n    fwrite(STDERR, \"PHP Warning:  PDO::__construct(): php_network_getaddresses: getaddrinfo for db.example.com failed: Name or service not known in /srv/site/MysqlDb.php on line 9\\n\");\n    fwrite(STDERR, \"PHP Fatal error:  Uncaught PDOException: SQLSTATE[42000]: Syntax error or access violation: 1142 SELECT command denied to user 'wge_user'@'db.example.com' for table 'wge_pages'\\n\");\n    exit(1);\n", $files['program/packages/server/standalone-entry.php']);
     return $files;
 });
 [, $home, $public, $data] = freshKit($fx, 'words');
