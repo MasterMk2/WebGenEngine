@@ -72,6 +72,11 @@ export const KIND_LABELS = {
   'cf7-in-part': 'Contact Form 7（共通パーツの中）',
   'cf7-moved': 'Contact Form 7（置いた位置）',
   'cf7-total': 'Contact Form 7（多い分）',
+  // ACF's values in a table at the end of a post's or a page's draft (ImportData::MESSAGES; wp-plugin-data.md §9.11, D3c).
+  'acf-table': 'カスタムフィールドの表',
+  'acf-value': 'カスタムフィールドの値',
+  'acf-table-left': 'カスタムフィールドの表（追加していない）',
+  'acf-lines': 'カスタムフィールドの表（行が多い）',
 };
 
 // What each becomes here: WordPress's 固定ページ is a page of the site (ページ), as the list says it.
@@ -216,7 +221,9 @@ export function imageRows(report) {
   const rows = [];
   for (const i of report.items) {
     for (const img of i.images ?? []) {
-      rows.push({ page: i.title, id: i.id, url: img.url, alt: img.alt, where: img.where === 'featured' ? 'アイキャッチ' : (img.near ? `見出し「${img.near}」の下` : '本文') });
+      // (A picture of ACF's: the field's name, wp-plugin-data.md §9.11 の 9.)
+      const where = img.where === 'featured' ? 'アイキャッチ' : img.where === 'acf' ? `カスタムフィールド「${img.near ?? ''}」` : (img.near ? `見出し「${img.near}」の下` : '本文');
+      rows.push({ page: i.title, id: i.id, url: img.url, alt: img.alt, where });
     }
     const more = imagesOf(i) - (i.images?.length ?? 0);
     if (more > 0) rows.push({ page: i.title, id: i.id, url: `ほか ${more} 枚（一覧は 1 ページ 50 枚まで）`, alt: '', where: '' });
