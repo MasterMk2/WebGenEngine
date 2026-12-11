@@ -590,14 +590,15 @@ export const anyDraft = (drafts) => DRAFT_AREAS.some(([area]) => (drafts?.[area]
 export const RENAME_ROUNDS = 5;
 
 /**
- * Whether the server's check says another part of the site has the name of the sidebar `name`: one
- * someone wrote in or published (the import would replace it: "replace" with confirm), or a plugin's.
- * A part as it was made (untouched) is replaced without asking, as the header is; one the same as the
- * sidebar is kept (the same zip again makes no new part).
+ * Whether the server's check says another part of the site has the name of the sidebar `name`: any
+ * part of that name the import would replace, or a plugin's. A part people make is never replaced by
+ * the import, even one never saved since it was made ("untouched"): unlike the header, a part is made
+ * with its words (「共通パーツとして保存…」 makes it so). One the same as the sidebar is kept (the same
+ * zip again makes no new part).
  */
 export function nameTaken(parts, name) {
   const p = (parts ?? []).find((x) => x.area === 'part' && x.name === name);
-  return p !== undefined && ((p.action === 'replace' && p.confirm === true) || (p.action === 'refused' && p.reason === 'part-plugin'));
+  return p !== undefined && (p.action === 'replace' || (p.action === 'refused' && p.reason === 'part-plugin'));
 }
 
 /**
@@ -664,8 +665,6 @@ export function sidebarWords(parts, used, unchecked = '') {
       words.push(`${named}を作成できないため、このレイアウトも作成できません。${p.message ?? ''}`);
     } else if (p.action === 'same') {
       words.push(`${named}は、今の下書きと同じ内容です。`);
-    } else if (p.action === 'replace') {
-      words.push(`${named}の今の下書き（作成したときのまま）も置き換えます。`);
     } else {
       words.push(`${named}の下書きも作成します。`);
     }

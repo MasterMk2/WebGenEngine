@@ -494,8 +494,11 @@ test('a layout and the sidebar it uses: chosen together; a sidebar that cannot b
     assert.deepEqual([c.can, c.checked], [false, false]);
     assert.match(c.reason, why);
   }
-  // As it was made (untouched): replaced without asking, as the header is; the same: kept.
-  assert.match(draftChoices([part('post', 'create', NONE), side('sidebar', 'replace', { state: 'untouched', revision: 0 }, { confirm: false })], SIDE_DRAFTS)[2].reason, /（作成したときのまま）も置き換えます/);
+  // A part of that name, even one never saved since it was made (a part is made with its words): never
+  // replaced (the screen renames the sidebar; still there after the rounds, the layout waits). The same: kept.
+  const untouched = draftChoices([part('post', 'create', NONE), side('sidebar', 'replace', { state: 'untouched', revision: 0 }, { confirm: false })], SIDE_DRAFTS)[2];
+  assert.deepEqual([untouched.can, untouched.checked], [false, false]);
+  assert.match(untouched.reason, /名前を決められませんでした/);
   assert.match(draftChoices([part('post', 'create', NONE), side('sidebar', 'same', { state: 'published', revision: 1 })], SIDE_DRAFTS)[2].reason, /今の下書きと同じ内容です/);
 });
 
@@ -512,10 +515,14 @@ test('a sidebar whose name the site has: the next name, the layouts written so; 
   const second = core.renameSidebars(first.drafts, [side('sidebar-2', 'refused', NONE, { reason: 'part-plugin', message: 'x' })], tried);
   assert.deepEqual(second.drafts.sidebars.map((s) => [s.name, s.from]), [['sidebar-3', 'sidebar']]);
   assert.match(second.drafts.post, /<Part name="sidebar-3" \/>/);
-  // Free, the same as its draft (the same zip again), or as it was made: kept.
-  for (const p of [side('sidebar-3', 'create', NONE), side('sidebar-3', 'same', { state: 'published', revision: 1 }), side('sidebar-3', 'replace', { state: 'untouched', revision: 0 }, { confirm: false })]) {
+  // Free, or the same as its draft (the same zip again): kept.
+  for (const p of [side('sidebar-3', 'create', NONE), side('sidebar-3', 'same', { state: 'published', revision: 1 })]) {
     assert.equal(core.renameSidebars(second.drafts, [p], tried).renamed, 0, p.action);
   }
+  // A part of that name never saved since it was made: renamed too (a part is made with its words, by
+  // 「共通パーツとして保存…」, unlike the header; PageStore::load leaves draft_saved_at null).
+  const kept = core.renameSidebars(second.drafts, [side('sidebar-3', 'replace', { state: 'untouched', revision: 0 }, { confirm: false })], tried);
+  assert.deepEqual(kept.drafts.sidebars.map((s) => s.name), ['sidebar-4']);
   const words = draftChoices([part('post', 'create', NONE), side('sidebar-3', 'create', NONE)], second.drafts).find((c) => c.area === 'post').reason;
   assert.match(words, /ソースでの名前：sidebar-3。同じ名前「sidebar」の共通パーツがすでにあるため/);
   // Not a layout's own part refused by another reason: not renamed (said as the sidebar refused).
