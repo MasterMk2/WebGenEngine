@@ -1,5 +1,5 @@
 {
-  "about": "Hand-made measured pages of synthetic classic themes (no WordPress theme was downloaded or copied; names, colours and numbers are made up) and what inferring them should give (docs/design/classic-theme-import.md §2.8). 'dir' is the folder under fixtures/ the files are in; 'files' names them ('pages' by the export's names, front-1280 and so on). 'header', 'footer' and 'top' are the sources made, by line, after the comment at their head (null: none is made). 'changes' are the theme's values that change over the default theme, 'same' those read that it already has. 'report' is every line of the report, as code/area/kind: title. The date given is 2026-12-11.",
+  "about": "Hand-made measured pages of synthetic classic themes (no WordPress theme was downloaded or copied; names, colours and numbers are made up) and what inferring them should give (docs/design/classic-theme-import.md §2.8). 'dir' is the folder under fixtures/ the files are in; 'files' names them ('pages' by the export's names, front-1280 and so on). 'header', 'footer' and 'top' are the sources made, by line, after the comment at their head (null: none is made). 'changes' are the theme's values that change over the default theme, 'same' those read that it already has. 'report' is every line of the report, as code/area/kind: title. The date given is 2026-12-11. E2b (§2.9): 'layouts' are the layouts made for posts, lists, pages and the top page ({ sidebar: where the sidebar stands, source: by line after the comment } or null), 'sidebars' the sidebars made as parts ({ name, source }), 'roles' the boxes the server fills for each page, as page key part (the part that fills them: the page's own text for Content), and 'dynamic' words of one post or page that no layout or sidebar may hold.",
   "cases": [
     {
       "name": "the migration plugin's sample export (P0): logo and title left, menu right, a dark footer, a centred top and a sidebar",
@@ -72,8 +72,10 @@
         "fontSize.lg": "1.5rem",
         "font.lineHeight": "1.8",
         "width.normal": "68.75rem",
+        "width.narrow": "47.5rem",
         "radius": "0.25rem",
-        "breakpoint": "48rem"
+        "breakpoint": "48rem",
+        "decor.heading2": "band"
       },
       "same": ["color.on-primary", "fontSize.md", "fontSize.sm"],
       "font": "noto-sans-jp",
@@ -89,9 +91,112 @@
         "round-space/footer/round: 間隔 12px → 小（8px）",
         "sidebar/top/skip: サイドバー（ウィジェット: 「テキスト」・「最近の投稿」）",
         "round-space/top/round: セクションの上下の余白 40px → 大（32px）",
-        "round-width/top/round: セクションの幅 760px → 狭い（640px）",
-        "center/top/guess: 中央から 3px → 中央揃え"
-      ]
+        "center/top/guess: 中央から 3px → 中央揃え",
+        "heading-look/theme/guess: 見出し 2 のスタイル: メインカラーを薄く敷いた帯",
+        "card-look/sidebar/guess: カードの見た目",
+        "round-size/sidebar/round: 文字サイズ 18px → 本文と同じ（16px）",
+        "heading-in-part/sidebar/guess: 見出し: 「お知らせ」・「最近の投稿」",
+        "widget-part/sidebar/guess: ウィジェット「最近の投稿」→ 最近の記事",
+        "round-space/sidebar/round: 間隔 24px → 中（16px）",
+        "round-columns/layout-post/round: 列の幅 760px・300px → 3:1",
+        "round-space/layout-post/round: 列の間隔 40px → 大（32px）",
+        "round-space/layout-post/round: 横の間隔 12px → 小（8px）",
+        "gap-split/layout-post/guess: 間隔 24px・36px",
+        "round-space/layout-post/round: 間隔 36px → 大（32px）",
+        "round-space/layout-post/round: 間隔 24px → 中（16px）",
+        "round-columns/layout-posts/round: 列の幅 760px・300px → 3:1",
+        "round-space/layout-posts/round: 列の間隔 40px → 大（32px）",
+        "post-list/layout-posts/guess: 記事一覧: カード 3 列（画像は上）",
+        "layout-plain/layout-page/skip: ページのレイアウト",
+        "round-columns/layout-front/round: 列の幅 760px・300px → 3:1",
+        "round-space/layout-front/round: 列の間隔 40px → 大（32px）"
+      ],
+      "layouts": {
+        "post": {
+          "sidebar": "end",
+          "source": [
+            "<Grid columns=\"2\" gap=\"lg\" sizes=\"3-1\">",
+            "  <Stack gap=\"lg\">",
+            "    <Stack>",
+            "      <Stack gap=\"sm\">",
+            "        <PostTitle />",
+            "        <Stack direction=\"horizontal\" gap=\"sm\">",
+            "          <PostDate />",
+            "          <PostTerms kind=\"categories\" />",
+            "        </Stack>",
+            "      </Stack>",
+            "      <Content />",
+            "    </Stack>",
+            "    <PostPager />",
+            "  </Stack>",
+            "  <Aside aria-label=\"サイドバー\">",
+            "    <Part name=\"sidebar\" />",
+            "  </Aside>",
+            "</Grid>"
+          ]
+        },
+        "posts": {
+          "sidebar": "end",
+          "source": [
+            "<Grid columns=\"2\" gap=\"lg\" sizes=\"3-1\">",
+            "  <Stack>",
+            "    <ListTitle />",
+            "    <PostList view=\"cards\" columns=\"3\" thumb=\"top\" />",
+            "  </Stack>",
+            "  <Aside aria-label=\"サイドバー\">",
+            "    <Part name=\"sidebar\" />",
+            "  </Aside>",
+            "</Grid>"
+          ]
+        },
+        "page": null,
+        "front": {
+          "sidebar": "end",
+          "source": [
+            "<Grid columns=\"2\" gap=\"lg\" sizes=\"3-1\">",
+            "  <Stack>",
+            "    <Content />",
+            "  </Stack>",
+            "  <Aside aria-label=\"サイドバー\">",
+            "    <Part name=\"sidebar\" />",
+            "  </Aside>",
+            "</Grid>"
+          ]
+        }
+      },
+      "sidebars": [
+        {
+          "name": "sidebar",
+          "source": [
+            "<Stack>",
+            "  <Stack gap=\"sm\" surface=\"card\">",
+            "    <Text><Strong>お知らせ</Strong></Text>",
+            "    <Text>年末年始は 12 月 29 日から休みます。</Text>",
+            "  </Stack>",
+            "  <Stack gap=\"sm\" surface=\"card\">",
+            "    <Text><Strong>最近の投稿</Strong></Text>",
+            "    <RecentPosts view=\"titles\" count=\"5\" />",
+            "  </Stack>",
+            "</Stack>"
+          ]
+        }
+      ],
+      "roles": [
+        "front-1280 0/1/1/0/0/0 Content",
+        "front-1280 0/1/1/1/1/1 RecentPosts",
+        "single-1280 0/1/1/0/0/0/0 PostTitle",
+        "single-1280 0/1/1/0/0/0/1/0 PostDate",
+        "single-1280 0/1/1/0/0/0/1/1 PostTerms",
+        "single-1280 0/1/1/0/0/1 Content",
+        "single-1280 0/1/1/0/0/2 PostPager",
+        "single-1280 0/1/1/1/1/1 RecentPosts",
+        "list-1280 0/1/1/0/0/0 ListTitle",
+        "list-1280 0/1/1/0/1 PostList",
+        "list-1280 0/1/1/1/1/1 RecentPosts",
+        "page-1280 0/1/1/0/0/0 Content",
+        "page-1280 0/1/1/0/0/1 Content"
+      ],
+      "dynamic": ["はじめての記事", "2 つ目の記事", "3 つ目の記事", "2026年12月1日", "カテゴリー: お知らせ", "季節の品", "店を開いて", "ようこそ"]
     },
     {
       "name": "logo centred with the menu below, three widget columns in the footer, a slider, an intro and three cards (no section marks)",
@@ -213,8 +318,14 @@
         "card-look/top/guess: カードの見た目",
         "gap-split/top/guess: 間隔 12px・4px",
         "round-space/top/round: 間隔 12px → 小（8px）",
-        "round-space/top/round: 間隔 24px → 中（16px）"
-      ]
+        "round-space/top/round: 間隔 24px → 中（16px）",
+        "no-content/layout-front/skip: トップページのレイアウト",
+        "no-layout/page/skip: レイアウト（記事・記事一覧・ページ）"
+      ],
+      "layouts": { "post": null, "posts": null, "page": null, "front": null },
+      "sidebars": [],
+      "roles": [],
+      "dynamic": []
     },
     {
       "name": "logo, menu and a button in a row on a dark sticky header, one centred line in the footer, posts on the front page",
@@ -270,8 +381,27 @@
         "nav-narrow/header/guess: メニュー「ヘッダーのメニュー」のスマホ表示",
         "round-space/footer/round: フッターの上下の余白 20px → 中（16px）",
         "words-order/footer/guess: 文とリンクなどの並び順",
-        "front-posts/top/skip: トップページ"
-      ]
+        "front-posts/top/skip: トップページ",
+        "round-space/layout-posts/round: セクションの上下の余白 40px → 大（32px）",
+        "post-list/layout-posts/guess: 記事一覧: 行（画像なし）",
+        "no-layout/page/skip: レイアウト（記事・ページ）"
+      ],
+      "layouts": {
+        "post": null,
+        "posts": {
+          "sidebar": null,
+          "source": [
+            "<Section>",
+            "  <PostList view=\"rows\" thumb=\"none\" />",
+            "</Section>"
+          ]
+        },
+        "page": null,
+        "front": null
+      },
+      "sidebars": [],
+      "roles": ["front-1280 0/1/1/0 PostList"],
+      "dynamic": ["冬の新作", "工房の見学会", "冬に向けた"]
     },
     {
       "name": "words and addresses that must not get through as they are: markup in words, a look-alike domain, links without an address (the measuring writes no javascript: link, and the export's check refuses one) and anchors, a comment's end in an address, a broken mark, a form, a frame, a background picture, a page cut short",
@@ -333,11 +463,17 @@
         "embed/footer/skip: 埋め込み（iframe）: https://www.google.com/maps/embed?pb=1",
         "round-space/top/round: セクションの上下の余白 20px → 中（16px）",
         "hidden/top/skip: 画面に表示されない「読み上げ用」",
-        "link/top/skip: ボタン「ボタン」"
-      ]
+        "link/top/skip: ボタン「ボタン」",
+        "layout-plain/layout-front/skip: トップページのレイアウト",
+        "no-layout/page/skip: レイアウト（記事・記事一覧・ページ）"
+      ],
+      "layouts": { "post": null, "posts": null, "page": null, "front": null },
+      "sidebars": [],
+      "roles": ["front-1280 0/1/0/0 Content"],
+      "dynamic": []
     },
     {
-      "name": "widgets in the footer by the plugin's marks (a text, a menu without a location; recent posts and search left out), a note where no rule of position holds, a dark header unlike the footer, a grid still two columns on a phone",
+      "name": "widgets in the footer by the plugin's marks (a text, the latest posts as their part, a menu without a location; search left out), a note where no rule of position holds, a dark header unlike the footer, a grid still two columns on a phone",
       "dir": "classic-theme/footer-widgets",
       "files": {
         "site": "site.json",
@@ -365,6 +501,10 @@
         "      <Stack gap=\"sm\">",
         "        <Text><Strong>営業時間</Strong></Text>",
         "        <Text>10 時から 18 時</Text>",
+        "      </Stack>",
+        "      <Stack gap=\"sm\">",
+        "        <Text><Strong>最近の投稿</Strong></Text>",
+        "        <RecentPosts view=\"titles\" count=\"1\" />",
         "      </Stack>",
         "      <Stack gap=\"sm\">",
         "        <Text><Strong>リンク</Strong></Text>",
@@ -406,9 +546,9 @@
         "choose-align/header/choose: 横並びの「森のカフェ 予約制です」の位置",
         "round-space/header/round: 横の間隔 410px → 最大（64px）",
         "bg-differs/header/guess: ヘッダーの背景色（#143c32）",
-        "widget/footer/skip: ウィジェット「最近の投稿」",
+        "widget-part/footer/guess: ウィジェット「最近の投稿」→ 最近の記事",
         "widget/footer/skip: ウィジェット「検索」",
-        "heading-in-part/footer/guess: 見出し: 「営業時間」・「リンク」",
+        "heading-in-part/footer/guess: 見出し: 「営業時間」・「最近の投稿」・「リンク」",
         "round-size/footer/round: 文字サイズ 18px → 本文と同じ（16px）",
         "round-space/footer/round: フッターの上下の余白 40px → 大（32px）",
         "round-space/footer/round: 間隔 20px → 中（16px）",
@@ -416,8 +556,327 @@
         "round-space/footer/round: 間隔 40px → 大（32px）",
         "round-size/footer/round: 文字サイズ 12px → 小（14px）",
         "round-space/top/round: セクションの上下の余白 40px → 大（32px）",
-        "no-primary/theme/guess: メインカラー"
-      ]
+        "no-primary/theme/guess: メインカラー",
+        "layout-plain/layout-front/skip: トップページのレイアウト",
+        "no-layout/page/skip: レイアウト（記事・記事一覧・ページ）"
+      ],
+      "layouts": { "post": null, "posts": null, "page": null, "front": null },
+      "sidebars": [],
+      "roles": ["front-1280 0/0/1/0/0/0 Content", "front-1280 0/0/2/0/1/1 RecentPosts"],
+      "dynamic": ["お知らせ"]
+    },
+    {
+      "name": "a sidebar on the left (E2b): a post with its date beside its category and its tags after its text, a list of rows with the picture first and pages to turn, a fixed page of its text alone, a top page with a band before its text; widgets of search, categories, the latest posts and words; headings with a line on the start side and one under",
+      "dir": "classic-theme/left-sidebar",
+      "files": {
+        "site": "site.json",
+        "widgets": "widgets.json",
+        "pages": {
+          "front-1280": "front-1280.json",
+          "single-1280": "single-1280.json",
+          "single-375": "single-375.json",
+          "list-1280": "list-1280.json",
+          "page-1280": "page-1280.json"
+        }
+      },
+      "reference": "front-1280",
+      "header": [
+        "<SkipLink>本文へ移動</SkipLink>",
+        "<Section>",
+        "  <Stack direction=\"horizontal\" justify=\"between\">",
+        "    <Text size=\"lg\"><Link href=\"/\">海辺の本屋</Link></Text>",
+        "    <Nav aria-label=\"メインメニュー\" narrow=\"menu\" current=\"auto\">",
+        "      <NavLink href=\"/\">ホーム</NavLink>",
+        "      <NavLink href=\"/news/\">お知らせ</NavLink>",
+        "    </Nav>",
+        "  </Stack>",
+        "</Section>"
+      ],
+      "footer": [
+        "<Section background=\"inverse\">",
+        "  <Text size=\"sm\" align=\"center\">© 海辺の本屋</Text>",
+        "</Section>"
+      ],
+      "top": [
+        "<Section padding=\"xl\" background=\"subtle\">",
+        "  <Stack align=\"center\">",
+        "    <Heading level=\"2\" align=\"center\">本と海の町へ</Heading>",
+        "    <Button href=\"/news/\">お知らせを見る</Button>",
+        "  </Stack>",
+        "</Section>",
+        "<Section width=\"narrow\">",
+        "  <Stack>",
+        "    <Heading level=\"2\">いらっしゃいませ</Heading>",
+        "    <Text>海の見える小さな本屋です。</Text>",
+        "  </Stack>",
+        "</Section>"
+      ],
+      "topSections": ["outside", "inside"],
+      "changes": {
+        "color.text": "#222222",
+        "color.primary": "#1e6f9f",
+        "color.inverse": "#222222",
+        "color.subtle": "#e8f3f9",
+        "color.muted": "#777777",
+        "font.lineHeight": "1.8",
+        "width.normal": "67.5rem",
+        "width.narrow": "49.25rem",
+        "radius": "0.25rem",
+        "breakpoint": "48rem",
+        "decor.heading2": "bar",
+        "decor.heading3": "rule"
+      },
+      "same": ["color.background", "color.on-primary", "color.on-inverse", "fontSize.md", "fontSize.sm", "fontSize.lg"],
+      "font": "noto-sans-jp",
+      "images": 0,
+      "report": [
+        "no-narrow/page/guess: スマホ表示",
+        "nav-narrow/header/guess: メニュー「メインメニュー」のスマホ表示",
+        "sidebar/top/skip: サイドバー（ウィジェット: 「検索」・「カテゴリー」・「最近の投稿」・「カスタム HTML」）",
+        "heading-look/theme/guess: 見出し 2 のスタイル: 左にメインカラーの線",
+        "heading-look/theme/guess: 見出し 3 のスタイル: 下にメインカラーの細い線",
+        "widget/sidebar/skip: ウィジェット「検索」",
+        "widget-part/sidebar/guess: ウィジェット「カテゴリー」→ カテゴリーの一覧",
+        "widget-part/sidebar/guess: ウィジェット「最近の投稿」→ 最近の記事",
+        "heading-in-part/sidebar/guess: 見出し: 「カテゴリー」・「最近の投稿」・「営業時間」",
+        "sidebar-left/layout-post/guess: 左のサイドバー",
+        "sidebar-left/layout-posts/guess: 左のサイドバー",
+        "post-list/layout-posts/guess: 記事一覧: 行（画像は左）",
+        "pagination/layout-posts/skip: ページ送り",
+        "layout-plain/layout-page/skip: ページのレイアウト",
+        "sidebar-left/layout-front/guess: 左のサイドバー"
+      ],
+      "layouts": {
+        "post": {
+          "sidebar": "start",
+          "source": [
+            "<Grid columns=\"2\" gap=\"lg\" sizes=\"1-3\">",
+            "  <Aside aria-label=\"サイドバー\">",
+            "    <Part name=\"sidebar\" />",
+            "  </Aside>",
+            "  <Stack>",
+            "    <Stack gap=\"sm\">",
+            "      <PostTitle />",
+            "      <Stack direction=\"horizontal\" gap=\"sm\">",
+            "        <PostDate />",
+            "        <PostTerms kind=\"categories\" />",
+            "      </Stack>",
+            "    </Stack>",
+            "    <Content />",
+            "    <PostTerms kind=\"tags\" />",
+            "    <PostPager />",
+            "  </Stack>",
+            "</Grid>"
+          ]
+        },
+        "posts": {
+          "sidebar": "start",
+          "source": [
+            "<Grid columns=\"2\" gap=\"lg\" sizes=\"1-3\">",
+            "  <Aside aria-label=\"サイドバー\">",
+            "    <Part name=\"sidebar\" />",
+            "  </Aside>",
+            "  <Stack>",
+            "    <ListTitle />",
+            "    <PostList view=\"rows\" thumb=\"start\" />",
+            "  </Stack>",
+            "</Grid>"
+          ]
+        },
+        "page": null,
+        "front": {
+          "sidebar": "start",
+          "source": [
+            "<Section padding=\"xl\" background=\"subtle\">",
+            "  <Stack align=\"center\">",
+            "    <Heading level=\"2\" align=\"center\">本と海の町へ</Heading>",
+            "    <Button href=\"/news/\">お知らせを見る</Button>",
+            "  </Stack>",
+            "</Section>",
+            "<Grid columns=\"2\" gap=\"lg\" sizes=\"1-3\">",
+            "  <Aside aria-label=\"サイドバー\">",
+            "    <Part name=\"sidebar\" />",
+            "  </Aside>",
+            "  <Stack>",
+            "    <Content />",
+            "  </Stack>",
+            "</Grid>"
+          ]
+        }
+      },
+      "sidebars": [
+        {
+          "name": "sidebar",
+          "source": [
+            "<Stack gap=\"lg\">",
+            "  <Stack>",
+            "    <Text size=\"lg\"><Strong>カテゴリー</Strong></Text>",
+            "    <TermList kind=\"categories\" />",
+            "  </Stack>",
+            "  <Stack>",
+            "    <Text size=\"lg\"><Strong>最近の投稿</Strong></Text>",
+            "    <RecentPosts view=\"titles\" count=\"3\" />",
+            "  </Stack>",
+            "  <Stack>",
+            "    <Text size=\"lg\"><Strong>営業時間</Strong></Text>",
+            "    <Text size=\"sm\">10 時から 19 時</Text>",
+            "  </Stack>",
+            "</Stack>"
+          ]
+        }
+      ],
+      "roles": [
+        "front-1280 0/0/2/0/0/0 Content",
+        "front-1280 0/0/2/1/1/1 TermList",
+        "front-1280 0/0/2/1/2/1 RecentPosts",
+        "single-1280 0/0/1/0/0/0/0 PostTitle",
+        "single-1280 0/0/1/0/0/0/1/0 PostDate",
+        "single-1280 0/0/1/0/0/0/1/1 PostTerms",
+        "single-1280 0/0/1/0/0/1 Content",
+        "single-1280 0/0/1/0/0/2/0/0 PostTerms",
+        "single-1280 0/0/1/0/0/2/0/1 PostTerms",
+        "single-1280 0/0/1/0/0/3 PostPager",
+        "single-1280 0/0/1/1/1/1 TermList",
+        "single-1280 0/0/1/1/2/1 RecentPosts",
+        "list-1280 0/0/1/0/0/0 ListTitle",
+        "list-1280 0/0/1/0/1 PostList",
+        "list-1280 0/0/1/1/1/1 TermList",
+        "list-1280 0/0/1/1/2/1 RecentPosts",
+        "page-1280 0/0/1/0/0/0/0 Content",
+        "page-1280 0/0/1/0/0/1 Content"
+      ],
+      "dynamic": ["夏の読書会", "朗読の夕べ", "新刊のご案内", "新刊", "イベント", "2026年7月1日", "2026年6月20日", "読書", "店について", "毎月の読書会", "いらっしゃいませ", "海の見える"]
+    },
+    {
+      "name": "no sidebar (E2b): a post with its date and category after its text, comments and related posts left out, a list of cards in two columns, a fixed page and a top page with the same band before the footer; headings with a line under and one on the start side",
+      "dir": "classic-theme/no-sidebar",
+      "files": {
+        "site": "site.json",
+        "pages": {
+          "front-1280": "front-1280.json",
+          "single-1280": "single-1280.json",
+          "list-1280": "list-1280.json",
+          "page-1280": "page-1280.json"
+        }
+      },
+      "reference": "front-1280",
+      "header": [
+        "<SkipLink>本文へ移動</SkipLink>",
+        "<Section>",
+        "  <Stack direction=\"horizontal\" justify=\"between\">",
+        "    <Text size=\"lg\"><Link href=\"/\">丘の写真館</Link></Text>",
+        "    <Nav aria-label=\"メインメニュー\" narrow=\"menu\" current=\"auto\">",
+        "      <NavLink href=\"/\">ホーム</NavLink>",
+        "      <NavLink href=\"/category/diary/\">撮影日記</NavLink>",
+        "    </Nav>",
+        "  </Stack>",
+        "</Section>"
+      ],
+      "footer": [
+        "<Section background=\"inverse\">",
+        "  <Text size=\"sm\" align=\"center\">© 丘の写真館</Text>",
+        "</Section>"
+      ],
+      "top": [
+        "<Section width=\"narrow\">",
+        "  <Stack>",
+        "    <Heading level=\"2\">ようこそ</Heading>",
+        "    <Text>丘の上の小さな写真館です。</Text>",
+        "  </Stack>",
+        "</Section>",
+        "<Section padding=\"xl\" background=\"subtle\" width=\"narrow\">",
+        "  <Stack align=\"center\">",
+        "    <Text size=\"lg\" align=\"center\">撮影のご予約はお電話で</Text>",
+        "    <Button href=\"/contact/\">予約する</Button>",
+        "  </Stack>",
+        "</Section>"
+      ],
+      "topSections": ["inside", "outside"],
+      "changes": {
+        "color.text": "#333333",
+        "color.primary": "#8a5a2b",
+        "color.inverse": "#333333",
+        "color.subtle": "#f2efe9",
+        "color.muted": "#888888",
+        "font.lineHeight": "1.8",
+        "width.normal": "67.5rem",
+        "width.narrow": "45rem",
+        "radius": "0.375rem",
+        "breakpoint": "37.5rem",
+        "decor.heading2": "rule",
+        "decor.heading3": "bar"
+      },
+      "same": ["color.background", "color.on-primary", "color.on-inverse", "fontSize.md", "fontSize.sm", "fontSize.lg"],
+      "font": "noto-sans-jp",
+      "images": 0,
+      "report": [
+        "no-narrow/page/guess: スマホ表示",
+        "nav-narrow/header/guess: メニュー「メインメニュー」のスマホ表示",
+        "heading-look/theme/guess: 見出し 2 のスタイル: メインカラーの文字と下の線",
+        "heading-look/theme/guess: 見出し 3 のスタイル: 左にメインカラーの線",
+        "comments/layout-post/skip: コメント",
+        "layout-extra/layout-post/skip: 関連記事",
+        "post-list/layout-posts/guess: 記事一覧: カード 2 列（画像は上）",
+        "layout-same/layout-front/skip: トップページのレイアウト"
+      ],
+      "layouts": {
+        "post": {
+          "sidebar": null,
+          "source": [
+            "<Section width=\"narrow\">",
+            "  <PostTitle />",
+            "</Section>",
+            "<Content />",
+            "<Section width=\"narrow\">",
+            "  <Stack>",
+            "    <Stack direction=\"horizontal\" gap=\"sm\">",
+            "      <PostDate />",
+            "      <PostTerms kind=\"categories\" />",
+            "    </Stack>",
+            "    <PostPager />",
+            "  </Stack>",
+            "</Section>"
+          ]
+        },
+        "posts": {
+          "sidebar": null,
+          "source": [
+            "<Section width=\"narrow\">",
+            "  <Stack>",
+            "    <ListTitle />",
+            "    <PostList view=\"cards\" columns=\"2\" thumb=\"top\" />",
+            "  </Stack>",
+            "</Section>"
+          ]
+        },
+        "page": {
+          "sidebar": null,
+          "source": [
+            "<Content />",
+            "<Section padding=\"xl\" background=\"subtle\" width=\"narrow\">",
+            "  <Stack align=\"center\">",
+            "    <Text size=\"lg\" align=\"center\">撮影のご予約はお電話で</Text>",
+            "    <Button href=\"/contact/\">予約する</Button>",
+            "  </Stack>",
+            "</Section>"
+          ]
+        },
+        "front": null
+      },
+      "sidebars": [],
+      "roles": [
+        "front-1280 0/0/1/0/0/0 Content",
+        "single-1280 0/0/1/0/0/0/0 PostTitle",
+        "single-1280 0/0/1/0/0/1 Content",
+        "single-1280 0/0/1/0/0/2/0 PostDate",
+        "single-1280 0/0/1/0/0/2/1 PostTerms",
+        "single-1280 0/0/1/0/0/3 PostPager",
+        "list-1280 0/0/1/0/0/0 ListTitle",
+        "list-1280 0/0/1/0/1 PostList",
+        "page-1280 0/0/1/0/0/0/0 Content",
+        "page-1280 0/0/1/0/0/1 Content"
+      ],
+      "dynamic": ["春の撮影会", "桜の写真", "冬の撮影会", "初日の出", "2026年5月3日", "写真館について", "公園で撮影会", "関連記事", "コメント", "ようこそ", "丘の上の"]
     }
   ]
 }

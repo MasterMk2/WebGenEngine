@@ -1,0 +1,995 @@
+{
+ "version": 1,
+ "viewport": 1280,
+ "page": "list",
+ "url": "https://books.example.com/category/event/",
+ "media": [
+  "(max-width: 768px)"
+ ],
+ "body": {
+  "key": "0",
+  "tag": "body",
+  "cls": "wp-theme-umi",
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 1280,
+   "h": 652
+  },
+  "s": {
+   "display": "block",
+   "textAlign": "start",
+   "fontSize": "16px",
+   "fontWeight": "400",
+   "fontFamily": "\"Noto Sans JP\", sans-serif",
+   "lineHeight": "28.8px",
+   "color": "rgb(34, 34, 34)",
+   "backgroundColor": "rgb(255, 255, 255)"
+  },
+  "kids": [
+   {
+    "key": "0/0",
+    "tag": "div",
+    "id": "page",
+    "cls": "site",
+    "rect": {
+     "x": 0,
+     "y": 0,
+     "w": 1280,
+     "h": 652
+    },
+    "kids": [
+     {
+      "key": "0/0/0",
+      "tag": "header",
+      "id": "masthead",
+      "cls": "site-header",
+      "rect": {
+       "x": 0,
+       "y": 0,
+       "w": 1280,
+       "h": 96
+      },
+      "s": {
+       "backgroundColor": "rgb(255, 255, 255)",
+       "paddingTop": "32px",
+       "paddingBottom": "32px"
+      },
+      "kids": [
+       {
+        "key": "0/0/0/0",
+        "tag": "p",
+        "cls": "site-title",
+        "rect": {
+         "x": 100,
+         "y": 32,
+         "w": 120,
+         "h": 32
+        },
+        "s": {
+         "fontSize": "20px"
+        },
+        "kids": [
+         {
+          "key": "0/0/0/0/0",
+          "tag": "a",
+          "attrs": {
+           "href": "https://books.example.com/"
+          },
+          "rect": {
+           "x": 100,
+           "y": 32,
+           "w": 120,
+           "h": 32
+          },
+          "text": "海辺の本屋"
+         }
+        ]
+       },
+       {
+        "key": "0/0/0/1",
+        "tag": "nav",
+        "id": "site-navigation",
+        "cls": "main-navigation",
+        "attrs": {
+         "aria-label": "メインメニュー"
+        },
+        "rect": {
+         "x": 1000,
+         "y": 32,
+         "w": 180,
+         "h": 32
+        },
+        "marks": [
+         {
+          "at": 0,
+          "mark": "menu primary"
+         },
+         {
+          "at": 1,
+          "mark": "/menu"
+         }
+        ],
+        "kids": [
+         {
+          "key": "0/0/0/1/0",
+          "tag": "ul",
+          "id": "primary-menu",
+          "cls": "menu",
+          "rect": {
+           "x": 1000,
+           "y": 32,
+           "w": 180,
+           "h": 32
+          },
+          "s": {
+           "display": "flex",
+           "columnGap": "24px"
+          },
+          "kids": [
+           {
+            "key": "0/0/0/1/0/0",
+            "tag": "li",
+            "rect": {
+             "x": 1000,
+             "y": 34,
+             "w": 48,
+             "h": 28
+            },
+            "kids": [
+             {
+              "key": "0/0/0/1/0/0/0",
+              "tag": "a",
+              "attrs": {
+               "href": "https://books.example.com/"
+              },
+              "rect": {
+               "x": 1000,
+               "y": 34,
+               "w": 48,
+               "h": 28
+              },
+              "text": "ホーム"
+             }
+            ]
+           },
+           {
+            "key": "0/0/0/1/0/1",
+            "tag": "li",
+            "rect": {
+             "x": 1072,
+             "y": 34,
+             "w": 64,
+             "h": 28
+            },
+            "kids": [
+             {
+              "key": "0/0/0/1/0/1/0",
+              "tag": "a",
+              "attrs": {
+               "href": "https://books.example.com/news/"
+              },
+              "rect": {
+               "x": 1072,
+               "y": 34,
+               "w": 64,
+               "h": 28
+              },
+              "text": "お知らせ"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "key": "0/0/1",
+      "tag": "div",
+      "id": "content",
+      "cls": "site-content",
+      "rect": {
+       "x": 100,
+       "y": 128,
+       "w": 1080,
+       "h": 408
+      },
+      "s": {
+       "display": "flex",
+       "columnGap": "32px",
+       "maxWidth": "1080px",
+       "marginLeft": "100px",
+       "marginRight": "100px"
+      },
+      "kids": [
+       {
+        "key": "0/0/1/0",
+        "tag": "main",
+        "id": "primary",
+        "cls": "site-main",
+        "rect": {
+         "x": 392,
+         "y": 128,
+         "w": 788,
+         "h": 372
+        },
+        "kids": [
+         {
+          "key": "0/0/1/0/0",
+          "tag": "header",
+          "cls": "page-header",
+          "rect": {
+           "x": 392,
+           "y": 128,
+           "w": 788,
+           "h": 44
+          },
+          "kids": [
+           {
+            "key": "0/0/1/0/0/0",
+            "tag": "h1",
+            "cls": "page-title",
+            "rect": {
+             "x": 392,
+             "y": 128,
+             "w": 788,
+             "h": 44
+            },
+            "s": {
+             "fontSize": "30px"
+            },
+            "text": "カテゴリー: イベント"
+           }
+          ]
+         },
+         {
+          "key": "0/0/1/0/1",
+          "tag": "div",
+          "cls": "posts-list",
+          "rect": {
+           "x": 392,
+           "y": 188,
+           "w": 788,
+           "h": 256
+          },
+          "kids": [
+           {
+            "key": "0/0/1/0/1/0",
+            "tag": "article",
+            "id": "post-11",
+            "cls": "post type-post",
+            "rect": {
+             "x": 392,
+             "y": 188,
+             "w": 788,
+             "h": 120
+            },
+            "s": {
+             "display": "flex",
+             "columnGap": "16px"
+            },
+            "kids": [
+             {
+              "key": "0/0/1/0/1/0/0",
+              "tag": "a",
+              "cls": "post-thumbnail",
+              "attrs": {
+               "href": "https://books.example.com/2026/07/reading/"
+              },
+              "rect": {
+               "x": 392,
+               "y": 188,
+               "w": 160,
+               "h": 120
+              },
+              "kids": [
+               {
+                "key": "0/0/1/0/1/0/0/0",
+                "tag": "img",
+                "attrs": {
+                 "src": "https://books.example.com/wp-content/uploads/2026/07/reading.jpg",
+                 "alt": ""
+                },
+                "rect": {
+                 "x": 392,
+                 "y": 188,
+                 "w": 160,
+                 "h": 120
+                }
+               }
+              ]
+             },
+             {
+              "key": "0/0/1/0/1/0/1",
+              "tag": "div",
+              "cls": "entry-body",
+              "rect": {
+               "x": 568,
+               "y": 188,
+               "w": 612,
+               "h": 120
+              },
+              "kids": [
+               {
+                "key": "0/0/1/0/1/0/1/0",
+                "tag": "h2",
+                "cls": "entry-title",
+                "rect": {
+                 "x": 568,
+                 "y": 188,
+                 "w": 612,
+                 "h": 28
+                },
+                "s": {
+                 "fontSize": "20px"
+                },
+                "kids": [
+                 {
+                  "key": "0/0/1/0/1/0/1/0/0",
+                  "tag": "a",
+                  "attrs": {
+                   "href": "https://books.example.com/2026/07/reading/"
+                  },
+                  "rect": {
+                   "x": 568,
+                   "y": 188,
+                   "w": 100,
+                   "h": 28
+                  },
+                  "text": "夏の読書会"
+                 }
+                ]
+               },
+               {
+                "key": "0/0/1/0/1/0/1/1",
+                "tag": "time",
+                "rect": {
+                 "x": 568,
+                 "y": 224,
+                 "w": 110,
+                 "h": 24
+                },
+                "s": {
+                 "fontSize": "14px",
+                 "color": "rgb(119, 119, 119)"
+                },
+                "text": "2026年7月1日"
+               },
+               {
+                "key": "0/0/1/0/1/0/1/2",
+                "tag": "div",
+                "cls": "entry-summary",
+                "rect": {
+                 "x": 568,
+                 "y": 256,
+                 "w": 612,
+                 "h": 29
+                },
+                "marks": [
+                 {
+                  "at": 0,
+                  "mark": "excerpt"
+                 },
+                 {
+                  "at": 1,
+                  "mark": "/excerpt"
+                 }
+                ],
+                "kids": [
+                 {
+                  "key": "0/0/1/0/1/0/1/2/0",
+                  "tag": "p",
+                  "rect": {
+                   "x": 568,
+                   "y": 256,
+                   "w": 612,
+                   "h": 29
+                  },
+                  "text": "毎月の読書会を開きます。"
+                 }
+                ]
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "key": "0/0/1/0/1/1",
+            "tag": "article",
+            "id": "post-12",
+            "cls": "post type-post",
+            "rect": {
+             "x": 392,
+             "y": 324,
+             "w": 788,
+             "h": 120
+            },
+            "s": {
+             "display": "flex",
+             "columnGap": "16px"
+            },
+            "kids": [
+             {
+              "key": "0/0/1/0/1/1/0",
+              "tag": "a",
+              "cls": "post-thumbnail",
+              "attrs": {
+               "href": "https://books.example.com/2026/06/reading-night/"
+              },
+              "rect": {
+               "x": 392,
+               "y": 324,
+               "w": 160,
+               "h": 120
+              },
+              "kids": [
+               {
+                "key": "0/0/1/0/1/1/0/0",
+                "tag": "img",
+                "attrs": {
+                 "src": "https://books.example.com/wp-content/uploads/2026/06/reading-night.jpg",
+                 "alt": ""
+                },
+                "rect": {
+                 "x": 392,
+                 "y": 324,
+                 "w": 160,
+                 "h": 120
+                }
+               }
+              ]
+             },
+             {
+              "key": "0/0/1/0/1/1/1",
+              "tag": "div",
+              "cls": "entry-body",
+              "rect": {
+               "x": 568,
+               "y": 324,
+               "w": 612,
+               "h": 120
+              },
+              "kids": [
+               {
+                "key": "0/0/1/0/1/1/1/0",
+                "tag": "h2",
+                "cls": "entry-title",
+                "rect": {
+                 "x": 568,
+                 "y": 324,
+                 "w": 612,
+                 "h": 28
+                },
+                "s": {
+                 "fontSize": "20px"
+                },
+                "kids": [
+                 {
+                  "key": "0/0/1/0/1/1/1/0/0",
+                  "tag": "a",
+                  "attrs": {
+                   "href": "https://books.example.com/2026/06/reading-night/"
+                  },
+                  "rect": {
+                   "x": 568,
+                   "y": 324,
+                   "w": 100,
+                   "h": 28
+                  },
+                  "text": "朗読の夕べ"
+                 }
+                ]
+               },
+               {
+                "key": "0/0/1/0/1/1/1/1",
+                "tag": "time",
+                "rect": {
+                 "x": 568,
+                 "y": 360,
+                 "w": 110,
+                 "h": 24
+                },
+                "s": {
+                 "fontSize": "14px",
+                 "color": "rgb(119, 119, 119)"
+                },
+                "text": "2026年6月20日"
+               },
+               {
+                "key": "0/0/1/0/1/1/1/2",
+                "tag": "div",
+                "cls": "entry-summary",
+                "rect": {
+                 "x": 568,
+                 "y": 392,
+                 "w": 612,
+                 "h": 29
+                },
+                "marks": [
+                 {
+                  "at": 0,
+                  "mark": "excerpt"
+                 },
+                 {
+                  "at": 1,
+                  "mark": "/excerpt"
+                 }
+                ],
+                "kids": [
+                 {
+                  "key": "0/0/1/0/1/1/1/2/0",
+                  "tag": "p",
+                  "rect": {
+                   "x": 568,
+                   "y": 392,
+                   "w": 612,
+                   "h": 29
+                  },
+                  "text": "声に出して読む会です。"
+                 }
+                ]
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "key": "0/0/1/0/2",
+          "tag": "nav",
+          "cls": "navigation pagination",
+          "attrs": {
+           "aria-label": "投稿のページ送り"
+          },
+          "rect": {
+           "x": 392,
+           "y": 460,
+           "w": 788,
+           "h": 40
+          },
+          "kids": [
+           {
+            "key": "0/0/1/0/2/0",
+            "tag": "div",
+            "cls": "nav-links",
+            "rect": {
+             "x": 392,
+             "y": 460,
+             "w": 788,
+             "h": 40
+            },
+            "kids": [
+             {
+              "key": "0/0/1/0/2/0/0",
+              "tag": "span",
+              "cls": "page-numbers current",
+              "rect": {
+               "x": 392,
+               "y": 466,
+               "w": 24,
+               "h": 28
+              },
+              "text": "1"
+             },
+             {
+              "key": "0/0/1/0/2/0/1",
+              "tag": "a",
+              "cls": "page-numbers",
+              "attrs": {
+               "href": "https://books.example.com/category/event/page/2/"
+              },
+              "rect": {
+               "x": 424,
+               "y": 466,
+               "w": 24,
+               "h": 28
+              },
+              "text": "2"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "key": "0/0/1/1",
+        "tag": "aside",
+        "id": "secondary",
+        "cls": "widget-area",
+        "attrs": {
+         "aria-label": "サイドバー"
+        },
+        "rect": {
+         "x": 100,
+         "y": 128,
+         "w": 260,
+         "h": 408
+        },
+        "marks": [
+         {
+          "at": 0,
+          "mark": "sidebar sidebar-1"
+         },
+         {
+          "at": 0,
+          "mark": "widget search-2"
+         },
+         {
+          "at": 1,
+          "mark": "/widget"
+         },
+         {
+          "at": 1,
+          "mark": "widget categories-2"
+         },
+         {
+          "at": 2,
+          "mark": "/widget"
+         },
+         {
+          "at": 2,
+          "mark": "widget recent-posts-2"
+         },
+         {
+          "at": 3,
+          "mark": "/widget"
+         },
+         {
+          "at": 3,
+          "mark": "widget custom_html-2"
+         },
+         {
+          "at": 4,
+          "mark": "/widget"
+         },
+         {
+          "at": 4,
+          "mark": "/sidebar"
+         }
+        ],
+        "kids": [
+         {
+          "key": "0/0/1/1/0",
+          "tag": "section",
+          "id": "search-2",
+          "cls": "widget widget_search",
+          "rect": {
+           "x": 100,
+           "y": 128,
+           "w": 260,
+           "h": 40
+          },
+          "kids": [
+           {
+            "key": "0/0/1/1/0/0",
+            "tag": "form",
+            "cls": "search-form",
+            "rect": {
+             "x": 100,
+             "y": 128,
+             "w": 260,
+             "h": 40
+            },
+            "kids": [
+             {
+              "key": "0/0/1/1/0/0/0",
+              "tag": "input",
+              "attrs": {
+               "type": "search"
+              },
+              "rect": {
+               "x": 100,
+               "y": 128,
+               "w": 200,
+               "h": 40
+              }
+             },
+             {
+              "key": "0/0/1/1/0/0/1",
+              "tag": "button",
+              "attrs": {
+               "type": "submit"
+              },
+              "rect": {
+               "x": 304,
+               "y": 128,
+               "w": 56,
+               "h": 40
+              },
+              "text": "検索"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "key": "0/0/1/1/1",
+          "tag": "section",
+          "id": "categories-2",
+          "cls": "widget widget_categories",
+          "rect": {
+           "x": 100,
+           "y": 200,
+           "w": 260,
+           "h": 100
+          },
+          "kids": [
+           {
+            "key": "0/0/1/1/1/0",
+            "tag": "h2",
+            "cls": "widget-title",
+            "rect": {
+             "x": 100,
+             "y": 200,
+             "w": 260,
+             "h": 28
+            },
+            "s": {
+             "fontSize": "20px"
+            },
+            "text": "カテゴリー"
+           },
+           {
+            "key": "0/0/1/1/1/1",
+            "tag": "ul",
+            "rect": {
+             "x": 100,
+             "y": 244,
+             "w": 260,
+             "h": 56
+            },
+            "kids": [
+             {
+              "key": "0/0/1/1/1/1/0",
+              "tag": "li",
+              "rect": {
+               "x": 100,
+               "y": 244,
+               "w": 260,
+               "h": 28
+              },
+              "kids": [
+               {
+                "key": "0/0/1/1/1/1/0/0",
+                "tag": "a",
+                "attrs": {
+                 "href": "https://books.example.com/category/new/"
+                },
+                "rect": {
+                 "x": 100,
+                 "y": 244,
+                 "w": 32,
+                 "h": 28
+                },
+                "text": "新刊"
+               }
+              ]
+             },
+             {
+              "key": "0/0/1/1/1/1/1",
+              "tag": "li",
+              "rect": {
+               "x": 100,
+               "y": 272,
+               "w": 260,
+               "h": 28
+              },
+              "kids": [
+               {
+                "key": "0/0/1/1/1/1/1/0",
+                "tag": "a",
+                "attrs": {
+                 "href": "https://books.example.com/category/event/"
+                },
+                "rect": {
+                 "x": 100,
+                 "y": 272,
+                 "w": 64,
+                 "h": 28
+                },
+                "text": "イベント"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "key": "0/0/1/1/2",
+          "tag": "section",
+          "id": "recent-posts-2",
+          "cls": "widget widget_recent_entries",
+          "rect": {
+           "x": 100,
+           "y": 332,
+           "w": 260,
+           "h": 100
+          },
+          "kids": [
+           {
+            "key": "0/0/1/1/2/0",
+            "tag": "h2",
+            "cls": "widget-title",
+            "rect": {
+             "x": 100,
+             "y": 332,
+             "w": 260,
+             "h": 28
+            },
+            "s": {
+             "fontSize": "20px"
+            },
+            "text": "最近の投稿"
+           },
+           {
+            "key": "0/0/1/1/2/1",
+            "tag": "ul",
+            "rect": {
+             "x": 100,
+             "y": 376,
+             "w": 260,
+             "h": 56
+            },
+            "kids": [
+             {
+              "key": "0/0/1/1/2/1/0",
+              "tag": "li",
+              "rect": {
+               "x": 100,
+               "y": 376,
+               "w": 260,
+               "h": 28
+              },
+              "kids": [
+               {
+                "key": "0/0/1/1/2/1/0/0",
+                "tag": "a",
+                "attrs": {
+                 "href": "https://books.example.com/2026/07/reading/"
+                },
+                "rect": {
+                 "x": 100,
+                 "y": 376,
+                 "w": 80,
+                 "h": 28
+                },
+                "text": "夏の読書会"
+               }
+              ]
+             },
+             {
+              "key": "0/0/1/1/2/1/1",
+              "tag": "li",
+              "rect": {
+               "x": 100,
+               "y": 404,
+               "w": 260,
+               "h": 28
+              },
+              "kids": [
+               {
+                "key": "0/0/1/1/2/1/1/0",
+                "tag": "a",
+                "attrs": {
+                 "href": "https://books.example.com/2026/06/new-books/"
+                },
+                "rect": {
+                 "x": 100,
+                 "y": 404,
+                 "w": 96,
+                 "h": 28
+                },
+                "text": "新刊のご案内"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "key": "0/0/1/1/3",
+          "tag": "section",
+          "id": "custom_html-2",
+          "cls": "widget widget_custom_html",
+          "rect": {
+           "x": 100,
+           "y": 464,
+           "w": 260,
+           "h": 72
+          },
+          "kids": [
+           {
+            "key": "0/0/1/1/3/0",
+            "tag": "h2",
+            "cls": "widget-title",
+            "rect": {
+             "x": 100,
+             "y": 464,
+             "w": 260,
+             "h": 28
+            },
+            "s": {
+             "fontSize": "20px"
+            },
+            "text": "営業時間"
+           },
+           {
+            "key": "0/0/1/1/3/1",
+            "tag": "div",
+            "cls": "textwidget custom-html-widget",
+            "rect": {
+             "x": 100,
+             "y": 508,
+             "w": 260,
+             "h": 28
+            },
+            "kids": [
+             {
+              "key": "0/0/1/1/3/1/0",
+              "tag": "p",
+              "rect": {
+               "x": 100,
+               "y": 508,
+               "w": 260,
+               "h": 28
+              },
+              "s": {
+               "fontSize": "14px"
+              },
+              "text": "10 時から 19 時"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "key": "0/0/2",
+      "tag": "footer",
+      "id": "colophon",
+      "cls": "site-footer",
+      "rect": {
+       "x": 0,
+       "y": 568,
+       "w": 1280,
+       "h": 84
+      },
+      "s": {
+       "color": "rgb(255, 255, 255)",
+       "backgroundColor": "rgb(34, 34, 34)",
+       "paddingTop": "32px",
+       "paddingBottom": "32px"
+      },
+      "kids": [
+       {
+        "key": "0/0/2/0",
+        "tag": "p",
+        "cls": "site-info",
+        "rect": {
+         "x": 100,
+         "y": 600,
+         "w": 1080,
+         "h": 20
+        },
+        "s": {
+         "fontSize": "14px",
+         "textAlign": "center"
+        },
+        "text": "© 海辺の本屋"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

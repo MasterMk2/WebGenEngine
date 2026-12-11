@@ -257,6 +257,35 @@ async function makeTranslation(page, lang) {
 let partsCore = null;
 const partsCoreRead = import('./parts-core.mjs').then((m) => { partsCore = m; }).catch(() => {});
 
+// The layouts (classic-theme-import.md §3.7.5), loaded the same way.
+let layoutCore = null;
+const layoutCoreRead = import('./layout-core.mjs').then((m) => { layoutCore = m; }).catch(() => {});
+
+// The group 「レイアウト」 under the parts: each kind the site has, opened in the editor (made there when
+// first opened, from the look the site has without it), with its state. Taking one off the site is in
+// the editor, as the header's (with what it changes).
+function renderLayouts(listed) {
+  const rows = layoutCore !== null && siteMode ? layoutCore.layoutRows(ping, listed, LANG_WORDS) : [];
+  $('layouts').hidden = rows.length === 0;
+  const list = $('layout-list');
+  list.replaceChildren();
+  for (const row of rows) {
+    const li = document.createElement('li');
+    const a = document.createElement('a');
+    a.href = `index.html#p=${row.id}`;
+    a.textContent = row.title;
+    const side = document.createElement('span');
+    side.className = 'post-side';
+    const meta = document.createElement('span');
+    meta.className = 'post-meta';
+    meta.textContent = layoutCore.layoutStateWords(row);
+    side.append(meta);
+    li.append(a, side);
+    if (row.published) li.classList.add('live');
+    list.append(li);
+  }
+}
+
 // The parts people made, under the header and footer: each opened in the editor, with how many pages
 // use it, and publishing, taking off the site and deleting here. Only where they are offered.
 function renderUserParts(listed) {
@@ -490,6 +519,8 @@ async function refresh() {
     if (Array.isArray(listed.parts)) renderParts(listed.parts);
     await partsCoreRead;
     renderUserParts(listed);
+    await layoutCoreRead;
+    renderLayouts(listed);
     if (entries && Array.isArray(listed.entries)) entries.renderLists(listed.entries);
   } else {
     status(said(listed, `${words.list}を読み込めませんでした。`), 'error');
