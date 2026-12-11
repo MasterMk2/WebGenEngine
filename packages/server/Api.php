@@ -3114,6 +3114,65 @@ final class Api
         return [null, $input];
     }
 
+    /**
+     * What json_decode makes takes, in bytes (PHP 8.3, 64-bit; measured 2026-12-12, on the high side):
+     * an array or object with its first value (a list of [0]: 237 each, of {"a":0}: 429), each value
+     * more (a list's 30, an object's with its key 72), each string's head (its bytes besides).
+     */
+    private const JSON_CONTAINER = 440;
+    private const JSON_VALUE = 72;
+    private const JSON_STRING = 32;
+
+    /**
+     * Whether json_decode($json, true) fits in half the memory left ($room, or memory_limit less what
+     * is in use now, not what PHP keeps to use again; none set: it fits), counted before it is decoded. A body within a way's limit in
+     * bytes may decode to some 60 times them (a list of [0], an array each: 1.4 million of them, 5.6
+     * MB, ran 128M out in json_decode, which answers nothing; the review of D3, 2026-12-12): its arrays
+     * and objects, values and strings are counted, outside its strings. Roughly first (every bracket,
+     * comma and quote, its strings' too: a few milliseconds for megabytes); exactly, string by string,
+     * only when that is past it (some 0.3 s for a megabyte of short strings, measured).
+     */
+    public static function jsonFits(string $json, ?int $room = null): bool
+    {
+        if ($room === null) {
+            if (preg_match('/^\s*([0-9]+)\s*([KMG]?)\s*$/i', (string) ini_get('memory_limit'), $m) !== 1 || (int) $m[1] === 0) {
+                return true;
+            }
+            $room = (int) $m[1] * match (strtoupper($m[2])) { 'K' => 1024, 'M' => 1024 * 1024, 'G' => 1024 * 1024 * 1024, default => 1 } - memory_get_usage();
+        }
+        $budget = intdiv(max(0, $room), 2);
+        $cost = static fn (int $containers, int $commas, int $strings): int => $containers * self::JSON_CONTAINER + $commas * self::JSON_VALUE + $strings * self::JSON_STRING + strlen($json);
+        if ($cost(substr_count($json, '[') + substr_count($json, '{'), substr_count($json, ','), intdiv(substr_count($json, '"') + 1, 2)) <= $budget) {
+            return true;
+        }
+        $containers = $commas = $strings = 0;
+        $at = 0;
+        $end = strlen($json);
+        while ($at < $end) {
+            $quote = strpos($json, '"', $at);
+            $to = $quote === false ? $end : $quote;
+            if ($to > $at) {
+                $containers += substr_count($json, '[', $at, $to - $at) + substr_count($json, '{', $at, $to - $at);
+                $commas += substr_count($json, ',', $at, $to - $at);
+            }
+            if ($quote === false) {
+                break;
+            }
+            $strings++;
+            // The string ends at a quote after an even run of backslashes (none, or escaped ones).
+            do {
+                $at = $quote + 1;
+                $quote = strpos($json, '"', $at);
+                $back = $quote;
+                while ($back !== false && $back > $at && $json[$back - 1] === '\\') {
+                    $back--;
+                }
+            } while ($quote !== false && ($quote - $back) % 2 === 1);
+            $at = $quote === false ? $end : $quote + 1;
+        }
+        return $cost($containers, $commas, $strings) <= $budget;
+    }
+
     private function result(array $result): array
     {
         return self::reply($result['ok'] ? 200 : 409, $result);
