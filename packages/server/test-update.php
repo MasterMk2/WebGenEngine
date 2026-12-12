@@ -1643,8 +1643,9 @@ if (is_string($serverJson) && $serverJson !== '' && in_array('mysql', PDO::getAv
         return array_map('strval', $q->fetchAll(PDO::FETCH_COLUMN));
     };
     $kitPrefixes = [];
-    // A fresh kit on the server: settings.php's database, the entry's --rebuild making its tables, a
-    // draft of the site's own (its rows are then compared).
+    // A fresh kit on the server: settings.php's database, the entry's --rebuild making its tables, a row
+    // of the site's own in a table no step reads or writes (passkey_secrets, a name the code never
+    // uses; neither backed up nor put back): there after each update, or the site's tables were touched.
     $mysqlKit = static function (string $name) use ($fx, $server, $serverPort, $raw, $tablesLike, &$kitPrefixes): array {
         [, $home, $public, $data] = freshKit($fx, $name);
         $prefix = 'wgu' . bin2hex(random_bytes(3)) . '_';
@@ -1653,10 +1654,10 @@ if (is_string($serverJson) && $serverJson !== '' && in_array('mysql', PDO::getAv
         file_put_contents("{$home}/settings.php", str_replace("'autoUpdate' => 'patch'];", "'autoUpdate' => 'patch', 'database' => " . var_export($database, true) . '];', (string) file_get_contents("{$home}/settings.php")));
         [$code, $said] = entry($public, ['--rebuild']);
         check($code === 0 && in_array("{$prefix}pages", $tablesLike($prefix), true) && !is_file("{$data}/wge.sqlite"), "MySQL ({$name}): the kit's entry opens settings.php's database, its tables made on the prefix, no wge.sqlite: {$said}");
-        $raw->prepare("INSERT INTO `{$prefix}pages` (id, draft_source, draft_revision, draft_saved_at, published, next_id) VALUES (?, ?, 1, NULL, NULL, 1)")->execute(['wge-mysql-update', '<h1>The site\'s own</h1>']);
+        $raw->prepare("INSERT INTO `{$prefix}passkey_secrets` (name, value) VALUES (?, ?)")->execute(['wge-test-update-marker', 'the site\'s own']);
         return [$home, $public, $data, $prefix];
     };
-    $rowsOf = static fn (string $prefix): array => $raw->query("SELECT id, draft_source, draft_revision, published FROM `{$prefix}pages` ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+    $rowsOf = static fn (string $prefix): array => [$tablesLike($prefix), $raw->query("SELECT name, value FROM `{$prefix}passkey_secrets` WHERE name = 'wge-test-update-marker'")->fetchAll(PDO::FETCH_ASSOC)];
     $throwawayBefore = $tablesLike(\WebGenEngine\Server\MysqlDb::THROWAWAY_STEM);
 
     // A patch release: switched to after its self-check, its trial checked, kept.

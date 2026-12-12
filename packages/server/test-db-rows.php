@@ -202,8 +202,13 @@ foreach (['sqlite', 'jsonl'] as $form) {
     if ($form === 'jsonl') {
         check(($manifest['format'] ?? null) === 'jsonl' && !is_file($held . '/wge.sqlite') && is_file($held . '/tables/pages.jsonl') && !is_file($held . '/tables/sessions.jsonl') && ($manifest['tables']['pages'] ?? null) === 4, 'a backup as rows: tables/<table>.jsonl, no wge.sqlite, the tables not copied left out: ' . json_encode($manifest['tables'] ?? null));
         check(Backups::checkTables($held . '/tables', $manifest, false) === [], 'its rows read back whole');
-        // The way to put it back by hand (standalone.md §8.8): --db-import takes a backup's folder of rows as an export.
-        check((Backups::import(sqlite(), $held, false)['ok'] ?? false) === true, 'a backup of rows is what --db-import takes too');
+        // The way to put it back by hand (standalone.md §8.8): --db-import takes a backup's folder of rows
+        // as an export; over rows already there only with --replace.
+        $byHand = sqlite();
+        $first = Backups::import($byHand, $held, false);
+        $again = Backups::import($byHand, $held, false);
+        $replaced = Backups::import($byHand, $held, true);
+        check(($first['ok'] ?? false) === true && ($again['ok'] ?? true) === false && str_contains((string) ($again['reason'] ?? ''), '--replace') && ($replaced['ok'] ?? false) === true && $replaced['tables'] === $first['tables'], 'a backup of rows is what --db-import takes too: put in, refused over its rows, then put in again with --replace: ' . json_encode([$again['reason'] ?? null, $replaced['tables'] ?? null]));
     } else {
         check(!isset($manifest['format']) && is_file($held . '/wge.sqlite'), 'a backup as SQLite\'s file, as before');
     }

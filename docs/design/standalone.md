@@ -466,7 +466,11 @@ SQLite が使えない契約や、データをデータベースのサーバー�
 2. 移す先に WebGenEngine を置き（インストーラーか §8.5 の一式）、`settings.php` を書く。SQLite から MySQL へ、MySQL から SQLite へ、サーバーからサーバーへのどれも同じ手順
 3. 移す先で `php index.php --db-import <wge-export-…のフォルダ>`。表にもう行があれば断る。置き換えるときは `--replace`（利用者と 2 段階認証も置き換える）。入れるのは表の行だけなので、写真などのファイルとサイトのフォルダは別に写す。入れたあと `php index.php --rebuild` でページを書き出し直す
 
-画面が開けないときの手での復元：行の形のバックアップのフォルダ（`data/backups/<id>`）も `--db-import` に渡せる（`php index.php --db-import <WGE のフォルダ>/data/backups/<id> --replace`）。そのあと `--rebuild`。SQLite のときは、今までどおりバックアップの `wge.sqlite` を置き直す（operations.md §3.2）。
+画面が開けないときの手での復元：行の形のバックアップのフォルダ（`data/backups/<id>`）も `--db-import` に渡せる（`php index.php --db-import <WGE のフォルダ>/data/backups/<id> --replace`）。そのあと `--rebuild`。画面の「戻す」との違い：
+- 画面の「戻す」は、利用者・ログイン中の端末・2 段階認証などを今のまま残し（`Backups::KEPT`）、時刻の過ぎた予約を落とす。`--db-import --replace` は、バックアップにある表を全部その行で置き換える（利用者と 2 段階認証もバックアップの時点に戻り、時刻の過ぎた予約も残る。次の cron が公開する）
+- 画面の「戻す」は、公開フォルダの `media/` に無くなった写真もバックアップから戻す（`Backups::restoreMedia`）。`--db-import` は表の行だけなので、無くなった写真は `data/backups/media/` から手で写す
+
+SQLite のときは、今までどおりバックアップの `wge.sqlite` を置き直す（operations.md §3.2）。
 
 ## 9. 確かめたこと（ログインと役割、2026-11-30）
 

@@ -207,7 +207,9 @@ $release = (string) @file_get_contents($builds['release']);
 $try = (string) @file_get_contents($builds['try']);
 // The one switch (mysql.md §4.1): a release's installer offers MySQL only where the entry takes it.
 $entryTakes = !defined(Db::class . '::NOT_YET');
-check(str_contains($release, "define('WGE_MYSQL', " . ($entryTakes ? 'true' : 'false') . ');') && str_contains($try, "define('WGE_MYSQL', true);"), 'the release\'s installer offers MySQL as the entry takes it (' . ($entryTakes ? 'it does' : 'Db::NOT_YET') . '); the build for the tests always');
+// SQLite taken as missing only in the build for the tests that asks for it (--try-without-sqlite).
+check(str_contains($release, "define('WGE_TRY_NO_SQLITE', false);") && str_contains($try, "define('WGE_TRY_NO_SQLITE', false);") && str_contains((string) @file_get_contents($builds['nosqlite']), "define('WGE_TRY_NO_SQLITE', true);"), 'a release\'s installer never takes SQLite as missing; only the build that asks for it');
+check(str_contains($release, "define('WGE_MYSQL', " . ($entryTakes ? 'true' : 'false') . ');') && str_contains($try, "define('WGE_MYSQL', true);"),'the release\'s installer offers MySQL as the entry takes it (' . ($entryTakes ? 'it does' : 'Db::NOT_YET') . '); the build for the tests always');
 check(str_contains((string) file_get_contents(__DIR__ . '/standalone-entry.php'), 'Db::NOT_YET') === !$entryTakes, 'the entry refuses MySQL by Db::NOT_YET while it is there (test-db.php runs that refusal)');
 // The switch read as PHP reads it, not as a string: Db::NOT_YET written as a typed constant (PHP 8.3)
 // keeps it closed (a copy of packages/ and tools/ with that one line changed, built). The switch is
@@ -442,8 +444,14 @@ if ($server === false || $server === '') {
     $db->exec("DROP TABLE IF EXISTS `{$prefix}users`");
 }
 check(!str_contains($heard, $password) && !str_contains((string) @file_get_contents($stateT), $password) && !str_contains((string) @file_get_contents($stateT), 'password'), 'T: the password is in no answer, nor in the state file');
-[$status] = step($urlT, ['do' => 'reset'], $browserT);
-check($status === 200 && homeOf($placeT) === null && !is_dir($homeT) && !is_file($stateT), "T: starting again takes WebGenEngine's folder away, settings.php with it ({$status})");
+if ($entryTakes && is_string($server) && $server !== '') {
+    // Switched (T on CI's server): the installer took itself away, WebGenEngine's folder stays.
+    [$status] = step($urlT, ['do' => 'reset'], $browserT);
+    check($status !== 200 && homeOf($placeT) !== null, "T: after the switch the installer is gone ({$status}), WebGenEngine's folder kept");
+} else {
+    [$status] = step($urlT, ['do' => 'reset'], $browserT);
+    check($status === 200 && homeOf($placeT) === null && !is_dir($homeT) && !is_file($stateT), "T: starting again takes WebGenEngine's folder away, settings.php with it ({$status})");
+}
 
 foreach ($runs as $run) {
     proc_terminate($run);

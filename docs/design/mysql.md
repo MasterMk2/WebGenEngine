@@ -654,7 +654,7 @@ WGE_DATA/backups/20261211-150000-auto/
 - **スイッチは 1 つ（推奨で決定）**：
   - インストーラーが MySQL を出すのは、一式の入口が MySQL を受けるときだけ。`tools/build-installer.php` が一式の `PageStore.php` を別の PHP で読み込み、クラス `Db` があって定数 `Db::NOT_YET` が定義されていないときだけ、インストーラーの `WGE_MYSQL` を true にする（文字列では探さない。型付きの定数 `public const string NOT_YET` でも同じに読む。§6.2.1 の低 1）。読み込めない・`Db` が無いときは閉じる側（ビルドが止まる）
   - `NOT_YET` を外せば、同じビルドでインストーラーも MySQL を出す。インストーラーの側に外す所は無い
-  - 試験のためのビルドだけ `--try-mysql` で開く。入口は `NOT_YET` で 503 を返すので、このビルドは切り替えの前の確かめ（`index.php` の応答）で止まり、設置を終えられない。誤って配っても、安全側に止まる
+  - 試験のためのビルドだけ `--try-mysql` で開く。入口は `NOT_YET` で 503 を返すので、このビルドは切り替えの前の確かめ（`index.php` の応答）で止まり、設置を終えられない。誤って配っても、安全側に止まる → 2026-12-12 に `NOT_YET` を外したので、リリースのビルドも `--try-mysql` のビルドも MySQL を出し、切り替えまで通る（§6.3）。`--try-without-sqlite`（SQLite を無いものとみなす。試験用）も同じく、リリースのビルドでは `WGE_TRY_NO_SQLITE` が false のまま（試験で縛る）
 - **`NOT_YET` のあいだの形（推奨で決定）**：段は作るが、リリースのビルドでは画面に出さない（今までの画面と同じ）。サーバーも、`site` の `database: mysql` と `configure` の MySQL の設定を「このバージョンの WebGenEngine では、MySQL・MariaDB はまだ使えません。データベースは SQLite を選んでください。」（`db-not-yet`）で断り、何も作らない
 - **選ぶ所（推奨で決定）**：「公開サイトの場所」の画面に「データベース」の欄を足した（SQLite が既定、MySQL・MariaDB）。展開の前に選ぶので、SQLite の人は今までどおり 1 回の「設置を始める」で終わる。この PHP に pdo_mysql が無ければ MySQL は選べず、その理由を欄の下に書く。状態のファイルに置くのは、選んだもの（`sqlite`／`mysql`）だけ
 - **データベースの設定の段**：MySQL を選んだときは、展開と照合のあと「設定を書き込み」の所で止まり、欄を出す
@@ -748,8 +748,8 @@ WGE_DATA/backups/20261211-150000-auto/
 5. インストーラーの §4.1 の 1：SQLite が無いか古く、MySQL を出せる（`WGE_MYSQL` と pdo_mysql）なら、注意（`warn`）を出して止めずに進み、SQLite は選べない（画面で選べず、選ばれても 409 `db-no-sqlite`）。どちらも無ければ今までどおり止める。試験は、SQLite を無いものとみなす試験用のビルド（`--try-without-sqlite`）で（`test-installer-db.php` の N）
 6. CI の `mysql` の組に、PHP 8.4（MariaDB 10.11）と 8.5（MySQL 8.4）を足した（下の持ち主の判断の 1 つ目。8.5 で非推奨になる `PDO::MYSQL_*` の代わりに `Pdo\Mysql::*` を読む道を、試験でも通す）
 
-**まだのもの**
-1. **統合試験の MySQL での飛ばし**（§6.1。別の PR に分けた。この PR より大きいため）：バックアップと復元を「SQLite のファイルの写し」として飛ばしている 8 か所（`test`・`test-standalone`・`test-taxonomy`・`test-media`・`test-forms`・`test-wp-import`×2・`test-operations` の第 8 部から）を、行の形のバックアップで回す。MySQL の組に載っていない試験（`test-site-source`・`test-theme-parts`・`test-mail`・`test-design`・`test-analytics`・`test-tag-manager`・`test-security`・`test-passkeys` など。エディションは範囲の外、§3.5）を載せるか、載せない理由を書く
+**まだのもの（外す前に要る）**
+1. **統合試験の MySQL での飛ばし**（§6.1）。この PR には入れず、別の PR に分ける（2026-12-12 に数えた大きさ：`TestDb::sqliteOnly` で飛ばしている所が 7 ファイルに 16 か所。組に載っていない 11 の試験（下の 8 つと `test-editions`・`test-switch`・`test-plugin-tools`）は `TestDb` を使っておらず、`PageStore::openDatabase` などで SQLite を直に開く所が 60 余り）。この PR をそれより先にマージするかは、主担当が決める：バックアップと復元を「SQLite のファイルの写し」として飛ばしている 8 か所（`test`・`test-standalone`・`test-taxonomy`・`test-media`・`test-forms`・`test-wp-import`×2・`test-operations` の第 8 部から）を、行の形のバックアップで回す。MySQL の組に載っていない試験（`test-site-source`・`test-theme-parts`・`test-mail`・`test-design`・`test-analytics`・`test-tag-manager`・`test-security`・`test-passkeys` など。エディションは範囲の外、§3.5）を載せるか、載せない理由を書く
 
 **外す前か後か、持ち主が決めるもの（§9 の確かめていないこと。推奨を添える）**
 - PHP 8.4・8.5 の pdo_mysql（CI の `mysql` の組は 8.3 だけ。`Pdo\Mysql::ATTR_FOUND_ROWS` の道は未通過）：**外す前**を推奨（CI の組を足すだけ） → `feat/mysql-on-20261212` で足した（上の 6）
@@ -1010,7 +1010,8 @@ WGE_DATA/backups/20261211-150000-auto/
 - WGE のコードそのものを MySQL で動かすこと（`test-db.php` の外。§6 の 5）
 - （確かめた、2026-12-12）MariaDB で、別の接続の DDL が錠を待たなかったことは、MySQL 8.0・8.4 では成り立たなかった（1205。§2.4・§8.6）
 - `LONGTEXT` の `ORDER BY` が `max_sort_length`（既定 1,024 バイト）で切れて、並べ方が変わる列が無いこと（並べている列は短いと見ているが、数えていない）
-- **`NOT_YET` を外した PR（`feat/mysql-on-20261212`）で、CI でしか回らないもの**（手元には pdo_mysql の PHP が無い）：`test-update.php` の第 16 部（MySQL での版の更新の通し）、`test-installer-db.php` の Web の 503 の文と JSON（pdo_mysql のある PHP の道）と、T の切り替えのあと前置きに表が作られること、N の MySQL を選んで進む道、PHP 8.4・8.5 の組。手元では、pdo_mysql の無い道（設定の断りの 503・`warn` でなく `ng`）だけを回した
+- **`NOT_YET` を外した PR（`feat/mysql-on-20261212`）で、CI でしか回らないもの**（手元には pdo_mysql の PHP が無い）：`test-update.php` の第 16 部（MySQL での版の更新の通し）、`test-installer-db.php` の Web の 503 の文と JSON（pdo_mysql のある PHP の道）と、T の切り替えのあと前置きに表が作られること、N の MySQL を選んで進む道、PHP 8.4・8.5 の組。手元では、pdo_mysql の無い道（設定の断りの 503・`warn` でなく `ng`）だけを回した。インストーラーの N（SQLite が無いサーバー）の画面（SQLite が選べない表示と、MySQL が選ばれていること）は、ブラウザで見ていない（試験は API の答えだけ）
+- **SQLite の無いサーバーでの、エディション**：新しいエディションのデータベースは、サイトが MySQL でも SQLite（`Editions.php` の `Db::open($dir, null, null)`。エディションは §3.5 で範囲の外）。pdo_sqlite の無いサーバーでは、エディションを作れない（作るときの誤りになる）。サイトの要求と cron の道で、ほかに SQLite を無条件に開く所は無い（`Backups` の SQLite の写しの読み取りは、写しが SQLite の形のときだけ。2026-12-12 に読んだ）。`--try-without-sqlite` はインストーラーの見立てだけを変えるので、入口を pdo_sqlite の無い PHP で動かしたことは無い
 - **レンタルサーバーの実機での振る舞い**（持ち主の決定で `NOT_YET` を外す条件から外した、2026-12-12。§6.3・§7.1）：権限、接続数の上限、接続先のホスト、容量の上限に達したときの誤り、cron（コマンドラインの PHP）からの接続、大きなサイトでの目録の作り直しの時間、TLS で実際に繋ぐこと
 
 ## 10. 出典（2026-12-11 に読んだ）
