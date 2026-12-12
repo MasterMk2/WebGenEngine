@@ -1995,10 +1995,30 @@ check($psRan($psr) === ['notes:keep entry ok', 'notes:tell-2 notify ok'], 'what 
 $psCopy = ['id' => 'copy', 'label' => '控えの通知', 'on' => ['form' => 'apply'], 'do' => [['action' => 'notify', 'subject' => '控え']]];
 $psCopy2 = ['id' => 'copy-2', 'label' => '控えの通知 2', 'on' => ['form' => 'apply'], 'do' => [['action' => 'notify', 'subject' => '控え 2']]];
 check($psrAdd($psrZip('extra', [$psCopy], '1', ['rule-mail'])) === 200 && ($psr->enable)('extra', ['rule-mail']) === 200, 'another plugin, none of its rules turned off, on');
+// One turned off after the check, before the adding: refused (what is turned off is in the fingerprint),
+// the new check said, nothing written.
+[, $checked] = $psrCheck($psrZip('extra', [$psCopy, $psCopy2], '2', ['rule-mail']));
+check($psrTurn('copy', false, 'extra') === 200, 'an admin turns its rule off meanwhile');
+[$status, $reply] = $psrFiles()->handle('POST', 'import', null, json_encode(['zip' => $psrZip('extra', [$psCopy, $psCopy2], '2', ['rule-mail']), 'plan' => $checked['plan'] ?? '']), []);
+$psrOnDisk = json_decode((string) @file_get_contents("{$psr->dir}/" . Plugins::ADDED . '/extra/plugin.json'), true);
+check($status === 409 && ($reply['reason'] ?? null) === 'plan-changed' && ($reply['ruleOffs'] ?? null) === ['kept' => [['id' => 'copy', 'label' => '控えの通知']], 'gone' => [], 'new' => [['id' => 'copy-2', 'label' => '控えの通知 2']]] && ($psrOnDisk['pluginVersion'] ?? null) === '1',
+    'the adding with the check before it: 409, the new check says the rules turned off, the version before stays: ' . json_encode([$status, $reply['reason'] ?? null, $reply['ruleOffs'] ?? null, $psrOnDisk['pluginVersion'] ?? null], JSON_UNESCAPED_UNICODE));
+check($psrTurn('copy', true, 'extra') === 200 && !isset($psr->plugins->ruleOffs()['extra']), 'turned back on: none of its rules turned off');
 [, $checked] = $psrCheck($psrZip('extra', [$psCopy, $psCopy2], '2', ['rule-mail']));
 check(($checked['update'] ?? null) === true && !array_key_exists('ruleOffs', $checked) && array_column($checked['plugin']['rules'] ?? [], 'off', 'id') === [], 'its update\'s check says nothing of rules turned off: ' . json_encode($checked, JSON_UNESCAPED_UNICODE));
 check($psrAdd($psrZip('extra', [$psCopy, $psCopy2], '2', ['rule-mail'])) === 200 && ($psrStates()['extra:copy-2'] ?? null) === true && !isset($psr->plugins->ruleOffs()['extra']), 'and its new rule comes in on, as before: ' . json_encode([$psrStates(), $psr->plugins->ruleOffs()]));
 $psr = null;
+// Out of this (decided by recommendation, nocode-plugins.md §5.10): the operator's folder replaced on the
+// server is no update through the check, and a rule it renames comes in on (the operator's doing).
+$pso = $psSite('plugin-rules-operator');
+($pso->put)('plugins', 'notes', ['rules' => [$psTell, $psKeep]] + $psNotes);
+($pso->enable)('notes', ['rule-mail', 'rule-entries']);
+[, $psoRead] = $pso->rules->manage('GET', '/api/rules', '', $pso->forms->publishedForms());
+[$status] = $pso->rules->manage('POST', '/api/rules/plugin', json_encode(['plugin' => 'notes', 'rule' => 'tell', 'enabled' => false, 'expectedHash' => $psoRead['pluginHash'] ?? '']), $pso->forms->publishedForms());
+($pso->put)('plugins', 'notes', ['rules' => [$psTell2, $psKeep]] + $psNotes);
+$psoStates = array_column($pso->rules->manage('GET', '/api/rules', '', $pso->forms->publishedForms())[1]['pluginRules'] ?? [], 'enabled', 'id');
+check($status === 200 && $psoStates === ['notes:tell-2' => true, 'notes:keep' => true], 'the operator\'s folder renaming a rule turned off: the new id comes in on (out of the check\'s way): ' . json_encode($psoStates));
+$pso = null;
 
 // A new version asking for other rights waits for an admin: none of its rules run meanwhile.
 ($ps->put)('plugins', 'notes', ['permissions' => ['rule-mail'], 'rules' => [$psTell]] + $psNotes);

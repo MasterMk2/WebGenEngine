@@ -183,6 +183,13 @@ test('the review of #216 (中-1): an update of a plugin with rules turned off sa
   assert.deepEqual(said[2].filter((s) => s.value).map((s) => s.text), ['申し込みの通知」は有効です（']);
   // None said: nothing.
   assert.equal(checkLines({ plugin: { rules: [] }, update: true, after: 'on' }).filter(Array.isArray).length, 0);
+  // Kept on with the same rights: the line on running never says that rules said off run.
+  const again = '権限が同じため、ルールも承認し直さずに、インポートした時点から上の新しい内容で実行されます';
+  const tell = { id: 'tell', label: 'x', on: { form: 'apply' }, do: [] };
+  assert.ok(!lines.some((l) => typeof l === 'string' && l.startsWith(again)), 'all off: nothing said of running');
+  assert.ok(checkLines({ plugin: { rules: [tell, tell2] }, update: true, after: 'on' }).includes(`${again}（「無効」のルールは実行されません）。`));
+  assert.ok(checkLines({ plugin: { rules: [tell, { ...tell, id: 'idle', enabled: false }] }, update: true, after: 'on' }).includes(`${again}（「無効」のルールは実行されません）。`));
+  assert.ok(checkLines({ plugin: { rules: [tell] }, update: true, after: 'on' }).includes(`${again}。`));
 });
 
 test('the review of ⑤b (低-1・低-2): what a plugin wrote is shown apart from WGE\'s words, the state before it; all fields, and whose type', () => {
