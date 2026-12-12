@@ -1153,7 +1153,8 @@ final class Updates
             }
             return $report === [] ? [] : ['update' => $report];
         } catch (\Throwable $e) {
-            return ['update' => ['error' => mb_scrub($e->getMessage(), 'UTF-8')]];
+            // A server's error by its number alone in cron's report (Db::errorShown: its words name the user and the host).
+            return ['update' => ['error' => Db::errorShown($e)]];
         }
     }
 
@@ -1551,8 +1552,9 @@ final class Updates
                     $more[] = '--db-prefix=' . $prefix;
                 }
             }
-            // What stops it is logged to its standard error (index.php turns the display off).
-            return $this->run([$this->php, '-d', 'log_errors=1', '-d', 'error_log=', $dir . '/index.php', '--self-check', $dir . '/data', $dir . '/site', ...$more], $version);
+            // What stops it is logged to its standard error (index.php turns the display off), its
+            // traces without their arguments (a connection's host and user would be among them).
+            return $this->run([$this->php, '-d', 'log_errors=1', '-d', 'error_log=', '-d', 'zend.exception_ignore_args=1', $dir . '/index.php', '--self-check', $dir . '/data', $dir . '/site', ...$more], $version);
         } finally {
             self::removeTree($dir);
             if ($prefix !== null && MysqlDb::dropThrowaway($this->database, $prefix)) {
@@ -1628,7 +1630,8 @@ final class Updates
      */
     public static function serverWouldNot(string $words): bool
     {
-        return preg_match('/(?:\[|error: )(1040|1203|1226|2002|2003|2005|2006|2013|1205|1021|1037|1038|1041|1114)\b/', $words) === 1
+        // The number read as the layer reads it, one way (mysql.md §6.3).
+        return in_array(MysqlDb::errorNumberIn($words), [1040, 1203, 1226, 2002, 2003, 2005, 2006, 2013, 1205, 1021, 1037, 1038, 1041, 1114], true)
             || preg_match('/General error: 13 database or disk is full/', $words) === 1;
     }
 
@@ -1879,10 +1882,12 @@ final class Updates
         @rmdir($path);
     }
 
-    // What a process said, for the history: the server's own paths left out (the screen shows it).
+    // What a process said, for the history: the server's own paths left out (the screen shows it), and
+    // a database server's error by its number alone, never its words (they name the user and the
+    // host; Db::errorShown, line by line).
     private static function shown(string $text): string
     {
-        $text = mb_scrub($text, 'UTF-8');
+        $text = implode("\n", array_map(Db::errorShown(...), explode("\n", mb_scrub($text, 'UTF-8'))));
         $text = (string) preg_replace('#(?:[A-Za-z]:)?(?:/[^\s/\'"():]+)+/#', '…/', $text);
         return (string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $text);
     }

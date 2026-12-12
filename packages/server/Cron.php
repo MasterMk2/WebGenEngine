@@ -59,7 +59,8 @@ final class Cron
             try {
                 $report['published'] = $api->publishDue(self::PUBLISH_LIMIT);
             } catch (\Throwable $e) {
-                $report['errors'][] = 'publish: ' . $e->getMessage();
+                // A database server's error by its number alone (Db::errorShown: its words name the user and the host).
+                $report['errors'][] = 'publish: ' . Db::errorShown($e);
             }
             if ($more !== null) {
                 try {
@@ -71,7 +72,7 @@ final class Cron
                     }
                     $report += $extra;
                 } catch (\Throwable $e) {
-                    $report['errors'][] = 'backups: ' . $e->getMessage();
+                    $report['errors'][] = 'backups: ' . Db::errorShown($e);
                 }
             }
             $this->db->prepare('UPDATE cron_runs SET finished_at = ?, report = ? WHERE rowid = ?')

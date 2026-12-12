@@ -947,6 +947,10 @@ $mediaT = '<!-- wp:shortcode -->[audio src="/assets/a.mp3"]<!-- /wp:shortcode --
 $mtSources = (partOf($mt, 'header')['source'] ?? '') . (partOf($mt, 'post')['source'] ?? '');
 $mtNotes = array_column(array_values(array_filter([...partOf($mt, 'header')['notes'] ?? [], ...partOf($mt, 'post')['notes'] ?? []], static fn (array $n): bool => $n['kind'] === 'theme-media')), 'detail');
 check($status === 200 && !str_contains($mtSources, 'theme.invalid') && !str_contains($mtSources, '<Link') && substr_count($mtSources, '音声：a.mp3') === 2 && substr_count($mtSources, '動画：v.mp4') === 2 && $mtNotes === ['/assets/a.mp3', '/assets/v.mp4', '/assets/a.mp3', '/assets/v.mp4'], 'a theme\'s audio and video: their names, no link, said with the theme\'s address: ' . $mtSources . json_encode($mtNotes));
+// The review of #203, information 1: a file's name as words keeps no NUL, direction mark or line end.
+[$status, $mt2] = $post($tpB, $send([['name' => 'parts/header.html', 'text' => '<!-- wp:shortcode -->[audio src="/assets/x%00y%E2%80%AEz%0A.mp3"]<!-- /wp:shortcode -->']], true));
+$mt2Source = partOf($mt2, 'header')['source'] ?? '';
+check($status === 200 && str_contains($mt2Source, '音声：xyz.mp3') && preg_match('/[\x{0000}-\x{001F}\x{202E}]/u', str_replace("\n", '', $mt2Source)) === 0, 'a theme\'s file name as words: no NUL, no direction mark: ' . bin2hex(mb_substr($mt2Source, 0, 200)));
 // Media takes no audio or video (Media::FILE): the note does not ask to upload them.
 check(preg_match('/(?:mp3|mp4|webm|ogg|wav|m4a)/i', Media::FILE) === 0 && !str_contains(WpContent::MESSAGES['theme-media'], 'アップロードして'), 'a theme\'s audio and video: Media takes none, and the note does not ask to upload them');
 

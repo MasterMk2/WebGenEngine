@@ -120,6 +120,18 @@ test('a theme\'s folder: its parts, templates and patterns sent, named with thei
   assert.match(themeFilesProblem([{ name: 'patterns/hero.php', size: 10 }]), /パターン（\.php）だけでは作成できません/);
 });
 
+test('a theme\'s folder: its own theme.json and the folder\'s name kept apart for its colours (theme-import.md §13), never among those sent', () => {
+  const f = (path) => ({ name: path.split('/').pop(), path, size: 10 });
+  const got = folderFiles([f('my-theme/parts/header.html'), f('my-theme/styles/theme.json'), f('my-theme/theme.json'), f('my-theme/sub/theme.json')]);
+  assert.deepEqual(got.picked.map((p) => p.name), ['parts/header.html']);
+  assert.equal(got.theme.path, 'my-theme/theme.json');
+  assert.equal(got.folder, 'my-theme');
+  assert.equal(got.skipped, 3);
+  // Without one right in the folder (nested ones are a style's or a plugin's): none; files chosen one by one: no folder.
+  assert.equal(folderFiles([f('my-theme/styles/theme.json')]).theme, null);
+  assert.deepEqual([folderFiles([{ name: 'theme.json', size: 1 }]).theme, folderFiles([{ name: 'theme.json', size: 1 }]).folder], [null, '']);
+});
+
 test('the site editor\'s templates and parts: published, of the theme most are of, each once, a hundred at most', () => {
   const it = (type, slug, o = {}) => ({ type, slug, status: 'publish', theme: 'tt5', text: `<!-- ${slug} -->`, ...o });
   const taken = siteEditorFiles([
