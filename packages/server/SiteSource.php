@@ -93,6 +93,8 @@ final class SiteSource
         'mail_notices' => 'left',
         // What the admins were told of the security status (security-status.md §13): this server's.
         'security_notices' => 'left',
+        // Invitations waiting (invites.md §8): addresses and the links' hashes, of the moment.
+        'invitations' => 'left',
         // Which WordPress items became which pages, the names given to Contact Form 7's forms, and each
         // import's record and report (wp-import.md §6.3, wp-plugin-data.md §2.5): what was done here,
         // not the site's source. The pages themselves (and the forms in them) go out as pages.

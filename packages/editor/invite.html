@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>招待の受け入れ – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body class="posts-body">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <span class="page-name">招待の受け入れ</span>
+</header>
+<main class="posts signin">
+  <!-- The link's token is after "#" (docs/design/invites.md §3.2): opening this page uses nothing. -->
+  <form class="new-post signin-form" id="invite-form" method="post" novalidate>
+    <h1>招待の受け入れ</h1>
+    <p id="invite-summary">招待を確認しています…</p>
+    <div class="signin-step" id="invite-fields" hidden>
+      <input id="invite-name" name="username" autocomplete="username" hidden>
+      <label for="invite-password">パスワード</label>
+      <input id="invite-password" type="password" autocomplete="new-password" minlength="12" required aria-describedby="invite-rule invite-error">
+      <label for="invite-again">パスワード（確認）</label>
+      <input id="invite-again" type="password" autocomplete="new-password" minlength="12" required aria-describedby="invite-error">
+      <p class="notify-error" id="invite-error"></p>
+      <p class="posts-hint" id="invite-rule">12 文字以上、72 バイト（半角 72 文字、全角でおよそ 24 文字）まで。ほかのサイトと同じパスワードは使わないでください。</p>
+      <p class="posts-hint" id="invite-second" hidden>このサイトでは 2 段階認証が必須です。パスワードを設定したあと、次の画面でスマートフォンの認証アプリを使って設定します。</p>
+      <button type="submit" class="primary" id="invite-submit">パスワードを設定</button>
+    </div>
+    <p class="posts-status" id="invite-status" role="status" aria-live="polite"></p>
+    <p id="invite-login" hidden><a class="link" href="login.html">ログイン画面へ</a></p>
+  </form>
+</main>
+<script type="module" src="invite.mjs"></script>
+</body>
+</html>

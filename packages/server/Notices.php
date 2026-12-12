@@ -29,7 +29,12 @@ final class Notices
      * §13), and all together; people a request is told to; a code's time and tries; browsers
      * remembered for a person (mail.md §18).
      */
-    private const LIMITS = ['confirm' => 5, 'changed' => 5, 'login' => 5, 'review' => 10, 'security' => 10, 'all' => 100, 'people' => 10, 'windowMs' => 3_600_000, 'codeMs' => 1_800_000, 'tries' => 5, 'devices' => 10];
+    private const LIMITS = ['confirm' => 5, 'changed' => 5, 'login' => 5, 'review' => 10, 'security' => 10, 'invite' => 20, 'all' => 100, 'people' => 10, 'windowMs' => 3_600_000, 'codeMs' => 1_800_000, 'tries' => 5, 'devices' => 10];
+    /**
+     * The classes counted for the whole site, not a person: invitations (invites.md §3.4), each sent to
+     * someone not yet a user, an admin's to whoever they name. Counted apart from the others' hour.
+     */
+    private const SITE_WIDE = ['invite'];
     /**
      * The kinds counted against the site's hour ("all"): those someone may set off toward others
      * (codes to any address, review notices). Sign-in notices and the notices of one's own account
@@ -98,6 +103,8 @@ final class Notices
     private readonly \Closure $now;
     /** Seconds spent sending in this request, and whether the server stopped answering (BUDGET_S). */
     private float $spent = 0.0;
+    /** Why the last message handed over in send() did not go (Mail's reason), or null when it went. */
+    private ?string $lastError = null;
     private bool $stalled = false;
     /** The known browsers' table made, with its session column, in this request. */
     private bool $devicesReady = false;
@@ -350,6 +357,103 @@ final class Notices
             error_log('wge: a notice could not be sent');
             return 'failed';
         }
+    }
+
+    // ------------------------------------------------------------ invitations (invites.md)
+
+    /** How this server sends now (Mail::state()), for the admins' list of invitations. */
+    public function mailState(): array
+    {
+        return $this->mail->state();
+    }
+
+    /** The hour's limit on invitations when it is reached (invites.md §3.4), else null. */
+    public function inviteLimit(): ?int
+    {
+        if (!$this->hasTable('mail_notices')) {
+            return null;
+        }
+        $sent = (int) $this->one("SELECT COUNT(*) FROM mail_notices WHERE kind = 'invite' AND at > ? AND " . self::COUNTED, [($this->now)() - $this->limits['windowMs']]);
+        return $sent >= $this->limits['invite'] ? $this->limits['invite'] : null;
+    }
+
+    /**
+     * An invitation to $address, sent now (whether it went is the admin's answer): the name and role it
+     * is for, who sent it, until when its link works, and the link. Never throws. Answers whether it
+     * went, and why not (Mail's reason, "limit", "not-tried").
+     *
+     * @return array{sent: bool, reason?: string}
+     */
+    public function invite(string $name, string $address, string $link, string $role, int $until, string $by, bool $secondRequired): array
+    {
+        $roles = ['admin' => '管理者', 'editor' => '編集者', 'writer' => '書き手'];
+        $body = $this->body([
+            "{$this->siteName}の編集画面に、管理者（" . self::name($by) . '）から招待されました。',
+            '',
+            'ユーザー名：' . $name,
+            '役割：' . ($roles[$role] ?? $role),
+            '',
+            '次のリンクを開き、パスワードを設定してください。リンクは ' . $this->time($until) . ' まで、1 回だけ使えます。',
+            $link,
+            ...($secondRequired ? ['', 'このサイトでは、2 段階認証が必須です。パスワードを設定したあと、スマートフォンの認証アプリで設定します。'] : []),
+            '',
+            '心当たりがなければ、このメールは無視してください。パスワードを設定しない限り、アカウントは作られません。',
+        ], false);
+        $this->lastError = 'error';
+        $sent = $this->trySend('invite', $name, $address, null, $this->subject('編集画面への招待'), $body);
+        return $sent === 'sent' ? ['sent' => true] : ['sent' => false, 'reason' => in_array($sent, ['limit', 'not-tried'], true) ? $sent : ($this->lastError ?? 'error')];
+    }
+
+    /**
+     * The admin who sent an invitation told it was accepted (the owner's decision, invites.md §2): to
+     * the address they confirmed, if they are an enabled user still; after the answer. Counted as one's
+     * own account's notices are. Never throws: "queued", "none", or what sending answered.
+     */
+    public function inviteAccepted(string $inviter, string $name, string $role): string
+    {
+        try {
+            if (!$this->hasTable('user_mail')) {
+                return 'none';
+            }
+            $row = $this->row($inviter);
+            $disabled = $this->one('SELECT disabled FROM users WHERE name = ?', [$inviter]);
+            if ($row === null || $row['address'] === null || $disabled === false || (int) $disabled === 1) {
+                return 'none';
+            }
+            $roles = ['admin' => '管理者', 'editor' => '編集者', 'writer' => '書き手'];
+            $address = (string) $row['address'];
+            $subject = $this->subject('招待が受け入れられました');
+            $body = $this->body([
+                "{$this->siteName}の編集画面で、あなた（" . self::name($inviter) . '）が送った招待が受け入れられました。',
+                '',
+                'ユーザー名：' . $name,
+                '役割：' . ($roles[$role] ?? $role),
+                '日時：' . $this->time(($this->now)()),
+                '',
+                '本人が受け入れていないときは、すぐに編集画面の「アカウント」のユーザー管理で、このユーザーを無効にしてください。',
+                $this->editorUrl . '/editor/account.html',
+            ], true);
+            return $this->afterAnswer(fn (): string => $this->trySend('invite-accepted', $inviter, $address, null, $subject, $body));
+        } catch (\Throwable) {
+            error_log('wge: a notice could not be sent');
+            return 'failed';
+        }
+    }
+
+    /**
+     * Someone who accepted an invitation: the address it was sent to is the one their notices go to,
+     * confirmed (they had the link from it; the owner's decision, invites.md §2), both kinds of notices
+     * on, and this browser one known (mail.md §13: else their next sign-in from it is "new"). Answers
+     * the browser's mark to keep. Call it once the user is committed.
+     */
+    public function adopt(string $name, string $address, ?string $device, string $agent): ?string
+    {
+        $this->makeAddresses();
+        $at = ($this->now)();
+        $this->db->prepare('INSERT INTO user_mail (user, address, confirmed_at, login, review, changed_at) VALUES (?, ?, ?, 1, 1, ?)
+            ON CONFLICT(user) DO UPDATE SET address = excluded.address, confirmed_at = excluded.confirmed_at, pending = NULL, code_hash = NULL, pending_at = NULL, tries = 0, changed_at = excluded.changed_at')
+            ->execute([$name, $address, $at, $at]);
+        return $this->register($name, $device, $agent);
     }
 
     // ------------------------------------------------------------ the security status (security-status.md §13)
@@ -1114,7 +1218,10 @@ final class Notices
                 $this->db->exec('ROLLBACK');
                 return 'skipped';
             }
-            $mine = (int) $this->one('SELECT COUNT(*) FROM mail_notices WHERE user = ? AND ' . $inClass . ' AND at > ? AND ' . self::COUNTED, [$user, $since]);
+            // Invitations are counted for the whole site (SITE_WIDE): another name does not start them again.
+            $mine = in_array($class, self::SITE_WIDE, true)
+                ? (int) $this->one('SELECT COUNT(*) FROM mail_notices WHERE ' . $inClass . ' AND at > ? AND ' . self::COUNTED, [$since])
+                : (int) $this->one('SELECT COUNT(*) FROM mail_notices WHERE user = ? AND ' . $inClass . ' AND at > ? AND ' . self::COUNTED, [$user, $since]);
             // The site's hour is shared by the kinds others may set off (SHARED); one's own are not held back by it (review F).
             $shared = in_array($class, self::SHARED, true);
             $all = $shared ? (int) $this->one("SELECT COUNT(*) FROM mail_notices WHERE (kind = 'confirm' OR kind LIKE 'review-%') AND at > ? AND " . self::COUNTED, [$since]) : 0;
@@ -1145,6 +1252,7 @@ final class Notices
         if ($result === 'smtp-timeout' || $result === 'smtp-connect') {
             $this->stalled = true;
         }
+        $this->lastError = $result === true ? null : (is_string($result) ? $result : 'error');
         $this->db->prepare('UPDATE mail_notices SET ok = ?, error = ? WHERE id = ?')->execute([$result === true ? 1 : 0, $result === true ? null : $result, $id]);
         // Rows past KEEP go, but never those of the hour: they are what the limits count. MAX(id) is
         // read in a table of its own: MySQL deletes from no table its subquery reads (mysql.md §1.3).
@@ -1160,7 +1268,7 @@ final class Notices
     {
         return match (true) {
             str_starts_with($kind, 'review-') => 'review',
-            $kind === 'confirm', $kind === 'login', $kind === 'security' => $kind,
+            $kind === 'confirm', $kind === 'login', $kind === 'security', $kind === 'invite' => $kind,
             default => 'changed',
         };
     }
@@ -1170,8 +1278,8 @@ final class Notices
     {
         return match ($class) {
             'review' => "kind LIKE 'review-%'",
-            'confirm', 'login', 'security' => "kind = '{$class}'",
-            default => "kind NOT LIKE 'review-%' AND kind NOT IN ('confirm', 'login', 'security')",
+            'confirm', 'login', 'security', 'invite' => "kind = '{$class}'",
+            default => "kind NOT LIKE 'review-%' AND kind NOT IN ('confirm', 'login', 'security', 'invite')",
         };
     }
 

@@ -113,6 +113,10 @@ final class Schema
         'integrity_state' => [
             'CREATE TABLE IF NOT EXISTS integrity_state (k TEXT PRIMARY KEY, v TEXT NOT NULL)',
         ],
+        // Invitations.php
+        'invitations' => [
+            'CREATE TABLE IF NOT EXISTS invitations ( name TEXT PRIMARY KEY, role TEXT NOT NULL, address TEXT NOT NULL, token_hash TEXT, expires_at INTEGER NOT NULL, invited_by TEXT NOT NULL, created_at INTEGER NOT NULL, sent_at INTEGER NOT NULL, sends INTEGER NOT NULL, state TEXT NOT NULL, mail TEXT, accepted_at INTEGER )',
+        ],
         // Media.php
         'media' => [
             'CREATE TABLE IF NOT EXISTS media ( file TEXT PRIMARY KEY, name TEXT, bytes INTEGER NOT NULL, width INTEGER, height INTEGER, at INTEGER NOT NULL )',

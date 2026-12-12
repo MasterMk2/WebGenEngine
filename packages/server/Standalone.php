@@ -170,6 +170,12 @@ final class Standalone
         ['POST', '#^/api/account/passkeys(?:/begin|/\d{1,9}/delete)?$#D', 'signed-in'],
         // An admin takes someone's passkeys off, the second step staying (passkey.md §2.8).
         ['POST', '#^/api/users/' . Accounts::NAME . '/passkeys$#D', 'admin'],
+        // Invitations (Invitations.php, invites.md §4): sent, sent again and taken back by admins; the
+        // invited person checks the link and accepts it with a password, before signing in (open).
+        ['GET', '#^/api/invites$#D', 'admin'],
+        ['POST', '#^/api/invites$#D', 'admin'],
+        ['POST', '#^/api/invites/' . Accounts::NAME . '/(?:resend|revoke)$#D', 'admin'],
+        ['POST', '#^/api/invites/(?:check|accept)$#D', 'open'],
         // WebGenEngine's own updates (Updates.php, updates.md §9): seen and looked for by admins;
         // switching to a version and back asks the admin to confirm who they are, as §10.6.
         ['GET', '#^/api/updates$#D', 'admin'],
@@ -241,8 +247,16 @@ final class Standalone
         'code-locked' => '確認コードの間違いが続いたため、認証アプリの確認コードは受け付けていません。バックアップコードを入力してください（無ければ管理者に 2 段階認証を無効にしてもらってください）。パスワードが人に知られているおそれがあるので、ログインしたらパスワードを変更してください。',
         'reauth' => 'この操作の前に、あなたのパスワード（2 段階認証を設定していれば、確認コードも）をもう一度確認します。',
         'current-code-failed' => '確認コードが違うか、入力されていません。認証アプリの 6 桁の確認コードか、バックアップコードを入力してください。',
+        'invited' => 'そのユーザー名には、招待を送っています。招待の一覧から再送信するか、取り消してください。',
     ];
-    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409, 'code-locked' => 423, 'current-code-failed' => 409, 'reauth' => 403];
+    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409, 'code-locked' => 423, 'current-code-failed' => 409, 'reauth' => 403, 'invited' => 409];
+    /**
+     * Beside HEADERS on the page an invitation's link opens and on its two ways' answers (invites.md
+     * §3.2): no referrer at all, and not indexed by a search engine that comes by the address.
+     */
+    private const LINK_HEADERS = ['Referrer-Policy' => 'no-referrer', 'X-Robots-Tag' => 'noindex, nofollow'];
+    /** The pages a link with a token after "#" opens (invites.md §3.2). */
+    private const LINK_PAGES = ['/editor/invite.html'];
 
     /** The passphrase for the first admin: a file the operator writes, at least this many characters. */
     public const MIN_PASSPHRASE = 20;
@@ -349,6 +363,8 @@ final class Standalone
         private readonly ?string $formsOff = null,
         /** A plugin's zip taken into the site (nocode-plugins.md §4.9); null: no such way (404) */
         private readonly ?PluginAdopt $pluginAdopt = null,
+        /** Invitations by e-mail (invites.md); null: those ways answer 404 */
+        private readonly ?Invitations $invitations = null,
         /**
          * More themes whose fonts the editor's screens load, beside $theme: theme.json's own while a
          * design is live (the design screen shows its fonts, design.md). Their font.stylesheet's hosts
@@ -711,6 +727,10 @@ final class Standalone
         }
         if ($target === '/api/users' || str_starts_with($target, '/api/users/')) {
             return $this->manage($method, $target, $body, $account, (string) $token);
+        }
+        // Invitations (invites.md): the admins' ways, and the invited person's two.
+        if ($target === '/api/invites' || str_starts_with($target, '/api/invites/')) {
+            return $this->invites($method, $target, $body, $headers, $token, $account);
         }
         // One's own e-mail address and notices, and for admins how this server sends (mail.md §12).
         if ($target === '/api/notices' || str_starts_with($target, '/api/notices/')) {
@@ -1282,6 +1302,10 @@ final class Standalone
             if (!$this->accounts->identityConfirmed($token)) {
                 return self::failed('reauth', 403);
             }
+            // The name of someone invited is theirs until the invitation is taken back (invites.md §3.1).
+            if ($this->invitations?->waiting(strtolower(trim($input['name']))) ?? false) {
+                return self::failed('invited', 409);
+            }
             return self::result($this->accounts->addUser(strtolower(trim($input['name'])), $input['role'], $input['password']));
         }
         preg_match('#^/api/users/(' . Accounts::NAME . ')/(role|password|disabled)$#D', $target, $m);
@@ -1365,7 +1389,79 @@ final class Standalone
         } else {
             $file = null;
         }
-        return $file === null ? self::NOT_FOUND : [200, ['Content-Type' => $file[0]] + self::HEADERS, $file[1]];
+        return $file === null ? self::NOT_FOUND : [200, ['Content-Type' => $file[0]] + (in_array($target, self::LINK_PAGES, true) ? self::LINK_HEADERS : []) + self::HEADERS, $file[1]];
+    }
+
+    // ------------------------------------------------------------ invitations (invites.md)
+
+    // Sending and sending again make someone, as adding a user does: they need the admin to have
+    // confirmed who they are (§10.6). Taking one back does not (it protects). The invited person's two
+    // ways are open; their answers carry no referrer and are not indexed (§3.2). The audit's line says
+    // whom (invites.md §6): never the address, the token or the link.
+    private function invites(string $method, string $target, string $body, array $headers, ?string $token, ?array $account): array
+    {
+        if ($this->invitations === null) {
+            return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+        }
+        // Sending again and taking back need no body; the others say what is missing as a bad request.
+        $input = $method === 'POST' ? (self::input($body) ?? []) : [];
+        if ($target === '/api/invites/check') {
+            // Checking uses nothing, and is not recorded (not even under someone signed in in this browser).
+            $this->actor = null;
+            [$status, $reply] = $this->invitations->check($input['token'] ?? null);
+            return self::json($status, $reply, self::LINK_HEADERS);
+        }
+        if ($target === '/api/invites/accept') {
+            return $this->acceptInvite($input, $headers, $token);
+        }
+        if ($method === 'GET') {
+            [$status, $reply] = $this->invitations->list();
+            return self::json($status, $reply);
+        }
+        // ROUTES lets in only these: one invitation sent again or taken back, or a new one.
+        $one = preg_match('#^/api/invites/(' . Accounts::NAME . ')/(resend|revoke)$#D', $target, $m) === 1 ? [$m[1], $m[2]] : null;
+        if ($target !== '/api/invites' && $one === null) {
+            return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+        }
+        if (($one === null || $one[1] === 'resend') && !$this->accounts->identityConfirmed((string) $token)) {
+            return self::failed('reauth', 403);
+        }
+        [$status, $reply, $more] = match ($one[1] ?? 'invite') {
+            'invite' => $this->invitations->invite((string) $account['name'], $input['name'] ?? null, $input['role'] ?? null, $input['address'] ?? null),
+            'resend' => $this->invitations->resend((string) $account['name'], $one[0]),
+            default => $this->invitations->revoke($one[0]),
+        };
+        $this->auditMore = $more === [] ? null : $more;
+        return self::json($status, $reply);
+    }
+
+    // The invited person's password: the user made and signed in (the session the browser brought, of
+    // whoever, ends, as at signing in), the invitation's address made theirs and this browser known,
+    // the admin who sent it told. Recorded under the name made; a try whose token was checked, under
+    // no name (as a failed sign-in); a bad request or one refused by the limit, not at all.
+    private function acceptInvite(array $input, array $headers, ?string $token): array
+    {
+        $this->actor = null;
+        [$status, $reply, $made] = $this->invitations->accept($input['token'] ?? null, $input['password'] ?? null, (string) ($headers['user-agent'] ?? ''));
+        if ($made === null) {
+            $this->actor = in_array($status, [400, 429], true) ? null : '';
+            return self::json($status, $reply, self::LINK_HEADERS);
+        }
+        if ($token !== null) {
+            $this->accounts->signOut($token);
+        }
+        $this->actor = $made['name'];
+        $this->auditMore = ['invite' => $made['name'], 'role' => $made['role'], 'invitedBy' => $made['invitedBy']];
+        $device = null;
+        try {
+            $device = $this->notices?->adopt($made['name'], $made['address'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''));
+        } catch (\Throwable) {
+            // The user is made and signed in: their address is theirs to give again on the account page.
+            error_log('wge: an invitation\'s address could not be kept');
+        }
+        $this->notices?->inviteAccepted($made['invitedBy'], $made['name'], $made['role']);
+        $session = $this->cookieFor($made['token']);
+        return self::json(200, $reply + ($this->secondFactorRequired ? ['enroll' => true] : []), self::LINK_HEADERS + ['Set-Cookie' => $device === null ? $session : [$session, $this->deviceCookieFor($device)]]);
     }
 
     private static function cookieOf(string $header, string $name): ?string

@@ -6,6 +6,7 @@
 import { attestationBody, browserProblem, creationOptions, markSeen, passkeysHere } from './passkey.mjs';
 import { qrCode } from './qr.mjs';
 import { askBeforeLeaving } from './recovery-core.mjs';
+import { inviteMeta, inviteState, sentLine } from './invite-core.mjs';
 import { call, deviceName, enrollNeeded, goToLogin, loginNeeded, offerSignIn, ROLE_NAMES, said, showAccount, signedOut } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -44,7 +45,15 @@ $('enroll-name').value = me.name;
 $('passkey-user').value = me.name;
 $('enroll-note').hidden = !enrolling;
 $('list-link').hidden = enrolling;
-if (location.hash === '#second-factor') $('second-factor').scrollIntoView();
+// Just accepted an invitation (docs/design/invites.md §3.3): what comes next, in place of the note above.
+if (location.hash === '#welcome') {
+  $('welcome-note').textContent = enrolling
+    ? 'パスワードを設定しました。このサイトでは 2 段階認証が必須です。下の「2 段階認証」を設定すると、編集画面を使えるようになります。設定が済んだら、パスキーも追加できます（任意）。'
+    : 'パスワードを設定しました。パスワードが知られてもログインされにくくなるよう、下の「2 段階認証」の設定をおすすめします。設定が済んだら、パスキーも追加できます（任意）。';
+  $('welcome-note').hidden = false;
+  $('enroll-note').hidden = true;
+}
+if (location.hash === '#second-factor' || location.hash === '#welcome') $('second-factor').scrollIntoView();
 // One's passkeys as last listed: the password's and the second step's forms say what becomes of them.
 let myPasskeys = [];
 
@@ -557,6 +566,7 @@ const admin = me.can.includes('admin');
 if (admin && !enrolling) {
   $('users').hidden = false;
   await listUsers();
+  await listInvites();
 }
 
 async function listUsers() {
@@ -638,6 +648,104 @@ function userRow(user) {
   li.append(head, side);
   return li;
 }
+
+// ------------------------------------------------------------ invitations (admins only, docs/design/invites.md §7.1)
+
+async function listInvites() {
+  const res = await send('/invites', undefined, listInvites);
+  if (!res.ok) {
+    status('invite-status', said(res, '招待の一覧を読み込めませんでした。'), 'error');
+    return;
+  }
+  $('invites').hidden = res.invites.length === 0;
+  $('invite-list').replaceChildren(...res.invites.map(inviteRow));
+}
+
+function inviteRow(invite) {
+  const li = document.createElement('li');
+  const head = document.createElement('span');
+  head.className = 'post-side';
+  head.append(
+    Object.assign(document.createElement('span'), { className: 'post-title', textContent: invite.name }),
+    Object.assign(document.createElement('span'), { className: 'post-meta', textContent: inviteState(invite) }),
+    Object.assign(document.createElement('span'), { className: 'post-meta', textContent: inviteMeta(invite) }),
+  );
+  li.append(head);
+  if (invite.state === 'accepted') return li;
+  const side = document.createElement('span');
+  side.className = 'post-side';
+  const again = Object.assign(document.createElement('button'), { type: 'button', textContent: '招待メールを再送信' });
+  again.addEventListener('click', async () => {
+    again.disabled = true;
+    hideLink();
+    status('invite-status', '送信しています…');
+    showSent(await weighty(`/invites/${invite.name}/resend`, {}), '再送信できませんでした。');
+    await listInvites();
+  });
+  // Taken back: its link stops working at once (a destructive change, apart from the other).
+  const back = Object.assign(document.createElement('button'), { type: 'button', className: 'danger', textContent: '招待を取り消す' });
+  back.addEventListener('click', async () => {
+    if (!window.confirm(`${invite.name} への招待を取り消しますか？\n送信したリンクは、すぐに使えなくなります。`)) return;
+    const res = await send(`/invites/${invite.name}/revoke`, {});
+    hideLink();
+    status('invite-status', res.ok ? `${invite.name} への招待を取り消しました。` : said(res, '取り消せませんでした。'), res.ok ? 'ok' : 'error');
+    await listInvites();
+  });
+  side.append(again, back);
+  li.append(side);
+  return li;
+}
+
+// What sending did: sent, or why not with the link to hand over, shown this once (invites.md §3.5).
+function showSent(res, fallback) {
+  if (!res.ok) {
+    hideLink();
+    status('invite-status', said(res, fallback), 'error');
+    return false;
+  }
+  status('invite-status', sentLine(res), res.sent ? 'ok' : 'error');
+  if (res.sent || !res.link) {
+    hideLink();
+  } else {
+    $('invite-link').value = res.link;
+    $('invite-link-box').hidden = false;
+    $('invite-link').focus();
+    $('invite-link').select();
+  }
+  return true;
+}
+
+function hideLink() {
+  $('invite-link').value = '';
+  $('invite-link-box').hidden = true;
+}
+
+$('invite-user').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  // Sending may take seconds (the mail server's answer): said, and not sent twice meanwhile.
+  const button = e.target.querySelector('button[type="submit"]');
+  button.disabled = true;
+  hideLink();
+  status('invite-status', '送信しています…');
+  const res = await weighty('/invites', { name: $('invite-user-name').value, role: $('invite-user-role').value, address: $('invite-user-address').value });
+  button.disabled = false;
+  // What was typed stays when it was refused (a name in use, an address of another form).
+  if (showSent(res, '招待メールを送信できませんでした。')) e.target.reset();
+  await listInvites();
+});
+
+$('invite-link-copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('invite-link').value);
+    status('invite-status', 'リンクをコピーしました。本人だけに渡してください。この画面を離れると、二度と表示されません。', 'ok');
+  } catch {
+    $('invite-link').select();
+    status('invite-status', 'コピーできませんでした。リンクの欄を選択してコピーしてください。', 'error');
+  }
+});
+
+// Not kept for the browser's back button either (back-forward cache): the link is shown once.
+window.addEventListener('pagehide', hideLink);
 
 $('add-user').addEventListener('submit', async (e) => {
   e.preventDefault();

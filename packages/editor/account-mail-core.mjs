@@ -47,6 +47,8 @@ const KINDS = {
   'review-published': '公開の通知',
   form: 'お問い合わせの通知',
   security: 'セキュリティのお知らせ',
+  invite: '招待のメール',
+  'invite-accepted': '招待の受け入れのお知らせ',
 };
 
 const SECURITY = { starttls: 'STARTTLS', tls: 'TLS' };
