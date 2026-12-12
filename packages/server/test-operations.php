@@ -1472,7 +1472,7 @@ check($status === 200 && ($headers['Content-Type'] ?? '') === 'application/zip' 
 check(isset($names["{$did}/manifest.json"], $names[$db1], $names["{$did}/data/theme.json"], $names['media/0123456789abcdef.png'], $names['README.txt']) && $names["{$did}/manifest.json"] === file_get_contents("{$ddata}/backups/{$did}/manifest.json") && $names['media/0123456789abcdef.png'] === $png && !isset($names['settings.php']), 'it holds the backup\'s folder as it is, the pictures it names, and a README: ' . json_encode(array_keys($names)));
 [$status] = $dask('chief', 'GET', "/api/backups/download/{$ticket}");
 check($status === 404, 'the ticket is used once');
-check(str_contains((string) file_get_contents($ddata . '/audit.jsonl'), '"actor":"chief","path":"/api/backups/' . $did . '/download","status":200'), 'said in the record of changes: who took which out');
+check(str_contains((string) file_get_contents($ddata . '/audit.jsonl'), '"actor":"chief","path":"/api/backups/' . $did . '/downloaded","status":200'), 'said in the record of changes: who took which out (the zip sent, beside the ticket\'s POST)');
 $told = array_column($mailed, 0);
 sort($told);
 check($told === ['chief@example.com', 'second@example.com'] && str_contains((string) ($mailed[0][1] ?? ''), 'バックアップ'), 'every admin told by e-mail, not the editor: ' . json_encode($mailed, JSON_UNESCAPED_UNICODE));
