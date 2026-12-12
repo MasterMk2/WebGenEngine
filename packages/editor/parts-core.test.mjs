@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { allPartsFrom, blockProblem, blockWord, definitionFrom, fillIndex, fillUsed, inUseWords, isUserPartId, nameFor, nameOk, labelOk, pagesWords, partImpactWords, partNode, partProblemsFrom, partProblemWords, partRefusalWords, partsOffered, partStateWords, pluginPartsFrom, publishImpactWords, slotCandidates, slotCount, SLOT_IDS, slotLabels, SLOT_MAX, slotMetaFrom, slotNamesTaken, slotNameFor, slotsOf, slotWrite, userPartsFrom } from './parts-core.mjs';
+import { allPartsFrom, blockProblem, blockWord, definitionFrom, fillIndex, fillUsed, inUseWords, isUserPartId, nameFor, nameOk, labelOk, pagesWords, partImpactWords, partNode, partProblemsFrom, partProblemsHead, partProblemWords, partRefusalWords, partsOffered, partStateWords, pluginPartsFrom, publishImpactWords, slotCandidates, slotCount, SLOT_IDS, slotLabels, SLOT_MAX, slotMetaFrom, slotNamesTaken, slotNameFor, slotsOf, slotWrite, userPartsFrom } from './parts-core.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
 import { createParts } from '../source/js/parts.mjs';
 
@@ -232,6 +232,22 @@ test('the published pages their parts do not go into as written, in the list (no
   assert.equal(partProblemWords(problems[1], label, slot), '共通パーツ「スタッフ紹介」の「写真」に入れた内容が合わないため、共通パーツの元の内容で表示されています。');
   assert.match(partProblemWords({ id: 'c', title: 'C', code: 'kept', reason: 'part-too-large', part: 'staff-card', slot: null }, label, slot), /大きくなりすぎるため、更新できず、前の内容のまま/);
   assert.deepEqual(partProblemsFrom({}), []);
+  assert.equal(partProblemsHead(problems), '共通パーツの都合で、意図どおりに公開できていないページがあります。ページを開いて、共通パーツか、そのページに入れた内容を直してください。');
+});
+test('the published pages whose list names a display that cannot be used, in the list (display-templates.md §3)', () => {
+  const problems = partProblemsFrom({
+    partProblems: [
+      { id: 'stalls', title: '出展', code: 'display-missing', display: 'stall-card' },
+      { id: 'team', title: 'チーム', code: 'kept', reason: 'part-missing', part: 'staff-card', slot: null },
+      { id: 'b', title: 'B', code: 'display-missing', display: 'Stall Card' },
+      { id: 'c', title: 'C', code: 'display-missing' },
+      { id: 'd', title: 'D', code: 'display-missing', part: 'staff-card' },
+    ],
+  });
+  assert.deepEqual(problems.map((p) => p.id), ['stalls', 'team']);
+  assert.deepEqual(problems[0], { id: 'stalls', title: '出展', code: 'display-missing', reason: null, part: null, slot: null, display: 'stall-card' });
+  assert.equal(partProblemWords(problems[0]), 'データ一覧の表示の形「stall-card」が使えないため、表示の形なしで表示されています。プラグインが有効か、データの種類が合っているか確認してください。');
+  assert.equal(partProblemsHead(problems), '共通パーツやデータ一覧の表示の形の都合で、意図どおりに公開できていないページがあります。ページを開いて確認してください。');
 });
 test('the editor\'s preview draws each Part where it stands: the page\'s paths, its slots marked, a frame for one that cannot be drawn', async () => {
   const { createRenderer } = await import('../source/js/render.mjs');

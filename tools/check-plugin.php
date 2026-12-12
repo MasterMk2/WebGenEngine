@@ -554,6 +554,8 @@ if ($problem === null) {
     // pictures and other sites, its rules as they run, its data types. Alone, nothing can clash with it.
     $on = $plugins->enable($id, $rights, time()) === null ? $plugins->resolve() : null;
     $parts = array_filter($on['parts'] ?? [], static fn (array $p): bool => $p['plugin'] === $id);
+    // Its displays (display-templates.md §2.1): their files and pictures are read and imported as the parts'.
+    $displays = array_filter($on['displays'] ?? [], static fn (array $d): bool => $d['plugin'] === $id);
     $out['plugin'] = [
         'name' => $row['name'],
         'description' => $row['description'],
@@ -580,11 +582,11 @@ if ($problem === null) {
     // What an import writes (plugin.json, the parts' definitions, the pictures they use), and what the server reads.
     $written = ['plugin.json' => true];
     $definitions = 0;
-    foreach ($manifest['parts'] ?? [] as $p) {
+    foreach ([...($manifest['parts'] ?? []), ...($manifest['displays'] ?? [])] as $p) {
         $written[$p['file']] = true;
         $definitions += (int) filesize($path . '/' . $p['file']);
     }
-    foreach ($parts as $p) {
+    foreach ([...array_values($parts), ...array_values($displays)] as $p) {
         foreach (array_keys($p['media']) as $m) {
             $written['media/' . $m] = true;
         }

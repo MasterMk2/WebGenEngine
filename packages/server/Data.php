@@ -22,10 +22,11 @@ final class Data
 {
     /** Ids starting so are things of a type, once types are declared (data.md §3). */
     public const PREFIX = 'data-';
-    private const TYPE_ID = '/^[a-z][a-z0-9]{0,15}$/D';
+    /** A type's id, and a field's name (a plugin's display names them too: Plugins, display-templates.md §2.1). */
+    public const TYPE_ID = '/^[a-z][a-z0-9]{0,15}$/D';
     /** A plugin's id, as Plugins::ID (its folder's name), for a ref to its type (data.md §9.15). */
     private const PLUGIN_ID = '/^[a-z][a-z0-9-]{0,31}$/D';
-    private const FIELD_NAME = '/^[a-z][a-z0-9_]{0,31}$/D';
+    public const FIELD_NAME = '/^[a-z][a-z0-9_]{0,31}$/D';
     /** A thing's own name: its anchor on the page. No "--", which the groups' anchors use. */
     private const KEY = '/^[a-z0-9]+(?:-[a-z0-9]+)*$/D';
     private const MAX_ID = 64;
@@ -829,12 +830,18 @@ final class Data
      * in where they have a translation (null on a page in the main language); $pageIn gives, for the
      * path of the page a type is listed on, the path to link to from this page (its translation's).
      *
+     * With $display (a plugin's display the list names, display-templates.md §3, that can be used: the
+     * server checked it), each thing is written by it instead (its values as shown, its title and the
+     * level of the things' titles given; what it writes is put at the indent given), in the cards' grid,
+     * whatever "view" says; grouped and switched as ever. Without, as before, to the byte.
+     *
      * @param array<string, string> $props the Collection's attributes
      * @param \Closure(string): list<array{id: string, values: array<string, mixed>, tr?: array<string, array<string, mixed>>}> $published
      * @param \Closure(string): string $relative
      * @param (\Closure(string): string)|null $pageIn
+     * @param (\Closure(array<string, mixed>, string, int, string): string)|null $display
      */
-    public function render(array $props, \Closure $published, string $indent, \Closure $relative, ?string $here = null, string $lang = 'ja', ?string $translate = null, ?\Closure $pageIn = null): ?string
+    public function render(array $props, \Closure $published, string $indent, \Closure $relative, ?string $here = null, string $lang = 'ja', ?string $translate = null, ?\Closure $pageIn = null, ?\Closure $display = null): ?string
     {
         $words = self::WORDS[$lang] ?? self::WORDS['ja'];
         $type = $this->types[$props['type'] ?? ''] ?? null;
@@ -845,8 +852,9 @@ final class Data
         if ($group !== null && ($type['fields'][$group]['type'] ?? null) !== 'choice') {
             return null;
         }
-        // A table or logos of a type that does not say how is left empty (data.md §9.5).
-        $view = $props['view'] ?? 'cards';
+        // A table or logos of a type that does not say how is left empty (data.md §9.5). A display
+        // writes the things itself: "view" is not its.
+        $view = $display === null ? $props['view'] ?? 'cards' : 'display';
         if (($view === 'table' && $type['table'] === []) || ($view === 'logos' && $type['logo'] === null)) {
             return null;
         }
@@ -880,6 +888,7 @@ final class Data
         $list = fn (array $things, string $in, ?string $value): string => match ($view) {
             'table' => $this->table($type, $things, $in, $at, $caption, $looks),
             'logos' => $this->logos($type, $things, $in, self::logoSize($type, $group, $value), $at, $square),
+            'display' => $this->displayed($type, $things, $in, $group === null ? $level : min(6, $level + 1), $at, $display),
             default => $this->cards($type, $things, $in, $group === null ? $level : min(6, $level + 1), $group, $at),
         };
         if ($group === null) {
@@ -930,6 +939,31 @@ final class Data
             $out .= $in . "</section>\n";
         }
         return $out;
+    }
+
+    /**
+     * The things written by a plugin's display (display-templates.md §3), in the cards' grid: each in a
+     * list item with its anchor as a card's (an empty one too, so the anchors and the counts of the
+     * groups' links are the cards'), marked for the scripts that count things (wge-collection-item).
+     * $display is given each thing's values as shown (a translation where there is one), its title as
+     * a card's button says it, and the level of the things' titles (2–6), as a card's heading.
+     *
+     * @param array{find: \Closure, relative: \Closure, here: ?string, tr: ?string} $at
+     * @param \Closure(array<string, mixed>, string, int, string): string $display
+     */
+    private function displayed(array $type, array $things, string $in, int $level, array $at, \Closure $display): string
+    {
+        $out = $in . '<ul class="wge-cards wge-cards-display">' . "\n";
+        foreach ($things as $thing) {
+            $values = [];
+            foreach (array_keys($type['fields']) as $name) {
+                $values[(string) $name] = $this->shown($type, (string) $name, $thing, $at['tr']);
+            }
+            $out .= $in . '  <li class="wge-collection-item" id="' . self::h(self::keyOf($thing['id'])) . '">' . "\n";
+            $out .= $display($values, self::text($values[$type['title']] ?? ''), $level, $in . '    ');
+            $out .= $in . "  </li>\n";
+        }
+        return $out . $in . "</ul>\n";
     }
 
     /** @param array{find: \Closure, relative: \Closure, here: ?string} $at */

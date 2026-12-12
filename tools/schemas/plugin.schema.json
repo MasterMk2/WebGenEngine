@@ -40,11 +40,11 @@
       "patternErrorMessage": "英数字と . + - で 32 文字までにしてください（例: 1.0.0）"
     },
     "permissions": {
-      "description": "求める権限。使う機能にちょうど同じものを重ねずに並べる: types は data-types、scripts は viewer-script（on が all のスクリプトがあれば viewer-script-all-pages も）、parts は parts、ルールの notify は rule-mail、entry は rule-entries、styles は styles",
+      "description": "求める権限。使う機能にちょうど同じものを重ねずに並べる: types は data-types、scripts は viewer-script（on が all のスクリプトがあれば viewer-script-all-pages も）、parts は parts、ルールの notify は rule-mail、entry は rule-entries、styles は styles、displays は displays",
       "type": "array",
       "minItems": 1,
       "uniqueItems": true,
-      "items": { "enum": ["data-types", "viewer-script", "viewer-script-all-pages", "parts", "rule-mail", "rule-entries", "styles"] }
+      "items": { "enum": ["data-types", "viewer-script", "viewer-script-all-pages", "parts", "rule-mail", "rule-entries", "styles", "displays"] }
     },
     "types": {
       "description": "追加するデータの種類。1〜20 個。types.json と同じ形",
@@ -95,6 +95,13 @@
           }
         }
       }
+    },
+    "displays": {
+      "description": "データ一覧の表示の形（display-templates.md §2.1）。1〜20 個",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": { "$ref": "#/definitions/display" }
     }
   },
   "anyOf": [
@@ -102,13 +109,19 @@
     { "required": ["scripts"] },
     { "required": ["parts"] },
     { "required": ["rules"] },
-    { "required": ["styles"] }
+    { "required": ["styles"] },
+    { "required": ["displays"] }
   ],
   "allOf": [
     {
       "if": { "required": ["styles"] },
       "then": { "properties": { "permissions": { "contains": { "const": "styles" } } } },
       "else": { "properties": { "permissions": { "not": { "contains": { "const": "styles" } } } } }
+    },
+    {
+      "if": { "required": ["displays"] },
+      "then": { "properties": { "permissions": { "contains": { "const": "displays" } } } },
+      "else": { "properties": { "permissions": { "not": { "contains": { "const": "displays" } } } } }
     },
     {
       "if": { "required": ["types"] },
@@ -227,6 +240,40 @@
           "type": "array",
           "maxItems": 50,
           "items": { "$ref": "#/definitions/slot" }
+        }
+      }
+    },
+    "display": {
+      "description": "データ一覧の表示の形",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "label", "type", "file", "fields"],
+      "properties": {
+        "name": {
+          "description": "ページのソースの <Collection display=\"…\"> の名前。英小文字で始まる英小文字・数字・ハイフン 32 文字まで。重ねない",
+          "allOf": [{ "$ref": "#/definitions/ident" }]
+        },
+        "label": {
+          "description": "画面に出す名前。1 行 40 文字まで",
+          "type": "string",
+          "maxLength": 40,
+          "allOf": [{ "$ref": "#/definitions/oneLine" }]
+        },
+        "type": {
+          "description": "書くデータの種類の id",
+          "allOf": [{ "$ref": "#/definitions/typeId" }]
+        },
+        "file": {
+          "description": "定義のファイル: プラグインのフォルダの直下の .wge（英小文字・数字・_・- で 64 文字まで）。256 KB まで。置ける部品は決まっていて（display-templates.md §6.1）、画像はプラグインの media/ のものだけ",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}\\.wge$"
+        },
+        "fields": {
+          "description": "差し込み口の名前 → 当てる項目の名前。定義の slot=\"…\" とちょうど同じ名前を並べる。50 個まで",
+          "type": "object",
+          "maxProperties": 50,
+          "propertyNames": { "$ref": "#/definitions/ident" },
+          "additionalProperties": { "$ref": "#/definitions/fieldName" }
         }
       }
     },
