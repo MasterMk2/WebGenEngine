@@ -34,6 +34,12 @@ final class Api
     /** An image's or a PDF's bytes at most; the editor makes photos smaller before it sends them.
      *  As base64 in JSON this is about 3.4 MB, so it passes a relay in front that allows 4 MB. */
     public const MAX_IMAGE = 2_500_000;
+    /**
+     * The most pixels a picture sent may say it has (media.md §10.2 の 7): 40 million, about 160 MB once
+     * a browser that shows it opens it. What the editor sends is 4,000 px a side at most (16 million);
+     * only a GIF goes as it is.
+     */
+    public const MAX_PIXELS = 40_000_000;
 
     /** A site's map for search engines, at the site's root (site.md §4.1). */
     private const SITEMAP = 'sitemap.xml';
@@ -1960,7 +1966,13 @@ final class Api
                     error_log('wge: the picture ' . $name . ' of the plugin ' . $part['plugin'] . ' is not there as it was checked; not put in media/');
                     continue;
                 }
-                $this->saveMedia(['data' => base64_encode((string) $bytes), 'kind' => str_ends_with($name, '.pdf') ? 'document' : 'image']);
+                // Held to what mediaProblem held it to, so only the folder (full, say) is left to refuse
+                // it: said in the log and in what --rebuild says it could not write (the review of #260, low 2).
+                [$status] = $this->saveMedia(['data' => base64_encode((string) $bytes), 'kind' => str_ends_with($name, '.pdf') ? 'document' : 'image']);
+                if ($status !== 200) {
+                    error_log('wge: the picture ' . $name . ' of the plugin ' . $part['plugin'] . ' could not be put in media/ (' . $status . ')');
+                    $this->notWritten[] = 'media/' . $name;
+                }
             }
         }
     }
@@ -3960,17 +3972,18 @@ final class Api
     }
 
     /**
-     * A blog post's picture as its own pictures are written in it, two folders down in a site's blog
-     * (relinked, blog/<id>/) and one alone (<id>/): its featured one (blog.md §15), else its first one
-     * in $doc. The sharing picture, the contents page and the lists take it as they took the first.
+     * A blog post's picture for sharing (og:image, structured data) as its own pictures are written in
+     * it, two folders down in a site's blog (relinked, blog/<id>/) and one alone (<id>/): its featured
+     * one (blog.md §15), else its first one in $doc; with $share, a WebP passed over for the next
+     * (media.md §10.2 の 3). The contents page and the lists take theirs as before (contentsImage).
      */
-    private function postImage(string $pageId, ?Node $doc, int $depth): ?string
+    private function postImage(string $pageId, ?Node $doc, int $depth, bool $share = true): ?string
     {
         $featured = $this->featuredOf($pageId);
-        if ($featured !== null) {
+        if ($featured !== null && !($share && self::isWebp($featured))) {
             return $depth === 1 ? '../media/' . $featured : Site::relative('../media/' . $featured, Site::up($depth));
         }
-        return $doc === null ? null : self::firstImage($doc);
+        return $doc === null ? null : self::firstImage($doc, $share);
     }
 
     /** @return array{title: string, date: string, description: string, path?: string}|null a site's page has its path too */
@@ -4831,6 +4844,12 @@ final class Api
         if ($ext === null) {
             return self::reply(415, ['ok' => false, 'reason' => $kind === 'image' ? 'not-image' : 'not-pdf']);
         }
+        // Its pixels as its head says them, never read (media.md §10.2 の 7): refused before it is written.
+        $problem = $ext === 'pdf' ? null : self::headProblem($bytes, $ext);
+        if ($problem !== null) {
+            return self::reply($problem === 'too-many-pixels' ? 413 : 415, ['ok' => false, 'reason' => $problem]);
+        }
+        $head = $ext === 'pdf' ? null : @getimagesizefromstring($bytes);
         $name = substr(hash('sha256', $bytes), 0, 16) . '.' . $ext;
         $file = $this->siteDir . '/media/' . $name;
         // Not written whole (the folder full, say): refused, as nothing could link to it.
@@ -4842,12 +4861,72 @@ final class Api
             return self::reply(200, ['ok' => true, 'src' => '../media/' . $name]);
         }
         // The size, so the page keeps room for the picture before it loads (rendering.md §8 → schema).
-        // Read from the header only; an image whose header cannot be read is kept without one.
-        $size = @getimagesizefromstring($bytes);
+        // Read from the header only (above); an image whose header cannot be read is kept without one.
+        $size = $head;
         $dims = is_array($size) && $size[0] >= 1 && $size[1] >= 1 && $size[0] <= 20000 && $size[1] <= 20000
             ? ['width' => (int) $size[0], 'height' => (int) $size[1]] : [];
         $this->media?->noteUpload($name, $given, $named, strlen($bytes), $dims['width'] ?? null, $dims['height'] ?? null);
         return self::reply(200, ['ok' => true, 'src' => '../media/' . $name] + $dims);
+    }
+
+    /**
+     * What is wrong with a picture of kind $ext (imageType's) by its head, never its pixels (media.md
+     * §10.2 の 7), or null: 'not-image' for a WebP whose head cannot be read (broken), 'too-many-pixels'
+     * when it says a side over 20,000 px or more than MAX_PIXELS. A PNG's size is taken only where its
+     * head is its IHDR chunk (getimagesize reads the same bytes either way; a PNG without one is kept
+     * without a size, as before). A GIF's first frame too, which may be larger than its screen and is
+     * drawn so by some browsers (the review of #260, low 1). Uploads (saveMedia) and a plugin's pictures
+     * (Plugins::mediaProblem) both hold to it.
+     */
+    public static function headProblem(string $bytes, string $ext): ?string
+    {
+        $head = @getimagesizefromstring($bytes);
+        if ($ext === 'webp' && (!is_array($head) || $head[0] < 1 || $head[1] < 1)) {
+            return 'not-image';
+        }
+        $sizes = is_array($head) && ($ext !== 'png' || substr($bytes, 12, 4) === 'IHDR') ? [[(int) $head[0], (int) $head[1]]] : [];
+        if ($ext === 'gif' && ($frame = self::gifFrame($bytes)) !== null) {
+            $sizes[] = $frame;
+        }
+        foreach ($sizes as [$w, $h]) {
+            if ($w > 20000 || $h > 20000 || $w * $h > self::MAX_PIXELS) {
+                return 'too-many-pixels';
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A GIF's first frame's width and height (its first image descriptor, 0x2C), after its screen's
+     * descriptor, its global colour table when it has one and the extensions before it (each read as
+     * its sub-blocks, never past the end); null when there is none to read.
+     *
+     * @return array{0: int, 1: int}|null
+     */
+    private static function gifFrame(string $bytes): ?array
+    {
+        $n = strlen($bytes);
+        if ($n < 13) {
+            return null;
+        }
+        $flags = ord($bytes[10]);
+        $at = 13 + (($flags & 0x80) !== 0 ? 3 * (2 << ($flags & 0x07)) : 0);
+        while ($at < $n) {
+            $block = ord($bytes[$at]);
+            if ($block === 0x2C) {
+                return $at + 9 <= $n ? [unpack('v', substr($bytes, $at + 5, 2))[1], unpack('v', substr($bytes, $at + 7, 2))[1]] : null;
+            }
+            if ($block !== 0x21 || $at + 2 > $n) {
+                return null;
+            }
+            // An extension: its label, then sub-blocks (a length, that many bytes) until one of 0.
+            $at += 2;
+            while ($at < $n && ($size = ord($bytes[$at])) !== 0) {
+                $at += 1 + $size;
+            }
+            $at++;
+        }
+        return null;
     }
 
     public static function imageType(string $bytes): ?string
@@ -4861,7 +4940,10 @@ final class Api
         if (str_starts_with($bytes, 'GIF87a') || str_starts_with($bytes, 'GIF89a')) {
             return 'gif';
         }
-        if (strlen($bytes) >= 12 && str_starts_with($bytes, 'RIFF') && substr($bytes, 8, 4) === 'WEBP') {
+        // A WebP only when whole (media.md §10.2 の 7): its RIFF length is the file's (shorter, cut short
+        // in sending; longer, something else after it), and its first chunk is a picture's or VP8X's.
+        if (strlen($bytes) >= 20 && str_starts_with($bytes, 'RIFF') && substr($bytes, 8, 4) === 'WEBP'
+            && unpack('V', substr($bytes, 4, 4))[1] === strlen($bytes) - 8 && in_array(substr($bytes, 12, 4), ['VP8 ', 'VP8L', 'VP8X'], true)) {
             return 'webp';
         }
         return null;
@@ -5325,8 +5407,12 @@ final class Api
         $url = rtrim($this->siteUrl, '/') . '/' . Site::addressOf($path);
         $head += ['url' => $url, 'type' => $this->site->typeOf($path), 'siteName' => $this->site->nameIn($lang)];
         // The page's own first picture is relative to it already (relink); the site's is from its root.
-        $src = self::firstImage($doc);
+        // Its own that is not a WebP, else the site's, else its own WebP (media.md §10.2 の 3).
+        $src = self::firstImage($doc, true);
         $image = $src === null ? $this->siteImageUrl() : self::resolveUrl($url, $src);
+        if ($image === null && ($src = self::firstImage($doc)) !== null) {
+            $image = self::resolveUrl($url, $src);
+        }
         if ($image !== null) {
             $head['image'] = $image;
         }
@@ -5375,7 +5461,11 @@ final class Api
             $head['siteName'] = $this->blog->title();
         }
         // A post's featured picture, else its first (blog.md §15): a site's posts are two folders down, relinked.
+        // One that is not a WebP, else the site's (postHead adds it), else its own WebP (media.md §10.2 の 3).
         $src = $this->postImage($pageId, $doc, $this->withBlog() ? 2 : 1);
+        if ($src === null && $this->siteImageUrl() === null) {
+            $src = $this->postImage($pageId, $doc, $this->withBlog() ? 2 : 1, false);
+        }
         $image = $src === null ? null : self::resolveUrl($url, $src);
         if ($image !== null) {
             $head['image'] = $image;
@@ -5410,17 +5500,25 @@ final class Api
         return preg_match('#^https?://[^\s"<>]+$#D', $src) === 1 ? $src : null;
     }
 
-    private static function firstImage(Node $node): ?string
+    // The first picture in $node; with $share, the first that is not a WebP (media.md §10.2 の 3: not
+    // every service shows one when a page is shared, so og:image and structured data take none).
+    private static function firstImage(Node $node, bool $share = false): ?string
     {
-        if ($node->type === 'Image' && is_string($node->props['src'] ?? null)) {
+        if ($node->type === 'Image' && is_string($node->props['src'] ?? null) && !($share && self::isWebp($node->props['src']))) {
             return $node->props['src'];
         }
         foreach ($node->children ?? [] as $child) {
-            if (($src = self::firstImage($child)) !== null) {
+            if (($src = self::firstImage($child, $share)) !== null) {
                 return $src;
             }
         }
         return null;
+    }
+
+    /** Whether $src names a WebP: its path (before any ? or #) ends in .webp, in any case. */
+    private static function isWebp(string $src): bool
+    {
+        return preg_match('#\.webp$#i', (string) preg_replace('/[?#].*$/s', '', $src)) === 1;
     }
 
     // $ref against the page's address $base (http or https, ending in "/"): absolute http(s) URLs
