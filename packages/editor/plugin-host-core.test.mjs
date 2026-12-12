@@ -73,6 +73,39 @@ test('a request: { id, op, args } only, JSON values, no port, at most 256 KB', (
   assert.deepEqual(Object.keys(OPS).sort(), ['context', 'entries.create', 'entries.get', 'entries.list', 'entries.saveDraft', 'notify', 'resize']);
 });
 
+// The review of #286, 中-1: what the structured clone carries small but JSON would not, read once and
+// quickly, never as JSON (the clone of the editor's port is the same as structuredClone's).
+test('a request the clone carries small: shared or circular parts, holes, an array\'s other keys, all refused at once', { timeout: 5000 }, () => {
+  const timed = (args) => {
+    const t = Date.now();
+    const r = readRequest(structuredClone({ id: 1, op: 'context', args }));
+    return [r.ok, r.reason, Date.now() - t < 500];
+  };
+  let shared = 'x';
+  for (let i = 0; i < 26; i++) shared = [shared, shared];
+  assert.deepEqual(timed({ o: shared }), [false, 'bad-request', true], 'one array met twice');
+  const circle = { a: 1 };
+  circle.self = circle;
+  assert.deepEqual(timed({ circle }), [false, 'bad-request', true], 'a circle');
+  const twice = { name: 'x' };
+  assert.deepEqual(timed({ a: twice, b: twice }), [false, 'bad-request', true], 'one object met twice, small');
+  const holes = [];
+  holes.length = 2 ** 32 - 1;
+  assert.deepEqual(timed({ holes }), [false, 'too-large', true], 'an array of holes, longer than any request may have values');
+  assert.deepEqual(timed({ some: [1, , 3] }), [false, 'bad-request', true], 'one hole');
+  const extra = [1];
+  extra.big = 'x'.repeat(300 * 1024);
+  assert.deepEqual(timed({ extra }), [false, 'bad-request', true], 'an array with another key');
+  const small = [1];
+  small.k = 1;
+  assert.deepEqual(timed({ small }), [false, 'bad-request', true]);
+  // Large is measured while it is read, keys too: no JSON written out to be measured.
+  assert.deepEqual(timed({ ['k'.repeat(300 * 1024)]: 1 }), [false, 'too-large', true], 'a long key');
+  assert.deepEqual(timed({ many: Array.from({ length: 200_000 }, () => 0) }), [false, 'too-large', true], 'many values');
+  assert.deepEqual(timed({ text: 'あ'.repeat(90 * 1024) }), [false, 'too-large', true], 'counted as UTF-8 (3 bytes each)');
+  assert.deepEqual(timed({ text: 'a'.repeat(200 * 1024), list: [1, 'b', null, true, { c: [] }] }), [true, undefined, true], 'within: as before');
+});
+
 test('the limits: 8 waiting, 60 writes, 120 reads, 10 lists, 120 lines a minute', () => {
   const l = limits();
   for (let i = 0; i < 8; i++) assert.equal(l.begin('entries.get', 0), null);
@@ -178,7 +211,14 @@ test('notify and resize: one line after the plugin\'s name; the height kept in 1
   assert.equal(planOf('notify', { text: 'あ'.repeat(NOTIFY_MAX) }, reader).text, `プラグイン「読むだけ」：${'あ'.repeat(NOTIFY_MAX)}`);
   // A character that turns the writing, one not shown, a control, the line and paragraph separators, the
   // byte order mark: made from their code points (none of them is written in this file).
-  const odd = [0x202e, 0x2066, 0x200b, 0x85, 0x2028, 0x2029, 0xfeff, 0x7f].map((c) => `a${String.fromCharCode(c)}b`);
+  // With them, what Plugins::SPOOF and HIDDEN refuse (the review of #286, 低-1): the Arabic letter mark,
+  // the interlinear annotations, the word joiner and the invisible operators, the soft hyphen, the
+  // Mongolian vowel separator and its free variation selectors, the variation selectors (and their
+  // supplement), the combining grapheme joiner, the Hangul fillers, the Khmer inherent vowels, a tag.
+  const spoof = [0x61c, 0xfff9, 0xfffa, 0xfffb, 0x2060, 0x2064, 0xad, 0x180e, 0x180b, 0x180f, 0xfe00, 0xfe0f, 0xe0100, 0xe01ef, 0x34f, 0x115f, 0x1160, 0x3164, 0xffa0, 0x17b4, 0x17b5, 0xe0041, 0x200e, 0x2069];
+  const odd = [0x202e, 0x2066, 0x200b, 0x85, 0x2028, 0x2029, 0xfeff, 0x7f, ...spoof].map((c) => `a${String.fromCodePoint(c)}b`);
+  // Letters of other scripts and emoji go as they are.
+  for (const text of ['Hallo مرحبا שלום', 'ハングル 한글', '絵文字 😀👍🏽', '旗 🇯🇵']) assert.equal(planOf('notify', { text }, writer).ok, true, text);
   for (const text of ['', ' ', 'あ'.repeat(NOTIFY_MAX + 1), 'a\nb', ...odd, 1, null]) assert.equal(planOf('notify', { text }, writer).reason, 'invalid', JSON.stringify(text));
   assert.deepEqual([50, 120, 640.4, 4000, 9999].map((height) => planOf('resize', { height }, writer).height), [HEIGHT.min, 120, 640, 4000, HEIGHT.max]);
   for (const height of ['600', NaN, null, undefined]) assert.equal(planOf('resize', { height }, writer).reason, 'invalid');

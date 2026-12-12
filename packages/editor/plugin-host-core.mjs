@@ -26,7 +26,7 @@ const AT_ONCE = new Set(['notify', 'resize']);
  * a minute's limit of their own (推奨で決定 2026-12-12: a plugin's bug writing the line over and over
  * stops there, and one asking for its height often does not stop its lines).
  */
-export const LIMITS = Object.freeze({ waiting: 8, minute: 60_000, write: 60, read: 120, list: 10, notify: 120, resize: 120, bytes: 256 * 1024, depth: 32 });
+export const LIMITS = Object.freeze({ waiting: 8, minute: 60_000, write: 60, read: 120, list: 10, notify: 120, resize: 120, bytes: 256 * 1024, depth: 32, values: 20_000 });
 
 /** The frame's height a plugin may ask for (§2.3), in CSS px. */
 export const HEIGHT = Object.freeze({ min: 120, max: 4000 });
@@ -40,13 +40,28 @@ export const READY_MS = 10_000;
 /** The most things of a type a list gives (§2.3). */
 export const LIST_MAX = 2000;
 
+/**
+ * The frame's attributes (§1.2): exactly these, set before its address, by WGE (the plugin cannot change
+ * them). No allow-same-origin, no allow-top-navigation, no popups, forms nor modals.
+ */
+export const FRAME_ATTRS = Object.freeze([Object.freeze(['sandbox', 'allow-scripts']), Object.freeze(['allow', '']), Object.freeze(['referrerpolicy', 'no-referrer'])]);
+
 // What a plugin's id is (Plugins::ID).
 const PLUGIN_ID = /^[a-z][a-z0-9-]{0,31}$/;
-// Controls, and the characters that turn the writing or are not shown (as the server refuses them):
-// U+0000–001F, 007F–009F, 200B–200F, 202A–202E, 2066–2069, 2028, 2029 and FEFF. Made from their code
-// points, so that none of them is written in this file.
-const span = (from, to) => `${String.fromCharCode(from)}-${String.fromCharCode(to)}`;
-const REFUSED_TEXT = new RegExp(`[${span(0x00, 0x1f)}${span(0x7f, 0x9f)}${span(0x200b, 0x200f)}${span(0x202a, 0x202e)}${span(0x2066, 0x2069)}${span(0x2028, 0x2029)}${String.fromCharCode(0xfeff)}]`);
+// What a plugin's line may not hold, as the server refuses words a plugin shows (Plugins::SPOOF and
+// HIDDEN; the review of #286, 低-1): the controls (C0, DEL, C1); what turns the writing or hides the
+// words around it (U+061C, 200E, 200F, 202A–202E, 2066–2069, 2028, 2029, FFF9–FFFB); every format
+// character (\p{Cf}: the zero-width ones, the word joiner, the soft hyphen, U+180E, FEFF, the tags and
+// more); the variation selectors and the other characters that show nothing (FE00–FE0F, E0100–E01EF,
+// 180B–180D, 180F, 034F, 115F, 1160, 3164, FFA0, 17B4, 17B5). Made from their code points, so that
+// none of them is written in this file.
+const span = (from, to) => `${String.fromCodePoint(from)}-${String.fromCodePoint(to)}`;
+const one = (...codes) => String.fromCodePoint(...codes);
+const REFUSED_TEXT = new RegExp(
+  `[${span(0x00, 0x1f)}${span(0x7f, 0x9f)}${one(0x61c, 0x200e, 0x200f)}${span(0x202a, 0x202e)}${span(0x2066, 0x2069)}${span(0x2028, 0x2029)}${span(0xfff9, 0xfffb)}` +
+    `\\p{Cf}${span(0xfe00, 0xfe0f)}${span(0xe0100, 0xe01ef)}${span(0x180b, 0x180d)}${one(0x180f, 0x34f, 0x115f, 0x1160, 0x3164, 0xffa0, 0x17b4, 0x17b5)}]`,
+  'u',
+);
 
 /** The words the screen says (wording.md; plugin-admin-ui.md §1.5, §2.1, §3.3, §4.2). */
 export const WORDS = Object.freeze({
@@ -118,15 +133,76 @@ export function frameLoads() {
 
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
 
-// Whether a value is what JSON writes: strings, finite numbers, booleans, null, arrays and plain
-// objects, not deeper than LIMITS.depth. A Blob, a Date, a Map, a port or anything else is not.
-function jsonOnly(v, depth = 0) {
-  if (depth > LIMITS.depth) return false;
-  if (v === null || typeof v === 'string' || typeof v === 'boolean') return true;
-  if (typeof v === 'number') return Number.isFinite(v);
-  if (Array.isArray(v)) return Object.getPrototypeOf(v) === Array.prototype && v.every((x) => jsonOnly(x, depth + 1));
-  if (isPlain(v)) return Object.values(v).every((x) => jsonOnly(x, depth + 1));
-  return false;
+// The UTF-8 length of a string, counted (nothing encoded): what JSON would hold of it, escapes aside.
+function utf8Length(s) {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      n += 4;
+      i++;
+    } else n += 3;
+  }
+  return n;
+}
+
+/**
+ * Whether a value is what JSON writes, read once (the review of #286, 中-1): null when it is, else
+ * 'bad-request' or 'too-large'. Strings, finite numbers, booleans, null, arrays and plain objects; an
+ * array without holes and without keys besides its indices; each object or array met once only (the
+ * structured clone carries one met many times, or a circle, small: read as a tree, it would be read
+ * without end); at most LIMITS.values values, LIMITS.depth deep, and LIMITS.bytes of strings and keys
+ * (as UTF-8, counted while reading: nothing is written out as JSON to be measured). A Blob, a Date, a
+ * Map, a port or anything else is not JSON.
+ */
+export function measure(root) {
+  const seen = new Set();
+  const stack = [[root, 0]];
+  let values = 0;
+  let bytes = 0;
+  while (stack.length > 0) {
+    const [v, depth] = stack.pop();
+    if (++values > LIMITS.values) return 'too-large';
+    if (depth > LIMITS.depth) return 'bad-request';
+    if (v === null || typeof v === 'boolean') {
+      bytes += 5;
+    } else if (typeof v === 'number') {
+      if (!Number.isFinite(v)) return 'bad-request';
+      bytes += 8;
+    } else if (typeof v === 'string') {
+      // Never fewer bytes than code units: a string longer than what is left is too large as it is.
+      if (v.length > LIMITS.bytes - bytes) return 'too-large';
+      bytes += utf8Length(v) + 2;
+    } else if (typeof v === 'object') {
+      if (seen.has(v)) return 'bad-request';
+      seen.add(v);
+      if (Array.isArray(v)) {
+        if (Object.getPrototypeOf(v) !== Array.prototype) return 'bad-request';
+        if (v.length > LIMITS.values) return 'too-large';
+        // Its own keys are its indices, all of them: no hole, nothing besides.
+        if (Object.keys(v).length !== v.length) return 'bad-request';
+        bytes += 2;
+        for (let i = v.length - 1; i >= 0; i--) stack.push([v[i], depth + 1]);
+      } else if (isPlain(v)) {
+        const keys = Object.keys(v);
+        if (keys.length > LIMITS.values) return 'too-large';
+        bytes += 2;
+        for (const k of keys) {
+          if (k.length > LIMITS.bytes - bytes) return 'too-large';
+          bytes += utf8Length(k) + 3;
+          stack.push([v[k], depth + 1]);
+        }
+      } else {
+        return 'bad-request';
+      }
+    } else {
+      return 'bad-request';
+    }
+    if (bytes > LIMITS.bytes) return 'too-large';
+  }
+  return null;
 }
 
 const refusal = (reason, message, id = null) => ({ ok: false, id, reason, message });
@@ -143,8 +219,10 @@ export function readRequest(data, ports = 0) {
   if (ports !== 0) return refusal('bad-request', '要求に口（MessagePort）は付けられません。', id);
   if (typeof data.op !== 'string' || !Object.prototype.hasOwnProperty.call(OPS, data.op)) return refusal('unknown-op', '知らない操作です。', id);
   const args = data.args === undefined ? {} : data.args;
-  if (!isPlain(args) || !jsonOnly(args)) return refusal('bad-request', '要求の中身は、JSON で書ける値だけにしてください。', id);
-  if (new TextEncoder().encode(JSON.stringify(data)).length > LIMITS.bytes) return refusal('too-large', `1 つの要求は ${LIMITS.bytes / 1024} KB までです。`, id);
+  if (!isPlain(args)) return refusal('bad-request', '要求の中身は、JSON で書ける値だけにしてください。', id);
+  const problem = measure(args);
+  if (problem === 'too-large') return refusal('too-large', `1 つの要求は ${LIMITS.bytes / 1024} KB までです。`, id);
+  if (problem !== null) return refusal('bad-request', '要求の中身は、JSON で書ける値だけにしてください（同じものを 2 度指す値・穴のある配列・添字のほかの鍵を持つ配列も使えません）。', id);
   return { ok: true, id, op: data.op, args };
 }
 
@@ -359,7 +437,13 @@ export function hostSession({ post, fetchIt, now = () => Date.now(), notify, res
       }
       return;
     }
-    const req = readRequest(data, ports);
+    let req;
+    try {
+      req = readRequest(data, ports);
+    } catch {
+      // Nothing it holds is known: not even an id to answer.
+      return;
+    }
     if (!req.ok) {
       if (req.id !== null) post(replyOf(req.id, req));
       return;
