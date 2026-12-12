@@ -341,6 +341,11 @@ $fiHello = array_column($fiBack['items'] ?? [], null, 'file')['posts/hello.wge']
 check($fiOff === 200 && $status === 200 && ($fiHello['meta'] ?? null) === ['featured'], 'cleared on the site: the manifest\'s featured picture said, not put back: ' . json_encode($fiHello, JSON_UNESCAPED_UNICODE));
 [$fiGone] = $admin('POST', '/api/media/' . $fiName . '/delete', []);
 check($fiGone === 200, 'back as it was');
+// Setting it and clearing it wrote the published post and lists again: the same bytes, but a later time
+// once a second has gone by. The site's folder is the same byte for byte, and compared from here on.
+$bytesOf = static fn (array $state): array => array_map(static fn (string $v): string => explode(' ', $v)[0], $state);
+check($bytesOf(folderState($s['dir'] . '/site')) === $bytesOf($siteBefore), 'the published pages after the featured picture was set and cleared: the same, byte for byte');
+$siteBefore = folderState($s['dir'] . '/site');
 foreach ([['of' => 'all'], ['of' => 'draft', 'media' => 'yes'], [1, 2], 'x'] as $body) {
     [$status] = $admin('POST', '/api/site-source/export', $body);
     check($status === 400, 'a choice not known is refused: ' . json_encode($body));
