@@ -23,6 +23,8 @@ final class Data
     /** Ids starting so are things of a type, once types are declared (data.md §3). */
     public const PREFIX = 'data-';
     private const TYPE_ID = '/^[a-z][a-z0-9]{0,15}$/D';
+    /** A plugin's id, as Plugins::ID (its folder's name), for a ref to its type (data.md §9.15). */
+    private const PLUGIN_ID = '/^[a-z][a-z0-9-]{0,31}$/D';
     private const FIELD_NAME = '/^[a-z][a-z0-9_]{0,31}$/D';
     /** A thing's own name: its anchor on the page. No "--", which the groups' anchors use. */
     private const KEY = '/^[a-z0-9]+(?:-[a-z0-9]+)*$/D';
@@ -71,16 +73,28 @@ final class Data
         'en' => ['empty' => 'Coming soon.', 'none' => 'Others', 'groups' => '%s: %s', 'count' => '%s (%d)'],
     ];
 
-    /** @param array<string, array<string, mixed>> $types by id, in the declared order */
-    private function __construct(private readonly array $types)
+    /**
+     * @param array<string, array<string, mixed>> $types by id, in the declared order
+     * @param array<string, string> $owners the plugin each plugin's type is of (types.json's are not in it)
+     */
+    private function __construct(private readonly array $types, private readonly array $owners = [])
     {
     }
 
     /**
      * Reads the declaration (the decoded types.json). Anything not as data.md §2 says is a
      * DataError naming where: unknown names too, so a mistyped one is never silently left out.
+     *
+     * $owners: when the declaration is types.json's types with the plugins' that are on (Plugins::
+     * resolve), the plugin of each plugin's type, by its id. A ref points to another type of its own
+     * declaration (types.json's to types.json's, a plugin's to its own plugin's); a ref of types.json
+     * that names a plugin ("plugin", data.md §9.15) points to that plugin's type: never checked to be
+     * there, since a plugin may be off or gone, and the site is served all the same (the ref then
+     * points to nothing). $ofPlugin: a plugin's own declaration, read alone (its refs name no plugin).
+     *
+     * @param array<string, string> $owners
      */
-    public static function fromDeclaration(mixed $decl): self
+    public static function fromDeclaration(mixed $decl, array $owners = [], bool $ofPlugin = false): self
     {
         if (!self::isMap($decl)) {
             throw new DataError('types.json', '全体を { } で囲んだ形にしてください');
@@ -110,7 +124,8 @@ final class Data
                 throw new DataError("{$at}.id", "「{$id}」が 2 つあります");
             }
             self::checkLabel($type['label'] ?? null, "{$at}.label", self::MAX_LABEL);
-            $fields = self::checkFields($type['fields'] ?? null, "{$at}.fields");
+            // A plugin's type (read alone, or with types.json's by Plugins::resolve): its refs name no plugin.
+            $fields = self::checkFields($type['fields'] ?? null, "{$at}.fields", $ofPlugin || isset($owners[$id]));
             $title = $type['title'] ?? null;
             if (!is_string($title) || ($fields[$title]['type'] ?? null) !== 'text') {
                 throw new DataError("{$at}.title", 'タイトルにする text の項目の名前にしてください');
@@ -186,24 +201,48 @@ final class Data
             }
             foreach (array_values($fields) as $j => $field) {
                 if ($field['type'] === 'ref') {
-                    $refs[] = ["{$at}.fields[{$j}].to", $field['to'], $id];
+                    $refs[] = ["{$at}.fields[{$j}].to", $field['to'], $id, $field['plugin'] ?? null];
                 }
             }
             $i18n = self::checkI18n($type, $fields, $at);
             $types[$id] = ['id' => $id, 'label' => $type['label'], 'title' => $title, 'fields' => $fields, 'sort' => $sort, 'card' => $card, 'page' => $page, 'links' => $links, 'table' => $table, 'logo' => $logo, 'i18n' => $i18n];
         }
         // A ref points to another type of this same declaration only (types.json's to its own, a
-        // plugin's to its own: each is read alone first), never to its own type (data.md §9.1).
-        foreach ($refs as [$where, $to, $from]) {
-            if (!isset($types[$to]) || $to === $from) {
+        // plugin's to its own: each is read alone first), never to its own type (data.md §9.1). One of
+        // types.json naming a plugin points to that plugin's type, which may not be there (§9.15); never
+        // to a type of types.json's own (then it names no plugin).
+        foreach ($refs as [$where, $to, $from, $plugin]) {
+            if ($plugin !== null) {
+                if (isset($types[$to]) && !isset($owners[$to])) {
+                    throw new DataError(substr($where, 0, -3) . '.plugin', "「{$to}」はこのファイルのデータの種類です。参照するときは plugin を書かないでください");
+                }
+                continue;
+            }
+            if (!isset($types[$to]) || $to === $from || ($owners[$to] ?? null) !== ($owners[$from] ?? null)) {
                 throw new DataError($where, '同じファイルの中の、ほかのデータの種類の id にしてください');
             }
         }
-        return new self($types);
+        return new self($types, array_intersect_key($owners, $types));
     }
 
-    /** @return array<string, array<string, mixed>> fields by name, in the declared order */
-    private static function checkFields(mixed $list, string $at): array
+    /**
+     * The type a ref points to as the site has it now (data.md §9.1, §9.15): one of its own
+     * declaration; for a ref of types.json naming a plugin, that plugin's type when the plugin is on
+     * and has it (another's of the same id never). Null: none (the ref is then shown as nothing).
+     *
+     * @return array<string, mixed>|null
+     */
+    private function refType(array $field): ?array
+    {
+        $to = $field['to'];
+        if (isset($field['plugin']) && ($this->owners[$to] ?? null) !== $field['plugin']) {
+            return null;
+        }
+        return $this->types[$to] ?? null;
+    }
+
+    /** @return array<string, array<string, mixed>> fields by name, in the declared order ($ofPlugin: a plugin's types, whose refs say no plugin) */
+    private static function checkFields(mixed $list, string $at, bool $ofPlugin = false): array
     {
         if (!is_array($list) || !array_is_list($list) || $list === [] || count($list) > self::MAX_FIELDS) {
             throw new DataError($at, '項目を 1〜' . self::MAX_FIELDS . ' 個、[ ] で囲んで並べてください');
@@ -214,7 +253,7 @@ final class Data
             if (!self::isMap($f)) {
                 throw new DataError($here, '{ } で囲んだ形にしてください');
             }
-            self::onlyKeys($f, ['name', 'label', 'type', 'required', 'hint', 'max', 'maxSide', 'values', 'to', 'notes', 'translate'], $here);
+            self::onlyKeys($f, ['name', 'label', 'type', 'required', 'hint', 'max', 'maxSide', 'values', 'to', 'plugin', 'notes', 'translate'], $here);
             $name = $f['name'] ?? null;
             if (!is_string($name) || preg_match(self::FIELD_NAME, $name) !== 1) {
                 throw new DataError("{$here}.name", '英小文字で始まる英小文字・数字・_ 32 文字までにしてください');
@@ -280,6 +319,19 @@ final class Data
             if ($type === 'ref' && (!is_string($f['to']) || preg_match(self::TYPE_ID, $f['to']) !== 1)) {
                 throw new DataError("{$here}.to", '参照先のデータの種類の id にしてください');
             }
+            // A ref of types.json to a plugin's type (data.md §9.15): the plugin named, whose type it is.
+            // A plugin's own types point to its own only (its declaration is another site's words).
+            if (array_key_exists('plugin', $f)) {
+                if ($type !== 'ref') {
+                    throw new DataError("{$here}.plugin", 'ref のときだけ書けます');
+                }
+                if ($ofPlugin) {
+                    throw new DataError("{$here}.plugin", 'プラグインのデータの種類は、ほかのプラグインやサイトのデータの種類を参照できません');
+                }
+                if (!is_string($f['plugin']) || preg_match(self::PLUGIN_ID, $f['plugin']) !== 1) {
+                    throw new DataError("{$here}.plugin", '参照先のデータの種類を持つプラグインの id にしてください');
+                }
+            }
             $field = ['name' => $name, 'label' => $f['label'], 'type' => $type, 'required' => $f['required'] ?? false];
             if ($type === 'text' || $type === 'longtext') {
                 $field['max'] = $f['max'] ?? ($type === 'text' ? 200 : 2000);
@@ -296,6 +348,9 @@ final class Data
             }
             if ($type === 'ref') {
                 $field['to'] = $f['to'];
+                if (isset($f['plugin'])) {
+                    $field['plugin'] = $f['plugin'];
+                }
             }
             if (isset($f['hint'])) {
                 $field['hint'] = $f['hint'];
@@ -446,13 +501,15 @@ final class Data
 
     /**
      * The declaration for the editor (GET /api/ping): what its forms need, without the card, the
-     * order and a choice's notes, which only publishing uses.
+     * order and a choice's notes, which only publishing uses. A ref of types.json to a plugin's type
+     * that the site does not have now (the plugin off or gone) says so ("absent", data.md §9.15): the
+     * editor then offers no thing of another type of that id.
      *
      * @return list<array<string, mixed>>
      */
     public function forEditor(): array
     {
-        $fields = static fn (array $t): array => array_values(array_map(static fn (array $f): array => array_diff_key($f, ['notes' => true]), $t['fields']));
+        $fields = fn (array $t): array => array_values(array_map(fn (array $f): array => array_diff_key($f, ['notes' => true]) + (isset($f['plugin']) && $this->refType($f) === null ? ['absent' => true] : []), $t['fields']));
         return array_values(array_map(static fn (array $t): array => ['id' => $t['id'], 'label' => $t['label'], 'title' => $t['title'], 'fields' => $fields($t)], $this->types));
     }
 
@@ -1042,7 +1099,7 @@ final class Data
      */
     private function target(array $field, mixed $value, array $at): ?array
     {
-        $to = $this->types[$field['to']] ?? null;
+        $to = $this->refType($field);
         if ($to === null || !is_string($value) || $value === '') {
             return null;
         }
