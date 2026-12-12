@@ -5068,7 +5068,8 @@ else if (serverMode && siteMode && isPart(pageId)) {
   siteList().then((res) => {
     readUserParts(res);
     propsKey = null;
-    if (partRows.size > 0 && !state.editing) render();
+    // With the plugins' styles too (plugins.md §12.3).
+    if ((partRows.size > 0 || pluginStyles !== null) && !state.editing) render();
   });
 }
 if (serverMode && siteMode) loadLinkChoices();

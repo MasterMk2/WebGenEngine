@@ -906,6 +906,7 @@ $folders = [
     'no-json' => [['plugin.json' => '{"version": 1,'], 1],
     // Styles (plugins.md §12): read as the site on its own reads them, checked; one loading from elsewhere refused.
     'cafe' => [['plugin.json' => '{"version": 1, "id": "cafe", "name": "喫茶の色", "permissions": ["styles"], "styles": [{"file": "card.css"}]}', 'card.css' => "/* buttons */\n.wge-button { border-radius: 999px }\n"], 0],
+    'cafe-card' => [['plugin.json' => (string) json_encode(['permissions' => ['parts', 'styles'], 'styles' => [['file' => 'card.css']]] + json_decode(Plugins::starter('cafe-card')['plugin.json'], true), JSON_UNESCAPED_UNICODE), 'cafe-card.wge' => Plugins::starter('cafe-card')['cafe-card.wge'], 'card.css' => ".wge-heading { color: #b5542b }\n"], 0],
     'cafe-bad' => [['plugin.json' => '{"version": 1, "id": "cafe-bad", "name": "よその画像", "permissions": ["styles"], "styles": [{"file": "card.css"}]}', 'card.css' => ".wge-button {\n  background: url(https://e.example/x.png)\n}\n"], 1],
     // A part as large as a page holds (each drawn on a page of its own, never two on one), one with a list of data.
     'big' => [['plugin.json' => Plugins::starter('big')['plugin.json'], 'big.wge' => "<Section>\n  <Text slot=\"message\">a</Text>\n" . str_repeat("  <Text>x</Text>\n", 11999) . "</Section>\n"], 0],
@@ -988,6 +989,10 @@ check(str_contains($html, '<!doctype html>') && substr_count($html, '出展</h2>
     'the part drawn as defined and with words in its slot of words, its picture beside the page: ' . $html);
 [$exit] = tool("{$base}/rich", "--preview={$outDir}/rich");
 check($exit === 0, 'a folder the preview wrote before is written again');
+// A plugin with parts and styles: its preview's style.css ends with its styles as the site would write them (plugins.md §12).
+[$exit, , $err] = tool("{$base}/cafe-card", '--json', "--preview={$outDir}/cafe-card");
+$css = (string) @file_get_contents("{$outDir}/cafe-card/style.css");
+check($exit === 0 && str_ends_with($css, "/* plugin cafe-card */\n" . Plugins::checkStyles(".wge-heading { color: #b5542b }\n")[0] . "\n") && !str_contains((string) @file_get_contents("{$outDir}/rich/style.css"), '/* plugin '), 'the preview\'s style.css ends with the plugin\'s styles (none for one without): ' . substr($css, -120) . $err);
 file_put_contents("{$outDir}/other.txt", 'x');
 [$exit, $out, $err] = tool("{$base}/rich", "--preview={$outDir}");
 check($exit === 2 && $out === '' && str_contains($err, 'holds other files') && !is_file("{$outDir}/index.html"), 'never a folder with other files in it: ' . $err);
@@ -1363,6 +1368,22 @@ try {
     $back = $status();
     [, , $html] = http($port, 'GET', '/site/index.html', $host);
     check(($back['version'] ?? null) === 8 && str_contains($html, '時計が戻っても'), 'a save half a second old is seen, the wall clock set back: ' . json_encode([$back['version'] ?? null, $back['hashed'] ?? null]));
+    // Styles saved (plugins.md §12): read again with them, turned on with its rights again, the site's
+    // style.css ending with them as the site writes them; taken out again, style.css as it was.
+    [, , $cssBefore] = http($port, 'GET', '/site/style.css', $host);
+    $goodJson = (string) file_get_contents($json);
+    $withStyles = json_decode($goodJson, true);
+    $withStyles['permissions'][] = 'styles';
+    $withStyles['styles'] = [['file' => 'card.css']];
+    file_put_contents("{$dev}/plugins/hello/card.css", ".wge-heading { color: #b5542b }\n");
+    file_put_contents($json, json_encode($withStyles, JSON_UNESCAPED_UNICODE));
+    $styled = $saved();
+    [, , $cssOn] = http($port, 'GET', '/site/style.css', $host);
+    file_put_contents($json, $goodJson);
+    $unstyled = $saved();
+    [, , $cssOff] = http($port, 'GET', '/site/style.css', $host);
+    check(($styled['ok'] ?? null) === true && str_ends_with($cssOn, "/* plugin hello */\n" . Plugins::checkStyles(".wge-heading { color: #b5542b }\n")[0] . "\n") && ($unstyled['ok'] ?? null) === true && $cssBefore !== '' && $cssOff === $cssBefore,
+        'styles saved: the site\'s style.css ends with them; taken out: as it was: ' . json_encode([$styled, $unstyled, substr($cssOn, -120)], JSON_UNESCAPED_UNICODE));
     // The review of #206 (information): no page of it in another site's frame, as the site on its own sends them.
     $framed = [];
     foreach (['/dev/', '/dev/status', '/dev/live.js', '/editor/', '/site/index.html', '/api/ping', '/source/theme.json', '/nothing'] as $path) {

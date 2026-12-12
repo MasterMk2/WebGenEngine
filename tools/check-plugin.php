@@ -12,7 +12,8 @@
 //
 // --preview: its parts drawn as a page that places them is written (Parts::expand, the renderer), each as
 // defined and with words in the slots a page fills with words, in a folder of its own (index.html,
-// style.css, the pictures they use): a new or empty folder, or one this wrote before, never the plugin's,
+// style.css ending with its styles as the site would write them, the pictures they use): a new or empty
+// folder, or one this wrote before, never the plugin's,
 // never through a link (each file written new, then renamed into place). Nothing else is written.
 // --try: its rules tried on a form's submission, a JSON file {"form": "<name>", "values": {"<field>":
 // "<value>", …}, "fieldTypes": {"<field>": "email" | "tel" | "checkbox", …}}: which meet their conditions
@@ -295,10 +296,11 @@ function relink(Node $node): void
  * @param array<string, array<string, mixed>> $parts as Plugins::resolve gives them
  * @return array{files: list<string>, notices: list<string>}
  */
-function preview(array $parts, string $title, SourceFormat $format, string $dir): array
+function preview(array $parts, string $title, SourceFormat $format, string $dir, array $styles = []): array
 {
     $kinds = array_column($format->schema()['components'], 'kind', 'name');
-    $renderer = Renderer::fromFiles(__DIR__ . '/../packages/source');
+    // Its styles at the end of style.css, as the site would write them (plugins.md §12): [{id, css}].
+    $renderer = Renderer::fromFiles(__DIR__ . '/../packages/source')->withPluginStyles(static fn (): array => $styles);
     $expander = new Parts($format);
     [$head, $tail] = frame($renderer, $format, $title);
     // From here it writes: a warning stops it (the server's reading is done).
@@ -622,7 +624,7 @@ if ($problem === null) {
 
     if ($previewDir !== null) {
         $out['preview'] = $parts === [] ? ['folder' => null, 'files' => [], 'notices' => []]
-            : ['folder' => $previewDir] + preview($parts, "{$row['name']}の共通パーツ（見本）", $format, plainPath($previewDir));
+            : ['folder' => $previewDir] + preview($parts, "{$row['name']}の共通パーツ（見本）", $format, plainPath($previewDir), array_values(array_filter($on['styles'] ?? [], static fn (array $s): bool => $s['id'] === $id)));
     }
     if ($try !== null) {
         $mine = array_values(array_filter($on['rules'] ?? [], static fn (array $r): bool => $r['plugin'] === $id));

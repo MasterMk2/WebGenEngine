@@ -2525,6 +2525,17 @@ check(($adRecord['parts']['card'] ?? null) === hash('sha256', $adCard) && ($adRe
 [$status, , $body] = $ad('POST', '/api/plugin-files/adopt', ['zip' => base64_encode($adExported)]);
 check($status === 200 && $adState($body['parts'] ?? []) === ['card' => 'already'] && $adState($body['types'] ?? [], 'id') === ['stall' => 'already'] && ($body['exported'] ?? null) === true, 'taken back as exported: as the site has them already: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 check($ad('POST', '/api/plugin-files/adopt', ['zip' => base64_encode($adExported)], 'editor')[0] === 403, 'an editor may not take one into the site');
+// One with styles is refused as one with scripts is (plugins.md §12.1): the site keeps no CSS of its own.
+$adStyled = $adEntries;
+$adStyledPlugin = json_decode($adEntries['fest/plugin.json'], true);
+$adStyledPlugin['permissions'][] = 'styles';
+$adStyledPlugin['styles'] = [['file' => 'card.css']];
+$adStyled['fest/plugin.json'] = json_encode($adStyledPlugin, JSON_UNESCAPED_UNICODE);
+$adStyled['fest/card.css'] = 'a{color:red}';
+$adNow = static fn (): array => [$adDb->query('SELECT id, draft_revision FROM pages ORDER BY id')->fetchAll(PDO::FETCH_NUM), (string) @file_get_contents($adDir . '/types.json')];
+$adBefore = $adNow();
+[$status, , $body] = $ad('POST', '/api/plugin-files/adopt', ['zip' => $adZip($adStyled)]);
+check($status === 422 && ($body['reason'] ?? null) === 'styles' && ($body['message'] ?? null) === \WebGenEngine\Server\PluginFiles::MESSAGES['styles'] && $adNow() === $adBefore,'a zip with styles is not taken into the site, nothing written: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 // Changed by hand: the part's words and the type's label; the part goes in as a draft.
 $adChanged = $adEntries;
 $adChanged['fest/card.wge'] = str_replace('固定の文', '手で直した文', $adCard);
