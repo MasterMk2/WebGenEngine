@@ -907,7 +907,9 @@ final class ImportData
      * The export's post types for the core (§9.5): of each, in the order first seen, the items taken
      * in (not those of LEFT), those with a body and with a featured picture, the meta keys' names, the
      * terms of each taxonomy (their names; the most one item has) and, by ACF's field key, the longest
-     * value (in characters, as stored) and how many are not whole numbers. Never a value.
+     * value (in characters, as stored) and how many are not whole numbers. Never a value. A type whose
+     * meta keys were not all kept (SUMMARY_KEYS, SUMMARY_ALL, an item's own cap) has "metaKeysCut" (true;
+     * wp-plugin-data.md §10.6): its keys of people's details may be among those left out.
      *
      * @return list<array<string, mixed>>
      */
@@ -930,10 +932,18 @@ final class ImportData
             $s['count']++;
             $s['bodies'] += $it['tooLong'] || trim($it['content']) !== '' ? 1 : 0;
             $s['images'] += ($it['meta']['_thumbnail_id'] ?? '') !== '' ? 1 : 0;
+            // A key past the type's or the file's cap, or one the item did not keep (Wxr::fieldMeta): the
+            // type's keys are no longer all known, said (the core then does not choose it at first, §10.6).
+            $s['keysCut'] = ($s['keysCut'] ?? false) || ($it['metaKeysCut'] ?? false) === true;
             foreach ($it['metaKeys'] ?? [] as $k) {
-                if (!isset($s['metaKeys'][$k]) && count($s['metaKeys']) < self::SUMMARY_KEYS && $all['keys'] < self::SUMMARY_ALL) {
+                if (isset($s['metaKeys'][$k])) {
+                    continue;
+                }
+                if (count($s['metaKeys']) < self::SUMMARY_KEYS && $all['keys'] < self::SUMMARY_ALL) {
                     $s['metaKeys'][$k] = true;
                     $all['keys']++;
+                } else {
+                    $s['keysCut'] = true;
                 }
             }
             $here = [];
@@ -968,7 +978,7 @@ final class ImportData
             'metaKeys' => array_map('strval', array_keys($s['metaKeys'])),
             'taxonomies' => array_values(array_map(static fn (array $t): array => ['taxonomy' => $t['taxonomy'], 'label' => '', 'terms' => array_map('strval', array_keys($t['terms'])), 'most' => $t['most']], $s['taxonomies'])),
             'fields' => $s['fields'] === [] ? new \stdClass() : $s['fields'],
-        ], $by));
+        ] + (($s['keysCut'] ?? false) ? ['metaKeysCut' => true] : []), $by));
     }
 
     // ------------------------------------------------------------ the types taken

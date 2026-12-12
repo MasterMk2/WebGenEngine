@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { declarationOf, importData } from './acf-core.mjs';
 import {
   acfBytes, acfData, acfEmpty, acfOf, acfPlan, acfReports, acfSource, acfSummary, archiveWords, chooseField, chooseKind, chooseTable, chooseType, dataMade, entryNotes, entryWords,
-  factWords, fieldRows, fileWants, limitLines, nameWords, newChoices, noAcf, otherLines, probeData, savedWhy, saveTypes, sectionName, summariesOf, tableRows, typeLines, typesThere,
+  factWords, fieldRows, fileWants, limitLines, markLines, nameWords, newChoices, noAcf, otherLines, probeData, savedWhy, saveTypes, sectionName, summariesOf, tableRows, typeLines, typesThere,
   typesToSave, withoutDataTypes, withoutNew,
 } from './acf-import-core.mjs';
 import { tooLargeOf, wxrBody, wxrSends } from './classic-import-core.mjs';
@@ -247,6 +247,36 @@ test('an export whose acf.json the check refused: no section, as before; the plu
   assert.equal(acfSource({ plugins: { acf: null }, refused: [{ name: 'plugins/acf.json', code: 'content', why }], site: { postTypes } }), null);
   // Another file refused: the post types offered still.
   assert.notEqual(acfSource({ plugins: { acf: null }, refused: [{ name: 'plugins/cf7.json', code: 'content', why: 'x' }], site: { postTypes } }), null);
+});
+
+test('a type whose meta keys were cut in the summary is not chosen at first, and said why (the review of #215, low 2)', () => {
+  const postTypes = [{ name: 'voice', label: 'お客様の声', hasArchive: false, archive: null }, { name: 'news', label: 'お知らせ', hasArchive: false, archive: null }];
+  const sum = (extra) => [
+    { type: 'voice', count: 3, label: '', bodies: 3, images: 0, metaKeys: [], taxonomies: [], fields: {}, ...extra },
+    { type: 'news', count: 2, label: '', bodies: 2, images: 0, metaKeys: ['_edit_last'], taxonomies: [], fields: {} },
+  ];
+  const acf = acfSource({ plugins: {}, site: { postTypes } });
+  const cut = summariesOf([{ acf: { summary: sum({ metaKeysCut: true }) } }], postTypes, true);
+  const plan = acfPlan(acf, cut, SITE, newChoices());
+  const voice = plan.candidates.find((c) => c.type === 'voice');
+  assert.equal(voice.selected, false, 'its keys of people\'s details may be among those cut');
+  assert.deepEqual(voice.marks.map((m) => m.code), ['personal-unchecked']);
+  assert.equal(markLines(voice)[0], '「お客様の声」は、項目が多いため、個人情報を含むかを確認できませんでした。既定では選んでいません。個人情報を含まないことを確認してから選んでください。');
+  assert.ok(plan.report.some((r) => r.code === 'acf-personal-unchecked' && r.type === 'voice' && r.level === 'warn'));
+  assert.equal(plan.candidates.find((c) => c.type === 'news').selected, true, 'a type kept whole: as before');
+  assert.equal(acfPlan(acf, summariesOf([{ acf: { summary: sum({}) } }], postTypes, true), SITE, newChoices()).candidates.find((c) => c.type === 'voice').selected, true, 'not cut: chosen');
+  assert.equal(acfPlan(acf, cut, SITE, chooseType(newChoices(), 'voice', true)).types.some((t) => t.cpt === 'voice' && t.use), true, 'chosen when the admin chooses it');
+  // Cut in one file: cut for the files together. The files together past the core's 500 keys a type: cut too.
+  assert.equal(summariesOf([{ acf: { summary: sum({}) } }, { acf: { summary: sum({ metaKeysCut: true }) } }], postTypes, true).find((s) => s.type === 'voice').metaKeysCut, true);
+  const half = (h) => ({ acf: { summary: [{ type: 'voice', count: 1, label: '', bodies: 1, images: 0, metaKeys: Array.from({ length: 300 }, (_, i) => `k${h * 300 + i}`), taxonomies: [], fields: {} }] } });
+  assert.equal(summariesOf([half(0), half(1)], postTypes, true)[0].metaKeysCut, true);
+  assert.equal(summariesOf([half(0), half(0)], postTypes, true)[0].metaKeysCut, undefined, 'the same keys twice: not cut');
+  // With ACF too: its fields are known, but not all its keys.
+  const withAcf = acfPlan(GROUPS, [{ type: 'voice', count: 1, label: 'お客様の声', bodies: 1, images: 0, metaKeys: [], taxonomies: [], fields: {}, metaKeysCut: true }], SITE, newChoices());
+  assert.equal(withAcf.candidates.find((c) => c.type === 'voice').selected, false);
+  // A type already not chosen for its keys: one reason, not two.
+  const both = acfPlan(acf, summariesOf([{ acf: { summary: sum({ metaKeys: ['email'], metaKeysCut: true }) } }], postTypes, true), SITE, newChoices());
+  assert.deepEqual(both.candidates.find((c) => c.type === 'voice').marks.map((m) => m.code), ['personal-field']);
 });
 
 test('a site without ACF: its post types registered for the public offered as data types, chosen at first but those marked (wp-plugin-data.md §10.5)', () => {
