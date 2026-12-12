@@ -6,7 +6,7 @@
 // copy them to the site (§4.5). A plugin without scripts is added from a zip: checked first, then
 // added, off until it is turned on here.
 
-import { adoptedText, adoptLines, adoptWrites, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, partsLine, rulesLines, rulesOffNote, typesLine } from './plugins-core.mjs';
+import { adoptedText, adoptLines, adoptWrites, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, partsLine, rulesLines, rulesOffNote, stylesLine, typesLine } from './plugins-core.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -99,6 +99,7 @@ function render(plugins) {
     if (p.description) li.append(text('p', 'plugin-description', p.description));
     if (typesLine(p).length > 0) li.append(segmented('p', 'plugin-adds', typesLine(p)));
     if (partsLine(p).length > 0) li.append(segmented('p', 'plugin-adds', partsLine(p)));
+    if (stylesLine(p).length > 0) li.append(segmented('p', 'plugin-adds', stylesLine(p)));
     // Its rules (nocode-plugins.md §5.9), each as declared, above the rights they need.
     const rules = rulesLines(p, { listed: true });
     if (rules.length > 0) {

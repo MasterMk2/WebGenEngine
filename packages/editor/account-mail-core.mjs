@@ -110,7 +110,7 @@ export function reviewChoice(can) {
  */
 export function securityNote(can) {
   return (can ?? []).includes('admin')
-    ? '管理者には、セキュリティのお知らせ（定期実行（cron）の停止、本体ファイルの書き換え、WebGenEngine の更新の失敗と、それぞれの解消）もメールで届きます。この通知は止められません。'
+    ? '管理者には、セキュリティのお知らせ（定期実行（cron）の停止、本体ファイルの書き換え、本体ファイルの照合が完了しない状態、WebGenEngine の更新の失敗と、それぞれの解消）もメールで届きます。この通知は止められません。'
     : '';
 }
 
