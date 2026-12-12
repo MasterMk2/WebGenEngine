@@ -3144,7 +3144,28 @@ check($s === 200 && $seo34($rd34, $db34, 1) === ['Yoast が書き出したタイ
 check($seo34($rd34, $db34, 2) === ['AIOSEO のタイトル', 1] && $note34($rd34, 2, 'aioseo-title') === 'AIOSEO のタイトル' && $note34($rd34, 2, 'seo-title-other') === 'SEO SIMPLE PACK：SSP で決めた タイトル' && $note34($rd34, 2, 'seo-noindex') === 'All in One SEO', 'All in One SEO\'s export before SEO SIMPLE PACK\'s post meta');
 check($seo34($rd34, $db34, 6) === ['', 1] && $note34($rd34, 6, 'seo-noindex') === 'All in One SEO', 'its noindex alone goes in');
 check($seo34($rd34, $db34, 8) === ['', 0] && $note34($rd34, 8, 'seo-noindex') === null, 'a draft: the export\'s noindex (maybe "not public") is not taken; the post meta\'s (2, shown) is');
-$db34 = $api34 = $imp34 = $r34 = $rd34 = null;
+check(!array_key_exists('blogPublic', $rd34), 'an export that does not say whether the site let search engines in: as before, nothing said');
+// A site that discouraged search engines (site.json's blogPublic 0, the review of #253 I1): the exports'
+// noindex (which may say only that) is not taken; each post's own (its post meta) still is; said once.
+$hidden34 = static function (string $name, mixed $blogPublic) use ($siteWithBlog, $format, $now, $xml34): array {
+    [$db, $api] = $siteWithBlog($name);
+    [$s, $d] = (new WpImport($db, $api, $format, now: $now))->handle('POST', '/api/import', json_encode(['name' => 'export.xml', 'data' => base64_encode($xml34), 'dryRun' => false, 'blogPublic' => $blogPublic,
+        'yoast' => ['version' => 1, 'plugin' => '26.0', 'titles' => [], 'posts' => [['id' => 3, 'type' => 'post', 'title' => '', 'description' => '', 'noindex' => true]]],
+        'aioseo' => ['version' => 1, 'plugin' => '4.9.8', 'unread' => 0, 'posts' => [['id' => 6, 'type' => 'post', 'title' => '', 'description' => '', 'noindex' => true, 'canonical' => '']]]]), 'chief');
+    return [$s, $d['report'] ?? ['items' => []], $db, $d];
+};
+[$s, $rh34, $dbh34] = $hidden34('seo-hidden', 0);
+check($s === 200 && $seo34($rh34, $dbh34, 6) === ['', 0] && $note34($rh34, 6, 'seo-noindex') === null, 'blogPublic 0: All in One SEO\'s export noindex is not taken: ' . json_encode([$s, $seo34($rh34, $dbh34, 6)]));
+check($seo34($rh34, $dbh34, 3) === ['Yoast の方', 0], 'blogPublic 0: Yoast SEO\'s export noindex is not taken; the post meta\'s 2 (shown) is');
+check($seo34($rh34, $dbh34, 1) === ['Yoast で決めたタイトル', 1] && $note34($rh34, 1, 'seo-noindex') === 'Yoast SEO', 'blogPublic 0: a post\'s own (its post meta 1) is still taken');
+check(($rh34['blogPublic'] ?? null) === 0 && count(array_filter($rh34['items'], static fn (array $i): bool => in_array('seo-blog-hidden', kindsOf($i), true))) === 0, 'said once, in the report, not for each page: ' . json_encode($rh34['blogPublic'] ?? null));
+[$s, $rs34, $dbs34] = $hidden34('seo-shown', 1);
+check($s === 200 && $seo34($rs34, $dbs34, 6) === ['', 1] && $seo34($rs34, $dbs34, 3) === ['Yoast の方', 1] && !array_key_exists('blogPublic', $rs34), 'blogPublic 1: the exports\' noindex taken, as without it');
+foreach (['0', '1', 2, -1, true, [0], 0.5] as $bad34) {
+    [$s, , $dbb34, $body34] = $hidden34('seo-bad-' . md5(json_encode($bad34)), $bad34);
+    check($s === 422 && ($body34['reason'] ?? null) === 'import-invalid' && ($body34['code'] ?? null) === 'blogPublic' && (int) $dbb34->query("SELECT COUNT(*) FROM page_meta WHERE date <> ''")->fetchColumn() === 0, 'blogPublic is 0 or 1 only, nothing made: ' . json_encode([$bad34, $s, $body34['code'] ?? null]));
+}
+$db34 = $api34 = $imp34 = $r34 = $rd34 = $dbh34 = $dbs34 = $dbb34 = null;
 
 $db16 = $api16 = $db = $api = $importer = $db7 =$api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;

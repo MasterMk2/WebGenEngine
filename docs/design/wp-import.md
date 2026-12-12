@@ -782,3 +782,17 @@ classic-theme-import.md §7 の D0・D1・T5。ブランチ `feat/wp-import-link
 - Yoast の postmeta `_yoast_wpseo_meta-robots-noindex` の値の意味（1・2）と、SEO SIMPLE PACK の `ssp_meta_robots` の値の形は、記憶による。実物のプラグインでは確かめていない
 - 下書きなどの件で、Yoast・All in One SEO の書き出しの noindex が「公開されていないから」になるかどうか
 - MySQL のサーバーでの動き（`setMeta` の `ON CONFLICT` に列が増えた・`WHERE noindex = 1`）。手元ではサーバーの無い試験だけ回した（CI で回る）
+
+**#253 のレビューの直し（2026-12-12、ブランチ `fix/seo-followups-20261212`。直すと決めた I1 と I3。主担当の判断）**
+
+- **I1：WordPress 全体の「検索エンジンがサイトをインデックスしないようにする」（`blog_public` が `0`）**
+  - 移行用プラグインが `site.json` に `blogPublic`（`0` か `1`）を書く（wp-plugin-data.md §10.7）。画面はそれを `POST /api/import` の任意の欄 `blogPublic` で送る
+  - サーバーは `0` か `1` だけを受ける（ほかは 422 `import-invalid`、`code: blogPublic`。何も作らない）。無ければ（古い書き出し、コマンドライン）前と同じ
+  - `0` のとき、Yoast SEO・All in One SEO の書き出しの `noindex` を使わない（その設定だけで全部が「表示しない」になりうるため）。記事ごとの postmeta の明示の値（Yoast の `_yoast_wpseo_meta-robots-noindex`、SEO SIMPLE PACK の `ssp_meta_robots`）は使う
+  - 報告に 1 度だけ `blogPublic: 0`（どちらかのプラグインのデータがあったとき）。件ごとの注記にはしない。画面は事前チェックのプラグインのデータの行で 1 度言う
+  - Yoast SEO 20.6 のソースでは、書き出しの中（管理画面の要求）では乗らないと読めた。All in One SEO は確かめていない（wp-plugin-data.md §10.7）
+- **I3：古いタブの保存で、ほかで変えた `noindex`・`seoTitle` を戻しうる**
+  - ツールバーの保存（タイトル・アドレス・日付・説明文）では、このタブで読んだときから変えたときだけ `seoTitle`・`noindex` を送る（`seo-core.mjs` の `seoChanges`）。変えていなければ送らず、サーバーの値はそのまま
+  - 保存のあとは、サーバーの答え（`meta`）を読んだ値とし、欄にも出す（ほかのタブが変えた値が見える）
+  - 直す前に落ちた試験：`seo-core.test.mjs`（`seoChanges` が無い）と、画面の 2 つのタブの通し（Playwright の Chromium、一時プロファイル。タブ B が「表示しない」と検索結果のタイトルを保存し、前に開いたタブ A がタイトルを保存すると、両方とも消えた。2 件）。直したあとは 6 件とも通り、前からの 1 つのタブの通し 28 件も通った
+- 直さないもの（今回）：I2（承認の画面に出す）、I4（API の 1 行の検査）

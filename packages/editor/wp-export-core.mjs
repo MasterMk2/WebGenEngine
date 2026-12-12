@@ -656,6 +656,9 @@ const CHECKS = {
         int(p.id, `pages.${k}.id`);
       });
     }
+    // Whether the site let search engines in (wp-plugin-data.md §10.1, the review of #253 I1): 0 or 1
+    // only; an export of an older plugin has none (read as before).
+    opt(d, 'blogPublic', (v) => oneOf(v, [0, 1], 'blogPublic'));
     // The post types registered (wp-plugin-data.md §10.1; an export of an older plugin has none): each
     // name once, its label, whether it has a list, the list's path or null.
     opt(d, 'postTypes', (v) => {
