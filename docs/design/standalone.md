@@ -286,7 +286,7 @@ form-action 'self'; frame-ancestors 'none'
 
 **前段の形**：エディタのファイルは前段のアプリが中継する（`Front.php` は見出しを付けない）。CSP は前段のアプリが出す（今の前段は `style-src 'self' 'unsafe-inline'`・`font-src 'self'` など。design.md §7）。WebGenEngine の側は変えていない。前段で同じ形にするなら、上の値をそのまま使える。
 
-**プラグインの画面（設計、2026-12-12、v1 の残りの A15。plugin-admin-ui.md §1）**：管理画面に加えるプラグインの画面は、同じホストの `/editor/plugin-ui/<id>/` から配り、枠の `sandbox` 属性と、その道だけの別の CSP（`sandbox allow-scripts`・`connect-src 'none'` など）で隔離する。上のエディタの CSP は変えない（`frame-src 'self'` がこの道の枠を許す）。この道の答えには `HEADERS` の `X-Frame-Options: DENY` と CSP を付けず、別の定数を付ける。
+**プラグインの画面（設計、2026-12-12、v1 の残りの A15。plugin-admin-ui.md §1）**：管理画面に加えるプラグインの画面は、同じホストの `/editor/plugin-ui/<id>/` から配り、枠の `sandbox` 属性と、その道だけの別の CSP（`sandbox allow-scripts`・`connect-src 'none'` など）で隔離する。上のエディタの CSP は、枠を置く画面 `plugin-ui.html` の答えの `frame-src` だけを、この道に絞る（枠がほかのアドレスへ移るのを止めるため）。この道の答えには `HEADERS` の `X-Frame-Options: DENY` と CSP を付けず、別の定数を付ける。
 
 **開発用の入口**（`router.php`・`serve.mjs`）は変えていない。
 
