@@ -240,6 +240,15 @@ test('without the new types: those kept and the tables stay; nothing left is nul
   assert.equal(acfData({ types: [], posts: { post: { fields: [] }, page: { fields: [] } } }), null);
 });
 
+test('an export whose acf.json the check refused: no section, as before; the plugins\' lines say why (the review of #215, low 1)', () => {
+  const postTypes = [{ name: 'product', label: '商品', hasArchive: false, archive: null }];
+  const why = 'plugins/acf.json の内容が正しくありません（詳細: groups[0].key）。';
+  // Were it planned without ACF, its types would be made of no field, and its ACF values lost when the right export comes.
+  assert.equal(acfSource({ plugins: { acf: null }, refused: [{ name: 'plugins/acf.json', code: 'content', why }], site: { postTypes } }), null);
+  // Another file refused: the post types offered still.
+  assert.notEqual(acfSource({ plugins: { acf: null }, refused: [{ name: 'plugins/cf7.json', code: 'content', why: 'x' }], site: { postTypes } }), null);
+});
+
 test('a site without ACF: its post types registered for the public offered as data types, chosen at first but those marked (wp-plugin-data.md §10.5)', () => {
   const postTypes = [
     { name: 'product', label: '商品', hasArchive: true, archive: '/products/' },

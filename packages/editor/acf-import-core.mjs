@@ -30,11 +30,15 @@ const NO_ACF = Symbol('no ACF');
  * What the section plans with (wp-plugin-data.md §10.5): the export's acf.json; or, when it has none and
  * its site.json lists post types registered for the public (postTypes, as wp-export-core.mjs checked
  * them), an acf.json of no field groups, marked (noAcf): the section then offers those post types alone
- * as data types (their title, text, featured image and terms). Null when there is neither.
+ * as data types (their title, text, featured image and terms). Null when there is neither, and when the
+ * export's acf.json was refused by the check (the review of #215, low 1): a site with ACF is never
+ * planned as one without (its types would be made of no field, and its values lost when the right
+ * export comes); the plugins' lines say why it was refused.
  */
 export function acfSource(checked) {
   const acf = acfOf(checked);
   if (acf !== null) return acf;
+  if ((Array.isArray(checked?.refused) ? checked.refused : []).some((r) => r?.name === 'plugins/acf.json')) return null;
   const types = checked?.site?.postTypes;
   if (!Array.isArray(types) || !types.some((t) => isObject(t) && typeof t.name === 'string' && t.name !== '')) return null;
   const none = { version: 1, plugin: '', groups: [], postTypes: [], taxonomies: [] };
