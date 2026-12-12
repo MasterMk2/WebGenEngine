@@ -362,3 +362,40 @@ test('published by hand, the schedule is told, and what it says of itself follow
   assert.equal(schedules.seen.published, 1);
   assert.equal(document.getElementById('entry-status').textContent, '公開しました。企画の一覧を置いたページに表示されます。12月3日（木）10:00 の予約を、今公開したため取り消しました。');
 });
+
+test('a thing written otherwise than the form writes it (made through the API) is scheduled as it is saved, nothing sent first', async () => {
+  alone();
+  const api = server({ 'data-event-a': '合成の合唱' });
+  // The same content, written in one line with its keys in another order.
+  api.drafts.get('data-event-a').source = '{"fields":{"name":"合成の合唱"},"v":1}';
+  const schedules = schedulesStub();
+  const entries = makeForm(api, { schedules });
+  await entries.open('data-event-a');
+  const thing = schedules.seen.shown.at(-1);
+  assert.equal(await thing.ready(), null);
+  assert.deepEqual(api.saves, [], 'nothing saved: the draft scheduled is the one saved');
+  assert.equal(thing.revision(), 1);
+  // A change is saved first, as before.
+  typeInto('f-name', '合成の合唱 2');
+  assert.equal(await thing.ready(), null);
+  assert.deepEqual(api.saves.map((s) => nameOf(s.source)), ['合成の合唱 2']);
+  assert.equal(thing.revision(), 2);
+});
+
+test('compared by what the form shows: white space around a line, a translation of a language the site does not have', async () => {
+  alone();
+  const api = server({ 'data-event-a': '合成の合唱' });
+  api.drafts.get('data-event-a').source = '{"v":1,"fields":{"name":"  合成の合唱 "},"tr":{"fr":{"name":"Chorale"}}}';
+  const schedules = schedulesStub();
+  const entries = makeForm(api, { schedules });
+  await entries.open('data-event-a');
+  const thing = schedules.seen.shown.at(-1);
+  assert.equal(await thing.ready(), null);
+  assert.deepEqual(api.saves, []);
+  // Something the form shows otherwise than saved is still not scheduled until saved (a save that failed).
+  const failing = { ...api, call: async (path, body) => (/\/draft$/.test(path) ? { ok: false, reason: 'network' } : api.call(path, body)) };
+  const other = makeForm(failing, { schedules });
+  await other.open('data-event-a');
+  typeInto('f-name', '合成の合唱（直した）');
+  assert.equal(await schedules.seen.shown.at(-1).ready(), '保存できていないため、予約できません。しばらくしてから、もう一度押してください。');
+});

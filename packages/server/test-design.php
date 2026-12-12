@@ -457,6 +457,105 @@ foreach ([['standalone-entry.php', []], ['trusted-front.php', ['WGE_SVC_KEY_FILE
     check($code === 0 && str_contains((string) @file_get_contents($data7 . '/site/index.html'), $zenLink) && str_contains((string) @file_get_contents($data7 . '/site/style.css'), '--wge-font-heading: "Zen Maru Gothic"'), "{$entryFile} --rebuild writes the pages with the design ({$code} {$out} {$err})");
 }
 
+// ------------------------------------------------- part 8: a theme.json with keys this version does not know
+
+// A later version's theme (updates.md §11): the keys this version does not know are left out where the
+// entries read it, so cron, a rebuild and the editor's requests run, with the pages as without them; the
+// file stays as it is. A value of a key it knows that is wrong still stops them, as before.
+$data8 = $tmp . '/later-theme';
+mkdir($data8, 0775, true);
+$db8 = PageStore::openDatabase('sqlite:' . $data8 . '/wge.sqlite');
+$api8 = new Api($db8, $data8 . '/site', $format, Renderer::fromFiles($packages . '/source'), $now);
+$call($api8, 'POST', '/api/pages/top/load', ['initialSource' => $page('トップ')]);
+$call($api8, 'POST', '/api/pages/top/publish', ['revision' => 0]);
+$db8 = $api8 = null;
+$plainCss = (string) file_get_contents($data8 . '/site/style.css');
+$later = $defaultTheme;
+$later['fontSize']['h9'] = '2rem';
+$later['shadow'] = ['card' => '0 1px 2px #0003'];
+$laterBytes = json_encode($later, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
+file_put_contents($data8 . '/theme.json', $laterBytes);
+$run8 = static function (string $entry, array $args, array $env = []) use ($data8, $keyFile): array {
+    $inherited = array_diff_key(getenv(), ['WGE_ORIGIN' => 1, 'WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1, 'WGE_TIME_ZONE' => 1]);
+    $front = $entry === 'trusted-front.php' ? ['WGE_SVC_KEY_FILE' => $keyFile, 'WGE_SVC_CLIENT' => 'test-front'] : [];
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', __DIR__ . '/' . $entry, ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env + $front + ['WGE_DATA' => $data8] + $inherited);
+    fclose($pipes[0]);
+    $out = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    return [proc_close($proc), $out, $err];
+};
+[$code, $out, $err] = $run8('standalone-entry.php', ['--cron']);
+check($code === 0 && $err === '', "standalone-entry.php --cron runs with a later version's theme.json ({$code} {$out} {$err})");
+foreach (['standalone-entry.php', 'trusted-front.php'] as $entryFile) {
+    @unlink($data8 . '/site/style.css');
+    [$code, $out, $err] = $run8($entryFile, ['--rebuild']);
+    $css = (string) @file_get_contents($data8 . '/site/style.css');
+    check($code === 0 && $css === $plainCss && !str_contains($css, 'font-size-h9') && !str_contains($css, '#0003'), "{$entryFile} --rebuild writes the pages as without the keys it does not know ({$code} {$err})");
+}
+// The editor's requests through PHP's built-in server: answered, not 503.
+$port8 = 0;
+$server8 = null;
+for ($try = 0; $try < 20 && $server8 === null; $try++) {
+    $port8 = random_int(20000, 45000);
+    $inherited = array_diff_key(getenv(), ['WGE_ORIGIN' => 1, 'WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1, 'WGE_TIME_ZONE' => 1]);
+    $proc = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', '127.0.0.1:' . $port8, __DIR__ . '/standalone-entry.php'], [0 => ['pipe', 'r'], 1 => ['file', $tmp . '/server8.log', 'a'], 2 => ['file', $tmp . '/server8.log', 'a']], $pipes8, null, ['WGE_DATA' => $data8, 'WGE_ORIGIN' => 'http://127.0.0.1:' . $port8, 'WGE_SECOND_FACTOR' => 'optional'] + $inherited);
+    $up = false;
+    for ($i = 0; $i < 50 && !$up; $i++) {
+        usleep(100_000);
+        $sock = @fsockopen('127.0.0.1', $port8, $errno, $errstr, 0.2);
+        if ($sock !== false) {
+            fclose($sock);
+            $up = true;
+        }
+    }
+    if ($up && proc_get_status($proc)['running']) {
+        $server8 = $proc;
+    } else {
+        proc_terminate($proc);
+    }
+}
+// [status, the answer as JSON, the cookies it sets] of a request to it.
+$http8 = static function (string $method, string $path, ?array $body = null, string $cookie = '') use (&$port8): array {
+    $headers = "x-wge-request: 1\r\nOrigin: http://127.0.0.1:{$port8}\r\ncontent-type: application/json\r\n" . ($cookie !== '' ? "Cookie: {$cookie}\r\n" : '');
+    $context = stream_context_create(['http' => ['method' => $method, 'ignore_errors' => true, 'timeout' => 10, 'header' => $headers, 'content' => $body === null ? '' : json_encode($body)]]);
+    $got = @file_get_contents('http://127.0.0.1:' . $port8 . $path, false, $context);
+    $cookies = [];
+    foreach ($http_response_header ?? [] as $line) {
+        if (preg_match('/^Set-Cookie:\s*([^=;\s]+=[^;]*)/i', $line, $c) === 1) {
+            $cookies[] = $c[1];
+        }
+    }
+    return [preg_match('#^HTTP/\S+ (\d{3})#', $http_response_header[0] ?? '', $m) === 1 ? (int) $m[1] : 0, json_decode((string) $got, true), implode('; ', $cookies)];
+};
+if ($server8 !== null) {
+    [$ping] = $http8('GET', '/api/ping');
+    [$login] = $http8('GET', '/editor/login.html');
+    check(!in_array($ping, [0, 503], true) && $login === 200, "the editor's requests are answered ({$ping} {$login})");
+    // An admin is told on the security screen which keys are not used.
+    $add = proc_open([PHP_BINARY, __DIR__ . '/standalone-entry.php', '--add-admin', 'admin'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $addPipes, null, ['WGE_DATA' => $data8] + $inherited);
+    fwrite($addPipes[0], "admin-password-1\n");
+    fclose($addPipes[0]);
+    stream_get_contents($addPipes[1]);
+    stream_get_contents($addPipes[2]);
+    proc_close($add);
+    [$signed, , $cookie] = $http8('POST', '/api/login', ['name' => 'admin', 'password' => 'admin-password-1']);
+    [$status, $report] = $http8('GET', '/api/security', null, $cookie);
+    $told = array_values(array_filter($report['items'] ?? [], static fn (mixed $i): bool => is_array($i) && ($i['id'] ?? null) === 'unused-settings'));
+    check($signed === 200 && $status === 200 && count($told) === 1 && $told[0]['level'] === 'notice' && ($told[0]['files'] ?? null) === [['file' => 'theme.json', 'names' => ['fontSize.h9', 'shadow'], 'count' => 2]],
+        'the security screen says which keys are not used: ' . json_encode([$signed, $status, $told], JSON_UNESCAPED_UNICODE));
+    proc_terminate($server8);
+    proc_close($server8);
+} else {
+    check(false, 'PHP\'s built-in server started');
+}
+check((string) file_get_contents($data8 . '/theme.json') === $laterBytes, 'theme.json is left as it is');
+// A value of a key this version knows that is wrong: refused as before, whatever else the file has.
+$broken = $later;
+$broken['fontSize']['md'] = '1rem;}body{display:none';
+file_put_contents($data8 . '/theme.json', json_encode($broken, JSON_UNESCAPED_SLASHES));
+[$code, , $err] = $run8('standalone-entry.php', ['--cron']);
+check($code === 1 && str_contains($err, 'E_THEME fontSize.md'), "a wrong value of a key it knows still stops cron ({$code} {$err})");
+
 removeTree($tmp);
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";
