@@ -19,6 +19,9 @@ define('WGE_PAYLOAD_SHA256', '');
 // Filled in by tools/build-installer.php: whether MySQL or MariaDB may be chosen (docs/design/mysql.md
 // §4.1). Only where the kit's entry takes it (its class Db has no NOT_YET), or in a build for the tests.
 define('WGE_MYSQL', false);
+// Filled in by tools/build-installer.php for the tests alone (--try-without-sqlite): this server's
+// SQLite taken as missing. Never true in a release.
+define('WGE_TRY_NO_SQLITE', false);
 define('WGE_MIN_PHP', '8.3.0');
 define('WGE_MIN_SQLITE', '3.26.0');
 define('WGE_MAX_BODY', 16384);
@@ -335,27 +338,39 @@ function wgi_check($id, $state, $title, $fix)
     return array('id' => $id, 'state' => $state, 'title' => $title, 'fix' => $fix);
 }
 
+// This server's SQLite: "ok", "missing" or "old" (older than WGE_MIN_SQLITE).
+function wgi_sqlite()
+{
+    if (WGE_TRY_NO_SQLITE || !class_exists('PDO') || !in_array('sqlite', PDO::getAvailableDrivers(), true)) {
+        return 'missing';
+    }
+    try {
+        $version = (string) (new PDO('sqlite::memory:'))->query('SELECT sqlite_version()')->fetchColumn();
+    } catch (Exception $e) {
+        return 'missing';
+    }
+    return version_compare($version, WGE_MIN_SQLITE, '<') ? 'old' : 'ok';
+}
+
 // What this server has and lacks, in plain words; names of files and folders only for the one who
 // passed the FTP check.
 function wgi_checks($proven)
 {
     $checks = array(wgi_check('php', 'ok', 'PHP ' . PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, ''));
 
-    $sqlite = class_exists('PDO') && in_array('sqlite', PDO::getAvailableDrivers(), true);
-    $version = '';
-    if ($sqlite) {
-        try {
-            $version = (string) (new PDO('sqlite::memory:'))->query('SELECT sqlite_version()')->fetchColumn();
-        } catch (Exception $e) {
-            $sqlite = false;
-        }
-    }
-    if (!$sqlite) {
-        $checks[] = wgi_check('sqlite', 'ng', 'データベース（SQLite）が使えません', 'いまの WebGenEngine は SQLite が必要です（MySQL には未対応です）。サーバーの管理画面で PHP のバージョンを切り替えると使える場合があります。');
-    } elseif (version_compare($version, WGE_MIN_SQLITE, '<')) {
+    // The database (docs/design/mysql.md §4.1, 1): SQLite, or, where it is missing or too old and
+    // MySQL or MariaDB may be chosen (WGE_MYSQL, pdo_mysql), on with that (a warning: the database is
+    // made on the server's control panel, the settings' step says how); else the setting up stops.
+    $sqlite = wgi_sqlite();
+    $mysql = WGE_MYSQL && wgi_mysql_driver();
+    if ($sqlite === 'ok') {
+        $checks[] = wgi_check('sqlite', 'ok', 'データベース（SQLite）', '');
+    } elseif ($mysql) {
+        $checks[] = wgi_check('sqlite', 'warn', $sqlite === 'old' ? 'SQLite のバージョンが古いため、MySQL・MariaDB を使います' : 'SQLite が使えないため、MySQL・MariaDB を使います', '設置の途中で、サーバーの管理画面でデータベースを作成してください（手順はその段で案内します）。');
+    } elseif ($sqlite === 'old') {
         $checks[] = wgi_check('sqlite', 'ng', 'データベース（SQLite）のバージョンが古すぎます', 'SQLite ' . WGE_MIN_SQLITE . ' 以上が必要です。サーバー会社に確認してください。');
     } else {
-        $checks[] = wgi_check('sqlite', 'ok', 'データベース（SQLite）', '');
+        $checks[] = wgi_check('sqlite', 'ng', 'データベース（SQLite）が使えません', WGE_MYSQL ? 'SQLite か、MySQL・MariaDB に接続する機能（pdo_mysql）のどちらかが必要です。サーバーの管理画面で PHP のバージョンを切り替えると使える場合があります。' : 'いまの WebGenEngine は SQLite が必要です。サーバーの管理画面で PHP のバージョンを切り替えると使える場合があります。');
     }
     $checks[] = extension_loaded('mbstring')
         ? wgi_check('mbstring', 'ok', '日本語の処理（mbstring）', '')
@@ -878,6 +893,8 @@ function wgi_state_answer($token, $withName)
     $out['siteInFolder'] = wgi_webroot() !== wgi_dir();
     $out['base'] = wgi_base();
     $out['mysql'] = array('ready' => WGE_MYSQL, 'driver' => wgi_mysql_driver());
+    // Without SQLite (or too old), MySQL is the only choice (mysql.md §4.1, 1).
+    $out['sqlite'] = wgi_sqlite() === 'ok';
     $out['progress'] = wgi_progress($state);
     return $out;
 }
@@ -1096,6 +1113,10 @@ function wgi_do_site($in, $kit, $state)
     }
     if ($database === 'mysql' && !WGE_MYSQL) {
         return wgi_fail(409, 'db-not-yet', wgi_db_not_yet(), $state);
+    }
+    // SQLite where this server has none (or too old): MySQL is the only choice (mysql.md §4.1, 1).
+    if ($database === 'sqlite' && wgi_sqlite() !== 'ok') {
+        return wgi_fail(409, 'db-no-sqlite', 'このサーバーでは SQLite が使えません。データベースに MySQL・MariaDB を選んでください。', $state);
     }
     // A choice made again starts again from here.
     wgi_clean($state);
@@ -1749,7 +1770,8 @@ summary { cursor: pointer; color: var(--accent); }
       <p class="hint" id="site-url-hint">例: https://example.com/ 。選んだフォルダが表示されるアドレスです。</p>
       <fieldset id="db-choice" hidden>
         <legend>データベース</legend>
-        <label class="choice"><input type="radio" name="database" value="sqlite" id="db-sqlite" checked><span>SQLite（このサーバーの中のファイルに保存します。準備は不要です）</span></label>
+        <label class="choice"><input type="radio" name="database" value="sqlite" id="db-sqlite" aria-describedby="db-sqlite-note" checked><span>SQLite（このサーバーの中のファイルに保存します。準備は不要です）</span></label>
+        <p class="hint" id="db-sqlite-note" hidden>このサーバーでは SQLite が使えないため選べません。</p>
         <label class="choice"><input type="radio" name="database" value="mysql" id="db-mysql" aria-describedby="db-mysql-note"><span>MySQL・MariaDB（サーバーの管理画面で作成したデータベースに保存します）</span></label>
         <p class="hint" id="db-mysql-note" hidden>このサーバーの PHP には、MySQL に接続する機能（pdo_mysql）がないため選べません。</p>
       </fieldset>
@@ -2013,7 +2035,11 @@ summary { cursor: pointer; color: var(--accent); }
     $('db-choice').hidden = !mysql.ready;
     $('db-mysql').disabled = !mysql.driver;
     $('db-mysql-note').hidden = !mysql.ready || !!mysql.driver;
-    if (!mysql.ready || !mysql.driver) $('db-sqlite').checked = true;
+    // Without SQLite (or too old), MySQL is the only choice (the checks said so, as a warning).
+    $('db-sqlite').disabled = state.sqlite === false;
+    $('db-sqlite-note').hidden = state.sqlite !== false;
+    if (state.sqlite === false) $('db-mysql').checked = true;
+    else if (!mysql.ready || !mysql.driver) $('db-sqlite').checked = true;
     togglePath();
     if (!$('site-url').value) {
       if (state.siteInFolder) $('site-url').value = `${location.origin}/`;

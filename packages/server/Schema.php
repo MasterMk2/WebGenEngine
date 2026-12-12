@@ -169,6 +169,9 @@ final class Schema
         'plugin_state' => [
             'CREATE TABLE IF NOT EXISTS plugin_state ( id TEXT PRIMARY KEY, permissions TEXT NOT NULL, approved_at INTEGER NOT NULL )',
         ],
+        'plugin_rule_offs' => [
+            'CREATE TABLE IF NOT EXISTS plugin_rule_offs ( plugin TEXT NOT NULL, rule TEXT NOT NULL, off_at INTEGER NOT NULL, PRIMARY KEY (plugin, rule) )',
+        ],
         // PrivateView.php
         'view_tickets' => [
             'CREATE TABLE IF NOT EXISTS view_tickets (nonce TEXT PRIMARY KEY, until INTEGER NOT NULL)',

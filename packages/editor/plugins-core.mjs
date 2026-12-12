@@ -119,7 +119,9 @@ export function ruleLine(rule) {
   const w = (text) => ({ text });
   const v = (text) => ({ text: String(text ?? ''), value: true });
   const off = rule.enabled === false;
-  const out = [{ text: off ? '無効（プラグインで設定）' : '有効', state: off ? 'off' : 'on' }, w(' ルール「'), v(rule.label), w('」：フォーム「'), v(rule.on?.form), w('」が送信されたとき')];
+  // In the check of an update, one an admin turned off, or that comes in off (`off`, the review of #216).
+  const state = off ? '無効（プラグインで設定）' : rule.off === true ? '無効' : '有効';
+  const out = [{ text: state, state: state === '有効' ? 'on' : 'off' }, w(' ルール「'), v(rule.label), w('」：フォーム「'), v(rule.on?.form), w('」が送信されたとき')];
   const rows = rule.if?.all ?? rule.if?.any ?? [];
   rows.forEach((c, i) => {
     out.push(w(i === 0 ? '（条件: ' : (rule.if?.all ? '、かつ ' : '、または ')), w('欄「'), v(c.field));
@@ -151,6 +153,24 @@ export const segmentsText = (segments) => (Array.isArray(segments) ? segments.ma
 /** A plugin's rules, a line each (none without rules). */
 export function rulesLines(plugin) {
   return (Array.isArray(plugin?.rules) ? plugin.rules : []).map(ruleLine);
+}
+
+/**
+ * What an update does to the rules an admin turned off (the check's `ruleOffs`, A9; the review of #216,
+ * 中-1), a line each, the rule's label apart: those that stay off, those this version has not, and the new
+ * ones (and those the plugin had off, now on), which come in off where any of its rules is turned off.
+ */
+export function ruleOffsLines(ruleOffs) {
+  const list = (key) => (Array.isArray(ruleOffs?.[key]) ? ruleOffs[key] : []);
+  const named = (before, r, after) => [{ text: before }, { text: String(r?.label ?? ''), value: true }, { text: after }];
+  return [
+    ...list('kept').map((r) => named('ルール「', r, '」は、無効にしてあるため、更新しても無効のままです。')),
+    ...list('gone').map((r) => named('無効にしてあるルール「', r, '」は、この版に無いため無くなります。')),
+    // A rule the plugin had off in the version before, on in this one (wasOff; the second review of #216, 低-1).
+    ...list('new').map((r) => (r?.wasOff === true
+      ? named('プラグインが無効にしていたルール「', r, '」は、この版で有効になりますが、このプラグインに無効にしたルールがあるため、無効のまま入ります。使うときは、「フォームのルール」の画面で有効にしてください。')
+      : named('新しいルール「', r, '」は、このプラグインに無効にしたルールがあるため、無効のまま入ります。使うときは、「フォームのルール」の画面で有効にしてください。'))),
+  ];
 }
 
 /**
@@ -236,10 +256,17 @@ export function checkLines(res) {
   lines.push(...rulesLines(p));
   if ((p.rules ?? []).some((r) => (r.do ?? []).some((a) => a.action === 'entry'))) lines.push(RULES_PRIVACY);
   lines.push(...(Array.isArray(res?.ruleNotes) ? res.ruleNotes : []));
+  lines.push(...ruleOffsLines(res?.ruleOffs));
   if (res?.update) lines.push(`インストール済みの「${res.previous?.name ?? p.name}」${res.previous?.version ? `（バージョン ${res.previous.version}）` : ''}を置き換えます。`);
   lines.push(afterWords(res?.after));
-  // Kept on with the same rights, a new version's rules run as they are now, not approved again (§5.9).
-  if (res?.update && res.after === 'on' && (p.rules ?? []).length > 0) lines.push('権限が同じため、ルールも承認し直さずに、インポートした時点から上の新しい内容で実行されます。');
+  // Kept on with the same rights, a new version's rules run as they are now, not approved again (§5.9);
+  // those said off above do not (the plugin's, and those an admin turned off or that come in off; the
+  // review of #216), and where none would run, nothing is said of running.
+  const all = p.rules ?? [];
+  const running = all.filter((r) => r.enabled !== false && r.off !== true);
+  if (res?.update && res.after === 'on' && running.length > 0) {
+    lines.push(`権限が同じため、ルールも承認し直さずに、インポートした時点から上の新しい内容で実行されます${running.length < all.length ? '（「無効」のルールは実行されません）' : ''}。`);
+  }
   if (Array.isArray(res?.stops) && res.stops.length > 0) lines.push(`共通パーツを使っている ${res.stops.length} ページ（${pagesLine(res.stops)}）は、次に公開するときに「共通パーツがありません」と断られます。`);
   // The server says which one stops (this one: the one on first keeps the name); the way out is a version renamed.
   for (const clash of res?.clashes ?? []) lines.push(`${clash}名前を変更した版をインポートしてください。`);
