@@ -32,7 +32,7 @@
 //                      too, and sets it up first; "optional": each person decides (§10)
 //   trustedProxies     the fronts (a cache, a load balancer) whose X-Forwarded-For says where a request
 //                      comes from, for the limit on sign-ins by source: addresses and CIDRs, such as
-//                      ['10.0.0.0/8'] (default: none; only REMOTE_ADDR is read; standalone.md §4.4.1)
+//                      ['198.51.100.0/24'] (default: none; only REMOTE_ADDR is read; standalone.md §4.4.1)
 //   data               folder of the data (default: WGE_HOME/data)
 //   timeZone           the site's time zone for publishing at a set time (default: Asia/Tokyo;
 //                      docs/design/operations.md)
@@ -308,7 +308,7 @@ if (!in_array($secondFactor, ['required', 'optional'], true)) {
 $proxies = $home !== null ? ($file['trustedProxies'] ?? []) : (string) getenv('WGE_TRUSTED_PROXIES');
 $proxies = is_string($proxies) || is_array($proxies) ? Accounts::proxies($proxies) : null;
 if ($proxies === null) {
-    return $refuse('trustedProxies (WGE_TRUSTED_PROXIES) must be addresses or CIDRs, such as 10.0.0.0/8');
+    return $refuse('trustedProxies (WGE_TRUSTED_PROXIES) must be addresses or CIDRs, such as 198.51.100.0/24');
 }
 $skip = array_values(array_unique(array_filter([$kit, $home, $data, $home !== null && isset($_SERVER['SCRIPT_FILENAME']) ? dirname((string) $_SERVER['SCRIPT_FILENAME']) : null])));
 // The site in the editor's own public folder would put the site's .htaccess block in place of the

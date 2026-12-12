@@ -321,11 +321,11 @@ $sourceOf = static fn (array $server, array $trusted = []): ?string => method_ex
 check($sourceOf(['REMOTE_ADDR' => '192.0.2.1']) === '192.0.2.1' && $sourceOf(['REMOTE_ADDR' => '::ffff:192.0.2.1']) === '192.0.2.1', 'IPv4 is the address itself, written in IPv6 or not');
 check($sourceOf(['REMOTE_ADDR' => '2001:db8:1:2::5']) === '2001:db8:1:2::/64' && $sourceOf(['REMOTE_ADDR' => '2001:DB8:1:2:abcd::1']) === '2001:db8:1:2::/64', 'IPv6 is its /64');
 check($sourceOf(['REMOTE_ADDR' => '192.0.2.1', 'HTTP_X_FORWARDED_FOR' => '203.0.113.5']) === '192.0.2.1', 'X-Forwarded-For from a front no one named is not read (anyone can write it)');
-$trusted = method_exists(Accounts::class, 'proxies') ? Accounts::proxies('10.0.0.0/8, 192.0.2.10') : null;
-check(is_array($trusted) && $sourceOf(['REMOTE_ADDR' => '10.1.2.3', 'HTTP_X_FORWARDED_FOR' => '198.51.100.1, 203.0.113.5, 192.0.2.10'], $trusted) === '203.0.113.5', 'from a named front: the right-most address that is not one of the named fronts');
-check($sourceOf(['REMOTE_ADDR' => '10.1.2.3', 'HTTP_X_FORWARDED_FOR' => 'not-an-address'], $trusted ?? []) === '10.1.2.3' && $sourceOf(['REMOTE_ADDR' => '10.1.2.3'], $trusted ?? []) === '10.1.2.3', 'a front named but nothing readable from it: REMOTE_ADDR');
+$trusted = method_exists(Accounts::class, 'proxies') ? Accounts::proxies('198.51.100.0/24, 192.0.2.10') : null;
+check(is_array($trusted) && $sourceOf(['REMOTE_ADDR' => '198.51.100.20', 'HTTP_X_FORWARDED_FOR' => '203.0.113.99, 203.0.113.5, 192.0.2.10'], $trusted) === '203.0.113.5', 'from a named front: the right-most address that is not one of the named fronts');
+check($sourceOf(['REMOTE_ADDR' => '198.51.100.20', 'HTTP_X_FORWARDED_FOR' => 'not-an-address'], $trusted ?? []) === '198.51.100.20' && $sourceOf(['REMOTE_ADDR' => '198.51.100.20'], $trusted ?? []) === '198.51.100.20', 'a front named but nothing readable from it: REMOTE_ADDR');
 check($sourceOf([]) === '' && $sourceOf(['REMOTE_ADDR' => 'nonsense']) === '', 'no address, or not one: the one unknown source');
-check(method_exists(Accounts::class, 'proxies') && Accounts::proxies('') === [] && Accounts::proxies(['2001:db8::/32']) !== null && Accounts::proxies('10.0.0.0/33') === null && Accounts::proxies('example.com') === null, 'trustedProxies: addresses and CIDRs, the wrong ones refused');
+check(method_exists(Accounts::class, 'proxies') && Accounts::proxies('') === [] && Accounts::proxies(['2001:db8::/32']) !== null && Accounts::proxies('198.51.100.0/33') === null && Accounts::proxies('example.com') === null, 'trustedProxies: addresses and CIDRs, the wrong ones refused');
 // A table made before: the column is added when it is opened.
 $oldDb = TestDb::open('sqlite::memory:');
 $oldDb->exec('CREATE TABLE login_attempts ( id INTEGER PRIMARY KEY, name TEXT NOT NULL, at INTEGER NOT NULL )');
@@ -927,9 +927,9 @@ check($code === 0 && !str_contains($out, 'second step'), 'and not where it is op
 [$code, , $err] = $run(['--add-admin', 'fourth'], "fourth-password-1\n", ['WGE_SECOND_FACTOR' => 'sometimes']);
 check($code === 1 && str_contains($err, 'required') && count($made->users()) === 3, 'a setting that is neither is refused');
 // The fronts trusted to say where a request comes from (§4.4.1): addresses and CIDRs, a wrong one refused.
-[$code, , $err] = $run(['--rebuild'], '', ['WGE_TRUSTED_PROXIES' => '10.0.0.0/8, 192.0.2.10']);
+[$code, , $err] = $run(['--rebuild'], '', ['WGE_TRUSTED_PROXIES' => '198.51.100.0/24, 192.0.2.10']);
 check($code === 0, 'WGE_TRUSTED_PROXIES of addresses and CIDRs is taken (' . trim($err) . ')');
-[$code, , $err] = $run(['--rebuild'], '', ['WGE_TRUSTED_PROXIES' => '10.0.0.0/33']);
+[$code, , $err] = $run(['--rebuild'], '', ['WGE_TRUSTED_PROXIES' => '198.51.100.0/33']);
 check($code === 1 && str_contains($err, 'trustedProxies'), 'one that is not an address or a CIDR is refused');
 $begun = $made->beginSecondFactor('chief');
 $made->confirmSecondFactor('chief', 'chief-password-1', Accounts::totp((string) Accounts::base32Decode($begun['secret']), intdiv(time(), 30)));
