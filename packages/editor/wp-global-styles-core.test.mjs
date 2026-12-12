@@ -128,6 +128,16 @@ test('a plain list is WordPress\'s "custom": after the theme\'s; WordPress\'s an
   for (const r of report) assert.ok(REPORT_GROUPS.some((g) => g.id === r.group) && r.why.length > 0);
 });
 
+test('an origin named as an object\'s own word (toString, valueOf): an origin not known, said by its name (the review of #210, information 1)', () => {
+  const { data, report } = layerUserStyles(base, user({ settings: { color: { palette: { toString: [{ slug: 'x', color: '#123456' }], theme: base.settings.color.palette } }, spacing: { spacingScale: { valueOf: { steps: 1 }, theme: { steps: 4 } } } } }));
+  const titles = report.map((r) => r.title);
+  assert.ok(titles.includes('知らない由来の値（設定名: settings.color.palette.toString）'), titles.join('\n'));
+  assert.ok(titles.includes('知らない由来の値（設定名: settings.spacing.spacingScale.valueOf）'), titles.join('\n'));
+  assert.ok(titles.every((t) => !t.includes('native code') && !t.includes('function')), titles.join('\n'));
+  assert.deepEqual(data.settings.color.palette.map((p) => p.slug), ['base', 'contrast']);
+  assert.equal(data.settings.spacing.spacingScale.steps, 4);
+});
+
 test('the spacing scale by origin: the theme\'s, then the user\'s "theme", then "custom"; one not by origin laid key by key', () => {
   const byOrigin = layerUserStyles(base, user({ settings: { spacing: { spacingScale: { theme: { steps: 7 }, custom: { increment: 2 }, default: { steps: 1 } } } } }));
   assert.deepEqual(byOrigin.data.settings.spacing.spacingScale, { steps: 7, increment: 2 });

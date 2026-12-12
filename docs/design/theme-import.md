@@ -715,7 +715,7 @@ WordPress のテンプレートの選び方（テンプレートの階層）に�
 - 新しく信用できない入力になるもの: エクスポートファイルの `wp_global_styles` の中身（JSON）とテーマの名前、フォルダの `theme.json`、`sessionStorage` の文。どれも画面の中でだけ読み、サーバーには送らない（送るファイルの一覧、`folderFiles` の `picked` に `theme.json` が入らないことを node の試験で確かめた。送る中身は前と同じ `files()`）
 - JSON の検査は §2.1 と同じ上限（大きさ・深さ・値の数・配列の長さ・文字列の長さ・`__proto__` などの鍵）。値は `convertWpTheme` の読み方（§3）を通ったものだけがテーマに入る（色は `#rrggbb` など、長さは数と単位、行間・太さは数）。CSS の値の差し込み（`;`・`}`・`url(`・`expression(`・エスケープ・改行・NUL・書字方向の文字など）は、読めない値として報告に回る
 - 名前（テーマ・色・フォント）は `textContent` だけで出す
-- fuzz で見つけた既存の欠陥を直した: パレットの slug が `__proto__`・`constructor`・`toString` などのとき、`convertWpTheme` が例外で止まっていた（slug は鍵でなく値なので、§2.1 の鍵の検査を通る）。色・スタイルの画面で、選んだ `theme.json` でも起きていた。`roles` に自分の鍵としてだけ書き、`__proto__` は書かない。同じく、鍵が `toString`・`valueOf` などのとき、報告の見出しが関数の文字（`function toString() { [native code] }`）になっていたのを、鍵の名前で出すようにした
+- fuzz で見つけた既存の欠陥を直した: パレットの slug が `__proto__`・`constructor`・`toString` などのとき、`convertWpTheme` が例外で止まっていた（slug は鍵でなく値なので、§2.1 の鍵の検査を通る）。色・スタイルの画面で、選んだ `theme.json` でも起きていた。`roles` に自分の鍵としてだけ書き、`__proto__` は書かない。同じく、鍵が `toString`・`valueOf` などのとき、報告の見出しが関数の文字（`function toString() { [native code] }`）になっていたのを、鍵の名前で出すようにした。サイトエディターの変更の由来の名前（`settings.color.palette.toString` など）も、同じく「知らない由来」として名前で出す（#210 のレビューの情報 1。`layerUserStyles` が由来の言葉を自分の鍵だけで引く）
 - `sessionStorage` の文は、ほかのページが書けば 1 時間は毎回出る。変換で例外になるものは捨てる（§13.5）。読み直しで断るものは理由を出すが、反映するまで残る（従来型の受け渡しと同じ）
 
 ### 13.8 確かめたこと（2026-12-12）
