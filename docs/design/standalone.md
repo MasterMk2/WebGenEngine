@@ -222,8 +222,61 @@ wsl -d Ubuntu -- docker exec -it wge-standalone-8770 php packages/server/standal
 - §4.7 の短い窓（公開中かを確かめてから題名を書くまで）
 - ~~自分のセッションの一覧と「ほかの端末をすべてログアウト」~~ → §10.5 で入れた
 - 利用者を消すこと（いまは無効にするだけ）
-- エディタの画面の CSP（いまは `frame-ancestors 'none'` と `X-Frame-Options: DENY` だけ。2026-12-10）
+- ~~エディタの画面の CSP（いまは `frame-ancestors 'none'` と `X-Frame-Options: DENY` だけ。2026-12-10）~~ → 2026-12-12 に入れた（§7.1）
 - 全体の制限が、だれでも全員を締め出せる手段になること（§4.4）。IP を信じられる置き方が決まれば、IP ごとの制限を足せる
+
+### 7.1 エディタの画面の CSP（2026-12-12、v1 の残りの C21。要件 R6）
+
+`Standalone.php` の `HEADERS`（すべての答えに付ける見出し）の `Content-Security-Policy` を、次にした。
+
+```
+default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https:; img-src 'self' blob: https:;
+font-src 'self' https:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none';
+form-action 'self'; frame-ancestors 'none'
+```
+
+**洗い出し**（`packages/editor/` の画面 20 とモジュールすべて）
+
+- 文書の中に書いたスクリプト、属性の `on…=`、`javascript:`、`eval`・`new Function`・文字列を渡すタイマーは、どれも 0 件。スクリプトはすべて `<script type="module" src="….mjs">` と、同じオリジンのモジュールの `import()` だけ。
+- プラグインのスクリプト（`viewerScripts`）は公開サイトで動くもので、エディタは読み込まない。Google のタグもエディタには出ない。
+- インラインのスタイルが要るのは、プレビューだけ。
+  - プレビューは `srcdoc` の枠（`sandbox="allow-same-origin"`。スクリプトは動かない）で、親の画面の CSP を引き継ぐ。
+  - 中身は、書き出し器のスタイルシートを `<style>` で入れたもの（エディタ・フォント・色とスタイル・インポートの画面）と、描けなかったときの `<body style>`。
+  - 画面の部品が JS で付ける見た目（`el.style.…`）は CSSOM なので、CSP は止めない。
+- 外から読むものは次の 3 つ。
+  - テーマの書体の stylesheet と書体のファイル：Google Fonts、または運営者の `theme.json` の `font.stylesheet`。プレビューの枠と、読めたかを確かめる親の画面の `<link>`。
+  - ページが示す https の画像。
+  - アップロードの前に見せる画像（`blob:`）。
+- `fetch` は、すべて同じオリジン（API・`../source/`・セキュリティとセットアップの確かめ）。
+
+**推奨で決定（2026-12-12、持ち主の指示「判断系は一旦お勧めで進めよう」）**
+
+1. **スクリプトは `'self'` だけ。** nonce もハッシュも使わない。外せないインラインのスクリプトが無いため。これからも足さないよう、`editor-csp.test.mjs` が画面とモジュールを調べる。
+2. **スタイルは `'unsafe-inline'` を残す（スタイルだけ）。** プレビューのスタイルシートは、テーマ・デザイン・レイアウトで中身が変わるので、ハッシュにできない。nonce は、`srcdoc` を作る JS に毎回渡す道が要る。スタイルの注入でできることは見た目と、属性の値を外へ送る程度で、スクリプトは `'self'` が止める。
+3. **書体の stylesheet と書体のファイル、画像は `https:` を許す。** 運営者の `font.stylesheet` は任意のアドレスになりうるので、Google Fonts の 2 つのホストに絞らなかった。画像も、ページが https の画像を示せるため。
+4. **`connect-src`・`frame-src`・`form-action` は `'self'`、`object-src` と `base-uri` は `'none'`。** エディタの通信と枠は、どれも同じオリジン（`srcdoc` を含む）。
+5. **API の JSON や画像の答えにも同じ見出しを付ける。** 見出しは 1 つの定数にまとめているため。害は無い。
+
+**前段の形**：エディタのファイルは前段のアプリが中継する（`Front.php` は見出しを付けない）。CSP は前段のアプリが出す（今の前段は `style-src 'self' 'unsafe-inline'`・`font-src 'self'` など。design.md §7）。WebGenEngine の側は変えていない。前段で同じ形にするなら、上の値をそのまま使える。
+
+**開発用の入口**（`router.php`・`serve.mjs`）は変えていない。
+
+試験：
+
+- `test-standalone.php`：エディタの答えの `script-src` が `'self'` だけで、ほかの決まりもそろっていること。ログインの画面・API の答えも同じ見出しであること。直す前は落ちた。
+- `editor-csp.test.mjs`（node）：画面とモジュールに、インラインのスクリプト・属性のハンドラ・`javascript:`・`eval` などが無いこと。
+- `frame-ancestors 'none'` を完全一致で見ていた `test-site-source.php`・`test-apache.php` は、値の 1 つとして含むかを見るようにした。
+- 画面の通し（2026-12-12、Python の Playwright・一時プロファイル・Chromium 1255、単独の形のサイトとブログ）：134 項目すべて通った。
+  - ログイン前のログインとセットアップの画面。
+  - 管理者・編集者・書き手 × 幅 1280・375 で 20 画面：ホーム、一覧、エディタ 2 ページ、メディア、お問い合わせ、フォームのルール、カテゴリー・タグ、色・スタイル、フォント、プラグイン、セキュリティ、サイト設定、データの種類、エディション、アドレスの転送、バックアップと定期実行、エクスポート・インポート、WordPress からインポート、アカウント。
+  - どれも、コンソールの CSP の違反と、ページの `securitypolicyviolation` が 0 件。
+  - エディタのプレビューはスタイルつきで描かれた。フォントの画面では、Google Fonts の見本の stylesheet が許された。
+  - 確かめ方が違反を拾えることは、ログインの画面にインラインのスクリプトと http の画像を足して見た（どちらも止まり、2 件拾った）。
+- 確かめていないこと：
+  - 前段の形。
+  - インポートの画面のプレビュー（ファイルを選んだあと）。
+  - 運営者の `font.stylesheet` が Google Fonts 以外のとき。
+  - http（https でない）の画像は止まる。ページが http の画像を示していると、エディタのプレビューに出ない。https のサイトでは、ブラウザがもとから混在として止める。
 
 ## 8. レンタルサーバーに置く（2026-11-30）
 

@@ -1704,6 +1704,22 @@ final class Api
                 $list[$i]['ruleDrafts'] = $n;
             }
         }
+        // The rules an admin turned off one by one on the rules' screen (nocode-plugins.md §5.10): each says
+        // "off", for the plugins' screen to say so beside what the plugin declares. The list is the admins'
+        // (Standalone::ROUTES), as the rules' screen is. Where what is turned off cannot be read (a table of
+        // that name this did not make), none is said: the list still answers.
+        try {
+            $offs = $this->plugins->ruleOffs();
+        } catch (\Throwable) {
+            $offs = [];
+        }
+        foreach ($offs === [] ? [] : $list as $i => $row) {
+            foreach ($row['rules'] ?? [] as $j => $rule) {
+                if (is_string($rule['id'] ?? null) && isset($offs[$row['id']][$rule['id']])) {
+                    $list[$i]['rules'][$j]['off'] = true;
+                }
+            }
+        }
         return $list;
     }
 
@@ -1822,6 +1838,28 @@ final class Api
     public function userPartsForExport(): array
     {
         return $this->takesParts() ? $this->listUserParts() : [];
+    }
+
+    /**
+     * A site's own part as taking a plugin into the site judges it (nocode-plugins.md §4.9): null when
+     * the site takes no parts or the name is not one a site part may have; else whether it is there
+     * (loaded), in the bin, its draft's revision and source, and whether it is published.
+     *
+     * @return array{loaded: bool, deleted: bool, revision: int, source: ?string, published: bool}|null
+     */
+    public function partDraft(string $name): ?array
+    {
+        $id = Site::PART_PREFIX . $name;
+        if (!$this->takesParts() || !$this->isUserPart($id)) {
+            return null;
+        }
+        $q = $this->db->prepare('SELECT draft_source, draft_revision, published FROM pages WHERE id = ?');
+        $q->execute([$id]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        if ($row === false) {
+            return ['loaded' => false, 'deleted' => false, 'revision' => 0, 'source' => null, 'published' => false];
+        }
+        return ['loaded' => true, 'deleted' => $this->isDeleted($id), 'revision' => (int) $row['draft_revision'], 'source' => is_string($row['draft_source']) ? $row['draft_source'] : null, 'published' => $row['published'] !== null];
     }
 
     /**

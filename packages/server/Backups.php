@@ -76,13 +76,14 @@ final class Backups
      * the pages written again after the restore note theirs), and the plugins' rules the admins turned
      * off one by one (nocode-plugins.md §5.10: what they decided, as plugin_state), and the slots' names
      * each part published once (nocode-plugins.md §3.5: a page of any time may fill one, so none is
-     * forgotten by going back), and what the admins were told of the security status (security-status.md
-     * §13: put back, the same turn would be told again). Tables not made yet are
+     * forgotten by going back), and what the site exported as plugins (nocode-plugins.md §4.9: zips of
+     * those may come back after any restore), and what the admins were told of the security status
+     * (security-status.md §13: put back, the same turn would be told again). Tables not made yet are
      * named too; one that is
      * not in the database is passed over. Every table WebGenEngine makes is in one of the two lists
      * (the tests read the CREATE TABLEs).
      */
-    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'plugin_rule_offs', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'wp_imports', 'passkeys', 'passkey_challenges', 'passkey_secrets', 'redirects', 'rule_runs', 'part_problems', 'part_used_slots', 'security_notices'];
+    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'plugin_rule_offs', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'wp_imports', 'passkeys', 'passkey_challenges', 'passkey_secrets', 'redirects', 'rule_runs', 'part_problems', 'part_used_slots', 'plugin_exports', 'security_notices'];
 
     private const DIR = 'backups';
     private const LOCK = '.lock';

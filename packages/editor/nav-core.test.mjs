@@ -64,6 +64,7 @@ test('the screen\'s own item, for aria-current', () => {
   assert.equal(currentOf('/editor/home.html'), 'home');
   assert.equal(currentOf('/e/2027/editor/posts.html'), 'list');
   assert.equal(currentOf('/editor/terms.html'), 'list', 'categories and tags are the list\'s');
+  assert.equal(currentOf('/editor/rules.html'), 'inquiries', 'the forms\' rules are the messages\' screen\'s');
   assert.equal(currentOf('/editor/operations.html'), 'operations');
   assert.equal(currentOf('/editor/index.html'), null, 'the editor has no navigation');
   assert.equal(currentOf('/editor/'), null);

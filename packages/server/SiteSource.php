@@ -121,6 +121,8 @@ final class SiteSource
         // The slots' names each part published once (nocode-plugins.md §3.5): what this site's pages may
         // fill, kept so the editor never names a new slot so; a site made from a zip starts its own.
         'part_used_slots' => 'left',
+        // What this site exported as plugins (nocode-plugins.md §4.9): its own record, never another site's source.
+        'plugin_exports' => 'left',
     ];
 
     /** A source's bytes at most, as Api takes one (its MAX_SOURCE). */
