@@ -57,7 +57,7 @@ test('what is said of each file: the parser\'s line and column, as the editor sa
   assert.equal(itemNote({ state: 'error', error: { code: 'E_UNKNOWN_COMPONENT', line: 3, column: 1, message: '<Txt> という部品はありません' } }), '3 行 1 列: <Txt> という部品はありません');
   assert.equal(itemNote({ state: 'error', error: { code: 'E_DATA_FIELD', field: 'nope' } }), '「nope」という項目は、このデータの種類にありません。');
   assert.match(itemNote({ state: 'error', error: { code: 'E_DATA_VALUE', field: 'name' } }), /「name」の値/);
-  // A post's featured picture (blog.md §14) the manifest says otherwise: said by its name, never put back.
+  // A post's featured picture (blog.md §15) the manifest says otherwise: said by its name, never put back.
   assert.equal(itemNote({ state: 'change', kind: 'post', meta: ['description', 'featured'] }), 'manifest.json の説明・アイキャッチ画像はインポートでは変更しません。編集画面で変更してください');
   assert.match(itemNote({ state: 'conflict' }), /エクスポートしたあとに編集画面で変更されています/);
   assert.equal(itemNote({ state: 'missing', kind: 'page' }), 'zip にありません。サイトからは削除しません。');

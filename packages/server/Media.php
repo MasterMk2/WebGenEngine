@@ -253,7 +253,7 @@ final class Media
                 $add((string) $r[1], (string) $r[0], 'scheduled');
             }
         }
-        // A blog post's featured picture (blog.md §14): its post's, as the post is now (published or a
+        // A blog post's featured picture (blog.md §15): its post's, as the post is now (published or a
         // draft; it is kept apart from the versions), so never taken away while it is set.
         if ($this->tableExists('page_meta')) {
             try {

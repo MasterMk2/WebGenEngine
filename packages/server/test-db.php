@@ -696,7 +696,7 @@ $all = MysqlSql::catalog(Schema::TABLES, 'wge_', MysqlSql::COLLATION_MYSQL, []);
 $creates = array_values(array_filter($all, static fn (string $s): bool => str_starts_with($s, 'CREATE TABLE IF NOT EXISTS "wge_')));
 check(count($creates) === count(Schema::TABLES), 'an empty database: every table of the catalog made (' . count($creates) . ')');
 $alters = array_values(array_filter($all, static fn (string $s): bool => preg_match('/^ALTER TABLE "[a-z_]+" ADD COLUMN "(?!editions_one_live")/', $s) === 1));
-// (page_meta.featured, a post's featured picture: blog.md §14, 2026-12-12.)
+// (page_meta.featured, a post's featured picture: blog.md §15, 2026-12-12.)
 check($alters === ['ALTER TABLE "wge_page_meta" ADD COLUMN "path" LONGTEXT', 'ALTER TABLE "wge_page_meta" ADD COLUMN "featured" LONGTEXT NOT NULL DEFAULT (\'\')'], 'an empty database: the columns no CREATE TABLE has, added after it (page_meta.path and page_meta.featured): ' . json_encode($alters));
 $indexNames = [];
 foreach (Schema::TABLES as $statements) {

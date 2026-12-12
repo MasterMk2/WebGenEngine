@@ -2964,7 +2964,7 @@ function moveBy(delta) {
 let propsKey = null;
 // A blog post's categories and tags in the right panel (terms-panel.mjs, taxonomy.md §6.1); null elsewhere.
 let termsBox = null;
-// A blog post's featured picture (featured-panel.mjs, blog.md §14): in the right panel after them, when loaded.
+// A blog post's featured picture (featured-panel.mjs, blog.md §15): in the right panel after them, when loaded.
 let featuredBox = null;
 // Whether they are open from the toolbar instead (set by the popover's toggle: a browser without the
 // Popover API never opens it, and nothing here asks it about :popover-open).
@@ -4863,7 +4863,7 @@ if (serverMode && ping.blog === true && !isPart(pageId) && (!siteMode || postInS
     renderProps();
   }
 }
-// A blog post's featured picture (blog.md §14), loaded as the categories' module: none where the
+// A blog post's featured picture (blog.md §15), loaded as the categories' module: none where the
 // media's module cannot be read. A writer may not change a published post's, as its title and the rest.
 if (serverMode && ping.blog === true && !isPart(pageId) && (!siteMode || postInSite)) {
   featuredBox = await import('./featured-panel.mjs').then((m) => m.featuredPanel({

@@ -465,7 +465,7 @@ check($status === 200 && str_contains((string) @file_get_contents($site . '/news
 check($status === 403 && $body['need'] === 'publish', 'a writer cannot rename a published page (it would change the site at once)');
 [$status] = $req('POST', '/api/pages/news/meta', ['title' => '公開後の題名', 'date' => '2026-11-30'], 'editor');
 check($status === 200, 'an editor can');
-// A featured picture (blog.md §14) is of the meta too: on a published page, the way needs publishing
+// A featured picture (blog.md §15) is of the meta too: on a published page, the way needs publishing
 // before anything else; and it is a blog post's only (this site has no blog: its pages take none).
 [, , $fiUp] = $req('POST', '/api/media', ['data' => base64_encode("\x89PNG\r\n\x1A\n" . str_repeat("\5", 40))], 'writer');
 $fiName = basename((string) ($fiUp['src'] ?? ''));

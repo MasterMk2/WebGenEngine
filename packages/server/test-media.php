@@ -484,7 +484,7 @@ check($status === 409 && $body['settings'] === ['site'], 'an icon the operator\'
 check($status === 200 && !is_file($saDir . '/site/media/' . $n($unused)), 'an editor takes away one nothing uses');
 $opened = null;
 
-// A blog post's featured picture (blog.md §14): a use of its post, as the post is now (published or a
+// A blog post's featured picture (blog.md §15): a use of its post, as the post is now (published or a
 // draft), never taken away while set; taken away once nothing names it.
 $fiDir = $tmp . '/featured';
 mkdir($fiDir);

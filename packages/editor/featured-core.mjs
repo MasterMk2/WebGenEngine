@@ -1,4 +1,4 @@
-// A blog post's featured picture in the editor (docs/design/blog.md §14; editor-ux.md §5, "記事の設定"):
+// A blog post's featured picture in the editor (docs/design/blog.md §15; editor-ux.md §5, "記事の設定"):
 // what is decided without the DOM. The server keeps the picture's name only (an upload's, in media/);
 // the editor shows and chooses it by its address as an Image block has one (../media/<name>).
 

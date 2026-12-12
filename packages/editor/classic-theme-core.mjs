@@ -1790,7 +1790,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       } else if (kind === 'posts') {
         if (n.tag === 'h1' || hasCls(n, LIST_TITLE)) return roleMap.set(n, { type: 'part', part: 'ListTitle', dup: !first('title') });
         if (hasCls(n, LIST_TEXT)) return roleMap.set(n, { type: 'part', part: 'ListTitle', dup: true });
-        if (navish(n, PAGINATION)) return roleMap.set(n, { type: 'report', code: 'pagination', title: 'ページ送り', why: 'WebGenEngine の記事一覧は、1 ページに全部の記事を表示します', next: '' });
+        if (navish(n, PAGINATION)) return roleMap.set(n, { type: 'report', code: 'pagination', title: 'ページ送り', why: 'WebGenEngine の記事一覧は、10 件ごとのページ送りを自動で表示するため、テーマのページ送りは使いません', next: '' });
       } else if (kind === 'page' && n.tag === 'h1' && first('title')) {
         // A page's title is the first heading of its own text in WGE (wp-import.md §2.4).
         return roleMap.set(n, { type: 'part', part: 'Content', dup: true });

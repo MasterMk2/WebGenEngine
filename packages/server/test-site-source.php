@@ -320,7 +320,7 @@ check($status === 200 && !isset($pfiles['pages/access.wge']) && !isset($pfiles['
 [$status, $withMedia] = $admin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => true]);
 $mfiles = unzip($withMedia);
 check($status === 200 && ($mfiles['media/' . $picture] ?? null) === $png && json_decode($mfiles['manifest.json'], true)['files'][count($mfiles) - 3]['kind'] === 'media', 'with the pictures: the one a page uses, listed');
-// A post's featured picture (blog.md §14): in its item, its file with the pictures and counted on the screen,
+// A post's featured picture (blog.md §15): in its item, its file with the pictures and counted on the screen,
 // though no source names it. Then back as it was (the file taken away once nothing names it).
 [, $fiUp] = $admin('POST', '/api/media', ['data' => base64_encode($png . "\0featured")]);
 $fiName = substr((string) ($fiUp['src'] ?? ''), strlen('../media/'));

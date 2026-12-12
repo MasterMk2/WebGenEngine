@@ -1,5 +1,5 @@
 // A blog post's featured picture in the editor's right panel, while no block is selected, after its
-// categories and tags (docs/design/blog.md §14; editor-ux.md §5, "記事の設定"). Chosen as an Image block's
+// categories and tags (docs/design/blog.md §15; editor-ux.md §5, "記事の設定"). Chosen as an Image block's
 // picture is (「画像を選択…」 sends one, 「メディアから選択…」 takes one sent before) and saved at once with
 // the post's title, date and description (POST …/meta), as they are. Loaded by editor.mjs only for a post:
 // a front that does not pass this file, or the media's, leaves the editor as it was.

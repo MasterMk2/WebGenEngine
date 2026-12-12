@@ -1,4 +1,4 @@
-// Tests of a blog post's featured picture in the editor (docs/design/blog.md §14), without the DOM.
+// Tests of a blog post's featured picture in the editor (docs/design/blog.md §15), without the DOM.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

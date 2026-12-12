@@ -72,7 +72,7 @@ final class PageStore
         if (!in_array('path', $columns, true)) {
             $db->exec('ALTER TABLE page_meta ADD COLUMN path TEXT');
         }
-        // A blog post's featured picture (blog.md §14, 2026-12-12): an upload's name in media/, '' for none.
+        // A blog post's featured picture (blog.md §15, 2026-12-12): an upload's name in media/, '' for none.
         if (!in_array('featured', $columns, true)) {
             $db->exec("ALTER TABLE page_meta ADD COLUMN featured TEXT NOT NULL DEFAULT ''");
         }
