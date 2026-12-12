@@ -505,7 +505,8 @@ $sized = "\x89PNG\r\n\x1A\n" . pack('N', 13) . $ihdr . pack('N', crc32($ihdr));
 check($status === 200 && ($body['width'] ?? null) === 640 && ($body['height'] ?? null) === 360, 'a saved image comes back with its width and height');
 [, $body] = $bpost('/api/media', ['data' => base64_encode($png)]);
 check(!array_key_exists('width', $body) && !array_key_exists('height', $body), 'an image whose size cannot be read comes back without one');
-check(Api::imageType('RIFF' . "\0\0\0\0" . 'WEBPVP8 ') === 'webp' && Api::imageType("GIF89a\0") === 'gif' && Api::imageType("\xFF\xD8\xFF\xE0") === 'jpg', 'WebP, GIF and JPEG are told by their bytes');
+// (A WebP is told by its bytes whole since D15, media.md §10.2 の 7: its RIFF length is the file's. Part 33.)
+check(Api::imageType('RIFF' . pack('V', 16) . 'WEBPVP8 ' . pack('V', 4) . "\0\0\0\0") === 'webp' && Api::imageType("GIF89a\0") === 'gif' && Api::imageType("\xFF\xD8\xFF\xE0") === 'jpg', 'WebP, GIF and JPEG are told by their bytes');
 
 // PDFs, for a button to open (rendering.md §7.4): asked for as a document, told by their bytes.
 $pdf = "%PDF-1.7\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n";
@@ -4459,6 +4460,70 @@ removeTree($beDir);
 
 // The site's name in the pages' <title> (rendering.md §5.2), in a file of its own.
 require __DIR__ . '/test-titles.php';
+
+// ------------------------------------------------------- part 33: WebP pictures (media.md §10)
+
+// A WebP as a browser writes it: RIFF, its length (the file's, less 8), WEBP, then its chunks. A
+// lossless one of 3×2 here (the VP8L header: its sign, then the width and height less one in 14 bits).
+$wpChunk = static fn (string $id, string $data): string => $id . pack('V', strlen($data)) . $data . (strlen($data) % 2 === 1 ? "\0" : '');
+$wpFile = static fn (string ...$chunks): string => 'RIFF' . pack('V', 4 + strlen(implode('', $chunks))) . 'WEBP' . implode('', $chunks);
+$wpLossless = $wpFile($wpChunk('VP8L', "\x2f" . pack('V', 2 | (1 << 14)) . str_repeat("\x11", 12)));
+check(Api::imageType($wpLossless) === 'webp' && Api::imageType($wpFile($wpChunk('VP8X', str_repeat("\0", 10)), $wpChunk('VP8L', "\x2f" . str_repeat("\0", 8)))) === 'webp'
+    && Api::imageType($wpFile($wpChunk('VP8 ', str_repeat("\0", 21)))) === 'webp', 'a WebP as browsers write it (VP8L, VP8X, VP8) is a WebP');
+foreach ([
+    'cut short' => substr($wpLossless, 0, -3),
+    'with something after it' => $wpLossless . '<html><script>alert(1)</script>',
+    'a length of nothing' => 'RIFF' . "\0\0\0\0" . 'WEBPVP8 ',
+    'a first chunk of no picture' => $wpFile($wpChunk('ABCD', str_repeat("\0", 10))),
+    'only its head' => 'RIFF' . pack('V', 4) . 'WEBP',
+] as $what => $bad) {
+    check(Api::imageType($bad) === null, "a WebP {$what} is not taken as one");
+}
+// Sent: kept with its size read from its head (no GD needed); one with something after it refused.
+$wpDir = sys_get_temp_dir() . '/wge-test-webp-' . bin2hex(random_bytes(4));
+mkdir($wpDir . '/site', 0775, true);
+$wpDb = TestDb::open('sqlite::memory:');
+$wp = new Api($wpDb, $wpDir . '/site', $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema, null, Site::parseShare('', '/img/ogp.png', '')));
+$wpp = static fn (string $path, array $body): array => $wp->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$wpr = static fn (string $path): string => (string) @file_get_contents($wpDir . '/site/' . $path);
+[$status, $body] = $wpp('/api/media', ['data' => base64_encode($wpLossless)]);
+check($status === 200 && str_ends_with($body['src'] ?? '', '.webp') && ($body['width'] ?? null) === 3 && ($body['height'] ?? null) === 2, 'a WebP sent is kept, its width and height read from its head: ' . json_encode($body));
+$wpWebp = (string) ($body['src'] ?? '');
+[$status, $body] = $wpp('/api/media', ['data' => base64_encode($wpLossless . '<html>')]);
+check($status === 415 && ($body['reason'] ?? null) === 'not-image', 'a WebP with something after it is refused');
+// The share picture (og:image, media.md §10.2 の 3): a page's own pictures that are not WebP, else the site's.
+$wpJpeg = (string) ($wpp('/api/media', ['data' => base64_encode("\xFF\xD8\xFF\xE0" . str_repeat("\1", 40))])[1]['src'] ?? '');
+$wpOg = static fn (string $html): ?string => preg_match('#<meta property="og:image" content="([^"]*)">#', $html, $m) === 1 ? $m[1] : null;
+$wpLd = static fn (string $html): string => preg_match('#<script type="application/ld\+json">(.*?)</script>#s', $html, $m) === 1 ? $m[1] : '';
+$wpPage = static function (string $id, string $path, string $source) use ($wpp): void {
+    $wpp("/api/pages/{$id}/load", ['initialSource' => $source, 'meta' => ['title' => $id, 'path' => $path]]);
+    $wpp("/api/pages/{$id}/publish", ['revision' => 0]);
+};
+$wpPage('top', 'index.html', "<Text>合成のトップ</Text>\n");
+$wpPage('both', 'both.html', "<Image src=\"{$wpWebp}\" alt=\"\" />\n<Image src=\"{$wpJpeg}\" alt=\"\" />\n");
+$wpPage('only', 'only.html', "<Image src=\"{$wpWebp}\" alt=\"\" />\n");
+$wpPage('abs', 'abs.html', "<Image src=\"https://cdn.example/a.WEBP?v=1\" alt=\"\" />\n<Image src=\"https://cdn.example/b.png\" alt=\"\" />\n");
+$wpJpegName = substr($wpJpeg, strlen('../media/'));
+check($wpOg($wpr('both.html')) === "https://fest.example/media/{$wpJpegName}" && str_contains($wpr('both.html'), "src=\"media/" . substr($wpWebp, strlen('../media/')) . '"'), 'a page whose first picture is a WebP shares its next one; the WebP is shown as it is: ' . $wpOg($wpr('both.html')));
+check($wpOg($wpr('only.html')) === 'https://fest.example/img/ogp.png', 'a page with WebP pictures only shares the site\'s picture');
+check($wpOg($wpr('abs.html')) === 'https://cdn.example/b.png', 'a WebP elsewhere (an address, in capitals, with a query) is passed over too');
+// A post: its featured picture a WebP (chosen from the media), passed over for its first one that is not.
+$wpp('/api/pages/20261201-w001/load', ['initialSource' => "<Section>\n  <Image src=\"../{$wpWebp}\" alt=\"\" />\n  <Image src=\"../{$wpJpeg}\" alt=\"\" />\n</Section>\n", 'meta' => ['title' => '合成の記事', 'date' => '2026-12-01']]);
+$wpp('/api/pages/20261201-w001/publish', ['revision' => 0]);
+[$status] = $wpp('/api/pages/20261201-w001/meta', ['title' => '合成の記事', 'date' => '2026-12-01', 'featured' => substr($wpWebp, strlen('../media/'))]);
+$wpPost = $wpr('blog/20261201-w001/index.html');
+check($status === 200 && $wpOg($wpPost) === "https://fest.example/media/{$wpJpegName}" && str_contains($wpLd($wpPost), "media/{$wpJpegName}") && !str_contains($wpLd($wpPost), '.webp'), 'a post\'s featured WebP is passed over for sharing (og:image, structured data): ' . $wpOg($wpPost));
+check(str_contains($wpr('blog/index.html'), 'src="../media/' . substr($wpWebp, strlen('../media/')) . '"'), 'and still shown in the list of posts');
+// A post with WebP pictures only: the site's.
+$wpp('/api/pages/20261202-w002/load', ['initialSource' => "<Image src=\"../{$wpWebp}\" alt=\"\" />\n", 'meta' => ['title' => '合成の記事 2', 'date' => '2026-12-02']]);
+$wpp('/api/pages/20261202-w002/publish', ['revision' => 0]);
+check($wpOg($wpr('blog/20261202-w002/index.html')) === 'https://fest.example/img/ogp.png', 'a post with WebP pictures only shares the site\'s picture');
+// Written again by --rebuild as they are.
+$wpBefore = [$wpr('both.html'), $wpr('only.html'), $wpr('blog/20261201-w001/index.html')];
+$wp->rebuildSite();
+check([$wpr('both.html'), $wpr('only.html'), $wpr('blog/20261201-w001/index.html')] === $wpBefore, 'a rebuild writes them the same');
+$wp = null;
+removeTree($wpDir);
 
 // Requests to publish (review.md), in a file of their own.
 require __DIR__ . '/test-review.php';

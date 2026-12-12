@@ -3902,17 +3902,18 @@ final class Api
     }
 
     /**
-     * A blog post's picture as its own pictures are written in it, two folders down in a site's blog
-     * (relinked, blog/<id>/) and one alone (<id>/): its featured one (blog.md §15), else its first one
-     * in $doc. The sharing picture, the contents page and the lists take it as they took the first.
+     * A blog post's picture for sharing (og:image, structured data) as its own pictures are written in
+     * it, two folders down in a site's blog (relinked, blog/<id>/) and one alone (<id>/): its featured
+     * one (blog.md §15), else its first one in $doc; a WebP passed over for the next (media.md §10.2 の 3).
+     * The contents page and the lists take theirs as before (contentsImage: a WebP shown there).
      */
     private function postImage(string $pageId, ?Node $doc, int $depth): ?string
     {
         $featured = $this->featuredOf($pageId);
-        if ($featured !== null) {
+        if ($featured !== null && !self::isWebp($featured)) {
             return $depth === 1 ? '../media/' . $featured : Site::relative('../media/' . $featured, Site::up($depth));
         }
-        return $doc === null ? null : self::firstImage($doc);
+        return $doc === null ? null : self::firstImage($doc, true);
     }
 
     /** @return array{title: string, date: string, description: string, path?: string}|null a site's page has its path too */
@@ -4792,7 +4793,10 @@ final class Api
         if (str_starts_with($bytes, 'GIF87a') || str_starts_with($bytes, 'GIF89a')) {
             return 'gif';
         }
-        if (strlen($bytes) >= 12 && str_starts_with($bytes, 'RIFF') && substr($bytes, 8, 4) === 'WEBP') {
+        // A WebP only when whole (media.md §10.2 の 7): its RIFF length is the file's (shorter, cut short
+        // in sending; longer, something else after it), and its first chunk is a picture's or VP8X's.
+        if (strlen($bytes) >= 20 && str_starts_with($bytes, 'RIFF') && substr($bytes, 8, 4) === 'WEBP'
+            && unpack('V', substr($bytes, 4, 4))[1] === strlen($bytes) - 8 && in_array(substr($bytes, 12, 4), ['VP8 ', 'VP8L', 'VP8X'], true)) {
             return 'webp';
         }
         return null;
@@ -5249,7 +5253,8 @@ final class Api
         $url = rtrim($this->siteUrl, '/') . '/' . Site::addressOf($path);
         $head += ['url' => $url, 'type' => $this->site->typeOf($path), 'siteName' => $this->site->nameIn($lang)];
         // The page's own first picture is relative to it already (relink); the site's is from its root.
-        $src = self::firstImage($doc);
+        // A WebP is passed over (media.md §10.2 の 3).
+        $src = self::firstImage($doc, true);
         $image = $src === null ? $this->siteImageUrl() : self::resolveUrl($url, $src);
         if ($image !== null) {
             $head['image'] = $image;
@@ -5334,17 +5339,25 @@ final class Api
         return preg_match('#^https?://[^\s"<>]+$#D', $src) === 1 ? $src : null;
     }
 
-    private static function firstImage(Node $node): ?string
+    // The first picture in $node; with $share, the first that is not a WebP (media.md §10.2 の 3: not
+    // every service shows one when a page is shared, so og:image and structured data take none).
+    private static function firstImage(Node $node, bool $share = false): ?string
     {
-        if ($node->type === 'Image' && is_string($node->props['src'] ?? null)) {
+        if ($node->type === 'Image' && is_string($node->props['src'] ?? null) && !($share && self::isWebp($node->props['src']))) {
             return $node->props['src'];
         }
         foreach ($node->children ?? [] as $child) {
-            if (($src = self::firstImage($child)) !== null) {
+            if (($src = self::firstImage($child, $share)) !== null) {
                 return $src;
             }
         }
         return null;
+    }
+
+    /** Whether $src names a WebP: its path (before any ? or #) ends in .webp, in any case. */
+    private static function isWebp(string $src): bool
+    {
+        return preg_match('#\.webp$#i', (string) preg_replace('/[?#].*$/s', '', $src)) === 1;
     }
 
     // $ref against the page's address $base (http or https, ending in "/"): absolute http(s) URLs
