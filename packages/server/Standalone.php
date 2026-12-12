@@ -16,6 +16,12 @@ final class Standalone
 {
     /** A page's id, as Api reads it. */
     private const PAGE = '[a-z0-9][a-z0-9-]{0,63}';
+    /** The editor's beat (editor-ux.md §6.1): not in the record of changes, never counted as using the session. */
+    private const PRESENCE = '#^/api/pages/([a-z0-9][a-z0-9-]{0,63})/presence$#D';
+    /** A beat counts for this long after it, and one this far ahead of the clock is a wrong clock's (§6.1). */
+    private const PRESENCE_MS = 120_000;
+    /** Rows a session may have at most (its tabs and pages); the oldest go. */
+    private const PRESENCE_ROWS = 20;
     /** A backup's id, as Backups::ID (written out: the table is read where Backups.php is not loaded). */
     private const BACKUP = '[0-9]{8}-[0-9]{6}-(?:auto|manual|restore|update)(?:-[2-9])?';
 
@@ -61,6 +67,10 @@ final class Standalone
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:load|draft)$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/meta$#D', 'edit', 'publish'],
         ['GET', '#^/api/pages/' . self::PAGE . '/versions(?:/\d{1,9})?$#D', 'edit'],
+        // Who else has a page open (editor-ux.md §6.1): the editor's beat, and the list's marks; to all
+        // who may open pages (every page is open to "edit").
+        ['POST', self::PRESENCE, 'edit'],
+        ['GET', '#^/api/presence$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:publish|undo-publish|delete|restore)$#D', 'publish'],
         // A part's: the pages its publishing would change, asked before it is published (nocode-plugins.md §2.6).
         ['GET', '#^/api/pages/' . self::PAGE . '/impact$#D', 'publish'],
@@ -262,6 +272,8 @@ final class Standalone
     private \Closure $now;
     /** Who the change being answered is recorded under; null records nothing. */
     private ?string $actor = null;
+    /** Whether page_presence is made, this request (editor-ux.md §6.1). */
+    private bool $presenceReady = false;
     /** What a request adds to its line of the audit (a plugin's zip taken into the site: what went in); written once, then gone. */
     private ?array $auditMore = null;
     /** Whether the one asking is signed in but must set up the second step before anything else (§10.3). */
@@ -616,9 +628,15 @@ final class Standalone
             return self::refused($target, 403, 'forbidden');
         }
         $token = self::cookieOf($headers['cookie'] ?? '', $this->cookie);
-        $account = $token === null ? null : $this->accounts->session($token);
+        // The editor's beat and the list's reading every minute (editor-ux.md §6.1): read without
+        // counting the session as used (a screen left open never keeps it from its two hours left
+        // alone); the beat kept out of the record of changes (a line every 30 s), as it changes
+        // nothing of the site.
+        $beat = $method === 'POST' && preg_match(self::PRESENCE, $target) === 1;
+        $quiet = $beat || ($method === 'GET' && $target === '/api/presence');
+        $account = $token === null ? null : $this->accounts->session($token, !$quiet);
         $need = isset($route[3]) && $this->isLive($target) ? $route[3] : $route[2];
-        if ($method === 'POST' && $account !== null) {
+        if ($method === 'POST' && $account !== null && !$beat) {
             $this->actor = $account['name'];
         }
         $this->enroll = $account !== null && $this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']);
@@ -656,6 +674,13 @@ final class Standalone
         }
         if ($target === '/api/setup' || $target === '/api/setup/check') {
             return $this->setup($method, $target, $body);
+        }
+        // Who else has a page open (editor-ux.md §6.1): answered here, never by Api (nothing of the site).
+        if ($method === 'POST' && $account !== null && $token !== null && preg_match(self::PRESENCE, $target, $m) === 1) {
+            return $this->presenceBeat($m[1], $body, $token, $account['name']);
+        }
+        if ($method === 'GET' && $target === '/api/presence' && $account !== null) {
+            return $this->presenceList($account['name']);
         }
         // Scripts in the visitors' browsers run with the editor's rights when the site shares its
         // origin, so they are turned on only where the site is apart, or the operator allowed it (§8.3),
@@ -1337,6 +1362,99 @@ final class Standalone
             return false;
         }
         return !isset($headers['sec-fetch-site']) || $headers['sec-fetch-site'] === 'same-origin';
+    }
+
+    // ------------------------------------------------------------ who else has a page open (editor-ux.md §6.1)
+
+    /**
+     * POST /api/pages/{id}/presence: the editor's beat ({tab}, a mark its tab made in memory; {leave:
+     * true} when it closes). Answers the others who have the page open, by name (each once), and
+     * whether one has it open in another tab too. Never another's session or tab. The server's clock
+     * only: a beat counts for PRESENCE_MS, and one more than that ahead of the clock is a wrong
+     * clock's (let go). A page that is not there: 404.
+     */
+    private function presenceBeat(string $page, string $body, string $token, string $name): array
+    {
+        $input = self::input($body);
+        $tab = $input['tab'] ?? null;
+        if (!is_string($tab) || preg_match('/^[A-Za-z0-9_-]{16,64}$/D', $tab) !== 1 || (array_key_exists('leave', $input) && $input['leave'] !== true)) {
+            return self::failed('bad-request', 400);
+        }
+        $pages = $this->db->prepare('SELECT 1 FROM pages WHERE id = ?');
+        try {
+            $pages->execute([$page]);
+            $there = $pages->fetchColumn() !== false;
+        } catch (\PDOException) {
+            $there = false;
+        }
+        if (!$there) {
+            return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+        }
+        $this->presenceTable();
+        $now = ($this->now)();
+        $session = hash('sha256', $token);
+        $id = hash('sha256', $page . "\n" . $session . "\n" . $tab);
+        $this->db->prepare('DELETE FROM page_presence WHERE seen_at <= ? OR seen_at > ?')->execute([$now - self::PRESENCE_MS, $now + self::PRESENCE_MS]);
+        if (($input['leave'] ?? false) === true) {
+            $this->db->prepare('DELETE FROM page_presence WHERE id = ?')->execute([$id]);
+            return self::json(200, ['ok' => true, 'others' => [], 'elsewhere' => false]);
+        }
+        $this->db->prepare('INSERT INTO page_presence (id, page, session, user, seen_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET seen_at = excluded.seen_at')->execute([$id, $page, $session, $name, $now]);
+        // A session's rows beyond PRESENCE_ROWS, the oldest, go (tabs and pages it left without saying).
+        $mine = $this->db->prepare('SELECT id FROM page_presence WHERE session = ? ORDER BY seen_at DESC, id');
+        $mine->execute([$session]);
+        $old = array_slice($mine->fetchAll(\PDO::FETCH_COLUMN), self::PRESENCE_ROWS);
+        foreach ($old as $gone) {
+            $this->db->prepare('DELETE FROM page_presence WHERE id = ?')->execute([$gone]);
+        }
+        // Those with the page open now: sessions still there, people not disabled.
+        $q = $this->db->prepare('SELECT p.id, p.user FROM page_presence p JOIN sessions s ON s.token_hash = p.session JOIN users u ON u.name = p.user AND u.disabled = 0 WHERE p.page = ? AND p.id <> ?');
+        $q->execute([$page, $id]);
+        $others = [];
+        $elsewhere = false;
+        foreach ($q->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            if ($row['user'] === $name) {
+                $elsewhere = true;
+            } else {
+                $others[(string) $row['user']] = true;
+            }
+        }
+        $others = array_keys($others);
+        sort($others, SORT_STRING);
+        return self::json(200, ['ok' => true, 'others' => $others, 'elsewhere' => $elsewhere]);
+    }
+
+    /** GET /api/presence: who has which page open, by name (each once, never oneself), for the list's marks. */
+    private function presenceList(string $name): array
+    {
+        $this->presenceTable();
+        $now = ($this->now)();
+        $this->db->prepare('DELETE FROM page_presence WHERE seen_at <= ? OR seen_at > ?')->execute([$now - self::PRESENCE_MS, $now + self::PRESENCE_MS]);
+        $q = $this->db->prepare('SELECT DISTINCT p.page, p.user FROM page_presence p JOIN sessions s ON s.token_hash = p.session JOIN users u ON u.name = p.user AND u.disabled = 0 WHERE p.user <> ? ORDER BY p.page, p.user');
+        $q->execute([$name]);
+        $pages = [];
+        foreach ($q->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $pages[(string) $row['page']][] = (string) $row['user'];
+        }
+        return self::json(200, ['ok' => true, 'pages' => (object) $pages]);
+    }
+
+    // The beats' rows: one a page, session (its token's hash, as sessions keeps it) and tab. Not backed
+    // up (Backups::NOT_COPIED), kept as they are by a restore, never exported.
+    private function presenceTable(): void
+    {
+        if ($this->presenceReady) {
+            return;
+        }
+        $this->db->exec('CREATE TABLE IF NOT EXISTS page_presence (
+            id TEXT PRIMARY KEY,
+            page TEXT NOT NULL,
+            session TEXT NOT NULL,
+            user TEXT NOT NULL,
+            seen_at INTEGER NOT NULL
+        )');
+        $this->db->exec('CREATE INDEX IF NOT EXISTS page_presence_page ON page_presence (page, seen_at)');
+        $this->presenceReady = true;
     }
 
     private function isLive(string $target): bool

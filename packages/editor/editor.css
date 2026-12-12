@@ -763,6 +763,8 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .review-list .review-note { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .review-list .review-reason { color: var(--danger); }
 .post-review { font-size: 13px; font-weight: 600; color: var(--accent); }
+/* Who has a page open, in the list (editor-ux.md §6.1). */
+.post-presence { font-size: 13px; font-weight: 600; color: var(--warn); }
 .post-review.review-rejected { color: var(--danger); }
 .post-review.review-done { color: var(--ok); font-weight: 400; }
 .review-dialog { width: min(52em, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; overflow: auto; }
@@ -824,6 +826,9 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .edition-bar { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 13px; }
 .edition-bar[hidden] { display: none; }
 .font-bar[hidden] { display: none; }
+/* Who else has this page open (editor-ux.md §6.1): said, never locking anything. */
+.presence-bar { flex-basis: 100%; margin: 0; color: var(--warn); font-size: 13px; font-weight: 600; }
+.presence-bar[hidden] { display: none; }
 .design-note.problem { border-color: var(--danger); color: var(--danger); }
 .preview-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .preview-page { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }

@@ -5090,6 +5090,9 @@ if (ping?.wge === 1) {
 }
 if (serverMode) {
   $('posts-link').hidden = false;
+  // Who else has this page open (editor-ux.md §6.1): a module of its own, so that a front without its
+  // way, or a page not answered, says nothing. Told only: saving keeps its 409.
+  import('./presence.mjs').then((m) => m.startPresence(pageId, $('presence-bar'))).catch(() => {});
   // "サンプルに戻す" is for trying the editor alone; on the server it would replace a real page.
   $('reset').hidden = true;
   postInSite = siteMode && page.meta?.kind === 'post';

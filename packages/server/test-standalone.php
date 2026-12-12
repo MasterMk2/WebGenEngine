@@ -417,6 +417,9 @@ $ways = [
     ['POST', '/api/pages/live/meta', 'publish'],
     ['GET', '/api/pages/nopage/versions', 'edit'],
     ['GET', '/api/pages/nopage/versions/1', 'edit'],
+    // Who else has a page open (editor-ux.md §6.1): all who may open pages.
+    ['POST', '/api/pages/nopage/presence', 'edit'],
+    ['GET', '/api/presence', 'edit'],
     // A part's: the pages its publishing would change (nocode-plugins.md §2.6): those who publish.
     ['GET', '/api/pages/part-nopart/impact', 'publish'],
     ['POST', '/api/pages/nopage/publish', 'publish'],
@@ -624,6 +627,140 @@ check($status === 403, 'a writer cannot delete');
 [$restored] = $req('POST', '/api/pages/news/restore', [], 'admin');
 check($status === 200 && $restore === 403 && $restored === 200, 'an editor deletes, a writer cannot restore, an admin can');
 check(count(glob($site . '/sample/*.svg') ?: []) === count(glob($packages . '/editor/sample/*.svg') ?: []) && is_file($site . '/sample/cake.svg'), 'the sample images are copied beside published pages, as Front.php does');
+
+// ------------------------------------------------- part 8b: who else has a page open (D9, editor-ux.md §6.1)
+// A server of its own (its clock moved freely): a beat every 30 s from each editor's tab, gone two
+// minutes after the last or at once when closed; names only, to those who may open the page.
+$prClock = 1_800_000_000_000;
+$prNow = static function () use (&$prClock): int {
+    return $prClock;
+};
+$prDb = TestDb::open('sqlite::memory:');
+$prAccounts = new Accounts($prDb, $prNow, hashOptions: $cheap);
+foreach (['chief' => 'admin', 'ed' => 'editor', 'wr' => 'writer', 'hanako-pr' => 'editor'] as $prName => $prRole) {
+    $prAccounts->addUser($prName, $prRole, "{$prName}-password-12");
+}
+@mkdir($site . '-presence', 0775, true);
+$prAudit = $site . '-presence-audit.jsonl';
+// (With pages published at a set time, and no cron: a ping publishes those due, Api::catchUp.)
+$prSa = new Standalone($prAccounts, new Api($prDb, $site . '-presence', $format, $renderer, $prNow, hosts: [$host], schedules: new Schedules($prDb)), $prDb, $packages, $site . '-presence', ['http://127.0.0.1:8770'], $prAudit, $prNow);
+$prJar = [];
+$pr = static function (string $method, string $target, ?array $body, string $as) use ($prSa, &$prJar, $json, $host): array {
+    $h = ['host' => $host] + ($method === 'POST' ? $json + ['origin' => 'http://127.0.0.1:8770', 'sec-fetch-site' => 'same-origin'] : []) + (isset($prJar[$as]) ? ['cookie' => 'wge-session=' . $prJar[$as]] : []);
+    [$status, $replyHeaders, $out] = $prSa->handle($method, $target, $body === null ? '' : json_encode($body, JSON_THROW_ON_ERROR), $h);
+    if (isset($replyHeaders['Set-Cookie']) && preg_match('/^wge-session=([^;]*)/', $replyHeaders['Set-Cookie'], $m) === 1) {
+        $prJar[$as] = $m[1];
+    }
+    return [$status, json_decode((string) $out, true)];
+};
+foreach (['chief', 'ed', 'wr', 'hanako-pr'] as $prName) {
+    $pr('POST', '/api/login', ['name' => $prName, 'password' => "{$prName}-password-12"], $prName);
+}
+$pr('POST', '/api/pages/news/load', ['initialSource' => $page], 'chief');
+$beat = static fn (string $as, string $tab, string $id = 'news', bool $leave = false): array => $pr('POST', "/api/pages/{$id}/presence", ['tab' => $tab] + ($leave ? ['leave' => true] : []), $as);
+$tabE = str_repeat('e', 22);
+$tabW = str_repeat('w', 22);
+[$s1, $b1] = $beat('ed', $tabE);
+check($s1 === 200 && ($b1['others'] ?? null) === [] && ($b1['elsewhere'] ?? null) === false, 'the first to open a page: no one else: ' . json_encode($b1));
+[$s2, $b2] = $beat('wr', $tabW);
+check($s2 === 200 && ($b2['others'] ?? null) === ['ed'] && ($b2['elsewhere'] ?? null) === false, 'the second sees the first by name (a writer an editor: every role opens every page): ' . json_encode($b2));
+[, $b3] = $beat('ed', $tabE);
+check(($b3['others'] ?? null) === ['wr'], 'and the first the second at its next beat');
+[, $b4] = $beat('ed', str_repeat('f', 22));
+check(($b4['others'] ?? null) === ['wr'] && ($b4['elsewhere'] ?? null) === true, 'one\'s own other tab is said apart, never as someone else');
+[$s, $list] = $pr('GET', '/api/presence', null, 'chief');
+check($s === 200 && ($list['pages'] ?? null) === ['news' => ['ed', 'wr']], 'the list: who has which page open, each name once: ' . json_encode($list));
+[, $listOwn] = $pr('GET', '/api/presence', null, 'ed');
+check(($listOwn['pages'] ?? null) === ['news' => ['wr']], 'never oneself in the list');
+check(!str_contains((string) json_encode([$b1, $b2, $b3, $b4, $list]), str_repeat('e', 22)) && !str_contains((string) json_encode([$b2, $list]), 'token'), 'no tab nor session of anyone in an answer');
+// Closed (pagehide): gone at once.
+$beat('wr', $tabW, 'news', true);
+[, $b5] = $beat('ed', $tabE);
+check(($b5['others'] ?? null) === [], 'a tab closed is gone at once');
+// No beat for two minutes: gone; within them, there.
+$beat('wr', $tabW);
+$prClock += 119_000;
+[, $b6] = $beat('ed', $tabE);
+$prClock += 2_000;
+[, $b7] = $beat('ed', $tabE);
+check(($b6['others'] ?? null) === ['wr'] && ($b7['others'] ?? null) === [], 'no beat for two minutes: gone (a hidden tab beats about once a minute)');
+// The wall clock set back (#252): a minute, still there; more than two minutes, taken as a wrong clock's and let go.
+$beat('wr', $tabW);
+$prClock -= 60_000;
+[, $b8] = $beat('ed', $tabE);
+$prClock -= 3_600_000;
+[, $b9] = $beat('ed', $tabE);
+$prClock += 3_660_000;
+check(($b8['others'] ?? null) === ['wr'] && ($b9['others'] ?? null) === [], 'the clock set back a minute: still there; an hour: a beat that far ahead is not counted');
+// Only pages that are there; a tab's mark of its form.
+[$s] = $beat('ed', $tabE, 'nopage');
+[$sBad] = $pr('POST', '/api/pages/news/presence', ['tab' => 'short'], 'ed');
+check($s === 404 && $sBad === 400, 'a page that is not there: 404; a tab\'s mark not of its form: 400');
+// Twenty rows a session at most (the oldest go).
+for ($i = 0; $i < 25; $i++) {
+    $prClock += 10;
+    $beat('chief', sprintf('tab%019d', $i));
+}
+try {
+    $prRows = (int) $prDb->query("SELECT COUNT(*) FROM page_presence WHERE user = 'chief'")->fetchColumn();
+} catch (\PDOException) {
+    $prRows = -1;
+}
+check($prRows === 20, 'twenty rows a session at most (' . $prRows . ')');
+// Never in the record of changes (a line every 30 s would fill it).
+check(!str_contains((string) @file_get_contents($prAudit), '/presence') && str_contains((string) @file_get_contents($prAudit), '/api/pages/news/load'), 'the beats are not in the record of changes, the rest is');
+// Signed out: not shown, though its last beat is fresh.
+$beat('wr', $tabW);
+$pr('POST', '/api/logout', [], 'wr');
+[, $b10] = $beat('ed', $tabE);
+// (chief's twenty tabs above are still there.)
+check(($b10['others'] ?? null) === ['chief'], 'signed out: not shown: ' . json_encode($b10));
+// Disabled by an admin: not shown (their sessions end with it).
+$beat('hanako-pr', str_repeat('h', 22));
+[, $b11] = $beat('ed', $tabE);
+$prAccounts->setDisabled('hanako-pr', true);
+[, $b12] = $beat('ed', $tabE);
+$prAccounts->setDisabled('hanako-pr', false);
+check(in_array('hanako-pr', $b11['others'] ?? [], true) && !in_array('hanako-pr', $b12['others'] ?? [], true), 'disabled: not shown');
+// Beats never keep a session open (standalone.md §4.2: two hours left alone): only a beat for 2 h 1 min, and it is over.
+$pr('POST', '/api/login', ['name' => 'wr', 'password' => 'wr-password-12'], 'wr');
+for ($i = 0; $i < 5; $i++) {
+    $prClock += 25 * 60_000;
+    $beat('wr', $tabW);
+}
+$prClock += 60_000;
+[$sIdle] = $pr('GET', '/api/pages', null, 'wr');
+check($sIdle === 401, 'beats alone never keep the session open: two hours left alone, it is over (' . $sIdle . ')');
+// Nor the list's reading every minute (posts.html left open): two hours of it alone, and it is over.
+$pr('POST', '/api/login', ['name' => 'wr', 'password' => 'wr-password-12'], 'wr');
+for ($i = 0; $i < 5; $i++) {
+    $prClock += 25 * 60_000;
+    $pr('GET', '/api/presence', null, 'wr');
+}
+$prClock += 60_000;
+[$sIdleList] = $pr('GET', '/api/pages', null, 'wr');
+check($sIdleList === 401, 'the list\'s reading never keeps the session open either (' . $sIdleList . ')');
+// A beat is light: it never does what a ping does where cron has stopped (publishing the pages due,
+// Api::catchUp), however many come; a ping does. (Signed in again: two hours have passed.)
+foreach (['chief', 'hanako-pr'] as $prName) {
+    $pr('POST', '/api/login', ['name' => $prName, 'password' => "{$prName}-password-12"], $prName);
+}
+$pr('POST', '/api/pages/later/load', ['initialSource' => $page], 'chief');
+$prAt = (new DateTimeImmutable('@' . intdiv($prClock + 120_000, 1000)))->setTimezone(new DateTimeZone('Asia/Tokyo'))->format('Y-m-d\TH:i');
+[$sSched] = $pr('POST', '/api/pages/later/schedule', ['revision' => 0, 'at' => $prAt], 'chief');
+$prClock += 5 * 60_000;
+for ($i = 0; $i < 3; $i++) {
+    $beat('chief', $tabE, 'later');
+}
+$afterBeats = is_file($site . '-presence/later/index.html');
+$pr('GET', '/api/ping', null, 'chief');
+check($sSched === 200 && !$afterBeats && is_file($site . '-presence/later/index.html'), 'beats never publish the pages due (a ping does): ' . $sSched);
+// Never on the public pages, never to those not signed in.
+$beat('hanako-pr', str_repeat('h', 22), 'later');
+$pr('POST', '/api/pages/later/publish', ['revision' => 0], 'chief');
+[$sOut, , $out] = $prSa->handle('GET', '/api/presence', '', ['host' => $host]);
+check(!str_contains((string) @file_get_contents($site . '-presence/later/index.html'), 'hanako-pr') && $sOut === 401 && !str_contains((string) $out, 'hanako-pr'), 'the names are on no public page, nor told to one not signed in');
+$prSa = $prDb = $prAccounts = null;
 
 // ------------------------------------------------- part 9: plugins, turned on by admins only (plugins.md §5)
 

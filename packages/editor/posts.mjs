@@ -34,6 +34,8 @@ let taken = new Set([HEADER, FOOTER]);
 let entries = null;
 // Requests to publish (review.md §5): what waits for an editor, and a mark on each page's row.
 let reviews = null;
+// Who has a page open (editor-ux.md §6.1): a mark on its row, read again every minute.
+let presence = null;
 // 「ひな形からサイトを作る」 (patterns.md §3), in a site of pages.
 let starter = null;
 // The site's languages, the main one first (i18n.md §8); empty for a site in one language.
@@ -607,6 +609,7 @@ async function refresh() {
   // Pages waiting for their time: a mark with it (operations.md §2), where the server has schedules.
   if (listed.ok) await markScheduled(refresh);
   if (listed.ok) await reviews?.show(listed);
+  if (listed.ok) await presence?.();
   if (listed.ok) starter?.update(listed);
   return listed.ok;
 }
@@ -832,6 +835,8 @@ if (ping.ok === false) {
   // Requests to publish (review.md §5): a module of its own, loaded so that a front which does not
   // pass its files leaves this list as it was.
   reviews = await import('./review.mjs').then((m) => m.reviewList({ call, refresh, status })).catch(() => null);
+  // Who has a page open (editor-ux.md §6.1): a module of its own, loaded as the requests' are.
+  presence = await import('./presence.mjs').then((m) => m.listPresence()).catch(() => null);
   // A site made from a starting set (patterns.md §3): a module of its own, loaded as the requests' are.
   if (siteMode) starter = await import('./starter.mjs').then((m) => m.starterPanel({ call, refresh, ping, taken: () => taken })).catch(() => null);
   // A blog's categories (taxonomy.md §6.2): a module of its own, loaded as the requests' are.

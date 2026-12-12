@@ -124,6 +124,11 @@ final class Schema
         'moved_pages' => [
             'CREATE TABLE IF NOT EXISTS moved_pages ( path TEXT PRIMARY KEY, archive_path TEXT NOT NULL, switch_n INTEGER NOT NULL, sha256 TEXT NOT NULL )',
         ],
+        // Standalone.php
+        'page_presence' => [
+            'CREATE TABLE IF NOT EXISTS page_presence ( id TEXT PRIMARY KEY, page TEXT NOT NULL, session TEXT NOT NULL, user TEXT NOT NULL, seen_at INTEGER NOT NULL )',
+            'CREATE INDEX IF NOT EXISTS page_presence_page ON page_presence (page, seen_at)',
+        ],
         // Notices.php
         'login_devices' => [
             'CREATE TABLE IF NOT EXISTS login_devices ( token_hash TEXT NOT NULL, user TEXT NOT NULL, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL, kind TEXT NOT NULL, session TEXT, PRIMARY KEY (token_hash, user) )',
