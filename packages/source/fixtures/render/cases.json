@@ -186,6 +186,10 @@
   {"name": "page scripts: a file with a quote", "source": "", "page": {"title": "t", "scripts": {"source": "'self'", "files": [{"src": "_wge/plugins/a/x\".js?v=0123456789abcdef", "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}]}}, "renderError": {"code": "E_SCRIPTS", "key": "scripts.files[0].src"}},
   {"name": "page scripts: a sha256 hash", "source": "", "page": {"title": "t", "scripts": {"source": "'self'", "files": [{"src": "../_wge/plugins/collection-filter/filter.js?v=0123456789abcdef", "integrity": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}]}}, "renderError": {"code": "E_SCRIPTS", "key": "scripts.files[0].integrity"}},
   {"name": "page scripts: a file with more", "source": "", "page": {"title": "t", "scripts": {"source": "'self'", "files": [{"src": "../_wge/plugins/collection-filter/filter.js?v=0123456789abcdef", "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9", "async": true}]}}, "renderError": {"code": "E_SCRIPTS", "key": "scripts.files[0]"}},
+  {"name":"page scripts: six folders up (a category's page after its first, plugins.md §8.6)","source":"","page":{"title":"t","stylesheetHref":"../../../../../../style.css","scripts":{"source":"'self'","files":[{"src":"../../../../../../_wge/plugins/everywhere/all.js?v=0123456789abcdef","integrity":"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}]}},"pageHtml":"<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'self'; object-src 'none'; base-uri 'none'\">\n<title>t</title>\n<link rel=\"stylesheet\" href=\"../../../../../../style.css\">\n<script src=\"../../../../../../_wge/plugins/everywhere/all.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"},
+  {"name":"page head: Google Analytics six folders up","source":"","page":{"title":"t","stylesheetHref":"../../../../../../style.css","head":{"analytics":{"id":"G-T1ABC2DE3F","src":"../../../../../../_wge/analytics.js?v=0123456789abcdef","integrity":"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}}},"pageHtml":"<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>t</title>\n<link rel=\"stylesheet\" href=\"../../../../../../style.css\">\n<script async src=\"https://www.googletagmanager.com/gtag/js?id=G-T1ABC2DE3F\"></script>\n<script src=\"../../../../../../_wge/analytics.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"},
+  {"name":"page head: Google Tag Manager six folders up","source":"","page":{"title":"t","stylesheetHref":"../../../../../../style.css","head":{"tagManager":{"id":"GTM-T1ABC2D","src":"../../../../../../_wge/tag-manager.js?v=0123456789abcdef","integrity":"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}}},"pageHtml":"<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<script src=\"../../../../../../_wge/tag-manager.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\"></script>\n<script async src=\"https://www.googletagmanager.com/gtm.js?id=GTM-T1ABC2D\"></script>\n<title>t</title>\n<link rel=\"stylesheet\" href=\"../../../../../../style.css\">\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"},
+  {"name":"page scripts: seven folders up","source":"","page":{"title":"t","scripts":{"source":"'self'","files":[{"src":"../../../../../../../_wge/plugins/everywhere/all.js?v=0123456789abcdef","integrity":"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}]}},"renderError":{"code":"E_SCRIPTS","key":"scripts.files[0].src"}},
   {
     "name": "page with the site's header and footer",
     "source": "<Text>本文</Text>\n",
@@ -870,14 +874,14 @@
     }
   },
   {
-    "name": "page head: Google Analytics five folders down",
+    "name": "page head: Google Analytics seven folders down (six are taken, a category's page after its first is five)",
     "source": "",
     "page": {
       "title": "t",
       "head": {
         "analytics": {
           "id": "G-T1ABC2DE3F",
-          "src": "../../../../../_wge/analytics.js?v=0123456789abcdef",
+          "src": "../../../../../../../_wge/analytics.js?v=0123456789abcdef",
           "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
         }
       }
@@ -1585,14 +1589,14 @@
     }
   },
   {
-    "name": "page head: Google Tag Manager five folders down",
+    "name": "page head: Google Tag Manager seven folders down (six are taken)",
     "source": "",
     "page": {
       "title": "t",
       "head": {
         "tagManager": {
           "id": "GTM-XXXXXXX",
-          "src": "../../../../../_wge/tag-manager.js?v=0123456789abcdef",
+          "src": "../../../../../../../_wge/tag-manager.js?v=0123456789abcdef",
           "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
         }
       }

@@ -40,11 +40,11 @@
       "patternErrorMessage": "英数字と . + - で 32 文字までにしてください（例: 1.0.0）"
     },
     "permissions": {
-      "description": "求める権限。使う機能にちょうど同じものを重ねずに並べる: types は data-types、scripts は viewer-script、parts は parts、ルールの notify は rule-mail、entry は rule-entries",
+      "description": "求める権限。使う機能にちょうど同じものを重ねずに並べる: types は data-types、scripts は viewer-script（on が all のスクリプトがあれば viewer-script-all-pages も）、parts は parts、ルールの notify は rule-mail、entry は rule-entries",
       "type": "array",
       "minItems": 1,
       "uniqueItems": true,
-      "items": { "enum": ["data-types", "viewer-script", "parts", "rule-mail", "rule-entries"] }
+      "items": { "enum": ["data-types", "viewer-script", "viewer-script-all-pages", "parts", "rule-mail", "rule-entries"] }
     },
     "types": {
       "description": "追加するデータの種類。1〜20 個。types.json と同じ形",
@@ -95,6 +95,11 @@
       "if": { "required": ["scripts"] },
       "then": { "properties": { "permissions": { "contains": { "const": "viewer-script" } } } },
       "else": { "properties": { "permissions": { "not": { "contains": { "const": "viewer-script" } } } } }
+    },
+    {
+      "if": { "required": ["scripts"], "properties": { "scripts": { "contains": { "properties": { "on": { "const": "all" } }, "required": ["on"] } } } },
+      "then": { "properties": { "permissions": { "contains": { "const": "viewer-script-all-pages" } } } },
+      "else": { "properties": { "permissions": { "not": { "contains": { "const": "viewer-script-all-pages" } } } } }
     },
     {
       "if": { "required": ["parts"] },
@@ -167,8 +172,8 @@
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}\\.js$"
         },
         "on": {
-          "description": "入れるページ: collection（データの一覧があるページ）・nav（折りたたむメニューがあるページ）",
-          "enum": ["collection", "nav"]
+          "description": "入れるページ: collection（データの一覧があるページ）・nav（折りたたむメニューがあるページ）・all（サイトのすべてのページ。権限 viewer-script-all-pages も要る）",
+          "enum": ["collection", "nav", "all"]
         }
       }
     },

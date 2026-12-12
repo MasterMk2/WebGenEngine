@@ -176,7 +176,8 @@ final class Schema
         ],
         // Plugins.php
         'plugin_state' => [
-            'CREATE TABLE IF NOT EXISTS plugin_state ( id TEXT PRIMARY KEY, permissions TEXT NOT NULL, approved_at INTEGER NOT NULL )',
+            'CREATE TABLE IF NOT EXISTS plugin_state ( id TEXT PRIMARY KEY, permissions TEXT NOT NULL, approved_at INTEGER NOT NULL, scripts INTEGER )',
+            'ALTER TABLE plugin_state ADD COLUMN scripts INTEGER',
         ],
         'plugin_rule_offs' => [
             'CREATE TABLE IF NOT EXISTS plugin_rule_offs ( plugin TEXT NOT NULL, rule TEXT NOT NULL, off_at INTEGER NOT NULL, PRIMARY KEY (plugin, rule) )',
