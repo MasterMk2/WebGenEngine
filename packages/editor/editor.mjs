@@ -160,7 +160,8 @@ TEMPLATES.HeaderCell = { type: 'HeaderCell', props: { scope: 'row' }, children: 
 TEMPLATES.Cell = { type: 'Cell', props: {}, children: [{ type: 'text', value: '内容' }] };
 // A menu of links for a header or footer (rendering.md §7.6): three items to rename and point.
 const navItem = (words) => ({ type: 'NavLink', props: { href: '/' }, children: [{ type: 'text', value: words }] });
-TEMPLATES.Nav = { type: 'Nav', props: { 'aria-label': 'メインメニュー' }, children: [navItem('トップ'), navItem('項目'), navItem('項目')] };
+// On a narrow screen one under the other, never a row that scrolls sideways (rendering.md §7.22).
+TEMPLATES.Nav = { type: 'Nav', props: { 'aria-label': 'メインメニュー', narrow: 'list' }, children: [navItem('トップ'), navItem('項目'), navItem('項目')] };
 TEMPLATES.NavLink = navItem('項目');
 // The opening of a page (a hero): the page's title and what matters most on the main colour,
 // with two buttons. Only parts there already are; the theme's colour does the rest.
