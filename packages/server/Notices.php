@@ -39,6 +39,13 @@ final class Notices
     private const SHARED = ['confirm', 'review'];
     /** What the security status tells admins of (security-status.md §13), in this order, by the security screen's names of its items. */
     private const SECURITY_TOPICS = ['cron' => '定期実行（cron）', 'files' => '本体ファイル', 'updates' => 'WebGenEngine の更新'];
+    /**
+     * A security notice no admin was handed is tried again at most this often (security-status.md §13):
+     * longer than the longest a request may send (STUCK_MS), so another request never sends it twice
+     * meanwhile; short enough that a mail server down for a while delays a tampering's notice by a
+     * quarter of an hour; at most four tries an hour a topic (the hour's limit counts the failures).
+     */
+    private const SECURITY_RETRY_MS = 900_000;
     /** Rows of mail_notices kept beyond the hour (the hour's rows are always kept: they are counted). */
     private const KEEP = 1000;
     /** A browser's mark: 32 random bytes in base64url. Its cookie holds several, joined by "." (a shared browser). */
@@ -351,16 +358,24 @@ final class Notices
      * The security status's notices to the admins (security-status.md §13): for each topic of $alarms
      * (Security::alarms(): "cron", "files", "updates", each with "bad" and its facts), one notice to
      * every enabled admin with an address confirmed when it turned bad (or was first seen bad), and one
-     * when it turned good again after they were told; nothing while it stays as it was. A topic missing
-     * from $alarms is not known now, and changes nothing. Bad while no one could be told: told once
-     * someone can, and its turning good is not told. The change is written first, and only the request
-     * whose statement wrote it sends (two requests looking at once send once). Nothing where no admin
-     * has an address and nothing was written before: no table made. Not to be turned off (a session
-     * taken would turn it off first). What a notice says is fixed text, times, versions and a count:
-     * never a path, a file's name or an error's words. Sending never throws (trySend); the record of
-     * the turns read or written may (its table broken, the database gone): then the topics after
-     * are not looked at, and the caller says why where it keeps such things (Security::tell: cron's
-     * record, or the server's error log; never cron's output).
+     * when it turned good again after they heard it was bad; nothing while it stays as it was. A topic
+     * missing from $alarms is not known now, and changes nothing. Nothing where no admin has an address
+     * and nothing was written before: no table made. Not to be turned off (a session taken would turn
+     * it off first). What a notice says is fixed text, times, versions and a count: never a path, a
+     * file's name or an error's words.
+     *
+     * Each topic's row says the state ("bad") and whether the admins heard it ("told"): a turn is owed
+     * until one admin was handed its notice. One no one was handed (the mail failing for all, the
+     * hour's limit, no one with an address) is tried again, at most once in SECURITY_RETRY_MS (the
+     * review of #243, low 1 and 2); one turned back before anyone heard of it is owed no more (what
+     * they last heard is so again). The row is written first, under the condition that it is still as
+     * read: only the request whose statement wrote it sends (two requests looking at once send once),
+     * and "told" is written by that request only, once one admin was handed it (after the answer,
+     * where notices wait for it). Another request meanwhile finds the try under SECURITY_RETRY_MS old,
+     * and leaves it. Sending never throws (trySend); the record of the turns read or written may (its
+     * table broken, the database gone): then the topics after are not looked at, and the caller says
+     * why where it keeps such things (Security::tell: cron's record, or the server's error log; never
+     * cron's output).
      *
      * @param array<string, array<string, mixed>> $alarms
      * @return array<string, list<string>> what was answered for each admin told, by topic ("queued", "sent", "failed", "limit", ...)
@@ -377,66 +392,74 @@ final class Notices
             topic TEXT PRIMARY KEY,
             bad INTEGER NOT NULL,
             told INTEGER NOT NULL,
-            at INTEGER NOT NULL
+            tried INTEGER NOT NULL
         )');
         $now = ($this->now)();
+        $someone = $people !== [];
         $done = [];
         foreach (self::SECURITY_TOPICS as $topic => $title) {
             $alarm = $alarms[$topic] ?? null;
             if (!is_array($alarm) || !is_bool($alarm['bad'] ?? null)) {
                 continue;
             }
-            $q = $this->db->prepare('SELECT bad, told FROM security_notices WHERE topic = ?');
+            $q = $this->db->prepare('SELECT bad, told, tried FROM security_notices WHERE topic = ?');
             $q->execute([$topic]);
             $row = $q->fetch(PDO::FETCH_ASSOC);
-            $was = $row === false ? null : ['bad' => (int) $row['bad'] === 1, 'told' => (int) $row['told'] === 1];
+            $was = $row === false ? null : ['bad' => (int) $row['bad'] === 1, 'told' => (int) $row['told'] === 1, 'tried' => (int) $row['tried']];
             $bad = $alarm['bad'];
-            if ($bad) {
-                // Told already, or still no one to tell: nothing to write.
-                $told = $people !== [];
-                if ($was !== null && $was['bad'] && ($was['told'] || !$told)) {
+            if ($was === null) {
+                // Seen first: bad is owed; good, nothing to tell.
+                [$told, $tell] = $bad ? [false, $someone] : [true, false];
+            } elseif ($was['bad'] === $bad) {
+                // As it was: heard already, or owed and tried again once the last try is old enough.
+                if ($was['told'] || !$someone || $now - $was['tried'] < self::SECURITY_RETRY_MS) {
                     continue;
                 }
-                $tell = $told;
+                [$told, $tell] = [false, true];
+            } elseif ($was['told']) {
+                // Turned, after they heard the state before: this one is owed.
+                [$told, $tell] = [false, $someone];
             } else {
-                if ($was !== null && !$was['bad']) {
-                    continue;
-                }
-                $told = false;
-                $tell = $was !== null && $was['told'] && $people !== [];
+                // Turned back before anyone heard of the turn: what they last heard is so again.
+                [$told, $tell] = [true, false];
             }
-            if ($this->securityWritten($topic, $was, $bad, $told, $now) && $tell) {
-                $done[$topic] = $this->securityTell($people, $title, $bad, $this->securityLines($topic, $bad, $alarm));
+            // The time of this try (0: none, so that the first who can be told is told at once).
+            $tried = $tell ? $now : 0;
+            if ($this->securityWritten($topic, $was, $bad, $told, $tried) && $tell) {
+                $done[$topic] = $this->securityTell($people, $topic, $bad, $tried, $title, $this->securityLines($topic, $bad, $alarm));
             }
         }
         return $done;
     }
 
     /**
-     * The topic's row, as $was had it (null: none), made $bad and $told: whether this request's
+     * The topic's row, as $was had it (null: none), made $bad, $told and $tried: whether this request's
      * statement wrote it. Another request that wrote it first leaves it as it is now, and this one
-     * does not send. Each change written changes a value, so the rows counted are those changed.
+     * does not send. Each change written changes a value (the state, or the time of a try again, at
+     * least SECURITY_RETRY_MS later), so the rows counted are those changed, on MySQL too.
      */
-    private function securityWritten(string $topic, ?array $was, bool $bad, bool $told, int $now): bool
+    private function securityWritten(string $topic, ?array $was, bool $bad, bool $told, int $tried): bool
     {
         if ($was === null) {
-            $q = $this->db->prepare('INSERT OR IGNORE INTO security_notices (topic, bad, told, at) VALUES (?, ?, ?, ?)');
-            $q->execute([$topic, (int) $bad, (int) $told, $now]);
+            $q = $this->db->prepare('INSERT OR IGNORE INTO security_notices (topic, bad, told, tried) VALUES (?, ?, ?, ?)');
+            $q->execute([$topic, (int) $bad, (int) $told, $tried]);
         } else {
-            $q = $this->db->prepare('UPDATE security_notices SET bad = ?, told = ?, at = ? WHERE topic = ? AND bad = ? AND told = ?');
-            $q->execute([(int) $bad, (int) $told, $now, $topic, (int) $was['bad'], (int) $was['told']]);
+            $q = $this->db->prepare('UPDATE security_notices SET bad = ?, told = ?, tried = ? WHERE topic = ? AND bad = ? AND told = ? AND tried = ?');
+            $q->execute([(int) $bad, (int) $told, $tried, $topic, (int) $was['bad'], (int) $was['told'], $was['tried']]);
         }
         return $q->rowCount() === 1;
     }
 
     /**
-     * One notice to each admin of $people (one message each: no one sees another's address).
+     * One notice to each admin of $people (one message each: no one sees another's address), sent
+     * once the answer is out (mail.md §22); then, if one of them was handed it, the turn is told,
+     * while the row is still this try's (a later turn or try is not overwritten).
      *
      * @param list<array<string, mixed>> $people
      * @param list<string> $what
-     * @return list<string>
+     * @return list<string> "queued" each, or without an Outbox what each send answered
      */
-    private function securityTell(array $people, string $title, bool $bad, array $what): array
+    private function securityTell(array $people, string $topic, bool $bad, int $tried, string $title, array $what): array
     {
         $subject = $this->subject(($bad ? 'セキュリティの確認が必要です：' : 'セキュリティの問題が解消しました：') . $title);
         $body = $this->body([
@@ -451,13 +474,23 @@ final class Notices
             '',
             'このお知らせは、メールアドレスを確認した管理者全員に送っています。',
         ], false);
-        $answers = [];
-        foreach ($people as $person) {
-            $name = (string) $person['name'];
-            $address = (string) $person['address'];
-            $answers[] = $this->afterAnswer(fn (): string => $this->trySend('security', $name, $address, null, $subject, $body));
+        $send = function () use ($people, $topic, $bad, $tried, $subject, $body): array {
+            $answers = [];
+            foreach ($people as $person) {
+                $answers[] = $this->trySend('security', (string) $person['name'], (string) $person['address'], null, $subject, $body);
+            }
+            if (in_array('sent', $answers, true)) {
+                $this->db->prepare('UPDATE security_notices SET told = 1 WHERE topic = ? AND bad = ? AND told = 0 AND tried = ?')->execute([$topic, (int) $bad, $tried]);
+            }
+            return $answers;
+        };
+        if ($this->outbox === null) {
+            return $send();
         }
-        return $answers;
+        $this->outbox->add(static function () use ($send): void {
+            $send();
+        });
+        return array_fill(0, count($people), 'queued');
     }
 
     /**

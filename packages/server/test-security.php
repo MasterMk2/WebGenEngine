@@ -891,9 +891,16 @@ $kdb = new PDO('sqlite:' . $kitData . '/wge.sqlite');
 $report = json_decode((string) $kdb->query('SELECT report FROM cron_runs ORDER BY rowid DESC LIMIT 1')->fetchColumn(), true);
 check($code === 0 && $out === '' && $err === '' && ($report['integrity'] ?? null) === ['findings' => 0] && is_file("{$kitData}/integrity.json"), "index.php --cron checks the files once a day, quietly, into its record ({$code} {$out}{$err}): " . json_encode($report));
 put("{$kitHome}/packages/server/dropped.php", '<?php');
+// The entry runs on the real clock, which a virtual machine's time sync may step back a little
+// between the two runs (about 0.6 s every half minute under WSL2's Docker; 1 run in 120 failed so):
+// a last check dated after now is rightly taken as none (part 7's 8), and checked again. Dated a
+// minute back, the check is still under a day old, whatever such a step.
+$kState = json_decode((string) file_get_contents("{$kitData}/integrity.json"), true);
+$kState['at'] -= 60_000;
+file_put_contents("{$kitData}/integrity.json", json_encode($kState, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
 [$code, $out, $err] = $run(["{$kitPublic}/index.php", '--cron']);
 $report = json_decode((string) $kdb->query('SELECT report FROM cron_runs ORDER BY rowid DESC LIMIT 1')->fetchColumn(), true);
-check($code === 0 && $out === '' && $err === '' && !isset($report['integrity']), "not again the same day ({$code} {$out}{$err})");
+check($code === 0 && $out === '' && $err === '' && !isset($report['integrity']), "not again the same day ({$code} {$out}{$err}): " . json_encode($report));
 unlink("{$kitData}/integrity.json");
 // An admin with an address confirmed (§13): cron's run tells them of the file found. Whether this
 // server can hand it over (sendmail) is the host's: what it answered is in cron's record only.
@@ -904,9 +911,10 @@ $kdb->exec("INSERT INTO user_mail (user, address, confirmed_at, login, review, c
 [$code, $out, $err] = $run(["{$kitPublic}/index.php", '--cron']);
 $report = json_decode((string) $kdb->query('SELECT report FROM cron_runs ORDER BY rowid DESC LIMIT 1')->fetchColumn(), true);
 check($code === 0 && $out === '' && $err === '' && ($report['integrity'] ?? null) === ['findings' => 1] && !isset($report['errors']), 'a file found: counted in the record, nothing printed, not an error (cron says nothing unless it fails)');
-$turns = $kdb->query('SELECT topic, bad, told FROM security_notices ORDER BY topic')->fetchAll(PDO::FETCH_NUM);
+// Whether it was handed over (told) is the host's (sendmail here or not): the state only.
+$turns = $kdb->query('SELECT topic, bad FROM security_notices ORDER BY topic')->fetchAll(PDO::FETCH_NUM);
 $tried = $kdb->query("SELECT user, error FROM mail_notices WHERE kind = 'security'")->fetchAll(PDO::FETCH_NUM);
-check(array_map(static fn (array $r): string => implode(':', $r), $turns) === ['cron:0:0', 'files:1:1'] && array_column($tried, 0) === ['boss'] && array_keys($report['securityNotices'] ?? []) === ['files'], 'cron\'s run told the admin of the file found (cron itself running: kept as good), and its record says so: ' . json_encode([$turns, $tried, $report['securityNotices'] ?? null]));
+check(array_map(static fn (array $r): string => implode(':', $r), $turns) === ['cron:0', 'files:1'] && array_column($tried, 0) === ['boss'] && array_keys($report['securityNotices'] ?? []) === ['files'], 'cron\'s run told the admin of the file found (cron itself running: kept as good), and its record says so: ' . json_encode([$turns, $tried, $report['securityNotices'] ?? null]));
 // The record of the turns broken: cron's output stays empty, its exit 0, what stopped it in its record.
 $kdb->exec('ALTER TABLE security_notices RENAME TO security_notices_kept');
 $kdb->exec('CREATE VIEW security_notices AS SELECT 1 AS topic');

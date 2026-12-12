@@ -1374,12 +1374,12 @@ $r2 = $sNotices->securityAlarms(['cron' => ['bad' => true, 'state' => 'stopping'
 check($r1 === [] && $r2 === [] && $sOutbox === [], 'still bad, the same or another way: nothing more');
 // Good again: told once.
 $r = $sNotices->securityAlarms($cronOk);
-check($r === ['cron' => ['sent', 'sent']] && ($sOutbox[0]['subject'] ?? '') === '【合成の祭】セキュリティの問題が解消しました：定期実行（cron）' && str_contains($sOutbox[0]['body'] ?? '', '定期実行（cron）は、また動いています') && $sRows() === [['cron', 0, 0]], 'good again: one notice each that it is solved: ' . json_encode([$r, $sOutbox[0]['subject'] ?? null]));
+check($r === ['cron' => ['sent', 'sent']] && ($sOutbox[0]['subject'] ?? '') === '【合成の祭】セキュリティの問題が解消しました：定期実行（cron）' && str_contains($sOutbox[0]['body'] ?? '', '定期実行（cron）は、また動いています') && $sRows() === [['cron', 0, 1]], 'good again: one notice each that it is solved: ' . json_encode([$r, $sOutbox[0]['subject'] ?? null]));
 $sOutbox = [];
 check($sNotices->securityAlarms($cronOk) === [] && $sOutbox === [], 'still good: nothing');
 // A topic seen good first: kept, not told. One not given (not known now): nothing changes.
-check($sNotices->securityAlarms(['files' => ['bad' => false, 'total' => 0]]) === [] && $sOutbox === [] && $sRows() === [['cron', 0, 0], ['files', 0, 0]], 'seen good first: kept quietly');
-check($sNotices->securityAlarms([]) === [] && $sNotices->securityAlarms(['php' => ['bad' => true], 'cron' => ['bad' => 'yes']]) === [] && $sRows() === [['cron', 0, 0], ['files', 0, 0]], 'a topic not given, one not told of, one without a yes or no: nothing changes');
+check($sNotices->securityAlarms(['files' => ['bad' => false, 'total' => 0]]) === [] && $sOutbox === [] && $sRows() === [['cron', 0, 1], ['files', 0, 1]], 'seen good first: kept quietly (nothing owed)');
+check($sNotices->securityAlarms([]) === [] && $sNotices->securityAlarms(['php' => ['bad' => true], 'cron' => ['bad' => 'yes']]) === [] && $sRows() === [['cron', 0, 1], ['files', 0, 1]], 'a topic not given, one not told of, one without a yes or no: nothing changes');
 // The files: a count, never a path, nor what was found.
 $r = $sNotices->securityAlarms(['files' => ['bad' => true, 'total' => 3, 'findings' => [['path' => 'packages/server/shell.php']], 'error' => 'SQLSTATE[HY000] wge@db.example.com']]);
 $body = $sOutbox[0]['body'] ?? '';
@@ -1393,7 +1393,7 @@ check($r === ['updates' => ['sent', 'sent']] && ($sOutbox[0]['subject'] ?? '') =
 $sOutbox = [];
 $sDb->exec("UPDATE user_mail SET address = NULL WHERE user IN ('boss', 'deputy')");
 check($sNotices->securityAlarms($stale) === [] && $sOutbox === [] && $sRows()[0] === ['cron', 1, 0], 'bad while no admin has an address: kept as not told');
-check($sNotices->securityAlarms($cronOk) === [] && $sOutbox === [] && $sRows()[0] === ['cron', 0, 0], 'and good again: its solving is not told either (they never heard of it)');
+check($sNotices->securityAlarms($cronOk) === [] && $sOutbox === [] && $sRows()[0] === ['cron', 0, 1], 'and good again: its solving is not told either (they never heard of it): nothing owed');
 $sNotices->securityAlarms($stale);
 $sDb->exec("UPDATE user_mail SET address = 'boss@example.com' WHERE user = 'boss'");
 $r = $sNotices->securityAlarms($stale);
@@ -1401,9 +1401,16 @@ check($r === ['cron' => ['sent']] && array_column($sOutbox, 'to') === ['boss@exa
 // Two requests looking at once: the one whose statement wrote the turn sends; the other, holding the
 // row as it was before, writes nothing and sends nothing.
 $written = new \ReflectionMethod(Notices::class, 'securityWritten');
-$lateUpdate = $written->invoke($sNotices, 'cron', ['bad' => false, 'told' => false], true, true, $clock);
-$lateInsert = $written->invoke($sNotices, 'cron', null, true, true, $clock);
+$lateUpdate = $written->invoke($sNotices, 'cron', ['bad' => false, 'told' => true, 'tried' => 0], true, false, $clock);
+$lateInsert = $written->invoke($sNotices, 'cron', null, true, false, $clock);
 check($lateUpdate === false && $lateInsert === false && $sRows()[0] === ['cron', 1, 1], 'the other request, late: its update and its insert write nothing (so it sends nothing)');
+// A try again (owed, the last try old enough): of two requests that read the same row, one writes it.
+$sDb->exec("UPDATE security_notices SET told = 0, tried = 100 WHERE topic = 'cron'");
+$owedRow = ['bad' => true, 'told' => false, 'tried' => 100];
+$first = $written->invoke($sNotices, 'cron', $owedRow, true, false, $clock);
+$second = $written->invoke($sNotices, 'cron', $owedRow, true, false, $clock);
+check($first === true && $second === false, 'a try again: the first request\'s statement writes it, the second\'s, holding the same row, writes nothing');
+$sDb->exec("UPDATE security_notices SET told = 1 WHERE topic = 'cron'");
 // A class of its own: the account notices used up leave these alone, and these leave those alone.
 $sOutbox = [];
 $owned = [];
@@ -1439,6 +1446,104 @@ try {
 }
 check($threw && $sOutbox === [] && $logged() === '', 'its table broken: nothing sent, thrown to the caller, nothing logged');
 $sDb->exec('DROP VIEW security_notices');
+
+// The review of #243 (low 1, low 2): a turn no admin was handed (the mail failing, the hour's limit)
+// is owed, and tried again (security-status.md §13); what they last heard is the state now.
+$oSite = static function (bool &$deliver, array &$sent) use ($now): array {
+    $db = PageStore::openDatabase('sqlite::memory:');
+    $accounts = new Accounts($db, $now, hashOptions: ['cost' => 4]);
+    foreach (['boss', 'deputy'] as $name) {
+        $accounts->addUser($name, 'admin', 'security-password-1');
+    }
+    $mail = new Mail('noreply@example.com', '合成の祭', static function (string $to, string $subject) use (&$deliver, &$sent): bool {
+        if ($deliver) {
+            $sent[] = $to . ' ' . words($subject);
+        }
+        return $deliver;
+    });
+    $notices = new Notices($db, $mail, '合成の祭', 'https://cms.example.com', 'Asia/Tokyo', $now);
+    $notices->manage('POST', '/api/notices/address', ['address' => 'boss@example.com'], ['name' => 'boss'], true, null, '');
+    foreach (['boss', 'deputy'] as $name) {
+        $db->prepare('INSERT OR REPLACE INTO user_mail (user, address, confirmed_at, login, review, changed_at) VALUES (?, ?, 1, 1, 1, 1)')->execute([$name, "{$name}@example.com"]);
+    }
+    $db->exec('DELETE FROM mail_notices');
+    $sent = [];
+    return [$db, $notices];
+};
+$oRow = static fn (PDO $db, string $topic = 'cron'): array => array_map('intval', $db->query("SELECT bad, told FROM security_notices WHERE topic = '{$topic}'")->fetch(PDO::FETCH_NUM) ?: []);
+// Low 1: the mail failing when cron stopped; working again later.
+$clock += 3_600_001;
+$deliver = false;
+$oSent = [];
+[$oDb, $oNotices] = $oSite($deliver, $oSent);
+$r = $oNotices->securityAlarms($stale);
+check($r === ['cron' => ['failed', 'failed']] && $oRow($oDb) === [1, 0], 'low 1: the mail failing for every admin: the turn is kept as not told: ' . json_encode([$r, $oRow($oDb)]));
+$deliver = true;
+$clock += 5 * 60_000;
+check($oNotices->securityAlarms($stale) === [] && $oSent === [], 'five minutes later: not tried again yet (at most once a quarter of an hour)');
+$clock += 10 * 60_000;
+$r = $oNotices->securityAlarms($stale);
+check($r === ['cron' => ['sent', 'sent']] && $oSent === ['boss@example.com 【合成の祭】セキュリティの確認が必要です：定期実行（cron）', 'deputy@example.com 【合成の祭】セキュリティの確認が必要です：定期実行（cron）'] && $oRow($oDb) === [1, 1], 'a quarter of an hour after the try: tried again, sent, told: ' . json_encode([$r, $oSent]));
+$oSent = [];
+$clock += 20 * 60_000;
+check($oNotices->securityAlarms($stale) === [] && $oSent === [], 'told: not again');
+// Low 2: cron coming and going fourteen times in an hour, ten notices an hour an admin: the last they
+// hear is the state now, once the hour lets it through.
+$clock += 3_600_001;
+$oSent = [];
+[$oDb, $oNotices] = $oSite($deliver, $oSent);
+$turns = [];
+for ($i = 0; $i < 14; $i++) {
+    $clock += 60_000;
+    $turns[] = implode(',', $oNotices->securityAlarms($i % 2 === 0 ? $stale : $cronOk)['cron'] ?? []);
+}
+$toBoss = array_values(array_filter($oSent, static fn (string $s): bool => str_starts_with($s, 'boss@')));
+check(count($toBoss) === 10 && str_ends_with($toBoss[9], '解消しました：定期実行（cron）') && $oRow($oDb) === [0, 1], 'fourteen turns: ten notices each, the last of them "solved", and the state now (good) is what they heard: ' . json_encode([$turns, $oRow($oDb)]));
+$clock += 60_000;
+$r = $oNotices->securityAlarms($stale);
+check($r === ['cron' => ['limit', 'limit']] && $oRow($oDb) === [1, 0], 'the fifteenth (bad) held back by the hour\'s limit: kept as not told: ' . json_encode([$r, $oRow($oDb)]));
+$oSent = [];
+$clock += 3_600_000;
+$r = $oNotices->securityAlarms($stale);
+check($r === ['cron' => ['sent', 'sent']] && ($oSent[0] ?? '') === 'boss@example.com 【合成の祭】セキュリティの確認が必要です：定期実行（cron）' && $oRow($oDb) === [1, 1], 'an hour later, still bad: the state now reaches them: ' . json_encode([$r, $oSent]));
+// A turn back before they heard of the turn: nothing owed (what they last heard is so again).
+$oSent = [];
+$deliver = false;
+$clock += 60_000;
+$oNotices->securityAlarms($cronOk);
+$deliver = true;
+$clock += 60_000;
+check($oNotices->securityAlarms($stale) === [] && $oSent === [] && $oRow($oDb) === [1, 1], '"solved" not handed to anyone, then bad again: nothing to tell (they last heard "bad")');
+// One request at a time sends, the told written once one was handed it: with the entry's Outbox,
+// another request meanwhile sends nothing; after the answer, told; all failing, owed.
+$clock += 3_600_001;
+$oSent = [];
+[$oDb, $oNotices] = $oSite($deliver, $oSent);
+$oLater = new Outbox();
+$oQueued = new Notices($oDb, new Mail('noreply@example.com', '合成の祭', static function (string $to) use (&$deliver, &$oSent): bool {
+    if ($deliver) {
+        $oSent[] = $to;
+    }
+    return $deliver;
+}), '合成の祭', 'https://cms.example.com', 'Asia/Tokyo', $now, outbox: $oLater);
+$r = $oQueued->securityAlarms($stale);
+$meanwhile = $oNotices->securityAlarms($stale);
+$rowBefore = $oRow($oDb);
+$oLater->run();
+check($r === ['cron' => ['queued', 'queued']] && $meanwhile === [] && $rowBefore === [1, 0] && count($oSent) === 2 && $oRow($oDb) === [1, 1], 'queued: another request meanwhile sends nothing; told once sent after the answer: ' . json_encode([$r, $meanwhile, $rowBefore, $oSent, $oRow($oDb)]));
+$deliver = false;
+$clock += 60_000;
+$oQueued->securityAlarms($cronOk);
+$oLater->run();
+check($oRow($oDb) === [0, 0], 'queued and failing for all: "solved" still owed');
+$deliver = true;
+$oSent = [];
+$clock += 15 * 60_000;
+$r1 = $oQueued->securityAlarms($cronOk);
+$r2 = $oNotices->securityAlarms($cronOk);
+$oLater->run();
+check($r1 === ['cron' => ['queued', 'queued']] && $r2 === [] && count($oSent) === 2 && $oRow($oDb) === [0, 1], 'tried again: two requests at once, one sends: ' . json_encode([$r1, $r2, $oSent]));
+$logged();
 
 // ------------------------------------------------- end
 
