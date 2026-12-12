@@ -19,8 +19,13 @@ export function seoTitleProblem(value) {
   return null;
 }
 
-/** The note under the field: what an empty one writes, else how many characters (the site's name is not added). */
-export function seoTitleHint(value) {
+/**
+ * The note under the field: what an empty one writes, else how many characters (the site's name is not
+ * added). `top`: a site's top page or a translation of it, whose tab shows the site's name alone
+ * (rendering.md §5.2; as posts-core's titleHint says it).
+ */
+export function seoTitleHint(value, { top = false } = {}) {
   const n = [...value].length;
-  return n === 0 ? '空のときは「ページのタイトル – サイトの名前」になります' : `${n} / ${SEO_TITLE_MAX} 文字（サイトの名前は付けません）`;
+  if (n > 0) return `${n} / ${SEO_TITLE_MAX} 文字（サイトの名前は付けません）`;
+  return top ? '空のときは「サイトの名前」になります' : '空のときは「ページのタイトル – サイトの名前」になります';
 }

@@ -3793,7 +3793,8 @@ function seoPanel(meta) {
     el('label', { className: 'term-check' }, box, '検索エンジンに表示しない'), boxNote, locked);
   const showHint = () => {
     const problem = seoTitleProblem(seoTitleValue(input.value));
-    hint.textContent = problem ?? seoTitleHint(seoTitleValue(input.value));
+    // A site's top page (and its translations) shows the site's name alone, as the toolbar's title says.
+    hint.textContent = problem ?? seoTitleHint(seoTitleValue(input.value), { top: siteMode && (pageId === 'top' || meta.of === 'top') });
     if (problem) input.setAttribute('aria-invalid', 'true');
     else input.removeAttribute('aria-invalid');
     return problem;

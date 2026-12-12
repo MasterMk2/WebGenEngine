@@ -27,4 +27,7 @@ test('refused as Api::seoTitleOk refuses it: over 120 characters, a character th
 test('the note under the field: what an empty one writes, and how many characters', () => {
   assert.equal(seoTitleHint(''), '空のときは「ページのタイトル – サイトの名前」になります');
   assert.equal(seoTitleHint('合成の祭について'), '8 / 120 文字（サイトの名前は付けません）');
+  // A site's top page, and its translations' (rendering.md §5.2): the site's name alone, as titleHint says.
+  assert.equal(seoTitleHint('', { top: true }), '空のときは「サイトの名前」になります');
+  assert.equal(seoTitleHint('合成', { top: true }), '2 / 120 文字（サイトの名前は付けません）');
 });
