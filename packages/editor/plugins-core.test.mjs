@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { afterWords, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, pagesLine, partsLine, ruleLine, rulesLines, rulesOffNote, RULES_PRIVACY, segmentsText, typesLine } from './plugins-core.mjs';
+import { adoptedText, adoptLines, adoptWrites, afterWords, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, pagesLine, partsLine, ruleLine, RULES_PRIVACY, rulesLines, rulesOffNote, segmentsText, typesLine } from './plugins-core.mjs';
 import { PRIVACY_NOTE } from './rules-core.mjs';
 
 test('a plugin that is off offers to be turned on with its rights', () => {
@@ -147,6 +147,35 @@ test('the check of a zip in lines: what it adds, what becomes of it, what stops,
   assert.ok(checkLines({ plugin: {}, after: 'on', offToo: [{ id: 'pb', name: 'B の部品' }] }).includes('名前が重なって止まっていたプラグイン「B の部品」は、無効になります。使うときは、一覧でもう一度有効にしてください。'));
   assert.deepEqual(checkLines({ plugin: { parts: [] }, after: 'off' }), [afterWords('off')]);
   assert.match(afterWords('on'), /有効のまま/);
+});
+
+test('v1\'s A5: what importing a zip into the site does, a line each, the zip\'s names apart', () => {
+  const res = {
+    exported: true,
+    parts: [{ name: 'card', label: 'カード', state: 'change' }, { name: 'badge', label: '名札', state: 'new' }, { name: 'old', label: '古い」は消えます（', state: 'conflict' }],
+    types: [{ id: 'stall', label: '出展', state: 'same' }, { id: 'owned', label: '持ち物', state: 'refused', why: 'plugin', plugin: { id: 'owner', name: '持ち主' } }],
+    rules: [{ id: 'tell', label: '通知', state: 'new' }, { id: 'keep', label: '控え', state: 'conflict' }],
+    refs: [{ type: 'visit', typeLabel: '来場', field: 'guest', to: 'guest' }],
+  };
+  const lines = adoptLines(res).map(segmentsText);
+  assert.deepEqual(lines, [
+    '共通パーツ「カード」の下書きを、zip の内容に置き換えます（公開はしません。公開中のページは、公開するまで変わりません）。',
+    '共通パーツ「名札」を下書きとして作成します（公開するまで、ページには置けません）。',
+    '共通パーツ「古い」は消えます（」：エクスポートしたあとにサイトで変更されているため、上書きしません。',
+    'データの種類「出展」：エクスポートしたときから変わっていないため、何もしません。',
+    'データの種類「持ち物」：有効なプラグイン「持ち主」が同じ名前を使っているため、インポートできません。',
+    'ルール「通知」を無効のまま追加します。動かすときは、「フォームのルール」の画面で有効にしてください。',
+    'ルール「控え」：サイトに同じ id のルールがあるため、上書きしません。',
+    'データの種類「来場」の項目「guest」の参照先を、インポートするデータの種類（このサイトのもの）にします。',
+  ]);
+  // What the zip wrote is a value of its own.
+  assert.deepEqual(adoptLines(res)[2].filter((s) => s.value).map((s) => s.text), ['古い」は消えます（']);
+  assert.equal(segmentsText(adoptLines({ exported: false, parts: [{ label: 'x', state: 'conflict' }] })[0]), '共通パーツ「x」：サイトに同じ名前のものがあり、エクスポートしたときの記録が無いため、上書きしません。');
+  assert.deepEqual(adoptLines({ parts: [], types: [] }), ['インポートするものはありません。']);
+  assert.equal(adoptWrites(res), true);
+  assert.equal(adoptWrites({ parts: [{ state: 'already' }], types: [{ state: 'same' }] }), false);
+  assert.equal(adoptedText({ taken: { types: { ok: true }, parts: { card: { ok: true } } } }), 'サイトにインポートしました。共通パーツは下書きです。「ページ一覧」の「共通パーツ」から確認して公開してください。');
+  assert.equal(adoptedText({ taken: { types: { ok: false, status: 409 }, parts: {} } }), 'サイトにインポートしました。次のものはインポートしませんでした：データの種類（ほかの画面で変更されたため）。もう一度選択してやり直してください。');
 });
 
 test('a plugin\'s rules, each in a line as declared: the form, the conditions, what is sent and what is copied (nocode-plugins.md §5.9)', () => {
