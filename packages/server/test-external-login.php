@@ -271,6 +271,9 @@ $bad = [
     'a negative maxAge' => ['maxAge' => -1] + $good,
     'a maxAge as a string' => ['maxAge' => '600'] + $good,
     'a role claim that is a registered claim' => ['roleClaim' => 'sub'] + $good,
+    'a role claim people change themselves (name)' => ['roleClaim' => 'name'] + $good,
+    'a role claim people change themselves (email)' => ['roleClaim' => 'email'] + $good,
+    'a role claim people change themselves (preferred_username)' => ['roleClaim' => 'preferred_username'] + $good,
     'roles to an unknown role' => ['roles' => ['boss' => 'owner']] + $good,
     'roles as a list' => ['roles' => ['admin']] + $good,
     'a label of 41 characters' => ['label' => str_repeat('あ', 41)] + $good,
@@ -320,7 +323,9 @@ check(Accounts::externalName('https://a', 's') !== Accounts::externalName('https
 $secondsOf = $seconds;
 $jar = [];
 /** A server on its own, as standalone-entry.php makes one, with sign-in at $p. */
-$serve = static function (FakeProvider $p, array $settings = [], bool $required = true, string $base = '', array $origins = ['https://cms.example.com'], ?Mail $mail = null) use ($now, $cheap, $tmp, $format, $renderer, $packages, $secretFile): array {
+// The sign-ins begun from one source are not limited here but where the limit itself is tried (part 8):
+// every request of a test comes from one source.
+$serve = static function (FakeProvider $p, array $settings = [], bool $required = true, string $base = '', array $origins = ['https://cms.example.com'], ?Mail $mail = null, int $perSource = 100_000) use ($now, $cheap, $tmp, $format, $renderer, $packages, $secretFile): array {
     $db = TestDb::open('sqlite::memory:');
     $accounts = new Accounts($db, $now, hashOptions: $cheap, source: '198.51.100.7');
     $audit = $tmp . '/audit-' . bin2hex(random_bytes(4)) . '.jsonl';
@@ -329,7 +334,7 @@ $serve = static function (FakeProvider $p, array $settings = [], bool $required 
     if (!is_array($s)) {
         throw new RuntimeException((string) $s);
     }
-    $external = new ExternalLogin($db, $s['config'], $s['secret'], $tmp . '/cache-' . bin2hex(random_bytes(4)) . '.json', $p->http(), $now);
+    $external = new ExternalLogin($db, $s['config'], $s['secret'], $tmp . '/cache-' . bin2hex(random_bytes(4)) . '.json', $p->http(), $now, beginsPerSource: $perSource);
     $notices = $mail === null ? null : new Notices($db, $mail, '合成の会', $origins[0], 'Asia/Tokyo', $now);
     $sa = new Standalone($accounts, $api, $db, $packages, $tmp . '/site', $origins, $audit, $now, copySamples: false, base: $base, secondFactorRequired: $required, notices: $notices, passkeys: new Passkeys($db, $accounts, $now), externalLogin: $external);
     return [$sa, $accounts, $db, $audit, $external, $notices];
@@ -600,9 +605,16 @@ check($sessionsOf($n9) === 0, 'disabled: its sessions end at once');
 check($location($headers) === '/editor/login.html#external=disabled' && $count() === $users + 1 && $db->query("SELECT role FROM users WHERE name = '{$n9}'")->fetchColumn() === 'writer', 'a disabled account cannot sign in at the provider, is not made again, and its role is not written');
 
 // An account of this site's own with the name made for it: never joined (§6).
-$accounts->addUser(Accounts::externalName('https://id.example.org', 'person-7'), 'writer', 'a-password-of-12');
+// (Made as an older version could: addUser no longer makes such a name.)
+$db->prepare("INSERT INTO users (name, password_hash, role, disabled, created_at, password_at) VALUES (?, ?, 'writer', 0, 1, 1)")->execute([Accounts::externalName('https://id.example.org', 'person-7'), password_hash('a-password-of-12', PASSWORD_DEFAULT, $cheap)]);
 [$status, $headers] = $signIn($sa, $p, 'p7', ['sub' => 'person-7', 'roles' => ['admin']]);
 check($location($headers) === '/editor/login.html#external=name-taken', 'a local account of the made name is not joined (name-taken)');
+
+// The names made for another provider's accounts are never this site's own (the review's low 4).
+check($accounts->addUser('ext-abcdefghijkl', 'writer', 'a-password-of-12')['reason'] === 'invalid-name' && $accounts->addUser('ext-x', 'writer', 'a-password-of-12')['reason'] === 'invalid-name', 'no account of this site\'s own is made with a name that starts ext-');
+$db0f = TestDb::open('sqlite::memory:');
+check((new Accounts($db0f, $now, hashOptions: $cheap))->addFirstAdmin('ext-boss', 'a-password-of-12')['reason'] === 'invalid-name', 'nor as the first admin');
+$db0f = null;
 
 // The same sub at another provider is another account; bound by issuer and sub only, never the name.
 $other = $accounts->openExternal('https://other.example', ['sub' => 'person-1', 'name' => '山田 花子', 'role' => 'admin']);
@@ -630,6 +642,12 @@ check(!isset($jar['writer1']['__Host-wge-session']) || $jar['writer1']['__Host-w
 [, , $body] = $req($sa, 'POST', '/api/account/reauth/external', ['next' => 'security.html'], 'writer1');
 [$status, $headers] = $req($sa, 'GET', '/api/login/external/callback?' . $p->authorize($body['url'], ['auth_time' => $seconds() - 600]), null, 'writer1');
 check($location($headers) === '/editor/security.html#reauth=stale', 'an auth_time before it was begun (not signed in again): stale');
+[, , $body] = $req($sa, 'POST', '/api/account/reauth/external', ['next' => 'security.html'], 'writer1');
+[$status, $headers] = $req($sa, 'GET', '/api/login/external/callback?' . $p->authorize($body['url'], ['auth_time' => $seconds() - 59]), null, 'writer1');
+check($location($headers) === '/editor/security.html#reauth=stale', 'a sign-in at the provider 59 seconds before it was begun is not one made for it (the review\'s low 5)');
+[, , $body] = $req($sa, 'POST', '/api/account/reauth/external', ['next' => 'security.html'], 'writer1');
+[$status, $headers] = $req($sa, 'GET', '/api/login/external/callback?' . $p->authorize($body['url'], ['auth_time' => $seconds() - 3]), null, 'writer1');
+check($location($headers) === '/editor/security.html#reauth=done', 'clocks a few seconds apart are taken');
 [, , $body] = $req($sa, 'POST', '/api/account/reauth/external', [], 'writer1');
 [$status, $headers] = $req($sa, 'GET', '/api/login/external/callback?' . $p->authorize($body['url'], ['sub' => 'person-2', 'auth_time' => $seconds()]), null, 'writer1');
 check($location($headers) === '/editor/home.html#reauth=other-person', 'confirmed as someone else: other-person');
@@ -646,12 +664,12 @@ check($location($headers) === '/editor/home.html#reauth=session', 'the session g
 // ------------------------------------------------- part 8: the limits (§4, §6.3)
 
 $p3 = new FakeProvider('https://id.example.org', 'wge', 's3cret:with&odd=chars', $seconds);
-[$sc, $accountsC, $dbC] = $serve($p3);
+[$sc, $accountsC, $dbC] = $serve($p3, perSource: ExternalLogin::BEGINS_PER_SOURCE);
 $statuses = [];
-for ($i = 0; $i < ExternalLogin::FLOWS_PER_SOURCE + 1; $i++) {
+for ($i = 0; $i < ExternalLogin::BEGINS_PER_SOURCE + 1; $i++) {
     $statuses[] = $req($sc, 'POST', '/api/login/external/begin', [], 'many')[0];
 }
-check(count(array_filter($statuses, static fn (int $s): bool => $s === 200)) === ExternalLogin::FLOWS_PER_SOURCE && end($statuses) === 429, '20 sign-ins begun from one source in 10 minutes, then 429');
+check(count(array_filter($statuses, static fn (int $s): bool => $s === 200)) === ExternalLogin::BEGINS_PER_SOURCE && end($statuses) === 429, '20 sign-ins begun from one source in 10 minutes, then 429');
 check(count(array_filter($p3->asked, static fn (string $a): bool => str_ends_with($a, 'openid-configuration'))) === 1, 'the discovery document asked once, then kept');
 $clock += ExternalLogin::FLOW_MS + 1;
 check($req($sc, 'POST', '/api/login/external/begin', [], 'many')[0] === 200, 'once the window is past, one begins again');
@@ -663,6 +681,49 @@ check($accountsC->signIn('someone', 'x')['reason'] === 'throttled', 'the source 
 [$status, $headers] = $signIn($sc, $p3, 'fine', ['sub' => 'person-3']);
 check($location($headers) === '/editor/home.html', 'another provider\'s sign-in goes through all the same');
 
+// A sign-in taken (its own way back, with a code made up) still counts (the review's medium 1): the
+// token endpoint is asked no more than the limit lets sign-ins begin.
+$pT = new FakeProvider('https://id.example.org', 'wge', 's3cret:with&odd=chars', $seconds);
+[$sT, , $dbT] = $serve($pT, perSource: ExternalLogin::BEGINS_PER_SOURCE);
+$begun = 0;
+for ($i = 0; $i < ExternalLogin::BEGINS_PER_SOURCE + 5; $i++) {
+    [$status, , $body] = $req($sT, 'POST', '/api/login/external/begin', [], 'loop');
+    if ($status !== 200) {
+        break;
+    }
+    $begun++;
+    parse_str((string) parse_url((string) $body['url'], PHP_URL_QUERY), $ql);
+    $req($sT, 'GET', '/api/login/external/callback?code=junk&state=' . $ql['state'], null, 'loop');
+}
+$posts = count(array_filter($pT->asked, static fn (string $a): bool => str_starts_with($a, 'POST ')));
+check($begun === ExternalLogin::BEGINS_PER_SOURCE && $posts === ExternalLogin::BEGINS_PER_SOURCE && $status === 429, "sign-ins begun and taken at once still count: {$begun} begun, {$posts} asked of the token endpoint, then 429");
+// Many sources filling what was a limit of all together (the review's medium 2): someone new still begins.
+$pM = new FakeProvider('https://id.example.org', 'wge', 's3cret:with&odd=chars', $seconds);
+[, , , , $extM] = $serve($pM, perSource: ExternalLogin::BEGINS_PER_SOURCE);
+for ($s = 1; $s <= 30; $s++) {
+    for ($i = 0; $i < ExternalLogin::BEGINS_PER_SOURCE; $i++) {
+        $extM->begin('login', 'https://cms.example.com', '', 'home.html', "203.0.113.{$s}");
+    }
+}
+check($extM->begin('login', 'https://cms.example.com', '', 'home.html', '198.51.100.99')['ok'] === true, '30 sources at their limit do not stop someone else beginning');
+// A provider down with no document kept: asked again no sooner than a minute (the review's low 1), each try counted.
+$pD = new FakeProvider('https://id.example.org', 'wge', 's3cret:with&odd=chars', $seconds);
+$pD->down = true;
+[$sD] = $serve($pD, perSource: ExternalLogin::BEGINS_PER_SOURCE);
+$downStatuses = [];
+for ($i = 0; $i < 5; $i++) {
+    $downStatuses[] = $req($sD, 'POST', '/api/login/external/begin', [], 'd')[0];
+}
+check($downStatuses === [502, 502, 502, 502, 502] && count($pD->asked) === 1, 'the provider down: 502, its document asked once in the minute (' . count($pD->asked) . ')');
+$clock += 61_000;
+$pD->down = false;
+check($req($sD, 'POST', '/api/login/external/begin', [], 'd')[0] === 200, 'a minute later it is asked again, and begins');
+for ($i = 0; $i < ExternalLogin::BEGINS_PER_SOURCE; $i++) {
+    $last = $req($sD, 'POST', '/api/login/external/begin', [], 'd')[0];
+}
+check($last === 429, 'the tries refused while it was down counted too');
+$sT = $dbT = $sD = $extM = null;
+
 // The provider down, or its discovery document not its own.
 $p3->down = true;
 [$status, , $body] = $req($sc, 'POST', '/api/login/external/begin', [], 'down');
@@ -671,15 +732,19 @@ $clock += 3_600_001;
 [$status, , $body] = $req($sc, 'POST', '/api/login/external/begin', [], 'down');
 check($status === 502 && $body['reason'] === 'provider', 'down once its document is old: 502 provider');
 $p3->down = false;
+$clock += 61_000;
 $p3->discovery['issuer'] = 'https://id.example.org/';
 [$status, , $body] = $req($sc, 'POST', '/api/login/external/begin', [], 'down');
 check($status === 502, 'a discovery document naming another issuer (even a "/" more) is refused');
+$clock += 61_000;
 $p3->discovery['issuer'] = 'https://id.example.org';
 $p3->discovery['token_endpoint'] = 'http://id.example.org/token';
 check($req($sc, 'POST', '/api/login/external/begin', [], 'down')[0] === 502, 'an http token endpoint is refused');
+$clock += 61_000;
 $p3->discovery['token_endpoint'] = 'https://id.example.org/token';
 $p3->discovery['code_challenge_methods_supported'] = ['plain'];
 check($req($sc, 'POST', '/api/login/external/begin', [], 'down')[0] === 502, 'a provider without PKCE S256 is refused');
+$clock += 61_000;
 $p3->discovery['code_challenge_methods_supported'] = ['S256'];
 check($req($sc, 'POST', '/api/login/external/begin', [], 'down')[0] === 200, 'put right, it begins');
 
@@ -721,7 +786,7 @@ $p6 = new FakeProvider('https://id.example.org', 'wge', 's3cret:with&odd=chars',
 [$status, $headers, $body] = $req($sf, 'POST', '/cms/api/login/external/begin', ['next' => 'account.html#passkeys'], 'f', [], 'example.com');
 parse_str((string) parse_url((string) $body['url'], PHP_URL_QUERY), $qf);
 $set = (string) ((array) ($headers['Set-Cookie'] ?? []))[0];
-check(($qf['redirect_uri'] ?? '') === 'https://example.com/cms/api/login/external/callback' && str_starts_with($set, '__Secure-wge-external=') && str_contains($set, 'Path=/cms/;'), 'in a folder: the callback under it, the binding\'s cookie __Secure- for the folder');
+check(($qf['redirect_uri'] ?? '') === 'https://example.com/cms/api/login/external/callback' && str_starts_with($set, '__Host-wge-external=') && str_contains($set, 'Path=/;'), 'in a folder: the callback under it; the binding\'s cookie __Host- all the same (no sibling subdomain plants one, the review\'s low 2)');
 [$status, $headers] = $req($sf, 'GET', '/cms/api/login/external/callback?' . $p6->authorize((string) $body['url']), null, 'f', [], 'example.com');
 check($location($headers) === '/cms/editor/account.html#passkeys' && isset($jar['f']['__Secure-wge-session']), 'and back to the folder\'s editor, signed in');
 [$status, , $body] = $req($sf, 'POST', '/cms/api/login/external/begin', ['next' => 'https://evil.example/'], 'f2', [], 'example.com');
@@ -741,7 +806,7 @@ check($status === 404 && $status2 === 404 && !isset($ping0['external']), 'a serv
 
 check(isset(Schema::TABLES['external_accounts']) && isset(Schema::TABLES['external_flows']), 'both tables are in MySQL\'s catalog');
 check(in_array('external_accounts', Backups::KEPT, true) && in_array('external_accounts', Backups::WITHHELD, true) && !in_array('external_accounts', Backups::NOT_COPIED, true), 'a restore keeps the accounts as they are; a backup taken out does not hold them (people)');
-check(in_array('external_flows', Backups::KEPT, true) && in_array('external_flows', Backups::NOT_COPIED, true) && in_array('external_flows', Backups::EXPORT_SKIPPED, true), 'the sign-ins in flight are neither copied nor put back');
+check(in_array('external_flows', Backups::KEPT, true) && in_array('external_flows', Backups::NOT_COPIED, true) && in_array('external_flows', Backups::EXPORT_SKIPPED, true) && in_array('external_begins', Backups::KEPT, true) && in_array('external_begins', Backups::NOT_COPIED, true) && in_array('external_begins', Backups::EXPORT_SKIPPED, true), 'the sign-ins in flight and their count are neither copied nor put back');
 check((SiteSource::TABLES['external_accounts'] ?? null) === 'left' && (SiteSource::TABLES['external_flows'] ?? null) === 'left','the site\'s source leaves them');
 
 $sa = $sb = $sc = $sd = $se = $sf = $sa0 = null;

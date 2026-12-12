@@ -211,7 +211,8 @@ final class Accounts
 
     public function addUser(string $name, string $role, string $password): array
     {
-        if (!self::validName($name)) {
+        // The names made for another provider's accounts are never this site's own (external-login.md §6).
+        if (!self::validName($name) || str_starts_with($name, self::EXTERNAL_PREFIX)) {
             return ['ok' => false, 'reason' => 'invalid-name'];
         }
         if (!isset(self::ROLES[$role])) {
@@ -233,7 +234,7 @@ final class Accounts
      */
     public function addFirstAdmin(string $name, string $password): array
     {
-        if (!self::validName($name)) {
+        if (!self::validName($name) || str_starts_with($name, self::EXTERNAL_PREFIX)) {
             return ['ok' => false, 'reason' => 'invalid-name'];
         }
         if (($problem = self::passwordProblem($password)) !== null) {

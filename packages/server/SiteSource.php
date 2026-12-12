@@ -57,6 +57,7 @@ final class SiteSource
         // Accounts of another provider, and the sign-ins at it in flight (external-login.md §4, §6).
         'external_accounts' => 'left',
         'external_flows' => 'left',
+        'external_begins' => 'left',
         // What admins approved (the plugins' rules they turned off too), what the server did.
         'plugin_state' => 'left',
         'plugin_rule_offs' => 'left',

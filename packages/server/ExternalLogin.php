@@ -16,9 +16,19 @@ final class ExternalLogin
 {
     /** A sign-in begun must come back within this (ms): its state, nonce and verifier are gone after. */
     public const FLOW_MS = 10 * 60_000;
-    /** Sign-ins begun within FLOW_MS from one source, and from all together, past which none begins (§4). */
-    public const FLOWS_PER_SOURCE = 20;
-    public const FLOWS_ALL = 500;
+    /**
+     * Sign-ins begun within FLOW_MS from one source, past which it begins none (§4): counted by the
+     * begins, kept the window whether the sign-in came back or not (the review's medium 1). None for
+     * all together: a limit of all would let a few sources stop everyone (medium 2).
+     */
+    public const BEGINS_PER_SOURCE = 20;
+    /** After the provider's discovery document could not be read, it is not asked again for this long (ms). */
+    private const FAILED_MS = 60_000;
+    /**
+     * Claims people may change themselves at many providers (OpenID Connect Core §5.1): never a role's
+     * (the review's low 3).
+     */
+    private const OWN_CLAIMS = ['name', 'given_name', 'family_name', 'middle_name', 'nickname', 'preferred_username', 'profile', 'picture', 'website', 'email', 'email_verified', 'gender', 'birthdate', 'zoneinfo', 'locale', 'phone_number', 'phone_number_verified', 'address', 'updated_at'];
     /** Cookies of the binding's name read from a request (a sibling subdomain may have planted some, §4). */
     public const BINDINGS = 4;
     /** The provider's discovery document and keys are kept this long (ms), §5.1 */
@@ -32,6 +42,8 @@ final class ExternalLogin
     private const MAX_TOKEN = 16_384;
     /** Clocks may differ by this many seconds (exp, iat, nbf, auth_time). */
     private const SKEW = 60;
+    /** and by this many, before it was begun, for confirming who one is (§7). */
+    private const REAUTH_SKEW = 5;
     /** The settings' keys (§2), the methods of signing an ID token may be checked with, and the defaults. */
     public const KEYS = ['issuer', 'clientId', 'clientSecretFile', 'label', 'idTokenAlg', 'scopes', 'requireAmr', 'maxAge', 'roleClaim', 'roles'];
     public const ALGS = ['ES256', 'RS256'];
@@ -63,6 +75,7 @@ final class ExternalLogin
         private readonly string $cacheFile,
         ?\Closure $http = null,
         ?\Closure $now = null,
+        private readonly int $beginsPerSource = self::BEGINS_PER_SOURCE,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
         $this->http = $http ?? self::fetch(...);
@@ -80,6 +93,13 @@ final class ExternalLogin
             device TEXT,
             created_at INTEGER NOT NULL
         )');
+        // The sign-ins begun, by where they came from, for the limit (§4): kept FLOW_MS.
+        $db->exec('CREATE TABLE IF NOT EXISTS external_begins (
+            id INTEGER PRIMARY KEY,
+            source TEXT NOT NULL,
+            at INTEGER NOT NULL
+        )');
+        $db->exec('CREATE INDEX IF NOT EXISTS external_begins_source ON external_begins (source, at)');
     }
 
     /** The secret is never shown (var_dump, print_r, an exception's trace of arguments). */
@@ -162,6 +182,9 @@ final class ExternalLogin
         if (!is_string($claim) || preg_match('/^[A-Za-z0-9_.:\/-]{1,128}$/D', $claim) !== 1 || in_array($claim, ['iss', 'aud', 'sub', 'exp', 'iat', 'nbf', 'nonce', 'azp', 'auth_time', 'amr', 'acr', 'jti'], true)) {
             return 'externalLogin.roleClaim must be the name of the ID token\'s claim the role is read from, such as "roles"';
         }
+        if (in_array($claim, self::OWN_CLAIMS, true)) {
+            return 'externalLogin.roleClaim must not be "' . $claim . '": people can change that claim themselves at many providers, and would choose their own role';
+        }
         $roles = $setting['roles'] ?? ['admin' => 'admin', 'editor' => 'editor', 'writer' => 'writer'];
         if (!is_array($roles) || $roles === [] || array_is_list($roles) || count($roles) > 50) {
             return 'externalLogin.roles must map the claim\'s values to roles, such as ["site-admin" => "admin", "site-editor" => "editor"]';
@@ -221,9 +244,20 @@ final class ExternalLogin
     {
         $now = ($this->now)();
         $this->run('DELETE FROM external_flows WHERE created_at <= ?', [$now - self::FLOW_MS]);
-        $mine = (int) $this->value('SELECT COUNT(*) FROM external_flows WHERE source = ?', [$source]);
-        $all = (int) $this->value('SELECT COUNT(*) FROM external_flows', []);
-        if ($mine >= self::FLOWS_PER_SOURCE || $all >= self::FLOWS_ALL) {
+        // Counted before anything is asked of the provider, and whatever comes of it.
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            $this->run('DELETE FROM external_begins WHERE at <= ?', [$now - self::FLOW_MS]);
+            $mine = (int) $this->value('SELECT COUNT(*) FROM external_begins WHERE source = ? AND at > ?', [$source, $now - self::FLOW_MS]);
+            if ($mine < $this->beginsPerSource) {
+                $this->run('INSERT INTO external_begins (source, at) VALUES (?, ?)', [$source, $now]);
+            }
+            $this->db->exec('COMMIT');
+        } catch (\Throwable $e) {
+            $this->db->exec('ROLLBACK');
+            throw $e;
+        }
+        if ($mine >= $this->beginsPerSource) {
             return ['ok' => false, 'reason' => 'throttled'];
         }
         $provider = $this->discovery();
@@ -443,7 +477,9 @@ final class ExternalLogin
             if (!self::isTime($authTime)) {
                 return $this->bad('the ID token has no auth_time');
             }
-            $fresh = $reauth ? $authTime + self::SKEW >= intdiv($flow['createdAt'], 1000) : $now - $authTime <= $this->config['maxAge'] + self::SKEW;
+            // Confirming who one is: signed in at the provider after it was begun, clocks a few seconds
+            // apart at most (a sign-in of the minute before is not one made for it; the review's low 5).
+            $fresh = $reauth ? $authTime + self::REAUTH_SKEW >= intdiv($flow['createdAt'], 1000) : $now - $authTime <= $this->config['maxAge'] + self::SKEW;
             if (!$fresh || $authTime - self::SKEW > $now) {
                 self::log('the ID token\'s auth_time is too old');
                 return ['reason' => 'stale'];
@@ -509,6 +545,21 @@ final class ExternalLogin
         if (is_array($cache['discovery'] ?? null) && $now - (int) ($cache['discoveryAt'] ?? 0) < self::CACHE_MS && $now >= (int) ($cache['discoveryAt'] ?? 0)) {
             return $cache['discovery'];
         }
+        // Failed a moment ago: not asked again yet (the review's low 1: a provider down would be asked at every begin).
+        $failed = (int) ($cache['failedAt'] ?? 0);
+        if ($now - $failed < self::FAILED_MS && $now >= $failed) {
+            return 'could not be read a moment ago (asked again a minute after)';
+        }
+        $problem = $this->fetchDiscovery($now, $cache);
+        if (is_string($problem)) {
+            $this->saveCache(['failedAt' => $now] + $this->cache());
+        }
+        return $problem;
+    }
+
+    /** @return array{authorization_endpoint: string, token_endpoint: string, jwks_uri: string}|string */
+    private function fetchDiscovery(int $now, array $cache): array|string
+    {
         $issuer = $this->config['issuer'];
         $answer = ($this->http)('GET', rtrim($issuer, '/') . '/.well-known/openid-configuration', ['Accept' => 'application/json'], null);
         if ($answer === null || $answer['status'] !== 200) {
@@ -714,7 +765,7 @@ final class ExternalLogin
      * @param array<string, string> $headers
      * @return array{status: int, body: string}|null
      */
-    public static function fetch(string $method, string $url, array $headers, ?string $body): ?array
+    public static function fetch(string $method, string $url, #[\SensitiveParameter] array $headers, #[\SensitiveParameter] ?string $body): ?array
     {
         $local = preg_match('#^http://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?/#', $url) === 1;
         if (!$local && !str_starts_with($url, 'https://')) {

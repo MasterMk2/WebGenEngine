@@ -54,6 +54,10 @@ final class Schema
         'external_flows' => [
             "CREATE TABLE IF NOT EXISTS external_flows ( state_hash TEXT PRIMARY KEY, binding_hash TEXT NOT NULL, nonce TEXT NOT NULL, verifier TEXT NOT NULL, purpose TEXT NOT NULL CHECK (purpose IN ('login', 'reauth')), session_hash TEXT, origin TEXT NOT NULL, base TEXT NOT NULL, next TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', device TEXT, created_at INTEGER NOT NULL )",
         ],
+        'external_begins' => [
+            'CREATE TABLE IF NOT EXISTS external_begins ( id INTEGER PRIMARY KEY, source TEXT NOT NULL, at INTEGER NOT NULL )',
+            'CREATE INDEX IF NOT EXISTS external_begins_source ON external_begins (source, at)',
+        ],
         // Api.php
         'page_lang' => [
             'CREATE TABLE IF NOT EXISTS page_lang ( id TEXT PRIMARY KEY REFERENCES pages(id), lang TEXT NOT NULL, "of" TEXT NOT NULL REFERENCES pages(id), based_on INTEGER )',

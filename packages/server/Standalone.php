@@ -1125,7 +1125,7 @@ final class Standalone
         if ($this->externalLogin === null) {
             return self::NOT_FOUND;
         }
-        $name = str_replace('-session', '-external', $this->cookie);
+        $name = self::bindingName($this->secure);
         $bindings = [];
         foreach (explode(';', $headers['cookie'] ?? '') as $part) {
             $pair = explode('=', trim($part), 2);
@@ -1177,9 +1177,17 @@ final class Standalone
     // The cookie a sign-in at the provider is bound to (§4): named and scoped as the session's, but
     // SameSite=Lax, since the provider sends the browser back from another site (a Strict cookie would
     // not come), and kept FLOW_MS. An empty value removes it.
+    // Always __Host- (Path=/) over https, the editor in a folder too: a sibling subdomain could plant a
+    // __Secure- one of its own value, and sign someone in as the planter (the review's low 2). The way
+    // back is under the folder, which Path=/ covers.
     private function bindingCookie(string $value): string
     {
-        return str_replace('-session', '-external', $this->cookie) . '=' . $value . '; Path=' . $this->base . '/; HttpOnly; SameSite=Lax' . ($this->secure ? '; Secure' : '') . '; Max-Age=' . ($value === '' ? 0 : intdiv(ExternalLogin::FLOW_MS, 1000));
+        return self::bindingName($this->secure) . '=' . $value . '; Path=/; HttpOnly; SameSite=Lax' . ($this->secure ? '; Secure' : '') . '; Max-Age=' . ($value === '' ? 0 : intdiv(ExternalLogin::FLOW_MS, 1000));
+    }
+
+    private static function bindingName(bool $secure): string
+    {
+        return $secure ? '__Host-wge-external' : 'wge-external';
     }
 
     // ------------------------------------------------------------ one's own second step and sessions (§10)
