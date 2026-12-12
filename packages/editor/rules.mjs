@@ -3,7 +3,7 @@
 // of rules.json is sent at each save with the hash read, so two people never write over each other.
 // What the site's visitors typed never comes here: the test's values are the admin's own.
 
-import { blankRule, checkRefs, checkRules, copyable, copyTargets, doWords, entryLimitsNote, hourNote, ifWords, MAX_ACTIONS, MAX_CONDITIONS, MAX_RULES, notCopyable, notifyWords, opsFor, pluginRuleRefused, pluginRuleSwitch, pluginRuleTurned, PRIVACY_NOTE, reasonWords, rulesFile, ruleId, runOf, takesValue, testWords, timeWords } from './rules-core.mjs';
+import { blankRule, checkRefs, checkRules, copyable, copyTargets, doWords, entryLimitsNote, hourNote, ifWords, MAX_ACTIONS, MAX_CONDITIONS, MAX_RULES, notCopyable, notifyWords, opsFor, picksChoice, pluginRuleRefused, pluginRuleSwitch, pluginRuleTurned, PRIVACY_NOTE, reasonWords, rulesFile, ruleId, runOf, takesValue, testWords, timeWords } from './rules-core.mjs';
 import { call, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -352,7 +352,7 @@ function renderIf() {
       const f = fields.find((x) => x.name === pick.value);
       const ops = opsFor(f?.type).map((o) => o.value);
       rows[j] = { field: pick.value, is: ops.includes(c.is) ? c.is : ops[0] };
-      if (takesValue(rows[j].is)) rows[j].value = f?.type === 'select' ? (f.options?.[0] ?? '') : '';
+      if (takesValue(rows[j].is)) rows[j].value = picksChoice(f, rows[j].is) ? (f.options?.[0] ?? '') : '';
       setRows(rows);
       renderIf();
     });
@@ -362,14 +362,15 @@ function renderIf() {
     op.value = c.is;
     op.addEventListener('change', () => {
       rows[j] = { field: c.field, is: op.value };
-      if (takesValue(op.value)) rows[j].value = c.value ?? (field?.type === 'select' ? (field.options?.[0] ?? '') : '');
+      // Picked from the choices with none yet (a comparison of another kind before): the first, not an empty one 「（選択肢にありません）」.
+      if (takesValue(op.value)) rows[j].value = picksChoice(field, op.value) && (c.value ?? '') === '' ? (field.options?.[0] ?? '') : (c.value ?? '');
       setRows(rows);
       renderIf();
     });
     let value = null;
     if (takesValue(c.is)) {
       const valueId = nextId('if-value');
-      if (field?.type === 'select' && c.is === 'equals') {
+      if (picksChoice(field, c.is)) {
         value = el('select', { id: valueId });
         for (const o of field.options ?? []) value.append(el('option', { value: o, textContent: o }));
         if (!(field.options ?? []).includes(c.value)) value.append(el('option', { value: c.value, textContent: `${c.value}（選択肢にありません）` }));

@@ -4,7 +4,10 @@
 
 /** The words for a field's kinds and the like, by attribute (editor.mjs's VALUES_OF). */
 export const FORM_VALUES = {
-  type: { text: '1 行', email: 'メールアドレス', tel: '電話番号', textarea: '複数行', select: '選択', checkbox: 'チェックボックス' },
+  type: {
+    text: '1 行', email: 'メールアドレス', tel: '電話番号', textarea: '複数行', select: '選択', checkbox: 'チェックボックス',
+    radio: 'ラジオボタン', checkboxes: 'チェックボックス（複数選択）', date: '日付', number: '数値（半角数字）',
+  },
   required: { true: '必須にする' },
   autocomplete: {
     name: '氏名', 'family-name': '姓', 'given-name': '名', organization: '会社・団体の名前', email: 'メールアドレス', tel: '電話番号',
@@ -49,14 +52,19 @@ export const FORM_TEMPLATES = {
   FieldTextarea: field('textarea', 'message', '内容'),
   FieldSelect: field('select', 'choice', '種類', { options: '選択肢 1|選択肢 2' }),
   FieldCheckbox: field('checkbox', 'agree', '個人情報の扱いに同意する', { required: 'true' }),
+  FieldRadio: field('radio', 'choice', '種類', { options: '選択肢 1|選択肢 2' }),
+  FieldCheckboxes: field('checkboxes', 'choices', '当てはまるもの', { options: '選択肢 1|選択肢 2' }),
+  FieldDate: field('date', 'date', '日付'),
+  FieldNumber: field('number', 'number', '数'),
   Submit: { type: 'Submit', props: {}, children: [{ type: 'text', value: '送信する' }] },
 };
 export const FORM_PRESET_NAMES = {
   ContactForm: 'お問い合わせフォーム', FieldText: '欄（1 行）', FieldEmail: '欄（メールアドレス）', FieldTel: '欄（電話番号）',
-  FieldTextarea: '欄（複数行）', FieldSelect: '欄（選択）', FieldCheckbox: '欄（チェック）', Submit: '送信ボタン',
+  FieldTextarea: '欄（複数行）', FieldSelect: '欄（選択）', FieldCheckbox: '欄（チェック）',
+  FieldRadio: '欄（ラジオボタン）', FieldCheckboxes: '欄（チェックボックス・複数選択）', FieldDate: '欄（日付）', FieldNumber: '欄（数値）', Submit: '送信ボタン',
 };
 /** The menu's group of a form's own blocks (shown in a form only: the schema's "parents"). */
-export const FORM_MENU = ['FieldText', 'FieldEmail', 'FieldTel', 'FieldTextarea', 'FieldSelect', 'FieldCheckbox', 'Submit'];
+export const FORM_MENU = ['FieldText', 'FieldEmail', 'FieldTel', 'FieldTextarea', 'FieldSelect', 'FieldRadio', 'FieldCheckbox', 'FieldCheckboxes', 'FieldDate', 'FieldNumber', 'Submit'];
 
 // ------------------------------------------------------------ names (forms.md §2.1)
 // A form's and a field's name (the source's "ident") is made here, so nobody types one: from what a
@@ -276,10 +284,15 @@ export function problemPath(doc, res) {
   return walk(doc, []);
 }
 
-/** Which attributes of a field the panel shows for its kind: choices for a select only, and no autocomplete for a check box. */
+/**
+ * Which attributes of a field the panel shows for its kind: choices for a select, radio buttons and a
+ * group of check boxes; the kind of autocomplete for words typed or chosen from a list only; no
+ * "required" for a group of check boxes (no browser checks "one at least" without a script, forms.md §2.2).
+ */
 export function fieldAttrShown(type, attr) {
-  if (attr === 'options') return type === 'select';
-  if (attr === 'autocomplete') return type !== 'checkbox';
+  if (attr === 'options') return type === 'select' || type === 'radio' || type === 'checkboxes';
+  if (attr === 'autocomplete') return ['text', 'email', 'tel', 'textarea', 'select'].includes(type);
+  if (attr === 'required') return type !== 'checkboxes';
   return true;
 }
 
