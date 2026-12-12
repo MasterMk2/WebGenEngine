@@ -53,9 +53,14 @@ final class Plugins
     private const HIDDEN = '/[\p{Cf}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}\x{180B}-\x{180D}\x{180F}\x{034F}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{17B4}\x{17B5}]/u';
     /** A script is a file in the plugin's own folder (no folders below it), run on the pages it is for. */
     private const SCRIPT_FILE = '/^[a-z0-9][a-z0-9_-]{0,63}\.js$/D';
-    /** Which pages a script goes in: those with a list of data, those with a menu that folds (plugins.md §8). */
-    private const SCRIPT_ON = ['collection', 'nav'];
+    /**
+     * Which pages a script goes in: those with a list of data, those with a menu that folds (plugins.md §8),
+     * all the site's pages (§8.6; asking viewer-script-all-pages besides).
+     */
+    private const SCRIPT_ON = ['collection', 'nav', 'all'];
     private const MAX_SCRIPTS = 5;
+    /** The scripts a page may load at most (Renderer's MAX_SCRIPTS): the plugins on together, never more (§8.6). */
+    public const MAX_PAGE_SCRIPTS = 10;
     private const MAX_SCRIPT_BYTES = 262_144;
 
     /** A part's definition: a .wge file in the plugin's own folder (nocode-plugins.md §4.2). */
@@ -79,6 +84,9 @@ final class Plugins
     public const RIGHTS = [
         'data-types' => '独自のデータの種類を追加し、画面でデータを 1 件ずつ入力して公開できるようにします。データの種類を追加するだけで、ほかのデータは読みません',
         'viewer-script' => 'サイトを見る人のブラウザで、このプラグインのスクリプトを動かします。スクリプトはそのページの内容を読み書きでき、ログインしている人が公開ページを開いたときにも動きます。読み込めるのは、このプラグインのファイルだけです',
+        // A script on every page (plugins.md §8.6): asked besides viewer-script, so that a version going
+        // from some pages to all of them is approved again (changed).
+        'viewer-script-all-pages' => 'このプラグインのスクリプトを、サイトのすべてのページ（ブログの記事・一覧を含みます。フォームを送信したあとのページは除きます）で動かします。お問い合わせフォームのあるページでは、入力中の内容も読めます。すべてのページにスクリプトの読み込み元の決まりが入るため、Google タグ マネージャーのカスタム HTML タグなど、ほかの場所から読み込むスクリプトはサイト全体で動かなくなります',
         'parts' => 'ページに置ける共通パーツを追加します。共通パーツはこのサイトの部品（見出し・文章・ボタン・画像など）を組み合わせたもので、スクリプトは含みません。共通パーツが使う画像は、サイトの画像に追加されます。ほかのサイトの画像や埋め込みを表示したり、ほかのサイトへリンクしたりすることがあります',
         // The rules (nocode-plugins.md §5.9): they attach to the site's forms by their names, as a site's own rule does.
         'rule-mail' => 'このサイトのフォームが送信されたとき、ルールの条件に合えば、管理者が決めた宛先（お問い合わせの通知の設定の宛先）にメールで知らせます。宛先はプラグインでは決められません。件名と、含める欄はプラグインが決め、その送信では組み込みの通知の代わりになります（1 回の送信でメールは 1 通まで。サイトのルールが先です）。お問い合わせのメール通知がオフでも送信します。内容を含めるかは通知の設定に従います',
@@ -695,7 +703,9 @@ final class Plugins
         // The rights must be exactly what the plugin uses: approving them is approving all it does. A
         // rule that tells by e-mail needs rule-mail, one that makes a draft rule-entries (§4.2).
         $actions = array_merge([], ...array_map(static fn (array $r): array => array_column($r['do'], 'action'), array_key_exists('rules', $m) ? $m['rules'] : []));
-        $needs = array_merge(array_key_exists('types', $m) ? ['data-types'] : [], array_key_exists('scripts', $m) ? ['viewer-script'] : [], array_key_exists('parts', $m) ? ['parts'] : [],
+        // A script on every page asks viewer-script-all-pages besides (§8.6).
+        $everywhere = array_key_exists('scripts', $m) && in_array('all', array_column($m['scripts'], 'on'), true);
+        $needs = array_merge(array_key_exists('types', $m) ? ['data-types'] : [], array_key_exists('scripts', $m) ? ['viewer-script'] : [], $everywhere ? ['viewer-script-all-pages'] : [], array_key_exists('parts', $m) ? ['parts'] : [],
             array_values(array_unique(array_map(static fn (string $a): string => self::RULE_RIGHTS[$a], $actions))));
         foreach ($needs as $right) {
             if (!in_array($right, $asked, true)) {
