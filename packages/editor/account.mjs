@@ -49,6 +49,15 @@ $('enroll-name').value = me.name;
 $('passkey-user').value = me.name;
 $('enroll-note').hidden = !enrolling;
 $('list-link').hidden = enrolling;
+// Another provider's account has no password, second step or passkeys here (external-login.md §6, §8).
+if (me.external === true) {
+  for (const id of ['password-form', 'second-factor', 'passkeys']) $(id).hidden = true;
+  $('external-note').hidden = false;
+  $('external-who').textContent = me.display ? words('account.external.display', { display: me.display, name: me.name }) : me.name;
+  // Its password is the provider's, and who one is is confirmed there (§7).
+  $('sessions-hint').textContent = words('account.external.sessions-hint');
+  $('mail-address-hint').textContent = words('account.external.mail-hint');
+}
 if (location.hash === '#second-factor') $('second-factor').scrollIntoView();
 // One's passkeys as last listed: the password's and the second step's forms say what becomes of them.
 let myPasskeys = [];
@@ -61,6 +70,10 @@ async function load() {
   const res = await send('/account', undefined, load);
   if (!res.ok) {
     status('second-factor-status', said(res, words('account.load-failed')), 'error');
+    return;
+  }
+  if (me.external === true) {
+    showSessions(res.sessions);
     return;
   }
   state = res.secondFactor;
@@ -530,6 +543,8 @@ async function weighty(path, body) {
 }
 
 function reauth(refusal) {
+  // Another provider's account confirms who it is there (external-login.md §7): this page is left.
+  if (me.external === true) return import('./external.mjs').then((m) => m.reauthAtProvider(call, said));
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
     d.className = 'signin-dialog';
@@ -608,8 +623,13 @@ function userRow(user) {
   name.textContent = user.name;
   const state = document.createElement('span');
   state.className = 'post-meta';
-  const facts = [words(WHO[self ? 'self' : user.disabled ? 'off' : 'on']), user.secondFactor ? words('account.users.sf-on') : words('account.users.sf-off')];
-  if (user.passkeys) facts.push(words('account.users.passkeys', { count: user.passkeys }));
+  // Another provider's account (external-login.md §6): that, and its display name; else the second step and the passkeys.
+  const facts = [words(WHO[self ? 'self' : user.disabled ? 'off' : 'on'])];
+  if (user.external) facts.push(user.display ? words('account.users.external-named', { display: user.display }) : words('account.users.external'));
+  else {
+    facts.push(user.secondFactor ? words('account.users.sf-on') : words('account.users.sf-off'));
+    if (user.passkeys) facts.push(words('account.users.passkeys', { count: user.passkeys }));
+  }
   state.textContent = facts.join(words('account.users.separator'));
   const head = document.createElement('span');
   head.className = 'post-side';
@@ -626,8 +646,14 @@ function userRow(user) {
     else user.role = role.value;
     status('users-status', res.ok ? words('account.users.role-set', { name: user.name, role: ROLE_NAMES[user.role] }) : said(res, words('account.users.role-failed')), res.ok ? 'ok' : 'error');
   });
+  // Another provider's account takes its role from there at every sign-in, and has no password here:
+  // only disabled and enabled again (external-login.md §6).
+  if (user.external) {
+    role.disabled = true;
+    role.title = words('account.users.external-role');
+  }
   side.append(role);
-  if (!self) {
+  if (!self && !user.external) {
     const password = Object.assign(document.createElement('input'), { type: 'password', autocomplete: 'new-password', placeholder: words('account.pw.new'), minLength: 12 });
     password.setAttribute('aria-label', words('account.users.password-of', { name: user.name }));
     const reset = Object.assign(document.createElement('button'), { type: 'button', textContent: words('account.users.reset') });
@@ -665,6 +691,17 @@ function userRow(user) {
       if (!user.disabled && !window.confirm(user.passkeys ? words('account.users.disable-ask-passkeys', { name: user.name }) : words('account.users.disable-ask', { name: user.name }))) return;
       const res = await send(`/users/${user.name}/disabled`, { disabled: !user.disabled });
       status('users-status', res.ok ? (user.disabled ? words('account.users.enabled-done', { name: user.name }) : words('account.users.disabled-done', { name: user.name })) : said(res, words('account.users.change-failed')), res.ok ? 'ok' : 'error');
+      if (res.ok) await listUsers();
+    });
+    side.append(toggle);
+  }
+  if (!self && user.external) {
+    const toggle = Object.assign(document.createElement('button'), { type: 'button', textContent: user.disabled ? words('account.users.enable') : words('account.users.disable'), className: user.disabled ? '' : 'danger' });
+    toggle.addEventListener('click', async () => {
+      const who = user.display || user.name;
+      if (!user.disabled && !window.confirm(words('account.users.disable-ask-external', { name: who }))) return;
+      const res = await send(`/users/${user.name}/disabled`, { disabled: !user.disabled });
+      status('users-status', res.ok ? (user.disabled ? words('account.users.enabled-done', { name: who }) : words('account.users.disabled-done', { name: who })) : said(res, words('account.users.change-failed')), res.ok ? 'ok' : 'error');
       if (res.ok) await listUsers();
     });
     side.append(toggle);

@@ -37,7 +37,7 @@ const SIDES = {
  * page's e-mail notices: stage 3, §9).
  */
 const MOVED = {
-  editor: ['account.html', 'account.mjs', 'admin-nav.mjs', 'login.html', 'login.mjs', 'nav-core.mjs', 'passkey.mjs', 'reauth.mjs', 'session.mjs', 'setup.html', 'setup.mjs', 'words-boot.js', 'words.mjs'],
+  editor: ['account.html', 'account.mjs', 'admin-nav.mjs', 'external-core.mjs', 'external.mjs', 'login.html', 'login.mjs', 'nav-core.mjs', 'passkey.mjs', 'reauth.mjs', 'session.mjs', 'setup.html', 'setup.mjs', 'words-boot.js', 'words.mjs'],
   server: ['Accounts.php', 'Words.php'],
 };
 const NOT_YET = { 'account.html': ['mail-notices'] };
@@ -158,7 +158,9 @@ for (const [side, { tables: root }] of Object.entries(SIDES)) {
         assert.ok(value !== '' || key.endsWith('separator'), `${key}: not empty`);
         assert.deepEqual(placesOf(value), placesOf(ja[key]), `${key}: the same {name}s`);
       } else {
+        assert.ok(value !== null && !Array.isArray(value), `${key}: a string, or { one, other }`);
         assert.deepEqual(Object.keys(value).sort(), ['one', 'other'], `${key}: a form for one, one for the others`);
+        assert.ok(typeof value.one === 'string' && typeof value.other === 'string', `${key}: each form is text`);
         assert.ok(placesOf(ja[key]).includes('count'), `${key}: its number is {count}`);
         assert.deepEqual(placesOf(value.other), placesOf(ja[key]), `${key}: other has the same {name}s`);
         assert.ok(placesOf(value.one).every((p) => placesOf(ja[key]).includes(p)), `${key}: one has no {name} of its own`);
@@ -175,8 +177,10 @@ for (const [side, { tables: root }] of Object.entries(SIDES)) {
 
 test('server: a refusal\'s words end a sentence in each language (the screens put theirs after them)', () => {
   const t = tablesOf(SIDES.server.tables);
-  for (const [key, value] of Object.entries(flat(t.ja))) assert.ok(value.endsWith('。'), `${key} ends with 「。」`);
-  for (const [key, value] of Object.entries(flat(t.en))) assert.ok(/[.]$/.test(value), `${key} ends with "."`);
+  // A button's words (…-label) are not a sentence.
+  const sentences = (table) => Object.entries(flat(table)).filter(([key]) => !key.endsWith('-label'));
+  for (const [key, value] of sentences(t.ja)) assert.ok(value.endsWith('。'), `${key} ends with 「。」`);
+  for (const [key, value] of sentences(t.en)) assert.ok(/[.]$/.test(value), `${key} ends with "."`);
 });
 
 // ------------------------------------------------------------ the code's keys
@@ -376,6 +380,37 @@ test('a word: filled once, its form for a number, Japanese where English lacks i
   assert.equal(en.endSentence('Done.'), 'Done.');
   assert.equal(ja.endSentence('終わり'), '終わり。');
   assert.equal(ja.endSentence('終わり。'), '終わり。');
+});
+
+test('a table cannot reach past its own words: no __proto__, nor a form for a number that is not text', async () => {
+  const odd = {
+    ja: { 'demo.json': { 'demo.hello': 'こんにちは。' }, 'trap.json': JSON.parse('{"__proto__": {"demo.ghost": "ghost", "demo.hello": "replaced"}}') },
+    en: { 'demo.json': { 'demo.count': { one: 1, other: 2 }, 'demo.list': ['a', 'b'], 'demo.half': { one: 'one passkey', other: 3 } } },
+  };
+  const en = await wordsWith('en', odd);
+  assert.equal(en.words('demo.ghost'), 'demo.ghost', 'a table\'s __proto__ gives no word');
+  assert.equal(en.words('demo.hello'), 'こんにちは。', 'nor replaces one');
+  assert.equal(en.words('toString'), 'toString', 'nor does what every object has');
+  assert.equal(en.words('demo.count', { count: 2 }), '', 'a form that is not text is nothing, as in PHP');
+  assert.equal(en.words('demo.count', { count: 1 }), '');
+  assert.equal(en.words('demo.list'), '', 'a list is no form either');
+  assert.equal(en.words('demo.half', { count: 1 }), 'one passkey');
+  assert.equal(en.words('demo.half', { count: 5 }), '');
+  assert.deepEqual(en.wordsParts('demo.count', { count: 2 }), []);
+});
+
+test('applyWords puts words into text, the parts and the attributes people read, and into nothing else', async () => {
+  const en = await wordsWith('en', DEMO);
+  const asked = [];
+  const root = { querySelectorAll: (selector) => (asked.push(selector), []) };
+  const saved = globalThis.document;
+  globalThis.document = { documentElement: { lang: '', classList: { remove() {} } } };
+  try {
+    en.applyWords(root);
+  } finally {
+    globalThis.document = saved;
+  }
+  assert.deepEqual(asked, ['[data-words]', '[data-words-parts]', '[data-words-title]', '[data-words-placeholder]', '[data-words-aria-label]', '[data-words-alt]']);
 });
 
 test('a word in parts: its text as strings, each {name} as the element given; the table never makes one', async () => {

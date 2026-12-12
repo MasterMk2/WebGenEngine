@@ -191,5 +191,15 @@
   "account.users.disabled-done": "Disabled {name}.",
   "account.users.change-failed": "Could not change it.",
   "account.users.add-failed": "Could not add the user.",
-  "account.users.added": "Added {name} as {role}. Give them the initial password directly."
+  "account.users.added": "Added {name} as {role}. Give them the initial password directly.",
+  "account.users.external": "External account",
+  "account.users.external-named": "External account ({display})",
+  "account.users.external-role": "The role is decided on the external account's side, and taken in at each sign-in.",
+  "account.users.disable-ask-external": "Disable {name}?\nTheir signed-in screens stop working at once, and signing in with the external account no longer lets them in.",
+  "account.external.title": "External account",
+  "account.external.who": "You are signed in as {who} with an external account.",
+  "account.external.display": "{display} ({name})",
+  "account.external.hint": "The password, two-step verification, passkeys and role are managed on the external account's side. Before a weighty change, you also confirm it's you by signing in again with the external account.",
+  "account.external.sessions-hint": "If you see a device you do not recognize, sign it out, then change the password of your external account.",
+  "account.external.mail-hint": "A verification code is sent to the address you enter. Once you enter the code from the e-mail, notices are sent to that address. Before sending, you confirm it's you by signing in again with your external account."
 }

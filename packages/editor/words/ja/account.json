@@ -152,5 +152,15 @@
   "account.users.disabled-done": "{name} を無効にしました。",
   "account.users.change-failed": "変更できませんでした。",
   "account.users.add-failed": "追加できませんでした。",
-  "account.users.added": "{name} を{role}として追加しました。初期パスワードは本人に直接伝えてください。"
+  "account.users.added": "{name} を{role}として追加しました。初期パスワードは本人に直接伝えてください。",
+  "account.users.external": "外部のアカウント",
+  "account.users.external-named": "外部のアカウント（{display}）",
+  "account.users.external-role": "役割は外部のアカウントの側で決まり、ログインのたびに反映されます。",
+  "account.users.disable-ask-external": "{name} を無効にしますか？\nログイン中の画面もすぐに使えなくなり、外部のアカウントでログインしても入れなくなります。",
+  "account.external.title": "外部のアカウント",
+  "account.external.who": "{who} として、外部のアカウントでログインしています。",
+  "account.external.display": "{display}（{name}）",
+  "account.external.hint": "パスワード・2 段階認証・パスキー・役割は、外部のアカウントの側で管理します。重い操作の前の本人確認も、外部のアカウントでもう一度ログインして行います。",
+  "account.external.sessions-hint": "心当たりのない端末があれば、その端末をログアウトしてから、外部のアカウントのパスワードを変更してください。",
+  "account.external.mail-hint": "入力したアドレスに、メールアドレスの確認コードを送信します。メールに届いた確認コードを入力すると、そのアドレスに通知が届くようになります。送信の前に、外部のアカウントでもう一度ログインして本人確認します。"
 }

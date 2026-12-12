@@ -13,5 +13,9 @@
   "login.done": "ログインしました",
   "login.unreachable": "サーバーに接続できません。しばらくしてから開き直してください。",
   "login.setup": "まだ管理者がいません。 {link}",
-  "login.setup.link": "最初の管理者を作成"
+  "login.setup.link": "最初の管理者を作成",
+  "login.external": "外部のアカウントでログイン",
+  "login.local": "このサイトのアカウントでログイン",
+  "login.external.going": "外部のアカウントのログイン画面に移動します…",
+  "login.external.failed": "外部のアカウントでのログインを始められませんでした。もう一度試してください。"
 }

@@ -18,6 +18,13 @@
   <h1 class="sr-only" data-words="account.name">アカウント</h1>
   <p class="enroll-note" id="enroll-note" role="alert" hidden data-words="account.enroll-note">このサイトでは、ログインに 2 段階認証が必須です。下の「2 段階認証」を設定すると、編集画面を使えるようになります。</p>
 
+  <!-- Another provider's account (docs/design/external-login.md §8): its password, second step and passkeys are there. -->
+  <section class="new-post account-section" id="external-note" aria-labelledby="external-note-title" hidden>
+    <h2 id="external-note-title" data-words="account.external.title">外部のアカウント</h2>
+    <p data-words-parts="account.external.who"><span id="external-who" data-words-slot="who"></span> として、外部のアカウントでログインしています。</p>
+    <p class="posts-hint" data-words="account.external.hint">パスワード・2 段階認証・パスキー・役割は、外部のアカウントの側で管理します。重い操作の前の本人確認も、外部のアカウントでもう一度ログインして行います。</p>
+  </section>
+
   <!-- The second step of signing in (docs/design/standalone.md §10). -->
   <section class="new-post account-section" id="second-factor" aria-labelledby="second-factor-title">
     <h2 id="second-factor-title" data-words="account.sf.title">2 段階認証</h2>
@@ -151,7 +158,7 @@
     <div class="account-actions">
       <button type="button" class="danger" id="sessions-end-others" hidden data-words="account.sessions.end-others">ほかの端末をすべてログアウト</button>
     </div>
-    <p class="posts-hint" data-words="account.sessions.hint">心当たりのない端末があれば、その端末をログアウトしてから、パスワードを変更してください。</p>
+    <p class="posts-hint" id="sessions-hint" data-words="account.sessions.hint">心当たりのない端末があれば、その端末をログアウトしてから、パスワードを変更してください。</p>
     <p class="posts-status" id="sessions-status" role="status" aria-live="polite"></p>
   </section>
 
