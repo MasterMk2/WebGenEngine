@@ -2103,6 +2103,15 @@ $a['req']('POST', '/api/pages/part-draft-only/load', ['initialSource' => "<Text>
 check($a['req']('GET', '/api/plugin-files', null, 'editor')[0] === 403 && $a['req']('POST', '/api/plugin-files/export', ['id' => 'x'], 'editor')[0] === 403, 'an editor neither sees nor takes an export');
 [$status, $info] = $a['req']('GET', '/api/plugin-files');
 check($status === 200 && ($info['adds'] ?? null) === true && array_column($info['parts'] ?? [], 'published', 'name') === ['draft-only' => false, 'staff-card' => true] && ($info['types'] ?? null) === [['id' => 'stall', 'label' => '出展']], 'an admin sees the parts (published or not) and the types an export may take: ' . json_encode($info, JSON_UNESCAPED_UNICODE));
+// A published part with a draft not published (the review of #233, information 3): the export takes
+// the published one, so the screen asks for the draft to be published first. Said for each part.
+check(array_column($info['parts'] ?? [], 'changed', 'name') === ['draft-only' => false, 'staff-card' => false], 'nothing changed since publishing: said so for each part: ' . json_encode(array_column($info['parts'] ?? [], 'changed', 'name')));
+$a['req']('POST', '/api/pages/part-staff-card/draft', ['source' => str_replace('役割', '担当', $pzCard), 'baseRevision' => 0]);
+[, $changedInfo] = $a['req']('GET', '/api/plugin-files');
+check(array_column($changedInfo['parts'] ?? [], 'changed', 'name') === ['draft-only' => false, 'staff-card' => true], 'a draft not published: the part says it has changes not published: ' . json_encode(array_column($changedInfo['parts'] ?? [], 'changed', 'name')));
+$a['req']('POST', '/api/pages/part-staff-card/draft', ['source' => $pzCard, 'baseRevision' => 1]);
+[, $changedInfo] = $a['req']('GET', '/api/plugin-files');
+check((array_column($changedInfo['parts'] ?? [], 'changed', 'name')['staff-card'] ?? null) === false, 'the draft back as published: no changes');
 check(($a['req']('POST', '/api/plugin-files/export', ['id' => 'staff', 'name' => 'x', 'parts' => ['draft-only']])[1]['reason'] ?? null) === 'part', 'a part never published is not taken out');
 check(($a['req']('POST', '/api/plugin-files/export', ['id' => 'nav-menu', 'name' => 'x', 'parts' => ['staff-card']])[1]['problem']['key'] ?? null) === 'id', 'nor under the id of a plugin of WGE\'s own');
 check(($a['req']('POST', '/api/plugin-files/export', ['id' => 'staff', 'name' => 'x'])[1]['reason'] ?? null) === 'invalid', 'nor nothing');

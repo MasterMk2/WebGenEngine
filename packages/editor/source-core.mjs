@@ -106,7 +106,7 @@ function newWords(item) {
   return notes.join('。');
 }
 
-const META = { title: 'タイトル', description: '説明', date: '日付', path: 'アドレス', featured: 'アイキャッチ画像' };
+const META = { title: 'タイトル', description: '説明', date: '日付', path: 'アドレス', featured: 'アイキャッチ画像', seoTitle: '検索結果のタイトル', noindex: '検索エンジンに表示しない' };
 
 /** The titles and such the manifest says otherwise than the site: never put back. */
 export function metaWords(keys) {
