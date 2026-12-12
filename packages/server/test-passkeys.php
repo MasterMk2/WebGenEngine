@@ -1065,7 +1065,11 @@ $req($sa, $host, 'POST', '/api/login', ['name' => 'only', 'password' => 'only-pa
 $reauth('only');
 $onlyKey = new TestAuthenticator(-7);
 $register('only', $onlyKey, '鍵');
-$written = static fn (): int => (int) $fdb->query('SELECT total_changes()')->fetchColumn();
+// What was written: SQLite counts it (total_changes()); MySQL has no such count, so every table's
+// rows are read (the ledger's tables, through the layer) and their fingerprint compared.
+$written = TestDb::onMysql()
+    ? static fn (): string => hash('sha256', json_encode(array_map(static fn (string $table): array => $fdb->query('SELECT * FROM ' . $table)->fetchAll(PDO::FETCH_NUM), $fdb->query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN)), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE))
+    : static fn (): int => (int) $fdb->query('SELECT total_changes()')->fetchColumn();
 $rows = static fn (): int => (int) $fdb->query('SELECT COUNT(*) FROM passkey_challenges')->fetchColumn();
 [$changes, $kept] = [$written(), $rows()];
 for ($i = 0; $i < 300; $i++) {
