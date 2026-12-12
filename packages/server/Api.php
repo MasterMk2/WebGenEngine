@@ -12,6 +12,7 @@ namespace WebGenEngine\Server;
 use PDO;
 use WebGenEngine\Source\Document;
 use WebGenEngine\Source\EditError;
+use WebGenEngine\Source\HtmlSanitizer;
 use WebGenEngine\Source\Node;
 use WebGenEngine\Source\PartError;
 use WebGenEngine\Source\Parts;
@@ -212,6 +213,12 @@ final class Api
          * ping into the server's error (operations.md §3.2). Null: done before the answer, as before.
          */
         private readonly ?Outbox $outbox = null,
+        /**
+         * Raw HTML of admins (rendering.md §7.23): the operator allowed it, where the site is apart from
+         * the editor's origin (the entry says so). With a site of pages only; false: every Html is
+         * sanitized, as before.
+         */
+        private readonly bool $rawHtml = false,
     ) {
         // A translation's language, its original and the original's version it was last published
         // from (i18n.md §2). Made only for a site with languages, so other databases stay as they were.
@@ -506,6 +513,138 @@ final class Api
     private function isUserPart(string $pageId): bool
     {
         return $this->takesParts() && Site::isUserPart($pageId);
+    }
+
+    // ------------------------------------------------------------ raw HTML of admins (rendering.md §7.23)
+
+    /** Why an Html's content is not trusted, by rawProblem()'s code, in the admin's words. */
+    private const RAW_PROBLEMS = [
+        'tag' => 'タグや属性の途中で終わっています。タグを閉じてください',
+        'comment' => 'コメント（<!-- -->）が閉じていません',
+        'raw-text' => 'script・style・iframe・textarea などが閉じていません。閉じタグを書いてください',
+        'script-comment' => 'script の中に <!-- があります。取り除いてください',
+        'plaintext' => 'plaintext は使えません',
+        'foreign' => 'svg と math は使えません。画像として置いてください',
+        'select' => 'select は使えません',
+        'template' => 'template は使えません',
+    ];
+
+    /** Raw HTML is on: the operator allowed it (rawHtml), and there is a site of pages. */
+    private function rawHtmlOn(): bool
+    {
+        return $this->rawHtml && $this->site !== null;
+    }
+
+    /** Whether a page's Html may go out as written: a page or a post of the site, never a part, a layout, a header or footer. */
+    private function rawHtmlFor(string $pageId): bool
+    {
+        return $this->rawHtmlOn() && !$this->isPart($pageId);
+    }
+
+    private function rawHtmlTable(): void
+    {
+        $this->db->exec('CREATE TABLE IF NOT EXISTS raw_html (
+            page TEXT NOT NULL,
+            hash TEXT NOT NULL,
+            content TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            at INTEGER NOT NULL,
+            PRIMARY KEY (page, hash)
+        )');
+    }
+
+    /**
+     * The contents an admin trusted for $pageId (oldest first): each a row whose content is its hash's.
+     *
+     * @return list<string>
+     */
+    private function rawTrusted(string $pageId): array
+    {
+        if (!$this->rawHtmlFor($pageId)) {
+            return [];
+        }
+        $this->rawHtmlTable();
+        $q = $this->db->prepare('SELECT hash, content FROM raw_html WHERE page = ? ORDER BY at, hash');
+        $q->execute([$pageId]);
+        $out = [];
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            if (is_string($row['content']) && hash_equals((string) $row['hash'], hash('sha256', $row['content']))) {
+                $out[] = $row['content'];
+            }
+        }
+        return $out;
+    }
+
+    /** How many Html of a page's version go out as written: their contents trusted, and closed. */
+    private function rawCountIn(string $pageId, int $versionId): int
+    {
+        $trusted = $this->rawTrusted($pageId);
+        if ($trusted === []) {
+            return 0;
+        }
+        $source = (new PageStore($this->db, $pageId, $this->now))->getVersion($versionId);
+        try {
+            $contents = $source === null ? [] : self::rawContents($this->format->parse($source));
+        } catch (SourceError) {
+            return 0;
+        }
+        return count(array_filter($contents, static fn (string $c): bool => in_array($c, $trusted, true) && HtmlSanitizer::rawProblem($c) === null));
+    }
+
+    /** The contents of the Html blocks of $node and below. @return list<string> */
+    private static function rawContents(Node $node): array
+    {
+        $out = $node->raw !== null && $node->type !== 'comment' ? [$node->raw] : [];
+        foreach ($node->children ?? [] as $child) {
+            array_push($out, ...self::rawContents($child));
+        }
+        return $out;
+    }
+
+    /**
+     * POST /api/pages/{id}/raw-html {content, trust}: an admin (Standalone's ROUTES) trusts an Html's
+     * content of the page to go out as written, or takes that back. Trusted: one in the draft as an Html's
+     * content, and that ends closed (HtmlSanitizer::rawProblem). Taken back: the published page is written
+     * again at once, so that it is not on the site until the next publish.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private function rawHtmlChange(PageStore $store, string $pageId, array $input, array $headers): array
+    {
+        $content = $input['content'] ?? null;
+        $trust = $input['trust'] ?? null;
+        if (!is_string($content) || $content === '' || strlen($content) > self::MAX_SOURCE || !is_bool($trust)) {
+            return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
+        }
+        $this->rawHtmlTable();
+        $hash = hash('sha256', $content);
+        if (!$trust) {
+            $q = $this->db->prepare('DELETE FROM raw_html WHERE page = ? AND hash = ?');
+            $q->execute([$pageId, $hash]);
+            $rewritten = false;
+            if ($q->rowCount() > 0 && ($published = $store->publishedSource()) !== null) {
+                $this->writeSite($pageId, $published);
+                $rewritten = true;
+            }
+            return self::reply(200, ['ok' => true, 'trusted' => $this->rawTrusted($pageId), 'rewritten' => $rewritten]);
+        }
+        $q = $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?');
+        $q->execute([$pageId]);
+        $draft = $q->fetchColumn();
+        try {
+            $inDraft = is_string($draft) && in_array($content, self::rawContents($this->format->parse($draft)), true);
+        } catch (SourceError) {
+            $inDraft = false;
+        }
+        if (!$inDraft) {
+            return self::reply(409, ['ok' => false, 'reason' => 'raw-html-not-in-draft', 'message' => 'この HTML は、保存された下書きにありません。保存してから、もう一度押してください。']);
+        }
+        if (($problem = HtmlSanitizer::rawProblem($content)) !== null) {
+            return self::reply(422, ['ok' => false, 'reason' => 'raw-html-open', 'problem' => $problem, 'message' => self::RAW_PROBLEMS[$problem] ?? $problem]);
+        }
+        $this->db->prepare('INSERT OR REPLACE INTO raw_html (page, hash, content, actor, at) VALUES (?, ?, ?, ?, ?)')
+            ->execute([$pageId, $hash, $content, self::actorOf($headers), $this->now !== null ? ($this->now)() : (int) floor(microtime(true) * 1000)]);
+        return self::reply(200, ['ok' => true, 'trusted' => $this->rawTrusted($pageId)]);
     }
 
     private function parts(): Parts
@@ -2505,7 +2644,9 @@ final class Api
                 + ($this->hasData() ? ['types' => $this->data->forEditor()] : []) + ($this->hasPlugins() ? ['plugins' => true] : [])
                 + ($this->langs() !== null ? ['langs' => $this->langs()] : []) + ($this->edition !== null ? ['edition' => $this->edition] : [])
                 // The site's time zone, for the editor's "today" (a new post's date; site-settings.md §12).
-                + ($this->schedules !== null ? ['timeZone' => $this->schedules->timeZone()] : []));
+                + ($this->schedules !== null ? ['timeZone' => $this->schedules->timeZone()] : [])
+                // Raw HTML of admins, where the operator allowed it (rendering.md §7.23).
+                + ($this->rawHtmlOn() ? ['rawHtml' => true] : []));
         }
         // The plugins and turning them on and off (plugins.md §3). Without a plugins folder, these are not here.
         if ($this->hasPlugins() && preg_match('#^/api/plugins(?:/(' . Plugins::ID . ')/(enable|disable))?$#D', $path, $m) === 1) {
@@ -2561,7 +2702,10 @@ final class Api
         }
         // Requests to publish and their answers, the latest of each page (review.md §3).
         if ($method === 'GET' && $path === '/api/reviews') {
-            return self::reply(200, ['ok' => true, 'reviews' => (new Reviews($this->db, $this->now))->list(self::actorOf($headers))]);
+            // Each with how many Html of the version asked for go out as written (rendering.md §7.23.5).
+            $reviews = array_map(fn (array $r): array => $r + (($n = $this->rawCountIn((string) $r['page'], (int) $r['version'])) > 0 ? ['rawHtml' => $n] : []),
+                (new Reviews($this->db, $this->now))->list(self::actorOf($headers)));
+            return self::reply(200, ['ok' => true, 'reviews' => $reviews]);
         }
         if ($path === '/api/media') {
             // The uploaded files, newest first, with where each is used (media.md §3).
@@ -2636,6 +2780,10 @@ final class Api
             if ($action === 'impact' && $versionId === null && $this->isUserPart($pageId)) {
                 return $this->partImpact($pageId);
             }
+            // The contents of its Html an admin trusted to go out as written (rendering.md §7.23).
+            if ($action === 'raw-html' && $versionId === null && $entry === null && $this->rawHtmlFor($pageId)) {
+                return self::reply(200, ['ok' => true, 'trusted' => $this->rawTrusted($pageId)]);
+            }
             return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
         }
         if ($method !== 'POST' || $versionId !== null) {
@@ -2663,6 +2811,12 @@ final class Api
             case 'withdraw':
             case 'reject':
                 return $this->review($action, $store, $pageId, $entry, $input, $headers);
+            // An admin trusts an Html's content to go out as written, or takes that back (rendering.md §7.23).
+            case 'raw-html':
+                if ($entry === null && $this->rawHtmlFor($pageId)) {
+                    return $this->rawHtmlChange($store, $pageId, $input, $headers);
+                }
+                break;
             case 'load':
                 $source = $input['initialSource'] ?? null;
                 if ($entry !== null) {
@@ -5075,7 +5229,8 @@ final class Api
             // one (rendering.md §5.2, §7.22.6); its own title for search results and noindex over them,
             // when set (wp-import.md §12.9).
             $head = $this->seoHead($pageId, Site::titledHead($this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false) + $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->blogUrl())), $title, $this->titleName($this->blogLang())));
-            $html = $renderer->renderPage($doc, $title, $this->blogLang(), '../style.css', false, $head, $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
+            // Its Html an admin trusted, as written (rendering.md §7.23); the rest sanitized.
+            $html = $renderer->renderPage($doc, $title, $this->blogLang(), '../style.css', $this->rawTrusted($pageId), $head, $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
             if ($layout === null && is_string($meta['date'] ?? null) && $meta['date'] !== '') {
                 [$newer, $older] = $this->neighboursOf($pageId);
                 $html = $this->blogOut()->framePost($html, $meta['date'], $newer, $older, $this->frameTerms($pageId), $frameTitle);
@@ -5293,7 +5448,8 @@ final class Api
             $top = $pageId === 'top' || ($lang !== null && ($this->translationOf($pageId)['of'] ?? null) === 'top');
             // Its own title for search results and noindex over them, when set (wp-import.md §12.9).
             $head = $this->seoHead($pageId, Site::titledHead($this->robots($head), $title, $this->site->nameIn($lang), $top));
-            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', Site::up($depth) . 'style.css', false, $head, $header, $footer, $this->pageScripts($doc, $depth, $header, $footer), $headerLang, $footerLang);
+            // Its Html an admin trusted, as written (rendering.md §7.23); the rest sanitized.
+            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', Site::up($depth) . 'style.css', $this->rawTrusted($pageId), $head, $header, $footer, $this->pageScripts($doc, $depth, $header, $footer), $headerLang, $footerLang);
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             $this->notWritten[] = $pageId;

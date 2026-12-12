@@ -123,6 +123,9 @@ final class SiteSource
         'part_used_slots' => 'left',
         // What this site exported as plugins (nocode-plugins.md §4.9): its own record, never another site's source.
         'plugin_exports' => 'left',
+        // The Html contents its admins trusted to go out as written (rendering.md §7.23.6): this site's
+        // decisions, never carried to another by its source.
+        'raw_html' => 'left',
     ];
 
     /** A source's bytes at most, as Api takes one (its MAX_SOURCE). */

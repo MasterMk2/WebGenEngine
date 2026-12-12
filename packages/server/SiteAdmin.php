@@ -199,6 +199,8 @@ final class SiteAdmin
      * @param Rewrites|null $rewrites the published pages written again (site.md §3.3), as the entry makes it
      *        (the version running: the editors' requests write them where cron does not run); null: one
      *        of the data folder's without a version (a post's change leaves what it did not write to cron)
+     * @param bool $rawHtml raw HTML of admins: the operator allowed it and the site is apart from the
+     *        editor's origin (rendering.md §7.23); false: every Html sanitized, as before
      * @return array{api: Api, forms: ?Forms, formsOff: ?string, notices: ?FormNotices, rules: ?FormRules, plugins: ?Plugins, design: Design, theme: ?array, copySamples: bool, mail: Mail, mailName: string, data: ?Data}|string
      */
     public static function open(
@@ -222,6 +224,7 @@ final class SiteAdmin
         ?Outbox $outbox = null,
         ?Redirects $redirects = null,
         ?Rewrites $rewrites = null,
+        bool $rawHtml = false,
     ): array|string {
         $theme = null;
         if (is_file($data . '/theme.json')) {
@@ -320,7 +323,7 @@ final class SiteAdmin
         // (Rewrites, site.md §3.2): the data folder keeps what is left. Where cron does not run, the
         // editors' requests write it, and the pages after a new version (§3.3). The day's backup they
         // take while cron has stopped waits for the answer to be out, with the entry's $outbox (operations.md §3.2).
-        $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, tagManager: $tagManager, media: $media, redirects: $redirects, rewrites: $rewrites ?? new Rewrites($data . '/' . Rewrites::FILE), outbox: $outbox);
+        $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, tagManager: $tagManager, media: $media, redirects: $redirects, rewrites: $rewrites ?? new Rewrites($data . '/' . Rewrites::FILE), outbox: $outbox, rawHtml: $rawHtml);
         // Data is a site's only (data.md §2): a blog's rules make no drafts.
         $late = ['api' => $api, 'data' => $sitePages !== null ? $types : null, 'plugins' => $plugins];
         return [

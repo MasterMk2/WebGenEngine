@@ -2758,6 +2758,9 @@ check($status === 200 && (array_column($body['types'] ?? [], null, 'id')['owned'
 $adDb = null;
 removeTree($adDir);
 
+// Raw HTML of admins (rendering.md §7.23), in a file of its own.
+require __DIR__ . '/test-raw-html.php';
+
 
 $db = null;
 $sa = null;
