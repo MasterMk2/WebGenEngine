@@ -962,7 +962,9 @@ check($status === 200 && (partOf($d4, 'post')['reason'] ?? null) === 'deep' && s
 
 // Fuzz: hostile words in a template's words and attributes; every source made parses, is a layout of its
 // kind, and holds no script, no handler, no link of a scheme that runs.
-$payloads = ['<script>alert(1)</script>', '"><img src=x onerror=alert(1)>', "'><svg onload=alert(1)>", '</Text><Html><script>alert(1)</script></Html><Text>', '-->', '<!--', 'javascript:alert(1)', "java\tscript:alert(1)", '//127.0.0.1:9/x', "\u{202E}x", '{{x}}', '${x}', str_repeat('あ', 300)];
+$payloads = ['<script>alert(1)</script>', '"><img src=x onerror=alert(1)>', "'><svg onload=alert(1)>", '</Text><Html><script>alert(1)</script></Html><Text>', '-->', '<!--', 'javascript:alert(1)', "java\tscript:alert(1)", '//127.0.0.1:9/x', "\u{202E}x", '{{x}}', '${x}', str_repeat('あ', 300),
+    // (B3: what an export's navigation may hold, its links on the old site among them.)
+    'JAVASCRIPT:alert(1)', "java\nscript:alert(1)", 'data:text/html,<script>alert(1)</script>', '\\\\evil.example/x', 'https://old.example.com/wp//evil.example/x', 'https://old.example.com/wp/%0d%0ajavascript:alert(1)', 'https://old.example.com/wp/?page_id=1#"><x>'];
 $sites = [
     'words' => static fn (string $p): array => ['templates/single.html', '<!-- wp:post-content /--><!-- wp:paragraph --><p>' . htmlspecialchars($p) . '</p><!-- /wp:paragraph -->'],
     'heading' => static fn (string $p): array => ['templates/home.html', '<!-- wp:heading {"level":1} --><h1>' . $p . '</h1><!-- /wp:heading --><!-- wp:query {"query":{"inherit":true}} --><div class="wp-block-query"><!-- wp:post-template /--></div><!-- /wp:query -->'],
@@ -972,15 +974,22 @@ $sites = [
     'link' => static fn (string $p): array => ['templates/front-page.html', '<!-- wp:post-content /--><!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link" href="' . htmlspecialchars($p) . '">' . htmlspecialchars($p) . '</a></div><!-- /wp:button --></div><!-- /wp:buttons -->'],
     'latest' => static fn (string $p): array => ['templates/front-page.html', '<!-- wp:post-content /--><!-- wp:latest-posts ' . json_encode(['postsToShow' => $p, 'columns' => $p, 'postLayout' => $p]) . ' /--><!-- wp:tag-cloud ' . json_encode(['taxonomy' => $p]) . ' /-->'],
     'menu' => static fn (string $p): array => ['templates/single.html', '<!-- wp:post-content /--><!-- wp:navigation ' . json_encode(['ariaLabel' => $p]) . ' --><!-- wp:navigation-link ' . json_encode(['label' => $p, 'url' => $p]) . ' /--><!-- /wp:navigation -->'],
+    // The export's navigations (theme-import.md §14): the hostile words in a navigation's title, its links' words
+    // and addresses (a submenu's too), its date; named by the template, the newest for the parts' empty menus.
+    'navigation' => static fn (string $p): array => ['templates/single.html', '<!-- wp:post-content /--><!-- wp:navigation {"ref":5} /--><!-- wp:navigation /-->', [], ['navigations' => ['site' => ['blog' => 'https://old.example.com/wp', 'link' => '', 'site' => ''], 'posts' => [
+        ['id' => 5, 'title' => $p, 'date' => '2026-01-01 00:00:00', 'text' => '<!-- wp:navigation-link ' . json_encode(['label' => $p, 'url' => $p]) . ' /--><!-- wp:navigation-submenu ' . json_encode(['label' => $p, 'url' => $p]) . ' --><!-- wp:navigation-link ' . json_encode(['label' => 'x', 'url' => $p]) . ' /--><!-- /wp:navigation-submenu -->'],
+        ['id' => 6, 'title' => 'x', 'date' => '2026-02-01 00:00:00', 'text' => '<!-- wp:navigation-link ' . json_encode(['label' => $p, 'url' => $p]) . ' /-->' . $p],
+    ]]]],
     'alt' => static fn (string $p): array => ['templates/front-page.html', '<!-- wp:post-content /--><!-- wp:image --><figure class="wp-block-image"><img src="' . htmlspecialchars($p) . '" alt="' . htmlspecialchars($p) . '"/></figure><!-- /wp:image -->'],
     'pattern' => static fn (string $p): array => ['templates/front-page.html', '<!-- wp:post-content /--><!-- wp:pattern {"slug":"wge-sample/fuzz"} /-->', [['name' => 'patterns/fuzz.php', 'text' => "<?php\n/**\n * Title: Fuzz\n * Slug: wge-sample/fuzz\n */\n?>\n<!-- wp:heading --><h2><?php esc_html_e( '" . addcslashes($p, "'\\") . "', 'x' ); ?></h2><!-- /wp:heading -->"]]],
 ];
 $fuzzBad = [];
 $fuzzMade = 0;
+$fuzzNav = 0;
 foreach ($sites as $siteB => $make) {
     foreach ($payloads as $p) {
         $madeF = $make($p);
-        [$status, $fz] = $post($tpB, $send($one($madeF[0], $madeF[1], $madeF[2] ?? []), true));
+        [$status, $fz] = $post($tpB, $send($one($madeF[0], $madeF[1], $madeF[2] ?? []), true, $madeF[3] ?? []));
         if ($status !== 200) {
             $fuzzBad[] = "{$siteB} " . json_encode($p) . " status {$status}";
             continue;
@@ -991,6 +1000,8 @@ foreach ($sites as $siteB => $make) {
                 continue;
             }
             $fuzzMade++;
+            // (The navigations' menus made, not only refused: counted.)
+            $fuzzNav += $siteB === 'navigation' && str_contains($src, '<NavLink ') ? 1 : 0;
             $doc = $format->parse($src);
             $kindF = in_array($part['area'], ['post', 'posts', 'page', 'front'], true) ? $part['area'] : null;
             $problemF = $kindF === null ? null : $templatesB->templateProblem($doc, $kindF);
@@ -1018,7 +1029,7 @@ foreach ($sites as $siteB => $make) {
         }
     }
 }
-check($fuzzBad === [] && $fuzzMade > 100, 'fuzz: ' . (count($sites) * count($payloads)) . " templates of hostile words, {$fuzzMade} sources made, none parses otherwise, breaks a layout's rules or holds a script, a handler or a link that runs: " . json_encode(array_slice($fuzzBad, 0, 3), JSON_UNESCAPED_UNICODE));
+check($fuzzBad === [] && $fuzzMade > 100 && $fuzzNav > 20, "({$fuzzNav} of the navigations' menus made) fuzz: " . (count($sites) * count($payloads)) . " templates of hostile words, {$fuzzMade} sources made, none parses otherwise, breaks a layout's rules or holds a script, a handler or a link that runs: " . json_encode(array_slice($fuzzBad, 0, 3), JSON_UNESCAPED_UNICODE));
 
 // ------------------------------------------------------------ the export's navigations (theme-import.md §14, B3)
 
@@ -1062,6 +1073,12 @@ foreach (['a right-to-left override' => "\u{202E}x", 'an isolate' => "x\u{2066}y
     [$status, $b] = $post($tpN, $send([$header('<!-- wp:navigation {"ref":5} /-->')], true, $navSend([$navPost(5, $titleB, '2026-11-01 10:00:00', $link('a', '/about/'))])));
     check($status === 200 && (partOf($b, 'header')['reason'] ?? null) === 'unexpected', "{$whatB} in a navigation's title: the header refused: " . json_encode(partOf($b, 'header')['reason'] ?? partOf($b, 'header'), JSON_UNESCAPED_UNICODE));
 }
+// Named by the block (its title not the name): made; the words of its links kept as a page's words are
+// (wp-import.md §12.8); the report's lines without what turns the direction (as WpImport::unturned).
+[$status, $b] = $post($tpN, $send([$header('<!-- wp:navigation {"ref":5,"ariaLabel":"上"} /-->')], true, $navSend([$navPost(5, "\u{202E}題", '2026-11-01 10:00:00', $link("a\u{202E}b", '/about/') . $link("c\u{2066}d", '/none/'))])));
+$hb = partOf($b, 'header');
+check($status === 200 && str_contains($hb['source'] ?? '', "<NavLink href=\"/about/\">a\u{202E}b</NavLink>") && $detailsOf($hb, 'theme-nav-post') === ['「題」（番号 5）'] && $detailsOf($hb, 'theme-nav-link') === ['cd（/none/）'],
+    'a navigation\'s title not its name: made; its link\'s words as they are; the report\'s lines without direction marks: ' . json_encode([$hb['source'] ?? $hb, $hb['notes'] ?? null], JSON_UNESCAPED_UNICODE));
 check($detailsOf($hp, 'theme-nav-post') === ['「メインの&メニュー」（番号 5）'] && $detailsOf($hp, 'theme-nav-link') === ['古い記事（https://old.example.com/wp/2026/01/hello/）', '危険（javascript:alert(1)）', 'ない（https://old.example.com/wp/?page_id=99）', '外（https://old.example.com/other/）', 'よそ（https://old.example.com/xx/menu.html）']
     && in_array('theme-submenu', kindsOf($hp), true) && $detailsOf($hp, 'dynamic') === ['core/navigation', 'core/search'] && !in_array('theme-nav', kindsOf($hp), true),
     'said: the navigation used, the links that go nowhere here as the navigation has them (a post, a script, a number of the old site\'s, outside its folder), the submenu, a navigation in it never read: ' . json_encode($hp['notes'] ?? null, JSON_UNESCAPED_UNICODE));
@@ -1090,7 +1107,7 @@ check(str_contains(partOf($a, 'header')['source'] ?? '', 'お問い合わせ') &
 // The newest of nothing to show (only spaces and HTML): the site's pages, as WordPress's list of pages.
 [, $a] = $post($tpN, $send([$header('<!-- wp:navigation /-->')], true, $navSend([$older, $navPost(9, '空', '2026-12-10 00:00:00', "\n\n<p>x</p>\n")])));
 $hp = partOf($a, 'header');
-check(substr_count($hp['source'] ?? '', '<NavLink ') === 5 && kindsOf($hp) === ['theme-nav'], 'the newest empty: the site\'s pages (not the one before it): ' . json_encode(kindsOf($hp)));
+check(substr_count($hp['source'] ?? '', '<NavLink ') === 5 && kindsOf($hp) === ['theme-nav'] && $detailsOf($hp, 'theme-nav') === [''], 'the newest empty: the site\'s pages (not the one before it; the export not asked for again): ' . json_encode($hp['notes'] ?? null, JSON_UNESCAPED_UNICODE));
 // A navigation of which no link goes anywhere here (the pages not imported yet): the site's pages, said why.
 [, $a] = $post($tpN, $send([$header('<!-- wp:navigation {"ref":4} /-->')], true, $navSend([$navPost(4, 'm', '2026-01-01 00:00:00', $link('a', 'https://old.example.com/wp/nowhere/') . $link('b', 'https://old.example.com/wp/?p=3'))])));
 $hp = partOf($a, 'header');
@@ -1103,13 +1120,18 @@ check(substr_count($hp['source'] ?? '', '<NavLink ') === 5 && kindsOf($hp) === [
 [, $a] = $post($tpN, $send([$header('<!-- wp:navigation {"ref":4} /-->')], true, $navSend([$navPost(4, 'm', '2026-01-01 00:00:00', $link('x', 'https://old.example.com/menu.html') . $link('y', 'https://old.example.com/'))], ['blog' => '', 'link' => 'https://old.example.com/'])));
 $hp = partOf($a, 'header');
 check(str_contains($hp['source'] ?? '', '<NavLink href="/menu.html">x</NavLink>') && str_contains($hp['source'] ?? '', '<NavLink href="/">y</NavLink>'), 'a site at the root: the channel\'s link the base (no blog address): ' . json_encode([$hp['source'] ?? null], JSON_UNESCAPED_UNICODE));
+// A template's menu (the layouts, §12) the same way.
+[$status, $t] = $post($tpN, $send([$text('templates/single.html', '<!-- wp:post-content /--><!-- wp:navigation {"ref":4} /-->')], true, $navSend([$navPost(4, '記事のメニュー', '2026-01-01 00:00:00', $link('店について', 'https://old.example.com/wp/about/'))])));
+check($status === 200 && str_contains(partOf($t, 'post')['source'] ?? '', "<Nav aria-label=\"記事のメニュー\" narrow=\"list\" current=\"auto\">\n    <NavLink href=\"/about/\">店について</NavLink>") && $detailsOf(partOf($t, 'post'), 'theme-nav-post') === ['「記事のメニュー」（番号 4）'],
+    'a template\'s menu named: the navigation\'s links in the post\'s layout: ' . json_encode([partOf($t, 'post')['source'] ?? partOf($t, 'post')], JSON_UNESCAPED_UNICODE));
 // The check is what is written: sent again to import, the header's draft is the check's source.
 [, $checked] = $post($tpN, $send([$header('<!-- wp:navigation {"ref":5} /-->')], true, $navSend([$main])));
 [$status, $done] = $post($tpN, $send([$header('<!-- wp:navigation {"ref":5} /-->')], false, $navSend([$main]) + ['expected' => [Site::HEADER => null]]));
 check($status === 200 && ($row($dbN, Site::HEADER)['draft_source'] ?? null) === partOf($checked, 'header')['source'], 'imported with the navigations: the draft is the source the check showed');
 // Without the navigations: as before (the theme's links, else the site's pages).
 [, $a] = $post($tpN, $send([$header('<!-- wp:navigation {"ref":5} /-->')], true));
-check(kindsOf(partOf($a, 'header')) === ['theme-nav'] && substr_count(partOf($a, 'header')['source'] ?? '', '<NavLink ') === 5, 'no navigations sent: the site\'s pages, as before');
+check(kindsOf(partOf($a, 'header')) === ['theme-nav'] && substr_count(partOf($a, 'header')['source'] ?? '', '<NavLink ') === 5 && $detailsOf(partOf($a, 'header'), 'theme-nav') === ['WordPress のエクスポートファイルも選択すると、WordPress のナビゲーション（メニュー）から作成します'],
+    'no navigations sent: the site\'s pages, as before, said where WordPress\'s menus are: ' . json_encode(partOf($a, 'header')['notes'] ?? null, JSON_UNESCAPED_UNICODE));
 // What is refused: every shape but the one, too many, too large; nothing written.
 $shapes = [
     ['navigations' => 'x'], ['navigations' => ['site' => $old]], ['navigations' => ['site' => $old, 'posts' => ['a' => $older]]], ['navigations' => ['posts' => [$older]]],

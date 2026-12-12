@@ -1279,7 +1279,8 @@ final class WpContent
                 $out['newest'] = true;
             }
             if ($post !== null && self::named($inner)) {
-                $said['theme-nav-post:' . $post['id']] = ['kind' => 'theme-nav-post', 'detail' => '「' . self::label($post['title']) . '」（番号 ' . $post['id'] . '）'];
+                // (Its title said on one line without what turns the words' direction, as theme-nav-link's detail.)
+                $said['theme-nav-post:' . $post['id']] = ['kind' => 'theme-nav-post', 'detail' => '「' . preg_replace('/[\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', self::label($post['title'])) . '」（番号 ' . $post['id'] . '）'];
                 $out['post'] = true;
                 $old = $navs;
             }
@@ -1429,9 +1430,10 @@ final class WpContent
             $url = (string) ($item['url'] ?? '');
             $to = ($item['home'] ?? false) === true ? ($this->theme['home'] === null ? null : [$this->theme['home'], 'トップ']) : $this->menuHref($url, $label);
             if ($to === null) {
-                // (As the navigation has it: the old site's address, not the theme's made of it.)
+                // (As the navigation has it: the old site's address, not the theme's made of it; on the admin's
+                // one line without what turns the words' direction, as WpImport::unturned keeps a note's detail.)
                 $shown = (string) ($item['shown'] ?? $url);
-                $this->note('theme-nav-link', trim($label . ($shown !== '' ? '（' . $shown . '）' : '')));
+                $this->note('theme-nav-link', (string) preg_replace('/[\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', trim($label . ($shown !== '' ? '（' . $shown . '）' : ''))));
                 continue;
             }
             $links[] = ['href' => $to[0], 'words' => $label !== '' ? $label : $to[1]];
@@ -1442,7 +1444,8 @@ final class WpContent
                 $this->noteOnce('theme-nav-none');
             } else {
                 if (($nav['post'] ?? false) !== true) {
-                    $this->noteOnce('theme-nav');
+                    // Without an export's navigations, where to find them (theme-import.md §14).
+                    $this->noteOnce('theme-nav', ($this->theme['navigations'] ?? null) === null ? 'WordPress のエクスポートファイルも選択すると、WordPress のナビゲーション（メニュー）から作成します' : '');
                 } elseif (($nav['pages'] ?? false) !== true) {
                     // A navigation was read, but none of its links went anywhere here (its list of pages is the site's pages).
                     $this->noteOnce('theme-nav-unmatched');

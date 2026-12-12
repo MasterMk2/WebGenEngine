@@ -1,6 +1,6 @@
 // The part of 「WordPress からインポート」 that makes a block theme's header, footer and layouts the
 // site's drafts (docs/design/theme-import.md §11, §12): the theme's folder (or its parts and patterns)
-// is chosen, with the site editor's templates and parts read from an export here, converted by the
+// is chosen, with the site editor's templates and parts and the menus (wp_navigation, §14) read from an export here, converted by the
 // server at once (nothing written), shown with what each site's part or layout is now, what would
 // happen to it, what could not be converted and a preview; then written as drafts. The server decides
 // who may (admins) and writes; words read from the files are only ever shown as text, and the preview
@@ -25,7 +25,7 @@ const fetchText = (p) => fetch(p, { cache: 'no-store' }).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
   return r.text();
 });
-/** An export read here at most (it is read whole in the browser; only its templates and parts are sent). */
+/** An export read here at most (it is read whole in the browser; only its templates, parts and navigations are sent). */
 const MAX_EXPORT = 100_000_000;
 const INPUTS = ['theme-folder', 'theme-files', 'theme-wxr'];
 
