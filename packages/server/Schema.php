@@ -182,6 +182,9 @@ final class Schema
         'plugin_exports' => [
             'CREATE TABLE IF NOT EXISTS plugin_exports ( kind TEXT NOT NULL, name TEXT NOT NULL, sha256 TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (kind, name, sha256) )',
         ],
+        'plugin_styles' => [
+            'CREATE TABLE IF NOT EXISTS plugin_styles ( hash TEXT PRIMARY KEY, result TEXT NOT NULL, at INTEGER NOT NULL )',
+        ],
         // PrivateView.php
         'view_tickets' => [
             'CREATE TABLE IF NOT EXISTS view_tickets (nonce TEXT PRIMARY KEY, until INTEGER NOT NULL)',

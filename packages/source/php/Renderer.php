@@ -377,12 +377,39 @@ final class Renderer
             if (!is_string($s['id']) || preg_match('/^[a-z][a-z0-9-]{0,31}$/D', $s['id']) !== 1) {
                 throw new RenderError('E_STYLES', "pluginStyles[{$i}].id", 'プラグインの id にしてください');
             }
-            if (!is_string($s['css']) || preg_match('/[<\\\\]|\/\*|\*\//', $s['css']) !== 0) {
+            if (!is_string($s['css']) || preg_match('/[<\\\\]|\/\*|\*\//', $s['css']) !== 0 || !self::bracketsClosed($s['css'])) {
                 throw new RenderError('E_STYLES', "pluginStyles[{$i}].css", 'WebGenEngine が検査した CSS にしてください');
             }
             array_push($lines, "/* plugin {$s['id']} */", $s['css']);
         }
         return $lines;
+    }
+
+    /**
+     * Whether every bracket of $css ("[", "(", "{") is closed by its own kind, innermost first, outside
+     * its strings (the review of #263, low 1): one left open takes all after it, the next plugin's
+     * styles and the preview's marks. A string not closed is as a bracket not closed.
+     */
+    private static function bracketsClosed(string $css): bool
+    {
+        $open = [];
+        $pairs = [']' => '[', ')' => '(', '}' => '{'];
+        $n = strlen($css);
+        for ($i = 0; $i < $n; $i++) {
+            $c = $css[$i];
+            if ($c === '"' || $c === "'") {
+                $end = strpos($css, $c, $i + 1);
+                if ($end === false) {
+                    return false;
+                }
+                $i = $end;
+            } elseif ($c === '[' || $c === '(' || $c === '{') {
+                $open[] = $c;
+            } elseif (isset($pairs[$c]) && array_pop($open) !== $pairs[$c]) {
+                return false;
+            }
+        }
+        return $open === [];
     }
 
     /** The page in its layout (withTemplate), or as it is. */

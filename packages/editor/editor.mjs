@@ -197,35 +197,48 @@ TEMPLATES.NumberedList = { type: 'List', props: { ordered: 'true' }, children: [
 TEMPLATES.ListItem = listItem('項目');
 Object.assign(PRESET_NAMES, { BulletList: '箇条書き', NumberedList: '番号つきリスト' });
 const LEGACY_KEY = 'wge-editor-source'; // the single slot the prototype used before the page store
+// The preview's marks (what is empty, a part, a layout, an Html box, the header and footer faded): in a
+// layer, each !important, so that no plugin's styles hide them (plugins.md §12.3; the review of #263). A
+// plugin cannot write a layer (Plugins::checkStyles takes @media alone), and an !important in a layer
+// is stronger than one outside any (the cascade), as it is than all the site's own rules.
+const PREVIEW_MARKS = `
+@layer wge-marks {
+.wge-edit-raw { padding: 12px !important; border: 1px dashed currentColor !important; font: 12px ui-monospace, monospace !important; opacity: 0.7 !important; }
+.wge-section:empty, .wge-stack:empty, .wge-grid:empty { outline: 1px dashed #9aa3ad !important; outline-offset: -4px !important; }
+.wge-table tr:empty { outline: 1px dashed #9aa3ad !important; outline-offset: -2px !important; }
+[data-wge-part] { position: relative !important; }
+[data-wge-part] > * { opacity: 0.55 !important; }
+[data-wge-part]::after { content: attr(data-wge-part) !important; position: absolute !important; top: 4px !important; right: 6px !important; padding: 1px 6px !important; border-radius: 4px !important; background: #5f6368 !important; color: #fff !important; font: 11px/1.6 system-ui, sans-serif !important; }
+[data-wge-part-at] { outline: 1px dashed #7b8794 !important; outline-offset: 3px !important; }
+.wge-edit-part { color: #8a1c1c !important; }
+.wge-in-layout { position: relative !important; }
+.wge-in-layout::after { content: attr(data-wge-layout) !important; position: absolute !important; top: 4px !important; right: 6px !important; z-index: 1 !important; padding: 1px 6px !important; border-radius: 4px !important; background: #5f6368 !important; color: #fff !important; font: 11px/1.6 system-ui, sans-serif !important; }
+.wge-in-layout > :not(:has(.wge-layout-content)):not(.wge-layout-content),
+.wge-in-layout :has(.wge-layout-content) > :not(:has(.wge-layout-content)):not(.wge-layout-content) { opacity: 0.55 !important; }
+.wge-layout-content { outline: 1px dashed #9aa3ad !important; outline-offset: 2px !important; }
+.wge-quote:empty { outline: 1px dashed #9aa3ad !important; outline-offset: -4px !important; }
+div.wge-details:not(:has(> [data-wge-path]))::after { content: "" !important; display: block !important; height: 36px !important; margin-block-end: 8px !important; outline: 1px dashed #9aa3ad !important; }
+.wge-list:empty { outline: 1px dashed #9aa3ad !important; outline-offset: -4px !important; }
+}
+`;
 const PREVIEW_CSS = `
 [data-wge-path] { cursor: grab; }
-.wge-edit-raw { padding: 12px; border: 1px dashed currentColor; font: 12px ui-monospace, monospace; opacity: 0.7; }
-.wge-section:empty, .wge-stack:empty, .wge-grid:empty { min-height: 48px; outline: 1px dashed #9aa3ad; outline-offset: -4px; }
+.wge-section:empty, .wge-stack:empty, .wge-grid:empty { min-height: 48px; }
 .wge-heading, .wge-text, .wge-button, .wge-skip-link { cursor: text; }
 /* A skip link is out of sight on the page until it has the keyboard; here it is shown to be edited. */
 .wge-skip-link[data-wge-path] { position: static; display: inline-block; transform: none; }
 [contenteditable] { outline: none; cursor: text; }
 .wge-text:empty, .wge-heading:empty { min-height: 1.5em; }
 /* An empty row or cell keeps room to click on. */
-.wge-table tr:empty { height: 2em; outline: 1px dashed #9aa3ad; outline-offset: -2px; }
+.wge-table tr:empty { height: 2em; }
 .wge-table :is(th, td):empty { min-width: 3em; height: 1.7em; }
 /* The site's header and footer around a page (site.md §6): shown as they are published, faded,
-   and not chosen by a click (they have no data-wge-path); they are edited on pages of their own. */
-[data-wge-part] { position: relative; }
-[data-wge-part] > * { opacity: 0.55; }
-[data-wge-part]::after { content: attr(data-wge-part); position: absolute; top: 4px; right: 6px; padding: 1px 6px; border-radius: 4px; background: #5f6368; color: #fff; font: 11px/1.6 system-ui, sans-serif; }
-/* A Part in the page (nocode-plugins.md §3.1): its part drawn with a dashed line around, its slots
-   written in where they are. One that cannot be drawn is a frame with why. */
-[data-wge-part-at] { outline: 1px dashed #7b8794; outline-offset: 3px; }
+   and not chosen by a click (they have no data-wge-path); they are edited on pages of their own.
+   A Part in the page (nocode-plugins.md §3.1): its part drawn with a dashed line around, its slots
+   written in where they are. One that cannot be drawn is a frame with why. A page in its layout
+   (classic-theme-import.md §3.7.5): the layout faded around the page, with its name as the header's
+   has; what is outside the page is not chosen by a click (it has no path). Their marks: PREVIEW_MARKS. */
 [data-wge-part-at] [data-wge-slot], [data-wge-part-at][data-wge-slot] { cursor: text; }
-.wge-edit-part { color: #8a1c1c; }
-/* A page in its layout (classic-theme-import.md §3.7.5): the layout faded around the page, with its
-   name as the header's has; what is outside the page is not chosen by a click (it has no path). */
-.wge-in-layout { position: relative; }
-.wge-in-layout::after { content: attr(data-wge-layout); position: absolute; top: 4px; right: 6px; z-index: 1; padding: 1px 6px; border-radius: 4px; background: #5f6368; color: #fff; font: 11px/1.6 system-ui, sans-serif; }
-.wge-in-layout > :not(:has(.wge-layout-content)):not(.wge-layout-content),
-.wge-in-layout :has(.wge-layout-content) > :not(:has(.wge-layout-content)):not(.wge-layout-content) { opacity: 0.55; }
-.wge-layout-content { outline: 1px dashed #9aa3ad; outline-offset: 2px; }
 /* Room above the first block for the toolbar of the selected block (placeBlockbar): the toolbar
    is about 35px tall and stands 6px off, 4px from the edge. A section at the very top needs it all. */
 body { padding-top: 48px; }
@@ -234,14 +247,13 @@ body { padding-top: 48px; }
 .wge-divider[data-wge-path]::after { content: ""; position: absolute; inset: -8px; }
 /* An empty quotation, and an empty disclosure under its question, keep room to drop into; a
    disclosure is shown open to be written in. */
-.wge-quote:empty { min-height: 48px; outline: 1px dashed #9aa3ad; outline-offset: -4px; }
-div.wge-details:not(:has(> [data-wge-path]))::after { content: ""; display: block; height: 36px; margin-block-end: 8px; outline: 1px dashed #9aa3ad; }
+.wge-quote:empty { min-height: 48px; }
 div.wge-details > .wge-details-summary::before { transform: rotate(45deg); }
 /* A list's items are written in where they are clicked; an empty list or item keeps room to click on. */
 .wge-list > li { cursor: text; }
-.wge-list:empty { min-height: 48px; outline: 1px dashed #9aa3ad; outline-offset: -4px; }
+.wge-list:empty { min-height: 48px; }
 .wge-list > li:empty { min-height: 1.5em; }
-`;
+${PREVIEW_MARKS}`;
 
 const $ = (id) => document.getElementById(id);
 const frame = $('preview');
@@ -4557,9 +4569,13 @@ function fixPreviewHtml(doc, changed, removed) {
     `<!doctype html><html lang="${pageLang}"><head><meta charset="utf-8">`,
     fontsUi?.fontLinks(theme) ?? '',
     `<style>${renderer.stylesheet({ forms: true, plugins: pluginStyles })}${PREVIEW_CSS}`,
-    'body { padding-top: 16px; } [data-wge-path] { cursor: default; } a, button, input, select, textarea, summary { pointer-events: none; }',
-    mark(changed, 'outline: 3px solid #0b57d0; outline-offset: 2px;'),
-    mark(removed, 'outline: 3px dashed #b3261e; outline-offset: 2px;'),
+    'body { padding-top: 16px; }',
+    // Nothing pressed, and the marks of what changes and what goes: as PREVIEW_MARKS, no plugin's styles hide them.
+    '@layer wge-marks {',
+    '[data-wge-path] { cursor: default !important; } a, button, input, select, textarea, summary { pointer-events: none !important; }',
+    mark(changed, 'outline: 3px solid #0b57d0 !important; outline-offset: 2px !important;'),
+    mark(removed, 'outline: 3px dashed #b3261e !important; outline-offset: 2px !important;'),
+    '}',
     '</style></head><body><main class="wge-page" data-wge-path="">',
     renderer.renderFragment(doc, '  ', { annotate: true, collectionLabel, langSwitchLabel: langSwitchLabel(), lang: pageLang, embedLabel }),
     '</main></body></html>',

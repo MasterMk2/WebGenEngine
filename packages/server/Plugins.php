@@ -67,6 +67,12 @@ final class Plugins
     public const MAX_STYLE_BYTES = 65_536;
     private const MAX_STYLE_RULES = 500;
     /**
+     * The checker's version, part of the key what it said is kept by (checkedStyles): a checker changed
+     * (what it takes or how it writes it) changes this, so that nothing it said before is used.
+     * 2: the selectors' brackets nested (the review of #263, low 1).
+     */
+    private const STYLE_CHECKER = 2;
+    /**
      * The functions a plugin's styles may call (plugins.md §12.2), by their names in small letters: colours,
      * sums, gradients, grids, transforms, timing, filters, counters. Any other name( is refused: url,
      * image-set, image, cross-fade, element, src, attr, env, paint, expression and those yet to come.
@@ -202,7 +208,54 @@ final class Plugins
             permissions TEXT NOT NULL,
             approved_at INTEGER NOT NULL
         )');
+        if ($styles) {
+            // What the checker said of each stylesheet's bytes (checkedStyles), kept to be read at each request.
+            $db->exec('CREATE TABLE IF NOT EXISTS plugin_styles (
+                hash TEXT PRIMARY KEY,
+                result TEXT NOT NULL,
+                at INTEGER NOT NULL
+            )');
+        }
         return new self($db, $dir, $base['types'] ?? [], $bundled, $onlyBundled, $added, $format, $rules, $styles);
+    }
+
+    /**
+     * checkStyles() of $bytes, kept in the database (plugin_styles) by the SHA-256 of the checker's version
+     * and the very bytes read, worked out again at each reading (the review of #263, low 2: each request
+     * opens the plugins, and checking 256 KB took up to 280 ms). Never beside the plugin's files: what a
+     * plugin's folder holds is never taken as checked. A bytes' change, or a new checker, is a new key, so
+     * checked again. A row that does not read as one checkStyles() gives is checked again too.
+     *
+     * @return array{0: ?string, 1: ?array{0: string, 1: string, 2: int}}
+     */
+    private function checkedStyles(string $bytes): array
+    {
+        $key = hash('sha256', self::STYLE_CHECKER . "\n" . $bytes);
+        try {
+            $q = $this->db->prepare('SELECT result FROM plugin_styles WHERE hash = ?');
+            $q->execute([$key]);
+            $kept = json_decode((string) $q->fetchColumn(), true);
+        } catch (\PDOException) {
+            $kept = null;
+        }
+        if (is_array($kept) && array_keys($kept) === ['css'] && is_string($kept['css'])) {
+            return [$kept['css'], null];
+        }
+        if (is_array($kept) && array_keys($kept) === ['problem'] && is_array($kept['problem']) && count($kept['problem']) === 3
+            && is_string($kept['problem'][0]) && is_string($kept['problem'][1]) && is_int($kept['problem'][2])) {
+            return [null, $kept['problem']];
+        }
+        $result = self::checkStyles($bytes);
+        $now = time();
+        try {
+            $this->db->prepare('INSERT OR REPLACE INTO plugin_styles (hash, result, at) VALUES (?, ?, ?)')
+                ->execute([$key, json_encode($result[0] !== null ? ['css' => $result[0]] : ['problem' => $result[1]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $now]);
+            // Those not checked again for 30 days go (one in use is then checked once more and kept anew).
+            $this->db->prepare('DELETE FROM plugin_styles WHERE at < ?')->execute([$now - 30 * 86400]);
+        } catch (\PDOException) {
+            // Not kept (a database read only): checked again next time, as before.
+        }
+        return $result;
     }
 
     /**
@@ -611,7 +664,7 @@ final class Plugins
                 if ($this->styleBytes > self::MAX_STYLES_ALL) {
                     return $broken('styles', 'プラグインの CSS の合計が 256 KB を超えるため、使えません（ほかのプラグインの CSS を減らしてください）');
                 }
-                [$one, $why] = self::checkStyles((string) file_get_contents($path));
+                [$one, $why] = $this->checkedStyles((string) file_get_contents($path));
                 if ($one === null) {
                     return $broken("styles[{$i}].file", "{$style['file']} の {$why[2]} 行目：{$why[1]}");
                 }
@@ -1940,7 +1993,9 @@ final class Plugins
         // One rule: its selectors, then its declarations up to the "}" that closes it.
         $rule = static function () use (&$at, $tokens, $end, $bad, $peek, &$count): string {
             $selector = [];
-            $depth = ['[' => 0, '(' => 0];
+            // The brackets open, innermost last: each closed by its own kind, as the browser nests them (the
+            // review of #263, low 1: counted apart, ":not([)]" passed, and its "(" took all after it).
+            $open = [];
             // What each item of the list has (none: an empty item, "a,,b" or a comma at either end).
             $item = 0;
             while (true) {
@@ -1948,13 +2003,13 @@ final class Plugins
                 if ($t[0] === 'end') {
                     $bad('block', $t);
                 }
-                if ($t[0] === 'delim' && $t[1] === '{' && $depth['['] === 0 && $depth['('] === 0) {
+                if ($t[0] === 'delim' && $t[1] === '{' && $open === []) {
                     if ($item === 0) {
                         $bad('selector', $t);
                     }
                     break;
                 }
-                if ($t[0] === 'delim' && $t[1] === ',' && $depth['['] === 0 && $depth['('] === 0) {
+                if ($t[0] === 'delim' && $t[1] === ',' && $open === []) {
                     if ($item === 0) {
                         $bad('selector', $t);
                     }
@@ -1972,16 +2027,15 @@ final class Plugins
                     $bad('selector', $t);
                 }
                 if ($t[0] === 'function') {
-                    $depth['(']++;
+                    $open[] = '(';
                 } elseif ($t[0] === 'delim' && ($t[1] === '[' || $t[1] === '(')) {
                     // A bracket alone is no function's: only "[" for an attribute.
                     if ($t[1] === '(') {
                         $bad('selector', $t);
                     }
-                    $depth['[']++;
+                    $open[] = '[';
                 } elseif ($t[0] === 'delim' && ($t[1] === ']' || $t[1] === ')')) {
-                    $k = $t[1] === ']' ? '[' : '(';
-                    if (--$depth[$k] < 0) {
+                    if (array_pop($open) !== ($t[1] === ']' ? '[' : '(')) {
                         $bad('selector', $t);
                     }
                 }

@@ -4421,7 +4421,7 @@ check((Plugins::checkStyles("a{color:red}\xff")[1][0] ?? null) === 'character', 
 // Another eye than the cases written by hand (the review of the checker): random mixes of what is
 // awkward, seeded; each taken is the same when checked again, opens no comment, and has no "(" but a
 // function's of the lists or one inside a function.
-$psPieces = ['a', 'b', '.wge-button', '#x', ' ', "\n", '{', '}', ';', ':', ',', '(', ')', '[', ']', '"', "'", '/', '*', '/*', '*/', '@import', '@media', 'url(', 'url', 'calc(', 'var(', '--x', 'color', 'red', '1', '1px', '1url(', '-url(', '.url(', 'image-set(', 'x"', '"x', '!important', '>', '+', '~', '&', '=', 'nth-child(', ':not(', 'rgb(', '%', 'e', '-', '\\', '<'];
+$psPieces = ['a', 'b', '.wge-button', '#x', ' ', "\n", '{', '}', ';', ':', ',', '(', ')', '[', ']', '"', "'", '/', '*', '/*', '*/', '@import', '@media', 'url(', 'url', 'calc(', 'var(', '--x', 'color', 'red', '1', '1px', '1url(', '-url(', '.url(', 'image-set(', 'x"', '"x', '!important', '>', '+', '~', '&', '=', 'nth-child(', ':not(', 'rgb(', '%', 'e', '-', '\\', '<', ':not([', ')]', '])', ':is(', 'a[x'];
 mt_srand(20261212);
 $psTaken = 0;
 $psBad = [];
@@ -4459,7 +4459,7 @@ $psAllowed = static function (string $out): bool {
     return true;
 };
 // Half free mixes, half rules with awkward pieces put in (so that many are taken).
-$psSelectors = ['a', '.wge-button', 'h1 > a', 'a:hover', 'li:nth-child(2n+1)', 'a[href^="x"]', ':root', 'a::after', 'a, b'];
+$psSelectors = ['a', '.wge-button', 'h1 > a', 'a:hover', 'li:nth-child(2n+1)', 'a[href^="x"]', ':root', 'a::after', 'a, b', ':not([x])', 'a:is(.b, [c])', ':not([)]', 'a[x:not(])'];
 $psValues = ['red', '1px', 'calc(1px + 2px)', 'var(--x, red)', '"x"', "'y'", '#fff', '1/2', 'rgb(0 0 0 / 50%)', '0 auto', 'url', '-1', '+2', '.5em'];
 $psPiece = static fn (): string => $psPieces[mt_rand(0, count($psPieces) - 1)];
 for ($k = 0; $k < 20000; $k++) {
@@ -4492,6 +4492,18 @@ for ($k = 0; $k < 20000; $k++) {
     }
 }
 check($psBad === [] && $psTaken > 100, "random mixes (seed 20261212, 20000 tried, {$psTaken} taken): each taken is the same again, opens no comment, calls no function not listed: " . json_encode(array_slice($psBad, 0, 3), JSON_UNESCAPED_UNICODE));
+// And each, and every case taken, passes the renderer's own guard (E_STYLES: brackets closed by their own
+// kind, the review of #263, low 1), so that what the checker takes never stops the site's style.css.
+$psGuarded = [];
+foreach (array_merge(array_column($psCases['accepted'], 'out'), $psOuts) as $out) {
+    try {
+        $renderer->withPluginStyles(static fn (): array => [['id' => 'x', 'css' => $out]])->stylesheet();
+    } catch (\WebGenEngine\Source\RenderError $e) {
+        $psGuarded[] = $out;
+    }
+}
+check($psGuarded === [], 'what the checker takes, the renderer writes: ' . json_encode(array_slice($psGuarded, 0, 3), JSON_UNESCAPED_UNICODE));
+echo "  styles at random: 20000 tried, {$psTaken} taken\n";
 // What was taken, for a browser to read (the screen's check: no request out, no url( in its rules).
 if (getenv('WGE_STYLES_OUT') !== false && getenv('WGE_STYLES_OUT') !== '') {
     file_put_contents((string) getenv('WGE_STYLES_OUT'), json_encode(array_merge(array_column($psCases['accepted'], 'out'), $psOuts), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
@@ -4509,6 +4521,53 @@ $t0 = hrtime(true);
 $psMsWorst = (hrtime(true) - $t0) / 1e6;
 check($psOutPlain !== null && $psOutWorst !== null, 'the measured ones are taken');
 echo sprintf("  styles checked: %d bytes in %.1f ms, %d bytes (the worst) in %.1f ms\n", strlen($psPlain), $psMsPlain, strlen($psWorst), $psMsWorst);
+
+// What the checker said is kept by the bytes' hash (the review of #263, low 2): each request opens the
+// plugins, and the densest 256 KB took up to 280 ms. Four plugins of the densest 64 KB that passes
+// (stars in a selector, the reviewer's time3), opened as the entry opens them each request.
+$psDir = sys_get_temp_dir() . '/wge-test-styles-' . bin2hex(random_bytes(4));
+$psDense = str_repeat('*', Plugins::MAX_STYLE_BYTES - 3) . '{}';
+foreach (['p1', 'p2', 'p3', 'p4'] as $id) {
+    mkdir("{$psDir}/{$id}", 0775, true);
+    file_put_contents("{$psDir}/{$id}/plugin.json", json_encode(['version' => 1, 'id' => $id, 'name' => $id, 'permissions' => ['styles'], 'styles' => [['file' => 'a.css']]]));
+    file_put_contents("{$psDir}/{$id}/a.css", $psDense);
+}
+$psDb = TestDb::open('sqlite::memory:');
+$psOpen = static function () use ($psDb, $psDir): array {
+    $t0 = hrtime(true);
+    $plugins = Plugins::open($psDb, $psDir, null, null, false, null, null, true, true);
+    return [(hrtime(true) - $t0) / 1e6, array_column($plugins->resolve()['list'], null, 'id')];
+};
+[$psCold, $psRows] = $psOpen();
+$psWarm = [];
+for ($k = 0; $k < 5; $k++) {
+    $psWarm[] = $psOpen()[0];
+}
+$psKey = hash('sha256', "2\n" . $psDense);
+$psKept = $psDb->query("SELECT COUNT(*) FROM plugin_styles WHERE hash = '{$psKey}'")->fetchColumn();
+check(array_column($psRows, 'state', 'id') === ['p1' => 'off', 'p2' => 'off', 'p3' => 'off', 'p4' => 'off'] && (int) $psKept === 1 && max($psWarm) < 60,
+    sprintf('the checker\'s answer kept by the bytes\' hash: opened again in %.1f ms at most (the first, %.1f ms): ', max($psWarm), $psCold) . json_encode([$psKept, array_column($psRows, 'state', 'id')]));
+echo sprintf("  4 x %d bytes of styles: the first open %.1f ms, again %.1f-%.1f ms\n", strlen($psDense), $psCold, min($psWarm), max($psWarm));
+check(array_values(array_diff(scandir("{$psDir}/p1") ?: [], ['.', '..'])) === ['a.css', 'plugin.json'], 'nothing is written beside the plugin\'s files');
+// The bytes changed (the same size, the same time): a new key, checked again, refused.
+$psMtime = filemtime("{$psDir}/p1/a.css");
+file_put_contents("{$psDir}/p1/a.css", 'a{background:url(x)}' . str_repeat(' ', strlen($psDense) - 20));
+touch("{$psDir}/p1/a.css", (int) $psMtime);
+[, $psRows] = $psOpen();
+check(($psRows['p1']['state'] ?? null) === 'broken' && str_contains($psRows['p1']['problem']['message'] ?? '', '使えない関数'), 'a file changed, keeping its size and time, is checked again: ' . json_encode($psRows['p1'] ?? null, JSON_UNESCAPED_UNICODE));
+// A refusal is kept too, and a row that does not read as an answer is worked out again.
+[, $psRows] = $psOpen();
+check(($psRows['p1']['state'] ?? null) === 'broken', 'a refusal kept is a refusal');
+$psDb->exec("UPDATE plugin_styles SET result = 'not json'");
+[, $psRows] = $psOpen();
+check(($psRows['p1']['state'] ?? null) === 'broken' && ($psRows['p2']['state'] ?? null) === 'off' && $psDb->query("SELECT result FROM plugin_styles WHERE hash = '{$psKey}'")->fetchColumn() !== 'not json', 'a row that does not read is checked again, and kept anew');
+// The checker's version is in the key: a row kept by another version is never used.
+$psDb->exec('DELETE FROM plugin_styles');
+$psDb->prepare('INSERT INTO plugin_styles (hash, result, at) VALUES (?, ?, ?)')->execute([hash('sha256', "1\n" . $psDense), '{"css":"a{color:red}"}', time()]);
+[, $psRows] = $psOpen();
+check(($psRows['p2']['state'] ?? null) === 'off' && (int) $psDb->query("SELECT COUNT(*) FROM plugin_styles WHERE hash = '{$psKey}'")->fetchColumn() === 1, 'a row of another checker\'s version is not used');
+$psDb = null;
+removeTree($psDir);
 
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";

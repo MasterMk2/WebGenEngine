@@ -736,6 +736,26 @@ export function createRenderer(schema, theme, baseCss) {
   // `forms` keeps the rules of base.css's "@forms" block: a site has them while a published page
   // has a form (rendering.md §7.15), so a site without one gets the stylesheet it had before. `layout`
   // keeps those of its "@layout" block the same way, while the site uses layouts or their parts (§7.21).
+  // Whether every bracket ("[", "(", "{") is closed by its own kind, innermost first, outside the strings
+  // (the review of #263, low 1): one left open takes all after it. As the PHP's bracketsClosed.
+  function bracketsClosed(css) {
+    const open = [];
+    const pairs = { ']': '[', ')': '(', '}': '{' };
+    for (let i = 0; i < css.length; i++) {
+      const c = css[i];
+      if (c === '"' || c === "'") {
+        const end = css.indexOf(c, i + 1);
+        if (end === -1) return false;
+        i = end;
+      } else if (c === '[' || c === '(' || c === '{') {
+        open.push(c);
+      } else if (c in pairs && open.pop() !== pairs[c]) {
+        return false;
+      }
+    }
+    return open.length === 0;
+  }
+
   // The plugins' styles as lines of the stylesheet (plugins.md §12), after a line naming each plugin:
   // checked again after the server's checker (E_STYLES), as the PHP's pluginStyleLines.
   function pluginStyleLines(styles) {
@@ -743,7 +763,7 @@ export function createRenderer(schema, theme, baseCss) {
     return styles.flatMap((s, i) => {
       if (s === null || typeof s !== 'object' || Array.isArray(s) || Object.keys(s).join(',') !== 'id,css') throw new RenderError('E_STYLES', `pluginStyles[${i}]`, 'id と css だけにしてください');
       if (typeof s.id !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(s.id)) throw new RenderError('E_STYLES', `pluginStyles[${i}].id`, 'プラグインの id にしてください');
-      if (typeof s.css !== 'string' || /[<\\]|\/\*|\*\//.test(s.css)) throw new RenderError('E_STYLES', `pluginStyles[${i}].css`, 'WebGenEngine が検査した CSS にしてください');
+      if (typeof s.css !== 'string' || /[<\\]|\/\*|\*\//.test(s.css) || !bracketsClosed(s.css)) throw new RenderError('E_STYLES', `pluginStyles[${i}].css`, 'WebGenEngine が検査した CSS にしてください');
       return [`/* plugin ${s.id} */`, s.css];
     });
   }
