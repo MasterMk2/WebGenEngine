@@ -260,6 +260,51 @@ try {
 }
 check($threw !== null && !str_contains($threw->getMessage() . print_r($threw->getTrace(), true) . (string) $threw, 'smtp-secret-1'), 'an exception\'s arguments never hold the password (SensitiveParameter)');
 
+// The password read from a file of its own, passwordFile (mail.md §16.5).
+$pf = $dir . '/password-files';
+mkdir($pf . '/site/inside', 0775, true);
+mkdir($pf . '/a-folder');
+$pfWrite = static function (string $name, string $text) use ($pf): string {
+    file_put_contents($pf . '/' . $name, $text);
+    return $pf . '/' . $name;
+};
+$pfBase = ['host' => 'smtp.example.jp', 'user' => 'noreply@example.jp'];
+$fromFile = Smtp::fromSettings($pfBase + ['passwordFile' => $pfWrite('lf', "smtp-secret-1\n")], [$pf . '/site']);
+check($fromFile instanceof Smtp && $fromFile->shown()['auth'] === true && $fromFile->user() === 'noreply@example.jp', 'passwordFile: the password is read from the file, its one line end taken off');
+check(Smtp::fromSettings($pfBase + ['passwordFile' => $pfWrite('plain', 'smtp-secret-1')]) instanceof Smtp && Smtp::fromSettings($pfBase + ['passwordFile' => $pfWrite('crlf-bom', "\xEF\xBB\xBFsmtp-secret-1\r\n")]) instanceof Smtp, 'without a line end, and with a BOM and CRLF as Notepad leaves them');
+check(Smtp::fromSettings(['host' => 'smtp.example.jp', 'passwordFile' => '']) instanceof Smtp && Smtp::fromSettings(['host' => 'smtp.example.jp', 'passwordFile' => null])?->shown()['auth'] === false, 'an empty passwordFile is none, as an empty password is');
+$pfRefused = [
+    'both password and passwordFile' => [$pfBase + ['password' => 'smtp-secret-1', 'passwordFile' => $pf . '/lf'], 'one or the other'],
+    'a relative path' => [$pfBase + ['passwordFile' => 'password-files/lf'], 'absolute path'],
+    'not a string' => [$pfBase + ['passwordFile' => ['/run/secrets/x']], 'absolute path'],
+    'a NUL in the path' => [$pfBase + ['passwordFile' => $pf . "/lf\0x"], 'absolute path'],
+    'no such file' => [$pfBase + ['passwordFile' => $pf . '/no-such-file'], 'cannot be read'],
+    'a folder (Docker makes one where the file to mount is missing)' => [$pfBase + ['passwordFile' => $pf . '/a-folder'], 'cannot be read'],
+    'an empty file' => [$pfBase + ['passwordFile' => $pfWrite('empty', '')], 'is empty'],
+    'a line end only' => [$pfBase + ['passwordFile' => $pfWrite('newline', "\n")], 'is empty'],
+    'a BOM and a line end only' => [$pfBase + ['passwordFile' => $pfWrite('bom', "\xEF\xBB\xBF\r\n")], 'is empty'],
+    'two lines' => [$pfBase + ['passwordFile' => $pfWrite('two', "smtp-secret-1\nQUIT\n")], 'one line'],
+    'two line ends at its end' => [$pfBase + ['passwordFile' => $pfWrite('two-ends', "smtp-secret-1\n\n")], 'one line'],
+    'a CR alone at its end' => [$pfBase + ['passwordFile' => $pfWrite('cr', "smtp-secret-1\r")], 'one line'],
+    'a tab inside' => [$pfBase + ['passwordFile' => $pfWrite('tab', "smtp\tsecret-1")], 'one line'],
+    'not UTF-8' => [$pfBase + ['passwordFile' => $pfWrite('latin1', "smtp-secret-1\xE9")], 'one line'],
+    'longer than 512 bytes' => [$pfBase + ['passwordFile' => $pfWrite('long', str_repeat('p', 513))], 'one line'],
+    'larger than a password can be' => [$pfBase + ['passwordFile' => $pfWrite('huge', str_repeat('p', 5000))], 'larger'],
+    'no user with it' => [['host' => 'smtp.example.jp', 'passwordFile' => $pf . '/lf'], 'user and passwordFile go together'],
+];
+foreach ($pfRefused as $what => [$s, $says]) {
+    $why = Smtp::fromSettings($s, [$pf . '/site']);
+    check(is_string($why) && str_starts_with($why, 'smtp') && str_contains($why, $says) && !str_contains($why, 'smtp-secret-1') && !str_contains($why, 'QUIT'), "passwordFile refused: {$what} (" . (is_string($why) ? $why : get_debug_type($why)) . ')');
+}
+// Inside the site's folder, which the web server hands out as it is: refused, however it is reached.
+$inSite = $pfWrite('site/inside/smtp-password', "smtp-secret-1\n");
+foreach (['the file' => $inSite, 'through ".."' => $pf . '/a-folder/../site/inside/smtp-password'] as $what => $path) {
+    $why = Smtp::fromSettings($pfBase + ['passwordFile' => $path], [$pf . '/site']);
+    check(is_string($why) && str_contains($why, 'inside the site\'s folder'), "passwordFile in the site's folder is refused: {$what} (" . (is_string($why) ? $why : get_debug_type($why)) . ')');
+}
+check(Smtp::fromSettings($pfBase + ['passwordFile' => $pfWrite('site-beside', "smtp-secret-1\n")], [$pf . '/site']) instanceof Smtp, 'a file beside the site\'s folder (a name that starts as the folder\'s) is not inside it');
+check(Smtp::fromSettings($pfBase + ['passwordFile' => $inSite], [$pf . '/no-site-yet']) instanceof Smtp, 'a site\'s folder that is not there yet refuses nothing');
+
 // ------------------------------------------------- part 2: the message as DATA sends it (mail.md §16.2)
 
 check(Smtp::data("a\r\n.b\r\n..c\nd\re\r\n") === "a\r\n..b\r\n...c\r\nd\r\ne\r\n", 'every line end CRLF (a lone LF or CR too), a line starting with "." given another');
@@ -296,6 +341,11 @@ check(preg_match('/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} \
 check($decoded === str_replace("\r\n", "\n", $body), 'the body arrives as written, emoji and all');
 $raw = (string) ($talk['data'] ?? '');
 check(!preg_match('/(?<!\r)\n|\r(?!\n)/', $raw) && max(array_map('strlen', explode("\r\n", $raw))) <= 998, 'on the wire, CRLF only and no line longer than 998 bytes');
+// The password read from passwordFile (a BOM and CRLF taken off) is the one the server is given.
+$fake = fakeSmtp($dir, ['cert' => $cert('localhost'), 'auth' => ['noreply@example.jp', 'smtp-secret-1']]);
+$sent = $mailVia($smtpTo($fake[1], ['password' => null, 'passwordFile' => $pf . '/crlf-bom']))->send(['hanako@example.jp'], 'x', 'y');
+$talk = heard($fake)[0] ?? [];
+check($sent === true && ($talk['auth']['password'] ?? null) === 'smtp-secret-1', 'passwordFile: the server is given the password as it is in the file, without its BOM and line end (' . json_encode($sent) . ')');
 // A line that starts with "." in the message itself (here a header, as base64 never makes one): stuffed and read back.
 $fake = fakeSmtp($dir, ['cert' => $cert('localhost'), 'auth' => ['noreply@example.jp', 'smtp-secret-1']]);
 $dotted = $smtpTo($fake[1])->deliver('noreply@example.com', ['hanako@example.jp'], "Subject: x\r\n\r\n.\r\n.hidden\r\nend");
@@ -934,10 +984,24 @@ for ($i = 0; $i < 40 && $smtpPort() !== $fake[1]; $i++) {
 [$status] = $http('POST', '/api/login', ['name' => 'chief', 'password' => $pw['chief']], '', IPHONE_SAFARI);
 [, , $body] = $http('GET', '/api/notices/mail', null, $eSession);
 check($status === 200 && ($body['lastFailed']['reason'] ?? '') === 'smtp-connect' && ($body['lastFailed']['kind'] ?? '') === 'login', 'the SMTP server not there: the sign-in goes on, and admins see why its notice was not sent: ' . json_encode($body['lastFailed'] ?? null));
+// A passwordFile that cannot be read: nothing is served (503), and the log says why without the password (mail.md §16.5).
+$writeSmtp(['host' => 'localhost', 'port' => $fake[1], 'security' => 'starttls', 'user' => 'noreply@example.jp', 'passwordFile' => $dir . '/no-such-password-file', 'timeout' => 5]);
+for ($i = 0, $status = 0; $i < 40 && $status !== 503; $i++) {
+    [$status, , $body] = $http('GET', '/api/ping', null, $eSession);
+    $status === 503 || usleep(250_000);
+}
+check($status === 503 && $body === "not configured\n", 'passwordFile not there: the editor is not served (503), as with any setting that cannot be used (' . $status . ')');
+$writeSmtp(['host' => 'localhost', 'port' => $fake[1], 'security' => 'starttls', 'user' => 'noreply@example.jp', 'passwordFile' => $pf . '/lf', 'timeout' => 5]);
+for ($i = 0, $status = 0; $i < 40 && $status !== 200; $i++) {
+    [$status] = $http('GET', '/api/ping', null, $eSession);
+    $status === 200 || usleep(250_000);
+}
+check($status === 200, 'the file there again: served again, read on every start (' . $status . ')');
 proc_terminate($server);
 proc_close($server);
 $eLog = (string) @file_get_contents($dir . '/entry.log');
 check(str_contains($eLog, 'wge: e-mail could not be sent by SMTP: smtp-connect') && !str_contains($eLog, 'smtp-secret-1') && !str_contains($eLog, 'chief@example.jp'), 'the log says why, never the password nor the address');
+check(str_contains($eLog, 'wge: smtp: passwordFile cannot be read') && !str_contains($eLog, 'smtp-secret-1'), 'the log says why passwordFile was refused, without the password');
 // Settings that cannot be used: it does not start, and says why without the password.
 $writeSmtp(['host' => 'smtp example.jp', 'user' => 'noreply@example.jp', 'password' => 'smtp-secret-1']);
 [$code, , $err] = $cli(['--rebuild']);
@@ -949,6 +1013,36 @@ check($code === 1 && str_contains($err, 'without encryption'), 'no way without e
 check($code === 1 && str_contains($err, 'WGE_SMTP_FILE'), 'WGE_SMTP_FILE naming no file: it does not start');
 [$code] = $cli(['--rebuild'], '', ['WGE_SMTP_FILE' => '']);
 check($code === 0, 'without it, as before');
+// The command line (cron, --add-admin) reads passwordFile too: one that cannot be read stops it (exit 1).
+$writeSmtp(['host' => 'smtp.example.jp', 'user' => 'noreply@example.jp', 'passwordFile' => $pf . '/two']);
+[$code, , $err] = $cli(['--rebuild']);
+check($code === 1 && str_contains($err, 'passwordFile must hold one line') && !str_contains($err, 'smtp-secret-1') && !str_contains($err, 'QUIT'), "the command line: a passwordFile of two lines stops it, the reason without its words ({$code} " . trim($err) . ')');
+
+// The rental server's index.php and settings.php (WGE_HOME, tools/build-rental.php): passwordFile there too.
+$kitDir = $dir . '/kit';
+exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(dirname(__DIR__, 2) . '/tools/build-rental.php') . ' ' . escapeshellarg($kitDir) . ' 2>&1', $kitOut, $kitCode);
+$kitHome = (glob($kitDir . '/wge-*', GLOB_ONLYDIR) ?: [''])[0];
+check($kitCode === 0 && is_file($kitHome . '/settings.php') && str_contains((string) file_get_contents($kitHome . '/settings.php'), "'passwordFile' =>"), 'the rental server\'s files are made, settings.php telling of passwordFile (' . implode(' ', $kitOut) . ')');
+mkdir($kitDir . '/site');
+$kitRun = static function (string $smtp) use ($kitDir, $kitHome): array {
+    file_put_contents($kitHome . '/settings.php', "<?php\nreturn ['editorUrl' => 'https://cms.example.com/', 'siteUrl' => 'https://example.com/', 'siteDir' => __DIR__ . '/../site', 'secondFactor' => 'optional', 'backups' => false, 'smtp' => {$smtp}];\n");
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', $kitDir . '/public/index.php', '--rebuild'], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    $out = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    return [proc_close($proc), $out, $err];
+};
+$kitSecret = $dir . '/kit-secret';
+file_put_contents($kitSecret, "smtp-secret-1\n");
+[$code, , $err] = $kitRun(var_export(['host' => 'smtp.example.jp', 'user' => 'noreply@example.jp', 'passwordFile' => $kitSecret], true));
+check($code === 0 && $err === '', "settings.php with passwordFile outside the folder: it starts ({$code} " . trim($err) . ')');
+[$code, , $err] = $kitRun(var_export(['host' => 'smtp.example.jp', 'user' => 'noreply@example.jp', 'passwordFile' => $kitSecret, 'password' => 'smtp-secret-1'], true));
+check($code === 1 && str_contains($err, 'one or the other') && !str_contains($err, 'smtp-secret-1'), "settings.php with both password and passwordFile: refused ({$code} " . trim($err) . ')');
+unlink($kitSecret);
+[$code, , $err] = $kitRun(var_export(['host' => 'smtp.example.jp', 'user' => 'noreply@example.jp', 'passwordFile' => $kitSecret], true));
+check($code === 1 && str_contains($err, 'passwordFile cannot be read'), "settings.php naming a passwordFile that is not there: refused ({$code} " . trim($err) . ')');
+file_put_contents($kitDir . '/site/smtp-password', "smtp-secret-1\n");
+[$code, , $err] = $kitRun(var_export(['host' => 'smtp.example.jp', 'user' => 'noreply@example.jp', 'passwordFile' => $kitDir . '/site/smtp-password'], true));
+check($code === 1 && str_contains($err, 'inside the site\'s folder') && !str_contains($err, 'smtp-secret-1'), "settings.php naming a passwordFile in siteDir: refused ({$code} " . trim($err) . ')');
 
 // ------------------------------------------------- part 9: what the safety review found (2026-12-10)
 
