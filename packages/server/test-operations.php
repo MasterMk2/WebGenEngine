@@ -1334,6 +1334,72 @@ if ($rwHas) {
     $rwApi = $rwApi2 = $rwApi3 = $rwPApi = $rwDb = null;
 }
 
+// ------------------------------------------------- part 13: the day's backup when the editor opens, cron stopped
+// (operations.md §3.2, requirements §3.3 "管理画面を開いたときにまとめて処理する"). Where cron has stopped or
+// never ran, opening the editor (GET /api/ping) takes the day's backup as a cron run would: once a day,
+// never two at once (the backups' lock), looked for at most once an hour, never again that day after a
+// try that was cut off (a request the server stopped), and never in the editor's way (a failure logged).
+$clock = $noon;
+$opened = static function (string $name, bool $daily = true) use ($tmp, $format, $renderer, $now): array {
+    $data = "{$tmp}/{$name}-data";
+    mkdir($data, 0775, true);
+    $db = TestDb::open('sqlite:' . $data . '/wge.sqlite');
+    $cron = new Cron($db, $data, $now);
+    $backups = new Backups($db, $data, "{$tmp}/{$name}-site", now: $now, deny: Htaccess::denyAll(), daily: $daily);
+    $api = new Api(...['db' => $db, 'siteDir' => "{$tmp}/{$name}-site", 'format' => $format, 'renderer' => $renderer, 'now' => $now, 'siteUrl' => 'https://site.example/', 'schedules' => new Schedules($db), 'backups' => $backups, 'cron' => $cron]);
+    return [$db, $api, $backups, $cron, $data];
+};
+$autosOf = static fn (Backups $b): array => array_values(array_filter($b->list(), static fn (array $x): bool => $x['kind'] === 'auto'));
+[$odb, $oapi, $ob, $ocron, $odata] = $opened('opened');
+$call($oapi, 'POST', '/api/pages/top/load', ['initialSource' => $page('開いたとき')]);
+$ocron->run($oapi);
+[$status] = $call($oapi, 'GET', '/api/ping');
+check($status === 200 && $autosOf($ob) === [], 'cron runs: opening the editor takes no backup (cron takes it)');
+$clock += Cron::STALE_MS + 60_000;
+[$status] = $call($oapi, 'GET', '/api/ping');
+$autos = $autosOf($ob);
+check($status === 200 && count($autos) === 1 && $autos[0]['complete'] === true, 'cron stopped: opening the editor takes the day\'s backup: ' . json_encode($autos));
+$clock += 2 * 3_600_000;
+$call($oapi, 'GET', '/api/ping');
+check(count($autosOf($ob)) === 1, 'the same day, no second one');
+// The next day, another holding the lock (taking or restoring one): none taken, the ping as ever; the next ping takes it.
+$clock += 86_400_000;
+$held = $ob->lock();
+[$status] = $call($oapi, 'GET', '/api/ping');
+$ob->unlock($held);
+$busy = count($autosOf($ob));
+$call($oapi, 'GET', '/api/ping');
+check($status === 200 && $busy === 1 && count($autosOf($ob)) === 2, 'while another holds the lock, none taken and the ping answers as ever; once it is let go, the next opening takes it');
+// A try that was cut off (the server stopped the request while it copied): none tried again that day, the next day one.
+$clock += 86_400_000;
+$local = (new DateTimeImmutable('@' . intdiv($clock, 1000)))->setTimezone(new DateTimeZone('Asia/Tokyo'))->format('Y-m-d');
+file_put_contents($odata . '/backups/.opened.json', json_encode(['at' => $clock - 2 * 3_600_000, 'day' => $local, 'state' => 'taking']));
+$call($oapi, 'GET', '/api/ping');
+$cutOff = count($autosOf($ob));
+$clock += 86_400_000;
+$call($oapi, 'GET', '/api/ping');
+check($cutOff === 2 && count($autosOf($ob)) === 3, 'after a try cut off that day, none tried again until the next day');
+// Looked for at most once an hour: a look ten minutes ago (the day before), none tried now; an hour on, taken.
+$clock += 86_400_000;
+file_put_contents($odata . '/backups/.opened.json', json_encode(['at' => $clock - 10 * 60_000, 'day' => '2000-01-01', 'state' => 'done']));
+$call($oapi, 'GET', '/api/ping');
+$withinHour = count($autosOf($ob));
+$clock += 60 * 60_000;
+$call($oapi, 'GET', '/api/ping');
+check($withinHour === 3 && count($autosOf($ob)) === 4, 'looked for at most once an hour');
+// Daily backups off (settings: backups false): none on opening either.
+[$ndb, $napi, $nb] = $opened('opened-off', false);
+$clock += Cron::STALE_MS + 60_000;
+$call($napi, 'GET', '/api/ping');
+check($nb->list() === [], 'daily backups off: none taken on opening');
+// One that cannot be taken (the lock's file cannot be opened): logged, the ping answers as ever.
+[$fdb, $fapi, $fb, , $fdata] = $opened('opened-fails');
+mkdir($fdata . '/backups/.lock', 0775, true);
+[$status, $reply] = $call($fapi, 'GET', '/api/ping');
+check($status === 200 && ($reply['ok'] ?? null) === true, 'a backup that cannot be taken on opening never stops the editor');
+check(defined(Backups::class . '::OPEN_BUDGET_MS') && constant(Backups::class . '::OPEN_BUDGET_MS') <= 5_000,'on opening, the pictures are copied for 5 s at most (the request\'s own time is bounded; the rest for the next time)');
+$odb = $oapi = $ob = $ocron = $ndb = $napi = $nb = $fdb = $fapi = $fb = null;
+
 $db = null;
 $api = null;
 $cron = null;
