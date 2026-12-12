@@ -1425,13 +1425,20 @@ $sNoUrl = new Notices($sDb, $sMail, '合成の祭', '', 'Asia/Tokyo', $now);
 $sOutbox = [];
 $sNoUrl->securityAlarms($cronOk);
 check(count($sOutbox) === 1 && str_contains($sOutbox[0]['body'], '編集画面の「セキュリティ」で確認してください。') && !str_contains($sOutbox[0]['body'], '/editor/security.html'), 'without the editor\'s address: no address line: ' . ($sOutbox[0]['body'] ?? ''));
-// Its table broken: nothing sent, nothing thrown.
+// Its table broken: nothing sent; thrown, for the caller to say where it keeps such things
+// (Security::tell: cron's record, or the error log), never logged here (cron would print it).
 $sDb->exec('ALTER TABLE security_notices RENAME TO security_notices_kept');
 $sDb->exec('CREATE VIEW security_notices AS SELECT 1 AS topic');
 $sOutbox = [];
-check($sNotices->securityAlarms($stale) === [] && $sOutbox === [], 'its table broken: nothing sent, nothing thrown');
-$sDb->exec('DROP VIEW security_notices');
 $logged();
+$threw = false;
+try {
+    $sNotices->securityAlarms($stale);
+} catch (\Throwable) {
+    $threw = true;
+}
+check($threw && $sOutbox === [] && $logged() === '', 'its table broken: nothing sent, thrown to the caller, nothing logged');
+$sDb->exec('DROP VIEW security_notices');
 
 // ------------------------------------------------- end
 

@@ -357,61 +357,59 @@ final class Notices
      * whose statement wrote it sends (two requests looking at once send once). Nothing where no admin
      * has an address and nothing was written before: no table made. Not to be turned off (a session
      * taken would turn it off first). What a notice says is fixed text, times, versions and a count:
-     * never a path, a file's name or an error's words. It never throws.
+     * never a path, a file's name or an error's words. Sending never throws (trySend); the record of
+     * the turns read or written may (its table broken, the database gone): then the topics after
+     * are not looked at, and the caller says why where it keeps such things (Security::tell: cron's
+     * record, or the server's error log; never cron's output).
      *
      * @param array<string, array<string, mixed>> $alarms
      * @return array<string, list<string>> what was answered for each admin told, by topic ("queued", "sent", "failed", "limit", ...)
      */
     public function securityAlarms(array $alarms): array
     {
-        try {
-            $people = $this->hasTable('user_mail')
-                ? $this->db->query("SELECT u.name, m.address FROM users u JOIN user_mail m ON m.user = u.name WHERE u.role = 'admin' AND u.disabled = 0 AND m.address IS NOT NULL ORDER BY u.name")->fetchAll(PDO::FETCH_ASSOC)
-                : [];
-            if ($people === [] && !$this->hasTable('security_notices')) {
-                return [];
-            }
-            $this->db->exec('CREATE TABLE IF NOT EXISTS security_notices (
-                topic TEXT PRIMARY KEY,
-                bad INTEGER NOT NULL,
-                told INTEGER NOT NULL,
-                at INTEGER NOT NULL
-            )');
-            $now = ($this->now)();
-            $done = [];
-            foreach (self::SECURITY_TOPICS as $topic => $title) {
-                $alarm = $alarms[$topic] ?? null;
-                if (!is_array($alarm) || !is_bool($alarm['bad'] ?? null)) {
-                    continue;
-                }
-                $q = $this->db->prepare('SELECT bad, told FROM security_notices WHERE topic = ?');
-                $q->execute([$topic]);
-                $row = $q->fetch(PDO::FETCH_ASSOC);
-                $was = $row === false ? null : ['bad' => (int) $row['bad'] === 1, 'told' => (int) $row['told'] === 1];
-                $bad = $alarm['bad'];
-                if ($bad) {
-                    // Told already, or still no one to tell: nothing to write.
-                    $told = $people !== [];
-                    if ($was !== null && $was['bad'] && ($was['told'] || !$told)) {
-                        continue;
-                    }
-                    $tell = $told;
-                } else {
-                    if ($was !== null && !$was['bad']) {
-                        continue;
-                    }
-                    $told = false;
-                    $tell = $was !== null && $was['told'] && $people !== [];
-                }
-                if ($this->securityWritten($topic, $was, $bad, $told, $now) && $tell) {
-                    $done[$topic] = $this->securityTell($people, $title, $bad, $this->securityLines($topic, $bad, $alarm));
-                }
-            }
-            return $done;
-        } catch (\Throwable) {
-            error_log('wge: the security notices could not be sent');
+        $people = $this->hasTable('user_mail')
+            ? $this->db->query("SELECT u.name, m.address FROM users u JOIN user_mail m ON m.user = u.name WHERE u.role = 'admin' AND u.disabled = 0 AND m.address IS NOT NULL ORDER BY u.name")->fetchAll(PDO::FETCH_ASSOC)
+            : [];
+        if ($people === [] && !$this->hasTable('security_notices')) {
             return [];
         }
+        $this->db->exec('CREATE TABLE IF NOT EXISTS security_notices (
+            topic TEXT PRIMARY KEY,
+            bad INTEGER NOT NULL,
+            told INTEGER NOT NULL,
+            at INTEGER NOT NULL
+        )');
+        $now = ($this->now)();
+        $done = [];
+        foreach (self::SECURITY_TOPICS as $topic => $title) {
+            $alarm = $alarms[$topic] ?? null;
+            if (!is_array($alarm) || !is_bool($alarm['bad'] ?? null)) {
+                continue;
+            }
+            $q = $this->db->prepare('SELECT bad, told FROM security_notices WHERE topic = ?');
+            $q->execute([$topic]);
+            $row = $q->fetch(PDO::FETCH_ASSOC);
+            $was = $row === false ? null : ['bad' => (int) $row['bad'] === 1, 'told' => (int) $row['told'] === 1];
+            $bad = $alarm['bad'];
+            if ($bad) {
+                // Told already, or still no one to tell: nothing to write.
+                $told = $people !== [];
+                if ($was !== null && $was['bad'] && ($was['told'] || !$told)) {
+                    continue;
+                }
+                $tell = $told;
+            } else {
+                if ($was !== null && !$was['bad']) {
+                    continue;
+                }
+                $told = false;
+                $tell = $was !== null && $was['told'] && $people !== [];
+            }
+            if ($this->securityWritten($topic, $was, $bad, $told, $now) && $tell) {
+                $done[$topic] = $this->securityTell($people, $title, $bad, $this->securityLines($topic, $bad, $alarm));
+            }
+        }
+        return $done;
     }
 
     /**

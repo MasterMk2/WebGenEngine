@@ -104,6 +104,22 @@ export function reviewChoice(can) {
     : '公開の依頼が差し戻されたとき・公開されたとき';
 }
 
+/**
+ * For admins: the security notices, which are not among the choices (security-status.md §13): sent
+ * to every admin with an address confirmed, and not to be turned off. '' for the others.
+ */
+export function securityNote(can) {
+  return (can ?? []).includes('admin')
+    ? '管理者には、セキュリティのお知らせ（定期実行（cron）の停止、本体ファイルの書き換え、WebGenEngine の更新の失敗と、それぞれの解消）もメールで届きます。この通知は止められません。'
+    : '';
+}
+
+/** Asked before the address is deleted: what will no longer come (for an admin, the security notices too). */
+export function removeQuestion(address, can) {
+  const what = (can ?? []).includes('admin') ? 'ログインや公開の依頼の通知と、セキュリティのお知らせ' : 'ログインや公開の依頼の通知';
+  return `通知先のメールアドレス（${address}）を削除しますか？\n${what}が届かなくなります。削除したことは、このアドレスに通知します。`;
+}
+
 /** A code as people type it: full-width digits made plain, spaces and hyphens aside. */
 export function plainCode(text) {
   return String(text ?? '').replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0)).replace(/[\s-]+/g, '');

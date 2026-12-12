@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { addressLine, lastLine, notReadyNote, notSentWhy, pendingLine, personLine, plainCode, reviewChoice, validAddress, viaLine } from './account-mail-core.mjs';
+import { addressLine, lastLine, notReadyNote, notSentWhy, pendingLine, personLine, plainCode, removeQuestion, reviewChoice, securityNote, validAddress, viaLine } from './account-mail-core.mjs';
 
 test('the addresses notices go to: the same rule as the server\'s (Mail::validAddress)', () => {
   const fixture = JSON.parse(readFileSync(new URL('../server/fixtures/mail-addresses.json', import.meta.url), 'utf8'));
@@ -40,6 +40,12 @@ test('the last notice not sent, and whether one went since', () => {
   assert.match(lastLine({ at, kind: 'form', reason: 'mail-failed' }, at + 60_000), /お問い合わせの通知.*その後の通知は送信できています（2026年12月9日 9:01）。$/);
   // The security status's notice to the admins (security-status.md §13): named, not "通知".
   assert.match(lastLine({ at, kind: 'security', reason: 'limit' }, null), /、セキュリティのお知らせ（1 時間あたりの上限/);
+  // Said to admins beside the choices, and asked before deleting the address; not to the others.
+  assert.match(securityNote(['admin', 'publish']), /^管理者には、セキュリティのお知らせ.*止められません。$/);
+  assert.equal(securityNote(['publish']), '');
+  assert.equal(securityNote(undefined), '');
+  assert.match(removeQuestion('a@example.com', ['admin']), /（a@example\.com）を削除しますか？\nログインや公開の依頼の通知と、セキュリティのお知らせが届かなくなります。/);
+  assert.match(removeQuestion('a@example.com', ['write']), /\nログインや公開の依頼の通知が届かなくなります。/);
   assert.equal(notSentWhy('limit'), '1 時間あたりの上限に達したため、送信しませんでした');
   assert.equal(notSentWhy('who-knows'), '送信の途中で停止しました');
   assert.match(notSentWhy('not-tried'), /応答しなかったため、送信を見送りました$/);

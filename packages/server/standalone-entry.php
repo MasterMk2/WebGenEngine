@@ -633,8 +633,9 @@ if ($cli && ($args[0] ?? '') === '--cron') {
         // Then WebGenEngine's own updates (updates.md §6): the same, never throwing, in the record only.
         $report = ($errors === [] ? [] : ['errors' => $errors]) + $done + $told + $security->cronStep() + ($updates?->cronStep() ?? []);
         // Then the admins told by e-mail of what turned bad or good again (security-status.md §13):
-        // this run is recorded, so cron is not stopped. Never throwing either; nothing in the record.
-        $security->tell($people);
+        // this run is recorded, so cron is not stopped. Never throwing either: what it sent, or what
+        // stopped it, in the record only (no output).
+        $report += $security->tell($people);
         // Then the published pages written again a step at a time (site.md §3.2): every page once the
         // version running is out of its trial and did not write them (an update a success), and what a
         // request left of a post's change ($rewrites says when all are written). Never throwing either.
