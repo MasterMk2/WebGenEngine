@@ -1452,6 +1452,38 @@ if ($rwHas) {
     $call($oldApi, 'GET', '/api/ping');
     check(!is_file("{$oldDir}/data/" . Rewrites::FILE) ? false : ($oldRw->writtenBy() === '0.7.0' && str_contains((string) file_get_contents("{$oldDir}/site/index.html"), 'トップ')),
         'pages published and no rewrite.json (a site of before): written again, as ever');
+    // A step's time where the installer found the server's max_execution_time short (installer.md §16,
+    // site.md §3.2): two thirds of it at most; without a record it can read, the fixed seconds.
+    $rwLimits = "{$rwDir}/limits";
+    @mkdir($rwLimits, 0700, true);
+    $rwSeconds = static function (?string $record, float $request = Rewrites::REQUEST_SECONDS) use ($rwLimits, $now): ?array {
+        if (!method_exists(Rewrites::class, 'cronSeconds')) {
+            return null;
+        }
+        $file = "{$rwLimits}/" . bin2hex(random_bytes(4)) . '.json';
+        if ($record !== null) {
+            file_put_contents($file, $record);
+        }
+        $rw = new Rewrites("{$rwLimits}/" . Rewrites::FILE, $now, requestSeconds: $request, limits: $file);
+        return [$rw->cronSeconds(), $rw->requestSeconds()];
+    };
+    $rwRecord = static fn (mixed $limit, int $v = 1): string => json_encode(['v' => $v, 'at' => 1, 'php' => '8.3.0', 'sapi' => 'apache2handler', 'time' => ['limit' => $limit, 'extend' => true], 'memory' => ['limit' => 1, 'raise' => false]]) . "\n";
+    check(defined(Rewrites::class . '::LIMITS_FILE') && $rwSeconds(null) === [20.0, 3.0] && $rwSeconds($rwRecord(30)) === [20.0, 3.0] && $rwSeconds($rwRecord(0)) === [20.0, 3.0],
+        'the limits file: none, 30 s (the usual) or 0 (none): the fixed 20 s and 3 s: ' . json_encode([$rwSeconds(null), $rwSeconds($rwRecord(30))]));
+    check($rwSeconds($rwRecord(9)) === [6.0, 3.0] && $rwSeconds($rwRecord(3)) === [2.0, 2.0] && $rwSeconds($rwRecord(9), 0.0) === [6.0, 0.0],
+        'a short max_execution_time: two thirds of it at most (9 s: 6 and 3; 3 s: 2 and 2; a request of none stays none): ' . json_encode([$rwSeconds($rwRecord(9)), $rwSeconds($rwRecord(3))]));
+    $rwOdd = ['version 2' => $rwRecord(9, 2), 'broken' => '{"v":1,"time":', 'a string' => $rwRecord('9'), 'below 0' => $rwRecord(-5), 'a float' => $rwRecord(9.5), 'not JSON' => 'nine'];
+    $rwOddSeen = array_filter(array_map($rwSeconds, $rwOdd), static fn (?array $s): bool => $s !== [20.0, 3.0]);
+    check($rwOddSeen === [], 'a limits file this version cannot read: the fixed seconds: ' . json_encode($rwOddSeen));
+    // The record's memory is not gone by (the share is of the PHP running: cron's may differ): a record
+    // of 1 byte writes all the same.
+    if (method_exists(Rewrites::class, 'cronSeconds')) {
+        file_put_contents("{$rwLimits}/tiny.json", $rwRecord(30));
+        $rwTiny = new Rewrites("{$rwLimits}/" . Rewrites::FILE, $now, limits: "{$rwLimits}/tiny.json");
+        $rwTiny->startAll('0.9.0', ['page:a', 'page:b']);
+        $rwTinyReport = $rwTiny->step(static fn (string $unit): array => [], 60.0, 1);
+        check(($rwTinyReport['written'] ?? null) === 1, 'a record of a small memory_limit does not stop a step (the running PHP\'s is gone by): ' . json_encode($rwTinyReport));
+    }
     $newSite = $newDb = $oldApi = $oldDb = null;
     $rwApi = $rwApi2 = $rwApi3 = $rwPApi = $rwDb = null;
 }

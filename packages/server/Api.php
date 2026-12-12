@@ -6761,8 +6761,8 @@ final class Api
  *   not write in its time (Api::rewriteBlogLists), left to cron or to the editors' requests;
  * - after a file of the site could not be written when the theme, the types or the settings changed
  *   (the folder full: Api::rewriteLater, "unsaved"): every page, once it can be.
- * Cron writes what is left in steps that fit a run (CRON_SECONDS, and below MEMORY_SHARE of PHP's
- * memory), noting what is done every batch: a step stopped halfway (cut short, an error) is taken up
+ * Cron writes what is left in steps that fit a run (CRON_SECONDS, less where the installer found the
+ * server's time limit short: LIMITS_FILE; and below MEMORY_SHARE of PHP's memory), noting what is done every batch: a step stopped halfway (cut short, an error) is taken up
  * again by the next where it stood, what it wrote after its last note written once more. Each page is
  * written whole or not at all (Api writes a file beside it and renames it over it), so the site is
  * never broken meanwhile: a page is the old file or the new. A page whose source cannot be read any
@@ -6778,6 +6778,12 @@ final class Api
 final class Rewrites
 {
     public const FILE = 'rewrite.json';
+    /**
+     * In the data folder: the limits of time and memory the installer found this server's PHP to have
+     * (tools/installer.php's WGE_LIMITS_FILE, the same name; docs/design/installer.md §16). Read for
+     * the time of a step alone: {"v":1, "time":{"limit":seconds, ...}, ...}.
+     */
+    public const LIMITS_FILE = 'php-limits.json';
     /** A cron run's time for writing, at most: a step stops after the page it is on (a page takes milliseconds). */
     public const CRON_SECONDS = 20.0;
     /** A request's (an editor publishing a post, or opening a screen where cron does not run) before the rest is left. */
@@ -6792,6 +6798,8 @@ final class Rewrites
 
     /** @var \Closure(): int */
     private \Closure $now;
+    /** The limits file's max_execution_time, once read (null: none to go by); false before it is read. */
+    private float|false|null $limitSeconds = false;
 
     public function __construct(
         private readonly string $file,
@@ -6808,13 +6816,45 @@ final class Rewrites
         private readonly ?\Closure $onTrial = null,
         /** @var (\Closure(array): void)|null told when every page was written again for an update (the report of step()): the forms' pages, the update's history */
         private readonly ?\Closure $finished = null,
+        /** The limits file (LIMITS_FILE in the data folder); null: the fixed seconds alone. */
+        private readonly ?string $limits = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
 
+    /** A request's time for writing: REQUEST_SECONDS (or the one given), less where the server's limit is short. */
     public function requestSeconds(): float
     {
-        return $this->requestSeconds;
+        return $this->underLimit($this->requestSeconds);
+    }
+
+    /** A cron run's time for writing: CRON_SECONDS, less where the server's limit is short. */
+    public function cronSeconds(): float
+    {
+        return $this->underLimit(self::CRON_SECONDS);
+    }
+
+    // At most two thirds of the max_execution_time the installer found (the rest for what the request
+    // or the run does besides, and for the page it is on when the time is up). Without a record, or
+    // one this version cannot read, the seconds as they are (docs/design/site.md §3.2).
+    private function underLimit(float $seconds): float
+    {
+        $limit = $this->limitSeconds();
+        return $limit === null ? $seconds : min($seconds, $limit * 2 / 3);
+    }
+
+    private function limitSeconds(): ?float
+    {
+        if ($this->limitSeconds === false) {
+            $this->limitSeconds = null;
+            $text = $this->limits === null || is_link($this->limits) ? false : @file_get_contents($this->limits, false, null, 0, 4096);
+            $record = is_string($text) ? json_decode($text, true) : null;
+            $limit = is_array($record) && ($record['v'] ?? null) === 1 && is_array($record['time'] ?? null) ? ($record['time']['limit'] ?? null) : null;
+            if (is_int($limit) && $limit >= 1 && $limit <= 86400) {
+                $this->limitSeconds = (float) $limit;
+            }
+        }
+        return $this->limitSeconds;
     }
 
     /** The units a request writes at most (null: as its time allows). */
@@ -7042,7 +7082,7 @@ final class Rewrites
         if (!$this->begin($api, $version, $trial)) {
             return [];
         }
-        $report = $this->step(static fn (string $unit): array => $api->rebuildUnit($unit), self::CRON_SECONDS);
+        $report = $this->step(static fn (string $unit): array => $api->rebuildUnit($unit), $this->cronSeconds());
         return $report === null ? [] : ['rewrite' => $report];
     }
 
@@ -7058,7 +7098,7 @@ final class Rewrites
         if ($this->version === null || !$this->begin($api, $this->version, $this->onTrial !== null && ($this->onTrial)())) {
             return null;
         }
-        return $this->step(static fn (string $unit): array => $api->rebuildUnit($unit), $this->requestSeconds, $this->requestUnits);
+        return $this->step(static fn (string $unit): array => $api->rebuildUnit($unit), $this->requestSeconds(), $this->requestUnits);
     }
 
     // Whether a step may write now, the full rewrite started first when the version running did not write
