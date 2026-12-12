@@ -580,6 +580,103 @@ foreach (['page_meta' => 'id', 'versions' => 'page', 'pages' => 'id'] as $table 
 check((int) $idb->query("SELECT COUNT(*) FROM pages WHERE id = '20251001-f001'")->fetchColumn() === 0, 'a post\'s row is deleted with its terms on it (as a switch deletes it)');
 check(in_array('terms', Backups::RESTORED, true) && in_array('post_terms', Backups::RESTORED, true), 'a restore puts both back');
 
+// ------------------------------------------------- part 11: the lists in pages (blog.md §14)
+
+$items = static fn (string $html): int => substr_count($html, '<li class="wge-posts-item">');
+// A blog alone: 21 posts, newest first 21 … 1; 11 of them (1 … 11) in a category, 3 (1 … 3) with a tag; the 5th with a picture.
+$pgDir = $tmp . '/paged';
+[$pgApi, $pgDb, $pgPost, $pgGet] = $make($pgDir);
+[, $pgCat] = $pgPost('/api/terms', ['kind' => 'category', 'name' => 'Many']);
+[, $pgTag] = $pgPost('/api/terms', ['kind' => 'tag', 'name' => 'Few']);
+$pgId = static fn (int $i): string => sprintf('202611%02d-p%03d', $i, $i);
+for ($i = 1; $i <= 21; $i++) {
+    $source = $i === 5 ? "<Section>\n  <Heading level=\"1\">絵のある記事</Heading>\n  <Image src=\"../media/0123456789abcdef.png\" alt=\"\" />\n</Section>\n" : $body("合成の記事 {$i}");
+    $pgPost('/api/pages/' . $pgId($i) . '/load', ['initialSource' => $source, 'meta' => ['title' => "合成の記事 {$i}", 'date' => sprintf('2026-11-%02d', $i)]]);
+    $pgPost('/api/pages/' . $pgId($i) . '/terms', ['categories' => $i <= 11 ? [$pgCat['term']['id']] : [], 'tags' => $i <= 3 ? [$pgTag['term']['id']] : []]);
+    $pgPost('/api/pages/' . $pgId($i) . '/publish', ['revision' => 0]);
+}
+$pgRead = static fn (string $path): string => (string) @file_get_contents($pgDir . '/' . $path);
+[$p1, $p2, $p3] = [$pgRead('index.html'), $pgRead('page/2/index.html'), $pgRead('page/3/index.html')];
+check($items($p1) === 10 && $items($p2) === 10 && $items($p3) === 1 && !is_dir($pgDir . '/page/4') && !is_dir($pgDir . '/page/1'), '21 posts: 10, 10 and 1, on three pages');
+check(str_contains($p1, 'href="' . $pgId(21) . '/"') && str_contains($p1, 'href="' . $pgId(12) . '/"') && !str_contains($p1, $pgId(11)) && str_contains($p2, 'href="../../' . $pgId(11) . '/"') && str_contains($p2, 'href="../../' . $pgId(2) . '/"') && str_contains($p3, 'href="../../' . $pgId(1) . '/"'), 'newest first, each on its page, linked from there');
+check(str_contains($p1, "  </ol>\n  <nav class=\"wge-post-pager wge-posts-pager\" aria-label=\"記事の一覧のページ\">\n    <a class=\"wge-post-pager-link wge-post-older\" href=\"page/2/\" rel=\"next\"><span class=\"wge-post-pager-label\">‹ 古い記事</span><span class=\"wge-post-pager-title\">2 / 3 ページ</span></a>\n  </nav>\n") && !str_contains($p1, 'wge-post-newer'), 'the first: under its posts, the way to the second (older), none to newer ones');
+check(str_contains($p2, 'href="../../page/3/" rel="next"') && str_contains($p2, '<a class="wge-post-pager-link wge-post-newer" href="../../" rel="prev"><span class="wge-post-pager-label">新しい記事 ›</span><span class="wge-post-pager-title">1 / 3 ページ</span></a>'), 'the second: older to the third, newer to the first');
+check(str_contains($p3, 'href="../../page/2/" rel="prev"') && !str_contains($p3, 'wge-post-older'), 'the last: to the newer only');
+check(str_contains($p2, '<title>合成のブログ（2 ページ目）</title>') && str_contains($p2, 'href="../../style.css"') && str_contains($p2, '<link rel="canonical" href="https://blog.example/page/2/">') && str_contains($p2, '<a href="../../feed.xml">') && str_contains($p2, '<a href="../../">‹ 合成のブログ</a>') && str_contains($p2, '<h1 class="wge-heading">合成のブログ</h1>'),
+    'the second: its title says which page, the blog\'s style.css, its own address, the feed and the way back, the blog\'s heading: ' . $p2);
+check(str_contains($p2, 'src="../../media/0123456789abcdef.png"') && str_contains($p1, '<a href="feed.xml">'), 'a post\'s picture from two folders down; the first page as before');
+[$c1, $c2, $few] = [$pgRead('category/many/index.html'), $pgRead('category/many/page/2/index.html'), $pgRead('tag/few/index.html')];
+check($items($c1) === 10 && $items($c2) === 1 && str_contains($c1, 'href="page/2/" rel="next"') && str_contains($c2, 'href="../../" rel="prev"') && str_contains($c1, '<title>カテゴリー：Many – 合成のブログ</title>'), 'a category of 11: two pages, the way between them, the first titled as before');
+check(str_contains($c2, 'href="../../../../' . $pgId(1) . '/"') && str_contains($c2, 'href="../../../../style.css"') && str_contains($c2, '<title>カテゴリー：Many（2 ページ目） – 合成のブログ</title>') && str_contains($c2, '<link rel="canonical" href="https://blog.example/category/many/page/2/">')
+    && str_contains($c2, '<a href="../../../../">‹ 合成のブログ</a>') && str_contains($c2, 'href="../../../../category/many/" aria-current="page"') && str_contains($c2, '‹ 記事の一覧へ'), 'its second: from four folders down, its title and address, the way back, the category marked: ' . $c2);
+check($items($few) === 3 && !str_contains($few, 'wge-posts-pager') && !is_dir($pgDir . '/tag/few/page'), 'a tag of 3: one page, as before');
+$pgLedger = static fn (): array => array_values(array_filter($pgDb->query("SELECT path FROM site_files WHERE page = '' ORDER BY path")->fetchAll(PDO::FETCH_COLUMN), static fn (string $p): bool => preg_match('#^(category|tag|page)/#', $p) === 1));
+check($pgLedger() === ['category/many/index.html', 'category/many/page/2/index.html', 'page/2/index.html', 'page/3/index.html', 'tag/few/index.html'], 'each in the ledger, as no page\'s: ' . json_encode($pgLedger()));
+// Written again as they are; the @blog unit writes one that went (Rewrites, --rebuild).
+$pgSnap = snapshot($pgDir);
+$pgApi->rebuildSite();
+check(snapshot($pgDir) === $pgSnap, '--rebuild writes the same files, to the byte');
+unlink($pgDir . '/page/2/index.html');
+$pgApi->rebuildUnit('@blog');
+check($pgRead('page/2/index.html') === $p2, 'the blog\'s unit writes the second page again');
+// Fewer posts: the pages no longer needed go, from the disk and the ledger, with their folders.
+$pgTakeBack = static function (int $i) use ($pgPost, $pgGet, $pgId): void {
+    $v = $pgGet('/api/pages/' . $pgId($i) . '/versions')[1]['versions'];
+    $pgPost('/api/pages/' . $pgId($i) . '/undo-publish', ['versionId' => $v[0]['id'], 'unpublish' => true]);
+};
+for ($i = 21; $i >= 12; $i--) {
+    $pgTakeBack($i);
+}
+check($items($pgRead('index.html')) === 10 && $items($pgRead('page/2/index.html')) === 1 && !is_dir($pgDir . '/page/3') && !in_array('page/3/index.html', $pgLedger(), true), '11 posts: two pages, the third gone from the disk and the ledger');
+$pgTakeBack(11);
+check($items($pgRead('index.html')) === 10 && !str_contains($pgRead('index.html'), 'wge-posts-pager') && !is_dir($pgDir . '/page') && !is_dir($pgDir . '/category/many/page')
+    && $pgLedger() === ['category/many/index.html', 'tag/few/index.html'], '10 posts: one page, as before; the category\'s second gone too: ' . json_encode($pgLedger()));
+// Ten and eleven: one page, two.
+$pgPost('/api/pages/' . $pgId(11) . '/publish', ['revision' => 0]);
+check(is_file($pgDir . '/page/2/index.html') && $items($pgRead('page/2/index.html')) === 1 && is_file($pgDir . '/category/many/page/2/index.html'), 'published again, 11: the second pages are back');
+// A post whose id is the folder's: its own page beside the list's pages, neither taking the other's.
+$pgPost('/api/pages/page/load', ['initialSource' => $body('ページという記事'), 'meta' => ['title' => 'ページという記事', 'date' => '2026-10-01']]);
+$pgPost('/api/pages/page/publish', ['revision' => 0]);
+check(is_file($pgDir . '/page/index.html') && is_file($pgDir . '/page/2/index.html') && str_contains($pgRead('page/2/index.html'), 'href="../../page/"'), 'a post at page/ and the list\'s second page at page/2/');
+// An edition's blog has no categories nor tags: its list stays on one page, as before.
+$edPaged = new Api($edPagedDb = TestDb::open('sqlite::memory:'), $tmp . '/edition-paged', $format, $renderer, blog: new Blog('合成のブログ', $format, $renderer), site: new Site('合成の祭', $schema), edition: ['id' => 'y2026', 'label' => '2026', 'state' => 'live']);
+for ($i = 1; $i <= 11; $i++) {
+    $edPaged->handle('POST', '/api/pages/' . $pgId($i) . '/load', json_encode(['initialSource' => $body("合成の記事 {$i}"), 'meta' => ['title' => "合成の記事 {$i}", 'date' => sprintf('2026-11-%02d', $i)]]), $json);
+    $edPaged->handle('POST', '/api/pages/' . $pgId($i) . '/publish', json_encode(['revision' => 0]), $json);
+}
+check($items((string) @file_get_contents($tmp . '/edition-paged/blog/index.html')) === 11 && !is_dir($tmp . '/edition-paged/blog/page'), 'an edition\'s blog of 11: one page, as before');
+
+// A site's blog in its list's layout (PostList): the same pages, its header from where each is.
+$psDir = $tmp . '/paged-site';
+[$psApi, $psDb, $psPost] = $make($psDir, true);
+$psPost('/api/pages/part-header/load', ['initialSource' => "<Section>\n  <Nav aria-label=\"合成のメニュー\" current=\"auto\">\n    <NavLink href=\"/\">トップ</NavLink>\n    <NavLink href=\"/blog/\">ブログ</NavLink>\n  </Nav>\n</Section>\n"]);
+$psPost('/api/pages/part-header/publish', ['revision' => 0]);
+$psPost('/api/pages/top/load', ['initialSource' => "<Text>合成のトップ</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+$psPost('/api/pages/top/publish', ['revision' => 0]);
+[, $psCat] = $psPost('/api/terms', ['kind' => 'category', 'name' => 'Many']);
+for ($i = 1; $i <= 11; $i++) {
+    $page($psPost, $pgId($i), "合成の記事 {$i}", sprintf('2026-11-%02d', $i));
+    $psPost('/api/pages/' . $pgId($i) . '/terms', ['categories' => [$psCat['term']['id']], 'tags' => []]);
+    $psPost('/api/pages/' . $pgId($i) . '/publish', ['revision' => 0]);
+}
+$psRead = static fn (string $path): string => (string) @file_get_contents($psDir . '/' . $path);
+$s2 = $psRead('blog/page/2/index.html');
+check($items($psRead('blog/index.html')) === 10 && $items($s2) === 1 && str_contains($s2, 'href="../../' . $pgId(1) . '/"') && str_contains($s2, '<link rel="canonical" href="https://fest.example/blog/page/2/">')
+    && str_contains($s2, '<a class="wge-nav-link" href="../../../">トップ</a>') && str_contains($s2, 'href="../../../blog/" aria-current="page"') && str_contains($s2, 'href="../../../img/icon.png"'), 'a site\'s blog: its second page in blog/page/2/, the site\'s header from three folders down: ' . $s2);
+$sc2 = $psRead('blog/category/many/page/2/index.html');
+check($items($sc2) === 1 && str_contains($sc2, '<a class="wge-nav-link" href="../../../../../">トップ</a>') && str_contains($sc2, 'href="../../../../../blog/" aria-current="page"') && str_contains($sc2, 'href="../../../../' . $pgId(1) . '/"'), 'its category\'s second from five folders down: ' . $sc2);
+$psMap = $psRead('sitemap.xml');
+check(str_contains($psMap, '<loc>https://fest.example/blog/category/many/</loc>') && !str_contains($psMap, 'page/2'), 'the sitemap has the lists\' first pages only: ' . $psMap);
+$psPost('/api/pages/part-posts/load', ['initialSource' => "<Stack>\n  <ListTitle />\n  <PostList />\n</Stack>\n"]);
+$psPost('/api/pages/part-posts/publish', ['revision' => 0]);
+[$l1, $l2, $lc2] = [$psRead('blog/index.html'), $psRead('blog/page/2/index.html'), $psRead('blog/category/many/page/2/index.html')];
+check(str_contains($l1, '<ol class="wge-posts-list">') && $items($l1) === 10 && str_contains($l1, 'href="page/2/" rel="next"') && $items($l2) === 1 && str_contains($l2, 'href="../../" rel="prev"') && str_contains($l2, 'href="../../' . $pgId(1) . '/"') && str_contains($l2, '<title>合成のブログ（2 ページ目）</title>'),
+    'in the list\'s layout (PostList): the same pages and the way between them: ' . $l2);
+check($items($lc2) === 1 && str_contains($lc2, '<title>カテゴリー：Many（2 ページ目） – 合成のブログ</title>') && str_contains($lc2, 'href="../../" rel="prev"') && str_contains($lc2, '<a class="wge-nav-link" href="../../../../../">トップ</a>'), 'and a category\'s second: ' . $lc2);
+$psSnap = snapshot($psDir);
+$psApi->rebuildSite();
+check(snapshot($psDir) === $psSnap, 'a site\'s: --rebuild writes the same files, to the byte');
+
 removeTree($tmp);
 if ($failures !== []) {
     fwrite(STDERR, "FAILED:\n  - " . implode("\n  - ", $failures) . "\n");
