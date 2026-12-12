@@ -168,7 +168,7 @@ function fixture(string $tmp, string $tools): array
     put("{$tmp}/keys/trusted.txt", $keysLines);
     // The kit (0.1.0) trusting test-a and test-b, the releases at the server.
     $kit = "{$tmp}/pristine";
-    [$code, $out, $err] = runPhp(["{$tools}/build-rental.php", $kit, "--update-keys={$tmp}/keys/trusted.txt", "--update-source={$fx['source']}"]);
+    [$code, $out, $err] = runPhp(["{$tools}/build-rental.php", $kit, '--version=0.1.0', "--update-keys={$tmp}/keys/trusted.txt", "--update-source={$fx['source']}"]);
     if ($code !== 0) {
         throw new RuntimeException("build-rental: {$out}{$err}");
     }
@@ -315,7 +315,7 @@ function updatesFor(array $fx, string $home, string $public, string $data, array
         'source' => $fx['source'],
         'backups' => $backups,
         'php' => PHP_BINARY,
-        'version' => $program === realpath($home) ? Updates::VERSION : preg_replace('/-[0-9a-f]{8}$/D', '', basename($program)),
+        'version' => $program === realpath($home) ? '0.1.0' : preg_replace('/-[0-9a-f]{8}$/D', '', basename($program)),
     ]));
 }
 
@@ -614,7 +614,13 @@ try {
 } catch (RuntimeException) {
     $threw = true;
 }
-check($threw && Updates::KEYS === [] && Updates::SOURCE === 'https://github.com/MasterMk2/WebGenEngine/releases', 'a line that is not there: refused; the repository has no release key yet, and GitHub\'s address');
+$keysGood = Updates::KEYS !== [];
+foreach (Updates::KEYS as $kName => $kPub) {
+    if (!is_string($kName) || preg_match('/^[a-z0-9][a-z0-9-]{0,31}$/D', $kName) !== 1 || !is_string($kPub) || preg_match('#^[A-Za-z0-9+/]{43}=$#D', $kPub) !== 1 || strlen((string) base64_decode($kPub, true)) !== 32) {
+        $keysGood = false;
+    }
+}
+check($threw && $keysGood && Updates::SOURCE === 'https://github.com/MasterMk2/WebGenEngine/releases', 'a line that is not there: refused; the repository has valid Ed25519 release keys and GitHub\'s address');
 // Where settings.php and the data are, for a version's folder.
 check(Updates::kitOf($fx['kit'] . '/x') === $fx['kit'] . '/x', 'a folder that is not a version: itself');
 
@@ -655,7 +661,8 @@ register_shutdown_function($stop);
 // ------------------------------------------------- part 4: not ready (no release key), off, manual
 
 $bareKit = "{$tmp}/bare";
-runPhp(["{$tools}/build-rental.php", $bareKit]);
+put("{$tmp}/keys/empty.txt", '');
+runPhp(["{$tools}/build-rental.php", $bareKit, '--version=0.1.0', "--update-keys={$tmp}/keys/empty.txt", "--update-source={$fx['source']}"]);
 $bareHome = (glob("{$bareKit}/wge-*", GLOB_ONLYDIR) ?: [])[0];
 mkdir("{$bareKit}/site");
 file_put_contents("{$bareHome}/settings.php", "<?php\nreturn ['editorUrl' => 'http://127.0.0.1:8792/', 'siteUrl' => 'http://127.0.0.1:8793/', 'siteDir' => __DIR__ . '/../site', 'secondFactor' => 'optional'];\n");
@@ -665,7 +672,7 @@ publishRelease($fx, '0.1.1');
 check($code === 0 && $out === '' && $err === '' && !isset(lastReport("{$bareHome}/data")['update']) && !is_file("{$tmp}/server/requests.log") && !is_dir("{$bareHome}/data/updates"), "a kit without a release key: cron fetches nothing, writes nothing ({$code} {$err})");
 [$code, , $err] = runPhp(["{$bareKit}/public/index.php", '--update']);
 check($code === 1 && str_contains($err, 'not-ready'), '--update says it is not ready: ' . $err);
-$bare = new Updates($bareHome, $bareHome, "{$bareKit}/public/index.php", "{$bareHome}/data");
+$bare = new Updates($bareHome, $bareHome, "{$bareKit}/public/index.php", "{$bareHome}/data", keys: []);
 check($bare->status()['state'] === 'not-ready' && $bare->item()['level'] === 'notice' && $bare->handle('POST', '/api/updates/check', '{}', 'admin')[0] === 409, 'the screen and the security status say not ready');
 // off: never looked for, not even by an admin's "check"; manual: looked for, never switched to by itself.
 [, $home, $public, $data] = freshKit($fx, 'off');

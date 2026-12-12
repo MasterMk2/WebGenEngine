@@ -1085,6 +1085,8 @@ final class EditionSwitch
                     'stub' => $folder . '/ は、サイトのトップに置いた案内ページの場所に使われています',
                     default => $folder . '/ と同じ名前のファイルかフォルダが、サイトのトップにすでにあります',
                 }];
+            } elseif (($hostProblem = $this->folderHostProblem($folder)) !== null) {
+                $problems[] = $hostProblem;
             } elseif (($page = $this->pageTaken($folder, $live['id'], $aLedger)) !== null) {
                 $problems[] = self::pageTakenProblem($folder, $page);
             }
@@ -1131,10 +1133,14 @@ final class EditionSwitch
         $checked = is_array($checked) ? $checked : null;
         $rootUrl = $this->editions->siteUrlOf(['folder' => null] + $live);
         $notes = [];
+        // At its address of its own where the server says one (§14.11.4): the pages put send there.
+        $own = $folderOk ? $this->editions->hostUrlOf($folder) : null;
         if ($folderOk) {
-            $notes[] = 'sitemap.xml' . ($a['api']->hasSiteBlog() ? ' と blog/feed.xml' : '') . ' はサイトのトップから無くなります。Search Console に送ったサイトマップは ' . $folder . '/sitemap.xml に送り直してください';
+            $notes[] = 'sitemap.xml' . ($a['api']->hasSiteBlog() ? ' と blog/feed.xml' : '') . ' はサイトのトップから無くなります。' . ($own === null
+                ? 'Search Console に送ったサイトマップは ' . $folder . '/sitemap.xml に送り直してください'
+                : 'Search Console に送ったサイトマップは ' . $own . 'sitemap.xml に送り直してください（' . $own . ' は Search Console に新しいプロパティとして追加します）');
             if ($stubPaths !== []) {
-                $notes[] = '案内ページを置くアドレスは ' . $folder . '/ のページへ案内します（以後の切り替えでも変わりません）';
+                $notes[] = '案内ページを置くアドレスは ' . ($own ?? $folder . '/') . ' のページへ案内します（以後の切り替えでも変わりません）';
             }
             if ($leftAtRoot !== []) {
                 $notes[] = 'エディションになる前に書いた、ブログのカテゴリー・タグのページと一覧の 2 ページ目以降（' . count($leftAtRoot) . ' 件: ' . implode('、', array_slice($leftAtRoot, 0, 5)) . (count($leftAtRoot) > 5 ? ' ほか' : '') . '）は、エディションでは書き直さないため、フォルダへ移さずサイトのトップにそのまま残します';
@@ -1147,7 +1153,7 @@ final class EditionSwitch
             'problems' => $problems,
             'folder' => ['name' => $folder, 'url' => $folderOk ? $this->editions->siteUrlOf(['folder' => $folder] + $live) : null],
             'top' => ['url' => $rootUrl, 'target' => $live['id']],
-            'stubs' => ['count' => count($stubPaths), 'sample' => array_map(static fn (string $p): array => ['path' => $p, 'to' => $folder . '/' . Site::addressOf($p)], array_slice($stubPaths, 0, 20))],
+            'stubs' => ['count' => count($stubPaths), 'sample' => array_map(static fn (string $p): array => ['path' => $p, 'to' => ($own ?? $folder . '/') . Site::addressOf($p)], array_slice($stubPaths, 0, 20))],
             'outside' => $outside,
             'copy' => $copy,
             'retire' => $retire,
@@ -1263,7 +1269,7 @@ final class EditionSwitch
                 if (isset($left[$path]) || file_exists($file) || is_link($file) || !$this->linkFree($path)) {
                     continue;
                 }
-                $html = MovedPages::page($path, $folder, $plan['name'], $plan['rootUrl']);
+                $html = MovedPages::page($path, $folder, $plan['name'], $plan['rootUrl'], $this->editions->hostUrlOf($folder));
                 MovedPages::write($file, $html);
                 $done['stubs'][$path] = hash('sha256', $html);
                 $record['stubs'][$path] = $done['stubs'][$path];
@@ -1278,7 +1284,7 @@ final class EditionSwitch
                         throw new \RuntimeException('the root\'s index.html is not WGE\'s');
                     }
                 }
-                $done['top'] = $this->top->put($root, TopPage::pageFor('redirect', $folder, $plan['checked'], Editions::visibilityOf($live) === 'public'));
+                $done['top'] = $this->top->put($root, TopPage::pageFor('redirect', $folder, $plan['checked'], Editions::visibilityOf($live) === 'public', $this->editions->hostUrlOf($folder)));
             }
             $this->failAt('live');
 
@@ -1793,6 +1799,8 @@ final class EditionSwitch
                     'stub' => $folder . '/ は、サイトのトップに置いた案内ページの場所に使われています',
                     default => $folder . '/ と同じ名前のファイルかフォルダが、サイトのトップにすでにあります',
                 }];
+            } elseif (($hostProblem = $this->folderHostProblem($folder)) !== null) {
+                $problems[] = $hostProblem;
             } elseif (($page = $this->pageTaken($folder, $to['id'], [])) !== null) {
                 // Its own pages in its folder are its own (written one folder down): only the others'.
                 $problems[] = self::pageTakenProblem($folder, $page);
@@ -2262,7 +2270,8 @@ final class EditionSwitch
         if ($this->env !== null) {
             return TopPage::pageOf($this->editions, $this->env, $row, $kind);
         }
-        return TopPage::pageFor($kind, (string) $this->editions->folderOf($row), null, Editions::visibilityOf($row) === 'public');
+        $folder = (string) $this->editions->folderOf($row);
+        return TopPage::pageFor($kind, $folder, null, Editions::visibilityOf($row) === 'public', $this->editions->hostUrlOf($folder));
     }
 
     /** Whether something is at $path in $dir (a file, or a file where one of its folders goes). */
@@ -2322,7 +2331,11 @@ final class EditionSwitch
                 return [409, ['ok' => false, 'reason' => 'top-changed', 'path' => TopPage::PATH, 'message' => 'サイトのトップの index.html が、WebGenEngine 以外で書き換えられています（上書きしないため、転送先を変更できません）']];
             }
             $row = $this->top->row();
-            if ($state === 'ok' && $row !== null && $row['id'] === $id && $row['kind'] === 'redirect') {
+            // The same one, as it was put: written again only where it sends elsewhere than the
+            // server says now (each edition's address changed since, §14.11.1 6); never for its words
+            // alone (a name changed, settings not read for a moment), as before.
+            if ($state === 'ok' && $row !== null && $row['id'] === $id && $row['kind'] === 'redirect'
+                && TopPage::sendsTo((string) file_get_contents($index)) === TopPage::destination((string) $this->editions->folderOf($target), $this->editions->hostUrlOf((string) $this->editions->folderOf($target)))) {
                 return [200, ['ok' => true, 'changed' => false, 'top' => $this->top->said($this->editions, $root)]];
             }
             $before = $this->top->snapshot($root);
@@ -2346,6 +2359,22 @@ final class EditionSwitch
         } finally {
             $this->editions->unlock($lock);
         }
+    }
+
+    /**
+     * The problem folder-host (§14.11.1 5): the host WGE_EDITION_URL makes of $folder is the site's,
+     * the place editions are prepared at, the way of viewing's or the front's (or too long). Null when
+     * it is free, and always without WGE_EDITION_URL.
+     *
+     * @return array{reason: string, host: string|null, message: string}|null
+     */
+    private function folderHostProblem(string $folder): ?array
+    {
+        if ($this->editions->folderHostTaken($folder) === null) {
+            return null;
+        }
+        $host = $this->editions->hostFor($folder);
+        return ['reason' => 'folder-host', 'host' => $host, 'message' => 'このフォルダ名から作るアドレス（' . ($host ?? $folder) . '）は、サイトのトップ・確認用サイト・管理画面のどれかと同じになるか、長すぎるため使えません'];
     }
 
     /** The names of the pictures in $dir/media, as Api names them. @return list<string> */

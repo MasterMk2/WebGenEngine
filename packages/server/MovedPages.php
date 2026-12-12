@@ -145,9 +145,11 @@ final class MovedPages
      * The page put at $path (a path from the site's root ending in .html) for one moved to
      * $archivePath/$path, the past edition named $label (editions.md §9.2): no script; noindex; its
      * address in the past folder as canonical (with the site's URL); sent on at once by refresh, and
-     * a link. A folder's index.html goes to the folder; under en/ it says so in English too.
+     * a link. A folder's index.html goes to the folder; under en/ it says so in English too. With
+     * $base (an edition's address of its own, Editions::hostUrlOf; the move to folders alone gives
+     * one, §14.11.4), it sends to the page there instead, its canonical address too.
      */
-    public static function page(string $path, string $archivePath, string $label, ?string $siteUrl): string
+    public static function page(string $path, string $archivePath, string $label, ?string $siteUrl, ?string $base = null): string
     {
         $target = $archivePath . '/' . Site::addressOf($path);
         $relative = str_repeat('../', Site::depth($path)) . $target;
@@ -155,8 +157,15 @@ final class MovedPages
         $canonical = $siteUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $siteUrl) === 1
             ? '<link rel="canonical" href="' . $h(rtrim($siteUrl, '/') . '/' . $target) . '">' . "\n"
             : '';
+        // At the edition's address of its own (editions.md §14.11.4): there, and its canonical address.
+        $where = $archivePath . '/';
+        if ($base !== null && preg_match('#^https?://[a-z0-9.-]+(?::[0-9]{1,5})?/$#D', $base) === 1) {
+            $relative = $base . Site::addressOf($path);
+            $canonical = '<link rel="canonical" href="' . $h($relative) . '">' . "\n";
+            $where = $base;
+        }
         $english = str_starts_with($path, 'en/')
-            ? '<p lang="en">This page has moved to “' . $h($label) . '” (' . $h($archivePath) . '/). <a href="' . $h($relative) . '">Open the page</a></p>' . "\n"
+            ? '<p lang="en">This page has moved to “' . $h($label) . '” (' . $h($where) . '). <a href="' . $h($relative) . '">Open the page</a></p>' . "\n"
             : '';
         return "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
             . "<title>このページは移転しました</title>\n"
@@ -164,7 +173,7 @@ final class MovedPages
             . $canonical
             . '<meta http-equiv="refresh" content="0; url=' . $h($relative) . '">' . "\n"
             . "</head>\n<body>\n"
-            . '<p>このページは「' . $h($label) . '」（' . $h($archivePath) . '/）へ移転しました。<a href="' . $h($relative) . '">移転先のページを開く</a></p>' . "\n"
+            . '<p>このページは「' . $h($label) . '」（' . $h($where) . '）へ移転しました。<a href="' . $h($relative) . '">移転先のページを開く</a></p>' . "\n"
             . $english
             . "</body>\n</html>\n";
     }

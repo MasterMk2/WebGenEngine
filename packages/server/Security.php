@@ -476,11 +476,13 @@ final class Security
     // Counted by the gate's own test (Passkeys::needsMoreThanPassword): a passkey is had only on top
     // of the second step, and refused at signing in without it, so whoever has one is never counted
     // here, and whoever lost the second step lost the passkeys with it (passkey.md §6).
+    // Accounts of another provider (external-login.md §6.1) have no password here and cannot set up
+    // WGE's second step (the provider enforces mfa when required), so they are not counted here.
     private function secondFactorItem(): array
     {
         $without = [];
         foreach ($this->accounts->users() as $user) {
-            if (!$user['disabled'] && !Passkeys::needsMoreThanPassword($this->accounts, $user['name'])) {
+            if (!$user['disabled'] && !($user['external'] ?? false) && !Passkeys::needsMoreThanPassword($this->accounts, $user['name'])) {
                 $without[] = $user['name'];
             }
         }

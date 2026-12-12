@@ -63,19 +63,21 @@ return [
     'blogTitle' => '',
     'sameOriginScripts' => false,
     'mailFrom' => 'noreply@example.com',
+    'autoUpdate' => 'off',
 ];
 EOF
 }
 settings "/var/www/a/$home_a" http://localhost:8081/ http://localhost:8082/ /var/www/a/site
 settings "/var/www/b/cms/$home_b" http://localhost:8083/cms/ http://localhost:8083/ /var/www/b
 settings "/var/www/c/$home_c" http://localhost:8085/ http://localhost:8084/ /var/www/c
-# D's: where things are, and nothing else (the kit's settings.php otherwise as it comes).
+# D's: where things are, and autoUpdate off so the test's cron never fetches from GitHub.
 WGE_D_SETTINGS="/var/www/d/cms/$home_d/settings.php" php -r '
 $f = getenv("WGE_D_SETTINGS");
 $t = (string) file_get_contents($f);
 foreach (["editorUrl" => "http://localhost:8086/", "siteUrl" => "http://localhost:8087/", "siteDir" => "/var/www/d/site"] as $k => $v) {
     $t = str_replace("\x27" . $k . "\x27 => \x27\x27,", "\x27" . $k . "\x27 => \x27" . $v . "\x27,", $t);
 }
+$t = str_replace("\x27autoUpdate\x27 => \x27patch\x27,", "\x27autoUpdate\x27 => \x27off\x27,", $t);
 file_put_contents($f, $t);'
 
 # The operator's passphrases, made here and never kept (B's as Notepad writes: a BOM and CRLF);
