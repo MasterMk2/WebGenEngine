@@ -110,11 +110,11 @@
       "required": ["label", "scripts"],
       "properties": {
         "label": {
-          "description": "左のナビと画面の見出しに出す名前。1 行 20 文字まで。WebGenEngine の画面と同じ名前は使えません",
+          "description": "左のナビと画面の見出しに出す名前。1 行 20 文字まで。WebGenEngine の画面と同じ名前（日本語・英語。前後の空白と大文字小文字の違いは同じとみなす）は使えません",
           "type": "string",
           "maxLength": 20,
           "allOf": [{ "$ref": "#/definitions/oneLine" }],
-          "not": { "enum": ["ホーム", "記事一覧", "ページ一覧", "記事・ページ一覧", "メディア", "お問い合わせ", "色・スタイル", "フォント", "プラグイン", "セキュリティ", "サイト設定", "データの種類", "エディション", "アドレスの転送", "バックアップと定期実行", "エクスポート・インポート", "WordPress からインポート"] }
+          "not": { "enum": ["ホーム", "記事一覧", "ページ一覧", "記事・ページ一覧", "メディア", "お問い合わせ", "色・スタイル", "フォント", "プラグイン", "セキュリティ", "サイト設定", "データの種類", "エディション", "アドレスの転送", "バックアップと定期実行", "エクスポート・インポート", "WordPress からインポート", "Home", "Posts", "Pages", "Posts & pages", "Media", "Inquiries", "Colors & style", "Fonts", "Plugins", "Security", "Site settings", "Data types", "Editions", "Redirects", "Backups & scheduled tasks", "Export & import", "Import from WordPress"] }
         },
         "who": {
           "description": "開ける人: admin（既定。管理者だけ）・publish（編集者も。権限 admin-ui-publish）・edit（書き手も。権限 admin-ui-edit）",

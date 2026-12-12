@@ -44,8 +44,13 @@ final class Plugins
     private const ADMIN_UI_MAX_STYLES = 3;
     public const ADMIN_UI_WHO = ['admin' => null, 'publish' => 'admin-ui-publish', 'edit' => 'admin-ui-edit'];
     private const MAX_LABEL = 20;
-    /** The names of WGE's own screens, a screen's label may not take (the editor's menu, nav-core.mjs; test.php part 36 holds them to it). */
-    public const SCREEN_NAMES = ['ホーム', '記事一覧', 'ページ一覧', '記事・ページ一覧', 'メディア', 'お問い合わせ', '色・スタイル', 'フォント', 'プラグイン', 'セキュリティ', 'サイト設定', 'データの種類', 'エディション', 'アドレスの転送', 'バックアップと定期実行', 'エクスポート・インポート', 'WordPress からインポート'];
+    /**
+     * The names of WGE's own screens, a screen's label may not take, in both of the admin's languages
+     * (the editor's menu: words/ja|en/nav.json's nav.item and nav.list; test.php part 36 holds them to
+     * it). Compared with the label's ends trimmed and its letters in one case.
+     */
+    public const SCREEN_NAMES = ['ホーム', '記事一覧', 'ページ一覧', '記事・ページ一覧', 'メディア', 'お問い合わせ', '色・スタイル', 'フォント', 'プラグイン', 'セキュリティ', 'サイト設定', 'データの種類', 'エディション', 'アドレスの転送', 'バックアップと定期実行', 'エクスポート・インポート', 'WordPress からインポート',
+        'Home', 'Posts', 'Pages', 'Posts & pages', 'Media', 'Inquiries', 'Colors & style', 'Fonts', 'Plugins', 'Security', 'Site settings', 'Data types', 'Editions', 'Redirects', 'Backups & scheduled tasks', 'Export & import', 'Import from WordPress'];
     /** Why a plugin with styles does not read where they are not written (behind a front, router.php; plugins.md §12.1). */
     private const NO_STYLES_HERE = 'この置き方では、スタイル（CSS）を持つプラグインは使えません';
     /** The styles of all the plugins read, at most (plugins.md §12.3): checking them takes a request's time. */
@@ -1021,7 +1026,8 @@ final class Plugins
         if (!self::oneLine($label, self::MAX_LABEL)) {
             return ['adminUi.label', '1 行で ' . self::MAX_LABEL . ' 文字までにしてください'];
         }
-        if (in_array($label, self::SCREEN_NAMES, true)) {
+        $plain = static fn (string $s): string => mb_strtolower((string) preg_replace('/^[\s\x{3000}]+|[\s\x{3000}]+$/u', '', $s), 'UTF-8');
+        if (in_array($plain($label), array_map($plain, self::SCREEN_NAMES), true)) {
             return ['adminUi.label', 'WebGenEngine の画面と同じ名前は使えません'];
         }
         if (array_key_exists('who', $ui) && !array_key_exists((string) (is_string($ui['who']) ? $ui['who'] : ''), self::ADMIN_UI_WHO)) {

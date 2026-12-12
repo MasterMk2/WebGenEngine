@@ -5585,16 +5585,27 @@ foreach ($auRefused as $what => [$manifest, $where]) {
     }
 }
 check($auWrong === [], 'each mistake in adminUi or its rights refused where it is: ' . implode('; ', $auWrong));
-// The names of WGE's own screens a label may not take: those of the editor's menu (nav-core.mjs).
-$auNav = (string) file_get_contents(dirname(__DIR__) . '/editor/nav-core.mjs');
-preg_match_all("/label: '([^']+)'/u", $auNav, $auLabels);
-preg_match("/listLabel\(ping\) \{\s*return \{([^}]*)\}/u", $auNav, $auList);
-preg_match_all("/'([^']+)'/u", $auList[1] ?? '', $auListLabels);
-$auReserved = array_values(array_unique([...$auLabels[1], ...$auListLabels[1]]));
+// The names of WGE's own screens a label may not take: those of the editor's menu in both languages
+// (words/ja|en/nav.json: its items, but the one with a count in it, and the list's names).
+$auReserved = [];
+foreach (['ja', 'en'] as $auLang) {
+    foreach (json_decode((string) file_get_contents(dirname(__DIR__) . "/editor/words/{$auLang}/nav.json"), true, 512, JSON_THROW_ON_ERROR) as $auKey => $auWord) {
+        if (preg_match('/^nav\.(?:item|list)\./', $auKey) === 1 && !str_contains($auWord, '{')) {
+            $auReserved[] = $auWord;
+        }
+    }
+}
+$auReserved = array_values(array_unique($auReserved));
 sort($auReserved);
 $auKept = Plugins::SCREEN_NAMES;
 sort($auKept);
-check($auReserved !== [] && $auKept === $auReserved, 'the names a label may not take are the editor menu\'s (nav-core.mjs): ' . json_encode([$auReserved, $auKept], JSON_UNESCAPED_UNICODE));
+check(count($auReserved) >= 30 && $auKept === $auReserved, 'the names a label may not take are the editor menu\'s, in Japanese and English (words/*/nav.json): ' . json_encode([$auReserved, $auKept], JSON_UNESCAPED_UNICODE));
+// Nor those with their ends padded or their letters in another case.
+$auPadded = [];
+foreach (["セキュリティ ", "\u{3000}サイト設定", 'Security', 'security', ' PLUGINS '] as $auLabel) {
+    $auPadded[] = Plugins::check('g', $au(['label' => $auLabel] + $auUi, ['data-types', 'admin-ui']))[0] ?? null;
+}
+check($auPadded === array_fill(0, 5, 'adminUi.label') && Plugins::check('g', $au(['label' => 'Security notes'] + $auUi, ['data-types', 'admin-ui'])) === null, 'a WGE screen\'s name padded or in another case: refused; a longer name: taken: ' . json_encode($auPadded));
 // The rights in WGE's words, said before it is approved (§2.4).
 check(str_contains(Plugins::RIGHTS['admin-ui'] ?? '', 'サイトの外へ送れます') && str_contains(Plugins::RIGHTS['admin-ui'] ?? '', 'フォームのルールがコピーした訪問者の内容')
     && str_contains(Plugins::RIGHTS['admin-ui-drafts'] ?? '', '下書き') && str_contains(Plugins::RIGHTS['admin-ui-publish'] ?? '', '編集者も開けます') && str_contains(Plugins::RIGHTS['admin-ui-edit'] ?? '', '書き手も開けます'), 'the four rights in WGE\'s words');
