@@ -123,7 +123,7 @@ $lbFile = $tiDir . '/langs-blog/blog/20261212-cccc/index.html';
 file_put_contents($lbFile, (string) preg_replace('#,"author":\{[^}]*\},"publisher":\{[^}]*\}#', '', (string) file_get_contents($lbFile)));
 $lbOld = (string) file_get_contents($lbFile);
 $lbApi->rebuildSite();
-check(!str_contains($lbOld, '"author"') && ($tiPosting((string) file_get_contents($lbFile))['publisher']['name'] ?? null) === '合成の祭（日本語）', 'a rebuild writes them in a post written before');
+check(!str_contains($lbOld, '"author"') && ($tiPosting((string) file_get_contents($lbFile))['publisher']['name'] ?? null) === '合成の祭 & <夏>', 'a rebuild writes them in a post written before');
 $lbApi = null;
 
 $siteApi = null;
