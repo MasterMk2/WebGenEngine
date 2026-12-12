@@ -7,6 +7,7 @@ import { createRenderer, RenderError } from './render.mjs';
 import { createFonts } from './fonts.mjs';
 import { createParts, PartError } from './parts.mjs';
 import { createTemplates, TemplateError } from './templates.mjs';
+import { createDisplays, DisplayError } from './displays.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const fmt = createSourceFormat(JSON.parse(readFileSync(join(root, 'schema.json'), 'utf8')));
@@ -292,7 +293,8 @@ for (const [name, errors] of [
   }
 }
 
-for (const file of readdirSync(join(root, 'fixtures')).filter((f) => f.endsWith('.json')).sort()) {
+// (displays.json holds definitions and things, not pages: it is read below, on its own.)
+for (const file of readdirSync(join(root, 'fixtures')).filter((f) => f.endsWith('.json') && f !== 'displays.json').sort()) {
   for (const c of JSON.parse(readFileSync(join(root, 'fixtures', file), 'utf8'))) {
     const errors = runCase(c);
     if (errors.length === 0) {
@@ -480,6 +482,57 @@ for (const c of JSON.parse(readFileSync(join(root, 'fixtures', 'templates.json')
   } else {
     failed++;
     console.log(`FAIL templates.json (layouts) :: ${c.name}`);
+    for (const e of errors) console.log(`    ${e}`);
+  }
+}
+
+// ---------------------------------------------------------------- displays (display-templates.md)
+
+const displaysApi = createDisplays(schema);
+const displaysRenderer = createRenderer(schema, defaultTheme, baseCss);
+
+// A display's definition with the fields its slots take: why it is refused (and that filling refuses it
+// the same way); else one thing filled in (its canonical source), written by the renderer, with no
+// script, no picture but an uploaded or stand-in one, and the definition as it was.
+function runDisplaysCase(c) {
+  const errors = [];
+  const check = (ok, what, actual, expected) => {
+    if (!ok) errors.push(`${what}\n      actual:   ${JSON.stringify(actual)}\n      expected: ${JSON.stringify(expected)}`);
+  };
+  const def = fmt.parse(c.definition);
+  const tree = canon(fmt.toJSON(def));
+  const got = placeOf(displaysApi.displayProblem(def, c.fields, c.declaration ?? null));
+  check(canon(got) === canon(c.problem ?? null), 'problem', got, c.problem ?? null);
+  const options = { titleLevel: c.titleLevel ?? 2, title: c.title ?? '' };
+  if (c.problem) {
+    try {
+      displaysApi.fillDisplay(def, c.fields, c.item ?? {}, c.declaration ?? {}, options);
+      errors.push('filled a definition that is refused');
+    } catch (e) {
+      if (!(e instanceof DisplayError)) throw e;
+      check(e.code === c.problem.code, 'filling refuses it the same way', e.code, c.problem.code);
+    }
+    return errors;
+  }
+  const out = displaysApi.fillDisplay(def, c.fields, c.item ?? {}, c.declaration, options);
+  const filled = fmt.serializeCanonical(out);
+  check(filled === c.filled, 'filled', filled, c.filled);
+  const html = displaysRenderer.renderFragment(out);
+  if (c.html !== undefined) check(html === c.html, 'html', html, c.html);
+  check(!/<script|<img src=x|javascript:/i.test(html), 'no script nor a thing\'s markup in the HTML', html, null);
+  for (const m of html.matchAll(/ src="([^"]*)"/g)) check(/^(?:\.\.\/media\/[0-9a-f]{16}\.(?:jpg|png|gif|webp)|sample\/)/.test(m[1]), 'a picture is an uploaded one', m[1], '../media/…');
+  check(!/ slot=/.test(filled), 'no slot is left', filled, null);
+  check(canon(fmt.toJSON(def)) === tree && fmt.serialize(def) === c.definition, 'the definition is as it was', null, null);
+  return errors;
+}
+
+for (const c of JSON.parse(readFileSync(join(root, 'fixtures', 'displays.json'), 'utf8'))) {
+  const errors = runDisplaysCase(c);
+  if (errors.length === 0) {
+    passed++;
+  } else {
+    failed++;
+    console.log(`FAIL displays.json :: ${c.name}`);
     for (const e of errors) console.log(`    ${e}`);
   }
 }
