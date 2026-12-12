@@ -3029,7 +3029,8 @@ foreach (['map' => ['data-types', 'admin-ui'], 'board' => ['admin-ui', 'admin-ui
 }
 // Approved before the version that opened it to editors too: it waits (changed).
 $uiDb->exec("INSERT INTO plugin_state (id, permissions, approved_at) VALUES ('later', '[\"admin-ui\"]', 1000)");
-$uiApi = new Api($uiDb, "{$uiRoot}/site", $format, $renderer, $now, hosts: [$host], plugins: $uiPlugins);
+// A site of pages: the plugins are a site's (Api::hasPlugins).
+$uiApi = new Api($uiDb, "{$uiRoot}/site", $format, $renderer, $now, hosts: [$host], site: new Site('合成の祭', json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR)), plugins: $uiPlugins);
 $uiAudit = "{$uiRoot}/audit.jsonl";
 $o = 'http://127.0.0.1:8770';
 $uiGate = static fn (string $base = '', bool $second = false, bool $withPlugins = true): Standalone => new Standalone($uiAccounts, $uiApi, $uiDb, $uiPackages, "{$uiRoot}/site", [$o], $uiAudit, $now, copySamples: false, base: $base, viewerScripts: true, secondFactorRequired: $second, plugins: $withPlugins ? $uiPlugins : null);
@@ -3238,6 +3239,22 @@ $clock += 43_200_000;
 check($fileOf('map', $mark, 'admin.mjs')[0] === 404, 'past twelve hours: no longer good');
 $clock -= 43_200_000;
 check($fileOf('map', $mark, 'admin.mjs')[0] === 200, 'within them: good');
+// The clock set back a little after the shell (a virtual machine's steps back): still good. Set back an
+// hour, its time is further ahead than any mark this server makes: not good (PluginUi::MARK_AHEAD_MS).
+$clock -= 1_000;
+check($fileOf('map', $mark, 'admin.mjs')[0] === 200, 'the clock a second back: still good');
+$clock -= 3_600_000 - 1_000;
+check($fileOf('map', $mark, 'admin.mjs')[0] === 404, 'an hour back: its time thirteen hours ahead, not good');
+$clock += 3_600_000;
+// The way's letters in another case (a server whose files' names take any case): still the way.
+[$status, $h] = $ui('GET', '/editor/Plugin-UI/_wge/api.mjs', $asScript);
+check($status === 404 && $same($h, $ui404), 'the way in capitals: the way\'s 404, never the editor\'s file: ' . json_encode($h, JSON_UNESCAPED_SLASHES));
+[, $h] = $ui('GET', '/editor/PLUGIN-UI.html');
+check(($h['Content-Security-Policy'] ?? null) === str_replace("frame-src 'self'", "frame-src {$o}/editor/plugin-ui/", $editorPolicy), 'the page in capitals: narrowed too');
+// The plugins' list says each one's screen (§6: its row's words; for admins).
+[$status, , $out] = $ui('GET', '/api/plugins', [], 'admin');
+$uiRows = array_column(json_decode((string) $out, true)['plugins'] ?? [], null, 'id');
+check(($uiRows['notes']['adminUi'] ?? null) === ['label' => '覚え書き', 'who' => 'edit', 'drafts' => true] && !isset($uiRows['plain']['adminUi']), 'the plugins\' list: each screen\'s label, who may open it and whether it writes drafts: ' . $status . ' ' . mb_strimwidth((string) $out, 0, 300));
 
 // The key of the marks (§1.3): one, made with the first mark; never copied into a backup nor an export.
 $uiKeys = (static function () use ($uiDb): int {
@@ -3258,6 +3275,71 @@ foreach (['plugin:map', 'plugin:Map', 'plugin:map/x', 'plugin:' . str_repeat('a'
 }
 $uiLines = array_map(static fn (string $l): array => json_decode($l, true), file($uiAudit, FILE_IGNORE_NEW_LINES) ?: []);
 check(count($uiLines) === 7 && array_column($uiLines, 'via') === ['plugin:map'] && ($uiLines[0]['via'] ?? null) === 'plugin:map' && !array_key_exists('via', $uiLines[1]), 'the record: via for a plugin\'s id alone, nothing for any other value: ' . json_encode($uiLines, JSON_UNESCAPED_UNICODE));
+
+// Through the real entry over HTTP (PHP's built-in server): what reaches the browser, line by line (the
+// headers' sandbox is one of the two guards, §7 の 2): one CSP, the way's; no X-Frame-Options; no 3xx.
+$uiWeb = $uiRoot . '/web';
+mkdir("{$uiWeb}/site", 0775, true);
+mkdir("{$uiWeb}/plugins/map", 0775, true);
+file_put_contents("{$uiWeb}/plugins/map/plugin.json", json_encode(['version' => 1, 'id' => 'map'] + $uiMap, JSON_UNESCAPED_UNICODE));
+file_put_contents("{$uiWeb}/plugins/map/admin.mjs", "export {};\n");
+file_put_contents("{$uiWeb}/plugins/map/admin.css", "body {}\n");
+$uiPort = random_int(20000, 59999);
+$uiOrigin = "http://127.0.0.1:{$uiPort}";
+$uiEnv = ['WGE_DATA' => $uiWeb, 'WGE_SITE_DIR' => "{$uiWeb}/site", 'WGE_ORIGIN' => $uiOrigin, 'WGE_SITE_URL' => 'https://www.example.com/', 'WGE_SITE_NAME' => '合成の祭', 'WGE_SECOND_FACTOR' => 'optional']
+    + array_diff_key(getenv(), array_flip(['WGE_ORIGIN', 'WGE_BASE', 'WGE_SITE_NAME', 'WGE_BLOG_TITLE', 'WGE_SITE_URL', 'WGE_TIME_ZONE', 'WGE_SITE_DIR', 'WGE_DATA', 'WGE_HOME']));
+$uiAdd = proc_open([PHP_BINARY, ...TestDb::entryArgs($uiWeb), __DIR__ . '/standalone-entry.php', '--add-admin', 'chief'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $uiPipes, null, $uiEnv);
+fwrite($uiPipes[0], "chief-password-1\n");
+fclose($uiPipes[0]);
+stream_get_contents($uiPipes[1]);
+stream_get_contents($uiPipes[2]);
+proc_close($uiAdd);
+$uiServer = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$uiPort}", TestDb::entryRouter($uiWeb, __DIR__ . '/standalone-entry.php')], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $uiPipes, null, $uiEnv);
+for ($i = 0; $i < 100 && ($sock = @fsockopen('127.0.0.1', $uiPort, $errno, $errstr, 0.1)) === false; $i++) {
+    usleep(50_000);
+}
+if ($sock !== false) {
+    fclose($sock);
+}
+$uiCookie = '';
+/** [status, the header lines as sent, body]. */
+$uiHttp = static function (string $method, string $path, array $headers = [], ?array $input = null) use ($uiOrigin, &$uiCookie): array {
+    $lines = [...$headers, ...($uiCookie === '' ? [] : ["Cookie: {$uiCookie}"])];
+    if ($input !== null) {
+        $lines = [...$lines, "Origin: {$uiOrigin}", 'Content-Type: application/json', 'X-WGE-Request: 1'];
+    }
+    $context = stream_context_create(['http' => ['method' => $method, 'header' => implode("\r\n", $lines), 'content' => $input === null ? '' : json_encode($input), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 30]]);
+    $text = @file_get_contents($uiOrigin . $path, false, $context);
+    $head = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
+    foreach ($head as $line) {
+        if (preg_match('/^Set-Cookie: (wge-session=[A-Za-z0-9_-]{43})/i', $line, $m) === 1) {
+            $uiCookie = $m[1];
+        }
+    }
+    return [preg_match('#^HTTP/\S+ (\d{3})#', $head[0] ?? '', $m) === 1 ? (int) $m[1] : 0, $head, (string) $text];
+};
+$uiHttp('POST', '/api/login', [], ['name' => 'chief', 'password' => 'chief-password-1']);
+[$status, , $out] = $uiHttp('POST', '/api/plugins/map/enable', [], ['permissions' => ['data-types', 'admin-ui']]);
+check($status === 200, 'the real entry: the plugin with a screen turned on: ' . $status . ' ' . mb_strimwidth($out, 0, 300));
+$cspOf = static fn (array $head): array => array_values(array_filter($head, static fn (string $l): bool => stripos($l, 'Content-Security-Policy:') === 0));
+$xfoOf = static fn (array $head): array => array_values(array_filter($head, static fn (string $l): bool => stripos($l, 'X-Frame-Options:') === 0));
+[$status, $head, $html] = $uiHttp('GET', '/editor/plugin-ui/map/', ['Sec-Fetch-Dest: iframe', 'Sec-Fetch-Site: same-origin', 'Sec-Fetch-Mode: navigate']);
+$csp = $cspOf($head);
+check($status === 200 && count($csp) === 1 && str_starts_with($csp[0], 'Content-Security-Policy: sandbox allow-scripts; default-src \'none\';') && $xfoOf($head) === [] && str_contains($html, '<script type="module" src="/editor/plugin-ui/map/s.'), 'the real entry: the shell with one CSP, its own sandbox, no X-Frame-Options: ' . json_encode($head));
+$uiMark = preg_match('#/editor/plugin-ui/map/(s\.[^/]+)/admin\.mjs#', $html, $mm) === 1 ? $mm[1] : '';
+[$status, $head] = $uiHttp('GET', "/editor/plugin-ui/map/{$uiMark}/admin.mjs", ['Sec-Fetch-Dest: script', 'Sec-Fetch-Site: cross-site', 'Sec-Fetch-Mode: cors', 'Origin: null']);
+$csp = $cspOf($head);
+check($status === 200 && count($csp) === 1 && str_starts_with($csp[0], 'Content-Security-Policy: sandbox; default-src \'none\';') && $xfoOf($head) === [] && in_array('Access-Control-Allow-Origin: *', $head, true), 'the real entry: its module, one CSP (sandbox), CORS open: ' . json_encode($head));
+foreach (['/editor/plugin-ui/nowhere/', '/editor/plugin-ui/map', '/editor/plugin-ui/map/?a', '/editor/plugin-ui/_wge/api.mjs'] as $path) {
+    [$status, $head] = $uiHttp('GET', $path);
+    $csp = $cspOf($head);
+    check($status === 404 && count($csp) === 1 && str_starts_with($csp[0], 'Content-Security-Policy: sandbox; default-src \'none\';') && $xfoOf($head) === [], "the real entry: {$path} refused, one CSP (sandbox), no X-Frame-Options, no 3xx: " . json_encode($head));
+}
+[, $head] = $uiHttp('GET', '/editor/plugin-ui.html');
+$csp = $cspOf($head);
+check(count($csp) === 1 && str_contains($csp[0], "frame-src {$uiOrigin}/editor/plugin-ui/;"), 'the real entry: plugin-ui.html\'s one CSP, its frame-src the way only: ' . json_encode($csp));
+proc_terminate($uiServer);
+proc_close($uiServer);
 $uiDb = null;
 removeTree($uiRoot);
 

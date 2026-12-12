@@ -614,15 +614,19 @@ final class Standalone
         $this->pluginUiReply = null;
         $reply = $this->respond($method, $target, $body, $headers);
         // Under the way of the plugins' screens (plugin-admin-ui.md §1.3, §1.5), judged on the target as
-        // received (the folder's base, a query, escapes): the way's own answer, or its 404, with the way's
-        // headers alone. Never the editor's (its CSP would undo the sandbox), never a 3xx.
-        if (str_starts_with($target, $this->base . '/editor/plugin-ui/')) {
+        // received (the folder's base, a query, escapes), in any case of its letters (a server whose
+        // files' names take any case would give /editor/Plugin-UI/… as the editor's files): the way's own
+        // answer, or its 404, with the way's headers alone. Never the editor's (its CSP would undo the
+        // sandbox), never a 3xx.
+        $raw = strtolower($target);
+        $base = strtolower($this->base);
+        if (str_starts_with($raw, $base . '/editor/plugin-ui/')) {
             return $this->pluginUiReply ?? PluginUi::notFound($this->requestOrigin($headers));
         }
         $reply[1]['Content-Security-Policy'] = $this->policy;
         // The page that frames a screen (§1.2, §9.1): its frames go to the way only, never elsewhere on
         // this origin. Failing to narrow it fails the page, never the guard.
-        if (explode('?', $target, 2)[0] === $this->base . '/editor/plugin-ui.html') {
+        if (explode('?', $raw, 2)[0] === $base . '/editor/plugin-ui.html') {
             $reply[1]['Content-Security-Policy'] = PluginUi::pagePolicy($this->policy, $this->requestOrigin($headers), $this->base)
                 ?? throw new \LogicException('the editor\'s policy has no single frame-src \'self\' to narrow');
         }

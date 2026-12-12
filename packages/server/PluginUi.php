@@ -23,6 +23,12 @@ final class PluginUi
     public const PAGE = '/editor/plugin-ui.html';
     /** How long a mark lets its files be read: as long as a session at most (§1.3). */
     public const MARK_MS = 43_200_000;
+    /**
+     * How far a clock set back since a mark was made may leave its time ahead of the twelve hours (a
+     * virtual machine's clock steps back a little now and then): as Security's look at the site's scripts.
+     * A mark further ahead is not one this server made lately.
+     */
+    public const MARK_AHEAD_MS = 300_000;
     /** The shell: /editor/plugin-ui/<id>/ (a trailing slash; nothing else is moved to it). */
     public const SHELL = '#^/editor/plugin-ui/(' . Plugins::ID . ')/$#D';
     /** A file of the plugin's: /editor/plugin-ui/<id>/s.<until>.<who>.<signature>/<file> */
@@ -53,18 +59,6 @@ final class PluginUi
         /** Whether the second step is required: one who has not set it up is given no file either */
         private readonly bool $secondFactorRequired = false,
     ) {
-    }
-
-    /** Whether a request's target, as received (the folder's base, query and escapes in it), is under the way. */
-    public static function under(string $target, string $base): bool
-    {
-        return str_starts_with($target, $base . self::WAY);
-    }
-
-    /** Whether a request's target, as received, is the page that frames a screen (its query aside). */
-    public static function isPage(string $target, string $base): bool
-    {
-        return explode('?', $target, 2)[0] === $base . self::PAGE;
     }
 
     /** The editor's CSP for the page that frames a screen: its frame-src this way only (§1.2), or null when it has no frame-src 'self' to narrow. */
@@ -190,7 +184,7 @@ final class PluginUi
         }
         $until = (int) $m[1];
         $now = ($this->now)();
-        if ($until <= $now || $until > $now + self::MARK_MS) {
+        if ($until <= $now || $until > $now + self::MARK_MS + self::MARK_AHEAD_MS) {
             return null;
         }
         $screen = $this->screen($id);
