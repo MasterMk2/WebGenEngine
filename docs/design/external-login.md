@@ -165,7 +165,7 @@ WGE のアカウントの代わりに、外の発行元（OpenID Provider）の�
 ### 6.1 2 段目
 
 - 外のアカウントのセッションは、発行元の `amr` が `requireAmr` を満たしたとき「2 段目を通った」セッションとして開く
-- `secondFactor` が `required` の WGE では、外のアカウントの人に WGE の 2 段階認証の設定を求めない（§10 の 4）。その代わり、`requireAmr` に `mfa` が無い設定は起動しない。`amr` を出さない発行元（Google など）は、`secondFactor` を `optional` にした WGE でだけ使える
+- `secondFactor` が `required` の WGE では、外のアカウントの人に WGE の 2 段階認証の設定を求めない（§10 の 4）。その代わり、`requireAmr` に `mfa` が無い設定は起動しない。`amr` を出さない発行元（Google など）は、`secondFactor` を `optional` にした WGE でだけ使える。セキュリティの状態の「2 段階認証」項目（`Security::secondFactorItem`）でも、外のアカウントは「未設定ユーザー」に数えない（2026-12-13 修正）
 - 設定から外のログインを外しても、外のアカウントの人は WGE のパスワードを持たないので、新しくは入れない（開いているセッションは期限まで残る）
 
 ### 6.2 セッション

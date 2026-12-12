@@ -536,9 +536,13 @@ $extra = array_values(array_filter(array_diff(tree($homeE), tree($kitHome)), sta
 check($differ === [] && $extra === [], 'E: the folder put in place is build-rental\'s, but settings.php\'s three values' . ($differ === [] ? '' : ': differ ' . json_encode($differ)) . ($extra === [] ? '' : ': more ' . json_encode($extra)));
 // The security status (security-status.md) finds nothing in what the installer put: cron, as the
 // operator registers it (the web server's user), checks the files against the kit's list.
+// Keep autoUpdate off during this test so cron never reaches out to GitHub.
+$settingsE = (string) file_get_contents("{$homeE}/settings.php");
+file_put_contents("{$homeE}/settings.php", str_replace("'autoUpdate' => 'patch',", "'autoUpdate' => 'off',", $settingsE));
 $cronE = proc_open(['runuser', '-u', 'www-data', '--', PHP_BINARY, '/srv/wge/e/cms/index.php', '--cron'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipesE);
 $cronOutE = stream_get_contents($pipesE[1]) . stream_get_contents($pipesE[2]);
 $cronCodeE = proc_close($cronE);
+file_put_contents("{$homeE}/settings.php", $settingsE);
 $stateE = json_decode((string) @file_get_contents("{$homeE}/data/integrity.json"), true);
 check($cronCodeE === 0 && ($stateE['findings'] ?? null) === [] && ($stateE['known'] ?? 0) > 50, 'E: cron checks what the installer put against the kit\'s list, and finds nothing: ' . json_encode([$cronCodeE, $cronOutE, array_intersect_key($stateE ?? [], ['by' => 1, 'known' => 1, 'findings' => 1])]));
 $index = str_replace("'/wge-installer-home'", "'/../" . basename($homeE) . "'", (string) file_get_contents('/tmp/kit/public/index.php'));
