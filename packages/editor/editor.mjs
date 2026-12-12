@@ -20,6 +20,7 @@ import { choicesFromText, fieldAttrShown, fieldKey, followedName, FORM_ATTRS, FO
 import { imageSizeProps, imageSizeWords } from './media-core.mjs';
 import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeEmptyItem, splitItem, withoutMarker } from './lists-core.mjs';
 import { blockOrder, canvasAction, chosenBlockWords, cutWords, EDGE_WORDS, movedWords, pasteRefusal, pasteTarget, step } from './keys-core.mjs';
+import { backToSaved, lostSaveFound } from './save-core.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
@@ -3004,7 +3005,11 @@ function renderProps() {
   const named = node?.type === 'Form' || node?.type === 'Field' ? [freeName(state.doc, path), nameFollows(node, path)] : null;
   // A Part's panel shows its Fills and its part's state, which change without its own attributes.
   const part = node?.type === 'Part' ? [sf.toJSON(node).children, partRows.get(node.props.name) ?? null, partDefs.has(node.props.name)] : null;
-  const key = JSON.stringify([path, node?.type, node?.props, sourceShown(), named, part, partsOn, layoutOfPage, layoutNone]);
+  // On a part's own page, a block's slot switch says its name to show and whether it is published, and
+  // whether its name marks another block too (they change with the part's names kept, and elsewhere).
+  const slotKey = userPartOpen && partsUi && node && partsUi.core.SLOT_TYPES.includes(node.type)
+    ? [partMetaNow?.slots ?? null, partRows.get(partsUi.core.partNameOf(pageId)) ?? null, partsUi.core.slotsOf(sf.toJSON(state.doc).children), typeof node.props.slot === 'string' ? partsUi.core.slotCount(sf.toJSON(state.doc).children, node.props.slot) : 0] : null;
+  const key = JSON.stringify([path, node?.type, node?.props, sourceShown(), named, part, partsOn, layoutOfPage, layoutNone, slotKey]);
   if (key === propsKey) return;
   propsKey = key;
   panel.replaceChildren();
@@ -3073,8 +3078,8 @@ function renderProps() {
   }
 
   for (const attr of comp.attributes) {
-    // A part's slot (source-format.md §13) is set where a part is made, not here: hidden until that
-    // screen comes (nocode-plugins.md §7 ③).
+    // A part's slot (source-format.md §13) is not a field: on a part's own page it is the switch below
+    // (slotSwitchFor, v1's A6), and a page takes one off only (pageSlotNote).
     if (attr.name === 'slot') continue;
     // A field shows what its kind uses (forms.md).
     if (node.type === 'Field' && !fieldAttrShown(node.props.type, attr.name)) continue;
@@ -3107,6 +3112,12 @@ function renderProps() {
     }
     const control = attrControl(attr, node.props[attr.name], set);
     panel.append(field(words, attr.name, control));
+  }
+  // A heading, words, a button or a picture (nocode-plugins.md §3.5, v1's A6): on a part's own page, made
+  // a slot or not; on any other page, a slot marked (written by hand, or brought from a part) taken off.
+  if (partsUi && partsUi.core.SLOT_TYPES.includes(node.type)) {
+    if (userPartOpen) panel.append(...slotSwitchFor(path, node));
+    else if (typeof node.props.slot === 'string') panel.append(...partsUi.ui.pageSlotNote({ node: sf.toJSON(node), sourceShown: sourceShown(), button, onRemove: () => takeSlotOff(path) }));
   }
   if (node.type === 'Form' || node.type === 'Field') panel.append(...nameControls(node, path));
   if (node.type === 'Image') panel.append(imageSizeControl(path, node, comp));
@@ -3372,6 +3383,7 @@ const saving = {
   publishedSource: null,
   failed: null, // why the last save failed: 'blocked' (a WAF, most likely), 'network', ...
   closed: null, // the words of a draft refused for its contact form (forms.md §8), until one is saved
+  lost: null, // the text of a save no answer came to ('network'): it may be the draft on the server
   conflict: null, // the other tab's draft, until the user chooses
   timer: null,
   chain: Promise.resolve(),
@@ -3446,17 +3458,38 @@ async function saveDraft() {
   }
   const source = state.source;
   if (source === saving.savedSource) {
-    // Back to the text saved (undone after a refusal for what it held): nothing refused is waiting.
-    if (saving.failed === 'refused' && saving.closed !== null) {
-      Object.assign(saving, { failed: null, closed: null });
+    // Back to the text saved (undone after a refusal for what it held, or what was refused taken out:
+    // a slot on a page, v1's A6): nothing refused is waiting. A refusal of who saves (signed out, deleted)
+    // or of the front (blocked) stays said (save-core.mjs's backToSaved).
+    const back = backToSaved(saving.failed, saving.closed);
+    if (back === 'clear') {
+      Object.assign(saving, { failed: null, closed: null, lost: null });
       showSaveState(restingSaveState());
     }
-    return;
+    if (back !== 'ask') return;
+    // No answer came to the save before (the review of #224, low 2): it may have been saved, its answer
+    // lost, leaving that text as the draft on the server. Read the draft first (lostSaveFound).
+    const now = await store.load(source).catch(() => null);
+    if (state.source !== source) return;
+    const found = lostSaveFound(now?.draft ?? null, saving.revision, saving.lost);
+    if (found === 'retry') {
+      clearTimeout(saving.timer);
+      saving.timer = setTimeout(saveNow, 5000);
+      return;
+    }
+    if (found === 'clear') {
+      Object.assign(saving, { failed: null, closed: null, lost: null });
+      showSaveState(restingSaveState());
+      return;
+    }
+    // Saved after all: that one taken as the draft saved, the text now saved over it. Another's: saved
+    // from the revision known, which the server answers as a conflict.
+    if (found === 'adopt') Object.assign(saving, { revision: now.draft.revision, savedSource: now.draft.source, savedAt: now.draft.savedAt ?? saving.savedAt });
   }
   showSaveState('saving');
   const res = await store.saveDraft(source, saving.revision);
   if (res.ok) {
-    Object.assign(saving, { revision: res.revision, savedSource: source, savedAt: res.savedAt, failed: null, closed: null });
+    Object.assign(saving, { revision: res.revision, savedSource: source, savedAt: res.savedAt, failed: null, closed: null, lost: null });
     showSaveState(restingSaveState());
     renderHistory();
     review?.saved();
@@ -3496,6 +3529,8 @@ async function saveDraft() {
     status(`${deletedHelp()}書いた内容はこの画面に残っていますが、保存されていません。`, 'error');
   } else {
     saving.failed = res.reason ?? 'unknown';
+    // No answer: the text may be saved all the same; kept to know it again (lostSaveFound).
+    saving.lost = res.reason === 'network' ? source : null;
     showSaveState('failed');
     // A front's refusal that may pass (unavailable, server.md §6.3): its words, and the retry below.
     if (typeof res.message === 'string' && res.message !== '') status(res.message, 'error');
@@ -4012,6 +4047,110 @@ function partPath(name, node = state.doc, at = []) {
   return null;
 }
 
+// ------------------------------------------- a part's slots added and taken off (nocode-plugins.md §3.5, v1's A6)
+
+// The slots of the part open (its own page) that pages may fill now: those of its published version
+// and of its names kept (they say the published version's, made so when it is published).
+function liveSlotNames() {
+  const core = partsUi.core;
+  const name = core.partNameOf(pageId);
+  const def = partDefs.get(name);
+  return new Set([...(def ? core.slotsOf(sf.toJSON(def).children).map((s) => s.name) : []), ...(partRows.get(name)?.slots ?? []).map((s) => s.name)]);
+}
+
+// The switch of a heading, words, a button or a picture of the part open.
+function slotSwitchFor(path, node) {
+  const core = partsUi.core;
+  const children = sf.toJSON(state.doc).children;
+  const slots = core.slotsOf(children);
+  const slot = typeof node.props.slot === 'string' ? node.props.slot : null;
+  const kept = partRows.get(core.partNameOf(pageId))?.slots ?? partMetaNow?.slots ?? [];
+  return partsUi.ui.slotSwitch({
+    node: sf.toJSON(node),
+    label: slot === null ? null : core.slotMetaFrom(slots, kept).find((s) => s.name === slot)?.label ?? null,
+    sourceShown: sourceShown(),
+    live: slot !== null && liveSlotNames().has(slot),
+    twice: slot !== null && core.slotCount(children, slot) > 1,
+    full: slots.length >= core.SLOT_MAX,
+    onAdd: () => addSlot(path),
+    onRemove: () => takeSlotOff(path),
+  });
+}
+
+// The switch drawn again as the source has it (a change refused or given up leaves it as it was).
+function slotSwitchAgain() {
+  propsKey = null;
+  renderProps();
+}
+
+// Makes the block at `path` a slot, under a name no page may still fill (parts-core's slotNamesTaken): a
+// Fill left for a slot taken off would put that page's words in this block. The part's names and its
+// published version are read again first (one published in this session too), and what the pages fill
+// (the impact, read from the draft last saved: the names of that draft are taken too). Given up when
+// the source changed meanwhile.
+async function addSlot(path) {
+  const core = partsUi.core;
+  const before = state.source;
+  const [list, impact] = await Promise.all([
+    siteList(),
+    fetch(`../api/pages/${pageId}/impact`, { cache: 'no-store' }).then((r) => r.json()).catch(() => null),
+  ]);
+  readUserParts(list);
+  const node = nodeAt(state.doc, path);
+  if (state.source !== before || !node || !core.SLOT_TYPES.includes(node.type) || typeof node.props.slot === 'string') {
+    slotSwitchAgain();
+    status('共通パーツの内容が変わったため、差し込み口にしませんでした。もう一度チェックを付けてください', 'error');
+    return;
+  }
+  const children = sf.toJSON(state.doc).children;
+  if (core.slotsOf(children).length >= core.SLOT_MAX) {
+    slotSwitchAgain();
+    return;
+  }
+  const treeOf = (source) => {
+    try {
+      return typeof source === 'string' ? sf.toJSON(sf.parse(source)).children : [];
+    } catch {
+      return [];
+    }
+  };
+  const name = core.partNameOf(pageId);
+  const def = partDefs.get(name);
+  const taken = core.slotNamesTaken({
+    children,
+    saved: treeOf(saving.savedSource),
+    published: def ? sf.toJSON(def).children : [],
+    kept: partRows.get(name)?.slots ?? partMetaNow?.slots ?? [],
+    used: partRows.get(name)?.usedSlots ?? [],
+    impact: impact?.wge === 1 ? impact : null,
+  });
+  const slot = core.slotNameFor(node.type, [taken]);
+  if (!apply((doc) => sf.edit.setProp(doc, path, 'slot', slot), path)) {
+    slotSwitchAgain();
+    return;
+  }
+  const label = core.slotMetaFrom(core.slotsOf(sf.toJSON(state.doc).children), partRows.get(name)?.slots ?? partMetaNow?.slots ?? []).find((s) => s.name === slot)?.label ?? slot;
+  status(`「${label}」を差し込み口にしました。公開すると、この共通パーツを置いたページごとに内容を変えられるようになります`, 'ok', { label: '元に戻す', run: undo });
+}
+
+// Releases the slot of the block at `path`: on a part's own page, the same on every page once published;
+// on a page, the mark it may not have.
+function takeSlotOff(path) {
+  const node = nodeAt(state.doc, path);
+  const slot = node?.props.slot;
+  if (typeof slot !== 'string') return;
+  const core = partsUi.core;
+  const label = userPartOpen ? core.slotMetaFrom(core.slotsOf(sf.toJSON(state.doc).children), partRows.get(core.partNameOf(pageId))?.slots ?? partMetaNow?.slots ?? []).find((s) => s.name === slot)?.label ?? slot : null;
+  const live = userPartOpen && liveSlotNames().has(slot);
+  if (!apply((doc) => sf.edit.setProp(doc, path, 'slot', null), path)) {
+    slotSwitchAgain();
+    return;
+  }
+  status(!userPartOpen ? '差し込み口を解除しました'
+    : live ? `差し込み口「${label}」を解除しました。公開すると、どのページでも共通パーツの内容になり、各ページでこの差し込み口に入れた内容は表示されなくなります`
+      : `差し込み口「${label}」を解除しました`, 'ok', { label: '元に戻す', run: undo });
+}
+
 // Before a part is published: its slots' names as its source has them now (kept with the names
 // people read, nocode-plugins.md §2.6), and a question when pages on the site change with it.
 async function partReady() {
@@ -4020,7 +4159,8 @@ async function partReady() {
   readUserParts(await siteList());
   const row = partRows.get(name);
   const label = row?.label ?? name;
-  const slots = core.slotsOf(sf.toJSON(state.doc).children).map((s) => ({ name: s.name, label: row?.slots.find((m) => m.name === s.name)?.label ?? core.SLOT_WORDS[s.type] ?? s.name }));
+  // A slot added here (v1's A6) is named as the window that makes a part names it (文章 2).
+  const slots = core.slotMetaFrom(core.slotsOf(sf.toJSON(state.doc).children), row?.slots ?? []);
   if (row && JSON.stringify(slots) !== JSON.stringify(row.slots)) {
     const res = await postJson(`../api/pages/${pageId}/meta`, { label, slots });
     // The name's field sends these from now on, not the ones read when the page opened.
