@@ -595,7 +595,8 @@ final class Plugins
         }
         if (array_key_exists('types', $m)) {
             try {
-                Data::fromDeclaration(['version' => 1, 'types' => $m['types']]);
+                // Its refs point to its own types only, naming no plugin (data.md §9.15).
+                Data::fromDeclaration(['version' => 1, 'types' => $m['types']], ofPlugin: true);
             } catch (DataError $e) {
                 return [$e->key, $e->getMessage()];
             }
@@ -1351,7 +1352,10 @@ final class Plugins
             }
             if ($clash === null && isset($m['types'])) {
                 try {
-                    Data::fromDeclaration(['version' => 1, 'types' => array_merge($types, $m['types'])]);
+                    // With whose each plugin's type is: types.json's refs to a plugin's type, there or not,
+                    // never stop another plugin (data.md §9.15).
+                    $owners = array_map(static fn (array $o): string => $o['id'], $typeOwner) + array_fill_keys(array_column($m['types'], 'id'), $p['id']);
+                    Data::fromDeclaration(['version' => 1, 'types' => array_merge($types, $m['types'])], $owners);
                 } catch (DataError $e) {
                     $clash = ['key' => 'types', 'message' => 'ほかのデータの種類と合わせると、' . $e->getMessage()];
                 }
@@ -1411,7 +1415,8 @@ final class Plugins
         ksort($scriptsOf, SORT_STRING);
         ksort($partsOf, SORT_STRING);
         return [
-            'data' => $types === [] ? null : Data::fromDeclaration(['version' => 1, 'types' => $types]),
+            // With whose each plugin's type is: a ref of types.json naming a plugin points to its type only (data.md §9.15).
+            'data' => $types === [] ? null : Data::fromDeclaration(['version' => 1, 'types' => $types], array_map(static fn (array $o): string => $o['id'], $typeOwner)),
             'list' => array_values($list),
             'scripts' => array_merge([], ...array_values($scriptsOf)),
             'parts' => array_merge([], ...array_values($partsOf)),
