@@ -244,7 +244,7 @@ return [
     // it null for this site's own accounts only (they stay either way). The client's secret is not
     // written here: put it alone in a file outside the public folder, and name the file:
     //   'externalLogin' => ['issuer' => 'https://id.example.org', 'clientId' => 'wge',
-    //                       'clientSecretFile' => '/home/me/secrets/wge-oidc', 'label' => '〇〇でログイン',
+    //                       'clientSecretFile' => '/run/secrets/wge-oidc', 'label' => '〇〇でログイン',
     //                       'requireAmr' => ['mfa'], 'maxAge' => 600,
     //                       'roleClaim' => 'roles', 'roles' => ['admin' => 'admin', 'editor' => 'editor', 'writer' => 'writer']],
     // The provider sends people back to editorUrl + api/login/external/callback (register it there).

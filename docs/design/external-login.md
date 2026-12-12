@@ -29,7 +29,7 @@ WGE のアカウントの代わりに、外の発行元（OpenID Provider）の�
 'externalLogin' => [
     'issuer' => 'https://id.example.org',      // 必須。発見の文書の issuer と 1 文字も違わないこと（末尾の / も）
     'clientId' => 'wge',                        // 必須
-    'clientSecretFile' => '/home/me/secrets/wge-oidc',  // 必須。settings.php の外のファイル（§2.1）
+    'clientSecretFile' => '/run/secrets/wge-oidc',  // 必須。settings.php の外のファイル（§2.1）
     'label' => '〇〇でログイン',                // ログイン画面のボタンの文字。既定「外部のアカウントでログイン」
     'idTokenAlg' => 'ES256',                    // ES256（既定）か RS256。この 1 つに固定（§5.2）
     'scopes' => ['openid', 'profile'],          // 既定。openid は必ず入れる
