@@ -71,6 +71,11 @@
 
 - 問題は決まった順番（`space` → `fontSize` → `width` → `radius` → `breakpoint` → `color` → `font` → `decor` → `logo` → 未知の項目）で探し、最初の 1 件を返す。グループの中は、必須の項目、任意の項目（表の順）、知らない項目の順
 - サーバー（`trusted-front.php`・`router.php`）は、`WGE_DATA/theme.json` があればそれをテーマにする（2026-11-24）。形が違えば何も配らない（503。`--rebuild` では終了コード 1）。エディタのプレビューは `source/theme.json` を読み、サーバーが同じテーマを返す（無ければ既定のテーマ。`serve.mjs` では `theme.default.json` に戻る）
+  - ファイルから読むとき（2026-12-12。updates.md §11 の「知らない鍵で入口全体を止めない」）：入口（`standalone-entry.php` の `SiteAdmin::open`・`trusted-front.php`・`router.php`）は、`knownTheme`（JS と PHP。共通の見本の `themeRead`）で、この版の知らない鍵を除いてから、この節の検査に渡す。
+    - 除くもの：無い群（`shadow` など）、群の中の無い鍵（`fontSize.h9` など）、`decor` の知らない名前（英小文字で始まる名前の形のものだけ）。
+    - 除いたものは CSS に入らない。ファイルは書き換えず、セキュリティの画面の「使われていない設定」に出る。
+    - 知っている鍵の壊れた値は、今までどおり断る（503）。
+    - 画面から送られたテーマ（`POST …/theme`）は、今までどおり知らない鍵を断る。保存では、ファイルにあった知らない鍵を元のまま残す。履歴の版の復元は、知らない鍵を除いて検め、版を元のバイトのまま戻す。
 - `space` の項目は `schema.json` の `tokens.space`、`color` などの項目は `schema.json` の `theme` で決める
 - 注（2026-12-05）: 前段の形では、運営者がファイルを置くほかに、`POST /api/editions/{id}/theme`（前段が `manage` の人にだけ通す）でも `theme.json` を置ける（editions.md §4・§6）。書く前にこの節の検査をし、前の版を `history/` に残し、公開したページを書き直す。ただし `font.stylesheet` は変えられない（今のファイルの値と同じでなければ 422 `theme-stylesheet`。下の行）。台帳（エディション）が無いサーバーには、この道は無い
 - 注（2026-12-07）: エディタの「年のサイト」から開くテーマの画面（`theme.html`。editions.md §8.5）は、欄の名前を `schema.json` から作り、値が使えるかをこの節の `validateTheme`（JS）に聞く。書体の 3 つは出さず、読んだまま送る
@@ -122,8 +127,8 @@ PHP の `renderPage($doc, $title, $lang = 'ja', $stylesheetHref = 'style.css', $
 | `alternates`（2026-11-30） | `[{lang, href}]`（空なら書かない）。`lang` は言語コードか `x-default`、`href` は `http(s)://` の絶対 URL、同じ言語は 1 つ | 項目ごとに `<link rel="alternate" hreflang href>`。canonical のすぐ後ろ（`url` が無ければ説明文の後ろ）。同じページのほかの言語の版（i18n.md §3） |
 | `robots`（2026-12-04） | `noindex` だけ → 2026-12-12 から `noindex` か `noindex-follow` | `noindex` は `<meta name="robots" content="noindex, nofollow">`。`head` の行の最初（`<title>` のすぐ後ろ。`url` が無くても書く）。準備中のエディションのページ（editions.md §5）。`noindex-follow` は `content="noindex, follow"`：ページごとの「検索エンジンに表示しない」（wp-import.md §12.9）。どちらでも構造化データは書かない |
 | `verification`（2026-12-09） | 英数字と `-` `_` の 43 文字 | `<meta name="google-site-verification" content="…">`。`head` の行の最後（アイコンの後ろ。`url` が無くても書く）。Search Console の所有権の確認。サーバーはサイトのトップにだけ渡す（analytics.md §3.1） |
-| `analytics`（2026-12-09） | `{id, src, integrity}` だけ。`id` は `G-` と大文字の英数字 4〜20 文字、`src` は `(../)*_wge/analytics.js?v=<16 桁の 16 進>`（`../` は 6 つまで。2026-12-12 に 4 つから広げた。§7.9 の「深さ」）かホストの根からサイトのフォルダを通る形（`/fest/_wge/analytics.js?v=…`。プラグインのスクリプトと同じ決まり）、`integrity` は `sha384-` と base64 の 64 文字 | `<head>` の最後（サイトの CSS とプラグインのスクリプトの後ろ）に `<script async src="https://www.googletagmanager.com/gtag/js?id=…"></script>` と `<script src="…" integrity="…" defer></script>`。ページの中にスクリプトは書かない。プラグインの CSP があれば、その `script-src` に決まった値を足す（§7.9）。Google アナリティクス（analytics.md §3.2） |
-| `tagManager`（2026-12-11） | `{id, src, integrity}` だけ。`id` は `GTM-` と大文字の英数字 4〜20 文字、`src` は `(../)*_wge/tag-manager.js?v=<16 桁の 16 進>`（`../` は 6 つまで。2026-12-12 に 4 つから広げた。§7.9 の「深さ」）かホストの根からサイトのフォルダを通る形、`integrity` は `analytics` と同じ。`analytics` と一緒には渡せない（`E_HEAD`、key は `head.tagManager`。ほかの項目の値と知らない項目を調べたあと） | `<head>` の上、ビューポートの meta（プラグインの CSP があればその meta）のすぐ後ろ、`<title>` の前に `<script src="…" integrity="…"></script>`（`async`・`defer` なし）と `<script async src="https://www.googletagmanager.com/gtm.js?id=…"></script>`。ページの中にスクリプトは書かない。プラグインの CSP があれば、その `script-src` に決まった値を足す（§7.9）。Google タグ マネージャー（tag-manager.md §3.2） |
+| `analytics`（2026-12-09） | `{id, src, integrity}` だけ。`id` は `G-` と大文字の英数字 4〜20 文字、`src` は `(../)*_wge/analytics.js?v=<16 桁の 16 進>`（`../` は 6 つまで。2026-12-12 に 4 つから広げた。§7.9 の「深さ」、plugins.md §8.6）かホストの根からサイトのフォルダを通る形（`/fest/_wge/analytics.js?v=…`。プラグインのスクリプトと同じ決まり）、`integrity` は `sha384-` と base64 の 64 文字 | `<head>` の最後（サイトの CSS とプラグインのスクリプトの後ろ）に `<script async src="https://www.googletagmanager.com/gtag/js?id=…"></script>` と `<script src="…" integrity="…" defer></script>`。ページの中にスクリプトは書かない。プラグインの CSP があれば、その `script-src` に決まった値を足す（§7.9）。Google アナリティクス（analytics.md §3.2） |
+| `tagManager`（2026-12-11） | `{id, src, integrity}` だけ。`id` は `GTM-` と大文字の英数字 4〜20 文字、`src` は `(../)*_wge/tag-manager.js?v=<16 桁の 16 進>`（`../` は 6 つまで。2026-12-12 に 4 つから広げた。§7.9 の「深さ」、plugins.md §8.6）かホストの根からサイトのフォルダを通る形、`integrity` は `analytics` と同じ。`analytics` と一緒には渡せない（`E_HEAD`、key は `head.tagManager`。ほかの項目の値と知らない項目を調べたあと） | `<head>` の上、ビューポートの meta（プラグインの CSP があればその meta）のすぐ後ろ、`<title>` の前に `<script src="…" integrity="…"></script>`（`async`・`defer` なし）と `<script async src="https://www.googletagmanager.com/gtm.js?id=…"></script>`。ページの中にスクリプトは書かない。プラグインの CSP があれば、その `script-src` に決まった値を足す（§7.9）。Google タグ マネージャー（tag-manager.md §3.2） |
 | `structuredData`（2026-12-11） | `{"type": "WebSite"}` か `{"type": "BlogPosting", "datePublished", "dateModified"（任意）, "breadcrumb"（任意）}`（§5.1） | `<script type="application/ld+json">` を 1 項目 1 行。`twitter:card` のすぐ後ろ（アイコンの前）。`url` が無いとき、`robots` があるときは書かない。構造化データ（§5.1） |
 | `documentTitle`（2026-12-12） | 文字列（空なら書かない） | `<title>` の中身。渡さなければ、今までどおりページの題名（`title`）。`og:title` と構造化データ（`headline`・パンくずの最後）は題名のまま。`url` が無くても使う。サイトの名前を添えた題名（§5.2） |
 
@@ -566,7 +571,7 @@ v1 の残りの表では「小（全ページの出力が変わる）、判断�
 値は書き出し器が確かめる（誤りは `E_SCRIPTS`）。
 
 - 読み込み元は `'self'` か、`https://ホスト[:ポート]/フォルダ/`（`/` で終わる）。`;`・`,`・空白・引用符は書けないので、ほかの指示を足せない
-- 場所は `(../)*_wge/plugins/<プラグインの id>/<名前>.js?v=<16 桁の 16 進>`（`../` は 6 つまで。2026-12-12 に 4 つから広げた。§7.9 の「深さ」）。プラグインのフォルダの外や、ほかのサイトは書けない
+- 場所は `(../)*_wge/plugins/<プラグインの id>/<名前>.js?v=<16 桁の 16 進>`（`../` は 6 つまで。2026-12-12 に 4 つから広げた。§7.9 の「深さ」、plugins.md §8.6）。プラグインのフォルダの外や、ほかのサイトは書けない
   - 2026-12-09 から、ホストの根からサイトのフォルダを通る形（`/_wge/…`・`/fest/_wge/…`。フォルダは 8 段まで、`.` と `..` のフォルダは不可）も受け付ける。見つからないときのページ（site.md §11）のため。`//` で始まるものは不可。共通テストデータに 4 件（受け付ける 2 件・断る 2 件）と、アイコンの 2 件（根からを受け付ける・`//` を断る）を足した。前は根からのアイコンを断る 1 件だったので、その 1 件は受け付ける形に書き換えた
 - **深さ**（2026-12-12）：`../` は 6 つまで受ける。Google アナリティクス・タグ マネージャーのファイル（§5 の表）も同じ。前は 4 つまでで、サイトの中のブログのカテゴリー・タグの 2 ページ目から（5 段下）は、開閉するメニューのスクリプトや Google のファイルがあると書き出しが場所を断り、そのページは書かれていなかった（前の版が残る）。WGE が書くページの深さは次のとおりで、いちばん深いのは 5 段。6 は 1 段の余裕
   - サイトのページ：書き出し先は 3 段まで（`Site::PATH`。訳のページ `en/…` も同じ決まりの中）。見つからないときのページは、相対でなくホストの根からの形（下の 2026-12-09）
@@ -576,7 +581,7 @@ v1 の残りの表では「小（全ページの出力が変わる）、判断�
   - データの 1 件ごとのページは無い（一覧のページの中のアンカー）
   - フォームを送ったあとのページ（`_wge/forms/`）にはプラグインのスクリプトを入れない。Google のファイルは入り、2 段（訳は `_wge/forms/en/` の 3 段）
 - ハッシュは `sha384-` と base64 の 64 文字（SRI）。ブラウザは中身がハッシュと違えば読み込まない
-- ファイルは 1〜10 個。`src` と `integrity` のほかの項目は断る
+- ファイルは 1〜10 個。`src` と `integrity` のほかの項目は断る。サーバーも 1 ページ 10 個までしか渡さない（`Plugins::MAX_PAGE_SCRIPTS`。有効なプラグインのスクリプトは合わせて 10 個まで：11 個目のスクリプトのプラグインは有効にできず、新しい版で超えたものは承認し直しを待つ。plugins.md §8.6.1 の 5。2026-12-12）
 
 サーバーは、有効なプラグインのスクリプトを公開のフォルダの `_wge/plugins/<id>/` に写し、それが要るページにだけ渡す（plugins.md §8）。本文（`renderFragment`）は変えないので、R4 の検査と無作為テストはそのまま。
 
@@ -1307,6 +1312,8 @@ source-format.md §4.2。要点は次のとおり。
       - 自動の巻き戻し（更新の試用が落ちたとき）でも起きうる（#254 のレビューの I-5。記録だけで、直すかは主担当が決める）。条件と起きたあとのことは updates.md §11 の終わり。
         - 条件：この PR を含まない版からの最初の更新の試用の間に、`theme.json` に見出しの大きさを保存し、その版が自動で戻ったとき。
         - 戻った前の版は入口が始まらない。編集画面は 503、cron は終了コード 1（前の版の `--cron` で確かめた）。直すには FTP などで `theme.json` からキーを外す。
+        - 主担当の判断（2026-12-12）：記録だけ。WGE はまだ版を 1 つも公開していない（署名の鍵が無く、配布していない）ので、「D21 を含まない公開済みの版」から「含む版」への更新は起きず、この窓は実際には開かない。
+        - これからの版は、`theme.json` の知らない鍵を除いて動く（§4 の「ファイルから読むとき」、updates.md §11 の「知らない鍵で入口全体を止めない」）。
     - 確かめたこと
       - 共通テストデータ：JS・PHP 8.3.36 とも 836 件。
         - 足したもの：任意を全部入れたテーマの `looks.css` に 3 つ、断る値 20 件（`;`・`}`・`url(`・`clamp(`・`calc(`・`var(`・`/*`・末尾の改行・大文字の単位・`vw`・負・0・`%`・空・数値・`h4`、調べる順）。

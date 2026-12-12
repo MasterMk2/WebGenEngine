@@ -732,7 +732,9 @@ final class WpImport
             $extras += ['acf' => ImportData::read($input['acf'] ?? null)];
             // The fixed pages' sections' width the theme's measured pages say (B14): the zip's screen sends it.
             $extras += ['pageWidth' => self::readPageWidth($input['pageWidth'] ?? null)];
-            unset($input['links'], $input['yoast'], $input['aioseo'], $input['forms'], $input['acf'], $input['pageWidth']);
+            // Whether the site let search engines in (site.json's blogPublic, the review of #253 I1).
+            $extras += ['blogPublic' => self::readBlogPublic($input['blogPublic'] ?? null)];
+            unset($input['links'], $input['yoast'], $input['aioseo'], $input['forms'], $input['acf'], $input['pageWidth'], $input['blogPublic']);
             $fields = ImportData::wanted($extras['acf']);
             $read = static fn (): array => Wxr::fromString($bytes, $fields);
             return [200, ['ok' => true] + (($input['dryRun'] ?? false) ? ['dryRun' => true, 'report' => $this->check($read, $file, $extras)] : $this->import($read, $file, $actor, $extras))];
@@ -1798,7 +1800,10 @@ final class WpImport
             // Their title for search results and noindex put in (B11, §12.9), in the same order. The
             // exports' noindex is the plugin's decision for the page as it was then, which for one not
             // published may be "not public" rather than the operator's: taken for published ones only.
-            $live = $it['status'] === 'publish';
+            // Nor where the site discouraged search engines (blogPublic 0, the review of #253 I1): All
+            // in One SEO's head (its robots) may say only that of every post; each post's own (its post
+            // meta) is still taken. Said once in the report.
+            $live = $it['status'] === 'publish' && ($extras['blogPublic'] ?? null) !== 0;
             [$seoTitle, $noindex] = self::seoOf([
                 ['yoast', $seo['titleData'] ? $seo['title'] : '', $live ? $seo['noindexData'] : null],
                 ['aioseo', $aio['title'], $live ? $aio['noindex'] : null],
@@ -1985,6 +1990,11 @@ final class WpImport
         if ($aioseo !== null) {
             // The same of All in One SEO's, and how many posts and pages of the export it could not read (§12.7).
             $report['aioseo'] = ['posts' => count($aioseo['posts']), 'used' => $aioseoUsed, 'unread' => $aioseo['unread']];
+        }
+        // The old site discouraged search engines, and the plugins' noindex written out was not taken
+        // (the review of #253, I1): said once, here, where there was a plugin's data to leave it out of.
+        if (($extras['blogPublic'] ?? null) === 0 && ($yoast !== null || $aioseo !== null)) {
+            $report['blogPublic'] = 0;
         }
         if ($sspUsed > 0) {
             // The pages made whose description came from SEO SIMPLE PACK's post meta (§12.6).
@@ -2965,6 +2975,22 @@ final class WpImport
      * classic-theme-import.md §3.7.7): "narrow" or "normal" (as wp-import.md §2.4 has them, never wide);
      * null when none is sent, which is normal, as before.
      */
+    /**
+     * Whether the old site let search engines in, as the migration plugin's site.json says it (its
+     * blogPublic; the review of #253, I1): 0 or 1, sent from the outside, so nothing else is taken;
+     * null when none is sent (an older export, the command line), which is as before.
+     */
+    public static function readBlogPublic(mixed $value): ?int
+    {
+        if ($value === null) {
+            return null;
+        }
+        if ($value !== 0 && $value !== 1) {
+            throw new ImportRefused(422, 'import-invalid', 'サイトの検索エンジンでの表示の指定が正しくありません。移行用プラグインでもう一度エクスポートしてください（詳細: blogPublic）。', ['code' => 'blogPublic']);
+        }
+        return $value;
+    }
+
     public static function readPageWidth(mixed $width): ?string
     {
         if ($width === null) {

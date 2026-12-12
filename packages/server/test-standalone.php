@@ -1458,7 +1458,7 @@ $foOff = $foOn = $foDb = null;
 
 // Just set up: no kind, every kind may be chosen.
 [$status, , $body] = $ss('GET', '/api/settings');
-check($status === 200 && $body['kind'] === 'none' && $body['kinds'] === ['site', 'blog', 'site-blog'] && $body['fixed'] === [] && $body['hash'] === null && $body['firstTime'] === true && $body['published'] === false && $body['settings']['name'] === '' && count($body['settings']) === 11 && $body['settings']['verification'] === '' && $body['settings']['analytics'] === '' && $body['settings']['tagManager'] === '' && $body['analyticsAllowed'] === false, 'a site just set up: no kind yet, any may be chosen, the first time (Search Console\'s token and Google Analytics too, analytics.md): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+check($status === 200 && $body['kind'] === 'none' && $body['kinds'] === ['site', 'blog', 'site-blog'] && $body['fixed'] === [] && $body['hash'] === null && $body['firstTime'] === true && $body['published'] === false && $body['settings']['name'] === '' && count($body['settings']) === 12 && $body['settings']['timeZone'] === '' && $body['settings']['verification'] === '' && $body['settings']['analytics'] === '' && $body['settings']['tagManager'] === '' && $body['analyticsAllowed'] === false, 'a site just set up: no kind yet, any may be chosen, the first time (Search Console\'s token and Google Analytics too, analytics.md): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 [$status, , $body] = $ss('GET', '/api/settings', null, 'editor');
 check($status === 403 && $body['need'] === 'admin', 'an editor does not see the site\'s settings');
 [$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶']]);
@@ -1699,6 +1699,46 @@ if (is_dir('/small2') && is_writable('/small2')) {
     removeTree($fullDir);
 }
 
+// A later version's keys in theme.json (updates.md §11): the screen is given the theme without them and
+// told of them (unused); a save keeps them in the file as they were, and they never reach the pages. A
+// theme sent with a key this version does not know is refused, as before.
+$themeBefore = (string) file_get_contents($ssDir . '/theme.json');
+$withLater = json_decode($themeBefore, true);
+$withLater['fontSize']['h9'] = '2rem';
+$withLater['shadow'] = ['card' => '0 1px 2px #0003'];
+file_put_contents($ssDir . '/theme.json', json_encode($withLater, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
+[$status, , $body] = $ss('GET', '/api/theme');
+check($status === 200 && !isset($body['theme']['fontSize']['h9']) && !isset($body['theme']['shadow']) && ($body['unused'] ?? null) === ['fontSize.h9', 'shadow'] && $body['hash'] === hash_file('sha256', $ssDir . '/theme.json'),
+    'the screen is given the theme without the keys this version does not know, and told of them: ' . json_encode($body['unused'] ?? null));
+$edited = $body['theme'];
+$edited['color']['primary'] = '#3a7d44';
+[$status, , $body] = $ss('POST', '/api/theme', ['theme' => $edited, 'expectedHash' => $body['hash']]);
+$saved = json_decode((string) file_get_contents($ssDir . '/theme.json'), true);
+$css = (string) file_get_contents($ssSite . '/style.css');
+check($status === 200 && ($saved['color']['primary'] ?? null) === '#3a7d44' && ($saved['fontSize']['h9'] ?? null) === '2rem' && ($saved['shadow'] ?? null) === ['card' => '0 1px 2px #0003']
+    && $body['hash'] === hash_file('sha256', $ssDir . '/theme.json') && str_contains($css, '#3a7d44') && !str_contains($css, 'font-size-h9') && !str_contains($css, '#0003'),
+    'a save keeps them in the file as they were; the pages are written without them: ' . json_encode([$status, $saved['fontSize'] ?? null], JSON_UNESCAPED_UNICODE));
+$sent = $edited;
+$sent['fontSize']['h9'] = '2rem';
+[$status, , $refused] = $ss('POST', '/api/theme', ['theme' => $sent, 'expectedHash' => $body['hash']]);
+check($status === 422 && $refused['reason'] === 'theme-invalid' && $refused['key'] === 'fontSize.h9', 'a theme sent with a key this version does not know is refused, as before');
+// The version before (kept by the save, the later keys in it) is put back as it was: checked without
+// them, as the entries read it.
+[, , $history] = $ss('GET', '/api/theme/history');
+$version = $history['versions'][0] ?? [];
+$versionBytes = (string) @file_get_contents($ssDir . '/history/' . ($version['name'] ?? '-'));
+[$status, , $put] = $ss('POST', '/api/theme/restore', ['name' => $version['name'] ?? '', 'expectedHash' => $body['hash']]);
+$css = (string) file_get_contents($ssSite . '/style.css');
+check($status === 200 && str_contains($versionBytes, '"h9"') && (string) file_get_contents($ssDir . '/theme.json') === $versionBytes && !str_contains($css, '#3a7d44') && !str_contains($css, 'font-size-h9'),
+    'a version with the later keys is put back as it was, the pages written without them: ' . json_encode([$status, $put['reason'] ?? null, $put['message'] ?? null], JSON_UNESCAPED_UNICODE));
+$body = $put;
+// As it was, for what follows (the pages are as with it: the same keys this version knows).
+[$status, , $body] = $ss('POST', '/api/theme', ['theme' => json_decode($themeBefore, true), 'expectedHash' => $body['hash']]);
+file_put_contents($ssDir . '/theme.json', $themeBefore);
+check($status === 200, 'the theme put back');
+$themeHash = hash('sha256', $themeBefore);
+unset($css, $saved, $sent, $edited, $refused, $withLater, $themeBefore);
+
 // What settings.php gives comes first, and is shown read only.
 $ssOperator = ['name' => '運営者の喫茶'];
 [, , $body] = $ss('GET', '/api/settings');
@@ -1748,6 +1788,53 @@ check($status === 409 && $body['reason'] === 'not-a-site', 'a blog alone has no 
 [, , $body] = $ssBlog('GET', '/api/settings');
 check($body['kinds'] === ['site', 'blog', 'site-blog'] && $body['firstTime'] === false, 'a blog with nothing published may still become a site');
 
+// The site's time zone (site-settings.md §12, D11). The feed's dates are a post's date at midnight in
+// the site's zone: the zone the site is opened with, not always Japan's.
+$tzDir = $site . '-screen-zone';
+mkdir($tzDir . '/site', 0775, true);
+$tzDb = PageStore::openDatabase('sqlite:' . $tzDir . '/wge.sqlite');
+$tzOpened = SiteAdmin::open($packages, $tzDir, $tzDir . '/site', 'http://127.0.0.1:8771/', $tzDb, $format, SiteAdmin::merged(static fn (string $k): string => $k === 'blogTitle' ? '時差の日記' : '', []), ['http://127.0.0.1:8770'], '', [$host], new Schedules($tzDb), new Cron($tzDb, $tzDir), new Backups($tzDb, $tzDir, $tzDir . '/site'), timeZone: 'America/New_York');
+$tzApi = is_array($tzOpened) ? $tzOpened['api'] : null;
+$tzSaid = [];
+foreach ([['load', ['initialSource' => $page]], ['meta', ['title' => '東の記事', 'date' => '2026-12-01']], ['publish', ['revision' => 0]]] as [$tzWay, $tzBody]) {
+    $tzSaid[] = $tzApi?->handle('POST', "/api/pages/east/{$tzWay}", json_encode($tzBody, JSON_UNESCAPED_UNICODE), ['host' => $host] + $json)[0] ?? null;
+}
+check(str_contains((string) @file_get_contents($tzDir . '/site/feed.xml'), '<pubDate>Tue, 01 Dec 2026 00:00:00 -0500</pubDate>'), 'the feed\'s date at midnight in the zone the site is opened with (it was always Japan\'s): ' . json_encode($tzSaid) . ' ' . (string) @file_get_contents($tzDir . '/site/feed.xml'));
+$tzOpened = $tzApi = $tzDb = null;
+removeTree($tzDir);
+// From the screen: a post published, then the zone chosen.
+$ssBlog('POST', '/api/pages/east/load', ['initialSource' => $page]);
+$ssBlog('POST', '/api/pages/east/meta', ['title' => '東の記事', 'date' => '2026-12-01']);
+$ssBlog('POST', '/api/pages/east/publish', ['revision' => 0]);
+$ssFeed = static fn (): string => (string) @file_get_contents($site . '-screen-blog/site/feed.xml');
+[, , $body] = $ssBlog('GET', '/api/settings');
+check(($body['settings']['timeZone'] ?? null) === '' && in_array('Asia/Tokyo', $body['timeZones'] ?? [], true) && in_array('America/New_York', $body['timeZones'] ?? [], true) && str_contains($ssFeed(), '+0900</pubDate>'), 'none chosen: Japan\'s (the default), and the zones PHP knows to choose from: ' . json_encode($body['settings']['timeZone'] ?? null));
+[$status, , $refused] = $ssBlog('POST', '/api/settings', ['settings' => ['blogTitle' => '合成の日記', 'timeZone' => 'Tokyo'], 'expectedHash' => $body['hash']]);
+check($status === 422 && ($refused['key'] ?? null) === 'timeZone', 'a zone PHP does not know is refused, on its field: ' . json_encode($refused));
+[$status, , $saved] = $ssBlog('POST', '/api/settings', ['settings' => ['blogTitle' => '合成の日記', 'timeZone' => 'America/New_York'], 'expectedHash' => $body['hash']]);
+$kept = json_decode((string) file_get_contents($site . '-screen-blog/site.json'), true);
+check($status === 200 && ($saved['settings']['timeZone'] ?? null) === 'America/New_York' && ($kept['timeZone'] ?? null) === 'America/New_York' && ($saved['rewrote'] ?? 0) > 0 && str_contains($ssFeed(), '<pubDate>Tue, 01 Dec 2026 00:00:00 -0500</pubDate>'), 'chosen: kept in site.json, and the pages written again in that request with it: ' . json_encode([$status, $saved['settings']['timeZone'] ?? null, $saved['rewrote'] ?? null]));
+[, , $listed] = $ssBlog('GET', '/api/schedules');
+check(($listed['timeZone'] ?? null) === 'America/New_York', 'the times given for publishing at a set time are read in it');
+[$status, , $saved] = $ssBlog('POST', '/api/settings', ['settings' => ['blogTitle' => '合成の日記', 'timeZone' => 'Asia/Tokyo'], 'expectedHash' => $saved['hash']]);
+$kept = json_decode((string) file_get_contents($site . '-screen-blog/site.json'), true);
+check($status === 200 && ($saved['settings']['timeZone'] ?? null) === '' && !array_key_exists('timeZone', $kept) && str_contains($ssFeed(), '+0900</pubDate>'), 'Japan\'s chosen again: the default, not kept: ' . json_encode($kept, JSON_UNESCAPED_UNICODE));
+// The operator's (settings.php, or WGE_TIME_ZONE) comes first: read only here.
+$ssOperator = ['timeZone' => 'Europe/London'];
+[, , $body] = $ssBlog('GET', '/api/settings');
+[$status, , $refused] = $ssBlog('POST', '/api/settings', ['settings' => ['blogTitle' => '合成の日記', 'timeZone' => 'UTC'], 'expectedHash' => $body['hash']]);
+[, , $listed] = $ssBlog('GET', '/api/schedules');
+check(in_array('timeZone', $body['fixed'], true) && $body['settings']['timeZone'] === 'Europe/London' && $status === 422 && ($refused['key'] ?? null) === 'timeZone' && ($listed['timeZone'] ?? null) === 'Europe/London', 'the operator\'s zone comes first, and the screen may not change it: ' . json_encode([$body['fixed'], $status]));
+$ssOperator = [];
+// One written by hand that PHP does not know: the site is served in Japan's, and the screen says none.
+file_put_contents($site . '-screen-blog/site.json', json_encode(['blogTitle' => '合成の日記', 'timeZone' => 'Mars/Base'], JSON_UNESCAPED_UNICODE));
+[$status, , $body] = $ssBlog('GET', '/api/settings');
+[, , $listed] = $ssBlog('GET', '/api/schedules');
+check($status === 200 && $body['settings']['timeZone'] === '' && ($listed['timeZone'] ?? null) === 'Asia/Tokyo', 'a zone in site.json PHP does not know: Japan\'s, not the whole site stopped: ' . json_encode([$status, $body['settings']['timeZone'] ?? null, $listed['timeZone'] ?? null]));
+// Ping says the zone, for the editor's "today" (a new post's date).
+[, , $pinged] = $ssBlog('GET', '/api/ping');
+check(($pinged['timeZone'] ?? null) === 'Asia/Tokyo', 'ping says the site\'s zone: ' . json_encode($pinged['timeZone'] ?? null));
+
 // Published once with no kind (the sample page, then taken back): the kind stays as it is.
 $ssPlain = $ssMake($site . '-screen-plain');
 $ssPlain('POST', '/api/pages/top/load', ['initialSource' => $page]);
@@ -1786,6 +1873,58 @@ file_put_contents($ssEntry . '/site.json', '{"blogTitle":');
 check($code === 1 && str_contains($err, 'site.json is not JSON'), 'a site.json that cannot be read stops it, saying so: ' . trim($err));
 [$code, $out] = $runIn(['--add-admin', 'chief'], [], "chief-password-1\n");
 check($code === 0 && str_contains($out, 'chief'), 'making an admin from the command line does not read it (an operator can still get in to put it right)');
+
+// The time zone through the entry over HTTP (site-settings.md §12): the request that chooses it writes
+// the published pages again with the zone chosen, Japan's again too (the entry decides the zone at the
+// request's start, from the site.json before it). The built-in server runs TestDb::entryRouter: on
+// MySQL with PHP 8.3, given the test database in -d auto_prepend_file, the router script took none
+// and the entry took the data folder's SQLite file, where no one was (401 after signing in).
+$tzWeb = $site . '-screen-web';
+mkdir($tzWeb . '/site', 0775, true);
+$tzPort = random_int(20000, 59999);
+$tzOrigin = "http://127.0.0.1:{$tzPort}";
+$tzEnv = ['WGE_DATA' => $tzWeb, 'WGE_SITE_DIR' => $tzWeb . '/site', 'WGE_ORIGIN' => $tzOrigin, 'WGE_SITE_URL' => 'https://www.example.com/', 'WGE_BLOG_TITLE' => '時差の日記', 'WGE_SECOND_FACTOR' => 'optional', 'WGE_BACKUPS' => '0']
+    + array_diff_key(getenv(), array_flip(['WGE_ORIGIN', 'WGE_BASE', 'WGE_SITE_NAME', 'WGE_BLOG_TITLE', 'WGE_SITE_URL', 'WGE_TIME_ZONE', 'WGE_SITE_DIR']));
+$tzAdd = proc_open([PHP_BINARY, ...TestDb::entryArgs($tzWeb), __DIR__ . '/standalone-entry.php', '--add-admin', 'chief'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $tzPipes, null, $tzEnv);
+fwrite($tzPipes[0], "chief-password-1\n");
+fclose($tzPipes[0]);
+stream_get_contents($tzPipes[1]);
+stream_get_contents($tzPipes[2]);
+proc_close($tzAdd);
+$tzServer = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$tzPort}", TestDb::entryRouter($tzWeb, __DIR__ . '/standalone-entry.php')], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $tzPipes, null, $tzEnv);
+for ($i = 0; $i < 100 && ($sock = @fsockopen('127.0.0.1', $tzPort, $errno, $errstr, 0.1)) === false; $i++) {
+    usleep(50_000);
+}
+if ($sock !== false) {
+    fclose($sock);
+}
+$tzCookie = '';
+$tzHttp = static function (string $method, string $path, ?array $input = null) use ($tzOrigin, &$tzCookie): array {
+    $headers = ["Origin: {$tzOrigin}", 'Content-Type: application/json', 'X-WGE-Request: 1'] + ($tzCookie === '' ? [] : [3 => "Cookie: {$tzCookie}"]);
+    $context = stream_context_create(['http' => ['method' => $method, 'header' => implode("\r\n", $headers), 'content' => $input === null ? '' : json_encode($input, JSON_UNESCAPED_UNICODE), 'ignore_errors' => true, 'timeout' => 60]]);
+    $text = @file_get_contents($tzOrigin . $path, false, $context);
+    $head = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
+    foreach ($head as $line) {
+        if (preg_match('/^Set-Cookie: (wge-session=[A-Za-z0-9_-]{43})/i', $line, $m) === 1) {
+            $tzCookie = $m[1];
+        }
+    }
+    return [preg_match('#^HTTP/\S+ (\d{3})#', $head[0] ?? '', $m) === 1 ? (int) $m[1] : 0, json_decode((string) $text, true) ?? $text];
+};
+$tzHttp('POST', '/api/login', ['name' => 'chief', 'password' => 'chief-password-1']);
+$tzFeed = static fn (): string => (string) @file_get_contents($tzWeb . '/site/feed.xml');
+[, $tzRead] = $tzHttp('GET', '/api/settings');
+[$tzStatus] = $tzHttp('POST', '/api/settings', ['settings' => ['timeZone' => 'America/New_York'], 'expectedHash' => $tzRead['hash'] ?? null]);
+$tzHttp('POST', '/api/pages/east/load', ['initialSource' => $page]);
+$tzHttp('POST', '/api/pages/east/meta', ['title' => '東の記事', 'date' => '2026-12-01']);
+$tzHttp('POST', '/api/pages/east/publish', ['revision' => 0]);
+check($tzStatus === 200 && str_contains($tzFeed(), '-0500</pubDate>'), 'over HTTP: a zone chosen, a post published in it: ' . $tzStatus . ' ' . substr($tzFeed(), -300));
+[, $tzRead] = $tzHttp('GET', '/api/settings');
+[$tzStatus, $tzSaved] = $tzHttp('POST', '/api/settings', ['settings' => ['timeZone' => ''], 'expectedHash' => $tzRead['hash'] ?? null]);
+check($tzStatus === 200 && ($tzSaved['rewrote'] ?? 0) > 0 && str_contains($tzFeed(), '<pubDate>Tue, 01 Dec 2026 00:00:00 +0900</pubDate>'), 'over HTTP: Japan\'s chosen again, the request writes the pages again in Japan\'s (not the zone the request began with): ' . json_encode([$tzStatus, $tzSaved['rewrote'] ?? null]) . ' ' . substr($tzFeed(), -300));
+proc_terminate($tzServer);
+proc_close($tzServer);
+removeTree($tzWeb);
 
 // The data types' screen sees the plugins as the site has them (the review of 2026-12-11, low): those
 // added from the screen too, so types.json takes no name of theirs while they are on (no plugins/ here).
@@ -1886,6 +2025,17 @@ check($status === 200 && $byId($body['plugins'])['nav-menu']['state'] === 'on' &
 [$status, $body] = $bdReq($sa, 'POST', '/api/plugins/ticker/enable', $enable);
 check($status === 409 && $body['reason'] === 'same-origin' && str_contains($body['message'], 'サブドメイン'), 'another\'s plugin with scripts is refused there, as before');
 check(!is_dir($bdSite . '/_wge/plugins/ticker'), 'and nothing of it is written');
+// Another's plugin with a script on all pages (plugins.md §8.6): refused there as well, asked with both rights,
+// and asked with the right for all pages alone (past the entry, which looks for viewer-script, Plugins refuses).
+mkdir($bd . '/data/plugins/everywhere', 0775, true);
+file_put_contents($bd . '/data/plugins/everywhere/plugin.json', json_encode(['version' => 1, 'id' => 'everywhere', 'name' => '合成のどのページにも', 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => [['file' => 'all.js', 'on' => 'all']]], JSON_UNESCAPED_UNICODE));
+file_put_contents($bd . '/data/plugins/everywhere/all.js', "// synthetic\n");
+[, , $sa] = $bdOpen(false);
+[$status, $body] = $bdReq($sa, 'POST', '/api/plugins/everywhere/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+[$status2, $body2] = $bdReq($sa, 'POST', '/api/plugins/everywhere/enable', ['permissions' => ['viewer-script-all-pages']]);
+check($status === 409 && $body['reason'] === 'same-origin' && $status2 === 409 && $body2['reason'] === 'same-origin' && !is_dir($bdSite . '/_wge/plugins/everywhere'), 'another\'s plugin of a script on all pages is refused there too, however its rights are named: ' . json_encode([$status, $body['reason'] ?? null, $status2, $body2['reason'] ?? null]));
+removeTree($bd . '/data/plugins/everywhere');
+[, , $sa] = $bdOpen(false);
 [$status, $body] = $bdReq($sa, 'POST', '/api/plugins/collection-filter/enable', $enable);
 check($status === 200, 'the other of WGE\'s own too');
 

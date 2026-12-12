@@ -361,6 +361,19 @@ test('aioseo.json: All in One SEO\'s values (wp-plugin-data.md §10.3), each che
   assert.ok(refused((a) => { a.version = 2; }));
 });
 
+test('site.json: blogPublic, 0 or 1 (the review of #253, I1); an export of an older plugin without it read as before', () => {
+  for (const v of [0, 1]) {
+    const ok = checkExport(withJson('site/site.json', (s) => { s.blogPublic = v; }));
+    assert.deepEqual(ok.refused, []);
+    assert.equal(ok.site.blogPublic, v);
+  }
+  assert.equal(checkExport(sample()).site.blogPublic, undefined, 'the sample has none: read as before');
+  // (null is read as none, as every optional value of the files is: opt.)
+  for (const bad of ['0', '1', 2, -1, true, 0.5]) {
+    assert.match(refusedOf(checkExport(withJson('site/site.json', (s) => { s.blogPublic = bad; })), 'site/site.json').why, /blogPublic/, JSON.stringify(bad));
+  }
+});
+
 test('site.json: the post types registered (wp-plugin-data.md §10.1), and an export of an older plugin without them', () => {
   const types = [
     { name: 'product', label: '商品', hasArchive: true, archive: '/products/' },

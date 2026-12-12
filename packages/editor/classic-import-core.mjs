@@ -256,8 +256,11 @@ const jsonBytes = (v) => (v === null || v === undefined ? 0 : new TextEncoder().
  * measured pages say (classic-theme-core.mjs's pageWidth: "narrow", or null for normal), sent with each.
  */
 export function wxrSends(checked, limit, forms = null, acf = 0, pageWidth = null) {
-  const extras = { links: checked.links ?? null, yoast: checked.plugins?.yoast ?? null, aioseo: checked.plugins?.aioseo ?? null, pageWidth: pageWidth === 'narrow' ? 'narrow' : null };
-  const extraBytes = jsonBytes(extras.links) + jsonBytes(extras.yoast) + jsonBytes(extras.aioseo) + (extras.pageWidth ? jsonBytes(extras.pageWidth) : 0);
+  // Whether the site let search engines in (site.json's blogPublic, the review of #253 I1): 0 or 1 when
+  // the export says it, else none (an older export, as before).
+  const blogPublic = checked.site?.blogPublic === 0 || checked.site?.blogPublic === 1 ? checked.site.blogPublic : null;
+  const extras = { links: checked.links ?? null, yoast: checked.plugins?.yoast ?? null, aioseo: checked.plugins?.aioseo ?? null, pageWidth: pageWidth === 'narrow' ? 'narrow' : null, blogPublic };
+  const extraBytes = jsonBytes(extras.links) + jsonBytes(extras.yoast) + jsonBytes(extras.aioseo) + (extras.pageWidth ? jsonBytes(extras.pageWidth) : 0) + (blogPublic === null ? 0 : 1);
   const sent = forms && forms.length > 0 ? forms : null;
   const items = (checked.wxr ?? []).map((name) => {
     const bytes = checked.files.get(name);
@@ -283,7 +286,7 @@ export const restWords = (rest) => `ファイルが多いため、${CHECK_FILES 
  * names them, ACF's "acf" when there is one (acf-import-core.mjs: acfEmpty at the first check) and All
  * in One SEO's data only when the export has it, the fixed pages' width only when it is not normal (B14).
  */
-export const wxrBody = (zipName, item, data, extras, dryRun, acf = null) => ({ name: `${zipName} / ${item.name}`, data, dryRun, links: extras.links, yoast: extras.yoast, ...(extras.aioseo ? { aioseo: extras.aioseo } : {}), ...(extras.pageWidth ? { pageWidth: extras.pageWidth } : {}), ...(item.forms ? { forms: item.forms } : {}), ...(acf ? { acf } : {}) });
+export const wxrBody = (zipName, item, data, extras, dryRun, acf = null) => ({ name: `${zipName} / ${item.name}`, data, dryRun, links: extras.links, yoast: extras.yoast, ...(extras.aioseo ? { aioseo: extras.aioseo } : {}), ...(extras.pageWidth ? { pageWidth: extras.pageWidth } : {}), ...(item.forms ? { forms: item.forms } : {}), ...(acf ? { acf } : {}), ...(extras.blogPublic === 0 || extras.blogPublic === 1 ? { blogPublic: extras.blogPublic } : {}) });
 
 /**
  * The WXR files' checks (or imports) taken together: how many posts and pages are made, whether there
@@ -782,6 +785,11 @@ export function pluginLines(checked) {
   if (p.aioseo) {
     lines.push(`All in One SEO のデータ（記事・ページ ${p.aioseo.posts.length} 件）は、記事とページのインポートで使います（説明文を各ページの説明文に入れます。検索結果用のタイトルは報告だけです）。`);
     if (p.aioseo.unread > 0) lines.push(`All in One SEO の値を読めなかった記事・ページが ${p.aioseo.unread} 件あります。それらは抜粋か、ほかの SEO プラグインの説明文を使います。WordPress の画面で確認してください（All in One SEO の版が古いと読めないことがあります）。`);
+  }
+  // A site that discouraged search engines (site.json's blogPublic 0, the review of #253 I1): the SEO
+  // plugins' noindex written out for each post may say only that, so it is not used; said once.
+  if ((p.yoast || p.aioseo) && checked.site?.blogPublic === 0) {
+    lines.push('WordPress の設定で「検索エンジンがサイトをインデックスしないようにする」が選ばれていたため、SEO プラグインのデータの「検索結果に表示しない」は使いません（記事・ページごとに決めた値は使います）。');
   }
   // (Contact Form 7's forms and ACF's fields have sections of their own below: cf7-import-core.mjs,
   // D2c; acf-import-core.mjs, D3c.)
