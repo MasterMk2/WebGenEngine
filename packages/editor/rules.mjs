@@ -132,19 +132,20 @@ function pluginRuleLine(rule) {
   const form = formOf(rule.on.form);
   const li = el('li', { className: rule.enabled === false ? 'rule off' : 'rule' });
   const sw = pluginRuleSwitch(rule);
-  let state;
+  // Not "state": that is the screen's (its types and runs, read below).
+  let mark;
   if (sw.switch) {
     const on = el('input', { type: 'checkbox', checked: sw.on });
     on.setAttribute('aria-label', `プラグイン「${rule.plugin?.name ?? ''}」のルール「${rule.label}」を有効にする`);
     on.addEventListener('change', () => turnPluginRule(rule, on));
-    state = el('label', { className: 'notify-check rule-on' }, on, el('span', { textContent: '有効' }));
+    mark = el('label', { className: 'notify-check rule-on' }, on, el('span', { textContent: '有効' }));
   } else {
-    state = el('span', { className: 'rule-state rule-state-off', textContent: sw.words });
+    mark = el('span', { className: 'rule-state rule-state-off', textContent: sw.words });
   }
   // What the plugin wrote (its name, the rule's label) each isolated, the state as WGE says it before them
   // (the review of ⑤b, 低-1).
   li.append(el('div', { className: 'rule-head' },
-    state,
+    mark,
     el('bdi', { className: 'rule-name', textContent: rule.label }),
     el('span', { className: 'post-meta' }, 'プラグイン「', el('bdi', { textContent: rule.plugin?.name ?? '' }), '」')));
   const where = form ? `フォーム「${rule.on.form}」（${form.pages.map((p) => `ページ「${p.title}」`).join('、')}）` : `フォーム「${rule.on.form}」（公開中のページにありません）`;
@@ -198,6 +199,14 @@ async function turnPluginRule(rule, box) {
   if (!res.ok) {
     if (signedOut(res)) {
       offerSignIn(route);
+    } else if (res.reason === 'plugin-rules-changed' || res.reason === 'not-found') {
+      // As a save refused for another's change: the way back on the line that says so.
+      const again = el('button', { type: 'button', textContent: '再読み込み' });
+      again.addEventListener('click', async () => {
+        if (await load()) route();
+      });
+      $('status').replaceChildren(pluginRuleRefused(res), again);
+      $('status').className = 'posts-status error';
     } else {
       status('status', pluginRuleRefused(res), 'error');
     }
