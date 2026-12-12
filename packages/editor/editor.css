@@ -774,6 +774,17 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .review-dialog input { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 .review-who, .review-note { color: var(--muted); }
 .review-warn { color: var(--warn); font-weight: 600; }
+/* The page's settings in the window that publishes a request (review.md §5): a label and its value a
+   row each, one under the other on a phone; what differs from the site and "not shown" said in words. */
+.review-settings { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; }
+.review-settings dt { color: var(--muted); }
+.review-settings dd { margin: 0; overflow-wrap: anywhere; }
+.review-settings .review-changed { color: var(--accent); font-weight: 600; }
+.review-setting-note { display: block; font-weight: 400; }
+@media (max-width: 520px) {
+  .review-settings { grid-template-columns: minmax(0, 1fr); }
+  .review-settings dd { margin-bottom: 4px; }
+}
 .review-diff { max-height: 50vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font: 12px/1.5 var(--mono); }
 .review-summary { margin: 0; padding: 4px 8px; border-bottom: 1px solid var(--line); font-family: system-ui, sans-serif; color: var(--muted); }
 .review-line { display: flex; white-space: pre-wrap; overflow-wrap: anywhere; }

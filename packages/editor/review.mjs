@@ -5,9 +5,9 @@
 // front that does not pass this file (or review-core.mjs) leaves those pages as they were.
 // Everything here is made by this file: posts.html and index.html are not changed for it.
 
-import { askButton, barWords, cleanText, countChanges, foldDiff, lineDiff, markOf, MAX_TEXT, offersAsk, ownToSee, REFUSED, reviewsAnswered, waiting } from './review-core.mjs';
+import { askButton, askSearchNote, barWords, cleanText, countChanges, foldDiff, lineDiff, markOf, MAX_TEXT, offersAsk, ownToSee, REFUSED, reviewsAnswered, settingsLines, waiting } from './review-core.mjs';
 import { call, said } from './session.mjs';
-import { shownLater } from './posts-core.mjs';
+import { addressShown, shownLater } from './posts-core.mjs';
 
 const clock = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const when = (at) => (typeof at === 'number' ? clock.format(at) : '');
@@ -59,6 +59,7 @@ function dialog(labelId) {
  */
 export function reviewList(deps) {
   let section = null;
+  let rows = new Map();
 
   // The section above the lists: what waits for an editor, or a writer's own requests.
   function sectionFor() {
@@ -78,6 +79,8 @@ export function reviewList(deps) {
       return;
     }
     const titles = titlesOf(listed);
+    // Each page's and post's row, for the settings the window shows (settingsLines; parts have none).
+    rows = new Map([...(listed?.pages ?? []), ...(listed?.sitePages ?? [])].map((p) => [p.id, p]));
     for (const review of res.reviews) markRow(review);
     const publisher = canPublish();
     const items = publisher ? waiting(res.reviews) : ownToSee(res.reviews);
@@ -184,6 +187,7 @@ export function reviewList(deps) {
       el('p', { className: 'review-who', textContent: `${whoOf(review.by)}・${when(review.at)}に依頼` }),
       review.note ? el('p', { className: 'review-note', textContent: `ひとこと：「${review.note}」` }) : null,
       review.changed ? el('p', { className: 'review-warn', textContent: REFUSED.changed }) : null,
+      ...settingsOf(review),
       el('h3', { textContent: review.live === null ? '初めての公開です。依頼された内容' : '公開中の内容との違い' }),
       diffBox,
       el('p', { className: 'review-open' }, el('a', { href: `index.html#p=${review.page}`, textContent: 'エディタで開く' }), review.changed ? '（今の下書きが開きます）' : ''),
@@ -248,6 +252,22 @@ export function reviewList(deps) {
     drawDiff(diffBox, lineDiff(live ? live.source : '', asked.source), live === null);
   }
 
+  // The page's settings that go out with it (review.md §5): its title, address, description, title for
+  // search results and whether search engines show it; what differs from the site, and "not shown", said
+  // in words beside the value. Nothing for a page not in the lists (a part, the page for addresses not found).
+  function settingsOf(review) {
+    const lines = settingsLines(rows.get(review.page), { first: review.live === null, address: (path) => addressShown(path) });
+    if (lines.length === 0) return [];
+    const list = el('dl', { className: 'review-settings' });
+    for (const line of lines) {
+      list.append(
+        el('dt', { textContent: line.label }),
+        el('dd', { className: line.tone ? `review-${line.tone}` : '' }, el('span', { textContent: line.value }), line.note ? el('span', { className: 'review-setting-note', textContent: line.note }) : null),
+      );
+    }
+    return [el('h3', { textContent: review.live === null ? 'ページの設定（この設定で公開されます）' : 'ページの設定' }), list];
+  }
+
   async function undoPublish(page, title, versionId) {
     const res = await deps.call(`/pages/${page}/undo-publish`, { versionId });
     await deps.refresh();
@@ -298,6 +318,7 @@ function drawDiff(box, lines, whole) {
  * @param {(message: string, tone?: string, actions?: object[]) => void} deps.status the status bar
  * @param {() => Promise<number|null>} deps.ready saves what is written; the draft's revision, or null (said why)
  * @param {() => string} deps.source the source in the editor now
+ * @param {() => ({noindex: boolean, seoTitle?: string}|null)} [deps.search] the page's two for search engines, as its panel has them
  */
 export async function editorReview(deps) {
   let review = null;
@@ -360,14 +381,17 @@ export async function editorReview(deps) {
     const send = el('button', { type: 'submit', className: 'primary', textContent: '依頼する' });
     const cancel = el('button', { type: 'button', textContent: 'キャンセル' });
     cancel.addEventListener('click', () => d.close());
-    form.append(
+    // The two for search engines, where set: the editor sees them in the window that publishes it too.
+    const search = askSearchNote(deps.search?.() ?? null);
+    form.append(...[
       el('h2', { id: 'review-ask-title', textContent: '公開を依頼する' }),
       el('p', { textContent: '今の内容の公開を、編集者か管理者に依頼します。公開されるまで、サイトは変わりません。依頼後に変更したときは、もう一度依頼してください。' }),
+      search ? el('p', { className: 'review-search', textContent: search }) : null,
       el('label', { htmlFor: 'review-ask-note', textContent: 'ひとこと（任意。編集者に表示されます）' }),
       note,
       problem,
       el('div', { className: 'signin-buttons' }, send, cancel),
-    );
+    ].filter(Boolean));
     d.append(form);
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
