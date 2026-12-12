@@ -787,14 +787,18 @@ export function createRenderer(schema, theme, baseCss) {
   // keeps those of its "@layout" block the same way, while the site uses layouts or their parts (§7.21).
   // Whether every bracket ("[", "(", "{") is closed by its own kind, innermost first, outside the strings
   // (the review of #263, low 1): one left open takes all after it. As the PHP's bracketsClosed.
-  function bracketsClosed(css) {
+  // A string not closed, or one with a line break in it (the browser ends a string there: the second
+  // review of #263), is as a bracket not closed. Only the quotes, brackets and line breaks are looked
+  // at, the rest taken out first (the same review, low 2).
+  function bracketsClosed(whole) {
+    const css = whole.replace(/[^"'[\](){}\n\r\f]+/g, '');
     const open = [];
     const pairs = { ']': '[', ')': '(', '}': '{' };
     for (let i = 0; i < css.length; i++) {
       const c = css[i];
       if (c === '"' || c === "'") {
         const end = css.indexOf(c, i + 1);
-        if (end === -1) return false;
+        if (end === -1 || /[\n\r\f]/.test(css.slice(i + 1, end))) return false;
         i = end;
       } else if (c === '[' || c === '(' || c === '{') {
         open.push(c);
@@ -812,9 +816,21 @@ export function createRenderer(schema, theme, baseCss) {
     return styles.flatMap((s, i) => {
       if (s === null || typeof s !== 'object' || Array.isArray(s) || Object.keys(s).join(',') !== 'id,css') throw new RenderError('E_STYLES', `pluginStyles[${i}]`, 'id と css だけにしてください');
       if (typeof s.id !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(s.id)) throw new RenderError('E_STYLES', `pluginStyles[${i}].id`, 'プラグインの id にしてください');
-      if (typeof s.css !== 'string' || /[<\\]|\/\*|\*\//.test(s.css) || !bracketsClosed(s.css)) throw new RenderError('E_STYLES', `pluginStyles[${i}].css`, 'WebGenEngine が検査した CSS にしてください');
+      if (typeof s.css !== 'string' || !stylesGuarded(s.css)) throw new RenderError('E_STYLES', `pluginStyles[${i}].css`, 'WebGenEngine が検査した CSS にしてください');
       return [`/* plugin ${s.id} */`, s.css];
     });
+  }
+
+  // The guard after the server's checker (E_STYLES), as the PHP's stylesGuarded: no "<", no backslash, no
+  // comment, no @ rule but @media (a layer's !important would be stronger than the preview's marks), and
+  // brackets closed. Those that passed are kept as they were (the preview draws again with the same).
+  const guarded = new Set();
+  function stylesGuarded(css) {
+    if (guarded.has(css)) return true;
+    if (/[<\\]|\/\*|\*\/|@(?!media )/.test(css) || !bracketsClosed(css)) return false;
+    if (guarded.size >= 64) guarded.clear();
+    guarded.add(css);
+    return true;
   }
 
   function stylesheet({ forms: withForms = false, layout: withLayout = false, plugins = null } = {}) {

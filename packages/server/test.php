@@ -5239,7 +5239,7 @@ $psWarm = [];
 for ($k = 0; $k < 5; $k++) {
     $psWarm[] = $psOpen()[0];
 }
-$psKey = hash('sha256', "2\n" . $psDense);
+$psKey = Plugins::styleKey($psDense);
 $psKept = $psDb->query("SELECT COUNT(*) FROM plugin_styles WHERE hash = '{$psKey}'")->fetchColumn();
 check(array_column($psRows, 'state', 'id') === ['p1' => 'off', 'p2' => 'off', 'p3' => 'off', 'p4' => 'off'] && (int) $psKept === 1 && max($psWarm) < 60,
     sprintf('the checker\'s answer kept by the bytes\' hash: opened again in %.1f ms at most (the first, %.1f ms): ', max($psWarm), $psCold) . json_encode([$psKept, array_column($psRows, 'state', 'id')]));
@@ -5262,6 +5262,22 @@ $psDb->exec('DELETE FROM plugin_styles');
 $psDb->prepare('INSERT INTO plugin_styles (hash, result, at) VALUES (?, ?, ?)')->execute([hash('sha256', "1\n" . $psDense), '{"css":"a{color:red}"}', time()]);
 [, $psRows] = $psOpen();
 check(($psRows['p2']['state'] ?? null) === 'off' && (int) $psDb->query("SELECT COUNT(*) FROM plugin_styles WHERE hash = '{$psKey}'")->fetchColumn() === 1, 'a row of another checker\'s version is not used');
+// The second review of #263, low 1: an answer older than 30 days is never used, read or not; and the key
+// holds the checker's own source (Plugins.php's bytes), so that a checker changed without its version
+// raised never reads what an older one said. Each with an answer that would let url() through.
+$psEvil = '{"css":"b{background:url(https://e.example/a)}"}';
+$psStyles = static function () use ($psDb, $psDir): string {
+    $plugins = Plugins::open($psDb, $psDir, null, null, false, null, null, true, true);
+    $plugins->enable('p2', ['styles'], time());
+    return implode("\n", array_column($plugins->styles(), 'css'));
+};
+$psDb->exec("UPDATE plugin_styles SET result = '{$psEvil}', at = " . (time() - 100 * 86400));
+$psRead = [$psStyles(), $psStyles(), $psStyles()];
+check(!str_contains(implode('', $psRead), 'url(') && $psDb->query("SELECT COUNT(*) FROM plugin_styles WHERE result = '{$psEvil}'")->fetchColumn() == 0,
+    'an answer kept more than 30 days ago is not used, however often it would be read: ' . json_encode($psRead));
+$psDb->exec('DELETE FROM plugin_styles');
+$psDb->prepare('INSERT INTO plugin_styles (hash, result, at) VALUES (?, ?, ?)')->execute([hash('sha256', "2\n" . $psDense), $psEvil, time()]);
+check(!str_contains($psStyles(), 'url('), 'an answer kept under the version alone (its checker\'s source not in the key) is not used');
 $psDb = null;
 removeTree($psDir);
 

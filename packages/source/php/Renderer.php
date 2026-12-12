@@ -380,7 +380,7 @@ final class Renderer
             if (!is_string($s['id']) || preg_match('/^[a-z][a-z0-9-]{0,31}$/D', $s['id']) !== 1) {
                 throw new RenderError('E_STYLES', "pluginStyles[{$i}].id", 'プラグインの id にしてください');
             }
-            if (!is_string($s['css']) || preg_match('/[<\\\\]|\/\*|\*\//', $s['css']) !== 0 || !self::bracketsClosed($s['css'])) {
+            if (!is_string($s['css']) || !self::stylesGuarded($s['css'])) {
                 throw new RenderError('E_STYLES', "pluginStyles[{$i}].css", 'WebGenEngine が検査した CSS にしてください');
             }
             array_push($lines, "/* plugin {$s['id']} */", $s['css']);
@@ -389,12 +389,44 @@ final class Renderer
     }
 
     /**
+     * The plugins' styles that passed stylesGuarded(), kept as they were (each page written asks again
+     * with the same styles: the second review of #263, low 2). At most STYLES_GUARDED_KEPT.
+     *
+     * @var array<string, true>
+     */
+    private static array $stylesGuarded = [];
+    private const STYLES_GUARDED_KEPT = 64;
+
+    /**
+     * The guard after the server's checker (E_STYLES): no "<" (it is put in a <style> in the preview), no
+     * backslash, no comment, no @ rule but @media (a layer's !important would be stronger than the
+     * preview's marks: the second review of #263), and brackets closed (bracketsClosed).
+     */
+    private static function stylesGuarded(string $css): bool
+    {
+        if (isset(self::$stylesGuarded[$css])) {
+            return true;
+        }
+        if (preg_match('/[<\\\\]|\/\*|\*\/|@(?!media )/', $css) !== 0 || !self::bracketsClosed($css)) {
+            return false;
+        }
+        if (count(self::$stylesGuarded) >= self::STYLES_GUARDED_KEPT) {
+            self::$stylesGuarded = [];
+        }
+        self::$stylesGuarded[$css] = true;
+        return true;
+    }
+
+    /**
      * Whether every bracket of $css ("[", "(", "{") is closed by its own kind, innermost first, outside
      * its strings (the review of #263, low 1): one left open takes all after it, the next plugin's
-     * styles and the preview's marks. A string not closed is as a bracket not closed.
+     * styles and the preview's marks. A string not closed, or one with a line break in it (the browser
+     * ends a string there: the second review of #263), is as a bracket not closed. Only the quotes,
+     * brackets and line breaks are looked at, the rest taken out first (the same review, low 2).
      */
     private static function bracketsClosed(string $css): bool
     {
+        $css = (string) preg_replace('/[^"\'\[\](){}\n\r\f]+/', '', $css);
         $open = [];
         $pairs = [']' => '[', ')' => '(', '}' => '{'];
         $n = strlen($css);
@@ -402,7 +434,7 @@ final class Renderer
             $c = $css[$i];
             if ($c === '"' || $c === "'") {
                 $end = strpos($css, $c, $i + 1);
-                if ($end === false) {
+                if ($end === false || strpbrk(substr($css, $i + 1, $end - $i - 1), "\n\r\f") !== false) {
                     return false;
                 }
                 $i = $end;

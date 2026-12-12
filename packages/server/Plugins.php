@@ -233,21 +233,26 @@ final class Plugins
         return new self($db, $dir, $base['types'] ?? [], $bundled, $onlyBundled, $added, $format, $rules, $styles);
     }
 
+    /** How long what the checker said is used (checkedStyles): then the file is checked again. */
+    private const STYLES_KEPT = 30 * 86400;
+
     /**
-     * checkStyles() of $bytes, kept in the database (plugin_styles) by the SHA-256 of the checker's version
-     * and the very bytes read, worked out again at each reading (the review of #263, low 2: each request
-     * opens the plugins, and checking 256 KB took up to 280 ms). Never beside the plugin's files: what a
-     * plugin's folder holds is never taken as checked. A bytes' change, or a new checker, is a new key, so
-     * checked again. A row that does not read as one checkStyles() gives is checked again too.
+     * checkStyles() of $bytes, kept in the database (plugin_styles) by styleKey(), worked out again at each
+     * reading (the review of #263, low 2: each request opens the plugins, and checking 256 KB took up to
+     * 280 ms). Never beside the plugin's files: what a plugin's folder holds is never taken as checked. A
+     * bytes' change, or a checker changed, is a new key, so checked again. An answer is used for 30 days
+     * from when it was worked out, read or not (the second review of #263, low 1), then worked out again.
+     * A row that does not read as one checkStyles() gives is checked again too.
      *
      * @return array{0: ?string, 1: ?array{0: string, 1: string, 2: int}}
      */
     private function checkedStyles(string $bytes): array
     {
-        $key = hash('sha256', self::STYLE_CHECKER . "\n" . $bytes);
+        $key = self::styleKey($bytes);
+        $now = time();
         try {
-            $q = $this->db->prepare('SELECT result FROM plugin_styles WHERE hash = ?');
-            $q->execute([$key]);
+            $q = $this->db->prepare('SELECT result FROM plugin_styles WHERE hash = ? AND at >= ?');
+            $q->execute([$key, $now - self::STYLES_KEPT]);
             $kept = json_decode((string) $q->fetchColumn(), true);
         } catch (\PDOException) {
             $kept = null;
@@ -260,16 +265,27 @@ final class Plugins
             return [null, $kept['problem']];
         }
         $result = self::checkStyles($bytes);
-        $now = time();
         try {
             $this->db->prepare('INSERT OR REPLACE INTO plugin_styles (hash, result, at) VALUES (?, ?, ?)')
                 ->execute([$key, json_encode($result[0] !== null ? ['css' => $result[0]] : ['problem' => $result[1]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $now]);
-            // Those not checked again for 30 days go (one in use is then checked once more and kept anew).
-            $this->db->prepare('DELETE FROM plugin_styles WHERE at < ?')->execute([$now - 30 * 86400]);
+            // Those past their time go (never used, above; one in use was just worked out again).
+            $this->db->prepare('DELETE FROM plugin_styles WHERE at < ?')->execute([$now - self::STYLES_KEPT]);
         } catch (\PDOException) {
             // Not kept (a database read only): checked again next time, as before.
         }
         return $result;
+    }
+
+    /**
+     * What checkStyles() said of $bytes is kept by (checkedStyles): the SHA-256 of the checker's version,
+     * the checker's own source (this file's bytes: whatever of it changes, nothing said before is used,
+     * the version raised or not; the second review of #263, low 1) and the very bytes read.
+     */
+    public static function styleKey(string $bytes): string
+    {
+        static $source = null;
+        $source ??= hash_file('sha256', __FILE__) ?: '';
+        return hash('sha256', self::STYLE_CHECKER . "\n" . $source . "\n" . $bytes);
     }
 
     /**
