@@ -5,11 +5,32 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   addField, addType, affectedWords, changed, declToSend, FIELD_NAME, fieldsFor, fieldWords, formOf, idFromName, KIND_WORDS, KINDS, LIMITS, OPERATIONS, otherLangs, pageAddress,
-  pageChoices, pagePathOf, placeOf, PLACES, pointing, readAffected, readTypes, refusalWords, removeType, renameType, sameDecl, setTypeKey, setWords, splitAffected, TYPE_ID, typeIdTyped,
-  typesBody, typeWords, uniqueId, withAutoIds,
+  pageChoices, pagePathOf, placeOf, PLACES, pluginTargets, pointing, readAffected, readTypes, refusalWords, removeType, renameType, sameDecl, setTypeKey, setWords, splitAffected, TYPE_ID,
+  typeIdTyped, typesBody, typeWords, uniqueId, withAutoIds,
 } from './types-core.mjs';
 
 const fixture = JSON.parse(readFileSync(new URL('../server/fixtures/declarations.json', import.meta.url), 'utf8'));
+
+test('a ref to a plugin\'s type (data.md §9.15): the plugins\' types offered, the one pointed to kept (said off) when its plugin is not on', () => {
+  const read = { version: 1, types: [{ id: 'slot', label: 'タイムテーブル', title: 'time', fields: [{ name: 'time', label: '時刻', type: 'text' }, { name: 'event', label: '企画', type: 'ref', to: 'stall', plugin: 'stalls' }] }] };
+  const on = formOf(read, [{ id: 'stall', label: '屋台', plugin: 'stalls' }, { id: 'ad', label: '広告', plugin: 'ads' }]);
+  assert.deepEqual(pluginTargets(on, on.decl.types[0].fields[1]), [{ id: 'stall', plugin: 'stalls', label: '屋台', off: false }, { id: 'ad', plugin: 'ads', label: '広告', off: false }]);
+  const off = formOf(read, []);
+  assert.deepEqual(pluginTargets(off, off.decl.types[0].fields[1]), [{ id: 'stall', plugin: 'stalls', label: 'stall', off: true }]);
+  // Another plugin's type of the same id is not the one pointed to: that one listed as off too.
+  const other = formOf(read, [{ id: 'stall', label: '偽の屋台', plugin: 'fake' }]);
+  assert.deepEqual(pluginTargets(other, other.decl.types[0].fields[1]).map((p) => [p.plugin, p.off]), [['fake', false], ['stalls', true]]);
+  assert.deepEqual(pluginTargets(on, { type: 'text' }).length, 2, 'a field that is no ref: the plugins\' types alone');
+  // Read and sent as it is, the plugin named; a ref of the file is no pointing to a plugin's type.
+  assert.deepEqual(declToSend(off), read);
+  assert.deepEqual(pointing(formOf({ version: 1, types: [read.types[0], { id: 'stall', label: '屋台', title: 'name', fields: [{ name: 'name', label: '名前', type: 'text' }] }] }), 1), []);
+  // A new type never takes the id a ref names in a plugin, nor a plugin's.
+  let made = addType(off);
+  made = setTypeKey(made, 1, 'label', 'Stall');
+  assert.equal(withAutoIds(made).decl.types[1].id, 'stall2');
+  // The server's refusal at the plugin is said where what it points to is chosen.
+  assert.deepEqual(placeOf('types[0].fields[1].plugin'), { type: 0, field: 1, part: 'to' });
+});
 
 test('declarations.json: the kinds, where each may be put, how many and how long, as Data.php has them', () => {
   assert.deepEqual(KINDS, fixture.kinds);

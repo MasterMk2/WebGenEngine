@@ -16,8 +16,8 @@ import { MAX_SIDE } from './media-core.mjs';
 import { manageRefusal } from './editions-core.mjs';
 import {
   addField, addType, addValue, affectedWords, CARD_PLACES, changed, fieldNameTyped, fieldsFor, fieldWords, formOf, KIND_WORDS, KINDS, LIMITS, moveField, moveType, moveValue, otherLangs,
-  pageAddress, pageChoices, pagePathOf, placeOf, PLACES, pointing, readAffected, readTypes, refusalWords, removeField, removeType, removeValue, sameDecl, setCard, setField,
-  setKind, setLink, setLogo, setNote, setTypeKey, setValue, setWords, splitAffected, stopAuto, typeIdTyped, typesBody, typeWords,
+  pageAddress, pageChoices, pagePathOf, placeOf, PLACES, pluginTargets, pointing, readAffected, readTypes, refusalWords, removeField, removeType, removeValue, sameDecl, setCard, setField,
+  setKind, setLink, setLogo, setNote, setRefTo, setTypeKey, setValue, setWords, splitAffected, stopAuto, typeIdTyped, typesBody, typeWords,
 } from './types-core.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -389,10 +389,23 @@ function fieldRow(t, f, j) {
   if (f.type === 'choice') body.push(valuesPart(f, j, k));
   if (f.type === 'ref') {
     const others = form.decl.types.map((x, n) => [x, n]).filter(([, n]) => n !== i);
-    const to = h('select', { 'data-k': k('to'), onchange: (e) => apply(setField(form, sel, j, { to: e.target.value === '' ? '' : (form.decl.types[Number(e.target.value)]?.id ?? '') })) },
-      !others.some(([x]) => x.id === f.to) ? h('option', { value: '', selected: true, text: f.to ? `${f.to}（存在しないデータの種類）` : '選択してください' }) : null,
-      others.map(([x, n]) => h('option', { value: String(n), selected: x.id === f.to, 'data-type-word': String(n) }, typeWords(x))));
-    body.push(noted(k('to'), '参照するデータの種類', to, others.length === 0 ? 'ほかのデータの種類がありません。先にデータの種類を追加してください。' : 'データの入力画面で、ここで選んだデータの種類から、データを 1 つ選べます。'));
+    // The plugins' types too (data.md §9.15): "p<n>"; the one pointed to kept when its plugin is off.
+    const outside = pluginTargets(form, f);
+    const outward = typeof f.plugin === 'string';
+    const to = h('select', {
+      'data-k': k('to'),
+      onchange: (e) => {
+        const v = e.target.value;
+        apply(v.startsWith('p') ? setRefTo(form, sel, j, outside[Number(v.slice(1))]) : setRefTo(form, sel, j, v === '' ? '' : (form.decl.types[Number(v)]?.id ?? '')));
+      },
+    },
+    !outward && !others.some(([x]) => x.id === f.to) ? h('option', { value: '', selected: true, text: f.to ? `${f.to}（存在しないデータの種類）` : '選択してください' }) : null,
+    others.length > 0 ? h('optgroup', { label: 'このサイトのデータの種類' }, others.map(([x, n]) => h('option', { value: String(n), selected: !outward && x.id === f.to, 'data-type-word': String(n) }, typeWords(x)))) : null,
+    outside.length > 0 ? h('optgroup', { label: 'プラグインのデータの種類' }, outside.map((p, n) => h('option', { value: `p${n}`, selected: outward && p.id === f.to && p.plugin === f.plugin, text: p.off ? `${p.label}（プラグイン「${p.plugin}」・今は無効）` : `${p.label}（プラグイン「${p.plugin}」）` }))) : null);
+    const hint = others.length === 0 && outside.length === 0 ? 'ほかのデータの種類がありません。先にデータの種類を追加してください。'
+      : outward ? 'プラグインのデータの種類を参照しています。プラグインを無効にすると、そのあいだは選べず、公開ページにも表示されません（入力した値は残ります）。'
+        : 'データの入力画面で、ここで選んだデータの種類から、データを 1 つ選べます。';
+    body.push(noted(k('to'), '参照するデータの種類', to, hint));
   }
   body.push(moreOf(t, f, j, m, k));
   const note = h('p', { class: 'posts-hint type-field-note', text: '' });
