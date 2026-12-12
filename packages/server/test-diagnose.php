@@ -99,6 +99,8 @@ function mysqlRows(string $page): array
 $source = (string) file_get_contents(__DIR__ . '/../../tools/diagnose.php');
 $const = static fn (string $name): ?string => preg_match("/^const {$name} = '([^']*)';$/m", $source, $m) === 1 ? $m[1] : null;
 check($const('MYSQL_COLLATION') === MysqlSql::COLLATION_MYSQL && $const('MARIADB_COLLATION') === MysqlSql::COLLATION_MARIADB && $const('MYSQL_PREFIX') === MysqlSql::PREFIX, 'diagnose.php\'s collations and rule for the prefix are MysqlDb\'s');
+// The throwaway prefixes' stem (an update's self-check), never a site's: refused as MysqlDb refuses it (the review of the layer, low 7).
+check(defined(MysqlDb::class . '::THROWAWAY_STEM') && $const('MYSQL_THROWAWAY_STEM') === constant(MysqlDb::class . '::THROWAWAY_STEM') && str_contains($source, 'strpos($in[\'prefix\'], MYSQL_THROWAWAY_STEM) === 0'), 'diagnose.php refuses a prefix of the throwaway ones\' stem, as MysqlDb does');
 $judged = [];
 foreach (['8.0.16', '8.0.17', '8.0.46-log', '8.4.3', '5.7.44', '10.4.34-MariaDB', '10.5.0-MariaDB', '10.11.6-MariaDB-0+deb12u1', '11.8.2-MariaDB'] as $version) {
     $mariaDb = stripos($version, 'mariadb') !== false;
@@ -170,6 +172,8 @@ if ($driver) {
     check($status === 200 && ($rows['入力'][0] ?? '') === 'ng' && str_contains($rows['入力'][2] ?? '', 'テーブル接頭辞'), 'a prefix out of the rule is said, nothing tried: ' . json_encode($rows, JSON_UNESCAPED_UNICODE));
     [$status, $page, $rows] = $send(['host' => 'db.example.com:3306'] + $fields);
     check(($rows['入力'][0] ?? '') === 'ng' && str_contains($rows['入力'][2] ?? '', 'ポート'), 'a host with a port is said: ' . json_encode($rows, JSON_UNESCAPED_UNICODE));
+    [$status, $page, $rows] = $send(['prefix' => 'wgck_'] + $fields);
+    check(($rows['入力'][0] ?? '') === 'ng' && str_contains($rows['入力'][2] ?? '', 'wgck'), 'a prefix of the throwaway ones\' stem is said: ' . json_encode($rows, JSON_UNESCAPED_UNICODE));
 }
 $server2 = getenv('WGE_TEST_MYSQL');
 if ($server2 === false || $server2 === '') {

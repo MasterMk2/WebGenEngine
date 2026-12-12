@@ -746,7 +746,7 @@ final class Backups
             self::writeJson($inner . '/' . self::MANIFEST, ['wge' => 1, 'format' => 'jsonl', 'kind' => 'export', 'at' => (int) floor(microtime(true) * 1000), 'tables' => $rows['tables'], 'sha256' => $rows['sha256']]);
             return ['ok' => true, 'tables' => $rows['tables'], 'folder' => $inner];
         } catch (\Throwable $e) {
-            return ['ok' => false, 'failed' => true, 'reason' => 'not written whole (' . self::firstLine($e) . '); take away ' . $folder . ' and try again'];
+            return ['ok' => false, 'failed' => true, 'reason' => 'not written whole (' . self::firstLine(Db::errorShown($e)) . '); take away ' . $folder . ' and try again'];
         } finally {
             umask($umask);
         }
@@ -798,7 +798,8 @@ final class Backups
         } catch (\DomainException $e) {
             return ['ok' => false, 'reason' => 'nothing put in; ' . $e->getMessage()];
         } catch (\Throwable $e) {
-            return ['ok' => false, 'failed' => true, 'reason' => 'nothing put in; the database refused it (' . self::firstLine($e) . ')'];
+            // A server's error by its number alone (Db::errorShown: its words name the user and the host).
+            return ['ok' => false, 'failed' => true, 'reason' => 'nothing put in; the database refused it (' . self::firstLine(Db::errorShown($e)) . ')'];
         }
     }
 
@@ -969,10 +970,13 @@ final class Backups
         return defined('PDO::MYSQL_ATTR_USE_BUFFERED_QUERY') ? (int) constant('PDO::MYSQL_ATTR_USE_BUFFERED_QUERY') : null;
     }
 
-    /** An exception's first line, short, for a refusal said on one line (never a trace nor a path of PHP's own). */
-    private static function firstLine(\Throwable $e): string
+    /**
+     * An error's first line as it is shown (Db::errorShown), short, for a refusal said on one line
+     * (never a trace nor a path of PHP's own).
+     */
+    private static function firstLine(string $shown): string
     {
-        $line = trim(strtok($e->getMessage(), "\n") ?: get_class($e));
+        $line = trim(strtok($shown, "\n") ?: 'an error of no words');
         return mb_strlen($line) > 200 ? mb_substr($line, 0, 200) . '…' : $line;
     }
 
