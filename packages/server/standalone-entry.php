@@ -35,7 +35,8 @@
 //                      ['198.51.100.0/24'] (default: none; only REMOTE_ADDR is read; standalone.md §4.4.1)
 //   data               folder of the data (default: WGE_HOME/data)
 //   timeZone           the site's time zone for publishing at a set time (default: Asia/Tokyo;
-//                      docs/design/operations.md)
+//                      docs/design/operations.md); '' leaves it to admins on the site settings
+//                      screen (docs/design/site-settings.md §12)
 //   backups            false stops the daily backups cron takes (default: true; operations.md §3)
 //   autoUpdate         WebGenEngine's own updates, signed (docs/design/updates.md): "patch" (default:
 //                      cron switches to a release of the same x.y by itself, admins to others), "all",
@@ -498,15 +499,19 @@ $format = SourceFormat::fromSchemaFile($packages . '/source/schema.json');
 // The site's kind, names, languages, icon and share picture (site-settings.md §2): what the operator
 // wrote (settings.php, or the environment) comes first; where it says nothing, what admins chose on
 // the screen (the data folder's site.json). Nothing chosen there: as it always was.
-$operator = static fn (string $key): string => $setting(SiteAdmin::KEYS[$key], Editions::SETTINGS[$key]);
-if (is_string(SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE))) {
-    return $refuse(SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE) . ' (the site\'s settings chosen on the screen: put it right, or take it away to choose them again)');
+// The time zone too, a site on its own's only (site-settings.md §12): its environment's name is SiteAdmin::ENV's.
+$operator = static fn (string $key): string => $setting(SiteAdmin::KEYS[$key], Editions::SETTINGS[$key] ?? SiteAdmin::ENV[$key]);
+$screenNow = SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE);
+if (is_string($screenNow)) {
+    return $refuse($screenNow . ' (the site\'s settings chosen on the screen: put it right, or take it away to choose them again)');
 }
-// The site's time zone: publishing at a set time (below) and the times e-mail notices say.
-$timeZone = $setting('timeZone', 'WGE_TIME_ZONE') ?: Schedules::DEFAULT_TIME_ZONE;
-if (!Schedules::validTimeZone($timeZone)) {
+// The site's time zone: publishing at a set time (below), the day of a daily backup, the times e-mail
+// notices say. The operator's (settings.php, or the environment) must be one PHP knows; where it says
+// none, the one admins chose on the screen (site.json), else Asia/Tokyo (site-settings.md §12).
+if (!Schedules::validTimeZone($operator('timeZone') ?: Schedules::DEFAULT_TIME_ZONE)) {
     return $refuse('the time zone (timeZone / WGE_TIME_ZONE) must be one PHP knows, such as Asia/Tokyo');
 }
+$timeZone = SiteAdmin::timeZoneOf(SiteAdmin::merged($operator, $screenNow));
 // The address e-mail notices are sent from (mail.md): mailFrom, else noreply@ the site's domain.
 $mailFrom = $setting('mailFrom', 'WGE_MAIL_FROM');
 if ($mailFrom !== '' && !Mail::validAddress($mailFrom)) {
@@ -575,9 +580,12 @@ $outbox = $cli ? null : new Outbox();
 // forms, and the Api over them. Opened the same way again after the screen changes them (SiteAdmin).
 // Old addresses sent on (redirects.md): none under the editor's folder or WebGenEngine's, where they may be inside the site's.
 $redirects = new Redirects($db, Redirects::foldersUnder($site, $skip));
-$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, $viewerScripts, $smtp, $outbox, $redirects, $rewrites): array|string {
+// The time zone it is opened with is the settings' as they are when it is opened (SiteAdmin::open):
+// where they give none, Asia/Tokyo, never the zone this request began with (the screen's may have been
+// taken away since, and the pages written again then are written in Japan's: site-settings.md §12).
+$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $viewerScripts, $smtp, $outbox, $redirects, $rewrites): array|string {
     $screen = SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE);
-    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, !$viewerScripts, $smtp, $outbox, $redirects, $rewrites);
+    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, $redirects, $rewrites);
 };
 $opened = $open();
 if (is_string($opened)) {

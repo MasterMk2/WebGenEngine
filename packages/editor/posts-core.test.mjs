@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
-import { addressOf, addressShown, cleanPath, cleanTitle, dateLabel, embedLabel, embedSrcFrom, embedTitleFrom, fitWithin, foldersOf, FOOTER, HEADER, isPart, mayBeAdmin, nameOfPath, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, notFoundTemplate, PAGE_ID, pageHref, pageIdFor, partTemplate, pathFromName, postsInLayout, postTemplate, readAddress, titleHint, today, youtubeEmbedFrom } from './posts-core.mjs';
+import { addressOf, addressShown, cleanPath, cleanTitle, dateLabel, embedLabel, embedSrcFrom, embedTitleFrom, fitWithin, foldersOf, FOOTER, HEADER, isPart, mayBeAdmin, nameOfPath, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, notFoundTemplate, PAGE_ID, pageHref, pageIdFor, partTemplate, pathFromName, postsInLayout, postTemplate, readAddress, siteZone, titleHint, today, youtubeEmbedFrom } from './posts-core.mjs';
 
 test('the title\'s hint says where it is shown: on a site\'s top page, not in the tab (rendering.md §5.2)', () => {
   const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
@@ -122,6 +122,16 @@ test("today is the date in the site's time zone", () => {
   // 2026-11-23 16:00 UTC is already the 24th in Tokyo.
   assert.equal(today(new Date('2026-11-23T16:00:00Z')), '2026-11-24');
   assert.equal(today(new Date('2026-11-23T14:59:59Z')), '2026-11-23');
+  // The site's zone as ping says it (site-settings.md §12): the same moment is still the 23rd in UTC.
+  assert.equal(today(new Date('2026-11-23T16:00:00Z'), siteZone({ ok: true, timeZone: 'UTC' })), '2026-11-23');
+  assert.equal(siteZone({ ok: true }), 'Asia/Tokyo', 'a server that does not say (a front\'s edition): Japan\'s');
+  assert.equal(siteZone(null), 'Asia/Tokyo');
+  assert.equal(today(new Date('2026-11-23T16:00:00Z'), 'Mars/Base'), '2026-11-24', 'a zone the browser does not know: Japan\'s, not an error');
+  // The list's callers pass the site's zone (posts.mjs: a new post's date, a deleted page's; starter.mjs: the year).
+  const posts = readFileSync(new URL('./posts.mjs', import.meta.url), 'utf8');
+  const starter = readFileSync(new URL('./starter.mjs', import.meta.url), 'utf8');
+  assert.deepEqual([...posts.matchAll(/\btoday\(([^)]*\))?[^)]*\)/g)].map((m) => m[0]), ['today(new Date(page.deletedAt), zone)', 'today(new Date(), zone)']);
+  assert.match(starter, /today\(new Date\(\), siteZone\(ping\)\)/);
 });
 
 test('a new post reads back as a page, its title as the heading', () => {

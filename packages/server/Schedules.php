@@ -33,10 +33,14 @@ final class Schedules
         $this->zone = new \DateTimeZone($timeZone);
     }
 
-    /** Whether PHP knows the zone by this name (such as Asia/Tokyo or UTC). */
+    /**
+     * Whether PHP knows the zone by this name (such as Asia/Tokyo or UTC): its names now, and those
+     * kept for older ones (ALL_WITH_BC), so that a zone chosen before is still one after the time zone
+     * database renames it (site-settings.md §12).
+     */
     public static function validTimeZone(string $name): bool
     {
-        return in_array($name, \DateTimeZone::listIdentifiers(), true);
+        return in_array($name, \DateTimeZone::listIdentifiers(\DateTimeZone::ALL_WITH_BC), true);
     }
 
     public function timeZone(): string

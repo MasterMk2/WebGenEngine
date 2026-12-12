@@ -4,7 +4,7 @@
 // published. What is made is starter-core.mjs; posts.mjs gives the lists each time it reads them.
 
 import { almostEmpty, footerSource, formsCanSend, headerSource, KINDS, linksOf, MAKE_ORDER, pageSource, planStarter, startable, untouchedSources } from './starter-core.mjs';
-import { addressShown, FOOTER, HEADER, pageIdFor, today } from './posts-core.mjs';
+import { addressShown, FOOTER, HEADER, pageIdFor, siteZone, today } from './posts-core.mjs';
 
 const ACTION_WORDS = { create: '作成', replace: '置き換え', skip: '作成しない' };
 
@@ -21,7 +21,7 @@ function el(tag, props = {}, children = []) {
 export function starterPanel({ call, refresh, ping, taken }) {
   if (!startable(ping)) return null;
   const siteName = typeof ping.siteName === 'string' ? ping.siteName : '';
-  const base = { siteName, forms: formsCanSend(ping), blog: ping.blog === true, year: today().slice(0, 4) };
+  const base = { siteName, forms: formsCanSend(ping), blog: ping.blog === true, year: today(new Date(), siteZone(ping)).slice(0, 4) };
   let listed = null;
   // Once made here, the panel stays where it is and open with what was made, until the list is opened again.
   let ran = false;

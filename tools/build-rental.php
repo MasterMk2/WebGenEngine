@@ -204,8 +204,10 @@ return [
     // while that folder has no scripts of its own (a contact form's PHP keeps running, and the
     // setup page says so); true always writes it (such scripts stop); false never does.
     'siteHtaccess' => 'auto',
-    // The time zone of the times given for publishing at a set time (docs/design/operations.md).
-    'timeZone' => 'Asia/Tokyo',
+    // The site's time zone, such as 'Asia/Tokyo': the times given for publishing at a set time, the
+    // day of a daily backup, the times e-mail says (docs/design/operations.md). '' leaves it to admins
+    // on the editor's site settings screen, Asia/Tokyo until they choose (docs/design/site-settings.md §12).
+    'timeZone' => '',
     // A backup a day, taken by cron into data/backups/ (docs/design/operations.md). Leave it true.
     'backups' => true,
     // WebGenEngine's own updates, signed by its release key (docs/design/updates.md): 'patch' has

@@ -647,6 +647,24 @@ check($code === 1 && str_contains($err, 'ファイルがありません'), 'no s
 check($code === 1 && str_contains($err, 'usage'), 'no file named: the usage');
 [$code, , $err] = $runEntry(['--import-wxr', $fixtures . '/blocks.xml', '--now']);
 check($code === 1 && str_contains($err, 'usage'), 'an unknown option: the usage');
+// The site's time zone chosen on the screen (site.json, site-settings.md §12) is the entry's: a post
+// without a date takes today there. Two zones 25 hours apart, whose dates always differ.
+$undated = static fn (int $id): string => str_replace('<wp:post_date>2024-01-01 00:00:00</wp:post_date>', '', $one($id));
+$dates = [];
+foreach ([901 => 'Pacific/Pago_Pago', 902 => 'Pacific/Kiritimati'] as $id => $zone) {
+    file_put_contents($entryData . '/site.json', json_encode(['timeZone' => $zone]));
+    file_put_contents($tmp . "/undated-{$id}.xml", $head . $undated($id) . '</channel></rss>');
+    $before = (new \DateTimeImmutable('now', new \DateTimeZone($zone)))->format('Y-m-d');
+    [$code, $out, $err] = $runEntry(['--import-wxr', $tmp . "/undated-{$id}.xml"]);
+    $after = (new \DateTimeImmutable('now', new \DateTimeZone($zone)))->format('Y-m-d');
+    $q = $edb->prepare('SELECT date FROM page_meta WHERE title = ?');
+    $q->execute(["記事 {$id}"]);
+    // Read whole, so that no read is left open on the file the next run writes.
+    $dates[$id] = [(string) ($q->fetchAll(PDO::FETCH_COLUMN)[0] ?? ''), $before, $after, $code, $out . $err];
+    $q = null;
+}
+check(in_array($dates[901][0], [$dates[901][1], $dates[901][2]], true) && in_array($dates[902][0], [$dates[902][1], $dates[902][2]], true) && $dates[901][0] !== $dates[902][0], 'a post without a date takes today in the zone chosen on the screen: ' . json_encode($dates, JSON_UNESCAPED_UNICODE));
+@unlink($entryData . '/site.json');
 $edb = null;
 
 // ------------------------------------------------- part 14: many posts, and sites that take nothing in
