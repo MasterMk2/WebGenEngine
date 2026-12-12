@@ -323,7 +323,7 @@
 - `Api.php`
   - `usableDisplay`：一覧が名前を書いた表示の形を、名前と種類ごとにリクエストに 1 回だけ確かめる（有効なプラグインが持つ・その種類のもの・種類がサイトにある・定義がハッシュのとおり・今の項目で `displayProblem` が通る）
   - `displayWriter`：件ごとに `fillDisplay` → アドレスをカードと同じ `Site::relative` で直す（埋めたあと。定義の `../media/…`・`/…` も同じく直る）→ `renderFragment`
-  - `displayProblemsIn`：書き出すページ（ヘッダー・フッターはそれぞれの id）の一覧のうち、使えない表示の形を、共通パーツの知らせと同じ 1 回の書き込みで `part_problems` に `{code: display-missing, display: 名前}` として残す（`expandIn`）
+  - `displayProblemsIn`：書き出すページ（コードの上では、ヘッダー・フッターはそれぞれの id。試験はページだけ）の一覧のうち、使えない表示の形を、共通パーツの知らせと同じ 1 回の書き込みで `part_problems` に `{code: display-missing, display: 名前}` として残す（`expandIn`）
   - 表示の形の画像もサイトの `media/` に写し（`addPluginMedia`）、メディアの画面では「プラグイン「…」の表示の形」が使用中と言う
 - `PluginFiles.php`（画面から入れる zip）：表示の形の定義と画像を書き、確かめの答えに `displays` と外のホスト名、記録に `displays`。定義の大きさの上限に表示の形も数える
 - `SiteAdmin.php`：メディアの使用元に表示の形の画像（`Plugins::mediaInUse`）
@@ -342,7 +342,8 @@
 - 権限の言葉に「ほかのサイトへリンクすることがある」を入れた（#272 のレビューの I-3。外の画像・埋め込みは表示しない）
 - 定義の確かめを一覧ごとに 1 回にする直し（`fillDisplay` に「確かめ済み」を渡す等）は入れない：計ると、1,000 件で確かめは 4 ms、埋めるのが 148 ms で、確かめは約 3%（§11 の I-4 の計り方）。`Api` の側で、定義の読み込みと使えるかの確かめはリクエストに 1 回
 - 無効にする前の事前チェックで、その表示の形を使っているページの数を言うこと（§3）は PR 4（画面）に送る。サーバーはまだ数えない
-- 取り込み（`PluginAdopt`、A5）は表示の形を取り込まない（サイト自身の表示の形は v1 に無い。§9）。zip に表示の形があってもそのまま無視する。画面で言うのは PR 4
+- 取り込み（`PluginAdopt`、A5）は表示の形を取り込まない（サイト自身の表示の形は v1 に無い。§9）。コードは `parts`・`types`・`rules` だけを読み、表示の形には触れない。表示の形のある zip を通した試験は無い。画面で言うのは PR 4
+- 件のアドレスも定義の中の固定のリンクも、カードと同じ `Site::relative` だけで直す。共通パーツの定義は `Site::relink` を通り、過去のエディションのフォルダから外（サイトの根）へ向かうリンクの扱い（`isOuter`）があるが、表示の形はそれを通らない。カードと 1 バイトも同じアドレスにすることを優先した（過去のエディションのページの、定義の中の `/…` のリンクは、カードの件のボタンと同じくエディションの中を指す）
 
 **確かめたこと**
 
@@ -354,11 +355,18 @@
 
 - 同梱の 2.2.0 が配られること：`test-apache.sh`（Apache の中で、キットを置いて `--rebuild` まで）が 337・19・51 件通った。WGE 自身のスクリプトが同梱のバイトのとおりに配られ、1 バイト変えると止まる確かめが、新しいハッシュで通る
 - そのほか関係する試験：`test-editions-admin.php` 241 件、`test-theme-parts.php` 248 件、`test-media.php` 89 件、`test-security.php` 400 件、`run-fixtures`（JS・PHP）917 件ずつ、エディタの node の試験 1,227 件。失敗 0
-- #272 の枝と main（`styles`・`adminUi` の設計・OpenID Connect のログインなど）を取り込んだあと（衝突は `KEYS`・`RIGHTS`・`check()`・`resolve()`・Schema・試験・plugins.md の表で、両方を残した。権限の並びは `styles` のあとに `displays`）：`test.php` 2,383 件、`test-standalone.php` 1,140 件、`test-plugin-tools.php` 766 件、`test-update.php` 230 件、`test-security.php` 439 件、`test-media.php` 89 件、`test-editions-admin.php` 241 件、`test-theme-parts.php` 248 件、`run-fixtures`（JS・PHP）941 件ずつ、エディタの node の試験 1,252 件。失敗 0。`test-apache.sh` は取り込みの前に回した（取り込みのあとは CI）
+- #272 の枝と main（`styles`・`adminUi` の設計・OpenID Connect のログインなど）を取り込んだあと（衝突は `KEYS`・`RIGHTS`・`check()`・`resolve()`・Schema・試験・plugins.md の表で、両方を残した。権限の並びは `styles` のあとに `displays`）：`test.php` 2,383 件（そのあと種類の一致・空の件の見本を足して 2,385 件）、`test-standalone.php` 1,140 件、`test-plugin-tools.php` 766 件（`check-plugin.php` の表示の形の見本を足して 769 件）、`test-update.php` 230 件、`test-security.php` 439 件、`test-media.php` 89 件、`test-editions-admin.php` 241 件、`test-theme-parts.php` 248 件、`run-fixtures`（JS・PHP）941 件ずつ、エディタの node の試験 1,252 件。失敗 0。`test-apache.sh` は取り込みの前に回した（取り込みのあとは CI）
 - `tools/check-plugin.php`：表示の形を持つプラグインを読ませると、定義のファイルを「plugin.json に書かれていないため読み込まないファイル」と誤って言っていた。インポートが書くものに表示の形の定義と画像を入れて直した（表示の形の一覧を出すのは PR 5）
+
+- 見本が落ちることの確かめ（作業用の写しで 1 か所ずつ壊して回した。PR 3 の分）：行の上限（JS・PHP で 2 件ずつ）、キットの一覧からの外し（`test-update.php` が止まる）、絞り込みの 2.1.0（ブラウザで「すべて（0）」）、サーバーの 6 か所（種類の一致を外す 1 件、ハッシュの確かめを外す 1 件、アドレスを直さない 4 件、知らせを残さない 5 件、読み込みでの `displayProblem` を外す 4 件、`check-plugin.php` の直しを戻す 1 件）。種類の一致とハッシュは、最初の見本では落ちなかったので見本を足して直した（stall に shop の表示の形、決まりの中で書き換えた定義）
+- 見た目：サーバーの書き出したページにサイトの `style.css` を付けて撮った。表示の形の一覧もカードと同じ格子に並び、リストの印は出ず（`.wge-cards` の `list-style: none`）、件の枠は定義の `surface="card"` のとおり。base.css は変えていない
 
 **確かめていないこと**
 
 - PHP 8.3 のほかの版と一式（CI）
+- 1 行の中で中身の量が違う件の高さ（カードは枠を伸ばしてそろえるが、表示の形の件は定義の枠のまま。撮った見本は同じ量だった）
+- ヘッダー・フッターの中の一覧の知らせ（それぞれの id に付くはず）と、記事（`writePost`）の中の一覧。どちらも同じ `expandIn` と `rendererAt` を通るが、試験はページだけ
+- 取り込み（`PluginAdopt`）に表示の形のある zip を通したときの動き
+- `SiteAdmin.php` の `Plugins::mediaInUse` の 1 行（本番の組み立て）。試験は `Media` を自分で組むので、ここは通らない（`mediaInUse` そのものは part 29b で通る）
 - 前段の形（`trusted-front.php`）と `router.php` の実物で、表示の形を持つプラグインが `broken` になること（`Plugins::open` をソース形式なしで開く試験と、`check-plugin.php` の「フロントの後ろ・router.php：読めません」の表示だけ）
 - エディタの画面での知らせの見え方（文は node の試験だけ。画面は PR 4 で通して見る）

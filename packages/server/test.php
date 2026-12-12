@@ -4281,7 +4281,8 @@ $dsPut('stalls', '出展の見せ方', ['stall-card' => ['stall', $dpFields, $ds
 $dsPut('stalls-two', '同じ名前の見せ方', ['stall-card' => ['stall', ['name' => 'name'], "<Heading level=\"3\" slot=\"name\">x</Heading>\n"]], ['displays']);
 // A display for the site's own type (types.json), and one that does not fit it (a heading for a picture).
 $dsPut('looks', 'お店の見せ方', ['shop-card' => ['shop', ['name' => 'name', 'photo' => 'photo'], "<Stack>\n  <Image src=\"sample/photo.svg\" alt=\"\" slot=\"photo\" />\n  <Heading level=\"2\" slot=\"name\">名前</Heading>\n</Stack>\n"],
-    'shop-unfit' => ['shop', ['name' => 'photo'], "<Heading level=\"2\" slot=\"name\">名前</Heading>\n"]], ['displays']);
+    'shop-unfit' => ['shop', ['name' => 'photo'], "<Heading level=\"2\" slot=\"name\">名前</Heading>\n"],
+    'shop-photo' => ['shop', ['photo' => 'photo'], "<Stack>\n  <Image src=\"sample/photo.svg\" alt=\"\" slot=\"photo\" />\n</Stack>\n"]], ['displays']);
 $dsDb = TestDb::open('sqlite::memory:');
 $dsPlugins = Plugins::open($dsDb, "{$dsDir}/plugins", ['version' => 1, 'types' => [$dsShop]], null, false, $dsAdded, $format);
 $dsMedia = new \WebGenEngine\Server\Media($dsDb, $dsSite, null, $dsNow, others: static fn (): array => Plugins::mediaInUse($dsPlugins->resolve()));
@@ -4364,10 +4365,19 @@ check($dsBox($dsUnfit, 0) === $dsBox($dsUnfit, 2) && $dsBox($dsUnfit, 1) === $ds
     && str_contains($dsBox($dsUnfit, 3), '<li class="wge-collection-item" id="corner">') && str_contains($dsBox($dsUnfit, 3), '<h2 class="wge-heading">角のお店</h2>'), 'a display that does not fit the type, or is for another type, writes the list as one naming none, to the byte; one that fits the site\'s own type is used: ' . $dsUnfit);
 $dsUnfitSaid = array_values(array_filter($dsProblems(), static fn (array $p): bool => $p['id'] === 'shops-unfit'));
 check(array_column($dsUnfitSaid, 'display') === ['shop-unfit', 'stall-card'], 'each said once on the list of pages: ' . json_encode($dsUnfitSaid, JSON_UNESCAPED_UNICODE));
-// Its definition changed after it was read (not as checked): as one not there.
-file_put_contents("{$dsAdded}/stalls/stall-card.wge", str_replace('お店のサイト', '<Html><script>x</script></Html>', $dsDef));
+// A display for another type is not used even where the fields it takes are there of the same kinds
+// (stall has a name and a photo as shop has): its type is the list's, or none.
+$dsPage('stalls-shopcard', 'shopcard.html', "<Collection type=\"stall\" display=\"shop-card\" />\n<Collection type=\"stall\" />\n");
+check($dsBox($dsFile('shopcard.html'), 0) === $dsBox($dsFile('shopcard.html'), 1) && in_array(['id' => 'stalls-shopcard', 'title' => 'stalls-shopcard', 'code' => 'display-missing', 'display' => 'shop-card'], $dsProblems(), true), 'a display for another type whose fields the list\'s type has too is not used, and said so');
+// A thing all of whose slots are empty keeps its item and its anchor (the groups' counts and the links to it as the cards').
+$ds('/api/pages/data-shop-back/load', ['initialSource' => $entry(['name' => '裏のお店']), 'create' => true]);
+$ds('/api/pages/data-shop-back/publish', ['revision' => 0]);
+$dsPage('shops-photo', 'photos.html', "<Collection type=\"shop\" display=\"shop-photo\" />\n");
+check(preg_match('#<li class="wge-collection-item" id="back">\n\s*</li>#', $dsFile('photos.html')) === 1 && str_contains($dsFile('photos.html'), '<li class="wge-collection-item" id="corner">'), 'a thing whose slots are all empty keeps its item and anchor, empty: ' . $dsBox($dsFile('photos.html')));
+// Its definition changed after it was read (not as checked), within a display's rules even: as one not there.
+file_put_contents("{$dsAdded}/stalls/stall-card.wge", str_replace('お店のサイト', '書き換えた文', $dsDef));
 $dsPage('stalls', 'stalls.html', "<Collection type=\"stall\" display=\"stall-card\" />\n");
-check(!str_contains($dsFile('stalls.html'), 'wge-cards-display') && !str_contains($dsFile('stalls.html'), '<script>x') && in_array('stall-card', array_column($dsProblems(), 'display'), true), 'a definition not as it was checked is not used, and said so');
+check(!str_contains($dsFile('stalls.html'), 'wge-cards-display') && !str_contains($dsFile('stalls.html'), '書き換えた文') && in_array('stall-card', array_column($dsProblems(), 'display'), true), 'a definition not as it was checked is not used, and said so');
 file_put_contents("{$dsAdded}/stalls/stall-card.wge", $dsDef);
 
 // Off: the pages are written again without it (its type gone with it: the list is empty), said so; on again, as before.

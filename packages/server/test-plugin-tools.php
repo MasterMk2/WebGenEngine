@@ -948,6 +948,9 @@ $folders = [
     'big' => [['plugin.json' => Plugins::starter('big')['plugin.json'], 'big.wge' => "<Section>\n  <Text slot=\"message\">a</Text>\n" . str_repeat("  <Text>x</Text>\n", 11999) . "</Section>\n"], 0],
     'listing' => [['plugin.json' => '{"version": 1, "id": "listing", "name": "一覧のパーツ", "permissions": ["data-types", "parts"], "types": [{"id": "stall", "label": "出展", "title": "name", "fields": [{"name": "name", "label": "名前", "type": "text"}]}], "parts": [{"name": "stalls", "label": "出展の一覧", "file": "stalls.wge", "slots": [{"name": "title", "label": "見出し"}]}]}',
         'stalls.wge' => "<Section>\n  <Heading level=\"2\" slot=\"title\">出展</Heading>\n  <Collection type=\"stall\" />\n</Section>\n"], 0],
+    // A display (display-templates.md §2.1, A14 PR 3): its definition and its picture are read and imported, never "not read".
+    'looks' => [['plugin.json' => '{"version": 1, "id": "looks", "name": "出展の見せ方", "permissions": ["data-types", "displays"], "types": [{"id": "stall", "label": "出展", "title": "name", "fields": [{"name": "name", "label": "名前", "type": "text"}]}], "displays": [{"name": "stall-card", "label": "出展のカード", "type": "stall", "file": "stall-card.wge", "fields": {"name": "name"}}]}',
+        'stall-card.wge' => "<Stack>\n  <Image src=\"../media/{$pngName}\" alt=\"しるし\" />\n  <Heading level=\"3\" slot=\"name\">名前</Heading>\n</Stack>\n", "media/{$pngName}" => $png], 0],
     'mails' => [['plugin.json' => '{"version": 1, "id": "mails", "name": "二つの通知", "permissions": ["rule-mail"], "rules": [{"id": "first", "label": "一通目", "on": {"form": "contact"}, "do": [{"action": "notify", "subject": "一通目"}]}, {"id": "second", "label": "二通目", "on": {"form": "contact"}, "do": [{"action": "notify", "subject": "二通目"}]}, {"id": "off", "label": "止めた", "enabled": false, "on": {"form": "contact"}, "do": [{"action": "notify", "subject": "三通目"}]}]}'], 0],
 ];
 foreach ($folders as $name => [$files]) {
@@ -977,6 +980,8 @@ foreach ($folders as $name => [, $status]) {
 check(($answers['named']['problem']['key'] ?? null) === 'id' && preg_match('/^unclosed\.wge \d+ 行 \d+ 列: /u', $answers['unclosed']['problem']['message'] ?? '') === 1 && ($answers['no-slot']['problem']['key'] ?? null) === 'parts[0].slots'
     && str_contains($answers['no-media']['problem']['message'] ?? '', "media/{$pngName}") && ($answers['no-json']['problem']['key'] ?? null) === 'plugin.json',
     'the problems are the server\'s, where they are: ' . json_encode(array_map(static fn (array $a): mixed => $a['problem'], $answers), JSON_UNESCAPED_UNICODE));
+check(($answers['looks']['ok'] ?? null) === true && ($answers['looks']['import']['ok'] ?? null) === true && ($answers['looks']['notes'] ?? null) === [] && ($answers['looks']['plain']['problem']['key'] ?? null) === 'displays',
+    'a plugin with a display: read, imported with its definition and picture (no file said not read), not behind a front: ' . json_encode([$answers['looks']['notes'] ?? null, $answers['looks']['plain'] ?? null], JSON_UNESCAPED_UNICODE));
 $hello = $answers['hello'];
 check($hello['import']['ok'] === true && $hello['plain']['ok'] === false && $hello['plugin']['parts'] === [['name' => 'hello', 'label' => 'あいさつ', 'slots' => [['name' => 'message', 'label' => 'あいさつの文']], 'media' => [], 'external' => []]]
     && array_column($hello['plugin']['permissions'], 'label', 'id') === ['parts' => Plugins::RIGHTS['parts']] && count($hello['notes']) === 1 && str_contains($hello['notes'][0], 'README.txt'),
