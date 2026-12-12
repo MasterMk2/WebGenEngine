@@ -1,7 +1,31 @@
 // node --test packages/editor/operations-core.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as core from './operations-core.mjs';
 import { ago, backupRefusal, commandNotes, cronWords, fieldValue, localLabel, nextHour, restoreQuestion, scheduleMark, scheduleRefusal, scheduleWords, sizeLabel, zoneWords } from './operations-core.mjs';
+
+test('the operator\'s files a restore leaves: how to put them back by hand, on the backups\' screen (operations.md §5, C20)', () => {
+  assert.equal(typeof core.operatorFilesSteps, 'function');
+  const s = core.operatorFilesSteps();
+  assert.match(s.summary, /戻すには$/);
+  // Where they are, by the backup's folder name (shown in the list), and what is in it.
+  assert.ok(s.lines.some((l) => l.includes('data/backups/') && l.includes('フォルダ名')));
+  assert.ok(s.lines.some((l) => ['theme.json', 'types.json', 'site.json', 'plugins/', 'plugins-added/'].every((f) => l.includes(f))));
+  // Written again with what was put back (--rebuild), the plugins' approvals as they are, and whom to ask.
+  assert.ok(s.lines.some((l) => l.includes('--rebuild')));
+  assert.ok(s.lines.some((l) => l.includes('プラグイン') && l.includes('承認')));
+  assert.equal(core.backupFolderWords({ id: '20261212-030000-auto' }), 'フォルダ名 20261212-030000-auto');
+  // The restore's question says where the steps are.
+  assert.match(restoreQuestion({ local: '2026-12-01T00:00' }, 2026).lines[2], /戻すには/);
+});
+
+test('the backups\' hint: taken each day by cron, or on opening this screen while cron has stopped (C17)', () => {
+  assert.equal(typeof core.backupsHint, 'function');
+  assert.match(core.backupsHint(true), /cron/);
+  assert.match(core.backupsHint(true), /止まっているあいだは.*開いたとき/);
+  assert.match(core.backupsHint(false), /backups: false/);
+  assert.doesNotMatch(core.backupsHint(false), /開いたとき/);
+});
 
 test('local times read as people read them, the weekday from the date itself', () => {
   assert.equal(localLabel('2026-12-03T10:00'), '12月3日（木）10:00');
