@@ -380,6 +380,16 @@ test('site.json: the post types registered (wp-plugin-data.md §10.1), and an ex
   for (const archive of ['products/', '//evil.example.com/', '/a//b/', '/../', '/a/./', '/products', '/a b/', 'javascript:alert(1)', '/<b>/', `/${'a'.repeat(200)}/`, '', '/', 1]) {
     assert.ok(refused((t) => { t[0].archive = archive; }), `archive ${String(archive)}`);
   }
+  // Read as a browser and a server read it, decoded (the review of #207): no "." nor ".." nor a name
+  // starting with "." (.htaccess), no "/", "\", "%" (encoded twice), space or control character, no
+  // encoding that is not UTF-8. Refused early, with where.
+  for (const archive of ['/%2e%2e/x/', '/x/%2E%2E/', '/%2E/', '/%2F/', '/..%2F/', '/a%5Cb/', '/x%00/', '/x%7F/', '/a%20b/', '/.htaccess/', '/%2Ehtaccess/', '/x/.../', '/%252e%252e/', '/%E3%81/', '/%FF/', '/a%3Fb/', '/a%23b/']) {
+    assert.match(refused((t) => { t[0].archive = archive; })?.why ?? '', /postTypes\[0\]\.archive/, `archive ${archive}`);
+  }
+  // What a WordPress may well have: a Japanese name (with "・"), capitals and "_", several segments, a dot inside.
+  for (const archive of ['/%E3%83%8B%E3%83%A5%E3%83%BC%E3%82%B9%E3%83%BB%E5%91%8A%E7%9F%A5/', '/Product_List/', '/shop/items/', '/v1.2/']) {
+    assert.deepEqual(checkExport(withJson('site/site.json', (s) => { s.postTypes = [{ ...types[0], archive }]; })).refused, [], `archive ${archive}`);
+  }
   assert.ok(refused((t) => { t.length = 0; for (let i = 0; i <= LIMITS.postTypes; i++) t.push({ name: `t${i}`, label: '', hasArchive: false, archive: null }); }), `more than ${LIMITS.postTypes}`);
   assert.ok(refused((t) => { t[0] = 'product'; }));
 });

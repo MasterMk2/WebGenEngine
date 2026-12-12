@@ -53,6 +53,9 @@ final class Schema
         'part_meta' => [
             'CREATE TABLE IF NOT EXISTS part_meta ( id TEXT PRIMARY KEY REFERENCES pages(id), label TEXT NOT NULL, slots TEXT NOT NULL )',
         ],
+        'part_problems' => [
+            'CREATE TABLE IF NOT EXISTS part_problems ( id TEXT PRIMARY KEY, problems TEXT NOT NULL, at INTEGER NOT NULL )',
+        ],
         'page_layout' => [
             'CREATE TABLE IF NOT EXISTS page_layout ( id TEXT PRIMARY KEY REFERENCES pages(id), layout TEXT NOT NULL )',
         ],

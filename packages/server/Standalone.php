@@ -62,6 +62,8 @@ final class Standalone
         ['POST', '#^/api/pages/' . self::PAGE . '/meta$#D', 'edit', 'publish'],
         ['GET', '#^/api/pages/' . self::PAGE . '/versions(?:/\d{1,9})?$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:publish|undo-publish|delete|restore)$#D', 'publish'],
+        // A part's: the pages its publishing would change, asked before it is published (nocode-plugins.md §2.6).
+        ['GET', '#^/api/pages/' . self::PAGE . '/impact$#D', 'publish'],
         // A blog's categories and tags (taxonomy.md §2.7): seen by all who write and put on a post as its
         // title is; made, changed and deleted by those who publish (a change writes the published posts).
         ['GET', '#^/api/terms$#D', 'edit'],

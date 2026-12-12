@@ -42,6 +42,7 @@ use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\ImportData;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\PhpSerialized;
+use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Redirects;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
@@ -2893,6 +2894,68 @@ check($code === 0 && preg_match('/would make \d+ drafts/', $out) === 1, '--impor
 [$code, , $err] = $runEntry(['--import-wxr', $tmp . '/wxr-ssp.xml', '--aioseo', $packages . '/source/fixtures/wp-export/plugins/yoast.json']);
 check($code === 1 && str_contains($err, 'plugins/aioseo.json'), '--aioseo with a file that is not its data: refused (' . $err . ')');
 [$db31, $api31, $imp31] = [null, null, null];
+
+// The characters that turn the direction of what follows (U+202A–202E, U+2066–2069; the review of #207):
+// not in a line of metadata (the description, a note's detail: one line, where they could make the
+// admin's screen read otherwise); the page's title keeps them as the old site's words (as its text
+// does), and the marks RLM and LRM (U+200F, U+200E), which right-to-left words need, stay (§12.8).
+$turns31 = "\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}";
+$xmlTurn31 = $export([
+    $wp(1, 'post', '<p>本文。</p>', ['title' => "題名\u{202E}txt.exe", 'name' => 'turn-a', 'extra' => $meta30(['ssp_meta_description' => "SSP\u{202E}説明\u{200F}です{$turns31}。", 'ssp_meta_title' => "SSP 題名\u{2066}x"])]),
+    $wp(2, 'post', '<p>本文。</p>', ['title' => '二つ目', 'name' => 'turn-b']),
+    $wp(3, 'post', '<p>本文。</p>', ['title' => str_repeat('長', 130) . "\u{202E}", 'name' => 'turn-c']),
+]);
+$aioseoTurn31 = ['version' => 1, 'plugin' => '4.9.8', 'unread' => 0, 'posts' => [['id' => 2, 'type' => 'post', 'title' => "AIOSEO\u{202E}題名", 'description' => "AIOSEO\u{2067}説明\u{200E}。", 'noindex' => false, 'canonical' => '']]];
+[$dbT31, $apiT31] = $siteWithBlog('turns');
+[$s, $doneT31] = (new WpImport($dbT31, $apiT31, $format, now: $now))->handle('POST', '/api/import', json_encode(['name' => 'export.xml', 'data' => base64_encode($xmlTurn31), 'dryRun' => false, 'aioseo' => $aioseoTurn31]), 'chief');
+$rT31 = $doneT31['report'] ?? ['items' => []];
+$metaT31 = static fn (int $wp): array => (array) $dbT31->query('SELECT title, description FROM page_meta WHERE id = ' . $dbT31->quote((string) (itemOf($rT31, $wp)['id'] ?? '')))->fetch(PDO::FETCH_ASSOC);
+$detailsT31 = implode("\n", array_merge(...array_map(static fn (array $i): array => array_column($i['notes'] ?? [], 'detail'), $rT31['items'])));
+check($s === 200 && ($metaT31(1)['description'] ?? null) === "SSP説明\u{200F}です。" && ($metaT31(2)['description'] ?? null) === "AIOSEO説明\u{200E}。", 'the descriptions without the turning characters, the marks RLM and LRM kept: ' . json_encode([$s, $metaT31(1), $metaT31(2)]));
+check(preg_match('/[\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', $detailsT31) === 0 && str_contains($detailsT31, 'SSP 題名x') && str_contains($detailsT31, 'AIOSEO題名') && str_contains($detailsT31, str_repeat('長', 10)), 'no note\'s detail has them (the titles for search results, a long title): ' . json_encode($detailsT31));
+check(($metaT31(1)['title'] ?? null) === "題名\u{202E}txt.exe", 'the page\'s title keeps them, as the old site\'s words: ' . json_encode($metaT31(1)['title'] ?? null));
+[$dbT31, $apiT31] = [null, null];
+
+// ------------------------------------------------- part 30: the review of #203 (L-1, information 1)
+
+// L-1: [playlist] and [gallery] without ids looked through every attachment each time (4,990 attachments
+// and 86,363 [playlist]: 16 s); the page's own are found once a page now, by an index of the attachments
+// by their post made once.
+$many30 = [];
+for ($i = 1; $i <= 4990; $i++) {
+    $many30[1000 + $i] = ['url' => "https://old.example.com/wp-content/uploads/a{$i}.mp3", 'alt' => '', 'parent' => 9];
+}
+$many30[9001] = ['url' => 'https://old.example.com/wp-content/uploads/own.jpg', 'alt' => '', 'parent' => 600];
+$many30[9002] = ['url' => 'https://old.example.com/wp-content/uploads/own.mp3', 'alt' => '', 'parent' => 600];
+$content30 = new WpContent($format, WpContent::sanitizerFor($format), $many30, [], static fn (string $u): ?string => null, ['old.example.com'], 'https://old.example.com');
+$t30 = microtime(true);
+try {
+    $m30 = $content30->page('多', str_repeat('[playlist] ', 40_000) . str_repeat('[gallery] ', 40_000), 'narrow', null, 'https://old.example.com/?p=500', 500);
+} catch (\WebGenEngine\Server\ContentTooBig $e) {
+    $m30 = ['source' => 'refused: ' . $e->reason];
+}
+$secs30 = round(microtime(true) - $t30, 2);
+check($secs30 < 4 && is_string($m30['source']), 'forty thousand [playlist] and [gallery] each in a page, 4,990 attachments of another post: done in time (' . $secs30 . ' s; ' . mb_substr($m30['source'], 0, 40) . ')');
+// Each counted, written or not: past 200 in a page, the rest stay as words (said), never looked up.
+$m30b = $content30->page('多', str_repeat('[gallery]', 150) . str_repeat('[playlist]', 100), 'narrow', null, 'https://old.example.com/?p=600', 600);
+check(substr_count($m30b['source'], '[gallery]') === 0 && substr_count($m30b['source'], '[playlist]') === 50 && substr_count($m30b['source'], '音声：own.mp3') === 50 && in_array('shortcode', array_column($m30b['notes'], 'kind'), true), '[gallery] and [playlist] past 200 in a page stay as words, said: ' . json_encode([substr_count($m30b['source'], '[gallery]'), substr_count($m30b['source'], '[playlist]'), substr_count($m30b['source'], '音声：own.mp3')]));
+// The page's own still found per page (the next page's, not the first's).
+$m30c = $content30->page('次', '[playlist][gallery]', 'narrow', null, 'https://old.example.com/?p=9', 9);
+check(substr_count($m30c['source'], '音声：a') === 100 && str_contains($m30c['source'], '音声：a1.mp3') && !str_contains($m30c['source'], 'own.mp3'), 'another page: its own attachments, MAX_GALLERY at most, in the export\'s order');
+
+// Information 1: the words made of a file's name (its %xx read) keep no control character, nothing that
+// turns the writing's direction and nothing unseen (as Plugins::wordsProblem refuses them).
+$names30 = ['x%00y', 'x%E2%80%AEy', 'x%E2%80%8B%C2%A0y', 'x%0A%0Ay', 'x%C2%ADy', 'x%F3%A0%81%81y', 'x%EF%BB%BFy', 'x%C2%85y', 'x%E2%81%A6y', 'x%1Fy%7F', 'x%D8%9Cy', 'x%EF%B8%8Fy'];
+$labels30 = [];
+foreach ($names30 as $n) {
+    $l30 = $content30->page('名', '[audio src="https://old.example.com/wp-content/uploads/' . $n . '.mp3"]<p><a href="https://old.example.com/wp-content/uploads/' . $n . '.pdf"></a></p>', 'narrow', null, 'https://old.example.com/?p=700', 700);
+    preg_match_all('/(?:音声：|>)(x[^<]*y[^<]*?)\.(?:mp3|pdf)/u', $l30['source'], $found30);
+    $labels30[$n] = $found30[1];
+}
+$bad30 = array_filter($labels30, static fn (array $ls): bool => $ls === [] || array_filter($ls, static fn (string $l): bool => preg_match('/[\x{0000}-\x{001F}\x{007F}-\x{009F}]/u', $l) === 1 || Plugins::wordsProblem($l) !== null) !== []);
+check($bad30 === [], 'a file\'s name as words: no control character, no direction mark, nothing unseen: ' . json_encode(array_map(static fn (array $ls): array => array_map('bin2hex', $ls), $bad30)));
+check(WpContent::decoded('x%00y%E2%80%AEz%E2%80%8B.mp3') === 'xyz.mp3' && WpContent::decoded('%E3%81%82%C2%A0b') === "\u{3042}\u{00A0}b" && WpContent::decoded('%FF%FE') === '%FF%FE', 'decoded: the unseen taken out, a space kept, what is not UTF-8 as it was');
+$content30 = $m30 = $m30b = $m30c = $many30 = null;
 
 $db16 = $api16 = $db = $api = $importer = $db7 =$api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;

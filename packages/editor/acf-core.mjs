@@ -464,10 +464,33 @@ export function destinationsOf(group, posts = {}) {
 // ------------------------------------------------------------ the server's summary of the WXR files
 
 /**
+ * Whether the server could make a list's page at a list's path, read as ImportData::listPath reads it
+ * (wp-plugin-data.md §10.1, the review of #207): 1 to 4 segments, each decoded (UTF-8, ASCII), in lower
+ * case, "_" as "-", "-" trimmed, of [a-z0-9-] starting with a letter or a digit. The server reads it
+ * again, with the places kept for others (Site::validPath) and the pages there.
+ */
+export function listPathOk(path) {
+  if (typeof path !== 'string' || !path.startsWith('/') || path.length > 300) return false;
+  const segments = path.split('/').filter((s) => s !== '');
+  if (segments.length === 0 || segments.length > 4) return false;
+  return segments.every((s) => {
+    let d;
+    try {
+      d = decodeURIComponent(s);
+    } catch {
+      return false;
+    }
+    return /^[\x21-\x7e]*$/.test(d) && /^[a-z0-9][a-z0-9-]{0,63}$/.test(d.toLowerCase().replaceAll('_', '-').replace(/^-+|-+$/g, ''));
+  });
+}
+
+/**
  * The summary of a post type in the WXR files, read (§9.5): { type, count, label, bodies, images,
  * metaKeys, taxonomies: [{ taxonomy, terms, most }], stats: Map(field key → { longest, notInt }),
  * archive }. Counts not given are null (not known). archive: its list's path ("/product/"), false when
- * it is known to have none (the export's registered post types, wp-plugin-data.md §10.1), else null.
+ * it is known to have none (the export's registered post types, wp-plugin-data.md §10.1), else null. A
+ * path of these characters is kept as it is, so that planOf can say it: planOf reads it decoded
+ * (listPathOk) before anything is sent.
  */
 function readSummary(s) {
   if (!isObject(s)) return null;
@@ -949,8 +972,13 @@ export function planOf(acf, summaries = [], opts = {}) {
     const declaration = { id, label: c.label, title: 'title', fields: used.map(declField), ...(image !== undefined ? { card: { image: image.name } } : {}) };
     const m = made.types.get(c.type);
     // The list's address: as the export's registered post type says it (none when it has none), else as
-    // ACF's own post type says it, else guessed (wp-plugin-data.md §10.1).
-    const archive = c.summary.archive === false ? null : c.summary.archive !== null ? { path: c.summary.archive, known: true } : m?.archiveKnown ? (m.archive !== null ? { path: m.archive, known: true } : null) : { path: `/${c.type}/`, known: false };
+    // ACF's own post type says it, else guessed (wp-plugin-data.md §10.1). One the server could not make
+    // a page of is not sent: said here, with the address (the review of #207; the server checks again).
+    let archive = c.summary.archive === false ? null : c.summary.archive !== null ? { path: c.summary.archive, known: true } : m?.archiveKnown ? (m.archive !== null ? { path: m.archive, known: true } : null) : { path: `/${c.type}/`, known: false };
+    if (archive !== null && !listPathOk(archive.path)) {
+      report.push(tell('acf-list-address', 'info', `データの種類「${c.label}」の元の一覧のアドレス（${nameOf(archive.path, 300)}）は、WebGenEngine のページのアドレスにできないため、一覧のページは作成しません。`, { type: c.type }));
+      archive = null;
+    }
     return { cpt: c.type, id, label: c.label, count: c.count, use, kept: isKept, archive, fields, declaration };
   });
 
