@@ -63,6 +63,8 @@ final class Displays
      */
     private const LONGEST = ['text' => 500, 'choice' => 500, 'longtext' => 5000, 'url' => 2000];
     private const LONGEST_TITLE = 500;
+    /** The lines a slot shows at most (inlineOf). */
+    public const MAX_LINES = 200;
     /** What a thing's words may not keep: the control characters but tab, line feed and carriage return. */
     private const CONTROLS = '/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/';
     /** The largest whole number a thing's figures are written for (as JS's Number.isSafeInteger). */
@@ -166,11 +168,21 @@ final class Displays
         return '';
     }
 
-    /** Words as a paragraph's inline parts: each line break (CRLF, CR or LF) a Br. */
+    /**
+     * Words as a paragraph's inline parts: each line break (CRLF, CR or LF) a Br, for MAX_LINES lines at
+     * most; the lines after are put in the last one, each after a space, those empty left out (the review
+     * of #272, I-4: a thing's long text of many lines made each thing slow to fill, and could reach the
+     * page's limit on parts: 50 slots of 199 Br are far from its 20,000).
+     */
     private static function inlineOf(string $words): array
     {
         $out = [];
-        foreach (preg_split('/\r\n|\r|\n/', $words) ?: [] as $i => $line) {
+        $lines = preg_split('/\r\n|\r|\n/', $words) ?: [];
+        if (count($lines) > self::MAX_LINES) {
+            $rest = array_filter(array_slice($lines, self::MAX_LINES - 1), static fn (string $line): bool => $line !== '');
+            $lines = [...array_slice($lines, 0, self::MAX_LINES - 1), implode(' ', $rest)];
+        }
+        foreach ($lines as $i => $line) {
             if ($i > 0) {
                 $out[] = ['type' => 'Br', 'props' => []];
             }

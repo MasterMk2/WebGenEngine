@@ -129,13 +129,22 @@
     "filled": ["<Stack>\n  <Text>", { "repeat": "あ", "times": 500 }, "</Text>\n  <Button href=\"https://a.example/\">サイト</Button>\n</Stack>\n"]
   },
   {
-    "name": "displays: words the edit refuses (more line breaks than a page may have parts) are as an empty field, not an error",
+    "name": "displays: five long texts of 5,000 lines each keep 200 lines each (the review of #272, I-4), so far from the page's limit on parts that all go in",
     "definition": "<Stack>\n  <Text slot=\"a\">a</Text>\n  <Text slot=\"b\">b</Text>\n  <Text slot=\"c\">c</Text>\n  <Text slot=\"d\">d</Text>\n  <Text slot=\"e\">e</Text>\n</Stack>\n",
     "fields": { "a": "a", "b": "b", "c": "c", "d": "d", "e": "e" },
     "declaration": { "a": { "type": "longtext" }, "b": { "type": "longtext" }, "c": { "type": "longtext" }, "d": { "type": "longtext" }, "e": { "type": "longtext" } },
     "item": { "a": { "text": ["a", { "repeat": "\n", "times": 4998 }, "a"] }, "b": { "text": ["b", { "repeat": "\n", "times": 4998 }, "b"] }, "c": { "text": ["c", { "repeat": "\n", "times": 4998 }, "c"] }, "d": { "text": ["d", { "repeat": "\n", "times": 4998 }, "d"] }, "e": { "text": ["e", { "repeat": "\n", "times": 4998 }, "e"] } },
     "titleLevel": 2,
-    "filled": ["<Stack>\n  <Text>a", { "repeat": "<Br />", "times": 4998 }, "a</Text>\n  <Text>b", { "repeat": "<Br />", "times": 4998 }, "b</Text>\n  <Text>c", { "repeat": "<Br />", "times": 4998 }, "c</Text>\n  <Text>d", { "repeat": "<Br />", "times": 4998 }, "d</Text>\n</Stack>\n"]
+    "filled": ["<Stack>\n  <Text>a", { "repeat": "<Br />", "times": 199 }, "a</Text>\n  <Text>b", { "repeat": "<Br />", "times": 199 }, "b</Text>\n  <Text>c", { "repeat": "<Br />", "times": 199 }, "c</Text>\n  <Text>d", { "repeat": "<Br />", "times": 199 }, "d</Text>\n  <Text>e", { "repeat": "<Br />", "times": 199 }, "e</Text>\n</Stack>\n"]
+  },
+  {
+    "name": "displays: 200 lines are kept as they are; past them, the lines after the 199th are one, each after a space, the empty ones left out",
+    "definition": "<Stack>\n  <Text slot=\"a\">a</Text>\n  <Text slot=\"b\">b</Text>\n</Stack>\n",
+    "fields": { "a": "a", "b": "b" },
+    "declaration": { "a": { "type": "longtext" }, "b": { "type": "longtext" } },
+    "item": { "a": { "text": [{ "repeat": "か\n", "times": 199 }, "き"] }, "b": { "text": [{ "repeat": "あ\n", "times": 199 }, "い\n\nう\r\nえ"] } },
+    "titleLevel": 2,
+    "filled": ["<Stack>\n  <Text>", { "repeat": "か<Br />", "times": 199 }, "き</Text>\n  <Text>", { "repeat": "あ<Br />", "times": 199 }, "い う え</Text>\n</Stack>\n"]
   },
   {
     "name": "displays: line breaks at the ends go with the spaces; a blank line within is two",
