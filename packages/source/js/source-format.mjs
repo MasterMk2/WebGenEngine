@@ -458,15 +458,17 @@ export function createSourceFormat(schema) {
     return children.map((c) => (c.type === 'text' ? escapeText(c.value) : canonicalNode(c, '', '\n'))).join('');
   }
 
-  function canonicalNode(node, indent, nl) {
+  // `step` is what each level adds to the indentation: two spaces in the canonical form (§7), the
+  // file's own step for a new part in a file that was read (§8, stepOf).
+  function canonicalNode(node, indent, nl, step = '  ') {
     if (node.type === 'comment') return `<!--${node.value.replace(/\n/g, nl)}-->`;
     const kind = components.get(node.type).kind;
     if (kind === 'void' || kind === 'inline-void') return openTag(node, true);
     if (kind === 'raw') return `${openTag(node, false)}${node.raw.replace(/\n/g, nl)}</Html>`;
     if (node.children.length === 0) return openTag(node, true);
     if (kind === 'container') {
-      const inner = indent + '  ';
-      return openTag(node, false) + node.children.map((c) => nl + inner + canonicalNode(c, inner, nl)).join('') + `${nl}${indent}</${node.type}>`;
+      const inner = indent + step;
+      return openTag(node, false) + node.children.map((c) => nl + inner + canonicalNode(c, inner, nl, step)).join('') + `${nl}${indent}</${node.type}>`;
     }
     return `${openTag(node, false)}${inlineContent(node.children)}</${node.type}>`;
   }
@@ -478,9 +480,10 @@ export function createSourceFormat(schema) {
   const breaks = (c) => c !== undefined && typeof c.leading === 'string' && c.leading.includes('\n');
 
   // Leading whitespace for a child that has none of its own (inserted or moved): a neighbour's,
-  // else the first sibling's that has a line break. `firstBreak` finds that sibling once for all
-  // the children of a parent, so a parent with many new children is written in linear time.
-  function leadingFor(parent, i, parentIndent, nl, firstBreak) {
+  // else the first sibling's that has a line break, else a line one `step` in from its parent (the
+  // first part in an empty container). `firstBreak` finds that sibling once for all the children of
+  // a parent, so a parent with many new children is written in linear time.
+  function leadingFor(parent, i, parentIndent, nl, firstBreak, step) {
     const isDoc = parent.type === 'document';
     if (isDoc && i === 0) return '';
     const kids = parent.children;
@@ -488,7 +491,7 @@ export function createSourceFormat(schema) {
     if (breaks(kids[i + 1])) return kids[i + 1].leading;
     const first = firstBreak();
     if (first) return first.leading;
-    return nl + (isDoc ? '' : parentIndent + '  ');
+    return nl + (isDoc ? '' : parentIndent + step);
   }
 
   function indentOf(lead, fallback) {
@@ -496,10 +499,51 @@ export function createSourceFormat(schema) {
     return i < 0 ? fallback : lead.slice(i + 1);
   }
 
+  /**
+   * The step the file indents each level by (§8): what a container's children add to its own
+   * indentation, in each pair of a container and a child the source has on a line of its own; the
+   * step most pairs have, the first seen on a tie. Two spaces where nothing nested tells (§7). Only
+   * whitespace read from the source counts: a part added or moved has none of its own.
+   */
+  function stepOf(doc) {
+    const counts = new Map();
+    let best = '  ';
+    let most = 0;
+    // A part's own indentation: after the line break before it; a part first on the page's first
+    // line, the whitespace before it; else (on its parent's line, or added) not known.
+    const own = (c, top) => {
+      if (typeof c.leading !== 'string') return null;
+      const at = c.leading.lastIndexOf('\n');
+      if (at >= 0) return c.leading.slice(at + 1);
+      return top && c.origIndex === 0 ? c.leading : null;
+    };
+    const walk = (parent, indent, top) => {
+      for (const c of parent.children) {
+        if (c.type === 'text') continue;
+        const at = own(c, top);
+        if (indent !== null && at !== null && at.length > indent.length && at.startsWith(indent)) {
+          const step = at.slice(indent.length);
+          const n = (counts.get(step) ?? 0) + 1;
+          counts.set(step, n);
+          if (n > most) {
+            most = n;
+            best = step;
+          }
+        }
+        if (c.type !== 'comment' && components.get(c.type)?.kind === 'container') walk(c, at, false);
+      }
+    };
+    walk(doc, '', true);
+    return best;
+  }
+
   function serialize(doc) {
     const src = doc.source;
     if (typeof src !== 'string') return serializeCanonical(doc);
     const nl = doc.newline;
+    let step;
+    // Read once, when a part needs it: a new part, or the first part put in an empty container.
+    const stepNow = () => (step === undefined ? (step = stepOf(doc)) : step);
 
     function children(parent, indent) {
       const isDoc = parent.type === 'document';
@@ -511,9 +555,9 @@ export function createSourceFormat(schema) {
         if (isDoc && i === 0 && c.origIndex !== 0) {
           lead = '';
         } else if (typeof lead !== 'string' || (isDoc && i > 0 && lead === '' && c.origIndex === 0)) {
-          lead = leadingFor(parent, i, indent, nl, firstBreak);
+          lead = leadingFor(parent, i, indent, nl, firstBreak, isDoc ? '' : stepNow());
         }
-        out += lead + node(c, indentOf(lead, isDoc ? '' : indent + '  '));
+        out += lead + node(c, indentOf(lead, null) ?? (isDoc ? '' : indent + stepNow()));
       });
       return out;
     }
@@ -524,7 +568,7 @@ export function createSourceFormat(schema) {
     }
 
     function node(n, indent) {
-      if (!n.span) return canonicalNode(n, indent, nl);
+      if (!n.span) return canonicalNode(n, indent, nl, stepNow());
       if (!n.dirty && !n.childrenDirty && !n.contentDirty) return src.slice(n.span[0], n.span[1]);
       const kind = components.get(n.type).kind;
       if (kind === 'void' || kind === 'inline-void') return openTag(n, true);

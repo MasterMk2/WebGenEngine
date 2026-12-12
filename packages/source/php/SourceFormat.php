@@ -742,7 +742,9 @@ final class SourceFormat
         return $out;
     }
 
-    private function canonicalNode(Node $node, string $indent, string $nl): string
+    // $step is what each level adds to the indentation: two spaces in the canonical form (§7), the
+    // file's own step for a new part in a file that was read (§8, stepOf).
+    private function canonicalNode(Node $node, string $indent, string $nl, string $step = '  '): string
     {
         if ($node->type === 'comment') {
             return '<!--' . str_replace("\n", $nl, $node->value) . '-->';
@@ -758,10 +760,10 @@ final class SourceFormat
             return self::openTag($node, true);
         }
         if ($kind === 'container') {
-            $inner = $indent . '  ';
+            $inner = $indent . $step;
             $s = self::openTag($node, false);
             foreach ($node->children as $c) {
-                $s .= $nl . $inner . $this->canonicalNode($c, $inner, $nl);
+                $s .= $nl . $inner . $this->canonicalNode($c, $inner, $nl, $step);
             }
             return $s . $nl . $indent . '</' . $node->type . '>';
         }
@@ -783,9 +785,10 @@ final class SourceFormat
     }
 
     // Leading whitespace for a child that has none of its own (inserted or moved): a neighbour's,
-    // else the first sibling's that has a line break. $firstBreak finds that sibling once for all
-    // the children of a parent, so a parent with many new children is written in linear time.
-    private static function leadingFor(Node $parent, int $i, string $parentIndent, string $nl, \Closure $firstBreak): string
+    // else the first sibling's that has a line break, else a line one $step in from its parent (the
+    // first part in an empty container). $firstBreak finds that sibling once for all the children of
+    // a parent, so a parent with many new children is written in linear time.
+    private static function leadingFor(Node $parent, int $i, string $parentIndent, string $nl, \Closure $firstBreak, \Closure $step): string
     {
         $isDoc = $parent->type === 'document';
         if ($isDoc && $i === 0) {
@@ -797,13 +800,62 @@ final class SourceFormat
                 return $c->leading;
             }
         }
-        return $nl . ($isDoc ? '' : $parentIndent . '  ');
+        return $nl . ($isDoc ? '' : $parentIndent . $step());
     }
 
-    private static function indentOf(string $lead, string $fallback): string
+    private static function indentOf(string $lead): ?string
     {
         $i = strrpos($lead, "\n");
-        return $i === false ? $fallback : substr($lead, $i + 1);
+        return $i === false ? null : substr($lead, $i + 1);
+    }
+
+    /**
+     * The step the file indents each level by (§8): what a container's children add to its own
+     * indentation, in each pair of a container and a child the source has on a line of its own; the
+     * step most pairs have, the first seen on a tie. Two spaces where nothing nested tells (§7). Only
+     * whitespace read from the source counts: a part added or moved has none of its own. As
+     * source-format.mjs stepOf, to the byte.
+     */
+    private function stepOf(Document $doc): string
+    {
+        $counts = [];
+        $best = '  ';
+        $most = 0;
+        $walk = function (Node $parent, ?string $indent, bool $top) use (&$walk, &$counts, &$best, &$most): void {
+            foreach ($parent->children as $c) {
+                if ($c->type === 'text') {
+                    continue;
+                }
+                $at = self::ownIndent($c, $top);
+                if ($indent !== null && $at !== null && strlen($at) > strlen($indent) && str_starts_with($at, $indent)) {
+                    $step = substr($at, strlen($indent));
+                    $counts[$step] = ($counts[$step] ?? 0) + 1;
+                    if ($counts[$step] > $most) {
+                        $most = $counts[$step];
+                        $best = $step;
+                    }
+                }
+                if ($c->type !== 'comment' && $this->kind($c->type) === 'container') {
+                    $walk($c, $at, false);
+                }
+            }
+        };
+        $walk($doc, '', true);
+        return $best;
+    }
+
+    // A part's own indentation: after the line break before it; a part first on the page's first line,
+    // the whitespace before it; else (on its parent's line, or added) not known.
+    private static function ownIndent(Node $c, bool $top): ?string
+    {
+        if ($c->leading === null) {
+            return null;
+        }
+        $at = strrpos($c->leading, "\n");
+        if ($at !== false) {
+            return substr($c->leading, $at + 1);
+        }
+        return $top && $c->origIndex === 0 ? $c->leading : null;
     }
 
     public function serialize(Document $doc): string
@@ -811,14 +863,20 @@ final class SourceFormat
         if (!$doc->childrenDirty) {
             return $doc->source;
         }
-        $body = $this->serializeChildren($doc, $doc, '');
+        // Read once, when a part needs it: a new part, or the first part put in an empty container.
+        $known = null;
+        $step = function () use ($doc, &$known): string {
+            return $known ??= $this->stepOf($doc);
+        };
+        $body = $this->serializeChildren($doc, $doc, '', $step);
         if (count($doc->children) > 0 && $doc->origCount === 0) {
             return $body . $doc->newline;
         }
         return $body . ($doc->innerTrailing ?? '');
     }
 
-    private function serializeChildren(Document $doc, Node $parent, string $indent): string
+    // $step gives the file's step (stepOf), read once by serialize when first needed.
+    private function serializeChildren(Document $doc, Node $parent, string $indent, \Closure $step): string
     {
         $isDoc = $parent->type === 'document';
         $first = false;
@@ -840,19 +898,19 @@ final class SourceFormat
             if ($isDoc && $i === 0 && $c->origIndex !== 0) {
                 $lead = '';
             } elseif ($lead === null || ($isDoc && $i > 0 && $lead === '' && $c->origIndex === 0)) {
-                $lead = self::leadingFor($parent, $i, $indent, $doc->newline, $firstBreak);
+                $lead = self::leadingFor($parent, $i, $indent, $doc->newline, $firstBreak, $isDoc ? static fn (): string => '' : $step);
             }
-            $out .= $lead . $this->serializeNode($doc, $c, self::indentOf($lead, $isDoc ? '' : $indent . '  '));
+            $out .= $lead . $this->serializeNode($doc, $c, self::indentOf($lead) ?? ($isDoc ? '' : $indent . $step()), $step);
         }
         return $out;
     }
 
-    private function serializeNode(Document $doc, Node $n, string $indent): string
+    private function serializeNode(Document $doc, Node $n, string $indent, \Closure $step): string
     {
         $src = $doc->source;
         $nl = $doc->newline;
         if ($n->span === null) {
-            return $this->canonicalNode($n, $indent, $nl);
+            return $this->canonicalNode($n, $indent, $nl, $step());
         }
         if (!$n->dirty && !$n->childrenDirty && !$n->contentDirty) {
             return substr($src, $n->span[0], $n->span[1] - $n->span[0]);
@@ -872,7 +930,7 @@ final class SourceFormat
                 $inner = '';
             } else {
                 $trailing = $n->origCount === 0 || $n->innerTrailing === null ? $nl . $indent : $n->innerTrailing;
-                $inner = $this->serializeChildren($doc, $n, $indent) . $trailing;
+                $inner = $this->serializeChildren($doc, $n, $indent, $step) . $trailing;
             }
         } elseif ($kind === 'raw') {
             $inner = $n->contentDirty ? str_replace("\n", $nl, $n->raw) : substr($src, $n->openEnd, $n->closeStart - $n->openEnd);
