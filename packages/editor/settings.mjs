@@ -92,7 +92,8 @@ function pictureField(key, label, hint, readOnly) {
   };
   choose.addEventListener('click', () => file.click());
   pick?.addEventListener('click', async () => {
-    const chosen = await mediaUi.chooseMedia({ kind: 'image', target: 'setting', current: draft[key] ?? '', maxSide: MAX_SIDES[key], opener: pick });
+    // The site's icon and share picture are shared, so never a WebP (media.md §10.2 の 3).
+    const chosen = await mediaUi.chooseMedia({ kind: 'image', target: 'setting', current: draft[key] ?? '', maxSide: MAX_SIDES[key], opener: pick, share: true });
     if (!chosen) return;
     fieldNote(null, note, null);
     note.textContent = '「保存」を押すと、この画像に変更されます。';
@@ -114,7 +115,7 @@ function pictureField(key, label, hint, readOnly) {
     note.textContent = '画像をアップロードしています…';
     let blob;
     try {
-      blob = await imageForUpload(picked, MAX_SIDES[key]);
+      blob = await imageForUpload(picked, MAX_SIDES[key], { webp: false });
     } catch {
       fieldNote(null, note, 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。');
       return;
@@ -126,7 +127,7 @@ function pictureField(key, label, hint, readOnly) {
     const res = await call('/media', { data: await base64Of(blob), name: uploadName(picked) });
     const value = res.ok === true ? mediaSetting(res.src) : null;
     if (value === null) {
-      const why = { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。', 'too-large': '画像が大きすぎます（2.5MB まで）。' }[res.reason];
+      const why = { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。', 'too-large': '画像が大きすぎます（2.5MB まで）。', 'too-many-pixels': '画像の縦横が大きすぎます（4,000 万画素、1 辺 20,000px まで）。小さくしてから選んでください。' }[res.reason];
       fieldNote(null, note, said(res, why ?? '画像をアップロードできませんでした。もう一度選択してください。'));
       return;
     }

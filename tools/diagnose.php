@@ -773,21 +773,23 @@ function wge_check_extensions(&$rows)
     }
 }
 
+// GD and Imagick, said only (docs/design/media.md §10.2 の 6): WebGenEngine makes pictures smaller and
+// WebP in the browser before they are sent, and never reads their pixels on the server, so neither is
+// needed and none of these rows is a warning.
 function wge_check_images(&$rows)
 {
     $g = '画像';
+    $unused = 'WebGenEngine はサーバーで画像を処理しないため、無くても困らない（画像はブラウザで縮めて WebP・JPEG・PNG にしてから送る）';
     if (function_exists('gd_info')) {
         $info = gd_info();
-        wge_add($rows, $g, 'GD', 'ok', isset($info['GD Version']) ? $info['GD Version'] : 'あり');
+        wge_add($rows, $g, 'GD', 'info', isset($info['GD Version']) ? $info['GD Version'] : 'あり', $unused);
         $formats = array();
         foreach (array('JPEG' => 'imagejpeg', 'PNG' => 'imagepng', 'WebP' => 'imagewebp', 'AVIF' => 'imageavif') as $name => $fn) {
             $formats[$name] = wge_gd_can_encode($fn);
         }
-        $modern = $formats['WebP'] && $formats['AVIF'];
-        wge_add($rows, $g, 'GD で書き出せる形式', $formats['WebP'] ? ($modern ? 'ok' : 'info') : 'warn', wge_format_flags($formats),
-            $modern ? '' : '書き出せない形式は、管理画面（ブラウザ）側で変換する案で補う');
+        wge_add($rows, $g, 'GD で書き出せる形式', 'info', wge_format_flags($formats));
     } else {
-        wge_add($rows, $g, 'GD', 'warn', 'なし', '画像の縮小や変換は、Imagick か管理画面（ブラウザ）側の変換で補う');
+        wge_add($rows, $g, 'GD', 'info', 'なし', $unused);
     }
 
     if (class_exists('Imagick')) {
