@@ -150,6 +150,9 @@ final class Standalone
         // The lines outside a .htaccess's block of WebGenEngine's, accepted as they are now (§4.8 of
         // security-status.md): the same confirming of who one is.
         ['POST', '#^/api/security/htaccess/accept$#D', 'admin'],
+        // The look that the published site refuses scripts (security-status.md §3.2): its two files put
+        // and taken away. Not weighty (fixed, harmless files of its own): no confirming again.
+        ['POST', '#^/api/security/site-probe(?:/done)?$#D', 'admin'],
         // One's own e-mail address and the notices one takes (mail.md §12): "edit", which every role
         // has, so not before the second step where it is required; how this server sends, for admins.
         ['GET', '#^/api/notices$#D', 'edit'],
@@ -732,7 +735,8 @@ final class Standalone
             if ($this->security === null) {
                 return self::json(404, ['ok' => false, 'reason' => 'not-found']);
             }
-            if ($method === 'POST' && !$this->accounts->identityConfirmed((string) $token)) {
+            // (The look at the site's scripts is not weighty: its own two harmless files, put and taken away.)
+            if ($method === 'POST' && !str_starts_with($target, '/api/security/site-probe') && !$this->accounts->identityConfirmed((string) $token)) {
                 return self::failed('reauth', 403);
             }
             [$status, $reply] = $this->security->handle($method, $target, $body, (string) $account['name']);

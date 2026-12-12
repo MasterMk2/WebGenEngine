@@ -32,6 +32,14 @@ final class Security
     public const SUMMARY_FRESH_MS = 3_600_000;
     /** Cron checks the files once in this long. */
     public const CRON_EVERY_MS = 86_400_000;
+    /**
+     * The look that the published site's folder refuses scripts (§3.2): how long its two files may
+     * stay before the next report or cron's step takes them away (the screen takes them away at once),
+     * the note of their name in the data folder, and the picture (a GIF of one dot) both answer.
+     */
+    public const SITE_PROBE_MS = 120_000;
+    private const SITE_PROBE = 'site-probe.json';
+    private const DOT_GIF = 'R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==';
     /** Findings and names listed in an answer, at most. */
     public const SHOW_FINDINGS = 50;
     public const SHOW_NAMES = 5;
@@ -78,6 +86,14 @@ final class Security
         }
         if ($method === 'GET' && $target === '/api/security/summary') {
             return [200, ['ok' => true] + $this->summary()];
+        }
+        // The look that the published site refuses scripts (§3.2): its two files put in the site's
+        // folder, then taken away once the screen has looked.
+        if ($method === 'POST' && $target === '/api/security/site-probe') {
+            return $this->siteProbe();
+        }
+        if ($method === 'POST' && $target === '/api/security/site-probe/done') {
+            return [200, ['ok' => true, 'removed' => $this->sweepSiteProbe(true)]];
         }
         if ($method !== 'POST' || $this->integrity === null || !$this->integrity->hasList()) {
             return [404, ['ok' => false, 'reason' => $method === 'POST' ? 'no-list' : 'not-found']];
@@ -126,6 +142,9 @@ final class Security
      */
     public function report(): array
     {
+        // A look at the site's scripts left behind (the screen closed before it ended), first: never
+        // found by the files' check below as a script of someone else's.
+        self::guarded(fn (): array => ['removed' => $this->sweepSiteProbe(false)], []);
         $items = $this->items(fn (): ?array => $this->integrity?->check('screen'));
         foreach ($items as &$item) {
             if ($item['id'] === 'files' && $item['state'] === 'checked' && $this->integrity !== null) {
@@ -133,7 +152,7 @@ final class Security
             }
         }
         unset($item);
-        return ['now' => ($this->now)(), 'items' => $items, 'probes' => self::guarded(fn (): array => $this->probes(), [])];
+        return ['now' => ($this->now)(), 'items' => $items, 'probes' => self::guarded(fn (): array => $this->probes(), []), 'siteProbe' => $this->siteProbeOpen()];
     }
 
     /**
@@ -159,6 +178,8 @@ final class Security
      */
     public function cronStep(): array
     {
+        // A look at the site's scripts left behind (§3.2), taken away whatever else is done.
+        self::guarded(fn (): array => ['removed' => $this->sweepSiteProbe(false)], []);
         try {
             if ($this->integrity === null || $this->integrity->checkedWithin(self::CRON_EVERY_MS)) {
                 return [];
@@ -556,6 +577,82 @@ final class Security
      *
      * @return list<string>
      */
+    /**
+     * Whether the screen can look that the published site's folder refuses scripts (§3.2): the
+     * site's folder there and writable, its address http(s), and a data folder for the note.
+     */
+    private function siteProbeOpen(): bool
+    {
+        $dir = $this->setup['siteDir'] ?? null;
+        $url = $this->setup['siteUrl'] ?? null;
+        $data = $this->setup['data'] ?? null;
+        return is_string($dir) && $dir !== '' && is_dir($dir) && is_writable($dir) && is_string($data) && is_dir($data)
+            && is_string($url) && preg_match('#^https?://[^/?\#]+#i', $url) === 1;
+    }
+
+    /**
+     * POST /api/security/site-probe: a picture (a GIF of one dot) and a script beside it, put in the
+     * published site's folder by an unguessable name (wge-check-<16 hex>), and their addresses. The
+     * script, run, answers the same picture and nothing else: it reads no input, names nothing of the
+     * server's, and does nothing if it is left. The name is noted first (so that it is taken away
+     * however this ends); one look at a time (one before taken away).
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private function siteProbe(): array
+    {
+        if (!$this->siteProbeOpen()) {
+            return [404, ['ok' => false, 'reason' => 'no-site']];
+        }
+        $this->sweepSiteProbe(true);
+        $dir = rtrim((string) $this->setup['siteDir'], '/');
+        $name = 'wge-check-' . bin2hex(random_bytes(8));
+        $note = $this->setup['data'] . '/' . self::SITE_PROBE;
+        $script = "<?php\n// WebGenEngine's look that scripts do not run in the published site's folder (docs/design/security-status.md §3.2),\n// taken away at once. Run, it answers a picture of one dot and nothing else.\nheader('Content-Type: image/gif');\nheader('Cache-Control: no-store');\necho base64_decode('" . self::DOT_GIF . "');\n";
+        $put = @file_put_contents($note, json_encode(['name' => $name, 'at' => ($this->now)()]), LOCK_EX) !== false
+            && @file_put_contents("{$dir}/{$name}.gif", base64_decode(self::DOT_GIF)) !== false
+            && @file_put_contents("{$dir}/{$name}.php", $script) !== false;
+        if (!$put) {
+            $this->sweepSiteProbe(true);
+            return [500, ['ok' => false, 'reason' => 'not-written']];
+        }
+        $base = rtrim((string) $this->setup['siteUrl'], '/') . '/';
+        return [200, ['ok' => true, 'image' => "{$base}{$name}.gif", 'script' => "{$base}{$name}.php", 'seconds' => intdiv(self::SITE_PROBE_MS, 1000)]];
+    }
+
+    /**
+     * Takes the look's two files away (only those its note names, only plain files) and the note:
+     * at once ($now), or once they have stayed SITE_PROBE_MS. Answers how many files went.
+     */
+    private function sweepSiteProbe(bool $now): int
+    {
+        $data = $this->setup['data'] ?? null;
+        if (!is_string($data) || !is_file($data . '/' . self::SITE_PROBE)) {
+            return 0;
+        }
+        $note = json_decode((string) @file_get_contents($data . '/' . self::SITE_PROBE), true);
+        $name = is_array($note) ? ($note['name'] ?? null) : null;
+        if (!$now && is_array($note) && ($this->now)() - (int) ($note['at'] ?? 0) < self::SITE_PROBE_MS) {
+            return 0;
+        }
+        $gone = 0;
+        $left = 0;
+        $dir = $this->setup['siteDir'] ?? null;
+        if (is_string($name) && preg_match('/^wge-check-[0-9a-f]{16}$/D', $name) === 1 && is_string($dir)) {
+            foreach (['gif', 'php'] as $ext) {
+                $file = rtrim($dir, '/') . "/{$name}.{$ext}";
+                if (is_file($file) && !is_link($file)) {
+                    @unlink($file) ? $gone++ : $left++;
+                }
+            }
+        }
+        // The note stays while a file of the look could not be taken away (tried again next time).
+        if ($left === 0) {
+            @unlink($data . '/' . self::SITE_PROBE);
+        }
+        return $gone;
+    }
+
     private function probes(): array
     {
         $root = realpath((string) ($this->setup['documentRoot'] ?? ''));
