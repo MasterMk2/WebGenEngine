@@ -30,6 +30,9 @@
 //                      (default: none; always encrypted, the certificate always checked; mail.md §16)
 //   secondFactor       "required" (default): everyone signs in with a code from an authenticator app
 //                      too, and sets it up first; "optional": each person decides (§10)
+//   trustedProxies     the fronts (a cache, a load balancer) whose X-Forwarded-For says where a request
+//                      comes from, for the limit on sign-ins by source: addresses and CIDRs, such as
+//                      ['198.51.100.0/24'] (default: none; only REMOTE_ADDR is read; standalone.md §4.4.1)
 //   data               folder of the data (default: WGE_HOME/data)
 //   timeZone           the site's time zone for publishing at a set time (default: Asia/Tokyo;
 //                      docs/design/operations.md)
@@ -70,6 +73,7 @@
 //   WGE_TIME_ZONE   as timeZone above
 //   WGE_BACKUPS     0 as backups: false above
 //   WGE_SECOND_FACTOR  required (default) or optional, as secondFactor above
+//   WGE_TRUSTED_PROXIES  as trustedProxies above, separated by commas
 //   WGE_MAIL_FROM   as mailFrom above
 //   WGE_SMTP_FILE   a PHP file that returns smtp above (the password is never an environment variable)
 //
@@ -299,6 +303,13 @@ $secondFactor = $setting('secondFactor', 'WGE_SECOND_FACTOR') ?: 'required';
 if (!in_array($secondFactor, ['required', 'optional'], true)) {
     return $refuse('secondFactor (WGE_SECOND_FACTOR) must be "required" or "optional"');
 }
+// The fronts trusted to say where a request comes from (X-Forwarded-For), for the limit on sign-ins
+// by source (standalone.md §4.4.1): none unless the operator names them.
+$proxies = $home !== null ? ($file['trustedProxies'] ?? []) : (string) getenv('WGE_TRUSTED_PROXIES');
+$proxies = is_string($proxies) || is_array($proxies) ? Accounts::proxies($proxies) : null;
+if ($proxies === null) {
+    return $refuse('trustedProxies (WGE_TRUSTED_PROXIES) must be addresses or CIDRs, such as 198.51.100.0/24');
+}
 $skip = array_values(array_unique(array_filter([$kit, $home, $data, $home !== null && isset($_SERVER['SCRIPT_FILENAME']) ? dirname((string) $_SERVER['SCRIPT_FILENAME']) : null])));
 // The site in the editor's own public folder would put the site's .htaccess block in place of the
 // editor's, and index.php would be refused from then on (§8.1): the site needs a folder of its own.
@@ -381,7 +392,8 @@ try {
     }
     return true;
 }
-$accounts = new Accounts($db);
+// Sign-ins counted by where they come from too (standalone.md §4.4.1): '' on the command line.
+$accounts = new Accounts($db, source: $cli ? '' : Accounts::sourceOf($_SERVER, $proxies));
 
 // The self-check's own database filled from the backup's rows (--rows; Updates::fillCheck), before
 // anything reads it: rows it cannot read back or does not know fail the version; the server
