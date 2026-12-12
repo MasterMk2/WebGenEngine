@@ -30,7 +30,7 @@
 |---|---|---|---|
 | `GET /api/pages` | — | 200。`pages`（id・title・date・published・savedAt。日付の新しい順） | — |
 | `POST /api/pages/{id}/load` | `initialSource`、`meta`（任意。`title`・`date`） | 200。`meta` も返す | 422（`invalid-title`・`invalid-date`） |
-| `POST /api/pages/{id}/meta` | `title`、`date`、`description`（任意。無ければ今のまま）、`featured`（任意。記事のアイキャッチ画像のファイル名、空で削除、無ければ今のまま。§15） | 200 | 404（読み込まれていない）、422（`invalid-title`・`invalid-date`・`invalid-description`・`invalid-featured`） |
+| `POST /api/pages/{id}/meta` | `title`、`date`、`description`（任意。無ければ今のまま）、`featured`（任意。記事のアイキャッチ画像のファイル名、空で削除、無ければ今のまま。§15）、`seoTitle`・`noindex`（任意。検索結果のタイトル（空で削除）と「検索エンジンに表示しない」（真偽）。無ければ今のまま。wp-import.md §12.9） | 200 | 404（読み込まれていない）、422（`invalid-title`・`invalid-date`・`invalid-description`・`invalid-featured`・`invalid-seo-title`・`invalid-noindex`） |
 | `POST /api/media` | `data`（base64）、`kind`（`image` か `document`。無ければ `image`） | 200。`src`、画像で読めれば `width`・`height` | 413 `too-large`、415 `not-image`（画像）・`not-pdf`（`document`）、400 |
 | `GET /api/ping` | — | ブログなら `blog: true`・`blogTitle` も返す | — |
 | `POST /api/pages/{id}/delete` | `{}` | 200。`deletedAt`（ミリ秒） | 409 `published`（公開中）・`top`、404 `not-loaded`・`deleted` |
@@ -285,3 +285,10 @@
 - MySQL・MariaDB の実物での列の追加（試験は SQLite と表の目録の文）
 - エディションをまたぐ写しで、記事のアイキャッチ画像は写さない（`EditionCopy` は記事の情報を写さないため。前から）。エディションの切り替えで列が運ばれることは試験していない（列を写すコードを読んだだけ）
 - カテゴリー・タグのページの一覧の画像（目次と同じ `contentsImage` を通るが、試験はしていない）
+
+## 16. ページの言語と矢印（2026-12-12、推奨で決定。rendering.md §7.22.6）
+
+- ブログのページ（目次・ページ送りの先・カテゴリーとタグのページ・記事・レイアウトの箱）の `<html lang>` と決まった言葉は、サイトの主の言語にする（`Blog::withLang`、`Api::blogLang`）。言葉は日本語と英語の 2 つ（`Blog::WORDS`）。英語の日付は `November 20, 2026`。主の言語が日本語のサイトと、ブログだけの形は前と同じ
+- 戻るリンク・前後の記事・一覧のページ送りの矢印（‹ ›）は、`aria-hidden="true"` の箱に入れ、リンクの名前に入れない。空白は矢印の側に切れない空白で入れる（戻るリンクは flex の箱で、ふつうの空白は消えるため）
+- 確かめたこと：`test.php` の部 32（英語が主のサイトの目次・記事・カテゴリーのページ）、矢印の書き方（`test.php`・`test-taxonomy.php`）。使い捨ての単独の形で、英語が主のサイトのブログを Playwright で開き、`lang="en"`、日本語の決まった言葉 0、アクセシビリティツリーの名前に矢印 0
+- 確かめていないこと：英語の言葉は担当の訳で、英語の読み手は見ていない。フィード（`feed.xml`）には言語の印を書いていない（前から）

@@ -50,10 +50,11 @@ WGE のアカウントの代わりに、外の発行元（OpenID Provider）の�
 
 クライアントの秘密は `settings.php` に書かず、別のファイルに置く。`settings.php` が漏れても秘密は漏れず、秘密だけを入れ替えられ、Docker の secrets などの置き方にも合う。
 
-- `SecretFile::read(string $path, string $setting, ?string &$problem = null): ?string` … 絶対パス・通常のファイル（リンクは先をたどる）・読める・空でない・4096 バイトまで・1 行（末尾の改行 1 つだけ外す）・制御文字なし。合わなければ理由を返し、値はどこにも出さない
-- 設定の鍵の名前は「<秘密の名前>File」にそろえる。SMTP のパスワードをファイルから読む作り（別の作業。mail.md §16）も、この読み手と鍵の名前の形を使う
+- **SMTP の `passwordFile`（mail.md §16.5、#257）と同じ読み手を使う。** #257 は読み手を `Smtp` の中に持っていたので、それを `SecretFile::read`（絶対パス・ファイルであること・4096 バイトまで・4097 バイト目より先を読まない・公開サイトのフォルダの中は断る・BOM と末尾の改行 1 つを落とす・空は断る）と `SecretFile::inside` に移し、`Smtp` も `ExternalLogin` もそれを呼ぶ。断る理由の文は設定の名前を入れて作り、SMTP のものは #257 と 1 文字も変わらない（`test-mail.php` がそのまま通る）
+- 中身の決まりは呼ぶ側：クライアントの秘密は 1 行・UTF-8・制御文字なし・1024 バイトまで（`SecretFile::oneLine`）。SMTP のパスワードは今までどおり 512 バイトまで
+- 設定の鍵の名前は「<秘密の名前>File」にそろえた（`passwordFile`・`clientSecretFile`）
 - 読むのは起動のたび（`settings.php` と同じ）。値は `ExternalLogin` が持つだけで、答え・ログ・例外に出さない（`#[\SensitiveParameter]`、`__debugInfo` で伏せる）
-- 秘密のファイルは WGE のフォルダ（`settings.php` の隣）か、その外に置く。公開フォルダには置かない（README と運営の手引きに書く）
+- 秘密のファイルは WGE のフォルダの外（Docker の secrets のように読み取り専用で付ける）に置く。公開サイトのフォルダの中は起動しない
 
 ## 3. 道（standalone.md §3 の表に足す）
 

@@ -221,22 +221,31 @@ file_put_contents($secretFile, "s3cret:with&odd=chars\n");
 
 // ------------------------------------------------- part 1: the secret read from a file (SecretFile, §2.1)
 
-$read = static function (string $text) use ($tmp): array {
+// Read as smtp's passwordFile is (SecretFile; test-mail.php checks the reader itself, mail.md §16.5):
+// here through externalLogin's settings, as the operator meets it, the site's folder refused.
+$base = ['issuer' => 'https://id.example.org', 'clientId' => 'wge'];
+$read = static function (string $text) use ($tmp, $base): array|string|null {
     $f = $tmp . '/secret-' . bin2hex(random_bytes(4));
     file_put_contents($f, $text);
-    $v = SecretFile::read($f, 'x.secretFile', $why);
-    return [$v, $why];
+    return ExternalLogin::settings($base + ['clientSecretFile' => $f], true, [$tmp . '/site']);
 };
-check($read("abc\n")[0] === 'abc' && $read("abc\r\n")[0] === 'abc' && $read('abc')[0] === 'abc', 'one line, its one newline at the end taken off (CRLF too)');
-foreach (["abc\ndef\n" => 'two lines', "\n" => 'nothing', '' => 'an empty file', "abc\n\n" => 'two newlines at the end', "a\x01b" => 'a control character', "a\tb" => 'a tab', "\xff\xfe" => 'not UTF-8', str_repeat('a', 4097) => 'more than 4096 bytes'] as $text => $what) {
-    [$v, $why] = $read((string) $text);
-    check($v === null && is_string($why) && str_starts_with($why, 'x.secretFile') && !str_contains($why, 'abc'), "a secret file of {$what} is refused, its value never in the reason");
+check(($read("abc\n")['secret'] ?? null) === 'abc' && ($read("abc\r\n")['secret'] ?? null) === 'abc' && ($read('abc')['secret'] ?? null) === 'abc' && ($read("\xEF\xBB\xBFabc\r\n")['secret'] ?? null) === 'abc', 'the client\'s secret: one line, its one line end (and a BOM) taken off');
+foreach (["abc\ndef\n" => 'two lines', "\n" => 'nothing', '' => 'an empty file', "abc\n\n" => 'two line ends at its end', "a\x01b" => 'a control character', "a\tb" => 'a tab', "\xff\xfeabc" => 'not UTF-8', str_repeat('a', 1025) => 'more than 1024 bytes', str_repeat('a', 5000) => 'more than a file of a secret'] as $text => $what) {
+    $why = $read((string) $text);
+    check(is_string($why) && str_starts_with($why, 'externalLogin: clientSecretFile') && !str_contains($why, 'abc') && !str_contains($why, 'aaaa'), "a secret file of {$what} is refused, its value never in the reason ({$why})");
 }
-check(SecretFile::read('relative/secret', 'x', $why) === null && str_contains((string) $why, 'absolute'), 'a relative path is refused');
-check(SecretFile::read($tmp . '/no-such-file', 'x', $why) === null && SecretFile::read($tmp, 'x', $why2) === null, 'no file, or a folder, is refused');
+foreach (['relative/secret' => 'a relative path', $tmp . '/no-such-file' => 'no file', $tmp => 'a folder'] as $path => $what) {
+    $why = ExternalLogin::settings($base + ['clientSecretFile' => $path], true);
+    check(is_string($why) && str_starts_with($why, 'externalLogin: clientSecretFile'), "{$what} is refused ({$why})");
+}
+file_put_contents($tmp . '/site/secret', "abc\n");
+$why = ExternalLogin::settings($base + ['clientSecretFile' => $tmp . '/site/secret'], true, [$tmp . '/site']);
+check(is_string($why) && str_contains($why, 'inside the site\'s folder'), 'a secret in the site\'s folder (served as it is) is refused');
+unlink($tmp . '/site/secret');
 if (function_exists('symlink') && @symlink($secretFile, $tmp . '/secret-link')) {
-    check(SecretFile::read($tmp . '/secret-link', 'x') === 's3cret:with&odd=chars', 'a link is followed (a container\'s secrets)');
+    check((ExternalLogin::settings($base + ['clientSecretFile' => $tmp . '/secret-link'], true)['secret'] ?? null) === 's3cret:with&odd=chars', 'a link is followed (a container\'s secrets)');
 }
+check(SecretFile::oneLine('abc', 3) && !SecretFile::oneLine('abcd', 3) && !SecretFile::oneLine('', 3), 'one line: within the bytes, not empty');
 
 // ------------------------------------------------- part 2: the settings (§2)
 

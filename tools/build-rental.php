@@ -103,13 +103,13 @@ $server = [...$server, 'Wxr.php', 'WpContent.php', 'PhpSerialized.php', 'WpData.
 // A block theme's header and footer made the site's drafts (docs/design/theme-import.md §11).
 $server[] = 'WpThemeParts.php';
 // The people's own e-mail notices (a sign-in from a new browser, requests to publish), and SMTP (mail.md §12–§16).
-$server = [...$server, 'Notices.php', 'Smtp.php'];
+$server = [...$server, 'Notices.php', 'Smtp.php', 'SecretFile.php'];
 // The notices sent once the answer is out (mail.md §22).
 $server[] = 'Outbox.php';
 // Signing in with a passkey (docs/design/passkey.md).
 $server[] = 'Passkeys.php';
-// Signing in with another provider's account, and secrets read from files of their own (docs/design/external-login.md).
-$server = [...$server, 'SecretFile.php', 'ExternalLogin.php'];
+// Signing in with another provider's account (docs/design/external-login.md).
+$server[] = 'ExternalLogin.php';
 // The site's source as a zip, taken out and put back (docs/design/site-export.md).
 $server = [...$server, 'Zip.php', 'SiteSource.php'];
 // A plugin as a zip, taken out and added from the screen (docs/design/nocode-plugins.md §4.3, §4.4).
@@ -235,7 +235,10 @@ return [
     //   'smtp' => ['host' => 'smtp.example.jp', 'port' => 587, 'security' => 'starttls',
     //              'user' => 'noreply@example.jp', 'password' => '…'],
     // 'security' is 'starttls' (port 587) or 'tls' (port 465): it is always encrypted, and the
-    // server's certificate always checked. The password stays in this file only.
+    // server's certificate always checked. The password stays in this file only; or, where this
+    // folder is copied elsewhere (a backup of the whole folder), in a file of its own outside it,
+    // named in place of 'password' (one line; never inside siteDir; mail.md §16.5):
+    //              'user' => 'noreply@example.jp', 'passwordFile' => '/path/outside/this/folder/smtp-password'],
     'smtp' => null,
     // Signing in with another provider's accounts (OpenID Connect; docs/design/external-login.md). Leave
     // it null for this site's own accounts only (they stay either way). The client's secret is not
@@ -372,6 +375,8 @@ WebGenEngine の更新は、配布元（GitHub のリリース）の署名を確
 
 メールは、このサーバーのメール送信機能（PHP の mail 関数）で送信します。届かないときは、settings.php の smtp に
 サーバー会社の SMTP サーバー（ホスト名・ポート・ユーザー名・パスワード）を書くと、そこから送信します（暗号化した接続だけ）。
+パスワードを settings.php に書きたくないとき（{$name} のフォルダごとバックアップするときなど）は、password の代わりに
+passwordFile にパスワードだけを書いたファイルの絶対パスを書きます（1 行。公開サイトのフォルダの中には置けません）。
 
 外部のアカウント（OpenID Connect の発行元）でログインさせるときは、settings.php の externalLogin に発行元とクライアントを書き、
 クライアントの秘密は公開フォルダの外の別のファイルに 1 行で置いて、そのファイルの絶対パスを clientSecretFile に書きます（docs/design/external-login.md）。

@@ -808,6 +808,8 @@ $made = [
 ];
 [$sd] = $post('/e/src/api/pages/info/draft', ['source' => "<Section>\n  <Heading level=\"1\">案内（書きかけ）</Heading>\n</Section>\n", 'baseRevision' => 0]);
 [$s6] = $post('/e/src/api/pages/draftonly/load', ['initialSource' => "<Text>まだ下書き</Text>\n", 'meta' => ['title' => '下書きだけ', 'path' => 'draft.html']]);
+[$s6b] = $post('/e/src/api/pages/draftonly/meta', ['title' => '下書きだけ', 'path' => 'draft.html', 'seoTitle' => '下書きだけ | 合成の祭', 'noindex' => true]);
+$s6 = $s6 === 200 && $s6b === 200 ? 200 : [$s6, $s6b];
 [$s7] = $post('/e/src/api/pages/old/load', ['initialSource' => "<Text>古い</Text>\n", 'meta' => ['title' => '古い', 'path' => 'old.html']]);
 [$s8] = $post('/e/src/api/pages/old/delete', []);
 [$s9] = $post('/e/src/api/pages/gone/load', ['initialSource' => "<Text>消す</Text>\n", 'meta' => ['title' => '消すページ', 'path' => 'gone.html']]);
@@ -913,6 +915,8 @@ check($entryIds === ['data-event-x', 'data-event-y'], 'its things of the type de
 check($status === 200 && ($loaded['draft']['source'] ?? null) === $infoLive && ($loaded['draft']['revision'] ?? null) === 0 && array_key_exists('published', $loaded) && $loaded['published'] === null, 'a page published there: the version published, as the draft (not the draft written since)');
 [, , $loaded] = $post('/e/cp1/api/pages/draftonly/load', ['initialSource' => '']);
 check(($loaded['draft']['source'] ?? null) === "<Text>まだ下書き</Text>\n", 'a page never published: its draft');
+// Its title for search results and "not shown in search engines" (wp-import.md §12.9) go with it.
+check(($loaded['meta']['seoTitle'] ?? null) === '下書きだけ | 合成の祭' && ($loaded['meta']['noindex'] ?? null) === true, 'a page\'s title for search results and noindex are copied: ' . json_encode($loaded['meta'] ?? null, JSON_UNESCAPED_UNICODE));
 [, , $versions] = $get('/e/cp1/api/pages/info/versions');
 check(($versions['versions'] ?? null) === [], 'no history comes with it');
 [, , $deleted] = $get('/e/cp1/api/deleted-pages');

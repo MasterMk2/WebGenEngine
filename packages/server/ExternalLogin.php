@@ -35,6 +35,8 @@ final class ExternalLogin
     /** The settings' keys (§2), the methods of signing an ID token may be checked with, and the defaults. */
     public const KEYS = ['issuer', 'clientId', 'clientSecretFile', 'label', 'idTokenAlg', 'scopes', 'requireAmr', 'maxAge', 'roleClaim', 'roles'];
     public const ALGS = ['ES256', 'RS256'];
+    /** A client's secret is one line of at most this many bytes (in its file, clientSecretFile). */
+    public const MAX_SECRET = 1024;
     public const DEFAULT_LABEL = '外部のアカウントでログイン';
     /**
      * The pages of the editor a sign-in comes back to: session.mjs's PAGES, the same expression (the
@@ -88,11 +90,13 @@ final class ExternalLogin
 
     /**
      * settings.php's externalLogin checked and made whole (§2), or why it cannot be used (words for the
-     * error log; never the secret). Null: not set. The secret is read from its file here.
+     * error log; never the secret). Null: not set. The secret is read from its file here, as smtp's
+     * passwordFile is (SecretFile), never from inside $served (the site's folder).
      *
+     * @param list<string> $served folders the web server hands out as they are (the site's)
      * @return array{config: array, secret: string}|string|null
      */
-    public static function settings(mixed $setting, bool $secondFactorRequired): array|string|null
+    public static function settings(mixed $setting, bool $secondFactorRequired, array $served = []): array|string|null
     {
         if ($setting === null) {
             return null;
@@ -112,13 +116,12 @@ final class ExternalLogin
         if (!is_string($client) || $client === '' || strlen($client) > 255 || preg_match('/[\x00-\x20\x7f]/', $client) === 1) {
             return 'externalLogin.clientId must be the client\'s name the provider gave (no spaces, 255 bytes at most)';
         }
-        $secretFile = $setting['clientSecretFile'] ?? null;
-        if (!is_string($secretFile)) {
-            return 'externalLogin.clientSecretFile must be the absolute path of the file that holds the client\'s secret (outside settings.php)';
+        $secret = SecretFile::read($setting['clientSecretFile'] ?? null, 'externalLogin: clientSecretFile', 'the client\'s secret', '/run/secrets/wge-oidc', $served, 'a client\'s secret', self::MAX_SECRET);
+        if (is_array($secret)) {
+            return $secret[0];
         }
-        $secret = SecretFile::read($secretFile, 'externalLogin.clientSecretFile', $problem);
-        if ($secret === null) {
-            return (string) $problem;
+        if (!SecretFile::oneLine($secret, self::MAX_SECRET)) {
+            return 'externalLogin: clientSecretFile must hold one line of at most ' . self::MAX_SECRET . ' bytes in UTF-8 (one line end at its end is taken off)';
         }
         $label = $setting['label'] ?? self::DEFAULT_LABEL;
         if (!is_string($label) || trim($label) === '' || mb_strlen($label) > 40 || !mb_check_encoding($label, 'UTF-8') || preg_match('/\p{C}/u', $label) === 1) {

@@ -10,6 +10,9 @@
   --wge-font-size-sm: 0.875rem;
   --wge-font-size-md: 1rem;
   --wge-font-size-lg: 1.25rem;
+  --wge-font-size-h1: 2.5rem;
+  --wge-font-size-h2: 1.75rem;
+  --wge-font-size-h3: 1.25rem;
   --wge-width-narrow: 40rem;
   --wge-width-normal: 64rem;
   --wge-width-wide: 80rem;
@@ -249,6 +252,8 @@ ol.wge-list > li::marker { font-variant-numeric: tabular-nums; }
    row tinted by its own text colour, so that the stripes read on a coloured section as well. */
 .wge-table-head-primary th[scope="col"] { background: var(--wge-color-primary); color: var(--wge-color-on-primary); }
 .wge-table-stripes-true tr:nth-child(even) > td { background: color-mix(in srgb, currentColor 6%, transparent); }
+/* A cell's column heading, shown in a stacked table on a narrow screen only (below; rendering.md §7.22). */
+.wge-table-label { display: none; }
 
 /* A menu of links (rendering.md §7.6): in a row that wraps on a computer, and in one row that
    scrolls sideways on a phone, so the page itself is not pushed down. The page one is on is marked
@@ -264,7 +269,7 @@ ol.wge-list > li::marker { font-variant-numeric: tabular-nums; }
 :is(.wge-surface-card, .wge-surface-notice, .wge-surface-accent) .wge-nav-link { color: var(--wge-color-text); }
 :is(.wge-surface-card, .wge-surface-notice, .wge-surface-accent) .wge-nav-link[aria-current="page"] { background: var(--wge-color-primary); color: var(--wge-color-on-primary); }
 @media (max-width: 40rem) {
-  .wge-nav { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .wge-nav { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: thin; }
 }
 /* A menu marked to fold on a narrow screen (Nav narrow="menu", rendering.md §7.13): below the theme's
    breakpoint it takes a line of its own and its links go one under the other, across it. With the
@@ -359,15 +364,21 @@ a.wge-logo-link:hover { border-color: var(--wge-color-primary); }
 /* The site's header and footer (site.md §5): set apart from the page by a line. */
 .wge-site-header { border-block-end: 1px solid var(--wge-color-border, var(--wge-color-subtle)); }
 .wge-site-footer { border-block-start: 1px solid var(--wge-color-border, var(--wge-color-subtle)); }
+/* The theme keeps the site's header at the top of the screen as the page scrolls (rendering.md §4.1);
+   a link within the page stops below it. */
+.wge-site-header { position: sticky; top: 0; z-index: 10; background: var(--wge-color-background); }
+html { scroll-padding-top: 5rem; }
 /* A link to the page's main part for keyboards (SkipLink, rendering.md §7.13): out of sight until it
    has the keyboard's place. */
 .wge-skip-link { position: absolute; inset-inline-start: var(--wge-space-sm); top: var(--wge-space-sm); z-index: 20; padding: var(--wge-space-sm) var(--wge-space-md); border: 2px solid var(--wge-color-primary); border-radius: var(--wge-radius); background: var(--wge-color-background); color: var(--wge-color-primary); font-weight: 700; transform: translateY(-300%); }
 .wge-skip-link:focus { transform: none; }
 
-/* Heading sizes that read well on a phone and on a computer (2026-11-24). */
-h1.wge-heading { font-size: clamp(1.375rem, 5.6vw, 1.875rem); }
-h2.wge-heading { font-size: clamp(1.1875rem, 5vw, 1.4375rem); }
-h3.wge-heading { font-size: 1.125rem; }
+/* Heading sizes that read well on a phone and on a computer (2026-11-24). The theme may set the first
+   three's size on a wide screen (fontSize.h1-h3, 2026-12-12, rendering.md §4.1); on a screen under
+   about 400px a heading is no larger than it was before, so that large text fits the screen. */
+h1.wge-heading { font-size: min(var(--wge-font-size-h1, 1.875rem), max(1.375rem, 5.6vw)); }
+h2.wge-heading { font-size: min(var(--wge-font-size-h2, 1.4375rem), max(1.1875rem, 5vw)); }
+h3.wge-heading { font-size: min(var(--wge-font-size-h3, 1.125rem), max(1.125rem, 4.8vw)); }
 /* The theme's fonts (design.md): every heading, the blog's and the lists' titles too, in the headings'
    font (the body's while the theme has none), and a heading or words set to one of them by name. */
 :where(h1, h2, h3, h4, h5, h6) { font-family: var(--wge-font-heading, var(--wge-font-body)); }
@@ -467,11 +478,25 @@ h3.wge-heading { font-size: 1.125rem; }
 
 @media (max-width: 40rem) {
   .wge-grid { grid-template-columns: minmax(0, 1fr); }
+  /* Below the breakpoint a header whose menu does not fold (no button of the bundled plugin
+     "nav-menu"), or that has a menu shown as a list there (Nav narrow="list"), is as tall as its
+     links, taller than the screen with large text: it is not kept at the top there, so that nothing
+     the keyboard reaches is hidden under it (WCAG 2.4.11, rendering.md §7.22). */
+  .wge-site-header:not(:has(.wge-nav-toggle)), .wge-site-header:has(.wge-nav-narrow-list) { position: static; }
+  html:not(:has(.wge-nav-toggle)), html:has(.wge-site-header .wge-nav-narrow-list) { scroll-padding-top: auto; }
+  /* A header kept there with its folding menu open is no taller than the screen: it stays at the top
+     as the menu opens and closes (not static: opened far down a page, the menu would go up with the
+     page's top), and the links under the screen's bottom are reached by scrolling it, which the
+     keyboard's place does (rendering.md §7.22.6). */
+  .wge-site-header:has(.wge-nav-toggle[aria-expanded="true"]) { max-height: 100vh; max-height: 100dvh; overflow-y: auto; }
   .wge-button-width-full-narrow { display: block; width: 100%; }
-  /* Below the theme's breakpoint a table marked so (narrow="stack") puts each row's cells one under
-     the other: a row's heading above its content, in a frame around the table. A table headed by its
-     columns makes each row a box of its own, its first cell (a time, a name) in the main colour, and
-     keeps the column headings for screen readers only. */
+  /* Below the theme's breakpoint a row's heading gives up its least width, so that the content beside
+     it stays wide enough to read with large text (rendering.md §7.22). A table marked so
+     (narrow="stack") puts each row's cells one under the other: a row's heading above its content, in a
+     frame around the table. A table headed by its columns makes each row a box of its own, its first
+     cell (a time, a name) in the main colour, each cell under its column's heading in small words (the
+     server writes them, hidden from screen readers), and keeps the heading row for screen readers only. */
+  .wge-table th[scope="row"] { min-width: 0; }
   .wge-table-narrow-stack, .wge-table-narrow-stack :is(thead, tbody, tr, th, td) { display: block; }
   .wge-table-narrow-stack { border: 1px solid var(--wge-color-border, var(--wge-color-subtle)); border-radius: var(--wge-radius); }
   .wge-table-narrow-stack tr { padding-block: var(--wge-space-sm); border-block-end: 1px solid var(--wge-color-border, var(--wge-color-subtle)); }
@@ -480,13 +505,14 @@ h3.wge-heading { font-size: 1.125rem; }
   /* A row's heading goes across too: the 30% of a table on a wide screen is as specific as this. */
   .wge-table-narrow-stack th[scope="row"] { width: auto; min-width: 0; color: var(--wge-color-primary); font-size: var(--wge-font-size-sm); }
   .wge-table-narrow-stack td:first-child { color: var(--wge-color-primary); font-weight: 700; }
+  .wge-table-narrow-stack .wge-table-label { display: block; color: var(--wge-color-primary); font-size: var(--wge-font-size-sm); font-weight: 400; }
   .wge-table-narrow-stack:has(th[scope="col"]) { border: 0; }
   .wge-table-narrow-stack > caption { display: block; margin-block-end: var(--wge-space-sm); border-block-end: 1px solid var(--wge-color-border, var(--wge-color-subtle)); border-radius: var(--wge-radius); }
   .wge-table-narrow-stack tr:has(> th[scope="col"]) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .wge-table-narrow-stack:has(th[scope="col"]) tr:has(> td) { margin-block-end: var(--wge-space-sm); border: 1px solid var(--wge-color-border, var(--wge-color-subtle)); border-inline-start: 4px solid var(--wge-color-primary); border-radius: var(--wge-radius); }
   .wge-table-narrow-stack.wge-table-stripes-true tr:nth-child(even) { background: color-mix(in srgb, currentColor 6%, transparent); }
   .wge-table-narrow-stack.wge-table-stripes-true tr:nth-child(even) > td { background: none; }
-  :is(.wge-bg-primary, .wge-bg-inverse) .wge-table-narrow-stack :is(th[scope="row"], td:first-child) { color: inherit; }
+  :is(.wge-bg-primary, .wge-bg-inverse) .wge-table-narrow-stack :is(th[scope="row"], td:first-child, .wge-table-label) { color: inherit; }
   :is(.wge-bg-primary, .wge-bg-inverse) .wge-table-narrow-stack:has(th[scope="col"]) tr:has(> td) { border-inline-start-color: currentColor; }
   /* Stacked, a row's heading loses its tint and stands on the section's ground: its coloured words too. */
   :is(.wge-bg-primary, .wge-bg-inverse) .wge-table-narrow-stack th { --wge-ink-share: 20%; }

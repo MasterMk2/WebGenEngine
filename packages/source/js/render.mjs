@@ -22,6 +22,8 @@ const FONT = /^[A-Za-z0-9 ,"-]{1,200}$/;
 const LINE_HEIGHT = /^[1-3](\.[0-9]{1,2})?$/;
 const WEIGHT = /^[1-9]00$/;
 const SIZE = /^[0-9]+(\.[0-9]+)?(rem|em|px)$/;
+// A heading's size (fontSize.h1-h3, rendering.md §4.1): as SIZE, and more than 0.
+const HEADING_SIZE = /^(?=[0-9.]*[1-9])[0-9]+(\.[0-9]+)?(rem|em|px)$/;
 const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 const ABSOLUTE_URL = /^https?:\/\/[^\s"<>]+$/;
 // A font's stylesheet (theme.font.stylesheet): https only, and no quote, space or angle bracket.
@@ -132,20 +134,28 @@ function analyticsLines(head) {
 }
 
 // Structured data (rendering.md §5.1): {type: "WebSite"} for the site's top page, or
-// {type: "BlogPosting", datePublished, dateModified?, breadcrumb?} for a post, the breadcrumb the
-// pages above it ({name, url}, the page itself added last). The rest comes from the head and the page.
+// {type: "BlogPosting", datePublished, dateModified?, breadcrumb?, publisher?} for a post, the
+// breadcrumb the pages above it ({name, url}, the page itself added last), the publisher the site
+// ({name, url}: written as the post's author and publisher, §5.1.3.1). The rest comes from the head
+// and the page.
 function structuredDataOk(v) {
   if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
   const keys = Object.keys(v);
   if (v.type === 'WebSite') return keys.length === 1;
-  if (v.type !== 'BlogPosting' || !keys.every((k) => ['type', 'datePublished', 'dateModified', 'breadcrumb'].includes(k))) return false;
+  if (v.type !== 'BlogPosting' || !keys.every((k) => ['type', 'datePublished', 'dateModified', 'breadcrumb', 'publisher'].includes(k))) return false;
   if (typeof v.datePublished !== 'string' || !ISO_DATE.test(v.datePublished)) return false;
   if (keys.includes('dateModified') && (typeof v.dateModified !== 'string' || !ISO_DATE.test(v.dateModified))) return false;
+  if (keys.includes('publisher') && !namedLinkOk(v.publisher)) return false;
   if (!keys.includes('breadcrumb')) return true;
   const crumbs = v.breadcrumb;
   if (!Array.isArray(crumbs) || crumbs.length === 0 || crumbs.length > MAX_CRUMBS) return false;
-  return crumbs.every((c) => c !== null && typeof c === 'object' && !Array.isArray(c) && Object.keys(c).length === 2
-    && typeof c.name === 'string' && c.name !== '' && typeof c.url === 'string' && ABSOLUTE_URL.test(c.url));
+  return crumbs.every(namedLinkOk);
+}
+
+// {name, url} and nothing more: a name not empty, an absolute http(s) address (a crumb, the publisher).
+function namedLinkOk(c) {
+  return c !== null && typeof c === 'object' && !Array.isArray(c) && Object.keys(c).length === 2
+    && typeof c.name === 'string' && c.name !== '' && typeof c.url === 'string' && ABSOLUTE_URL.test(c.url);
 }
 
 // A string in JSON, written here so that PHP writes the same bytes. "<", ">" and "&" are escapes
@@ -176,6 +186,11 @@ function structuredLines(title, lang, head) {
   post.push(['datePublished', s(d.datePublished)]);
   if (d.dateModified !== undefined) post.push(['dateModified', s(d.dateModified)]);
   post.push(['inLanguage', s(lang)], ['url', s(head.url)]);
+  if (d.publisher !== undefined) {
+    // The site, as the post's author and its publisher (rendering.md §5.1.3.1): never a person.
+    const org = jsonObject([['@type', s('Organization')], ['name', s(d.publisher.name)], ['url', s(d.publisher.url)]]);
+    post.push(['author', org], ['publisher', org]);
+  }
   const lines = [ld('BlogPosting', post)];
   if (d.breadcrumb !== undefined) {
     const items = [...d.breadcrumb, { name: title, url: head.url }]
@@ -211,7 +226,7 @@ function headLines(title, head, lang) {
       : k === 'type' ? v === 'website' || v === 'article'
         : k === 'alternates' ? alternatesOk(v)
           : k === 'icon' ? typeof v === 'string' && ICON.test(v)
-            : k === 'robots' ? v === 'noindex'
+            : k === 'robots' ? v === 'noindex' || v === 'noindex-follow'
               : k === 'verification' ? typeof v === 'string' && VERIFICATION.test(v)
                 : k === 'analytics' ? googleTagOk(v, MEASUREMENT_ID, ANALYTICS_SRC)
                   : k === 'tagManager' ? googleTagOk(v, CONTAINER_ID, TAG_MANAGER_SRC)
@@ -234,8 +249,9 @@ function headLines(title, head, lang) {
     ...(has('verification') ? [meta('name', 'google-site-verification', head.verification)] : []),
   ];
   const lines = [];
-  // A page not for search engines (a site being prepared, editions.md §5) says so first.
-  if (has('robots')) lines.push(meta('name', 'robots', 'noindex, nofollow'));
+  // A page not for search engines (a site being prepared, editions.md §5) says so first; one page kept
+  // out of the search results (noindex-follow, wp-import.md §12.9) lets its links be followed.
+  if (has('robots')) lines.push(meta('name', 'robots', head.robots === 'noindex-follow' ? 'noindex, follow' : 'noindex, nofollow'));
   if (description !== '') lines.push(meta('name', 'description', description));
   if (!has('url')) return [...lines, ...alternates, ...last];
   lines.push(`<link rel="canonical" href="${escapeAttr(head.url)}">`);
@@ -316,7 +332,7 @@ function checkScalar(theme, key, re) {
 export function validateTheme(schema, theme) {
   if (!isObject(theme)) throw new RenderError('E_THEME', '', 'テーマはオブジェクトで指定してください');
   checkGroup(theme, 'space', schema.tokens.space, LENGTH);
-  checkGroup(theme, 'fontSize', schema.theme.fontSize, LENGTH);
+  checkGroup(theme, 'fontSize', schema.theme.fontSize, LENGTH, Object.fromEntries(schema.theme.fontSizeOptional.map((k) => [k, HEADING_SIZE])));
   checkGroup(theme, 'width', schema.theme.width, LENGTH);
   checkScalar(theme, 'radius', LENGTH);
   checkScalar(theme, 'breakpoint', BREAKPOINT);
@@ -599,7 +615,17 @@ export function createRenderer(schema, theme, baseCss) {
       // add anyway), so the page's elements are the ones written.
       const wrap = comp.render.inner;
       const inner = indent + (wrap ? '    ' : '  ');
-      const kids = node.children.map((c, i) => renderNode(c, inner, path && [...path, i], trustRaw, inert, labels)).filter((s) => s !== null);
+      // A stacked table's cells say their column's heading (rendering.md §7.22): the table gives its
+      // rows the headings' words, and a row gives each of its cells the one of its place. Never in the
+      // editor, where a cell is written in.
+      const cl = comp.render.cellLabels;
+      const words = cl && !path && !inert && node.props[cl.attr] === cl.value ? columnWords(node) : null;
+      let place = 0;
+      const kids = node.children.map((c, i) => {
+        const own = words ? { ...labels, cellWords: words, cellClass: cl.class }
+          : labels.cellWords ? { ...labels, cellWords: null, cellWord: c.type === 'comment' ? null : labels.cellWords[place++] ?? null } : labels;
+        return renderNode(c, inner, path && [...path, i], trustRaw, inert, own);
+      }).filter((s) => s !== null);
       if (wrap) {
         if (kids.length === 0) return `${open}<${wrap}></${wrap}></${tag}>`;
         return `${open}\n${indent}  <${wrap}>` + kids.map((k) => `\n${inner}${k}`).join('') + `\n${indent}  </${wrap}>\n${indent}</${tag}>`;
@@ -607,7 +633,22 @@ export function createRenderer(schema, theme, baseCss) {
       if (kids.length === 0) return `${open}</${tag}>`;
       return open + kids.map((k) => `\n${inner}${k}`).join('') + `\n${indent}</${tag}>`;
     }
-    return `${open}${inline(node.children, labels)}</${tag}>`;
+    const label = comp.render.label && typeof labels.cellWord === 'string' && /[^ \t\n\r]/.test(labels.cellWord)
+      ? `<span class="${labels.cellClass}" aria-hidden="true">${escapeText(labels.cellWord)}</span>` : '';
+    return `${open}${label}${inline(node.children, labels)}</${tag}>`;
+  }
+
+  // The words of a table's column headings (rendering.md §7.22), by the place of a cell in its row: from
+  // the first row with a heading of a column (scope="col"), its text without its marks (a line break a
+  // space); '' where a place has no heading of a column. Null without such a row.
+  function columnWords(table) {
+    const cells = (row) => row.children.filter((c) => c.type !== 'comment');
+    const row = table.children.find((r) => r.type !== 'comment' && cells(r).some((c) => c.props?.scope === 'col'));
+    return row ? cells(row).map((c) => (c.props?.scope === 'col' ? plainText(c.children) : '')) : null;
+  }
+
+  function plainText(nodes) {
+    return nodes.map((n) => (n.type === 'text' ? n.value : n.type === 'comment' ? '' : n.type === 'Br' ? ' ' : plainText(n.children ?? []))).join('');
   }
 
   // `annotate` and `inert` are for the editor preview only; published pages never carry them.
@@ -681,8 +722,14 @@ export function createRenderer(schema, theme, baseCss) {
   // expands the Parts of the page, the header and the footer alike (rendering.md §7.20). `template` is
   // the page's layout, the page put in it first (§7.21; never the header's or footer's), and `blogHref`
   // and `feedHref` where links to the blog and its feed go from the page, in its header and footer too.
-  function renderPage(doc, { title, lang = 'ja', stylesheetHref = 'style.css', trustRaw = false, head = {}, header = null, footer = null, scripts = null, formAction = null, parts = null, partsLenient = false, template = null, blogHref = null, feedHref = null }) {
+  // `headerLang` and `footerLang` are the languages the header and footer are written in, when the
+  // server knows them (i18n.md §5): one other than the page's says so on its element (rendering.md §7.22).
+  function renderPage(doc, { title, lang = 'ja', stylesheetHref = 'style.css', trustRaw = false, head = {}, header = null, footer = null, scripts = null, formAction = null, parts = null, partsLenient = false, template = null, blogHref = null, feedHref = null, headerLang = null, footerLang = null }) {
     if (!LANG.test(lang)) throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
+    for (const [key, value] of [['headerLang', headerLang], ['footerLang', footerLang]]) {
+      if (value !== null && (typeof value !== 'string' || !LANG.test(value))) throw new RenderError('E_LANG', key, '使えない言語コードです');
+    }
+    const partLang = { header: headerLang ?? lang, footer: footerLang ?? lang };
     const given = (k) => head?.[k] !== null && head?.[k] !== undefined;
     const [policy, scriptTags] = scriptLines(scripts, given('analytics'), given('tagManager'));
     const hrefs = blogHrefs({ blogHref, feedHref });
@@ -690,13 +737,13 @@ export function createRenderer(schema, theme, baseCss) {
     // expansion is held at once (rendering.md §7.20); a skip link is looked for in each as it is expanded.
     let skip = false;
     const written = {};
-    for (const [k, d, options] of [['main', doc, { trustRaw, lang, formAction, ...hrefs }], ['header', header, { trustRaw, lang, ...hrefs }], ['footer', footer, { trustRaw, lang, ...hrefs }]]) {
+    for (const [k, d, options] of [['main', doc, { trustRaw, lang, formAction, ...hrefs }], ['header', header, { trustRaw, lang: partLang.header, ...hrefs }], ['footer', footer, { trustRaw, lang: partLang.footer, ...hrefs }]]) {
       if (d == null) continue;
       const x = expanded(k === 'main' ? templated(d, template) : d, parts, partsLenient);
       skip = skip || hasSkipLink(x.doc);
       written[k] = fragment(x.doc, '  ', options, x.raws);
     }
-    const part = (tag, cls, html) => (html === undefined ? [] : [`<${tag} class="${cls}">`, `${html}</${tag}>`]);
+    const part = (tag, cls, html) => (html === undefined ? [] : [`<${tag} class="${cls}"${partLang[tag] === lang ? '' : ` lang="${partLang[tag]}"`}>`, `${html}</${tag}>`]);
     // The head is checked here, as before (after the page), so that what is written above it
     // (Google Tag Manager's lines) is only ever what was checked.
     const headPart = headLines(title, head, lang);
@@ -740,6 +787,8 @@ export function createRenderer(schema, theme, baseCss) {
     const vars = [];
     for (const k of schema.tokens.space) vars.push(`  --wge-space-${k}: ${theme.space[k]};`);
     for (const k of schema.theme.fontSize) vars.push(`  --wge-font-size-${k}: ${theme.fontSize[k]};`);
+    // The headings' sizes on a wide screen, only when the theme has them: base.css falls back to its own.
+    for (const k of schema.theme.fontSizeOptional) if (theme.fontSize[k] !== undefined) vars.push(`  --wge-font-size-${k}: ${theme.fontSize[k]};`);
     for (const k of schema.theme.width) vars.push(`  --wge-width-${k}: ${theme.width[k]};`);
     vars.push(`  --wge-radius: ${theme.radius};`);
     for (const k of schema.theme.color) vars.push(`  --wge-color-${k}: ${theme.color[k]};`);
@@ -756,14 +805,21 @@ export function createRenderer(schema, theme, baseCss) {
     for (const k of schema.tokens.space) tokenRules.push(`.wge-gap-${slug(k)} { gap: var(--wge-space-${k}); }`);
     for (const k of schema.tokens.space) tokenRules.push(`.wge-padding-${slug(k)} { padding-block: var(--wge-space-${k}); }`);
     // A look the theme chooses by name (decor) is a block of base.css, kept only when chosen. The
-    // rules for narrow screens (@narrow) are moved into the breakpoint's @media.
+    // rules for narrow screens (@narrow) are moved into the breakpoint's @media, and so are those of a
+    // chosen look's block marked "@decor <name>=<value> @narrow" (rendering.md §7.22), before them.
     const narrow = [];
+    const toNarrow = (rules) => narrow.push(...rules.replace(/\n$/, '').split('\n').map((line) => (line === '' ? '' : `  ${line}`)));
     const base = baseCss.replace(/\r\n/g, '\n').replace(/\n*$/, '\n')
       .replace(/\/\* @forms \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, rules) => (withForms ? rules : ''))
       .replace(/\/\* @layout \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, rules) => (withLayout ? rules : ''))
-      .replace(/\/\* @decor ([a-z0-9]+)=([a-z0-9-]+) \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, k, v, rules) => (theme.decor?.[k] === v ? rules : ''))
+      .replace(/\/\* @decor ([a-z0-9]+)=([a-z0-9-]+)( @narrow)? \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, k, v, inNarrow, rules) => {
+        if (theme.decor?.[k] !== v) return '';
+        if (!inNarrow) return rules;
+        toNarrow(rules);
+        return '';
+      })
       .replace(/\/\* @narrow \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, rules) => {
-        narrow.push(...rules.replace(/\n$/, '').split('\n').map((line) => (line === '' ? '' : `  ${line}`)));
+        toNarrow(rules);
         return '';
       });
     return [

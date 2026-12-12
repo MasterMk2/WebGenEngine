@@ -27,12 +27,15 @@
 //                      else noreply@ the site's domain, siteUrl's host without "www."; docs/design/mail.md)
 //   smtp               e-mail through an SMTP server in place of PHP's mail(): ['host' => …, 'port' => 587,
 //                      'security' => 'starttls' or 'tls', 'user' => …, 'password' => …, 'timeout' => 10]
-//                      (default: none; always encrypted, the certificate always checked; mail.md §16)
+//                      (default: none; always encrypted, the certificate always checked; mail.md §16).
+//                      In place of 'password', 'passwordFile' => an absolute path: the password is read
+//                      from that file, kept out of WebGenEngine's folder (one line; mail.md §16.5)
 //   externalLogin      signing in with another provider's accounts (OpenID Connect): ['issuer' => …,
 //                      'clientId' => …, 'clientSecretFile' => the absolute path of a file holding the
-//                      client's secret, 'label' => the button's words, 'idTokenAlg' => 'ES256' or 'RS256',
-//                      'scopes' => ['openid', 'profile'], 'requireAmr' => ['mfa'], 'maxAge' => 600,
-//                      'roleClaim' => 'roles', 'roles' => [claim's value => 'admin', 'editor' or 'writer']]
+//                      client's secret (read as passwordFile is), 'label' => the button's words,
+//                      'idTokenAlg' => 'ES256' or 'RS256', 'scopes' => ['openid', 'profile'],
+//                      'requireAmr' => ['mfa'], 'maxAge' => 600, 'roleClaim' => 'roles',
+//                      'roles' => [claim's value => 'admin', 'editor' or 'writer']]
 //                      (default: none; docs/design/external-login.md §2)
 //   secondFactor       "required" (default): everyone signs in with a code from an authenticator app
 //                      too, and sets it up first; "optional": each person decides (§10)
@@ -167,6 +170,8 @@ require __DIR__ . '/FormRules.php';
 // The people's own e-mail notices, and SMTP (mail.md §12–§16).
 require __DIR__ . '/Notices.php';
 require __DIR__ . '/Smtp.php';
+// A secret read from a file of its own (smtp's passwordFile, externalLogin's clientSecretFile).
+require __DIR__ . '/SecretFile.php';
 // The notices sent once the answer is out (mail.md §22).
 require __DIR__ . '/Outbox.php';
 require __DIR__ . '/Schedules.php';
@@ -185,8 +190,7 @@ require __DIR__ . '/Security.php';
 require __DIR__ . '/Media.php';
 // Signing in with a passkey (docs/design/passkey.md).
 require __DIR__ . '/Passkeys.php';
-// Signing in with another provider's account, and secrets read from files of their own (external-login.md).
-require __DIR__ . '/SecretFile.php';
+// Signing in with another provider's account (external-login.md).
 require __DIR__ . '/ExternalLogin.php';
 // The site's source as a zip, taken out and put back as drafts (site-export.md).
 require __DIR__ . '/Zip.php';
@@ -524,12 +528,14 @@ if ($mailFrom !== '' && !Mail::validAddress($mailFrom)) {
     return $refuse('mailFrom (WGE_MAIL_FROM) must be a plain e-mail address, such as noreply@example.com');
 }
 // SMTP in place of mail() where the operator named a server (mail.md §16): settings.php's smtp, or the
-// file WGE_SMTP_FILE names. The reason it is refused never has the password in it.
+// file WGE_SMTP_FILE names. Its password may be in a file of its own, passwordFile (§16.5), read here on
+// every start (the command line's too), never from inside the site's folder. The reason it is refused
+// never has the password in it.
 $smtpFile = $home === null ? (string) getenv('WGE_SMTP_FILE') : '';
 if ($smtpFile !== '' && !is_file($smtpFile)) {
     return $refuse('WGE_SMTP_FILE must name a PHP file that returns the smtp settings');
 }
-$smtp = Smtp::fromSettings($home !== null ? ($file['smtp'] ?? null) : ($smtpFile === '' ? null : (static fn (string $f): mixed => require $f)($smtpFile)));
+$smtp = Smtp::fromSettings($home !== null ? ($file['smtp'] ?? null) : ($smtpFile === '' ? null : (static fn (string $f): mixed => require $f)($smtpFile)), [$site]);
 if (is_string($smtp)) {
     return $refuse($smtp);
 }
@@ -540,7 +546,7 @@ $externalFile = $home === null ? (string) getenv('WGE_EXTERNAL_LOGIN_FILE') : ''
 if ($externalFile !== '' && !is_file($externalFile)) {
     return $refuse('WGE_EXTERNAL_LOGIN_FILE must name a PHP file that returns the externalLogin settings');
 }
-$external = ExternalLogin::settings($home !== null ? ($file['externalLogin'] ?? null) : ($externalFile === '' ? null : (static fn (string $f): mixed => require $f)($externalFile)), $secondFactor === 'required');
+$external = ExternalLogin::settings($home !== null ? ($file['externalLogin'] ?? null) : ($externalFile === '' ? null : (static fn (string $f): mixed => require $f)($externalFile)), $secondFactor === 'required', [$site]);
 if (is_string($external)) {
     return $refuse($external);
 }
@@ -840,6 +846,9 @@ $standalone = new Standalone(
     copySamples: $opened['copySamples'],
     // The editor's preview has the design too (design.md §7); without one, the theme as before.
     theme: $design->live() === null ? $theme : $design->theme(),
+    // theme.json's own fonts are shown on the design screen too: their hosts are let in by the editor's
+    // policy, whatever the design (standalone.md §7.1).
+    fontThemes: [$theme],
     base: $base,
     // Plugins' scripts only where the site is on an origin of its own, or where the operator said so (§8.3).
     viewerScripts: $viewerScripts,
