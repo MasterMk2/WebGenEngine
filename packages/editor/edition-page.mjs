@@ -11,7 +11,7 @@
 // #e=<id> always names an edition.
 
 import { status, text } from './admin-dom.mjs';
-import { STATE_WORDS } from './edition-core.mjs';
+import { STATE_WORDS, editable } from './edition-core.mjs';
 import { answerOf, editionAbout, manageRefusal, readList, serverRoot } from './editions-core.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
 
@@ -124,7 +124,9 @@ export async function thisEdition(line, what) {
 /** The line under the heading: which edition, and what saving does to it. */
 export function editionNote(e, what) {
   if (single) return text('p', 'edition-note', '保存すると、公開中のすべてのページにすぐ反映されます。');
-  if (e.state === 'past') return text('p', 'edition-note', `${STATE_WORDS.past}のエディションは編集できません。${what}は表示のみです。`);
+  if (!editable(e)) return text('p', 'edition-note', `${STATE_WORDS.past}のエディションは編集できません。${what}は表示のみです。`);
+  // A past one in its own folder is edited as the live one (editions.md §14.3).
+  if (e.state === 'past') return text('p', 'edition-note', `${STATE_WORDS.past}のエディションですが、フォルダ ${e.folder}/ にあるため編集できます。保存すると、このエディションの公開済みページに反映されます。`);
   if (e.state === 'live') return text('p', 'edition-note', '公開中のエディションです。保存すると、公開中のすべてのページにすぐ反映されます。');
   return text('p', 'edition-note', `${STATE_WORDS.preparing}のエディションです。保存すると、確認用サイトの公開済みページに反映されます。`);
 }
