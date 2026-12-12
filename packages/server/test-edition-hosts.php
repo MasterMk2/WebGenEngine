@@ -96,7 +96,7 @@ foreach (['', 'https://fest.example/{folder}/', 'https://{folder}.fest.example',
     'https://{folder}-x.fest.example/', 'https://{folder}{folder}.fest.example/', 'https://{folder}.{folder}.example/', 'https://u@{folder}.fest.example/',
     'https://{folder}.fest.example/?a', 'https://{folder}.fest.example/#a', 'https://{folder}.Fest.example/', 'ftp://{folder}.fest.example/',
     'https://{folder}.fest.example:0/', 'https://{folder}.fest.example:70000/', "https://{folder}.fest.example/\n", 'https://{folder}.-a.example/',
-    'https://{folder}/', 'https://{folder}.fest..example/', 'javascript://{folder}.x/', '//{folder}.fest.example/', 'https://{folder}.fest.example/ ', 7, null] as $url) {
+    'https://{folder}/', 'https://{folder}.fest..example/', 'https://{folder}.0.0.1/', 'https://{folder}.fest.123/', 'https://{folder}.fest.example./', 'javascript://{folder}.x/', '//{folder}.fest.example/', 'https://{folder}.fest.example/ ', 7, null] as $url) {
     check(!Editions::validEditionUrl($url), 'may not be WGE_EDITION_URL: ' . json_encode($url));
 }
 
@@ -315,6 +315,10 @@ foreach (['www', 'preview', 'view', 'admin'] as $folder) {
     [$code, $r] = $run(['--edition-switch', '2026', '--folder', $folder, '--keep-posts', 'news26', '--dry-run'], $with);
     check(in_array('folder-host', $reasonsOf($r), true), 'the switch between folders refuses ' . $folder . ' (folder-host): ' . json_encode($r['problems'] ?? null, JSON_UNESCAPED_UNICODE));
 }
+// The site's top at its bare name: www is its other name (a web server often serves both).
+[$code, $r] = $run(['--edition-switch', '2026', '--folder', 'www', '--keep-posts', 'news26', '--dry-run'], $with + ['WGE_SITE_URL' => 'https://fest.example/']);
+$p = array_values(array_filter($r['problems'] ?? [], static fn (array $x): bool => $x['reason'] === 'folder-host'));
+check(($p[0]['host'] ?? null) === 'www.fest.example', 'the site\'s top at fest.example: www refused (folder-host): ' . json_encode($r['problems'] ?? null, JSON_UNESCAPED_UNICODE));
 [$code, $r] = $run(['--edition-switch', '2026', '--folder', '2026', '--keep-posts', 'news26', '--dry-run'], $with);
 check($code === 0 && ($r['folder']['url'] ?? null) === 'https://2026.fest.example/' && ($r['top']['now']['url'] ?? null) === 'https://2025.fest.example/' && ($r['top']['after']['url'] ?? null) === 'https://2026.fest.example/', 'its look says the addresses of their own: ' . json_encode($r, JSON_UNESCAPED_UNICODE));
 $roomForBackups();
@@ -356,7 +360,8 @@ check(str_contains($p26, 'href="blog/"') && str_contains($p26, 'href="info/c.htm
 check(str_contains($read('2026/info/c.html'), 'href="https://2025.fest.example/"'), '2026: a page a folder down links 2025 at its own address too');
 $p25 = $read('2025/index.html');
 check(str_contains($p25, '<link rel="canonical" href="https://2025.fest.example/">') && str_contains($p25, 'href="https://www.fest.example/2024/"'), '2025 (past, in its folder): at its own address, 2024 under the site\'s top');
-check(str_contains($read('2024/index.html'), 'href="https://2025.fest.example/"') && str_contains($read('2024/index.html'), 'href="../info/a.html"') === false, '2024 (past at the root\'s way): the link to 2025 at its own address');
+check(str_contains($read('2024/index.html'), 'href="https://2025.fest.example/"'), '2024 (past at the root\'s way): the link to 2025 at its own address');
+check(!str_contains($read('2024/index.html'), 'href="../2025/'), '2024: no link into the site\'s 2025/ left');
 check(str_contains($read('2024/index.html'), 'rel="canonical" href="https://www.fest.example/2024/"'), '2024: still under the site\'s top');
 $sitemap = $read('2026/sitemap.xml');
 preg_match_all('#<loc>([^<]*)</loc>#', $sitemap, $m);
@@ -407,7 +412,25 @@ check($status === 200 && str_contains((string) file_get_contents($root . '/index
 [$status] = $post('/api/editions/top', ['id' => '2026']);
 check($status === 200 && $snapshot($root) === $hostSite, 'and back');
 // A server's warning for a folder whose host is another's: none here.
-check(!str_contains($err, 'would be the host of'), 'no folder\'s host is another\'s');
+[$code, , $err] = $run(['--rebuild'], $with);
+check($code === 0 && !str_contains($err, 'would be the host of'), 'no folder\'s host is another\'s: ' . $err);
+// The top taken away by hand: never put again by --rebuild (only by a change of where it sends).
+unlink($root . '/index.html');
+[$code, , $err, $out] = $run(['--rebuild'], $with);
+check($code === 0 && !file_exists($root . '/index.html') && !str_contains($out, 'top'), 'the top taken away: --rebuild never puts it again: ' . $err . $out);
+file_put_contents($root . '/index.html', $topNow);
+// Its words alone differ (the target's settings not read for a moment): the same target is not
+// written again (to the past one, as the live one's settings are read for every request).
+[$status] = $post('/api/editions/top', ['id' => '2025']);
+$top25 = (string) file_get_contents($root . '/index.html');
+$settings25 = $data . '/editions/2025/site.json';
+$settingsBytes = (string) file_get_contents($settings25);
+file_put_contents($settings25, '{');
+[$status, $body] = $post('/api/editions/top', ['id' => '2025']);
+file_put_contents($settings25, $settingsBytes);
+check($status === 200 && ($body['changed'] ?? null) === false && (string) file_get_contents($root . '/index.html') === $top25 && str_contains($top25, '合成の祭 2025'), 'the same target while its settings cannot be read: not written again: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[$status] = $post('/api/editions/top', ['id' => '2026']);
+check($status === 200 && (string) file_get_contents($root . '/index.html') === $topNow, 'back to the live one');
 [$code, , $err] = $run(['--rebuild'], ['WGE_EDITION_URL' => 'https://{folder}.fest.example/', 'WGE_SITE_URL' => 'https://2025.fest.example/']);
 check($code === 0 && str_contains($err, 'edition 2025: 2025.fest.example would be the host of WGE_SITE_URL'), 'a folder whose host is the site\'s: said, kept in its folder: ' . $err);
 check(str_contains($read('2025/index.html'), 'rel="canonical" href="https://2025.fest.example/2025/"'), 'that one in its folder of the site');

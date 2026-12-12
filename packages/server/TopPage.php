@@ -263,7 +263,7 @@ final class TopPage
     public static function redirect(string $folder, ?string $name, ?string $nameEn, ?string $verification, ?string $url = null): string
     {
         $h = static fn (string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        $to = $url !== null && preg_match('#^https?://[a-z0-9.-]+(?::[0-9]{1,5})?/$#D', $url) === 1 ? $url : $folder . '/';
+        $to = self::destination($folder, $url);
         $link = '<a href="' . $h($to) . '">' . $h($to) . '</a>';
         $english = $nameEn === null ? '' : '<p lang="en">' . $h($nameEn) . ' is at ' . $link . '.</p>' . "\n";
         return "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
@@ -275,6 +275,21 @@ final class TopPage
             . '<p>' . ($name === null ? 'このサイト' : $h($name)) . 'は ' . $link . " にあります。</p>\n"
             . $english
             . "</body>\n</html>\n";
+    }
+
+    /**
+     * Where the page for $folder sends (§14.11.4): its address of its own ($url, Editions::hostUrlOf)
+     * when it is of the form, else the folder.
+     */
+    public static function destination(string $folder, ?string $url): string
+    {
+        return $url !== null && preg_match('#^https?://[a-z0-9.-]+(?::[0-9]{1,5})?/$#D', $url) === 1 ? $url : $folder . '/';
+    }
+
+    /** Where a page put at the top sends (its refresh's address), or null when it sends nowhere. */
+    public static function sendsTo(string $bytes): ?string
+    {
+        return preg_match('#<meta http-equiv="refresh" content="0; url=([^"]*)">#', $bytes, $m) === 1 ? html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8') : null;
     }
 
     private function make(): void

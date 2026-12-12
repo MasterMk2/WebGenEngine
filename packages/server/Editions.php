@@ -87,8 +87,9 @@ final class Editions
          */
         private readonly ?string $editionUrl = null,
         /**
-         * The hosts no folder may make with WGE_EDITION_URL, by the setting they are of (WGE_SITE_URL,
-         * WGE_PREVIEW_URL, WGE_VIEW_ORIGIN as set, WGE_VIEW_LINK: the front's): host[:port], lower case
+         * The hosts no folder may make with WGE_EDITION_URL, by the setting they are of (WGE_SITE_URL and
+         * its name with or without "www.", WGE_PREVIEW_URL, WGE_VIEW_ORIGIN as set, WGE_VIEW_LINK: the
+         * front's): hosts as hostOf says them
          *
          * @var array<string, string>
          */
@@ -500,20 +501,28 @@ final class Editions
      */
     private const EDITION_URL = '#^https?://\{folder\}((?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)(?::([0-9]{1,5}))?/$#D';
 
-    /** Whether $url may be WGE_EDITION_URL (§14.11.1). */
+    /** Whether $url may be WGE_EDITION_URL (§14.11.1): its last name not digits alone (never an IP address). */
     public static function validEditionUrl(mixed $url): bool
     {
         if (!is_string($url) || preg_match(self::EDITION_URL, $url, $m) !== 1) {
             return false;
         }
+        $labels = explode('.', $m[1]);
+        if (preg_match('/^[0-9]+$/D', (string) end($labels)) === 1) {
+            return false;
+        }
         return !isset($m[2]) || $m[2] === '' || ((int) $m[2] >= 1 && (int) $m[2] <= 65535);
     }
 
-    /** The host of an http(s) address, lower case, without its port (a cookie is the host's whatever the port); null when none. */
+    /**
+     * The host of an http(s) address, lower case, its last "." left off, without its port (a cookie is
+     * the host's whatever the port); null when none.
+     */
     public static function hostOf(?string $url): ?string
     {
         $parts = $url === null ? false : parse_url($url);
-        return is_array($parts) && isset($parts['host']) && $parts['host'] !== '' ? strtolower($parts['host']) : null;
+        $host = is_array($parts) && isset($parts['host']) ? rtrim(strtolower($parts['host']), '.') : '';
+        return $host === '' ? null : $host;
     }
 
     /** WGE_EDITION_URL, or null: the editions in folders are then seen in their folders of the site (as before §14.11). */

@@ -313,6 +313,12 @@ foreach (['WGE_SITE_URL' => $siteUrl, 'WGE_PREVIEW_URL' => $previewUrl, 'WGE_VIE
         $otherHosts[$name] = $host;
     }
 }
+// The site's top by its other usual name too (www. or not): a web server often serves both, and a
+// folder named www would send the top on to itself.
+if (isset($otherHosts['WGE_SITE_URL'])) {
+    $h = $otherHosts['WGE_SITE_URL'];
+    $otherHosts['WGE_SITE_URL (www)'] = str_starts_with($h, 'www.') ? substr($h, 4) : 'www.' . $h;
+}
 $editions = new Editions($db, $data, $site, $siteUrl, $previewDir, $previewUrl, testHook: $testHook, viewOrigin: $viewOrigin, editionUrl: $editionUrl, otherHosts: $otherHosts);
 // The way of viewing a private edition (server.md §6.5): on its own origin, with a ticket of the
 // front's, never with its signature; answered before the live edition is opened, so a request from

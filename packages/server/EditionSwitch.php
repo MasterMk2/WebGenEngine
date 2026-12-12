@@ -2331,23 +2331,17 @@ final class EditionSwitch
                 return [409, ['ok' => false, 'reason' => 'top-changed', 'path' => TopPage::PATH, 'message' => 'サイトのトップの index.html が、WebGenEngine 以外で書き換えられています（上書きしないため、転送先を変更できません）']];
             }
             $row = $this->top->row();
-            // The same one, as it was put: written again only where the page made now differs (the
-            // server's address of each edition changed since, say, §14.11.1 6).
-            $fresh = null;
-            if ($state === 'ok' && $row !== null && $row['id'] === $id && $row['kind'] === 'redirect') {
-                try {
-                    $fresh = TopPage::pageOf($this->editions, $this->env, $target, 'redirect');
-                } catch (\Throwable) {
-                    $fresh = null;
-                }
-                if ($fresh === null || hash_equals($row['sha256'], hash('sha256', $fresh))) {
-                    return [200, ['ok' => true, 'changed' => false, 'top' => $this->top->said($this->editions, $root)]];
-                }
+            // The same one, as it was put: written again only where it sends elsewhere than the
+            // server says now (each edition's address changed since, §14.11.1 6); never for its words
+            // alone (a name changed, settings not read for a moment), as before.
+            if ($state === 'ok' && $row !== null && $row['id'] === $id && $row['kind'] === 'redirect'
+                && TopPage::sendsTo((string) file_get_contents($index)) === TopPage::destination((string) $this->editions->folderOf($target), $this->editions->hostUrlOf((string) $this->editions->folderOf($target)))) {
+                return [200, ['ok' => true, 'changed' => false, 'top' => $this->top->said($this->editions, $root)]];
             }
             $before = $this->top->snapshot($root);
             $wrote = null;
             try {
-                $bytes = $fresh ?? TopPage::pageOf($this->editions, $this->env, $target, 'redirect');
+                $bytes = TopPage::pageOf($this->editions, $this->env, $target, 'redirect');
                 $wrote = hash('sha256', $bytes);
                 $this->top->put($root, $bytes);
                 $this->top->record($id, 'redirect', $wrote);
