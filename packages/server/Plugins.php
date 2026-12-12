@@ -16,6 +16,7 @@ declare(strict_types=1);
 namespace WebGenEngine\Server;
 
 use PDO;
+use WebGenEngine\Source\Displays;
 use WebGenEngine\Source\Document;
 use WebGenEngine\Source\Node;
 use WebGenEngine\Source\Parts;
@@ -31,7 +32,7 @@ final class Plugins
     private const MAX_NAME = 60;
     private const MAX_DESCRIPTION = 300;
     private const VERSION = '/^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/D';
-    private const KEYS = ['$schema', 'version', 'id', 'name', 'description', 'pluginVersion', 'permissions', 'types', 'scripts', 'parts', 'rules', 'styles', 'adminUi'];
+    private const KEYS = ['$schema', 'version', 'id', 'name', 'description', 'pluginVersion', 'permissions', 'types', 'scripts', 'parts', 'rules', 'styles', 'displays', 'adminUi'];
     /**
      * A screen in the admin (plugin-admin-ui.md §2.5): its keys; its modules, files of the plugin's own
      * folder (.mjs or .js), 1–5, each as large as a viewer's script; its stylesheets, 0–3, each as large as
@@ -134,6 +135,15 @@ final class Plugins
     public const MEDIA_FILE = '/^[0-9a-f]{16}\.(?:jpg|png|gif|webp|pdf)$/D';
     private const MEDIA_REF = '#^\.\./media/([0-9a-f]{16}\.(?:jpg|png|gif|webp|pdf))$#D';
     public const MAX_MEDIA = 50;
+    /**
+     * A data type's display (表示の形, display-templates.md §2.1): how a list writes each thing of a type,
+     * its definition a .wge of the folder (as a part's: PART_FILE, MAX_PART_BYTES), its slots filled by
+     * the fields "fields" names. As many as parts at most.
+     */
+    public const MAX_DISPLAYS = 20;
+    private const DISPLAY_KEYS = ['name', 'label', 'type', 'file', 'fields'];
+    /** Why a plugin with displays does not read where definitions are not read (behind a front, router.php). */
+    private const NO_DISPLAYS_HERE = 'この置き方では、表示の形を持つプラグインは使えません';
     /** Where the plugins admins added from the screen are kept, beside the operator's plugins/. */
     public const ADDED = 'plugins-added';
 
@@ -154,6 +164,9 @@ final class Plugins
         'rule-entries' =>'このサイトのフォームが送信されたとき、ルールの条件に合えば、送信内容からデータの下書きを作成します。公開はしません。メールアドレスと電話番号の入力形式の欄はコピーしませんが、ほかの欄（1 行の文字・複数行の文字など）に書かれたメールアドレスや電話番号、氏名はそのままコピーされます。コピーした内容は、データを編集できるすべての人（書き手を含む）に表示され、変更履歴・バックアップ・サイトのエクスポートにも残ります。下書きの数の上限（1 時間・1 日・未確認の全体）はサイトのルールと共有し、プラグインのルールが使えるのはそれぞれの半分までです',
         // The styles (plugins.md §12.1): every page's, not scoped; nothing loaded from elsewhere (the checker).
         'styles' => '公開サイトのすべてのページに、このプラグインのスタイルシート（CSS）を追加します。サイト全体の色・大きさ・配置などの見た目を変えるほか、ページの内容を隠したり、文字を追加したり、ページ全体を覆ったりすることもできます。ほかのサイトからは何も読み込みません（画像・フォントの読み込みと @import は、WebGenEngine が使えないようにしています）',
+        // The displays (display-templates.md §4): no script, no picture nor embed of another site (§6), but
+        // links may lead out, as a part's (the review of #272, I-3).
+        'displays' => 'データ一覧の表示の形を追加します。表示の形はこのサイトの部品（見出し・文章・ボタン・画像など）を組み合わせたもので、スクリプトを含まず、ほかのサイトの画像や埋め込みも表示しません。表示の形が使う画像は、サイトの画像に追加されます。ほかのサイトへリンクすることがあります。ページのデータ一覧で選んだときだけ使われます',
         // A screen in the admin (plugin-admin-ui.md §2.4): what it reads may leave the site (WebRTC is
         // open), the visitors' words the forms' rules copy into its types too; who may open it, beside admins.
         'admin-ui' => '管理画面に、このプラグインの画面を追加します。画面はこのプラグインのスクリプトで動きます。WebGenEngine の画面とは切り離して動き、ログインの情報や、ほかの画面には触れられません。画面を開いた人の権限の範囲で、サイトの名前と、このプラグインのデータの種類の件を読めます。読んだ内容は、プラグインがサイトの外へ送れます。このプラグインのデータの種類に、フォームのルールがコピーした訪問者の内容が入ると、それも読めて、サイトの外へ送れます',
@@ -172,8 +185,8 @@ final class Plugins
      */
     public const BUNDLED = [
         'collection-filter' => [
-            'plugin.json' => '222aa272b02c1257e789d72eaff555da073d43dc49ecb7ec05b70b981a6b65c0',
-            'filter.js' => '18b30ada3523f64014a806e4c9f62099b00a375161b57e02caa30e13f4a6923c',
+            'plugin.json' => '15165bb730ff04d00c3335082221b3671138036cfdab3739b8eabe276d270deb',
+            'filter.js' => '63ec477cbc0a9874cf24d5c5840521044d49fbf693509f5448347bc662f3cee2',
         ],
         'nav-menu' => [
             'plugin.json' => '7cdd715b074cfdbdfd149f14c101bb3043c276d9cfbbd5d8ff89ed0d80cddadf',
@@ -645,7 +658,7 @@ final class Plugins
         $text = $read['text'] ?? null;
         unset($read['text']);
         // Its plugin.json's hash: a screen's version (plugin-admin-ui.md §1.3), the text not kept.
-        $plugin = $read + ['dir' => $dir . '/' . $name, 'from' => $from, 'wge' => $from === 'wge', 'bundled' => null, 'bytes' => [], 'parts' => $read['parts'] ?? []] + ($text === null ? [] : ['sha256' => hash('sha256', $text)]);
+        $plugin = $read + ['dir' => $dir . '/' . $name, 'from' => $from, 'wge' => $from === 'wge', 'bundled' => null, 'bytes' => [], 'parts' => $read['parts'] ?? [], 'displays' => $read['displays'] ?? []] + ($text === null ? [] : ['sha256' => hash('sha256', $text)]);
         if (!isset(self::BUNDLED[$name]) || $from === 'added') {
             return $plugin;
         }
@@ -744,23 +757,27 @@ final class Plugins
             $css = implode("\n", $written);
         }
         $parts = [];
-        if (isset($manifest['parts'])) {
+        $displays = [];
+        if (isset($manifest['parts']) || isset($manifest['displays'])) {
             if ($this->format === null) {
-                return $broken('parts', 'この置き方では、共通パーツを持つプラグインは使えません');
+                return isset($manifest['parts']) ? $broken('parts', 'この置き方では、共通パーツを持つプラグインは使えません') : $broken('displays', self::NO_DISPLAYS_HERE);
             }
             // One added from the screen as it was checked then, its files not read again (the review
             // of 2026-12-11); else read whole, its definitions kept as their hashes only (partSource).
             $folder = $dir . '/' . $name;
-            $parts = $from === 'added' ? self::checkedParts($folder, $text, $manifest) : null;
-            if ($parts === null) {
-                [$problem, $parts] = self::readParts($manifest, self::folderReader($folder), $this->format);
+            $checked = $from === 'added' ? self::checkedParts($folder, $text, $manifest) : null;
+            if ($checked === null) {
+                [$problem, $parts, $displays] = self::readParts($manifest, self::folderReader($folder), $this->format);
                 if ($problem !== null) {
                     return $broken($problem[0], $problem[1]);
                 }
                 $parts = self::withoutSources($parts, $folder);
+                $displays = self::withoutSources($displays, $folder);
+            } else {
+                [$parts, $displays] = $checked;
             }
         }
-        return ['id' => $name, 'manifest' => $manifest, 'problem' => null, 'text' => $text, 'parts' => $parts] + ($css === null ? [] : ['css' => $css]);
+        return ['id' => $name, 'manifest' => $manifest, 'problem' => null, 'text' => $text, 'parts' => $parts, 'displays' => $displays] + ($css === null ? [] : ['css' => $css]);
     }
 
     /**
@@ -855,8 +872,8 @@ final class Plugins
                 return ["permissions[{$i}]", implode('・', array_keys(self::RIGHTS)) . ' のどれかにしてください'];
             }
         }
-        if (!array_key_exists('types', $m) && !array_key_exists('scripts', $m) && !array_key_exists('parts', $m) && !array_key_exists('rules', $m) && !array_key_exists('styles', $m) && !array_key_exists('adminUi', $m)) {
-            return ['types', '追加するもの（types・scripts・parts・rules・styles・adminUi のどれか）がありません'];
+        if (!array_key_exists('types', $m) && !array_key_exists('scripts', $m) && !array_key_exists('parts', $m) && !array_key_exists('rules', $m) && !array_key_exists('styles', $m) && !array_key_exists('displays', $m) && !array_key_exists('adminUi', $m)) {
+            return ['types', '追加するもの（types・scripts・parts・rules・styles・displays・adminUi のどれか）がありません'];
         }
         if (array_key_exists('adminUi', $m) && ($problem = self::checkAdminUi($m['adminUi'], array_key_exists('types', $m))) !== null) {
             return $problem;
@@ -951,6 +968,9 @@ final class Plugins
         if (array_key_exists('rules', $m) && ($problem = self::checkRules($m['rules'], $rawRules)) !== null) {
             return $problem;
         }
+        if (array_key_exists('displays', $m) && ($problem = self::checkDisplays($m['displays'])) !== null) {
+            return $problem;
+        }
         // The rights must be exactly what the plugin uses: approving them is approving all it does. A
         // rule that tells by e-mail needs rule-mail, one that makes a draft rule-entries (§4.2).
         $actions = array_merge([], ...array_map(static fn (array $r): array => array_column($r['do'], 'action'), array_key_exists('rules', $m) ? $m['rules'] : []));
@@ -961,7 +981,7 @@ final class Plugins
         $ui = array_key_exists('adminUi', $m) ? $m['adminUi'] : null;
         $uiNeeds = $ui === null ? [] : array_values(array_filter(['admin-ui', ($ui['drafts'] ?? false) === true ? 'admin-ui-drafts' : null, self::ADMIN_UI_WHO[$ui['who'] ?? 'admin']]));
         $needs = array_merge(array_key_exists('types', $m) ? ['data-types'] : [], array_key_exists('scripts', $m) ? ['viewer-script'] : [], $everywhere ? ['viewer-script-all-pages'] : [], array_key_exists('parts', $m) ? ['parts'] : [],
-            array_values(array_unique(array_map(static fn (string $a): string => self::RULE_RIGHTS[$a], $actions))), array_key_exists('styles', $m) ? ['styles'] : [], $uiNeeds);
+            array_values(array_unique(array_map(static fn (string $a): string => self::RULE_RIGHTS[$a], $actions))), array_key_exists('styles', $m) ? ['styles'] : [], array_key_exists('displays', $m) ? ['displays'] : [], $uiNeeds);
         foreach ($needs as $right) {
             if (!in_array($right, $asked, true)) {
                 return ['permissions', "使う機能に必要な権限 {$right} がありません"];
@@ -1099,6 +1119,61 @@ final class Plugins
     }
 
     /**
+     * The displays' list in plugin.json (display-templates.md §2.1): 1–20, each {name, label, type, file,
+     * fields}: a name a list names in display="…" (an ident), once in the plugin (across plugins, the one
+     * on first keeps it: resolve()); a label of one line; the id of the data type it writes (its form
+     * only: whether the type has the fields is checked with its definition, readParts(), and when a list
+     * uses it); a .wge of the folder itself; each slot's name (an ident) and the field it takes (a field's
+     * name), 50 at most. Whether the slots are exactly those the definition marks is readParts()'s.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private static function checkDisplays(mixed $displays): ?array
+    {
+        if (!is_array($displays) || !array_is_list($displays) || $displays === [] || count($displays) > self::MAX_DISPLAYS) {
+            return ['displays', '表示の形を 1〜' . self::MAX_DISPLAYS . ' 個、[ ] で囲んで並べてください'];
+        }
+        $names = [];
+        foreach ($displays as $i => $display) {
+            if (!is_array($display) || array_is_list($display)) {
+                return ["displays[{$i}]", '{ } で囲んだ形にしてください'];
+            }
+            foreach (array_keys($display) as $k) {
+                if (!in_array($k, self::DISPLAY_KEYS, true)) {
+                    return ["displays[{$i}].{$k}", '使えない項目です'];
+                }
+            }
+            $name = $display['name'] ?? null;
+            if (!is_string($name) || strlen($name) > SourceFormat::MAX_IDENT || preg_match(SourceFormat::IDENT, $name) !== 1) {
+                return ["displays[{$i}].name", '英小文字で始まる英小文字・数字・ハイフン 32 文字までにしてください'];
+            }
+            if (isset($names[$name])) {
+                return ["displays[{$i}].name", "{$name} が 2 つあります"];
+            }
+            $names[$name] = true;
+            if (!self::oneLine($display['label'] ?? null, self::MAX_PART_LABEL)) {
+                return ["displays[{$i}].label", '1 行で ' . self::MAX_PART_LABEL . ' 文字までにしてください'];
+            }
+            if (!is_string($display['type'] ?? null) || preg_match(Data::TYPE_ID, $display['type']) !== 1) {
+                return ["displays[{$i}].type", 'データの種類の id（英小文字で始まる英小文字・数字 16 文字まで）にしてください'];
+            }
+            if (!is_string($display['file'] ?? null) || preg_match(self::PART_FILE, $display['file']) !== 1) {
+                return ["displays[{$i}].file", 'プラグインのフォルダの中の .wge の名前（英小文字・数字・_・- で 64 文字まで）にしてください'];
+            }
+            // An object of slot => field ({} decodes as []); a slot as a source's (an ident), a field as a type's.
+            $fields = $display['fields'] ?? null;
+            $shaped = is_array($fields) && ($fields === [] || !array_is_list($fields)) && count($fields) <= self::MAX_SLOTS;
+            foreach ($shaped ? $fields : [] as $slot => $field) {
+                $shaped = $shaped && is_string($slot) && strlen($slot) <= SourceFormat::MAX_IDENT && preg_match(SourceFormat::IDENT, $slot) === 1 && is_string($field) && preg_match(Data::FIELD_NAME, $field) === 1;
+            }
+            if (!$shaped) {
+                return ["displays[{$i}].fields", '{ "差し込み口の名前": "項目の名前", … } の形で、' . self::MAX_SLOTS . ' 個までにしてください（差し込み口は英小文字で始まる英小文字・数字・ハイフン、項目はデータの種類の項目の名前）'];
+            }
+        }
+        return null;
+    }
+
+    /**
      * The rules in plugin.json (nocode-plugins.md §5.9): 1–10, each by the very rules of rules.json
      * (FormRules::checkEach, the cases of fixtures/rules.json), at the same places ("rules[0].do[1]…").
      * $raw is the list decoded as objects ({} told from []); without it, the arrays of a manifest made in
@@ -1178,11 +1253,12 @@ final class Plugins
      * §2.4), and mark exactly the slots plugin.json names; each picture or PDF it links to (by an
      * attribute of type url or embed, as a page shows it, never a name in a text or a comment) must
      * be in its media/, named by its own SHA-256 and of the kind its name says, as Api keeps those
-     * sent from the editor. Mistakes say the file, the line and the column.
+     * sent from the editor. Mistakes say the file, the line and the column. And the displays the
+     * manifest names (display-templates.md §2.1), read the same way, given apart (the third).
      *
      * @param array<string, mixed> $manifest as check() passed it
      * @param \Closure(string): (string|false|null) $read
-     * @return array{0: ?array{0: string, 1: string}, 1: array<string, array{name: string, label: string, slots: list<array{name: string, label: string}>, file: string, source: string, media: array<string, string>}>}
+     * @return array{0: ?array{0: string, 1: string}, 1: array<string, array{name: string, label: string, slots: list<array{name: string, label: string}>, file: string, source: string, media: array<string, string>}>, 2: array<string, array{name: string, label: string, type: string, fields: array<string, string>, file: string, source: string, media: array<string, true>, external: list<string>}>}
      */
     public static function readParts(array $manifest, \Closure $read, SourceFormat $format): array
     {
@@ -1195,23 +1271,23 @@ final class Plugins
             $where = "parts[{$i}].file";
             $bytes = $read($file);
             if ($bytes === null) {
-                return [[$where, "{$file} がありません"], []];
+                return [[$where, "{$file} がありません"], [], []];
             }
             if ($bytes === false || strlen($bytes) > self::MAX_PART_BYTES) {
-                return [[$where, "{$file}: 256 KB までにしてください"], []];
+                return [[$where, "{$file}: 256 KB までにしてください"], [], []];
             }
             if (!mb_check_encoding($bytes, 'UTF-8')) {
-                return [[$where, "{$file}: UTF-8 で書いてください"], []];
+                return [[$where, "{$file}: UTF-8 で書いてください"], [], []];
             }
             try {
                 $doc = $format->parse($bytes);
             } catch (SourceError $e) {
-                return [[$where, "{$file} {$e->sourceLine} 行 {$e->sourceColumn} 列: " . preg_replace('/^\S+ \(\d+:\d+\) /', '', $e->getMessage())], []];
+                return [[$where, "{$file} {$e->sourceLine} 行 {$e->sourceColumn} 列: " . preg_replace('/^\S+ \(\d+:\d+\) /', '', $e->getMessage())], [], []];
             }
             $problem = $parts->definitionProblem($doc);
             if ($problem !== null) {
                 $at = $problem['line'] === null ? '' : " {$problem['line']} 行 {$problem['column']} 列";
-                return [[$where, "{$file}{$at}: {$problem['message']}"], []];
+                return [[$where, "{$file}{$at}: {$problem['message']}"], [], []];
             }
             // The slots plugin.json names are exactly those the definition marks: none missing, none more.
             $marked = [];
@@ -1222,7 +1298,7 @@ final class Plugins
             sort($sortedMarked, SORT_STRING);
             sort($sortedNamed, SORT_STRING);
             if ($sortedMarked !== $sortedNamed) {
-                return [["parts[{$i}].slots", "{$file} の差し込み口（slot）は " . ($marked === [] ? 'ありません' : implode('・', $marked)) . '。slots にはそれと同じ名前を並べてください'], []];
+                return [["parts[{$i}].slots", "{$file} の差し込み口（slot）は " . ($marked === [] ? 'ありません' : implode('・', $marked)) . '。slots にはそれと同じ名前を並べてください'], [], []];
             }
             $used = [];
             self::linksIn($doc, $links, $used);
@@ -1230,11 +1306,11 @@ final class Plugins
                 $name = (string) $name;
                 if (!isset($media[$name])) {
                     if (count($media) >= self::MAX_MEDIA) {
-                        return [[$where, '共通パーツが使う画像・PDF は、プラグイン全体で ' . self::MAX_MEDIA . ' 個までにしてください'], []];
+                        return [[$where, '共通パーツが使う画像・PDF は、プラグイン全体で ' . self::MAX_MEDIA . ' 個までにしてください'], [], []];
                     }
                     $problem = self::mediaProblem($name, $read('media/' . $name));
                     if ($problem !== null) {
-                        return [[$where, "{$file} が使う media/{$name}: {$problem}"], []];
+                        return [[$where, "{$file} が使う media/{$name}: {$problem}"], [], []];
                     }
                     $media[$name] = true;
                 }
@@ -1249,7 +1325,65 @@ final class Plugins
                 'external' => self::externalIn($doc, $format),
             ];
         }
-        return [null, $out];
+        // The displays (display-templates.md §2, §6): read as the parts are, each held to a display's rules
+        // (Displays::displayProblem: the parts allowed, no picture from another site, its slots exactly
+        // those "fields" names), against the plugin's own type when it writes one of its own (§2.3);
+        // their pictures counted with the parts'.
+        $displays = [];
+        $check = new Displays($format);
+        $own = array_column($manifest['types'] ?? [], null, 'id');
+        foreach ($manifest['displays'] ?? [] as $i => $display) {
+            $file = $display['file'];
+            $where = "displays[{$i}].file";
+            $bytes = $read($file);
+            if ($bytes === null) {
+                return [[$where, "{$file} がありません"], [], []];
+            }
+            if ($bytes === false || strlen($bytes) > self::MAX_PART_BYTES) {
+                return [[$where, "{$file}: 256 KB までにしてください"], [], []];
+            }
+            if (!mb_check_encoding($bytes, 'UTF-8')) {
+                return [[$where, "{$file}: UTF-8 で書いてください"], [], []];
+            }
+            try {
+                $doc = $format->parse($bytes);
+            } catch (SourceError $e) {
+                return [[$where, "{$file} {$e->sourceLine} 行 {$e->sourceColumn} 列: " . preg_replace('/^\S+ \(\d+:\d+\) /', '', $e->getMessage())], [], []];
+            }
+            $declaration = isset($own[$display['type']]) ? array_column($own[$display['type']]['fields'], null, 'name') : null;
+            $problem = $check->displayProblem($doc, $display['fields'], $declaration);
+            if ($problem !== null) {
+                $at = $problem['line'] === null ? '' : " {$problem['line']} 行 {$problem['column']} 列";
+                $key = str_starts_with($problem['code'], 'display-field') ? "displays[{$i}].fields" : $where;
+                return [[$key, "{$file}{$at}: {$problem['message']}"], [], []];
+            }
+            $used = [];
+            self::linksIn($doc, $links, $used);
+            foreach (array_keys($used) as $name) {
+                $name = (string) $name;
+                if (!isset($media[$name])) {
+                    if (count($media) >= self::MAX_MEDIA) {
+                        return [[$where, '共通パーツと表示の形が使う画像・PDF は、プラグイン全体で ' . self::MAX_MEDIA . ' 個までにしてください'], [], []];
+                    }
+                    $problem = self::mediaProblem($name, $read('media/' . $name));
+                    if ($problem !== null) {
+                        return [[$where, "{$file} が使う media/{$name}: {$problem}"], [], []];
+                    }
+                    $media[$name] = true;
+                }
+            }
+            $displays[$display['name']] = [
+                'name' => $display['name'],
+                'label' => $display['label'],
+                'type' => $display['type'],
+                'fields' => $display['fields'],
+                'file' => $file,
+                'source' => $bytes,
+                'media' => array_fill_keys(array_map('strval', array_keys($used)), true),
+                'external' => self::externalIn($doc, $format),
+            ];
+        }
+        return [null, $out, $displays];
     }
 
     /**
@@ -1345,14 +1479,16 @@ final class Plugins
     /**
      * What was checked of a plugin when it was added (PluginFiles), kept beside its files as CHECKED:
      * plugin.json's hash and, for each part, its definition's hash, size and time, the pictures it
-     * links to and the other sites it shows. $parts as readParts() gave them, written in $folder.
+     * links to and the other sites it shows. $parts as readParts() gave them, written in $folder. Its
+     * displays (readParts()'s third) the same way, under "displays", only when it has any: the record of
+     * one without is as it was.
      */
-    public static function checkedRecord(string $text, array $parts, string $folder): string
+    public static function checkedRecord(string $text, array $parts, string $folder, array $displays = []): string
     {
         $out = ['version' => 1, 'manifest' => hash('sha256', $text), 'parts' => []];
-        foreach ($parts as $name => $part) {
+        $entry = static function (array $part) use ($folder): array {
             clearstatcache(true, $folder . '/' . $part['file']);
-            $out['parts'][$name] = [
+            return [
                 'file' => $part['file'],
                 'sha256' => hash('sha256', $part['source']),
                 'bytes' => strlen($part['source']),
@@ -1360,6 +1496,12 @@ final class Plugins
                 'media' => array_map('strval', array_keys($part['media'])),
                 'external' => $part['external'] ?? [],
             ];
+        };
+        foreach ($parts as $name => $part) {
+            $out['parts'][$name] = $entry($part);
+        }
+        foreach ($displays as $name => $display) {
+            $out['displays'][$name] = $entry($display);
         }
         return json_encode($out, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
     }
@@ -1369,10 +1511,11 @@ final class Plugins
      * definitions or its pictures again (the review of 2026-12-11, medium): its record is there, says
      * this plugin.json, names its parts and their files, and each file is of the size and time it says.
      * Null when it does not (a folder put by hand, a file changed): it is read whole then. A definition is
-     * still checked against its hash when it is used (partSource).
+     * still checked against its hash when it is used (partSource). Its displays the same way, from the
+     * record's "displays" (none in a record of one without). [parts, displays], or null.
      *
      * @param array<string, mixed> $manifest
-     * @return array<string, array<string, mixed>>|null
+     * @return array{0: array<string, array<string, mixed>>, 1: array<string, array<string, mixed>>}|null
      */
     private static function checkedParts(string $folder, string $text, array $manifest): ?array
     {
@@ -1381,30 +1524,47 @@ final class Plugins
             return null;
         }
         $record = json_decode((string) @file_get_contents($file), true);
-        if (!is_array($record) || ($record['version'] ?? null) !== 1 || !is_string($record['manifest'] ?? null) || !hash_equals($record['manifest'], hash('sha256', $text)) || !is_array($record['parts'] ?? null)) {
+        if (!is_array($record) || ($record['version'] ?? null) !== 1 || !is_string($record['manifest'] ?? null) || !hash_equals($record['manifest'], hash('sha256', $text)) || !is_array($record['parts'] ?? null)
+            || !is_array($record['displays'] ?? [])) {
             return null;
         }
-        $out = [];
-        foreach ($manifest['parts'] as $part) {
-            $kept = $record['parts'][$part['name']] ?? null;
-            $path = $folder . '/' . $part['file'];
-            if (!is_array($kept) || ($kept['file'] ?? null) !== $part['file'] || !is_string($kept['sha256'] ?? null) || !is_array($kept['media'] ?? null) || !is_array($kept['external'] ?? null)
+        // Each as it was checked: its file of the size and time kept, its hash, pictures and other sites.
+        $kept = static function (array $kept, string $name) use ($folder): ?array {
+            $path = $folder . '/' . $name;
+            if (($kept['file'] ?? null) !== $name || !is_string($kept['sha256'] ?? null) || !is_array($kept['media'] ?? null) || !is_array($kept['external'] ?? null)
                 || is_link($path) || !is_file($path) || filesize($path) !== ($kept['bytes'] ?? null) || filemtime($path) !== ($kept['mtime'] ?? null)) {
                 return null;
             }
             $media = array_values(array_filter($kept['media'], static fn (mixed $m): bool => is_string($m) && preg_match(self::MEDIA_FILE, $m) === 1));
-            $out[$part['name']] = [
-                'name' => $part['name'],
-                'label' => $part['label'],
-                'slots' => array_map(static fn (array $s): array => ['name' => $s['name'], 'label' => $s['label']], $part['slots'] ?? []),
-                'file' => $part['file'],
+            return [
+                'file' => $name,
                 'path' => $path,
                 'sha256' => $kept['sha256'],
                 'media' => array_fill_keys($media, true),
                 'external' => array_values(array_filter($kept['external'], 'is_string')),
             ];
+        };
+        $out = [];
+        foreach ($manifest['parts'] ?? [] as $part) {
+            $one = is_array($record['parts'][$part['name']] ?? null) ? $kept($record['parts'][$part['name']], $part['file']) : null;
+            if ($one === null) {
+                return null;
+            }
+            $out[$part['name']] = [
+                'name' => $part['name'],
+                'label' => $part['label'],
+                'slots' => array_map(static fn (array $s): array => ['name' => $s['name'], 'label' => $s['label']], $part['slots'] ?? []),
+            ] + $one;
         }
-        return count($out) === count($record['parts']) ? $out : null;
+        $displays = [];
+        foreach ($manifest['displays'] ?? [] as $display) {
+            $one = is_array($record['displays'][$display['name']] ?? null) ? $kept($record['displays'][$display['name']], $display['file']) : null;
+            if ($one === null) {
+                return null;
+            }
+            $displays[$display['name']] = ['name' => $display['name'], 'label' => $display['label'], 'type' => $display['type'], 'fields' => $display['fields']] + $one;
+        }
+        return count($out) === count($record['parts']) && count($displays) === count($record['displays'] ?? []) ? [$out, $displays] : null;
     }
 
     /** Parts as readParts() gave them, without their sources (read when used, partSource), in $folder. @return array<string, array<string, mixed>> */
@@ -1542,10 +1702,22 @@ final class Plugins
     }
 
     /**
+     * The pictures and PDFs the parts and displays of the plugins that are on use (resolve()'s "parts"
+     * and "displays"), each with the name Media lists them under ("plugin:<id>").
+     *
+     * @param array<string, mixed> $resolved resolve() as it is
+     * @return array<string, list<string>>
+     */
+    public static function mediaInUse(array $resolved): array
+    {
+        return self::mediaOwners([...array_values($resolved['parts']), ...array_values($resolved['displays'] ?? [])]);
+    }
+
+    /**
      * The pictures and PDFs the parts of the plugins that are on use (resolve()'s "parts"), each with
      * the names Media lists them under ("plugin:<id>"): those are in use while the plugin is on.
      *
-     * @param array<string, array<string, mixed>> $parts
+     * @param array<array-key, array<string, mixed>> $parts
      * @return array<string, list<string>>
      */
     public static function mediaOwners(array $parts): array
@@ -1815,6 +1987,8 @@ final class Plugins
         $partsOf = [];
         $stylesOf = [];
         $screensOf = [];
+        $displaysOf = [];
+        $displayFrom = [];
         $from = [];
         foreach ($this->base as $t) {
             $from[$t['id']] = 'types.json';
@@ -1850,6 +2024,8 @@ final class Plugins
               + (isset($m['rules']) ? ['rules' => $m['rules']] : [])
               // Its stylesheets' names (plugins.md §12.3): what the screen says it adds.
               + (isset($m['styles']) ? ['styles' => array_column($m['styles'], 'file')] : [])
+              // Its displays (display-templates.md §2.1), only on the row of one that has them.
+              + (isset($m['displays']) ? ['displays' => array_map(static fn (array $q): array => ['name' => $q['name'], 'label' => $q['label'], 'type' => $q['type']], array_values($p['displays'] ?? []))] : [])
               // Its screen in the admin (plugin-admin-ui.md §6): its name and who may open it, for the row's words.
               + (isset($m['adminUi']) ? ['adminUi' => ['label' => $m['adminUi']['label'], 'who' => $m['adminUi']['who'] ?? 'admin', 'drafts' => ($m['adminUi']['drafts'] ?? false) === true]] : []) + $marks;
             if (isset($m['rules'])) {
@@ -1904,6 +2080,13 @@ final class Plugins
                     break;
                 }
             }
+            // A display's name is taken by the plugin on first, as a part's (display-templates.md §2.1).
+            foreach ($clash === null ? ($p['displays'] ?? []) : [] as $name => $display) {
+                if (isset($displayFrom[$name])) {
+                    $clash = ['key' => 'displays', 'message' => "表示の形「{$name}」は、{$displayFrom[$name]}と同じ名前です"];
+                    break;
+                }
+            }
             if ($clash !== null) {
                 $list[$p['id']] = $row + ['state' => 'clash', 'problem' => $clash];
                 continue;
@@ -1924,6 +2107,10 @@ final class Plugins
             foreach ($p['parts'] as $name => $part) {
                 $partFrom[$name] = "プラグイン「{$m['name']}」の共通パーツ";
                 $partsOf[$p['id']][$name] = ['plugin' => $p['id'], 'pluginName' => $m['name']] + array_diff_key($part, ['file' => true, 'source' => true]) + ['dir' => $p['dir']];
+            }
+            foreach ($p['displays'] ?? [] as $name => $display) {
+                $displayFrom[$name] = "プラグイン「{$m['name']}」の表示の形";
+                $displaysOf[$p['id']][$name] = ['plugin' => $p['id'], 'pluginName' => $m['name']] + array_diff_key($display, ['file' => true, 'source' => true]) + ['dir' => $p['dir']];
             }
             // Its rules, in the order the plugins take names; each action only with its right approved.
             foreach ($m['rules'] ?? [] as $rule) {
@@ -1976,6 +2163,7 @@ final class Plugins
         ksort($partsOf, SORT_STRING);
         ksort($stylesOf, SORT_STRING);
         ksort($screensOf, SORT_STRING);
+        ksort($displaysOf, SORT_STRING);
         return [
             // With whose each plugin's type is: a ref of types.json naming a plugin points to its type only (data.md §9.15).
             'data' => $types === [] ? null : Data::fromDeclaration(['version' => 1, 'types' => $types], array_map(static fn (array $o): string => $o['id'], $typeOwner)),
@@ -1987,6 +2175,8 @@ final class Plugins
             'styles' => array_values($stylesOf),
             // The screens in the admin of those on, in the order of the ids (plugin-admin-ui.md §3.2).
             'screens' => array_values($screensOf),
+            // The displays of the plugins that are on, by name (display-templates.md §3), as the parts.
+            'displays' => array_merge([], ...array_values($displaysOf)),
         ];
     }
 
@@ -1996,11 +2186,13 @@ final class Plugins
      *
      * @param array<string, mixed> $manifest
      * @param array<string, array<string, mixed>> $parts
+     * @param array<string, array<string, mixed>> $displays readParts()'s third
      * @return array<string, mixed>
      */
-    public static function candidate(string $id, array $manifest, array $parts, string $folder): array
+    public static function candidate(string $id, array $manifest, array $parts, string $folder, array $displays = []): array
     {
-        return ['id' => $id, 'manifest' => $manifest, 'problem' => null, 'dir' => $folder, 'from' => 'added', 'wge' => false, 'bundled' => null, 'bytes' => [], 'parts' => self::withoutSources($parts, $folder)];
+        return ['id' => $id, 'manifest' => $manifest, 'problem' => null, 'dir' => $folder, 'from' => 'added', 'wge' => false, 'bundled' => null, 'bytes' => [], 'parts' => self::withoutSources($parts, $folder),
+            'displays' => self::withoutSources($displays, $folder)];
     }
 
     /**

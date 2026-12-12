@@ -2818,7 +2818,36 @@ file_put_contents("{$j['dir']}/site/index.html", "<!doctype html>\n<main><a clas
 $j2['api']->rebuildSite();
 $pzIndex = (string) @file_get_contents("{$j['dir']}/site/index.html");
 check(!str_contains($pzIndex, '"javascript:') && str_contains($pzIndex, 'href="./javascript:alert(document.domain)"'), 'a file of before, with "javascript:" in it, is written again as a path of this site');
-$a = $b = $c = $d = $d2 = $e = $f1 = $f2 = $f3 = $g1 = $g2 = $g3 = $g4 = $h = $h2 = $j = $j2 = $j3 = $rl = $rm = $rm2 = $rm3 = null;
+// A plugin of displays as a zip (display-templates.md §4; A14 PR 3): one whose definition breaks a
+// display's rules (an Html block, a picture of another site) is refused at the check, nothing written;
+// a good one is checked (its displays, its right in WGE's words, the other sites it links to), added with
+// its definition and picture, and read again from what was checked (.checked.json, its displays in it).
+$k = $pzSite('k');
+$pzLooksType = ['id' => 'stall', 'label' => '出展', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true], ['name' => 'photo', 'label' => '写真', 'type' => 'image']]];
+$pzLooksDef = "<Stack>\n  <Image src=\"sample/photo.svg\" alt=\"\" slot=\"photo\" />\n  <Heading level=\"3\" slot=\"name\">名前</Heading>\n  <Image src=\"../media/{$pzPngName}\" alt=\"しるし\" />\n  <Text><Link href=\"https://map.fest.example/hall\">会場の地図</Link></Text>\n</Stack>\n";
+$pzLooks = ['name' => '出展の見せ方', 'pluginVersion' => '1.0.0', 'permissions' => ['data-types', 'displays'], 'types' => [$pzLooksType],
+    'displays' => [['name' => 'stall-card', 'label' => '出展のカード', 'type' => 'stall', 'file' => 'stall-card.wge', 'fields' => ['photo' => 'photo', 'name' => 'name']]]];
+foreach ([
+    'an Html block' => [str_replace("  <Text><Link", "  <Html><img src=\"https://cdn.example/x.png\" alt=\"\"></Html>\n  <Text><Link", $pzLooksDef), '表示の形には「HTML」（Html）は置けません'],
+    'a picture of another site' => [str_replace("../media/{$pzPngName}", 'https://cdn.example/x.png', $pzLooksDef), '表示の形の画像は、プラグインの media/ の画像'],
+] as $what => [$pzBad, $pzWhy]) {
+    [$status, $reply] = $k['req']('POST', '/api/plugin-files/check', ['zip' => $pzBuild('looks', $pzLooks, ['looks/stall-card.wge' => $pzBad, "looks/media/{$pzPngName}" => $pzPng])]);
+    check($status === 422 && ($reply['problem']['key'] ?? null) === 'displays[0].file' && str_contains($reply['problem']['message'] ?? '', $pzWhy) && !is_dir("{$k['added']}/looks"), "a zip whose display has {$what} is refused at the check, nothing written: " . json_encode($reply, JSON_UNESCAPED_UNICODE));
+}
+$pzLooksZip = $pzBuild('looks', $pzLooks, ['looks/stall-card.wge' => $pzLooksDef, "looks/media/{$pzPngName}" => $pzPng]);
+[$status, $checked] = $k['req']('POST', '/api/plugin-files/check', ['zip' => $pzLooksZip]);
+check($status === 200 && ($checked['plugin']['displays'] ?? null) === [['name' => 'stall-card', 'label' => '出展のカード', 'type' => 'stall']] && in_array(['id' => 'displays', 'label' => Plugins::RIGHTS['displays']], $checked['plugin']['permissions'] ?? [], true)
+    && ($checked['plugin']['external'] ?? null) === ['map.fest.example'] && ($checked['plugin']['media'] ?? null) === 1, 'the check says its displays, its right in WGE\'s words, the other site it links to, its picture: ' . json_encode($checked['plugin'] ?? $checked, JSON_UNESCAPED_UNICODE));
+[$status, $reply] = $k['req']('POST', '/api/plugin-files/import', ['zip' => $pzLooksZip, 'plan' => $checked['plan'] ?? '']);
+$pzKept = json_decode((string) @file_get_contents("{$k['added']}/looks/" . Plugins::CHECKED), true);
+check($status === 200 && array_values(array_diff(scandir("{$k['added']}/looks") ?: [], ['.', '..'])) === [Plugins::CHECKED, 'media', 'plugin.json', 'stall-card.wge']
+    && ($pzKept['displays']['stall-card']['sha256'] ?? null) === hash('sha256', $pzLooksDef) && ($pzKept['displays']['stall-card']['external'] ?? null) === ['map.fest.example'], 'added: its definition and picture written, what was checked of its display kept beside them');
+$k2 = $pzSite('k', null, $k['db']);
+$pzLooksRow = array_column($k2['plugins']->resolve()['list'], null, 'id')['looks'] ?? [];
+check(($pzLooksRow['state'] ?? null) === 'off' && ($pzLooksRow['displays'] ?? null) === [['name' => 'stall-card', 'label' => '出展のカード', 'type' => 'stall']] && ($pzLooksRow['from'] ?? null) === 'added', 'another request reads it as checked, its display listed');
+[$status] = $k2['req']('POST', '/api/plugins/looks/enable', ['permissions' => ['data-types', 'displays']]);
+check($status === 200 && is_file("{$k2['dir']}/site/media/{$pzPngName}") && isset($k2['plugins']->resolve()['displays']['stall-card']), 'turned on, its display is the site\'s to use, its picture in the site\'s media/');
+$a = $b = $c = $d = $d2 = $e = $f1 = $f2 = $f3 = $g1 = $g2 = $g3 = $g4 = $h = $h2 = $j = $j2 = $j3 = $rl = $rm = $rm2 = $rm3 = $k = $k2 = null;
 removeTree($pzRoot);
 
 // ------------------------------------------------- part 18b: a plugin's zip taken into the site (nocode-plugins.md §4.9, v1's A5)

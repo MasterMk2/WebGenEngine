@@ -407,12 +407,12 @@ final class PluginFiles
         if ($refused !== null) {
             return [$refused, null];
         }
-        ['id' => $id, 'text' => $text, 'manifest' => $manifest, 'parts' => $parts, 'files' => $files, 'write' => $write, 'ignored' => $ignored] = $c;
+        ['id' => $id, 'text' => $text, 'manifest' => $manifest, 'parts' => $parts, 'displays' => $displays, 'files' => $files, 'write' => $write, 'ignored' => $ignored] = $c;
         $by = $this->plugins->reservedBy($id);
         if ($by !== null) {
             return [[409, ['ok' => false, 'reason' => 'reserved-id', 'by' => $by, 'message' => self::MESSAGES['reserved-id']]], null];
         }
-        return $this->planOf($bytes, $id, $text, $manifest, $parts, $files, $write, $ignored);
+        return $this->planOf($bytes, $id, $text, $manifest, $parts, $files, $write, $ignored, $displays);
     }
 
     /**
@@ -485,13 +485,14 @@ final class PluginFiles
             }
             return $files[$name]['usize'] > Api::MAX_IMAGE ? false : Zip::extract($bytes, $files[$name]);
         };
-        [$problem, $parts] = Plugins::readParts($manifest, $read, $this->format);
+        // Its parts and its displays (display-templates.md §2.1), each definition held to its rules.
+        [$problem, $parts, $displays] = Plugins::readParts($manifest, $read, $this->format);
         if ($problem !== null) {
             return $invalid($problem[0], $problem[1]);
         }
-        // What is written: plugin.json, the parts' files and the pictures they link to; nothing else.
+        // What is written: plugin.json, the parts' and displays' files and the pictures they link to; nothing else.
         $write = ['plugin.json' => hash('sha256', $text)];
-        foreach ($parts as $part) {
+        foreach ([...array_values($parts), ...array_values($displays)] as $part) {
             $write[$part['file']] = hash('sha256', $part['source']);
             foreach (array_keys($part['media']) as $name) {
                 $write['media/' . $name] = substr((string) $name, 0, 16);
@@ -504,7 +505,7 @@ final class PluginFiles
             $exported = self::exportedRecord(json_decode(Zip::extract($bytes, $files[self::EXPORTED]), true));
         }
         $ignored = array_merge($unread, array_values(array_map(static fn (array $e): string => $e['shown'], array_diff_key($files, $write, [self::EXPORTED => true]))));
-        return [null, ['id' => (string) $id, 'text' => $text, 'manifest' => $manifest, 'parts' => $parts, 'files' => $files, 'write' => $write, 'ignored' => $ignored, 'exported' => $exported]];
+        return [null, ['id' => (string) $id, 'text' => $text, 'manifest' => $manifest, 'parts' => $parts, 'displays' => $displays, 'files' => $files, 'write' => $write, 'ignored' => $ignored, 'exported' => $exported]];
     }
 
     /**
@@ -547,18 +548,19 @@ final class PluginFiles
      *
      * @return array{0: ?array{0: int, 1: array<string, mixed>}, 1: ?array<string, mixed>}
      */
-    private function planOf(string $bytes, string $id, string $text, array $manifest, array $parts, array $files, array $write, array $ignored): array
+    private function planOf(string $bytes, string $id, string $text, array $manifest, array $parts, array $files, array $write, array $ignored, array $displays = []): array
     {
         $before = $this->plugins->addedOne($id);
         // The limits (the review of 2026-12-11, medium): its definitions and files, how many are added,
         // and all of them, the one of that id now left out (it is replaced).
         $limits = $this->limits + self::ADDED_LIMITS;
-        $definitions = array_sum(array_map(static fn (array $p): int => strlen($p['source']), $parts));
+        // Its displays' definitions with its parts' (each a .wge, as addedNow() counts them).
+        $definitions = array_sum(array_map(static fn (array $p): int => strlen($p['source']), [...array_values($parts), ...array_values($displays)]));
         $size = array_sum(array_map(static fn (string $name): int => (int) $files[$name]['usize'], array_keys($write)));
         [$count, $all, $allDefinitions] = $this->addedNow($id);
         $tooLarge = static fn (string $what, int $limit, string $message): array => [[413, ['ok' => false, 'reason' => 'too-large', 'what' => $what, 'limit' => $limit, 'message' => $message]], null];
         if ($definitions > $limits['definitions']) {
-            return $tooLarge('definitions', $limits['definitions'], '共通パーツの定義が合わせて大きすぎるため、インポートできません（' . self::megabytes($limits['definitions']) . ' までです）。');
+            return $tooLarge('definitions', $limits['definitions'], ($displays === [] ? '共通パーツの定義' : '共通パーツと表示の形の定義') . 'が合わせて大きすぎるため、インポートできません（' . self::megabytes($limits['definitions']) . ' までです）。');
         }
         if ($size > $limits['plugin']) {
             return $tooLarge('plugin', $limits['plugin'], 'プラグインのファイルが合わせて大きすぎるため、インポートできません（' . self::megabytes($limits['plugin']) . ' までです）。');
@@ -577,7 +579,7 @@ final class PluginFiles
         // names is decided; the review of 2026-12-11, high). New here: off, any approval of its id
         // forgotten. An update: kept on with the same rights, else waits; refused when it would leave
         // any plugin that is on off (another's names taken, or its own parts stopped by a clash).
-        $candidate = Plugins::candidate($id, $manifest, $parts, (string) $this->plugins->addedDir() . '/' . $id);
+        $candidate = Plugins::candidate($id, $manifest, $parts, (string) $this->plugins->addedDir() . '/' . $id, $displays);
         $now = $this->plugins->resolve();
         $approvals = $this->plugins->approved();
         if ($before === null) {
@@ -639,8 +641,10 @@ final class PluginFiles
                 'parts' => array_map(static fn (array $p): array => ['name' => $p['name'], 'label' => $p['label'], 'slots' => $p['slots']], array_values($parts)),
                 'types' => array_map(static fn (array $t): array => ['id' => $t['id'], 'label' => $t['label']], $manifest['types'] ?? []),
                 'media' => count(array_filter(array_keys($write), static fn (string $n): bool => str_starts_with($n, 'media/'))),
-                // The other sites its parts show or link to (the review of 2026-12-11): said before it is added.
-            ] + self::externalOf($parts) + ($rules === null ? [] : ['rules' => $rules]),
+                // The other sites its parts and displays show or link to (the review of 2026-12-11; a
+                // display links only, display-templates.md §6.2): said before it is added.
+            ] + ($displays === [] ? [] : ['displays' => array_map(static fn (array $d): array => ['name' => $d['name'], 'label' => $d['label'], 'type' => $d['type']], array_values($displays))])
+              + self::externalOf([...array_values($parts), ...array_values($displays)]) + ($rules === null ? [] : ['rules' => $rules]),
             'previous' => $before === null || $before['manifest'] === null ? null : ['name' => $before['manifest']['name'], 'version' => $before['manifest']['pluginVersion'] ?? ''],
             'after' => $after,
             'clashes' => $clashes,
@@ -654,6 +658,7 @@ final class PluginFiles
         $plan['hash'] = hash('sha256', json_encode([hash('sha256', $bytes), $write, $before === null ? null : [$before['manifest'], array_map(static fn (array $p): string => (string) ($p['sha256'] ?? ''), $before['parts'])], $approved, $wasOn, $after, $clashes, $plan['stops'], $offToo]
             + ($rules === null ? [] : [9 => $ruleNotes]) + ($ruleOffs === null ? [] : [10 => $ruleOffs]), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
         $plan['parts'] = $parts;
+        $plan['displays'] = $displays;
         $plan['text'] = $text;
         $plan['forget'] = $forget;
         return [null, $plan];
@@ -850,7 +855,7 @@ final class PluginFiles
             }
             // What was checked, beside the files (Plugins::CHECKED, a name no zip writes): opening the
             // site reads this, not the definitions and pictures (the review of 2026-12-11, medium).
-            $record = Plugins::checkedRecord($plan['text'], $plan['parts'], $temp);
+            $record = Plugins::checkedRecord($plan['text'], $plan['parts'], $temp, $plan['displays'] ?? []);
             if (@file_put_contents($temp . '/' . Plugins::CHECKED, $record) !== strlen($record)) {
                 throw new \RuntimeException('cannot write ' . Plugins::CHECKED);
             }
