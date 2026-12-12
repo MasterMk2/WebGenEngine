@@ -227,4 +227,198 @@ final class HtmlSanitizer
         }
         return $out;
     }
+
+    /** The elements whose content a browser reads as text up to their own end tag (raw text and RCDATA). */
+    private const RAW_TEXT = ['script', 'style', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'textarea', 'title'];
+    /**
+     * The elements after which the tags are read otherwise (foreign content; a select ignores a style's
+     * start), or which take what follows out of the page (a template left open makes it inert).
+     */
+    private const RAW_REFUSED = ['plaintext' => 'plaintext', 'svg' => 'foreign', 'math' => 'foreign', 'select' => 'select', 'template' => 'template'];
+
+    /**
+     * Whether raw HTML (an Html box written as it is, rendering.md §7.23.3) ends closed, as a browser
+     * tokenizes it: null, or why not ("tag", "comment", "raw-text", "script-comment", "plaintext",
+     * "foreign", "select", "template"). Closed: the tokenizer is back in the data state at its end, inside no tag,
+     * attribute, comment, nor the text of a script, style, textarea… So the words after it (written by
+     * others, as text) are never read as a script, an attribute or a comment. As sanitize-html.mjs's
+     * rawHtmlProblem (fixtures/render/raw-html.json). Only ASCII letters change case.
+     */
+    public static function rawProblem(string $html): ?string
+    {
+        $n = strlen($html);
+        $i = 0;
+        while ($i < $n) {
+            $lt = strpos($html, '<', $i);
+            if ($lt === false) {
+                return null;
+            }
+            $next = $html[$lt + 1] ?? '';
+            if ($next === '!') {
+                if (substr($html, $lt, 4) === '<!--') {
+                    // Closed at once (<!--> and <!--->), else by the first of --> and --!>.
+                    if (($html[$lt + 4] ?? '') === '>') {
+                        $i = $lt + 5;
+                        continue;
+                    }
+                    if (substr($html, $lt + 4, 2) === '->') {
+                        $i = $lt + 6;
+                        continue;
+                    }
+                    $a = strpos($html, '-->', $lt + 4);
+                    $b = strpos($html, '--!>', $lt + 4);
+                    if ($a === false && $b === false) {
+                        return 'comment';
+                    }
+                    $i = $b === false || ($a !== false && $a < $b) ? $a + 3 : $b + 4;
+                    continue;
+                }
+                // <!DOCTYPE …>, <![CDATA[…]]> and the like: a bogus comment, to the first >.
+                $gt = strpos($html, '>', $lt + 2);
+                if ($gt === false) {
+                    return 'comment';
+                }
+                $i = $gt + 1;
+                continue;
+            }
+            if ($next === '?') {
+                $gt = strpos($html, '>', $lt + 2);
+                if ($gt === false) {
+                    return 'comment';
+                }
+                $i = $gt + 1;
+                continue;
+            }
+            if ($next === '/') {
+                $after = $html[$lt + 2] ?? '';
+                if ($after === '') {
+                    return 'tag';
+                }
+                if ($after === '>') {
+                    $i = $lt + 3;
+                    continue;
+                }
+                if (preg_match('/^[A-Za-z]$/D', $after) !== 1) {
+                    $gt = strpos($html, '>', $lt + 2);
+                    if ($gt === false) {
+                        return 'comment';
+                    }
+                    $i = $gt + 1;
+                    continue;
+                }
+                [, $end] = self::rawTag($html, $lt + 2);
+                if ($end === null) {
+                    return 'tag';
+                }
+                $i = $end;
+                continue;
+            }
+            if (preg_match('/^[A-Za-z]$/D', $next) !== 1) {
+                // A "<" before no letter is a character.
+                $i = $lt + 1;
+                continue;
+            }
+            [$name, $end] = self::rawTag($html, $lt + 1);
+            if ($end === null) {
+                return 'tag';
+            }
+            if (isset(self::RAW_REFUSED[$name])) {
+                return self::RAW_REFUSED[$name];
+            }
+            if (in_array($name, self::RAW_TEXT, true)) {
+                $close = self::rawEndTag($html, $name, $end);
+                if ($close === null) {
+                    return 'raw-text';
+                }
+                // A script's <!-- can make the browser pass over its end tag (the script's escaped states).
+                if ($name === 'script' && str_contains(substr($html, $end, $close - $end), '<!--')) {
+                    return 'script-comment';
+                }
+                $i = $close;
+                continue;
+            }
+            $i = $end;
+        }
+        return null;
+    }
+
+    /**
+     * A tag read as a browser's tokenizer reads it, from its name at $at: [its name in small ASCII
+     * letters, where it ends (after its ">")], or [name, null] when the text ends inside it.
+     *
+     * @return array{0: string, 1: ?int}
+     */
+    private static function rawTag(string $html, int $at): array
+    {
+        $n = strlen($html);
+        $space = " \t\n\f\r";
+        $j = $at;
+        while ($j < $n && !str_contains($space . '/>', $html[$j])) {
+            $j++;
+        }
+        $name = strtr(substr($html, $at, $j - $at), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz');
+        while (true) {
+            while ($j < $n && str_contains($space, $html[$j])) {
+                $j++;
+            }
+            if ($j >= $n) {
+                return [$name, null];
+            }
+            if ($html[$j] === '>') {
+                return [$name, $j + 1];
+            }
+            if ($html[$j] === '/') {
+                $j++;
+                continue;
+            }
+            // An attribute's name (its first character whatever it is, "=" too), then its value.
+            $j++;
+            while ($j < $n && !str_contains($space . '/>=', $html[$j])) {
+                $j++;
+            }
+            while ($j < $n && str_contains($space, $html[$j])) {
+                $j++;
+            }
+            if ($j >= $n) {
+                return [$name, null];
+            }
+            if ($html[$j] !== '=') {
+                continue;
+            }
+            $j++;
+            while ($j < $n && str_contains($space, $html[$j])) {
+                $j++;
+            }
+            if ($j >= $n) {
+                return [$name, null];
+            }
+            $q = $html[$j];
+            if ($q === '"' || $q === "'") {
+                $close = strpos($html, $q, $j + 1);
+                if ($close === false) {
+                    return [$name, null];
+                }
+                $j = $close + 1;
+            } elseif ($q !== '>') {
+                while ($j < $n && !str_contains($space . '>', $html[$j])) {
+                    $j++;
+                }
+            }
+        }
+    }
+
+    /** Where the end tag of $name begins from $from ("</name" then a space, "/" or ">"), or null. */
+    private static function rawEndTag(string $html, string $name, int $from): ?int
+    {
+        $low = strtr($html, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz');
+        $at = $from;
+        while (($at = strpos($low, '</' . $name, $at)) !== false) {
+            $after = $low[$at + 2 + strlen($name)] ?? '';
+            if ($after !== '' && str_contains(" \t\n\f\r/>", $after)) {
+                return $at;
+            }
+            $at++;
+        }
+        return null;
+    }
 }

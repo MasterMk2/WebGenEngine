@@ -711,5 +711,16 @@ if ($got === $want) {
     echo "FAIL templates (the blog's boxes filled by the server)\n      actual:   " . json_encode($got, JSON_UNESCAPED_UNICODE) . "\n      expected: " . json_encode($want, JSON_UNESCAPED_UNICODE) . "\n";
 }
 
+// Whether raw HTML ends closed (rendering.md §7.23.3): the same answer as sanitize-html.mjs's rawHtmlProblem.
+foreach (json_decode((string) file_get_contents($root . '/fixtures/render/raw-html.json'), true, 512, JSON_THROW_ON_ERROR)['cases'] as $c) {
+    $got = \WebGenEngine\Source\HtmlSanitizer::rawProblem($c['html']);
+    if ($got === $c['problem']) {
+        $passed++;
+    } else {
+        $failed++;
+        echo 'FAIL render/raw-html.json :: ' . json_encode($c['html'], JSON_UNESCAPED_UNICODE) . "\n      actual:   " . json_encode($got) . "\n      expected: " . json_encode($c['problem']) . "\n";
+    }
+}
+
 echo 'php ' . PHP_VERSION . ": {$passed} passed, {$failed} failed\n";
 exit($failed === 0 ? 0 : 1);
