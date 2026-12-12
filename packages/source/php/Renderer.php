@@ -37,7 +37,7 @@ final class Renderer
     private const FONT_STYLESHEET = '{^https://[a-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~:/?#@!$&()*+,;=%-]*$}D';
     /** One stylesheet, or a list of up to four: the operator's and a design's (design.md §3). */
     private const MAX_FONT_STYLESHEETS = 4;
-    private const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots', 'verification', 'analytics', 'tagManager', 'structuredData'];
+    private const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots', 'verification', 'analytics', 'tagManager', 'structuredData', 'documentTitle'];
     /** Structured data (rendering.md §5.1): a date of schema.org, a day or a time with its offset. */
     private const ISO_DATE = '/^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])(?:T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9]))?$/D';
     private const MAX_CRUMBS = 8;
@@ -866,6 +866,9 @@ final class Renderer
         // The head is checked here, as before (after the page), so that what is written above it
         // (Google Tag Manager's lines) is only ever what was checked.
         $headLines = $this->headLines($title, $head, $lang);
+        // The tab's and the search results' title, the site's name with it (head.documentTitle, rendering.md
+        // §5.2); og:title and the structured data keep the page's own.
+        $shown = is_string($head['documentTitle'] ?? null) && $head['documentTitle'] !== '' ? $head['documentTitle'] : $title;
         return implode("\n", [
             '<!doctype html>',
             '<html lang="' . $lang . '">',
@@ -875,7 +878,7 @@ final class Renderer
             ...$policy,
             // Google Tag Manager (head.tagManager) as high as may be: after the policy, which must come first to hold.
             ...self::tagManagerLines($head),
-            '<title>' . self::escapeText($title) . '</title>',
+            '<title>' . self::escapeText($shown) . '</title>',
             ...$headLines,
             // The theme's fonts, before the site's own stylesheet (rendering.md §4).
             ...array_map(static fn (string $href): string => '<link rel="stylesheet" href="' . self::escapeAttr($href) . '">', (array) ($this->theme()['font']['stylesheet'] ?? [])),

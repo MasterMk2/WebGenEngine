@@ -491,6 +491,10 @@ check(str_contains($top, '<link rel="canonical" href="https://fest.example/2026/
 check(str_contains((string) file_get_contents($archive . '/info/a.html'), '<meta property="og:image" content="https://fest.example/2026/img/ogp.png">'), 'the site\'s share picture, from its folder (copied there)');
 check(str_contains($top, 'https://fest.example/2026/_wge/plugins/') && is_file($archive . '/_wge/plugins/nav-menu/menu.js'), 'its plugin\'s script is in its folder, and the page lets it in from there');
 check(str_contains((string) file_get_contents($archive . '/info/a.html'), '合成の合唱'), 'its list of the data type is written');
+// Each edition's pages are titled with its own name (rendering.md §5.2), the past one's in its folder too.
+$titleOf = static fn (string $page): ?string => preg_match('#<title>([^<]*)</title>#', (string) @file_get_contents($root . '/' . $page), $m) === 1 ? $m[1] : null;
+$titles = array_map($titleOf, ['2026/index.html', '2026/info/a.html', '2026/en/index.html', 'index.html', 'info/b.html', 'en/index.html']);
+check($titles === ['合成の祭', '案内 – 合成の祭', 'Synthetic fest', '合成の祭（お礼）', 'お知らせ – 合成の祭（お礼）', 'Synthetic fest'], 'each edition is titled with its own name, its top pages with the name alone: ' . json_encode($titles, JSON_UNESCAPED_UNICODE));
 foreach (['index.html', 'info/b.html', 'en/index.html', 'blog/index.html', 'blog/hello/index.html', '2026/index.html', '2026/info/a.html', '2026/en/index.html'] as $page) {
     $missing = $reach($root, $page);
     check($missing === [], "every address in {$page} reaches a file" . ($missing === [] ? '' : ': ' . implode(' ', $missing)));
@@ -516,6 +520,18 @@ $before = $snapshot($root);
 check($code === 0 && $snapshot($root) === $before, '--rebuild writes every edition, the past one too, to the same bytes: ' . $err);
 [$code] = $cli(['--cron']);
 check($code === 0 && $snapshot($root) === $before, '--cron runs, and leaves the past one alone');
+// Pages as the version before 2026-12-12 wrote them, their <title> their own title (their og:title),
+// without the site's name (rendering.md §5.2): --rebuild writes each again, the past one's too.
+$retitled = [];
+foreach (array_keys($before) as $path) {
+    $html = str_ends_with($path, '.html') ? (string) file_get_contents($root . '/' . $path) : '';
+    if (preg_match('#<meta property="og:title" content="([^"]*)">#', $html, $og) === 1 && preg_match('#<title>[^<]*</title>#', $html, $t) === 1 && $t[0] !== '<title>' . $og[1] . '</title>') {
+        file_put_contents($root . '/' . $path, str_replace($t[0], '<title>' . $og[1] . '</title>', $html));
+        $retitled[] = $path;
+    }
+}
+[$code, , $err] = $cli(['--rebuild']);
+check($code === 0 && in_array('2026/index.html', $retitled, true) && in_array('blog/index.html', $retitled, true) && count($retitled) >= 8 && $snapshot($root) === $before, '--rebuild writes the title of every page written before, the past one\'s too: ' . implode(' ', $retitled) . ' ' . $err);
 
 // ------------------------------------------------- taking it back
 

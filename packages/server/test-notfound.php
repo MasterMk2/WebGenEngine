@@ -169,7 +169,7 @@ check($status === 409 && $body['reason'] === 'not-found-page', 'nor given anothe
 [$status] = $post('/api/pages/part-404/publish', ['revision' => 0]);
 $html = $read('404.html');
 check($status === 200 && $html !== '', 'published, it is written at 404.html');
-check(str_contains($html, '<meta name="robots" content="noindex, nofollow">') && !str_contains($html, 'rel="canonical"') && !str_contains($html, 'og:') && str_contains($html, '<title>合成の 404</title>') && str_contains($html, '<html lang="ja">'), 'noindex, and no address of its own for search engines or sharing');
+check(str_contains($html, '<meta name="robots" content="noindex, nofollow">') && !str_contains($html, 'rel="canonical"') && !str_contains($html, 'og:') && str_contains($html, '<title>合成の 404 – 合成の祭</title>') && str_contains($html, '<html lang="ja">'), 'noindex, and no address of its own for search engines or sharing; titled with the site\'s name (rendering.md §5.2)');
 $addresses = addressesIn($html);
 $off = array_values(array_filter($addresses, static fn (string $a): bool => !str_starts_with($a, '/fest/') && !str_starts_with($a, '#') && !str_starts_with($a, 'https://')));
 check($off === [], 'every address on it is from the site\'s path on its host, a place in the page or another site, never relative: ' . json_encode($off));
@@ -193,6 +193,10 @@ check(str_contains($read('404.html'), '<a class="wge-nav-link" href="/fest/exhib
 $before = $read('404.html');
 $api->rebuildSite();
 check($read('404.html') === $before, 'written again by --rebuild, the same bytes');
+// As the version before 2026-12-12 wrote it, without the site's name in its title (rendering.md §5.2): written again.
+file_put_contents($siteDir . '/404.html', str_replace('<title>合成の 404 – 合成の祭</title>', '<title>合成の 404</title>', $before));
+$api->rebuildSite();
+check(str_contains($before, '<title>合成の 404 – 合成の祭</title>') && $read('404.html') === $before, 'one written before the site\'s name was in its title is written again with it');
 // Taken off the site: the file goes, and so does the web server's address.
 [, $versions] = $api->handle('GET', '/api/pages/part-404/versions', '', []);
 [$status] = $post('/api/pages/part-404/undo-publish', ['versionId' => $versions['versions'][0]['id'], 'unpublish' => true]);
