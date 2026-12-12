@@ -172,6 +172,7 @@ require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/Accounts.php';
 require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
+require __DIR__ . '/PluginUi.php';
 require __DIR__ . '/Forms.php';
 require __DIR__ . '/Mail.php';
 require __DIR__ . '/FormNotices.php';

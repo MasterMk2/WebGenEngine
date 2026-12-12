@@ -32,7 +32,25 @@ final class Plugins
     private const MAX_NAME = 60;
     private const MAX_DESCRIPTION = 300;
     private const VERSION = '/^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/D';
-    private const KEYS = ['$schema', 'version', 'id', 'name', 'description', 'pluginVersion', 'permissions', 'types', 'scripts', 'parts', 'rules', 'styles', 'displays'];
+    private const KEYS = ['$schema', 'version', 'id', 'name', 'description', 'pluginVersion', 'permissions', 'types', 'scripts', 'parts', 'rules', 'styles', 'displays', 'adminUi'];
+    /**
+     * A screen in the admin (plugin-admin-ui.md §2.5): its keys; its modules, files of the plugin's own
+     * folder (.mjs or .js), 1–5, each as large as a viewer's script; its stylesheets, 0–3, each as large as
+     * the site's; who may open it, beside admins (§2.4: each with a right of its own); its label's length.
+     */
+    private const ADMIN_UI_KEYS = ['label', 'who', 'scripts', 'styles', 'drafts'];
+    public const ADMIN_UI_SCRIPT = '/^[a-z0-9][a-z0-9_-]{0,63}\.(?:mjs|js)$/D';
+    private const ADMIN_UI_MAX_SCRIPTS = 5;
+    private const ADMIN_UI_MAX_STYLES = 3;
+    public const ADMIN_UI_WHO = ['admin' => null, 'publish' => 'admin-ui-publish', 'edit' => 'admin-ui-edit'];
+    private const MAX_LABEL = 20;
+    /**
+     * The names of WGE's own screens, a screen's label may not take, in both of the admin's languages
+     * (the editor's menu: words/ja|en/nav.json's nav.item and nav.list; test.php part 36 holds them to
+     * it). Compared as screenName() writes both (plugin-admin-ui.md §9.2).
+     */
+    public const SCREEN_NAMES = ['ホーム', '記事一覧', 'ページ一覧', '記事・ページ一覧', 'メディア', 'お問い合わせ', '色・スタイル', 'フォント', 'プラグイン', 'セキュリティ', 'サイト設定', 'データの種類', 'エディション', 'アドレスの転送', 'バックアップと定期実行', 'エクスポート・インポート', 'WordPress からインポート',
+        'Home', 'Posts', 'Pages', 'Posts & pages', 'Media', 'Inquiries', 'Colors & style', 'Fonts', 'Plugins', 'Security', 'Site settings', 'Data types', 'Editions', 'Redirects', 'Backups & scheduled tasks', 'Export & import', 'Import from WordPress'];
     /** Why a plugin with styles does not read where they are not written (behind a front, router.php; plugins.md §12.1). */
     private const NO_STYLES_HERE = 'この置き方では、スタイル（CSS）を持つプラグインは使えません';
     /** The styles of all the plugins read, at most (plugins.md §12.3): checking them takes a request's time. */
@@ -154,6 +172,12 @@ final class Plugins
         // The displays (display-templates.md §4): no script, no picture nor embed of another site (§6), but
         // links may lead out, as a part's (the review of #272, I-3).
         'displays' => 'データ一覧の表示の形を追加します。表示の形はこのサイトの部品（見出し・文章・ボタン・画像など）を組み合わせたもので、スクリプトを含まず、ほかのサイトの画像や埋め込みも表示しません。表示の形が使う画像は、サイトの画像に追加されます。ほかのサイトへリンクすることがあります。ページのデータ一覧で選んだときだけ使われます',
+        // A screen in the admin (plugin-admin-ui.md §2.4): what it reads may leave the site (WebRTC is
+        // open), the visitors' words the forms' rules copy into its types too; who may open it, beside admins.
+        'admin-ui' => '管理画面に、このプラグインの画面を追加します。画面はこのプラグインのスクリプトで動きます。WebGenEngine の画面とは切り離して動き、ログインの情報や、ほかの画面には触れられません。画面を開いた人の権限の範囲で、サイトの名前と、このプラグインのデータの種類の件を読めます。読んだ内容は、プラグインがサイトの外へ送れます。このプラグインのデータの種類に、フォームのルールがコピーした訪問者の内容が入ると、それも読めて、サイトの外へ送れます',
+        'admin-ui-drafts' => 'このプラグインの画面から、このプラグインのデータの種類の件を、下書きとして作成・保存します。公開・削除はしません',
+        'admin-ui-publish' => 'このプラグインの画面を、管理者に加えて編集者も開けます。画面のスクリプトは、開いた人のブラウザで、その人の権限の範囲で動きます',
+        'admin-ui-edit' => 'このプラグインの画面を、管理者に加えて編集者と書き手も開けます。画面のスクリプトは、開いた人のブラウザで、その人の権限の範囲で動きます',
     ];
 
     /**
@@ -638,7 +662,8 @@ final class Plugins
         $read = $this->readManifest($dir, $name, $from);
         $text = $read['text'] ?? null;
         unset($read['text']);
-        $plugin = $read + ['dir' => $dir . '/' . $name, 'from' => $from, 'wge' => $from === 'wge', 'bundled' => null, 'bytes' => [], 'parts' => $read['parts'] ?? [], 'displays' => $read['displays'] ?? []];
+        // Its plugin.json's hash: a screen's version (plugin-admin-ui.md §1.3), the text not kept.
+        $plugin = $read + ['dir' => $dir . '/' . $name, 'from' => $from, 'wge' => $from === 'wge', 'bundled' => null, 'bytes' => [], 'parts' => $read['parts'] ?? [], 'displays' => $read['displays'] ?? []] + ($text === null ? [] : ['sha256' => hash('sha256', $text)]);
         if (!isset(self::BUNDLED[$name]) || $from === 'added') {
             return $plugin;
         }
@@ -690,6 +715,19 @@ final class Plugins
             }
             if (filesize($path) > self::MAX_SCRIPT_BYTES) {
                 return $broken("scripts[{$i}].file", '256 KB までにしてください');
+            }
+        }
+        // A screen's modules and stylesheets (plugin-admin-ui.md §2.5): files of the folder itself, as
+        // large as a viewer's script and the site's stylesheets at most. Given as they are, in its frame only.
+        foreach (['scripts' => [self::MAX_SCRIPT_BYTES, '256 KB'], 'styles' => [self::MAX_STYLE_BYTES, '64 KB']] as $key => [$max, $words]) {
+            foreach ($manifest['adminUi'][$key] ?? [] as $i => $file) {
+                $path = $dir . '/' . $name . '/' . $file;
+                if (!is_file($path) || is_link($path)) {
+                    return $broken("adminUi.{$key}[{$i}]", "{$file} がありません");
+                }
+                if (filesize($path) > $max) {
+                    return $broken("adminUi.{$key}[{$i}]", "{$file}：{$words} までにしてください");
+                }
             }
         }
         // The styles (plugins.md §12.2): files of the folder itself, each checked and written again here;
@@ -776,6 +814,10 @@ final class Plugins
         if ($added && is_array($manifest) && array_key_exists('styles', $manifest)) {
             return [null, ['styles', 'スタイル（CSS）を含むプラグインは、画面から追加できません。サーバー管理者がサーバーに置きます']];
         }
+        // Nor a screen in the admin (plugin-admin-ui.md §4.1): its scripts run in the browsers of those signed in.
+        if ($added && is_array($manifest) && array_key_exists('adminUi', $manifest)) {
+            return [null, ['adminUi', 'スクリプトを含むプラグインは、画面から追加できません。サーバー管理者がサーバーに置きます']];
+        }
         $raw = null;
         if (is_array($manifest) && array_key_exists('rules', $manifest)) {
             if (!$rules) {
@@ -835,8 +877,11 @@ final class Plugins
                 return ["permissions[{$i}]", implode('・', array_keys(self::RIGHTS)) . ' のどれかにしてください'];
             }
         }
-        if (!array_key_exists('types', $m) && !array_key_exists('scripts', $m) && !array_key_exists('parts', $m) && !array_key_exists('rules', $m) && !array_key_exists('styles', $m) && !array_key_exists('displays', $m)) {
-            return ['types', '追加するもの（types・scripts・parts・rules・styles・displays のどれか）がありません'];
+        if (!array_key_exists('types', $m) && !array_key_exists('scripts', $m) && !array_key_exists('parts', $m) && !array_key_exists('rules', $m) && !array_key_exists('styles', $m) && !array_key_exists('displays', $m) && !array_key_exists('adminUi', $m)) {
+            return ['types', '追加するもの（types・scripts・parts・rules・styles・displays・adminUi のどれか）がありません'];
+        }
+        if (array_key_exists('adminUi', $m) && ($problem = self::checkAdminUi($m['adminUi'], array_key_exists('types', $m))) !== null) {
+            return $problem;
         }
         if (array_key_exists('styles', $m)) {
             $styles = $m['styles'];
@@ -936,8 +981,12 @@ final class Plugins
         $actions = array_merge([], ...array_map(static fn (array $r): array => array_column($r['do'], 'action'), array_key_exists('rules', $m) ? $m['rules'] : []));
         // A script on every page asks viewer-script-all-pages besides (§8.6).
         $everywhere = array_key_exists('scripts', $m) && in_array('all', array_column($m['scripts'], 'on'), true);
+        // A screen in the admin asks admin-ui; its drafts admin-ui-drafts; who may open it beside admins its
+        // own right (plugin-admin-ui.md §2.4), so that opening it to more people, or fewer, is approved again.
+        $ui = array_key_exists('adminUi', $m) ? $m['adminUi'] : null;
+        $uiNeeds = $ui === null ? [] : array_values(array_filter(['admin-ui', ($ui['drafts'] ?? false) === true ? 'admin-ui-drafts' : null, self::ADMIN_UI_WHO[$ui['who'] ?? 'admin']]));
         $needs = array_merge(array_key_exists('types', $m) ? ['data-types'] : [], array_key_exists('scripts', $m) ? ['viewer-script'] : [], $everywhere ? ['viewer-script-all-pages'] : [], array_key_exists('parts', $m) ? ['parts'] : [],
-            array_values(array_unique(array_map(static fn (string $a): string => self::RULE_RIGHTS[$a], $actions))), array_key_exists('styles', $m) ? ['styles'] : [], array_key_exists('displays', $m) ? ['displays'] : []);
+            array_values(array_unique(array_map(static fn (string $a): string => self::RULE_RIGHTS[$a], $actions))), array_key_exists('styles', $m) ? ['styles'] : [], array_key_exists('displays', $m) ? ['displays'] : [], $uiNeeds);
         foreach ($needs as $right) {
             if (!in_array($right, $asked, true)) {
                 return ['permissions', "使う機能に必要な権限 {$right} がありません"];
@@ -947,6 +996,67 @@ final class Plugins
             if (!in_array($right, $needs, true)) {
                 return ['permissions', "使わない権限 {$right} があります"];
             }
+        }
+        return null;
+    }
+
+    /**
+     * A screen in the admin (plugin-admin-ui.md §2.5): {label, who?, scripts, styles?, drafts?}. One
+     * screen (an object, not a list). Its label of one line, 20 letters at most, none of the words a
+     * plugin may not show, and never the name of one of WGE's own screens; who one of admin, publish,
+     * edit; its modules and stylesheets files of the folder itself, each once; drafts true or false, and
+     * true only with types to write in (the drafts are its own types' entries).
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private static function checkAdminUi(mixed $ui, bool $types): ?array
+    {
+        if (!is_array($ui) || array_is_list($ui)) {
+            return ['adminUi', '{ } で囲んだ形にしてください（画面は 1 つです）'];
+        }
+        foreach (array_keys($ui) as $k) {
+            if (!in_array($k, self::ADMIN_UI_KEYS, true)) {
+                return ["adminUi.{$k}", '使えない項目です'];
+            }
+        }
+        $label = $ui['label'] ?? null;
+        if (is_string($label) && ($problem = self::wordsProblem($label)) !== null) {
+            return ['adminUi.label', $problem];
+        }
+        if (!self::oneLine($label, self::MAX_LABEL)) {
+            return ['adminUi.label', '1 行で ' . self::MAX_LABEL . ' 文字までにしてください'];
+        }
+        if (in_array(self::screenName($label), array_map(self::screenName(...), self::SCREEN_NAMES), true)) {
+            return ['adminUi.label', 'WebGenEngine の画面と同じ名前は使えません'];
+        }
+        if (array_key_exists('who', $ui) && !array_key_exists((string) (is_string($ui['who']) ? $ui['who'] : ''), self::ADMIN_UI_WHO)) {
+            return ['adminUi.who', 'admin・publish・edit のどれかにしてください'];
+        }
+        $scripts = $ui['scripts'] ?? null;
+        if (!is_array($scripts) || !array_is_list($scripts) || $scripts === [] || count($scripts) > self::ADMIN_UI_MAX_SCRIPTS) {
+            return ['adminUi.scripts', 'スクリプトを 1〜' . self::ADMIN_UI_MAX_SCRIPTS . ' 個、[ ] で囲んで並べてください'];
+        }
+        $styles = $ui['styles'] ?? [];
+        if (!is_array($styles) || !array_is_list($styles) || count($styles) > self::ADMIN_UI_MAX_STYLES) {
+            return ['adminUi.styles', 'スタイルシートを 0〜' . self::ADMIN_UI_MAX_STYLES . ' 個、[ ] で囲んで並べてください'];
+        }
+        foreach (['scripts' => [$scripts, self::ADMIN_UI_SCRIPT, '.mjs か .js'], 'styles' => [$styles, self::STYLE_FILE, '.css']] as $key => [$files, $pattern, $kind]) {
+            $seen = [];
+            foreach ($files as $i => $file) {
+                if (!is_string($file) || preg_match($pattern, $file) !== 1) {
+                    return ["adminUi.{$key}[{$i}]", "プラグインのフォルダの中の {$kind} の名前（英小文字・数字・_・- で 64 文字まで）にしてください"];
+                }
+                if (in_array($file, $seen, true)) {
+                    return ["adminUi.{$key}[{$i}]", "{$file} が 2 つあります"];
+                }
+                $seen[] = $file;
+            }
+        }
+        if (array_key_exists('drafts', $ui) && !is_bool($ui['drafts'])) {
+            return ['adminUi.drafts', 'true か false にしてください'];
+        }
+        if (($ui['drafts'] ?? false) === true && !$types) {
+            return ['adminUi.drafts', '下書きを書くデータの種類（types）がありません'];
         }
         return null;
     }
@@ -1116,6 +1226,20 @@ final class Plugins
             }
         }
         return null;
+    }
+
+    /**
+     * A screen's name as it reads (plugin-admin-ui.md §9.2), to tell a label that reads as one of WGE's
+     * screens (SCREEN_NAMES): its widths made one (half-width kana and their sound marks, full-width
+     * letters, digits and signs: mbstring's, which every server WGE runs on has, so a plugin is taken or
+     * refused alike everywhere, intl or not), every space and blank taken out wherever it is (U+2800
+     * too; the invisible ones wordsProblem refuses before), its letters in one case. Letters of other
+     * scripts that look the same, and kana that differ (ユ and ュ, a long sound mark), are not made one.
+     */
+    public static function screenName(string $s): string
+    {
+        $s = mb_convert_kana($s, 'KVas', 'UTF-8');
+        return mb_strtolower((string) preg_replace('/[\s\p{Z}\x{2800}]+/u', '', $s), 'UTF-8');
     }
 
     /**
@@ -1881,6 +2005,7 @@ final class Plugins
         $scriptsOf = [];
         $partsOf = [];
         $stylesOf = [];
+        $screensOf = [];
         $displaysOf = [];
         $displayFrom = [];
         $from = [];
@@ -1919,7 +2044,9 @@ final class Plugins
               // Its stylesheets' names (plugins.md §12.3): what the screen says it adds.
               + (isset($m['styles']) ? ['styles' => array_column($m['styles'], 'file')] : [])
               // Its displays (display-templates.md §2.1), only on the row of one that has them.
-              + (isset($m['displays']) ? ['displays' => array_map(static fn (array $q): array => ['name' => $q['name'], 'label' => $q['label'], 'type' => $q['type']], array_values($p['displays'] ?? []))] : []) + $marks;
+              + (isset($m['displays']) ? ['displays' => array_map(static fn (array $q): array => ['name' => $q['name'], 'label' => $q['label'], 'type' => $q['type']], array_values($p['displays'] ?? []))] : [])
+              // Its screen in the admin (plugin-admin-ui.md §6): its name and who may open it, for the row's words.
+              + (isset($m['adminUi']) ? ['adminUi' => ['label' => $m['adminUi']['label'], 'who' => $m['adminUi']['who'] ?? 'admin', 'drafts' => ($m['adminUi']['drafts'] ?? false) === true]] : []) + $marks;
             if (isset($m['rules'])) {
                 $declared[$p['id']] = $m['types'] ?? [];
             }
@@ -2011,6 +2138,24 @@ final class Plugins
                     $rules[] = ['plugin' => $p['id'], 'pluginName' => $m['name'], 'rule' => array_replace($rule, ['do' => $do])];
                 }
             }
+            // Its screen in the admin (plugin-admin-ui.md §1.3, §2.6): only while it is on. Its version is
+            // its plugin.json's hash (a mark made for another version is not taken); its types as declared.
+            if (isset($m['adminUi'], $p['sha256'])) {
+                $ui = $m['adminUi'];
+                $screensOf[$p['id']] = [
+                    'id' => $p['id'],
+                    'name' => $m['name'],
+                    'pluginVersion' => $m['pluginVersion'] ?? '',
+                    'label' => $ui['label'],
+                    'who' => $ui['who'] ?? 'admin',
+                    'drafts' => ($ui['drafts'] ?? false) === true && in_array('admin-ui-drafts', $was, true),
+                    'scripts' => $ui['scripts'],
+                    'styles' => $ui['styles'] ?? [],
+                    'dir' => $p['dir'],
+                    'version' => (string) ($p['sha256'] ?? ''),
+                    'types' => $m['types'] ?? [],
+                ];
+            }
             $list[$p['id']] = $row + ['state' => 'on'];
         }
         // A rule's draft is said with its data type's name and whose it is (the review of ⑤b, 低-2): the
@@ -2036,6 +2181,7 @@ final class Plugins
         ksort($scriptsOf, SORT_STRING);
         ksort($partsOf, SORT_STRING);
         ksort($stylesOf, SORT_STRING);
+        ksort($screensOf, SORT_STRING);
         ksort($displaysOf, SORT_STRING);
         return [
             // With whose each plugin's type is: a ref of types.json naming a plugin points to its type only (data.md §9.15).
@@ -2046,6 +2192,8 @@ final class Plugins
             'rules' => $rules,
             // The styles of those on, in the order of the ids (plugins.md §12.1): the end of style.css.
             'styles' => array_values($stylesOf),
+            // The screens in the admin of those on, in the order of the ids (plugin-admin-ui.md §3.2).
+            'screens' => array_values($screensOf),
             // The displays of the plugins that are on, by name (display-templates.md §3), as the parts.
             'displays' => array_merge([], ...array_values($displaysOf)),
         ];
