@@ -54,6 +54,9 @@ final class SiteSource
         'second_factors' => 'left',
         'recovery_codes' => 'left',
         'operator_files' => 'left',
+        // Accounts of another provider, and the sign-ins at it in flight (external-login.md §4, §6).
+        'external_accounts' => 'left',
+        'external_flows' => 'left',
         // What admins approved (the plugins' rules they turned off too), what the server did.
         'plugin_state' => 'left',
         'plugin_rule_offs' => 'left',

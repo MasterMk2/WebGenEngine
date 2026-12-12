@@ -108,6 +108,8 @@ $server = [...$server, 'Notices.php', 'Smtp.php'];
 $server[] = 'Outbox.php';
 // Signing in with a passkey (docs/design/passkey.md).
 $server[] = 'Passkeys.php';
+// Signing in with another provider's account, and secrets read from files of their own (docs/design/external-login.md).
+$server = [...$server, 'SecretFile.php', 'ExternalLogin.php'];
 // The site's source as a zip, taken out and put back (docs/design/site-export.md).
 $server = [...$server, 'Zip.php', 'SiteSource.php'];
 // A plugin as a zip, taken out and added from the screen (docs/design/nocode-plugins.md §4.3, §4.4).
@@ -235,6 +237,16 @@ return [
     // 'security' is 'starttls' (port 587) or 'tls' (port 465): it is always encrypted, and the
     // server's certificate always checked. The password stays in this file only.
     'smtp' => null,
+    // Signing in with another provider's accounts (OpenID Connect; docs/design/external-login.md). Leave
+    // it null for this site's own accounts only (they stay either way). The client's secret is not
+    // written here: put it alone in a file outside the public folder, and name the file:
+    //   'externalLogin' => ['issuer' => 'https://id.example.org', 'clientId' => 'wge',
+    //                       'clientSecretFile' => '/home/me/secrets/wge-oidc', 'label' => '〇〇でログイン',
+    //                       'requireAmr' => ['mfa'], 'maxAge' => 600,
+    //                       'roleClaim' => 'roles', 'roles' => ['admin' => 'admin', 'editor' => 'editor', 'writer' => 'writer']],
+    // The provider sends people back to editorUrl + api/login/external/callback (register it there).
+    // Where secondFactor is 'required', requireAmr must have 'mfa' (the provider's second step).
+    'externalLogin' => null,
 ];
 
 PHP);
@@ -360,6 +372,10 @@ WebGenEngine の更新は、配布元（GitHub のリリース）の署名を確
 
 メールは、このサーバーのメール送信機能（PHP の mail 関数）で送信します。届かないときは、settings.php の smtp に
 サーバー会社の SMTP サーバー（ホスト名・ポート・ユーザー名・パスワード）を書くと、そこから送信します（暗号化した接続だけ）。
+
+外部のアカウント（OpenID Connect の発行元）でログインさせるときは、settings.php の externalLogin に発行元とクライアントを書き、
+クライアントの秘密は公開フォルダの外の別のファイルに 1 行で置いて、そのファイルの絶対パスを clientSecretFile に書きます（docs/design/external-login.md）。
+発行元には、戻り先として editorUrl に api/login/external/callback を足したアドレスを登録します。このサイトのアカウント（管理者など）はそのまま使えます。
 
 HTTPS を有効にしてから開いてください（http:// の編集画面は動きません）。
 mod_rewrite が使えないサーバーでは、編集画面が開きません。

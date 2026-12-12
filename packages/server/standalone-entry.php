@@ -28,6 +28,12 @@
 //   smtp               e-mail through an SMTP server in place of PHP's mail(): ['host' => …, 'port' => 587,
 //                      'security' => 'starttls' or 'tls', 'user' => …, 'password' => …, 'timeout' => 10]
 //                      (default: none; always encrypted, the certificate always checked; mail.md §16)
+//   externalLogin      signing in with another provider's accounts (OpenID Connect): ['issuer' => …,
+//                      'clientId' => …, 'clientSecretFile' => the absolute path of a file holding the
+//                      client's secret, 'label' => the button's words, 'idTokenAlg' => 'ES256' or 'RS256',
+//                      'scopes' => ['openid', 'profile'], 'requireAmr' => ['mfa'], 'maxAge' => 600,
+//                      'roleClaim' => 'roles', 'roles' => [claim's value => 'admin', 'editor' or 'writer']]
+//                      (default: none; docs/design/external-login.md §2)
 //   secondFactor       "required" (default): everyone signs in with a code from an authenticator app
 //                      too, and sets it up first; "optional": each person decides (§10)
 //   trustedProxies     the fronts (a cache, a load balancer) whose X-Forwarded-For says where a request
@@ -76,6 +82,7 @@
 //   WGE_TRUSTED_PROXIES  as trustedProxies above, separated by commas
 //   WGE_MAIL_FROM   as mailFrom above
 //   WGE_SMTP_FILE   a PHP file that returns smtp above (the password is never an environment variable)
+//   WGE_EXTERNAL_LOGIN_FILE  a PHP file that returns externalLogin above
 //
 // Where settings.php (or the environment) leaves siteName, blogTitle, siteLangs, siteNameEn/Ja,
 // siteIcon, siteImage, sitePageType, siteVerification, siteAnalytics or siteTagManager empty, admins choose them on
@@ -178,6 +185,9 @@ require __DIR__ . '/Security.php';
 require __DIR__ . '/Media.php';
 // Signing in with a passkey (docs/design/passkey.md).
 require __DIR__ . '/Passkeys.php';
+// Signing in with another provider's account, and secrets read from files of their own (external-login.md).
+require __DIR__ . '/SecretFile.php';
+require __DIR__ . '/ExternalLogin.php';
 // The site's source as a zip, taken out and put back as drafts (site-export.md).
 require __DIR__ . '/Zip.php';
 require __DIR__ . '/SiteSource.php';
@@ -202,6 +212,7 @@ use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Db;
 use WebGenEngine\Server\Editions;
+use WebGenEngine\Server\ExternalLogin;
 use WebGenEngine\Server\FormRules;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Integrity;
@@ -521,6 +532,17 @@ if ($smtpFile !== '' && !is_file($smtpFile)) {
 $smtp = Smtp::fromSettings($home !== null ? ($file['smtp'] ?? null) : ($smtpFile === '' ? null : (static fn (string $f): mixed => require $f)($smtpFile)));
 if (is_string($smtp)) {
     return $refuse($smtp);
+}
+// Signing in with another provider's account (external-login.md §2): settings.php's externalLogin, or
+// the file WGE_EXTERNAL_LOGIN_FILE names. The client's secret is read from its own file; the reason
+// it is refused never has the secret in it.
+$externalFile = $home === null ? (string) getenv('WGE_EXTERNAL_LOGIN_FILE') : '';
+if ($externalFile !== '' && !is_file($externalFile)) {
+    return $refuse('WGE_EXTERNAL_LOGIN_FILE must name a PHP file that returns the externalLogin settings');
+}
+$external = ExternalLogin::settings($home !== null ? ($file['externalLogin'] ?? null) : ($externalFile === '' ? null : (static fn (string $f): mixed => require $f)($externalFile)), $secondFactor === 'required');
+if (is_string($external)) {
+    return $refuse($external);
 }
 // Most SMTP servers take mail only from the address one signs in with: that is the sender, unless mailFrom says another.
 if ($mailFrom === '' && $smtp !== null && Mail::validAddress((string) $smtp->user())) {
@@ -858,6 +880,8 @@ $standalone = new Standalone(
     pluginFiles: $pluginFiles,
     // A plugin's zip taken into the site: its parts as drafts, its types into types.json, its rules
     // (turned off) into rules.json, each by its own screen's way, admins only (nocode-plugins.md §4.9).
+    // Signing in with another provider's account (external-login.md); its documents kept in the data folder.
+    externalLogin: $external === null ? null : new ExternalLogin($db, $external['config'], $external['secret'], $data . '/external-login.json'),
     pluginAdopt: $pluginFiles === null ? null : new PluginAdopt($pluginFiles, $api, $plugins, $siteAdmin, $opened['rules'], $forms === null ? null : $forms->publishedForms(...)),
 );
 // Changing them writes every published page again: let it finish however long it takes, and if the

@@ -166,6 +166,12 @@ final class Standalone
         // Passkeys (Passkeys.php, passkey.md §3): signing in with one, and one's own, added and deleted
         // after confirming who one is.
         ['POST', '#^/api/login/passkey(?:/begin)?$#D', 'open'],
+        // Signing in with another provider's account (ExternalLogin.php, external-login.md §3): begun
+        // here, back at the callback (the one way with a query, answered before the plain paths' check),
+        // and who one is confirmed again at the provider by those whose account is its.
+        ['POST', '#^/api/login/external/begin$#D', 'open'],
+        ['GET', '#^/api/login/external/callback$#D', 'open'],
+        ['POST', '#^/api/account/reauth/external$#D', 'signed-in'],
         ['GET', '#^/api/account/passkeys$#D', 'signed-in'],
         ['POST', '#^/api/account/passkeys(?:/begin|/\d{1,9}/delete)?$#D', 'signed-in'],
         // An admin takes someone's passkeys off, the second step staying (passkey.md §2.8).
@@ -236,14 +242,23 @@ final class Standalone
         'code-locked' => '確認コードの間違いが続いたため、認証アプリの確認コードは受け付けていません。バックアップコードを入力してください（無ければ管理者に 2 段階認証を無効にしてもらってください）。パスワードが人に知られているおそれがあるので、ログインしたらパスワードを変更してください。',
         'reauth' => 'この操作の前に、あなたのパスワード（2 段階認証を設定していれば、確認コードも）をもう一度確認します。',
         'current-code-failed' => '確認コードが違うか、入力されていません。認証アプリの 6 桁の確認コードか、バックアップコードを入力してください。',
+        'external-account' => '外部のアカウントでログインする人には使えない操作です。パスワード・2 段階認証・パスキー・役割は、外部のアカウントの側で管理します。',
+        'not-external' => '外部のアカウントでログインしていないため、この方法では本人確認できません。パスワードで本人確認してください。',
+        'provider' => '外部のアカウントの発行元に接続できませんでした。しばらくしてから、もう一度試してください。続くときは、サーバー管理者に連絡してください。',
     ];
-    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409, 'code-locked' => 423, 'current-code-failed' => 409, 'reauth' => 403];
+    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409, 'code-locked' => 423, 'current-code-failed' => 409, 'reauth' => 403, 'external-account' => 409, 'not-external' => 409, 'provider' => 502];
 
     /** The passphrase for the first admin: a file the operator writes, at least this many characters. */
     public const MIN_PASSPHRASE = 20;
     public const PASSPHRASE_FILE = 'first-admin.txt';
     /** Under this key the passphrase's tries are limited; no name can be it. */
     private const SETUP_KEY = '#setup';
+
+    /**
+     * The way another provider sends people back to (self::EXTERNAL_CALLBACK, the same; written out so
+     * that every request is answered without ExternalLogin.php, which only a server that has one reads).
+     */
+    public const EXTERNAL_CALLBACK = '/api/login/external/callback';
 
     private const NOT_FOUND = [404, ['Content-Type' => 'text/plain; charset=utf-8'] + self::HEADERS, "not found\n"];
 
@@ -338,6 +353,8 @@ final class Standalone
         private readonly ?WpThemeParts $themeParts = null,
         /** A plugin as a zip, taken out and added from the screen (nocode-plugins.md §4.3, §4.4); null: those ways answer 404 */
         private readonly ?PluginFiles $pluginFiles = null,
+        /** Signing in with another provider's account (external-login.md); null: those ways answer 404 */
+        private readonly ?ExternalLogin $externalLogin = null,
         /** Why the contact forms are off when they are ('no-site-url': no site's address set); their ways' 404 says it */
         private readonly ?string $formsOff = null,
         /** A plugin's zip taken into the site (nocode-plugins.md §4.9); null: no such way (404) */
@@ -544,6 +561,11 @@ final class Standalone
             }
             $target = substr($target, strlen($this->base));
         }
+        // The provider's answer comes back with a query (external-login.md §3): the one way that has one,
+        // answered here, before the plain paths' check, with no session's cookie read (none comes).
+        if ($method === 'GET' && ($target === self::EXTERNAL_CALLBACK || str_starts_with($target, self::EXTERNAL_CALLBACK . '?'))) {
+            return $this->externalCallback((string) substr($target, strlen(self::EXTERNAL_CALLBACK) + 1), $headers);
+        }
         // Plain paths only, as Front.php: no query, no escapes, no dot segments.
         if (preg_match('#^/[A-Za-z0-9._/-]*$#D', $target) !== 1 || str_contains($target, '..') || str_contains($target, '//')) {
             return self::NOT_FOUND;
@@ -567,7 +589,8 @@ final class Standalone
         if ($method === 'POST' && $account !== null) {
             $this->actor = $account['name'];
         }
-        $this->enroll = $account !== null && $this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']);
+        // Another provider's account passed that provider's second step instead (external-login.md §6.1).
+        $this->enroll = $account !== null && $this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']) && !$this->accounts->isExternal($account['name']);
         if ($need !== 'open' && $account === null) {
             $reply = self::refused($target, 401, 'unauthenticated');
         } elseif ($this->enroll && $need !== 'open' && $need !== 'signed-in') {
@@ -616,7 +639,7 @@ final class Standalone
         if ($target === '/api/ping') {
             if ($account === null) {
                 // Nothing of the site before signing in: only that this server signs people in.
-                return self::json(401, ['ok' => false, 'reason' => 'unauthenticated', 'login' => true, 'message' => self::MESSAGES['unauthenticated']]);
+                return self::json(401, ['ok' => false, 'reason' => 'unauthenticated', 'login' => true, 'message' => self::MESSAGES['unauthenticated']] + ($this->externalLogin === null ? [] : ['external' => $this->externalLogin->label()]));
             }
             if ($this->enroll) {
                 // Nor before the second step is set up where it is required: who, and that it is needed.
@@ -630,11 +653,20 @@ final class Standalone
             }
             // Where the second step is each one's choice (optional), one who has not set it up is told
             // it is advised: the screens show a link to it (standalone.md §10.3).
-            $suggest = !$this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']);
-            return self::json($status, $reply + ($status === 200 ? ['account' => $account + ($suggest ? ['secondFactor' => 'suggested'] : [])] : []));
+            $external = $this->externalOf($account);
+            $suggest = $external === [] && !$this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']);
+            return self::json($status, $reply + ($status === 200 ? ['account' => $account + $external + ($suggest ? ['secondFactor' => 'suggested'] : [])] : []));
         }
         if ($target === '/api/login') {
             return $this->login($body, $token, $headers);
+        }
+        // Another provider's account (external-login.md §3, §7): signing in begun, and who one is confirmed there again.
+        if ($target === '/api/login/external/begin' || $target === '/api/account/reauth/external') {
+            return $this->externalBegin($target, $body, $headers, $token, $account);
+        }
+        // What another provider's account does not have here: a password, a second step, passkeys (§6).
+        if ($account !== null && $method === 'POST' && preg_match('#^/api/account/(?:password|reauth|second-factor/(?:begin|confirm|recovery-codes)|passkeys(?:/begin)?)$#D', $target) === 1 && $this->accounts->isExternal($account['name'])) {
+            return self::failed('external-account', 409);
         }
         // Passkeys, before the other ways under /api/account/ (passkey.md). The rows say which paths.
         if (str_starts_with($target, '/api/login/passkey') || str_starts_with($target, '/api/account/passkeys') || preg_match('#^/api/users/[^/]+/passkeys$#D', $target) === 1) {
@@ -993,6 +1025,108 @@ final class Standalone
         return self::json($r['status'], $reply, $cookie);
     }
 
+    // ------------------------------------------------------------ another provider's account (external-login.md)
+
+    /** What an account of another provider adds to its account's answer: external, and its display name. */
+    private function externalOf(array $account): array
+    {
+        $external = $this->accounts->externalOf($account['name']);
+        return $external === null ? [] : ['external' => true] + ($external['display'] !== '' ? ['display' => $external['display']] : []);
+    }
+
+    /**
+     * A sign-in at the provider begun (§4): its address to go to, and the binding's cookie. For
+     * /api/account/reauth/external, confirming who one is again (§7), only for another provider's account.
+     */
+    private function externalBegin(string $target, string $body, array $headers, ?string $token, ?array $account): array
+    {
+        if ($this->externalLogin === null) {
+            return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+        }
+        $input = self::input($body);
+        if ($input === null) {
+            return self::failed('bad-request', 400);
+        }
+        $reauth = $target === '/api/account/reauth/external';
+        if ($reauth && ($account === null || !$this->accounts->isExternal($account['name']))) {
+            return self::failed('not-external', 409);
+        }
+        $origin = $this->origins[(int) array_search(strtolower($headers['host'] ?? ''), $this->hosts, true)];
+        $begun = $this->externalLogin->begin($reauth ? 'reauth' : 'login', $origin, $this->base, ExternalLogin::page($input['next'] ?? null), $this->accounts->source(), $reauth ? hash('sha256', (string) $token) : null);
+        if (!$begun['ok']) {
+            return $begun['reason'] === 'throttled'
+                ? self::json(429, ['ok' => false, 'reason' => 'throttled', 'message' => '外部のアカウントでのログインが続けて始められたため、しばらく受け付けません。10 分ほど待ってから、もう一度試してください。'])
+                : self::failed($begun['reason'], self::STATUS[$begun['reason']] ?? 400);
+        }
+        return self::json(200, ['ok' => true, 'url' => $begun['url']], ['Set-Cookie' => $this->bindingCookie($begun['binding'])]);
+    }
+
+    /**
+     * The provider's answer (§3–§6): a session opened, or who one is confirmed (§7), and back to the
+     * editor's page with 303; refused, to the sign-in page (or the page, for confirming) with why in
+     * its fragment. The binding's cookie goes either way.
+     */
+    private function externalCallback(string $query, array $headers): array
+    {
+        if ($this->externalLogin === null) {
+            return self::NOT_FOUND;
+        }
+        $name = str_replace('-session', '-external', $this->cookie);
+        $bindings = [];
+        foreach (explode(';', $headers['cookie'] ?? '') as $part) {
+            $pair = explode('=', trim($part), 2);
+            if ($pair[0] === $name && ($pair[1] ?? '') !== '' && count($bindings) < ExternalLogin::BINDINGS) {
+                $bindings[] = $pair[1];
+            }
+        }
+        $done = $this->externalLogin->finish($query, $bindings);
+        $flow = $done['flow'] ?? null;
+        $cookies = [$this->bindingCookie('')];
+        $back = fn (string $page, array $more = []): array => [303, ['Location' => $this->base . '/editor/' . $page, 'Content-Type' => 'text/plain; charset=utf-8', 'Set-Cookie' => [...$cookies, ...$more]] + self::HEADERS, ''];
+        // The page to come back to, without its own fragment, for confirming who one is.
+        $page = $flow === null ? 'home.html' : (string) strstr(ExternalLogin::page($flow['next']) . '#', '#', true);
+        $issuer = $this->externalLogin->issuer();
+        if (!$done['ok']) {
+            $reason = (string) $done['reason'];
+            // Only answers to a sign-in begun here are recorded (anyone could send the others).
+            if ($flow !== null) {
+                $ended = null;
+                // The role taken away at the provider: their sessions here end (§10, 2).
+                if (in_array($reason, ['no-role', 'role-ambiguous'], true) && isset($done['subject'])) {
+                    $ended = $this->accounts->endExternal($issuer, (string) $done['subject']);
+                }
+                $this->record($ended ?? '', self::EXTERNAL_CALLBACK, 401);
+            }
+            return $back(($flow['purpose'] ?? 'login') === 'reauth' ? $page . '#reauth=' . $reason : 'login.html#external=' . $reason);
+        }
+        $identity = $done['identity'];
+        $agent = (string) ($headers['user-agent'] ?? '');
+        if ($flow['purpose'] === 'reauth') {
+            $confirmed = $this->accounts->confirmExternal((string) $flow['sessionHash'], $issuer, $identity['sub']);
+            $this->record($confirmed['name'] ?? '', '/api/account/reauth/external', $confirmed['ok'] ? 200 : 401);
+            return $back($page . '#reauth=' . ($confirmed['ok'] ? 'done' : $confirmed['reason']));
+        }
+        $opened = $this->accounts->openExternal($issuer, $identity, $agent);
+        if (!$opened['ok']) {
+            $this->record('', self::EXTERNAL_CALLBACK, 401);
+            return $back('login.html#external=' . $opened['reason']);
+        }
+        $user = (string) $opened['account']['name'];
+        $this->record($user, self::EXTERNAL_CALLBACK, 200);
+        $session = (string) $opened['token'];
+        // A browser not seen before is told of by e-mail, as at the other ways of signing in (mail.md §13).
+        $device = $this->notices?->signedIn($user, $this->deviceOf($headers), $agent, fn (): bool => $this->accounts->session($session) !== null, hash('sha256', $session));
+        return $back(ExternalLogin::page($flow['next']), $device === null ? [$this->cookieFor($session)] : [$this->cookieFor($session), $this->deviceCookieFor($device)]);
+    }
+
+    // The cookie a sign-in at the provider is bound to (§4): named and scoped as the session's, but
+    // SameSite=Lax, since the provider sends the browser back from another site (a Strict cookie would
+    // not come), and kept FLOW_MS. An empty value removes it.
+    private function bindingCookie(string $value): string
+    {
+        return str_replace('-session', '-external', $this->cookie) . '=' . $value . '; Path=' . $this->base . '/; HttpOnly; SameSite=Lax' . ($this->secure ? '; Secure' : '') . '; Max-Age=' . ($value === '' ? 0 : intdiv(ExternalLogin::FLOW_MS, 1000));
+    }
+
     // ------------------------------------------------------------ one's own second step and sessions (§10)
 
     private function own(string $target, string $body, array $headers, string $token, array $account): array
@@ -1001,7 +1135,7 @@ final class Standalone
         if ($target === '/api/account') {
             return self::json(200, [
                 'ok' => true,
-                'account' => $account,
+                'account' => $account + $this->externalOf($account),
                 'secondFactor' => $this->accounts->secondFactorState($name) + ['required' => $this->secondFactorRequired],
                 'sessions' => $this->accounts->sessionsOf($name, $token),
             ]);

@@ -1,0 +1,42 @@
+// Signing in with another provider's account (docs/design/external-login.md §8): the words for why the
+// provider's answer did not sign one in (the server sends the sign-in page to #external=<why>), and for
+// what came of confirming who one is there again (the page it came back to has #reauth=<what>). No DOM.
+
+const LOGIN = {
+  'no-role': 'このサイトでの役割が割り当てられていないため、ログインできません。サイトの管理者に依頼してください。',
+  'role-ambiguous': '割り当てられた役割が 1 つに決まらないため、ログインできません。サイトの管理者に連絡してください。',
+  mfa: '2 段階認証を済ませたログインが必要です。外部のアカウントで 2 段階認証（パスキーなど）を設定してから、もう一度ログインしてください。',
+  stale: '外部のアカウントでのログインから時間が経っています。もう一度ログインしてください。',
+  disabled: 'このアカウントは、このサイトでは無効になっています。サイトの管理者に連絡してください。',
+  flow: 'ログインの途中で時間が経ったか、別のブラウザやタブで始めたログインです。もう一度、最初からログインしてください。',
+  denied: '外部のアカウントでのログインが取りやめられました。',
+  provider: '外部のアカウントの発行元に接続できませんでした。しばらくしてから、もう一度試してください。続くときは、サーバー管理者に連絡してください。',
+  token: '外部のアカウントの発行元からの応答を確認できませんでした。続くときは、サーバー管理者に連絡してください。',
+  'name-taken': 'このサイトのアカウントと名前が重なったため、ログインできません。サイトの管理者に連絡してください。',
+  'last-admin': 'このサイトの最後の管理者の役割が外れるため、ログインできません。サイトの管理者に連絡してください。',
+  throttled: 'ログインが続けて始められたため、しばらく受け付けません。10 分ほど待ってから、もう一度試してください。',
+};
+
+const REAUTH = {
+  session: 'この画面のログインの期限が切れていたため、本人確認できませんでした。ログインし直してから、もう一度操作してください。',
+  'other-person': 'この画面でログインしている人とは別のアカウントで確認されたため、本人確認できませんでした。',
+};
+
+/** Why the provider's answer did not sign one in, in words; null for nothing to say. */
+export function loginWords(reason) {
+  if (typeof reason !== 'string' || reason === '') return null;
+  return LOGIN[reason] ?? 'ログインできませんでした。もう一度試してください。';
+}
+
+/** What came of confirming who one is at the provider: [words, ok]; null for nothing to say. */
+export function reauthWords(reason) {
+  if (typeof reason !== 'string' || reason === '') return null;
+  if (reason === 'done') return ['本人確認が済みました。もう一度操作してください（確認後 10 分間は、確認なしで続けられます）。', true];
+  return [`${REAUTH[reason] ?? LOGIN[reason] ?? '本人確認できませんでした。'}`, false];
+}
+
+/** The value of `key` in a fragment such as "#external=flow" or "#reauth=done"; null when it has none. */
+export function fragmentValue(hash, key) {
+  const m = new RegExp(`^#${key}=([a-z-]{1,32})$`).exec(typeof hash === 'string' ? hash : '');
+  return m ? m[1] : null;
+}

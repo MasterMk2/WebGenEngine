@@ -123,7 +123,8 @@ export function showAccount(a, { beforeSignOut } = {}) {
   const who = document.createElement('a');
   who.className = 'link';
   who.href = 'account.html';
-  who.textContent = `${a.name}（${ROLE_NAMES[a.role] ?? a.role}）`;
+  // Another provider's account shows its display name, where it has one (external-login.md §8).
+  who.textContent = `${typeof a.display === 'string' && a.display !== '' ? a.display : a.name}（${ROLE_NAMES[a.role] ?? a.role}）`;
   who.title = a.can.includes('admin') ? 'アカウント設定・ユーザー管理' : 'アカウント設定';
   const out = document.createElement('button');
   out.type = 'button';
@@ -149,6 +150,8 @@ export function showAccount(a, { beforeSignOut } = {}) {
   document.querySelector('.toolbar')?.append(box);
   // The way to the security status, with a mark while something needs doing (security-status.md §2).
   if (a.can.includes('admin')) import('./security-ui.mjs').then((m) => m.securityMark()).catch(() => {});
+  // Back from confirming who one is at another provider (#reauth=…, external-login.md §7): said here.
+  if (location.hash.startsWith('#reauth=')) import('./external.mjs').then((m) => m.showReauthResult()).catch(() => {});
 }
 
 /** The account signed in, or null. */
@@ -184,6 +187,17 @@ export function offerSignIn(retry) {
 
 // The same person signs in again (another person signs out first, then in).
 function signInAgain() {
+  // Another provider's account has no password here: signed in again in another tab (external-login.md §8).
+  if (account.external === true) {
+    import('./external.mjs').then((m) => m.signInAgainAtProvider(call, account, () => {
+      banner?.remove();
+      banner = null;
+      const retries = [...waiting];
+      waiting.clear();
+      for (const retry of retries) retry();
+    }));
+    return;
+  }
   const d = document.createElement('dialog');
   d.className = 'signin-dialog';
   d.setAttribute('aria-labelledby', 'signin-again-title');
