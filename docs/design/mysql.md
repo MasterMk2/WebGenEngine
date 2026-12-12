@@ -751,7 +751,7 @@ WGE_DATA/backups/20261211-150000-auto/
 6. CI の `mysql` の組に、PHP 8.4（MariaDB 10.11）と 8.5（MySQL 8.4）を足した（下の持ち主の判断の 1 つ目。8.5 で非推奨になる `PDO::MYSQL_*` の代わりに `Pdo\Mysql::*` を読む道を、試験でも通す）
 
 **まだのもの（外す前に要る）**
-1. **統合試験の MySQL での飛ばし**（§6.1）。この PR には入れず、別の PR に分ける（2026-12-12 に数えた大きさ：`TestDb::sqliteOnly` で飛ばしている所が 7 ファイルに 16 か所。組に載っていない 11 の試験（下の 8 つと `test-editions`・`test-switch`・`test-plugin-tools`）は `TestDb` を使っておらず、`PageStore::openDatabase` などで SQLite を直に開く所が 60 余り）。この PR をそれより先にマージするかは、主担当が決める：バックアップと復元を「SQLite のファイルの写し」として飛ばしている 8 か所（`test`・`test-standalone`・`test-taxonomy`・`test-media`・`test-forms`・`test-wp-import`×2・`test-operations` の第 8 部から）を、行の形のバックアップで回す。MySQL の組に載っていない試験（`test-site-source`・`test-theme-parts`・`test-mail`・`test-design`・`test-analytics`・`test-tag-manager`・`test-security`・`test-passkeys` など。エディションは範囲の外、§3.5）を載せるか、載せない理由を書く
+1. **統合試験の MySQL での飛ばし**（§6.1）。**#218 で済んだ（2026-12-12、§6.5）。主担当の判断で、#218 を先にマージしてから、この PR をマージした。** 以下は分ける前の記述。この PR には入れず、別の PR に分ける（2026-12-12 に数えた大きさ：`TestDb::sqliteOnly` で飛ばしている所が 7 ファイルに 16 か所。組に載っていない 11 の試験（下の 8 つと `test-editions`・`test-switch`・`test-plugin-tools`）は `TestDb` を使っておらず、`PageStore::openDatabase` などで SQLite を直に開く所が 60 余り）。この PR をそれより先にマージするかは、主担当が決める：バックアップと復元を「SQLite のファイルの写し」として飛ばしている 8 か所（`test`・`test-standalone`・`test-taxonomy`・`test-media`・`test-forms`・`test-wp-import`×2・`test-operations` の第 8 部から）を、行の形のバックアップで回す。MySQL の組に載っていない試験（`test-site-source`・`test-theme-parts`・`test-mail`・`test-design`・`test-analytics`・`test-tag-manager`・`test-security`・`test-passkeys` など。エディションは範囲の外、§3.5）を載せるか、載せない理由を書く
 
 **外す前か後か、持ち主が決めるもの（§9 の確かめていないこと。推奨を添える）**
 - PHP 8.4・8.5 の pdo_mysql（CI の `mysql` の組は 8.3 だけ。`Pdo\Mysql::ATTR_FOUND_ROWS` の道は未通過）：**外す前**を推奨（CI の組を足すだけ） → `feat/mysql-on-20261212` で足した（上の 6）
