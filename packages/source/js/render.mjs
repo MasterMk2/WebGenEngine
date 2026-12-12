@@ -330,21 +330,38 @@ function checkScalar(theme, key, re) {
   if (typeof theme[key] !== 'string' || !re.test(theme[key])) throw new RenderError('E_THEME', key, '使えない値です');
 }
 
+// A theme's groups, each [the keys it must have, their check, the keys it may have with theirs]: what
+// validateTheme checks and knownTheme keeps, written once (a key added here is known to both).
+function themeGroups(schema) {
+  return {
+    space: [schema.tokens.space, LENGTH, {}],
+    fontSize: [schema.theme.fontSize, LENGTH, Object.fromEntries(schema.theme.fontSizeOptional.map((k) => [k, HEADING_SIZE]))],
+    width: [schema.theme.width, LENGTH, {}],
+    color: [schema.theme.color, COLOR, Object.fromEntries(schema.theme.colorOptional.map((k) => [k, COLOR]))],
+    font: [['body'], FONT, { stylesheet: fontStylesheetsOk, lineHeight: LINE_HEIGHT, buttonWeight: WEIGHT, heading: FONT }],
+    // Groups a theme may leave out: looks chosen by name, and the sizes of square logos.
+    decor: [[], null, Object.fromEntries(Object.entries(schema.theme.decor).map(([k, values]) => [k, new RegExp(`^(?:${values.join('|')})$`)]))],
+    logo: [[], null, Object.fromEntries(schema.theme.logo.map((k) => [k, SIZE]))],
+  };
+}
+// A theme's values that are no group, with their check.
+const THEME_SCALARS = { radius: LENGTH, breakpoint: BREAKPOINT };
+
 // Throws RenderError on the first problem, in a fixed order shared with PHP.
 export function validateTheme(schema, theme) {
   if (!isObject(theme)) throw new RenderError('E_THEME', '', 'テーマはオブジェクトで指定してください');
-  checkGroup(theme, 'space', schema.tokens.space, LENGTH);
-  checkGroup(theme, 'fontSize', schema.theme.fontSize, LENGTH, Object.fromEntries(schema.theme.fontSizeOptional.map((k) => [k, HEADING_SIZE])));
-  checkGroup(theme, 'width', schema.theme.width, LENGTH);
-  checkScalar(theme, 'radius', LENGTH);
-  checkScalar(theme, 'breakpoint', BREAKPOINT);
-  checkGroup(theme, 'color', schema.theme.color, COLOR, Object.fromEntries(schema.theme.colorOptional.map((k) => [k, COLOR])));
-  checkGroup(theme, 'font', ['body'], FONT, { stylesheet: fontStylesheetsOk, lineHeight: LINE_HEIGHT, buttonWeight: WEIGHT, heading: FONT });
-  // Groups a theme may leave out: looks chosen by name, and the sizes of square logos.
+  const groups = themeGroups(schema);
+  checkGroup(theme, 'space', ...groups.space);
+  checkGroup(theme, 'fontSize', ...groups.fontSize);
+  checkGroup(theme, 'width', ...groups.width);
+  checkScalar(theme, 'radius', THEME_SCALARS.radius);
+  checkScalar(theme, 'breakpoint', THEME_SCALARS.breakpoint);
+  checkGroup(theme, 'color', ...groups.color);
+  checkGroup(theme, 'font', ...groups.font);
   const has = (k) => Object.prototype.hasOwnProperty.call(theme, k);
-  if (has('decor')) checkGroup(theme, 'decor', [], null, Object.fromEntries(Object.entries(schema.theme.decor).map(([k, values]) => [k, new RegExp(`^(?:${values.join('|')})$`)])));
-  if (has('logo')) checkGroup(theme, 'logo', [], null, Object.fromEntries(schema.theme.logo.map((k) => [k, SIZE])));
-  const known = ['space', 'fontSize', 'width', 'radius', 'breakpoint', 'color', 'font', 'decor', 'logo'];
+  if (has('decor')) checkGroup(theme, 'decor', ...groups.decor);
+  if (has('logo')) checkGroup(theme, 'logo', ...groups.logo);
+  const known = [...Object.keys(groups), ...Object.keys(THEME_SCALARS)];
   for (const k of Object.keys(theme)) {
     if (!known.includes(k)) throw new RenderError('E_THEME', k, '使えない項目です');
   }
@@ -375,20 +392,12 @@ const byCodePoints = (a, b) => {
 export function knownTheme(schema, theme) {
   if (!isObject(theme)) return { theme, unknown: [] };
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-  const groups = {
-    space: schema.tokens.space,
-    fontSize: [...schema.theme.fontSize, ...schema.theme.fontSizeOptional],
-    width: schema.theme.width,
-    color: [...schema.theme.color, ...schema.theme.colorOptional],
-    font: ['body', 'stylesheet', 'lineHeight', 'buttonWeight', 'heading'],
-    decor: Object.keys(schema.theme.decor),
-    logo: schema.theme.logo,
-  };
-  const scalars = ['radius', 'breakpoint'];
+  // The keys of each group, as validateTheme checks them (themeGroups).
+  const groups = Object.fromEntries(Object.entries(themeGroups(schema)).map(([k, [must, , may]]) => [k, [...must, ...Object.keys(may)]]));
   const unknown = [];
   const out = {};
   for (const k of Object.keys(theme)) {
-    if (scalars.includes(k)) {
+    if (own(THEME_SCALARS, k)) {
       out[k] = theme[k];
       continue;
     }
@@ -397,7 +406,9 @@ export function knownTheme(schema, theme) {
       continue;
     }
     const values = theme[k];
-    if (!isObject(values)) {
+    // A group written as an array is one whose keys are its places ("0", "1"…), none of them known: so
+    // PHP reads a group of keys from "0" up, and the two leave out the same (an empty one stays empty).
+    if (values === null || typeof values !== 'object') {
       out[k] = values;
       continue;
     }
