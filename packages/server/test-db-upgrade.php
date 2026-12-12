@@ -17,8 +17,8 @@
 //      columns takes their declared defaults (on SQLite, in the tables the main ways made: each class
 //      adds its columns when it first opens its table)
 //   4  the main ways through this version: signing in (a failure counted with where it came from),
-//      saving and publishing the page, another plugin turned on, cron and its backup, and the older
-//      version's backup put back
+//      saving and publishing the page, another plugin turned on, a backup taken, cron, and the older
+//      version's backup put back (the title and the added columns changed before, undone by it)
 // Usage: WGE_UPGRADE_FROM=<folder> php packages/server/test-db-upgrade.php (WGE_TEST_MYSQL too for a
 // server: settings.php's database as JSON). Without WGE_UPGRADE_FROM nothing is tested, and it says
 // so; with it, a folder without the older entry is a failure.
@@ -527,10 +527,18 @@ foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator("{$data}/s
 check(str_contains($siteHtml, '今の版の記事'), 'and its published page written');
 [$s1, $enabled] = $http('POST', '/api/plugins/collection-filter/enable', ['permissions' => ['viewer-script']]);
 check($s1 === 200, 'another plugin turned on: ' . json_encode($enabled));
+// A backup taken by this version (the older version's cron took the day's: this one's would take none).
+$before = $backupsNow();
+[$s1, $taken] = $http('POST', '/api/backups', []);
+$newerBackups = array_values(array_diff($backupsNow(), $before));
+check($s1 === 200 && count($newerBackups) === 1 && ($taken['backup']['id'] ?? null) === ($newerBackups[0] ?? false) && ($taken['backup']['complete'] ?? null) === true, 'a backup taken by this version: ' . json_encode([$s1, $taken, $newerBackups]));
+// The page's title and its added columns changed now, for putting the older backup back to undo.
+[$s1, $titled] = $http('POST', '/api/pages/upgrade/meta', ['title' => '今の版の題名', 'date' => '2026-12-01', 'seoTitle' => '今の版の検索向けの題名', 'noindex' => true]);
+$meta = $raw->query('SELECT title, seo_title, noindex FROM ' . $q('page_meta') . " WHERE id = 'upgrade'")->fetch(PDO::FETCH_NUM);
+check($s1 === 200 && is_array($meta) && [(string) $meta[0], (string) $meta[1], (string) $meta[2]] === ['今の版の題名', '今の版の検索向けの題名', '1'], 'the page retitled, its search title and noindex set (the added columns): ' . json_encode([$s1, $titled, $meta], JSON_UNESCAPED_UNICODE));
 $stop();
 [$code, , $err] = $run($entry, ['--cron']);
-$newerBackups = array_values(array_diff($backupsNow(), $olderBackups));
-check($code === 0 && count($newerBackups) >= 1, 'cron runs, and takes a backup: ' . json_encode([$code, $err, $backupsNow()]));
+check($code === 0, 'cron runs: ' . $err);
 [$code, $out, $err] = $run($entry, ['--restore-backup', $olderBackups[0] ?? 'none']);
 check($code === 0, 'the older version\'s backup put back: ' . trim($out . $err));
 if (!$onMysql) {
@@ -546,7 +554,7 @@ check(is_array($meta) && [(string) $meta[0], (string) $meta[1], (string) $meta[2
 [$stop, $http] = $serve($entry);
 [$s1] = $http('POST', '/api/login', ['name' => 'chief', 'password' => $password]);
 [$s2, $loaded] = $http('POST', '/api/pages/upgrade/load', ['initialSource' => $page]);
-check($s1 === 200 && $s2 === 200 && str_contains((string) json_encode($loaded, JSON_UNESCAPED_UNICODE), '前の版の記事'), 'after putting it back: signing in, and the page as the older version had it: ' . json_encode([$s1, $s2]));
+check($s1 === 200 && $s2 === 200 && ($loaded['draft']['source'] ?? null) === $page, 'after putting it back: signing in, and the page\'s draft as the older version had it: ' . json_encode([$s1, $s2, $loaded['draft'] ?? null], JSON_UNESCAPED_UNICODE));
 $stop();
 
 $raw = null;
