@@ -1293,7 +1293,7 @@ source-format.md §4.2。要点は次のとおり。
     - Esc で閉じてボタンへ戻ること、Tab でメニューの外へ出ると閉じることは、前と同じく通る。1280px ではボタンが無く、項目はすべて見える。
   - 前の監査（§7.22.1 の道具、`audit.py`）：直す前の main と直したあとで、33 ページの要約（338 行）が 1 行も違わなかった。キーボードの確かめは両方とも 29/29。
   - 届くこと：main で作ったサイト（メニューのプラグインを有効、ヘッダーを公開）に、この版の `standalone-entry.php --rebuild` を流した。`style.css` に重ね置きの規則が入り、`_wge/plugins/nav-menu/menu.js` がこの版のもの（SHA-256 の先頭 `f8fe3d78…`）になり、ページの `<script>` の `integrity` が新しいファイルの SHA-384 と合った（Docker の `php:8.3-apache`）。
-  - 共通テストデータ：JS・PHP 8.3.36 とも 857 件。`test-standalone.php` 1048 件（`Plugins::BUNDLED` と同梱のファイルの照らし合わせを含む）、`test-plugin-tools.php` 708 件。エディタの `plugins-core`・`plugin-export-core` 28 件。
+  - main（cadcb2e）を取り込んだあと：共通テストデータ JS・PHP 8.3.36 とも 857 件、`test-standalone.php` 1059 件（`Plugins::BUNDLED` と同梱のファイルの照らし合わせを含む）、`test.php` 2172 件。取り込む前に `test-plugin-tools.php` 708 件。エディタの `plugins-core`・`plugin-export-core` 28 件。
 - 確かめていないこと
   - 色の付いたヘッダー（区画の `background` が `primary` などのとき）で開いたときの見え方。地の色の規則は書いたが、画面では見ていない。
   - Chromium 以外のブラウザ、実機のスマートフォン（`100dvh` とアドレスバー）、読み上げソフト
