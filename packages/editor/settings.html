@@ -17,7 +17,7 @@
 <main class="look" id="look">
   <div class="look-head">
     <h1 id="title">サイト設定</h1>
-    <p class="posts-hint" id="lead">サイトの種類と名前、言語、アイコン、共有用の画像、検索とアクセス解析を設定します。色とスタイル、フォントは、それぞれ「色・スタイル」「フォント」の画面で設定します。</p>
+    <p class="posts-hint" id="lead">サイトの種類と名前、言語、アイコン、共有用の画像、検索とアクセス解析、タイムゾーンを設定します。色とスタイル、フォントは、それぞれ「色・スタイル」「フォント」の画面で設定します。</p>
   </div>
   <p class="posts-status" id="status" role="status" aria-live="polite">読み込んでいます…</p>
   <form class="look-form" id="form" novalidate hidden>
@@ -42,6 +42,10 @@
     <fieldset class="look-group" id="search-group">
       <legend>検索とアクセス解析</legend>
       <div class="site-fields" id="search"></div>
+    </fieldset>
+    <fieldset class="look-group" id="time-group">
+      <legend>日付と時刻</legend>
+      <div class="site-fields" id="time"></div>
     </fieldset>
     <div class="look-actions" id="actions">
       <button type="submit" class="primary" id="save">保存</button>
