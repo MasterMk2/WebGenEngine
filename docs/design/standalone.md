@@ -95,7 +95,8 @@
 | GET・POST | `/api/rules`、POST `/api/rules/test` | `admin`（フォームのルール。テストは何も送らず作らない。2026-12-11。rules.md §6） |
 | GET・POST | 予約（`/api/schedules`・`/api/pages/{id}/schedule`・`/unschedule`）、cron の状態（`/api/cron`）、バックアップ（`/api/backups`・`/api/backups/{id}/restore`） | operations.md §2・§3 の表（予約は `edit`／`publish`、ほかは `admin`） |
 | POST | `/api/users/{名前}/second-factor` | `admin`（その人の 2 段階認証を外す。§10.6） |
-| GET | `/api/account` | ログインしていれば（自分の 2 段階認証の状態とセッションの一覧。§10） |
+| GET | `/api/account` | ログインしていれば（自分の 2 段階認証の状態とセッションの一覧、表示する言語。§10、admin-english.md §4.1） |
+| POST | `/api/account/lang` | ログインしていれば（自分の表示する言語：`auto`・`ja`・`en`。2 段階認証の設定待ちでも。言葉を選ぶだけで、権限にかかわらない。admin-english.md §4.1） |
 | POST | `/api/account/second-factor/begin`・`/confirm`・`/recovery-codes`・`/remove` | ログインしていれば（`begin` 以外はパスワードも要る。§10.4） |
 | POST | `/api/account/reauth` | ログインしていれば（パスワードと、あればコードで、重い操作を 10 分開く。§10.6） |
 | POST | `/api/account/sessions/{16 桁}/end`、`/api/account/sessions/end-others` | ログインしていれば（自分のセッションだけ。§10.5） |
@@ -124,6 +125,7 @@
 - `HttpOnly`・`SameSite=Strict`・`Path=/`。`https://` のときは `Secure` と名前の `__Host-` を付ける（`__Host-wge-session`。ほかのサブドメインから上書きされない）
 - **Strict にした理由：** よそのサイトのページからの要求には Cookie が付かない。それで困ることがない。エディタの HTML と JS は Cookie なしで配り、ログインの確かめはそのページが自分のオリジンに送る fetch で行うため、よそのリンク（メールなど）から来ても、開いたページの fetch には Cookie が付く
 - `Max-Age` は付けない（ブラウザを閉じると消える。共用の PC を考えた）。期限はサーバーの側で切る
+- **言語の Cookie `wge_lang`（2026-12-12、admin-english.md §4.2）：** セッションの Cookie とは別。値は `ja`・`en` だけで、秘密を持たない。画面（`words.mjs` の `keepLang`）が書き、サーバーは書かない。`SameSite=Lax`、期限 1 年、パスはエディタの場所（`/editor/` の 1 つ上。`/api/` にも付く）、`https://` のときは `Secure`。`HttpOnly` にしないのは、画面を描く前のスクリプト（`words-boot.js`）と `words.mjs` が読むため。サーバーは、見出し `x-wge-lang` が無いときにだけ読み、`ja`・`en` 以外は無視する（言葉を選ぶだけで、権限にもファイル名にもかかわらない）
 
 ### 4.2 セッション
 

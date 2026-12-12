@@ -402,3 +402,39 @@
 - `navigator.languages` と `Accept-Language` の先頭が食い違うブラウザ（設定の違い）
 - 英語にしたときの画面の幅：英語は日本語より長くなりやすい。375px でボタンや表の列があふれないかは、段ごとの画面の通しで見る
 - 前段のアプリが `x-wge-lang` を中継するか（WGE の外）
+
+## 14. 段 0 で作ったもの・決めたこと（2026-12-12）
+
+### 14.1 作ったもの
+
+- `packages/editor/words.mjs`（`words`・`wordsParts`・`applyWords`・`keepLang`・`langButtons`・`wordsLocale`・`endSentence`）、`packages/editor/words-boot.js`、`packages/server/Words.php`（`Words::t`・`Words::html`・`Words::in`・`Words::forRequest`、`Html`）
+- 表：エディタは `common`・`session`・`passkey`・`reauth`・`nav`・`login`・`setup`・`account`、サーバーは `auth`（`Standalone::MESSAGES` と `Passkeys::MESSAGES`）。日本語の文は移す前と 1 字も変えていない
+- 表へ移したファイル：`login.html`・`login.mjs`・`setup.html`・`setup.mjs`・`account.html`（メール通知の欄を除く）・`account.mjs`・`session.mjs`・`passkey.mjs`・`reauth.mjs`・`nav-core.mjs`（`admin-nav.mjs` の言葉）、`security-core.mjs` の `markWords`（ナビの「セキュリティ」の印）だけ
+- 言語の選び方：`account_prefs`（`Accounts::langOf`・`setLang`・`lastLangOf`・`noteLang`）、`POST /api/account/lang`、ログインとセットアップの画面の「日本語｜English」、アカウントの画面の「表示する言語」、見出し `x-wge-lang`
+- 試験：`packages/editor/words.test.mjs`（§10 の 1〜3・6 と、HTML の言葉が日本語の表と同じであること。エディタとサーバーの両方の表を見る）、`packages/server/test-words.php`、`test-standalone.php` の第 19 部（言語が権限にかかわらないこと、`account_prefs`）
+
+### 14.2 推奨で決定したこと（推奨は主担当の依頼で担当が書いた）
+
+1. **言語の手がかりが何も無い要求は日本語。** 見出しも Cookie も `Accept-Language` も無い要求（CLI、試験、ブラウザでない呼び出し）の `message` は、今までどおり日本語にする。§4.1 の「どれも無ければ英語」は、ブラウザが言語の並びを送ってきて、その中に `ja`・`en` が無いときだけ
+2. **言語の Cookie はサーバーが書かない。** 画面（`keepLang`）だけが書く。ログインのときは、ログインの答えの `account.lang`（選んであるとき）を画面が Cookie に書く。ping の `account.lang` と画面の言語が食い違ったら、画面が Cookie を書き直して 1 回だけ読み直す（`session.mjs` の `followLang`。`sessionStorage` の印で 2 回目はしない）。サーバーが書くと、画面の書いた Cookie とパスが食い違ったときに 2 つ残るため
+3. **言語を変える道は `POST /api/account/lang`。** §11.2 の「新しい道は作らない」は、`/api/account/` の下に置く意味に読んだ（`/api/account` の POST は道の表の外のまま。試験がそれを確かめている）。本人確認は求めない（言葉を選ぶだけ）。2 段階認証の設定待ちの人も使える（英語の人が設定の画面を読めるように）
+4. **ping とログインの答えの `account.lang` は、選んだときだけ付ける。** 「自動」のときは付けない（今の答えの形が変わらない）。`GET /api/account` は `lang`（`auto`・`ja`・`en`）をいつも返す
+5. **最後に使った言語**（メールのため。§4.4）は、ログインのとき（パスワード・パスキー）、セットアップで最初の管理者を作ったとき、管理者が利用者を作ったとき（作った管理者の要求の言語）に残す。要求の言語が `ja`・`en` でなければ残さない
+6. **`account_prefs` は、バックアップでは残す側（`KEPT`）、取り出す zip には入れない側（`WITHHELD`）、サイトのソースの zip には入れない（`SiteSource::TABLES` の `left`）。** 利用者の表と同じ扱い
+7. **ブラウザでいつも読む表**は `common`・`session`・`reauth`・`passkey`・`nav`（どの画面でも出うる言葉）。画面ごとの表は `<html data-words-groups="…">` で名前を書く
+8. **サーバーの文のうち、ログインとアカウントの画面に返るもの（`Standalone::MESSAGES`・`Passkeys::MESSAGES`、46）は段 0 で移した**（§9 の表では段 5）。ログインとアカウントの画面を英語の人が通しで使えるように。`MESSAGES` は理由の符号から鍵への表にし、文は `Standalone::messageFor` が要求の言語で引く。`Passkeys` は文を書かず、理由だけを返す
+9. **見出し `x-wge-lang` は、段 0 では `session.mjs` の `call`・`pingOf` だけが付ける**（ログイン・アカウント・本人確認・ナビの道）。ほかの 15 のファイルの `fetch` は、それぞれの段で表へ移すときに足す。単独の形では Cookie で同じ言語が伝わる
+10. **日付と時刻**：画面がもともと `toLocaleString` で書いていた所（アカウントの画面、パスキーの知らせ）は、そのまま `wordsLocale()`（`ja-JP`・`en-US`）で書く。§2.3 の「`Intl` を使わない」は、PHP のメールと同じ形にしたい所（`localLabel` など、段 1〜5）に当てる
+11. **HTML の文の中に要素があるとき**は、`data-words-parts="鍵"` の要素の中に、`data-words-slot="名前"` を付けた要素を置く（表の文の `{名前}` の所に入る）。文字と要素が混じる `label`・`li` は、文字を `span` で包んで `data-words` を付ける。`data-words` の要素は子要素を持たない（試験で縛る）
+12. **アカウントの画面のメール通知の欄（`account-mail.mjs`・`account-mail-core.mjs`）は段 3 のまま**（§9 の表）。試験は、その欄（`#mail-notices`）だけを照合から外している。セットアップの最後の定期実行の欄（`operations-ui.mjs` の `cronPanel`）も段 3 で、英語の画面でも日本語が出る
+13. **開発の形での知らせ**：表に無い言葉は、この機械のアドレス（`localhost`・`127.0.0.1`・`[::1]`）で開いたときだけ、ブラウザの開発者の窓に出す。サーバー（PHP）は出さない（鍵の照合の試験で 0 にする）
+14. **前段の形**（`trusted-front.php`）では、アカウントの画面の「表示する言語」は出さない（利用者の表が無い）。言語は Cookie とブラウザで決まる
+
+### 14.3 直す前に落ちた試験
+
+- `words.test.mjs`：表が無い、移したファイルに日本語がある、`editor.mjs` の `data-wge-part="${label}"` がエスケープを通らない（§3.1）
+- `test-standalone.php` の第 19 部を main の `Standalone.php` で回すと、言語ごとの文の照合が 9 つ落ち、`Accounts::setLang` が無くて止まる（状態と答えの形が言語で変わらないことは、main でも通る）
+
+### 14.4 ついでに直したもの
+
+- エディタのプレビューで、フッターが 2 回描かれていた（3d411af で同じ行が 2 つになった）。1 つにした
