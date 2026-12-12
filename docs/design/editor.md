@@ -96,3 +96,4 @@ node --test packages/editor/slots.test.mjs packages/editor/inline-dom.test.mjs
   - → ログインと役割のある形は 2026-11-30 に入った（standalone.md）。開発用の `router.php` は今もログインを持たず、127.0.0.1 だけで答える
 - Html の中身を書けるのを管理者だけにする仕組み（rendering.md §7）
   - → まだ。今はだれの Html も公開のときに無害化する（`trustRaw` は使っていない）。foundation.md §2 のとおり、Html を保存した人を版ごとに残す仕組みと一緒に入れる
+  - → 2026-12-12 に rendering.md §7.23 で入れた。運営者が許したサイトで、管理者が Html の欄で内容ごとに許可する

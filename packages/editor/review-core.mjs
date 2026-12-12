@@ -186,6 +186,11 @@ export function barWords(review, { canPublish, when }) {
   return null;
 }
 
+/** What the request's window says of its Html that goes out as written (rendering.md §7.23.5): n of them. */
+export function rawHtmlWords(n) {
+  return `管理者が許可した HTML（${n} 個）は、公開すると書いたとおりに公開されます（スクリプトも動きます）。許可できるのは管理者だけで、内容が変わると許可は解除されます。`;
+}
+
 /**
  * The page's settings as the window that publishes a request shows them (review.md §5): its title, its
  * address (a site's page), its description, its title for search results and whether search engines

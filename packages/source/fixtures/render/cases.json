@@ -22,6 +22,19 @@
     "html": "<script>start()</script><p onclick=\"x()\">a</p>\n"
   },
   {
+    "name": "Html: the contents an admin trusted (rendering.md §7.23) as written; one not trusted, and one trusted that does not end closed, sanitized",
+    "source": "<Html><script>start()</script></Html>\n<Html><iframe src=\"https://e.example/x\"></iframe></Html>\n<Html><script>/*</Html>\n<Html><b>a</b></Html>\n",
+    "trustRaw": ["<script>start()</script>", "<script>/*"],
+    "html": "<script>start()</script>\n\n\n<b>a</b>\n"
+  },
+  {
+    "name": "Html: the contents trusted are the page's own, never the header's (the same content there is sanitized)",
+    "source": "<Html><script>start()</script></Html>\n",
+    "trustRaw": ["<script>start()</script>"],
+    "page": {"title": "t", "header": "<Html><script>start()</script></Html>\n"},
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>t</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<header class=\"wge-site-header\">\n  \n</header>\n<main class=\"wge-page\">\n  <script>start()</script>\n</main>\n</body>\n</html>\n"
+  },
+  {
     "name": "Html: script elements are removed with their content",
     "source": "<Html><script>alert(1)</script><p>残る</p><SCRIPT type=\"module\">x()</SCRIPT ><script src=\"/a.js\" />y()<p>self-closing does not end a script</p></Html>\n",
     "html": "<p>残る</p>\n"
