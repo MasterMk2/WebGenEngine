@@ -518,4 +518,14 @@ h3.wge-heading { font-size: min(var(--wge-font-size-h3, 1.125rem), max(1.125rem,
   :is(.wge-nav-narrow-menu, .wge-nav-narrow-list) .wge-nav-link { padding-inline: var(--wge-space-sm); border-block-start: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 0; font-size: var(--wge-font-size-md); white-space: normal; }
   .wge-nav-toggle { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; min-width: 4.75rem; padding-inline: 0.875rem; border: 1px solid currentColor; border-radius: var(--wge-radius); background: transparent; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
   .wge-nav-toggle[aria-expanded="false"] + .wge-nav-narrow-menu { display: none; }
+  /* Opened by its button, a site header's menu lies over the page under the header, not in the page's
+     flow: opening and closing it moves nothing, however far the page was read. It ends at the screen's
+     bottom at most (the screen's height less the header's), and the links under that are reached by
+     scrolling it, which the keyboard's place does. Its ground is the header's section's (rendering.md
+     §7.22.6). The header holds it (not over a header kept at the top: that one holds it already). */
+  :where(.wge-site-header:has(.wge-nav-toggle)) { position: relative; }
+  .wge-site-header .wge-nav-toggle[aria-expanded="true"] + .wge-nav-narrow-menu { position: absolute; inset-inline: 0; top: 100%; z-index: 10; max-height: calc(100vh - 100%); max-height: calc(100dvh - 100%); overflow-y: auto; overscroll-behavior: contain; background: var(--wge-color-background); border-block-end: 1px solid var(--wge-color-border, var(--wge-color-subtle)); box-shadow: 0 0.5rem 1rem rgb(0 0 0 / 0.15); }
+  .wge-site-header .wge-bg-subtle .wge-nav-toggle[aria-expanded="true"] + .wge-nav-narrow-menu { background: var(--wge-color-subtle); }
+  .wge-site-header .wge-bg-primary .wge-nav-toggle[aria-expanded="true"] + .wge-nav-narrow-menu { background: var(--wge-color-primary); }
+  .wge-site-header .wge-bg-inverse .wge-nav-toggle[aria-expanded="true"] + .wge-nav-narrow-menu { background: var(--wge-color-inverse); }
 }
