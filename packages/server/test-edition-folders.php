@@ -618,9 +618,9 @@ if ($server === null) {
     fwrite(STDERR, "cannot start PHP's built-in server again\n");
     exit(1);
 }
-/** @return array{0: int, 1: array<string, mixed>|null, 2: string} exit code, the report, standard error */
-$run = static function (array $args, array $more = []) use ($entry, $env): array {
-    $proc = proc_open(array_merge([PHP_BINARY, $entry], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $more + $env);
+/** @return array{0: int, 1: array<string, mixed>|null, 2: string} exit code, the report, standard error ($php: PHP's own options, -d …) */
+$run = static function (array $args, array $more = [], array $php = []) use ($entry, $env): array {
+    $proc = proc_open(array_merge([PHP_BINARY], $php, [$entry], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $more + $env);
     $out = stream_get_contents($pipes[1]);
     $err = stream_get_contents($pipes[2]);
     fclose($pipes[1]);
@@ -798,7 +798,47 @@ foreach (['archive', 'root', 'live', 'media', 'ledger'] as $step) {
     check($code === 1 && ($r['reason'] ?? null) === 'folders-failed' && ($r['recovered'] ?? null) === true, 'made to fail at ' . $step . ': it says so, all put back: ' . $err . json_encode($r['errors'] ?? null));
     check($snapshot($root) === $rootBefore, 'made to fail at ' . $step . ': the site as it was, byte for byte: ' . json_encode(array_keys(array_diff_assoc($snapshot($root), $rootBefore) + array_diff_assoc($rootBefore, $snapshot($root)))));
     check($state() === $stateBefore, 'made to fail at ' . $step . ': no folder, no page at the top, no switch recorded');
+    check(glob($data . '/switch-removed/*') === [], 'made to fail at ' . $step . ': nothing kept aside is left');
 }
+
+/** Sets the source of the published version of the page $id in an edition's database; returns the one it had. */
+$publishedSource = static function (PDO $db, string $id, string $source): string {
+    $q = $db->prepare('SELECT v.id, v.source FROM versions v JOIN pages p ON p.id = v.page AND p.published = v.id WHERE p.id = ?');
+    $q->execute([$id]);
+    $row = $q->fetch(PDO::FETCH_ASSOC);
+    $db->prepare('UPDATE versions SET source = ? WHERE page = ? AND id = ?')->execute([$source, $id, $row['id']]);
+    return (string) $row['source'];
+};
+// A page that cannot be made any more (its source unreadable since it was written): nothing at the
+// root is taken off for it; the move stops, all put back.
+$infoB = $publishedSource($db25(), 'info-b', "<Section>\n");
+$roomForBackups();
+[$code, $r, $err] = $run(['--edition-folders', '--folder', '2025', '--copy', 'notes.txt', '--retire', 'robots.txt']);
+check($code === 1 && ($r['reason'] ?? null) === 'folders-failed' && ($r['recovered'] ?? null) === true && str_contains((string) ($r['message'] ?? ''), 'info-b'), 'a page that cannot be written in its folder: the move stops, all put back: ' . $err . json_encode($r, JSON_UNESCAPED_UNICODE));
+check($snapshot($root) === $rootBefore && $state() === $stateBefore, 'and the site as it was, that page at the root byte for byte: ' . json_encode(array_keys(array_diff_assoc($snapshot($root), $rootBefore) + array_diff_assoc($rootBefore, $snapshot($root)))));
+$publishedSource($db25(), 'info-b', $infoB);
+// The bytes taken off the root are kept on disk, never all in memory: a large file of its ledger, a
+// PHP that may hold less than it, made to fail after the root changed: all put back.
+$bigFile = fopen($root . '/big.bin', 'wb');
+$chunk = str_repeat('0123456789abcdef', 65536);
+for ($i = 0; $i < 80; $i++) {
+    fwrite($bigFile, $chunk);
+}
+fclose($bigFile);
+unset($chunk);
+$db = $db25();
+$db->exec("INSERT INTO site_files (path, page) VALUES ('big.bin', 'big')");
+unset($db);
+$withBig = $snapshot($root);
+$roomForBackups();
+[$code, $r, $err] = $run(['--edition-folders', '--folder', '2025'], ['WGE_TEST_SWITCH_FAIL' => 'live'], ['-d', 'memory_limit=64M']);
+check($code === 1 && ($r['reason'] ?? null) === 'folders-failed' && ($r['recovered'] ?? null) === true, 'a file of 80 MiB taken off the root with 64 MiB of memory, made to fail: all put back: ' . $err . json_encode($r['errors'] ?? null));
+check($snapshot($root) === $withBig && $state() === $stateBefore && glob($data . '/switch-removed/*') === [], 'the site as it was, byte for byte; nothing kept aside is left');
+$db = $db25();
+$db->exec("DELETE FROM site_files WHERE path = 'big.bin'");
+unset($db);
+unlink($root . '/big.bin');
+check($snapshot($root) === $rootBefore, 'the site as it was');
 
 // ------------------------------------------------- the move (by the front: the guard of the lock lets it through)
 
@@ -968,12 +1008,25 @@ foreach (['media', 'live', 'archive', 'ledger'] as $step) {
     check($snapshot($root) === $moved, 'the undo made to fail at ' . $step . ': the site as the move left it, byte for byte: ' . json_encode(array_keys(array_diff_assoc($snapshot($root), $moved) + array_diff_assoc($moved, $snapshot($root)))));
     check($state() === $stateMoved, 'the undo made to fail at ' . $step . ': the tables as the move left them');
 }
+// A page that cannot be made at the root any more: the undo stops before the folder changes.
+$infoB = $publishedSource($db25(), 'info-b', "<Section>\n");
+$roomForBackups();
+[$code, $r, $err] = $run(['--edition-switch-undo']);
+check($code === 1 && ($r['reason'] ?? null) === 'undo-failed' && ($r['recovered'] ?? null) === true && str_contains((string) ($r['message'] ?? ''), 'info-b'), 'a page that cannot be written at the root: the undo stops, all put back: ' . $err . json_encode($r, JSON_UNESCAPED_UNICODE));
+check($snapshot($root) === $moved && $state() === $stateMoved, 'and the site as the move left it, that page in the folder byte for byte: ' . json_encode(array_keys(array_diff_assoc($snapshot($root), $moved) + array_diff_assoc($moved, $snapshot($root)))));
+$publishedSource($db25(), 'info-b', $infoB);
 
 // ------------------------------------------------- the undo (by the front)
 
+// What the operator put in the root's blog/ since (WGE's blog is in the folder now) stays.
+mkdir($root . '/blog/old-archive', 0775, true);
+file_put_contents($root . '/blog/old-archive/index.html', 'the operator\'s archive');
 $roomForBackups();
 [$status, $r] = $post('/api/editions/undo-switch', []);
 check($status === 200 && ($r['ok'] ?? null) === true && ($r['live'] ?? null) === '2025' && ($r['retiredBack'] ?? null) === ['robots.txt'] && !isset($r['leftInFolder']), 'taken back, never busy: ' . $status . ' ' . json_encode($r, JSON_UNESCAPED_UNICODE));
+check(@file_get_contents($root . '/blog/old-archive/index.html') === 'the operator\'s archive', 'the operator\'s folder in the root\'s blog/ is left as it is');
+@unlink($root . '/blog/old-archive/index.html');
+@rmdir($root . '/blog/old-archive');
 $undone = $snapshot($root);
 check($undone === $rootBefore, 'the site is as before the move, byte for byte: ' . json_encode(array_keys(array_diff_assoc($undone, $rootBefore) + array_diff_assoc($rootBefore, $undone))));
 check(!file_exists($root . '/2025'), 'the folder is gone');
@@ -997,6 +1050,23 @@ check($status === 409 && ($r['reason'] ?? null) === 'switch-unknown', 'a kind no
 $db = $database();
 $db->exec('DELETE FROM edition_switches WHERE n = 3');
 unset($db);
+
+// The root's media/ a link to a folder elsewhere (shared, say): the pictures there are never taken
+// away by the move; its undo leaves them as they are too.
+$shared = $tmp . '/shared-media';
+rename($root . '/media', $shared);
+if (@symlink($shared, $root . '/media')) {
+    $sharedBefore = $snapshot($shared);
+    $roomForBackups();
+    [$code, , $err] = $run(['--edition-folders', '--folder', '2025']);
+    check($code === 0 && is_link($root . '/media') && $snapshot($shared) === $sharedBefore && is_file($root . '/2025/media/' . basename($pic25)), 'media/ a link: moved, the pictures it leads to left as they are: ' . $err . json_encode(array_keys(array_diff_assoc($sharedBefore, $snapshot($shared)))));
+    $roomForBackups();
+    [$code, , $err] = $run(['--edition-switch-undo']);
+    check($code === 0 && is_link($root . '/media') && $snapshot($shared) === $sharedBefore && !file_exists($root . '/2025'), 'and taken back: ' . $err);
+    unlink($root . '/media');
+}
+rename($shared, $root . '/media');
+check($snapshot($root) === $rootBefore && $state()['folders'] === [], 'the site as before: ' . json_encode(array_keys(array_diff_assoc($snapshot($root), $rootBefore) + array_diff_assoc($rootBefore, $snapshot($root)))));
 
 // ------------------------------------------------- the switch while the live one is in its folder (§14.7)
 
@@ -1089,6 +1159,13 @@ foreach (['posts', 'live', 'preview', 'root', 'ledger'] as $step) {
     check($snapshot($root) === $siteBefore && $snapshot($preview26) === $prepBefore, 'made to fail at ' . $step . ': the site and the prepared place byte for byte: ' . json_encode([$changed($snapshot($root), $siteBefore), $changed($snapshot($preview26), $prepBefore)]));
     check($state() === $stateBefore && $ledgerOf() === $ledgerBefore, 'made to fail at ' . $step . ': the tables, the states and the posts deleted as they were');
 }
+// A page of the prepared one that cannot be made any more: the switch stops before its place changes.
+$top26 = $publishedSource($db26(), 'top', "<Section>\n");
+$roomForBackups();
+[$code, $r, $err] = $run($switchArgs);
+check($code === 1 && ($r['reason'] ?? null) === 'switch-failed' && ($r['recovered'] ?? null) === true && str_contains((string) ($r['message'] ?? ''), 'top'), 'a page that cannot be written in the new folder: the switch stops, all put back: ' . $err . json_encode($r, JSON_UNESCAPED_UNICODE));
+check($snapshot($root) === $siteBefore && $snapshot($preview26) === $prepBefore && $state() === $stateBefore && $ledgerOf() === $ledgerBefore, 'and the site and the prepared place as they were: ' . json_encode([$changed($snapshot($root), $siteBefore), $changed($snapshot($preview26), $prepBefore)]));
+$publishedSource($db26(), 'top', $top26);
 
 // The switch, by the front.
 $roomForBackups();
@@ -1164,6 +1241,13 @@ foreach (['media', 'preview', 'root', 'archive', 'ledger'] as $step) {
     check($snapshot($root) === $switched && $snapshot($preview26) === $prepSwitched, 'the undo made to fail at ' . $step . ': the site and the prepared place as the switch left them: ' . json_encode([$changed($snapshot($root), $switched), $changed($snapshot($preview26), $prepSwitched)]));
     check($state() === $stateSwitched && $ledgerOf() === $ledgerSwitched, 'the undo made to fail at ' . $step . ': the tables and the states as the switch left them');
 }
+// A page that cannot be made where it was prepared any more: the undo stops before its folder changes.
+$top26 = $publishedSource($db26(), 'top', "<Section>\n");
+$roomForBackups();
+[$code, $r, $err] = $run(['--edition-switch-undo']);
+check($code === 1 && ($r['reason'] ?? null) === 'undo-failed' && ($r['recovered'] ?? null) === true && str_contains((string) ($r['message'] ?? ''), 'top'), 'a page that cannot be written where it is prepared: the undo stops, all put back: ' . $err . json_encode($r, JSON_UNESCAPED_UNICODE));
+check($snapshot($root) === $switched && $snapshot($preview26) === $prepSwitched && $state() === $stateSwitched && $ledgerOf() === $ledgerSwitched, 'and the site and the prepared place as the switch left them: ' . json_encode([$changed($snapshot($root), $switched), $changed($snapshot($preview26), $prepSwitched)]));
+$publishedSource($db26(), 'top', $top26);
 
 // Taken back: no post moves, its folder goes, the top sends back, the one that was live untouched.
 $roomForBackups();

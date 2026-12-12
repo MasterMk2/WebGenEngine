@@ -1122,6 +1122,9 @@ final class EditionSwitch
             if ($stubPaths !== []) {
                 $notes[] = '案内ページを置くアドレスは ' . $folder . '/ のページへ案内します（以後の切り替えでも変わりません）';
             }
+            if (!$this->linkFree('media')) {
+                $notes[] = 'サイトのトップの media/ はリンクのため、画像は ' . $folder . '/media/ にコピーし、リンク先からは削除しません';
+            }
         }
         $report = ['ok' => true, 'ready' => $problems === [], 'edition' => $report['edition'],
             'problems' => $problems,
@@ -1145,6 +1148,8 @@ final class EditionSwitch
         $dir = $root . '/' . $folder;
         $n = $this->editions->nextSwitch();
         $plan['store'] = $this->editions->dataDir() . '/switch-retired/' . $n;
+        // The bytes of its files taken off the root, kept on disk until it is done (never all in memory).
+        $plan['removedStore'] = $this->editions->dataDir() . '/switch-removed/' . $n;
         // As they are under the lock: a failure puts them back (the ledger changes when it is written
         // in its folder, §14.14).
         $plan['ledger'] = $this->ledger($a['db']);
@@ -1177,19 +1182,22 @@ final class EditionSwitch
             if (is_string($there)) {
                 throw new \RuntimeException('cannot open ' . $live['id'] . ' in its folder: ' . $there);
             }
-            $there['api']->rebuildSite();
+            self::rebuildWhole($there['api'], 'in ' . $folder . '/');
             $this->failAt('archive');
 
-            // 3. Its files off the root (their bytes kept, to be put back), its blog's, and the files retired.
+            // 3. Its files off the root (their bytes kept in switch-removed/<n>/, to be put back), its
+            // blog's, and the files retired.
             $done['root'] = true;
             $done['removed'] = [];
+            $this->setAside($plan['removedStore']);
+            $done['removedStore'] = true;
             foreach (array_merge(array_keys($plan['ledger']), $plan['blogPaths']) as $path) {
                 $path = (string) $path;
                 $file = $root . '/' . $path;
                 if (!is_file($file) || is_link($file) || isset($done['removed'][$path]) || $this->isStubAt($path)) {
                     continue;
                 }
-                $done['removed'][$path] = (string) file_get_contents($file);
+                $done['removed'][$path] = $this->keep($file, $plan['removedStore'] . '/' . $path, $path);
                 $this->removeFile($root, $path);
             }
             if ($plan['retired'] !== []) {
@@ -1229,8 +1237,9 @@ final class EditionSwitch
             }
             $this->failAt('live');
 
-            // 5. Last, the root's pictures that are in the folder byte for byte (§14.14).
-            foreach ($this->mediaNames($root) as $name) {
+            // 5. Last, the root's pictures that are in the folder byte for byte (§14.14); none through a
+            // link (media/ elsewhere, shared, say: what it leads to is never taken away).
+            foreach ($this->linkFree('media') ? $this->mediaNames($root) : [] as $name) {
                 $sha = (string) hash_file('sha256', $root . '/media/' . $name);
                 if (is_file($dir . '/media/' . $name) && hash_file('sha256', $dir . '/media/' . $name) === $sha) {
                     $done['rootMedia'][$name] = $sha;
@@ -1269,6 +1278,7 @@ final class EditionSwitch
                 'backups' => $backups,
             ]];
         }
+        self::removeTree($plan['removedStore']);
         $stubPaths = array_map('strval', array_keys($record['stubs']));
         return [200, [
             'ok' => true,
@@ -1338,12 +1348,18 @@ final class EditionSwitch
             });
         }
         if ($done['root'] ?? false) {
-            $try('the live site', function () use ($done, $root): void {
-                foreach ($done['removed'] ?? [] as $path => $bytes) {
+            $try('the live site', function () use ($done, $plan, $root): void {
+                foreach ($done['removed'] ?? [] as $path => $sha) {
                     $file = $root . '/' . $path;
                     if (!file_exists($file) && !is_link($file)) {
-                        MovedPages::write($file, $bytes);
+                        $this->keep($plan['removedStore'] . '/' . $path, $file, (string) $path);
                     }
+                    if (!is_file($file) || hash_file('sha256', $file) !== $sha) {
+                        throw new \RuntimeException($path . ' is not back at the root; its bytes are kept in switch-removed/');
+                    }
+                }
+                if ($done['removedStore'] ?? false) {
+                    self::removeTree($plan['removedStore']);
                 }
             });
             if ($plan['movedBefore'] !== null) {
@@ -1502,8 +1518,9 @@ final class EditionSwitch
             if (is_string($atRoot)) {
                 throw new \RuntimeException('cannot open ' . $live['id'] . ' at the root: ' . $atRoot);
             }
-            $atRoot['api']->rebuildSite();
-            $this->pruneBlog($root, $atRoot['api'], $atRoot['db']);
+            // Not pruneBlog: the root's blog/ is no more the live one's, what is left there is not WGE's
+            // (the pages the move put are taken off above, their folders with them).
+            self::rebuildWhole($atRoot['api'], 'at the root');
             foreach (array_filter(is_array($record['retired'] ?? null) ? $record['retired'] : [], 'is_string') as $path => $sha) {
                 $this->keep($store . '/' . $path, $root . '/' . $path, (string) $path);
                 $done['retiredBack'][(string) $path] = $sha;
@@ -1819,7 +1836,7 @@ final class EditionSwitch
             if (is_string($there)) {
                 throw new \RuntimeException('cannot open ' . $to['id'] . ' as the live edition in its folder: ' . $there);
             }
-            $there['api']->rebuildSite();
+            self::rebuildWhole($there['api'], 'in ' . $folder . '/');
             $this->failAt('live');
 
             // 4. Its files taken off the place it was prepared in (its pictures stay: copies, never moved).
@@ -2023,7 +2040,7 @@ final class EditionSwitch
             if (is_string($p)) {
                 throw new \RuntimeException('cannot open ' . $to['id'] . ' as prepared: ' . $p);
             }
-            $p['api']->rebuildSite();
+            self::rebuildWhole($p['api'], 'where it is prepared');
             $this->pruneBlog($previewDir, $p['api'], $p['db']);
             $done['previewLedger'] = $this->ledger($b['db']);
             $this->failAt('preview');
@@ -2539,6 +2556,30 @@ final class EditionSwitch
             }
         }
         return $out;
+    }
+
+    /**
+     * Writes every published page of $api's edition again where it is opened (as rebuildSite, unit by
+     * unit), for the ways of editions in folders (§14.14): a page that cannot be made (by its id) or a
+     * file not written whole (the folder full, by its path) throws, so that the files elsewhere are
+     * never taken away for it: the caller puts everything back.
+     */
+    private static function rebuildWhole(Api $api, string $where): void
+    {
+        $failed = [];
+        $unsaved = [];
+        foreach ($api->rebuildUnits() as $unit) {
+            $r = $api->rebuildUnit($unit);
+            array_push($failed, ...$r['failed']);
+            array_push($unsaved, ...$r['unsaved']);
+        }
+        $failed = array_values(array_unique($failed));
+        $unsaved = array_values(array_unique($unsaved));
+        if ($failed !== [] || $unsaved !== []) {
+            throw new \RuntimeException('not written whole ' . $where . ':'
+                . ($failed === [] ? '' : ' pages that cannot be made: ' . implode(', ', array_slice($failed, 0, 20)))
+                . ($unsaved === [] ? '' : ' files not written: ' . implode(', ', array_slice($unsaved, 0, 20))));
+        }
     }
 
     /** The blog's posts' folders in $dir/blog that the edition does not publish (now elsewhere), taken away. */
