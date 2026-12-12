@@ -29,6 +29,8 @@ final class Api
     private const MAX_TITLE = 120;
     /** A description for search results and sharing; longer ones are cut there anyway. */
     private const MAX_DESCRIPTION = 300;
+    /** A blog post's featured picture (blog.md §15): the name of a picture uploaded to media/, never a PDF. */
+    private const FEATURED = '/^[0-9a-f]{16}\.(?:jpg|png|gif|webp)$/D';
     /** An image's or a PDF's bytes at most; the editor makes photos smaller before it sends them.
      *  As base64 in JSON this is about 3.4 MB, so it passes a relay in front that allows 4 MB. */
     public const MAX_IMAGE = 2_500_000;
@@ -2605,6 +2607,10 @@ final class Api
                     return self::reply(409, ['ok' => false, 'reason' => 'not-found-page']);
                 }
                 $post = $this->isPost($pageId);
+                // A featured picture is a blog post's only (blog.md §15).
+                if (array_key_exists('featured', $input) && !$this->isBlogPost($pageId)) {
+                    return self::reply(422, ['ok' => false, 'reason' => 'invalid-featured']);
+                }
                 if (($problem = $this->checkMeta($input, $post)) !== null) {
                     return $problem;
                 }
@@ -2618,8 +2624,8 @@ final class Api
                 if (($problem = $this->checkPathFree($pageId, $path)) !== null) {
                     return $problem;
                 }
-                // Without "description" (or a site's "path"), the one kept stays.
-                $this->setMeta($pageId, $input['title'], $input['date'] ?? '', $input['description'] ?? null, $path);
+                // Without "description" (or a site's "path", or "featured"), the one kept stays.
+                $this->setMeta($pageId, $input['title'], $input['date'] ?? '', $input['description'] ?? null, $path, $input['featured'] ?? null);
                 if (is_string($layout)) {
                     $this->setLayout($pageId, $layout);
                 }
@@ -3719,19 +3725,57 @@ final class Api
         if (!is_string($description) || !mb_check_encoding($description, 'UTF-8') || mb_strlen($description) > self::MAX_DESCRIPTION || preg_match('/[\x00-\x1f\x7f]/', $description) === 1) {
             return self::reply(422, ['ok' => false, 'reason' => 'invalid-description']);
         }
+        // An optional featured picture (a post's, blog.md §15): "" for none, else one uploaded to media/.
+        if (array_key_exists('featured', $meta) && $meta['featured'] !== '' && (!is_string($meta['featured']) || $this->featuredFile($meta['featured']) === null)) {
+            return self::reply(422, ['ok' => false, 'reason' => 'invalid-featured']);
+        }
         return null;
+    }
+
+    /** $name when it is a picture uploaded to media/ (a plain file, the folder no link), else null. */
+    private function featuredFile(string $name): ?string
+    {
+        $dir = $this->siteDir . '/media';
+        return preg_match(self::FEATURED, $name) === 1 && !is_link($dir) && is_file($dir . '/' . $name) && !is_link($dir . '/' . $name) ? $name : null;
+    }
+
+    /** A blog post's featured picture's name (blog.md §15), when one is set and still there; else null. */
+    private function featuredOf(string $pageId): ?string
+    {
+        $q = $this->db->prepare('SELECT featured FROM page_meta WHERE id = ?');
+        $q->execute([$pageId]);
+        $name = $q->fetchColumn();
+        return is_string($name) && $name !== '' && $this->isBlogPost($pageId) ? $this->featuredFile($name) : null;
+    }
+
+    /**
+     * A blog post's picture as its own pictures are written in it, two folders down in a site's blog
+     * (relinked, blog/<id>/) and one alone (<id>/): its featured one (blog.md §15), else its first one
+     * in $doc. The sharing picture, the contents page and the lists take it as they took the first.
+     */
+    private function postImage(string $pageId, ?Node $doc, int $depth): ?string
+    {
+        $featured = $this->featuredOf($pageId);
+        if ($featured !== null) {
+            return $depth === 1 ? '../media/' . $featured : Site::relative('../media/' . $featured, Site::up($depth));
+        }
+        return $doc === null ? null : self::firstImage($doc);
     }
 
     /** @return array{title: string, date: string, description: string, path?: string}|null a site's page has its path too */
     private function metaOf(string $pageId): ?array
     {
-        $q = $this->db->prepare('SELECT title, date, description FROM page_meta WHERE id = ?');
+        $q = $this->db->prepare('SELECT title, date, description, featured FROM page_meta WHERE id = ?');
         $q->execute([$pageId]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
         if ($row === false) {
             return null;
         }
         $meta = ['title' => (string) $row['title'], 'date' => (string) $row['date'], 'description' => (string) $row['description']];
+        // A post's featured picture, as its name, only when one is set (blog.md §15).
+        if ((string) $row['featured'] !== '' && $this->isBlogPost($pageId)) {
+            $meta['featured'] = (string) $row['featured'];
+        }
         // A page written without a layout says so; one written with the layout of its kind, nothing (as before).
         if ($this->site !== null && $this->layoutOff($pageId)) {
             $meta['layout'] = 'none';
@@ -3746,13 +3790,13 @@ final class Api
         return $meta + ['path' => $this->pathOf($pageId), 'livePath' => $this->livePath($pageId)] + ($this->withBlog() ? ['kind' => 'page'] : []) + $this->langFields($pageId);
     }
 
-    // A null description (or path) keeps the one stored (or none, for a new row).
-    private function setMeta(string $pageId, string $title, string $date, ?string $description, ?string $path = null): void
+    // A null description (or path, or featured picture) keeps the one stored (or none, for a new row).
+    private function setMeta(string $pageId, string $title, string $date, ?string $description, ?string $path = null, ?string $featured = null): void
     {
         $description = $description === null ? null : trim($description);
-        $this->db->prepare('INSERT INTO page_meta (id, title, date, description, path) VALUES (?, ?, ?, COALESCE(?, \'\'), ?)
-            ON CONFLICT(id) DO UPDATE SET title = excluded.title, date = excluded.date, description = COALESCE(?, page_meta.description), path = COALESCE(?, page_meta.path)')
-            ->execute([$pageId, trim($title), $date, $description, $path, $description, $path]);
+        $this->db->prepare('INSERT INTO page_meta (id, title, date, description, path, featured) VALUES (?, ?, ?, COALESCE(?, \'\'), ?, COALESCE(?, \'\'))
+            ON CONFLICT(id) DO UPDATE SET title = excluded.title, date = excluded.date, description = COALESCE(?, page_meta.description), path = COALESCE(?, page_meta.path), featured = COALESCE(?, page_meta.featured)')
+            ->execute([$pageId, trim($title), $date, $description, $path, $featured, $description, $path, $featured]);
     }
 
     // ------------------------------------------------------------ a site with a blog (site.md §9)
@@ -5067,7 +5111,8 @@ final class Api
         if ($this->blog !== null) {
             $head['siteName'] = $this->blog->title();
         }
-        $src = self::firstImage($doc);
+        // A post's featured picture, else its first (blog.md §15): a site's posts are two folders down, relinked.
+        $src = $this->postImage($pageId, $doc, $this->withBlog() ? 2 : 1);
         $image = $src === null ? null : self::resolveUrl($url, $src);
         if ($image !== null) {
             $head['image'] = $image;
@@ -5075,12 +5120,17 @@ final class Api
         return $head;
     }
 
-    // A published post's first picture as the contents page sees it (blog.md §7), or null.
+    // A published post's featured picture, else its first, as the contents page sees it (blog.md §7, §15), or null.
     private function contentsImage(string $pageId): ?string
     {
         $source = (new PageStore($this->db, $pageId, $this->now))->publishedSource();
+        if ($source === null) {
+            return null;
+        }
+        // As written in the post (../media/…), which contentsImageOf reads; the source read only without one.
+        $featured = $this->featuredOf($pageId);
         try {
-            $src = $source === null ? null : self::firstImage($this->format->parse($source));
+            $src = $featured !== null ? '../media/' . $featured : self::firstImage($this->format->parse($source));
         } catch (SourceError) {
             return null;
         }

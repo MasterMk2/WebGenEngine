@@ -4135,6 +4135,90 @@ check(count($hostCases) > 50 && $hostWrong === [], 'the host said for each URL i
 $poApi = $poPlugins = $poDb = null;
 removeTree($poDir);
 
+// ------------------------------------------------------- part 30: a post's featured picture (blog.md §15)
+
+// A blog alone: posts one folder down (<id>/), their pictures ../media/….
+$fiDir = sys_get_temp_dir() . '/wge-test-featured-' . bin2hex(random_bytes(4));
+$fiDb = TestDb::open('sqlite::memory:');
+$fiApi = new Api($fiDb, $fiDir, $format, $renderer, siteUrl: 'https://site.example/blog/', blog: new Blog('合成のお知らせ', $format, $renderer, 'https://site.example/blog/'));
+$fip = static fn (string $path, array $body) => $fiApi->handle('POST', $path, json_encode($body), $json);
+$fiUp = static fn (string $fill): string => basename((string) ($fip('/api/media', ['data' => base64_encode("\x89PNG\r\n\x1A\n" . str_repeat($fill, 40))])[1]['src'] ?? ''));
+$fiPic = $fiUp("\1");
+$fiFirst = $fiUp("\2");
+$fiRead = static fn (string $path): string => (string) @file_get_contents($fiDir . '/' . $path);
+$fiOg = static fn (string $html): ?string => preg_match('#<meta property="og:image" content="([^"]*)">#', $html, $m) === 1 ? $m[1] : null;
+$fiLd = static fn (string $html): string => preg_match('#<script type="application/ld\+json">(.*?)</script>#s', $html, $m) === 1 ? $m[1] : '';
+$fip('/api/pages/20261201-f001/load', ['initialSource' => "<Section>\n  <Text>本文</Text>\n  <Image src=\"../media/{$fiFirst}\" alt=\"本文の写真\" />\n</Section>\n", 'meta' => ['title' => 'アイキャッチの記事', 'date' => '2026-12-01']]);
+$fip('/api/pages/20261201-f001/publish', ['revision' => 0]);
+check($fiOg($fiRead('20261201-f001/index.html')) === "https://site.example/blog/media/{$fiFirst}", 'without a featured picture, the first picture is the one shared, as before');
+[$status, $body] = $fip('/api/pages/20261201-f001/meta', ['title' => 'アイキャッチの記事', 'date' => '2026-12-01', 'featured' => $fiPic]);
+$fiPage = $fiRead('20261201-f001/index.html');
+check($status === 200 && ($body['meta']['featured'] ?? null) === $fiPic && $fiOg($fiPage) === "https://site.example/blog/media/{$fiPic}" && str_contains($fiLd($fiPage), "https://site.example/blog/media/{$fiPic}"),
+    'a featured picture set: the published post shares it at once (og:image, structured data): ' . json_encode([$status, $body['meta'] ?? $body, $fiOg($fiPage)]));
+check(str_contains($fiRead('index.html'), "src=\"media/{$fiPic}\"") && !str_contains($fiRead('index.html'), "src=\"media/{$fiFirst}\""), 'the contents page shows the featured picture, not the first');
+[$status, $body] = $fip('/api/pages/20261201-f001/meta', ['title' => 'アイキャッチの記事（改）', 'date' => '2026-12-01', 'description' => '説明']);
+check($status === 200 && ($body['meta']['featured'] ?? null) === $fiPic && $fiOg($fiRead('20261201-f001/index.html')) === "https://site.example/blog/media/{$fiPic}", 'the title, date and description saved without it keep it');
+@mkdir($fiDir . '/media/sub');
+$fiLink = '0000000000000000.png';
+$fiLinked = @symlink($fiDir . '/media/' . $fiPic, $fiDir . '/media/' . $fiLink);
+foreach ([3, null, [], 'x.png', strtoupper($fiPic), str_replace('.png', '.pdf', $fiPic), "../media/{$fiPic}", "https://other.example/{$fiPic}", 'ffffffffffffffff.png', "{$fiPic}\n", ' ' . $fiPic, 'sub', ...($fiLinked ? [$fiLink] : [])] as $bad) {
+    [$status, $body] = $fip('/api/pages/20261201-f001/meta', ['title' => 'アイキャッチの記事', 'date' => '2026-12-01', 'featured' => $bad]);
+    check($status === 422 && ($body['reason'] ?? null) === 'invalid-featured', 'a featured picture not one uploaded is refused: ' . json_encode($bad));
+}
+check(($fip('/api/pages/20261201-f001/meta', ['title' => 'アイキャッチの記事', 'date' => '2026-12-01'])[1]['meta']['featured'] ?? null) === $fiPic, 'what was refused changed nothing');
+[$status, $body] = $fip('/api/pages/20261201-f001/meta', ['title' => 'アイキャッチの記事', 'date' => '2026-12-01', 'featured' => '']);
+check($status === 200 && !array_key_exists('featured', $body['meta']) && $fiOg($fiRead('20261201-f001/index.html')) === "https://site.example/blog/media/{$fiFirst}" && str_contains($fiRead('index.html'), "src=\"media/{$fiFirst}\""), 'cleared: the first picture again, on the post and the contents page');
+// A post with no picture of its own: its featured one shared and listed.
+$fip('/api/pages/20261202-f002/load', ['initialSource' => "<Section>\n  <Text>写真のない記事</Text>\n</Section>\n", 'meta' => ['title' => '写真のない記事', 'date' => '2026-12-02']]);
+$fip('/api/pages/20261202-f002/publish', ['revision' => 0]);
+check($fiOg($fiRead('20261202-f002/index.html')) === null, 'a post with no picture shares none');
+$fip('/api/pages/20261202-f002/meta', ['title' => '写真のない記事', 'date' => '2026-12-02', 'featured' => $fiPic]);
+check($fiOg($fiRead('20261202-f002/index.html')) === "https://site.example/blog/media/{$fiPic}" && str_contains($fiRead('index.html'), "src=\"media/{$fiPic}\""), 'a post with no picture of its own: its featured one shared and on the contents page');
+// A draft: kept, shown when it is published.
+$fip('/api/pages/20261203-f003/load', ['initialSource' => "<Text>下書き</Text>\n", 'meta' => ['title' => '下書きの記事', 'date' => '2026-12-03']]);
+[$status] = $fip('/api/pages/20261203-f003/meta', ['title' => '下書きの記事', 'date' => '2026-12-03', 'featured' => $fiFirst]);
+check($status === 200 && !is_file($fiDir . '/20261203-f003/index.html'), 'a draft takes one, nothing written');
+$fip('/api/pages/20261203-f003/publish', ['revision' => 0]);
+check($fiOg($fiRead('20261203-f003/index.html')) === "https://site.example/blog/media/{$fiFirst}", 'and shares it once published');
+// A file taken away by hand: the post shares its first picture again (never an address of nothing).
+@unlink($fiDir . '/media/' . $fiPic);
+$fip('/api/pages/20261202-f002/meta', ['title' => '写真のない記事', 'date' => '2026-12-02']);
+check($fiOg($fiRead('20261202-f002/index.html')) === null && !str_contains($fiRead('index.html'), $fiPic), 'a featured file gone: none shared, none listed');
+$fiApi = $fiDb = null;
+removeTree($fiDir);
+
+// A site with a blog: posts two folders down (blog/<id>/), relinked; the site's media/ at its root.
+$fsDir = sys_get_temp_dir() . '/wge-test-featured-site-' . bin2hex(random_bytes(4));
+$fsDb = TestDb::open('sqlite::memory:');
+$fs = new Api($fsDb, $fsDir, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema));
+$fsp = static fn (string $path, array $body) => $fs->handle('POST', $path, json_encode($body), $json);
+$fsRead = static fn (string $path): string => (string) @file_get_contents($fsDir . '/' . $path);
+$fsPic = basename((string) ($fsp('/api/media', ['data' => base64_encode("\x89PNG\r\n\x1A\n" . str_repeat("\3", 40))])[1]['src'] ?? ''));
+$fsFirst = basename((string) ($fsp('/api/media', ['data' => base64_encode("\x89PNG\r\n\x1A\n" . str_repeat("\4", 40))])[1]['src'] ?? ''));
+$fsp('/api/pages/20261201-s001/load', ['initialSource' => "<Section>\n  <Text>本文</Text>\n  <Image src=\"../media/{$fsFirst}\" alt=\"本文の写真\" />\n</Section>\n", 'meta' => ['title' => 'サイトの記事', 'date' => '2026-12-01']]);
+$fsp('/api/pages/20261201-s001/publish', ['revision' => 0]);
+$fsFirstShared = $fiOg($fsRead('blog/20261201-s001/index.html'));
+$fsFirstListed = str_contains($fsRead('blog/index.html'), "src=\"../media/{$fsFirst}\"");
+// Published before the picture is set, a site's page listing the latest posts as cards (RecentPosts):
+// it changes at once too.
+[$status] = $fsp('/api/pages/news/load', ['initialSource' => "<Section>\n  <RecentPosts view=\"cards\" />\n</Section>\n", 'meta' => ['title' => 'お知らせ', 'path' => 'news.html']]);
+$fsp('/api/pages/news/publish', ['revision' => 0]);
+$fsCardFirst = str_contains($fsRead('news.html'), "src=\"media/{$fsFirst}\"");
+[$status] = $fsp('/api/pages/20261201-s001/meta', ['title' => 'サイトの記事', 'date' => '2026-12-01', 'featured' => $fsPic]);
+// As the same file would be as the post's first picture: the same address, from where it is seen.
+check($status === 200 && $fsFirstShared === "https://fest.example/media/{$fsFirst}" && $fiOg($fsRead('blog/20261201-s001/index.html')) === "https://fest.example/media/{$fsPic}", 'in a site\'s blog, shared from the site\'s media/ as a first picture is: ' . json_encode([$fsFirstShared, $fiOg($fsRead('blog/20261201-s001/index.html'))]));
+check($fsFirstListed && str_contains($fsRead('blog/index.html'), "src=\"../media/{$fsPic}\""), "the blog's contents page lists it from the site's media/, as a first picture");
+check($fsCardFirst && str_contains($fsRead('news.html'), "src=\"media/{$fsPic}\"") && !str_contains($fsRead('news.html'), $fsFirst), "a site's page published before, listing the posts as cards, shows the featured picture at once, from its depth: " . (preg_match('#<img[^>]*>#', $fsRead('news.html'), $m) === 1 ? $m[0] : 'no picture'));
+// The list's layout (classic-theme-import.md §3.7): its PostList's cards take it, as the contents page did.
+[$status] = $fsp('/api/pages/part-posts/load', ['initialSource' => "<Section width=\"narrow\">\n  <Stack>\n    <ListTitle />\n    <PostList view=\"cards\" columns=\"3\" />\n  </Stack>\n</Section>\n"]);
+[$lyStatus] = $fsp('/api/pages/part-posts/publish', ['revision' => 0]);
+check($status === 200 && $lyStatus === 200 && str_contains($fsRead('blog/index.html'), "src=\"../media/{$fsPic}\"") && str_contains($fsRead('blog/index.html'), 'wge-post'), "the list's layout (PostList, cards) shows the featured picture: " . (preg_match('#<img[^>]*>#', $fsRead('blog/index.html'), $m) === 1 ? $m[0] : 'no picture'));
+// A site's page takes none.
+[$status, $body] = $fsp('/api/pages/news/meta', ['title' => 'お知らせ', 'path' => 'news.html', 'featured' => $fsPic]);
+check($status === 422 && ($body['reason'] ?? null) === 'invalid-featured', "a site's page takes no featured picture");
+$fs = $fsDb = null;
+removeTree($fsDir);
+
 // Requests to publish (review.md), in a file of their own.
 require __DIR__ . '/test-review.php';
 

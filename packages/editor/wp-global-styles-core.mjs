@@ -29,6 +29,8 @@ const PRESETS = [
   ['typography', 'textShadowPresets'], ['spacing', 'spacingSizes'], ['shadow', 'presets'], ['border', 'radiusSizes'], ['dimensions', 'dimensionSizes'],
 ];
 const ORIGIN_WORDS = { default: 'WordPress の既定', blocks: 'ブロックの既定' };
+// An origin's words: the table's own only (an origin "toString" is no function's words; the review of #210, information 1).
+const originWords = (o) => (Object.hasOwn(ORIGIN_WORDS, o) ? ORIGIN_WORDS[o] : undefined);
 
 const get = (root, path) => path.reduce((v, k) => (isObject(v) ? v[k] : undefined), root);
 function set(root, path, value) {
@@ -167,7 +169,7 @@ export function layerUserStyles(base, user) {
       lists.push([at, list]);
       for (const [o, x] of Object.entries(v)) {
         if ((o === 'theme' || o === 'custom') && Array.isArray(x)) continue;
-        const words = ORIGIN_WORDS[o] ?? (ORIGINS.includes(o) ? null : '知らない由来');
+        const words = originWords(o) ?? (ORIGINS.includes(o) ? null : '知らない由来');
         if (words !== null) tell(`${words}の値（設定名: ${name}.${shortName(o)}）`, 'テーマの見た目ではないため、使いません', [[...at, o]]);
         else tell(`読めない設定（設定名: ${name}.${o}）`, '一覧でない値のため、使いません', [[...at, o]]);
       }
@@ -179,7 +181,7 @@ export function layerUserStyles(base, user) {
       for (const o of ['theme', 'custom']) if (isObject(scale[o])) Object.assign(flat, scale[o]);
       for (const o of Object.keys(scale)) {
         if (o === 'theme' || o === 'custom') continue;
-        tell(`${ORIGIN_WORDS[o] ?? '知らない由来'}の値（設定名: settings.spacing.spacingScale.${shortName(o)}）`, 'テーマの見た目ではないため、使いません', [['settings', 'spacing', 'spacingScale', o]]);
+        tell(`${originWords(o) ?? '知らない由来'}の値（設定名: settings.spacing.spacingScale.${shortName(o)}）`, 'テーマの見た目ではないため、使いません', [['settings', 'spacing', 'spacingScale', o]]);
       }
       set(settings, ['spacing', 'spacingScale'], flat);
     }
