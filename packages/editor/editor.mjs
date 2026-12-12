@@ -22,7 +22,7 @@ import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeE
 import { joinParagraphNext, joinParagraphPrevious } from './paragraphs-core.mjs';
 import { blockOrder, canvasAction, chosenBlockWords, cutWords, EDGE_WORDS, movedWords, pasteRefusal, pasteTarget, step } from './keys-core.mjs';
 import { backToSaved, lostSaveFound } from './save-core.mjs';
-import { seoChanges, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
+import { seoAfterSave, seoChanges, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
@@ -3825,16 +3825,22 @@ function seoPanel(meta) {
   // was changed here since is sent (seoChanges; the review of #253, I3), so a save of the title in a
   // tab opened before does not put back what another tab changed meanwhile.
   let read = { seoTitle: typeof meta.seoTitle === 'string' ? meta.seoTitle : '', noindex: meta.noindex === true };
+  // What the fields had when the last save was sent (seoAfterSave compares the fields with it).
+  let sent = { ...read };
   return {
     element,
     update,
-    body: () => seoChanges({ seoTitle: input.value, noindex: box.checked }, read),
-    // After a save the server answered (its meta): what it keeps now is what this tab has read, and
-    // shows (what was changed here was sent, so it is the answer's; the rest is another tab's, if any).
+    body: () => {
+      sent = { seoTitle: input.value, noindex: box.checked };
+      return seoChanges(sent, read);
+    },
+    // After a save the server answered (its meta): what it keeps now is what this tab has read; a field
+    // shows it only where it still has what was sent, so what was typed meanwhile stays (#267).
     saved: (answer) => {
-      read = { seoTitle: typeof answer?.seoTitle === 'string' ? answer.seoTitle : '', noindex: answer?.noindex === true };
-      input.value = read.seoTitle;
-      box.checked = read.noindex;
+      const after = seoAfterSave(sent, answer, { seoTitle: input.value, noindex: box.checked });
+      read = after.read;
+      if (input.value !== after.show.seoTitle) input.value = after.show.seoTitle;
+      if (box.checked !== after.show.noindex) box.checked = after.show.noindex;
       showHint();
     },
   };

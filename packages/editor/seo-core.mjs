@@ -37,6 +37,24 @@ export function seoTitleHint(value, { top = false } = {}) {
  * server keeps a key left out). `now` is what the panel has: the title as typed, noindex as ticked. A
  * title the server would refuse is left out (it keeps its own; the field says why).
  */
+/**
+ * After a save of a page's names the server answered (#267): `read`, what it keeps now (its `meta`; none
+ * is empty and false), becomes what the next save compares with (seoChanges); `show`, what the fields
+ * show: the server's where a field still has what was sent (`sent`, the panel's values when the save
+ * was sent), else what it has now (`now`: typed or ticked while the save was on its way, kept, and
+ * sent with the next save as a change).
+ */
+export function seoAfterSave(sent, answer, now) {
+  const read = { seoTitle: typeof answer?.seoTitle === 'string' ? answer.seoTitle : '', noindex: answer?.noindex === true };
+  return {
+    read,
+    show: {
+      seoTitle: seoTitleValue(now.seoTitle) === seoTitleValue(sent.seoTitle) ? read.seoTitle : now.seoTitle,
+      noindex: now.noindex === sent.noindex ? read.noindex : now.noindex,
+    },
+  };
+}
+
 export function seoChanges(now, read) {
   const out = {};
   const title = seoTitleValue(now.seoTitle);
