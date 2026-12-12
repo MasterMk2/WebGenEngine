@@ -93,6 +93,8 @@ final class ExternalLogin
             device TEXT,
             created_at INTEGER NOT NULL
         )');
+        // What begin() takes away each time, found by its time however many sources wrote rows (the re-review's low 1).
+        $db->exec('CREATE INDEX IF NOT EXISTS external_flows_created ON external_flows (created_at)');
         // The sign-ins begun, by where they came from, for the limit (§4): kept FLOW_MS.
         $db->exec('CREATE TABLE IF NOT EXISTS external_begins (
             id INTEGER PRIMARY KEY,
@@ -100,6 +102,7 @@ final class ExternalLogin
             at INTEGER NOT NULL
         )');
         $db->exec('CREATE INDEX IF NOT EXISTS external_begins_source ON external_begins (source, at)');
+        $db->exec('CREATE INDEX IF NOT EXISTS external_begins_at ON external_begins (at)');
     }
 
     /** The secret is never shown (var_dump, print_r, an exception's trace of arguments). */

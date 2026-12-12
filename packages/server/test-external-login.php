@@ -804,7 +804,15 @@ check($status === 404 && $status2 === 404 && !isset($ping0['external']), 'a serv
 
 // ------------------------------------------------- part 10: the tables' places (backups, the site's source, MySQL's catalog)
 
-check(isset(Schema::TABLES['external_accounts']) && isset(Schema::TABLES['external_flows']), 'both tables are in MySQL\'s catalog');
+check(isset(Schema::TABLES['external_accounts']) && isset(Schema::TABLES['external_flows']) && isset(Schema::TABLES['external_begins']), 'the tables are in MySQL\'s catalog');
+// What begin() takes away each time is found by an index, however many sources wrote rows (the re-review's low 1).
+$dbI = TestDb::open('sqlite::memory:');
+new ExternalLogin($dbI, ExternalLogin::settings($good, true)['config'], 'x', $tmp . '/cache-index.json', $p->http(), $now);
+foreach (['SELECT * FROM external_flows WHERE created_at <= 1', 'SELECT * FROM external_begins WHERE at <= 1'] as $sql) {
+    $plan = implode(' ', array_column($dbI->query('EXPLAIN QUERY PLAN ' . $sql)->fetchAll(PDO::FETCH_ASSOC), 'detail'));
+    check(TestDb::onMysql() || str_contains($plan, 'USING INDEX') || str_contains($plan, 'USING COVERING INDEX'), "old rows found by an index: {$sql} ({$plan})");
+}
+$dbI = null;
 check(in_array('external_accounts', Backups::KEPT, true) && in_array('external_accounts', Backups::WITHHELD, true) && !in_array('external_accounts', Backups::NOT_COPIED, true), 'a restore keeps the accounts as they are; a backup taken out does not hold them (people)');
 check(in_array('external_flows', Backups::KEPT, true) && in_array('external_flows', Backups::NOT_COPIED, true) && in_array('external_flows', Backups::EXPORT_SKIPPED, true) && in_array('external_begins', Backups::KEPT, true) && in_array('external_begins', Backups::NOT_COPIED, true) && in_array('external_begins', Backups::EXPORT_SKIPPED, true), 'the sign-ins in flight and their count are neither copied nor put back');
 check((SiteSource::TABLES['external_accounts'] ?? null) === 'left' && (SiteSource::TABLES['external_flows'] ?? null) === 'left','the site\'s source leaves them');
