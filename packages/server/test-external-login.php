@@ -634,7 +634,7 @@ $token = $jar['writer1']['__Host-wge-session'];
 check(!$accounts->identityConfirmed($token), 'a session not confirmed yet');
 [$status, , $body] = $req($sa, 'POST', '/api/account/reauth/external', ['next' => 'account.html#mail'], 'writer1');
 parse_str((string) parse_url((string) $body['url'], PHP_URL_QUERY), $rq);
-check($status === 200 && ($rq['max_age'] ?? '') === '0' && ($rq['prompt'] ?? '') === 'login', 'confirming who one is sends max_age=0 and prompt=login');
+check($status === 200 && ($rq['max_age'] ?? '') === (string) ExternalLogin::REAUTH_MAX_AGE && ($rq['prompt'] ?? '') === 'login', 'confirming who one is sends prompt=login, and a max_age (never 0) so that auth_time comes');
 $clock += 5_000;
 [$status, $headers] = $req($sa, 'GET', '/api/login/external/callback?' . $p->authorize($body['url'], ['auth_time' => $seconds()]), null, 'writer1');
 check($location($headers) === '/editor/account.html#reauth=done' && $accounts->identityConfirmed($token), 'signed in again just now: back to the page, the session confirmed for 10 minutes');
@@ -648,6 +648,13 @@ check($location($headers) === '/editor/security.html#reauth=stale', 'a sign-in a
 [, , $body] = $req($sa, 'POST', '/api/account/reauth/external', ['next' => 'security.html'], 'writer1');
 [$status, $headers] = $req($sa, 'GET', '/api/login/external/callback?' . $p->authorize($body['url'], ['auth_time' => $seconds() - 3]), null, 'writer1');
 check($location($headers) === '/editor/security.html#reauth=done', 'clocks a few seconds apart are taken');
+// The password a second after it was begun, the second step 90 seconds later: auth_time is the older
+// (as the owner's provider makes it), and it is still one made for it.
+[, , $body] = $req($sa, 'POST', '/api/account/reauth/external', ['next' => 'security.html'], 'writer1');
+$begunAt = $seconds();
+$clock += 100_000;
+[$status, $headers] = $req($sa, 'GET', '/api/login/external/callback?' . $p->authorize($body['url'], ['auth_time' => $begunAt + 1]), null, 'writer1');
+check($location($headers) === '/editor/security.html#reauth=done', 'a password and a slow second step (auth_time 99 seconds before it came back) confirm who one is');
 [, , $body] = $req($sa, 'POST', '/api/account/reauth/external', [], 'writer1');
 [$status, $headers] = $req($sa, 'GET', '/api/login/external/callback?' . $p->authorize($body['url'], ['sub' => 'person-2', 'auth_time' => $seconds()]), null, 'writer1');
 check($location($headers) === '/editor/home.html#reauth=other-person', 'confirmed as someone else: other-person');

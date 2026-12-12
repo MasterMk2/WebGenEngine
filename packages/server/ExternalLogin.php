@@ -44,6 +44,8 @@ final class ExternalLogin
     private const SKEW = 60;
     /** and by this many, before it was begun, for confirming who one is (§7). */
     private const REAUTH_SKEW = 5;
+    /** The max_age sent when confirming who one is (§7): only so that auth_time comes. */
+    public const REAUTH_MAX_AGE = 300;
     /** The settings' keys (§2), the methods of signing an ID token may be checked with, and the defaults. */
     public const KEYS = ['issuer', 'clientId', 'clientSecretFile', 'label', 'idTokenAlg', 'scopes', 'requireAmr', 'maxAge', 'roleClaim', 'roles'];
     public const ALGS = ['ES256', 'RS256'];
@@ -285,9 +287,13 @@ final class ExternalLogin
             'code_challenge' => self::b64(hash('sha256', $verifier, true)),
             'code_challenge_method' => 'S256',
         ];
-        // Confirming who one is: signing in at the provider again, now (§7).
+        // Confirming who one is: signing in at the provider again, now (§7). prompt=login has it asked
+        // again; max_age is sent so that auth_time comes (OpenID Connect Core §3.1.2.1), never 0: a
+        // provider that takes the older of the password's and the second step's times would then refuse
+        // whoever took more than a moment between the two. That it was signed in again after this began
+        // is checked here (idToken: auth_time not before the sign-in was begun).
         if ($purpose === 'reauth') {
-            $query += ['max_age' => '0', 'prompt' => 'login'];
+            $query += ['max_age' => (string) self::REAUTH_MAX_AGE, 'prompt' => 'login'];
         } elseif ($this->config['maxAge'] !== null) {
             $query['max_age'] = (string) $this->config['maxAge'];
         }
