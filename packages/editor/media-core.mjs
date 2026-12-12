@@ -60,9 +60,11 @@ export function needsAlpha({ type, size, width, height }, maxSide = MAX_SIDE) {
  * goes as one when that is lighter. Without them (a browser that cannot, or a picture for sharing,
  * which stays a JPEG or a PNG), as before.
  */
-export function uploadPlan({ type, size, width, height, hasAlpha }, maxSide = MAX_SIDE, can = {}) {
+export function uploadPlan({ type, size, width, height, hasAlpha, animated = false }, maxSide = MAX_SIDE, can = {}) {
   if (keptAsItIs(type)) return { send: 'original' };
-  const webp = can.webp === true;
+  // A moving PNG (APNG, isAnimatedPng) drawn on a canvas keeps one frame: planned as before, so one
+  // that went as it is still does.
+  const webp = can.webp === true && animated !== true;
   const lossless = webp && can.webpLossless === true;
   const alpha = hasAlpha === true && type !== 'image/jpeg';
   const sendable = type === 'image/png' && size <= IMAGE_MAX && !over(width, height, maxSide);
@@ -74,6 +76,23 @@ export function uploadPlan({ type, size, width, height, hasAlpha }, maxSide = MA
   // (or a lossless WebP, which keeps it).
   if (alpha) return { send: 'encode', type: lossless ? 'image/webp' : 'image/png', quality: lossless ? 1 : null, sizes, orOriginal: sendable };
   return { send: 'encode', type: webp ? 'image/webp' : 'image/jpeg', quality: webp ? WEBP_QUALITY : JPEG_QUALITY, sizes, orOriginal: sendable };
+}
+
+/**
+ * Whether `bytes` (a Uint8Array, a PNG's first bytes) are a moving PNG (APNG): an acTL chunk before
+ * the first IDAT. Chunks are walked, never past the end; anything else is not one.
+ */
+export function isAnimatedPng(bytes) {
+  const sign = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (!(bytes instanceof Uint8Array) || bytes.length < 8 || sign.some((b, i) => bytes[i] !== b)) return false;
+  for (let at = 8; at + 8 <= bytes.length;) {
+    const n = ((bytes[at] << 24) >>> 0) + (bytes[at + 1] << 16) + (bytes[at + 2] << 8) + bytes[at + 3];
+    const id = String.fromCharCode(bytes[at + 4], bytes[at + 5], bytes[at + 6], bytes[at + 7]);
+    if (id === 'acTL') return true;
+    if (id === 'IDAT') return false;
+    at += 12 + n;
+  }
+  return false;
 }
 
 /**

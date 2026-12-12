@@ -75,7 +75,8 @@ test('looked for by every word typed, full-width and upper case as typed, and by
   assert.deepEqual(filterFiles(withWebp, { kind: 'image', query: 'ロゴ' }).map((f) => f.file), ['0123456789abcdef.png', '1111111111111111.webp']);
   assert.deepEqual(filterFiles(withWebp, { kind: 'image', query: 'ロゴ', share: true }).map((f) => f.file), ['0123456789abcdef.png']);
   assert.deepEqual(filterFiles([{ ...files[0], file: '2222222222222222.WEBP' }], { share: true }), []);
-  assert.equal(shareNote, 'SNS などで共有するときの画像に使うため、WebP の画像は表示していません。');
+  // Said for the icon too, which a WebP may not show as (media.md §10.2 の 3).
+  assert.equal(shareNote, 'この欄では WebP の画像を使わないため、表示していません（SNS などでの共有やアイコンで表示されないことがあるため）。');
   // A name given decomposed (as a Mac gives it) is composed when uploaded, so it is found as typed.
   assert.equal(uploadName({ name: 'ガイド.png'.normalize('NFD') }), 'ガイド.png');
   assert.equal(uploadName({}), '');
@@ -124,6 +125,8 @@ test('counts, nothing to show, and refusals', () => {
   assert.match(listRefusal({ reason: 'method' }), /使えません/);
   assert.match(listRefusal({ reason: 'network' }), /接続/);
   assert.match(uploadRefusal({ reason: 'too-large' }, 'image'), /2\.5MB/);
+  // Too many pixels for its head (media.md §10.2 の 7): said with the limit.
+  assert.equal(uploadRefusal({ reason: 'too-many-pixels' }, 'image'), '画像の縦横が大きすぎます（4,000 万画素、1 辺 20,000px まで）。小さくしてから選んでください。');
   assert.match(uploadRefusal({ reason: 'not-pdf' }, 'document'), /PDF/);
   assert.equal(uploadRefusal({ reason: 'storage' }, 'image'), null);
 });

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
-import { halvings, IMAGE_MAX, imageSizeProps, imageSizeWords, JPEG_QUALITY, keptAsItIs, MAX_SIDE, needsAlpha, pickUpload, smallerSizes, uploadPlan, WEBP_QUALITY, webpAbility, webpKind } from './media-core.mjs';
+import { halvings, IMAGE_MAX, imageSizeProps, imageSizeWords, isAnimatedPng, JPEG_QUALITY, keptAsItIs, MAX_SIDE, needsAlpha, pickUpload, smallerSizes, uploadPlan, WEBP_QUALITY, webpAbility, webpKind } from './media-core.mjs';
 
 const MB = 1_000_000;
 const png = (width, height, size, hasAlpha) => ({ type: 'image/png', width, height, size, hasAlpha });
@@ -196,6 +196,19 @@ test('with WebP too, the pixels are read only when what is sent depends on them'
       assert.deepEqual(uploadPlan({ ...picture, hasAlpha: true }, maxSide, can), uploadPlan({ ...picture, hasAlpha: false }, maxSide, can), JSON.stringify([picture, can]));
     }
   }
+});
+
+test('a moving PNG (APNG) is planned as before: drawn on a canvas it would keep one frame only', () => {
+  assert.deepEqual(uploadPlan({ ...png(800, 600, 300_000, true), animated: true }, MAX_SIDE, BOTH), ORIGINAL);
+  assert.deepEqual(uploadPlan({ ...png(2426, 2494, 470_000, true), animated: true }, 600, BOTH), encodeAs('image/png', { width: 584, height: 600 }, false));
+  // A PNG's bytes say so: an acTL chunk before its first IDAT.
+  const pngChunk = (name, n) => [0, 0, (n >> 8) & 255, n & 255, ...[...name].map((c) => c.charCodeAt(0)), ...new Array(n + 4).fill(1)];
+  const sign = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  assert.equal(isAnimatedPng(Uint8Array.from([...sign, ...pngChunk('IHDR', 13), ...pngChunk('acTL', 8), ...pngChunk('IDAT', 20)])), true);
+  assert.equal(isAnimatedPng(Uint8Array.from([...sign, ...pngChunk('IHDR', 13), ...pngChunk('IDAT', 20), ...pngChunk('acTL', 8)])), false);
+  assert.equal(isAnimatedPng(Uint8Array.from([...sign, ...pngChunk('IHDR', 13), ...pngChunk('IDAT', 20)])), false);
+  assert.equal(isAnimatedPng(Uint8Array.from([0xff, 0xd8, 0xff])), false);
+  assert.equal(isAnimatedPng(Uint8Array.from([...sign, 0, 0, 0xff, 0xff, 0x49, 0x48])), false);
 });
 
 test('without saying what the browser can make, the plans are as before', () => {

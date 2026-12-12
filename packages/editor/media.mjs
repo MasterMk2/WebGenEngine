@@ -9,7 +9,7 @@
 // featured picture) is made a JPEG or a PNG still: `{ webp: false }`.
 
 import { fitWithin } from './posts-core.mjs';
-import { halvings, IMAGE_MAX, keptAsItIs, MAX_SIDE, needsAlpha, pickUpload, uploadName, uploadPlan, WEBP_QUALITY, webpAbility } from './media-core.mjs';
+import { halvings, IMAGE_MAX, isAnimatedPng, keptAsItIs, MAX_SIDE, needsAlpha, pickUpload, uploadName, uploadPlan, WEBP_QUALITY, webpAbility } from './media-core.mjs';
 
 export { IMAGE_MAX, uploadName };
 
@@ -17,9 +17,12 @@ export { IMAGE_MAX, uploadName };
 export async function imageForUpload(file, maxSide = MAX_SIDE, { webp = true } = {}) {
   if (keptAsItIs(file.type)) return file;
   const can = webp ? await canMake() : {};
+  // A moving PNG keeps its frames only as it is (media-core.mjs isAnimatedPng): its head read, up to
+  // its first IDAT (1 MB at most).
+  const animated = webp && file.type === 'image/png' && isAnimatedPng(new Uint8Array(await file.slice(0, 1_000_000).arrayBuffer()));
   const bitmap = await createImageBitmap(file);
   try {
-    const info = { type: file.type, size: file.size, width: bitmap.width, height: bitmap.height };
+    const info = { type: file.type, size: file.size, width: bitmap.width, height: bitmap.height, animated };
     const fit = fitWithin(info.width, info.height, maxSide);
     // The picture at the size it would be sent at, drawn once for reading its pixels and encoding it.
     let atFit = null;

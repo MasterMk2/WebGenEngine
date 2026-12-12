@@ -4491,6 +4491,19 @@ check($status === 200 && str_ends_with($body['src'] ?? '', '.webp') && ($body['w
 $wpWebp = (string) ($body['src'] ?? '');
 [$status, $body] = $wpp('/api/media', ['data' => base64_encode($wpLossless . '<html>')]);
 check($status === 415 && ($body['reason'] ?? null) === 'not-image', 'a WebP with something after it is refused');
+// A WebP whose head cannot be read (a VP8 chunk without its picture's mark) is refused as broken; any
+// picture whose head says more than 40 million pixels or a side over 20,000 is refused (media.md §10.2 の 7).
+[$status, $body] = $wpp('/api/media', ['data' => base64_encode($wpFile($wpChunk('VP8 ', str_repeat("\0", 21))))]);
+check($status === 415 && ($body['reason'] ?? null) === 'not-image', 'a WebP whose size cannot be read is refused: ' . json_encode([$status, $body]));
+$wpBig = static fn (int $w, int $h): string => $wpFile($wpChunk('VP8L', "\x2f" . pack('V', ($w - 1) | (($h - 1) << 14)) . str_repeat("\x11", 12)));
+$wpIhdr = static fn (int $w, int $h): string => "\x89PNG\r\n\x1A\n" . pack('N', 13) . 'IHDR' . pack('NNCCCCC', $w, $h, 8, 2, 0, 0, 0) . pack('N', crc32('IHDR' . pack('NNCCCCC', $w, $h, 8, 2, 0, 0, 0)));
+foreach (['a WebP of 16384×16384' => $wpBig(16384, 16384), 'a PNG of 8000×6000' => $wpIhdr(8000, 6000), 'a PNG of 20001×10' => $wpIhdr(20001, 10)] as $what => $bytes) {
+    [$status, $body] = $wpp('/api/media', ['data' => base64_encode($bytes)]);
+    check($status === 413 && ($body['reason'] ?? null) === 'too-many-pixels', "{$what} is refused for its pixels: " . json_encode([$status, $body]));
+}
+[$status, $body] = $wpp('/api/media', ['data' => base64_encode($wpIhdr(8000, 5000))]);
+check($status === 200 && ($body['width'] ?? null) === 8000, 'a PNG of 40 million pixels is taken');
+check(!is_file($wpDir . '/site/media/' . substr(hash('sha256', $wpIhdr(8000, 6000)), 0, 16) . '.png'), 'what was refused was not written');
 // The share picture (og:image, media.md §10.2 の 3): a page's own pictures that are not WebP, else the site's.
 $wpJpeg = (string) ($wpp('/api/media', ['data' => base64_encode("\xFF\xD8\xFF\xE0" . str_repeat("\1", 40))])[1]['src'] ?? '');
 $wpOg = static fn (string $html): ?string => preg_match('#<meta property="og:image" content="([^"]*)">#', $html, $m) === 1 ? $m[1] : null;
@@ -4524,6 +4537,32 @@ $wp->rebuildSite();
 check([$wpr('both.html'), $wpr('only.html'), $wpr('blog/20261201-w001/index.html')] === $wpBefore, 'a rebuild writes them the same');
 $wp = null;
 removeTree($wpDir);
+// Where there is no site's picture (a blog alone; a site without one), its own WebP rather than none:
+// a page's own pictures are WebP from now on (media.md §10.2 の 3), and some services show one.
+foreach (['blog alone' => null, 'a site without its picture' => new Site('合成の祭', $schema)] as $what => $wpSite) {
+    $wpDir = sys_get_temp_dir() . '/wge-test-webp-' . bin2hex(random_bytes(4));
+    mkdir($wpDir . '/site', 0775, true);
+    $wp = new Api(TestDb::open('sqlite::memory:'), $wpDir . '/site', $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/' . ($wpSite === null ? '' : 'blog/')), site: $wpSite);
+    $wpp = static fn (string $path, array $body): array => $wp->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+    $wpr = static fn (string $path): string => (string) @file_get_contents($wpDir . '/site/' . $path);
+    $wpPage = static function (string $id, string $path, string $source) use ($wpp): void {
+        $wpp("/api/pages/{$id}/load", ['initialSource' => $source, 'meta' => ['title' => $id, 'path' => $path]]);
+        $wpp("/api/pages/{$id}/publish", ['revision' => 0]);
+    };
+    $wpOwn = (string) ($wpp('/api/media', ['data' => base64_encode($wpLossless)])[1]['src'] ?? '');
+    $wpPost = $wpSite === null ? '20261203-w003/index.html' : 'blog/20261203-w003/index.html';
+    $wpp('/api/pages/20261203-w003/load', ['initialSource' => "<Image src=\"../{$wpOwn}\" alt=\"\" />\n", 'meta' => ['title' => '合成の記事 3', 'date' => '2026-12-03']]);
+    $wpp('/api/pages/20261203-w003/publish', ['revision' => 0]);
+    $wpName = substr($wpOwn, strlen('../media/'));
+    check($wpOg($wpr($wpPost)) === "https://fest.example/media/{$wpName}" && str_contains($wpr($wpPost), '<meta name="twitter:card" content="summary_large_image">'), "{$what}: a post with WebP pictures only shares its own: " . $wpOg($wpr($wpPost)));
+    if ($wpSite !== null) {
+        $wpPage('top', 'index.html', "<Text>合成のトップ</Text>\n");
+        $wpPage('only', 'only.html', "<Image src=\"{$wpOwn}\" alt=\"\" />\n");
+        check($wpOg($wpr('only.html')) === "https://fest.example/media/{$wpName}", "{$what}: a page with WebP pictures only shares its own");
+    }
+    $wp = null;
+    removeTree($wpDir);
+}
 
 // ------------------------------------------------------- part 33: a page's title for search results, and not shown in search engines (wp-import.md §12.9)
 

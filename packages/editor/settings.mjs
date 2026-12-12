@@ -127,7 +127,7 @@ function pictureField(key, label, hint, readOnly) {
     const res = await call('/media', { data: await base64Of(blob), name: uploadName(picked) });
     const value = res.ok === true ? mediaSetting(res.src) : null;
     if (value === null) {
-      const why = { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。', 'too-large': '画像が大きすぎます（2.5MB まで）。' }[res.reason];
+      const why = { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。', 'too-large': '画像が大きすぎます（2.5MB まで）。', 'too-many-pixels': '画像の縦横が大きすぎます（4,000 万画素、1 辺 20,000px まで）。小さくしてから選んでください。' }[res.reason];
       fieldNote(null, note, said(res, why ?? '画像をアップロードできませんでした。もう一度選択してください。'));
       return;
     }
