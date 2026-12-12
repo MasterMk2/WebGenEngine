@@ -4014,7 +4014,12 @@ async function partReady() {
     // The name's field sends these from now on, not the ones read when the page opened.
     if (res.ok) partMetaNow = res.meta ?? { label, slots };
   }
-  const ask = core.publishImpactWords(label, row?.usesLive);
+  // The pages it changes by name, and the Fills of theirs that would not fit the part as it is now
+  // (v1's A7): a slot by its name now, else as it was named before. Where the server does not answer
+  // that (a front before it), the count as before.
+  const impact = core.partImpactWords ? await fetch(`../api/pages/${pageId}/impact`, { cache: 'no-store' }).then((r) => r.json()).catch(() => null) : null;
+  const slotLabel = (slot) => slots.find((s) => s.name === slot)?.label ?? row?.slots.find((s) => s.name === slot)?.label ?? slot;
+  const ask = impact?.wge === 1 && impact.ok === true ? core.partImpactWords(label, impact, slotLabel) : core.publishImpactWords(label, row?.usesLive);
   return ask === null || window.confirm(ask);
 }
 

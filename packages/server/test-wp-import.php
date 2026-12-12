@@ -42,6 +42,7 @@ use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\ImportData;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\PhpSerialized;
+use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Redirects;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
@@ -2432,6 +2433,12 @@ $many25 = array_map(static fn (int $i): string => $wp(1000 + $i, 'staff', '', ['
 [$dbG25, $apiG25, $impG25] = $acfSite25('acf-many', $shared25['declaration']);
 [$s, $listed25] = $impG25->handle('POST', '/api/import', $send25($export25($many25), true, ['types' => [array_replace($acf25['types'][3], ['archive' => ['path' => '/日本語/', 'known' => false]])]] + $staff25), 'chief');
 check($s === 200 && ($listed25['report']['acf']['types'][0]['archive']['state'] ?? null) === 'invalid' && count($listed25['report']['acf']['entries'] ?? []) === 200 && ($listed25['report']['acf']['entriesTrimmed'] ?? false) === true && ($listed25['report']['acf']['counts']['create'] ?? null) === 201, 'a list\'s address of no page\'s form: none made, said; 201 things: 200 listed, all counted: ' . json_encode([$s, $listed25['report']['acf']['types'][0]['archive'] ?? null, $listed25['report']['acf']['counts']['create'] ?? null]));
+// The lists' addresses the export's registered post types give (wp-plugin-data.md §10.1: known, of
+// several segments, percent-encoded): only those of a page's form, not in the places kept for others.
+foreach (['/%E3%81%8A%E7%9F%A5%E3%82%89%E3%81%9B/' => 'invalid', '/blog/' => 'invalid', '/blog/news/' => 'invalid', '/media/' => 'invalid', '/a/b/c/d/e/' => 'invalid', '/../staff/' => 'invalid', '/shop/staff_list/' => 'create'] as $path => $state) {
+    [$s, $listed25] = $impG25->handle('POST', '/api/import', $send25($export25([$wp(1500, 'staff', '', ['name' => 'one'])]), true, ['types' => [array_replace($acf25['types'][3], ['archive' => ['path' => $path, 'known' => true]])]] + $staff25), 'chief');
+    check($s === 200 && ($listed25['report']['acf']['types'][0]['archive']['state'] ?? null) === $state, "a registered post type's list at {$path}: {$state} (" . json_encode($listed25['report']['acf']['types'][0]['archive'] ?? $listed25) . ')');
+}
 [$dbG25, $apiG25, $impG25] = [null, null, null];
 
 // One record a guid, the lists' pages' too (the review of D3b, 2026-12-12): a list's page is remembered
@@ -2761,6 +2768,240 @@ check($in28[3] !== '' && $format->serializeCanonical($format->parse($in28[3])) =
     'a post of no text: its section and group alone, read back as written: ' . json_encode($in28[3]));
 check(is_array($check28) && is_array($done28) && $check28['counts']['create'] === $done28['counts']['create'] && $done28['counts']['createPosts'] === 2 && $done28['counts']['createPages'] === 1, 'the check and the import make the same: two posts, one page');
 $apiNone28 = $apiDraft28 = $apiIn28 = null;
+
+// ------------------------------------------------- part 29: WordPress's [audio], [video] and [playlist]; page builders (wp-import.md §4.2, §4.4)
+
+$buildersXml = (string) file_get_contents($fixtures . '/builders.xml');
+[$db29, $api29] = $siteWithBlog('builders');
+$imp29 = new WpImport($db29, $api29, $format, now: $now);
+[$status, $dry29] = $imp29->handle('POST', '/api/import', $send($buildersXml, true, 'builders.xml'), 'chief');
+$builder29 = static function (array $report, int $wp): ?string {
+    foreach (itemOf($report, $wp)['notes'] ?? [] as $n) {
+        if ($n['kind'] === 'page-builder') {
+            return $n['detail'];
+        }
+    }
+    return null;
+};
+$found29 = array_map(static fn (int $wp): ?string => $builder29($dry29['report'] ?? [], $wp), [301, 310, 311, 312, 313, 314, 315, 316]);
+check($status === 200 && $found29 === [null, 'WPBakery Page Builder', 'Elementor', 'Divi Builder', 'Beaver Builder', 'Elementor・Oxygen', null, null], 'page builders found by their meta or shortcodes, each named; a builder\'s shortcode as words and meta left behind are not: ' . json_encode($found29, JSON_UNESCAPED_UNICODE));
+check(in_array('page-builder', array_column(itemOf($dry29['report'], 310)['notes'] ?? [], 'kind'), true) && in_array('shortcode', array_column(itemOf($dry29['report'], 310)['notes'] ?? [], 'kind'), true), 'a builder\'s page: said, its shortcodes too (as before)');
+[$status, $done29] = $imp29->handle('POST', '/api/import', $send($buildersXml, false, 'builders.xml'), 'chief');
+$source29 = static fn (int $wp): string => (string) $db29->query("SELECT draft_source FROM pages WHERE id = '" . (itemOf($done29['report'] ?? [], $wp)['id'] ?? '') . "'")->fetchColumn();
+$s29 = $source29(301);
+$kinds29 = array_column(itemOf($done29['report'] ?? [], 301)['notes'] ?? [], 'kind');
+check($status === 200 && str_contains($s29, '<Link href="https://old.example.com/wp-content/uploads/2024/06/talk.mp3">音声：talk.mp3</Link>') && str_contains($s29, '<Link href="https://old.example.com/wp-content/uploads/2024/06/lesson.mp4">動画：lesson.mp4</Link>'), '[audio] and [video] (an address from the root read as the old site\'s): links to the old site\'s files: ' . $s29);
+check(str_contains($s29, '<Embed src="https://www.youtube-nocookie.com/embed/abcdefghijk" title="YouTube の動画" />'), '[video] of YouTube: embedded');
+check(substr_count($s29, '音声：talk.mp3') === 2 && substr_count($s29, '動画：lesson.mp4') === 2 && !str_contains($s29, '音声：lesson.mp4') && !str_contains($s29, 'room.jpg'), '[playlist ids]: each attachment of its kind (a video not in a playlist of audio); [playlist type="video"]: the post\'s videos (not its picture)');
+check(str_contains($s29, '<Text>[audio] は、音声のショートコードの書き方の例です。</Text>') && in_array('media', $kinds29, true) && !in_array('shortcode', $kinds29, true), '[[audio]] is the words [audio]; the files said (media), no shortcode left: ' . json_encode($kinds29));
+check($builder29($done29['report'] ?? [], 311) === 'Elementor' && str_contains($source29(311), 'ピアノとギターのレッスンがあります。'), 'the import says the builder too, the words of the page kept');
+// Hostile: a script's address, one from the root of another host, attachments that are not there or many
+// times over, ten thousand never closed, a long address; never read on to the end, never a script's link.
+$content29 = new WpContent($format, WpContent::sanitizerFor($format), [1 => ['url' => 'https://old.example.com/wp-content/uploads/a.mp3', 'alt' => '', 'parent' => 5]], [], static fn (string $u): ?string => null, ['old.example.com'], 'https://old.example.com');
+$m29 = $content29->page('音', '[audio src="javascript:alert(1)"][video mp4="//evil.example/x.mp4"][playlist ids="99999,-1,abc"][playlist ids="' . implode(',', array_fill(0, 2000, 1)) . '"]', 'narrow', null, 'https://old.example.com/?p=5', 5);
+check(!str_contains($m29['source'], 'javascript:') && str_contains($m29['source'], 'href="https://evil.example/x.mp4"') && substr_count($m29['source'], '音声：a.mp3') === 1 && str_contains($m29['source'], '[playlist ids="99999,-1,abc"]') && in_array('shortcode', array_column($m29['notes'], 'kind'), true), 'a script\'s address not linked; one from another host\'s root made https; an attachment once; none there left as words (said): ' . $m29['source']);
+$t29 = microtime(true);
+$m29b = $content29->page('音', str_repeat('[video]', 10_000) . str_repeat('[audio src="x', 3000) . '[audio mp3="https://old.example.com/' . str_repeat('a', 100_000) . '.mp3"]', 'narrow', null, 'https://old.example.com/?p=6', 6);
+check(microtime(true) - $t29 < 10 && is_string($m29b['source']), 'ten thousand [video] never closed and a long address: made in time (' . round(microtime(true) - $t29, 2) . ' s)');
+// A builder's design as large as a real one (Elementor's data of 200,000 bytes, past Wxr's MAX_TEXT, read
+// as empty before): the file is taken, both pages made and said, in Elementor's mode or by its data alone.
+// The blocks that hold a builder's layout (Divi 5's, SiteOrigin's) are its marks too; a library of blocks,
+// and a block whose name only starts so, are not.
+$big29 = '[' . str_repeat('{"id":"a1b2c3","elType":"widget","settings":{"title":"x"}},', 3400) . '{}]';
+$meta29 = static fn (array $kv): string => implode('', array_map(static fn (string $k, string $v): string => '<wp:postmeta><wp:meta_key><![CDATA[' . $k . ']]></wp:meta_key><wp:meta_value><![CDATA[' . $v . ']]></wp:meta_value></wp:postmeta>', array_keys($kv), $kv));
+$xml29 = $export([
+    $wp(401, 'page', '<div class="elementor"><p>大きなページ</p></div>', ['extra' => $meta29(['_elementor_edit_mode' => 'builder', '_elementor_data' => $big29])]),
+    $wp(402, 'page', '<div class="elementor"><p>モードの無いページ</p></div>', ['extra' => $meta29(['_elementor_data' => $big29])]),
+    $wp(403, 'page', '<!-- wp:divi/section --><!-- wp:divi/text {"content":"x"} /--><!-- /wp:divi/section --><!-- wp:paragraph --><p>Divi 5</p><!-- /wp:paragraph -->'),
+    $wp(404, 'page', '<!-- wp:siteorigin-panels/layout-block {"panelsData":{}} /--><!-- wp:paragraph --><p>SiteOrigin</p><!-- /wp:paragraph -->'),
+    $wp(405, 'page', '<!-- wp:kadence/rowlayout --><div class="kb-row"><p>Kadence</p></div><!-- /wp:kadence/rowlayout --><!-- wp:divider-blocks/line /--><!-- wp:paragraph --><p>&lt;!-- wp:divi/section --&gt;</p><!-- /wp:paragraph -->'),
+]);
+[$db29b, $api29b] = $siteWithBlog('builders-big');
+$imp29b = new WpImport($db29b, $api29b, $format, now: $now);
+[$status, $big29r] = $imp29b->handle('POST', '/api/import', $send($xml29, true, 'big.xml'), 'chief');
+check(strlen($big29) > 200_000 && $status === 200 && itemOf($big29r['report'] ?? [], 401)['action'] === 'create' && itemOf($big29r['report'] ?? [], 402)['action'] === 'create' && $builder29($big29r['report'], 401) === 'Elementor', 'Elementor\'s data of ' . strlen($big29) . ' bytes: the file taken, both pages made, the one in its mode said: ' . json_encode([$status, $builder29($big29r['report'] ?? [], 401), $builder29($big29r['report'] ?? [], 402), $big29r['reason'] ?? null], JSON_UNESCAPED_UNICODE));
+check($builder29($big29r['report'], 402) === 'Elementor', 'its data alone (past the text Wxr reads whole) with "elementor" in the page: said too');
+check($builder29($big29r['report'], 403) === 'Divi Builder' && $builder29($big29r['report'], 404) === 'SiteOrigin Page Builder' && $builder29($big29r['report'], 405) === null && in_array('plugin-block', kindsOf(itemOf($big29r['report'], 405)), true), 'the blocks of a builder\'s layout are its marks; a library of blocks, a name that only starts so and the words of one are not: ' . json_encode([$builder29($big29r['report'], 403), $builder29($big29r['report'], 404), $builder29($big29r['report'], 405), kindsOf(itemOf($big29r['report'], 405))], JSON_UNESCAPED_UNICODE));
+$db29 = $api29 = $imp29 = $content29 = $db29b = $api29b = $imp29b = null;
+// ------------------------------------------------- part 30: SEO SIMPLE PACK's title and description (post meta, wp-import.md §12.6)
+
+// Its post meta as WordPress exports it (no plugin's files: the keys and snippet tags as its documents
+// say them). The site's name is the WXR's (channel title "old").
+$meta30 = static fn (array $pairs): string => implode('', array_map(static fn (string $k, string $v): string => '<wp:postmeta><wp:meta_key><![CDATA[' . $k . ']]></wp:meta_key><wp:meta_value><![CDATA[' . $v . ']]></wp:meta_value></wp:postmeta>', array_keys($pairs), $pairs));
+$xml30 = $export([
+    $wp(1, 'post', '<p>本文。</p>', ['title' => '春のセール', 'name' => 'spring', 'extra' => $meta30(['ssp_meta_description' => '%_page_title_%のご案内です（%_site_title_%）。', 'ssp_meta_title' => '%_page_title_% %_sep_% %_site_title_%', 'ssp_meta_robots' => 'noindex'])]),
+    $wp(2, 'post', '<p>本文。</p>', ['title' => '夏のセール', 'name' => 'summer', 'extra' => $meta30(['ssp_meta_title' => '特別な  タイトル'])]),
+    $wp(3, 'page', '<p>本文。</p>', ['title' => '会社概要', 'name' => 'company', 'extra' => $meta30(['ssp_meta_title' => '%_page_title_%', 'ssp_meta_description' => '会社の概要です。'])]),
+    $wp(4, 'post', '<p>本文。</p>', ['title' => '両方', 'name' => 'both', 'extra' => $meta30(['_yoast_wpseo_metadesc' => 'Yoast の説明文です。', 'ssp_meta_description' => 'SSP の説明文です。'])]),
+    $wp(5, 'post', '<p>本文。</p>', ['title' => '同じ', 'name' => 'same', 'extra' => $meta30(['_yoast_wpseo_metadesc' => '同じ説明文です。', 'ssp_meta_description' => ' 同じ説明文です。 '])]),
+    $wp(6, 'post', '<p>本文。</p>', ['title' => '残るタグ', 'name' => 'tags', 'extra' => $meta30(['ssp_meta_description' => '%_tagline_% の店です。'])]),
+    $wp(7, 'post', '<p>本文。</p>', ['title' => '空白', 'name' => 'blank', 'extra' => $meta30(['ssp_meta_description' => "  \n "])]),
+    $wp(8, 'post', '<p>本文。</p>', ['title' => '危ない', 'name' => 'hostile', 'extra' => $meta30(['ssp_meta_description' => "<script>alert(1)</script>説明\x7f文\t\r\nです。" . str_repeat('長', 400), 'ssp_meta_title' => '<b>太字</b>'])]),
+]);
+[$db30, $api30] = $siteWithBlog('ssp');
+$imp30 = new WpImport($db30, $api30, $format, now: $now);
+[$s, $check30] = $imp30->handle('POST', '/api/import', $send($xml30, true), 'chief');
+[$s2, $done30] = $imp30->handle('POST', '/api/import', $send($xml30, false), 'chief');
+$r30 = $done30['report'] ?? ['items' => []];
+$desc30 = static fn (int $wp): ?string => ($d = $db30->query('SELECT description FROM page_meta WHERE id = ' . $db30->quote((string) (itemOf($r30, $wp)['id'] ?? '')))->fetchColumn()) === false ? null : (string) $d;
+$note30 = static fn (int $wp, string $kind): ?string => array_values(array_filter(itemOf($r30, $wp)['notes'] ?? [], static fn (array $n): bool => $n['kind'] === $kind))[0]['detail'] ?? null;
+check($s === 200 && $s2 === 200 && array_map(static fn (array $i): array => kindsOf($i), $check30['report']['items'] ?? []) === array_map(static fn (array $i): array => kindsOf($i), $r30['items']), 'the check says what the import does: ' . $s . ' ' . mb_substr((string) json_encode($check30['message'] ?? null, JSON_UNESCAPED_UNICODE), 0, 300));
+check($desc30(1) === '春のセールのご案内です（old）。' && $desc30(3) === '会社の概要です。', 'its description goes in, the page\'s title and the site\'s name filled: ' . json_encode([$desc30(1), $desc30(3)], JSON_UNESCAPED_UNICODE));
+check($note30(1, 'ssp-title-variables') === '春のセール %_sep_% old' && $note30(2, 'ssp-title') === '特別な タイトル' && array_intersect(kindsOf(itemOf($r30, 3)), ['ssp-title', 'ssp-title-variables']) === [], 'its title for search results: said, with its separator left and said as a tag; one that is the page\'s title not said: ' . json_encode([kindsOf(itemOf($r30, 1)), kindsOf(itemOf($r30, 2)), kindsOf(itemOf($r30, 3))]));
+check($desc30(4) === 'Yoast の説明文です。' && $note30(4, 'seo-other') === 'SEO SIMPLE PACK：SSP の説明文です。' && $desc30(5) === '同じ説明文です。' && !in_array('seo-other', kindsOf(itemOf($r30, 5)), true), 'both: Yoast SEO\'s first, SEO SIMPLE PACK\'s said when it is not the same: ' . json_encode([$desc30(4), kindsOf(itemOf($r30, 5))], JSON_UNESCAPED_UNICODE));
+check($desc30(6) === '%_tagline_% の店です。' && $note30(6, 'ssp-variables') === '%_tagline_% の店です。' && !in_array('yoast-variables', kindsOf(itemOf($r30, 6)), true), 'a tag this import does not know is left, and said as SEO SIMPLE PACK\'s');
+check($desc30(7) === '' && ($r30['ssp'] ?? null) === ['used' => 4], 'a description of spaces only is none; the report counts the pages its description went to: ' . json_encode($r30['ssp'] ?? null));
+$hostile30 = (string) $desc30(8);
+check(!str_contains($hostile30, '<') && !str_contains($hostile30, 'script') && preg_match('/[\x00-\x1f\x7f]/', $hostile30) === 0 && mb_strlen($hostile30) === 300 && in_array('description-long', kindsOf(itemOf($r30, 8)), true) && $note30(8, 'ssp-title') === '太字', 'the old site\'s words as Yoast SEO\'s are read: no markup, no control characters, 300 characters at most: ' . json_encode(mb_substr($hostile30, 0, 20), JSON_UNESCAPED_UNICODE));
+check(($r30['others']['customFields'] ?? null) === [['key' => 'ssp_meta_robots', 'count' => 1]], 'its keys read are not custom fields; the others still are (said as not taken in): ' . json_encode($r30['others']['customFields'] ?? null));
+check(!isset($r30['yoast']) && !isset(($plain20['report'] ?? [])['ssp']), 'no "yoast" without Yoast\'s data; no "ssp" where none of its descriptions went in');
+// With Yoast's data (as its export writes it), on a site of its own: Yoast's description of the post first, SSP's said.
+[$db30, $api30] = $siteWithBlog('ssp-yoast');
+$imp30 = new WpImport($db30, $api30, $format, now: $now);
+[$s, $y30] = $imp30->handle('POST', '/api/import', json_encode(['name' => 'export.xml', 'data' => base64_encode($xml30), 'dryRun' => true, 'yoast' => ['version' => 1, 'plugin' => '26.0', 'titles' => [], 'posts' => [['id' => 1, 'type' => 'post', 'title' => '', 'description' => 'Yoast が書き出す説明文。', 'noindex' => false]]]]), 'chief');
+$item30 = itemOf($y30['report'] ?? ['items' => []], 1);
+check($s === 200 && array_values(array_filter($item30['notes'] ?? [], static fn (array $n): bool => $n['kind'] === 'seo-other'))[0]['detail'] === 'SEO SIMPLE PACK：春のセールのご案内です（old）。' && ($y30['report']['yoast'] ?? null) === ['posts' => 1, 'used' => 1] && ($y30['report']['ssp'] ?? null) === ['used' => 3], 'Yoast\'s data first: the post\'s description is Yoast\'s, SSP\'s said: ' . json_encode([kindsOf($item30), $y30['report']['ssp'] ?? null]));
+[$db30, $api30, $imp30] = [null, null, null];
+
+// ------------------------------------------------- part 31: All in One SEO's data (plugins/aioseo.json, wp-import.md §12.7)
+
+// Its values as the migration plugin writes them (made up here: no plugin's files). Post 1 has a title
+// of its own and a description; page 3's id is given as a post's (another kind: not used); post 4 has
+// Yoast's post meta too; post 6 is not in it.
+$aioseo31 = ['version' => 1, 'plugin' => '4.9.8', 'unread' => 2, 'posts' => [
+    ['id' => 1, 'type' => 'post', 'title' => '春のセール | old', 'description' => 'All in One SEO の説明文です。', 'noindex' => false, 'canonical' => 'https://old.example.com/?p=1'],
+    ['id' => 2, 'type' => 'post', 'title' => '', 'description' => '夏の説明文です。', 'noindex' => true, 'canonical' => ''],
+    ['id' => 3, 'type' => 'post', 'title' => '別の種類', 'description' => '使わない説明文です。', 'noindex' => false, 'canonical' => ''],
+    ['id' => 4, 'type' => 'post', 'title' => '両方', 'description' => 'AIOSEO の説明文です。', 'noindex' => false, 'canonical' => ''],
+]];
+$send31 = static fn (array $aioseo, bool $dryRun = true, array $more = []): string => json_encode(['name' => 'export.xml', 'data' => base64_encode($xml30), 'dryRun' => $dryRun, 'aioseo' => $aioseo] + $more);
+[$db31, $api31] = $siteWithBlog('aioseo');
+$imp31 = new WpImport($db31, $api31, $format, now: $now);
+[$s, $done31] = $imp31->handle('POST', '/api/import', $send31($aioseo31, false), 'chief');
+$r31 = $done31['report'] ?? ['items' => []];
+$desc31 = static fn (int $wp): ?string => ($d = $db31->query('SELECT description FROM page_meta WHERE id = ' . $db31->quote((string) (itemOf($r31, $wp)['id'] ?? '')))->fetchColumn()) === false ? null : (string) $d;
+$note31 = static fn (int $wp, string $kind): ?string => array_values(array_filter(itemOf($r31, $wp)['notes'] ?? [], static fn (array $n): bool => $n['kind'] === $kind))[0]['detail'] ?? null;
+check($s === 200 && $desc31(1) === 'All in One SEO の説明文です。' && $note31(1, 'seo-other') === 'SEO SIMPLE PACK：春のセールのご案内です（old）。', 'its description as it wrote it out goes in, before SEO SIMPLE PACK\'s (said): ' . json_encode([$s, $desc31(1), kindsOf(itemOf($r31, 1))], JSON_UNESCAPED_UNICODE));
+check($note31(1, 'aioseo-title') === '春のセール | old' && $desc31(2) === '夏の説明文です。' && !in_array('aioseo-title', kindsOf(itemOf($r31, 2)), true), 'its title of the post\'s own is said; none without one');
+check($desc31(3) === '会社の概要です。' && !in_array('aioseo-title', kindsOf(itemOf($r31, 3)), true), 'a post of another kind with the page\'s id is not the page\'s');
+check($desc31(4) === 'AIOSEO の説明文です。' && $note31(4, 'seo-other') === 'Yoast SEO：Yoast の説明文です。' && !in_array('aioseo-title', kindsOf(itemOf($r31, 4)), true), 'before Yoast SEO\'s post meta (said); a title that is the page\'s not said: ' . json_encode([$desc31(4), kindsOf(itemOf($r31, 4))], JSON_UNESCAPED_UNICODE));
+check(($r31['aioseo'] ?? null) === ['posts' => 4, 'used' => 3, 'unread' => 2] && ($r31['ssp'] ?? null) === ['used' => 3], 'the report: its posts, the pages its values went to, those it could not read: ' . json_encode([$r31['aioseo'] ?? null, $r31['ssp'] ?? null]));
+check(!str_contains((string) $desc31(1), '%') && !in_array('yoast-variables', kindsOf(itemOf($r31, 1)), true), 'its words are not read for another plugin\'s variables');
+// Yoast's data first, when both were sent (two plugins active at once).
+[$db31b, $api31b] = $siteWithBlog('aioseo-yoast');
+[$s, $both31] = (new WpImport($db31b, $api31b, $format, now: $now))->handle('POST', '/api/import', $send31($aioseo31, true, ['yoast' => ['version' => 1, 'plugin' => '26.0', 'titles' => [], 'posts' => [['id' => 2, 'type' => 'post', 'title' => '', 'description' => 'Yoast が書き出す説明文。', 'noindex' => false]]]]), 'chief');
+$item31 = itemOf($both31['report'] ?? ['items' => []], 2);
+check($s === 200 && array_values(array_filter($item31['notes'] ?? [], static fn (array $n): bool => $n['kind'] === 'seo-other'))[0]['detail'] === 'All in One SEO：夏の説明文です。' && ($both31['report']['aioseo']['used'] ?? null) === 2, 'Yoast\'s data before All in One SEO\'s: ' . json_encode([kindsOf($item31), $both31['report']['aioseo'] ?? null]));
+[$db31b, $api31b] = [null, null];
+// Its data is the sender's (a migration source taken over writes what it likes): checked again here, as Yoast's.
+[$db31c, $api31c] = $siteWithBlog('aioseo-checked');
+$imp31c = new WpImport($db31c, $api31c, $format, now: $now);
+$post31 = $aioseo31['posts'][0];
+$said31 = [];
+foreach ([
+    'version' => ['version' => 2] + $aioseo31,
+    'plugin' => ['plugin' => str_repeat('9', 51)] + $aioseo31,
+    'unread' => ['unread' => -1] + $aioseo31,
+    'posts' => ['posts' => ['a' => $post31]] + $aioseo31,
+    'posts[0].title' => ['posts' => [['title' => str_repeat('長', 10_001)] + $post31]] + $aioseo31,
+    'posts[0].description' => ['posts' => [['description' => null] + $post31]] + $aioseo31,
+    'posts[1].id' => ['posts' => [$post31, $post31]] + $aioseo31,
+    'posts[0].type' => ['posts' => [['type' => 'Post'] + $post31]] + $aioseo31,
+    'posts[0].noindex' => ['posts' => [['noindex' => 'no'] + $post31]] + $aioseo31,
+] as $where => $bad) {
+    [$status, $reply] = $imp31c->handle('POST', '/api/import', $send31($bad), 'chief');
+    $said31[] = (string) ($reply['message'] ?? '');
+    check($status === 422 && ($reply['code'] ?? null) === 'aioseo' && str_contains($reply['message'] ?? '', '（詳細: ' . $where . '）'), "All in One SEO's data that is not that is refused, saying where ({$where}): {$status}");
+}
+foreach (['javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html,x', '//evil.example.com/', '/relative', "https://old.example.com/a\tb", "https://old.example.com/a\x00b", "https://old.example.com/a b", 'https://old.example.com/' . str_repeat('a', 2048), 'mailto:a@example.com', 1] as $canonical) {
+    [$status, $reply] = $imp31c->handle('POST', '/api/import', $send31(['posts' => [['canonical' => $canonical] + $post31]] + $aioseo31), 'chief');
+    $said31[] = (string) ($reply['message'] ?? '');
+    check($status === 422 && ($reply['code'] ?? null) === 'aioseo' && str_contains($reply['message'] ?? '', 'posts[0].canonical'), 'a canonical address that is not http(s) is refused: ' . json_encode($canonical) . " {$status}");
+}
+check(array_filter($said31, static fn (string $m): bool => !str_ends_with($m, '。')) === [], 'each refusal ends with 「。」');
+// Small posts, so that it is their number that is refused, not their size.
+$small31 = static fn (int $n): array => ['posts' => array_map(static fn (int $i): array => ['id' => $i, 'type' => '', 'title' => '', 'description' => '', 'noindex' => false, 'canonical' => ''], range(1, $n))] + $aioseo31;
+[$status, $reply] = $imp31c->handle('POST', '/api/import', $send31($small31(WpImport::MAX_LINKS + 1)), 'chief');
+check($status === 422 && str_contains($reply['message'] ?? '', 'posts（' . WpImport::MAX_LINKS . ' 件まで）'), 'more posts than the table of addresses may have: refused, saying how many (' . $status . ' ' . ($reply['message'] ?? '') . ')');
+[$status] = $imp31c->handle('POST', '/api/import', $send31($small31(WpImport::MAX_LINKS)), 'chief');
+check($status === 200, 'as many as it may have: taken (' . $status . ')');
+[$db31c, $api31c, $imp31c] = [null, null, null];
+// Counted with the file against the screen's limit, as Yoast's (extraBytes): too large together is 413, naming --aioseo.
+[$code31, $out31] = $isolated('$big = ["version" => 1, "plugin" => "4.9.8", "unread" => 0, "posts" => array_map(static fn (int $i): array => ["id" => $i, "type" => "post", "title" => str_repeat("あ", 3000), "description" => str_repeat("い", 3000), "noindex" => false, "canonical" => ""], range(1, 500))];'
+    . '[$status, $reply] = $imp->handle("POST", "/api/import", json_encode(["name" => "x.xml", "data" => base64_encode($export([])), "dryRun" => true, "aioseo" => $big], JSON_UNESCAPED_UNICODE), "chief");'
+    . 'echo json_encode([$status, $reply["message"] ?? ""], JSON_UNESCAPED_UNICODE);', '128M');
+$said = json_decode((string) $out31, true);
+check($code31 === 0 && is_array($said) && $said[0] === 413 && str_contains((string) $said[1], '--aioseo'), 'with its data too large for the screen: 413, naming --aioseo (' . $code31 . ' ' . mb_substr((string) $out31, 0, 200) . ')');
+// The command line: --aioseo (with --yoast, in any order); a file that is not its data, refused.
+file_put_contents($tmp . '/aioseo.json', json_encode($aioseo31));
+file_put_contents($tmp . '/wxr-ssp.xml', $xml30);
+[$code, $out, $err] = $runEntry(['--import-wxr', $tmp . '/wxr-ssp.xml', '--aioseo', $tmp . '/aioseo.json', '--dry-run', '--yoast', $packages . '/source/fixtures/wp-export/plugins/yoast.json']);
+check($code === 0 && preg_match('/would make \d+ drafts/', $out) === 1, '--import-wxr --aioseo --yoast (' . $code . ' ' . $out . $err . ')');
+[$code, , $err] = $runEntry(['--import-wxr', $tmp . '/wxr-ssp.xml', '--aioseo', $packages . '/source/fixtures/wp-export/plugins/yoast.json']);
+check($code === 1 && str_contains($err, 'plugins/aioseo.json'), '--aioseo with a file that is not its data: refused (' . $err . ')');
+[$db31, $api31, $imp31] = [null, null, null];
+
+// The characters that turn the direction of what follows (U+202A–202E, U+2066–2069; the review of #207):
+// not in a line of metadata (the description, a note's detail: one line, where they could make the
+// admin's screen read otherwise); the page's title keeps them as the old site's words (as its text
+// does), and the marks RLM and LRM (U+200F, U+200E), which right-to-left words need, stay (§12.8).
+$turns31 = "\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}";
+$xmlTurn31 = $export([
+    $wp(1, 'post', '<p>本文。</p>', ['title' => "題名\u{202E}txt.exe", 'name' => 'turn-a', 'extra' => $meta30(['ssp_meta_description' => "SSP\u{202E}説明\u{200F}です{$turns31}。", 'ssp_meta_title' => "SSP 題名\u{2066}x"])]),
+    $wp(2, 'post', '<p>本文。</p>', ['title' => '二つ目', 'name' => 'turn-b']),
+    $wp(3, 'post', '<p>本文。</p>', ['title' => str_repeat('長', 130) . "\u{202E}", 'name' => 'turn-c']),
+]);
+$aioseoTurn31 = ['version' => 1, 'plugin' => '4.9.8', 'unread' => 0, 'posts' => [['id' => 2, 'type' => 'post', 'title' => "AIOSEO\u{202E}題名", 'description' => "AIOSEO\u{2067}説明\u{200E}。", 'noindex' => false, 'canonical' => '']]];
+[$dbT31, $apiT31] = $siteWithBlog('turns');
+[$s, $doneT31] = (new WpImport($dbT31, $apiT31, $format, now: $now))->handle('POST', '/api/import', json_encode(['name' => 'export.xml', 'data' => base64_encode($xmlTurn31), 'dryRun' => false, 'aioseo' => $aioseoTurn31]), 'chief');
+$rT31 = $doneT31['report'] ?? ['items' => []];
+$metaT31 = static fn (int $wp): array => (array) $dbT31->query('SELECT title, description FROM page_meta WHERE id = ' . $dbT31->quote((string) (itemOf($rT31, $wp)['id'] ?? '')))->fetch(PDO::FETCH_ASSOC);
+$detailsT31 = implode("\n", array_merge(...array_map(static fn (array $i): array => array_column($i['notes'] ?? [], 'detail'), $rT31['items'])));
+check($s === 200 && ($metaT31(1)['description'] ?? null) === "SSP説明\u{200F}です。" && ($metaT31(2)['description'] ?? null) === "AIOSEO説明\u{200E}。", 'the descriptions without the turning characters, the marks RLM and LRM kept: ' . json_encode([$s, $metaT31(1), $metaT31(2)]));
+check(preg_match('/[\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', $detailsT31) === 0 && str_contains($detailsT31, 'SSP 題名x') && str_contains($detailsT31, 'AIOSEO題名') && str_contains($detailsT31, str_repeat('長', 10)), 'no note\'s detail has them (the titles for search results, a long title): ' . json_encode($detailsT31));
+check(($metaT31(1)['title'] ?? null) === "題名\u{202E}txt.exe", 'the page\'s title keeps them, as the old site\'s words: ' . json_encode($metaT31(1)['title'] ?? null));
+[$dbT31, $apiT31] = [null, null];
+
+// ------------------------------------------------- part 30: the review of #203 (L-1, information 1)
+
+// L-1: [playlist] and [gallery] without ids looked through every attachment each time (4,990 attachments
+// and 86,363 [playlist]: 16 s); the page's own are found once a page now, by an index of the attachments
+// by their post made once.
+$many30 = [];
+for ($i = 1; $i <= 4990; $i++) {
+    $many30[1000 + $i] = ['url' => "https://old.example.com/wp-content/uploads/a{$i}.mp3", 'alt' => '', 'parent' => 9];
+}
+$many30[9001] = ['url' => 'https://old.example.com/wp-content/uploads/own.jpg', 'alt' => '', 'parent' => 600];
+$many30[9002] = ['url' => 'https://old.example.com/wp-content/uploads/own.mp3', 'alt' => '', 'parent' => 600];
+$content30 = new WpContent($format, WpContent::sanitizerFor($format), $many30, [], static fn (string $u): ?string => null, ['old.example.com'], 'https://old.example.com');
+$t30 = microtime(true);
+try {
+    $m30 = $content30->page('多', str_repeat('[playlist] ', 40_000) . str_repeat('[gallery] ', 40_000), 'narrow', null, 'https://old.example.com/?p=500', 500);
+} catch (\WebGenEngine\Server\ContentTooBig $e) {
+    $m30 = ['source' => 'refused: ' . $e->reason];
+}
+$secs30 = round(microtime(true) - $t30, 2);
+check($secs30 < 4 && is_string($m30['source']), 'forty thousand [playlist] and [gallery] each in a page, 4,990 attachments of another post: done in time (' . $secs30 . ' s; ' . mb_substr($m30['source'], 0, 40) . ')');
+// Each counted, written or not: past 200 in a page, the rest stay as words (said), never looked up.
+$m30b = $content30->page('多', str_repeat('[gallery]', 150) . str_repeat('[playlist]', 100), 'narrow', null, 'https://old.example.com/?p=600', 600);
+check(substr_count($m30b['source'], '[gallery]') === 0 && substr_count($m30b['source'], '[playlist]') === 50 && substr_count($m30b['source'], '音声：own.mp3') === 50 && in_array('shortcode', array_column($m30b['notes'], 'kind'), true), '[gallery] and [playlist] past 200 in a page stay as words, said: ' . json_encode([substr_count($m30b['source'], '[gallery]'), substr_count($m30b['source'], '[playlist]'), substr_count($m30b['source'], '音声：own.mp3')]));
+// The page's own still found per page (the next page's, not the first's).
+$m30c = $content30->page('次', '[playlist][gallery]', 'narrow', null, 'https://old.example.com/?p=9', 9);
+check(substr_count($m30c['source'], '音声：a') === 100 && str_contains($m30c['source'], '音声：a1.mp3') && !str_contains($m30c['source'], 'own.mp3'), 'another page: its own attachments, MAX_GALLERY at most, in the export\'s order');
+
+// Information 1: the words made of a file's name (its %xx read) keep no control character, nothing that
+// turns the writing's direction and nothing unseen (as Plugins::wordsProblem refuses them).
+$names30 = ['x%00y', 'x%E2%80%AEy', 'x%E2%80%8B%C2%A0y', 'x%0A%0Ay', 'x%C2%ADy', 'x%F3%A0%81%81y', 'x%EF%BB%BFy', 'x%C2%85y', 'x%E2%81%A6y', 'x%1Fy%7F', 'x%D8%9Cy', 'x%EF%B8%8Fy'];
+$labels30 = [];
+foreach ($names30 as $n) {
+    $l30 = $content30->page('名', '[audio src="https://old.example.com/wp-content/uploads/' . $n . '.mp3"]<p><a href="https://old.example.com/wp-content/uploads/' . $n . '.pdf"></a></p>', 'narrow', null, 'https://old.example.com/?p=700', 700);
+    preg_match_all('/(?:音声：|>)(x[^<]*y[^<]*?)\.(?:mp3|pdf)/u', $l30['source'], $found30);
+    $labels30[$n] = $found30[1];
+}
+$bad30 = array_filter($labels30, static fn (array $ls): bool => $ls === [] || array_filter($ls, static fn (string $l): bool => preg_match('/[\x{0000}-\x{001F}\x{007F}-\x{009F}]/u', $l) === 1 || Plugins::wordsProblem($l) !== null) !== []);
+check($bad30 === [], 'a file\'s name as words: no control character, no direction mark, nothing unseen: ' . json_encode(array_map(static fn (array $ls): array => array_map('bin2hex', $ls), $bad30)));
+check(WpContent::decoded('x%00y%E2%80%AEz%E2%80%8B.mp3') === 'xyz.mp3' && WpContent::decoded('%E3%81%82%C2%A0b') === "\u{3042}\u{00A0}b" && WpContent::decoded('%FF%FE') === '%FF%FE', 'decoded: the unseen taken out, a space kept, what is not UTF-8 as it was');
+$content30 = $m30 = $m30b = $m30c = $many30 = null;
 
 $db16 = $api16 = $db = $api = $importer = $db7 =$api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;

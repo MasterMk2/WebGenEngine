@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!-- A synthetic export (written by hand; no real site's) with what a site editor changed: the page's
      template and the footer of the sample theme "wge-sample", a draft of another, and one of another
-     theme. Read by the import screen (theme-import.md §12.6). -->
+     theme. Read by the import screen (theme-import.md §12.6). Its colours and styles (wp_global_styles,
+     §13): the sample theme's newest (the same text as packages/source/fixtures/wp-theme/global-styles.json),
+     an older one, a draft and another theme's, none of which is used. -->
+
+<!-- The sample theme's folder is "wp-block-theme", not "wge-sample": its styles are found by the theme
+     the site editor's templates and parts are of. -->
 <rss version="2.0"
 	xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/"
 	xmlns:content="http://purl.org/rss/1.0/modules/content/"
@@ -67,6 +72,46 @@
 		<wp:status><![CDATA[publish]]></wp:status>
 		<wp:post_type><![CDATA[wp_template]]></wp:post_type>
 		<category domain="wp_theme" nicename="another-theme"><![CDATA[another-theme]]></category>
+	</item>
+	<item>
+		<title><![CDATA[Custom Styles]]></title>
+		<content:encoded><![CDATA[{"version":3,"isGlobalStylesUserThemeJSON":true,"settings":{"color":{"palette":{"theme":[{"color":"#FFFAF0","name":"Base","slug":"base"},{"color":"#1F1F1F","name":"Contrast","slug":"contrast"},{"color":"#8A3B12","name":"Accent 1","slug":"accent-1"},{"color":"#F4EFE6","name":"Accent 2","slug":"accent-2"},{"color":"#6B6B6B","name":"Accent 3","slug":"accent-3"}],"custom":[{"color":"#123456","name":"Brand","slug":"custom-brand"}]}},"layout":{"contentSize":"760px"}},"styles":{"elements":{"button":{"border":{"radius":"6px"}}},"css":".site-title{letter-spacing:0.1em}"}}]]></content:encoded>
+		<wp:post_id>105</wp:post_id>
+		<wp:post_date><![CDATA[2026-12-01 10:00:00]]></wp:post_date>
+		<wp:post_name><![CDATA[wp-global-styles-wge-sample]]></wp:post_name>
+		<wp:status><![CDATA[publish]]></wp:status>
+		<wp:post_type><![CDATA[wp_global_styles]]></wp:post_type>
+		<category domain="wp_theme" nicename="wge-sample"><![CDATA[wge-sample]]></category>
+	</item>
+	<item>
+		<title><![CDATA[Custom Styles]]></title>
+		<content:encoded><![CDATA[{"version":3,"isGlobalStylesUserThemeJSON":true,"styles":{"color":{"background":"#000000"}}}]]></content:encoded>
+		<wp:post_id>106</wp:post_id>
+		<wp:post_date><![CDATA[2026-11-01 10:00:00]]></wp:post_date>
+		<wp:post_name><![CDATA[wp-global-styles-wge-sample-2]]></wp:post_name>
+		<wp:status><![CDATA[publish]]></wp:status>
+		<wp:post_type><![CDATA[wp_global_styles]]></wp:post_type>
+		<category domain="wp_theme" nicename="wge-sample"><![CDATA[wge-sample]]></category>
+	</item>
+	<item>
+		<title><![CDATA[Custom Styles]]></title>
+		<content:encoded><![CDATA[{"version":3,"isGlobalStylesUserThemeJSON":true,"styles":{"color":{"background":"#00ff00"}}}]]></content:encoded>
+		<wp:post_id>107</wp:post_id>
+		<wp:post_date><![CDATA[2026-12-05 10:00:00]]></wp:post_date>
+		<wp:post_name><![CDATA[wp-global-styles-another-theme]]></wp:post_name>
+		<wp:status><![CDATA[publish]]></wp:status>
+		<wp:post_type><![CDATA[wp_global_styles]]></wp:post_type>
+		<category domain="wp_theme" nicename="another-theme"><![CDATA[another-theme]]></category>
+	</item>
+	<item>
+		<title><![CDATA[Custom Styles]]></title>
+		<content:encoded><![CDATA[{"version":3,"isGlobalStylesUserThemeJSON":true,"styles":{"color":{"background":"#ff0000"}}}]]></content:encoded>
+		<wp:post_id>108</wp:post_id>
+		<wp:post_date><![CDATA[2026-12-10 10:00:00]]></wp:post_date>
+		<wp:post_name><![CDATA[wp-global-styles-wge-sample-3]]></wp:post_name>
+		<wp:status><![CDATA[draft]]></wp:status>
+		<wp:post_type><![CDATA[wp_global_styles]]></wp:post_type>
+		<category domain="wp_theme" nicename="wge-sample"><![CDATA[wge-sample]]></category>
 	</item>
 </channel>
 </rss>

@@ -166,7 +166,8 @@ final class Security
             $checked = $this->integrity->check('cron');
             return $checked['state'] === 'none' ? [] : ['integrity' => ['findings' => count($checked['findings'])]];
         } catch (\Throwable $e) {
-            return ['integrity' => ['error' => mb_scrub($e->getMessage(), 'UTF-8')]];
+            // A database server's error by its number alone in cron's report (Db::errorShown: its words name the user and the host).
+            return ['integrity' => ['error' => Db::errorShown($e)]];
         }
     }
 

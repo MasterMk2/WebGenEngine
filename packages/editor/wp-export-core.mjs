@@ -25,7 +25,7 @@ export const WIDTHS = [1280, 375];
 /** Why a page was not measured (manifest.json's measured[].reason). */
 export const MEASURE_REASONS = ['no-page', 'skipped', 'frame-refused', 'timeout', 'too-large', 'error'];
 /** The major plugins whose data the export may carry (classic-theme-import.md §1.5). */
-export const PLUGINS = ['yoast', 'cf7', 'acf'];
+export const PLUGINS = ['yoast', 'aioseo', 'cf7', 'acf'];
 
 /**
  * The computed styles a box may carry (§2.3), in this order. A key left out has the value of
@@ -82,7 +82,7 @@ export const LIMITS = {
   bytes: {
     manifest: 1024 * 1024, wxr: 64 * 1024 * 1024, links: 32 * 1024 * 1024,
     site: 8 * 1024 * 1024, menus: 8 * 1024 * 1024, widgets: 16 * 1024 * 1024,
-    page: 32 * 1024 * 1024, yoast: 32 * 1024 * 1024, cf7: 16 * 1024 * 1024, acf: 16 * 1024 * 1024,
+    page: 32 * 1024 * 1024, yoast: 32 * 1024 * 1024, aioseo: 32 * 1024 * 1024, cf7: 16 * 1024 * 1024, acf: 16 * 1024 * 1024,
   },
   // Each JSON file's shape: nesting, values in all, one array's length, one string's length.
   shape: {
@@ -92,6 +92,7 @@ export const LIMITS = {
     menus: { depth: 8, values: 500000, array: 50000, string: 100000 },
     widgets: { depth: 32, values: 500000, array: 50000, string: 2000000 },
     yoast: { depth: 8, values: 1000000, array: 200000, string: 100000 },
+    aioseo: { depth: 8, values: 1000000, array: 200000, string: 100000 },
     cf7: { depth: 16, values: 200000, array: 10000, string: 2000000 },
     acf: { depth: 64, values: 500000, array: 20000, string: 200000 },
   },
@@ -100,6 +101,8 @@ export const LIMITS = {
   page: { elements: 20000, depth: 64, text: 500, id: 200, cls: 1000, value: 2048, marks: 200, marksPage: 1000, media: 500, mediaText: 500, coordinate: 10000000 },
   // How deep ACF's fields may nest (sub_fields, layouts).
   acfNesting: 16,
+  // The post types site.json lists at most (the plugin writes as many: WGE_Exporter_Site::POST_TYPES).
+  postTypes: 200,
 };
 
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype']);
@@ -193,7 +196,7 @@ const NAMES = [
   [/^content\/links\.json$/, () => ({ kind: 'links' })],
   [/^site\/(site|menus|widgets)\.json$/, (m) => ({ kind: m[1] })],
   [/^pages\/(front|single|page|list)-(1280|375)\.json$/, (m) => ({ kind: 'page', page: m[1], width: Number(m[2]) })],
-  [/^plugins\/(yoast|cf7|acf)\.json$/, (m) => ({ kind: m[1] })],
+  [/^plugins\/(yoast|aioseo|cf7|acf)\.json$/, (m) => ({ kind: m[1] })],
 ];
 /** The folders the zip may name on their own (a zip tool's entries for them; nothing is in them). */
 export const FOLDERS = ['content/', 'site/', 'pages/', 'plugins/'];
@@ -356,6 +359,16 @@ const linkOk = (v) => {
 };
 const link = (v, where, max = 2048) => (typeof v === 'string' && v.length <= max && linkOk(v) ? v : wrong(where));
 const url = (v, where) => (typeof v === 'string' && v.length <= 2048 && HTTP.test(v) ? v : wrong(where));
+// A segment of a list's path, decoded (site.json's postTypes): see CHECKS.site.
+const segmentOk = (s) => {
+  let d;
+  try {
+    d = decodeURIComponent(s);
+  } catch {
+    return false;
+  }
+  return d !== '' && !d.startsWith('.') && !/[\u0000- \u007f/\\%?#]/.test(d);
+};
 const urlOrEmpty = (v, where) => (v === '' ? v : url(v, where));
 const version = (v, where) => str(v, where, 50);
 
@@ -629,6 +642,24 @@ const CHECKS = {
         int(p.id, `pages.${k}.id`);
       });
     }
+    // The post types registered (wp-plugin-data.md §10.1; an export of an older plugin has none): each
+    // name once, its label, whether it has a list, the list's path or null.
+    opt(d, 'postTypes', (v) => {
+      const names = new Set();
+      arr(v, 'postTypes', LIMITS.postTypes).forEach((t, i) => {
+        const at = `postTypes[${i}]`;
+        obj(t, at);
+        if (typeof t.name !== 'string' || !/^[a-z0-9_-]{1,20}$/.test(t.name) || names.has(t.name)) wrong(`${at}.name`);
+        names.add(t.name);
+        str(t.label, `${at}.label`, 1000);
+        bool(t.hasArchive, `${at}.hasArchive`);
+        // A path from the home address: segments of letters, digits and "_%.-" (not "." nor ".."), each
+        // ending with "/"; no "//" (another host's address as a browser reads it). Each segment read as a
+        // browser and a server read it, decoded (the review of #207): UTF-8, not starting with "." (".",
+        // "..", ".htaccess"), no "/", "\", "%" (encoded twice), "?", "#", space nor control character.
+        if (t.archive !== null && !(typeof t.archive === 'string' && t.archive.length <= 201 && /^\/(?:(?!\.\.?\/)[A-Za-z0-9_%.-]+\/)+$/.test(t.archive) && t.archive.split('/').slice(1, -1).every(segmentOk))) wrong(`${at}.archive`);
+      });
+    });
   },
   menus(d) {
     obj(d, 'menus');
@@ -705,6 +736,26 @@ const CHECKS = {
       str(p.description, `${at}.description`, 10000);
       bool(p.noindex, `${at}.noindex`);
     });
+  },
+  // All in One SEO's values as it writes them (wp-plugin-data.md §10.3): yoast.json's posts, each with
+  // its canonical address ('' or http(s), as a link is read), and how many could not be read.
+  aioseo(d) {
+    obj(d, 'aioseo');
+    if (d.version !== 1) wrong('version');
+    version(d.plugin, 'plugin');
+    const ids = new Set();
+    arr(d.posts, 'posts').forEach((p, i) => {
+      const at = `posts[${i}]`;
+      obj(p, at);
+      if (ids.has(ID(p.id, `${at}.id`))) wrong(`${at}.id`);
+      ids.add(p.id);
+      if (typeof p.type !== 'string' || !/^[a-z0-9_-]{0,20}$/.test(p.type)) wrong(`${at}.type`);
+      str(p.title, `${at}.title`, 10000);
+      str(p.description, `${at}.description`, 10000);
+      bool(p.noindex, `${at}.noindex`);
+      if (p.canonical !== '' && /[\u0000-\u001f\u007f]/.test(url(p.canonical, `${at}.canonical`))) wrong(`${at}.canonical`);
+    });
+    int(d.unread, 'unread');
   },
   cf7(d) {
     obj(d, 'cf7');
@@ -845,7 +896,7 @@ export function checkExport(files, { entries = null, zipBytes = 0 } = {}) {
     }
   }
 
-  const out = { ok: true, manifest, wxr, links: null, site: null, menus: null, widgets: null, pages: {}, plugins: { yoast: null, cf7: null, acf: null }, refused: [] };
+  const out = { ok: true, manifest, wxr, links: null, site: null, menus: null, widgets: null, pages: {}, plugins: { yoast: null, aioseo: null, cf7: null, acf: null }, refused: [] };
   const ctx = { wxrFiles: wxr.length };
   for (const name of listed.files) {
     const kind = fileKind(name);

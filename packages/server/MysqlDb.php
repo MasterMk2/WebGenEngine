@@ -31,8 +31,11 @@ final class MysqlSql
     /**
      * ANSI_QUOTES: "of" is a name, as in SQLite (§1.2). PIPES_AS_CONCAT: "a || b" joins strings, as
      * in SQLite; MySQL's own meaning is OR, which SQLite never gives it (no error, another answer).
+     * NO_BACKSLASH_ESCAPES: a backslash in a string is a character, as in SQLite and in the layer's
+     * own reading of strings (tokens(): '' alone escapes a quote), and LIKE has no escape but the one
+     * ESCAPE names; PDO::quote then doubles a quote, as SQLite's (the review of the layer, low 2).
      */
-    public const SQL_MODE = 'ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION,ONLY_FULL_GROUP_BY';
+    public const SQL_MODE = 'ANSI_QUOTES,PIPES_AS_CONCAT,NO_BACKSLASH_ESCAPES,STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION,ONLY_FULL_GROUP_BY';
     /** Text keys that need more than VARCHAR(255) (§3.4). */
     private const KEY_LENGTH = ['site_files.path' => 768, 'moved_pages.path' => 768, 'moved_pages_hidden.path' => 768, 'stopped_pages.path' => 768];
     /** Keys too long for an index: kept unique by the SHA-256 of their value, in a generated column (§3.4). */
@@ -51,6 +54,14 @@ final class MysqlSql
      */
     public static function statement(string $sql, string $prefix): array
     {
+        // One statement a string (the review of the layer, low 3): a ";" with anything after it but
+        // spaces is refused, before anything is sent; the connection takes one too (MysqlDb::options).
+        $all = self::tokens($sql);
+        foreach ($all as $i => [$type, $text]) {
+            if ($type === 'p' && $text === ';' && self::nextSolid($all, $i) !== null) {
+                throw new \InvalidArgumentException('one statement at a time (docs/design/mysql.md §2.3): ' . self::shown($sql));
+            }
+        }
         $words = self::words($sql, 3);
         $first = $words[0] ?? '';
         return match (true) {
@@ -88,28 +99,96 @@ final class MysqlSql
             'q' => str_replace('""', '"', substr($t[$at[$k]][1], 1, -1)),
             default => null,
         };
-        // Pass 1: the tables where they stand as tables, and their aliases.
+        // Pass 1: the tables where they stand as tables, and their aliases. After FROM (and UPDATE) a
+        // list of them, by commas ("FROM pages, page_meta": the review of the layer, low 1): each one.
         $tables = [];
         $aliases = [];
         $places = [];
-        for ($k = 0; $k < count($at); $k++) {
-            if (!in_array($up($k), ['FROM', 'JOIN', 'INTO', 'UPDATE'], true)) {
-                continue;
-            }
-            $name = $nameAt($k + 1);
+        // The table at $j (and its alias): the place after them, or null where none stands there.
+        $take = function (int $j) use ($at, $t, $up, $nameAt, &$tables, &$aliases, &$places): ?int {
+            $name = $nameAt($j);
             if ($name === null || preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $name) !== 1) {
-                continue;
+                return null;
             }
             // A name with its schema (information_schema.TABLES): not one of WebGenEngine's tables,
             // neither part prefixed.
-            if (isset($at[$k + 2]) && $t[$at[$k + 2]][1] === '.') {
-                continue;
+            if (isset($at[$j + 1]) && $t[$at[$j + 1]][1] === '.') {
+                return null;
             }
-            $places[$at[$k + 1]] = $name;
+            $places[$at[$j]] = $name;
             $tables[$name] = true;
-            $alias = $up($k + 2) === 'AS' ? $nameAt($k + 3) : $nameAt($k + 2);
+            $as = $up($j + 1) === 'AS';
+            $alias = $as ? $nameAt($j + 2) : $nameAt($j + 1);
             if ($alias !== null) {
                 $aliases[$alias] = true;
+            }
+            return $j + ($as ? 3 : ($alias !== null ? 2 : 1));
+        };
+        for ($k = 0; $k < count($at); $k++) {
+            $word = $up($k);
+            if (!in_array($word, ['FROM', 'JOIN', 'INTO', 'UPDATE'], true)) {
+                continue;
+            }
+            $after = $take($k + 1);
+            while ($after !== null && in_array($word, ['FROM', 'UPDATE'], true) && isset($at[$after]) && $t[$at[$after]][1] === ',') {
+                $after = $take($after + 1);
+            }
+        }
+        // A comma of a FROM's (or UPDATE's) list, in its own brackets, before the next part (WHERE,
+        // GROUP, …, SET, an upsert's ON CONFLICT), whose next is not a table read above (after a
+        // subquery, a schema's name, a join's ON or USING): refused, never sent with the table after
+        // it unprefixed (the review of the layer, low 1). The code joins no tables by commas.
+        $ends = ['WHERE', 'GROUP', 'ORDER', 'HAVING', 'LIMIT', 'UNION', 'EXCEPT', 'INTERSECT', 'SET', 'WINDOW', 'FOR'];
+        for ($k = 0; $k < count($at); $k++) {
+            if (!in_array($up($k), ['FROM', 'UPDATE'], true)) {
+                continue;
+            }
+            $depth = 0;
+            for ($j = $k + 1; $j < count($at); $j++) {
+                $text = $t[$at[$j]][1];
+                if ($text === '(' || $text === ')') {
+                    $depth += $text === '(' ? 1 : -1;
+                    if ($depth < 0) {
+                        break;
+                    }
+                    continue;
+                }
+                if ($depth > 0) {
+                    continue;
+                }
+                if (in_array($up($j), $ends, true) || ($up($j) === 'ON' && in_array($up($j + 1), ['CONFLICT', 'DUPLICATE'], true))) {
+                    break;
+                }
+                if ($text === ',' && !isset($places[$at[$j + 1] ?? -1])) {
+                    throw new \InvalidArgumentException('a list of tables by commas is read for MySQL only as table names (docs/design/mysql.md §2.3): ' . self::shown($sql));
+                }
+            }
+        }
+        // A LIKE has its ESCAPE unless its pattern is one fixed string of no "\": MariaDB reads "\" as
+        // LIKE's escape where none is written, NO_BACKSLASH_ESCAPES or not (MySQL then has none, SQLite
+        // never), so a value's pattern would match otherwise there. The code's write ESCAPE '!' (§2.3).
+        $boundary = ['AND', 'OR', 'THEN', 'WHEN', 'ELSE', 'END', 'WHERE', 'GROUP', 'ORDER', 'HAVING', 'LIMIT', 'UNION', 'EXCEPT', 'INTERSECT', 'ON', 'SET', 'FROM', 'JOIN'];
+        for ($k = 0; $k < count($at); $k++) {
+            if ($up($k) !== 'LIKE') {
+                continue;
+            }
+            $pattern = [];
+            $escaped = false;
+            $depth = 0;
+            for ($j = $k + 1; $j < count($at); $j++) {
+                $text = $t[$at[$j]][1];
+                if ($depth === 0 && $up($j) === 'ESCAPE') {
+                    $escaped = true;
+                    break;
+                }
+                if ($depth === 0 && ($text === ')' || $text === ',' || $text === ';' || in_array($up($j), $boundary, true))) {
+                    break;
+                }
+                $depth += $text === '(' ? 1 : ($text === ')' ? -1 : 0);
+                $pattern[] = $t[$at[$j]];
+            }
+            if (!$escaped && (count($pattern) !== 1 || $pattern[0][0] !== 's' || str_contains($pattern[0][1], '\\'))) {
+                throw new \InvalidArgumentException('a LIKE of a pattern given as a value, or with "\\", needs ESCAPE for MySQL and MariaDB alike (docs/design/mysql.md §2.3): ' . self::shown($sql));
             }
         }
         $table = static fn (string $name): string => $name === 'sqlite_master' ? $prefix . '_master' : $prefix . $name;
@@ -585,10 +664,20 @@ final class MysqlSql
  */
 final class MysqlDb extends PDO
 {
-    /** The settings' keys: settings.php's database (mysql.md §3.1). */
-    public const KEYS = ['driver', 'host', 'port', 'name', 'user', 'password', 'prefix'];
+    /** The settings' keys: settings.php's database (mysql.md §3.1); ssl: TLS (§3.1). */
+    public const KEYS = ['driver', 'host', 'port', 'name', 'user', 'password', 'prefix', 'ssl'];
+    /** The keys of settings.php's database.ssl: ca, the CA's file the server's certificate is checked against; verify (true by default). */
+    public const SSL_KEYS = ['ca', 'verify'];
     /** Seconds the catalog's making waits: for another request making it, and for a table in use. */
     public const CATALOG_WAIT = 30;
+    /** Seconds a connection waits to be made (the review of the layer, low 4). */
+    public const CONNECT_SECONDS = 5;
+    /**
+     * Seconds each read of the site's connection waits at most (mysqlnd waits 86400 by itself): a
+     * statement's answer, a row of a backup's rows read as they come. Longer than any statement of a
+     * request's or cron's (the catalog's tables are made in seconds).
+     */
+    public const READ_SECONDS = 120;
 
     private readonly string $prefix;
     private readonly string $collation;
@@ -599,15 +688,36 @@ final class MysqlDb extends PDO
     /** @var list<string> those noted in the transaction open, forgotten if it is rolled back */
     private array $madeNow = [];
 
-    /** @param array<string, mixed> $settings settings.php's database, checked (problem()) */
-    public function __construct(private readonly array $settings)
+    /**
+     * @param array<string, mixed> $settings settings.php's database, checked (problem()); or with a
+     *   throwaway prefix in place of the site's (an update's self-check, THROWAWAY)
+     * @param int $readSeconds each read waits this long at most (READ_SECONDS; the tests give less)
+     */
+    public function __construct(private readonly array $settings, int $readSeconds = self::READ_SECONDS)
     {
-        $problem = self::problem($settings);
+        $problem = self::problem($settings, preg_match(self::THROWAWAY, (string) ($settings['prefix'] ?? '')) === 1);
         if ($problem !== null) {
             throw new \InvalidArgumentException($problem);
         }
         $this->prefix = (string) ($settings['prefix'] ?? MysqlSql::DEFAULT_PREFIX);
-        parent::__construct(self::dsn($settings), (string) $settings['user'], (string) $settings['password'], self::options());
+        // Each read bounded (the review of the layer, low 4): mysqlnd takes it as the connection is
+        // made, from this setting, which is put back after.
+        $read = ini_get('mysqlnd.net_read_timeout');
+        if ($read !== false) {
+            ini_set('mysqlnd.net_read_timeout', (string) $readSeconds);
+        }
+        // PHP's warnings as it connects dropped: mysqlnd's name the host (a name not looked up), and
+        // they would go where errors are logged, a self-check's into an update's history (low 6).
+        // What is thrown says the error's number (Db::errorShown shows no more).
+        set_error_handler(static fn (): bool => true, E_WARNING);
+        try {
+            parent::__construct(self::dsn($settings), (string) $settings['user'], (string) $settings['password'], self::options($settings));
+        } finally {
+            restore_error_handler();
+            if ($read !== false) {
+                ini_set('mysqlnd.net_read_timeout', $read);
+            }
+        }
         $this->setAttribute(PDO::ATTR_STATEMENT_CLASS, [MysqlStatement::class, [$this]]);
         $this->server = (string) parent::query('SELECT VERSION()')->fetchColumn();
         [$this->mariaDb, $this->collation] = self::serverOf($this->server);
@@ -621,9 +731,12 @@ final class MysqlDb extends PDO
 
     /**
      * Why settings.php's database cannot be used, or null: driver "mysql", host, name, user and
-     * password strings, a port, a prefix (§3.6). Never says what a value is (the password).
+     * password strings, a port, a prefix (§3.6), never one starting as an update's throwaway ones
+     * (THROWAWAY_STEM; the review of the layer, low 7), TLS (ssl: ca, verify). Never says what a
+     * value is (the password). $throwaway: the prefix is an update's self-check's own (MysqlDb's
+     * constructor), of THROWAWAY's form.
      */
-    public static function problem(mixed $settings): ?string
+    public static function problem(mixed $settings, bool $throwaway = false): ?string
     {
         if (!is_array($settings)) {
             return 'settings.php: database must be null, or the MySQL settings as an array';
@@ -649,7 +762,33 @@ final class MysqlDb extends PDO
         if (array_key_exists('prefix', $settings) && (!is_string($settings['prefix']) || preg_match(MysqlSql::PREFIX, $settings['prefix']) !== 1)) {
             return 'settings.php: database.prefix must be a lower-case letter, letters and digits (12 at most), then "_" (such as wge_)';
         }
+        $prefix = (string) ($settings['prefix'] ?? MysqlSql::DEFAULT_PREFIX);
+        if ($throwaway ? preg_match(self::THROWAWAY, $prefix) !== 1 : str_starts_with($prefix, self::THROWAWAY_STEM)) {
+            return 'settings.php: database.prefix must not start with "' . self::THROWAWAY_STEM . '" (the prefixes an update\'s self-check makes its tables with, and takes away)';
+        }
+        if (array_key_exists('ssl', $settings)) {
+            $ssl = $settings['ssl'];
+            if (!is_array($ssl) || array_diff(array_keys($ssl), self::SSL_KEYS) !== [] || !is_string($ssl['ca'] ?? null) || trim($ssl['ca']) === '' || preg_match('/[\x00-\x1f]/', $ssl['ca']) === 1
+                || (array_key_exists('verify', $ssl) && !is_bool($ssl['verify']))) {
+                return 'settings.php: database.ssl must be ["ca" => the CA\'s file the server\'s certificate is checked against, "verify" => true or false (true by default)]';
+            }
+        }
         return null;
+    }
+
+    /**
+     * What every connection to the server is made with, by name (options() gives them as PDO's
+     * attributes; the review of the layer, low 4 and 5): connecting bounded (timeout, seconds), one
+     * statement a string (multiStatements false), and TLS where settings.php's database asks for it
+     * (sslCa, the CA's file; sslVerify, the server's certificate checked against it).
+     *
+     * @return array{timeout: int, multiStatements: false, sslCa: ?string, sslVerify: bool}
+     */
+    public static function connectOptions(array $settings): array
+    {
+        $ssl = is_array($settings['ssl'] ?? null) ? $settings['ssl'] : [];
+        $ca = is_string($ssl['ca'] ?? null) ? $ssl['ca'] : null;
+        return ['timeout' => self::CONNECT_SECONDS, 'multiStatements' => false, 'sslCa' => $ca, 'sslVerify' => $ca !== null && ($ssl['verify'] ?? true) === true];
     }
 
     /**
@@ -689,8 +828,10 @@ final class MysqlDb extends PDO
             ini_set('mysqlnd.net_read_timeout', (string) (2 * $seconds));
         }
         try {
+            // PHP's warnings as it connects dropped, as the site's connection drops them (they name the host).
+            set_error_handler(static fn (): bool => true, E_WARNING);
             try {
-                $db = new PDO(self::dsn($settings), (string) $settings['user'], (string) $settings['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => $seconds]);
+                $db = new PDO(self::dsn($settings), (string) $settings['user'], (string) $settings['password'], [PDO::ATTR_TIMEOUT => $seconds] + self::options($settings));
             } catch (\PDOException $e) {
                 $code = self::errorNumber($e);
                 $reason = match (true) {
@@ -700,6 +841,8 @@ final class MysqlDb extends PDO
                     default => 'connect',
                 };
                 return ['ok' => false, 'reason' => $reason, 'code' => $code];
+            } finally {
+                restore_error_handler();
             }
             try {
                 return self::installCheckOn($db, $prefix);
@@ -728,12 +871,23 @@ final class MysqlDb extends PDO
     }
 
     /**
-     * The server's error number in a database's words as PDO gives them: "[2002]" as a connection
-     * says it, "error: 2006" as a statement does (not SQLSTATE's five characters); 0 for none.
+     * The server's error number in a database's words as PDO gives them: "SQLSTATE[HY000] [2002] …"
+     * as a connection says it, "SQLSTATE[42000]: Syntax error or access violation: 1142 …" as a
+     * statement does (the number after SQLSTATE's class, whatever its words; never SQLSTATE's five
+     * characters), and "database server error 1045" as WebGenEngine's records say it (Db::errorShown);
+     * 0 for none, and for a "[1024]" of any other words (the second review's low).
      */
     public static function errorNumberIn(string $words): int
     {
-        return preg_match('/(?:\[|error: )(\d{4})\b/', $words, $m) === 1 ? (int) $m[1] : 0;
+        if (preg_match('/SQLSTATE\[[0-9A-Z]{5}\](?: \[(\d{4,5})\]|: [^:\n]*: (\d{4,5})\b)|database server error (\d{4,5})\b/', $words, $m) !== 1) {
+            return 0;
+        }
+        foreach ([1, 2, 3] as $group) {
+            if (($m[$group] ?? '') !== '') {
+                return (int) $m[$group];
+            }
+        }
+        return 0;
     }
 
     /**
@@ -849,7 +1003,9 @@ final class MysqlDb extends PDO
      * the updater takes them away after. Of the form PREFIX takes, and never the site's own (both
      * the updater and the version checked refuse that one).
      */
-    public const THROWAWAY = '/^wgck[0-9a-f]{8}_$/D';
+    public const THROWAWAY = '/^' . self::THROWAWAY_STEM . '[0-9a-f]{8}_$/D';
+    /** How every throwaway prefix starts; a site's prefix never does (problem()). */
+    public const THROWAWAY_STEM = 'wgck';
 
     /** A new throwaway prefix; random, so that nothing need know it but the updater that notes it. */
     public static function throwawayPrefix(): string
@@ -876,7 +1032,13 @@ final class MysqlDb extends PDO
             ini_set('mysqlnd.net_read_timeout', '10');
         }
         try {
-            $db = new PDO(self::dsn($settings), (string) $settings['user'], (string) $settings['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 5]);
+            // PHP's warnings as it connects dropped, as the site's connection drops them (they name the host).
+            set_error_handler(static fn (): bool => true, E_WARNING);
+            try {
+                $db = new PDO(self::dsn($settings), (string) $settings['user'], (string) $settings['password'], self::options($settings));
+            } finally {
+                restore_error_handler();
+            }
             // A table still held by the check's own connection (a run stopped on its way): not waited for a year.
             $db->exec('SET SESSION lock_wait_timeout = 10');
             $db->exec('SET SESSION innodb_lock_wait_timeout = 10');
@@ -1258,16 +1420,33 @@ final class MysqlDb extends PDO
         return 'mysql:host=' . $settings['host'] . ';port=' . (int) ($settings['port'] ?? 3306) . ';dbname=' . $settings['name'] . ';charset=utf8mb4';
     }
 
-    /** @return array<int, mixed> */
-    private static function options(): array
+    /**
+     * Every connection's attributes: connectOptions() as PDO's (Pdo\Mysql's constants from PHP 8.4,
+     * PDO's before them), errors thrown, statements prepared by the server, and the rows an UPDATE
+     * matched, as SQLite counts them, not those it changed (§3.2).
+     *
+     * @return array<int, mixed>
+     */
+    private static function options(array $settings): array
     {
-        // The rows an UPDATE matched, as SQLite counts them, not those it changed (§3.2). Pdo\Mysql's
-        // constant from PHP 8.4; PDO's before it.
-        $foundRows = defined('Pdo\Mysql::ATTR_FOUND_ROWS') ? constant('Pdo\Mysql::ATTR_FOUND_ROWS') : (defined('PDO::MYSQL_ATTR_FOUND_ROWS') ? constant('PDO::MYSQL_ATTR_FOUND_ROWS') : null);
-        if ($foundRows === null) {
+        $mysql = static fn (string $name): ?int => defined('Pdo\Mysql::' . $name) ? constant('Pdo\Mysql::' . $name) : (defined('PDO::MYSQL_' . $name) ? constant('PDO::MYSQL_' . $name) : null);
+        $foundRows = $mysql('ATTR_FOUND_ROWS');
+        $multi = $mysql('ATTR_MULTI_STATEMENTS');
+        if ($foundRows === null || $multi === null) {
             throw new \RuntimeException('PHP has no pdo_mysql: MySQL cannot be used');
         }
-        return [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false, $foundRows => true];
+        $named = self::connectOptions($settings);
+        $options = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false, $foundRows => true, PDO::ATTR_TIMEOUT => $named['timeout'], $multi => $named['multiStatements']];
+        if ($named['sslCa'] !== null) {
+            $ca = $mysql('ATTR_SSL_CA');
+            $verify = $mysql('ATTR_SSL_VERIFY_SERVER_CERT');
+            if ($ca === null || $verify === null) {
+                throw new \RuntimeException('PHP\'s pdo_mysql has no TLS: settings.php\'s database.ssl cannot be used');
+            }
+            $options[$ca] = $named['sslCa'];
+            $options[$verify] = $named['sslVerify'];
+        }
+        return $options;
     }
 }
 

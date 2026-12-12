@@ -1482,6 +1482,10 @@ function wgi_database(
     if (preg_match('/^[a-z][a-z0-9]{0,11}_$/D', $prefix) !== 1) {
         return wgi_db_no(400, 'db-prefix', 'テーブル接頭辞は、英小文字で始まる英小文字と数字（12 文字まで）のあとに「_」を付けて入力してください（例: wge_）。');
     }
+    // The stem of the throwaway prefixes an update's self-check makes its tables with (MysqlDb::THROWAWAY_STEM).
+    if (strncmp($prefix, 'wgck', 4) === 0) {
+        return wgi_db_no(400, 'db-prefix', 'テーブル接頭辞は「wgck」で始まらないものにしてください（WebGenEngine の更新の確認が使う名前です）。');
+    }
     $settings = array('driver' => 'mysql', 'host' => $host, 'port' => $port, 'name' => $text['name'], 'user' => $text['user'], 'password' => $password, 'prefix' => $prefix);
     // Nothing thrown goes out as it is (a message of PDO's names the user and the host).
     if (!is_file($home . '/packages/server/MysqlDb.php')) {
