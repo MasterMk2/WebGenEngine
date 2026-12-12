@@ -831,6 +831,104 @@ $days = array_map(static fn (array $b): string => substr($b['local'], 0, 10), ar
 check(count($autos) === 11 && $days === ['2027-01-30', '2027-01-29', '2027-01-28', '2027-01-27', '2027-01-26', '2027-01-25', '2027-01-24'] && count(array_unique($weeks)) === 4, 'sixty days of cron: one a day (not two), the last seven days and one a week for four weeks: ' . json_encode([$days, $weeks]));
 check(count($store($kdata)) === 0 && is_file($kdata . '/backups/.htaccess'), 'no picture, nothing in the shared folder');
 
+// The wall clock set back (a time service correcting it; WSL2 by 0.6 s every half minute): a backup
+// taken after is still the newest (operations.md §3.2), never listed as older than the one before,
+// never the one let go as the oldest, and its id never sorts before theirs.
+$clock = $noon;
+[$cdb, $capi, $cb, $cdata] = $mk('clock-back', []);
+$call($capi, 'POST', '/api/pages/top/load', ['initialSource' => $page('時計')]);
+$order = [];
+foreach ([0, 1_000, 2_000] as $step) {
+    $clock = $noon + 60_000 + $step;
+    $order[] = $takeNow($cb)['id'];
+}
+// Set back a minute: the fourth, taken now, is the newest; the three kept by hand are it and the two before it.
+$clock = $noon;
+$order[] = $takeNow($cb)['id'];
+$cb->prune();
+$manuals = array_column(array_values(array_filter($cb->list(), static fn (array $b): bool => $b['kind'] === 'manual')), 'id');
+check($manuals === [$order[3], $order[2], $order[1]], 'the clock set back a minute: the backup taken after is the newest, kept, and the oldest let go: ' . json_encode([$order, $manuals]));
+check(strcmp($order[3], $order[2]) > 0, 'and its id sorts after the one before it: ' . $order[3] . ' after ' . $order[2]);
+// Set back 0.6 s (WSL2), within the same second as the last: newest all the same.
+$clock -= 600;
+$order[] = $takeNow($cb)['id'];
+check(($cb->list()[0]['id'] ?? null) === $order[4] && strcmp($order[4], $order[3]) > 0, 'set back 0.6 s: the one taken after is listed first: ' . json_encode(array_column($cb->list(), 'id')));
+// More than nine in one second (the clock standing, or set back into a second already used): the
+// tenth and after are no error, each after the one before.
+$clock = $noon - 120_000;
+$burst = [];
+try {
+    for ($i = 0; $i < 12; $i++) {
+        $burst[] = $takeNow($cb)['id'];
+    }
+} catch (\Throwable $e) {
+    $burst[] = 'refused: ' . $e->getMessage();
+}
+$sorted = $burst;
+sort($sorted, SORT_STRING);
+check(count($burst) === 12 && !str_starts_with((string) end($burst), 'refused') && $sorted === $burst && ($cb->list()[0]['id'] ?? null) === end($burst), 'twelve in one standing second: none refused, each after the one before: ' . json_encode($burst));
+// Set ahead by more than an hour before (a clock that was wrong): not followed, now is now again.
+$clock = $noon + 10 * 3_600_000;
+$ahead = $takeNow($cb)['id'];
+$clock = $noon + 3 * 3_600_000;
+$back = $takeNow($cb)['id'];
+check(str_starts_with($back, gmdate('Ymd-His', intdiv($clock, 1000))), 'a backup more than an hour ahead of now is not followed (that clock was wrong): ' . $back . ' after ' . $ahead);
+$cdb = $capi = $cb = null;
+// A clock more than an hour ahead before (three taken by hand then): one taken now is listed as the
+// oldest. The pruning in the request that took it never lets it go ("今すぐバックアップ" answered
+// 200, the backup is there: one over the three kept, for that once); a later pruning may (the limit
+// left, operations.md §3.2.1, kept here so that it is seen, not hidden).
+$clock = $noon + 10 * 3_600_000;
+[$fdb, $fapi, $fb] = $mk('clock-far', []);
+$call($fapi, 'POST', '/api/pages/top/load', ['initialSource' => $page('先の時計')]);
+foreach ([0, 1_000, 2_000] as $step) {
+    $clock = $noon + 10 * 3_600_000 + $step;
+    $takeNow($fb);
+}
+$clock = $noon;
+[$status, $taken] = $call($fapi, 'POST', '/api/backups', []);
+$takenId = (string) ($taken['backup']['id'] ?? '');
+$manualsNow = array_column(array_values(array_filter($fb->list(), static fn (array $b): bool => $b['kind'] === 'manual')), 'id');
+check($status === 200 && $takenId !== '' && in_array($takenId, $manualsNow, true) && count($manualsNow) === 4, 'after a clock more than an hour ahead, one taken now by hand is kept by the pruning after it, one over the three kept (' . $status . ' ' . $takenId . ' ' . json_encode($manualsNow) . ')');
+$fb->prune();
+check(!in_array($takenId, array_column($fb->list(), 'id'), true), 'the limit left: a later pruning lets it go, the newest, before those of the clock ahead');
+// The same for cron's step and the opening's: the one they took is spared by the pruning after it.
+$spare = method_exists($fb, 'prune') && (new \ReflectionMethod($fb, 'prune'))->getNumberOfParameters() === 1;
+check($spare, 'prune() is told which one the request took, to spare it');
+$fdb = $fapi = $fb = null;
+// The review of #252 (low 1): one taken by hand while the clock was 40 minutes ahead, past midnight
+// (12-13 00:20 in Tokyo), and the clock set back to 12-12 23:40: the day's one taken then follows it
+// to 12-13 00:20 (within the hour). It is the day's all the same (an auto at or after today's 0:00,
+// not more than the hour ahead): cron every five minutes takes no other that night, and lets none of
+// the days before go for it.
+$dayStart = gmmktime(15, 0, 0, 12, 11, 2026) * 1000; // 2026-12-12 00:00 in Tokyo
+[$ndb, $napi, $nb] = $mk('clock-midnight', []);
+$call($napi, 'POST', '/api/pages/top/load', ['initialSource' => $page('日付')]);
+for ($d = 8; $d >= 1; $d--) {
+    $clock = $dayStart + 12 * 3_600_000 - $d * 86_400_000;
+    $nb->cronStep();
+}
+$clock = $dayStart + 24 * 3_600_000 + 20 * 60_000;
+$takeNow($nb);
+$tonight = [];
+foreach ([40, 45, 50, 55] as $minute) {
+    $clock = $dayStart + 23 * 3_600_000 + $minute * 60_000;
+    $tonight[] = $nb->cronStep();
+}
+$takenTonight = array_values(array_filter(array_map(static fn (array $r): ?string => $r['backup']['id'] ?? null, $tonight)));
+$autosLeft = array_column(array_values(array_filter($nb->list(), static fn (array $b): bool => $b['kind'] === 'auto')), 'id');
+// (12-04 goes by the weekly rule, as it would with the day's one taken once: 7 days and one of its week.)
+check(count($takenTonight) === 1 && count($autosLeft) === 8 && array_diff(['20261205-030000-auto', '20261206-030000-auto', '20261207-030000-auto', '20261211-030000-auto'], $autosLeft) === [], 'the day\'s one taken after a clock ahead past midnight is the day\'s: cron takes no other that night, and lets none of the days before go for it: ' . json_encode([$takenTonight, $autosLeft]));
+// More than the hour ahead (put back by hand, say): not the day's; the day's is taken.
+[$xdb, $xapi, $xb, $xdata] = $mk('clock-far-auto', []);
+$call($xapi, 'POST', '/api/pages/top/load', ['initialSource' => $page('遠い先')]);
+$clock = $dayStart + 72 * 3_600_000;
+$takeNow($xb, 'auto');
+$clock = $dayStart + 12 * 3_600_000;
+$farStep = $xb->cronStep();
+check(isset($farStep['backup']['id']), 'an auto more than an hour ahead is not the day\'s: the day\'s is taken');
+$ndb = $napi = $nb = $xdb = $xapi = $xb = null;
+
 // ------------------------------------------------- part 11: putting one back
 
 // The same changes in four forms: after the restore, the folder is the one publishing that state wrote.

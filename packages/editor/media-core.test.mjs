@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
-import { halvings, IMAGE_MAX, imageSizeProps, imageSizeWords, JPEG_QUALITY, keptAsItIs, MAX_SIDE, needsAlpha, pickUpload, smallerSizes, uploadPlan } from './media-core.mjs';
+import { halvings, IMAGE_MAX, imageSizeProps, imageSizeWords, isAnimatedPng, JPEG_QUALITY, keptAsItIs, MAX_SIDE, needsAlpha, pickUpload, smallerSizes, uploadPlan, WEBP_QUALITY, webpAbility, webpKind } from './media-core.mjs';
 
 const MB = 1_000_000;
 const png = (width, height, size, hasAlpha) => ({ type: 'image/png', width, height, size, hasAlpha });
@@ -148,4 +148,103 @@ test('an Image block\'s own size, from what was read, as the source takes it (me
   assert.equal(imageSizeWords({ width: '800', height: '450' }), '800 × 450 px');
   assert.equal(imageSizeWords({ width: '800' }), null);
   assert.equal(imageSizeWords(undefined), null);
+});
+
+// ------------------------------------------------------------ WebP made in the browser (media.md §10)
+
+// What the browser can make: lossy and lossless WebP (Chromium), lossy only, or none (as before).
+const BOTH = { webp: true, webpLossless: true };
+const LOSSY = { webp: true, webpLossless: false };
+const lossyWebp = (first, orOriginal) => ({ send: 'encode', type: 'image/webp', quality: WEBP_QUALITY, sizes: smallerSizes(first), orOriginal });
+const losslessWebp = (first, orOriginal) => ({ send: 'encode', type: 'image/webp', quality: 1, sizes: smallerSizes(first), orOriginal });
+
+// [what, picture, maxSide, what the browser can make, plan]
+const webpCases = [
+  ['a GIF still goes as it is', { type: 'image/gif', width: 4000, height: 3000, size: 5 * MB, hasAlpha: true }, MAX_SIDE, BOTH, ORIGINAL],
+  ['a small, light PNG: a lossless WebP, or itself when that is no lighter', png(800, 600, 300_000, false), MAX_SIDE, BOTH, losslessWebp({ width: 800, height: 600 }, true)],
+  ['and one with see-through pixels the same', png(800, 600, 300_000, true), MAX_SIDE, BOTH, losslessWebp({ width: 800, height: 600 }, true)],
+  ['an opaque PNG over the limit of its side: a lossy WebP', png(1601, 900, 500_000, false), MAX_SIDE, BOTH, lossyWebp({ width: 1600, height: 899 }, false)],
+  ['a large logo with see-through pixels: a smaller lossless WebP', png(2426, 2494, 470_000, true), 600, BOTH, losslessWebp({ width: 584, height: 600 }, false)],
+  ['and without them: a smaller lossy WebP', png(2426, 2494, 470_000, false), 600, BOTH, lossyWebp({ width: 584, height: 600 }, false)],
+  ['an opaque PNG over 1 MB: a lossy WebP, or itself when that is no lighter', png(1200, 1200, MB + 1, false), MAX_SIDE, BOTH, lossyWebp({ width: 1200, height: 1200 }, true)],
+  ['a see-through PNG over 1 MB: a lossless WebP, or itself', png(1200, 1200, 1_800_000, true), MAX_SIDE, BOTH, losslessWebp({ width: 1200, height: 1200 }, true)],
+  ['a see-through PNG over the server\'s limit: a lossless WebP, smaller step by step if need be', png(1200, 1200, IMAGE_MAX + 1, true), MAX_SIDE, BOTH, losslessWebp({ width: 1200, height: 1200 }, false)],
+  ['a phone\'s photo: a lossy WebP (where it was taken left out, as before)', { type: 'image/jpeg', width: 4032, height: 3024, size: 2_800_000, hasAlpha: false }, MAX_SIDE, BOTH, lossyWebp({ width: 1600, height: 1200 }, false)],
+  ['a small JPEG is drawn again at its own size', { type: 'image/jpeg', width: 800, height: 600, size: 90_000, hasAlpha: false }, MAX_SIDE, BOTH, lossyWebp({ width: 800, height: 600 }, false)],
+  ['a WebP with see-through pixels: a lossless WebP', { type: 'image/webp', width: 800, height: 600, size: 60_000, hasAlpha: true }, MAX_SIDE, BOTH, losslessWebp({ width: 800, height: 600 }, false)],
+  ['a WebP without them: a lossy WebP', { type: 'image/webp', width: 2000, height: 1000, size: 300_000, hasAlpha: false }, MAX_SIDE, BOTH, lossyWebp({ width: 1600, height: 800 }, false)],
+  ['an AVIF the browser reads, without see-through pixels: a lossy WebP', { type: 'image/avif', width: 3000, height: 2000, size: 400_000, hasAlpha: false }, MAX_SIDE, BOTH, lossyWebp({ width: 1600, height: 1067 }, false)],
+  // A browser whose WebP at quality 1 is not lossless: what has see-through pixels stays a PNG, as before.
+  ['lossy only: a see-through PNG over the limit is a PNG again', png(1200, 1200, IMAGE_MAX + 1, true), MAX_SIDE, LOSSY, encodeAs('image/png', { width: 1200, height: 1200 }, false)],
+  ['lossy only: a small, light PNG goes as it is', png(800, 600, 300_000, false), MAX_SIDE, LOSSY, ORIGINAL],
+  ['lossy only: a photo is a lossy WebP', { type: 'image/jpeg', width: 4032, height: 3024, size: 2_800_000, hasAlpha: false }, MAX_SIDE, LOSSY, lossyWebp({ width: 1600, height: 1200 }, false)],
+  // None (Safari, say; or a picture for sharing, which stays a JPEG or a PNG): as before.
+  ['none: a photo is a JPEG', { type: 'image/jpeg', width: 4032, height: 3024, size: 2_800_000, hasAlpha: false }, MAX_SIDE, { webp: false, webpLossless: false }, encodeAs('image/jpeg', { width: 1600, height: 1200 }, false)],
+  ['lossless alone is not taken as making WebP', { type: 'image/jpeg', width: 800, height: 600, size: 90_000, hasAlpha: false }, MAX_SIDE, { webp: false, webpLossless: true }, encodeAs('image/jpeg', { width: 800, height: 600 }, false)],
+];
+
+for (const [what, picture, maxSide, can, plan] of webpCases) {
+  test(`uploadPlan with WebP: ${what}`, () => {
+    assert.deepEqual(uploadPlan(picture, maxSide, can), plan);
+  });
+}
+
+test('with WebP too, the pixels are read only when what is sent depends on them', () => {
+  for (const can of [BOTH, LOSSY]) {
+    for (const [, picture, maxSide] of [...cases, ...webpCases]) {
+      if (needsAlpha(picture, maxSide)) continue;
+      assert.deepEqual(uploadPlan({ ...picture, hasAlpha: true }, maxSide, can), uploadPlan({ ...picture, hasAlpha: false }, maxSide, can), JSON.stringify([picture, can]));
+    }
+  }
+});
+
+test('a moving PNG (APNG) is planned as before: drawn on a canvas it would keep one frame only', () => {
+  assert.deepEqual(uploadPlan({ ...png(800, 600, 300_000, true), animated: true }, MAX_SIDE, BOTH), ORIGINAL);
+  assert.deepEqual(uploadPlan({ ...png(2426, 2494, 470_000, true), animated: true }, 600, BOTH), encodeAs('image/png', { width: 584, height: 600 }, false));
+  // A PNG's bytes say so: an acTL chunk before its first IDAT.
+  const pngChunk = (name, n) => [0, 0, (n >> 8) & 255, n & 255, ...[...name].map((c) => c.charCodeAt(0)), ...new Array(n + 4).fill(1)];
+  const sign = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  assert.equal(isAnimatedPng(Uint8Array.from([...sign, ...pngChunk('IHDR', 13), ...pngChunk('acTL', 8), ...pngChunk('IDAT', 20)])), true);
+  assert.equal(isAnimatedPng(Uint8Array.from([...sign, ...pngChunk('IHDR', 13), ...pngChunk('IDAT', 20), ...pngChunk('acTL', 8)])), false);
+  assert.equal(isAnimatedPng(Uint8Array.from([...sign, ...pngChunk('IHDR', 13), ...pngChunk('IDAT', 20)])), false);
+  assert.equal(isAnimatedPng(Uint8Array.from([0xff, 0xd8, 0xff])), false);
+  assert.equal(isAnimatedPng(Uint8Array.from([...sign, 0, 0, 0xff, 0xff, 0x49, 0x48])), false);
+});
+
+test('without saying what the browser can make, the plans are as before', () => {
+  for (const [, picture, maxSide, plan] of cases) assert.deepEqual(uploadPlan(picture, maxSide, {}), plan);
+});
+
+// A WebP's bytes as a browser writes them: RIFF, its length, WEBP, then chunks (each a name, a length and
+// the data, padded to an even length).
+const chunk = (name, n) => [...name].map((c) => c.charCodeAt(0)).concat([n & 255, (n >> 8) & 255, 0, 0], new Array(n + (n & 1)).fill(7));
+const webpBytes = (...chunks) => {
+  const body = [...'WEBP'].map((c) => c.charCodeAt(0)).concat(...chunks);
+  return Uint8Array.from([...[...'RIFF'].map((c) => c.charCodeAt(0)), body.length & 255, (body.length >> 8) & 255, 0, 0, ...body]);
+};
+
+test('webpKind: lossless (VP8L) or lossy (VP8), alone or after VP8X and a colour profile; else null', () => {
+  assert.equal(webpKind(webpBytes(chunk('VP8L', 20))), 'lossless');
+  assert.equal(webpKind(webpBytes(chunk('VP8 ', 21))), 'lossy');
+  assert.equal(webpKind(webpBytes(chunk('VP8X', 10), chunk('ICCP', 33), chunk('VP8L', 20))), 'lossless');
+  assert.equal(webpKind(webpBytes(chunk('VP8X', 10), chunk('ICCP', 33), chunk('ALPH', 9), chunk('VP8 ', 40))), 'lossy');
+  // Not a still WebP: an animated one, a PNG (what a browser that cannot make WebP gives), too short, nothing.
+  assert.equal(webpKind(webpBytes(chunk('VP8X', 10), chunk('ANIM', 6), chunk('ANMF', 30))), null);
+  assert.equal(webpKind(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0])), null);
+  assert.equal(webpKind(Uint8Array.from([0x52, 0x49, 0x46, 0x46])), null);
+  assert.equal(webpKind(new Uint8Array(0)), null);
+  // A chunk's length running past the end is not read past it.
+  assert.equal(webpKind(Uint8Array.from([...webpBytes(chunk('VP8X', 10)).slice(0, 20), 0x56, 0x50, 0x38, 0x4c])), null);
+});
+
+test('what the browser can make, from a 2×2 picture made at 0.85 and at 1 (media.md §10.2 の 2)', () => {
+  const lossy = { type: 'image/webp', bytes: webpBytes(chunk('VP8X', 10), chunk('ALPH', 9), chunk('VP8 ', 40)) };
+  const lossless = { type: 'image/webp', bytes: webpBytes(chunk('VP8X', 10), chunk('VP8L', 20)) };
+  const asPng = { type: 'image/png', bytes: Uint8Array.from([0x89, 0x50, 0x4e, 0x47]) };
+  assert.deepEqual(webpAbility(lossy, lossless), { webp: true, webpLossless: true });
+  assert.deepEqual(webpAbility(lossy, lossy), { webp: true, webpLossless: false });
+  assert.deepEqual(webpAbility(asPng, asPng), { webp: false, webpLossless: false });
+  assert.deepEqual(webpAbility(null, null), { webp: false, webpLossless: false });
+  // A "WebP" whose bytes are not one is not taken.
+  assert.deepEqual(webpAbility({ type: 'image/webp', bytes: asPng.bytes }, { type: 'image/webp', bytes: asPng.bytes }), { webp: false, webpLossless: false });
 });
