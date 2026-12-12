@@ -38,6 +38,8 @@ test('the last notice not sent, and whether one went since', () => {
   assert.equal(lastLine(null, at), '送信できなかった通知はありません（最後の送信：2026年12月9日 9:00）。');
   assert.equal(lastLine({ at, kind: 'login', reason: 'smtp-auth' }, null), '最後に送信できなかった通知：2026年12月9日 9:00、ログインの通知（外部のメールサーバー（SMTP）の認証に失敗しました（ユーザー名かパスワードが違います））。');
   assert.match(lastLine({ at, kind: 'form', reason: 'mail-failed' }, at + 60_000), /お問い合わせの通知.*その後の通知は送信できています（2026年12月9日 9:01）。$/);
+  // The security status's notice to the admins (security-status.md §13): named, not "通知".
+  assert.match(lastLine({ at, kind: 'security', reason: 'limit' }, null), /、セキュリティのお知らせ（1 時間あたりの上限/);
   assert.equal(notSentWhy('limit'), '1 時間あたりの上限に達したため、送信しませんでした');
   assert.equal(notSentWhy('who-knows'), '送信の途中で停止しました');
   assert.match(notSentWhy('not-tried'), /応答しなかったため、送信を見送りました$/);

@@ -33,9 +33,10 @@ final class Backups
      * the browsers people signed in from and the notices sent to them (mail.md §15.1), as the sessions;
      * and the challenges of passkeys, which last minutes, and the key their sign-ins' challenges are
      * made with (passkey.md §4); and what the forms' rules did with those messages (rule_runs,
-     * rules.md), which goes with them as form_notices does.
+     * rules.md), which goes with them as form_notices does; and what the admins were told of the
+     * security status (security-status.md §13), as mail_notices.
      */
-    public const NOT_COPIED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'form_messages', 'view_tickets', 'form_notices', 'integrity_state', 'login_devices', 'mail_notices', 'passkey_challenges', 'passkey_secrets', 'rule_runs'];
+    public const NOT_COPIED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'form_messages', 'view_tickets', 'form_notices', 'integrity_state', 'login_devices', 'mail_notices', 'passkey_challenges', 'passkey_secrets', 'rule_runs', 'security_notices'];
     /**
      * Tables a restore puts back: the pages and what goes with them, and the site's design (its
      * fonts, design.md §6), so the site looks as it did. A backup taken before the design was first
@@ -75,12 +76,13 @@ final class Backups
      * the pages written again after the restore note theirs), and the plugins' rules the admins turned
      * off one by one (nocode-plugins.md §5.10: what they decided, as plugin_state), and the slots' names
      * each part published once (nocode-plugins.md §3.5: a page of any time may fill one, so none is
-     * forgotten by going back). Tables not made yet are
+     * forgotten by going back), and what the admins were told of the security status (security-status.md
+     * §13: put back, the same turn would be told again). Tables not made yet are
      * named too; one that is
      * not in the database is passed over. Every table WebGenEngine makes is in one of the two lists
      * (the tests read the CREATE TABLEs).
      */
-    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'plugin_rule_offs', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'wp_imports', 'passkeys', 'passkey_challenges', 'passkey_secrets', 'redirects', 'rule_runs', 'part_problems', 'part_used_slots'];
+    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'plugin_rule_offs', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'wp_imports', 'passkeys', 'passkey_challenges', 'passkey_secrets', 'redirects', 'rule_runs', 'part_problems', 'part_used_slots', 'security_notices'];
 
     private const DIR = 'backups';
     private const LOCK = '.lock';
