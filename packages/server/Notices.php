@@ -1,7 +1,8 @@
 <?php
 // E-mail to the people who sign in here (docs/design/mail.md §12–§15): the address each may give,
-// confirmed by a code sent to it; a notice when they sign in from a browser not seen before; and
-// notices of requests to publish and their answers. Nothing for whoever gave no address: no table,
+// confirmed by a code sent to it; a notice when they sign in from a browser not seen before;
+// notices of requests to publish and their answers; and, to the admins, the security status's turns
+// (security-status.md §13). Nothing for whoever gave no address: no table,
 // no cookie, no answer changed.
 //
 // A notice is sent after what it tells of is committed (a sign-in, a request, a publishing), and
@@ -23,10 +24,12 @@ final class Notices
     public const DEVICE_SECONDS = 400 * 86_400;
     /**
      * Notices in an hour at most: confirmation codes, "the address changed", sign-ins (each a
-     * person's), review notices (each a recipient's), and all together; people a request is told
-     * to; a code's time and tries; browsers remembered for a person (mail.md §18).
+     * person's), review notices (each a recipient's), the security status's (each an admin's; a
+     * class of their own, so that the others used up never hold back a tampering's: security-status.md
+     * §13), and all together; people a request is told to; a code's time and tries; browsers
+     * remembered for a person (mail.md §18).
      */
-    private const LIMITS = ['confirm' => 5, 'changed' => 5, 'login' => 5, 'review' => 10, 'all' => 100, 'people' => 10, 'windowMs' => 3_600_000, 'codeMs' => 1_800_000, 'tries' => 5, 'devices' => 10];
+    private const LIMITS = ['confirm' => 5, 'changed' => 5, 'login' => 5, 'review' => 10, 'security' => 10, 'all' => 100, 'people' => 10, 'windowMs' => 3_600_000, 'codeMs' => 1_800_000, 'tries' => 5, 'devices' => 10];
     /**
      * The kinds counted against the site's hour ("all"): those someone may set off toward others
      * (codes to any address, review notices). Sign-in notices and the notices of one's own account
@@ -34,6 +37,15 @@ final class Notices
      * held back by others' use of the hour (the safety review, 2026-12-10).
      */
     private const SHARED = ['confirm', 'review'];
+    /** What the security status tells admins of (security-status.md §13), in this order, by the security screen's names of its items. */
+    private const SECURITY_TOPICS = ['cron' => '定期実行（cron）', 'files' => '本体ファイル', 'updates' => 'WebGenEngine の更新'];
+    /**
+     * A security notice no admin was handed is tried again at most this often (security-status.md §13):
+     * longer than the longest a request may send (STUCK_MS), so another request never sends it twice
+     * meanwhile; short enough that a mail server down for a while delays a tampering's notice by a
+     * quarter of an hour; at most four tries an hour a topic (the hour's limit counts the failures).
+     */
+    private const SECURITY_RETRY_MS = 900_000;
     /** Rows of mail_notices kept beyond the hour (the hour's rows are always kept: they are counted). */
     private const KEEP = 1000;
     /** A browser's mark: 32 random bytes in base64url. Its cookie holds several, joined by "." (a shared browser). */
@@ -338,6 +350,181 @@ final class Notices
             error_log('wge: a notice could not be sent');
             return 'failed';
         }
+    }
+
+    // ------------------------------------------------------------ the security status (security-status.md §13)
+
+    /**
+     * The security status's notices to the admins (security-status.md §13): for each topic of $alarms
+     * (Security::alarms(): "cron", "files", "updates", each with "bad" and its facts), one notice to
+     * every enabled admin with an address confirmed when it turned bad (or was first seen bad), and one
+     * when it turned good again after they heard it was bad; nothing while it stays as it was. A topic
+     * missing from $alarms is not known now, and changes nothing. Nothing where no admin has an address
+     * and nothing was written before: no table made. Not to be turned off (a session taken would turn
+     * it off first). What a notice says is fixed text, times, versions and a count: never a path, a
+     * file's name or an error's words.
+     *
+     * Each topic's row says the state ("bad") and whether the admins heard it ("told"): a turn is owed
+     * until one admin was handed its notice. One no one was handed (the mail failing for all, the
+     * hour's limit, no one with an address) is tried again, at most once in SECURITY_RETRY_MS (the
+     * review of #243, low 1 and 2); one turned back before anyone heard of it is owed no more (what
+     * they last heard is so again). The row is written first, under the condition that it is still as
+     * read: only the request whose statement wrote it sends (two requests looking at once send once),
+     * and "told" is written by that request only, once one admin was handed it (after the answer,
+     * where notices wait for it). Another request meanwhile finds the try under SECURITY_RETRY_MS old,
+     * and leaves it. Sending never throws (trySend); the record of the turns read or written may (its
+     * table broken, the database gone): then the topics after are not looked at, and the caller says
+     * why where it keeps such things (Security::tell: cron's record, or the server's error log; never
+     * cron's output).
+     *
+     * @param array<string, array<string, mixed>> $alarms
+     * @return array<string, list<string>> what was answered for each admin told, by topic ("queued", "sent", "failed", "limit", ...)
+     */
+    public function securityAlarms(array $alarms): array
+    {
+        $people = $this->hasTable('user_mail')
+            ? $this->db->query("SELECT u.name, m.address FROM users u JOIN user_mail m ON m.user = u.name WHERE u.role = 'admin' AND u.disabled = 0 AND m.address IS NOT NULL ORDER BY u.name")->fetchAll(PDO::FETCH_ASSOC)
+            : [];
+        if ($people === [] && !$this->hasTable('security_notices')) {
+            return [];
+        }
+        $this->db->exec('CREATE TABLE IF NOT EXISTS security_notices (
+            topic TEXT PRIMARY KEY,
+            bad INTEGER NOT NULL,
+            told INTEGER NOT NULL,
+            tried INTEGER NOT NULL
+        )');
+        $now = ($this->now)();
+        $someone = $people !== [];
+        $done = [];
+        foreach (self::SECURITY_TOPICS as $topic => $title) {
+            $alarm = $alarms[$topic] ?? null;
+            if (!is_array($alarm) || !is_bool($alarm['bad'] ?? null)) {
+                continue;
+            }
+            $q = $this->db->prepare('SELECT bad, told, tried FROM security_notices WHERE topic = ?');
+            $q->execute([$topic]);
+            $row = $q->fetch(PDO::FETCH_ASSOC);
+            $was = $row === false ? null : ['bad' => (int) $row['bad'] === 1, 'told' => (int) $row['told'] === 1, 'tried' => (int) $row['tried']];
+            $bad = $alarm['bad'];
+            if ($was === null) {
+                // Seen first: bad is owed; good, nothing to tell.
+                [$told, $tell] = $bad ? [false, $someone] : [true, false];
+            } elseif ($was['bad'] === $bad) {
+                // As it was: heard already, or owed and tried again once the last try is old enough.
+                // A try dated ahead of now (the clock set back since it was written) is no reason to
+                // wait: tried again now (#243's re-review, low).
+                if ($was['told'] || !$someone || ($was['tried'] <= $now && $now - $was['tried'] < self::SECURITY_RETRY_MS)) {
+                    continue;
+                }
+                [$told, $tell] = [false, true];
+            } elseif ($was['told']) {
+                // Turned, after they heard the state before: this one is owed.
+                [$told, $tell] = [false, $someone];
+            } else {
+                // Turned back before anyone heard of the turn: what they last heard is so again.
+                [$told, $tell] = [true, false];
+            }
+            // The time of this try (0: none, so that the first who can be told is told at once).
+            $tried = $tell ? $now : 0;
+            if ($this->securityWritten($topic, $was, $bad, $told, $tried) && $tell) {
+                $done[$topic] = $this->securityTell($people, $topic, $bad, $tried, $title, $this->securityLines($topic, $bad, $alarm));
+            }
+        }
+        return $done;
+    }
+
+    /**
+     * The topic's row, as $was had it (null: none), made $bad, $told and $tried: whether this request's
+     * statement wrote it. Another request that wrote it first leaves it as it is now, and this one
+     * does not send. Each change written changes a value (the state, or the time of a try again, at
+     * least SECURITY_RETRY_MS later), so the rows counted are those changed, on MySQL too.
+     */
+    private function securityWritten(string $topic, ?array $was, bool $bad, bool $told, int $tried): bool
+    {
+        if ($was === null) {
+            $q = $this->db->prepare('INSERT OR IGNORE INTO security_notices (topic, bad, told, tried) VALUES (?, ?, ?, ?)');
+            $q->execute([$topic, (int) $bad, (int) $told, $tried]);
+        } else {
+            $q = $this->db->prepare('UPDATE security_notices SET bad = ?, told = ?, tried = ? WHERE topic = ? AND bad = ? AND told = ? AND tried = ?');
+            $q->execute([(int) $bad, (int) $told, $tried, $topic, (int) $was['bad'], (int) $was['told'], $was['tried']]);
+        }
+        return $q->rowCount() === 1;
+    }
+
+    /**
+     * One notice to each admin of $people (one message each: no one sees another's address), sent
+     * once the answer is out (mail.md §22); then, if one of them was handed it, the turn is told,
+     * while the row is still this try's (a later turn or try is not overwritten). Where the state
+     * turned back meanwhile and was written as never heard of, the state now is made owed: what they
+     * heard last is this notice (the second review of #243).
+     *
+     * @param list<array<string, mixed>> $people
+     * @param list<string> $what
+     * @return list<string> "queued" each, or without an Outbox what each send answered
+     */
+    private function securityTell(array $people, string $topic, bool $bad, int $tried, string $title, array $what): array
+    {
+        $subject = $this->subject(($bad ? 'セキュリティの確認が必要です：' : 'セキュリティの問題が解消しました：') . $title);
+        $body = $this->body([
+            "{$this->siteName}の編集画面の管理者に、セキュリティについてお知らせします。",
+            '',
+            ...$what,
+            '日時：' . $this->time(($this->now)()),
+            '',
+            '編集画面の「セキュリティ」で確認してください。',
+            // Cron's environment may not say where the editor is (WGE_ORIGIN): then no address.
+            ...($this->editorUrl === '' ? [] : [$this->editorUrl . '/editor/security.html']),
+            '',
+            'このお知らせは、メールアドレスを確認した管理者全員に送っています。',
+        ], false);
+        $send = function () use ($people, $topic, $bad, $tried, $subject, $body): array {
+            $answers = [];
+            foreach ($people as $person) {
+                $answers[] = $this->trySend('security', (string) $person['name'], (string) $person['address'], null, $subject, $body);
+            }
+            if (in_array('sent', $answers, true)) {
+                $told = $this->db->prepare('UPDATE security_notices SET told = 1 WHERE topic = ? AND bad = ? AND told = 0 AND tried = ?');
+                $told->execute([$topic, (int) $bad, $tried]);
+                // Turned back while this was sent, and written then as never heard of: but they heard
+                // this one, so the state now is owed (told at the next look).
+                if ($told->rowCount() === 0) {
+                    $this->db->prepare('UPDATE security_notices SET told = 0, tried = 0 WHERE topic = ? AND bad = ? AND told = 1')->execute([$topic, (int) !$bad]);
+                }
+            }
+            return $answers;
+        };
+        if ($this->outbox === null) {
+            return $send();
+        }
+        $this->outbox->add(static function () use ($send): void {
+            $send();
+        });
+        return array_fill(0, count($people), 'queued');
+    }
+
+    /**
+     * What changed, as the security screen says it (security-core.mjs), in fixed words with the facts
+     * Security::alarms() gives: a time, a count, versions (each one line, at most 32 characters).
+     *
+     * @return list<string>
+     */
+    private function securityLines(string $topic, bool $bad, array $alarm): array
+    {
+        $state = (string) ($alarm['state'] ?? '');
+        $version = static fn (string $key): string => mb_substr(self::oneLine((string) ($alarm[$key] ?? '')), 0, 32, 'UTF-8');
+        $lastRun = is_int($alarm['lastRun'] ?? null) ? '（最後の実行：' . $this->time($alarm['lastRun']) . '）' : '';
+        return [match (true) {
+            $topic === 'cron' && $bad && $state === 'stopping' => '定期実行（cron）は動いていますが、途中で止まった実行があります（この 1 日で ' . (int) ($alarm['stopped'] ?? 0) . ' 回）。止まった回の作業（バックアップなど）は終わっていない可能性があります。サーバー管理者に、cron の出力やエラーログを確認してもらってください。',
+            $topic === 'cron' && $bad => "定期実行（cron）が停止しています{$lastRun}。毎日のバックアップや本体ファイルの照合が行われていません。サーバーの cron の設定を確認してください。",
+            $topic === 'cron' => "定期実行（cron）は、また動いています{$lastRun}。",
+            $topic === 'files' && $bad => '本体ファイルの照合で、書き換えられたファイルや見覚えのないファイルなど、対応が必要なものが見つかりました（全部で ' . (int) ($alarm['total'] ?? 0) . ' 件）。WebGenEngine のファイルが書き換えられたおそれがあります。',
+            $topic === 'files' => '本体ファイルの照合で、対応が必要なものはなくなりました。',
+            $bad && $state === 'stuck' => 'WebGenEngine のバージョン ' . $version('version') . ' の動作確認に失敗しましたが、前のバージョンに戻せませんでした。サーバー管理者に確認してもらい、更新の画面で、このバージョンを使い続けるか前のバージョンに戻すかを選んでください。',
+            $bad && $state === 'rolled-back' => 'WebGenEngine の新しいバージョンでエラーが発生したため、前のバージョン（' . $version('version') . '）に戻しました。',
+            $bad => 'WebGenEngine の新しいバージョン ' . $version('latest') . ' に更新できませんでした（現在 ' . $version('version') . '）。',
+            default => 'WebGenEngine の更新の問題は解消しました（現在のバージョン：' . $version('version') . '）。',
+        }];
     }
 
     /**
@@ -973,7 +1160,7 @@ final class Notices
     {
         return match (true) {
             str_starts_with($kind, 'review-') => 'review',
-            $kind === 'confirm', $kind === 'login' => $kind,
+            $kind === 'confirm', $kind === 'login', $kind === 'security' => $kind,
             default => 'changed',
         };
     }
@@ -983,8 +1170,8 @@ final class Notices
     {
         return match ($class) {
             'review' => "kind LIKE 'review-%'",
-            'confirm', 'login' => "kind = '{$class}'",
-            default => "kind NOT LIKE 'review-%' AND kind NOT IN ('confirm', 'login')",
+            'confirm', 'login', 'security' => "kind = '{$class}'",
+            default => "kind NOT LIKE 'review-%' AND kind NOT IN ('confirm', 'login', 'security')",
         };
     }
 

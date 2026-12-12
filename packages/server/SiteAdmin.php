@@ -269,7 +269,9 @@ final class SiteAdmin
         $forms = $origins !== null && $base !== null && $siteUrl !== null
             ? new Forms($db, $format, $renderer, $siteDir, $siteUrl, $origins[0] . $base, $origins, $langs, notices: $notices, analytics: $analytics, rules: $rules, tagManager: $tagManager,
                 // Their pages are titled with the site's name, as its pages are (rendering.md §5.2).
-                nameIn: $sitePages !== null ? $sitePages->nameIn(...) : static fn (): string => $blogTitle)
+                nameIn: $sitePages !== null ? $sitePages->nameIn(...) : static fn (): string => $blogTitle,
+                // The CSV of the messages is made in the data folder, never the system's temporary one (forms.md §7.2).
+                timeZone: $timeZone, dataDir: $data)
             : null;
         // The plugins, read as trusted-front.php reads them (plugins.md), with those that come with WGE
         // (§9): only admins turn one on (Standalone::ROUTES). Where only WGE's own scripts may run, those
@@ -287,8 +289,9 @@ final class SiteAdmin
             others: $plugins === null ? null : static fn (): array => Plugins::mediaOwners($plugins->resolve()['parts']));
         // The pages a post's change asks for that a request does not write in its time, left to cron
         // (Rewrites, site.md §3.2): the data folder keeps what is left. Where cron does not run, the
-        // editors' requests write it, and the pages after a new version (§3.3).
-        $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, tagManager: $tagManager, media: $media, redirects: $redirects, rewrites: $rewrites ?? new Rewrites($data . '/' . Rewrites::FILE));
+        // editors' requests write it, and the pages after a new version (§3.3). The day's backup they
+        // take while cron has stopped waits for the answer to be out, with the entry's $outbox (operations.md §3.2).
+        $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, tagManager: $tagManager, media: $media, redirects: $redirects, rewrites: $rewrites ?? new Rewrites($data . '/' . Rewrites::FILE), outbox: $outbox);
         // Data is a site's only (data.md §2): a blog's rules make no drafts.
         $late = ['api' => $api, 'data' => $sitePages !== null ? $types : null, 'plugins' => $plugins];
         return [

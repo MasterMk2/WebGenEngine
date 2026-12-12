@@ -709,6 +709,10 @@ final class FormNotices
         if ($value === '') {
             return ["{$label}：（未入力）"];
         }
+        // A group of check boxes keeps the choices checked one to a line: on one line here (forms.md §2.2).
+        if (($f['type'] ?? '') === 'checkboxes') {
+            $value = implode('、', explode("\n", $value));
+        }
         if (mb_strlen($value, 'UTF-8') > self::VALUE_MAX) {
             $value = mb_substr($value, 0, self::VALUE_MAX, 'UTF-8') . '…';
         }
