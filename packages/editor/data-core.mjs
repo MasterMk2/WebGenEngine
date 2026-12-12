@@ -180,6 +180,16 @@ export function encode(type, values, tr = {}) {
   return `${JSON.stringify(doc, null, 2)}\n`;
 }
 
+/**
+ * A thing's content as encode() writes it (its fields in the type's order, those empty left out), to
+ * compare two by what they say rather than by how they are written: one made through the API may be
+ * written otherwise (operations.md §2.3, the review of #259). Null when it cannot be read as one.
+ */
+export function normalized(type, source) {
+  const values = decode(source);
+  return values === null ? null : encode(type, values, decodeTr(source));
+}
+
 // Whether key may name a thing of type: data-<type>-<key> in MAX_ID, the key in KEY's form. The
 // length first, as Data.php does (there in bytes: a key that is not ASCII fails the form in both).
 const isKeyOf = (type, key) => key.length <= MAX_ID - PREFIX.length - type.length - 1 && KEY.test(key);

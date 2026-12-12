@@ -4,7 +4,7 @@
 // rules the server checks it by (data-core.mjs). The front in front of the server passes only
 // index.html and posts.html, so the form is a view of posts.html.
 
-import { checkEntry, decode, decodeTr, encode, entryId, firstMissing, keyExample, maxSideOf, mergeFields, randomKey, readKey } from './data-core.mjs';
+import { checkEntry, decode, decodeTr, encode, entryId, firstMissing, keyExample, maxSideOf, mergeFields, normalized, randomKey, readKey } from './data-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import { LANG_NAMES, LANG_WORDS } from './posts-core.mjs';
 
@@ -362,7 +362,9 @@ export function createEntries(types, deps) {
     if (!form.ready || form.id !== id) return '開いている内容が変わったため、予約しませんでした。';
     const source = check();
     if (source === null) return '修正するまで予約できません。赤字の欄を修正してください。';
-    if (source !== form.savedSource) return '保存できていないため、予約できません。しばらくしてから、もう一度押してください。';
+    // Compared by what they say: one made through the API may be written otherwise than the form writes
+    // it, and is scheduled as it is saved (「公開」 does not compare them at all).
+    if (source !== form.savedSource && source !== normalized(form.type, form.savedSource)) return '保存できていないため、予約できません。しばらくしてから、もう一度押してください。';
     const missing = firstMissing(form.type, form.savedSource);
     if (missing !== null) {
       const field = form.type.fields.find((f) => f.name === missing);
