@@ -35,7 +35,9 @@ export function originText(plugin) {
  * @returns {{state: string, action: null | {kind: 'enable' | 'disable', text: string, primary: boolean}, note: string}}
  */
 export function describePlugin(plugin) {
-  const state = plugin.state === 'clash' && plugin.problem?.key === 'parts' ? '無効（共通パーツの名前が重複しています）' : (STATES[plugin.state] ?? plugin.state);
+  // A new version whose scripts would be past what a page loads waits as one with new rights does (plugins.md §8.6.1 の 5).
+  const scriptsMany = plugin.state === 'changed' && plugin.reason === 'scripts-many';
+  const state = plugin.state === 'clash' && plugin.problem?.key === 'parts' ? '無効（共通パーツの名前が重複しています）' : scriptsMany ? '無効（スクリプトの数が上限を超えます）' : (STATES[plugin.state] ?? plugin.state);
   const problem = plugin.problem ? `${plugin.problem.key}: ${plugin.problem.message}` : '';
   // One added from this screen is fixed by whoever made it, and added again (or deleted) here.
   const fixer = plugin.from === 'added' ? 'プラグインを修正してインポートし直すか、削除してください。' : null;
@@ -49,6 +51,9 @@ export function describePlugin(plugin) {
     case 'off':
       return { state, action: { kind: 'enable', text: '上の権限を許可して有効にする', primary: true }, note: '' };
     case 'changed': {
+      if (scriptsMany) {
+        return { state, action: { kind: 'enable', text: '有効にし直す', primary: true }, note: `${plugin.problem?.message ?? ''}。ほかのスクリプトのプラグインを無効にしてから、有効にし直してください。` };
+      }
       const was = (plugin.approved ?? []).join('・') || 'なし';
       return { state, action: { kind: 'enable', text: '上の権限を許可し直して有効にする', primary: true }, note: `前に許可した権限: ${was}。新しいバージョンが別の権限を必要としているため、許可し直すまで動作しません。` };
     }

@@ -1935,3 +1935,16 @@ WordPress
 - 同じ書き出しを 2 回入れると、作成済みの種類（`kept`）に足すだけで、種類は増えない
 - 作成済みの種類と合わせて 20 個を超える分は作らず、その型の下で言う（`acf-types-limit`）
 - ACF のあるサイトの計画と文が #215 の前と同じであることは、レビュー担当が PoC p1 で確かめた（この直しのあとには当て直していない）
+
+### 10.7 `site.json` の `blogPublic`（2026-12-12、#253 のレビューの I1。ブランチ `fix/seo-followups-20261212`）
+
+WordPress の「表示設定」の「検索エンジンがサイトをインデックスしないようにする」（オプション `blog_public` が `0`）を選んだサイト（ステージングなど）から書き出すと、SEO プラグインの書き出しの `noindex` がその設定だけで全ページ「表示しない」になりうる。取り込み（wp-import.md §12.9）がそれを見分けられるように、書き出しにその設定を書く。
+
+- **書き出し（`class-wge-exporter-site.php` の `blog_public`）**：`site/site.json` に `blogPublic` を足した。`blog_public` が 1 より小さければ `0`（`0`、プライバシーのプラグインが使う `-1`・`-2`）、ほかは `1`。オプションが無ければ `1`（WordPress の既定）
+- **読み手（`wp-export-core.mjs` の `site` の検査）**：`blogPublic` は `0` か `1` だけ。ほか（文字列の `"0"`、`2`、`true` など）はファイルを断る。無ければ（古いプラグインの書き出し）、前と同じに読む
+- **画面（`classic-import-core.mjs`）**：あれば、取り込みの要求の `blogPublic` にそのまま入れる。`0` で、Yoast SEO か All in One SEO のデータがあれば、プラグインのデータの行に 1 度だけ「WordPress の設定で「検索エンジンがサイトをインデックスしないようにする」が選ばれていたため、SEO プラグインのデータの「検索結果に表示しない」は使いません（記事・ページごとに決めた値は使います）。」
+- **形の版**：`site.json` の `version` は 1 のまま（足した鍵は任意で、古い読み手は知らない鍵を見ない）。プラグインの版も 0.1.0 のまま（まだ配っていない。classic-theme-import.md §8 の 5）
+- **どのプラグインに乗るか（ソースを読んだ。実行はしていない）**
+  - Yoast SEO 20.6（B17 で取ってきたもの）：`blog_public` が `0` のときに robots へ `noindex` を足すのは `Indexing_Controls`（`wpseo_robots_array` に `set_robots_no_index`）で、`Front_End_Conditional`（`! is_admin()`）のときだけ登録される。移行用プラグインの書き出しは `admin-ajax.php` の中（`is_admin()` が真）で `YoastSEO()->meta->for_post()` を読むので、**乗らない**と読める
+  - All in One SEO：手元に無い（B17 で取ってきていない）ので確かめていない。REST の `aioseo_head_json.robots` が `blog_public` を見て `noindex` を返すなら乗る。どちらでも、取り込みは `blogPublic` が `0` のとき書き出しの `noindex` を使わないので、困らない
+- 試験：`tests/test-plugin-data.php`（`blog_public` の `0`・`1`・`-1`・`-2`・無し。PHP 7.4 と 8.3）、`wp-export-core.test.mjs`（`0`・`1`・無し・断る値）、`classic-import-core.test.mjs`（送る・数える・言う）
