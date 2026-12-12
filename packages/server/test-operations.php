@@ -809,6 +809,50 @@ $days = array_map(static fn (array $b): string => substr($b['local'], 0, 10), ar
 check(count($autos) === 11 && $days === ['2027-01-30', '2027-01-29', '2027-01-28', '2027-01-27', '2027-01-26', '2027-01-25', '2027-01-24'] && count(array_unique($weeks)) === 4, 'sixty days of cron: one a day (not two), the last seven days and one a week for four weeks: ' . json_encode([$days, $weeks]));
 check(count($store($kdata)) === 0 && is_file($kdata . '/backups/.htaccess'), 'no picture, nothing in the shared folder');
 
+// The wall clock set back (a time service correcting it; WSL2 by 0.6 s every half minute): a backup
+// taken after is still the newest (operations.md §3.2), never listed as older than the one before,
+// never the one let go as the oldest, and its id never sorts before theirs.
+$clock = $noon;
+[$cdb, $capi, $cb, $cdata] = $mk('clock-back', []);
+$call($capi, 'POST', '/api/pages/top/load', ['initialSource' => $page('時計')]);
+$order = [];
+foreach ([0, 1_000, 2_000] as $step) {
+    $clock = $noon + 60_000 + $step;
+    $order[] = $takeNow($cb)['id'];
+}
+// Set back a minute: the fourth, taken now, is the newest; the three kept by hand are it and the two before it.
+$clock = $noon;
+$order[] = $takeNow($cb)['id'];
+$cb->prune();
+$manuals = array_column(array_values(array_filter($cb->list(), static fn (array $b): bool => $b['kind'] === 'manual')), 'id');
+check($manuals === [$order[3], $order[2], $order[1]], 'the clock set back a minute: the backup taken after is the newest, kept, and the oldest let go: ' . json_encode([$order, $manuals]));
+check(strcmp($order[3], $order[2]) > 0, 'and its id sorts after the one before it: ' . $order[3] . ' after ' . $order[2]);
+// Set back 0.6 s (WSL2), within the same second as the last: newest all the same.
+$clock -= 600;
+$order[] = $takeNow($cb)['id'];
+check(($cb->list()[0]['id'] ?? null) === $order[4] && strcmp($order[4], $order[3]) > 0, 'set back 0.6 s: the one taken after is listed first: ' . json_encode(array_column($cb->list(), 'id')));
+// More than nine in one second (the clock standing, or set back into a second already used): the
+// tenth and after are no error, each after the one before.
+$clock = $noon - 120_000;
+$burst = [];
+try {
+    for ($i = 0; $i < 12; $i++) {
+        $burst[] = $takeNow($cb)['id'];
+    }
+} catch (\Throwable $e) {
+    $burst[] = 'refused: ' . $e->getMessage();
+}
+$sorted = $burst;
+sort($sorted, SORT_STRING);
+check(count($burst) === 12 && !str_starts_with((string) end($burst), 'refused') && $sorted === $burst && ($cb->list()[0]['id'] ?? null) === end($burst), 'twelve in one standing second: none refused, each after the one before: ' . json_encode($burst));
+// Set ahead by more than an hour before (a clock that was wrong): not followed, now is now again.
+$clock = $noon + 10 * 3_600_000;
+$ahead = $takeNow($cb)['id'];
+$clock = $noon + 3 * 3_600_000;
+$back = $takeNow($cb)['id'];
+check(str_starts_with($back, gmdate('Ymd-His', intdiv($clock, 1000))), 'a backup more than an hour ahead of now is not followed (that clock was wrong): ' . $back . ' after ' . $ahead);
+$cdb = $capi = $cb = null;
+
 // ------------------------------------------------- part 11: putting one back
 
 // The same changes in four forms: after the restore, the folder is the one publishing that state wrote.
