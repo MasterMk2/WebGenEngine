@@ -236,7 +236,7 @@ WGE のアカウントの代わりに、外の発行元（OpenID Provider）の�
 
 ## 12. 確かめたこと（2026-12-12）
 
-`packages/server/test-external-login.php`（CI と `test-docker.sh`、MySQL の組にも足した）。偽の発行元 `FakeProvider` が、発見の文書・JWKS・認可・トークンの受け口を答え、ID トークンをこの場で作った鍵（P-256 と RSA 2048）で署名する。PHP 8.3.36 で 174 件が通過。
+`packages/server/test-external-login.php`（CI と `test-docker.sh`、MySQL の組にも足した）。偽の発行元 `FakeProvider` が、発見の文書・JWKS・認可・トークンの受け口を答え、ID トークンをこの場で作った鍵（P-256 と RSA 2048）で署名する。PHP 8.3.36 で 195 件が通過（独立レビューの指摘の試験を含む。§13）。
 
 - 秘密のファイル（1 行・末尾の改行・CRLF・2 行・空・制御文字・UTF-8 でない・4096 バイト超・相対パス・無いファイル・フォルダ・リンク）。断る理由に値が出ないこと
 - 設定の誤り 21 通り（知らない鍵・http の発行元・`none`／HS256・`openid` の無い `scopes`・必須の 2 段目で `mfa` 無し など）
