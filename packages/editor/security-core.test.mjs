@@ -77,6 +77,16 @@ test('the second step: names, at most five and how many more', () => {
   assert.match(itemWords({ id: 'second-factor', required: false, without: [], withoutCount: 0 }, now).text, /任意.*全員が設定済み/);
 });
 
+test('settings this version does not use (updates.md §11): by file, the names given and how many more', () => {
+  const words = itemWords({ id: 'unused-settings', level: 'notice', files: [
+    { file: 'theme.json', names: ['fontSize.h9', 'shadow'], count: 2 },
+    { file: 'site.json', names: ['timeZone'], count: 3 },
+    { file: 'other.json', names: ['x'], count: 1 },
+  ] }, now);
+  assert.equal(words.title, '使われていない設定');
+  assert.equal(words.text, 'このバージョンの WebGenEngine では使わない設定があります（色・スタイル（theme.json）の fontSize.h9、shadow、サイト設定（site.json）の timeZone ほか 2 件）。新しいバージョンで保存された設定なら、そのバージョンに更新すると使われます。それまでは、これらの設定が無いものとして、既定の値で表示しています。ファイルからは消していません。');
+});
+
 test('PHP: its version, the day its fixes end, and when the table was written', () => {
   assert.equal(itemWords({ id: 'php', state: 'security', version: '8.3.36', securityUntil: '2027-12-31', asOf: '2026-12' }, now).text, 'PHP 8.3.36 です。セキュリティ更新は 2027年12月31日まで提供されます（2026年12月時点の情報）。');
   assert.match(itemWords({ id: 'php', state: 'ending', version: '8.2.30', securityUntil: '2026-12-31', asOf: '2026-12' }, now).text, /2026年12月31日で終了します。それまでに/);

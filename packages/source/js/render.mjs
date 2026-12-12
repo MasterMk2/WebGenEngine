@@ -346,6 +346,69 @@ export function validateTheme(schema, theme) {
   }
 }
 
+// A look chosen by a name that a later version may add (decor): a name, not any text.
+const DECOR_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+// Strings in the order of their code points (as PHP's strcmp orders UTF-8), not of UTF-16's units.
+const byCodePoints = (a, b) => {
+  const x = [...a];
+  const y = [...b];
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const d = x[i].codePointAt(0) - y[i].codePointAt(0);
+    if (d !== 0) return d;
+  }
+  return x.length - y.length;
+};
+
+/**
+ * A theme as this version reads one from a file (theme.json; updates.md §11): what a later version
+ * may have written that this one does not know left out, so that the site is served with the rest. Left
+ * out: a key no group of this version has (a group, or a key in one), and a look (decor) chosen by a
+ * name this version does not have. Returns { theme, unknown }: the theme without them (a new object;
+ * the one given is not changed) and their places ("fontSize.h9", "shadow"), in the order of their code
+ * points. What it keeps is not checked here: validateTheme checks it as before (a wrong value of a key
+ * it knows is refused); a theme that is no object is returned as it is.
+ */
+export function knownTheme(schema, theme) {
+  if (!isObject(theme)) return { theme, unknown: [] };
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const groups = {
+    space: schema.tokens.space,
+    fontSize: [...schema.theme.fontSize, ...schema.theme.fontSizeOptional],
+    width: schema.theme.width,
+    color: [...schema.theme.color, ...schema.theme.colorOptional],
+    font: ['body', 'stylesheet', 'lineHeight', 'buttonWeight', 'heading'],
+    decor: Object.keys(schema.theme.decor),
+    logo: schema.theme.logo,
+  };
+  const scalars = ['radius', 'breakpoint'];
+  const unknown = [];
+  const out = {};
+  for (const k of Object.keys(theme)) {
+    if (scalars.includes(k)) {
+      out[k] = theme[k];
+      continue;
+    }
+    if (!own(groups, k)) {
+      unknown.push(k);
+      continue;
+    }
+    const values = theme[k];
+    if (!isObject(values)) {
+      out[k] = values;
+      continue;
+    }
+    const kept = {};
+    for (const key of Object.keys(values)) {
+      const v = values[key];
+      const laterLook = k === 'decor' && groups.decor.includes(key) && typeof v === 'string' && DECOR_NAME.test(v) && !schema.theme.decor[key].includes(v);
+      if (!groups[k].includes(key) || laterLook) unknown.push(`${k}.${key}`);
+      else kept[key] = v;
+    }
+    out[k] = kept;
+  }
+  return { theme: out, unknown: unknown.sort(byCodePoints) };
+}
+
 export function createRenderer(schema, theme, baseCss) {
   validateTheme(schema, theme);
   const components = new Map(schema.components.map((c) => [c.name, c]));

@@ -1694,6 +1694,36 @@ if (is_dir('/small2') && is_writable('/small2')) {
     removeTree($fullDir);
 }
 
+// A later version's keys in theme.json (updates.md §11): the screen is given the theme without them and
+// told of them (unused); a save keeps them in the file as they were, and they never reach the pages. A
+// theme sent with a key this version does not know is refused, as before.
+$themeBefore = (string) file_get_contents($ssDir . '/theme.json');
+$withLater = json_decode($themeBefore, true);
+$withLater['fontSize']['h9'] = '2rem';
+$withLater['shadow'] = ['card' => '0 1px 2px #0003'];
+file_put_contents($ssDir . '/theme.json', json_encode($withLater, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
+[$status, , $body] = $ss('GET', '/api/theme');
+check($status === 200 && !isset($body['theme']['fontSize']['h9']) && !isset($body['theme']['shadow']) && ($body['unused'] ?? null) === ['fontSize.h9', 'shadow'] && $body['hash'] === hash_file('sha256', $ssDir . '/theme.json'),
+    'the screen is given the theme without the keys this version does not know, and told of them: ' . json_encode($body['unused'] ?? null));
+$edited = $body['theme'];
+$edited['color']['primary'] = '#3a7d44';
+[$status, , $body] = $ss('POST', '/api/theme', ['theme' => $edited, 'expectedHash' => $body['hash']]);
+$saved = json_decode((string) file_get_contents($ssDir . '/theme.json'), true);
+$css = (string) file_get_contents($ssSite . '/style.css');
+check($status === 200 && ($saved['color']['primary'] ?? null) === '#3a7d44' && ($saved['fontSize']['h9'] ?? null) === '2rem' && ($saved['shadow'] ?? null) === ['card' => '0 1px 2px #0003']
+    && $body['hash'] === hash_file('sha256', $ssDir . '/theme.json') && str_contains($css, '#3a7d44') && !str_contains($css, 'font-size-h9') && !str_contains($css, '#0003'),
+    'a save keeps them in the file as they were; the pages are written without them: ' . json_encode([$status, $saved['fontSize'] ?? null], JSON_UNESCAPED_UNICODE));
+$sent = $edited;
+$sent['fontSize']['h9'] = '2rem';
+[$status, , $refused] = $ss('POST', '/api/theme', ['theme' => $sent, 'expectedHash' => $body['hash']]);
+check($status === 422 && $refused['reason'] === 'theme-invalid' && $refused['key'] === 'fontSize.h9', 'a theme sent with a key this version does not know is refused, as before');
+// As it was, for what follows (the pages are as with it: the same keys this version knows).
+[$status, , $body] = $ss('POST', '/api/theme', ['theme' => json_decode($themeBefore, true), 'expectedHash' => $body['hash']]);
+file_put_contents($ssDir . '/theme.json', $themeBefore);
+check($status === 200, 'the theme put back');
+$themeHash = hash('sha256', $themeBefore);
+unset($css, $saved, $sent, $edited, $refused, $withLater, $themeBefore);
+
 // What settings.php gives comes first, and is shown read only.
 $ssOperator = ['name' => '運営者の喫茶'];
 [, , $body] = $ss('GET', '/api/settings');

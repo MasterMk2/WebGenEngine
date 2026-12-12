@@ -32,7 +32,7 @@ const agoWords = (at, now) => {
 const TITLES = {
   cron: '定期実行（cron）', backups: 'バックアップ', 'second-factor': '2 段階認証', php: 'PHP のバージョン', https: 'HTTPS',
   'site-scripts': '公開サイトのフォルダ', 'same-origin': '編集画面と公開サイトのアドレス', passphrase: 'セットアップ用パスフレーズ', files: '本体ファイル',
-  updates: 'WebGenEngine の更新', database: '保存先のサーバー',
+  updates: 'WebGenEngine の更新', database: '保存先のサーバー', 'unused-settings': '使われていない設定',
 };
 
 /** What to do about lines outside WebGenEngine's block that changed (§4.8). */
@@ -140,6 +140,16 @@ export function itemWords(item, now, thisYear = null) {
       // The published pages not all written again yet by the version running (site.md §3.3), after.
       const words = updatesWords(item, now);
       return { ...words, text: words.text + rewriteWords(item.rewrite) };
+    }
+    case 'unused-settings': {
+      // The keys this version does not use, by file (updates.md §11): names from the files, cut by the server.
+      const FILE_WORDS = { 'theme.json': '色・スタイル（theme.json）', 'site.json': 'サイト設定（site.json）' };
+      const files = (Array.isArray(item.files) ? item.files : []).filter((f) => Object.hasOwn(FILE_WORDS, f?.file) && Array.isArray(f.names));
+      const listed = files.map((f) => {
+        const more = Number.isInteger(f.count) && f.count > f.names.length ? ` ほか ${f.count - f.names.length} 件` : '';
+        return `${FILE_WORDS[f.file]}の ${f.names.map(String).join('、')}${more}`;
+      }).join('、');
+      return { title: '使われていない設定', text: `このバージョンの WebGenEngine では使わない設定があります（${listed}）。新しいバージョンで保存された設定なら、そのバージョンに更新すると使われます。それまでは、これらの設定が無いものとして、既定の値で表示しています。ファイルからは消していません。` };
     }
     default:
       return { title: item.id, text: '' };
