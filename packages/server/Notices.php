@@ -860,10 +860,11 @@ final class Notices
      * or answered by publishing the page, $open), tells whoever asked. $actor is who did it, never
      * told of their own doing. Who and what are settled now; the messages go once the answer is out,
      * one after the other (mail.md §22): the record failing stops the rest, said in one fixed line.
-     * $thingTitle names a thing of a data type (Api::entryTitle: its type's name and title, null for
-     * anything else): such a request is said to be of data, and its way back is its form. Never throws.
+     * $thingTitle names a thing of a data type by the version asked for (Api::entryTitle: its type's name
+     * and title, null for anything else): such a request is said to be of data, and its way back is its
+     * form. Never throws.
      *
-     * @param (\Closure(string): ?string)|null $thingTitle
+     * @param (\Closure(string, ?int): ?string)|null $thingTitle
      */
     public function afterApi(string $target, int $status, array $reply, ?array $open, string $actor, ?\Closure $thingTitle = null): void
     {
@@ -873,18 +874,19 @@ final class Notices
             }
             [, $page, $what] = $m;
             $review = is_array($reply['review'] ?? null) ? $reply['review'] : null;
-            $thing = $thingTitle === null ? null : $thingTitle($page);
+            // Named as asked for: the draft may have been retitled since, by anyone who edits it.
+            $thingOf = static fn (array $r): ?string => $thingTitle === null ? null : $thingTitle($page, isset($r['version']) ? (int) $r['version'] : null);
             $letters = [];
             if ($what === 'request' && $review !== null && $review['state'] === 'open') {
-                $letters = $this->toPublishers($page, $review, $actor, $thing);
+                $letters = $this->toPublishers($page, $review, $actor, $thingOf($review));
             } elseif ($what === 'reject' && $review !== null && $review['state'] === 'rejected') {
-                $letters = $this->toAsker('review-rejected', $page, $review, $actor, $thing);
+                $letters = $this->toAsker('review-rejected', $page, $review, $actor, $thingOf($review));
             } elseif ($what === 'publish' && $review !== null && $review['state'] === 'published') {
-                $letters = $this->toAsker('review-published', $page, $review, $actor, $thing);
+                $letters = $this->toAsker('review-published', $page, $review, $actor, $thingOf($review));
             } elseif ($what === 'publish' && $open !== null && $open['page'] === $page) {
                 $now = (new Reviews($this->db, $this->now))->of($page, '');
                 if ($now !== null && (int) $now['id'] === $open['id'] && $now['state'] === 'published') {
-                    $letters = $this->toAsker('review-published', $page, $now, $actor, $thing);
+                    $letters = $this->toAsker('review-published', $page, $now, $actor, $thingOf($now));
                 }
             }
             if ($letters !== []) {
@@ -949,7 +951,9 @@ final class Notices
         }
         $who = self::name((string) ($review['decidedBy'] ?? $actor) ?: $actor);
         $at = $this->time((int) ($review['decidedAt'] ?? ($this->now)()));
-        $title = '「' . $this->titleOf($page, $thing) . '」';
+        // A thing's title is a field anyone who edits may write: in brackets, said to be of what was asked
+        // for, as the editors' notice says it is the writer's (review H). A page's is said as before.
+        $title = '「' . $this->titleOf($page, $thing) . '」' . ($thing === null ? '' : '（タイトルは依頼した内容のものです）');
         // A page, or a thing of a data type (opened from its form, posts.html#e=…, review.md §4.7).
         $noun = $thing === null ? 'ページ' : 'データ';
         if ($kind === 'review-rejected') {

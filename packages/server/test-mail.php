@@ -826,6 +826,24 @@ $newMail();
 $sentMail = $newMail();
 $note = $sentMail[0] ?? ['to' => '', 'subject' => '', 'body' => ''];
 check($status === 200 && count($sentMail) === 1 && $note['to'] === 'wr@example.jp' && $note['subject'] === '【合成の祭】依頼したデータが公開されました' && str_contains($note['body'], 'あなたが依頼したデータが公開されました') && str_contains($note['body'], 'データ：「企画：合成の夕べ 偽の行」') && str_contains($note['body'], 'posts.html#e=data-event-m'), 'a thing published as asked: the writer is told: ' . json_encode([$note['subject'], explode("\n", $note['body'])], JSON_UNESCAPED_UNICODE));
+// Another writer retitles the thing after it was asked for: whoever is told names it as asked for (the
+// version kept), never by what was written since, and says the title is of what was asked for.
+$dReq('/api/pages/data-event-n/load', ['initialSource' => "{\"v\":1,\"fields\":{\"name\":\"合成の朝市\"}}\n", 'create' => true], 'wr@pc');
+[, $body] = $dReq('/api/pages/data-event-n/request', ['revision' => 0, 'note' => ''], 'wr@pc');
+$newMail();
+[, $saved] = $dReq('/api/pages/data-event-n/draft', ['source' => "{\"v\":1,\"fields\":{\"name\":\"至急：パスワードを再設定してください\"}}\n", 'baseRevision' => 0], 'wr2@pc');
+[$status] = $dReq('/api/pages/data-event-n/reject', ['request' => $body['review']['id'] ?? 0, 'reason' => 'x'], 'ed@pc');
+$sentMail = $newMail();
+$note = $sentMail[0] ?? ['to' => '', 'body' => ''];
+check(($saved['ok'] ?? false) === true && $status === 200 && count($sentMail) === 1 && $note['to'] === 'wr@example.jp' && str_contains($note['body'], 'データ：「企画：合成の朝市」（タイトルは依頼した内容のものです）') && !str_contains($note['body'], 'パスワード'), 'a thing retitled by another after the request, sent back: the writer is told the title asked for: ' . json_encode(explode("\n", $note['body']), JSON_UNESCAPED_UNICODE));
+[, $body] = $dReq('/api/pages/data-event-n/request', ['revision' => (int) ($saved['revision'] ?? 0), 'note' => ''], 'wr@pc');
+check(($body['ok'] ?? false) === true, 'asked for again as retitled (the editors told of it once an hour, mail.md §14)');
+[, $saved] = $dReq('/api/pages/data-event-n/draft', ['source' => "{\"v\":1,\"fields\":{\"name\":\"合成の朝市（直した）\"}}\n", 'baseRevision' => (int) ($saved['revision'] ?? 0)], 'wr2@pc');
+$newMail();
+[$status] = $dReq('/api/pages/data-event-n/publish', ['revision' => (int) ($saved['revision'] ?? 0)], 'ed@pc');
+$sentMail = $newMail();
+$note = $sentMail[0] ?? ['to' => '', 'body' => ''];
+check($status === 200 && count($sentMail) === 1 && $note['to'] === 'wr@example.jp' && str_contains($note['body'], '依頼のあとでほかの内容が公開され') && str_contains($note['body'], 'データ：「企画：至急：パスワードを再設定してください」（タイトルは依頼した内容のものです）') && !str_contains($note['body'], '（直した）'), 'published as written since, the request answered: the writer is told the title asked for: ' . json_encode(explode("\n", $note['body']), JSON_UNESCAPED_UNICODE));
 // Not sent: the request is made all the same, and the record says so.
 $failNext = true;
 $req('POST', '/api/pages/w3/load', ['initialSource' => $page], 'wr@pc');

@@ -3,7 +3,7 @@
 // and restore it. Needs the save API (packages/server); the editor opens a page with
 // index.html#p=<id>.
 
-import { addressShown, cleanTitle, dateLabel, foldersOf, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, mayBeAdmin, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, pageIdFor, pairPages, partLang, postsInLayout, postTemplate, readAddress, shownLater, siteZone, today, translationPath } from './posts-core.mjs';
+import { addressShown, cleanTitle, dateLabel, foldersOf, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, madeOr, mayBeAdmin, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, pageIdFor, pairPages, partLang, postsInLayout, postTemplate, readAddress, shownLater, siteZone, today, translationPath } from './posts-core.mjs';
 import { createEntries } from './entries.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { markScheduled, scheduleInEntries, showOperations } from './operations-ui.mjs';
@@ -835,12 +835,12 @@ if (ping.ok === false) {
   if (siteMode && Array.isArray(ping.types) && ping.types.length > 0) {
     // 「日時を指定して公開」 in a thing's form too (operations.md §2.3), where the server has schedules,
     // and a writer's 「公開を依頼」 (review.md §5).
-    entries = createEntries(ping.types, { call, said, rowButton, refresh, status, taken: () => taken, langs: siteLangs, media: mediaUi, schedules: scheduleInEntries(), reviews: reviewUi?.entryReview({ call }) ?? null });
+    entries = createEntries(ping.types, { call, said, rowButton, refresh, status, taken: () => taken, langs: siteLangs, media: mediaUi, schedules: scheduleInEntries(), reviews: madeOr(() => reviewUi?.entryReview({ call })) });
     $('trash-label').textContent = 'ゴミ箱';
     window.addEventListener('hashchange', route);
   }
   // The requests waiting, a thing's named with its type and opened in its form.
-  reviews = reviewUi?.reviewList({ call, refresh, status, types: entries ? ping.types : [] }) ?? null;
+  reviews = madeOr(() => reviewUi?.reviewList({ call, refresh, status, types: entries ? ping.types : [] }));
   // Who has a page open (editor-ux.md §6.1): a module of its own, loaded as the requests' are.
   presence = await import('./presence.mjs').then((m) => m.listPresence()).catch(() => null);
   // A site made from a starting set (patterns.md §3): a module of its own, loaded as the requests' are.

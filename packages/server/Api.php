@@ -3391,18 +3391,21 @@ final class Api
 
     /**
      * A thing of a declared type as the notices of a request name it (mail.md §14, review.md §4.7):
-     * its type's name and the title of its draft ("企画：合成の夕べ", "（タイトルなし）" without one).
-     * Null for anything else, which is named as before.
+     * its type's name and the title of the version asked for, $version ("企画：合成の夕べ", "（タイトルなし）"
+     * without one), never of what was written since (anyone who edits may retitle the draft). The draft's
+     * without a version. Null for anything else, which is named as before.
      */
-    public function entryTitle(string $pageId): ?string
+    public function entryTitle(string $pageId, ?int $version = null): ?string
     {
         $of = $this->entryOf($pageId);
         $type = $of === null ? null : $this->data->type($of[0]);
         if ($type === null) {
             return null;
         }
-        $q = $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?');
-        $q->execute([$pageId]);
+        $q = $version === null
+            ? $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?')
+            : $this->db->prepare('SELECT source FROM versions WHERE page = ? AND id = ?');
+        $q->execute($version === null ? [$pageId] : [$pageId, $version]);
         $title = Data::titleOf($type, (string) $q->fetchColumn());
         return $type['label'] . '：' . ($title !== '' ? $title : '（タイトルなし）');
     }
