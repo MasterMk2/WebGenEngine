@@ -37,10 +37,11 @@
     };
     nav.addEventListener('focusout', leave);
     button.addEventListener('focusout', leave);
-    // A press (a click or a tap) outside the button and the open menu closes it. The press is not
-    // stopped: what was pressed does what it does at once (the open menu lies over the page, so
-    // closing it moves nothing under the press; rendering.md §7.22.6).
-    document.addEventListener('click', (e) => {
+    // A press (a mouse button, a touch or a pen going down) outside the button and the open menu closes
+    // it. Heard as it goes down, not as a click: a tap on plain words sends no click to the page in some
+    // phones' browsers. The press is not stopped: what was pressed does what it does at once (the open
+    // menu lies over the page, so closing it moves nothing under the press; rendering.md §7.22.6).
+    document.addEventListener('pointerdown', (e) => {
       if (open() && e.target instanceof Node && !button.contains(e.target) && !nav.contains(e.target)) set(false);
     });
     // A link of the open menu followed closes it: one within the page is then in sight, not under it.

@@ -494,12 +494,14 @@ h3.wge-heading { font-size: min(var(--wge-font-size-h3, 1.125rem), max(1.125rem,
   .wge-nav-toggle[aria-expanded="false"] + .wge-nav-narrow-menu { display: none; }
   /* Opened by its button, a site header's menu lies over the page under the header, not in the page's
      flow: opening and closing it moves nothing, however far the page was read. It ends at the screen's
-     bottom at most (the screen's height less the header's), and the links under that are reached by
-     scrolling it, which the keyboard's place does. Its ground is the header's section's (rendering.md
-     §7.22.6). The header holds it (not over a header kept at the top: that one holds it already). */
+     bottom at most (the screen's height less the header's; half the screen at least, for a header
+     taller than that), and the links under that are reached by scrolling it, which the keyboard's place
+     does. Its ground is the header's section's (rendering.md §7.22.6). The header holds it (not over a
+     header kept at the top: that one holds it already). A header with a menu shown as a list there
+     (narrow="list") is tall even closed and never kept at the top: its menu opens in the flow, as before. */
   :where(.wge-site-header:has(.wge-nav-toggle)) { position: relative; }
-  .wge-site-header .wge-nav-toggle[aria-expanded="true"] + .wge-nav-narrow-menu { position: absolute; inset-inline: 0; top: 100%; z-index: 10; max-height: calc(100vh - 100%); max-height: calc(100dvh - 100%); overflow-y: auto; overscroll-behavior: contain; background: var(--wge-color-background); border-block-end: 1px solid var(--wge-color-border, var(--wge-color-subtle)); box-shadow: 0 0.5rem 1rem rgb(0 0 0 / 0.15); }
-  .wge-site-header .wge-bg-subtle .wge-nav-toggle[aria-expanded="true"] + .wge-nav-narrow-menu { background: var(--wge-color-subtle); }
-  .wge-site-header .wge-bg-primary .wge-nav-toggle[aria-expanded="true"] + .wge-nav-narrow-menu { background: var(--wge-color-primary); }
-  .wge-site-header .wge-bg-inverse .wge-nav-toggle[aria-expanded="true"] + .wge-nav-narrow-menu { background: var(--wge-color-inverse); }
+  .wge-site-header:not(:has(.wge-nav-narrow-list)) .wge-nav-toggle[aria-expanded="true"] + .wge-nav-narrow-menu { position: absolute; inset-inline: 0; top: 100%; z-index: 10; max-height: max(calc(100vh - 100%), 50vh); max-height: max(calc(100dvh - 100%), 50dvh); overflow-y: auto; overscroll-behavior: contain; background: var(--wge-color-background); border-block-end: 1px solid var(--wge-color-border, var(--wge-color-subtle)); box-shadow: 0 0.5rem 1rem rgb(0 0 0 / 0.15); }
+  .wge-site-header:not(:has(.wge-nav-narrow-list)) .wge-bg-subtle .wge-nav-toggle[aria-expanded="true"] + .wge-nav-narrow-menu { background: var(--wge-color-subtle); }
+  .wge-site-header:not(:has(.wge-nav-narrow-list)) .wge-bg-primary .wge-nav-toggle[aria-expanded="true"] + .wge-nav-narrow-menu { background: var(--wge-color-primary); }
+  .wge-site-header:not(:has(.wge-nav-narrow-list)) .wge-bg-inverse .wge-nav-toggle[aria-expanded="true"] + .wge-nav-narrow-menu { background: var(--wge-color-inverse); }
 }
