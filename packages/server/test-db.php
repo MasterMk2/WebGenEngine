@@ -553,6 +553,58 @@ unlink($prepend);
 if (is_dir($unreachedData)) {
     removeTree($unreachedData);
 }
+// An exception's trace never holds the password (#[\SensitiveParameter], as smtp's in test-mail.php):
+// the server not reached (nothing listens on $closed; without pdo_mysql, refused before it), the
+// settings refused by Db::open, an updater refused for its policy. Caught here, not in a closure (a
+// closure in the trace shows what it holds). Where PHP keeps the arguments, each stands in their place.
+$leaky = ['host' => '127.0.0.1', 'port' => $closed, 'password' => 's3cret-must-not-leak'] + $good;
+$leaks = [];
+try {
+    new MysqlDb($leaky, 3);
+} catch (\Throwable $e) {
+    $leaks['new MysqlDb, not reached'] = $e;
+}
+try {
+    Db::open($tmp . '-leaky', $leaky, null);
+} catch (\Throwable $e) {
+    $leaks['Db::open, not reached'] = $e;
+}
+try {
+    Db::open($tmp . '-leaky', ['x' => 1] + $leaky, null);
+} catch (\Throwable $e) {
+    $leaks['Db::open, settings refused'] = $e;
+}
+try {
+    new \WebGenEngine\Server\Updates($tmp, $tmp, null, $tmp . '-leaky', 'no-such-policy', database: $leaky);
+} catch (\Throwable $e) {
+    $leaks['new Updates, refused'] = $e;
+}
+unset($e);
+foreach (['new MysqlDb, not reached', 'Db::open, not reached', 'Db::open, settings refused', 'new Updates, refused'] as $what) {
+    $threw = $leaks[$what] ?? null;
+    $said = $threw === null ? '' : $threw->getMessage() . print_r($threw->getTrace(), true) . (string) $threw;
+    check($threw !== null && !str_contains($said, 's3cret-must-not-leak') && (ini_get('zend.exception_ignore_args') === '1' || str_contains($said, 'SensitiveParameterValue')), "{$what}: an exception's arguments never hold the password (SensitiveParameter)" . ($threw === null ? ': nothing thrown' : ''));
+}
+// Every function and constructor of the layer's that takes settings.php's database, the password in
+// it, marks it so, though not all of them throw.
+$unmarked = [];
+foreach ([
+    [MysqlDb::class, '__construct', 'settings'], [MysqlDb::class, 'passwordFromFile', 'settings'], [MysqlDb::class, 'problem', 'settings'],
+    [MysqlDb::class, 'connectOptions', 'settings'], [MysqlDb::class, 'installCheck', 'settings'], [MysqlDb::class, 'dropThrowaway', 'settings'],
+    [MysqlDb::class, 'dsn', 'settings'], [MysqlDb::class, 'options', 'settings'],
+    [Db::class, 'open', 'database'], [Db::class, 'databaseProblem', 'database'], [\WebGenEngine\Server\Updates::class, '__construct', 'database'],
+] as [$class, $method, $name]) {
+    $marked = false;
+    foreach ((new \ReflectionMethod($class, $method))->getParameters() as $parameter) {
+        if ($parameter->getName() === $name) {
+            $marked = $parameter->getAttributes(\SensitiveParameter::class) !== [];
+        }
+    }
+    if (!$marked) {
+        $unmarked[] = "{$class}::{$method}(\${$name})";
+    }
+}
+check($unmarked === [], 'every parameter that takes settings.php\'s database is #[\SensitiveParameter]: ' . json_encode($unmarked));
 
 // ------------------------------------------------- part 3: the reading, as strings
 

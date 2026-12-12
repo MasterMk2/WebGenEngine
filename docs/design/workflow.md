@@ -58,6 +58,7 @@
 - 管理の画面（2026-12-06。editions.md §8.4）: `POST /api/editions/<id>/(settings|remove|switch/preview|switch)`・`POST /api/editions/undo-switch`（どれも `manage` の人だけ。待ち時間 300 秒）。書体の画面への入口のため、`/e/<id>/editor/design.html` と design.md の道（もう通している）
 - 見せ方（2026-12-07。editions.md §5.1）: `POST /api/editions/<id>/visibility`（`manage` の人だけ。待ち時間 300 秒）。一覧の答えに `visibility`・`viewUrl` が増える。非公開の版を見せるには、前段が切符を作って試しの場所の `/_view/<id>/_ticket/<切符>` へ送る道（前段の画面）と、入口の Web サーバーが試しの場所のオリジンで `/_view/` だけを WGE へ通す設定が要る（server.md §6.5）。`/_view/` は前段の中継には足さない（前段のオリジンで見せないため）
 - テーマとデータの型の画面（2026-12-07。editions.md §8.5）: 足すものは無い。エディタのファイル（`theme.html`・`theme.mjs`・`theme-core.mjs`・`types.html`・`types.mjs`・`types-core.mjs`・`edition-page.mjs`・`admin-dom.mjs`。名前の形で通していれば済む）、`GET|POST /api/editions/<id>/(theme|types)`（段 2 の道）、`GET /e/<id>/api/(ping|pages)`
+- フォルダ式（2026-12-12。editions.md §14.14）: `POST /api/editions/folders`（`manage` の人だけ。待ち時間 300 秒）・`POST /api/editions/top`（`manage` の人だけ）。反映の順番は WGE → 前段 → 使う。前段が通さないうちは、画面の事前チェックが 403 になり「この操作はポータルがまだ中継していません」と出る
 
 ## 6. 次の順番（案）
 

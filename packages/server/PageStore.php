@@ -666,7 +666,7 @@ final class Db
      * opens it (foreign keys on, the pages' tables), waiting $busyMs for another's write (null: as
      * SQLite does by itself, not waiting; the development router and a new edition's database).
      */
-    public static function open(string $dataDir, mixed $database = null, ?int $busyMs = self::BUSY_MS): PDO
+    public static function open(string $dataDir, #[\SensitiveParameter] mixed $database = null, ?int $busyMs = self::BUSY_MS): PDO
     {
         // settings.php's database; or, for an update's self-check, the same with a throwaway prefix in
         // place of the site's (MysqlDb::THROWAWAY), which settings.php itself never has (databaseProblem).
@@ -687,7 +687,7 @@ final class Db
      * in SQLite; MySQL's settings must be as MysqlDb::problem says. Never says what a value is (the
      * password may be in it).
      */
-    public static function databaseProblem(mixed $database): ?string
+    public static function databaseProblem(#[\SensitiveParameter] mixed $database): ?string
     {
         return $database === null ? null : MysqlDb::problem($database);
     }

@@ -41,13 +41,19 @@ final class EditionAdmin
          * @var (\Closure(string): void)|null
          */
         private readonly ?\Closure $testHook = null,
+        /** The page put at the site's top while the editions are each in their own folder (editions.md §14.6); null: none */
+        private readonly ?TopPage $top = null,
     ) {
     }
 
-    /** GET /api/editions: the editions, whether a switch runs, and the last one (editions.md §6). */
+    /**
+     * GET /api/editions: the editions, whether a switch runs, and the last one (editions.md §6); and
+     * the page put at the site's top, where one is (§14.14).
+     */
     public function list(): array
     {
-        return [200, ['ok' => true, 'editions' => $this->editions->described(), 'switching' => $this->editions->switching(), 'lastSwitch' => $this->editions->lastSwitchSaid()]];
+        $top = $this->top?->said($this->editions, $this->editions->siteRoot());
+        return [200, ['ok' => true, 'editions' => $this->editions->described(), 'switching' => $this->editions->switching(), 'lastSwitch' => $this->editions->lastSwitchSaid()] + ($top === null ? [] : ['top' => $top])];
     }
 
     /** GET /api/editions/{id}/(settings|theme|types|theme/history). @return array{0: int, 1: array<string, mixed>} */
@@ -118,7 +124,7 @@ final class EditionAdmin
         if (Editions::isFirst($row)) {
             return [409, ['ok' => false, 'reason' => 'edition-first-settings', 'message' => '最初のエディションの設定は、サーバーの設定で決まっているため、画面からは変更できません']];
         }
-        if ($row['state'] === 'past') {
+        if (Editions::pastAtRoot($row)) {
             return [409, ['ok' => false, 'reason' => 'edition-past']];
         }
         $refuse = static fn (?string $key, string $message): array => [422, ['ok' => false, 'reason' => 'site-settings', 'key' => $key, 'message' => $message]];
@@ -186,12 +192,46 @@ final class EditionAdmin
             if ($error !== null) {
                 return $error;
             }
+            $this->topAgain($row);
             $out = [];
             foreach (array_keys(Editions::SETTINGS) as $k) {
                 $out[$k] = $settings[$k] ?? '';
             }
             return [200, ['ok' => true, 'edition' => Editions::said($row) + ['url' => $this->editions->siteUrlOf($row), 'createdAt' => $row['created_at']], 'settings' => $out, 'hash' => hash('sha256', $bytes), 'rewrote' => $rewrote] + ($unserved === null ? [] : ['unserved' => $unserved]) + $more];
         });
+    }
+
+    /**
+     * The page at the site's top written again from the settings just put, when it sends to $row
+     * (editions.md §14.14): its name and token are said there. As it is now (sending on, or saying
+     * the site is stopped), and only while it is as it was put. The settings stand whatever this does.
+     */
+    private function topAgain(array $row): void
+    {
+        $top = $this->top;
+        if ($top === null || ($row['folder'] ?? null) === null) {
+            return;
+        }
+        $root = $this->editions->siteRoot();
+        $put = $top->row();
+        if ($put === null || $put['id'] !== $row['id'] || !$top->mayRewrite($root)) {
+            return;
+        }
+        $before = $top->snapshot($root);
+        $wrote = null;
+        try {
+            $bytes = TopPage::pageOf($this->editions, $this->env, $row, $put['kind']);
+            $wrote = hash('sha256', $bytes);
+            $top->put($root, $bytes);
+            $top->record($row['id'], $put['kind'], $wrote);
+        } catch (\Throwable $e) {
+            error_log('wge: the page at the site\'s top could not be written again for ' . $row['id'] . ': ' . $e->getMessage());
+            try {
+                $top->restore($before, $root, $wrote === null ? [] : [$wrote]);
+            } catch (\Throwable $back) {
+                error_log('wge: nor put back: ' . $back->getMessage());
+            }
+        }
     }
 
     // ------------------------------------------------------------ the theme (editions.md §4, rendering.md §4)
@@ -203,7 +243,7 @@ final class EditionAdmin
 
     private function putTheme(array $row, array $input, \stdClass $raw): array
     {
-        if ($row['state'] === 'past') {
+        if (Editions::pastAtRoot($row)) {
             return [409, ['ok' => false, 'reason' => 'edition-past']];
         }
         $refused = $this->files($row)->checkTheme($input, $raw);
@@ -213,10 +253,10 @@ final class EditionAdmin
         return $this->locked($row, fn (array $row): array => $this->files($row)->putTheme($input, $raw));
     }
 
-    // A version before of the edition's theme put back (site-settings.md §6), as a save is (a past edition's, never).
+    // A version before of the edition's theme put back (site-settings.md §6), as a save is (a past edition's at the root, never).
     private function restoreTheme(array $row, array $input): array
     {
-        if ($row['state'] === 'past') {
+        if (Editions::pastAtRoot($row)) {
             return [409, ['ok' => false, 'reason' => 'edition-past']];
         }
         $refused = $this->files($row)->checkRestore($input);
@@ -239,7 +279,7 @@ final class EditionAdmin
 
     private function putTypes(array $row, array $input, \stdClass $raw): array
     {
-        if ($row['state'] === 'past') {
+        if (Editions::pastAtRoot($row)) {
             return [409, ['ok' => false, 'reason' => 'edition-past']];
         }
         $refused = $this->notASite($row);
@@ -299,7 +339,7 @@ final class EditionAdmin
             if ($now === null) {
                 return [404, ['ok' => false, 'reason' => 'edition-unknown']];
             }
-            if ($now['state'] === 'past') {
+            if (Editions::pastAtRoot($now)) {
                 return [409, ['ok' => false, 'reason' => 'edition-past']];
             }
             if ($now['state'] !== $row['state'] || $now['dir'] !== $row['dir']) {

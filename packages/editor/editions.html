@@ -24,6 +24,11 @@
       <span>公開の切り替えなどの処理中です。終わるまで、エディションを変更する操作はお待ちください（終わると一覧が自動で更新されます）。</span>
       <button type="button" id="reload">再読み込み</button>
     </p>
+    <div class="site-top" id="site-top" hidden>
+      <p class="site-top-line" id="site-top-line"></p>
+      <p class="edition-tools"><button type="button" id="top-open" aria-expanded="false" aria-controls="top-panel" hidden>転送先を変更</button></p>
+      <div id="top-panel"></div>
+    </div>
     <ul class="post-list edition-list" id="edition-list" aria-labelledby="editions-title"></ul>
   </section>
   <section aria-labelledby="last-switch-title" id="last-switch" class="last-switch" hidden>
