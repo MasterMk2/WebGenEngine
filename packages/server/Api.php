@@ -4723,7 +4723,9 @@ final class Api
     // The site's map for search engines (site.md §4.1): every page WGE has written, at the address
     // it is seen from WGE_SITE_URL, the first page first. The ledger is the list of what is published
     // where. Without a site URL there are no addresses to write, so nothing is; a sitemap.xml WGE did
-    // not write is left alone (writeOwned); with no page published, the one WGE wrote goes.
+    // not write is left alone (writeOwned); with no page published, the one WGE wrote goes. Each page
+    // and post says when it was published (lastmod: its live version's time, read from the database,
+    // so the map written again is the same); the blog's lists, which no one publishes, say nothing.
     private function writeSitemap(): void
     {
         // Not for search engines (editions.md §5): one written before goes, none is written.
@@ -4734,28 +4736,45 @@ final class Api
         if ($this->siteUrl === null || preg_match('#^https?://[^\s"<>]+$#D', $this->siteUrl) !== 1) {
             return;
         }
+        // When each page now on the site was published: its live version's time (ms).
+        $published = [];
+        foreach ($this->db->query('SELECT p.id, v.at FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published')->fetchAll(PDO::FETCH_NUM) as [$id, $at]) {
+            $published[(string) $id] = (int) $at;
+        }
         // Not the page for addresses not found (site.md §11).
-        $q = $this->db->prepare("SELECT path FROM site_files WHERE page != '' AND page != ? ORDER BY path");
+        $q = $this->db->prepare("SELECT path, page FROM site_files WHERE page != '' AND page != ? ORDER BY path");
         $q->execute([Site::NOT_FOUND]);
-        $paths = $q->fetchAll(PDO::FETCH_COLUMN);
-        $paths = array_values(array_filter(array_map('strval', $paths), static fn (string $p): bool => str_ends_with($p, '.html')));
+        $owners = [];
+        foreach ($q->fetchAll(PDO::FETCH_NUM) as [$path, $page]) {
+            if (str_ends_with((string) $path, '.html')) {
+                $owners[(string) $path] = (string) $page;
+            }
+        }
+        $paths = array_keys($owners);
         usort($paths, static fn (string $a, string $b): int => [$a !== 'index.html', $a] <=> [$b !== 'index.html', $b]);
+        $when = [];
+        foreach ($paths as $path) {
+            $when[$path] = $published[$owners[$path]] ?? null;
+        }
         if ($this->withBlog() && is_file($this->blogDir() . '/index.html')) {
-            $paths[] = 'blog/index.html';
+            $when['blog/index.html'] = null;
             foreach ($this->listPages(true, 'post') as $post) {
-                $paths[] = 'blog/' . $post['id'] . '/index.html';
+                $when['blog/' . $post['id'] . '/index.html'] = $published[$post['id']] ?? null;
             }
             // The pages of the categories, then the tags' (taxonomy.md §5.5): those written now.
-            array_push($paths, ...$this->termFiles('blog/'));
+            foreach ($this->termFiles('blog/') as $path) {
+                $when[$path] = null;
+            }
         }
-        if ($paths === []) {
+        if ($when === []) {
             $this->removeOwned(self::SITEMAP);
             return;
         }
         $xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n";
-        foreach ($paths as $path) {
-            $url = rtrim($this->siteUrl, '/') . '/' . Site::addressOf($path);
-            $xml .= '  <url><loc>' . htmlspecialchars($url, ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</loc></url>\n";
+        foreach ($when as $path => $at) {
+            $url = rtrim($this->siteUrl, '/') . '/' . Site::addressOf((string) $path);
+            $xml .= '  <url><loc>' . htmlspecialchars($url, ENT_XML1 | ENT_QUOTES, 'UTF-8') . '</loc>'
+                . ($at === null ? '' : '<lastmod>' . gmdate(DATE_W3C, intdiv($at, 1000)) . '</lastmod>') . "</url>\n";
         }
         $this->writeOwned(self::SITEMAP, '', $xml . "</urlset>\n");
     }
