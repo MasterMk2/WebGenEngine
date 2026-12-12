@@ -434,7 +434,7 @@ $openEdition = static function (array $row) use ($editions, $env, $envNames, $op
 
 // Switching (editions.md §9): on the command line, as the operator runs it; the report as JSON.
 $failAt = (string) getenv('WGE_TEST_SWITCH_FAIL');
-$switcher = new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages, $stoppedPages, $topPage, $env);
+$switcher = new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages, $stoppedPages, $topPage, $env, ((string) getenv('WGE_TEST_SWITCH_IO')) ?: null);
 // An edition's settings, theme and types, and taking one off, for the front (editions.md §4, §6, §8.1).
 $admin = new EditionAdmin($editions, $openEdition, static fn (string $dir): PDO => $dir === $data ? $db : $openDatabase($dir), $packages . '/source', $env, $previewDir, $testHook, $topPage);
 // Made as a copy of another (editions.md §8): its pages, parts, things, design and pictures.

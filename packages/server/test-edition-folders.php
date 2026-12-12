@@ -847,6 +847,42 @@ check($code === 1 && ($r['reason'] ?? null) === 'folders-failed' && ($r['recover
 check($snapshot($root) === $withBig && $state() === $stateBefore && glob($data . '/switch-removed/*') === [], 'the site as it was, byte for byte; nothing kept aside is left');
 file_put_contents($root . '/sitemap.xml', $sitemapBytes);
 check($snapshot($root) === $rootBefore, 'the site as it was');
+// WGE_DATA on another file system than the site (no hard link from one to the other): the bytes
+// taken off the root are copied aside and back, all put back.
+$roomForBackups();
+[$code, $r, $err] = $run(['--edition-folders', '--folder', '2025'], ['WGE_TEST_SWITCH_FAIL' => 'live', 'WGE_TEST_SWITCH_IO' => 'link']);
+check($code === 1 && ($r['reason'] ?? null) === 'folders-failed' && ($r['recovered'] ?? null) === true, 'kept aside on another file system, made to fail: all put back: ' . $err . json_encode($r['errors'] ?? null));
+check($snapshot($root) === $rootBefore && $state() === $stateBefore && glob($data . '/switch-removed/*') === [] && !file_exists($root . '/2025'), 'the site as it was, byte for byte; nothing kept aside is left; no folder');
+// The disk full while the root's files are kept aside on another file system (the third copy half
+// written): the half copy is never left; putting back, the first copy fails too, the others go on;
+// the folder taken away makes room, and the one that failed is put back then.
+$roomForBackups();
+[$code, $r, $err] = $run(['--edition-folders', '--folder', '2025'], ['WGE_TEST_SWITCH_IO' => 'link,copy:3,copy:4']);
+check($code === 1 && ($r['reason'] ?? null) === 'folders-failed' && ($r['recovered'] ?? null) === true, 'the disk full while kept aside and while put back: all put back: ' . $err . json_encode($r, JSON_UNESCAPED_UNICODE));
+check($snapshot($root) === $rootBefore, 'and the site as it was, byte for byte: ' . json_encode(array_keys(array_diff_assoc($snapshot($root), $rootBefore) + array_diff_assoc($rootBefore, $snapshot($root)))));
+check($state() === $stateBefore && glob($data . '/switch-removed/*') === [] && !file_exists($root . '/2025'), 'no switch recorded, nothing kept aside left, no folder');
+// The one that failed cannot be put back even then: the others are back, nothing half written at the
+// root, its bytes whole where they were kept (nothing else there), the folder gone; it says so.
+$roomForBackups();
+[$code, $r, $err] = $run(['--edition-folders', '--folder', '2025'], ['WGE_TEST_SWITCH_IO' => 'link,copy:3,copy:4,copy:6']);
+check($code === 1 && ($r['reason'] ?? null) === 'folders-failed' && ($r['recovered'] ?? null) === false && count($r['errors'] ?? []) === 1 && str_contains((string) ($r['errors'][0] ?? ''), 'switch-removed/'), 'one that cannot be put back: it says so, one error: ' . $err . json_encode($r, JSON_UNESCAPED_UNICODE));
+$now = $snapshot($root);
+$missing = array_diff_key($rootBefore, $now);
+$kept = glob($data . '/switch-removed/*') ?: [];
+$keptFiles = count($kept) === 1 ? $snapshot($kept[0]) : [];
+check(count($missing) === 1 && array_diff_key($now, $rootBefore) === [] && array_diff_assoc(array_intersect_key($now, $rootBefore), $rootBefore) === [], 'the root: that one missing, nothing half written, the others as they were: ' . json_encode([array_keys($missing), array_keys(array_diff_assoc($now, $rootBefore))]));
+check($keptFiles !== [] && $keptFiles === $missing, 'its bytes whole where they were kept, no half copy there: ' . json_encode([array_keys($keptFiles), array_keys($missing)]));
+check($state() === $stateBefore && !file_exists($root . '/2025'), 'no switch recorded, the folder gone (the pictures were never taken off the root)');
+foreach (array_keys($missing) as $path) {
+    is_dir(dirname($root . '/' . $path)) || mkdir(dirname($root . '/' . $path), 0775, true);
+    foreach ($kept as $dir) {
+        is_file($dir . '/' . $path) && !is_file($root . '/' . $path) && copy($dir . '/' . $path, $root . '/' . $path);
+    }
+}
+foreach ($kept as $dir) {
+    $rm($dir);
+}
+check($snapshot($root) === $rootBefore && glob($data . '/switch-removed/*') === [], 'the site as it was, once put back by hand');
 
 // ------------------------------------------------- the move (by the front: the guard of the lock lets it through)
 

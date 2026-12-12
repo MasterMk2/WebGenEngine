@@ -56,8 +56,17 @@ final class EditionSwitch
         private readonly ?TopPage $top = null,
         /** The environment, by name: the first edition's settings (for the page at the top, §14.6) */
         private readonly ?\Closure $env = null,
+        /**
+         * For the tests only (WGE_TEST_SWITCH_IO): the moves and copies of files made to fail, as a disk
+         * that is full or another file system would, by a list of "link" (every hard link refused) and
+         * "copy:<k>" (the k-th copy writes half the file, then fails).
+         */
+        private readonly ?string $failIo = null,
     ) {
     }
+
+    /** How many times each of the tests' failures of failIo was come to, by its name. */
+    private array $ioCount = [];
 
     // ------------------------------------------------------------ the look first
 
@@ -1221,7 +1230,8 @@ final class EditionSwitch
             $this->failAt('archive');
 
             // 3. Its files off the root (their bytes kept in switch-removed/<n>/, to be put back), its
-            // blog's, and the files retired.
+            // blog's, and the files retired: each moved there (no room needed where WGE_DATA is on the
+            // site's file system; copied and checked where it is not, §14.14).
             $done['root'] = true;
             $done['removed'] = [];
             $this->setAside($plan['removedStore']);
@@ -1232,13 +1242,13 @@ final class EditionSwitch
                 if (isset($left[$path]) || !is_file($file) || is_link($file) || isset($done['removed'][$path]) || $this->isStubAt($path)) {
                     continue;
                 }
-                $done['removed'][$path] = $this->keep($file, $plan['removedStore'] . '/' . $path, $path);
+                $done['removed'][$path] = $this->move($file, $plan['removedStore'] . '/' . $path, $path);
                 $this->removeFile($root, $path);
             }
             if ($plan['retired'] !== []) {
                 $this->setAside($plan['store']);
                 foreach ($plan['retired'] as $path) {
-                    $sha = $this->keep($root . '/' . $path, $plan['store'] . '/' . $path, $path);
+                    $sha = $this->move($root . '/' . $path, $plan['store'] . '/' . $path, $path);
                     $this->removeFile($root, $path);
                     $done['retired'][$path] = $sha;
                     $record['retired'][$path] = $sha;
@@ -1334,8 +1344,10 @@ final class EditionSwitch
      * After a failed move to folders (editions.md §14.14): the root's pictures back from the folder
      * before the folder goes (it was made by the move), the page at the top and the pages put taken
      * off and those before put back, the live one's files back at the root byte for byte, the files
-     * retired back, and its ledger as it was. The tables are written only at the end: not touched.
-     * Returns what could not be put back.
+     * retired back, and its ledger as it was. Each file is moved back (no room needed on one file
+     * system); one that cannot be does not stop the others, and those that could not be are tried
+     * again once the folder is gone (the room it held: a disk that was full). The tables are written
+     * only at the end: not touched. Returns what could not be put back.
      *
      * @return list<string>
      */
@@ -1351,20 +1363,34 @@ final class EditionSwitch
                 return false;
             }
         };
+        // The files of $files (each one's SHA-256 by its path) moved back from $from to $to, where
+        // nothing is there; one that fails does not stop the others. Returns why each not back is not.
+        $back = function (string $from, string $to, array $files): array {
+            $failed = [];
+            foreach ($files as $path => $sha) {
+                $path = (string) $path;
+                $file = $to . '/' . $path;
+                try {
+                    if (!file_exists($file) && !is_link($file)) {
+                        $this->move($from . '/' . $path, $file, $path);
+                    }
+                    if (!is_file($file) || hash_file('sha256', $file) !== $sha) {
+                        throw new \RuntimeException('another file is there');
+                    }
+                } catch (\Throwable $e) {
+                    $failed[$path] = $e->getMessage();
+                }
+            }
+            return $failed;
+        };
         $root = $this->siteDir;
         $dir = $root . '/' . $plan['folder'];
         // The pictures first: the folder has the only copy of those taken off the root.
-        $pictures = $try('the pictures back at the root', function () use ($done, $root, $dir): void {
-            foreach ($done['rootMedia'] ?? [] as $name => $sha) {
-                $file = $root . '/media/' . $name;
-                if (!file_exists($file) && !is_link($file)) {
-                    $this->keep($dir . '/media/' . $name, $file, 'media/' . $name);
-                }
-                if (!is_file($file) || hash_file('sha256', $file) !== $sha) {
-                    throw new \RuntimeException('media/' . $name . ' is not back at the root');
-                }
-            }
-        });
+        $notBack = $back($dir . '/media', $root . '/media', $done['rootMedia'] ?? []);
+        foreach ($notBack as $name => $why) {
+            $errors[] = 'the pictures back at the root: media/' . $name . ' is not back at the root (' . $why . ')';
+        }
+        $pictures = $notBack === [];
         if (isset($done['top']) && $this->top !== null) {
             $try('the page at the top', function () use ($done, $plan, $root): void {
                 $index = $root . '/' . TopPage::PATH;
@@ -1383,46 +1409,37 @@ final class EditionSwitch
                 }
             });
         }
-        if ($done['root'] ?? false) {
-            $try('the live site', function () use ($done, $plan, $root): void {
-                foreach ($done['removed'] ?? [] as $path => $sha) {
-                    $file = $root . '/' . $path;
-                    if (!file_exists($file) && !is_link($file)) {
-                        $this->keep($plan['removedStore'] . '/' . $path, $file, (string) $path);
-                    }
-                    if (!is_file($file) || hash_file('sha256', $file) !== $sha) {
-                        throw new \RuntimeException($path . ' is not back at the root; its bytes are kept in switch-removed/');
-                    }
-                }
-                if ($done['removedStore'] ?? false) {
-                    self::removeTree($plan['removedStore']);
-                }
-            });
-            if ($plan['movedBefore'] !== null) {
-                $try('the pages put before', fn () => $this->moved->restore($plan['movedBefore'], $root));
-            }
+        $removed = ($done['root'] ?? false) ? ($done['removed'] ?? []) : [];
+        $retired = $done['retired'] ?? [];
+        $removedNot = $back($plan['removedStore'], $root, $removed);
+        if (($done['root'] ?? false) && $plan['movedBefore'] !== null) {
+            $try('the pages put before', fn () => $this->moved->restore($plan['movedBefore'], $root));
         }
-        if (($done['retired'] ?? []) !== []) {
-            $try('the files retired', function () use ($done, $plan, $root): void {
-                foreach ($done['retired'] as $path => $sha) {
-                    $file = $root . '/' . $path;
-                    if (!file_exists($file) && !is_link($file)) {
-                        $this->keep($plan['store'] . '/' . $path, $file, (string) $path);
-                    }
-                    if (!is_file($file) || hash_file('sha256', $file) !== $sha) {
-                        throw new \RuntimeException($path . ' is not back at the root; its bytes are kept in switch-retired/');
-                    }
-                }
-                self::removeTree($plan['store']);
-            });
-        }
+        $retiredNot = $back($plan['store'], $root, $retired);
         if ($done['folder'] ?? false) {
             $try("the live one's ledger", fn () => $this->setLedger($plan['a']['db'], $plan['ledger']));
             if ($pictures) {
                 $try('the folder', fn () => self::removeTree($dir));
+                // Room for those not put back (all WGE wrote in the folder, written again the next time).
+                if ($removedNot !== [] || $retiredNot !== []) {
+                    $removedNot = $back($plan['removedStore'], $root, array_intersect_key($removed, $removedNot));
+                    $retiredNot = $back($plan['store'], $root, array_intersect_key($retired, $retiredNot));
+                }
             } else {
                 $errors[] = 'the folder ' . $plan['folder'] . '/ is left: the pictures are not all back at the root';
             }
+        }
+        foreach ($removedNot as $path => $why) {
+            $errors[] = 'the live site: ' . $path . ' is not back at the root (' . $why . '); its bytes are kept in switch-removed/';
+        }
+        if (($done['removedStore'] ?? false) && $removedNot === []) {
+            $try('the live site', fn () => self::removeTree($plan['removedStore']));
+        }
+        foreach ($retiredNot as $path => $why) {
+            $errors[] = 'the files retired: ' . $path . ' is not back at the root (' . $why . '); its bytes are kept in switch-retired/';
+        }
+        if ($retired !== [] && $retiredNot === []) {
+            $try('the files retired', fn () => self::removeTree($plan['store']));
         }
         return $errors;
     }
@@ -1636,8 +1653,9 @@ final class EditionSwitch
         $root = $this->siteDir;
         $dir = $root . '/' . $folder;
         $folderBack = true;
+        $folderAgain = null;
         if ($done['archive'] ?? false) {
-            $folderBack = $try('the folder', function () use ($a, $live, $folder, $before, $last, $root, $dir, $store): void {
+            $writeFolder = function () use ($a, $live, $folder, $before, $last, $root, $dir, $store): void {
                 $this->copyMedia($root, $dir);
                 foreach (array_keys(is_array($last['record']['copied'] ?? null) ? $last['record']['copied'] : []) as $path) {
                     if (!is_string($path) || file_exists($dir . '/' . $path)) {
@@ -1655,7 +1673,15 @@ final class EditionSwitch
                     throw new \RuntimeException($there);
                 }
                 $there['api']->rebuildSite();
-            });
+            };
+            try {
+                $writeFolder();
+            } catch (\Throwable $e) {
+                // Tried again once the root's files are off it (the room they held: a disk that was full).
+                error_log('wge: the folder ' . $folder . '/ not written again, to be tried again: ' . $e->getMessage());
+                $folderBack = false;
+                $folderAgain = $writeFolder;
+            }
         }
         if ($done['root'] ?? false) {
             $try('the root', function () use ($a, $before, $blogPaths, $root, $last): void {
@@ -1687,6 +1713,12 @@ final class EditionSwitch
             if ($before['top'] !== null) {
                 $try('the page at the top', fn () => $this->top->restore($before['top'], $root));
             }
+        }
+        if ($folderAgain !== null) {
+            $folderBack = $try('the folder', function () use ($folderAgain, $a, $before): void {
+                $folderAgain();
+                $this->setLedger($a['db'], $before['ledger']);
+            });
         }
         // The pictures copied to the root go, where the folder has them byte for byte.
         if ($folderBack && ($done['rootMedia'] ?? []) !== []) {
@@ -1985,7 +2017,7 @@ final class EditionSwitch
             $try('the page at the top', fn () => $this->top->restore($plan['topBefore'], $root, [$done['top']]));
         }
         if ($done['folder'] ?? false) {
-            $try('the prepared one', function () use ($to, $b, $plan, $done): void {
+            $prepare = function () use ($to, $b, $plan, $done): void {
                 $this->setLedger($b['db'], $plan['ledger']);
                 if ($done['preview'] ?? false) {
                     $prepared = ($this->open)($to);
@@ -1995,8 +2027,19 @@ final class EditionSwitch
                     $prepared['api']->rebuildSite();
                     $this->pruneBlog($prepared['siteDir'], $prepared['api'], $prepared['db']);
                 }
-            });
+            };
+            $again = false;
+            try {
+                $prepare();
+            } catch (\Throwable $e) {
+                // Tried again once the new folder is gone (the room it held: a disk that was full).
+                error_log('wge: ' . $to['id'] . ' not prepared again, to be tried again: ' . $e->getMessage());
+                $again = true;
+            }
             $try('the new folder', fn () => self::removeTree($root . '/' . $plan['folder']));
+            if ($again) {
+                $try('the prepared one', $prepare);
+            }
         }
         return $errors;
     }
@@ -2969,10 +3012,64 @@ final class EditionSwitch
             mkdir(dirname($to), 0775, true);
         }
         $sha = (string) hash_file('sha256', $from);
-        if (!copy($from, $to) || hash_file('sha256', $to) !== $sha) {
+        if (!$this->copyFile($from, $to) || hash_file('sha256', $to) !== $sha) {
+            // What was written of it (a disk that is full, say) is never left: neither kept nor shown.
+            if (is_file($to) || is_link($to)) {
+                @unlink($to);
+            }
             throw new \RuntimeException('cannot copy ' . $path);
         }
         return $sha;
+    }
+
+    /**
+     * Moves one file to $to (never over one there), its SHA-256 returned (§14.14): a hard link and the
+     * old name taken off where both are on one file system (no room needed, no byte copied), else
+     * copied and checked (keep) and then taken off. Not PHP's rename(), which copies between file
+     * systems unchecked.
+     */
+    private function move(string $from, string $to, string $path): string
+    {
+        if (!is_file($from) || is_link($from)) {
+            throw new \RuntimeException($path . ' is not there to move');
+        }
+        if (file_exists($to) || is_link($to)) {
+            throw new \RuntimeException($path . ' is there already');
+        }
+        if (!is_dir(dirname($to))) {
+            mkdir(dirname($to), 0775, true);
+        }
+        $sha = (string) hash_file('sha256', $from);
+        if ($this->ioFails('link') || !@link($from, $to)) {
+            $sha = $this->keep($from, $to, $path);
+        }
+        if (!@unlink($from)) {
+            @unlink($to);
+            throw new \RuntimeException('cannot take ' . $path . ' off where it was');
+        }
+        return $sha;
+    }
+
+    /** copy(); for the tests, made to fail as a full disk does (half of it written) where failIo says. */
+    private function copyFile(string $from, string $to): bool
+    {
+        if ($this->ioFails('copy')) {
+            $bytes = (string) file_get_contents($from);
+            file_put_contents($to, substr($bytes, 0, intdiv(strlen($bytes), 2)));
+            return false;
+        }
+        return copy($from, $to);
+    }
+
+    /** For the tests only: whether failIo makes this one of $what fail (counted from 1, by $what). */
+    private function ioFails(string $what): bool
+    {
+        if ($this->failIo === null) {
+            return false;
+        }
+        $k = $this->ioCount[$what] = ($this->ioCount[$what] ?? 0) + 1;
+        $list = array_map('trim', explode(',', $this->failIo));
+        return in_array($what, $list, true) || in_array($what . ':' . $k, $list, true);
     }
 
     /** A folder left by a switch that failed and could not put everything back: renamed, never removed. */
