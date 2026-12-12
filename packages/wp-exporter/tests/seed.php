@@ -9,8 +9,9 @@
  * posts, and ACF's own post type (product) and taxonomy (product_cat) with a group of the free version's
  * kinds on it and two items with their values (WGE's import is tried with them: wge-import.sh).
  *
- * Run with WP-CLI: wp eval-file seed.php <editor's password> <exporter's password> [more posts]
- * Prints the ids made, as JSON.
+ * Run with WP-CLI: wp eval-file seed.php <editor's password> <exporter's password> [more posts] [bases]
+ * Prints the ids made, as JSON. "bases" (run-wp.sh's WGE_TEST_BASES=1): the categories at /topics/ and the
+ * tags at /label/, as the permalink screen sets them (docs/design/redirects.md §2.2).
  *
  * @package WGE_Exporter
  */
@@ -25,6 +26,12 @@ $wge_block = static function ( $text ) {
 
 global $wp_rewrite;
 $wp_rewrite->set_permalink_structure( '/%year%/%monthnum%/%postname%/' );
+if ( 'bases' === ( $wge_args[3] ?? '' ) ) {
+	// As the permalink screen saves them (wp-admin/options-permalink.php: a leading "/").
+	$wp_rewrite->set_category_base( '/topics' );
+	$wp_rewrite->set_tag_base( '/label' );
+	$wge_out['bases'] = array( 'category' => '/topics/', 'tag' => '/label/' );
+}
 update_option( 'blogdescription', '町の小さなお店です' );
 update_option( 'timezone_string', 'Asia/Tokyo' );
 update_option( 'posts_per_page', 6 );

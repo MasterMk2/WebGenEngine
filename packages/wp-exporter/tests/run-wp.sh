@@ -34,6 +34,10 @@
 # its containers. wge: only the export WGE's import is tried with (e2e.py --phase wge, then wge-import.sh
 # on its out/export.zip), with the requests' times and memory (the large site's, with more posts).
 #
+# WGE_TEST_BASES=1: the seed sets the categories' and the tags' bases (/topics/, /label/) as WordPress's
+# permalink screen does; links.json then says them, and WGE's import keeps the terms' old addresses there
+# (wge-import.sh checks it: docs/design/redirects.md §2.2).
+#
 # What it needs, fetched beforehand (never into Git): the Docker images wordpress:php8.3-apache,
 # wordpress:cli (only its WP-CLI is used), php:7.4, mariadb:11, php:8.3-apache; and, unpacked under
 # packages/server/data/wp-exporter-downloads/<name>/x/: WordPress 6.0 and the three plugins from
@@ -52,6 +56,8 @@
 set -eu
 MODE="${1:-latest}"
 MORE="${2:-0}"
+BASES=
+[ "${WGE_TEST_BASES:-}" != 1 ] || BASES=bases
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 DL="$ROOT/packages/server/data/wp-exporter-downloads"
@@ -184,11 +190,13 @@ else
 	fi
 	docker run -d --name "$WP" --network "$NET" -p "127.0.0.1:$PORT:80" --pull never -e PHP_CLI_SERVER_WORKERS=4 -e WGE_OPC="$OPC" \
 		-v "$DL/wordpress-6.0/x/wordpress:/src:ro" "$@" "$IMG74" \
-		sh -c 'mkdir -p /var/www/html && cp -r /src/. /var/www/html/ && exec php -d memory_limit=128M -d max_execution_time=30 $WGE_OPC -S 0.0.0.0:80 -t /var/www/html /opt/tests/router.php' >/dev/null
+		sh -c 'mkdir -p /var/www/html && cp -r /src/. /var/www/html/ && touch /var/tmp/wge-wordpress-copied && exec php -d memory_limit=128M -d max_execution_time=30 $WGE_OPC -S 0.0.0.0:80 -t /var/www/html /opt/tests/router.php' >/dev/null
 	wpc() { docker exec "$WP" php -d memory_limit=512M /opt/wp-cli.phar --allow-root --path=/var/www/html "$@"; }
-	# (The copy from Windows' disk took 54 s once with the Docker shared by others: up to 3 minutes.)
+	# (The copy from Windows' disk took 54 s once with the Docker shared by others: up to 3 minutes.) Its end
+	# is the mark made after it, outside the site's folder: wp-settings.php alone may be there before the
+	# rest of WordPress is (the copy's order is the disk's), and WP-CLI then stops (B13's run).
 	i=0
-	until docker exec "$WP" test -e /var/www/html/wp-settings.php; do
+	until docker exec "$WP" test -e /var/tmp/wge-wordpress-copied; do
 		i=$((i + 1))
 		[ "$i" -gt 180 ] && { echo "WordPress 6.0 was not copied"; exit 1; }
 		sleep 1
@@ -214,7 +222,9 @@ if [ -n "$PLUGINS" ]; then
 	wpc plugin activate wordpress-seo contact-form-7 advanced-custom-fields >/dev/null
 	echo "plugins: $(wpc plugin list --status=active --fields=name,version --format=csv | grep -v '^name,' | tr '\n' ' ')"
 fi
-wpc eval-file /opt/tests/seed.php "$EPW" "$XPW" "$MORE" > "$DATA/seed.json"
+wpc eval-file /opt/tests/seed.php "$EPW" "$XPW" "$MORE" $BASES > "$DATA/seed.json"
+# (Bases set in the seed's request are WordPress's from the next one: its rules made again there.)
+[ -z "$BASES" ] || wpc rewrite flush >/dev/null
 [ "$MORE" -eq 0 ] && wpc option update wge_test_chunk_items 4 >/dev/null
 echo "seeded: $(cat "$DATA/seed.json")"
 BASE=$(wpc eval 'echo untrailingslashit( get_temp_dir() );')

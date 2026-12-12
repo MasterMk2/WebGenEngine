@@ -394,6 +394,25 @@ test('site.json: the post types registered (wp-plugin-data.md §10.1), and an ex
   assert.ok(refused((t) => { t[0] = 'product'; }));
 });
 
+test('links.json: where the categories\' and tags\' addresses start (redirects.md §2.2), and an export of an older plugin without it', () => {
+  const terms = { category: '/topics/', tag: '/%E8%A9%B1%E9%A1%8C/' };
+  const ok = checkExport(withJson('content/links.json', (l) => { l.terms = terms; }));
+  assert.deepEqual(ok.refused, []);
+  assert.deepEqual(ok.links.terms, terms);
+  assert.equal(checkExport(sample()).links.terms, undefined, 'the sample has none: read as before');
+  // A site without pretty addresses (null), one of the two said, an empty object, "index.php/" and a front.
+  for (const t of [{ category: null, tag: null }, { tag: '/label/' }, {}, { category: '/index.php/category/', tag: '/archives/tag/' }]) {
+    assert.deepEqual(checkExport(withJson('content/links.json', (l) => { l.terms = t; })).refused, [], JSON.stringify(t));
+  }
+  const refused = (change) => refusedOf(checkExport(withJson('content/links.json', (l) => { l.terms = { ...terms }; change(l.terms); })), 'content/links.json');
+  // What the plugin never writes: not a path from the home address as a list's (homePath).
+  for (const base of ['topics/', '//evil.example.com/', '/a//b/', '/../', '/%2e%2e/', '/topics', '/a b/', '/a%20b/', '/a%25b/', '/%E3%81/', '/.htaccess/', 'javascript:alert(1)', '/', '', 1, ['/x/']]) {
+    assert.match(refused((t) => { t.category = base; })?.why ?? '', /terms\.category/, `category ${String(base)}`);
+  }
+  assert.match(refused((t) => { t.tag = '/x?y/'; })?.why ?? '', /terms\.tag/);
+  assert.ok(refusedOf(checkExport(withJson('content/links.json', (l) => { l.terms = '/topics/'; })), 'content/links.json'));
+});
+
 // ------------------------------------------------------------ a measured page
 
 const box = () => json(sample(), 'pages/front-1280.json');
