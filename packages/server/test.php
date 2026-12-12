@@ -2736,7 +2736,8 @@ $themeWith = array_replace_recursive(json_decode((string) file_get_contents(__DI
 $css = Renderer::fromFiles(__DIR__ . '/../source', $themeWith)->stylesheet();
 check(str_contains($css, "  --wge-color-border: #cfd4da;\n") && str_contains($css, "  --wge-line-height: 1.75;\n") && str_contains($css, "  --wge-logo-md: 7rem;\n") && str_contains($css, '.wge-surface-card { box-shadow: none; }') && !str_contains($css, '/* @decor ') && !str_contains($css, 'h2.wge-heading:not('), 'a theme with optional tokens writes them, and keeps only the looks it chooses');
 $cssDefault = Renderer::fromFiles(__DIR__ . '/../source')->stylesheet();
-check(!str_contains($cssDefault, '--wge-color-border:') && !str_contains($cssDefault, 'box-shadow: none') && !str_contains($cssDefault, '/* @decor '), 'the default theme writes none of them');
+// (The look shadow=none's own rule: an open menu that flows in its header has box-shadow: none of its own, #269.)
+check(!str_contains($cssDefault, '--wge-color-border:') && !str_contains($cssDefault, '.wge-surface-card { box-shadow: none; }') && !str_contains($cssDefault, '/* @decor '), 'the default theme writes none of them');
 
 // ------------------------------------------------------- part 18: a table on a narrow screen (rendering.md §7.12, data.md §9.12)
 
