@@ -35,6 +35,12 @@ final class Security
     /** While checks begun are not completed, cron tries again once in this long (§13.1). */
     public const CHECK_RETRY_MS = 3_600_000;
     /**
+     * Cron's check ends unfinished past this long (§13.1; the review of #271, information 1): PHP from
+     * the command line has no time limit, and a check that never ended held cron's lock, so that every
+     * run after it did nothing. Under the five minutes between runs, so that the next one runs.
+     */
+    public const CHECK_LIMIT_MS = 180_000;
+    /**
      * The look that the published site's folder refuses scripts (§3.2): how long its two files may
      * stay before the next report or cron's step takes them away (the screen takes them away at once),
      * the note of their name in the data folder, and the picture (a GIF of one dot) both answer.
@@ -73,6 +79,8 @@ final class Security
         ?\Closure $now = null,
         /** The database, for the cron runs that never finished; null does not look */
         private readonly ?\PDO $db = null,
+        /** How long cron's check may take (CHECK_LIMIT_MS; shorter in the tests) */
+        private readonly int $checkLimitMs = self::CHECK_LIMIT_MS,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -195,8 +203,15 @@ final class Security
             if ($this->integrity === null || $this->integrity->checkedWithin(self::CRON_EVERY_MS) || $this->integrity->triedWithin(self::CHECK_RETRY_MS)) {
                 return [];
             }
-            $checked = $this->integrity->check('cron');
-            return $checked['state'] === 'none' ? [] : ['integrity' => ['findings' => count($checked['findings'])]];
+            // With a time limit: past it, the check ends with its try left marked, and this run goes on
+            // (the e-mail, the updates); the next try is an hour on, and two days without a check
+            // completed are told of (§13.1).
+            $checked = $this->integrity->check('cron', $this->checkLimitMs);
+            return match ($checked['state']) {
+                'none' => [],
+                'unfinished' => ['integrity' => ['unfinished' => $checked['reason']]],
+                default => ['integrity' => ['findings' => count($checked['findings'])]],
+            };
         } catch (\Throwable $e) {
             // A database server's error by its number alone in cron's report (Db::errorShown: its words name the user and the host).
             return ['integrity' => ['error' => Db::errorShown($e)]];

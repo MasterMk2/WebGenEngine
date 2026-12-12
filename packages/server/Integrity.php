@@ -17,6 +17,11 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
+/** A check past its time limit (Integrity::check's $limitMs): caught there, never thrown out of it. */
+final class IntegrityLate extends \RuntimeException
+{
+}
+
 final class Integrity
 {
     /** The list, in the WebGenEngine folder. */
@@ -136,6 +141,8 @@ final class Integrity
     private array $unreadable = [];
     /** @var array<string, int> findings given so far in this check, by place */
     private array $told = [];
+    /** When this check must end by (hrtime, nanoseconds), or null: no limit (check()'s $limitMs). */
+    private ?int $deadline = null;
     /** Whether aboveNow() passed over folders above that PHP may not look at (open_basedir) */
     private bool $aboveUnseen = false;
 
@@ -193,6 +200,7 @@ final class Integrity
     public static function listFor(string $home, string $public, ?int $at = null): array
     {
         $files = [];
+        $sizes = [];
         $stack = [''];
         while ($stack !== []) {
             $folder = array_pop($stack);
@@ -204,17 +212,23 @@ final class Integrity
                 if (is_dir($home . '/' . $rel)) {
                     $stack[] = $rel;
                 } elseif ($rel !== self::LIST_FILE && !in_array($rel, self::OPERATOR, true)) {
-                    $files[$rel] = (string) hash_file('sha256', $home . '/' . $rel);
+                    $bytes = (string) file_get_contents($home . '/' . $rel);
+                    $files[$rel] = hash('sha256', $bytes);
+                    // Its size, and its line ends (what CRLF adds): a file of another size is changed,
+                    // told without reading it (security-status.md §4.1; the review of #271, information 3).
+                    $sizes[$rel] = ['bytes' => strlen($bytes), 'lf' => substr_count($bytes, "\n")];
                 }
             }
         }
         ksort($files, SORT_STRING);
+        ksort($sizes, SORT_STRING);
         return [
             'wge' => 'checksums',
             'v' => 1,
             'algorithm' => 'sha256',
             'made' => gmdate('Y-m-d\TH:i:s\Z', $at ?? time()),
             'home' => $files,
+            'sizes' => $sizes,
             'public' => [
                 '.htaccess' => ['sha256' => hash('sha256', (string) self::block((string) file_get_contents($public . '/.htaccess'))), 'compare' => 'block'],
                 'index.php' => ['sha256' => hash('sha256', self::homeLine((string) file_get_contents($public . '/index.php'))), 'compare' => 'home-line'],
@@ -654,10 +668,26 @@ final class Integrity
     /**
      * A check now, kept as the last one ($by says where it came from: "screen", "summary", "cron").
      * "none" when there is no list and none was ever checked with: then nothing is written.
+     * "unfinished" when it was not through the files within $limitMs (cron's, from the command line,
+     * where PHP has no time limit of its own: the review of #271, information 1): nothing is written
+     * then, and its try is left marked, as a check ended any other way leaves it (§13.1).
      *
      * @return array<string, mixed>
      */
-    public function check(string $by): array
+    public function check(string $by, ?int $limitMs = null): array
+    {
+        $this->deadline = $limitMs === null ? null : hrtime(true) + $limitMs * 1_000_000;
+        try {
+            return $this->checkNow($by);
+        } catch (IntegrityLate) {
+            return ['state' => 'unfinished', 'reason' => 'time'];
+        } finally {
+            $this->deadline = null;
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private function checkNow(string $by): array
     {
         $before = $this->latest();
         $listFile = $this->listFile();
@@ -803,7 +833,7 @@ final class Integrity
             }
         }
         // Every program folder of the WebGenEngine folder, each by its own list (updates.md §7).
-        [$homeList, $listsBroken, $listsTaken] = $this->homeList($list);
+        [$homeList, $listsBroken, $listsTaken, $homeSizes] = $this->homeList($list);
         foreach ($listsBroken as [$rel, $what]) {
             $this->add($findings, $this->finding('home', $rel, 'list-broken', $what));
         }
@@ -890,7 +920,7 @@ final class Integrity
         // The WebGenEngine folder: every file listed, compared; any other file is a stranger.
         foreach ($homeList as $rel => $sha) {
             $known++;
-            $state = $this->compare($this->home . '/' . $rel, $sha, 'file');
+            $state = $this->compare($this->home . '/' . $rel, $sha, 'file', $homeSizes[$rel] ?? null);
             if ($state !== 'same') {
                 $this->add($findings, $this->finding('home', $rel, $state));
             }
@@ -1780,7 +1810,21 @@ final class Integrity
                 return null;
             }
         }
-        return $list + ['made' => null];
+        // The files' sizes (2026-12-12): optional, so that a list made before them is read as it was
+        // (and an older WebGenEngine reads a newer list, an update's package's: it passes over them).
+        // When there, each of a file listed, its bytes and line ends whole numbers.
+        if (array_key_exists('sizes', $list)) {
+            if (!is_array($list['sizes']) || ($list['sizes'] !== [] && array_is_list($list['sizes']))) {
+                return null;
+            }
+            foreach ($list['sizes'] as $rel => $size) {
+                if (!is_string($rel) || !isset($list['home'][$rel]) || !is_array($size) || array_keys($size) !== ['bytes', 'lf']
+                    || !is_int($size['bytes']) || !is_int($size['lf']) || $size['bytes'] < 0 || $size['lf'] < 0 || $size['lf'] > $size['bytes']) {
+                    return null;
+                }
+            }
+        }
+        return $list + ['made' => null, 'sizes' => []];
     }
 
     /** A .htaccess or another small file of words, read as the check reads them (readSmall), or null. */
@@ -1814,19 +1858,22 @@ final class Integrity
      * that names that list (else anyone could put a folder there with a list that names their own
      * files); last the folder as made's own checksums.json. That list is never signed, so it vouches
      * for nothing under versions/ (its lines there are not taken: the security review of 2026-12-11,
-     * updates.md §13.1). A list not taken is said so, and the folder's files are strangers.
+     * updates.md §13.1). A list not taken is said so, and the folder's files are strangers. Last, each
+     * file's size as the list that names it has it (null where that list has none: one made before them).
      *
-     * @return array{0: array<string, string>, 1: list<array{0: string, 1: string|null}>, 2: array<string, array<string, mixed>>}
+     * @return array{0: array<string, string>, 1: list<array{0: string, 1: string|null}>, 2: array<string, array<string, mixed>>, 3: array<string, array{bytes: int, lf: int}|null>}
      */
     private function homeList(array $list): array
     {
         $prefix = $this->programPrefix();
         $files = [];
+        $sizes = [];
         foreach ($list['home'] as $rel => $sha) {
             if ($prefix === '' && self::underVersions($rel)) {
                 continue;
             }
             $files[$prefix . $rel] = $sha;
+            $sizes[$prefix . $rel] = $list['sizes'][$rel] ?? null;
         }
         $lists = [$prefix => $list];
         $broken = [];
@@ -1858,13 +1905,14 @@ final class Integrity
             }
             $lists[$rel] = $other;
             foreach ($other['home'] as $path => $sha) {
-                if ($rel === '' && self::underVersions($path)) {
+                if (($rel === '' && self::underVersions($path)) || isset($files[$rel . $path])) {
                     continue;
                 }
-                $files[$rel . $path] ??= $sha;
+                $files[$rel . $path] = $sha;
+                $sizes[$rel . $path] = $other['sizes'][$path] ?? null;
             }
         }
-        return [$files, $broken, $lists];
+        return [$files, $broken, $lists, $sizes];
     }
 
     /** Whether a path of the WebGenEngine folder is under versions/. */
@@ -1958,6 +2006,40 @@ final class Integrity
      * A plain file's bytes, at most $max of them, or null: not there, not a plain file (a link, a
      * folder, a named pipe that would never end), not readable, or bigger.
      */
+    /**
+     * A file's SHA-256, read a part at a time so that a check with a time limit ends on time however
+     * big the file (one of a list made before the sizes; the review of #271, information 1), or false.
+     */
+    private function hashOf(string $file): string|false
+    {
+        $handle = @fopen($file, 'rb');
+        if ($handle === false) {
+            return false;
+        }
+        try {
+            $context = hash_init('sha256');
+            while (!feof($handle)) {
+                $part = fread($handle, 1 << 20);
+                if ($part === false) {
+                    return false;
+                }
+                hash_update($context, $part);
+                $this->inTime();
+            }
+            return hash_final($context);
+        } finally {
+            fclose($handle);
+        }
+    }
+
+    /** Throws IntegrityLate once this check is past its time limit (check()'s $limitMs). */
+    private function inTime(): void
+    {
+        if ($this->deadline !== null && hrtime(true) > $this->deadline) {
+            throw new IntegrityLate();
+        }
+    }
+
     private static function readSmall(string $file, int $max): ?string
     {
         if (is_link($file) || !is_file($file) || !is_readable($file) || filesize($file) > $max) {
@@ -1967,8 +2049,16 @@ final class Integrity
         return is_string($text) && strlen($text) <= $max ? $text : null;
     }
 
-    /** "same", "changed", "missing", "link" or "unreadable", by the rule: the whole file, its block, or index.php without its home line. */
-    private function compare(string $file, string $sha, string $rule): string
+    /**
+     * "same", "changed", "missing", "link" or "unreadable", by the rule: the whole file, its block, or
+     * index.php without its home line. A whole file whose size the list has ($size) and that is of
+     * another size is changed, told without reading it: the same file is its bytes, or more by what
+     * CRLF adds to its line ends, never less nor more (the review of #271, information 3: a file made
+     * huge is not read through).
+     *
+     * @param array{bytes: int, lf: int}|null $size
+     */
+    private function compare(string $file, string $sha, string $rule, ?array $size = null): string
     {
         if (is_link($file)) {
             return 'link';
@@ -1983,7 +2073,17 @@ final class Integrity
             return 'unreadable';
         }
         if ($rule === 'file') {
-            $hash = hash_file('sha256', $file);
+            if ($size !== null) {
+                clearstatcache(true, $file);
+                $bytes = @filesize($file);
+                if ($bytes === false) {
+                    return 'unreadable';
+                }
+                if ($bytes < $size['bytes'] || $bytes > $size['bytes'] + $size['lf']) {
+                    return 'changed';
+                }
+            }
+            $hash = $this->hashOf($file);
             if ($hash === false) {
                 return 'unreadable';
             }
@@ -2130,6 +2230,7 @@ final class Integrity
                 if ($isCheap ? --$this->names < 0 : --$this->budget[$scope] < 0) {
                     return $out;
                 }
+                $this->inTime();
                 $rel = $folder === '' ? $name : $folder . '/' . $name;
                 $path = $real . '/' . $rel;
                 if (is_link($path)) {

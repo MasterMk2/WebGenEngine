@@ -939,7 +939,10 @@ $kdb->exec('ALTER TABLE security_notices_kept RENAME TO security_notices');
 // §13.1: the last check three days old, and the day's check does not end (a listed file made huge:
 // sparse, 16 GB); the run killed on its way, as a host would: its try is left marked. The next run
 // does not check again within the hour, and so goes on to its end and tells the admin (the e-mail,
-// Security::tell, comes after the check).
+// Security::tell, comes after the check). The list as made before the files' sizes (a list with them
+// tells a file of another size without reading it: part 16), so that the check reads it through.
+$kitListText = (string) file_get_contents("{$kitHome}/checksums.json");
+file_put_contents("{$kitHome}/checksums.json", Integrity::listJson(array_diff_key(json_decode($kitListText, true), ['sizes' => 1])));
 $bigFile = "{$kitHome}/packages/editor/security-core.mjs";
 $bigKept = (string) file_get_contents($bigFile);
 $big = fopen($bigFile, 'c');
@@ -970,6 +973,7 @@ $turns = $kdb->query("SELECT bad FROM security_notices WHERE topic = 'checks'")-
 check($code === 0 && $out === '' && $err === '' && $row[0] !== null && !isset($report['integrity']) && $kAfter === $kTries && microtime(true) - $began < 60, 'the next run: no check within the hour, so it ends: ' . json_encode([$code, $out, $err, $report]));
 check((int) $turns === 1 && array_key_exists('checks', $report['securityNotices'] ?? []), 'and tells the admin the checks have not completed (cron running, the last check three days old): ' . json_encode([$turns, $report['securityNotices'] ?? null]));
 file_put_contents($bigFile, $bigKept);
+file_put_contents("{$kitHome}/checksums.json", $kitListText);
 unlink("{$kitData}/" . Integrity::TRIES_FILE);
 // The entry by the environment (php -S): no WebGenEngine folder, no list, nothing of it in the record nor the data folder.
 $envData = "{$tmp}/env-data";
@@ -2503,6 +2507,80 @@ $item = $fFilesItem($bSecurity);
 check(($item['level'] ?? null) === 'alert' && ($item['unkept'] ?? null) === 'large', 'the screen says so: ' . json_encode(array_intersect_key($item ?? [], ['level' => 1, 'unkept' => 1])));
 $clock = $bAt + Integrity::FAILING_MS;
 check(($bSecurity->alarms()['checks'] ?? null) === ['bad' => true, 'lastChecked' => $bAt], 'and two days from the last one read back: bad: ' . json_encode($bSecurity->alarms()['checks'] ?? null));
+
+// ------------------------------------------------- part 16: the review of #271's follow-ups (the list's sizes, cron's time limit)
+
+// The list's form: still v 1, each file's size beside its hash (its bytes, and its line ends: what CRLF
+// would add). An older WebGenEngine reads it as it reads any list (it passes over what it does not
+// know; an update reads the package's list with the version running, updates.md §5), and this one
+// reads a list made before the sizes.
+[$sHome, $sPublic, $sData] = $fresh('sizes');
+$sListFile = "{$sHome}/" . Integrity::LIST_FILE;
+$sList = json_decode((string) file_get_contents($sListFile), true);
+$sOwn = "{$sHome}/packages/server/Api.php";
+$sBytes = (string) file_get_contents($sOwn);
+check(($sList['v'] ?? null) === 1 && array_keys($sList['sizes'] ?? []) === array_keys($sList['home']) && ($sList['sizes']['packages/server/Api.php'] ?? null) === ['bytes' => strlen($sBytes), 'lf' => substr_count($sBytes, "\n")],
+    'the list: still v 1, each file\'s size beside its hash: ' . json_encode($sList['sizes']['packages/server/Api.php'] ?? null));
+$sOld = array_diff_key($sList, ['sizes' => 1]);
+check((Integrity::listOf(Integrity::listJson($sOld))['sizes'] ?? null) === [] && Integrity::listOf(Integrity::listJson($sList)) !== null, 'a list made before the sizes is read (with none), and one with them');
+foreach ([
+    'sizes a list' => ['sizes' => [['bytes' => 1, 'lf' => 0]]],
+    'sizes not an object' => ['sizes' => 'x'],
+    'a file not listed' => ['sizes' => ['nowhere.php' => ['bytes' => 1, 'lf' => 0]]],
+    'more line ends than bytes' => ['sizes' => ['packages/server/Api.php' => ['bytes' => 1, 'lf' => 2]]],
+    'below nothing' => ['sizes' => ['packages/server/Api.php' => ['bytes' => -1, 'lf' => 0]]],
+    'not a whole number' => ['sizes' => ['packages/server/Api.php' => ['bytes' => '1', 'lf' => 0]]],
+    'a key more' => ['sizes' => ['packages/server/Api.php' => ['bytes' => 1, 'lf' => 0, 'x' => 1]]],
+] as $why => $bad) {
+    check(Integrity::listOf(Integrity::listJson($bad + $sOld)) === null, "a list whose sizes are wrong is not read (list-broken): {$why}");
+}
+check(Integrity::listOf(Integrity::listJson(['v' => 2] + $sList)) === null, 'a list of another form (v 2) is not read: the sizes keep v 1');
+$sFiles = new Integrity($sHome, $sPublic, $sData, null, $now);
+$sFound = static fn (array $r): array => array_map(static fn (array $f): string => "{$f['scope']}:{$f['path']}:{$f['kind']}", $r['findings'] ?? []);
+$sNew = $sFiles->check('screen');
+file_put_contents($sListFile, Integrity::listJson($sOld));
+$clock += 1000;
+$sWas = $sFiles->check('screen');
+check(($sWas['state'] ?? null) === 'checked' && $sFound($sWas) === $sFound($sNew) && ($sWas['known'] ?? null) === ($sNew['known'] ?? null) && ($sNew['known'] ?? null) === count($sList['home']) + 2,
+    'checked with a list made before the sizes: as with one with them: ' . json_encode([$sFound($sWas), $sFound($sNew)]));
+// A listed file made huge (sparse, 64 GB): changed by its size, told without reading it through.
+file_put_contents($sListFile, Integrity::listJson($sList));
+$sBig = fopen($sOwn, 'c');
+ftruncate($sBig, 64_000_000_000);
+fclose($sBig);
+$began = microtime(true);
+$r = $sFiles->check('screen');
+$took = microtime(true) - $began;
+check(in_array('home:packages/server/Api.php:changed', $sFound($r), true) && $took < 10, sprintf('a listed file of another size: changed, told without reading it (%.1f s): ', $took) . json_encode($sFound($r)));
+// Its line ends turned to CRLF: the same, as before; a byte fewer: changed.
+file_put_contents($sOwn, str_replace("\n", "\r\n", $sBytes));
+$r = $sFiles->check('screen');
+check(!in_array('home:packages/server/Api.php:changed', $sFound($r), true), 'its line ends turned to CRLF (the size the list allows for): the same: ' . json_encode($sFound($r)));
+file_put_contents($sOwn, substr($sBytes, 0, -1));
+$r = $sFiles->check('screen');
+check(in_array('home:packages/server/Api.php:changed', $sFound($r), true), 'a byte fewer: changed');
+// Cron's check past its time limit (information 1): with the list made before the sizes, the huge file
+// is read through; the check ends unfinished at the limit (here a second; Security::CHECK_LIMIT_MS on a
+// server), its try left marked and the last result as it was, and cron's run goes on (its record says so).
+$sLimit = defined(Security::class . '::CHECK_LIMIT_MS') ? constant(Security::class . '::CHECK_LIMIT_MS') : null;
+check(is_int($sLimit) && $sLimit < 5 * 60_000 && $sLimit < Security::RUN_STOPPED_MS, 'cron\'s check ends within the five minutes between runs: ' . json_encode($sLimit));
+file_put_contents($sListFile, Integrity::listJson($sOld));
+$sBig = fopen($sOwn, 'c');
+ftruncate($sBig, 64_000_000_000);
+fclose($sBig);
+$sSecurity = new Security($fAccounts, $fCron, $fBackups, $sFiles, $setup, $now, null, 1_000);
+$sAt = $sFiles->latest()['at'] ?? null;
+$clock += Security::CRON_EVERY_MS;
+$began = microtime(true);
+$r = $sSecurity->cronStep();
+$took = microtime(true) - $began;
+$sMark = json_decode((string) @file_get_contents("{$sData}/" . Integrity::TRIES_FILE), true);
+check(($r['integrity'] ?? null) === ['unfinished' => 'time'] && $took < 10 && ($sMark['since'] ?? null) === $clock && ($sFiles->latest()['at'] ?? null) === $sAt,
+    sprintf('cron\'s check past its time limit: unfinished (%.1f s), its try marked, the last result as it was: ', $took) . json_encode([$r, $sMark]));
+$clock += 5 * 60_000;
+check($sSecurity->cronStep() === [], 'the next run, within the hour: no check (so it goes on to its end)');
+$clock = $sAt + Integrity::FAILING_MS;
+check(($sSecurity->alarms()['checks'] ?? null) === ['bad' => true, 'lastChecked' => $sAt], 'two days without a check completed: told of (§13.1): ' . json_encode($sSecurity->alarms()['checks'] ?? null));
 
 removeTree($tmp);
 
