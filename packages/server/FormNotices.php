@@ -656,7 +656,7 @@ final class FormNotices
         // A plugin's rule is not changed on the rules' screen: it is turned off there one by one (A9), or stops
         // with its plugin (nocode-plugins.md §5.9).
         $lines[] = isset($mail['plugin'])
-            ? '通知の宛先の変更は、お問い合わせ一覧の「通知の設定」から行えます。このルールを止めるときは、「フォームのルール」の画面でこのルールを無効にするか、「プラグイン」の画面でプラグインを無効にしてください（どちらも管理者のみ）。'
+            ? '通知の宛先の変更は、お問い合わせ一覧の「通知の設定」から行えます。このルールを使わないときは、「フォームのルール」の画面でこのルールを無効にするか、「プラグイン」の画面でプラグインを無効にしてください（どちらも管理者のみ）。'
             : '通知の宛先の変更は、お問い合わせ一覧の「通知の設定」から、ルールの変更は「フォームのルール」の画面から行えます（管理者のみ）。';
         return [$this->subject(self::oneLine($mail['subject'])), implode("\n", $lines) . "\n", $extra];
     }
