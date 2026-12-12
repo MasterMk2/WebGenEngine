@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { adoptedText, adoptLines, adoptWrites, afterWords, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, pagesLine, partsLine, ruleLine, rulesLines, RULES_PRIVACY, segmentsText, typesLine } from './plugins-core.mjs';
+import { adoptedText, adoptLines, adoptWrites, afterWords, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, pagesLine, partsLine, ruleLine, RULES_PRIVACY, rulesLines, rulesOffNote, segmentsText, typesLine } from './plugins-core.mjs';
 import { PRIVACY_NOTE } from './rules-core.mjs';
 
 test('a plugin that is off offers to be turned on with its rights', () => {
@@ -193,6 +193,20 @@ test('a plugin\'s rules, each in a line as declared: the form, the conditions, w
   const again = '権限が同じため、ルールも承認し直さずに、インポートした時点から上の新しい内容で実行されます。';
   assert.ok(checkLines({ plugin: { rules: [tell] }, update: true, after: 'on' }).includes(again));
   assert.ok(!checkLines({ plugin: { rules: [tell] }, update: true, after: 'changed' }).includes(again) && !checkLines({ plugin: { parts: [] }, update: true, after: 'on' }).includes(again));
+});
+
+test('the list of plugins says a rule an admin turned off on the rules\' screen, and where to turn it back on (A18\'s finding)', () => {
+  const tell = { id: 'tell', label: '申し込みの通知', on: { form: 'apply' }, do: [{ action: 'notify', subject: 'x' }], off: true };
+  const keep = { id: 'keep', label: '控え', on: { form: 'apply' }, do: [{ action: 'notify', subject: 'y' }] };
+  // In the list: said as the rules' screen says the plugin's own (「無効（プラグインで設定）」).
+  assert.deepEqual(ruleLine(tell, { listed: true })[0], { text: '無効（フォームのルールの画面で設定）', state: 'off' });
+  assert.deepEqual(rulesLines({ rules: [tell, keep] }, { listed: true }).map((l) => l[0].text), ['無効（フォームのルールの画面で設定）', '有効']);
+  // In the check of an update, as before: 無効 (it comes in off).
+  assert.deepEqual(ruleLine(tell)[0], { text: '無効', state: 'off' });
+  // Where to turn it back on, only when one is off.
+  assert.equal(rulesOffNote({ rules: [tell, keep] }), '無効にしたルールは、「フォームのルール」の画面で有効に戻せます。');
+  assert.equal(rulesOffNote({ rules: [keep] }), null);
+  assert.equal(rulesOffNote({}), null);
 });
 
 test('the review of #216 (中-1): an update of a plugin with rules turned off says what becomes of them, each name apart', () => {
