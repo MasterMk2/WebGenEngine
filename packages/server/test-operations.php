@@ -1595,15 +1595,11 @@ $raccounts = new Accounts($rdb, $now, hashOptions: ['cost' => 4]);
 $raccounts->addUser('keeper', 'admin', 'keeper-password-1');
 $rdb->exec("INSERT INTO second_factors (user, secret, confirmed_at) VALUES ('keeper', 'KEEPERSECRET', 1)");
 $rbackups = new Backups($rdb, $rdata, "{$tmp}/download-back-site", now: $now, deny: Htaccess::denyAll());
-new Api($rdb, "{$tmp}/download-back-site", $format, $renderer, $now, backups: $rbackups);
-try {
-    $rbackups->restoreDatabase($did);
-    $putBack = 'ok';
-} catch (\Throwable $e) {
-    $putBack = $e->getMessage();
-}
+// As the screen's "この時点に復元" and --restore-backup put it back (a backup of now first, the
+// pictures, the site's pages settled), not the database's step alone.
+[$putBack, $putReply] = (new Api($rdb, "{$tmp}/download-back-site", $format, $renderer, $now, backups: $rbackups))->restoreFromBackup($did);
 $pagesThere = (int) $ddb->query('SELECT COUNT(*) FROM pages')->fetchColumn();
-check($putBack === 'ok' && (int) $rdb->query('SELECT COUNT(*) FROM pages')->fetchColumn() === $pagesThere && $pagesThere > 0 && $rdb->query('SELECT name FROM users')->fetchAll(PDO::FETCH_COLUMN) === ['keeper'] && $rdb->query('SELECT secret FROM second_factors')->fetchAll(PDO::FETCH_COLUMN) === ['KEEPERSECRET'], 'the zip put back as its README says: the pages come back, the people and their second step stay as they are: ' . $putBack);
+check($putBack === 200 && (int) $rdb->query('SELECT COUNT(*) FROM pages')->fetchColumn() === $pagesThere && $pagesThere > 0 && is_file("{$tmp}/download-back-site/media/0123456789abcdef.png") && $rdb->query('SELECT name FROM users')->fetchAll(PDO::FETCH_COLUMN) === ['keeper'] && $rdb->query('SELECT secret FROM second_factors')->fetchAll(PDO::FETCH_COLUMN) === ['KEEPERSECRET'], 'the zip put back as its README says: the pages and pictures come back, the people and their second step stay as they are: ' . json_encode($putReply));
 $readme = (string) ($names['README.txt'] ?? '');
 check(str_contains($readme, '入れていないもの') && str_contains($readme, 'wge.sqlite') && str_contains($readme, '使えません') && !str_contains($readme, '2 段階認証の秘密、予備コードのハッシュ、メールアドレスも入っています'), 'the README says what is left out, and that it is not for putting wge.sqlite back by hand');
 $rdb = $raccounts = $rbackups = null;
@@ -1632,7 +1628,7 @@ check(!isset($jnames["{$jid}/tables/users.jsonl"]) && isset($jnames["{$jid}/tabl
 $jback = "{$tmp}/download-jsonl-back";
 mkdir("{$jback}/backups/media", 0775, true);
 foreach ($jnames as $entry => $bytes) {
-    if (str_starts_with($entry, "{$jid}/")) {
+    if (str_starts_with($entry, "{$jid}/") || str_starts_with($entry, 'media/')) {
         is_dir(dirname("{$jback}/backups/{$entry}")) || mkdir(dirname("{$jback}/backups/{$entry}"), 0775, true);
         file_put_contents("{$jback}/backups/{$entry}", $bytes);
     }
@@ -1640,14 +1636,8 @@ foreach ($jnames as $entry => $bytes) {
 $jbdb = TestDb::open('sqlite:' . $jback . '/wge.sqlite');
 (new Accounts($jbdb, $now, hashOptions: ['cost' => 4]))->addUser('keeper', 'admin', 'keeper-password-1');
 $jbBackups = new Backups($jbdb, $jback, "{$tmp}/download-jsonl-back-site", now: $now, deny: Htaccess::denyAll(), format: 'jsonl');
-new Api($jbdb, "{$tmp}/download-jsonl-back-site", $format, $renderer, $now, backups: $jbBackups);
-try {
-    $jbBackups->restoreDatabase($jid);
-    $jputBack = 'ok';
-} catch (\Throwable $e) {
-    $jputBack = $e->getMessage();
-}
-check($jputBack === 'ok' && (int) $jbdb->query('SELECT COUNT(*) FROM pages')->fetchColumn() === $pagesThere && $jbdb->query('SELECT name FROM users')->fetchAll(PDO::FETCH_COLUMN) === ['keeper'], 'the rows\' form put back as the README says: ' . $jputBack);
+[$jputBack, $jputReply] = (new Api($jbdb, "{$tmp}/download-jsonl-back-site", $format, $renderer, $now, backups: $jbBackups))->restoreFromBackup($jid);
+check($jputBack === 200 && (int) $jbdb->query('SELECT COUNT(*) FROM pages')->fetchColumn() === $pagesThere && is_file("{$tmp}/download-jsonl-back-site/media/0123456789abcdef.png") && $jbdb->query('SELECT name FROM users')->fetchAll(PDO::FETCH_COLUMN) === ['keeper'], 'the rows\' form put back as the README says: ' . json_encode($jputReply));
 $jbdb = $jbBackups = $jbackups = null;
 [$status] = $dask('chief', 'GET', "/api/backups/download/{$ticket}");
 check($status === 404, 'the ticket is used once');
@@ -1658,7 +1648,7 @@ check($told === ['chief@example.com', 'second@example.com'] && str_contains((str
 // What the notice says matches what the zip holds now (the review of #229, low 1): the secrets are not
 // in it, and what to do is more than changing one's password.
 $noticeBody = (string) ($mailed[0][2] ?? '');
-check(str_contains($noticeBody, '入れていません') && str_contains($noticeBody, 'ほかの管理者') && !str_contains($noticeBody, '2 段階認証の秘密、メールアドレスが入っています'), 'the notice says the secrets are not in it, and to ask the other admins');
+check(str_contains($noticeBody, 'ユーザーとフォームの通知先のメールアドレスは入れていません') && str_contains($noticeBody, 'ほかの管理者に確認してください') && !str_contains($noticeBody, '2 段階認証の秘密、メールアドレスが入っています'), 'the notice says which secrets and addresses are not in it (the pages may hold others), and to ask the other admins');
 // A minute at most; none while another takes or puts one back; none for a backup not finished.
 [, , $out] = $dask('chief', 'POST', "/api/backups/{$did}/download", []);
 $late = (string) (json_decode($out, true)['ticket'] ?? '');
@@ -1689,6 +1679,8 @@ check($status === 409, 'a backup not there (or not finished) is not taken out');
 // left (a SIGKILL while it was sent) goes at the next (the lock held: none is another's).
 $leftCopies = glob("{$ddata}/backups/.download-*") ?: [];
 file_put_contents("{$ddata}/backups/.download-0123456789abcdef.sqlite", 'left by a request cut off');
+// (and its journal beside it, cut off in the middle of emptying the tables or of VACUUM: as large as the database)
+file_put_contents("{$ddata}/backups/.download-0123456789abcdef.sqlite-journal", 'its journal');
 // Two names that differ only in case (a zip, and the computers it is opened on, take them as one):
 // the second left out and counted in the README, never a 500 every time (the review of #229).
 @mkdir("{$ddata}/backups/{$did}/data/plugins/p", 0775, true);
