@@ -735,8 +735,10 @@ final class Standalone
             if ($this->security === null) {
                 return self::json(404, ['ok' => false, 'reason' => 'not-found']);
             }
-            // (The look at the site's scripts is not weighty: its own two harmless files, put and taken away.)
-            if ($method === 'POST' && !str_starts_with($target, '/api/security/site-probe') && !$this->accounts->identityConfirmed((string) $token)) {
+            // (The look at the site's scripts is not weighty: its own harmless files, put and taken away.
+            // Only these two ways, by their whole address: a way added later under the same name is
+            // weighty unless added here on purpose.)
+            if ($method === 'POST' && !in_array($target, ['/api/security/site-probe', '/api/security/site-probe/done'], true) && !$this->accounts->identityConfirmed((string) $token)) {
                 return self::failed('reauth', 403);
             }
             [$status, $reply] = $this->security->handle($method, $target, $body, (string) $account['name']);

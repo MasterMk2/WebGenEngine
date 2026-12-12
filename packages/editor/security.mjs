@@ -54,14 +54,15 @@ function loads(url, ms = 8000) {
 }
 
 // Whether the published site's folder refuses scripts (security-status.md §3.2): the server puts a
-// picture and a script that, run, answers the same picture there; both loaded as pictures, then
-// taken away. Not known (neither loaded) is said so, never as refused.
+// picture and a script that, run, leaves a mark beside it and answers the same picture there; both
+// loaded as pictures, then the server says whether the mark is there and takes them away. Not known
+// (neither loaded) is said so, never as refused.
 async function lookAtSiteScripts() {
   const made = await call('/security/site-probe', {});
   if (!made.ok || typeof made.image !== 'string' || typeof made.script !== 'string') return siteScriptItem('failed');
   const [picture, script] = await Promise.all([loads(made.image), loads(made.script)]);
-  await call('/security/site-probe/done', {});
-  return siteScriptItem(siteScriptResult(picture, script));
+  const done = await call('/security/site-probe/done', {});
+  return siteScriptItem(siteScriptResult(picture, script, done?.ran === true));
 }
 
 // Whether a browser reads the address: only an answer with the file (2xx) is reading it (as setup.mjs).

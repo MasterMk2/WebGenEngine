@@ -186,12 +186,15 @@ export function browserWords(item) {
 
 /**
  * The look that the published site's folder refuses scripts (security-status.md §3.2), from what the
- * two pictures did: the script answered as a picture (it ran), "runs", whatever the picture beside it
- * did; the picture alone, "refused"; neither, "unchecked" (the site not reached from this browser, its
- * address wrong, or the browser refusing the pictures): never taken for refused.
+ * two pictures did and the mark the script leaves when run ($ran, told by the server): the script
+ * answered as a picture, or its mark there (it ran, whatever it answered: a php.ini's prepend that
+ * prints), "runs", whatever the picture beside it did; the picture alone, "refused" (no run seen: a
+ * run that answered what is not a picture and could not leave its mark is not seen); neither,
+ * "unchecked" (the site not reached from this browser, its address wrong, or the browser refusing the
+ * pictures): never taken for refused.
  */
-export function siteScriptResult(pictureLoaded, scriptLoaded) {
-  if (scriptLoaded) return 'runs';
+export function siteScriptResult(pictureLoaded, scriptLoaded, ran = false) {
+  if (scriptLoaded || ran) return 'runs';
   return pictureLoaded ? 'refused' : 'unchecked';
 }
 
@@ -206,7 +209,7 @@ export function siteScriptWords(item) {
     case 'runs':
       return { title, text: '公開サイトのフォルダに置いた PHP のファイルが、ブラウザから開くと実行される状態です。公開サイトの .htaccess の設定が効いていないおそれがあります。すぐにサーバー管理者に連絡してください。' };
     case 'refused':
-      return { title, text: '公開サイトのフォルダでは、PHP などのスクリプトが実行されないことを、ブラウザから確認しました。' };
+      return { title, text: '公開サイトのフォルダに確認用の PHP のファイル（.php）を置き、このブラウザから開いて確かめました。PHP の実行は見つかりませんでした。' };
     case 'failed':
       return { title, text: '確認用のファイルを公開サイトのフォルダに置けなかったため、確認できませんでした。フォルダに書き込めるかを、サーバー管理者に確認してもらってください。' };
     default:
