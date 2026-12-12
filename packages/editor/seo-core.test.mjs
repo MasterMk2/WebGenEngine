@@ -2,7 +2,7 @@
 // docs/design/wp-import.md §12.9): kept as the server keeps it, refused as it refuses it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SEO_TITLE_MAX, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
+import { SEO_TITLE_MAX, seoChanges, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
 
 test('one line, trimmed, as the server keeps it', () => {
   assert.equal(seoTitleValue('  合成の祭について \n| 合成の祭\t'), '合成の祭について | 合成の祭');
@@ -30,4 +30,22 @@ test('the note under the field: what an empty one writes, and how many character
   // A site's top page, and its translations' (rendering.md §5.2): the site's name alone, as titleHint says.
   assert.equal(seoTitleHint('', { top: true }), '空のときは「サイトの名前」になります');
   assert.equal(seoTitleHint('合成', { top: true }), '2 / 120 文字（サイトの名前は付けません）');
+});
+
+// Two tabs of one page (the review of #253, I3): what one did is not put back by the other's save of
+// its title, because only what was changed in a tab since it read them is sent (wp-import.md §12.9).
+test('seoChanges: only what changed since the page was read is sent with a save of its names', () => {
+  const read = { seoTitle: '', noindex: false };
+  // Tab A saves its title: neither is sent, so tab B's noindex (on the server now) stays.
+  assert.deepEqual(seoChanges({ seoTitle: '', noindex: false }, read), {});
+  // Tab A changes them: each sent.
+  assert.deepEqual(seoChanges({ seoTitle: '合成 | 合成の祭', noindex: false }, read), { seoTitle: '合成 | 合成の祭' });
+  assert.deepEqual(seoChanges({ seoTitle: '', noindex: true }, read), { noindex: true });
+  assert.deepEqual(seoChanges({ seoTitle: '  合成  ', noindex: true }, { seoTitle: 'x', noindex: false }), { seoTitle: '合成', noindex: true });
+  // Taken off: sent as empty and false.
+  assert.deepEqual(seoChanges({ seoTitle: '', noindex: false }, { seoTitle: '合成', noindex: true }), { seoTitle: '', noindex: false });
+  // A title the server would refuse is not sent (it keeps its own).
+  assert.deepEqual(seoChanges({ seoTitle: 'あ'.repeat(121), noindex: false }, read), {});
+  // The same words typed with other spaces are no change.
+  assert.deepEqual(seoChanges({ seoTitle: ' 合成  の祭 ', noindex: false }, { seoTitle: '合成 の祭', noindex: false }), {});
 });

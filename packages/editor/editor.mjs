@@ -22,7 +22,7 @@ import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeE
 import { joinParagraphNext, joinParagraphPrevious } from './paragraphs-core.mjs';
 import { blockOrder, canvasAction, chosenBlockWords, cutWords, EDGE_WORDS, movedWords, pasteRefusal, pasteTarget, step } from './keys-core.mjs';
 import { backToSaved, lostSaveFound } from './save-core.mjs';
-import { seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
+import { seoChanges, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
@@ -3698,6 +3698,7 @@ async function saveSiteMeta(said = null) {
     status(why ?? serverMessage(res, 'タイトルとアドレスを保存できませんでした'), 'error');
     return;
   }
+  seoBox?.saved(res.meta);
   showPathName(path);
   sitePaths.path = path;
   showPathNote();
@@ -3764,6 +3765,7 @@ async function saveMeta(said = null) {
     status(res.reason === 'invalid-description' ? '説明文は 300 文字以内にしてください' : SEO_REFUSALS[res.reason] ?? serverMessage(res, 'タイトルと日付を保存できませんでした'), 'error');
     return;
   }
+  seoBox?.saved(res.meta);
   document.title = `${title} – エディタ`;
   const what = said ?? 'タイトル・日付・説明文';
   status(saving.publishedSource !== null ? `${what}を保存しました。公開中のページにも反映されています` : `${what}を保存しました`, 'ok');
@@ -3819,11 +3821,22 @@ function seoPanel(meta) {
   }
   showHint();
   update();
+  // What the server had when this tab read them, then after each save of the page's names: only what
+  // was changed here since is sent (seoChanges; the review of #253, I3), so a save of the title in a
+  // tab opened before does not put back what another tab changed meanwhile.
+  let read = { seoTitle: typeof meta.seoTitle === 'string' ? meta.seoTitle : '', noindex: meta.noindex === true };
   return {
     element,
     update,
-    // Sent with every save of the page's names: a title the server would refuse is left out (it keeps its own).
-    body: () => ({ noindex: box.checked, ...(seoTitleProblem(seoTitleValue(input.value)) === null ? { seoTitle: seoTitleValue(input.value) } : {}) }),
+    body: () => seoChanges({ seoTitle: input.value, noindex: box.checked }, read),
+    // After a save the server answered (its meta): what it keeps now is what this tab has read, and
+    // shows (what was changed here was sent, so it is the answer's; the rest is another tab's, if any).
+    saved: (answer) => {
+      read = { seoTitle: typeof answer?.seoTitle === 'string' ? answer.seoTitle : '', noindex: answer?.noindex === true };
+      input.value = read.seoTitle;
+      box.checked = read.noindex;
+      showHint();
+    },
   };
 }
 $('page-title').addEventListener('change', saveMeta);
