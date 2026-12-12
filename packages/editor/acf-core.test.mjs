@@ -669,3 +669,31 @@ test('the report: every line in the screens\' words (wording.md), ending with �
     assert.ok(codes.has(code), code);
   }
 });
+
+// ------------------------------------------------------------ across the export's files (classic-theme-import.md §3.12, 3 and 4)
+
+test('a reference to a post of another of the export\'s files: said as such, not as missing', () => {
+  const spec = { label: '関連の記事', kind: 'text', how: 'post', from: 'acf', key: 'field_x', meta: 'rel', max: 500 };
+  const ctx = { posts: {}, elsewhere: { 11: 'post', 99: 'product' } };
+  assert.deepEqual(convertValue(spec, '11', ctx), { value: '', notes: [{ code: 'elsewhere' }] });
+  // Not in the export at all: missing, as before.
+  assert.deepEqual(convertValue(spec, '12', ctx), { value: '', notes: [{ code: 'missing' }] });
+  // A reference to a data type's thing of another file, and a list of posts: one here, one elsewhere, one nowhere.
+  assert.deepEqual(convertValue({ ...spec, kind: 'ref', to: 'product', target: 'product' }, '99', ctx), { value: '', notes: [{ code: 'elsewhere' }] });
+  const many = convertValue({ ...spec, how: 'posts' }, ['11', '13', '12'], { posts: { 13: { title: 'ここの記事', type: 'post' } }, elsewhere: { 11: 'post' } });
+  assert.equal(many.value, 'ここの記事');
+  assert.deepEqual(many.notes.map((n) => n.code).sort(), ['elsewhere', 'missing']);
+  assert.ok(NOTE_WORDS.elsewhere.includes('別の WordPress のエクスポートファイル'), NOTE_WORDS.elsewhere);
+});
+
+test('a page link to the old site: where the import put it, else said', () => {
+  const spec = { label: '一覧へのリンク', kind: 'text', how: 'post', from: 'acf', key: 'field_y', meta: 'pl', max: 500 };
+  // The import's own: a new address, false for an address of the old site where nothing is, null for another site.
+  const linkTo = (u) => (u === 'https://old.example.com/product/' ? '/product/' : u.startsWith('https://old.example.com/') ? false : null);
+  assert.deepEqual(convertValue(spec, 'https://old.example.com/product/', { linkTo }), { value: '/product/', notes: [] });
+  assert.deepEqual(convertValue(spec, 'https://old.example.com/gone/', { linkTo }), { value: 'https://old.example.com/gone/', notes: [{ code: 'old-address' }] });
+  assert.deepEqual(convertValue(spec, 'https://other.example.org/x', { linkTo }), { value: 'https://other.example.org/x', notes: [] });
+  // Without the import's own (the screen's check), as before.
+  assert.deepEqual(convertValue(spec, 'https://old.example.com/product/'), { value: 'https://old.example.com/product/', notes: [] });
+  assert.ok(NOTE_WORDS['old-address'].includes('旧サイトのアドレス'), NOTE_WORDS['old-address']);
+});

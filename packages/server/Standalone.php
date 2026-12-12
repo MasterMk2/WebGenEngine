@@ -320,6 +320,8 @@ final class Standalone
         private readonly ?WpThemeParts $themeParts = null,
         /** A plugin as a zip, taken out and added from the screen (nocode-plugins.md §4.3, §4.4); null: those ways answer 404 */
         private readonly ?PluginFiles $pluginFiles = null,
+        /** Why the contact forms are off when they are ('no-site-url': no site's address set); their ways' 404 says it */
+        private readonly ?string $formsOff = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -379,6 +381,20 @@ final class Standalone
         $scheme = strtolower($m[1]);
         $port = isset($m[3]) && $m[3] !== '' ? (int) $m[3] : null;
         return $scheme . '://' . strtolower($m[2]) . ($port !== null && $port !== ($scheme === 'https' ? 443 : 80) ? ':' . $port : '');
+    }
+
+    /**
+     * The contact forms' ways (their messages, notices and rules) when the forms are off: 404, with why
+     * when it is known, so that a screen can say it (classic-theme-import.md §3.12, 5).
+     *
+     * @return array<string, mixed>
+     */
+    private function formsOffReply(): array
+    {
+        if ($this->formsOff === 'no-site-url') {
+            return ['ok' => false, 'reason' => 'no-site-url', 'message' => '公開サイトのアドレスが設定されていないため、お問い合わせフォームと、そのルール・通知は使えません。サーバー管理者に、公開サイトのアドレスの設定を依頼してください（設定名: settings.php の siteUrl）。'];
+        }
+        return ['ok' => false, 'reason' => 'not-found'];
     }
 
     /**
@@ -624,7 +640,7 @@ final class Standalone
         }
         if ($target === '/api/inquiries' || str_starts_with($target, '/api/inquiries/')) {
             if ($this->forms === null) {
-                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+                return self::json(404, $this->formsOffReply());
             }
             [$status, $reply] = $this->forms->manage($method, $target, self::input($body));
             return self::json($status, $reply);
@@ -632,7 +648,7 @@ final class Standalone
         // The forms' rules (rules.md): what they name is checked against the forms published now.
         if ($target === '/api/rules' || $target === '/api/rules/test' || $target === '/api/rules/plugin') {
             if ($this->rules === null || $this->forms === null) {
-                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+                return self::json(404, $this->formsOffReply());
             }
             [$status, $reply] = $this->rules->manage($method, $target, $body, $this->forms->publishedForms());
             return self::json($status, $reply);
