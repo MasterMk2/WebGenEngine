@@ -4,6 +4,7 @@
 // it (the security status's moving files aside and back, security-status.md §5).
 
 import { call, currentAccount, said } from './session.mjs';
+import { endSentence, words } from './words.mjs';
 
 /** Sends a change; when the server asks who one is first, asks, and sends it once more. */
 export async function weighty(path, body) {
@@ -23,24 +24,24 @@ async function confirmWho(refusal) {
     d.setAttribute('aria-labelledby', 'reauth-title');
     const form = document.createElement('form');
     form.method = 'dialog';
-    const title = Object.assign(document.createElement('h2'), { id: 'reauth-title', textContent: '本人確認' });
-    // The words of account.mjs's own window: the server's sentence (given a "。" should it end without one), then these.
-    const note = Object.assign(document.createElement('p'), { className: 'posts-hint', textContent: `${said(refusal, 'この操作の前に、パスワードをもう一度入力してください。').replace(/。?$/, '。')}確認後 10 分間は、再入力せずに続けられます。` });
+    const title = Object.assign(document.createElement('h2'), { id: 'reauth-title', textContent: words('reauth.title') });
+    // The words of account.mjs's own window: the server's sentence (ended, should it not be), then these.
+    const note = Object.assign(document.createElement('p'), { className: 'posts-hint', textContent: words('reauth.note', { said: endSentence(said(refusal, words('reauth.ask'))) }) });
     const name = Object.assign(document.createElement('input'), { type: 'text', autocomplete: 'username', value: currentAccount()?.name ?? '', hidden: true });
-    const label = Object.assign(document.createElement('label'), { htmlFor: 'reauth-password', textContent: 'あなたの現在のパスワード' });
+    const label = Object.assign(document.createElement('label'), { htmlFor: 'reauth-password', textContent: words('reauth.password') });
     const password = Object.assign(document.createElement('input'), { id: 'reauth-password', type: 'password', autocomplete: 'current-password', required: true });
     const parts = [title, note, name, label, password];
     let code = null;
     if (withCode) {
-      const codeLabel = Object.assign(document.createElement('label'), { htmlFor: 'reauth-code', textContent: '確認コード（認証アプリの 6 桁、またはバックアップコード）' });
+      const codeLabel = Object.assign(document.createElement('label'), { htmlFor: 'reauth-code', textContent: words('common.code-or-backup') });
       code = Object.assign(document.createElement('input'), { id: 'reauth-code', inputMode: 'numeric', autocomplete: 'one-time-code', spellcheck: false, maxLength: 20, required: true });
       parts.push(codeLabel, code);
     }
     const problem = Object.assign(document.createElement('p'), { className: 'posts-status error' });
     problem.setAttribute('role', 'status');
     const buttons = Object.assign(document.createElement('div'), { className: 'signin-buttons' });
-    const ok = Object.assign(document.createElement('button'), { type: 'submit', className: 'primary', textContent: '確認' });
-    const cancel = Object.assign(document.createElement('button'), { type: 'button', textContent: 'キャンセル' });
+    const ok = Object.assign(document.createElement('button'), { type: 'submit', className: 'primary', textContent: words('reauth.confirm') });
+    const cancel = Object.assign(document.createElement('button'), { type: 'button', textContent: words('common.cancel') });
     buttons.append(ok, cancel);
     form.append(...parts, problem, buttons);
     d.append(form);
@@ -52,7 +53,7 @@ async function confirmWho(refusal) {
       const res = await call('/account/reauth', { password: password.value, ...(code ? { current: code.value } : {}) });
       ok.disabled = false;
       if (!res.ok) {
-        problem.textContent = said(res, '確認できませんでした。もう一度試してください。');
+        problem.textContent = said(res, words('reauth.failed'));
         (res.reason === 'wrong-password' || !code ? password : code).select();
         return;
       }

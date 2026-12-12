@@ -49,11 +49,14 @@ use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Passkeys;
 use WebGenEngine\Server\Standalone;
 use WebGenEngine\Server\TestAuthenticator;
+use WebGenEngine\Server\Words;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
 
 $failures = [];
 $passed = 0;
+// A refusal's words as the screen gets them where nothing says a language (Japanese; admin-english.md §4.3).
+$said = static fn (string $reason): string => (new Words('ja'))->t(Passkeys::MESSAGES[$reason], Passkeys::MESSAGE_VALUES[$reason] ?? []);
 
 function check(bool $ok, string $what): void
 {
@@ -372,7 +375,7 @@ foreach ([['GET', '/api/account/passkeys/1'], ['POST', '/api/account/passkeys/x/
 [$status, , $body] = $req($sa, $host, 'GET', '/api/account/passkeys', null, 'fresh');
 check($status === 200 && $body['passkeys'] === [] && $body['secondFactor'] === false && $body['available'] === true && $body['limit'] === 10, 'one\'s list before the second step: empty, and it says the second step is not set up');
 [$status, , $body] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', [], 'fresh');
-check($status === 409 && $body['reason'] === 'passkey-needs-second-factor' && $body['message'] === Passkeys::MESSAGES['passkey-needs-second-factor'], 'no passkey before the second step: it comes first, before being asked who one is');
+check($status === 409 && $body['reason'] === 'passkey-needs-second-factor' && $body['message'] === $said('passkey-needs-second-factor'), 'no passkey before the second step: it comes first, before being asked who one is');
 check($db->query("SELECT 1 FROM sqlite_master WHERE name = 'passkeys'")->fetchColumn() === false, 'no table yet: nothing was registered (passkey.md §7)');
 
 // ------------------------------------------------- part 6: registering
@@ -518,7 +521,7 @@ $req($sa, '127.0.0.1:8961', 'POST', '/api/login', ['name' => 'admin', 'password'
 [$status, , $body] = $req($sa, '127.0.0.1:8961', 'POST', '/api/account/passkeys/begin', [], 'admin-ip');
 check($status === 409 && $body['reason'] === 'passkey-address', 'begin at an IP address: 409 passkey-address');
 [$status, , $body] = $req($sa, '127.0.0.1:8961', 'GET', '/api/account/passkeys', null, 'admin-ip');
-check($status === 200 && $body['available'] === false && $body['reason'] === 'passkey-address' && $body['message'] === Passkeys::MESSAGES['passkey-address'], 'the list at an IP address says passkeys cannot be used here');
+check($status === 200 && $body['available'] === false && $body['reason'] === 'passkey-address' && $body['message'] === $said('passkey-address'), 'the list at an IP address says passkeys cannot be used here');
 [$status, , $body] = $req($sa, '127.0.0.1:8961', 'POST', '/api/login/passkey/begin', [], 'visitor-ip');
 check($status === 409 && $body['reason'] === 'passkey-address' && !isset($jar['visitor-ip']), 'nor signing in there');
 // Ten at most.
@@ -557,7 +560,7 @@ check($accounts->passedSecond($jar['phone']['wge-session']), 'the session is mar
 $row = $db->query('SELECT sign_count, used_at FROM passkeys WHERE credential = ' . $db->quote(Passkeys::b64($key1->credential)))->fetch(PDO::FETCH_ASSOC);
 check((int) $row['sign_count'] === 1 && (int) $row['used_at'] === $clock, 'the passkey\'s count and the time it was used are kept');
 [$status, , $body] = $req($sa, $host, 'GET', '/api/account', null, 'phone');
-check($status === 200 && array_keys($body) === ['wge', 'ok', 'account', 'secondFactor', 'sessions'], 'one\'s account page answers as before, passkeys apart (their own way)');
+check($status === 200 && array_keys($body) === ['wge', 'ok', 'account', 'secondFactor', 'sessions', 'lang'], 'one\'s account page answers as before (and the language chosen, admin-english.md §4.1), passkeys apart (their own way)');
 // A session the browser brought ends, as at signing in.
 $old = $jar['phone']['wge-session'];
 [$status] = $signIn('phone', $key1, $handles['writer']);
@@ -594,9 +597,9 @@ foreach ($cases as $what => $o) {
     // The name's failures are counted: cleared here so the limit is tried apart (below).
     $db->exec('DELETE FROM login_attempts');
 }
-check($same && $failedBody === ['wge' => 1, 'ok' => false, 'reason' => 'passkey-failed', 'message' => Passkeys::MESSAGES['passkey-failed']], 'every failure has the same answer');
+check($same && $failedBody === ['wge' => 1, 'ok' => false, 'reason' => 'passkey-failed', 'message' => $said('passkey-failed')], 'every failure has the same answer');
 // The screens show these as they are, beside their own sentences: each one ends (third review, L4).
-check(array_filter(Passkeys::MESSAGES, static fn (string $m): bool => !str_ends_with($m, '。')) === [] && $failedBody['message'] === 'パスキーでログインできませんでした。もう一度試すか、ユーザー名とパスワードでログインしてください。', 'every refusal of the passkeys ends with 「。」: ' . json_encode(array_keys(array_filter(Passkeys::MESSAGES, static fn (string $m): bool => !str_ends_with($m, '。')))));
+check(array_filter(array_keys(Passkeys::MESSAGES), static fn (string $r): bool => !str_ends_with($said($r), '。')) === [] && $failedBody['message'] === 'パスキーでログインできませんでした。もう一度試すか、ユーザー名とパスワードでログインしてください。', 'every refusal of the passkeys ends with 「。」: ' . json_encode(array_filter(array_keys(Passkeys::MESSAGES), static fn (string $r): bool => !str_ends_with($said($r), '。'))));
 // The count standing still is refused too (a copy of the authenticator may have signed).
 $key1->count = (int) $db->query('SELECT sign_count FROM passkeys WHERE credential = ' . $db->quote(Passkeys::b64($key1->credential)))->fetchColumn();
 [$status] = $signIn('thief', $key1, $handles['writer'], ['count' => $key1->count]);
@@ -1132,7 +1135,7 @@ $xreq('POST', '/api/login', ['name' => 'chief', 'password' => 'chief-password-1'
 [$status, , $body] = $xreq('POST', '/api/account/passkeys/begin', ['password' => 'chief-password-1', 'current' => $code($xs)], 'shared');
 [$status2, , $body2] = $xreq('POST', '/api/login/passkey/begin', [], 'shared-phone');
 [$status3, , $body3] = $xreq('POST', '/api/login/passkey', (new TestAuthenticator(-7))->signIn('example.com', 'https://example.com', Passkeys::b64(random_bytes(40)), Passkeys::b64(random_bytes(32))), 'shared-phone');
-check($status === 409 && $body['reason'] === 'passkey-same-origin' && $body['message'] === Passkeys::MESSAGES['passkey-same-origin'] && $status2 === 409 && $status3 === 409 && !isset($jar['shared-phone']), 'where the site shares the editor\'s origin: no adding, beginning nor finishing a sign-in (409 passkey-same-origin)');
+check($status === 409 && $body['reason'] === 'passkey-same-origin' && $body['message'] === $said('passkey-same-origin') && $status2 === 409 && $status3 === 409 && !isset($jar['shared-phone']), 'where the site shares the editor\'s origin: no adding, beginning nor finishing a sign-in (409 passkey-same-origin)');
 [$status, , $body] = $xreq('GET', '/api/account/passkeys', null, 'shared');
 check($status === 200 && $body['available'] === false && $body['reason'] === 'passkey-same-origin', 'one\'s list says so');
 check((int) $xdb->query('SELECT COUNT(*) FROM login_attempts')->fetchColumn() === 0 && $xdb->query("SELECT 1 FROM sqlite_master WHERE name = 'passkeys'")->fetchColumn() === false, 'and nothing was counted or made');
