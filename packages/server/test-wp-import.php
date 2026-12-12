@@ -3035,6 +3035,40 @@ check($bad30 === [], 'a file\'s name as words: no control character, no directio
 check(WpContent::decoded('x%00y%E2%80%AEz%E2%80%8B.mp3') === 'xyz.mp3' && WpContent::decoded('%E3%81%82%C2%A0b') === "\u{3042}\u{00A0}b" && WpContent::decoded('%FF%FE') === '%FF%FE', 'decoded: the unseen taken out, a space kept, what is not UTF-8 as it was');
 $content30 = $m30 = $m30b = $m30c = $many30 = null;
 
+// ------------------------------------------------- part 32: a type's meta keys cut in the summary, said (the review of #215, low 2)
+
+// The summary keeps 500 meta keys a type and 2,000 a file, an item's 500, a key of 200 bytes: past them a
+// type's keys were cut and nothing said, so a type whose keys of people's details were cut was taken as
+// holding none (wp-plugin-data.md §10.6). A type with keys cut says so ("metaKeysCut"); one whole, not.
+$meta32 = static fn (string $k, string $v = 'x'): string => '<wp:postmeta><wp:meta_key><![CDATA[' . $k . ']]></wp:meta_key><wp:meta_value><![CDATA[' . $v . ']]></wp:meta_value></wp:postmeta>';
+$summary32 = static function (array $items) use ($siteWithBlog, $format, $now, $export): array {
+    [$db, $api] = $siteWithBlog('keys-cut-' . bin2hex(random_bytes(3)));
+    [$s, $r] = (new WpImport($db, $api, $format, now: $now))->handle('POST', '/api/import', json_encode(['name' => 'e.xml', 'data' => base64_encode($export($items)), 'dryRun' => true, 'acf' => ['v' => 1, 'types' => [], 'posts' => [], 'pages' => []]]), 'chief');
+    return [$s, array_column($r['report']['acf']['summary'] ?? [], null, 'type')];
+};
+$keys32 = static fn (string $prefix, int $from, int $n): string => implode('', array_map(static fn (int $i): string => $meta32($prefix . $i), range($from, $from + $n - 1)));
+// The file's 2,000 used up by four types before "voice" (its e-mail and phone then not kept).
+$items32 = [];
+foreach (['post', 'page', 'product', 'event'] as $n => $type) {
+    $items32[] = $wp(100 + $n * 2, $type, '<p>x</p>', ['extra' => $keys32('_oembed_' . $type . '_', 0, 250)]);
+    $items32[] = $wp(101 + $n * 2, $type, '<p>x</p>', ['extra' => $keys32('_oembed_' . $type . '_', 250, 250)]);
+}
+$items32[] = $wp(200, 'voice', '<p>x</p>', ['extra' => $meta32('email', 'someone@example.com') . $meta32('phone', '000-0000-0000')]);
+[$s, $by32] = $summary32($items32);
+check($s === 200 && ($by32['voice']['metaKeys'] ?? null) === [] && ($by32['voice']['metaKeysCut'] ?? null) === true, 'a type whose keys the file\'s 2,000 left out: said cut: ' . json_encode([$s, $by32['voice'] ?? null]));
+check(count($by32['event']['metaKeys'] ?? []) === 500 && !isset($by32['event']['metaKeysCut']) && !isset($by32['post']['metaKeysCut']), 'the types kept whole: not said: ' . json_encode(array_map(static fn (array $t): array => [count($t['metaKeys']), $t['metaKeysCut'] ?? null], $by32)));
+// A type's 500: its 501st key left out.
+[, $by32] = $summary32([$wp(300, 'shop', '<p>x</p>', ['extra' => $keys32('k', 0, 300)]), $wp(301, 'shop', '<p>x</p>', ['extra' => $keys32('k', 300, 201)])]);
+check(count($by32['shop']['metaKeys'] ?? []) === 500 && ($by32['shop']['metaKeysCut'] ?? null) === true, 'a type of more than 500 keys: said cut');
+[, $by32] = $summary32([$wp(300, 'shop', '<p>x</p>', ['extra' => $keys32('k', 0, 300)]), $wp(301, 'shop', '<p>x</p>', ['extra' => $keys32('k', 100, 300)])]);
+check(count($by32['shop']['metaKeys'] ?? []) === 400 && !isset($by32['shop']['metaKeysCut']), 'the same keys twice are one: 400, not cut');
+// An item's 500, and a key longer than 200 bytes.
+[, $by32] = $summary32([$wp(400, 'shop', '<p>x</p>', ['extra' => $keys32('k', 0, 501)])]);
+check(($by32['shop']['metaKeysCut'] ?? null) === true, 'an item of more than 500 keys: said cut');
+[, $by32] = $summary32([$wp(401, 'shop', '<p>x</p>', ['extra' => $meta32(str_repeat('e', 190) . '_email_address')])]);
+check(($by32['shop']['metaKeys'] ?? null) === [] && ($by32['shop']['metaKeysCut'] ?? null) === true, 'a key longer than 200 bytes: said cut');
+$summary32 = $by32 = $items32 = null;
+
 $db16 = $api16 = $db = $api = $importer = $db7 =$api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
 removeTree($tmp);

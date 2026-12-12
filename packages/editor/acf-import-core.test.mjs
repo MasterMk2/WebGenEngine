@@ -8,9 +8,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { declarationOf, importData } from './acf-core.mjs';
 import {
-  acfBytes, acfData, acfEmpty, acfOf, acfPlan, acfReports, acfSummary, archiveWords, chooseField, chooseKind, chooseTable, chooseType, dataMade, entryNotes, entryWords,
-  factWords, fieldRows, fileWants, limitLines, nameWords, newChoices, otherLines, probeData, savedWhy, saveTypes, summariesOf, tableRows, typeLines, typesThere, typesToSave,
-  withoutDataTypes, withoutNew,
+  acfBytes, acfData, acfEmpty, acfOf, acfPlan, acfReports, acfSource, acfSummary, archiveWords, chooseField, chooseKind, chooseTable, chooseType, dataMade, entryNotes, entryWords,
+  factWords, fieldRows, fileWants, limitLines, markLines, movesWords, nameWords, newChoices, otherLines, probeData, savedWhy, saveTypes, sectionName, summariesOf, tableRows, typeLines, typesThere,
+  typesToSave, withoutDataTypes, withoutNew,
 } from './acf-import-core.mjs';
 import { tooLargeOf, wxrBody, wxrSends } from './classic-import-core.mjs';
 import { imageRows, KIND_LABELS } from './import-core.mjs';
@@ -240,6 +240,115 @@ test('without the new types: those kept and the tables stay; nothing left is nul
   assert.equal(acfData({ types: [], posts: { post: { fields: [] }, page: { fields: [] } } }), null);
 });
 
+test('an export whose acf.json the check refused: no section, as before; the plugins\' lines say why (the review of #215, low 1)', () => {
+  const postTypes = [{ name: 'product', label: '商品', hasArchive: false, archive: null }];
+  const why = 'plugins/acf.json の内容が正しくありません（詳細: groups[0].key）。';
+  // Were it planned without ACF, its types would be made of no field, and its ACF values lost when the right export comes.
+  assert.equal(acfSource({ plugins: { acf: null }, refused: [{ name: 'plugins/acf.json', code: 'content', why }], site: { postTypes } }), null);
+  // Another file refused: the post types offered still.
+  assert.notEqual(acfSource({ plugins: { acf: null }, refused: [{ name: 'plugins/cf7.json', code: 'content', why: 'x' }], site: { postTypes } }), null);
+});
+
+test('a type whose meta keys were cut in the summary is not chosen at first, and said why (the review of #215, low 2)', () => {
+  const postTypes = [{ name: 'voice', label: 'お客様の声', hasArchive: false, archive: null }, { name: 'news', label: 'お知らせ', hasArchive: false, archive: null }];
+  const sum = (extra) => [
+    { type: 'voice', count: 3, label: '', bodies: 3, images: 0, metaKeys: [], taxonomies: [], fields: {}, ...extra },
+    { type: 'news', count: 2, label: '', bodies: 2, images: 0, metaKeys: ['_edit_last'], taxonomies: [], fields: {} },
+  ];
+  const { acf } = acfSource({ plugins: {}, site: { postTypes } });
+  const cut = summariesOf([{ acf: { summary: sum({ metaKeysCut: true }) } }], postTypes, true);
+  const plan = acfPlan(acf, cut, SITE, newChoices());
+  const voice = plan.candidates.find((c) => c.type === 'voice');
+  assert.equal(voice.selected, false, 'its keys of people\'s details may be among those cut');
+  assert.deepEqual(voice.marks.map((m) => m.code), ['personal-unchecked']);
+  assert.equal(markLines(voice)[0], '「お客様の声」は、項目が多いため、個人情報を含むかを確認できませんでした。既定では選んでいません。個人情報を含まないことを確認してから選んでください。');
+  assert.ok(plan.report.some((r) => r.code === 'acf-personal-unchecked' && r.type === 'voice' && r.level === 'warn'));
+  assert.equal(plan.candidates.find((c) => c.type === 'news').selected, true, 'a type kept whole: as before');
+  assert.equal(acfPlan(acf, summariesOf([{ acf: { summary: sum({}) } }], postTypes, true), SITE, newChoices()).candidates.find((c) => c.type === 'voice').selected, true, 'not cut: chosen');
+  assert.equal(acfPlan(acf, cut, SITE, chooseType(newChoices(), 'voice', true)).types.some((t) => t.cpt === 'voice' && t.use), true, 'chosen when the admin chooses it');
+  // Cut in one file: cut for the files together. The files together past the core's 500 keys a type: cut too.
+  assert.equal(summariesOf([{ acf: { summary: sum({}) } }, { acf: { summary: sum({ metaKeysCut: true }) } }], postTypes, true).find((s) => s.type === 'voice').metaKeysCut, true);
+  const half = (h) => ({ acf: { summary: [{ type: 'voice', count: 1, label: '', bodies: 1, images: 0, metaKeys: Array.from({ length: 300 }, (_, i) => `k${h * 300 + i}`), taxonomies: [], fields: {} }] } });
+  assert.equal(summariesOf([half(0), half(1)], postTypes, true)[0].metaKeysCut, true);
+  assert.equal(summariesOf([half(0), half(0)], postTypes, true)[0].metaKeysCut, undefined, 'the same keys twice: not cut');
+  // With ACF too: its fields are known, but not all its keys.
+  const withAcf = acfPlan(GROUPS, [{ type: 'voice', count: 1, label: 'お客様の声', bodies: 1, images: 0, metaKeys: [], taxonomies: [], fields: {}, metaKeysCut: true }], SITE, newChoices());
+  assert.equal(withAcf.candidates.find((c) => c.type === 'voice').selected, false);
+  // A type already not chosen for its keys: one reason, not two.
+  const both = acfPlan(acf, summariesOf([{ acf: { summary: sum({ metaKeys: ['email'], metaKeysCut: true }) } }], postTypes, true), SITE, newChoices());
+  assert.deepEqual(both.candidates.find((c) => c.type === 'voice').marks.map((m) => m.code), ['personal-field']);
+});
+
+test('a site without ACF: its post types registered for the public offered as data types, chosen at first but those marked (wp-plugin-data.md §10.5)', () => {
+  const postTypes = [
+    { name: 'product', label: '商品', hasArchive: true, archive: '/products/' },
+    { name: 'event', label: 'イベント', hasArchive: false, archive: null },
+    { name: 'staff', label: 'スタッフ', hasArchive: true, archive: null },
+    // Its posts carry mail and tel (personal-field): offered, not chosen.
+    { name: 'shop', label: '店舗', hasArchive: true, archive: '/%E5%BA%97%E8%88%97/' },
+    // Registered, but none in the WXR files: no candidate.
+    { name: 'news', label: 'お知らせ', hasArchive: true, archive: '/news/' },
+  ];
+  // What the section plans with: acf.json when there is one; else, with post types registered, none of its own.
+  const withAcf = acfSource({ plugins: { acf: GROUPS }, site: { postTypes } });
+  assert.ok(withAcf.acf === GROUPS && withAcf.noAcf === false);
+  const source = acfSource({ plugins: {}, site: { postTypes } });
+  assert.deepEqual(source, { acf: { version: 1, plugin: '', groups: [], postTypes: [], taxonomies: [] }, noAcf: true });
+  // A plain value of the section's state (the review of #215, information 1): a copy keeps it.
+  for (const copy of [structuredClone(source), JSON.parse(JSON.stringify(source)), { ...source }]) assert.equal(copy.noAcf, true);
+  const { acf } = source;
+  for (const site of [undefined, {}, { postTypes: [] }, { postTypes: [{ name: '' }, 'product', null] }]) assert.equal(acfSource({ plugins: {}, site }), null, JSON.stringify(site));
+  assert.equal(sectionName(true), '投稿タイプ');
+  assert.equal(sectionName(false), 'カスタムフィールド（ACF）');
+
+  // Only the registered ones are candidates: the orders, the inbox and the rest stay "other post types".
+  const summaries = summariesOf(REPORTS, postTypes, true);
+  assert.deepEqual(summaries.map((s) => s.type), ['product', 'shop', 'event', 'staff']);
+  assert.deepEqual(summariesOf(REPORTS, null, true), [], 'no list of registered types: none');
+  const plan = acfPlan(acf, summaries, SITE, newChoices());
+  assert.deepEqual(plan.candidates.map((c) => [c.type, c.label, c.selected, c.acf]), [['product', '商品', true, false], ['shop', '店舗', false, false], ['event', 'イベント', true, false], ['staff', 'スタッフ', true, false]]);
+  assert.ok(plan.report.some((r) => r.code === 'acf-personal-field' && r.type === 'shop'), 'why the shop is not chosen is said');
+  assert.equal(plan.report.filter((r) => r.code === 'acf-not-candidate').length, 0);
+  // Each made of its title, text, featured image and terms (no ACF field): the declaration of the core's form.
+  const product = plan.types.find((t) => t.cpt === 'product');
+  assert.deepEqual(product.fields.filter((f) => f.use).map((f) => [f.from, f.label]), [['title', 'タイトル'], ['body', '本文'], ['image', 'アイキャッチ画像'], ['tax', '商品カテゴリー']]);
+  assert.deepEqual(product.archive, { path: '/products/', known: true });
+  assert.equal(plan.types.find((t) => t.cpt === 'event').archive, null, 'no list');
+  assert.deepEqual(plan.types.find((t) => t.cpt === 'staff').archive, { path: '/staff/', known: false }, 'a list of no path (plain permalinks): guessed');
+  assert.deepEqual([plan.posts.post.fields, plan.posts.page.fields], [[], []], 'no table on the posts and pages');
+  assert.equal(acfSummary(plan, SITE, acf, true), '投稿タイプ：データの種類を 3 個作成（商品 15 件・イベント 5 件・スタッフ 4 件）。');
+  assert.equal(acfSummary(acfPlan(acf, [], SITE, newChoices()), SITE, acf, true), '投稿タイプ：作成するデータの種類はありません。');
+  assert.equal(acfSummary(acfPlan(acf, [], SITE, newChoices()), { ok: false }, acf, true), '投稿タイプ：データの種類は作成しません。');
+  // What each takes, as its posts have them (the review of #215, information 7).
+  const moves = Object.fromEntries(plan.candidates.map((c) => [c.type, movesWords(summaries.find((s) => s.type === c.type))]));
+  assert.deepEqual(moves, { product: 'タイトル・本文・アイキャッチ画像・分類', shop: 'タイトル', event: 'タイトル・本文・分類', staff: 'タイトル・本文・アイキャッチ画像' }, 'the shops\' posts of no text nor picture');
+  for (const c of plan.candidates) {
+    const made = plan.types.find((t) => t.cpt === c.type);
+    if (made) assert.deepEqual(made.fields.filter((f) => f.use).map((f) => ({ title: 'タイトル', body: '本文', image: 'アイキャッチ画像', tax: '分類' })[f.from]).filter((w, i, all) => all.indexOf(w) === i).join('・'), moves[c.type], c.type);
+  }
+  assert.equal(movesWords({ bodies: 0, images: 0, taxonomies: [] }), 'タイトル');
+  assert.equal(movesWords(undefined), 'タイトル・本文・アイキャッチ画像', 'not known: as the core makes them');
+  // What is sent: the same "acf" as with ACF, its types only.
+  const data = acfData(plan);
+  assert.deepEqual(data.types.map((t) => t.cpt), ['product', 'event', 'staff']);
+  assert.deepEqual([data.posts, data.pages], [[], []]);
+  assert.notEqual(probeData(acf, summaries, SITE, newChoices()), null);
+  // Chosen or not, as with ACF.
+  assert.equal(acfPlan(acf, summaries, SITE, chooseType(newChoices(), 'shop', true)).types.some((t) => t.cpt === 'shop' && t.use), true);
+
+  // More registered types than data types may be (20 with those declared): the rest said, by their check box.
+  const many = Array.from({ length: 23 }, (_, i) => ({ type: `type${i}`, count: 1, label: '', bodies: 1, images: 0, metaKeys: [], taxonomies: [], fields: {} }));
+  const manyPlan = acfPlan(acf, summariesOf([{ acf: { summary: many } }], many.map((s) => ({ name: s.type, label: `種類${s.type.slice(4)}`, hasArchive: false, archive: null })), true), SITE, newChoices());
+  assert.equal(manyPlan.types.filter((t) => t.use).length, 20);
+  assert.deepEqual(manyPlan.types.filter((t) => !t.use).map((t) => t.cpt), ['type20', 'type21', 'type22']);
+  assert.ok(typeLines(manyPlan, 'type20').some((l) => l.includes('20 個まで')));
+  // The names, labels and paths read as the export's (§10.1, §10.4): a path the server could not make a page of, said.
+  const odd = acfPlan(acf, summariesOf(REPORTS, [{ name: 'product', label: '<b>商品</b>\u{202E}', hasArchive: true, archive: '/%2e%2e/x/' }], true), SITE, newChoices());
+  assert.equal(odd.types[0].archive, null);
+  assert.ok(typeLines(odd, 'product').some((l) => l.includes('（/%2e%2e/x/）')));
+  assert.doesNotMatch(nameWords(odd.candidates[0].label), /\u{202E}/u);
+});
+
 test('the "acf" goes with every file, counted against the server\'s limit with it; the first check\'s is empty', () => {
   const files = new Map([['content/wxr-001.xml', new Uint8Array(100)], ['content/wxr-002.xml', new Uint8Array(10)]]);
   const checked = { wxr: [...files.keys()], files, links: null, plugins: {} };
@@ -337,6 +446,10 @@ test('the section\'s words are the screens\' (wording.md): the core\'s sentences
     typesThere({ ok: true, problem: 'x' }).why, typesThere({ ok: false, reason: 'not-a-site' }).why, typesThere({ ok: false }).why,
     savedWhy('データの種類がほかの人によって変更されました'), acfSummary(plan, SITE, GROUPS), acfSummary(acfPlan({ groups: [] }, [], SITE, newChoices()), SITE, { groups: [] }),
     entryWords({ title: 't', action: 'exists' }), entryWords({ title: 't', action: 'skip' }), ...entryNotes({ notes: [{ label: 'l', code: 'cut' }, { label: 'l', code: 'x' }] }),
+    // A site without ACF (§10.5).
+    ...(({ acf }) => [acfSummary(acfPlan(acf, summariesOf(REPORTS, [{ name: 'product', label: '商品', hasArchive: false, archive: null }], true), SITE, newChoices()), SITE, acf, true), acfSummary(acfPlan(acf, [], SITE, newChoices()), SITE, acf, true), acfSummary(acfPlan(acf, [], SITE, newChoices()), { ok: false }, acf, true)])(acfSource({ site: { postTypes: [{ name: 'product' }] } })),
+    // The marks' words, the one of keys cut too (§10.6).
+    markLines({ label: '声', marks: [{ code: 'personal-unchecked' }, { code: 'personal-name', word: 'order' }] }).join(''),
   ];
   // The screen's own strings (acf-import.mjs: it reads the session, so its words are read as text).
   const screen = [...read('./acf-import.mjs').matchAll(/'([^']*[ぁ-んァ-ヶ一-龠][^']*)'|`([^`]*[ぁ-んァ-ヶ一-龠][^`]*)`/gu)].map((m) => m[1] ?? m[2]);

@@ -290,6 +290,63 @@ final class Plugins
         $this->db->prepare('DELETE FROM plugin_state WHERE id = ?')->execute([$id]);
     }
 
+    // ------------------------------------------------------------ the rules an admin turned off (nocode-plugins.md §5.9, A9)
+
+    /**
+     * The rules of plugins an admin turned off one by one, on the rules' screen (FormRules): by plugin id,
+     * each rule's id => when. Kept apart from the approvals (plugin_state, which turning a plugin off
+     * takes away): a rule stays off while its plugin is turned off and on, and across new versions of it,
+     * by the plugin's id and the rule's; deleted with the plugin, or a plugin added anew, they are
+     * forgotten (forgetRuleOffs). The table is made when one is first turned off: a site that never does
+     * has the tables it had.
+     *
+     * @return array<string, array<string, int>>
+     */
+    public function ruleOffs(): array
+    {
+        if (!$this->hasRuleOffs()) {
+            return [];
+        }
+        $out = [];
+        foreach ($this->db->query('SELECT plugin, rule, off_at FROM plugin_rule_offs ORDER BY plugin, rule')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $out[(string) $r['plugin']][(string) $r['rule']] = (int) $r['off_at'];
+        }
+        return $out;
+    }
+
+    /** Turns the rule $rule of the plugin $id off (not to run) or back on (as its plugin says). */
+    public function setRuleOff(string $id, string $rule, bool $off, int $now): void
+    {
+        if ($off) {
+            $this->db->exec('CREATE TABLE IF NOT EXISTS plugin_rule_offs ( plugin TEXT NOT NULL, rule TEXT NOT NULL, off_at INTEGER NOT NULL, PRIMARY KEY (plugin, rule) )');
+            $this->db->prepare('INSERT OR IGNORE INTO plugin_rule_offs (plugin, rule, off_at) VALUES (?, ?, ?)')->execute([$id, $rule, $now]);
+        } elseif ($this->hasRuleOffs()) {
+            $this->db->prepare('DELETE FROM plugin_rule_offs WHERE plugin = ? AND rule = ?')->execute([$id, $rule]);
+        }
+    }
+
+    /**
+     * Forgets the rules turned off of $id: a plugin deleted from the screen, or one added anew (not one
+     * whose approval a clash took). A table of that name not as made here (the review of #216): said in
+     * the log, and the deleting or adding goes on; what is turned off cannot be read then either, and no
+     * plugin's rule runs (FormRules), so nothing turned off of it runs by this.
+     */
+    public function forgetRuleOffs(string $id): void
+    {
+        try {
+            if ($this->hasRuleOffs()) {
+                $this->db->prepare('DELETE FROM plugin_rule_offs WHERE plugin = ?')->execute([$id]);
+            }
+        } catch (\Throwable $e) {
+            error_log('wge: the plugins\' rules turned off could not be forgotten: ' . $e->getMessage());
+        }
+    }
+
+    private function hasRuleOffs(): bool
+    {
+        return $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'plugin_rule_offs'")->fetchColumn() !== false;
+    }
+
     /**
      * Runs $change, a change of which plugins are on (turning one on or off, adding, updating or deleting
      * one from the screen), one at a time: holding plugins-added/.lock, with the folders read again

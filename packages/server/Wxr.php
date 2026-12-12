@@ -87,7 +87,9 @@ final class Wxr
      * has its meta keys' names ("metaKeys"), by each ACF field key its value's length and whether it is
      * not a whole number ("fieldStats": [longest, notInt]), and the values of the wanted keys ("fields":
      * a string, or false when longer than MAX_FIELD); a meta value K is ACF's when the item's "_K" holds
-     * a field key. And the terms' names by their ids ("termIds"). Without, what is read is as before.
+     * a field key. And the terms' names by their ids ("termIds"). Without, what is read is as before. An
+     * item whose meta keys were not all kept (past MAX_META_KEYS, or a name longer than 200 bytes) has
+     * "metaKeysCut" (true): the summary says so (wp-plugin-data.md §10.6).
      *
      * @param array<string, true>|null $fields
      * @return array{site: array<string, string>, authors: array<string, string>, terms: array<string, array<string, array{name: string, slug: string, parent: string, description: string}>>, items: list<array<string, mixed>>}
@@ -404,6 +406,9 @@ final class Wxr
         $k = $meta['key'];
         if (count($item['_keys']) < self::MAX_META_KEYS && strlen($k) <= 200) {
             $item['_keys'][$k] = true;
+        } elseif (!isset($item['_keys'][$k])) {
+            // A name not kept: the item's keys are no longer all known (§10.6).
+            $item['metaKeysCut'] = true;
         }
         if (str_starts_with($k, '_')) {
             $ref = trim($meta['value']);

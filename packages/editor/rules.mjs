@@ -3,7 +3,7 @@
 // of rules.json is sent at each save with the hash read, so two people never write over each other.
 // What the site's visitors typed never comes here: the test's values are the admin's own.
 
-import { blankRule, checkRefs, checkRules, copyable, copyTargets, doWords, entryLimitsNote, hourNote, ifWords, MAX_ACTIONS, MAX_CONDITIONS, MAX_RULES, notCopyable, notifyWords, opsFor, PRIVACY_NOTE, reasonWords, rulesFile, ruleId, runOf, takesValue, testWords, timeWords } from './rules-core.mjs';
+import { blankRule, checkRefs, checkRules, copyable, copyTargets, doWords, entryLimitsNote, hourNote, ifWords, MAX_ACTIONS, MAX_CONDITIONS, MAX_RULES, notCopyable, notifyWords, opsFor, pluginRuleRefused, pluginRuleSwitch, pluginRuleTurned, PRIVACY_NOTE, reasonWords, rulesFile, ruleId, runOf, takesValue, testWords, timeWords } from './rules-core.mjs';
 import { call, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -75,7 +75,7 @@ function showList() {
       : 'ルールはまだありません。「＋ ルールを追加」から、フォームが送信されたときの動作を設定できます。' }));
   }
   rules.forEach((rule, i) => list.append(ruleLine(rule, i)));
-  // The plugins' rules that run after these (nocode-plugins.md §5.9): shown, never changed here.
+  // The plugins' rules that run after these (nocode-plugins.md §5.9): shown, each turned off or on here (A9).
   const plugin = state.pluginRules ?? [];
   $('plugin-rules').hidden = plugin.length === 0;
   $('plugin-rule-list').replaceChildren(...plugin.map(pluginRuleLine));
@@ -124,16 +124,28 @@ function ruleLine(rule, i) {
   return li;
 }
 
-// A plugin's rule as the list shows the site's, without what changes it: whose it is, its form, its
-// conditions and actions, what it names that the site has not, and its last run.
+// A plugin's rule as the list shows the site's, without what changes what it is: whose it is, its form, its
+// conditions and actions, what it names that the site has not, and its last run; and its switch "有効" (A9),
+// but for one the plugin turned off.
 function pluginRuleLine(rule) {
   const fields = fieldsOf(rule.on.form);
   const form = formOf(rule.on.form);
   const li = el('li', { className: rule.enabled === false ? 'rule off' : 'rule' });
+  const sw = pluginRuleSwitch(rule);
+  // Not "state": that is the screen's (its types and runs, read below).
+  let mark;
+  if (sw.switch) {
+    const on = el('input', { type: 'checkbox', checked: sw.on });
+    on.setAttribute('aria-label', `プラグイン「${rule.plugin?.name ?? ''}」のルール「${rule.label}」を有効にする`);
+    on.addEventListener('change', () => turnPluginRule(rule, on));
+    mark = el('label', { className: 'notify-check rule-on' }, on, el('span', { textContent: '有効' }));
+  } else {
+    mark = el('span', { className: 'rule-state rule-state-off', textContent: sw.words });
+  }
   // What the plugin wrote (its name, the rule's label) each isolated, the state as WGE says it before them
   // (the review of ⑤b, 低-1).
   li.append(el('div', { className: 'rule-head' },
-    el('span', { className: `rule-state rule-state-${rule.enabled === false ? 'off' : 'on'}`, textContent: rule.enabled === false ? '無効（プラグインで設定）' : '有効' }),
+    mark,
     el('bdi', { className: 'rule-name', textContent: rule.label }),
     el('span', { className: 'post-meta' }, 'プラグイン「', el('bdi', { textContent: rule.plugin?.name ?? '' }), '」')));
   const where = form ? `フォーム「${rule.on.form}」（${form.pages.map((p) => `ページ「${p.title}」`).join('、')}）` : `フォーム「${rule.on.form}」（公開中のページにありません）`;
@@ -173,6 +185,37 @@ async function save(rules, statusId) {
   }
   state = res;
   return true;
+}
+
+/**
+ * Turns a plugin's rule off or back on (POST /api/rules/plugin, against the plugins' rules as read): the
+ * list is shown again from the answer. Refused (another's change, a new version of the plugin): said, the
+ * switch put back.
+ */
+async function turnPluginRule(rule, box) {
+  box.disabled = true;
+  const res = await call('/rules/plugin', { plugin: rule.plugin?.id, rule: rule.ruleId, enabled: box.checked, expectedHash: state.pluginHash });
+  box.disabled = false;
+  if (!res.ok) {
+    if (signedOut(res)) {
+      offerSignIn(route);
+    } else if (res.reason === 'plugin-rules-changed' || res.reason === 'not-found') {
+      // As a save refused for another's change: the way back on the line that says so.
+      const again = el('button', { type: 'button', textContent: '再読み込み' });
+      again.addEventListener('click', async () => {
+        if (await load()) route();
+      });
+      $('status').replaceChildren(pluginRuleRefused(res), again);
+      $('status').className = 'posts-status error';
+    } else {
+      status('status', pluginRuleRefused(res), 'error');
+    }
+    box.checked = !box.checked;
+    return;
+  }
+  state = res;
+  backWith = pluginRuleTurned(rule, box.checked);
+  showList();
 }
 
 async function toggle(i, box) {
