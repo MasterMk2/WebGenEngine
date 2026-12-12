@@ -585,6 +585,12 @@ $at = $clock;
 check(($taken['complete'] ?? null) === true && $item($security()->report(), 'backups')['state'] === 'ok' && $item($security()->report(), 'backups')['latest']['at'] === $at, 'a backup now: fine');
 $clock += 2 * 86_400_000 + 1;
 check($item($security()->report(), 'backups')['state'] === 'old' && $item($security()->report(), 'backups')['level'] === 'alert', 'the newest two days old: an alert');
+// Cut off on opening the editor three days in a row, so none tried there any more (Backups::whenOpened,
+// operations.md §3.2; the review of #223): said with the backups, until one is made another way.
+file_put_contents("{$data}/backups/.opened.json", json_encode(['at' => $clock, 'day' => gmdate('Y-m-d', intdiv($clock, 1000)), 'state' => 'stopped', 'cut' => 3]));
+check(($item($security()->report(), 'backups')['cutOff'] ?? null) === 3, 'the backups on opening given up after three cut off in a row: said with the backups');
+unlink("{$data}/backups/.opened.json");
+check(!array_key_exists('cutOff', $item($security()->report(), 'backups')), 'not given up: nothing said of it');
 $off = new Backups($db, $data, $siteDir, now: $now, daily: false);
 check($item($security([], null, $off)->report(), 'backups')['state'] === 'off' && $item($security([], null, $off)->report(), 'backups')['level'] === 'notice', 'the daily ones off by the operator\'s setting: a notice');
 $clock = $at + 60_000;

@@ -144,10 +144,43 @@ export function restoreQuestion(backup, thisYear = null) {
     lines: [
       'この操作は取り消せません。公開中のページは、その時点の内容とフォントに置き換わります。',
       '現在の状態は「復元前」のバックアップとして保存します。それを復元すれば、現在の状態に戻せます。',
-      'ユーザー・パスワード・プラグインの有効／無効は変わりません。色・スタイル・データの種類・プラグインのファイルも復元しません。',
+      'ユーザー・パスワード・プラグインの有効／無効は変わりません。色・スタイル・データの種類・プラグインのファイルも復元しません（戻し方は、一覧の下の「…を戻すには」にあります）。',
       'その時点より後に予約時刻を過ぎた予約は、復元しません。',
     ],
   };
+}
+
+/** A backup's folder under data/backups/, as the list shows it (for putting its files back by hand). */
+export function backupFolderWords(backup) {
+  return `フォルダ名 ${backup.id}`;
+}
+
+/**
+ * How to put back by hand what a restore leaves as it is (operations.md §3.2, §5): the operator's
+ * files a backup holds under data/ in its folder (they are the operator's to decide, so the screen's
+ * restore never writes them).
+ */
+export function operatorFilesSteps() {
+  return {
+    summary: '色・スタイル・データの種類・フォームのルール・サイトの設定・プラグインのファイルを戻すには',
+    lines: [
+      'これらはバックアップに保存されていますが、「この時点に復元」では戻しません（サーバーのファイルを置ける人が決めるものだからです）。戻すときは、サーバーのファイルを置き直します。',
+      'サーバーの WebGenEngine のフォルダの data/backups/ に、バックアップごとのフォルダがあります。フォルダの名前は、一覧の各行の「フォルダ名」です。',
+      'そのフォルダの中の data/ から、戻したいファイルを FTP などで WebGenEngine のデータフォルダ（data/）に上書きします。色・スタイル・フォントは theme.json、データの種類は types.json、フォームのルールは rules.json、サイトの設定は site.json、プラグインは plugins/ と plugins-added/ のフォルダです。',
+      '画面から追加したプラグイン（plugins-added/）の画像は、バックアップのフォルダの data/ には入っていません。ほかのバックアップと共有の data/backups/media/ にあります。どれをどこへ戻すかは、バックアップのフォルダの manifest.json の pluginMedia に「plugins-added/（プラグイン）/media/（ファイル名）」の形で書いてあります。同じファイル名のものを data/backups/media/ から、その場所に置きます。',
+      '公開中のページに反映するには、ファイルを置き直したあとで、サーバーで php index.php --rebuild を実行します（公開フォルダの index.php）。',
+      'プラグインのファイルを戻しても、プラグインの承認（有効／無効）は今のままです。「プラグイン」の画面で確認してください。',
+      'サーバーのファイルを置ける人がいないときは、サーバーの管理者に依頼してください。',
+    ],
+  };
+}
+
+/** The line under the backups: when they are taken (by cron each day; while cron has stopped, on opening the editor). */
+export function backupsHint(daily) {
+  const kept = '保存されるのは直近 7 日分と、その前の 4 週間は週 1 つずつです。手動のバックアップと「復元前」「更新前」は、それぞれ最新の 3 つです。対象はページと下書き・履歴・予約・画像・フォント・色・スタイル・データの種類・プラグインのファイルです。保存先はサーバーの WebGenEngine のデータフォルダ内の backups で、ブラウザからはダウンロードできません。';
+  return daily
+    ? `毎日 1 回、cron で自動的にバックアップします。cron が止まっているあいだは、編集画面や管理画面を開いたときに、その日の分を取ります。${kept}`
+    : `サーバー管理者の設定（backups: false）により、毎日の自動バックアップは停止しています。手動のバックアップと復元はできます。${kept}`;
 }
 
 const majorMinor = (v) => String(v).split('.').slice(0, 2).join('.');
