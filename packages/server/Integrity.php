@@ -1812,19 +1812,24 @@ final class Integrity
         }
         // The files' sizes (2026-12-12): optional, so that a list made before them is read as it was
         // (and an older WebGenEngine reads a newer list, an update's package's: it passes over them).
-        // When there, each of a file listed, its bytes and line ends whole numbers.
+        // When there, each of a file listed, its bytes and line ends whole numbers; any other key of
+        // one is passed over, so that a later version may add one without this one refusing its list.
+        $sizes = [];
         if (array_key_exists('sizes', $list)) {
             if (!is_array($list['sizes']) || ($list['sizes'] !== [] && array_is_list($list['sizes']))) {
                 return null;
             }
             foreach ($list['sizes'] as $rel => $size) {
-                if (!is_string($rel) || !isset($list['home'][$rel]) || !is_array($size) || array_keys($size) !== ['bytes', 'lf']
-                    || !is_int($size['bytes']) || !is_int($size['lf']) || $size['bytes'] < 0 || $size['lf'] < 0 || $size['lf'] > $size['bytes']) {
+                if (!is_string($rel) || !isset($list['home'][$rel]) || !is_array($size)
+                    || !is_int($size['bytes'] ?? null) || !is_int($size['lf'] ?? null) || $size['bytes'] < 0 || $size['lf'] < 0 || $size['lf'] > $size['bytes']) {
                     return null;
                 }
+                $sizes[$rel] = ['bytes' => $size['bytes'], 'lf' => $size['lf']];
             }
         }
-        return $list + ['made' => null, 'sizes' => []];
+        $read = $list + ['made' => null];
+        $read['sizes'] = $sizes;
+        return $read;
     }
 
     /** A .htaccess or another small file of words, read as the check reads them (readSmall), or null. */
