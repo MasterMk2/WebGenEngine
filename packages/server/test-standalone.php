@@ -3085,6 +3085,24 @@ $lg('POST', '/api/account/reauth', ['password' => 'boss-password-12'], 'boss');
 [$status, , $body] = $lg('POST', '/api/users', ['name' => 'newcomer', 'role' => 'writer', 'password' => 'newcomer-password-1'], 'boss', ['x-wge-lang' => 'en']);
 check($status === 200 && $lgAccounts->lastLangOf('newcomer') === 'en' && $lgAccounts->langOf('newcomer') === 'auto', 'one made by an admin starts with the admin\'s language as the last used, and auto');
 check(in_array('account_prefs', Backups::KEPT, true) && in_array('account_prefs', Backups::WITHHELD, true) && !in_array('account_prefs', Backups::NOT_COPIED, true), 'the languages are kept as the people are when a backup is put back, and stay out of a zip taken out as they do');
+// The editor's tables and the script before a page is drawn, to anyone (the sign-in page needs them); nothing beside.
+[$status, $headers, $body] = $lg('GET', '/editor/words/en/nav.json', null, null);
+[$bootStatus, $bootHeaders] = $lgSa->handle('GET', '/editor/words-boot.js', '', ['host' => $host]);
+check($status === 200 && str_starts_with($headers['Content-Type'] ?? '', 'application/json') && ($body['nav.item.home'] ?? null) === 'Home' && $bootStatus === 200 && str_starts_with($bootHeaders['Content-Type'] ?? '', 'text/javascript'), 'the words\' tables and words-boot.js are served before signing in');
+check($lgSa->handle('GET', '/editor/words/../../server/words/ja/auth.json', '', ['host' => $host])[0] === 404 && $lgSa->handle('GET', '/editor/words/en/nav.php', '', ['host' => $host])[0] === 404, 'no path out of the editor\'s folder, nor a file of another kind');
+// Where the second step is required, one who has not set it up yet may still choose the language (admin-english.md §14.2 3), and nothing else is opened.
+$lgReq = new Standalone($lgAccounts, $lgApi, $lgDb, $packages, $lgSite, ['http://127.0.0.1:8770'], null, $now, secondFactorRequired: true);
+$lgAccounts->addUser('enrolling', 'admin', 'enrolling-password-1');
+[, $h] = $lgReq->handle('POST', '/api/login', json_encode(['name' => 'enrolling', 'password' => 'enrolling-password-1']), ['host' => $host] + $lgPost);
+preg_match('/^wge-session=([^;]+)/', ((array) ($h['Set-Cookie'] ?? ['']))[0], $m);
+$asEnrolling = ['host' => $host, 'cookie' => 'wge-session=' . ($m[1] ?? '')];
+[$status] = $lgReq->handle('POST', '/api/account/lang', json_encode(['lang' => 'en']), $asEnrolling + $lgPost);
+[$pingStatus, , $ping] = $lgReq->handle('GET', '/api/ping', '', $asEnrolling);
+[$usersStatus, , $users] = $lgReq->handle('GET', '/api/users', '', $asEnrolling + ['x-wge-lang' => 'en']);
+check($status === 200 && $lgAccounts->langOf('enrolling') === 'en' && $pingStatus === 403 && (json_decode($ping, true)['account']['lang'] ?? null) === 'en' && $usersStatus === 403 && (json_decode($users, true)['reason'] ?? null) === 'enroll', 'before the required second step is set up: the language may be chosen (ping says it), nothing else is opened');
+// Its refusals are the instance's, in the request's language: a static call another branch adds to Standalone would fail when run.
+check(preg_match('/self::(?:failed|refused|result)\(/', (string) file_get_contents(__DIR__ . '/Standalone.php')) === 0, 'Standalone calls failed(), refused() and result() on $this');
+$lgReq = null;
 $lgDb = null;
 $lgSa = null;
 removeTree($lgSite);

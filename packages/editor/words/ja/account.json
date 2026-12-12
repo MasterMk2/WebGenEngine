@@ -113,7 +113,7 @@
   "account.sessions.others-ended": "ほかの {count} 件をログアウトしました。",
   "account.lang.label": "管理画面の言語",
   "account.lang.auto": "自動（ブラウザの設定に合わせる）",
-  "account.lang.hint": "管理画面の言葉の言語です。サイトの言語とは別に設定します。変えると、この画面を読み込み直します。",
+  "account.lang.hint": "管理画面の言葉の言語です。サイトの言語とは別に設定します。変更すると、この画面を再読み込みします。",
   "account.lang.failed": "表示する言語を保存できませんでした。",
   "account.lang.saved": "保存しました。",
   "account.users.title": "ユーザー管理",

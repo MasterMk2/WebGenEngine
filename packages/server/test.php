@@ -280,6 +280,10 @@ check($status === 403 && json_decode($out, true) === ['wge' => 1, 'ok' => false,
 check($status === 200 && str_starts_with($headers['Content-Type'], 'text/html') && str_contains($out, 'editor.mjs'), 'a signed request opens the editor');
 [$status, $headers] = $call('GET', '/source/js/render.mjs');
 check($status === 200 && str_starts_with($headers['Content-Type'], 'text/javascript'), 'the source packages are served for the editor');
+// The admin screens' words (admin-english.md): the tables in a folder of the editor's, and the script run before a page is drawn.
+[$status, $headers, $out] = $call('GET', '/editor/words/en/nav.json');
+[$bootStatus, $bootHeaders] = $call('GET', '/editor/words-boot.js');
+check($status === 200 && str_starts_with($headers['Content-Type'], 'application/json') && (json_decode($out, true)['nav.item.home'] ?? null) === 'Home' && $bootStatus === 200 && str_starts_with($bootHeaders['Content-Type'], 'text/javascript'), 'the words\' tables and words-boot.js are served for the editor');
 foreach (['/server/Api.php', '/source/php/Renderer.php', '/editor/../server/Api.php', '/editor/editor.mjs?x=1', '/editor/%2e%2e/server/Api.php', '/site/index.html', '/'] as $path) {
     [$status] = $call('GET', $path);
     check($status === 404, "the front entry serves nothing else: {$path}");
