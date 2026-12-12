@@ -45,8 +45,9 @@ test('the parts listed, by name', () => {
     { id: 'part-plain' },
   ] });
   assert.deepEqual([...got.keys()], ['staff-card', 'plain']);
-  assert.deepEqual(got.get('staff-card'), { id: 'part-staff-card', name: 'staff-card', label: 'スタッフ', slots: [{ name: 'name', label: '名前' }], published: true, source: '<Text>x</Text>\n', uses: 3, usesLive: 2 });
-  assert.deepEqual(got.get('plain'), { id: 'part-plain', name: 'plain', label: 'plain', slots: [], published: false, source: null, uses: 0, usesLive: 0 });
+  // (usedSlots: the slots' names it published once, none listed here; the review of #224, low 1.)
+  assert.deepEqual(got.get('staff-card'), { id: 'part-staff-card', name: 'staff-card', label: 'スタッフ', slots: [{ name: 'name', label: '名前' }], published: true, source: '<Text>x</Text>\n', uses: 3, usesLive: 2, usedSlots: [] });
+  assert.deepEqual(got.get('plain'), { id: 'part-plain', name: 'plain', label: 'plain', slots: [], published: false, source: null, uses: 0, usesLive: 0, usedSlots: [] });
   assert.equal(userPartsFrom(null).size, 0);
 });
 
@@ -289,6 +290,18 @@ test('v1\'s A6: the names a slot added may not take: on the screen, in the draft
   assert.deepEqual([...without], ['text']);
   assert.deepEqual([...slotNamesTaken({ impact: null })], []);
   assert.deepEqual([...slotNamesTaken()], []);
+});
+
+test('the review of #224 (low 1, PoC): a name the part published once is never given again, though no published page fills it', () => {
+  const tree = (source) => sf.toJSON(sf.parse(source)).children;
+  // v2 on the screen: A released (text-2 is in no source now), B to be marked; a draft page fills text-2,
+  // which the impact does not read (a writer has none at all).
+  const now = tree('<Section>\n  <Text slot="text">a</Text>\n  <Text>A</Text>\n  <Text>B</Text>\n</Section>\n');
+  const rows = userPartsFrom({ userParts: [{ id: 'part-card', label: 'カード', slots: [{ name: 'text', label: '文章' }], usedSlots: ['text', 'text-2', 7], published: true }] });
+  assert.deepEqual(rows.get('card').usedSlots, ['text', 'text-2'], 'the list\'s usedSlots read (what is not a name left out)');
+  const taken = slotNamesTaken({ children: now, saved: now, published: now, kept: rows.get('card').slots, used: rows.get('card').usedSlots, impact: null });
+  assert.equal(slotNameFor('Text', [taken]), 'text-3');
+  assert.deepEqual(userPartsFrom({ userParts: [{ id: 'part-card' }] }).get('card').usedSlots, [], 'none listed: none');
 });
 
 test('v1\'s A6: the slots\' names to show: those kept, else the kind\'s word numbered past those shown (as the window names them)', () => {

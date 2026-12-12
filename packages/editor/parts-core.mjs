@@ -90,6 +90,8 @@ export function userPartsFrom(listed) {
       source: typeof p.source === 'string' ? p.source : null,
       uses: Number.isInteger(p.uses) ? p.uses : 0,
       usesLive: Number.isInteger(p.usesLive) ? p.usesLive : 0,
+      // The slots' names it published once (nocode-plugins.md §3.5): never given to a new slot.
+      usedSlots: Array.isArray(p.usedSlots) ? p.usedSlots.filter((s) => typeof s === 'string') : [],
     });
   }
   return out;
@@ -178,11 +180,13 @@ export function slotNameFor(type, taken = []) {
 /**
  * The names a slot added on the part's own page may not take: every slot marked in the source on the
  * screen ($children), in its draft last saved ($saved: the server's impact reads that one) and in its
- * published version ($published), its names kept ($kept: [{name}]), and every slot the published pages'
- * Fills name that the impact says ($impact: GET …/impact's answer; null where there is none: a writer,
- * a front before it). Trees as JSON (or as read); a name marked twice counts too.
+ * published version ($published), its names kept ($kept: [{name}]), every name it published once
+ * ($used: the list's usedSlots; a draft page may fill one, which the impact does not read: the review of
+ * #224, low 1), and every slot the published pages' Fills name that the impact says ($impact: GET
+ * …/impact's answer; null where there is none: a writer, a front before it). Trees as JSON (or as
+ * read); a name marked twice counts too.
  */
-export function slotNamesTaken({ children = [], saved = [], published = [], kept = [], impact = null } = {}) {
+export function slotNamesTaken({ children = [], saved = [], published = [], kept = [], used = [], impact = null } = {}) {
   const out = new Set();
   const walk = (list) => (Array.isArray(list) ? list : []).forEach((n) => {
     if (!n || n.type === 'text' || n.type === 'comment') return;
@@ -193,6 +197,7 @@ export function slotNamesTaken({ children = [], saved = [], published = [], kept
   walk(saved);
   walk(published);
   for (const s of Array.isArray(kept) ? kept : []) if (typeof s?.name === 'string') out.add(s.name);
+  for (const s of Array.isArray(used) ? used : []) if (typeof s === 'string') out.add(s);
   if (impact?.ok === true && Array.isArray(impact.unfit)) for (const u of impact.unfit) if (typeof u?.slot === 'string') out.add(u.slot);
   return out;
 }

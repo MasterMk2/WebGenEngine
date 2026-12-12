@@ -20,6 +20,7 @@ import { choicesFromText, fieldAttrShown, fieldKey, followedName, FORM_ATTRS, FO
 import { imageSizeProps, imageSizeWords } from './media-core.mjs';
 import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeEmptyItem, splitItem, withoutMarker } from './lists-core.mjs';
 import { blockOrder, canvasAction, chosenBlockWords, cutWords, EDGE_WORDS, movedWords, pasteRefusal, pasteTarget, step } from './keys-core.mjs';
+import { backToSaved, lostSaveFound } from './save-core.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
@@ -3382,6 +3383,7 @@ const saving = {
   publishedSource: null,
   failed: null, // why the last save failed: 'blocked' (a WAF, most likely), 'network', ...
   closed: null, // the words of a draft refused for its contact form (forms.md §8), until one is saved
+  lost: null, // the text of a save no answer came to ('network'): it may be the draft on the server
   conflict: null, // the other tab's draft, until the user chooses
   timer: null,
   chain: Promise.resolve(),
@@ -3458,18 +3460,36 @@ async function saveDraft() {
   if (source === saving.savedSource) {
     // Back to the text saved (undone after a refusal for what it held, or what was refused taken out:
     // a slot on a page, v1's A6): nothing refused is waiting. A refusal of who saves (signed out, deleted)
-    // or of the front (blocked) stays said.
-    const ofText = saving.failed !== null && saving.failed !== 'refused' && saving.failed !== 'blocked';
-    if ((saving.failed === 'refused' && saving.closed !== null) || ofText) {
-      Object.assign(saving, { failed: null, closed: null });
+    // or of the front (blocked) stays said (save-core.mjs's backToSaved).
+    const back = backToSaved(saving.failed, saving.closed);
+    if (back === 'clear') {
+      Object.assign(saving, { failed: null, closed: null, lost: null });
       showSaveState(restingSaveState());
     }
-    return;
+    if (back !== 'ask') return;
+    // No answer came to the save before (the review of #224, low 2): it may have been saved, its answer
+    // lost, leaving that text as the draft on the server. Read the draft first (lostSaveFound).
+    const now = await store.load(source).catch(() => null);
+    if (state.source !== source) return;
+    const found = lostSaveFound(now?.draft ?? null, saving.revision, saving.lost);
+    if (found === 'retry') {
+      clearTimeout(saving.timer);
+      saving.timer = setTimeout(saveNow, 5000);
+      return;
+    }
+    if (found === 'clear') {
+      Object.assign(saving, { failed: null, closed: null, lost: null });
+      showSaveState(restingSaveState());
+      return;
+    }
+    // Saved after all: that one taken as the draft saved, the text now saved over it. Another's: saved
+    // from the revision known, which the server answers as a conflict.
+    if (found === 'adopt') Object.assign(saving, { revision: now.draft.revision, savedSource: now.draft.source, savedAt: now.draft.savedAt ?? saving.savedAt });
   }
   showSaveState('saving');
   const res = await store.saveDraft(source, saving.revision);
   if (res.ok) {
-    Object.assign(saving, { revision: res.revision, savedSource: source, savedAt: res.savedAt, failed: null, closed: null });
+    Object.assign(saving, { revision: res.revision, savedSource: source, savedAt: res.savedAt, failed: null, closed: null, lost: null });
     showSaveState(restingSaveState());
     renderHistory();
     review?.saved();
@@ -3509,6 +3529,8 @@ async function saveDraft() {
     status(`${deletedHelp()}書いた内容はこの画面に残っていますが、保存されていません。`, 'error');
   } else {
     saving.failed = res.reason ?? 'unknown';
+    // No answer: the text may be saved all the same; kept to know it again (lostSaveFound).
+    saving.lost = res.reason === 'network' ? source : null;
     showSaveState('failed');
     // A front's refusal that may pass (unavailable, server.md §6.3): its words, and the retry below.
     if (typeof res.message === 'string' && res.message !== '') status(res.message, 'error');
@@ -4099,6 +4121,7 @@ async function addSlot(path) {
     saved: treeOf(saving.savedSource),
     published: def ? sf.toJSON(def).children : [],
     kept: partRows.get(name)?.slots ?? partMetaNow?.slots ?? [],
+    used: partRows.get(name)?.usedSlots ?? [],
     impact: impact?.wge === 1 ? impact : null,
   });
   const slot = core.slotNameFor(node.type, [taken]);

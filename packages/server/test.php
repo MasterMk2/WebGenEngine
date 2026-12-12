@@ -3565,6 +3565,34 @@ $pcApi->rebuildSite();
 // (Its live version is the one whose role is a picture again, since it was taken back: staff's Fill for it does not fit.)
 $pcAfter = $pcApi->handle('GET', '/api/pages', '', $json)[1]['partProblems'] ?? null;
 check($pcAfter === [['id' => 'staff', 'title' => 'スタッフ', 'code' => 'part-fill', 'part' => 'staff-card', 'slot' => 'role']] && str_contains($pcFile('about/team/staff.html'), 'ヘッダーの人'), 'the part back and the pages written again: the list says none kept any more: ' . json_encode($pcAfter, JSON_UNESCAPED_UNICODE));
+// The review of #224 (low 1, PoC): a slot released and another made, by the editor's names, took the
+// released name (text-2) again, and a draft page's Fill for it (which the impact does not read) went in
+// the other block, said nowhere. The names each part published are kept, listed as usedSlots, and the
+// editor's slotNamesTaken never gives one again (parts-core.test.mjs).
+$pcRecall = static fn (string $a, string $b): string => "<Section>\n  <Text slot=\"text\">見出しの代わり</Text>\n  <Text{$a}>A の既定</Text>\n  <Text{$b}>B の既定</Text>\n</Section>\n";
+$pc('/api/pages/part-recall/load', ['initialSource' => $pcRecall(' slot="text-2"', ''), 'meta' => ['label' => '付け直し', 'slots' => [['name' => 'text', 'label' => '文章'], ['name' => 'text-2', 'label' => '文章 2']]]]);
+check($pc('/api/pages/part-recall/publish', ['revision' => 0])[0] === 200, 'a part with text-2 published');
+check($pc('/api/pages/recall-draft/load', ['initialSource' => "<Part name=\"recall\">\n  <Fill slot=\"text-2\">A に入れた文</Fill>\n</Part>\n", 'meta' => ['title' => '下書きのページ', 'path' => 'recall-draft.html']])[0] === 200, 'a page filling it, left a draft');
+$pc('/api/pages/part-recall/draft', ['source' => $pcRecall('', ''), 'baseRevision' => 0]);
+check($pc('/api/pages/part-recall/publish', ['revision' => 1])[0] === 200, 'the slot released, published');
+[, $reply] = $pcApi->handle('GET', '/api/pages', '', $json);
+$pcRow = array_column($reply['userParts'] ?? [], null, 'id')['part-recall'] ?? [];
+check(($pcRow['usedSlots'] ?? null) === ['text', 'text-2'] && array_column($pcRow['slots'] ?? [], 'name') === ['text', 'text-2'], 'the list keeps the name released as used (the editor never gives it again): ' . json_encode($pcRow['usedSlots'] ?? $pcRow, JSON_UNESCAPED_UNICODE));
+// Past MAX_USED_SLOTS (200) a part keeps the names published last; one never published is not kept.
+for ($pcRound = 0; $pcRound < 5; $pcRound++) {
+    $pcClock += 1000;
+    $pcMany = "<Stack>\n" . implode('', array_map(static fn (int $i): string => "  <Text slot=\"r{$pcRound}-{$i}\">x</Text>\n", range(1, 50))) . "</Stack>\n";
+    $pcRev = $pcRevision('part-recall');
+    $pc('/api/pages/part-recall/draft', ['source' => $pcMany, 'baseRevision' => $pcRev]);
+    $pc('/api/pages/part-recall/publish', ['revision' => $pcRev + 1]);
+}
+$pc('/api/pages/part-recall/draft', ['source' => "<Text slot=\"never\">x</Text>\n", 'baseRevision' => $pcRevision('part-recall')]);
+[, $reply] = $pcApi->handle('GET', '/api/pages', '', $json);
+$pcUsed = array_column($reply['userParts'] ?? [], null, 'id')['part-recall']['usedSlots'] ?? [];
+check(count($pcUsed) === 200 && in_array('r1-1', $pcUsed, true) && in_array('r4-50', $pcUsed, true) && !in_array('r0-50', $pcUsed, true) && !in_array('text-2', $pcUsed, true) && !in_array('never', $pcUsed, true),
+    'past 200 the oldest go, the last published stay; a draft\'s are not kept: ' . count($pcUsed));
+// A site that publishes no part keeps no such table (part 26's first check: no part_meta; nor this).
+check($pcTable('part_used_slots'), 'the table is made with the first part published');
 $pcApi = null;
 removeTree($pcDir);
 
