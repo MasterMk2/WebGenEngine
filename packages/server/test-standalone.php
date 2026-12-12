@@ -326,6 +326,8 @@ $ways = [
     ['POST', '/api/pages/live/meta', 'publish'],
     ['GET', '/api/pages/nopage/versions', 'edit'],
     ['GET', '/api/pages/nopage/versions/1', 'edit'],
+    // A part's: the pages its publishing would change (nocode-plugins.md §2.6): those who publish.
+    ['GET', '/api/pages/part-nopart/impact', 'publish'],
     ['POST', '/api/pages/nopage/publish', 'publish'],
     ['POST', '/api/pages/nopage/undo-publish', 'publish'],
     ['POST', '/api/pages/nopage/delete', 'publish'],
@@ -1533,8 +1535,8 @@ file_put_contents($ssDir . '/site.json', json_encode($kept + ['laterKey' => 'x']
 check($status === 200 && json_decode((string) file_get_contents($ssDir . '/site.json'), true) == ['name' => '合成の喫茶', 'blogTitle' => 'ニュース', 'laterKey' => 'x'], 'a key this version does not know is kept; an icon taken away goes');
 
 // The backups take site.json with theme.json and types.json; a restore does not put them back (site-settings.md §6).
-// (A backup is a copy of SQLite's file; MySQL's form is still to come, mysql.md §6, 6.)
-if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+// (A backup is a copy of SQLite's file, or on MySQL its tables' rows: mysql.md §4.2.)
+{
     [$status, , $body] = $ss('POST', '/api/backups', []);
     $backupId = $body['backup']['id'] ?? '';
     check($status === 200 && is_file($ssDir . '/backups/' . $backupId . '/data/site.json') && is_file($ssDir . '/backups/' . $backupId . '/data/theme.json') && is_file($ssDir . '/backups/' . $backupId . '/data/types.json'), 'a backup has site.json, theme.json and types.json: ' . $backupId);
@@ -1870,7 +1872,21 @@ unset($pzManifest['id'], $pzManifest['version']);
 $pzV2 = $pzBuild('staff', array_merge($pzManifest, ['pluginVersion' => '1.1.0']), ['staff/staff-card.wge' => $pzNew, "staff/media/{$pzPngName}" => $pzPng, 'staff/notes.txt' => 'x', 'staff/evil.php' => '<?php', 'staff/menu.js' => '//', 'staff/media/0000000000000000.png' => $pzPng]);
 [$status, $checked] = $b['req']('POST', '/api/plugin-files/check', ['zip' => $pzV2]);
 check($status === 200 && $checked['update'] === true && $checked['after'] === 'on' && ($checked['previous'] ?? null) === ['name' => 'スタッフ紹介', 'version' => '1.0.0'] && $checked['stops'] === [] && $checked['ignored'] === ['staff/notes.txt', 'staff/evil.php', 'staff/menu.js', 'staff/media/0000000000000000.png'], 'a new version with the same rights stays on; files plugin.json does not name are left out: ' . json_encode($checked, JSON_UNESCAPED_UNICODE));
+// What an adding stopped halfway left (a folder written, or the one before moved aside: nocode-plugins.md
+// §4.7) is taken away by the next change, holding the lock: only names of the shape it makes, never
+// following a link (v1's A10).
+@mkdir("{$b['added']}/.new-0123456789abcdef/media", 0775, true);
+file_put_contents("{$b['added']}/.new-0123456789abcdef/plugin.json", '{}');
+@mkdir("{$b['added']}/.old-fedcba9876543210", 0775, true);
+file_put_contents("{$b['added']}/.old-fedcba9876543210/staff-card.wge", '<Text>x</Text>');
+@mkdir("{$b['dir']}/outside", 0775, true);
+file_put_contents("{$b['dir']}/outside/keep.txt", 'keep');
+$pzLinked = @symlink("{$b['dir']}/outside", "{$b['added']}/.old-aaaaaaaaaaaaaaaa");
+@mkdir("{$b['added']}/.new-not-this-shape", 0775, true);
 [$status] = $b['req']('POST', '/api/plugin-files/import', ['zip' => $pzV2, 'plan' => $checked['plan']]);
+$pzLeft = array_values(array_filter(scandir($b['added']) ?: [], static fn (string $n): bool => str_starts_with($n, '.new-') || str_starts_with($n, '.old-')));
+check($status === 200 && $pzLeft === ['.new-not-this-shape'] && is_file("{$b['dir']}/outside/keep.txt"), 'what an adding stopped halfway left is taken away by the next, its own names only, a link not followed' . ($pzLinked ? '' : ' (no link made here)') . ': ' . json_encode($pzLeft));
+@rmdir("{$b['added']}/.new-not-this-shape");
 check($status === 200 && str_contains((string) @file_get_contents("{$b['dir']}/site/team.html"), '肩書き') && !file_exists("{$b['added']}/staff/evil.php") && !file_exists("{$b['added']}/staff/menu.js") && !file_exists("{$b['added']}/staff/notes.txt") && !file_exists("{$b['added']}/staff/media/0000000000000000.png"), 'added: the page placing its part is written with the new one; the files left out are not written');
 // One whose rights change waits for an admin again: the check says which pages lose its part meanwhile.
 $pzV3 = $pzBuild('staff', array_merge(array_diff_key($pzManifest, ['types' => 1]), ['permissions' => ['parts'], 'pluginVersion' => '2.0.0']), ['staff/staff-card.wge' => $pzNew, "staff/media/{$pzPngName}" => $pzPng]);

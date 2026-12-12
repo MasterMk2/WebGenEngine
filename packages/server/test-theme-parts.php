@@ -24,15 +24,19 @@ require __DIR__ . '/Accounts.php';
 require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Wxr.php';
+// Its data in SQLite, or in MySQL where WGE_TEST_MYSQL names a server (CI's mysql jobs).
+require __DIR__ . '/test-db-open.php';
 require __DIR__ . '/WpContent.php';
 require __DIR__ . '/PhpSerialized.php';
 require __DIR__ . '/WpData.php';
 require __DIR__ . '/WpImport.php';
 require __DIR__ . '/WpThemeParts.php';
+require __DIR__ . '/Media.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Blog;
+use WebGenEngine\Server\Media;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\Standalone;
@@ -117,7 +121,7 @@ $send = static fn (array $files, bool $dryRun, array $more = []): string => json
  * contact.html, and the converter of its theme's parts. [db, api, site folder, the converter].
  */
 $cafe = static function (string $name, array $o = []) use ($tmp, $format, $renderer, $schema, $now, $json): array {
-    $db = PageStore::openDatabase('sqlite::memory:');
+    $db = TestDb::open('sqlite::memory:');
     $dir = $tmp . '/' . $name;
     $api = new Api($db, $dir, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: ($o['blog'] ?? true) ? new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/') : null, site: ($o['site'] ?? true) ? new Site($o['siteName'] ?? '合成の喫茶店', $schema, $o['langs'] ?? null) : null, edition: $o['edition'] ?? null, hosts: $o['hosts'] ?? null);
     foreach ($o['pages'] ?? [['top', 'index.html', 'トップ'], ['about-index', 'about/index.html', '店について'], ['menu', 'menu.html', 'メニュー表'], ['contact', 'contact.html', 'お問い合わせ']] as [$id, $path, $title]) {
@@ -262,7 +266,7 @@ $core = (string) file_get_contents($packages . '/editor/import-core.mjs');
 preg_match('/export const KIND_LABELS = \{(.*?)\n\};/s', $core, $m);
 preg_match_all("/^\s*'?([a-z0-9-]+)'?:/m", $m[1] ?? '', $labelled);
 $themeKinds = array_filter(array_keys(WpContent::MESSAGES), static fn (string $k): bool => str_starts_with($k, 'theme-'));
-check(count($themeKinds) === 22 && array_diff($themeKinds, $labelled[1]) === [], 'every kind of a theme\'s note has a label on the screen: missing ' . json_encode(array_values(array_diff($themeKinds, $labelled[1]))));
+check(count($themeKinds) === 23 && array_diff($themeKinds, $labelled[1]) === [], 'every kind of a theme\'s note has a label on the screen: missing ' . json_encode(array_values(array_diff($themeKinds, $labelled[1]))));
 
 // A pattern's header (a theme of WordPress 6.5 on: the part is only the pattern).
 [$status, $report] = $post($tp, $send([$file('header-pattern.html'), $file('pattern-header.php')], true));
@@ -938,6 +942,20 @@ foreach (['a right-to-left override' => "\u{202E}x", 'an isolate' => "x\u{2066}y
     [$status, $l1s] = $post($tpB, $send($one('templates/single.html', '<!-- wp:post-content /--><!-- wp:template-part {"slug":"nav-sidebar"} /-->', [['name' => 'parts/nav-sidebar.html', 'text' => $navL1]]), true));
     check($status === 200 && (partOf($l1s, 'part')['reason'] ?? null) === 'unexpected' && (partOf($l1s, 'post')['reason'] ?? null) === 'part-refused', "{$whatL1} in a sidebar's menu: the sidebar refused, its layout with it");
 }
+// A theme's audio and video (WordPress's [audio] and [video], and the blocks): no link to the theme's own
+// address (THEME_BASE), their names alone, said with the address as the theme wrote it (B8).
+$mediaT = '<!-- wp:shortcode -->[audio src="/assets/a.mp3"]<!-- /wp:shortcode --><!-- wp:video --><figure class="wp-block-video"><video controls src="/assets/v.mp4"></video></figure><!-- /wp:video -->';
+[$status, $mt] = $post($tpB, $send([['name' => 'parts/header.html', 'text' => $mediaT], ['name' => 'templates/single.html', 'text' => '<!-- wp:post-content /-->' . $mediaT]], true));
+$mtSources = (partOf($mt, 'header')['source'] ?? '') . (partOf($mt, 'post')['source'] ?? '');
+$mtNotes = array_column(array_values(array_filter([...partOf($mt, 'header')['notes'] ?? [], ...partOf($mt, 'post')['notes'] ?? []], static fn (array $n): bool => $n['kind'] === 'theme-media')), 'detail');
+check($status === 200 && !str_contains($mtSources, 'theme.invalid') && !str_contains($mtSources, '<Link') && substr_count($mtSources, '音声：a.mp3') === 2 && substr_count($mtSources, '動画：v.mp4') === 2 && $mtNotes === ['/assets/a.mp3', '/assets/v.mp4', '/assets/a.mp3', '/assets/v.mp4'], 'a theme\'s audio and video: their names, no link, said with the theme\'s address: ' . $mtSources . json_encode($mtNotes));
+// The review of #203, information 1: a file's name as words keeps no NUL, direction mark or line end.
+[$status, $mt2] = $post($tpB, $send([['name' => 'parts/header.html', 'text' => '<!-- wp:shortcode -->[audio src="/assets/x%00y%E2%80%AEz%0A.mp3"]<!-- /wp:shortcode -->']], true));
+$mt2Source = partOf($mt2, 'header')['source'] ?? '';
+check($status === 200 && str_contains($mt2Source, '音声：xyz.mp3') && preg_match('/[\x{0000}-\x{001F}\x{202E}]/u', str_replace("\n", '', $mt2Source)) === 0, 'a theme\'s file name as words: no NUL, no direction mark: ' . bin2hex(mb_substr($mt2Source, 0, 200)));
+// Media takes no audio or video (Media::FILE): the note does not ask to upload them.
+check(preg_match('/(?:mp3|mp4|webm|ogg|wav|m4a)/i', Media::FILE) === 0 && !str_contains(WpContent::MESSAGES['theme-media'], 'アップロードして'), 'a theme\'s audio and video: Media takes none, and the note does not ask to upload them');
+
 // The review of #200, information 4: a text too deep to be read is said so (not "no text in it").
 [$status, $d4] = $post($tpB, $send($one('templates/single.html', str_repeat('<!-- wp:group --><div class="wp-block-group">', 60) . '<!-- wp:post-content /-->' . str_repeat('</div><!-- /wp:group -->', 60)), true));
 check($status === 200 && (partOf($d4, 'post')['reason'] ?? null) === 'deep' && str_contains(partOf($d4, 'post')['message'] ?? '', '入れ子が深すぎる'), 'a text 60 groups deep: not made, said as too deep: ' . json_encode(partOf($d4, 'post'), JSON_UNESCAPED_UNICODE));

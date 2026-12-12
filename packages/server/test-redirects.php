@@ -424,9 +424,10 @@ $bApi->handle('POST', '/api/pages/' . $bIds[31] . '/publish', json_encode(['revi
 [, $bList] = $bApi->handle('GET', '/api/redirects', '', []);
 check((rowOf($bList, '/category/news/event/')['state'] ?? null) === 'reserved' && (rowOf($bList, '/tag/季節/')['state'] ?? null) === 'reserved' && is_file($blogDir . '/category/news/index.html') && !is_dir($blogDir . '/category/news/event'), 'but a blog alone keeps its category/ and tag/ folders to its own pages: those go nowhere (redirects.md §8)');
 check(str_contains((string) @file_get_contents($blogDir . '/2024/05/hello/index.html'), 'url=../../../' . $bIds[31] . '/"') && in_array(['/2024/05/hello/', '/' . $bIds[31] . '/'], $bApi->redirectLines(), true), 'a post of a blog alone: at <id>/ from the root');
-$bRedirects->add([['from' => '/' . $bIds[32] . '/x/', 'kind' => 'page', 'id' => $bIds[31]], ['from' => '/tag/old/', 'kind' => 'page', 'id' => $bIds[31]], ['from' => '/feed.xml', 'kind' => 'page', 'id' => $bIds[31]]], 'import', null, 1);
+$bRedirects->add([['from' => '/' . $bIds[32] . '/x/', 'kind' => 'page', 'id' => $bIds[31]], ['from' => '/tag/old/', 'kind' => 'page', 'id' => $bIds[31]], ['from' => '/feed.xml', 'kind' => 'page', 'id' => $bIds[31]], ['from' => '/page/2/', 'kind' => 'page', 'id' => $bIds[31]]], 'import', null, 1);
 [, $bList] = $bApi->handle('GET', '/api/redirects', '', []);
-check((rowOf($bList, '/' . $bIds[32] . '/x/')['state'] ?? null) === 'page' && (rowOf($bList, '/tag/old/')['state'] ?? null) === 'reserved' && (rowOf($bList, '/feed.xml')['state'] ?? null) === 'reserved', 'a blog alone: a post\'s folder, its categories\' and tags\' folders and its feed are its own');
+check((rowOf($bList, '/' . $bIds[32] . '/x/')['state'] ?? null) === 'page' && (rowOf($bList, '/tag/old/')['state'] ?? null) === 'reserved' && (rowOf($bList, '/feed.xml')['state'] ?? null) === 'reserved' && (rowOf($bList, '/page/2/')['state'] ?? null) === 'reserved' && !is_file($blogDir . '/page/2/index.html'),
+    'a blog alone: a post\'s folder, its categories\' and tags\' folders, its list\'s pages (page/<n>/, blog.md §14) and its feed are its own');
 $bApi = $bdb = $bRedirects = null;
 
 // ------------------------------------------------- part 6: without them (another entry, a front's editions): as before

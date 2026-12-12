@@ -235,6 +235,30 @@ for (const c of cases) {
   });
 }
 
+test('a palette\'s slugs named as an object\'s own words (__proto__, constructor, toString): read as any other, nothing thrown, nothing else changed', () => {
+  // Found by the fuzz of the site editor's styles (theme-import.md §13): a slug is a value, not a key, so the files' check of keys lets it in.
+  for (const slug of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+    const input = {
+      settings: { color: { palette: [{ slug, color: '#fffaf0', name: 'Base' }, { slug: 'contrast', color: '#111111', name: 'Contrast' }] }, typography: { fontSizes: [{ slug, size: '1rem' }] }, spacing: { spacingSizes: [{ slug, size: '20px' }] } },
+      styles: { color: { background: `var:preset|color|${slug}`, text: 'var:preset|color|contrast' }, elements: { button: { color: { background: `var:preset|color|${slug}` } } } },
+    };
+    const result = convertWpTheme(input, { schema, defaults, current: defaults, fonts });
+    assert.equal(Object.fromEntries(result.changes.map((c) => [c.key, c.to]))['color.background'], '#fffaf0', slug);
+    assert.equal(result.refusal, null);
+    validateTheme(schema, result.theme);
+    assert.equal(Object.getPrototypeOf(result.roles), Object.prototype, slug);
+  }
+  assert.equal({}.toString.name, 'toString');
+  assert.equal(Object.prototype.md, undefined);
+});
+
+test('keys named as an object\'s own words (toString, valueOf): said by their names, never as a function\'s words', () => {
+  const result = convertWpTheme({ styles: { elements: { toString: { color: { text: '#fff' } } }, valueOf: { x: 1 }, typography: { toString: '1' } } }, { schema, defaults, current: defaults, fonts });
+  const titles = result.report.map((r) => r.title);
+  assert.ok(titles.every((t) => !t.includes('native code') && !t.includes('function')), titles.join('\n'));
+  assert.ok(titles.includes('toString: 文字色（#fff）'), titles.join('\n'));
+});
+
 test('the invariant is not empty: a report left out is found', () => {
   const { input, result } = convert('block-theme-v3.json');
   const missing = uncoveredLeaves(input, { ...result, reported: [] });

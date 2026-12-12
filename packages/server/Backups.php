@@ -70,12 +70,14 @@ final class Backups
      * to them (mail.md §15.1), and the people's passkeys, their challenges and the challenges' key
      * (passkey.md §4: how they sign in), the old addresses sent on (redirects.md §7: they keep
      * addresses that were out on the web alive, and follow the pages put at them, as site_files does),
-     * and what the forms' rules did (rules.md: what was done, as form_notices). Tables not made yet are
+     * and what the forms' rules did (rules.md: what was done, as form_notices), and what the last writing
+     * of each page found of its parts (nocode-plugins.md §2.5: it follows the files, as site_files does;
+     * the pages written again after the restore note theirs). Tables not made yet are
      * named too; one that is
      * not in the database is passed over. Every table WebGenEngine makes is in one of the two lists
      * (the tests read the CREATE TABLEs).
      */
-    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'wp_imports', 'passkeys', 'passkey_challenges', 'passkey_secrets', 'redirects', 'rule_runs'];
+    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'wp_imports', 'passkeys', 'passkey_challenges', 'passkey_secrets', 'redirects', 'rule_runs', 'part_problems'];
 
     private const DIR = 'backups';
     private const LOCK = '.lock';
@@ -744,7 +746,7 @@ final class Backups
             self::writeJson($inner . '/' . self::MANIFEST, ['wge' => 1, 'format' => 'jsonl', 'kind' => 'export', 'at' => (int) floor(microtime(true) * 1000), 'tables' => $rows['tables'], 'sha256' => $rows['sha256']]);
             return ['ok' => true, 'tables' => $rows['tables'], 'folder' => $inner];
         } catch (\Throwable $e) {
-            return ['ok' => false, 'failed' => true, 'reason' => 'not written whole (' . self::firstLine($e) . '); take away ' . $folder . ' and try again'];
+            return ['ok' => false, 'failed' => true, 'reason' => 'not written whole (' . self::firstLine(Db::errorShown($e)) . '); take away ' . $folder . ' and try again'];
         } finally {
             umask($umask);
         }
@@ -796,7 +798,8 @@ final class Backups
         } catch (\DomainException $e) {
             return ['ok' => false, 'reason' => 'nothing put in; ' . $e->getMessage()];
         } catch (\Throwable $e) {
-            return ['ok' => false, 'failed' => true, 'reason' => 'nothing put in; the database refused it (' . self::firstLine($e) . ')'];
+            // A server's error by its number alone (Db::errorShown: its words name the user and the host).
+            return ['ok' => false, 'failed' => true, 'reason' => 'nothing put in; the database refused it (' . self::firstLine(Db::errorShown($e)) . ')'];
         }
     }
 
@@ -967,10 +970,13 @@ final class Backups
         return defined('PDO::MYSQL_ATTR_USE_BUFFERED_QUERY') ? (int) constant('PDO::MYSQL_ATTR_USE_BUFFERED_QUERY') : null;
     }
 
-    /** An exception's first line, short, for a refusal said on one line (never a trace nor a path of PHP's own). */
-    private static function firstLine(\Throwable $e): string
+    /**
+     * An error's first line as it is shown (Db::errorShown), short, for a refusal said on one line
+     * (never a trace nor a path of PHP's own).
+     */
+    private static function firstLine(string $shown): string
     {
-        $line = trim(strtok($e->getMessage(), "\n") ?: get_class($e));
+        $line = trim(strtok($shown, "\n") ?: 'an error of no words');
         return mb_strlen($line) > 200 ? mb_substr($line, 0, 200) . '…' : $line;
     }
 

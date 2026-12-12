@@ -636,9 +636,13 @@ check(str_contains($top, '<meta property="og:site_name" content="合成の祭">'
 [, $body] = $siteApi->handle('GET', '/api/pages', '', []);
 check(array_column($body['pages'], 'id') === ['top', 'deep', 'en-top'] && array_column($body['pages'], 'livePath', 'id') === ['top' => 'index.html', 'deep' => 'a/b/deep.html', 'en-top' => 'en/index.html'], 'the list has the top page first, then by path, with where each is written');
 
-// The site's map for search engines (site.md §4.1): the published pages at their addresses, the first page first.
-$sitemap = static fn (array $urls): string => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n" . implode('', array_map(static fn (string $u): string => "  <url><loc>{$u}</loc></url>\n", $urls)) . "</urlset>\n";
-check($sread('sitemap.xml') === $sitemap(['https://fest.example/', 'https://fest.example/a/b/deep.html', 'https://fest.example/en/']), 'the sitemap lists the published pages at their addresses: ' . $sread('sitemap.xml'));
+// The site's map for search engines (site.md §4.1): the published pages at their addresses, the first page
+// first, each with when it was published (lastmod: its live version's time, in UTC).
+// A sitemap of these addresses, each with its lastmod ($urls: address => the time, or null for none).
+$sitemapAt = static fn (array $urls): string => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n" . implode('', array_map(static fn (string $u, ?string $at): string => "  <url><loc>{$u}</loc>" . ($at === null ? '' : "<lastmod>{$at}</lastmod>") . "</url>\n", array_keys($urls), $urls)) . "</urlset>\n";
+// When page $id of $db was published, as the sitemap says it.
+$publishedAt = static fn ($db, string $id): string => gmdate('Y-m-d\TH:i:s+00:00', intdiv((int) $db->query('SELECT v.at FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published WHERE p.id = ' . $db->quote($id))->fetchColumn(), 1000));
+check($sread('sitemap.xml') === $sitemapAt(['https://fest.example/' => $publishedAt($siteDb, 'top'), 'https://fest.example/a/b/deep.html' => $publishedAt($siteDb, 'deep'), 'https://fest.example/en/' => $publishedAt($siteDb, 'en-top')]), 'the sitemap lists the published pages at their addresses, each with when it was published: ' . $sread('sitemap.xml'));
 check($siteDb->query("SELECT page FROM site_files WHERE path = 'sitemap.xml'")->fetchColumn() === '', 'the sitemap is in the list of files WGE wrote, as no page\'s');
 
 // The list of files WGE wrote (site.md §4).
@@ -900,7 +904,7 @@ $sbContents = $sbr('blog/index.html');
 check(str_contains($sbContents, 'href="20261120-aaaa/"') && str_contains($sbContents, 'src="../media/' . $pic . '"'), "the contents page lists the post, its picture from the site's media/");
 check(str_contains($sbr('blog/feed.xml'), '<link>https://fest.example/blog/20261120-aaaa/</link>') && is_file($sbDir . '/blog/style.css'), 'the feed links the post where it is seen');
 check($sbr('index.html') === 'not written by WGE' && $sbr('css/style.css') === 'not written by WGE' && !is_file($sbDir . '/style.css'), 'files WGE did not write stay, and no page of the site is written yet');
-check($sbr('sitemap.xml') === $sitemap(['https://fest.example/blog/', 'https://fest.example/blog/20261120-aaaa/']), 'the sitemap has the blog and its post');
+check($sbr('sitemap.xml') === $sitemapAt(['https://fest.example/blog/' => null, 'https://fest.example/blog/20261120-aaaa/' => $publishedAt($sbDb, '20261120-aaaa')]), 'the sitemap has the blog and its post, which says when it was published: ' . $sbr('sitemap.xml'));
 
 // The list: "pages" stay the blog's posts, as a front made for the blog reads them; the site's pages come apart.
 [, $body] = $sb->handle('GET', '/api/pages', '', []);
@@ -924,7 +928,7 @@ check($status === 409 && $body['reason'] === 'path-occupied' && $sbr('index.html
 [$status2] = $sbp('/api/pages/20261122-cccc/publish', ['revision' => 0]);
 check($status === 200 && $status2 === 200 && str_contains($sbr('about.html'), '<title>について</title>') && str_contains($sbr('blog/20261122-cccc/index.html'), '新しい記事') && str_contains($sbr('blog/index.html'), 'href="20261122-cccc/"'), 'a page goes where its path says, a post under blog/');
 check(!is_file($sbDir . '/20261122-cccc.html') && is_file($sbDir . '/style.css'), 'a post is not written as a page of the site');
-check($sbr('sitemap.xml') === $sitemap(['https://fest.example/about.html', 'https://fest.example/blog/', 'https://fest.example/blog/20261122-cccc/', 'https://fest.example/blog/20261120-aaaa/']), 'the sitemap has the pages, then the blog and its posts, newest first');
+check($sbr('sitemap.xml') === $sitemapAt(['https://fest.example/about.html' => $publishedAt($sbDb, 'about'), 'https://fest.example/blog/' => null, 'https://fest.example/blog/20261122-cccc/' => $publishedAt($sbDb, '20261122-cccc'), 'https://fest.example/blog/20261120-aaaa/' => $publishedAt($sbDb, '20261120-aaaa')]), 'the sitemap has the pages, then the blog and its posts, newest first: ' . $sbr('sitemap.xml'));
 [, $body] = $sb->handle('GET', '/api/pages', '', []);
 check(array_column($body['pages'], 'id') === ['20261122-cccc', '20261120-aaaa', '20261121-bbbb'] && array_column($body['sitePages'], 'id') === ['top', 'about'] && $body['sitePages'][1]['livePath'] === 'about.html' && $body['sitePages'][1]['kind'] === 'page', 'the list has the posts by date and the pages by path');
 
@@ -3466,10 +3470,35 @@ check($pc('/api/pages/part-staff-card/publish', ['revision' => 1])[0] === 200 &&
 // and that page's next publish is refused until its Fill is changed.
 $pcRoleImage = str_replace('<Text tone="muted" slot="role">役割</Text>', '<Image src="../media/fedcba9876543210.png" alt="役割の絵" slot="role" />', $pcCard4);
 $pc('/api/pages/part-staff-card/draft', ['source' => $pcRoleImage, 'baseRevision' => 1]);
+// Before it is published (nocode-plugins.md §2.6, v1's A7): the pages on the site its draft would change,
+// by name, and the Fills that would not fit it as it is now. Nothing is written.
+$pcStaffBefore = $pcFile('about/team/staff.html');
+Api::$partsParsed = 0;
+[$status, $reply] = $pcApi->handle('GET', '/api/pages/part-staff-card/impact', '', $json);
+check(Api::$partsParsed === 0, 'its pages name no other part: none is read, nor the part itself again for each page (the review of #204): ' . Api::$partsParsed);
+$pcImpactPages = array_column($reply['pages'] ?? [], 'title', 'id');
+check($status === 200 && isset($pcImpactPages['staff'], $pcImpactPages['p0'], $pcImpactPages['part-header']) && $pcImpactPages['staff'] === 'スタッフ' && !isset($pcImpactPages['draftonly'])
+    && ($reply['unfit'] ?? null) === [['id' => 'staff', 'title' => 'スタッフ', 'code' => 'part-fill', 'slot' => 'role']] && $pcFile('about/team/staff.html') === $pcStaffBefore,
+    'before a part is published: the pages its draft would change, and the Fill that would not fit it: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+check($pcApi->handle('GET', '/api/pages/staff/impact', '', $json)[0] === 404 && $pcApi->handle('GET', '/api/pages/part-header/impact', '', $json)[0] === 404, 'only a part people made says it (a page, a header: 404)');
 check($pc('/api/pages/part-staff-card/publish', ['revision' => 2])[0] === 200 && str_contains($pcFile('about/team/staff.html'), 'src="../../media/fedcba9876543210.png"') && !str_contains($pcFile('about/team/staff.html'), '店長'), 'a Fill that no longer fits: the page is written with the part\'s own content there');
 check($pcRefused($pc('/api/pages/staff/publish', ['revision' => $pcRevision('staff')]), 'part-fill', 4, 5), 'and its next publish is refused (part-fill)');
+// The list of pages says so (nocode-plugins.md §2.5, v1's A8): which page, which part and slot. It says
+// what the pages' last writing found, and expands none of them (the review of #204: a writer opens it).
+\WebGenEngine\Source\Parts::$expanded = 0;
+[, $reply] = $pcApi->handle('GET', '/api/pages', '', $json);
+check(($reply['partProblems'] ?? null) === [['id' => 'staff', 'title' => 'スタッフ', 'code' => 'part-fill', 'part' => 'staff-card', 'slot' => 'role']], 'the list of pages says the page whose Fill its slot no longer takes: ' . json_encode($reply['partProblems'] ?? null, JSON_UNESCAPED_UNICODE));
+check(\WebGenEngine\Source\Parts::$expanded === 0, 'and expands no page to say it: ' . \WebGenEngine\Source\Parts::$expanded);
 $pc('/api/pages/part-staff-card/draft', ['source' => $pcCard4, 'baseRevision' => 2]);
 check($pc('/api/pages/part-staff-card/publish', ['revision' => 3])[0] === 200 && str_contains($pcFile('about/team/staff.html'), '店長'), 'its slot back as it was, the page shows its own words again');
+check(!array_key_exists('partProblems', $pcApi->handle('GET', '/api/pages', '', $json)[1]), 'and the list says nothing of it any more');
+// A slot taken away: the Fills for it would not be shown (said before), on each page that has one.
+$pc('/api/pages/part-staff-card/draft', ['source' => str_replace(' slot="name"', '', $pcCard4), 'baseRevision' => 3]);
+[$status, $reply] = $pcApi->handle('GET', '/api/pages/part-staff-card/impact', '', $json);
+$pcUnfit = array_map(static fn (array $u): string => "{$u['id']} {$u['code']} {$u['slot']}", $reply['unfit'] ?? []);
+sort($pcUnfit);
+check($status === 200 && $pcUnfit === ['part-header part-unused name', 'staff part-unused name'], 'a slot taken away: each page\'s Fill for it said: ' . json_encode($reply['unfit'] ?? null, JSON_UNESCAPED_UNICODE));
+$pc('/api/pages/part-staff-card/draft', ['source' => $pcCard4, 'baseRevision' => 4]);
 
 // A page whose draft only names it uses it too (not on the site).
 check($pc('/api/pages/draftonly/load', ['initialSource' => "<Part name=\"staff-card\" />\n", 'meta' => ['title' => '下書きだけ', 'path' => 'draftonly.html']])[0] === 200, 'a page whose draft names the part');
@@ -3482,6 +3511,14 @@ check($pc('/api/pages/part-staff-card/undo-publish', ['versionId' => $pcLive('pa
 [$status, $reply] = $pcApi->handle('GET', '/api/pages', '', $json);
 $pcListed = array_column($reply['userParts'] ?? [], null, 'id')['part-staff-card'] ?? [];
 check(($pcListed['published'] ?? null) === true && ($pcListed['uses'] ?? null) === 4 && ($pcListed['usesLive'] ?? null) === 3 && ($pcListed['label'] ?? null) === 'スタッフのカード' && is_string($pcListed['source'] ?? null), 'the list says how many pages use it, and how many of them on the site: ' . json_encode($pcListed, JSON_UNESCAPED_UNICODE));
+// Pages naming another part too: before the part is published, that one is read once for all of them (the review of #204).
+foreach (['twin1', 'twin2'] as $pcTwin) {
+    $pc("/api/pages/{$pcTwin}/load", ['initialSource' => "<Part name=\"staff-card\" />\n<Part name=\"menu\" />\n", 'meta' => ['title' => $pcTwin, 'path' => "{$pcTwin}.html"]]);
+    $pc("/api/pages/{$pcTwin}/publish", ['revision' => 0]);
+}
+Api::$partsParsed = 0;
+[$status, $reply] = $pcApi->handle('GET', '/api/pages/part-staff-card/impact', '', $json);
+check($status === 200 && count(array_intersect(['twin1', 'twin2'], array_column($reply['pages'] ?? [], 'id'))) === 2 && Api::$partsParsed === 1, 'another part their pages name is read once for all of them: ' . Api::$partsParsed . ' ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
 // A part no page uses: taken off the site, then deleted.
 $pc('/api/pages/part-spare/load', ['initialSource' => "<Text slot=\"words\">予備</Text>\n"]);
 $pc('/api/pages/part-spare/publish', ['revision' => 0]);
@@ -3513,9 +3550,21 @@ check($pc('/api/pages/back/undo-publish', ['versionId' => $pcLive('back'), 'unpu
 // A part gone meanwhile (as a plugin's turned off would be): the pages keep the files they had.
 $pcBefore = $pcFile('about/team/staff.html');
 $pcDb->exec("INSERT INTO deleted_pages (id, at) VALUES ('part-staff-card', 1)");
+// Until the pages are written again, the list says nothing of it: it says what their last writing found.
+check(!in_array('kept', array_column($pcApi->handle('GET', '/api/pages', '', $json)[1]['partProblems'] ?? [], 'code'), true), 'the part gone, the pages not written again yet: the list says nothing of it');
 $pcApi->rebuildSite();
 check($pcFile('about/team/staff.html') === $pcBefore && str_contains($pcBefore, '合成 花子'), 'written again with its part gone, a page keeps the file it had');
+// And the list of pages says which pages kept the files they had, and why (v1's A8).
+[, $reply] = $pcApi->handle('GET', '/api/pages', '', $json);
+$pcKept = array_values(array_filter($reply['partProblems'] ?? [], static fn (array $p): bool => $p['code'] === 'kept'));
+check(in_array(['id' => 'staff', 'title' => 'スタッフ', 'code' => 'kept', 'reason' => 'part-missing', 'part' => 'staff-card', 'slot' => null], $pcKept, true) && in_array('part-header', array_column($pcKept, 'id'), true),
+    'the list of pages says the pages left as they were, the part gone: ' . json_encode($pcKept, JSON_UNESCAPED_UNICODE));
+check(in_array(['id' => 'nav0', 'title' => 'メニュー', 'code' => 'kept', 'reason' => 'part-missing', 'part' => 'staff-card', 'slot' => null], $pcKept, true), 'a page whose own parts are there, its header\'s gone, is said too: its file was left as it was');
 $pcDb->exec("DELETE FROM deleted_pages WHERE id = 'part-staff-card'");
+$pcApi->rebuildSite();
+// (Its live version is the one whose role is a picture again, since it was taken back: staff's Fill for it does not fit.)
+$pcAfter = $pcApi->handle('GET', '/api/pages', '', $json)[1]['partProblems'] ?? null;
+check($pcAfter === [['id' => 'staff', 'title' => 'スタッフ', 'code' => 'part-fill', 'part' => 'staff-card', 'slot' => 'role']] && str_contains($pcFile('about/team/staff.html'), 'ヘッダーの人'), 'the part back and the pages written again: the list says none kept any more: ' . json_encode($pcAfter, JSON_UNESCAPED_UNICODE));
 $pcApi = null;
 removeTree($pcDir);
 
@@ -3794,9 +3843,9 @@ $lyFront = null;
 removeTree($lyDir);
 
 // A backup puts back the layouts with the pages, which pages are without one and which titles moved.
-// (A backup is a copy of SQLite's file; MySQL's form is still to come, mysql.md §6, 6.)
+// (A backup is a copy of SQLite's file, or on MySQL its tables' rows: mysql.md §4.2.)
 require_once __DIR__ . '/Backups.php';
-if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+{
     $lbDir =sys_get_temp_dir() . '/wge-test-lyb-' . bin2hex(random_bytes(4));
     mkdir($lbDir . '/site', 0775, true);
     $lbDb = TestDb::open('sqlite:' . $lbDir . '/wge.sqlite');

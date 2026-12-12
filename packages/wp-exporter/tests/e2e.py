@@ -781,7 +781,7 @@ def main():
                     check(all(w in marks.get(key, []) for w in want), f'{key}: marks {marks.get(key)}, wanted {want}')
                 # (min-plugins: WordPress 6.0 and PHP 7.4 with the plugins' older versions, run-wp.sh's WGE_TEST_MIN_PLUGINS.)
                 if a.mode in ('latest', 'min-plugins'):
-                    check(summary['plugins'] == {'yoast': True, 'cf7': True, 'acf': True}, f'the plugins\' data: {summary["plugins"]}')
+                    check(summary['plugins'] == {'yoast': True, 'aioseo': False, 'cf7': True, 'acf': True}, f'the plugins\' data: {summary["plugins"]}')
                     check('お問い合わせ' in (summary['forms'] or []), f'the forms: {summary["forms"]}')
                     check('商品の情報' in (summary['groups'] or []), f'the field groups: {summary["groups"]}')
 

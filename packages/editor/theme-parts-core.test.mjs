@@ -99,8 +99,9 @@ test('the check\'s summary, the files not read, the preview, the result', () => 
 test('every kind of a theme\'s note the server says has a label on the screen', () => {
   const php = readFileSync(new URL('../server/WpContent.php', import.meta.url), 'utf8');
   const kinds = [...php.matchAll(/^\s*'(theme-[a-z-]+)' => '/gm)].map((m) => m[1]);
-  // (22: the seven of the templates made layouts, theme-import.md §12, after the fifteen of the parts.)
-  assert.equal(kinds.length, 22);
+  // (23: the seven of the templates made layouts, theme-import.md §12, and a theme's audio and video (B8),
+  // after the fifteen of the parts.)
+  assert.equal(kinds.length, 23);
   for (const kind of kinds) assert.ok(KIND_LABELS[kind], kind);
 });
 
@@ -117,6 +118,18 @@ test('a theme\'s folder: its parts, templates and patterns sent, named with thei
   // A folder's files may be sent; a template alone too (no part needed).
   assert.equal(themeFilesProblem([{ name: 'templates/single.html', size: 10 }]), null);
   assert.match(themeFilesProblem([{ name: 'patterns/hero.php', size: 10 }]), /パターン（\.php）だけでは作成できません/);
+});
+
+test('a theme\'s folder: its own theme.json and the folder\'s name kept apart for its colours (theme-import.md §13), never among those sent', () => {
+  const f = (path) => ({ name: path.split('/').pop(), path, size: 10 });
+  const got = folderFiles([f('my-theme/parts/header.html'), f('my-theme/styles/theme.json'), f('my-theme/theme.json'), f('my-theme/sub/theme.json')]);
+  assert.deepEqual(got.picked.map((p) => p.name), ['parts/header.html']);
+  assert.equal(got.theme.path, 'my-theme/theme.json');
+  assert.equal(got.folder, 'my-theme');
+  assert.equal(got.skipped, 3);
+  // Without one right in the folder (nested ones are a style's or a plugin's): none; files chosen one by one: no folder.
+  assert.equal(folderFiles([f('my-theme/styles/theme.json')]).theme, null);
+  assert.deepEqual([folderFiles([{ name: 'theme.json', size: 1 }]).theme, folderFiles([{ name: 'theme.json', size: 1 }]).folder], [null, '']);
 });
 
 test('the site editor\'s templates and parts: published, of the theme most are of, each once, a hundred at most', () => {

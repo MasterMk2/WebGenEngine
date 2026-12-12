@@ -36,6 +36,64 @@ test('the summaries of the files taken together; the plan as at first: those mar
   assert.equal(acfOf({ plugins: {} }), null);
 });
 
+test('the post types the export says are registered (site.json postTypes, wp-plugin-data.md §10.1): their names and lists', () => {
+  const postTypes = [
+    { name: 'product', label: '商品', hasArchive: true, archive: '/products/' },
+    // Its summary has a label of its own: kept.
+    { name: 'staff', label: 'スタッフ（登録）', hasArchive: false, archive: null },
+    // Plain permalinks (?post_type=event): the list's address is not a path; ACF's own post type says it.
+    { name: 'event', label: '催し', hasArchive: true, archive: null },
+    // A Japanese slug, as the plugin writes it (percent-encoded).
+    { name: 'shop', label: '店舗', hasArchive: true, archive: '/%E5%BA%97%E8%88%97/' },
+    { name: 'not-in-wxr', label: '無い', hasArchive: true, archive: '/none/' },
+    'product', null,
+  ];
+  const summaries = summariesOf(REPORTS, postTypes);
+  const of = (type) => summaries.find((s) => s.type === type);
+  assert.deepEqual([of('product').label, of('product').archive], ['商品', '/products/']);
+  assert.deepEqual([of('staff').label, of('staff').archive], ['スタッフ', false]);
+  assert.deepEqual([of('event').label, of('event').archive], ['催し', null]);
+  assert.deepEqual([of('shop').label, of('shop').archive], ['店舗', '/%E5%BA%97%E8%88%97/']);
+  assert.equal(of('not-in-wxr'), undefined, 'a type the WXR files do not have is not made a summary');
+  assert.equal(of('product').count, 15, 'the rest of the summary as it was');
+  const plan = acfPlan(GROUPS, summaries, SITE, newChoices());
+  const typeOf = (cpt) => plan.types.find((t) => t.cpt === cpt);
+  assert.deepEqual(typeOf('product').archive, { path: '/products/', known: true }, 'the registered list, known');
+  assert.equal(typeOf('staff').archive, null, 'no list: none made');
+  assert.deepEqual(typeOf('event').archive, { path: '/events/', known: true }, 'ACF\'s own post type\'s list');
+  assert.equal(typeOf('product').label, '商品');
+  assert.equal(plan.candidates.find((c) => c.type === 'shop').label, '店舗');
+  // Without them (an export of an older plugin, or the post types not read): as before.
+  const before = acfPlan(GROUPS, summariesOf(REPORTS), SITE, newChoices());
+  assert.deepEqual(before.types.find((t) => t.cpt === 'product').archive, { path: '/product/', known: false });
+  assert.deepEqual(before.types.find((t) => t.cpt === 'staff').archive, { path: '/staff/', known: false });
+  assert.deepEqual(summariesOf(REPORTS, 'x'), summariesOf(REPORTS));
+  // The core reads the summary again: a path it would not take is not a path; false stays false.
+  const odd = summariesOf(REPORTS, [{ name: 'product', label: '', hasArchive: true, archive: '/<b>/' }]);
+  assert.equal(acfPlan(GROUPS, odd, SITE, newChoices()).types.find((t) => t.cpt === 'product').archive.known, false);
+});
+
+test('a list\'s address the server could not make a page of is not sent: none made, said with the address (the review of #207)', () => {
+  const planOfPath = (archive) => {
+    const plan = acfPlan(GROUPS, summariesOf(REPORTS, [{ name: 'product', label: '商品', hasArchive: true, archive }]), SITE, newChoices());
+    return { archive: plan.types.find((t) => t.cpt === 'product').archive, lines: typeLines(plan, 'product') };
+  };
+  // Decoded as the server decodes it (ImportData::listPath): each segment, lower case, "_" as "-", of
+  // [a-z0-9-] (starting with a letter or digit), 1 to 4 segments.
+  for (const archive of ['/%2e%2e/x/', '/x/%2E%2E/', '/%2F/', '/..%2F/', '/x%00/', '/.htaccess/', '/x/.../', '/%E5%95%86%E5%93%81/', '/products/%E5%95%86%E5%93%81/', '/a/b/c/d/e/', '/v1.2/', '/%E3%81/', '/-/']) {
+    const { archive: made, lines } = planOfPath(archive);
+    assert.equal(made, null, `${archive}: no list's page`);
+    assert.ok(lines.some((l) => l.includes(`（${archive}）`) && /一覧のページは作成しません。$/.test(l)), `${archive}: said with the address: ${JSON.stringify(lines)}`);
+  }
+  for (const archive of ['/product/', '/shop/items/', '/Product_List/', '/a/b/c/d/']) {
+    const { archive: made, lines } = planOfPath(archive);
+    assert.deepEqual(made, { path: archive, known: true }, archive);
+    assert.ok(!lines.some((l) => l.includes('一覧のページは作成しません')), archive);
+  }
+  // The guessed one ("/<post type>/") is read the same way, and kept when it is of a page's form.
+  assert.deepEqual(acfPlan(GROUPS, summariesOf(REPORTS), SITE, newChoices()).types.find((t) => t.cpt === 'product').archive, { path: '/product/', known: false });
+});
+
 test('what the screen chooses goes into the plan (planOf\'s choices); a post type named __proto__ is a key like any other', () => {
   const summaries = summariesOf(REPORTS);
   let c = newChoices();

@@ -37,6 +37,8 @@ final class Parts
     private array $limits;
     /** @var list<string> the attributes a Fill puts on its slot, in the schema's order (src, alt, href) */
     private array $fillAttrs = [];
+    /** For the tests only: how many documents with a Part expand() was given in this process (a count, nothing else). */
+    public static int $expanded = 0;
 
     public function __construct(private readonly SourceFormat $format)
     {
@@ -310,6 +312,7 @@ final class Parts
         if (!self::hasPart($doc->children)) {
             return [$doc, []];
         }
+        self::$expanded++;
         $run = (object) ['doc' => $doc, 'parts' => $parts, 'lenient' => $lenient, 'notices' => [], 'nodes' => 0, 'bytes' => 0, 'checked' => [], 'raws' => []];
         try {
             // The page's own elements, comments and bytes, without its Parts: each Part adds its expansion.

@@ -53,6 +53,10 @@ final class Api
     private ?bool $titlesTable = null;
     /** Whether part_meta is there (made with the first part, nocode-plugins.md §2.6); null until asked. */
     private ?bool $partMetaThere = null;
+    /** Whether part_problems is there (made with the first page a part does not go into as written, §2.5); asked until it is. */
+    private bool $partProblemsThere = false;
+    /** For the tests only: how many part definitions publishedParts read and parsed in this process (a count, nothing else). */
+    public static int $partsParsed = 0;
     /** A part's name to show and each slot's: one line of 40 characters at most, as plugin.json's (§4.2). */
     private const MAX_PART_LABEL = 40;
     private const MAX_PART_SLOTS = 50;
@@ -669,6 +673,163 @@ final class Api
     }
 
     /**
+     * GET /api/pages/<part>/impact (nocode-plugins.md §2.6, v1's A7): before a part's draft is published,
+     * the pages on the site it would be written into (published, or waiting for their time), and those
+     * whose Fills would not fit it as it is now: a Fill for a slot it no longer has ("part-unused": not
+     * shown), one its slot no longer takes ("part-fill": the slot's own content shown), or a page it
+     * could not be put in at all ("kept", with the reason: the page stays as it was). Judged as the
+     * pages would be written again (lenient), with the site's other parts as published, from each page's
+     * published version (one only waiting for its time is listed, not judged). Nothing is written.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private function partImpact(string $pageId): array
+    {
+        $name = Site::partName($pageId);
+        $q = $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?');
+        $q->execute([$pageId]);
+        $draft = $q->fetchColumn();
+        if (!is_string($draft)) {
+            return self::reply(404, ['ok' => false, 'reason' => 'not-loaded']);
+        }
+        try {
+            $def = $this->format->parse($draft);
+        } catch (SourceError) {
+            $def = null;
+        }
+        $pages = [];
+        $unfit = [];
+        // The site's other parts the pages name, as published, each read once for all of them (the review
+        // of #204; read as written, nothing changes them: an expansion copies them). The part itself is its draft.
+        $others = [];
+        $read = [$name => true];
+        foreach ($this->partUsers()[$name] ?? [] as $id => $where) {
+            $id = (string) $id;
+            if (!$where['published'] && !$where['scheduled']) {
+                continue;
+            }
+            $title = $this->titleOfPage($id);
+            $pages[] = ['id' => $id, 'title' => $title];
+            $source = $where['published'] ? (new PageStore($this->db, $id, $this->now))->publishedSource() : null;
+            if ($def === null || $source === null) {
+                continue;
+            }
+            try {
+                $doc = $this->format->parse($source);
+            } catch (SourceError) {
+                continue;
+            }
+            $names = array_values(array_filter($this->parts()->partNames($doc), static fn (string $n): bool => !isset($read[$n])));
+            if ($names !== []) {
+                $others += $this->publishedParts($names, null)[0];
+                $read += array_fill_keys($names, true);
+            }
+            $notices = [];
+            try {
+                $this->parts()->expand($doc, [$name => $def] + $others, true, $notices);
+            } catch (PartError $e) {
+                if ($e->part === $name) {
+                    $unfit[] = ['id' => $id, 'title' => $title, 'code' => 'kept', 'reason' => $e->errorCode, 'slot' => $e->slot];
+                }
+                continue;
+            }
+            foreach ($notices as $n) {
+                if ($n['part'] === $name && in_array($n['code'], ['part-unused', 'part-fill'], true)) {
+                    $unfit[] = ['id' => $id, 'title' => $title, 'code' => $n['code'], 'slot' => $n['slot']];
+                }
+            }
+        }
+        return self::reply(200, ['ok' => true, 'pages' => $pages, 'unfit' => $unfit]);
+    }
+
+    /**
+     * The published pages the site's parts did not go into as written when they were last written
+     * (nocode-plugins.md §2.5, v1's A8), as that writing noted them (notePartProblems). A page one of
+     * its parts could not be put in at all ("kept": the part gone or taken off the site, or too large; its
+     * header's or footer's too, which are listed by their own ids as well) was left as its file was; one
+     * whose Fill its slot did not take ("part-fill") shows the slot's own content. Said in the list of
+     * pages (GET /api/pages "partProblems"), so that whatever wrote the pages again (a part published, a
+     * plugin turned off, --rebuild, cron) is seen. Only read: no page is expanded here (the review of
+     * #204: writers open the list too, and judging each page there made it as slow as the site is
+     * large). A page last written before the table was there says nothing until it is written again. A
+     * Fill for a slot the part no longer has is not said here: the editor says it on the page.
+     *
+     * @return list<array{id: string, title: string, code: string, part: string, slot: ?string, reason?: string}>
+     */
+    private function partProblems(): array
+    {
+        if (!$this->hasPartProblems()) {
+            return [];
+        }
+        $out = [];
+        $q = $this->db->query('SELECT r.id, r.problems FROM part_problems r JOIN pages p ON p.id = r.id WHERE p.published IS NOT NULL AND r.id NOT IN (SELECT id FROM deleted_pages) ORDER BY r.id');
+        while (($r = $q->fetch(PDO::FETCH_NUM)) !== false) {
+            $id = (string) $r[0];
+            $title = null;
+            foreach (json_decode((string) $r[1], true) ?: [] as $p) {
+                if (is_array($p)) {
+                    $out[] = ['id' => $id, 'title' => $title ??= $this->titleOfPage($id)] + $p;
+                }
+            }
+        }
+        return $out;
+    }
+
+    private function hasPartProblems(): bool
+    {
+        return $this->partProblemsThere = $this->partProblemsThere || $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'part_problems'")->fetchColumn() !== false;
+    }
+
+    /**
+     * What writing $id (a page, a post, a header or footer) found of its parts, for the list
+     * (partProblems): each {code, part, slot} of a Fill its slot did not take, or the one {code: "kept",
+     * reason, part, slot} of a part that could not be put in at all; [] when they went in as written.
+     * Read by its key first and written only when it changed, so writing every page again writes nothing
+     * where nothing changed; the table is made with the first problem, so a site that has none keeps its
+     * database as it was. It follows the files (as site_files): a restore keeps it, the pages written
+     * again then note theirs.
+     *
+     * @param list<array<string, mixed>> $problems
+     */
+    private function notePartProblems(string $id, array $problems): void
+    {
+        if (!$this->takesParts()) {
+            return;
+        }
+        if (!$this->hasPartProblems()) {
+            if ($problems === []) {
+                return;
+            }
+            $this->db->exec('CREATE TABLE IF NOT EXISTS part_problems (
+                id TEXT PRIMARY KEY,
+                problems TEXT NOT NULL,
+                at INTEGER NOT NULL
+            )');
+            $this->partProblemsThere = true;
+        }
+        $q = $this->db->prepare('SELECT problems FROM part_problems WHERE id = ?');
+        $q->execute([$id]);
+        $was = $q->fetchColumn();
+        $q->closeCursor();
+        $now = $problems === [] ? false : json_encode($problems, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        if ($was === $now) {
+            return;
+        }
+        if ($now === false) {
+            $this->db->prepare('DELETE FROM part_problems WHERE id = ?')->execute([$id]);
+            return;
+        }
+        $this->db->prepare('INSERT INTO part_problems (id, problems, at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET problems = excluded.problems, at = excluded.at')
+            ->execute([$id, $now, $this->nowMs()]);
+    }
+
+    /** A part that could not be put in at all, as notePartProblems notes it: the page keeps the file it had. */
+    private static function keptProblem(PartError $e): array
+    {
+        return ['code' => 'kept', 'reason' => $e->errorCode, 'part' => $e->part, 'slot' => $e->slot];
+    }
+
+    /**
      * The parts people made, for the list (GET /api/pages "userParts", only when there is one): each
      * with its names, whether it is published, its published source (which the editor expands pages
      * with, as it draws the header around them) and how many pages use it.
@@ -723,6 +884,7 @@ final class Api
                 if ($source === null) {
                     continue;
                 }
+                self::$partsParsed++;
                 try {
                     $def = $this->format->parse($source);
                 } catch (SourceError) {
@@ -744,6 +906,7 @@ final class Api
                 $unpublished[$name] = true;
                 continue;
             }
+            self::$partsParsed++;
             try {
                 $def = $this->format->parse($source);
             } catch (SourceError) {
@@ -762,24 +925,40 @@ final class Api
      * (nocode-plugins.md §2.5): the parts' published versions, their addresses made relative as the
      * page's own (Site::relink, which the page had already). Written again after a part changed, a
      * Fill that no longer fits keeps the part's own content (lenient, logged); a part that is not
-     * there throws PartError, and the page keeps the file it had (the writers catch it).
+     * there throws PartError, and the page keeps the file it had (the writers catch it). What it found is
+     * noted for $owner (the page, post, header or footer being written; notePartProblems), the list's.
      */
-    private function expandIn(Document $doc, int|string $depth): Document
+    private function expandIn(Document $doc, int|string $depth, ?string $owner = null): Document
     {
         if (!$this->takesParts()) {
             return $doc;
         }
         $names = $this->parts()->partNames($doc);
         if ($names === []) {
+            if ($owner !== null) {
+                $this->notePartProblems($owner, []);
+            }
             return $doc;
         }
         [$defs] = $this->publishedParts($names, $depth);
         $notices = [];
-        $out = $this->parts()->expandParts($doc, $defs, true, $notices);
+        try {
+            $out = $this->parts()->expandParts($doc, $defs, true, $notices);
+        } catch (PartError $e) {
+            if ($owner !== null) {
+                $this->notePartProblems($owner, [self::keptProblem($e)]);
+            }
+            throw $e;
+        }
+        $problems = [];
         foreach ($notices as $n) {
             if ($n['code'] === 'part-fill') {
                 error_log('wge: ' . $n['message']);
+                $problems[] = ['code' => 'part-fill', 'part' => $n['part'], 'slot' => $n['slot']];
             }
+        }
+        if ($owner !== null) {
+            $this->notePartProblems($owner, $problems);
         }
         return $out;
     }
@@ -1155,7 +1334,8 @@ final class Api
             case 'ListTitle':
                 return $list === null ? null : $this->blog->listTitleBox($list['term'], $indent);
             case 'PostList':
-                return $list === null ? null : Blog::postsBox($list['posts'], $toBlog, $props, $indent);
+                // The list's page's posts, and under them the way to its other pages (blog.md §14).
+                return $list === null ? null : Blog::postsBox($list['posts'], $toBlog, $props, $indent) . (Blog::listPagerBox($list['page'] ?? 1, $list['pages'] ?? 1, $indent) ?? '');
             case 'RecentPosts':
                 $count = (int) ($props['count'] ?? '5');
                 $titles = ($props['view'] ?? 'titles') === 'titles';
@@ -2204,6 +2384,9 @@ final class Api
             // The layouts, apart from both, once there is one (classic-theme-import.md §3.7.5).
             $layouts = $this->takesParts() ? $this->listLayouts() : [];
             $entries += $layouts === [] ? [] : ['layouts' => $layouts];
+            // The published pages their parts do not go into as written, once there is one (nocode-plugins.md §2.5).
+            $problems = $this->takesParts() ? $this->partProblems() : [];
+            $entries += $problems === [] ? [] : ['partProblems' => $problems];
             if ($this->withBlog()) {
                 return self::reply(200, ['ok' => true, 'pages' => $this->listPages(false, 'post'), 'sitePages' => $this->listPages(false, 'page'), 'parts' => $this->listParts()] + $entries);
             }
@@ -2289,6 +2472,10 @@ final class Api
                 return $source === null
                     ? self::reply(404, ['ok' => false, 'reason' => 'not-found'])
                     : self::reply(200, ['ok' => true, 'source' => $source]);
+            }
+            // A part's: the pages its draft would change once published, and the Fills that would not fit (nocode-plugins.md §2.6).
+            if ($action === 'impact' && $versionId === null && $this->isUserPart($pageId)) {
+                return $this->partImpact($pageId);
             }
             return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
         }
@@ -3928,7 +4115,8 @@ final class Api
                 return 'editor';
             }
         }
-        $kept = ['media', '_wge', ...$this->reserved, ...($this->withBlog() ? ['blog'] : []), ...($this->site === null ? array_values(Taxonomy::FOLDERS) : [])];
+        // A blog alone's folders of its lists' pages: category/, tag/ and page/ (blog.md §14).
+        $kept = ['media', '_wge', ...$this->reserved, ...($this->withBlog() ? ['blog'] : []), ...($this->site === null ? [...array_values(Taxonomy::FOLDERS), Blog::PAGES] : [])];
         if (in_array($names[0], $kept, true) || in_array($file, ['index.html', 'style.css', 'sitemap.xml', 'feed.xml', Site::NOT_FOUND_PATH], true)) {
             return 'reserved';
         }
@@ -4459,6 +4647,7 @@ final class Api
             if (is_dir(dirname($file)) && (scandir(dirname($file)) ?: []) === ['.', '..']) {
                 rmdir(dirname($file));
             }
+            $this->notePartProblems($pageId, []);
             return;
         }
         $meta = $this->metaOf($pageId);
@@ -4477,7 +4666,7 @@ final class Api
             if ($layout !== null) {
                 $doc = $this->inLayout($layout, $doc, $title);
             }
-            $doc = $this->expandIn($doc, 2);
+            $doc = $this->expandIn($doc, 2, $pageId);
             // Its title moved out of its text, or never in it (a post made while the posts' layout was
             // published: no heading 1 at all, its Html boxes' <h1> counted, its parts put in: though a part
             // holds none, part-heading1), the frame writes it (§8.3 の 2). A post with a heading 1
@@ -4495,6 +4684,10 @@ final class Api
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             $this->notWritten[] = $pageId;
+            // Its own parts or its header's or footer's: kept as it was, whichever (the list says it).
+            if ($e instanceof PartError) {
+                $this->notePartProblems($pageId, [self::keptProblem($e)]);
+            }
             return;
         }
         // One not written whole leaves the file there as it was (writeAtomically notes it).
@@ -4597,12 +4790,14 @@ final class Api
             return null;
         }
         if ($source === null) {
+            $this->notePartProblems($partId, []);
             return null;
         }
         $doc = $this->format->parse($source);
         $this->relink($doc, $depth);
         // The site's parts in it (nocode-plugins.md §2.5); one not there throws PartError, as for a page.
-        return $this->expandIn($doc, $depth);
+        // What it found is noted by its own id (the list's), each page it is written into again.
+        return $this->expandIn($doc, $depth, $partId);
     }
 
     // Every published post again, after the blog's header or footer is published or taken back.
@@ -4642,6 +4837,7 @@ final class Api
             if ($live !== null) {
                 $this->removeOwned($live);
             }
+            $this->notePartProblems($pageId, []);
             return;
         }
         $path = $move || $live === null ? $this->pathOf($pageId) : $live;
@@ -4667,8 +4863,9 @@ final class Api
             if ($layout !== null) {
                 $doc = $this->inLayout($layout, $doc);
             }
-            // The site's parts in their places (nocode-plugins.md §2.5).
-            $doc = $this->expandIn($doc, $depth);
+            // The site's parts in their places (nocode-plugins.md §2.5), its layout's too: what they found
+            // is noted for this page (the list's).
+            $doc = $this->expandIn($doc, $depth, $pageId);
             // Not for search engines nor sharing: no address of its own, said noindex (site.md §11).
             $icon = $notFound ? $this->site->iconAt($depth) : null;
             $head = $notFound ? ['robots' => 'noindex', 'description' => $meta['description'] ?? ''] + ($icon === null ? [] : ['icon' => $icon]) : $this->siteHead($path, $doc, $meta['description'] ?? '', $lang);
@@ -4691,6 +4888,10 @@ final class Api
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             $this->notWritten[] = $pageId;
+            // Its own parts or its header's or footer's: kept as it was, whichever (the list says it).
+            if ($e instanceof PartError) {
+                $this->notePartProblems($pageId, [self::keptProblem($e)]);
+            }
             return;
         }
         if (!$this->writeOwned('style.css', '', $this->renderer->stylesheet()) || !$this->writeOwned($path, $pageId, $html)) {
@@ -4723,7 +4924,9 @@ final class Api
     // The site's map for search engines (site.md §4.1): every page WGE has written, at the address
     // it is seen from WGE_SITE_URL, the first page first. The ledger is the list of what is published
     // where. Without a site URL there are no addresses to write, so nothing is; a sitemap.xml WGE did
-    // not write is left alone (writeOwned); with no page published, the one WGE wrote goes.
+    // not write is left alone (writeOwned); with no page published, the one WGE wrote goes. Each page
+    // and post says when it was published (lastmod: its live version's time, read from the database,
+    // so the map written again is the same); the blog's lists, which no one publishes, say nothing.
     private function writeSitemap(): void
     {
         // Not for search engines (editions.md §5): one written before goes, none is written.
@@ -4734,28 +4937,45 @@ final class Api
         if ($this->siteUrl === null || preg_match('#^https?://[^\s"<>]+$#D', $this->siteUrl) !== 1) {
             return;
         }
+        // When each page now on the site was published: its live version's time (ms).
+        $published = [];
+        foreach ($this->db->query('SELECT p.id, v.at FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published')->fetchAll(PDO::FETCH_NUM) as [$id, $at]) {
+            $published[(string) $id] = (int) $at;
+        }
         // Not the page for addresses not found (site.md §11).
-        $q = $this->db->prepare("SELECT path FROM site_files WHERE page != '' AND page != ? ORDER BY path");
+        $q = $this->db->prepare("SELECT path, page FROM site_files WHERE page != '' AND page != ? ORDER BY path");
         $q->execute([Site::NOT_FOUND]);
-        $paths = $q->fetchAll(PDO::FETCH_COLUMN);
-        $paths = array_values(array_filter(array_map('strval', $paths), static fn (string $p): bool => str_ends_with($p, '.html')));
+        $owners = [];
+        foreach ($q->fetchAll(PDO::FETCH_NUM) as [$path, $page]) {
+            if (str_ends_with((string) $path, '.html')) {
+                $owners[(string) $path] = (string) $page;
+            }
+        }
+        $paths = array_keys($owners);
         usort($paths, static fn (string $a, string $b): int => [$a !== 'index.html', $a] <=> [$b !== 'index.html', $b]);
+        $when = [];
+        foreach ($paths as $path) {
+            $when[$path] = $published[$owners[$path]] ?? null;
+        }
         if ($this->withBlog() && is_file($this->blogDir() . '/index.html')) {
-            $paths[] = 'blog/index.html';
+            $when['blog/index.html'] = null;
             foreach ($this->listPages(true, 'post') as $post) {
-                $paths[] = 'blog/' . $post['id'] . '/index.html';
+                $when['blog/' . $post['id'] . '/index.html'] = $published[$post['id']] ?? null;
             }
             // The pages of the categories, then the tags' (taxonomy.md §5.5): those written now.
-            array_push($paths, ...$this->termFiles('blog/'));
+            foreach ($this->termFiles('blog/') as $path) {
+                $when[$path] = null;
+            }
         }
-        if ($paths === []) {
+        if ($when === []) {
             $this->removeOwned(self::SITEMAP);
             return;
         }
         $xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n";
-        foreach ($paths as $path) {
-            $url = rtrim($this->siteUrl, '/') . '/' . Site::addressOf($path);
-            $xml .= '  <url><loc>' . htmlspecialchars($url, ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</loc></url>\n";
+        foreach ($when as $path => $at) {
+            $url = rtrim($this->siteUrl, '/') . '/' . Site::addressOf((string) $path);
+            $xml .= '  <url><loc>' . htmlspecialchars($url, ENT_XML1 | ENT_QUOTES, 'UTF-8') . '</loc>'
+                . ($at === null ? '' : '<lastmod>' . gmdate(DATE_W3C, intdiv($at, 1000)) . '</lastmod>') . "</url>\n";
         }
         $this->writeOwned(self::SITEMAP, '', $xml . "</urlset>\n");
     }
@@ -5141,17 +5361,20 @@ final class Api
             // In the list's layout (classic-theme-import.md §3.7): its ListTitle and PostList, written
             // here, in place of the blog's own heading and list. Without one, as before.
             $layout = $this->withBlog() ? $this->layoutOf(Site::layoutId('posts'), 1) : null;
+            // In pages where the blog keeps its categories and tags (blog.md §14): the first here, the
+            // others with them (writeTerms). An edition's and a past one's, all on one page, as before.
+            $pages = $this->taxonomy() !== null ? Blog::pageCount(count($posts)) : 1;
             if ($layout !== null) {
                 $doc = $this->expandIn($this->inLayout($layout, null), 1);
                 self::markCurrentIn('blog/index.html', 1, $doc);
-                $renderer = $this->blogIn($this->rendererAt(1), 1, './', ['list' => ['posts' => $posts, 'term' => null, 'current' => null]]);
+                $renderer = $this->blogIn($this->rendererAt(1), 1, './', ['list' => ['posts' => $pages > 1 ? Blog::pageOf($posts, 1) : $posts, 'term' => null, 'current' => null, 'page' => 1, 'pages' => $pages]]);
                 $files = [
                     'index.html' => $renderer->renderPage($doc, $this->blog->title(), 'ja', 'style.css', false, $this->blog->contentsHead($more), $header, $footer, $this->pageScripts($doc, 1, $header, $footer)),
                     'feed.xml' => $this->blog->feed($posts),
                 ];
             } else {
                 // The blog's boxes and links in the site's header and footer filled, as on its other pages.
-                $files = $this->blog->files($posts, $header, $footer, $more, $scripts, $categories, $this->withBlog() ? $this->blogIn($this->renderer, 1, './') : null);
+                $files = $this->blog->files($posts, $header, $footer, $more, $scripts, $categories, $this->withBlog() ? $this->blogIn($this->renderer, 1, './') : null, $pages > 1);
             }
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render the blog contents: ' . $e->getMessage());
@@ -5302,11 +5525,14 @@ final class Api
     /**
      * The files WGE wrote for the pages of categories and tags, from the ledger: those under $base
      * (the blog's folder, "blog/" in a site), the categories' then the tags', each by path; or, with
-     * $base null, those under either (a blog alone may have become a site's, or the other way).
+     * $base null, those under either (a blog alone may have become a site's, or the other way). Their
+     * first pages only, or with $paging the lists' pages after the first too (blog.md §14): the
+     * categories' and tags' (…/page/<n>/index.html) and the contents' (page/<n>/index.html, that form
+     * only: nothing else WGE wrote at a site's root page/ is taken for one).
      *
      * @return list<string>
      */
-    private function termFiles(?string $base): array
+    private function termFiles(?string $base, bool $paging = false): array
     {
         $out = [];
         $q = $this->db->prepare("SELECT path FROM site_files WHERE page = '' AND substr(path, 1, ?) = ? ORDER BY path");
@@ -5314,14 +5540,19 @@ final class Api
         // a site whose blog is in blog/, redirects.md §2): those are the redirects', never taken away here.
         $stubs = $this->redirects?->stubPaths() ?? [];
         foreach ($base === null ? ['', 'blog/'] : [$base] as $b) {
-            foreach (Taxonomy::FOLDERS as $folder) {
+            foreach ([...array_values(Taxonomy::FOLDERS), ...($paging ? [Blog::PAGES] : [])] as $folder) {
                 $prefix = $b . $folder . '/';
                 $q->execute([strlen($prefix), $prefix]);
                 foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $path) {
-                    if (isset($stubs[(string) $path])) {
+                    $path = (string) $path;
+                    if (isset($stubs[$path])) {
                         continue;
                     }
-                    $out[] = (string) $path;
+                    $rest = substr($path, strlen($b));
+                    if ($folder === Blog::PAGES ? preg_match('#^' . Blog::PAGES . '/[1-9][0-9]*/index\.html$#D', $rest) !== 1 : !$paging && preg_match('#/' . Blog::PAGES . '/[1-9][0-9]*/index\.html$#D', $rest) === 1) {
+                        continue;
+                    }
+                    $out[] = $path;
                 }
             }
         }
@@ -5333,7 +5564,9 @@ final class Api
      * the blog's category/ and tag/, as files of the ledger: never over a file WGE did not write
      * (site.md §4). Those WGE wrote before that no published post has now are taken away; a file that
      * is as it would be written is left as it is. In a site, the sitemap follows when the pages change.
-     * Where none were ever made, only the ledger is read.
+     * Where none were ever made, only the ledger is read. With them, the pages of the lists after their
+     * first (blog.md §14): the contents' in page/<n>/ of the blog's folder, each category's and tag's in
+     * page/<n>/ of its own, PER_PAGE posts each; those no longer needed are taken away as the others.
      *
      * @param list<array{id: string, title: string, date: string, description: string, image: string|null}> $posts the published posts, newest first, as the contents page lists them
      * @param array<int, array<string, true>> $of termPosts()
@@ -5344,70 +5577,102 @@ final class Api
         if ($this->taxonomy() === null) {
             return;
         }
-        $had = $this->termFiles(null);
+        $had = $this->termFiles(null, true);
         $now = $this->termsNow();
-        if ($had === [] && $of === []) {
+        if ($had === [] && $of === [] && count($posts) <= Blog::PER_PAGE) {
             return;
         }
         $base = $this->withBlog() ? 'blog/' : '';
-        // category/<slug>/ in the blog's folder, which is the site's blog/ in a site (site.md §9).
+        // category/<slug>/ and page/<n>/ in the blog's folder, which is the site's blog/ in a site (site.md
+        // §9); the pages of a category or tag after its first, two folders further down.
         $depth = $this->withBlog() ? 3 : 2;
-        $up = '../../';
         $wanted = [];
-        try {
-            $header = $this->partOf(Site::HEADER, $depth);
-            $footer = $this->partOf(Site::FOOTER, $depth);
+        // The site's header and footer for a page $d folders down, its icon, a menu's script and Google's.
+        $frames = [];
+        $frame = function (int $d) use (&$frames): array {
+            if (isset($frames[$d])) {
+                return $frames[$d];
+            }
+            $header = $this->partOf(Site::HEADER, $d);
+            $footer = $this->partOf(Site::FOOTER, $d);
             $more = [];
             $scripts = [];
             if ($this->withBlog()) {
                 // As the contents page: the site's menus mark the blog, with its icon and a menu's script.
-                self::markCurrentIn('blog/' . Taxonomy::FOLDERS['category'] . '/index.html', $depth, $header, $footer);
-                $icon = $this->site->iconAt($depth);
+                self::markCurrentIn('blog/' . Taxonomy::FOLDERS['category'] . '/index.html', $d, $header, $footer);
+                $icon = $this->site->iconAt($d);
                 $more = $icon === null ? [] : ['icon' => $icon];
-                $scripts = $this->pageScripts($this->format->parse(''), $depth, $header, $footer);
+                $scripts = $this->pageScripts($this->format->parse(''), $d, $header, $footer);
             }
+            return $frames[$d] = [$header, $footer, $more + $this->googleHead($d, false), $scripts];
+        };
+        try {
+            $frame($depth);
         } catch (SourceError | RenderError | PartError $e) {
             // The header or footer cannot be read (a bug: drafts are checked when saved): the pages stay as they are.
             error_log('wge: cannot render the pages of categories and tags: ' . $e->getMessage());
             $this->notWritten[] = 'blog/' . Taxonomy::FOLDERS['category'];
             return;
         }
-        $more += $this->googleHead($depth, false);
         $blogUrl = $this->blogUrl();
+        $blogUrl = $blogUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $blogUrl) === 1 ? rtrim($blogUrl, '/') . '/' : null;
         // In the list's layout, as the contents page (classic-theme-import.md §3.7).
         $layout = $this->withBlog() ? $this->layoutOf(Site::layoutId('posts'), $depth) : null;
-        foreach ([...$now['category'], ...$now['tag']] as $t) {
-            if (($of[$t['id']] ?? []) === []) {
-                continue;
-            }
-            $list = [];
-            foreach ($posts as $p) {
-                if (isset($of[$t['id']][$p['id']])) {
-                    // Its picture as the contents page has it, two folders up from here.
-                    $list[] = ['image' => $p['image'] === null || preg_match('#^https?://#', $p['image']) === 1 ? $p['image'] : $up . $p['image']] + $p;
-                }
-            }
-            $address = self::termAddress($t);
-            $head = ['description' => $t['description']];
-            if ($blogUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $blogUrl) === 1) {
-                $head += ['url' => rtrim($blogUrl, '/') . '/' . $address, 'type' => 'website', 'siteName' => $this->blog->title()];
-            }
+        // The posts with their pictures as seen from $up below the blog's folder (the contents page's are from it).
+        $seenFrom = static fn (array $list, string $up): array => array_map(static fn (array $p): array => ['image' => $p['image'] === null || preg_match('#^https?://#', $p['image']) === 1 ? $p['image'] : $up . $p['image']] + $p, $list);
+        // One page of a list: of $t, a category or tag, or with null the contents'; page $n of its $list,
+        // the posts' pictures as seen from there (seenFrom, made once for each depth of a list).
+        $page = function (?array $t, array $list, int $n) use ($base, $depth, $frame, $blogUrl, $layout, $categories, &$wanted): void {
+            $address = ($t === null ? '' : self::termAddress($t)) . Blog::pageAddress($n);
             $path = $base . $address . 'index.html';
+            // Two folders below the list's first page after it (page/<n>/); a category's first is as deep as the contents' others.
+            $d = $t !== null && $n > 1 ? $depth + 2 : $depth;
+            $up = $d === $depth ? '../../' : '../../../../';
+            $words = $t === null ? null : ($t['kind'] === 'tag' ? 'タグ' : 'カテゴリー');
             try {
-                if ($layout !== null) {
-                    $doc = $this->expandIn($this->inLayout($layout, null), $depth);
-                    self::markCurrentIn('blog/' . Taxonomy::FOLDERS['category'] . '/index.html', $depth, $doc);
-                    $renderer = $this->blogIn($this->rendererAt($depth), $depth, $up, ['list' => ['posts' => $list, 'term' => $t, 'current' => $t['kind'] === 'category' ? $t['id'] : null]]);
-                    $words = $t['kind'] === 'tag' ? 'タグ' : 'カテゴリー';
-                    $wanted[$path] = $renderer->renderPage($doc, $words . '：' . $t['name'] . ' – ' . $this->blog->title(), 'ja', $up . 'style.css', false, $this->robots($head + $more), $header, $footer, $this->pageScripts($doc, $depth, $header, $footer));
+                [$header, $footer, $more, $scripts] = $frame($d);
+                if ($t === null) {
+                    $head = $this->blog->contentsHead($more);
+                    if (isset($head['url'])) {
+                        $head['url'] .= $address;
+                    }
                 } else {
-                    $wanted[$path] = $this->blog->archive($t['kind'], $t['id'], $t['name'], $t['description'], $list, $up, $categories, $header, $footer, $this->robots($head + $more), $scripts, $this->withBlog() ? $this->blogIn($this->renderer, $depth, $up) : null);
+                    $head = ['description' => $t['description']] + ($blogUrl === null ? [] : ['url' => $blogUrl . $address, 'type' => 'website', 'siteName' => $this->blog->title()]) + $more;
+                }
+                if ($layout !== null) {
+                    $doc = $this->expandIn($this->inLayout($layout, null), $d);
+                    self::markCurrentIn('blog/' . Taxonomy::FOLDERS['category'] . '/index.html', $d, $doc);
+                    $renderer = $this->blogIn($this->rendererAt($d), $d, $up, ['list' => ['posts' => Blog::pageOf($list, $n), 'term' => $t, 'current' => $t !== null && $t['kind'] === 'category' ? $t['id'] : null, 'page' => $n, 'pages' => Blog::pageCount(count($list))]]);
+                    $title = $t === null ? Blog::pageTitle($this->blog->title(), $n) : Blog::pageTitle($words . '：' . $t['name'], $n) . ' – ' . $this->blog->title();
+                    $wanted[$path] = $renderer->renderPage($doc, $title, 'ja', $up . 'style.css', false, $this->robots($head), $header, $footer, $this->pageScripts($doc, $d, $header, $footer));
+                } elseif ($t === null) {
+                    $wanted[$path] = $this->blog->contentsPage($n, $list, $up, $categories, $header, $footer, $this->robots($head), $scripts, $this->withBlog() ? $this->blogIn($this->renderer, $d, $up) : null);
+                } else {
+                    $wanted[$path] = $this->blog->archive($t['kind'], $t['id'], $t['name'], $t['description'], $list, $up, $categories, $header, $footer, $this->robots($head), $scripts, $this->withBlog() ? $this->blogIn($this->renderer, $d, $up) : null, $n);
                 }
             } catch (SourceError | RenderError | PartError | TemplateError $e) {
                 // One that cannot be written (a bug) keeps the page it had; the others are written.
                 error_log('wge: cannot render ' . $path . ': ' . $e->getMessage());
                 $this->notWritten[] = $path;
                 $wanted[$path] = null;
+            }
+        };
+        // The contents' pages after its first, which writeBlog writes: two folders down (page/<n>/).
+        $pages = Blog::pageCount(count($posts));
+        $seen = $pages > 1 ? $seenFrom($posts, '../../') : [];
+        for ($n = 2; $n <= $pages; $n++) {
+            $page(null, $seen, $n);
+        }
+        foreach ([...$now['category'], ...$now['tag']] as $t) {
+            if (($of[$t['id']] ?? []) === []) {
+                continue;
+            }
+            $list = array_values(array_filter($posts, static fn (array $p): bool => isset($of[$t['id']][$p['id']])));
+            $pages = Blog::pageCount(count($list));
+            // Its first page two folders down (category/<slug>/), its others four (…/page/<n>/).
+            $seen = [1 => $seenFrom($list, '../../'), 2 => $pages > 1 ? $seenFrom($list, '../../../../') : []];
+            for ($n = 1; $n <= $pages; $n++) {
+                $page($t, $seen[min($n, 2)], $n);
             }
         }
         // As writeOwned and removeOwned, but the ledger in one write for all (a blog may have hundreds
@@ -5451,7 +5716,7 @@ final class Api
                 }
             });
         }
-        if ($this->withBlog() && $this->termFiles(null) !== $had) {
+        if ($this->withBlog() && $this->termFiles(null, true) !== $had) {
             $this->writeSitemap();
         }
     }

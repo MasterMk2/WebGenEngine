@@ -25,6 +25,8 @@ class WGE_Exporter_Site {
 
 	/** Theme features said in site.json (current_theme_supports). */
 	const FEATURES = array( 'custom-logo', 'custom-header', 'custom-background', 'menus', 'widgets', 'post-thumbnails', 'title-tag', 'html5', 'responsive-embeds', 'align-wide', 'wp-block-styles', 'editor-styles', 'block-templates' );
+	/** The post types written in site.json at most (acf-core.mjs reads as many: LIMITS.postTypes). */
+	const POST_TYPES = 200;
 	/** The theme's settings written: WordPress's own, for how the site looks. */
 	const MODS = array( 'custom_logo', 'header_textcolor', 'header_image', 'header_image_data', 'background_color', 'background_image', 'background_image_thumb', 'background_preset', 'background_size', 'background_repeat', 'background_attachment', 'background_position_x', 'background_position_y' );
 	/** Of the header image's data, what is written. */
@@ -203,7 +205,79 @@ class WGE_Exporter_Site {
 			'mods'         => self::mods(),
 			'customCss'    => strlen( $css ) > 1000000 ? '' : $css,
 			'pages'        => $chosen,
+			'postTypes'    => self::post_types(),
 		);
+	}
+
+	/**
+	 * The post types registered for the public, not WordPress's own (docs/design/wp-plugin-data.md §10.1):
+	 * each one's name, its label (its plural name, as WordPress's screens show it), whether it has a list
+	 * (has_archive) and the list's path from the home address ("/product/", each segment percent-encoded),
+	 * or null when the list's address is not a path of the site (plain permalinks: ?post_type=). Read from
+	 * what is registered, so a type made with Custom Post Type UI, a theme or code is the same; no
+	 * plugin's settings are read. POST_TYPES at most.
+	 *
+	 * @return array
+	 */
+	public static function post_types() {
+		$out  = array();
+		$home = (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH );
+		$home = '' === $home ? '/' : trailingslashit( $home );
+		foreach ( get_post_types( array( 'public' => true, '_builtin' => false ), 'objects' ) as $name => $type ) {
+			if ( count( $out ) >= self::POST_TYPES ) {
+				break;
+			}
+			if ( ! is_string( $name ) || ! preg_match( '/^[a-z0-9_-]{1,20}$/', $name ) || ! is_object( $type ) ) {
+				continue;
+			}
+			$label = isset( $type->labels->name ) && is_string( $type->labels->name ) && '' !== $type->labels->name ? $type->labels->name : ( isset( $type->label ) ? (string) $type->label : '' );
+			$label = (string) wp_check_invalid_utf8( html_entity_decode( $label, ENT_QUOTES, 'UTF-8' ), true );
+			$out[] = array(
+				'name'       => $name,
+				'label'      => strlen( $label ) > 1000 ? '' : $label,
+				'hasArchive' => ! empty( $type->has_archive ),
+				'archive'    => empty( $type->has_archive ) ? null : self::archive_path( get_post_type_archive_link( $name ), $home ),
+			);
+		}
+		return $out;
+	}
+
+	/**
+	 * A list's address as a path from the home address's ("/product/"), its segments percent-encoded
+	 * (a Japanese slug is read by WGE as what it is: not a page's path, said), or null when it is not one
+	 * (another host, a query, longer than 200 characters, a segment that decoded starts with "." or has
+	 * "/", "\", "%", "?", "#", a space or a control character, or is not UTF-8): what WGE's check of
+	 * site.json would refuse is never written (the review of #207).
+	 *
+	 * @param mixed  $link The list's address (get_post_type_archive_link).
+	 * @param string $home The home address's path, ending with "/".
+	 * @return string|null
+	 */
+	public static function archive_path( $link, $home ) {
+		if ( ! is_string( $link ) || '' === $link ) {
+			return null;
+		}
+		$parts     = wp_parse_url( $link );
+		$home_host = (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST );
+		if ( ! is_array( $parts ) || isset( $parts['query'] ) || ! isset( $parts['path'] ) || strtolower( (string) ( $parts['host'] ?? '' ) ) !== strtolower( $home_host ) ) {
+			return null;
+		}
+		$path = trailingslashit( (string) $parts['path'] );
+		if ( 0 !== strpos( $path, $home ) ) {
+			return null;
+		}
+		$segments = array();
+		foreach ( explode( '/', substr( $path, strlen( $home ) ) ) as $segment ) {
+			$segment = rawurldecode( $segment );
+			if ( '' !== $segment && ( '.' === $segment[0] || 1 !== preg_match( '//u', $segment ) || 1 === preg_match( '#[\x00-\x20\x7f/\\\\%?\#]#', $segment ) ) ) {
+				return null;
+			}
+			if ( '' !== $segment ) {
+				$segments[] = str_replace( '~', '%7E', rawurlencode( $segment ) );
+			}
+		}
+		$out = '/' . implode( '/', $segments ) . ( array() === $segments ? '' : '/' );
+		return strlen( $out ) <= 200 && '/' !== $out ? $out : null;
 	}
 
 	/**
