@@ -14,7 +14,8 @@
 //                     one); once it was there and is gone, a new empty database
 // standalone-entry.php run as a command with WGE_DATA=<folder> takes the database of
 // <folder>/wge.sqlite through TestDb::entryArgs: an auto_prepend_file that defines the constant
-// WGE_TEST_DATABASE, the entry's only way past Db::NOT_YET, which no server defines.
+// WGE_TEST_DATABASE (the tests' server without settings.php, read only without WGE_HOME), which no
+// server defines.
 // Emptied: the rows of the tables the code made (the ledger's), their numbering back to 1 (as
 // SQLite's INTEGER PRIMARY KEY once the rows are gone), the tables not in the catalog dropped, the
 // ledger emptied; the catalog's tables and its version kept. Every prefix of the run is dropped at
@@ -88,8 +89,8 @@ final class TestDb
      * What a command line that runs standalone-entry.php with WGE_DATA=$dataDir adds before the
      * entry's path: nothing on SQLite; on MySQL, an auto_prepend_file that defines WGE_TEST_DATABASE
      * as the server's settings with the prefix of $dataDir/wge.sqlite's database, the one
-     * TestDb::open('sqlite:' . $dataDir . '/wge.sqlite') opens (the entry's only way past
-     * Db::NOT_YET; standalone-entry.php).
+     * TestDb::open('sqlite:' . $dataDir . '/wge.sqlite') opens (the entry reads it only without
+     * WGE_HOME; standalone-entry.php).
      *
      * @return list<string>
      */

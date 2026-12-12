@@ -9,6 +9,8 @@
 //       kit's index.php must be one of them, as tools/build-update.php needs (docs/design/updates.md §7)
 //       [--try-mysql]   for the tests alone: the database's step lets MySQL be chosen though this
 //       version's entry refuses it (Db::NOT_YET; docs/design/mysql.md §4.1), never for a release
+//       [--try-without-sqlite]   for the tests alone: the installer takes this server's SQLite as
+//       missing (mysql.md §4.1, 1: MySQL then, where it may be chosen), never for a release
 //
 // The packed bytes: "WGEKIT1\n", a manifest of one JSON line, "\n", then each file gzdeflate'd.
 // In the file they are base64 in lines of 76, so an FTP program sending it as text (changing the
@@ -27,9 +29,11 @@ use WebGenEngine\Server\Integrity;
 const HOME_MARK = 'wge-installer-home';
 const SHA_LINE = "define('WGE_PAYLOAD_SHA256', '');";
 const MYSQL_LINE = "define('WGE_MYSQL', false);";
+const NO_SQLITE_LINE = "define('WGE_TRY_NO_SQLITE', false);";
 
 $out = null;
 $tryMysql = false;
+$tryNoSqlite = false;
 // The index.php WebGenEngine's kits have had (tools/build-update.php): the kit's must be one of them.
 $templates = __DIR__ . '/index-templates';
 foreach (array_slice($argv, 1) as $arg) {
@@ -37,10 +41,12 @@ foreach (array_slice($argv, 1) as $arg) {
         $templates = substr($arg, 16);
     } elseif ($arg === '--try-mysql') {
         $tryMysql = true;
+    } elseif ($arg === '--try-without-sqlite') {
+        $tryNoSqlite = true;
     } elseif ($out === null && !str_starts_with($arg, '--')) {
         $out = $arg;
     } else {
-        fail('usage: php tools/build-installer.php [<out file>] [--index-history=<folder>] [--try-mysql]');
+        fail('usage: php tools/build-installer.php [<out file>] [--index-history=<folder>] [--try-mysql] [--try-without-sqlite]');
     }
 }
 $out ??= 'wge-install.php';
@@ -48,8 +54,11 @@ if (file_exists($out)) {
     fail("{$out} is there already; nothing was written");
 }
 $template = read(__DIR__ . '/installer.php');
-if (substr_count($template, SHA_LINE) !== 1 || substr_count($template, MYSQL_LINE) !== 1 || !str_ends_with(rtrim($template), '__halt_compiler();')) {
-    fail('tools/installer.php must have one empty WGE_PAYLOAD_SHA256, one WGE_MYSQL false, and end with __halt_compiler();');
+if (substr_count($template, SHA_LINE) !== 1 || substr_count($template, MYSQL_LINE) !== 1 || substr_count($template, NO_SQLITE_LINE) !== 1 || !str_ends_with(rtrim($template), '__halt_compiler();')) {
+    fail('tools/installer.php must have one empty WGE_PAYLOAD_SHA256, one WGE_MYSQL false, one WGE_TRY_NO_SQLITE false, and end with __halt_compiler();');
+}
+if ($tryNoSqlite) {
+    $template = str_replace(NO_SQLITE_LINE, "define('WGE_TRY_NO_SQLITE', true);", $template);
 }
 
 $tmp = sys_get_temp_dir() . '/wge-build-installer-' . bin2hex(random_bytes(6));

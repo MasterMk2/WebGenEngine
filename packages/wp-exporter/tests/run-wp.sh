@@ -19,6 +19,15 @@
 # with these tests (the tests' folder is laid over its own): how the tests ran on the code before a fix.
 #   wsl -d Ubuntu -- bash -lc "WGE_TEST_PLUGIN='<WSL path>' wge-docker-slot timeout 600 sh '<...>/run-wp.sh' latest"
 #
+# WGE_TEST_MIN_PLUGINS (a folder, outside Git and outside the working copy) gives min the three plugins in
+# versions that run on WordPress 6.0 and PHP 7.4, unpacked as <name>/x/<name>/ (wordpress-seo,
+# contact-form-7, advanced-custom-fields): they are activated as latest's are, the seed and the export's
+# checks of the plugins' data are latest's, and the run's data is in wp-exporter-test/min-plugins…/
+# (classic-theme-import.md §3.12, B17).
+#   wsl -d Ubuntu -- bash -lc "WGE_TEST_MIN_PLUGINS='<WSL path>' wge-docker-slot timeout 600 sh '<...>/run-wp.sh' min"
+# With them, its export and clean-up parts end in 600 s only with WGE_TEST_OPCACHE=1 (PHP's opcode cache
+# on for min's server); WGE_TEST_PORT puts min on another port than 8793.
+#
 # WGE_TEST_PART runs one part after the install, so that a run fits in a time limit (timeout 600): export
 # (the export through the screen, WGE's checks, the temporary files) or cleanup (the clean-up phase). Unset,
 # both. A part's data is in wp-exporter-test/<mode>-<part>/. Stopped by a signal (timeout), it still removes
@@ -51,13 +60,27 @@ case "$PART" in
 	'' | export | cleanup | wge) ;;
 	*) echo "WGE_TEST_PART: export, cleanup or wge"; exit 2 ;;
 esac
-DATA="$ROOT/packages/server/data/wp-exporter-test/$MODE${PART:+-$PART}"
 PLUGIN="${WGE_TEST_PLUGIN:-$ROOT/packages/wp-exporter}"
 case "$MODE" in
 	latest) PORT=8792; ALT_PORT=8793 ;;
-	min) PORT=8793; ALT_PORT= ;;
+	# (WGE_TEST_PORT: min on another port, where 8793 is someone else's.)
+	min) PORT=${WGE_TEST_PORT:-8793}; ALT_PORT= ;;
 	*) echo "usage: run-wp.sh latest|min [more posts]"; exit 2 ;;
 esac
+# The plugins' folders (latest: the downloads'; min: WGE_TEST_MIN_PLUGINS's, when given).
+PLUGINS=
+OPC=
+TAG=$MODE
+if [ "$MODE" = latest ]; then
+	PLUGINS=$DL
+elif [ -n "${WGE_TEST_MIN_PLUGINS:-}" ]; then
+	PLUGINS=$WGE_TEST_MIN_PLUGINS
+	TAG=min-plugins
+	for p in wordpress-seo contact-form-7 advanced-custom-fields; do
+		[ -f "$PLUGINS/$p/x/$p/readme.txt" ] || { echo "WGE_TEST_MIN_PLUGINS: no $p/x/$p/ in $PLUGINS"; exit 2; }
+	done
+fi
+DATA="$ROOT/packages/server/data/wp-exporter-test/$TAG${PART:+-$PART}"
 ALT=${ALT_PORT:+http://127.0.0.1:$ALT_PORT}
 NET="wge-wpx-$MODE"
 DB="wge-wpx-db-$MODE"
@@ -129,10 +152,12 @@ set -- -v "$PLUGIN:/var/www/html/wp-content/plugins/wge-exporter:ro" \
 	-v "$HERE/mu-plugin:/var/www/html/wp-content/mu-plugins:ro" \
 	-v "$DATA/wp-cli.phar:/opt/wp-cli.phar:ro" \
 	-v "$HERE:/opt/tests:ro"
-if [ "$MODE" = latest ]; then
+if [ -n "$PLUGINS" ]; then
 	for p in wordpress-seo contact-form-7 advanced-custom-fields; do
-		set -- "$@" -v "$DL/$p/x/$p:/var/www/html/wp-content/plugins/$p:ro"
+		set -- "$@" -v "$PLUGINS/$p/x/$p:/var/www/html/wp-content/plugins/$p:ro"
 	done
+fi
+if [ "$MODE" = latest ]; then
 	# No usable system temporary folder, so the jobs are in wp-content/; and the same site on 8793 as a
 	# server that does not read .htaccess there would serve it (tests/server/).
 	docker run -d --name "$WP" --network "$NET" -p "127.0.0.1:$PORT:80" -p "127.0.0.1:$ALT_PORT:8082" --pull never \
@@ -146,17 +171,29 @@ else
 	# PHP 7.4's own check of the plugin's syntax (Yoast's, CF7's and ACF's code paths do not run here).
 	lint=$(docker run --rm --pull never -v "$PLUGIN:/p:ro" php:7.4 sh -c 'n=0; bad=0; for f in $(find /p -name "*.php" -not -path "/p/tests/*"); do n=$((n + 1)); php -l "$f" >/dev/null 2>&1 || bad=$((bad + 1)); done; echo "$n $bad"')
 	[ "${lint#* }" = 0 ] && ok "php -l of PHP 7.4: ${lint% *} files, no error" || fail "php -l of PHP 7.4: ${lint#* } of ${lint% *} files"
-	printf 'FROM php:7.4\nRUN docker-php-ext-install mysqli >/dev/null\n' | docker build -q --pull=false -t wge-wpx-php74 - >/dev/null
-	docker run -d --name "$WP" --network "$NET" -p "127.0.0.1:$PORT:80" --pull never -e PHP_CLI_SERVER_WORKERS=4 \
-		-v "$DL/wordpress-6.0/x/wordpress:/src:ro" "$@" wge-wpx-php74 \
-		sh -c 'mkdir -p /var/www/html && cp -r /src/. /var/www/html/ && exec php -d memory_limit=128M -d max_execution_time=30 -S 0.0.0.0:80 -t /var/www/html /opt/tests/router.php' >/dev/null
+	# WGE_TEST_OPCACHE=1: PHP's opcode cache on for the server (as most hosts have it), in an image of its
+	# own. Without it, a request with the three plugins' older versions took 1.5 to 2 s, and the export and
+	# clean-up parts of min with the plugins did not end in their 600 s (B17).
+	IMG74=wge-wpx-php74
+	if [ "${WGE_TEST_OPCACHE:-}" = 1 ]; then
+		IMG74=wge-wpx-php74-opcache
+		printf 'FROM php:7.4\nRUN docker-php-ext-install mysqli opcache >/dev/null\n' | docker build -q --pull=false -t "$IMG74" - >/dev/null
+		OPC='-d opcache.enable=1 -d opcache.memory_consumption=128 -d opcache.max_accelerated_files=20000'
+	else
+		printf 'FROM php:7.4\nRUN docker-php-ext-install mysqli >/dev/null\n' | docker build -q --pull=false -t "$IMG74" - >/dev/null
+	fi
+	docker run -d --name "$WP" --network "$NET" -p "127.0.0.1:$PORT:80" --pull never -e PHP_CLI_SERVER_WORKERS=4 -e WGE_OPC="$OPC" \
+		-v "$DL/wordpress-6.0/x/wordpress:/src:ro" "$@" "$IMG74" \
+		sh -c 'mkdir -p /var/www/html && cp -r /src/. /var/www/html/ && exec php -d memory_limit=128M -d max_execution_time=30 $WGE_OPC -S 0.0.0.0:80 -t /var/www/html /opt/tests/router.php' >/dev/null
 	wpc() { docker exec "$WP" php -d memory_limit=512M /opt/wp-cli.phar --allow-root --path=/var/www/html "$@"; }
+	# (The copy from Windows' disk took 54 s once with the Docker shared by others: up to 3 minutes.)
 	i=0
 	until docker exec "$WP" test -e /var/www/html/wp-settings.php; do
 		i=$((i + 1))
-		[ "$i" -gt 60 ] && { echo "WordPress 6.0 was not copied"; exit 1; }
+		[ "$i" -gt 180 ] && { echo "WordPress 6.0 was not copied"; exit 1; }
 		sleep 1
 	done
+	echo "WordPress 6.0 copied (waited about $i s)"
 	docker exec -i "$WP" php /opt/wp-cli.phar --allow-root --path=/var/www/html config create --dbname=wp --dbuser=wp --dbpass="$DBPW" --dbhost="$DB" --skip-check --extra-php >/dev/null <<EOF
 $CONFIG
 EOF
@@ -171,10 +208,11 @@ done
 
 echo "== installing the synthetic site"
 wpc core install --url="$URL" --title="合成の商店" --admin_user=admin --admin_password="$PW" --admin_email=admin@example.com --skip-email >/dev/null
-echo "WordPress $(wpc core version), PHP $(docker exec "$WP" php -r 'echo PHP_VERSION;'), ZipArchive: $(docker exec "$WP" php -r 'echo class_exists("ZipArchive") ? "yes" : "no";')"
+echo "WordPress $(wpc core version), PHP $(docker exec "$WP" php -r 'echo PHP_VERSION;'), ZipArchive: $(docker exec "$WP" php -r 'echo class_exists("ZipArchive") ? "yes" : "no";')${OPC:+, the opcode cache on for the server}"
 wpc theme activate wge-sample-classic >/dev/null
-if [ "$MODE" = latest ]; then
+if [ -n "$PLUGINS" ]; then
 	wpc plugin activate wordpress-seo contact-form-7 advanced-custom-fields >/dev/null
+	echo "plugins: $(wpc plugin list --status=active --fields=name,version --format=csv | grep -v '^name,' | tr '\n' ' ')"
 fi
 wpc eval-file /opt/tests/seed.php "$EPW" "$XPW" "$MORE" > "$DATA/seed.json"
 [ "$MORE" -eq 0 ] && wpc option update wge_test_chunk_items 4 >/dev/null
@@ -186,10 +224,24 @@ NEWJOB='$j = WGE_Exporter_Job::create( array( "pages" => array() ) ); if ( is_wp
 
 # A visitor's HTML of four pages, before and after the plugin is activated: the same, byte for byte.
 wpc eval 'echo home_url( "/" ), "\n", get_permalink( get_page_by_path( "company" ) ), "\n", get_category_link( get_category_by_slug( "news" )->term_id ), "\n"; $p = get_posts( array( "numberposts" => 1, "orderby" => "date", "order" => "ASC" ) ); echo get_permalink( $p[0] ), "\n";' > "$DATA/urls.txt"
+# Each page asked once first (kept as first-N.html), then another plugin activated and deactivated (Hello
+# Dolly, which comes with WordPress), then "before": what happens whenever a plugin is activated is then
+# not counted as the exporter's. On WordPress 6.0 with the plugins' older versions the category's page was
+# "not found" before the exporter's activation and found after it, the first answer and the next alike
+# (B17). Said when "before" differs from the first answer.
+n=0
+while read -r u; do
+	n=$((n + 1))
+	curl -s "$u" > "$DATA/first-$n.html"
+done < "$DATA/urls.txt"
+if wpc plugin is-installed hello; then
+	wpc plugin activate hello >/dev/null && wpc plugin deactivate hello >/dev/null
+fi
 n=0
 while read -r u; do
 	n=$((n + 1))
 	curl -s "$u" > "$DATA/before-$n.html"
+	cmp -s "$DATA/first-$n.html" "$DATA/before-$n.html" || echo "note: $u changed when another plugin was activated and deactivated (first-$n.html, before-$n.html)"
 done < "$DATA/urls.txt"
 wpc plugin activate wge-exporter >/dev/null
 n=0
@@ -208,7 +260,7 @@ E2E=$(wslpath -w "$HERE/e2e.py")
 SECRETS=$(wslpath -w "$DATA/secrets.json")
 if [ "$PART" = wge ]; then
 	echo "== the export WGE's import is tried with (e2e.py --phase wge)"
-	if python.exe -B -P "$E2E" --base "$URL" --secrets "$SECRETS" --out "$WIN_OUT" --mode "$MODE" --phase wge --seed "$(wslpath -w "$DATA/seed.json")"; then
+	if python.exe -B -P "$E2E" --base "$URL" --secrets "$SECRETS" --out "$WIN_OUT" --mode "$TAG" --phase wge --seed "$(wslpath -w "$DATA/seed.json")"; then
 		ok "the export of the quiet site (out/export.zip), its requests' times and memory, the originals drawn"
 	else
 		fail "e2e.py --phase wge (see $DATA/out/results-wge.json)"
@@ -216,7 +268,7 @@ if [ "$PART" = wge ]; then
 fi
 if [ "$PART" = "" ] || [ "$PART" = export ]; then
 	echo "== the export through the screen (Playwright on Windows)"
-	if python.exe -B -P "$E2E" --base "$URL" ${ALT:+--alt "$ALT"} --secrets "$SECRETS" --out "$WIN_OUT" --mode "$MODE"; then
+	if python.exe -B -P "$E2E" --base "$URL" ${ALT:+--alt "$ALT"} --secrets "$SECRETS" --out "$WIN_OUT" --mode "$TAG"; then
 		ok "the export, WGE's check of the zip, the marks, who may not, what a server without .htaccess gives"
 	else
 		fail "e2e.py (see $DATA/out/results.json)"
@@ -241,7 +293,7 @@ if [ "$PART" = "" ] || [ "$PART" = cleanup ]; then
 	aged=$(wpc eval --user=editor "$NEWJOB")
 	wpc eval '$jobs = get_option( "wge_exporter_jobs" ); foreach ( $jobs as $id => $j ) { $jobs[ $id ]["created"] -= 2 * HOUR_IN_SECONDS; } update_option( "wge_exporter_jobs", $jobs, false );' >/dev/null
 	docker exec "$WP" touch -d '2 hours ago' "$aged"
-	if python.exe -B -P "$E2E" --base "$URL" --secrets "$SECRETS" --out "$WIN_OUT" --mode "$MODE" --phase cleanup; then
+	if python.exe -B -P "$E2E" --base "$URL" --secrets "$SECRETS" --out "$WIN_OUT" --mode "$TAG" --phase cleanup; then
 		ok "a failed export and a closed tab leave no job folder"
 	else
 		fail "e2e.py --phase cleanup (see $DATA/out/results-cleanup.json)"

@@ -515,10 +515,10 @@ check(array_column($report['items'], 'id') === ['cron', 'backups', 'second-facto
 // cron
 check($item($report, 'cron') === ['id' => 'cron', 'level' => 'alert', 'state' => 'never', 'lastRun' => null, 'now' => $clock], 'cron that never ran: an alert');
 // The database (mysql.md §3.7): an item only where the data is on MySQL or MariaDB. The entry asks
-// for it only then, and refuses MySQL while Db::NOT_YET stands: no server shows it yet.
+// for it only then (and takes MySQL, Db::NOT_YET gone).
 $entryText = (string) file_get_contents(__DIR__ . '/standalone-entry.php');
 check($item($report, 'database') === null, 'SQLite: no item for the database');
-check(str_contains($entryText, "'mysql' => \$database !== null,") && (defined(Db::class . '::NOT_YET') === str_contains($entryText, '? Db::NOT_YET : null')), 'the entry asks for the database\'s item only with MySQL, and refuses MySQL while Db::NOT_YET stands');
+check(str_contains($entryText, "'mysql' => \$database !== null,") && !defined(Db::class . '::NOT_YET') && !str_contains($entryText, 'NOT_YET'), 'the entry asks for the database\'s item only with MySQL, and takes MySQL');
 // With MySQL, as the entry will ask once it takes one (SQLite's PDO standing in for the server here).
 $outage = new \PDOException('SQLSTATE[HY000] [2002] Connection refused (wge_user@db.example.com)');
 $databaseItem = static fn (?\PDO $on = null): ?array => $item((new Security($accounts, $cron, $backups, $integrity, ['mysql' => true] + $setup, $now, $on ?? $db))->report(), 'database');

@@ -1578,7 +1578,11 @@ foreach ([[], ['--rows=' . "{$data}/c-rows"], ['--rows=' . "{$data}/c-rows", '--
     check($code === 1 && str_contains($said, 'never on the site\'s own') && !str_contains($said, 'change-me'), 'MySQL: a self-check without a throwaway prefix of its form is refused before anything is opened: ' . json_encode($more) . ' ' . $said);
 }
 [$code, $said] = $selfCheck(['--rows=' . "{$data}/c-rows", '--db-prefix=wgck0123abcd_']);
-check($code === 1 && str_contains($said, \WebGenEngine\Server\Db::NOT_YET), 'MySQL with a throwaway prefix: then refused as the entry refuses MySQL for now (Db::NOT_YET): ' . $said);
+// With its throwaway prefix, it opens its database: nothing listens on port 9, so its copy is not made
+// ready (the server's own condition, Updates::NOT_PREPARED); a PHP without pdo_mysql refuses it as
+// the server's setting. Never the password.
+$withDriver = in_array('mysql', PDO::getAvailableDrivers(), true);
+check(($withDriver ? $code === Updates::NOT_PREPARED_CODE && str_contains($said, Updates::NOT_PREPARED) : $code === 1 && str_contains($said, 'this PHP has no pdo_mysql')) && !str_contains($said, 'change-me'), 'MySQL with a throwaway prefix: taken, then ' . ($withDriver ? 'not prepared (nothing listens)' : 'refused without pdo_mysql') . ': ' . $said);
 file_put_contents("{$home}/settings.php", $siteSettings);
 // A check that could not be made ready (its database not opened, or the server refusing the rows:
 // the server's limit of connections, a full disk) says so in a line of its own and exit code 3
@@ -1621,6 +1625,101 @@ publish($fx, $s21, Updates::packageName('0.1.21'), $zip21);
 entry($public, ['--update']);
 $historyText = json_encode(stateOf($data)['history'] ?? []);
 check(str_contains($historyText, 'self-check') && str_contains($historyText, 'error 1142') && !str_contains($historyText, 'wge_user') && !str_contains($historyText, 'db.example.com'), 'a version\'s check that ran into a server\'s error: its number in the history, never the user nor the host: ' . $historyText);
+
+// ------------------------------------------------- part 16: on MySQL or MariaDB (CI's mysql jobs; mysql.md §6.3)
+// A kit whose settings.php names the server (a prefix of its own), updated through its own entry as
+// cron and the operator do it, end to end: the switch's backup as rows, the self-check on a throwaway
+// prefix's tables (taken away after), the switch, the trial's own check and the version kept; a
+// version whose self-check fails is not switched to; one whose trial check fails is put back. The
+// site's own rows are as they were, and no throwaway table is left.
+$serverJson = getenv('WGE_TEST_MYSQL');
+if (is_string($serverJson) && $serverJson !== '' && in_array('mysql', PDO::getAvailableDrivers(), true)) {
+    $server = json_decode($serverJson, true, 4, JSON_THROW_ON_ERROR);
+    $serverPort = (int) ($server['port'] ?? 3306);
+    $raw = new PDO("mysql:host={$server['host']};port={$serverPort};dbname={$server['name']};charset=utf8mb4", (string) $server['user'], (string) $server['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $tablesLike = static function (string $start) use ($raw): array {
+        $q = $raw->prepare("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE ? ESCAPE '!' ORDER BY TABLE_NAME");
+        $q->execute([str_replace('_', '!_', $start) . '%']);
+        return array_map('strval', $q->fetchAll(PDO::FETCH_COLUMN));
+    };
+    $kitPrefixes = [];
+    // A fresh kit on the server: settings.php's database, the entry's --rebuild making its tables, a row
+    // of the site's own in a table no step reads or writes (passkey_secrets, a name the code never
+    // uses; neither backed up nor put back): there after each update, or the site's tables were touched.
+    $mysqlKit = static function (string $name) use ($fx, $server, $serverPort, $raw, $tablesLike, &$kitPrefixes): array {
+        [, $home, $public, $data] = freshKit($fx, $name);
+        $prefix = 'wgu' . bin2hex(random_bytes(3)) . '_';
+        $kitPrefixes[] = $prefix;
+        $database = ['driver' => 'mysql', 'host' => (string) $server['host'], 'port' => $serverPort, 'name' => (string) $server['name'], 'user' => (string) $server['user'], 'password' => (string) $server['password'], 'prefix' => $prefix];
+        file_put_contents("{$home}/settings.php", str_replace("'autoUpdate' => 'patch'];", "'autoUpdate' => 'patch', 'database' => " . var_export($database, true) . '];', (string) file_get_contents("{$home}/settings.php")));
+        [$code, $said] = entry($public, ['--rebuild']);
+        check($code === 0 && in_array("{$prefix}pages", $tablesLike($prefix), true) && !is_file("{$data}/wge.sqlite"), "MySQL ({$name}): the kit's entry opens settings.php's database, its tables made on the prefix, no wge.sqlite: {$said}");
+        $raw->prepare("INSERT INTO `{$prefix}passkey_secrets` (name, value) VALUES (?, ?)")->execute(['wge-test-update-marker', 'the site\'s own']);
+        return [$home, $public, $data, $prefix];
+    };
+    $rowsOf = static fn (string $prefix): array => [$tablesLike($prefix), $raw->query("SELECT name, value FROM `{$prefix}passkey_secrets` WHERE name = 'wge-test-update-marker'")->fetchAll(PDO::FETCH_ASSOC)];
+    $throwawayBefore = $tablesLike(\WebGenEngine\Server\MysqlDb::THROWAWAY_STEM);
+
+    // A patch release: switched to after its self-check, its trial checked, kept.
+    [$home, $public, $data, $prefix] = $mysqlKit('mysql-kept');
+    $rowsBefore = $rowsOf($prefix);
+    [$s30, $zip30] = repack($fx, '0.1.30');
+    publish($fx, $s30, Updates::packageName('0.1.30'), $zip30);
+    $failedTo = null;
+    try {
+        updateTo($public, $data);
+    } catch (\RuntimeException $e) {
+        $failedTo = $e->getMessage();
+    }
+    $state = stateOf($data);
+    $events = array_column($state['history'] ?? [], 'event');
+    $manifests = glob("{$data}/backups/*/manifest.json") ?: [];
+    $formats = array_map(static fn (string $f): ?string => json_decode((string) file_get_contents($f), true)['format'] ?? null, $manifests);
+    check($failedTo === null && str_starts_with(basename(programOf($public)), '0.1.30-') && !isset($state['trial']) && in_array('applied', $events, true) && in_array('kept', $events, true), 'MySQL: a patch release switched to after its self-check, its trial checked, kept: ' . ($failedTo ?? json_encode($state['history'] ?? null)));
+    check($formats !== [] && array_unique($formats) === ['jsonl'], 'MySQL: the switch\'s backup is the rows (jsonl): ' . json_encode($formats));
+    check($rowsOf($prefix) === $rowsBefore && $tablesLike(\WebGenEngine\Server\MysqlDb::THROWAWAY_STEM) === $throwawayBefore && !is_file("{$data}/updates/" . Updates::CHECK_PREFIXES), 'MySQL: the site\'s rows as they were; the throwaway tables taken away, the note with them');
+
+    // A version whose self-check fails (a PHP file it cannot parse): never switched to.
+    [$home, $public, $data, $prefix] = $mysqlKit('mysql-refused');
+    $rowsBefore = $rowsOf($prefix);
+    $programBefore = programOf($public);
+    [$s31, $zip31] = repack($fx, '0.1.31', static function (array $files): array {
+        $files['program/packages/server/Blog.php'] = "<?php\nthis is not PHP(\n";
+        return $files;
+    });
+    publish($fx, $s31, Updates::packageName('0.1.31'), $zip31);
+    [$code, $said] = entry($public, ['--update']);
+    $state = stateOf($data);
+    check(programOf($public) === $programBefore && isset($state['failed']['0.1.31']) && versionFolders($home) === [], 'MySQL: a version whose self-check fails is not switched to: ' . $said . ' ' . json_encode($state['failed'] ?? null));
+    check($rowsOf($prefix) === $rowsBefore && $tablesLike(\WebGenEngine\Server\MysqlDb::THROWAWAY_STEM) === $throwawayBefore, 'MySQL: after a self-check that failed, the site\'s rows as they were, no throwaway table left');
+
+    // A version whose own check fails once it is on trial: the version before put back.
+    [$home, $public, $data, $prefix] = $mysqlKit('mysql-back');
+    $rowsBefore = $rowsOf($prefix);
+    $programBefore = programOf($public);
+    [$s32, $zip32] = repack($fx, '0.1.32', static function (array $files): array {
+        $files['program/packages/server/standalone-entry.php'] = str_replace("if (\$check !== null) {\n", "if (\$check !== null) {\n    if (is_file(WGE_HOME . '/trial.json')) {\n        fwrite(STDERR, \"wge: a version that fails its trial\\n\");\n        exit(1);\n    }\n", $files['program/packages/server/standalone-entry.php']);
+        return $files;
+    });
+    publish($fx, $s32, Updates::packageName('0.1.32'), $zip32);
+    runPhp(["{$public}/index.php", '--cron']);
+    $onTrial = programOf($public);
+    runPhp(["{$public}/index.php", '--cron']);
+    $state = stateOf($data);
+    $last = end($state['history']);
+    check(str_starts_with(basename($onTrial), '0.1.32-') && programOf($public) === $programBefore && ($last['event'] ?? null) === 'rolled-back', 'MySQL: a version whose trial check fails: switched to, then the version before put back: ' . json_encode($last));
+    check($rowsOf($prefix) === $rowsBefore && $tablesLike(\WebGenEngine\Server\MysqlDb::THROWAWAY_STEM) === $throwawayBefore, 'MySQL: after the way back, the site\'s rows as they were, no throwaway table left');
+
+    $raw->exec('SET FOREIGN_KEY_CHECKS = 0');
+    foreach ($kitPrefixes as $prefix) {
+        foreach ($tablesLike($prefix) as $table) {
+            $raw->exec("DROP TABLE IF EXISTS `{$table}`");
+        }
+    }
+    $raw->exec('SET FOREIGN_KEY_CHECKS = 1');
+} else {
+    echo "  part 16 (updates on MySQL or MariaDB) not run: no WGE_TEST_MYSQL (CI's mysql jobs run it)\n";
+}
 
 // ------------------------------------------------- part 11: the main checks, each taken out (mutants)
 
