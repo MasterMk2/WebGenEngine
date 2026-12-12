@@ -779,7 +779,7 @@ main に入ったもの（#192 のあと。コードの PR はどれも CI の 1
 | 担当（agentId の頭） | 作業コピー・ブランチ | 止まった所 |
 |---|---|---|
 | a24fa29 移行用プラグイン | `WebGenEngine-wp-exporter`・`fix/wp-e2e-findings-20261212`（8 コミット＋変更 6） | #202 の通しで見つけた不具合 5 件の直しの終盤。直し 1 が戻りを起こしていて、条件を絞っている途中。そのあと B17（上の承認） |
-| a4a6ea9 MySQL | `WebGenEngine-mysql`・`feat/mysql-on-20261212`（変更 9） | `Db::NOT_YET` を外す PR を下書きで用意している途中（`test-update` を CI の mysql の組に、503 の試験、移設の手順を README と standalone.md に、インストーラーの §4.1 の 1）。**マージはしない**：§6.3 はレンタルサーバーの実機と pdo_mysql の PHP 8.4・8.5 を外す前に勧めている。実機は費用が要るので持ち主に聞く |
+| a4a6ea9 MySQL | `WebGenEngine-mysql`・`feat/mysql-on-20261212`（変更 9） | `Db::NOT_YET` を外す PR を下書きで用意している途中（`test-update` を CI の mysql の組に、503 の試験、移設の手順を README と standalone.md に、インストーラーの §4.1 の 1）。**持ち主の決定（2026-12-12）：レンタルサーバーの実機なしで進める**（mysql.md §6.3）。pdo_mysql の PHP 8.4・8.5（CI の組を足す）は外す前に入れる。§6.3 の残りがそろい、独立のレビューと CI が通ればマージしてよい |
 | a41b6c7 プラグイン | `WebGenEngine-plugin-rules`・`feat/plugin-rules-toggle-20261212`（変更 16） | A9 プラグインのルールを 1 つずつ止める（画面の `rules.mjs` を作っている途中） |
 | a606cf9 ACF | `WebGenEngine-acf-import`・`feat/wp-cpt-types-20261212`（変更 5） | ACF の無いサイトの投稿タイプをデータの種類に（推奨で決定。画面 `acf-import.mjs` の途中） |
 | ab952ab 書き直し | `WebGenEngine-blog-paging`・`feat/blog-paging-20261212`（変更 3） | D24 ブログの一覧のページ送りと D19 のサイトマップの `lastmod` |
@@ -787,7 +787,7 @@ main に入ったもの（#192 のあと。コードの PR はどれも CI の 1
 
 レビュー担当（手が空いている）：a306d74（書き直し・テーマ・共通パーツ）、a1a4d97（バックアップ・MySQL の層）、a609ebb（インストーラー・CF7・ACF・SEO）、a6b69a2（プラグイン）、af98cec（従来型・ブロックテーマ）、aceaf41（文書の洗い出し）。
 
-持ち主に聞くこと：MySQL を使えるようにする前に、レンタルサーバーの実機で確かめるか（アカウントの費用）。
+持ち主の決定（2026-12-12）：MySQL を使えるようにする前に、レンタルサーバーの実機では確かめない（「実機なしで進める」）。実機での振る舞いは、mysql.md §9 の確かめていないことに残す。上限が戻ったら、a4a6ea9 にこの決定を伝えて再開する。
 
 ## 次の一手
 
