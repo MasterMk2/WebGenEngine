@@ -31,6 +31,8 @@ final class Renderer
     private const LINE_HEIGHT = '/^[1-3](\.[0-9]{1,2})?$/D';
     private const WEIGHT = '/^[1-9]00$/D';
     private const SIZE = '/^[0-9]+(\.[0-9]+)?(rem|em|px)$/D';
+    /** A heading's size (fontSize.h1-h3, rendering.md §4.1): as SIZE, and more than 0. */
+    private const HEADING_SIZE = '/^(?=[0-9.]*[1-9])[0-9]+(\.[0-9]+)?(rem|em|px)$/D';
     private const LANG = '/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/D';
     private const ABSOLUTE_URL = '#^https?://[^\s"<>]+$#D';
     /** A font's stylesheet (theme.font.stylesheet): https only, and no quote, space or angle bracket. */
@@ -46,11 +48,12 @@ final class Renderer
     private const VERIFICATION = '/^[A-Za-z0-9_-]{43}$/D';
     /** Google Analytics (GA4): its measurement ID, and the site's file that sets it up (rendering.md §5). */
     private const MEASUREMENT_ID = '/^G-[A-Z0-9]{4,20}$/D';
-    private const ANALYTICS_SRC = '#^(?:(?:\.\./){0,4}|/(?:(?!\.{1,2}/)[A-Za-z0-9._~-]+/){0,8})_wge/analytics\.js\?v=[0-9a-f]{16}$#D';
+    /** (Six folders up at most: a category's page after its first is five down, blog/category/<name>/page/<n>/; rendering.md §7.9.) */
+    private const ANALYTICS_SRC = '#^(?:(?:\.\./){0,6}|/(?:(?!\.{1,2}/)[A-Za-z0-9._~-]+/){0,8})_wge/analytics\.js\?v=[0-9a-f]{16}$#D';
     /** Google Tag Manager (a web container): its ID, and the site's file that sets its queue up first
      *  (rendering.md §5, tag-manager.md). */
     private const CONTAINER_ID = '/^GTM-[A-Z0-9]{4,20}$/D';
-    private const TAG_MANAGER_SRC = '#^(?:(?:\.\./){0,4}|/(?:(?!\.{1,2}/)[A-Za-z0-9._~-]+/){0,8})_wge/tag-manager\.js\?v=[0-9a-f]{16}$#D';
+    private const TAG_MANAGER_SRC = '#^(?:(?:\.\./){0,6}|/(?:(?!\.{1,2}/)[A-Za-z0-9._~-]+/){0,8})_wge/tag-manager\.js\?v=[0-9a-f]{16}$#D';
     /** Where Google's tag comes from: fixed here, never given (Google's own guide for a CSP). */
     private const GOOGLE_TAG = 'https://www.googletagmanager.com';
     /** The site's icon (site.md §10): an http(s) address, a path relative to the page, or (the page
@@ -58,8 +61,8 @@ final class Renderer
     private const ICON = '#^(?:https?://[^\s"<>]+|(?:/|(?:\.\./)*)(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$#D';
     /** Where the plugins' scripts may come from (rendering.md §7.9): this origin, or the site's folder of them. */
     private const SCRIPT_SOURCE = '#^(?:\'self\'|https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/(?:[A-Za-z0-9._~-]+/)*)$#D';
-    /** A plugin's script: relative to the page, or from the host's root through the site's folders (site.md §11). */
-    private const SCRIPT_SRC = '#^(?:(?:\.\./){0,4}|/(?:(?!\.{1,2}/)[A-Za-z0-9._~-]+/){0,8})_wge/plugins/[a-z][a-z0-9-]{0,31}/[a-z0-9][a-z0-9_-]{0,63}\.js\?v=[0-9a-f]{16}$#D';
+    /** A plugin's script: relative to the page (six folders up at most, as ANALYTICS_SRC), or from the host's root through the site's folders (site.md §11). */
+    private const SCRIPT_SRC = '#^(?:(?:\.\./){0,6}|/(?:(?!\.{1,2}/)[A-Za-z0-9._~-]+/){0,8})_wge/plugins/[a-z][a-z0-9-]{0,31}/[a-z0-9][a-z0-9_-]{0,63}\.js\?v=[0-9a-f]{16}$#D';
     private const INTEGRITY = '#^sha384-[A-Za-z0-9+/]{64}$#D';
     private const MAX_SCRIPTS = 10;
     // Where a link to the blog (BlogLink) goes, as the server gives it for the page (rendering.md
@@ -466,7 +469,7 @@ final class Renderer
             throw new RenderError('E_THEME', '', 'テーマはオブジェクトで指定してください');
         }
         self::checkGroup($theme, 'space', $schema['tokens']['space'], self::LENGTH);
-        self::checkGroup($theme, 'fontSize', $schema['theme']['fontSize'], self::LENGTH);
+        self::checkGroup($theme, 'fontSize', $schema['theme']['fontSize'], self::LENGTH, array_fill_keys($schema['theme']['fontSizeOptional'], self::HEADING_SIZE));
         self::checkGroup($theme, 'width', $schema['theme']['width'], self::LENGTH);
         self::checkScalar($theme, 'radius', self::LENGTH);
         self::checkScalar($theme, 'breakpoint', self::BREAKPOINT);
@@ -1340,6 +1343,12 @@ final class Renderer
         }
         foreach ($s['theme']['fontSize'] as $k) {
             $lines[] = "  --wge-font-size-{$k}: {$t['fontSize'][$k]};";
+        }
+        // The headings' sizes on a wide screen, only when the theme has them: base.css falls back to its own.
+        foreach ($s['theme']['fontSizeOptional'] as $k) {
+            if (isset($t['fontSize'][$k])) {
+                $lines[] = "  --wge-font-size-{$k}: {$t['fontSize'][$k]};";
+            }
         }
         foreach ($s['theme']['width'] as $k) {
             $lines[] = "  --wge-width-{$k}: {$t['width'][$k]};";

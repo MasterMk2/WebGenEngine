@@ -186,6 +186,10 @@
   {"name": "page scripts: a file with a quote", "source": "", "page": {"title": "t", "scripts": {"source": "'self'", "files": [{"src": "_wge/plugins/a/x\".js?v=0123456789abcdef", "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}]}}, "renderError": {"code": "E_SCRIPTS", "key": "scripts.files[0].src"}},
   {"name": "page scripts: a sha256 hash", "source": "", "page": {"title": "t", "scripts": {"source": "'self'", "files": [{"src": "../_wge/plugins/collection-filter/filter.js?v=0123456789abcdef", "integrity": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}]}}, "renderError": {"code": "E_SCRIPTS", "key": "scripts.files[0].integrity"}},
   {"name": "page scripts: a file with more", "source": "", "page": {"title": "t", "scripts": {"source": "'self'", "files": [{"src": "../_wge/plugins/collection-filter/filter.js?v=0123456789abcdef", "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9", "async": true}]}}, "renderError": {"code": "E_SCRIPTS", "key": "scripts.files[0]"}},
+  {"name":"page scripts: six folders up (a category's page after its first, rendering.md §7.9)","source":"","page":{"title":"t","stylesheetHref":"../../../../../../style.css","scripts":{"source":"'self'","files":[{"src":"../../../../../../_wge/plugins/everywhere/all.js?v=0123456789abcdef","integrity":"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}]}},"pageHtml":"<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'self'; object-src 'none'; base-uri 'none'\">\n<title>t</title>\n<link rel=\"stylesheet\" href=\"../../../../../../style.css\">\n<script src=\"../../../../../../_wge/plugins/everywhere/all.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"},
+  {"name":"page head: Google Analytics six folders up","source":"","page":{"title":"t","stylesheetHref":"../../../../../../style.css","head":{"analytics":{"id":"G-T1ABC2DE3F","src":"../../../../../../_wge/analytics.js?v=0123456789abcdef","integrity":"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}}},"pageHtml":"<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>t</title>\n<link rel=\"stylesheet\" href=\"../../../../../../style.css\">\n<script async src=\"https://www.googletagmanager.com/gtag/js?id=G-T1ABC2DE3F\"></script>\n<script src=\"../../../../../../_wge/analytics.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"},
+  {"name":"page head: Google Tag Manager six folders up","source":"","page":{"title":"t","stylesheetHref":"../../../../../../style.css","head":{"tagManager":{"id":"GTM-T1ABC2D","src":"../../../../../../_wge/tag-manager.js?v=0123456789abcdef","integrity":"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}}},"pageHtml":"<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<script src=\"../../../../../../_wge/tag-manager.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\"></script>\n<script async src=\"https://www.googletagmanager.com/gtm.js?id=GTM-T1ABC2D\"></script>\n<title>t</title>\n<link rel=\"stylesheet\" href=\"../../../../../../style.css\">\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"},
+  {"name":"page scripts: seven folders up","source":"","page":{"title":"t","scripts":{"source":"'self'","files":[{"src":"../../../../../../../_wge/plugins/everywhere/all.js?v=0123456789abcdef","integrity":"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}]}},"renderError":{"code":"E_SCRIPTS","key":"scripts.files[0].src"}},
   {
     "name": "page with the site's header and footer",
     "source": "<Text>本文</Text>\n",
@@ -289,7 +293,7 @@
   {"name":"page head: the other languages as one address","source":"","page":{"title":"t","head":{"alternates":"https://fest.example/exhibitors.html"}},"renderError":{"code":"E_HEAD","key":"head.alternates"}},
   {"name":"page head: the other languages are checked after the site name, before unknown keys","source":"","page":{"title":"t","head":{"zzz":1,"alternates":"x","siteName":3}},"renderError":{"code":"E_HEAD","key":"head.siteName"}},
   {"name":"page head: and before unknown keys","source":"","page":{"title":"t","head":{"zzz":1,"alternates":"x"}},"renderError":{"code":"E_HEAD","key":"head.alternates"}},
-  {"name": "theme: every optional token and look (rendering.md §4.1): tokens in :root, the chosen looks kept", "themePatch": {"color": {"border": "#cfd4da", "muted": "#5a6270", "notice": "#fff4d6", "notice-border": "#d9a400", "alert": "#b42318", "marker": "#fff1a8"}, "font": {"lineHeight": "1.75", "buttonWeight": "700"}, "decor": {"heading2": "rule", "shadow": "none", "header": "sticky"}, "logo": {"lg": "10rem", "md": "7rem", "sm": "4rem"}}, "stylesheet": "looks.css"},
+  {"name": "theme: every optional token and look (rendering.md §4.1): tokens in :root, the chosen looks kept", "themePatch": {"fontSize": {"h1": "2.5rem", "h2": "1.75rem", "h3": "1.25rem"}, "color":{"border": "#cfd4da", "muted": "#5a6270", "notice": "#fff4d6", "notice-border": "#d9a400", "alert": "#b42318", "marker": "#fff1a8"}, "font": {"lineHeight": "1.75", "buttonWeight": "700"}, "decor": {"heading2": "rule", "shadow": "none", "header": "sticky"}, "logo": {"lg": "10rem", "md": "7rem", "sm": "4rem"}}, "stylesheet": "looks.css"},
   {"name": "theme: the optional groups may be empty (an empty array is an empty object), and the looks they name by their defaults are as left out", "themePatch": {"decor": [], "logo": [], "font": {"lineHeight": null}}, "stylesheet": "default.css"},
   {"name": "theme: the default looks chosen by name write nothing more", "themePatch": {"decor": {"heading2": "plain", "shadow": "soft"}}, "stylesheet": "default.css"},
   {"name": "theme: an optional colour in a named colour", "themePatch": {"color": {"border": "grey"}}, "renderError": {"code": "E_THEME", "key": "color.border"}},
@@ -317,6 +321,26 @@
   {"name": "theme: a square logo's size in percent", "themePatch": {"logo": {"lg": "50%"}}, "renderError": {"code": "E_THEME", "key": "logo.lg"}},
   {"name": "theme: a square logo's size of 0", "themePatch": {"logo": {"sm": "0"}}, "renderError": {"code": "E_THEME", "key": "logo.sm"}},
   {"name": "theme: an unknown logo size", "themePatch": {"logo": {"xl": "12rem"}}, "renderError": {"code": "E_THEME", "key": "logo.xl"}},
+  {"name": "theme: a heading's size with CSS after it (rendering.md §4)", "themePatch": {"fontSize": {"h1": "2rem;}body{color:red"}}, "renderError": {"code": "E_THEME", "key": "fontSize.h1"}},
+  {"name": "theme: a heading's size closing the rule", "themePatch": {"fontSize": {"h2": "2rem}"}}, "renderError": {"code": "E_THEME", "key": "fontSize.h2"}},
+  {"name": "theme: a heading's size as url()", "themePatch": {"fontSize": {"h3": "url(x)"}}, "renderError": {"code": "E_THEME", "key": "fontSize.h3"}},
+  {"name": "theme: a heading's size as clamp()", "themePatch": {"fontSize": {"h1": "clamp(1rem, 4vw, 2rem)"}}, "renderError": {"code": "E_THEME", "key": "fontSize.h1"}},
+  {"name": "theme: a heading's size as calc()", "themePatch": {"fontSize": {"h1": "calc(1rem + 1px)"}}, "renderError": {"code": "E_THEME", "key": "fontSize.h1"}},
+  {"name": "theme: a heading's size as var()", "themePatch": {"fontSize": {"h1": "var(--x)"}}, "renderError": {"code": "E_THEME", "key": "fontSize.h1"}},
+  {"name": "theme: a heading's size opening a comment", "themePatch": {"fontSize": {"h1": "2rem/*"}}, "renderError": {"code": "E_THEME", "key": "fontSize.h1"}},
+  {"name": "theme: a heading's size ending in a line break", "themePatch": {"fontSize": {"h1": "2rem\n"}}, "renderError": {"code": "E_THEME", "key": "fontSize.h1"}},
+  {"name": "theme: a heading's size in upper case", "themePatch": {"fontSize": {"h1": "2REM"}}, "renderError": {"code": "E_THEME", "key": "fontSize.h1"}},
+  {"name": "theme: a heading's size in vw", "themePatch": {"fontSize": {"h1": "4vw"}}, "renderError": {"code": "E_THEME", "key": "fontSize.h1"}},
+  {"name": "theme: a heading's size below 0", "themePatch": {"fontSize": {"h1": "-2rem"}}, "renderError": {"code": "E_THEME", "key": "fontSize.h1"}},
+  {"name": "theme: a heading's size of 0 with a unit", "themePatch": {"fontSize": {"h1": "0.0rem"}}, "renderError": {"code": "E_THEME", "key": "fontSize.h1"}},
+  {"name": "theme: a heading's size of 0", "themePatch": {"fontSize": {"h1": "0"}}, "renderError": {"code": "E_THEME", "key": "fontSize.h1"}},
+  {"name": "theme: a heading's size in percent", "themePatch": {"fontSize": {"h1": "150%"}}, "renderError": {"code": "E_THEME", "key": "fontSize.h1"}},
+  {"name": "theme: a heading's size empty", "themePatch": {"fontSize": {"h1": ""}}, "renderError": {"code": "E_THEME", "key": "fontSize.h1"}},
+  {"name": "theme: a heading's size as a number", "themePatch": {"fontSize": {"h1": 2}}, "renderError": {"code": "E_THEME", "key": "fontSize.h1"}},
+  {"name": "theme: a size for headings 4 to 6 is none the theme has", "themePatch": {"fontSize": {"h4": "1rem"}}, "renderError": {"code": "E_THEME", "key": "fontSize.h4"}},
+  {"name": "theme: the headings' sizes are checked in order, after the group's own", "themePatch": {"fontSize": {"h3": "x", "h1": "y", "md": "z"}}, "renderError": {"code": "E_THEME", "key": "fontSize.md"}},
+  {"name": "theme: the first heading's size first", "themePatch": {"fontSize": {"h3": "x", "h1": "y"}}, "renderError": {"code": "E_THEME", "key": "fontSize.h1"}},
+  {"name": "theme: the headings' sizes before the widths", "themePatch": {"fontSize": {"h2": "x"}, "width": {"wide": "x"}}, "renderError": {"code": "E_THEME", "key": "fontSize.h2"}},
   {"name": "theme: the optional groups are checked after the font, the looks before the logos", "themePatch": {"logo": {"lg": "bad"}, "decor": {"shadow": "bad"}, "font": {"buttonWeight": "bad"}}, "renderError": {"code": "E_THEME", "key": "font.buttonWeight"}},
   {"name": "theme: the looks before the logos", "themePatch": {"logo": {"lg": "bad"}, "decor": {"shadow": "bad"}}, "renderError": {"code": "E_THEME", "key": "decor.shadow"}},
   {"name": "theme: an unknown top-level key after the optional groups", "themePatch": {"decor": {"shadow": "bad"}, "glow": "x"}, "renderError": {"code": "E_THEME", "key": "decor.shadow"}},
@@ -850,14 +874,14 @@
     }
   },
   {
-    "name": "page head: Google Analytics five folders down",
+    "name": "page head: Google Analytics seven folders down (six are taken, a category's page after its first is five)",
     "source": "",
     "page": {
       "title": "t",
       "head": {
         "analytics": {
           "id": "G-T1ABC2DE3F",
-          "src": "../../../../../_wge/analytics.js?v=0123456789abcdef",
+          "src": "../../../../../../../_wge/analytics.js?v=0123456789abcdef",
           "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
         }
       }
@@ -1565,14 +1589,14 @@
     }
   },
   {
-    "name": "page head: Google Tag Manager five folders down",
+    "name": "page head: Google Tag Manager seven folders down (six are taken)",
     "source": "",
     "page": {
       "title": "t",
       "head": {
         "tagManager": {
           "id": "GTM-XXXXXXX",
-          "src": "../../../../../_wge/tag-manager.js?v=0123456789abcdef",
+          "src": "../../../../../../../_wge/tag-manager.js?v=0123456789abcdef",
           "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
         }
       }
