@@ -112,15 +112,21 @@ const OPS = { equals: 'と等しい', contains: 'を含む', filled: 'が空で�
  * it ({text, state}). The form it is on, its conditions, and each action: the subject and the fields put in
  * (all of them when it names none), the data type and whose it is, and which field goes in which item.
  *
- * @param {{label: string, enabled?: boolean, on: {form: string}, if?: {all?: object[], any?: object[]}, do: object[]}} rule
+ * `listed`: the line of the list of plugins, where `off` is a rule an admin turned off on the rules' screen
+ * (said as that screen says the plugin's own: 「無効（プラグインで設定）」). Elsewhere (the check of an
+ * update) `off` is one that comes in off, said 「無効」.
+ *
+ * @param {{label: string, enabled?: boolean, off?: boolean, on: {form: string}, if?: {all?: object[], any?: object[]}, do: object[]}} rule
+ * @param {{listed?: boolean}} [options]
  * @returns {{text: string, value?: boolean, state?: 'on'|'off'}[]}
  */
-export function ruleLine(rule) {
+export function ruleLine(rule, { listed = false } = {}) {
   const w = (text) => ({ text });
   const v = (text) => ({ text: String(text ?? ''), value: true });
   const off = rule.enabled === false;
-  // In the check of an update, one an admin turned off, or that comes in off (`off`, the review of #216).
-  const state = off ? '無効（プラグインで設定）' : rule.off === true ? '無効' : '有効';
+  // In the check of an update, one an admin turned off, or that comes in off (`off`, the review of #216);
+  // in the list, one an admin turned off (A18's finding).
+  const state = off ? '無効（プラグインで設定）' : rule.off === true ? (listed ? ADMIN_OFF : '無効') : '有効';
   const out = [{ text: state, state: state === '有効' ? 'on' : 'off' }, w(' ルール「'), v(rule.label), w('」：フォーム「'), v(rule.on?.form), w('」が送信されたとき')];
   const rows = rule.if?.all ?? rule.if?.any ?? [];
   rows.forEach((c, i) => {
@@ -150,9 +156,17 @@ export function ruleLine(rule) {
 /** Segments as plain words (the tests, and what a screen reader of the whole line reads). */
 export const segmentsText = (segments) => (Array.isArray(segments) ? segments.map((s) => s.text).join('') : String(segments ?? ''));
 
-/** A plugin's rules, a line each (none without rules). */
-export function rulesLines(plugin) {
-  return (Array.isArray(plugin?.rules) ? plugin.rules : []).map(ruleLine);
+/** A plugin's rules, a line each (none without rules); `options` as ruleLine's. */
+export function rulesLines(plugin, options = {}) {
+  return (Array.isArray(plugin?.rules) ? plugin.rules : []).map((rule) => ruleLine(rule, options));
+}
+
+/** A rule an admin turned off on the rules' screen, as the list of plugins says it (A18's finding). */
+export const ADMIN_OFF = '無効（フォームのルールの画面で設定）';
+
+/** Where to turn back on what an admin turned off, under a plugin's rules in the list; null when none is. */
+export function rulesOffNote(plugin) {
+  return (Array.isArray(plugin?.rules) ? plugin.rules : []).some((r) => r?.off === true) ? '無効にしたルールは、「フォームのルール」の画面で有効に戻せます。' : null;
 }
 
 /**

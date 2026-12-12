@@ -2163,6 +2163,11 @@ check($status === 200 && isset($pzOffs['rules']['tell']), 'an update keeps its r
 $rl['req']('POST', '/api/plugins/rules/disable', []);
 $rl['req']('POST', '/api/plugins/rules/enable', ['permissions' => ['rule-mail', 'rule-entries']]);
 check(isset($rl['plugins']->ruleOffs()['rules']['tell']), 'and so does turning the plugin off and on (its approval is taken and given again)');
+// The list of plugins (the admins') says which of its rules an admin turned off on the rules' screen, for
+// the plugins' screen to say so (A18's finding): that rule's row "off": true, the others as declared.
+$pzListed = array_column(array_column($rl['req']('GET', '/api/plugins')[1]['plugins'] ?? [], null, 'id')['rules']['rules'] ?? [], null, 'id');
+check(($pzListed['tell']['off'] ?? null) === true && !array_key_exists('off', $pzListed['keep'] ?? ['off' => 1]), 'the list says the rule an admin turned off is off, the others as declared: ' . json_encode($pzListed, JSON_UNESCAPED_UNICODE));
+check($rl['req']('GET', '/api/plugins', null, 'editor')[0] === 403, 'and the list stays the admins\'');
 [$status] = $rl['req']('POST', '/api/plugins/rules/disable', []);
 [$status2] = $rl['req']('POST', '/api/plugin-files/rules/delete', []);
 check($status === 200 && $status2 === 200 && !isset($rl['plugins']->ruleOffs()['rules']), 'deleted from the screen: what was turned off of it is forgotten, as its approval: ' . json_encode([$status, $status2, $rl['plugins']->ruleOffs()]));
@@ -2176,6 +2181,8 @@ $ro = $pzSite('ro', [$pzStall], null, [], static fn (): array => $pzForms);
 $ro['db']->exec('CREATE TABLE plugin_rule_offs (x TEXT)');
 [$status] = $pzImport($ro, $pzRuled([$pzTell], ['rule-mail'], '1.0.0', 'fresh'));
 [$status2] = $pzImport($ro, $pzRuled([$pzTell, $pzKeep], ['rule-mail', 'rule-entries'], '1.1.0', 'fresh'));
+[$listStatus, $roList] = $ro['req']('GET', '/api/plugins');
+check($listStatus === 200 && !str_contains(json_encode($roList), '"off":true'), 'and the list of plugins still answers, saying no rule off: ' . json_encode([$listStatus, $roList['reason'] ?? null]));
 [$status3] = $ro['req']('POST', '/api/plugin-files/fresh/delete', []);
 check([$status, $status2, $status3] === [200, 200, 200] && !is_dir("{$ro['added']}/fresh"), 'a table of offs this cannot read: added anew, updated and deleted all the same: ' . json_encode([$status, $status2, $status3]));
 unset($ro);
