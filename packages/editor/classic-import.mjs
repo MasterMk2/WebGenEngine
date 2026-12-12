@@ -8,7 +8,8 @@
 // Read by import.mjs with import() once a zip is chosen. What is read from the zip is only ever shown
 // as text, the measured pages as outlines of lines and words (never their HTML), and the preview is a
 // frame of WebGenEngine's own drawing: inert, sandboxed (no script) and under a CSP of its own. The work
-// without the DOM is classic-import-core.mjs's.
+// without the DOM is classic-import-core.mjs's; the zip is opened and converted in a module Worker
+// (classic-worker.mjs, classic-work-core.mjs: §3.8, B15), or on the page where no Worker can be had.
 
 import { createRenderer } from '../source/js/render.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
@@ -19,9 +20,10 @@ import { cf7Of, FORMS_REFUSAL, isFormsRefusal } from './cf7-import-core.mjs';
 import * as cf7Ui from './cf7-import.mjs';
 import { HAND_KEY, handOver } from './classic-handoff-core.mjs';
 import {
-  anyDraft, checkedItems, classicPlan, contentTotals, dayWords, DRAFT_AREAS, draftChoices, frameWords, frontPageOf, frontPageWords, openExport, PAGE_WORDS, pluginLines, PREVIEW_FAILED,
-  PREVIEW_SANDBOX, previewDocument, previewParts, refusedLines, RENAME_ROUNDS, renameSidebars, restWords, skeleton, sourcesOf, tooLargeOf, tooLargeWords, writePlan, wxrBody, wxrSends,
+  anyDraft, checkedItems, contentTotals, dayWords, DRAFT_AREAS, draftChoices, frameWords, frontPageOf, frontPageWords, PAGE_WORDS, pluginLines, PREVIEW_FAILED,
+  PREVIEW_SANDBOX, previewDocument, previewParts, refusedLines, RENAME_ROUNDS, renameSidebars, restWords, sourcesOf, tooLargeOf, tooLargeWords, writePlan, wxrBody, wxrSends,
 } from './classic-import-core.mjs';
+import { startWork } from './classic-work-core.mjs';
 import { refusalWords, sizeLabel } from './import-core.mjs';
 import { base64Of } from './media.mjs';
 import { call, offerSignIn, signedOut } from './session.mjs';
@@ -37,8 +39,11 @@ const WIDTH_WORDS = { 1280: 'パソコン', 375: 'スマホ表示' };
 // From import.mjs: the server's limits, its check and result as elements, busy, and what to do after.
 let ctx = null;
 // The zip checked: { file, checked, plan, sends, tooLarge, reports, parts, partsWhy, assets, front, cf7,
-// site, acf (ACF's state: acfCheck) }.
+// site, acf (ACF's state: acfCheck) }. checked and plan as classic-work-core.mjs's forScreen gives them
+// (no measured pages; each page's outline instead).
 let cur = null;
+// The zip being opened and converted ({ cancelled, task: startWork's }), until the server is asked.
+let work = null;
 // What is shown: the kind of page and the width.
 let view = { kind: 'front', width: 1280, mark: null };
 let assetsLoaded = null;
@@ -60,8 +65,29 @@ function loadAssets() {
 
 // ------------------------------------------------------------ the check
 
+const newWorker = () => (typeof Worker === 'function' ? new Worker(new URL('./classic-worker.mjs', import.meta.url), { type: 'module' }) : null);
+
+/**
+ * The zip being opened and converted stopped (another file chosen, or none, or the page left): its
+ * Worker ended, the file can be chosen again and the words of its progress go. What the server is
+ * asked after (the check of the posts and pages) is not stopped: the file cannot be chosen then.
+ */
+export function cancelCheck() {
+  if (work === null) return;
+  work.cancelled = true;
+  work.task?.cancel();
+  work = null;
+  ctx?.busy(false);
+  status($('status'), '');
+}
+// The page left for good (not kept to come back to, where its Worker waits with it): the work is ended.
+window.addEventListener('pagehide', (event) => {
+  if (!event.persisted) cancelCheck();
+});
+
 /** Opens and checks the zip chosen (`file`), then shows what would be imported. */
 export async function checkZip(file, context) {
+  cancelCheck();
   ctx = context;
   cur = null;
   const line = $('status');
@@ -69,37 +95,45 @@ export async function checkZip(file, context) {
     status(line, 'ファイルが空です。移行用プラグインでもう一度エクスポートしてください。', 'error');
     return;
   }
-  ctx.busy(true);
+  const mine = { cancelled: false, task: null };
+  work = mine;
+  // Another file may be chosen while the zip is opened and converted: that stops it (cancelCheck).
+  ctx.busy(true, { canChoose: true });
   status(line, `「${file.name}」を開いています…`);
-  const read = async (start, end) => new Uint8Array(await file.slice(start, end).arrayBuffer());
-  let checked;
+  let assets;
   try {
-    checked = await openExport(read, file.size, { onProgress: (done, all) => status(line, `「${file.name}」を開いています…（${done} / ${all}）`) });
+    assets = await loadAssets();
   } catch {
-    checked = { ok: false, why: 'zip を読み込めませんでした。もう一度選択してください。' };
+    if (mine.cancelled) return;
+    work = null;
+    ctx.busy(false);
+    status(line, '画面に必要なファイルを読み込めませんでした。再読み込みしてから、もう一度選択してください。', 'error');
+    return;
   }
+  if (mine.cancelled) return;
+  // How far, in tenths (the words change, and are read out, ten times at most).
+  let said = '';
+  const progress = (fraction, stage) => {
+    const tenths = `（${Math.floor(fraction * 10) * 10}%）`;
+    const words = stage === 'open' ? `「${file.name}」を開いています…${tenths}` : `テーマの見た目を変換しています…${tenths}`;
+    if (words === said || mine.cancelled) return;
+    said = words;
+    status(line, words);
+  };
+  const opts = { schema: assets.schema, defaults: assets.defaults, current: assets.current, fonts: assets.fonts, date: dayWords(new Date()) };
+  mine.task = startWork({ file, opts, makeWorker: newWorker, onProgress: progress });
+  const got = await mine.task.result;
+  if (got === null || mine.cancelled) return;
+  work = null;
+  const { checked } = got;
   if (!checked.ok) {
     ctx.busy(false);
     status(line, checked.why, 'error');
     return;
   }
-  let assets;
-  try {
-    assets = await loadAssets();
-  } catch {
-    ctx.busy(false);
-    status(line, '画面に必要なファイルを読み込めませんでした。再読み込みしてから、もう一度選択してください。', 'error');
-    return;
-  }
-  status(line, 'テーマの見た目を変換しています…');
-  // Drawn first, so that the words above are shown while the work runs.
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  let plan = null;
-  try {
-    plan = classicPlan(checked, { schema: assets.schema, defaults: assets.defaults, current: assets.current, fonts: assets.fonts, date: dayWords(new Date()) });
-  } catch {
-    plan = null;
-  }
+  // From here the server is asked: the file is not chosen again until it is done.
+  ctx.busy(true);
+  let plan = got.plan;
   // Contact Form 7's forms (wp-plugin-data.md D2c): sent with the WXR files that name them. ACF's
   // fields (D3c): each file checked first with an empty "acf", which brings its summary. A site without
   // ACF whose export lists post types registered for the public: the same, of no field groups (§10.5).
@@ -389,21 +423,23 @@ function drawCompare() {
   const one = page.widths[view.width];
   $('cti-old-title').textContent = `元のページ（${page.words}・${WIDTH_WORDS[view.width]}）`;
   $('cti-new-title').textContent = `変換後のプレビュー（${WIDTH_WORDS[view.width]}）`;
-  drawOutline($('cti-old'), one.box, page.words);
-  const url = one.box?.url;
+  drawOutline($('cti-old'), one.outline, page.words);
+  const url = one.url;
   const link = typeof url === 'string' && /^https?:\/\//i.test(url) ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', text: '元のサイトでこのページを開く（新しいタブ）' }) : null;
-  $('cti-old-note').replaceChildren(...(one.box === null ? [one.note] : ['測った結果を線と文字で表示しています。', ...(link ? [' ', link] : [])]));
+  $('cti-old-note').replaceChildren(...(one.outline === null ? [one.note] : ['測った結果を線と文字で表示しています。', ...(link ? [' ', link] : [])]));
   drawPreview(view.kind, view.width);
 }
 
-/** A measured page as lines and words (the zip's words as text only; nothing of its HTML is drawn). */
-function drawOutline(host, box, words) {
-  if (box === null) {
+/**
+ * A measured page as lines and words (the zip's words as text only; nothing of its HTML is drawn):
+ * `s` its outline (classic-import-core.mjs's skeleton, made with the conversion), or null.
+ */
+function drawOutline(host, s, words) {
+  if (s === null) {
     host.replaceChildren(text('p', 'cti-none', 'このページは測っていません。'));
     host.style.height = '';
     return;
   }
-  const s = skeleton(box);
   const inner = h('div', { class: 'cti-outline', role: 'img', 'aria-label': `元のページ（${words}）の骨組み` });
   const scale = Math.min(1, (host.clientWidth || 360) / s.width);
   inner.style.width = `${s.width * scale}px`;
@@ -494,7 +530,7 @@ window.addEventListener('resize', () => {
   if (cur?.plan && !$('zip-check').hidden) {
     fitFrame();
     const page = cur.plan.pages.find((p) => p.kind === view.kind);
-    drawOutline($('cti-old'), page.widths[view.width].box, page.words);
+    drawOutline($('cti-old'), page.widths[view.width].outline, page.words);
   }
 });
 

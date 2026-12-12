@@ -205,9 +205,10 @@ export async function extract(read, entry, place, inflate = inflateRaw) {
  * The migration plugin's zip opened and checked: its central directory, checkEntries (names, declared
  * sizes, ratios), each file taken out to its declared size, then checkExport with the bytes taken out.
  * checkExport's answer ({ ok: false, code, why } or { ok: true, manifest, wxr, … }) with `files` (the
- * Map of the bytes taken out, the WXR files' among them); onProgress(done, total) as files come out.
+ * Map of the bytes taken out, the WXR files' among them); onProgress(done, total) as files come out,
+ * onCheck(fraction) as checkExport goes (its onProgress, 0 to 1).
  */
-export async function openExport(read, size, { inflate = inflateRaw, onProgress = null } = {}) {
+export async function openExport(read, size, { inflate = inflateRaw, onProgress = null, onCheck = null } = {}) {
   const dir = await readDirectory(read, size);
   if (!dir.ok) return dir;
   const listed = checkEntries(dir.entries.map((e) => ({ name: e.name, size: e.size, compressedSize: e.compressedSize, method: e.method, encrypted: e.encrypted })), size);
@@ -233,7 +234,7 @@ export async function openExport(read, size, { inflate = inflateRaw, onProgress 
     onProgress?.(++done, places.length);
   }
   const entries = dir.entries.map((e) => ({ name: e.name, size: e.size, compressedSize: e.compressedSize, method: e.method, encrypted: e.encrypted }));
-  const checked = checkExport(files, { entries, zipBytes: size });
+  const checked = checkExport(files, { entries, zipBytes: size, onProgress: onCheck });
   if (!checked.ok) return checked;
   // Only the WXR files' bytes are kept (sent to the import); the rest is read already (the review of E3a, L2).
   return { ...checked, files: new Map(checked.wxr.map((name) => [name, files.get(name)])) };
