@@ -415,7 +415,7 @@ MySQL・MariaDB では、目録（`Schema.php`）に足した表・列・索引�
   3. 前の版の行が残り、足した列の値が宣言どおりであること。足した列と、既定値を宣言したすべての列について、その列を書かずに 1 行入れ、宣言どおりの既定値になることも確かめる（入れた行はロールバックで戻す）。索引のための `MODIFY` は、新しく作るときも開くときも既定値を落とす（#245）。そのため、新しく作ったものと比べるだけでは見えない
   4. 今の版で主な道を通す：ログイン（失敗はアクセス元つきで数える）、ページの保存と公開、別のプラグインの有効化、cron とそのバックアップ、前の版で取ったバックアップの復元
 - **SQLite** でも同じ流れを回す。SQLite では、各クラスが表を最初に使うときに作り、列もそのときに足す。そのため、開く前と開いたあとの比べ方は、そのときある表についてだけ行う
-- **CI**：php の組（SQLite）と mysql の組（MariaDB 10.5・10.11、MySQL 8.0・8.4）。前の版の木は、`git fetch --depth=1` でそのコミットだけを取り、`git archive` で一時フォルダに出す。1 つの組で 20 秒ほど
+- **CI**：php の組（SQLite）と mysql の組（MariaDB 10.5・10.11、MySQL 8.0・8.4）。前の版の木は、`git fetch --depth=1` でそのコミットだけを取り、`git archive` で一時フォルダに出す。mysql の組で 2〜5 秒（2026-12-12）
 - **手元で回すとき**（`WGE_UPGRADE_FROM` が無ければ、何もせずに「飛ばした」と出す）
 
 ```
@@ -565,9 +565,11 @@ main を取り込んだあと、Docker の `php:8.3-apache`（PHP 8.3.36）で�
 - 前の版は 901920d（2026-12-12 の朝の main）。目録が足したもの：表 `page_presence`・`part_used_slots`・`plugin_exports`・`plugin_rule_offs`・`security_notices`、列 `login_attempts.source`・`page_meta.featured`・`page_meta.seo_title`・`page_meta.noindex`・`plugin_state.scripts`、索引 `page_presence_page`
   - `plugin_styles`（#263）は、この時点の main に無い（#263 は開いたまま）。入ったあとの CI で、この試験が通る
 - 手元（Docker の `php:8.3-cli`。pdo_mysql は、イメージの中の PHP のソースから通信なしで作った）
-  - SQLite：28 件すべて通った
-  - MariaDB 11.8（手元にあったイメージ。CI の 4 つには入らない）：32 件すべて通った。既定値を宣言した列 27 個を、書かずに入れて確かめた
-- CI：PR の結果を見る（MariaDB 10.5・10.11、MySQL 8.0・8.4。PHP 8.4・8.5 の組も）
+  - SQLite：29 件すべて通った（索引の確かめを足したあと）
+  - MariaDB 11.8（手元にあったイメージ。CI の 4 つには入らない）：32 件すべて通った（索引の確かめを足す前）。既定値を宣言した列 27 個を、書かずに入れて確かめた
+- CI（#278 の 1061cb5）：12 段すべて通った
+  - mysql の組：33 件すべて通った。MariaDB 10.5.29・10.11.20、MySQL 8.0.46・8.4.13（PHP 8.3。MariaDB 10.11 は 8.4 でも、MySQL 8.4 は 8.5 でも）。かかった時間は 2〜5 秒
+  - php の組（SQLite）：29 件すべて通った（PHP 8.3・8.4・8.5）
 - 見つけたもの：無かった。試験を作る途中で落ちたのは、試験の側の誤りだけ（読み手の文が閉じず SQLite の書き込みを待たせた、`TEXT PRIMARY KEY` の値を入れていなかった、CHECK の値など）
 - 試験が空振りしないことの確かめ：目録の写しに、#245 で外した索引（`login_attempts (source)`）を戻して回した
   - MariaDB 11.8：「書かずに入れる」が `Field 'source' doesn't have a default value` で落ちた。新しく作ったデータベースとの比べは通った（どちらも既定値を落とすため）
