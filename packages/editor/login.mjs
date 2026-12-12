@@ -3,7 +3,10 @@
 
 import { addedWords, markSeen, passkeysHere, signInWithPasskey, unseenPasskeys } from './passkey.mjs';
 import { call, enrollNeeded, loginNeeded, nextPage, said } from './session.mjs';
+import { applyWords, keepLang, langButtons, langOf, words, wordsParts } from './words.mjs';
 
+applyWords();
+langButtons();
 const $ = (id) => document.getElementById(id);
 const next = nextPage(location.hash);
 const form = $('login-form');
@@ -31,7 +34,9 @@ function codeStep(on) {
 // (passkey.md §2.8). They are told of at every sign-in for 7 days, until seen in this browser: one
 // added by someone else cannot be hidden by their signing in first.
 function signedIn(res) {
-  status('ログインしました', 'ok');
+  status(words('login.done'), 'ok');
+  // The language they chose, for the screens to come (none while it is auto: this one's goes on).
+  if (langOf(res.account?.lang) !== null) keepLang(res.account.lang);
   const to = res.enroll === true ? 'account.html#second-factor' : next;
   const unseen = unseenPasskeys(res.newPasskeys);
   if (unseen.length === 0) {
@@ -55,7 +60,7 @@ function signedIn(res) {
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   $('login-submit').disabled = true;
-  status('確認しています…');
+  status(words('common.checking'));
   const withCode = !$('code-step').hidden;
   const res = await call('/login', { name: $('login-name').value, password: $('login-password').value, ...(withCode ? { code: $('login-code').value } : {}) });
   if (res.ok) {
@@ -70,7 +75,7 @@ form.addEventListener('submit', async (e) => {
     codeStep(true);
     return;
   }
-  status(said(res, 'ログインできませんでした。もう一度試してください。'), 'error');
+  status(said(res, words('session.sign-in-failed')), 'error');
   // Still the code step: a wrong code, or the app's codes stopped (a recovery code is taken then).
   if (withCode && (res.reason === 'code-failed' || res.reason === 'code-locked')) {
     $('login-code').select();
@@ -89,14 +94,14 @@ $('code-back').addEventListener('click', () => {
 // A passkey instead of the name, the password and the code (passkey.md §5).
 $('passkey-signin').addEventListener('click', async () => {
   $('passkey-signin').disabled = true;
-  status('パスキーを確認しています…');
+  status(words('login.passkey.checking'));
   const res = await signInWithPasskey(call);
   $('passkey-signin').disabled = false;
   if (res.ok) {
     signedIn(res);
     return;
   }
-  status(said(res, 'パスキーでログインできませんでした。ユーザー名とパスワードでログインしてください。'), 'error');
+  status(said(res, words('login.passkey.failed')), 'error');
 });
 
 const ping = await call('/ping');
@@ -107,7 +112,7 @@ if (enrollNeeded(ping)) {
   // Signed in already, or a server without accounts (behind a front, or router.php): nothing to do here.
   location.replace(next);
 } else if (!loginNeeded(ping)) {
-  status(said(ping, 'サーバーに接続できません。しばらくしてから開き直してください。'), 'error');
+  status(said(ping, words('login.unreachable')), 'error');
 } else {
   passkeys = passkeysHere();
   $('passkey-step').hidden = !passkeys || !$('code-step').hidden;
@@ -116,8 +121,8 @@ if (enrollNeeded(ping)) {
   // No one yet, and the operator put a passphrase on the server: the first admin is made there (§8.4).
   const setup = await call('/setup');
   if (setup.ok === true && setup.open === true) {
-    const link = Object.assign(document.createElement('a'), { className: 'link', href: 'setup.html', textContent: '最初の管理者を作成' });
-    status('まだ管理者がいません。');
-    $('login-status').append(' ', link);
+    const link = Object.assign(document.createElement('a'), { className: 'link', href: 'setup.html', textContent: words('login.setup.link') });
+    status('');
+    $('login-status').append(...wordsParts('login.setup', { link }));
   }
 }

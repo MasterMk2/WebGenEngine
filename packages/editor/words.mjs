@@ -1,0 +1,172 @@
+// The admin screens' words in the person's language (docs/design/admin-english.md): the tables of
+// words/<language>/<group>.json, read once as this module is (its top-level await), so that every
+// module importing it runs with them (§2.6). A word is text only: words() returns a string, put into
+// the screen as text (textContent, append); wordsParts() cuts one at its {name}s for elements to go
+// between; neither ever makes HTML (§3.1). A word the person's language lacks is the Japanese one;
+// one Japanese lacks too is its key (§2.4), said in the browser's console where the editor is tried
+// (this machine's address).
+//
+// The groups read in the browser: those every screen may show (ALWAYS: the toolbar's account, signing
+// in again, confirming who one is, the passkeys' words, the navigation) and those the page names in
+// <html data-words-groups="…">. In node (tests), every group of WGE_LANG (else Japanese), from
+// WGE_WORDS_DIR where a test gives tables of its own.
+
+/** The languages WGE has words in (§3.3): anything else is "auto". */
+export const LANGS = ['ja', 'en'];
+/** The cookie that keeps the choice made before signing in, or the person's (§4.2). */
+export const LANG_COOKIE = 'wge_lang';
+/** The groups any screen may show (session.mjs, reauth.mjs, passkey.mjs, admin-nav.mjs). */
+const ALWAYS = ['common', 'session', 'reauth', 'passkey', 'nav'];
+/** A group's name, a file's: no path in it. */
+const GROUP = /^[a-z0-9-]+$/;
+const PLACE = /\{([A-Za-z][A-Za-z0-9]*)\}/g;
+
+/** $value when it is a language WGE has, else null (§3.3). */
+export const langOf = (value) => (LANGS.includes(value) ? value : null);
+
+/** The first of the browser's languages WGE has, else English (§4.1). */
+export function fromBrowser(list) {
+  for (const one of list ?? []) {
+    const base = langOf(String(one).toLowerCase().split('-')[0]);
+    if (base !== null) return base;
+  }
+  return 'en';
+}
+
+/** The cookie's language, or null. */
+export function cookieLang(cookie) {
+  const found = String(cookie ?? '').split(/;\s*/).find((c) => c.startsWith(`${LANG_COOKIE}=`));
+  return langOf(found?.slice(LANG_COOKIE.length + 1));
+}
+
+const inBrowser = typeof document !== 'undefined';
+const env = globalThis.process?.env ?? {};
+const browserLangs = () => (navigator.languages?.length ? navigator.languages : [navigator.language]);
+const lang = inBrowser ? cookieLang(document.cookie) ?? fromBrowser(browserLangs()) : langOf(env.WGE_LANG) ?? 'ja';
+// Where the editor is tried (serve.mjs, php -S): a word missing is said in the console.
+const trying = inBrowser && /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+
+async function readTables(language) {
+  if (!inBrowser) {
+    const { readdirSync, readFileSync } = await import('node:fs');
+    const { pathToFileURL } = await import('node:url');
+    const dir = env.WGE_WORDS_DIR ? pathToFileURL(`${env.WGE_WORDS_DIR}/${language}/`) : new URL(`./words/${language}/`, import.meta.url);
+    return Object.assign({}, ...readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(new URL(f, dir), 'utf8'))));
+  }
+  const named = (document.documentElement.dataset.wordsGroups ?? '').split(/\s+/).filter((g) => GROUP.test(g));
+  const read = await Promise.all([...new Set([...ALWAYS, ...named])].map(async (g) => {
+    try {
+      const res = await fetch(new URL(`./words/${language}/${g}.json`, import.meta.url));
+      return res.ok ? await res.json() : {};
+    } catch {
+      return {};
+    }
+  }));
+  return Object.assign({}, ...read);
+}
+
+const tables = { ja: await readTables('ja') };
+if (lang !== 'ja') tables[lang] = await readTables(lang);
+
+/** The language the screen is in. */
+export const wordsLang = () => lang;
+
+/** The locale dates and numbers are written in, for toLocaleString (§2.3). */
+export const wordsLocale = () => (lang === 'en' ? 'en-US' : 'ja-JP');
+
+/** $text as a whole sentence: with the full stop of the screen's language when it has none. */
+export const endSentence = (text) => (lang === 'en' ? (/[.!?]$/.test(text) ? text : `${text}.`) : String(text).replace(/。?$/, '。'));
+
+function lookup(key, count) {
+  for (const language of lang === 'ja' ? ['ja'] : [lang, 'ja']) {
+    const value = tables[language]?.[key];
+    if (value === undefined) continue;
+    if (language !== lang && trying) console.warn(`words: ${key} is not in the ${lang} table; the Japanese is shown`);
+    if (typeof value === 'string') return value;
+    // A word whose form goes with a number (English): { one, other } (§2.3).
+    if (value !== null && typeof value === 'object') return (count === 1 ? value.one : value.other) ?? value.other ?? '';
+  }
+  if (trying) console.error(`words: ${key} is in no table`);
+  return key;
+}
+
+/** One word, its {name}s filled with $values as text, once (a value's own braces are not read). */
+export function words(key, values = {}) {
+  return lookup(key, values.count).replace(PLACE, (whole, name) => (Object.hasOwn(values, name) ? String(values[name]) : whole));
+}
+
+/**
+ * One word cut at its {name}s, for append(): its text as strings, each {name} as the value given (an
+ * element, or a string, put in as text). An element never comes from the table: only from $values.
+ */
+export function wordsParts(key, values = {}) {
+  const text = lookup(key, values.count);
+  const out = [];
+  let at = 0;
+  for (const m of text.matchAll(PLACE)) {
+    if (m.index > at) out.push(text.slice(at, m.index));
+    const v = Object.hasOwn(values, m[1]) ? values[m[1]] : m[0];
+    out.push(v !== null && typeof v === 'object' ? v : String(v));
+    at = m.index + m[0].length;
+  }
+  if (at < text.length) out.push(text.slice(at));
+  return out;
+}
+
+/** The attributes a page names a word for (data-words-<attribute>="key"). */
+const ATTRIBUTES = ['title', 'placeholder', 'aria-label', 'alt', 'content'];
+
+/**
+ * A page's own words put in its language (§8): each element marked data-words="key" takes the word as
+ * its text; each data-words-parts="key" takes the word's text around its own elements marked
+ * data-words-slot="name" (each where the word has {name}); each data-words-<attribute>="key" the word
+ * as that attribute. Then the page shows (one in another language than Japanese is hidden until
+ * then: words-boot.js). The Japanese page is as written: nothing is replaced.
+ */
+export function applyWords(root = document) {
+  if (lang !== 'ja') {
+    for (const el of root.querySelectorAll('[data-words]')) el.textContent = words(el.dataset.words);
+    for (const el of root.querySelectorAll('[data-words-parts]')) {
+      const slots = Object.fromEntries([...el.children].filter((c) => c.dataset.wordsSlot).map((c) => [c.dataset.wordsSlot, c]));
+      el.replaceChildren(...wordsParts(el.dataset.wordsParts, slots));
+    }
+    for (const name of ATTRIBUTES) {
+      for (const el of root.querySelectorAll(`[data-words-${name}]`)) el.setAttribute(name, words(el.getAttribute(`data-words-${name}`)));
+    }
+  }
+  document.documentElement.lang = lang;
+  document.documentElement.classList.remove('wge-words-pending');
+}
+
+/**
+ * Keeps $language (one WGE has; anything else, "auto", takes the choice away: the browser's) for the
+ * screens to come: the cookie, for the editor's place (the folder above editor/, where the server's
+ * ways are too), a year. Not HttpOnly: words-boot.js and this module read it (§4.2).
+ */
+export function keepLang(language) {
+  const page = location.pathname;
+  const base = /\/editor\/[^/]*$/.test(page) ? page.replace(/\/editor\/[^/]*$/, '/') : page.replace(/[^/]*$/, '');
+  const secure = location.protocol === 'https:' ? '; secure' : '';
+  const value = langOf(language);
+  document.cookie = value === null
+    ? `${LANG_COOKIE}=; path=${base}; max-age=0; samesite=lax${secure}`
+    : `${LANG_COOKIE}=${value}; path=${base}; max-age=31536000; samesite=lax${secure}`;
+}
+
+/**
+ * The page's buttons that choose its language before signing in (data-lang="ja"; the sign-in and the
+ * setup pages, §4.2): the one in use pressed; another kept in the cookie, and the page read again in it.
+ */
+export function langButtons(root = document) {
+  for (const button of root.querySelectorAll('button[data-lang]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.lang === lang));
+    button.addEventListener('click', () => {
+      if (button.dataset.lang === lang) return;
+      keepLang(button.dataset.lang);
+      location.reload();
+    });
+  }
+}
+
+/** The language the screens are in for $choice ("auto", "ja" or "en"): auto is the browser's. */
+export const langFor = (choice) => langOf(choice) ?? fromBrowser(inBrowser ? browserLangs() : []);

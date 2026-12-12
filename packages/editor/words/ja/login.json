@@ -1,0 +1,17 @@
+{
+  "login.title": "ログイン – WebGenEngine",
+  "login.code": "確認コード",
+  "login.code.hint": "認証アプリに表示されている 6 桁の確認コードを入力します。スマートフォンが手元にないときは、保存しておいたバックアップコード（英数字 10 文字）を入力します。",
+  "login.code.back": "最初からやり直す",
+  "login.or": "または",
+  "login.passkey": "パスキーでログイン",
+  "login.passkey.hint": "登録した端末の指紋認証・顔認証・PIN でログインします。",
+  "login.passkey.checking": "パスキーを確認しています…",
+  "login.passkey.failed": "パスキーでログインできませんでした。ユーザー名とパスワードでログインしてください。",
+  "login.notice.account": "アカウントの画面で確認",
+  "login.forgot": "パスワードを忘れたときは、サイトの管理者に再設定を依頼してください。2 時間操作しないと、自動的にログアウトされます。",
+  "login.done": "ログインしました",
+  "login.unreachable": "サーバーに接続できません。しばらくしてから開き直してください。",
+  "login.setup": "まだ管理者がいません。 {link}",
+  "login.setup.link": "最初の管理者を作成"
+}

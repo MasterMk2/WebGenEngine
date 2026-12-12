@@ -1,0 +1,15 @@
+{
+  "passkey.browser.cancelled-add": "パスキーの追加がキャンセルされたか、時間切れになりました。もう一度「パスキーを追加」を押してください。",
+  "passkey.browser.cancelled-sign-in": "パスキーでのログインがキャンセルされたか、時間切れになりました。この端末にパスキーがないときは、ユーザー名とパスワードでログインしてください。",
+  "passkey.browser.exists": "この端末のパスキーは、すでに登録されています。",
+  "passkey.browser.address": "この画面のアドレスでは、パスキーを使えません。",
+  "passkey.browser.not-supported": "このブラウザか端末は、このサイトのパスキーに対応していません。",
+  "passkey.browser.add-failed-code": "パスキーを追加できませんでした（エラーコード: {code}）。もう一度試してください。",
+  "passkey.browser.sign-in-failed-code": "パスキーでログインできませんでした（エラーコード: {code}）。もう一度試してください。",
+  "passkey.browser.add-failed": "パスキーを追加できませんでした。もう一度試してください。",
+  "passkey.browser.sign-in-failed": "パスキーでログインできませんでした。もう一度試してください。",
+  "passkey.added": "「{name}」（{when} に追加）",
+  "passkey.notice.title": "最近追加されたパスキー",
+  "passkey.notice.lead": "このアカウントに、最近 7 日以内に次のパスキーが追加されました。",
+  "passkey.notice.note": "心当たりがなければ、アカウントの画面でそのパスキーを削除し、パスワードを変更してください。"
+}
