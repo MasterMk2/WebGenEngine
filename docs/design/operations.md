@@ -199,7 +199,7 @@ WGE_DATA/backups/
 | `passkeys` | パスキーの公開鍵と識別子 | 外す |
 | `user_mail` | 利用者のメールアドレス | 外す |
 | `form_notify` | フォームの通知先のメールアドレス | 外す |
-| `operator_files`・`plugin_state`・`cron_runs`・`site_files`・`editions`・`edition_switches`・`moved_pages`・`edition_visibility`・`stopped_pages`・`moved_pages_hidden`・`media`・`wp_imports`・`redirects`・`part_problems` | 台帳・承認・記録・転送など（秘密でも連絡先でもない） | 入れる（戻すときは今のまま） |
+| `operator_files`・`plugin_state`・`cron_runs`・`site_files`・`editions`・`edition_switches`・`moved_pages`・`edition_visibility`・`stopped_pages`・`moved_pages_hidden`・`edition_folders`・`top_page`・`media`・`wp_imports`・`redirects`・`part_problems` | 台帳・承認・記録・転送など（秘密でも連絡先でもない） | 入れる（戻すときは今のまま） |
 | `sessions`・`session_info`・`login_attempts`・`svc_nonces`・`form_messages`・`view_tickets`・`form_notices`・`integrity_state`・`login_devices`・`mail_notices`・`passkey_challenges`・`passkey_secrets`・`rule_runs` | セッション・ログインの記録・問い合わせなど | もともとバックアップに入らない（`NOT_COPIED`） |
 
   - SQLite：バックアップの `wge.sqlite` をバックアップのフォルダの `.download-<16 進 16 桁>.sqlite` に写し、上の表を空にして `VACUUM` で作り直したものを送る（空にしただけでは、空いたページにハッシュや秘密が残るため。ジャーナルは `DELETE` の形にして `-wal` を残さない）。写しは送り終えたら消し、要求が止められて残ったもの（その脇の `-journal`・`-wal`・`-shm` も。`VACUUM` の途中なら DB と同じ大きさになりうる）は、次に取り出すときに消す（錠を持っているので、ほかの人の写しではない）

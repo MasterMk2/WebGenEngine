@@ -83,8 +83,9 @@ final class Front
                 error_log('wge: the edition ' . $m[1] . ' is not served: ' . $edition);
                 return [503, ['Content-Type' => 'text/plain; charset=utf-8', 'Cache-Control' => 'no-store'], "not configured\n"];
             }
-            // A past edition is kept as it was written: it is read, never written (editions.md §6).
-            if ($edition['state'] === 'past' && $method === 'POST' && str_starts_with($m[2], '/api/')) {
+            // A past edition is kept as it was written: it is read, never written (editions.md §6). One
+            // kept in its own folder is written as a live one (§14.1 3).
+            if ($edition['state'] === 'past' && ($edition['folder'] ?? null) === null && $method === 'POST' && str_starts_with($m[2], '/api/')) {
                 return self::reply(409, ['ok' => false, 'reason' => 'edition-past']);
             }
             [$api, $siteDir, $theme, $copySamples] = [$edition['api'], $edition['siteDir'], $edition['theme'], $edition['copySamples']];

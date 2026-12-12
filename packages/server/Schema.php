@@ -88,6 +88,9 @@ final class Schema
         'edition_switches' => [
             'CREATE TABLE IF NOT EXISTS edition_switches ( n INTEGER PRIMARY KEY, at INTEGER NOT NULL, from_id TEXT NOT NULL, to_id TEXT NOT NULL, archive_path TEXT NOT NULL, record TEXT NOT NULL, undone_at INTEGER )',
         ],
+        'edition_folders' => [
+            'CREATE TABLE IF NOT EXISTS edition_folders ( id TEXT PRIMARY KEY, folder TEXT NOT NULL UNIQUE, since INTEGER NOT NULL )',
+        ],
         // FormNotices.php
         'form_notify' => [
             'CREATE TABLE IF NOT EXISTS form_notify ( id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL, recipients TEXT NOT NULL, content INTEGER NOT NULL, since INTEGER NOT NULL, changed_at INTEGER NOT NULL )',
@@ -208,6 +211,10 @@ final class Schema
         ],
         'post_terms' => [
             'CREATE TABLE IF NOT EXISTS post_terms ( page TEXT NOT NULL, term INTEGER NOT NULL, PRIMARY KEY (page, term) )',
+        ],
+        // TopPage.php
+        'top_page' => [
+            "CREATE TABLE IF NOT EXISTS top_page ( path TEXT PRIMARY KEY, id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('redirect', 'stopped')), sha256 TEXT NOT NULL )",
         ],
         // WpImport.php
         'wp_import_items' => [

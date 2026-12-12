@@ -960,5 +960,11 @@ $isTop    = $folder !== null && <top_page の id> === $row['id'];
 - 一覧の答え: 各エディションに `folder`（フォルダ式のときだけ）、答えそのものに `top`（`{id, url, kind, state}`。`state` は `ok`・`changed`・`missing`。`top_page` に行があるときだけ）、`lastSwitch` に `kind`・`folder`
 - 前段（ポータル）は道を 1 本ずつ権限つきで中継する決まり（workflow.md §5）。足すのは `POST /api/editions/folders`（`manage`、待ち時間 300 秒）と `POST /api/editions/top`（`manage`）。反映の順番は WGE → 前段 → 使う。前段が通さないうちは、画面の事前チェックが 403 になる（画面は「この操作はポータルがまだ中継していません」と分けて出す）
 
+**実装で決めたこと（2026-12-12・段 1: 持ち方・書き出し先・TopPage の部品・編集できる過去・一覧）**:
+
+- `--edition-visibility-check` の答えには `folders`（無ければ `[]`）と `topPage`（無ければ `false`）を常に出す（`stoppedPages: 0` と同じ形）。フォルダ式を使わないサーバーで変わるのはこの 2 つの鍵と、`Editions::BUSY` の文（「フォルダへの移動・トップの転送先の変更」を足した）だけ。一覧の `folder`・`top`・`lastSwitch.kind`/`folder` は、あるときだけ出す
+- `Editions::folderTaken()` は理由を `edition`・`root`・`stub` で返す（答えの `folder-taken` に添える用）。表は `Schema`・`SiteSource`（`left`）・`Backups::KEPT` に足した。トップの 1 枚にサイトの名前が無いとき（ページのサイトでない）は本文を「このサイトは <フォルダ>/ にあります。」、題名をフォルダ名にする。英語の行の名前は停止中のページと同じ決め方（`StoppedPages::namesFor`）
+- 段 1 の試験（`test-edition-folders.php`）は、「フォルダへ移す」の道がまだ無いので、`edition_folders`・`top_page`・`edition_switches` の行を SQLite に直接入れて状態を作る。段 2 以降で本物の操作に置き換える
+
 **画面**: `lastSwitch` の `kind` で、直前の切り替えの文・取り消しのパネルの説明・見出し・ボタンを分ける（`folders`: 「サイトのトップを転送に変えました」「取り消すと、<表示名> はサイトのトップに戻ります」、`folder-switch`: 「<folder>/ のページを削除し、準備中に戻します。<前の年>/ には触りません」）。取り消しの答えの `leftInFolder` も読む。新しい理由は `problemWords` と `REFUSED` の両方に足す
 

@@ -52,7 +52,14 @@ final class Editions
     /** The path of the way of viewing private editions, before an edition's id (server.md §6.5). */
     public const VIEW_PATH = '/_view/';
     /** What a refusal says while the server's lock is held (a switch, a change of how one is shown, taking one off, or a save, cron or --rebuild writing). */
-    public const BUSY = 'ほかの操作（公開の切り替え・公開範囲の変更・エディションを一覧から外す操作、または保存・予約した公開・ページの更新）を実行中です。終わってから、もう一度お試しください';
+    public const BUSY = 'ほかの操作（公開の切り替え・公開範囲の変更・エディションを一覧から外す操作・フォルダへの移動・トップの転送先の変更、または保存・予約した公開・ページの更新）を実行中です。終わってから、もう一度お試しください';
+    /**
+     * The table of the editions kept each in its own folder of the site (2026-12-12, editions.md §14.2):
+     * a server's table, made by the first move to folders; a row only for each such edition.
+     */
+    public const FOLDERS = 'edition_folders';
+    /** An edition's folder in the site: one lower-case name, no hyphen at either end (editions.md §14.2). */
+    private const FOLDER = '#^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$#D';
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -91,9 +98,10 @@ final class Editions
      * visibility_since is when it was last made private (the cookies to view it are of that time,
      * server.md §6.5); null when it is not. visibility_written is what WGE had written where it was
      * served when it was made private (path => SHA-256): the files left there with those bytes are
-     * WGE's to take away (editions.md §5.1).
+     * WGE's to take away (editions.md §5.1). folder is its own folder in the site where it is kept in
+     * one (edition_folders, §14.2); null where it is not.
      *
-     * @return list<array{id: string, label: string, state: string, dir: string, archive_path: string|null, created_at: int, switched_at: int|null, visibility_set: string|null, visibility_since: int|null, visibility_written: array<string, string>}>
+     * @return list<array{id: string, label: string, state: string, dir: string, archive_path: string|null, created_at: int, switched_at: int|null, visibility_set: string|null, visibility_since: int|null, visibility_written: array<string, string>, folder: string|null}>
      */
     public function all(): array
     {
@@ -102,6 +110,7 @@ final class Editions
         }
         $rows = $this->db->query("SELECT id, label, state, dir, archive_path, created_at, switched_at FROM editions ORDER BY state != 'live', created_at, id")->fetchAll(PDO::FETCH_ASSOC);
         $set = $this->visibilitiesSet();
+        $folders = $this->folders();
         return array_map(static fn (array $r): array => [
             'id' => (string) $r['id'],
             'label' => (string) $r['label'],
@@ -113,7 +122,116 @@ final class Editions
             'visibility_set' => $set[(string) $r['id']][0] ?? null,
             'visibility_since' => $set[(string) $r['id']][1] ?? null,
             'visibility_written' => $set[(string) $r['id']][2] ?? [],
+            'folder' => $folders[(string) $r['id']] ?? null,
         ], $rows);
+    }
+
+    // ------------------------------------------------------------ each in its own folder (editions.md §14)
+
+    /** Whether the table of the editions' folders is there: made by the first move to folders (§14.2). */
+    public function foldersExist(): bool
+    {
+        return $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '" . self::FOLDERS . "'")->fetchColumn() !== false;
+    }
+
+    /**
+     * The editions kept each in its own folder of the site, by id: their folders. None without the
+     * table (a server that never moved to folders reads nothing more than before).
+     *
+     * @return array<string, string>
+     */
+    public function folders(): array
+    {
+        if (!$this->foldersExist()) {
+            return [];
+        }
+        $out = [];
+        foreach ($this->db->query('SELECT id, folder FROM ' . self::FOLDERS . ' ORDER BY id')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $out[(string) $r['id']] = (string) $r['folder'];
+        }
+        return $out;
+    }
+
+    /**
+     * The edition's folder in the site, or null where it is not kept in one (the root's way, as
+     * before). A row given with the key folder (a string or null) is taken as it says, before the
+     * table: an operation decides how it opens an edition before it writes the table (§14.2).
+     */
+    public function folderOf(array $row): ?string
+    {
+        if (array_key_exists('folder', $row)) {
+            return is_string($row['folder']) ? $row['folder'] : null;
+        }
+        return $this->folders()[(string) ($row['id'] ?? '')] ?? null;
+    }
+
+    /**
+     * Sets the edition $id's folder (null: none), in the caller's transaction if any. The table is
+     * made by the first folder set, so a server that sets none keeps its database as it was.
+     */
+    public function setFolder(string $id, ?string $folder): void
+    {
+        if ($folder === null) {
+            if ($this->foldersExist()) {
+                $this->db->prepare('DELETE FROM ' . self::FOLDERS . ' WHERE id = ?')->execute([$id]);
+            }
+            return;
+        }
+        if (!self::validFolder($folder)) {
+            throw new \InvalidArgumentException('not a folder of the site: ' . $folder);
+        }
+        $this->db->exec('CREATE TABLE IF NOT EXISTS edition_folders (
+            id TEXT PRIMARY KEY,
+            folder TEXT NOT NULL UNIQUE,
+            since INTEGER NOT NULL
+        )');
+        $this->db->prepare('INSERT OR REPLACE INTO ' . self::FOLDERS . ' (id, folder, since) VALUES (?, ?, ?)')->execute([$id, $folder, ($this->now)()]);
+    }
+
+    /**
+     * Whether $folder may be an edition's folder (§14.2): one name of lower-case letters, digits and
+     * hyphens, no hyphen at either end; not an internationalized name's (xn--), nor one WGE keeps
+     * (media, blog; _wge and _view never pass the form).
+     */
+    public static function validFolder(mixed $folder): bool
+    {
+        return is_string($folder) && preg_match(self::FOLDER, $folder) === 1 && !str_starts_with($folder, 'xn--') && !in_array($folder, self::ARCHIVE_RESERVED, true);
+    }
+
+    /**
+     * What $folder would be taken by, or null when it is free for the edition $except (§14.2):
+     * "edition" (another edition's folder, or a past one's first folder), "root" (anything at the
+     * site's root by that name, a file, a folder or a link, whatever is in it), "stub" (the first
+     * folder of a page a switch put at the root, shown or kept apart).
+     */
+    public function folderTaken(string $folder, ?string $except = null): ?string
+    {
+        if (in_array($folder, $this->archiveFirsts($except), true)) {
+            return 'edition';
+        }
+        $at = $this->siteDir . '/' . $folder;
+        if (file_exists($at) || is_link($at)) {
+            return 'root';
+        }
+        $moved = new MovedPages($this->db);
+        foreach (array_merge(array_keys($moved->all()), array_keys($moved->hidden())) as $path) {
+            if (explode('/', (string) $path)[0] === $folder) {
+                return 'stub';
+            }
+        }
+        return null;
+    }
+
+    /** The edition read only: a past one at the root's way (a folder's past one is written as a live one, §14.1 3). */
+    public static function pastAtRoot(array $row): bool
+    {
+        return $row['state'] === 'past' && ($row['folder'] ?? null) === null;
+    }
+
+    /** WGE_SITE_DIR: the site's root. */
+    public function siteRoot(): string
+    {
+        return $this->siteDir;
     }
 
     /**
@@ -282,6 +400,11 @@ final class Editions
         if (self::isPrivate($row)) {
             return $this->privateDirOf($row);
         }
+        // Kept in its own folder (§14.3): there whatever its state.
+        $folder = $this->folderOf($row);
+        if ($folder !== null) {
+            return $this->siteDir . '/' . $folder;
+        }
         return match ($row['state']) {
             'live' => $this->siteDir,
             'past' => $this->siteDir . '/' . $row['archive_path'],
@@ -325,6 +448,10 @@ final class Editions
         if (self::isPrivate($row)) {
             return $this->viewUrlOf($row);
         }
+        $folder = $this->folderOf($row);
+        if ($folder !== null) {
+            return $this->siteUrl === null ? null : rtrim($this->siteUrl, '/') . '/' . $folder . '/';
+        }
         return match ($row['state']) {
             'live' => $this->siteUrl,
             'past' => $this->siteUrl === null ? null : rtrim($this->siteUrl, '/') . '/' . $row['archive_path'] . '/',
@@ -353,19 +480,28 @@ final class Editions
     {
         $private = self::isPrivate($row);
         return self::said($row) + ['url' => $private ? null : $this->siteUrlOf($row), 'createdAt' => $row['created_at'], 'switchedAt' => $row['switched_at']] + ($row['state'] === 'past' ? ['archivePath' => $row['archive_path']] : [])
-            + ['visibility' => self::visibilityOf($row)] + ($private ? ['viewUrl' => $this->viewUrlOf($row)] : []);
+            + ['visibility' => self::visibilityOf($row)] + ($private ? ['viewUrl' => $this->viewUrlOf($row)] : [])
+            // Its folder, only where it is kept in one (§14.14): the list is as before without.
+            + (($row['folder'] ?? null) !== null ? ['folder' => $row['folder']] : []);
     }
 
     /**
      * The last switch as GET /api/editions says it (editions.md §6): what a front reads again when the
      * answer of a switch did not reach it. Null when there was none.
      *
-     * @return array{n: int, from: string, to: string, archivePath: string, at: int, undone: bool, undoneAt: int|null}|null
+     * The moves to folders and the switches between folders say their kind and folder too (§14.14).
+     *
+     * @return array{n: int, from: string, to: string, archivePath: string, at: int, undone: bool, undoneAt: int|null, kind?: string, folder?: string|null}|null
      */
     public function lastSwitchSaid(): ?array
     {
         $last = $this->lastSwitch();
-        return $last === null ? null : ['n' => $last['n'], 'from' => $last['from'], 'to' => $last['to'], 'archivePath' => $last['archive_path'], 'at' => $last['at'], 'undone' => $last['undone_at'] !== null, 'undoneAt' => $last['undone_at']];
+        if ($last === null) {
+            return null;
+        }
+        $kind = $last['record']['kind'] ?? null;
+        return ['n' => $last['n'], 'from' => $last['from'], 'to' => $last['to'], 'archivePath' => $last['archive_path'], 'at' => $last['at'], 'undone' => $last['undone_at'] !== null, 'undoneAt' => $last['undone_at']]
+            + (is_string($kind) ? ['kind' => $kind, 'folder' => is_string($last['record']['folder'] ?? null) ? $last['record']['folder'] : null] : []);
     }
 
     /** WGE_DATA, where the editions' folders and the server's own are. */
@@ -941,12 +1077,20 @@ final class Editions
         return is_string($path) && preg_match(self::ARCHIVE, $path) === 1 && !in_array(explode('/', $path)[0], self::ARCHIVE_RESERVED, true);
     }
 
-    /** The first folders of the past editions' places in the site, but $except's. @return list<string> */
+    /**
+     * The first folders of the past editions' places in the site and the folders of the editions
+     * kept each in its own (the live one's too, §14.14), but $except's. @return list<string>
+     */
     public function archiveFirsts(?string $except = null): array
     {
         $out = [];
         foreach ($this->all() as $row) {
-            if ($row['state'] === 'past' && $row['archive_path'] !== null && $row['id'] !== $except) {
+            if ($row['id'] === $except) {
+                continue;
+            }
+            if ($row['folder'] !== null) {
+                $out[] = $row['folder'];
+            } elseif ($row['state'] === 'past' && $row['archive_path'] !== null) {
                 $out[] = explode('/', $row['archive_path'])[0];
             }
         }
