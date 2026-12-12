@@ -120,16 +120,23 @@ jobs:
         run: php -l packages/server/trusted-front.php && php -l packages/server/router.php && php -l packages/server/standalone-entry.php && php -l tools/build-rental.php && php -l tools/build-installer.php && php -l tools/installer.php && php -l tools/build-update.php
 
   # The MySQL layer against the servers of the rental servers (docs/design/mysql.md §3.8, §7.1): MariaDB
-  # 10.5 and 10.11, MySQL 8.0 (8.0.17 or later: the tag is the newest 8.0) and 8.4. Only test-db.php
-  # for now; the whole set of tests on MySQL is §6, 5. The password is this job's own.
+  # 10.5 and 10.11, MySQL 8.0 (8.0.17 or later: the tag is the newest 8.0) and 8.4, on PHP 8.3; and
+  # pdo_mysql of PHP 8.4 and 8.5 (Pdo\Mysql's constants; 8.5 deprecates PDO's) on one of each
+  # (mysql.md §6.3). The tests that run on both are §6, 5. The password is this job's own.
   mysql:
     runs-on: ubuntu-latest
     # A wait on a lock that never ends stops the job, not the day.
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         db: ['mariadb:10.5', 'mariadb:10.11', 'mysql:8.0', 'mysql:8.4']
+        php: ['8.3']
+        include:
+          - db: 'mariadb:10.11'
+            php: '8.4'
+          - db: 'mysql:8.4'
+            php: '8.5'
     services:
       db:
         image: ${{ matrix.db }}
@@ -149,7 +156,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: ${{ matrix.php }}
           # The php job's, and pdo_mysql: the tests run here read the same classes.
           extensions: mbstring, pdo_sqlite, pdo_mysql, dom, xmlreader, openssl, sodium, curl
           coverage: none
@@ -158,12 +165,13 @@ jobs:
       # the tests that run on both (their data in MySQL through
       # test-db-open.php; mysql.md §6, 5), the small ones first: one step, every file run, the
       # failures told at the end. Each file says how long it took, and what of SQLite's own it skipped.
-      - name: MySQL layer tests, and the tests on both, on ${{ matrix.db }}
+      # test-update.php: its part 16 updates a kit whose settings.php names this server, end to end.
+      - name: MySQL layer tests, and the tests on both, on ${{ matrix.db }} (PHP ${{ matrix.php }})
         env:
           WGE_TEST_MYSQL: '{"host": "127.0.0.1", "port": 3306, "name": "wge_test", "user": "root", "password": "ci-only-password"}'
         run: |
           status=0
-          for test in test-db.php test-db-rows.php test-installer-db.php test-diagnose.php test-notfound.php test-redirects.php test-media.php test-taxonomy.php test-operations.php test-forms.php test-wp-import.php test-site-source.php test-theme-parts.php test-passkeys.php test-standalone.php test.php; do
+          for test in test-db.php test-db-rows.php test-installer-db.php test-diagnose.php test-notfound.php test-redirects.php test-media.php test-taxonomy.php test-operations.php test-forms.php test-wp-import.php test-update.php test-site-source.php test-theme-parts.php test-passkeys.php test-standalone.php test.php; do
             started=$(date +%s)
             php -d error_reporting=-1 -d display_errors=1 "packages/server/$test" || { status=1; echo "FAILED: $test"; }
             echo "$test: $(( $(date +%s) - started )) s"

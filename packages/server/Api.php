@@ -3193,6 +3193,21 @@ final class Api
         if ($problem !== null) {
             return $problem;
         }
+        return $this->restoreFromBackup($id);
+    }
+
+    /**
+     * A backup put back, as the screen asks it (POST /api/backups/<id>/restore) and the command line's
+     * --restore-backup (standalone-entry.php, for when the screen cannot be opened): a backup of now
+     * taken first, the tables of Backups::RESTORED put back and those of Backups::KEPT (the people,
+     * their second step, the plugins' approvals) as they are, the pictures gone from media/ brought
+     * back, the site's pages settled. The answer as the API's: [status, body, …].
+     */
+    public function restoreFromBackup(string $id): array
+    {
+        if ($this->backups === null || preg_match('/^' . Backups::ID . '$/D', $id) !== 1) {
+            return self::reply(409, ['ok' => false, 'reason' => 'not-complete']);
+        }
         $lock = $this->backups->lock();
         if ($lock === null) {
             return self::reply(409, ['ok' => false, 'reason' => 'busy']);
