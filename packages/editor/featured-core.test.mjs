@@ -17,6 +17,8 @@ test('the name kept is an upload\'s picture only, of the address an Image block 
 
 test('the words: what it is for, what is used without one, the save and its refusals', () => {
   assert.match(featuredHint(''), /^選択していないときは、本文の最初の画像を使います/);
+  // Shared, a WebP is passed over for the site's picture (media.md §10.2 の 3): said.
+  assert.match(featuredHint(''), /共有するときは、WebP でない画像を先に使い、無ければサイト設定の共有の画像を使います。$/);
   assert.match(featuredHint('0123456789abcdef.png'), /^記事の一覧・ブログの目次/);
   assert.equal(featuredSaved('0123456789abcdef.png', true), 'アイキャッチ画像を保存しました。公開中のページにも反映されています');
   assert.equal(featuredSaved('', false), 'アイキャッチ画像を削除しました');

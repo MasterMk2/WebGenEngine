@@ -375,7 +375,7 @@ $ssRead = static fn (string $path): string => (string) @file_get_contents($ssDir
 $siteJson = static fn (): ?array => is_file($ssDir . '/site.json') ? json_decode((string) file_get_contents($ssDir . '/site.json'), true) : null;
 
 [$status, $body] = $ss('GET', '/api/settings');
-check($status === 200 && $body['analyticsAllowed'] === false && $body['settings']['verification'] === '' && $body['settings']['analytics'] === '' && count($body['settings']) === 11, 'the settings say both (empty), and that Google Analytics may not be on here (the site shares the editor\'s origin): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+check($status === 200 && $body['analyticsAllowed'] === false && $body['settings']['verification'] === '' && $body['settings']['analytics'] === '' && count($body['settings']) === 12, 'the settings say both (empty), and that Google Analytics may not be on here (the site shares the editor\'s origin): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 [$status, $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'analytics' => $id], 'expectedHash' => null]);
 check($status === 422 && $body['reason'] === 'site-settings' && $body['key'] === 'analytics' && $body['message'] === SiteAdmin::ANALYTICS_REFUSED && $siteJson() === null, 'where the site shares the editor\'s origin, Google Analytics is refused, saying why, and nothing is written');
 [$status, $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'verification' => 'not-a-token'], 'expectedHash' => null]);
@@ -476,6 +476,37 @@ mkdir($entryDir . '/site/index.html/in', 0775, true);
 $noted = json_decode((string) @file_get_contents($entryDir . '/rewrite.json'), true);
 check($code === 1 && str_contains($said, 'could not write ') && str_contains($said, 'index.html') && is_dir($entryDir . '/site/index.html/in') && ($noted['queue']['why'] ?? null) === 'update',
     '--rebuild that cannot write a page: it says which and fails, the pages left to write again: ' . trim($said) . ' ' . json_encode($noted['queue']['left'] ?? null));
+
+// ------------------------------------------------- part 7: the deepest pages, a category's after its first (rendering.md §7.9)
+
+// A site with its blog, Google Analytics and a menu that folds in its header; eleven posts in a category: the
+// category's second page is five folders down (blog/category/<name>/page/2/), the deepest WGE writes. It was not
+// written while the renderer took four folders up at most to Google's file and a plugin's script (both kept it
+// as it was: the menu's script and Analytics were missing there).
+$dpDir = $tmp . '/deepest';
+mkdir($dpDir, 0775, true);
+$dpDb = PageStore::openDatabase('sqlite:' . $tmp . '/deepest.sqlite');
+$dpPlugins = Plugins::open($dpDb, $tmp . '/no-plugins', null, $packages . '/plugins');
+$dp = new Api($dpDb, $dpDir, $format, $renderer, $now, siteUrl: 'https://fest.example/', blog: new Blog('合成の便り', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema), plugins: $dpPlugins, analytics: $id);
+$dpp = static fn (string $path, array $body = []): array => $dp->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$dpp('/api/plugins/nav-menu/enable', ['permissions' => ['viewer-script']]);
+$dpp('/api/pages/part-header/load', ['initialSource' => $menu]);
+$dpp('/api/pages/part-header/publish', ['revision' => 0]);
+$dpp('/api/pages/top/load', ['initialSource' => "<Text>合成のトップ</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+$dpp('/api/pages/top/publish', ['revision' => 0]);
+[, $dpCat] = $dpp('/api/terms', ['kind' => 'category', 'name' => 'お知らせ']);
+for ($i = 1; $i <= 11; $i++) {
+    $pid = sprintf('20261201-dp%02d', $i);
+    $dpp("/api/pages/{$pid}/load", ['initialSource' => "<Text>記事 {$i}</Text>\n", 'meta' => ['title' => "記事 {$i}", 'date' => sprintf('2026-12-%02d', $i)]]);
+    $dpp("/api/pages/{$pid}/publish", ['revision' => 0]);
+    $dpp("/api/pages/{$pid}/terms", ['categories' => [$dpCat['term']['id']], 'tags' => []]);
+}
+$dpRead = static fn (string $path): string => (string) @file_get_contents($dpDir . '/' . $path);
+$dpDeep = $dpRead('blog/category/' . $dpCat['term']['slug'] . '/page/2/index.html');
+check(str_contains($dpDeep, '<script src="../../../../../_wge/analytics.js?v=') && str_contains($dpDeep, '<script src="../../../../../_wge/plugins/nav-menu/menu.js?v=') && str_contains($dpDeep, '記事 1'),
+    'a category\'s second page, five folders down: Google\'s file and the menu\'s script from there, its posts listed: ' . substr($dpDeep, 0, 900));
+check(str_contains($dpRead('blog/page/2/index.html'), '<script src="../../../_wge/analytics.js?v=') && str_contains($dpRead('blog/category/' . $dpCat['term']['slug'] . '/index.html'), '<script src="../../../_wge/plugins/nav-menu/menu.js?v='), 'the contents\' second page and the category\'s first, three folders down, as before');
+$dp = $dpDb = $dpPlugins = null;
 
 removeTree($tmp);
 $db = $ssDb = $accounts = $api = $forms = null;

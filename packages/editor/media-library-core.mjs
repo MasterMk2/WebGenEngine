@@ -47,12 +47,17 @@ const fold = (text) => String(text ?? '').normalize('NFKC').toLowerCase();
 
 /**
  * The files whose name (or name in media/) has every word of `query` (split at spaces), of `kind`
- * ('image', 'document' or 'all'), in the order given.
+ * ('image', 'document' or 'all'), in the order given. With `share` (a field whose picture is shared:
+ * the site's icon and share picture, a post's featured picture), no WebP: not every service shows one
+ * when a page is shared (media.md §10.2 の 3).
  */
-export function filterFiles(files, { query = '', kind = 'all' } = {}) {
+export function filterFiles(files, { query = '', kind = 'all', share = false } = {}) {
   const words = fold(query).split(/\s+/).filter(Boolean);
-  return files.filter((f) => (kind === 'all' || f.kind === kind) && words.every((w) => fold(shownName(f)).includes(w) || f.file.includes(w)));
+  return files.filter((f) => (kind === 'all' || f.kind === kind) && !(share && /\.webp$/i.test(f.file)) && words.every((w) => fold(shownName(f)).includes(w) || f.file.includes(w)));
 }
+
+/** Said in the window to choose a picture for sharing, which shows no WebP. */
+export const shareNote = 'この欄では WebP の画像を使わないため、表示していません（SNS などでの共有やアイコンで表示されないことがあるため）。';
 
 /** 「48 KB」「1.2 MB」: as the screens say a file's size. */
 export function sizeWords(bytes) {
@@ -142,7 +147,12 @@ export function chosenValue(f, target) {
 /** The words of an upload refused (as the fields' own). */
 export function uploadRefusal(res, kind) {
   if (kind === 'document') return { 'not-pdf': 'この形式は使えません。PDF を選んでください。', 'too-large': 'PDF が大きすぎます（2.5MB まで）。' }[res?.reason] ?? null;
-  return { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。', 'too-large': '画像が大きすぎます（2.5MB まで）。' }[res?.reason] ?? null;
+  return {
+    'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。',
+    'too-large': '画像が大きすぎます（2.5MB まで）。',
+    // Its head says too many pixels (media.md §10.2 の 7): only a GIF goes as it is, so seldom said.
+    'too-many-pixels': '画像の縦横が大きすぎます（4,000 万画素、1 辺 20,000px まで）。小さくしてから選んでください。',
+  }[res?.reason] ?? null;
 }
 
 /** The words of a list that could not be read: the server's own (a refusal), else what to do. */
