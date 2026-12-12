@@ -1161,10 +1161,66 @@ final class Editions
     }
 
     /**
-     * The ledger after taking switch $n back, in one transaction: $from is live again, $to is being
-     * prepared again, and the switch is marked as taken back.
+     * The ledger after the live edition $id was moved to its own folder (editions.md §14.4), in one
+     * transaction: its folder set, and the move recorded as number $n (from and to the same edition,
+     * the folder as its archive path; record.kind = "folders"). Its state does not change. $also runs
+     * in the same transaction (the page put at the top, the pages put at the root).
+     *
+     * @param array<string, mixed> $record
      */
-    public function recordUndo(int $n, string $from, string $to, ?string $toVisibility = null, ?string $fromVisibility = null): void
+    public function recordFolders(string $id, string $folder, array $record, int $n, ?\Closure $also = null): void
+    {
+        $now = ($this->now)();
+        $this->db->beginTransaction();
+        try {
+            $this->makeSwitches();
+            if ($this->db->query("SELECT state FROM editions WHERE id = " . $this->db->quote($id))->fetchColumn() !== 'live') {
+                throw new \RuntimeException('the edition moved is not the live one');
+            }
+            $this->setFolder($id, $folder);
+            $this->db->prepare('INSERT INTO ' . self::SWITCHES . ' (n, at, from_id, to_id, archive_path, record, undone_at) VALUES (?, ?, ?, ?, ?, ?, NULL)')
+                ->execute([$n, $now, $id, $id, $folder, json_encode(['kind' => 'folders', 'folder' => $folder] + $record, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)]);
+            if ((int) $this->db->lastInsertId() !== $n) {
+                throw new \RuntimeException('the move was not recorded as number ' . $n);
+            }
+            if ($also !== null) {
+                $also();
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * The ledger after taking the move to folders $n back (editions.md §14.4), in one transaction: the
+     * live edition $id is at the root again (its folder's row goes) and the move is marked as taken
+     * back. $also runs in the same transaction (the page at the top and the pages put go).
+     */
+    public function recordFoldersUndo(int $n, string $id, ?\Closure $also = null): void
+    {
+        $now = ($this->now)();
+        $this->db->beginTransaction();
+        try {
+            $this->setFolder($id, null);
+            $this->db->prepare('UPDATE ' . self::SWITCHES . ' SET undone_at = ? WHERE n = ? AND undone_at IS NULL')->execute([$now, $n]);
+            if ($also !== null) {
+                $also();
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * The ledger after taking switch $n back, in one transaction: $from is live again, $to is being
+     * prepared again, and the switch is marked as taken back. $also runs in the same transaction (the
+     * tables of the folders and of the page at the top, editions.md §14.14).
+     */
+    public function recordUndo(int $n, string $from, string $to, ?string $toVisibility = null, ?string $fromVisibility = null, ?\Closure $also = null): void
     {
         $now = ($this->now)();
         $this->db->beginTransaction();
@@ -1176,6 +1232,9 @@ final class Editions
             $this->setVisibility($from, $fromVisibility);
             $this->db->prepare("UPDATE editions SET state = 'live', archive_path = NULL, switched_at = ? WHERE id = ? AND state = 'past'")->execute([$now, $from]);
             $this->db->prepare('UPDATE ' . self::SWITCHES . ' SET undone_at = ? WHERE n = ?')->execute([$now, $n]);
+            if ($also !== null) {
+                $also();
+            }
             if ($this->db->query("SELECT state FROM editions WHERE id = " . $this->db->quote($from))->fetchColumn() !== 'live') {
                 throw new \RuntimeException('the ledger did not change as asked');
             }

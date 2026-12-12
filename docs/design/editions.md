@@ -966,5 +966,11 @@ $isTop    = $folder !== null && <top_page の id> === $row['id'];
 - `Editions::folderTaken()` は理由を `edition`・`root`・`stub` で返す（答えの `folder-taken` に添える用）。表は `Schema`・`SiteSource`（`left`）・`Backups::KEPT` に足した。トップの 1 枚にサイトの名前が無いとき（ページのサイトでない）は本文を「このサイトは <フォルダ>/ にあります。」、題名をフォルダ名にする。英語の行の名前は停止中のページと同じ決め方（`StoppedPages::namesFor`）
 - 段 1 の試験（`test-edition-folders.php`）は、「フォルダへ移す」の道がまだ無いので、`edition_folders`・`top_page`・`edition_switches` の行を SQLite に直接入れて状態を作る。段 2 以降で本物の操作に置き換える
 
+**実装で決めたこと（2026-12-12・段 2: フォルダへ移す・案内ページ・記録と取り消し・道と錠）**:
+
+- 表示名の確認（`confirm`）は前段からの道だけで求める（違えば 422 `confirm-needed`）。コマンドライン `--edition-folders` は運営者が動かすので求めない（`--confirm` は無い）。事前チェックの `stubs` は切り替えと同じ `{count, sample}`（sample は 20 件まで、各 `{path, to}`）。`retire` で外した `.html` にも案内ページを置く（今の切り替えと同じ）
+- 失敗時に根へ戻すファイル（台帳・ブログ・`sitemap.xml`）は、消す前のバイトを控えてそのまま書き戻す（書き直さない）。失敗の段の名前は `archive`・`root`・`live`・`media`（新しい点。根の画像を消した直後）・`ledger`、取り消しは `media`・`live`・`archive`・`ledger`。知らない `kind` の取り消しは 409 `switch-unknown`。取り消しの答えにも `postsBack: []` を出す（画面の読み方を揃えるため）
+- フォルダ式の切り替え（§14.7）ができるまで、公開中がフォルダにあるときの今の切り替えは事前チェックの問題 `folder-needed` で断る
+
 **画面**: `lastSwitch` の `kind` で、直前の切り替えの文・取り消しのパネルの説明・見出し・ボタンを分ける（`folders`: 「サイトのトップを転送に変えました」「取り消すと、<表示名> はサイトのトップに戻ります」、`folder-switch`: 「<folder>/ のページを削除し、準備中に戻します。<前の年>/ には触りません」）。取り消しの答えの `leftInFolder` も読む。新しい理由は `problemWords` と `REFUSED` の両方に足す
 

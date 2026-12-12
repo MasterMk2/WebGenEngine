@@ -4,10 +4,13 @@
 // and seen whatever its state, its links (to the other years' folders, to its own blog), a past one
 // written as a live one (and a past one at the root still read only), what the list says (each
 // one's folder, the page put at the site's top, the last switch's kind), the page put at the top
-// (TopPage) byte for byte, and a server that keeps none of them as it was. No way here moves the
-// live edition to a folder yet: the rows are put in the database as that way will put them. The
-// entry behind a front (trusted-front.php) runs with PHP's built-in server and is called as a front
-// calls it; the command line is run as the operator runs it.
+// (TopPage) byte for byte, and a server that keeps none of them as it was: first with the rows put
+// in the database by hand. Then, on a server of its own, the move to folders itself (§14.4): its look
+// and what refuses it, a failure at each step put back byte for byte, the folder and the root after
+// it (the pages put, the page at the top, a past one's link to a post reaching it), and taking it
+// back (what refuses it, a failure put forward, the site as before byte for byte). The entry behind a
+// front (trusted-front.php) runs with PHP's built-in server and is called as a front calls it; the
+// command line is run as the operator runs it.
 // Run: php packages/server/test-edition-folders.php
 
 declare(strict_types=1);
@@ -523,6 +526,332 @@ check(($list['top']['state'] ?? null) === 'missing', 'taken away: said so');
 [$code, $out] = $cli(['--edition-visibility-check']);
 $report = json_decode($out, true);
 check($code === 1 && ($report['ok'] ?? null) === false && ($report['folders'] ?? null) === [['id' => '2025', 'folder' => '2025'], ['id' => '2026', 'folder' => '2026']] && ($report['topPage'] ?? null) === true && str_contains((string) ($report['message'] ?? ''), '2026-12-12'), 'the check before going back: the editions in folders and the page at the top (1)');
+
+// ------------------------------------------------- the move to folders, for real (a server of its own)
+
+// A server of its own: the rows put by hand above are no move's.
+proc_terminate($server);
+$server = null;
+$data = $tmp . '/data2';
+$root = $tmp . '/site2';
+mkdir($data, 0775, true);
+mkdir($root, 0775, true);
+$env = ['WGE_DATA' => $data, 'WGE_SITE_DIR' => $root] + $env;
+for ($try = 0; $try < 20 && $server === null; $try++) {
+    $port = random_int(20000, 45000);
+    $proc = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', '127.0.0.1:' . $port, $entry], [0 => ['pipe', 'r'], 1 => ['file', $tmp . '/server2.log', 'a'], 2 => ['file', $tmp . '/server2.log', 'a']], $pipes, null, $env);
+    $up = false;
+    for ($i = 0; $i < 50 && !$up; $i++) {
+        usleep(100_000);
+        $sock = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.2);
+        if ($sock !== false) {
+            fclose($sock);
+            $up = true;
+        }
+    }
+    if ($up && proc_get_status($proc)['running']) {
+        $server = $proc;
+    } else {
+        proc_terminate($proc);
+    }
+}
+if ($server === null) {
+    fwrite(STDERR, "cannot start PHP's built-in server again\n");
+    exit(1);
+}
+/** @return array{0: int, 1: array<string, mixed>|null, 2: string} exit code, the report, standard error */
+$run = static function (array $args, array $more = []) use ($entry, $env): array {
+    $proc = proc_open(array_merge([PHP_BINARY, $entry], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $more + $env);
+    $out = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    $code = proc_close($proc);
+    $report = json_decode((string) $out, true);
+    return [$code, is_array($report) ? $report : null, (string) $err . (is_array($report) ? '' : (string) $out)];
+};
+$database = static function () use ($data): PDO {
+    $db = new PDO('sqlite:' . $data . '/wge.sqlite');
+    $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    return $db;
+};
+$db25 = static function () use ($data): PDO {
+    $db = new PDO('sqlite:' . $data . '/editions/2025/wge.sqlite');
+    $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    return $db;
+};
+/** The server's tables of the editions as they are: the folders, the page at the top, the pages put, the switches. */
+$state = static function () use ($database, $tablesOf): array {
+    $db = $database();
+    $tables = $tablesOf($db);
+    $rows = static fn (string $table, string $order): array => in_array($table, $tables, true) ? $db->query('SELECT * FROM ' . $table . ' ORDER BY ' . $order)->fetchAll(PDO::FETCH_ASSOC) : [];
+    return ['folders' => $rows('edition_folders', 'id'), 'top' => $rows('top_page', 'path'), 'moved' => $rows('moved_pages', 'path'), 'switches' => $rows('edition_switches', 'n')];
+};
+// A move and its undo each take a backup by hand, at most nine a second in a folder (Backups::newId).
+$roomForBackups = static function () use ($data): void {
+    $thisSecond = gmdate('Ymd-His') . '-manual';
+    foreach ([$data . '/backups', ...(glob($data . '/editions/*/backups', GLOB_ONLYDIR) ?: [])] as $dir) {
+        if (count(glob($dir . '/' . $thisSecond . '*') ?: []) >= 6) {
+            usleep(1_000_000 - (int) (microtime(true) * 1_000_000) % 1_000_000 + 2_000);
+            return;
+        }
+    }
+};
+$reasonsOf = static fn (?array $r): array => array_column($r['problems'] ?? [], 'reason');
+// The same look at the links, in this site.
+$reach = static function (string $page) use ($root): array {
+    $html = (string) file_get_contents($root . '/' . $page);
+    preg_match_all('#(?:href|src)="([^"]*)"#', $html, $m);
+    $missing = [];
+    foreach ($m[1] as $ref) {
+        $ref = html_entity_decode($ref, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        if ($ref === '' || preg_match('#^(?:[a-z]+:|//|\#)#i', $ref) === 1) {
+            continue;
+        }
+        $path = (string) preg_replace('/[?#].*$/s', '', $ref);
+        $parts = dirname($page) === '.' ? [] : explode('/', dirname($page));
+        foreach (explode('/', $path) as $part) {
+            if ($part === '' || $part === '.') {
+                continue;
+            }
+            if ($part === '..') {
+                if ($parts === []) {
+                    $missing[] = $ref . ' (leaves the site)';
+                    continue 2;
+                }
+                array_pop($parts);
+                continue;
+            }
+            $parts[] = $part;
+        }
+        $full = $root . '/' . implode('/', $parts);
+        if ($path === '' || str_ends_with($path, '/') || is_dir($full)) {
+            $full = rtrim($full, '/') . '/index.html';
+        }
+        if (!is_file($full)) {
+            $missing[] = $ref;
+        }
+    }
+    return array_values(array_unique($missing));
+};
+$png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+
+// 2024, the site as it is, then 2025 made live by a switch: 2024 is past at the root's way, in 2024/.
+[, $m] = $post('/api/media', ['data' => base64_encode($png . '2024')]);
+$pic24 = $m['src'] ?? '';
+check($pic24 !== '' && $publish('', 'top', "<Section>\n  <Heading level=\"1\">合成の祭 2024</Heading>\n  <Image src=\"{$pic24}\" alt=\"会場\" />\n  <Text><Link href=\"/info/a.html\">案内</Link>・<Link href=\"/blog/hello/\">記事</Link></Text>\n</Section>\n", ['title' => 'トップ', 'path' => 'index.html']), '2024: its first page');
+check($publish('', 'info', "<Section>\n  <Heading level=\"1\">案内 2024</Heading>\n</Section>\n", ['title' => '案内', 'path' => 'info/a.html']), '2024: a page in a folder');
+check($publish('', 'hello', "<Text>2024 年のこんにちは</Text>\n", ['title' => 'はじめまして', 'date' => '2024-10-01']), '2024: a post');
+[$code, , $err] = $run(['--edition-create', '2025', '--label', '2025 年のサイト', '--first', '2024', '--first-label', '2024 年のサイト', '--site-name', '合成の祭 2025']);
+check($code === 0, '2025 made: ' . $err);
+[, $m] = $post('/e/2025/api/media', ['data' => base64_encode($png . '2025')]);
+$pic25 = $m['src'] ?? '';
+check($pic25 !== '' && $publish('/e/2025', 'top', "<Section>\n  <Heading level=\"1\">合成の祭 2025</Heading>\n  <Image src=\"{$pic25}\" alt=\"会場\" />\n  <Text><Link href=\"/2024/\">2024 年</Link>・<Link href=\"/info/b.html\">案内</Link>・<Link href=\"/blog/\">ブログ</Link>・<Link href=\"/notes.txt\">メモ</Link></Text>\n</Section>\n", ['title' => 'トップ', 'path' => 'index.html']), '2025: its first page');
+check($publish('/e/2025', 'info-b', "<Section>\n  <Heading level=\"1\">案内 2025</Heading>\n  <Text><Link href=\"/\">トップ</Link>・<Link href=\"/blog/news25/\">記事</Link></Text>\n</Section>\n", ['title' => '案内', 'path' => 'info/b.html']), '2025: a page in a folder');
+check($publish('/e/2025', 'news25', "<Text>2025 年のお知らせ</Text>\n", ['title' => 'お知らせ', 'date' => '2025-10-01']), '2025: a post');
+[$code, $r, $err] = $run(['--edition-switch', '2025', '--archive-path', '2024', '--keep-posts', 'news25']);
+check($code === 0, '2025 made live, 2024 kept in 2024/: ' . $err . json_encode($r['problems'] ?? null, JSON_UNESCAPED_UNICODE));
+file_put_contents($root . '/notes.txt', "the operator's notes\n");
+file_put_contents($root . '/robots.txt', "User-agent: *\n");
+$rootBefore = $snapshot($root);
+$stateBefore = $state();
+check(isset($rootBefore['index.html'], $rootBefore['info/b.html'], $rootBefore['info/a.html'], $rootBefore['blog/hello/index.html'], $rootBefore['blog/news25/index.html'], $rootBefore['sitemap.xml'], $rootBefore['2024/index.html'], $rootBefore['media/' . basename($pic25)]) && !isset($rootBefore['2024/blog/index.html']), 'the site before: 2025 at the root, its blog with both posts, 2024 in its folder, a page put at info/a.html');
+check(str_contains((string) file_get_contents($root . '/2024/index.html'), 'href="../blog/hello/"'), 'the past one at the root\'s way links the blog at the root');
+
+// ------------------------------------------------- the look first
+
+$look = static fn (array $more): array => $post('/api/editions/folders', ['dryRun' => true] + $more);
+[$status, $r] = $look(['folder' => '2025']);
+check($status === 200 && ($r['ready'] ?? null) === true && ($r['problems'] ?? null) === [] && ($r['edition']['id'] ?? null) === '2025', 'the look: ready: ' . json_encode($r, JSON_UNESCAPED_UNICODE));
+check(($r['folder'] ?? null) === ['name' => '2025', 'url' => 'https://fest.example/2025/'] && ($r['top'] ?? null) === ['url' => 'https://fest.example/', 'target' => '2025'], 'it says the folder and the top');
+$stubSample = array_column($r['stubs']['sample'] ?? [], 'to', 'path');
+check(($stubSample['info/b.html'] ?? null) === '2025/info/b.html' && ($stubSample['blog/index.html'] ?? null) === '2025/blog/' && ($stubSample['blog/hello/index.html'] ?? null) === '2025/blog/hello/' && !isset($stubSample['index.html']) && !isset($stubSample['info/a.html']), 'the pages to put, with where each sends: ' . json_encode($stubSample));
+check(in_array('notes.txt', array_column($r['outside'] ?? [], 'path'), true) && !in_array('blog/index.html', array_column($r['outside'] ?? [], 'path'), true), 'what its pages point to at the root is said (not its blog, which goes with it)');
+check(in_array('robots.txt', array_column($r['rootOther'] ?? [], 'path'), true) && ($r['notes'] ?? []) !== [] && str_contains(implode(' ', $r['notes']), '2025/sitemap.xml'), 'the root\'s other files, and the sitemap to send again');
+check($snapshot($root) === $rootBefore && $state() === $stateBefore, 'the look changes nothing');
+foreach (['Bad', 'media', 'blog', 'xn--a', '2025/x', '-a'] as $name) {
+    [$status, $r] = $look(['folder' => $name]);
+    check($status === 200 && ($r['ready'] ?? null) === false && in_array('folder-name', $reasonsOf($r), true), 'not a folder\'s name: ' . $name);
+}
+[, $r] = $look(['folder' => '2024']);
+$taken = array_values(array_filter($r['problems'] ?? [], static fn (array $p): bool => $p['reason'] === 'folder-taken'));
+check(($taken[0]['by'] ?? null) === 'edition', 'taken by another edition: ' . json_encode($r['problems'] ?? null, JSON_UNESCAPED_UNICODE));
+mkdir($root . '/spare', 0775);
+foreach (['info', 'spare'] as $name) {
+    [, $r] = $look(['folder' => $name]);
+    $taken = array_values(array_filter($r['problems'] ?? [], static fn (array $p): bool => $p['reason'] === 'folder-taken'));
+    check(($taken[0]['by'] ?? null) === 'root', 'taken by what is at the root: ' . $name);
+}
+rmdir($root . '/spare');
+if (@symlink($tmp, $root . '/elsewhere')) {
+    [, $r] = $look(['folder' => 'elsewhere']);
+    check(in_array('folder-taken', $reasonsOf($r), true), 'taken by a link at the root');
+    unlink($root . '/elsewhere');
+}
+// The ledger without the top page: the root's index.html is then the operator's.
+$db = $db25();
+$topRow = $db->query("SELECT path, page FROM site_files WHERE path = 'index.html'")->fetch(PDO::FETCH_ASSOC);
+$db->exec("DELETE FROM site_files WHERE path = 'index.html'");
+// And a page for addresses not found, in the ledger: never one that sends on.
+$db->exec("INSERT INTO site_files (path, page) VALUES ('404.html', 'part-404')");
+unset($db);
+[, $r] = $look(['folder' => '2025']);
+check(in_array('top-occupied', $reasonsOf($r), true), 'the operator\'s index.html at the root is never written over: ' . json_encode($r['problems'] ?? null, JSON_UNESCAPED_UNICODE));
+check(!in_array('404.html', array_column($r['stubs']['sample'] ?? [], 'path'), true), 'no page is put at 404.html');
+$db = $db25();
+$db->exec("DELETE FROM site_files WHERE path = '404.html'");
+$db->prepare('INSERT INTO site_files (path, page) VALUES (?, ?)')->execute([$topRow['path'], $topRow['page']]);
+unset($db);
+// Private (stopped): refused.
+$db = $database();
+$db->exec("CREATE TABLE IF NOT EXISTS edition_visibility (id TEXT PRIMARY KEY, visibility TEXT NOT NULL CHECK (visibility IN ('public', 'noindex', 'private')), since INTEGER, written TEXT)");
+$db->exec("INSERT INTO edition_visibility (id, visibility, since, written) VALUES ('2025', 'private', 1, NULL)");
+unset($db);
+[, $r] = $look(['folder' => '2025']);
+check($reasonsOf($r) === ['folder-private'], 'a private live one is refused');
+$db = $database();
+$db->exec("DELETE FROM edition_visibility WHERE id = '2025'");
+unset($db);
+// Not a site: its name taken away for a moment.
+$settingsFile = $data . '/editions/2025/site.json';
+$settingsBytes = (string) file_get_contents($settingsFile);
+file_put_contents($settingsFile, json_encode(['name' => ''] + json_decode($settingsBytes, true), JSON_UNESCAPED_UNICODE));
+[, $r] = $look(['folder' => '2025']);
+check(in_array('not-a-site', $reasonsOf($r), true), 'a site without a name is refused: ' . json_encode($r, JSON_UNESCAPED_UNICODE));
+file_put_contents($settingsFile, $settingsBytes);
+[$status, $r] = $post('/api/editions/folders', ['folder' => '2025', 'copy' => 'notes.txt']);
+check($status === 400, 'copy is a list');
+[$status, $r] = $post('/api/editions/folders', ['folder' => '2025', 'retire' => ['blog']]);
+check($status === 422 && ($r['reason'] ?? null) === 'retire-path', 'its blog is never retired');
+[$status, $r] = $post('/api/editions/folders', ['folder' => '2025']);
+check($status === 422 && ($r['reason'] ?? null) === 'confirm-needed', 'without the name tag, nothing is done');
+[$status, $r] = $post('/api/editions/folders', ['folder' => '2025', 'confirm' => '2024 年のサイト']);
+check($status === 422 && ($r['reason'] ?? null) === 'confirm-needed', 'nor with another one\'s');
+[$status, $r] = $get('/api/editions/folders');
+check($status === 405, 'only POST');
+check($snapshot($root) === $rootBefore && $state() === $stateBefore, 'nothing changed');
+
+// ------------------------------------------------- a failure at each step: put back as it was
+
+foreach (['archive', 'root', 'live', 'media', 'ledger'] as $step) {
+    $roomForBackups();
+    [$code, $r, $err] = $run(['--edition-folders', '--folder', '2025', '--copy', 'notes.txt', '--retire', 'robots.txt'], ['WGE_TEST_SWITCH_FAIL' => $step]);
+    check($code === 1 && ($r['reason'] ?? null) === 'folders-failed' && ($r['recovered'] ?? null) === true, 'made to fail at ' . $step . ': it says so, all put back: ' . $err . json_encode($r['errors'] ?? null));
+    check($snapshot($root) === $rootBefore, 'made to fail at ' . $step . ': the site as it was, byte for byte: ' . json_encode(array_keys(array_diff_assoc($snapshot($root), $rootBefore) + array_diff_assoc($rootBefore, $snapshot($root)))));
+    check($state() === $stateBefore, 'made to fail at ' . $step . ': no folder, no page at the top, no switch recorded');
+}
+
+// ------------------------------------------------- the move (by the front: the guard of the lock lets it through)
+
+$roomForBackups();
+[$status, $r] = $post('/api/editions/folders', ['folder' => '2025', 'confirm' => '2025 年のサイト', 'copy' => ['notes.txt'], 'retire' => ['robots.txt']]);
+check($status === 200 && ($r['ok'] ?? null) === true && ($r['n'] ?? null) === 2 && ($r['folder']['url'] ?? null) === 'https://fest.example/2025/', 'moved to 2025/, never busy: ' . $status . ' ' . json_encode($r, JSON_UNESCAPED_UNICODE));
+$moved = $snapshot($root);
+foreach (['2025/index.html', '2025/info/b.html', '2025/blog/index.html', '2025/blog/hello/index.html', '2025/blog/news25/index.html', '2025/blog/feed.xml', '2025/sitemap.xml', '2025/style.css', '2025/notes.txt', '2025/robots.txt', '2025/media/' . basename($pic25), '2025/media/' . basename($pic24)] as $path) {
+    check(isset($moved[$path]), 'in its folder: ' . $path);
+}
+check($reach('2025/index.html') === [] && $reach('2025/info/b.html') === [] && $reach('2025/blog/hello/index.html') === [], 'every link of the folder reaches a file (the other year\'s folder too): ' . json_encode([$reach('2025/index.html'), $reach('2025/info/b.html')]));
+$html25 = (string) file_get_contents($root . '/2025/index.html');
+check(str_contains($html25, 'href="../2024/"') && str_contains($html25, 'href="blog/"') && str_contains($html25, '<link rel="canonical" href="https://fest.example/2025/">'), 'its links: the other year up, its blog its own, its address its folder\'s');
+check(str_contains((string) file_get_contents($root . '/2025/sitemap.xml'), '<loc>https://fest.example/2025/blog/news25/</loc>') && str_contains((string) file_get_contents($root . '/2025/blog/feed.xml'), 'https://fest.example/2025/blog/news25/'), 'its sitemap and feed say the folder\'s addresses');
+$pageTop = TopPage::redirect('2025', '合成の祭 2025', 'Synthetic fest', $token);
+check((string) file_get_contents($root . '/index.html') === $pageTop, 'the site\'s top is the page that sends on to 2025/, byte for byte');
+foreach (['sitemap.xml', 'style.css', 'blog/feed.xml', 'blog/style.css', 'media', '_wge', '404.html'] as $gone) {
+    check(!file_exists($root . '/' . $gone), 'off the root: ' . $gone);
+}
+check(file_get_contents($root . '/notes.txt') === "the operator's notes\n" && !file_exists($root . '/robots.txt') && file_get_contents($data . '/switch-retired/2/robots.txt') === "User-agent: *\n", 'the operator\'s file copied stays; the one retired is kept aside');
+$stubTo = static function (string $path) use ($root): ?string {
+    $html = (string) @file_get_contents($root . '/' . $path);
+    return preg_match('#<meta http-equiv="refresh" content="0; url=([^"]*)">#', $html, $m) === 1 && str_contains($html, 'noindex') && !str_contains($html, '<script') ? $m[1] : null;
+};
+check($stubTo('info/b.html') === '../2025/info/b.html' && $stubTo('blog/index.html') === '../2025/blog/' && $stubTo('blog/hello/index.html') === '../../2025/blog/hello/', 'pages put where its pages were: ' . json_encode([$stubTo('info/b.html'), $stubTo('blog/index.html'), $stubTo('blog/hello/index.html')]));
+check(str_contains((string) file_get_contents($root . '/info/b.html'), 'このページは「合成の祭 2025」（2025/）へ移転しました') && str_contains((string) file_get_contents($root . '/info/b.html'), '<link rel="canonical" href="https://fest.example/2025/info/b.html">'), 'they say the site\'s name, and the folder\'s address as canonical');
+check($stubTo('info/a.html') === '../2024/info/a.html' && $moved['info/a.html'] === $rootBefore['info/a.html'], 'the page a switch put before stays as it was');
+// The past one at the root's way: its link to a post reaches it through the page put there.
+check($reach('2024/index.html') === [] && is_file($root . '/' . '2025/blog/hello/index.html'), 'the past one at the root\'s way: its links reach a file');
+check(is_file($root . '/blog/hello/' . $stubTo('blog/hello/index.html') . 'index.html'), 'and its post through the page put at the root');
+$after = $state();
+$record = json_decode((string) ($after['switches'][1]['record'] ?? ''), true);
+check($after['folders'] === [['id' => '2025', 'folder' => '2025', 'since' => $after['folders'][0]['since'] ?? null]] && ($after['top'][0] ?? null) === ['path' => 'index.html', 'id' => '2025', 'kind' => 'redirect', 'sha256' => hash('sha256', $pageTop)], 'its folder and the page at the top recorded: ' . json_encode([$after['folders'], $after['top']]));
+$newRows = array_values(array_filter($after['moved'], static fn (array $row): bool => (int) $row['switch_n'] === 2));
+check(count($newRows) === count(array_filter($newRows, static fn (array $row): bool => $row['archive_path'] === '2025')) && in_array('blog/hello/index.html', array_column($newRows, 'path'), true) && in_array('info/b.html', array_column($newRows, 'path'), true), 'the pages put recorded, for the folder');
+check(($after['switches'][1]['from_id'] ?? null) === '2025' && ($after['switches'][1]['to_id'] ?? null) === '2025' && ($after['switches'][1]['archive_path'] ?? null) === '2025' && ($record['kind'] ?? null) === 'folders' && ($record['folder'] ?? null) === '2025' && count($record['rootMedia'] ?? []) === 2 && isset($record['retired']['robots.txt']), 'the move recorded: from and to the same, its folder, the pictures taken off the root');
+[, $list, $by] = $listed();
+check(($by['2025']['folder'] ?? null) === '2025' && ($by['2025']['url'] ?? null) === 'https://fest.example/2025/' && ($list['top'] ?? null) === ['id' => '2025', 'url' => 'https://fest.example/2025/', 'kind' => 'redirect', 'state' => 'ok'] && ($list['lastSwitch']['kind'] ?? null) === 'folders', 'the list says the folder, the top and the move');
+[$code] = $run(['--rebuild']);
+check($code === 0 && $snapshot($root) === $moved, '--rebuild changes nothing of it');
+[, $r] = $look(['folder' => 'x2025']);
+check($reasonsOf($r) === ['already-folders'], 'moved once: already in folders');
+[$code, $r] = $run(['--edition-visibility-check']);
+check($code === 1 && ($r['folders'] ?? null) === [['id' => '2025', 'folder' => '2025']] && ($r['topPage'] ?? null) === true, 'the check before going back ends 1');
+// A switch of the root's way is not for a live one in its folder.
+[$code, , $err] = $run(['--edition-create', '2026', '--label', '2026 年のサイト']);
+[$code2, $r] = $run(['--edition-switch', '2026', '--dry-run', '--archive-path', 'old']);
+check($code === 0 && $code2 === 1 && in_array('folder-needed', $reasonsOf($r), true), 'a switch then needs the new one\'s folder: ' . $err . json_encode($r['problems'] ?? null, JSON_UNESCAPED_UNICODE));
+$moved = $snapshot($root);
+$stateMoved = $state();
+
+// ------------------------------------------------- taking the move back: what refuses it
+
+[$status, $r] = $post('/api/editions/undo-switch', ['dryRun' => true]);
+check($status === 200 && ($r['ready'] ?? null) === true && ($r['switch']['kind'] ?? null) === 'folders' && ($r['switch']['folder'] ?? null) === '2025' && ($r['retired'] ?? null) === ['robots.txt'], 'the look at the undo: ready: ' . json_encode($r, JSON_UNESCAPED_UNICODE));
+file_put_contents($root . '/index.html', $pageTop . '<!-- by hand -->');
+[, $r] = $post('/api/editions/undo-switch', ['dryRun' => true]);
+check(in_array('top-changed', $reasonsOf($r), true), 'the page at the top changed by hand: refused');
+[$status, $r] = $post('/api/editions/undo-switch', []);
+check($status === 409 && in_array('top-changed', $reasonsOf($r), true) && (string) file_get_contents($root . '/index.html') === $pageTop . '<!-- by hand -->', 'and never written over');
+file_put_contents($root . '/index.html', $pageTop);
+file_put_contents($root . '/sitemap.xml', 'the operator\'s map');
+[$status, $r] = $post('/api/editions/undo-switch', []);
+$occupied = array_column(array_filter($r['problems'] ?? [], static fn (array $p): bool => $p['reason'] === 'path-occupied'), 'path');
+check($status === 409 && $occupied === ['sitemap.xml'] && file_get_contents($root . '/sitemap.xml') === 'the operator\'s map', 'the operator\'s file where the live one would be written back: refused, never written over: ' . json_encode($r['problems'] ?? null, JSON_UNESCAPED_UNICODE));
+unlink($root . '/sitemap.xml');
+$db = $database();
+$db->exec("INSERT INTO edition_visibility (id, visibility, since, written) VALUES ('2025', 'noindex', NULL, NULL)");
+$db->exec("UPDATE edition_visibility SET visibility = 'private', since = 1 WHERE id = '2025'");
+unset($db);
+[, $r] = $post('/api/editions/undo-switch', ['dryRun' => true]);
+check(in_array('edition-private', $reasonsOf($r), true), 'a private one: refused');
+$db = $database();
+$db->exec("DELETE FROM edition_visibility WHERE id = '2025'");
+unset($db);
+check($snapshot($root) === $moved && $state() === $stateMoved, 'nothing changed');
+
+// ------------------------------------------------- the undo made to fail: everything as the move left it
+
+foreach (['media', 'live', 'archive', 'ledger'] as $step) {
+    $roomForBackups();
+    [$code, $r, $err] = $run(['--edition-switch-undo'], ['WGE_TEST_SWITCH_FAIL' => $step]);
+    check($code === 1 && ($r['reason'] ?? null) === 'undo-failed' && ($r['recovered'] ?? null) === true, 'the undo made to fail at ' . $step . ': all put back: ' . $err . json_encode($r['errors'] ?? null));
+    check($snapshot($root) === $moved, 'the undo made to fail at ' . $step . ': the site as the move left it, byte for byte: ' . json_encode(array_keys(array_diff_assoc($snapshot($root), $moved) + array_diff_assoc($moved, $snapshot($root)))));
+    check($state() === $stateMoved, 'the undo made to fail at ' . $step . ': the tables as the move left them');
+}
+
+// ------------------------------------------------- the undo (by the front)
+
+$roomForBackups();
+[$status, $r] = $post('/api/editions/undo-switch', []);
+check($status === 200 && ($r['ok'] ?? null) === true && ($r['live'] ?? null) === '2025' && ($r['retiredBack'] ?? null) === ['robots.txt'] && !isset($r['leftInFolder']), 'taken back, never busy: ' . $status . ' ' . json_encode($r, JSON_UNESCAPED_UNICODE));
+$undone = $snapshot($root);
+check($undone === $rootBefore, 'the site is as before the move, byte for byte: ' . json_encode(array_keys(array_diff_assoc($undone, $rootBefore) + array_diff_assoc($rootBefore, $undone))));
+check(!file_exists($root . '/2025'), 'the folder is gone');
+$back = $state();
+check($back['folders'] === [] && $back['top'] === [] && $back['moved'] === $stateBefore['moved'] && ($back['switches'][1]['undone_at'] ?? null) !== null, 'no folder nor page at the top recorded; the pages put as before; the move taken back');
+[, $list, $by] = $listed();
+check(!array_key_exists('top', $list) && !array_key_exists('folder', $by['2025'] ?? []) && ($by['2025']['url'] ?? null) === 'https://fest.example/' && ($list['lastSwitch']['undone'] ?? null) === true, 'the list says the site at the root again');
+[$status, $r] = $post('/api/editions/undo-switch', ['dryRun' => true]);
+check($status === 409 && ($r['reason'] ?? null) === 'nothing-to-undo', 'nothing more to take back');
+[$code, $r] = $run(['--edition-visibility-check']);
+check($code === 0 && ($r['folders'] ?? null) === [] && ($r['topPage'] ?? null) === false, 'the check before going back ends 0 again');
+[$code, $r, $err] = $run(['--edition-folders', '--folder', '2025', '--dry-run']);
+check($code === 0 && ($r['ready'] ?? null) === true, 'and it may be moved again: ' . $err);
+
+// A kind this version does not know is never taken back as a switch.
+$db = $database();
+$db->exec("INSERT INTO edition_switches (n, at, from_id, to_id, archive_path, record, undone_at) VALUES (3, 9, '2025', '2025', 'x', '{\"kind\":\"later\"}', NULL)");
+unset($db);
+[$status, $r] = $post('/api/editions/undo-switch', ['dryRun' => true]);
+check($status === 409 && ($r['reason'] ?? null) === 'switch-unknown', 'a kind not known: refused');
 
 $version = PHP_VERSION;
 fwrite($failures === 0 ? STDOUT : STDERR, "php {$version} (edition folders): {$passes} passed, {$failures} failed\n");

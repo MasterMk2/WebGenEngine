@@ -56,6 +56,11 @@
 // last switch is taken back with
 //   php packages/server/trusted-front.php --edition-switch-undo [--dry-run]
 // or by the front with POST /api/editions/<id>/switch/preview, …/switch and /api/editions/undo-switch.
+// The live edition at the root is moved to its own folder, a page at the site's top sending the reader
+// on to it (editions.md §14.4), with
+//   php packages/server/trusted-front.php --edition-folders --folder <name> [--copy <path,…>] [--retire <path,…>] [--dry-run]
+// or by the front with POST /api/editions/folders ({folder, confirm: the live one's name tag, dryRun?,
+// copy?, retire?}); --edition-switch-undo and /api/editions/undo-switch take it back while it is the last.
 // The front may also change an edition's settings, theme and types, and take one being prepared off
 // (GET|POST /api/editions/<id>/settings, …/theme, …/types; POST …/remove; editions.md §4, §6, §8.1).
 // How an edition is shown (public, noindex or private; editions.md §5.1) is changed with
@@ -148,6 +153,7 @@ $cronRun = in_array('--cron', $args, true);
 $createRun = in_array('--edition-create', $args, true);
 $switchRun = in_array('--edition-switch', $args, true);
 $undoRun = in_array('--edition-switch-undo', $args, true);
+$foldersRun = in_array('--edition-folders', $args, true);
 $visibilityRun = in_array('--edition-visibility', $args, true);
 $visibilityCheck = in_array('--edition-visibility-check', $args, true);
 // A command line option's value: the word after it ("" when it is the last), null when it is not there.
@@ -155,8 +161,8 @@ $option = static function (string $name) use ($args): ?string {
     $at = array_search($name, $args, true);
     return $at === false ? null : (string) ($args[$at + 1] ?? '');
 };
-$refuse = static function (string $why) use ($rebuild, $cronRun, $createRun, $switchRun, $undoRun, $visibilityRun, $visibilityCheck): bool {
-    if ($rebuild || $cronRun || $createRun || $switchRun || $undoRun || $visibilityRun || $visibilityCheck) {
+$refuse = static function (string $why) use ($rebuild, $cronRun, $createRun, $switchRun, $undoRun, $foldersRun, $visibilityRun, $visibilityCheck): bool {
+    if ($rebuild || $cronRun || $createRun || $switchRun || $undoRun || $foldersRun || $visibilityRun || $visibilityCheck) {
         fwrite(STDERR, 'wge: ' . $why . "\n");
         exit(1);
     }
@@ -418,7 +424,7 @@ $openEdition = static function (array $row) use ($editions, $env, $envNames, $op
 
 // Switching (editions.md §9): on the command line, as the operator runs it; the report as JSON.
 $failAt = (string) getenv('WGE_TEST_SWITCH_FAIL');
-$switcher = new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages, $stoppedPages);
+$switcher = new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages, $stoppedPages, $topPage, $env);
 // An edition's settings, theme and types, and taking one off, for the front (editions.md §4, §6, §8.1).
 $admin = new EditionAdmin($editions, $openEdition, static fn (string $dir): PDO => $dir === $data ? $db : $openDatabase($dir), $packages . '/source', $env, $previewDir, $testHook, $topPage);
 // Made as a copy of another (editions.md §8): its pages, parts, things, design and pictures.
@@ -523,7 +529,7 @@ if ($visibilityRun) {
     fwrite(STDOUT, json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
     exit($status === 200 && ($reply['ok'] ?? false) === true ? 0 : 1);
 }
-if ($switchRun || $undoRun) {
+if ($switchRun || $undoRun || $foldersRun) {
     if (!$editions->exist()) {
         fwrite(STDERR, "wge: this server keeps no editions\n");
         exit(1);
@@ -531,6 +537,10 @@ if ($switchRun || $undoRun) {
     $dry = in_array('--dry-run', $args, true);
     if ($undoRun) {
         [$status, $reply] = $switcher->undo($dry);
+    } elseif ($foldersRun) {
+        // The operator runs it: the live one's name tag is not asked (editions.md §14.4).
+        $input = ['folder' => (string) $option('--folder'), 'copy' => $list($option('--copy')), 'retire' => $list($option('--retire'))] + ($dry ? ['dryRun' => true] : []);
+        [$status, $reply] = $switcher->folders($input, true);
     } else {
         $input = ['copy' => $list($option('--copy')), 'retire' => $list($option('--retire')), 'keepPosts' => $list($option('--keep-posts')), 'dropPosts' => $list($option('--drop-posts')), 'stubs' => !in_array('--no-stubs', $args, true)];
         if ($option('--archive-path') !== null) {
@@ -659,6 +669,10 @@ $front = new Front(
                 $input = json_decode($body, true);
                 return $switcher->undo(is_array($input) && ($input['dryRun'] ?? false) === true);
             }
+            // The live one moved to its own folder, its look first with dryRun (editions.md §14.4).
+            if ($path === '/api/editions/folders') {
+                return $switcher->folders(json_decode($body, true));
+            }
             if (preg_match('#^/api/editions/(' . Editions::ID . ')/switch(/preview)?$#D', $path, $m) === 1) {
                 return isset($m[2]) ? $switcher->preview($m[1], json_decode($body, true)) : $switcher->run($m[1], json_decode($body, true));
             }
@@ -726,7 +740,8 @@ $headers = array_change_key_case(function_exists('getallheaders') ? getallheader
 // undo take it exclusively themselves, and are only turned away while another runs, as before.
 $uri = (string) ($_SERVER['REQUEST_URI'] ?? '');
 $own = preg_match('#^/api/editions/' . Editions::ID . '/(?:settings|theme|types|remove|visibility|theme/restore)$#D', $uri) === 1;
-$exclusive = preg_match('#^/api/editions/(?:' . Editions::ID . '/switch|undo-switch)$#D', $uri) === 1;
+// The move to folders and the change of the page at the top take it exclusively too (editions.md §14.14).
+$exclusive = preg_match('#^/api/editions/(?:' . Editions::ID . '/switch|undo-switch|folders|top)$#D', $uri) === 1;
 $writing = null;
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !$own) {
     $held = !$exclusive && $editions->exist();

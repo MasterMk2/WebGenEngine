@@ -41,8 +41,9 @@ final class Front
         /**
          * The server's own ways of the editions (/api/editions, and the switch: /api/editions/<id>/switch,
          * …/switch/preview, /api/editions/undo-switch; an edition's settings, theme and types, taking
-         * one off and how it is shown: /api/editions/<id>/(settings|theme|types|remove|visibility);
-         * editions.md §5.1, §6, §9): given the method, the path,
+         * one off and how it is shown: /api/editions/<id>/(settings|theme|types|remove|visibility); the
+         * move to folders and the page at the site's top: /api/editions/folders, /api/editions/top;
+         * editions.md §5.1, §6, §9, §14): given the method, the path,
          * the body and the headers, [status, body]; null leaves the request to the live edition's Api
          * (as before).
          *
@@ -90,7 +91,7 @@ final class Front
             }
             [$api, $siteDir, $theme, $copySamples] = [$edition['api'], $edition['siteDir'], $edition['theme'], $edition['copySamples']];
             $target = $m[2];
-        } elseif ($this->editions !== null && preg_match('#^/api/editions(?:/' . Editions::ID . '/(?:switch(?:/preview)?|settings|theme|types|remove|visibility|theme/history|theme/restore)|/undo-switch)?$#D', $target) === 1) {
+        } elseif ($this->editions !== null && preg_match('#^/api/editions(?:/' . Editions::ID . '/(?:switch(?:/preview)?|settings|theme|types|remove|visibility|theme/history|theme/restore)|/undo-switch|/folders|/top)?$#D', $target) === 1) {
             $answer = ($this->editions)($method, $target, $body, $headers);
             if ($answer !== null) {
                 if ($method === 'POST') {
