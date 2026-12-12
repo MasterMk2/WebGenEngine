@@ -151,13 +151,26 @@ final class StoppedPages
     /** The page's words from the site's settings (Editions::checkSettings): its name in Japanese, and in English when it has English. */
     public static function pageFor(array $checked): string
     {
+        [$ja, $en] = self::namesFor($checked);
+        return self::page($ja, $en);
+    }
+
+    /**
+     * The site's name in Japanese, and in English when English is among its languages (null when
+     * not), from its settings (Editions::checkSettings): the blog's name where the site has none.
+     * The top page put at the root says them too (TopPage, editions.md §14.6).
+     *
+     * @return array{0: string, 1: string|null}
+     */
+    public static function namesFor(array $checked): array
+    {
         $langs = $checked['langs'] ?? null;
         $main = $langs[0] ?? 'ja';
         $siteName = $checked['siteName'] !== '' ? $checked['siteName'] : $checked['blogTitle'];
         $names = $checked['names'] ?? [];
         $ja = $main === 'ja' ? $siteName : ($names['ja'] ?? $siteName);
         $en = $langs !== null && in_array('en', $langs, true) ? ($main === 'en' ? $siteName : ($names['en'] ?? $siteName)) : null;
-        return self::page($ja, $en);
+        return [$ja, $en];
     }
 
     /** Removes $root/$path, then the folders it leaves empty, up to $root. */

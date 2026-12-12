@@ -239,7 +239,8 @@ check(substr_count($typedText, 'public const string NOT_YET = ') === 1 && $code 
 // block: "フォルダの場所" was shown with nothing to type in).
 check(preg_match('/\[hidden\]\s*\{\s*display:\s*none\s*!important;?\s*\}/', $release) === 1, 'the page hides what has the hidden attribute, a label too');
 // Where the password is taken, PHP 8.2's traces leave it out (an attribute PHP 7.0 reads as a comment, on a line of its own).
-check(preg_match_all('/^\s*#\[\\\\SensitiveParameter\]\n\s*\$(?:in|value|database)\b/m', $try) >= 3,'the functions that take the password mark it #[\SensitiveParameter]');
+// settings.php's text with the password in it (wgi_write_secret's $content) too.
+check(preg_match_all('/^\s*#\[\\\\SensitiveParameter\]\n\s*\$(?:in|value|database|content)\b/m', $try) >= 4,'the functions that take the password mark it #[\SensitiveParameter]');
 $runs = [];
 $places = [$tmp];
 
