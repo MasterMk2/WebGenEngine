@@ -268,6 +268,14 @@
 
 - `'database' => null`（既定）なら、今までどおり SQLite（`WGE_DATA/wge.sqlite`）
 - パスワードは、画面・応答・変更の記録・バックアップの一覧・エラーの文に出さない
+- **パスワードをファイルから読む（`passwordFile`、2026-12-12）**：`'password'` の代わりに `'passwordFile' => '/run/secrets/db-password'`（パスワードだけを 1 行で書いたファイルの絶対パス）。WGE のフォルダごと書き出す・バックアップする運用で、パスワードがその写しに入らないように。読み方と断り方は SMTP の `passwordFile`（mail.md §16.5）と同じ読み手（`SecretFile`）
+  - 先頭の UTF-8 の BOM と末尾の改行 1 つを落とす。512 バイトまで、UTF-8、途中の改行・制御文字は不可。4097 バイトより先は読まない
+  - `password` と同時は断る。**空の文字列の `password` も 1 つのパスワード**（MySQL は空のパスワードを受ける）なので、`passwordFile` と一緒なら断る（SMTP の `password` は空を書かないのと同じに扱うので、ここだけ違う）。`passwordFile` が空の文字列か `null` なら、書かないのと同じ
+  - 入口（`standalone-entry.php`）が `database` を読んだ直後に、ファイルのパスワードに置き換える（`MysqlDb::passwordFromFile`）。そのあとの検査（`MysqlDb::problem`）・接続・cron・更新の自己試験（入口を通り直す）は、今までのまま `password` を読む
+  - 起動のたびに読む。読めない・空・形が違う・公開サイトのフォルダ（`siteDir`）の中なら起動しない（Web は 503、コマンドは終了 1。理由はエラーログ、値は書かない）
+  - ファイルの権限は問わない（SMTP の `passwordFile` についての持ち主の決定と同じ。mail.md §16.5）。ただし共用のレンタルサーバーでは、ほかの利用者に読まれないよう、持ち主だけが読める権限（0600 など）にするのがよい（インストーラーが `settings.php` を 0600 にするのと同じ理由。installer.md §7.2）
+  - `passwordFile` を知らない前の版に戻す（`Updates::rollback`）と、その版は `database` の知らない鍵として断り、Web は 503、cron も止まる。戻すときは先に `settings.php` を `password` に書き戻す（SMTP の `passwordFile`・外のログインの `clientSecretFile` も同じ）
+  - インストーラーは今までどおり `password` を書く。ファイルに移すときは、運営者が `settings.php` を書き換える
 - バックアップは `settings.php` を写さない（今の `DATA_FILES` の外）
 - 前段の形（Docker）は pdo_sqlite が必ずあるので、MySQL の設定は単独の形だけで読む
 - **TLS（任意。2026-12-12、MySQL の層のレビューの低 5）**：`'ssl' => ['ca' => 'CA のファイル', 'verify' => true]`。サーバーの証明書を CA で確かめる（`verify` は既定で true）。サイトの接続・インストーラーの接続の確かめ（`installCheck`）・使い捨ての前置きの掃除（`dropThrowaway`）の、どの接続にも同じに効く（`MysqlDb::connectOptions`）。レンタルサーバーの DB は同じ機械の `localhost` か内部のネットワークなので、**インストーラーの画面と診断には欄を出さない**（推奨で決定）。別の機械の DB に TLS で繋ぐときは、設置のあとに `settings.php` に書き足す
