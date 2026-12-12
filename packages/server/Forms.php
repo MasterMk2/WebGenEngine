@@ -276,6 +276,8 @@ final class Forms
                     // Every choice, one to a line.
                     'checkboxes' => array_sum($lengths) + count($lengths) - 1,
                     'checkbox' => 2,
+                    // A number box (a range written, §2.3) has no maxlength: what the server takes.
+                    'number' => self::ranged($f->props) ? self::RANGE_LENGTH : (int) $this->renderer->formMaxLength('number'),
                     default => (int) $this->renderer->formMaxLength($f->props['type']),
                 };
             }
@@ -520,6 +522,12 @@ final class Forms
     {
         $type = $props['type'];
         $required = ($props['required'] ?? null) === 'true';
+        // A range not written as its kind takes it is not used: the field takes what it takes without
+        // one (§2.3). Publishing refuses one (publishProblem), but a page may be published past it (Api
+        // alone, the forms off then); then a step of zero or a word for a least must mean nothing here.
+        if (self::ranged($props) && !self::rangeWritten($props)) {
+            unset($props['min'], $props['max'], $props['step']);
+        }
         if ($type === 'checkbox') {
             return match ($value) {
                 'on' => 'on',
@@ -551,9 +559,9 @@ final class Forms
         if ($type === 'number') {
             // With a least, a most or a step (§2.3): a number box, which the browser lets send a number
             // as HTML writes one, within the range and on a step from the least (one when none is
-            // written). Not longer than the digits the field takes without them.
-            if (isset($props['min']) || isset($props['max']) || isset($props['step'])) {
-                return strlen($value) <= (int) $this->renderer->formMaxLength('number') && self::onStep($value, $props) ? $value : null;
+            // written). Not longer than RANGE_LENGTH (the box has no maxlength); its digits onStep checks.
+            if (self::ranged($props)) {
+                return strlen($value) <= self::RANGE_LENGTH && self::onStep($value, $props) ? $value : null;
             }
             // Without: the digits 0 to 9, as the field's pattern and maxlength let one type.
             return preg_match('/^[0-9]+$/D', $value) === 1 && strlen($value) <= (int) $this->renderer->formMaxLength('number') ? $value : null;
@@ -574,6 +582,18 @@ final class Forms
     /** A number a field's least, most and step may be: up to ten digits, up to six after a point (a step: none below zero). */
     public const RANGE_NUMBER = '-?[0-9]{1,10}(?:\.[0-9]{1,6})?';
     private const SCALE = 6;
+    /**
+     * The longest number a field with a range takes (a number box has no maxlength): a sign, the
+     * sixteen digits RANGE_NUMBER writes at most, a point and an exponent of four ("e-10"), so every
+     * number within any range written may be typed out; how many digits, onStep checks.
+     */
+    public const RANGE_LENGTH = 22;
+
+    /** Whether a field has a least, a most or a step written. */
+    private static function ranged(array $props): bool
+    {
+        return isset($props['min']) || isset($props['max']) || isset($props['step']);
+    }
 
     /** Whether $s is a day as a date field writes it: YYYY-MM-DD, a year of four digits from 0001, a day there is. */
     private static function isDate(string $s): bool
@@ -664,7 +684,11 @@ final class Forms
         if ((isset($props['min']) && $cmp(self::scaled($props['min'])) < 0) || (isset($props['max']) && $cmp(self::scaled($props['max'])) > 0)) {
             return false;
         }
-        $step = self::scaled($props['step'] ?? '1');
+        // A step of zero or below, or not of RANGE_NUMBER, is no step (nothing is divided by zero).
+        $stepWritten = $props['step'] ?? '1';
+        if (preg_match('/^' . self::RANGE_NUMBER . '$/D', $stepWritten) !== 1 || ($step = self::scaled($stepWritten)) <= 0) {
+            return false;
+        }
         $remainder = 0;
         foreach (str_split($big) as $d) {
             $remainder = ($remainder * 10 + (int) $d) % $step;

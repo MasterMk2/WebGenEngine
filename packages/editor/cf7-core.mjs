@@ -632,6 +632,15 @@ const SIGNED_NUM = '-?(?:[0-9]+|[0-9]*\\.[0-9]+)';
 const NUM = '(?:[0-9]+|[0-9]*\\.[0-9]+)';
 // A number as a field's min, max and step are written (Forms::RANGE_NUMBER, forms.md §2.3).
 const RANGE_NUMBER = /^-?[0-9]{1,10}(?:\.[0-9]{1,6})?$/;
+// What a number box (a range written) lets one type counts as this towards the total (Forms::RANGE_LENGTH).
+const RANGE_LENGTH = 22;
+// A number written as RANGE_NUMBER, times 10^6, exactly (Forms::scaled): doubles would make
+// 9999999999.999999 and 9999999999.999998 one number.
+function scaled(n) {
+  const [whole, part = ''] = n.replace(/^-/, '').split('.');
+  const v = BigInt(whole + part.padEnd(6, '0'));
+  return n.startsWith('-') ? -v : v;
+}
 const LEAST_MOST = ['最小値と最大値', '最小値（min）', '最大値（max）', '刻み（step）'];
 
 // A number's least, most and step (number.php: min and max "signed_num", step "num"), as the field
@@ -651,7 +660,7 @@ function numberRange(tag, notes) {
     }
   }
   if (lost.length > 0) notes.push(['cf7-option', W.numberLost(lost.join('・'))]);
-  if (range.min !== null && range.max !== null && Number(range.min) > Number(range.max)) {
+  if (range.min !== null && range.max !== null && scaled(range.min) > scaled(range.max)) {
     notes.push(['cf7-option', W.reversed(LEAST_MOST[0])]);
     range.min = null;
     range.max = null;
@@ -1037,6 +1046,7 @@ function convertOne(f, ctx) {
     if (p.type === 'select' || p.type === 'radio') return sum + Math.max(...lengths);
     // Every choice of a group, one to a line.
     if (p.type === 'checkboxes') return sum + lengths.reduce((a, b) => a + b, 0) + lengths.length - 1;
+    if (p.type === 'number' && (p.min != null || p.max != null || p.step != null)) return sum + RANGE_LENGTH;
     return sum + (p.type === 'checkbox' ? 2 : w.maxLength[p.type]);
   }, 0);
   if (most > ctx.maxTotal) report('cf7-publish', W.tooLong);

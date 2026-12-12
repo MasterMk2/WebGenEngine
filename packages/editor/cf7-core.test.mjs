@@ -62,9 +62,15 @@ function badRange(p) {
   }
   if (p.type === 'number') {
     const number = /^-?[0-9]{1,10}(?:\.[0-9]{1,6})?$/;
-    return !written.every((a) => number.test(p[a])) || (p.step !== undefined && (p.step.startsWith('-') || !/[1-9]/.test(p.step))) || (both && Number(p.min) > Number(p.max));
+    return !written.every((a) => number.test(p[a])) || (p.step !== undefined && (p.step.startsWith('-') || !/[1-9]/.test(p.step))) || (both && micros(p.min) > micros(p.max));
   }
   return true;
+}
+
+// A number of the range's shape times 10^6, exactly (as Forms::scaled).
+function micros(n) {
+  const [whole, part = ''] = n.replace(/^-/, '').split('.');
+  return (n.startsWith('-') ? -1n : 1n) * BigInt(whole + part.padEnd(6, '0'));
 }
 
 // What publishing refuses (Forms::publishProblem), counted again from the parsed source.
@@ -91,7 +97,9 @@ function publishProblems(source) {
     const lengths = choosing ? f.props.options.split('|').map((c) => [...c].length) : [];
     most += type === 'select' || type === 'radio' ? Math.max(...lengths)
       : type === 'checkboxes' ? lengths.reduce((a, b) => a + b, 0) + lengths.length - 1
-        : type === 'checkbox' ? 2 : schema.forms.maxLength[type];
+        : type === 'checkbox' ? 2
+          // A number box (a range written): Forms::RANGE_LENGTH.
+          : type === 'number' && ['min', 'max', 'step'].some((a) => f.props[a] !== undefined) ? 22 : schema.forms.maxLength[type];
     if (badRange(f.props)) out.push('bad-range');
   }
   if (most > 10000) out.push('too-long');
@@ -496,6 +504,17 @@ test('radio buttons, a group of check boxes, a date and a number: their kinds, a
   assert.deepEqual(range('number a MIN:-3 min:abc min:4 Max:-.25'), ['number', '-3', '-0.25', null, []]);
   assert.deepEqual(range('number a min:5 max:1 step:2'), ['number', null, null, '2', ['最小値と最大値の順が逆のため、範囲は移しません。']]);
   assert.deepEqual(range('number a min:2 max:2'), ['number', '2', '2', null, []]);
+  // Compared exactly, in decimals (review D26, low 2): as doubles these two are one number.
+  const reversed = ['最小値と最大値の順が逆のため、範囲は移しません。'];
+  assert.deepEqual(range('number a min:9999999999.999999 max:9999999999.999998'), ['number', null, null, null, reversed]);
+  assert.deepEqual(range('number a min:-9999999999.999998 max:-9999999999.999999'), ['number', null, null, null, reversed]);
+  assert.deepEqual(range('number a min:9999999999.999998 max:9999999999.999999'), ['number', '9999999999.999998', '9999999999.999999', null, []]);
+  assert.deepEqual(range('number a min:-0.5 max:-.50'), ['number', '-0.5', '-0.50', null, []]);
+  // A number with a range counts Forms::RANGE_LENGTH (22) towards the total, as publishing counts it.
+  const crowd = (numbers) => one(['[textarea m1]', '[textarea m2]', ...Array.from({ length: 9 }, (_, i) => `[text t${i}]`), ...Array.from({ length: numbers }, (_, i) => `[number n${i} max:5]`)].map((t) => `<label>L ${t}</label>`).join('\n'));
+  assert.equal(has(crowd(9), 'cf7-publish', '10,000'), false, '9,800 and 9 x 22');
+  assert.equal(has(crowd(10), 'cf7-publish', '10,000'), true, '9,800 and 10 x 22');
+  sound({ ok: true, forms: [crowd(9), crowd(10)] });
   assert.deepEqual(range('number a'), ['number', null, null, null, []], 'none: the field of digits');
   const dateLost = (what) => `${what}は、日付（2026-12-31 の形）で書かれていないため移せません。「today」のような、日によって変わる指定は使えません。`;
   assert.deepEqual(range('date a min:today max:today+30_days'), ['date', null, null, null, [dateLost('選べる最初の日（min）・選べる最後の日（max）')]]);

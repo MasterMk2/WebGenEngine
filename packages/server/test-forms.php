@@ -2492,6 +2492,7 @@ $vSource = "<Form name=\"apply\">\n"
     . "  <Field type=\"number\" name=\"people\" label=\"人数\" required=\"true\" min=\"1\" max=\"10\" />\n"
     . "  <Field type=\"number\" name=\"weight\" label=\"重さ\" step=\"0.25\" />\n"
     . "  <Field type=\"number\" name=\"count\" label=\"個数\" />\n"
+    . "  <Field type=\"number\" name=\"wide\" label=\"幅\" min=\"-9999999999.999999\" max=\"9999999999.999999\" step=\"0.000001\" />\n"
     . "  <Field type=\"checkboxes\" name=\"days\" label=\"参加する日\" required=\"true\" options=\"1 日目|2 日目\" />\n"
     . "  <Submit>送る</Submit>\n</Form>\n";
 $uPage('ranges', $vSource, 'ranges.html', false);
@@ -2522,6 +2523,11 @@ foreach ([
     'an exponent, as a browser lets one type' => '&weight=1e2',
     'digits as before' => '&count=0042',
     'both boxes' => '&days=' . rawurlencode('2 日目'),
+    // The longest a range is written in (sign, ten digits, point, six), and with an exponent (review D26, low 1).
+    'the most of the widest range (17 characters)' => '&wide=9999999999.999999',
+    'the least of the widest range (18 characters)' => '&wide=-9999999999.999999',
+    'sixteen characters' => '&wide=123456789.123456',
+    'the least with an exponent (20 characters)' => '&wide=-9.999999999999999e9',
 ] as $what => $more) {
     $taken[$what] = $vSend($vOk . $more);
 }
@@ -2551,6 +2557,8 @@ foreach ([
     'a tiny exponent off the step' => $vOk . '&weight=1e-300',
     'a huge exponent' => $vOk . '&weight=1e300',
     'too long' => $vOk . '&weight=' . str_repeat('1', 16),
+    'above the widest range' => $vOk . '&wide=10000000000',
+    'longer than a range\'s number is written (zeros first)' => $vOk . '&wide=' . str_repeat('0', 22) . '1',
     'a negative where the field takes digits' => $vOk . '&count=-1',
     'a decimal where the field takes digits' => $vOk . '&count=1.5',
     'required, left' => 'days=' . rawurlencode('1 日目'),
@@ -2584,6 +2592,37 @@ foreach ([
     $bad[$what] = ($p['problem'] ?? 'none') . (isset($p['field']) && str_contains($p['message'] ?? '', '「' . $p['field'] . '」') ? '' : ' (no field)');
 }
 check(array_unique(array_values($bad)) === ['bad-range'], 'a range written wrong: not published (bad-range, with the field): ' . json_encode($bad, JSON_UNESCAPED_UNICODE));
+// What a number with a range lets one type counts as Forms::RANGE_LENGTH towards the total (review D26, low 1):
+// two textareas (8,000), nine one-line fields (1,800) and ten numbers with a range (220) are too long.
+$vMany = static fn (int $numbers): string => "  <Field type=\"textarea\" name=\"m1\" label=\"M\" />\n  <Field type=\"textarea\" name=\"m2\" label=\"M\" />\n"
+    . implode('', array_map(static fn (int $i): string => "  <Field type=\"text\" name=\"t{$i}\" label=\"T\" />\n", range(1, 9)))
+    . implode('', array_map(static fn (int $i): string => "  <Field type=\"number\" name=\"n{$i}\" label=\"N\" max=\"5\" />\n", range(1, $numbers)));
+check(defined(Forms::class . '::RANGE_LENGTH') && ($vProblem('many-9', $vMany(9))['problem'] ?? null) === null && ($vProblem('many-10', $vMany(10))['problem'] ?? null) === 'too-long',
+    'numbers with a range count Forms::RANGE_LENGTH characters each towards the total');
+// A form published without publishProblem (Api alone: the forms off then, review D26 info 1): a range not written
+// right is not used (the field takes what it takes without one), and a step of zero divides nothing.
+$uPage('unchecked', "<Form name=\"f\">\n  <Field type=\"number\" name=\"a\" label=\"A\" step=\"0\" />\n  <Field type=\"number\" name=\"b\" label=\"B\" min=\"abc\" max=\"10\" />\n  <Field type=\"date\" name=\"c\" label=\"C\" max=\"2026-1-5\" />\n  <Submit>s</Submit>\n</Form>\n", 'unchecked.html');
+$wSend = static fn (string $body): string => basename($uForms->receive('unchecked', 'f', $body, ['content-type' => 'application/x-www-form-urlencoded', 'origin' => 'https://example.com']), '.html');
+$unchecked = [];
+foreach (['a=1', 'a=1.5', 'b=5', 'b=1e3', 'b=50', 'c=2026-01-10', 'c=2026-12-01', 'c=2026-1-10'] as $body) {
+    try {
+        $unchecked[$body] = $wSend($body);
+    } catch (Throwable $e) {
+        $unchecked[$body] = get_class($e);
+    }
+}
+check($unchecked === ['a=1' => 'sent', 'a=1.5' => 'error-invalid', 'b=5' => 'sent', 'b=1e3' => 'error-invalid', 'b=50' => 'sent', 'c=2026-01-10' => 'sent', 'c=2026-12-01' => 'sent', 'c=2026-1-10' => 'error-invalid'],
+    'a range not written right, published past publishProblem: not used; digits and days as without one: ' . json_encode($unchecked));
+$onStep = new ReflectionMethod(Forms::class, 'onStep');
+$zero = [];
+foreach ([['step' => '0'], ['step' => '-1'], ['step' => '0.0000001']] as $props) {
+    try {
+        $zero[] = $onStep->invoke(null, '1', $props);
+    } catch (Throwable $e) {
+        $zero[] = get_class($e);
+    }
+}
+check($zero === [false, false, false], 'a step not above zero (or finer than is written) is no step: nothing taken, nothing divided by zero: ' . json_encode($zero));
 $uDb = $uForms = $uApi = null;
 
 
