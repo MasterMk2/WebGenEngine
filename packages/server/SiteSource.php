@@ -129,6 +129,8 @@ final class SiteSource
         'part_used_slots' => 'left',
         // What this site exported as plugins (nocode-plugins.md §4.9): its own record, never another site's source.
         'plugin_exports' => 'left',
+        // What the checker said of the plugins' stylesheets (plugins.md §12.3): this server's, of its files.
+        'plugin_styles' => 'left',
     ];
 
     /** A source's bytes at most, as Api takes one (its MAX_SOURCE). */
