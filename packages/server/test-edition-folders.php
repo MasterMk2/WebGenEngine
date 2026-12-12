@@ -20,6 +20,8 @@ require __DIR__ . '/Editions.php';
 require __DIR__ . '/MovedPages.php';
 require __DIR__ . '/StoppedPages.php';
 require __DIR__ . '/TopPage.php';
+// Editions::checkSettings reads names and languages as a site does (the page at the top from an edition's settings).
+require __DIR__ . '/Site.php';
 
 use WebGenEngine\Server\Editions;
 use WebGenEngine\Server\StoppedPages;
@@ -338,6 +340,18 @@ $listed = static function () use ($get): array {
     }
     return [$status, $body ?? [], $by];
 };
+/** The page at the top for the edition $id (in its folder $id, not the first), from its site.json as it is now. */
+$topFor = static function (string $id, string $kind, bool $public) use (&$data): string {
+    $read = Editions::readSettings($data . '/editions/' . $id . '/' . Editions::SETTINGS_FILE);
+    $checked = is_array($read) ? Editions::checkSettings(static fn (string $k): string => $read[$k] ?? '', static fn (string $k): string => $k) : null;
+    return TopPage::pageFor($kind, $id, is_array($checked) ? $checked : null, $public);
+};
+/** The page at the top as recorded: its row's edition, kind and SHA-256. */
+$topRecorded = static function () use (&$data): ?array {
+    $db = new PDO('sqlite:' . $data . '/wge.sqlite');
+    $r = $db->query("SELECT id, kind, sha256 FROM top_page WHERE path = 'index.html'")->fetch(PDO::FETCH_ASSOC);
+    return $r === false ? null : $r;
+};
 /**
  * The addresses in the page at $page (a path from the site's root) that do not reach a file of the
  * site (resolved from the page's folder, a folder meaning its index.html).
@@ -399,6 +413,14 @@ check(array_filter($by0, static fn (array $said): bool => array_key_exists('fold
 [$code, $out] = $cli(['--edition-visibility-check']);
 $report = json_decode($out, true);
 check($code === 0 && ($report['ok'] ?? null) === true && ($report['folders'] ?? null) === [] && ($report['topPage'] ?? null) === false, 'the check before going back: nothing in folders, no page at the top (0)');
+// Where the top sends is not for a server whose live one is at the root: refused, nothing made.
+[$status, $body] = $post('/api/editions/top', ['id' => '2025']);
+check($status === 409 && ($body['reason'] ?? null) === 'not-folders', 'the top\'s target is not chosen without folders: ' . $status . ' ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[$code, $out] = $cli(['--edition-top', '2025']);
+check($code === 1 && (json_decode($out, true)['reason'] ?? null) === 'not-folders', 'nor on the command line');
+[$status] = $post('/api/editions/top', ['id' => 'Not an id']);
+[$status2] = $get('/api/editions/top');
+check($status === 400 && $status2 === 405, 'an id that is none: 400; only POST');
 [$code] = $cli(['--rebuild']);
 [$code2] = $cli(['--cron']);
 $db = $database();
@@ -522,6 +544,39 @@ check(($list['top']['state'] ?? null) === 'changed', 'changed by hand: said so')
 unlink($root . '/index.html');
 [, $list] = $listed();
 check(($list['top']['state'] ?? null) === 'missing', 'taken away: said so');
+
+// ------------------------------------------------- where the top sends: chosen (§14.6)
+
+$index = $root . '/index.html';
+[$status, $body] = $post('/api/editions/top', ['id' => '2025']);
+$page25 = $topFor('2025', 'redirect', true);
+check($status === 200 && ($body['changed'] ?? null) === true && ($body['top'] ?? null) === ['id' => '2025', 'url' => 'https://fest.example/2025/', 'kind' => 'redirect', 'state' => 'ok'], 'a past one in its folder chosen: ' . $status . ' ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+check((string) @file_get_contents($index) === $page25 && str_contains($page25, 'url=2025/') && str_contains($page25, '合成の祭 2025（報告）') && str_contains($page25, 'google-site-verification'), 'the page sends on to it, with its name and token, put again where nothing was');
+check($topRecorded() === ['id' => '2025', 'kind' => 'redirect', 'sha256' => hash('sha256', $page25)], 'and is recorded');
+[$status, $body] = $post('/api/editions/top', ['id' => '2025']);
+check($status === 200 && ($body['changed'] ?? null) === false && (string) file_get_contents($index) === $page25, 'the same again: nothing changes');
+[$status, $body] = $post('/api/editions/top', ['id' => '2024']);
+check($status === 409 && ($body['reason'] ?? null) === 'top-target', 'a past one at the root\'s way is never the target');
+[$status, $body] = $post('/api/editions/top', ['id' => 'nothing']);
+check($status === 404 && ($body['reason'] ?? null) === 'edition-unknown', 'nor one that is not there');
+// The live one in its folder, which the top does not send to: made private, the top stays.
+[$status, $body] = $post('/api/editions/2026/visibility', ['visibility' => 'private']);
+check($status === 422 && ($body['reason'] ?? null) === 'confirm-needed' && str_contains((string) ($body['message'] ?? ''), 'このフォルダの公開をやめます'), 'the live one in its folder: its name tag asked, the folder said: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[$status, $body] = $post('/api/editions/2026/visibility', ['visibility' => 'private', 'confirm' => '2026 年のサイト']);
+check($status === 200 && !file_exists($root . '/2026') && (string) file_get_contents($index) === $page25 && $topRecorded()['id'] === '2025', 'made private: its folder is served no more; the top is as it was: ' . $status . ' ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[$status, $body] = $post('/api/editions/top', ['id' => '2026']);
+check($status === 409 && ($body['reason'] ?? null) === 'top-target', 'a private one is never the target');
+[$status] = $post('/api/editions/2026/visibility', ['visibility' => 'public']);
+check($status === 200 && is_file($root . '/2026/index.html') && (string) file_get_contents($index) === $page25, 'shown again: its folder back; the top as it was');
+// Chosen on the command line too: back to the live one.
+[$code, $out, $err] = $cli(['--edition-top', '2026']);
+$page26 = $topFor('2026', 'redirect', true);
+check($code === 0 && (json_decode($out, true)['changed'] ?? null) === true && (string) file_get_contents($index) === $page26 && $topRecorded()['id'] === '2026', 'the command line sends it to the live one: ' . $err . $out);
+// Changed by hand: never written over.
+file_put_contents($index, 'by hand');
+[$status, $body] = $post('/api/editions/top', ['id' => '2025']);
+check($status === 409 && ($body['reason'] ?? null) === 'top-changed' && file_get_contents($index) === 'by hand' && $topRecorded()['id'] === '2026', 'the page at the top changed by hand: refused, never written over');
+file_put_contents($index, $page26);
 
 [$code, $out] = $cli(['--edition-visibility-check']);
 $report = json_decode($out, true);
@@ -788,6 +843,75 @@ check($code === 1 && ($r['folders'] ?? null) === [['id' => '2025', 'folder' => '
 [$code, , $err] = $run(['--edition-create', '2026', '--label', '2026 年のサイト']);
 [$code2, $r] = $run(['--edition-switch', '2026', '--dry-run', '--archive-path', 'old']);
 check($code === 0 && $code2 === 1 && in_array('folder-needed', $reasonsOf($r), true), 'a switch then needs the new one\'s folder: ' . $err . json_encode($r['problems'] ?? null, JSON_UNESCAPED_UNICODE));
+
+// ------------------------------------------------- how the top's edition is shown: the page at the top follows (§14.14)
+
+$index = $root . '/index.html';
+$movedNow = $snapshot($root);
+$stateNow = $state();
+$visibilityOf = static function (string $id) use ($listed): ?string {
+    [, , $by] = $listed();
+    return $by[$id]['visibility'] ?? null;
+};
+// Between public and noindex: written again where it is; its token said at the top only while public.
+[$status, $body] = $post('/api/editions/2025/visibility', ['visibility' => 'noindex']);
+$noindexTop = $topFor('2025', 'redirect', false);
+check($status === 200 && (string) file_get_contents($index) === $noindexTop && !str_contains($noindexTop, 'google-site-verification') && $topRecorded() === ['id' => '2025', 'kind' => 'redirect', 'sha256' => hash('sha256', $noindexTop)], 'noindex: the top written again without its token: ' . $status . ' ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[$status] = $post('/api/editions/2025/visibility', ['visibility' => 'public']);
+check($status === 200 && (string) file_get_contents($index) === $pageTop && $snapshot($root) === $movedNow && $state() === $stateNow, 'public again: the top with its token, the site as it was');
+// Made to fail midway: the page at the top as it was, byte for byte and recorded.
+$fails = [['private', 'visibility-written'], ['private', 'visibility-cleared'], ['noindex', 'visibility-written']];
+foreach ($fails as [$way, $point]) {
+    file_put_contents($data . '/.test-fail-' . $point, '');
+    [$code, $r, $err] = $run(['--edition-visibility', '2025', '--visibility', $way, '--confirm', '2025 年のサイト'], ['WGE_TEST_ADMIN' => '1']);
+    unlink($data . '/.test-fail-' . $point);
+    check($code === 1 && ($r['restored'] ?? null) === true, "made {$way}, failing at {$point}: put back: " . $err . json_encode($r['errors'] ?? null));
+    check($snapshot($root) === $movedNow && $state() === $stateNow && $visibilityOf('2025') === 'public', "failing at {$point}: the top, the folder and the pages put as they were: " . json_encode(array_keys(array_diff_assoc($snapshot($root), $movedNow) + array_diff_assoc($movedNow, $snapshot($root)))));
+}
+// Private: the top says the site is stopped, the folder is served no more, the pages put for it are kept apart.
+[$status, $body] = $post('/api/editions/2025/visibility', ['visibility' => 'private']);
+check($status === 422 && ($body['reason'] ?? null) === 'confirm-needed' && str_contains((string) ($body['message'] ?? ''), 'サイトのトップが停止中の表示に替わります'), 'the top\'s edition: its name tag asked, the top said: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[$status, $body] = $post('/api/editions/2025/visibility', ['visibility' => 'private', 'confirm' => '2025 年のサイト']);
+$stoppedTop = $topFor('2025', 'stopped', false);
+check($status === 200 && (string) file_get_contents($index) === $stoppedTop && str_contains($stoppedTop, '公開を停止しています') && $topRecorded() === ['id' => '2025', 'kind' => 'stopped', 'sha256' => hash('sha256', $stoppedTop)], 'private: the top says the site is stopped: ' . $status . ' ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+check(($body['leftBehind'] ?? null) === ['notes.txt', 'robots.txt'] && ($body['stubsHidden'] ?? 0) > 0 && !isset($body['stopped']), 'the operator\'s files copied into the folder stay (said); the pages put kept apart; no page put for the stop but the top');
+$stubsOf25 = array_column(array_filter($stateNow['moved'], static fn (array $row): bool => $row['archive_path'] === '2025'), 'path');
+$expected = array_filter($movedNow, static fn (string $p): bool => !str_starts_with($p, '2025/') && !in_array($p, $stubsOf25, true), ARRAY_FILTER_USE_KEY);
+$expected['index.html'] = hash('sha256', $stoppedTop);
+$now = array_filter($snapshot($root), static fn (string $p): bool => !str_starts_with($p, '2025/'), ARRAY_FILTER_USE_KEY);
+check($now === $expected && !is_file($root . '/2025/index.html') && !is_dir($root . '/2025/blog') && !is_dir($root . '/2025/media'), 'the root: the pages put for the folder gone, the others and the operator\'s as they were; the folder holds the operator\'s files only: ' . json_encode(array_keys(array_diff_assoc($now, $expected) + array_diff_assoc($expected, $now))));
+check(array_filter($state()['moved'], static fn (array $row): bool => $row['archive_path'] === '2025') === [], 'the pages put for the folder are kept apart (their rows too)');
+[, $list] = $listed();
+check(($list['top'] ?? null) === ['id' => '2025', 'url' => null, 'kind' => 'stopped', 'state' => 'ok', 'stopped' => true], 'the list says the top is stopped: ' . json_encode($list['top'] ?? null));
+[$status, $body] = $post('/api/editions/top', ['id' => '2025']);
+check($status === 409 && ($body['reason'] ?? null) === 'top-target', 'nor is it chosen while private');
+// Its settings changed while stopped: the top says the stop with its new name.
+[, $settings] = $get('/api/editions/2025/settings');
+[$status, $body] = $post('/api/editions/2025/settings', ['settings' => ['name' => '合成の祭 2025（休止）'] + $settings['settings'], 'expectedHash' => $settings['hash']]);
+$renamed = $topFor('2025', 'stopped', false);
+check($status === 200 && str_contains($renamed, '合成の祭 2025（休止）') && (string) file_get_contents($index) === $renamed && $topRecorded()['kind'] === 'stopped', 'its settings changed while stopped: the top says so with its new name: ' . $status . ' ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[, $settings2] = $get('/api/editions/2025/settings');
+[$status] = $post('/api/editions/2025/settings', ['settings' => $settings['settings'], 'expectedHash' => $settings2['hash']]);
+check($status === 200 && (string) file_get_contents($index) === $stoppedTop, 'and its name back');
+// Shown again: everything as it was.
+[$status, $body] = $post('/api/editions/2025/visibility', ['visibility' => 'public']);
+check($status === 200 && (string) file_get_contents($index) === $pageTop && ($body['stubsShown'] ?? null) === count($stubsOf25), 'public again: the top sends on to it again: ' . $status . ' ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+check($snapshot($root) === $movedNow && $state() === $stateNow, 'the folder, the pages put and the top as before, byte for byte: ' . json_encode(array_keys(array_diff_assoc($snapshot($root), $movedNow) + array_diff_assoc($movedNow, $snapshot($root)))));
+// Its settings changed while it is sent to: the top says its new name; taken back, the bytes before.
+[, $settings] = $get('/api/editions/2025/settings');
+[$status] = $post('/api/editions/2025/settings', ['settings' => ['name' => '合成の祭 2025（報告）'] + $settings['settings'], 'expectedHash' => $settings['hash']]);
+$renamed = $topFor('2025', 'redirect', true);
+check($status === 200 && str_contains($renamed, '合成の祭 2025（報告）') && (string) file_get_contents($index) === $renamed && $topRecorded()['sha256'] === hash('sha256', $renamed), 'its settings changed: the top written again with its new name');
+[, $settings2] = $get('/api/editions/2025/settings');
+[$status] = $post('/api/editions/2025/settings', ['settings' => $settings['settings'], 'expectedHash' => $settings2['hash']]);
+check($status === 200 && $snapshot($root) === $movedNow && $state() === $stateNow, 'its name back: the site as it was, byte for byte');
+// Changed by hand: the top is never written over by them.
+file_put_contents($index, 'by hand');
+[$status] = $post('/api/editions/2025/visibility', ['visibility' => 'noindex']);
+check($status === 200 && file_get_contents($index) === 'by hand' && $topRecorded()['sha256'] === hash('sha256', $pageTop), 'a top changed by hand is left as it is (noindex)');
+[$status] = $post('/api/editions/2025/visibility', ['visibility' => 'public']);
+file_put_contents($index, $pageTop);
+check($status === 200 && $snapshot($root) === $movedNow && $state() === $stateNow, 'and the site as it was once it is put back');
 $moved = $snapshot($root);
 $stateMoved = $state();
 

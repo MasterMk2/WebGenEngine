@@ -9,6 +9,9 @@
 // says the site is stopped at the root and at each path it wrote (StoppedPages, §5.2); a past one
 // takes the pages a switch put for it off the root (MovedPages::hide). Each state has its own way
 // when none is chosen, as it always was: a server that chooses none is as before, byte for byte.
+// An edition kept in its own folder (2026-12-12, §14.14) goes between its folder and its data as a
+// past one does, whatever its state; while the page at the site's top sends to it, that page says
+// the site is stopped as long as it is private.
 
 declare(strict_types=1);
 
@@ -47,6 +50,11 @@ final class EditionVisibility
          * @var (\Closure(string): void)|null
          */
         private readonly ?\Closure $testHook = null,
+        /**
+         * The page put at the site's top while the editions are each in their own folder (editions.md
+         * §14.6): it says the site is stopped while the edition it sends to is private. Null: none.
+         */
+        private readonly ?TopPage $top = null,
     ) {
     }
 
@@ -122,9 +130,18 @@ final class EditionVisibility
             return [200, ['ok' => true, 'changed' => false, 'visibility' => $to, 'rewrote' => 0, 'edition' => $this->editions->describedOne($this->editions->find($row['id']))] + $more];
         }
         $live = $row['state'] === 'live';
-        // Stopping the live site: its name tag typed, so it is never stopped by a slip (as §8.1).
-        if ($live && $to === 'private' && ($input['confirm'] ?? null) !== $row['label']) {
-            return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => '公開中のサイトを停止します。確認のため、confirm に公開中のエディションの表示名（' . $row['label'] . '）を入力してください']];
+        $folder = $row['folder'] ?? null;
+        $isTop = $this->isTop($row);
+        // Stopping the live site: its name tag typed, so it is never stopped by a slip (as §8.1). So
+        // too an edition the site's top sends to (the top says the site is stopped), and a live one
+        // in its folder (§14.14).
+        if (($live || $isTop) && $to === 'private' && ($input['confirm'] ?? null) !== $row['label']) {
+            $what = match (true) {
+                $folder === null => '公開中のサイトを停止します',
+                $isTop => 'サイトのトップが停止中の表示に替わります',
+                default => 'このフォルダの公開をやめます（フォルダの中のアドレスは表示されなくなります）',
+            };
+            return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => $what . '。確認のため、confirm に' . ($live ? '公開中の' : '') . 'エディションの表示名（' . $row['label'] . '）を入力してください']];
         }
         $new = ['visibility_set' => $keep] + $row;
         $a = ($this->open)($row);
@@ -160,7 +177,8 @@ final class EditionVisibility
             }
         }
         $words = null;
-        if ($live && $to === 'private') {
+        // Only the live one at the root stops the root (its pages say so); one in a folder leaves it.
+        if ($live && $folder === null && $to === 'private') {
             $get = $this->editions->settingsOf($row, $this->env);
             $checked = is_string($get) ? $get : Editions::checkSettings($get, static fn (string $k): string => $k);
             if (is_string($checked)) {
@@ -174,6 +192,9 @@ final class EditionVisibility
     /** Between public and noindex: the edition written again where it is. @return array{0: int, 1: array<string, mixed>} */
     private function inPlace(array $row, array $new, string $to): array
     {
+        // The page at the site's top, as it is, for a failure to put back (§14.14).
+        $topSnap = $this->isTop($row) ? $this->top?->snapshot($this->siteDir) : null;
+        $topWrote = null;
         $this->editions->setVisibility($row['id'], $new['visibility_set']);
         try {
             $edition = ($this->open)($new);
@@ -181,6 +202,10 @@ final class EditionVisibility
                 throw new \RuntimeException($edition);
             }
             $rewrote = count($edition['api']->rebuildSite());
+            // Sending on to it: its token is said only while it is shown to everyone.
+            if ($topSnap !== null) {
+                $this->rewriteTop($new, 'redirect', $topWrote);
+            }
             $this->hook('visibility-written');
         } catch (\Throwable $e) {
             error_log('wge: showing the edition ' . $row['id'] . ' as ' . $to . ' failed: ' . $e->getMessage());
@@ -194,6 +219,13 @@ final class EditionVisibility
                 $again['api']->rebuildSite();
             } catch (\Throwable $back) {
                 $errors[] = $back->getMessage();
+            }
+            if ($topSnap !== null) {
+                try {
+                    $this->top?->restore($topSnap, $this->siteDir, $topWrote === null ? [] : [$topWrote]);
+                } catch (\Throwable $back) {
+                    $errors[] = 'the page at the top: ' . $back->getMessage();
+                }
             }
             return [500, ['ok' => false, 'reason' => 'storage', 'message' => $e->getMessage(), 'restored' => $errors === [], 'errors' => $errors]];
         }
@@ -210,8 +242,12 @@ final class EditionVisibility
         $root = $this->siteDir;
         $before = Editions::visibilityOf($row);
         $oldDir = $a['siteDir'];
-        $live = $row['state'] === 'live';
-        $past = $row['state'] === 'past';
+        // Where it is (editions.md §14.14): only the live one at the root stops the root and takes the
+        // pages put back; one in its own folder goes between it and its data as a past one does, and
+        // the pages a switch put for its folder are kept apart while it is private.
+        $atRoot = $row['state'] === 'live' && ($row['folder'] ?? null) === null;
+        $stubKey = Editions::stubKeyOf($row);
+        $isTop = $this->isTop($row);
         $db = $a['db'];
         // As they are, for a failure to put back.
         $ledger = $this->ledger($db);
@@ -219,6 +255,7 @@ final class EditionVisibility
             'stopped' => $this->stopped->snapshot($root),
             'moved' => $this->moved->snapshot($root),
             'hidden' => $this->moved->hiddenSnapshot(),
+            'top' => $isTop ? $this->top?->snapshot($root) : null,
         ];
         $done = ['made' => false, 'media' => [], 'stopped' => [], 'hidden' => [], 'shown' => [], 'dropped' => []];
         // What is at the paths it writes in the new place, before: a failure takes off only what this wrote.
@@ -247,13 +284,19 @@ final class EditionVisibility
             }
             $done['written'] = true;
             $rewrote = count($b['api']->rebuildSite());
+            // The site's top sends to it: it says the site is stopped while it is private, and sends
+            // on to it again once it is shown (§14.6).
+            if ($snap['top'] !== null) {
+                $done['top'] = null;
+                $this->rewriteTop($new, $to === 'private' ? 'stopped' : 'redirect', $done['top']);
+            }
             $this->hook('visibility-written');
 
             // The old place: what it wrote there, and nothing else. A publish begun before the lock
             // may have added a page meanwhile: the ledger is read again, and both are taken off.
             $done['cleared'] = true;
             $paths = array_values(array_unique(array_merge(array_keys($ledger), array_keys($this->ledger($db)))));
-            if ($live && $to === 'private') {
+            if ($atRoot && $to === 'private') {
                 // The live site stopped: the page that says so where it wrote its pages and posts, and
                 // at the root's index.html if nothing is there; its other files go.
                 $targets = array_values(array_unique(array_merge(
@@ -265,15 +308,15 @@ final class EditionVisibility
             } else {
                 $this->clearPlace($oldDir, $paths, $newDir, $oldDir !== $root);
             }
-            if ($live && $before === 'private') {
+            if ($atRoot && $before === 'private') {
                 // Shown again: the real pages are written over the pages put; those left go.
                 $done['unstopped'] = $this->stopped->takeAway($root);
             }
-            if ($past && $to === 'private') {
-                $done['hidden'] = $this->moved->hide((string) $row['archive_path'], $root);
+            if ($stubKey !== null && $to === 'private') {
+                $done['hidden'] = $this->moved->hide($stubKey, $root);
             }
-            if ($past && $before === 'private') {
-                [$done['shown'], $done['dropped']] = $this->moved->show((string) $row['archive_path'], $root);
+            if ($stubKey !== null && $before === 'private') {
+                [$done['shown'], $done['dropped']] = $this->moved->show($stubKey, $root);
             }
             $this->hook('visibility-cleared');
         } catch (\Throwable $e) {
@@ -350,6 +393,9 @@ final class EditionVisibility
                 $this->moved->restore($snap['moved'], $root);
                 $this->moved->restoreHidden($snap['hidden']);
             });
+        }
+        if (($done['top'] ?? null) !== null && $snap['top'] !== null && $this->top !== null) {
+            $try('the page at the top', fn () => $this->top->restore($snap['top'], $root, [$done['top']]));
         }
         if ($newDir !== $root) {
             $try('the new place', function () use ($newDir, $done): void {
@@ -696,6 +742,29 @@ final class EditionVisibility
         }
         sort($out);
         return $out;
+    }
+
+    /** Whether the page at the site's top sends to the edition $row, kept in its own folder (§14.14). */
+    private function isTop(array $row): bool
+    {
+        return ($row['folder'] ?? null) !== null && $this->top !== null && ($this->top->row()['id'] ?? null) === $row['id'];
+    }
+
+    /**
+     * Writes the page at the site's top again for $row as $kind says, and records it, only while it
+     * is as it was put (§14.14: a file changed or taken away by hand is left so). $wrote is given the
+     * SHA-256 of what it writes before it is written (a failure after knows the file as this one's),
+     * and stays null when it writes nothing.
+     */
+    private function rewriteTop(array $row, string $kind, ?string &$wrote): void
+    {
+        if ($this->top === null || !$this->top->mayRewrite($this->siteDir)) {
+            return;
+        }
+        $bytes = TopPage::pageOf($this->editions, $this->env, $row, $kind);
+        $wrote = hash('sha256', $bytes);
+        $this->top->put($this->siteDir, $bytes);
+        $this->top->record($row['id'], $kind, $wrote);
     }
 
     private function hook(string $point): void

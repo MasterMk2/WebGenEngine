@@ -231,6 +231,20 @@ final class Editions
         return $row['state'] === 'past' && ($row['folder'] ?? null) === null;
     }
 
+    /**
+     * The folder the pages a switch put at the root lead to for the edition (§14.14): its own folder,
+     * else a past one's archive path; null for the others (they have none). The pages are kept apart
+     * by it while the edition is private (MovedPages::hide, show).
+     */
+    public static function stubKeyOf(array $row): ?string
+    {
+        $folder = $row['folder'] ?? null;
+        if (is_string($folder)) {
+            return $folder;
+        }
+        return $row['state'] === 'past' && is_string($row['archive_path'] ?? null) ? $row['archive_path'] : null;
+    }
+
     /** WGE_SITE_DIR: the site's root. */
     public function siteRoot(): string
     {

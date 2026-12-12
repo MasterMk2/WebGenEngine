@@ -10,7 +10,8 @@
 // private (stopped) live one stays private, written in its data, its stubs kept apart. A switch with
 // a private one on either side is not taken back (it says so). The live one at the root may also be
 // moved to its own folder, a page at the site's top sending the reader on to it, and that move taken
-// back (2026-12-12, §14.4). Spec: docs/design/editions.md §9, §14.
+// back (2026-12-12, §14.4); where that page sends is then chosen (§14.6). Spec: docs/design/editions.md
+// §9, §14.
 
 declare(strict_types=1);
 
@@ -854,9 +855,11 @@ final class EditionSwitch
         // Taken back: the pages put before that came back may lead to a past edition made private
         // since; they are kept apart (§5.1). The undo stands whatever this does.
         try {
+            // Those of an edition in its own folder by its folder, as a past one's by its path (§14.14).
             foreach ($this->editions->all() as $row) {
-                if ($row['state'] === 'past' && Editions::isPrivate($row) && $this->moved !== null) {
-                    $this->moved->hide((string) $row['archive_path'], $root);
+                $key = Editions::stubKeyOf($row);
+                if ($key !== null && Editions::isPrivate($row) && $this->moved !== null) {
+                    $this->moved->hide($key, $root);
                 }
             }
         } catch (\Throwable $e) {
@@ -1617,6 +1620,75 @@ final class EditionSwitch
             });
         }
         return $errors;
+    }
+
+    // ------------------------------------------------------------ where the site's top sends (editions.md §14.6)
+
+    /**
+     * POST /api/editions/top and --edition-top <id> (editions.md §14.6): the page at the site's top
+     * made to send the reader on to the edition $input['id'], one kept in its own folder and not
+     * private (a past one too). Under the server's lock, exclusive (as a switch): 200 with changed
+     * (false when it already sends there), 409 not-folders (the live one is at the root), top-target
+     * (not such an edition), top-changed (the page at the top was changed by hand: never written
+     * over) or busy, 404 for an edition that is not there, 500 when it failed (the page as it was).
+     * Where nothing is at the root's index.html (taken away by hand), the page is put again.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    public function changeTop(mixed $input): array
+    {
+        if (!is_array($input) || ($input !== [] && array_is_list($input)) || !Editions::validId($input['id'] ?? null)) {
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'id はエディションの ID です']];
+        }
+        $id = (string) $input['id'];
+        $lock = $this->editions->lock(Editions::LOCK_WAIT_MS);
+        if ($lock === null) {
+            return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::BUSY]];
+        }
+        try {
+            $root = $this->siteDir;
+            $live = $this->editions->live();
+            if ($this->top === null || $this->env === null || $live === null || $live['folder'] === null) {
+                return [409, ['ok' => false, 'reason' => 'not-folders', 'message' => 'サイトのトップの転送先を選べるのは、公開中のエディションをフォルダに移したあとだけです']];
+            }
+            $target = $this->editions->find($id);
+            if ($target === null) {
+                return [404, ['ok' => false, 'reason' => 'edition-unknown']];
+            }
+            if ($target['folder'] === null || Editions::isPrivate($target)) {
+                return [409, ['ok' => false, 'reason' => 'top-target', 'message' => '転送先にできるのは、フォルダにある、公開範囲が非公開でないエディションだけです']];
+            }
+            // Another file there (the operator's, or one changed by hand) is never written over.
+            $index = $root . '/' . TopPage::PATH;
+            $state = $this->top->isRecorded($root) ? 'ok' : (file_exists($index) || is_link($index) ? 'changed' : 'missing');
+            if ($state === 'changed') {
+                return [409, ['ok' => false, 'reason' => 'top-changed', 'path' => TopPage::PATH, 'message' => 'サイトのトップの index.html が、WebGenEngine 以外で書き換えられています（上書きしないため、転送先を変更できません）']];
+            }
+            $row = $this->top->row();
+            if ($state === 'ok' && $row !== null && $row['id'] === $id && $row['kind'] === 'redirect') {
+                return [200, ['ok' => true, 'changed' => false, 'top' => $this->top->said($this->editions, $root)]];
+            }
+            $before = $this->top->snapshot($root);
+            $wrote = null;
+            try {
+                $bytes = TopPage::pageOf($this->editions, $this->env, $target, 'redirect');
+                $wrote = hash('sha256', $bytes);
+                $this->top->put($root, $bytes);
+                $this->top->record($id, 'redirect', $wrote);
+            } catch (\Throwable $e) {
+                error_log('wge: the page at the site\'s top could not be made to send to ' . $id . ': ' . $e->getMessage());
+                $errors = [];
+                try {
+                    $this->top->restore($before, $root, $wrote === null ? [] : [$wrote]);
+                } catch (\Throwable $back) {
+                    $errors[] = $back->getMessage();
+                }
+                return [500, ['ok' => false, 'reason' => 'storage', 'message' => $e->getMessage(), 'restored' => $errors === [], 'errors' => $errors]];
+            }
+            return [200, ['ok' => true, 'changed' => true, 'top' => $this->top->said($this->editions, $root)]];
+        } finally {
+            $this->editions->unlock($lock);
+        }
     }
 
     /** The names of the pictures in $dir/media, as Api names them. @return list<string> */

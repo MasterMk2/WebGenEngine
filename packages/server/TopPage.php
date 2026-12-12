@@ -202,6 +202,32 @@ final class TopPage
     }
 
     /**
+     * Whether the root's index.html is the page as it was put (§14.14): then an operation may write
+     * it again by itself (a change of how its edition is shown, or of its settings). Nothing there
+     * (taken away by hand) or another file is left as it is.
+     */
+    public function mayRewrite(string $root): bool
+    {
+        return $this->row() !== null && $this->isRecorded($root);
+    }
+
+    /**
+     * The page for the edition $row, kept in its own folder, as $kind says (§14.6): from its settings
+     * as they are now (its folder's name alone where they cannot be read), its token only while $row
+     * is shown to everyone. $env is the environment, by name (the first edition's settings).
+     */
+    public static function pageOf(Editions $editions, \Closure $env, array $row, string $kind): string
+    {
+        $folder = $editions->folderOf($row);
+        if ($folder === null) {
+            throw new \InvalidArgumentException('the edition ' . (string) ($row['id'] ?? '') . ' is not kept in its own folder');
+        }
+        $get = $editions->settingsOf($row, $env);
+        $checked = $get instanceof \Closure ? Editions::checkSettings($get, static fn (string $k): string => $k) : null;
+        return self::pageFor($kind, $folder, is_array($checked) ? $checked : null, Editions::visibilityOf($row) === 'public');
+    }
+
+    /**
      * The page for the edition kept in $folder (§14.6), as $kind says: one that sends the reader on
      * to it, or the words of a stopped site (StoppedPages', byte for byte). $checked is that edition's
      * settings (Editions::checkSettings; null when they cannot be read: the folder's name alone);

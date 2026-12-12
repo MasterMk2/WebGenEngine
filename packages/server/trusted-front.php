@@ -61,6 +61,10 @@
 //   php packages/server/trusted-front.php --edition-folders --folder <name> [--copy <path,…>] [--retire <path,…>] [--dry-run]
 // or by the front with POST /api/editions/folders ({folder, confirm: the live one's name tag, dryRun?,
 // copy?, retire?}); --edition-switch-undo and /api/editions/undo-switch take it back while it is the last.
+// Where the page at the site's top sends then (an edition in its own folder, not private; §14.6) is
+// changed with
+//   php packages/server/trusted-front.php --edition-top <id>
+// or by the front with POST /api/editions/top ({id}).
 // The front may also change an edition's settings, theme and types, and take one being prepared off
 // (GET|POST /api/editions/<id>/settings, …/theme, …/types; POST …/remove; editions.md §4, §6, §8.1).
 // How an edition is shown (public, noindex or private; editions.md §5.1) is changed with
@@ -154,6 +158,7 @@ $createRun = in_array('--edition-create', $args, true);
 $switchRun = in_array('--edition-switch', $args, true);
 $undoRun = in_array('--edition-switch-undo', $args, true);
 $foldersRun = in_array('--edition-folders', $args, true);
+$topRun = in_array('--edition-top', $args, true);
 $visibilityRun = in_array('--edition-visibility', $args, true);
 $visibilityCheck = in_array('--edition-visibility-check', $args, true);
 // A command line option's value: the word after it ("" when it is the last), null when it is not there.
@@ -161,8 +166,8 @@ $option = static function (string $name) use ($args): ?string {
     $at = array_search($name, $args, true);
     return $at === false ? null : (string) ($args[$at + 1] ?? '');
 };
-$refuse = static function (string $why) use ($rebuild, $cronRun, $createRun, $switchRun, $undoRun, $foldersRun, $visibilityRun, $visibilityCheck): bool {
-    if ($rebuild || $cronRun || $createRun || $switchRun || $undoRun || $foldersRun || $visibilityRun || $visibilityCheck) {
+$refuse = static function (string $why) use ($rebuild, $cronRun, $createRun, $switchRun, $undoRun, $foldersRun, $topRun, $visibilityRun, $visibilityCheck): bool {
+    if ($rebuild || $cronRun || $createRun || $switchRun || $undoRun || $foldersRun || $topRun || $visibilityRun || $visibilityCheck) {
         fwrite(STDERR, 'wge: ' . $why . "\n");
         exit(1);
     }
@@ -430,7 +435,7 @@ $admin = new EditionAdmin($editions, $openEdition, static fn (string $dir): PDO 
 // Made as a copy of another (editions.md §8): its pages, parts, things, design and pictures.
 $copier = new EditionCopy($editions, $openEdition, $format, testHook: $testHook);
 // How each is shown: public, noindex or private (editions.md §5.1).
-$visibility = new EditionVisibility($editions, $openEdition, $env, $site, $movedPages, $stoppedPages, static fn (string $dir): PDO => $dir === $data ? $db : $openDatabase($dir), $testHook);
+$visibility = new EditionVisibility($editions, $openEdition, $env, $site, $movedPages, $stoppedPages, static fn (string $dir): PDO => $dir === $data ? $db : $openDatabase($dir), $testHook, $topPage);
 // A command line option's list: the words between commas, none when it is not there or empty.
 $list = static fn (?string $value): array => $value === null || trim($value) === '' ? [] : array_values(array_filter(array_map('trim', explode(',', $value)), static fn (string $v): bool => $v !== ''));
 
@@ -526,6 +531,16 @@ if ($visibilityRun) {
         }
     }
     [$status, $reply] = $visibility->change((string) $option('--edition-visibility'), $input);
+    fwrite(STDOUT, json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+    exit($status === 200 && ($reply['ok'] ?? false) === true ? 0 : 1);
+}
+if ($topRun) {
+    if (!$editions->exist()) {
+        fwrite(STDERR, "wge: this server keeps no editions\n");
+        exit(1);
+    }
+    // Where the page at the site's top sends (editions.md §14.6), as the front changes it.
+    [$status, $reply] = $switcher->changeTop(['id' => (string) $option('--edition-top')]);
     fwrite(STDOUT, json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
     exit($status === 200 && ($reply['ok'] ?? false) === true ? 0 : 1);
 }
@@ -672,6 +687,10 @@ $front = new Front(
             // The live one moved to its own folder, its look first with dryRun (editions.md §14.4).
             if ($path === '/api/editions/folders') {
                 return $switcher->folders(json_decode($body, true));
+            }
+            // Where the page at the site's top sends (§14.6).
+            if ($path === '/api/editions/top') {
+                return $switcher->changeTop(json_decode($body, true));
             }
             if (preg_match('#^/api/editions/(' . Editions::ID . ')/switch(/preview)?$#D', $path, $m) === 1) {
                 return isset($m[2]) ? $switcher->preview($m[1], json_decode($body, true)) : $switcher->run($m[1], json_decode($body, true));

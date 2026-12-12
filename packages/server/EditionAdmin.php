@@ -192,12 +192,46 @@ final class EditionAdmin
             if ($error !== null) {
                 return $error;
             }
+            $this->topAgain($row);
             $out = [];
             foreach (array_keys(Editions::SETTINGS) as $k) {
                 $out[$k] = $settings[$k] ?? '';
             }
             return [200, ['ok' => true, 'edition' => Editions::said($row) + ['url' => $this->editions->siteUrlOf($row), 'createdAt' => $row['created_at']], 'settings' => $out, 'hash' => hash('sha256', $bytes), 'rewrote' => $rewrote] + ($unserved === null ? [] : ['unserved' => $unserved]) + $more];
         });
+    }
+
+    /**
+     * The page at the site's top written again from the settings just put, when it sends to $row
+     * (editions.md §14.14): its name and token are said there. As it is now (sending on, or saying
+     * the site is stopped), and only while it is as it was put. The settings stand whatever this does.
+     */
+    private function topAgain(array $row): void
+    {
+        $top = $this->top;
+        if ($top === null || ($row['folder'] ?? null) === null) {
+            return;
+        }
+        $root = $this->editions->siteRoot();
+        $put = $top->row();
+        if ($put === null || $put['id'] !== $row['id'] || !$top->mayRewrite($root)) {
+            return;
+        }
+        $before = $top->snapshot($root);
+        $wrote = null;
+        try {
+            $bytes = TopPage::pageOf($this->editions, $this->env, $row, $put['kind']);
+            $wrote = hash('sha256', $bytes);
+            $top->put($root, $bytes);
+            $top->record($row['id'], $put['kind'], $wrote);
+        } catch (\Throwable $e) {
+            error_log('wge: the page at the site\'s top could not be written again for ' . $row['id'] . ': ' . $e->getMessage());
+            try {
+                $top->restore($before, $root, $wrote === null ? [] : [$wrote]);
+            } catch (\Throwable $back) {
+                error_log('wge: nor put back: ' . $back->getMessage());
+            }
+        }
     }
 
     // ------------------------------------------------------------ the theme (editions.md §4, rendering.md §4)

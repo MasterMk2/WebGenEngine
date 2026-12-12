@@ -972,5 +972,10 @@ $isTop    = $folder !== null && <top_page の id> === $row['id'];
 - 失敗時に根へ戻すファイル（台帳・ブログ・`sitemap.xml`）は、消す前のバイトを控えてそのまま書き戻す（書き直さない）。失敗の段の名前は `archive`・`root`・`live`・`media`（新しい点。根の画像を消した直後）・`ledger`、取り消しは `media`・`live`・`archive`・`ledger`。知らない `kind` の取り消しは 409 `switch-unknown`。取り消しの答えにも `postsBack: []` を出す（画面の読み方を揃えるため）
 - フォルダ式の切り替え（§14.7）ができるまで、公開中がフォルダにあるときの今の切り替えは事前チェックの問題 `folder-needed` で断る
 
+**実装で決めたこと（2026-12-12・段 3: トップの転送先の変更・公開範囲の振り分け）**:
+
+- `POST /api/editions/top` は `EditionSwitch::changeTop`。答えは `{ok, changed, top}`（`top` は一覧と同じ形）。本文の `id` が ID の形でなければ 400、無いエディションは 404 `edition-unknown`。根の `index.html` が記録のままでない別のファイルなら、同じ転送先でも 409 `top-changed` を先に返す。何も無い（手で消した）ときは、この明示の操作でだけ置き直す（公開範囲・設定の変更による自動の書き直しは記録のままのときだけ。`TopPage::mayRewrite`）
+- トップの中身は `TopPage::pageOf`（転送先の今の設定から。読めなければフォルダ名だけ）。停止中の文の記録は `top_page.kind = 'stopped'` だけで、`stopped_pages` には入れない。転送先でないフォルダ式の公開中を非公開にするときも表示名を求める（`state === 'live'`）
+
 **画面**: `lastSwitch` の `kind` で、直前の切り替えの文・取り消しのパネルの説明・見出し・ボタンを分ける（`folders`: 「サイトのトップを転送に変えました」「取り消すと、<表示名> はサイトのトップに戻ります」、`folder-switch`: 「<folder>/ のページを削除し、準備中に戻します。<前の年>/ には触りません」）。取り消しの答えの `leftInFolder` も読む。新しい理由は `problemWords` と `REFUSED` の両方に足す
 
