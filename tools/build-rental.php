@@ -170,9 +170,10 @@ return [
     // __DIR__ . '/../public_html'.
     'siteDir' => '',
     // The database: null keeps the data in SQLite, in the data folder. MySQL or MariaDB
-    // (docs/design/mysql.md §3.1; this version does not use one yet): ['driver' => 'mysql',
+    // (docs/design/mysql.md §3.1): ['driver' => 'mysql',
     // 'host' => 'localhost', 'port' => 3306, 'name' => '…', 'user' => '…', 'password' => '…',
-    // 'prefix' => 'wge_'].
+    // 'prefix' => 'wge_']. In place of 'password', 'passwordFile' => the absolute path of a file
+    // holding the password alone, outside this folder (one line; never inside siteDir).
     'database' => null,
     // The rest of these, down to 'siteTagManager', may be left '': admins then choose them on the
     // editor's screen ("サイト設定"), right after the first admin is made. A value written here

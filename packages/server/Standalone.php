@@ -763,7 +763,10 @@ final class Standalone
             $external = $this->externalOf($account);
             $suggest = $external === [] && !$this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']);
             // And the language they chose, for the screens to follow (admin-english.md §2.6); none while it is auto.
-            return self::json($status, $reply + ($status === 200 ? ['account' => $account + $external + ($suggest ? ['secondFactor' => 'suggested'] : []) + $this->chosenLang($account['name'])] : []));
+            // Where the server has WebGenEngine's own updates (a rental server's kit), the admins are
+            // told so: their page asks for them only then (updates.md §9; no 404 elsewhere).
+            $updates = $this->updates !== null && ($account['role'] ?? null) === 'admin' ? ['updates' => true] : [];
+            return self::json($status, $reply + ($status === 200 ? ['account' => $account + $external + ($suggest ? ['secondFactor' => 'suggested'] : []) + $this->chosenLang($account['name'])] + $updates : []));
         }
         if ($target === '/api/login') {
             return $this->login($body, $token, $headers);

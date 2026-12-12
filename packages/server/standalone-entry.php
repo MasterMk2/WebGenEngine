@@ -47,6 +47,10 @@
 //                      comes from, for the limit on sign-ins by source: addresses and CIDRs, such as
 //                      ['198.51.100.0/24'] (default: none; only REMOTE_ADDR is read; standalone.md §4.4.1)
 //   data               folder of the data (default: WGE_HOME/data)
+//   database           MySQL or MariaDB in place of SQLite: ['driver' => 'mysql', 'host' => …, 'name' => …,
+//                      'user' => …, 'password' => …, 'prefix' => 'wge_'] (default: null, SQLite in the data
+//                      folder; docs/design/mysql.md §3.1). In place of 'password', 'passwordFile' => an
+//                      absolute path: the password is read from that file, kept out of WebGenEngine's folder
 //   timeZone           the site's time zone for publishing at a set time (default: Asia/Tokyo;
 //                      docs/design/operations.md); '' leaves it to admins on the site settings
 //                      screen (docs/design/site-settings.md §12)
@@ -347,6 +351,13 @@ foreach ($skip as $folder) {
 // (a server's index.php defines WGE_HOME), and nothing on a server defines it.
 $testDatabase = $home === null && defined('WGE_TEST_DATABASE') ? constant('WGE_TEST_DATABASE') : null;
 $database = $home !== null ? ($file['database'] ?? null) : $testDatabase;
+// Its password may be in a file of its own, passwordFile (mysql.md §3.1; as smtp's, mail.md §16.5):
+// read here on every start (cron's and the updater's self-check's too), never from inside the
+// site's folder; the reason it is refused never has the password in it.
+[$database, $databaseWhy] = \WebGenEngine\Server\MysqlDb::passwordFromFile($database, [$site]);
+if ($databaseWhy !== null) {
+    return $refuse($databaseWhy);
+}
 // settings.php's as it is, checked below (a site's prefix never one of the throwaway ones').
 $siteDatabase = $database;
 // A self-check on MySQL works on tables of its own (a throwaway prefix of the updater's, of its form,

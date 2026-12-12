@@ -52,8 +52,10 @@ button.primary:hover:not(:disabled) { background: #0842a0; }
 .link { color: var(--accent); padding-inline: 6px; }
 .link[hidden] { display: none; }
 /* A narrow screen: the toolbar's links wrap onto rows of their own; each takes a finger (24px and more).
-   Not a hidden one: this rule weighs as much as .link[hidden] and comes after it. */
-@media (max-width: 640px) { .group .link:not([hidden]) { display: inline-block; padding-block: 4px; } }
+   Not a hidden one: this rule weighs as much as .link[hidden] and comes after it. The links straight in
+   the toolbar (「記事一覧」) and the account's (its name, 「2 段階認証を設定する」) too, which are in no
+   .group (the night's e2e: 21px high at 375px, ui-audit's small targets). */
+@media (max-width: 640px) { .group .link:not([hidden]), .toolbar > .link:not([hidden]), .account .link:not([hidden]) { display: inline-block; padding-block: 4px; } }
 /* A button's words stay on one line (Japanese would otherwise break after any character, one to a row
    on a phone); the groups wrap instead. */
 .toolbar button { white-space: nowrap; }

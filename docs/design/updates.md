@@ -273,6 +273,7 @@ cron の 1 回（`Updates::cronStep`。`--cron` の最後、改ざん検知の�
 | POST | `/api/updates/keep` | 要る | `{version}`（今の版）。試用中の版を確認済みにする（戻せない試用のため。試用中でなければ 409 `no-trial`） |
 
 - 一式でない形（`php -S`・前段）では `Standalone` に `Updates` が無く、404（画面は節を出さない）
+  - 2026-12-12（夜の通し、e2e-checks.md §1.4 の 5）：画面はその形でも `GET /api/updates` を呼び、404 をコンソールに残していた。道の名前の食い違いではなく、一式でない形に更新の道が無いのは決まりどおり。そこで、`GET /api/ping` の答えに、`Updates` があるときだけ管理者に `updates: true` を入れ、「バックアップと定期実行」の画面はそれが真のときだけ `GET /api/updates` を呼ぶ（無ければ節は出さず、何も聞かない）。編集者・書き手の ping には入れない（使う画面が無い）。試験：`test-update.php`（一式の `Standalone` で管理者だけに入り、一式でない形と、ほかの役割には無い）
 
 **設定**（`settings.php` の `autoUpdate`。§17 の 1）:
 
