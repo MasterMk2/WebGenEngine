@@ -3,7 +3,7 @@
 // tests' own) and the editor's side joined by a real MessageChannel, the server a fetch of the tests'.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hostSession, LIMITS, screenOf } from './plugin-host-core.mjs';
+import { hostSession, LIMITS, readRequest, screenOf } from './plugin-host-core.mjs';
 import { connect, WgeError } from './plugin-ui/api.mjs';
 
 const STALL = { id: 'stall', label: '出展', title: 'name', fields: [{ name: 'name', label: '名前', type: 'text', required: true, max: 60 }] };
@@ -123,4 +123,24 @@ test('nothing before the module says it is there; nothing answered once closed',
   await pending;
   await s.receive({ id: 4, op: 'context' }, 0);
   assert.deepEqual(posted, [], 'closed: neither the answer on its way nor a new one');
+});
+
+test('a request that throws while it is read is dropped; the port goes on (the review of #286)', async () => {
+  const screen = screenOf({ ok: true, screens: [{ id: 'p', label: 'P', types: ['stall'] }] }, 'p', PING.types);
+  const posted = [];
+  const s = hostSession({ post: (m) => posted.push(m), fetchIt: async () => ({ json: async () => ({ wge: 1, ok: true }) }), notify: () => {}, resize: () => {}, ping: PING, screen });
+  await s.receive({ wge: 'ready', v: 1 }, 0);
+  // What a port does not carry (a getter that throws, keys that throw), given to the session itself.
+  const throwing = { get id() { throw new Error('read'); }, op: 'context' };
+  const keysThrow = new Proxy({ id: 9, op: 'context' }, { ownKeys() { throw new Error('keys'); } });
+  // Both throw where the request is read: what the session's try is for.
+  assert.throws(() => readRequest(throwing), /read/);
+  assert.throws(() => readRequest(keysThrow), /keys/);
+  await s.receive(throwing, 0);
+  await s.receive(keysThrow, 0);
+  assert.deepEqual(posted, [], 'nothing answered: the request could not be read');
+  assert.equal(s.waiting, 0, 'nothing counted');
+  await s.receive({ id: 7, op: 'context' }, 0);
+  assert.equal(posted.length, 1);
+  assert.deepEqual([posted[0].id, posted[0].ok], [7, true], 'the next request answered as before');
 });

@@ -28,22 +28,31 @@ function files(dir, rel = '') {
 // ends in "port", such as report or transport).
 const PORTS = /^(?:port|port1|port2)$/;
 
-// What would hear the window's messages: addEventListener('message' …) on anything (a port uses
-// onmessage here), called with ?. or with a comment before the name too; an onmessage set (=, ??=, ||=,
-// &&=) on what is not a port; the window's onmessage in a page's markup. Read in the text as it is and
-// with its comments taken away (a comment may stand between; "//" in an address is no comment, so the
-// text as it is is read too). Not caught: window['onmessage'], Object.assign(window, …), a name kept in
-// a variable (the Playwright run posts to the window and sees nothing happen).
+// What would hear the window's messages ("message", and "messageerror" the same): addEventListener with
+// either name on anything (a port uses onmessage here), called with ?. or with a comment before the
+// name too; an onmessage or onmessageerror set (=, ??=, ||=, &&=) on what is not a port, after a name,
+// a bracket or a call (`(window).onmessage`, `getWin().onmessage`, `frames[0].onmessage`) or alone; the
+// name in a string (window['onmessage'], Reflect.set, Object.defineProperty); a shorthand or a key of an
+// object literal (Object.assign(window, { onmessage })); the window's onmessage in a page's markup. Read
+// in the text as it is and with its comments taken away (a comment may stand between; "//" in an address
+// is no comment, so the text as it is is read too). Not caught: a name kept in a variable or made of
+// pieces (window[name] = f), and what reaches the window another way (the Playwright run posts to the
+// window and sees nothing happen).
+const EVENT = 'message(?:error)?';
 function hearings(text) {
   const found = new Set();
   const bare = text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
+  const set = '\\s*(?:\\?\\?|\\|\\||&&)?=(?!=)';
   for (const t of [text, bare]) {
-    for (const m of t.matchAll(/addEventListener\s*(?:\?\.)?\s*\(\s*(['"`])message\1/g)) found.add(m[0]);
-    for (const m of t.matchAll(/([\w$]+)\s*\??\.\s*onmessage\s*(?:\?\?|\|\||&&)?=(?!=)/g)) {
+    for (const m of t.matchAll(new RegExp(`addEventListener\\s*(?:\\?\\.)?\\s*\\(\\s*(['"\`])${EVENT}\\1`, 'g'))) found.add(m[0]);
+    for (const m of t.matchAll(new RegExp(`([\\w$]+)\\s*\\??\\.\\s*on${EVENT}${set}`, 'g'))) {
       if (!PORTS.test(m[1])) found.add(m[0]);
     }
-    for (const m of t.matchAll(/(?<![\w$.])onmessage\s*(?:\?\?|\|\||&&)?=(?!=)/g)) found.add(m[0]);
-    for (const m of t.matchAll(/<[^>]*\sonmessage\s*=/gi)) found.add(m[0]);
+    for (const m of t.matchAll(new RegExp(`[)\\]]\\s*\\??\\.\\s*on${EVENT}${set}`, 'g'))) found.add(m[0]);
+    for (const m of t.matchAll(new RegExp(`(?<![\\w$.])on${EVENT}${set}`, 'g'))) found.add(m[0]);
+    for (const m of t.matchAll(new RegExp(`(['"\`])on${EVENT}\\1`, 'g'))) found.add(m[0]);
+    for (const m of t.matchAll(new RegExp(`[{,]\\s*on${EVENT}\\s*[,}:]`, 'g'))) found.add(m[0]);
+    for (const m of t.matchAll(new RegExp(`<[^>]*\\son${EVENT}\\s*=`, 'gi'))) found.add(m[0]);
   }
   return [...found];
 }
@@ -51,10 +60,14 @@ function hearings(text) {
 test('the check finds what would listen', () => {
   for (const bad of ["window.addEventListener('message', f)", 'addEventListener("message", f)', 'self.addEventListener(`message`, f)', 'port.addEventListener("message", f)', 'window.onmessage = f', 'globalThis.onmessage = f', 'onmessage = f', 'frame.contentWindow.onmessage = f', '<body onmessage="x()">',
     // The review of #286, 低-2: assigning in other ways, calling with ?. or a comment, a name that ends in "port".
-    'window.onmessage ??= f', 'window.onmessage ||= f', 'window.onmessage &&= f', 'onmessage ??= f', "window.addEventListener?.('message', f)", "addEventListener(/* x */ 'message', f)", "addEventListener( // x\n 'message', f)", 'report.onmessage = f', 'transport.onmessage = f', 'support.onmessage = f', "fetch('http://example.com/'); window.onmessage = f"]) {
+    'window.onmessage ??= f', 'window.onmessage ||= f', 'window.onmessage &&= f', 'onmessage ??= f', "window.addEventListener?.('message', f)", "addEventListener(/* x */ 'message', f)", "addEventListener( // x\n 'message', f)", 'report.onmessage = f', 'transport.onmessage = f', 'support.onmessage = f', "fetch('http://example.com/'); window.onmessage = f",
+    // The second review of #286: after a bracket or a call, by name in a string, as a shorthand property,
+    // and "messageerror" as "message".
+    '(window).onmessage = f', 'getWin().onmessage = f', 'frames[0].onmessage = f', "Reflect.set(window, 'onmessage', f)", "window['onmessage'] = f", 'window["onmessageerror"] = f', 'Object.assign(window, { onmessage })', 'Object.assign(window, { onmessage: f })', "Object.defineProperty(window, 'onmessage', { value: f })",
+    "window.addEventListener('messageerror', f)", 'window.onmessageerror = f', 'onmessageerror = f']) {
     assert.ok(hearings(bad).length > 0, bad);
   }
-  for (const fine of ['port.onmessage = (e) => receive(e.data)', 'channel.port1.onmessage = f', 'channel.port2.onmessage = f', 'p.port.onmessage = f', "addEventListener('messages', f)", '// the window\'s message is not heard', 'if (port.onmessage === f) x()', 'if (window.onmessage == null) x()']) {
+  for (const fine of ['port.onmessage = (e) => receive(e.data)', 'channel.port1.onmessage = f', 'channel.port2.onmessage = f', 'p.port.onmessage = f', 'port.onmessageerror = f', "addEventListener('messages', f)", '// the window\'s message is not heard', 'if (port.onmessage === f) x()', 'if (window.onmessage == null) x()', "const words = 'message';"]) {
     assert.deepEqual(hearings(fine), [], fine);
   }
 });

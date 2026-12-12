@@ -11,6 +11,8 @@
 // The editor hands this frame one port (§2.1). This module takes it from the frame's window once: only
 // from the parent window, only with exactly one port and the editor's mark, and then stops listening.
 // Everything after goes on the port. A refused request rejects with a WgeError (its reason and words).
+// A request is what JSON writes, read once by the editor: do not put one object or array in two places
+// of one request (pass a copy; { en: t, fr: t } is refused), nor an array with holes or other keys.
 
 /** A request the editor refused: `reason` as the editor or the server gave it, the words in `message`. */
 export class WgeError extends Error {

@@ -75,6 +75,21 @@ test('a request: { id, op, args } only, JSON values, no port, at most 256 KB', (
 
 // The review of #286, 中-1: what the structured clone carries small but JSON would not, read once and
 // quickly, never as JSON (the clone of the editor's port is the same as structuredClone's).
+test('the edges: 32 deep and 20,000 values go; one more is refused (the review of #286)', () => {
+  const nested = (n) => {
+    let v = 0;
+    for (let i = 0; i < n; i++) v = { d: v };
+    return v;
+  };
+  assert.equal(readRequest({ id: 1, op: 'context', args: nested(32) }).ok, true, 'the deepest value 32 below the args');
+  assert.equal(readRequest({ id: 1, op: 'context', args: nested(33) }).reason, 'bad-request', '33 below');
+  // The args, the array and its numbers: 1 + 1 + 19,998 = 20,000 values.
+  assert.equal(readRequest({ id: 1, op: 'context', args: { a: Array(19_998).fill(0) } }).ok, true, '20,000 values');
+  assert.equal(readRequest({ id: 1, op: 'context', args: { a: Array(19_999).fill(0) } }).reason, 'too-large', '20,001');
+  assert.equal(LIMITS.depth, 32);
+  assert.equal(LIMITS.values, 20_000);
+});
+
 test('a request the clone carries small: shared or circular parts, holes, an array\'s other keys, all refused at once', { timeout: 5000 }, () => {
   const timed = (args) => {
     const t = Date.now();
@@ -217,8 +232,15 @@ test('notify and resize: one line after the plugin\'s name; the height kept in 1
   // supplement), the combining grapheme joiner, the Hangul fillers, the Khmer inherent vowels, a tag.
   const spoof = [0x61c, 0xfff9, 0xfffa, 0xfffb, 0x2060, 0x2064, 0xad, 0x180e, 0x180b, 0x180f, 0xfe00, 0xfe0f, 0xe0100, 0xe01ef, 0x34f, 0x115f, 0x1160, 0x3164, 0xffa0, 0x17b4, 0x17b5, 0xe0041, 0x200e, 0x2069];
   const odd = [0x202e, 0x2066, 0x200b, 0x85, 0x2028, 0x2029, 0xfeff, 0x7f, ...spoof].map((c) => `a${String.fromCodePoint(c)}b`);
-  // Letters of other scripts and emoji go as they are.
+  // Letters of other scripts go as they are, and emoji written without a variation selector or a joiner
+  // (a skin tone and a flag of two regional letters included).
   for (const text of ['Hallo مرحبا שלום', 'ハングル 한글', '絵文字 😀👍🏽', '旗 🇯🇵']) assert.equal(planOf('notify', { text }, writer).ok, true, text);
+  // Emoji written with one are refused, as the server refuses them in a plugin's words (the same \p{Cf}
+  // and variation selectors; the review of #286): U+26A0, 2714, 2764 each with U+FE0F after (the warning
+  // sign, the check mark, the heart as emoji), a family joined by U+200D,
+  // the flag of a region written with tags (U+E0067 … U+E007F).
+  const withSelector = [[0x26a0, 0xfe0f], [0x2714, 0xfe0f], [0x2764, 0xfe0f], [0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467], [0x1f3f4, 0xe0067, 0xe0062, 0xe0073, 0xe0063, 0xe0074, 0xe007f]];
+  for (const codes of withSelector) assert.equal(planOf('notify', { text: `注意 ${String.fromCodePoint(...codes)}` }, writer).reason, 'invalid', codes.map((c) => c.toString(16)).join(' '));
   for (const text of ['', ' ', 'あ'.repeat(NOTIFY_MAX + 1), 'a\nb', ...odd, 1, null]) assert.equal(planOf('notify', { text }, writer).reason, 'invalid', JSON.stringify(text));
   assert.deepEqual([50, 120, 640.4, 4000, 9999].map((height) => planOf('resize', { height }, writer).height), [HEIGHT.min, 120, 640, 4000, HEIGHT.max]);
   for (const height of ['600', NaN, null, undefined]) assert.equal(planOf('resize', { height }, writer).reason, 'invalid');

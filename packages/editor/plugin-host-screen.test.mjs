@@ -11,44 +11,70 @@ const STALL = { id: 'stall', label: '出展', title: 'name', fields: [{ name: 'n
 const PING = { ok: true, site: true, siteName: '合成の祭', langs: ['ja'], types: [STALL], account: { role: 'admin' } };
 const SCREEN = screenOf({ ok: true, screens: [{ id: 'stall-map', name: '出展の地図', label: '出展の地図', who: 'admin', types: ['stall'] }] }, 'stall-map', PING.types);
 
-// A document that makes one kind of element, keeping in order what is done to it.
+// A document that makes one kind of element, keeping in order everything done to it: each attribute
+// set or taken away, each property written (the review of #286, 低-A: frame.sandbox = … or frame.srcdoc
+// = … written as a property is in the log too, not kept as a plain value unseen), its address, and its
+// being put in the box. The tests' own fields are read through `t`.
 function page() {
   const log = [];
   const made = [];
   const doc = {
     createElement(tag) {
       const listeners = {};
-      const el = {
-        tag,
-        attrs: {},
-        style: {},
-        removed: false,
-        posted: [],
+      const t = { tag, attrs: {}, style: {}, removed: false, posted: [], src: undefined, fire: (type) => listeners[type]?.() };
+      const methods = {
         setAttribute(name, value) {
           log.push(['attr', name, value]);
-          this.attrs[name] = value;
+          t.attrs[name] = value;
+        },
+        removeAttribute(name) {
+          log.push(['remove-attr', name]);
+          delete t.attrs[name];
+        },
+        toggleAttribute(name) {
+          log.push(['toggle-attr', name]);
         },
         addEventListener(type, f) {
           listeners[type] = f;
         },
-        fire(type) {
-          listeners[type]?.();
-        },
         remove() {
-          this.removed = true;
-        },
-        contentWindow: {
-          postMessage(data, target, ports) {
-            el.posted.push({ data, target, ports });
-          },
+          t.removed = true;
         },
       };
-      Object.defineProperty(el, 'src', { set(v) { log.push(['src', v]); el._src = v; }, get() { return el._src; } });
+      const contentWindow = {
+        postMessage(data, target, ports) {
+          t.posted.push({ data, target, ports });
+        },
+      };
+      const el = new Proxy({}, {
+        get(_, key) {
+          if (key === 't') return t;
+          if (key === 'style') return t.style;
+          if (key === 'contentWindow') return contentWindow;
+          if (Object.hasOwn(methods, key)) return methods[key];
+          if (key === 'src') return t.src;
+          return t[`prop:${String(key)}`];
+        },
+        set(_, key, value) {
+          if (key === 'src') {
+            log.push(['src', value]);
+            t.src = value;
+          } else {
+            log.push(['prop', String(key), value]);
+            t[`prop:${String(key)}`] = value;
+          }
+          return true;
+        },
+        defineProperty(_, key) {
+          log.push(['define', String(key)]);
+          return false;
+        },
+      });
       made.push(el);
       return el;
     },
   };
-  const box = { children: [], append(el) { this.children.push(el); } };
+  const box = { children: [], append(el) { log.push(['append']); this.children.push(el); } };
   return { doc, box, log, made };
 }
 
@@ -76,21 +102,30 @@ function open({ secure = true } = {}) {
   const c = clock();
   const said = [];
   const host = hostScreen(p.box, { screen: SCREEN, ping: PING, notify: () => {}, closed: (w) => said.push(w), fetchIt: async () => ({ json: async () => ({ wge: 1, ok: true }) }), timers: c.timers, doc: p.doc, secure });
-  return { ...p, clock: c, said, host, frame: p.made[0] };
+  // el: the element as the page sees it; frame: what the tests' document kept of it.
+  return { ...p, clock: c, said, host, el: p.made[0], frame: p.made[0]?.t };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 20));
 
-test('the frame\'s attributes: exactly these, all set before its address; the address under the path, no query', () => {
+test('the frame: these attributes exactly, then two plain properties, then its address, then the box; nothing else', () => {
   assert.deepEqual(FRAME_ATTRS, [['sandbox', 'allow-scripts'], ['allow', ''], ['referrerpolicy', 'no-referrer']]);
   assert.ok(Object.isFrozen(FRAME_ATTRS) && FRAME_ATTRS.every((a) => Object.isFrozen(a)));
   const t = open();
   assert.equal(t.made.length, 1);
   assert.equal(t.frame.tag, 'iframe');
   assert.deepEqual(t.frame.attrs, { sandbox: 'allow-scripts', allow: '', referrerpolicy: 'no-referrer' });
-  assert.deepEqual(t.log, [...FRAME_ATTRS.map(([n, v]) => ['attr', n, v]), ['src', 'plugin-ui/stall-map/']]);
-  assert.equal(t.frame.title, 'プラグイン「出展の地図」の画面');
-  assert.deepEqual(t.box.children, [t.frame]);
+  // Everything done to the frame, in order: a property written (sandbox, srcdoc, allow, referrerPolicy,
+  // allowFullscreen …) or an attribute more would be in the log, and this would not hold.
+  assert.deepEqual(t.log, [
+    ...FRAME_ATTRS.map(([n, v]) => ['attr', n, v]),
+    ['prop', 'className', 'plugin-frame'],
+    ['prop', 'title', 'プラグイン「出展の地図」の画面'],
+    ['src', 'plugin-ui/stall-map/'],
+    ['append'],
+  ]);
+  assert.equal(t.frame.style.height, '600px');
+  assert.deepEqual(t.box.children, [t.el]);
   assert.deepEqual(t.said, []);
   t.host.close();
 });
