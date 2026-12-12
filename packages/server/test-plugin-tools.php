@@ -404,6 +404,10 @@ $rd = $rules->root->definitions;
 check($sorted(array_keys(get_object_vars($pp))) === $sorted($const(Plugins::class, 'KEYS')), 'plugin.json\'s names are Plugins::KEYS ($schema among them)');
 check($pp->permissions->items->enum === array_keys(Plugins::RIGHTS), 'the rights are Plugins::RIGHTS');
 check($pd->script->properties->on->enum === $const(Plugins::class, 'SCRIPT_ON'), 'the pages a script goes in are Plugins::SCRIPT_ON');
+// A screen in the admin (plugin-admin-ui.md §2.5): its names, who may open it, the names its label may not take.
+check($sorted(array_keys(get_object_vars($pp->adminUi->properties))) === $sorted($const(Plugins::class, 'ADMIN_UI_KEYS')), 'a screen\'s names are Plugins::ADMIN_UI_KEYS');
+check($pp->adminUi->properties->who->enum === array_keys(Plugins::ADMIN_UI_WHO), 'who may open a screen: Plugins::ADMIN_UI_WHO');
+check($pp->adminUi->properties->label->not->enum === Plugins::SCREEN_NAMES, 'the names a screen\'s label may not take are Plugins::SCREEN_NAMES');
 check($pd->field->properties->type->enum === $const(Data::class, 'TYPES'), 'the kinds of field are Data::TYPES');
 check($sorted(array_keys(get_object_vars($pd->type->properties->card->properties))) === $sorted(array_keys($const(Data::class, 'CARD'))), 'the places of a card are Data::CARD\'s');
 check($pd->type->properties->i18n->propertyNames->enum === array_keys(Site::LANG_NAMES), 'the languages are Site::LANG_NAMES');
@@ -415,6 +419,9 @@ foreach ([
     'types.json types' => [$types->root->properties->types->maxItems, $const(Data::class, 'MAX_TYPES')],
     'scripts' => [$pp->scripts->maxItems, $const(Plugins::class, 'MAX_SCRIPTS')],
     'styles' => [$pp->styles->maxItems, $const(Plugins::class, 'MAX_STYLES')],
+    'a screen\'s label' => [$pp->adminUi->properties->label->maxLength, $const(Plugins::class, 'MAX_LABEL')],
+    'a screen\'s modules' => [$pp->adminUi->properties->scripts->maxItems, $const(Plugins::class, 'ADMIN_UI_MAX_SCRIPTS')],
+    'a screen\'s stylesheets' => [$pp->adminUi->properties->styles->maxItems, $const(Plugins::class, 'ADMIN_UI_MAX_STYLES')],
     'parts' => [$pp->parts->maxItems, Plugins::MAX_PARTS],
     'slots' => [$pd->part->properties->slots->maxItems, $const(Plugins::class, 'MAX_SLOTS')],
     'part label' => [$pd->part->properties->label->maxLength, $const(Plugins::class, 'MAX_PART_LABEL')],
@@ -450,6 +457,7 @@ $names = ['a', 'a1', 'ab-c', 'a-b-c', 'a--b', '-a', 'a-', 'A', 'aB', '1a', '1', 
     str_repeat('a', 15), str_repeat('a', 16), str_repeat('a', 17), str_repeat('a', 31), str_repeat('a', 32), str_repeat('a', 33), str_repeat('a', 64), str_repeat('a', 65),
     'header', 'footer', 'post', 'posts', 'page', 'front', 'header-x', 'footer-1', 'headers', 'footer2', 'page-en', 'page-ja', 'front-en', 'front-ja', 'page-fr', 'pages', 'x-header',
     'x.js', 'x.wge', 'a-b_c.js', '_x.js', 'X.js', 'x.JS', 'a/x.js', str_repeat('a', 64) . '.js', str_repeat('a', 63) . '.js',
+    'x.mjs', 'x.MJS', 'a/x.mjs', '.x.mjs', 'x.mjs.css', 'x.cjs', str_repeat('a', 64) . '.mjs', str_repeat('a', 63) . '.mjs',
     'x.css', 'a-b_c.css', '_x.css', 'X.css', 'x.CSS', 'a/x.css', '../x.css', 'x.css.js', 'x.scss', str_repeat('a', 64) . '.css', str_repeat('a', 63) . '.css', 'x.html', 'a/b.html', 'a/b/c/d.html', 'a/b/c/d/e.html',
     'media.html', 'media/x.html', 'blog/x.html', 'blogs/x.html', 'a//b.html', '/a.html', 'a.html/', 'A.html', 'a-b/c-d.html',
     '1.0.0', '1.0.0-beta+3', '.1', 'v2', 'a b', '1.0 beta', str_repeat('1', 32), str_repeat('1', 33), 'stall', 'stall2', 'stall_2', 'name_2', '_x'];
@@ -460,6 +468,8 @@ $sameNames = [
     'a part\'s file' => [static fn (string $s): bool => preg_match(Plugins::PART_FILE, $s) === 1, '#/definitions/part/properties/file'],
     'a stylesheet\'s file' => [static fn (string $s): bool => preg_match($const(Plugins::class, 'STYLE_FILE'), $s) === 1, '#/properties/styles/items/properties/file'],
     'a display\'s file' => [static fn (string $s): bool => preg_match(Plugins::PART_FILE, $s) === 1, '#/definitions/display/properties/file'],
+    'a screen\'s module' => [static fn (string $s): bool => preg_match(Plugins::ADMIN_UI_SCRIPT, $s) === 1, '#/properties/adminUi/properties/scripts/items'],
+    'a screen\'s stylesheet' => [static fn (string $s): bool => preg_match($const(Plugins::class, 'STYLE_FILE'), $s) === 1, '#/properties/adminUi/properties/styles/items'],
     'a part\'s name' => [static fn (string $s): bool => Site::isUserPart(Site::PART_PREFIX . $s), '#/definitions/partName'],
     'a slot\'s name' => [static fn (string $s): bool => strlen($s) <= SourceFormat::MAX_IDENT && preg_match(SourceFormat::IDENT, $s) === 1, '#/definitions/ident'],
     'a type\'s id' => [static fn (string $s): bool => preg_match($const(Data::class, 'TYPE_ID'), $s) === 1, '#/definitions/typeId'],
@@ -567,6 +577,9 @@ $samples = [
     'scripts and a type' => ['both', '{"version": 1, "id": "both", "name": "両方", "permissions": ["data-types", "viewer-script"], "types": [{ "id": "item", "label": "品", "title": "name", "fields": [{ "name": "name", "label": "名前", "type": "text" }] }], "scripts": [{ "file": "a.js", "on": "collection" }, { "file": "b_2.js", "on": "nav" }]}'],
     // plugins.md §12: styles, alone and with parts.
     'styles alone (plugins.md §12)' => ['cafe', '{"version": 1, "id": "cafe", "name": "喫茶の色", "permissions": ["styles"], "styles": [{ "file": "card.css" }, { "file": "print_2.css" }]}'],
+    // plugin-admin-ui.md §2.5: a screen in the admin, with its types and drafts, for editors too; and one alone.
+    'a screen in the admin' => ['stall-map', '{"version": 1, "id": "stall-map", "name": "出展の地図", "permissions": ["data-types", "admin-ui", "admin-ui-drafts", "admin-ui-publish"], "types": [{ "id": "stall", "label": "出展", "title": "name", "fields": [{ "name": "name", "label": "名前", "type": "text" }] }], "adminUi": { "label": "出展の地図", "who": "publish", "scripts": ["admin.mjs", "map_2.js"], "styles": ["admin.css"], "drafts": true }}'],
+    'a screen alone, for writers too' => ['tally', '{"version": 1, "id": "tally", "name": "集計", "permissions": ["admin-ui", "admin-ui-edit"], "adminUi": { "label": "集計", "who": "edit", "scripts": ["a.mjs"], "styles": [], "drafts": false }}'],
     'styles and a part' => ['cafe-card', '{"version": 1, "id": "cafe-card", "name": "喫茶のカード", "permissions": ["parts", "styles"], "parts": [{ "name": "hello", "label": "あいさつ", "file": "hello.wge" }], "styles": [{ "file": "card.css" }]}'],
 ];
 foreach (array_keys(Plugins::BUNDLED) as $id) {
@@ -806,6 +819,45 @@ foreach ($changes as $change) {
     }
 }
 check($gaps === 21, "the things a schema cannot say are named ({$gaps})");
+// A screen in the admin (plugin-admin-ui.md §2.4, §2.5), changed in one place: each refused by both.
+$screen = $samples['a screen in the admin'][1];
+$screenChanges = [
+    ['two screens', [['adminUi', $o('[{"label": "a", "scripts": ["a.mjs"]}]')]]],
+    ['an unknown name in it', [['adminUi.pages', $o('["top"]')]]],
+    ['no label', [['adminUi.label', '<unset>']]],
+    ['a label of 21', [['adminUi.label', $long(21)]]],
+    ['a label of two lines', [['adminUi.label', "出展\n地図"]]],
+    ['a label that turns the words around', [['adminUi.label', "地図\u{202E}"]]],
+    ['a label of a WGE screen', [['adminUi.label', 'サイト設定']]],
+    ['a who not known', [['adminUi.who', 'everyone']]],
+    ['no modules', [['adminUi.scripts', '<unset>']]],
+    ['no module listed', [['adminUi.scripts', $o('[]')]]],
+    ['six modules', [['adminUi.scripts', $o('["a.mjs", "b.mjs", "c.mjs", "d.mjs", "e.mjs", "f.mjs"]')]]],
+    ['a module in a folder', [['adminUi.scripts', $o('["ui/admin.mjs"]')]]],
+    ['a module twice', [['adminUi.scripts', $o('["a.mjs", "a.mjs"]')]]],
+    ['four stylesheets', [['adminUi.styles', $o('["a.css", "b.css", "c.css", "d.css"]')]]],
+    ['a stylesheet not .css', [['adminUi.styles', $o('["a.scss"]')]]],
+    ['drafts as words', [['adminUi.drafts', 'yes']]],
+    ['drafts without admin-ui-drafts', [['permissions', $o('["data-types", "admin-ui", "admin-ui-publish"]')]]],
+    ['admin-ui-drafts without drafts', [['adminUi.drafts', false]]],
+    ['drafts without types', [['types', '<unset>'], ['permissions', $o('["admin-ui", "admin-ui-drafts", "admin-ui-publish"]')]]],
+    ['who publish without admin-ui-publish', [['permissions', $o('["data-types", "admin-ui", "admin-ui-drafts"]')]]],
+    ['who publish with admin-ui-edit', [['permissions', $o('["data-types", "admin-ui", "admin-ui-drafts", "admin-ui-publish", "admin-ui-edit"]')]]],
+    ['who edit with admin-ui-publish', [['adminUi.who', 'edit']]],
+    ['who admin with admin-ui-publish', [['adminUi.who', 'admin']]],
+    ['no admin-ui', [['permissions', $o('["data-types", "admin-ui-drafts", "admin-ui-publish"]')]]],
+    ['admin-ui without a screen', [['adminUi', '<unset>'], ['permissions', $o('["data-types", "admin-ui"]')]]],
+];
+foreach ($screenChanges as [$what, $steps]) {
+    $m = asObjects($screen);
+    foreach ($steps as [$path, $value]) {
+        $set($m, $path, $value);
+    }
+    $text = json_encode($m, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $server = serverOn('stall-map', $text);
+    check($server !== null, "a screen with {$what} is refused by the server");
+    check(!$plugin->valid(asObjects($text)), "a screen with {$what} is refused by the schema too (the server: " . json_encode($server, JSON_UNESCAPED_UNICODE) . ')');
+}
 // The displays (display-templates.md §2.1, A14 PR 3): a plugin with two, read by the server and taken by the
 // schema; each change from it refused by both, but two of one name, which the server alone refuses.
 $looks = '{"version": 1, "id": "looks", "name": "出展の見せ方", "permissions": ["data-types", "displays"], "types": [{ "id": "stall", "label": "出展", "title": "name", "fields": [{ "name": "name", "label": "名前", "type": "text" }, { "name": "photo_2", "label": "写真", "type": "image" }] }],'

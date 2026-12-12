@@ -65,7 +65,9 @@
 | メソッド | 道 | 要るもの |
 |---|---|---|
 | GET | `/` | だれでも（`/editor/` へ送る） |
-| GET | `/editor/…` | だれでも（エディタのファイル。リポジトリにあるものと同じ。ログイン画面もここ） |
+| GET | `/editor/plugin-ui/{id}/` | `edit`（プラグインの画面の殻。`who` の役割と Fetch Metadata は道の中で見る。2 段階認証が必須で未設定の人は断る。plugin-admin-ui.md §1.3） |
+| GET | `/editor/plugin-ui/…`（殻のほか） | だれでも（プラグインのファイルは署名つきの印で、WGE の 2 つのファイルは Fetch Metadata で。ほかは 404。この道の下の答えは、どれもエディタの見出しではなく道の見出しだけ。plugin-admin-ui.md §1.3・§1.5） |
+| GET | `/editor/…` | だれでも（エディタのファイル。リポジトリにあるものと同じ。ログイン画面もここ。`/editor/plugin-ui/` の下は上の 2 行） |
 | GET | `/source/theme.json` | `edit` |
 | GET | `/source/…`（ほか） | だれでも |
 | GET | `/media/<16 桁>.(jpg\|png\|gif\|webp)` | `edit`（下書きの画像もあるため。SVG と PDF は配らない＝`Front.php` と同じ） |
@@ -85,6 +87,7 @@
 | POST | `/api/pages/{id}/publish`、`/undo-publish`、`/delete`、`/restore` | `publish` |
 | GET | `/api/plugins` | `admin`（plugins.md §5） |
 | POST | `/api/plugins/{id}/enable`、`/disable` | `admin` |
+| GET | `/api/plugin-ui` | `edit`（呼んだ人が開けるプラグインの画面だけ。plugin-admin-ui.md §2.6） |
 | GET・POST | プラグインの zip（GET `/api/plugin-files`、POST `/api/plugin-files/export`・`/check`・`/import`・`/{id}/delete`） | `admin`（2026-12-11。作成した共通パーツのエクスポートと、スクリプトの無いプラグインのインポート・削除。nocode-plugins.md §4.7） |
 | GET | `/api/users` | `admin` |
 | POST | `/api/users` | `admin`（作る） |
