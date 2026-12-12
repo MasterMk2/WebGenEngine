@@ -642,7 +642,8 @@ async function loadSiteParts() {
   // Never while writing: rendering would drop what is being typed. The next render draws them.
   // The panel offers to save a block as a part once the list says it may (propsKey: drawn again).
   propsKey = null;
-  if ((siteParts.header || siteParts.footer || partRows.size > 0 || pageLayout) && !state.editing) render();
+  // The plugins' styles too: the page drawn again with them (plugins.md §12.3).
+  if ((siteParts.header || siteParts.footer || partRows.size > 0 || pageLayout || pluginStyles !== null) && !state.editing) render();
   else if (!state.editing) renderProps();
 }
 
