@@ -1145,7 +1145,15 @@ final class Standalone
             return self::failed('not-external', 409);
         }
         $origin = $this->origins[(int) array_search(strtolower($headers['host'] ?? ''), $this->hosts, true)];
-        $begun = $this->externalLogin->begin($reauth ? 'reauth' : 'login', $origin, $this->base, ExternalLogin::page($input['next'] ?? null), $this->accounts->source(), $reauth ? hash('sha256', (string) $token) : null, $this->deviceOf($headers));
+        // Begun by a link (external-login.md §8.1): the page says so, and it is counted apart.
+        $link = $input['link'] ?? false;
+        if (!is_bool($link) || ($link && $reauth)) {
+            return self::failed('bad-request', 400);
+        }
+        $begun = $this->externalLogin->begin($reauth ? 'reauth' : 'login', $origin, $this->base, ExternalLogin::page($input['next'] ?? null), $this->accounts->source(), $reauth ? hash('sha256', (string) $token) : null, $this->deviceOf($headers), $link);
+        if (($begun['reason'] ?? '') === 'link-limit') {
+            return self::json(429, ['ok' => false, 'reason' => 'link-limit']);
+        }
         if (!$begun['ok']) {
             return $begun['reason'] === 'throttled'
                 ? self::json(429, ['ok' => false, 'reason' => 'throttled', 'message' => '外部のアカウントでのログインが続けて始められたため、しばらく受け付けません。10 分ほど待ってから、もう一度試してください。'])
