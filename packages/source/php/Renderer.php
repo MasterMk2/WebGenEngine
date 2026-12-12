@@ -1160,7 +1160,7 @@ final class Renderer
                 'type' => $v === 'website' || $v === 'article',
                 'alternates' => self::alternatesOk($v),
                 'icon' => is_string($v) && preg_match(self::ICON, $v) === 1,
-                'robots' => $v === 'noindex',
+                'robots' => $v === 'noindex' || $v === 'noindex-follow',
                 'verification' => is_string($v) && preg_match(self::VERIFICATION, $v) === 1,
                 'analytics' => self::googleTagOk($v, self::MEASUREMENT_ID, self::ANALYTICS_SRC),
                 'tagManager' => self::googleTagOk($v, self::CONTAINER_ID, self::TAG_MANAGER_SRC),
@@ -1190,9 +1190,10 @@ final class Renderer
             ...($has('verification') ? [$meta('name', 'google-site-verification', $head['verification'])] : []),
         ];
         $lines = [];
-        // A page not for search engines (a site being prepared, editions.md §5) says so first.
+        // A page not for search engines (a site being prepared, editions.md §5) says so first; one page kept
+        // out of the search results (noindex-follow, wp-import.md §12.9) lets its links be followed.
         if ($has('robots')) {
-            $lines[] = $meta('name', 'robots', 'noindex, nofollow');
+            $lines[] = $meta('name', 'robots', $head['robots'] === 'noindex-follow' ? 'noindex, follow' : 'noindex, nofollow');
         }
         if ($description !== '') {
             $lines[] = $meta('name', 'description', $description);
