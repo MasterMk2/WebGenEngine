@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { blankRule, checkRefs, checkRules, conditionWords, copyable, entryLimitsNote, hourNote, ifWords, notCopyable, opsFor, PRIVACY_NOTE, readRules, reasonWords, ruleId, rulesFile, runOf, testWords } from './rules-core.mjs';
+import { blankRule, checkRefs, checkRules, conditionWords, copyable, entryLimitsNote, hourNote, ifWords, notCopyable, opsFor, pluginRuleRefused, pluginRuleSwitch, pluginRuleTurned, PRIVACY_NOTE, readRules, reasonWords, ruleId, rulesFile, runOf, testWords } from './rules-core.mjs';
 
 const fixture = JSON.parse(readFileSync(new URL('../server/fixtures/rules.json', import.meta.url), 'utf8'));
 
@@ -118,4 +118,18 @@ test('the test says whose a plugin\'s rule is (nocode-plugins.md §5.9)', () => 
   }).map((l) => l.text);
   assert.ok(text.includes('プラグイン「申し込みのルール」のルール「通知」：条件に合います。'));
   assert.ok(text.some((t) => t.startsWith('メール：プラグイン「申し込みのルール」のルール「通知」の通知。')));
+});
+
+test('a plugin\'s rule turned off or on one by one (A9): the switch, what is said after, why it did not go', () => {
+  const rule = { label: '通知', plugin: { id: 'notes', name: '申し込みのルール' }, ruleId: 'tell' };
+  assert.deepEqual(pluginRuleSwitch({ ...rule, enabled: true, pluginEnabled: true, off: false }), { switch: true, on: true, words: '有効' });
+  assert.deepEqual(pluginRuleSwitch({ ...rule, enabled: false, pluginEnabled: true, off: true }), { switch: true, on: false, words: '無効' });
+  // One the plugin turned off has no switch: turning it on here would not make it run.
+  assert.deepEqual(pluginRuleSwitch({ ...rule, enabled: false, pluginEnabled: false, off: false }), { switch: false, words: '無効（プラグインで設定）' });
+  assert.deepEqual(pluginRuleSwitch({ ...rule, enabled: false, pluginEnabled: false, off: true }), { switch: false, words: '無効（プラグインで設定）' });
+  assert.equal(pluginRuleTurned(rule, false), 'プラグイン「申し込みのルール」のルール「通知」を無効にしました。');
+  assert.equal(pluginRuleTurned(rule, true), 'プラグイン「申し込みのルール」のルール「通知」を有効にしました。');
+  assert.match(pluginRuleRefused({ reason: 'plugin-rules-changed' }), /再読み込みしてから操作してください。$/);
+  assert.match(pluginRuleRefused({ reason: 'not-found' }), /有効なプラグインのルールにありません/);
+  assert.match(pluginRuleRefused({ reason: 'storage' }), /変更できませんでした/);
 });

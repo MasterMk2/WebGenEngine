@@ -1291,6 +1291,14 @@ $tDb = $tNotices = $tForms = $tApi = $tSa = null;
 [$s5] = $rReq('GET', '/api/rules');
 [$s6] = $rReq('GET', '/api/rules/test', null, 'admin');
 check([$s1, $s2, $s3, $s4, $s5, $s6] === [403, 403, 403, 403, 401, 403] && $b1['need'] === 'admin', 'the rules are admins\' only: editors 403, writers 403, nobody 401, no GET of the test');
+// A plugin's rule turned off or back on (A9): the admins' too; here, without plugins, none to turn (404).
+$a9Body = ['plugin' => 'notes', 'rule' => 'tell', 'enabled' => false, 'expectedHash' => str_repeat('0', 64)];
+[$s1] = $rReq('POST', '/api/rules/plugin', $a9Body, 'editor');
+[$s2] = $rReq('POST', '/api/rules/plugin', $a9Body, 'writer');
+[$s3] = $rReq('POST', '/api/rules/plugin', $a9Body);
+[$s4] = $rReq('GET', '/api/rules/plugin', null, 'admin');
+[$s5] = $rReq('POST', '/api/rules/plugin', $a9Body, 'admin');
+check([$s1, $s2, $s3, $s4, $s5] === [403, 403, 401, 403, 404], 'a plugin\'s rule is turned off by admins only: editors and writers 403, nobody 401, no GET; an admin, without plugins, 404: ' . json_encode([$s1, $s2, $s3, $s4, $s5]));
 [$status, $body] = $rReq('GET', '/api/rules', null, 'admin');
 $formShown = $body['forms'][0] ?? [];
 check($status === 200 && $body['rules'] === null && $body['hash'] === null && $body['problems'] === [] && ($formShown['name'] ?? null) === 'apply' && array_column($formShown['fields'] ?? [], 'type', 'name') === ['name' => 'text', 'email' => 'email', 'tel' => 'tel', 'kind' => 'select', 'message' => 'textarea', 'agree' => 'checkbox', 'contact' => 'text'], 'an admin sees no rules yet, and the forms published with their fields');
@@ -1864,6 +1872,77 @@ check($status === 200 && array_keys($psTested) === ['tell', 'notes:tell', 'notes
     && ($psTested['notes:keep']['actions'][0]['reason'] ?? null) === 'copy-private:email' && ($psTested['notes:link']['actions'][0]['reason'] ?? null) === 'item-kind:link' && ($tested['mail']['rule'] ?? null) === 'サイトの通知', 'the test: the site\'s rules, then the plugin\'s, each marked, refused as they would be; the site\'s notice is the one: ' . json_encode($tested['rules'] ?? $tested, JSON_UNESCAPED_UNICODE));
 check([count($outbox), count(($ps->runs)()), count(($ps->drafts)())] === $psWas, 'and nothing was sent, recorded or made');
 unlink($ps->dir . '/rules.json');
+
+// A9: an admin turns a plugin's rule off one by one, on the rules' screen (POST /api/rules/plugin, against the
+// pluginHash read): it runs no more (no e-mail, no draft, nothing recorded), the test says so, and it runs
+// again once turned back on. One the plugin turned off stays off. Refused: a hash not now's, a rule no plugin
+// that is on has, a body not of the form.
+($ps->put)('plugins', 'notes', ['rules' => [$psIdle, $psTell, $psKeep]] + $psNotes);
+$psRead = static fn (): array => $ps->rules->manage('GET', '/api/rules', '', $ps->forms->publishedForms())[1];
+$psTurn = static fn (array $body): array => $ps->rules->manage('POST', '/api/rules/plugin', json_encode($body), $ps->forms->publishedForms());
+$a9Read = $psRead();
+$a9Listed = array_column($a9Read['pluginRules'] ?? [], null, 'ruleId');
+check(is_string($a9Read['pluginHash'] ?? null) && ($a9Listed['tell']['enabled'] ?? null) === true && ($a9Listed['tell']['off'] ?? null) === false && ($a9Listed['tell']['pluginEnabled'] ?? null) === true
+    && ($a9Listed['idle']['enabled'] ?? null) === false && ($a9Listed['idle']['pluginEnabled'] ?? null) === false && ($a9Listed['idle']['off'] ?? null) === false, 'the screen says of each plugin\'s rule whether it runs, whether an admin turned it off, what the plugin says, and the hash to turn one against: ' . json_encode($a9Listed, JSON_UNESCAPED_UNICODE));
+[$status, $reply] = $psTurn(['plugin' => 'notes', 'rule' => 'tell', 'enabled' => false, 'expectedHash' => $a9Read['pluginHash']]);
+$a9After = array_column($reply['pluginRules'] ?? [], null, 'ruleId');
+check($status === 200 && ($a9After['tell']['enabled'] ?? null) === false && ($a9After['tell']['off'] ?? null) === true && ($a9After['tell']['pluginEnabled'] ?? null) === true && isset($reply['forms']) && ($reply['pluginHash'] ?? null) !== $a9Read['pluginHash'],
+    'turned off: said as GET says it, the rule off by an admin, a new hash: ' . json_encode([$status, $a9After['tell'] ?? $reply], JSON_UNESCAPED_UNICODE));
+$clock += 600_001;
+$before = count($outbox);
+$draftsBefore = count(($ps->drafts)());
+($ps->send)($applicant);
+check(count($outbox) === $before + 1 && $decodeWords(($outbox[$before] ?? $none)['subject']) === '【合成の祭】お問い合わせが届きました' && $psRan($ps) === ['notes:keep entry ok'] && count(($ps->drafts)()) === $draftsBefore + 1,
+    'a message: the rule turned off sends nothing (the built-in notice goes), is not recorded; the other makes its draft: ' . json_encode($psRan($ps)));
+[, $tested] = $ps->rules->manage('POST', '/api/rules/test', json_encode(['form' => 'apply', 'values' => ['name' => 'テストの店']]), $ps->forms->publishedForms());
+$a9Tested = array_column($tested['rules'] ?? [], null, 'id');
+check(($a9Tested['notes:tell']['enabled'] ?? null) === false && ($a9Tested['notes:tell']['actions'][0]['state'] ?? null) === 'none' && ($tested['mail']['by'] ?? null) === 'built-in', 'the test says it does not run, the built-in notice goes: ' . json_encode($a9Tested['notes:tell'] ?? $tested, JSON_UNESCAPED_UNICODE));
+// Turned off after a message's rules were chosen, before they run (afterKept, once the visitor is answered): not run.
+check($psTurn(['plugin' => 'notes', 'rule' => 'tell', 'enabled' => true, 'expectedHash' => $psRead()['pluginHash']])[0] === 200, 'turned back on');
+$a9Chosen = $ps->rules->for('apply');
+check(in_array('notes:tell', array_column($a9Chosen, 'id'), true), 'chosen for a message while on');
+check($psTurn(['plugin' => 'notes', 'rule' => 'tell', 'enabled' => false, 'expectedHash' => $psRead()['pluginHash']])[0] === 200, 'turned off again before they run');
+$a9Last = (int) $ps->db->query('SELECT MAX(id) FROM rule_runs')->fetchColumn();
+$ps->rules->afterKept(($ps->newest)(), [['name' => 'name', 'label' => 'お名前', 'type' => 'text', 'value' => '合成 次郎'], ['name' => 'message', 'label' => 'ご用件', 'type' => 'longtext', 'value' => '二度目']], $a9Chosen);
+$a9Ran = $ps->db->query('SELECT rule || \' \' || action || \' \' || state FROM rule_runs WHERE id > ' . $a9Last . ' ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
+check($a9Ran === ['notes:keep entry ok'], 'a rule turned off after it was chosen, before it runs, does not run (read again just before): ' . json_encode($a9Ran));
+// Refused.
+$a9Hash = $psRead()['pluginHash'];
+[$status, $reply] = $psTurn(['plugin' => 'notes', 'rule' => 'tell', 'enabled' => true, 'expectedHash' => $a9Read['pluginHash']]);
+check($status === 409 && ($reply['reason'] ?? null) === 'plugin-rules-changed' && str_contains($reply['message'] ?? '', '再読み込み'), 'a hash not now\'s: 409, nothing changed: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+[$status] = $psTurn(['plugin' => 'notes', 'rule' => 'nothing', 'enabled' => false, 'expectedHash' => $a9Hash]);
+[$status2] = $psTurn(['plugin' => 'other', 'rule' => 'tell', 'enabled' => false, 'expectedHash' => $a9Hash]);
+check($status === 404 && $status2 === 404 && $ps->plugins->ruleOffs() === ['notes' => ['tell' => $ps->plugins->ruleOffs()['notes']['tell'] ?? 0]], 'a rule no plugin that is on has: 404, nothing kept of it: ' . json_encode($ps->plugins->ruleOffs()));
+$a9Bad = [];
+foreach ([
+    ['plugin' => 'notes', 'rule' => 'tell', 'enabled' => false],
+    ['plugin' => 'notes', 'rule' => 'tell', 'enabled' => 'no', 'expectedHash' => $a9Hash],
+    ['plugin' => 'notes', 'rule' => 'tell', 'enabled' => 0, 'expectedHash' => $a9Hash],
+    ['plugin' => 'Notes', 'rule' => 'tell', 'enabled' => false, 'expectedHash' => $a9Hash],
+    ['plugin' => '../notes', 'rule' => 'tell', 'enabled' => false, 'expectedHash' => $a9Hash],
+    ['plugin' => 'notes', 'rule' => 'notes:tell', 'enabled' => false, 'expectedHash' => $a9Hash],
+    ['plugin' => 'notes', 'rule' => 'tell', 'enabled' => false, 'expectedHash' => 'abc'],
+    ['plugin' => 'notes', 'rule' => 'tell', 'enabled' => false, 'expectedHash' => $a9Hash, 'as' => 'admin'],
+    ['notes', 'tell', false, $a9Hash],
+] as $body) {
+    [$status] = $psTurn($body);
+    if ($status !== 400) {
+        $a9Bad[] = json_encode($body) . " {$status}";
+    }
+}
+check($a9Bad === [], 'a body not of the form: 400: ' . implode(', ', $a9Bad));
+// One the plugin turned off: turned "on" here, it still does not run (an admin only takes back an admin's).
+[$status, $reply] = $psTurn(['plugin' => 'notes', 'rule' => 'idle', 'enabled' => true, 'expectedHash' => $a9Hash]);
+$a9Idle = array_column($reply['pluginRules'] ?? [], null, 'ruleId')['idle'] ?? [];
+check($status === 200 && ($a9Idle['enabled'] ?? null) === false && ($a9Idle['pluginEnabled'] ?? null) === false && ($a9Idle['off'] ?? null) === false, 'a rule the plugin turned off stays off when turned on here: ' . json_encode($a9Idle, JSON_UNESCAPED_UNICODE));
+// Turned back on: it runs again, its notice saying where it is turned off.
+check($psTurn(['plugin' => 'notes', 'rule' => 'tell', 'enabled' => true, 'expectedHash' => $psRead()['pluginHash']])[0] === 200 && $ps->plugins->ruleOffs() === [], 'turned back on: nothing kept as off');
+$clock += 600_001;
+$before = count($outbox);
+($ps->send)($applicant);
+$mail = $outbox[$before] ?? $none;
+check($decodeWords($mail['subject']) === '【合成の祭】プラグインの通知' && $psRan($ps) === ['notes:keep entry ok', 'notes:tell notify ok'] && str_contains($mail['body'], '「フォームのルール」の画面でこのルールを無効にするか'),
+    'and runs again: its notice, its draft; the notice says it may be turned off on the rules\' screen: ' . json_encode($psRan($ps)) . $mail['body']);
 
 // A new version asking for other rights waits for an admin: none of its rules run meanwhile.
 ($ps->put)('plugins', 'notes', ['permissions' => ['rule-mail'], 'rules' => [$psTell]] + $psNotes);

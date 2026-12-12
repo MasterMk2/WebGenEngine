@@ -54,8 +54,9 @@ final class SiteSource
         'second_factors' => 'left',
         'recovery_codes' => 'left',
         'operator_files' => 'left',
-        // What admins approved, what the server did.
+        // What admins approved (the plugins' rules they turned off too), what the server did.
         'plugin_state' => 'left',
+        'plugin_rule_offs' => 'left',
         'svc_nonces' => 'left',
         'cron_runs' => 'left',
         // What the site's forms took, and who is told of them by e-mail (someone's personal data).

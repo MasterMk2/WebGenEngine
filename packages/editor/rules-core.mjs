@@ -399,6 +399,28 @@ export function reasonWords(reason) {
 }
 
 /**
+ * What the list shows of a plugin's rule's switch (nocode-plugins.md §5.9, A9): one the plugin turned off
+ * has none (an admin only takes back an admin's; it is said so); the others a switch "有効", on unless an
+ * admin turned it off here.
+ */
+export function pluginRuleSwitch(rule) {
+  if (rule?.pluginEnabled === false) return { switch: false, words: '無効（プラグインで設定）' };
+  return { switch: true, on: rule?.off !== true, words: rule?.off === true ? '無効' : '有効' };
+}
+
+/** What the list says once a plugin's rule was turned on or off here. */
+export function pluginRuleTurned(rule, on) {
+  return `プラグイン「${rule?.plugin?.name ?? ''}」のルール「${rule?.label ?? ''}」を${on ? '有効' : '無効'}にしました。`;
+}
+
+/** Why turning a plugin's rule did not go, in words (the answer of POST /api/rules/plugin). */
+export function pluginRuleRefused(res) {
+  if (res?.reason === 'plugin-rules-changed') return 'プラグインのルールが変わりました（ほかの人の操作か、プラグインの更新・有効化）。再読み込みしてから操作してください。';
+  if (res?.reason === 'not-found') return 'このルールは、有効なプラグインのルールにありません。再読み込みしてください。';
+  return 'プラグインのルールを変更できませんでした。しばらくしてから操作してください。';
+}
+
+/**
  * A rule's runs in GET /api/rules' `runs` (by the rules' ids), or null: only its own (a rule named
  * "constructor" never finds what an object has from its prototype).
  */

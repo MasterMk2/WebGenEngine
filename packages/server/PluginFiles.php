@@ -710,6 +710,8 @@ final class PluginFiles
         }
         if (!$plan['update']) {
             $this->plugins->forget($plan['id']);
+            // A plugin added anew starts as new: none of its rules turned off (nocode-plugins.md §5.9, A9).
+            $this->plugins->forgetRuleOffs($plan['id']);
         }
         // The approvals of those that would come on by themselves, or stay approved in a clash (plan()).
         foreach ($plan['forget'] as $one) {
@@ -750,6 +752,7 @@ final class PluginFiles
             }
             self::removeTree($old);
             $this->plugins->forget($id);
+            $this->plugins->forgetRuleOffs($id);
             $this->plugins->reread();
             return [200, ['ok' => true, 'deleted' => $id, 'plugins' => $this->api->pluginList()]];
         });

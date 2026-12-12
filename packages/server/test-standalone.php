@@ -2080,6 +2080,27 @@ check($status === 422 && ($reply['reason'] ?? null) === 'invalid' && ($reply['pr
 check($status === 409 && ($reply['reason'] ?? null) === 'too-many' && ($reply['what'] ?? null) === 'rules' && ($reply['limit'] ?? null) === 3, 'past the rules that may be added from the screen: refused: ' . json_encode([$status, $reply], JSON_UNESCAPED_UNICODE));
 [$status] = $rl['req']('POST', '/api/plugin-files/check', ['zip' => $pzRuled([$pzTell, $pzKeep, $pzElse], ['rule-mail', 'rule-entries'], '1.2.0')]);
 check($status === 200, 'an update of the one with three is not counted against itself');
+// A9: a plugin's rule turned off one by one (nocode-plugins.md §5.9). The way is the admins' (the rules'
+// screen's): an editor is refused at the gate; here, without forms, there are no rules to turn (404).
+[$status] = $rl['req']('POST', '/api/rules/plugin', ['plugin' => 'rules', 'rule' => 'tell', 'enabled' => false, 'expectedHash' => str_repeat('0', 64)], 'editor');
+[$status2] = $rl['req']('POST', '/api/rules/plugin', ['plugin' => 'rules', 'rule' => 'tell', 'enabled' => false, 'expectedHash' => str_repeat('0', 64)]);
+check($status === 403 && $status2 === 404, 'turning a plugin\'s rule off is the admins\' (an editor: 403), with the rules (none here: 404): ' . json_encode([$status, $status2]));
+// What is turned off stays through an update and the plugin turned off and on; deleted, or added anew, forgotten.
+$rl['plugins']->setRuleOff('rules', 'tell', true, 1_765_500_000_000);
+$rl['plugins']->setRuleOff('fresh', 'tell', true, 1_765_500_000_000);
+[, $checked] = $rl['req']('POST', '/api/plugin-files/check', ['zip' => $pzRuled([$pzTell, $pzKeep], ['rule-mail', 'rule-entries'], '1.3.0')]);
+[$status] = $rl['req']('POST', '/api/plugin-files/import', ['zip' => $pzRuled([$pzTell, $pzKeep], ['rule-mail', 'rule-entries'], '1.3.0'), 'plan' => $checked['plan'] ?? '']);
+$pzOffs = $rl['plugins']->ruleOffs();
+check($status === 200 && isset($pzOffs['rules']['tell']), 'an update keeps its rule turned off: ' . json_encode($pzOffs));
+$rl['req']('POST', '/api/plugins/rules/disable', []);
+$rl['req']('POST', '/api/plugins/rules/enable', ['permissions' => ['rule-mail', 'rule-entries']]);
+check(isset($rl['plugins']->ruleOffs()['rules']['tell']), 'and so does turning the plugin off and on (its approval is taken and given again)');
+[$status] = $rl['req']('POST', '/api/plugins/rules/disable', []);
+[$status2] = $rl['req']('POST', '/api/plugin-files/rules/delete', []);
+check($status === 200 && $status2 === 200 && !isset($rl['plugins']->ruleOffs()['rules']), 'deleted from the screen: what was turned off of it is forgotten, as its approval: ' . json_encode([$status, $status2, $rl['plugins']->ruleOffs()]));
+[, $checked] = $rl['req']('POST', '/api/plugin-files/check', ['zip' => $pzRuled([$pzTell], ['rule-mail'], '1.0.0', 'fresh')]);
+[$status] = $rl['req']('POST', '/api/plugin-files/import', ['zip' => $pzRuled([$pzTell], ['rule-mail'], '1.0.0', 'fresh'), 'plan' => $checked['plan'] ?? '']);
+check($status === 200 && $rl['plugins']->ruleOffs() === [], 'added anew: none of its rules turned off (one of its id turned off before is forgotten): ' . json_encode([$status, $rl['plugins']->ruleOffs()]));
 // Where the site takes no forms, the check says the rules do not run here.
 [, $checked] = $b['req']('POST', '/api/plugin-files/check', ['zip' => $pzV1]);
 check(($checked['ruleNotes'] ?? null) === ['このサイトでは公開サイトのフォームを受け付けていないため、ルールは実行されません。'], 'a site that takes no forms says its rules do not run: ' . json_encode($checked['ruleNotes'] ?? $checked, JSON_UNESCAPED_UNICODE));
@@ -2096,11 +2117,14 @@ $rm['db']->exec("INSERT OR REPLACE INTO plugin_state (id, permissions, approved_
 $rm2 = $pzSite('rm', null, $rm['db'], [], static fn (): array => $pzForms);
 check(($rmStateOf($rm2)['rb'] ?? null) === 'clash' && !in_array('rb', array_column($rm2['plugins']->resolve()['rules'], 'plugin'), true), 'rb approved and left off by ta\'s tick runs none of its rules');
 $pzFreeTick = $pzBuild('ta', ['name' => '種類だけ', 'pluginVersion' => '2', 'permissions' => ['data-types'], 'types' => [array_merge($pzStall, ['id' => 'tock', 'label' => '別の時刻'])]], []);
+// (A9: rb's rule turned off by an admin before: its approval taken by another's update is not its own deletion.)
+$rm2['plugins']->setRuleOff('rb', 'tell', true, 1_765_500_000_000);
 [, $checked] = $rm2['req']('POST', '/api/plugin-files/check', ['zip' => $pzFreeTick]);
 [$status] = $rm2['req']('POST', '/api/plugin-files/import', ['zip' => $pzFreeTick, 'plan' => $checked['plan'] ?? '']);
 $rm3 = $pzSite('rm', null, $rm['db'], [], static fn (): array => $pzForms);
 check(array_column($checked['offToo'] ?? [], 'id') === ['rb'] && $status === 200 && ($rmStateOf($rm3)['rb'] ?? null) === 'off' && $rm3['plugins']->approvedFor('rb') === null && !in_array('rb', array_column($rm3['plugins']->resolve()['rules'], 'plugin'), true),
     'ta freeing tick says rb is turned off, and rb stays off, its rules not run: ' . json_encode([$checked['offToo'] ?? $checked, $status, $rmStateOf($rm3)], JSON_UNESCAPED_UNICODE));
+check(isset($rm3['plugins']->ruleOffs()['rb']['tell']), 'A9: rb\'s rule turned off stays so when another\'s update takes rb\'s approval');
 
 // Any number of "/" and "\" before a host, as a browser reads them, in the attributes and in Html: said.
 [$status, $pzP] = $pzOuter('hidden', "  <Image src=\"https://shown.example/a.gif\" alt=\"\" />\n  <Image src=\"///hidden-one.example/a.gif\" alt=\"\" />\n  <Image src=\"//\\hidden-two.example/a.gif\" alt=\"\" />\n"
