@@ -99,7 +99,10 @@ final class Accounts
         )');
         $db->exec('CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user)');
         // Sign-ins being checked or failed, by the name typed (whether or not it is someone's) and
-        // where they came from (sourceOf(); '' not known). Kept for the window only.
+        // where they came from (sourceOf(); '' not known), those past the window cleared at the next
+        // attempt. The source has no index: on MySQL one would make it VARCHAR without its default
+        // (MysqlSql::indexStatements), and an older version, put back, writes rows without it; the
+        // rows are those of one window only.
         $db->exec("CREATE TABLE IF NOT EXISTS login_attempts (
             id INTEGER PRIMARY KEY,
             name TEXT NOT NULL,
@@ -110,7 +113,6 @@ final class Accounts
             $db->exec("ALTER TABLE login_attempts ADD COLUMN source TEXT NOT NULL DEFAULT ''");
         }
         $db->exec('CREATE INDEX IF NOT EXISTS login_attempts_name ON login_attempts (name, at)');
-        $db->exec('CREATE INDEX IF NOT EXISTS login_attempts_source ON login_attempts (source, at)');
         // The second step (§10). One row per person who set it up or is setting it up: "secret" is
         // the one in use (null until a code from the app confirms one), "pending" the one being set
         // up. "last_step" is the time step of the last code taken: that code and older ones are not
