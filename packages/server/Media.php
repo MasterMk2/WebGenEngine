@@ -253,6 +253,18 @@ final class Media
                 $add((string) $r[1], (string) $r[0], 'scheduled');
             }
         }
+        // A blog post's featured picture (blog.md §15): its post's, as the post is now (published or a
+        // draft; it is kept apart from the versions), so never taken away while it is set.
+        if ($this->tableExists('page_meta')) {
+            try {
+                $q = $this->db->query("SELECT m.id, m.featured, p.published FROM page_meta m JOIN pages p ON p.id = m.id WHERE m.featured <> ''");
+                while (($r = $q->fetch(PDO::FETCH_NUM)) !== false) {
+                    $add((string) $r[1], (string) $r[0], $r[2] !== null ? 'published' : 'draft');
+                }
+            } catch (\PDOException) {
+                // A database from before the column (opened elsewhere than PageStore::openDatabase): none set.
+            }
+        }
         // A plugin's part that is on uses its pictures wherever pages place it, and from the plugin's
         // folder: never taken away while it is on (the pages written with it would lose them).
         foreach ($this->others === null ? [] : ($this->others)() as $file => $owners) {
