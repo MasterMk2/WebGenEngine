@@ -173,7 +173,9 @@ function mountImporter(readOnly) {
   // The values a classic theme's import handed over (classic-handoff-core.mjs), read apart: without
   // that file (a front that passes the files on one by one) the part is there as before, without them.
   const handoff = import('./classic-handoff-core.mjs').catch(() => null);
-  Promise.all([import('./theme-import.mjs'), handoff]).then(([{ mountImport }, hand]) => {
+  // A block theme's theme.json and site editor's styles handed over (theme-import.md §13), read apart the same way.
+  const blockHand = import('./wp-global-styles-core.mjs').catch(() => null);
+  Promise.all([import('./theme-import.mjs'), handoff, blockHand]).then(([{ mountImport }, hand, block]) => {
     // A classic theme's values handed from 「WordPress からインポート」 (classic-theme-import.md §2.7), within the hour.
     let handed = null;
     try {
@@ -181,14 +183,35 @@ function mountImporter(readOnly) {
     } catch {
       handed = null;
     }
+    let handedBlock = null;
+    try {
+      handedBlock = readOnly || block === null ? null : block.handedBlock(sessionStorage.getItem(block.BLOCK_HAND_KEY), Date.now());
+    } catch {
+      handedBlock = null;
+    }
+    // Both: the newer is shown (the other is of an import before it); both are let go once it is in the draft.
+    if (handed !== null && handedBlock !== null) {
+      if (handedBlock.at >= handed.at) handed = null;
+      else handedBlock = null;
+    }
+    // Read as chosen files are; never in the way of the part itself.
+    let readBlock = null;
+    try {
+      readBlock = handedBlock === null ? null : block.readHandedBlock(handedBlock);
+    } catch {
+      readBlock = null;
+    }
     importer = mountImport({
       handed,
       applyHanded: hand?.applyHanded ?? null,
+      handedBlock: readBlock,
       letGo: () => {
-        try {
-          sessionStorage.removeItem(hand.HAND_KEY);
-        } catch {
-          // Nothing kept to let go.
+        for (const key of [hand?.HAND_KEY, block?.BLOCK_HAND_KEY]) {
+          try {
+            if (key) sessionStorage.removeItem(key);
+          } catch {
+            // Nothing kept to let go.
+          }
         }
       },
       host: $('import-body'),
@@ -203,7 +226,7 @@ function mountImporter(readOnly) {
       fieldWords: (k) => fields.find((f) => f.key === k)?.label ?? k,
     });
     $('import').hidden = false;
-    if (handed !== null) $('import').open = true;
+    if (handed !== null || readBlock !== null) $('import').open = true;
     importer.update(draft, { sending });
   }, () => {});
 }

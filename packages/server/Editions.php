@@ -820,7 +820,8 @@ final class Editions
                 self::removeTree($dir);
             }
             error_log('wge: cannot make the edition ' . $id . ': ' . $e->getMessage());
-            return [500, ['ok' => false, 'reason' => 'storage'] + ($plan !== null ? ['message' => '作成できませんでした。何も変更していません: ' . $e->getMessage()] : [])];
+            // The answer says a database server's error by its number alone (Db::errorShown); the log has it whole.
+            return [500, ['ok' => false, 'reason' => 'storage'] + ($plan !== null ? ['message' => '作成できませんでした。何も変更していません: ' . Db::errorShown($e)] : [])];
         }
         $row = $this->find($id);
         if (!is_dir($site)) {

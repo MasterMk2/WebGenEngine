@@ -34,6 +34,8 @@ require __DIR__ . '/Security.php';
 // Security counts the second step as the gate does (Passkeys::needsMoreThanPassword).
 require __DIR__ . '/Passkeys.php';
 require __DIR__ . '/Zip.php';
+// A database's error read as the layer reads it (Updates::serverWouldNot, the history's words).
+require __DIR__ . '/MysqlDb.php';
 require $mutant[0] ?? __DIR__ . '/Updates.php';
 
 use WebGenEngine\Server\Accounts;
@@ -1605,6 +1607,20 @@ check(Updates::NOT_PREPARED === 'wge: self-check not prepared: ' && Updates::NOT
 $serverOwn = ['SQLSTATE[HY000] [1040] Too many connections', 'SQLSTATE[HY000] [2002] Connection refused', 'SQLSTATE[HY000]: General error: 2006 MySQL server has gone away', 'SQLSTATE[HY000]: General error: 1114 The table \'wgck0123abcd_pages\' is full', 'SQLSTATE[HY000]: General error: 1205 Lock wait timeout exceeded; try restarting transaction', 'SQLSTATE[HY000]: General error: 13 database or disk is full'];
 $versionOwn = ['SQLSTATE[42000]: Syntax error or access violation: 1064 You have an error in your SQL syntax', 'SQLSTATE[HY000]: General error: 1 no such table: pages', 'SQLSTATE[42S22]: Column not found: 1054 Unknown column', 'nothing put in; tables this version does not know: x', 'SQLSTATE[HY000]: General error: 11 database disk image is malformed'];
 check(array_filter($serverOwn, static fn (string $w): bool => !Updates::serverWouldNot($w)) === [] && array_filter($versionOwn, Updates::serverWouldNot(...)) === [], 'the server\'s own conditions (connections, not reached, full, a lock) make a check not prepared; what a version runs into fails it');
+// The number read one way (MysqlDb::errorNumberIn), not a pattern of Updates' own (mysql.md §6.3).
+$updatesSource = (string) file_get_contents(__DIR__ . '/Updates.php');
+check(!str_contains($updatesSource, '(?:\[|error: )') && str_contains($updatesSource, 'MysqlDb::errorNumberIn('), 'serverWouldNot reads the error\'s number as the layer does (MysqlDb::errorNumberIn)');
+// What a version's check says goes into the history: a server's error by its number alone, never
+// its words (they name the user and the host; the review of the layer, low 6).
+[$s21, $zip21] = repack($fx, '0.1.21', static function (array $files): array {
+    $files['program/packages/server/standalone-entry.php'] = str_replace("if (\$check !== null) {\n", "if (\$check !== null) {\n    fwrite(STDERR, \"PHP Warning:  PDO::__construct(): php_network_getaddresses: getaddrinfo for db.example.com failed: Name or service not known in /srv/site/MysqlDb.php on line 9\\n\");\n    fwrite(STDERR, \"PHP Fatal error:  Uncaught PDOException: SQLSTATE[42000]: Syntax error or access violation: 1142 SELECT command denied to user 'wge_user'@'db.example.com' for table 'wge_pages'\\n\");\n    exit(1);\n", $files['program/packages/server/standalone-entry.php']);
+    return $files;
+});
+[, $home, $public, $data] = freshKit($fx, 'words');
+publish($fx, $s21, Updates::packageName('0.1.21'), $zip21);
+entry($public, ['--update']);
+$historyText = json_encode(stateOf($data)['history'] ?? []);
+check(str_contains($historyText, 'self-check') && str_contains($historyText, 'error 1142') && !str_contains($historyText, 'wge_user') && !str_contains($historyText, 'db.example.com'), 'a version\'s check that ran into a server\'s error: its number in the history, never the user nor the host: ' . $historyText);
 
 // ------------------------------------------------- part 11: the main checks, each taken out (mutants)
 

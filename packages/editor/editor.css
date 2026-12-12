@@ -702,6 +702,13 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .post-scheduled.failed { color: var(--danger); }
 .ops-banner { margin: 0; padding: 8px 12px; border-radius: 6px; background: #fff4e5; color: var(--warn); font-weight: 600; }
 .ops-banner a { color: var(--accent); }
+/* The published pages their parts do not go into as written (nocode-plugins.md §2.5): above the lists, as the cron's banner. */
+.part-problems { margin: 0 0 16px; padding: 8px 12px; border-radius: 6px; background: #fff4e5; color: var(--warn); }
+.part-problems[hidden] { display: none; }
+.part-problems-head { margin: 0 0 4px; font-weight: 600; }
+.part-problems ul { margin: 0; padding-left: 1.2em; }
+.part-problems li { margin: 2px 0; }
+.part-problems a { color: var(--accent); }
 .ops-section { display: grid; gap: 8px; justify-items: start; }
 .ops-section[hidden] { display: none; }
 .ops-section .post-list, .ops-section .ops-command-box { justify-self: stretch; }

@@ -10,6 +10,8 @@
  *     of its own; noindex from its robots; a canonical address only when http(s); those not read
  *     counted; written in batches. The REST API's answers are made up here: no plugin's files, and not
  *     checked against All in One SEO itself.
+ *   - Both SEO plugins' data written in batches read by id (after the last one written): a post
+ *     restored or deleted between two requests neither repeats nor leaves one out (the review of #207).
  *
  * Run with PHP 7.4 and 8.3: php test-plugin-data.php. Not run by run-wp.sh.
  *
@@ -114,10 +116,36 @@ function get_post_type( $id ) {
 function get_posts( $args ) {
 	return array_slice( $GLOBALS['wge_test']['ids'], $args['offset'], $args['posts_per_page'] );
 }
-// The job and WGE_Exporter::json, as the plugin uses them here.
+// The posts' ids as the database gives them (SELECT ID … WHERE ID > %d ORDER BY ID LIMIT %d).
+class WGE_Test_Db {
+	public $posts = 'wp_posts';
+	public $asked = array();
+	public function prepare( $query, ...$args ) {
+		return vsprintf( str_replace( '%d', '%d', $query ), array_map( 'intval', $args ) );
+	}
+	public function get_col( $query ) {
+		$this->asked[] = $query;
+		if ( ! preg_match( '/ AND ID > (\d+) ORDER BY ID ASC LIMIT (\d+)$/', $query, $m ) ) {
+			return array();
+		}
+		$ids = array_values( array_filter( $GLOBALS['wge_test']['ids'], static fn ( $id ) => $id > (int) $m[1] ) );
+		sort( $ids );
+		return array_map( 'strval', array_slice( $ids, 0, (int) $m[2] ) );
+	}
+}
+$GLOBALS['wpdb'] = new WGE_Test_Db();
+// For Yoast SEO's (its data read without Yoast here: every value empty).
+define( 'WPSEO_VERSION', '26.0' );
+function get_option( $name ) {
+	return array();
+}
+// The job and WGE_Exporter::json and ::map, as the plugin uses them here.
 class WGE_Exporter {
 	public static function json( $value, $flags = 0 ) {
 		return json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | $flags ) . "\n";
+	}
+	public static function map( $value ) {
+		return (object) $value;
 	}
 }
 class WGE_Test_File {
@@ -233,11 +261,15 @@ foreach (
 check( null === WGE_Exporter_Site::archive_path( false, $home ), 'false (no list)' );
 check( '/a/b/' === WGE_Exporter_Site::archive_path( 'https://EXAMPLE.com/shop/a//b', $home ), 'the host in any case; empty segments left out; a trailing slash added' );
 check( '/%3Cb%3E/%22q%22/%7E/' === WGE_Exporter_Site::archive_path( 'https://example.com/shop/<b>/"q"/~/', $home ), 'every other character percent-encoded (no markup, no quote)' );
-$path = WGE_Exporter_Site::archive_path( 'https://example.com/shop/a%2Fb/', $home );
-check( '/a%2Fb/' === $path, 'an encoded "/" stays one segment: ' . $path );
 foreach ( array( 'https://example.com/shop/a/../b/', 'https://example.com/shop/./a/', 'https://example.com/shop/a/%2E%2E/' ) as $link ) {
 	check( null === WGE_Exporter_Site::archive_path( $link, $home ), 'a segment "." or ".." (as WGE refuses it): ' . $link );
 }
+// What WGE's check of site.json refuses decoded (the review of #207) is not written: an encoded "/", "\",
+// "%", "?", "#", a space or a control character, a name starting with ".", bytes that are not UTF-8.
+foreach ( array( 'a%2Fb', 'a%5Cb', 'a%2525', 'a%3Fb', 'a%23b', 'a%20b', 'x%00', 'x%7F', '.htaccess', '%2Ehtaccess', '%FF' ) as $segment ) {
+	check( null === WGE_Exporter_Site::archive_path( 'https://example.com/shop/' . $segment . '/', $home ), 'a segment WGE refuses: ' . $segment );
+}
+check( '/%E3%83%8B%E3%83%A5%E3%83%BC%E3%82%B9%E3%83%BB%E5%91%8A%E7%9F%A5/v1.2/' === WGE_Exporter_Site::archive_path( 'https://example.com/shop/ニュース・告知/v1.2/', $home ), 'a Japanese name (with "・") and a dot inside are written' );
 // A label not in UTF-8 is written without what is not (site.json stays JSON WGE reads).
 $GLOBALS['wge_test']['types'] = array( 'product' => type( "商品\xff\xfe", false ) );
 $bad = WGE_Exporter_Site::post_types();
@@ -344,6 +376,45 @@ $written = json_decode( $GLOBALS['wge_test']['files']['plugins/aioseo.json'] ?? 
 check( 2 === $rounds && ! isset( $GLOBALS['wge_test']['files']['plugins/aioseo.part'] ), 'two batches, the part removed: ' . $rounds );
 check( is_array( $written ) && 1 === $written['version'] && '' === $written['plugin'] && 3 === $written['unread'] && 5 + WGE_Exporter_Plugins::AIOSEO_BATCH + 1 === count( $written['posts'] ), 'aioseo.json: the posts read, and how many not (4, 5 and 6): ' . json_encode( array( $written['unread'] ?? null, count( $written['posts'] ?? array() ) ) ) );
 check( is_array( $written ) && array( 1, 2, 3, 7, 8, 100 ) === array_slice( array_column( $written['posts'], 'id' ), 0, 6 ) && ! array_key_exists( 'unread', $written['posts'][0] ), 'in the order of their ids, without the mark of those not read' );
+
+// A post restored from the trash (a lower id) or deleted between two requests (the review of #207):
+// read by id after the last one written, no post is written twice, and none there from the start is
+// left out. Yoast SEO's the same.
+$batches = static function ( $write, $between ) {
+	$GLOBALS['wge_test']['files'] = array();
+	$job    = new WGE_Exporter_Job();
+	$cursor = 0;
+	$rounds = 0;
+	do {
+		$cursor = $write( $job, $cursor );
+		if ( 0 === $rounds ) {
+			$between();
+		}
+		++$rounds;
+	} while ( null !== $cursor && ! is_wp_error( $cursor ) && $rounds < 10 );
+	return $rounds;
+};
+$GLOBALS['wge_test']['ids'] = array_merge( range( 1, 8 ), range( 100, 100 + WGE_Exporter_Plugins::AIOSEO_BATCH ) );
+$rounds                     = $batches(
+	array( 'WGE_Exporter_Plugins', 'write_aioseo' ),
+	static function () {
+		$GLOBALS['wge_test']['ids'] = array_merge( array( 1, 2, 4, 5, 6, 7, 8, 9, 10 ), range( 100, 100 + WGE_Exporter_Plugins::AIOSEO_BATCH ) );
+	}
+);
+$written = json_decode( $GLOBALS['wge_test']['files']['plugins/aioseo.json'] ?? 'null', true );
+$ids     = is_array( $written ) ? array_column( $written['posts'], 'id' ) : array();
+check( 2 === $rounds && count( $ids ) === count( array_unique( $ids ) ) && 56 === count( $ids ) && 3 === $written['unread'] && in_array( 142, $ids, true ), 'All in One SEO\'s: a post restored or deleted between two requests: none twice, none left out: ' . json_encode( array( $rounds, count( $ids ), array_diff_assoc( $ids, array_unique( $ids ) ) ) ) );
+check( 1 === preg_match( '/ AND ID > 141 ORDER BY ID ASC LIMIT 50$/', (string) end( $GLOBALS['wpdb']->asked ) ), 'the second batch asks for the ids after the last one written: ' . end( $GLOBALS['wpdb']->asked ) );
+$GLOBALS['wge_test']['ids'] = array_merge( range( 2, 200, 2 ), range( 300, 350 ) );
+$rounds                     = $batches(
+	array( 'WGE_Exporter_Plugins', 'write_yoast' ),
+	static function () {
+		$GLOBALS['wge_test']['ids'] = array_merge( array( 3 ), range( 2, 200, 2 ), range( 300, 350 ) );
+	}
+);
+$written = json_decode( $GLOBALS['wge_test']['files']['plugins/yoast.json'] ?? 'null', true );
+$ids     = is_array( $written ) ? array_column( $written['posts'], 'id' ) : array();
+check( 2 === $rounds && count( $ids ) === count( array_unique( $ids ) ) && 151 === count( $ids ) && ! isset( $GLOBALS['wge_test']['files']['plugins/yoast.part'] ), 'Yoast SEO\'s: the same: ' . json_encode( array( $rounds, count( $ids ), array_diff_assoc( $ids, array_unique( $ids ) ) ) ) );
 
 // ------------------------------------------------------------ the end
 

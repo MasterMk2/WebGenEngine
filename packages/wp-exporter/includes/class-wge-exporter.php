@@ -612,7 +612,8 @@ class WGE_Exporter {
 				return null;
 			case 'plugins':
 				$active = WGE_Exporter_Plugins::active();
-				// The cursor: which plugin (its place in the list) and, for Yoast and All in One SEO, the offset.
+				// The cursor: which plugin (its place in the list) and, for Yoast and All in One SEO, the last
+				// post's id written (0 at first).
 				$at = is_array( $cursor ) ? $cursor : array( 0, 0 );
 				if ( $at[0] >= count( $active ) ) {
 					return null;

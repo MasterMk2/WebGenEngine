@@ -359,6 +359,16 @@ const linkOk = (v) => {
 };
 const link = (v, where, max = 2048) => (typeof v === 'string' && v.length <= max && linkOk(v) ? v : wrong(where));
 const url = (v, where) => (typeof v === 'string' && v.length <= 2048 && HTTP.test(v) ? v : wrong(where));
+// A segment of a list's path, decoded (site.json's postTypes): see CHECKS.site.
+const segmentOk = (s) => {
+  let d;
+  try {
+    d = decodeURIComponent(s);
+  } catch {
+    return false;
+  }
+  return d !== '' && !d.startsWith('.') && !/[\u0000- \u007f/\\%?#]/.test(d);
+};
 const urlOrEmpty = (v, where) => (v === '' ? v : url(v, where));
 const version = (v, where) => str(v, where, 50);
 
@@ -644,8 +654,10 @@ const CHECKS = {
         str(t.label, `${at}.label`, 1000);
         bool(t.hasArchive, `${at}.hasArchive`);
         // A path from the home address: segments of letters, digits and "_%.-" (not "." nor ".."), each
-        // ending with "/"; no "//" (another host's address as a browser reads it).
-        if (t.archive !== null && !(typeof t.archive === 'string' && t.archive.length <= 201 && /^\/(?:(?!\.\.?\/)[A-Za-z0-9_%.-]+\/)+$/.test(t.archive))) wrong(`${at}.archive`);
+        // ending with "/"; no "//" (another host's address as a browser reads it). Each segment read as a
+        // browser and a server read it, decoded (the review of #207): UTF-8, not starting with "." (".",
+        // "..", ".htaccess"), no "/", "\", "%" (encoded twice), "?", "#", space nor control character.
+        if (t.archive !== null && !(typeof t.archive === 'string' && t.archive.length <= 201 && /^\/(?:(?!\.\.?\/)[A-Za-z0-9_%.-]+\/)+$/.test(t.archive) && t.archive.split('/').slice(1, -1).every(segmentOk))) wrong(`${at}.archive`);
       });
     });
   },

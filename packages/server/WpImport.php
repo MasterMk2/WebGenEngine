@@ -2780,13 +2780,14 @@ final class WpImport
         $names = ['yoast' => 'Yoast SEO', 'aioseo' => 'All in One SEO', 'ssp' => 'SEO SIMPLE PACK'];
         [$text, $from] = ['', ''];
         foreach ($taken as [$plugin, $candidate]) {
-            $line = self::line($candidate);
+            // As description() reads it: a description of nothing but turning characters is none.
+            $line = self::unturned(self::line($candidate));
             if ($line === '') {
                 continue;
             }
             if ($from === '') {
                 [$text, $from] = [$candidate, $plugin];
-            } elseif ($plugin !== $from && $line !== self::line($text)) {
+            } elseif ($plugin !== $from && $line !== self::unturned(self::line($text))) {
                 $notes[] = self::note('seo-other', $names[$plugin] . '：' . $line);
             }
         }
@@ -2945,10 +2946,11 @@ final class WpImport
      * The description: an SEO plugin's ($from: firstDescription's), else the excerpt; one line, 300
      * characters at most. Variables left are said: SEO SIMPLE PACK's snippet tags in its description,
      * none in All in One SEO's (it wrote its tags out), else Yoast SEO's (in the excerpt too, as before).
+     * A line of metadata: without the characters that turn the direction (unturned, §12.8).
      */
     private static function description(string $seo, string $from, string $excerpt, array &$notes): string
     {
-        $text = self::line($seo !== '' ? $seo : $excerpt);
+        $text = self::unturned(self::line($seo !== '' ? $seo : $excerpt));
         $left = match ($from) {
             'aioseo' => null,
             'ssp' => preg_match(self::SSP_TAG, $text) === 1 ? 'ssp-variables' : null,
@@ -2962,6 +2964,18 @@ final class WpImport
             return mb_substr($text, 0, self::MAX_DESCRIPTION - 1) . '…';
         }
         return $text;
+    }
+
+    /**
+     * A line of metadata (an SEO description, a note's detail) without the characters that turn the
+     * direction of what follows (U+202A–202E, U+2066–2069): on one line, in the admin's screen and a
+     * page's head, they can make it read otherwise than it is (the review of #207). The marks RLM and
+     * LRM (U+200F, U+200E), which right-to-left words need, stay; a page's title and text keep them all,
+     * as the old site's words (wp-import.md §12.8).
+     */
+    private static function unturned(string $text): string
+    {
+        return (string) preg_replace('/[\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', $text);
     }
 
     /**
@@ -3122,9 +3136,10 @@ final class WpImport
         return $found === [] ? null : implode('・', $found);
     }
 
+    /** A note of a page's line in the report: its detail one line of metadata (unturned), 200 characters at most. */
     private static function note(string $kind, string $detail = ''): array
     {
-        return ['kind' => $kind, 'message' => self::MESSAGES[$kind], 'detail' => mb_substr($detail, 0, 200), 'near' => ''];
+        return ['kind' => $kind, 'message' => self::MESSAGES[$kind], 'detail' => mb_substr(self::unturned($detail), 0, 200), 'near' => ''];
     }
 
     /**
