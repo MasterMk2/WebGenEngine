@@ -325,11 +325,20 @@ final class Plugins
         }
     }
 
-    /** Forgets the rules turned off of $id: a plugin deleted from the screen, or one added anew (not one whose approval a clash took). */
+    /**
+     * Forgets the rules turned off of $id: a plugin deleted from the screen, or one added anew (not one
+     * whose approval a clash took). A table of that name not as made here (the review of #216): said in
+     * the log, and the deleting or adding goes on; what is turned off cannot be read then either, and no
+     * plugin's rule runs (FormRules), so nothing turned off of it runs by this.
+     */
     public function forgetRuleOffs(string $id): void
     {
-        if ($this->hasRuleOffs()) {
-            $this->db->prepare('DELETE FROM plugin_rule_offs WHERE plugin = ?')->execute([$id]);
+        try {
+            if ($this->hasRuleOffs()) {
+                $this->db->prepare('DELETE FROM plugin_rule_offs WHERE plugin = ?')->execute([$id]);
+            }
+        } catch (\Throwable $e) {
+            error_log('wge: the plugins\' rules turned off could not be forgotten: ' . $e->getMessage());
         }
     }
 

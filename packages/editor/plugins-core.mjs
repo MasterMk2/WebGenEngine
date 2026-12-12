@@ -119,7 +119,9 @@ export function ruleLine(rule) {
   const w = (text) => ({ text });
   const v = (text) => ({ text: String(text ?? ''), value: true });
   const off = rule.enabled === false;
-  const out = [{ text: off ? '無効（プラグインで設定）' : '有効', state: off ? 'off' : 'on' }, w(' ルール「'), v(rule.label), w('」：フォーム「'), v(rule.on?.form), w('」が送信されたとき')];
+  // In the check of an update, one an admin turned off, or that comes in off (`off`, the review of #216).
+  const state = off ? '無効（プラグインで設定）' : rule.off === true ? '無効' : '有効';
+  const out = [{ text: state, state: state === '有効' ? 'on' : 'off' }, w(' ルール「'), v(rule.label), w('」：フォーム「'), v(rule.on?.form), w('」が送信されたとき')];
   const rows = rule.if?.all ?? rule.if?.any ?? [];
   rows.forEach((c, i) => {
     out.push(w(i === 0 ? '（条件: ' : (rule.if?.all ? '、かつ ' : '、または ')), w('欄「'), v(c.field));
@@ -151,6 +153,21 @@ export const segmentsText = (segments) => (Array.isArray(segments) ? segments.ma
 /** A plugin's rules, a line each (none without rules). */
 export function rulesLines(plugin) {
   return (Array.isArray(plugin?.rules) ? plugin.rules : []).map(ruleLine);
+}
+
+/**
+ * What an update does to the rules an admin turned off (the check's `ruleOffs`, A9; the review of #216,
+ * 中-1), a line each, the rule's label apart: those that stay off, those this version has not, and the new
+ * ones, which come in off where any of its rules is turned off.
+ */
+export function ruleOffsLines(ruleOffs) {
+  const list = (key) => (Array.isArray(ruleOffs?.[key]) ? ruleOffs[key] : []);
+  const named = (before, r, after) => [{ text: before }, { text: String(r?.label ?? ''), value: true }, { text: after }];
+  return [
+    ...list('kept').map((r) => named('ルール「', r, '」は、無効にしてあるため、更新しても無効のままです。')),
+    ...list('gone').map((r) => named('無効にしてあるルール「', r, '」は、この版に無いため無くなります。')),
+    ...list('new').map((r) => named('新しいルール「', r, '」は、このプラグインに無効にしたルールがあるため、無効のまま入ります。使うときは、「フォームのルール」の画面で有効にしてください。')),
+  ];
 }
 
 /**
@@ -236,6 +253,7 @@ export function checkLines(res) {
   lines.push(...rulesLines(p));
   if ((p.rules ?? []).some((r) => (r.do ?? []).some((a) => a.action === 'entry'))) lines.push(RULES_PRIVACY);
   lines.push(...(Array.isArray(res?.ruleNotes) ? res.ruleNotes : []));
+  lines.push(...ruleOffsLines(res?.ruleOffs));
   if (res?.update) lines.push(`インストール済みの「${res.previous?.name ?? p.name}」${res.previous?.version ? `（バージョン ${res.previous.version}）` : ''}を置き換えます。`);
   lines.push(afterWords(res?.after));
   // Kept on with the same rights, a new version's rules run as they are now, not approved again (§5.9).

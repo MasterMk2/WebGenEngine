@@ -1947,6 +1947,59 @@ $mail = $outbox[$before] ?? $none;
 check($decodeWords($mail['subject']) === '【合成の祭】プラグインの通知' && $psRan($ps) === ['notes:keep entry ok', 'notes:tell notify ok'] && str_contains($mail['body'], '「フォームのルール」の画面でこのルールを無効にするか'),
     'and runs again: its notice, its draft; the notice says it may be turned off on the rules\' screen: ' . json_encode($psRan($ps)) . $mail['body']);
 
+// The review of #216 (中-1, PoC 4): an update from the screen that renamed a rule an admin turned off (tell →
+// tell-2) came in on with the same rights, the check saying nothing, and the notice turned off went again.
+// Now the check says what becomes of the rules turned off (kept, gone), and a plugin with any turned off has
+// its new rules come in off until an admin turns them on; one with none turned off is updated as before.
+require_once __DIR__ . '/Zip.php';
+require_once __DIR__ . '/PluginFiles.php';
+$psr = $psSite('plugin-rules-renamed');
+$psrZip = static fn (string $id, array $rules, string $version, array $rights = ['rule-mail', 'rule-entries']): string => base64_encode(\WebGenEngine\Server\Zip::build([[
+    "{$id}/plugin.json", json_encode(['version' => 1, 'id' => $id, 'name' => $id === 'notes' ? '申し込みのルール' : '控えのルール', 'pluginVersion' => $version, 'permissions' => $rights, 'rules' => $rules], JSON_UNESCAPED_UNICODE),
+]], 1_765_500_000));
+// As a request opens it: the plugins and the site's API read anew each time.
+$psrFiles = static fn (): \WebGenEngine\Server\PluginFiles => new \WebGenEngine\Server\PluginFiles($psr->api, $psr->plugins, $format, $psr->dir . '/site', 'Asia/Tokyo', static fn (): int => 1_765_500_000, 4_000_000, forms: $psr->forms->publishedForms(...));
+$psrCheck = static fn (string $zip): array => $psrFiles()->handle('POST', 'check', null, json_encode(['zip' => $zip]), []);
+$psrAdd = static function (string $zip) use ($psr, $psrFiles, $psrCheck): int {
+    [$status, $checked] = $psrCheck($zip);
+    if ($status === 200) {
+        [$status] = $psrFiles()->handle('POST', 'import', null, json_encode(['zip' => $zip, 'plan' => $checked['plan']]), []);
+    }
+    ($psr->open)();
+    return $status;
+};
+$psrRead = static fn (): array => $psr->rules->manage('GET', '/api/rules', '', $psr->forms->publishedForms())[1];
+$psrTurn = static fn (string $rule, bool $on, string $plugin = 'notes'): int => $psr->rules->manage('POST', '/api/rules/plugin', json_encode(['plugin' => $plugin, 'rule' => $rule, 'enabled' => $on, 'expectedHash' => $psrRead()['pluginHash'] ?? '']), $psr->forms->publishedForms())[0];
+$psrStates = static fn (): array => array_column($psrRead()['pluginRules'] ?? [], 'enabled', 'id');
+$psTell2 = ['id' => 'tell-2'] + $psTell;
+$psTell3 = ['id' => 'tell-3', 'label' => '二通目の通知', 'on' => ['form' => 'apply'], 'do' => [['action' => 'notify', 'subject' => '二通目の通知']]];
+check($psrAdd($psrZip('notes', [$psTell, $psKeep], '1')) === 200 && ($psr->enable)('notes', ['rule-mail', 'rule-entries']) === 200 && $psrTurn('tell', false) === 200, 'added from the screen, turned on, its notice turned off by an admin');
+[$status, $checked] = $psrCheck($psrZip('notes', [$psTell2, $psKeep], '2'));
+check($status === 200 && ($checked['after'] ?? null) === 'on' && ($checked['ruleOffs'] ?? null) === ['kept' => [], 'gone' => [['id' => 'tell', 'label' => '申し込みの通知']], 'new' => [['id' => 'tell-2', 'label' => '申し込みの通知']]],
+    'the check of a version renaming it says the rule turned off goes, and the new one comes in off: ' . json_encode($checked['ruleOffs'] ?? $checked, JSON_UNESCAPED_UNICODE));
+check(array_column($checked['plugin']['rules'] ?? [], 'off', 'id') === ['tell-2' => true], 'and the line of the rule that comes in off says so: ' . json_encode($checked['plugin']['rules'] ?? null, JSON_UNESCAPED_UNICODE));
+check($psrAdd($psrZip('notes', [$psTell2, $psKeep], '2')) === 200 && $psrStates() === ['notes:tell-2' => false, 'notes:keep' => true], 'added: the renamed rule is off, the other as it was: ' . json_encode($psrStates()));
+$clock += 600_001;
+$before = count($outbox);
+($psr->send)($applicant);
+check(count($outbox) === $before + 1 && $decodeWords(($outbox[$before] ?? $none)['subject']) === '【合成の祭】お問い合わせが届きました' && $psRan($psr) === ['notes:keep entry ok'],
+    'a message: the notice turned off does not go again under a new id (the built-in notice goes): ' . json_encode($psRan($psr)));
+// The same id stays off (said so), a rule new in this version comes in off too, until an admin turns it on.
+[, $checked] = $psrCheck($psrZip('notes', [$psTell2, $psKeep, $psTell3], '3'));
+check(($checked['ruleOffs'] ?? null) === ['kept' => [['id' => 'tell-2', 'label' => '申し込みの通知']], 'gone' => [], 'new' => [['id' => 'tell-3', 'label' => '二通目の通知']]], 'the check says the one turned off stays off, the new one comes in off: ' . json_encode($checked['ruleOffs'] ?? $checked, JSON_UNESCAPED_UNICODE));
+check($psrAdd($psrZip('notes', [$psTell2, $psKeep, $psTell3], '3')) === 200 && $psrStates() === ['notes:tell-2' => false, 'notes:keep' => true, 'notes:tell-3' => false] && $psrTurn('tell-2', true) === 200, 'added as said; the admin turns the renamed one on: ' . json_encode($psrStates()));
+$clock += 600_001;
+($psr->send)($applicant);
+check($psRan($psr) === ['notes:keep entry ok', 'notes:tell-2 notify ok'], 'what the admin turned on runs; the new rule does not until turned on: ' . json_encode($psRan($psr)));
+// A plugin with none of its rules turned off: updated as before (nothing said, its new rule on).
+$psCopy = ['id' => 'copy', 'label' => '控えの通知', 'on' => ['form' => 'apply'], 'do' => [['action' => 'notify', 'subject' => '控え']]];
+$psCopy2 = ['id' => 'copy-2', 'label' => '控えの通知 2', 'on' => ['form' => 'apply'], 'do' => [['action' => 'notify', 'subject' => '控え 2']]];
+check($psrAdd($psrZip('extra', [$psCopy], '1', ['rule-mail'])) === 200 && ($psr->enable)('extra', ['rule-mail']) === 200, 'another plugin, none of its rules turned off, on');
+[, $checked] = $psrCheck($psrZip('extra', [$psCopy, $psCopy2], '2', ['rule-mail']));
+check(($checked['update'] ?? null) === true && !array_key_exists('ruleOffs', $checked) && array_column($checked['plugin']['rules'] ?? [], 'off', 'id') === [], 'its update\'s check says nothing of rules turned off: ' . json_encode($checked, JSON_UNESCAPED_UNICODE));
+check($psrAdd($psrZip('extra', [$psCopy, $psCopy2], '2', ['rule-mail'])) === 200 && ($psrStates()['extra:copy-2'] ?? null) === true && !isset($psr->plugins->ruleOffs()['extra']), 'and its new rule comes in on, as before: ' . json_encode([$psrStates(), $psr->plugins->ruleOffs()]));
+$psr = null;
+
 // A new version asking for other rights waits for an admin: none of its rules run meanwhile.
 ($ps->put)('plugins', 'notes', ['permissions' => ['rule-mail'], 'rules' => [$psTell]] + $psNotes);
 $clock += 600_001;

@@ -2117,6 +2117,16 @@ check($status === 200 && $status2 === 200 && !isset($rl['plugins']->ruleOffs()['
 [, $checked] = $rl['req']('POST', '/api/plugin-files/check', ['zip' => $pzRuled([$pzTell], ['rule-mail'], '1.0.0', 'fresh')]);
 [$status] = $rl['req']('POST', '/api/plugin-files/import', ['zip' => $pzRuled([$pzTell], ['rule-mail'], '1.0.0', 'fresh'), 'plan' => $checked['plan'] ?? '']);
 check($status === 200 && $rl['plugins']->ruleOffs() === [], 'added anew: none of its rules turned off (one of its id turned off before is forgotten): ' . json_encode([$status, $rl['plugins']->ruleOffs()]));
+// The review of #216 (info, PoC 7): a table of that name this cannot read (other columns). Adding one anew,
+// updating it and deleting it still go (what is turned off can be neither read nor forgotten; no plugin's
+// rule runs meanwhile, FormRules).
+$ro = $pzSite('ro', [$pzStall], null, [], static fn (): array => $pzForms);
+$ro['db']->exec('CREATE TABLE plugin_rule_offs (x TEXT)');
+[$status] = $pzImport($ro, $pzRuled([$pzTell], ['rule-mail'], '1.0.0', 'fresh'));
+[$status2] = $pzImport($ro, $pzRuled([$pzTell, $pzKeep], ['rule-mail', 'rule-entries'], '1.1.0', 'fresh'));
+[$status3] = $ro['req']('POST', '/api/plugin-files/fresh/delete', []);
+check([$status, $status2, $status3] === [200, 200, 200] && !is_dir("{$ro['added']}/fresh"), 'a table of offs this cannot read: added anew, updated and deleted all the same: ' . json_encode([$status, $status2, $status3]));
+unset($ro);
 // Where the site takes no forms, the check says the rules do not run here.
 [, $checked] = $b['req']('POST', '/api/plugin-files/check', ['zip' => $pzV1]);
 check(($checked['ruleNotes'] ?? null) === ['このサイトでは公開サイトのフォームを受け付けていないため、ルールは実行されません。'], 'a site that takes no forms says its rules do not run: ' . json_encode($checked['ruleNotes'] ?? $checked, JSON_UNESCAPED_UNICODE));
