@@ -9,7 +9,7 @@ import { call, editionNote, holdWhile, settle, thisEdition } from './edition-pag
 import { manageRefusal } from './editions-core.mjs';
 import { mountPalette } from './theme-palette.mjs';
 import {
-  colorForPicker, colorFromPicker, historyLabel, historySwatches, markedOptional, otherProblem, readHistory, readTheme, restoredWords, restoreQuestion, restoreRefusal, sameJson,
+  colorForPicker, colorFromPicker, historyLabel, historySwatches, keyWords, markedOptional, otherProblem, readHistory, readTheme, restoredWords, restoreQuestion, restoreRefusal, sameJson,
   themeBody, themeFields, themeGroups, themeProblems, themeRefusal, themeUnsavedWords, themeValue, withDefaults, withThemeValue,
 } from './theme-core.mjs';
 
@@ -223,7 +223,7 @@ function mountImporter(readOnly) {
         draft = next;
         fill();
       },
-      fieldWords: (k) => fields.find((f) => f.key === k)?.label ?? k,
+      fieldWords: (k) => keyWords(fields, k),
     });
     $('import').hidden = false;
     if (handed !== null || readBlock !== null) $('import').open = true;
