@@ -6,7 +6,10 @@ declare(strict_types=1);
 require __DIR__ . '/SourceFormat.php';
 require __DIR__ . '/Renderer.php';
 require __DIR__ . '/Fonts.php';
+require __DIR__ . '/Displays.php';
 
+use WebGenEngine\Source\DisplayError;
+use WebGenEngine\Source\Displays;
 use WebGenEngine\Source\Document;
 use WebGenEngine\Source\EditError;
 use WebGenEngine\Source\Fonts;
@@ -446,7 +449,8 @@ foreach ($designResults as $name => $errors) {
     }
 }
 
-$files = glob($root . '/fixtures/*.json');
+// (displays.json holds definitions and things, not pages: it is read below, on its own.)
+$files = array_values(array_filter(glob($root . '/fixtures/*.json') ?: [], static fn (string $f): bool => basename($f) !== 'displays.json'));
 sort($files);
 foreach ($files as $file) {
     foreach (json_decode((string) file_get_contents($file), false, 512, JSON_THROW_ON_ERROR) as $c) {
@@ -731,6 +735,113 @@ foreach (json_decode((string) file_get_contents($root . '/fixtures/render/raw-ht
     } else {
         $failed++;
         echo 'FAIL render/raw-html.json :: ' . json_encode($c['html'], JSON_UNESCAPED_UNICODE) . "\n      actual:   " . json_encode($got) . "\n      expected: " . json_encode($c['problem']) . "\n";
+    }
+}
+
+// -------------------------------------------------------------- displays (display-templates.md)
+
+/**
+ * A display's definition with the fields its slots take: why it is refused (and that filling refuses it
+ * the same way); else one thing filled in (its canonical source), written by the renderer, with no
+ * script, no picture but an uploaded or stand-in one, and the definition as it was. And, on every one
+ * filled, that the renderer writes it again from inside a Collection it is writing (display-templates.md
+ * §5: the server writes each thing while it writes the page), the same as alone.
+ */
+function runDisplaysCase(SourceFormat $fmt, Displays $displaysApi, Renderer $renderer, array $c): array
+{
+    $errors = [];
+    $check = static function (bool $ok, string $what, mixed $actual, mixed $expected) use (&$errors): void {
+        if (!$ok) {
+            $errors[] = $what . "\n      actual:   " . canon($actual) . "\n      expected: " . canon($expected);
+        }
+    };
+    // What a display may hold, and every other part of the schema named as refused: a part allowed on
+    // one side only, or one the schema gains, is caught here.
+    if (isset($c['allowed'])) {
+        $allowed = Displays::ALLOWED;
+        sort($allowed);
+        $want = $c['allowed'];
+        sort($want);
+        $check($allowed === $want, 'what a display may hold', Displays::ALLOWED, $c['allowed']);
+        $named = [...$c['allowed'], ...$c['refused']];
+        sort($named);
+        $all = array_map(static fn (array $x): string => $x['name'], $fmt->schema()['components']);
+        sort($all);
+        $check($named === $all, 'every part of the schema named once', $named, $all);
+        return $errors;
+    }
+    $def = $fmt->parse($c['definition']);
+    $tree = canon($fmt->toJSON($def));
+    $found = $displaysApi->displayProblem($def, $c['fields'], $c['declaration'] ?? null);
+    $got = placeOfProblem($found);
+    $wanted = isset($c['problem']) ? ['code' => $c['problem']['code'], 'line' => $c['problem']['line'], 'column' => $c['problem']['column']] : null;
+    $check(canon($got) === canon($wanted), 'problem', $got, $wanted);
+    // Its words too, where the case gives them (the same in JS and PHP).
+    if (isset($c['problem']['message'])) {
+        $check(($found['message'] ?? null) === $c['problem']['message'], 'the problem\'s words', $found['message'] ?? null, $c['problem']['message']);
+    }
+    // A value {"text": […]} is that text, as a source's (for the limits); any other value as it is. So
+    // are the title, and "filled" when it is a list.
+    $valueOf = static fn (mixed $v): mixed => is_array($v) && array_key_exists('text', $v) ? textOf($v['text']) : $v;
+    $level = $c['titleLevel'] ?? 2;
+    $title = $valueOf($c['title'] ?? '');
+    $item = array_map($valueOf, $c['item'] ?? []);
+    if (isset($c['problem'])) {
+        try {
+            $displaysApi->fillDisplay($def, $c['fields'], $item, $c['declaration'] ?? [], $level, $title);
+            $errors[] = 'filled a definition that is refused';
+        } catch (DisplayError $e) {
+            $check($e->errorCode === $c['problem']['code'], 'filling refuses it the same way', $e->errorCode, $c['problem']['code']);
+        }
+        return $errors;
+    }
+    $out = $displaysApi->fillDisplay($def, $c['fields'], $item, $c['declaration'], $level, $title);
+    $filled = $fmt->serializeCanonical($out);
+    $want = textOf($c['filled']);
+    $short = static fn (string $s): string => mb_strlen($s, 'UTF-8') > 2000 ? mb_substr($s, 0, 2000, 'UTF-8') . '…' : $s;
+    $check($filled === $want, 'filled', $short($filled), $short($want));
+    $html = $renderer->renderFragment($out);
+    if (array_key_exists('html', $c)) {
+        $check($html === $c['html'], 'html', $html, $c['html']);
+    }
+    $check(preg_match('/<script|<img src=x|javascript:/i', $html) !== 1, 'no script nor a thing\'s markup in the HTML', $html, null);
+    // (A stand-in picture stands only in a slot, which a thing's picture fills or takes out.)
+    preg_match_all('/ src="([^"]*)"/', $html, $srcs);
+    foreach ($srcs[1] as $src) {
+        $check(preg_match('#^\.\./media/[0-9a-f]{16}\.(?:jpg|png|gif|webp)$#D', $src) === 1, 'a picture is an uploaded one', $src, '../media/…');
+    }
+    $check(!str_contains($filled, ' slot='), 'no slot is left', $filled, null);
+    $check(canon($fmt->toJSON($def)) === $tree && $fmt->serialize($def) === $c['definition'], 'the definition is as it was', null, null);
+    // Written again from inside a Collection by the very renderer writing the page (the copy
+    // withCollection made, the closure holding it), in a fragment and in a whole page: as the thing
+    // written alone and put in at the list's indent.
+    $page = $fmt->parse("<Section>\n  <Collection type=\"stall\" />\n  <Collection type=\"stall\" />\n</Section>\n");
+    $self = null;
+    $self = $renderer->withCollection(static function (array $props, string $indent) use (&$self, $out): string {
+        return $self->renderFragment($out, $indent);
+    });
+    $alone = $renderer->withCollection(static fn (array $props, string $indent): string => implode('', array_map(static fn (string $l): string => $indent . $l . "\n", $html === '' ? [] : explode("\n", rtrim($html, "\n")))));
+    $check($self->renderFragment($page) === $alone->renderFragment($page), 'written again from inside a Collection, as alone', $self->renderFragment($page), $alone->renderFragment($page));
+    $check($self->renderPage($page, '合成') === $alone->renderPage($page, '合成'), 'written again from inside a Collection of a whole page, as alone', null, null);
+    return $errors;
+}
+
+$displaysApi = new Displays($fmt);
+$displaysRenderer = new Renderer($schema, $defaultTheme, $baseCss);
+foreach (json_decode((string) file_get_contents($root . '/fixtures/displays.json'), true, 512, JSON_THROW_ON_ERROR) as $c) {
+    try {
+        $errors = runDisplaysCase($fmt, $displaysApi, $displaysRenderer, $c);
+    } catch (Throwable $e) {
+        $errors = ['crashed: ' . get_class($e) . ': ' . $e->getMessage() . ' @' . $e->getLine()];
+    }
+    if ($errors === []) {
+        $passed++;
+    } else {
+        $failed++;
+        echo 'FAIL displays.json :: ' . $c['name'] . "\n";
+        foreach ($errors as $e) {
+            echo "    {$e}\n";
+        }
     }
 }
 
