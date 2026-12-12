@@ -120,8 +120,9 @@ final class Front
             return [200, ['Content-Type' => 'application/json; charset=utf-8', 'Cache-Control' => 'no-store'], json_encode($theme, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)];
         }
         // No plugin's screen behind a front (plugin-admin-ui.md §4.1): nothing of its way, nor WGE's files
-        // for it, is given as the editor's files.
-        if (str_starts_with($target, '/editor/plugin-ui/')) {
+        // for it, is given as the editor's files; in any case of its letters, as Standalone judges it (a
+        // server whose files' names take any case would give /editor/Plugin-UI/… as the editor's files).
+        if (str_starts_with(strtolower($target), '/editor/plugin-ui/')) {
             return self::NOT_FOUND;
         }
         if ($method === 'GET' && preg_match('#^/(editor|source)/(.*)$#D', $target, $m) === 1) {

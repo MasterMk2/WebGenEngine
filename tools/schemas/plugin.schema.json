@@ -110,7 +110,7 @@
       "required": ["label", "scripts"],
       "properties": {
         "label": {
-          "description": "左のナビと画面の見出しに出す名前。1 行 20 文字まで。WebGenEngine の画面と同じ名前（日本語・英語。前後の空白と大文字小文字の違いは同じとみなす）は使えません",
+          "description": "左のナビと画面の見出しに出す名前。1 行 20 文字まで。WebGenEngine の画面と同じ名前（日本語・英語。半角と全角、空白（どこにあっても）、大文字小文字の違いは同じとみなす）は使えません",
           "type": "string",
           "maxLength": 20,
           "allOf": [{ "$ref": "#/definitions/oneLine" }],

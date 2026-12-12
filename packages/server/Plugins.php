@@ -47,7 +47,7 @@ final class Plugins
     /**
      * The names of WGE's own screens, a screen's label may not take, in both of the admin's languages
      * (the editor's menu: words/ja|en/nav.json's nav.item and nav.list; test.php part 36 holds them to
-     * it). Compared with the label's ends trimmed and its letters in one case.
+     * it). Compared as screenName() writes both (plugin-admin-ui.md §9.2).
      */
     public const SCREEN_NAMES = ['ホーム', '記事一覧', 'ページ一覧', '記事・ページ一覧', 'メディア', 'お問い合わせ', '色・スタイル', 'フォント', 'プラグイン', 'セキュリティ', 'サイト設定', 'データの種類', 'エディション', 'アドレスの転送', 'バックアップと定期実行', 'エクスポート・インポート', 'WordPress からインポート',
         'Home', 'Posts', 'Pages', 'Posts & pages', 'Media', 'Inquiries', 'Colors & style', 'Fonts', 'Plugins', 'Security', 'Site settings', 'Data types', 'Editions', 'Redirects', 'Backups & scheduled tasks', 'Export & import', 'Import from WordPress'];
@@ -1026,8 +1026,7 @@ final class Plugins
         if (!self::oneLine($label, self::MAX_LABEL)) {
             return ['adminUi.label', '1 行で ' . self::MAX_LABEL . ' 文字までにしてください'];
         }
-        $plain = static fn (string $s): string => mb_strtolower((string) preg_replace('/^[\s\x{3000}]+|[\s\x{3000}]+$/u', '', $s), 'UTF-8');
-        if (in_array($plain($label), array_map($plain, self::SCREEN_NAMES), true)) {
+        if (in_array(self::screenName($label), array_map(self::screenName(...), self::SCREEN_NAMES), true)) {
             return ['adminUi.label', 'WebGenEngine の画面と同じ名前は使えません'];
         }
         if (array_key_exists('who', $ui) && !array_key_exists((string) (is_string($ui['who']) ? $ui['who'] : ''), self::ADMIN_UI_WHO)) {
@@ -1227,6 +1226,20 @@ final class Plugins
             }
         }
         return null;
+    }
+
+    /**
+     * A screen's name as it reads (plugin-admin-ui.md §9.2), to tell a label that reads as one of WGE's
+     * screens (SCREEN_NAMES): its widths made one (half-width kana and their sound marks, full-width
+     * letters, digits and signs: mbstring's, which every server WGE runs on has, so a plugin is taken or
+     * refused alike everywhere, intl or not), every space and blank taken out wherever it is (U+2800
+     * too; the invisible ones wordsProblem refuses before), its letters in one case. Letters of other
+     * scripts that look the same, and kana that differ (ユ and ュ, a long sound mark), are not made one.
+     */
+    public static function screenName(string $s): string
+    {
+        $s = mb_convert_kana($s, 'KVas', 'UTF-8');
+        return mb_strtolower((string) preg_replace('/[\s\p{Z}\x{2800}]+/u', '', $s), 'UTF-8');
     }
 
     /**

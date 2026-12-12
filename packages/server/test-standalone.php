@@ -3307,6 +3307,49 @@ $uiKeys = (static function () use ($uiDb): int {
 })();
 check($uiKeys === 1 && in_array('plugin_ui_secrets', Backups::NOT_COPIED, true) && in_array('plugin_ui_secrets', Backups::KEPT, true)
     && in_array('plugin_ui_secrets', Backups::EXPORT_SKIPPED, true) && (\WebGenEngine\Server\SiteSource::TABLES['plugin_ui_secrets'] ?? null) === 'left', 'its key: one row; neither copied into a backup, put back, exported, nor the site\'s source');
+// The key, once made, is only read: a shell writes nothing (no write lock for a GET). A database that
+// tells what it is asked, and plugins that tell when they are read.
+$uiSaid = new class ('sqlite::memory:') extends \PDO {
+    /** @var list<string> */
+    public array $said = [];
+
+    public function exec(string $statement): int|false
+    {
+        $this->said[] = $statement;
+        return parent::exec($statement);
+    }
+
+    public function prepare(string $query, array $options = []): \PDOStatement|false
+    {
+        $this->said[] = $query;
+        return parent::prepare($query, $options);
+    }
+};
+$uiResolved = 0;
+$uiDirect = new \WebGenEngine\Server\PluginUi($uiSaid, static function () use ($uiPlugins, &$uiResolved): array {
+    $uiResolved++;
+    return $uiPlugins->resolve()['screens'];
+}, $uiAccounts, $uiPackages, $now);
+$uiAsAdmin = ['name' => 'admin', 'can' => Accounts::ROLES['admin']];
+$uiFirst = $uiDirect->shell('map', $uiAsAdmin, $frame, $o, '');
+$uiSaid->said = [];
+$uiSecond = $uiDirect->shell('map', $uiAsAdmin, $frame, $o, '');
+$uiWrites = array_values(array_filter($uiSaid->said, static fn (string $s): bool => preg_match('/^\s*(?:CREATE|INSERT|UPDATE|DELETE|REPLACE)\b/i', $s) === 1));
+check(($uiFirst[0] ?? 0) === 200 && ($uiSecond[0] ?? 0) === 200 && $uiWrites === [], 'the marks\' key, once made, is only read: a second shell writes nothing: ' . json_encode($uiWrites));
+// A mark of the right form and time but of no one: refused before the plugins are read, whatever the
+// plugin and the file, so that its time does not tell whether a plugin has a screen or declares a
+// file (§9.2); through the gate, the same 404 for each.
+$uiForged = 's.' . ($clock + 3_600_000) . '.' . str_repeat('A', 16) . '.' . str_repeat('B', 43);
+$uiResolved = 0;
+$uiForgedAnswers = [];
+foreach ([['map', 'admin.mjs'], ['map', 'other.mjs'], ['nowhere', 'admin.mjs'], ['plain', 'admin.mjs']] as [$uiId, $uiFile]) {
+    $uiForgedAnswers[] = $uiDirect->file($uiId, $uiForged, $uiFile, $asScript, $o);
+    $uiForgedAnswers[] = $ui('GET', "/editor/plugin-ui/{$uiId}/{$uiForged}/{$uiFile}", $asScript) === [404, $ui404, "Not found\n"];
+}
+check($uiForgedAnswers === [null, true, null, true, null, true, null, true] && $uiResolved === 0, 'a mark of no one: refused before the plugins are read (read ' . $uiResolved . ' times), the same 404 through the gate: ' . json_encode($uiForgedAnswers));
+// One's own mark: the plugins read, the file given.
+$uiOwn = $uiDirect->file('map', $markOf((string) ($uiFirst[2] ?? ''), 'map'), 'admin.mjs', $asScript, $o);
+check(($uiOwn[0] ?? 0) === 200 && ($uiOwn[2] ?? '') === "export const map = 1;\n" && $uiResolved === 1, 'one\'s own mark: the plugins read once, the file given');
 
 // The record of changes says a change came from a plugin's screen (the editor's mark, X-WGE-Via): a
 // plugin's id only (§2.3).
@@ -3381,6 +3424,32 @@ $csp = $cspOf($head);
 check(count($csp) === 1 && str_contains($csp[0], "frame-src {$uiOrigin}/editor/plugin-ui/;"), 'the real entry: plugin-ui.html\'s one CSP, its frame-src the way only: ' . json_encode($csp));
 proc_terminate($uiServer);
 proc_close($uiServer);
+
+// The development server (router.php, §4.1): no plugin's screen, nothing of its way in any case of its
+// letters, and, as Standalone and a front, no editor's or source's file by a path with "//" in it (it
+// would reach the way as /editor//plugin-ui/…). Asked as sent, never made tidy by a client.
+$uiDevPort = random_int(20000, 59999);
+$uiDev = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$uiDevPort}", '-t', dirname(__DIR__), __DIR__ . '/router.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $uiPipes, null, ['WGE_DATA' => "{$uiRoot}/dev-data"] + array_diff_key(getenv(), array_flip(['WGE_DATA', 'WGE_SITE_NAME', 'WGE_BLOG_TITLE'])));
+for ($i = 0; $i < 100 && ($sock = @fsockopen('127.0.0.1', $uiDevPort, $errno, $errstr, 0.1)) === false; $i++) {
+    usleep(50_000);
+}
+if ($sock !== false) {
+    fclose($sock);
+}
+$uiDevStatus = [];
+foreach (['/editor/index.html', '/editor//index.html', '/editor///index.html', '/source//schema.json', '/editor/%2Findex.html', '/editor//plugin-ui/api.mjs', '/editor/plugin-ui/api.mjs', '/editor/Plugin-UI/api.mjs', '/editor/plugin-ui%2Fapi.mjs'] as $path) {
+    $sock = @fsockopen('127.0.0.1', $uiDevPort, $errno, $errstr, 5);
+    if ($sock === false) {
+        $uiDevStatus[$path] = 0;
+        continue;
+    }
+    fwrite($sock, "GET {$path} HTTP/1.0\r\nHost: 127.0.0.1:{$uiDevPort}\r\n\r\n");
+    $uiDevStatus[$path] = preg_match('#^HTTP/\S+ (\d{3})#', (string) stream_get_contents($sock), $mm) === 1 ? (int) $mm[1] : 0;
+    fclose($sock);
+}
+proc_terminate($uiDev);
+proc_close($uiDev);
+check(array_values($uiDevStatus) === [200, 404, 404, 404, 404, 404, 404, 404, 404], 'the development server: the editor\'s file, and nothing by a path with "//" nor under the way: ' . json_encode($uiDevStatus));
 $uiDb = null;
 removeTree($uiRoot);
 

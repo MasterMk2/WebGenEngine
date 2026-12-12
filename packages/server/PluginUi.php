@@ -189,22 +189,28 @@ final class PluginUi
         if ($until <= $now || $until > $now + self::MARK_MS + self::MARK_AHEAD_MS) {
             return null;
         }
-        $screen = $this->screen($id);
-        $key = $screen === null ? null : $this->key(false);
-        if ($screen === null || $key === null) {
+        // Then whose mark it is, which needs neither the plugin nor the file: a mark of no one is refused
+        // before the plugins are read, so that its time does not tell whether a plugin has a screen or
+        // declares a file (§9.2). The signature, over the plugin's version, after.
+        $key = $this->key(false);
+        if ($key === null) {
+            return null;
+        }
+        $who = null;
+        foreach ($this->accounts->users() as $u) {
+            if (hash_equals(self::whoMark($key, $u['name']), $m[2])) {
+                $who = $u;
+                break;
+            }
+        }
+        $screen = $who === null ? null : $this->screen($id);
+        if ($screen === null || !hash_equals(self::signature($key, $until, $who['name'], $id, $screen['version']), $m[3])) {
             return null;
         }
         if (($kind === 'script' && !in_array($file, $screen['scripts'], true)) || ($kind === 'style' && !in_array($file, $screen['styles'], true))) {
             return null;
         }
-        $who = null;
-        foreach ($this->accounts->users() as $u) {
-            if (hash_equals(self::whoMark($key, $u['name']), $m[2]) && hash_equals(self::signature($key, $until, $u['name'], $id, $screen['version']), $m[3])) {
-                $who = $u;
-                break;
-            }
-        }
-        if ($who === null || $who['disabled'] || !self::mayOpen($screen['who'], Accounts::ROLES[$who['role']] ?? [])
+        if ($who['disabled'] || !self::mayOpen($screen['who'], Accounts::ROLES[$who['role']] ?? [])
             || ($this->secondFactorRequired && !$who['secondFactor'] && !isset($who['external']))) {
             return null;
         }
@@ -301,18 +307,25 @@ final class PluginUi
         return rtrim(strtr(base64_encode($bytes), '+/', '-_'), '=');
     }
 
-    /** The marks' key (32 bytes): made when a shell first makes one ($make); none before (a file is then never given). */
+    /**
+     * The marks' key (32 bytes): made when a shell first makes one ($make); none before (a file is then
+     * never given). Once made it is only read: a shell's GET takes no write lock.
+     */
     private function key(bool $make): ?string
     {
-        if ($make) {
-            $this->db->exec(self::SECRETS);
-            $this->db->prepare("INSERT OR IGNORE INTO plugin_ui_secrets (name, value) VALUES ('marks', ?)")->execute([bin2hex(random_bytes(32))]);
-        } elseif ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'plugin_ui_secrets'")->fetchColumn() === false) {
-            return null;
+        $key = null;
+        if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'plugin_ui_secrets'")->fetchColumn() !== false) {
+            $q = $this->db->prepare("SELECT value FROM plugin_ui_secrets WHERE name = 'marks'");
+            $q->execute();
+            $hex = $q->fetchColumn();
+            $q->closeCursor();
+            $key = is_string($hex) && preg_match('/^[0-9a-f]{64}$/D', $hex) === 1 ? (string) hex2bin($hex) : null;
         }
-        $q = $this->db->prepare("SELECT value FROM plugin_ui_secrets WHERE name = 'marks'");
-        $q->execute();
-        $hex = $q->fetchColumn();
-        return is_string($hex) && preg_match('/^[0-9a-f]{64}$/D', $hex) === 1 ? (string) hex2bin($hex) : null;
+        if ($key !== null || !$make) {
+            return $key;
+        }
+        $this->db->exec(self::SECRETS);
+        $this->db->prepare("INSERT OR IGNORE INTO plugin_ui_secrets (name, value) VALUES ('marks', ?)")->execute([bin2hex(random_bytes(32))]);
+        return $this->key(false);
     }
 }

@@ -305,14 +305,20 @@ file_put_contents("{$frontPackages}/editor/index.html", "<!doctype html>\n<title
 $uiFront = new Front(new SvcAuth($key, 'front-app', $frontDb, static function () use (&$clock): int {
     return $clock;
 }), new Api($frontDb, $site, SourceFormat::fromSchemaFile($packages . '/source/schema.json'), Renderer::fromFiles($packages . '/source')), $frontPackages, $site);
+// The way in other letters too (a server whose files' names take any case gives /editor/Plugin-UI/…
+// as the editor's files: here a folder of that name stands for it), as Standalone judges it.
+@mkdir("{$frontPackages}/editor/Plugin-UI", 0775, true);
+file_put_contents("{$frontPackages}/editor/Plugin-UI/api.mjs", "export const wge = {};\n");
 $frontStatus = [];
-foreach (['/editor/index.html', '/editor/plugin-ui/api.mjs', '/editor/plugin-ui/_wge/api.mjs', '/editor/plugin-ui/map/', '/api/plugin-ui'] as $path) {
+foreach (['/editor/index.html', '/editor/plugin-ui/api.mjs', '/editor/plugin-ui/_wge/api.mjs', '/editor/plugin-ui/map/', '/api/plugin-ui', '/editor/Plugin-UI/api.mjs', '/editor//plugin-ui/api.mjs'] as $path) {
     $frontStatus[] = $uiFront->handle('GET', $path, '', $signed('GET', $path, ''))[0];
 }
-check($frontStatus === [200, 404, 404, 404, 404], 'behind a front, nothing under the way of the plugins\' screens, nor the list of them (the editor says it cannot open them): ' . json_encode($frontStatus));
-unlink("{$frontPackages}/editor/plugin-ui/api.mjs");
+check($frontStatus === [200, 404, 404, 404, 404, 404, 404], 'behind a front, nothing under the way of the plugins\' screens in any case of its letters, nor the list of them (the editor says it cannot open them): ' . json_encode($frontStatus));
+@unlink("{$frontPackages}/editor/Plugin-UI/api.mjs");
+@rmdir("{$frontPackages}/editor/Plugin-UI");
+@unlink("{$frontPackages}/editor/plugin-ui/api.mjs");
 unlink("{$frontPackages}/editor/index.html");
-rmdir("{$frontPackages}/editor/plugin-ui");
+@rmdir("{$frontPackages}/editor/plugin-ui");
 rmdir("{$frontPackages}/editor");
 rmdir($frontPackages);
 
@@ -5600,12 +5606,19 @@ sort($auReserved);
 $auKept = Plugins::SCREEN_NAMES;
 sort($auKept);
 check(count($auReserved) >= 30 && $auKept === $auReserved, 'the names a label may not take are the editor menu\'s, in Japanese and English (words/*/nav.json): ' . json_encode([$auReserved, $auKept], JSON_UNESCAPED_UNICODE));
-// Nor those with their ends padded or their letters in another case.
+// Nor those written another way that reads the same (§9.2): padded, spaced inside, in another case,
+// in the other width (half-width kana, full-width letters and signs), with a blank (U+2800).
 $auPadded = [];
-foreach (["セキュリティ ", "\u{3000}サイト設定", 'Security', 'security', ' PLUGINS '] as $auLabel) {
-    $auPadded[] = Plugins::check('g', $au(['label' => $auLabel] + $auUi, ['data-types', 'admin-ui']))[0] ?? null;
+$auSpelled = ["セキュリティ ", "\u{3000}サイト設定", 'Security', 'security', ' PLUGINS ', 'ｾｷｭﾘﾃｨ', 'ｻｲﾄ設定', 'ﾎｰﾑ', 'ﾃﾞｰﾀの種類', 'Ｓｅｃｕｒｉｔｙ', 'Ｈｏｍｅ',
+    'セ キュリティ', "セ\u{00A0}キュリティ", 'サイト 設定', 'Site  settings', 'Sitesettings', 'Posts＆pages', 'Posts&pages', "Security\u{2800}", "\u{2800}ホーム"];
+foreach ($auSpelled as $auLabel) {
+    $auPadded[$auLabel] = Plugins::check('g', $au(['label' => $auLabel] + $auUi, ['data-types', 'admin-ui']))[0] ?? null;
 }
-check($auPadded === array_fill(0, 5, 'adminUi.label') && Plugins::check('g', $au(['label' => 'Security notes'] + $auUi, ['data-types', 'admin-ui'])) === null, 'a WGE screen\'s name padded or in another case: refused; a longer name: taken: ' . json_encode($auPadded));
+$auTaken = [];
+foreach (['Security notes', 'サイト設定メモ', 'ホームの地図', 'Posts and maps'] as $auLabel) {
+    $auTaken[$auLabel] = Plugins::check('g', $au(['label' => $auLabel] + $auUi, ['data-types', 'admin-ui']));
+}
+check(array_values($auPadded) === array_fill(0, count($auSpelled), 'adminUi.label') && array_values($auTaken) === [null, null, null, null], 'a WGE screen\'s name written another way that reads the same: refused; another name: taken: ' . json_encode([array_filter($auPadded, static fn ($p) => $p === null), array_filter($auTaken)], JSON_UNESCAPED_UNICODE));
 // The rights in WGE's words, said before it is approved (§2.4).
 check(str_contains(Plugins::RIGHTS['admin-ui'] ?? '', 'サイトの外へ送れます') && str_contains(Plugins::RIGHTS['admin-ui'] ?? '', 'フォームのルールがコピーした訪問者の内容')
     && str_contains(Plugins::RIGHTS['admin-ui-drafts'] ?? '', '下書き') && str_contains(Plugins::RIGHTS['admin-ui-publish'] ?? '', '編集者も開けます') && str_contains(Plugins::RIGHTS['admin-ui-edit'] ?? '', '書き手も開けます'), 'the four rights in WGE\'s words');
