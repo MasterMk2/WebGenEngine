@@ -39,11 +39,12 @@ const MAX_CRUMBS = 8;
 const VERIFICATION = /^[A-Za-z0-9_-]{43}$/;
 // Google Analytics (GA4): its measurement ID, and the site's file that sets it up (rendering.md §5).
 const MEASUREMENT_ID = /^G-[A-Z0-9]{4,20}$/;
-const ANALYTICS_SRC = /^(?:(?:\.\.\/){0,4}|\/(?:(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/){0,8})_wge\/analytics\.js\?v=[0-9a-f]{16}$/;
+// (Six folders up at most: a category's page after its first is five down, blog/category/<name>/page/<n>/; rendering.md §7.9.)
+const ANALYTICS_SRC = /^(?:(?:\.\.\/){0,6}|\/(?:(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/){0,8})_wge\/analytics\.js\?v=[0-9a-f]{16}$/;
 // Google Tag Manager (a web container): its ID, and the site's file that sets its queue up first
 // (rendering.md §5, tag-manager.md).
 const CONTAINER_ID = /^GTM-[A-Z0-9]{4,20}$/;
-const TAG_MANAGER_SRC = /^(?:(?:\.\.\/){0,4}|\/(?:(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/){0,8})_wge\/tag-manager\.js\?v=[0-9a-f]{16}$/;
+const TAG_MANAGER_SRC = /^(?:(?:\.\.\/){0,6}|\/(?:(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/){0,8})_wge\/tag-manager\.js\?v=[0-9a-f]{16}$/;
 // Where Google's tag comes from: fixed here, never given (Google's own guide for a CSP).
 const GOOGLE_TAG = 'https://www.googletagmanager.com';
 // The site's icon (site.md §10): an http(s) address, a path relative to the page, or (the page shown
@@ -51,8 +52,9 @@ const GOOGLE_TAG = 'https://www.googletagmanager.com';
 const ICON = /^(?:https?:\/\/[^\s"<>]+|(?:\/|(?:\.\.\/)*)(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$/;
 // Where the plugins' scripts may come from (rendering.md §7.9): this origin, or the site's folder of them.
 const SCRIPT_SOURCE = /^(?:'self'|https?:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?\/(?:[A-Za-z0-9._~-]+\/)*)$/;
-// A plugin's script: relative to the page, or from the host's root through the site's folders (site.md §11).
-const SCRIPT_SRC = /^(?:(?:\.\.\/){0,4}|\/(?:(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/){0,8})_wge\/plugins\/[a-z][a-z0-9-]{0,31}\/[a-z0-9][a-z0-9_-]{0,63}\.js\?v=[0-9a-f]{16}$/;
+// A plugin's script: relative to the page (six folders up at most, as ANALYTICS_SRC), or from the host's
+// root through the site's folders (site.md §11).
+const SCRIPT_SRC = /^(?:(?:\.\.\/){0,6}|\/(?:(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/){0,8})_wge\/plugins\/[a-z][a-z0-9-]{0,31}\/[a-z0-9][a-z0-9_-]{0,63}\.js\?v=[0-9a-f]{16}$/;
 const INTEGRITY = /^sha384-[A-Za-z0-9+/]{64}$/;
 const MAX_SCRIPTS = 10;
 // Where a link to the blog (BlogLink) goes, as the server gives it for the page (rendering.md §7.21): an
