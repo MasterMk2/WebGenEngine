@@ -1,6 +1,7 @@
 // The sign-in page (docs/design/standalone.md §5). It comes back to the page that sent people here
 // (#next=), one of the editor's own pages only.
 
+import { fragmentValue, loginWords } from './external-core.mjs';
 import { addedWords, markSeen, passkeysHere, signInWithPasskey, unseenPasskeys } from './passkey.mjs';
 import { call, enrollNeeded, loginNeeded, nextPage, said } from './session.mjs';
 
@@ -99,6 +100,29 @@ $('passkey-signin').addEventListener('click', async () => {
   status(said(res, 'パスキーでログインできませんでした。ユーザー名とパスワードでログインしてください。'), 'error');
 });
 
+// Another provider's account (external-login.md §8): the server gives the provider's address, and the
+// browser goes there; it comes back to the page asked for (#next=), or here with why not (#external=).
+$('external-signin').addEventListener('click', async () => {
+  $('external-signin').disabled = true;
+  status('外部のアカウントのログイン画面に移動します…');
+  const res = await call('/login/external/begin', { next });
+  if (res.ok === true && typeof res.url === 'string') {
+    location.assign(res.url);
+    return;
+  }
+  $('external-signin').disabled = false;
+  status(said(res, '外部のアカウントでのログインを始められませんでした。もう一度試してください。'), 'error');
+});
+
+// This site's own accounts, folded under the provider's button (the operator's admin, for when the provider is down).
+$('local-open').addEventListener('click', () => {
+  const open = $('local-step').hidden;
+  $('local-step').hidden = !open;
+  $('local-open').setAttribute('aria-expanded', String(open));
+  if (open) $('login-name').focus();
+});
+
+const refused = loginWords(fragmentValue(location.hash, 'external'));
 const ping = await call('/ping');
 if (enrollNeeded(ping)) {
   // Signed in already, but the second step must be set up first.
@@ -111,8 +135,20 @@ if (enrollNeeded(ping)) {
 } else {
   passkeys = passkeysHere();
   $('passkey-step').hidden = !passkeys || !$('code-step').hidden;
+  if (typeof ping.external === 'string' && ping.external !== '') {
+    $('external-signin').textContent = ping.external;
+    $('external-step').hidden = false;
+    // Unless something is typed already (the page was quick to type into).
+    if (document.activeElement === document.body) {
+      $('local-step').hidden = true;
+      $('external-signin').focus();
+    } else {
+      $('local-open').setAttribute('aria-expanded', 'true');
+    }
+  }
+  if (refused) status(refused, 'error');
   // Not when something is typed already (the page was quick to type into).
-  if (document.activeElement === document.body) $('login-name').focus();
+  if (document.activeElement === document.body && !$('local-step').hidden) $('login-name').focus();
   // No one yet, and the operator put a passphrase on the server: the first admin is made there (§8.4).
   const setup = await call('/setup');
   if (setup.ok === true && setup.open === true) {
