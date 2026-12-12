@@ -59,9 +59,9 @@ docker exec -it wge-standalone-8770 php packages/server/standalone-entry.php --a
 
 ### MySQL・MariaDB に保存する
 
-データは既定で SQLite（データのフォルダの `wge.sqlite`）に置きます。MySQL 8.0.17 以上か MariaDB 10.5 以上に置くときは、インストーラーで選ぶか、`settings.php` に `database`（ホスト・ポート・データベース名・ユーザー名・パスワード・表の名前の前置き。TLS で繋ぐときは `ssl`）を書きます。書き方は [standalone.md](docs/design/standalone.md) §8.8 にあります。
+データは既定で SQLite（データのフォルダの `wge.sqlite`）に置きます。MySQL 8.0.17 以上か MariaDB 10.5 以上に置くときは、インストーラーで選ぶか、`settings.php` に `database`（ホスト・ポート・データベース名・ユーザー名・パスワード・表の名前の前置き。TLS で繋ぐときは `ssl`）を書き、`chmod 600 settings.php` で持ち主だけが読めるようにします。書き方は [standalone.md](docs/design/standalone.md) §8.8 にあります。
 
-MySQL・MariaDB では、データがフォルダの外にあるので、フォルダの写しだけでは移設できません。移す元で `php index.php --db-export <新しいフォルダ>` で表の行を書き出し、移す先で `php index.php --db-import <書き出したフォルダ> [--replace]` で入れます（SQLite と MySQL のあいだでも同じです）。書き出しには利用者とその秘密が入るので、移し終えたら消してください。バックアップは表ごとの行の形になり、画面が開けないときは、そのフォルダを `--db-import` に渡して手で戻せます。
+MySQL・MariaDB では、データがフォルダの外にあるので、フォルダの写しだけでは移設できません。移す元で `php index.php --db-export <データのフォルダの中の新しいフォルダ>` で表の行を書き出し、移す先で `php index.php --db-import <書き出したフォルダ> [--replace]` で入れます（SQLite と MySQL のあいだでも同じです）。書き出しには利用者とその秘密が入るので、移し終えたら消してください。画面が開けないときにバックアップを戻すのは `php index.php --restore-backup <バックアップの名前>` で、画面の「戻す」と同じく、利用者やプラグインの承認は今のまま残します（`--db-import` はバックアップを受けません）。
 
 ## テスト
 

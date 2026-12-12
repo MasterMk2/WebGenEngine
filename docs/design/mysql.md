@@ -744,7 +744,9 @@ WGE_DATA/backups/20261211-150000-auto/
 1. 入口の `Db::NOT_YET` を外した。インストーラーの `WGE_MYSQL` は、同じビルドで自動で開く（§6.2）。スイッチは、コピーに型付きの `NOT_YET` を置いたビルドが MySQL を出さないことで縛る（`test-installer-db.php`）
 2. `test-update.php` を CI の `mysql` の組に載せた。第 16 部が、`settings.php` にそのサーバーを書いた一式を、一式の入口（cron とコマンド）で最後まで更新する：パッチの版が自己試験（使い捨ての前置きの表）のあと切り替わり、試用の試験を通って残ること、切り替えのバックアップが行の形であること、自己試験に落ちる版に切り替わらないこと、試用で落ちる版から前の版に戻ること。どの場合も、サイトの行は変わらず、使い捨ての表は残らない
 3. 入口が MySQL に接続できないときの Web の 503 を通る試験（`test-installer-db.php` の R：インストーラーが置いた一式で、ページは文、API は JSON、どちらもエラーの番号だけ。pdo_mysql の無い PHP では、設定の断りの 503）。`settings.php` の MySQL を入口が読み、`WGE_HOME` のときは試験の定数を読まないことも（`test-db.php`）。CI のサーバーでは、インストーラーの T が切り替えまで通り、前置きに表が作られる
-4. **移設と手での復元の手順**：standalone.md §8.8（`settings.php` の `database` と `ssl` の書き方、バックアップの行の形、`--db-export`・`--db-import`、行の形のバックアップのフォルダを `--db-import` に渡して手で戻すこと）と、README の短い節。行の形のバックアップのフォルダを `--db-import` が読むことは `test-db-rows.php` で縛った
+4. **移設と手での復元の手順**：standalone.md §8.8（`settings.php` の `database` と `ssl` の書き方と `chmod 600`、バックアップの行の形、`--db-export`（書き出し先はデータのフォルダの中）・`--db-import`、手での復元は `--restore-backup <名前>`）と、README の短い節
+   - **独立のレビュー（a1a4d97）の中で直した**：最初の版は、手での復元を「バックアップのフォルダを `--db-import --replace` に渡す」としていた。`Backups::import` は manifest の表を `Backups::KEPT` の区別なく置き換えるので、バックアップのあとに無効にした利用者・変えたパスワード・取り消したプラグインの承認が戻った（画面の「戻す」は残す）。→ `--restore-backup <名前>` を足した（画面と同じ Api の復元を呼ぶ：戻す前のバックアップ、`RESTORED` の表だけを戻し `KEPT` は今のまま、写真、ページの書き直し、監査の記録）。`--db-import` は書き出し（manifest の `kind` が `export`）だけを受け、バックアップ（`auto`・`manual`・`restore`・`update`）は `--restore-backup` を案内して断る。`Backups::import` 自身は、版の更新の自己試験（`Updates::fillCheck`）が使うので変えていない。試験は `test-db-rows.php` の第 5 部（レビューの PoC と同じ流れ。直す前の入口で 3 件落ちた）
+   - 同じレビューの低：書き出し先の例をデータのフォルダの中にした（公開フォルダは名前で見るので、`docs` などは断れない）。手で書く `settings.php` に `chmod 600` を書いた
 5. インストーラーの §4.1 の 1：SQLite が無いか古く、MySQL を出せる（`WGE_MYSQL` と pdo_mysql）なら、注意（`warn`）を出して止めずに進み、SQLite は選べない（画面で選べず、選ばれても 409 `db-no-sqlite`）。どちらも無ければ今までどおり止める。試験は、SQLite を無いものとみなす試験用のビルド（`--try-without-sqlite`）で（`test-installer-db.php` の N）
 6. CI の `mysql` の組に、PHP 8.4（MariaDB 10.11）と 8.5（MySQL 8.4）を足した（下の持ち主の判断の 1 つ目。8.5 で非推奨になる `PDO::MYSQL_*` の代わりに `Pdo\Mysql::*` を読む道を、試験でも通す）
 
@@ -1013,6 +1015,8 @@ WGE_DATA/backups/20261211-150000-auto/
 - **`NOT_YET` を外した PR（`feat/mysql-on-20261212`）で、CI でしか回らないもの**（手元には pdo_mysql の PHP が無い）：`test-update.php` の第 16 部（MySQL での版の更新の通し）、`test-installer-db.php` の Web の 503 の文と JSON（pdo_mysql のある PHP の道）と、T の切り替えのあと前置きに表が作られること、N の MySQL を選んで進む道、PHP 8.4・8.5 の組。手元では、pdo_mysql の無い道（設定の断りの 503・`warn` でなく `ng`）だけを回した。インストーラーの N（SQLite が無いサーバー）の画面（SQLite が選べない表示と、MySQL が選ばれていること）は、ブラウザで見ていない（試験は API の答えだけ）
 - **SQLite の無いサーバーでの、エディション**：新しいエディションのデータベースは、サイトが MySQL でも SQLite（`Editions.php` の `Db::open($dir, null, null)`。エディションは §3.5 で範囲の外）。pdo_sqlite の無いサーバーでは、エディションを作れない（作るときの誤りになる）。サイトの要求と cron の道で、ほかに SQLite を無条件に開く所は無い（`Backups` の SQLite の写しの読み取りは、写しが SQLite の形のときだけ。2026-12-12 に読んだ）。`--try-without-sqlite` はインストーラーの見立てだけを変えるので、入口を pdo_sqlite の無い PHP で動かしたことは無い
 - **レンタルサーバーの実機での振る舞い**（持ち主の決定で `NOT_YET` を外す条件から外した、2026-12-12。§6.3・§7.1）：権限、接続数の上限、接続先のホスト、容量の上限に達したときの誤り、cron（コマンドラインの PHP）からの接続、大きなサイトでの目録の作り直しの時間、TLS で実際に繋ぐこと
+- **接続を開くときの、`PDOException` でない誤り**（独立のレビュー a1a4d97 の情報 1。残した）：版の古いサーバー（`serverOf`）、表を作る錠を待ち切れない（`GET_LOCK`、`CATALOG_WAIT`）、TLS の無い pdo_mysql で `ssl` を書いたときは `RuntimeException` で、入口の 503 と書き留め（`database-unreachable.json`）の道（`PDOException` だけを受ける）を通らず、空の 500 になる（理由はサーバーのエラーの記録に出る）。受ける例外を広げるのは小さいが、どの状態も CI で起こせず試験で縛れないので、安全性のレビューを通った道を試験なしで変えないことにした。実機で起きたときに直す
+- **`--restore-backup` を MySQL で**：試験（`test-db-rows.php` の第 5 部）は SQLite のサイトで回す。MySQL では、画面の「戻す」と同じ Api の道を、統合試験（`test-operations` などの第 8 部から。別の PR）で回す
 
 ## 10. 出典（2026-12-11 に読んだ）
 
