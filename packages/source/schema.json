@@ -25,6 +25,7 @@
   "theme": {
     "color": ["text", "background", "subtle", "primary", "on-primary", "inverse", "on-inverse"],
     "fontSize": ["sm", "md", "lg"],
+    "fontSizeOptional": ["h1", "h2", "h3"],
     "width": ["narrow", "normal", "wide"],
     "colorOptional": ["border", "muted", "notice", "notice-border", "alert", "marker"],
     "decor": { "heading2": ["plain", "rule", "band", "bar"], "heading3": ["plain", "rule", "bar"], "shadow": ["soft", "none"], "header": ["static", "sticky"] },
@@ -170,7 +171,8 @@
         { "name": "narrow", "type": "enum", "values": ["stack"] },
         { "name": "head", "type": "enum", "values": ["primary"] },
         { "name": "stripes", "type": "enum", "values": ["true"] },
-        { "name": "target", "type": "enum", "values": ["_blank"] }
+        { "name": "target", "type": "enum", "values": ["_blank"] },
+        { "name": "display", "type": "ident" }
       ],
       "render": { "tag": "div", "class": "wge-collection", "close": true, "collection": true },
       "preview": "placeholder"

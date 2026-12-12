@@ -4,7 +4,7 @@
 // rules the server checks it by (data-core.mjs). The front in front of the server passes only
 // index.html and posts.html, so the form is a view of posts.html.
 
-import { checkEntry, decode, decodeTr, encode, entryId, firstMissing, keyExample, maxSideOf, mergeFields, randomKey, readKey } from './data-core.mjs';
+import { asFormReads, checkEntry, decode, decodeTr, encode, entryId, firstMissing, keyExample, maxSideOf, mergeFields, randomKey, readKey, readValue } from './data-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import { LANG_NAMES, LANG_WORDS } from './posts-core.mjs';
 
@@ -362,7 +362,9 @@ export function createEntries(types, deps) {
     if (!form.ready || form.id !== id) return '開いている内容が変わったため、予約しませんでした。';
     const source = check();
     if (source === null) return '修正するまで予約できません。赤字の欄を修正してください。';
-    if (source !== form.savedSource) return '保存できていないため、予約できません。しばらくしてから、もう一度押してください。';
+    // Compared by what the form shows: one made through the API may be written otherwise than the form
+    // writes it, and is scheduled as it is saved (「公開」 does not compare them at all).
+    if (source !== form.savedSource && source !== asFormReads(form.type, form.savedSource, others)) return '保存できていないため、予約できません。しばらくしてから、もう一度押してください。';
     const missing = firstMissing(form.type, form.savedSource);
     if (missing !== null) {
       const field = form.type.fields.find((f) => f.name === missing);
@@ -603,7 +605,7 @@ export function createEntries(types, deps) {
       }
       const res = await deps.call('/media', { data: await base64Of(blob), name: uploadName(picked) });
       if (!res.ok) {
-        const why = { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。', 'too-large': '画像が大きすぎます（2.5MB まで）。' }[res.reason];
+        const why = { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。', 'too-large': '画像が大きすぎます（2.5MB まで）。', 'too-many-pixels': '画像の縦横が大きすぎます（4,000 万画素、1 辺 20,000px まで）。小さくしてから選んでください。' }[res.reason];
         entryStatus(deps.said(res, why ?? '画像をアップロードできませんでした。もう一度選択してください。'), 'error');
         return;
       }
@@ -638,12 +640,8 @@ export function createEntries(types, deps) {
     const el = $(lang === null ? fieldId(field) : trId(field, lang));
     if (!el) return '';
     if (field.type === 'image') return el.closest('.entry-image').dataset.value ?? '';
-    const v = el.value;
-    if (field.type === 'int') {
-      const t = v.trim();
-      return t === '' ? '' : /^-?(0|[1-9][0-9]{0,9})$/.test(t) ? Number(t) : t;
-    }
-    return field.type === 'text' || field.type === 'url' ? v.trim() : v.replace(/\s+$/, '');
+    // As data-core reads a saved thing back for the comparison before scheduling (asFormReads).
+    return readValue(field, el.value);
   }
 
   function values() {

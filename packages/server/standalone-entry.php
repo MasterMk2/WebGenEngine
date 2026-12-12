@@ -16,6 +16,10 @@
 //   siteTagManager     as WGE_SITE_TAG_MANAGER below
 //   sameOriginScripts  true lets plugins' scripts run on a site that shares the editor's origin (§8.3);
 //                      without it, only those that come with WebGenEngine, as it ships them (plugins.md §9)
+//   rawHtml            true lets admins publish an Html box's content as written, each content they
+//                      trust (scripts, iframes…), where the site is apart from the editor's origin
+//                      (never by sameOriginScripts; rendering.md §7.23);
+//                      without it, every Html box is sanitized. Turned off: --rebuild writes them all again
 //   siteHtaccess       the site's .htaccess block: "auto" (default: not over scripts the site has of its
 //                      own), true (always) or false (never) (§8.2)
 //   sameOriginPasskeys true lets people sign in with passkeys where the site shares the editor's origin
@@ -27,15 +31,29 @@
 //                      else noreply@ the site's domain, siteUrl's host without "www."; docs/design/mail.md)
 //   smtp               e-mail through an SMTP server in place of PHP's mail(): ['host' => …, 'port' => 587,
 //                      'security' => 'starttls' or 'tls', 'user' => …, 'password' => …, 'timeout' => 10]
-//                      (default: none; always encrypted, the certificate always checked; mail.md §16)
+//                      (default: none; always encrypted, the certificate always checked; mail.md §16).
+//                      In place of 'password', 'passwordFile' => an absolute path: the password is read
+//                      from that file, kept out of WebGenEngine's folder (one line; mail.md §16.5)
+//   externalLogin      signing in with another provider's accounts (OpenID Connect): ['issuer' => …,
+//                      'clientId' => …, 'clientSecretFile' => the absolute path of a file holding the
+//                      client's secret (read as passwordFile is), 'label' => the button's words,
+//                      'idTokenAlg' => 'ES256' or 'RS256', 'scopes' => ['openid', 'profile'],
+//                      'requireAmr' => ['mfa'], 'maxAge' => 600, 'roleClaim' => 'roles',
+//                      'roles' => [claim's value => 'admin', 'editor' or 'writer']]
+//                      (default: none; docs/design/external-login.md §2)
 //   secondFactor       "required" (default): everyone signs in with a code from an authenticator app
 //                      too, and sets it up first; "optional": each person decides (§10)
 //   trustedProxies     the fronts (a cache, a load balancer) whose X-Forwarded-For says where a request
 //                      comes from, for the limit on sign-ins by source: addresses and CIDRs, such as
 //                      ['198.51.100.0/24'] (default: none; only REMOTE_ADDR is read; standalone.md §4.4.1)
 //   data               folder of the data (default: WGE_HOME/data)
+//   database           MySQL or MariaDB in place of SQLite: ['driver' => 'mysql', 'host' => …, 'name' => …,
+//                      'user' => …, 'password' => …, 'prefix' => 'wge_'] (default: null, SQLite in the data
+//                      folder; docs/design/mysql.md §3.1). In place of 'password', 'passwordFile' => an
+//                      absolute path: the password is read from that file, kept out of WebGenEngine's folder
 //   timeZone           the site's time zone for publishing at a set time (default: Asia/Tokyo;
-//                      docs/design/operations.md)
+//                      docs/design/operations.md); '' leaves it to admins on the site settings
+//                      screen (docs/design/site-settings.md §12)
 //   backups            false stops the daily backups cron takes (default: true; operations.md §3)
 //   autoUpdate         WebGenEngine's own updates, signed (docs/design/updates.md): "patch" (default:
 //                      cron switches to a release of the same x.y by itself, admins to others), "all",
@@ -68,6 +86,7 @@
 //                   container, as Google Analytics' tag is loaded and where it may be; never with
 //                   WGE_SITE_ANALYTICS (docs/design/tag-manager.md)
 //   WGE_SAME_ORIGIN_SCRIPTS  "1" as sameOriginScripts above
+//   WGE_RAW_HTML    "1" as rawHtml above
 //   WGE_SAME_ORIGIN_PASSKEYS  "1" as sameOriginPasskeys above
 //   WGE_SITE_HTACCESS  auto, always or never, as siteHtaccess above
 //   WGE_TIME_ZONE   as timeZone above
@@ -76,6 +95,7 @@
 //   WGE_TRUSTED_PROXIES  as trustedProxies above, separated by commas
 //   WGE_MAIL_FROM   as mailFrom above
 //   WGE_SMTP_FILE   a PHP file that returns smtp above (the password is never an environment variable)
+//   WGE_EXTERNAL_LOGIN_FILE  a PHP file that returns externalLogin above
 //
 // Where settings.php (or the environment) leaves siteName, blogTitle, siteLangs, siteNameEn/Ja,
 // siteIcon, siteImage, sitePageType, siteVerification, siteAnalytics or siteTagManager empty, admins choose them on
@@ -160,6 +180,8 @@ require __DIR__ . '/FormRules.php';
 // The people's own e-mail notices, and SMTP (mail.md §12–§16).
 require __DIR__ . '/Notices.php';
 require __DIR__ . '/Smtp.php';
+// A secret read from a file of its own (smtp's passwordFile, externalLogin's clientSecretFile).
+require __DIR__ . '/SecretFile.php';
 // The notices sent once the answer is out (mail.md §22).
 require __DIR__ . '/Outbox.php';
 require __DIR__ . '/Schedules.php';
@@ -178,6 +200,8 @@ require __DIR__ . '/Security.php';
 require __DIR__ . '/Media.php';
 // Signing in with a passkey (docs/design/passkey.md).
 require __DIR__ . '/Passkeys.php';
+// Signing in with another provider's account (external-login.md).
+require __DIR__ . '/ExternalLogin.php';
 // The site's source as a zip, taken out and put back as drafts (site-export.md).
 require __DIR__ . '/Zip.php';
 require __DIR__ . '/SiteSource.php';
@@ -202,6 +226,7 @@ use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Db;
 use WebGenEngine\Server\Editions;
+use WebGenEngine\Server\ExternalLogin;
 use WebGenEngine\Server\FormRules;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Integrity;
@@ -326,6 +351,13 @@ foreach ($skip as $folder) {
 // (a server's index.php defines WGE_HOME), and nothing on a server defines it.
 $testDatabase = $home === null && defined('WGE_TEST_DATABASE') ? constant('WGE_TEST_DATABASE') : null;
 $database = $home !== null ? ($file['database'] ?? null) : $testDatabase;
+// Its password may be in a file of its own, passwordFile (mysql.md §3.1; as smtp's, mail.md §16.5):
+// read here on every start (cron's and the updater's self-check's too), never from inside the
+// site's folder; the reason it is refused never has the password in it.
+[$database, $databaseWhy] = \WebGenEngine\Server\MysqlDb::passwordFromFile($database, [$site]);
+if ($databaseWhy !== null) {
+    return $refuse($databaseWhy);
+}
 // settings.php's as it is, checked below (a site's prefix never one of the throwaway ones').
 $siteDatabase = $database;
 // A self-check on MySQL works on tables of its own (a throwaway prefix of the updater's, of its form,
@@ -498,29 +530,46 @@ $format = SourceFormat::fromSchemaFile($packages . '/source/schema.json');
 // The site's kind, names, languages, icon and share picture (site-settings.md §2): what the operator
 // wrote (settings.php, or the environment) comes first; where it says nothing, what admins chose on
 // the screen (the data folder's site.json). Nothing chosen there: as it always was.
-$operator = static fn (string $key): string => $setting(SiteAdmin::KEYS[$key], Editions::SETTINGS[$key]);
-if (is_string(SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE))) {
-    return $refuse(SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE) . ' (the site\'s settings chosen on the screen: put it right, or take it away to choose them again)');
+// The time zone too, a site on its own's only (site-settings.md §12): its environment's name is SiteAdmin::ENV's.
+$operator = static fn (string $key): string => $setting(SiteAdmin::KEYS[$key], Editions::SETTINGS[$key] ?? SiteAdmin::ENV[$key]);
+$screenNow = SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE);
+if (is_string($screenNow)) {
+    return $refuse($screenNow . ' (the site\'s settings chosen on the screen: put it right, or take it away to choose them again)');
 }
-// The site's time zone: publishing at a set time (below) and the times e-mail notices say.
-$timeZone = $setting('timeZone', 'WGE_TIME_ZONE') ?: Schedules::DEFAULT_TIME_ZONE;
-if (!Schedules::validTimeZone($timeZone)) {
+// The site's time zone: publishing at a set time (below), the day of a daily backup, the times e-mail
+// notices say. The operator's (settings.php, or the environment) must be one PHP knows; where it says
+// none, the one admins chose on the screen (site.json), else Asia/Tokyo (site-settings.md §12).
+if (!Schedules::validTimeZone($operator('timeZone') ?: Schedules::DEFAULT_TIME_ZONE)) {
     return $refuse('the time zone (timeZone / WGE_TIME_ZONE) must be one PHP knows, such as Asia/Tokyo');
 }
+$timeZone = SiteAdmin::timeZoneOf(SiteAdmin::merged($operator, $screenNow));
 // The address e-mail notices are sent from (mail.md): mailFrom, else noreply@ the site's domain.
 $mailFrom = $setting('mailFrom', 'WGE_MAIL_FROM');
 if ($mailFrom !== '' && !Mail::validAddress($mailFrom)) {
     return $refuse('mailFrom (WGE_MAIL_FROM) must be a plain e-mail address, such as noreply@example.com');
 }
 // SMTP in place of mail() where the operator named a server (mail.md §16): settings.php's smtp, or the
-// file WGE_SMTP_FILE names. The reason it is refused never has the password in it.
+// file WGE_SMTP_FILE names. Its password may be in a file of its own, passwordFile (§16.5), read here on
+// every start (the command line's too), never from inside the site's folder. The reason it is refused
+// never has the password in it.
 $smtpFile = $home === null ? (string) getenv('WGE_SMTP_FILE') : '';
 if ($smtpFile !== '' && !is_file($smtpFile)) {
     return $refuse('WGE_SMTP_FILE must name a PHP file that returns the smtp settings');
 }
-$smtp = Smtp::fromSettings($home !== null ? ($file['smtp'] ?? null) : ($smtpFile === '' ? null : (static fn (string $f): mixed => require $f)($smtpFile)));
+$smtp = Smtp::fromSettings($home !== null ? ($file['smtp'] ?? null) : ($smtpFile === '' ? null : (static fn (string $f): mixed => require $f)($smtpFile)), [$site]);
 if (is_string($smtp)) {
     return $refuse($smtp);
+}
+// Signing in with another provider's account (external-login.md §2): settings.php's externalLogin, or
+// the file WGE_EXTERNAL_LOGIN_FILE names. The client's secret is read from its own file; the reason
+// it is refused never has the secret in it.
+$externalFile = $home === null ? (string) getenv('WGE_EXTERNAL_LOGIN_FILE') : '';
+if ($externalFile !== '' && !is_file($externalFile)) {
+    return $refuse('WGE_EXTERNAL_LOGIN_FILE must name a PHP file that returns the externalLogin settings');
+}
+$external = ExternalLogin::settings($home !== null ? ($file['externalLogin'] ?? null) : ($externalFile === '' ? null : (static fn (string $f): mixed => require $f)($externalFile)), $secondFactor === 'required', [$site]);
+if (is_string($external)) {
+    return $refuse($external);
 }
 // Most SMTP servers take mail only from the address one signs in with: that is the sender, unless mailFrom says another.
 if ($mailFrom === '' && $smtp !== null && Mail::validAddress((string) $smtp->user())) {
@@ -575,9 +624,17 @@ $outbox = $cli ? null : new Outbox();
 // forms, and the Api over them. Opened the same way again after the screen changes them (SiteAdmin).
 // Old addresses sent on (redirects.md): none under the editor's folder or WebGenEngine's, where they may be inside the site's.
 $redirects = new Redirects($db, Redirects::foldersUnder($site, $skip));
-$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, $viewerScripts, $smtp, $outbox, $redirects, $rewrites): array|string {
+// The time zone it is opened with is the settings' as they are when it is opened (SiteAdmin::open):
+// where they give none, Asia/Tokyo, never the zone this request began with (the screen's may have been
+// taken away since, and the pages written again then are written in Japan's: site-settings.md §12).
+// Raw HTML of admins (rendering.md §7.23): where the operator allows it, and only where the site is apart
+// from the editor's origin: a script there would act as whoever opens the page on the editor's origin.
+// Never by sameOriginScripts, which lets the operator's plugins' files run there, not what is trusted on
+// the screen (the review of #277, low 2).
+$rawHtml = $setting('rawHtml', 'WGE_RAW_HTML') === '1' && $origins !== null && Standalone::siteApart($siteUrl, $origins);
+$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml): array|string {
     $screen = SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE);
-    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, !$viewerScripts, $smtp, $outbox, $redirects, $rewrites);
+    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml);
 };
 $opened = $open();
 if (is_string($opened)) {
@@ -622,6 +679,8 @@ $security = new Security($accounts, $cron, $backups, $integrity, [
     'updates' => $updates === null ? null : $updates->item(...),
     // The database's item (mysql.md §3.7): the data on MySQL or MariaDB, never while the entry refuses it.
     'mysql' => $database !== null,
+    // The keys of theme.json and site.json this version does not use (a later version's, updates.md §11).
+    'unused' => $opened['unused'],
 ], db: $db);
 // The people's own e-mail notices (mail.md §12), for Standalone and for the passkeys added, sent once
 // the answer is out (§22); and the security status's to the admins (security-status.md §13), which
@@ -821,6 +880,8 @@ $standalone = new Standalone(
     // theme.json's own fonts are shown on the design screen too: their hosts are let in by the editor's
     // policy, whatever the design (standalone.md §7.1).
     fontThemes: [$theme],
+    // An http:// public site's origin, for the security screen's check of its folder (standalone.md §7.1.2).
+    siteUrl: $siteUrl,
     base: $base,
     // Plugins' scripts only where the site is on an origin of its own, or where the operator said so (§8.3).
     viewerScripts: $viewerScripts,
@@ -861,6 +922,8 @@ $standalone = new Standalone(
     pluginFiles: $pluginFiles,
     // A plugin's zip taken into the site: its parts as drafts, its types into types.json, its rules
     // (turned off) into rules.json, each by its own screen's way, admins only (nocode-plugins.md §4.9).
+    // Signing in with another provider's account (external-login.md); its documents kept in the data folder.
+    externalLogin: $external === null ? null : new ExternalLogin($db, $external['config'], $external['secret'], $data . '/external-login.json'),
     pluginAdopt: $pluginFiles === null ? null : new PluginAdopt($pluginFiles, $api, $plugins, $siteAdmin, $opened['rules'], $forms === null ? null : $forms->publishedForms(...)),
 );
 // Changing them writes every published page again: let it finish however long it takes, and if the

@@ -37,7 +37,13 @@ final class SiteAdmin
         'analytics' => 'siteAnalytics',
         // Google Tag Manager's container ID (docs/design/tag-manager.md).
         'tagManager' => 'siteTagManager',
+        // The site's time zone (site-settings.md §12): a site on its own's only, not an edition's
+        // (Editions::SETTINGS has none; the front's is the server's, WGE_TIME_ZONE). Its environment's
+        // name is ENV's.
+        'timeZone' => 'timeZone',
     ];
+    /** The environment's names of the keys of KEYS that are not an edition's (Editions::SETTINGS). */
+    public const ENV = ['timeZone' => 'WGE_TIME_ZONE'];
     /** Why Google Analytics cannot be turned on where the site shares the editor's origin (analytics.md). */
     public const ANALYTICS_REFUSED = 'アクセス解析は、ここでは有効にできません。編集画面と公開サイトが同じアドレス（オリジン）にあるため、Google のスクリプトが管理画面と同じ権限で動いてしまいます。公開サイトを別のサブドメインに分けるか、サーバー管理者に相談してください';
     /**
@@ -152,8 +158,23 @@ final class SiteAdmin
             'verification' => 'siteVerification (WGE_SITE_VERIFICATION)',
             'analytics' => 'siteAnalytics (WGE_SITE_ANALYTICS)',
             'tagManager' => 'siteTagManager (WGE_SITE_TAG_MANAGER)',
+            'timeZone' => 'the time zone (timeZone / WGE_TIME_ZONE)',
             default => self::KEYS[$key] ?? $key,
         };
+    }
+
+    /**
+     * The site's time zone (site-settings.md §12): as the settings give it (the operator's, else the
+     * screen's), else $else (Asia/Tokyo). One PHP does not know is taken as none: the screen's,
+     * written by hand or dropped by a later PHP, never stops the site (the operator's is refused
+     * by the entry, as before).
+     *
+     * @param \Closure(string): string $settings
+     */
+    public static function timeZoneOf(\Closure $settings, string $else = Schedules::DEFAULT_TIME_ZONE): string
+    {
+        $zone = trim($settings('timeZone'));
+        return $zone !== '' && Schedules::validTimeZone($zone) ? $zone : $else;
     }
 
     // ------------------------------------------------------------ opening the site
@@ -168,7 +189,8 @@ final class SiteAdmin
      * @param list<string>|null $origins where the editor is opened (null: from the command line, unknown)
      * @param list<string> $hosts the Host headers to answer
      * @param string $mailFrom the operator's mailFrom (checked by the entry), '' for noreply@ the site's domain (mail.md)
-     * @param string $timeZone the site's time zone, for the times e-mail notices say
+     * @param string $timeZone the site's time zone where $settings give none (timeZoneOf): for the times
+     *        e-mail notices say, the blog's feed, and $schedules (made again when the settings' differs)
      * @param bool $onlyBundled the site shares the editor's origin and the operator did not allow
      *        scripts there: only WGE's own plugins' scripts run (plugins.md §9, standalone.md §8.3)
      * @param Smtp|null $smtp the SMTP server the operator named, in place of mail() (mail.md §16)
@@ -177,7 +199,9 @@ final class SiteAdmin
      * @param Rewrites|null $rewrites the published pages written again (site.md §3.3), as the entry makes it
      *        (the version running: the editors' requests write them where cron does not run); null: one
      *        of the data folder's without a version (a post's change leaves what it did not write to cron)
-     * @return array{api: Api, forms: ?Forms, formsOff: ?string, notices: ?FormNotices, rules: ?FormRules, plugins: ?Plugins, design: Design, theme: ?array, copySamples: bool, mail: Mail, mailName: string, data: ?Data}|string
+     * @param bool $rawHtml raw HTML of admins: the operator allowed it and the site is apart from the
+     *        editor's origin (rendering.md §7.23); false: every Html sanitized, as before
+     * @return array{api: Api, forms: ?Forms, formsOff: ?string, notices: ?FormNotices, rules: ?FormRules, plugins: ?Plugins, design: Design, theme: ?array, copySamples: bool, mail: Mail, mailName: string, data: ?Data, unused: array<string, list<string>>}|string
      */
     public static function open(
         string $packages,
@@ -200,14 +224,20 @@ final class SiteAdmin
         ?Outbox $outbox = null,
         ?Redirects $redirects = null,
         ?Rewrites $rewrites = null,
+        bool $rawHtml = false,
     ): array|string {
         $theme = null;
+        $unused = [];
         if (is_file($data . '/theme.json')) {
             $theme = json_decode((string) file_get_contents($data . '/theme.json'), true);
             if (!is_array($theme)) {
                 return 'theme.json is not a JSON object';
             }
+            // What this version does not know (a later version's) is left out, and the site served with
+            // the rest; the file stays as it is, and the security screen says so (updates.md §11).
+            [$theme, $unused['theme.json']] = Renderer::knownTheme(json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $theme);
         }
+        $unused['site.json'] = self::unusedKeys($data . '/' . self::FILE);
         try {
             $renderer = Renderer::fromFiles($packages . '/source', $theme);
         } catch (RenderError $e) {
@@ -221,6 +251,12 @@ final class SiteAdmin
         $renderer = $renderer->withFormStyles(static fn (): bool => Forms::anyPublished($db));
         // And the layouts' rules while it uses layouts or their parts (rendering.md §7.21).
         $renderer = $renderer->withLayoutStyles(static fn (): bool => Api::layoutsUsed($db));
+        // And the styles of the plugins that are on, at its end (plugins.md §12): asked when it is
+        // written, of the plugins read below (none until then; none where there are none).
+        $stylesFrom = null;
+        $renderer = $renderer->withPluginStyles(static function () use (&$stylesFrom): array {
+            return $stylesFrom instanceof Plugins ? $stylesFrom->styles() : [];
+        });
         // The site's name, languages, icon and blog, checked as they always were (site.md, i18n.md,
         // blog.md) and as an edition's are (Editions::checkSettings).
         $checked = Editions::checkSettings($settings, self::nameOf(...));
@@ -228,6 +264,13 @@ final class SiteAdmin
             return $checked;
         }
         ['blogTitle' => $blogTitle, 'siteName' => $siteName, 'langs' => $langs, 'names' => $names, 'share' => $share, 'google' => $google] = $checked;
+        // The site's time zone as the settings give it now (site-settings.md §12): the pages written
+        // again in the request that chose it are written with it (the feed's dates, a post's
+        // dateModified), and the times given for publishing at a set time are read in it.
+        $timeZone = self::timeZoneOf($settings, $timeZone);
+        if ($timeZone !== $schedules->timeZone()) {
+            $schedules = new Schedules($db, $timeZone);
+        }
         // Google Analytics only where the site's own scripts may run (analytics.md): where the site
         // shares the editor's origin and the operator did not allow them, a value kept is held. Google
         // Tag Manager the same (tag-manager.md).
@@ -235,7 +278,7 @@ final class SiteAdmin
         $tagManager = $onlyBundled ? null : ($google['tagManager'] ?? null);
         // With both, the blog is the site's blog/ (site.md §9).
         $blogUrl = $siteName !== '' && $siteUrl !== null ? rtrim($siteUrl, '/') . '/blog/' : $siteUrl;
-        $blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl);
+        $blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl, timeZone: $timeZone);
         $sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs, $share, $names);
         $types = null;
         $declared = null;
@@ -282,6 +325,7 @@ final class SiteAdmin
         if ($plugins !== null) {
             $types = $plugins->resolve()['data'];
         }
+        $stylesFrom = $plugins;
         // The uploaded files to choose again (media.md): the icon and share picture as merged, and
         // site.json as it is (a value the operator's settings hide is kept there), name files too.
         // The pictures the parts of the plugins that are on use are in use too (nocode-plugins.md §4.2).
@@ -291,7 +335,7 @@ final class SiteAdmin
         // (Rewrites, site.md §3.2): the data folder keeps what is left. Where cron does not run, the
         // editors' requests write it, and the pages after a new version (§3.3). The day's backup they
         // take while cron has stopped waits for the answer to be out, with the entry's $outbox (operations.md §3.2).
-        $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, tagManager: $tagManager, media: $media, redirects: $redirects, rewrites: $rewrites ?? new Rewrites($data . '/' . Rewrites::FILE), outbox: $outbox);
+        $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, tagManager: $tagManager, media: $media, redirects: $redirects, rewrites: $rewrites ?? new Rewrites($data . '/' . Rewrites::FILE), outbox: $outbox, rawHtml: $rawHtml);
         // Data is a site's only (data.md §2): a blog's rules make no drafts.
         $late = ['api' => $api, 'data' => $sitePages !== null ? $types : null, 'plugins' => $plugins];
         return [
@@ -309,7 +353,27 @@ final class SiteAdmin
             'mailName' => $siteName ?: $blogTitle,
             // The data types as Api has them, for taking the site's source out and back (site-export.md).
             'data' => $types,
+            // The keys of theme.json and site.json this version does not use, by file (none: no file).
+            'unused' => array_filter($unused),
         ];
+    }
+
+    /**
+     * The keys of a site.json (readScreen's file) this version does not use: a later version's, or one
+     * an earlier version had; readScreen passes them over and a save keeps them. In the order of their
+     * bytes. None when the file cannot be read (readScreen says why).
+     *
+     * @return list<string>
+     */
+    public static function unusedKeys(string $file): array
+    {
+        [$value] = is_file($file) ? SiteFiles::readJson($file, true) : [null];
+        if (!is_array($value)) {
+            return [];
+        }
+        $keys = array_values(array_diff(array_map('strval', array_keys($value)), array_keys(self::KEYS)));
+        usort($keys, 'strcmp');
+        return $keys;
     }
 
     // ------------------------------------------------------------ the ways (GET|POST /api/settings, /api/theme, /api/types)
@@ -378,6 +442,8 @@ final class SiteAdmin
             // write, and whose kind the operator left to the screen. The editor asks for its kind then.
             'firstTime' => self::kindOf($get) === 'none' && !in_array('name', $this->fixed(), true) && !in_array('blogTitle', $this->fixed(), true)
                 && $this->neverPublished() && (int) $this->db->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 0,
+            // The time zones to choose from (site-settings.md §12): PHP's, as the server checks them.
+            'timeZones' => \DateTimeZone::listIdentifiers(),
         ] + (is_string($screen) ? ['problem' => $screen] : [])];
     }
 
@@ -390,6 +456,10 @@ final class SiteAdmin
         $values = [];
         foreach (array_keys(self::KEYS) as $key) {
             $values[$key] = $get($key);
+        }
+        // A zone PHP does not know is none (Japan's, as the site is served: timeZoneOf).
+        if ($values['timeZone'] !== '' && !Schedules::validTimeZone($values['timeZone'])) {
+            $values['timeZone'] = '';
         }
         $kinds = [];
         foreach (['site', 'blog', 'site-blog'] as $kind) {
@@ -464,6 +534,13 @@ final class SiteAdmin
             if ($value !== '') {
                 $screen[$key] = $value;
             }
+        }
+        // The time zone (site-settings.md §12): one PHP knows; Japan's, the default, is not kept.
+        if (isset($screen['timeZone']) && !Schedules::validTimeZone($screen['timeZone'])) {
+            return $refuse('timeZone', 'タイムゾーンは一覧から選んでください');
+        }
+        if (($screen['timeZone'] ?? '') === Schedules::DEFAULT_TIME_ZONE) {
+            unset($screen['timeZone']);
         }
         $after = self::merged($this->operator, $screen);
         $key = null;
@@ -611,7 +688,7 @@ final class SiteAdmin
     public static function plugins(string $packages, string $data, PDO $db, ?array $declared, bool $onlyBundled, SourceFormat $format): ?Plugins
     {
         return is_dir($data . '/plugins') || is_dir($packages . '/plugins') || is_dir($data . '/' . Plugins::ADDED)
-            ? Plugins::open($db, $data . '/plugins', $declared, $packages . '/plugins', $onlyBundled, $data . '/' . Plugins::ADDED, $format, rules: true) : null;
+            ? Plugins::open($db, $data . '/plugins', $declared, $packages . '/plugins', $onlyBundled, $data . '/' . Plugins::ADDED, $format, rules: true, styles: true) : null;
     }
 
     /**

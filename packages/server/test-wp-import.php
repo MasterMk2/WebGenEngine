@@ -647,6 +647,24 @@ check($code === 1 && str_contains($err, 'ファイルがありません'), 'no s
 check($code === 1 && str_contains($err, 'usage'), 'no file named: the usage');
 [$code, , $err] = $runEntry(['--import-wxr', $fixtures . '/blocks.xml', '--now']);
 check($code === 1 && str_contains($err, 'usage'), 'an unknown option: the usage');
+// The site's time zone chosen on the screen (site.json, site-settings.md §12) is the entry's: a post
+// without a date takes today there. Two zones 25 hours apart, whose dates always differ.
+$undated = static fn (int $id): string => str_replace('<wp:post_date>2024-01-01 00:00:00</wp:post_date>', '', $one($id));
+$dates = [];
+foreach ([901 => 'Pacific/Pago_Pago', 902 => 'Pacific/Kiritimati'] as $id => $zone) {
+    file_put_contents($entryData . '/site.json', json_encode(['timeZone' => $zone]));
+    file_put_contents($tmp . "/undated-{$id}.xml", $head . $undated($id) . '</channel></rss>');
+    $before = (new \DateTimeImmutable('now', new \DateTimeZone($zone)))->format('Y-m-d');
+    [$code, $out, $err] = $runEntry(['--import-wxr', $tmp . "/undated-{$id}.xml"]);
+    $after = (new \DateTimeImmutable('now', new \DateTimeZone($zone)))->format('Y-m-d');
+    $q = $edb->prepare('SELECT date FROM page_meta WHERE title = ?');
+    $q->execute(["記事 {$id}"]);
+    // Read whole, so that no read is left open on the file the next run writes.
+    $dates[$id] = [(string) ($q->fetchAll(PDO::FETCH_COLUMN)[0] ?? ''), $before, $after, $code, $out . $err];
+    $q = null;
+}
+check(in_array($dates[901][0], [$dates[901][1], $dates[901][2]], true) && in_array($dates[902][0], [$dates[902][1], $dates[902][2]], true) && $dates[901][0] !== $dates[902][0], 'a post without a date takes today in the zone chosen on the screen: ' . json_encode($dates, JSON_UNESCAPED_UNICODE));
+@unlink($entryData . '/site.json');
 $edb = null;
 
 // ------------------------------------------------- part 14: many posts, and sites that take nothing in
@@ -2885,7 +2903,8 @@ check($desc30(6) === '%_tagline_% の店です。' && $note30(6, 'ssp-variables'
 check($desc30(7) === '' && ($r30['ssp'] ?? null) === ['used' => 4], 'a description of spaces only is none; the report counts the pages its description went to: ' . json_encode($r30['ssp'] ?? null));
 $hostile30 = (string) $desc30(8);
 check(!str_contains($hostile30, '<') && !str_contains($hostile30, 'script') && preg_match('/[\x00-\x1f\x7f]/', $hostile30) === 0 && mb_strlen($hostile30) === 300 && in_array('description-long', kindsOf(itemOf($r30, 8)), true) && $note30(8, 'ssp-title') === '太字', 'the old site\'s words as Yoast SEO\'s are read: no markup, no control characters, 300 characters at most: ' . json_encode(mb_substr($hostile30, 0, 20), JSON_UNESCAPED_UNICODE));
-check(($r30['others']['customFields'] ?? null) === [['key' => 'ssp_meta_robots', 'count' => 1]], 'its keys read are not custom fields; the others still are (said as not taken in): ' . json_encode($r30['others']['customFields'] ?? null));
+// (ssp_meta_robots is read since B11, wp-import.md §12.9: no longer a custom field.)
+check(array_column($r30['others']['customFields'] ?? [], 'key') === [], 'its keys read are not custom fields: ' . json_encode($r30['others']['customFields'] ?? null));
 check(!isset($r30['yoast']) && !isset(($plain20['report'] ?? [])['ssp']), 'no "yoast" without Yoast\'s data; no "ssp" where none of its descriptions went in');
 // With Yoast's data (as its export writes it), on a site of its own: Yoast's description of the post first, SSP's said.
 [$db30, $api30] = $siteWithBlog('ssp-yoast');
@@ -3096,6 +3115,75 @@ foreach (['wide', 'full', 'NARROW', 3, ['narrow'], '', false] as $bad33) {
     check($status === 422 && ($body['reason'] ?? null) === 'import-invalid' && ($body['code'] ?? null) === 'pageWidth' && (int) $db33->query('SELECT COUNT(*) FROM pages')->fetchColumn() === $pages33, 'a width not one of the two is refused, nothing made: ' . json_encode($bad33));
 }
 $db33 = $api33 = $imp33 = $made33 = $narrow33 = null;
+
+// ------------------------------------------------- part 34: the SEO plugins' titles for search results and noindex, put in (B11, wp-import.md §12.9)
+
+// Post meta as WordPress exports it (made up here). Yoast SEO's noindex: 1 hidden, 2 shown, else not said
+// (from memory); SEO SIMPLE PACK's robots: hidden when the word noindex is in it.
+$xml34 = $export([
+    $wp(1, 'post', '<p>本文。</p>', ['title' => 'Yoast の記事', 'name' => 'y1', 'extra' => $meta30(['_yoast_wpseo_title' => 'Yoast で決めたタイトル', '_yoast_wpseo_meta-robots-noindex' => '1'])]),
+    $wp(2, 'post', '<p>本文。</p>', ['title' => 'SSP の記事', 'name' => 's2', 'extra' => $meta30(['ssp_meta_title' => 'SSP で決めた タイトル', 'ssp_meta_robots' => 'noindex,follow'])]),
+    $wp(3, 'post', '<p>本文。</p>', ['title' => '両方の記事', 'name' => 'b3', 'extra' => $meta30(['_yoast_wpseo_title' => 'Yoast の方', '_yoast_wpseo_meta-robots-noindex' => '2', 'ssp_meta_title' => 'SSP の方', 'ssp_meta_robots' => 'noindex'])]),
+    $wp(4, 'page', '<p>本文。</p>', ['title' => '固定ページ', 'name' => 'p4', 'extra' => $meta30(['_yoast_wpseo_title' => '%%title%% %%primary_category%%', 'ssp_meta_robots' => 'index'])]),
+    $wp(5, 'post', '<p>本文。</p>', ['title' => '長い', 'name' => 'l5', 'extra' => $meta30(['_yoast_wpseo_title' => "<b>長い</b>\u{202E}" . str_repeat('題', 130)])]),
+    $wp(6, 'post', '<p>本文。</p>', ['title' => '何も無い', 'name' => 'n6', 'extra' => $meta30(['_yoast_wpseo_meta-robots-noindex' => '0'])]),
+    $wp(7, 'post', '<p>本文。</p>', ['title' => '同じタイトル', 'name' => 'e7', 'extra' => $meta30(['_yoast_wpseo_title' => '同じタイトル'])]),
+    $wp(8, 'post', '<p>本文。</p>', ['title' => '下書き', 'name' => 'd8', 'status' => 'draft', 'extra' => $meta30(['_yoast_wpseo_meta-robots-noindex' => '2'])]),
+]);
+[$db34, $api34] = $siteWithBlog('seo-title');
+$imp34 = new WpImport($db34, $api34, $format, now: $now);
+[$s, $check34] = $imp34->handle('POST', '/api/import', $send($xml34, true), 'chief');
+[$s2, $done34] = $imp34->handle('POST', '/api/import', $send($xml34, false), 'chief');
+$r34 = $done34['report'] ?? ['items' => []];
+$seo34 = static fn (array $r, $db, int $wp): array => ($row = $db->query('SELECT seo_title, noindex FROM page_meta WHERE id = ' . $db->quote((string) (itemOf($r, $wp)['id'] ?? '')))->fetch(PDO::FETCH_NUM)) === false ? [] : [(string) $row[0], (int) $row[1]];
+$note34 = static fn (array $r, int $wp, string $kind): ?string => array_values(array_filter(itemOf($r, $wp)['notes'] ?? [], static fn (array $n): bool => $n['kind'] === $kind))[0]['detail'] ?? null;
+check($s === 200 && $s2 === 200 && array_map(static fn (array $i): array => kindsOf($i), $check34['report']['items'] ?? []) === array_map(static fn (array $i): array => kindsOf($i), $r34['items']), 'the check says what the import does');
+check($seo34($r34, $db34, 1) === ['Yoast で決めたタイトル', 1] && $note34($r34, 1, 'yoast-title') === 'Yoast で決めたタイトル' && $note34($r34, 1, 'seo-noindex') === 'Yoast SEO', 'Yoast SEO\'s title and noindex (1) go in, said: ' . json_encode([$seo34($r34, $db34, 1), itemOf($r34, 1)['notes'] ?? null], JSON_UNESCAPED_UNICODE));
+check($seo34($r34, $db34, 2) === ['SSP で決めた タイトル', 1] && $note34($r34, 2, 'ssp-title') === 'SSP で決めた タイトル' && $note34($r34, 2, 'seo-noindex') === 'SEO SIMPLE PACK', 'SEO SIMPLE PACK\'s title and noindex go in');
+check($seo34($r34, $db34, 3) === ['Yoast の方', 0] && $note34($r34, 3, 'yoast-title') === 'Yoast の方' && $note34($r34, 3, 'seo-title-other') === 'SEO SIMPLE PACK：SSP の方' && !in_array('ssp-title', kindsOf(itemOf($r34, 3)), true) && $note34($r34, 3, 'seo-noindex') === null,
+    'both: Yoast SEO\'s title first, the other said as not used; Yoast\'s 2 (shown) before SEO SIMPLE PACK\'s noindex: ' . json_encode([$seo34($r34, $db34, 3), itemOf($r34, 3)['notes'] ?? null], JSON_UNESCAPED_UNICODE));
+check($seo34($r34, $db34, 4) === ['', 0] && in_array('yoast-title-variables', kindsOf(itemOf($r34, 4)), true), 'a title with variables left does not go in (said as before); robots "index" is shown');
+$long34 = $seo34($r34, $db34, 5)[0] ?? '';
+check(mb_strlen($long34) === 120 && str_starts_with($long34, '長い題') && str_ends_with($long34, '…') && !str_contains($long34, "\u{202E}") && !str_contains($long34, '<') && in_array('seo-title-long', kindsOf(itemOf($r34, 5)), true), 'a long one: no markup, no turning character, cut to 120 with …, said: ' . json_encode($long34, JSON_UNESCAPED_UNICODE));
+check($seo34($r34, $db34, 6) === ['', 0] && $seo34($r34, $db34, 7) === ['', 0] && !in_array('yoast-title', kindsOf(itemOf($r34, 7)), true), 'none (0 is not said), and a title that is the page\'s: nothing goes in');
+// Published, the page shows them (the same as one set in the editor, wp-import.md §12.9).
+$api34->handle('POST', '/api/pages/' . itemOf($r34, 1)['id'] . '/publish', json_encode(['revision' => 0]), $json);
+$page34 = (string) @file_get_contents($tmp . '/seo-title/blog/' . itemOf($r34, 1)['id'] . '/index.html');
+check(str_contains($page34, '<title>Yoast で決めたタイトル</title>') && str_contains($page34, '<meta name="robots" content="noindex, follow">') && str_contains($page34, '<meta property="og:title" content="Yoast の記事">'), 'published: its <title> and robots, og:title the page\'s: ' . mb_substr($page34, 0, 600));
+// The plugins' exports first: Yoast SEO's noindex (shown) over the post meta's, All in One SEO's title and noindex.
+[$db34, $api34] = $siteWithBlog('seo-title-data');
+$imp34 = new WpImport($db34, $api34, $format, now: $now);
+[$s, $d34] = $imp34->handle('POST', '/api/import', json_encode(['name' => 'export.xml', 'data' => base64_encode($xml34), 'dryRun' => false,
+    'yoast' => ['version' => 1, 'plugin' => '26.0', 'titles' => [], 'posts' => [['id' => 1, 'type' => 'post', 'title' => 'Yoast が書き出したタイトル', 'description' => '', 'noindex' => false]]],
+    'aioseo' => ['version' => 1, 'plugin' => '4.9.8', 'unread' => 0, 'posts' => [['id' => 2, 'type' => 'post', 'title' => 'AIOSEO のタイトル', 'description' => '', 'noindex' => true, 'canonical' => ''], ['id' => 6, 'type' => 'post', 'title' => '', 'description' => '', 'noindex' => true, 'canonical' => ''],
+        ['id' => 8, 'type' => 'post', 'title' => '', 'description' => '', 'noindex' => true, 'canonical' => '']]]]), 'chief');
+$rd34 = $d34['report'] ?? ['items' => []];
+check($s === 200 && $seo34($rd34, $db34, 1) === ['Yoast が書き出したタイトル', 0] && $note34($rd34, 1, 'seo-noindex') === null, 'Yoast SEO\'s export: its title, and its noindex (false) over the post meta\'s 1: ' . json_encode([$s, $seo34($rd34, $db34, 1)], JSON_UNESCAPED_UNICODE));
+check($seo34($rd34, $db34, 2) === ['AIOSEO のタイトル', 1] && $note34($rd34, 2, 'aioseo-title') === 'AIOSEO のタイトル' && $note34($rd34, 2, 'seo-title-other') === 'SEO SIMPLE PACK：SSP で決めた タイトル' && $note34($rd34, 2, 'seo-noindex') === 'All in One SEO', 'All in One SEO\'s export before SEO SIMPLE PACK\'s post meta');
+check($seo34($rd34, $db34, 6) === ['', 1] && $note34($rd34, 6, 'seo-noindex') === 'All in One SEO', 'its noindex alone goes in');
+check($seo34($rd34, $db34, 8) === ['', 0] && $note34($rd34, 8, 'seo-noindex') === null, 'a draft: the export\'s noindex (maybe "not public") is not taken; the post meta\'s (2, shown) is');
+check(!array_key_exists('blogPublic', $rd34), 'an export that does not say whether the site let search engines in: as before, nothing said');
+// A site that discouraged search engines (site.json's blogPublic 0, the review of #253 I1): the exports'
+// noindex (which may say only that) is not taken; each post's own (its post meta) still is; said once.
+$hidden34 = static function (string $name, mixed $blogPublic) use ($siteWithBlog, $format, $now, $xml34): array {
+    [$db, $api] = $siteWithBlog($name);
+    [$s, $d] = (new WpImport($db, $api, $format, now: $now))->handle('POST', '/api/import', json_encode(['name' => 'export.xml', 'data' => base64_encode($xml34), 'dryRun' => false, 'blogPublic' => $blogPublic,
+        'yoast' => ['version' => 1, 'plugin' => '26.0', 'titles' => [], 'posts' => [['id' => 3, 'type' => 'post', 'title' => '', 'description' => '', 'noindex' => true]]],
+        'aioseo' => ['version' => 1, 'plugin' => '4.9.8', 'unread' => 0, 'posts' => [['id' => 6, 'type' => 'post', 'title' => '', 'description' => '', 'noindex' => true, 'canonical' => '']]]]), 'chief');
+    return [$s, $d['report'] ?? ['items' => []], $db, $d];
+};
+[$s, $rh34, $dbh34] = $hidden34('seo-hidden', 0);
+check($s === 200 && $seo34($rh34, $dbh34, 6) === ['', 0] && $note34($rh34, 6, 'seo-noindex') === null, 'blogPublic 0: All in One SEO\'s export noindex is not taken: ' . json_encode([$s, $seo34($rh34, $dbh34, 6)]));
+check($seo34($rh34, $dbh34, 3) === ['Yoast の方', 0], 'blogPublic 0: Yoast SEO\'s export noindex is not taken; the post meta\'s 2 (shown) is');
+check($seo34($rh34, $dbh34, 1) === ['Yoast で決めたタイトル', 1] && $note34($rh34, 1, 'seo-noindex') === 'Yoast SEO', 'blogPublic 0: a post\'s own (its post meta 1) is still taken');
+check(($rh34['blogPublic'] ?? null) === 0 && count(array_filter($rh34['items'], static fn (array $i): bool => in_array('seo-blog-hidden', kindsOf($i), true))) === 0, 'said once, in the report, not for each page: ' . json_encode($rh34['blogPublic'] ?? null));
+[$s, $rs34, $dbs34] = $hidden34('seo-shown', 1);
+check($s === 200 && $seo34($rs34, $dbs34, 6) === ['', 1] && $seo34($rs34, $dbs34, 3) === ['Yoast の方', 1] && !array_key_exists('blogPublic', $rs34), 'blogPublic 1: the exports\' noindex taken, as without it');
+foreach (['0', '1', 2, -1, true, [0], 0.5] as $bad34) {
+    [$s, , $dbb34, $body34] = $hidden34('seo-bad-' . md5(json_encode($bad34)), $bad34);
+    check($s === 422 && ($body34['reason'] ?? null) === 'import-invalid' && ($body34['code'] ?? null) === 'blogPublic' && (int) $dbb34->query("SELECT COUNT(*) FROM page_meta WHERE date <> ''")->fetchColumn() === 0, 'blogPublic is 0 or 1 only, nothing made: ' . json_encode([$bad34, $s, $body34['code'] ?? null]));
+}
+$db34 = $api34 = $imp34 = $r34 = $rd34 = $dbh34 = $dbs34 = $dbb34 = null;
 
 $db16 = $api16 = $db = $api = $importer = $db7 =$api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;

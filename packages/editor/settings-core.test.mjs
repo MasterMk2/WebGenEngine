@@ -5,22 +5,25 @@ import { PASTE_PROBLEMS, SETTING_KEYS } from './editions-core.mjs';
 import {
   ANALYTICS_BLOCKED, ANALYTICS_PRIVACY, analyticsState, CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, kindOf, MAX_SIDES, mediaSetting, pastedValue, previewOf,
   readSiteSettings, sameValues, SCRIPT_KEYS, sentValues, shownFields, siteProblems, siteRefusal, siteSettingsBody, TAG_MANAGER_PRIVACY, withKind,
+  DEFAULT_ZONE, SITE_KEYS, zoneChoices, zoneLabel, zoneOffset,
 } from './settings-core.mjs';
 
-const empty = Object.fromEntries(SETTING_KEYS.map((k) => [k, '']));
+const empty = Object.fromEntries(SITE_KEYS.map((k) => [k, '']));
 const answer = (over = {}) => ({ wge: 1, ok: true, settings: { ...empty }, fixed: [], kind: 'none', kinds: ['site', 'blog', 'site-blog'], published: false, firstTime: true, hash: null, ...over });
 
 test('every setting the server keeps has a field, in words, and the server keeps the same keys', () => {
-  assert.deepEqual(FIELDS.map(([k]) => k).sort(), [...SETTING_KEYS].sort());
+  assert.deepEqual(FIELDS.map(([k]) => k).sort(), [...SITE_KEYS].sort());
   for (const [k, label, hint, group] of FIELDS) {
     assert.match(label, /[぀-ヿ一-鿿]/, `${k} is named in Japanese`);
     assert.ok(hint.length > 0, `${k} has a hint`);
-    assert.ok(['names', 'langs', 'share', 'search'].includes(group), `${k} is in a group of the page`);
+    assert.ok(['names', 'langs', 'share', 'search', 'time'].includes(group), `${k} is in a group of the page`);
   }
-  // SiteAdmin::KEYS: what the screen may set, by the same keys (a key added there is added here too).
+  // SiteAdmin::KEYS: what the screen may set, by the same keys (a key added there is added here too):
+  // an edition's (SETTING_KEYS) and the time zone, a site on its own's only (site-settings.md §12).
   const php = readFileSync(new URL('../server/SiteAdmin.php', import.meta.url), 'utf8');
   const block = /public const KEYS = \[([\s\S]*?)\];/.exec(php)[1];
-  assert.deepEqual([...block.matchAll(/'([A-Za-z]+)' =>/g)].map((m) => m[1]).sort(), [...SETTING_KEYS].sort());
+  assert.deepEqual([...block.matchAll(/'([A-Za-z]+)' =>/g)].map((m) => m[1]).sort(), [...SITE_KEYS].sort());
+  assert.deepEqual(SITE_KEYS.filter((k) => !SETTING_KEYS.includes(k)), ['timeZone'], 'an edition\'s settings have no time zone');
   for (const k of KINDS) assert.ok(KIND_WORDS[k].title && KIND_WORDS[k].hint, `${k} is said`);
   assert.deepEqual(CHOICES.pageType.map(([v]) => v), ['', 'article'], 'the page types Site::parseShare takes');
   assert.ok(MAX_SIDES.icon >= 160 && MAX_SIDES.image <= 4000, 'within what media.mjs makes (MAX_SIDE_MIN to MAX_SIDE_MAX)');
@@ -56,11 +59,12 @@ test('choosing a kind lets go of what it has no use for, but never the operator\
 });
 
 test('the fields shown follow the kind and the languages', () => {
-  assert.deepEqual(shownFields('none', ''), []);
-  assert.deepEqual(shownFields('blog', ''), ['blogTitle', 'verification', 'analytics', 'tagManager'], 'Search Console, Google Analytics and Google Tag Manager: any kind of site');
-  assert.deepEqual(shownFields('site', ''), ['name', 'langs', 'icon', 'image', 'pageType', 'verification', 'analytics', 'tagManager']);
-  assert.deepEqual(shownFields('site', 'ja,en'), ['name', 'langs', 'nameEn', 'icon', 'image', 'pageType', 'verification', 'analytics', 'tagManager']);
-  assert.deepEqual(shownFields('site-blog', 'en,ja'), ['name', 'blogTitle', 'langs', 'nameJa', 'icon', 'image', 'pageType', 'verification', 'analytics', 'tagManager']);
+  // The time zone: any kind's (site-settings.md §12).
+  assert.deepEqual(shownFields('none', ''), ['timeZone']);
+  assert.deepEqual(shownFields('blog', ''), ['blogTitle', 'verification', 'analytics', 'tagManager', 'timeZone'], 'Search Console, Google Analytics and Google Tag Manager: any kind of site');
+  assert.deepEqual(shownFields('site', ''), ['name', 'langs', 'icon', 'image', 'pageType', 'verification', 'analytics', 'tagManager', 'timeZone']);
+  assert.deepEqual(shownFields('site', 'ja,en'), ['name', 'langs', 'nameEn', 'icon', 'image', 'pageType', 'verification', 'analytics', 'tagManager', 'timeZone']);
+  assert.deepEqual(shownFields('site-blog', 'en,ja'), ['name', 'blogTitle', 'langs', 'nameJa', 'icon', 'image', 'pageType', 'verification', 'analytics', 'tagManager', 'timeZone']);
 });
 
 test('what is wrong: the kind, the names a kind needs, and each value as the server checks it', () => {
@@ -91,7 +95,7 @@ test('what is sent: the screen\'s values trimmed, never the operator\'s, and the
   assert.equal(body.expectedHash, 'b'.repeat(64));
   assert.equal(body.settings.name, '喫茶');
   assert.equal('blogTitle' in body.settings, false);
-  assert.equal(Object.keys(body.settings).length, SETTING_KEYS.length - 1);
+  assert.equal(Object.keys(body.settings).length, SITE_KEYS.length - 1);
   assert.equal(siteSettingsBody(empty, [], null).expectedHash, null);
   assert.ok(sameValues({ ...empty, name: '喫茶 ' }, { ...empty, name: '喫茶' }));
   assert.ok(!sameValues({ ...empty, name: '喫茶' }, empty));
@@ -178,4 +182,42 @@ test('Google Tag Manager: a field of its own in the search group, held as Google
   const [, label, hint] = FIELDS.find(([k]) => k === 'tagManager');
   assert.match(label, /タグ マネージャー/);
   assert.match(hint, /どちらか一方/, 'the hint says one or the other');
+});
+
+test('the time zone (site-settings.md §12): any kind\'s, Japan\'s as none, chosen from the server\'s list', () => {
+  // Shown for every kind, and sent for each (a blog alone's too, never let go unseen).
+  for (const kind of ['site', 'blog', 'site-blog', 'none']) assert.ok(shownFields(kind, '').includes('timeZone'), kind);
+  assert.equal(sentValues({ ...empty, blogTitle: '日記', timeZone: 'Europe/Paris' }, 'blog').timeZone, 'Europe/Paris');
+  assert.equal(withKind({ ...empty, timeZone: 'UTC' }, 'blog').timeZone, 'UTC', 'the kind changed: the zone stays');
+  assert.ok(!sameValues({ ...empty, timeZone: 'UTC' }, empty), 'a zone chosen is a change to save');
+  assert.equal(siteSettingsBody({ ...empty, timeZone: ' UTC ' }, [], null).settings.timeZone, 'UTC');
+  assert.equal('timeZone' in siteSettingsBody(empty, ['timeZone'], null).settings, false, 'the operator\'s is never sent');
+  // Read: Japan's is "" (the server keeps none for it); the list as the server gives it.
+  const got = readSiteSettings(answer({ settings: { ...empty, timeZone: DEFAULT_ZONE }, timeZones: ['Asia/Tokyo', 'UTC', 'Europe/Paris', 3], fixed: ['timeZone'] }));
+  assert.equal(got.settings.timeZone, '');
+  assert.deepEqual(got.zones, ['Asia/Tokyo', 'UTC', 'Europe/Paris']);
+  assert.deepEqual(got.fixed, ['timeZone']);
+  assert.deepEqual(readSiteSettings(answer()).zones, [], 'an older server says none');
+  // The list: Japan's and UTC first, then by region (in Japanese), each with how far from UTC.
+  const winter = new Date('2026-12-12T00:00:00Z');
+  assert.equal(zoneOffset('Asia/Tokyo', winter), 'UTC+09:00');
+  assert.equal(zoneOffset('UTC', winter), 'UTC+00:00');
+  assert.equal(zoneOffset('America/New_York', winter), 'UTC-05:00');
+  assert.equal(zoneOffset('America/New_York', new Date('2026-07-01T00:00:00Z')), 'UTC-04:00', 'summer time, as it is now');
+  assert.equal(zoneOffset('Mars/Base', winter), null, 'a zone the browser does not know: no offset');
+  assert.equal(zoneLabel('Asia/Kolkata', winter), 'Asia/Kolkata（UTC+05:30）');
+  assert.equal(zoneLabel('Mars/Base', winter), 'Mars/Base');
+  const { top, groups } = zoneChoices(['Africa/Cairo', 'America/New_York', 'Asia/Seoul', 'Asia/Tokyo', 'Europe/Paris', 'UTC', 'Pacific/Auckland', 'Antarctica/Troll'], '', winter);
+  assert.deepEqual(top, [['', '日本時間（Asia/Tokyo、UTC+09:00）'], ['UTC', 'UTC（協定世界時）']]);
+  assert.deepEqual(groups.map(([region, list]) => [region, list.map(([z]) => z)]), [
+    ['アジア', ['Asia/Seoul']], ['ヨーロッパ', ['Europe/Paris']], ['アメリカ', ['America/New_York']], ['アフリカ', ['Africa/Cairo']], ['太平洋', ['Pacific/Auckland']], ['南極', ['Antarctica/Troll']],
+  ]);
+  assert.deepEqual(zoneChoices(['Asia/Tokyo'], 'Asia/Calcutta', winter).top.map(([z]) => z), ['', 'UTC', 'Asia/Calcutta'], 'one chosen before that the list has not (renamed): kept, first');
+  assert.deepEqual(zoneChoices(undefined, '', winter).groups, [], 'no list: Japan\'s and UTC only');
+  // Refused on its own field.
+  assert.deepEqual(siteRefusal({ reason: 'site-settings', key: 'timeZone', message: 'タイムゾーンは一覧から選んでください' }), { field: 'timeZone', text: 'タイムゾーンは一覧から選んでください' });
+  const [, label, hint, group] = FIELDS.find(([k]) => k === 'timeZone');
+  assert.equal(label, 'タイムゾーン');
+  assert.equal(group, 'time');
+  assert.match(hint, /予約した公開が実行される時刻と、記事の日付は変わりません/);
 });

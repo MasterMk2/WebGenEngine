@@ -52,8 +52,10 @@ button.primary:hover:not(:disabled) { background: #0842a0; }
 .link { color: var(--accent); padding-inline: 6px; }
 .link[hidden] { display: none; }
 /* A narrow screen: the toolbar's links wrap onto rows of their own; each takes a finger (24px and more).
-   Not a hidden one: this rule weighs as much as .link[hidden] and comes after it. */
-@media (max-width: 640px) { .group .link:not([hidden]) { display: inline-block; padding-block: 4px; } }
+   Not a hidden one: this rule weighs as much as .link[hidden] and comes after it. The links straight in
+   the toolbar (「記事一覧」) and the account's (its name, 「2 段階認証を設定する」) too, which are in no
+   .group (the night's e2e: 21px high at 375px, ui-audit's small targets). */
+@media (max-width: 640px) { .group .link:not([hidden]), .toolbar > .link:not([hidden]), .account .link:not([hidden]) { display: inline-block; padding-block: 4px; } }
 /* A button's words stay on one line (Japanese would otherwise break after any character, one to a row
    on a phone); the groups wrap instead. */
 .toolbar button { white-space: nowrap; }
@@ -571,6 +573,13 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .signin-passkey[hidden] { display: none; }
 .signin-passkey .signin-or { margin: 0; color: var(--muted); font-size: 13px; }
 .signin-passkey button { margin-top: 0; }
+/* Another provider's account first, this site's own folded under it (external-login.md §8). */
+.signin-external { display: grid; gap: 6px; justify-items: start; margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); width: min(22em, 100%); }
+.signin-external[hidden] { display: none; }
+.signin-external button { margin-top: 0; }
+#local-step[hidden] { display: none; }
+/* What came of confirming who one is at the provider, at the top of the page it came back to (§7). */
+.reauth-result { margin: 8px 0; }
 /* Passkeys added lately, and what the new password and another phone do to one's passkeys (passkey.md §2.8). */
 .passkey-recent { padding: 1px 8px; border-radius: 999px; background: #fdecea; color: var(--danger); font-size: 12px; font-weight: 600; }
 .passkeys-choice { align-items: flex-start; max-width: 40em; }
@@ -763,6 +772,8 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .review-list .review-note { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .review-list .review-reason { color: var(--danger); }
 .post-review { font-size: 13px; font-weight: 600; color: var(--accent); }
+/* Who has a page open, in the list (editor-ux.md §6.1). */
+.post-presence { font-size: 13px; font-weight: 600; color: var(--warn); }
 .post-review.review-rejected { color: var(--danger); }
 .post-review.review-done { color: var(--ok); font-weight: 400; }
 .review-dialog { width: min(52em, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; overflow: auto; }
@@ -774,6 +785,17 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .review-dialog input { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 .review-who, .review-note { color: var(--muted); }
 .review-warn { color: var(--warn); font-weight: 600; }
+/* The page's settings in the window that publishes a request (review.md §5): a label and its value a
+   row each, one under the other on a phone; what differs from the site and "not shown" said in words. */
+.review-settings { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; }
+.review-settings dt { color: var(--muted); }
+.review-settings dd { margin: 0; overflow-wrap: anywhere; }
+.review-settings .review-changed { color: var(--accent); font-weight: 600; }
+.review-setting-note { display: block; font-weight: 400; }
+@media (max-width: 520px) {
+  .review-settings { grid-template-columns: minmax(0, 1fr); }
+  .review-settings dd { margin-bottom: 4px; }
+}
 .review-diff { max-height: 50vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font: 12px/1.5 var(--mono); }
 .review-summary { margin: 0; padding: 4px 8px; border-bottom: 1px solid var(--line); font-family: system-ui, sans-serif; color: var(--muted); }
 .review-line { display: flex; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -824,6 +846,9 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .edition-bar { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 13px; }
 .edition-bar[hidden] { display: none; }
 .font-bar[hidden] { display: none; }
+/* Who else has this page open (editor-ux.md §6.1): said, never locking anything. */
+.presence-bar { flex-basis: 100%; margin: 0; color: var(--warn); font-size: 13px; font-weight: 600; }
+.presence-bar[hidden] { display: none; }
 .design-note.problem { border-color: var(--danger); color: var(--danger); }
 .preview-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .preview-page { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
@@ -1216,7 +1241,9 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .media-dialog[open] { display: flex; flex-direction: column; }
 .media-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px 0; }
 .media-dialog h2 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
-.media-dialog > .media-tools, .media-dialog > .posts-status { padding-inline: 16px; }
+.media-dialog > .media-tools, .media-dialog > .posts-status, .media-dialog > .media-share-note { padding-inline: 16px; }
+/* A window choosing a picture to share shows no WebP, and says so (media.md §10.2 の 3). */
+.media-share-note { margin: 0 0 4px; color: var(--muted); font-size: 13px; }
 .media-dialog > .media-list { padding: 0 16px 16px; overflow: auto; min-height: 0; flex: 1 1 auto; }
 .media-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; padding-block: 12px 4px; }
 .media-filter, .media-kind { display: grid; gap: 2px; }
@@ -1271,6 +1298,10 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .post-featured-img[hidden] { display: none; }
 .post-featured-none { margin: 0; }
 .post-featured .entry-image-buttons button { min-height: 36px; }
+/* A page's or a post's title for search results and "not shown in search engines", after them (wp-import.md §12.9). */
+.seo-settings { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.seo-settings .field { margin: 0; }
+.seo-settings .note { margin: 0; }
 .term-checks { display: grid; max-height: 14em; overflow: auto; }
 .term-check { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; overflow-wrap: anywhere; }
 .term-check input { flex: none; width: 18px; height: 18px; margin: 0; }

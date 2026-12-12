@@ -2,7 +2,7 @@
 // Spec: docs/design/rendering.md. Behaviour must match php/Renderer.php; both are
 // checked against ../fixtures/render by their run-fixtures scripts.
 
-import { createSanitizer } from './sanitize-html.mjs';
+import { createSanitizer, rawHtmlProblem } from './sanitize-html.mjs';
 import { createParts, PartError } from './parts.mjs';
 import { createTemplates } from './templates.mjs';
 
@@ -22,6 +22,8 @@ const FONT = /^[A-Za-z0-9 ,"-]{1,200}$/;
 const LINE_HEIGHT = /^[1-3](\.[0-9]{1,2})?$/;
 const WEIGHT = /^[1-9]00$/;
 const SIZE = /^[0-9]+(\.[0-9]+)?(rem|em|px)$/;
+// A heading's size (fontSize.h1-h3, rendering.md §4.1): as SIZE, and more than 0.
+const HEADING_SIZE = /^(?=[0-9.]*[1-9])[0-9]+(\.[0-9]+)?(rem|em|px)$/;
 const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 const ABSOLUTE_URL = /^https?:\/\/[^\s"<>]+$/;
 // A font's stylesheet (theme.font.stylesheet): https only, and no quote, space or angle bracket.
@@ -39,11 +41,12 @@ const MAX_CRUMBS = 8;
 const VERIFICATION = /^[A-Za-z0-9_-]{43}$/;
 // Google Analytics (GA4): its measurement ID, and the site's file that sets it up (rendering.md §5).
 const MEASUREMENT_ID = /^G-[A-Z0-9]{4,20}$/;
-const ANALYTICS_SRC = /^(?:(?:\.\.\/){0,4}|\/(?:(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/){0,8})_wge\/analytics\.js\?v=[0-9a-f]{16}$/;
+// (Six folders up at most: a category's page after its first is five down, blog/category/<name>/page/<n>/; rendering.md §7.9, plugins.md §8.6.)
+const ANALYTICS_SRC = /^(?:(?:\.\.\/){0,6}|\/(?:(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/){0,8})_wge\/analytics\.js\?v=[0-9a-f]{16}$/;
 // Google Tag Manager (a web container): its ID, and the site's file that sets its queue up first
 // (rendering.md §5, tag-manager.md).
 const CONTAINER_ID = /^GTM-[A-Z0-9]{4,20}$/;
-const TAG_MANAGER_SRC = /^(?:(?:\.\.\/){0,4}|\/(?:(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/){0,8})_wge\/tag-manager\.js\?v=[0-9a-f]{16}$/;
+const TAG_MANAGER_SRC = /^(?:(?:\.\.\/){0,6}|\/(?:(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/){0,8})_wge\/tag-manager\.js\?v=[0-9a-f]{16}$/;
 // Where Google's tag comes from: fixed here, never given (Google's own guide for a CSP).
 const GOOGLE_TAG = 'https://www.googletagmanager.com';
 // The site's icon (site.md §10): an http(s) address, a path relative to the page, or (the page shown
@@ -51,8 +54,9 @@ const GOOGLE_TAG = 'https://www.googletagmanager.com';
 const ICON = /^(?:https?:\/\/[^\s"<>]+|(?:\/|(?:\.\.\/)*)(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$/;
 // Where the plugins' scripts may come from (rendering.md §7.9): this origin, or the site's folder of them.
 const SCRIPT_SOURCE = /^(?:'self'|https?:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?\/(?:[A-Za-z0-9._~-]+\/)*)$/;
-// A plugin's script: relative to the page, or from the host's root through the site's folders (site.md §11).
-const SCRIPT_SRC = /^(?:(?:\.\.\/){0,4}|\/(?:(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/){0,8})_wge\/plugins\/[a-z][a-z0-9-]{0,31}\/[a-z0-9][a-z0-9_-]{0,63}\.js\?v=[0-9a-f]{16}$/;
+// A plugin's script: relative to the page (six folders up at most, as ANALYTICS_SRC), or from the host's
+// root through the site's folders (site.md §11).
+const SCRIPT_SRC = /^(?:(?:\.\.\/){0,6}|\/(?:(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/){0,8})_wge\/plugins\/[a-z][a-z0-9-]{0,31}\/[a-z0-9][a-z0-9_-]{0,63}\.js\?v=[0-9a-f]{16}$/;
 const INTEGRITY = /^sha384-[A-Za-z0-9+/]{64}$/;
 const MAX_SCRIPTS = 10;
 // Where a link to the blog (BlogLink) goes, as the server gives it for the page (rendering.md §7.21): an
@@ -224,7 +228,7 @@ function headLines(title, head, lang) {
       : k === 'type' ? v === 'website' || v === 'article'
         : k === 'alternates' ? alternatesOk(v)
           : k === 'icon' ? typeof v === 'string' && ICON.test(v)
-            : k === 'robots' ? v === 'noindex'
+            : k === 'robots' ? v === 'noindex' || v === 'noindex-follow'
               : k === 'verification' ? typeof v === 'string' && VERIFICATION.test(v)
                 : k === 'analytics' ? googleTagOk(v, MEASUREMENT_ID, ANALYTICS_SRC)
                   : k === 'tagManager' ? googleTagOk(v, CONTAINER_ID, TAG_MANAGER_SRC)
@@ -247,8 +251,9 @@ function headLines(title, head, lang) {
     ...(has('verification') ? [meta('name', 'google-site-verification', head.verification)] : []),
   ];
   const lines = [];
-  // A page not for search engines (a site being prepared, editions.md §5) says so first.
-  if (has('robots')) lines.push(meta('name', 'robots', 'noindex, nofollow'));
+  // A page not for search engines (a site being prepared, editions.md §5) says so first; one page kept
+  // out of the search results (noindex-follow, wp-import.md §12.9) lets its links be followed.
+  if (has('robots')) lines.push(meta('name', 'robots', head.robots === 'noindex-follow' ? 'noindex, follow' : 'noindex, nofollow'));
   if (description !== '') lines.push(meta('name', 'description', description));
   if (!has('url')) return [...lines, ...alternates, ...last];
   lines.push(`<link rel="canonical" href="${escapeAttr(head.url)}">`);
@@ -325,24 +330,98 @@ function checkScalar(theme, key, re) {
   if (typeof theme[key] !== 'string' || !re.test(theme[key])) throw new RenderError('E_THEME', key, '使えない値です');
 }
 
+// A theme's groups, each [the keys it must have, their check, the keys it may have with theirs]: what
+// validateTheme checks and knownTheme keeps, written once (a key added here is known to both).
+function themeGroups(schema) {
+  return {
+    space: [schema.tokens.space, LENGTH, {}],
+    fontSize: [schema.theme.fontSize, LENGTH, Object.fromEntries(schema.theme.fontSizeOptional.map((k) => [k, HEADING_SIZE]))],
+    width: [schema.theme.width, LENGTH, {}],
+    color: [schema.theme.color, COLOR, Object.fromEntries(schema.theme.colorOptional.map((k) => [k, COLOR]))],
+    font: [['body'], FONT, { stylesheet: fontStylesheetsOk, lineHeight: LINE_HEIGHT, buttonWeight: WEIGHT, heading: FONT }],
+    // Groups a theme may leave out: looks chosen by name, and the sizes of square logos.
+    decor: [[], null, Object.fromEntries(Object.entries(schema.theme.decor).map(([k, values]) => [k, new RegExp(`^(?:${values.join('|')})$`)]))],
+    logo: [[], null, Object.fromEntries(schema.theme.logo.map((k) => [k, SIZE]))],
+  };
+}
+// A theme's values that are no group, with their check.
+const THEME_SCALARS = { radius: LENGTH, breakpoint: BREAKPOINT };
+
 // Throws RenderError on the first problem, in a fixed order shared with PHP.
 export function validateTheme(schema, theme) {
   if (!isObject(theme)) throw new RenderError('E_THEME', '', 'テーマはオブジェクトで指定してください');
-  checkGroup(theme, 'space', schema.tokens.space, LENGTH);
-  checkGroup(theme, 'fontSize', schema.theme.fontSize, LENGTH);
-  checkGroup(theme, 'width', schema.theme.width, LENGTH);
-  checkScalar(theme, 'radius', LENGTH);
-  checkScalar(theme, 'breakpoint', BREAKPOINT);
-  checkGroup(theme, 'color', schema.theme.color, COLOR, Object.fromEntries(schema.theme.colorOptional.map((k) => [k, COLOR])));
-  checkGroup(theme, 'font', ['body'], FONT, { stylesheet: fontStylesheetsOk, lineHeight: LINE_HEIGHT, buttonWeight: WEIGHT, heading: FONT });
-  // Groups a theme may leave out: looks chosen by name, and the sizes of square logos.
+  const groups = themeGroups(schema);
+  checkGroup(theme, 'space', ...groups.space);
+  checkGroup(theme, 'fontSize', ...groups.fontSize);
+  checkGroup(theme, 'width', ...groups.width);
+  checkScalar(theme, 'radius', THEME_SCALARS.radius);
+  checkScalar(theme, 'breakpoint', THEME_SCALARS.breakpoint);
+  checkGroup(theme, 'color', ...groups.color);
+  checkGroup(theme, 'font', ...groups.font);
   const has = (k) => Object.prototype.hasOwnProperty.call(theme, k);
-  if (has('decor')) checkGroup(theme, 'decor', [], null, Object.fromEntries(Object.entries(schema.theme.decor).map(([k, values]) => [k, new RegExp(`^(?:${values.join('|')})$`)])));
-  if (has('logo')) checkGroup(theme, 'logo', [], null, Object.fromEntries(schema.theme.logo.map((k) => [k, SIZE])));
-  const known = ['space', 'fontSize', 'width', 'radius', 'breakpoint', 'color', 'font', 'decor', 'logo'];
+  if (has('decor')) checkGroup(theme, 'decor', ...groups.decor);
+  if (has('logo')) checkGroup(theme, 'logo', ...groups.logo);
+  const known = [...Object.keys(groups), ...Object.keys(THEME_SCALARS)];
   for (const k of Object.keys(theme)) {
     if (!known.includes(k)) throw new RenderError('E_THEME', k, '使えない項目です');
   }
+}
+
+// A look chosen by a name that a later version may add (decor): a name, not any text.
+const DECOR_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+// Strings in the order of their code points (as PHP's strcmp orders UTF-8), not of UTF-16's units.
+const byCodePoints = (a, b) => {
+  const x = [...a];
+  const y = [...b];
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const d = x[i].codePointAt(0) - y[i].codePointAt(0);
+    if (d !== 0) return d;
+  }
+  return x.length - y.length;
+};
+
+/**
+ * A theme as this version reads one from a file (theme.json; updates.md §11): what a later version
+ * may have written that this one does not know left out, so that the site is served with the rest. Left
+ * out: a key no group of this version has (a group, or a key in one), and a look (decor) chosen by a
+ * name this version does not have. Returns { theme, unknown }: the theme without them (a new object;
+ * the one given is not changed) and their places ("fontSize.h9", "shadow"), in the order of their code
+ * points. What it keeps is not checked here: validateTheme checks it as before (a wrong value of a key
+ * it knows is refused); a theme that is no object is returned as it is.
+ */
+export function knownTheme(schema, theme) {
+  if (!isObject(theme)) return { theme, unknown: [] };
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  // The keys of each group, as validateTheme checks them (themeGroups).
+  const groups = Object.fromEntries(Object.entries(themeGroups(schema)).map(([k, [must, , may]]) => [k, [...must, ...Object.keys(may)]]));
+  const unknown = [];
+  const out = {};
+  for (const k of Object.keys(theme)) {
+    if (own(THEME_SCALARS, k)) {
+      out[k] = theme[k];
+      continue;
+    }
+    if (!own(groups, k)) {
+      unknown.push(k);
+      continue;
+    }
+    const values = theme[k];
+    // A group written as an array is one whose keys are its places ("0", "1"…), none of them known: so
+    // PHP reads a group of keys from "0" up, and the two leave out the same (an empty one stays empty).
+    if (values === null || typeof values !== 'object') {
+      out[k] = values;
+      continue;
+    }
+    const kept = {};
+    for (const key of Object.keys(values)) {
+      const v = values[key];
+      const laterLook = k === 'decor' && groups.decor.includes(key) && typeof v === 'string' && DECOR_NAME.test(v) && !schema.theme.decor[key].includes(v);
+      if (!groups[k].includes(key) || laterLook) unknown.push(`${k}.${key}`);
+      else kept[key] = v;
+    }
+    out[k] = kept;
+  }
+  return { theme: out, unknown: unknown.sort(byCodePoints) };
 }
 
 export function createRenderer(schema, theme, baseCss) {
@@ -568,7 +647,10 @@ export function createRenderer(schema, theme, baseCss) {
     const at = path ? ` data-wge-path="${path.join('.')}"` : '';
     if (comp.kind === 'raw') {
       if (path || inert) return `<div${at} class="wge-edit-raw">Html</div>`;
-      return trustRaw && !labels.partRaws?.has(node) ? node.raw : sanitizers.get(node.type)(node.raw);
+      // As written: every Html (trustRaw true), or those of the contents listed (an admin trusted them,
+      // rendering.md §7.23); never one from a part, nor one that does not end closed.
+      const trusted = trustRaw === true || (Array.isArray(trustRaw) && trustRaw.includes(node.raw));
+      return trusted && !labels.partRaws?.has(node) && rawHtmlProblem(node.raw) === null ? node.raw : sanitizers.get(node.type)(node.raw);
     }
     // An address safeUrl would not write is left out, as if it were not there.
     node = withSafeUrls(node);
@@ -734,7 +816,9 @@ export function createRenderer(schema, theme, baseCss) {
     // expansion is held at once (rendering.md §7.20); a skip link is looked for in each as it is expanded.
     let skip = false;
     const written = {};
-    for (const [k, d, options] of [['main', doc, { trustRaw, lang, formAction, ...hrefs }], ['header', header, { trustRaw, lang: partLang.header, ...hrefs }], ['footer', footer, { trustRaw, lang: partLang.footer, ...hrefs }]]) {
+    // A list of trusted contents is the page's own, never the header's or the footer's (rendering.md §7.23).
+    const aroundRaw = Array.isArray(trustRaw) ? false : trustRaw;
+    for (const [k, d, options] of [['main', doc, { trustRaw, lang, formAction, ...hrefs }], ['header', header, { trustRaw: aroundRaw, lang: partLang.header, ...hrefs }], ['footer', footer, { trustRaw: aroundRaw, lang: partLang.footer, ...hrefs }]]) {
       if (d == null) continue;
       const x = expanded(k === 'main' ? templated(d, template) : d, parts, partsLenient);
       skip = skip || hasSkipLink(x.doc);
@@ -780,10 +864,60 @@ export function createRenderer(schema, theme, baseCss) {
   // `forms` keeps the rules of base.css's "@forms" block: a site has them while a published page
   // has a form (rendering.md §7.15), so a site without one gets the stylesheet it had before. `layout`
   // keeps those of its "@layout" block the same way, while the site uses layouts or their parts (§7.21).
-  function stylesheet({ forms: withForms = false, layout: withLayout = false } = {}) {
+  // Whether every bracket ("[", "(", "{") is closed by its own kind, innermost first, outside the strings
+  // (the review of #263, low 1): one left open takes all after it. As the PHP's bracketsClosed.
+  // A string not closed, or one with a line break in it (the browser ends a string there: the second
+  // review of #263), is as a bracket not closed. Only the quotes, brackets and line breaks are looked
+  // at, the rest taken out first (the same review, low 2).
+  function bracketsClosed(whole) {
+    const css = whole.replace(/[^"'[\](){}\n\r\f]+/g, '');
+    const open = [];
+    const pairs = { ']': '[', ')': '(', '}': '{' };
+    for (let i = 0; i < css.length; i++) {
+      const c = css[i];
+      if (c === '"' || c === "'") {
+        const end = css.indexOf(c, i + 1);
+        if (end === -1 || /[\n\r\f]/.test(css.slice(i + 1, end))) return false;
+        i = end;
+      } else if (c === '[' || c === '(' || c === '{') {
+        open.push(c);
+      } else if (c in pairs && open.pop() !== pairs[c]) {
+        return false;
+      }
+    }
+    return open.length === 0;
+  }
+
+  // The plugins' styles as lines of the stylesheet (plugins.md §12), after a line naming each plugin:
+  // checked again after the server's checker (E_STYLES), as the PHP's pluginStyleLines.
+  function pluginStyleLines(styles) {
+    if (!Array.isArray(styles)) throw new RenderError('E_STYLES', 'pluginStyles', '{id, css} の並びにしてください');
+    return styles.flatMap((s, i) => {
+      if (s === null || typeof s !== 'object' || Array.isArray(s) || Object.keys(s).join(',') !== 'id,css') throw new RenderError('E_STYLES', `pluginStyles[${i}]`, 'id と css だけにしてください');
+      if (typeof s.id !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(s.id)) throw new RenderError('E_STYLES', `pluginStyles[${i}].id`, 'プラグインの id にしてください');
+      if (typeof s.css !== 'string' || !stylesGuarded(s.css)) throw new RenderError('E_STYLES', `pluginStyles[${i}].css`, 'WebGenEngine が検査した CSS にしてください');
+      return [`/* plugin ${s.id} */`, s.css];
+    });
+  }
+
+  // The guard after the server's checker (E_STYLES), as the PHP's stylesGuarded: no "<", no backslash, no
+  // comment, no @ rule but @media (a layer's !important would be stronger than the preview's marks), and
+  // brackets closed. Those that passed are kept as they were (the preview draws again with the same).
+  const guarded = new Set();
+  function stylesGuarded(css) {
+    if (guarded.has(css)) return true;
+    if (/[<\\]|\/\*|\*\/|@(?!media )/.test(css) || !bracketsClosed(css)) return false;
+    if (guarded.size >= 64) guarded.clear();
+    guarded.add(css);
+    return true;
+  }
+
+  function stylesheet({ forms: withForms = false, layout: withLayout = false, plugins = null } = {}) {
     const vars = [];
     for (const k of schema.tokens.space) vars.push(`  --wge-space-${k}: ${theme.space[k]};`);
     for (const k of schema.theme.fontSize) vars.push(`  --wge-font-size-${k}: ${theme.fontSize[k]};`);
+    // The headings' sizes on a wide screen, only when the theme has them: base.css falls back to its own.
+    for (const k of schema.theme.fontSizeOptional) if (theme.fontSize[k] !== undefined) vars.push(`  --wge-font-size-${k}: ${theme.fontSize[k]};`);
     for (const k of schema.theme.width) vars.push(`  --wge-width-${k}: ${theme.width[k]};`);
     vars.push(`  --wge-radius: ${theme.radius};`);
     for (const k of schema.theme.color) vars.push(`  --wge-color-${k}: ${theme.color[k]};`);
@@ -829,6 +963,8 @@ export function createRenderer(schema, theme, baseCss) {
       '  .wge-grid { grid-template-columns: minmax(0, 1fr); }',
       ...narrow,
       '}',
+      // The plugins' styles last: after WGE's own rules, those for narrow screens too.
+      ...(plugins === null ? [] : pluginStyleLines(plugins)),
       '',
     ].join('\n');
   }

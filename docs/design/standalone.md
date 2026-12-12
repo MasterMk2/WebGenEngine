@@ -51,7 +51,8 @@
 | `WGE_TRUSTED_PROXIES` | ログインの試行をアクセス元ごとに数えるとき、`X-Forwarded-For` を信じる前段（IP か CIDR、カンマ区切り）。既定は空（`REMOTE_ADDR` だけ）。`settings.php` では `trustedProxies`（並びか文字列）。誤った値は起動で断る（§4.4.1） |
 | `WGE_SECOND_FACTOR` | 2 段階認証：`required`（既定。全員が設定してから使う）・`optional`（各人が選ぶ）。`settings.php` では `secondFactor`（§10.3） |
 | `WGE_MAIL_FROM` | メールの送り元のアドレス（お問い合わせの通知）。無ければ `noreply@<公開サイトのドメイン>`。`settings.php` では `mailFrom`（2026-12-09。mail.md §3） |
-| `WGE_SMTP_FILE` | SMTP で送るときの設定（`settings.php` の `smtp` と同じ形の配列を返す PHP のファイル）。無ければ `mail()`。`settings.php` では `smtp`（2026-12-09。mail.md §16） |
+| `WGE_SMTP_FILE` | SMTP で送るときの設定（`settings.php` の `smtp` と同じ形の配列を返す PHP のファイル）。無ければ `mail()`。`settings.php` では `smtp`（2026-12-09。mail.md §16）。パスワードは、`password` の代わりに `passwordFile`（パスワードだけを書いたファイルの絶対パス）でも書ける（2026-12-12。mail.md §16.5） |
+| `WGE_EXTERNAL_LOGIN_FILE` | 外のアカウントでログイン（OpenID Connect）の設定（`settings.php` の `externalLogin` と同じ形の配列を返す PHP のファイル）。無ければ使わない。クライアントの秘密はさらに別のファイル（`clientSecretFile`）から読む（2026-12-12。external-login.md §2） |
 
 `theme.json`・`types.json`・`plugins/` も `trusted-front.php` と同じく `WGE_DATA` に置く。最初の管理者の合言葉は `WGE_DATA/first-admin.txt`（§8.4）。
 
@@ -79,6 +80,8 @@
 | POST | `/api/pages/{id}/load`、`/draft` | `edit` |
 | POST | `/api/pages/{id}/meta` | `edit`。**ただし公開中のページは `publish`**（§4.7） |
 | GET | `/api/pages/{id}/versions`、`/versions/{n}` | `edit` |
+| POST | `/api/pages/{id}/presence` | `edit`（エディタの心拍。変更の記録に残さず、セッションの放置の時刻を延ばさない。editor-ux.md §6.1） |
+| GET | `/api/presence` | `edit`（一覧の「編集中」の印。セッションの放置の時刻を延ばさない） |
 | POST | `/api/pages/{id}/publish`、`/undo-publish`、`/delete`、`/restore` | `publish` |
 | GET | `/api/plugins` | `admin`（plugins.md §5） |
 | POST | `/api/plugins/{id}/enable`、`/disable` | `admin` |
@@ -108,6 +111,9 @@
 | POST | パスキーでのログイン（`/api/login/passkey/begin`・`/api/login/passkey`） | だれでも（2026-12-09、passkey.md §3） |
 | GET・POST | 自分のパスキー（`/api/account/passkeys`・`…/begin`・`…/{番号}/delete`） | ログインしていれば（追加はパスワードとコード、削除は本人確認も要る。passkey.md §3） |
 | POST | `/api/users/{名前}/passkeys` | `admin`（その人のパスキーだけを外す。本人確認が要る。2026-12-10、passkey.md §2.8） |
+| POST | `/api/login/external/begin` | だれでも（外のアカウントでログインを始める。2026-12-12、external-login.md §3） |
+| GET | `/api/login/external/callback?…` | だれでも（発行元からの戻り。クエリのある唯一の道で、平らな道の検査の前に分ける） |
+| POST | `/api/account/reauth/external` | ログインしていれば（外のアカウントだけ。発行元で本人確認し直す。external-login.md §7） |
 
 - 道の形は先に `Front.php` と同じ規則で弾く（クエリ・`%`・`..`・`//` は 404）
 - 断るときの答え：ログインしていない＝401 `unauthenticated`。権限が足りない＝403 `forbidden` に `need`（足りない権限）と `message`。エディタは `message` をそのまま出す（server.md §6.3 と同じ扱い）
@@ -241,6 +247,7 @@ wsl -d Ubuntu -- docker exec -it wge-standalone-8770 php packages/server/standal
 
 - 置き方（公開サイトの配り方、画面からの最初の管理者、Apache の下の入口、フォルダに置く場合）は §8 で入れた。残りは §8.7。入口は今も `/site/` を配らない（公開サイトは Web サーバーがフォルダをそのまま配る）。`WGE_SITE_URL`（`siteUrl`）が無いと、エディタの「サイトを見る」は `../site/` を指して 403 になる
 - **生の Html（`trustRaw`）。** この PR では入れていない。公開はいまのとおり全員分を無害化する。入れるときは foundation.md §2 のとおり「その Html を保存した人の権限」で決め、版ごとに保存した人を残す（`versions` の横に表を足すことになる。`Api`・`Renderer` に波及するので別の PR にした）
+  - → 2026-12-12 に入れた（rendering.md §7.23）。運営者の設定 `rawHtml`（`settings.php` の `'rawHtml' => true`、または `WGE_RAW_HTML=1`）。既定は使えない。サイトがエディタと別のオリジンにあるとき（`viewerScripts` と同じ条件）だけ効く。切ったあと、公開中のページにすぐ効かせるには `--rebuild` を流す
 - ~~**passkey**（R6）。2 段階認証（認証アプリ）は §10 で入れた~~ → 2026-12-09 にパスキーを入れた（passkey.md。2 段階認証の上に置く）
 - ~~書き手の下書きを公開に回す流れ（承認。foundation.md §5）。いまは編集者か管理者が開いて公開する~~ → 2026-12-02 に公開の依頼を入れた（review.md）。知らせは画面の印だけ
 - 書き手が公開中のページの題名や日付を変えると、打ったあとで断られる（欄を前もって止めてはいない）
@@ -285,6 +292,8 @@ form-action 'self'; frame-ancestors 'none'
 5. **API の JSON や画像の答えにも同じ見出しを付ける。** 見出しは 1 つの定数にまとめているため。害は無い。
 
 **前段の形**：エディタのファイルは前段のアプリが中継する（`Front.php` は見出しを付けない）。CSP は前段のアプリが出す（今の前段は `style-src 'self' 'unsafe-inline'`・`font-src 'self'` など。design.md §7）。WebGenEngine の側は変えていない。前段で同じ形にするなら、上の値をそのまま使える。
+
+**プラグインの画面（設計、2026-12-12、v1 の残りの A15。plugin-admin-ui.md §1）**：管理画面に加えるプラグインの画面は、同じホストの `/editor/plugin-ui/<id>/` から配り、枠の `sandbox` 属性と、その道だけの別の CSP（`sandbox allow-scripts`・`connect-src 'none'` など）で隔離する。上のエディタの CSP は、枠を置く画面 `plugin-ui.html` の答えの `frame-src` だけを、この道に絞る（枠がほかのアドレスへ移るのを止めるため）。この道の答えには `HEADERS` の `X-Frame-Options: DENY` と CSP を付けず、別の定数を付ける。`handle()` は今すべての答えにエディタの CSP を付けるが、`/editor/plugin-ui/` の下への答え（404 と、道の検査で断ったものを含む）にだけは、エディタの CSP の代わりにこの道の定数を付ける。殻とファイルは、ブラウザが付ける Fetch Metadata（`Sec-Fetch-Site`・`Sec-Fetch-Dest`）が合うときだけ配り、無ければ断る（POST の §4.8 の「あれば確かめる」とは違う。plugin-admin-ui.md §1.5）。この道の下では 3xx を返さない。管理者でない人が開ける画面の一覧は、狭い道 `GET /api/plugin-ui`（役割 `edit`。呼んだ人が開けるものだけを返す。plugin-admin-ui.md §2.6）で読む。
 
 **開発用の入口**（`router.php`・`serve.mjs`）は変えていない。
 
@@ -377,6 +386,15 @@ style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://use.typeki
   - 運営者の `theme.json` に名前の引けないホストの `font.stylesheet` を置いたサイト：管理者・1280 でエディタ・フォント・色とスタイル・ホームの画面。6 項目すべて通った。stylesheet は止められずに要求され（名前が引けずに失敗）、違反は 0 件、方針は運営者のホストと `font-src 'self' https:`。
 - 確かめていないこと：前段の形、Google 以外の書体の配信元で実際に書体が出ること（通しでは名前の引けないホストを使った）、PHP 8.4・8.5。
 
+#### 7.1.2 http:// の公開サイトのオリジンを画像に許す（2026-12-12、夜の通し。e2e-checks.md §1.4 の 3）
+
+- 起きていたこと：セキュリティの画面の「公開サイトでの PHP の実行」の確かめは、公開サイトの `wge-check-<16 桁>.gif`・`.php` を画像として読む（`security.mjs`）。公開サイトのアドレス（`siteUrl`）が `http://` のとき、エディタの `img-src 'self' blob: https:` がそれを止め、画面は「接続できなかったため、確認できませんでした」と言っていた
+- 選択肢：(a) `img-src` に、`http://` の公開サイトのオリジンを 1 つだけ加える、(b) 確かめを画像の読み込みでない形にする（`fetch` は `connect-src 'self'` で止まるので、サーバーから読む形になり、編集画面のサーバーから公開サイトへ届くかという別のことを確かめることになる）
+- **推奨で決定（2026-12-12。主担当が挙げた 2 案から、担当が推奨を選んだ）：(a)**。理由：確かめたいのは「閲覧者のブラウザから公開フォルダの中が読めないこと」なので、ブラウザから読む今の形を保つ。広げるのは運営者が決めたアドレスのオリジン 1 つだけで、`https:` の公開サイトでは何も変わらない
+- 作り方：`Standalone::policy($themes, $siteUrl)`。`Standalone::originOf` が返すオリジン（スキーム・小文字のホスト・既定でないポート）のうち、`http://<英小文字・数字・.・->[:<数字>]` の形のものだけを `img-src` の最後に加える。パス・`;`・空白・IPv6 の書き方などは加えない（#238 と同じく、方針のほかの部分を変えられない形だけ）。入口（`standalone-entry.php`）は `siteUrl` を渡す
+- 閉じていないこと：編集画面が `https://` で公開サイトが `http://` のときは、ブラウザが混在の画像として止めうる（方針の外の理由）。前段の形は前段の方針のまま
+- 試験：`test-standalone.php`（`http://` の公開サイトのオリジンが 1 つだけ加わること、`https://` と無しでは前のまま、形の違うアドレスでは加えないか、元のオリジンだけ）。直す前は 1 件落ちた。画面の通し：`http://` の公開サイトのアドレスで、セキュリティの画面の確かめに CSP の違反が出ないこと（1280px・375px。公開サイトへの要求には Playwright の route が答えた。本物の Apache と `.htaccess` では見ていない）
+
 ## 8. レンタルサーバーに置く（2026-11-30）
 
 ### 8.1 置き方
@@ -462,6 +480,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 - 同じオリジンかどうかは、`siteUrl` のオリジンが編集画面のオリジンのどれかと同じかで決める。**`siteUrl` が無いときは、分かれていないとして扱う**
 - **http と https の違い、前の `www.` の有無、ホスト名の末尾の `.` の有無だけの違いは、同じとして扱う（2026-12-09、安全性レビューの指摘）。** 1 つのホストがどちらも同じように配ることが多く、そのときサイトのページは編集画面のオリジンでも開けるため（例：編集画面 `https://example.com/cms/` とサイト `https://www.example.com/`）。ほかのサブドメイン（`cms.example.com`）・ポート・ドメインの違いは今までどおり別のオリジン。この置き方で同梱でないプラグインのスクリプトとアクセス解析を使うには、運営者が `sameOriginScripts` で許す。すでに有効なものは上の決まりのまま止めない（アクセス解析の値は残し、書かない）
 - 判定は入口（`Standalone`）が、`POST /api/plugins/{id}/enable` の本文の `permissions` で行う。`Plugins::enable` は宣言とちょうど同じ権限を求めるので、`viewer-script` を持つプラグインを有効にする要求は、必ずそれを含む。断るときは 409 `same-origin` と理由。`Api` と `Plugins` は変えていない。無効にする道は断らない
+  - 2026-12-12：すべてのページのスクリプト（`on: "all"`）の権限 `viewer-script-all-pages` は、`viewer-script` に**加えて**求める（plugins.md §8.6）。だから `viewer-script` で見るこの判定と `tools/plugin-dev.php` の判定は、そのまま `all` のプラグインにも効く
 - **すでに有効なものが、設定の変更で同じオリジンになった場合は止めない**（有効にする瞬間だけを見る）。運営者が設定を変えるときは、管理者がプラグインの画面で無効にする。ページを書き直すときにスクリプトを外す形は、`Api`・`Plugins` に手を入れることになるので見送った（§8.7）
 - 前段の形（server.md §6）は公開サイトを別のオリジンで配る前提なので、この決まりは単独の形の入口だけにある
 - パスキーも同じ考えで、同じオリジンでは運営者が `sameOriginPasskeys` で許したときだけ使える（2026-12-10、passkey.md §2.4。判断は同じ `siteApart`）

@@ -730,6 +730,41 @@ final class MysqlDb extends PDO
     }
 
     /**
+     * settings.php's database with its password read from the file "passwordFile" names, in place of
+     * "password" (mysql.md §3.1; read as smtp's is, SecretFile, mail.md §16.5): [the settings as
+     * problem() and the constructor take them (passwordFile gone, password the file's), null] or
+     * [null, why not] (for the log: never the value). Settings without a passwordFile (null, an empty
+     * one, or none at all) come back as they are, for problem() to say what is wrong with them. Both
+     * password and passwordFile: refused. A file inside $served (the site's folder): refused. Read on
+     * every start, so a file changed is used at once.
+     *
+     * @param list<string> $served
+     * @return array{0: mixed, 1: ?string}
+     */
+    public static function passwordFromFile(#[\SensitiveParameter] mixed $settings, array $served = []): array
+    {
+        if (!is_array($settings) || !array_key_exists('passwordFile', $settings)) {
+            return [$settings, null];
+        }
+        $file = $settings['passwordFile'];
+        unset($settings['passwordFile']);
+        if ($file === null || $file === '') {
+            return [$settings, null];
+        }
+        if (array_key_exists('password', $settings)) {
+            return [null, 'settings.php: database.password and database.passwordFile go one or the other, never both'];
+        }
+        $password = SecretFile::read($file, 'settings.php: database.passwordFile', 'the password', '/run/secrets/db-password', $served, 'a password', 512);
+        if (is_array($password)) {
+            return [null, $password[0]];
+        }
+        if (!SecretFile::oneLine($password, 512)) {
+            return [null, 'settings.php: database.passwordFile must hold one line of at most 512 bytes in UTF-8 (one line end at its end is taken off)'];
+        }
+        return [['password' => $password] + $settings, null];
+    }
+
+    /**
      * Why settings.php's database cannot be used, or null: driver "mysql", host, name, user and
      * password strings, a port, a prefix (§3.6), never one starting as an update's throwaway ones
      * (THROWAWAY_STEM; the review of the layer, low 7), TLS (ssl: ca, verify). Never says what a
@@ -743,7 +778,7 @@ final class MysqlDb extends PDO
         }
         $unknown = array_diff(array_keys($settings), self::KEYS);
         if ($unknown !== []) {
-            return 'settings.php: database has keys it does not know: ' . implode(', ', array_map('strval', $unknown)) . ' (it knows ' . implode(', ', self::KEYS) . ')';
+            return 'settings.php: database has keys it does not know: ' . implode(', ', array_map('strval', $unknown)) . ' (it knows ' . implode(', ', self::KEYS) . ', and passwordFile in place of password)';
         }
         if (($settings['driver'] ?? null) !== 'mysql') {
             return 'settings.php: database.driver must be "mysql" (for MySQL and MariaDB)';

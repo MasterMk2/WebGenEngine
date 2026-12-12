@@ -34,9 +34,10 @@ final class Backups
      * and the challenges of passkeys, which last minutes, and the key their sign-ins' challenges are
      * made with (passkey.md §4); and what the forms' rules did with those messages (rule_runs,
      * rules.md), which goes with them as form_notices does; and what the admins were told of the
-     * security status (security-status.md §13), as mail_notices.
+     * security status (security-status.md §13), as mail_notices; and what the checker said of the
+     * plugins' stylesheets (plugins.md §12.3), worked out again from the files when it is not there.
      */
-    public const NOT_COPIED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'form_messages', 'view_tickets', 'form_notices', 'integrity_state', 'login_devices', 'mail_notices', 'passkey_challenges', 'passkey_secrets', 'rule_runs', 'security_notices'];
+    public const NOT_COPIED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'form_messages', 'view_tickets', 'form_notices', 'integrity_state', 'login_devices', 'mail_notices', 'passkey_challenges', 'passkey_secrets', 'rule_runs', 'security_notices', 'page_presence', 'plugin_styles', 'external_flows', 'external_begins'];
     /**
      * Tables a restore puts back: the pages and what goes with them, and the site's design (its
      * fonts, design.md §6), so the site looks as it did. A backup taken before the design was first
@@ -78,12 +79,15 @@ final class Backups
      * each part published once (nocode-plugins.md §3.5: a page of any time may fill one, so none is
      * forgotten by going back), and what the site exported as plugins (nocode-plugins.md §4.9: zips of
      * those may come back after any restore), and what the admins were told of the security status
-     * (security-status.md §13: put back, the same turn would be told again). Tables not made yet are
+     * (security-status.md §13: put back, the same turn would be told again), and what the checker said
+     * of the plugins' stylesheets (plugins.md §12.3: of the files as they are now), and the Html contents
+     * the admins trusted to go out as written (rendering.md §7.23.6: what they decided, as plugin_state;
+     * one taken back never comes back by a restore). Tables not made yet are
      * named too; one that is
      * not in the database is passed over. Every table WebGenEngine makes is in one of the two lists
      * (the tests read the CREATE TABLEs).
      */
-    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'plugin_rule_offs', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'edition_folders', 'top_page', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'wp_imports', 'passkeys', 'passkey_challenges', 'passkey_secrets', 'redirects', 'rule_runs', 'part_problems', 'part_used_slots', 'plugin_exports', 'security_notices'];
+    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'plugin_rule_offs', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'edition_folders', 'top_page', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'wp_imports', 'passkeys', 'passkey_challenges', 'passkey_secrets', 'redirects', 'rule_runs', 'part_problems', 'part_used_slots', 'plugin_exports', 'security_notices', 'page_presence', 'plugin_styles', 'external_accounts', 'external_flows', 'external_begins', 'raw_html'];
     /**
      * Tables a backup holds that a zip taken out never does (operations.md §3.3; the review of #229):
      * the people and how they sign in (the passwords' hashes, the second step's secrets, the recovery
@@ -91,7 +95,7 @@ final class Backups
      * Every way of putting a backup back keeps them as they are (KEPT), so the zip never needs them;
      * left in, it would be a copy of every secret to sign in with on someone's computer.
      */
-    public const WITHHELD = ['users', 'second_factors', 'recovery_codes', 'passkeys', 'user_mail', 'form_notify'];
+    public const WITHHELD = ['users', 'second_factors', 'recovery_codes', 'passkeys', 'user_mail', 'form_notify', 'external_accounts'];
     /**
      * The copy of SQLite's file made for a zip taken out, the tables WITHHELD emptied:
      * .download-<16 hex>.sqlite, and SQLite's files beside it (a journal left by a request cut off
@@ -117,11 +121,12 @@ final class Backups
     /**
      * Tables --db-export leaves out: those of the moment, which a move does not need (sessions and
      * their own, the attempts at signing in, the nonces and tickets, the passkeys' challenges and
-     * their key, the browsers people signed in from, this server's own check of its files). The
+     * their key, the browsers people signed in from, this server's own check of its files, what the
+     * checker said of the plugins' stylesheets). The
      * people, their second step's secrets, recovery codes and passkeys are written: they sign in
      * after the move as before (docs/design/mysql.md §4.2).
      */
-    public const EXPORT_SKIPPED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'view_tickets', 'passkey_challenges', 'passkey_secrets', 'login_devices', 'integrity_state'];
+    public const EXPORT_SKIPPED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'view_tickets', 'passkey_challenges', 'passkey_secrets', 'login_devices', 'integrity_state', 'page_presence', 'plugin_styles', 'external_flows', 'external_begins'];
     /**
      * The operator's files of the data folder, and its plugins' folder (never first-admin.txt, the
      * audit log, keys); the forms' rules beside them (rules.md), copied and, as these, never put back.
@@ -137,6 +142,12 @@ final class Backups
     private const MEDIA_NAME = '/^[0-9a-f]{16}\.(?:jpg|png|gif|webp|pdf)$/D';
     /** A backup left unfinished this long (a server stopped it every time) is given up. */
     private const GIVE_UP_MS = 86_400_000;
+    /**
+     * How far ahead of the clock the newest backup's time may be and still be followed (newIdAt): a
+     * clock set back by a time service (seconds, WSL2's 0.6 s) is; one that was an hour or more wrong
+     * before is not followed, the clock is.
+     */
+    private const CLOCK_AHEAD_MS = 3_600_000;
     /**
      * Opening the editor while cron has stopped (whenOpened): how long it copies pictures (the
      * request's own time is bounded, 30 s on many servers; the rest for the next time), how often it
@@ -503,8 +514,7 @@ final class Backups
         // Until when it copies pictures (the rest for the next run): the budget, or less (whenOpened).
         $deadline ??= microtime(true) + $this->budgetMs / 1000;
         $this->makeDir();
-        $at = ($this->now)();
-        $id = $this->newId($at, $kind);
+        [$id, $at] = $this->newIdAt($kind);
         $dir = $this->dir() . '/' . $id . self::PARTIAL;
         mkdir($dir . '/data', 0775, true);
         try {
@@ -561,12 +571,15 @@ final class Backups
             $deadline = microtime(true) + $this->budgetMs / 1000;
             $report = [];
             $partial = $this->goOn($deadline);
+            $taken = null;
             if ($partial !== null) {
                 $report['backup'] = $partial;
             } elseif ($this->daily && !$this->hasToday()) {
                 $report['backup'] = $this->take('auto');
+                $taken = $report['backup']['id'];
             }
-            $pruned = $this->prune();
+            // The one just taken is never let go by this pruning (operations.md §3.2.1).
+            $pruned = $this->prune($taken);
             if ($pruned !== []) {
                 $report['pruned'] = $pruned;
             }
@@ -629,13 +642,16 @@ final class Backups
             $deadline = microtime(true) + self::OPEN_BUDGET_MS / 1000;
             $report = [];
             $partial = $this->goOn($deadline);
+            $taken = null;
             if ($partial !== null) {
                 $report['backup'] = $partial;
             } elseif (!$this->hasToday()) {
                 // Its id noted before its database is copied: the copy taken away if this is cut off.
                 $report['backup'] = $this->take('auto', $deadline, fn (string $id): bool => $noted('taking', ['id' => $id]));
+                $taken = $report['backup']['id'];
             }
-            $gone = [...$gone, ...$this->prune()];
+            // The one just taken is never let go by this pruning (operations.md §3.2.1).
+            $gone = [...$gone, ...$this->prune($taken)];
             if ($gone !== []) {
                 $report['pruned'] = $gone;
             }
@@ -767,20 +783,22 @@ final class Backups
 
     /**
      * Lets go of the backups beyond those kept (KEEP), unfinished ones given up on, and the shared
-     * pictures no backup needs any more. Returns the ids let go.
+     * pictures no backup needs any more. Returns the ids let go. $spare, the one the request just
+     * took, is never let go here, even where it is listed as the oldest (after a clock more than an
+     * hour ahead, operations.md §3.2.1): its kind then keeps one over KEEP, until a later pruning.
      *
      * @return list<string>
      */
-    public function prune(): array
+    public function prune(?string $spare = null): array
     {
         $now = ($this->now)();
-        $keep = [];
+        $keep = $spare === null ? [] : [$spare => true];
         $byKind = ['auto' => [], 'manual' => [], 'restore' => [], 'update' => []];
         $gone = [];
         foreach ($this->list() as $b) {
             if ($b['complete']) {
                 $byKind[$b['kind']][] = $b;
-            } elseif ($now - $b['at'] > self::GIVE_UP_MS) {
+            } elseif ($now - $b['at'] > self::GIVE_UP_MS && $b['id'] !== $spare) {
                 self::removeTree($this->dir() . '/' . $b['id'] . self::PARTIAL);
                 $gone[] = $b['id'];
             }
@@ -1563,12 +1581,19 @@ final class Backups
         return null;
     }
 
+    /**
+     * Whether the day's backup is there: an auto taken at or after today's 0:00 in the site's zone,
+     * one ahead of now too while within CLOCK_AHEAD_MS (one taken after a clock ahead follows it, past
+     * midnight even, newIdAt: the day's all the same; the review of #252). One more ahead is a wrong
+     * clock's, not the day's.
+     */
     private function hasToday(): bool
     {
-        $today = substr($this->local(($this->now)()), 0, 10);
+        $now = ($this->now)();
+        $midnight = (new \DateTimeImmutable('@' . intdiv($now, 1000)))->setTimezone($this->zone)->setTime(0, 0)->getTimestamp() * 1000;
         foreach ($this->list() as $b) {
             // (One whose database was never all copied, a try cut off, is not the day's: taken again.)
-            if ($b['kind'] === 'auto' && !isset($b['broken']) && substr($b['local'], 0, 10) === $today) {
+            if ($b['kind'] === 'auto' && !isset($b['broken']) && $b['at'] >= $midnight && $b['at'] <= $now + self::CLOCK_AHEAD_MS) {
                 return true;
             }
         }
@@ -1592,16 +1617,41 @@ final class Backups
         return (int) $this->db->query('SELECT COUNT(*) FROM pages WHERE published IS NOT NULL')->fetchColumn();
     }
 
-    private function newId(int $at, string $kind): string
+    /**
+     * A new backup's id and its time (operations.md §3.2.1): never before the newest one there (of any
+     * kind, finished or not), so that one taken after the wall clock was set back (a time service
+     * correcting it) is still listed first, never the one let go as the oldest, and its id sorts
+     * after those of its kind. The clock is followed again where the newest is more than CLOCK_AHEAD_MS ahead of
+     * it (that clock was wrong, not this one). In its second, the number after the highest there
+     * (the order is the time's, which only goes up); past the ninth, the start of the next second,
+     * so that none is refused for want of a name.
+     *
+     * @return array{0: string, 1: int} [id, at]
+     */
+    private function newIdAt(string $kind): array
     {
-        $base = gmdate('Ymd-His', intdiv($at, 1000)) . '-' . $kind;
-        foreach (['', '-2', '-3', '-4', '-5', '-6', '-7', '-8', '-9'] as $n) {
-            $id = $base . $n;
-            if (!file_exists($this->dir() . '/' . $id) && !file_exists($this->dir() . '/' . $id . self::PARTIAL)) {
-                return $id;
-            }
+        $at = ($this->now)();
+        $newest = null;
+        foreach ($this->list() as $b) {
+            $newest = max($newest ?? $b['at'], $b['at']);
         }
-        throw new \RuntimeException('too many backups in one second');
+        if ($newest !== null && $newest >= $at && $newest - $at <= self::CLOCK_AHEAD_MS) {
+            $at = $newest + 1;
+        }
+        for (;;) {
+            $base = gmdate('Ymd-His', intdiv($at, 1000)) . '-' . $kind;
+            $taken = 0;
+            foreach (is_dir($this->dir()) ? (scandir($this->dir()) ?: []) : [] as $name) {
+                if (preg_match('/^' . preg_quote($base, '/') . '(?:-([2-9]))?(?:' . preg_quote(self::PARTIAL, '/') . ')?$/D', $name, $m) === 1) {
+                    $taken = max($taken, (int) ($m[1] ?? 1));
+                }
+            }
+            if ($taken < 9) {
+                return [$base . ($taken === 0 ? '' : '-' . ($taken + 1)), $at];
+            }
+            // The second's nine used: the start of the next.
+            $at = (intdiv($at, 1000) + 1) * 1000;
+        }
     }
 
     private static function kindOf(string $id): string

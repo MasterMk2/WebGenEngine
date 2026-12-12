@@ -353,10 +353,12 @@ a.wge-logo-link:hover { border-color: var(--wge-color-primary); }
 .wge-skip-link { position: absolute; inset-inline-start: var(--wge-space-sm); top: var(--wge-space-sm); z-index: 20; padding: var(--wge-space-sm) var(--wge-space-md); border: 2px solid var(--wge-color-primary); border-radius: var(--wge-radius); background: var(--wge-color-background); color: var(--wge-color-primary); font-weight: 700; transform: translateY(-300%); }
 .wge-skip-link:focus { transform: none; }
 
-/* Heading sizes that read well on a phone and on a computer (2026-11-24). */
-h1.wge-heading { font-size: clamp(1.375rem, 5.6vw, 1.875rem); }
-h2.wge-heading { font-size: clamp(1.1875rem, 5vw, 1.4375rem); }
-h3.wge-heading { font-size: 1.125rem; }
+/* Heading sizes that read well on a phone and on a computer (2026-11-24). The theme may set the first
+   three's size on a wide screen (fontSize.h1-h3, 2026-12-12, rendering.md §4.1); on a screen under
+   about 400px a heading is no larger than it was before, so that large text fits the screen. */
+h1.wge-heading { font-size: min(var(--wge-font-size-h1, 1.875rem), max(1.375rem, 5.6vw)); }
+h2.wge-heading { font-size: min(var(--wge-font-size-h2, 1.4375rem), max(1.1875rem, 5vw)); }
+h3.wge-heading { font-size: min(var(--wge-font-size-h3, 1.125rem), max(1.125rem, 4.8vw)); }
 /* The theme's fonts (design.md): every heading, the blog's and the lists' titles too, in the headings'
    font (the body's while the theme has none), and a heading or words set to one of them by name. */
 :where(h1, h2, h3, h4, h5, h6) { font-family: var(--wge-font-heading, var(--wge-font-body)); }
@@ -490,4 +492,24 @@ h3.wge-heading { font-size: 1.125rem; }
   :is(.wge-nav-narrow-menu, .wge-nav-narrow-list) .wge-nav-link { padding-inline: var(--wge-space-sm); border-block-start: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 0; font-size: var(--wge-font-size-md); white-space: normal; }
   .wge-nav-toggle { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; min-width: 4.75rem; padding-inline: 0.875rem; border: 1px solid currentColor; border-radius: var(--wge-radius); background: transparent; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
   .wge-nav-toggle[aria-expanded="false"] + .wge-nav-narrow-menu { display: none; }
+  /* Opened by its button, a site header's menu lies over the page under the header, not in the page's
+     flow: opening and closing it moves nothing, however far the page was read. It ends at the screen's
+     bottom at most (the screen's height less the header's), and the links under that are reached by
+     scrolling it, which the keyboard's place does. A header not kept at the top leaves it half the
+     screen at least (taller than that, the page scrolls to the rest); one kept there leaves it none
+     (--wge-nav-menu-least: 0px), so that it never goes past the screen's bottom where the page cannot
+     bring it. Its ground is the header's section's (rendering.md §7.22.6). The header holds it (not
+     over a header kept at the top: that one holds it already). A header with a menu shown as a list
+     there (narrow="list") is tall even closed and never kept at the top: its menu opens in the flow,
+     as before. */
+  :where(.wge-site-header:has(.wge-nav-toggle)) { position: relative; }
+  .wge-site-header:not(:has(.wge-nav-narrow-list)) .wge-nav-toggle[aria-expanded="true"] + .wge-nav-narrow-menu { position: absolute; inset-inline: 0; top: 100%; z-index: 10; max-height: max(calc(100vh - 100%), var(--wge-nav-menu-least, 50vh)); max-height: max(calc(100dvh - 100%), var(--wge-nav-menu-least, 50dvh)); overflow-y: auto; overscroll-behavior: contain; background: var(--wge-color-background); border-block-end: 1px solid var(--wge-color-border, var(--wge-color-subtle)); box-shadow: 0 0.5rem 1rem rgb(0 0 0 / 0.15); }
+  /* A header kept at the top that leaves its open menu less than a link's height (taller than nearly
+     the whole screen): the bundled plugin marks the menu (data-wge-menu-flow), which then opens in the
+     header's flow, the header no taller than the screen and scrolled as a whole (rendering.md §7.22.6). */
+  .wge-site-header:not(:has(.wge-nav-narrow-list)) .wge-nav-toggle[aria-expanded="true"] + .wge-nav-narrow-menu[data-wge-menu-flow] { position: static; max-height: none; overflow-y: visible; box-shadow: none; }
+  .wge-site-header:has(.wge-nav-toggle[aria-expanded="true"] + .wge-nav-narrow-menu[data-wge-menu-flow]) { max-height: 100vh; max-height: 100dvh; overflow-y: auto; }
+  .wge-site-header:not(:has(.wge-nav-narrow-list)) .wge-bg-subtle .wge-nav-toggle[aria-expanded="true"] + .wge-nav-narrow-menu { background: var(--wge-color-subtle); }
+  .wge-site-header:not(:has(.wge-nav-narrow-list)) .wge-bg-primary .wge-nav-toggle[aria-expanded="true"] + .wge-nav-narrow-menu { background: var(--wge-color-primary); }
+  .wge-site-header:not(:has(.wge-nav-narrow-list)) .wge-bg-inverse .wge-nav-toggle[aria-expanded="true"] + .wge-nav-narrow-menu { background: var(--wge-color-inverse); }
 }

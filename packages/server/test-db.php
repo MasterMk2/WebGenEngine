@@ -33,6 +33,8 @@ declare(strict_types=1);
 
 require __DIR__ . '/PageStore.php';
 require __DIR__ . '/MysqlDb.php';
+// The password may be read from a file of its own, as every secret's (mysql.md §3.1).
+require __DIR__ . '/SecretFile.php';
 require __DIR__ . '/Schema.php';
 require __DIR__ . '/Backups.php';
 require __DIR__ . '/SiteSource.php';
@@ -183,6 +185,42 @@ $sqlite = null;
 $good = ['driver' => 'mysql', 'host' => 'localhost', 'port' => 3306, 'name' => 'example_wge', 'user' => 'example_wge', 'password' => 'change-me', 'prefix' => 'wge_'];
 check(MysqlDb::problem($good) === null && Db::databaseProblem($good) === null, 'MySQL\'s settings as mysql.md §3.1 has them are taken');
 check(MysqlDb::problem(array_diff_key($good, ['port' => 1, 'prefix' => 1])) === null, 'the port and the prefix may be left out');
+// The password read from a file of its own, passwordFile (mysql.md §3.1; as smtp's, mail.md §16.5).
+$pwDir = $tmp . '-password-files';
+mkdir($pwDir . '/site/inside', 0777, true);
+$pwWrite = static function (string $name, string $text) use ($pwDir): string {
+    file_put_contents($pwDir . '/' . $name, $text);
+    return $pwDir . '/' . $name;
+};
+$noPassword = array_diff_key($good, ['password' => 1]);
+[$read, $why] = MysqlDb::passwordFromFile($noPassword + ['passwordFile' => $pwWrite('crlf-bom', "\xEF\xBB\xBFfile-secret-1\r\n")], [$pwDir . '/site']);
+check($why === null && is_array($read) && ($read['password'] ?? null) === 'file-secret-1' && !array_key_exists('passwordFile', $read) && MysqlDb::problem($read) === null, 'passwordFile: the password is the file\'s (its BOM and line end taken off), passwordFile gone, the settings as problem() takes them');
+check(MysqlDb::passwordFromFile($good) === [$good, null] && MysqlDb::passwordFromFile(null) === [null, null] && MysqlDb::passwordFromFile('x') === ['x', null], 'without passwordFile, the settings come back as they are (problem() says what is wrong with them)');
+check(MysqlDb::passwordFromFile($good + ['passwordFile' => '']) === [$good, null] && MysqlDb::passwordFromFile($good + ['passwordFile' => null]) === [$good, null], 'an empty passwordFile, or null, is none');
+check(MysqlDb::problem($good + ['passwordFile' => '/x']) !== null && str_contains((string) MysqlDb::problem(['x' => 1] + $good), 'and passwordFile in place of password'), 'passwordFile never reaches problem() (the entry reads it first); a key it does not know names it as taken');
+$pwRefused = [
+    'both password and passwordFile' => [$good + ['passwordFile' => $pwDir . '/crlf-bom'], 'settings.php: database.password and database.passwordFile go one or the other, never both'],
+    'a relative path' => [$noPassword + ['passwordFile' => 'db-password'], 'settings.php: database.passwordFile must be the absolute path of a file that holds the password, such as /run/secrets/db-password'],
+    'no such file' => [$noPassword + ['passwordFile' => $pwDir . '/no-such-file'], 'settings.php: database.passwordFile cannot be read (no such file, a folder, or not readable by PHP: its rights or open_basedir)'],
+    'a folder' => [$noPassword + ['passwordFile' => $pwDir . '/site'], 'settings.php: database.passwordFile cannot be read (no such file, a folder, or not readable by PHP: its rights or open_basedir)'],
+    'empty' => [$noPassword + ['passwordFile' => $pwWrite('empty', "\n")], 'settings.php: database.passwordFile is empty'],
+    'two lines' => [$noPassword + ['passwordFile' => $pwWrite('two', "file-secret-1\nfile-secret-2\n")], 'settings.php: database.passwordFile must hold one line of at most 512 bytes in UTF-8 (one line end at its end is taken off)'],
+    'longer than 512 bytes' => [$noPassword + ['passwordFile' => $pwWrite('long', str_repeat('p', 513))], 'settings.php: database.passwordFile must hold one line of at most 512 bytes in UTF-8 (one line end at its end is taken off)'],
+    'larger than a password can be' => [$noPassword + ['passwordFile' => $pwWrite('huge', str_repeat('p', 5000))], 'settings.php: database.passwordFile is larger than a password can be (at most 512 bytes)'],
+    // One line of UTF-8 with no control character, as one written in settings.php (the review, low 2).
+    'a tab inside' => [$noPassword + ['passwordFile' => $pwWrite('tab', "file\tsecret-1")], 'settings.php: database.passwordFile must hold one line of at most 512 bytes in UTF-8 (one line end at its end is taken off)'],
+    'a CR alone at its end' => [$noPassword + ['passwordFile' => $pwWrite('cr', "file-secret-1\r")], 'settings.php: database.passwordFile must hold one line of at most 512 bytes in UTF-8 (one line end at its end is taken off)'],
+    'a DEL inside' => [$noPassword + ['passwordFile' => $pwWrite('del', "file\x7Fsecret-1")], 'settings.php: database.passwordFile must hold one line of at most 512 bytes in UTF-8 (one line end at its end is taken off)'],
+    'a NUL inside' => [$noPassword + ['passwordFile' => $pwWrite('nul', "file\0secret-1")], 'settings.php: database.passwordFile must hold one line of at most 512 bytes in UTF-8 (one line end at its end is taken off)'],
+    'not UTF-8' => [$noPassword + ['passwordFile' => $pwWrite('latin1', "file-secret-1\xE9")], 'settings.php: database.passwordFile must hold one line of at most 512 bytes in UTF-8 (one line end at its end is taken off)'],
+    // A password that is empty is a password too (MySQL takes one): with a passwordFile, both (the review, info 1).
+    'an empty password with a passwordFile' => [$noPassword + ['password' => '', 'passwordFile' => $pwDir . '/crlf-bom'], 'settings.php: database.password and database.passwordFile go one or the other, never both'],
+    'inside the site\'s folder' => [$noPassword + ['passwordFile' => $pwWrite('site/inside/db-password', "file-secret-1\n")], 'settings.php: database.passwordFile is inside the site\'s folder (siteDir), which the web server hands out as it is; put it outside'],
+];
+foreach ($pwRefused as $what => [$settingsWithFile, $says]) {
+    [$read, $why] = MysqlDb::passwordFromFile($settingsWithFile, [$pwDir . '/site']);
+    check($read === null && $why === $says, "passwordFile refused: {$what} (" . json_encode($why) . ')');
+}
 // The updater's self-check (updates.md §5, mysql.md §4.2): a throwaway prefix of its own form, one
 // the layer takes; only one of that form, never the site's own, is ever taken away, refused before
 // anything is asked of a server (none listens here).
@@ -438,10 +476,17 @@ $probe = stream_socket_server('tcp://127.0.0.1:0');
 $nobody = (int) substr((string) strrchr((string) stream_socket_get_name($probe, false), ':'), 1);
 fclose($probe);
 $rightHere = ['host' => '127.0.0.1', 'port' => $nobody] + $good;
+$fileHere = array_diff_key($rightHere, ['password' => 1]) + ['passwordFile' => $pwDir . '/crlf-bom'];
 foreach ([
     'settings.php\'s written wrong, the tests\' constant right' => [['charset' => 'utf8'] + $rightHere, 'define("WGE_TEST_DATABASE", ' . var_export($rightHere, true) . '); ', 'does not know'],
     'settings.php\'s written right' => [$rightHere, '', in_array('mysql', PDO::getAvailableDrivers(), true) ? 'could not be reached' : 'this PHP has no pdo_mysql'],
+    // The password in a file of its own (mysql.md §3.1): taken, as one written in settings.php is.
+    'settings.php\'s with passwordFile' => [$fileHere, '', in_array('mysql', PDO::getAvailableDrivers(), true) ? 'could not be reached' : 'this PHP has no pdo_mysql'],
+    'settings.php\'s with both password and passwordFile' => [$fileHere + ['password' => 'change-me'], '', 'go one or the other'],
+    'settings.php\'s with a passwordFile not there' => [['passwordFile' => $pwDir . '/no-such-file'] + $fileHere, '', 'passwordFile cannot be read'],
+    'settings.php\'s with a passwordFile in siteDir' => [['passwordFile' => $kit . '/site/db-password'] + $fileHere, '', 'inside the site\'s folder'],
 ] as $what => [$database, $before, $expected]) {
+    file_put_contents($kit . '/site/db-password', "file-secret-1\n");
     file_put_contents($kit . '/settings.php', "<?php\nreturn ['siteDir' => __DIR__ . '/site', 'data' => 'data', 'database' => " . var_export($database, true) . "];\n");
     $entry = $before . 'define("WGE_HOME", ' . var_export($kit, true) . '); require ' . var_export(__DIR__ . '/standalone-entry.php', true) . ';';
     $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-r', $entry, '--', '--rebuild'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, array_diff_key(getenv(), ['WGE_DATA' => 1, 'WGE_SITE_DIR' => 1]));
@@ -449,9 +494,27 @@ foreach ([
     stream_get_contents($pipes[1]);
     $said = (string) stream_get_contents($pipes[2]);
     $code = proc_close($proc);
-    check($code === 1 && str_contains($said, $expected) && !str_contains($said, 'change-me') && !is_file($kit . '/data/wge.sqlite'), "the entry and {$what}: " . trim($said));
+    check($code === 1 && str_contains($said, $expected) && !str_contains($said, 'change-me') && !str_contains($said, 'file-secret') && !is_file($kit . '/data/wge.sqlite'), "the entry and {$what}: " . trim($said));
+}
+// The updater's self-check (updates.md §5) reads settings.php through the entry again: its passwordFile
+// too (the review, low 1). Nothing listens here: past the settings, it stops at the database, never at
+// a key it does not know.
+$checkDirs = [$tmp . '-check-data', $tmp . '-check-site', $tmp . '-check-rows'];
+foreach ($checkDirs as $folder) {
+    mkdir($folder, 0777, true);
+}
+file_put_contents($kit . '/settings.php', "<?php\nreturn ['siteDir' => __DIR__ . '/site', 'data' => 'data', 'database' => " . var_export($fileHere, true) . "];\n");
+$entry = 'define("WGE_HOME", ' . var_export($kit, true) . '); require ' . var_export(__DIR__ . '/standalone-entry.php', true) . ';';
+$proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-r', $entry, '--', '--self-check', $checkDirs[0], $checkDirs[1], '--rows=' . $checkDirs[2], '--db-prefix=' . MysqlDb::throwawayPrefix()], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, array_diff_key(getenv(), ['WGE_DATA' => 1, 'WGE_SITE_DIR' => 1]));
+fclose($pipes[0]);
+$said = (string) stream_get_contents($pipes[1]) . (string) stream_get_contents($pipes[2]);
+$code = proc_close($proc);
+check($code !== 0 && !str_contains($said, 'does not know') && (str_contains($said, 'no pdo_mysql') || str_contains($said, 'its database')) && !str_contains($said, 'file-secret'), 'the updater\'s self-check reads passwordFile too: past the settings, stopped at the database not here (' . $code . ' ' . trim($said) . ')');
+foreach ($checkDirs as $folder) {
+    removeTree($folder);
 }
 removeTree($kit);
+removeTree($pwDir);
 check(str_contains((string) file_get_contents(__DIR__ . '/standalone-entry.php'), "\$testDatabase = \$home === null && defined('WGE_TEST_DATABASE')"), 'the entry reads the tests\' constant only without WGE_HOME (a server\'s index.php defines WGE_HOME)');
 // The layer needs its catalog: the entry reads both, and a rental server's files have both (the
 // entry's refusal above comes first, so nothing else would show one missing).
@@ -702,8 +765,9 @@ $all = MysqlSql::catalog(Schema::TABLES, 'wge_', MysqlSql::COLLATION_MYSQL, []);
 $creates = array_values(array_filter($all, static fn (string $s): bool => str_starts_with($s, 'CREATE TABLE IF NOT EXISTS "wge_')));
 check(count($creates) === count(Schema::TABLES), 'an empty database: every table of the catalog made (' . count($creates) . ')');
 $alters = array_values(array_filter($all, static fn (string $s): bool => preg_match('/^ALTER TABLE "[a-z_]+" ADD COLUMN "(?!editions_one_live")/', $s) === 1));
-// (page_meta.featured, a post's featured picture: blog.md §15, 2026-12-12.)
-check($alters === ['ALTER TABLE "wge_page_meta" ADD COLUMN "path" LONGTEXT', 'ALTER TABLE "wge_page_meta" ADD COLUMN "featured" LONGTEXT NOT NULL DEFAULT (\'\')'], 'an empty database: the columns no CREATE TABLE has, added after it (page_meta.path and page_meta.featured): ' . json_encode($alters));
+// (page_meta.featured, a post's featured picture: blog.md §15, 2026-12-12; seo_title and noindex, a page's title
+// for search results and whether it is kept out of them: wp-import.md §12.9, 2026-12-12.)
+check($alters === ['ALTER TABLE "wge_page_meta" ADD COLUMN "path" LONGTEXT', 'ALTER TABLE "wge_page_meta" ADD COLUMN "featured" LONGTEXT NOT NULL DEFAULT (\'\')', 'ALTER TABLE "wge_page_meta" ADD COLUMN "seo_title" LONGTEXT NOT NULL DEFAULT (\'\')', 'ALTER TABLE "wge_page_meta" ADD COLUMN "noindex" BIGINT NOT NULL DEFAULT 0'], 'an empty database: the columns no CREATE TABLE has, added after it (page_meta.path, featured, seo_title and noindex): ' . json_encode($alters));
 $indexNames = [];
 foreach (Schema::TABLES as $statements) {
     foreach ($statements as $sql) {
@@ -758,7 +822,7 @@ foreach (Schema::TABLES as $table => $statements) {
     }
 }
 check($differ === [], 'every table\'s columns from the catalog as SQLite\'s PRAGMA table_info gives them (cid, name, type, notnull, dflt_value, pk): ' . implode('; ', array_slice($differ, 0, 3)));
-check(array_column(MysqlSql::sqliteColumns(Schema::TABLES['page_meta']), 'name') === ['id', 'title', 'date', 'description', 'path', 'featured'] && !in_array('rowid', array_column(MysqlSql::sqliteColumns(Schema::TABLES['cron_runs']), 'name'), true), 'page_meta with path and featured, added after; cron_runs without MySQL\'s rowid');
+check(array_column(MysqlSql::sqliteColumns(Schema::TABLES['page_meta']), 'name') === ['id', 'title', 'date', 'description', 'path', 'featured', 'seo_title', 'noindex'] && !in_array('rowid', array_column(MysqlSql::sqliteColumns(Schema::TABLES['cron_runs']), 'name'), true), 'page_meta with path, featured, seo_title and noindex, added after; cron_runs without MySQL\'s rowid');
 $lite = null;
 
 // ------------------------------------------------- part 5: with a server
@@ -832,7 +896,7 @@ if (!is_string($given) || $given === '') {
     check($catalogMissing() === [], 'every column and index of the catalog on the server: ' . implode(', ', $catalogMissing()));
     check($raw->query("SELECT `catalog` FROM {$p}_lock WHERE id = 1")->fetchColumn() === Schema::digest(), 'the catalog\'s version noted');
     $columns = array_column($db->query('PRAGMA table_info(page_meta)')->fetchAll(PDO::FETCH_ASSOC), 'name');
-    check($columns === ['id', 'title', 'date', 'description', 'path', 'featured'], 'PRAGMA table_info(page_meta), from the catalog: path and featured (blog.md §15), added after, among them: ' . implode(', ', $columns));
+    check($columns === ['id', 'title', 'date', 'description', 'path', 'featured', 'seo_title', 'noindex'], 'PRAGMA table_info(page_meta), from the catalog: path, featured (blog.md §15), seo_title and noindex (wp-import.md §12.9), added after, among them: ' . implode(', ', $columns));
     check($db->query('PRAGMA table_info(cron_runs)')->fetchAll() === [], 'PRAGMA table_info of a table the code has not made yet: no columns, as on SQLite');
     $db->exec(Schema::TABLES['cron_runs'][0]);
     $columns = array_column($db->query('PRAGMA table_info(cron_runs)')->fetchAll(PDO::FETCH_ASSOC), 'name');
@@ -997,6 +1061,16 @@ if (!is_string($given) || $given === '') {
         $entryLedger = -1;
     }
     check($code === 0 && str_contains($said, 'wrote') && !is_file($entryData . '/wge.sqlite') && $entryLedger >= 5, 'the entry with the tests\' constant: on this server, its pages\' tables noted, no wge.sqlite made: ' . trim($said));
+    // The same, its password read from a file of its own (passwordFile, mysql.md §3.1): it connects.
+    $passwordFile = $tmp . '-db-password';
+    file_put_contents($passwordFile, (string) $settings['password'] . "\n");
+    file_put_contents($prepend, "<?php\ndefine('WGE_TEST_DATABASE', " . var_export(['prefix' => $entryPrefix, 'passwordFile' => $passwordFile] + array_diff_key($settings, ['password' => 1]), true) . ");\n");
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-d', 'auto_prepend_file=' . $prepend, __DIR__ . '/standalone-entry.php', '--rebuild'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['WGE_DATA' => $entryData] + array_diff_key(getenv(), ['WGE_DATA' => 1, 'WGE_SITE_DIR' => 1]));
+    fclose($pipes[0]);
+    $said = (string) stream_get_contents($pipes[1]) . (string) stream_get_contents($pipes[2]);
+    $code = proc_close($proc);
+    check($code === 0 && str_contains($said, 'wrote') && !is_file($entryData . '/wge.sqlite') && ((string) $settings['password'] === '' || !str_contains($said, (string) $settings['password'])), 'the entry with the password in a file of its own (passwordFile): on this server as before: ' . trim($said));
+    unlink($passwordFile);
     unlink($prepend);
     removeTree($entryData);
     $raw->exec('SET FOREIGN_KEY_CHECKS = 0');

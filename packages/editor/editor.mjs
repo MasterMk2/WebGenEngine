@@ -22,6 +22,7 @@ import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeE
 import { joinParagraphNext, joinParagraphPrevious } from './paragraphs-core.mjs';
 import { blockOrder, canvasAction, chosenBlockWords, cutWords, EDGE_WORDS, movedWords, pasteRefusal, pasteTarget, step } from './keys-core.mjs';
 import { backToSaved, lostSaveFound } from './save-core.mjs';
+import { oneAtATime, seoState, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
@@ -198,35 +199,48 @@ TEMPLATES.NumberedList = { type: 'List', props: { ordered: 'true' }, children: [
 TEMPLATES.ListItem = listItem('項目');
 Object.assign(PRESET_NAMES, { BulletList: '箇条書き', NumberedList: '番号つきリスト' });
 const LEGACY_KEY = 'wge-editor-source'; // the single slot the prototype used before the page store
+// The preview's marks (what is empty, a part, a layout, an Html box, the header and footer faded): in a
+// layer, each !important, so that no plugin's styles hide them (plugins.md §12.3; the review of #263). A
+// plugin cannot write a layer (Plugins::checkStyles takes @media alone), and an !important in a layer
+// is stronger than one outside any (the cascade), as it is than all the site's own rules.
+const PREVIEW_MARKS = `
+@layer wge-marks {
+.wge-edit-raw { padding: 12px !important; border: 1px dashed currentColor !important; font: 12px ui-monospace, monospace !important; opacity: 0.7 !important; }
+.wge-section:empty, .wge-stack:empty, .wge-grid:empty { outline: 1px dashed #9aa3ad !important; outline-offset: -4px !important; }
+.wge-table tr:empty { outline: 1px dashed #9aa3ad !important; outline-offset: -2px !important; }
+[data-wge-part] { position: relative !important; }
+[data-wge-part] > * { opacity: 0.55 !important; }
+[data-wge-part]::after { content: attr(data-wge-part) !important; position: absolute !important; top: 4px !important; right: 6px !important; padding: 1px 6px !important; border-radius: 4px !important; background: #5f6368 !important; color: #fff !important; font: 11px/1.6 system-ui, sans-serif !important; }
+[data-wge-part-at] { outline: 1px dashed #7b8794 !important; outline-offset: 3px !important; }
+.wge-edit-part { color: #8a1c1c !important; }
+.wge-in-layout { position: relative !important; }
+.wge-in-layout::after { content: attr(data-wge-layout) !important; position: absolute !important; top: 4px !important; right: 6px !important; z-index: 1 !important; padding: 1px 6px !important; border-radius: 4px !important; background: #5f6368 !important; color: #fff !important; font: 11px/1.6 system-ui, sans-serif !important; }
+.wge-in-layout > :not(:has(.wge-layout-content)):not(.wge-layout-content),
+.wge-in-layout :has(.wge-layout-content) > :not(:has(.wge-layout-content)):not(.wge-layout-content) { opacity: 0.55 !important; }
+.wge-layout-content { outline: 1px dashed #9aa3ad !important; outline-offset: 2px !important; }
+.wge-quote:empty { outline: 1px dashed #9aa3ad !important; outline-offset: -4px !important; }
+div.wge-details:not(:has(> [data-wge-path]))::after { content: "" !important; display: block !important; height: 36px !important; margin-block-end: 8px !important; outline: 1px dashed #9aa3ad !important; }
+.wge-list:empty { outline: 1px dashed #9aa3ad !important; outline-offset: -4px !important; }
+}
+`;
 const PREVIEW_CSS = `
 [data-wge-path] { cursor: grab; }
-.wge-edit-raw { padding: 12px; border: 1px dashed currentColor; font: 12px ui-monospace, monospace; opacity: 0.7; }
-.wge-section:empty, .wge-stack:empty, .wge-grid:empty { min-height: 48px; outline: 1px dashed #9aa3ad; outline-offset: -4px; }
+.wge-section:empty, .wge-stack:empty, .wge-grid:empty { min-height: 48px; }
 .wge-heading, .wge-text, .wge-button, .wge-skip-link { cursor: text; }
 /* A skip link is out of sight on the page until it has the keyboard; here it is shown to be edited. */
 .wge-skip-link[data-wge-path] { position: static; display: inline-block; transform: none; }
 [contenteditable] { outline: none; cursor: text; }
 .wge-text:empty, .wge-heading:empty { min-height: 1.5em; }
 /* An empty row or cell keeps room to click on. */
-.wge-table tr:empty { height: 2em; outline: 1px dashed #9aa3ad; outline-offset: -2px; }
+.wge-table tr:empty { height: 2em; }
 .wge-table :is(th, td):empty { min-width: 3em; height: 1.7em; }
 /* The site's header and footer around a page (site.md §6): shown as they are published, faded,
-   and not chosen by a click (they have no data-wge-path); they are edited on pages of their own. */
-[data-wge-part] { position: relative; }
-[data-wge-part] > * { opacity: 0.55; }
-[data-wge-part]::after { content: attr(data-wge-part); position: absolute; top: 4px; right: 6px; padding: 1px 6px; border-radius: 4px; background: #5f6368; color: #fff; font: 11px/1.6 system-ui, sans-serif; }
-/* A Part in the page (nocode-plugins.md §3.1): its part drawn with a dashed line around, its slots
-   written in where they are. One that cannot be drawn is a frame with why. */
-[data-wge-part-at] { outline: 1px dashed #7b8794; outline-offset: 3px; }
+   and not chosen by a click (they have no data-wge-path); they are edited on pages of their own.
+   A Part in the page (nocode-plugins.md §3.1): its part drawn with a dashed line around, its slots
+   written in where they are. One that cannot be drawn is a frame with why. A page in its layout
+   (classic-theme-import.md §3.7.5): the layout faded around the page, with its name as the header's
+   has; what is outside the page is not chosen by a click (it has no path). Their marks: PREVIEW_MARKS. */
 [data-wge-part-at] [data-wge-slot], [data-wge-part-at][data-wge-slot] { cursor: text; }
-.wge-edit-part { color: #8a1c1c; }
-/* A page in its layout (classic-theme-import.md §3.7.5): the layout faded around the page, with its
-   name as the header's has; what is outside the page is not chosen by a click (it has no path). */
-.wge-in-layout { position: relative; }
-.wge-in-layout::after { content: attr(data-wge-layout); position: absolute; top: 4px; right: 6px; z-index: 1; padding: 1px 6px; border-radius: 4px; background: #5f6368; color: #fff; font: 11px/1.6 system-ui, sans-serif; }
-.wge-in-layout > :not(:has(.wge-layout-content)):not(.wge-layout-content),
-.wge-in-layout :has(.wge-layout-content) > :not(:has(.wge-layout-content)):not(.wge-layout-content) { opacity: 0.55; }
-.wge-layout-content { outline: 1px dashed #9aa3ad; outline-offset: 2px; }
 /* Room above the first block for the toolbar of the selected block (placeBlockbar): the toolbar
    is about 35px tall and stands 6px off, 4px from the edge. A section at the very top needs it all. */
 body { padding-top: 48px; }
@@ -235,14 +249,13 @@ body { padding-top: 48px; }
 .wge-divider[data-wge-path]::after { content: ""; position: absolute; inset: -8px; }
 /* An empty quotation, and an empty disclosure under its question, keep room to drop into; a
    disclosure is shown open to be written in. */
-.wge-quote:empty { min-height: 48px; outline: 1px dashed #9aa3ad; outline-offset: -4px; }
-div.wge-details:not(:has(> [data-wge-path]))::after { content: ""; display: block; height: 36px; margin-block-end: 8px; outline: 1px dashed #9aa3ad; }
+.wge-quote:empty { min-height: 48px; }
 div.wge-details > .wge-details-summary::before { transform: rotate(45deg); }
 /* A list's items are written in where they are clicked; an empty list or item keeps room to click on. */
 .wge-list > li { cursor: text; }
-.wge-list:empty { min-height: 48px; outline: 1px dashed #9aa3ad; outline-offset: -4px; }
+.wge-list:empty { min-height: 48px; }
 .wge-list > li:empty { min-height: 1.5em; }
-`;
+${PREVIEW_MARKS}`;
 
 const $ = (id) => document.getElementById(id);
 const frame = $('preview');
@@ -451,7 +464,7 @@ function render() {
     // The theme's fonts, as the published pages load them (design.md §7); checked once loaded.
     fontsUi?.fontLinks(theme) ?? '',
     // The layouts' styles too (rendering.md §7.21): a layout, or a page drawn in one, looks as published.
-    `<style>${renderer.stylesheet({ forms: true, layout: true })}${PREVIEW_CSS}</style></head><body>`,
+    `<style>${renderer.stylesheet({ forms: true, layout: true, plugins: pluginStyles })}${PREVIEW_CSS}</style></head><body>`,
     part('header', 'wge-site-header', siteParts.header, `ヘッダー（${shared(siteParts.headerLang)}）`),
     ...mainHtml(),
     part('footer', 'wge-site-footer', siteParts.footer, `フッター（${shared(siteParts.footerLang)}）`),
@@ -516,7 +529,18 @@ function partLabel(name, code) {
 // Until the list is read, the preview is drawn without parts (a Part draws nothing, as before): never
 // "no such part" for one that is there.
 let partsRead = false;
+// Raw HTML of admins (rendering.md §7.23): the contents of this page's Html an admin trusted to go out as
+// written; null where the server does not offer it (the operator did not allow it, a part, a header…).
+let rawTrusted = null;
+// The plugins' styles the preview ends its stylesheet with (readUserParts); null: none.
+let pluginStyles = null;
 function readUserParts(res) {
+  // The styles of the plugins that are on, as the site's style.css ends with them (plugins.md §12.3):
+  // the preview draws with them. Each {id, css}, as the server checked them (the renderer checks again).
+  if (res?.ok === true) {
+    const styles = Array.isArray(res.pluginStyles) ? res.pluginStyles : [];
+    pluginStyles = styles.every((s) => s !== null && typeof s === 'object' && Object.keys(s).join(',') === 'id,css' && typeof s.id === 'string' && typeof s.css === 'string') && styles.length > 0 ? styles : null;
+  }
   if (!partsUi || res?.ok !== true) return;
   partsRead = true;
   // The site's own and those of the plugins that are on (nocode-plugins.md §4.5): placed alike.
@@ -635,7 +659,8 @@ async function loadSiteParts() {
   // Never while writing: rendering would drop what is being typed. The next render draws them.
   // The panel offers to save a block as a part once the list says it may (propsKey: drawn again).
   propsKey = null;
-  if ((siteParts.header || siteParts.footer || partRows.size > 0 || pageLayout) && !state.editing) render();
+  // The plugins' styles too: the page drawn again with them (plugins.md §12.3).
+  if ((siteParts.header || siteParts.footer || partRows.size > 0 || pageLayout || pluginStyles !== null) && !state.editing) render();
   else if (!state.editing) renderProps();
 }
 
@@ -2998,6 +3023,9 @@ let propsKey = null;
 let termsBox = null;
 // A blog post's featured picture (featured-panel.mjs, blog.md §15): in the right panel after them, when loaded.
 let featuredBox = null;
+// A page's or a post's title for search results and "not shown in search engines" (seoPanel,
+// wp-import.md §12.9): in the right panel after them; null where the page has no names of its own.
+let seoBox = null;
 // Whether they are open from the toolbar instead (set by the popover's toggle: a browser without the
 // Popover API never opens it, and nothing here asks it about :popover-open).
 let termsInPopover = false;
@@ -3049,6 +3077,7 @@ function renderProps() {
     // are open from the toolbar (one element, in one place at a time).
     if (termsBox && !termsInPopover) panel.append(termsBox.element);
     if (featuredBox) panel.append(featuredBox.element);
+    if (seoBox) panel.append(seoBox.element);
     // Written in its layout or not (classic-theme-import.md §8.3 の 3), where its kind has one published.
     if (layoutOfPage !== null) panel.append(layoutChoice());
     const p = document.createElement('p');
@@ -3116,6 +3145,9 @@ function renderProps() {
     if (node.type === 'Field' && !fieldAttrShown(node.props.type, attr.name)) continue;
     // A form's and a field's name: made here, shown at the end under 「識別名」 (forms.md §2.1).
     if ((node.type === 'Form' || node.type === 'Field') && attr.name === 'name') continue;
+    // A list's plugin display (display-templates.md §3): chosen among the plugins' when the server has
+    // them (§8, PR 4); until then not offered as a name to type. A source that has one keeps it.
+    if (node.type === 'Collection' && attr.name === 'display') continue;
     const words = ATTRS_OF[node.type]?.[attr.name] ?? ATTRS[attr.name] ?? attr.name;
     // A field named here takes a name from its new words or kind in the same edit (one undo for both).
     const follows = node.type === 'Field' && ['type', 'label', 'autocomplete'].includes(attr.name);
@@ -3231,14 +3263,26 @@ function renderProps() {
     panel.append(note);
   }
   if (comp.kind === 'raw') {
+    // Where raw HTML is offered (rendering.md §7.23): whether this content goes out as written, and the
+    // admins' buttons to allow it or take that back. A content an admin trusted is changed by admins
+    // alone here (the server sanitizes it once changed anyway, by any way).
+    const admin = Array.isArray(ping?.account?.can) && ping.account.can.includes('admin');
+    const trusted = rawTrusted !== null && rawTrusted.includes(node.raw);
     const ta = document.createElement('textarea');
     ta.value = node.raw;
+    ta.readOnly = trusted && !admin;
     ta.addEventListener('change', () => apply((doc) => sf.edit.setRaw(doc, path, ta.value), path));
     panel.append(field('内容', 'raw', ta));
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = 'HTML はプレビューでは実行しません。公開するときに、スクリプトなど安全でない部分は取り除かれます。';
+    note.textContent = rawTrusted === null || !trusted
+      ? `HTML はプレビューでは実行しません。公開するときに、スクリプトなど安全でない部分は取り除かれます。${rawTrusted !== null && admin ? '管理者は、書いたとおりに公開することを許可できます。' : ''}`
+      : `HTML はプレビューでは実行しません。管理者の許可により、公開するときに書いたとおりに公開されます（スクリプトも動きます）。内容を変更すると許可が解除され、安全でない部分が取り除かれます。プラグインのスクリプトがあるページでは、HTML の中のスクリプトは動きません。${admin ? '' : '内容を変更できるのは管理者だけです。'}`;
     panel.append(note);
+    if (rawTrusted !== null && admin) {
+      const content = node.raw;
+      panel.append(button(trusted ? '許可を取り消す' : '書いたとおりに公開することを許可…', () => trustRawHtml(content, !trusted)));
+    }
   }
   // The block saved as one of the site's parts (nocode-plugins.md §3.1), to be put on other pages too:
   // a block that may stand on its own (no "parents": not a row, a cell, an item…) where a Part may.
@@ -3443,6 +3487,7 @@ function showSaveState(kind) {
   // Published or taken back: who may change the post's categories and tags (and its featured picture), and what it says.
   termsBox?.update();
   featuredBox?.update();
+  seoBox?.update();
   // Text being written counts as a change, so "公開" can be pressed without leaving it first;
   // the press saves the text and then publishes it.
   // A site's page with a new path is published again to move it, even with the same content (site.md §3).
@@ -3604,6 +3649,40 @@ async function postJson(url, body) {
   }
 }
 
+// Raw HTML of admins (rendering.md §7.23): the contents of this page's Html trusted to go out as written,
+// read where the server offers it; the panel is drawn again with them.
+async function loadRawTrusted() {
+  if (!serverMode || ping?.rawHtml !== true) return;
+  const res = await fetch(`../api/pages/${pageId}/raw-html`, { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+  rawTrusted = res?.ok === true && Array.isArray(res.trusted) ? res.trusted.filter((c) => typeof c === 'string') : null;
+  propsKey = null;
+  if (!state.editing) renderProps();
+}
+
+// An admin allows an Html's content to go out as written (asked first, saved first: the server trusts
+// only what is in the saved draft), or takes that back (the published page is written again at once).
+async function trustRawHtml(content, trust) {
+  if (trust && !window.confirm('この HTML を、書いたとおりに公開することを許可します。スクリプトや埋め込みは、サイトを見る人のブラウザで動きます。ページの文章を HTML として読むスクリプトなら、ほかの人が書いた文章も実行されることがあります。内容を変更すると、許可は解除されます。')) return;
+  if (trust) {
+    await saveNow();
+    if (saving.conflict || state.source !== saving.savedSource) {
+      status(saving.closed ?? '保存できていないため、許可できません', 'error');
+      return;
+    }
+  }
+  const res = await postJson(`../api/pages/${pageId}/raw-html`, { content, trust });
+  if (!res.ok) {
+    status(typeof res.message === 'string' ? res.message : (trust ? '許可できませんでした。もう一度押してください' : '許可を取り消せませんでした。もう一度押してください'), 'error');
+    return;
+  }
+  rawTrusted = Array.isArray(res.trusted) ? res.trusted.filter((c) => typeof c === 'string') : rawTrusted;
+  status(trust
+    ? (res.rewritten === true ? '許可しました。公開中のページを書き直しました' : '許可しました。公開すると、この HTML は書いたとおりに公開されます')
+    : (res.rewritten === true ? '許可を取り消し、公開中のページを書き直しました' : '許可を取り消しました'), 'ok');
+  propsKey = null;
+  if (!state.editing) renderProps();
+}
+
 // The page's title and date (a blog post's): shown in the toolbar and saved when changed (blog.md).
 function showMeta(meta) {
   $('page-name').hidden = true;
@@ -3660,7 +3739,13 @@ function showDescriptionCount() {
   $('page-description-open').classList.toggle('filled', n > 0);
 }
 
-async function saveSiteMeta() {
+// What the server says of a title for search results or of noindex it refused (wp-import.md §12.9).
+const SEO_REFUSALS = {
+  'invalid-seo-title': '検索結果のタイトルは 1 行・120 文字以内にしてください。書字方向を変える文字や表示されない文字は使えません',
+  'invalid-noindex': '「検索エンジンに表示しない」を保存できませんでした',
+};
+
+async function saveSiteMeta(said = null) {
   const title = cleanTitle($('page-title').value);
   // Left empty, the address is the site's own: the top page's alone.
   const emptied = $('page-path').value.trim() === '' && sitePaths.path !== 'index.html';
@@ -3675,16 +3760,19 @@ async function saveSiteMeta() {
     return;
   }
   $('page-path').removeAttribute('aria-invalid');
-  const res = await postJson(`../api/pages/${pageId}/meta`, { title, path, description: descriptionValue() });
+  const seo = seoBox?.body();
+  const res = await postJson(`../api/pages/${pageId}/meta`, { title, path, description: descriptionValue(), ...(seo?.changes ?? {}) });
   if (!res.ok) {
     const why = {
       'path-taken': `アドレス「${addressShown(path)}」は、ほかのページ（ゴミ箱のページを含む）が使っています`,
       'invalid-path': 'このアドレスは使えません。英小文字・数字・ハイフンで入力してください',
       'invalid-description': '説明文は 300 文字以内にしてください',
+      ...SEO_REFUSALS,
     }[res.reason];
     status(why ?? serverMessage(res, 'タイトルとアドレスを保存できませんでした'), 'error');
     return;
   }
+  if (seo) seoBox?.saved(res.meta, seo);
   showPathName(path);
   sitePaths.path = path;
   showPathNote();
@@ -3692,7 +3780,8 @@ async function saveSiteMeta() {
   showSaveState(restingSaveState());
   document.title = `${title} – エディタ`;
   const moving = sitePaths.livePath !== null && sitePaths.livePath !== path;
-  status(moving ? `保存しました。次に公開すると、アドレスが ${addressShown(path)} に変わります` : saving.publishedSource !== null ? 'タイトル・アドレス・説明文を保存しました。公開中のページにも反映されています' : 'タイトル・アドレス・説明文を保存しました', 'ok');
+  const what = said ?? 'タイトル・アドレス・説明文';
+  status(moving ? `保存しました。次に公開すると、アドレスが ${addressShown(path)} に変わります` : saving.publishedSource !== null ? `${what}を保存しました。公開中のページにも反映されています` : `${what}を保存しました`, 'ok');
 }
 
 // A part's own page (nocode-plugins.md §3.2): its name to show, in the title's field; no address, date
@@ -3727,13 +3816,24 @@ async function savePartMeta() {
   status('共通パーツの名前を保存しました', 'ok');
 }
 
-async function saveMeta() {
+// `said`: what the status line names as saved, when not the toolbar's fields (the right panel's). The
+// toolbar's fields call this as their listener, with an event: not words. One save at a time, in the
+// order made (a field's change and the box's click come together): each is sent after the one before
+// it answered, so the server takes them in that order and each is made from what the last left
+// (oneAtATime; the night's e2e, e2e-checks.md §1.4 の 1).
+const metaInTurn = oneAtATime();
+function saveMeta(said = null) {
+  return metaInTurn(() => saveMetaNow(said));
+}
+
+async function saveMetaNow(said = null) {
+  if (typeof said !== 'string') said = null;
   if (userPartOpen) {
     await savePartMeta();
     return;
   }
   if (siteMode && !postInSite) {
-    await saveSiteMeta();
+    await saveSiteMeta(said);
     return;
   }
   const title = cleanTitle($('page-title').value);
@@ -3742,13 +3842,89 @@ async function saveMeta() {
     status('タイトルは 1 行・120 文字以内で、日付は必ず入力してください', 'error');
     return;
   }
-  const res = await postJson(`../api/pages/${pageId}/meta`, { title, date, description: descriptionValue() });
+  const seo = seoBox?.body();
+  const res = await postJson(`../api/pages/${pageId}/meta`, { title, date, description: descriptionValue(), ...(seo?.changes ?? {}) });
   if (!res.ok) {
-    status(res.reason === 'invalid-description' ? '説明文は 300 文字以内にしてください' : serverMessage(res, 'タイトルと日付を保存できませんでした'), 'error');
+    status(res.reason === 'invalid-description' ? '説明文は 300 文字以内にしてください' : SEO_REFUSALS[res.reason] ?? serverMessage(res, 'タイトルと日付を保存できませんでした'), 'error');
     return;
   }
+  if (seo) seoBox?.saved(res.meta, seo);
   document.title = `${title} – エディタ`;
-  status(saving.publishedSource !== null ? 'タイトル・日付・説明文を保存しました。公開中のページにも反映されています' : 'タイトル・日付・説明文を保存しました', 'ok');
+  const what = said ?? 'タイトル・日付・説明文';
+  status(saving.publishedSource !== null ? `${what}を保存しました。公開中のページにも反映されています` : `${what}を保存しました`, 'ok');
+}
+
+/**
+ * A page's or a post's title for search results and "not shown in search engines" (wp-import.md §12.9),
+ * in the right panel while no block is selected, after the post's featured picture: saved at once with
+ * the toolbar's title and the rest (saveMeta). `meta` is the page's names as the server gave them. A
+ * writer may not change a published page's, as its title and the rest (the server refuses it too).
+ */
+function seoPanel(meta) {
+  const el = (tag, props = {}, ...children) => {
+    const e = Object.assign(document.createElement(tag), props);
+    e.append(...children);
+    return e;
+  };
+  const input = el('input', { type: 'text', id: 'page-seo-title', value: typeof meta.seoTitle === 'string' ? meta.seoTitle : '', maxLength: 480, autocomplete: 'off' });
+  const hint = el('p', { className: 'note', id: 'page-seo-title-hint' });
+  hint.setAttribute('aria-live', 'polite');
+  input.setAttribute('aria-describedby', 'page-seo-title-hint');
+  const box = el('input', { type: 'checkbox', id: 'page-noindex', checked: meta.noindex === true });
+  const boxNote = el('p', { className: 'note', id: 'page-noindex-note', textContent: '公開しても検索結果に表示されず、サイトマップにも入りません。ページへのリンクはたどられます。' });
+  box.setAttribute('aria-describedby', 'page-noindex-note');
+  const locked = el('p', { className: 'note', hidden: true, textContent: '公開中のページの検索エンジンでの表示は、公開できる人（編集者・管理者）だけが変更できます。' });
+  const element = el('fieldset', { className: 'term-group seo-settings' }, el('legend', { textContent: '検索エンジンでの表示' }),
+    el('div', { className: 'field' }, el('label', { htmlFor: 'page-seo-title', textContent: '検索結果のタイトル' }), input), hint,
+    el('label', { className: 'term-check' }, box, '検索エンジンに表示しない'), boxNote, locked);
+  const showHint = () => {
+    const problem = seoTitleProblem(seoTitleValue(input.value));
+    // A site's top page (and its translations) shows the site's name alone, as the toolbar's title says.
+    hint.textContent = problem ?? seoTitleHint(seoTitleValue(input.value), { top: siteMode && (pageId === 'top' || meta.of === 'top') });
+    if (problem) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+    return problem;
+  };
+  input.addEventListener('input', showHint);
+  input.addEventListener('change', () => {
+    const problem = showHint();
+    if (problem) {
+      status(problem, 'error');
+      return;
+    }
+    input.value = seoTitleValue(input.value);
+    saveMeta('検索結果のタイトル');
+  });
+  box.addEventListener('change', () => saveMeta('「検索エンジンに表示しない」'));
+  function update() {
+    const off = saving.publishedSource !== null && Array.isArray(currentAccount()?.can) && !currentAccount().can.includes('publish');
+    input.disabled = off;
+    box.disabled = off;
+    locked.hidden = !off;
+  }
+  showHint();
+  update();
+  // What the server had when this tab read them, then after each save of the page's names: only what
+  // was changed here since is sent (seoChanges; the review of #253, I3), so a save of the title in a
+  // tab opened before does not put back what another tab changed meanwhile. Save by save: each answer
+  // with what its own save sent (seoState; the night's e2e, e2e-checks.md §1.4 の 1).
+  const state = seoState(meta);
+  const fields = () => ({ seoTitle: input.value, noindex: box.checked });
+  return {
+    element,
+    update,
+    // What goes with one save (`changes`), and that save's mark, to give back with its answer.
+    body: () => state.body(fields()),
+    // After a save the server answered (its meta) with that save's mark: what it keeps now is what this
+    // tab has read; a field shows it only where it still has what was sent, so what was typed or ticked
+    // meanwhile stays (#267).
+    saved: (answer, mark) => {
+      const show = state.saved(answer, mark, fields());
+      if (input.value !== show.seoTitle) input.value = show.seoTitle;
+      if (box.checked !== show.noindex) box.checked = show.noindex;
+      showHint();
+    },
+  };
 }
 $('page-title').addEventListener('change', saveMeta);
 $('page-date').addEventListener('change', saveMeta);
@@ -3798,7 +3974,7 @@ function uploadControl(path) {
     }
     const res = await postJson('../api/media', { data: await base64Of(blob), name: uploadName(file) });
     if (!res.ok) {
-      const why = { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください', 'too-large': '画像が大きすぎます（2.5MB まで）' }[res.reason];
+      const why = { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください', 'too-large': '画像が大きすぎます（2.5MB まで）', 'too-many-pixels': '画像の縦横が大きすぎます（4,000 万画素、1 辺 20,000px まで）。小さくしてから選んでください' }[res.reason];
       status(serverMessage(res, why ?? '画像をアップロードできませんでした。もう一度選んでください'), 'error');
       return;
     }
@@ -4548,10 +4724,14 @@ function fixPreviewHtml(doc, changed, removed) {
   return [
     `<!doctype html><html lang="${pageLang}"><head><meta charset="utf-8">`,
     fontsUi?.fontLinks(theme) ?? '',
-    `<style>${renderer.stylesheet({ forms: true })}${PREVIEW_CSS}`,
-    'body { padding-top: 16px; } [data-wge-path] { cursor: default; } a, button, input, select, textarea, summary { pointer-events: none; }',
-    mark(changed, 'outline: 3px solid #0b57d0; outline-offset: 2px;'),
-    mark(removed, 'outline: 3px dashed #b3261e; outline-offset: 2px;'),
+    `<style>${renderer.stylesheet({ forms: true, plugins: pluginStyles })}${PREVIEW_CSS}`,
+    'body { padding-top: 16px; }',
+    // Nothing pressed, and the marks of what changes and what goes: as PREVIEW_MARKS, no plugin's styles hide them.
+    '@layer wge-marks {',
+    '[data-wge-path] { cursor: default !important; } a, button, input, select, textarea, summary { pointer-events: none !important; }',
+    mark(changed, 'outline: 3px solid #0b57d0 !important; outline-offset: 2px !important;'),
+    mark(removed, 'outline: 3px dashed #b3261e !important; outline-offset: 2px !important;'),
+    '}',
     '</style></head><body><main class="wge-page" data-wge-path="">',
     renderer.renderFragment(doc, '  ', { annotate: true, collectionLabel, langSwitchLabel: langSwitchLabel(), lang: pageLang, embedLabel }),
     '</main></body></html>',
@@ -5014,11 +5194,21 @@ if (ping?.wge === 1) {
 }
 if (serverMode) {
   $('posts-link').hidden = false;
+  // Who else has this page open (editor-ux.md §6.1): a module of its own, so that a front without its
+  // way, or a page not answered, says nothing. Told only: saving keeps its 409.
+  import('./presence.mjs').then((m) => m.startPresence(pageId, $('presence-bar'))).catch(() => {});
   // "サンプルに戻す" is for trying the editor alone; on the server it would replace a real page.
   $('reset').hidden = true;
   postInSite = siteMode && page.meta?.kind === 'post';
   if (userPartOpen) showPartMeta(page.meta);
   else if (page.meta && !layoutOpen) showMeta(page.meta);
+  // Its title for search results and noindex (wp-import.md §12.9): a page or a post, not a part nor
+  // the page for addresses not found (no search engine shows it).
+  if (page.meta && !userPartOpen && !layoutOpen && !isPart(pageId) && pageId !== NOT_FOUND) {
+    seoBox = seoPanel(page.meta);
+    propsKey = null;
+    renderProps();
+  }
   if (siteMode && !isPart(pageId) && !userPartOpen && !layoutOpen) siteAddress();
   // A page set to be written without its layout (classic-theme-import.md §3.7.11).
   layoutNone = page.meta?.layout === 'none';
@@ -5055,19 +5245,22 @@ if (readable(page.draft.source)) {
 }
 showSaveState(saving.savedSource === state.source ? 'saved' : 'pending');
 if (serverMode && hasParts && !isPart(pageId)) loadSiteParts();
+// Which of its Html go out as written, where raw HTML is offered (rendering.md §7.23).
+if (serverMode && !isPart(pageId)) loadRawTrusted();
 // The header and footer draw the site's parts they put too (nocode-plugins.md §3.4).
 else if (serverMode && siteMode && isPart(pageId)) {
   siteList().then((res) => {
     readUserParts(res);
     propsKey = null;
-    if (partRows.size > 0 && !state.editing) render();
+    // With the plugins' styles too (plugins.md §12.3).
+    if ((partRows.size > 0 || pluginStyles !== null) && !state.editing) render();
   });
 }
 if (serverMode && siteMode) loadLinkChoices();
 if (serverMode) scheduling = await scheduleInEditor({ pageId, revision: () => saving.revision, ready: scheduleReady, status });
 // Requests to publish (review.md §5): a module of its own, loaded so that a front which does not
 // pass its files leaves the editor as it was.
-if (serverMode) review = await import('./review.mjs').then((m) => m.editorReview({ pageId, status, ready: readyToAsk, source: () => state.source })).catch(() => null);
+if (serverMode) review = await import('./review.mjs').then((m) => m.editorReview({ pageId, status, ready: readyToAsk, source: () => state.source, search: () => (seoBox ? { seoTitle: seoTitleValue($('page-seo-title').value), noindex: $('page-noindex').checked } : null) })).catch(() => null);
 // A blog post's categories and tags (taxonomy.md §6.1), as the requests' module: none where the server
 // (or a front) does not answer their list. A writer may change a published post's no more than its title.
 if (serverMode && ping.blog === true && !isPart(pageId) && (!siteMode || postInSite)) {

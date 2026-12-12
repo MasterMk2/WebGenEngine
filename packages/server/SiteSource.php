@@ -54,6 +54,10 @@ final class SiteSource
         'second_factors' => 'left',
         'recovery_codes' => 'left',
         'operator_files' => 'left',
+        // Accounts of another provider, and the sign-ins at it in flight (external-login.md §4, §6).
+        'external_accounts' => 'left',
+        'external_flows' => 'left',
+        'external_begins' => 'left',
         // What admins approved (the plugins' rules they turned off too), what the server did.
         'plugin_state' => 'left',
         'plugin_rule_offs' => 'left',
@@ -92,6 +96,8 @@ final class SiteSource
         // them (mail.md §12): someone's personal data, as the forms' messages are.
         'user_mail' => 'left',
         'login_devices' => 'left',
+        // Who has a page open (editor-ux.md §6.1): minutes long, of the people.
+        'page_presence' => 'left',
         'mail_notices' => 'left',
         // What the admins were told of the security status (security-status.md §13): this server's.
         'security_notices' => 'left',
@@ -125,6 +131,11 @@ final class SiteSource
         'part_used_slots' => 'left',
         // What this site exported as plugins (nocode-plugins.md §4.9): its own record, never another site's source.
         'plugin_exports' => 'left',
+        // What the checker said of the plugins' stylesheets (plugins.md §12.3): this server's, of its files.
+        'plugin_styles' => 'left',
+        // The Html contents its admins trusted to go out as written (rendering.md §7.23.6): this site's
+        // decisions, never carried to another by its source.
+        'raw_html' => 'left',
     ];
 
     /** A source's bytes at most, as Api takes one (its MAX_SOURCE). */
@@ -450,7 +461,7 @@ final class SiteSource
             $rows = $this->db->query('SELECT p.id, ' . ($of === 'draft' ? 'p.draft_source' : 'v.source') . ' AS source, v.id IS NOT NULL AS live FROM pages p LEFT JOIN versions v ON v.page = p.id AND v.id = p.published
                 WHERE p.id NOT IN (SELECT id FROM deleted_pages)')->fetchAll(PDO::FETCH_ASSOC);
             $meta = [];
-            foreach ($this->db->query('SELECT id, title, date, description, path, featured FROM page_meta')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            foreach ($this->db->query('SELECT id, title, date, description, path, featured, seo_title, noindex FROM page_meta')->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $meta[(string) $r['id']] = $r;
             }
             // The names of the parts people made and of their slots (nocode-plugins.md §2.6), when there are any.
@@ -521,6 +532,16 @@ final class SiteSource
             } elseif (isset($partMeta[$id])) {
                 // A part people made: its name to show and its slots' (site-export.md §2.1, nocode-plugins.md §2.6).
                 $item += $partMeta[$id];
+            }
+            // A page's or a post's title for search results and "not shown in search engines", when set
+            // (wp-import.md §12.9; site-export.md §2.1).
+            if ($m !== null && in_array($kind['kind'], ['page', 'other', 'post'], true) && $id !== Site::NOT_FOUND) {
+                if ((string) ($m['seo_title'] ?? '') !== '') {
+                    $item['seoTitle'] = (string) $m['seo_title'];
+                }
+                if ((int) ($m['noindex'] ?? 0) === 1) {
+                    $item['noindex'] = true;
+                }
             }
             $item['published'] = $source['live'];
             $files[] = ['file' => $file, 'bytes' => $bytes, 'item' => $item];
@@ -877,7 +898,7 @@ final class SiteSource
                 $deleted[(string) $id] = true;
             }
             $meta = [];
-            foreach ($this->db->query('SELECT id, title, date, description, path, featured FROM page_meta')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            foreach ($this->db->query('SELECT id, title, date, description, path, featured, seo_title, noindex FROM page_meta')->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $meta[(string) $r['id']] = $r;
                 // A post's featured picture (blog.md §15) is its use too, as Media::uses counts it.
                 if (preg_match(self::FEATURED, (string) $r['featured']) === 1) {
@@ -1021,7 +1042,9 @@ final class SiteSource
 
     /**
      * The titles and such the manifest says that the server does not (site-export.md §4.4): never put
-     * back, said so. Only what the manifest gives as a string is looked at.
+     * back, said so. Only what the manifest gives as a string is looked at; but a title for search
+     * results and noindex (wp-import.md §12.9), written only when set, are none when it leaves them out
+     * (a zip made before them says the site's differ, when the site has them).
      */
     private function metaNote(array $item, string $id, string $kind, array $server): array
     {
@@ -1035,6 +1058,14 @@ final class SiteSource
             if (is_string($item[$key] ?? null) && ($m[$key] ?? null) !== null && $item[$key] !== (string) $m[$key] && !($key === 'path' && (string) $m[$key] === '')) {
                 $differ[] = $key;
             }
+        }
+        // A title for search results and "not shown in search engines" (wp-import.md §12.9): written only
+        // when set, so one the manifest leaves out is none.
+        if ((is_string($item['seoTitle'] ?? null) ? $item['seoTitle'] : '') !== (string) ($m['seo_title'] ?? '')) {
+            $differ[] = 'seoTitle';
+        }
+        if (($item['noindex'] ?? false) !== ((int) ($m['noindex'] ?? 0) === 1)) {
+            $differ[] = 'noindex';
         }
         return $differ === [] ? [] : ['meta' => $differ];
     }

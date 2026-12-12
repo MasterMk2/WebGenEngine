@@ -44,8 +44,21 @@ final class Schema
         'session_info' => [
             "CREATE TABLE IF NOT EXISTS session_info ( token_hash TEXT PRIMARY KEY, agent TEXT NOT NULL DEFAULT '', second INTEGER NOT NULL DEFAULT 0, confirmed_at INTEGER )",
         ],
+        'external_accounts' => [
+            "CREATE TABLE IF NOT EXISTS external_accounts ( issuer TEXT NOT NULL, subject TEXT NOT NULL, user TEXT NOT NULL UNIQUE REFERENCES users(name) ON DELETE CASCADE, display TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, seen_at INTEGER NOT NULL, PRIMARY KEY (issuer, subject) )",
+        ],
         'operator_files' => [
             'CREATE TABLE IF NOT EXISTS operator_files ( name TEXT PRIMARY KEY, stamp TEXT NOT NULL, at INTEGER NOT NULL )',
+        ],
+        // ExternalLogin.php
+        'external_flows' => [
+            "CREATE TABLE IF NOT EXISTS external_flows ( state_hash TEXT PRIMARY KEY, binding_hash TEXT NOT NULL, nonce TEXT NOT NULL, verifier TEXT NOT NULL, purpose TEXT NOT NULL CHECK (purpose IN ('login', 'reauth')), session_hash TEXT, origin TEXT NOT NULL, base TEXT NOT NULL, next TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', device TEXT, created_at INTEGER NOT NULL )",
+            'CREATE INDEX IF NOT EXISTS external_flows_created ON external_flows (created_at)',
+        ],
+        'external_begins' => [
+            'CREATE TABLE IF NOT EXISTS external_begins ( id INTEGER PRIMARY KEY, source TEXT NOT NULL, at INTEGER NOT NULL )',
+            'CREATE INDEX IF NOT EXISTS external_begins_source ON external_begins (source, at)',
+            'CREATE INDEX IF NOT EXISTS external_begins_at ON external_begins (at)',
         ],
         // Api.php
         'page_lang' => [
@@ -59,6 +72,9 @@ final class Schema
         ],
         'part_used_slots' => [
             'CREATE TABLE IF NOT EXISTS part_used_slots ( id TEXT NOT NULL, slot TEXT NOT NULL, used_at INTEGER NOT NULL, PRIMARY KEY (id, slot) )',
+        ],
+        'raw_html' => [
+            'CREATE TABLE IF NOT EXISTS raw_html ( page TEXT NOT NULL, hash TEXT NOT NULL, content TEXT NOT NULL, actor TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (page, hash) )',
         ],
         'page_layout' => [
             'CREATE TABLE IF NOT EXISTS page_layout ( id TEXT PRIMARY KEY REFERENCES pages(id), layout TEXT NOT NULL )',
@@ -127,6 +143,11 @@ final class Schema
         'moved_pages' => [
             'CREATE TABLE IF NOT EXISTS moved_pages ( path TEXT PRIMARY KEY, archive_path TEXT NOT NULL, switch_n INTEGER NOT NULL, sha256 TEXT NOT NULL )',
         ],
+        // Standalone.php
+        'page_presence' => [
+            'CREATE TABLE IF NOT EXISTS page_presence ( id TEXT PRIMARY KEY, page TEXT NOT NULL, session TEXT NOT NULL, user TEXT NOT NULL, seen_at INTEGER NOT NULL )',
+            'CREATE INDEX IF NOT EXISTS page_presence_page ON page_presence (page, seen_at)',
+        ],
         // Notices.php
         'login_devices' => [
             'CREATE TABLE IF NOT EXISTS login_devices ( token_hash TEXT NOT NULL, user TEXT NOT NULL, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL, kind TEXT NOT NULL, session TEXT, PRIMARY KEY (token_hash, user) )',
@@ -153,6 +174,8 @@ final class Schema
             "ALTER TABLE page_meta ADD COLUMN description TEXT NOT NULL DEFAULT ''",
             'ALTER TABLE page_meta ADD COLUMN path TEXT',
             "ALTER TABLE page_meta ADD COLUMN featured TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE page_meta ADD COLUMN seo_title TEXT NOT NULL DEFAULT ''",
+            'ALTER TABLE page_meta ADD COLUMN noindex INTEGER NOT NULL DEFAULT 0',
         ],
         'site_files' => [
             'CREATE TABLE IF NOT EXISTS site_files ( path TEXT PRIMARY KEY, page TEXT NOT NULL )',
@@ -177,13 +200,17 @@ final class Schema
         ],
         // Plugins.php
         'plugin_state' => [
-            'CREATE TABLE IF NOT EXISTS plugin_state ( id TEXT PRIMARY KEY, permissions TEXT NOT NULL, approved_at INTEGER NOT NULL )',
+            'CREATE TABLE IF NOT EXISTS plugin_state ( id TEXT PRIMARY KEY, permissions TEXT NOT NULL, approved_at INTEGER NOT NULL, scripts INTEGER )',
+            'ALTER TABLE plugin_state ADD COLUMN scripts INTEGER',
         ],
         'plugin_rule_offs' => [
             'CREATE TABLE IF NOT EXISTS plugin_rule_offs ( plugin TEXT NOT NULL, rule TEXT NOT NULL, off_at INTEGER NOT NULL, PRIMARY KEY (plugin, rule) )',
         ],
         'plugin_exports' => [
             'CREATE TABLE IF NOT EXISTS plugin_exports ( kind TEXT NOT NULL, name TEXT NOT NULL, sha256 TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (kind, name, sha256) )',
+        ],
+        'plugin_styles' => [
+            'CREATE TABLE IF NOT EXISTS plugin_styles ( hash TEXT PRIMARY KEY, result TEXT NOT NULL, at INTEGER NOT NULL )',
         ],
         // PrivateView.php
         'view_tickets' => [

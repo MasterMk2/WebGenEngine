@@ -25,7 +25,7 @@ import {
 import { refusalWords, sizeLabel } from './import-core.mjs';
 import { base64Of } from './media.mjs';
 import { call, offerSignIn, signedOut } from './session.mjs';
-import { themeFields, themeGroups } from './theme-core.mjs';
+import { keyWords, themeFields, themeGroups } from './theme-core.mjs';
 
 const $ = (id) => document.getElementById(id);
 const fetchText = (p) => fetch(p, { cache: 'no-store' }).then((r) => {
@@ -259,7 +259,7 @@ function contentNodes() {
 function fieldWordsOf() {
   const fields = themeFields(themeGroups(cur.assets.schema));
   return (key) => {
-    const w = fields.find((f) => f.key === key)?.label ?? key;
+    const w = keyWords(fields, key);
     return key.startsWith('space.') ? `余白「${w}」` : w;
   };
 }

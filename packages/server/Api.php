@@ -12,6 +12,7 @@ namespace WebGenEngine\Server;
 use PDO;
 use WebGenEngine\Source\Document;
 use WebGenEngine\Source\EditError;
+use WebGenEngine\Source\HtmlSanitizer;
 use WebGenEngine\Source\Node;
 use WebGenEngine\Source\PartError;
 use WebGenEngine\Source\Parts;
@@ -34,6 +35,12 @@ final class Api
     /** An image's or a PDF's bytes at most; the editor makes photos smaller before it sends them.
      *  As base64 in JSON this is about 3.4 MB, so it passes a relay in front that allows 4 MB. */
     public const MAX_IMAGE = 2_500_000;
+    /**
+     * The most pixels a picture sent may say it has (media.md §10.2 の 7): 40 million, about 160 MB once
+     * a browser that shows it opens it. What the editor sends is 4,000 px a side at most (16 million);
+     * only a GIF goes as it is.
+     */
+    public const MAX_PIXELS = 40_000_000;
 
     /** A site's map for search engines, at the site's root (site.md §4.1). */
     private const SITEMAP = 'sitemap.xml';
@@ -206,6 +213,12 @@ final class Api
          * ping into the server's error (operations.md §3.2). Null: done before the answer, as before.
          */
         private readonly ?Outbox $outbox = null,
+        /**
+         * Raw HTML of admins (rendering.md §7.23): the operator allowed it, where the site is apart from
+         * the editor's origin (the entry says so). With a site of pages only; false: every Html is
+         * sanitized, as before.
+         */
+        private readonly bool $rawHtml = false,
     ) {
         // A translation's language, its original and the original's version it was last published
         // from (i18n.md §2). Made only for a site with languages, so other databases stay as they were.
@@ -500,6 +513,227 @@ final class Api
     private function isUserPart(string $pageId): bool
     {
         return $this->takesParts() && Site::isUserPart($pageId);
+    }
+
+    // ------------------------------------------------------------ raw HTML of admins (rendering.md §7.23)
+
+    /** Why an Html's content is not trusted, by rawProblem()'s code, in the admin's words. */
+    private const RAW_PROBLEMS = [
+        'tag' => 'タグや属性の途中で終わっています。タグを閉じてください',
+        'comment' => 'コメント（<!-- -->）が閉じていません',
+        'raw-text' => 'script・style・iframe・textarea などが閉じていません。閉じタグを書いてください',
+        'script-comment' => 'script の中に <!-- があります。取り除いてください',
+        'plaintext' => 'plaintext は使えません',
+        'foreign' => 'svg と math は使えません。画像として置いてください',
+        'select' => 'select は使えません',
+        'template' => 'template は使えません',
+        'noscript' => 'noscript の中のタグが閉じていません（スクリプトを無効にしたブラウザは、中をタグとして読みます）',
+    ];
+
+    /** raw_html made in this request (rawHtmlTable), once. */
+    private bool $rawTableMade = false;
+
+    /** Whether raw_html is there, looked at once (rawKept, while raw HTML is off): null before. */
+    private ?bool $rawTableThere = null;
+
+    /** Raw HTML is on: the operator allowed it (rawHtml), and there is a site of pages. */
+    private function rawHtmlOn(): bool
+    {
+        return $this->rawHtml && $this->site !== null;
+    }
+
+    /** Whether a page's Html may go out as written: a page or a post of the site, never a part, a layout, a header or footer. */
+    private function rawHtmlFor(string $pageId): bool
+    {
+        return $this->rawHtmlOn() && !$this->isPart($pageId);
+    }
+
+    private function rawHtmlTable(): void
+    {
+        if ($this->rawTableMade) {
+            return;
+        }
+        $this->rawTableMade = true;
+        $this->db->exec('CREATE TABLE IF NOT EXISTS raw_html (
+            page TEXT NOT NULL,
+            hash TEXT NOT NULL,
+            content TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            at INTEGER NOT NULL,
+            PRIMARY KEY (page, hash)
+        )');
+    }
+
+    /**
+     * The contents an admin trusted for $pageId (oldest first) that go out as written now: none while the
+     * operator has raw HTML off, or for a part. The trusts are let go as the page changes either way.
+     *
+     * @return list<string>
+     */
+    private function rawTrusted(string $pageId): array
+    {
+        $kept = $this->rawKept($pageId);
+        return $this->rawHtmlFor($pageId) ? $kept : [];
+    }
+
+    /**
+     * The trusts kept for $pageId (oldest first): each a row whose content is its hash's, and in the page's
+     * draft or its published version; the others taken away. Whether the operator has raw HTML on or not
+     * (the review of #277, low 1): a content an admin changed and published while it was off must not come
+     * back as written when it is on again. Nothing is made where the table never was.
+     *
+     * @return list<string>
+     */
+    private function rawKept(string $pageId): array
+    {
+        if (!$this->rawTableMade) {
+            if (!$this->rawHtmlFor($pageId)) {
+                $this->rawTableThere ??= $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'raw_html'")->fetchColumn() !== false;
+                if (!$this->rawTableThere) {
+                    return [];
+                }
+            }
+            $this->rawHtmlTable();
+        }
+        $q = $this->db->prepare('SELECT hash, content FROM raw_html WHERE page = ? ORDER BY at, hash');
+        $q->execute([$pageId]);
+        $rows = $q->fetchAll(PDO::FETCH_ASSOC);
+        if ($rows === []) {
+            return [];
+        }
+        // A trust lasts while its content is in the page's draft or its published version: one an admin
+        // changed or took out, once that is saved and published, is let go, and never comes back by a
+        // writer putting the old content back (the advisor's review of D13).
+        $q = $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?');
+        $q->execute([$pageId]);
+        $sources = [(string) $q->fetchColumn(), (string) (new PageStore($this->db, $pageId, $this->now))->publishedSource()];
+        $present = [];
+        foreach ($sources as $source) {
+            try {
+                $present = array_merge($present, $source === '' ? [] : self::rawContents($this->format->parse($source)));
+            } catch (SourceError) {
+                // A source not read keeps what it had (taken out only when it is read and has it not).
+                return array_values(array_map(static fn (array $r): string => (string) $r['content'], $rows));
+            }
+        }
+        $out = [];
+        $gone = [];
+        foreach ($rows as $row) {
+            $content = is_string($row['content']) ? $row['content'] : '';
+            if (!hash_equals((string) $row['hash'], hash('sha256', $content)) || !in_array($content, $present, true)) {
+                $gone[] = (string) $row['hash'];
+                continue;
+            }
+            $out[] = $content;
+        }
+        foreach ($gone as $hash) {
+            $this->db->prepare('DELETE FROM raw_html WHERE page = ? AND hash = ?')->execute([$pageId, $hash]);
+        }
+        return $out;
+    }
+
+    /**
+     * What renderPage takes as trustRaw for a page (rendering.md §7.23.4): its trusted contents found in
+     * its own Html ($own, read before its layout and parts were put in), each only while no part or
+     * layout put in ($doc, the whole) has the same content: the parts' Html are never written as they are
+     * (§7.20), so neither is a page's own of the same content then.
+     *
+     * @param list<string> $own
+     * @return list<string>
+     */
+    private function rawFor(string $pageId, array $own, Node $doc): array
+    {
+        $trusted = $this->rawTrusted($pageId);
+        if ($trusted === []) {
+            return [];
+        }
+        $all = array_count_values(self::rawContents($doc));
+        $mine = array_count_values($own);
+        return array_values(array_filter($trusted, static fn (string $c): bool => isset($mine[$c]) && ($all[$c] ?? 0) === $mine[$c]));
+    }
+
+    /** How many Html of a page's version go out as written: their contents trusted, and closed. */
+    private function rawCountIn(string $pageId, int $versionId): int
+    {
+        $trusted = $this->rawTrusted($pageId);
+        if ($trusted === []) {
+            return 0;
+        }
+        $source = (new PageStore($this->db, $pageId, $this->now))->getVersion($versionId);
+        try {
+            $contents = $source === null ? [] : self::rawContents($this->format->parse($source));
+        } catch (SourceError) {
+            return 0;
+        }
+        return count(array_filter($contents, static fn (string $c): bool => in_array($c, $trusted, true) && HtmlSanitizer::rawProblem($c) === null));
+    }
+
+    /** The contents of the Html blocks of $node and below. @return list<string> */
+    private static function rawContents(Node $node): array
+    {
+        $out = $node->raw !== null && $node->type !== 'comment' ? [$node->raw] : [];
+        foreach ($node->children ?? [] as $child) {
+            array_push($out, ...self::rawContents($child));
+        }
+        return $out;
+    }
+
+    /**
+     * POST /api/pages/{id}/raw-html {content, trust}: an admin (Standalone's ROUTES) trusts an Html's
+     * content of the page to go out as written, or takes that back. Trusted: one in the draft as an Html's
+     * content, and that ends closed (HtmlSanitizer::rawProblem). Taken back: the published page is written
+     * again at once, so that it is not on the site until the next publish.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private function rawHtmlChange(PageStore $store, string $pageId, array $input, array $headers): array
+    {
+        $content = $input['content'] ?? null;
+        $trust = $input['trust'] ?? null;
+        if (!is_string($content) || $content === '' || strlen($content) > self::MAX_SOURCE || !is_bool($trust)) {
+            return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
+        }
+        $this->rawHtmlTable();
+        $hash = hash('sha256', $content);
+        if (!$trust) {
+            $q = $this->db->prepare('DELETE FROM raw_html WHERE page = ? AND hash = ?');
+            $q->execute([$pageId, $hash]);
+            $rewritten = false;
+            if ($q->rowCount() > 0 && ($published = $store->publishedSource()) !== null) {
+                $this->writeSite($pageId, $published);
+                $rewritten = true;
+            }
+            return self::reply(200, ['ok' => true, 'trusted' => $this->rawTrusted($pageId), 'rewritten' => $rewritten]);
+        }
+        $q = $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?');
+        $q->execute([$pageId]);
+        $draft = $q->fetchColumn();
+        try {
+            $inDraft = is_string($draft) && in_array($content, self::rawContents($this->format->parse($draft)), true);
+        } catch (SourceError) {
+            $inDraft = false;
+        }
+        if (!$inDraft) {
+            return self::reply(409, ['ok' => false, 'reason' => 'raw-html-not-in-draft', 'message' => 'この HTML は、保存された下書きにありません。保存してから、もう一度押してください。']);
+        }
+        if (($problem = HtmlSanitizer::rawProblem($content)) !== null) {
+            return self::reply(422, ['ok' => false, 'reason' => 'raw-html-open', 'problem' => $problem, 'message' => self::RAW_PROBLEMS[$problem] ?? $problem]);
+        }
+        $this->db->prepare('INSERT OR REPLACE INTO raw_html (page, hash, content, actor, at) VALUES (?, ?, ?, ?, ?)')
+            ->execute([$pageId, $hash, $content, self::actorOf($headers), $this->now !== null ? ($this->now)() : (int) floor(microtime(true) * 1000)]);
+        // The published version has it too: written again now, so that what the site shows follows the
+        // trust at once, as it does when one is taken back (not at whatever writing comes next).
+        $rewritten = false;
+        $published = $store->publishedSource();
+        try {
+            if ($published !== null && in_array($content, self::rawContents($this->format->parse($published)), true)) {
+                $this->writeSite($pageId, $published);
+                $rewritten = true;
+            }
+        } catch (SourceError) {
+            // Not read: left as it is, as any writing of it would.
+        }
+        return self::reply(200, ['ok' => true, 'trusted' => $this->rawTrusted($pageId), 'rewritten' => $rewritten]);
     }
 
     private function parts(): Parts
@@ -1960,7 +2194,13 @@ final class Api
                     error_log('wge: the picture ' . $name . ' of the plugin ' . $part['plugin'] . ' is not there as it was checked; not put in media/');
                     continue;
                 }
-                $this->saveMedia(['data' => base64_encode((string) $bytes), 'kind' => str_ends_with($name, '.pdf') ? 'document' : 'image']);
+                // Held to what mediaProblem held it to, so only the folder (full, say) is left to refuse
+                // it: said in the log and in what --rebuild says it could not write (the review of #260, low 2).
+                [$status] = $this->saveMedia(['data' => base64_encode((string) $bytes), 'kind' => str_ends_with($name, '.pdf') ? 'document' : 'image']);
+                if ($status !== 200) {
+                    error_log('wge: the picture ' . $name . ' of the plugin ' . $part['plugin'] . ' could not be put in media/ (' . $status . ')');
+                    $this->notWritten[] = 'media/' . $name;
+                }
             }
         }
     }
@@ -2021,16 +2261,23 @@ final class Api
 
     /**
      * What a page loads of the plugins' scripts (rendering.md §7.9): those for pages with a list of
-     * data, when it has one, and those for pages with a menu that folds (Nav narrow="menu", plugins.md
-     * §8.4), when it or its header or footer has one. Nothing ([]) otherwise, so a page is as before.
+     * data, when it has one, those for pages with a menu that folds (Nav narrow="menu", plugins.md
+     * §8.4), when it or its header or footer has one, and those for all pages (§8.6: every page this
+     * asks for). Nothing ([]) otherwise, so a page is as before. Plugins::MAX_PAGE_SCRIPTS at most (the
+     * renderer takes no more): Plugins::resolve() keeps the scripts of the plugins on within it (one past
+     * it waits, plugins.md §8.6.1 の 5), so the cut below is a guard only, logged if ever reached.
      */
     private function pageScripts(Document $doc, int|string $depth, ?Document ...$parts): array
     {
         $menu = self::has($doc, self::isMenu(...)) || array_filter($parts, static fn (?Document $p): bool => $p !== null && self::has($p, self::isMenu(...))) !== [];
         $collection = self::hasCollection($doc);
-        $files = array_values(array_filter($this->scriptFiles(), static fn (array $f): bool => ($f['on'] === 'collection' && $collection) || ($f['on'] === 'nav' && $menu)));
+        $files = array_values(array_filter($this->scriptFiles(), static fn (array $f): bool => ($f['on'] === 'collection' && $collection) || ($f['on'] === 'nav' && $menu) || $f['on'] === 'all'));
         if ($files === []) {
             return [];
+        }
+        if (count($files) > Plugins::MAX_PAGE_SCRIPTS) {
+            error_log('wge: a page loads ' . Plugins::MAX_PAGE_SCRIPTS . ' of the plugins\' scripts at most; left out: ' . implode(', ', array_column(array_slice($files, Plugins::MAX_PAGE_SCRIPTS), 'path')));
+            $files = array_slice($files, 0, Plugins::MAX_PAGE_SCRIPTS);
         }
         $this->copyScripts();
         $up = Site::up($depth);
@@ -2484,7 +2731,11 @@ final class Api
             return self::reply(200, ['ok' => true] + ($this->siteUrl !== null ? ['siteUrl' => $this->siteUrl] : []) + ($this->blog !== null ? ['blog' => true, 'blogTitle' => $this->blog->title()] : [])
                 + ($this->site !== null ? ['site' => true, 'siteName' => $this->site->name()] : []) + ($this->hasParts() ? ['parts' => true] : [])
                 + ($this->hasData() ? ['types' => $this->data->forEditor()] : []) + ($this->hasPlugins() ? ['plugins' => true] : [])
-                + ($this->langs() !== null ? ['langs' => $this->langs()] : []) + ($this->edition !== null ? ['edition' => $this->edition] : []));
+                + ($this->langs() !== null ? ['langs' => $this->langs()] : []) + ($this->edition !== null ? ['edition' => $this->edition] : [])
+                // The site's time zone, for the editor's "today" (a new post's date; site-settings.md §12).
+                + ($this->schedules !== null ? ['timeZone' => $this->schedules->timeZone()] : [])
+                // Raw HTML of admins, where the operator allowed it (rendering.md §7.23).
+                + ($this->rawHtmlOn() ? ['rawHtml' => true] : []));
         }
         // The plugins and turning them on and off (plugins.md §3). Without a plugins folder, these are not here.
         if ($this->hasPlugins() && preg_match('#^/api/plugins(?:/(' . Plugins::ID . ')/(enable|disable))?$#D', $path, $m) === 1) {
@@ -2519,6 +2770,9 @@ final class Api
             // The parts of the plugins that are on, once there is one (nocode-plugins.md §4.5).
             $pluginParts = $this->listPluginParts();
             $entries += $pluginParts === [] ? [] : ['pluginParts' => $pluginParts];
+            // The styles of the plugins that are on, as style.css ends with them, for the preview (plugins.md §12.3).
+            $pluginStyles = $this->hasPlugins() ? $this->plugins->styles() : [];
+            $entries += $pluginStyles === [] ? [] : ['pluginStyles' => $pluginStyles];
             // The layouts, apart from both, once there is one (classic-theme-import.md §3.7.5).
             $layouts = $this->takesParts() ? $this->listLayouts() : [];
             $entries += $layouts === [] ? [] : ['layouts' => $layouts];
@@ -2540,7 +2794,10 @@ final class Api
         }
         // Requests to publish and their answers, the latest of each page (review.md §3).
         if ($method === 'GET' && $path === '/api/reviews') {
-            return self::reply(200, ['ok' => true, 'reviews' => (new Reviews($this->db, $this->now))->list(self::actorOf($headers))]);
+            // Each with how many Html of the version asked for go out as written (rendering.md §7.23.5).
+            $reviews = array_map(fn (array $r): array => $r + (($n = $this->rawCountIn((string) $r['page'], (int) $r['version'])) > 0 ? ['rawHtml' => $n] : []),
+                (new Reviews($this->db, $this->now))->list(self::actorOf($headers)));
+            return self::reply(200, ['ok' => true, 'reviews' => $reviews]);
         }
         if ($path === '/api/media') {
             // The uploaded files, newest first, with where each is used (media.md §3).
@@ -2615,6 +2872,10 @@ final class Api
             if ($action === 'impact' && $versionId === null && $this->isUserPart($pageId)) {
                 return $this->partImpact($pageId);
             }
+            // The contents of its Html an admin trusted to go out as written (rendering.md §7.23).
+            if ($action === 'raw-html' && $versionId === null && $entry === null && $this->rawHtmlFor($pageId)) {
+                return self::reply(200, ['ok' => true, 'trusted' => $this->rawTrusted($pageId)]);
+            }
             return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
         }
         if ($method !== 'POST' || $versionId !== null) {
@@ -2642,6 +2903,12 @@ final class Api
             case 'withdraw':
             case 'reject':
                 return $this->review($action, $store, $pageId, $entry, $input, $headers);
+            // An admin trusts an Html's content to go out as written, or takes that back (rendering.md §7.23).
+            case 'raw-html':
+                if ($entry === null && $this->rawHtmlFor($pageId)) {
+                    return $this->rawHtmlChange($store, $pageId, $input, $headers);
+                }
+                break;
             case 'load':
                 $source = $input['initialSource'] ?? null;
                 if ($entry !== null) {
@@ -2760,8 +3027,8 @@ final class Api
                 if (($problem = $this->checkPathFree($pageId, $path)) !== null) {
                     return $problem;
                 }
-                // Without "description" (or a site's "path", or "featured"), the one kept stays.
-                $this->setMeta($pageId, $input['title'], $input['date'] ?? '', $input['description'] ?? null, $path, $input['featured'] ?? null);
+                // Without "description" (or a site's "path", "featured", "seoTitle", "noindex"), the one kept stays.
+                $this->setMeta($pageId, $input['title'], $input['date'] ?? '', $input['description'] ?? null, $path, $input['featured'] ?? null, $input['seoTitle'] ?? null, $input['noindex'] ?? null);
                 if (is_string($layout)) {
                     $this->setLayout($pageId, $layout);
                 }
@@ -3333,7 +3600,8 @@ final class Api
         }
         try {
             $taken = $this->backups->take('manual');
-            $this->backups->prune();
+            // Never the one just taken, answered 200 (operations.md §3.2.1: after a clock ahead, it may be listed as the oldest).
+            $this->backups->prune($taken['id']);
             return self::reply(200, ['ok' => true, 'backup' => $taken]);
         } catch (\Throwable $e) {
             error_log('wge: taking a backup: ' . $e->getMessage());
@@ -3888,7 +4156,58 @@ final class Api
         if (array_key_exists('featured', $meta) && $meta['featured'] !== '' && (!is_string($meta['featured']) || $this->featuredFile($meta['featured']) === null)) {
             return self::reply(422, ['ok' => false, 'reason' => 'invalid-featured']);
         }
+        // An optional title for search results and "not shown in search engines" (wp-import.md §12.9):
+        // the title one line of 120 characters at most, "" for none; noindex true or false.
+        if (array_key_exists('seoTitle', $meta) && !self::seoTitleOk($meta['seoTitle'])) {
+            return self::reply(422, ['ok' => false, 'reason' => 'invalid-seo-title']);
+        }
+        if (array_key_exists('noindex', $meta) && !is_bool($meta['noindex'])) {
+            return self::reply(422, ['ok' => false, 'reason' => 'invalid-noindex']);
+        }
         return null;
+    }
+
+    /**
+     * A title for search results as the page keeps it (wp-import.md §12.9): a string of UTF-8, one line
+     * (no control character), 120 characters at most once trimmed, and none of the characters that turn
+     * the writing's direction (U+202A–202E, U+2066–2069: in a tab and a search result they can make the
+     * words read in another order, as the import takes them off, §12.8).
+     */
+    private static function seoTitleOk(mixed $title): bool
+    {
+        return is_string($title) && mb_check_encoding($title, 'UTF-8') && mb_strlen(trim($title)) <= self::MAX_TITLE
+            && preg_match('/[\x00-\x1f\x7f]/', $title) !== 1 && preg_match('/[\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', $title) !== 1;
+    }
+
+    /**
+     * A page's title for search results ('' for none) and whether it is kept out of them (wp-import.md
+     * §12.9); none for a page with no names of its own.
+     *
+     * @return array{0: string, 1: bool}
+     */
+    private function seoOf(string $pageId): array
+    {
+        $q = $this->db->prepare('SELECT seo_title, noindex FROM page_meta WHERE id = ?');
+        $q->execute([$pageId]);
+        $row = $q->fetch(PDO::FETCH_NUM);
+        return $row === false ? ['', false] : [(string) $row[0], (int) $row[1] === 1];
+    }
+
+    /**
+     * $head with the page's own title for search results in <title> (head.documentTitle: as it is, the
+     * site's name not added, og:title still the page's title) and, when it is kept out of the search
+     * results, robots "noindex-follow" (a page not for search engines at all keeps "noindex").
+     */
+    private function seoHead(string $pageId, array $head): array
+    {
+        [$title, $noindex] = $this->seoOf($pageId);
+        if ($title !== '') {
+            $head['documentTitle'] = $title;
+        }
+        if ($noindex && !isset($head['robots'])) {
+            $head['robots'] = 'noindex-follow';
+        }
+        return $head;
     }
 
     /** $name when it is a picture uploaded to media/ (a plain file, the folder no link), else null. */
@@ -3908,23 +4227,24 @@ final class Api
     }
 
     /**
-     * A blog post's picture as its own pictures are written in it, two folders down in a site's blog
-     * (relinked, blog/<id>/) and one alone (<id>/): its featured one (blog.md §15), else its first one
-     * in $doc. The sharing picture, the contents page and the lists take it as they took the first.
+     * A blog post's picture for sharing (og:image, structured data) as its own pictures are written in
+     * it, two folders down in a site's blog (relinked, blog/<id>/) and one alone (<id>/): its featured
+     * one (blog.md §15), else its first one in $doc; with $share, a WebP passed over for the next
+     * (media.md §10.2 の 3). The contents page and the lists take theirs as before (contentsImage).
      */
-    private function postImage(string $pageId, ?Node $doc, int $depth): ?string
+    private function postImage(string $pageId, ?Node $doc, int $depth, bool $share = true): ?string
     {
         $featured = $this->featuredOf($pageId);
-        if ($featured !== null) {
+        if ($featured !== null && !($share && self::isWebp($featured))) {
             return $depth === 1 ? '../media/' . $featured : Site::relative('../media/' . $featured, Site::up($depth));
         }
-        return $doc === null ? null : self::firstImage($doc);
+        return $doc === null ? null : self::firstImage($doc, $share);
     }
 
     /** @return array{title: string, date: string, description: string, path?: string}|null a site's page has its path too */
     private function metaOf(string $pageId): ?array
     {
-        $q = $this->db->prepare('SELECT title, date, description, featured FROM page_meta WHERE id = ?');
+        $q = $this->db->prepare('SELECT title, date, description, featured, seo_title, noindex FROM page_meta WHERE id = ?');
         $q->execute([$pageId]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
         if ($row === false) {
@@ -3934,6 +4254,13 @@ final class Api
         // A post's featured picture, as its name, only when one is set (blog.md §15).
         if ((string) $row['featured'] !== '' && $this->isBlogPost($pageId)) {
             $meta['featured'] = (string) $row['featured'];
+        }
+        // Its title for search results and "not shown in search engines", only when set (wp-import.md §12.9).
+        if ((string) $row['seo_title'] !== '') {
+            $meta['seoTitle'] = (string) $row['seo_title'];
+        }
+        if ((int) $row['noindex'] === 1) {
+            $meta['noindex'] = true;
         }
         // A page written without a layout says so; one written with the layout of its kind, nothing (as before).
         if ($this->site !== null && $this->layoutOff($pageId)) {
@@ -3949,13 +4276,17 @@ final class Api
         return $meta + ['path' => $this->pathOf($pageId), 'livePath' => $this->livePath($pageId)] + ($this->withBlog() ? ['kind' => 'page'] : []) + $this->langFields($pageId);
     }
 
-    // A null description (or path, or featured picture) keeps the one stored (or none, for a new row).
-    private function setMeta(string $pageId, string $title, string $date, ?string $description, ?string $path = null, ?string $featured = null): void
+    // A null description (or path, featured picture, title for search results, noindex) keeps the one
+    // stored (or none, for a new row).
+    private function setMeta(string $pageId, string $title, string $date, ?string $description, ?string $path = null, ?string $featured = null, ?string $seoTitle = null, ?bool $noindex = null): void
     {
         $description = $description === null ? null : trim($description);
-        $this->db->prepare('INSERT INTO page_meta (id, title, date, description, path, featured) VALUES (?, ?, ?, COALESCE(?, \'\'), ?, COALESCE(?, \'\'))
-            ON CONFLICT(id) DO UPDATE SET title = excluded.title, date = excluded.date, description = COALESCE(?, page_meta.description), path = COALESCE(?, page_meta.path), featured = COALESCE(?, page_meta.featured)')
-            ->execute([$pageId, trim($title), $date, $description, $path, $featured, $description, $path, $featured]);
+        $seoTitle = $seoTitle === null ? null : trim($seoTitle);
+        $noindex = $noindex === null ? null : ($noindex ? 1 : 0);
+        $this->db->prepare('INSERT INTO page_meta (id, title, date, description, path, featured, seo_title, noindex) VALUES (?, ?, ?, COALESCE(?, \'\'), ?, COALESCE(?, \'\'), COALESCE(?, \'\'), COALESCE(?, 0))
+            ON CONFLICT(id) DO UPDATE SET title = excluded.title, date = excluded.date, description = COALESCE(?, page_meta.description), path = COALESCE(?, page_meta.path), featured = COALESCE(?, page_meta.featured),
+            seo_title = COALESCE(?, page_meta.seo_title), noindex = COALESCE(?, page_meta.noindex)')
+            ->execute([$pageId, trim($title), $date, $description, $path, $featured, $seoTitle, $noindex, $description, $path, $featured, $seoTitle, $noindex]);
     }
 
     // ------------------------------------------------------------ a site with a blog (site.md §9)
@@ -4624,11 +4955,11 @@ final class Api
     /**
      * The pages, newest date first (pages without a date last, by id).
      *
-     * @return list<array{id: string, title: string, date: string|null, description: string, published: bool, savedAt: int|null}>
+     * @return list<array{id: string, title: string, date: string|null, description: string, published: bool, savedAt: int|null, seoTitle?: string, noindex?: true}>
      */
     private function listPages(bool $publishedOnly, ?string $kind = null): array
     {
-        $rows = $this->db->query('SELECT p.id, p.published, p.draft_saved_at, m.title, m.date, m.description FROM pages p LEFT JOIN page_meta m ON m.id = p.id
+        $rows = $this->db->query('SELECT p.id, p.published, p.draft_saved_at, m.title, m.date, m.description, m.seo_title, m.noindex FROM pages p LEFT JOIN page_meta m ON m.id = p.id
             WHERE p.id NOT IN (SELECT id FROM deleted_pages)')->fetchAll(PDO::FETCH_ASSOC);
         $pages = [];
         foreach ($rows as $r) {
@@ -4647,6 +4978,14 @@ final class Api
                 'published' => $r['published'] !== null,
                 'savedAt' => $r['draft_saved_at'] !== null ? (int) $r['draft_saved_at'] : null,
             ];
+            // Its title for search results and "not shown in search engines", only when set, as metaOf() says
+            // them (wp-import.md §12.9): the window that publishes a writer's request shows them (review.md §5).
+            if ((string) ($r['seo_title'] ?? '') !== '') {
+                $page['seoTitle'] = (string) $r['seo_title'];
+            }
+            if ((int) ($r['noindex'] ?? 0) === 1) {
+                $page['noindex'] = true;
+            }
             // A site's page: where it goes when next published, and where it is now (site.md §3).
             // A post's categories and tags, when it has any (taxonomy.md §4).
             if ($post) {
@@ -4768,6 +5107,12 @@ final class Api
         if ($ext === null) {
             return self::reply(415, ['ok' => false, 'reason' => $kind === 'image' ? 'not-image' : 'not-pdf']);
         }
+        // Its pixels as its head says them, never read (media.md §10.2 の 7): refused before it is written.
+        $problem = $ext === 'pdf' ? null : self::headProblem($bytes, $ext);
+        if ($problem !== null) {
+            return self::reply($problem === 'too-many-pixels' ? 413 : 415, ['ok' => false, 'reason' => $problem]);
+        }
+        $head = $ext === 'pdf' ? null : @getimagesizefromstring($bytes);
         $name = substr(hash('sha256', $bytes), 0, 16) . '.' . $ext;
         $file = $this->siteDir . '/media/' . $name;
         // Not written whole (the folder full, say): refused, as nothing could link to it.
@@ -4779,12 +5124,72 @@ final class Api
             return self::reply(200, ['ok' => true, 'src' => '../media/' . $name]);
         }
         // The size, so the page keeps room for the picture before it loads (rendering.md §8 → schema).
-        // Read from the header only; an image whose header cannot be read is kept without one.
-        $size = @getimagesizefromstring($bytes);
+        // Read from the header only (above); an image whose header cannot be read is kept without one.
+        $size = $head;
         $dims = is_array($size) && $size[0] >= 1 && $size[1] >= 1 && $size[0] <= 20000 && $size[1] <= 20000
             ? ['width' => (int) $size[0], 'height' => (int) $size[1]] : [];
         $this->media?->noteUpload($name, $given, $named, strlen($bytes), $dims['width'] ?? null, $dims['height'] ?? null);
         return self::reply(200, ['ok' => true, 'src' => '../media/' . $name] + $dims);
+    }
+
+    /**
+     * What is wrong with a picture of kind $ext (imageType's) by its head, never its pixels (media.md
+     * §10.2 の 7), or null: 'not-image' for a WebP whose head cannot be read (broken), 'too-many-pixels'
+     * when it says a side over 20,000 px or more than MAX_PIXELS. A PNG's size is taken only where its
+     * head is its IHDR chunk (getimagesize reads the same bytes either way; a PNG without one is kept
+     * without a size, as before). A GIF's first frame too, which may be larger than its screen and is
+     * drawn so by some browsers (the review of #260, low 1). Uploads (saveMedia) and a plugin's pictures
+     * (Plugins::mediaProblem) both hold to it.
+     */
+    public static function headProblem(string $bytes, string $ext): ?string
+    {
+        $head = @getimagesizefromstring($bytes);
+        if ($ext === 'webp' && (!is_array($head) || $head[0] < 1 || $head[1] < 1)) {
+            return 'not-image';
+        }
+        $sizes = is_array($head) && ($ext !== 'png' || substr($bytes, 12, 4) === 'IHDR') ? [[(int) $head[0], (int) $head[1]]] : [];
+        if ($ext === 'gif' && ($frame = self::gifFrame($bytes)) !== null) {
+            $sizes[] = $frame;
+        }
+        foreach ($sizes as [$w, $h]) {
+            if ($w > 20000 || $h > 20000 || $w * $h > self::MAX_PIXELS) {
+                return 'too-many-pixels';
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A GIF's first frame's width and height (its first image descriptor, 0x2C), after its screen's
+     * descriptor, its global colour table when it has one and the extensions before it (each read as
+     * its sub-blocks, never past the end); null when there is none to read.
+     *
+     * @return array{0: int, 1: int}|null
+     */
+    private static function gifFrame(string $bytes): ?array
+    {
+        $n = strlen($bytes);
+        if ($n < 13) {
+            return null;
+        }
+        $flags = ord($bytes[10]);
+        $at = 13 + (($flags & 0x80) !== 0 ? 3 * (2 << ($flags & 0x07)) : 0);
+        while ($at < $n) {
+            $block = ord($bytes[$at]);
+            if ($block === 0x2C) {
+                return $at + 9 <= $n ? [unpack('v', substr($bytes, $at + 5, 2))[1], unpack('v', substr($bytes, $at + 7, 2))[1]] : null;
+            }
+            if ($block !== 0x21 || $at + 2 > $n) {
+                return null;
+            }
+            // An extension: its label, then sub-blocks (a length, that many bytes) until one of 0.
+            $at += 2;
+            while ($at < $n && ($size = ord($bytes[$at])) !== 0) {
+                $at += 1 + $size;
+            }
+            $at++;
+        }
+        return null;
     }
 
     public static function imageType(string $bytes): ?string
@@ -4798,7 +5203,10 @@ final class Api
         if (str_starts_with($bytes, 'GIF87a') || str_starts_with($bytes, 'GIF89a')) {
             return 'gif';
         }
-        if (strlen($bytes) >= 12 && str_starts_with($bytes, 'RIFF') && substr($bytes, 8, 4) === 'WEBP') {
+        // A WebP only when whole (media.md §10.2 の 7): its RIFF length is the file's (shorter, cut short
+        // in sending; longer, something else after it), and its first chunk is a picture's or VP8X's.
+        if (strlen($bytes) >= 20 && str_starts_with($bytes, 'RIFF') && substr($bytes, 8, 4) === 'WEBP'
+            && unpack('V', substr($bytes, 4, 4))[1] === strlen($bytes) - 8 && in_array(substr($bytes, 12, 4), ['VP8 ', 'VP8L', 'VP8X'], true)) {
             return 'webp';
         }
         return null;
@@ -4854,7 +5262,8 @@ final class Api
             // A blog's post says so for search engines (rendering.md §5.1); a page that is no blog's, nothing.
             $data = $this->blog !== null && $pageId !== 'top' ? $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->siteUrl) : [];
             // A blog's post is titled with the blog's name too (rendering.md §5.2); a page that is no blog's, as before.
-            $head = Site::titledHead($this->robots($this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl) + $this->googleHead($depth, $pageId === 'top' && $this->blog === null) + $data), $title, $this->titleName());
+            // Its own title for search results and noindex over them, when set (wp-import.md §12.9).
+            $head = $this->seoHead($pageId, Site::titledHead($this->robots($this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl) + $this->googleHead($depth, $pageId === 'top' && $this->blog === null) + $data), $title, $this->titleName()));
             $html = $this->formsIn($this->renderer, $pageId)->renderPage($doc, $title, 'ja', $pageId === 'top' ? 'style.css' : '../style.css', false, $head, $this->blog !== null ? $this->partOf(Site::HEADER, $depth) : null, $this->blog !== null ? $this->partOf(Site::FOOTER, $depth) : null);
             // A post carries its date and the way back to the contents (blog.md §7), and its
             // categories and tags (taxonomy.md §5.2).
@@ -4894,6 +5303,8 @@ final class Api
         $title = $meta['title'] ?? $pageId;
         try {
             $doc = $this->format->parse($source);
+            // Its own Html, before its layout and parts are put in (rawFor, rendering.md §7.23.4).
+            $own = self::rawContents($doc);
             $this->site->relink($doc, 2);
             // In the posts' layout (classic-theme-import.md §3.7): its PostTitle, PostDate and the rest in
             // place of the blog's own frame. A post set to none, and every post while there is none, as before.
@@ -4917,9 +5328,11 @@ final class Api
             self::markCurrentIn('blog/' . $pageId . '/index.html', 2, $doc, $header, $footer);
             $renderer = $this->blogIn($this->formsIn($this->rendererAt(2), $pageId), 2, '../', ['post' => ['id' => $pageId, 'title' => $ownTitle ? null : $title, 'date' => (string) ($meta['date'] ?? '')]]);
             // Titled with the site's name, a post being written in the blog's language, the site's main
-            // one (rendering.md §5.2, §7.22.6).
-            $head = Site::titledHead($this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false) + $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->blogUrl())), $title, $this->titleName($this->blogLang()));
-            $html = $renderer->renderPage($doc, $title, $this->blogLang(), '../style.css', false, $head, $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
+            // one (rendering.md §5.2, §7.22.6); its own title for search results and noindex over them,
+            // when set (wp-import.md §12.9).
+            $head = $this->seoHead($pageId, Site::titledHead($this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false) + $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->blogUrl())), $title, $this->titleName($this->blogLang())));
+            // Its Html an admin trusted, as written (rendering.md §7.23); the rest sanitized.
+            $html = $renderer->renderPage($doc, $title, $this->blogLang(), '../style.css', $this->rawFor($pageId, $own, $doc), $head, $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
             if ($layout === null && is_string($meta['date'] ?? null) && $meta['date'] !== '') {
                 [$newer, $older] = $this->neighboursOf($pageId);
                 $html = $this->blogOut()->framePost($html, $meta['date'], $newer, $older, $this->frameTerms($pageId), $frameTitle);
@@ -5104,6 +5517,8 @@ final class Api
         $renderer = $this->blogIn($renderer, $depth, Site::up($depth) . 'blog/');
         try {
             $doc = $this->format->parse($source);
+            // Its own Html, before its layout and parts are put in (rawFor, rendering.md §7.23.4).
+            $own = self::rawContents($doc);
             // Addresses from the site's root and the editor's pictures, as seen from this page (site.md §3.1).
             $this->site->relink($doc, $depth);
             // The page in its layout (classic-theme-import.md §3.7.4), before the parts: a layout names them too.
@@ -5135,8 +5550,10 @@ final class Api
             // Titled with the site's name in the page's language; the top page and its translations
             // with the name alone (rendering.md §5.2).
             $top = $pageId === 'top' || ($lang !== null && ($this->translationOf($pageId)['of'] ?? null) === 'top');
-            $head = Site::titledHead($this->robots($head), $title, $this->site->nameIn($lang), $top);
-            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', Site::up($depth) . 'style.css', false, $head, $header, $footer, $this->pageScripts($doc, $depth, $header, $footer), $headerLang, $footerLang);
+            // Its own title for search results and noindex over them, when set (wp-import.md §12.9).
+            $head = $this->seoHead($pageId, Site::titledHead($this->robots($head), $title, $this->site->nameIn($lang), $top));
+            // Its Html an admin trusted, as written (rendering.md §7.23); the rest sanitized.
+            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', Site::up($depth) . 'style.css', $this->rawFor($pageId, $own, $doc), $head, $header, $footer, $this->pageScripts($doc, $depth, $header, $footer), $headerLang, $footerLang);
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             $this->notWritten[] = $pageId;
@@ -5194,12 +5611,14 @@ final class Api
         foreach ($this->db->query('SELECT p.id, v.at FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published')->fetchAll(PDO::FETCH_NUM) as [$id, $at]) {
             $published[(string) $id] = (int) $at;
         }
-        // Not the page for addresses not found (site.md §11).
+        // Not the page for addresses not found (site.md §11), nor a page or post kept out of the search
+        // results (wp-import.md §12.9).
+        $hidden = array_fill_keys(array_map('strval', $this->db->query('SELECT id FROM page_meta WHERE noindex = 1')->fetchAll(PDO::FETCH_COLUMN)), true);
         $q = $this->db->prepare("SELECT path, page FROM site_files WHERE page != '' AND page != ? ORDER BY path");
         $q->execute([Site::NOT_FOUND]);
         $owners = [];
         foreach ($q->fetchAll(PDO::FETCH_NUM) as [$path, $page]) {
-            if (str_ends_with((string) $path, '.html')) {
+            if (str_ends_with((string) $path, '.html') && !isset($hidden[(string) $page])) {
                 $owners[(string) $path] = (string) $page;
             }
         }
@@ -5212,7 +5631,9 @@ final class Api
         if ($this->withBlog() && is_file($this->blogDir() . '/index.html')) {
             $when['blog/index.html'] = null;
             foreach ($this->listPages(true, 'post') as $post) {
-                $when['blog/' . $post['id'] . '/index.html'] = $published[$post['id']] ?? null;
+                if (!isset($hidden[(string) $post['id']])) {
+                    $when['blog/' . $post['id'] . '/index.html'] = $published[$post['id']] ?? null;
+                }
             }
             // The pages of the categories, then the tags' (taxonomy.md §5.5): those written now.
             foreach ($this->termFiles('blog/') as $path) {
@@ -5255,8 +5676,12 @@ final class Api
         $url = rtrim($this->siteUrl, '/') . '/' . Site::addressOf($path);
         $head += ['url' => $url, 'type' => $this->site->typeOf($path), 'siteName' => $this->site->nameIn($lang)];
         // The page's own first picture is relative to it already (relink); the site's is from its root.
-        $src = self::firstImage($doc);
+        // Its own that is not a WebP, else the site's, else its own WebP (media.md §10.2 の 3).
+        $src = self::firstImage($doc, true);
         $image = $src === null ? $this->siteImageUrl() : self::resolveUrl($url, $src);
+        if ($image === null && ($src = self::firstImage($doc)) !== null) {
+            $image = self::resolveUrl($url, $src);
+        }
         if ($image !== null) {
             $head['image'] = $image;
         }
@@ -5305,7 +5730,11 @@ final class Api
             $head['siteName'] = $this->blog->title();
         }
         // A post's featured picture, else its first (blog.md §15): a site's posts are two folders down, relinked.
+        // One that is not a WebP, else the site's (postHead adds it), else its own WebP (media.md §10.2 の 3).
         $src = $this->postImage($pageId, $doc, $this->withBlog() ? 2 : 1);
+        if ($src === null && $this->siteImageUrl() === null) {
+            $src = $this->postImage($pageId, $doc, $this->withBlog() ? 2 : 1, false);
+        }
         $image = $src === null ? null : self::resolveUrl($url, $src);
         if ($image !== null) {
             $head['image'] = $image;
@@ -5340,17 +5769,25 @@ final class Api
         return preg_match('#^https?://[^\s"<>]+$#D', $src) === 1 ? $src : null;
     }
 
-    private static function firstImage(Node $node): ?string
+    // The first picture in $node; with $share, the first that is not a WebP (media.md §10.2 の 3: not
+    // every service shows one when a page is shared, so og:image and structured data take none).
+    private static function firstImage(Node $node, bool $share = false): ?string
     {
-        if ($node->type === 'Image' && is_string($node->props['src'] ?? null)) {
+        if ($node->type === 'Image' && is_string($node->props['src'] ?? null) && !($share && self::isWebp($node->props['src']))) {
             return $node->props['src'];
         }
         foreach ($node->children ?? [] as $child) {
-            if (($src = self::firstImage($child)) !== null) {
+            if (($src = self::firstImage($child, $share)) !== null) {
                 return $src;
             }
         }
         return null;
+    }
+
+    /** Whether $src names a WebP: its path (before any ? or #) ends in .webp, in any case. */
+    private static function isWebp(string $src): bool
+    {
+        return preg_match('#\.webp$#i', (string) preg_replace('/[?#].*$/s', '', $src)) === 1;
     }
 
     // $ref against the page's address $base (http or https, ending in "/"): absolute http(s) URLs

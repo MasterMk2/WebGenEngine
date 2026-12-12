@@ -16,6 +16,12 @@ final class Standalone
 {
     /** A page's id, as Api reads it. */
     private const PAGE = '[a-z0-9][a-z0-9-]{0,63}';
+    /** The editor's beat (editor-ux.md §6.1): not in the record of changes, never counted as using the session. */
+    private const PRESENCE = '#^/api/pages/([a-z0-9][a-z0-9-]{0,63})/presence$#D';
+    /** A beat counts for this long after it, and one this far ahead of the clock is a wrong clock's (§6.1). */
+    private const PRESENCE_MS = 120_000;
+    /** Rows a session may have at most (its tabs and pages); the oldest go. */
+    private const PRESENCE_ROWS = 20;
     /** A backup's id, as Backups::ID (written out: the table is read where Backups.php is not loaded). */
     private const BACKUP = '[0-9]{8}-[0-9]{6}-(?:auto|manual|restore|update)(?:-[2-9])?';
 
@@ -61,9 +67,17 @@ final class Standalone
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:load|draft)$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/meta$#D', 'edit', 'publish'],
         ['GET', '#^/api/pages/' . self::PAGE . '/versions(?:/\d{1,9})?$#D', 'edit'],
+        // Who else has a page open (editor-ux.md §6.1): the editor's beat, and the list's marks; to all
+        // who may open pages (every page is open to "edit").
+        ['POST', self::PRESENCE, 'edit'],
+        ['GET', '#^/api/presence$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:publish|undo-publish|delete|restore)$#D', 'publish'],
         // A part's: the pages its publishing would change, asked before it is published (nocode-plugins.md §2.6).
         ['GET', '#^/api/pages/' . self::PAGE . '/impact$#D', 'publish'],
+        // Raw HTML of admins (rendering.md §7.23): which contents go out as written, seen by all who write
+        // (the editor says so on the box); trusting one, or taking it back, by admins only.
+        ['GET', '#^/api/pages/' . self::PAGE . '/raw-html$#D', 'edit'],
+        ['POST', '#^/api/pages/' . self::PAGE . '/raw-html$#D', 'admin'],
         // A blog's categories and tags (taxonomy.md §2.7): seen by all who write and put on a post as its
         // title is; made, changed and deleted by those who publish (a change writes the published posts).
         ['GET', '#^/api/terms$#D', 'edit'],
@@ -166,6 +180,12 @@ final class Standalone
         // Passkeys (Passkeys.php, passkey.md §3): signing in with one, and one's own, added and deleted
         // after confirming who one is.
         ['POST', '#^/api/login/passkey(?:/begin)?$#D', 'open'],
+        // Signing in with another provider's account (ExternalLogin.php, external-login.md §3): begun
+        // here, back at the callback (the one way with a query, answered before the plain paths' check),
+        // and who one is confirmed again at the provider by those whose account is its.
+        ['POST', '#^/api/login/external/begin$#D', 'open'],
+        ['GET', '#^/api/login/external/callback$#D', 'open'],
+        ['POST', '#^/api/account/reauth/external$#D', 'signed-in'],
         ['GET', '#^/api/account/passkeys$#D', 'signed-in'],
         ['POST', '#^/api/account/passkeys(?:/begin|/\d{1,9}/delete)?$#D', 'signed-in'],
         // An admin takes someone's passkeys off, the second step staying (passkey.md §2.8).
@@ -241,14 +261,23 @@ final class Standalone
         'code-locked' => '確認コードの間違いが続いたため、認証アプリの確認コードは受け付けていません。バックアップコードを入力してください（無ければ管理者に 2 段階認証を無効にしてもらってください）。パスワードが人に知られているおそれがあるので、ログインしたらパスワードを変更してください。',
         'reauth' => 'この操作の前に、あなたのパスワード（2 段階認証を設定していれば、確認コードも）をもう一度確認します。',
         'current-code-failed' => '確認コードが違うか、入力されていません。認証アプリの 6 桁の確認コードか、バックアップコードを入力してください。',
+        'external-account' => '外部のアカウントでログインする人には使えない操作です。パスワード・2 段階認証・パスキー・役割は、外部のアカウントの側で管理します。',
+        'not-external' => '外部のアカウントでログインしていないため、この方法では本人確認できません。パスワードで本人確認してください。',
+        'provider' => '外部のアカウントの発行元に接続できませんでした。しばらくしてから、もう一度試してください。続くときは、サーバー管理者に連絡してください。',
     ];
-    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409, 'code-locked' => 423, 'current-code-failed' => 409, 'reauth' => 403];
+    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409, 'code-locked' => 423, 'current-code-failed' => 409, 'reauth' => 403, 'external-account' => 409, 'not-external' => 409, 'provider' => 502];
 
     /** The passphrase for the first admin: a file the operator writes, at least this many characters. */
     public const MIN_PASSPHRASE = 20;
     public const PASSPHRASE_FILE = 'first-admin.txt';
     /** Under this key the passphrase's tries are limited; no name can be it. */
     private const SETUP_KEY = '#setup';
+
+    /**
+     * The way another provider sends people back to (self::EXTERNAL_CALLBACK, the same; written out so
+     * that every request is answered without ExternalLogin.php, which only a server that has one reads).
+     */
+    public const EXTERNAL_CALLBACK = '/api/login/external/callback';
 
     private const NOT_FOUND = [404, ['Content-Type' => 'text/plain; charset=utf-8'] + self::HEADERS, "not found\n"];
 
@@ -262,6 +291,8 @@ final class Standalone
     private \Closure $now;
     /** Who the change being answered is recorded under; null records nothing. */
     private ?string $actor = null;
+    /** Whether page_presence is made, this request (editor-ux.md §6.1). */
+    private bool $presenceReady = false;
     /** What a request adds to its line of the audit (a plugin's zip taken into the site: what went in); written once, then gone. */
     private ?array $auditMore = null;
     /** Whether the one asking is signed in but must set up the second step before anything else (§10.3). */
@@ -345,6 +376,8 @@ final class Standalone
         private readonly ?WpThemeParts $themeParts = null,
         /** A plugin as a zip, taken out and added from the screen (nocode-plugins.md §4.3, §4.4); null: those ways answer 404 */
         private readonly ?PluginFiles $pluginFiles = null,
+        /** Signing in with another provider's account (external-login.md); null: those ways answer 404 */
+        private readonly ?ExternalLogin $externalLogin = null,
         /** Why the contact forms are off when they are ('no-site-url': no site's address set); their ways' 404 says it */
         private readonly ?string $formsOff = null,
         /** A plugin's zip taken into the site (nocode-plugins.md §4.9); null: no such way (404) */
@@ -357,6 +390,8 @@ final class Standalone
          * @var list<array<string, mixed>|null>
          */
         array $fontThemes = [],
+        /** The public site's address (siteUrl): an http:// one's origin is let in for pictures (policy()) */
+        ?string $siteUrl = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -371,7 +406,7 @@ final class Standalone
         // folder the path is the folder's, which __Host- does not allow: __Secure- keeps the rest.
         $this->cookie = !$this->secure ? 'wge-session' : ($base === '' ? '__Host-wge-session' : '__Secure-wge-session');
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
-        $this->policy = self::policy([$theme, ...$fontThemes]);
+        $this->policy = self::policy([$theme, ...$fontThemes], $siteUrl);
     }
 
     /**
@@ -383,8 +418,13 @@ final class Standalone
      *
      * @param list<mixed> $themes
      */
-    public static function policy(array $themes): string
+    public static function policy(array $themes, ?string $siteUrl = null): string
     {
+        // The public site's origin where it is http:// (an https one is in "https:" already): the
+        // security screen's check of the public folder loads pictures from it (security.mjs). That one
+        // origin only, and only in its plain form (the night's e2e, e2e-checks.md §1.4 の 3).
+        $site = $siteUrl === null ? null : self::originOf($siteUrl);
+        $images = $site !== null && preg_match('#^http://[a-z0-9.-]+(?::[0-9]{1,5})?$#D', $site) === 1 ? " {$site}" : '';
         $styles = [self::GOOGLE_STYLES];
         foreach ($themes as $theme) {
             $sheets = is_array($theme) && is_array($theme['font'] ?? null) ? ($theme['font']['stylesheet'] ?? []) : [];
@@ -395,7 +435,7 @@ final class Standalone
             }
         }
         $fonts = count($styles) > 1 ? 'https:' : self::GOOGLE_FONTS;
-        return str_replace(["style-src 'self' 'unsafe-inline';", "font-src 'self';"], ["style-src 'self' 'unsafe-inline' " . implode(' ', $styles) . ';', "font-src 'self' {$fonts};"], self::POLICY);
+        return str_replace(["style-src 'self' 'unsafe-inline';", "font-src 'self';", "img-src 'self' blob: https:;"], ["style-src 'self' 'unsafe-inline' " . implode(' ', $styles) . ';', "font-src 'self' {$fonts};", "img-src 'self' blob: https:{$images};"], self::POLICY);
     }
 
     /**
@@ -598,6 +638,11 @@ final class Standalone
             }
             $target = substr($target, strlen($this->base));
         }
+        // The provider's answer comes back with a query (external-login.md §3): the one way that has one,
+        // answered here, before the plain paths' check, with no session's cookie read (none comes).
+        if ($method === 'GET' && ($target === self::EXTERNAL_CALLBACK || str_starts_with($target, self::EXTERNAL_CALLBACK . '?'))) {
+            return $this->externalCallback((string) substr($target, strlen(self::EXTERNAL_CALLBACK) + 1), $headers);
+        }
         // Plain paths only, as Front.php: no query, no escapes, no dot segments.
         if (preg_match('#^/[A-Za-z0-9._/-]*$#D', $target) !== 1 || str_contains($target, '..') || str_contains($target, '//')) {
             return self::NOT_FOUND;
@@ -616,12 +661,19 @@ final class Standalone
             return self::refused($target, 403, 'forbidden');
         }
         $token = self::cookieOf($headers['cookie'] ?? '', $this->cookie);
-        $account = $token === null ? null : $this->accounts->session($token);
+        // The editor's beat and the list's reading every minute (editor-ux.md §6.1): read without
+        // counting the session as used (a screen left open never keeps it from its two hours left
+        // alone); the beat kept out of the record of changes (a line every 30 s), as it changes
+        // nothing of the site.
+        $beat = $method === 'POST' && preg_match(self::PRESENCE, $target) === 1;
+        $quiet = $beat || ($method === 'GET' && $target === '/api/presence');
+        $account = $token === null ? null : $this->accounts->session($token, !$quiet);
         $need = isset($route[3]) && $this->isLive($target) ? $route[3] : $route[2];
-        if ($method === 'POST' && $account !== null) {
+        if ($method === 'POST' && $account !== null && !$beat) {
             $this->actor = $account['name'];
         }
-        $this->enroll = $account !== null && $this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']);
+        // Another provider's account passed that provider's second step instead (external-login.md §6.1).
+        $this->enroll = $account !== null && $this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']) && !$this->accounts->isExternal($account['name']);
         if ($need !== 'open' && $account === null) {
             $reply = self::refused($target, 401, 'unauthenticated');
         } elseif ($this->enroll && $need !== 'open' && $need !== 'signed-in') {
@@ -657,6 +709,13 @@ final class Standalone
         if ($target === '/api/setup' || $target === '/api/setup/check') {
             return $this->setup($method, $target, $body);
         }
+        // Who else has a page open (editor-ux.md §6.1): answered here, never by Api (nothing of the site).
+        if ($method === 'POST' && $account !== null && $token !== null && preg_match(self::PRESENCE, $target, $m) === 1) {
+            return $this->presenceBeat($m[1], $body, $token, $account['name']);
+        }
+        if ($method === 'GET' && $target === '/api/presence' && $account !== null) {
+            return $this->presenceList($account['name']);
+        }
         // Scripts in the visitors' browsers run with the editor's rights when the site shares its
         // origin, so they are turned on only where the site is apart, or the operator allowed it (§8.3),
         // or they are WGE's own, its bytes as WGE ships them (the owner's decision of 2026-12-09).
@@ -670,7 +729,7 @@ final class Standalone
         if ($target === '/api/ping') {
             if ($account === null) {
                 // Nothing of the site before signing in: only that this server signs people in.
-                return self::json(401, ['ok' => false, 'reason' => 'unauthenticated', 'login' => true, 'message' => self::MESSAGES['unauthenticated']]);
+                return self::json(401, ['ok' => false, 'reason' => 'unauthenticated', 'login' => true, 'message' => self::MESSAGES['unauthenticated']] + ($this->externalLogin === null ? [] : ['external' => $this->externalLogin->label()]));
             }
             if ($this->enroll) {
                 // Nor before the second step is set up where it is required: who, and that it is needed.
@@ -684,11 +743,23 @@ final class Standalone
             }
             // Where the second step is each one's choice (optional), one who has not set it up is told
             // it is advised: the screens show a link to it (standalone.md §10.3).
-            $suggest = !$this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']);
-            return self::json($status, $reply + ($status === 200 ? ['account' => $account + ($suggest ? ['secondFactor' => 'suggested'] : [])] : []));
+            $external = $this->externalOf($account);
+            $suggest = $external === [] && !$this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']);
+            // Where the server has WebGenEngine's own updates (a rental server's kit), the admins are
+            // told so: their page asks for them only then (updates.md §9; no 404 elsewhere).
+            $updates = $this->updates !== null && ($account['role'] ?? null) === 'admin' ? ['updates' => true] : [];
+            return self::json($status, $reply + ($status === 200 ? ['account' => $account + $external + ($suggest ? ['secondFactor' => 'suggested'] : [])] + $updates : []));
         }
         if ($target === '/api/login') {
             return $this->login($body, $token, $headers);
+        }
+        // Another provider's account (external-login.md §3, §7): signing in begun, and who one is confirmed there again.
+        if ($target === '/api/login/external/begin' || $target === '/api/account/reauth/external') {
+            return $this->externalBegin($target, $body, $headers, $token, $account);
+        }
+        // What another provider's account does not have here: a password, a second step, passkeys (§6).
+        if ($account !== null && $method === 'POST' && preg_match('#^/api/account/(?:password|reauth|second-factor/(?:begin|confirm|recovery-codes)|passkeys(?:/begin)?)$#D', $target) === 1 && $this->accounts->isExternal($account['name'])) {
+            return self::failed('external-account', 409);
         }
         // Passkeys, before the other ways under /api/account/ (passkey.md). The rows say which paths.
         if (str_starts_with($target, '/api/login/passkey') || str_starts_with($target, '/api/account/passkeys') || preg_match('#^/api/users/[^/]+/passkeys$#D', $target) === 1) {
@@ -1047,6 +1118,117 @@ final class Standalone
         return self::json($r['status'], $reply, $cookie);
     }
 
+    // ------------------------------------------------------------ another provider's account (external-login.md)
+
+    /** What an account of another provider adds to its account's answer: external, and its display name. */
+    private function externalOf(array $account): array
+    {
+        $external = $this->accounts->externalOf($account['name']);
+        return $external === null ? [] : ['external' => true] + ($external['display'] !== '' ? ['display' => $external['display']] : []);
+    }
+
+    /**
+     * A sign-in at the provider begun (§4): its address to go to, and the binding's cookie. For
+     * /api/account/reauth/external, confirming who one is again (§7), only for another provider's account.
+     */
+    private function externalBegin(string $target, string $body, array $headers, ?string $token, ?array $account): array
+    {
+        if ($this->externalLogin === null) {
+            return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+        }
+        $input = self::input($body);
+        if ($input === null) {
+            return self::failed('bad-request', 400);
+        }
+        $reauth = $target === '/api/account/reauth/external';
+        if ($reauth && ($account === null || !$this->accounts->isExternal($account['name']))) {
+            return self::failed('not-external', 409);
+        }
+        $origin = $this->origins[(int) array_search(strtolower($headers['host'] ?? ''), $this->hosts, true)];
+        $begun = $this->externalLogin->begin($reauth ? 'reauth' : 'login', $origin, $this->base, ExternalLogin::page($input['next'] ?? null), $this->accounts->source(), $reauth ? hash('sha256', (string) $token) : null, $this->deviceOf($headers));
+        if (!$begun['ok']) {
+            return $begun['reason'] === 'throttled'
+                ? self::json(429, ['ok' => false, 'reason' => 'throttled', 'message' => '外部のアカウントでのログインが続けて始められたため、しばらく受け付けません。10 分ほど待ってから、もう一度試してください。'])
+                : self::failed($begun['reason'], self::STATUS[$begun['reason']] ?? 400);
+        }
+        return self::json(200, ['ok' => true, 'url' => $begun['url']], ['Set-Cookie' => $this->bindingCookie($begun['binding'])]);
+    }
+
+    /**
+     * The provider's answer (§3–§6): a session opened, or who one is confirmed (§7), and back to the
+     * editor's page with 303; refused, to the sign-in page (or the page, for confirming) with why in
+     * its fragment. The binding's cookie goes either way.
+     */
+    private function externalCallback(string $query, array $headers): array
+    {
+        if ($this->externalLogin === null) {
+            return self::NOT_FOUND;
+        }
+        $name = self::bindingName($this->secure);
+        $bindings = [];
+        foreach (explode(';', $headers['cookie'] ?? '') as $part) {
+            $pair = explode('=', trim($part), 2);
+            if ($pair[0] === $name && ($pair[1] ?? '') !== '' && count($bindings) < ExternalLogin::BINDINGS) {
+                $bindings[] = $pair[1];
+            }
+        }
+        $done = $this->externalLogin->finish($query, $bindings);
+        $flow = $done['flow'] ?? null;
+        $cookies = [$this->bindingCookie('')];
+        $back = fn (string $page, array $more = []): array => [303, ['Location' => $this->base . '/editor/' . $page, 'Content-Type' => 'text/plain; charset=utf-8', 'Set-Cookie' => [...$cookies, ...$more]] + self::HEADERS, ''];
+        // The page to come back to, without its own fragment, for confirming who one is.
+        $page = $flow === null ? 'home.html' : (string) strstr(ExternalLogin::page($flow['next']) . '#', '#', true);
+        $issuer = $this->externalLogin->issuer();
+        if (!$done['ok']) {
+            $reason = (string) $done['reason'];
+            // Only answers to a sign-in begun here are recorded (anyone could send the others).
+            if ($flow !== null) {
+                $ended = null;
+                // The role taken away at the provider: their sessions here end (§10, 2).
+                if (in_array($reason, ['no-role', 'role-ambiguous'], true) && isset($done['subject'])) {
+                    $ended = $this->accounts->endExternal($issuer, (string) $done['subject']);
+                }
+                $this->record($ended ?? '', self::EXTERNAL_CALLBACK, 401);
+            }
+            return $back(($flow['purpose'] ?? 'login') === 'reauth' ? $page . '#reauth=' . $reason : 'login.html#external=' . $reason);
+        }
+        $identity = $done['identity'];
+        $agent = (string) ($headers['user-agent'] ?? '');
+        if ($flow['purpose'] === 'reauth') {
+            $confirmed = $this->accounts->confirmExternal((string) $flow['sessionHash'], $issuer, $identity['sub']);
+            $this->record($confirmed['name'] ?? '', '/api/account/reauth/external', $confirmed['ok'] ? 200 : 401);
+            return $back($page . '#reauth=' . ($confirmed['ok'] ? 'done' : $confirmed['reason']));
+        }
+        $opened = $this->accounts->openExternal($issuer, $identity, $agent);
+        if (!$opened['ok']) {
+            $this->record('', self::EXTERNAL_CALLBACK, 401);
+            return $back('login.html#external=' . $opened['reason']);
+        }
+        $user = (string) $opened['account']['name'];
+        $this->record($user, self::EXTERNAL_CALLBACK, 200);
+        $session = (string) $opened['token'];
+        // A browser not seen before is told of by e-mail, as at the other ways of signing in (mail.md §13):
+        // its marks as begin's request brought them (the way back from another site brings no Strict cookie).
+        $device = $this->notices?->signedIn($user, $flow['device'] ?? $this->deviceOf($headers), $agent, fn (): bool => $this->accounts->session($session) !== null, hash('sha256', $session));
+        return $back(ExternalLogin::page($flow['next']), $device === null ? [$this->cookieFor($session)] : [$this->cookieFor($session), $this->deviceCookieFor($device)]);
+    }
+
+    // The cookie a sign-in at the provider is bound to (§4): named and scoped as the session's, but
+    // SameSite=Lax, since the provider sends the browser back from another site (a Strict cookie would
+    // not come), and kept FLOW_MS. An empty value removes it.
+    // Always __Host- (Path=/) over https, the editor in a folder too: a sibling subdomain could plant a
+    // __Secure- one of its own value, and sign someone in as the planter (the review's low 2). The way
+    // back is under the folder, which Path=/ covers.
+    private function bindingCookie(string $value): string
+    {
+        return self::bindingName($this->secure) . '=' . $value . '; Path=/; HttpOnly; SameSite=Lax' . ($this->secure ? '; Secure' : '') . '; Max-Age=' . ($value === '' ? 0 : intdiv(ExternalLogin::FLOW_MS, 1000));
+    }
+
+    private static function bindingName(bool $secure): string
+    {
+        return $secure ? '__Host-wge-external' : 'wge-external';
+    }
+
     // ------------------------------------------------------------ one's own second step and sessions (§10)
 
     private function own(string $target, string $body, array $headers, string $token, array $account): array
@@ -1055,7 +1237,7 @@ final class Standalone
         if ($target === '/api/account') {
             return self::json(200, [
                 'ok' => true,
-                'account' => $account,
+                'account' => $account + $this->externalOf($account),
                 'secondFactor' => $this->accounts->secondFactorState($name) + ['required' => $this->secondFactorRequired],
                 'sessions' => $this->accounts->sessionsOf($name, $token),
             ]);
@@ -1337,6 +1519,99 @@ final class Standalone
             return false;
         }
         return !isset($headers['sec-fetch-site']) || $headers['sec-fetch-site'] === 'same-origin';
+    }
+
+    // ------------------------------------------------------------ who else has a page open (editor-ux.md §6.1)
+
+    /**
+     * POST /api/pages/{id}/presence: the editor's beat ({tab}, a mark its tab made in memory; {leave:
+     * true} when it closes). Answers the others who have the page open, by name (each once), and
+     * whether one has it open in another tab too. Never another's session or tab. The server's clock
+     * only: a beat counts for PRESENCE_MS, and one more than that ahead of the clock is a wrong
+     * clock's (let go). A page that is not there: 404.
+     */
+    private function presenceBeat(string $page, string $body, string $token, string $name): array
+    {
+        $input = self::input($body);
+        $tab = $input['tab'] ?? null;
+        if (!is_string($tab) || preg_match('/^[A-Za-z0-9_-]{16,64}$/D', $tab) !== 1 || (array_key_exists('leave', $input) && $input['leave'] !== true)) {
+            return self::failed('bad-request', 400);
+        }
+        $pages = $this->db->prepare('SELECT 1 FROM pages WHERE id = ?');
+        try {
+            $pages->execute([$page]);
+            $there = $pages->fetchColumn() !== false;
+        } catch (\PDOException) {
+            $there = false;
+        }
+        if (!$there) {
+            return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+        }
+        $this->presenceTable();
+        $now = ($this->now)();
+        $session = hash('sha256', $token);
+        $id = hash('sha256', $page . "\n" . $session . "\n" . $tab);
+        $this->db->prepare('DELETE FROM page_presence WHERE seen_at <= ? OR seen_at > ?')->execute([$now - self::PRESENCE_MS, $now + self::PRESENCE_MS]);
+        if (($input['leave'] ?? false) === true) {
+            $this->db->prepare('DELETE FROM page_presence WHERE id = ?')->execute([$id]);
+            return self::json(200, ['ok' => true, 'others' => [], 'elsewhere' => false]);
+        }
+        $this->db->prepare('INSERT INTO page_presence (id, page, session, user, seen_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET seen_at = excluded.seen_at')->execute([$id, $page, $session, $name, $now]);
+        // A session's rows beyond PRESENCE_ROWS, the oldest, go (tabs and pages it left without saying).
+        $mine = $this->db->prepare('SELECT id FROM page_presence WHERE session = ? ORDER BY seen_at DESC, id');
+        $mine->execute([$session]);
+        $old = array_slice($mine->fetchAll(\PDO::FETCH_COLUMN), self::PRESENCE_ROWS);
+        foreach ($old as $gone) {
+            $this->db->prepare('DELETE FROM page_presence WHERE id = ?')->execute([$gone]);
+        }
+        // Those with the page open now: sessions still there, people not disabled.
+        $q = $this->db->prepare('SELECT p.id, p.user FROM page_presence p JOIN sessions s ON s.token_hash = p.session JOIN users u ON u.name = p.user AND u.disabled = 0 WHERE p.page = ? AND p.id <> ?');
+        $q->execute([$page, $id]);
+        $others = [];
+        $elsewhere = false;
+        foreach ($q->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            if ($row['user'] === $name) {
+                $elsewhere = true;
+            } else {
+                $others[(string) $row['user']] = true;
+            }
+        }
+        $others = array_keys($others);
+        sort($others, SORT_STRING);
+        return self::json(200, ['ok' => true, 'others' => $others, 'elsewhere' => $elsewhere]);
+    }
+
+    /** GET /api/presence: who has which page open, by name (each once, never oneself), for the list's marks. */
+    private function presenceList(string $name): array
+    {
+        $this->presenceTable();
+        $now = ($this->now)();
+        $this->db->prepare('DELETE FROM page_presence WHERE seen_at <= ? OR seen_at > ?')->execute([$now - self::PRESENCE_MS, $now + self::PRESENCE_MS]);
+        $q = $this->db->prepare('SELECT DISTINCT p.page, p.user FROM page_presence p JOIN sessions s ON s.token_hash = p.session JOIN users u ON u.name = p.user AND u.disabled = 0 WHERE p.user <> ? ORDER BY p.page, p.user');
+        $q->execute([$name]);
+        $pages = [];
+        foreach ($q->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $pages[(string) $row['page']][] = (string) $row['user'];
+        }
+        return self::json(200, ['ok' => true, 'pages' => (object) $pages]);
+    }
+
+    // The beats' rows: one a page, session (its token's hash, as sessions keeps it) and tab. Not backed
+    // up (Backups::NOT_COPIED), kept as they are by a restore, never exported.
+    private function presenceTable(): void
+    {
+        if ($this->presenceReady) {
+            return;
+        }
+        $this->db->exec('CREATE TABLE IF NOT EXISTS page_presence (
+            id TEXT PRIMARY KEY,
+            page TEXT NOT NULL,
+            session TEXT NOT NULL,
+            user TEXT NOT NULL,
+            seen_at INTEGER NOT NULL
+        )');
+        $this->db->exec('CREATE INDEX IF NOT EXISTS page_presence_page ON page_presence (page, seen_at)');
+        $this->presenceReady = true;
     }
 
     private function isLive(string $target): bool

@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { askButton, barWords, cleanText, countChanges, foldDiff, lineDiff, markOf, offersAsk, ownToSee, reviewsAnswered, waiting } from './review-core.mjs';
+import { askButton, askSearchNote, barWords, cleanText, countChanges, foldDiff, lineDiff, markOf, offersAsk, ownToSee, rawHtmlWords, reviewsAnswered, settingsLines, waiting } from './review-core.mjs';
+
+test('a request says how many of its Html go out as written (rendering.md §7.23.5)', () => {
+  assert.equal(rawHtmlWords(2), '管理者が許可した HTML（2 個）は、公開すると書いたとおりに公開されます（スクリプトも動きます）。許可できるのは管理者だけで、内容が変わると許可は解除されます。');
+});
 
 const when = (at) => `t${at}`;
 
@@ -135,4 +139,44 @@ test('requests are offered only where the server answers them (a front may not r
   assert.equal(offersAsk(forbidden, false), false);
   assert.equal(offersAsk({ ok: false, reason: 'stale' }, true), false);
   assert.equal(offersAsk(undefined, true), false);
+});
+
+test('the window that publishes a request says the page\'s settings: its title, address, description, title for search results and whether search engines show it (review.md §5)', () => {
+  const address = (path) => `/${path.replace(/(^|\/)index\.html$/, '$1')}`;
+  const words = (lines) => lines.map((l) => [l.label, l.value, l.note ?? '', l.tone ?? '']);
+  // A writer's page never published, its settings as the writer left them: all of them go out with it.
+  const page = { id: 'about', title: '私たちについて', description: '合成の祭の紹介', path: 'about.html', livePath: null, seoTitle: '合成の祭について', noindex: true };
+  assert.deepEqual(words(settingsLines(page, { first: true, address })), [
+    ['タイトル', '私たちについて', '', ''],
+    ['アドレス', '/about.html', '', ''],
+    ['説明文', '合成の祭の紹介', '', ''],
+    ['検索結果のタイトル', '合成の祭について', '', ''],
+    ['検索エンジンでの表示', '検索エンジンに表示しない', '公開しても検索結果に表示されず、サイトマップにも入りません。', 'warn'],
+  ]);
+  // None set: said so, nothing to watch for.
+  assert.deepEqual(words(settingsLines({ id: 'x', title: '', description: '', path: 'x.html', livePath: null }, { first: true, address })), [
+    ['タイトル', '（タイトルなし）', '', ''],
+    ['アドレス', '/x.html', '', ''],
+    ['説明文', 'なし', '', ''],
+    ['検索結果のタイトル', 'なし（タイトルを使います）', '', ''],
+    ['検索エンジンでの表示', '表示する', '', ''],
+  ]);
+  // Published already: the address to move to is said against the one on the site now; the rest are
+  // those of the page on the site (they are written to it when saved).
+  const moving = settingsLines({ ...page, noindex: undefined, livePath: 'old/about.html' }, { first: false, address });
+  assert.deepEqual(words(moving)[1], ['アドレス', '/about.html', '公開中は /old/about.html です。公開すると変わります。', 'changed']);
+  assert.deepEqual(words(settingsLines({ ...page, livePath: 'about.html' }, { first: false, address }))[1], ['アドレス', '/about.html', '', '']);
+  // A post: no address of its own to set.
+  assert.deepEqual(words(settingsLines({ id: '20261201-a', title: '記事', description: '', seoTitle: '記事を読む', kind: 'post' }, { first: true, address })).map((l) => l[0]), ['タイトル', '説明文', '検索結果のタイトル', '検索エンジンでの表示']);
+  // A page not in the list (deleted meanwhile): nothing said.
+  assert.deepEqual(settingsLines(undefined, { first: true, address }), []);
+});
+
+test('the window that asks to publish says the two for search engines where set, so the writer sees what the editor will', () => {
+  assert.equal(askSearchNote({ noindex: true, seoTitle: '合成の祭について' }), '検索結果のタイトルは「合成の祭について」です。「検索エンジンに表示しない」にしているため、公開されても検索結果に表示されません。');
+  assert.equal(askSearchNote({ noindex: true }), '「検索エンジンに表示しない」にしているため、公開されても検索結果に表示されません。');
+  assert.equal(askSearchNote({ noindex: false, seoTitle: '合成の祭について' }), '検索結果のタイトルは「合成の祭について」です。');
+  assert.equal(askSearchNote({ noindex: false }), null);
+  assert.equal(askSearchNote({ noindex: false, seoTitle: '' }), null);
+  assert.equal(askSearchNote(null), null);
 });

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { adoptedText, adoptLines, adoptWrites, afterWords, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, pagesLine, partsLine, ruleLine, RULES_PRIVACY, rulesLines, rulesOffNote, segmentsText, typesLine } from './plugins-core.mjs';
+import { adoptedText, adoptLines, adoptWrites, afterWords, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, pagesLine, partsLine, ruleLine, RULES_PRIVACY, rulesLines, rulesOffNote, segmentsText, stylesLine, typesLine } from './plugins-core.mjs';
 import { PRIVACY_NOTE } from './rules-core.mjs';
 
 test('a plugin that is off offers to be turned on with its rights', () => {
@@ -19,6 +19,17 @@ test('changed rights ask for a new approval, saying what was approved', () => {
   assert.equal(d.action.kind, 'enable');
   assert.match(d.note, /前に許可した権限: なし/);
   assert.match(describePlugin({ state: 'changed', approved: ['data-types'] }).note, /data-types/);
+});
+
+test('a new version with scripts past what a page loads waits, saying why and what to do (plugins.md §8.6.1 の 5)', () => {
+  const message = '新しいバージョンでスクリプトが 4 個から 5 個に増え、有効なプラグインのスクリプトが合わせて 11 個になり、1 ページに読み込める 10 個を超えるため、このプラグインは動作していません';
+  const d = describePlugin({ state: 'changed', reason: 'scripts-many', approved: ['viewer-script'], problem: { key: 'scripts', message } });
+  assert.equal(d.state, '無効（スクリプトの数が上限を超えます）');
+  assert.deepEqual(d.action, { kind: 'enable', text: '有効にし直す', primary: true });
+  assert.equal(d.note, `${message}。ほかのスクリプトのプラグインを無効にしてから、有効にし直してください。`);
+  assert.doesNotMatch(d.note, /権限/);
+  // Changed rights read as before.
+  assert.equal(describePlugin({ state: 'changed', approved: [] }).state, '無効（必要な権限が変わりました）');
 });
 
 test('one that cannot be turned on says why and who can fix it, with no button', () => {
@@ -92,6 +103,13 @@ test('a part of the same name keeps one off: said as a clash of parts', () => {
 test('its parts in one line, and nothing for one without', () => {
   assert.equal(segmentsText(partsLine({ parts: [{ name: 'a', label: 'カード' }, { name: 'b', label: '帯' }] })), '追加するもの: 共通パーツ 「カード」「帯」');
   assert.deepEqual(partsLine({}), []);
+});
+
+test('its stylesheets in one line (plugins.md §12.3), and nothing for one without', () => {
+  assert.equal(segmentsText(stylesLine({ styles: ['card.css', 'print.css'] })), '追加するもの: スタイル（CSS） 「card.css」「print.css」');
+  assert.deepEqual(stylesLine({}), []);
+  assert.deepEqual(stylesLine({ styles: [1] }), []);
+  assert.equal(importRefusal({ reason: 'styles', message: 'スタイル（CSS）を含むプラグインは、画面からインポートできません。' }), 'スタイル（CSS）を含むプラグインは、画面からインポートできません。');
 });
 
 test('the second review of ⑤b (低-b): what it adds says each name the plugin wrote apart (its parts, its data types)', () => {

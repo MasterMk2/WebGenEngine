@@ -505,7 +505,8 @@ $sized = "\x89PNG\r\n\x1A\n" . pack('N', 13) . $ihdr . pack('N', crc32($ihdr));
 check($status === 200 && ($body['width'] ?? null) === 640 && ($body['height'] ?? null) === 360, 'a saved image comes back with its width and height');
 [, $body] = $bpost('/api/media', ['data' => base64_encode($png)]);
 check(!array_key_exists('width', $body) && !array_key_exists('height', $body), 'an image whose size cannot be read comes back without one');
-check(Api::imageType('RIFF' . "\0\0\0\0" . 'WEBPVP8 ') === 'webp' && Api::imageType("GIF89a\0") === 'gif' && Api::imageType("\xFF\xD8\xFF\xE0") === 'jpg', 'WebP, GIF and JPEG are told by their bytes');
+// (A WebP is told by its bytes whole since D15, media.md §10.2 の 7: its RIFF length is the file's. Part 33.)
+check(Api::imageType('RIFF' . pack('V', 16) . 'WEBPVP8 ' . pack('V', 4) . "\0\0\0\0") === 'webp' && Api::imageType("GIF89a\0") === 'gif' && Api::imageType("\xFF\xD8\xFF\xE0") === 'jpg', 'WebP, GIF and JPEG are told by their bytes');
 
 // PDFs, for a button to open (rendering.md §7.4): asked for as a document, told by their bytes.
 $pdf = "%PDF-1.7\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n";
@@ -1407,7 +1408,7 @@ check(Plugins::check('f', ['version' => 1, 'id' => 'f', 'name' => 'f', 'permissi
 $badManifests = [
     'a list' => [[1], 'plugin.json'],
     'a string' => ['stalls', 'plugin.json'],
-    'an unknown name' => [$withManifest(['styles' => []]), 'styles'],
+    'an unknown name' => [$withManifest(['fonts' => []]), 'fonts'],
     'another version' => [$withManifest(['version' => 2]), 'version'],
     'version as a string' => [$withManifest(['version' => '1']), 'version'],
     'an id that is not the folder' => [$withManifest(['id' => 'other']), 'id'],
@@ -1430,10 +1431,24 @@ $badManifests = [
     'a script up a folder' => [$withManifest(['scripts' => [['file' => '../filter.js', 'on' => 'collection']]]), 'scripts[0].file'],
     'a script that is no .js' => [$withManifest(['scripts' => [['file' => 'filter.php', 'on' => 'collection']]]), 'scripts[0].file'],
     'a script twice' => [$withManifest(['permissions' => ['data-types', 'viewer-script'], 'scripts' => [['file' => 'a.js', 'on' => 'collection'], ['file' => 'a.js', 'on' => 'collection']]]), 'scripts[1].file'],
-    'a script for every page' => [$withManifest(['scripts' => [['file' => 'a.js', 'on' => 'all']]]), 'scripts[0].on'],
+    // (Every page is "all" since plugins.md §8.6, with a right of its own: part 32.)
+    'a script for a kind of page WGE does not know' => [$withManifest(['scripts' => [['file' => 'a.js', 'on' => 'every']]]), 'scripts[0].on'],
     'a script with more' => [$withManifest(['scripts' => [['file' => 'a.js', 'on' => 'collection', 'async' => true]]]), 'scripts[0].async'],
     'scripts without their right' => [$withManifest(['scripts' => [['file' => 'a.js', 'on' => 'collection']]]), 'permissions'],
+    // Styles (plugins.md §12): the files' shape, and the right "styles" exactly when there are styles.
+    'styles without their right' => [$withManifest(['styles' => [['file' => 'a.css']]]), 'permissions'],
+    'the right styles without styles' => [$withManifest(['permissions' => ['data-types', 'styles']]), 'permissions'],
+    'no styles in the list' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => []]), 'styles'],
+    'too many stylesheets' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => [['file' => 'a.css'], ['file' => 'b.css'], ['file' => 'c.css'], ['file' => 'd.css']]]), 'styles'],
+    'a stylesheet as a string' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => ['a.css']]), 'styles[0]'],
+    'a stylesheet in a folder' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => [['file' => 'css/a.css']]]), 'styles[0].file'],
+    'a stylesheet up a folder' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => [['file' => '../a.css']]]), 'styles[0].file'],
+    'a stylesheet that is no .css' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => [['file' => 'a.scss']]]), 'styles[0].file'],
+    'a stylesheet twice' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => [['file' => 'a.css'], ['file' => 'a.css']]]), 'styles[1].file'],
+    'a stylesheet with more' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => [['file' => 'a.css', 'media' => 'print']]]), 'styles[0].media'],
 ];
+check(Plugins::check('f', ['version' => 1, 'id' => 'f', 'name' => 'f', 'permissions' => ['styles'], 'styles' => [['file' => 'a.css'], ['file' => 'print_2.css']]]) === null, 'plugin.json: styles alone, with their right');
+check(Plugins::decode('f', (string) json_encode(['version' => 1, 'id' => 'f', 'name' => 'f', 'permissions' => ['styles'], 'styles' => [['file' => 'a.css']]]), true)[1][0] === 'styles', 'plugin.json: styles in one added from the screen are refused before anything else');
 foreach ($badManifests as $what => [$manifest, $key]) {
     $problem = Plugins::check('stalls', $manifest);
     check($problem !== null && $problem[0] === $key, "plugin.json: {$what} is refused at {$key}: " . json_encode($problem, JSON_UNESCAPED_UNICODE));
@@ -1617,6 +1632,16 @@ $prJpeg = "\xFF\xD8\xFF" . str_repeat("\3", 40);
 $prJpegAsPng = substr(hash('sha256', $prJpeg), 0, 16) . '.png';
 $prPut('plugins', 'badkind', $prManifest, ['staff-card.wge' => str_replace($prPngName, $prJpegAsPng, $prCard), "media/{$prJpegAsPng}" => $prJpeg]);
 $prPut('plugins', 'large', $prManifest, ['staff-card.wge' => "<Stack>\n  <Heading level=\"2\" slot=\"name\">x</Heading>\n  <Text slot=\"role\">" . str_repeat('あ', 90_000) . "</Text>\n</Stack>\n"]);
+// Its pictures held to what an upload is (media.md §10.2 の 7, the review of #260 low 2): one whose head
+// says 48 million pixels, and a WebP with something after it (taken before the WebP check was made firm).
+$prIhdr = 'IHDR' . pack('NNCCCCC', 8000, 6000, 8, 2, 0, 0, 0);
+$prHuge = "\x89PNG\r\n\x1A\n" . pack('N', 13) . $prIhdr . pack('N', crc32($prIhdr));
+$prHugeName = substr(hash('sha256', $prHuge), 0, 16) . '.png';
+$prPut('plugins', 'hugepic', $prManifest, ['staff-card.wge' => str_replace($prPngName, $prHugeName, $prCard), "media/{$prHugeName}" => $prHuge]);
+$prVp8l = 'VP8L' . pack('V', 13) . "\x2f" . pack('V', 9 | (9 << 14)) . str_repeat("\x11", 8) . "\0";
+$prTail = 'RIFF' . pack('V', 4 + strlen($prVp8l)) . 'WEBP' . $prVp8l . '<html>';
+$prTailName = substr(hash('sha256', $prTail), 0, 16) . '.webp';
+$prPut('plugins', 'tailwebp', $prManifest, ['staff-card.wge' => str_replace($prPngName, $prTailName, $prCard), "media/{$prTailName}" => $prTail]);
 $prPut('plugins', 'linked', $prManifest, ['real.wge' => $prCard]);
 symlink("{$prDir}/plugins/linked/real.wge", "{$prDir}/plugins/linked/staff-card.wge");
 $prPut('plugins', 'plain', ['name' => '型だけ', 'permissions' => ['data-types'], 'types' => [$stallType]], []);
@@ -1642,6 +1667,8 @@ check(str_starts_with($prProblem('fewer'), 'parts[0].slots staff-card.wge の差
 check(str_contains($prProblem('nopicture'), "media/{$prPngName}: ありません") && str_contains($prProblem('badhash'), '名前が中身の SHA-256') && str_contains($prProblem('badkind'), '拡張子と中身の種類が違います'), 'a picture it links to must be in media/, named by its hash, of its kind: ' . $prProblem('badkind'));
 check(str_contains($prProblem('large'), '256 KB') && $prProblem('linked') === 'parts[0].file staff-card.wge がありません', 'a definition of 256 KB at most, and never a link: ' . $prProblem('large') . ' / ' . $prProblem('linked'));
 check(($prList['plain']['state'] ?? null) === 'off' && !isset($prList['plain']['parts']), 'a plugin without parts lists as before (no parts key)');
+check(($prList['hugepic']['state'] ?? null) === 'broken' && str_contains($prProblem('hugepic'), "media/{$prHugeName}: 縦横が大きすぎます（4,000 万画素、1 辺 20,000px まで）"), 'a plugin\'s picture over the limit of pixels is said, as an upload refuses it: ' . $prProblem('hugepic'));
+check(($prList['tailwebp']['state'] ?? null) === 'broken' && str_contains($prProblem('tailwebp'), "media/{$prTailName}: WebP の形が正しくありません"), 'a plugin\'s WebP not whole is said as such: ' . $prProblem('tailwebp'));
 check(($prList['scripted']['state'] ?? null) === 'broken' && ($prList['scripted']['problem']['key'] ?? null) === 'scripts' && ($prList['scripted']['from'] ?? null) === 'added', 'one added with scripts never reads, whatever its plugin.json says');
 check(($prList['extra']['from'] ?? null) === 'added' && ($prList['extra']['state'] ?? null) === 'off' && !isset($prList['nav-menu']) && ($prList['cards']['name'] ?? null) === '合成のカード', 'one added is marked so; one of the operator\'s id or of WGE\'s own is not used: ' . json_encode(array_keys($prList)));
 check($prRead->reservedBy('cards') === 'operator' && $prRead->reservedBy('nav-menu') === 'wge' && $prRead->reservedBy('collection-filter') === 'wge' && $prRead->reservedBy('extra') === null, 'the ids that may not be added: the operator\'s and WGE\'s own, whether given or not');
@@ -2722,7 +2749,8 @@ $themeWith = array_replace_recursive(json_decode((string) file_get_contents(__DI
 $css = Renderer::fromFiles(__DIR__ . '/../source', $themeWith)->stylesheet();
 check(str_contains($css, "  --wge-color-border: #cfd4da;\n") && str_contains($css, "  --wge-line-height: 1.75;\n") && str_contains($css, "  --wge-logo-md: 7rem;\n") && str_contains($css, '.wge-surface-card { box-shadow: none; }') && !str_contains($css, '/* @decor ') && !str_contains($css, 'h2.wge-heading:not('), 'a theme with optional tokens writes them, and keeps only the looks it chooses');
 $cssDefault = Renderer::fromFiles(__DIR__ . '/../source')->stylesheet();
-check(!str_contains($cssDefault, '--wge-color-border:') && !str_contains($cssDefault, 'box-shadow: none') && !str_contains($cssDefault, '/* @decor '), 'the default theme writes none of them');
+// (The look shadow=none's own rule: an open menu that flows in its header has box-shadow: none of its own, #269.)
+check(!str_contains($cssDefault, '--wge-color-border:') && !str_contains($cssDefault, '.wge-surface-card { box-shadow: none; }') && !str_contains($cssDefault, '/* @decor '), 'the default theme writes none of them');
 
 // ------------------------------------------------------- part 18: a table on a narrow screen (rendering.md §7.12, data.md §9.12)
 
@@ -4083,6 +4111,14 @@ check($status === 409 && ($reply['reason'] ?? null) === 'clash' && ($reply['prob
 [$status, $reply] = $pp("/api/media/{$ppPngName}/delete", []);
 [, $ppFiles] = $ppApi->handle('GET', '/api/media', '', $json);
 $ppUsed = array_column($ppFiles['files'] ?? [], null, 'file')[$ppPngName]['usedBy'] ?? [];
+// A plugin's picture that could not be put back in media/ (something else at its name here) is not
+// let go of quietly: the rebuild's first step says it among what it could not write (the review of #260, low 2).
+rename("{$ppSite}/media/{$ppPngName}", "{$ppSite}/media/{$ppPngName}.kept");
+mkdir("{$ppSite}/media/{$ppPngName}");
+$ppRebuilt = $ppApi->rebuildUnit('@prepare');
+check(in_array("media/{$ppPngName}", $ppRebuilt['failed'], true), 'a plugin\'s picture not put back is said by the rebuild: ' . json_encode($ppRebuilt));
+rmdir("{$ppSite}/media/{$ppPngName}");
+rename("{$ppSite}/media/{$ppPngName}.kept", "{$ppSite}/media/{$ppPngName}");
 check($status === 409 && ($reply['reason'] ?? null) === 'in-use' && is_file("{$ppSite}/media/{$ppPngName}") && in_array(['id' => 'plugin:cards', 'title' => 'プラグイン「合成のカード」の共通パーツ', 'kind' => 'plugin', 'how' => ['published']], $ppUsed, true), 'its picture is in use (by the plugin\'s parts), and not deleted: ' . json_encode($ppUsed, JSON_UNESCAPED_UNICODE));
 
 // Updated (a new definition), the pages placing it are written with it at once (a reference, §8 の 7 A).
@@ -4380,6 +4416,378 @@ check($s1 === 200 && $s2 === 200 && $s3 === 200 && str_contains($xHtml, 'コー�
 $x = $xAlone = $xDb = $xPlugins = null;
 removeTree($xDir);
 
+// ------------------------------------------------------- part 33: scripts on all the site's pages (plugins.md §8.6, A12; put before part 32, which came beside it)
+
+// The right: a script on all pages asks viewer-script-all-pages besides viewer-script, exactly.
+$alManifest = static fn (array $scripts, array $rights): array => ['version' => 1, 'id' => 'e', 'name' => 'e', 'permissions' => $rights, 'scripts' => $scripts];
+check(Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'all']], ['viewer-script', 'viewer-script-all-pages'])) === null
+    && Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'nav'], ['file' => 'b.js', 'on' => 'all']], ['viewer-script-all-pages', 'viewer-script'])) === null, 'a script on all pages: viewer-script and viewer-script-all-pages');
+check((Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'all']], ['viewer-script']))[0] ?? null) === 'permissions' && (Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'all']], ['viewer-script-all-pages']))[0] ?? null) === 'permissions'
+    && (Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'nav']], ['viewer-script', 'viewer-script-all-pages']))[0] ?? null) === 'permissions' && (Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'everywhere']], ['viewer-script']))[0] ?? null) === 'scripts[0].on',
+    'without the right for all pages, without viewer-script, the right without a script on all pages, or a kind of page WGE does not know: refused');
+check(str_contains(Plugins::RIGHTS['viewer-script-all-pages'], 'すべてのページ') && str_contains(Plugins::RIGHTS['viewer-script-all-pages'], '入力中の内容') && str_contains(Plugins::RIGHTS['viewer-script-all-pages'], 'カスタム HTML タグ')
+    && str_contains(Plugins::RIGHTS['viewer-script-all-pages'], 'フォームを送信したあとのページは除きます'), 'its words: all pages but the forms\' answers, what is typed in a form, the tag manager\'s own tags stopped');
+
+// A site with its blog; its header without a menu (so nav's scripts go nowhere); a page three folders down,
+// an English one, the page for addresses not found; eleven posts in a category (the contents' and the
+// category's second pages, the latter five folders down).
+$alDir = sys_get_temp_dir() . '/wge-test-all-pages-' . bin2hex(random_bytes(4));
+$alSite = $alDir . '/site';
+$alFolder = $alDir . '/plugins';
+mkdir($alSite, 0775, true);
+$alPut = static function (string $id, array $manifest, array $files) use ($alFolder): void {
+    @mkdir($alFolder . '/' . $id, 0775, true);
+    file_put_contents($alFolder . '/' . $id . '/plugin.json', json_encode(['version' => 1, 'id' => $id] + $manifest, JSON_UNESCAPED_UNICODE));
+    foreach ($files as $name => $bytes) {
+        file_put_contents($alFolder . '/' . $id . '/' . $name, $bytes);
+    }
+};
+$alPut('everywhere', ['name' => 'どのページにも', 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => [['file' => 'all.js', 'on' => 'all']]], ['all.js' => "// on every page\n"]);
+$alPut('folding', ['name' => '開閉', 'permissions' => ['viewer-script'], 'scripts' => [['file' => 'fold.js', 'on' => 'nav']]], ['fold.js' => "// with a menu\n"]);
+$alDb = TestDb::open('sqlite::memory:');
+$alClock = 9_000_000;
+$alApi = static function () use ($alDb, $alSite, $alFolder, $format, $renderer, $schema, &$alClock): Api {
+    $plugins = Plugins::open($alDb, $alFolder, null);
+    return new Api($alDb, $alSite, $format, $renderer, static function () use (&$alClock): int {
+        return $alClock += 1000;
+    }, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema), plugins: $plugins);
+};
+$al = $alApi();
+$alp = static function (string $path, array $body) use (&$al, $json): array {
+    return $al->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+};
+$alr = static fn (string $path): string => (string) @file_get_contents($alSite . '/' . $path);
+$alp('/api/pages/part-header/load', ['initialSource' => "<Section>\n  <Text>合成の祭</Text>\n</Section>\n"]);
+$alp('/api/pages/part-header/publish', ['revision' => 0]);
+foreach ([['top', 'index.html'], ['deep', 'a/b/c/x.html'], ['en-top', 'en/index.html']] as [$id, $path]) {
+    $alp("/api/pages/{$id}/load", ['initialSource' => "<Text>合成の{$id}</Text>\n", 'meta' => ['title' => $id, 'path' => $path]]);
+    $alp("/api/pages/{$id}/publish", ['revision' => 0]);
+}
+$alp('/api/pages/' . Site::NOT_FOUND . '/load', ['initialSource' => "<Text>見つかりません</Text>\n"]);
+$alp('/api/pages/' . Site::NOT_FOUND . '/publish', ['revision' => 0]);
+[, $alCat] = $alp('/api/terms', ['kind' => 'category', 'name' => 'お知らせ']);
+for ($i = 1; $i <= 11; $i++) {
+    $pid = sprintf('20261201-al%02d', $i);
+    $alp("/api/pages/{$pid}/load", ['initialSource' => "<Text>記事 {$i}</Text>\n", 'meta' => ['title' => "記事 {$i}", 'date' => sprintf('2026-12-%02d', $i)]]);
+    $alp("/api/pages/{$pid}/publish", ['revision' => 0]);
+    $alp("/api/pages/{$pid}/terms", ['categories' => [$alCat['term']['id']], 'tags' => []]);
+}
+$alCatPath = 'blog/category/' . $alCat['term']['slug'] . '/';
+// Each kind of page, and how it reaches the site's folder (the page for addresses not found from the host's root, standalone.md §8.2).
+$alPages = ['index.html' => '', 'a/b/c/x.html' => '../../../', 'en/index.html' => '../', '404.html' => '/', 'blog/20261201-al01/index.html' => '../../', 'blog/index.html' => '../', 'blog/page/2/index.html' => '../../../', $alCatPath . 'index.html' => '../../../', $alCatPath . 'page/2/index.html' => '../../../../../'];
+$alBefore = array_map(static fn (string $p): string => $alr($p), array_combine(array_keys($alPages), array_keys($alPages)));
+check(array_filter($alBefore, static fn (string $h): bool => $h === '' || runsScript($h)) === [], 'every kind of page written, none with a script while the plugins are off: ' . json_encode(array_map('strlen', $alBefore)));
+
+// The right asked for exactly: refused without it, taken with both.
+[$status, $refused] = $alp('/api/plugins/everywhere/enable', ['permissions' => ['viewer-script']]);
+[, $listed] = $al->handle('GET', '/api/plugins', '', []);
+$alRow = array_column($listed['plugins'], null, 'id')['everywhere'] ?? [];
+check($status === 409 && ($refused['reason'] ?? null) === 'permissions' && array_column($alRow['permissions'] ?? [], 'id') === ['viewer-script', 'viewer-script-all-pages'] && ($alRow['scripts'] ?? null) === [['file' => 'all.js', 'on' => 'all']], 'the list says both rights and the script\'s pages; turned on with viewer-script alone: refused');
+[$status] = $alp('/api/plugins/everywhere/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+$alJs = "// on every page\n";
+$alTag = '_wge/plugins/everywhere/all.js?v=' . substr(hash('sha256', $alJs), 0, 16) . '" integrity="sha384-' . base64_encode(hash('sha384', $alJs, true)) . '" defer></script>';
+$alPolicy = "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src https://fest.example/_wge/plugins/; object-src 'none'; base-uri 'none'\">\n";
+$alMissing = [];
+foreach ($alPages as $p => $up) {
+    $h = $alr($p);
+    if (!str_contains($h, '<script src="' . $up . $alTag) || !str_contains($h, $alPolicy) || str_contains($h, 'fold.js')) {
+        $alMissing[] = $p;
+    }
+}
+check($status === 200 && $alMissing === [] && $alr('_wge/plugins/everywhere/all.js') === $alJs, 'turned on, every kind of page loads it from its depth (five folders down too) under the policy; nav\'s script (no menu) on none: ' . json_encode($alMissing));
+// A page with it differs only by the policy and the script's line.
+check(str_replace([$alPolicy, '<script src="' . $alTag . "\n"], '', $alr('index.html')) === $alBefore['index.html'], 'and a page differs only by those two lines');
+// Written again (as --rebuild does): the same; turned off: every page as before, to the byte.
+$al->rebuildSite();
+check(str_contains($alr($alCatPath . 'page/2/index.html'), '<script src="../../../../../' . $alTag) && str_contains($alr('404.html'), '<script src="/' . $alTag), 'the site written again: every page has it still');
+[$status] = $alp('/api/plugins/everywhere/disable', []);
+$alAfter = array_map(static fn (string $p): string => $alr($p), array_combine(array_keys($alPages), array_keys($alPages)));
+check($status === 200 && $alAfter === $alBefore && !is_dir($alSite . '/_wge/plugins'), 'turned off: every page as before, to the byte, the script gone: ' . json_encode(array_keys(array_diff_assoc($alAfter, $alBefore))));
+
+// A new version from some pages to all of them asks the new right: changed, nothing loaded until approved again.
+[$status] = $alp('/api/plugins/folding/enable', ['permissions' => ['viewer-script']]);
+$alPut('folding', ['name' => '開閉', 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => [['file' => 'fold.js', 'on' => 'all']]], []);
+$al = $alApi();
+$al->rebuildSite();
+[, $listed] = $al->handle('GET', '/api/plugins', '', []);
+check($status === 200 && (array_column($listed['plugins'], null, 'id')['folding']['state'] ?? null) === 'changed' && !str_contains($alr('index.html'), 'fold.js'), 'a version going from the menu\'s pages to all of them: changed, on no page until approved again');
+[$status] = $alp('/api/plugins/folding/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+check($status === 200 && str_contains($alr('a/b/c/x.html'), '<script src="../../../_wge/plugins/folding/fold.js'), 'approved again: on every page');
+$alp('/api/plugins/folding/disable', []);
+
+// Ten scripts a page at most: one more to turn on is refused (whichever its pages), and a new version past
+// it is cut to ten on the pages, which are written.
+$alPut('five', ['name' => '五つ', 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => array_map(static fn (int $i): array => ['file' => "f{$i}.js", 'on' => 'all'], range(1, 5))], array_combine(array_map(static fn (int $i): string => "f{$i}.js", range(1, 5)), array_map(static fn (int $i): string => "// f{$i}\n", range(1, 5))));
+$alPut('four', ['name' => '四つ', 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => array_map(static fn (int $i): array => ['file' => "g{$i}.js", 'on' => 'all'], range(1, 4))], array_combine(array_map(static fn (int $i): string => "g{$i}.js", range(1, 5)), array_map(static fn (int $i): string => "// g{$i}\n", range(1, 5))));
+$al = $alApi();
+$alp('/api/plugins/five/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+$alp('/api/plugins/four/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+[$status] = $alp('/api/plugins/everywhere/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+[$s11, $many] = $alp('/api/plugins/folding/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+check($status === 200 && substr_count($alr('index.html'), '<script src=') === 10 && $s11 === 409 && ($many['reason'] ?? null) === 'scripts-many' && str_contains($many['problem']['message'] ?? '', '11 個') && !str_contains($alr('index.html'), 'fold.js'),
+    'ten scripts on: the eleventh refused, said: ' . json_encode($many, JSON_UNESCAPED_UNICODE));
+// A new version with one more (eleven): that version waits to be approved again (changed, scripts-many; the
+// review of #256, 低-1), as one with new rights does; every other script is on the pages, none cut.
+$alPut('four', ['name' => '四つ', 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => array_map(static fn (int $i): array => ['file' => "g{$i}.js", 'on' => 'all'], range(1, 5))], []);
+$al = $alApi();
+$alLog = ini_set('error_log', $alDir . '/error.log');
+$al->rebuildSite();
+ini_set('error_log', (string) $alLog);
+$alRows = array_column($al->pluginList(), null, 'id');
+$alDeep = $alr($alCatPath . 'page/2/index.html');
+check(($alRows['four']['state'] ?? null) === 'changed' && ($alRows['four']['reason'] ?? null) === 'scripts-many' && str_contains($alRows['four']['problem']['message'] ?? '', '4 個から 5 個') && str_contains($alRows['four']['problem']['message'] ?? '', '11 個')
+    && ($alRows['five']['state'] ?? null) === 'on' && ($alRows['everywhere']['state'] ?? null) === 'on',
+    'a new version past ten: it waits, why said in the list (the others on): ' . json_encode(array_map(static fn (array $r): array => array_intersect_key($r, array_flip(['state', 'reason', 'problem'])), $alRows), JSON_UNESCAPED_UNICODE));
+check(substr_count($alDeep, '<script src=') === 6 && str_contains($alDeep, '/_wge/plugins/everywhere/all.js') && !str_contains($alDeep, '/_wge/plugins/four/') && !str_contains((string) @file_get_contents($alDir . '/error.log'), 'left out'),
+    'the pages written with all the scripts of those on, none cut, nothing in the log: ' . (string) @file_get_contents($alDir . '/error.log'));
+[$sFour, $four] = $alp('/api/plugins/four/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+check($sFour === 409 && ($four['reason'] ?? null) === 'scripts-many' && str_contains($four['problem']['message'] ?? '', '11 個'), 'approving it again is refused as turning one on past ten is: ' . json_encode($four, JSON_UNESCAPED_UNICODE));
+// With it waiting, a plugin without scripts is turned on as before (it adds none), and so is one with a
+// script that fits (seven); the one waiting is still refused (twelve).
+$alPut('notes', ['name' => '覚え書き', 'permissions' => ['data-types'], 'types' => [['id' => 'memo', 'label' => '覚え書き', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]], []);
+$al = $alApi();
+[$sNotes] = $alp('/api/plugins/notes/enable', ['permissions' => ['data-types']]);
+[$sFold] = $alp('/api/plugins/folding/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+[$sFour, $four] = $alp('/api/plugins/four/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+check($sNotes === 200 && $sFold === 200 && $sFour === 409 && ($four['reason'] ?? null) === 'scripts-many' && str_contains($four['problem']['message'] ?? '', '12 個'),
+    'one without scripts and one that fits turned on; the one waiting still refused: ' . json_encode([$sNotes, $sFold, $sFour, $four['problem']['message'] ?? null], JSON_UNESCAPED_UNICODE));
+// Room made: the one waiting does not come on by itself (its approval is forgotten and said, as for a name freed).
+$alp('/api/plugins/folding/disable', []);
+[$sOff, $off] = $alp('/api/plugins/five/disable', []);
+check($sOff === 200 && array_column($off['offToo'] ?? [], 'id') === ['four'] && (array_column($al->pluginList(), 'state', 'id')['four'] ?? null) === 'off', 'room made: the one waiting is off, said: ' . json_encode($off['offToo'] ?? null, JSON_UNESCAPED_UNICODE));
+$alp('/api/plugins/everywhere/disable', []);
+$alp('/api/plugins/notes/disable', []);
+// The renderer takes as many (JS and PHP), as the server cuts them to.
+preg_match('/const MAX_SCRIPTS = (\d+);/', (string) file_get_contents($packages . '/source/js/render.mjs'), $alMax);
+check((new ReflectionClassConstant(Renderer::class, 'MAX_SCRIPTS'))->getValue() === Plugins::MAX_PAGE_SCRIPTS && (int) ($alMax[1] ?? 0) === Plugins::MAX_PAGE_SCRIPTS, 'the scripts a page loads at most: the same in Plugins and both renderers');
+
+// The scripts of the plugins that are on always fit a page, whatever new versions bring (plugins.md §8.6.1
+// の 5): so a page is never cut (Api::pageScripts keeps its cut as a guard only). Plugins driven directly,
+// each case in its own folder and database. Each of $n scripts on all pages.
+$capPut = static function (string $dir, string $id, int $n): void {
+    @mkdir($dir . '/' . $id, 0775, true);
+    $scripts = array_map(static fn (int $i): array => ['file' => "s{$i}.js", 'on' => 'all'], range(1, $n));
+    file_put_contents($dir . '/' . $id . '/plugin.json', json_encode(['version' => 1, 'id' => $id, 'name' => '名前 ' . $id, 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => $scripts]));
+    foreach ($scripts as $s) {
+        file_put_contents($dir . '/' . $id . '/' . $s['file'], "// {$id}\n");
+    }
+};
+$capRights = ['viewer-script', 'viewer-script-all-pages'];
+// Whether it holds: ten at most, and each script of each plugin on among them; and the states by id.
+$capHolds = static function (Plugins $pl): bool {
+    $r = $pl->resolve();
+    $files = array_map(static fn (array $s): string => $s['plugin'] . '/' . $s['file'], $r['scripts']);
+    foreach ($r['list'] as $row) {
+        foreach ($row['state'] === 'on' ? $row['scripts'] ?? [] : [] as $s) {
+            if (!in_array($row['id'] . '/' . $s['file'], $files, true)) {
+                return false;
+            }
+        }
+    }
+    return count($files) <= Plugins::MAX_PAGE_SCRIPTS;
+};
+$capStates = static fn (Plugins $pl): array => array_map(static fn (array $r): string => $r['state'] . (isset($r['reason']) ? ':' . $r['reason'] : ''), array_column($pl->resolve()['list'], null, 'id'));
+$capCase = static function (string $name) use ($alDir): array {
+    $dir = $alDir . '/cap-' . $name;
+    mkdir($dir, 0775, true);
+    return [$dir, TestDb::open('sqlite::memory:')];
+};
+
+// The review's case: aa (4), zz-consent (1, a consent banner), bb (4) on; cc (2) refused; then new versions of
+// aa and bb with five each (eleven), the same rights. Those that grew wait, by id, until it fits: aa. The
+// consent banner, which did not change, stays on every page.
+[$capDir, $capDb] = $capCase('review');
+$capPut($capDir, 'aa', 4);
+$capPut($capDir, 'zz-consent', 1);
+$capPut($capDir, 'bb', 4);
+$capPut($capDir, 'cc', 2);
+$pl = Plugins::open($capDb, $capDir, null);
+$capOn = [$pl->enable('aa', $capRights, 1), $pl->enable('zz-consent', $capRights, 2), $pl->enable('bb', $capRights, 3)];
+$capCc = $pl->enable('cc', $capRights, 4);
+check($capOn === [null, null, null] && ($capCc[0] ?? null) === 409 && ($capCc[1]['reason'] ?? null) === 'scripts-many' && str_contains($capCc[1]['problem']['message'] ?? '', '11 個') && $capHolds($pl),
+    'nine on, the eleventh refused: ' . json_encode([$capOn, $capCc], JSON_UNESCAPED_UNICODE));
+$capPut($capDir, 'aa', 5);
+$capPut($capDir, 'bb', 5);
+$pl = Plugins::open($capDb, $capDir, null);
+$capAa = array_column($pl->resolve()['list'], null, 'id')['aa'] ?? [];
+check($capStates($pl) === ['aa' => 'changed:scripts-many', 'bb' => 'on', 'cc' => 'off', 'zz-consent' => 'on'] && $capHolds($pl) && in_array('zz-consent/s1.js', array_map(static fn (array $s): string => $s['plugin'] . '/' . $s['file'], $pl->resolve()['scripts']), true)
+    && ($capAa['problem']['key'] ?? null) === 'scripts' && str_contains($capAa['problem']['message'] ?? '', '4 個から 5 個') && str_contains($capAa['problem']['message'] ?? '', '11 個'),
+    'new versions past ten: aa waits (the first by id of those that grew), the consent banner stays: ' . json_encode([$capStates($pl), $capAa['problem'] ?? null], JSON_UNESCAPED_UNICODE));
+// Room made by turning bb off: aa does not come on by itself (its approval forgotten, said).
+$capForgot = [];
+check($pl->disable('bb', $capForgot) === null && $capForgot === ['aa'] && $capStates(Plugins::open($capDb, $capDir, null))['aa'] === 'off', 'room made: the one waiting is off, said: ' . json_encode($capForgot));
+
+// A plugin that had fewer scripts when another was approved counts from there: a (5) and b (5) on; a's
+// version with one; c (4) on (ten); a's with five again. a grew since c was approved, so a waits, not c.
+[$capDir, $capDb] = $capCase('shrunk');
+$capPut($capDir, 'a', 5);
+$capPut($capDir, 'b', 5);
+$capPut($capDir, 'c', 4);
+$pl = Plugins::open($capDb, $capDir, null);
+$capOn = [$pl->enable('a', $capRights, 1), $pl->enable('b', $capRights, 2)];
+$capPut($capDir, 'a', 1);
+$pl = Plugins::open($capDb, $capDir, null);
+$capOn[] = $pl->enable('c', $capRights, 3);
+$capPut($capDir, 'a', 5);
+$pl = Plugins::open($capDb, $capDir, null);
+check($capOn === [null, null, null] && $capStates($pl) === ['a' => 'changed:scripts-many', 'b' => 'on', 'c' => 'on'] && $capHolds($pl), 'one that shrank and grew again after another was approved waits: ' . json_encode([$capOn, $capStates($pl)]));
+
+// One approved but not on when another was approved (its folder taken away, a plugin.json that cannot be
+// read, one waiting) counts as none from there: h (5) and a (5) on; h's folder away; z (1) on; h put back.
+// h waits, not z, which did not change.
+[$capDir, $capDb] = $capCase('away');
+$capPut($capDir, 'h', 5);
+$capPut($capDir, 'a', 5);
+$capPut($capDir, 'z', 1);
+$pl = Plugins::open($capDb, $capDir, null);
+$capOn = [$pl->enable('h', $capRights, 1), $pl->enable('a', $capRights, 2)];
+removeTree($capDir . '/h');
+$pl = Plugins::open($capDb, $capDir, null);
+$capOn[] = $pl->enable('z', $capRights, 3);
+$capPut($capDir, 'h', 5);
+$pl = Plugins::open($capDb, $capDir, null);
+$capH = array_column($pl->resolve()['list'], null, 'id')['h'] ?? [];
+check($capOn === [null, null, null] && $capStates($pl) === ['a' => 'on', 'h' => 'changed:scripts-many', 'z' => 'on'] && $capHolds($pl) && str_contains($capH['problem']['message'] ?? '', 'このプラグインを加えると') && str_contains($capH['problem']['message'] ?? '', '11 個'),
+    'one away when another was approved, put back: it waits, not the other: ' . json_encode([$capOn, $capStates($pl), $capH['problem'] ?? null], JSON_UNESCAPED_UNICODE));
+
+// Counted whenever they fit (the second review of #256, L1 and I1): approvals from before the count
+// (NULL, as an update leaves them), the site at nine; read once (any request), then aa and bb grow to five.
+// Those that grew since they last fitted wait, by id: aa; the consent banner, approved last, stays.
+$capCounts = static fn (PDO $db): array => array_map(static fn (mixed $n): ?int => $n === null ? null : (int) $n, array_column($db->query('SELECT id, scripts FROM plugin_state ORDER BY id')->fetchAll(PDO::FETCH_ASSOC), 'scripts', 'id'));
+[$capDir, $capDb] = $capCase('update');
+foreach (['aa' => 4, 'bb' => 4, 'zz-consent' => 1] as $id => $n) {
+    $capPut($capDir, $id, $n);
+}
+$pl = Plugins::open($capDb, $capDir, null);
+foreach (['aa', 'bb', 'zz-consent'] as $i => $id) {
+    $pl->enable($id, $capRights, $i + 1);
+}
+$capDb->exec('UPDATE plugin_state SET scripts = NULL');
+$capStates($pl);
+$capRead = $capCounts($capDb);
+$capPut($capDir, 'aa', 5);
+$capPut($capDir, 'bb', 5);
+$pl = Plugins::open($capDb, $capDir, null);
+check($capRead === ['aa' => 4, 'bb' => 4, 'zz-consent' => 1] && $capStates($pl) === ['aa' => 'changed:scripts-many', 'bb' => 'on', 'zz-consent' => 'on'] && $capHolds($pl),
+    'approvals not counted, read once while they fit: counted then; the consent banner stays when two grow: ' . json_encode([$capRead, $capStates($pl)]));
+
+// One grown and fitting is counted so: aa to five (ten); then bb to five (eleven). bb grew last, and waits.
+[$capDir, $capDb] = $capCase('fitting');
+foreach (['aa' => 4, 'bb' => 4, 'zz-consent' => 1] as $id => $n) {
+    $capPut($capDir, $id, $n);
+}
+$pl = Plugins::open($capDb, $capDir, null);
+foreach (['aa', 'bb', 'zz-consent'] as $i => $id) {
+    $pl->enable($id, $capRights, $i + 1);
+}
+$capPut($capDir, 'aa', 5);
+$pl = Plugins::open($capDb, $capDir, null);
+$capTen = [$capStates($pl), $capCounts($capDb)];
+$capPut($capDir, 'bb', 5);
+$pl = Plugins::open($capDb, $capDir, null);
+$capBb = array_column($pl->resolve()['list'], null, 'id')['bb'] ?? [];
+check($capTen === [['aa' => 'on', 'bb' => 'on', 'zz-consent' => 'on'], ['aa' => 5, 'bb' => 4, 'zz-consent' => 1]] && $capStates($pl) === ['aa' => 'on', 'bb' => 'changed:scripts-many', 'zz-consent' => 'on'] && str_contains($capBb['problem']['message'] ?? '', '4 個から 5 個'),
+    'one grown and fitting is counted at five; the one that grew after it waits: ' . json_encode([$capTen, $capStates($pl), $capBb['problem'] ?? null], JSON_UNESCAPED_UNICODE));
+// Read again with nothing changed: nothing written (SQLite counts the rows a connection changed).
+if (TestDb::sqliteOnly('the rows a connection changed')) {
+    $capPut($capDir, 'bb', 4);
+    $pl = Plugins::open($capDb, $capDir, null);
+    $capStates($pl);
+    $capBefore = (int) $capDb->query('SELECT total_changes()')->fetchColumn();
+    $capStates(Plugins::open($capDb, $capDir, null));
+    $capStates(Plugins::open($capDb, $capDir, null));
+    check((int) $capDb->query('SELECT total_changes()')->fetchColumn() === $capBefore, 'read again with nothing changed: no row written');
+}
+// Two requests at once: one that read the folders before a new version does not write its count back
+// over the one that read them after (the counts are written only from what is still on the disk).
+$capPut($capDir, 'bb', 4);
+$capOld = Plugins::open($capDb, $capDir, null);
+$capPut($capDir, 'aa', 4);
+$capNew = Plugins::open($capDb, $capDir, null);
+$capStates($capNew);
+$capAfterNew = $capCounts($capDb);
+$capStates($capOld);
+check($capAfterNew === ['aa' => 4, 'bb' => 4, 'zz-consent' => 1] && $capCounts($capDb) === $capAfterNew, 'a request that read the folders before a change does not write its counts back: ' . json_encode([$capAfterNew, $capCounts($capDb)]));
+$capOld = $capNew = null;
+// A change tried first (as one added from the screen is, with aa away there) writes no count.
+Plugins::open($capDb, $capDir, null)->resolve(null, ['aa' => null]);
+check($capCounts($capDb) === $capAfterNew, 'a change tried first writes no count: ' . json_encode($capCounts($capDb)));
+
+// Approvals with no count (made before it was kept, or put in the database by hand), never fitting since:
+// none grew; the one approved last waits, then the one before it, until it fits.
+[$capDir, $capDb] = $capCase('uncounted');
+foreach (['p1', 'p2', 'p3'] as $i => $id) {
+    $capPut($capDir, $id, 4);
+}
+$pl = Plugins::open($capDb, $capDir, null);
+foreach (['p3' => 1000, 'p1' => 2000, 'p2' => 3000] as $id => $at) {
+    $capDb->prepare('INSERT INTO plugin_state (id, permissions, approved_at) VALUES (?, ?, ?)')->execute([$id, json_encode($capRights), $at]);
+}
+$pl = Plugins::open($capDb, $capDir, null);
+$capP2 = array_column($pl->resolve()['list'], null, 'id')['p2'] ?? [];
+check($capStates($pl) === ['p1' => 'on', 'p2' => 'changed:scripts-many', 'p3' => 'on'] && $capHolds($pl) && str_contains($capP2['problem']['message'] ?? '', 'あとから有効にした') && str_contains($capP2['problem']['message'] ?? '', '12 個'),
+    'with no counts, the one approved last waits: ' . json_encode([$capStates($pl), $capP2['problem'] ?? null], JSON_UNESCAPED_UNICODE));
+// Turning one on keeps the count of each that is on (so it counts from there).
+check($pl->enable('p2', $capRights, 4) !== null && $pl->disable('p3') === null && $pl->enable('p2', $capRights, 5) === null
+    && array_map('intval', array_column($capDb->query('SELECT id, scripts FROM plugin_state ORDER BY id')->fetchAll(PDO::FETCH_ASSOC), 'scripts', 'id')) === ['p1' => 4, 'p2' => 4], 'turned on: the counts of those on are kept: ' . json_encode($capDb->query('SELECT id, scripts FROM plugin_state ORDER BY id')->fetchAll(PDO::FETCH_ASSOC)));
+
+// Any order of new versions, versions that cannot be read, turning on and off (a fixed seed): it always
+// holds, and the cap is met often; and one waits only for having more than when counted (the second rule,
+// the one approved last, is for approvals never counted: none here).
+[$capDir, $capDb] = $capCase('random');
+mt_srand(20261212);
+$capIds = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8'];
+foreach ($capIds as $id) {
+    $capPut($capDir, $id, mt_rand(2, 5));
+}
+$capBroke = [];
+$capMet = 0;
+for ($step = 1; $step <= 600; $step++) {
+    $id = $capIds[mt_rand(0, count($capIds) - 1)];
+    // A new version (3 in 10), turning on (4), off (2), a version that cannot be read (1).
+    $r = mt_rand(0, 9);
+    $what = $r < 3 ? 0 : ($r < 7 ? 1 : ($r < 9 ? 2 : 3));
+    if ($what === 0) {
+        $capPut($capDir, $id, mt_rand(1, 5));
+    } elseif ($what === 3) {
+        file_put_contents($capDir . '/' . $id . '/plugin.json', '{');
+    }
+    $pl = Plugins::open($capDb, $capDir, null);
+    $said = $what === 1 ? $pl->enable($id, $capRights, $step) : ($what === 2 ? $pl->disable($id) : null);
+    $pl = Plugins::open($capDb, $capDir, null);
+    $last = array_column(array_filter($pl->resolve()['list'], static fn (array $r): bool => str_contains($r['problem']['message'] ?? '', 'あとから有効にした')), 'id');
+    if (!$capHolds($pl) || $last !== []) {
+        $capBroke[] = [$step, $what, $id, $capStates($pl), $last];
+    }
+    if (($said[1]['reason'] ?? null) === 'scripts-many' || in_array('changed:scripts-many', $capStates($pl), true)) {
+        $capMet++;
+    }
+}
+check($capBroke === [] && $capMet >= 30, 'any order: the scripts of those on always fit, none waits by the second rule (the cap met ' . $capMet . ' times): ' . json_encode(array_slice($capBroke, 0, 3)));
+$pl = $capDb = null;
+
+// A database whose table was made before the count (2026-12-12): the column is added, its approvals kept.
+if (TestDb::sqliteOnly('a table of an older version, made by hand')) {
+    [$capDir] = $capCase('older');
+    $capPut($capDir, 'old', 2);
+    $capOld = new PDO('sqlite:' . $capDir . '/old.sqlite');
+    $capOld->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $capOld->exec('CREATE TABLE plugin_state ( id TEXT PRIMARY KEY, permissions TEXT NOT NULL, approved_at INTEGER NOT NULL )');
+    $capOld->exec("INSERT INTO plugin_state VALUES ('old', '[\"viewer-script\",\"viewer-script-all-pages\"]', 1000)");
+    $pl = Plugins::open($capOld, $capDir, null);
+    check(in_array('scripts', array_column($capOld->query('PRAGMA table_info(plugin_state)')->fetchAll(PDO::FETCH_ASSOC), 'name'), true) && $capStates($pl) === ['old' => 'on'] && $capHolds($pl), 'an older table: the count\'s column added, the approval kept');
+    $pl = $capOld = null;
+}
+// Google Analytics on the same pages: the category's second page, five folders down, has it too (it was not
+// written while the renderer took four folders up at most).
+$alGa = new Api($alDb, $alSite, $format, $renderer, static function () use (&$alClock): int {
+    return $alClock += 1000;
+}, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema), analytics: 'G-T1ABC2DE3F');
+$alGa->rebuildSite();
+check(str_contains($alr($alCatPath . 'page/2/index.html'), '<script src="../../../../../_wge/analytics.js?v=') && str_contains($alr('blog/page/2/index.html'), '<script src="../../../_wge/analytics.js?v='), 'Google Analytics on a category\'s second page, five folders down, and on the contents\' second');
+$al = $alDb = $alGa = null;
+removeTree($alDir);
+
 // ------------------------------------------------------- part 32: the public pages' accessibility (rendering.md §7.22)
 
 // A list's stacked table names each cell by its column, as a Table does (the shared fixtures); without
@@ -4457,11 +4865,440 @@ check(preg_match('/[\x{3040}-\x{30ff}\x{4e00}-\x{9fff}]/u', $beAll) !== 1, 'no J
 $be = null;
 removeTree($beDir);
 
+// ------------------------------------------------------- part 33: the headings' sizes (rendering.md §8)
+
+// The headings' sizes (fontSize.h1-h3, rendering.md §4.1): written to the site's stylesheet and the
+// blog's, only those the theme has; a stylesheet written before them is written again by a rebuild.
+$hsTheme = json_decode((string) file_get_contents($packages . '/source/theme.default.json'), true);
+$hsTheme['fontSize']['h2'] = '1.75rem';
+$hsDir = sys_get_temp_dir() . '/wge-test-heading-sizes-' . bin2hex(random_bytes(4));
+mkdir($hsDir);
+$hs = new Api(TestDb::open('sqlite::memory:'), $hsDir, $format, Renderer::fromFiles($packages . '/source', $hsTheme), siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), blog: new Blog('合成のブログ', $format, Renderer::fromFiles($packages . '/source', $hsTheme), 'https://fest.example/blog/'));
+$hsPost = static fn (string $path, array $body): array => $hs->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$hsPost('/api/pages/top/load', ['initialSource' => "<Heading level=\"2\">合成の見出し</Heading>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+[$hs1] = $hsPost('/api/pages/top/publish', ['revision' => 0]);
+$hsPost('/api/pages/20261212-aaaa/load', ['initialSource' => "<Text>合成の本文</Text>\n", 'meta' => ['title' => '合成の記事', 'date' => '2026-12-12']]);
+[$hs2] = $hsPost('/api/pages/20261212-aaaa/publish', ['revision' => 0]);
+$hsCss = [(string) @file_get_contents($hsDir . '/style.css'), (string) @file_get_contents($hsDir . '/blog/style.css')];
+$hsVar = "  --wge-font-size-h2: 1.75rem;\n";
+$hsRule = 'h2.wge-heading { font-size: min(var(--wge-font-size-h2, 1.4375rem), max(1.1875rem, 5vw)); }';
+check($hs1 === 200 && $hs2 === 200 && $hsCss[0] === $hsCss[1] && str_contains($hsCss[0], $hsVar) && str_contains($hsCss[0], $hsRule) && !str_contains($hsCss[0], '--wge-font-size-h1:') && !str_contains($hsCss[0], '--wge-font-size-h3:'),
+    'a heading\'s size the theme has is in the site\'s stylesheet and the blog\'s, the others left to base.css');
+// As the version before 2026-12-12 wrote it: no size of the theme's, the heading's size fixed.
+file_put_contents($hsDir . '/style.css', str_replace([$hsVar, $hsRule], ['', 'h2.wge-heading { font-size: clamp(1.1875rem, 5vw, 1.4375rem); }'], $hsCss[0]));
+$hsOld = (string) file_get_contents($hsDir . '/style.css');
+$hs->rebuildSite();
+check(!str_contains($hsOld, $hsRule) && file_get_contents($hsDir . '/style.css') === $hsCss[0], 'a stylesheet written before the headings\' sizes is written again with them by a rebuild');
+$hs = null;
+removeTree($hsDir);
+
 // The site's name in the pages' <title> (rendering.md §5.2), in a file of its own.
 require __DIR__ . '/test-titles.php';
 
+// ------------------------------------------------------- part 34: WebP pictures (media.md §10)
+
+// A WebP as a browser writes it: RIFF, its length (the file's, less 8), WEBP, then its chunks. A
+// lossless one of 3×2 here (the VP8L header: its sign, then the width and height less one in 14 bits).
+$wpChunk = static fn (string $id, string $data): string => $id . pack('V', strlen($data)) . $data . (strlen($data) % 2 === 1 ? "\0" : '');
+$wpFile = static fn (string ...$chunks): string => 'RIFF' . pack('V', 4 + strlen(implode('', $chunks))) . 'WEBP' . implode('', $chunks);
+$wpLossless = $wpFile($wpChunk('VP8L', "\x2f" . pack('V', 2 | (1 << 14)) . str_repeat("\x11", 12)));
+check(Api::imageType($wpLossless) === 'webp' && Api::imageType($wpFile($wpChunk('VP8X', str_repeat("\0", 10)), $wpChunk('VP8L', "\x2f" . str_repeat("\0", 8)))) === 'webp'
+    && Api::imageType($wpFile($wpChunk('VP8 ', str_repeat("\0", 21)))) === 'webp', 'a WebP as browsers write it (VP8L, VP8X, VP8) is a WebP');
+foreach ([
+    'cut short' => substr($wpLossless, 0, -3),
+    'with something after it' => $wpLossless . '<html><script>alert(1)</script>',
+    'a length of nothing' => 'RIFF' . "\0\0\0\0" . 'WEBPVP8 ',
+    'a first chunk of no picture' => $wpFile($wpChunk('ABCD', str_repeat("\0", 10))),
+    'only its head' => 'RIFF' . pack('V', 4) . 'WEBP',
+] as $what => $bad) {
+    check(Api::imageType($bad) === null, "a WebP {$what} is not taken as one");
+}
+// Sent: kept with its size read from its head (no GD needed); one with something after it refused.
+$wpDir = sys_get_temp_dir() . '/wge-test-webp-' . bin2hex(random_bytes(4));
+mkdir($wpDir . '/site', 0775, true);
+$wpDb = TestDb::open('sqlite::memory:');
+$wp = new Api($wpDb, $wpDir . '/site', $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema, null, Site::parseShare('', '/img/ogp.png', '')));
+$wpp = static fn (string $path, array $body): array => $wp->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$wpr = static fn (string $path): string => (string) @file_get_contents($wpDir . '/site/' . $path);
+[$status, $body] = $wpp('/api/media', ['data' => base64_encode($wpLossless)]);
+check($status === 200 && str_ends_with($body['src'] ?? '', '.webp') && ($body['width'] ?? null) === 3 && ($body['height'] ?? null) === 2, 'a WebP sent is kept, its width and height read from its head: ' . json_encode($body));
+$wpWebp = (string) ($body['src'] ?? '');
+[$status, $body] = $wpp('/api/media', ['data' => base64_encode($wpLossless . '<html>')]);
+check($status === 415 && ($body['reason'] ?? null) === 'not-image', 'a WebP with something after it is refused');
+// A WebP whose head cannot be read (a VP8 chunk without its picture's mark) is refused as broken; any
+// picture whose head says more than 40 million pixels or a side over 20,000 is refused (media.md §10.2 の 7).
+[$status, $body] = $wpp('/api/media', ['data' => base64_encode($wpFile($wpChunk('VP8 ', str_repeat("\0", 21))))]);
+check($status === 415 && ($body['reason'] ?? null) === 'not-image', 'a WebP whose size cannot be read is refused: ' . json_encode([$status, $body]));
+$wpBig = static fn (int $w, int $h): string => $wpFile($wpChunk('VP8L', "\x2f" . pack('V', ($w - 1) | (($h - 1) << 14)) . str_repeat("\x11", 12)));
+$wpIhdr = static fn (int $w, int $h): string => "\x89PNG\r\n\x1A\n" . pack('N', 13) . 'IHDR' . pack('NNCCCCC', $w, $h, 8, 2, 0, 0, 0) . pack('N', crc32('IHDR' . pack('NNCCCCC', $w, $h, 8, 2, 0, 0, 0)));
+foreach (['a WebP of 16384×16384' => $wpBig(16384, 16384), 'a PNG of 8000×6000' => $wpIhdr(8000, 6000), 'a PNG of 20001×10' => $wpIhdr(20001, 10)] as $what => $bytes) {
+    [$status, $body] = $wpp('/api/media', ['data' => base64_encode($bytes)]);
+    check($status === 413 && ($body['reason'] ?? null) === 'too-many-pixels', "{$what} is refused for its pixels: " . json_encode([$status, $body]));
+}
+[$status, $body] = $wpp('/api/media', ['data' => base64_encode($wpIhdr(8000, 5000))]);
+check($status === 200 && ($body['width'] ?? null) === 8000, 'a PNG of 40 million pixels is taken');
+// A GIF's first frame too (the review of #260, low 1): its screen 1×1 and its frame 60000×60000 is
+// refused; read past a colour table and an extension. A GIF goes as it is from the editor.
+$wpGif = static fn (int $sw, int $sh, int $fw, int $fh, string $before = ''): string => 'GIF89a' . pack('vv', $sw, $sh) . ($before === '' ? "\x00" : "\x80") . "\x00\x00" . ($before === '' ? '' : "\0\0\0\xff\xff\xff")
+    . ($before === '' ? '' : "\x21\xF9\x04\x00\x0A\x00\x00\x00") . "\x2C" . pack('vvvv', 0, 0, $fw, $fh) . "\x00" . "\x02\x02\x44\x01\x00" . ';';
+foreach (['a frame of 60000×60000 in a screen of 1×1' => $wpGif(1, 1, 60000, 60000), 'the same after a colour table and an extension' => $wpGif(1, 1, 60000, 60000, 'x'), 'a frame of 7000×7000' => $wpGif(10, 10, 7000, 7000)] as $what => $bytes) {
+    [$status, $body] = $wpp('/api/media', ['data' => base64_encode($bytes)]);
+    check($status === 413 && ($body['reason'] ?? null) === 'too-many-pixels', "a GIF with {$what} is refused: " . json_encode([$status, $body]));
+}
+[$status, $body] = $wpp('/api/media', ['data' => base64_encode($wpGif(40, 40, 40, 40, 'x'))]);
+check($status === 200 && ($body['width'] ?? null) === 40, 'a GIF of 40×40 is taken');
+check(!is_file($wpDir . '/site/media/' . substr(hash('sha256', $wpIhdr(8000, 6000)), 0, 16) . '.png'), 'what was refused was not written');
+// The share picture (og:image, media.md §10.2 の 3): a page's own pictures that are not WebP, else the site's.
+$wpJpeg = (string) ($wpp('/api/media', ['data' => base64_encode("\xFF\xD8\xFF\xE0" . str_repeat("\1", 40))])[1]['src'] ?? '');
+$wpOg = static fn (string $html): ?string => preg_match('#<meta property="og:image" content="([^"]*)">#', $html, $m) === 1 ? $m[1] : null;
+$wpLd = static fn (string $html): string => preg_match('#<script type="application/ld\+json">(.*?)</script>#s', $html, $m) === 1 ? $m[1] : '';
+$wpPage = static function (string $id, string $path, string $source) use ($wpp): void {
+    $wpp("/api/pages/{$id}/load", ['initialSource' => $source, 'meta' => ['title' => $id, 'path' => $path]]);
+    $wpp("/api/pages/{$id}/publish", ['revision' => 0]);
+};
+$wpPage('top', 'index.html', "<Text>合成のトップ</Text>\n");
+$wpPage('both', 'both.html', "<Image src=\"{$wpWebp}\" alt=\"\" />\n<Image src=\"{$wpJpeg}\" alt=\"\" />\n");
+$wpPage('only', 'only.html', "<Image src=\"{$wpWebp}\" alt=\"\" />\n");
+$wpPage('abs', 'abs.html', "<Image src=\"https://cdn.example/a.WEBP?v=1\" alt=\"\" />\n<Image src=\"https://cdn.example/b.png\" alt=\"\" />\n");
+$wpJpegName = substr($wpJpeg, strlen('../media/'));
+check($wpOg($wpr('both.html')) === "https://fest.example/media/{$wpJpegName}" && str_contains($wpr('both.html'), "src=\"media/" . substr($wpWebp, strlen('../media/')) . '"'), 'a page whose first picture is a WebP shares its next one; the WebP is shown as it is: ' . $wpOg($wpr('both.html')));
+check($wpOg($wpr('only.html')) === 'https://fest.example/img/ogp.png', 'a page with WebP pictures only shares the site\'s picture');
+check($wpOg($wpr('abs.html')) === 'https://cdn.example/b.png', 'a WebP elsewhere (an address, in capitals, with a query) is passed over too');
+// A post: its featured picture a WebP (chosen from the media), passed over for its first one that is not.
+$wpp('/api/pages/20261201-w001/load', ['initialSource' => "<Section>\n  <Image src=\"../{$wpWebp}\" alt=\"\" />\n  <Image src=\"../{$wpJpeg}\" alt=\"\" />\n</Section>\n", 'meta' => ['title' => '合成の記事', 'date' => '2026-12-01']]);
+$wpp('/api/pages/20261201-w001/publish', ['revision' => 0]);
+[$status] = $wpp('/api/pages/20261201-w001/meta', ['title' => '合成の記事', 'date' => '2026-12-01', 'featured' => substr($wpWebp, strlen('../media/'))]);
+$wpPost = $wpr('blog/20261201-w001/index.html');
+check($status === 200 && $wpOg($wpPost) === "https://fest.example/media/{$wpJpegName}" && str_contains($wpLd($wpPost), "media/{$wpJpegName}") && !str_contains($wpLd($wpPost), '.webp'), 'a post\'s featured WebP is passed over for sharing (og:image, structured data): ' . $wpOg($wpPost));
+check(str_contains($wpr('blog/index.html'), 'src="../media/' . substr($wpWebp, strlen('../media/')) . '"'), 'and still shown in the list of posts');
+// A post with WebP pictures only: the site's.
+$wpp('/api/pages/20261202-w002/load', ['initialSource' => "<Image src=\"../{$wpWebp}\" alt=\"\" />\n", 'meta' => ['title' => '合成の記事 2', 'date' => '2026-12-02']]);
+$wpp('/api/pages/20261202-w002/publish', ['revision' => 0]);
+check($wpOg($wpr('blog/20261202-w002/index.html')) === 'https://fest.example/img/ogp.png', 'a post with WebP pictures only shares the site\'s picture');
+// Written again by --rebuild as they are.
+$wpBefore = [$wpr('both.html'), $wpr('only.html'), $wpr('blog/20261201-w001/index.html')];
+$wp->rebuildSite();
+check([$wpr('both.html'), $wpr('only.html'), $wpr('blog/20261201-w001/index.html')] === $wpBefore, 'a rebuild writes them the same');
+$wp = null;
+removeTree($wpDir);
+// Where there is no site's picture (a blog alone; a site without one), its own WebP rather than none:
+// a page's own pictures are WebP from now on (media.md §10.2 の 3), and some services show one.
+foreach (['blog alone' => null, 'a site without its picture' => new Site('合成の祭', $schema)] as $what => $wpSite) {
+    $wpDir = sys_get_temp_dir() . '/wge-test-webp-' . bin2hex(random_bytes(4));
+    mkdir($wpDir . '/site', 0775, true);
+    $wp = new Api(TestDb::open('sqlite::memory:'), $wpDir . '/site', $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/' . ($wpSite === null ? '' : 'blog/')), site: $wpSite);
+    $wpp = static fn (string $path, array $body): array => $wp->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+    $wpr = static fn (string $path): string => (string) @file_get_contents($wpDir . '/site/' . $path);
+    $wpPage = static function (string $id, string $path, string $source) use ($wpp): void {
+        $wpp("/api/pages/{$id}/load", ['initialSource' => $source, 'meta' => ['title' => $id, 'path' => $path]]);
+        $wpp("/api/pages/{$id}/publish", ['revision' => 0]);
+    };
+    $wpOwn = (string) ($wpp('/api/media', ['data' => base64_encode($wpLossless)])[1]['src'] ?? '');
+    $wpPost = $wpSite === null ? '20261203-w003/index.html' : 'blog/20261203-w003/index.html';
+    $wpp('/api/pages/20261203-w003/load', ['initialSource' => "<Image src=\"../{$wpOwn}\" alt=\"\" />\n", 'meta' => ['title' => '合成の記事 3', 'date' => '2026-12-03']]);
+    $wpp('/api/pages/20261203-w003/publish', ['revision' => 0]);
+    $wpName = substr($wpOwn, strlen('../media/'));
+    check($wpOg($wpr($wpPost)) === "https://fest.example/media/{$wpName}" && str_contains($wpr($wpPost), '<meta name="twitter:card" content="summary_large_image">'), "{$what}: a post with WebP pictures only shares its own: " . $wpOg($wpr($wpPost)));
+    if ($wpSite !== null) {
+        $wpPage('top', 'index.html', "<Text>合成のトップ</Text>\n");
+        $wpPage('only', 'only.html', "<Image src=\"{$wpOwn}\" alt=\"\" />\n");
+        check($wpOg($wpr('only.html')) === "https://fest.example/media/{$wpName}", "{$what}: a page with WebP pictures only shares its own");
+    }
+    $wp = null;
+    removeTree($wpDir);
+}
+
+// ------------------------------------------------------- part 33: a page's title for search results, and not shown in search engines (wp-import.md §12.9)
+
+// A site with its blog and its address: a page and a post, published.
+$seDir = sys_get_temp_dir() . '/wge-test-seo-' . bin2hex(random_bytes(4));
+mkdir($seDir);
+$seDb = TestDb::open('sqlite::memory:');
+$se = new Api($seDb, $seDir, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema));
+$sep = static fn (string $path, array $body): array => $se->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$seRead = static fn (string $path): string => (string) @file_get_contents($seDir . '/' . $path);
+$seTitle = static fn (string $html): ?string => preg_match('#<title>(.*?)</title>#', $html, $m) === 1 ? $m[1] : null;
+$seOg = static fn (string $html): ?string => preg_match('#<meta property="og:title" content="([^"]*)">#', $html, $m) === 1 ? $m[1] : null;
+$seRobots = static fn (string $html): ?string => preg_match('#<meta name="robots" content="([^"]*)">#', $html, $m) === 1 ? $m[1] : null;
+$sep('/api/pages/top/load', ['initialSource' => "<Text>トップ</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+$sep('/api/pages/top/publish', ['revision' => 0]);
+$sep('/api/pages/about/load', ['initialSource' => "<Text>私たちについて</Text>\n", 'meta' => ['title' => '私たちについて', 'path' => 'about.html']]);
+$sep('/api/pages/about/publish', ['revision' => 0]);
+$sep('/api/pages/20261201-s001/load', ['initialSource' => "<Section>\n  <Heading level=\"1\">合成の記事</Heading>\n</Section>\n", 'meta' => ['title' => '合成の記事', 'date' => '2026-12-01']]);
+$sep('/api/pages/20261201-s001/publish', ['revision' => 0]);
+$seAbout = $seAboutFirst = $seRead('about.html');
+check($seTitle($seAbout) === '私たちについて – 合成の祭' && $seRobots($seAbout) === null && str_contains($seRead('sitemap.xml'), '<loc>https://fest.example/about.html</loc>'), 'without them: the title with the site\'s name, for search engines, in the sitemap (as before)');
+[, $body] = $sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html']);
+check(!array_key_exists('seoTitle', $body['meta']) && !array_key_exists('noindex', $body['meta']), 'none set: the meta says neither (as before)');
+
+// Set: <title> is the title for search results as it is, og:title the page's; noindex, follow; off the sitemap.
+[$status, $body] = $sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html', 'seoTitle' => '  合成の祭について | 合成の祭 <b>  ', 'noindex' => true]);
+$seAbout = $seRead('about.html');
+check($status === 200 && ($body['meta']['seoTitle'] ?? null) === '合成の祭について | 合成の祭 <b>' && ($body['meta']['noindex'] ?? null) === true, 'set: kept trimmed, said by the meta: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+check($seTitle($seAbout) === '合成の祭について | 合成の祭 &lt;b&gt;' && $seOg($seAbout) === '私たちについて' && $seRobots($seAbout) === 'noindex, follow', 'the published page at once: its <title> the one set (escaped), og:title the page\'s, noindex with its links followed: ' . $seAbout);
+check(!str_contains($seRead('sitemap.xml'), 'about.html') && str_contains($seRead('sitemap.xml'), '<loc>https://fest.example/</loc>'), 'a page not shown in search engines leaves the sitemap; the others stay');
+[$status, $body] = $sep('/api/pages/about/meta', ['title' => '私たちについて（改）', 'path' => 'about.html', 'description' => '説明']);
+check($status === 200 && ($body['meta']['seoTitle'] ?? null) === '合成の祭について | 合成の祭 <b>' && ($body['meta']['noindex'] ?? null) === true && $seRobots($seRead('about.html')) === 'noindex, follow', 'saved without them, both are kept');
+foreach ([
+    'too long' => ['seoTitle' => str_repeat('あ', 121)],
+    'a line break' => ['seoTitle' => "一行目\n二行目"],
+    'a control character' => ['seoTitle' => "合成\x01"],
+    'a right-to-left override' => ['seoTitle' => "合成\u{202E}題名"],
+    'an isolate' => ['seoTitle' => "合成\u{2066}題名"],
+    'not a string' => ['seoTitle' => 3],
+    'null' => ['seoTitle' => null],
+] as $what => $bad) {
+    [$status, $body] = $sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html'] + $bad);
+    check($status === 422 && ($body['reason'] ?? null) === 'invalid-seo-title', "a title for search results with {$what} is refused: " . json_encode([$status, $body], JSON_UNESCAPED_UNICODE));
+}
+foreach (['yes', 1, null, []] as $bad) {
+    [$status, $body] = $sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html', 'noindex' => $bad]);
+    check($status === 422 && ($body['reason'] ?? null) === 'invalid-noindex', 'noindex not true or false is refused: ' . json_encode($bad));
+}
+check(($sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html'])[1]['meta']['seoTitle'] ?? null) === '合成の祭について | 合成の祭 <b>', 'what was refused changed nothing');
+check(($sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html', 'seoTitle' => str_repeat('あ', 120)])[0]) === 200, '120 characters are taken');
+
+// A post: the same, in the blog's folder; off the sitemap too.
+[$status, $body] = $sep('/api/pages/20261201-s001/meta', ['title' => '合成の記事', 'date' => '2026-12-01', 'seoTitle' => '合成の記事を読む', 'noindex' => true]);
+$sePost = $seRead('blog/20261201-s001/index.html');
+check($status === 200 && $seTitle($sePost) === '合成の記事を読む' && $seOg($sePost) === '合成の記事' && $seRobots($sePost) === 'noindex, follow' && !str_contains($sePost, 'application/ld+json'), 'a post: its own title, noindex, no structured data: ' . $sePost);
+check(!str_contains($seRead('sitemap.xml'), '20261201-s001') && str_contains($seRead('blog/index.html'), '合成の記事'), 'the post leaves the sitemap, and stays in the blog\'s list');
+
+// Written again by --rebuild as they are.
+$se->rebuildSite();
+check($seTitle($seRead('about.html')) === str_repeat('あ', 120) && $seRobots($seRead('about.html')) === 'noindex, follow' && $seTitle($seRead('blog/20261201-s001/index.html')) === '合成の記事を読む' && !str_contains($seRead('sitemap.xml'), 'about.html'), 'a rebuild writes them as they are');
+
+// The list of pages says them, only when set, as the meta does: the window that publishes a writer's
+// request shows them (review.md §5).
+$seListed = static function () use ($se, $json): array {
+    [, $listed] = $se->handle('GET', '/api/pages', '', $json);
+    return array_column([...$listed['pages'] ?? [], ...$listed['sitePages'] ?? []], null, 'id');
+};
+$seRows = $seListed();
+check(($seRows['about']['seoTitle'] ?? null) === str_repeat('あ', 120) && ($seRows['about']['noindex'] ?? null) === true && ($seRows['20261201-s001']['seoTitle'] ?? null) === '合成の記事を読む' && ($seRows['20261201-s001']['noindex'] ?? null) === true
+    && !array_key_exists('seoTitle', $seRows['top'] ?? []) && !array_key_exists('noindex', $seRows['top'] ?? []), 'the list of pages says them where set: ' . json_encode([$seRows['about'] ?? null, $seRows['top'] ?? null], JSON_UNESCAPED_UNICODE));
+
+// Taken off: as before, to the byte.
+$sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html', 'description' => '', 'seoTitle' => '', 'noindex' => false]);
+[$status, $body] = $sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html']);
+check($status === 200 && !array_key_exists('seoTitle', $body['meta']) && !array_key_exists('noindex', $body['meta']) && $seRead('about.html') === $seAboutFirst && str_contains($seRead('sitemap.xml'), 'about.html'), 'taken off: the page as it was first, to the byte, and in the sitemap again');
+check($seDb->query("SELECT seo_title, noindex FROM page_meta WHERE id = 'about'")->fetch(PDO::FETCH_NUM) === ['', 0], 'page_meta keeps them as seo_title (empty for none) and noindex (0 or 1)');
+check(!array_key_exists('seoTitle', $seListed()['about'] ?? []) && !array_key_exists('noindex', $seListed()['about'] ?? []), 'taken off: the list says neither');
+$se = null;
+removeTree($seDir);
+
+// A blog alone (its posts one folder down), and the same site not for search engines (an edition being
+// prepared, editions.md §5): there "noindex, nofollow" stays, the title for search results still taken.
+foreach ([false, true] as $seHidden) {
+    $seDir = sys_get_temp_dir() . '/wge-test-seo-blog-' . bin2hex(random_bytes(4));
+    mkdir($seDir);
+    $se = new Api(TestDb::open('sqlite::memory:'), $seDir, $format, $renderer, siteUrl: 'https://blog.example/', blog: new Blog('合成の日記', $format, $renderer, 'https://blog.example/', noindex: $seHidden), noindex: $seHidden);
+    $se->handle('POST', '/api/pages/20261201-b001/load', json_encode(['initialSource' => "<Text>本文</Text>\n", 'meta' => ['title' => '日記の記事', 'date' => '2026-12-01']]), $json);
+    $se->handle('POST', '/api/pages/20261201-b001/publish', json_encode(['revision' => 0]), $json);
+    [$status] = $se->handle('POST', '/api/pages/20261201-b001/meta', json_encode(['title' => '日記の記事', 'date' => '2026-12-01', 'seoTitle' => '日記の記事を読む', 'noindex' => true]), $json);
+    $sePost = (string) @file_get_contents($seDir . '/20261201-b001/index.html');
+    check($status === 200 && $seTitle($sePost) === '日記の記事を読む' && $seOg($sePost) === '日記の記事' && $seRobots($sePost) === ($seHidden ? 'noindex, nofollow' : 'noindex, follow') && !str_contains((string) @file_get_contents($seDir . '/sitemap.xml'), '20261201-b001'),
+        ($seHidden ? 'a blog not for search engines: noindex, nofollow stays' : 'a blog alone: its post\'s own title, noindex with its links followed, off the sitemap') . ': ' . $sePost);
+    $se = null;
+    removeTree($seDir);
+}
+
 // Requests to publish (review.md), in a file of their own.
 require __DIR__ . '/test-review.php';
+
+// ------------------------------------------------------- part 35: the plugins' styles checked (plugins.md §12.2)
+
+// Each case of fixtures/plugin-styles.json: refused for its reason; taken, as written again, and the
+// same again when what was written is checked once more (nothing it writes reads otherwise).
+$psCases = json_decode((string) file_get_contents(__DIR__ . '/fixtures/plugin-styles.json'), true, 16, JSON_THROW_ON_ERROR);
+foreach ($psCases['refused'] as $k => $case) {
+    [$css, $why] = Plugins::checkStyles($case['css']);
+    check($css === null && ($why[0] ?? null) === $case['code'] && is_string($why[1] ?? null) && $why[1] !== '', "styles refused #{$k} ({$case['code']}): " . json_encode([$case['css'], $why], JSON_UNESCAPED_UNICODE));
+}
+foreach ($psCases['accepted'] as $k => $case) {
+    [$css, $why] = Plugins::checkStyles($case['css']);
+    [$again] = $css === null ? [null] : Plugins::checkStyles($css);
+    check($css === $case['out'] && $again === $css && !str_contains((string) $css, '/*') && !str_contains((string) $css, '*/'), "styles taken #{$k}, written again the same: " . json_encode([$case['css'], $css, $why, $again], JSON_UNESCAPED_UNICODE));
+}
+// Sizes and counts, and where it is said (the line).
+check((Plugins::checkStyles(str_repeat(' ', Plugins::MAX_STYLE_BYTES + 1))[1][0] ?? null) === 'size', 'over 64 KB: refused');
+check((Plugins::checkStyles(str_repeat("a{color:red}\n", 501))[1][0] ?? null) === 'rules', 'over 500 rules: refused');
+check(Plugins::checkStyles(str_repeat("a{color:red}\n", 500))[0] !== null, '500 rules: taken');
+check((Plugins::checkStyles("a{color:red}\n\n/* x */\nb{background:url(x)}")[1][2] ?? null) === 4, 'what is refused says its line');
+check((Plugins::checkStyles("a{color:red}\xff")[1][0] ?? null) === 'character', 'not UTF-8: refused');
+// Another eye than the cases written by hand (the review of the checker): random mixes of what is
+// awkward, seeded; each taken is the same when checked again, opens no comment, and has no "(" but a
+// function's of the lists or one inside a function.
+$psPieces = ['a', 'b', '.wge-button', '#x', ' ', "\n", '{', '}', ';', ':', ',', '(', ')', '[', ']', '"', "'", '/', '*', '/*', '*/', '@import', '@media', 'url(', 'url', 'calc(', 'var(', '--x', 'color', 'red', '1', '1px', '1url(', '-url(', '.url(', 'image-set(', 'x"', '"x', '!important', '>', '+', '~', '&', '=', 'nth-child(', ':not(', 'rgb(', '%', 'e', '-', '\\', '<', ':not([', ')]', '])', ':is(', 'a[x'];
+mt_srand(20261212);
+$psTaken = 0;
+$psBad = [];
+$psOuts = [];
+$psAllowed = static function (string $out): bool {
+    // Every "(" is a function's of STYLE_FUNCTIONS or STYLE_PSEUDO, or stands inside one (strings hold none).
+    $depth = 0;
+    $n = strlen($out);
+    for ($i = 0; $i < $n; $i++) {
+        $c = $out[$i];
+        if ($c === '"' || $c === "'") {
+            $i = (int) strpos($out, $c, $i + 1);
+            continue;
+        }
+        if ($c === ')') {
+            $depth--;
+            continue;
+        }
+        if ($c !== '(') {
+            continue;
+        }
+        // An @media's condition: its brackets are no function's, up to its "{".
+        $media = strrpos(substr($out, 0, $i), '@media ');
+        if ($media !== false && !str_contains(substr($out, $media, $i - $media), '{')) {
+            continue;
+        }
+        preg_match('/(-?-?[a-zA-Z_][a-zA-Z0-9_-]*)$/', substr($out, 0, $i), $m);
+        $name = strtolower($m[1] ?? '');
+        $ok = $name !== '' ? in_array($name, ['rgb', 'rgba', 'hsl', 'hsla', 'hwb', 'lab', 'lch', 'oklab', 'oklch', 'color-mix', 'calc', 'min', 'max', 'clamp', 'var', 'linear-gradient', 'radial-gradient', 'conic-gradient', 'repeating-linear-gradient', 'repeating-radial-gradient', 'repeating-conic-gradient', 'repeat', 'minmax', 'fit-content', 'translate', 'translatex', 'translatey', 'rotate', 'scale', 'scalex', 'scaley', 'skew', 'skewx', 'skewy', 'matrix', 'cubic-bezier', 'steps', 'blur', 'brightness', 'contrast', 'drop-shadow', 'grayscale', 'hue-rotate', 'invert', 'opacity', 'saturate', 'sepia', 'counter', 'counters', 'not', 'is', 'where', 'has', 'nth-child', 'nth-last-child', 'nth-of-type', 'nth-last-of-type', 'lang', 'dir'], true) : $depth > 0;
+        if (!$ok) {
+            return false;
+        }
+        $depth++;
+    }
+    return true;
+};
+// Half free mixes, half rules with awkward pieces put in (so that many are taken).
+$psSelectors = ['a', '.wge-button', 'h1 > a', 'a:hover', 'li:nth-child(2n+1)', 'a[href^="x"]', ':root', 'a::after', 'a, b', ':not([x])', 'a:is(.b, [c])', ':not([)]', 'a[x:not(])'];
+$psValues = ['red', '1px', 'calc(1px + 2px)', 'var(--x, red)', '"x"', "'y'", '#fff', '1/2', 'rgb(0 0 0 / 50%)', '0 auto', 'url', '-1', '+2', '.5em'];
+$psPiece = static fn (): string => $psPieces[mt_rand(0, count($psPieces) - 1)];
+for ($k = 0; $k < 20000; $k++) {
+    $css = '';
+    if ($k % 2 === 0) {
+        for ($j = 0, $len = mt_rand(1, 24); $j < $len; $j++) {
+            $css .= $psPiece();
+        }
+    } else {
+        for ($r = 0, $rules = mt_rand(1, 3); $r < $rules; $r++) {
+            $value = $psValues[mt_rand(0, count($psValues) - 1)];
+            for ($j = 0, $len = mt_rand(0, 3); $j < $len; $j++) {
+                $value .= (mt_rand(0, 1) === 1 ? ' ' : '') . (mt_rand(0, 2) === 0 ? $psPiece() : $psValues[mt_rand(0, count($psValues) - 1)]);
+            }
+            $rule = $psSelectors[mt_rand(0, count($psSelectors) - 1)] . '{' . (mt_rand(0, 1) === 1 ? '--x' : 'color') . ':' . $value . '}';
+            $css .= mt_rand(0, 4) === 0 ? '@media (min-width:600px){' . $rule . '}' : $rule;
+        }
+    }
+    [$out] = Plugins::checkStyles($css);
+    if ($out === null) {
+        continue;
+    }
+    $psTaken++;
+    [$again] = Plugins::checkStyles($out);
+    if ($again !== $out || str_contains($out, '/*') || str_contains($out, '*/') || stripos($out, 'url(') !== false || !$psAllowed($out)) {
+        $psBad[] = [$css, $out, $again];
+    }
+    if ($out !== '' && count($psOuts) < 500) {
+        $psOuts[] = $out;
+    }
+}
+check($psBad === [] && $psTaken > 100, "random mixes (seed 20261212, 20000 tried, {$psTaken} taken): each taken is the same again, opens no comment, calls no function not listed: " . json_encode(array_slice($psBad, 0, 3), JSON_UNESCAPED_UNICODE));
+// And each, and every case taken, passes the renderer's own guard (E_STYLES: brackets closed by their own
+// kind, the review of #263, low 1), so that what the checker takes never stops the site's style.css.
+$psGuarded = [];
+foreach (array_merge(array_column($psCases['accepted'], 'out'), $psOuts) as $out) {
+    try {
+        $renderer->withPluginStyles(static fn (): array => [['id' => 'x', 'css' => $out]])->stylesheet();
+    } catch (\WebGenEngine\Source\RenderError $e) {
+        $psGuarded[] = $out;
+    }
+}
+check($psGuarded === [], 'what the checker takes, the renderer writes: ' . json_encode(array_slice($psGuarded, 0, 3), JSON_UNESCAPED_UNICODE));
+echo "  styles at random: 20000 tried, {$psTaken} taken\n";
+// What was taken, for a browser to read (the screen's check: no request out, no url( in its rules).
+if (getenv('WGE_STYLES_OUT') !== false && getenv('WGE_STYLES_OUT') !== '') {
+    file_put_contents((string) getenv('WGE_STYLES_OUT'), json_encode(array_merge(array_column($psCases['accepted'], 'out'), $psOuts), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+}
+// How long checking takes (§12.3): a plain file of about 20 KB, and the worst of 64 KB.
+$psPlain = str_repeat(".wge-button:hover, .wge-card > .wge-heading { color: var(--wge-color-accent, #b5542b); padding: calc(1rem + 2px) 0; }\n", 160);
+$psWorst = str_repeat('a{margin:1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1}', 400);
+$psWorst = substr($psWorst, 0, Plugins::MAX_STYLE_BYTES - 200);
+$psWorst = substr($psWorst, 0, (int) strrpos($psWorst, '}') + 1);
+$t0 = hrtime(true);
+[$psOutPlain] = Plugins::checkStyles($psPlain);
+$psMsPlain = (hrtime(true) - $t0) / 1e6;
+$t0 = hrtime(true);
+[$psOutWorst] = Plugins::checkStyles($psWorst);
+$psMsWorst = (hrtime(true) - $t0) / 1e6;
+check($psOutPlain !== null && $psOutWorst !== null, 'the measured ones are taken');
+echo sprintf("  styles checked: %d bytes in %.1f ms, %d bytes (the worst) in %.1f ms\n", strlen($psPlain), $psMsPlain, strlen($psWorst), $psMsWorst);
+
+// What the checker said is kept by the bytes' hash (the review of #263, low 2): each request opens the
+// plugins, and the densest 256 KB took up to 280 ms. Four plugins of the densest 64 KB that passes
+// (stars in a selector, the reviewer's time3), opened as the entry opens them each request.
+$psDir = sys_get_temp_dir() . '/wge-test-styles-' . bin2hex(random_bytes(4));
+$psDense = str_repeat('*', Plugins::MAX_STYLE_BYTES - 3) . '{}';
+foreach (['p1', 'p2', 'p3', 'p4'] as $id) {
+    mkdir("{$psDir}/{$id}", 0775, true);
+    file_put_contents("{$psDir}/{$id}/plugin.json", json_encode(['version' => 1, 'id' => $id, 'name' => $id, 'permissions' => ['styles'], 'styles' => [['file' => 'a.css']]]));
+    file_put_contents("{$psDir}/{$id}/a.css", $psDense);
+}
+$psDb = TestDb::open('sqlite::memory:');
+$psOpen = static function () use ($psDb, $psDir): array {
+    $t0 = hrtime(true);
+    $plugins = Plugins::open($psDb, $psDir, null, null, false, null, null, true, true);
+    return [(hrtime(true) - $t0) / 1e6, array_column($plugins->resolve()['list'], null, 'id')];
+};
+[$psCold, $psRows] = $psOpen();
+$psWarm = [];
+for ($k = 0; $k < 5; $k++) {
+    $psWarm[] = $psOpen()[0];
+}
+$psKey = Plugins::styleKey($psDense);
+$psKept = $psDb->query("SELECT COUNT(*) FROM plugin_styles WHERE hash = '{$psKey}'")->fetchColumn();
+check(array_column($psRows, 'state', 'id') === ['p1' => 'off', 'p2' => 'off', 'p3' => 'off', 'p4' => 'off'] && (int) $psKept === 1 && max($psWarm) < 60,
+    sprintf('the checker\'s answer kept by the bytes\' hash: opened again in %.1f ms at most (the first, %.1f ms): ', max($psWarm), $psCold) . json_encode([$psKept, array_column($psRows, 'state', 'id')]));
+echo sprintf("  4 x %d bytes of styles: the first open %.1f ms, again %.1f-%.1f ms\n", strlen($psDense), $psCold, min($psWarm), max($psWarm));
+check(array_values(array_diff(scandir("{$psDir}/p1") ?: [], ['.', '..'])) === ['a.css', 'plugin.json'], 'nothing is written beside the plugin\'s files');
+// The bytes changed (the same size, the same time): a new key, checked again, refused.
+$psMtime = filemtime("{$psDir}/p1/a.css");
+file_put_contents("{$psDir}/p1/a.css", 'a{background:url(x)}' . str_repeat(' ', strlen($psDense) - 20));
+touch("{$psDir}/p1/a.css", (int) $psMtime);
+[, $psRows] = $psOpen();
+check(($psRows['p1']['state'] ?? null) === 'broken' && str_contains($psRows['p1']['problem']['message'] ?? '', '使えない関数'), 'a file changed, keeping its size and time, is checked again: ' . json_encode($psRows['p1'] ?? null, JSON_UNESCAPED_UNICODE));
+// A refusal is kept too, and a row that does not read as an answer is worked out again.
+[, $psRows] = $psOpen();
+check(($psRows['p1']['state'] ?? null) === 'broken', 'a refusal kept is a refusal');
+$psDb->exec("UPDATE plugin_styles SET result = 'not json'");
+[, $psRows] = $psOpen();
+check(($psRows['p1']['state'] ?? null) === 'broken' && ($psRows['p2']['state'] ?? null) === 'off' && $psDb->query("SELECT result FROM plugin_styles WHERE hash = '{$psKey}'")->fetchColumn() !== 'not json', 'a row that does not read is checked again, and kept anew');
+// The checker's version is in the key: a row kept by another version is never used.
+$psDb->exec('DELETE FROM plugin_styles');
+$psDb->prepare('INSERT INTO plugin_styles (hash, result, at) VALUES (?, ?, ?)')->execute([hash('sha256', "1\n" . $psDense), '{"css":"a{color:red}"}', time()]);
+[, $psRows] = $psOpen();
+check(($psRows['p2']['state'] ?? null) === 'off' && (int) $psDb->query("SELECT COUNT(*) FROM plugin_styles WHERE hash = '{$psKey}'")->fetchColumn() === 1, 'a row of another checker\'s version is not used');
+// The second review of #263, low 1: an answer older than 30 days is never used, read or not; and the key
+// holds the checker's own source (Plugins.php's bytes), so that a checker changed without its version
+// raised never reads what an older one said. Each with an answer that would let url() through.
+$psEvil = '{"css":"b{background:url(https://e.example/a)}"}';
+$psStyles = static function () use ($psDb, $psDir): string {
+    $plugins = Plugins::open($psDb, $psDir, null, null, false, null, null, true, true);
+    $plugins->enable('p2', ['styles'], time());
+    return implode("\n", array_column($plugins->styles(), 'css'));
+};
+$psDb->exec("UPDATE plugin_styles SET result = '{$psEvil}', at = " . (time() - 100 * 86400));
+$psRead = [$psStyles(), $psStyles(), $psStyles()];
+check(!str_contains(implode('', $psRead), 'url(') && $psDb->query("SELECT COUNT(*) FROM plugin_styles WHERE result = '{$psEvil}'")->fetchColumn() == 0,
+    'an answer kept more than 30 days ago is not used, however often it would be read: ' . json_encode($psRead));
+$psDb->exec('DELETE FROM plugin_styles');
+$psDb->prepare('INSERT INTO plugin_styles (hash, result, at) VALUES (?, ?, ?)')->execute([hash('sha256', "2\n" . $psDense), $psEvil, time()]);
+check(!str_contains($psStyles(), 'url('), 'an answer kept under the version alone (its checker\'s source not in the key) is not used');
+// The running code's WGE version is in the key too: during an update, a process still running the older
+// code (opcache) has the older version, so what it said is apart from the new code's, though the file
+// on disk (the fingerprint) is the new one already. An answer of another version, all else the same, is
+// not used.
+$psDb->exec('DELETE FROM plugin_styles');
+$psDb->prepare('INSERT INTO plugin_styles (hash, result, at) VALUES (?, ?, ?)')->execute([Plugins::styleKey($psDense, 'another-version'), $psEvil, time()]);
+check(!str_contains($psStyles(), 'url(') && Plugins::styleKey($psDense, 'another-version') !== Plugins::styleKey($psDense), 'an answer kept by another WGE version is not used');
+$psDb = null;
+removeTree($psDir);
 
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";
