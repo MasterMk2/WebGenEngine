@@ -333,7 +333,7 @@ check($status === 404, 'a title for a page not loaded is refused');
 [$status] = $bpost('/api/pages/20261123-a1b2/publish', ['revision' => 0]);
 $contents = (string) @file_get_contents($site . '/index.html');
 $page = (string) @file_get_contents($site . '/20261123-a1b2/index.html');
-check($status === 200 && str_contains($page, '<title>合成の記事 &lt;b&gt;&amp;"</title>'), 'a post is written with its title, escaped as text');
+check($status === 200 && str_contains($page, '<title>合成の記事 &lt;b&gt;&amp;" – 合成のお知らせ</title>'), 'a post is written with its title and the blog\'s name, escaped as text');
 check(str_contains($contents, 'href="20261123-a1b2/"') && str_contains($contents, '2026年11月23日') && str_contains($contents, '合成の記事 &lt;b&gt;') && !str_contains($contents, '<b>'), 'the contents page lists the post, its title escaped');
 check(!str_contains($contents, 'data-wge-path') && str_contains($contents, 'href="style.css"'), 'the contents page is a plain public page');
 $feed = (string) @file_get_contents($site . '/feed.xml');
@@ -418,7 +418,7 @@ check($status === 200, 'the second publish is taken back');
 [$status, $body] = $bpost('/api/pages/20261101-c3d4/meta', ['title' => '合成の改めた題', 'date' => '2026-12-01']);
 $contents = (string) @file_get_contents($site . '/index.html');
 check($status === 200 && str_contains($contents, '合成の改めた題') && strpos($contents, '20261101-c3d4/') < strpos($contents, '20261123-a1b2/'), 'a new title or date rewrites the contents page');
-check(str_contains((string) @file_get_contents($site . '/20261101-c3d4/index.html'), '<title>合成の改めた題</title>'), 'a new title rewrites the published post');
+check(str_contains((string) @file_get_contents($site . '/20261101-c3d4/index.html'), '<title>合成の改めた題 – 合成のお知らせ</title>'), 'a new title rewrites the published post');
 [$status, $body] = $blogApi->handle('GET', '/api/pages', '', []);
 check(array_column($body['pages'], 'id') === ['20261101-c3d4', '20261123-a1b2'] && $body['pages'][0]['published'] === true, 'the list has the pages, newest date first');
 [$status, $body] = $bpost('/api/pages/20261123-a1b2/delete', []);
@@ -657,7 +657,7 @@ check($body['versions'] === [], 'and the refused page is not published');
 [$status, $body] = $spost('/api/pages/exh/meta', ['title' => '出展', 'path' => 'exhibitors-2026.html']);
 check($status === 200 && $body['meta']['path'] === 'exhibitors-2026.html', 'the path can be changed');
 [$status] = $spost('/api/pages/exh/publish', ['revision' => 0]);
-check($status === 200 && str_contains($sread('exhibitors-2026.html'), '<title>出展</title>'), 'and the page is published there');
+check($status === 200 && str_contains($sread('exhibitors-2026.html'), '<title>出展 – 合成の祭</title>'), 'and the page is published there');
 mkdir($siteDir . '/x');
 file_put_contents($siteDir . '/notdir', 'a file');
 [$status] = $spost('/api/pages/under/load', ['initialSource' => $links, 'meta' => ['title' => '下', 'path' => 'notdir/a.html']]);
@@ -671,7 +671,7 @@ check(in_array('en-top', $rebuilt, true) && !in_array('under', $rebuilt, true) &
 
 // A new path takes effect on the next publish only.
 [$status, $body] = $spost('/api/pages/en-top/meta', ['title' => 'Fest!', 'path' => 'en/top.html']);
-check($status === 200 && str_contains($sread('en/index.html'), '<title>Fest!</title>') && !is_file($siteDir . '/en/top.html'), 'changing the path rewrites the published page where it is');
+check($status === 200 && str_contains($sread('en/index.html'), '<title>Fest! – 合成の祭</title>') && !is_file($siteDir . '/en/top.html'), 'changing the path rewrites the published page where it is');
 check($body['meta']['path'] === 'en/top.html' && $body['meta']['livePath'] === 'en/index.html', 'the answer tells the next path from the one written now');
 [, $body] = $siteApi->handle('GET', '/api/pages', '', []);
 $enRow = array_values(array_filter($body['pages'], static fn (array $p) => $p['id'] === 'en-top'))[0];
@@ -926,7 +926,7 @@ check($status === 200 && $body['meta']['kind'] === 'page' && $body['meta']['path
 check($status === 409 && $body['reason'] === 'path-occupied' && $sbr('index.html') === 'not written by WGE', 'the site\'s first page is not written over a file WGE did not write');
 [$status] = $sbp('/api/pages/about/publish', ['revision' => 0]);
 [$status2] = $sbp('/api/pages/20261122-cccc/publish', ['revision' => 0]);
-check($status === 200 && $status2 === 200 && str_contains($sbr('about.html'), '<title>について</title>') && str_contains($sbr('blog/20261122-cccc/index.html'), '新しい記事') && str_contains($sbr('blog/index.html'), 'href="20261122-cccc/"'), 'a page goes where its path says, a post under blog/');
+check($status === 200 && $status2 === 200 && str_contains($sbr('about.html'), '<title>について – 合成の祭</title>') && str_contains($sbr('blog/20261122-cccc/index.html'), '新しい記事') && str_contains($sbr('blog/index.html'), 'href="20261122-cccc/"'), 'a page goes where its path says, a post under blog/');
 check(!is_file($sbDir . '/20261122-cccc.html') && is_file($sbDir . '/style.css'), 'a post is not written as a page of the site');
 check($sbr('sitemap.xml') === $sitemapAt(['https://fest.example/about.html' => $publishedAt($sbDb, 'about'), 'https://fest.example/blog/' => null, 'https://fest.example/blog/20261122-cccc/' => $publishedAt($sbDb, '20261122-cccc'), 'https://fest.example/blog/20261120-aaaa/' => $publishedAt($sbDb, '20261120-aaaa')]), 'the sitemap has the pages, then the blog and its posts, newest first: ' . $sbr('sitemap.xml'));
 [, $body] = $sb->handle('GET', '/api/pages', '', []);
@@ -2435,7 +2435,7 @@ check(str_contains($ja, '<html lang="ja">') && !str_contains($ja, 'hreflang') &&
 [$status] = $lnp('/api/pages/en-exh/publish', ['revision' => 0]);
 $en = $lnr('en/exhibitors.html');
 $ja = $lnr('exhibitors.html');
-check($status === 200 && str_contains($en, '<html lang="en">') && str_contains($en, '<title>Exhibitors!</title>'), 'a translation is written in its own language');
+check($status === 200 && str_contains($en, '<html lang="en">') && str_contains($en, '<title>Exhibitors! – 合成の祭</title>'), 'a translation is written in its own language (the site has no English name: its name)');
 $alternates = "<link rel=\"canonical\" href=\"https://fest.example/en/exhibitors.html\">\n<link rel=\"alternate\" hreflang=\"ja\" href=\"https://fest.example/exhibitors.html\">\n<link rel=\"alternate\" hreflang=\"en\" href=\"https://fest.example/en/exhibitors.html\">\n<link rel=\"alternate\" hreflang=\"x-default\" href=\"https://fest.example/exhibitors.html\">\n";
 check(str_contains($en, $alternates), 'the translation links to both pages of the pair, the original also as the one for any other language');
 check(str_contains($ja, "<link rel=\"canonical\" href=\"https://fest.example/exhibitors.html\">\n<link rel=\"alternate\" hreflang=\"ja\" href=\"https://fest.example/exhibitors.html\">\n<link rel=\"alternate\" hreflang=\"en\" href=\"https://fest.example/en/exhibitors.html\">\n<link rel=\"alternate\" hreflang=\"x-default\" href=\"https://fest.example/exhibitors.html\">\n"), 'publishing the translation writes the original again, with the same links');
@@ -3299,7 +3299,7 @@ $sdPublish = static function (string $id, string $title, string $date, string $d
 $sdPublish('20261211-aaaa', '合成の記事 </script><!-- &', '2026-12-11', '合成の説明');
 $a = $sdr('20261211-aaaa/index.html');
 check(str_contains($a, "<meta name=\"twitter:card\" content=\"summary\">\n<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"BlogPosting\",\"headline\":\"合成の記事 \\u003c/script\\u003e\\u003c!-- \\u0026\",\"description\":\"合成の説明\",\"datePublished\":\"2026-12-11\",\"inLanguage\":\"ja\",\"url\":\"https://blog.example/20261211-aaaa/\"}</script>\n<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"BreadcrumbList\",\"itemListElement\":[{\"@type\":\"ListItem\",\"position\":1,\"name\":\"合成の日記\",\"item\":\"https://blog.example/\"},{\"@type\":\"ListItem\",\"position\":2,\"name\":\"合成の記事 \\u003c/script\\u003e\\u003c!-- \\u0026\",\"item\":\"https://blog.example/20261211-aaaa/\"}]}</script>\n<link rel=\"stylesheet\" href=\"../style.css\">"), 'a post published the day it is dated: its date only, the title escaped so that it ends nothing, and the way back to the contents: ' . $a);
-check(substr_count($a, '</script>') === 2 && str_contains($a, "<main class=\"wge-page\">\n<div class=\"wge-post-head\">") && str_contains($a, '<title>合成の記事 &lt;/script&gt;&lt;!-- &amp;</title>'), 'the post\'s frame is in its place, and no value closed a script');
+check(substr_count($a, '</script>') === 2 && str_contains($a, "<main class=\"wge-page\">\n<div class=\"wge-post-head\">") && str_contains($a, '<title>合成の記事 &lt;/script&gt;&lt;!-- &amp; – 合成の日記</title>'), 'the post\'s frame is in its place, and no value closed a script');
 check(($ldOf($sdr('index.html'))) === [['@context' => 'https://schema.org', '@type' => 'WebSite', 'name' => '合成の日記', 'url' => 'https://blog.example/', 'inLanguage' => 'ja']], 'the contents page of a blog alone is the site\'s top page: ' . $sdr('index.html'));
 // Another post, dated earlier: published on a later day, it says when. The first one is written again
 // (the posts on either side changed) and says the same.
@@ -4451,11 +4451,14 @@ check($beStatus === [200, 200, 200, 200], 'two English posts in a category, publ
 check(str_contains($beContents, '<html lang="en">') && str_contains($beContents, '<time class="wge-posts-date" datetime="2026-11-20">November 20, 2026</time>') && str_contains($beContents, '<nav class="wge-posts-categories" aria-label="Categories">') && str_contains($beContents, 'RSS feed'), 'the contents page is in English: ' . $beContents);
 check(str_contains($bePost, '<html lang="en">') && str_contains($bePost, '<a href="../"><span aria-hidden="true">‹&nbsp;</span>Synthetic news</a>') && str_contains($bePost, '<nav class="wge-post-pager" aria-label="Previous and next posts">')
     && str_contains($bePost, '<span class="wge-post-pager-label">Next post<span aria-hidden="true">&nbsp;›</span></span>') && str_contains($bePost, '<span aria-hidden="true">‹&nbsp;</span>All posts</a>') && str_contains($bePost, '<ul class="wge-post-categories" aria-label="Categories">'), 'a post is in English: ' . $bePost);
-check(str_contains($beCategory, '<html lang="en">') && str_contains($beCategory, '<title>Category: News – Synthetic news</title>'), 'a category\'s page is in English: ' . $beCategory);
+check(str_contains($beCategory, '<html lang="en">') && str_contains($beCategory, '<title>Category: News – Synthetic</title>') && str_contains($beCategory, '<meta property="og:title" content="Category: News">'), 'a category\'s page is in English, titled with the site\'s name (rendering.md §5.2): ' . $beCategory);
 $beAll = $beContents . $bePost . $beCategory;
 check(preg_match('/[\x{3040}-\x{30ff}\x{4e00}-\x{9fff}]/u', $beAll) !== 1, 'no Japanese word is left on them');
 $be = null;
 removeTree($beDir);
+
+// The site's name in the pages' <title> (rendering.md §5.2), in a file of its own.
+require __DIR__ . '/test-titles.php';
 
 // Requests to publish (review.md), in a file of their own.
 require __DIR__ . '/test-review.php';

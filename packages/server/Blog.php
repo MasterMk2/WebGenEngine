@@ -101,10 +101,13 @@ final class Blog
         return $words . '<span aria-hidden="true">&nbsp;›</span>';
     }
 
-    /** The title of the page of a category or tag: what it is, its name, which page, the blog's name. */
+    /**
+     * The title of the page of a category or tag: what it is, its name and which page, in the blog's
+     * language; the name after it in <title> is Site::titledHead's (rendering.md §5.2).
+     */
     public function termPageTitle(string $kind, string $name, int $n): string
     {
-        return self::pageTitle(self::w($this->lang, $kind === 'tag' ? 'tag' : 'category') . self::w($this->lang, 'colon') . $name, $n, $this->lang) . ' – ' . $this->title;
+        return self::pageTitle(self::w($this->lang, $kind === 'tag' ? 'tag' : 'category') . self::w($this->lang, 'colon') . $name, $n, $this->lang);
     }
 
     /**
@@ -119,11 +122,12 @@ final class Blog
      * @param list<array{id: int, name: string, href: string}> $categories the categories with published posts (taxonomy.md §5.3), listed under the posts; none: as before
      * @param Renderer|null $renderer the one to write it with (a site's, with the blog's boxes in its header and footer filled, Api::blogIn); null: the blog's own
      * @param bool $paged whether the list is in pages (blog.md §14): the first PER_PAGE posts here and the way to the others; else all of them, as before
+     * @param string $name the name after its title in <title> (a site's, rendering.md §5.2); "": its title alone, as a blog alone's
      * @return array<string, string|null> null removes the file
      */
-    public function files(array $posts, ?Document $header = null, ?Document $footer = null, array $more = [], array $scripts = [], array $categories = [], ?Renderer $renderer = null, bool $paged = false): array
+    public function files(array $posts, ?Document $header = null, ?Document $footer = null, array $more = [], array $scripts = [], array $categories = [], ?Renderer $renderer = null, bool $paged = false, string $name = ''): array
     {
-        $head = $this->contentsHead($more);
+        $head = Site::titledHead($this->contentsHead($more), $this->title, $name);
         // In a site (site.md §9) the contents page carries the site's header and footer, made for it.
         $html = ($renderer ?? $this->renderer)->renderPage($this->format->parse($this->contentsSource()), $this->title, $this->lang, 'style.css', false, $head, $header, $footer, $scripts);
         $pages = $paged ? self::pageCount(count($posts)) : 1;
@@ -139,10 +143,12 @@ final class Blog
      * @param list<array{id: int, name: string, href: string}> $categories as files() takes them
      * @param array<string, mixed> $head
      * @param array<string, mixed> $scripts
+     * @param string $name as files() takes it
      */
-    public function contentsPage(int $n, array $posts, string $up, array $categories, ?Document $header, ?Document $footer, array $head, array $scripts = [], ?Renderer $renderer = null): string
+    public function contentsPage(int $n, array $posts, string $up, array $categories, ?Document $header, ?Document $footer, array $head, array $scripts = [], ?Renderer $renderer = null, string $name = ''): string
     {
-        $html = ($renderer ?? $this->renderer)->renderPage($this->format->parse($this->contentsSource()), self::pageTitle($this->title, $n, $this->lang), $this->lang, $up . 'style.css', false, $head, $header, $footer, $scripts);
+        $title = self::pageTitle($this->title, $n, $this->lang);
+        $html = ($renderer ?? $this->renderer)->renderPage($this->format->parse($this->contentsSource()), $title, $this->lang, $up . 'style.css', false, Site::titledHead($head, $title, $name), $header, $footer, $scripts);
         return self::insertIntoMain($html, $this->crumb($up), $this->contentsList(self::pageOf($posts, $n), $up, $categories, null, false, self::listPagerBox($n, self::pageCount(count($posts)), '', $this->lang)));
     }
 
@@ -375,14 +381,17 @@ final class Blog
      * @param array<string, mixed> $scripts
      * @param Renderer|null $renderer as files() takes it
      * @param int $n which of its pages this is (blog.md §14): its posts, its title and the way to the others; 0, all of them on one, as before
+     * @param string|null $siteName the name after its title in <title> (a site's, rendering.md §5.2); null: the blog's
      */
-    public function archive(string $kind, int $id, string $name, string $description, array $posts, string $up, array $categories, ?Document $header, ?Document $footer, array $head, array $scripts = [], ?Renderer $renderer = null, int $n = 0): string
+    public function archive(string $kind, int $id, string $name, string $description, array $posts, string $up, array $categories, ?Document $header, ?Document $footer, array $head, array $scripts = [], ?Renderer $renderer = null, int $n = 0, ?string $siteName = null): string
     {
         // What each kind is called on its pages (taxonomy.md §5), in the blog's language.
         $words = self::w($this->lang, $kind === 'tag' ? 'tag' : 'category');
         $source = "<Section background=\"subtle\" padding=\"md\" width=\"narrow\">\n  <Stack>\n    <Text size=\"sm\" tone=\"muted\">" . self::text($words) . "</Text>\n    <Heading level=\"1\">" . self::text($name) . "</Heading>\n"
             . ($description !== '' ? '    <Text>' . self::text($description) . "</Text>\n" : '') . "  </Stack>\n</Section>\n";
-        $html = ($renderer ?? $this->renderer)->renderPage($this->format->parse($source), $this->termPageTitle($kind, $name, $n), $this->lang, $up . 'style.css', false, $head, $header, $footer, $scripts);
+        // Its own title for og:title; the name after it in <title> only (before 2026-12-12, in both).
+        $title = $this->termPageTitle($kind, $name, $n);
+        $html = ($renderer ?? $this->renderer)->renderPage($this->format->parse($source), $title, $this->lang, $up . 'style.css', false, Site::titledHead($head, $title, $siteName ?? $this->title), $header, $footer, $scripts);
         $pager = $n > 0 ? self::listPagerBox($n, self::pageCount(count($posts)), '', $this->lang) : null;
         return self::insertIntoMain($html, $this->crumb($up), $this->contentsList($n > 0 ? self::pageOf($posts, $n) : $posts, $up, $categories, $kind === 'category' ? $id : null, true, $pager));
     }

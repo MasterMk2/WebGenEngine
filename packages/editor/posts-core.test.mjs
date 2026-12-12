@@ -2,7 +2,21 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
-import { addressOf, addressShown, cleanPath, cleanTitle, dateLabel, embedLabel, embedSrcFrom, embedTitleFrom, fitWithin, foldersOf, FOOTER, HEADER, isPart, mayBeAdmin, nameOfPath, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, notFoundTemplate, PAGE_ID, pageHref, pageIdFor, partTemplate, pathFromName, postsInLayout, postTemplate, readAddress, today, youtubeEmbedFrom } from './posts-core.mjs';
+import { addressOf, addressShown, cleanPath, cleanTitle, dateLabel, embedLabel, embedSrcFrom, embedTitleFrom, fitWithin, foldersOf, FOOTER, HEADER, isPart, mayBeAdmin, nameOfPath, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, notFoundTemplate, PAGE_ID, pageHref, pageIdFor, partTemplate, pathFromName, postsInLayout, postTemplate, readAddress, titleHint, today, youtubeEmbedFrom } from './posts-core.mjs';
+
+test('the title\'s hint says where it is shown: on a site\'s top page, not in the tab (rendering.md §5.2)', () => {
+  const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+  const asWritten = /<input id="page-title"[^>]* title="([^"]*)">/.exec(html)?.[1];
+  // Any other page: as the page says it (its tab shows its title, the site's name after it).
+  assert.equal(titleHint({ site: true, id: 'exh' }), asWritten);
+  assert.equal(titleHint({ site: true, id: 'en-exh', of: 'exh' }), asWritten);
+  // Without a site's name (no site, a blog's post), the top page's tab shows its title, as before.
+  assert.equal(titleHint({ site: false, id: 'top' }), asWritten);
+  // A site's top page and its translations: the tab shows the site's name; the title is the list's and sharing's.
+  const top = 'タイトル（一覧と、SNS などで共有したときに表示されます。トップページのブラウザのタブには、サイト名が表示されます）';
+  assert.equal(titleHint({ site: true, id: 'top' }), top);
+  assert.equal(titleHint({ site: true, id: 'en-top', of: 'top' }), top);
+});
 
 test('the admins\' ways in are asked for only where the one signed in may be an admin', () => {
   // On its own, ping says who is signed in and what they may do: a writer's or an editor's list asks for none.

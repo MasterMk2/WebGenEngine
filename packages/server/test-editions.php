@@ -237,6 +237,10 @@ foreach (['index.html', 'info/a.html', 'blog/index.html', 'blog/news/index.html'
     $html = (string) file_get_contents($preview . '/' . $page);
     check(str_contains($html, "<title>") && preg_match('#<title>[^<]*</title>\n<meta name="robots" content="noindex, nofollow">#', $html) === 1, "{$page} says noindex first");
 }
+// Its pages are titled with its own name (rendering.md §5.2): its top page with the name alone.
+$titleIn = static fn (string $page): ?string => preg_match('#<title>([^<]*)</title>#', (string) file_get_contents($preview . '/' . $page), $m) === 1 ? $m[1] : null;
+$titles27 = array_map($titleIn, ['index.html', 'info/a.html', 'blog/index.html', 'blog/news/index.html']);
+check($titles27 === ['合成の祭 2027', '案内 2027 – 合成の祭 2027', '合成の祭ブログ – 合成の祭 2027', 'お知らせ – 合成の祭 2027'], 'its pages are titled with its own name: ' . json_encode($titles27, JSON_UNESCAPED_UNICODE));
 check(!str_contains((string) file_get_contents($preview . '/blog/index.html'), 'feed.xml'), 'its blog offers no feed');
 check(str_contains((string) file_get_contents($preview . '/index.html'), '<link rel="canonical" href="https://preview.fest.example/2027/">'), 'its pages are at its own address');
 check($snapshot($tmp . '/site') === $live0, 'publishing in it changes nothing of the live site, byte for byte');
@@ -329,6 +333,19 @@ check($code === 1 && str_contains($out, 'edition 2026: wrote') && str_contains($
 check($snapshot($tmp . '/site') === $live0, 'writing the live one again gives the same bytes');
 [$code, $out] = $cli(['--rebuild', '--edition', '2027']);
 check($code === 0 && substr_count($out, 'wrote') === 1 && str_contains($out, 'edition 2027'), '--rebuild --edition writes the one named');
+// Its pages as the version before 2026-12-12 wrote them, their <title> their own title (their
+// og:title), without its name (rendering.md §5.2): --rebuild writes each again.
+$prepared27 = $snapshot($preview);
+$retitled27 = [];
+foreach (array_keys($prepared27) as $page) {
+    $html = str_ends_with($page, '.html') ? (string) file_get_contents($preview . '/' . $page) : '';
+    if (preg_match('#<meta property="og:title" content="([^"]*)">#', $html, $og) === 1 && preg_match('#<title>[^<]*</title>#', $html, $t) === 1 && $t[0] !== '<title>' . $og[1] . '</title>') {
+        file_put_contents($preview . '/' . $page, str_replace($t[0], '<title>' . $og[1] . '</title>', $html));
+        $retitled27[] = $page;
+    }
+}
+[$code] = $cli(['--rebuild', '--edition', '2027']);
+check($code === 0 && count($retitled27) >= 4 && $snapshot($preview) === $prepared27, 'an edition being prepared: --rebuild writes the title of every page written before: ' . implode(' ', $retitled27));
 [$code, , $err] = $cli(['--rebuild', '--edition', 'nope']);
 check($code === 1 && str_contains($err, 'no edition nope'), '--rebuild --edition of one that is not there');
 [$code, , $err] = $cli(['--cron']);

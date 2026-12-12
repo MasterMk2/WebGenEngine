@@ -89,6 +89,17 @@ export function cleanTitle(value) {
   return title !== '' && [...title].length <= MAX_TITLE && !/[\u0000-\u001f\u007f]/.test(title) ? title : null;
 }
 
+/**
+ * The title field's hint for page `id` (`of`: the page a translation is of). A site's top page and its
+ * translations show the site's name alone in the browser's tab (rendering.md §5.2): their title is
+ * shown in the list and when shared. Any other page: as index.html writes it.
+ */
+export function titleHint({ site, id, of = null }) {
+  return site && (id === 'top' || of === 'top')
+    ? 'タイトル（一覧と、SNS などで共有したときに表示されます。トップページのブラウザのタブには、サイト名が表示されます）'
+    : 'タイトル（一覧とブラウザのタブに表示されます）';
+}
+
 /** The size to draw a photo at so its longer side is at most `max` (never larger than it is). */
 export function fitWithin(width, height, max) {
   const scale = Math.min(1, max / Math.max(width, height));

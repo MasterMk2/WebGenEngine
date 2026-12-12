@@ -1404,6 +1404,15 @@ $icon = '/media/' . basename((string) ($sent['src'] ?? ''));
 [$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'icon' => $icon, 'blogTitle' => 'お知らせ'], 'expectedHash' => $hash]);
 check($status === 200 && $body['kind'] === 'site-blog' && $body['rewrote'] >= 1 && str_contains((string) file_get_contents($ssSite . '/index.html'), 'href="' . substr($icon, 1) . '"') && is_file($ssSite . '/blog/index.html'), 'a blog added and an icon sent from the screen: the published pages are written again with them: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 $hash = $body['hash'];
+// The site's name changed on the screen: every published page is written again, titled with it
+// (rendering.md §5.2); then put back.
+$titleIn = static fn (string $path): ?string => preg_match('#<title>([^<]*)</title>#', (string) @file_get_contents($ssSite . '/' . $path), $m) === 1 ? $m[1] : null;
+$named = [$titleIn('index.html'), $titleIn('blog/index.html')];
+[$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶店', 'icon' => $icon, 'blogTitle' => 'お知らせ'], 'expectedHash' => $hash]);
+$renamed = [$titleIn('index.html'), $titleIn('blog/index.html')];
+[$status2, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'icon' => $icon, 'blogTitle' => 'お知らせ'], 'expectedHash' => $body['hash'] ?? null]);
+check($status === 200 && $status2 === 200 && $named === ['合成の喫茶', 'お知らせ – 合成の喫茶'] && $renamed === ['合成の喫茶店', 'お知らせ – 合成の喫茶店'] && [$titleIn('index.html'), $titleIn('blog/index.html')] === $named, 'the site\'s name changed on the screen: the published pages are written again, titled with it: ' . json_encode([$named, $renamed], JSON_UNESCAPED_UNICODE));
+$hash = $body['hash'];
 // Another theme, the one before kept in history/.
 $theme['color']['primary'] = '#2b6cb0';
 [$status, , $body] = $ss('POST', '/api/theme', ['theme' => $theme, 'expectedHash' => $themeHash]);
