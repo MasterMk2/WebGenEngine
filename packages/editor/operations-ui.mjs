@@ -293,8 +293,9 @@ export async function showOperations() {
   const status = await call('/cron');
   if (status.ok !== true) return;
   const link = el('a', { className: 'link needs-admin', href: 'operations.html', textContent: 'バックアップと定期実行' });
+  // A screen with the navigation on the left has the way in there (admin-nav.mjs); only the line below.
   const end = document.querySelector('.toolbar .group.end');
-  if (end) end.prepend(link);
+  if (end && !document.getElementById('admin-nav')) end.prepend(link);
   const words = cronWords(status);
   if (words.kind === 'ok') return;
   const line = el('p', { className: `ops-banner ${words.kind}` }, words.kind === 'never' ? 'セットアップが完了していません。サーバーの cron がまだ一度も実行されていません。' : 'サーバーの cron が停止しています。毎日のバックアップが行われていません。', ' ', el('a', { href: 'operations.html', textContent: words.kind === 'never' ? 'cron を登録' : 'cron の状態を確認' }));

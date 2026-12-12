@@ -830,6 +830,8 @@ $samples = [
     ['GET', '/api/site-source'], ['POST', '/api/site-source/check'],
     // A plugin as a zip, taken out and added from the screen (nocode-plugins.md §4.3, §4.4).
     ['GET', '/api/plugin-files'], ['POST', '/api/plugin-files/check'],
+    // A plugin's zip taken into the site (nocode-plugins.md §4.9).
+    ['POST', '/api/plugin-files/adopt'],
     // WebGenEngine's own updates (updates.md §9).
     ['GET', '/api/updates'], ['POST', '/api/updates/check'],
     // The lines outside a .htaccess's block, accepted (security-status.md §4.8).

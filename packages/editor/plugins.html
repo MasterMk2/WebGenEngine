@@ -6,7 +6,7 @@
 <title>プラグイン – WebGenEngine</title>
 <link rel="stylesheet" href="editor.css">
 </head>
-<body class="posts-body">
+<body class="posts-body with-nav">
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
   <span class="page-name" id="site-name">プラグイン</span>
@@ -41,10 +41,21 @@
       <ul class="plugin-import-lines" id="import-lines"></ul>
       <div class="ops-actions">
         <button type="button" class="primary" id="import-run">インポート</button>
+        <button type="button" id="adopt-check">サイトにインポート…</button>
+      </div>
+      <p class="posts-hint">「サイトにインポート…」は、プラグインとしてではなく、中の共通パーツ・データの種類・ルールをこのサイトのものとしてインポートします（各画面で編集できます。プラグインとしてエクスポートして手で直したものを戻すときに使います）。</p>
+    </div>
+    <div class="source-report" id="adopt-report" hidden>
+      <h3 class="source-summary">サイトにインポートすると</h3>
+      <ul class="plugin-import-lines" id="adopt-lines"></ul>
+      <div class="ops-actions">
+        <button type="button" class="primary" id="adopt-run">サイトにインポート</button>
+        <button type="button" id="adopt-cancel">キャンセル</button>
       </div>
     </div>
   </section>
 </main>
+<script type="module" src="admin-nav.mjs"></script>
 <script type="module" src="plugins.mjs"></script>
 </body>
 </html>

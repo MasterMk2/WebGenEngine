@@ -491,7 +491,7 @@ check($status === 200 && $pageStatus === 200 && str_contains($pageBody, '<iframe
 foreach (['/cms/editor/index.html', '/cms/editor/login.html', '/cms/editor/editor.mjs', '/cms/api/ping', '/cms/', '/cms/editor/none.html', '/cms/api/none'] as $path) {
     foreach ([[], ['Cookie' => (string) $cookieB]] as $signedIn) {
         [$status, $headers] = http('GET', $b . $path, null, $signedIn);
-        check(($headers['x-frame-options'] ?? null) === 'DENY' && ($headers['content-security-policy'] ?? null) === "frame-ancestors 'none'", "B: {$path} is put in no frame" . ($signedIn === [] ? '' : ', signed in') . " ({$status} " . ($headers['x-frame-options'] ?? '-') . ' / ' . ($headers['content-security-policy'] ?? '-') . ')');
+        check(($headers['x-frame-options'] ?? null) === 'DENY' && in_array("frame-ancestors 'none'", array_map('trim', explode(';', $headers['content-security-policy'] ?? '')), true), "B: {$path} is put in no frame" . ($signedIn === [] ? '' : ', signed in') . " ({$status} " . ($headers['x-frame-options'] ?? '-') . ' / ' . ($headers['content-security-policy'] ?? '-') . ')');
     }
 }
 
@@ -770,7 +770,7 @@ http('POST', "{$d}/api/pages/20261201-d001/load", ['initialSource' => $page, 'me
 [$tagStatus, , $tagHtml] = http('GET', "{$siteD}/blog/tag/sale/");
 [$cssStatus, , $css] = http('GET', "{$siteD}/blog/style.css");
 check($status === 200 && $status2 === 200 && $postStatus === 200 && str_contains($postHtml, 'href="../' . ($catD['address'] ?? 'x') . '"') && str_contains($postHtml, 'href="../tag/sale/"'), "D: the published post links to its category and tag ({$status} {$status2} {$postStatus})");
-check($catStatus === 200 && $tagStatus === 200 && str_contains($catHtml, 'href="../../20261201-d001/"') && str_contains($tagHtml, '<title>タグ：Sale – 店のブログ</title>') && $cssStatus === 200 && str_contains($css, '.wge-posts-categories-list'), "D: Apache serves the pages of the category and the tag, with the blog's style.css ({$catStatus} {$tagStatus} {$cssStatus})");
+check($catStatus === 200 && $tagStatus === 200 && str_contains($catHtml, 'href="../../20261201-d001/"') && str_contains($tagHtml, '<title>タグ：Sale – 画面で作った店</title>') && $cssStatus === 200 && str_contains($css, '.wge-posts-categories-list'), "D: Apache serves the pages of the category and the tag, with the blog's style.css ({$catStatus} {$tagStatus} {$cssStatus})");
 [, , $sitemap] = http('GET', "{$siteD}/sitemap.xml");
 check(str_contains($sitemap, '<loc>http://localhost:8087/blog/tag/sale/</loc>'), 'D: and lists them in the sitemap');
 $before = [$catHtml, $tagHtml, $postHtml];
@@ -1084,7 +1084,7 @@ foreach (['A' => [$a, $siteA, (string) $cookieA, "/var/www/a/{$homeA}/data"], 'B
     $location = $headers['location'] ?? '';
     check($status === 303 && $location === "{$siteAt}/_wge/forms/sent.html" && $headers['set-cookie'] === [] && ($headers['cache-control'] ?? '') === 'no-store, private', "{$layout}: a message from the site's page, without a cookie or a script: 303 to the site's page ({$status} {$location})");
     [$status, , $landed] = http('GET', $location);
-    check($status === 200 && str_contains($landed, '<title>送信しました</title>'), "{$layout}: which the site serves ({$status})");
+    check($status === 200 && str_contains($landed, '<title>送信しました – 合成の祭</title>'), "{$layout}: which the site serves, titled with the site's name ({$status})");
     // In B a signed-in person's browser sends the editor's cookie with it: it is not read, nor set.
     [$status, $headers] = sendForm("{$editorAt}/api/forms/contact/inquiry", ['name' => '合成 次郎'] + $message, ['Origin' => $siteAt, 'Cookie' => $cookie]);
     check($status === 303 && ($headers['location'] ?? '') === "{$siteAt}/_wge/forms/sent.html" && $headers['set-cookie'] === [], "{$layout}: with the editor's cookie too, the same, and no cookie in the answer ({$status})");

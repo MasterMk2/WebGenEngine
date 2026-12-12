@@ -11,13 +11,7 @@ import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
 
 const $ = (id) => document.getElementById(id);
 
-// On a phone the toolbar's many ways in fold under 「メニュー」 (editor.css, 640px and less): opened,
-// they are a list of full rows to press; elsewhere the button is not shown and they stay in a line.
-$('tools-toggle').addEventListener('click', () => {
-  const open = $('tools-toggle').getAttribute('aria-expanded') !== 'true';
-  $('tools-toggle').setAttribute('aria-expanded', String(open));
-  $('tools-links').classList.toggle('open', open);
-});
+// The ways in to the other screens are the navigation's on the left (admin-nav.mjs, editor-ux.md §4.1.1).
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
 
 // The words that differ between a blog and a site of pages.
@@ -814,33 +808,20 @@ if (ping.ok === false) {
     const [main, other] = [LANG_WORDS[siteLangs[0]], LANG_WORDS[siteLangs[1]]];
     $('parts-hint').textContent = `ヘッダーとフッターは、その言語のすべてのページに表示されます。${other}のものを公開するまでは、${other}のページにも${main}のものが表示されます。公開すると、公開中のページに反映されます。`;
   }
-  // The ways in that are an admin's alone are asked for only by one who may be one (posts-core.mjs
-  // mayBeAdmin): a writer's or an editor's list asks for none of them (standalone.md §5).
+  // The ways in to the admins' screens (the plugins, the design, the settings, the import, the editions,
+  // the forms' messages) are the navigation's (admin-nav.mjs), asked only by one who may be an admin
+  // (posts-core.mjs mayBeAdmin): a writer's or an editor's list asks for none of them (standalone.md §5).
   const admin = mayBeAdmin(ping.account);
-  // The site's plugins (plugins.md §4, §5), when the operator made a place for them: the way in
-  // only for one who is given their list, asked beside the lists (not waited for).
-  if (admin && ping.plugins === true) showPluginsLink();
-  // The site's design (design.md §7): the way in, for one who is given it (admins), as the plugins'.
-  if (admin) showDesignLink();
-  // The site's settings, theme and data types, on its own (site-settings.md §5): for admins, as the design's.
-  if (admin && ping.account) showSiteLinks(ping.site === true);
-  // Taking a WordPress export in (wp-import.md §7): for admins on its own, as the design's.
-  if (admin && ping.account) showImportLink();
-  // The editions' own screen (editions.md §8): the way in, for one who manages the site, as the design's.
-  if (admin && edition !== null) showEditionsLink(edition.id);
-  // The messages from the site's forms (forms.md §7): where forms send (on its own, with the site's address).
-  if (ping.account && typeof ping.siteUrl === 'string') showInquiriesLink(ping.account);
-  // The backups and cron (operations.md): the way in, and a line while cron is not running, for admins.
+  // The backups and cron (operations.md): a line while cron is not running, for admins.
   if (admin) showOperations();
   if (typeof ping.siteUrl === 'string' && /^https?:\/\//.test(ping.siteUrl)) {
     $('view-site').href = ping.siteUrl;
     $('view-site').hidden = false;
   }
   $('new-date').value = today();
-  // The uploaded files (media.md §4): the way in, and the window to choose one in the things' forms. A
-  // module of its own, loaded so that a front which does not pass its files leaves this list as it was.
+  // The uploaded files (media.md §4): the window to choose one in the things' forms (the way in is the
+  // navigation's). A module of its own, loaded so that a front which does not pass its files leaves this list as it was.
   const mediaUi = await import('./media-library.mjs').catch(() => null);
-  $('media-link').hidden = mediaUi === null;
   // A site's data types, each with a list of its things (data.md §5).
   if (siteMode && Array.isArray(ping.types) && ping.types.length > 0) {
     // 「日時を指定して公開」 in a thing's form too (operations.md §2.3), where the server has schedules.
@@ -859,98 +840,6 @@ if (ping.ok === false) {
   // The lists were just read: only the form of one thing (#e=…) is left to open. route() would read
   // them again, and draw them a second time while one may already be typing in them.
   if (entryInAddress()) await route();
-}
-
-// The way in to the plugins: shown when their list is given, as it is to an admin alone (a front
-// lets admins alone have it and WebGenEngine does not know who is one; on its own, .needs-admin
-// hides it too). Asked without call(), so that a refusal or no answer leaves it hidden and says
-// nothing: no line under the form and no offer to sign in.
-async function showPluginsLink() {
-  try {
-    const res = await fetch('../api/plugins', { cache: 'no-store' });
-    const data = await res.json().catch(() => null);
-    if (data?.wge === 1 && data.ok === true) $('plugins-link').hidden = false;
-  } catch {
-    // No answer: it stays hidden.
-  }
-}
-
-// The way in to the site's design: shown when it is given, as the plugins' (refused or no answer:
-// hidden, and nothing said). Before signing in or behind a front that does not relay it, it stays hidden.
-async function showDesignLink() {
-  try {
-    const res = await fetch('../api/design', { cache: 'no-store' });
-    const data = await res.json().catch(() => null);
-    if (data?.wge === 1 && data.ok === true) $('design-link').hidden = false;
-  } catch {
-    // No answer: it stays hidden.
-  }
-}
-
-// The way in to taking a WordPress export in: shown when it is given (admins on their own; refused or
-// no answer: hidden, and nothing said, as the design's). The old addresses sent on (redirects.md §5)
-// are given to the same admins on their own, beside it (their list may be long: not asked for here).
-async function showImportLink() {
-  try {
-    const res = await fetch('../api/import', { cache: 'no-store' });
-    const data = await res.json().catch(() => null);
-    if (data?.wge === 1 && data.ok === true) {
-      $('import-link').hidden = false;
-      $('redirects-link').hidden = false;
-    }
-  } catch {
-    // No answer: it stays hidden.
-  }
-}
-
-// The ways in to the site's settings, its theme and (a site of pages') data types, on its own: shown
-// when its settings are given, as they are to admins alone (refused or no answer: hidden, and nothing
-// said). Behind a front there is no account in ping, and these are not asked for.
-async function showSiteLinks(site) {
-  try {
-    const res = await fetch('../api/settings', { cache: 'no-store' });
-    const data = await res.json().catch(() => null);
-    if (data?.wge !== 1 || data.ok !== true) return;
-    $('settings-link').hidden = false;
-    $('theme-link').hidden = false;
-    $('types-link').hidden = !site;
-    // The site's source as a zip (site-export.md §7): the site on its own, for admins, as its settings.
-    $('source-link').hidden = false;
-  } catch {
-    // No answer: they stay hidden.
-  }
-}
-
-// The way in to the editions' own screen: shown when a way of the server's own that a front gives only
-// to those who manage the site answers (an edition's settings), as the design's (refused or no answer:
-// hidden, and nothing said). Those ways are at the server's root, not under /e/<id>/ (editions-core.mjs),
-// loaded here only when asked, so that a front which does not pass that file leaves this list as it was.
-async function showEditionsLink(id) {
-  try {
-    const { serverRoot } = await import('./editions-core.mjs');
-    const root = serverRoot(location.pathname);
-    if (root === null) return;
-    const res = await fetch(`${root}api/editions/${id}/settings`, { cache: 'no-store' });
-    const data = await res.json().catch(() => null);
-    if (data?.wge === 1 && data.ok === true) $('editions-link').hidden = false;
-  } catch {
-    // No answer: it stays hidden.
-  }
-}
-
-// The way in to the messages from the site's forms, with how many are unread, for those who may
-// read them (editors and admins; .needs-publish hides it from writers too). The count is asked
-// without call(), so that no answer leaves the link as it is and says nothing.
-async function showInquiriesLink(account) {
-  const link = $('inquiries-link');
-  link.hidden = false;
-  if (!Array.isArray(account.can) || !account.can.includes('publish')) return;
-  try {
-    const data = await (await fetch('../api/inquiries/count', { cache: 'no-store' })).json();
-    if (data?.wge === 1 && data.ok === true && data.unread > 0) link.textContent = `お問い合わせ（未読 ${data.unread}）`;
-  } catch {
-    // No answer: the link without the count.
-  }
 }
 
 // The thing whose form the address asks for (#e=<id>), or null.
@@ -1046,3 +935,13 @@ $('new-post').addEventListener('submit', async (event) => {
 // Until here the form is not ready (what it makes and the ids in use are not known yet), and its
 // button stays as posts.html has it: not usable, by Enter either. Without the server it stays so.
 if (ping.ok !== false) $('create').disabled = false;
+// From the home's 「記事を作成」「ページを作成」 (home.html, editor-ux.md §4.1.1): the form, at its title
+// (#new-page: a page chosen, for a site with its blog). The mark goes, so that reading again does not.
+if (ping.ok !== false && (location.hash === '#new' || location.hash === '#new-page')) {
+  if (location.hash === '#new-page' && withBlog) {
+    document.querySelector('input[name="kind"][value="page"]').checked = true;
+    showKind();
+  }
+  history.replaceState(null, '', location.pathname + location.search);
+  $('new-title').focus();
+}

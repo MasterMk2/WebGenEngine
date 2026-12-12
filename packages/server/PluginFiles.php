@@ -43,6 +43,13 @@ final class PluginFiles
         'addedRules' => 40,
     ];
     /** The words of a refusal the screen shows as they are (each ends with "。", wording.md §3.6). */
+    /**
+     * The export's record in the plugin's folder of the zip (nocode-plugins.md §4.4, §4.9): what each part
+     * and type was when exported, by its hash, for the taking into the site to tell what changed since.
+     * Never written into a plugin's folder by an adding.
+     */
+    public const EXPORTED = 'manifest.json';
+
     public const MESSAGES = [
         'scripts' => 'スクリプトを含むプラグインは、画面からインポートできません。サーバー管理者がサーバーに置きます。',
         'reserved-id' => 'サーバー管理者が置いたプラグインか、WebGenEngine に同梱のプラグインと同じ id のため、インポートできません。',
@@ -289,10 +296,27 @@ final class PluginFiles
         foreach ($media as $name => $bytes) {
             $entries[] = [$id . '/' . $name, $bytes];
         }
+        // What each part and type is as exported (taking the zip back into the site tells what changed since).
+        $record = ['version' => 1, 'parts' => [], 'types' => []];
+        foreach ($parts as $p) {
+            $record['parts'][$p['name']] = hash('sha256', $files[$p['file']]);
+        }
+        foreach ($types as $t) {
+            $record['types'][$t['id']] = self::typeHash($t);
+        }
+        $entries[] = [$id . '/' . self::EXPORTED, json_encode(['version' => 1, 'parts' => (object) $record['parts'], 'types' => (object) $record['types']], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n"];
         $entries[] = ['README.txt', self::readme($manifest)];
         $zip = Zip::build($entries, $this->now !== null ? ($this->now)() : time(), $this->timeZone);
         if (strlen($zip) > $this->limit()) {
             return [413, ['ok' => false, 'reason' => 'too-large', 'bytes' => strlen($zip), 'limit' => $this->limit()]];
+        }
+        // What went out, kept on the server: taken back in, a zip's record is believed only of these (§4.9).
+        $at = ($this->now !== null ? ($this->now)() : time()) * 1000;
+        foreach ($record['parts'] as $name => $hash) {
+            $this->plugins->noteExported('part', (string) $name, $hash, $at);
+        }
+        foreach ($record['types'] as $name => $hash) {
+            $this->plugins->noteExported('type', (string) $name, $hash, $at);
         }
         return [200, ['ok' => true, 'zip' => $zip, 'filename' => $id . '-' . preg_replace('/[^0-9A-Za-z.-]/', '-', (string) $version) . '.zip']];
     }
@@ -370,6 +394,30 @@ final class PluginFiles
      */
     private function plan(string $bytes): array
     {
+        [$refused, $c] = $this->contents($bytes);
+        if ($refused !== null) {
+            return [$refused, null];
+        }
+        ['id' => $id, 'text' => $text, 'manifest' => $manifest, 'parts' => $parts, 'files' => $files, 'write' => $write, 'ignored' => $ignored] = $c;
+        $by = $this->plugins->reservedBy($id);
+        if ($by !== null) {
+            return [[409, ['ok' => false, 'reason' => 'reserved-id', 'by' => $by, 'message' => self::MESSAGES['reserved-id']]], null];
+        }
+        return $this->planOf($bytes, $id, $text, $manifest, $parts, $files, $write, $ignored);
+    }
+
+    /**
+     * A zip read as a plugin, and checked as one is (nocode-plugins.md §4.4): scripts refused, its
+     * plugin.json decoded and checked, its parts' definitions and pictures read and checked. [refusal,
+     * null] or [null, {id, text (plugin.json), manifest, parts, files (the zip's entries, by name inside
+     * the plugin's folder), write (what an adding writes, by name: its hash), ignored, exported (the
+     * export's record, manifest.json: what each part and type was when exported, or null)}]. The adding
+     * (plan) and the taking into the site (PluginAdopt, nocode-plugins.md §4.9) both read a zip so.
+     *
+     * @return array{0: ?array{0: int, 1: array<string, mixed>}, 1: ?array<string, mixed>}
+     */
+    public function contents(string $bytes): array
+    {
         try {
             $entries = Zip::read($bytes, ['bytes' => min(self::LIMITS['bytes'], $this->limit())] + self::LIMITS);
         } catch (ZipError $e) {
@@ -421,10 +469,6 @@ final class PluginFiles
         if ($problem !== null) {
             return $problem[0] === 'scripts' ? $refuse(422, 'scripts') : $invalid($problem[0], $problem[1]);
         }
-        $by = $this->plugins->reservedBy($id);
-        if ($by !== null) {
-            return $refuse(409, 'reserved-id', ['by' => $by]);
-        }
         $read = static function (string $name) use ($files, $bytes): string|false|null {
             if (!isset($files[$name])) {
                 return null;
@@ -443,7 +487,58 @@ final class PluginFiles
                 $write['media/' . $name] = substr((string) $name, 0, 16);
             }
         }
-        $ignored = array_merge($unread, array_values(array_map(static fn (array $e): string => $e['shown'], array_diff_key($files, $write))));
+        // The export's record (manifest.json, written by export(); nocode-plugins.md §4.9): read, never
+        // written into the plugin's folder, and not said as a file left out. One not of its form: none.
+        $exported = null;
+        if (isset($files[self::EXPORTED]) && $files[self::EXPORTED]['usize'] <= Plugins::MAX_MANIFEST) {
+            $exported = self::exportedRecord(json_decode(Zip::extract($bytes, $files[self::EXPORTED]), true));
+        }
+        $ignored = array_merge($unread, array_values(array_map(static fn (array $e): string => $e['shown'], array_diff_key($files, $write, [self::EXPORTED => true]))));
+        return [null, ['id' => (string) $id, 'text' => $text, 'manifest' => $manifest, 'parts' => $parts, 'files' => $files, 'write' => $write, 'ignored' => $ignored, 'exported' => $exported]];
+    }
+
+    /**
+     * The export's record as written by export(): {version: 1, parts: {name: sha256 of its file},
+     * types: {id: sha256 of its declaration}}, or null when it is not of that form (nothing is read
+     * from one in part).
+     *
+     * @return array{parts: array<string, string>, types: array<string, string>}|null
+     */
+    private static function exportedRecord(mixed $raw): ?array
+    {
+        if (!is_array($raw) || ($raw['version'] ?? null) !== 1) {
+            return null;
+        }
+        $out = [];
+        foreach (['parts', 'types'] as $what) {
+            $list = $raw[$what] ?? [];
+            if (!is_array($list) || ($list !== [] && array_is_list($list))) {
+                return null;
+            }
+            $out[$what] = [];
+            foreach ($list as $name => $hash) {
+                if (!is_string($hash) || preg_match('/^[0-9a-f]{64}$/D', $hash) !== 1 || preg_match('/^' . Plugins::ID . '$/D', (string) $name) !== 1) {
+                    return null;
+                }
+                $out[$what][(string) $name] = $hash;
+            }
+        }
+        return $out;
+    }
+
+    /** A type's declaration as the export's record hashes it (and the taking into the site compares it). */
+    public static function typeHash(array $type): string
+    {
+        return hash('sha256', json_encode($type, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * The adding's check (plan) of a zip read (contents).
+     *
+     * @return array{0: ?array{0: int, 1: array<string, mixed>}, 1: ?array<string, mixed>}
+     */
+    private function planOf(string $bytes, string $id, string $text, array $manifest, array $parts, array $files, array $write, array $ignored): array
+    {
         $before = $this->plugins->addedOne($id);
         // The limits (the review of 2026-12-11, medium): its definitions and files, how many are added,
         // and all of them, the one of that id now left out (it is replaced).

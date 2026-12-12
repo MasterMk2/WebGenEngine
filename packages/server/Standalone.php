@@ -75,7 +75,8 @@ final class Standalone
         // A plugin as a zip (PluginFiles, nocode-plugins.md §4.3, §4.4): the site's parts and types
         // taken out, and one without scripts added from the screen and deleted again, by admins only.
         ['GET', '#^/api/plugin-files$#D', 'admin'],
-        ['POST', '#^/api/plugin-files/(?:export|check|import|' . Plugins::ID . '/delete)$#D', 'admin'],
+        // (adopt: a plugin's zip taken into the site, nocode-plugins.md §4.9.)
+        ['POST', '#^/api/plugin-files/(?:export|check|import|adopt|' . Plugins::ID . '/delete)$#D', 'admin'],
         // Asking for a page to be published and taking it back; sending it back is for those who
         // may publish (review.md §5). Publishing what was asked for is "publish" above.
         ['GET', '#^/api/reviews$#D', 'edit'],
@@ -176,12 +177,20 @@ final class Standalone
      * put in a frame, not even by a page of the editor's own origin: where the site shares it (§8.1
      * B), a published page's Embed could otherwise show the editor, signed in, inside the page
      * (rendering.md §7.2). The editor's own previews are srcdoc frames, which these do not stop.
+     *
+     * The editor's pages run this server's scripts alone (standalone.md §7.1): packages/editor/ has no
+     * script inline, no handler in an attribute, no javascript: and no eval (editor-csp.test.mjs). The
+     * previews are srcdoc frames, which take this policy: their stylesheet is inline, with a few style
+     * attributes, so styles may be inline, and from https addresses as the theme's fonts are (Google
+     * Fonts, or the operator's font.stylesheet); so may fonts. Pictures as pages show them (this
+     * server's, https addresses) and blob: for one chosen before it is uploaded. Nothing else is
+     * fetched, framed, posted to or embedded.
      */
     private const HEADERS = [
         'Cache-Control' => 'no-store, private',
         'X-Content-Type-Options' => 'nosniff',
         'X-Frame-Options' => 'DENY',
-        'Content-Security-Policy' => "frame-ancestors 'none'",
+        'Content-Security-Policy' => "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https:; img-src 'self' blob: https:; font-src 'self' https:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
         'Referrer-Policy' => 'same-origin',
     ];
 
@@ -244,6 +253,8 @@ final class Standalone
     private \Closure $now;
     /** Who the change being answered is recorded under; null records nothing. */
     private ?string $actor = null;
+    /** What a request adds to its line of the audit (a plugin's zip taken into the site: what went in); written once, then gone. */
+    private ?array $auditMore = null;
     /** Whether the one asking is signed in but must set up the second step before anything else (§10.3). */
     private bool $enroll = false;
 
@@ -325,6 +336,8 @@ final class Standalone
         private readonly ?PluginFiles $pluginFiles = null,
         /** Why the contact forms are off when they are ('no-site-url': no site's address set); their ways' 404 says it */
         private readonly ?string $formsOff = null,
+        /** A plugin's zip taken into the site (nocode-plugins.md §4.9); null: no such way (404) */
+        private readonly ?PluginAdopt $pluginAdopt = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -606,7 +619,10 @@ final class Standalone
                 return self::json(403, ['ok' => false, 'reason' => 'enroll', 'enroll' => true, 'account' => $account, 'message' => self::MESSAGES['enroll']]);
             }
             [$status, $reply] = $this->api->handle('GET', '/api/ping', '', $headers);
-            return self::json($status, $reply + ($status === 200 ? ['account' => $account] : []));
+            // Where the second step is each one's choice (optional), one who has not set it up is told
+            // it is advised: the screens show a link to it (standalone.md §10.3).
+            $suggest = !$this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']);
+            return self::json($status, $reply + ($status === 200 ? ['account' => $account + ($suggest ? ['secondFactor' => 'suggested'] : [])] : []));
         }
         if ($target === '/api/login') {
             return $this->login($body, $token, $headers);
@@ -709,6 +725,26 @@ final class Standalone
             }
             if ($status === 200 && isset($reply['zip'])) {
                 return [200, ['Content-Type' => 'application/zip', 'Content-Disposition' => 'attachment; filename="' . $reply['filename'] . '"', 'X-WGE-Skipped' => (string) ($reply['skipped'] ?? 0)] + self::HEADERS, $reply['zip']];
+            }
+            return self::json($status, $reply);
+        }
+        // A plugin's zip taken into the site (nocode-plugins.md §4.9): its parts, types and rules the site's own.
+        if ($target === '/api/plugin-files/adopt') {
+            if ($this->pluginAdopt === null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+            }
+            if ($method !== 'POST') {
+                return self::json(405, ['ok' => false, 'reason' => 'method']);
+            }
+            try {
+                [$status, $reply] = $this->pluginAdopt->handle($body, $headers);
+            } catch (\Throwable $e) {
+                error_log('wge: a plugin\'s zip taken into the site: ' . get_class($e) . ': ' . $e->getMessage());
+                return self::json(500, ['ok' => false, 'reason' => 'failed']);
+            }
+            // Taken in: the audit's line says what went in, by name (the review of #233).
+            if (isset($reply['went'])) {
+                $this->auditMore = ['plugin' => (string) ($reply['plugin']['id'] ?? ''), 'went' => $reply['went']];
             }
             return self::json($status, $reply);
         }
@@ -1334,7 +1370,9 @@ final class Standalone
         if ($this->auditFile === null) {
             return;
         }
-        $line = json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z', intdiv(($this->now)(), 1000)), 'actor' => $actor, 'path' => $path, 'status' => $status], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $more = $this->auditMore ?? [];
+        $this->auditMore = null;
+        $line = json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z', intdiv(($this->now)(), 1000)), 'actor' => $actor, 'path' => $path, 'status' => $status] + $more, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         file_put_contents($this->auditFile, $line . "\n", FILE_APPEND | LOCK_EX);
     }
 
