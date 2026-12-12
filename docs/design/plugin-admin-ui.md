@@ -549,6 +549,24 @@ wge.notify('保存しました');
 - §11 の試しを Firefox で回すこと（§9 の PR 2 の行）。Playwright の Firefox は手元に無く、取得していない。利用者の Firefox（インストールされたもの）は使っていない。殻とファイルの道の Fetch Metadata の条件は、Chromium 159 で見た値のまま。Firefox で値が違えば、殻かファイルが 404 になる（閉じる側）
 - `/editor/plugin-ui/_wge/api.mjs`・`plugin-ui.css`・`plugin-ui.html` の中身（PR 3）。試験は、試験用の packages のフォルダに置いた仮のファイルで行った
 
+### 9.3 PR 3 の後半で作ったもの（2026-12-13、ブランチ `feat/plugin-admin-ui-screens-20261213`）
+
+前半（#286：仲介 `plugin-host-core.mjs`・`plugin-host.mjs`、枠の中の `api.mjs`）に続く、画面の側。
+
+- **画面 `plugin-ui.html#id=<id>`**（`plugin-ui-page.mjs`）：ping でログインと 2 段階認証を確かめ、`GET /api/plugin-ui`（その人が開ける画面だけ）からその id の画面を探す。無ければ「見つからないか、開く権限がありません」と言い、枠を作らない。あれば、WGE の帯（固定。§3.3）、枠（`hostScreen`）、枠の下の知らせの行を出す。安全な文脈でないとき、10 秒答えが無いとき、枠が移ろうとしたときの文と［開き直す］。ナビで別の画面を選ぶと（`#id=` だけが変わる）、読み直す
+- **左のナビ**（`nav-core.mjs`・`admin-nav.mjs`）：`ping.plugins` が真でログインしている人に、`GET /api/plugin-ui` を毎回読み（プラグインを有効・無効にするとすぐ変わる）、まとまり「プラグイン」を「管理」の前に置く。項目の名前はプラグインの `label`（文字として書く）。`plugin-ui.html` の項目に `aria-current`
+- **ログインのあとの戻り先**：`session.mjs` の `PAGES` と、同じ式を持つ `ExternalLogin::PAGES` に `plugin-ui` を加えた（`#id=…` も通る）
+- **プラグインの行**（`plugins.mjs`）：画面の行（「追加するもの: 管理画面に追加する画面「…」（開ける人: …）」と印「スクリプトで動く画面」、`drafts` のときの文）、有効なときの「画面を開く」、その種類へコピーしているフォームのルール（サイトのルール・プラグインのルール。`rulesInto`）、ルールの行のあとに §2.4 の 2 の行。サイトのルールは、公開サイトのアドレスがあるときだけ読む（ほかでは道が 404）
+- **フォームのルールの画面**（`rules.mjs`）：サイトのルールとプラグインのルールの一覧の行、下書きを作る動作の欄に、§2.4 の 2 の行。画面の一覧は、`ping.plugins` が真のときだけ読む
+- **言葉**：新しい文は、どれも言葉の表（`words/ja|en/plugin-ui.json`、ナビのまとまりは `nav.json` の `nav.group.plugins`）に置いた（admin-english.md）。前半の `plugin-host-core.mjs` の文（プラグインへの断りの文を含む）も表へ移し、`plugin-host-core.mjs`・`plugin-host.mjs`・`plugin-ui-page.mjs`・`plugin-ui.html` を、表へ移し終えたファイルの一覧（`words.test.mjs` の `MOVED`）に加えた。`plugins.html`・`rules.html` は、まだ表へ移していない画面だが、新しい行の言葉を読むために `data-words-groups="plugin-ui"` を付けた
+- **画面の通し**（Python の Playwright、一時プロファイルの Chromium。試験用のプラグイン 3 つ：画面と種類を持つもの、枠を移すもの、口を受け取らないもの）：36 項目。殻が開く、枠の属性がちょうど 3 つ、枠の中のオリジンが `null`、口が 1 回だけ渡り `load` が 1 回、すべての操作（件の作成と下書きの保存。サーバーには未公開の下書きとして残る）、ほかの種類の件を断る、窓へ送った要求が何もしない、知らせの行、高さ、枠を高くしても帯が見える、2 度目の `load` で閉じる、10 秒で閉じる、編集者・書き手のナビと直に開いたとき、プラグインの行。1280px・375px、ui-audit の指摘は 0
+
+**確かめていないこと**
+
+- Firefox・Safari（Playwright の Firefox は取得が要るため回していない）
+- 英語の画面での通し（言葉の表の照合は試験で縛った）
+- フォームのルールの画面とプラグインの行の §2.4 の 2 の行を、ブラウザで出すこと（公開サイトのアドレスとフォームのあるサイトが要る。判断は `readersWords`・`rulesInto` の node の試験で縛った）
+
 ## 10. v1 に入れないもの・持ち主の判断を待つこと
 
 - 別のオリジンから配る形（§1.1 の (c)）。設定 `pluginUiOrigin`（例：`https://plugins.cms.example.com/`）があればそこから配り、エディタの `frame-src` にそのオリジンを加える。サブドメインを分けられる運営者向けの守りの重ね。§1.5 の「残ること」（同じオリジンのページの属性の無い枠）も、これで無くなる

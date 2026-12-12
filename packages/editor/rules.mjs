@@ -5,6 +5,7 @@
 
 import { blankRule, checkRefs, checkRules, copyable, copyTargets, doWords, entryLimitsNote, hourNote, ifWords, MAX_ACTIONS, MAX_CONDITIONS, MAX_RULES, notCopyable, notifyWords, opsFor, picksChoice, pluginRuleRefused, pluginRuleSwitch, pluginRuleTurned, PRIVACY_NOTE, reasonWords, rulesFile, ruleId, runOf, takesValue, testWords, timeWords } from './rules-core.mjs';
 import { call, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
+import { readersWords } from './plugin-host-core.mjs';
 
 const $ = (id) => document.getElementById(id);
 const TITLE = 'フォームのルール – WebGenEngine';
@@ -38,7 +39,18 @@ const fieldsOf = (name) => formOf(name)?.fields ?? [];
 const typeOf = (id) => (state?.types ?? []).find((t) => t.id === id) ?? null;
 const copy = (v) => JSON.parse(JSON.stringify(v));
 
+// The plugins' screens on and approved (GET /api/plugin-ui, as an admin reads it: every one), for the
+// line §2.4 の 2 adds to a rule copying into a type a screen reads (plugin-admin-ui.md). None where the
+// site has no plugins or the way does not answer.
+let screens = [];
+
+// The lines that say which plugins' screens read what a rule's "entry" actions copy (§2.4 の 2).
+const readerLines = (rule) => (rule.do ?? []).map((a) => readersWords(a, screens)).filter((w) => w !== null).map((w) => el('p', { className: 'rule-readers', textContent: w }));
+
 async function load() {
+  // Asked only where plugins have a place (ping.plugins; elsewhere that way answers 404).
+  const ui = ping?.plugins === true ? await call('/plugin-ui') : { ok: false };
+  screens = ui.ok === true && Array.isArray(ui.screens) ? ui.screens : [];
   const res = await call('/rules');
   if (!res.ok) {
     if (signedOut(res)) offerSignIn(route);
@@ -104,7 +116,8 @@ function ruleLine(rule, i) {
   const body = el('div', { className: 'rule-body' },
     el('p', { className: 'post-meta', textContent: where }),
     el('p', { textContent: `条件：${ifWords(rule, fields)}` }),
-    el('p', { textContent: `動作：${doWords(rule, state.types)}` }));
+    el('p', { textContent: `動作：${doWords(rule, state.types)}` }),
+    ...readerLines(rule));
   for (const p of (state.problems ?? []).filter((x) => x.rule === i)) body.append(el('p', { className: 'rule-warn', textContent: `注意：${p.message}` }));
   const runs = runOf(state.runs, rule.id);
   for (const f of runs?.failed ?? []) {
@@ -152,7 +165,8 @@ function pluginRuleLine(rule) {
   const body = el('div', { className: 'rule-body' },
     el('p', { className: 'post-meta', textContent: where }),
     el('p', { textContent: `条件：${ifWords(rule, fields)}` }),
-    el('p', { textContent: `動作：${doWords(rule, state.types)}` }));
+    el('p', { textContent: `動作：${doWords(rule, state.types)}` }),
+    ...readerLines(rule));
   for (const p of rule.problems ?? []) body.append(el('p', { className: 'rule-warn', textContent: `注意：${p.message}` }));
   const runs = runOf(state.runs, rule.id);
   for (const f of runs?.failed ?? []) {
@@ -506,8 +520,11 @@ function entryBox(action, k, fields) {
     });
     table.append(el('div', { className: 'rule-map-row' }, el('label', { htmlFor: id, textContent: `${item.label}${item.required || item.name === t.title ? '（公開に必須）' : ''}` }), pick));
   }
+  // Where the type chosen is one a plugin's screen reads, that it does, while the rule is being made (§2.4 の 2).
+  const readers = readersWords(action, screens);
   box.append(table,
     el('p', { className: 'rule-privacy', textContent: PRIVACY_NOTE }),
+    ...(readers === null ? [] : [el('p', { className: 'rule-privacy rule-readers', textContent: readers })]),
     el('p', { className: 'posts-hint', textContent: entryLimitsNote(state.limits, state.unseen) }));
   return box;
 }

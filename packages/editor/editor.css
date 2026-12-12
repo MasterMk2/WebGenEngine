@@ -1643,3 +1643,15 @@ body.with-nav > :not(.toolbar, .admin-nav) { grid-column: 2; min-width: 0; }
 .home-security-line.alert, .home-security-line.error { border-color: var(--danger); color: var(--danger); font-weight: 600; }
 .home-security-line.notice { border-color: var(--warn); color: var(--warn); }
 .home-security-line a { font-weight: normal; margin-left: 8px; }
+
+/* A plugin's screen (plugin-ui.html; plugin-admin-ui.md §3.3): WebGenEngine's band stays in sight above
+   the frame however tall the plugin asks it to be; the frame takes the width; the plugin's line below. */
+.plugin-ui-band { position: sticky; top: 0; z-index: 3; margin: 0 0 8px; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 6px; }
+.plugin-ui-band[hidden] { display: none; }
+.plugin-ui-band h1 { margin: 0 0 4px; font-size: 18px; }
+.plugin-ui-band p { margin: 0; font-size: 13px; color: var(--muted); }
+.plugin-frame { display: block; width: 100%; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.plugin-ui-notify { margin: 8px 0 0; }
+.plugin-ui-notify[hidden], .plugin-ui-reopen[hidden] { display: none; }
+.plugin-ui-reopen { margin: 0 0 8px; }
+.plugin-screen-mark { display: inline-block; margin-left: 6px; padding: 0 8px; border: 1px solid var(--warn); border-radius: 999px; color: var(--warn); font-size: 12px; font-weight: 600; }

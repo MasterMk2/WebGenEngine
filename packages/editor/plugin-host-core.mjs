@@ -5,6 +5,7 @@
 // answerOf() gives back only fixed fields. The plugin never gives a path, a header nor a method.
 
 import { checkEntry, decode, decodeTr, encode, entryId, PREFIX, randomKey } from './data-core.mjs';
+import { words } from './words.mjs';
 
 /** The operations (§2.3) and their kind: what a minute's limit they count in. */
 export const OPS = Object.freeze({
@@ -65,19 +66,19 @@ const REFUSED_TEXT = new RegExp(
 
 /** The words the screen says (wording.md; plugin-admin-ui.md §1.5, §2.1, §3.3, §4.2). */
 export const WORDS = Object.freeze({
-  insecure: '編集画面が https でないため、プラグインの画面を開けません。サーバー管理者に https にしてもらってください。',
-  noAnswer: 'プラグインの画面を読み込めませんでした。ブラウザを新しくしてから、もう一度開いてください。',
-  moved: 'プラグインの画面が別のページに移ろうとしたため、閉じました。',
-  reopen: '開き直す',
-  forbidden: 'この画面を開く権限がありません。',
-  notFound: 'このプラグインの画面は見つかりません。プラグインが無効になったか、削除された可能性があります。',
-  bandLine1: 'この枠の中はプラグインが表示しています。',
-  bandLine2: 'WebGenEngine はこの枠の中でパスワードや確認コードを聞きません。',
+  insecure: words('plugin-ui.insecure'),
+  noAnswer: words('plugin-ui.no-answer'),
+  moved: words('plugin-ui.moved'),
+  reopen: words('plugin-ui.reopen'),
+  forbidden: words('plugin-ui.forbidden'),
+  notFound: words('plugin-ui.not-found'),
+  bandLine1: words('plugin-ui.band.inside'),
+  bandLine2: words('plugin-ui.band.no-password'),
 });
 
-/** The screen's heading and the frame's title: プラグイン「名前」の画面. */
+/** The screen's heading and the frame's title: プラグイン「名前」の画面 (words/<language>/plugin-ui.json). */
 export function screenTitle(screen) {
-  return `プラグイン「${nameOf(screen)}」の画面`;
+  return words('plugin-ui.heading', { name: nameOf(screen) });
 }
 
 // The plugin's name as the screens say it: its name, else its label (until GET /api/plugin-ui gives
@@ -215,14 +216,14 @@ const refusal = (reason, message, id = null) => ({ ok: false, id, reason, messag
  */
 export function readRequest(data, ports = 0) {
   const id = isPlain(data) && Number.isSafeInteger(data.id) && data.id >= 0 ? data.id : null;
-  if (!isPlain(data) || id === null || Object.keys(data).some((k) => !['id', 'op', 'args'].includes(k))) return refusal('bad-request', '要求の形が違います。', id);
-  if (ports !== 0) return refusal('bad-request', '要求に口（MessagePort）は付けられません。', id);
-  if (typeof data.op !== 'string' || !Object.prototype.hasOwnProperty.call(OPS, data.op)) return refusal('unknown-op', '知らない操作です。', id);
+  if (!isPlain(data) || id === null || Object.keys(data).some((k) => !['id', 'op', 'args'].includes(k))) return refusal('bad-request', words('plugin-ui.refused.bad-request'), id);
+  if (ports !== 0) return refusal('bad-request', words('plugin-ui.refused.port'), id);
+  if (typeof data.op !== 'string' || !Object.prototype.hasOwnProperty.call(OPS, data.op)) return refusal('unknown-op', words('plugin-ui.refused.unknown-op'), id);
   const args = data.args === undefined ? {} : data.args;
-  if (!isPlain(args)) return refusal('bad-request', '要求の中身は、JSON で書ける値だけにしてください。', id);
+  if (!isPlain(args)) return refusal('bad-request', words('plugin-ui.refused.not-json'), id);
   const problem = measure(args);
-  if (problem === 'too-large') return refusal('too-large', `1 つの要求は ${LIMITS.bytes / 1024} KB までです。`, id);
-  if (problem !== null) return refusal('bad-request', '要求の中身は、JSON で書ける値だけにしてください（同じものを 2 度指す値・穴のある配列・添字のほかの鍵を持つ配列も使えません）。', id);
+  if (problem === 'too-large') return refusal('too-large', words('plugin-ui.refused.too-large', { kb: LIMITS.bytes / 1024 }), id);
+  if (problem !== null) return refusal('bad-request', words('plugin-ui.refused.json-shape'), id);
   return { ok: true, id, op: data.op, args };
 }
 
@@ -242,7 +243,7 @@ export function limits() {
       const kind = OPS[op];
       const kinds = kind === 'list' ? ['list', 'read'] : [kind];
       const waits = !AT_ONCE.has(kind);
-      if ((waits && waiting >= LIMITS.waiting) || !kinds.every((k) => within(k, now))) return refusal('busy', '要求が多すぎます。しばらくしてから、もう一度試してください。');
+      if ((waits && waiting >= LIMITS.waiting) || !kinds.every((k) => within(k, now))) return refusal('busy', words('plugin-ui.refused.busy'));
       for (const k of kinds) seen[k].push(now);
       if (waits) waiting++;
       return null;
@@ -294,23 +295,23 @@ const ownType = (screen, typeId) => (typeof typeId === 'string' ? screen.types.f
 // The values a plugin gives, checked against the type before they are written: only its fields (encode
 // would leave another out without a word), the translations as objects by language.
 function contentOf(type, values, tr, langs) {
-  if (!isPlain(values)) return refusal('invalid', 'values は、欄の名前と値のオブジェクトにしてください。');
+  if (!isPlain(values)) return refusal('invalid', words('plugin-ui.refused.values'));
   const names = new Set(type.fields.map((f) => f.name));
   const unknown = Object.keys(values).find((k) => !names.has(k));
-  if (unknown !== undefined) return refusal('invalid', `データの種類「${type.label}」に、欄「${unknown}」はありません。`);
-  if (tr !== undefined && (!isPlain(tr) || Object.values(tr).some((x) => !isPlain(x)))) return refusal('invalid', 'tr は、言語ごとの欄の名前と値のオブジェクトにしてください。');
+  if (unknown !== undefined) return refusal('invalid', words('plugin-ui.refused.unknown-field', { type: type.label, field: unknown }));
+  if (tr !== undefined && (!isPlain(tr) || Object.values(tr).some((x) => !isPlain(x)))) return refusal('invalid', words('plugin-ui.refused.tr'));
   // The translations too, not left out without a word by encode: a language the site has after its
   // main one, a field of the type that is translated.
   const others = langs.slice(1);
   const translated = new Set(type.fields.filter((f) => f.translate === true).map((f) => f.name));
   for (const [lang, of] of Object.entries(tr ?? {})) {
-    if (!others.includes(lang)) return refusal('invalid', `tr の言語「${lang}」は、このサイトの言語（最初の言語のほか）ではありません。`);
+    if (!others.includes(lang)) return refusal('invalid', words('plugin-ui.refused.tr-lang', { lang }));
     const wrong = Object.keys(of).find((k) => !translated.has(k));
-    if (wrong !== undefined) return refusal('invalid', `データの種類「${type.label}」で、欄「${wrong}」は訳せません。`);
+    if (wrong !== undefined) return refusal('invalid', words('plugin-ui.refused.tr-field', { type: type.label, field: wrong }));
   }
   const source = encode(type, values, tr ?? {});
   const problem = checkEntry(type, source, langs.slice(1));
-  if (problem !== null && problem !== undefined) return refusal('invalid', problem.field ? `欄「${problem.field}」の値が正しくありません（${problem.code}）。` : `内容が正しくありません（${problem.code}）。`);
+  if (problem !== null && problem !== undefined) return refusal('invalid', problem.field ? words('plugin-ui.refused.field-value', { field: problem.field, code: problem.code }) : words('plugin-ui.refused.content', { code: problem.code }));
   return { ok: true, source };
 }
 
@@ -326,46 +327,46 @@ export function planOf(op, args, screen, langs = [], random = randomKey) {
       return { ok: true, do: 'context' };
     case 'entries.list': {
       const type = ownType(screen, args.type);
-      if (!type) return refusal('not-own-type', 'このプラグインのデータの種類ではありません。');
+      if (!type) return refusal('not-own-type', words('plugin-ui.refused.not-own-type'));
       return { ok: true, do: 'fetch', path: '/pages', body: null, write: false, type: type.id };
     }
     case 'entries.get': {
       const thing = ownThing(screen, args.id);
-      if (!thing) return refusal('not-own-type', 'このプラグインのデータの種類のデータではありません。');
+      if (!thing) return refusal('not-own-type', words('plugin-ui.refused.not-own-thing'));
       // Read as it is: without "create" the server makes nothing (entries.mjs reads the same way).
       return { ok: true, do: 'fetch', path: `/pages/${args.id}/load`, body: { initialSource: encode(thing.type, {}) }, write: false, thing: args.id, type: thing.type.id, key: thing.key };
     }
     case 'entries.saveDraft': {
-      if (!screen.drafts) return refusal('no-drafts', 'このプラグインの画面は、データを保存できません（権限「admin-ui-drafts」がありません）。');
+      if (!screen.drafts) return refusal('no-drafts', words('plugin-ui.refused.no-drafts-save'));
       const thing = ownThing(screen, args.id);
-      if (!thing) return refusal('not-own-type', 'このプラグインのデータの種類のデータではありません。');
-      if (!Number.isSafeInteger(args.revision) || args.revision < 0) return refusal('invalid', 'revision には、entries.get で読んだ版を渡してください。');
+      if (!thing) return refusal('not-own-type', words('plugin-ui.refused.not-own-thing'));
+      if (!Number.isSafeInteger(args.revision) || args.revision < 0) return refusal('invalid', words('plugin-ui.refused.revision'));
       const content = contentOf(thing.type, args.values, args.tr, langs);
       if (!content.ok) return content;
       return { ok: true, do: 'fetch', path: `/pages/${args.id}/draft`, body: { source: content.source, baseRevision: args.revision }, write: true, thing: args.id };
     }
     case 'entries.create': {
-      if (!screen.drafts) return refusal('no-drafts', 'このプラグインの画面は、データを作成できません（権限「admin-ui-drafts」がありません）。');
+      if (!screen.drafts) return refusal('no-drafts', words('plugin-ui.refused.no-drafts-create'));
       const type = ownType(screen, args.type);
-      if (!type) return refusal('not-own-type', 'このプラグインのデータの種類ではありません。');
+      if (!type) return refusal('not-own-type', words('plugin-ui.refused.not-own-type'));
       const key = args.key === undefined ? random() : args.key;
       const id = typeof key === 'string' ? entryId(type.id, key) : null;
-      if (id === null) return refusal('invalid', 'key は、英小文字・数字・ハイフンで入力してください。');
+      if (id === null) return refusal('invalid', words('plugin-ui.refused.key'));
       const content = contentOf(type, args.values ?? {}, args.tr, langs);
       if (!content.ok) return content;
       return { ok: true, do: 'fetch', path: `/pages/${id}/load`, body: { initialSource: content.source, create: true }, write: true, thing: id, key };
     }
     case 'notify': {
       const text = typeof args.text === 'string' ? args.text.trim() : null;
-      if (!text || [...text].length > NOTIFY_MAX || REFUSED_TEXT.test(text)) return refusal('invalid', `notify の文は、1 行・${NOTIFY_MAX} 文字以内にしてください。制御文字・書字方向を変える文字・表示されない文字は使えません。`);
-      return { ok: true, do: 'notify', text: `プラグイン「${nameOf(screen)}」：${text}` };
+      if (!text || [...text].length > NOTIFY_MAX || REFUSED_TEXT.test(text)) return refusal('invalid', words('plugin-ui.refused.notify', { max: NOTIFY_MAX }));
+      return { ok: true, do: 'notify', text: words('plugin-ui.notify', { name: nameOf(screen), text }) };
     }
     case 'resize': {
-      if (typeof args.height !== 'number' || !Number.isFinite(args.height)) return refusal('invalid', 'height には、数を渡してください。');
+      if (typeof args.height !== 'number' || !Number.isFinite(args.height)) return refusal('invalid', words('plugin-ui.refused.height'));
       return { ok: true, do: 'resize', height: Math.round(Math.min(HEIGHT.max, Math.max(HEIGHT.min, args.height))) };
     }
     default:
-      return refusal('unknown-op', '知らない操作です。');
+      return refusal('unknown-op', words('plugin-ui.refused.unknown-op'));
   }
 }
 
@@ -457,7 +458,7 @@ export function hostSession({ post, fetchIt, now = () => Date.now(), notify, res
     try {
       result = await run(req);
     } catch {
-      result = refusal('failed', '処理できませんでした。');
+      result = refusal('failed', words('plugin-ui.refused.failed'));
     } finally {
       if (!AT_ONCE.has(OPS[req.op])) limit.end();
     }
@@ -491,7 +492,8 @@ const screensOfType = (typeId, screens) => (typeof typeId === 'string' && Array.
 export function readersWords(action, screens) {
   if (action?.action !== 'entry') return null;
   const names = screensOfType(action.type, screens).map(nameOf);
-  return names.length === 0 ? null : `${names.map((n) => `プラグイン「${n}」`).join('・')}の画面が読み、サイトの外へ送れます`;
+  if (names.length === 0) return null;
+  return words('plugin-ui.readers.line', { names: names.map((name) => words('plugin-ui.readers.name', { name })).join(words('plugin-ui.readers.separator')) });
 }
 
 /**
@@ -509,6 +511,36 @@ export function rulesInto(screen, siteRules, plugins) {
   ];
 }
 
+/**
+ * What a plugin's row says of its screen (plugin-admin-ui.md §6), from GET /api/plugins's row (its
+ * adminUi: label, who, drafts): the line of what it adds and who opens it, the drafts it writes (or
+ * null), the mark 「スクリプトで動く画面」, and the way to open it where the plugin is on (else null).
+ * Null for a plugin without a screen.
+ */
+export function screenRow(plugin) {
+  const ui = plugin?.adminUi;
+  if (!ui || typeof plugin.id !== 'string' || !PLUGIN_ID.test(plugin.id)) return null;
+  const who = { admin: words('plugin-ui.row.who.admin'), publish: words('plugin-ui.row.who.publish'), edit: words('plugin-ui.row.who.edit') }[ui.who] ?? words('plugin-ui.row.who.admin');
+  const name = typeof plugin.name === 'string' && plugin.name !== '' ? plugin.name : plugin.id;
+  return {
+    line: words('plugin-ui.row.screen', { label: String(ui.label ?? ''), who }),
+    drafts: ui.drafts === true ? words('plugin-ui.row.drafts') : null,
+    mark: words('plugin-ui.row.mark'),
+    open: plugin.state === 'on' ? { href: `plugin-ui.html#id=${plugin.id}`, text: words('plugin-ui.row.open'), aria: words('plugin-ui.row.open-aria', { name }) } : null,
+  };
+}
+
+/**
+ * The line of a screen's plugin row naming the form rules that copy into its types (§2.4 の 2), from
+ * rulesInto()'s list; `plugins` (GET /api/plugins's rows) give the other plugins' names. Null for none.
+ */
+export function rulesIntoWords(list, plugins) {
+  if (!Array.isArray(list) || list.length === 0) return null;
+  const nameOfPlugin = (id) => (Array.isArray(plugins) ? plugins : []).find((p) => p?.id === id)?.name || id;
+  const named = list.map((r) => (r.from === 'site' ? words('plugin-ui.row.rule-site', { label: r.label }) : words('plugin-ui.row.rule-plugin', { plugin: nameOfPlugin(r.from), label: r.label })));
+  return words('plugin-ui.row.rules-into', { rules: named.join(words('plugin-ui.row.rule-separator')) });
+}
+
 // A refusal from the server, as the plugin is told it: its reason and words, nothing else of the answer.
 const told = (res, fallback) => refusal(typeof res?.reason === 'string' ? res.reason : 'failed', typeof res?.message === 'string' && res.message !== '' ? res.message : fallback);
 
@@ -521,9 +553,9 @@ const told = (res, fallback) => refusal(typeof res?.reason === 'string' ? res.re
 export function answerOf(op, plan, res) {
   if (!res || res.ok !== true) {
     if (op === 'entries.saveDraft' && res?.reason === 'conflict') {
-      return { ...refusal('conflict', 'ほかの人が先に保存しました。entries.get で読み直してから、もう一度保存してください。'), revision: Number.isSafeInteger(res?.draft?.revision) ? res.draft.revision : null };
+      return { ...refusal('conflict', words('plugin-ui.refused.conflict')), revision: Number.isSafeInteger(res?.draft?.revision) ? res.draft.revision : null };
     }
-    return told(res, op.startsWith('entries.') && OPS[op] === 'write' ? '保存できませんでした。' : '読み込めませんでした。');
+    return told(res, op.startsWith('entries.') && OPS[op] === 'write' ? words('plugin-ui.refused.save-failed') : words('plugin-ui.refused.read-failed'));
   }
   switch (op) {
     case 'entries.list': {
@@ -539,6 +571,6 @@ export function answerOf(op, plan, res) {
     case 'entries.create':
       return { ok: true, value: { id: plan.thing, key: plan.key, revision: Number.isSafeInteger(res.draft?.revision) ? res.draft.revision : null } };
     default:
-      return refusal('unknown-op', '知らない操作です。');
+      return refusal('unknown-op', words('plugin-ui.refused.unknown-op'));
   }
 }
