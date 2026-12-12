@@ -193,7 +193,7 @@
         { "name": "head", "type": "enum", "values": ["primary"] },
         { "name": "stripes", "type": "enum", "values": ["true"] }
       ],
-      "render": { "tag": "table", "class": "wge-table", "classes": ["narrow:table-narrow", "head:table-head", "stripes:table-stripes"], "inner": "tbody" }
+      "render": { "tag": "table", "class": "wge-table", "classes": ["narrow:table-narrow", "head:table-head", "stripes:table-stripes"], "inner": "tbody", "cellLabels": { "attr": "narrow", "value": "stack", "class": "wge-table-label" } }
     },
     {
       "name": "Row",
@@ -217,7 +217,7 @@
       "kind": "text",
       "parents": ["Row"],
       "attributes": [],
-      "render": { "tag": "td" }
+      "render": { "tag": "td", "label": true }
     },
     {
       "name": "Nav",

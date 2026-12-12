@@ -3,7 +3,7 @@
   "id": "nav-menu",
   "name": "メニューの開閉",
   "description": "「狭い画面での形」を「開閉するメニュー」にしたメニューを、スマートフォンの幅では「メニュー」のボタンで開け閉めできるようにします。ほかのメニューには何もしません。スクリプトが動かないときは、項目が縦に並んだまま見えます",
-  "pluginVersion": "1.0.0",
+  "pluginVersion": "1.0.1",
   "permissions": ["viewer-script"],
   "scripts": [{"file": "menu.js", "on": "nav"}]
 }
