@@ -119,6 +119,14 @@ check($judged === [], 'diagnose.php takes the versions MysqlDb takes, and no oth
 // An error's number read out of its words as MysqlDb reads it (diagnose.php stands alone, PHP 7.0: a copy of the pattern).
 $layerNumber = preg_match("/function errorNumberIn.*?preg_match\\('([^']+)'/s", (string) file_get_contents(__DIR__ . '/MysqlDb.php'), $m) === 1 ? $m[1] : '';
 check($layerNumber !== '' && str_contains($source, "preg_match('{$layerNumber}'"), 'diagnose.php reads an error\'s number out of its words as MysqlDb::errorNumberIn does: ' . $layerNumber);
+// Where the password typed is taken ($in), PHP 8.2's traces leave it out (an attribute PHP 7.0 reads as a comment, on a line of its own).
+$unmarked = [];
+foreach (['wge_mysql_problem', 'wge_check_mysql', 'wge_check_mysql_connect'] as $function) {
+    if (preg_match('/^function ' . $function . '\(\n(?:\s*\$\w+,\n)*\s*#\[\\\\SensitiveParameter\]\n\s*\$in\n\)/m', $source) !== 1) {
+        $unmarked[] = $function;
+    }
+}
+check($unmarked === [], 'diagnose.php\'s functions that take the password mark it #[\SensitiveParameter]: ' . json_encode($unmarked));
 
 // ------------------------------------------------- the page, signed in
 $tmp = sys_get_temp_dir() . '/wge-diag-test-' . bin2hex(random_bytes(6));

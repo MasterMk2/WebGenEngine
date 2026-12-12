@@ -131,6 +131,7 @@ final class Updates
          * settings.php's database (MySQL or MariaDB, mysql.md §3.1): the self-check fills tables of a
          * throwaway prefix on it, and takes them away after. Null: SQLite, as before.
          */
+        #[\SensitiveParameter]
         private readonly ?array $database = null,
     ) {
         if (!in_array($policy, self::POLICIES, true)) {
