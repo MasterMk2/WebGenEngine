@@ -149,6 +149,9 @@ final class Standalone
         // The theme's versions before, and one put back (site-settings.md §6): admins, as the theme.
         ['GET', '#^/api/theme/history$#D', 'admin'],
         ['POST', '#^/api/theme/restore$#D', 'admin'],
+        // The data types' versions before, and one put back (site-settings.md §6.2.5): admins, as the types.
+        ['GET', '#^/api/types/history$#D', 'admin'],
+        ['POST', '#^/api/types/restore$#D', 'admin'],
         // The site's source as a zip, taken out and put back as drafts (SiteSource, site-export.md §6):
         // every draft and the site's settings at once, so admins only.
         ['GET', '#^/api/site-source$#D', 'admin'],
@@ -311,7 +314,8 @@ final class Standalone
     private ?string $actor = null;
     /** Whether page_presence is made, this request (editor-ux.md §6.1). */
     private bool $presenceReady = false;
-    /** What a request adds to its line of the audit (a plugin's zip taken into the site: what went in); written once, then gone. */
+    /** What a request adds to its line of the audit (a plugin's zip taken into the site: what went in; a version
+     *  of the theme or the types put back: which); written once, then gone. */
     private ?array $auditMore = null;
     /** The answer the way of the plugins' screens gave in this request (handle() gives it as it is), or null. */
     private ?array $pluginUiReply = null;
@@ -918,9 +922,13 @@ final class Standalone
             return self::json($status, $reply);
         }
         // The site's settings, theme and data types (site-settings.md): written, and every published page again.
-        // The theme's versions before, and one put back (site-settings.md §6), as the theme.
-        if ($this->siteAdmin !== null && preg_match('#^/api/(settings|theme|types|theme/history|theme/restore)$#D', $target, $m) === 1) {
+        // The theme's and the data types' versions before, and one put back (site-settings.md §6), as the
+        // theme and the types; one put back says in the audit's line which version it was (§6.2.5).
+        if ($this->siteAdmin !== null && preg_match('#^/api/(settings|theme|types|theme/history|theme/restore|types/history|types/restore)$#D', $target, $m) === 1) {
             [$status, $reply] = $this->siteAdmin->handle($method, $m[1], $body);
+            if ($status === 200 && isset($reply['restored']) && is_string($reply['restored'])) {
+                $this->auditMore = ['restored' => $reply['restored']];
+            }
             return self::json($status, $reply);
         }
         // The site's source (site-export.md §6): the zip taken out is sent as the file it is.

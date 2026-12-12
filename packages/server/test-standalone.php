@@ -479,6 +479,9 @@ $ways = [
     // The theme's versions before, and one put back (site-settings.md §6): admins only, as the theme.
     ['GET', '/api/theme/history', 'admin'],
     ['POST', '/api/theme/restore', 'admin'],
+    // The data types' versions before, and one put back (site-settings.md §6.2.5): admins only, as the types.
+    ['GET', '/api/types/history', 'admin'],
+    ['POST', '/api/types/restore', 'admin'],
 ];
 $can = ['admin' => ['edit', 'publish', 'admin'], 'editor' => ['edit', 'publish'], 'writer' => ['edit']];
 foreach ($ways as [$method, $path, $need]) {
@@ -524,7 +527,8 @@ $outside = [
     ['GET', '/api/account/second-factor/begin'], ['POST', '/api/account'], ['POST', '/api/account/second-factor/enable'],
     ['POST', '/api/account/sessions/0123/end'], ['POST', '/api/account/sessions/0123456789ABCDEF/end'], ['GET', '/api/account/sessions'],
     ['GET', '/api/settings/name'], ['PUT', '/api/theme'], ['POST', '/api/site'], ['GET', '/api/editions/site/theme'], ['POST', '/api/types/dry-run'],
-    ['POST', '/api/theme/history'], ['GET', '/api/theme/restore'], ['POST', '/api/theme/restore/x'], ['GET', '/api/types/history'], ['POST', '/api/types/restore'],
+    ['POST', '/api/theme/history'], ['GET', '/api/theme/restore'], ['POST', '/api/theme/restore/x'],
+    ['POST', '/api/types/history'], ['GET', '/api/types/restore'], ['POST', '/api/types/restore/x'], ['POST', '/api/types/history/types-20000101-000000.json'],
     // Passkeys: no GET of the sign-in, no number that is not one, no name that is not one, no list of another's.
     ['GET', '/api/login/passkey'], ['POST', '/api/account/passkeys/x/delete'], ['POST', '/api/users/Admin/passkeys'], ['GET', '/api/users/nobody/passkeys'],
 ];
@@ -535,6 +539,11 @@ foreach ($outside as [$method, $path]) {
 foreach (['/editor/../server/Api.php', '/api/pages?x=1', '/editor/%2e%2e/server/Api.php', '//api/ping', '/editor/.hidden'] as $path) {
     [$status] = $req('GET', $path, null, 'admin');
     check($status === 404, "{$path}: not a plain path or a hidden file, 404 ({$status})");
+}
+// Nor a way of the types' versions with a name in it (site-settings.md §6.2.1): the name is in the body only.
+foreach (['/api/types/restore/..%2F..%2Fsite.json', '/api/types/restore/../../site.json', '/api/types/history/%2e%2e'] as $path) {
+    [$status] = $req('POST', $path, [], 'admin');
+    check($status === 404, "POST {$path}: not a plain path, 404 ({$status})");
 }
 
 [$status, $headers, $out] = $req('GET', '/editor/');
@@ -1891,6 +1900,146 @@ check($status === 200, 'the theme put back');
 $themeHash = hash('sha256', $themeBefore);
 unset($css, $saved, $sent, $edited, $refused, $withLater, $themeBefore);
 
+// The data types' versions before, listed and one put back (site-settings.md §6.2; v1's D4, the latter
+// half): as the theme's are, the types now kept first, every published page written again; the things
+// themselves never touched.
+$typesFile = $ssDir . '/types.json';
+$typesHash = hash_file('sha256', $typesFile);
+$ssEntry = static fn (array $fields): string => json_encode(['v' => 1, 'fields' => (object) $fields], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
+$decl2 = $decl;
+$decl2['types'][0]['fields'][] = ['name' => 'url', 'label' => 'サイト', 'type' => 'url'];
+$decl2['types'][] = ['id' => 'stalls', 'label' => '出展', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]];
+[$status, , $body] = $ss('POST', '/api/types', ['types' => $decl2, 'expectedHash' => $typesHash]);
+[$s1] = $ss('POST', '/api/pages/data-sponsors-a/load', ['initialSource' => $ssEntry(['name' => '合成の商店']), 'create' => true]);
+[$s2] = $ss('POST', '/api/pages/data-stalls-b/load', ['initialSource' => $ssEntry(['name' => '合成の屋台']), 'create' => true]);
+check($status === 200 && $s1 === 200 && $s2 === 200 && count(glob($ssDir . '/history/types-*.json') ?: []) === 1, 'types changed, the ones before kept in history/; things of each type: ' . json_encode([$status, $s1, $s2, $body], JSON_UNESCAPED_UNICODE));
+$typesHash = $body['hash'] ?? '';
+[$status, , $body] = $ss('GET', '/api/types/history');
+$kept = $body['versions'][0] ?? [];
+check($status === 200 && count($body['versions'] ?? []) === 1 && ($kept['summary'] ?? null) === [['id' => 'sponsors', 'label' => '協賛', 'fields' => 1]] && ($kept['current'] ?? null) === false && is_int($kept['at'] ?? null)
+    && preg_match('/^types-\d{8}-\d{6}(?:-\d+)?\.json$/D', (string) ($kept['name'] ?? '')) === 1 && ($kept['hash'] ?? null) === hash_file('sha256', $ssDir . '/history/' . ($kept['name'] ?? '-')) && !array_key_exists('types', $kept)
+    && ($body['hash'] ?? null) === $typesHash && ($body['kept'] ?? null) === 20,
+    'the types\' versions before, the newest first: each one\'s summary (not the whole), when it was replaced, its hash, whether it is the types now: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+// Names only as keep() makes them; read in history/ alone, never a path made of what was sent.
+foreach (['../types.json', 'types.json', 'history/' . ($kept['name'] ?? ''), ($kept['name'] ?? '') . '/../../site.json', '..%2Ftypes.json', ($kept['name'] ?? '') . '%2F..%2F..%2Fsite.json', '%2e%2e/types.json',
+    'types-20261212-000000.json/', 'theme-20261212-000000.json', 'rules-20261212-000000.json', '', 7, null] as $name) {
+    [$status, , $body] = $ss('POST', '/api/types/restore', ['name' => $name, 'expectedHash' => $typesHash]);
+    [$s2] = $ss('POST', '/api/types/restore', ['name' => $name, 'expectedHash' => $typesHash, 'dryRun' => true]);
+    check($status === 400 && ($body['reason'] ?? null) === 'bad-request' && $s2 === 400 && hash_file('sha256', $typesFile) === $typesHash, 'a name not of a types version is refused before anything: ' . json_encode($name));
+}
+// Of the form, but not in history/: never kept, in another folder (the data folder, a backup's), a link out of history/.
+file_put_contents($ssDir . '/types-20000101-000001.json', json_encode($decl));
+@mkdir($ssDir . '/backups/x/data/history', 0775, true);
+file_put_contents($ssDir . '/backups/x/data/history/types-20000101-000002.json', json_encode($decl));
+$linked = @symlink($typesFile, $ssDir . '/history/types-20000101-000003.json');
+[, , $body] = $ss('GET', '/api/types/history');
+check(array_column($body['versions'] ?? [], 'name') === [$kept['name'] ?? ''], 'only the versions of history/ are listed (no link, nothing of another folder): ' . json_encode(array_column($body['versions'] ?? [], 'name')));
+foreach (array_merge(['types-20000101-000000.json', 'types-20000101-000001.json', 'types-20000101-000002.json'], $linked ? ['types-20000101-000003.json'] : []) as $name) {
+    [$status, , $body] = $ss('POST', '/api/types/restore', ['name' => $name, 'expectedHash' => $typesHash]);
+    check($status === 404 && ($body['reason'] ?? null) === 'version-unknown' && hash_file('sha256', $typesFile) === $typesHash, "{$name} not of history/: 404, nothing changed");
+}
+@unlink($ssDir . '/types-20000101-000001.json');
+@unlink($ssDir . '/history/types-20000101-000003.json');
+removeTree($ssDir . '/backups/x');
+// The hash read: needed, and as now (a dry run too); dryRun is a truth value.
+[$status, , $body] = $ss('POST', '/api/types/restore', ['name' => $kept['name'] ?? '', 'expectedHash' => str_repeat('0', 64)]);
+[$s2, , $b2] = $ss('POST', '/api/types/restore', ['name' => $kept['name'] ?? '', 'expectedHash' => null, 'dryRun' => true]);
+check($status === 409 && ($body['reason'] ?? null) === 'types-changed' && ($body['hash'] ?? null) === $typesHash && $s2 === 409 && ($b2['reason'] ?? null) === 'types-changed' && hash_file('sha256', $typesFile) === $typesHash,
+    'read before another\'s change (or the look of it): 409 with the hash now, nothing changed: ' . json_encode([$body, $b2], JSON_UNESCAPED_UNICODE));
+[$status] = $ss('POST', '/api/types/restore', ['name' => $kept['name'] ?? '']);
+[$s2] = $ss('POST', '/api/types/restore', ['name' => $kept['name'] ?? '', 'expectedHash' => $typesHash, 'dryRun' => 'yes']);
+check($status === 400 && $s2 === 400, 'the hash read is needed; dryRun is true or false');
+// Only admins: an editor is refused at the gate (the table of ways, above, asks as a writer and without
+// signing in too; the writer's password is another by now).
+[$status, , $body] = $ss('GET', '/api/types/history', null, 'editor');
+[$s2, , $b2] = $ss('POST', '/api/types/restore', ['name' => $kept['name'] ?? '', 'expectedHash' => $typesHash], 'editor');
+check($status === 403 && ($body['need'] ?? null) === 'admin' && $s2 === 403 && ($b2['need'] ?? null) === 'admin' && hash_file('sha256', $typesFile) === $typesHash, "an editor neither lists nor puts back the types' versions");
+// The look: nothing written; the version's declaration, and what the things would be with it.
+[$status, , $body] = $ss('POST', '/api/types/restore', ['name' => $kept['name'] ?? '', 'expectedHash' => $typesHash, 'dryRun' => true]);
+check($status === 200 && ($body['types'] ?? null) === $decl && ($body['affected'] ?? null) === [['type' => 'stalls', 'label' => '出展', 'reason' => 'removed', 'items' => 1, 'ids' => ['data-stalls-b']]]
+    && !isset($body['restored']) && !isset($body['dataPages']) && hash_file('sha256', $typesFile) === $typesHash && count(glob($ssDir . '/history/types-*.json') ?: []) === 1,
+    'the look of a version put back: its declaration and the things it leaves out, nothing written: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+// Put there by hand: larger than a version may be, not of the form now, not JSON, not an object.
+file_put_contents($ssDir . '/history/types-20000103-000000.json', '{"version":1,"types":[],"x":"' . str_repeat('a', 1_048_576) . '"}');
+file_put_contents($ssDir . '/history/types-20000104-000000.json', json_encode(['version' => 2, 'types' => []]));
+file_put_contents($ssDir . '/history/types-20000105-000000.json', '{"version": ');
+file_put_contents($ssDir . '/history/types-20000106-000000.json', '[]');
+$noName = $decl;
+unset($noName['types'][0]['label']);
+file_put_contents($ssDir . '/history/types-20000107-000000.json', json_encode($noName));
+[, , $body] = $ss('GET', '/api/types/history');
+$byName = array_column($body['versions'] ?? [], null, 'name');
+$large = $byName['types-20000103-000000.json'] ?? [];
+check(array_key_exists('summary', $large) && $large['summary'] === null && $large['hash'] === null && str_contains((string) ($large['problem'] ?? ''), '1024 KB')
+    && array_key_exists('summary', $byName['types-20000105-000000.json'] ?? []) && $byName['types-20000105-000000.json']['summary'] === null && is_string($byName['types-20000105-000000.json']['problem'] ?? null)
+    && array_key_exists('summary', $byName['types-20000106-000000.json'] ?? []) && $byName['types-20000106-000000.json']['summary'] === null && is_string($byName['types-20000106-000000.json']['problem'] ?? null),
+    'one too large is not read (listed so); one that cannot be read is listed with why: ' . json_encode(array_map(static fn (array $v): array => array_diff_key($v, ['at' => 1]), $byName), JSON_UNESCAPED_UNICODE));
+foreach (['types-20000103-000000.json', 'types-20000104-000000.json', 'types-20000105-000000.json', 'types-20000106-000000.json', 'types-20000107-000000.json'] as $name) {
+    [$status, , $body] = $ss('POST', '/api/types/restore', ['name' => $name, 'expectedHash' => $typesHash]);
+    [$s2, , $b2] = $ss('POST', '/api/types/restore', ['name' => $name, 'expectedHash' => $typesHash, 'dryRun' => true]);
+    check($status === 422 && ($body['reason'] ?? null) === 'types-invalid' && $s2 === 422 && ($b2['reason'] ?? null) === 'types-invalid' && hash_file('sha256', $typesFile) === $typesHash && count(glob($ssDir . '/history/types-*.json') ?: []) === 6,
+        "{$name}: 422 types-invalid (the look too), nothing changed: " . json_encode($body, JSON_UNESCAPED_UNICODE));
+}
+foreach (['03', '04', '05', '06', '07'] as $n) {
+    @unlink($ssDir . "/history/types-200001{$n}-000000.json");
+}
+// A save is held to the same size, so that no version is kept that could not be put back (§6.2.1).
+$huge = $decl2;
+$huge['types'][0]['label'] = str_repeat('長', 400_000);
+[$status, , $body] = $ss('POST', '/api/types', ['types' => $huge, 'expectedHash' => $typesHash]);
+[$s2] = $ss('POST', '/api/types', ['types' => $huge, 'expectedHash' => $typesHash, 'dryRun' => true]);
+check($status === 422 && ($body['reason'] ?? null) === 'types-invalid' && str_contains((string) ($body['message'] ?? ''), '1 MB') && $s2 === 422 && hash_file('sha256', $typesFile) === $typesHash,
+    'types larger than 1 MB are not saved: ' . json_encode([$status, mb_substr((string) ($body['message'] ?? ''), 0, 80), $s2], JSON_UNESCAPED_UNICODE));
+unset($huge);
+// Put back: the types as they were, the pages written again, the types now kept; the things as they were.
+// The tables of the things (pages, versions, deleted_pages, schedules, the requests) are the same byte for
+// byte before, after and once gone back (§6.2.2: none is touched, the published ones stay published).
+[$p1] = $ss('POST', '/api/pages/data-sponsors-a/publish', ['revision' => 0]);
+[$p2] = $ss('POST', '/api/pages/data-stalls-b/publish', ['revision' => 0]);
+$entryTables = static function () use ($ssDir): array {
+    $db = TestDb::open('sqlite:' . $ssDir . '/wge.sqlite');
+    $out = [];
+    foreach (['pages', 'versions', 'deleted_pages', 'schedules', 'review_requests'] as $table) {
+        try {
+            $out[$table] = $db->query('SELECT * FROM ' . $table . ' ORDER BY 1, 2')->fetchAll(\PDO::FETCH_ASSOC);
+        } catch (\PDOException) {
+            $out[$table] = null;
+        }
+    }
+    return $out;
+};
+$siteBytes = static function () use ($ssSite): array {
+    $out = [];
+    foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($ssSite, \FilesystemIterator::SKIP_DOTS)) as $f) {
+        $out[substr((string) $f, strlen($ssSite))] = hash_file('sha256', (string) $f);
+    }
+    ksort($out);
+    return $out;
+};
+$tablesBefore = $entryTables();
+$bytesBefore = $siteBytes();
+check($p1 === 200 && $p2 === 200 && in_array('data-stalls-b', array_column($tablesBefore['pages'] ?? [], 'id'), true) && count($bytesBefore) > 0, 'a thing of each type published: ' . json_encode([$p1, $p2]));
+[$status, , $body] = $ss('POST', '/api/types/restore', ['name' => $kept['name'] ?? '', 'expectedHash' => $typesHash]);
+[, , $ping] = $ss('GET', '/api/ping');
+check($status === 200 && ($body['restored'] ?? null) === $kept['name'] && ($body['hash'] ?? null) === $kept['hash'] && hash_file('sha256', $typesFile) === $kept['hash'] && ($body['types'] ?? null) === $decl && ($body['rewrote'] ?? 0) >= 1
+    && ($body['affected'][0]['ids'] ?? null) === ['data-stalls-b'] && array_column($ping['types'] ?? [], 'id') === ['sponsors'] && count(glob($ssDir . '/history/types-*.json') ?: []) === 2,
+    'a version put back: the types as they were, every published page written again, the types before kept: ' . json_encode(array_diff_key(is_array($body) ? $body : [], ['types' => 1]), JSON_UNESCAPED_UNICODE));
+[$gone] = $ss('GET', '/api/pages/data-stalls-b/versions');
+[$there] = $ss('GET', '/api/pages/data-sponsors-a/versions');
+check($entryTables() === $tablesBefore && $gone === 404 && $there === 200, 'the things untouched (byte for byte); one of the type no more declared is not found while it is so: ' . json_encode([$gone, $there]));
+[, , $body] = $ss('GET', '/api/types/history');
+$back = $body['versions'][0] ?? [];
+check(count($body['versions'] ?? []) === 2 && ($body['versions'][1]['current'] ?? null) === true && array_column($back['summary'] ?? [], 'id') === ['sponsors', 'stalls'] && ($back['hash'] ?? null) === $typesHash,
+    'going back is a version too: the types before it kept, the one put back the types now: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[$status, , $body] = $ss('POST', '/api/types/restore', ['name' => $back['name'] ?? '', 'expectedHash' => $kept['hash'] ?? null]);
+[$there] = $ss('GET', '/api/pages/data-stalls-b/versions');
+$bytesAfter = $siteBytes();
+check($status === 200 && hash_file('sha256', $typesFile) === $typesHash && $entryTables() === $tablesBefore && $there === 200 && $bytesAfter === $bytesBefore,
+    'and can be gone back from: the types as before, the things untouched and found again, the published files the same bytes: ' . json_encode([$status, $body['reason'] ?? null, $there, array_keys(array_diff_assoc($bytesAfter, $bytesBefore) + array_diff_key($bytesBefore, $bytesAfter))]));
+$ss('POST', '/api/pages/data-stalls-b/delete', []);
+$ss('POST', '/api/pages/data-sponsors-a/delete', []);
+unset($decl2, $kept, $back, $byName, $large, $noName, $tablesBefore, $bytesBefore, $bytesAfter, $entryTables, $siteBytes);
+
 // What settings.php gives comes first, and is shown read only.
 $ssOperator = ['name' => '運営者の喫茶'];
 [, , $body] = $ss('GET', '/api/settings');
@@ -1937,6 +2086,9 @@ file_put_contents($site . '-screen-blog/site/index.html', "<p>the site before</p
 check($status === 200 && $body['kind'] === 'blog' && $status2 === 200 && $after['rewrote'] === 0 && file_get_contents($site . '-screen-blog/site/index.html') === "<p>the site before</p>\n", 'a blog chosen, and a theme: the site\'s folder is as it was until a post is published');
 [$status, , $body] = $ssBlog('GET', '/api/types');
 check($status === 409 && $body['reason'] === 'not-a-site', 'a blog alone has no data types');
+[$status, , $body] = $ssBlog('GET', '/api/types/history');
+[$s2, , $b2] = $ssBlog('POST', '/api/types/restore', ['name' => 'types-20000101-000000.json', 'expectedHash' => null]);
+check($status === 409 && ($body['reason'] ?? null) === 'not-a-site' && $s2 === 409 && ($b2['reason'] ?? null) === 'not-a-site', 'nor versions of them to list or put back');
 [, , $body] = $ssBlog('GET', '/api/settings');
 check($body['kinds'] === ['site', 'blog', 'site-blog'] && $body['firstTime'] === false, 'a blog with nothing published may still become a site');
 
@@ -3007,6 +3159,41 @@ file_put_contents($adDir . '/plugins/owner/plugin.json', json_encode(['version' 
 check($ad('POST', '/api/plugins/owner/enable', ['permissions' => ['data-types']])[0] === 200, 'a plugin with the type "owned", on');
 [$status, , $body] = $ad('POST', '/api/plugin-files/adopt', ['zip' => $adZip(['x/plugin.json' => json_encode(['version' => 1, 'id' => 'x', 'name' => 'x', 'permissions' => ['data-types'], 'types' => [['id' => 'owned', 'label' => '奪う', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]], JSON_UNESCAPED_UNICODE)])]);
 check($status === 200 && (array_column($body['types'] ?? [], null, 'id')['owned']['state'] ?? null) === 'refused' && (array_column($body['types'] ?? [], null, 'id')['owned']['plugin']['id'] ?? null) === 'owner', 'a type a plugin that is on has: refused, naming it: ' . json_encode($body['types'] ?? $body, JSON_UNESCAPED_UNICODE));
+// A version of the types kept before a plugin was turned on, with a type of the same id: not put back
+// (it would turn the plugin off), as a save is not (site-settings.md §6.2.1).
+[, , $adTypes] = $ad('GET', '/api/types');
+$adOwnedVersion = $adTypes['types'];
+$adOwnedVersion['types'][] = ['id' => 'owned', 'label' => '前の持ち物', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]];
+file_put_contents($adDir . '/history/types-20000101-000000.json', json_encode($adOwnedVersion, JSON_UNESCAPED_UNICODE));
+[$status, , $body] = $ad('POST', '/api/types/restore', ['name' => 'types-20000101-000000.json', 'expectedHash' => $adTypes['hash']]);
+[$s2, , $b2] = $ad('POST', '/api/types/restore', ['name' => 'types-20000101-000000.json', 'expectedHash' => $adTypes['hash'], 'dryRun' => true]);
+check($status === 422 && ($body['reason'] ?? null) === 'types-invalid' && str_contains((string) ($body['message'] ?? ''), '持ち主') && $s2 === 422 && hash_file('sha256', $adDir . '/types.json') === $adTypes['hash'],
+    'a version with a type a plugin that is on has: not put back (nor its look): ' . json_encode([$body, $b2], JSON_UNESCAPED_UNICODE));
+// One that fits: put back, and the audit's line names it (§6.2.5); then gone back from, as the theme's (whose line names it too).
+$adOwnedVersion['types'][count($adOwnedVersion['types']) - 1]['id'] = 'room';
+file_put_contents($adDir . '/history/types-20000101-000000.json', json_encode($adOwnedVersion, JSON_UNESCAPED_UNICODE));
+$adAuditBefore = count(file($adDir . '/audit.jsonl'));
+[$status, , $body] = $ad('POST', '/api/types/restore', ['name' => 'types-20000101-000000.json', 'expectedHash' => $adTypes['hash'], 'dryRun' => true]);
+[$s2, , $b2] = $ad('POST', '/api/types/restore', ['name' => 'types-20000101-000000.json', 'expectedHash' => $adTypes['hash']]);
+[, , $adHistory] = $ad('GET', '/api/types/history');
+[$s3] = $ad('POST', '/api/types/restore', ['name' => $adHistory['versions'][0]['name'] ?? '', 'expectedHash' => $b2['hash'] ?? null]);
+$adAudit = array_map(static fn (string $l): array => (array) json_decode($l, true), array_slice(file($adDir . '/audit.jsonl'), $adAuditBefore));
+check($status === 200 && $s2 === 200 && $s3 === 200 && hash_file('sha256', $adDir . '/types.json') === $adTypes['hash']
+    && array_map(static fn (array $l): array => [$l['path'] ?? null, $l['status'] ?? null, $l['restored'] ?? null], $adAudit) === [['/api/types/restore', 200, null], ['/api/types/restore', 200, 'types-20000101-000000.json'], ['/api/types/restore', 200, $adHistory['versions'][0]['name'] ?? '']],
+    'put back and gone back from: the audit\'s lines name the version put back (not the look\'s): ' . json_encode([$status, $s2, $s3, $adAudit], JSON_UNESCAPED_UNICODE));
+unlink($adDir . '/history/types-20000101-000000.json');
+unset($adOwnedVersion, $adHistory);
+[, , $adTheme] = $ad('GET', '/api/theme');
+$adColor = $adTheme['theme'] ?? $adTheme['default'];
+[, , $adSaved] = $ad('POST', '/api/theme', ['theme' => $adColor, 'expectedHash' => $adTheme['hash']]);
+$adColor['color']['primary'] = '#123456';
+[, , $adSaved] = $ad('POST', '/api/theme', ['theme' => $adColor, 'expectedHash' => $adSaved['hash'] ?? null]);
+[, , $adHistory] = $ad('GET', '/api/theme/history');
+$adAuditBefore = count(file($adDir . '/audit.jsonl'));
+[$status] = $ad('POST', '/api/theme/restore', ['name' => $adHistory['versions'][0]['name'] ?? '', 'expectedHash' => $adSaved['hash'] ?? null]);
+$adAudit = array_map(static fn (string $l): array => (array) json_decode($l, true), array_slice(file($adDir . '/audit.jsonl'), $adAuditBefore));
+check($status === 200 && count($adAudit) === 1 && ($adAudit[0]['restored'] ?? null) === ($adHistory['versions'][0]['name'] ?? ''), 'the theme\'s version put back is named in the audit too: ' . json_encode([$status, $adAudit], JSON_UNESCAPED_UNICODE));
+unset($adTheme, $adColor, $adSaved, $adHistory);
 // A zip with a screen in the admin (plugin-admin-ui.md §4.1) is refused for taking in, as one with scripts.
 [$status, , $body] = $ad('POST', '/api/plugin-files/adopt', ['zip' => $adZip(['ui/plugin.json' => json_encode(['version' => 1, 'id' => 'ui', 'name' => 'ui', 'permissions' => ['admin-ui'], 'adminUi' => ['label' => 'ui', 'scripts' => ['a.mjs']]]), 'ui/a.mjs' => 'export {};'])]);
 check($status === 422 && ($body['reason'] ?? null) === 'scripts', 'a zip with a screen in the admin is refused for taking in too: ' . json_encode([$status, $body], JSON_UNESCAPED_UNICODE));
