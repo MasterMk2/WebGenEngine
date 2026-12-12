@@ -826,7 +826,7 @@ if (!is_string($given) || $given === '') {
     check($catalogMissing() === [], 'every column and index of the catalog on the server: ' . implode(', ', $catalogMissing()));
     check($raw->query("SELECT `catalog` FROM {$p}_lock WHERE id = 1")->fetchColumn() === Schema::digest(), 'the catalog\'s version noted');
     $columns = array_column($db->query('PRAGMA table_info(page_meta)')->fetchAll(PDO::FETCH_ASSOC), 'name');
-    check($columns === ['id', 'title', 'date', 'description', 'path'], 'PRAGMA table_info(page_meta), from the catalog: path, added after, among them: ' . implode(', ', $columns));
+    check($columns === ['id', 'title', 'date', 'description', 'path', 'featured'], 'PRAGMA table_info(page_meta), from the catalog: path and featured (blog.md §15), added after, among them: ' . implode(', ', $columns));
     check($db->query('PRAGMA table_info(cron_runs)')->fetchAll() === [], 'PRAGMA table_info of a table the code has not made yet: no columns, as on SQLite');
     $db->exec(Schema::TABLES['cron_runs'][0]);
     $columns = array_column($db->query('PRAGMA table_info(cron_runs)')->fetchAll(PDO::FETCH_ASSOC), 'name');
