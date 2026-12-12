@@ -354,6 +354,7 @@
 
 - 同梱の 2.2.0 が配られること：`test-apache.sh`（Apache の中で、キットを置いて `--rebuild` まで）が 337・19・51 件通った。WGE 自身のスクリプトが同梱のバイトのとおりに配られ、1 バイト変えると止まる確かめが、新しいハッシュで通る
 - そのほか関係する試験：`test-editions-admin.php` 241 件、`test-theme-parts.php` 248 件、`test-media.php` 89 件、`test-security.php` 400 件、`run-fixtures`（JS・PHP）917 件ずつ、エディタの node の試験 1,227 件。失敗 0
+- #272 の枝と main（`styles`・`adminUi` の設計・OpenID Connect のログインなど）を取り込んだあと（衝突は `KEYS`・`RIGHTS`・`check()`・`resolve()`・Schema・試験・plugins.md の表で、両方を残した。権限の並びは `styles` のあとに `displays`）：`test.php` 2,383 件、`test-standalone.php` 1,140 件、`test-plugin-tools.php` 766 件、`test-update.php` 230 件、`test-security.php` 439 件、`test-media.php` 89 件、`test-editions-admin.php` 241 件、`test-theme-parts.php` 248 件、`run-fixtures`（JS・PHP）941 件ずつ、エディタの node の試験 1,252 件。失敗 0。`test-apache.sh` は取り込みの前に回した（取り込みのあとは CI）
 - `tools/check-plugin.php`：表示の形を持つプラグインを読ませると、定義のファイルを「plugin.json に書かれていないため読み込まないファイル」と誤って言っていた。インポートが書くものに表示の形の定義と画像を入れて直した（表示の形の一覧を出すのは PR 5）
 
 **確かめていないこと**
