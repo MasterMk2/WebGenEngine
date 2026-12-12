@@ -412,7 +412,9 @@ final class Notices
                 [$told, $tell] = $bad ? [false, $someone] : [true, false];
             } elseif ($was['bad'] === $bad) {
                 // As it was: heard already, or owed and tried again once the last try is old enough.
-                if ($was['told'] || !$someone || $now - $was['tried'] < self::SECURITY_RETRY_MS) {
+                // A try dated ahead of now (the clock set back since it was written) is no reason to
+                // wait: tried again now (#243's re-review, low).
+                if ($was['told'] || !$someone || ($was['tried'] <= $now && $now - $was['tried'] < self::SECURITY_RETRY_MS)) {
                     continue;
                 }
                 [$told, $tell] = [false, true];

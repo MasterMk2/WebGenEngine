@@ -1487,6 +1487,20 @@ check($r === ['cron' => ['sent', 'sent']] && $oSent === ['boss@example.com ã€å
 $oSent = [];
 $clock += 20 * 60_000;
 check($oNotices->securityAlarms($stale) === [] && $oSent === [], 'told: not again');
+// The re-review's low: a try written while the clock ran a year ahead, the clock then set right: the
+// try "in the future" is no reason to wait; the notice owed goes out at the next look.
+$clock += 3_600_001;
+$deliver = false;
+$oSent = [];
+[$oDb, $oNotices] = $oSite($deliver, $oSent);
+$clockNow = $clock;
+$clock += 365 * 86_400_000;
+$r = $oNotices->securityAlarms($stale);
+$clock = $clockNow;
+$deliver = true;
+$clock += 15 * 60_000;
+$r2 = $oNotices->securityAlarms($stale);
+check($r === ['cron' => ['failed', 'failed']] && $r2 === ['cron' => ['sent', 'sent']] && $oRow($oDb) === [1, 1], 'a try dated ahead (the clock set back since): tried again at the next look, sent, told: ' . json_encode([$r, $r2, $oRow($oDb)]));
 // Low 2: cron coming and going fourteen times in an hour, ten notices an hour an admin: the last they
 // hear is the state now, once the hour lets it through.
 $clock += 3_600_001;
