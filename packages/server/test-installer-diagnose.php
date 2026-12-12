@@ -2,8 +2,11 @@
 // The installer's check of the server (docs/design/installer.md §16), through PHP's built-in server:
 //   S  the build: tools/diagnose.php's text put in once, turned on; the installer's own text has none
 //      of it; the one call out is to diagnose.php's fixed address; the limits file named as Rewrites
-//      reads it
+//      reads it; diagnose.php with a statement outside its functions, a closing tag, or what PHP
+//      cannot read stops the build, nothing written
 //   U  the notices made of the checks' rows (wgi_notices), case by case, and their words
+//   R  the call out follows no redirect (to another port here, then to plain HTTP): a redirect over
+//      TLS checked is taken as reached; the answer's text is never in the rows
 //   P  before the FTP check, no check (and nothing reached)
 //   A  a server with room enough: the notices (each a warning, never a stop), the call out to the fixed
 //      address alone (never one sent with the request), nothing written; then the settings: the
@@ -115,6 +118,28 @@ function listener(string $log): array
     return [$run, $port];
 }
 
+/**
+ * As listener(), but each connection is answered: over TLS with $cert (a PEM of a certificate and its
+ * key) where given, the request read, then $reply written as it is: [process, port].
+ */
+function answerer(string $log, string $reply, ?string $cert = null): array
+{
+    $port = freePort();
+    $code = '$s = stream_socket_server("tcp://127.0.0.1:' . $port . '", $errno, $error, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, stream_context_create(["ssl" => ' . var_export($cert === null ? [] : ['local_cert' => $cert], true) . '])); '
+        . 'while (true) { $c = @stream_socket_accept($s, 600); if ($c === false) { continue; } file_put_contents(' . var_export($log, true) . ', "x\n", FILE_APPEND); stream_set_timeout($c, 5); '
+        . ($cert === null ? '' : 'if (@stream_socket_enable_crypto($c, true, STREAM_CRYPTO_METHOD_TLS_SERVER) !== true) { @fclose($c); continue; } ')
+        . '$in = ""; while (!str_contains($in, "\r\n\r\n") && is_string($got = @fread($c, 8192)) && $got !== "") { $in .= $got; } @fwrite($c, ' . var_export($reply, true) . '); @fclose($c); }';
+    $run = proc_open([PHP_BINARY, '-r', $code], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+    for ($i = 0; $i < 50 && heard($log) === 0; $i++) {
+        $socket = @fsockopen('127.0.0.1', $port, $errno, $error, 0.2);
+        if ($socket !== false) {
+            fclose($socket);
+        }
+        usleep(100_000);
+    }
+    return [$run, $port];
+}
+
 /** The connections a listener took (its first, this test's own, among them). */
 function heard(string $log): int
 {
@@ -202,12 +227,16 @@ mkdir($tmp, 0700);
 $places = [$tmp];
 $runs = [];
 
-/** tools/build-installer.php run in $cwd (a copy, or the repository): its installer's text, or ''. */
-$build = static function (string $cwd, string $out, string $what): string {
+/** tools/build-installer.php run in $cwd (a copy, or the repository) to write $out: [its exit code, what it said]. */
+$building = static function (string $cwd, string $out): array {
     $run = proc_open([PHP_BINARY, "{$cwd}/tools/build-installer.php", $out], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd);
     $said = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
-    $code = proc_close($run);
-    check($code === 0 && is_file($out), "{$what}: build-installer makes an installer: " . trim($said));
+    return [proc_close($run), trim($said)];
+};
+/** The same, where it must make an installer: its text, or ''. */
+$build = static function (string $cwd, string $out, string $what) use ($building): string {
+    [$code, $said] = $building($cwd, $out);
+    check($code === 0 && is_file($out), "{$what}: build-installer makes an installer: {$said}");
     return (string) @file_get_contents($out);
 };
 
@@ -227,6 +256,34 @@ check(preg_match('/\b(?:fsockopen|pfsockopen|stream_socket_client|get_headers|so
 check(substr_count($code, 'curl_init(') === 1 && substr_count($code, 'curl_init(OUTBOUND_TEST_URL)') === 1 && substr_count($code, 'fopen(OUTBOUND_TEST_URL') === 1, 'S: curl and the stream open diagnose.php\'s fixed address alone');
 check(preg_match('/\b(?:file_get_contents|fopen|file|readfile|copy)\(\s*[\'"](?:https?|ftps?):/i', $code) === 0 && preg_match('/^const OUTBOUND_TEST_URL = \'https:\/\/[^\']+\';$/m', $code) === 1, 'S: no other address written in to be read, and the fixed one is a constant');
 check(preg_match("/define\\('WGE_LIMITS_FILE', '([^']+)'\\);/", $template, $a) === 1 && preg_match("/public const LIMITS_FILE = '([^']+)';/", (string) file_get_contents(__DIR__ . '/Api.php'), $b) === 1 && $a[1] === $b[1], 'S: the installer writes the limits file Rewrites reads (' . ($a[1] ?? '?') . ')');
+// What would run in the installer, be sent before its answer, end its code early or not be read, put
+// in diagnose.php of a copy of the repository: each stops the build, and nothing is written.
+$copyOf = static function (string $from, string $to) use (&$copyOf): void {
+    mkdir($to, 0755, true);
+    foreach (scandir($from) ?: [] as $name) {
+        if ($name === '.' || $name === '..' || $name === 'node_modules' || ($name === 'data' && str_ends_with($from, '/server'))) {
+            continue;
+        }
+        is_dir("{$from}/{$name}") ? $copyOf("{$from}/{$name}", "{$to}/{$name}") : copy("{$from}/{$name}", "{$to}/{$name}");
+    }
+};
+$copy = "{$tmp}/copy";
+$copyOf("{$root}/packages", "{$copy}/packages");
+$copyOf("{$root}/tools", "{$copy}/tools");
+$anchor = "\nconst TOOL_VERSION = ";
+check(substr_count($diagnose, $anchor) === 1, 'S: diagnose.php has the line the test writes before');
+$spoilt = [
+    'a statement after the guard' => rtrim($diagnose) . "\n\necho 'DIAG-RAN';\n",
+    'a closing tag in a // comment outside the functions' => str_replace($anchor, "\n// the version ?> DIAG-RAN <?php" . $anchor, $diagnose),
+    'text after a closing tag at the end' => rtrim($diagnose) . "\n?>\nDIAG-RAN\n",
+    'a function PHP cannot read' => rtrim($diagnose) . "\n\nfunction wge_spoilt()\n{\n    return 1 +;\n}\n",
+];
+foreach (array_keys($spoilt) as $n => $what) {
+    file_put_contents("{$copy}/tools/diagnose.php", $spoilt[$what]);
+    [$exit, $said] = $building($copy, "{$tmp}/spoilt-{$n}.php");
+    check($exit !== 0 && glob("{$tmp}/spoilt-{$n}.php*") === [], "S: {$what} in diagnose.php stops the build, nothing written ({$exit}: {$said})");
+}
+file_put_contents("{$copy}/tools/diagnose.php", $diagnose);
 
 // ------------------------------------------------- U: the notices, case by case
 /** wgi_notices of the build for each [rows, limited]: run by the installer's code under the CLI (it stops there, its functions declared). */
@@ -285,29 +342,60 @@ $words = array_filter($all, static function (array $n): bool {
 });
 check(count($all) > 10 && count($words) === count($all), 'U: every notice a warning, ending in 。, in the words of wording.md (English names in （詳細: …） or （設定名: …） alone): ' . json_encode(array_values(array_diff_key($all, $words)), JSON_UNESCAPED_UNICODE));
 
-// ------------------------------------------------- the copy whose fixed address is a port of this computer
-$copyOf = static function (string $from, string $to) use (&$copyOf): void {
-    mkdir($to, 0755, true);
-    foreach (scandir($from) ?: [] as $name) {
-        if ($name === '.' || $name === '..' || $name === 'node_modules' || ($name === 'data' && str_ends_with($from, '/server'))) {
-            continue;
-        }
-        is_dir("{$from}/{$name}") ? $copyOf("{$from}/{$name}", "{$to}/{$name}") : copy("{$from}/{$name}", "{$to}/{$name}");
+// ------------------------------------------------- R: the call out follows no redirect
+// diagnose.php's check run on a copy whose fixed address is a port here over TLS, its certificate by
+// an authority this PHP is made to trust (openssl.cafile, curl.cainfo; fixtures/fake-smtp.php makes
+// them), as a server's own or its cloud's address may sit behind a redirect from outside.
+$certs = "{$tmp}/certs";
+exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/fixtures/fake-smtp.php') . ' --certificates ' . escapeshellarg($certs), $made, $madeCode);
+check($madeCode === 0 && is_file("{$certs}/ca.pem") && is_file("{$certs}/localhost.pem"), 'R: the test certificates made');
+$answer = static fn (string $head, string $body = ''): string => "HTTP/1.1 {$head}\r\nContent-Type: application/json\r\nContent-Length: " . strlen($body) . "\r\nConnection: close\r\n\r\n{$body}";
+[$runs[], $plainPort] = answerer("{$tmp}/plain.log", $answer('200 OK', '{"version":"FROM-INSIDE"}'));
+[$runs[], $nextPort] = answerer("{$tmp}/next.log", $answer("302 Found\r\nLocation: http://127.0.0.1:{$plainPort}/inside"), "{$certs}/localhost.pem");
+[$runs[], $sentPort] = answerer("{$tmp}/sent.log", $answer("302 Found\r\nLocation: https://localhost:{$nextPort}/next"), "{$certs}/localhost.pem");
+[$runs[], $okPort] = answerer("{$tmp}/ok.log", $answer('200 OK', '{"version":"FROM-THE-ANSWER"}'), "{$certs}/localhost.pem");
+[$runs[], $untrustedPort] = answerer("{$tmp}/untrusted.log", $answer("302 Found\r\nLocation: http://127.0.0.1:{$plainPort}/inside"), "{$certs}/untrusted.pem");
+/** wge_check_outbound of a copy of diagnose.php whose fixed address is $url: its rows (item => [status, value]), and the connections each log took meanwhile. */
+$outbound = static function (string $url, array $logs) use ($root, $tmp, $certs): array {
+    $before = array_map('heard', $logs);
+    $file = "{$tmp}/outbound.php";
+    file_put_contents($file, preg_replace('/^const OUTBOUND_TEST_URL = .*$/m', 'const OUTBOUND_TEST_URL = ' . var_export($url, true) . ';', (string) file_get_contents("{$root}/tools/diagnose.php"), 1));
+    $code = 'define("WGE_DIAGNOSE", true); require ' . var_export($file, true) . '; $rows = array(); wge_check_outbound($rows); echo "\n@@", json_encode($rows, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);';
+    $run = proc_open([PHP_BINARY, '-d', "openssl.cafile={$certs}/ca.pem", '-d', "curl.cainfo={$certs}/ca.pem", '-r', $code], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    $out = stream_get_contents($pipes[1]);
+    stream_get_contents($pipes[2]);
+    proc_close($run);
+    usleep(200_000);
+    $rows = [];
+    foreach (json_decode(substr($out, (int) strrpos($out, "\n@@") + 3), true) ?: [] as $row) {
+        $rows[(string) ($row['item'] ?? '')] = [(string) ($row['status'] ?? ''), (string) ($row['value'] ?? '')];
     }
+    return [$rows, array_map(static fn (string $log, int $was): int => heard($log) - $was, $logs, $before)];
 };
+$streamWay = ini_get('allow_url_fopen') && extension_loaded('openssl');
+$curlWay = function_exists('curl_init') && function_exists('curl_exec');
+$ways = (int) $streamWay + (int) $curlWay;
+/** The rows' statuses, where each way there is says $status. */
+$statuses = static fn (string $status): array => ['HTTPS（PHP のストリーム）' => $streamWay ? $status : 'warn', 'HTTPS（curl）' => $curlWay ? $status : 'info'];
+$seen = static fn (array $rows): string => json_encode($rows, JSON_UNESCAPED_UNICODE);
+[$rows, [$sent, $next, $plain]] = $outbound("https://localhost:{$sentPort}/", ["{$tmp}/sent.log", "{$tmp}/next.log", "{$tmp}/plain.log"]);
+check($sent === $ways && $next === 0 && $plain === 0, "R: sent on (302) to another port here, and from there to plain HTTP: the fixed address alone reached ({$sent} of {$ways} ways; {$next} and {$plain} where it was sent on to)");
+check(array_map(static fn (array $r): string => $r[0], $rows) === $statuses('ok') && !str_contains($seen($rows), 'FROM-INSIDE'), 'R: a redirect over TLS checked is taken as reached, and nothing from where it points is said: ' . $seen($rows));
+[$rows, [$ok]] = $outbound("https://localhost:{$okPort}/", ["{$tmp}/ok.log"]);
+check($ok === $ways && array_map(static fn (array $r): string => $r[0], $rows) === $statuses('ok') && !str_contains($seen($rows), 'FROM-THE-ANSWER'), "R: a 200 is reached, and the answer's text is not in the rows ({$ok} of {$ways}): " . $seen($rows));
+[$rows, [$untrusted, $plain]] = $outbound("https://localhost:{$untrustedPort}/", ["{$tmp}/untrusted.log", "{$tmp}/plain.log"]);
+check($untrusted === $ways && $plain === 0 && array_map(static fn (array $r): string => $r[0], $rows) === $statuses('warn'), "R: a redirect from a certificate not trusted is not reached ({$untrusted} of {$ways}, {$plain} sent on to): " . $seen($rows));
+
+// ------------------------------------------------- the copy (S's) whose fixed address is a port of this computer
 [$fixedRun, $fixedPort] = listener("{$tmp}/fixed.log");
 [$decoyRun, $decoyPort] = listener("{$tmp}/decoy.log");
 $runs[] = $fixedRun;
 $runs[] = $decoyRun;
-$copy = "{$tmp}/copy";
-$copyOf("{$root}/packages", "{$copy}/packages");
-$copyOf("{$root}/tools", "{$copy}/tools");
 $line = "const OUTBOUND_TEST_URL = 'https://www.php.net/releases/index.php?json&version=8';";
 $copied = (string) file_get_contents("{$copy}/tools/diagnose.php");
 check(substr_count($copied, $line) === 1, 'the fixed address is where the test changes it');
 file_put_contents("{$copy}/tools/diagnose.php", str_replace($line, "const OUTBOUND_TEST_URL = 'https://127.0.0.1:{$fixedPort}/';", $copied));
 $build($copy, "{$tmp}/local.php", 'the copy');
-$ways = (ini_get('allow_url_fopen') && extension_loaded('openssl') ? 1 : 0) + (function_exists('curl_init') && function_exists('curl_exec') ? 1 : 0);
 $decoyUrl = "https://127.0.0.1:{$decoyPort}/";
 
 /** The installer's check as the page asks for it, with an address of the request's own it must not take. */

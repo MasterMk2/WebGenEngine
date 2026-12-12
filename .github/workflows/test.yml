@@ -216,10 +216,14 @@ jobs:
       - name: The installer of one file under Apache (installer.md)
         run: sh packages/server/test-installer.sh --here
 
-  # The installer read by an old PHP: a page asking for 8.3, not a blank error (installer.md §4).
+  # The installer read by an old PHP: a page asking for 8.3, not a blank error (installer.md §4). The
+  # template and tools/diagnose.php each, and the one file as PHP 8.3 builds it (diagnose.php's text
+  # in it), handed to PHP 7.0 on the standard input.
   installer-old-php:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: The installer on PHP 7.0
-        run: docker run --rm -v "$PWD":/w:ro -w /w php:7.0-cli-alpine sh packages/server/test-installer.sh --old-php
+      - name: The installer on PHP 7.0 (the template, the diagnosis, the one file built)
+        run: |
+          docker run --rm -v "$PWD":/w:ro -w /w php:8.3-cli sh -c 'php tools/build-installer.php /tmp/wge-install.php >/dev/null && cat /tmp/wge-install.php' \
+            | docker run --rm -i -v "$PWD":/w:ro -w /w php:7.0-cli-alpine sh packages/server/test-installer.sh --old-php

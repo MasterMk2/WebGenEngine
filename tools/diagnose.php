@@ -17,7 +17,8 @@
  *   6. 終わったら「後片付け」で、テスト用ファイルとこのスクリプトを削除する
  *
  * 置いたディレクトリの下に「wge-diag-（英数字）」というテスト用ディレクトリを作る。
- * 外への通信の確認で、OUTBOUND_TEST_URL に 1 ページの表示につき最大 2 回アクセスする。
+ * 外への通信の確認で、OUTBOUND_TEST_URL に 1 ページの表示につき最大 2 回（PHP のストリームと curl で 1 回ずつ）
+ * アクセスする。転送（3xx）は追わず、相手の応答の本文は結果に入れない。
  * 古い PHP が選ばれているサイトでも結果を出せるよう、PHP 7.0 で動く書き方にしてある。
  * インストーラー（tools/installer.php）にも、tools/build-installer.php がこの本文を埋め込む。
  * そのため、名前空間と declare は使わず、ファイルの最後に PHP 以外のデータを置かない。関数名は wge_ で始め、
@@ -27,7 +28,7 @@
 // 16 文字以上のランダムな文字列に書き換える。空のままでは動かない。
 const ACCESS_KEY = '';
 
-// 外への HTTPS 通信の確認先。PHP の最新版の情報（JSON）を返す。
+// 外への HTTPS 通信の確認先。証明書を確かめて接続し、200 か 3xx（転送先へは行かない）が返れば接続できたとする。
 const OUTBOUND_TEST_URL = 'https://www.php.net/releases/index.php?json&version=8';
 
 const TOOL_VERSION = '2';
@@ -1081,29 +1082,33 @@ function wge_check_outbound(&$rows)
     $host = (string)parse_url(OUTBOUND_TEST_URL, PHP_URL_HOST);
     $userAgent = 'WebGenEngine-diagnose/' . TOOL_VERSION;
 
+    // どちらの方法も、確認先へ 1 回だけ接続し、転送（3xx）は追わない（転送先がサーバー自身や内部の宛先でも
+    // そこへは接続しない）。証明書を確かめた接続で 200 か 3xx が返れば「接続できた」とする。
+    // 相手の応答の本文は結果に入れない
     if (ini_get('allow_url_fopen') && extension_loaded('openssl')) {
+        // 6 秒は、接続と 1 回ごとの読みの待ちの上限（全体の上限ではない）。本文は読まず、見出しまでで閉じる
         $context = stream_context_create(array(
-            'http' => array('timeout' => 6, 'ignore_errors' => true, 'header' => 'User-Agent: ' . $userAgent . "\r\n"),
+            'http' => array('timeout' => 6, 'ignore_errors' => true, 'follow_location' => 0, 'header' => 'User-Agent: ' . $userAgent . "\r\n"),
             'ssl' => array('verify_peer' => true, 'verify_peer_name' => true),
         ));
         error_clear_last();
         $start = microtime(true);
-        $body = false;
+        $opened = false;
         $headers = array();
         $fp = @fopen(OUTBOUND_TEST_URL, 'rb', false, $context);
         if ($fp) {
+            $opened = true;
             // 応答ヘッダーは wrapper_data から読む（$http_response_header は PHP 8.5 で非推奨）
             $meta = stream_get_meta_data($fp);
             $headers = isset($meta['wrapper_data']) && is_array($meta['wrapper_data']) ? $meta['wrapper_data'] : array();
-            $body = stream_get_contents($fp);
             fclose($fp);
         }
         $ms = (int)((microtime(true) - $start) * 1000);
         $status = wge_last_status_line($headers);
-        if ($body !== false && strpos($status, ' 200') !== false) {
-            $latest = wge_latest_php($body);
+        $code = preg_match('#^HTTP/\S+\s+(\d{3})#', $status, $match) ? (int)$match[1] : 0;
+        if ($opened && wge_outbound_reached($code)) {
             wge_add($rows, $g, 'HTTPS（PHP のストリーム）', 'ok',
-                $host . ' に接続できた（' . $ms . ' ms）' . ($latest !== '' ? ' / PHP 8 の最新版: ' . $latest : ''));
+                $host . ' に接続できた（HTTP ' . $code . '、' . $ms . ' ms）');
         } else {
             wge_add($rows, $g, 'HTTPS（PHP のストリーム）', 'warn',
                 '接続できない' . ($status !== '' ? '（' . $status . '）' : '') . ' ' . wge_last_error(''),
@@ -1115,22 +1120,27 @@ function wge_check_outbound(&$rows)
 
     if (function_exists('curl_init') && function_exists('curl_exec')) {
         $ch = curl_init(OUTBOUND_TEST_URL);
+        // 6 秒は全体の上限。本文は受け取るが（画面には出さない）、結果には使わない
         curl_setopt_array($ch, array(
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_MAXREDIRS => 3,
+            CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_CONNECTTIMEOUT => 4,
             CURLOPT_TIMEOUT => 6,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_USERAGENT => $userAgent,
         ));
+        // https だけで接続する（古い curl で定数が無いときは、確認先の https のまま）
+        if (defined('CURLOPT_PROTOCOLS') && defined('CURLPROTO_HTTPS')) {
+            curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);
+        }
         $body = curl_exec($ch);
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $error = curl_error($ch);
         unset($ch);
-        wge_add($rows, $g, 'HTTPS（curl）', ($body !== false && $code === 200) ? 'ok' : 'warn',
-            ($body !== false && $code === 200) ? $host . ' に接続できた' : '接続できない（' . ($error !== '' ? $error : 'HTTP ' . $code) . '）');
+        $reached = $body !== false && wge_outbound_reached($code);
+        wge_add($rows, $g, 'HTTPS（curl）', $reached ? 'ok' : 'warn',
+            $reached ? $host . ' に接続できた（HTTP ' . $code . '）' : '接続できない（' . ($error !== '' ? $error : 'HTTP ' . $code) . '）');
     } else {
         wge_add($rows, $g, 'HTTPS（curl）', 'info', 'curl が使えない');
     }
@@ -1147,10 +1157,10 @@ function wge_last_status_line($headers)
     return $status;
 }
 
-function wge_latest_php($body)
+// 確認先が答えたか。200 と、転送（3xx。転送先へは行かない）を「接続できた」とする
+function wge_outbound_reached($code)
 {
-    $data = json_decode((string)$body, true);
-    return (is_array($data) && isset($data['version']) && is_string($data['version'])) ? $data['version'] : '';
+    return $code === 200 || ($code >= 300 && $code <= 399);
 }
 
 function wge_check_request(&$rows)

@@ -61,11 +61,15 @@ if (substr_count($template, SHA_LINE) !== 1 || substr_count($template, MYSQL_LIN
     fail('tools/installer.php must have one empty WGE_PAYLOAD_SHA256, one WGE_MYSQL false, one WGE_TRY_NO_SQLITE false, one WGE_DIAGNOSE false, and end with __halt_compiler();');
 }
 // tools/diagnose.php put in as it is, its own way in held back (it runs only where WGE_DIAGNOSE is not
-// defined). Nothing in it may end the installer's code early or change how the rest is read.
+// defined). Nothing in it may run in the installer, end the installer's code early or change how the
+// rest is read (and the whole is read by PHP once written, below).
 $diagnose = read(__DIR__ . '/diagnose.php');
-if (!str_starts_with($diagnose, "<?php\n") || substr_count($diagnose, "if (!defined('WGE_DIAGNOSE')) {") !== 1 || str_ends_with(rtrim($diagnose), '?>')
-    || preg_match('/__halt_compiler|^\s*(?:namespace|declare)\b/mi', $diagnose) === 1) {
-    fail('tools/diagnose.php must start with <?php, run only where WGE_DIAGNOSE is not defined, and have no __halt_compiler, namespace, declare, nor a closing tag at its end');
+if (!str_starts_with($diagnose, "<?php\n") || preg_match('/__halt_compiler|^\s*(?:namespace|declare)\b/mi', $diagnose) === 1) {
+    fail('tools/diagnose.php must start with <?php, and have no __halt_compiler, namespace nor declare');
+}
+$outside = outsideDiagnose($diagnose);
+if ($outside !== null) {
+    fail("tools/diagnose.php: {$outside}; outside its functions there may be only comments, const statements, and the one if (!defined('WGE_DIAGNOSE')) { … } with no else");
 }
 $template = str_replace(DIAGNOSE_LINE, "define('WGE_DIAGNOSE', true);\n// ---------- tools/diagnose.php (put in by tools/build-installer.php) ----------\n"
     . rtrim(substr($diagnose, 6)) . "\n// ---------- end of tools/diagnose.php ----------", $template);
@@ -128,7 +132,19 @@ $code = str_replace(SHA_LINE, "define('WGE_PAYLOAD_SHA256', '" . hash('sha256', 
 $installer = $code . "\n" . chunk_split(base64_encode($bytes), 76, "\n");
 
 $part = $out . '.part-' . bin2hex(random_bytes(4));
-if (file_put_contents($part, $installer) !== strlen($installer) || !rename($part, $out)) {
+if (file_put_contents($part, $installer) !== strlen($installer)) {
+    @unlink($part);
+    fail("cannot write {$out}");
+}
+// Read by this PHP as a server would read it (diagnose.php's text in it among the rest): where it
+// cannot be, nothing is left.
+$run = proc_open([PHP_BINARY, '-l', $part], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+$said = is_resource($run) ? stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]) : '';
+if (!is_resource($run) || proc_close($run) !== 0) {
+    @unlink($part);
+    fail("the installer made is not read by PHP, so nothing was written: " . trim(str_replace($part, $out, $said)));
+}
+if (!rename($part, $out)) {
     @unlink($part);
     fail("cannot write {$out}");
 }
@@ -209,6 +225,82 @@ function read(string $file): string
         fail("cannot read {$file}");
     }
     return $text;
+}
+
+/**
+ * What in tools/diagnose.php's text is outside its functions and would run in the installer, be sent
+ * before its answer or end its code early, or null. There may be only the opening tag, comments,
+ * const statements, function declarations, and the one if (!defined('WGE_DIAGNOSE')) { … } (no else)
+ * that holds its own way in back; within those, anything. Read as PHP reads it: a closing tag in a //
+ * comment ends the code there, so it is a closing tag.
+ */
+function outsideDiagnose(string $text): ?string
+{
+    $tokens = array_values(array_filter(token_get_all($text), static fn (array|string $t): bool => !is_array($t) || !in_array($t[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)));
+    $count = count($tokens);
+    $is = static fn (int $i, int|string ...$what): bool => isset($tokens[$i]) && in_array(is_array($tokens[$i]) ? $tokens[$i][0] : $tokens[$i], $what, true);
+    $what = static function (int $i) use ($tokens): string {
+        $line = 1;
+        for ($k = min($i, count($tokens) - 1); $k >= 0; $k--) {
+            if (is_array($tokens[$k])) {
+                $line = $tokens[$k][2];
+                break;
+            }
+        }
+        $token = $tokens[$i] ?? null;
+        return "line {$line}: " . ($token === null ? 'the end' : (is_array($token) ? token_name($token[0]) . ' ' . json_encode(substr($token[1], 0, 40)) : "'{$token}'"));
+    };
+    // The } that closes the { at $open, or null.
+    $closing = static function (int $open) use ($is, $count): ?int {
+        $depth = 0;
+        for ($i = $open; $i < $count; $i++) {
+            if ($is($i, '{', T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES)) {
+                $depth++;
+            } elseif ($is($i, '}') && --$depth === 0) {
+                return $i;
+            }
+        }
+        return null;
+    };
+    if (!$is(0, T_OPEN_TAG)) {
+        return $what(0) . ' before the opening tag';
+    }
+    $guards = 0;
+    for ($i = 1; $i < $count; $i++) {
+        if ($is($i, T_CONST)) {
+            for ($i++; !$is($i, ';'); $i++) {
+                if ($i >= $count || $is($i, T_CLOSE_TAG, T_INLINE_HTML, T_OPEN_TAG, T_OPEN_TAG_WITH_ECHO, T_NEW, T_FUNCTION, T_FN, '{', '}', '`')) {
+                    return $what($i) . ' in a const statement';
+                }
+            }
+            continue;
+        }
+        if ($is($i, T_FUNCTION) && $is($i + ($is($i + 1, T_AMPERSAND_NOT_FOLLOWED_BY_VAR_OR_VARARG) ? 2 : 1), T_STRING)) {
+            for ($j = $i + 1; !$is($j, '{'); $j++) {
+                if ($j >= $count || $is($j, ';', T_CLOSE_TAG, T_INLINE_HTML)) {
+                    return $what($j) . ' in a function declaration';
+                }
+            }
+            $i = $closing($j) ?? $count;
+            if ($i >= $count) {
+                return $what($j) . ': a function not closed';
+            }
+            continue;
+        }
+        if ($is($i, T_IF) && $is($i + 1, '(') && $is($i + 2, '!') && $is($i + 3, T_STRING) && strtolower($tokens[$i + 3][1]) === 'defined' && $is($i + 4, '(')
+            && $is($i + 5, T_CONSTANT_ENCAPSED_STRING) && in_array($tokens[$i + 5][1], ["'WGE_DIAGNOSE'", '"WGE_DIAGNOSE"'], true) && $is($i + 6, ')') && $is($i + 7, ')') && $is($i + 8, '{')) {
+            if (++$guards > 1) {
+                return $what($i) . ': a second one of the if';
+            }
+            $i = $closing($i + 8) ?? $count;
+            if ($i >= $count) {
+                return $what($i - 1) . ': the if not closed';
+            }
+            continue;
+        }
+        return $what($i);
+    }
+    return $guards === 1 ? null : 'no if (!defined(\'WGE_DIAGNOSE\')) { … }';
 }
 
 function removeTree(string $path): void
