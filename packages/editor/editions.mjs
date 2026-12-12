@@ -1074,7 +1074,7 @@ function undoPanel() {
   el.append(lookLine, look, h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'キャンセル', onclick: () => toggle('undo') }), done));
 
   const draw = (u) => {
-    look.replaceChildren(h('ul', { class: 'switch-plain' }, undoLines(u, kind, from, to).map((x) => text('li', '', x))));
+    look.replaceChildren(h('ul', { class: 'switch-plain' }, undoLines(u, kind, from, to, view.top?.id === l.to).map((x) => text('li', '', x))));
     if (u.problems.length > 0) look.append(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', 'このままでは取り消せません。'), h('ul', {}, u.problems.map((x) => text('li', '', problemWords(x, kind))))));
     go.disabled = !u.ready;
   };
@@ -1238,7 +1238,7 @@ function foldersPanel(e) {
     const name = p.folder?.name ?? folder.input.value.trim();
     parts.push(text('p', '', `「${e.label}」をフォルダ ${name}/${p.folder?.url ? `（${p.folder.url}）` : ''} に移し、サイトのトップ${p.top?.url ? `（${p.top.url}）` : ''}から ${name}/ へ転送します。`));
     if (p.problems.length > 0) {
-      parts.push(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', 'このままではフォルダに移せません。'), h('ul', {}, p.problems.map((x) => text('li', '', problemWords(x))))));
+      parts.push(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', 'このままではフォルダに移せません。'), h('ul', {}, p.problems.map((x) => text('li', '', problemWords(x, 'folders'))))));
     } else if (p.ready) {
       parts.push(text('p', 'posts-status ok', 'フォルダに移せます。下の「フォルダへの移動」で表示名を入力してください。'));
     }

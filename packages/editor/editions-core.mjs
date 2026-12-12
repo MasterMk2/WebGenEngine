@@ -309,6 +309,7 @@ export function foldersOutcome(after, folder) {
 export function relayRefusal(res, fallback) {
   if (res?.reason === 'forbidden') return 'この操作はポータルがまだ中継していません。ポータルの管理者に、エディションの「フォルダに移す」と「転送先を変更」を使えるようにする設定を依頼してください。';
   if (res?.reason === 'confirm-needed') return '確認のために入力した表示名が違います。公開中のエディションの表示名をそのまま入力してください（何も変更していません）。';
+  if (res?.reason === 'retire-path') return problemWords({ reason: 'retire-path', path: res.path, message: typeof res.message === 'string' && res.message !== '' ? res.message : undefined }, 'folders');
   return manageRefusal(res, fallback);
 }
 
@@ -881,8 +882,12 @@ export function lastSwitchWords(l, labelOf) {
   };
 }
 
-/** What taking it back will do, in lines for its panel (from its look); $kind: lastSwitch.kind. */
-export function undoLines(u, kind, from, to) {
+/**
+ * What taking it back will do, in lines for its panel (from its look); $kind: lastSwitch.kind.
+ * $topToNew: whether the site's top sends to the one made live now (only then does the undo of a
+ * switch between folders send it back, §14.14).
+ */
+export function undoLines(u, kind, from, to, topToNew = true) {
   if (kind === 'folders') {
     return [
       u.stubs > 0 && `サイトのトップに置いた案内ページ ${u.stubs} 件を削除します。`,
@@ -894,7 +899,7 @@ export function undoLines(u, kind, from, to) {
     return [
       'ブログの記事は移しません（各エディションのブログはそれぞれのフォルダにあります）。',
       u.stay > 0 && `準備中のエディションから残した記事 ${u.stay} 件は、「${to}」に残ります。`,
-      'サイトのトップの転送先は、切り替える前のエディションに戻します。',
+      topToNew ? 'サイトのトップの転送先は、切り替える前のエディションに戻します。' : `サイトのトップの転送先は変わりません（今は「${to}」以外へ転送しているため）。`,
     ].filter(Boolean);
   }
   return [
@@ -914,6 +919,10 @@ export function problemWords(p, kind = null) {
   const id = p.id ? `「${p.id}」` : '';
   if (kind === 'folder-switch' && p.reason === 'path-occupied') return `準備中に戻す場所（確認用サイト）に、WebGenEngine 以外で置かれたファイル${path}があります。サーバー管理者にファイルの削除か移動を依頼してください。`;
   if (kind === 'folder-switch' && p.reason === 'path-reserved') return `新しく公開するページ${path}の場所が、ほかのエディションのフォルダと重なります。そのページのアドレスを変更してください。`;
+  // The move to folders (§14.4): what is chosen goes to its own folder, not a past one's.
+  if (kind === 'folders' && p.reason === 'copy-path') return `${path}はフォルダへコピーできません。${p.message ?? ''}`;
+  if (kind === 'folders' && p.reason === 'retire-path') return `${path}はフォルダへ移動できません。${p.message ?? ''}`;
+  if (kind === 'folders' && p.reason === 'not-a-site') return 'フォルダに移せるのは、サイト名が設定されたサイトだけです。';
   if (kind === 'folders' && p.reason === 'retired-missing') return `フォルダへ移動したファイル${path}の控えがサーバーに無いため、元に戻せません。サーバー管理者に連絡してください。`;
   switch (p.reason) {
     // Editions in folders (§14.4, §14.7).
