@@ -1,0 +1,212 @@
+[
+  {
+    "name": "displays: every kind of slot filled (a stall's card)",
+    "definition": "<Stack surface=\"card\" gap=\"sm\">\n  <Image src=\"sample/photo.svg\" alt=\"\" ratio=\"4:3\" slot=\"photo\" />\n  <Text tone=\"muted\" slot=\"kind\">区分</Text>\n  <Heading level=\"3\" slot=\"name\">店の名前</Heading>\n  <Text slot=\"about\">紹介</Text>\n  <Text>出展者の紹介です。</Text>\n  <Button href=\"https://example.com/\" variant=\"secondary\" slot=\"site\">お店のサイト</Button>\n</Stack>\n",
+    "fields": { "photo": "photo", "kind": "category", "name": "name", "about": "about", "site": "url" },
+    "declaration": { "name": { "type": "text" }, "category": { "type": "choice", "values": ["食べ物", "物販"] }, "photo": { "type": "image" }, "about": { "type": "longtext" }, "url": { "type": "url" } },
+    "item": { "name": "たこ焼き屋", "category": "食べ物", "photo": "../media/0123456789abcdef.jpg", "about": "ソースとマヨネーズ。\n2 階の奥です。", "url": "https://takoyaki.example/menu" },
+    "title": "たこ焼き屋",
+    "titleLevel": 3,
+    "filled": "<Stack gap=\"sm\" surface=\"card\">\n  <Image src=\"../media/0123456789abcdef.jpg\" alt=\"\" ratio=\"4:3\" />\n  <Text tone=\"muted\">食べ物</Text>\n  <Heading level=\"3\">たこ焼き屋</Heading>\n  <Text>ソースとマヨネーズ。<Br />2 階の奥です。</Text>\n  <Text>出展者の紹介です。</Text>\n  <Button href=\"https://takoyaki.example/menu\" variant=\"secondary\">たこ焼き屋 お店のサイト</Button>\n</Stack>\n",
+    "html": "<div class=\"wge-stack wge-gap-sm wge-surface-card\">\n  <img class=\"wge-image wge-ratio-4-3\" src=\"../media/0123456789abcdef.jpg\" alt=\"\" loading=\"lazy\" decoding=\"async\">\n  <p class=\"wge-text wge-tone-muted\">食べ物</p>\n  <h3 class=\"wge-heading\">たこ焼き屋</h3>\n  <p class=\"wge-text\">ソースとマヨネーズ。<br>2 階の奥です。</p>\n  <p class=\"wge-text\">出展者の紹介です。</p>\n  <a class=\"wge-button wge-variant-secondary\" href=\"https://takoyaki.example/menu\">たこ焼き屋 お店のサイト</a>\n</div>\n"
+  },
+  {
+    "name": "displays: an empty field takes its slot out; the headings move to the list's level",
+    "definition": "<Stack surface=\"card\" gap=\"sm\">\n  <Image src=\"sample/photo.svg\" alt=\"\" slot=\"photo\" />\n  <Heading level=\"3\" slot=\"name\">店の名前</Heading>\n  <Heading level=\"4\">ひとこと</Heading>\n  <Text slot=\"about\">紹介</Text>\n  <Button href=\"https://example.com/\" slot=\"site\">サイト</Button>\n</Stack>\n",
+    "fields": { "photo": "photo", "name": "name", "about": "about", "site": "url" },
+    "declaration": { "name": { "type": "text" }, "photo": { "type": "image" }, "about": { "type": "longtext" }, "url": { "type": "url" } },
+    "item": { "name": "古本市", "about": "   ", "url": null },
+    "title": "古本市",
+    "titleLevel": 2,
+    "filled": "<Stack gap=\"sm\" surface=\"card\">\n  <Heading level=\"2\">古本市</Heading>\n  <Heading level=\"3\">ひとこと</Heading>\n</Stack>\n"
+  },
+  {
+    "name": "displays: the headings moved down stop at 6, in their order",
+    "definition": "<Stack>\n  <Heading level=\"2\" slot=\"name\">名前</Heading>\n  <Heading level=\"3\">小見出し</Heading>\n  <Heading level=\"5\">もっと小さい見出し</Heading>\n</Stack>\n",
+    "fields": { "name": "name" },
+    "declaration": { "name": { "type": "text" } },
+    "item": { "name": "合成の企画" },
+    "title": "合成の企画",
+    "titleLevel": 5,
+    "filled": "<Stack>\n  <Heading level=\"5\">合成の企画</Heading>\n  <Heading level=\"6\">小見出し</Heading>\n  <Heading level=\"6\">もっと小さい見出し</Heading>\n</Stack>\n"
+  },
+  {
+    "name": "displays: a thing's words are words: markup, entities, quotes, line breaks and U+2028 are written as text",
+    "definition": "<Stack>\n  <Heading level=\"3\" slot=\"name\">名前</Heading>\n  <Text slot=\"about\">紹介</Text>\n</Stack>\n",
+    "fields": { "name": "name", "about": "about" },
+    "declaration": { "name": { "type": "text" }, "about": { "type": "longtext" } },
+    "item": { "name": "<script>alert(1)</script> & \"x\" onerror=", "about": "<img src=x onerror=alert(1)>\r\n&amp; 二行目" },
+    "title": "x",
+    "titleLevel": 3,
+    "filled": "<Stack>\n  <Heading level=\"3\">&lt;script&gt;alert(1)&lt;/script&gt; &amp; \"x\" onerror=</Heading>\n  <Text>&lt;img src=x onerror=alert(1)&gt;<Br />&amp;amp; 二行目</Text>\n</Stack>\n",
+    "html": "<div class=\"wge-stack\">\n  <h3 class=\"wge-heading\">&lt;script&gt;alert(1)&lt;/script&gt; &amp; \"x\" onerror=</h3>\n  <p class=\"wge-text\">&lt;img src=x onerror=alert(1)&gt;<br>&amp;amp; 二行目</p>\n</div>\n"
+  },
+  {
+    "name": "displays: a number 0 and a choice are words; a picture not uploaded and an address not http(s) are as empty",
+    "definition": "<Stack>\n  <Image src=\"sample/photo.svg\" alt=\"\" slot=\"photo\" />\n  <Text slot=\"count\">数</Text>\n  <Text slot=\"kind\">区分</Text>\n  <Button href=\"https://example.com/\" slot=\"site\">サイト</Button>\n</Stack>\n",
+    "fields": { "photo": "photo", "count": "count", "kind": "kind", "site": "url" },
+    "declaration": { "photo": { "type": "image" }, "count": { "type": "int" }, "kind": { "type": "choice", "values": ["A", "B"] }, "url": { "type": "url" } },
+    "item": { "photo": "https://evil.example/x.png", "count": 0, "kind": "B", "url": "javascript:alert(1)" },
+    "title": "合成",
+    "titleLevel": 3,
+    "filled": "<Stack>\n  <Text>0</Text>\n  <Text>B</Text>\n</Stack>\n"
+  },
+  {
+    "name": "displays: a picture of the plugin's media/ stays; links and decorations in the words stay",
+    "definition": "<Grid columns=\"2\" gap=\"sm\">\n  <Image src=\"../media/fedcba9876543210.png\" alt=\"ロゴ\" />\n  <Text><Strong>出展者</Strong>：<Link href=\"https://fest.example/\">合成の祭</Link></Text>\n  <Text slot=\"name\">名前</Text>\n</Grid>\n",
+    "fields": { "name": "name" },
+    "declaration": { "name": { "type": "text" } },
+    "item": { "name": "合成の店" },
+    "title": "合成の店",
+    "titleLevel": 3,
+    "filled": "<Grid columns=\"2\" gap=\"sm\">\n  <Image src=\"../media/fedcba9876543210.png\" alt=\"ロゴ\" />\n  <Text><Strong>出展者</Strong>：<Link href=\"https://fest.example/\">合成の祭</Link></Text>\n  <Text>合成の店</Text>\n</Grid>\n",
+    "html": "<div class=\"wge-grid wge-columns-2 wge-gap-sm\">\n  <img class=\"wge-image\" src=\"../media/fedcba9876543210.png\" alt=\"ロゴ\" loading=\"lazy\" decoding=\"async\">\n  <p class=\"wge-text\"><strong>出展者</strong>：<a href=\"https://fest.example/\">合成の祭</a></p>\n  <p class=\"wge-text\">合成の店</p>\n</div>\n"
+  },
+  {
+    "name": "displays: no field declared at all writes nothing in, but takes the slots out",
+    "definition": "<Stack>\n  <Text slot=\"name\">名前</Text>\n  <Text>いつも出る文</Text>\n</Stack>\n",
+    "fields": { "name": "name" },
+    "declaration": { "name": { "type": "text" } },
+    "item": {},
+    "title": "",
+    "titleLevel": 2,
+    "filled": "<Stack>\n  <Text>いつも出る文</Text>\n</Stack>\n"
+  },
+  {
+    "name": "displays: whole numbers as JS and PHP both read them (1.0, 1e3, -0); a fraction and one past 2^53 − 1 are none",
+    "definition": "<Stack>\n  <Text slot=\"a\">a</Text>\n  <Text slot=\"b\">b</Text>\n  <Text slot=\"c\">c</Text>\n  <Text slot=\"d\">d</Text>\n  <Text slot=\"e\">e</Text>\n  <Text slot=\"f\">f</Text>\n</Stack>\n",
+    "fields": { "a": "a", "b": "b", "c": "c", "d": "d", "e": "e", "f": "f" },
+    "declaration": { "a": { "type": "int" }, "b": { "type": "int" }, "c": { "type": "int" }, "d": { "type": "int" }, "e": { "type": "int" }, "f": { "type": "int" } },
+    "item": { "a": 1.0, "b": 1e3, "c": -0, "d": 1.5, "e": 9007199254740993, "f": ["1"] },
+    "titleLevel": 2,
+    "filled": "<Stack>\n  <Text>1</Text>\n  <Text>1000</Text>\n  <Text>0</Text>\n</Stack>\n"
+  },
+  {
+    "name": "displays: no fields given as an empty list, as an empty object",
+    "definition": "<Text>いつも出る文</Text>\n",
+    "fields": [],
+    "declaration": {},
+    "item": {},
+    "titleLevel": 2,
+    "filled": "<Text>いつも出る文</Text>\n"
+  },
+  {
+    "name": "displays: an address with a full-width space is one in both; with a tab, none; control characters are taken out of the words and the title",
+    "definition": "<Stack>\n  <Text slot=\"about\">紹介</Text>\n  <Button href=\"https://example.com/\" slot=\"site\">サイト</Button>\n  <Button href=\"https://example.com/\" slot=\"other\">別のサイト</Button>\n</Stack>\n",
+    "fields": { "about": "about", "site": "url", "other": "url2" },
+    "declaration": { "about": { "type": "longtext" }, "url": { "type": "url" }, "url2": { "type": "url" } },
+    "item": { "about": "a\u0000b\u0001c\u007fd\te", "url": "https://a.example/　x", "url2": "https://a.example/\tx" },
+    "title": "合成\u0007の店",
+    "titleLevel": 2,
+    "filled": "<Stack>\n  <Text>abcd e</Text>\n  <Button href=\"https://a.example/　x\">合成の店 サイト</Button>\n</Stack>\n"
+  },
+  {
+    "name": "displays: a frame left empty goes too (a card all of whose slots are empty), and the stand-in's own size with a picture filled",
+    "definition": "<Stack>\n  <Image src=\"sample/photo.svg\" alt=\"\" width=\"640\" height=\"480\" slot=\"photo\" />\n  <Stack surface=\"card\">\n    <Heading level=\"3\" slot=\"name\">名前</Heading>\n    <Quote>\n      <Text slot=\"about\">紹介</Text>\n    </Quote>\n  </Stack>\n  <List>\n    <ListItem>いつも出る項目</ListItem>\n  </List>\n</Stack>\n",
+    "fields": { "photo": "photo", "name": "name", "about": "about" },
+    "declaration": { "photo": { "type": "image" }, "name": { "type": "text" }, "about": { "type": "longtext" } },
+    "item": { "photo": "../media/0123456789abcdef.webp" },
+    "titleLevel": 3,
+    "filled": "<Stack>\n  <Image src=\"../media/0123456789abcdef.webp\" alt=\"\" />\n  <List>\n    <ListItem>いつも出る項目</ListItem>\n  </List>\n</Stack>\n"
+  },
+  {
+    "name": "displays: a thing without its title heading has its next heading at the titles' level (no level skipped)",
+    "definition": "<Stack>\n  <Heading level=\"3\" slot=\"name\">名前</Heading>\n  <Heading level=\"4\">ひとこと</Heading>\n  <Heading level=\"5\">補足</Heading>\n  <Text>本文</Text>\n</Stack>\n",
+    "fields": { "name": "name" },
+    "declaration": { "name": { "type": "text" } },
+    "item": { "name": "", "other": true },
+    "titleLevel": 3,
+    "filled": "<Stack>\n  <Heading level=\"3\">ひとこと</Heading>\n  <Heading level=\"4\">補足</Heading>\n  <Text>本文</Text>\n</Stack>\n"
+  },
+  {
+    "name": "displays: a value longer than the data keeps is as empty (so no thing makes the page too large to read back); one as long is kept",
+    "definition": "<Stack>\n  <Text slot=\"about\">紹介</Text>\n  <Text slot=\"name\">名前</Text>\n  <Text slot=\"long\">名前</Text>\n  <Button href=\"https://example.com/\" slot=\"site\">サイト</Button>\n</Stack>\n",
+    "fields": { "about": "about", "name": "name", "long": "long", "site": "url" },
+    "declaration": { "about": { "type": "longtext" }, "name": { "type": "text" }, "long": { "type": "text" }, "url": { "type": "url" } },
+    "item": { "about": { "text": [{ "repeat": "&", "times": 400001 }] }, "name": { "text": [{ "repeat": "あ", "times": 500 }] }, "long": { "text": [{ "repeat": "あ", "times": 501 }] }, "url": "https://a.example/" },
+    "title": { "text": [{ "repeat": "い", "times": 501 }] },
+    "titleLevel": 2,
+    "filled": ["<Stack>\n  <Text>", { "repeat": "あ", "times": 500 }, "</Text>\n  <Button href=\"https://a.example/\">サイト</Button>\n</Stack>\n"]
+  },
+  {
+    "name": "displays: words the edit refuses (more line breaks than a page may have parts) are as an empty field, not an error",
+    "definition": "<Stack>\n  <Text slot=\"a\">a</Text>\n  <Text slot=\"b\">b</Text>\n  <Text slot=\"c\">c</Text>\n  <Text slot=\"d\">d</Text>\n  <Text slot=\"e\">e</Text>\n</Stack>\n",
+    "fields": { "a": "a", "b": "b", "c": "c", "d": "d", "e": "e" },
+    "declaration": { "a": { "type": "longtext" }, "b": { "type": "longtext" }, "c": { "type": "longtext" }, "d": { "type": "longtext" }, "e": { "type": "longtext" } },
+    "item": { "a": { "text": ["a", { "repeat": "\n", "times": 4998 }, "a"] }, "b": { "text": ["b", { "repeat": "\n", "times": 4998 }, "b"] }, "c": { "text": ["c", { "repeat": "\n", "times": 4998 }, "c"] }, "d": { "text": ["d", { "repeat": "\n", "times": 4998 }, "d"] }, "e": { "text": ["e", { "repeat": "\n", "times": 4998 }, "e"] } },
+    "titleLevel": 2,
+    "filled": ["<Stack>\n  <Text>a", { "repeat": "<Br />", "times": 4998 }, "a</Text>\n  <Text>b", { "repeat": "<Br />", "times": 4998 }, "b</Text>\n  <Text>c", { "repeat": "<Br />", "times": 4998 }, "c</Text>\n  <Text>d", { "repeat": "<Br />", "times": 4998 }, "d</Text>\n</Stack>\n"]
+  },
+  {
+    "name": "displays: line breaks at the ends go with the spaces; a blank line within is two",
+    "definition": "<Text slot=\"about\">紹介</Text>\n",
+    "fields": { "about": "about" },
+    "declaration": { "about": { "type": "longtext" } },
+    "item": { "about": "\r\n\r\n x\r\n\r\ny \n\n" },
+    "titleLevel": 2,
+    "filled": "<Text>x<Br /><Br />y</Text>\n"
+  },
+  {
+    "name": "displays: a site's path is an address as the data keeps it (made relative after); one from another scheme's form, in capitals or with a backslash, is none; a title's line breaks are spaces",
+    "definition": "<Stack>\n  <Button href=\"https://example.com/\" slot=\"a\">A</Button>\n  <Button href=\"https://example.com/\" slot=\"b\">B</Button>\n  <Button href=\"https://example.com/\" slot=\"c\">C</Button>\n  <Button href=\"https://example.com/\" slot=\"d\">D</Button>\n</Stack>\n",
+    "fields": { "a": "a", "b": "b", "c": "c", "d": "d" },
+    "declaration": { "a": { "type": "url" }, "b": { "type": "url" }, "c": { "type": "url" }, "d": { "type": "url" } },
+    "item": { "a": "/stalls/takoyaki?from=list#menu", "b": "//evil.example/x", "c": "HTTPS://a.example/", "d": "https://a.example/a\\b" },
+    "title": "合成\r\nの\r店\nです",
+    "titleLevel": 2,
+    "filled": "<Stack>\n  <Button href=\"/stalls/takoyaki?from=list#menu\">合成 の 店 です A</Button>\n</Stack>\n"
+  },
+  {
+    "name": "displays: every part empty leaves nothing",
+    "definition": "<Stack surface=\"card\">\n  <Text slot=\"a\">a</Text>\n</Stack>\n<Quote>\n  <Text slot=\"b\">b</Text>\n</Quote>\n",
+    "fields": { "a": "a", "b": "b" },
+    "declaration": { "a": { "type": "text" }, "b": { "type": "text" } },
+    "item": {},
+    "titleLevel": 2,
+    "filled": "",
+    "html": ""
+  },
+  {
+    "name": "displays: what may stand in a display, and what may not, for every part of the schema (display-templates.md §6.1)",
+    "allowed": ["Stack", "Grid", "Heading", "Text", "Button", "Image", "Divider", "Quote", "List", "ListItem", "Link", "Strong", "Em", "Small", "Color", "Mark", "Underline", "Br"],
+    "refused": ["Section", "Embed", "Html", "Collection", "Part", "Fill", "Form", "Field", "Submit", "Content", "PostTitle", "PostDate", "PostTerms", "PostPager", "ListTitle", "PostList", "RecentPosts", "TermList", "Aside", "LangSwitch", "Nav", "NavLink", "BlogLink", "SkipLink", "Details", "Table", "Row", "HeaderCell", "Cell"]
+  },
+  { "name": "displays refused: a folding box (not yet in a display)", "definition": "<Details summary=\"x\">\n  <Text>y</Text>\n</Details>\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
+  { "name": "displays refused: the switch of languages", "definition": "<LangSwitch />\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
+  { "name": "displays refused: the side box", "definition": "<Aside>\n  <Text>x</Text>\n</Aside>\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
+  { "name": "displays refused: the recent posts", "definition": "<RecentPosts />\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
+  { "name": "displays refused: the list of categories", "definition": "<TermList kind=\"categories\" />\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
+  { "name": "displays refused: the link to the body", "definition": "<SkipLink>本文へ</SkipLink>\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
+  { "name": "displays refused: a layout's body", "definition": "<Content />\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
+  { "name": "displays refused: a post's date", "definition": "<PostDate />\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
+  { "name": "displays refused: a post's categories", "definition": "<PostTerms kind=\"categories\" />\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
+  { "name": "displays refused: the posts before and after", "definition": "<PostPager />\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
+  { "name": "displays refused: a list's title", "definition": "<ListTitle />\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
+  { "name": "displays refused: the list of posts", "definition": "<PostList />\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
+  { "name": "displays refused: Html", "definition": "<Stack>\n  <Html><img src=\"https://evil.example/x.png\" alt=\"\"></Html>\n</Stack>\n", "fields": {}, "problem": { "code": "display-part", "line": 2, "column": 3, "message": "表示の形には「HTML」（Html）は置けません。置けるのは、グループ・グリッド・見出し・文章・ボタン・画像・区切り線・引用・リストと、文の中の飾りとリンクだけです" } },
+  { "name": "displays refused: Embed (it loads another site)", "definition": "<Embed src=\"https://www.youtube-nocookie.com/embed/abcdefghijk\" title=\"動画\" />\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
+  { "name": "displays refused: a list in a list", "definition": "<Stack>\n  <Collection type=\"stall\" />\n</Stack>\n", "fields": {}, "problem": { "code": "display-part", "line": 2, "column": 3 } },
+  { "name": "displays refused: a part", "definition": "<Part name=\"staff-card\" />\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
+  { "name": "displays refused: a section", "definition": "<Section>\n  <Text>x</Text>\n</Section>\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
+  { "name": "displays refused: a form", "definition": "<Form name=\"contact\">\n  <Field name=\"name\" label=\"お名前\" type=\"text\" />\n  <Submit>送信</Submit>\n</Form>\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
+  { "name": "displays refused: a menu", "definition": "<Nav>\n  <NavLink href=\"/\">トップ</NavLink>\n</Nav>\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
+  { "name": "displays refused: a part of layouts", "definition": "<Stack>\n  <PostTitle />\n</Stack>\n", "fields": {}, "problem": { "code": "display-part", "line": 2, "column": 3 } },
+  { "name": "displays refused: a table (not yet in a display)", "definition": "<Table>\n  <Row>\n    <Cell>x</Cell>\n  </Row>\n</Table>\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
+  { "name": "displays refused: a link to the blog in the words", "definition": "<Text>読む：<BlogLink>ブログ</BlogLink></Text>\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 10 } },
+  { "name": "displays refused: a heading 1", "definition": "<Heading level=\"1\">大きい</Heading>\n", "fields": {}, "problem": { "code": "display-heading1", "line": 1, "column": 1 } },
+  { "name": "displays refused: a picture from another site", "definition": "<Stack>\n  <Image src=\"https://cdn.example/a.png\" alt=\"\" />\n</Stack>\n", "fields": {}, "problem": { "code": "display-image", "line": 2, "column": 3, "message": "表示の形の画像は、プラグインの media/ の画像（../media/…）だけにしてください。外のアドレスの画像と、仮の画像（sample/…）は置けません" } },
+  { "name": "displays refused: a stand-in picture that is no slot (it would be on every thing)", "definition": "<Image src=\"sample/photo.svg\" alt=\"\" />\n", "fields": {}, "problem": { "code": "display-image", "line": 1, "column": 1 } },
+  { "name": "displays refused: a slot's picture from another site", "definition": "<Image src=\"https://cdn.example/a.png\" alt=\"\" slot=\"photo\" />\n", "fields": { "photo": "photo" }, "problem": { "code": "display-image", "line": 1, "column": 1 } },
+  { "name": "displays refused: a picture from the site's root", "definition": "<Image src=\"/media/0123456789abcdef.jpg\" alt=\"\" />\n", "fields": {}, "problem": { "code": "display-image", "line": 1, "column": 1 } },
+  { "name": "displays refused: nothing", "definition": "<!-- 空 -->\n", "fields": {}, "problem": { "code": "display-empty", "line": 1, "column": 1 } },
+  { "name": "displays refused: a slot twice", "definition": "<Stack>\n  <Text slot=\"a\">x</Text>\n  <Text slot=\"a\">y</Text>\n</Stack>\n", "fields": { "a": "a" }, "problem": { "code": "display-slot-twice", "line": 3, "column": 3 } },
+  { "name": "displays refused: a slot with no field", "definition": "<Stack>\n  <Text slot=\"a\">x</Text>\n  <Text slot=\"b\">y</Text>\n</Stack>\n", "fields": { "a": "a" }, "problem": { "code": "display-fields", "line": 3, "column": 3, "message": "差し込み口「b」に当てる項目が fields にありません" } },
+  { "name": "displays refused: a field for no slot", "definition": "<Text slot=\"a\">x</Text>\n", "fields": { "a": "a", "b": "b" }, "problem": { "code": "display-fields", "line": 1, "column": 1 } },
+  { "name": "displays refused: fields that are not names", "definition": "<Text slot=\"a\">x</Text>\n", "fields": { "a": "" }, "problem": { "code": "display-fields", "line": 1, "column": 1 } },
+  { "name": "displays refused: a field the type does not have", "definition": "<Text slot=\"a\">x</Text>\n", "fields": { "a": "nope" }, "declaration": { "name": { "type": "text" } }, "problem": { "code": "display-field-missing", "line": 1, "column": 1 } },
+  { "name": "displays refused: words for a picture", "definition": "<Image src=\"sample/photo.svg\" alt=\"\" slot=\"photo\" />\n", "fields": { "photo": "name" }, "declaration": { "name": { "type": "text" } }, "problem": { "code": "display-field-kind", "line": 1, "column": 1 } },
+  { "name": "displays refused: a picture for a button", "definition": "<Button href=\"https://example.com/\" slot=\"site\">サイト</Button>\n", "fields": { "site": "photo" }, "declaration": { "photo": { "type": "image" } }, "problem": { "code": "display-field-kind", "line": 1, "column": 1 } },
+  { "name": "displays refused: an address for a heading", "definition": "<Heading level=\"3\" slot=\"name\">名前</Heading>\n", "fields": { "name": "url" }, "declaration": { "url": { "type": "url" } }, "problem": { "code": "display-field-kind", "line": 1, "column": 1, "message": "差し込み口「name」（Heading）には、項目「url」（入力形式 url）を当てられません。見出しと文章には入力形式が text・choice・int・longtext の項目、画像には image、ボタンには url の項目を当ててください" } },
+  { "name": "displays refused: a link to another thing (ref, not in v1)", "definition": "<Text slot=\"a\">x</Text>\n", "fields": { "a": "place" }, "declaration": { "place": { "type": "ref", "to": "room" } }, "problem": { "code": "display-field-kind", "line": 1, "column": 1 } },
+  { "name": "displays refused: more than 50 parts", "definition": "<Stack>\n  <Text>1</Text>\n  <Text>2</Text>\n  <Text>3</Text>\n  <Text>4</Text>\n  <Text>5</Text>\n  <Text>6</Text>\n  <Text>7</Text>\n  <Text>8</Text>\n  <Text>9</Text>\n  <Text>10</Text>\n  <Text>11</Text>\n  <Text>12</Text>\n  <Text>13</Text>\n  <Text>14</Text>\n  <Text>15</Text>\n  <Text>16</Text>\n  <Text>17</Text>\n  <Text>18</Text>\n  <Text>19</Text>\n  <Text>20</Text>\n  <Text>21</Text>\n  <Text>22</Text>\n  <Text>23</Text>\n  <Text>24</Text>\n  <Text>25</Text>\n  <Text>26</Text>\n  <Text>27</Text>\n  <Text>28</Text>\n  <Text>29</Text>\n  <Text>30</Text>\n  <Text>31</Text>\n  <Text>32</Text>\n  <Text>33</Text>\n  <Text>34</Text>\n  <Text>35</Text>\n  <Text>36</Text>\n  <Text>37</Text>\n  <Text>38</Text>\n  <Text>39</Text>\n  <Text>40</Text>\n  <Text>41</Text>\n  <Text>42</Text>\n  <Text>43</Text>\n  <Text>44</Text>\n  <Text>45</Text>\n  <Text>46</Text>\n  <Text>47</Text>\n  <Text>48</Text>\n  <Text>49</Text>\n  <Text>50</Text>\n</Stack>\n", "fields": {}, "problem": { "code": "display-too-large", "line": 1, "column": 1 } }
+]

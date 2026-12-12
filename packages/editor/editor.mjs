@@ -3142,6 +3142,9 @@ function renderProps() {
     if (node.type === 'Field' && !fieldAttrShown(node.props.type, attr.name)) continue;
     // A form's and a field's name: made here, shown at the end under 「識別名」 (forms.md §2.1).
     if ((node.type === 'Form' || node.type === 'Field') && attr.name === 'name') continue;
+    // A list's plugin display (display-templates.md §3): chosen among the plugins' when the server has
+    // them (§8, PR 4); until then not offered as a name to type. A source that has one keeps it.
+    if (node.type === 'Collection' && attr.name === 'display') continue;
     const words = ATTRS_OF[node.type]?.[attr.name] ?? ATTRS[attr.name] ?? attr.name;
     // A field named here takes a name from its new words or kind in the same edit (one undo for both).
     const follows = node.type === 'Field' && ['type', 'label', 'autocomplete'].includes(attr.name);
