@@ -85,6 +85,24 @@ function snapshot(string $dir): array
     return $out;
 }
 
+/**
+ * The pages in $dir as the version before 2026-12-12 wrote them: each <title> its own title (its
+ * og:title), without the name (rendering.md §5.2). The paths of those changed.
+ *
+ * @return list<string>
+ */
+function asBefore(string $dir): array
+{
+    $changed = [];
+    foreach (snapshot($dir) as $path => $html) {
+        if (str_ends_with($path, '.html') && preg_match('#<meta property="og:title" content="([^"]*)">#', $html, $og) === 1 && preg_match('#<title>[^<]*</title>#', $html, $t) === 1 && $t[0] !== '<title>' . $og[1] . '</title>') {
+            file_put_contents($dir . '/' . $path, str_replace($t[0], '<title>' . $og[1] . '</title>', $html));
+            $changed[] = $path;
+        }
+    }
+    return $changed;
+}
+
 function tables(PDO $db): array
 {
     return $db->query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN);
@@ -314,6 +332,10 @@ check(snapshot($blogDir) === $snap, '--rebuild writes the same files, to the byt
 unlink($blogDir . '/tag/summer-fest/index.html');
 $api->rebuildSite();
 check(snapshot($blogDir) === $snap, 'a page whose file went missing is written again from its row');
+// Pages written before the blog's name was in a post's title (rendering.md §5.2): each written again.
+$retitled = asBefore($blogDir);
+$api->rebuildSite();
+check(in_array('20261201-a001/index.html', $retitled, true) && in_array('tag/summer-fest/index.html', $retitled, true) && snapshot($blogDir) === $snap, 'a blog alone: --rebuild writes the title of every page written before: ' . implode(' ', $retitled));
 
 // A name changed: its page and the posts' links say it, at the same address.
 [$status] = $post('/api/terms/' . $event['id'], ['name' => '催し <b>&"', 'description' => '']);
@@ -685,6 +707,9 @@ check($items($lc2) === 1 && str_contains($lc2, '<title>カテゴリー：Many（
 $psSnap = snapshot($psDir);
 $psApi->rebuildSite();
 check(snapshot($psDir) === $psSnap, 'a site\'s: --rebuild writes the same files, to the byte');
+$psRetitled = asBefore($psDir);
+$psApi->rebuildSite();
+check(in_array('index.html', $psRetitled, true) && in_array('blog/category/many/page/2/index.html', $psRetitled, true) && snapshot($psDir) === $psSnap, 'a site\'s blog in its layout: --rebuild writes the title of every page written before: ' . implode(' ', $psRetitled));
 
 removeTree($tmp);
 if ($failures !== []) {

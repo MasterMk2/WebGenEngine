@@ -1103,8 +1103,15 @@ check(str_contains((string) ($got[0]['body'] ?? ''), 'https://cms.example.com/ed
 check($code === 0 && count($readCaught($cCaught)) === 1, 'the next run has nothing to tell');
 [$code, , $err] = $entry(['--cron'], ['WGE_MAIL_FROM' => 'not an address']);
 check($code === 1 && str_contains($err, 'mailFrom'), 'a sender\'s address that is not one is refused, naming the setting');
+// The page a form answers with, as the entry wrote it (the forms given the site's name, rendering.md
+// §5.2), put back as the version before 2026-12-12 wrote it: --rebuild writes it again with the name.
+$cSent = $cData . '/site/_wge/forms/sent.html';
+$cSentBefore = (string) @file_get_contents($cSent);
+file_put_contents($cSent, str_replace('<title>送信しました – 合成の祭</title>', '<title>送信しました</title>', $cSentBefore));
+$cSentOld = (string) file_get_contents($cSent);
 [$code] = $entry(['--rebuild'], ['WGE_MAIL_FROM' => 'info@example.org']);
 check($code === 0 && count($readCaught($cCaught)) === 1, 'another sender\'s address is taken (and --rebuild sends nothing)');
+check(str_contains($cSentBefore, '<title>送信しました – 合成の祭</title>') && str_contains($cSentOld, '<title>送信しました</title>') && file_get_contents($cSent) === $cSentBefore, 'standalone-entry.php writes the pages a form answers with titled with the site\'s name, and --rebuild writes one written before again');
 
 // ------------------------------------------------- part 11: the forms' rules (FormRules.php, docs/design/rules.md, nocode-plugins.md §5)
 

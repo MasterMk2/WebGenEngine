@@ -520,6 +520,18 @@ $before = $snapshot($root);
 check($code === 0 && $snapshot($root) === $before, '--rebuild writes every edition, the past one too, to the same bytes: ' . $err);
 [$code] = $cli(['--cron']);
 check($code === 0 && $snapshot($root) === $before, '--cron runs, and leaves the past one alone');
+// Pages as the version before 2026-12-12 wrote them, their <title> their own title (their og:title),
+// without the site's name (rendering.md §5.2): --rebuild writes each again, the past one's too.
+$retitled = [];
+foreach (array_keys($before) as $path) {
+    $html = str_ends_with($path, '.html') ? (string) file_get_contents($root . '/' . $path) : '';
+    if (preg_match('#<meta property="og:title" content="([^"]*)">#', $html, $og) === 1 && preg_match('#<title>[^<]*</title>#', $html, $t) === 1 && $t[0] !== '<title>' . $og[1] . '</title>') {
+        file_put_contents($root . '/' . $path, str_replace($t[0], '<title>' . $og[1] . '</title>', $html));
+        $retitled[] = $path;
+    }
+}
+[$code, , $err] = $cli(['--rebuild']);
+check($code === 0 && in_array('2026/index.html', $retitled, true) && in_array('blog/index.html', $retitled, true) && count($retitled) >= 8 && $snapshot($root) === $before, '--rebuild writes the title of every page written before, the past one\'s too: ' . implode(' ', $retitled) . ' ' . $err);
 
 // ------------------------------------------------- taking it back
 

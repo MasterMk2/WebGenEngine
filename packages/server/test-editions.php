@@ -333,6 +333,19 @@ check($code === 1 && str_contains($out, 'edition 2026: wrote') && str_contains($
 check($snapshot($tmp . '/site') === $live0, 'writing the live one again gives the same bytes');
 [$code, $out] = $cli(['--rebuild', '--edition', '2027']);
 check($code === 0 && substr_count($out, 'wrote') === 1 && str_contains($out, 'edition 2027'), '--rebuild --edition writes the one named');
+// Its pages as the version before 2026-12-12 wrote them, their <title> their own title (their
+// og:title), without its name (rendering.md §5.2): --rebuild writes each again.
+$prepared27 = $snapshot($preview);
+$retitled27 = [];
+foreach (array_keys($prepared27) as $page) {
+    $html = str_ends_with($page, '.html') ? (string) file_get_contents($preview . '/' . $page) : '';
+    if (preg_match('#<meta property="og:title" content="([^"]*)">#', $html, $og) === 1 && preg_match('#<title>[^<]*</title>#', $html, $t) === 1 && $t[0] !== '<title>' . $og[1] . '</title>') {
+        file_put_contents($preview . '/' . $page, str_replace($t[0], '<title>' . $og[1] . '</title>', $html));
+        $retitled27[] = $page;
+    }
+}
+[$code] = $cli(['--rebuild', '--edition', '2027']);
+check($code === 0 && count($retitled27) >= 4 && $snapshot($preview) === $prepared27, 'an edition being prepared: --rebuild writes the title of every page written before: ' . implode(' ', $retitled27));
 [$code, , $err] = $cli(['--rebuild', '--edition', 'nope']);
 check($code === 1 && str_contains($err, 'no edition nope'), '--rebuild --edition of one that is not there');
 [$code, , $err] = $cli(['--cron']);
