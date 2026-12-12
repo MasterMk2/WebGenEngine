@@ -20,7 +20,8 @@ export const KIND_WORDS = {
 /**
  * The fields of the page, in its order: [key, label, hint, group]. The group says where it is shown
  * ("names": by the kind; "langs" and "share": a site with a name only; "search": any kind of site, Search
- * Console's token, Google Analytics and Google Tag Manager, analytics.md, tag-manager.md). A setting added to the server
+ * Console's token, Google Analytics and Google Tag Manager, analytics.md, tag-manager.md; "time": any
+ * kind's time zone, site-settings.md §12). A setting added to the server
  * (SiteAdmin::KEYS) is shown by adding its row here (site-settings.md §8).
  */
 export const FIELDS = [
@@ -35,7 +36,67 @@ export const FIELDS = [
   ['verification', 'Search Console の所有権の確認', 'Search Console で「URL プレフィックス」のプロパティを追加し、確認方法で「HTML タグ」を選ぶと表示されるタグ（<meta name="google-site-verification" …>）を、そのまま貼り付けてください。中の文字列だけを取り出して、サイトのトップページに書き込みます。', 'search'],
   ['analytics', 'Google アナリティクスの測定 ID', '「G-」で始まる測定 ID か、Google アナリティクスの「Google タグ」のコードをそのまま貼り付けてください。ID だけを取り出して、公開するすべてのページに書き込みます。', 'search'],
   ['tagManager', 'Google タグ マネージャー', '「GTM-」で始まるコンテナ ID か、タグ マネージャーの管理画面に表示される設置用のコードをそのまま貼り付けてください（以前の形のコードでもかまいません）。ID だけを取り出して、公開するすべてのページに書き込みます。Google アナリティクスとはどちらか一方だけです。タグ マネージャーを使うときは、Google アナリティクスをコンテナの中で設定し、上の測定 ID の欄は空にしてください。', 'search'],
+  ['timeZone', 'タイムゾーン', '予約した公開の日時、新しい記事の日付、通知メールの日時、毎日のバックアップの日付の区切りに使います。変更しても、予約した公開が実行される時刻と、記事の日付は変わりません（予約の日時は新しいタイムゾーンで表示されます）。', 'time'],
 ];
+
+/**
+ * The settings of a site on its own (SiteAdmin::KEYS): an edition's (SETTING_KEYS, editions-core.mjs)
+ * and its time zone, which an edition does not have (site-settings.md §12).
+ */
+export const SITE_KEYS = [...SETTING_KEYS, 'timeZone'];
+
+/** The time zone when none is chosen (Schedules::DEFAULT_TIME_ZONE): chosen as "", and never kept. */
+export const DEFAULT_ZONE = 'Asia/Tokyo';
+
+/** The first part of a zone's name in words, the groups of the list (IANA's regions). */
+const REGIONS = {
+  Asia: 'アジア', Europe: 'ヨーロッパ', America: 'アメリカ', Africa: 'アフリカ', Australia: 'オーストラリア', Pacific: '太平洋',
+  Atlantic: '大西洋', Indian: 'インド洋', Antarctica: '南極', Arctic: '北極',
+};
+
+/**
+ * How far a zone is from UTC at $now, as "UTC+09:00" (the browser's own tables: Intl). Null where
+ * the browser cannot say (a zone it does not know, or an older browser): the name is shown alone.
+ */
+export function zoneOffset(zone, now = new Date()) {
+  try {
+    const part = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' }).formatToParts(now).find((p) => p.type === 'timeZoneName')?.value ?? '';
+    const m = /^GMT(?:([+-])(\d{2}):(\d{2}))?$/.exec(part);
+    if (m === null) return null;
+    return m[1] === undefined ? 'UTC+00:00' : `UTC${m[1]}${m[2]}:${m[3]}`;
+  } catch {
+    return null;
+  }
+}
+
+/** A zone as the list says it: its name and, where the browser can say, how far it is from UTC. */
+export function zoneLabel(zone, now = new Date()) {
+  const offset = zoneOffset(zone, now);
+  return offset === null ? zone : `${zone}（${offset}）`;
+}
+
+/**
+ * The list of time zones to choose from ($zones: the server's, GET /api/settings timeZones): first
+ * Japan's (the default, chosen as "") and UTC, then the rest by region, each in the server's order.
+ * A value chosen before that the list has not (a name the time zone database renamed) is kept first.
+ *
+ * @returns {{ top: [string, string][], groups: [string, [string, string][]][] }}
+ */
+export function zoneChoices(zones, current = '', now = new Date()) {
+  const offset = zoneOffset(DEFAULT_ZONE, now);
+  const top = [['', `日本時間（${DEFAULT_ZONE}${offset === null ? '' : `、${offset}`}）`], ['UTC', 'UTC（協定世界時）']];
+  const list = Array.isArray(zones) ? zones.filter((z) => typeof z === 'string') : [];
+  if (current !== '' && current !== 'UTC' && !list.includes(current)) top.push([current, zoneLabel(current, now)]);
+  const groups = new Map();
+  for (const zone of list) {
+    if (zone === DEFAULT_ZONE || zone === 'UTC') continue;
+    const region = REGIONS[zone.split('/')[0]] ?? 'その他';
+    if (!groups.has(region)) groups.set(region, []);
+    groups.get(region).push([zone, zoneLabel(zone, now)]);
+  }
+  const order = [...Object.values(REGIONS), 'その他'];
+  return { top, groups: [...groups.entries()].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b)) };
+}
 
 /** Said under Google Analytics' field, whatever its state (the owner's words; not legal advice). */
 export const ANALYTICS_PRIVACY = '公開したページを開くと、閲覧者の端末が Google に接続し、閲覧の記録が Google に送られます。プライバシーポリシーなどで、サイトを見る人に知らせることをおすすめします。';
@@ -91,12 +152,16 @@ export function kindOf(s) {
  */
 export function readSiteSettings(data) {
   if (data?.wge !== 1 || data.ok !== true || data.settings === null || typeof data.settings !== 'object') return null;
-  const settings = Object.fromEntries(SETTING_KEYS.map((k) => [k, typeof data.settings[k] === 'string' ? data.settings[k].trim() : '']));
+  const settings = Object.fromEntries(SITE_KEYS.map((k) => [k, typeof data.settings[k] === 'string' ? data.settings[k].trim() : '']));
+  // Japan's is the default, chosen as "" (the server keeps none for it).
+  if (settings.timeZone === DEFAULT_ZONE) settings.timeZone = '';
   const kind = [...KINDS, 'none'].includes(data.kind) ? data.kind : kindOf(settings);
   const kinds = Array.isArray(data.kinds) ? KINDS.filter((k) => data.kinds.includes(k)) : [];
   return {
     settings,
-    fixed: Array.isArray(data.fixed) ? SETTING_KEYS.filter((k) => data.fixed.includes(k)) : [],
+    // The time zones to choose from (the server's: PHP's names).
+    zones: Array.isArray(data.timeZones) ? data.timeZones.filter((z) => typeof z === 'string') : [],
+    fixed: Array.isArray(data.fixed) ? SITE_KEYS.filter((k) => data.fixed.includes(k)) : [],
     kind,
     kinds: kind === 'none' || kinds.includes(kind) ? kinds : [kind, ...kinds],
     firstTime: data.firstTime === true,
@@ -130,6 +195,8 @@ export function withKind(s, kind, fixed = []) {
 export function shownFields(kind, langs) {
   const other = otherNameKey(langs ?? '');
   return FIELDS.map(([k]) => k).filter((k) => {
+    // The time zone: any kind's (a blog's posts are dated too, and backups are taken of every site).
+    if (k === 'timeZone') return true;
     if (k === 'name') return named(kind);
     if (k === 'blogTitle') return blogged(kind);
     if (k === 'nameEn' || k === 'nameJa') return named(kind) && other === k;
@@ -147,7 +214,7 @@ export function shownFields(kind, langs) {
 export function sentValues(s, kind, fixed = []) {
   const base = withKind(s, kind, fixed);
   const shown = shownFields(kind, base.langs);
-  return Object.fromEntries(SETTING_KEYS.map((k) => [k, fixed.includes(k) || shown.includes(k) ? (base[k] ?? '') : '']));
+  return Object.fromEntries(SITE_KEYS.map((k) => [k, fixed.includes(k) || shown.includes(k) ? (base[k] ?? '') : '']));
 }
 
 /**
@@ -172,17 +239,19 @@ export function siteProblems(s, kind, fixed = []) {
 }
 
 /** Whether two sets of values say the same (each trimmed, as the server keeps them). */
-export const sameValues = (a, b) => SETTING_KEYS.every((k) => (a[k] ?? '').trim() === (b[k] ?? '').trim());
+export const sameValues = (a, b) => SITE_KEYS.every((k) => (a[k] ?? '').trim() === (b[k] ?? '').trim());
 
 /** The body of POST /api/settings: the values the screen sets (trimmed; the operator's are not sent) and the hash read. */
 export function siteSettingsBody(s, fixed, hash) {
-  return { settings: Object.fromEntries(SETTING_KEYS.filter((k) => !fixed.includes(k)).map((k) => [k, (s[k] ?? '').trim()])), expectedHash: hash };
+  return { settings: Object.fromEntries(SITE_KEYS.filter((k) => !fixed.includes(k)).map((k) => [k, (s[k] ?? '').trim()])), expectedHash: hash };
 }
 
 /** The server's refusal on the field it names (or the kind's), in the screen's words: as an edition's settings are refused. */
 export function siteRefusal(res) {
   const why = settingsRefusal(res);
   if (res?.reason === 'forbidden') return { field: null, text: 'サイト設定を変更できるのは管理者だけです。' };
+  // The time zone is a site's own (not an edition's): its field, in the server's words or these.
+  if (res?.reason === 'site-settings' && res.key === 'timeZone') return { field: 'timeZone', text: /[぀-ヿ一-鿿]/.test(res.message ?? '') ? res.message : 'タイムゾーンは一覧から選んでください。' };
   return why;
 }
 

@@ -83,12 +83,12 @@ function removeTree(string $path): void
 }
 
 /** The rows of the group "MySQL・MariaDB の接続", as the result for sharing has them: item => [status, value, note]. */
-function mysqlRows(string $page): array
+function mysqlRows(string $page, string $group = 'MySQL・MariaDB の接続'): array
 {
     $config = preg_match('#<script type="application/json" id="wge-config">(.*?)</script>#s', $page, $m) === 1 ? json_decode($m[1], true) : null;
     $rows = [];
     foreach (is_array($config) ? ($config['server'] ?? []) : [] as $row) {
-        if (($row['group'] ?? '') === 'MySQL・MariaDB の接続') {
+        if (($row['group'] ?? '') === $group) {
             $rows[$row['item']] = [$row['status'], $row['value'], $row['note']];
         }
     }
@@ -149,6 +149,11 @@ $csrf = preg_match('/name="csrf" value="([0-9a-f]{64})"/', $page, $m) === 1 ? $m
 check($status === 200 && str_contains($page, 'MySQL・MariaDB の接続を確かめる') && str_contains($page, 'name="password"') && $csrf !== '' && mysqlRows($page) === [], "the report has the form, and no rows of MySQL before it is sent ({$status})");
 [$status] = http('POST', $url, ['op' => 'mysql', 'host' => '127.0.0.1', 'name' => 'x', 'user' => 'x', 'password' => 'x'], $cookie);
 check($status === 403, "the form without its token is refused ({$status})");
+// GD and Imagick (media.md §10.2 の 6): said, never a warning, with GD or without it (this PHP's).
+$images = mysqlRows($page, '画像');
+check(isset($images['GD'], $images['Imagick']) && array_filter($images, static fn (array $r): bool => $r[0] !== 'info') === []
+    && str_contains($images['GD'][2], 'サーバーで画像を処理しないため、無くても困らない') && ($images['GD'][1] === 'なし') === !function_exists('gd_info'),
+    'the rows of GD and Imagick are information only (' . (function_exists('gd_info') ? 'with GD' : 'without GD') . '): ' . json_encode($images, JSON_UNESCAPED_UNICODE));
 
 $send = static function (array $fields) use ($url, $cookie, $csrf): array {
     [$status, , $page] = http('POST', $url, ['op' => 'mysql', 'csrf' => $csrf] + $fields, $cookie);
