@@ -22,7 +22,7 @@ import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeE
 import { joinParagraphNext, joinParagraphPrevious } from './paragraphs-core.mjs';
 import { blockOrder, canvasAction, chosenBlockWords, cutWords, EDGE_WORDS, movedWords, pasteRefusal, pasteTarget, step } from './keys-core.mjs';
 import { backToSaved, lostSaveFound } from './save-core.mjs';
-import { seoAfterSave, seoChanges, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
+import { oneAtATime, seoState, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
@@ -3711,7 +3711,8 @@ async function saveSiteMeta(said = null) {
     return;
   }
   $('page-path').removeAttribute('aria-invalid');
-  const res = await postJson(`../api/pages/${pageId}/meta`, { title, path, description: descriptionValue(), ...(seoBox?.body() ?? {}) });
+  const seo = seoBox?.body();
+  const res = await postJson(`../api/pages/${pageId}/meta`, { title, path, description: descriptionValue(), ...(seo?.changes ?? {}) });
   if (!res.ok) {
     const why = {
       'path-taken': `アドレス「${addressShown(path)}」は、ほかのページ（ゴミ箱のページを含む）が使っています`,
@@ -3722,7 +3723,7 @@ async function saveSiteMeta(said = null) {
     status(why ?? serverMessage(res, 'タイトルとアドレスを保存できませんでした'), 'error');
     return;
   }
-  seoBox?.saved(res.meta);
+  if (seo) seoBox?.saved(res.meta, seo);
   showPathName(path);
   sitePaths.path = path;
   showPathNote();
@@ -3767,8 +3768,16 @@ async function savePartMeta() {
 }
 
 // `said`: what the status line names as saved, when not the toolbar's fields (the right panel's). The
-// toolbar's fields call this as their listener, with an event: not words.
-async function saveMeta(said = null) {
+// toolbar's fields call this as their listener, with an event: not words. One save at a time, in the
+// order made (a field's change and the box's click come together): each is sent after the one before
+// it answered, so the server takes them in that order and each is made from what the last left
+// (oneAtATime; the night's e2e, e2e-checks.md §1.4 の 1).
+const metaInTurn = oneAtATime();
+function saveMeta(said = null) {
+  return metaInTurn(() => saveMetaNow(said));
+}
+
+async function saveMetaNow(said = null) {
   if (typeof said !== 'string') said = null;
   if (userPartOpen) {
     await savePartMeta();
@@ -3784,12 +3793,13 @@ async function saveMeta(said = null) {
     status('タイトルは 1 行・120 文字以内で、日付は必ず入力してください', 'error');
     return;
   }
-  const res = await postJson(`../api/pages/${pageId}/meta`, { title, date, description: descriptionValue(), ...(seoBox?.body() ?? {}) });
+  const seo = seoBox?.body();
+  const res = await postJson(`../api/pages/${pageId}/meta`, { title, date, description: descriptionValue(), ...(seo?.changes ?? {}) });
   if (!res.ok) {
     status(res.reason === 'invalid-description' ? '説明文は 300 文字以内にしてください' : SEO_REFUSALS[res.reason] ?? serverMessage(res, 'タイトルと日付を保存できませんでした'), 'error');
     return;
   }
-  seoBox?.saved(res.meta);
+  if (seo) seoBox?.saved(res.meta, seo);
   document.title = `${title} – エディタ`;
   const what = said ?? 'タイトル・日付・説明文';
   status(saving.publishedSource !== null ? `${what}を保存しました。公開中のページにも反映されています` : `${what}を保存しました`, 'ok');
@@ -3847,24 +3857,22 @@ function seoPanel(meta) {
   update();
   // What the server had when this tab read them, then after each save of the page's names: only what
   // was changed here since is sent (seoChanges; the review of #253, I3), so a save of the title in a
-  // tab opened before does not put back what another tab changed meanwhile.
-  let read = { seoTitle: typeof meta.seoTitle === 'string' ? meta.seoTitle : '', noindex: meta.noindex === true };
-  // What the fields had when the last save was sent (seoAfterSave compares the fields with it).
-  let sent = { ...read };
+  // tab opened before does not put back what another tab changed meanwhile. Save by save: each answer
+  // with what its own save sent (seoState; the night's e2e, e2e-checks.md §1.4 の 1).
+  const state = seoState(meta);
+  const fields = () => ({ seoTitle: input.value, noindex: box.checked });
   return {
     element,
     update,
-    body: () => {
-      sent = { seoTitle: input.value, noindex: box.checked };
-      return seoChanges(sent, read);
-    },
-    // After a save the server answered (its meta): what it keeps now is what this tab has read; a field
-    // shows it only where it still has what was sent, so what was typed meanwhile stays (#267).
-    saved: (answer) => {
-      const after = seoAfterSave(sent, answer, { seoTitle: input.value, noindex: box.checked });
-      read = after.read;
-      if (input.value !== after.show.seoTitle) input.value = after.show.seoTitle;
-      if (box.checked !== after.show.noindex) box.checked = after.show.noindex;
+    // What goes with one save (`changes`), and that save's mark, to give back with its answer.
+    body: () => state.body(fields()),
+    // After a save the server answered (its meta) with that save's mark: what it keeps now is what this
+    // tab has read; a field shows it only where it still has what was sent, so what was typed or ticked
+    // meanwhile stays (#267).
+    saved: (answer, mark) => {
+      const show = state.saved(answer, mark, fields());
+      if (input.value !== show.seoTitle) input.value = show.seoTitle;
+      if (box.checked !== show.noindex) box.checked = show.noindex;
       showHint();
     },
   };
