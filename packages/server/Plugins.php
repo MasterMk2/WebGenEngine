@@ -45,12 +45,17 @@ final class Plugins
     public const ADMIN_UI_WHO = ['admin' => null, 'publish' => 'admin-ui-publish', 'edit' => 'admin-ui-edit'];
     private const MAX_LABEL = 20;
     /**
-     * The names of WGE's own screens, a screen's label may not take, in both of the admin's languages
-     * (the editor's menu: words/ja|en/nav.json's nav.item and nav.list; test.php part 36 holds them to
-     * it). Compared as screenName() writes both (plugin-admin-ui.md §9.2).
+     * The names of WGE's own screens, a screen's label may not take, in both of the admin's languages:
+     * the editor menu's items, lists and groups (words/ja|en/nav.json), each screen's name and title in
+     * the words' tables, and every editor page's <title> (those not in the tables yet: Japanese); test.php
+     * part 36 holds them to those. Compared as screenName() writes both, and refused followed by a bracket
+     * too (the menu's items with a count: 「セキュリティ（要対応 1）」; plugin-admin-ui.md §9.2, §9.3; the
+     * review of #299, low 1).
      */
     public const SCREEN_NAMES = ['ホーム', '記事一覧', 'ページ一覧', '記事・ページ一覧', 'メディア', 'お問い合わせ', '色・スタイル', 'フォント', 'プラグイン', 'セキュリティ', 'サイト設定', 'データの種類', 'エディション', 'アドレスの転送', 'バックアップと定期実行', 'エクスポート・インポート', 'WordPress からインポート',
-        'Home', 'Posts', 'Pages', 'Posts & pages', 'Media', 'Inquiries', 'Colors & style', 'Fonts', 'Plugins', 'Security', 'Site settings', 'Data types', 'Editions', 'Redirects', 'Backups & scheduled tasks', 'Export & import', 'Import from WordPress'];
+        'デザイン', '管理', '管理メニュー', 'アカウント', 'ログイン', 'セットアップ', '本人確認', 'フォームのルール', 'カテゴリー・タグ', 'プラグインの画面',
+        'Home', 'Posts', 'Pages', 'Posts & pages', 'Media', 'Inquiries', 'Colors & style', 'Fonts', 'Plugins', 'Security', 'Site settings', 'Data types', 'Editions', 'Redirects', 'Backups & scheduled tasks', 'Export & import', 'Import from WordPress',
+        'Design', 'Administration', 'Admin menu', 'Account', 'Sign in', 'Setup', 'Confirm it’s you', 'Plugin screen'];
     /** Why a plugin with styles does not read where they are not written (behind a front, router.php; plugins.md §12.1). */
     private const NO_STYLES_HERE = 'この置き方では、スタイル（CSS）を持つプラグインは使えません';
     /** The styles of all the plugins read, at most (plugins.md §12.3): checking them takes a request's time. */
@@ -1026,8 +1031,14 @@ final class Plugins
         if (!self::oneLine($label, self::MAX_LABEL)) {
             return ['adminUi.label', '1 行で ' . self::MAX_LABEL . ' 文字までにしてください'];
         }
-        if (in_array(self::screenName($label), array_map(self::screenName(...), self::SCREEN_NAMES), true)) {
-            return ['adminUi.label', 'WebGenEngine の画面と同じ名前は使えません'];
+        // A WGE screen's name, or one followed by a bracket as the menu's items with a count are (「セキュリ
+        // ティ（要対応 1）」: screenName() makes the full-width bracket a plain one).
+        $asShown = self::screenName($label);
+        foreach (self::SCREEN_NAMES as $taken) {
+            $name = self::screenName($taken);
+            if ($asShown === $name || str_starts_with($asShown, $name . '(')) {
+                return ['adminUi.label', 'WebGenEngine の画面と同じ名前は使えません'];
+            }
         }
         if (array_key_exists('who', $ui) && !array_key_exists((string) (is_string($ui['who']) ? $ui['who'] : ''), self::ADMIN_UI_WHO)) {
             return ['adminUi.who', 'admin・publish・edit のどれかにしてください'];

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ja" data-words-groups="plugin-ui">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-words="plugin-ui.title">プラグインの画面 – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+<!-- The page's language before it is drawn (docs/design/admin-english.md §8). -->
+<script src="words-boot.js"></script>
+</head>
+<body class="posts-body with-nav">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <span class="page-name" data-words="plugin-ui.name">プラグインの画面</span>
+</header>
+<!-- A plugin's screen (docs/design/plugin-admin-ui.md §3.3): WebGenEngine's band above the frame, kept in
+     sight (sticky), the frame the plugin draws in, and the plugin's line below it, written by WebGenEngine. -->
+<main class="posts plugin-ui" id="plugin-ui">
+  <section class="plugin-ui-band" id="band" aria-labelledby="band-title" hidden>
+    <h1 id="band-title"></h1>
+    <p data-words="plugin-ui.band.inside">この枠の中はプラグインが表示しています。</p>
+    <p data-words="plugin-ui.band.no-password">WebGenEngine はこの枠の中でパスワードや確認コードを聞きません。</p>
+  </section>
+  <p class="posts-status" id="status" role="status" aria-live="polite" data-words="plugin-ui.loading">読み込んでいます…</p>
+  <div class="plugin-ui-reopen" id="reopen-box" hidden>
+    <button type="button" id="reopen" data-words="plugin-ui.reopen">開き直す</button>
+  </div>
+  <div class="plugin-ui-frame" id="frame-box"></div>
+  <p class="plugin-ui-notify" id="notify" role="status" aria-live="polite" hidden></p>
+</main>
+<script type="module" src="admin-nav.mjs"></script>
+<script type="module" src="plugin-ui-page.mjs"></script>
+</body>
+</html>

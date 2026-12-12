@@ -62,7 +62,7 @@ final class ExternalLogin
      * The pages of the editor a sign-in comes back to: session.mjs's PAGES, the same expression (the
      * tests hold the two together). Nothing but these is ever put after the editor's folder, §3.1.
      */
-    public const PAGES = '/^(?:index|home|posts|account|operations|inquiries|rules|design|settings|theme|types|terms|media|security|import|source|redirects)\.html(?:#[A-Za-z0-9=._%-]*)?$/D';
+    public const PAGES = '/^(?:index|home|posts|account|operations|inquiries|rules|design|settings|theme|types|terms|media|security|import|source|redirects|plugin-ui)\.html(?:#[A-Za-z0-9=._%-]*)?$/D';
     /** The way the provider sends people back to, under the editor's folder (§3). */
     public const CALLBACK = '/api/login/external/callback';
 

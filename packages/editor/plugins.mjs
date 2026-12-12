@@ -8,6 +8,22 @@
 
 import { adoptedText, adoptLines, adoptWrites, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, partsLine, rulesLines, rulesOffNote, stylesLine, typesLine } from './plugins-core.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
+import { readerLinesOf, rulesInto, rulesIntoWords, screenRow } from './plugin-host-core.mjs';
+
+// The plugins' screens on and approved (GET /api/plugin-ui) and the site's own form rules (GET
+// /api/rules), for the lines of plugin-admin-ui.md §2.4 の 2 and §6; read with the list, none where
+// those ways do not answer.
+let screens = [];
+let siteRules = [];
+async function readAround() {
+  // The site's rules only where its forms work (a site's address set: nav-core.mjs asks the same of the
+  // messages' screen); elsewhere that way answers 404, and nothing copies into a type.
+  // The screens where WebGenEngine runs on its own (an account in ping): behind a front that way is not
+  // there, and each screen's row says it cannot be opened in that setup.
+  const [ui, rules] = await Promise.all([ping?.account ? call('/plugin-ui') : Promise.resolve({ ok: false }), typeof ping?.siteUrl === 'string' ? call('/rules') : Promise.resolve({ ok: false })]);
+  screens = ui.ok === true && Array.isArray(ui.screens) ? ui.screens : [];
+  siteRules = rules.ok === true && Array.isArray(rules.rules?.rules) ? rules.rules.rules : [];
+}
 
 const $ = (id) => document.getElementById(id);
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
@@ -77,6 +93,7 @@ const actionButton = (label, aria, className, run) => {
 };
 
 function render(plugins) {
+  const allPlugins = plugins;
   const list = $('plugin-list');
   list.replaceChildren();
   if (plugins.length === 0) {
@@ -100,13 +117,30 @@ function render(plugins) {
     if (typesLine(p).length > 0) li.append(segmented('p', 'plugin-adds', typesLine(p)));
     if (partsLine(p).length > 0) li.append(segmented('p', 'plugin-adds', partsLine(p)));
     if (stylesLine(p).length > 0) li.append(segmented('p', 'plugin-adds', stylesLine(p)));
-    // Its rules (nocode-plugins.md §5.9), each as declared, above the rights they need.
+    // Its screen in the admin screens (plugin-admin-ui.md §6): who opens it, the drafts it writes, the
+    // mark that it runs scripts, and the form rules (the site's, the plugins') copying into its types.
+    const screen = screenRow(p, { listed: screens.map((s) => s.id), secure: globalThis.isSecureContext === true });
+    if (screen !== null) {
+      const adds = segmented('p', 'plugin-adds', screen.line);
+      adds.append(' ', text('span', 'plugin-screen-mark', screen.mark));
+      li.append(adds);
+      if (screen.drafts !== null) li.append(text('p', 'plugin-adds', screen.drafts));
+      const into = rulesIntoWords(rulesInto(p, siteRules, allPlugins), allPlugins);
+      if (into !== null) li.append(segmented('p', 'plugin-adds plugin-readers', into));
+      // On, but not here (a front; no https): why it cannot be opened (§4.1, §1.5).
+      if (screen.cannot !== null) li.append(text('p', 'plugin-note', screen.cannot));
+    }
+    // Its rules (nocode-plugins.md §5.9), each as declared, above the rights they need; a rule copying into
+    // a type a plugin's screen reads says so after it (§2.4 の 2).
     const rules = rulesLines(p, { listed: true });
     if (rules.length > 0) {
       li.append(text('p', 'plugin-adds', `追加するもの: フォームのルール ${rules.length} 個（サイトのルールのあとに実行されます）`));
       const ul = document.createElement('ul');
       ul.className = 'plugin-import-lines';
-      ul.append(...rules.map(line));
+      (p.rules ?? []).forEach((rule, k) => {
+        ul.append(line(rules[k]));
+        for (const readers of readerLinesOf([rule], screens)) ul.append(segmented('li', 'plugin-readers', readers));
+      });
       li.append(ul);
       // Those an admin turned off are turned back on where they were turned off (the rules' screen).
       const note = rulesOffNote(p);
@@ -143,6 +177,12 @@ function render(plugins) {
       actions.append(button);
     }
     if (deletable(p)) actions.append(actionButton('削除', `削除（${p.name}）`, 'danger', () => remove(p)));
+    // Its screen, where it is on (plugin-ui.html#id=<id>; §3.1).
+    if (screen?.open) {
+      const link = Object.assign(document.createElement('a'), { className: 'link', href: screen.open.href, textContent: screen.open.text });
+      link.setAttribute('aria-label', screen.open.aria);
+      actions.append(link);
+    }
     if (actions.childElementCount > 0) li.append(actions);
     list.append(li);
   }
@@ -153,6 +193,8 @@ async function change(p, kind, undo = false) {
   const rights = (p.permissions ?? []).map((r) => r.id);
   const res = await call(`/plugins/${p.id}/${kind}`, kind === 'enable' ? { permissions: rights } : {});
   if (res.ok) {
+    // A screen turned on or off: the screens read again, for the lines of the rules copying into its types.
+    await readAround();
     render(res.plugins);
     // The button pressed is drawn again; the one that takes its place keeps the focus.
     document.querySelector(`li[data-id="${p.id}"] .plugin-actions button`)?.focus();
@@ -212,6 +254,8 @@ function askBeforeDisable(p, li) {
       status(res.reason === 'part-exists' ? `同じ名前の共通パーツ（${(res.parts ?? []).join('、')}）がサイトにあるため、コピーできませんでした。` : said(res, '無効にできませんでした。もう一度押してください。'), 'error');
       return;
     }
+    // Turned off: its screen is no longer given (the review of #299, information 3).
+    await readAround();
     render(res.plugins);
     document.querySelector(`li[data-id="${p.id}"] .plugin-actions button`)?.focus();
     status(copiedText(p.name, res.copied) + offTooText(res.offToo), 'ok');
@@ -230,12 +274,13 @@ async function remove(p) {
     status(importRefusal(res) ?? said(res, '削除できませんでした。もう一度押してください。'), 'error');
     return;
   }
+  await readAround();
   render(res.plugins);
   status(`プラグイン「${p.name}」を削除しました。`);
 }
 
 async function load() {
-  const res = await call('/plugins');
+  const [res] = await Promise.all([call('/plugins'), readAround()]);
   if (!res.ok) {
     status(said(res, res.reason === 'not-found' ? 'このサイトでは、プラグインを使えません。' : 'プラグイン一覧を読み込めませんでした。開き直してください。'), 'error');
     return false;
@@ -378,7 +423,8 @@ function showCheck(res) {
     item.append(`${r.label} `, text('span', 'plugin-right-id', `（${r.id}）`));
     return item;
   }));
-  $('import-lines').replaceChildren(...checkLines(res).map(line));
+  // With them, the rules copying into a type a plugin's screen reads, each said (§2.4 の 2).
+  $('import-lines').replaceChildren(...checkLines(res).map(line), ...readerLinesOf(res?.plugin?.rules, screens).map(line));
   $('import-run').textContent = res.update ? 'インポートして更新' : 'インポート';
   $('import-report').hidden = false;
 }
@@ -405,6 +451,9 @@ async function runImport() {
   $('import-name').textContent = '';
   $('import-choose').textContent = 'ZIP ファイルを選択…';
   status('', '', null, 'import-status');
+  // Its rules may copy into a type a screen reads: the screens and the site's rules read again first
+  // (the review of #299, information 3).
+  await readAround();
   render(res.plugins);
   // On to turning it on: the button is next to its rights, in its row.
   document.querySelector(`li[data-id="${res.id}"] .plugin-actions button`)?.focus();

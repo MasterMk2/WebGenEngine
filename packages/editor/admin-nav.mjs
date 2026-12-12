@@ -77,10 +77,10 @@ function keep(key, answered) {
   }
 }
 
-function draw(ping, answered) {
-  const here = currentOf(location.pathname);
+function draw(ping, answered, screens = []) {
+  const here = currentOf(location.pathname, location.hash);
   const groups = new Map();
-  for (const item of navItems(ping, answered)) {
+  for (const item of navItems(ping, answered, screens)) {
     if (!groups.has(item.group)) groups.set(item.group, []);
     groups.get(item.group).push(item);
   }
@@ -171,6 +171,9 @@ async function start() {
   const key = cacheKey(ping);
   const questions = questionsFor(ping);
   let answered = kept(key);
+  // The plugins' screens this person may open (plugin-admin-ui.md §3.2), asked each time: a plugin
+  // turned on or off shows at once. Only where plugins have a place, and for one signed in here.
+  const screens = ping.plugins === true && ping.account ? read('../api/plugin-ui').then((d) => (d?.ok === true && Array.isArray(d.screens) ? d.screens : [])) : Promise.resolve([]);
   if (answered === null) {
     draw(ping, new Set());
     const answers = await Promise.all(questions.map((q) => ask(q, ping)));
@@ -178,7 +181,7 @@ async function start() {
     // Kept only when the server answered each: one without an answer is asked again on the next screen.
     if (!answers.includes('unknown')) keep(key, answered);
   }
-  draw(ping, answered);
+  draw(ping, answered, await screens);
   counts(ping);
   return answered;
 }

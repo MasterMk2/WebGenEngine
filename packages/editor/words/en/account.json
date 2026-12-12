@@ -47,6 +47,9 @@
   "account.enroll.cancelled-on": "Cancelled. Your current setup stays in use.",
   "account.enroll.code-failed": "The verification code is incorrect. The code changes every 30 seconds, so enter the one the app shows now.",
   "account.enroll.failed": "Could not turn it on. Try again.",
+  "account.setup-cron.title": "Continue setting up: register the scheduled task (cron)",
+  "account.setup-cron.hint": "Two-step verification is set up. Last, register the command below in the server's cron. Setting up is complete once cron's first run is confirmed. You can also register it later (on the “Backups & scheduled tasks” screen).",
+  "account.setup-cron.next": "Go to Home",
   "account.enroll.done": "Turned on two-step verification. Your other screens and devices were signed out.",
   "account.enroll.done-passkeys": {
     "one": "Turned on two-step verification. Your other screens and devices were signed out. Your registered passkey ({count}) was deleted too.",
