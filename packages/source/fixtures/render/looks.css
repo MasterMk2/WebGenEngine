@@ -439,6 +439,8 @@ h3.wge-heading { font-size: 1.125rem; }
 .wge-posts-categories-title { margin: 0 0 var(--wge-space-sm); font-size: 1rem; }
 .wge-posts-categories-list { display: flex; flex-wrap: wrap; gap: var(--wge-space-xs) var(--wge-space-sm); margin: 0; padding: 0; list-style: none; }
 .wge-posts-back { margin-block: var(--wge-space-lg) 0; }
+/* The way to a list's other pages under its posts (blog.md §14): the posts' pager, set off from the list. */
+.wge-posts-pager { margin-block: var(--wge-space-lg) 0; }
 
 @media (min-width: 40rem) {
   .wge-post-pager { grid-template-columns: repeat(2, minmax(0, 1fr)); }

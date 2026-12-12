@@ -187,6 +187,7 @@
 
 - 通知の設定と同じく管理者だけにした（メールの送り先と、個人情報をデータにコピーするかを決めるため）。変更は変更の記録（`audit.jsonl`）に道だけが残る
 - `Forms` が無い置き方（公開サイトのアドレスが無いなど）では 404
+  - 単独の形で公開サイトのアドレス（`siteUrl`・`WGE_SITE_URL`）が無いために無いときは、404 の答えに `reason: "no-site-url"` と `message`（「公開サイトのアドレスが設定されていないため、…（設定名: settings.php の siteUrl）。」）を入れる（2026-12-12。classic-theme-import.md §3.12 の見つけたことの 5。`Standalone::formsOffReply`）。お問い合わせの道（`/api/inquiries…`）も同じ。WordPress からのインポートの画面は、この理由で「通知のルール」と「通知の宛先」を作らないことを言う（`cf7-import-core.mjs` の `rulesThere`・`notifyOff`）。ルールの画面・お問い合わせの画面・通知の設定は、`reason` が `not-found` のときだけ決まった文を出し、それ以外はサーバーの `message` を出す（`session.mjs` の `said`）ので、この場合はこの `message` を出す（画面では見ていない）
 
 ## 7. 持ち主の判断を待つこと
 

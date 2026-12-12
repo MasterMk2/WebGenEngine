@@ -164,12 +164,23 @@ export function rulePlans(cf7, across, current = []) {
   return out;
 }
 
+/** Said where the forms are off for want of the site's address (the server's 404 says "no-site-url"): what is not made, and what to ask. */
+const noSiteUrl = (what) => `公開サイトのアドレスが設定されていないため、${what}。サーバー管理者に、公開サイトのアドレスの設定を依頼してください（設定名: settings.php の siteUrl）。`;
+
+/** Why the recipients cannot be added, from GET /api/inquiries/notify ('' when they can, or when the reason is not known). */
+export function notifyOff(res) {
+  return res?.ok === false && res.reason === 'no-site-url' ? noSiteUrl('通知の宛先は追加しません') : '';
+}
+
 /**
  * The rules there, from GET /api/rules: { ok: true, rules, hash } or { ok: false, why } when rules.json
  * cannot be read (its `problem`): the import never writes over it (the rules' screen would replace it,
  * and says so; the admin mends it there first).
  */
 export function rulesThere(res) {
+  // Without the site's address the forms, their rules and notices are off (standalone; the server says
+  // so: classic-theme-import.md §3.12, 5).
+  if (res?.ok === false && res.reason === 'no-site-url') return { ok: false, why: noSiteUrl('フォームのルールは作成しません') };
   if (!res?.ok) return { ok: false, why: 'フォームのルールを読めませんでした。' };
   if (res.problem) return { ok: false, why: 'フォームのルールのファイル（rules.json）を読み込めないため、ルールは作成しません。フォームのルールの画面で確認してから作成してください。' };
   return { ok: true, rules: Array.isArray(res.rules?.rules) ? res.rules.rules : [], hash: res.hash ?? null };
