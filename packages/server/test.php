@@ -5290,6 +5290,13 @@ check(!str_contains(implode('', $psRead), 'url(') && $psDb->query("SELECT COUNT(
 $psDb->exec('DELETE FROM plugin_styles');
 $psDb->prepare('INSERT INTO plugin_styles (hash, result, at) VALUES (?, ?, ?)')->execute([hash('sha256', "2\n" . $psDense), $psEvil, time()]);
 check(!str_contains($psStyles(), 'url('), 'an answer kept under the version alone (its checker\'s source not in the key) is not used');
+// The running code's WGE version is in the key too: during an update, a process still running the older
+// code (opcache) has the older version, so what it said is apart from the new code's, though the file
+// on disk (the fingerprint) is the new one already. An answer of another version, all else the same, is
+// not used.
+$psDb->exec('DELETE FROM plugin_styles');
+$psDb->prepare('INSERT INTO plugin_styles (hash, result, at) VALUES (?, ?, ?)')->execute([Plugins::styleKey($psDense, 'another-version'), $psEvil, time()]);
+check(!str_contains($psStyles(), 'url(') && Plugins::styleKey($psDense, 'another-version') !== Plugins::styleKey($psDense), 'an answer kept by another WGE version is not used');
 $psDb = null;
 removeTree($psDir);
 

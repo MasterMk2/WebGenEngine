@@ -7,6 +7,7 @@ import { createRenderer, knownTheme, RenderError } from './render.mjs';
 import { createFonts } from './fonts.mjs';
 import { createParts, PartError } from './parts.mjs';
 import { createTemplates, TemplateError } from './templates.mjs';
+import { createDisplays, DisplayError, DISPLAY_ALLOWED } from './displays.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const fmt = createSourceFormat(JSON.parse(readFileSync(join(root, 'schema.json'), 'utf8')));
@@ -315,7 +316,8 @@ for (const [name, errors] of [
   }
 }
 
-for (const file of readdirSync(join(root, 'fixtures')).filter((f) => f.endsWith('.json')).sort()) {
+// (displays.json holds definitions and things, not pages: it is read below, on its own.)
+for (const file of readdirSync(join(root, 'fixtures')).filter((f) => f.endsWith('.json') && f !== 'displays.json').sort()) {
   for (const c of JSON.parse(readFileSync(join(root, 'fixtures', file), 'utf8'))) {
     const errors = runCase(c);
     if (errors.length === 0) {
@@ -503,6 +505,77 @@ for (const c of JSON.parse(readFileSync(join(root, 'fixtures', 'templates.json')
   } else {
     failed++;
     console.log(`FAIL templates.json (layouts) :: ${c.name}`);
+    for (const e of errors) console.log(`    ${e}`);
+  }
+}
+
+// ---------------------------------------------------------------- displays (display-templates.md)
+
+const displaysApi = createDisplays(schema);
+const displaysRenderer = createRenderer(schema, defaultTheme, baseCss);
+const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+
+// A display's definition with the fields its slots take: why it is refused (and that filling refuses it
+// the same way); else one thing filled in (its canonical source), written by the renderer, with no
+// script, no picture but an uploaded or stand-in one, and the definition as it was.
+function runDisplaysCase(c) {
+  const errors = [];
+  const check = (ok, what, actual, expected) => {
+    if (!ok) errors.push(`${what}\n      actual:   ${JSON.stringify(actual)}\n      expected: ${JSON.stringify(expected)}`);
+  };
+  // What a display may hold, and every other part of the schema named as refused: a part allowed on
+  // one side only, or one the schema gains, is caught here.
+  if (c.allowed) {
+    check(canon([...DISPLAY_ALLOWED].sort()) === canon([...c.allowed].sort()), 'what a display may hold', DISPLAY_ALLOWED, c.allowed);
+    const named = [...c.allowed, ...c.refused].sort();
+    const all = schema.components.map((x) => x.name).sort();
+    check(canon(named) === canon(all), 'every part of the schema named once', named, all);
+    return errors;
+  }
+  const def = fmt.parse(c.definition);
+  const tree = canon(fmt.toJSON(def));
+  const found = displaysApi.displayProblem(def, c.fields, c.declaration ?? null);
+  const got = placeOf(found);
+  const wanted = c.problem ? { code: c.problem.code, line: c.problem.line, column: c.problem.column } : null;
+  check(canon(got) === canon(wanted), 'problem', got, wanted);
+  // Its words too, where the case gives them (the same in JS and PHP).
+  if (c.problem?.message !== undefined) check(found?.message === c.problem.message, 'the problem\'s words', found?.message, c.problem.message);
+  // A value {"text": […]} is that text, as a source's (for the limits); any other value as it is. So are
+  // the title, and "filled" when it is a list.
+  const valueOf = (v) => (v !== null && typeof v === 'object' && !Array.isArray(v) && hasOwn(v, 'text') ? textOf(v.text) : v);
+  const options = { titleLevel: c.titleLevel ?? 2, title: valueOf(c.title ?? '') };
+  const item = Object.fromEntries(Object.entries(c.item ?? {}).map(([k, v]) => [k, valueOf(v)]));
+  if (c.problem) {
+    try {
+      displaysApi.fillDisplay(def, c.fields, item, c.declaration ?? {}, options);
+      errors.push('filled a definition that is refused');
+    } catch (e) {
+      if (!(e instanceof DisplayError)) throw e;
+      check(e.code === c.problem.code, 'filling refuses it the same way', e.code, c.problem.code);
+    }
+    return errors;
+  }
+  const out = displaysApi.fillDisplay(def, c.fields, item, c.declaration, options);
+  const filled = fmt.serializeCanonical(out);
+  const want = textOf(c.filled);
+  check(filled === want, 'filled', filled.length > 2000 ? `${filled.slice(0, 2000)}…` : filled, want.length > 2000 ? `${want.slice(0, 2000)}…` : want);
+  const html = displaysRenderer.renderFragment(out);
+  if (c.html !== undefined) check(html === c.html, 'html', html, c.html);
+  check(!/<script|<img src=x|javascript:/i.test(html), 'no script nor a thing\'s markup in the HTML', html, null);
+  // (A stand-in picture stands only in a slot, which a thing's picture fills or takes out.)
+  for (const m of html.matchAll(/ src="([^"]*)"/g)) check(/^\.\.\/media\/[0-9a-f]{16}\.(?:jpg|png|gif|webp)$/.test(m[1]), 'a picture is an uploaded one', m[1], '../media/…');
+  check(!/ slot=/.test(filled), 'no slot is left', filled, null);
+  check(canon(fmt.toJSON(def)) === tree && fmt.serialize(def) === c.definition, 'the definition is as it was', null, null);
+  return errors;
+}
+
+for (const c of JSON.parse(readFileSync(join(root, 'fixtures', 'displays.json'), 'utf8'))) {
+  const errors = runDisplaysCase(c);
+  if (errors.length === 0) {
+    passed++;
+  } else {
+    failed++;
+    console.log(`FAIL displays.json :: ${c.name}`);
     for (const e of errors) console.log(`    ${e}`);
   }
 }

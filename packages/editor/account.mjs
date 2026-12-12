@@ -44,6 +44,15 @@ $('enroll-name').value = me.name;
 $('passkey-user').value = me.name;
 $('enroll-note').hidden = !enrolling;
 $('list-link').hidden = enrolling;
+// Another provider's account has no password, second step or passkeys here (external-login.md §6, §8).
+if (me.external === true) {
+  for (const id of ['password-form', 'second-factor', 'passkeys']) $(id).hidden = true;
+  $('external-note').hidden = false;
+  $('external-who').textContent = me.display ? `${me.display}（${me.name}）` : me.name;
+  // Its password is the provider's, and who one is is confirmed there (§7).
+  $('sessions-hint').textContent = '心当たりのない端末があれば、その端末をログアウトしてから、外部のアカウントのパスワードを変更してください。';
+  $('mail-address-hint').textContent = '入力したアドレスに、メールアドレスの確認コードを送信します。メールに届いた確認コードを入力すると、そのアドレスに通知が届くようになります。送信の前に、外部のアカウントでもう一度ログインして本人確認します。';
+}
 if (location.hash === '#second-factor') $('second-factor').scrollIntoView();
 // One's passkeys as last listed: the password's and the second step's forms say what becomes of them.
 let myPasskeys = [];
@@ -56,6 +65,10 @@ async function load() {
   const res = await send('/account', undefined, load);
   if (!res.ok) {
     status('second-factor-status', said(res, 'アカウント情報を読み込めませんでした。'), 'error');
+    return;
+  }
+  if (me.external === true) {
+    showSessions(res.sessions);
     return;
   }
   state = res.secondFactor;
@@ -499,6 +512,8 @@ async function weighty(path, body) {
 }
 
 function reauth(refusal) {
+  // Another provider's account confirms who it is there (external-login.md §7): this page is left.
+  if (me.external === true) return import('./external.mjs').then((m) => m.reauthAtProvider(call, said));
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
     d.className = 'signin-dialog';
@@ -577,7 +592,9 @@ function userRow(user) {
   name.textContent = user.name;
   const state = document.createElement('span');
   state.className = 'post-meta';
-  state.textContent = `${self ? '自分' : user.disabled ? '無効' : '有効'}・2 段階認証${user.secondFactor ? 'あり' : 'なし'}${user.passkeys ? `・パスキー ${user.passkeys} 個` : ''}`;
+  state.textContent = user.external
+    ? `${self ? '自分' : user.disabled ? '無効' : '有効'}・外部のアカウント${user.display ? `（${user.display}）` : ''}`
+    : `${self ? '自分' : user.disabled ? '無効' : '有効'}・2 段階認証${user.secondFactor ? 'あり' : 'なし'}${user.passkeys ? `・パスキー ${user.passkeys} 個` : ''}`;
   const head = document.createElement('span');
   head.className = 'post-side';
   head.append(name, state);
@@ -593,8 +610,14 @@ function userRow(user) {
     else user.role = role.value;
     status('users-status', res.ok ? `${user.name} を${ROLE_NAMES[user.role]}にしました。` : said(res, '役割を変更できませんでした。'), res.ok ? 'ok' : 'error');
   });
+  // Another provider's account takes its role from there at every sign-in, and has no password here:
+  // only disabled and enabled again (external-login.md §6).
+  if (user.external) {
+    role.disabled = true;
+    role.title = '役割は外部のアカウントの側で決まり、ログインのたびに反映されます。';
+  }
   side.append(role);
-  if (!self) {
+  if (!self && !user.external) {
     const password = Object.assign(document.createElement('input'), { type: 'password', autocomplete: 'new-password', placeholder: '新しいパスワード', minLength: 12 });
     password.setAttribute('aria-label', `${user.name} の新しいパスワード`);
     const reset = Object.assign(document.createElement('button'), { type: 'button', textContent: '再設定' });
@@ -631,6 +654,16 @@ function userRow(user) {
       if (!user.disabled && !window.confirm(`${user.name} を無効にしますか？\nログイン中の画面もすぐに使えなくなります。${user.passkeys ? '登録したパスキーも削除されます。' : ''}`)) return;
       const res = await send(`/users/${user.name}/disabled`, { disabled: !user.disabled });
       status('users-status', res.ok ? `${user.name} を${user.disabled ? '有効' : '無効'}にしました。` : said(res, '変更できませんでした。'), res.ok ? 'ok' : 'error');
+      if (res.ok) await listUsers();
+    });
+    side.append(toggle);
+  }
+  if (!self && user.external) {
+    const toggle = Object.assign(document.createElement('button'), { type: 'button', textContent: user.disabled ? 'アカウントを有効にする' : 'アカウントを無効にする', className: user.disabled ? '' : 'danger' });
+    toggle.addEventListener('click', async () => {
+      if (!user.disabled && !window.confirm(`${user.display || user.name} を無効にしますか？\nログイン中の画面もすぐに使えなくなり、外部のアカウントでログインしても入れなくなります。`)) return;
+      const res = await send(`/users/${user.name}/disabled`, { disabled: !user.disabled });
+      status('users-status', res.ok ? `${user.display || user.name} を${user.disabled ? '有効' : '無効'}にしました。` : said(res, '変更できませんでした。'), res.ok ? 'ok' : 'error');
       if (res.ok) await listUsers();
     });
     side.append(toggle);
