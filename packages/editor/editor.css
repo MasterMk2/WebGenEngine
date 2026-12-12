@@ -625,6 +625,7 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .welcome-note[hidden] { display: none; }
 #invite-user select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 .invite-result { display: grid; gap: 8px; }
+.invite-result[hidden] { display: none; }
 .invite-result .posts-status { margin: 0; }
 .invite-result .posts-status:empty { display: none; }
 #invite-link { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }

@@ -1330,6 +1330,11 @@ final class Standalone
         if ($done['ok'] && ($what === 'password' || $value === true)) {
             $this->notices?->forgetDevices($name);
         }
+        // An admin's account cleaned up (disabled, no admin any more, given a password): the invitations
+        // they sent and that wait go too, so that what they left makes no one later (invites.md §3.1).
+        if ($done['ok'] && ($what === 'password' || ($what === 'disabled' && $value === true) || ($what === 'role' && $value !== 'admin'))) {
+            $this->invitations?->dropBy($name);
+        }
         // And they take the person's passkeys too: one added by whoever had the account must not
         // outlive this clean-up (passkey.md §2.8).
         $removed = $done['ok'] && ($what === 'password' || ($what === 'disabled' && $value === true)) ? ($this->passkeys?->removeAll($name) ?? 0) : 0;
@@ -1403,11 +1408,15 @@ final class Standalone
         if ($this->invitations === null) {
             return self::json(404, ['ok' => false, 'reason' => 'not-found']);
         }
+        // The invited person's two are never recorded under someone else signed in in this browser: not
+        // even a body refused as too large, before it is read (the review of #262, low 2).
+        if ($target === '/api/invites/check' || $target === '/api/invites/accept') {
+            $this->actor = null;
+        }
         // Sending again and taking back need no body; the others say what is missing as a bad request.
         $input = $method === 'POST' ? (self::input($body) ?? []) : [];
         if ($target === '/api/invites/check') {
-            // Checking uses nothing, and is not recorded (not even under someone signed in in this browser).
-            $this->actor = null;
+            // Checking uses nothing, and is not recorded.
             [$status, $reply] = $this->invitations->check($input['token'] ?? null);
             return self::json($status, $reply, self::LINK_HEADERS);
         }
@@ -1452,9 +1461,11 @@ final class Standalone
         }
         $this->actor = $made['name'];
         $this->auditMore = ['invite' => $made['name'], 'role' => $made['role'], 'invitedBy' => $made['invitedBy']];
+        // The address is theirs, confirmed, only where the invitation's mail went: a link handed over by
+        // hand proves nothing of it (the review of #262, middle 1). The browser known, with this session.
         $device = null;
         try {
-            $device = $this->notices?->adopt($made['name'], $made['address'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''));
+            $device = $made['mail'] === 'sent' ? $this->notices?->adopt($made['name'], $made['address'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''), hash('sha256', $made['token'])) : null;
         } catch (\Throwable) {
             // The user is made and signed in: their address is theirs to give again on the account page.
             error_log('wge: an invitation\'s address could not be kept');

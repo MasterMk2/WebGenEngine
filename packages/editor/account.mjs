@@ -32,7 +32,7 @@ let enrolling = enrollNeeded(ping);
 if (!enrolling && (ping.ok !== true || !ping.account)) {
   // Behind a front or with router.php there are no accounts here.
   document.querySelector('main').hidden = false;
-  for (const id of ['password-form', 'second-factor', 'passkeys', 'sessions', 'add-user']) $(id).hidden = true;
+  for (const id of ['password-form', 'second-factor', 'passkeys', 'sessions', 'add-user', 'invite-user', 'invite-result', 'invites', 'add-user-more']) $(id).hidden = true;
   status('users-status', ping.ok === true ? 'このサーバーでは、ログインとユーザーを WebGenEngine の外で管理しています。' : said(ping, 'サーバーに接続できません。'), 'error');
   $('users').hidden = false;
   await new Promise(() => {});

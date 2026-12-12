@@ -10,6 +10,8 @@ const form = $('invite-form');
 // Read once, then gone from the address bar and the history (§3.2): a reload asks for the link again.
 const token = tokenFrom(location.hash);
 if (location.hash !== '') history.replaceState(null, '', location.pathname);
+// A link opened in this same tab changes only the part after "#": read the page again for it.
+window.addEventListener('hashchange', () => location.reload());
 
 function status(text, kind = '') {
   $('invite-status').textContent = text;

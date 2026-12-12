@@ -446,14 +446,14 @@ final class Notices
      * on, and this browser one known (mail.md §13: else their next sign-in from it is "new"). Answers
      * the browser's mark to keep. Call it once the user is committed.
      */
-    public function adopt(string $name, string $address, ?string $device, string $agent): ?string
+    public function adopt(string $name, string $address, ?string $device, string $agent, ?string $session = null): ?string
     {
         $this->makeAddresses();
         $at = ($this->now)();
         $this->db->prepare('INSERT INTO user_mail (user, address, confirmed_at, login, review, changed_at) VALUES (?, ?, ?, 1, 1, ?)
             ON CONFLICT(user) DO UPDATE SET address = excluded.address, confirmed_at = excluded.confirmed_at, pending = NULL, code_hash = NULL, pending_at = NULL, tries = 0, changed_at = excluded.changed_at')
             ->execute([$name, $address, $at, $at]);
-        return $this->register($name, $device, $agent);
+        return $this->register($name, $device, $agent, $session);
     }
 
     // ------------------------------------------------------------ the security status (security-status.md §13)
@@ -801,11 +801,11 @@ final class Notices
 
     // This browser, one of $name's known from now (confirming an address, turning the notices on):
     // its mark of theirs if it has one, else a new one made here. The cookie's value.
-    private function register(string $name, ?string $device, string $agent): string
+    private function register(string $name, ?string $device, string $agent, ?string $session = null): string
     {
         $marks = self::marksIn($device);
         $mine = $this->knownMark($name, $marks) ?? self::newMark();
-        $this->remember($name, $mine, $agent);
+        $this->remember($name, $mine, $agent, $session);
         return $this->cookieValue($mine, $marks);
     }
 

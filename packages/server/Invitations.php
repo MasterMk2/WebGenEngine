@@ -97,7 +97,8 @@ final class Invitations
         }
         $name = strtolower(trim($name));
         $address = trim($address);
-        $more = Accounts::validName($name) ? ['invite' => $name, 'role' => $role] : [];
+        // What the audit's line adds: the name and the role, only once each is as they are (never words someone typed: the review of #262, info 1).
+        $more = Accounts::validName($name) ? ['invite' => $name] + (isset(Accounts::ROLES[$role]) ? ['role' => $role] : []) : [];
         if (!Accounts::validName($name)) {
             return $this->no('invalid-name', $more);
         }
@@ -176,6 +177,21 @@ final class Invitations
         return $q->rowCount() === 1 ? [200, ['ok' => true], $more] : $this->no('no-invite', $more);
     }
 
+    /**
+     * The invitations waiting that $inviter sent, taken away: when their account is cleaned up (disabled,
+     * no admin any more, given a password by another admin), what they left must not make someone later
+     * (the review of #262, middle 2; as their passkeys and browsers go, passkey.md §2.8). Answers how many.
+     */
+    public function dropBy(string $inviter): int
+    {
+        if (!$this->hasTable()) {
+            return 0;
+        }
+        $q = $this->db->prepare("DELETE FROM invitations WHERE invited_by = ? AND state = 'pending'");
+        $q->execute([$inviter]);
+        return $q->rowCount();
+    }
+
     /** Whether someone of this name is invited and has not accepted (the users' own way of adding refuses the name). */
     public function waiting(string $name): bool
     {
@@ -221,8 +237,9 @@ final class Invitations
         $row = $found['row'];
         $name = (string) $row['name'];
         $hash = hash('sha256', (string) $token);
+        // Taken only while its sender is an enabled admin still (the review of #262, middle 2).
         $made = $this->accounts->addInvited($name, (string) $row['role'], $password, function () use ($name, $hash): bool {
-            $q = $this->db->prepare("UPDATE invitations SET state = 'accepted', token_hash = NULL, accepted_at = ? WHERE name = ? AND token_hash = ? AND state = 'pending' AND expires_at > ?");
+            $q = $this->db->prepare("UPDATE invitations SET state = 'accepted', token_hash = NULL, accepted_at = ? WHERE name = ? AND token_hash = ? AND state = 'pending' AND expires_at > ? AND EXISTS (SELECT 1 FROM users WHERE users.name = invitations.invited_by AND users.role = 'admin' AND users.disabled = 0)");
             $now = ($this->now)();
             $q->execute([$now, $name, $hash, $now]);
             return $q->rowCount() === 1;
@@ -231,7 +248,8 @@ final class Invitations
             [$status, $body] = $this->no($made['reason']);
             return [$status, $body, null];
         }
-        return [200, ['ok' => true, 'account' => $made['account']], ['name' => $name, 'role' => (string) $row['role'], 'address' => (string) $row['address'], 'invitedBy' => (string) $row['invited_by'], 'token' => $made['token']]];
+        // "mail": whether the invitation's mail went (only then does the link prove the address: the review of #262, middle 1).
+        return [200, ['ok' => true, 'account' => $made['account']], ['name' => $name, 'role' => (string) $row['role'], 'address' => (string) $row['address'], 'invitedBy' => (string) $row['invited_by'], 'mail' => $row['mail'] === null ? null : (string) $row['mail'], 'token' => $made['token']]];
     }
 
     // ------------------------------------------------------------ helpers
@@ -251,7 +269,8 @@ final class Invitations
         if (!is_string($token) || preg_match(self::TOKEN, $token) !== 1 || !$this->hasTable()) {
             return $this->no('invite-invalid');
         }
-        $q = $this->db->prepare("SELECT * FROM invitations WHERE token_hash = ? AND state = 'pending'");
+        // Its sender an enabled admin still (the review of #262, middle 2): else it is no one's.
+        $q = $this->db->prepare("SELECT i.* FROM invitations i JOIN users u ON u.name = i.invited_by WHERE i.token_hash = ? AND i.state = 'pending' AND u.role = 'admin' AND u.disabled = 0");
         $q->execute([hash('sha256', $token)]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
         if ($row === false || !hash_equals((string) $row['token_hash'], hash('sha256', $token))) {
@@ -274,6 +293,10 @@ final class Invitations
     private function send(string $name, string $token, array $more): array
     {
         $row = $this->row($name);
+        // Taken back by another admin in between (the review of #262, info 4).
+        if ($row === null) {
+            return $this->no('no-invite', $more);
+        }
         $link = rtrim($this->editorUrl, '/') . '/editor/invite.html#t=' . $token;
         $result = $this->notices === null
             ? ['sent' => false, 'reason' => 'not-ready']

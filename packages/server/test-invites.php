@@ -86,7 +86,20 @@ $packages = dirname(__DIR__);
 $format = SourceFormat::fromSchemaFile($packages . '/source/schema.json');
 $renderer = Renderer::fromFiles($packages . '/source');
 $clock = 1_800_000_000_000;
-$now = static function () use (&$clock): int {
+// $onClaim runs once, just before the invitation is taken in the user's write lock (the claim, a
+// closure of Invitations'): what another request might do in between (the review of #262, low 1).
+$onClaim = null;
+$now = static function () use (&$clock, &$onClaim): int {
+    if ($onClaim !== null) {
+        foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS) as $frame) {
+            if (($frame['class'] ?? '') === Invitations::class && str_contains($frame['function'], '{closure')) {
+                $run = $onClaim;
+                $onClaim = null;
+                $run();
+                break;
+            }
+        }
+    }
     return $clock;
 };
 $origin = 'http://127.0.0.1:8770';
@@ -194,7 +207,7 @@ foreach ([
     'a name in use' => [['name' => 'ed', 'role' => 'writer', 'address' => 'x@example.jp'], 409, 'exists'],
     'a name invited already' => [['name' => 'hanako', 'role' => 'editor', 'address' => 'y@example.jp'], 409, 'invited'],
     'a name not as names are' => [['name' => 'Hana ko', 'role' => 'writer', 'address' => 'x@example.jp'], 422, 'invalid-name'],
-    'a role not one of three' => [['name' => 'taro', 'role' => 'owner', 'address' => 'x@example.jp'], 422, 'invalid-role'],
+    'a role not one of three' => [['name' => 'taro', 'role' => "owner\u{202E}" . str_repeat('x', 2000), 'address' => 'x@example.jp'], 422, 'invalid-role'],
     'an address not as addresses are' => [['name' => 'taro', 'role' => 'writer', 'address' => "x@example.jp\r\nBcc: z@example.jp"], 422, 'notice-invalid'],
     'an address of two' => [['name' => 'taro', 'role' => 'writer', 'address' => 'x@example.jp, z@example.jp'], 422, 'notice-invalid'],
     'no address' => [['name' => 'taro', 'role' => 'writer'], 400, 'bad-request'],
@@ -203,6 +216,8 @@ foreach ([
     [$status, , $body] = $req('POST', '/api/invites', $input, 'chief');
     check($status === $want && ($body['reason'] ?? '') === $reason && str_ends_with((string) ($body['message'] ?? '。'), '。') && $newMail() === [], "refused: {$what} ({$status} " . json_encode($body) . ')');
 }
+$refusedRoles = array_values(array_filter($auditLines(), static fn (array $l): bool => $l['path'] === '/api/invites' && $l['status'] === 422 && ($l['invite'] ?? '') === 'taro'));
+check(count($refusedRoles) === 3 && !isset($refusedRoles[0]['role']) && !str_contains(json_encode($refusedRoles), 'xxxx'), 'a role refused is not written into the audit, only roles that are (the review of #262, info 1): ' . json_encode(array_map(static fn (array $l): array => array_diff_key($l, ['at' => 1]), $refusedRoles)));
 [$status, , $body] = $req('POST', '/api/users', ['name' => 'hanako', 'role' => 'writer', 'password' => 'another-password-1'], 'chief');
 check($status === 409 && $body['reason'] === 'invited' && !in_array('hanako', array_column($accounts->users(), 'name'), true), 'the name of someone invited is not taken by adding a user with a password');
 [$status, , $body] = $req('GET', '/api/invites', null, 'chief');
@@ -219,7 +234,8 @@ check($status === 200 && !isset($headers['X-Robots-Tag']) && ($headers['Referrer
 [$status, $headers, $body] = $req('POST', '/api/invites/check', ['token' => $token]);
 check($status === 200 && $body === ['wge' => 1, 'ok' => true, 'name' => 'hanako', 'role' => 'writer', 'until' => $clock + Invitations::TTL_MS, 'secondFactor' => 'optional'] && ($headers['Referrer-Policy'] ?? '') === 'no-referrer', 'checked: who and as what, until when; the second step optional here');
 [$status] = $req('POST', '/api/invites/check', ['token' => $token]);
-check($status === 200 && $row('hanako')['state'] === 'pending' && $auditLines() === [], 'checking again: still waiting (checking uses nothing, and is not in the audit)');
+[$status2] = $req('POST', '/api/invites/check', ['token' => $token], 'chief');
+check($status === 200 && $status2 === 200 && $row('hanako')['state'] === 'pending' && $auditLines() === [], 'checking again: still waiting (checking uses nothing, and is not in the audit, not even under someone signed in in that browser)');
 $attempts = static fn (): int => (int) $db->query("SELECT COUNT(*) FROM login_attempts WHERE name = '#invite'")->fetchColumn();
 foreach (['a token no one has' => str_repeat('A', 43), 'one of another form' => 'short', 'not a string' => ['x'], 'none' => null] as $what => $t) {
     [$status, , $body] = $req('POST', '/api/invites/check', $t === null ? [] : ['token' => $t]);
@@ -258,6 +274,8 @@ check($status === 200 && ($body['account']['name'] ?? '') === 'hanako', 'the ses
 $mailRow = $db->query("SELECT address, confirmed_at, login, review FROM user_mail WHERE user = 'hanako'")->fetch(PDO::FETCH_ASSOC);
 check($mailRow !== false && $mailRow['address'] === 'hanako@example.jp' && (int) $mailRow['confirmed_at'] === $clock && (int) $mailRow['login'] === 1 && (int) $mailRow['review'] === 1, 'the invitation\'s address is their notices\' address, confirmed (the owner\'s decision)');
 check(isset($jar['hanako-pc']['device']) && (int) $db->query("SELECT COUNT(*) FROM login_devices WHERE user = 'hanako'")->fetchColumn() === 1, 'and this browser one known: the next sign-in from it is not "new"');
+check(!$accounts->passedSecond((string) $jar['hanako-pc']['session']), 'the session is one of the password only (never marked as having passed the second step)');
+check($db->query("SELECT session FROM login_devices WHERE user = 'hanako'")->fetchColumn() === hash('sha256', (string) $jar['hanako-pc']['session']), 'the browser known is tied to that session: ending it alone forgets the browser (the review of #262, low 3; mail.md §13.1)');
 $told = $newMail();
 check(count($told) === 1 && $told[0]['to'] === 'chief@example.jp' && $told[0]['subject'] === '【合成の祭】招待が受け入れられました' && str_contains($told[0]['body'], 'ユーザー名：hanako') && str_contains($told[0]['body'], '役割：書き手') && str_contains($told[0]['body'], '無効にしてください'), 'the inviter is told, after the answer (' . json_encode($told) . ')');
 [$status] = $req('POST', '/api/login', ['name' => 'hanako', 'password' => 'hanako-password-1'], 'hanako-pc');
@@ -345,6 +363,11 @@ check($status === 200 && $row('shiro')['mail'] === 'mail-failed', 'the link show
 check(!str_contains(json_encode($body), $m[1] ?? 'none'), 'the link is never in the list (only its hash is kept)');
 $line = array_values(array_filter($auditLines(), static fn (array $l): bool => ($l['invite'] ?? '') === 'shiro'));
 check(($line[0]['sent'] ?? null) === false && !str_contains(json_encode($line), $m[1] ?? 'none'), 'the audit says it was not sent, without the link');
+// Accepted with the link handed over: no mail ever reached the address, so it is no address confirmed
+// (the review of #262, middle 1): the person gives one on the account page, confirmed by its code.
+[$status] = $req('POST', '/api/invites/accept', ['token' => $m[1] ?? '', 'password' => 'shiro-password-1'], 'shiro-pc');
+check($status === 200 && $db->query("SELECT COUNT(*) FROM user_mail WHERE user = 'shiro' AND address IS NOT NULL")->fetchColumn() === 0 && !isset($jar['shiro-pc']['device']), 'accepted with a link handed over (not sent): the address is not made theirs, no browser known (' . $status . ')');
+$newMail();
 // A server that cannot send at all (no sender's address): the same, before anything is tried.
 [$saNoMail] = $make(false, new Mail(null, '合成の祭', static fn (): bool => true));
 [$status, , $body] = $req('POST', '/api/invites', ['name' => 'goro', 'role' => 'writer', 'address' => 'goro@example.jp'], 'boss', $saNoMail);
@@ -389,6 +412,97 @@ for ($i = 0; $i < 4; $i++) {
     $codes[] = $tightInvites->check(str_repeat('Z', 43))[0];
 }
 check($codes === [404, 404, 404, 429], 'wrong tokens from one source: refused once past its limit (' . json_encode($codes) . ')');
+
+// ------------------------------------------------- part 10: what the review of #262 found
+
+$clock += 3_600_001;
+$login('chief');
+$reauth('chief');
+$login('boss');
+$reauth('boss');
+$newMail();
+$auditLines();
+$invite = static function (string $by, string $name, string $role = 'writer') use ($req, $newMail, $tokenIn): ?string {
+    $req('POST', '/api/invites', ['name' => $name, 'role' => $role, 'address' => "{$name}@example.jp"], $by);
+    return $tokenIn($newMail()[0] ?? []);
+};
+$users = static fn (): array => array_column($accounts->users(), 'role', 'name');
+// Low 1: the claim's own conditions, with another request in between (find, then the claim).
+$d1 = $invite('chief', 'd1');
+$onClaim = static function () use ($db): void {
+    // Sent again meanwhile: the link in hand is the old one.
+    $db->exec("UPDATE invitations SET token_hash = 'another' WHERE name = 'd1'");
+};
+[$status, , $body] = $req('POST', '/api/invites/accept', ['token' => $d1, 'password' => 'd1-password-123'], 'd1-pc');
+check($status === 404 && $body['reason'] === 'invite-invalid' && !isset($users()['d1']), 'sent again between the check and the claim: the old link makes no one');
+$d3 = $invite('chief', 'd3');
+$onClaim = static function () use (&$clock): void {
+    // Expired meanwhile.
+    $clock += Invitations::TTL_MS;
+};
+[$status, , $body] = $req('POST', '/api/invites/accept', ['token' => $d3, 'password' => 'd3-password-123'], 'd3-pc');
+$clock -= Invitations::TTL_MS;
+check($status === 404 && !isset($users()['d3']), 'expired between the check and the claim: no one is made (' . $status . ')');
+// Middle 2: an invitation lives no longer than its sender is an enabled admin.
+$m2a = $invite('boss', 'mallory', 'admin');
+$accounts->setDisabled('boss', true);
+[$status, , $body] = $req('POST', '/api/invites/accept', ['token' => $m2a, 'password' => 'mallory-password-1'], 'm-pc');
+check($status === 404 && $body['reason'] === 'invite-invalid' && !isset($users()['mallory']), 'the inviter disabled: the invitation makes no one (the review of #262, middle 2)');
+$accounts->setDisabled('boss', false);
+// (Disabling ended boss's sessions: signed in again to invite.)
+$login('boss');
+$reauth('boss');
+$m2b = $invite('boss', 'trent', 'admin');
+check($m2b !== null, 'boss invites trent');
+$accounts->setRole('boss', 'writer');
+[$status] = $req('POST', '/api/invites/accept', ['token' => $m2b, 'password' => 'trent-password-12'], 't-pc');
+check($status === 404 && !isset($users()['trent']), 'the inviter no admin any more: the invitation makes no one');
+$accounts->setRole('boss', 'admin');
+// And the admins' ways that clean an admin's account up take their invitations away with it.
+$login('boss');
+$reauth('boss');
+foreach ([
+    'disabled' => ['/api/users/boss/disabled', ['disabled' => true]],
+    'made a writer' => ['/api/users/boss/role', ['role' => 'writer']],
+    'given a password by another admin' => ['/api/users/boss/password', ['password' => 'admin-password-3']],
+] as $what => [$path, $input]) {
+    $accounts->setDisabled('boss', false);
+    $accounts->setRole('boss', 'admin');
+    $login('boss');
+    $reauth('boss');
+    $invite('boss', 'left-' . strlen($what));
+    $before = $row('left-' . strlen($what));
+    [$status] = $req('POST', $path, $input, 'chief');
+    check($before !== null && $status === 200 && $row('left-' . strlen($what)) === null, "boss {$what}: their invitations waiting are taken away ({$status})");
+}
+$accounts->setDisabled('boss', false);
+$accounts->setRole('boss', 'admin');
+// M13: an accepted invitation is not taken back (its row stays in the list).
+[$status, , $body] = $req('POST', '/api/invites/hanako/revoke', null, 'chief');
+check($status === 404 && $body['reason'] === 'no-invite' && $row('hanako')['state'] === 'accepted', 'an accepted invitation is not taken back');
+// M8: the inviter disabled is not told.
+$accounts->setDisabled('boss', true);
+$noticesOnly = new Notices($db, $mail, '合成の祭', $origin, 'Asia/Tokyo', $now);
+$db->prepare('INSERT OR REPLACE INTO user_mail (user, address, confirmed_at, changed_at) VALUES (?, ?, 1, 1)')->execute(['boss', 'boss@example.jp']);
+check($noticesOnly->inviteAccepted('boss', 'x', 'writer') === 'none' && $newMail() === [], 'an inviter disabled is not told');
+$accounts->setDisabled('boss', false);
+// M5: the hour's invitations are counted for the whole site in sending too, not by the name invited.
+$siteHour = new Notices($db, $mail, '合成の祭', $origin, 'Asia/Tokyo', $now, ['invite' => 2]);
+$clock += 3_600_001;
+$sentNow = [];
+foreach (['w1', 'w2', 'w3'] as $n) {
+    $sentNow[] = $siteHour->invite($n, "{$n}@example.jp", 'https://x.example/', 'writer', $clock, 'chief', false);
+}
+check($sentNow[2] === ['sent' => false, 'reason' => 'limit'] && count($newMail()) === 2, 'past the hour\'s invitations, another name is not sent to either (' . json_encode($sentNow) . ')');
+// Low 2: a body too large for check and accept is never recorded under someone signed in in that browser.
+$login('chief');
+$auditLines();
+$huge = str_repeat('[', 2_000_000);
+foreach (['/api/invites/check', '/api/invites/accept'] as $path) {
+    [$status] = $sa->handle('POST', $path, $huge, ['host' => '127.0.0.1:8770', 'x-wge-request' => '1', 'content-type' => 'application/json', 'origin' => 'http://127.0.0.1:8770', 'cookie' => 'wge-session=' . $jar['chief']['session']]);
+    check($status === 413, "{$path}: a body too large is refused ({$status})");
+}
+check($auditLines() === [], 'and is not in the audit under the one signed in (the review of #262, low 2)');
 
 // ------------------------------------------------- part 9: the tables and the lists that sort them
 
