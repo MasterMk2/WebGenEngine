@@ -10,6 +10,9 @@
   --wge-font-size-sm: 0.875rem;
   --wge-font-size-md: 1rem;
   --wge-font-size-lg: 1.25rem;
+  --wge-font-size-h1: 2.5rem;
+  --wge-font-size-h2: 1.75rem;
+  --wge-font-size-h3: 1.25rem;
   --wge-width-narrow: 40rem;
   --wge-width-normal: 64rem;
   --wge-width-wide: 80rem;
@@ -364,10 +367,12 @@ a.wge-logo-link:hover { border-color: var(--wge-color-primary); }
 .wge-skip-link { position: absolute; inset-inline-start: var(--wge-space-sm); top: var(--wge-space-sm); z-index: 20; padding: var(--wge-space-sm) var(--wge-space-md); border: 2px solid var(--wge-color-primary); border-radius: var(--wge-radius); background: var(--wge-color-background); color: var(--wge-color-primary); font-weight: 700; transform: translateY(-300%); }
 .wge-skip-link:focus { transform: none; }
 
-/* Heading sizes that read well on a phone and on a computer (2026-11-24). */
-h1.wge-heading { font-size: clamp(1.375rem, 5.6vw, 1.875rem); }
-h2.wge-heading { font-size: clamp(1.1875rem, 5vw, 1.4375rem); }
-h3.wge-heading { font-size: 1.125rem; }
+/* Heading sizes that read well on a phone and on a computer (2026-11-24). The theme may set the first
+   three's size on a wide screen (fontSize.h1-h3, 2026-12-12, rendering.md §4.1); on a screen under
+   about 400px a heading is no larger than it was before, so that large text fits the screen. */
+h1.wge-heading { font-size: min(var(--wge-font-size-h1, 1.875rem), max(1.375rem, 5.6vw)); }
+h2.wge-heading { font-size: min(var(--wge-font-size-h2, 1.4375rem), max(1.1875rem, 5vw)); }
+h3.wge-heading { font-size: min(var(--wge-font-size-h3, 1.125rem), max(1.125rem, 4.8vw)); }
 /* The theme's fonts (design.md): every heading, the blog's and the lists' titles too, in the headings'
    font (the body's while the theme has none), and a heading or words set to one of them by name. */
 :where(h1, h2, h3, h4, h5, h6) { font-family: var(--wge-font-heading, var(--wge-font-body)); }

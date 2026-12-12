@@ -1358,6 +1358,11 @@ $bad = $theme;
 $bad['color']['primary'] = 'url(x)';
 [$status, , $body] = $ss('POST', '/api/theme', ['theme' => $bad, 'expectedHash' => $themeHash]);
 check($status === 422 && $body['reason'] === 'theme-invalid' && $body['key'] === 'color.primary', 'a theme is checked as the renderer checks it: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+// A heading's size (rendering.md §4.1) goes into the stylesheet as it is written: only a size is taken.
+$bad = $theme;
+$bad['fontSize']['h1'] = '2rem;}body{display:none';
+[$status, , $body] = $ss('POST', '/api/theme', ['theme' => $bad, 'expectedHash' => $themeHash]);
+check($status === 422 && $body['reason'] === 'theme-invalid' && $body['key'] === 'fontSize.h1' && hash_file('sha256', $ssDir . '/theme.json') === $themeHash, 'a heading\'s size with CSS after it is refused, the theme as it was: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 $bad = $theme;
 $bad['font']['stylesheet'] = 'https://fonts.googleapis.com/css2?family=Noto+Sans+JP&display=swap';
 [$status, , $body] = $ss('POST', '/api/theme', ['theme' => $bad, 'expectedHash' => $themeHash]);

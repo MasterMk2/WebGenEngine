@@ -121,6 +121,17 @@ test('the default values: every field as the default theme has it, the fonts kep
   assert.ok(sameJson(withDefaults(defaults, defaults, fields), defaults));
 });
 
+test('the headings\' sizes (fontSize.h1-h3, rendering.md §4.1) are not shown, and are kept as they were read', () => {
+  assert.deepEqual(schema.theme.fontSizeOptional, ['h1', 'h2', 'h3']);
+  assert.equal(fields.some((f) => schema.theme.fontSizeOptional.some((k) => f.key === `fontSize.${k}`)), false, 'no field for them');
+  const read = { ...structuredClone(defaults), fontSize: { ...defaults.fontSize, h1: '2.5rem', h3: '1.25rem' } };
+  const changed = withThemeValue(read, byKey['fontSize.md'], '1.0625rem');
+  assert.deepEqual(changed.fontSize, { ...defaults.fontSize, md: '1.0625rem', h1: '2.5rem', h3: '1.25rem' }, 'a size changed on the screen keeps them');
+  assert.deepEqual(withDefaults(read, defaults, fields).fontSize, { ...defaults.fontSize, h1: '2.5rem', h3: '1.25rem' }, 'the default values keep them, as the fonts');
+  assert.deepEqual(themeBody(changed, null).theme.fontSize, changed.fontSize, 'and they are sent');
+  assert.doesNotThrow(() => validateTheme(schema, changed));
+});
+
 test('what the renderer refuses besides the fields', () => {
   assert.match(otherProblem(schema, { ...defaults, shade: 'x' }, fields), /この画面に無い項目.*shade/);
   assert.match(otherProblem(schema, { ...defaults, font: { body: 'x;}' } }, fields), /フォント/);

@@ -4379,6 +4379,31 @@ check($s1 === 200 && $s2 === 200 && $s3 === 200 && str_contains($xHtml, 'コー�
 $x = $xAlone = $xDb = $xPlugins = null;
 removeTree($xDir);
 
+// The headings' sizes (fontSize.h1-h3, rendering.md §4.1): written to the site's stylesheet and the
+// blog's, only those the theme has; a stylesheet written before them is written again by a rebuild.
+$hsTheme = json_decode((string) file_get_contents($packages . '/source/theme.default.json'), true);
+$hsTheme['fontSize']['h2'] = '1.75rem';
+$hsDir = sys_get_temp_dir() . '/wge-test-heading-sizes-' . bin2hex(random_bytes(4));
+mkdir($hsDir);
+$hs = new Api(TestDb::open('sqlite::memory:'), $hsDir, $format, Renderer::fromFiles($packages . '/source', $hsTheme), siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), blog: new Blog('合成のブログ', $format, Renderer::fromFiles($packages . '/source', $hsTheme), 'https://fest.example/blog/'));
+$hsPost = static fn (string $path, array $body): array => $hs->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$hsPost('/api/pages/top/load', ['initialSource' => "<Heading level=\"2\">合成の見出し</Heading>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+[$hs1] = $hsPost('/api/pages/top/publish', ['revision' => 0]);
+$hsPost('/api/pages/20261212-aaaa/load', ['initialSource' => "<Text>合成の本文</Text>\n", 'meta' => ['title' => '合成の記事', 'date' => '2026-12-12']]);
+[$hs2] = $hsPost('/api/pages/20261212-aaaa/publish', ['revision' => 0]);
+$hsCss = [(string) @file_get_contents($hsDir . '/style.css'), (string) @file_get_contents($hsDir . '/blog/style.css')];
+$hsVar = "  --wge-font-size-h2: 1.75rem;\n";
+$hsRule = 'h2.wge-heading { font-size: min(var(--wge-font-size-h2, 1.4375rem), max(1.1875rem, 5vw)); }';
+check($hs1 === 200 && $hs2 === 200 && $hsCss[0] === $hsCss[1] && str_contains($hsCss[0], $hsVar) && str_contains($hsCss[0], $hsRule) && !str_contains($hsCss[0], '--wge-font-size-h1:') && !str_contains($hsCss[0], '--wge-font-size-h3:'),
+    'a heading\'s size the theme has is in the site\'s stylesheet and the blog\'s, the others left to base.css');
+// As the version before 2026-12-12 wrote it: no size of the theme's, the heading's size fixed.
+file_put_contents($hsDir . '/style.css', str_replace([$hsVar, $hsRule], ['', 'h2.wge-heading { font-size: clamp(1.1875rem, 5vw, 1.4375rem); }'], $hsCss[0]));
+$hsOld = (string) file_get_contents($hsDir . '/style.css');
+$hs->rebuildSite();
+check(!str_contains($hsOld, $hsRule) && file_get_contents($hsDir . '/style.css') === $hsCss[0], 'a stylesheet written before the headings\' sizes is written again with them by a rebuild');
+$hs = null;
+removeTree($hsDir);
+
 // The site's name in the pages' <title> (rendering.md §5.2), in a file of its own.
 require __DIR__ . '/test-titles.php';
 
