@@ -749,12 +749,20 @@ function runDisplaysCase(SourceFormat $fmt, Displays $displaysApi, Renderer $ren
     }
     $def = $fmt->parse($c['definition']);
     $tree = canon($fmt->toJSON($def));
-    $got = placeOfProblem($displaysApi->displayProblem($def, $c['fields'], $c['declaration'] ?? null));
-    $check(canon($got) === canon($c['problem'] ?? null), 'problem', $got, $c['problem'] ?? null);
+    $found = $displaysApi->displayProblem($def, $c['fields'], $c['declaration'] ?? null);
+    $got = placeOfProblem($found);
+    $wanted = isset($c['problem']) ? ['code' => $c['problem']['code'], 'line' => $c['problem']['line'], 'column' => $c['problem']['column']] : null;
+    $check(canon($got) === canon($wanted), 'problem', $got, $wanted);
+    // Its words too, where the case gives them (the same in JS and PHP).
+    if (isset($c['problem']['message'])) {
+        $check(($found['message'] ?? null) === $c['problem']['message'], 'the problem\'s words', $found['message'] ?? null, $c['problem']['message']);
+    }
+    // A value {"text": […]} is that text, as a source's (for the limits); any other value as it is. So
+    // are the title, and "filled" when it is a list.
+    $valueOf = static fn (mixed $v): mixed => is_array($v) && array_key_exists('text', $v) ? textOf($v['text']) : $v;
     $level = $c['titleLevel'] ?? 2;
-    $title = $c['title'] ?? '';
-    // A value {"repeat": s, "times": n} is that string (for the limits); any other value as it is.
-    $item = array_map(static fn (mixed $v): mixed => is_array($v) && array_key_exists('repeat', $v) ? textOf([$v]) : $v, $c['item'] ?? []);
+    $title = $valueOf($c['title'] ?? '');
+    $item = array_map($valueOf, $c['item'] ?? []);
     if (isset($c['problem'])) {
         try {
             $displaysApi->fillDisplay($def, $c['fields'], $item, $c['declaration'] ?? [], $level, $title);
@@ -766,7 +774,9 @@ function runDisplaysCase(SourceFormat $fmt, Displays $displaysApi, Renderer $ren
     }
     $out = $displaysApi->fillDisplay($def, $c['fields'], $item, $c['declaration'], $level, $title);
     $filled = $fmt->serializeCanonical($out);
-    $check($filled === $c['filled'], 'filled', $filled, $c['filled']);
+    $want = textOf($c['filled']);
+    $short = static fn (string $s): string => mb_strlen($s, 'UTF-8') > 2000 ? mb_substr($s, 0, 2000, 'UTF-8') . '…' : $s;
+    $check($filled === $want, 'filled', $short($filled), $short($want));
     $html = $renderer->renderFragment($out);
     if (array_key_exists('html', $c)) {
         $check($html === $c['html'], 'html', $html, $c['html']);

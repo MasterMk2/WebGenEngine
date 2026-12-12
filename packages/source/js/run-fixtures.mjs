@@ -511,11 +511,17 @@ function runDisplaysCase(c) {
   }
   const def = fmt.parse(c.definition);
   const tree = canon(fmt.toJSON(def));
-  const got = placeOf(displaysApi.displayProblem(def, c.fields, c.declaration ?? null));
-  check(canon(got) === canon(c.problem ?? null), 'problem', got, c.problem ?? null);
-  const options = { titleLevel: c.titleLevel ?? 2, title: c.title ?? '' };
-  // A value {"repeat": s, "times": n} is that string (for the limits); any other value as it is.
-  const item = Object.fromEntries(Object.entries(c.item ?? {}).map(([k, v]) => [k, v !== null && typeof v === 'object' && !Array.isArray(v) && hasOwn(v, 'repeat') ? textOf([v]) : v]));
+  const found = displaysApi.displayProblem(def, c.fields, c.declaration ?? null);
+  const got = placeOf(found);
+  const wanted = c.problem ? { code: c.problem.code, line: c.problem.line, column: c.problem.column } : null;
+  check(canon(got) === canon(wanted), 'problem', got, wanted);
+  // Its words too, where the case gives them (the same in JS and PHP).
+  if (c.problem?.message !== undefined) check(found?.message === c.problem.message, 'the problem\'s words', found?.message, c.problem.message);
+  // A value {"text": […]} is that text, as a source's (for the limits); any other value as it is. So are
+  // the title, and "filled" when it is a list.
+  const valueOf = (v) => (v !== null && typeof v === 'object' && !Array.isArray(v) && hasOwn(v, 'text') ? textOf(v.text) : v);
+  const options = { titleLevel: c.titleLevel ?? 2, title: valueOf(c.title ?? '') };
+  const item = Object.fromEntries(Object.entries(c.item ?? {}).map(([k, v]) => [k, valueOf(v)]));
   if (c.problem) {
     try {
       displaysApi.fillDisplay(def, c.fields, item, c.declaration ?? {}, options);
@@ -528,7 +534,8 @@ function runDisplaysCase(c) {
   }
   const out = displaysApi.fillDisplay(def, c.fields, item, c.declaration, options);
   const filled = fmt.serializeCanonical(out);
-  check(filled === c.filled, 'filled', filled, c.filled);
+  const want = textOf(c.filled);
+  check(filled === want, 'filled', filled.length > 2000 ? `${filled.slice(0, 2000)}…` : filled, want.length > 2000 ? `${want.slice(0, 2000)}…` : want);
   const html = displaysRenderer.renderFragment(out);
   if (c.html !== undefined) check(html === c.html, 'html', html, c.html);
   check(!/<script|<img src=x|javascript:/i.test(html), 'no script nor a thing\'s markup in the HTML', html, null);

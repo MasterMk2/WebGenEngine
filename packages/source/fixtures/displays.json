@@ -119,13 +119,42 @@
     "filled": "<Stack>\n  <Heading level=\"3\">ひとこと</Heading>\n  <Heading level=\"4\">補足</Heading>\n  <Text>本文</Text>\n</Stack>\n"
   },
   {
+    "name": "displays: a value longer than the data keeps is as empty (so no thing makes the page too large to read back); one as long is kept",
+    "definition": "<Stack>\n  <Text slot=\"about\">紹介</Text>\n  <Text slot=\"name\">名前</Text>\n  <Text slot=\"long\">名前</Text>\n  <Button href=\"https://example.com/\" slot=\"site\">サイト</Button>\n</Stack>\n",
+    "fields": { "about": "about", "name": "name", "long": "long", "site": "url" },
+    "declaration": { "about": { "type": "longtext" }, "name": { "type": "text" }, "long": { "type": "text" }, "url": { "type": "url" } },
+    "item": { "about": { "text": [{ "repeat": "&", "times": 400001 }] }, "name": { "text": [{ "repeat": "あ", "times": 500 }] }, "long": { "text": [{ "repeat": "あ", "times": 501 }] }, "url": "https://a.example/" },
+    "title": { "text": [{ "repeat": "い", "times": 501 }] },
+    "titleLevel": 2,
+    "filled": ["<Stack>\n  <Text>", { "repeat": "あ", "times": 500 }, "</Text>\n  <Button href=\"https://a.example/\">サイト</Button>\n</Stack>\n"]
+  },
+  {
     "name": "displays: words the edit refuses (more line breaks than a page may have parts) are as an empty field, not an error",
-    "definition": "<Stack>\n  <Text slot=\"about\">紹介</Text>\n  <Text>いつも出る文</Text>\n</Stack>\n",
+    "definition": "<Stack>\n  <Text slot=\"a\">a</Text>\n  <Text slot=\"b\">b</Text>\n  <Text slot=\"c\">c</Text>\n  <Text slot=\"d\">d</Text>\n  <Text slot=\"e\">e</Text>\n</Stack>\n",
+    "fields": { "a": "a", "b": "b", "c": "c", "d": "d", "e": "e" },
+    "declaration": { "a": { "type": "longtext" }, "b": { "type": "longtext" }, "c": { "type": "longtext" }, "d": { "type": "longtext" }, "e": { "type": "longtext" } },
+    "item": { "a": { "text": ["a", { "repeat": "\n", "times": 4998 }, "a"] }, "b": { "text": ["b", { "repeat": "\n", "times": 4998 }, "b"] }, "c": { "text": ["c", { "repeat": "\n", "times": 4998 }, "c"] }, "d": { "text": ["d", { "repeat": "\n", "times": 4998 }, "d"] }, "e": { "text": ["e", { "repeat": "\n", "times": 4998 }, "e"] } },
+    "titleLevel": 2,
+    "filled": ["<Stack>\n  <Text>a", { "repeat": "<Br />", "times": 4998 }, "a</Text>\n  <Text>b", { "repeat": "<Br />", "times": 4998 }, "b</Text>\n  <Text>c", { "repeat": "<Br />", "times": 4998 }, "c</Text>\n  <Text>d", { "repeat": "<Br />", "times": 4998 }, "d</Text>\n</Stack>\n"]
+  },
+  {
+    "name": "displays: line breaks at the ends go with the spaces; a blank line within is two",
+    "definition": "<Text slot=\"about\">紹介</Text>\n",
     "fields": { "about": "about" },
     "declaration": { "about": { "type": "longtext" } },
-    "item": { "about": { "repeat": "a\n", "times": 20001 } },
+    "item": { "about": "\r\n\r\n x\r\n\r\ny \n\n" },
     "titleLevel": 2,
-    "filled": "<Stack>\n  <Text>いつも出る文</Text>\n</Stack>\n"
+    "filled": "<Text>x<Br /><Br />y</Text>\n"
+  },
+  {
+    "name": "displays: a site's path is an address as the data keeps it (made relative after); one from another scheme's form, in capitals or with a backslash, is none; a title's line breaks are spaces",
+    "definition": "<Stack>\n  <Button href=\"https://example.com/\" slot=\"a\">A</Button>\n  <Button href=\"https://example.com/\" slot=\"b\">B</Button>\n  <Button href=\"https://example.com/\" slot=\"c\">C</Button>\n  <Button href=\"https://example.com/\" slot=\"d\">D</Button>\n</Stack>\n",
+    "fields": { "a": "a", "b": "b", "c": "c", "d": "d" },
+    "declaration": { "a": { "type": "url" }, "b": { "type": "url" }, "c": { "type": "url" }, "d": { "type": "url" } },
+    "item": { "a": "/stalls/takoyaki?from=list#menu", "b": "//evil.example/x", "c": "HTTPS://a.example/", "d": "https://a.example/a\\b" },
+    "title": "合成\r\nの\r店\nです",
+    "titleLevel": 2,
+    "filled": "<Stack>\n  <Button href=\"/stalls/takoyaki?from=list#menu\">合成 の 店 です A</Button>\n</Stack>\n"
   },
   {
     "name": "displays: every part empty leaves nothing",
@@ -154,7 +183,7 @@
   { "name": "displays refused: the posts before and after", "definition": "<PostPager />\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
   { "name": "displays refused: a list's title", "definition": "<ListTitle />\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
   { "name": "displays refused: the list of posts", "definition": "<PostList />\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
-  { "name": "displays refused: Html", "definition": "<Stack>\n  <Html><img src=\"https://evil.example/x.png\" alt=\"\"></Html>\n</Stack>\n", "fields": {}, "problem": { "code": "display-part", "line": 2, "column": 3 } },
+  { "name": "displays refused: Html", "definition": "<Stack>\n  <Html><img src=\"https://evil.example/x.png\" alt=\"\"></Html>\n</Stack>\n", "fields": {}, "problem": { "code": "display-part", "line": 2, "column": 3, "message": "表示の形には「HTML」（Html）は置けません。置けるのは、グループ・グリッド・見出し・文章・ボタン・画像・区切り線・引用・リストと、文の中の飾りとリンクだけです" } },
   { "name": "displays refused: Embed (it loads another site)", "definition": "<Embed src=\"https://www.youtube-nocookie.com/embed/abcdefghijk\" title=\"動画\" />\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
   { "name": "displays refused: a list in a list", "definition": "<Stack>\n  <Collection type=\"stall\" />\n</Stack>\n", "fields": {}, "problem": { "code": "display-part", "line": 2, "column": 3 } },
   { "name": "displays refused: a part", "definition": "<Part name=\"staff-card\" />\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
@@ -165,19 +194,19 @@
   { "name": "displays refused: a table (not yet in a display)", "definition": "<Table>\n  <Row>\n    <Cell>x</Cell>\n  </Row>\n</Table>\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 1 } },
   { "name": "displays refused: a link to the blog in the words", "definition": "<Text>読む：<BlogLink>ブログ</BlogLink></Text>\n", "fields": {}, "problem": { "code": "display-part", "line": 1, "column": 10 } },
   { "name": "displays refused: a heading 1", "definition": "<Heading level=\"1\">大きい</Heading>\n", "fields": {}, "problem": { "code": "display-heading1", "line": 1, "column": 1 } },
-  { "name": "displays refused: a picture from another site", "definition": "<Stack>\n  <Image src=\"https://cdn.example/a.png\" alt=\"\" />\n</Stack>\n", "fields": {}, "problem": { "code": "display-image", "line": 2, "column": 3 } },
+  { "name": "displays refused: a picture from another site", "definition": "<Stack>\n  <Image src=\"https://cdn.example/a.png\" alt=\"\" />\n</Stack>\n", "fields": {}, "problem": { "code": "display-image", "line": 2, "column": 3, "message": "表示の形の画像は、プラグインの media/ の画像（../media/…）だけにしてください。外のアドレスの画像と、仮の画像（sample/…）は置けません" } },
   { "name": "displays refused: a stand-in picture that is no slot (it would be on every thing)", "definition": "<Image src=\"sample/photo.svg\" alt=\"\" />\n", "fields": {}, "problem": { "code": "display-image", "line": 1, "column": 1 } },
   { "name": "displays refused: a slot's picture from another site", "definition": "<Image src=\"https://cdn.example/a.png\" alt=\"\" slot=\"photo\" />\n", "fields": { "photo": "photo" }, "problem": { "code": "display-image", "line": 1, "column": 1 } },
   { "name": "displays refused: a picture from the site's root", "definition": "<Image src=\"/media/0123456789abcdef.jpg\" alt=\"\" />\n", "fields": {}, "problem": { "code": "display-image", "line": 1, "column": 1 } },
   { "name": "displays refused: nothing", "definition": "<!-- 空 -->\n", "fields": {}, "problem": { "code": "display-empty", "line": 1, "column": 1 } },
   { "name": "displays refused: a slot twice", "definition": "<Stack>\n  <Text slot=\"a\">x</Text>\n  <Text slot=\"a\">y</Text>\n</Stack>\n", "fields": { "a": "a" }, "problem": { "code": "display-slot-twice", "line": 3, "column": 3 } },
-  { "name": "displays refused: a slot with no field", "definition": "<Stack>\n  <Text slot=\"a\">x</Text>\n  <Text slot=\"b\">y</Text>\n</Stack>\n", "fields": { "a": "a" }, "problem": { "code": "display-fields", "line": 3, "column": 3 } },
+  { "name": "displays refused: a slot with no field", "definition": "<Stack>\n  <Text slot=\"a\">x</Text>\n  <Text slot=\"b\">y</Text>\n</Stack>\n", "fields": { "a": "a" }, "problem": { "code": "display-fields", "line": 3, "column": 3, "message": "差し込み口「b」に当てる項目が fields にありません" } },
   { "name": "displays refused: a field for no slot", "definition": "<Text slot=\"a\">x</Text>\n", "fields": { "a": "a", "b": "b" }, "problem": { "code": "display-fields", "line": 1, "column": 1 } },
   { "name": "displays refused: fields that are not names", "definition": "<Text slot=\"a\">x</Text>\n", "fields": { "a": "" }, "problem": { "code": "display-fields", "line": 1, "column": 1 } },
   { "name": "displays refused: a field the type does not have", "definition": "<Text slot=\"a\">x</Text>\n", "fields": { "a": "nope" }, "declaration": { "name": { "type": "text" } }, "problem": { "code": "display-field-missing", "line": 1, "column": 1 } },
   { "name": "displays refused: words for a picture", "definition": "<Image src=\"sample/photo.svg\" alt=\"\" slot=\"photo\" />\n", "fields": { "photo": "name" }, "declaration": { "name": { "type": "text" } }, "problem": { "code": "display-field-kind", "line": 1, "column": 1 } },
   { "name": "displays refused: a picture for a button", "definition": "<Button href=\"https://example.com/\" slot=\"site\">サイト</Button>\n", "fields": { "site": "photo" }, "declaration": { "photo": { "type": "image" } }, "problem": { "code": "display-field-kind", "line": 1, "column": 1 } },
-  { "name": "displays refused: an address for a heading", "definition": "<Heading level=\"3\" slot=\"name\">名前</Heading>\n", "fields": { "name": "url" }, "declaration": { "url": { "type": "url" } }, "problem": { "code": "display-field-kind", "line": 1, "column": 1 } },
+  { "name": "displays refused: an address for a heading", "definition": "<Heading level=\"3\" slot=\"name\">名前</Heading>\n", "fields": { "name": "url" }, "declaration": { "url": { "type": "url" } }, "problem": { "code": "display-field-kind", "line": 1, "column": 1, "message": "差し込み口「name」（Heading）には、項目「url」（入力形式 url）を当てられません。見出しと文章には入力形式が text・choice・int・longtext の項目、画像には image、ボタンには url の項目を当ててください" } },
   { "name": "displays refused: a link to another thing (ref, not in v1)", "definition": "<Text slot=\"a\">x</Text>\n", "fields": { "a": "place" }, "declaration": { "place": { "type": "ref", "to": "room" } }, "problem": { "code": "display-field-kind", "line": 1, "column": 1 } },
   { "name": "displays refused: more than 50 parts", "definition": "<Stack>\n  <Text>1</Text>\n  <Text>2</Text>\n  <Text>3</Text>\n  <Text>4</Text>\n  <Text>5</Text>\n  <Text>6</Text>\n  <Text>7</Text>\n  <Text>8</Text>\n  <Text>9</Text>\n  <Text>10</Text>\n  <Text>11</Text>\n  <Text>12</Text>\n  <Text>13</Text>\n  <Text>14</Text>\n  <Text>15</Text>\n  <Text>16</Text>\n  <Text>17</Text>\n  <Text>18</Text>\n  <Text>19</Text>\n  <Text>20</Text>\n  <Text>21</Text>\n  <Text>22</Text>\n  <Text>23</Text>\n  <Text>24</Text>\n  <Text>25</Text>\n  <Text>26</Text>\n  <Text>27</Text>\n  <Text>28</Text>\n  <Text>29</Text>\n  <Text>30</Text>\n  <Text>31</Text>\n  <Text>32</Text>\n  <Text>33</Text>\n  <Text>34</Text>\n  <Text>35</Text>\n  <Text>36</Text>\n  <Text>37</Text>\n  <Text>38</Text>\n  <Text>39</Text>\n  <Text>40</Text>\n  <Text>41</Text>\n  <Text>42</Text>\n  <Text>43</Text>\n  <Text>44</Text>\n  <Text>45</Text>\n  <Text>46</Text>\n  <Text>47</Text>\n  <Text>48</Text>\n  <Text>49</Text>\n  <Text>50</Text>\n</Stack>\n", "fields": {}, "problem": { "code": "display-too-large", "line": 1, "column": 1 } }
 ]

@@ -38,20 +38,29 @@ export const DISPLAY_PARTS = 50;
 const MEDIA = /^\.\.\/media\/[0-9a-f]{16}\.(?:jpg|png|gif|webp)$/;
 // A stand-in picture (patterns.md §4), only where a thing's picture replaces it.
 const SAMPLE = /^sample\/[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/;
-// An address a thing's url field may give a button: http(s), with no ASCII space, control character,
-// quote nor angle bracket (named byte by byte, so that JS and PHP read it alike: \s is not the same in both).
-const ADDRESS = /^https?:\/\/[^\x00-\x20\x7f"<>]+$/i;
+// An address a thing's url field may give a button, as the data takes one (server/Data.php validValue):
+// http(s), or a path of the site from its root (made relative to the page after filling, as a card's),
+// with no ASCII space, control character, quote, angle bracket nor backslash (named byte by byte, so
+// that JS and PHP read it alike: \s is not the same in both).
+// eslint-disable-next-line no-control-regex
+const ADDRESS = /^(?:https?:\/\/[^\x00-\x20\x7f"<>\\]+|\/(?!\/)[^\x00-\x20\x7f"<>\\]*)$/;
+// The longest value the data keeps of each kind, in characters (data.md; server/Data.php): a longer one
+// is as empty. So a thing's words never make the page larger than the format allows: at most 50 slots
+// of 5,000 characters, each at most 5 bytes written (&amp;), is well under its 2,000,000 bytes.
+const LONGEST = { text: 500, choice: 500, longtext: 5000, url: 2000 };
+const LONGEST_TITLE = 500;
 // What a thing's words may not keep: the control characters but tab, line feed and carriage return.
 // eslint-disable-next-line no-control-regex
 const CONTROLS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
 // A lone surrogate: words that are not text (PHP cannot have them; it gives no words for bytes not UTF-8).
 const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+// The parts refused, by the names the editor gives them (editor.mjs NAMES; wording.md).
 const WORDS = {
-  Section: 'セクション', Embed: '埋め込み', Html: 'HTML', Collection: 'データの一覧', Part: '共通パーツ', Fill: '共通パーツの差し込み', Form: 'フォーム', Field: 'フォームの欄', Submit: '送信ボタン',
-  Details: '折りたたみ', Table: '表', Row: '表の行', HeaderCell: '表の見出し', Cell: '表のセル', Nav: 'メニュー', NavLink: 'メニューのリンク', LangSwitch: '言語の切り替え',
-  BlogLink: 'ブログへのリンク', SkipLink: '本文へのリンク', Aside: '横の欄', RecentPosts: '最近の記事', TermList: 'カテゴリー・タグの一覧',
-  Content: '本文', PostTitle: '記事のタイトル', PostDate: '日付', PostTerms: 'カテゴリー・タグ', PostPager: '前後の記事', ListTitle: '一覧の見出し', PostList: '記事一覧',
+  Section: 'セクション', Embed: '埋め込み（地図・動画）', Html: 'HTML', Collection: 'データ一覧', Part: '共通パーツ', Fill: '差し込み口', Form: 'お問い合わせフォーム', Field: '欄', Submit: '送信ボタン',
+  Details: '折りたたみ', Table: '表', Row: '行', HeaderCell: '見出しセル', Cell: 'セル', Nav: 'メニュー', NavLink: 'メニューの項目', LangSwitch: '言語切り替え',
+  BlogLink: 'ブログへのリンク', SkipLink: '「本文へ移動」リンク', Aside: 'サイドバー', RecentPosts: '最近の記事', TermList: 'カテゴリー・タグの一覧',
+  Content: '本文', PostTitle: '記事のタイトル', PostDate: '日付', PostTerms: '記事のカテゴリー・タグ', PostPager: '前後の記事', ListTitle: '一覧の見出し', PostList: '記事の一覧',
 };
 
 // Where a node starts in the source its document was read from, counted as the parser counts
@@ -87,6 +96,16 @@ function copyOf(node) {
 
 // Spaces at the ends, ASCII's only (as PHP's trim with these: String.prototype.trim would take more).
 const trimmed = (s) => s.replace(/^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g, '');
+// Characters, as PHP's mb_strlen counts them (code points).
+function characters(s) {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) i++;
+    n++;
+  }
+  return n;
+}
 
 // A value of a thing as words: a string without its control characters (one that is not text: none),
 // a whole number within ±(2^53 − 1) in figures (1.0, 1e3 and -0 are whole: "1", "1000", "0"; PHP reads
@@ -132,7 +151,7 @@ export function createDisplays(schema) {
         if (n.type === 'text' || n.type === 'comment') continue;
         parts++;
         if (!ALLOWED.has(n.type)) {
-          found = problem(def, n, 'display-part', `表示の形には「${WORDS[n.type] ?? n.type}」（${n.type}）は置けません。置けるのは、枠（Stack・Grid）、見出し・文章・ボタン・画像・区切り線・引用・リスト、文の中の飾りとリンクだけです`);
+          found = problem(def, n, 'display-part', `表示の形には「${WORDS[n.type] ?? n.type}」（${n.type}）は置けません。置けるのは、グループ・グリッド・見出し・文章・ボタン・画像・区切り線・引用・リストと、文の中の飾りとリンクだけです`);
           return;
         }
         if (n.type === 'Heading' && n.props.level === '1') {
@@ -164,9 +183,9 @@ export function createDisplays(schema) {
     if (parts > DISPLAY_PARTS) return problem(def, null, 'display-too-large', `表示の形の部品が多すぎます。${DISPLAY_PARTS} 個までにしてください（件の数だけ繰り返して書くため）`);
     // (An empty list is no pair, as an empty object: PHP reads [] and {} alike.)
     const given = Array.isArray(fields) ? (fields.length === 0 ? [] : null) : fields !== null && typeof fields === 'object' ? Object.keys(fields) : null;
-    if (given === null || given.some((k) => typeof fields[k] !== 'string' || fields[k] === '')) return problem(def, null, 'display-fields', 'fields は、差し込み口の名前 → 欄の名前の組で書いてください');
+    if (given === null || given.some((k) => typeof fields[k] !== 'string' || fields[k] === '')) return problem(def, null, 'display-fields', 'fields は、差し込み口の名前と項目の名前の組で書いてください');
     for (const s of slots) {
-      if (!given.includes(s.name)) return problem(def, s.node, 'display-fields', `差し込み口「${s.name}」に当てる欄が fields にありません`);
+      if (!given.includes(s.name)) return problem(def, s.node, 'display-fields', `差し込み口「${s.name}」に当てる項目が fields にありません`);
     }
     for (const k of given) {
       if (!slots.some((s) => s.name === k)) return problem(def, null, 'display-fields', `fields の「${k}」は、定義に無い差し込み口です`);
@@ -175,9 +194,9 @@ export function createDisplays(schema) {
     for (const s of slots) {
       const field = fields[s.name];
       const decl = hasOwn(declaration, field) ? declaration[field] : null;
-      if (decl === null || typeof decl !== 'object') return problem(def, s.node, 'display-field-missing', `差し込み口「${s.name}」に当てる欄「${field}」が、データの種類にありません`);
+      if (decl === null || typeof decl !== 'object') return problem(def, s.node, 'display-field-missing', `差し込み口「${s.name}」に当てる項目「${field}」が、データの種類にありません`);
       if (!(TAKES[s.node.type] ?? []).includes(decl.type)) {
-        return problem(def, s.node, 'display-field-kind', `差し込み口「${s.name}」（${s.node.type}）には、欄「${field}」（${decl.type}）を当てられません。見出しと文章には文字・選択肢・数・長い文字、画像には画像、ボタンにはアドレスの欄を当ててください`);
+        return problem(def, s.node, 'display-field-kind', `差し込み口「${s.name}」（${s.node.type}）には、項目「${field}」（入力形式 ${typeof decl.type === 'string' ? decl.type : '?'}）を当てられません。見出しと文章には入力形式が text・choice・int・longtext の項目、画像には image、ボタンには url の項目を当ててください`);
       }
     }
     return null;
@@ -189,10 +208,11 @@ export function createDisplays(schema) {
    * it), the headings left moved so that the highest is at `titleLevel` (the level of the things'
    * titles in the list: 2–6) and the others as far, at most 6, and no slot attribute left. A button's
    * words are the thing's `title` and its own, as a card's are (data.md §4.1). A picture takes only an
-   * uploaded one (../media/…, as the thing keeps it: made relative to the page after) and an address
-   * only http(s); anything else, and a value the edit refuses, is as an empty field: a thing's value
-   * never throws. Throws DisplayError when the definition breaks the rules (displayProblem with the
-   * declaration).
+   * uploaded one and a button only an address the data takes (../media/… and /… as the thing keeps
+   * them: made relative to the page after); a value the data would not keep (longer than it allows, a
+   * picture or an address of another form) and one the edit refuses are as an empty field: a thing's
+   * value never throws. Throws DisplayError when the definition breaks the rules (displayProblem with
+   * the declaration).
    */
   function fillDisplay(def, fields, item, declaration, { titleLevel = 2, title = '' } = {}) {
     const bad = displayProblem(def, fields, declaration);
@@ -207,11 +227,15 @@ export function createDisplays(schema) {
     });
     find(scratch.children, []);
     const at = (path) => path.reduce((n, i) => n.children[i], scratch);
-    const name = trimmed(wordsOf(title));
+    // (Its line breaks are spaces, each: the title is one line of a button.)
+    const titleWords = trimmed(wordsOf(title)).replace(/\r\n|\r|\n/g, ' ');
+    const name = characters(titleWords) > LONGEST_TITLE ? '' : titleWords;
     const gone = [];
     for (const s of slots) {
-      const value = item !== null && typeof item === 'object' && hasOwn(item, fields[s.name]) ? item[fields[s.name]] : null;
-      const words = wordsOf(value);
+      const field = fields[s.name];
+      const value = item !== null && typeof item === 'object' && hasOwn(item, field) ? item[field] : null;
+      const all = wordsOf(value);
+      const words = characters(all) > (LONGEST[declaration[field].type] ?? Infinity) ? '' : all;
       // A value the edit refuses (as it would from the editor) is as an empty field: one thing's value
       // never stops the list being written (§5).
       try {
@@ -231,7 +255,8 @@ export function createDisplays(schema) {
             if (name !== '') fmt.edit.setInline(scratch, s.path, [{ type: 'text', value: `${name} ` }, ...own]);
           }
         } else if (trimmed(words) === '') gone.push(s.path);
-        else fmt.edit.setInline(scratch, s.path, inlineOf(words));
+        // (Line breaks at the ends are taken off with the spaces: none begins or ends a paragraph.)
+        else fmt.edit.setInline(scratch, s.path, inlineOf(trimmed(words)));
       } catch (e) {
         if (!(e instanceof EditError)) throw e;
         gone.push(s.path);

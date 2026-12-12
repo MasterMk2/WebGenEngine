@@ -50,21 +50,31 @@ final class Displays
     /** A stand-in picture (patterns.md §4), only where a thing's picture replaces it. */
     private const SAMPLE = '#^sample/[A-Za-z0-9_-][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$#D';
     /**
-     * An address a thing's url field may give a button: http(s), with no ASCII space, control character,
-     * quote nor angle bracket (named byte by byte, so that JS and PHP read it alike).
+     * An address a thing's url field may give a button, as the data takes one (server/Data.php
+     * validValue): http(s), or a path of the site from its root (made relative to the page after
+     * filling, as a card's), with no ASCII space, control character, quote, angle bracket nor
+     * backslash (named byte by byte, so that JS and PHP read it alike).
      */
-    private const ADDRESS = '#^https?://[^\x00-\x20\x7f"<>]+$#Di';
+    private const ADDRESS = '#^(?:https?://[^\x00-\x20\x7f"<>\\\\]+|/(?!/)[^\x00-\x20\x7f"<>\\\\]*)$#D';
+    /**
+     * The longest value the data keeps of each kind, in characters (data.md; server/Data.php): a longer
+     * one is as empty. So a thing's words never make the page larger than the format allows: at most 50
+     * slots of 5,000 characters, each at most 5 bytes written (&amp;), is well under its 2,000,000 bytes.
+     */
+    private const LONGEST = ['text' => 500, 'choice' => 500, 'longtext' => 5000, 'url' => 2000];
+    private const LONGEST_TITLE = 500;
     /** What a thing's words may not keep: the control characters but tab, line feed and carriage return. */
     private const CONTROLS = '/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/';
     /** The largest whole number a thing's figures are written for (as JS's Number.isSafeInteger). */
     private const SAFE = 9007199254740991;
     /** Spaces at the ends, ASCII's only (as the JS trims them). */
     private const SPACES = " \t\n\r\f\v";
+    /** The parts refused, by the names the editor gives them (editor.mjs NAMES; wording.md). */
     private const WORDS = [
-        'Section' => 'セクション', 'Embed' => '埋め込み', 'Html' => 'HTML', 'Collection' => 'データの一覧', 'Part' => '共通パーツ', 'Fill' => '共通パーツの差し込み', 'Form' => 'フォーム', 'Field' => 'フォームの欄', 'Submit' => '送信ボタン',
-        'Details' => '折りたたみ', 'Table' => '表', 'Row' => '表の行', 'HeaderCell' => '表の見出し', 'Cell' => '表のセル', 'Nav' => 'メニュー', 'NavLink' => 'メニューのリンク', 'LangSwitch' => '言語の切り替え',
-        'BlogLink' => 'ブログへのリンク', 'SkipLink' => '本文へのリンク', 'Aside' => '横の欄', 'RecentPosts' => '最近の記事', 'TermList' => 'カテゴリー・タグの一覧',
-        'Content' => '本文', 'PostTitle' => '記事のタイトル', 'PostDate' => '日付', 'PostTerms' => 'カテゴリー・タグ', 'PostPager' => '前後の記事', 'ListTitle' => '一覧の見出し', 'PostList' => '記事一覧',
+        'Section' => 'セクション', 'Embed' => '埋め込み（地図・動画）', 'Html' => 'HTML', 'Collection' => 'データ一覧', 'Part' => '共通パーツ', 'Fill' => '差し込み口', 'Form' => 'お問い合わせフォーム', 'Field' => '欄', 'Submit' => '送信ボタン',
+        'Details' => '折りたたみ', 'Table' => '表', 'Row' => '行', 'HeaderCell' => '見出しセル', 'Cell' => 'セル', 'Nav' => 'メニュー', 'NavLink' => 'メニューの項目', 'LangSwitch' => '言語切り替え',
+        'BlogLink' => 'ブログへのリンク', 'SkipLink' => '「本文へ移動」リンク', 'Aside' => 'サイドバー', 'RecentPosts' => '最近の記事', 'TermList' => 'カテゴリー・タグの一覧',
+        'Content' => '本文', 'PostTitle' => '記事のタイトル', 'PostDate' => '日付', 'PostTerms' => '記事のカテゴリー・タグ', 'PostPager' => '前後の記事', 'ListTitle' => '一覧の見出し', 'PostList' => '記事の一覧',
     ];
 
     public function __construct(private readonly SourceFormat $format)
@@ -202,11 +212,11 @@ final class Displays
             $named = $named && is_string($fields[$k]) && $fields[$k] !== '';
         }
         if (!$named) {
-            return self::problem($def, null, 'display-fields', 'fields は、差し込み口の名前 → 欄の名前の組で書いてください');
+            return self::problem($def, null, 'display-fields', 'fields は、差し込み口の名前と項目の名前の組で書いてください');
         }
         foreach ($run->slots as $s) {
             if (!in_array($s['name'], $given, true)) {
-                return self::problem($def, $s['node'], 'display-fields', "差し込み口「{$s['name']}」に当てる欄が fields にありません");
+                return self::problem($def, $s['node'], 'display-fields', "差し込み口「{$s['name']}」に当てる項目が fields にありません");
             }
         }
         $slotNames = array_column($run->slots, 'name');
@@ -222,11 +232,11 @@ final class Displays
             $field = $fields[$s['name']];
             $decl = array_key_exists($field, $declaration) ? $declaration[$field] : null;
             if (!is_array($decl)) {
-                return self::problem($def, $s['node'], 'display-field-missing', "差し込み口「{$s['name']}」に当てる欄「{$field}」が、データの種類にありません");
+                return self::problem($def, $s['node'], 'display-field-missing', "差し込み口「{$s['name']}」に当てる項目「{$field}」が、データの種類にありません");
             }
             if (!in_array($decl['type'] ?? null, self::TAKES[$s['node']->type] ?? [], true)) {
                 $kind = is_string($decl['type'] ?? null) ? $decl['type'] : '?';
-                return self::problem($def, $s['node'], 'display-field-kind', "差し込み口「{$s['name']}」（{$s['node']->type}）には、欄「{$field}」（{$kind}）を当てられません。見出しと文章には文字・選択肢・数・長い文字、画像には画像、ボタンにはアドレスの欄を当ててください");
+                return self::problem($def, $s['node'], 'display-field-kind', "差し込み口「{$s['name']}」（{$s['node']->type}）には、項目「{$field}」（入力形式 {$kind}）を当てられません。見出しと文章には入力形式が text・choice・int・longtext の項目、画像には image、ボタンには url の項目を当ててください");
             }
         }
         return null;
@@ -244,7 +254,7 @@ final class Displays
             }
             $run->parts++;
             if (!in_array($n->type, self::ALLOWED, true)) {
-                $run->found = self::problem($def, $n, 'display-part', '表示の形には「' . (self::WORDS[$n->type] ?? $n->type) . "」（{$n->type}）は置けません。置けるのは、枠（Stack・Grid）、見出し・文章・ボタン・画像・区切り線・引用・リスト、文の中の飾りとリンクだけです");
+                $run->found = self::problem($def, $n, 'display-part', '表示の形には「' . (self::WORDS[$n->type] ?? $n->type) . "」（{$n->type}）は置けません。置けるのは、グループ・グリッド・見出し・文章・ボタン・画像・区切り線・引用・リストと、文の中の飾りとリンクだけです");
                 return;
             }
             if ($n->type === 'Heading' && ($n->props['level'] ?? null) === '1') {
@@ -280,10 +290,11 @@ final class Displays
      * it), the headings left moved so that the highest is at $titleLevel (the level of the things'
      * titles in the list: 2–6) and the others as far, at most 6, and no slot attribute left. A button's
      * words are the thing's $title and its own, as a card's are (data.md §4.1). A picture takes only an
-     * uploaded one (../media/…, as the thing keeps it: made relative to the page after) and an address
-     * only http(s); anything else, and a value the edit refuses, is as an empty field: a thing's value
-     * never throws. Throws DisplayError when the definition breaks the rules (displayProblem with the
-     * declaration).
+     * uploaded one and a button only an address the data takes (../media/… and /… as the thing keeps
+     * them: made relative to the page after); a value the data would not keep (longer than it allows,
+     * a picture or an address of another form) and one the edit refuses are as an empty field: a
+     * thing's value never throws. Throws DisplayError when the definition breaks the rules
+     * (displayProblem with the declaration).
      */
     public function fillDisplay(Document $def, mixed $fields, array $item, array $declaration, int $titleLevel = 2, string $title = ''): Document
     {
@@ -306,11 +317,15 @@ final class Displays
             }
             return $n;
         };
-        $name = trim(self::wordsOf($title), self::SPACES);
+        // (Its line breaks are spaces, each: the title is one line of a button.)
+        $titleWords = (string) preg_replace('/\r\n|\r|\n/', ' ', trim(self::wordsOf($title), self::SPACES));
+        $name = mb_strlen($titleWords, 'UTF-8') > self::LONGEST_TITLE ? '' : $titleWords;
         $gone = [];
         foreach ($slots as $s) {
             $field = $fields[$s['name']];
-            $words = self::wordsOf(array_key_exists($field, $item) ? $item[$field] : null);
+            $all = self::wordsOf(array_key_exists($field, $item) ? $item[$field] : null);
+            $longest = self::LONGEST[$declaration[$field]['type']] ?? null;
+            $words = $longest !== null && mb_strlen($all, 'UTF-8') > $longest ? '' : $all;
             // A value the edit refuses (as it would from the editor) is as an empty field: one thing's
             // value never stops the list being written (§5).
             try {
@@ -340,7 +355,8 @@ final class Displays
                 } elseif (trim($words, self::SPACES) === '') {
                     $gone[] = $s['path'];
                 } else {
-                    $this->format->setInline($scratch, $s['path'], self::inlineOf($words));
+                    // (Line breaks at the ends are taken off with the spaces: none begins or ends a paragraph.)
+                    $this->format->setInline($scratch, $s['path'], self::inlineOf(trim($words, self::SPACES)));
                 }
             } catch (EditError) {
                 $gone[] = $s['path'];
