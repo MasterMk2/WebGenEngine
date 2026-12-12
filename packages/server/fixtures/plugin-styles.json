@@ -20,7 +20,7 @@
     { "css": "a{behavior:url(x.htc)}", "code": "function" },
     { "css": ":root{--x:url(x)}", "code": "function" },
     { "css": "@import \"x.css\";", "code": "at-rule" },
-    { "css": "@import \"https://e.example/x.css\";", "code": "string", "note": "refused before the @import: its string has / and :" },
+    { "css": "@import \"https://e.example/x.css\";", "code": "at-rule" },
     { "css": "@import url(x.css);", "code": "at-rule" },
     { "css": "@font-face{font-family:x;src:url(x.woff)}", "code": "at-rule" },
     { "css": "@namespace x \"y\";", "code": "at-rule" },
@@ -87,6 +87,8 @@
     { "css": ".wge-section{background:linear-gradient(90deg, #fff 0%, rgb(0 0 0 / 50%) 100%);transform:translateX(-50%) rotate(2deg)}", "out": ".wge-section{background:linear-gradient(90deg, #fff 0%, rgb(0 0 0 / 50%) 100%);transform:translateX(-50%) rotate(2deg)}" },
     { "css": "a{font-family:'Noto Sans JP', sans-serif}", "out": "a{font-family:'Noto Sans JP', sans-serif}" },
     { "css": "a{position:fixed;inset:0;z-index:9999}", "out": "a{position:fixed;inset:0;z-index:9999}", "note": "not refused: said in the right's words (§12.1)" },
+    { "css": "﻿a{color:red}", "out": "a{color:red}", "note": "a byte order mark at the start is let go" },
+    { "css": "a[href^=\"https://\"]::after{content:\" / \"}", "out": "a[href^=\"https://\"]::after{content:\" / \"}", "note": "a / alone in a string opens no comment" },
     { "css": "", "out": "" },
     { "css": "/* only a note */", "out": "" }
   ]

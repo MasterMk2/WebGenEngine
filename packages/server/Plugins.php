@@ -84,7 +84,7 @@ final class Plugins
         'escape' => 'バックスラッシュ（\\）は使えません',
         'character' => '使えない文字があります（<、制御文字、文字列の外の英数字と記号以外の文字など）',
         'comment' => '注釈（/* … */）が閉じていません',
-        'string' => '文字列は閉じてください。中には改行と、記号の { } ; ( ) / * < > @ \\ と引用符は書けません',
+        'string' => '文字列は閉じてください。中には改行と、記号の { } ; ( ) * < > @ \\ と引用符は書けません',
         'at-rule' => '@ で始まる規則は @media だけです（@import・@font-face などは使えません。@media の中に @media は書けません）',
         'function' => '使えない関数があります。使えるのは色・計算・グラデーション・グリッド・変形・フィルターなどの関数だけです（url など、ほかの場所から読み込むものは使えません）',
         'parenthesis' => 'かっこは関数の中だけに書き、閉じてください',
@@ -1707,6 +1707,10 @@ final class Plugins
         if (strlen($css) > self::MAX_STYLE_BYTES) {
             return [null, ['size', '64 KB までにしてください', 1]];
         }
+        // A byte order mark at the start (an editor of Windows' may write one) is no character of the CSS.
+        if (str_starts_with($css, "\xEF\xBB\xBF")) {
+            $css = substr($css, 3);
+        }
         if (!mb_check_encoding($css, 'UTF-8')) {
             return [null, ['character', 'UTF-8 で書いてください', 1]];
         }
@@ -1753,16 +1757,19 @@ final class Plugins
                 continue;
             }
             if ($c === ' ' || $c === "\t" || $c === "\n" || $c === "\r") {
+                // A run of spaces is one token (fewer tokens to look at).
+                $run = strspn($css, " \t\n\r", $i);
                 $tokens[] = ['ws', ' ', $line];
-                $line += $c === "\n" ? 1 : 0;
-                $i++;
+                $line += substr_count($css, "\n", $i, $run);
+                $i += $run;
                 continue;
             }
             if ($c === '"' || $c === "'") {
                 $end = strpos($css, $c, $i + 1);
                 $body = $end === false ? null : substr($css, $i + 1, $end - $i - 1);
-                // Plain characters only: nothing that would start a comment, a block or a function once written again.
-                if ($body === null || preg_match('/[\n\r"\'{};()\/*<>@\\\\]/', $body) !== 0) {
+                // Nothing that would start a comment ("*" never: a "/" alone opens none), a block or a
+                // function once written again, nor a line break, a quote or a backslash.
+                if ($body === null || preg_match('/[\n\r"\'{};()*<>@\\\\]/', $body) !== 0) {
                     $bad('string', $i);
                 }
                 $tokens[] = ['string', $c . $body . $c, $line];

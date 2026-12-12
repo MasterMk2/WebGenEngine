@@ -4405,6 +4405,97 @@ check((Plugins::checkStyles(str_repeat("a{color:red}\n", 501))[1][0] ?? null) ==
 check(Plugins::checkStyles(str_repeat("a{color:red}\n", 500))[0] !== null, '500 rules: taken');
 check((Plugins::checkStyles("a{color:red}\n\n/* x */\nb{background:url(x)}")[1][2] ?? null) === 4, 'what is refused says its line');
 check((Plugins::checkStyles("a{color:red}\xff")[1][0] ?? null) === 'character', 'not UTF-8: refused');
+// Another eye than the cases written by hand (the review of the checker): random mixes of what is
+// awkward, seeded; each taken is the same when checked again, opens no comment, and has no "(" but a
+// function's of the lists or one inside a function.
+$psPieces = ['a', 'b', '.wge-button', '#x', ' ', "\n", '{', '}', ';', ':', ',', '(', ')', '[', ']', '"', "'", '/', '*', '/*', '*/', '@import', '@media', 'url(', 'url', 'calc(', 'var(', '--x', 'color', 'red', '1', '1px', '1url(', '-url(', '.url(', 'image-set(', 'x"', '"x', '!important', '>', '+', '~', '&', '=', 'nth-child(', ':not(', 'rgb(', '%', 'e', '-', '\\', '<'];
+mt_srand(20261212);
+$psTaken = 0;
+$psBad = [];
+$psOuts = [];
+$psAllowed = static function (string $out): bool {
+    // Every "(" is a function's of STYLE_FUNCTIONS or STYLE_PSEUDO, or stands inside one (strings hold none).
+    $depth = 0;
+    $n = strlen($out);
+    for ($i = 0; $i < $n; $i++) {
+        $c = $out[$i];
+        if ($c === '"' || $c === "'") {
+            $i = (int) strpos($out, $c, $i + 1);
+            continue;
+        }
+        if ($c === ')') {
+            $depth--;
+            continue;
+        }
+        if ($c !== '(') {
+            continue;
+        }
+        // An @media's condition: its brackets are no function's, up to its "{".
+        $media = strrpos(substr($out, 0, $i), '@media ');
+        if ($media !== false && !str_contains(substr($out, $media, $i - $media), '{')) {
+            continue;
+        }
+        preg_match('/(-?-?[a-zA-Z_][a-zA-Z0-9_-]*)$/', substr($out, 0, $i), $m);
+        $name = strtolower($m[1] ?? '');
+        $ok = $name !== '' ? in_array($name, ['rgb', 'rgba', 'hsl', 'hsla', 'hwb', 'lab', 'lch', 'oklab', 'oklch', 'color-mix', 'calc', 'min', 'max', 'clamp', 'var', 'linear-gradient', 'radial-gradient', 'conic-gradient', 'repeating-linear-gradient', 'repeating-radial-gradient', 'repeating-conic-gradient', 'repeat', 'minmax', 'fit-content', 'translate', 'translatex', 'translatey', 'rotate', 'scale', 'scalex', 'scaley', 'skew', 'skewx', 'skewy', 'matrix', 'cubic-bezier', 'steps', 'blur', 'brightness', 'contrast', 'drop-shadow', 'grayscale', 'hue-rotate', 'invert', 'opacity', 'saturate', 'sepia', 'counter', 'counters', 'not', 'is', 'where', 'has', 'nth-child', 'nth-last-child', 'nth-of-type', 'nth-last-of-type', 'lang', 'dir'], true) : $depth > 0;
+        if (!$ok) {
+            return false;
+        }
+        $depth++;
+    }
+    return true;
+};
+// Half free mixes, half rules with awkward pieces put in (so that many are taken).
+$psSelectors = ['a', '.wge-button', 'h1 > a', 'a:hover', 'li:nth-child(2n+1)', 'a[href^="x"]', ':root', 'a::after', 'a, b'];
+$psValues = ['red', '1px', 'calc(1px + 2px)', 'var(--x, red)', '"x"', "'y'", '#fff', '1/2', 'rgb(0 0 0 / 50%)', '0 auto', 'url', '-1', '+2', '.5em'];
+$psPiece = static fn (): string => $psPieces[mt_rand(0, count($psPieces) - 1)];
+for ($k = 0; $k < 20000; $k++) {
+    $css = '';
+    if ($k % 2 === 0) {
+        for ($j = 0, $len = mt_rand(1, 24); $j < $len; $j++) {
+            $css .= $psPiece();
+        }
+    } else {
+        for ($r = 0, $rules = mt_rand(1, 3); $r < $rules; $r++) {
+            $value = $psValues[mt_rand(0, count($psValues) - 1)];
+            for ($j = 0, $len = mt_rand(0, 3); $j < $len; $j++) {
+                $value .= (mt_rand(0, 1) === 1 ? ' ' : '') . (mt_rand(0, 2) === 0 ? $psPiece() : $psValues[mt_rand(0, count($psValues) - 1)]);
+            }
+            $rule = $psSelectors[mt_rand(0, count($psSelectors) - 1)] . '{' . (mt_rand(0, 1) === 1 ? '--x' : 'color') . ':' . $value . '}';
+            $css .= mt_rand(0, 4) === 0 ? '@media (min-width:600px){' . $rule . '}' : $rule;
+        }
+    }
+    [$out] = Plugins::checkStyles($css);
+    if ($out === null) {
+        continue;
+    }
+    $psTaken++;
+    [$again] = Plugins::checkStyles($out);
+    if ($again !== $out || str_contains($out, '/*') || str_contains($out, '*/') || stripos($out, 'url(') !== false || !$psAllowed($out)) {
+        $psBad[] = [$css, $out, $again];
+    }
+    if ($out !== '' && count($psOuts) < 500) {
+        $psOuts[] = $out;
+    }
+}
+check($psBad === [] && $psTaken > 100, "random mixes (seed 20261212, 20000 tried, {$psTaken} taken): each taken is the same again, opens no comment, calls no function not listed: " . json_encode(array_slice($psBad, 0, 3), JSON_UNESCAPED_UNICODE));
+// What was taken, for a browser to read (the screen's check: no request out, no url( in its rules).
+if (getenv('WGE_STYLES_OUT') !== false && getenv('WGE_STYLES_OUT') !== '') {
+    file_put_contents((string) getenv('WGE_STYLES_OUT'), json_encode(array_merge(array_column($psCases['accepted'], 'out'), $psOuts), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+}
+// How long checking takes (§12.3): a plain file of about 20 KB, and the worst of 64 KB.
+$psPlain = str_repeat(".wge-button:hover, .wge-card > .wge-heading { color: var(--wge-color-accent, #b5542b); padding: calc(1rem + 2px) 0; }\n", 160);
+$psWorst = str_repeat('a{margin:1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1}', 400);
+$psWorst = substr($psWorst, 0, Plugins::MAX_STYLE_BYTES - 200);
+$psWorst = substr($psWorst, 0, (int) strrpos($psWorst, '}') + 1);
+$t0 = hrtime(true);
+[$psOutPlain] = Plugins::checkStyles($psPlain);
+$psMsPlain = (hrtime(true) - $t0) / 1e6;
+$t0 = hrtime(true);
+[$psOutWorst] = Plugins::checkStyles($psWorst);
+$psMsWorst = (hrtime(true) - $t0) / 1e6;
+check($psOutPlain !== null && $psOutWorst !== null, 'the measured ones are taken');
+echo sprintf("  styles checked: %d bytes in %.1f ms, %d bytes (the worst) in %.1f ms\n", strlen($psPlain), $psMsPlain, strlen($psWorst), $psMsWorst);
 
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";
