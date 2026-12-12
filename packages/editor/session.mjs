@@ -151,7 +151,7 @@ export function showAccount(a, { beforeSignOut } = {}) {
   // The way to the security status, with a mark while something needs doing (security-status.md §2).
   if (a.can.includes('admin')) import('./security-ui.mjs').then((m) => m.securityMark()).catch(() => {});
   // Back from confirming who one is at another provider (#reauth=…, external-login.md §7): said here.
-  if (location.hash.startsWith('#reauth=')) import('./external.mjs').then((m) => m.showReauthResult()).catch(() => {});
+  if ((globalThis.location?.hash ?? '').startsWith('#reauth=')) import('./external.mjs').then((m) => m.showReauthResult()).catch(() => {});
 }
 
 /** The account signed in, or null. */
