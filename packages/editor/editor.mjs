@@ -440,7 +440,8 @@ function render() {
       return '';
     }
   };
-  const part = (tag, cls, doc, label) => (doc ? `<${tag} class="${cls}" data-wge-part="${label}">\n${around(doc)}</${tag}>` : '');
+  // The part's name goes into an attribute: escaped, whatever its words (admin-english.md §3.1).
+  const part = (tag, cls, doc, label) => (doc ? `<${tag} class="${cls}" data-wge-part="${escapeHtml(label)}">\n${around(doc)}</${tag}>` : '');
   // A page in another language is previewed in it, with that language's parts, or the main ones
   // until its own are published (i18n.md §5).
   const list = siteMode ? 'ページ' : '記事';
@@ -455,7 +456,6 @@ function render() {
     `<style>${renderer.stylesheet({ forms: true, layout: true })}${PREVIEW_CSS}</style></head><body>`,
     part('header', 'wge-site-header', siteParts.header, `ヘッダー（${shared(siteParts.headerLang)}）`),
     ...mainHtml(),
-    part('footer', 'wge-site-footer', siteParts.footer, `フッター（${shared(siteParts.footerLang)}）`),
     part('footer', 'wge-site-footer', siteParts.footer, `フッター（${shared(siteParts.footerLang)}）`),
     '</body></html>',
   ].join('\n');
@@ -3282,7 +3282,11 @@ function renderProps() {
 
 // ------------------------------------------------------------ source pane
 
-const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+// Text put into HTML, in an element or an attribute's quotes (the preview's parts' names: admin-english.md
+// §3.1). A declaration, so that render() above may use it whenever it runs.
+function escapeHtml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
 
 // Marks the selected block in a layer behind the textarea, since a textarea
 // cannot show a selection while it has no focus.
