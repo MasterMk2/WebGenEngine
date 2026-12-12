@@ -269,7 +269,9 @@ final class SiteAdmin
         $forms = $origins !== null && $base !== null && $siteUrl !== null
             ? new Forms($db, $format, $renderer, $siteDir, $siteUrl, $origins[0] . $base, $origins, $langs, notices: $notices, analytics: $analytics, rules: $rules, tagManager: $tagManager,
                 // Their pages are titled with the site's name, as its pages are (rendering.md §5.2).
-                nameIn: $sitePages !== null ? $sitePages->nameIn(...) : static fn (): string => $blogTitle)
+                nameIn: $sitePages !== null ? $sitePages->nameIn(...) : static fn (): string => $blogTitle,
+                // The CSV of the messages is made in the data folder, never the system's temporary one (forms.md §7.2).
+                timeZone: $timeZone, dataDir: $data)
             : null;
         // The plugins, read as trusted-front.php reads them (plugins.md), with those that come with WGE
         // (§9): only admins turn one on (Standalone::ROUTES). Where only WGE's own scripts may run, those

@@ -500,6 +500,8 @@ function result(source, ops) {
 const ALLOWED_ATTRS = new Set(['class', 'href', 'src', 'alt', 'width', 'height', 'loading', 'decoding', 'title', 'scope', 'aria-label', 'aria-current', 'target', 'rel',
   // A form's (rendering.md §7.15): its address only from the server (formProblem).
   'method', 'action', 'id', 'for', 'type', 'name', 'value', 'maxlength', 'rows', 'required', 'disabled', 'autocomplete', 'aria-describedby', 'aria-hidden', 'tabindex',
+  // A date's and a number's (forms.md §2.2): the browser checks them as the server does.
+  'max', 'inputmode', 'pattern',
   // A quotation's address, an open disclosure, and what a video player asks for (rendering.md §7.17).
   'cite', 'open', 'allow', 'allowfullscreen', 'referrerpolicy']);
 // The values a few of them may have (rendering.md §7.13): a link opens a new tab only with
@@ -507,7 +509,8 @@ const ALLOWED_ATTRS = new Set(['class', 'href', 'src', 'alt', 'width', 'height',
 const FIXED_VALUES = {
   target: ['_blank'], rel: ['noopener'], loading: ['lazy', 'eager'], decoding: ['async'],
   method: ['post'], required: [''], disabled: [''], 'aria-hidden': ['true'], tabindex: ['-1'], rows: ['6'],
-  type: ['text', 'email', 'tel', 'checkbox', 'submit'], maxlength: Object.values(schema.forms.maxLength).map(String),
+  type: ['text', 'email', 'tel', 'checkbox', 'radio', 'date', 'submit'], maxlength: Object.values(schema.forms.maxLength).map(String),
+  max: ['9999-12-31'], inputmode: ['numeric'], pattern: ['[0-9]*'],
   autocomplete: [...comps.find((c) => c.name === 'Field').attributes.find((a) => a.name === 'autocomplete').values, 'off'],
   open: [''],
 };
