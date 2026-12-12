@@ -1025,9 +1025,10 @@ final class Forms
     }
 
     /**
-     * What a cell may start with before a formula's first character (csvCell): spaces (a tab, a line end,
-     * the no-break and wide ones and the rest of Unicode's), the control characters, and the marks that
-     * are not seen (zero width, the byte order mark, those that turn the direction of the words).
+     * What a cell may start with before a formula's first character (csvCell), by Unicode's categories:
+     * spaces (Z: the no-break and wide ones and the rest), the control characters (Cc), and the marks of
+     * format that are not seen (Cf: zero width, the byte order mark, the soft hyphen, those that turn the
+     * direction of the words).
      */
-    private const CSV_PASSED = '\s\x00-\x1F\x7F\x{0080}-\x{009F}\x{00A0}\x{1680}\x{180E}\x{2000}-\x{200F}\x{2028}-\x{202F}\x{205F}-\x{2064}\x{2066}-\x{2069}\x{3000}\x{FEFF}';
+    private const CSV_PASSED = '\s\p{Z}\p{Cc}\p{Cf}';
 }

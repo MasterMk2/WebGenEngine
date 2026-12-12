@@ -2237,7 +2237,7 @@ check($cells === ['"\'=A1"', '"\'+1"', '"\'-1"', '"\'@x"', "\"'\tx\"", "\"'\rx\"
     'a cell: quoted, its quotes doubled, a formula\'s start made words: ' . json_encode($cells, JSON_UNESCAPED_UNICODE));
 // Past spaces and marks not seen, the pipe, the small ＝＋ and the minus sign (the review of #240, low 1), and bytes
 // not UTF-8 (its info 1: the test cannot read them): made words too. Spaces before words stay as they are.
-$guarded = [' =1+1', '  +1', "\u{00A0}=1+1", "\u{3000}=1+1", "\u{200B}=1+1", "\u{FEFF}=1+1", "\u{202E}=1+1", "\u{2066}@x", "\x0B=1", "\x00=1", "\u{0085}+1", "\t =1",
+$guarded = [' =1+1', '  +1', "\u{00A0}=1+1", "\u{3000}=1+1", "\u{200B}=1+1", "\u{FEFF}=1+1", "\u{202E}=1+1", "\u{2066}@x", "\x0B=1", "\x00=1", "\u{0085}+1", "\u{00AD}=1", "\u{061C}=1", "\u{2060}-1", "\u{202F}=1", "\t =1",
     '|cmd', "\u{2212}1+1", "\u{FE66}1", "\u{FE62}1", "=1+1\xFF", "\xFF=1", "a\xFF"];
 $cells = array_map(Forms::csvCell(...), $guarded);
 $notGuarded = array_map(Forms::csvCell(...), [' 合成', "\u{3000}花子", ' ', 'a|b', '1−2']);
