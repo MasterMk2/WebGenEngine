@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { declarationOf, importData } from './acf-core.mjs';
 import {
   acfBytes, acfData, acfEmpty, acfOf, acfPlan, acfReports, acfSource, acfSummary, archiveWords, chooseField, chooseKind, chooseTable, chooseType, dataMade, entryNotes, entryWords,
-  factWords, fieldRows, fileWants, limitLines, markLines, nameWords, newChoices, noAcf, otherLines, probeData, savedWhy, saveTypes, sectionName, summariesOf, tableRows, typeLines, typesThere,
+  factWords, fieldRows, fileWants, limitLines, markLines, movesWords, nameWords, newChoices, otherLines, probeData, savedWhy, saveTypes, sectionName, summariesOf, tableRows, typeLines, typesThere,
   typesToSave, withoutDataTypes, withoutNew,
 } from './acf-import-core.mjs';
 import { tooLargeOf, wxrBody, wxrSends } from './classic-import-core.mjs';
@@ -255,7 +255,7 @@ test('a type whose meta keys were cut in the summary is not chosen at first, and
     { type: 'voice', count: 3, label: '', bodies: 3, images: 0, metaKeys: [], taxonomies: [], fields: {}, ...extra },
     { type: 'news', count: 2, label: '', bodies: 2, images: 0, metaKeys: ['_edit_last'], taxonomies: [], fields: {} },
   ];
-  const acf = acfSource({ plugins: {}, site: { postTypes } });
+  const { acf } = acfSource({ plugins: {}, site: { postTypes } });
   const cut = summariesOf([{ acf: { summary: sum({ metaKeysCut: true }) } }], postTypes, true);
   const plan = acfPlan(acf, cut, SITE, newChoices());
   const voice = plan.candidates.find((c) => c.type === 'voice');
@@ -290,13 +290,16 @@ test('a site without ACF: its post types registered for the public offered as da
     { name: 'news', label: 'お知らせ', hasArchive: true, archive: '/news/' },
   ];
   // What the section plans with: acf.json when there is one; else, with post types registered, none of its own.
-  assert.equal(acfSource({ plugins: { acf: GROUPS }, site: { postTypes } }), GROUPS);
-  const acf = acfSource({ plugins: {}, site: { postTypes } });
-  assert.ok(noAcf(acf) && !noAcf(GROUPS) && !noAcf(null));
-  assert.deepEqual(JSON.parse(JSON.stringify(acf)), { version: 1, plugin: '', groups: [], postTypes: [], taxonomies: [] }, 'the mark is no key of it');
+  const withAcf = acfSource({ plugins: { acf: GROUPS }, site: { postTypes } });
+  assert.ok(withAcf.acf === GROUPS && withAcf.noAcf === false);
+  const source = acfSource({ plugins: {}, site: { postTypes } });
+  assert.deepEqual(source, { acf: { version: 1, plugin: '', groups: [], postTypes: [], taxonomies: [] }, noAcf: true });
+  // A plain value of the section's state (the review of #215, information 1): a copy keeps it.
+  for (const copy of [structuredClone(source), JSON.parse(JSON.stringify(source)), { ...source }]) assert.equal(copy.noAcf, true);
+  const { acf } = source;
   for (const site of [undefined, {}, { postTypes: [] }, { postTypes: [{ name: '' }, 'product', null] }]) assert.equal(acfSource({ plugins: {}, site }), null, JSON.stringify(site));
-  assert.equal(sectionName(acf), '投稿タイプ');
-  assert.equal(sectionName(GROUPS), 'カスタムフィールド（ACF）');
+  assert.equal(sectionName(true), '投稿タイプ');
+  assert.equal(sectionName(false), 'カスタムフィールド（ACF）');
 
   // Only the registered ones are candidates: the orders, the inbox and the rest stay "other post types".
   const summaries = summariesOf(REPORTS, postTypes, true);
@@ -313,9 +316,18 @@ test('a site without ACF: its post types registered for the public offered as da
   assert.equal(plan.types.find((t) => t.cpt === 'event').archive, null, 'no list');
   assert.deepEqual(plan.types.find((t) => t.cpt === 'staff').archive, { path: '/staff/', known: false }, 'a list of no path (plain permalinks): guessed');
   assert.deepEqual([plan.posts.post.fields, plan.posts.page.fields], [[], []], 'no table on the posts and pages');
-  assert.equal(acfSummary(plan, SITE, acf), '投稿タイプ：データの種類を 3 個作成（商品 15 件・イベント 5 件・スタッフ 4 件）。');
-  assert.equal(acfSummary(acfPlan(acf, [], SITE, newChoices()), SITE, acf), '投稿タイプ：作成するデータの種類はありません。');
-  assert.equal(acfSummary(acfPlan(acf, [], SITE, newChoices()), { ok: false }, acf), '投稿タイプ：データの種類は作成しません。');
+  assert.equal(acfSummary(plan, SITE, acf, true), '投稿タイプ：データの種類を 3 個作成（商品 15 件・イベント 5 件・スタッフ 4 件）。');
+  assert.equal(acfSummary(acfPlan(acf, [], SITE, newChoices()), SITE, acf, true), '投稿タイプ：作成するデータの種類はありません。');
+  assert.equal(acfSummary(acfPlan(acf, [], SITE, newChoices()), { ok: false }, acf, true), '投稿タイプ：データの種類は作成しません。');
+  // What each takes, as its posts have them (the review of #215, information 7).
+  const moves = Object.fromEntries(plan.candidates.map((c) => [c.type, movesWords(summaries.find((s) => s.type === c.type))]));
+  assert.deepEqual(moves, { product: 'タイトル・本文・アイキャッチ画像・分類', shop: 'タイトル', event: 'タイトル・本文・分類', staff: 'タイトル・本文・アイキャッチ画像' }, 'the shops\' posts of no text nor picture');
+  for (const c of plan.candidates) {
+    const made = plan.types.find((t) => t.cpt === c.type);
+    if (made) assert.deepEqual(made.fields.filter((f) => f.use).map((f) => ({ title: 'タイトル', body: '本文', image: 'アイキャッチ画像', tax: '分類' })[f.from]).filter((w, i, all) => all.indexOf(w) === i).join('・'), moves[c.type], c.type);
+  }
+  assert.equal(movesWords({ bodies: 0, images: 0, taxonomies: [] }), 'タイトル');
+  assert.equal(movesWords(undefined), 'タイトル・本文・アイキャッチ画像', 'not known: as the core makes them');
   // What is sent: the same "acf" as with ACF, its types only.
   const data = acfData(plan);
   assert.deepEqual(data.types.map((t) => t.cpt), ['product', 'event', 'staff']);
@@ -331,10 +343,10 @@ test('a site without ACF: its post types registered for the public offered as da
   assert.deepEqual(manyPlan.types.filter((t) => !t.use).map((t) => t.cpt), ['type20', 'type21', 'type22']);
   assert.ok(typeLines(manyPlan, 'type20').some((l) => l.includes('20 個まで')));
   // The names, labels and paths read as the export's (§10.1, §10.4): a path the server could not make a page of, said.
-  const odd = acfPlan(acf, summariesOf(REPORTS, [{ name: 'product', label: '<b>商品</b>‮', hasArchive: true, archive: '/%2e%2e/x/' }], true), SITE, newChoices());
+  const odd = acfPlan(acf, summariesOf(REPORTS, [{ name: 'product', label: '<b>商品</b>\u{202E}', hasArchive: true, archive: '/%2e%2e/x/' }], true), SITE, newChoices());
   assert.equal(odd.types[0].archive, null);
   assert.ok(typeLines(odd, 'product').some((l) => l.includes('（/%2e%2e/x/）')));
-  assert.doesNotMatch(nameWords(odd.candidates[0].label), /‮/);
+  assert.doesNotMatch(nameWords(odd.candidates[0].label), /\u{202E}/u);
 });
 
 test('the "acf" goes with every file, counted against the server\'s limit with it; the first check\'s is empty', () => {
@@ -435,7 +447,9 @@ test('the section\'s words are the screens\' (wording.md): the core\'s sentences
     savedWhy('データの種類がほかの人によって変更されました'), acfSummary(plan, SITE, GROUPS), acfSummary(acfPlan({ groups: [] }, [], SITE, newChoices()), SITE, { groups: [] }),
     entryWords({ title: 't', action: 'exists' }), entryWords({ title: 't', action: 'skip' }), ...entryNotes({ notes: [{ label: 'l', code: 'cut' }, { label: 'l', code: 'x' }] }),
     // A site without ACF (§10.5).
-    ...((acf) => [acfSummary(acfPlan(acf, summariesOf(REPORTS, [{ name: 'product', label: '商品', hasArchive: false, archive: null }], true), SITE, newChoices()), SITE, acf), acfSummary(acfPlan(acf, [], SITE, newChoices()), SITE, acf), acfSummary(acfPlan(acf, [], SITE, newChoices()), { ok: false }, acf)])(acfSource({ site: { postTypes: [{ name: 'product' }] } })),
+    ...(({ acf }) => [acfSummary(acfPlan(acf, summariesOf(REPORTS, [{ name: 'product', label: '商品', hasArchive: false, archive: null }], true), SITE, newChoices()), SITE, acf, true), acfSummary(acfPlan(acf, [], SITE, newChoices()), SITE, acf, true), acfSummary(acfPlan(acf, [], SITE, newChoices()), { ok: false }, acf, true)])(acfSource({ site: { postTypes: [{ name: 'product' }] } })),
+    // The marks' words, the one of keys cut too (§10.6).
+    markLines({ label: '声', marks: [{ code: 'personal-unchecked' }, { code: 'personal-name', word: 'order' }] }).join(''),
   ];
   // The screen's own strings (acf-import.mjs: it reads the session, so its words are read as text).
   const screen = [...read('./acf-import.mjs').matchAll(/'([^']*[ぁ-んァ-ヶ一-龠][^']*)'|`([^`]*[ぁ-んァ-ヶ一-龠][^`]*)`/gu)].map((m) => m[1] ?? m[2]);

@@ -22,35 +22,42 @@ export const acfEmpty = () => ({ v: 1, types: [], posts: [], pages: [] });
 /** acf.json of a checked export (P0 read its outer shape), or null. */
 export const acfOf = (checked) => (isObject(checked?.plugins?.acf) ? checked.plugins.acf : null);
 
-// The mark of the "acf" a site without ACF is planned with (noAcf): a symbol, so it is no key of the
-// object (JSON and the core do not see it).
-const NO_ACF = Symbol('no ACF');
-
 /**
- * What the section plans with (wp-plugin-data.md §10.5): the export's acf.json; or, when it has none and
- * its site.json lists post types registered for the public (postTypes, as wp-export-core.mjs checked
- * them), an acf.json of no field groups, marked (noAcf): the section then offers those post types alone
- * as data types (their title, text, featured image and terms). Null when there is neither, and when the
- * export's acf.json was refused by the check (the review of #215, low 1): a site with ACF is never
- * planned as one without (its types would be made of no field, and its values lost when the right
- * export comes); the plugins' lines say why it was refused.
+ * What the section plans with (wp-plugin-data.md §10.5): { acf, noAcf }. acf: the export's acf.json
+ * (noAcf false); or, when it has none and its site.json lists post types registered for the public
+ * (postTypes, as wp-export-core.mjs checked them), an acf.json of no field groups (noAcf true): the
+ * section then offers those post types alone as data types (their title, text, featured image and
+ * terms). noAcf is the section's state, a plain value (§10.6, the review of #215 information 1: not a
+ * mark on the object, which a copy loses). Null when there is neither, and when the export's acf.json
+ * was refused by the check (the review of #215, low 1): a site with ACF is never planned as one without
+ * (its types would be made of no field, and its values lost when the right export comes); the plugins'
+ * lines say why it was refused.
  */
 export function acfSource(checked) {
   const acf = acfOf(checked);
-  if (acf !== null) return acf;
+  if (acf !== null) return { acf, noAcf: false };
   if ((Array.isArray(checked?.refused) ? checked.refused : []).some((r) => r?.name === 'plugins/acf.json')) return null;
   const types = checked?.site?.postTypes;
   if (!Array.isArray(types) || !types.some((t) => isObject(t) && typeof t.name === 'string' && t.name !== '')) return null;
-  const none = { version: 1, plugin: '', groups: [], postTypes: [], taxonomies: [] };
-  Object.defineProperty(none, NO_ACF, { value: true });
-  return none;
+  return { acf: { version: 1, plugin: '', groups: [], postTypes: [], taxonomies: [] }, noAcf: true };
 }
 
-/** Whether the section plans without ACF (acfSource's acf.json of no field groups). */
-export const noAcf = (acf) => isObject(acf) && acf[NO_ACF] === true;
+/** The section's name: ACF's, or the post types' when the site has no ACF ($noAcf: acfSource's). */
+export const sectionName = (noAcf) => (noAcf === true ? '投稿タイプ' : 'カスタムフィールド（ACF）');
 
-/** The section's name: ACF's, or the post types' when the site has no ACF. */
-export const sectionName = (acf) => (noAcf(acf) ? '投稿タイプ' : 'カスタムフィールド（ACF）');
+/**
+ * What a data type made of a post type takes of its posts without ACF's fields, in words ($summary: its
+ * summary, summariesOf's; as the core makes the fields: the title always; the text, the featured image
+ * and the terms where its posts have them). The review of #215, information 7.
+ */
+export function movesWords(summary) {
+  const s = isObject(summary) ? summary : {};
+  const parts = ['タイトル'];
+  if (s.bodies !== 0) parts.push('本文');
+  if (s.images !== 0) parts.push('アイキャッチ画像');
+  if (Array.isArray(s.taxonomies) && s.taxonomies.length > 0) parts.push('分類');
+  return parts.join('・');
+}
 
 /**
  * GET /api/types read: { ok: true, existing (types.json, or null), hash, plugins (the plugins' types'
@@ -196,8 +203,8 @@ export const nameWords = (v, or = '（名前なし）') => plainLabel(v) || or;
 /** A sentence the core or the server made of names read (they quote them in 「」 of their own): plainWords. */
 export const sentence = (v) => plainWords(v);
 
-/** The section's first line: the data types made (and how many items), those added to, the tables' fields. */
-export function acfSummary(plan, site, acf) {
+/** The section's first line: the data types made (and how many items), those added to, the tables' fields. $noAcf: acfSource's. */
+export function acfSummary(plan, site, acf, noAcf = false) {
   const used = plan.types.filter((t) => t.use);
   const made = used.filter((t) => !t.kept);
   const kept = used.filter((t) => t.kept);
@@ -209,8 +216,8 @@ export function acfSummary(plan, site, acf) {
   if (post > 0) parts.push(`記事の表に ${post} 項目`);
   if (page > 0) parts.push(`固定ページの表に ${page} 項目`);
   const groups = Array.isArray(acf?.groups) ? acf.groups.length : 0;
-  const head = noAcf(acf) ? `${sectionName(acf)}：` : `${sectionName(acf)}：フィールドグループ ${n(groups)} 個。`;
-  if (parts.length === 0 && noAcf(acf)) return `${head}${site?.ok === false ? 'データの種類は作成しません。' : '作成するデータの種類はありません。'}`;
+  const head = noAcf === true ? `${sectionName(true)}：` : `${sectionName(false)}：フィールドグループ ${n(groups)} 個。`;
+  if (parts.length === 0 && noAcf === true) return `${head}${site?.ok === false ? 'データの種類は作成しません。' : '作成するデータの種類はありません。'}`;
   if (parts.length === 0) return `${head}${site?.ok === false ? '' : '作成するデータの種類と、記事・固定ページに追加する表はありません。'}`;
   return `${head}${parts.join('。')}。`;
 }

@@ -12,7 +12,7 @@
 
 import { createRenderer } from '../source/js/render.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
-import { acfBytes, acfData, acfEmpty, acfPlan, acfReports, acfSource, dataMade, fileWants, newChoices, noAcf, probeData, sectionName, summariesOf, withoutDataTypes } from './acf-import-core.mjs';
+import { acfBytes, acfData, acfEmpty, acfPlan, acfReports, acfSource, dataMade, fileWants, newChoices, probeData, sectionName, summariesOf, withoutDataTypes } from './acf-import-core.mjs';
 import * as acfUi from './acf-import.mjs';
 import { h, newId, status, text } from './admin-dom.mjs';
 import { cf7Of, FORMS_REFUSAL, isFormsRefusal } from './cf7-import-core.mjs';
@@ -104,7 +104,8 @@ export async function checkZip(file, context) {
   // fields (D3c): each file checked first with an empty "acf", which brings its summary. A site without
   // ACF whose export lists post types registered for the public: the same, of no field groups (§10.5).
   const cf7 = cf7Of(checked, assets.schema);
-  const acf = acfSource(checked);
+  const source = acfSource(checked);
+  const acf = source?.acf ?? null;
   const sends = wxrSends(checked, ctx.limits?.bytes, cf7?.ok ? cf7.send : null, acf ? acfBytes(acfEmpty()) : 0);
   const tooLarge = tooLargeWords(sends, ctx.limits?.bytes, sizeLabel);
   const reports = [];
@@ -144,7 +145,7 @@ export async function checkZip(file, context) {
     }
   }
   // ACF's fields: the plan of the summaries, and the files that have anything for it checked again.
-  const acfState = acf === null ? null : await acfCheck(acf, reports, sends, check, file, line, checked.site?.postTypes ?? null);
+  const acfState = acf === null ? null : await acfCheck(acf, reports, sends, check, file, line, checked.site?.postTypes ?? null, source.noAcf);
   const front = frontPageOf(reports.filter((r) => r.report).map((r) => r.report));
   // The rules there and the notices' settings, for the rules and the recipients offered.
   const site = cf7?.ok ? await cf7Ui.readSite() : null;
@@ -160,20 +161,21 @@ export async function checkZip(file, context) {
  * files' summaries, then each file checked had anything for it checked again with every candidate
  * chosen (probeData: how many each makes, a site that cannot have data types, the pages of data- ids).
  * That check's report of the file is the one the posts and pages are shown from (its tables' notes).
+ * noAcf (acfSource's): a site without ACF, kept in the state as it is (§10.6).
  */
-async function acfCheck(acf, reports, sends, check, file, line, postTypes = null) {
+async function acfCheck(acf, reports, sends, check, file, line, postTypes = null, noAcf = false) {
   const site = await acfUi.readTypes();
   // With the post types the export says are registered: their names and lists (wp-plugin-data.md §10.1);
   // without ACF, those alone (§10.5).
-  const summaries = summariesOf(reports.filter((r) => r.report).map((r) => r.report), postTypes, noAcf(acf));
+  const summaries = summariesOf(reports.filter((r) => r.report).map((r) => r.report), postTypes, noAcf);
   const choices = newChoices();
-  const state = { acf, summaries, site, choices, plan: acfPlan(acf, summaries, site, choices), facts: null, factsWhy: '', tooLarge: [], open: new Set() };
+  const state = { acf, noAcf, summaries, site, choices, plan: acfPlan(acf, summaries, site, choices), facts: null, factsWhy: '', tooLarge: [], open: new Set() };
   const probe = probeData(acf, summaries, site, choices);
   const again = [];
   for (const [i, item] of check.entries()) {
     const r = reports[i];
     if (probe === null || !r?.report || !fileWants(r.report.acf?.summary, probe)) continue;
-    status(line, `${sectionName(acf)}を事前チェックしています…（${i + 1} / ${check.length}）`);
+    status(line, `${sectionName(noAcf)}を事前チェックしています…（${i + 1} / ${check.length}）`);
     const res = await call('/import', wxrBody(file.name, item, await base64Of(new Blob([item.bytes])), sends.extras, true, probe));
     if (!res.ok) {
       state.factsWhy = isFormsRefusal(res) ? FORMS_REFUSAL : refusalWords(res);
@@ -702,7 +704,7 @@ function showResult(done, take) {
   // Contact Form 7's forms: where they were put, the rules made, the recipients added (D2c).
   if (done.forms !== null) out.push(...cf7Ui.resultNodes(cur.cf7, done.forms));
   // ACF's data types, their data and the tables (D3c).
-  if (done.acf !== null) out.push(...acfUi.resultNodes(done.acf, done.content.map((c) => c.report), cur.acf?.acf ?? null));
+  if (done.acf !== null) out.push(...acfUi.resultNodes(done.acf, done.content.map((c) => c.report), cur.acf?.noAcf === true));
 
   // The posts and pages, each file as the import of one file says it. Where the header was made from
   // the menus of the export, its menu items are not "left out" (as the import of a WXR file says).
