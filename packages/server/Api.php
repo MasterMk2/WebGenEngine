@@ -2943,8 +2943,11 @@ final class Api
         // Requests to publish and their answers, the latest of each page (review.md §3).
         if ($method === 'GET' && $path === '/api/reviews') {
             // Each with how many Html of the version asked for go out as written (rendering.md §7.23.5).
+            // A thing whose type is not declared now is not opened (data.md §7), so its request,
+            // which no one could answer, is left out until the type is back (review.md §4.7).
             $reviews = array_map(fn (array $r): array => $r + (($n = $this->rawCountIn((string) $r['page'], (int) $r['version'])) > 0 ? ['rawHtml' => $n] : []),
-                (new Reviews($this->db, $this->now))->list(self::actorOf($headers)));
+                array_values(array_filter((new Reviews($this->db, $this->now))->list(self::actorOf($headers)),
+                    fn (array $r): bool => $this->entryOf((string) $r['page']) !== null || !$this->isEntryId((string) $r['page']))));
             return self::reply(200, ['ok' => true, 'reviews' => $reviews]);
         }
         if ($path === '/api/media') {
@@ -3386,6 +3389,27 @@ final class Api
         }
     }
 
+    /**
+     * A thing of a declared type as the notices of a request name it (mail.md §14, review.md §4.7):
+     * its type's name and the title of the version asked for, $version ("企画：合成の夕べ", "（タイトルなし）"
+     * without one), never of what was written since (anyone who edits may retitle the draft). The draft's
+     * without a version. Null for anything else, which is named as before.
+     */
+    public function entryTitle(string $pageId, ?int $version = null): ?string
+    {
+        $of = $this->entryOf($pageId);
+        $type = $of === null ? null : $this->data->type($of[0]);
+        if ($type === null) {
+            return null;
+        }
+        $q = $version === null
+            ? $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?')
+            : $this->db->prepare('SELECT source FROM versions WHERE page = ? AND id = ?');
+        $q->execute($version === null ? [$pageId] : [$pageId, $version]);
+        $title = Data::titleOf($type, (string) $q->fetchColumn());
+        return $type['label'] . '：' . ($title !== '' ? $title : '（タイトルなし）');
+    }
+
     // Publishing needs the required fields (the title's too); a draft may be without them.
     private function publishEntry(PageStore $store, string $pageId, string $type, int $revision): array
     {
@@ -3420,10 +3444,6 @@ final class Api
 
     private function review(string $action, PageStore $store, string $pageId, ?array $entry, array $input, array $headers): array
     {
-        // A thing of a data type is published from its own form, which has no way to ask yet (review.md §7).
-        if ($entry !== null) {
-            return self::reply(409, ['ok' => false, 'reason' => 'entry']);
-        }
         if ($this->isDeleted($pageId)) {
             throw new PageDeleted("page {$pageId} is deleted");
         }
@@ -3435,7 +3455,13 @@ final class Api
             if (!is_int($revision) || $note === null) {
                 return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
             }
-            return $this->result($reviews->request($store, $pageId, $revision, $note, $actor));
+            // A thing of a data type is asked for as a page is, with what its form needs to publish it:
+            // its required fields and title, read from the draft in the same write lock (review.md §4.7).
+            $type = $entry === null ? null : $this->data->type($entry[0]);
+            $refuse = $type === null ? null : static fn (string $source): ?array => ($missing = Data::firstMissing($type, $source)) === null
+                ? null
+                : ['reason' => 'incomplete', 'field' => $missing];
+            return $this->result($reviews->request($store, $pageId, $revision, $note, $actor, $refuse));
         }
         // Taking back and sending back name the request seen, so an older screen never answers a newer one.
         $id = $input['request'] ?? null;

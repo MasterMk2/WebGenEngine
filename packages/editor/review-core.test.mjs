@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { askButton, askSearchNote, barWords, cleanText, countChanges, foldDiff, lineDiff, markOf, offersAsk, ownToSee, rawHtmlWords, reviewsAnswered, settingsLines, waiting } from './review-core.mjs';
+import { askButton, askSearchNote, barWords, cleanText, countChanges, entryLines, entrySummary, foldDiff, incompleteWords, lineDiff, markOf, offersAsk, ownToSee, rawHtmlWords, REFUSED, reviewsAnswered, settingsLines, waiting } from './review-core.mjs';
+import { encode } from './data-core.mjs';
 
 test('a request says how many of its Html go out as written (rendering.md §7.23.5)', () => {
   assert.equal(rawHtmlWords(2), '管理者が許可した HTML（2 個）は、公開すると書いたとおりに公開されます（スクリプトも動きます）。許可できるのは管理者だけで、内容が変わると許可は解除されます。');
@@ -179,4 +180,75 @@ test('the window that asks to publish says the two for search engines where set,
   assert.equal(askSearchNote({ noindex: false }), null);
   assert.equal(askSearchNote({ noindex: false, seoTitle: '' }), null);
   assert.equal(askSearchNote(null), null);
+});
+
+// A data type's thing (data.md §3), synthetic: every kind of field a request may change.
+const eventType = {
+  id: 'event', label: '企画', title: 'name',
+  fields: [
+    { name: 'name', label: 'タイトル', type: 'text', required: true, max: 120, translate: true },
+    { name: 'place', label: '会場', type: 'text', required: true, max: 120 },
+    { name: 'memo', label: 'メモ', type: 'longtext', required: false, max: 2000, translate: true },
+    { name: 'seats', label: '定員', type: 'int', required: false },
+    { name: 'photo', label: '写真', type: 'image', required: false },
+    { name: 'host', label: '主催', type: 'ref', to: 'group', required: false },
+  ],
+};
+const groups = { 'group/choir': '合成の合唱団' };
+const refTitle = (to, key) => groups[`${to}/${key}`] ?? null;
+const fieldWords = (lines) => lines.map((l) => [l.label, l.value, l.image ?? '', l.note ?? '', l.tone ?? '']);
+
+test('a thing asked for the first time is shown field by field, as the window that publishes it says it (review.md §5)', () => {
+  const asked = encode(eventType, { name: '合成の夕べ', place: '第 2 会場', memo: '一行目\n二行目', seats: 40, photo: '../media/0123456789abcdef.jpg', host: 'choir' });
+  assert.deepEqual(fieldWords(entryLines(eventType, null, asked, { refTitle })), [
+    ['タイトル', '合成の夕べ', '', '', ''],
+    ['会場', '第 2 会場', '', '', ''],
+    ['メモ', '一行目\n二行目', '', '', ''],
+    ['定員', '40', '', '', ''],
+    ['写真', '画像あり', '../media/0123456789abcdef.jpg', '', ''],
+    ['主催', '合成の合唱団', '', '', ''],
+  ]);
+  // Empty fields say so; a reference to a thing not known is said by its name.
+  assert.deepEqual(fieldWords(entryLines(eventType, null, encode(eventType, { name: '合成の夕べ', host: 'gone' }))).map((l) => l[1]), ['合成の夕べ', 'なし', 'なし', 'なし', 'なし', '#gone']);
+  assert.equal(entrySummary(entryLines(eventType, null, asked), true), null, 'a first publish: the heading says so');
+});
+
+test('against the thing on the site, each field that would change says what it is there now', () => {
+  const live = encode(eventType, { name: '合成の夕べ', place: '第 1 会場', memo: 'そのまま', seats: 40, photo: '../media/0123456789abcdef.jpg' });
+  const asked = encode(eventType, { name: '合成の夕べ', place: '第 2 会場', memo: 'そのまま', seats: 0, photo: '../media/fedcba9876543210.png', host: 'choir' });
+  const lines = entryLines(eventType, live, asked, { refTitle });
+  assert.deepEqual(fieldWords(lines), [
+    ['タイトル', '合成の夕べ', '', '', ''],
+    ['会場', '第 2 会場', '', '公開中は「第 1 会場」です。公開すると変わります。', 'changed'],
+    ['メモ', 'そのまま', '', '', ''],
+    ['定員', '0', '', '公開中は「40」です。公開すると変わります。', 'changed'],
+    ['写真', '画像あり', '../media/fedcba9876543210.png', '公開中は別の画像です。公開すると変わります。', 'changed'],
+    ['主催', '合成の合唱団', '', '公開中は空欄です。公開すると変わります。', 'changed'],
+  ]);
+  assert.equal(entrySummary(lines, false), '4 個の項目を変更しています。');
+  // A field emptied, and a picture taken off: what is on the site is said.
+  const emptied = entryLines(eventType, live, encode(eventType, { name: '合成の夕べ', place: '第 1 会場', seats: 40 }));
+  assert.deepEqual(fieldWords(emptied).filter((l) => l[4] === 'changed'), [
+    ['メモ', 'なし', '', '公開中は「そのまま」です。公開すると変わります。', 'changed'],
+    ['写真', 'なし', '', '公開中は「画像あり」です。公開すると変わります。', 'changed'],
+  ]);
+  assert.equal(entrySummary(entryLines(eventType, live, live), false), '違いはありません。');
+});
+
+test('a thing\'s translations are shown in each language either version has, named with the language (i18n.md §6)', () => {
+  const langName = (lang) => ({ en: 'English' })[lang] ?? lang;
+  const live = encode(eventType, { name: '合成の夕べ', place: '第 1 会場' }, { en: { name: 'Synthetic evening' } });
+  const asked = encode(eventType, { name: '合成の夕べ', place: '第 1 会場' }, { en: { name: 'Synthetic night', memo: 'Doors at six' } });
+  assert.deepEqual(fieldWords(entryLines(eventType, live, asked, { langName })).slice(6), [
+    ['タイトル（English）', 'Synthetic night', '', '公開中は「Synthetic evening」です。公開すると変わります。', 'changed'],
+    ['メモ（English）', 'Doors at six', '', '公開中は空欄です。公開すると変わります。', 'changed'],
+  ]);
+  // Without translations in either, no line of them.
+  assert.equal(entryLines(eventType, null, encode(eventType, { name: '合成の夕べ' })).length, eventType.fields.length);
+});
+
+test('a thing\'s request refused for a required field says which in the window that publishes it', () => {
+  assert.equal(incompleteWords('会場'), '「会場」が入力されていないため、公開できません。差し戻すか、データを開いて入力してから公開してください。');
+  // Things may be asked for now (review.md §4.7): no words of the refusal the server no longer gives.
+  assert.equal(Object.hasOwn(REFUSED, 'entry'), false);
 });
