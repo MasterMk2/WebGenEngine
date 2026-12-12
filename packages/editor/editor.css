@@ -1555,7 +1555,9 @@ a.button-link.primary:hover { background: #0842a0; }
 /* The admin screens' navigation on the left (editor-ux.md §4.1.1, admin-nav.mjs): a column of its own beside
    the screen, always in sight, the screen's own item marked; on a phone (640px and less) it folds under
    「メニュー」 in the toolbar and opens above the screen as full rows to press. */
-body.with-nav { grid-template-columns: 13rem minmax(0, 1fr); grid-template-rows: auto 1fr; }
+/* As tall as the screen's content (not the window's 100%), so that the column holds the whole height and
+   the navigation stays in sight down a long list. */
+body.with-nav { height: auto; min-height: 100%; grid-template-columns: 13rem minmax(0, 1fr); grid-template-rows: auto 1fr; }
 body.with-nav > .toolbar { grid-column: 1 / -1; }
 body.with-nav > .admin-nav { grid-column: 1; grid-row: 2 / span 20; align-self: start; position: sticky; top: 0; max-height: 100vh; overflow-y: auto; padding: 12px 8px 24px; }
 body.with-nav > :not(.toolbar, .admin-nav) { grid-column: 2; min-width: 0; }

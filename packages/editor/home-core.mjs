@@ -5,6 +5,7 @@
 
 import { editionOf } from './edition-core.mjs';
 import { placeOf, roleOf } from './nav-core.mjs';
+import { summaryWords } from './security-core.mjs';
 
 /** How many rows each list shows; the rest are in the list of pages. */
 export const SHOWN = 5;
@@ -127,14 +128,14 @@ export function firstSteps({ ping, listed, firstTime = false, importOn = false }
 }
 
 /**
- * The security summary (GET /api/security/summary, admins) in plain words, {text, kind}: kind "alert"
- * (something to do), "notice" (something to look at), "ok", or "error" (it could not be read). Null
- * when it is not this person's (signed out, not an admin, the second step to set up).
+ * The security summary (GET /api/security/summary, admins) in plain words, {text, kind}: the security
+ * screen's own line (security-core.mjs summaryWords); kind "alert" (something to do), "notice"
+ * (something to look at), "ok", or "error" (it could not be read). Null when it is not this person's
+ * (signed out, not an admin, the second step to set up).
  */
 export function securityWords(summary) {
   if (summary?.wge === 1 && summary.ok !== true && ['unauthenticated', 'forbidden', 'enroll'].includes(summary.reason)) return null;
   if (summary?.wge !== 1 || summary.ok !== true || !Number.isInteger(summary.alerts) || !Number.isInteger(summary.notices)) return { text: 'セキュリティの状態を確認できませんでした。', kind: 'error' };
-  if (summary.alerts > 0) return { text: `対応が必要な項目が ${summary.alerts} 件あります。`, kind: 'alert' };
-  if (summary.notices > 0) return { text: `確認をおすすめする項目が ${summary.notices} 件あります。`, kind: 'notice' };
-  return { text: '対応が必要な項目はありません。', kind: 'ok' };
+  const text = summaryWords({ alert: summary.alerts, notice: summary.notices });
+  return { text, kind: summary.alerts > 0 ? 'alert' : summary.notices > 0 ? 'notice' : 'ok' };
 }

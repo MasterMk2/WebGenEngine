@@ -74,7 +74,11 @@ export function goToLogin() {
   return new Promise(() => {});
 }
 
-/** Where to go once signed in, from the sign-in page's #next=; else the home (editor-ux.md §4.1.1, §5). */
+/**
+ * Where to go once signed in, from the sign-in page's #next=; else the home (editor-ux.md §4.1.1, §5).
+ * The editor without a page named (index.html: /editor/ itself, where the server sends its root) is
+ * the home too; one of its pages (index.html#p=…) is that page.
+ */
 export function nextPage(hash) {
   let next = '';
   try {
@@ -82,7 +86,7 @@ export function nextPage(hash) {
   } catch {
     // A broken escape: the home.
   }
-  return PAGES.test(next) ? next : 'home.html';
+  return PAGES.test(next) && next !== 'index.html' ? next : 'home.html';
 }
 
 /**

@@ -31,27 +31,31 @@ async function read(url) {
     return null;
   }
 }
-const given = async (url) => (await read(url))?.ok === true;
+// "yes" or "no" as the API answered; "unknown" without its answer (no answer, a front's page).
+const given = async (url) => {
+  const data = await read(url);
+  return data === null ? 'unknown' : data.ok === true ? 'yes' : 'no';
+};
 
-// Each question: whether the server gives that screen to this person.
+// Each question: whether the server gives that screen to this person ("yes", "no" or "unknown").
 async function ask(name, ping) {
   switch (name) {
     // Its module loads (a front may not pass its files).
-    case 'media': return import('./media-library.mjs').then(() => true, () => false);
-    case 'inquiries': return true;
+    case 'media': return import('./media-library.mjs').then(() => 'yes', () => 'no');
+    case 'inquiries': return 'yes';
     case 'settings': case 'types': return given('../api/settings');
     case 'design': return given('../api/design');
     case 'plugins': return given('../api/plugins');
     case 'import': return given('../api/import');
     case 'cron': return given('../api/cron');
-    case 'security': return true;
+    case 'security': return 'yes';
     // Those ways are at the server's root, not under /e/<id>/ (editions-core.mjs).
     case 'editions': {
       const { serverRoot } = await import('./editions-core.mjs').catch(() => ({ serverRoot: () => null }));
       const root = serverRoot(location.pathname);
-      return root !== null && given(`${root}api/editions/${editionOf(ping).id}/settings`);
+      return root === null ? 'no' : given(`${root}api/editions/${editionOf(ping).id}/settings`);
     }
-    default: return false;
+    default: return 'no';
   }
 }
 
@@ -156,8 +160,10 @@ async function start() {
   }
   nav.setAttribute('aria-label', NAV_WORDS.name);
   const ping = await read('../api/ping');
-  // Not signed in, not set up, no server: the screen's own script says so; nothing here.
+  // Not signed in, not set up, no server: the screen's own script says so; nothing here, and no
+  // empty column beside it.
   if (ping?.ok !== true) {
+    document.body.classList.remove('with-nav');
     summaryRead(null);
     return new Set();
   }
@@ -168,8 +174,9 @@ async function start() {
   if (answered === null) {
     draw(ping, new Set());
     const answers = await Promise.all(questions.map((q) => ask(q, ping)));
-    answered = new Set(questions.filter((q, i) => answers[i]));
-    keep(key, answered);
+    answered = new Set(questions.filter((q, i) => answers[i] === 'yes'));
+    // Kept only when the server answered each: one without an answer is asked again on the next screen.
+    if (!answers.includes('unknown')) keep(key, answered);
   }
   draw(ping, answered);
   counts(ping);
