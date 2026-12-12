@@ -11,7 +11,7 @@ import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, said, showAccount } from './session.mjs';
 import {
   ANALYTICS_BLOCKED, ANALYTICS_PRIVACY, ANALYTICS_WHY, analyticsState, CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, MAX_SIDES, mediaSetting, pastedValue, previewOf,
-  readSiteSettings, sameValues, SCRIPT_KEYS, sentValues, shownFields, siteProblems, siteRefusal, siteSettingsBody, TAG_MANAGER_PRIVACY, withKind,
+  readSiteSettings, sameValues, SCRIPT_KEYS, sentValues, shownFields, siteProblems, siteRefusal, siteSettingsBody, TAG_MANAGER_PRIVACY, withKind, zoneChoices,
 } from './settings-core.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -195,7 +195,38 @@ function searchField(key, label, hint, fixed) {
   return { el: one.el, input, note: one.note, set };
 }
 
+/** Said under the time zone when the operator's file gives it: how it may be changed here. */
+const FIXED_ZONE_HINT = `${FIXED_HINT}この画面で変更するには、サーバー管理者に settings.php の timeZone を空（''）にしてもらってください。`;
+
+/**
+ * The time zone (site-settings.md §12): chosen from the server's list, Japan's and UTC first, then by
+ * region; Japan's is "" (the default, never kept).
+ */
+function zoneField(key, label, hint, readOnly) {
+  const input = h('select', { disabled: readOnly });
+  const option = ([value, words]) => h('option', { value, text: words });
+  const choices = (current) => {
+    const { top, groups } = zoneChoices(loaded.zones, current);
+    input.replaceChildren(...top.map(option), ...groups.map(([region, list]) => h('optgroup', { label: region }, list.map(option))));
+    input.value = current;
+  };
+  choices(draft[key] ?? '');
+  const one = field(label, input, readOnly ? FIXED_ZONE_HINT : hint);
+  if (readOnly) one.el.classList.add('fixed');
+  input.addEventListener('change', () => {
+    draft[key] = input.value;
+    sync();
+  });
+  // A value the list has not (kept from before) is put in it first.
+  const set = (v) => {
+    if (![...input.options].some((o) => o.value === v)) choices(v);
+    input.value = v;
+  };
+  return { el: one.el, input, note: one.note, set };
+}
+
 function fieldOf(key, label, hint, readOnly) {
+  if (key === 'timeZone') return zoneField(key, label, hint, readOnly);
   if (SEARCH_KEYS.includes(key)) return searchField(key, label, hint, readOnly);
   if (key === 'icon' || key === 'image') {
     const one = pictureField(key, label, readOnly ? FIXED_HINT : hint, readOnly);
@@ -230,7 +261,7 @@ function render() {
   $('title').textContent = firstTime ? 'サイトの種類を選択' : 'サイト設定';
   $('lead').textContent = firstTime
     ? 'サイトの種類を選んで、名前を付けます。何も公開していないあいだは「サイト設定」で変更でき、アイコンや言語もあとから設定できます。'
-    : 'サイトの種類と名前、言語、アイコン、共有用の画像、検索とアクセス解析を設定します。色とスタイル、フォントは、それぞれ「色・スタイル」「フォント」の画面で設定します。';
+    : 'サイトの種類と名前、言語、アイコン、共有用の画像、検索とアクセス解析、タイムゾーンを設定します。色とスタイル、フォントは、それぞれ「色・スタイル」「フォント」の画面で設定します。';
   document.title = `${firstTime ? 'サイトの種類を選択' : 'サイト設定'} – WebGenEngine`;
   const notes = [];
   if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `設定ファイルを読み込めません（詳細: ${loaded.problem}）。保存すると上書きします。`));
@@ -238,7 +269,7 @@ function render() {
   $('notes').replaceChildren(...notes);
   $('notes').hidden = notes.length === 0;
   kindChoices();
-  for (const id of ['names', 'langs', 'share', 'search']) $(id).replaceChildren();
+  for (const id of ['names', 'langs', 'share', 'search', 'time']) $(id).replaceChildren();
   for (const [key, label, hint, group] of FIELDS) {
     inputs[key] = fieldOf(key, label, hint, loaded.fixed.includes(key));
     $(group).append(inputs[key].el);
@@ -262,6 +293,7 @@ function sync() {
   $('langs-group').hidden = firstTime || !shown.includes('langs');
   $('share-group').hidden = firstTime || !shown.includes('icon');
   $('search-group').hidden = firstTime || !shown.includes('verification');
+  $('time-group').hidden = firstTime || !shown.includes('timeZone');
   $('names-group').hidden = kind === 'none';
   const problems = siteProblems(draft, kind, loaded.fixed);
   for (const [key, x] of Object.entries(inputs)) {
@@ -275,7 +307,7 @@ function sync() {
   $('save').disabled = sending;
   $('undo').disabled = sending;
   // While a save is sent, the form waits (what is typed then would not be what was sent).
-  for (const id of ['kind-group', 'names-group', 'langs-group', 'share-group', 'search-group']) $(id).inert = sending;
+  for (const id of ['kind-group', 'names-group', 'langs-group', 'share-group', 'search-group', 'time-group']) $(id).inert = sending;
   return problems;
 }
 

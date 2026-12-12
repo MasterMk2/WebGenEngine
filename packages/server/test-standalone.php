@@ -1317,7 +1317,7 @@ $foOff = $foOn = $foDb = null;
 
 // Just set up: no kind, every kind may be chosen.
 [$status, , $body] = $ss('GET', '/api/settings');
-check($status === 200 && $body['kind'] === 'none' && $body['kinds'] === ['site', 'blog', 'site-blog'] && $body['fixed'] === [] && $body['hash'] === null && $body['firstTime'] === true && $body['published'] === false && $body['settings']['name'] === '' && count($body['settings']) === 11 && $body['settings']['verification'] === '' && $body['settings']['analytics'] === '' && $body['settings']['tagManager'] === '' && $body['analyticsAllowed'] === false, 'a site just set up: no kind yet, any may be chosen, the first time (Search Console\'s token and Google Analytics too, analytics.md): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+check($status === 200 && $body['kind'] === 'none' && $body['kinds'] === ['site', 'blog', 'site-blog'] && $body['fixed'] === [] && $body['hash'] === null && $body['firstTime'] === true && $body['published'] === false && $body['settings']['name'] === '' && count($body['settings']) === 12 && $body['settings']['timeZone'] === '' && $body['settings']['verification'] === '' && $body['settings']['analytics'] === '' && $body['settings']['tagManager'] === '' && $body['analyticsAllowed'] === false, 'a site just set up: no kind yet, any may be chosen, the first time (Search Console\'s token and Google Analytics too, analytics.md): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 [$status, , $body] = $ss('GET', '/api/settings', null, 'editor');
 check($status === 403 && $body['need'] === 'admin', 'an editor does not see the site\'s settings');
 [$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶']]);
@@ -1601,6 +1601,53 @@ check($status === 200 && $body['kind'] === 'blog' && $status2 === 200 && $after[
 check($status === 409 && $body['reason'] === 'not-a-site', 'a blog alone has no data types');
 [, , $body] = $ssBlog('GET', '/api/settings');
 check($body['kinds'] === ['site', 'blog', 'site-blog'] && $body['firstTime'] === false, 'a blog with nothing published may still become a site');
+
+// The site's time zone (site-settings.md §12, D11). The feed's dates are a post's date at midnight in
+// the site's zone: the zone the site is opened with, not always Japan's.
+$tzDir = $site . '-screen-zone';
+mkdir($tzDir . '/site', 0775, true);
+$tzDb = PageStore::openDatabase('sqlite:' . $tzDir . '/wge.sqlite');
+$tzOpened = SiteAdmin::open($packages, $tzDir, $tzDir . '/site', 'http://127.0.0.1:8771/', $tzDb, $format, SiteAdmin::merged(static fn (string $k): string => $k === 'blogTitle' ? '時差の日記' : '', []), ['http://127.0.0.1:8770'], '', [$host], new Schedules($tzDb), new Cron($tzDb, $tzDir), new Backups($tzDb, $tzDir, $tzDir . '/site'), timeZone: 'America/New_York');
+$tzApi = is_array($tzOpened) ? $tzOpened['api'] : null;
+$tzSaid = [];
+foreach ([['load', ['initialSource' => $page]], ['meta', ['title' => '東の記事', 'date' => '2026-12-01']], ['publish', ['revision' => 0]]] as [$tzWay, $tzBody]) {
+    $tzSaid[] = $tzApi?->handle('POST', "/api/pages/east/{$tzWay}", json_encode($tzBody, JSON_UNESCAPED_UNICODE), ['host' => $host] + $json)[0] ?? null;
+}
+check(str_contains((string) @file_get_contents($tzDir . '/site/feed.xml'), '<pubDate>Tue, 01 Dec 2026 00:00:00 -0500</pubDate>'), 'the feed\'s date at midnight in the zone the site is opened with (it was always Japan\'s): ' . json_encode($tzSaid) . ' ' . (string) @file_get_contents($tzDir . '/site/feed.xml'));
+$tzOpened = $tzApi = $tzDb = null;
+removeTree($tzDir);
+// From the screen: a post published, then the zone chosen.
+$ssBlog('POST', '/api/pages/east/load', ['initialSource' => $page]);
+$ssBlog('POST', '/api/pages/east/meta', ['title' => '東の記事', 'date' => '2026-12-01']);
+$ssBlog('POST', '/api/pages/east/publish', ['revision' => 0]);
+$ssFeed = static fn (): string => (string) @file_get_contents($site . '-screen-blog/site/feed.xml');
+[, , $body] = $ssBlog('GET', '/api/settings');
+check(($body['settings']['timeZone'] ?? null) === '' && in_array('Asia/Tokyo', $body['timeZones'] ?? [], true) && in_array('America/New_York', $body['timeZones'] ?? [], true) && str_contains($ssFeed(), '+0900</pubDate>'), 'none chosen: Japan\'s (the default), and the zones PHP knows to choose from: ' . json_encode($body['settings']['timeZone'] ?? null));
+[$status, , $refused] = $ssBlog('POST', '/api/settings', ['settings' => ['blogTitle' => '合成の日記', 'timeZone' => 'Tokyo'], 'expectedHash' => $body['hash']]);
+check($status === 422 && ($refused['key'] ?? null) === 'timeZone', 'a zone PHP does not know is refused, on its field: ' . json_encode($refused));
+[$status, , $saved] = $ssBlog('POST', '/api/settings', ['settings' => ['blogTitle' => '合成の日記', 'timeZone' => 'America/New_York'], 'expectedHash' => $body['hash']]);
+$kept = json_decode((string) file_get_contents($site . '-screen-blog/site.json'), true);
+check($status === 200 && ($saved['settings']['timeZone'] ?? null) === 'America/New_York' && ($kept['timeZone'] ?? null) === 'America/New_York' && ($saved['rewrote'] ?? 0) > 0 && str_contains($ssFeed(), '<pubDate>Tue, 01 Dec 2026 00:00:00 -0500</pubDate>'), 'chosen: kept in site.json, and the pages written again in that request with it: ' . json_encode([$status, $saved['settings']['timeZone'] ?? null, $saved['rewrote'] ?? null]));
+[, , $listed] = $ssBlog('GET', '/api/schedules');
+check(($listed['timeZone'] ?? null) === 'America/New_York', 'the times given for publishing at a set time are read in it');
+[$status, , $saved] = $ssBlog('POST', '/api/settings', ['settings' => ['blogTitle' => '合成の日記', 'timeZone' => 'Asia/Tokyo'], 'expectedHash' => $saved['hash']]);
+$kept = json_decode((string) file_get_contents($site . '-screen-blog/site.json'), true);
+check($status === 200 && ($saved['settings']['timeZone'] ?? null) === '' && !array_key_exists('timeZone', $kept) && str_contains($ssFeed(), '+0900</pubDate>'), 'Japan\'s chosen again: the default, not kept: ' . json_encode($kept, JSON_UNESCAPED_UNICODE));
+// The operator's (settings.php, or WGE_TIME_ZONE) comes first: read only here.
+$ssOperator = ['timeZone' => 'Europe/London'];
+[, , $body] = $ssBlog('GET', '/api/settings');
+[$status, , $refused] = $ssBlog('POST', '/api/settings', ['settings' => ['blogTitle' => '合成の日記', 'timeZone' => 'UTC'], 'expectedHash' => $body['hash']]);
+[, , $listed] = $ssBlog('GET', '/api/schedules');
+check(in_array('timeZone', $body['fixed'], true) && $body['settings']['timeZone'] === 'Europe/London' && $status === 422 && ($refused['key'] ?? null) === 'timeZone' && ($listed['timeZone'] ?? null) === 'Europe/London', 'the operator\'s zone comes first, and the screen may not change it: ' . json_encode([$body['fixed'], $status]));
+$ssOperator = [];
+// One written by hand that PHP does not know: the site is served in Japan's, and the screen says none.
+file_put_contents($site . '-screen-blog/site.json', json_encode(['blogTitle' => '合成の日記', 'timeZone' => 'Mars/Base'], JSON_UNESCAPED_UNICODE));
+[$status, , $body] = $ssBlog('GET', '/api/settings');
+[, , $listed] = $ssBlog('GET', '/api/schedules');
+check($status === 200 && $body['settings']['timeZone'] === '' && ($listed['timeZone'] ?? null) === 'Asia/Tokyo', 'a zone in site.json PHP does not know: Japan\'s, not the whole site stopped: ' . json_encode([$status, $body['settings']['timeZone'] ?? null, $listed['timeZone'] ?? null]));
+// Ping says the zone, for the editor's "today" (a new post's date).
+[, , $pinged] = $ssBlog('GET', '/api/ping');
+check(($pinged['timeZone'] ?? null) === 'Asia/Tokyo', 'ping says the site\'s zone: ' . json_encode($pinged['timeZone'] ?? null));
 
 // Published once with no kind (the sample page, then taken back): the kind stays as it is.
 $ssPlain = $ssMake($site . '-screen-plain');

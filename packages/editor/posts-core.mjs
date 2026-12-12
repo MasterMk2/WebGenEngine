@@ -47,11 +47,23 @@ export function shownLater(text, server = true) {
   return text.endsWith('。') ? `${text}${SHOWN_LATER}。` : `${text}。${SHOWN_LATER}`;
 }
 
-/** Today's date in the given time zone, as YYYY-MM-DD. */
+/**
+ * Today's date in the given time zone (the site's: siteZone), as YYYY-MM-DD; in Japan's where the
+ * browser does not know the zone.
+ */
 export function today(now = new Date(), timeZone = 'Asia/Tokyo') {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now).map((p) => [p.type, p.value]));
+  let format;
+  try {
+    format = new Intl.DateTimeFormat('en', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+  } catch {
+    format = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' });
+  }
+  const parts = Object.fromEntries(format.formatToParts(now).map((p) => [p.type, p.value]));
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
+
+/** The site's time zone as ping says it (site-settings.md §12), else Japan's (the default; an edition's server). */
+export const siteZone = (ping) => (typeof ping?.timeZone === 'string' && ping.timeZone !== '' ? ping.timeZone : 'Asia/Tokyo');
 
 /** Text and attribute values of the source format: & < > and " as character references. */
 export function sourceText(s) {

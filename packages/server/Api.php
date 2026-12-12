@@ -2450,7 +2450,9 @@ final class Api
             return self::reply(200, ['ok' => true] + ($this->siteUrl !== null ? ['siteUrl' => $this->siteUrl] : []) + ($this->blog !== null ? ['blog' => true, 'blogTitle' => $this->blog->title()] : [])
                 + ($this->site !== null ? ['site' => true, 'siteName' => $this->site->name()] : []) + ($this->hasParts() ? ['parts' => true] : [])
                 + ($this->hasData() ? ['types' => $this->data->forEditor()] : []) + ($this->hasPlugins() ? ['plugins' => true] : [])
-                + ($this->langs() !== null ? ['langs' => $this->langs()] : []) + ($this->edition !== null ? ['edition' => $this->edition] : []));
+                + ($this->langs() !== null ? ['langs' => $this->langs()] : []) + ($this->edition !== null ? ['edition' => $this->edition] : [])
+                // The site's time zone, for the editor's "today" (a new post's date; site-settings.md §12).
+                + ($this->schedules !== null ? ['timeZone' => $this->schedules->timeZone()] : []));
         }
         // The plugins and turning them on and off (plugins.md §3). Without a plugins folder, these are not here.
         if ($this->hasPlugins() && preg_match('#^/api/plugins(?:/(' . Plugins::ID . ')/(enable|disable))?$#D', $path, $m) === 1) {
