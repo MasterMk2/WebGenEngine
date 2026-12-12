@@ -601,7 +601,7 @@ final class FormRules
         $plugins = ($this->site)()['plugins'] ?? null;
         if (array_diff(array_keys($input), ['plugin', 'rule', 'enabled', 'expectedHash']) !== [] || !is_string($input['plugin'] ?? null) || preg_match('/^' . Plugins::ID . '$/D', $input['plugin']) !== 1
             || !self::ident($input['rule'] ?? null) || !is_bool($input['enabled'] ?? null) || !is_string($input['expectedHash'] ?? null) || preg_match('/^[0-9a-f]{64}$/D', $input['expectedHash']) !== 1) {
-            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'plugin・rule・enabled（true か false）・expectedHash（読んだときの pluginHash）が要ります']];
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'plugin・rule・enabled（true か false）・expectedHash（読んだときの pluginHash）が要ります。']];
         }
         if (!$plugins instanceof Plugins) {
             return [404, ['ok' => false, 'reason' => 'not-found']];
@@ -609,10 +609,10 @@ final class FormRules
         return $this->locked(fn (): array => $plugins->locked(function () use ($plugins, $input, $forms): array {
             $now = $this->pluginRules();
             if (!hash_equals(self::pluginHash($now), $input['expectedHash'])) {
-                return [409, ['ok' => false, 'reason' => 'plugin-rules-changed', 'message' => 'プラグインのルールが変わりました（ほかの人の操作か、プラグインの更新・有効化）。再読み込みしてから操作してください']];
+                return [409, ['ok' => false, 'reason' => 'plugin-rules-changed', 'message' => 'プラグインのルールが変わりました（ほかの人の操作か、プラグインの更新・有効化）。再読み込みしてから操作してください。']];
             }
             if (array_filter($now, static fn (array $r): bool => $r['plugin']['id'] === $input['plugin'] && $r['ruleId'] === $input['rule']) === []) {
-                return [404, ['ok' => false, 'reason' => 'not-found', 'message' => 'そのルールは、有効なプラグインのルールにありません']];
+                return [404, ['ok' => false, 'reason' => 'not-found', 'message' => 'そのルールは、有効なプラグインのルールにありません。']];
             }
             $plugins->setRuleOff($input['plugin'], $input['rule'], !$input['enabled'], ($this->now)());
             return [200, ['ok' => true] + $this->shown($forms)];

@@ -1931,6 +1931,9 @@ foreach ([
     }
 }
 check($a9Bad === [], 'a body not of the form: 400: ' . implode(', ', $a9Bad));
+// Each refusal's words end as the screens' do (wording.md §3.6).
+$a9Said = [$psTurn(['plugin' => 'notes'])[1]['message'] ?? '', $psTurn(['plugin' => 'notes', 'rule' => 'tell', 'enabled' => true, 'expectedHash' => $a9Read['pluginHash']])[1]['message'] ?? '', $psTurn(['plugin' => 'notes', 'rule' => 'nothing', 'enabled' => true, 'expectedHash' => $psRead()['pluginHash']])[1]['message'] ?? ''];
+check(array_filter($a9Said, static fn (string $m): bool => !str_ends_with($m, '。')) === [], 'the refusals\' words end with "。": ' . json_encode($a9Said, JSON_UNESCAPED_UNICODE));
 // One the plugin turned off: turned "on" here, it still does not run (an admin only takes back an admin's).
 [$status, $reply] = $psTurn(['plugin' => 'notes', 'rule' => 'idle', 'enabled' => true, 'expectedHash' => $a9Hash]);
 $a9Idle = array_column($reply['pluginRules'] ?? [], null, 'ruleId')['idle'] ?? [];
