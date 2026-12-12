@@ -549,6 +549,7 @@ classic-theme-import.md §7 の D0・D1・T5。ブランチ `feat/wp-import-link
 ### 12.2 Yoast SEO のタイトル（D1）
 
 - 入れ先：**報告だけ**にした。WGE には「検索結果用のタイトル」が無い。書き出す `<title>` と `og:title` はページのタイトル（`page_meta.title`）で、記事一覧・フィード・エディタの一覧も同じ値を使う。`page_meta.title` に入れると一覧の題名が変わる。新しい鍵にすると、書き出し器（JS と PHP の `<title>`）・保存の検査・エディタの欄・サイト一式の zip まで変えることになり、この作業の外。欄を作るかは持ち主の判断（§12.5）
+  - 2026-12-12 から、`<title>` はページのタイトルにサイトの名前を添えた形（「ページのタイトル – サイトの名前」、rendering.md §5.2）。`og:title` はページのタイトルのまま
 - WXR の postmeta の `_yoast_wpseo_title`（Yoast でその記事に決めたタイトル。無ければ Yoast はひな形を使う）を読む。あれば件の注記 `yoast-title`（詳細にそのタイトル）。ページのタイトル・Yoast のひな形の結果と同じなら出さない。置き換えられない変数が残れば `yoast-title-variables`（詳細に残った形）
 - `yoast.json`（P0 の形）：`POST /api/import` の任意の欄 `yoast`、コマンドラインの `--yoast <yoast.json>`。サーバーで検査し直す（`version` 1、`titles` はオブジェクト、`posts` は 20,000 件まで、各件の `id`・`title`・`description`（10,000 文字まで）・`type`・`noindex`）。合わなければ 422（`code: yoast`）
   - 同じ id と種類の件があれば、そのタイトルと説明文（Yoast が実際に書き出す、変数を解いた値）を使う。説明文は `page_meta.description` に入る（前は `_yoast_wpseo_metadesc` をそのまま入れ、変数があれば報告だけだった）

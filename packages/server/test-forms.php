@@ -437,6 +437,12 @@ $en = (string) file_get_contents($tmp . '/langs/en/contact.html');
 check($status === 200 && str_contains($en, 'action="https://cms.example.com/api/forms/contact-en/inquiry"') && str_contains($en, 'Name <span class="wge-field-required">Required</span>') && str_contains($en, 'Leave this empty'), 'an English page\'s form: its own address and English words');
 $lForms->writePages();
 check(str_contains((string) file_get_contents($tmp . '/langs/_wge/forms/en/sent.html'), '<html lang="en">') && str_contains((string) file_get_contents($tmp . '/langs/_wge/forms/en/sent.html'), 'href="../../../style.css"') && str_contains((string) file_get_contents($tmp . '/langs/_wge/forms/sent.html'), '<html lang="ja">'), 'the pages a form answers with, in each language');
+check(str_contains((string) file_get_contents($tmp . '/langs/_wge/forms/sent.html'), '<title>送信しました</title>'), 'without the site\'s name given: titled as before');
+// Given the site's name in each language (SiteAdmin gives Site::nameIn): after each page's title (rendering.md §5.2).
+$nForms = new Forms($lDb, $format, $plain, $tmp . '/langs-named', 'https://example.com/site/', $editor, [$editor], ['ja', 'en'], $now, nameIn: (new Site('合成の祭', $schema, ['ja', 'en'], [], ['en' => 'Synthetic Fest']))->nameIn(...));
+$nForms->writePages();
+$nRead = static fn (string $path): string => (string) @file_get_contents($tmp . '/langs-named/_wge/forms/' . $path);
+check(str_contains($nRead('sent.html'), '<title>送信しました – 合成の祭</title>') && str_contains($nRead('error-invalid.html'), '<title>送信できませんでした – 合成の祭</title>') && str_contains($nRead('en/sent.html'), '<title>Sent – Synthetic Fest</title>'), 'the pages a form answers with, titled with the site\'s name in their language');
 $lSa = new Standalone(new Accounts($lDb, $now, hashOptions: $cheap), $lApi, $lDb, $packages, $tmp . '/langs', [$editor], null, $now, forms: $lForms);
 $post = static fn (string $page) => $lSa->handle('POST', "/api/forms/{$page}/inquiry", http_build_query($good), ['host' => $host, 'content-type' => 'application/x-www-form-urlencoded', 'origin' => 'https://example.com']);
 check($post('contact-en')[1]['Location'] === 'https://example.com/site/_wge/forms/en/sent.html' && $post('contact')[1]['Location'] === 'https://example.com/site/_wge/forms/sent.html', 'the answer is in the page\'s language, under the site\'s address (a folder of its host)');

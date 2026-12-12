@@ -237,6 +237,10 @@ foreach (['index.html', 'info/a.html', 'blog/index.html', 'blog/news/index.html'
     $html = (string) file_get_contents($preview . '/' . $page);
     check(str_contains($html, "<title>") && preg_match('#<title>[^<]*</title>\n<meta name="robots" content="noindex, nofollow">#', $html) === 1, "{$page} says noindex first");
 }
+// Its pages are titled with its own name (rendering.md §5.2): its top page with the name alone.
+$titleIn = static fn (string $page): ?string => preg_match('#<title>([^<]*)</title>#', (string) file_get_contents($preview . '/' . $page), $m) === 1 ? $m[1] : null;
+$titles27 = array_map($titleIn, ['index.html', 'info/a.html', 'blog/index.html', 'blog/news/index.html']);
+check($titles27 === ['合成の祭 2027', '案内 2027 – 合成の祭 2027', '合成の祭ブログ – 合成の祭 2027', 'お知らせ – 合成の祭 2027'], 'its pages are titled with its own name: ' . json_encode($titles27, JSON_UNESCAPED_UNICODE));
 check(!str_contains((string) file_get_contents($preview . '/blog/index.html'), 'feed.xml'), 'its blog offers no feed');
 check(str_contains((string) file_get_contents($preview . '/index.html'), '<link rel="canonical" href="https://preview.fest.example/2027/">'), 'its pages are at its own address');
 check($snapshot($tmp . '/site') === $live0, 'publishing in it changes nothing of the live site, byte for byte');

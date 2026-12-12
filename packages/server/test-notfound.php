@@ -169,7 +169,7 @@ check($status === 409 && $body['reason'] === 'not-found-page', 'nor given anothe
 [$status] = $post('/api/pages/part-404/publish', ['revision' => 0]);
 $html = $read('404.html');
 check($status === 200 && $html !== '', 'published, it is written at 404.html');
-check(str_contains($html, '<meta name="robots" content="noindex, nofollow">') && !str_contains($html, 'rel="canonical"') && !str_contains($html, 'og:') && str_contains($html, '<title>合成の 404</title>') && str_contains($html, '<html lang="ja">'), 'noindex, and no address of its own for search engines or sharing');
+check(str_contains($html, '<meta name="robots" content="noindex, nofollow">') && !str_contains($html, 'rel="canonical"') && !str_contains($html, 'og:') && str_contains($html, '<title>合成の 404 – 合成の祭</title>') && str_contains($html, '<html lang="ja">'), 'noindex, and no address of its own for search engines or sharing; titled with the site\'s name (rendering.md §5.2)');
 $addresses = addressesIn($html);
 $off = array_values(array_filter($addresses, static fn (string $a): bool => !str_starts_with($a, '/fest/') && !str_starts_with($a, '#') && !str_starts_with($a, 'https://')));
 check($off === [], 'every address on it is from the site\'s path on its host, a place in the page or another site, never relative: ' . json_encode($off));
