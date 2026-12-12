@@ -72,6 +72,10 @@ final class PageStore
         if (!in_array('path', $columns, true)) {
             $db->exec('ALTER TABLE page_meta ADD COLUMN path TEXT');
         }
+        // A blog post's featured picture (blog.md §15, 2026-12-12): an upload's name in media/, '' for none.
+        if (!in_array('featured', $columns, true)) {
+            $db->exec("ALTER TABLE page_meta ADD COLUMN featured TEXT NOT NULL DEFAULT ''");
+        }
         // The files a site's publishing wrote (site.md §4): only these are ever replaced or removed.
         // "page" is the page's id, or "" for the stylesheet the pages share.
         $db->exec('CREATE TABLE IF NOT EXISTS site_files (

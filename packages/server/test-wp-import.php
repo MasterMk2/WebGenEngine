@@ -306,6 +306,9 @@ check(preg_match('/^20240510-[0-9a-f]{4}$/D', $postId) === 1 && $pages[$postId][
 $src = $pages[$postId]['draft_source'];
 $has = static fn (string $line): bool => str_contains($src, $line);
 check($has("<Section padding=\"lg\" width=\"narrow\">\n  <Stack gap=\"md\">\n    <Heading level=\"1\">ブロックの見本 &amp; お知らせ</Heading>\n    <!-- WordPress の画像（アイキャッチ）: https://old.example.com/wp-content/uploads/2024/05/cafe.jpg -->\n    <Image src=\"sample/photo.svg\" alt=\"店の外観\" />"), 'the title, then the featured picture as the placeholder photo with its old address above it');
+// The post's own featured picture (blog.md §15) is an upload's: none is set by an import, which brings no
+// picture; the placeholder above is the post's picture until one is chosen (wp-import.md §2.4).
+check($db->query('SELECT featured FROM page_meta WHERE id = ' . $db->quote($postId))->fetchColumn() === '' && (int) $db->query("SELECT COUNT(*) FROM page_meta WHERE featured <> ''")->fetchColumn() === 0, 'its _thumbnail_id sets no featured picture of the post (no picture is imported)');
 check($has('<Text>新しい<Strong>季節のメニュー</Strong>が<Em>始まりました</Em>。<Link href="/company/">会社案内</Link>と<Link href="/blog/' . $byWp[101] . '/">下書きの記事</Link>、<Link href="https://old.example.com/category/news/">お知らせの一覧</Link>、<Link href="https://example.org/" target="_blank">よそのサイト</Link>。</Text>'), 'a paragraph: bold, italic, links to what was taken in rewritten, the old site\'s other pages and other sites kept');
 check($has("<List>\n      <ListItem>ラテ</ListItem>\n      <ListItem><Strong>抹茶</Strong>のケーキ</ListItem>\n    </List>") && $has("<List ordered=\"true\">\n      <ListItem>注文する</ListItem>"), 'lists (list-item blocks too) and an ordered list');
 check($has('<Html><ul><li>飲み物<ul><li>コーヒー</li></ul></li></ul></Html>'), 'a nested list: an Html box');
@@ -486,8 +489,8 @@ check($status === 422 && $refused['code'] === 'broken' && (int) $db->query('SELE
 
 // ------------------------------------------------- part 10: a restore takes the pages back, then they are taken in again
 
-// (A backup is a copy of SQLite's file; MySQL's form is still to come, mysql.md §6, 6.)
-if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+// (A backup is a copy of SQLite's file, or on MySQL its tables' rows: mysql.md §4.2.)
+{
     $rData = $tmp . '/restore-data';
     $rSite = $tmp . '/restore-site';
     mkdir($rData, 0775, true);
@@ -1713,8 +1716,9 @@ check($formsOf22($srcK22(43)) === [] && str_contains($srcK22(43), '<ListItem>項
 [$db22k, $api22k] = [null, null];
 
 // A restore to before the import takes the names back with the pages (Backups::RESTORED); taken in
-// again, the same names are made again. (A backup is a copy of SQLite's file: mysql.md §6, 6.)
-if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+// again, the same names are made again. (A backup is a copy of SQLite's file, or on MySQL its
+// tables' rows: mysql.md §4.2.)
+{
     $kData22 = $tmp . '/cf7-restore-data';
     mkdir($kData22, 0775, true);
     $kdb22 = TestDb::open('sqlite:' . $kData22 . '/wge.sqlite');
@@ -2120,9 +2124,9 @@ if (TestDb::sqliteOnly('a table of an older version, made by hand')) {
 }
 
 // Information (a): the record's new columns have defaults: a backup of before them (site, cf7, name,
-// run) is put back over the table as it is now, and the next import works. (A backup is a copy of
-// SQLite's file, and the table of before is made by hand: mysql.md §6, 6.)
-if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+// run) is put back over the table as it is now, and the next import works. (The table of before is
+// made by hand: on MySQL the catalog makes it as this version has it, so there is no table of before.)
+if (TestDb::sqliteOnly('a table of an older version, made by hand')) {
     $kData24 = $tmp . '/cf7-old-backup';
     mkdir($kData24, 0775, true);
     $kdb24 = TestDb::open('sqlite:' . $kData24 . '/wge.sqlite');

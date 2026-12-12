@@ -40,6 +40,7 @@ require __DIR__ . '/Media.php';
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Backups;
+use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\Media;
@@ -398,8 +399,8 @@ check(array_values(array_diff($withTable['tables'], $without['tables'])) === $me
 
 // ------------------------------------------------- part 7: a backup put back brings a file back, without its row
 
-// A backup is a copy of SQLite's file; MySQL's form is still to come (mysql.md §6, 6).
-if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+// A backup is a copy of SQLite's file, or on MySQL its tables' rows (mysql.md §4.2).
+{
     $bkData = $tmp . '/bk-data';
     $bkSite = $tmp . '/bk-data/site';
     mkdir($bkSite, 0775, true);
@@ -482,6 +483,32 @@ check($status === 409 && $body['settings'] === ['site'], 'an icon the operator\'
 [$status, $body] = $sa('POST', '/api/media/' . $n($unused) . '/delete', [], 'editor');
 check($status === 200 && !is_file($saDir . '/site/media/' . $n($unused)), 'an editor takes away one nothing uses');
 $opened = null;
+
+// A blog post's featured picture (blog.md §15): a use of its post, as the post is now (published or a
+// draft), never taken away while set; taken away once nothing names it.
+$fiDir = $tmp . '/featured';
+mkdir($fiDir);
+$fiDb = TestDb::open('sqlite:' . $tmp . '/featured.sqlite');
+$fiMedia = new Media($fiDb, $fiDir, static fn (): array => ['icon' => '', 'image' => '', 'site' => ''], $now);
+$fiApi = new Api($fiDb, $fiDir, $format, $renderer, $now, siteUrl: 'https://site.example/', blog: new Blog('合成のお知らせ', $format, $renderer, 'https://site.example/'), media: $fiMedia);
+$fip = static fn (string $path, array $body) => $fiApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$fiFile = basename((string) ($fip('/api/media', ['data' => base64_encode(png(400, 300, 'featured'))])[1]['src'] ?? ''));
+$fiUses = static function () use ($fiApi, $fiFile): array {
+    [, $body] = $fiApi->handle('GET', '/api/media', '', []);
+    return array_column($body['files'] ?? [], null, 'file')[$fiFile]['usedBy'] ?? ['none'];
+};
+$fip('/api/pages/20261201-aaaa/load', ['initialSource' => "<Text>写真の無い記事</Text>\n", 'meta' => ['title' => '合成の記事', 'date' => '2026-12-01']]);
+check($fiUses() === [], 'uploaded, named by nothing yet');
+$fip('/api/pages/20261201-aaaa/meta', ['title' => '合成の記事', 'date' => '2026-12-01', 'featured' => $fiFile]);
+check($fiUses() === [['id' => '20261201-aaaa', 'title' => '合成の記事', 'kind' => 'post', 'how' => ['draft']]], 'a draft post\'s featured picture: used by it, as a draft: ' . json_encode($fiUses(), JSON_UNESCAPED_UNICODE));
+$fip('/api/pages/20261201-aaaa/publish', ['revision' => 0]);
+check(($fiUses()[0]['how'] ?? null) === ['published'], 'published: as published');
+[$status, $body] = $fip('/api/media/' . $fiFile . '/delete', []);
+check($status === 409 && ($body['reason'] ?? null) === 'in-use' && is_file($fiDir . '/media/' . $fiFile), 'never taken away while it is the featured picture (409 in-use): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+$fip('/api/pages/20261201-aaaa/meta', ['title' => '合成の記事', 'date' => '2026-12-01', 'featured' => '']);
+[$status] = $fip('/api/media/' . $fiFile . '/delete', []);
+check($status === 200 && !is_file($fiDir . '/media/' . $fiFile), 'cleared, it is taken away as any other');
+$fiApi = $fiMedia = $fiDb = null;
 
 $api = $edApi = $media = $linkMedia = $bkApi = $db = $bkDb = $saDb = $oldDb = $old = $accounts = $backups = $cron = null;
 removeTree($tmp);
