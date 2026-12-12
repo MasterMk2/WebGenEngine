@@ -12,7 +12,7 @@ import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from '.
 const $ = (id) => document.getElementById(id);
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
 // Which pages a script is put in (plugins.md §8).
-const SCRIPT_ON = { collection: '「データ一覧」のあるページ', nav: '開閉するメニューのあるページ', all: 'サイトのすべてのページ' };
+const SCRIPT_ON = { collection: '「データ一覧」のあるページ', nav: '開閉するメニューのあるページ。ヘッダー・フッターにあれば、ほぼすべてのページ', all: 'サイトのすべてのページ' };
 
 // The API's answer, or a refusal in the same form (network, or a page that is not the API's).
 async function call(path, body) {

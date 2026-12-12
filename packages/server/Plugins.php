@@ -160,8 +160,14 @@ final class Plugins
         $db->exec('CREATE TABLE IF NOT EXISTS plugin_state (
             id TEXT PRIMARY KEY,
             permissions TEXT NOT NULL,
-            approved_at INTEGER NOT NULL
+            approved_at INTEGER NOT NULL,
+            scripts INTEGER
         )');
+        // How many scripts it had when last counted (enable(); plugins.md §8.6.1 の 5, 2026-12-12). A table
+        // made before gets the column, NULL in its rows: not counted yet.
+        if (!in_array('scripts', array_column($db->query('PRAGMA table_info(plugin_state)')->fetchAll(PDO::FETCH_ASSOC), 'name'), true)) {
+            $db->exec('ALTER TABLE plugin_state ADD COLUMN scripts INTEGER');
+        }
         return new self($db, $dir, $base['types'] ?? [], $bundled, $onlyBundled, $added, $format, $rules);
     }
 
@@ -1307,6 +1313,11 @@ final class Plugins
      * before it. Each as declared, its actions those its approved rights allow (they are all, as check()
      * made the rights exactly what the rules do). A row lists the rules a plugin declares, on or not.
      *
+     * The scripts of the plugins that are on always fit a page, MAX_PAGE_SCRIPTS at most, whichever pages
+     * they are for (plugins.md §8.6.1 の 5; the review of #256, 低-1): past it, some wait to be approved
+     * again, as one with new rights does ("changed", with reason "scripts-many" and why), and add nothing
+     * (pastCap() says which). Tried again without them, until it fits.
+     *
      * @param array<string, list<string>>|null $approved by id, in place of what is saved (to try a change first)
      * @param array<string, array<string, mixed>|null>|null $instead plugins as read, by id, in place of those read (null: none), to try one first (candidate())
      * @param string|null $newest the one approved now, after all the others (to try turning it on)
@@ -1315,6 +1326,75 @@ final class Plugins
     public function resolve(?array $approved = null, ?array $instead = null, ?string $newest = null): array
     {
         $approved ??= $this->approved();
+        $waiting = [];
+        while (true) {
+            $resolved = $this->resolveWith($approved, $instead, $newest, $waiting);
+            $more = $this->pastCap($resolved['scripts'], $newest);
+            if ($more === []) {
+                return $resolved;
+            }
+            $waiting += $more;
+        }
+    }
+
+    /**
+     * Those to wait when the scripts of the plugins on are past MAX_PAGE_SCRIPTS, by id => why, until
+     * the rest fit: first those with more scripts than when they were last counted (when one was turned
+     * on, enable()), in the order of their ids; then the others, the one approved last first ($newest,
+     * being approved now, before all). A plugin without scripts never waits.
+     *
+     * @param list<array{plugin: string, file: string}> $scripts
+     * @return array<string, string>
+     */
+    private function pastCap(array $scripts, ?string $newest): array
+    {
+        $total = count($scripts);
+        if ($total <= self::MAX_PAGE_SCRIPTS) {
+            return [];
+        }
+        $of = [];
+        foreach ($scripts as $s) {
+            $of[$s['plugin']] = ($of[$s['plugin']] ?? 0) + 1;
+        }
+        $counted = $this->scriptCounts();
+        $at = $this->approvedAt();
+        $grown = [];
+        $rest = [];
+        foreach ($of as $id => $n) {
+            $id = (string) $id;
+            $was = $id === $newest ? null : ($counted[$id] ?? null);
+            if ($was !== null && $n > $was) {
+                $grown[$id] = $was;
+            } else {
+                $rest[] = $id;
+            }
+        }
+        ksort($grown, SORT_STRING);
+        usort($rest, static fn (string $a, string $b): int => [$b === $newest, $at[$b] ?? PHP_INT_MAX, $b] <=> [$a === $newest, $at[$a] ?? PHP_INT_MAX, $a]);
+        $out = [];
+        $left = $total;
+        foreach ([...array_map('strval', array_keys($grown)), ...$rest] as $id) {
+            if ($left <= self::MAX_PAGE_SCRIPTS) {
+                break;
+            }
+            $out[$id] = (isset($grown[$id]) ? "新しいバージョンでスクリプトが {$grown[$id]} 個から {$of[$id]} 個に増え、" : '')
+                . "有効なプラグインのスクリプトが合わせて {$total} 個になり、1 ページに読み込める " . self::MAX_PAGE_SCRIPTS . ' 個を超えるため、'
+                . (isset($grown[$id]) ? '' : 'あとから有効にした') . 'このプラグインは動作していません';
+            $left -= $of[$id];
+        }
+        return $out;
+    }
+
+    /**
+     * resolve() with those in $waiting (pastCap(), by id => why) left waiting.
+     *
+     * @param array<string, list<string>> $approved
+     * @param array<string, array<string, mixed>|null>|null $instead
+     * @param array<string, string> $waiting
+     * @return array<string, mixed>
+     */
+    private function resolveWith(array $approved, ?array $instead, ?string $newest, array $waiting): array
+    {
         $found = [];
         foreach ($this->found as $p) {
             $found[$p['id']] = $p;
@@ -1385,6 +1465,11 @@ final class Plugins
             // Another plugin turned on before stays on, as standalone.md §8.3 decided.
             if ($sameOrigin && $p['bundled'] === false) {
                 $list[$p['id']] = $row + ['state' => 'held'];
+                continue;
+            }
+            // Its scripts would be past what a page loads (pastCap()): it waits to be approved again.
+            if (isset($waiting[$p['id']])) {
+                $list[$p['id']] = $row + ['state' => 'changed', 'approved' => $was, 'reason' => 'scripts-many', 'problem' => ['key' => 'scripts', 'message' => $waiting[$p['id']]]];
                 continue;
             }
             $clash = null;
@@ -1581,19 +1666,33 @@ final class Plugins
                 return [409, ['ok' => false, 'reason' => 'clash', 'problem' => $row['problem']]];
             }
         }
-        foreach (self::stopped($this->resolve(), $tried, $id) as $stop) {
-            return [409, ['ok' => false, 'reason' => 'clash', 'problem' => ['key' => $stop['problem']['key'], 'message' => "有効にすると、先に有効なプラグイン「{$stop['name']}」が止まります（{$stop['problem']['message']}）"]]];
+        $before = $this->resolve();
+        // A page loads MAX_PAGE_SCRIPTS at most, whichever pages they are for (plugins.md §8.6.1 の 5): one that
+        // would wait (being the newest, it is the first to, pastCap()) or leave another on now waiting is
+        // refused, saying how many there would be. One that waits already is not asked of: a plugin without
+        // scripts is turned on as before, and so is one with scripts that fit with those on.
+        $waitingBefore = array_column(array_filter($before['list'], static fn (array $r): bool => ($r['reason'] ?? null) === 'scripts-many'), 'id');
+        foreach ($tried['list'] as $row) {
+            if (($row['reason'] ?? null) === 'scripts-many' && ($row['id'] === $id || !in_array($row['id'], $waitingBefore, true))) {
+                $wanted = array_sum(array_map(static fn (array $r): int => $r['state'] === 'on' || ($r['reason'] ?? null) === 'scripts-many' ? count($r['scripts'] ?? []) : 0, $tried['list']));
+                return [409, ['ok' => false, 'reason' => 'scripts-many', 'problem' => ['key' => 'scripts', 'message' => "有効にすると、有効なプラグインのスクリプトが合わせて {$wanted} 個になり、1 ページに読み込める " . self::MAX_PAGE_SCRIPTS . ' 個を超えます。ほかのスクリプトのプラグインを無効にしてから有効にしてください']]];
+            }
         }
-        // A page loads MAX_PAGE_SCRIPTS at most, whichever pages they are for (plugins.md §8.6): past it, a page
-        // would not be written, and with scripts on all pages none would. Asked only of one with scripts: one
-        // without adds none (a site past it already, by a new version's, turns its others on as before).
-        if (isset($p['manifest']['scripts']) && count($tried['scripts']) > self::MAX_PAGE_SCRIPTS) {
-            return [409, ['ok' => false, 'reason' => 'scripts-many', 'problem' => ['key' => 'scripts', 'message' => '有効にすると、有効なプラグインのスクリプトが合わせて ' . count($tried['scripts']) . ' 個になり、1 ページに読み込める ' . self::MAX_PAGE_SCRIPTS . ' 個を超えます。ほかのスクリプトのプラグインを無効にしてから有効にしてください']]];
+        foreach (self::stopped($before, $tried, $id) as $stop) {
+            return [409, ['ok' => false, 'reason' => 'clash', 'problem' => ['key' => $stop['problem']['key'], 'message' => "有効にすると、先に有効なプラグイン「{$stop['name']}」が止まります（{$stop['problem']['message']}）"]]];
         }
         $sorted = $declared;
         sort($sorted, SORT_STRING);
-        $q = $this->db->prepare('INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at) VALUES (?, ?, ?)');
-        $q->execute([$id, json_encode($sorted, JSON_THROW_ON_ERROR), $now]);
+        $q = $this->db->prepare('INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at, scripts) VALUES (?, ?, ?, ?)');
+        $q->execute([$id, json_encode($sorted, JSON_THROW_ON_ERROR), $now, count($p['manifest']['scripts'] ?? [])]);
+        // The scripts of each on with it counted (pastCap()): from here, a version with more is one that grew.
+        // So those on add up to MAX_PAGE_SCRIPTS at most, and those that grew are always enough to wait.
+        $count = $this->db->prepare('UPDATE plugin_state SET scripts = ? WHERE id = ?');
+        foreach ($tried['list'] as $row) {
+            if ($row['state'] === 'on' && $row['id'] !== $id) {
+                $count->execute([count($row['scripts'] ?? []), $row['id']]);
+            }
+        }
         return null;
     }
 
@@ -1632,6 +1731,16 @@ final class Plugins
     public function count(): int
     {
         return count($this->found);
+    }
+
+    /** How many scripts each approved one had when last counted (enable()), by id; null: not counted yet. @return array<string, int|null> */
+    private function scriptCounts(): array
+    {
+        $out = [];
+        foreach ($this->db->query('SELECT id, scripts FROM plugin_state')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $out[(string) $r['id']] = $r['scripts'] === null ? null : (int) $r['scripts'];
+        }
+        return $out;
     }
 
     /** @return array<string, list<string>> the rights approved, by plugin id */

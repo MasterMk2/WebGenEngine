@@ -4491,21 +4491,170 @@ $alp('/api/plugins/four/enable', ['permissions' => ['viewer-script', 'viewer-scr
 [$s11, $many] = $alp('/api/plugins/folding/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
 check($status === 200 && substr_count($alr('index.html'), '<script src=') === 10 && $s11 === 409 && ($many['reason'] ?? null) === 'scripts-many' && str_contains($many['problem']['message'] ?? '', '11 個') && !str_contains($alr('index.html'), 'fold.js'),
     'ten scripts on: the eleventh refused, said: ' . json_encode($many, JSON_UNESCAPED_UNICODE));
+// A new version with one more (eleven): that version waits to be approved again (changed, scripts-many; the
+// review of #256, 低-1), as one with new rights does; every other script is on the pages, none cut.
 $alPut('four', ['name' => '四つ', 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => array_map(static fn (int $i): array => ['file' => "g{$i}.js", 'on' => 'all'], range(1, 5))], []);
 $al = $alApi();
 $alLog = ini_set('error_log', $alDir . '/error.log');
 $al->rebuildSite();
 ini_set('error_log', (string) $alLog);
-check(substr_count($alr($alCatPath . 'page/2/index.html'), '<script src=') === 10 && str_contains((string) @file_get_contents($alDir . '/error.log'), 'left out'), 'a new version past ten: the pages written with ten, the rest said in the log: ' . (string) @file_get_contents($alDir . '/error.log'));
-// Past ten so, a plugin without scripts is turned on as before (it adds none); one with a script is refused.
+$alRows = array_column($al->pluginList(), null, 'id');
+$alDeep = $alr($alCatPath . 'page/2/index.html');
+check(($alRows['four']['state'] ?? null) === 'changed' && ($alRows['four']['reason'] ?? null) === 'scripts-many' && str_contains($alRows['four']['problem']['message'] ?? '', '4 個から 5 個') && str_contains($alRows['four']['problem']['message'] ?? '', '11 個')
+    && ($alRows['five']['state'] ?? null) === 'on' && ($alRows['everywhere']['state'] ?? null) === 'on',
+    'a new version past ten: it waits, why said in the list (the others on): ' . json_encode(array_map(static fn (array $r): array => array_intersect_key($r, array_flip(['state', 'reason', 'problem'])), $alRows), JSON_UNESCAPED_UNICODE));
+check(substr_count($alDeep, '<script src=') === 6 && str_contains($alDeep, '/_wge/plugins/everywhere/all.js') && !str_contains($alDeep, '/_wge/plugins/four/') && !str_contains((string) @file_get_contents($alDir . '/error.log'), 'left out'),
+    'the pages written with all the scripts of those on, none cut, nothing in the log: ' . (string) @file_get_contents($alDir . '/error.log'));
+[$sFour, $four] = $alp('/api/plugins/four/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+check($sFour === 409 && ($four['reason'] ?? null) === 'scripts-many' && str_contains($four['problem']['message'] ?? '', '11 個'), 'approving it again is refused as turning one on past ten is: ' . json_encode($four, JSON_UNESCAPED_UNICODE));
+// With it waiting, a plugin without scripts is turned on as before (it adds none), and so is one with a
+// script that fits (seven); the one waiting is still refused (twelve).
 $alPut('notes', ['name' => '覚え書き', 'permissions' => ['data-types'], 'types' => [['id' => 'memo', 'label' => '覚え書き', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]], []);
 $al = $alApi();
 [$sNotes] = $alp('/api/plugins/notes/enable', ['permissions' => ['data-types']]);
-[$sFold, $fold] = $alp('/api/plugins/folding/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
-check($sNotes === 200 && $sFold === 409 && ($fold['reason'] ?? null) === 'scripts-many', 'past ten: one without scripts turned on, one with a script refused: ' . json_encode([$sNotes, $sFold, $fold['reason'] ?? null]));
+[$sFold] = $alp('/api/plugins/folding/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+[$sFour, $four] = $alp('/api/plugins/four/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+check($sNotes === 200 && $sFold === 200 && $sFour === 409 && ($four['reason'] ?? null) === 'scripts-many' && str_contains($four['problem']['message'] ?? '', '12 個'),
+    'one without scripts and one that fits turned on; the one waiting still refused: ' . json_encode([$sNotes, $sFold, $sFour, $four['problem']['message'] ?? null], JSON_UNESCAPED_UNICODE));
+// Room made: the one waiting does not come on by itself (its approval is forgotten and said, as for a name freed).
+$alp('/api/plugins/folding/disable', []);
+[$sOff, $off] = $alp('/api/plugins/five/disable', []);
+check($sOff === 200 && array_column($off['offToo'] ?? [], 'id') === ['four'] && (array_column($al->pluginList(), 'state', 'id')['four'] ?? null) === 'off', 'room made: the one waiting is off, said: ' . json_encode($off['offToo'] ?? null, JSON_UNESCAPED_UNICODE));
+$alp('/api/plugins/everywhere/disable', []);
+$alp('/api/plugins/notes/disable', []);
 // The renderer takes as many (JS and PHP), as the server cuts them to.
 preg_match('/const MAX_SCRIPTS = (\d+);/', (string) file_get_contents($packages . '/source/js/render.mjs'), $alMax);
 check((new ReflectionClassConstant(Renderer::class, 'MAX_SCRIPTS'))->getValue() === Plugins::MAX_PAGE_SCRIPTS && (int) ($alMax[1] ?? 0) === Plugins::MAX_PAGE_SCRIPTS, 'the scripts a page loads at most: the same in Plugins and both renderers');
+
+// The scripts of the plugins that are on always fit a page, whatever new versions bring (plugins.md §8.6.1
+// の 5): so a page is never cut (Api::pageScripts keeps its cut as a guard only). Plugins driven directly,
+// each case in its own folder and database. Each of $n scripts on all pages.
+$capPut = static function (string $dir, string $id, int $n): void {
+    @mkdir($dir . '/' . $id, 0775, true);
+    $scripts = array_map(static fn (int $i): array => ['file' => "s{$i}.js", 'on' => 'all'], range(1, $n));
+    file_put_contents($dir . '/' . $id . '/plugin.json', json_encode(['version' => 1, 'id' => $id, 'name' => '名前 ' . $id, 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => $scripts]));
+    foreach ($scripts as $s) {
+        file_put_contents($dir . '/' . $id . '/' . $s['file'], "// {$id}\n");
+    }
+};
+$capRights = ['viewer-script', 'viewer-script-all-pages'];
+// Whether it holds: ten at most, and each script of each plugin on among them; and the states by id.
+$capHolds = static function (Plugins $pl): bool {
+    $r = $pl->resolve();
+    $files = array_map(static fn (array $s): string => $s['plugin'] . '/' . $s['file'], $r['scripts']);
+    foreach ($r['list'] as $row) {
+        foreach ($row['state'] === 'on' ? $row['scripts'] ?? [] : [] as $s) {
+            if (!in_array($row['id'] . '/' . $s['file'], $files, true)) {
+                return false;
+            }
+        }
+    }
+    return count($files) <= Plugins::MAX_PAGE_SCRIPTS;
+};
+$capStates = static fn (Plugins $pl): array => array_map(static fn (array $r): string => $r['state'] . (isset($r['reason']) ? ':' . $r['reason'] : ''), array_column($pl->resolve()['list'], null, 'id'));
+$capCase = static function (string $name) use ($alDir): array {
+    $dir = $alDir . '/cap-' . $name;
+    mkdir($dir, 0775, true);
+    return [$dir, TestDb::open('sqlite::memory:')];
+};
+
+// The review's case: aa (4), zz-consent (1, a consent banner), bb (4) on; cc (2) refused; then new versions of
+// aa and bb with five each (eleven), the same rights. Those that grew wait, by id, until it fits: aa. The
+// consent banner, which did not change, stays on every page.
+[$capDir, $capDb] = $capCase('review');
+$capPut($capDir, 'aa', 4);
+$capPut($capDir, 'zz-consent', 1);
+$capPut($capDir, 'bb', 4);
+$capPut($capDir, 'cc', 2);
+$pl = Plugins::open($capDb, $capDir, null);
+$capOn = [$pl->enable('aa', $capRights, 1), $pl->enable('zz-consent', $capRights, 2), $pl->enable('bb', $capRights, 3)];
+$capCc = $pl->enable('cc', $capRights, 4);
+check($capOn === [null, null, null] && ($capCc[0] ?? null) === 409 && ($capCc[1]['reason'] ?? null) === 'scripts-many' && str_contains($capCc[1]['problem']['message'] ?? '', '11 個') && $capHolds($pl),
+    'nine on, the eleventh refused: ' . json_encode([$capOn, $capCc], JSON_UNESCAPED_UNICODE));
+$capPut($capDir, 'aa', 5);
+$capPut($capDir, 'bb', 5);
+$pl = Plugins::open($capDb, $capDir, null);
+$capAa = array_column($pl->resolve()['list'], null, 'id')['aa'] ?? [];
+check($capStates($pl) === ['aa' => 'changed:scripts-many', 'bb' => 'on', 'cc' => 'off', 'zz-consent' => 'on'] && $capHolds($pl) && in_array('zz-consent/s1.js', array_map(static fn (array $s): string => $s['plugin'] . '/' . $s['file'], $pl->resolve()['scripts']), true)
+    && ($capAa['problem']['key'] ?? null) === 'scripts' && str_contains($capAa['problem']['message'] ?? '', '4 個から 5 個') && str_contains($capAa['problem']['message'] ?? '', '11 個'),
+    'new versions past ten: aa waits (the first by id of those that grew), the consent banner stays: ' . json_encode([$capStates($pl), $capAa['problem'] ?? null], JSON_UNESCAPED_UNICODE));
+// Room made by turning bb off: aa does not come on by itself (its approval forgotten, said).
+$capForgot = [];
+check($pl->disable('bb', $capForgot) === null && $capForgot === ['aa'] && $capStates(Plugins::open($capDb, $capDir, null))['aa'] === 'off', 'room made: the one waiting is off, said: ' . json_encode($capForgot));
+
+// A plugin that had fewer scripts when another was approved counts from there: a (5) and b (5) on; a's
+// version with one; c (4) on (ten); a's with five again. a grew since c was approved, so a waits, not c.
+[$capDir, $capDb] = $capCase('shrunk');
+$capPut($capDir, 'a', 5);
+$capPut($capDir, 'b', 5);
+$capPut($capDir, 'c', 4);
+$pl = Plugins::open($capDb, $capDir, null);
+$capOn = [$pl->enable('a', $capRights, 1), $pl->enable('b', $capRights, 2)];
+$capPut($capDir, 'a', 1);
+$pl = Plugins::open($capDb, $capDir, null);
+$capOn[] = $pl->enable('c', $capRights, 3);
+$capPut($capDir, 'a', 5);
+$pl = Plugins::open($capDb, $capDir, null);
+check($capOn === [null, null, null] && $capStates($pl) === ['a' => 'changed:scripts-many', 'b' => 'on', 'c' => 'on'] && $capHolds($pl), 'one that shrank and grew again after another was approved waits: ' . json_encode([$capOn, $capStates($pl)]));
+
+// Approvals with no count (made before it was kept, or put in the database by hand): none grew; the one
+// approved last waits, then the one before it, until it fits.
+[$capDir, $capDb] = $capCase('uncounted');
+foreach (['p1', 'p2', 'p3'] as $i => $id) {
+    $capPut($capDir, $id, 4);
+}
+$pl = Plugins::open($capDb, $capDir, null);
+foreach (['p3' => 1000, 'p1' => 2000, 'p2' => 3000] as $id => $at) {
+    $capDb->prepare('INSERT INTO plugin_state (id, permissions, approved_at) VALUES (?, ?, ?)')->execute([$id, json_encode($capRights), $at]);
+}
+$pl = Plugins::open($capDb, $capDir, null);
+$capP2 = array_column($pl->resolve()['list'], null, 'id')['p2'] ?? [];
+check($capStates($pl) === ['p1' => 'on', 'p2' => 'changed:scripts-many', 'p3' => 'on'] && $capHolds($pl) && str_contains($capP2['problem']['message'] ?? '', 'あとから有効にした') && str_contains($capP2['problem']['message'] ?? '', '12 個'),
+    'with no counts, the one approved last waits: ' . json_encode([$capStates($pl), $capP2['problem'] ?? null], JSON_UNESCAPED_UNICODE));
+// Turning one on keeps the count of each that is on (so it counts from there).
+check($pl->enable('p2', $capRights, 4) !== null && $pl->disable('p3') === null && $pl->enable('p2', $capRights, 5) === null
+    && array_map('intval', array_column($capDb->query('SELECT id, scripts FROM plugin_state ORDER BY id')->fetchAll(PDO::FETCH_ASSOC), 'scripts', 'id')) === ['p1' => 4, 'p2' => 4],'turned on: the counts of those on are kept: ' . json_encode($capDb->query('SELECT id, scripts FROM plugin_state ORDER BY id')->fetchAll(PDO::FETCH_ASSOC)));
+
+// Any order of new versions, turning on and off (a fixed seed): it always holds, and the cap is met often.
+[$capDir, $capDb] = $capCase('random');
+mt_srand(20261212);
+$capIds = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6'];
+foreach ($capIds as $id) {
+    $capPut($capDir, $id, mt_rand(1, 5));
+}
+$capBroke = [];
+$capMet = 0;
+for ($step = 1; $step <= 300; $step++) {
+    $id = $capIds[mt_rand(0, count($capIds) - 1)];
+    $what = mt_rand(0, 2);
+    if ($what === 0) {
+        $capPut($capDir, $id, mt_rand(1, 5));
+    }
+    $pl = Plugins::open($capDb, $capDir, null);
+    $said = $what === 1 ? $pl->enable($id, $capRights, $step) : ($what === 2 ? $pl->disable($id) : null);
+    $pl = Plugins::open($capDb, $capDir, null);
+    if (!$capHolds($pl)) {
+        $capBroke[] = [$step, $what, $id, $capStates($pl)];
+    }
+    if (($said[1]['reason'] ?? null) === 'scripts-many' || in_array('changed:scripts-many', $capStates($pl), true)) {
+        $capMet++;
+    }
+}
+check($capBroke === [] && $capMet >= 30, 'any order: the scripts of those on always fit (the cap met ' . $capMet . ' times): ' . json_encode(array_slice($capBroke, 0, 3)));
+$pl = $capDb = null;
+
+// A database whose table was made before the count (2026-12-12): the column is added, its approvals kept.
+if (TestDb::sqliteOnly('a table of an older version, made by hand')) {
+    [$capDir] = $capCase('older');
+    $capPut($capDir, 'old', 2);
+    $capOld = new PDO('sqlite:' . $capDir . '/old.sqlite');
+    $capOld->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $capOld->exec('CREATE TABLE plugin_state ( id TEXT PRIMARY KEY, permissions TEXT NOT NULL, approved_at INTEGER NOT NULL )');
+    $capOld->exec("INSERT INTO plugin_state VALUES ('old', '[\"viewer-script\",\"viewer-script-all-pages\"]', 1000)");
+    $pl = Plugins::open($capOld, $capDir, null);
+    check(in_array('scripts', array_column($capOld->query('PRAGMA table_info(plugin_state)')->fetchAll(PDO::FETCH_ASSOC), 'name'), true) && $capStates($pl) === ['old' => 'on'] && $capHolds($pl), 'an older table: the count\'s column added, the approval kept');
+    $pl = $capOld = null;
+}
 // Google Analytics on the same pages: the category's second page, five folders down, has it too (it was not
 // written while the renderer took four folders up at most).
 $alGa = new Api($alDb, $alSite, $format, $renderer, static function () use (&$alClock): int {
