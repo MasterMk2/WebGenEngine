@@ -254,6 +254,7 @@ form-action 'self'; frame-ancestors 'none'
 1. **スクリプトは `'self'` だけ。** nonce もハッシュも使わない。外せないインラインのスクリプトが無いため。これからも足さないよう、`editor-csp.test.mjs` が画面とモジュールを調べる。
 2. **スタイルは `'unsafe-inline'` を残す（スタイルだけ）。** プレビューのスタイルシートは、テーマ・デザイン・レイアウトで中身が変わるので、ハッシュにできない。nonce は、`srcdoc` を作る JS に毎回渡す道が要る。スタイルの注入でできることは見た目と、属性の値を外へ送る程度で、スクリプトは `'self'` が止める。
 3. **書体の stylesheet と書体のファイル、画像は `https:` を許す。** 運営者の `font.stylesheet` は任意のアドレスになりうるので、Google Fonts の 2 つのホストに絞らなかった。画像も、ページが https の画像を示せるため。
+   - → 2026-12-12、#238 のレビューで、書体の stylesheet と書体のファイルは使うホストだけにした（§7.1.1）。画像は `https:` のまま。
 4. **`connect-src`・`frame-src`・`form-action` は `'self'`、`object-src` と `base-uri` は `'none'`。** エディタの通信と枠は、どれも同じオリジン（`srcdoc` を含む）。
 5. **API の JSON や画像の答えにも同じ見出しを付ける。** 見出しは 1 つの定数にまとめているため。害は無い。
 
@@ -277,6 +278,78 @@ form-action 'self'; frame-ancestors 'none'
   - インポートの画面のプレビュー（ファイルを選んだあと）。
   - 運営者の `font.stylesheet` が Google Fonts 以外のとき。
   - http（https でない）の画像は止まる。ページが http の画像を示していると、エディタのプレビューに出ない。https のサイトでは、ブラウザがもとから混在として止める。
+
+#### 7.1.1 書体の stylesheet と書体のファイルを、使うホストだけにする（2026-12-12、#238 のレビュー）
+
+レビューの指摘（情報）：`style-src`・`font-src` の `https:` は広い。エディタに HTML を差し込めたとき、外へ合図を送る道が残る（`<link rel=stylesheet>`、閉じていない属性）。差し込める道そのものは見つかっていないので、守りを重ねる意味での強化。
+
+**推奨で決定（2026-12-12、主担当の判断）**
+- `style-src` と `font-src` は、次の 3 つだけにする。
+  - `'self'`
+  - Google Fonts（`fonts.googleapis.com`・`fonts.gstatic.com`）
+  - 運営者の `font.stylesheet` のホスト
+- 見出しは設定（テーマ）から作る。
+- `img-src` は、プレビューで外の画像を出すため `https:` のまま。
+
+```
+既定（運営者の font.stylesheet が無いか、Google Fonts だけ）
+style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com
+
+運営者の font.stylesheet が https://use.typekit.net/abc.css のとき
+style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://use.typekit.net; font-src 'self' https:
+```
+
+**運営者の `font.stylesheet` が読む書体のファイルのホスト**
+- 問題：書体のファイルのホストは stylesheet の中で決まるので、前もって分からない。
+- 選択肢
+  - (a) Google Fonts 以外の stylesheet があるときだけ、`font-src` に `https:` を残す
+  - (b) stylesheet と同じホストだけを許す
+  - (c) サーバーが stylesheet を取りに行き、`@font-face` のホストを読む
+- 推奨：(a)
+- 理由
+  - (b) では、stylesheet と書体のファイルの配信元が分かれる書体が止まる。止まると書体は端末の書体に代わるので、気づきにくい。
+  - (c) は、テーマを変えるたびにサーバーから外へ取りに行くことになる。取れないときの扱い、取ったあとで stylesheet の中身が変わる場合の扱いも要る。
+  - (a) なら、外のスタイルシートを読む道（`<link>`・`@import`）は、どの場合も運営者のホストに絞れる。広がるのは書体の読み込みだけで、運営者が Google Fonts 以外を選んだときだけ。
+- **推奨で決定（2026-12-12、推奨は主担当の依頼で担当が書いた）：(a)**
+
+**作り方**
+- 方針は `Standalone::policy()` が作る。すべての答えに付けるのは `handle()` の 1 か所で、`HEADERS` のほかの見出しはこれまでどおり。
+- `HEADERS` の `POLICY` には、書体のホストの無い、いちばん狭い方針を残す。`handle()` を通らない答えができても、見出しが無くなるのでなく、狭い方針が出る。
+- 方針を作るときに見るテーマは 2 つ。
+  - 渡すテーマ：デザインが公開中なら、それを当てたもの
+  - `theme.json` そのもの（`fontThemes`）
+  - 理由：デザインで全部の書体を Google にすると、当てたテーマから運営者の stylesheet が消える。それでも、フォントの画面はテーマの書体を見本として読むため。
+- アドレスから取るのは、`https://` とホスト（とポート）だけ。パスには `;` や `,` が入りうる（書き出し器の決まりで許している）ので、そのままでは方針の書き換えになる。`https://<英小文字・数字・.・->[:<数字>]/` の形でないものは捨てる。
+- テーマは要求ごとに読むので、運営者が `theme.json` を置き換えると、次の要求から効く。色・スタイルの画面では `font.stylesheet` を変えられない（`theme-stylesheet` で断る）。
+- 前段の形：今までどおり前段が CSP を出す。WebGenEngine の側は変えていない。
+
+**閉じた道と、残る道**
+- 閉じた：ほかのホストのスタイルシート（`<link rel=stylesheet>`・`@import`）の読み込み。運営者の stylesheet が無いときは、ほかのホストの書体の読み込みも。
+- 残る：
+  - `'unsafe-inline'` のスタイル（プレビューに要る）
+  - `img-src https:`。差し込んだ `<style>` の `background: url(https://…)` や `<img>` で、外へ合図を送れる。
+  - 運営者が Google Fonts 以外の stylesheet を置いたときの `font-src https:`
+- どれも、差し込める道が見つかったときに効く、守りの重ね。
+
+**試験**
+- `test-standalone.php`
+  - 既定のテーマで、`style-src`・`font-src`・`img-src` が上のとおりであること
+  - fonts.json の Google の stylesheet のオリジンが入っていること
+  - ログイン・API・ほかの `Host`（403）・見つからない（404）・`/`（302）の答えが同じ方針であること
+  - `Standalone::policy()`：
+    - 運営者のホストが順に 1 回ずつ入ること（ポートも）
+    - そのときの `font-src` が `https:` になること
+    - 形の違うもの（`http:`、大文字、`*`、改行、パスなし、空白、`;` のあとのホスト、文字列でないもの）を捨てること
+  - 運営者の stylesheet のあるサイトで、デザインを公開する前と、全部の書体を Google にしたデザインを公開したあとで、運営者のホストが入ること（`fontThemes`）
+- `test-apache.php`：B の答えが既定の方針であること。
+- 画面の通し（2026-12-12、Python の Playwright・一時プロファイル・Chromium 1255、単独の形のサイトとブログ）
+  - Google の書体のデザイン（本文 Noto Sans JP、見出し Zen Maru Gothic）を公開したサイト：137 項目すべて通った。
+    - ログイン前のログインとセットアップの画面。
+    - 管理者・編集者・書き手 × 幅 1280・375 で、C21 と同じ 20 画面。どれも CSP の違反（コンソールと `securitypolicyviolation`）が 0 件で、方針の `style-src`・`font-src` が上の既定のとおり。
+    - エディタのプレビューは、`fonts.googleapis.com` の stylesheet と `fonts.gstatic.com` の書体を読み、書体が読めないときの帯（`#font-bar`）は空だった。フォントの画面では、管理者で候補の見本の stylesheet を読んだ。
+    - 対照：ログインの画面に、ほかのホストの stylesheet（`<link>`）と書体（`@font-face`）を足すと、`style-src` と `font-src` の違反として記録された。
+  - 運営者の `theme.json` に名前の引けないホストの `font.stylesheet` を置いたサイト：管理者・1280 でエディタ・フォント・色とスタイル・ホームの画面。6 項目すべて通った。stylesheet は止められずに要求され（名前が引けずに失敗）、違反は 0 件、方針は運営者のホストと `font-src 'self' https:`。
+- 確かめていないこと：前段の形、Google 以外の書体の配信元で実際に書体が出ること（通しでは名前の引けないホストを使った）、PHP 8.4・8.5。
 
 ## 8. レンタルサーバーに置く（2026-11-30）
 
