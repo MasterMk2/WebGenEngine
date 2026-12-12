@@ -98,7 +98,7 @@ function backupRow(b) {
   return li;
 }
 
-// A backup taken out (operations.md §3.4): its ticket asked for (the password confirmed again where
+// A backup taken out (operations.md §3.3): its ticket asked for (the password confirmed again where
 // the server asks), then the zip opened with it, which the browser saves as a file.
 async function downloadBackup(backup, button) {
   button.disabled = true;

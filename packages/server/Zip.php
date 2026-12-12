@@ -117,7 +117,7 @@ final class Zip
 
     /**
      * An archive written as it is sent, for what is too large to hold in memory (a backup taken out,
-     * operations.md §3.4): each entry [name, the path of a file] or [name, null, bytes of the
+     * operations.md §3.3): each entry [name, the path of a file] or [name, null, bytes of the
      * caller's], stored (not deflated: a file is read once for its CRC and once to send), dated $time.
      * Answers its length (for Content-Length) and the function that sends it, a piece of 1 MB at most
      * to $write each time, which throws if a file's size changed in between. The names as build()

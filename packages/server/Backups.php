@@ -78,6 +78,16 @@ final class Backups
      * (the tests read the CREATE TABLEs).
      */
     public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'wp_imports', 'passkeys', 'passkey_challenges', 'passkey_secrets', 'redirects', 'rule_runs', 'part_problems'];
+    /**
+     * Tables a backup holds that a zip taken out never does (operations.md §3.3; the review of #229):
+     * the people and how they sign in (the passwords' hashes, the second step's secrets, the recovery
+     * codes' hashes, the passkeys) and the addresses mail goes to (the people's, the forms' notices').
+     * Every way of putting a backup back keeps them as they are (KEPT), so the zip never needs them;
+     * left in, it would be a copy of every secret to sign in with on someone's computer.
+     */
+    public const WITHHELD = ['users', 'second_factors', 'recovery_codes', 'passkeys', 'user_mail', 'form_notify'];
+    /** The copy of SQLite's file made for a zip taken out, the tables WITHHELD emptied: .download-<16 hex>.sqlite. */
+    private const DOWNLOAD_COPY = '/^\.download-[0-9a-f]{16}\.sqlite$/D';
 
     private const DIR = 'backups';
     private const LOCK = '.lock';
@@ -208,12 +218,13 @@ final class Backups
         fclose($handle);
     }
 
-    // ------------------------------------------------------------ taken out (operations.md §3.4)
+    // ------------------------------------------------------------ taken out (operations.md §3.3)
 
     /**
      * A ticket to take backup $id out: of one use, for DOWNLOAD_MS, for the session $session of
      * $user. Null where $id is no finished backup. Kept as its SHA-256 and the session's, one at a
-     * time (a new one takes the place of the one before).
+     * time (a new one takes the place of the one before), in the backups folder's own file (never
+     * written through a link: writeOwn()).
      */
     public function downloadTicket(string $id, string $user, string $session): ?string
     {
@@ -223,7 +234,7 @@ final class Backups
         $this->makeDir();
         $ticket = bin2hex(random_bytes(32));
         $kept = ['ticket' => hash('sha256', $ticket), 'session' => hash('sha256', $session), 'id' => $id, 'user' => $user, 'until' => ($this->now)() + self::DOWNLOAD_MS];
-        if (@file_put_contents($this->dir() . '/' . self::DOWNLOAD, json_encode($kept, JSON_THROW_ON_ERROR), LOCK_EX) === false) {
+        if (!$this->writeOwn(self::DOWNLOAD, json_encode($kept, JSON_THROW_ON_ERROR))) {
             throw new \RuntimeException('cannot keep the ticket to take a backup out');
         }
         return $ticket;
@@ -238,7 +249,7 @@ final class Backups
     public function useDownloadTicket(string $ticket, string $session): ?array
     {
         $file = $this->dir() . '/' . self::DOWNLOAD;
-        $kept = is_file($file) ? json_decode((string) @file_get_contents($file), true) : null;
+        $kept = is_file($file) && !is_link($file) ? json_decode((string) @file_get_contents($file), true) : null;
         if (!is_array($kept) || !hash_equals((string) ($kept['ticket'] ?? ''), hash('sha256', $ticket)) || !hash_equals((string) ($kept['session'] ?? ''), hash('sha256', $session))) {
             return null;
         }
@@ -250,11 +261,16 @@ final class Backups
     }
 
     /**
-     * What a backup taken out holds, for Zip::stream: its folder as it is (the database's copy or its
-     * tables' rows, the operator's files, its manifest) under <id>/, the pictures it names from the
-     * shared folder under media/, and a README saying what it holds and how to put it back. Null
-     * where $id is no finished backup. A name a zip cannot hold (not ASCII, say) is left out, and the
-     * README says how many.
+     * What a backup taken out holds, for Zip::stream: its folder (the database's copy or its tables'
+     * rows, the operator's files) under <id>/, without the tables WITHHELD: SQLite's file as a copy
+     * made for it (DOWNLOAD_COPY, in the backups folder) with those tables emptied and the file
+     * rebuilt (VACUUM: no freed page keeps a byte of them), the rows' form without their files; its
+     * manifest saying so ("withheld", their counts 0 or gone, so that it agrees with what is there);
+     * the pictures it names from the shared folder under media/, and a README saying what it holds
+     * and how to put it back. Null where $id is no finished backup. A name a zip cannot hold (not
+     * ASCII, say), or one another differs from only in case (one name to a zip, and to the computers
+     * it is opened on), is left out, and the README says how many. The caller holds the lock: a copy
+     * left by a request cut off goes first, and downloadDone() takes this one away once sent.
      *
      * @return list<array{0: string, 1: ?string, 2?: string}>|null
      */
@@ -264,21 +280,42 @@ final class Backups
         if ($manifest === null) {
             return null;
         }
+        $this->downloadDone();
         $root = $this->dir() . '/' . $id;
+        $jsonl = ($manifest['format'] ?? 'sqlite') === 'jsonl';
         $entries = [];
+        $seen = [strtolower($id . '/' . self::MANIFEST) => true, strtolower($id . '/wge.sqlite') => true];
         $left = 0;
         $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS));
         foreach ($files as $file) {
             if ($file->isLink() || !$file->isFile()) {
                 continue;
             }
-            $name = $id . '/' . str_replace('\\', '/', substr($file->getPathname(), strlen($root) + 1));
-            if (preg_match('/[^\x20-\x7e]/', $name) === 1 || Zip::nameProblem($name) !== null) {
+            $rel = str_replace('\\', '/', substr($file->getPathname(), strlen($root) + 1));
+            // Its manifest and SQLite's file as they are made below; the withheld tables' rows never.
+            if ($rel === self::MANIFEST || str_starts_with($rel, 'wge.sqlite') || ($jsonl && in_array($rel, array_map(static fn (string $t): string => self::TABLES . "/{$t}.jsonl", self::WITHHELD), true))) {
+                continue;
+            }
+            $name = $id . '/' . $rel;
+            if (preg_match('/[^\x20-\x7e]/', $name) === 1 || Zip::nameProblem($name) !== null || isset($seen[strtolower($name)])) {
                 $left++;
                 continue;
             }
+            $seen[strtolower($name)] = true;
             $entries[$name] = [$name, $file->getPathname()];
         }
+        if (!$jsonl && is_file($root . '/wge.sqlite') && !is_link($root . '/wge.sqlite')) {
+            $entries[$id . '/wge.sqlite'] = [$id . '/wge.sqlite', $this->withheldCopy($root . '/wge.sqlite')];
+        }
+        $shown = $manifest + ['withheld' => self::WITHHELD];
+        foreach (self::WITHHELD as $table) {
+            if ($jsonl) {
+                unset($shown['tables'][$table], $shown['sha256'][$table]);
+            } elseif (isset($shown['tables'][$table])) {
+                $shown['tables'][$table] = 0;
+            }
+        }
+        $entries[$id . '/' . self::MANIFEST] = [$id . '/' . self::MANIFEST, null, json_encode($shown, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . "\n"];
         ksort($entries);
         $pictures = [...($manifest['media'] ?? []), ...array_map(static fn (mixed $p): string => basename((string) $p), $manifest['pluginMedia'] ?? [])];
         foreach ($pictures as $picture) {
@@ -290,19 +327,63 @@ final class Backups
         return [...array_values($entries), ['README.txt', null, self::downloadReadme($id, $left)]];
     }
 
+    /** Takes away the copies made for zips taken out (DOWNLOAD_COPY): once sent, and any a request cut off left. */
+    public function downloadDone(): void
+    {
+        foreach (is_dir($this->dir()) ? (scandir($this->dir()) ?: []) : [] as $name) {
+            $path = $this->dir() . '/' . $name;
+            if (preg_match(self::DOWNLOAD_COPY, $name) === 1 && is_file($path) && !is_link($path)) {
+                @unlink($path);
+            }
+        }
+    }
+
+    /**
+     * A copy of a backup's SQLite file without the tables WITHHELD: copied into the backups folder,
+     * those tables emptied, then the file rebuilt (VACUUM), in the rollback journal's mode so that no
+     * -wal is left beside it. Its path.
+     */
+    private function withheldCopy(string $file): string
+    {
+        $copy = $this->dir() . '/.download-' . bin2hex(random_bytes(8)) . '.sqlite';
+        if (!@copy($file, $copy)) {
+            throw new \RuntimeException('cannot copy the backup\'s database to take it out');
+        }
+        try {
+            $db = new PDO('sqlite:' . $copy, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            $db->exec('PRAGMA journal_mode = DELETE');
+            $db->exec('PRAGMA secure_delete = ON');
+            foreach (self::WITHHELD as $table) {
+                if (self::tableIn($db, 'main', $table)) {
+                    $db->exec('DELETE FROM ' . self::quote($table));
+                }
+            }
+            $db->exec('VACUUM');
+            $db = null;
+        } catch (\Throwable $e) {
+            $db = null;
+            @unlink($copy);
+            throw $e;
+        }
+        return $copy;
+    }
+
     private static function downloadReadme(string $id, int $left): string
     {
         return implode("\r\n", [
             "WebGenEngine のバックアップ（{$id}）",
             '',
-            '中身：ページ・下書き・履歴・予約などのデータベースの写し（SQLite のファイル、または表ごとの行）、色・スタイル・データの種類・サイトの設定・プラグインのファイル（data/）、画像（media/）。',
-            'ユーザーのパスワードのハッシュ、2 段階認証の秘密、予備コードのハッシュ、メールアドレスも入っています。他人に渡さず、使い終わったら削除してください。サーバーの設定ファイル（settings.php）は入っていません。',
+            '中身：ページ・下書き・履歴・予約などのデータベースの写し（SQLite のファイル、または表ごとの行）、色・スタイル・データの種類・フォームのルール・サイトの設定・プラグインのファイル（data/）、画像（media/）。',
+            '入れていないもの：ユーザー（パスワードのハッシュ）、2 段階認証の秘密と予備コード、パスキー、ユーザーのメールアドレス、フォームの通知先（' . implode('・', self::WITHHELD) . ' の表。manifest.json の withheld）。サーバーの設定ファイル（settings.php）も入っていません。',
+            'ページの作成者の名前など、サイトの中身は入っています。他人に渡さず、使い終わったら削除してください。',
+            '',
+            'この zip は、ユーザーとログインの情報を今のまま残す戻し方（下の手順）のためのものです。データベースのファイル（wge.sqlite）を手で置き換える、全体の戻しには使えません（ユーザーがいなくなり、だれもログインできなくなります）。',
             '',
             '戻すとき（サーバーにファイルを置ける人）：',
             "1. {$id}/ のフォルダを、WebGenEngine のデータフォルダの backups/ に置きます（data/backups/{$id}/）。",
             '2. media/ の中の画像を、data/backups/media/ に置きます（同じ名前のファイルがあれば、置かなくてかまいません）。',
-            "3. 管理者の画面「バックアップ」で「この時点に復元」を押すか、SSH で php index.php --restore-backup {$id} を実行します。",
-            ...($left > 0 ? ['', "名前に使えない文字を含むため入れなかったファイル：{$left} 個（サーバーの data/backups/{$id}/ にあります）"] : []),
+            "3. 管理者の画面「バックアップ」で「この時点に復元」を押すか、SSH で php index.php --restore-backup {$id} を実行します。ユーザー・2 段階認証・パスキー・メールアドレスは、今のまま残ります。",
+            ...($left > 0 ? ['', "名前に使えない文字を含む、または大文字と小文字だけが違う名前がほかにあるため入れなかったファイル：{$left} 個（サーバーの data/backups/{$id}/ にあります）"] : []),
             '',
         ]);
     }
@@ -617,13 +698,20 @@ final class Backups
             + (is_string($id) && preg_match('/^' . self::ID . '$/D', $id) === 1 ? ['id' => $id] : []);
     }
 
-    /**
-     * Writes the note: the backups folder's own file, never written through a link, nor through one
-     * put in its place while it is opened (as MysqlOutage::note). Whether it was written.
-     */
+    /** Writes the note (writeOwn()). Whether it was written. */
     private function noteOpened(array $note): bool
     {
-        $file = $this->dir() . '/' . self::OPENED;
+        return $this->writeOwn(self::OPENED, (string) json_encode($note));
+    }
+
+    /**
+     * Writes a file of the backups folder's own (the note of the last look on opening, the ticket to
+     * take one out): never through a link, nor through one put in its place while it is opened (as
+     * MysqlOutage::note). Whether it was written.
+     */
+    private function writeOwn(string $name, string $bytes): bool
+    {
+        $file = $this->dir() . '/' . $name;
         if (!is_dir($this->dir()) || is_link($file)) {
             return false;
         }
@@ -637,7 +725,7 @@ final class Backups
             if ($opened === false || $there === false || is_link($file) || $opened['ino'] !== $there['ino'] || $opened['dev'] !== $there['dev'] || !flock($handle, LOCK_EX)) {
                 return false;
             }
-            $written = ftruncate($handle, 0) && rewind($handle) && fwrite($handle, (string) json_encode($note)) !== false && fflush($handle);
+            $written = ftruncate($handle, 0) && rewind($handle) && fwrite($handle, $bytes) !== false && fflush($handle);
             flock($handle, LOCK_UN);
             return $written;
         } finally {

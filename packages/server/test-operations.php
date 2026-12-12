@@ -1486,7 +1486,7 @@ if ($qapi !== null) {
 $odb = $oapi = $ob = $ocron = $ndb = $napi = $nb = $fdb = $fapi = $fb = null;
 $cdb = $capi = $cb = $hdb = $hapi = $hb = $tdb = $tapi = $tb = $gdb = $gapi = $gb = $udb = $uapi = $ub = $adb = $aapi = $ab = $ldb = $lapi = $lb = $qdb = $qapi = $qb = null;
 
-// ------------------------------------------------- part 14: a backup taken out from the screen (C19, operations.md §3.4)
+// ------------------------------------------------- part 14: a backup taken out from the screen (C19, operations.md §3.3)
 // Admins only, having confirmed who they are again; a ticket of one use, for a minute, for the session
 // that asked; the zip written as it is sent (Zip::stream): the backup's folder as it is, the pictures
 // it names and a README; said in the record of changes, and told by e-mail to every admin.

@@ -183,10 +183,10 @@ export function backupsHint(daily) {
     : `サーバー管理者の設定（backups: false）により、毎日の自動バックアップは停止しています。手動のバックアップと復元はできます。${kept}`;
 }
 
-/** What the backups' screen says as a backup is taken out (operations.md §3.4), or for why it was not. */
+/** What the backups' screen says as a backup is taken out (operations.md §3.3), or for why it was not. */
 export function downloadWords(reason) {
   return {
-    started: 'ダウンロードを始めました。バックアップには、ユーザーのパスワードのハッシュや 2 段階認証の秘密、メールアドレスが入っています。他人に渡さず、使い終わったら削除してください。ダウンロードしたことは、管理者全員にメールでお知らせします。',
+    started: 'ダウンロードを始めました。ページや下書きなどサイトの中身が入っています（ユーザーのパスワードのハッシュ、2 段階認証の秘密、パスキー、メールアドレスは入れていません）。他人に渡さず、使い終わったら削除してください。ダウンロードしたことは、管理者全員にメールでお知らせします。',
     reauth: 'パスワードの確認が済まなかったため、ダウンロードしませんでした。',
     busy: '別のバックアップまたは復元を実行中です。少し待ってから、もう一度押してください。',
     'not-complete': 'このバックアップは画像のコピーが完了していないため、まだダウンロードできません（復元できないものと同じです）。',
