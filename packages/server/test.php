@@ -4450,6 +4450,22 @@ check($seDb->query("SELECT seo_title, noindex FROM page_meta WHERE id = 'about'"
 $se = null;
 removeTree($seDir);
 
+// A blog alone (its posts one folder down), and the same site not for search engines (an edition being
+// prepared, editions.md §5): there "noindex, nofollow" stays, the title for search results still taken.
+foreach ([false, true] as $seHidden) {
+    $seDir = sys_get_temp_dir() . '/wge-test-seo-blog-' . bin2hex(random_bytes(4));
+    mkdir($seDir);
+    $se = new Api(TestDb::open('sqlite::memory:'), $seDir, $format, $renderer, siteUrl: 'https://blog.example/', blog: new Blog('合成の日記', $format, $renderer, 'https://blog.example/', noindex: $seHidden), noindex: $seHidden);
+    $se->handle('POST', '/api/pages/20261201-b001/load', json_encode(['initialSource' => "<Text>本文</Text>\n", 'meta' => ['title' => '日記の記事', 'date' => '2026-12-01']]), $json);
+    $se->handle('POST', '/api/pages/20261201-b001/publish', json_encode(['revision' => 0]), $json);
+    [$status] = $se->handle('POST', '/api/pages/20261201-b001/meta', json_encode(['title' => '日記の記事', 'date' => '2026-12-01', 'seoTitle' => '日記の記事を読む', 'noindex' => true]), $json);
+    $sePost = (string) @file_get_contents($seDir . '/20261201-b001/index.html');
+    check($status === 200 && $seTitle($sePost) === '日記の記事を読む' && $seOg($sePost) === '日記の記事' && $seRobots($sePost) === ($seHidden ? 'noindex, nofollow' : 'noindex, follow') && !str_contains((string) @file_get_contents($seDir . '/sitemap.xml'), '20261201-b001'),
+        ($seHidden ? 'a blog not for search engines: noindex, nofollow stays' : 'a blog alone: its post\'s own title, noindex with its links followed, off the sitemap') . ': ' . $sePost);
+    $se = null;
+    removeTree($seDir);
+}
+
 // Requests to publish (review.md), in a file of their own.
 require __DIR__ . '/test-review.php';
 
