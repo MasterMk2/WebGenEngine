@@ -118,7 +118,7 @@ PHP の `renderPage($doc, $title, $lang = 'ja', $stylesheetHref = 'style.css', $
 | `siteName` | 文字列（空なら書かない） | `og:site_name` |
 | `icon`（2026-11-30） | `http(s)://` の絶対 URL か、ページから見た相対のパス（`img/icon.png`・`../img/icon.png`。`?` のあとも書ける）。2026-12-09 から、ホストの根からのパス（`/fest/img/icon.png`）も受け付ける（どの深さのアドレスでも出る見つからないときのページのため。site.md §11）。`//` で始まるもの（ほかのホスト）は不可 | `<link rel="icon" href>`。`head` の行の最後（`url` が無くても書く）。サイトのアイコン（site.md §10） |
 | `alternates`（2026-11-30） | `[{lang, href}]`（空なら書かない）。`lang` は言語コードか `x-default`、`href` は `http(s)://` の絶対 URL、同じ言語は 1 つ | 項目ごとに `<link rel="alternate" hreflang href>`。canonical のすぐ後ろ（`url` が無ければ説明文の後ろ）。同じページのほかの言語の版（i18n.md §3） |
-| `robots`（2026-12-04） | `noindex` だけ | `<meta name="robots" content="noindex, nofollow">`。`head` の行の最初（`<title>` のすぐ後ろ。`url` が無くても書く）。準備中のエディションのページ（editions.md §5） |
+| `robots`（2026-12-04） | `noindex` だけ → 2026-12-12 から `noindex` か `noindex-follow` | `noindex` は `<meta name="robots" content="noindex, nofollow">`。`head` の行の最初（`<title>` のすぐ後ろ。`url` が無くても書く）。準備中のエディションのページ（editions.md §5）。`noindex-follow` は `content="noindex, follow"`：ページごとの「検索エンジンに表示しない」（wp-import.md §12.9）。どちらでも構造化データは書かない |
 | `verification`（2026-12-09） | 英数字と `-` `_` の 43 文字 | `<meta name="google-site-verification" content="…">`。`head` の行の最後（アイコンの後ろ。`url` が無くても書く）。Search Console の所有権の確認。サーバーはサイトのトップにだけ渡す（analytics.md §3.1） |
 | `analytics`（2026-12-09） | `{id, src, integrity}` だけ。`id` は `G-` と大文字の英数字 4〜20 文字、`src` は `(../)*_wge/analytics.js?v=<16 桁の 16 進>`（`../` は 6 つまで。2026-12-12 に 4 つから広げた。§7.9 の「深さ」）かホストの根からサイトのフォルダを通る形（`/fest/_wge/analytics.js?v=…`。プラグインのスクリプトと同じ決まり）、`integrity` は `sha384-` と base64 の 64 文字 | `<head>` の最後（サイトの CSS とプラグインのスクリプトの後ろ）に `<script async src="https://www.googletagmanager.com/gtag/js?id=…"></script>` と `<script src="…" integrity="…" defer></script>`。ページの中にスクリプトは書かない。プラグインの CSP があれば、その `script-src` に決まった値を足す（§7.9）。Google アナリティクス（analytics.md §3.2） |
 | `tagManager`（2026-12-11） | `{id, src, integrity}` だけ。`id` は `GTM-` と大文字の英数字 4〜20 文字、`src` は `(../)*_wge/tag-manager.js?v=<16 桁の 16 進>`（`../` は 6 つまで。2026-12-12 に 4 つから広げた。§7.9 の「深さ」）かホストの根からサイトのフォルダを通る形、`integrity` は `analytics` と同じ。`analytics` と一緒には渡せない（`E_HEAD`、key は `head.tagManager`。ほかの項目の値と知らない項目を調べたあと） | `<head>` の上、ビューポートの meta（プラグインの CSP があればその meta）のすぐ後ろ、`<title>` の前に `<script src="…" integrity="…"></script>`（`async`・`defer` なし）と `<script async src="https://www.googletagmanager.com/gtm.js?id=…"></script>`。ページの中にスクリプトは書かない。プラグインの CSP があれば、その `script-src` に決まった値を足す（§7.9）。Google タグ マネージャー（tag-manager.md §3.2） |
@@ -244,6 +244,8 @@ v1 の残りの表では「小〜中、判断（推奨なし）」だった。�
 前は、公開ページの `<title>` はページの題名だけだった。カテゴリー・タグの記事一覧だけは「カテゴリー：お知らせ – ブログの名前」だった（taxonomy.md §5）。これでは、ブラウザのタブ・ブックマーク・検索結果で、どのサイトのページか分からない。そこでサイトの名前を添える。
 
 v1 の残りの表では「小（全ページの出力が変わる）、判断（推奨なし）」だった。持ち主の指示（2026-12-12「判断系は一旦お勧めで進めよう」）に沿って、決める所ごとに選択肢・推奨・理由を書き、推奨で決めた。
+
+2026-12-12（B11）から、ページや記事に「検索結果のタイトル」（`page_meta.seo_title`、wp-import.md §12.9）があれば、`<title>` はその文字列そのものになる（サイトの名前は足さない。`og:title` はページの題名のまま）。この節の組み立ては、それが無いときのもの。
 
 ### 5.2.1 決めたこと
 
