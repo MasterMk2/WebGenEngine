@@ -59,6 +59,8 @@ test('what is said of each file: the parser\'s line and column, as the editor sa
   assert.match(itemNote({ state: 'error', error: { code: 'E_DATA_VALUE', field: 'name' } }), /「name」の値/);
   // A post's featured picture (blog.md §15) the manifest says otherwise: said by its name, never put back.
   assert.equal(itemNote({ state: 'change', kind: 'post', meta: ['description', 'featured'] }), 'manifest.json の説明・アイキャッチ画像はインポートでは変更しません。編集画面で変更してください');
+  // A title for search results and "not shown in search engines" (wp-import.md §12.9): by their names too.
+  assert.equal(itemNote({ state: 'change', kind: 'page', meta: ['seoTitle', 'noindex'] }), 'manifest.json の検索結果のタイトル・検索エンジンに表示しないはインポートでは変更しません。編集画面で変更してください');
   assert.match(itemNote({ state: 'conflict' }), /エクスポートしたあとに編集画面で変更されています/);
   assert.equal(itemNote({ state: 'missing', kind: 'page' }), 'zip にありません。サイトからは削除しません。');
   assert.equal(itemNote({ state: 'same' }), '');

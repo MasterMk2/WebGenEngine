@@ -1776,7 +1776,7 @@ WordPress
   - `aioseo_head_json` の `title`・`description`・`canonical_url`・`robots` を読む。鍵の名前は、Web 検索の結果の抜粋に出ていた、ある公開サイトの応答の例による（そのページ自体は読めなかった）。開発元の資料には鍵の一覧が無く、実物のプラグインでも確かめていない
   - `title` は、`aioseo_meta_data.title`（その記事に独自のタイトル）が空でないときだけ書く。空なら `''`（ひな形の結果を毎回「タイトルが別に設定されていました」と言わないため。Yoast の扱いと同じ）
   - `title`・`description` は 10,000 バイトで、文字の途中で切らずに切る（`mb_strcut`）。UTF-8 でない部分は除く
-  - `noindex` は `robots` に語 `noindex` があるか
+  - `noindex` は `robots` に語 `noindex` があるか（2026-12-12 から、受け取りはページの「検索エンジンに表示しない」に入れる。WordPress で公開済みの件だけ。wp-import.md §12.9）
   - `canonical` は、2,048 バイトまでの、空白・制御文字の無い http(s) のアドレスだけ。ほかは `''`
 - 読めない件：欄が無い（無料版で REST API が使えなかった版。開発元のお知らせでは 4.9.8 から無料版にも入った）、REST のエラー、例外。`{id, unread: true}` として数え、ファイルには `unread`（件数）だけを書く。画面の事前チェックで件数を言い、それらの記事・ページは抜粋かほかの SEO プラグインの説明文になる
 - 1 回に 50 件（`AIOSEO_BATCH`。Yoast の 100 件より少ない。1 件ごとに REST の応答を作るため）。`plugins/aioseo.part` に 1 行 1 件で足し、最後に `plugins/aioseo.json` にまとめる（Yoast と同じ作り）。次の回は、前の回の最後の id より後から読む（§10.4 の 3。前は書いた件数で読んでいた）

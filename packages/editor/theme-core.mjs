@@ -111,6 +111,16 @@ export function themeGroups(schema) {
 /** Every field of the groups, in their order. */
 export const themeFields = (groups) => groups.flatMap((g) => g.fields);
 
+// Values of the theme no field shows, kept as read, that an import may set (rendering.md §8): their words.
+const UNSHOWN_WORDS = {
+  'fontSize.h1': '見出し 1 の文字サイズ（広い画面）',
+  'fontSize.h2': '見出し 2 の文字サイズ（広い画面）',
+  'fontSize.h3': '見出し 3 の文字サイズ（広い画面）',
+};
+
+/** A theme's key in words: its field's name, else the words of one no field shows, else the key itself. */
+export const keyWords = (fields, key) => fields.find((f) => f.key === key)?.label ?? UNSHOWN_WORDS[key] ?? key;
+
 /** Whether the field is marked "任意" by its name: one that may be left out in a group whose others may not. */
 export const markedOptional = (group, field) => field.optional && !group.fields.every((f) => f.optional);
 

@@ -24,6 +24,28 @@ final class Blog
     /** The folder of a list's pages after its first, in the list's own folder: page/<n>/ (as WordPress). */
     public const PAGES = 'page';
 
+    /**
+     * The blog's own words, in the site's main language (rendering.md §7.22): Japanese, and English for a
+     * site whose main language is English (i18n.md §1). A page, its posts on either side and the lists'
+     * pages say where they go in words; the arrows beside them are for the eye only (aria-hidden).
+     */
+    private const WORDS = [
+        'ja' => [
+            'page' => '（%d ページ目）', 'pageOf' => '%d / %d ページ', 'listPages' => '記事の一覧のページ', 'older' => '古い記事', 'newer' => '新しい記事',
+            'pager' => '前後の記事', 'prev' => '前の記事', 'next' => '次の記事', 'back' => '記事の一覧へ', 'empty' => 'まだ記事はありません。',
+            'feed' => 'RSS フィード（新しい記事の知らせを受け取る）', 'categories' => 'カテゴリー', 'tags' => 'タグ', 'category' => 'カテゴリー', 'tag' => 'タグ', 'colon' => '：',
+        ],
+        'en' => [
+            'page' => ' (page %d)', 'pageOf' => 'Page %d of %d', 'listPages' => 'Pages of the posts', 'older' => 'Older posts', 'newer' => 'Newer posts',
+            'pager' => 'Previous and next posts', 'prev' => 'Previous post', 'next' => 'Next post', 'back' => 'All posts', 'empty' => 'No posts yet.',
+            'feed' => 'RSS feed (news of new posts)', 'categories' => 'Categories', 'tags' => 'Tags', 'category' => 'Category', 'tag' => 'Tag', 'colon' => ': ',
+        ],
+    ];
+    private const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+    /** The site's main language (withLang): what the blog's pages say they are in, and its words' */
+    private string $lang = 'ja';
+
     public function __construct(
         private readonly string $title,
         private readonly SourceFormat $format,
@@ -39,6 +61,53 @@ final class Blog
     public function title(): string
     {
         return $this->title;
+    }
+
+    /** The blog of a site whose main language is $lang (i18n.md §1): Japanese unless it is English. */
+    public function withLang(string $lang): self
+    {
+        $blog = clone $this;
+        $blog->lang = self::langOf($lang);
+        return $blog;
+    }
+
+    /** The language the blog's pages are written in. */
+    public function lang(): string
+    {
+        return $this->lang;
+    }
+
+    private static function langOf(string $lang): string
+    {
+        return isset(self::WORDS[$lang]) ? $lang : 'ja';
+    }
+
+    /** One of the blog's words in $lang. */
+    private static function w(string $lang, string $key): string
+    {
+        return self::WORDS[self::langOf($lang)][$key];
+    }
+
+    // The way back (‹ words) and the way on (words ›): the arrows for the eye only (rendering.md §7.22).
+    // The space goes with the arrow, unbreakable: in a link laid out as a flex box (the way back), the
+    // arrow and the words are two items, and a plain space between them would be dropped.
+    private static function back(string $words): string
+    {
+        return '<span aria-hidden="true">‹&nbsp;</span>' . $words;
+    }
+
+    private static function on(string $words): string
+    {
+        return $words . '<span aria-hidden="true">&nbsp;›</span>';
+    }
+
+    /**
+     * The title of the page of a category or tag: what it is, its name and which page, in the blog's
+     * language; the name after it in <title> is Site::titledHead's (rendering.md §5.2).
+     */
+    public function termPageTitle(string $kind, string $name, int $n): string
+    {
+        return self::pageTitle(self::w($this->lang, $kind === 'tag' ? 'tag' : 'category') . self::w($this->lang, 'colon') . $name, $n, $this->lang);
     }
 
     /**
@@ -60,10 +129,10 @@ final class Blog
     {
         $head = Site::titledHead($this->contentsHead($more), $this->title, $name);
         // In a site (site.md §9) the contents page carries the site's header and footer, made for it.
-        $html = ($renderer ?? $this->renderer)->renderPage($this->format->parse($this->contentsSource()), $this->title, 'ja', 'style.css', false, $head, $header, $footer, $scripts);
+        $html = ($renderer ?? $this->renderer)->renderPage($this->format->parse($this->contentsSource()), $this->title, $this->lang, 'style.css', false, $head, $header, $footer, $scripts);
         $pages = $paged ? self::pageCount(count($posts)) : 1;
         $list = $pages > 1 ? self::pageOf($posts, 1) : $posts;
-        return ['index.html' => self::insertIntoMain($html, '', $this->contentsList($list, '', $categories, null, false, self::listPagerBox(1, $pages, ''))), 'feed.xml' => $this->feed($posts)];
+        return ['index.html' => self::insertIntoMain($html, '', $this->contentsList($list, '', $categories, null, false, self::listPagerBox(1, $pages, '', $this->lang))), 'feed.xml' => $this->feed($posts)];
     }
 
     /**
@@ -78,9 +147,9 @@ final class Blog
      */
     public function contentsPage(int $n, array $posts, string $up, array $categories, ?Document $header, ?Document $footer, array $head, array $scripts = [], ?Renderer $renderer = null, string $name = ''): string
     {
-        $title = self::pageTitle($this->title, $n);
-        $html = ($renderer ?? $this->renderer)->renderPage($this->format->parse($this->contentsSource()), $title, 'ja', $up . 'style.css', false, Site::titledHead($head, $title, $name), $header, $footer, $scripts);
-        return self::insertIntoMain($html, $this->crumb($up), $this->contentsList(self::pageOf($posts, $n), $up, $categories, null, false, self::listPagerBox($n, self::pageCount(count($posts)), '')));
+        $title = self::pageTitle($this->title, $n, $this->lang);
+        $html = ($renderer ?? $this->renderer)->renderPage($this->format->parse($this->contentsSource()), $title, $this->lang, $up . 'style.css', false, Site::titledHead($head, $title, $name), $header, $footer, $scripts);
+        return self::insertIntoMain($html, $this->crumb($up), $this->contentsList(self::pageOf($posts, $n), $up, $categories, null, false, self::listPagerBox($n, self::pageCount(count($posts)), '', $this->lang)));
     }
 
     /** How many pages a list of $count posts takes (blog.md §14): one at least, which says there are none yet. */
@@ -108,9 +177,9 @@ final class Blog
     }
 
     /** The title of page $n of a list called $title: as it is on the first, with which page it is after it. */
-    public static function pageTitle(string $title, int $n): string
+    public static function pageTitle(string $title, int $n, string $lang = 'ja'): string
     {
-        return $n <= 1 ? $title : $title . '（' . $n . ' ページ目）';
+        return $n <= 1 ? $title : $title . sprintf(self::w($lang, 'page'), $n);
     }
 
     /**
@@ -119,7 +188,7 @@ final class Blog
      * page before) on the right, as the posts on either side of a post; each says which page it opens.
      * Null with one page, so a list of PER_PAGE posts or fewer is as it was.
      */
-    public static function listPagerBox(int $n, int $pages, string $indent): ?string
+    public static function listPagerBox(int $n, int $pages, string $indent, string $lang = 'ja'): ?string
     {
         if ($pages <= 1) {
             return null;
@@ -127,17 +196,17 @@ final class Blog
         // From the first page, the others are in page/<k>/; from page/<n>/, the first is two folders up.
         $root = $n <= 1 ? '' : '../../';
         $link = static fn (int $k, string $class, string $rel, string $label): string => $indent . '    <a class="wge-post-pager-link ' . $class . '" href="' . self::h($k <= 1 ? $root : $root . self::pageAddress($k)) . '" rel="' . $rel . '">'
-            . '<span class="wge-post-pager-label">' . $label . '</span><span class="wge-post-pager-title">' . $k . ' / ' . $pages . " ページ</span></a>\n";
-        return $indent . "  <nav class=\"wge-post-pager wge-posts-pager\" aria-label=\"記事の一覧のページ\">\n"
-            . ($n < $pages ? $link($n + 1, 'wge-post-older', 'next', '‹ 古い記事') : '')
-            . ($n > 1 ? $link($n - 1, 'wge-post-newer', 'prev', '新しい記事 ›') : '')
+            . '<span class="wge-post-pager-label">' . $label . '</span><span class="wge-post-pager-title">' . sprintf(self::w($lang, 'pageOf'), $k, $pages) . "</span></a>\n";
+        return $indent . '  <nav class="wge-post-pager wge-posts-pager" aria-label="' . self::w($lang, 'listPages') . "\">\n"
+            . ($n < $pages ? $link($n + 1, 'wge-post-older', 'next', self::back(self::w($lang, 'older'))) : '')
+            . ($n > 1 ? $link($n - 1, 'wge-post-newer', 'prev', self::on(self::w($lang, 'newer'))) : '')
             . $indent . "  </nav>\n";
     }
 
     /** The way back to the contents above a page of a category or tag, or above the contents' pages after the first. */
     private function crumb(string $up): string
     {
-        return "<div class=\"wge-archive-head\">\n  <div>\n    <p class=\"wge-post-crumb\"><a href=\"" . self::h($up) . '">‹ ' . self::h($this->title) . "</a></p>\n  </div>\n</div>\n";
+        return "<div class=\"wge-archive-head\">\n  <div>\n    <p class=\"wge-post-crumb\"><a href=\"" . self::h($up) . '">' . self::back(self::h($this->title)) . "</a></p>\n  </div>\n</div>\n";
     }
 
     /** The head of the contents page: for search engines and sharing where the site has an address, and $more. */
@@ -164,9 +233,9 @@ final class Blog
     }
 
     /** The post's date (PostDate). */
-    public static function dateBox(string $date, string $indent): string
+    public static function dateBox(string $date, string $indent, string $lang = 'ja'): string
     {
-        return $indent . '  ' . self::time('wge-post-date', $date) . "\n";
+        return $indent . '  ' . self::time('wge-post-date', $date, $lang) . "\n";
     }
 
     /**
@@ -174,12 +243,12 @@ final class Blog
      *
      * @param list<array{name: string, href: string}> $terms
      */
-    public static function termsBox(string $kind, array $terms, string $indent): ?string
+    public static function termsBox(string $kind, array $terms, string $indent, string $lang = 'ja'): ?string
     {
         if ($terms === []) {
             return null;
         }
-        [$class, $label] = $kind === 'tags' ? ['wge-post-tags', 'タグ'] : ['wge-post-categories', 'カテゴリー'];
+        [$class, $label] = $kind === 'tags' ? ['wge-post-tags', self::w($lang, 'tags')] : ['wge-post-categories', self::w($lang, 'categories')];
         $out = $indent . '  <ul class="' . $class . '" aria-label="' . $label . "\">\n";
         foreach ($terms as $t) {
             $out .= $indent . '    <li><a href="' . self::h($t['href']) . '">' . self::h($t['name']) . "</a></li>\n";
@@ -188,16 +257,16 @@ final class Blog
     }
 
     /** The posts on either side (PostPager), older first; null with neither. */
-    public static function pagerBox(?array $newer, ?array $older, string $toBlog, string $indent): ?string
+    public static function pagerBox(?array $newer, ?array $older, string $toBlog, string $indent, string $lang = 'ja'): ?string
     {
         if ($newer === null && $older === null) {
             return null;
         }
         $link = static fn (array $post, string $class, string $rel, string $label): string => $indent . '    <a class="wge-post-pager-link ' . $class . '" href="' . self::h($toBlog . $post['id']) . '/" rel="' . $rel . '">'
             . '<span class="wge-post-pager-label">' . $label . '</span><span class="wge-post-pager-title">' . self::h($post['title']) . "</span></a>\n";
-        return $indent . "  <nav class=\"wge-post-pager\" aria-label=\"前後の記事\">\n"
-            . ($older !== null ? $link($older, 'wge-post-older', 'prev', '‹ 前の記事') : '')
-            . ($newer !== null ? $link($newer, 'wge-post-newer', 'next', '次の記事 ›') : '')
+        return $indent . '  <nav class="wge-post-pager" aria-label="' . self::w($lang, 'pager') . "\">\n"
+            . ($older !== null ? $link($older, 'wge-post-older', 'prev', self::back(self::w($lang, 'prev'))) : '')
+            . ($newer !== null ? $link($newer, 'wge-post-newer', 'next', self::on(self::w($lang, 'next'))) : '')
             . $indent . "  </nav>\n";
     }
 
@@ -213,7 +282,7 @@ final class Blog
         if ($term === null) {
             return $in . '<h1 class="wge-heading">' . self::h($this->title) . "</h1>\n";
         }
-        return $in . '<p class="wge-text wge-size-sm wge-tone-muted">' . self::h(self::KIND_WORDS[$term['kind']] ?? $term['kind']) . "</p>\n"
+        return $in . '<p class="wge-text wge-size-sm wge-tone-muted">' . self::h(self::w($this->lang, $term['kind'] === 'tag' ? 'tag' : 'category')) . "</p>\n"
             . $in . '<h1 class="wge-heading">' . self::h($term['name']) . "</h1>\n"
             . ($term['description'] !== '' ? $in . '<p class="wge-text">' . self::h($term['description']) . "</p>\n" : '');
     }
@@ -226,7 +295,7 @@ final class Blog
      * @param list<array{id: string, title: string, date: string, description?: string, image?: string|null}> $posts
      * @param array<string, string> $props
      */
-    public static function postsBox(array $posts, string $toBlog, array $props, string $indent): string
+    public static function postsBox(array $posts, string $toBlog, array $props, string $indent, string $lang = 'ja'): string
     {
         $cards = ($props['view'] ?? null) === 'cards';
         $classes = ['wge-posts'];
@@ -242,13 +311,13 @@ final class Blog
         }
         $in = $indent . '  ';
         if ($posts === []) {
-            return $in . '<div class="' . implode(' ', $classes) . "\">\n" . $in . "  <p class=\"wge-posts-empty\">まだ記事はありません。</p>\n" . $in . "</div>\n";
+            return $in . '<div class="' . implode(' ', $classes) . "\">\n" . $in . '  <p class="wge-posts-empty">' . self::w($lang, 'empty') . "</p>\n" . $in . "</div>\n";
         }
         $lines = ['<div class="' . implode(' ', $classes) . '">', '  <ol class="wge-posts-list">'];
         foreach ($posts as $post) {
             $lines[] = '    <li class="wge-posts-item">';
             $lines[] = '      <div class="wge-posts-body">';
-            $lines[] = '        ' . self::time('wge-posts-date', $post['date']);
+            $lines[] = '        ' . self::time('wge-posts-date', $post['date'], $lang);
             $lines[] = '        <h2 class="wge-posts-title"><a href="' . self::h($toBlog . $post['id']) . '/">' . self::h($post['title']) . '</a></h2>';
             if (($post['description'] ?? '') !== '') {
                 $lines[] = '        <p class="wge-posts-description">' . self::h($post['description']) . '</p>';
@@ -288,20 +357,17 @@ final class Blog
      *
      * @param list<array{id: int, name: string, href: string}> $terms
      */
-    public static function termListBox(string $kind, array $terms, string $toBlog, ?int $current, string $indent): ?string
+    public static function termListBox(string $kind, array $terms, string $toBlog, ?int $current, string $indent, string $lang = 'ja'): ?string
     {
         if ($terms === []) {
             return null;
         }
-        $out = $indent . '  <ul class="wge-posts-categories-list" aria-label="' . ($kind === 'tags' ? 'タグ' : 'カテゴリー') . "\">\n";
+        $out = $indent . '  <ul class="wge-posts-categories-list" aria-label="' . self::w($lang, $kind === 'tags' ? 'tags' : 'categories') . "\">\n";
         foreach ($terms as $t) {
             $out .= $indent . '    <li><a href="' . self::h($toBlog . $t['href']) . '"' . ($t['id'] === $current ? ' aria-current="page"' : '') . '>' . self::h($t['name']) . "</a></li>\n";
         }
         return $out . $indent . "  </ul>\n";
     }
-
-    /** What each kind is called on its pages (taxonomy.md §5). */
-    private const KIND_WORDS = ['category' => 'カテゴリー', 'tag' => 'タグ'];
 
     /**
      * The page of the posts of a category or a tag (taxonomy.md §5.3), $up below the blog's folder
@@ -319,13 +385,14 @@ final class Blog
      */
     public function archive(string $kind, int $id, string $name, string $description, array $posts, string $up, array $categories, ?Document $header, ?Document $footer, array $head, array $scripts = [], ?Renderer $renderer = null, int $n = 0, ?string $siteName = null): string
     {
-        $words = self::KIND_WORDS[$kind] ?? $kind;
+        // What each kind is called on its pages (taxonomy.md §5), in the blog's language.
+        $words = self::w($this->lang, $kind === 'tag' ? 'tag' : 'category');
         $source = "<Section background=\"subtle\" padding=\"md\" width=\"narrow\">\n  <Stack>\n    <Text size=\"sm\" tone=\"muted\">" . self::text($words) . "</Text>\n    <Heading level=\"1\">" . self::text($name) . "</Heading>\n"
             . ($description !== '' ? '    <Text>' . self::text($description) . "</Text>\n" : '') . "  </Stack>\n</Section>\n";
         // Its own title for og:title; the name after it in <title> only (before 2026-12-12, in both).
-        $title = self::pageTitle($words . '：' . $name, $n);
-        $html = ($renderer ?? $this->renderer)->renderPage($this->format->parse($source), $title, 'ja', $up . 'style.css', false, Site::titledHead($head, $title, $siteName ?? $this->title), $header, $footer, $scripts);
-        $pager = $n > 0 ? self::listPagerBox($n, self::pageCount(count($posts)), '') : null;
+        $title = $this->termPageTitle($kind, $name, $n);
+        $html = ($renderer ?? $this->renderer)->renderPage($this->format->parse($source), $title, $this->lang, $up . 'style.css', false, Site::titledHead($head, $title, $siteName ?? $this->title), $header, $footer, $scripts);
+        $pager = $n > 0 ? self::listPagerBox($n, self::pageCount(count($posts)), '', $this->lang) : null;
         return self::insertIntoMain($html, $this->crumb($up), $this->contentsList($n > 0 ? self::pageOf($posts, $n) : $posts, $up, $categories, $kind === 'category' ? $id : null, true, $pager));
     }
 
@@ -351,13 +418,13 @@ final class Blog
     public function contentsList(array $posts, string $up = '', array $categories = [], ?int $current = null, bool $archive = false, ?string $pager = null): string
     {
         if ($posts === []) {
-            return "<div class=\"wge-posts\">\n  <p class=\"wge-posts-empty\">まだ記事はありません。</p>\n</div>\n";
+            return "<div class=\"wge-posts\">\n  <p class=\"wge-posts-empty\">" . self::w($this->lang, 'empty') . "</p>\n</div>\n";
         }
         $lines = ['<div class="wge-posts">', '  <ol class="wge-posts-list">'];
         foreach ($posts as $post) {
             $lines[] = '    <li class="wge-posts-item">';
             $lines[] = '      <div class="wge-posts-body">';
-            $lines[] = '        ' . self::time('wge-posts-date', $post['date']);
+            $lines[] = '        ' . self::time('wge-posts-date', $post['date'], $this->lang);
             $lines[] = '        <h2 class="wge-posts-title"><a href="' . self::h($up . $post['id']) . '/">' . self::h($post['title']) . '</a></h2>';
             if (($post['description'] ?? '') !== '') {
                 $lines[] = '        <p class="wge-posts-description">' . self::h($post['description']) . '</p>';
@@ -374,8 +441,8 @@ final class Blog
             $lines[] = rtrim($pager, "\n");
         }
         if ($categories !== []) {
-            $lines[] = '  <nav class="wge-posts-categories" aria-label="カテゴリー">';
-            $lines[] = '    <h2 class="wge-posts-categories-title">カテゴリー</h2>';
+            $lines[] = '  <nav class="wge-posts-categories" aria-label="' . self::w($this->lang, 'categories') . '">';
+            $lines[] = '    <h2 class="wge-posts-categories-title">' . self::w($this->lang, 'categories') . '</h2>';
             $lines[] = '    <ul class="wge-posts-categories-list">';
             foreach ($categories as $c) {
                 $lines[] = '      <li><a href="' . self::h($up . $c['href']) . '"' . ($c['id'] === $current ? ' aria-current="page"' : '') . '>' . self::h($c['name']) . '</a></li>';
@@ -384,9 +451,9 @@ final class Blog
             $lines[] = '  </nav>';
         }
         if ($archive) {
-            $lines[] = '  <p class="wge-posts-back"><a class="wge-post-back" href="' . self::h($up) . '">‹ 記事の一覧へ</a></p>';
+            $lines[] = '  <p class="wge-posts-back"><a class="wge-post-back" href="' . self::h($up) . '">' . self::back(self::w($this->lang, 'back')) . '</a></p>';
         } elseif ($this->siteUrl !== null && !$this->noindex) {
-            $lines[] = '  <p class="wge-posts-feed"><a href="' . self::h($up . 'feed.xml') . '">RSS フィード（新しい記事の知らせを受け取る）</a></p>';
+            $lines[] = '  <p class="wge-posts-feed"><a href="' . self::h($up . 'feed.xml') . '">' . self::w($this->lang, 'feed') . '</a></p>';
         }
         $lines[] = '</div>';
         return implode("\n", $lines) . "\n";
@@ -402,23 +469,25 @@ final class Blog
     // posts' layout was published, §3.7.8): written above its date; null, as before.
     public function framePost(string $page, string $date, ?array $newer = null, ?array $older = null, ?array $terms = null, ?string $title = null): string
     {
-        $head = "<div class=\"wge-post-head\">\n  <div>\n    <p class=\"wge-post-crumb\"><a href=\"../\">‹ " . self::h($this->title) . "</a></p>\n    "
+        $w = fn (string $key): string => self::w($this->lang, $key);
+        $head = "<div class=\"wge-post-head\">\n  <div>\n    <p class=\"wge-post-crumb\"><a href=\"../\">" . self::back(self::h($this->title)) . "</a></p>\n    "
             . ($title === null ? '' : '<h1 class="wge-heading">' . self::h($title) . "</h1>\n    ")
-            . self::time('wge-post-date', $date) . "\n" . self::termList('wge-post-categories', 'カテゴリー', $terms['categories'] ?? []) . "  </div>\n</div>\n";
-        $tags = self::termList('wge-post-tags', 'タグ', $terms['tags'] ?? []);
+            . self::time('wge-post-date', $date, $this->lang) . "\n" . self::termList('wge-post-categories', $w('categories'), $terms['categories'] ?? []) . "  </div>\n</div>\n";
+        $tags = self::termList('wge-post-tags', $w('tags'), $terms['tags'] ?? []);
+        $back = '<a class="wge-post-back" href="../">' . self::back($w('back')) . '</a>';
         if ($newer === null && $older === null) {
             $foot = $tags === ''
-                ? "<div class=\"wge-post-foot\">\n  <div><a class=\"wge-post-back\" href=\"../\">‹ 記事の一覧へ</a></div>\n</div>\n"
-                : "<div class=\"wge-post-foot\">\n  <div>\n" . $tags . "    <a class=\"wge-post-back\" href=\"../\">‹ 記事の一覧へ</a>\n  </div>\n</div>\n";
+                ? "<div class=\"wge-post-foot\">\n  <div>" . $back . "</div>\n</div>\n"
+                : "<div class=\"wge-post-foot\">\n  <div>\n" . $tags . '    ' . $back . "\n  </div>\n</div>\n";
             return self::insertIntoMain($page, $head, $foot);
         }
         // Older first (on the left), as one reads back in time; each link names the post it opens.
         $link = static fn (array $post, string $class, string $rel, string $label): string => '      <a class="wge-post-pager-link ' . $class . '" href="../' . self::h($post['id']) . '/" rel="' . $rel . '">'
             . '<span class="wge-post-pager-label">' . $label . '</span><span class="wge-post-pager-title">' . self::h($post['title']) . "</span></a>\n";
-        $foot = "<div class=\"wge-post-foot\">\n  <div>\n" . $tags . "    <nav class=\"wge-post-pager\" aria-label=\"前後の記事\">\n"
-            . ($older !== null ? $link($older, 'wge-post-older', 'prev', '‹ 前の記事') : '')
-            . ($newer !== null ? $link($newer, 'wge-post-newer', 'next', '次の記事 ›') : '')
-            . "    </nav>\n    <a class=\"wge-post-back\" href=\"../\">‹ 記事の一覧へ</a>\n  </div>\n</div>\n";
+        $foot = "<div class=\"wge-post-foot\">\n  <div>\n" . $tags . '    <nav class="wge-post-pager" aria-label="' . $w('pager') . "\">\n"
+            . ($older !== null ? $link($older, 'wge-post-older', 'prev', self::back($w('prev'))) : '')
+            . ($newer !== null ? $link($newer, 'wge-post-newer', 'next', self::on($w('next'))) : '')
+            . "    </nav>\n    " . $back . "\n  </div>\n</div>\n";
         return self::insertIntoMain($page, $head, $foot);
     }
 
@@ -454,9 +523,9 @@ final class Blog
         return substr($page, 0, $start) . $before . substr($page, $start, $end - $start) . $after . substr($page, $end);
     }
 
-    private static function time(string $class, string $date): string
+    private static function time(string $class, string $date, string $lang = 'ja'): string
     {
-        return '<time class="' . $class . '" datetime="' . self::h($date) . '">' . self::h(self::dateLabel($date)) . '</time>';
+        return '<time class="' . $class . '" datetime="' . self::h($date) . '">' . self::h(self::dateLabel($date, $lang)) . '</time>';
     }
 
     /** @param list<array{id: string, title: string, date: string, description?: string}> $posts */
@@ -479,10 +548,13 @@ final class Blog
         return implode("\n", $out) . "\n";
     }
 
-    // 2026-11-23 → 2026年11月23日
-    private static function dateLabel(string $date): string
+    // 2026-11-23 → 2026年11月23日; in English, November 23, 2026.
+    private static function dateLabel(string $date, string $lang = 'ja'): string
     {
-        [$y, $m, $d] = array_map('intval', explode('-', $date));
+        [$y, $m, $d] = array_map('intval', explode('-', $date) + [0, 0, 0]);
+        if (self::langOf($lang) === 'en' && $m >= 1 && $m <= 12) {
+            return self::MONTHS[$m - 1] . " {$d}, {$y}";
+        }
         return "{$y}年{$m}月{$d}日";
     }
 

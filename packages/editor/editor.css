@@ -1209,7 +1209,9 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .media-dialog[open] { display: flex; flex-direction: column; }
 .media-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px 0; }
 .media-dialog h2 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
-.media-dialog > .media-tools, .media-dialog > .posts-status { padding-inline: 16px; }
+.media-dialog > .media-tools, .media-dialog > .posts-status, .media-dialog > .media-share-note { padding-inline: 16px; }
+/* A window choosing a picture to share shows no WebP, and says so (media.md §10.2 の 3). */
+.media-share-note { margin: 0 0 4px; color: var(--muted); font-size: 13px; }
 .media-dialog > .media-list { padding: 0 16px 16px; overflow: auto; min-height: 0; flex: 1 1 auto; }
 .media-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; padding-block: 12px 4px; }
 .media-filter, .media-kind { display: grid; gap: 2px; }
@@ -1264,6 +1266,10 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .post-featured-img[hidden] { display: none; }
 .post-featured-none { margin: 0; }
 .post-featured .entry-image-buttons button { min-height: 36px; }
+/* A page's or a post's title for search results and "not shown in search engines", after them (wp-import.md §12.9). */
+.seo-settings { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.seo-settings .field { margin: 0; }
+.seo-settings .note { margin: 0; }
 .term-checks { display: grid; max-height: 14em; overflow: auto; }
 .term-check { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; overflow-wrap: anywhere; }
 .term-check input { flex: none; width: 18px; height: 18px; margin: 0; }

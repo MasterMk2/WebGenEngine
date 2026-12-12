@@ -27,7 +27,9 @@
 //                      else noreply@ the site's domain, siteUrl's host without "www."; docs/design/mail.md)
 //   smtp               e-mail through an SMTP server in place of PHP's mail(): ['host' => …, 'port' => 587,
 //                      'security' => 'starttls' or 'tls', 'user' => …, 'password' => …, 'timeout' => 10]
-//                      (default: none; always encrypted, the certificate always checked; mail.md §16)
+//                      (default: none; always encrypted, the certificate always checked; mail.md §16).
+//                      In place of 'password', 'passwordFile' => an absolute path: the password is read
+//                      from that file, kept out of WebGenEngine's folder (one line; mail.md §16.5)
 //   secondFactor       "required" (default): everyone signs in with a code from an authenticator app
 //                      too, and sets it up first; "optional": each person decides (§10)
 //   trustedProxies     the fronts (a cache, a load balancer) whose X-Forwarded-For says where a request
@@ -513,12 +515,14 @@ if ($mailFrom !== '' && !Mail::validAddress($mailFrom)) {
     return $refuse('mailFrom (WGE_MAIL_FROM) must be a plain e-mail address, such as noreply@example.com');
 }
 // SMTP in place of mail() where the operator named a server (mail.md §16): settings.php's smtp, or the
-// file WGE_SMTP_FILE names. The reason it is refused never has the password in it.
+// file WGE_SMTP_FILE names. Its password may be in a file of its own, passwordFile (§16.5), read here on
+// every start (the command line's too), never from inside the site's folder. The reason it is refused
+// never has the password in it.
 $smtpFile = $home === null ? (string) getenv('WGE_SMTP_FILE') : '';
 if ($smtpFile !== '' && !is_file($smtpFile)) {
     return $refuse('WGE_SMTP_FILE must name a PHP file that returns the smtp settings');
 }
-$smtp = Smtp::fromSettings($home !== null ? ($file['smtp'] ?? null) : ($smtpFile === '' ? null : (static fn (string $f): mixed => require $f)($smtpFile)));
+$smtp = Smtp::fromSettings($home !== null ? ($file['smtp'] ?? null) : ($smtpFile === '' ? null : (static fn (string $f): mixed => require $f)($smtpFile)), [$site]);
 if (is_string($smtp)) {
     return $refuse($smtp);
 }
@@ -818,6 +822,9 @@ $standalone = new Standalone(
     copySamples: $opened['copySamples'],
     // The editor's preview has the design too (design.md §7); without one, the theme as before.
     theme: $design->live() === null ? $theme : $design->theme(),
+    // theme.json's own fonts are shown on the design screen too: their hosts are let in by the editor's
+    // policy, whatever the design (standalone.md §7.1).
+    fontThemes: [$theme],
     base: $base,
     // Plugins' scripts only where the site is on an origin of its own, or where the operator said so (§8.3).
     viewerScripts: $viewerScripts,

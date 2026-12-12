@@ -31,6 +31,8 @@ final class Renderer
     private const LINE_HEIGHT = '/^[1-3](\.[0-9]{1,2})?$/D';
     private const WEIGHT = '/^[1-9]00$/D';
     private const SIZE = '/^[0-9]+(\.[0-9]+)?(rem|em|px)$/D';
+    /** A heading's size (fontSize.h1-h3, rendering.md §4.1): as SIZE, and more than 0. */
+    private const HEADING_SIZE = '/^(?=[0-9.]*[1-9])[0-9]+(\.[0-9]+)?(rem|em|px)$/D';
     private const LANG = '/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/D';
     private const ABSOLUTE_URL = '#^https?://[^\s"<>]+$#D';
     /** A font's stylesheet (theme.font.stylesheet): https only, and no quote, space or angle bracket. */
@@ -46,11 +48,12 @@ final class Renderer
     private const VERIFICATION = '/^[A-Za-z0-9_-]{43}$/D';
     /** Google Analytics (GA4): its measurement ID, and the site's file that sets it up (rendering.md §5). */
     private const MEASUREMENT_ID = '/^G-[A-Z0-9]{4,20}$/D';
-    private const ANALYTICS_SRC = '#^(?:(?:\.\./){0,4}|/(?:(?!\.{1,2}/)[A-Za-z0-9._~-]+/){0,8})_wge/analytics\.js\?v=[0-9a-f]{16}$#D';
+    /** (Six folders up at most: a category's page after its first is five down, blog/category/<name>/page/<n>/; rendering.md §7.9.) */
+    private const ANALYTICS_SRC = '#^(?:(?:\.\./){0,6}|/(?:(?!\.{1,2}/)[A-Za-z0-9._~-]+/){0,8})_wge/analytics\.js\?v=[0-9a-f]{16}$#D';
     /** Google Tag Manager (a web container): its ID, and the site's file that sets its queue up first
      *  (rendering.md §5, tag-manager.md). */
     private const CONTAINER_ID = '/^GTM-[A-Z0-9]{4,20}$/D';
-    private const TAG_MANAGER_SRC = '#^(?:(?:\.\./){0,4}|/(?:(?!\.{1,2}/)[A-Za-z0-9._~-]+/){0,8})_wge/tag-manager\.js\?v=[0-9a-f]{16}$#D';
+    private const TAG_MANAGER_SRC = '#^(?:(?:\.\./){0,6}|/(?:(?!\.{1,2}/)[A-Za-z0-9._~-]+/){0,8})_wge/tag-manager\.js\?v=[0-9a-f]{16}$#D';
     /** Where Google's tag comes from: fixed here, never given (Google's own guide for a CSP). */
     private const GOOGLE_TAG = 'https://www.googletagmanager.com';
     /** The site's icon (site.md §10): an http(s) address, a path relative to the page, or (the page
@@ -58,8 +61,8 @@ final class Renderer
     private const ICON = '#^(?:https?://[^\s"<>]+|(?:/|(?:\.\./)*)(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$#D';
     /** Where the plugins' scripts may come from (rendering.md §7.9): this origin, or the site's folder of them. */
     private const SCRIPT_SOURCE = '#^(?:\'self\'|https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/(?:[A-Za-z0-9._~-]+/)*)$#D';
-    /** A plugin's script: relative to the page, or from the host's root through the site's folders (site.md §11). */
-    private const SCRIPT_SRC = '#^(?:(?:\.\./){0,4}|/(?:(?!\.{1,2}/)[A-Za-z0-9._~-]+/){0,8})_wge/plugins/[a-z][a-z0-9-]{0,31}/[a-z0-9][a-z0-9_-]{0,63}\.js\?v=[0-9a-f]{16}$#D';
+    /** A plugin's script: relative to the page (six folders up at most, as ANALYTICS_SRC), or from the host's root through the site's folders (site.md §11). */
+    private const SCRIPT_SRC = '#^(?:(?:\.\./){0,6}|/(?:(?!\.{1,2}/)[A-Za-z0-9._~-]+/){0,8})_wge/plugins/[a-z][a-z0-9-]{0,31}/[a-z0-9][a-z0-9_-]{0,63}\.js\?v=[0-9a-f]{16}$#D';
     private const INTEGRITY = '#^sha384-[A-Za-z0-9+/]{64}$#D';
     private const MAX_SCRIPTS = 10;
     // Where a link to the blog (BlogLink) goes, as the server gives it for the page (rendering.md
@@ -538,7 +541,7 @@ final class Renderer
             throw new RenderError('E_THEME', '', 'テーマはオブジェクトで指定してください');
         }
         self::checkGroup($theme, 'space', $schema['tokens']['space'], self::LENGTH);
-        self::checkGroup($theme, 'fontSize', $schema['theme']['fontSize'], self::LENGTH);
+        self::checkGroup($theme, 'fontSize', $schema['theme']['fontSize'], self::LENGTH, array_fill_keys($schema['theme']['fontSizeOptional'], self::HEADING_SIZE));
         self::checkGroup($theme, 'width', $schema['theme']['width'], self::LENGTH);
         self::checkScalar($theme, 'radius', self::LENGTH);
         self::checkScalar($theme, 'breakpoint', self::BREAKPOINT);
@@ -884,9 +887,21 @@ final class Renderer
             // browsers add anyway), so the page's elements are the ones written.
             $wrap = $comp['render']['inner'] ?? null;
             $inner = $indent . ($wrap !== null ? '    ' : '  ');
+            // A stacked table's cells say their column's heading (rendering.md §7.22): the table gives its
+            // rows the headings' words, and a row gives each of its cells the one of its place.
+            $cl = $comp['render']['cellLabels'] ?? null;
+            $words = $cl !== null && ($node->props[$cl['attr']] ?? null) === $cl['value'] ? self::columnWords($node) : null;
+            $place = 0;
             $kids = [];
             foreach ($node->children as $c) {
-                $s = $this->renderNode($c, $inner, $trustRaw, $ctx);
+                if ($words !== null) {
+                    $own = ['cellWords' => $words, 'cellClass' => $cl['class']] + $ctx;
+                } elseif (isset($ctx['cellWords'])) {
+                    $own = ['cellWords' => null, 'cellWord' => $c->type === 'comment' ? null : ($ctx['cellWords'][$place++] ?? null)] + $ctx;
+                } else {
+                    $own = $ctx;
+                }
+                $s = $this->renderNode($c, $inner, $trustRaw, $own);
                 if ($s !== null) {
                     $kids[] = $s;
                 }
@@ -903,7 +918,45 @@ final class Renderer
             }
             return $out . "\n" . $indent . '</' . $tag . '>';
         }
-        return $open . $this->inline($node->children) . '</' . $tag . '>';
+        $word = $ctx['cellWord'] ?? null;
+        $label = ($comp['render']['label'] ?? false) && is_string($word) && preg_match('/[^ \t\n\r]/', $word) === 1
+            ? '<span class="' . $ctx['cellClass'] . '" aria-hidden="true">' . self::escapeText($word) . '</span>' : '';
+        return $open . $label . $this->inline($node->children) . '</' . $tag . '>';
+    }
+
+    /**
+     * The words of a table's column headings (rendering.md §7.22), by the place of a cell in its row: from
+     * the first row with a heading of a column (scope="col"), its text without its marks (a line break a
+     * space); '' where a place has no heading of a column. Null without such a row.
+     *
+     * @return list<string>|null
+     */
+    private static function columnWords(Node $table): ?array
+    {
+        $cells = static fn (Node $row): array => array_values(array_filter($row->children ?? [], static fn (Node $c): bool => $c->type !== 'comment'));
+        foreach ($table->children as $row) {
+            if ($row->type === 'comment') {
+                continue;
+            }
+            $found = false;
+            foreach ($cells($row) as $c) {
+                $found = $found || ($c->props['scope'] ?? null) === 'col';
+            }
+            if ($found) {
+                return array_map(static fn (Node $c): string => ($c->props['scope'] ?? null) === 'col' ? self::plainText($c->children ?? []) : '', $cells($row));
+            }
+        }
+        return null;
+    }
+
+    /** @param list<Node> $nodes */
+    private static function plainText(array $nodes): string
+    {
+        $out = '';
+        foreach ($nodes as $n) {
+            $out .= $n->type === 'text' ? (string) $n->value : ($n->type === 'comment' ? '' : ($n->type === 'Br' ? ' ' : self::plainText($n->children ?? [])));
+        }
+        return $out;
     }
 
     /**
@@ -937,12 +990,20 @@ final class Renderer
      * @param Document|null $header,$footer the site's header and footer (site.md §5), around <main>;
      *   with parts (withParts), their Parts are expanded as the page's (§7.20), and their links to the
      *   blog go where the page's do (withBlogLinks); only the page is put in its layout (withTemplate, §7.21)
+     * @param string|null $headerLang,$footerLang the languages the header and footer are written in, when
+     *   the server knows them (i18n.md §5): one other than the page's says so on its element (§7.22)
      */
-    public function renderPage(Document $doc, string $title, string $lang = 'ja', string $stylesheetHref = 'style.css', bool $trustRaw = false, array $head = [], ?Document $header = null, ?Document $footer = null, array $scripts = []): string
+    public function renderPage(Document $doc, string $title, string $lang = 'ja', string $stylesheetHref = 'style.css', bool $trustRaw = false, array $head = [], ?Document $header = null, ?Document $footer = null, array $scripts = [], ?string $headerLang = null, ?string $footerLang = null): string
     {
         if (preg_match(self::LANG, $lang) !== 1) {
             throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
         }
+        foreach (['headerLang' => $headerLang, 'footerLang' => $footerLang] as $key => $value) {
+            if ($value !== null && preg_match(self::LANG, $value) !== 1) {
+                throw new RenderError('E_LANG', $key, '使えない言語コードです');
+            }
+        }
+        $partLang = ['header' => $headerLang ?? $lang, 'footer' => $footerLang ?? $lang];
         [$policy, $scriptTags] = self::scriptLines($scripts, isset($head['analytics']), isset($head['tagManager']));
         // A form in the header or footer never sends: where a form sends is the page's own forms' (§7.15).
         $parts = $this->withFormAction(null);
@@ -955,11 +1016,11 @@ final class Renderer
                 // The page in its layout (withTemplate, §7.21); never the header or the footer.
                 [$x, $raws] = $this->expanded($k === 'main' ? $this->templated($d) : $d);
                 $skip = $skip || self::hasSkipLink($x);
-                $written[$k] = $by->fragment($x, '  ', $trustRaw, $lang, $raws);
+                $written[$k] = $by->fragment($x, '  ', $trustRaw, $partLang[$k] ?? $lang, $raws);
             }
         }
         unset($x, $raws);
-        $part = static fn (string $tag, string $class, ?string $html): array => $html === null ? [] : ['<' . $tag . ' class="' . $class . '">', $html . '</' . $tag . '>'];
+        $part = static fn (string $tag, string $class, ?string $html): array => $html === null ? [] : ['<' . $tag . ' class="' . $class . '"' . ($partLang[$tag] === $lang ? '' : ' lang="' . $partLang[$tag] . '"') . '>', $html . '</' . $tag . '>'];
         // The head is checked here, as before (after the page), so that what is written above it
         // (Google Tag Manager's lines) is only ever what was checked.
         $headLines = $this->headLines($title, $head, $lang);
@@ -1112,8 +1173,10 @@ final class Renderer
 
     /**
      * Structured data (rendering.md §5.1): {type: "WebSite"} for the site's top page, or
-     * {type: "BlogPosting", datePublished, dateModified?, breadcrumb?} for a post, the breadcrumb
-     * the pages above it ({name, url}, the page itself added last). The rest comes from the head and the page.
+     * {type: "BlogPosting", datePublished, dateModified?, breadcrumb?, publisher?} for a post, the
+     * breadcrumb the pages above it ({name, url}, the page itself added last), the publisher the site
+     * ({name, url}: written as the post's author and publisher, §5.1.3.1). The rest comes from the
+     * head and the page.
      */
     private static function structuredDataOk(mixed $v): bool
     {
@@ -1124,13 +1187,16 @@ final class Renderer
         if ($type === 'WebSite') {
             return count($v) === 1;
         }
-        if ($type !== 'BlogPosting' || array_diff(array_map('strval', array_keys($v)), ['type', 'datePublished', 'dateModified', 'breadcrumb']) !== []) {
+        if ($type !== 'BlogPosting' || array_diff(array_map('strval', array_keys($v)), ['type', 'datePublished', 'dateModified', 'breadcrumb', 'publisher']) !== []) {
             return false;
         }
         if (!is_string($v['datePublished'] ?? null) || preg_match(self::ISO_DATE, $v['datePublished']) !== 1) {
             return false;
         }
         if (array_key_exists('dateModified', $v) && (!is_string($v['dateModified']) || preg_match(self::ISO_DATE, $v['dateModified']) !== 1)) {
+            return false;
+        }
+        if (array_key_exists('publisher', $v) && !self::namedLinkOk($v['publisher'])) {
             return false;
         }
         if (!array_key_exists('breadcrumb', $v)) {
@@ -1141,11 +1207,17 @@ final class Renderer
             return false;
         }
         foreach ($crumbs as $c) {
-            if (!is_array($c) || count($c) !== 2 || !is_string($c['name'] ?? null) || $c['name'] === '' || !is_string($c['url'] ?? null) || preg_match(self::ABSOLUTE_URL, $c['url']) !== 1) {
+            if (!self::namedLinkOk($c)) {
                 return false;
             }
         }
         return true;
+    }
+
+    /** {name, url} and nothing more: a name not empty, an absolute http(s) address (a crumb, the publisher). */
+    private static function namedLinkOk(mixed $c): bool
+    {
+        return is_array($c) && count($c) === 2 && is_string($c['name'] ?? null) && $c['name'] !== '' && is_string($c['url'] ?? null) && preg_match(self::ABSOLUTE_URL, $c['url']) === 1;
     }
 
     /** @var array<string, string>|null what jsonString writes for each character it escapes */
@@ -1207,6 +1279,11 @@ final class Renderer
             $post[] = ['dateModified', $s($d['dateModified'])];
         }
         array_push($post, ['inLanguage', $s($lang)], ['url', $s($head['url'])]);
+        if (isset($d['publisher'])) {
+            // The site, as the post's author and its publisher (rendering.md §5.1.3.1): never a person.
+            $org = self::jsonObject([['@type', $s('Organization')], ['name', $s($d['publisher']['name'])], ['url', $s($d['publisher']['url'])]]);
+            array_push($post, ['author', $org], ['publisher', $org]);
+        }
         $lines = [$ld('BlogPosting', $post)];
         if (isset($d['breadcrumb'])) {
             $items = [];
@@ -1257,7 +1334,7 @@ final class Renderer
                 'type' => $v === 'website' || $v === 'article',
                 'alternates' => self::alternatesOk($v),
                 'icon' => is_string($v) && preg_match(self::ICON, $v) === 1,
-                'robots' => $v === 'noindex',
+                'robots' => $v === 'noindex' || $v === 'noindex-follow',
                 'verification' => is_string($v) && preg_match(self::VERIFICATION, $v) === 1,
                 'analytics' => self::googleTagOk($v, self::MEASUREMENT_ID, self::ANALYTICS_SRC),
                 'tagManager' => self::googleTagOk($v, self::CONTAINER_ID, self::TAG_MANAGER_SRC),
@@ -1287,9 +1364,10 @@ final class Renderer
             ...($has('verification') ? [$meta('name', 'google-site-verification', $head['verification'])] : []),
         ];
         $lines = [];
-        // A page not for search engines (a site being prepared, editions.md §5) says so first.
+        // A page not for search engines (a site being prepared, editions.md §5) says so first; one page kept
+        // out of the search results (noindex-follow, wp-import.md §12.9) lets its links be followed.
         if ($has('robots')) {
-            $lines[] = $meta('name', 'robots', 'noindex, nofollow');
+            $lines[] = $meta('name', 'robots', $head['robots'] === 'noindex-follow' ? 'noindex, follow' : 'noindex, nofollow');
         }
         if ($description !== '') {
             $lines[] = $meta('name', 'description', $description);
@@ -1338,6 +1416,12 @@ final class Renderer
         foreach ($s['theme']['fontSize'] as $k) {
             $lines[] = "  --wge-font-size-{$k}: {$t['fontSize'][$k]};";
         }
+        // The headings' sizes on a wide screen, only when the theme has them: base.css falls back to its own.
+        foreach ($s['theme']['fontSizeOptional'] as $k) {
+            if (isset($t['fontSize'][$k])) {
+                $lines[] = "  --wge-font-size-{$k}: {$t['fontSize'][$k]};";
+            }
+        }
         foreach ($s['theme']['width'] as $k) {
             $lines[] = "  --wge-width-{$k}: {$t['width'][$k]};";
         }
@@ -1370,22 +1454,35 @@ final class Renderer
         }
         $lines[] = '}';
         // A look the theme chooses by name (decor) is a block of base.css, kept only when chosen. The
-        // rules for narrow screens (@narrow) are moved into the breakpoint's @media.
+        // rules for narrow screens (@narrow) are moved into the breakpoint's @media, and so are those of a
+        // chosen look's block marked "@decor <name>=<value> @narrow" (rendering.md §7.22), before them.
+        $narrow = [];
+        $toNarrow = static function (string $rules) use (&$narrow): void {
+            foreach (explode("\n", (string) preg_replace('/\n$/D', '', $rules)) as $line) {
+                $narrow[] = $line === '' ? '' : '  ' . $line;
+            }
+        };
         $base = rtrim(str_replace("\r\n", "\n", $this->baseCss), "\n") . "\n";
         $base = (string) preg_replace_callback('#/\* @forms \*/\n(.*?)/\* @end \*/\n#s', static fn (array $m): string => $forms ? $m[1] : '', $base);
         $base = (string) preg_replace_callback('#/\* @layout \*/\n(.*?)/\* @end \*/\n#s', static fn (array $m): string => $layout ? $m[1] : '', $base);
         $base = (string) preg_replace_callback(
-            '#/\* @decor ([a-z0-9]+)=([a-z0-9-]+) \*/\n(.*?)/\* @end \*/\n#s',
-            fn (array $m): string => ($t['decor'][$m[1]] ?? null) === $m[2] ? $m[3] : '',
+            '#/\* @decor ([a-z0-9]+)=([a-z0-9-]+)( @narrow)? \*/\n(.*?)/\* @end \*/\n#s',
+            static function (array $m) use ($t, $toNarrow): string {
+                if (($t['decor'][$m[1]] ?? null) !== $m[2]) {
+                    return '';
+                }
+                if ($m[3] === '') {
+                    return $m[4];
+                }
+                $toNarrow($m[4]);
+                return '';
+            },
             $base,
         );
-        $narrow = [];
         $lines[] = (string) preg_replace_callback(
             '#/\* @narrow \*/\n(.*?)/\* @end \*/\n#s',
-            static function (array $m) use (&$narrow): string {
-                foreach (explode("\n", (string) preg_replace('/\n$/D', '', $m[1])) as $line) {
-                    $narrow[] = $line === '' ? '' : '  ' . $line;
-                }
+            static function (array $m) use ($toNarrow): string {
+                $toNarrow($m[1]);
                 return '';
             },
             $base,

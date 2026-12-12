@@ -34,6 +34,12 @@ final class Api
     /** An image's or a PDF's bytes at most; the editor makes photos smaller before it sends them.
      *  As base64 in JSON this is about 3.4 MB, so it passes a relay in front that allows 4 MB. */
     public const MAX_IMAGE = 2_500_000;
+    /**
+     * The most pixels a picture sent may say it has (media.md §10.2 の 7): 40 million, about 160 MB once
+     * a browser that shows it opens it. What the editor sends is 4,000 px a side at most (16 million);
+     * only a GIF goes as it is.
+     */
+    public const MAX_PIXELS = 40_000_000;
 
     /** A site's map for search engines, at the site's root (site.md §4.1). */
     private const SITEMAP = 'sitemap.xml';
@@ -43,6 +49,8 @@ final class Api
     private const LANG_WORDS = ['ja' => '日本語', 'en' => '英語'];
     /** Rewrites a blog's parts' pictures for its contents page (relink), made when first needed. */
     private ?Site $blogLinks = null;
+    /** The blog in the site's main language (blogOut), made when first needed. */
+    private ?Blog $blogInLang = null;
     /** Expands the site's own parts in its pages (source-format.md §13), made when first needed. */
     private ?Parts $partsApi = null;
     /** What reads and checks the layouts (templates()), and the tags of the parts that belong in them only. */
@@ -223,6 +231,22 @@ final class Api
     private function langs(): ?array
     {
         return $this->site?->langs();
+    }
+
+    /**
+     * The language of the blog's pages: the site's main one (i18n.md §1), else Japanese as before. The
+     * blog is not translated (i18n.md, out of its range); its pages and own words follow the site
+     * (rendering.md §7.22).
+     */
+    private function blogLang(): string
+    {
+        return $this->langs()[0] ?? 'ja';
+    }
+
+    /** The blog that writes its pages, in blogLang(). */
+    private function blogOut(): Blog
+    {
+        return $this->blogInLang ??= $this->blog->withLang($this->blogLang());
     }
 
     /**
@@ -453,16 +477,18 @@ final class Api
     }
 
     // The header or footer for a page in $lang: the language's own when it is published, else the
-    // main language's (i18n.md §5).
-    private function partFor(string $part, ?string $lang, int|string $depth): ?Document
+    // main language's (i18n.md §5); with the language it is written in (null without languages), which
+    // the page's element says when it is not the page's (rendering.md §7.22).
+    /** @return array{0: ?Document, 1: ?string} */
+    private function partFor(string $part, ?string $lang, int|string $depth): array
     {
         if ($lang !== null && $lang !== $this->langs()[0]) {
             $own = $this->partOf(Site::partIn($part, $lang), $depth);
             if ($own !== null) {
-                return $own;
+                return [$own, $lang];
             }
         }
-        return $this->partOf($part, $depth);
+        return [$this->partOf($part, $depth), $lang === null ? null : $this->langs()[0]];
     }
 
     // ------------------------------------------------------------ the site's own parts (nocode-plugins.md §2.6)
@@ -1388,33 +1414,35 @@ final class Api
     {
         $post = $context['post'] ?? null;
         $list = $context['list'] ?? null;
+        // The blog's words in its language (the site's main one, rendering.md §7.22).
+        $lang = $this->blogLang();
         switch ($type) {
             case 'PostTitle':
                 return $post === null || $post['title'] === null ? null : Blog::titleBox($post['title'], $indent);
             case 'PostDate':
-                return $post === null || $post['date'] === '' ? null : Blog::dateBox($post['date'], $indent);
+                return $post === null || $post['date'] === '' ? null : Blog::dateBox($post['date'], $indent, $lang);
             case 'PostTerms':
                 $terms = $post === null ? null : $this->frameTerms($post['id']);
-                return $terms === null ? null : Blog::termsBox((string) ($props['kind'] ?? ''), $terms[($props['kind'] ?? '') === 'tags' ? 'tags' : 'categories'], $indent);
+                return $terms === null ? null : Blog::termsBox((string) ($props['kind'] ?? ''), $terms[($props['kind'] ?? '') === 'tags' ? 'tags' : 'categories'], $indent, $lang);
             case 'PostPager':
                 if ($post === null) {
                     return null;
                 }
                 [$newer, $older] = $this->neighboursOf($post['id']);
-                return Blog::pagerBox($newer, $older, $toBlog, $indent);
+                return Blog::pagerBox($newer, $older, $toBlog, $indent, $lang);
             case 'ListTitle':
-                return $list === null ? null : $this->blog->listTitleBox($list['term'], $indent);
+                return $list === null ? null : $this->blogOut()->listTitleBox($list['term'], $indent);
             case 'PostList':
                 // The list's page's posts, and under them the way to its other pages (blog.md §14).
-                return $list === null ? null : Blog::postsBox($list['posts'], $toBlog, $props, $indent) . (Blog::listPagerBox($list['page'] ?? 1, $list['pages'] ?? 1, $indent) ?? '');
+                return $list === null ? null : Blog::postsBox($list['posts'], $toBlog, $props, $indent, $lang) . (Blog::listPagerBox($list['page'] ?? 1, $list['pages'] ?? 1, $indent, $lang) ?? '');
             case 'RecentPosts':
                 $count = (int) ($props['count'] ?? '5');
                 $titles = ($props['view'] ?? 'titles') === 'titles';
                 $posts = $this->postsSeenFrom($depth, $count > 0 ? $count : 5, !$titles);
-                return $titles ? Blog::titlesBox($posts, $toBlog, $indent) : ($posts === [] ? null : Blog::postsBox($posts, $toBlog, $props, $indent));
+                return $titles ? Blog::titlesBox($posts, $toBlog, $indent) : ($posts === [] ? null : Blog::postsBox($posts, $toBlog, $props, $indent, $lang));
             case 'TermList':
                 $kind = ($props['kind'] ?? '') === 'tags' ? 'tag' : 'category';
-                return Blog::termListBox($kind === 'tag' ? 'tags' : 'categories', $this->blogNow()['terms'][$kind], $toBlog, $list['current'] ?? null, $indent);
+                return Blog::termListBox($kind === 'tag' ? 'tags' : 'categories', $this->blogNow()['terms'][$kind], $toBlog, $list['current'] ?? null, $indent, $lang);
         }
         return null;
     }
@@ -1938,7 +1966,13 @@ final class Api
                     error_log('wge: the picture ' . $name . ' of the plugin ' . $part['plugin'] . ' is not there as it was checked; not put in media/');
                     continue;
                 }
-                $this->saveMedia(['data' => base64_encode((string) $bytes), 'kind' => str_ends_with($name, '.pdf') ? 'document' : 'image']);
+                // Held to what mediaProblem held it to, so only the folder (full, say) is left to refuse
+                // it: said in the log and in what --rebuild says it could not write (the review of #260, low 2).
+                [$status] = $this->saveMedia(['data' => base64_encode((string) $bytes), 'kind' => str_ends_with($name, '.pdf') ? 'document' : 'image']);
+                if ($status !== 200) {
+                    error_log('wge: the picture ' . $name . ' of the plugin ' . $part['plugin'] . ' could not be put in media/ (' . $status . ')');
+                    $this->notWritten[] = 'media/' . $name;
+                }
             }
         }
     }
@@ -2105,6 +2139,12 @@ final class Api
             }
         }
         $data['breadcrumb'] = [['name' => $this->blog->title(), 'url' => rtrim($blogUrl, '/') . '/']];
+        // The post's author and publisher, the site (rendering.md §5.1.3.1): by the name its <title> is
+        // given (a blog alone's; a site's in the blog's language, its main one: blogLang), its top the address.
+        $name = $this->titleName($this->blogLang());
+        if ($name !== '' && $this->siteUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $this->siteUrl) === 1) {
+            $data['publisher'] = ['name' => $name, 'url' => rtrim($this->siteUrl, '/') . '/'];
+        }
         return ['structuredData' => $data];
     }
 
@@ -2735,8 +2775,8 @@ final class Api
                 if (($problem = $this->checkPathFree($pageId, $path)) !== null) {
                     return $problem;
                 }
-                // Without "description" (or a site's "path", or "featured"), the one kept stays.
-                $this->setMeta($pageId, $input['title'], $input['date'] ?? '', $input['description'] ?? null, $path, $input['featured'] ?? null);
+                // Without "description" (or a site's "path", "featured", "seoTitle", "noindex"), the one kept stays.
+                $this->setMeta($pageId, $input['title'], $input['date'] ?? '', $input['description'] ?? null, $path, $input['featured'] ?? null, $input['seoTitle'] ?? null, $input['noindex'] ?? null);
                 if (is_string($layout)) {
                     $this->setLayout($pageId, $layout);
                 }
@@ -3308,7 +3348,8 @@ final class Api
         }
         try {
             $taken = $this->backups->take('manual');
-            $this->backups->prune();
+            // Never the one just taken, answered 200 (operations.md §3.2.1: after a clock ahead, it may be listed as the oldest).
+            $this->backups->prune($taken['id']);
             return self::reply(200, ['ok' => true, 'backup' => $taken]);
         } catch (\Throwable $e) {
             error_log('wge: taking a backup: ' . $e->getMessage());
@@ -3863,7 +3904,58 @@ final class Api
         if (array_key_exists('featured', $meta) && $meta['featured'] !== '' && (!is_string($meta['featured']) || $this->featuredFile($meta['featured']) === null)) {
             return self::reply(422, ['ok' => false, 'reason' => 'invalid-featured']);
         }
+        // An optional title for search results and "not shown in search engines" (wp-import.md §12.9):
+        // the title one line of 120 characters at most, "" for none; noindex true or false.
+        if (array_key_exists('seoTitle', $meta) && !self::seoTitleOk($meta['seoTitle'])) {
+            return self::reply(422, ['ok' => false, 'reason' => 'invalid-seo-title']);
+        }
+        if (array_key_exists('noindex', $meta) && !is_bool($meta['noindex'])) {
+            return self::reply(422, ['ok' => false, 'reason' => 'invalid-noindex']);
+        }
         return null;
+    }
+
+    /**
+     * A title for search results as the page keeps it (wp-import.md §12.9): a string of UTF-8, one line
+     * (no control character), 120 characters at most once trimmed, and none of the characters that turn
+     * the writing's direction (U+202A–202E, U+2066–2069: in a tab and a search result they can make the
+     * words read in another order, as the import takes them off, §12.8).
+     */
+    private static function seoTitleOk(mixed $title): bool
+    {
+        return is_string($title) && mb_check_encoding($title, 'UTF-8') && mb_strlen(trim($title)) <= self::MAX_TITLE
+            && preg_match('/[\x00-\x1f\x7f]/', $title) !== 1 && preg_match('/[\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', $title) !== 1;
+    }
+
+    /**
+     * A page's title for search results ('' for none) and whether it is kept out of them (wp-import.md
+     * §12.9); none for a page with no names of its own.
+     *
+     * @return array{0: string, 1: bool}
+     */
+    private function seoOf(string $pageId): array
+    {
+        $q = $this->db->prepare('SELECT seo_title, noindex FROM page_meta WHERE id = ?');
+        $q->execute([$pageId]);
+        $row = $q->fetch(PDO::FETCH_NUM);
+        return $row === false ? ['', false] : [(string) $row[0], (int) $row[1] === 1];
+    }
+
+    /**
+     * $head with the page's own title for search results in <title> (head.documentTitle: as it is, the
+     * site's name not added, og:title still the page's title) and, when it is kept out of the search
+     * results, robots "noindex-follow" (a page not for search engines at all keeps "noindex").
+     */
+    private function seoHead(string $pageId, array $head): array
+    {
+        [$title, $noindex] = $this->seoOf($pageId);
+        if ($title !== '') {
+            $head['documentTitle'] = $title;
+        }
+        if ($noindex && !isset($head['robots'])) {
+            $head['robots'] = 'noindex-follow';
+        }
+        return $head;
     }
 
     /** $name when it is a picture uploaded to media/ (a plain file, the folder no link), else null. */
@@ -3883,23 +3975,24 @@ final class Api
     }
 
     /**
-     * A blog post's picture as its own pictures are written in it, two folders down in a site's blog
-     * (relinked, blog/<id>/) and one alone (<id>/): its featured one (blog.md §15), else its first one
-     * in $doc. The sharing picture, the contents page and the lists take it as they took the first.
+     * A blog post's picture for sharing (og:image, structured data) as its own pictures are written in
+     * it, two folders down in a site's blog (relinked, blog/<id>/) and one alone (<id>/): its featured
+     * one (blog.md §15), else its first one in $doc; with $share, a WebP passed over for the next
+     * (media.md §10.2 の 3). The contents page and the lists take theirs as before (contentsImage).
      */
-    private function postImage(string $pageId, ?Node $doc, int $depth): ?string
+    private function postImage(string $pageId, ?Node $doc, int $depth, bool $share = true): ?string
     {
         $featured = $this->featuredOf($pageId);
-        if ($featured !== null) {
+        if ($featured !== null && !($share && self::isWebp($featured))) {
             return $depth === 1 ? '../media/' . $featured : Site::relative('../media/' . $featured, Site::up($depth));
         }
-        return $doc === null ? null : self::firstImage($doc);
+        return $doc === null ? null : self::firstImage($doc, $share);
     }
 
     /** @return array{title: string, date: string, description: string, path?: string}|null a site's page has its path too */
     private function metaOf(string $pageId): ?array
     {
-        $q = $this->db->prepare('SELECT title, date, description, featured FROM page_meta WHERE id = ?');
+        $q = $this->db->prepare('SELECT title, date, description, featured, seo_title, noindex FROM page_meta WHERE id = ?');
         $q->execute([$pageId]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
         if ($row === false) {
@@ -3909,6 +4002,13 @@ final class Api
         // A post's featured picture, as its name, only when one is set (blog.md §15).
         if ((string) $row['featured'] !== '' && $this->isBlogPost($pageId)) {
             $meta['featured'] = (string) $row['featured'];
+        }
+        // Its title for search results and "not shown in search engines", only when set (wp-import.md §12.9).
+        if ((string) $row['seo_title'] !== '') {
+            $meta['seoTitle'] = (string) $row['seo_title'];
+        }
+        if ((int) $row['noindex'] === 1) {
+            $meta['noindex'] = true;
         }
         // A page written without a layout says so; one written with the layout of its kind, nothing (as before).
         if ($this->site !== null && $this->layoutOff($pageId)) {
@@ -3924,13 +4024,17 @@ final class Api
         return $meta + ['path' => $this->pathOf($pageId), 'livePath' => $this->livePath($pageId)] + ($this->withBlog() ? ['kind' => 'page'] : []) + $this->langFields($pageId);
     }
 
-    // A null description (or path, or featured picture) keeps the one stored (or none, for a new row).
-    private function setMeta(string $pageId, string $title, string $date, ?string $description, ?string $path = null, ?string $featured = null): void
+    // A null description (or path, featured picture, title for search results, noindex) keeps the one
+    // stored (or none, for a new row).
+    private function setMeta(string $pageId, string $title, string $date, ?string $description, ?string $path = null, ?string $featured = null, ?string $seoTitle = null, ?bool $noindex = null): void
     {
         $description = $description === null ? null : trim($description);
-        $this->db->prepare('INSERT INTO page_meta (id, title, date, description, path, featured) VALUES (?, ?, ?, COALESCE(?, \'\'), ?, COALESCE(?, \'\'))
-            ON CONFLICT(id) DO UPDATE SET title = excluded.title, date = excluded.date, description = COALESCE(?, page_meta.description), path = COALESCE(?, page_meta.path), featured = COALESCE(?, page_meta.featured)')
-            ->execute([$pageId, trim($title), $date, $description, $path, $featured, $description, $path, $featured]);
+        $seoTitle = $seoTitle === null ? null : trim($seoTitle);
+        $noindex = $noindex === null ? null : ($noindex ? 1 : 0);
+        $this->db->prepare('INSERT INTO page_meta (id, title, date, description, path, featured, seo_title, noindex) VALUES (?, ?, ?, COALESCE(?, \'\'), ?, COALESCE(?, \'\'), COALESCE(?, \'\'), COALESCE(?, 0))
+            ON CONFLICT(id) DO UPDATE SET title = excluded.title, date = excluded.date, description = COALESCE(?, page_meta.description), path = COALESCE(?, page_meta.path), featured = COALESCE(?, page_meta.featured),
+            seo_title = COALESCE(?, page_meta.seo_title), noindex = COALESCE(?, page_meta.noindex)')
+            ->execute([$pageId, trim($title), $date, $description, $path, $featured, $seoTitle, $noindex, $description, $path, $featured, $seoTitle, $noindex]);
     }
 
     // ------------------------------------------------------------ a site with a blog (site.md §9)
@@ -4743,6 +4847,12 @@ final class Api
         if ($ext === null) {
             return self::reply(415, ['ok' => false, 'reason' => $kind === 'image' ? 'not-image' : 'not-pdf']);
         }
+        // Its pixels as its head says them, never read (media.md §10.2 の 7): refused before it is written.
+        $problem = $ext === 'pdf' ? null : self::headProblem($bytes, $ext);
+        if ($problem !== null) {
+            return self::reply($problem === 'too-many-pixels' ? 413 : 415, ['ok' => false, 'reason' => $problem]);
+        }
+        $head = $ext === 'pdf' ? null : @getimagesizefromstring($bytes);
         $name = substr(hash('sha256', $bytes), 0, 16) . '.' . $ext;
         $file = $this->siteDir . '/media/' . $name;
         // Not written whole (the folder full, say): refused, as nothing could link to it.
@@ -4754,12 +4864,72 @@ final class Api
             return self::reply(200, ['ok' => true, 'src' => '../media/' . $name]);
         }
         // The size, so the page keeps room for the picture before it loads (rendering.md §8 → schema).
-        // Read from the header only; an image whose header cannot be read is kept without one.
-        $size = @getimagesizefromstring($bytes);
+        // Read from the header only (above); an image whose header cannot be read is kept without one.
+        $size = $head;
         $dims = is_array($size) && $size[0] >= 1 && $size[1] >= 1 && $size[0] <= 20000 && $size[1] <= 20000
             ? ['width' => (int) $size[0], 'height' => (int) $size[1]] : [];
         $this->media?->noteUpload($name, $given, $named, strlen($bytes), $dims['width'] ?? null, $dims['height'] ?? null);
         return self::reply(200, ['ok' => true, 'src' => '../media/' . $name] + $dims);
+    }
+
+    /**
+     * What is wrong with a picture of kind $ext (imageType's) by its head, never its pixels (media.md
+     * §10.2 の 7), or null: 'not-image' for a WebP whose head cannot be read (broken), 'too-many-pixels'
+     * when it says a side over 20,000 px or more than MAX_PIXELS. A PNG's size is taken only where its
+     * head is its IHDR chunk (getimagesize reads the same bytes either way; a PNG without one is kept
+     * without a size, as before). A GIF's first frame too, which may be larger than its screen and is
+     * drawn so by some browsers (the review of #260, low 1). Uploads (saveMedia) and a plugin's pictures
+     * (Plugins::mediaProblem) both hold to it.
+     */
+    public static function headProblem(string $bytes, string $ext): ?string
+    {
+        $head = @getimagesizefromstring($bytes);
+        if ($ext === 'webp' && (!is_array($head) || $head[0] < 1 || $head[1] < 1)) {
+            return 'not-image';
+        }
+        $sizes = is_array($head) && ($ext !== 'png' || substr($bytes, 12, 4) === 'IHDR') ? [[(int) $head[0], (int) $head[1]]] : [];
+        if ($ext === 'gif' && ($frame = self::gifFrame($bytes)) !== null) {
+            $sizes[] = $frame;
+        }
+        foreach ($sizes as [$w, $h]) {
+            if ($w > 20000 || $h > 20000 || $w * $h > self::MAX_PIXELS) {
+                return 'too-many-pixels';
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A GIF's first frame's width and height (its first image descriptor, 0x2C), after its screen's
+     * descriptor, its global colour table when it has one and the extensions before it (each read as
+     * its sub-blocks, never past the end); null when there is none to read.
+     *
+     * @return array{0: int, 1: int}|null
+     */
+    private static function gifFrame(string $bytes): ?array
+    {
+        $n = strlen($bytes);
+        if ($n < 13) {
+            return null;
+        }
+        $flags = ord($bytes[10]);
+        $at = 13 + (($flags & 0x80) !== 0 ? 3 * (2 << ($flags & 0x07)) : 0);
+        while ($at < $n) {
+            $block = ord($bytes[$at]);
+            if ($block === 0x2C) {
+                return $at + 9 <= $n ? [unpack('v', substr($bytes, $at + 5, 2))[1], unpack('v', substr($bytes, $at + 7, 2))[1]] : null;
+            }
+            if ($block !== 0x21 || $at + 2 > $n) {
+                return null;
+            }
+            // An extension: its label, then sub-blocks (a length, that many bytes) until one of 0.
+            $at += 2;
+            while ($at < $n && ($size = ord($bytes[$at])) !== 0) {
+                $at += 1 + $size;
+            }
+            $at++;
+        }
+        return null;
     }
 
     public static function imageType(string $bytes): ?string
@@ -4773,7 +4943,10 @@ final class Api
         if (str_starts_with($bytes, 'GIF87a') || str_starts_with($bytes, 'GIF89a')) {
             return 'gif';
         }
-        if (strlen($bytes) >= 12 && str_starts_with($bytes, 'RIFF') && substr($bytes, 8, 4) === 'WEBP') {
+        // A WebP only when whole (media.md §10.2 の 7): its RIFF length is the file's (shorter, cut short
+        // in sending; longer, something else after it), and its first chunk is a picture's or VP8X's.
+        if (strlen($bytes) >= 20 && str_starts_with($bytes, 'RIFF') && substr($bytes, 8, 4) === 'WEBP'
+            && unpack('V', substr($bytes, 4, 4))[1] === strlen($bytes) - 8 && in_array(substr($bytes, 12, 4), ['VP8 ', 'VP8L', 'VP8X'], true)) {
             return 'webp';
         }
         return null;
@@ -4829,13 +5002,14 @@ final class Api
             // A blog's post says so for search engines (rendering.md §5.1); a page that is no blog's, nothing.
             $data = $this->blog !== null && $pageId !== 'top' ? $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->siteUrl) : [];
             // A blog's post is titled with the blog's name too (rendering.md §5.2); a page that is no blog's, as before.
-            $head = Site::titledHead($this->robots($this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl) + $this->googleHead($depth, $pageId === 'top' && $this->blog === null) + $data), $title, $this->titleName());
+            // Its own title for search results and noindex over them, when set (wp-import.md §12.9).
+            $head = $this->seoHead($pageId, Site::titledHead($this->robots($this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl) + $this->googleHead($depth, $pageId === 'top' && $this->blog === null) + $data), $title, $this->titleName()));
             $html = $this->formsIn($this->renderer, $pageId)->renderPage($doc, $title, 'ja', $pageId === 'top' ? 'style.css' : '../style.css', false, $head, $this->blog !== null ? $this->partOf(Site::HEADER, $depth) : null, $this->blog !== null ? $this->partOf(Site::FOOTER, $depth) : null);
             // A post carries its date and the way back to the contents (blog.md §7), and its
             // categories and tags (taxonomy.md §5.2).
             if ($this->blog !== null && $pageId !== 'top' && is_string($meta['date'] ?? null)) {
                 [$newer, $older] = $this->neighboursOf($pageId);
-                $html = $this->blog->framePost($html, $meta['date'], $newer, $older, $this->frameTerms($pageId));
+                $html = $this->blogOut()->framePost($html, $meta['date'], $newer, $older, $this->frameTerms($pageId));
             }
         } catch (SourceError | RenderError | PartError $e) {
             // Drafts are checked on save, so this is a bug; the published version stays recorded.
@@ -4891,12 +5065,14 @@ final class Api
             $footer = $this->partOf(Site::FOOTER, 2);
             self::markCurrentIn('blog/' . $pageId . '/index.html', 2, $doc, $header, $footer);
             $renderer = $this->blogIn($this->formsIn($this->rendererAt(2), $pageId), 2, '../', ['post' => ['id' => $pageId, 'title' => $ownTitle ? null : $title, 'date' => (string) ($meta['date'] ?? '')]]);
-            // Titled with the site's name, a post being written in Japanese (rendering.md §5.2).
-            $head = Site::titledHead($this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false) + $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->blogUrl())), $title, $this->titleName('ja'));
-            $html = $renderer->renderPage($doc, $title, 'ja', '../style.css', false, $head, $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
+            // Titled with the site's name, a post being written in the blog's language, the site's main
+            // one (rendering.md §5.2, §7.22.6); its own title for search results and noindex over them,
+            // when set (wp-import.md §12.9).
+            $head = $this->seoHead($pageId, Site::titledHead($this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false) + $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->blogUrl())), $title, $this->titleName($this->blogLang())));
+            $html = $renderer->renderPage($doc, $title, $this->blogLang(), '../style.css', false, $head, $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
             if ($layout === null && is_string($meta['date'] ?? null) && $meta['date'] !== '') {
                 [$newer, $older] = $this->neighboursOf($pageId);
-                $html = $this->blog->framePost($html, $meta['date'], $newer, $older, $this->frameTerms($pageId), $frameTitle);
+                $html = $this->blogOut()->framePost($html, $meta['date'], $newer, $older, $this->frameTerms($pageId), $frameTitle);
             }
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
@@ -5102,15 +5278,16 @@ final class Api
             }
             // Only the published versions of the header and footer go in: never their drafts. The
             // page being written is marked in the menus that ask for it (rendering.md §7.13).
-            $header = $this->partFor(Site::HEADER, $lang, $depth);
-            $footer = $this->partFor(Site::FOOTER, $lang, $depth);
+            [$header, $headerLang] = $this->partFor(Site::HEADER, $lang, $depth);
+            [$footer, $footerLang] = $this->partFor(Site::FOOTER, $lang, $depth);
             // The page for addresses not found is no page of the menus: none is marked on it.
             self::markCurrentIn($notFound ? null : $path, $depth, $doc, $header, $footer);
             // Titled with the site's name in the page's language; the top page and its translations
             // with the name alone (rendering.md §5.2).
             $top = $pageId === 'top' || ($lang !== null && ($this->translationOf($pageId)['of'] ?? null) === 'top');
-            $head = Site::titledHead($this->robots($head), $title, $this->site->nameIn($lang), $top);
-            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', Site::up($depth) . 'style.css', false, $head, $header, $footer, $this->pageScripts($doc, $depth, $header, $footer));
+            // Its own title for search results and noindex over them, when set (wp-import.md §12.9).
+            $head = $this->seoHead($pageId, Site::titledHead($this->robots($head), $title, $this->site->nameIn($lang), $top));
+            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', Site::up($depth) . 'style.css', false, $head, $header, $footer, $this->pageScripts($doc, $depth, $header, $footer), $headerLang, $footerLang);
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             $this->notWritten[] = $pageId;
@@ -5168,12 +5345,14 @@ final class Api
         foreach ($this->db->query('SELECT p.id, v.at FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published')->fetchAll(PDO::FETCH_NUM) as [$id, $at]) {
             $published[(string) $id] = (int) $at;
         }
-        // Not the page for addresses not found (site.md §11).
+        // Not the page for addresses not found (site.md §11), nor a page or post kept out of the search
+        // results (wp-import.md §12.9).
+        $hidden = array_fill_keys(array_map('strval', $this->db->query('SELECT id FROM page_meta WHERE noindex = 1')->fetchAll(PDO::FETCH_COLUMN)), true);
         $q = $this->db->prepare("SELECT path, page FROM site_files WHERE page != '' AND page != ? ORDER BY path");
         $q->execute([Site::NOT_FOUND]);
         $owners = [];
         foreach ($q->fetchAll(PDO::FETCH_NUM) as [$path, $page]) {
-            if (str_ends_with((string) $path, '.html')) {
+            if (str_ends_with((string) $path, '.html') && !isset($hidden[(string) $page])) {
                 $owners[(string) $path] = (string) $page;
             }
         }
@@ -5186,7 +5365,9 @@ final class Api
         if ($this->withBlog() && is_file($this->blogDir() . '/index.html')) {
             $when['blog/index.html'] = null;
             foreach ($this->listPages(true, 'post') as $post) {
-                $when['blog/' . $post['id'] . '/index.html'] = $published[$post['id']] ?? null;
+                if (!isset($hidden[(string) $post['id']])) {
+                    $when['blog/' . $post['id'] . '/index.html'] = $published[$post['id']] ?? null;
+                }
             }
             // The pages of the categories, then the tags' (taxonomy.md §5.5): those written now.
             foreach ($this->termFiles('blog/') as $path) {
@@ -5229,8 +5410,12 @@ final class Api
         $url = rtrim($this->siteUrl, '/') . '/' . Site::addressOf($path);
         $head += ['url' => $url, 'type' => $this->site->typeOf($path), 'siteName' => $this->site->nameIn($lang)];
         // The page's own first picture is relative to it already (relink); the site's is from its root.
-        $src = self::firstImage($doc);
+        // Its own that is not a WebP, else the site's, else its own WebP (media.md §10.2 の 3).
+        $src = self::firstImage($doc, true);
         $image = $src === null ? $this->siteImageUrl() : self::resolveUrl($url, $src);
+        if ($image === null && ($src = self::firstImage($doc)) !== null) {
+            $image = self::resolveUrl($url, $src);
+        }
         if ($image !== null) {
             $head['image'] = $image;
         }
@@ -5279,7 +5464,11 @@ final class Api
             $head['siteName'] = $this->blog->title();
         }
         // A post's featured picture, else its first (blog.md §15): a site's posts are two folders down, relinked.
+        // One that is not a WebP, else the site's (postHead adds it), else its own WebP (media.md §10.2 の 3).
         $src = $this->postImage($pageId, $doc, $this->withBlog() ? 2 : 1);
+        if ($src === null && $this->siteImageUrl() === null) {
+            $src = $this->postImage($pageId, $doc, $this->withBlog() ? 2 : 1, false);
+        }
         $image = $src === null ? null : self::resolveUrl($url, $src);
         if ($image !== null) {
             $head['image'] = $image;
@@ -5314,17 +5503,25 @@ final class Api
         return preg_match('#^https?://[^\s"<>]+$#D', $src) === 1 ? $src : null;
     }
 
-    private static function firstImage(Node $node): ?string
+    // The first picture in $node; with $share, the first that is not a WebP (media.md §10.2 の 3: not
+    // every service shows one when a page is shared, so og:image and structured data take none).
+    private static function firstImage(Node $node, bool $share = false): ?string
     {
-        if ($node->type === 'Image' && is_string($node->props['src'] ?? null)) {
+        if ($node->type === 'Image' && is_string($node->props['src'] ?? null) && !($share && self::isWebp($node->props['src']))) {
             return $node->props['src'];
         }
         foreach ($node->children ?? [] as $child) {
-            if (($src = self::firstImage($child)) !== null) {
+            if (($src = self::firstImage($child, $share)) !== null) {
                 return $src;
             }
         }
         return null;
+    }
+
+    /** Whether $src names a WebP: its path (before any ? or #) ends in .webp, in any case. */
+    private static function isWebp(string $src): bool
+    {
+        return preg_match('#\.webp$#i', (string) preg_replace('/[?#].*$/s', '', $src)) === 1;
     }
 
     // $ref against the page's address $base (http or https, ending in "/"): absolute http(s) URLs
@@ -5598,18 +5795,18 @@ final class Api
             $pages = $this->taxonomy() !== null ? Blog::pageCount(count($posts)) : 1;
             // A site's blog's lists are titled with the site's name; a blog alone's are titled with its
             // name already, and nothing is added (rendering.md §5.2).
-            $listName = $this->withBlog() ? $this->titleName('ja') : '';
+            $listName = $this->withBlog() ? $this->titleName($this->blogLang()) : '';
             if ($layout !== null) {
                 $doc = $this->expandIn($this->inLayout($layout, null), 1);
                 self::markCurrentIn('blog/index.html', 1, $doc);
                 $renderer = $this->blogIn($this->rendererAt(1), 1, './', ['list' => ['posts' => $pages > 1 ? Blog::pageOf($posts, 1) : $posts, 'term' => null, 'current' => null, 'page' => 1, 'pages' => $pages]]);
                 $files = [
-                    'index.html' => $renderer->renderPage($doc, $this->blog->title(), 'ja', 'style.css', false, Site::titledHead($this->blog->contentsHead($more), $this->blog->title(), $listName), $header, $footer, $this->pageScripts($doc, 1, $header, $footer)),
+                    'index.html' => $renderer->renderPage($doc, $this->blog->title(), $this->blogLang(), 'style.css', false, Site::titledHead($this->blog->contentsHead($more), $this->blog->title(), $listName), $header, $footer, $this->pageScripts($doc, 1, $header, $footer)),
                     'feed.xml' => $this->blog->feed($posts),
                 ];
             } else {
                 // The blog's boxes and links in the site's header and footer filled, as on its other pages.
-                $files = $this->blog->files($posts, $header, $footer, $more, $scripts, $categories, $this->withBlog() ? $this->blogIn($this->renderer, 1, './') : null, $pages > 1, $listName);
+                $files = $this->blogOut()->files($posts, $header, $footer, $more, $scripts, $categories, $this->withBlog() ? $this->blogIn($this->renderer, 1, './') : null, $pages > 1, $listName);
             }
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render the blog contents: ' . $e->getMessage());
@@ -5863,7 +6060,6 @@ final class Api
             // Two folders below the list's first page after it (page/<n>/); a category's first is as deep as the contents' others.
             $d = $t !== null && $n > 1 ? $depth + 2 : $depth;
             $up = $d === $depth ? '../../' : '../../../../';
-            $words = $t === null ? null : ($t['kind'] === 'tag' ? 'タグ' : 'カテゴリー');
             try {
                 [$header, $footer, $more, $scripts] = $frame($d);
                 if ($t === null) {
@@ -5878,14 +6074,15 @@ final class Api
                     $doc = $this->expandIn($this->inLayout($layout, null), $d);
                     self::markCurrentIn('blog/' . Taxonomy::FOLDERS['category'] . '/index.html', $d, $doc);
                     $renderer = $this->blogIn($this->rendererAt($d), $d, $up, ['list' => ['posts' => Blog::pageOf($list, $n), 'term' => $t, 'current' => $t !== null && $t['kind'] === 'category' ? $t['id'] : null, 'page' => $n, 'pages' => Blog::pageCount(count($list))]]);
-                    // As Blog titles its lists (contentsPage, archive): the site's name after (rendering.md §5.2).
-                    $title = $t === null ? Blog::pageTitle($this->blog->title(), $n) : Blog::pageTitle($words . '：' . $t['name'], $n);
-                    $wanted[$path] = $renderer->renderPage($doc, $title, 'ja', $up . 'style.css', false, Site::titledHead($this->robots($head), $title, $this->titleName('ja')), $header, $footer, $this->pageScripts($doc, $d, $header, $footer));
+                    // As Blog titles its lists (contentsPage, archive): the site's name after (rendering.md §5.2),
+                    // in the blog's language (§7.22.6).
+                    $title = $t === null ? Blog::pageTitle($this->blog->title(), $n, $this->blogLang()) : $this->blogOut()->termPageTitle($t['kind'], $t['name'], $n);
+                    $wanted[$path] = $renderer->renderPage($doc, $title, $this->blogLang(), $up . 'style.css', false, Site::titledHead($this->robots($head), $title, $this->titleName($this->blogLang())), $header, $footer, $this->pageScripts($doc, $d, $header, $footer));
                 } elseif ($t === null) {
                     // A blog alone's contents pages are titled with its name already (writeBlog).
-                    $wanted[$path] = $this->blog->contentsPage($n, $list, $up, $categories, $header, $footer, $this->robots($head), $scripts, $this->withBlog() ? $this->blogIn($this->renderer, $d, $up) : null, $this->withBlog() ? $this->titleName('ja') : '');
+                    $wanted[$path] = $this->blogOut()->contentsPage($n, $list, $up, $categories, $header, $footer, $this->robots($head), $scripts, $this->withBlog() ? $this->blogIn($this->renderer, $d, $up) : null, $this->withBlog() ? $this->titleName($this->blogLang()) : '');
                 } else {
-                    $wanted[$path] = $this->blog->archive($t['kind'], $t['id'], $t['name'], $t['description'], $list, $up, $categories, $header, $footer, $this->robots($head), $scripts, $this->withBlog() ? $this->blogIn($this->renderer, $d, $up) : null, $n, $this->titleName('ja'));
+                    $wanted[$path] = $this->blogOut()->archive($t['kind'], $t['id'], $t['name'], $t['description'], $list, $up, $categories, $header, $footer, $this->robots($head), $scripts, $this->withBlog() ? $this->blogIn($this->renderer, $d, $up) : null, $n, $this->titleName($this->blogLang()));
                 }
             } catch (SourceError | RenderError | PartError | TemplateError $e) {
                 // One that cannot be written (a bug) keeps the page it had; the others are written.

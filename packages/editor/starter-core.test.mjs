@@ -186,7 +186,9 @@ test('the panel is open first while the site has no page but a first page nobody
 test('the first sources the editor gives are the ones taken as nobody having written in them', () => {
   const u = untouchedSources('合成の店');
   assert.ok(u.top.includes(postTemplate('合成の店')) && u.top.includes(postTemplate('トップページ')));
-  assert.deepEqual(u[HEADER], [partTemplate(HEADER, '合成の店')]);
+  // A header made before it began with a skip link (rendering.md §7.22) and never written in is untouched too.
+  assert.deepEqual(u[HEADER], [partTemplate(HEADER, '合成の店'), partTemplate(HEADER, '合成の店', '/', { skip: false })]);
+  assert.ok(u[HEADER][0].startsWith('<SkipLink>') && !u[HEADER][1].includes('SkipLink'));
   assert.deepEqual(u[FOOTER], [partTemplate(FOOTER, '合成の店')]);
   assert.deepEqual(untouchedSources('').top, [postTemplate('トップページ'), postTemplate('トップページ')]);
 });

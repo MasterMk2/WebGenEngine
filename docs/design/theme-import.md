@@ -116,6 +116,7 @@ WGE の長さは `0` か「数と単位（`rem`・`em`・`px`・`%`）」だけ�
 | 本文の文字（`fontSize.md`） | `styles.typography.fontSize`（無ければ slug `medium`） | 本文の文字サイズ「Large」 |
 | 小さい文字（`fontSize.sm`） | slug `small`（`md` より小さいとき）、無ければ `md` より小さいもののうち最大 | 文字サイズ「Small」 |
 | 大きい文字（`fontSize.lg`） | `md` より大きいもののうち最小（slug `large` が `md` より大きければそれ） | 文字サイズ「Extra Large」 |
+| 見出し 1〜3 の文字サイズ（`fontSize.h1`〜`h3`。2026-12-12、rendering.md §8） | `styles.elements.h1`〜`h3` の `typography.fontSize`。無ければ `styles.elements.heading` の。一覧の参照と式は、ほかの文字サイズと同じに読む（1280px の値）。読めない値は報告に出し、テーマの形にできない値（`0` など）も報告に出して写さない。割合（`%`）は「割合（%）の大きさは写せないため、WebGenEngine の既定の大きさのままにします」と報告に出す（見出し全体の指定は、当てはまる段をまとめて 1 行。#254 のレビューの I-3） | 見出し 1 の文字サイズ（「Extra Extra Large」） |
 | 余白「中」（`space.md`） | `styles.spacing.blockGap`（無ければ slug `40`） | ブロックの間隔 |
 | 余白「ごく小」〜「最大」（`xs`・`sm`・`lg`・`xl`・`2xl`） | `settings.spacing.spacingSizes` の slug `20`・`30`・`50`・`60`・`70`。無ければ `spacingScale` から WordPress と同じ式で作った段階 | 余白の段階「Small」（50） |
 | 本文の幅（`width.normal`） | `settings.layout.contentSize` | 本文の幅 |
@@ -164,7 +165,7 @@ WGE の長さは `0` か「数と単位（`rem`・`em`・`px`・`%`）」だけ�
 | 色 | 「Accent 1（#ffee58）: WGE の色の役割に割り当てていません。ページの中で使われていれば、ページのインポート（今後の版）で扱います」、「Accent 6: 色の混ぜ合わせ（color-mix）は読み込めません」、グラデーション・デュオトーンの数 |
 | フォント | 同梱のフォントファイル、近い候補の無いフォント（`monospace` など） |
 | 文字サイズ・余白 | 使わなかった文字サイズ・余白の段階の名前、サイトの左右の余白 |
-| 本文・要素 | 本文の文字の太さ・文字間隔、見出し（h1〜h6）の大きさ・太さ・行間、リンクの下線・マウスを乗せたとき、ボタンの内側の余白・文字サイズ、キャプションなど |
+| 本文・要素 | 本文の文字の太さ・文字間隔、見出し（h1〜h6）の大きさ（h1〜h3 は 2026-12-12 から写す）・太さ・行間、リンクの下線・マウスを乗せたとき、ボタンの内側の余白・文字サイズ、キャプションなど |
 | ブロックごとのスタイル | `core/quote`・`core/navigation` などの名前と数（「ブロックごとの見た目は、WGE では部品ごとに決まっています」） |
 | テンプレート | `customTemplates`・`templateParts`・`patterns`（「次の段階でヘッダー・フッターの変換に使います」） |
 | そのほか | 追加 CSS（`styles.css`）、影、独自の値（`settings.custom`）、ブロックの設定（`settings.blocks`） |

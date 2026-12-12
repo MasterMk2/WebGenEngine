@@ -1,5 +1,5 @@
 {
-  "about": "Plugins' styles (plugins.md §12.2): what the checker refuses, by the code of why, and what it takes, with the CSS it writes again. Each refused one with a note says what it would do in a browser. Read by test.php (part 33); add a case here to check it.",
+  "about": "Plugins' styles (plugins.md §12.2): what the checker refuses, by the code of why, and what it takes, with the CSS it writes again. Each refused one with a note says what it would do in a browser. Read by test.php (part 35); add a case here to check it.",
   "refused": [
     { "css": "a \"{color:red}c{content:\"{}x{background:url(//e.example/)}y{content:\"}", "code": "string", "note": "a quote alone in a selector: the browser's string runs to the next quote, and x{background:url(…)} would be a rule" },
     { "css": "a{--x:1/ *2}\nb{content:\"*/}x{background:url(//e.example/)}y{\"}", "code": "string", "note": "written again as 1/*2, a comment would run to the string's */ and x{…url…} would live" },
