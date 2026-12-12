@@ -5,7 +5,7 @@
 // front that does not pass this file (or review-core.mjs) leaves those pages as they were.
 // Everything here is made by this file: posts.html and index.html are not changed for it.
 
-import { askButton, askSearchNote, barWords, cleanText, countChanges, foldDiff, lineDiff, markOf, MAX_TEXT, offersAsk, ownToSee, REFUSED, reviewsAnswered, settingsLines, waiting } from './review-core.mjs';
+import { askButton, askSearchNote, barWords, cleanText, countChanges, foldDiff, lineDiff, markOf, MAX_TEXT, offersAsk, ownToSee, rawHtmlWords, REFUSED, reviewsAnswered, settingsLines, waiting } from './review-core.mjs';
 import { call, said } from './session.mjs';
 import { addressShown, shownLater } from './posts-core.mjs';
 
@@ -189,6 +189,8 @@ export function reviewList(deps) {
       el('p', { className: 'review-who', textContent: `${whoOf(review.by)}・${when(review.at)}に依頼` }),
       review.note ? el('p', { className: 'review-note', textContent: `ひとこと：「${review.note}」` }) : null,
       review.changed ? el('p', { className: 'review-warn', textContent: REFUSED.changed }) : null,
+      // Html of the version asked for that goes out as written (rendering.md §7.23.5): only admins allow it.
+      Number.isInteger(review.rawHtml) && review.rawHtml > 0 ? el('p', { className: 'review-warn', textContent: rawHtmlWords(review.rawHtml) }) : null,
       settingsBox,
       el('h3', { textContent: review.live === null ? '初めての公開です。依頼された内容' : '公開中の内容との違い' }),
       diffBox,

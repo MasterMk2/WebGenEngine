@@ -76,6 +76,9 @@ final class Schema
         'part_used_slots' => [
             'CREATE TABLE IF NOT EXISTS part_used_slots ( id TEXT NOT NULL, slot TEXT NOT NULL, used_at INTEGER NOT NULL, PRIMARY KEY (id, slot) )',
         ],
+        'raw_html' => [
+            'CREATE TABLE IF NOT EXISTS raw_html ( page TEXT NOT NULL, hash TEXT NOT NULL, content TEXT NOT NULL, actor TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (page, hash) )',
+        ],
         'page_layout' => [
             'CREATE TABLE IF NOT EXISTS page_layout ( id TEXT PRIMARY KEY REFERENCES pages(id), layout TEXT NOT NULL )',
         ],

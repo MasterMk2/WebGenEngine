@@ -77,6 +77,10 @@ final class Standalone
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:publish|undo-publish|delete|restore)$#D', 'publish'],
         // A part's: the pages its publishing would change, asked before it is published (nocode-plugins.md §2.6).
         ['GET', '#^/api/pages/' . self::PAGE . '/impact$#D', 'publish'],
+        // Raw HTML of admins (rendering.md §7.23): which contents go out as written, seen by all who write
+        // (the editor says so on the box); trusting one, or taking it back, by admins only.
+        ['GET', '#^/api/pages/' . self::PAGE . '/raw-html$#D', 'edit'],
+        ['POST', '#^/api/pages/' . self::PAGE . '/raw-html$#D', 'admin'],
         // A blog's categories and tags (taxonomy.md §2.7): seen by all who write and put on a post as its
         // title is; made, changed and deleted by those who publish (a change writes the published posts).
         ['GET', '#^/api/terms$#D', 'edit'],

@@ -529,6 +529,9 @@ function partLabel(name, code) {
 // Until the list is read, the preview is drawn without parts (a Part draws nothing, as before): never
 // "no such part" for one that is there.
 let partsRead = false;
+// Raw HTML of admins (rendering.md §7.23): the contents of this page's Html an admin trusted to go out as
+// written; null where the server does not offer it (the operator did not allow it, a part, a header…).
+let rawTrusted = null;
 // The plugins' styles the preview ends its stylesheet with (readUserParts); null: none.
 let pluginStyles = null;
 function readUserParts(res) {
@@ -3260,14 +3263,26 @@ function renderProps() {
     panel.append(note);
   }
   if (comp.kind === 'raw') {
+    // Where raw HTML is offered (rendering.md §7.23): whether this content goes out as written, and the
+    // admins' buttons to allow it or take that back. A content an admin trusted is changed by admins
+    // alone here (the server sanitizes it once changed anyway, by any way).
+    const admin = Array.isArray(ping?.account?.can) && ping.account.can.includes('admin');
+    const trusted = rawTrusted !== null && rawTrusted.includes(node.raw);
     const ta = document.createElement('textarea');
     ta.value = node.raw;
+    ta.readOnly = trusted && !admin;
     ta.addEventListener('change', () => apply((doc) => sf.edit.setRaw(doc, path, ta.value), path));
     panel.append(field('内容', 'raw', ta));
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = 'HTML はプレビューでは実行しません。公開するときに、スクリプトなど安全でない部分は取り除かれます。';
+    note.textContent = rawTrusted === null || !trusted
+      ? `HTML はプレビューでは実行しません。公開するときに、スクリプトなど安全でない部分は取り除かれます。${rawTrusted !== null && admin ? '管理者は、書いたとおりに公開することを許可できます。' : ''}`
+      : `HTML はプレビューでは実行しません。管理者の許可により、公開するときに書いたとおりに公開されます（スクリプトも動きます）。内容を変更すると許可が解除され、安全でない部分が取り除かれます。プラグインのスクリプトがあるページでは、HTML の中のスクリプトは動きません。${admin ? '' : '内容を変更できるのは管理者だけです。'}`;
     panel.append(note);
+    if (rawTrusted !== null && admin) {
+      const content = node.raw;
+      panel.append(button(trusted ? '許可を取り消す' : '書いたとおりに公開することを許可…', () => trustRawHtml(content, !trusted)));
+    }
   }
   // The block saved as one of the site's parts (nocode-plugins.md §3.1), to be put on other pages too:
   // a block that may stand on its own (no "parents": not a row, a cell, an item…) where a Part may.
@@ -3636,6 +3651,40 @@ async function postJson(url, body) {
   } catch {
     return { ok: false, reason: 'network' };
   }
+}
+
+// Raw HTML of admins (rendering.md §7.23): the contents of this page's Html trusted to go out as written,
+// read where the server offers it; the panel is drawn again with them.
+async function loadRawTrusted() {
+  if (!serverMode || ping?.rawHtml !== true) return;
+  const res = await fetch(`../api/pages/${pageId}/raw-html`, { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+  rawTrusted = res?.ok === true && Array.isArray(res.trusted) ? res.trusted.filter((c) => typeof c === 'string') : null;
+  propsKey = null;
+  if (!state.editing) renderProps();
+}
+
+// An admin allows an Html's content to go out as written (asked first, saved first: the server trusts
+// only what is in the saved draft), or takes that back (the published page is written again at once).
+async function trustRawHtml(content, trust) {
+  if (trust && !window.confirm('この HTML を、書いたとおりに公開することを許可します。スクリプトや埋め込みは、サイトを見る人のブラウザで動きます。ページの文章を HTML として読むスクリプトなら、ほかの人が書いた文章も実行されることがあります。内容を変更すると、許可は解除されます。')) return;
+  if (trust) {
+    await saveNow();
+    if (saving.conflict || state.source !== saving.savedSource) {
+      status(saving.closed ?? '保存できていないため、許可できません', 'error');
+      return;
+    }
+  }
+  const res = await postJson(`../api/pages/${pageId}/raw-html`, { content, trust });
+  if (!res.ok) {
+    status(typeof res.message === 'string' ? res.message : (trust ? '許可できませんでした。もう一度押してください' : '許可を取り消せませんでした。もう一度押してください'), 'error');
+    return;
+  }
+  rawTrusted = Array.isArray(res.trusted) ? res.trusted.filter((c) => typeof c === 'string') : rawTrusted;
+  status(trust
+    ? (res.rewritten === true ? '許可しました。公開中のページを書き直しました' : '許可しました。公開すると、この HTML は書いたとおりに公開されます')
+    : (res.rewritten === true ? '許可を取り消し、公開中のページを書き直しました' : '許可を取り消しました'), 'ok');
+  propsKey = null;
+  if (!state.editing) renderProps();
 }
 
 // The page's title and date (a blog post's): shown in the toolbar and saved when changed (blog.md).
@@ -5200,6 +5249,8 @@ if (readable(page.draft.source)) {
 }
 showSaveState(saving.savedSource === state.source ? 'saved' : 'pending');
 if (serverMode && hasParts && !isPart(pageId)) loadSiteParts();
+// Which of its Html go out as written, where raw HTML is offered (rendering.md §7.23).
+if (serverMode && !isPart(pageId)) loadRawTrusted();
 // The header and footer draw the site's parts they put too (nocode-plugins.md §3.4).
 else if (serverMode && siteMode && isPart(pageId)) {
   siteList().then((res) => {
