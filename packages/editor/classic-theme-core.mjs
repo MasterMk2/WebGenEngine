@@ -912,7 +912,9 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   }
 
   // ---- the theme (§3.2), before the parts: their tokens are the theme's
-  const themeOut = ref === null ? null : inferTheme(ref, pages, regions, { schema, defaults, current, fonts, tell });
+  // The page whose layout is the list of posts (the layouts' posts, below): its posts' titles are no headings.
+  const postsPage = pages['list-1280'] ?? (site?.front?.show === 'posts' ? pages['front-1280'] ?? null : null);
+  const themeOut = ref === null ? null : inferTheme(ref, pages, regions, { schema, defaults, current, fonts, tell, postsPage });
   const theme = themeOut?.theme ?? plain(current ?? defaults);
   const spaceScale = Object.entries(theme.space ?? {}).map(([k, v]) => [k, lengthPx(v)]).filter(([, v]) => v !== null).sort((a, b) => a[1] - b[1]);
   const widthPx = (k) => lengthPx(theme.width?.[k]);
@@ -1777,7 +1779,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   const frontShowsPosts = site?.front?.show === 'posts';
   const layoutPages = {
     post: pages['single-1280'] ?? null,
-    posts: pages['list-1280'] ?? (frontShowsPosts ? pages['front-1280'] ?? null : null),
+    posts: postsPage,
     page: pages['page-1280'] ?? null,
     front: frontShowsPosts ? null : pages['front-1280'] ?? null,
   };
@@ -2277,7 +2279,7 @@ export function uncovered(data, result) {
 
 // ------------------------------------------------------------ the theme (§3.2)
 
-function inferTheme(ref, pages, regions, { schema, defaults, current, fonts, tell }) {
+function inferTheme(ref, pages, regions, { schema, defaults, current, fonts, tell, postsPage }) {
   const sets = [];
   const put = (key, value, basis) => sets.push({ key, value, basis });
   const body = ref.root;
@@ -2373,18 +2375,38 @@ function inferTheme(ref, pages, regions, { schema, defaults, current, fonts, tel
   const large = most((s) => s > bodySize + 0.5);
   if (large) put('fontSize.lg', rem(large[0]), `本文より大きい文字でいちばん多い大きさ（${pxWords(large[0])}・${large[1]} か所）`);
   // The first three headings' sizes on a wide screen (fontSize.h1-h3, rendering.md §8): for each level, the
-  // size most used in the pages 1280px wide, out of the site's header and footer (the site's name may be one);
-  // of two used as often, the larger.
-  for (const level of [1, 2, 3]) {
-    const counts = new Map();
-    for (const p of wide) {
-      for (const n of walk(p.root)) {
-        if (n.tag !== `h${level}` || offscreen(n) || [...ancestors(n)].some((a) => a.tag === 'header' || a.tag === 'footer')) continue;
+  // size most used in the pages 1280px wide; of two used as often, the larger. The pages' own headings, as
+  // they are converted: in the bands between the site's header and footer as found (regionsOf, not by their
+  // tags: a post's title is in a <header> of its own, the site's name may be in a <div>), out of the sidebar
+  // (its widgets' titles are no headings in a part), the posts of the list (their titles are the list's)
+  // and what a layout leaves out of a post or a page (DYNAMIC: its comments, related posts…).
+  const counts = new Map([1, 2, 3].map((level) => [level, new Map()]));
+  for (const p of wide) {
+    const middle = middleOf(regions.get(p));
+    const side = middle.map((b) => sidebarOf(p, b)).find(Boolean) ?? null;
+    const sideNodes = side === null ? [] : side.node ? [side.node] : side.boxes;
+    const inSidebar = (n) => sideNodes.some((x) => within(n, x));
+    const list = p === postsPage ? postListOf(p, middle, inSidebar) : null;
+    const dynamic = p.kind !== 'front' || p === postsPage;
+    const leftOut = (n, band) => {
+      for (let x = n; x && x !== band.parent; x = x.parent) {
+        const names = [x.id, ...x.cls].filter((c) => c && !POST_CLASS.test(c)).concat(cleanWords(x.attrs['aria-label'] ?? '') || []);
+        if (DYNAMIC.some((d) => names.some((c) => d.test.test(c)))) return true;
+      }
+      return false;
+    };
+    for (const band of middle) {
+      for (const n of walk(band)) {
+        const level = /^h([1-3])$/.exec(n.tag);
+        if (!level || offscreen(n) || inSidebar(n) || (list !== null && within(n, list.node)) || (dynamic && leftOut(n, band))) continue;
         const s = px(st(n, 'fontSize'));
-        if (s !== null && s > 0) counts.set(s, (counts.get(s) ?? 0) + 1);
+        const of = counts.get(Number(level[1]));
+        if (s !== null && s > 0) of.set(s, (of.get(s) ?? 0) + 1);
       }
     }
-    const top = [...counts].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
+  }
+  for (const [level, of] of counts) {
+    const top = [...of].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
     if (top) put(`fontSize.h${level}`, rem(top[0]), `見出し ${level} でいちばん多い大きさ（${pxWords(top[0])}・${top[1]} か所）`);
   }
   const lh = px(st(body, 'lineHeight'));

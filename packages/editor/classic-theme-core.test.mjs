@@ -198,6 +198,28 @@ const noNames = (n) => {
   delete n.cls;
 };
 
+// The first three headings' sizes (fontSize.h1-h3, rendering.md §8): the pages' own headings, out of
+// the header and footer bands found (not by their tags), a sidebar, a list's posts and what a layout
+// leaves out of a post (its comments, related posts).
+test('heading sizes: the pages\' own, not the site\'s header or footer, a sidebar, a list\'s posts or comments', () => {
+  const basis = (r, key) => r.theme.changes.find((x) => x.key === key)?.basis ?? null;
+  const p0 = load(cases.find((x) => x.dir === 'wp-export'));
+  // The titles of the post and the page (in their entry-header) and of the list (page-header): 30px, three.
+  const r = inferClassicTheme(p0, opts);
+  assert.equal(basis(r, 'fontSize.h1'), '見出し 1 でいちばん多い大きさ（30px・3 か所）');
+  // Not the sidebar's widget titles (18px, six), which are no headings once converted.
+  assert.equal(basis(r, 'fontSize.h2'), '見出し 2 でいちばん多い大きさ（28px・1 か所）');
+  // The site's name as a heading 1 on every page, in a header that is no <header>: its band all the same.
+  const titled = stripped(p0, (n) => {
+    if (n.id === 'masthead') n.tag = 'div';
+    if (n.cls === 'site-title') n.tag = 'h1';
+  });
+  assert.equal(basis(inferClassicTheme(titled, opts), 'fontSize.h1'), '見出し 1 でいちばん多い大きさ（30px・3 か所）');
+  // A post's comments and related posts (their h2 in the body's size) and a list's posts' titles are not counted.
+  const ns = inferClassicTheme(load(cases.find((x) => x.dir === 'classic-theme/no-sidebar')), opts);
+  assert.equal(basis(ns, 'fontSize.h2'), '見出し 2 でいちばん多い大きさ（26px・1 か所）');
+});
+
 test('without the marks: the same sections from the landmarks, and said', () => {
   const data = load(P0);
   const marked = inferClassicTheme(data, opts);

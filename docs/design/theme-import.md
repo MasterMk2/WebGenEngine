@@ -116,7 +116,7 @@ WGE の長さは `0` か「数と単位（`rem`・`em`・`px`・`%`）」だけ�
 | 本文の文字（`fontSize.md`） | `styles.typography.fontSize`（無ければ slug `medium`） | 本文の文字サイズ「Large」 |
 | 小さい文字（`fontSize.sm`） | slug `small`（`md` より小さいとき）、無ければ `md` より小さいもののうち最大 | 文字サイズ「Small」 |
 | 大きい文字（`fontSize.lg`） | `md` より大きいもののうち最小（slug `large` が `md` より大きければそれ） | 文字サイズ「Extra Large」 |
-| 見出し 1〜3 の文字サイズ（`fontSize.h1`〜`h3`。2026-12-12、rendering.md §8） | `styles.elements.h1`〜`h3` の `typography.fontSize`。無ければ `styles.elements.heading` の。一覧の参照と式は、ほかの文字サイズと同じに読む（1280px の値）。読めない値は報告に出し、テーマの形にできない値（`0` など）も報告に出して写さない | 見出し 1 の文字サイズ（「Extra Extra Large」） |
+| 見出し 1〜3 の文字サイズ（`fontSize.h1`〜`h3`。2026-12-12、rendering.md §8） | `styles.elements.h1`〜`h3` の `typography.fontSize`。無ければ `styles.elements.heading` の。一覧の参照と式は、ほかの文字サイズと同じに読む（1280px の値）。読めない値は報告に出し、テーマの形にできない値（`0` など）も報告に出して写さない。割合（`%`）は「割合（%）の大きさは写せないため、WebGenEngine の既定の大きさのままにします」と報告に出す（見出し全体の指定は、当てはまる段をまとめて 1 行。#254 のレビューの I-3） | 見出し 1 の文字サイズ（「Extra Extra Large」） |
 | 余白「中」（`space.md`） | `styles.spacing.blockGap`（無ければ slug `40`） | ブロックの間隔 |
 | 余白「ごく小」〜「最大」（`xs`・`sm`・`lg`・`xl`・`2xl`） | `settings.spacing.spacingSizes` の slug `20`・`30`・`50`・`60`・`70`。無ければ `spacingScale` から WordPress と同じ式で作った段階 | 余白の段階「Small」（50） |
 | 本文の幅（`width.normal`） | `settings.layout.contentSize` | 本文の幅 |
