@@ -40,8 +40,13 @@ test('after signing in, it goes back to one of the editor\'s own pages only', ()
   assert.equal(nextPage('#next=rules.html%23edit%3Dstall'), 'rules.html#edit=stall');
   assert.equal(nextPage('#next=import.html'), 'import.html');
   assert.equal(nextPage('#next=design.html'), 'design.html');
+  assert.equal(nextPage('#next=home.html'), 'home.html');
+  // The editor without a page (/editor/, where the server's root goes) is the home; with one, that page.
+  assert.equal(nextPage('#next=index.html'), 'home.html');
+  assert.equal(nextPage('#next=index.html%23p%3Dtop'), 'index.html#p=top');
+  // Anywhere else, or nowhere said: the home (editor-ux.md §4.1.1, §5).
   for (const away of ['#next=https%3A%2F%2Fevil.example%2F', '#next=%2F%2Fevil.example', '#next=..%2Fsite%2F', '#next=javascript%3Aalert(1)', '#next=index.html%3Fx', '#next=%E0%A4%A', '', '#p=top']) {
-    assert.equal(nextPage(away), 'index.html', away);
+    assert.equal(nextPage(away), 'home.html', away);
   }
 });
 

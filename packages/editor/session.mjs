@@ -6,7 +6,7 @@ import { addedWords, markSeen, unseenPasskeys } from './passkey.mjs';
 
 export const ROLE_NAMES = { admin: '管理者', editor: '編集者', writer: '書き手' };
 // Where the sign-in page may go after: the editor's own pages only, never another site.
-const PAGES = /^(?:index|posts|account|operations|inquiries|rules|design|settings|theme|types|terms|media|security|import|source|redirects)\.html(?:#[A-Za-z0-9=._%-]*)?$/;
+const PAGES = /^(?:index|home|posts|account|operations|inquiries|rules|design|settings|theme|types|terms|media|security|import|source|redirects)\.html(?:#[A-Za-z0-9=._%-]*)?$/;
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
 
 // The account signed in, once ping has said who (null: no accounts here, or not yet known).
@@ -74,15 +74,19 @@ export function goToLogin() {
   return new Promise(() => {});
 }
 
-/** Where to go once signed in, from the sign-in page's #next=. */
+/**
+ * Where to go once signed in, from the sign-in page's #next=; else the home (editor-ux.md §4.1.1, §5).
+ * The editor without a page named (index.html: /editor/ itself, where the server sends its root) is
+ * the home too; one of its pages (index.html#p=…) is that page.
+ */
 export function nextPage(hash) {
   let next = '';
   try {
     next = decodeURIComponent(/^#next=(.*)$/.exec(hash)?.[1] ?? '');
   } catch {
-    // A broken escape: the editor's first page.
+    // A broken escape: the home.
   }
-  return PAGES.test(next) ? next : 'index.html';
+  return PAGES.test(next) && next !== 'index.html' ? next : 'home.html';
 }
 
 /**
