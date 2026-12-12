@@ -64,11 +64,22 @@ final class Accounts
         private readonly int $lifetimeMs = 12 * 3_600_000,
         /** Failed sign-ins for one name within the window, after which that name is refused */
         private readonly int $nameLimit = 5,
-        /** Failed sign-ins for all names together within the window, after which all are refused */
-        private readonly int $allLimit = 100,
+        /**
+         * Failed sign-ins for all names together within the window, after which the sources that
+         * failed in it are refused (one that has not failed is not: standalone.md §4.4.1)
+         */
+        private readonly int $allLimit = 1000,
         private readonly int $windowMs = 15 * 60_000,
         /** Options of password_hash; the tests make hashing cheap */
         private readonly array $hashOptions = [],
+        /**
+         * Failed sign-ins from one source within the window, after which it is refused: the old
+         * limit of all names together, so that where everyone comes through one front no one is
+         * refused sooner than before (§4.4.1)
+         */
+        private readonly int $sourceLimit = 100,
+        /** Where this request comes from (sourceOf()): '' where it is not known (the command line) */
+        private readonly string $source = '',
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
         $db->exec("CREATE TABLE IF NOT EXISTS users (
@@ -87,13 +98,19 @@ final class Accounts
             seen_at INTEGER NOT NULL
         )');
         $db->exec('CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user)');
-        // Sign-ins being checked or failed, by the name typed (whether or not it is someone's).
-        $db->exec('CREATE TABLE IF NOT EXISTS login_attempts (
+        // Sign-ins being checked or failed, by the name typed (whether or not it is someone's) and
+        // where they came from (sourceOf(); '' not known). Kept for the window only.
+        $db->exec("CREATE TABLE IF NOT EXISTS login_attempts (
             id INTEGER PRIMARY KEY,
             name TEXT NOT NULL,
-            at INTEGER NOT NULL
-        )');
+            at INTEGER NOT NULL,
+            source TEXT NOT NULL DEFAULT ''
+        )");
+        if (!in_array('source', array_column($db->query('PRAGMA table_info(login_attempts)')->fetchAll(PDO::FETCH_ASSOC), 'name'), true)) {
+            $db->exec("ALTER TABLE login_attempts ADD COLUMN source TEXT NOT NULL DEFAULT ''");
+        }
         $db->exec('CREATE INDEX IF NOT EXISTS login_attempts_name ON login_attempts (name, at)');
+        $db->exec('CREATE INDEX IF NOT EXISTS login_attempts_source ON login_attempts (source, at)');
         // The second step (§10). One row per person who set it up or is setting it up: "secret" is
         // the one in use (null until a code from the app confirms one), "pending" the one being set
         // up. "last_step" is the time step of the last code taken: that code and older ones are not
@@ -861,8 +878,10 @@ final class Accounts
 
     // ------------------------------------------------------------ helpers
 
-    // Counts the failures within the window and, when under both limits, records this attempt as
+    // Counts the failures within the window and, when under the limits, records this attempt as
     // one (removed if it succeeds), under the write lock: attempts sent together are all counted.
+    // The limits (standalone.md §4.4.1): the name's, the source's, and the whole's, which refuses
+    // only a source that has failed in the window, so that no one can shut out everyone.
     // Returns the attempt's id, or null when refused. Old attempts are cleared here.
     private function beginAttempt(string $key): ?int
     {
@@ -870,13 +889,130 @@ final class Accounts
             $now = ($this->now)();
             $this->run('DELETE FROM login_attempts WHERE at <= ?', [$now - $this->windowMs]);
             $forName = (int) $this->value('SELECT COUNT(*) FROM login_attempts WHERE name = ?', [$key]);
+            $forSource = (int) $this->value('SELECT COUNT(*) FROM login_attempts WHERE source = ?', [$this->source]);
             $forAll = (int) $this->value('SELECT COUNT(*) FROM login_attempts', []);
-            if ($forName >= $this->nameLimit || $forAll >= $this->allLimit) {
+            if ($forName >= $this->nameLimit || $forSource >= $this->sourceLimit || ($forAll >= $this->allLimit && $forSource > 0)) {
                 return ['ok' => true, 'id' => null];
             }
-            $this->run('INSERT INTO login_attempts (name, at) VALUES (?, ?)', [$key, $now]);
+            $this->run('INSERT INTO login_attempts (name, at, source) VALUES (?, ?, ?)', [$key, $now, $this->source]);
             return ['ok' => true, 'id' => (int) $this->db->lastInsertId()];
         })['id'];
+    }
+
+    // ------------------------------------------------------------ where a request comes from (§4.4.1)
+
+    /**
+     * The source a request is counted under: REMOTE_ADDR, or, when it is one of the fronts the
+     * operator named ($trusted, from proxies()), the right-most address of X-Forwarded-For that is
+     * not one of them (each front adds the address it was sent from on the right; what is left of
+     * the first one not named, anyone could have written). IPv4 as it is (also written in IPv6),
+     * IPv6 by its /64 ("2001:db8:1:2::/64"). '' where there is none or it is not an address.
+     *
+     * @param array<string, mixed> $server $_SERVER
+     * @param list<array{0: string, 1: int}> $trusted
+     */
+    public static function sourceOf(array $server, array $trusted): string
+    {
+        $remote = self::address((string) ($server['REMOTE_ADDR'] ?? ''));
+        if ($remote === null) {
+            return '';
+        }
+        $from = $remote;
+        if ($trusted !== [] && self::within($remote, $trusted)) {
+            $hops = array_map('trim', explode(',', (string) ($server['HTTP_X_FORWARDED_FOR'] ?? '')));
+            foreach (array_reverse($hops) as $hop) {
+                $one = self::address($hop);
+                if ($one === null) {
+                    // Not an address: nothing further left is read (REMOTE_ADDR, or the last front named).
+                    break;
+                }
+                $from = $one;
+                if (!self::within($one, $trusted)) {
+                    break;
+                }
+            }
+            if (self::within($from, $trusted)) {
+                $from = $remote;
+            }
+        }
+        if (strlen($from) === 4) {
+            return (string) inet_ntop($from);
+        }
+        return inet_ntop(substr($from, 0, 8) . str_repeat("\0", 8)) . '/64';
+    }
+
+    /**
+     * The fronts trusted to say where a request comes from (settings' trustedProxies: addresses and
+     * CIDRs, as a list or separated by commas): [address's bytes, prefix length] each. Null where one
+     * is neither.
+     *
+     * @param string|list<mixed> $setting
+     * @return list<array{0: string, 1: int}>|null
+     */
+    public static function proxies(string|array $setting): ?array
+    {
+        $items = is_array($setting) ? $setting : explode(',', $setting);
+        $out = [];
+        foreach ($items as $item) {
+            if (!is_string($item)) {
+                return null;
+            }
+            $item = trim($item);
+            if ($item === '') {
+                continue;
+            }
+            [$host, $bits] = str_contains($item, '/') ? explode('/', $item, 2) : [$item, null];
+            $bytes = self::address($host);
+            if ($bytes === null) {
+                return null;
+            }
+            $most = strlen($bytes) * 8;
+            if ($bits !== null && preg_match('/^(?:0|[1-9][0-9]{0,2})$/D', $bits) !== 1) {
+                return null;
+            }
+            $length = $bits === null ? $most : (int) $bits;
+            if ($length > $most) {
+                return null;
+            }
+            $out[] = [$bytes, $length];
+        }
+        return $out;
+    }
+
+    // An address's bytes (4 for IPv4, IPv4 written in IPv6 as ::ffff:a.b.c.d included; 16 for IPv6), or null.
+    private static function address(string $text): ?string
+    {
+        $text = trim($text, " \t[]");
+        if ($text === '' || preg_match('/^[0-9A-Fa-f:.]+$/D', $text) !== 1) {
+            return null;
+        }
+        $bytes = @inet_pton($text);
+        if (!is_string($bytes)) {
+            return null;
+        }
+        if (strlen($bytes) === 16 && str_starts_with($bytes, str_repeat("\0", 10) . "\xff\xff")) {
+            return substr($bytes, 12);
+        }
+        return $bytes;
+    }
+
+    // Whether an address (its bytes) is within one of the ranges.
+    private static function within(string $bytes, array $ranges): bool
+    {
+        foreach ($ranges as [$net, $length]) {
+            if (strlen($net) !== strlen($bytes)) {
+                continue;
+            }
+            $whole = intdiv($length, 8);
+            $rest = $length % 8;
+            if (substr($bytes, 0, $whole) !== substr($net, 0, $whole)) {
+                continue;
+            }
+            if ($rest === 0 || ((ord($bytes[$whole]) ^ ord($net[$whole])) & (0xff << (8 - $rest)) & 0xff) === 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // Always one password_verify: with no such user (or a disabled one) against someone's hash,

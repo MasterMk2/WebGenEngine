@@ -30,8 +30,10 @@ final class Schema
             'CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user)',
         ],
         'login_attempts' => [
-            'CREATE TABLE IF NOT EXISTS login_attempts ( id INTEGER PRIMARY KEY, name TEXT NOT NULL, at INTEGER NOT NULL )',
+            "CREATE TABLE IF NOT EXISTS login_attempts ( id INTEGER PRIMARY KEY, name TEXT NOT NULL, at INTEGER NOT NULL, source TEXT NOT NULL DEFAULT '' )",
             'CREATE INDEX IF NOT EXISTS login_attempts_name ON login_attempts (name, at)',
+            "ALTER TABLE login_attempts ADD COLUMN source TEXT NOT NULL DEFAULT ''",
+            'CREATE INDEX IF NOT EXISTS login_attempts_source ON login_attempts (source, at)',
         ],
         'second_factors' => [
             'CREATE TABLE IF NOT EXISTS second_factors ( user TEXT PRIMARY KEY REFERENCES users(name) ON DELETE CASCADE, secret TEXT, confirmed_at INTEGER, last_step INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0, missed INTEGER NOT NULL DEFAULT 0, pending TEXT, pending_at INTEGER )',

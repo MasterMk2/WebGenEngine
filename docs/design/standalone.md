@@ -48,6 +48,7 @@
 | `WGE_SAME_ORIGIN_SCRIPTS` | `1` で、公開サイトが編集画面と同じオリジンでもプラグインのスクリプトを有効にできる（§8.3。既定は断る） |
 | `WGE_SAME_ORIGIN_PASSKEYS` | `1` で、公開サイトが編集画面と同じオリジンでもパスキーを使える（既定は使えない。2026-12-10、passkey.md §2.4）。`settings.php` では `sameOriginPasskeys` |
 | `WGE_SITE_HTACCESS` | 公開サイトのフォルダの `.htaccess` の区画：`auto`（既定）・`always`・`never`（§8.2） |
+| `WGE_TRUSTED_PROXIES` | ログインの試行をアクセス元ごとに数えるとき、`X-Forwarded-For` を信じる前段（IP か CIDR、カンマ区切り）。既定は空（`REMOTE_ADDR` だけ）。`settings.php` では `trustedProxies`（並びか文字列）。誤った値は起動で断る（§4.4.1） |
 | `WGE_SECOND_FACTOR` | 2 段階認証：`required`（既定。全員が設定してから使う）・`optional`（各人が選ぶ）。`settings.php` では `secondFactor`（§10.3） |
 | `WGE_MAIL_FROM` | メールの送り元のアドレス（お問い合わせの通知）。無ければ `noreply@<公開サイトのドメイン>`。`settings.php` では `mailFrom`（2026-12-09。mail.md §3） |
 | `WGE_SMTP_FILE` | SMTP で送るときの設定（`settings.php` の `smtp` と同じ形の配列を返す PHP のファイル）。無ければ `mail()`。`settings.php` では `smtp`（2026-12-09。mail.md §16） |
