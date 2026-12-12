@@ -2986,6 +2986,9 @@ removeTree($adDir);
 // The plugins' styles (plugins.md §12), in a file of their own.
 require __DIR__ . '/test-plugin-styles.php';
 
+// Raw HTML of admins (rendering.md §7.23), in a file of its own.
+require __DIR__ . '/test-raw-html.php';
+
 // ------------------------------------------------- part 40: a plugin's screen in the admin (plugin-admin-ui.md §1.3–§2.6, §9.1; A15, PR 2)
 
 // Plugins with screens: for admins only (map), editors too (board), writers too and writing drafts

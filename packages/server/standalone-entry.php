@@ -16,6 +16,10 @@
 //   siteTagManager     as WGE_SITE_TAG_MANAGER below
 //   sameOriginScripts  true lets plugins' scripts run on a site that shares the editor's origin (§8.3);
 //                      without it, only those that come with WebGenEngine, as it ships them (plugins.md §9)
+//   rawHtml            true lets admins publish an Html box's content as written, each content they
+//                      trust (scripts, iframes…), where the site is apart from the editor's origin
+//                      (never by sameOriginScripts; rendering.md §7.23);
+//                      without it, every Html box is sanitized. Turned off: --rebuild writes them all again
 //   siteHtaccess       the site's .htaccess block: "auto" (default: not over scripts the site has of its
 //                      own), true (always) or false (never) (§8.2)
 //   sameOriginPasskeys true lets people sign in with passkeys where the site shares the editor's origin
@@ -43,6 +47,10 @@
 //                      comes from, for the limit on sign-ins by source: addresses and CIDRs, such as
 //                      ['198.51.100.0/24'] (default: none; only REMOTE_ADDR is read; standalone.md §4.4.1)
 //   data               folder of the data (default: WGE_HOME/data)
+//   database           MySQL or MariaDB in place of SQLite: ['driver' => 'mysql', 'host' => …, 'name' => …,
+//                      'user' => …, 'password' => …, 'prefix' => 'wge_'] (default: null, SQLite in the data
+//                      folder; docs/design/mysql.md §3.1). In place of 'password', 'passwordFile' => an
+//                      absolute path: the password is read from that file, kept out of WebGenEngine's folder
 //   timeZone           the site's time zone for publishing at a set time (default: Asia/Tokyo;
 //                      docs/design/operations.md); '' leaves it to admins on the site settings
 //                      screen (docs/design/site-settings.md §12)
@@ -78,6 +86,7 @@
 //                   container, as Google Analytics' tag is loaded and where it may be; never with
 //                   WGE_SITE_ANALYTICS (docs/design/tag-manager.md)
 //   WGE_SAME_ORIGIN_SCRIPTS  "1" as sameOriginScripts above
+//   WGE_RAW_HTML    "1" as rawHtml above
 //   WGE_SAME_ORIGIN_PASSKEYS  "1" as sameOriginPasskeys above
 //   WGE_SITE_HTACCESS  auto, always or never, as siteHtaccess above
 //   WGE_TIME_ZONE   as timeZone above
@@ -343,6 +352,13 @@ foreach ($skip as $folder) {
 // (a server's index.php defines WGE_HOME), and nothing on a server defines it.
 $testDatabase = $home === null && defined('WGE_TEST_DATABASE') ? constant('WGE_TEST_DATABASE') : null;
 $database = $home !== null ? ($file['database'] ?? null) : $testDatabase;
+// Its password may be in a file of its own, passwordFile (mysql.md §3.1; as smtp's, mail.md §16.5):
+// read here on every start (cron's and the updater's self-check's too), never from inside the
+// site's folder; the reason it is refused never has the password in it.
+[$database, $databaseWhy] = \WebGenEngine\Server\MysqlDb::passwordFromFile($database, [$site]);
+if ($databaseWhy !== null) {
+    return $refuse($databaseWhy);
+}
 // settings.php's as it is, checked below (a site's prefix never one of the throwaway ones').
 $siteDatabase = $database;
 // A self-check on MySQL works on tables of its own (a throwaway prefix of the updater's, of its form,
@@ -612,9 +628,14 @@ $redirects = new Redirects($db, Redirects::foldersUnder($site, $skip));
 // The time zone it is opened with is the settings' as they are when it is opened (SiteAdmin::open):
 // where they give none, Asia/Tokyo, never the zone this request began with (the screen's may have been
 // taken away since, and the pages written again then are written in Japan's: site-settings.md §12).
-$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $viewerScripts, $smtp, $outbox, $redirects, $rewrites): array|string {
+// Raw HTML of admins (rendering.md §7.23): where the operator allows it, and only where the site is apart
+// from the editor's origin: a script there would act as whoever opens the page on the editor's origin.
+// Never by sameOriginScripts, which lets the operator's plugins' files run there, not what is trusted on
+// the screen (the review of #277, low 2).
+$rawHtml = $setting('rawHtml', 'WGE_RAW_HTML') === '1' && $origins !== null && Standalone::siteApart($siteUrl, $origins);
+$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml): array|string {
     $screen = SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE);
-    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, $redirects, $rewrites);
+    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml);
 };
 $opened = $open();
 if (is_string($opened)) {

@@ -1506,6 +1506,14 @@ check($status === 409 && $reply['reason'] === 'no-trial', 'the kit as made is ne
 check($as('admin', 'POST', '/api/updates/nothing', [])[0] === 404 || $as('admin', 'POST', '/api/updates/nothing', [])[0] === 403, 'a way that is not one: not answered');
 $plain = new Standalone($gAccounts, $gApi, $gdb, $packages, "{$tmp}/gate-site", ['http://127.0.0.1:8770'], null, $now);
 check($plain->handle('GET', '/api/updates', '', $json + ['cookie' => 'wge-session=' . $cookies['admin']])[0] === 404, 'without the updates (php -S, the front): 404');
+// The ping says to an admin where the server has the updates, so that the screen asks for them only
+// there (no 404 where it has none; the night's e2e, e2e-checks.md §1.4 の 5). Not to the others.
+$pingOf = static function (Standalone $s, string $role) use ($json, &$cookies): array {
+    return json_decode($s->handle('GET', '/api/ping', '', $json + ['cookie' => 'wge-session=' . $cookies[$role]])[2], true) ?? [];
+};
+check(($pingOf($gate, 'admin')['updates'] ?? null) === true && !array_key_exists('updates', $pingOf($gate, 'editor')) && !array_key_exists('updates', $pingOf($gate, 'writer'))
+    && !array_key_exists('updates', $pingOf($plain, 'admin')) && ($pingOf($plain, 'admin')['ok'] ?? null) === true,
+    'the ping says "updates" to an admin where the server has them, and nothing elsewhere nor to the others');
 // The security status has the item where the updater is.
 $sCron = new Cron($gdb, $data, $now);
 $sBackups = new Backups($gdb, $data, "{$tmp}/gate-site", now: $now);

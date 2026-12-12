@@ -133,6 +133,9 @@ final class SiteSource
         'plugin_exports' => 'left',
         // What the checker said of the plugins' stylesheets (plugins.md §12.3): this server's, of its files.
         'plugin_styles' => 'left',
+        // The Html contents its admins trusted to go out as written (rendering.md §7.23.6): this site's
+        // decisions, never carried to another by its source.
+        'raw_html' => 'left',
     ];
 
     /** A source's bytes at most, as Api takes one (its MAX_SOURCE). */

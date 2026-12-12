@@ -854,7 +854,7 @@ final class Renderer
     // does it send: with that address, and a field robots fill in and people do not see. Otherwise it
     // says it cannot be sent and its button is disabled, so nothing typed goes anywhere (a form with
     // no address would post to the page itself).
-    private function renderForm(array $comp, Node $node, string $indent, bool $trustRaw, array $ctx): string
+    private function renderForm(array $comp, Node $node, string $indent, bool|array $trustRaw, array $ctx): string
     {
         $action = $this->formAction === null ? null : ($this->formAction)($node->props);
         $live = is_string($action) && $action !== '';
@@ -886,7 +886,7 @@ final class Renderer
     // A block with lines of its own around its children (rendering.md §7.17). A disclosure writes its
     // summary first, from an attribute. A quotation with a source goes in a <figure>, the source as
     // its caption: a link when the quotation names its address.
-    private function renderFramed(array $comp, Node $node, string $indent, bool $trustRaw, array $ctx): string
+    private function renderFramed(array $comp, Node $node, string $indent, bool|array $trustRaw, array $ctx): string
     {
         $r = $comp['render'];
         $p = $node->props;
@@ -921,14 +921,18 @@ final class Renderer
     // and a Fill). Html content is sanitized unless $trustRaw says its author may publish raw HTML
     // (§7), and always when it came from a part. $ctx carries the page's language ("lang"), the form
     // being written ("form") and the Html blocks that came from parts ("partRaws", by spl_object_id).
-    private function renderNode(Node $node, string $indent, bool $trustRaw, array $ctx = []): ?string
+    private function renderNode(Node $node, string $indent, bool|array $trustRaw, array $ctx = []): ?string
     {
         if ($node->type === 'comment' || $node->type === 'Part' || $node->type === 'Fill') {
             return null;
         }
         $comp = $this->components[$node->type];
         if ($comp['kind'] === 'raw') {
-            return $trustRaw && !isset($ctx['partRaws'][spl_object_id($node)]) ? $node->raw : $this->sanitizers[$node->type]->sanitize($node->raw);
+            // As written: every Html ($trustRaw true), or those of the contents listed (an admin trusted
+            // them, rendering.md §7.23); never one from a part, nor one that does not end closed.
+            $trusted = $trustRaw === true || (is_array($trustRaw) && in_array($node->raw, $trustRaw, true));
+            return $trusted && !isset($ctx['partRaws'][spl_object_id($node)]) && HtmlSanitizer::rawProblem($node->raw) === null
+                ? $node->raw : $this->sanitizers[$node->type]->sanitize($node->raw);
         }
         // An address safeUrl would not write is left out, as if it were not there.
         $node = $this->withSafeUrls($node);
@@ -1076,14 +1080,17 @@ final class Renderer
      * (withParts), each Part is expanded first, and a PartError says why one cannot be (§7.20). With a
      * layout (withTemplate), the page is put in it before that, and a TemplateError says why it cannot be (§7.21).
      */
-    public function renderFragment(Document $doc, string $indent = '', bool $trustRaw = false, string $lang = 'ja'): string
+    public function renderFragment(Document $doc, string $indent = '', bool|array $trustRaw = false, string $lang = 'ja'): string
     {
         [$page, $raws] = $this->expanded($this->templated($doc));
         return $this->fragment($page, $indent, $trustRaw, $lang, $raws);
     }
 
-    /** @param array<int, true> $partRaws the Html blocks that came from parts */
-    private function fragment(Document $doc, string $indent, bool $trustRaw, string $lang, array $partRaws): string
+    /**
+     * @param bool|list<string> $trustRaw every Html written as it is, none, or those of these contents (rendering.md §7.23)
+     * @param array<int, true> $partRaws the Html blocks that came from parts
+     */
+    private function fragment(Document $doc, string $indent, bool|array $trustRaw, string $lang, array $partRaws): string
     {
         $out = '';
         foreach ($doc->children as $c) {
@@ -1104,8 +1111,11 @@ final class Renderer
      *   blog go where the page's do (withBlogLinks); only the page is put in its layout (withTemplate, §7.21)
      * @param string|null $headerLang,$footerLang the languages the header and footer are written in, when
      *   the server knows them (i18n.md §5): one other than the page's says so on its element (§7.22)
+     * @param bool|list<string> $trustRaw every Html written as it is, none, or those of the contents
+     *   listed (an admin trusted them for this page, rendering.md §7.23): a list is the page's own, never
+     *   the header's or the footer's (written sanitized then)
      */
-    public function renderPage(Document $doc, string $title, string $lang = 'ja', string $stylesheetHref = 'style.css', bool $trustRaw = false, array $head = [], ?Document $header = null, ?Document $footer = null, array $scripts = [], ?string $headerLang = null, ?string $footerLang = null): string
+    public function renderPage(Document $doc, string $title, string $lang = 'ja', string $stylesheetHref = 'style.css', bool|array $trustRaw = false, array $head = [], ?Document $header = null, ?Document $footer = null, array $scripts = [], ?string $headerLang = null, ?string $footerLang = null): string
     {
         if (preg_match(self::LANG, $lang) !== 1) {
             throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
@@ -1128,7 +1138,7 @@ final class Renderer
                 // The page in its layout (withTemplate, §7.21); never the header or the footer.
                 [$x, $raws] = $this->expanded($k === 'main' ? $this->templated($d) : $d);
                 $skip = $skip || self::hasSkipLink($x);
-                $written[$k] = $by->fragment($x, '  ', $trustRaw, $partLang[$k] ?? $lang, $raws);
+                $written[$k] = $by->fragment($x, '  ', $k === 'main' || !is_array($trustRaw) ? $trustRaw : false, $partLang[$k] ?? $lang, $raws);
             }
         }
         unset($x, $raws);
