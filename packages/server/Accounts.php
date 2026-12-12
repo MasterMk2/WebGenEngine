@@ -401,8 +401,12 @@ final class Accounts
         return ['ok' => true, 'token' => $this->newSession($name, $agent, $second), 'account' => self::account($name, (string) $user['role'])];
     }
 
-    /** The account of the session with this token, or null when there is none or it is over. */
-    public function session(string $token): ?array
+    /**
+     * The account of the session with this token, or null when there is none or it is over. $touch
+     * false reads it without counting it as used (the editor's beat that tells who else has a page
+     * open, editor-ux.md §6.1: a tab left open never keeps a session from its two hours left alone).
+     */
+    public function session(string $token, bool $touch = true): ?array
     {
         if (preg_match(self::TOKEN, $token) !== 1) {
             return null;
@@ -420,7 +424,7 @@ final class Accounts
             $this->run('DELETE FROM sessions WHERE token_hash = ?', [$hash]);
             return null;
         }
-        if ($now - (int) $row['seen_at'] >= self::TOUCH_EVERY) {
+        if ($touch && $now - (int) $row['seen_at'] >= self::TOUCH_EVERY) {
             $this->run('UPDATE sessions SET seen_at = ? WHERE token_hash = ?', [$now, $hash]);
         }
         return self::account((string) $row['user'], (string) $row['role']);
