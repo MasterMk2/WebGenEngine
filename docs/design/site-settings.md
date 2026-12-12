@@ -325,4 +325,11 @@
   - キーボード（上の矢印）で選び、「変更を取り消す」で戻せる
   - `WGE_TIME_ZONE` があると欄は読むだけになり、画面で変えるにはどうすればよいかを出す
   - ui-audit は 0 件、スクリプトの誤りは無かった
+- **CI の MySQL の組で、HTTP 越しの試験が 401 になった件（試験の側の問題。本体は変えていない）**
+  - 落ちたのは PHP 8.3 の 4 組（MariaDB 10.5・10.11、MySQL 8.0・8.4）だった。PHP 8.4（MariaDB 10.11）と PHP 8.5（MySQL 8.4）の組は通った。MariaDB だけの話ではなく、PHP の版で分かれた
+  - 原因：試験は、試験用のデータベースを `-d auto_prepend_file`（`TestDb::entryArgs`）で入口に教えている。PHP 8.3 の組み込みサーバーは、ルーターのスクリプトに `auto_prepend_file` を読まない（8.4 からは読む）。入口はデータベースの設定を受け取らず、データのフォルダの SQLite のファイルを開いた。管理者は、コマンドラインの `--add-admin` で MySQL のほうに作られていたので、ログインできず 401 になった
+  - 根拠：手元の php:8.3-cli と php:8.5-cli で、`php -d auto_prepend_file=… -S … router.php` が prepend したかどうかをルーターに言わせた。8.3 は「いいえ」、8.5 は「はい」だった。コマンドラインで動かすと、8.3 でも読んだ
+  - 本体には関係しない。本物の設置では、データベースは `settings.php` で決まり、`auto_prepend_file` は使わない
+  - 直し：`TestDb::entryRouter` を足した。MySQL のときは、試験用の設定を読んでから入口を読む小さなルーターを作って渡す。8.3 と 8.5 の両方で、そのルーターが設定を読むことを確かめた（`auto_prepend_file` と重ねても警告は出ない）。SQLite に限っていた試験を、MySQL・MariaDB でも回すように戻した
+  - 手元に `pdo_mysql` の入った PHP が無いので、MySQL の上で通ることは CI で確かめる
 - まだ確かめていない：MySQL の上（`site.json` はファイルなので表は増えない）、`test-installer.sh`（ひな形の値を変えた。インストーラーは `editorUrl` などの鍵ごとに置き換えるので、`timeZone` の空は当たらない）

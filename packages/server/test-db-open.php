@@ -109,6 +109,28 @@ final class TestDb
     }
 
     /**
+     * The script PHP's built-in server runs standalone-entry.php ($entry) with, over WGE_DATA=$dataDir
+     * (php -S <host> <script>): the entry itself on SQLite; on MySQL a router of the run's that reads
+     * entryArgs' file, then the entry. PHP 8.3's built-in server takes no auto_prepend_file for its
+     * router script (8.4's does): given in -d, the entry would take the data folder's SQLite file, and
+     * find no one there (site-settings.md §12).
+     */
+    public static function entryRouter(string $dataDir, string $entry): string
+    {
+        $args = self::entryArgs($dataDir);
+        if ($args === []) {
+            return $entry;
+        }
+        $prepend = substr($args[1], strlen('auto_prepend_file='));
+        $file = substr($prepend, 0, -strlen('.php')) . '-router.php';
+        if (!is_file($file)) {
+            file_put_contents($file, "<?php\nrequire_once " . var_export($prepend, true) . ";\nreturn require " . var_export($entry, true) . ";\n");
+            self::$prepends[] = $file;
+        }
+        return $file;
+    }
+
+    /**
      * Whether to run a check of SQLite's own: always on SQLite; never on MySQL, where it is counted
      * as skipped, by $what, and told at the end.
      */

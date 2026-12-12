@@ -1690,11 +1690,9 @@ check($code === 0 && str_contains($out, 'chief'), 'making an admin from the comm
 
 // The time zone through the entry over HTTP (site-settings.md §12): the request that chooses it writes
 // the published pages again with the zone chosen, Japan's again too (the entry decides the zone at the
-// request's start, from the site.json before it). On SQLite only: what it checks is the entry's, not
-// the database's. (In CI's MariaDB jobs with PHP 8.3, PHP's own server here answered 401 after signing
-// in, while MySQL 8.4 with PHP 8.5 passed; why is not known yet. The command line's runs above and
-// test-wp-import.php's run on both.)
-if (TestDb::sqliteOnly('the time zone through the entry over HTTP (php -S)')) {
+// request's start, from the site.json before it). The built-in server runs TestDb::entryRouter: on
+// MySQL with PHP 8.3, given the test database in -d auto_prepend_file, the router script took none
+// and the entry took the data folder's SQLite file, where no one was (401 after signing in).
 $tzWeb = $site . '-screen-web';
 mkdir($tzWeb . '/site', 0775, true);
 $tzPort = random_int(20000, 59999);
@@ -1707,7 +1705,7 @@ fclose($tzPipes[0]);
 stream_get_contents($tzPipes[1]);
 stream_get_contents($tzPipes[2]);
 proc_close($tzAdd);
-$tzServer = proc_open([PHP_BINARY, '-d', 'display_errors=0', ...TestDb::entryArgs($tzWeb), '-S', "127.0.0.1:{$tzPort}", __DIR__ . '/standalone-entry.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $tzPipes, null, $tzEnv);
+$tzServer = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$tzPort}", TestDb::entryRouter($tzWeb, __DIR__ . '/standalone-entry.php')], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $tzPipes, null, $tzEnv);
 for ($i = 0; $i < 100 && ($sock = @fsockopen('127.0.0.1', $tzPort, $errno, $errstr, 0.1)) === false; $i++) {
     usleep(50_000);
 }
@@ -1741,7 +1739,6 @@ check($tzStatus === 200 && ($tzSaved['rewrote'] ?? 0) > 0 && str_contains($tzFee
 proc_terminate($tzServer);
 proc_close($tzServer);
 removeTree($tzWeb);
-}
 
 // The data types' screen sees the plugins as the site has them (the review of 2026-12-11, low): those
 // added from the screen too, so types.json takes no name of theirs while they are on (no plugins/ here).
