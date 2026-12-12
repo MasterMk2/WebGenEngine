@@ -623,6 +623,10 @@ $security = new Security($accounts, $cron, $backups, $integrity, [
     // The database's item (mysql.md §3.7): the data on MySQL or MariaDB, never while the entry refuses it.
     'mysql' => $database !== null,
 ], db: $db);
+// The people's own e-mail notices (mail.md §12), for Standalone and for the passkeys added, sent once
+// the answer is out (§22); and the security status's to the admins (security-status.md §13), which
+// cron sends too, at once. Cron's environment may not say where the editor is: then no address.
+$people = new Notices($db, $opened['mail'], $opened['mailName'] ?: ($origins === null ? 'WebGenEngine' : Standalone::hostOf($origins[0])), $origins === null ? '' : $origins[0] . $base, $timeZone, outbox: $outbox);
 // The updater's trial of this version (updates.md §5): it loaded, opened the copy of the data, and
 // writes the published pages into the check's own folder. Nothing else is done.
 if ($check !== null) {
@@ -633,7 +637,7 @@ if ($check !== null) {
 }
 if ($cli && ($args[0] ?? '') === '--cron') {
     // A restore the server stopped before the site's folder agreed is settled first (operations.md §3.2).
-    $report = $cron->run($api, static function () use ($api, $backups, $notices, $security, $updates, $rewrites): array {
+    $report = $cron->run($api, static function () use ($api, $backups, $notices, $security, $updates, $rewrites, $people): array {
         $done = $api->finishRestore() + $backups->cronStep();
         // The forms' messages that waited for the hour's e-mail notices, told of together (mail.md §4.3).
         $told = $notices?->cronStep() ?? [];
@@ -642,6 +646,10 @@ if ($cli && ($args[0] ?? '') === '--cron') {
         // record only (no output). It never throws, so the backup and the notices above are recorded.
         // Then WebGenEngine's own updates (updates.md §6): the same, never throwing, in the record only.
         $report = ($errors === [] ? [] : ['errors' => $errors]) + $done + $told + $security->cronStep() + ($updates?->cronStep() ?? []);
+        // Then the admins told by e-mail of what turned bad or good again (security-status.md §13):
+        // this run is recorded, so cron is not stopped. Never throwing either: what it sent, or what
+        // stopped it, in the record only (no output).
+        $report += $security->tell($people);
         // Then the published pages written again a step at a time (site.md §3.2): every page once the
         // version running is out of its trial and did not write them (an update a success), and what a
         // request left of a post's change ($rewrites says when all are written). Never throwing either.
@@ -795,9 +803,6 @@ if ($cli && ($args[0] ?? '') === '--accept-htaccess') {
 if ($cli) {
     $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild, --cron, --import-wxr <file>, --accept-htaccess public|site|site-configs|above, --update or --rollback');
 }
-// The people's own e-mail notices (mail.md §12), for Standalone and for the passkeys added, sent once
-// the answer is out (§22).
-$people = new Notices($db, $opened['mail'], $opened['mailName'] ?: Standalone::hostOf($origins[0]), $origins[0] . $base, $timeZone, outbox: $outbox);
 // The site's settings, theme and data types from the admins' screen (site-settings.md); a plugin's zip
 // taken into the site writes its types through the same (nocode-plugins.md §4.9).
 $siteAdmin = new SiteAdmin($data, $operator, $open, $db, $packages . '/source', scriptsAllowed: $viewerScripts);

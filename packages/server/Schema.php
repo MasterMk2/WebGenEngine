@@ -132,6 +132,9 @@ final class Schema
         'mail_notices' => [
             'CREATE TABLE IF NOT EXISTS mail_notices ( id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, user TEXT NOT NULL, page TEXT, ok INTEGER, error TEXT )',
         ],
+        'security_notices' => [
+            'CREATE TABLE IF NOT EXISTS security_notices ( topic TEXT PRIMARY KEY, bad INTEGER NOT NULL, told INTEGER NOT NULL, tried INTEGER NOT NULL )',
+        ],
         'user_mail' => [
             'CREATE TABLE IF NOT EXISTS user_mail ( user TEXT PRIMARY KEY REFERENCES users(name) ON DELETE CASCADE, address TEXT, confirmed_at INTEGER, pending TEXT, code_hash TEXT, pending_at INTEGER, tries INTEGER NOT NULL DEFAULT 0, login INTEGER NOT NULL DEFAULT 1, review INTEGER NOT NULL DEFAULT 1, changed_at INTEGER NOT NULL )',
         ],
