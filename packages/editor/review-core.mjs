@@ -186,6 +186,49 @@ export function barWords(review, { canPublish, when }) {
   return null;
 }
 
+/**
+ * The page's settings as the window that publishes a request shows them (review.md §5): its title, its
+ * address (a site's page), its description, its title for search results and whether search engines
+ * show it, each { label, value, note?, tone? }. `page` is its row of GET /api/pages (undefined: not
+ * there, nothing said); `first` whether it has never been published (or is not now); `address` makes a
+ * path an address. A published page's title, description and the two for search engines are those on
+ * the site (saving them writes the site at once, and only those who publish may then), so only the
+ * address may differ: it moves when published, said against the one on the site. "Not shown" is
+ * marked `warn`, for it takes the page out of search results.
+ *
+ * @param {{title?: string, description?: string, path?: string, livePath?: string|null, seoTitle?: string, noindex?: boolean}|undefined} page
+ * @param {{first: boolean, address: (path: string) => string}} how
+ * @returns {{label: string, value: string, note?: string, tone?: string}[]}
+ */
+export function settingsLines(page, { first, address }) {
+  if (!page) return [];
+  const lines = [{ label: 'タイトル', value: page.title || '（タイトルなし）' }];
+  if (typeof page.path === 'string') {
+    const moving = !first && typeof page.livePath === 'string' && page.livePath !== page.path;
+    lines.push(moving
+      ? { label: 'アドレス', value: address(page.path), note: `公開中は ${address(page.livePath)} です。公開すると変わります。`, tone: 'changed' }
+      : { label: 'アドレス', value: address(page.path) });
+  }
+  lines.push({ label: '説明文', value: page.description || 'なし' });
+  lines.push({ label: '検索結果のタイトル', value: page.seoTitle || 'なし（タイトルを使います）' });
+  // Named as the editor's panel heads them (「検索エンジンでの表示」), so that neither says "not ... no".
+  lines.push(page.noindex === true
+    ? { label: '検索エンジンでの表示', value: '検索エンジンに表示しない', note: '公開しても検索結果に表示されず、サイトマップにも入りません。', tone: 'warn' }
+    : { label: '検索エンジンでの表示', value: '表示する' });
+  return lines;
+}
+
+/**
+ * What the window that asks to publish says of the two for search engines, where set (review.md §5): the
+ * writer sees what the editor will. `settings` is { noindex, seoTitle? } as the editor's panel sends
+ * them (null: a page without them, a part); null when neither is set.
+ */
+export function askSearchNote(settings) {
+  const title = typeof settings?.seoTitle === 'string' && settings.seoTitle !== '' ? `検索結果のタイトルは「${settings.seoTitle}」です。` : '';
+  const hidden = settings?.noindex === true ? '「検索エンジンに表示しない」にしているため、公開されても検索結果に表示されません。' : '';
+  return title + hidden || null;
+}
+
 /** What the writer's button says: ask, ask again, or asked already (not pressable). */
 export function askButton(review) {
   if (review?.state === 'open' && review.mine && !review.changed) return { text: '依頼済み', disabled: true };

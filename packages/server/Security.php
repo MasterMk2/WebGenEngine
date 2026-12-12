@@ -310,11 +310,45 @@ final class Security
             // it should not be left where it was.
             $items[] = ['id' => 'passphrase', 'level' => 'alert'];
         }
+        // Settings in the data folder this version does not use (a later version's; updates.md §11): the
+        // site is served without them. Only while there are some.
+        $unused = self::unusedItem($this->setup['unused'] ?? []);
+        if ($unused !== null) {
+            $items[] = $unused;
+        }
         $items[] = self::guarded(function () use ($files): array {
             $checked = $files();
             return $checked === null ? ['id' => 'files', 'level' => 'notice', 'state' => 'none'] : $this->filesItem($checked);
         }, ['id' => 'files', 'level' => 'alert', 'state' => 'error']);
         return $items;
+    }
+
+    /** The names of an item's unused settings shown at most, by file, and each name's characters at most. */
+    public const UNUSED_SHOWN = 10;
+    public const UNUSED_NAME = 64;
+
+    /**
+     * The item of the settings this version does not use (SiteAdmin::open's "unused": theme.json's and
+     * site.json's keys by file), or null when there are none. The names come from the files: each without
+     * control characters and cut at UNUSED_NAME, UNUSED_SHOWN of them by file, with how many there are.
+     *
+     * @return array{id: string, level: string, files: list<array{file: string, names: list<string>, count: int}>}|null
+     */
+    public static function unusedItem(mixed $unused): ?array
+    {
+        $files = [];
+        foreach (is_array($unused) ? $unused : [] as $file => $names) {
+            if (!in_array($file, ['theme.json', 'site.json'], true) || !is_array($names) || $names === []) {
+                continue;
+            }
+            $shown = [];
+            foreach (array_slice(array_values($names), 0, self::UNUSED_SHOWN) as $name) {
+                $clean = (string) preg_replace('/[\x00-\x1f\x7f]|\p{Cc}|\p{Cf}/u', '', (string) $name);
+                $shown[] = mb_substr($clean, 0, self::UNUSED_NAME, 'UTF-8');
+            }
+            $files[] = ['file' => $file, 'names' => $shown, 'count' => count($names)];
+        }
+        return $files === [] ? null : ['id' => 'unused-settings', 'level' => 'notice', 'files' => $files];
     }
 
     /** $make's value, or $instead when it throws (the reason goes to the server's error log). */

@@ -180,6 +180,42 @@ export function encode(type, values, tr = {}) {
   return `${JSON.stringify(doc, null, 2)}\n`;
 }
 
+/**
+ * A field's value as the form of one thing reads it from its box (entries.mjs): a line and an address
+ * trimmed, a longer text without its trailing white space, a whole number as a number (what is not one
+ * kept as written, for the check to name), a picture, a choice and a reference as they are. `text` is
+ * what the box holds.
+ */
+export function readValue(field, text) {
+  if (field.type === 'image' || field.type === 'choice' || field.type === 'ref') return text;
+  if (field.type === 'int') {
+    const t = text.trim();
+    return t === '' ? '' : /^-?(0|[1-9][0-9]{0,9})$/.test(t) ? Number(t) : t;
+  }
+  return field.type === 'text' || field.type === 'url' ? text.trim() : text.replace(/\s+$/, '');
+}
+
+/**
+ * A thing's content as the form reads it back once filled with it (fill(), then values() and
+ * trValues()), written as encode() writes it: to compare what is written in the form with what is saved
+ * by what the form shows, not by how the saved one is written (operations.md §2; the review of #259). A
+ * thing made through the API may be written otherwise: its keys in another order, on one line, a value
+ * with white space around it, a translation of a language the site does not have. `langs` are the
+ * site's languages after its main one. Null when it cannot be read as a thing's content.
+ */
+export function asFormReads(type, source, langs) {
+  const values = decode(source);
+  if (values === null) return null;
+  const tr = decodeTr(source);
+  // What a box is filled with (entries.mjs fieldRow, trRow): a picture's, a choice's and a reference's
+  // value and a translation only as a string; another value as its text (a number as its digits).
+  const boxed = (field, v) => (field.type === 'image' || field.type === 'choice' || field.type === 'ref' ? (typeof v === 'string' ? v : '') : v === undefined || v === null ? '' : String(v));
+  const fields = Object.fromEntries(type.fields.map((f) => [f.name, readValue(f, boxed(f, values[f.name]))]));
+  const translated = type.fields.filter((f) => f.translate === true);
+  const trs = Object.fromEntries(langs.map((lang) => [lang, Object.fromEntries(translated.map((f) => [f.name, readValue(f, typeof tr[lang]?.[f.name] === 'string' ? tr[lang][f.name] : '')]))]));
+  return encode(type, fields, trs);
+}
+
 // Whether key may name a thing of type: data-<type>-<key> in MAX_ID, the key in KEY's form. The
 // length first, as Data.php does (there in bytes: a key that is not ASCII fails the form in both).
 const isKeyOf = (type, key) => key.length <= MAX_ID - PREFIX.length - type.length - 1 && KEY.test(key);
