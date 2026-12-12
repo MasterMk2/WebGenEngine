@@ -185,7 +185,10 @@ final class Editions
             folder TEXT NOT NULL UNIQUE,
             since INTEGER NOT NULL
         )');
-        $this->db->prepare('INSERT OR REPLACE INTO ' . self::FOLDERS . ' (id, folder, since) VALUES (?, ?, ?)')->execute([$id, $folder, ($this->now)()]);
+        // Its row before goes, then a plain insert: a folder another edition has is refused by the
+        // table (UNIQUE), never taken from it (as INSERT OR REPLACE would, its row taken away).
+        $this->db->prepare('DELETE FROM ' . self::FOLDERS . ' WHERE id = ?')->execute([$id]);
+        $this->db->prepare('INSERT INTO ' . self::FOLDERS . ' (id, folder, since) VALUES (?, ?, ?)')->execute([$id, $folder, ($this->now)()]);
     }
 
     /**

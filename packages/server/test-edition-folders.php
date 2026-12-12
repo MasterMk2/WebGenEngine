@@ -119,6 +119,15 @@ try {
     $threw = true;
 }
 check($threw, 'a name a folder may not have is never set');
+$threw = false;
+try {
+    $unit->setFolder('2027', '2025');
+} catch (\PDOException) {
+    $threw = true;
+}
+check($threw && $unit->folders() === ['2025' => '2025', '2026' => 'fest-2026'], 'a folder another edition has is refused, never taken from it');
+$unit->setFolder('2026', 'fest-2026');
+check($unit->folders() === ['2025' => '2025', '2026' => 'fest-2026'], 'an edition set to its own folder again keeps it');
 $rows = [];
 foreach ($unit->all() as $row) {
     $rows[$row['id']] = $row;
@@ -455,9 +464,10 @@ check($status === 200 && ($body['ok'] ?? null) === true && ($body['edition']['ur
 check(str_contains((string) file_get_contents($root . '/2025/index.html'), '合成の祭 2025（報告）'), 'its pages are written again with them');
 [$status, $theme] = $get('/api/editions/2025/theme');
 [$status2, $body] = $post('/api/editions/2025/theme', ['theme' => $theme['theme'] ?? null, 'expectedHash' => $theme['hash'] ?? null]);
-check($status === 200 && ($body['reason'] ?? null) !== 'edition-past', 'its theme is not refused for being past: ' . $status2 . ' ' . json_encode($body, JSON_UNESCAPED_UNICODE));
-[$status, $body] = $post('/api/editions/2025/types', ['types' => ['version' => 1, 'types' => []], 'dryRun' => true]);
-check(($body['reason'] ?? null) !== 'edition-past', 'nor its types: ' . $status . ' ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+check($status === 200 && $status2 === 200 && ($body['ok'] ?? null) === true, 'its theme is written, never refused for being past: ' . $status2 . ' ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[, $types] = $get('/api/editions/2025/types');
+[$status, $body] = $post('/api/editions/2025/types', ['types' => ['version' => 1, 'types' => [['id' => 'event', 'label' => '企画', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]], 'expectedHash' => $types['hash'] ?? null, 'dryRun' => true]);
+check($status === 200 && ($body['ok'] ?? null) === true, 'nor its types: ' . $status . ' ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 foreach (['theme', 'types', 'theme/restore'] as $what) {
     [$status, $body] = $post('/api/editions/2024/' . $what, []);
     check($status === 409 && ($body['reason'] ?? null) === 'edition-past', 'a past one at the root\'s way: its ' . $what . ' refused, as before');

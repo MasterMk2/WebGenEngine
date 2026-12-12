@@ -72,6 +72,8 @@
 //                     the browser on to WGE_VIEW_ORIGIN/_view/<id>/_ticket/<ticket>.
 // php packages/server/trusted-front.php --edition-visibility-check ends 1 (and says what) while any
 // edition is shown other than its state's own: run it before going back to a WGE before 2026-12-07.
+// It ends 1 too while any edition is kept in its own folder or a page is put at the site's top
+// (folders, topPage; editions.md §14.9): never go back to a WGE before 2026-12-12 then.
 // Without a usable key and client ID nothing is served: it never falls back to router.php's
 // open behaviour.
 
