@@ -75,7 +75,8 @@ final class Standalone
         // A plugin as a zip (PluginFiles, nocode-plugins.md §4.3, §4.4): the site's parts and types
         // taken out, and one without scripts added from the screen and deleted again, by admins only.
         ['GET', '#^/api/plugin-files$#D', 'admin'],
-        ['POST', '#^/api/plugin-files/(?:export|check|import|' . Plugins::ID . '/delete)$#D', 'admin'],
+        // (adopt: a plugin's zip taken into the site, nocode-plugins.md §4.9.)
+        ['POST', '#^/api/plugin-files/(?:export|check|import|adopt|' . Plugins::ID . '/delete)$#D', 'admin'],
         // Asking for a page to be published and taking it back; sending it back is for those who
         // may publish (review.md §5). Publishing what was asked for is "publish" above.
         ['GET', '#^/api/reviews$#D', 'edit'],
@@ -150,6 +151,9 @@ final class Standalone
         // The lines outside a .htaccess's block of WebGenEngine's, accepted as they are now (§4.8 of
         // security-status.md): the same confirming of who one is.
         ['POST', '#^/api/security/htaccess/accept$#D', 'admin'],
+        // The look that the published site refuses scripts (security-status.md §3.2): its two files put
+        // and taken away. Not weighty (fixed, harmless files of its own): no confirming again.
+        ['POST', '#^/api/security/site-probe(?:/done)?$#D', 'admin'],
         // One's own e-mail address and the notices one takes (mail.md §12): "edit", which every role
         // has, so not before the second step where it is required; how this server sends, for admins.
         ['GET', '#^/api/notices$#D', 'edit'],
@@ -249,6 +253,8 @@ final class Standalone
     private \Closure $now;
     /** Who the change being answered is recorded under; null records nothing. */
     private ?string $actor = null;
+    /** What a request adds to its line of the audit (a plugin's zip taken into the site: what went in); written once, then gone. */
+    private ?array $auditMore = null;
     /** Whether the one asking is signed in but must set up the second step before anything else (§10.3). */
     private bool $enroll = false;
 
@@ -330,6 +336,8 @@ final class Standalone
         private readonly ?PluginFiles $pluginFiles = null,
         /** Why the contact forms are off when they are ('no-site-url': no site's address set); their ways' 404 says it */
         private readonly ?string $formsOff = null,
+        /** A plugin's zip taken into the site (nocode-plugins.md §4.9); null: no such way (404) */
+        private readonly ?PluginAdopt $pluginAdopt = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -720,6 +728,26 @@ final class Standalone
             }
             return self::json($status, $reply);
         }
+        // A plugin's zip taken into the site (nocode-plugins.md §4.9): its parts, types and rules the site's own.
+        if ($target === '/api/plugin-files/adopt') {
+            if ($this->pluginAdopt === null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+            }
+            if ($method !== 'POST') {
+                return self::json(405, ['ok' => false, 'reason' => 'method']);
+            }
+            try {
+                [$status, $reply] = $this->pluginAdopt->handle($body, $headers);
+            } catch (\Throwable $e) {
+                error_log('wge: a plugin\'s zip taken into the site: ' . get_class($e) . ': ' . $e->getMessage());
+                return self::json(500, ['ok' => false, 'reason' => 'failed']);
+            }
+            // Taken in: the audit's line says what went in, by name (the review of #233).
+            if (isset($reply['went'])) {
+                $this->auditMore = ['plugin' => (string) ($reply['plugin']['id'] ?? ''), 'went' => $reply['went']];
+            }
+            return self::json($status, $reply);
+        }
         // A plugin as a zip (nocode-plugins.md §4.3, §4.4): the one taken out is sent as the file it is.
         if (preg_match('#^/api/plugin-files(?:/(export|check|import)|/(' . Plugins::ID . ')/delete)?$#D', $target, $m) === 1) {
             if ($this->pluginFiles === null) {
@@ -743,7 +771,10 @@ final class Standalone
             if ($this->security === null) {
                 return self::json(404, ['ok' => false, 'reason' => 'not-found']);
             }
-            if ($method === 'POST' && !$this->accounts->identityConfirmed((string) $token)) {
+            // (The look at the site's scripts is not weighty: its own harmless files, put and taken away.
+            // Only these two ways, by their whole address: a way added later under the same name is
+            // weighty unless added here on purpose.)
+            if ($method === 'POST' && !in_array($target, ['/api/security/site-probe', '/api/security/site-probe/done'], true) && !$this->accounts->identityConfirmed((string) $token)) {
                 return self::failed('reauth', 403);
             }
             [$status, $reply] = $this->security->handle($method, $target, $body, (string) $account['name']);
@@ -1339,7 +1370,9 @@ final class Standalone
         if ($this->auditFile === null) {
             return;
         }
-        $line = json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z', intdiv(($this->now)(), 1000)), 'actor' => $actor, 'path' => $path, 'status' => $status], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $more = $this->auditMore ?? [];
+        $this->auditMore = null;
+        $line = json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z', intdiv(($this->now)(), 1000)), 'actor' => $actor, 'path' => $path, 'status' => $status] + $more, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         file_put_contents($this->auditFile, $line . "\n", FILE_APPEND | LOCK_EX);
     }
 

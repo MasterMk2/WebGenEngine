@@ -437,6 +437,12 @@ $en = (string) file_get_contents($tmp . '/langs/en/contact.html');
 check($status === 200 && str_contains($en, 'action="https://cms.example.com/api/forms/contact-en/inquiry"') && str_contains($en, 'Name <span class="wge-field-required">Required</span>') && str_contains($en, 'Leave this empty'), 'an English page\'s form: its own address and English words');
 $lForms->writePages();
 check(str_contains((string) file_get_contents($tmp . '/langs/_wge/forms/en/sent.html'), '<html lang="en">') && str_contains((string) file_get_contents($tmp . '/langs/_wge/forms/en/sent.html'), 'href="../../../style.css"') && str_contains((string) file_get_contents($tmp . '/langs/_wge/forms/sent.html'), '<html lang="ja">'), 'the pages a form answers with, in each language');
+check(str_contains((string) file_get_contents($tmp . '/langs/_wge/forms/sent.html'), '<title>送信しました</title>'), 'without the site\'s name given: titled as before');
+// Given the site's name in each language (SiteAdmin gives Site::nameIn): after each page's title (rendering.md §5.2).
+$nForms = new Forms($lDb, $format, $plain, $tmp . '/langs-named', 'https://example.com/site/', $editor, [$editor], ['ja', 'en'], $now, nameIn: (new Site('合成の祭', $schema, ['ja', 'en'], [], ['en' => 'Synthetic Fest']))->nameIn(...));
+$nForms->writePages();
+$nRead = static fn (string $path): string => (string) @file_get_contents($tmp . '/langs-named/_wge/forms/' . $path);
+check(str_contains($nRead('sent.html'), '<title>送信しました – 合成の祭</title>') && str_contains($nRead('error-invalid.html'), '<title>送信できませんでした – 合成の祭</title>') && str_contains($nRead('en/sent.html'), '<title>Sent – Synthetic Fest</title>'), 'the pages a form answers with, titled with the site\'s name in their language');
 $lSa = new Standalone(new Accounts($lDb, $now, hashOptions: $cheap), $lApi, $lDb, $packages, $tmp . '/langs', [$editor], null, $now, forms: $lForms);
 $post = static fn (string $page) => $lSa->handle('POST', "/api/forms/{$page}/inquiry", http_build_query($good), ['host' => $host, 'content-type' => 'application/x-www-form-urlencoded', 'origin' => 'https://example.com']);
 check($post('contact-en')[1]['Location'] === 'https://example.com/site/_wge/forms/en/sent.html' && $post('contact')[1]['Location'] === 'https://example.com/site/_wge/forms/sent.html', 'the answer is in the page\'s language, under the site\'s address (a folder of its host)');
@@ -1097,8 +1103,15 @@ check(str_contains((string) ($got[0]['body'] ?? ''), 'https://cms.example.com/ed
 check($code === 0 && count($readCaught($cCaught)) === 1, 'the next run has nothing to tell');
 [$code, , $err] = $entry(['--cron'], ['WGE_MAIL_FROM' => 'not an address']);
 check($code === 1 && str_contains($err, 'mailFrom'), 'a sender\'s address that is not one is refused, naming the setting');
+// The page a form answers with, as the entry wrote it (the forms given the site's name, rendering.md
+// §5.2), put back as the version before 2026-12-12 wrote it: --rebuild writes it again with the name.
+$cSent = $cData . '/site/_wge/forms/sent.html';
+$cSentBefore = (string) @file_get_contents($cSent);
+file_put_contents($cSent, str_replace('<title>送信しました – 合成の祭</title>', '<title>送信しました</title>', $cSentBefore));
+$cSentOld = (string) file_get_contents($cSent);
 [$code] = $entry(['--rebuild'], ['WGE_MAIL_FROM' => 'info@example.org']);
 check($code === 0 && count($readCaught($cCaught)) === 1, 'another sender\'s address is taken (and --rebuild sends nothing)');
+check(str_contains($cSentBefore, '<title>送信しました – 合成の祭</title>') && str_contains($cSentOld, '<title>送信しました</title>') && file_get_contents($cSent) === $cSentBefore, 'standalone-entry.php writes the pages a form answers with titled with the site\'s name, and --rebuild writes one written before again');
 
 // ------------------------------------------------- part 11: the forms' rules (FormRules.php, docs/design/rules.md, nocode-plugins.md §5)
 

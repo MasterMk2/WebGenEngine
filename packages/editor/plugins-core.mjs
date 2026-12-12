@@ -112,15 +112,21 @@ const OPS = { equals: 'と等しい', contains: 'を含む', filled: 'が空で�
  * it ({text, state}). The form it is on, its conditions, and each action: the subject and the fields put in
  * (all of them when it names none), the data type and whose it is, and which field goes in which item.
  *
- * @param {{label: string, enabled?: boolean, on: {form: string}, if?: {all?: object[], any?: object[]}, do: object[]}} rule
+ * `listed`: the line of the list of plugins, where `off` is a rule an admin turned off on the rules' screen
+ * (said as that screen says the plugin's own: 「無効（プラグインで設定）」). Elsewhere (the check of an
+ * update) `off` is one that comes in off, said 「無効」.
+ *
+ * @param {{label: string, enabled?: boolean, off?: boolean, on: {form: string}, if?: {all?: object[], any?: object[]}, do: object[]}} rule
+ * @param {{listed?: boolean}} [options]
  * @returns {{text: string, value?: boolean, state?: 'on'|'off'}[]}
  */
-export function ruleLine(rule) {
+export function ruleLine(rule, { listed = false } = {}) {
   const w = (text) => ({ text });
   const v = (text) => ({ text: String(text ?? ''), value: true });
   const off = rule.enabled === false;
-  // In the check of an update, one an admin turned off, or that comes in off (`off`, the review of #216).
-  const state = off ? '無効（プラグインで設定）' : rule.off === true ? '無効' : '有効';
+  // In the check of an update, one an admin turned off, or that comes in off (`off`, the review of #216);
+  // in the list, one an admin turned off (A18's finding).
+  const state = off ? '無効（プラグインで設定）' : rule.off === true ? (listed ? ADMIN_OFF : '無効') : '有効';
   const out = [{ text: state, state: state === '有効' ? 'on' : 'off' }, w(' ルール「'), v(rule.label), w('」：フォーム「'), v(rule.on?.form), w('」が送信されたとき')];
   const rows = rule.if?.all ?? rule.if?.any ?? [];
   rows.forEach((c, i) => {
@@ -150,9 +156,17 @@ export function ruleLine(rule) {
 /** Segments as plain words (the tests, and what a screen reader of the whole line reads). */
 export const segmentsText = (segments) => (Array.isArray(segments) ? segments.map((s) => s.text).join('') : String(segments ?? ''));
 
-/** A plugin's rules, a line each (none without rules). */
-export function rulesLines(plugin) {
-  return (Array.isArray(plugin?.rules) ? plugin.rules : []).map(ruleLine);
+/** A plugin's rules, a line each (none without rules); `options` as ruleLine's. */
+export function rulesLines(plugin, options = {}) {
+  return (Array.isArray(plugin?.rules) ? plugin.rules : []).map((rule) => ruleLine(rule, options));
+}
+
+/** A rule an admin turned off on the rules' screen, as the list of plugins says it (A18's finding). */
+export const ADMIN_OFF = '無効（フォームのルールの画面で設定）';
+
+/** Where to turn back on what an admin turned off, under a plugin's rules in the list; null when none is. */
+export function rulesOffNote(plugin) {
+  return (Array.isArray(plugin?.rules) ? plugin.rules : []).some((r) => r?.off === true) ? '無効にしたルールは、「フォームのルール」の画面で有効に戻せます。' : null;
 }
 
 /**
@@ -279,6 +293,79 @@ export function checkLines(res) {
   if (hosts.length + others > 0) lines.push(`ほかのサイトの画像・埋め込み・リンクを含みます: ${[...hosts, ...(others > 0 ? [`ほか ${others} 件`] : [])].join('、')}`);
   if (Array.isArray(res?.ignored) && res.ignored.length > 0) lines.push(`plugin.json に書かれていないため読み込まないファイル: ${res.ignored.join('、')}`);
   return lines.filter((l) => l !== '');
+}
+
+// ------------------------------------------------------------ a zip imported into the site (nocode-plugins.md §4.9, v1's A5)
+
+const KIND_WORDS = { parts: '共通パーツ', types: 'データの種類', rules: 'ルール' };
+
+/**
+ * What importing a zip into the site does to each thing (POST /api/plugin-files/adopt's judgement), a
+ * line each, its label apart (what the zip wrote): what it makes or replaces, what it leaves (as it is,
+ * changed on the site since the export), what it may not, and the site's references it points at the
+ * types it brings. The way back of R1: no plugin is added.
+ */
+export function adoptLines(res) {
+  const w = (text) => ({ text });
+  const v = (text) => ({ text: String(text ?? ''), value: true });
+  const lines = [];
+  const what = (kind, item) => [w(`${KIND_WORDS[kind]}「`), v(item.label), w('」')];
+  const said = (kind, item) => {
+    switch (item.state) {
+      case 'new':
+        return kind === 'parts' ? [...what(kind, item), w('を下書きとして作成します（公開するまで、ページには置けません）。')]
+          : kind === 'types' ? [...what(kind, item), w('を追加します。')]
+            : [...what(kind, item), w('を無効のまま追加します。動かすときは、「フォームのルール」の画面で有効にしてください。')];
+      case 'change':
+        return kind === 'parts' ? [...what(kind, item), w('の下書きを、zip の内容に置き換えます（公開はしません。公開中のページは、公開するまで変わりません）。')]
+          : [...what(kind, item), w('を、zip の内容に置き換えます。')];
+      case 'same':
+        return [...what(kind, item), w('：エクスポートしたときから変わっていないため、何もしません。')];
+      case 'already':
+        return [...what(kind, item), w('：サイトの内容と同じため、何もしません。')];
+      case 'conflict':
+        // Rules are not exported: one of the same id is the site's own, whatever the zip says.
+        return [...what(kind, item), w(kind === 'rules' ? '：サイトに同じ id のルールがあるため、上書きしません。'
+          : res?.exported === true ? '：エクスポートしたあとにサイトで変更されているため、上書きしません。'
+            : '：サイトに同じ名前のものがあり、エクスポートしたときの記録が無いため、上書きしません。')];
+      default: {
+        const why = item.why === 'plugin' ? [w('：有効なプラグイン「'), v(item.plugin?.name), w('」が同じ名前を使っているため、インポートできません。')]
+          : item.why === 'deleted' ? [w('：ゴミ箱にあるため、インポートできません。ゴミ箱から復元してから、もう一度選択してください。')]
+            : item.why === 'no-forms' ? [w('：このサイトはフォームを受け付けていないため、インポートできません。')]
+              : item.why === 'too-many' ? [w('：ルールは 20 個までのため、インポートできません。')]
+                : [w('：このサイトでは共通パーツを作成できないため、インポートできません。')];
+        return [...what(kind, item), ...why];
+      }
+    }
+  };
+  for (const kind of ['parts', 'types', 'rules']) {
+    for (const item of Array.isArray(res?.[kind]) ? res[kind] : []) lines.push(said(kind, item));
+  }
+  for (const r of Array.isArray(res?.refs) ? res.refs : []) {
+    lines.push([w('データの種類「'), v(r.typeLabel), w('」の項目「'), v(r.field), w('」の参照先を、インポートするデータの種類（このサイトのもの）にします。')]);
+  }
+  if (lines.length === 0) lines.push('インポートするものはありません。');
+  return lines;
+}
+
+/** Whether a judgement writes anything (else the button that imports is not offered). */
+export const adoptWrites = (res) => ['parts', 'types', 'rules'].some((k) => (Array.isArray(res?.[k]) ? res[k] : []).some((i) => i.state === 'new' || i.state === 'change'));
+
+/**
+ * What importing into the site did (the answer's "taken"): a sentence, each thing that did not go in
+ * said with why (another's change meanwhile, a refusal of the screen's own check).
+ */
+export function adoptedText(res) {
+  const t = res?.taken ?? {};
+  const failed = [];
+  if (t.types && t.types.ok !== true) failed.push(`データの種類（${t.types.status === 409 ? 'ほかの画面で変更されたため' : t.types.message ?? '保存できなかったため'}）`);
+  if (t.rules && t.rules.ok !== true) failed.push(`ルール（${t.rules.status === 409 ? 'ほかの画面で変更されたため' : t.rules.message ?? '保存できなかったため'}）`);
+  for (const [name, p] of Object.entries(t.parts ?? {})) {
+    if (p?.ok !== true) failed.push(`共通パーツ「${name}」（${p?.status === 409 ? 'ほかの画面で変更されたため' : p?.message ?? '保存できなかったため'}）`);
+  }
+  const parts = Object.values(t.parts ?? {}).some((p) => p?.ok === true);
+  const done = `サイトにインポートしました。${parts ? '共通パーツは下書きです。「ページ一覧」の「共通パーツ」から確認して公開してください。' : ''}`;
+  return failed.length === 0 ? done : `${done}次のものはインポートしませんでした：${failed.join('、')}。もう一度選択してやり直してください。`;
 }
 
 /** Why a zip was not checked or added, in words; null when the reason is not one of these (said as the server says it). */

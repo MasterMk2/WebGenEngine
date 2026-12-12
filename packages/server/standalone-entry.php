@@ -179,6 +179,7 @@ require __DIR__ . '/Zip.php';
 require __DIR__ . '/SiteSource.php';
 // A plugin as a zip, taken out and added from the screen (nocode-plugins.md §4.3, §4.4).
 require __DIR__ . '/PluginFiles.php';
+require __DIR__ . '/PluginAdopt.php';
 // Taking a WordPress export in (wp-import.md), with ACF's values (wp-plugin-data.md §9.11).
 require __DIR__ . '/Wxr.php';
 require __DIR__ . '/WpContent.php';
@@ -205,6 +206,7 @@ use WebGenEngine\Server\MysqlOutage;
 use WebGenEngine\Server\Notices;
 use WebGenEngine\Server\Outbox;
 use WebGenEngine\Server\Passkeys;
+use WebGenEngine\Server\PluginAdopt;
 use WebGenEngine\Server\PluginFiles;
 use WebGenEngine\Server\Redirects;
 use WebGenEngine\Server\Rewrites;
@@ -784,6 +786,10 @@ if ($cli) {
 // The people's own e-mail notices (mail.md §12), for Standalone and for the passkeys added, sent once
 // the answer is out (§22).
 $people = new Notices($db, $opened['mail'], $opened['mailName'] ?: Standalone::hostOf($origins[0]), $origins[0] . $base, $timeZone, outbox: $outbox);
+// The site's settings, theme and data types from the admins' screen (site-settings.md); a plugin's zip
+// taken into the site writes its types through the same (nocode-plugins.md §4.9).
+$siteAdmin = new SiteAdmin($data, $operator, $open, $db, $packages . '/source', scriptsAllowed: $viewerScripts);
+$pluginFiles = $plugins === null ? null : new PluginFiles($api, $plugins, $format, $site, $timeZone, forms: $forms === null ? null : $forms->publishedForms(...));
 $standalone = new Standalone(
     $accounts,
     $api,
@@ -811,7 +817,7 @@ $standalone = new Standalone(
     secondFactorResetFile: $data . '/reset-second-factor.txt',
     // The site's settings, theme and data types from the admins' screen (site-settings.md).
     // Google Analytics and Google Tag Manager only where plugins' scripts may run (analytics.md, tag-manager.md).
-    siteAdmin: new SiteAdmin($data, $operator, $open, $db, $packages . '/source', scriptsAllowed: $viewerScripts),
+    siteAdmin: $siteAdmin,
     // The same plugins as Api's: WGE's own are told by the bytes read once, here (plugins.md §9).
     plugins: $plugins,
     // Taking a WordPress export in, admins only (wp-import.md §6).
@@ -832,7 +838,10 @@ $standalone = new Standalone(
     // A plugin as a zip: the site's parts and types taken out, and one without scripts added from the
     // screen in the data folder's plugins-added/, admins only (nocode-plugins.md §4.3, §4.4). Its rules are
     // checked against the forms the site publishes before it is added (§5.9).
-    pluginFiles: $plugins === null ? null : new PluginFiles($api, $plugins, $format, $site, $timeZone, forms: $forms === null ? null : $forms->publishedForms(...)),
+    pluginFiles: $pluginFiles,
+    // A plugin's zip taken into the site: its parts as drafts, its types into types.json, its rules
+    // (turned off) into rules.json, each by its own screen's way, admins only (nocode-plugins.md §4.9).
+    pluginAdopt: $pluginFiles === null ? null : new PluginAdopt($pluginFiles, $api, $plugins, $siteAdmin, $opened['rules'], $forms === null ? null : $forms->publishedForms(...)),
 );
 // Changing them writes every published page again: let it finish however long it takes, and if the
 // browser goes meanwhile (as an edition's are, editions.md §6). A rental server may have turned
