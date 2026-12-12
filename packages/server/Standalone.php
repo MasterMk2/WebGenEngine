@@ -74,6 +74,10 @@ final class Standalone
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:publish|undo-publish|delete|restore)$#D', 'publish'],
         // A part's: the pages its publishing would change, asked before it is published (nocode-plugins.md §2.6).
         ['GET', '#^/api/pages/' . self::PAGE . '/impact$#D', 'publish'],
+        // Raw HTML of admins (rendering.md §7.23): which contents go out as written, seen by all who write
+        // (the editor says so on the box); trusting one, or taking it back, by admins only.
+        ['GET', '#^/api/pages/' . self::PAGE . '/raw-html$#D', 'edit'],
+        ['POST', '#^/api/pages/' . self::PAGE . '/raw-html$#D', 'admin'],
         // A blog's categories and tags (taxonomy.md §2.7): seen by all who write and put on a post as its
         // title is; made, changed and deleted by those who publish (a change writes the published posts).
         ['GET', '#^/api/terms$#D', 'edit'],
@@ -741,7 +745,10 @@ final class Standalone
             // it is advised: the screens show a link to it (standalone.md §10.3).
             $external = $this->externalOf($account);
             $suggest = $external === [] && !$this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']);
-            return self::json($status, $reply + ($status === 200 ? ['account' => $account + $external + ($suggest ? ['secondFactor' => 'suggested'] : [])] : []));
+            // Where the server has WebGenEngine's own updates (a rental server's kit), the admins are
+            // told so: their page asks for them only then (updates.md §9; no 404 elsewhere).
+            $updates = $this->updates !== null && ($account['role'] ?? null) === 'admin' ? ['updates' => true] : [];
+            return self::json($status, $reply + ($status === 200 ? ['account' => $account + $external + ($suggest ? ['secondFactor' => 'suggested'] : [])] + $updates : []));
         }
         if ($target === '/api/login') {
             return $this->login($body, $token, $headers);

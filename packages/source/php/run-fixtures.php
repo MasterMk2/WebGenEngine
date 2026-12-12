@@ -275,8 +275,9 @@ function runRenderCase(SourceFormat $fmt, array $schema, array $defaultTheme, st
                 }
                 $n->props[$u['name']] = $u['value'];
             }
-            // `trustRaw` marks a case rendered for an author who may publish raw HTML.
-            $trustRaw = ($c['trustRaw'] ?? false) === true;
+            // `trustRaw` marks a case rendered for an author who may publish raw HTML: true (every Html), or
+            // the contents an admin trusted for the page (rendering.md §7.23).
+            $trustRaw = is_array($c['trustRaw'] ?? null) ? $c['trustRaw'] : ($c['trustRaw'] ?? false) === true;
             // "formAction" is where the server says a form sends: the address before the form's name.
             if (is_string($c['formAction'] ?? null)) {
                 $prefix = $c['formAction'];
@@ -724,6 +725,17 @@ if ($got === $want) {
 } else {
     $failed++;
     echo "FAIL templates (the blog's boxes filled by the server)\n      actual:   " . json_encode($got, JSON_UNESCAPED_UNICODE) . "\n      expected: " . json_encode($want, JSON_UNESCAPED_UNICODE) . "\n";
+}
+
+// Whether raw HTML ends closed (rendering.md §7.23.3): the same answer as sanitize-html.mjs's rawHtmlProblem.
+foreach (json_decode((string) file_get_contents($root . '/fixtures/render/raw-html.json'), true, 512, JSON_THROW_ON_ERROR)['cases'] as $c) {
+    $got = \WebGenEngine\Source\HtmlSanitizer::rawProblem($c['html']);
+    if ($got === $c['problem']) {
+        $passed++;
+    } else {
+        $failed++;
+        echo 'FAIL render/raw-html.json :: ' . json_encode($c['html'], JSON_UNESCAPED_UNICODE) . "\n      actual:   " . json_encode($got) . "\n      expected: " . json_encode($c['problem']) . "\n";
+    }
 }
 
 // -------------------------------------------------------------- displays (display-templates.md)

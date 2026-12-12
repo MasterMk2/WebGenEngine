@@ -38,8 +38,9 @@ thisYear = new Date(panel.first.now).getFullYear();
 $('cron').hidden = false;
 $('backups').hidden = false;
 await listBackups();
-// WebGenEngine's own updates (updates.md §9): where the server has them.
-await updatesPanel($('updates'));
+// WebGenEngine's own updates (updates.md §9): only where the server has them, as the ping says
+// (elsewhere the section stays hidden, and nothing is asked: no 404 in the console).
+if (ping.updates === true) await updatesPanel($('updates'));
 
 async function listBackups() {
   const res = await call('/backups');
