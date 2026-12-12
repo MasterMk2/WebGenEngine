@@ -7,7 +7,9 @@
 // public, noindex or private (a live one private is stopped), what changing it does, the front's way
 // in to show a private one to members, and what is left where one was served.
 
-import { STATE_WORDS } from './edition-core.mjs';
+import { FOLDER, STATE_WORDS, editable } from './edition-core.mjs';
+
+export { editable };
 
 const ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const MAX_LABEL = 60;
@@ -54,12 +56,25 @@ export function readEditions(data) {
     visibility: VISIBILITIES.includes(e.visibility) ? e.visibility : OWN_VISIBILITY[e.state],
     leftPublic: Number.isInteger(e.leftPublic) && e.leftPublic > 0 ? e.leftPublic : 0,
     foreign: Number.isInteger(e.foreign) && e.foreign > 0 ? e.foreign : 0,
+    // Kept in its own folder (editions.md §14.2): said only then, so the list is as before without.
+    ...(typeof e.folder === 'string' && FOLDER.test(e.folder) ? { folder: e.folder } : {}),
   }));
 }
+
+/** Where an edition kept in its own folder is seen: its address, else the folder in the site. */
+const folderPlace = (e) => (e.url ?? `サイトの ${e.folder}/`);
 
 /** A line under an edition's name: its state in words, and where a past one is kept. */
 export function stateLine(edition) {
   const v = edition.visibility ?? OWN_VISIBILITY[edition.state];
+  // In its own folder (§14.12): where it is seen, and a past one there may be edited.
+  if (edition.folder && edition.state !== 'preparing') {
+    if (edition.state === 'past') {
+      return v === 'private' ? `${STATE_WORDS.past}（非公開。サイトの ${edition.folder}/ には表示していません。編集できます）` : `${STATE_WORDS.past}（${folderPlace(edition)} に公開しています。編集できます）`;
+    }
+    if (v === 'private') return `${STATE_WORDS.live}（公開を停止しています。サイトの ${edition.folder}/ には表示していません）`;
+    return `${STATE_WORDS.live}（${folderPlace(edition)} に公開しています${v === 'noindex' ? '。検索エンジンには表示されません' : ''}）`;
+  }
   if (edition.state === 'past' && edition.archivePath) {
     return v === 'private' ? `${STATE_WORDS.past}（非公開。サイトの ${edition.archivePath}/ には表示していません）` : `${STATE_WORDS.past}（サイトの ${edition.archivePath}/ に残しています）`;
   }
@@ -185,12 +200,117 @@ export function readList(data) {
   if (editions === null) return null;
   const l = data.lastSwitch;
   const lastSwitch = l !== null && typeof l === 'object' && Number.isInteger(l.n) && typeof l.from === 'string' && typeof l.to === 'string'
-    ? { n: l.n, from: l.from, to: l.to, archivePath: typeof l.archivePath === 'string' ? l.archivePath : '', at: Number.isInteger(l.at) ? l.at : null, undone: l.undone === true, undoneAt: Number.isInteger(l.undoneAt) ? l.undoneAt : null }
+    ? {
+      n: l.n, from: l.from, to: l.to, archivePath: typeof l.archivePath === 'string' ? l.archivePath : '', at: Number.isInteger(l.at) ? l.at : null, undone: l.undone === true, undoneAt: Number.isInteger(l.undoneAt) ? l.undoneAt : null,
+      // What it was (§14.14): a move to folders or a switch between folders, said only then (none: a switch at the root).
+      ...(typeof l.kind === 'string' ? { kind: l.kind, folder: typeof l.folder === 'string' && FOLDER.test(l.folder) ? l.folder : null } : {}),
+    }
     : null;
   // The front's way in to view a private one (§8.6), or why there is none.
   const viewLink = typeof data.viewLink === 'string' && /^https?:\/\/[^\s"<>{}]*\{id\}[^\s"<>{}]*$/.test(data.viewLink) ? data.viewLink : null;
   const viewOff = ['origin-missing', 'link-missing', 'same-host'].includes(data.viewOff) ? data.viewOff : null;
-  return { editions, switching: data.switching === true, lastSwitch, viewLink, viewOff };
+  return { editions, switching: data.switching === true, lastSwitch, viewLink, viewOff, top: readTop(data.top) };
+}
+
+/**
+ * The page at the site's top (editions.md §14.6) as the list says it: where it sends (id, and that
+ * edition's address), whether it says the site is stopped, and whether it is as it was put ("ok"),
+ * changed by hand ("changed") or not there ("missing"). Null where there is none (the root's way).
+ */
+export function readTop(t) {
+  if (t === null || typeof t !== 'object' || typeof t.id !== 'string' || !ID.test(t.id)) return null;
+  return {
+    id: t.id,
+    url: typeof t.url === 'string' && /^https?:\/\//.test(t.url) ? t.url : null,
+    kind: t.kind === 'stopped' || t.stopped === true ? 'stopped' : 'redirect',
+    state: ['ok', 'changed', 'missing'].includes(t.state) ? t.state : 'ok',
+  };
+}
+
+// ------------------------------------------------------------ editions in folders (§14)
+
+/** Whether the live one is kept in its own folder (the site's top sends on to one). */
+export const inFolders = (list) => list.editions.some((e) => e.state === 'live' && e.folder);
+
+/** The folders another edition has, and the past ones' first folders at the root: not for $id (§14.2). */
+export function foldersTaken(editions, id) {
+  const out = new Set();
+  for (const e of editions) {
+    if (e.id === id) continue;
+    if (e.folder) out.add(e.folder);
+    if (e.state === 'past' && e.archivePath) out.add(e.archivePath.split('/')[0]);
+  }
+  return [...out];
+}
+
+/** What is wrong with an edition's folder (null: nothing), as the server checks its form; $taken: foldersTaken. */
+export function folderProblem(name, taken = []) {
+  if (name === '') return 'フォルダ名を入力してください（例: 2026）。';
+  if (!FOLDER.test(name) || name.startsWith('xn--') || name === 'media' || name === 'blog') {
+    return '英小文字・数字・ハイフンの名前を 1 つにしてください（例: 2026。先頭と末尾にハイフンは使えません）。media・blog と、xn-- で始まる名前は使えません。';
+  }
+  if (taken.includes(name)) return `${name}/ はほかのエディションが使っています。別の名前にしてください。`;
+  return null;
+}
+
+/** The site's top's address, from where it sends: the target's address without its folder (null when it cannot be told). */
+export function topRootUrl(top, editions) {
+  const folder = editions.find((e) => e.id === top?.id)?.folder;
+  if (!top?.url || !folder || !top.url.endsWith(`/${folder}/`)) return null;
+  return top.url.slice(0, -folder.length - 1);
+}
+
+/**
+ * The line of the site's top above the list (§14.12): where it sends, or why it may not (changed by
+ * hand, not there, the site stopped). {text, tone, canChange}: tone "warn" when the server's
+ * administrator should look; canChange whether "転送先を変更" is offered.
+ */
+export function topLine(top, editions) {
+  const target = editions.find((e) => e.id === top.id) ?? null;
+  const root = topRootUrl(top, editions);
+  const where = `サイトのトップ${root ? `（${root}）` : ''}`;
+  const name = target === null ? `「${top.id}」` : `「${target.label}」${target.folder ? `（${target.folder}/）` : ''}`;
+  if (top.state === 'changed') {
+    return { text: `${where}の index.html が、WebGenEngine 以外で書き換えられています。転送先は${name}として記録していますが、WebGenEngine は書き換えられたファイルを上書きしないため、転送先を変更できません。サーバー管理者に確認を依頼してください。`, tone: 'warn', canChange: false };
+  }
+  if (top.state === 'missing') {
+    return { text: `${where}の index.html がありません（削除された可能性があります）。「転送先を変更」で転送のページを置き直せます。削除した理由をサーバー管理者に確認してください。`, tone: 'warn', canChange: true };
+  }
+  if (top.kind === 'stopped') {
+    return { text: `${where}は、転送先の${name}が非公開のため、「公開を停止しています」のページを表示しています。公開範囲を戻すか、転送先を変更すると転送に戻ります。`, tone: 'warn', canChange: true };
+  }
+  return { text: `${where}は、${name}へ転送しています。`, tone: 'ok', canChange: true };
+}
+
+/** The editions the site's top may send to (§14.6): those kept in their own folder, not private. */
+export function topTargets(editions) {
+  return editions.filter((e) => e.folder && e.visibility !== 'private');
+}
+
+/** A change of where the top sends whose answer did not come: done when the list says it sends to $id. */
+export function topOutcome(after, id) {
+  if (after === null) return null;
+  if (after.top !== null && after.top.id === id && after.top.kind === 'redirect' && after.top.state === 'ok') return 'done';
+  return after.switching ? 'running' : 'not-done';
+}
+
+/** The move to folders whose answer did not come: done when the live one is in folder $folder. */
+export function foldersOutcome(after, folder) {
+  if (after === null) return null;
+  if (after.editions.some((e) => e.state === 'live' && e.folder === folder)) return 'done';
+  return after.switching ? 'running' : 'not-done';
+}
+
+/**
+ * A refusal of the ways added for folders (POST /api/editions/folders and …/top). Asked only by those
+ * a front lets manage the site (their settings answered): a 403 there is the front not passing the
+ * way yet (workflow.md §5), said apart.
+ */
+export function relayRefusal(res, fallback) {
+  if (res?.reason === 'forbidden') return 'この操作はポータルがまだ中継していません。ポータルの管理者に、エディションの「フォルダに移す」と「転送先を変更」を使えるようにする設定を依頼してください。';
+  if (res?.reason === 'confirm-needed') return '確認のために入力した表示名が違います。公開中のエディションの表示名をそのまま入力してください（何も変更していません）。';
+  if (res?.reason === 'retire-path') return problemWords({ reason: 'retire-path', path: res.path, message: typeof res.message === 'string' && res.message !== '' ? res.message : undefined }, 'folders');
+  return manageRefusal(res, fallback);
 }
 
 // What the list read again says of a change whose answer did not come: "done", "running" (the
@@ -258,6 +378,19 @@ const REFUSED = {
   unauthenticated: 'ログインの期限が切れました。ログインし直してから、もう一度試してください。',
   blocked: 'この操作がサーバーまで届きませんでした。サーバー管理者に連絡してください。',
   'no-answer': 'サーバーから応答がありませんでした。',
+  // Editions in folders (§14).
+  'already-folders': '公開中のエディションは、すでにフォルダにあります。一覧を再読み込みしてください。',
+  'folder-private': '公開中のエディションは公開を停止しています。フォルダに移す前に、公開範囲を「公開」か「検索エンジンに表示しない」に変更してください。',
+  'folder-name': 'フォルダ名は、英小文字・数字・ハイフンの名前を 1 つにしてください（例: 2026）。',
+  'folder-taken': 'そのフォルダ名は、サイト内ですでに使われています。別の名前にしてください。',
+  'folder-needed': '公開するフォルダ名を入力してください。',
+  'folder-switch': '公開中のエディションの場所（サイトのトップかフォルダか）が変わりました。画面を再読み込みしてから、もう一度試してください。',
+  'top-occupied': 'サイトのトップの index.html は WebGenEngine 以外で置かれたファイルのため、上書きしません。サーバー管理者にファイルの削除か移動を依頼してください。',
+  'top-changed': 'サイトのトップの転送のページ（index.html）が、WebGenEngine 以外で書き換えられています。WebGenEngine は上書きしないため、サーバー管理者に確認を依頼してください。',
+  'top-target': '転送先にできるのは、フォルダにある、公開範囲が非公開でないエディションだけです。一覧を再読み込みしてください。',
+  'not-folders': 'サイトのトップの転送先を選べるのは、公開中のエディションをフォルダに移したあとだけです。一覧を再読み込みしてください。',
+  'switch-unknown': 'この操作は、今のサーバーの WebGenEngine では取り消せません。サーバー管理者に連絡してください。',
+  'edition-private': '非公開のエディションが含まれるため、取り消せません。公開範囲を「公開」か「検索エンジンに表示しない」に変更してから、もう一度試してください。',
 };
 
 /** A refusal of a managing way in the screen's words; the server's detail where the words name only the kind of problem. */
@@ -544,6 +677,9 @@ export function readProblems(v) {
     path: typeof p.path === 'string' ? p.path : undefined,
     id: typeof p.id === 'string' ? p.id : undefined,
     ids: Array.isArray(p.ids) ? strings(p.ids) : undefined,
+    // What has the folder asked for (folder-taken, §14.2): another edition, the root, a page put there,
+    // a page of an edition written again whose place begins with it.
+    ...(['edition', 'root', 'stub', 'page'].includes(p.by) ? { by: p.by } : {}),
   })) : [];
 }
 
@@ -561,9 +697,20 @@ export function readPreview(data) {
   const archive = o.archive !== null && typeof o.archive === 'object' && typeof o.archive.path === 'string'
     ? { path: o.archive.path, url: typeof o.archive.url === 'string' && /^https?:\/\//.test(o.archive.url) ? o.archive.url : null }
     : null;
+  // A switch between folders (§14.7): no files of the root nor folder for the past one, only the
+  // prepared posts to choose, the new one's folder and where the site's top sends.
+  const between = o.kind === 'folder-switch';
+  const named2 = (v) => (v !== null && typeof v === 'object' && typeof v.id === 'string' ? { id: v.id, url: typeof v.url === 'string' && /^https?:\/\//.test(v.url) ? v.url : null } : null);
+  const folderSwitch = between ? {
+    kind: 'folder-switch',
+    folder: o.folder !== null && typeof o.folder === 'object' && typeof o.folder.name === 'string' ? { name: o.folder.name, url: typeof o.folder.url === 'string' && /^https?:\/\//.test(o.folder.url) ? o.folder.url : null } : null,
+    top: { now: named2(o.top?.now), after: named2(o.top?.after) },
+    notes: strings(o.notes),
+  } : {};
   return {
+    ...folderSwitch,
     ready: o.ready === true,
-    opened: Array.isArray(o.outside),
+    opened: Array.isArray(o.outside) || (between && o.posts !== null && typeof o.posts === 'object'),
     from: named(o.from),
     to: named(o.to),
     archive,
@@ -623,11 +770,175 @@ export function switchBody({ archivePath, files = {}, posts = {} }) {
   return { archivePath: archivePath.trim(), copy: sorted(files, 'copy'), retire: sorted(files, 'retire'), keepPosts: sorted(posts, 'keep'), dropPosts: sorted(posts, 'drop') };
 }
 
-/** A problem of the look (or of taking a switch back), in the screen's words: what is wrong, and what to do. */
-export function problemWords(p) {
+const chosenOf = (o, v) => Object.entries(o).filter(([, w]) => w === v).map(([k]) => k).sort();
+
+/**
+ * The body of the look and of the switch while the live one is in its folder (§14.7): the new one's
+ * folder and the prepared posts kept or dropped, nothing else (the root's way's keys are refused).
+ */
+export function folderSwitchBody({ folder, posts = {} }) {
+  return { folder: folder.trim(), keepPosts: chosenOf(posts, 'keep'), dropPosts: chosenOf(posts, 'drop') };
+}
+
+/**
+ * The body of the move to folders (POST /api/editions/folders, §14.4): the folder, what to copy and to
+ * take off the root, and for the move itself (not its look) the live one's name tag typed.
+ */
+export function foldersBody({ folder, files = {} }, confirm = null) {
+  const body = { folder: folder.trim(), copy: chosenOf(files, 'copy'), retire: chosenOf(files, 'retire') };
+  return confirm === null ? { ...body, dryRun: true } : { ...body, confirm };
+}
+
+/**
+ * The look before the move to folders (its dryRun, or its 409 not-ready) as the screen reads it; null
+ * for a refusal. Where the live one may not be moved at all (already in folders, stopped, not opened),
+ * the answer has its problems alone ("opened" false).
+ */
+export function readFoldersLook(data) {
+  if (data?.ok === false && data.reason !== 'not-ready') return null;
+  if (data === null || typeof data !== 'object' || !('ready' in data)) return null;
+  const o = data;
+  const url = (v) => (typeof v === 'string' && /^https?:\/\//.test(v) ? v : null);
+  const stubs = o.stubs !== null && typeof o.stubs === 'object' ? o.stubs : {};
+  return {
+    ready: o.ready === true,
+    opened: Array.isArray(o.outside),
+    edition: named(o.edition),
+    problems: readProblems(o.problems),
+    folder: o.folder !== null && typeof o.folder === 'object' && typeof o.folder.name === 'string' ? { name: o.folder.name, url: url(o.folder.url) } : null,
+    top: o.top !== null && typeof o.top === 'object' ? { url: url(o.top.url), target: typeof o.top.target === 'string' ? o.top.target : null } : null,
+    stubs: {
+      count: count(stubs.count),
+      sample: (Array.isArray(stubs.sample) ? stubs.sample : []).filter((s) => s && typeof s.path === 'string' && typeof s.to === 'string').slice(0, 20).map((s) => ({ path: s.path, to: s.to })),
+    },
+    outside: Array.isArray(o.outside) ? o.outside.filter((x) => x && typeof x.path === 'string').map((x) => ({ path: x.path, exists: x.exists !== false, pages: strings(x.pages) })) : [],
+    rootOther: Array.isArray(o.rootOther) ? o.rootOther.filter((x) => x && typeof x.path === 'string').map((x) => ({ path: x.path, kind: x.kind === 'dir' ? 'dir' : 'file', referenced: x.referenced === true })) : [],
+    rootOtherTruncated: o.rootOtherTruncated === true,
+    copy: strings(o.copy),
+    retire: strings(o.retire),
+    // The server's notes (the sitemap and the feed gone from the top, the pages put fixed to the folder).
+    notes: strings(o.notes),
+  };
+}
+
+/** What the move to folders did (its answer), in a line and the lines under it; $label: the live one's name tag. */
+export function foldersDone(res, label) {
+  const folder = typeof res?.folder?.name === 'string' ? res.folder.name : '';
+  const at = typeof res?.folder?.url === 'string' && /^https?:\/\//.test(res.folder.url) ? `（${res.folder.url}）` : '';
+  const stubs = count(res?.stubs?.count);
+  return {
+    words: `「${label}」をフォルダ ${folder}/${at} に移しました。サイトのトップは ${folder}/ へ転送しています。`,
+    details: [
+      strings(res?.copied).length > 0 && `フォルダへコピーしたもの: ${strings(res.copied).join('、')}`,
+      strings(res?.retired).length > 0 && `フォルダへ移動したもの: ${strings(res.retired).join('、')}（この操作を取り消すと元の場所に戻ります）`,
+      stubs > 0 && `サイトのトップの、無くなったページの場所に、${folder}/ の同じページへの案内ページを ${stubs} 件置きました。`,
+      `Search Console に送ったサイトマップは、${folder}/sitemap.xml に送り直してください。`,
+    ].filter(Boolean),
+  };
+}
+
+/**
+ * The last switch in words (§14.14), by what it was: the line under "直前の…", the section's heading,
+ * the button that opens taking it back, what the panel says it does, and what it says when done.
+ */
+export function lastSwitchWords(l, labelOf) {
+  const at = l.at === null ? '' : `${timeText(l.at)} に`;
+  const from = labelOf(l.from);
+  const to = labelOf(l.to);
+  if (l.kind === 'folders') {
+    const folder = l.folder ?? l.archivePath;
+    return {
+      title: '直前のフォルダへの移動',
+      line: `${at}「${from}」をフォルダ ${folder}/ に移し、サイトのトップを転送に変えました。`,
+      button: 'フォルダへの移動を取り消す',
+      panelTitle: 'フォルダへの移動の取り消し',
+      intro: `取り消すと、「${from}」はサイトのトップに戻ります。サイトのトップの転送のページと案内ページを削除し、${folder}/ からは、この操作で作成したファイルを削除します。`,
+      done: `フォルダへの移動を取り消しました。「${from}」はサイトのトップに戻りました。`,
+      failed: (recovered) => (recovered
+        ? `取り消しに失敗しました。途中までの変更は元に戻したため、「${from}」はフォルダ ${folder}/ のままです。サーバー管理者に連絡してください。`
+        : '取り消しに失敗し、元の状態に戻しきれていません。すぐにサーバー管理者に連絡してください。'),
+    };
+  }
+  const base = {
+    title: '直前の切り替え',
+    button: 'この切り替えを取り消す',
+    panelTitle: '切り替えの取り消し',
+    done: `公開の切り替えを取り消しました。公開中は「${from}」に戻り、「${to}」は準備中に戻りました。`,
+    failed: (recovered) => (recovered
+      ? `取り消しに失敗しました。途中までの変更は切り替え後の状態に戻したため、公開中は「${to}」のままです。サーバー管理者に連絡してください。`
+      : '取り消しに失敗し、元の状態に戻しきれていません。すぐにサーバー管理者に連絡してください。'),
+  };
+  if (l.kind === 'folder-switch') {
+    const folder = l.folder ?? '';
+    return {
+      ...base,
+      line: `${at}「${from}」から「${to}」へ公開を切り替えました。「${to}」はフォルダ ${folder}/ に、「${from}」は過去のエディションとして ${l.archivePath}/ にあります。`,
+      intro: `取り消すと、公開中のサイトが「${from}」に戻り、「${to}」は準備中に戻ります。${folder}/ のページを削除し、準備中に戻します。${l.archivePath}/ には触りません。`,
+    };
+  }
+  return {
+    ...base,
+    line: `${at}「${from}」から「${to}」へ公開を切り替えました。「${from}」は過去のエディションとして、サイト内の ${l.archivePath}/ にあります。`,
+    intro: `取り消すと、公開中のサイトが「${from}」に戻り、「${to}」は準備中に戻ります。過去のフォルダ ${l.archivePath}/ からは、切り替えで作成したファイルを削除します。`,
+  };
+}
+
+/**
+ * What taking it back will do, in lines for its panel (from its look); $kind: lastSwitch.kind.
+ * $topToNew: whether the site's top sends to the one made live now (only then does the undo of a
+ * switch between folders send it back, §14.14).
+ */
+export function undoLines(u, kind, from, to, topToNew = true) {
+  if (kind === 'folders') {
+    return [
+      u.stubs > 0 && `サイトのトップに置いた案内ページ ${u.stubs} 件を削除します。`,
+      u.retired.length > 0 && `フォルダへ移動したもの ${u.retired.length} 件（${u.retired.slice(0, 3).join('、')}${u.retired.length > 3 ? ' ほか' : ''}）を元の場所に戻します。`,
+      'Search Console のサイトマップをフォルダのものに送り直していた場合は、サイトのトップの sitemap.xml に戻してください。',
+    ].filter(Boolean);
+  }
+  if (kind === 'folder-switch') {
+    return [
+      'ブログの記事は移しません（各エディションのブログはそれぞれのフォルダにあります）。',
+      u.stay > 0 && `準備中のエディションから残した記事 ${u.stay} 件は、「${to}」に残ります。`,
+      topToNew ? 'サイトのトップの転送先は、切り替える前のエディションに戻します。' : `サイトのトップの転送先は変わりません（今は「${to}」以外へ転送しているため）。`,
+    ].filter(Boolean);
+  }
+  return [
+    `ブログの記事 ${u.back} 件を「${from}」へ戻します（切り替え後に書いた記事も含みます）。`,
+    u.stay > 0 && `準備中のエディションから残した記事 ${u.stay} 件は、「${to}」に残ります。`,
+    u.stubs > 0 && `切り替えで置いた案内ページ ${u.stubs} 件を削除し、それ以前の案内ページを元に戻します。`,
+    u.retired.length > 0 && `切り替えで過去のフォルダへ移動したもの ${u.retired.length} 件（${u.retired.slice(0, 3).join('、')}${u.retired.length > 3 ? ' ほか' : ''}）を元の場所に戻します。`,
+  ].filter(Boolean);
+}
+
+/**
+ * A problem of the look (or of taking a switch back), in the screen's words: what is wrong, and what
+ * to do. $kind: what is taken back (lastSwitch.kind, §14.14), where its words differ.
+ */
+export function problemWords(p, kind = null) {
   const path = p.path ? `「${p.path}」` : '';
   const id = p.id ? `「${p.id}」` : '';
+  if (kind === 'folder-switch' && p.reason === 'path-occupied') return `準備中に戻す場所（確認用サイト）に、WebGenEngine 以外で置かれたファイル${path}があります。サーバー管理者にファイルの削除か移動を依頼してください。`;
+  if (kind === 'folder-switch' && p.reason === 'path-reserved') return `新しく公開するページ${path}の場所が、ほかのエディションのフォルダと重なります。そのページのアドレスを変更してください。`;
+  // The move to folders (§14.4): what is chosen goes to its own folder, not a past one's.
+  if (kind === 'folders' && p.reason === 'copy-path') return `${path}はフォルダへコピーできません。${p.message ?? ''}`;
+  if (kind === 'folders' && p.reason === 'retire-path') return `${path}はフォルダへ移動できません。${p.message ?? ''}`;
+  if (kind === 'folders' && p.reason === 'not-a-site') return 'フォルダに移せるのは、サイト名が設定されたサイトだけです。';
+  if (kind === 'folders' && p.reason === 'retired-missing') return `フォルダへ移動したファイル${path}の控えがサーバーに無いため、元に戻せません。サーバー管理者に連絡してください。`;
   switch (p.reason) {
+    // Editions in folders (§14.4, §14.7).
+    case 'already-folders': return REFUSED['already-folders'];
+    case 'folder-private': return REFUSED['folder-private'];
+    case 'folder-name': return 'フォルダ名は、英小文字・数字・ハイフンの名前を 1 つにしてください（例: 2026。先頭と末尾にハイフンは使えません）。media・blog と、xn-- で始まる名前は使えません。';
+    case 'folder-taken': return {
+      edition: 'このフォルダ名は、ほかのエディションが使っています。別の名前にしてください。',
+      stub: 'このフォルダ名は、サイトのトップに置いた案内ページの場所に使われています。別の名前にしてください。',
+      page: `このフォルダ名は、${id ? `エディション${id}の` : ''}ページの場所${path}の最初のフォルダと同じです。別の名前にするか、そのページの場所を変更してください。`,
+    }[p.by] ?? 'このフォルダ名と同じ名前のファイルかフォルダが、サイトのトップにすでにあります。別の名前にしてください。';
+    case 'folder-needed': return '公開するフォルダ名を入力してください（例: 2027）。';
+    case 'top-occupied': return REFUSED['top-occupied'];
+    case 'top-changed': return REFUSED['top-changed'];
+    case 'edition-private': return p.message ? `${p.message}。` : REFUSED['edition-private'];
     case 'not-preparing': return '公開を切り替えられるのは、準備中のエディションだけです。';
     case 'archive-path': return '現在のサイトを残すフォルダ名は、英小文字・数字・ハイフンの名前を 1 つか 2 つにしてください（例: 2026）。media・blog・_wge では始められません。';
     case 'archive-taken': return `現在のサイトを残すフォルダ名が、サイト内ですでに使われています。別の名前にしてください。${p.message ? `（${p.message}）` : ''}`;
@@ -672,6 +983,12 @@ export function switchDetails(a) {
     stubs > 0 && `無くなったページの場所に、過去のフォルダへ案内するページを ${stubs} 件置きました。`,
     list('leftInPreview').length > 0 && `確認用サイトに残ったファイル: ${list('leftInPreview').join('、')}`,
     count(a?.stubsHidden) > 0 && `案内ページ ${count(a.stubsHidden)} 件は、過去のエディションが非公開のため、サイトのトップには置いていません（公開範囲を「公開」か「検索エンジンに表示しない」に戻すと置きます）。`,
+    // Between folders (§14.7): where the site's top sends now.
+    a?.kind === 'folder-switch' && (readTop(a.top)?.id === a.to
+      ? 'サイトのトップの転送先を、新しく公開したエディションに変更しました。'
+      : readTop(a.top)?.state === 'missing'
+        ? 'サイトのトップの index.html がありません（削除された可能性があります）。転送のページは置いていません。「転送先を変更」で置き直せます。'
+        : 'サイトのトップの転送のページが書き換えられているため、転送先は変更していません。サーバー管理者に確認を依頼してください。'),
   ].filter(Boolean);
 }
 
@@ -688,13 +1005,20 @@ export function readUndoLook(data) {
   };
 }
 
-/** What taking a switch back did (its answer), in lines; $archivePath: the folder it was kept in. */
-export function undoDetails(a, archivePath) {
+/**
+ * What taking a switch back did (its answer), in lines; $archivePath: the folder it was kept in. $kind
+ * (§14.14): a move to folders or a switch between folders, whose folder taken away is said
+ * (leftInFolder: what the server did not write, left there).
+ */
+export function undoDetails(a, archivePath, kind = null) {
   const left = strings(a?.leftInArchive);
+  const inFolder = strings(a?.leftInFolder);
+  const folder = typeof a?.folder === 'string' ? a.folder : archivePath;
   return [
-    count(a?.stubsRemoved) > 0 && `切り替えで置いた案内ページ ${count(a.stubsRemoved)} 件を削除しました。`,
-    strings(a?.retiredBack).length > 0 && `過去のフォルダへ移動していたもの ${strings(a.retiredBack).length} 件を元の場所に戻しました。`,
+    count(a?.stubsRemoved) > 0 && `${kind === 'folders' ? 'サイトのトップに置いた' : '切り替えで置いた'}案内ページ ${count(a.stubsRemoved)} 件を削除しました。`,
+    strings(a?.retiredBack).length > 0 && `${kind === 'folders' ? 'フォルダ' : '過去のフォルダ'}へ移動していたもの ${strings(a.retiredBack).length} 件を元の場所に戻しました。`,
     left.length > 0 && `過去のフォルダ ${archivePath}/ に、切り替えで作成したもの以外のファイルが残っています: ${left.join('、')}`,
+    inFolder.length > 0 && `フォルダ ${folder}/ に、WebGenEngine が作成したもの以外のファイルが残っているため、フォルダは削除していません: ${inFolder.join('、')}`,
   ].filter(Boolean);
 }
 
@@ -712,21 +1036,34 @@ export function visibilityBadge(e) {
 
 /** Where an edition is served when it is not private, in words. */
 export function placeWords(e) {
+  // In its own folder, whatever its state (§14.3).
+  if (e.folder) return `フォルダ（${e.folder}/）`;
   if (e.state === 'live') return 'サイトのトップ';
   if (e.state === 'past') return e.archivePath ? `過去のフォルダ（${e.archivePath}/）` : '過去のフォルダ';
   return '確認用サイト';
 }
 
+/** Whether the page at the site's top sends to $e (§14.14: making it private stops the top). */
+export const isTopOf = (e, list) => Boolean(e.folder) && list?.top?.id === e.id;
+
+/** Whether making it $to needs its name tag typed (§14.14): the live one stopped, and the one the top sends to. */
+export function needsConfirm(e, to, list = null) {
+  return to === 'private' && e.visibility !== 'private' && (e.state === 'live' || isTopOf(e, list));
+}
+
 /** The three ways, as the panel offers them for the edition's state: each with what it means there, its state's own said. */
-export function visibilityChoices(e) {
+export function visibilityChoices(e, list = null) {
   const where = placeWords(e);
+  // In its own folder (§14.14): private is the folder not served; the top stops only if it sends there.
+  const folderPrivate = `${where}での公開をやめ、「関係者に見せる」から（ポータルにログインした人だけが）見られるようにします。${isTopOf(e, list) ? 'サイトのトップは「ただいま公開を停止しています」のページに替わります。' : ''}`;
   const notes = {
     public: e.state === 'live' ? 'だれでも見られ、検索エンジンにも表示されます。'
       : e.state === 'preparing' ? '確認用サイトをだれでも見られ、検索エンジンにも表示されます。'
         : `${where}で、だれでも見られます。検索エンジンにも表示されます。`,
     noindex: e.state === 'preparing' ? '確認用サイトをだれでも見られますが、検索エンジンには表示されません。'
       : `${where}でだれでも見られますが、検索エンジンには表示されません。`,
-    private: e.state === 'live' ? 'サイトには「ただいま公開を停止しています」のページを表示します。実際のページは「関係者に見せる」からだけ見られます。'
+    private: e.folder ? folderPrivate
+      : e.state === 'live' ? 'サイトには「ただいま公開を停止しています」のページを表示します。実際のページは「関係者に見せる」からだけ見られます。'
       : `${where}での公開をやめ、「関係者に見せる」から（ポータルにログインした人だけが）見られるようにします。`,
   };
   return VISIBILITIES.map((value) => ({
@@ -765,7 +1102,15 @@ export function visibilityEffects(e, to, list = null) {
     return lines;
   }
   if (to === 'private') {
-    if (e.state === 'live') {
+    if (e.folder) {
+      // In its own folder (§14.14): the folder is not served; the top stops only if it sends there.
+      lines.push(`${where}から、WebGenEngine が作成したページ・ブログ・画像を非公開の保管場所へ移します。${e.folder}/ の中のアドレスは表示されなくなります（WebGenEngine 以外で置かれたファイルは残ります）。`);
+      lines.push(isTopOf(e, list)
+        ? 'サイトのトップの転送のページを、「ただいま公開を停止しています」のページに替えます（公開範囲を戻すと転送に戻ります）。'
+        : 'サイトのトップの転送先は変わりません。');
+      lines.push(`サイトのトップに置いた、${e.folder}/ への案内ページがあれば削除します（公開範囲を戻すと置き直します）。`);
+      lines.push('これから公開するページも、非公開の保管場所に置かれます。');
+    } else if (e.state === 'live') {
       lines.push('トップページと、このエディションのすべてのページ・記事・ブログ一覧の場所に、「ただいま公開を停止しています」のページを表示します（検索エンジンには表示されません）。');
       lines.push('実際のページ・画像・サイトマップ・RSS などは、非公開の保管場所へ移します。過去のエディションのフォルダ、その案内ページ、WebGenEngine 以外で置かれたファイルはそのままです。');
       lines.push('停止中に公開したページも、非公開の保管場所にだけ置かれます。');
@@ -782,7 +1127,10 @@ export function visibilityEffects(e, to, list = null) {
   }
   // From private, back where it is served.
   const marked = to === 'noindex' ? '（検索エンジンに表示しない設定で）' : '';
-  if (e.state === 'live') lines.push(`停止中のページを削除し、実際のページ・記事・ブログ・画像などをサイトのトップに戻します${marked}。`);
+  if (e.folder) {
+    lines.push(`非公開の保管場所から${where}へ戻し${marked}、削除していた案内ページを置き直します。`);
+    if (isTopOf(e, list)) lines.push('サイトのトップは、停止中のページから転送に戻ります。');
+  } else if (e.state === 'live') lines.push(`停止中のページを削除し、実際のページ・記事・ブログ・画像などをサイトのトップに戻します${marked}。`);
   else if (e.state === 'preparing') lines.push(`非公開の保管場所から確認用サイトへ戻します${marked}。`);
   else lines.push(`${where}へ戻し${marked}、削除していた案内ページをサイトのトップに置き直します。`);
   lines.push(`${where}の同じ場所に WebGenEngine 以外で置かれたファイルがあると、何も変更せずに中止し、そのファイル名を表示します。`);
@@ -804,6 +1152,7 @@ export function visibilityOutcome(after, id, to) {
 
 /** The server's refusal of a change of the way, in the screen's words. */
 export function visibilityRefusal(res, e) {
+  if (res?.reason === 'confirm-needed' && e.state !== 'live') return `確認のために入力した表示名が違います。エディションの表示名「${e.label}」をそのまま入力してください（何も変更していません）。`;
   switch (res?.reason) {
     case 'path-occupied': {
       const paths = strings(res.paths).length > 0 ? strings(res.paths) : strings([res.path]);
@@ -820,10 +1169,13 @@ export function visibilityRefusal(res, e) {
 }
 
 /** What a change of the way did (its answer), in a line and the lines under it. */
-export function visibilityDone(res, e, to) {
+export function visibilityDone(res, e, to, list = null) {
   const label = `「${e.label}」`;
   if (res?.changed === false) return { words: `${label}の公開範囲は「${visibilityBadge({ ...e, visibility: to })}」のままです（何も変更していません）。`, details: [] };
-  const words = to === 'private'
+  const top = isTopOf(e, list) ? 'サイトのトップには「公開を停止しています」のページが表示されています。' : '';
+  const words = to === 'private' && e.folder
+    ? `${e.state === 'live' ? `${label}の公開を停止しました` : `${label}を非公開にしました`}。${e.folder}/ は表示されなくなり、「関係者に見せる」からだけ見られます。${top}`
+    : to === 'private'
     ? (e.state === 'live' ? `${label}の公開を停止しました。サイトには「公開を停止しています」のページが表示されています。` : `${label}を非公開にしました。「関係者に見せる」からだけ見られます。`)
     : e.state === 'live' && e.visibility === 'private' ? `${label}の公開を再開しました（公開範囲: ${to === 'noindex' ? '検索エンジンに表示しない' : '公開'}）。`
       : `${label}の公開範囲を「${to === 'noindex' ? '検索エンジンに表示しない' : '公開'}」に変更しました。`;

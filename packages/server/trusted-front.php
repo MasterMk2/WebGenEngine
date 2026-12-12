@@ -56,6 +56,19 @@
 // last switch is taken back with
 //   php packages/server/trusted-front.php --edition-switch-undo [--dry-run]
 // or by the front with POST /api/editions/<id>/switch/preview, …/switch and /api/editions/undo-switch.
+// The live edition at the root is moved to its own folder, a page at the site's top sending the reader
+// on to it (editions.md §14.4), with
+//   php packages/server/trusted-front.php --edition-folders --folder <name> [--copy <path,…>] [--retire <path,…>] [--dry-run]
+// or by the front with POST /api/editions/folders ({folder, confirm: the live one's name tag, dryRun?,
+// copy?, retire?}); --edition-switch-undo and /api/editions/undo-switch take it back while it is the last.
+// Where the page at the site's top sends then (an edition in its own folder, not private; §14.6) is
+// changed with
+//   php packages/server/trusted-front.php --edition-top <id>
+// or by the front with POST /api/editions/top ({id}).
+// While the live edition is in its own folder, a switch writes the prepared one in a folder of its own
+// and leaves the live one in its folder as it is (no post moves; editions.md §14.7), with
+//   php packages/server/trusted-front.php --edition-switch <id> --folder <name> [--keep-posts <id,…>] [--drop-posts <id,…>] [--dry-run]
+// or by the front with …/switch ({folder, keepPosts?, dropPosts?}); it is taken back as a switch is.
 // The front may also change an edition's settings, theme and types, and take one being prepared off
 // (GET|POST /api/editions/<id>/settings, …/theme, …/types; POST …/remove; editions.md §4, §6, §8.1).
 // How an edition is shown (public, noindex or private; editions.md §5.1) is changed with
@@ -72,6 +85,8 @@
 //                     the browser on to WGE_VIEW_ORIGIN/_view/<id>/_ticket/<ticket>.
 // php packages/server/trusted-front.php --edition-visibility-check ends 1 (and says what) while any
 // edition is shown other than its state's own: run it before going back to a WGE before 2026-12-07.
+// It ends 1 too while any edition is kept in its own folder or a page is put at the site's top
+// (folders, topPage; editions.md §14.9): never go back to a WGE before 2026-12-12 then.
 // Without a usable key and client ID nothing is served: it never falls back to router.php's
 // open behaviour.
 
@@ -100,6 +115,7 @@ require __DIR__ . '/EditionAdmin.php';
 require __DIR__ . '/EditionCopy.php';
 require __DIR__ . '/MovedPages.php';
 require __DIR__ . '/StoppedPages.php';
+require __DIR__ . '/TopPage.php';
 require __DIR__ . '/Redirects.php';
 require __DIR__ . '/EditionVisibility.php';
 require __DIR__ . '/PrivateView.php';
@@ -129,6 +145,7 @@ use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\StoppedPages;
 use WebGenEngine\Server\SvcAuth;
+use WebGenEngine\Server\TopPage;
 use WebGenEngine\Source\RenderError;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
@@ -144,6 +161,8 @@ $cronRun = in_array('--cron', $args, true);
 $createRun = in_array('--edition-create', $args, true);
 $switchRun = in_array('--edition-switch', $args, true);
 $undoRun = in_array('--edition-switch-undo', $args, true);
+$foldersRun = in_array('--edition-folders', $args, true);
+$topRun = in_array('--edition-top', $args, true);
 $visibilityRun = in_array('--edition-visibility', $args, true);
 $visibilityCheck = in_array('--edition-visibility-check', $args, true);
 // A command line option's value: the word after it ("" when it is the last), null when it is not there.
@@ -151,8 +170,8 @@ $option = static function (string $name) use ($args): ?string {
     $at = array_search($name, $args, true);
     return $at === false ? null : (string) ($args[$at + 1] ?? '');
 };
-$refuse = static function (string $why) use ($rebuild, $cronRun, $createRun, $switchRun, $undoRun, $visibilityRun, $visibilityCheck): bool {
-    if ($rebuild || $cronRun || $createRun || $switchRun || $undoRun || $visibilityRun || $visibilityCheck) {
+$refuse = static function (string $why) use ($rebuild, $cronRun, $createRun, $switchRun, $undoRun, $foldersRun, $topRun, $visibilityRun, $visibilityCheck): bool {
+    if ($rebuild || $cronRun || $createRun || $switchRun || $undoRun || $foldersRun || $topRun || $visibilityRun || $visibilityCheck) {
         fwrite(STDERR, 'wge: ' . $why . "\n");
         exit(1);
     }
@@ -288,6 +307,8 @@ if ($viewOrigin !== null && PHP_SAPI !== 'cli' && PrivateView::isFor((string) ($
 $movedPages = new MovedPages($db);
 // The pages put at the root while the live edition is private (editions.md §5.2).
 $stoppedPages = new StoppedPages($db);
+// The page put at the site's top while the editions are each in their own folder (editions.md §14.6).
+$topPage = new TopPage($db);
 
 /**
  * Opens one edition (editions.md §3, §4): its theme, design, settings and data types, and the Api
@@ -299,9 +320,12 @@ $stoppedPages = new StoppedPages($db);
  *   (editions.md §9): its addresses from the root stay in it, but those to the blog and to other past
  *   editions; its blog is not written (the posts went with the live site, §9.1)
  * @param MovedPages|null $moved the pages switches put at the root, for the edition written there (§9.2)
+ * @param bool|null $past whether its Api is a past one's (no blog, no structured data nor token; §9):
+ *   null, where it has $outer (as before). An edition in its own folder has $outer but writes as a
+ *   live one (editions.md §14.3)
  * @return array{api: Api, backups: Backups, db: PDO, siteDir: string, theme: array|null, copySamples: bool}|string
  */
-$open = static function (string $dataDir, string $siteDir, ?string $url, \Closure $get, \Closure $nameOf, PDO $edDb, ?array $said, bool $noindex, ?array $outer = null, array $reserved = [], ?MovedPages $moved = null) use ($packages, $format, $timeZone, $cron, $dailyBackups): array|string {
+$open = static function (string $dataDir, string $siteDir, ?string $url, \Closure $get, \Closure $nameOf, PDO $edDb, ?array $said, bool $noindex, ?array $outer = null, array $reserved = [], ?MovedPages $moved = null, ?bool $past = null) use ($packages, $format, $timeZone, $cron, $dailyBackups): array|string {
     $theme = null;
     if (is_file($dataDir . '/theme.json')) {
         $theme = json_decode((string) file_get_contents($dataDir . '/theme.json'), true);
@@ -362,7 +386,7 @@ $open = static function (string $dataDir, string $siteDir, ?string $url, \Closur
     // A published page's old address goes on to it by a page put there (redirects.md §6: no .htaccess
     // is written here); not where the server keeps editions, whose folders a switch moves (as site.md
     // §11): Api stops them there, and takes away the pages put before editions were made.
-    $api = new Api($edDb, $siteDir, $format, $renderer, siteUrl: $url, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($edDb, $timeZone), cron: $cron, backups: $backups, design: $design, noForms: true, edition: $said, noindex: $noindex, past: $outer !== null, reserved: $reserved, moved: $moved, verification: $google['verification'] ?? null, analytics: $google['analytics'] ?? null, tagManager: $google['tagManager'] ?? null, media: new \WebGenEngine\Server\Media($edDb, $siteDir, static fn (): array => ['icon' => $get('icon'), 'image' => $get('image')]), redirects: new Redirects($edDb));
+    $api = new Api($edDb, $siteDir, $format, $renderer, siteUrl: $url, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($edDb, $timeZone), cron: $cron, backups: $backups, design: $design, noForms: true, edition: $said, noindex: $noindex, past: $past ?? $outer !== null, reserved: $reserved, moved: $moved, verification: $google['verification'] ?? null, analytics: $google['analytics'] ?? null, tagManager: $google['tagManager'] ?? null, media: new \WebGenEngine\Server\Media($edDb, $siteDir, static fn (): array => ['icon' => $get('icon'), 'image' => $get('image')]), redirects: new Redirects($edDb));
     return [
         'api' => $api,
         'backups' => $backups,
@@ -386,14 +410,26 @@ $openEdition = static function (array $row) use ($editions, $env, $envNames, $op
         return 'its database is missing';
     }
     $nameOf = $first ? $envNames : static fn (string $key): string => Editions::SETTINGS_FILE . ': ' . $key;
-    // A past one: the blog and the other past ones' folders are the site's root's (editions.md §9).
-    $outer = $row['state'] === 'past' && is_string($row['archive_path'] ?? null)
-        ? ['depth' => substr_count($row['archive_path'], '/') + 1, 'first' => array_merge(['blog'], $editions->archiveFirsts($row['id']))]
-        : null;
-    try {
+    $folder = $editions->folderOf($row);
+    if ($folder !== null) {
+        // In its own folder, whatever its state (editions.md §14.3): its blog is its own, and only the
+        // other editions' folders and the past ones' are the site's root's. It writes as a live one
+        // (its blog, its structured data, its token), never at the root (no pages switches put).
+        $others = $editions->archiveFirsts($row['id']);
+        [$outer, $reserved, $moved, $past] = [['depth' => 1, 'first' => $others], $others, null, false];
+    } else {
+        // A past one: the blog and the other past ones' folders are the site's root's (editions.md §9).
+        $outer = $row['state'] === 'past' && is_string($row['archive_path'] ?? null)
+            ? ['depth' => substr_count($row['archive_path'], '/') + 1, 'first' => array_merge(['blog'], $editions->archiveFirsts($row['id']))]
+            : null;
         // Only the one written at the root may write over the pages switches put there (§9.2): a
-        // private live one is written in its data. Its pages say noindex as it is shown (§5.1).
-        return $open($dataDir, $editions->siteDirOf($row), $editions->siteUrlOf($row), $get, $nameOf, $first ? $db : $openDatabase($dataDir), Editions::said($row) + (Editions::visibilityOf($row) === Editions::DEFAULT_VISIBILITY[$row['state']] ? [] : ['visibility' => Editions::visibilityOf($row)]), Editions::noindexOf($row), $outer, $outer === null ? $editions->archiveFirsts() : [], $row['state'] === 'live' && !Editions::isPrivate($row) ? $movedPages : null);
+        // private live one is written in its data.
+        [$reserved, $moved, $past] = [$outer === null ? $editions->archiveFirsts() : [], $row['state'] === 'live' && !Editions::isPrivate($row) ? $movedPages : null, null];
+    }
+    try {
+        // Its pages say noindex as it is shown (§5.1). Ping says its folder where it is kept in one
+        // (§14.14: the editor's line says a past one there may be edited).
+        return $open($dataDir, $editions->siteDirOf($row), $editions->siteUrlOf($row), $get, $nameOf, $first ? $db : $openDatabase($dataDir), Editions::said($row) + (Editions::visibilityOf($row) === Editions::DEFAULT_VISIBILITY[$row['state']] ? [] : ['visibility' => Editions::visibilityOf($row)]) + ($folder !== null ? ['folder' => $folder] : []), Editions::noindexOf($row), $outer, $reserved, $moved, $past);
     } catch (\Throwable $e) {
         return $e->getMessage();
     }
@@ -401,13 +437,13 @@ $openEdition = static function (array $row) use ($editions, $env, $envNames, $op
 
 // Switching (editions.md §9): on the command line, as the operator runs it; the report as JSON.
 $failAt = (string) getenv('WGE_TEST_SWITCH_FAIL');
-$switcher = new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages, $stoppedPages);
+$switcher = new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages, $stoppedPages, $topPage, $env, ((string) getenv('WGE_TEST_SWITCH_IO')) ?: null);
 // An edition's settings, theme and types, and taking one off, for the front (editions.md §4, §6, §8.1).
-$admin = new EditionAdmin($editions, $openEdition, static fn (string $dir): PDO => $dir === $data ? $db : $openDatabase($dir), $packages . '/source', $env, $previewDir, $testHook);
+$admin = new EditionAdmin($editions, $openEdition, static fn (string $dir): PDO => $dir === $data ? $db : $openDatabase($dir), $packages . '/source', $env, $previewDir, $testHook, $topPage);
 // Made as a copy of another (editions.md §8): its pages, parts, things, design and pictures.
 $copier = new EditionCopy($editions, $openEdition, $format, testHook: $testHook);
 // How each is shown: public, noindex or private (editions.md §5.1).
-$visibility = new EditionVisibility($editions, $openEdition, $env, $site, $movedPages, $stoppedPages, static fn (string $dir): PDO => $dir === $data ? $db : $openDatabase($dir), $testHook);
+$visibility = new EditionVisibility($editions, $openEdition, $env, $site, $movedPages, $stoppedPages, static fn (string $dir): PDO => $dir === $data ? $db : $openDatabase($dir), $testHook, $topPage);
 // A command line option's list: the words between commas, none when it is not there or empty.
 $list = static fn (?string $value): array => $value === null || trim($value) === '' ? [] : array_values(array_filter(array_map('trim', explode(',', $value)), static fn (string $v): bool => $v !== ''));
 
@@ -461,7 +497,12 @@ if ($createRun) {
 if ($visibilityCheck) {
     // Before going back to a WGE that does not know how editions are shown (editions.md §11): 1 while
     // any is shown other than its state's own, or anything of it is left.
-    $report = ['editions' => [], 'stoppedPages' => count($stoppedPages->all()), 'stubsKeptApart' => count($movedPages->hidden()), 'privateFolders' => []];
+    // And while any edition is kept in its own folder, or a page is put at the site's top (§14.9):
+    // a WGE before 2026-12-12 would write the live one at the root over them.
+    $report = ['editions' => [], 'stoppedPages' => count($stoppedPages->all()), 'stubsKeptApart' => count($movedPages->hidden()), 'privateFolders' => [], 'folders' => [], 'topPage' => $topPage->row() !== null];
+    foreach ($editions->folders() as $id => $folder) {
+        $report['folders'][] = ['id' => (string) $id, 'folder' => $folder];
+    }
     foreach ($editions->all() as $row) {
         if ($row['visibility_set'] !== null) {
             $report['editions'][] = ['id' => $row['id'], 'state' => $row['state'], 'visibility' => Editions::visibilityOf($row), 'own' => Editions::DEFAULT_VISIBILITY[$row['state']]];
@@ -473,9 +514,14 @@ if ($visibilityCheck) {
         }
     }
     $clean = $report['editions'] === [] && $report['stoppedPages'] === 0 && $report['stubsKeptApart'] === 0 && $report['privateFolders'] === [];
-    $report = ['ok' => $clean, 'message' => $clean ? 'every edition is shown as its state\'s own; nothing is kept apart' : 'set every edition back to its state\'s own way (--edition-visibility) before going back to a WGE before 2026-12-07'] + $report;
+    $inFolders = $report['folders'] !== [] || $report['topPage'];
+    $report = ['ok' => $clean && !$inFolders, 'message' => match (true) {
+        $inFolders => 'the editions are kept each in its own folder: never go back to a WGE before 2026-12-12 (editions.md §14.9)' . ($clean ? '' : '; and set every edition back to its state\'s own way (--edition-visibility) before going back to a WGE before 2026-12-07'),
+        $clean => 'every edition is shown as its state\'s own; nothing is kept apart',
+        default => 'set every edition back to its state\'s own way (--edition-visibility) before going back to a WGE before 2026-12-07',
+    }] + $report;
     fwrite(STDOUT, json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
-    exit($clean ? 0 : 1);
+    exit($report['ok'] ? 0 : 1);
 }
 if ($visibilityRun) {
     if (!$editions->exist()) {
@@ -496,7 +542,17 @@ if ($visibilityRun) {
     fwrite(STDOUT, json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
     exit($status === 200 && ($reply['ok'] ?? false) === true ? 0 : 1);
 }
-if ($switchRun || $undoRun) {
+if ($topRun) {
+    if (!$editions->exist()) {
+        fwrite(STDERR, "wge: this server keeps no editions\n");
+        exit(1);
+    }
+    // Where the page at the site's top sends (editions.md §14.6), as the front changes it.
+    [$status, $reply] = $switcher->changeTop(['id' => (string) $option('--edition-top')]);
+    fwrite(STDOUT, json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+    exit($status === 200 && ($reply['ok'] ?? false) === true ? 0 : 1);
+}
+if ($switchRun || $undoRun || $foldersRun) {
     if (!$editions->exist()) {
         fwrite(STDERR, "wge: this server keeps no editions\n");
         exit(1);
@@ -504,10 +560,18 @@ if ($switchRun || $undoRun) {
     $dry = in_array('--dry-run', $args, true);
     if ($undoRun) {
         [$status, $reply] = $switcher->undo($dry);
+    } elseif ($foldersRun) {
+        // The operator runs it: the live one's name tag is not asked (editions.md §14.4).
+        $input = ['folder' => (string) $option('--folder'), 'copy' => $list($option('--copy')), 'retire' => $list($option('--retire'))] + ($dry ? ['dryRun' => true] : []);
+        [$status, $reply] = $switcher->folders($input, true);
     } else {
         $input = ['copy' => $list($option('--copy')), 'retire' => $list($option('--retire')), 'keepPosts' => $list($option('--keep-posts')), 'dropPosts' => $list($option('--drop-posts')), 'stubs' => !in_array('--no-stubs', $args, true)];
         if ($option('--archive-path') !== null) {
             $input['archivePath'] = $option('--archive-path');
+        }
+        // The new live one's folder, while the live one is in its own (editions.md §14.7).
+        if ($option('--folder') !== null) {
+            $input['folder'] = $option('--folder');
         }
         $id = (string) $option('--edition-switch');
         [$status, $reply] = $dry ? $switcher->preview($id, $input) : $switcher->run($id, $input);
@@ -541,9 +605,10 @@ $backups = $live['backups'];
 if ($cronRun) {
     $report = $cron->run($api, static function () use ($api, $backups, $editions, $openEdition): array {
         $report = $api->finishRestore() + $backups->cronStep();
-        // The editions being prepared too, each on its own: one that cannot be opened stops no other.
+        // The editions being prepared too, each on its own: one that cannot be opened stops no other;
+        // and the past ones kept in their own folders, written as live ones (editions.md §14.3).
         foreach ($editions->all() as $row) {
-            if ($row['state'] !== 'preparing') {
+            if ($row['state'] !== 'preparing' && !($row['state'] === 'past' && $row['folder'] !== null)) {
                 continue;
             }
             $edition = $openEdition($row);
@@ -609,7 +674,7 @@ $front = new Front(
             return null;
         }
         $edition = $liveRow !== null && $row['id'] === $liveRow['id'] ? $live : $openEdition($row);
-        return is_string($edition) ? $edition : $edition + ['state' => $row['state']];
+        return is_string($edition) ? $edition : $edition + ['state' => $row['state'], 'folder' => $row['folder']];
     },
     // POST /api/editions makes one; GET lists them once there are any (editions.md §6, §8). The
     // switch, its look first, and taking the last one back (§9). An edition's settings, theme and
@@ -630,6 +695,14 @@ $front = new Front(
             if ($path === '/api/editions/undo-switch') {
                 $input = json_decode($body, true);
                 return $switcher->undo(is_array($input) && ($input['dryRun'] ?? false) === true);
+            }
+            // The live one moved to its own folder, its look first with dryRun (editions.md §14.4).
+            if ($path === '/api/editions/folders') {
+                return $switcher->folders(json_decode($body, true));
+            }
+            // Where the page at the site's top sends (§14.6).
+            if ($path === '/api/editions/top') {
+                return $switcher->changeTop(json_decode($body, true));
             }
             if (preg_match('#^/api/editions/(' . Editions::ID . ')/switch(/preview)?$#D', $path, $m) === 1) {
                 return isset($m[2]) ? $switcher->preview($m[1], json_decode($body, true)) : $switcher->run($m[1], json_decode($body, true));
@@ -698,7 +771,8 @@ $headers = array_change_key_case(function_exists('getallheaders') ? getallheader
 // undo take it exclusively themselves, and are only turned away while another runs, as before.
 $uri = (string) ($_SERVER['REQUEST_URI'] ?? '');
 $own = preg_match('#^/api/editions/' . Editions::ID . '/(?:settings|theme|types|remove|visibility|theme/restore)$#D', $uri) === 1;
-$exclusive = preg_match('#^/api/editions/(?:' . Editions::ID . '/switch|undo-switch)$#D', $uri) === 1;
+// The move to folders and the change of the page at the top take it exclusively too (editions.md §14.14).
+$exclusive = preg_match('#^/api/editions/(?:' . Editions::ID . '/switch|undo-switch|folders|top)$#D', $uri) === 1;
 $writing = null;
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !$own) {
     $held = !$exclusive && $editions->exist();
