@@ -184,8 +184,7 @@ final class Security
     {
         $now = ($this->now)();
         $items = [];
-        // The database (mysql.md §3.7): only where the site's data is on MySQL or MariaDB. While the
-        // entry refuses one (Db::NOT_YET), none is: no item.
+        // The database (mysql.md §3.7): only where the site's data is on MySQL or MariaDB.
         if (($this->setup['mysql'] ?? false) === true) {
             $items[] = self::guarded(fn (): array => $this->databaseItem(), ['id' => 'database', 'level' => 'alert', 'state' => 'error']);
         }

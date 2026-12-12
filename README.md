@@ -1,8 +1,8 @@
 # WebGenEngine
 
-PHP で動く CMS です。ブラウザの画面でページを作ると、人が読めるソースとして保存され、公開するページは静的な HTML として書き出されます。国内のレンタルサーバー（PHP 8.3 以上と SQLite）に置けることを前提に作っています。
+PHP で動く CMS です。ブラウザの画面でページを作ると、人が読めるソースとして保存され、公開するページは静的な HTML として書き出されます。国内のレンタルサーバー（PHP 8.3 以上と、SQLite か MySQL・MariaDB）に置けることを前提に作っています。
 
-**開発中です。** 配布する版（リリース）はまだありません。自動更新の署名の鍵もまだ無く、MySQL・MariaDB への保存は作りかけです（今の版は使えないものとして断ります）。
+**開発中です。** 配布する版（リリース）はまだありません。自動更新の署名の鍵もまだ無く、MySQL・MariaDB への保存はレンタルサーバーの実機ではまだ確かめていません（CI のサーバーで確かめています）。
 
 ## 特徴
 
@@ -56,6 +56,12 @@ docker exec -it wge-standalone-8770 php packages/server/standalone-entry.php --a
 `packages/server/run-dev.sh` はログインの無い開発用です。開いた人は誰でも保存・公開できるので、`127.0.0.1` の外に出さないでください。
 
 レンタルサーバーに置く一式は `php tools/build-rental.php <出力先>`、インストーラーは `php tools/build-installer.php` で作れます。置き方は [standalone.md](docs/design/standalone.md) §8 と [installer.md](docs/design/installer.md) にあります。
+
+### MySQL・MariaDB に保存する
+
+データは既定で SQLite（データのフォルダの `wge.sqlite`）に置きます。MySQL 8.0.17 以上か MariaDB 10.5 以上に置くときは、インストーラーで選ぶか、`settings.php` に `database`（ホスト・ポート・データベース名・ユーザー名・パスワード・表の名前の前置き。TLS で繋ぐときは `ssl`）を書き、`chmod 600 settings.php` で持ち主だけが読めるようにします。書き方は [standalone.md](docs/design/standalone.md) §8.8 にあります。
+
+MySQL・MariaDB では、データがフォルダの外にあるので、フォルダの写しだけでは移設できません。移す元で `php index.php --db-export <データのフォルダの中の新しいフォルダ>` で表の行を書き出し、移す先で `php index.php --db-import <書き出したフォルダ> [--replace]` で入れます（SQLite と MySQL のあいだでも同じです）。書き出しには利用者とその秘密が入るので、移し終えたら消してください。画面が開けないときにバックアップを戻すのは `php index.php --restore-backup <バックアップの名前>` で、画面の「戻す」と同じく、利用者やプラグインの承認は今のまま残します（`--db-import` はバックアップを受けません）。
 
 ## テスト
 

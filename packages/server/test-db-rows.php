@@ -202,6 +202,14 @@ foreach (['sqlite', 'jsonl'] as $form) {
     if ($form === 'jsonl') {
         check(($manifest['format'] ?? null) === 'jsonl' && !is_file($held . '/wge.sqlite') && is_file($held . '/tables/pages.jsonl') && !is_file($held . '/tables/sessions.jsonl') && ($manifest['tables']['pages'] ?? null) === 4, 'a backup as rows: tables/<table>.jsonl, no wge.sqlite, the tables not copied left out: ' . json_encode($manifest['tables'] ?? null));
         check(Backups::checkTables($held . '/tables', $manifest, false) === [], 'its rows read back whole');
+        // Backups::import reads a backup's folder of rows as it reads an export (an update's self-check
+        // fills its own tables so, Updates::fillCheck); over rows already there only with --replace. The
+        // command line's --db-import refuses a backup, naming --restore-backup (part 5).
+        $byHand = sqlite();
+        $first = Backups::import($byHand, $held, false);
+        $again = Backups::import($byHand, $held, false);
+        $replaced = Backups::import($byHand, $held, true);
+        check(($first['ok'] ?? false) === true && ($again['ok'] ?? true) === false && str_contains((string) ($again['reason'] ?? ''), '--replace') && ($replaced['ok'] ?? false) === true && $replaced['tables'] === $first['tables'], 'a backup of rows is read as an export (the self-check\'s fill): put in, refused over its rows, then put in again with --replace: ' . json_encode([$again['reason'] ?? null, $replaced['tables'] ?? null]));
     } else {
         check(!isset($manifest['format']) && is_file($held . '/wge.sqlite'), 'a backup as SQLite\'s file, as before');
     }
@@ -424,6 +432,38 @@ $freshF = sqlite();
 $fileErr = thrown(static fn () => (new Backups($freshF, $fData, $fData . '/site', now: static fn (): int => 1_765_500_000_000))->restoreDatabase($fTaken['id']));
 $triggers = $freshF->query("SELECT name FROM sqlite_master WHERE type = 'trigger'")->fetchAll(PDO::FETCH_COLUMN);
 check($fileErr === null && $triggers === [] && in_array('terms', tablesOf($freshF), true) && (int) $freshF->query('SELECT COUNT(*) FROM terms')->fetchColumn() === 1, 'a copy of SQLite\'s file put back where its tables are not yet: made as this version makes them, its own statements (a trigger) not: ' . json_encode([$fileErr, $triggers]));
+
+// ------------------------------------------------- part 5: a backup put back from the command line
+// (the review of the switch to MySQL, its middle one: a backup put back by hand with --db-import
+// --replace brought back an account disabled, a password changed and a plugin's approval taken away
+// since). --restore-backup <id> puts one back as the screen does (Api's restore): the people, their
+// second step and the plugins' approvals as they are now (Backups::KEPT). --db-import takes an export
+// alone; a backup given to it is refused, naming --restore-backup.
+$rbData = $tmp . '/entry-restore';
+mkdir($rbData . '/site', 0775, true);
+$rbDb = PageStore::openDatabase('sqlite:' . $rbData . '/wge.sqlite');
+$rbAccounts = new Accounts($rbDb, static fn (): int => 1_765_500_000_000, hashOptions: ['cost' => 4]);
+$rbAccounts->addUser('chief', 'admin', 'chief-password-1');
+$rbAccounts->addUser('mallory', 'editor', 'mallory-password-1');
+$rbDb->exec('CREATE TABLE IF NOT EXISTS plugin_state (id TEXT PRIMARY KEY, permissions TEXT NOT NULL, approved_at INTEGER NOT NULL)');
+$rbDb->exec("INSERT INTO plugin_state (id, permissions, approved_at) VALUES ('demo', '[]', 1)");
+$rbBackups = new Backups($rbDb, $rbData, $rbData . '/site', now: static fn (): int => 1_765_500_000_000, deny: Htaccess::denyAll(), format: 'jsonl');
+$rbLock = $rbBackups->lock();
+$rbTaken = $rbBackups->take('manual');
+$rbBackups->unlock($rbLock);
+// Since the backup: mallory disabled, the chief's password changed, the plugin's approval taken away.
+$rbAccounts->setDisabled('mallory', true);
+$rbAccounts->setPassword('chief', 'chief-password-2');
+$rbDb->exec("DELETE FROM plugin_state WHERE id = 'demo'");
+$rbNow = static fn (): array => [$rbDb->query('SELECT name, password_hash, disabled FROM users ORDER BY name')->fetchAll(PDO::FETCH_ASSOC), $rbDb->query('SELECT id FROM plugin_state')->fetchAll(PDO::FETCH_COLUMN)];
+$rbBefore = $rbNow();
+[$code, , $err] = $entryRun($rbData, ['--db-import', $rbData . '/backups/' . $rbTaken['id'], '--replace']);
+check($code === 1 && str_contains($err, '--restore-backup') && $rbNow() === $rbBefore, '--db-import refuses a backup (not an export), naming --restore-backup, nothing put in: ' . trim($err));
+[$code, $out, $err] = $entryRun($rbData, ['--restore-backup', $rbTaken['id']]);
+check($code === 0 && str_contains($out, 'put back') && $rbNow() === $rbBefore && str_contains($audit($rbData), '"path":"/command-line/restore-backup","status":200'), '--restore-backup puts the backup back as the screen does: the account disabled since stays disabled, the password changed stays, the approval taken away stays away: ' . trim($out . $err));
+[$code, , $err] = $entryRun($rbData, ['--restore-backup', '../x']);
+check($code === 1 && str_contains($err, 'usage'), '--restore-backup without a backup\'s name: how to use it');
+$rbDb = $rbAccounts = $rbBackups = null;
 
 removeTree($tmp);
 

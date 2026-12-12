@@ -189,11 +189,14 @@ function finish(): never
 
 $tmp = sys_get_temp_dir() . '/wge-idb-build-' . bin2hex(random_bytes(6));
 mkdir($tmp, 0700);
-$builds = ['release' => "{$tmp}/release.php", 'try' => "{$tmp}/try.php"];
+$builds = ['release' => "{$tmp}/release.php", 'try' => "{$tmp}/try.php", 'nosqlite' => "{$tmp}/nosqlite.php"];
 foreach ($builds as $kind => $file) {
     $cmd = [PHP_BINARY, __DIR__ . '/../../tools/build-installer.php', $file];
     if ($kind === 'try') {
         $cmd[] = '--try-mysql';
+    }
+    if ($kind === 'nosqlite') {
+        $cmd[] = '--try-without-sqlite';
     }
     $run = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     $said = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
@@ -204,10 +207,13 @@ $release = (string) @file_get_contents($builds['release']);
 $try = (string) @file_get_contents($builds['try']);
 // The one switch (mysql.md §4.1): a release's installer offers MySQL only where the entry takes it.
 $entryTakes = !defined(Db::class . '::NOT_YET');
-check(str_contains($release, "define('WGE_MYSQL', " . ($entryTakes ? 'true' : 'false') . ');') && str_contains($try, "define('WGE_MYSQL', true);"), 'the release\'s installer offers MySQL as the entry takes it (' . ($entryTakes ? 'it does' : 'Db::NOT_YET') . '); the build for the tests always');
+// SQLite taken as missing only in the build for the tests that asks for it (--try-without-sqlite).
+check(str_contains($release, "define('WGE_TRY_NO_SQLITE', false);") && str_contains($try, "define('WGE_TRY_NO_SQLITE', false);") && str_contains((string) @file_get_contents($builds['nosqlite']), "define('WGE_TRY_NO_SQLITE', true);"), 'a release\'s installer never takes SQLite as missing; only the build that asks for it');
+check(str_contains($release, "define('WGE_MYSQL', " . ($entryTakes ? 'true' : 'false') . ');') && str_contains($try, "define('WGE_MYSQL', true);"),'the release\'s installer offers MySQL as the entry takes it (' . ($entryTakes ? 'it does' : 'Db::NOT_YET') . '); the build for the tests always');
 check(str_contains((string) file_get_contents(__DIR__ . '/standalone-entry.php'), 'Db::NOT_YET') === !$entryTakes, 'the entry refuses MySQL by Db::NOT_YET while it is there (test-db.php runs that refusal)');
 // The switch read as PHP reads it, not as a string: Db::NOT_YET written as a typed constant (PHP 8.3)
-// keeps it closed (a copy of packages/ and tools/ with that one line changed, built).
+// keeps it closed (a copy of packages/ and tools/ with that one line changed, built). The switch is
+// kept for a version that would close MySQL again: where Db has no NOT_YET, the copy is given one.
 $copyOf = static function (string $from, string $to) use (&$copyOf): void {
     mkdir($to, 0755, true);
     foreach (scandir($from) ?: [] as $name) {
@@ -217,17 +223,18 @@ $copyOf = static function (string $from, string $to) use (&$copyOf): void {
         is_dir("{$from}/{$name}") ? $copyOf("{$from}/{$name}", "{$to}/{$name}") : copy("{$from}/{$name}", "{$to}/{$name}");
     }
 };
-if (!$entryTakes) {
-    $typed = "{$tmp}/typed";
-    $copyOf(dirname(__DIR__, 2) . '/packages', "{$typed}/packages");
-    $copyOf(dirname(__DIR__, 2) . '/tools', "{$typed}/tools");
-    $pageStoreText = (string) file_get_contents("{$typed}/packages/server/PageStore.php");
-    file_put_contents("{$typed}/packages/server/PageStore.php", str_replace('public const NOT_YET = ', 'public const string NOT_YET = ', $pageStoreText));
-    $run = proc_open([PHP_BINARY, "{$typed}/tools/build-installer.php", "{$tmp}/typed.php"], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $typed);
-    $said = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
-    $code = proc_close($run);
-    check(substr_count($pageStoreText, 'public const NOT_YET = ') === 1 && $code === 0 && str_contains((string) @file_get_contents("{$tmp}/typed.php"), "define('WGE_MYSQL', false);"), 'Db::NOT_YET as a typed constant: the release\'s installer still does not offer MySQL: ' . trim($said));
-}
+$typed = "{$tmp}/typed";
+$copyOf(dirname(__DIR__, 2) . '/packages', "{$typed}/packages");
+$copyOf(dirname(__DIR__, 2) . '/tools', "{$typed}/tools");
+$pageStoreText = (string) file_get_contents("{$typed}/packages/server/PageStore.php");
+$typedText = $entryTakes
+    ? str_replace("final class Db\n{\n", "final class Db\n{\n    public const string NOT_YET = 'not yet';\n", $pageStoreText)
+    : str_replace('public const NOT_YET = ', 'public const string NOT_YET = ', $pageStoreText);
+file_put_contents("{$typed}/packages/server/PageStore.php", $typedText);
+$run = proc_open([PHP_BINARY, "{$typed}/tools/build-installer.php", "{$tmp}/typed.php"], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $typed);
+$said = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+$code = proc_close($run);
+check(substr_count($typedText, 'public const string NOT_YET = ') === 1 && $code === 0 && str_contains((string) @file_get_contents("{$tmp}/typed.php"), "define('WGE_MYSQL', false);"), 'Db::NOT_YET as a typed constant: the release\'s installer does not offer MySQL: ' . trim($said));
 // Whatever has the hidden attribute is not shown, whatever else its CSS says (a label is display:
 // block: "フォルダの場所" was shown with nothing to type in).
 check(preg_match('/\[hidden\]\s*\{\s*display:\s*none\s*!important;?\s*\}/', $release) === 1, 'the page hides what has the hidden attribute, a label too');
@@ -256,19 +263,46 @@ check($status === 400 && ($got['reason'] ?? '') === 'bad-request' && !is_file("{
 [$status, $got] = step($urlR, ['do' => 'configure'], $browserR);
 $settingsR = (string) @file_get_contents("{$homeR}/settings.php");
 check($status === 200 && ($got['preflight'] ?? '') === 'index.php' && substr_count($settingsR, "'database' => null,") === 1 && mode("{$homeR}/settings.php") === '0600', "R: the settings written, the database null (SQLite), the owner's alone ({$status} " . mode("{$homeR}/settings.php") . ')');
-// What makes a build for the tests stop before the switch: with MySQL's settings in settings.php (of
-// the right form), index.php answers 503 while the entry refuses MySQL; the check before the switch
-// takes nothing from 500 up (as T, with a server, sees through to the end).
-if (!$entryTakes) {
-    $mysqlLine = "'database' => ['driver' => 'mysql', 'host' => '127.0.0.1', 'port' => " . freePort() . ", 'name' => 'example_wge', 'user' => 'example_wge', 'password' => 'change-me', 'prefix' => 'wge_'],";
-    file_put_contents("{$homeR}/settings.php", str_replace("'database' => null,", $mysqlLine, $settingsR));
-    [$refusedStatus, , $refusedBody] = http('GET', "{$browserR['Origin']}/index.php");
-    check($refusedStatus === 503 && !str_contains($refusedBody, 'change-me'), "R: with MySQL's settings, index.php answers 503 while the entry refuses MySQL ({$refusedStatus}), never saying the password");
-    file_put_contents("{$homeR}/settings.php", $settingsR);
+// The database not reached (mysql.md §3.7), on a rental server's files as the installer leaves them:
+// MySQL's settings in settings.php, nothing listening on their port. index.php answers 503, the page
+// in words and the API in JSON, each with the error's number alone (never the password, the user or
+// the host); a PHP without pdo_mysql, "not configured" (the server's setting, before anything is
+// opened). The check before the switch takes nothing from 500 up (as T, with a server, sees through).
+$mysqlLine = "'database' => ['driver' => 'mysql', 'host' => '127.0.0.1', 'port' => " . freePort() . ", 'name' => 'example_wge', 'user' => 'example_wge_user', 'password' => 'change-me', 'prefix' => 'wge_'],";
+file_put_contents("{$homeR}/settings.php", str_replace("'database' => null,", $mysqlLine, $settingsR));
+[$pageStatus, , $pageBody] = http('GET', "{$browserR['Origin']}/index.php");
+[$apiStatus, , $apiBody] = http('GET', "{$browserR['Origin']}/index.php/api/session");
+$apiAnswer = json_decode($apiBody, true);
+$secretR = static fn (string $text): bool => str_contains($text, 'change-me') || str_contains($text, 'example_wge_user') || str_contains($text, '127.0.0.1');
+if ($entryTakes && in_array('mysql', PDO::getAvailableDrivers(), true)) {
+    check($pageStatus === 503 && str_contains($pageBody, '保存先のサーバーに接続できませんでした') && preg_match('/エラー \d+/u', $pageBody) === 1 && !$secretR($pageBody), "R: MySQL not reached: the page answers 503 in words, the error's number alone ({$pageStatus}): " . trim($pageBody));
+    check($apiStatus === 503 && is_array($apiAnswer) && ($apiAnswer['ok'] ?? null) === false && ($apiAnswer['reason'] ?? '') === 'database-unreachable' && preg_match('/エラー \d+/u', (string) ($apiAnswer['message'] ?? '')) === 1 && !$secretR($apiBody), "R: MySQL not reached: the API answers 503 in JSON ({$apiStatus}): " . trim($apiBody));
+} else {
+    check($pageStatus === 503 && $apiStatus === 503 && str_contains($pageBody, 'not configured') && !$secretR($pageBody . $apiBody), "R: MySQL's settings where this PHP has no pdo_mysql (or the entry refuses MySQL): 503, not configured ({$pageStatus}, {$apiStatus}), never the password");
 }
+file_put_contents("{$homeR}/settings.php", $settingsR);
 [$seen] = http('GET', "{$browserR['Origin']}/index.php");
 [$status, $got] = step($urlR, ['do' => 'activate', 'preflight' => $seen], $browserR);
 check($seen >= 200 && $seen < 500 && $status === 200 && ($got['done'] ?? null) === true, "R: index.php answers ({$seen}); switched to the editor ({$status} " . ($got['reason'] ?? '') . ')');
+
+// ------------------------------------------------- N: a server without SQLite (mysql.md §4.1, 1)
+// A release's installer with this server's SQLite taken as missing (--try-without-sqlite): where MySQL
+// may be chosen (the entry takes it, pdo_mysql), a warning, and on with MySQL alone (SQLite refused);
+// else it stops, as before.
+[$urlN, $browserN, $cmsN, $placeN, $runs[]] = begin($builds['nosqlite'], 'N');
+$places[] = $placeN;
+$mysqlN = $entryTakes && in_array('mysql', PDO::getAvailableDrivers(), true);
+[$status, $got] = step($urlN, ['do' => 'state'], $browserN);
+$sqliteCheck = array_values(array_filter($got['checks'] ?? [], static fn (mixed $c): bool => is_array($c) && ($c['id'] ?? '') === 'sqlite'))[0] ?? [];
+check($status === 200 && ($got['sqlite'] ?? null) === false && ($sqliteCheck['state'] ?? '') === ($mysqlN ? 'warn' : 'ng') && ($got['blocking'] ?? null) === !$mysqlN, 'N: no SQLite: ' . ($mysqlN ? 'a warning, on with MySQL' : 'it stops (no pdo_mysql either)') . ': ' . json_encode($sqliteCheck, JSON_UNESCAPED_UNICODE));
+$siteN = ['do' => 'site', 'editorUrl' => "{$browserN['Origin']}/", 'siteUrl' => 'http://localhost:9/', 'site' => ['path' => 'public_html']];
+[$status, $got] = step($urlN, $siteN, $browserN);
+check($status === 409 && ($got['reason'] ?? '') === ($mysqlN ? 'db-no-sqlite' : 'checks') && glob("{$placeN}/wge-*") === [], "N: SQLite (as nothing is chosen) refused, nothing made ({$status} " . ($got['reason'] ?? '') . ')');
+if ($mysqlN) {
+    [$status] = step($urlN, $siteN + ['database' => 'mysql'], $browserN);
+    [, $got] = step($urlN, ['do' => 'state'], $browserN);
+    check($status === 200 && ($got['progress']['database'] ?? '') === 'mysql', "N: MySQL chosen: on to the setting up ({$status}): " . json_encode($got['progress'] ?? null));
+}
 
 // ------------------------------------------------- T: the build for the tests, MySQL
 // On a server where whose a file is cannot be told (fileowner disabled, as N in test-installer.sh):
@@ -382,11 +416,25 @@ if ($server === false || $server === '') {
     check(($file['database'] ?? null) === ['driver' => 'mysql', 'host' => $real['host'], 'port' => (int) $real['port'], 'name' => $real['name'], 'user' => $real['user'], 'password' => $real['password'], 'prefix' => $prefix]
         && \WebGenEngine\Server\MysqlDb::problem($file['database']) === null && !str_contains($settingsT, "'database' => null,"), 'T: settings.php has the database as the entry reads it: ' . json_encode(array_keys((array) ($file['database'] ?? []))));
     check($tables() === $before && $before === ["{$prefix}users"], 'T: the check made no table (its own taken away): ' . json_encode($tables()));
-    // The switch: the entry still refuses MySQL (Db::NOT_YET) where it does, so this build stops there;
-    // the settings are then asked for again, never SQLite in their place.
+    // The switch. Where the entry takes MySQL, index.php opens the database (the catalog's tables made
+    // on the prefix; the test's own stand-in for an earlier one's users taken away first) and the
+    // switch is made. Where it refuses MySQL (Db::NOT_YET), this build stops there; the settings are
+    // then asked for again, never SQLite in their place.
+    if ($entryTakes) {
+        $db->exec("DROP TABLE IF EXISTS `{$prefix}users`");
+    }
     [$seen] = http('GET', "{$browserT['Origin']}/index.php");
     [$status, $got] = step($urlT, ['do' => 'activate', 'preflight' => $seen], $browserT);
-    if (!$entryTakes) {
+    if ($entryTakes) {
+        $made = $tables();
+        check($seen >= 200 && $seen < 500 && $status === 200 && ($got['done'] ?? null) === true, "T: index.php answers on MySQL ({$seen}); switched to the editor ({$status} " . ($got['reason'] ?? '') . ')');
+        check(in_array("{$prefix}pages", $made, true) && in_array("{$prefix}users", $made, true) && in_array("{$prefix}_master", $made, true), 'T: the site\'s tables made on the prefix, as settings.php names it: ' . count($made));
+        $db->exec('SET FOREIGN_KEY_CHECKS = 0');
+        foreach ($made as $table) {
+            $db->exec("DROP TABLE IF EXISTS `{$table}`");
+        }
+        $db->exec('SET FOREIGN_KEY_CHECKS = 1');
+    } else {
         check($seen === 503 && $status === 409 && ($got['reason'] ?? '') === 'preflight', "T: index.php refuses MySQL while the entry does ({$seen}); the switch is not made ({$status} " . ($got['reason'] ?? '') . ')');
         [, $got] = step($urlT, ['do' => 'state'], $browserT);
         check(($got['progress']['stage'] ?? '') === 'configure' && ($got['progress']['database'] ?? '') === 'mysql', 'T: back to the step of the settings, MySQL still chosen: ' . json_encode($got['progress'] ?? null));
@@ -396,8 +444,14 @@ if ($server === false || $server === '') {
     $db->exec("DROP TABLE IF EXISTS `{$prefix}users`");
 }
 check(!str_contains($heard, $password) && !str_contains((string) @file_get_contents($stateT), $password) && !str_contains((string) @file_get_contents($stateT), 'password'), 'T: the password is in no answer, nor in the state file');
-[$status] = step($urlT, ['do' => 'reset'], $browserT);
-check($status === 200 && homeOf($placeT) === null && !is_dir($homeT) && !is_file($stateT), "T: starting again takes WebGenEngine's folder away, settings.php with it ({$status})");
+if ($entryTakes && is_string($server) && $server !== '') {
+    // Switched (T on CI's server): the installer took itself away, WebGenEngine's folder stays.
+    [$status] = step($urlT, ['do' => 'reset'], $browserT);
+    check($status !== 200 && homeOf($placeT) !== null, "T: after the switch the installer is gone ({$status}), WebGenEngine's folder kept");
+} else {
+    [$status] = step($urlT, ['do' => 'reset'], $browserT);
+    check($status === 200 && homeOf($placeT) === null && !is_dir($homeT) && !is_file($stateT), "T: starting again takes WebGenEngine's folder away, settings.php with it ({$status})");
+}
 
 foreach ($runs as $run) {
     proc_terminate($run);

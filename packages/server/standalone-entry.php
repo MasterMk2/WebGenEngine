@@ -108,7 +108,10 @@
 //       (docs/design/mysql.md §4.2); says the folder inside it to give --db-import
 //   php index.php --db-import <folder> [--replace]   puts the tables of such a folder in, all
 //       checked first, in one transaction; --replace replaces the rows there are, the people and
-//       their second step among them
+//       their second step among them. An export alone: a backup's folder is refused
+//   php index.php --restore-backup <name>   puts a backup of data/backups/ back as the screen does
+//       (the people, their second step and the plugins' approvals as they are now), for when the
+//       screen cannot be opened (standalone.md §8.8)
 //   php index.php --accept-htaccess public|site|site-configs|above   on a rental server's kit: what
 //       changed outside WebGenEngine's block of the editor's or the site's .htaccess, in the
 //       .htaccess, .user.ini, php.ini and links below the site's folder, or in the .htaccess of the
@@ -303,11 +306,11 @@ foreach ($skip as $folder) {
         return $refuse('the site\'s folder (siteDir) is the editor\'s public folder or WebGenEngine\'s own; give the site a folder of its own');
     }
 }
-// The database (docs/design/mysql.md): SQLite in the data folder. settings.php's database (MySQL or
-// MariaDB, D13) is refused, before anything is made there: one written wrong, and, until it is
-// decided (mysql.md §6), one written right too (Db::NOT_YET). The tests' only way past it: the
-// constant WGE_TEST_DATABASE, defined before this file is read (test-db-open.php, as the command
-// line's auto_prepend_file), names their server without settings.php; nothing on a server defines it.
+// The database (docs/design/mysql.md): SQLite in the data folder, or settings.php's database (MySQL
+// or MariaDB, D13); one written wrong is refused, before anything is made there. The tests' constant
+// WGE_TEST_DATABASE, defined before this file is read (test-db-open.php, as the command line's
+// auto_prepend_file), names their server without settings.php; it is read only without WGE_HOME
+// (a server's index.php defines WGE_HOME), and nothing on a server defines it.
 $testDatabase = $home === null && defined('WGE_TEST_DATABASE') ? constant('WGE_TEST_DATABASE') : null;
 $database = $home !== null ? ($file['database'] ?? null) : $testDatabase;
 // settings.php's as it is, checked below (a site's prefix never one of the throwaway ones').
@@ -321,7 +324,7 @@ if ($check !== null && ($database !== null || isset($checkMore['db-prefix']))) {
     }
     $database = ['prefix' => $throwaway] + $database;
 }
-$databaseProblem = Db::databaseProblem($siteDatabase) ?? ($database !== null && $testDatabase === null ? Db::NOT_YET : null);
+$databaseProblem = Db::databaseProblem($siteDatabase);
 if ($databaseProblem !== null) {
     return $refuse($databaseProblem);
 }
@@ -401,7 +404,16 @@ if ($cli && in_array($args[0] ?? '', ['--db-export', '--db-import'], true)) {
     if ($folder === '' || str_starts_with($folder, '--') || count($args) !== ($replace ? 3 : 2)) {
         $refuse('usage: php index.php --db-export <folder> (the site\'s tables written in a folder made new there, never in the published site nor beside it; what signs people in is in it), or --db-import <folder> [--replace] (the tables of an export put in; --replace replaces the rows there are, the people and their second step among them)');
     }
-    $done = $args[0] === '--db-export' ? Backups::export($db, $folder, $site, Htaccess::denyAll(), $data) : Backups::import($db, $folder, $replace);
+    // --db-import takes an export alone. A backup's folder (its manifest's kind auto, manual, restore
+    // or update) is put back with --restore-backup, as the screen does: --db-import would replace the
+    // people, their second step and the plugins' approvals with the backup's (Backups::KEPT).
+    $manifest = $args[0] === '--db-import' ? json_decode((string) @file_get_contents(rtrim($folder, '/') . '/manifest.json'), true) : null;
+    $given = is_array($manifest) && is_string($manifest['kind'] ?? null) ? $manifest['kind'] : null;
+    $done = match (true) {
+        $args[0] === '--db-export' => Backups::export($db, $folder, $site, Htaccess::denyAll(), $data),
+        $given !== null && $given !== 'export' => ['ok' => false, 'reason' => 'nothing put in; this is a backup, not an export: put a backup back with --restore-backup <its name>, as the screen does (the people, their second step and the plugins\' approvals stay as they are now)'],
+        default => Backups::import($db, $folder, $replace),
+    };
     // Done, refused (409) or failed (500): said in the audit log alike, and on one line.
     file_put_contents($data . '/audit.jsonl', json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z'), 'actor' => '#command-line', 'path' => '/command-line/' . substr($args[0], 2), 'status' => $done['ok'] ? 200 : (!empty($done['failed']) ? 500 : 409)], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
     if (!$done['ok']) {
@@ -726,6 +738,24 @@ if ($cli && ($args[0] ?? '') === '--rebuild') {
     // Every page written by this version: cron has nothing left to write again (site.md §3.2).
     $rewrites->markWritten(Updates::VERSION);
     fwrite(STDOUT,'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress(), $api->redirectLines(), $security));
+    exit(0);
+}
+// A backup put back from the command line, for when the screen cannot be opened (standalone.md
+// §8.8): as the screen "バックアップ" puts one back (Api's restore): a backup of now taken first,
+// the tables of Backups::RESTORED put back, the people, their second step and the plugins' approvals
+// as they are now (Backups::KEPT), the pictures gone from media/ brought back, the pages written again.
+if ($cli && ($args[0] ?? '') === '--restore-backup') {
+    $id = (string) ($args[1] ?? '');
+    if (count($args) !== 2 || preg_match('/^' . Backups::ID . '$/D', $id) !== 1) {
+        $refuse('usage: php index.php --restore-backup <the backup\'s name, as in data/backups/> (put back as the screen does: the people, their second step and the plugins\' approvals stay as they are now)');
+    }
+    [$status, $reply] = $api->restoreFromBackup($id);
+    file_put_contents($data . '/audit.jsonl', json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z'), 'actor' => '#command-line', 'path' => '/command-line/restore-backup', 'status' => $status], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
+    if ($status !== 200) {
+        $refuse('not put back: ' . (string) ($reply['reason'] ?? $status) . (isset($reply['before']) ? ' (the site as it was is in the backup ' . $reply['before'] . ')' : ''));
+    }
+    $unwritten = is_array($reply['unwritten'] ?? null) ? count($reply['unwritten']) : 0;
+    fwrite(STDOUT, 'wge: put back ' . $id . '; the site as it was is in the backup ' . (string) ($reply['before'] ?? '') . ($unwritten > 0 ? "; {$unwritten} pages not written over (files there that WebGenEngine did not write)" : '') . "\n");
     exit(0);
 }
 // What changed outside WebGenEngine's block of a .htaccess, or in the site's other .htaccess, .user.ini
