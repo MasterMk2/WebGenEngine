@@ -78,6 +78,13 @@ foreach (['EN', 'en-US', '', ' en', 'en ', '../en', '../../secret', "en\0", 'fr'
 }
 check(Words::in('../secret', $tables)->lang() === 'ja' && Words::in('../secret', $tables)->t('secret.x') === 'secret.x', 'a language that is a path is Japanese, and reads nothing beside the tables');
 check($en->t('../secret.x') === '../secret.x' && $en->t('..') === '..' && $en->t('') === '' && $en->t('demo/../secret.x') === 'demo/../secret.x', 'a key that is a path reads nothing');
+// Made directly too, a language is one WGE has, else Japanese (the review of #284, information 4).
+$madeOdd = new Words('..', $tables);
+check($madeOdd->lang() === 'ja' && $madeOdd->t('secret.x') === 'secret.x' && (new Words('EN', $tables))->lang() === 'ja' && (new Words('en', $tables))->lang() === 'en', 'new Words() takes only ja or en: anything else is Japanese, and names no folder');
+// A form for a number that is not text is nothing (as words.mjs).
+file_put_contents("{$dir}/words/en/odd.json", json_encode(['odd.count' => ['one' => 1, 'other' => ['x']], 'odd.half' => ['one' => 'one', 'other' => 2]]));
+file_put_contents("{$dir}/words/ja/odd.json", json_encode(['odd.count' => '{count} 個', 'odd.half' => '{count} 個']));
+check($en->t('odd.count', ['count' => 1]) === '' && $en->t('odd.count', ['count' => 2]) === '' && $en->t('odd.half', ['count' => 1]) === 'one' && $en->t('odd.half', ['count' => 3]) === '', 'a form for a number that is not text is nothing');
 
 check(Words::fromBrowser('en-US,en;q=0.9,ja;q=0.8') === 'en' && Words::fromBrowser('ja,en-US;q=0.9') === 'ja', 'the browser\'s first language WGE has');
 check(Words::fromBrowser('fr-FR,fr;q=0.9,ja;q=0.5') === 'ja' && Words::fromBrowser('de,ja;q=0.1,en;q=0.2') === 'en', 'the languages WGE has, by their weight');
@@ -100,7 +107,7 @@ $jaReal = new Words('ja');
 check($jaReal->t('auth.login-failed') === 'ユーザー名かパスワードが違います。' && $real->t('auth.login-failed') !== 'auth.login-failed' && $real->t('auth.login-failed') !== $jaReal->t('auth.login-failed'), 'the server\'s own tables are read beside this file');
 check($jaReal->t('auth.passphrase-short', ['min' => 16]) === 'セットアップ用パスフレーズが短すぎます（16 文字以上）。サーバー管理者がファイルを書き直してください。', 'a word with a value from the code');
 
-foreach (array_reverse(['words/ja/demo.json', 'words/en/demo.json', 'words/secret.json']) as $f) {
+foreach (['words/ja/demo.json', 'words/en/demo.json', 'words/ja/odd.json', 'words/en/odd.json', 'words/secret.json'] as $f) {
     @unlink("{$dir}/{$f}");
 }
 foreach (['words/ja', 'words/en', 'words', ''] as $d) {

@@ -33,8 +33,12 @@ final class Words
     /** @var array<string, array<string, mixed>> the tables read, by "<folder>|<language>|<group>" */
     private static array $read = [];
 
-    public function __construct(private readonly string $lang = 'ja', private readonly string $dir = __DIR__ . '/words')
+    /** The language: one WGE has, whatever was given (the review of #284, information 4). */
+    private readonly string $lang;
+
+    public function __construct(string $lang = 'ja', private readonly string $dir = __DIR__ . '/words')
     {
+        $this->lang = self::langOf($lang) ?? 'ja';
     }
 
     /** $value when it is a language WGE has, else null. */

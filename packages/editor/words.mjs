@@ -46,12 +46,25 @@ const lang = inBrowser ? cookieLang(document.cookie) ?? fromBrowser(browserLangs
 // Where the editor is tried (serve.mjs, php -S): a word missing is said in the console.
 const trying = inBrowser && /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 
+/**
+ * The tables as one, in an object of no prototype: a table's "__proto__" or "toString" is a key like
+ * any other, never a way to the words of another object (the review of #284, information 1).
+ */
+function merged(read) {
+  const out = Object.create(null);
+  for (const table of read) {
+    if (table === null || typeof table !== 'object' || Array.isArray(table)) continue;
+    for (const [key, value] of Object.entries(table)) out[key] = value;
+  }
+  return out;
+}
+
 async function readTables(language) {
   if (!inBrowser) {
     const { readdirSync, readFileSync } = await import('node:fs');
     const { pathToFileURL } = await import('node:url');
     const dir = env.WGE_WORDS_DIR ? pathToFileURL(`${env.WGE_WORDS_DIR}/${language}/`) : new URL(`./words/${language}/`, import.meta.url);
-    return Object.assign({}, ...readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(new URL(f, dir), 'utf8'))));
+    return merged(readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(new URL(f, dir), 'utf8'))));
   }
   const named = (document.documentElement.dataset.wordsGroups ?? '').split(/\s+/).filter((g) => GROUP.test(g));
   const read = await Promise.all([...new Set([...ALWAYS, ...named])].map(async (g) => {
@@ -62,7 +75,7 @@ async function readTables(language) {
       return {};
     }
   }));
-  return Object.assign({}, ...read);
+  return merged(read);
 }
 
 const tables = { ja: await readTables('ja') };
@@ -79,12 +92,17 @@ export const endSentence = (text) => (lang === 'en' ? (/[.!?]$/.test(text) ? tex
 
 function lookup(key, count) {
   for (const language of lang === 'ja' ? ['ja'] : [lang, 'ja']) {
-    const value = tables[language]?.[key];
-    if (value === undefined) continue;
+    const table = tables[language];
+    if (!table || !Object.hasOwn(table, key)) continue;
+    const value = table[key];
     if (language !== lang && trying) console.warn(`words: ${key} is not in the ${lang} table; the Japanese is shown`);
     if (typeof value === 'string') return value;
-    // A word whose form goes with a number (English): { one, other } (§2.3).
-    if (value !== null && typeof value === 'object') return (count === 1 ? value.one : value.other) ?? value.other ?? '';
+    // A word whose form goes with a number (English): { one, other } (§2.3), each text; any other
+    // shape is nothing, as Words.php has it (the review of #284, information 2).
+    if (value !== null && typeof value === 'object') {
+      const form = count === 1 && typeof value.one === 'string' ? value.one : value.other;
+      return typeof form === 'string' ? form : '';
+    }
   }
   if (trying) console.error(`words: ${key} is in no table`);
   return key;
@@ -113,8 +131,8 @@ export function wordsParts(key, values = {}) {
   return out;
 }
 
-/** The attributes a page names a word for (data-words-<attribute>="key"). */
-const ATTRIBUTES = ['title', 'placeholder', 'aria-label', 'alt', 'content'];
+/** The attributes a page names a word for (data-words-<attribute>="key"): the ones people read, nothing that does something. */
+const ATTRIBUTES = ['title', 'placeholder', 'aria-label', 'alt'];
 
 /**
  * A page's own words put in its language (§8): each element marked data-words="key" takes the word as

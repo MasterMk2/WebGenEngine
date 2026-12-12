@@ -408,8 +408,8 @@
 ### 14.1 作ったもの
 
 - `packages/editor/words.mjs`（`words`・`wordsParts`・`applyWords`・`keepLang`・`langButtons`・`wordsLocale`・`endSentence`）、`packages/editor/words-boot.js`、`packages/server/Words.php`（`Words::t`・`Words::html`・`Words::in`・`Words::forRequest`、`Html`）
-- 表：エディタは `common`・`session`・`passkey`・`reauth`・`nav`・`login`・`setup`・`account`、サーバーは `auth`（`Standalone::MESSAGES` と `Passkeys::MESSAGES`）。日本語の文は移す前と 1 字も変えていない
-- 表へ移したファイル：`login.html`・`login.mjs`・`setup.html`・`setup.mjs`・`account.html`（メール通知の欄を除く）・`account.mjs`・`session.mjs`・`passkey.mjs`・`reauth.mjs`・`nav-core.mjs`（`admin-nav.mjs` の言葉）、`security-core.mjs` の `markWords`（ナビの「セキュリティ」の印）だけ
+- 表：エディタは `common`・`session`・`passkey`・`reauth`・`external`・`nav`・`login`・`setup`・`account`、サーバーは `auth`（`Standalone::MESSAGES` と `Passkeys::MESSAGES`、外部のアカウントでのログインの断り）。日本語の文は移す前と 1 字も変えていない
+- 表へ移したファイル：`login.html`・`login.mjs`・`setup.html`・`setup.mjs`・`account.html`（メール通知の欄を除く）・`account.mjs`・`session.mjs`・`passkey.mjs`・`reauth.mjs`・`external.mjs`・`external-core.mjs`・`nav-core.mjs`（`admin-nav.mjs` の言葉）、`security-core.mjs` の `markWords`（ナビの「セキュリティ」の印）だけ
 - 言語の選び方：`account_prefs`（`Accounts::langOf`・`setLang`・`lastLangOf`・`noteLang`）、`POST /api/account/lang`、ログインとセットアップの画面の「日本語｜English」、アカウントの画面の「表示する言語」、見出し `x-wge-lang`
 - 試験：`packages/editor/words.test.mjs`（§10 の 1〜3・6 と、HTML の言葉が日本語の表と同じであること。エディタとサーバーの両方の表を見る）、`packages/server/test-words.php`、`test-standalone.php` の第 19 部（言語が権限にかかわらないこと、`account_prefs`）
 
@@ -431,17 +431,30 @@
 14. **前段の形**（`trusted-front.php`）では、アカウントの画面の「表示する言語」は出さない（利用者の表が無い）。言語は Cookie とブラウザで決まる
 15. **利用者を作る画面の言語の欄（§4.1・§11.2）は、段 0 では足さない。** 作った管理者の言語を「最後に使った言語」として入れるところまで（5）。この値が効くのは、一度もログインしていない人へのメール（§4.4）だけで、メールの言語は段 3・5 で作るため、欄もそのときに足す
 16. **ブラウザの言語が英語（または日本語でも英語でもない）の人は、この段 0 から、ログイン・セットアップ・アカウントの画面とナビ、それらの画面に返るサーバーの文が英語になる**（ほかの画面は日本語のまま。§4.1 の「自動」）。日本語の画面が変わらないのは、ブラウザが日本語を好む人（と、日本語を選んだ人）
+17. **外部のアカウントでのログイン（#264、external-login.md）の言葉も段 0 で移した**（main の取り込みで入ったもの）。画面の言葉は `words/<言語>/external.json`（いつも読む表に足した）、サーバーの断りの文は `auth.json`（`auth.external-account`・`auth.not-external`・`auth.provider`・`auth.external-throttled`）。ログインのボタンの言葉は、運営者が `externalLogin.label` に書いたものはそのまま出し、書かなかったとき（`ExternalLogin::DEFAULT_LABEL`）だけ要求の言語で出す（`auth.external-label`）
 
-### 14.5 確かめたこと（日本語の文）
+### 14.3 独立のレビュー（a306d74）の情報
+
+- 1〜4 はこの PR で直した（直す前に落ちる試験を入れた）
+  1. 表を合わせるときに `Object.assign({}, …)` を使っていたので、表の `__proto__` が引き先を差し替えられた。プロトタイプの無いオブジェクトに合わせ、引くときも自分の鍵だけを見る
+  2. 数の形の値が文字でないと `words()` が落ちた。文字でない形は空文字にした（PHP と同じ）。表の照合も、`one`・`other` が文字であることを縛る
+  3. `applyWords` が `content` 属性も置き換えていた（使っていない）。読む属性（`title`・`placeholder`・`aria-label`・`alt`）だけにした
+  4. `new Words('..')` のように直接作ると、言語を照らしていなかった。コンストラクターでも `ja`・`en` と照らし、ほかは日本語にする
+- 記録だけ
+  - 5：`wge_lang` の Cookie は `__Host-` を付けていないので、同じサイトの別のサブドメインのページが置ける。変わるのは管理画面の言語だけ（権限にもファイル名にもかかわらない）。`__Host-` にすると `Path=/` に限られ、エディタを `/cms/` に置いたときにほかのサイトと分けられなくなるため、このままにする
+  - 6：取り込みの途中で `MESSAGES` が表に無い鍵を指していた。取り込みで鍵を足した（`test-standalone.php` の「どの `MESSAGES` も句点で終わる」検査で縛られている）
+  - 7：`account_prefs` の `ON DELETE CASCADE` は、SQLite では外部キーを有効にしていないので効かない。WGE は利用者を消さない（無効にするだけ）ので害は無い。利用者を消す作りを足すときは、ほかの表（`second_factors` など）と一緒に消す
+
+### 14.4 確かめたこと（日本語の文）
 
 - 表へ移したファイルから消えた日本語の文字列（362）は、すべて日本語の表の値に（`${…}` を値の所として）含まれる。そのうち 6 つは、条件で文を分けたもの（§2.5）で、分けた鍵を並べると元と同じ文になることを手で確かめた
 - 日本語のブラウザで、ログイン・失敗の文・セットアップ・アカウント・ナビの画面の文を main と比べ、違いは足したもの（言語の切り替え、「表示する言語」の欄）だけだった
 
-### 14.3 直す前に落ちた試験
+### 14.5 直す前に落ちた試験
 
 - `words.test.mjs`：表が無い、移したファイルに日本語がある、`editor.mjs` の `data-wge-part="${label}"` がエスケープを通らない（§3.1）
 - `test-standalone.php` の第 19 部を main の `Standalone.php` で回すと、言語ごとの文の照合が 9 つ落ち、`Accounts::setLang` が無くて止まる（状態と答えの形が言語で変わらないことは、main でも通る）
 
-### 14.4 ついでに直したもの
+### 14.6 ついでに直したもの
 
 - エディタのプレビューで、フッターが 2 回描かれていた（3d411af で同じ行が 2 つになった）。1 つにした
