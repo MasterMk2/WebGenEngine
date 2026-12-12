@@ -19,6 +19,7 @@ import { defaultGroup, groupAfter, groupChoices, typeChoices } from './data-core
 import { choicesFromText, fieldAttrShown, fieldKey, followedName, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords, freeName, isFormClosed, nameKeys, nameProblemWords, namesTaken, namesToMend, problemPath, readName, textFromChoices, withOwnNames } from './forms-core.mjs';
 import { imageSizeProps, imageSizeWords } from './media-core.mjs';
 import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeEmptyItem, splitItem, withoutMarker } from './lists-core.mjs';
+import { joinParagraphNext, joinParagraphPrevious } from './paragraphs-core.mjs';
 import { blockOrder, canvasAction, chosenBlockWords, cutWords, EDGE_WORDS, movedWords, pasteRefusal, pasteTarget, step } from './keys-core.mjs';
 import { backToSaved, lostSaveFound } from './save-core.mjs';
 
@@ -1810,6 +1811,7 @@ function onEditKey(e) {
   // While the IME is composing, Enter and Esc belong to the IME (R2).
   if (e.isComposing || ed.composing || e.keyCode === 229) return;
   if (nodeAt(state.doc, ed.path).type === 'ListItem' && onItemKey(e)) return;
+  if (nodeAt(state.doc, ed.path).type === 'Text' && onParagraphKey(e)) return;
   const mod = e.ctrlKey || e.metaKey;
   if (e.key === 'Escape') {
     e.preventDefault();
@@ -2456,6 +2458,31 @@ function onItemKey(e) {
     return true;
   }
   return false;
+}
+
+// Backspace at a paragraph's head joins it to the paragraph (or the list's last item) before it, and
+// Delete at its end takes in the paragraph after it, as in a word processor (editor-ux.md §3.13; what
+// each does to the page is in paragraphs-core.mjs). Tried on a copy of the page first: with nothing
+// to join with, or words that may not stand there, the key does what it did before (nothing at the
+// edge of the words) and what is being written stays as it is. True when the key was taken.
+function onParagraphKey(e) {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+  const back = e.key === 'Backspace';
+  if (!back && e.key !== 'Delete') return false;
+  const { el, path } = state.editing;
+  if (!caretAtEdge(el, back ? 'start' : 'end')) return false;
+  const own = inlineFromDom(el);
+  const join = back ? joinParagraphPrevious : joinParagraphNext;
+  try {
+    if (join(sf, sf.parse(state.source), path, own) === null) return false;
+  } catch {
+    return false;
+  }
+  e.preventDefault();
+  stopEditing();
+  // The words written so far and the joining are one edit: one undo step.
+  writeListEdit((doc) => join(sf, doc, path, own));
+  return true;
 }
 
 // Whether the block being written is empty in the source and still is: a paragraph or an item, which
