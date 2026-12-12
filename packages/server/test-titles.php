@@ -103,8 +103,8 @@ check($tiTitle($sbPost) === '合成の記事 – 合成の祭' && $tiOg($sbPost)
 check($tiTitle($sbR('blog/index.html')) === '合成のブログ – 合成の祭' && $tiOg($sbR('blog/index.html')) === '合成のブログ', 'its contents page: the blog\'s name, then the site\'s');
 
 // A post's author and publisher (rendering.md §5.1.3.1): the site, as an Organization, by the name
-// its <title> is given (§5.2.1 5): a blog alone's name; a site's name, not its blog's; in Japanese,
-// a post being written in it. With the site's top as its address. Never a person's account name.
+// its <title> is given (§5.2.1 5): a blog alone's name; a site's name, not its blog's; in the blog's
+// language (the site's main one, #247). With the site's top as its address. Never a person's account name.
 $tiPosting = static fn (string $html): ?array => preg_match('#<script type="application/ld\+json">(\{"@context":"https://schema.org","@type":"BlogPosting",[^<]*)</script>#', $html, $m) === 1 ? json_decode($m[1], true) : null;
 $tiOrg = static fn (string $name, string $url): array => ['@type' => 'Organization', 'name' => $name, 'url' => $url];
 $soloLd = $tiPosting($soloR('20261212-aaaa/index.html'));
@@ -115,7 +115,7 @@ check(($sbLd['author'] ?? null) === $tiOrg('合成の祭', 'https://fest.example
 $tiPublish($lbP, 'top', ['title' => 'Home', 'path' => 'index.html']);
 $tiPublish($lbP, '20261212-cccc', ['title' => '合成の記事', 'date' => '2026-12-12']);
 $lbLd = $tiPosting($lbR('blog/20261212-cccc/index.html'));
-check(($lbLd['author']['name'] ?? null) === '合成の祭（日本語）' && $tiTitle($lbR('blog/20261212-cccc/index.html')) === '合成の記事 – 合成の祭（日本語）', 'a site whose main language is another: the post\'s publisher is its Japanese name, as its <title> says: ' . json_encode($lbLd, JSON_UNESCAPED_UNICODE));
+check(($lbLd['author']['name'] ?? null) === '合成の祭 & <夏>' && ($lbLd['publisher']['name'] ?? null) === '合成の祭 & <夏>' && $tiTitle($lbR('blog/20261212-cccc/index.html')) === '合成の記事 – 合成の祭 & <夏>', 'a site whose main language is another: the post\'s publisher is the name in its main language, as its <title> says: ' . json_encode($lbLd, JSON_UNESCAPED_UNICODE));
 $tiAccountNames = (string) json_encode([$soloLd, $sbLd, $lbLd], JSON_UNESCAPED_UNICODE);
 check(!str_contains($tiAccountNames, 'Person'), 'never a person');
 // Written again by a rebuild (--rebuild): a post written before (no author nor publisher) gets them.
