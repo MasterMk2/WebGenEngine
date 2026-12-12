@@ -10,8 +10,22 @@ const answer = { ok: true, screens: [
   { id: 'stall-map', name: '出展の地図', label: '出展の地図', who: 'publish', pluginVersion: '1.2.0', types: [STALL, MAP], drafts: true },
   { id: 'reader', label: '読むだけ', who: 'edit', types: [STALL] },
 ] };
-const writer = screenOf(answer, 'stall-map');
-const reader = screenOf(answer, 'reader');
+// The types as the ping gives them (Data::forEditor(): every field with its limits).
+const PING_TYPES = [STALL, MAP, { id: 'event', label: '催し', title: 'name', fields: [{ name: 'name', label: '名前', type: 'text', max: 60 }] }];
+const writer = screenOf(answer, 'stall-map', PING_TYPES);
+const reader = screenOf(answer, 'reader', PING_TYPES);
+
+test('the screen\'s types are the ping\'s, by the ids the row names (ids or declarations)', () => {
+  // A row with the plugin's declaration as written (no max) or the ids only: the ping's declaration.
+  const raw = { id: 'stall', label: '出展', title: 'name', fields: [{ name: 'name', label: '名前', type: 'text' }] };
+  for (const types of [[raw], ['stall'], ['stall', 'stall'], [raw, 'nope'], [{ id: 'stall' }]]) {
+    assert.deepEqual(screenOf({ ok: true, screens: [{ id: 'p', label: 'P', types }] }, 'p', PING_TYPES).types, [STALL], JSON.stringify(types));
+  }
+  assert.deepEqual(screenOf({ ok: true, screens: [{ id: 'p', label: 'P', types: ['stall'] }] }, 'p').types, [], 'without the ping\'s types, none');
+  const s = screenOf({ ok: true, screens: [{ id: 'p', label: 'P', types: ['stall'], drafts: true }] }, 'p', PING_TYPES);
+  assert.equal(planOf('entries.saveDraft', { id: 'data-stall-a1', values: { name: 'あ'.repeat(60) }, revision: 1 }, s).ok, true, 'the limits of the ping\'s declaration');
+  assert.equal(planOf('entries.saveDraft', { id: 'data-stall-a1', values: { name: 'あ'.repeat(61) }, revision: 1 }, s).reason, 'invalid');
+});
 
 test('the screen to open: #id=<id> only (no query), among those the server gave the person', () => {
   assert.equal(screenIdOf('#id=stall-map'), 'stall-map');
@@ -87,6 +101,9 @@ test('the limits: 8 waiting, 60 writes, 120 reads, 10 lists, 120 lines a minute'
   assert.equal(r.begin('context', 40).reason, 'busy', 'a list counts as a read too: 10 + 110');
   const n = limits();
   for (let i = 0; i < 120; i++) assert.equal(n.begin('notify', 0), null);
+  assert.equal(n.begin('notify', 0).reason, 'busy');
+  // The height has a limit of its own: asking for it often does not stop the lines, nor the other way.
+  for (let i = 0; i < 120; i++) assert.equal(n.begin('resize', 0), null);
   assert.equal(n.begin('resize', 0).reason, 'busy');
   assert.equal(n.waiting, 0);
 });
@@ -129,6 +146,15 @@ test('writing: only with the screen\'s drafts, checked as the server checks a th
   assert.equal(bad({ values: { name: 'x' }, tr: { en: { note: 'hi' } } }).reason, 'invalid', 'a translation where the site has no other language');
   const withEn = planOf('entries.saveDraft', { id: 'data-stall-a1', values: { name: 'x' }, tr: { en: { note: 'hi' } }, revision: 1 }, writer, ['ja', 'en']);
   assert.match(withEn.body.source, /"tr": \{\n {4}"en": \{\n {6}"note": "hi"/);
+  // A translation encode would leave out without a word is refused: a language the site has not (or its
+  // main one), a field that is not translated or not there, a language named __proto__.
+  const trOf = (tr) => planOf('entries.saveDraft', { id: 'data-stall-a1', values: { name: 'x' }, tr, revision: 1 }, writer, ['ja', 'en']);
+  assert.match(trOf({ fr: { note: 'salut' } }).message, /言語「fr」/);
+  assert.match(trOf({ ja: { note: 'やあ' } }).message, /言語「ja」/);
+  assert.match(trOf({ en: { name: 'Shop' } }).message, /欄「name」は訳せません/);
+  assert.match(trOf({ en: { color: 'red' } }).message, /欄「color」は訳せません/);
+  assert.match(trOf(JSON.parse('{"__proto__": {"note": "hi"}}')).message, /言語「__proto__」/);
+  assert.equal(trOf({}).ok, true);
   const made = planOf('entries.create', { type: 'stall', values: { name: '新しい店' } }, writer, ['ja'], () => 'b2c3');
   assert.deepEqual([made.path, made.body.create, made.write, made.thing, made.key], ['/pages/data-stall-b2c3/load', true, true, 'data-stall-b2c3', 'b2c3']);
   assert.equal(planOf('entries.create', { type: 'stall', key: 'my-shop', values: {} }, writer).path, '/pages/data-stall-my-shop/load');

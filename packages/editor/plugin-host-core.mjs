@@ -13,16 +13,20 @@ export const OPS = Object.freeze({
   'entries.get': 'read',
   'entries.saveDraft': 'write',
   'entries.create': 'write',
-  notify: 'local',
-  resize: 'local',
+  notify: 'notify',
+  resize: 'resize',
 });
+
+// The kinds answered at once, in the page: they never wait for the server.
+const AT_ONCE = new Set(['notify', 'resize']);
 
 /**
  * The limits (§2.1): requests waiting for their answers at once; requests a minute by kind (a list
- * counts as a read too); the size of one request. notify and resize, answered at once, count in their
- * own minute's limit (推奨で決定 2026-12-12: a plugin's bug writing the line over and over stops there).
+ * counts as a read too); the size of one request. notify and resize, answered at once, each count in
+ * a minute's limit of their own (推奨で決定 2026-12-12: a plugin's bug writing the line over and over
+ * stops there, and one asking for its height often does not stop its lines).
  */
-export const LIMITS = Object.freeze({ waiting: 8, minute: 60_000, write: 60, read: 120, list: 10, local: 120, bytes: 256 * 1024, depth: 32 });
+export const LIMITS = Object.freeze({ waiting: 8, minute: 60_000, write: 60, read: 120, list: 10, notify: 120, resize: 120, bytes: 256 * 1024, depth: 32 });
 
 /** The frame's height a plugin may ask for (§2.3), in CSS px. */
 export const HEIGHT = Object.freeze({ min: 120, max: 4000 });
@@ -75,12 +79,17 @@ export function screenIdOf(hash) {
  * The screen of that id among those GET /api/plugin-ui gave (only those the person may open), made
  * plain: { id, name, label, who, version, types, drafts }. Null when it is not there or not well formed.
  * `drafts` is true only when the server says so (until it does, the writing operations are refused).
+ * The types are taken from `pingTypes` (GET /api/ping's, as Data::forEditor() gives them: every field
+ * with its limits, as checkEntry needs them) by the ids the row names, whether the row gives the types'
+ * ids or their declarations; one the ping does not have is left out.
  */
-export function screenOf(answer, id) {
+export function screenOf(answer, id, pingTypes = []) {
   const rows = answer?.ok === true && Array.isArray(answer.screens) ? answer.screens : [];
   const row = rows.find((s) => s && s.id === id);
   if (!row || !PLUGIN_ID.test(row.id) || typeof row.label !== 'string' || !Array.isArray(row.types)) return null;
-  const types = row.types.filter((t) => t && typeof t.id === 'string' && Array.isArray(t.fields));
+  const known = new Map((Array.isArray(pingTypes) ? pingTypes : []).filter((t) => t && typeof t.id === 'string' && Array.isArray(t.fields)).map((t) => [t.id, t]));
+  const ids = row.types.map((t) => (typeof t === 'string' ? t : t?.id));
+  const types = [...new Set(ids)].filter((t) => known.has(t)).map((t) => known.get(t));
   return {
     id: row.id,
     name: typeof row.name === 'string' ? row.name : '',
@@ -145,7 +154,7 @@ export function readRequest(data, ports = 0) {
  */
 export function limits() {
   let waiting = 0;
-  const seen = { write: [], read: [], list: [], local: [] };
+  const seen = { write: [], read: [], list: [], notify: [], resize: [] };
   const within = (kind, now) => {
     seen[kind] = seen[kind].filter((t) => now - t < LIMITS.minute);
     return seen[kind].length < LIMITS[kind];
@@ -154,7 +163,7 @@ export function limits() {
     begin(op, now) {
       const kind = OPS[op];
       const kinds = kind === 'list' ? ['list', 'read'] : [kind];
-      const waits = kind !== 'local';
+      const waits = !AT_ONCE.has(kind);
       if ((waits && waiting >= LIMITS.waiting) || !kinds.every((k) => within(k, now))) return refusal('busy', '要求が多すぎます。しばらくしてから、もう一度試してください。');
       for (const k of kinds) seen[k].push(now);
       if (waits) waiting++;
@@ -212,6 +221,15 @@ function contentOf(type, values, tr, langs) {
   const unknown = Object.keys(values).find((k) => !names.has(k));
   if (unknown !== undefined) return refusal('invalid', `データの種類「${type.label}」に、欄「${unknown}」はありません。`);
   if (tr !== undefined && (!isPlain(tr) || Object.values(tr).some((x) => !isPlain(x)))) return refusal('invalid', 'tr は、言語ごとの欄の名前と値のオブジェクトにしてください。');
+  // The translations too, not left out without a word by encode: a language the site has after its
+  // main one, a field of the type that is translated.
+  const others = langs.slice(1);
+  const translated = new Set(type.fields.filter((f) => f.translate === true).map((f) => f.name));
+  for (const [lang, of] of Object.entries(tr ?? {})) {
+    if (!others.includes(lang)) return refusal('invalid', `tr の言語「${lang}」は、このサイトの言語（最初の言語のほか）ではありません。`);
+    const wrong = Object.keys(of).find((k) => !translated.has(k));
+    if (wrong !== undefined) return refusal('invalid', `データの種類「${type.label}」で、欄「${wrong}」は訳せません。`);
+  }
   const source = encode(type, values, tr ?? {});
   const problem = checkEntry(type, source, langs.slice(1));
   if (problem !== null && problem !== undefined) return refusal('invalid', problem.field ? `欄「${problem.field}」の値が正しくありません（${problem.code}）。` : `内容が正しくありません（${problem.code}）。`);
@@ -294,9 +312,90 @@ export function replyOf(id, result) {
   return out;
 }
 
+/**
+ * One screen's talk on its port (§2.1), without the DOM, so that the order things are done in is tested
+ * here: nothing before the plugin's module says it is there (`onReady()` then); each request read,
+ * limited, planned and answered; a request that cannot be read and has no id is not answered; the
+ * limits' count given back whatever happens; nothing answered once closed. `post(message)` sends on
+ * the port, `fetchIt(url, init)` fetches, `notify(text)` shows the line, `resize(height)` sets the
+ * frame's height; `ping` and `screen` (screenOf()) are the editor's; `langs` the site's languages.
+ */
+export function hostSession({ post, fetchIt, now = () => Date.now(), notify, resize, onReady = () => {}, ping, screen, langs = [] }) {
+  const limit = limits();
+  let ready = false;
+  let over = false;
+
+  async function run(req) {
+    const plan = planOf(req.op, req.args, screen, langs);
+    if (!plan.ok) return plan;
+    if (plan.do === 'context') return { ok: true, value: contextOf(ping, screen) };
+    if (plan.do === 'notify') {
+      notify(plan.text);
+      return { ok: true, value: null };
+    }
+    if (plan.do === 'resize') {
+      resize(plan.height);
+      return { ok: true, value: plan.height };
+    }
+    const [url, init] = fetchOf(plan, screen);
+    let res;
+    try {
+      const answer = await fetchIt(url, init);
+      res = await answer.json().catch(() => null);
+      if (res?.wge !== 1) res = { ok: false, reason: 'blocked' };
+    } catch {
+      res = { ok: false, reason: 'network' };
+    }
+    return answerOf(req.op, plan, res);
+  }
+
+  async function receive(data, ports) {
+    if (over) return;
+    if (!ready) {
+      if (isReady(data) && ports === 0) {
+        ready = true;
+        onReady();
+      }
+      return;
+    }
+    const req = readRequest(data, ports);
+    if (!req.ok) {
+      if (req.id !== null) post(replyOf(req.id, req));
+      return;
+    }
+    const busy = limit.begin(req.op, now());
+    if (busy) {
+      post(replyOf(req.id, busy));
+      return;
+    }
+    let result;
+    try {
+      result = await run(req);
+    } catch {
+      result = refusal('failed', '処理できませんでした。');
+    } finally {
+      if (!AT_ONCE.has(OPS[req.op])) limit.end();
+    }
+    if (!over) post(replyOf(req.id, result));
+  }
+
+  return {
+    receive,
+    close() {
+      over = true;
+    },
+    get ready() {
+      return ready;
+    },
+    get waiting() {
+      return limit.waiting;
+    },
+  };
+}
+
 // The screens a type is read by (§2.4 の 2): those of GET /api/plugin-ui's rows (as an admin reads them,
-// every screen on and approved) whose plugin declares that type.
-const screensOfType = (typeId, screens) => (typeof typeId === 'string' && Array.isArray(screens) ? screens.filter((s) => s && Array.isArray(s.types) && s.types.some((t) => t?.id === typeId)) : []);
+// every screen on and approved) whose plugin declares that type (the row naming it by id or declaration).
+const screensOfType = (typeId, screens) => (typeof typeId === 'string' && Array.isArray(screens) ? screens.filter((s) => s && Array.isArray(s.types) && s.types.some((t) => (typeof t === 'string' ? t : t?.id) === typeId)) : []);
 
 /**
  * The line §2.4 の 2 adds to a rule's "entry" action (the rules screen, a plugin's row and its check
@@ -316,7 +415,7 @@ export function readersWords(action, screens) {
  * [{ from: 'site' | <plugin id>, label }]. A rule turned off is still named (it may be turned on).
  */
 export function rulesInto(screen, siteRules, plugins) {
-  const own = new Set((Array.isArray(screen?.types) ? screen.types : []).map((t) => t?.id));
+  const own = new Set((Array.isArray(screen?.types) ? screen.types : []).map((t) => (typeof t === 'string' ? t : t?.id)));
   const into = (rule) => (Array.isArray(rule?.do) ? rule.do : []).some((a) => a?.action === 'entry' && own.has(a.type));
   const label = (rule) => (typeof rule?.label === 'string' && rule.label !== '' ? rule.label : String(rule?.id ?? ''));
   return [

@@ -217,12 +217,13 @@ Access-Control-Allow-Origin: *（モジュール（`.mjs`・`.js` と `_wge/api.
 - 1 つの要求：`{id: 数, op: 名前, args: {…}}`。答え：`{id, ok: true, value}` か `{id, ok: false, reason, message}`
 - 中身は JSON で書ける値だけ（文字・数・真偽・null・配列・オブジェクト）。関数・`Blob`・`MessagePort` などは断る。1 つの要求は 256 KB まで
 - 同時に答えを待てる要求は 8 つまで。書く要求は 1 分に 60 回まで。読む要求（`context`・`entries.list`・`entries.get`）は 1 分に 120 回まで、うち `entries.list`（1 回で 2,000 件まで読む）は 1 分に 10 回まで。超えたら `busy` で断る（プラグインの不具合でエディタの画面と API を詰まらせないため）
-  - `notify`・`resize`（すぐ答える。待つ数には入れない）も、1 分に 120 回まで（推奨で決定 2026-12-12、PR 3：プラグインの不具合で知らせの行を書き続けるのを、そこで止める）
+  - `notify`・`resize`（すぐ答える。待つ数には入れない）も、それぞれ 1 分に 120 回まで（推奨で決定 2026-12-12、PR 3：プラグインの不具合で知らせの行を書き続けるのを、そこで止める。枠を分けるのは、高さを何度も頼むプラグインで「保存しました」の行が断られないため）
 - **口の受け渡し**（PR 3 で決めた形。主担当の確認 2026-12-12）
   - 枠の中の `api.mjs` は、口を受け取るために、枠の窓の `message` を 1 回だけ聞く。受けるのは、`event.source === window.parent`（自分の窓ではない）で、`event.ports.length === 1` で、中身がちょうど `{wge: 'plugin-ui', v: 1}` のものだけ。受けたら、聞くのをやめる（`plugin-ui-api.test.mjs` で縛る）
   - 受けた口に、すぐ `{wge: 'ready', v: 1}` を送る。エディタはこれを 10 秒（`READY_MS`）待ち、来なければ「プラグインの画面を読み込めませんでした。」と言って枠を捨てる。これより前に来たものは何もしない
   - だから、プラグインのモジュールは `api.mjs` を最初に（静的な `import` で）読む。あとから動的に読むと、口を受け取り損ねることがある
   - 「窓の `message` を聞かない」の試験（`no-window-message.test.mjs`）は、枠の中で動く `packages/editor/plugin-ui/` を除いて、エディタのすべてのモジュールとページを読む。口（`port…`）の `onmessage` だけを許し、`addEventListener('message', …)` はどこにも書かない
+    - この試験はソースの文字を見る仕掛けなので、`window['onmessage'] = …`・`Object.assign(window, { onmessage })`・変数に入れたイベント名のような書き方は捕まえない。動かして確かめるのは、PR 3 の Playwright の通し（窓へ `postMessage` しても何も起きないこと）
 
 ### 2.2 プラグインが使うモジュール
 
