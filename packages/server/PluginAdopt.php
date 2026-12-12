@@ -110,7 +110,7 @@ final class PluginAdopt
             $name = (string) $name;
             $row = ['name' => $name, 'label' => $part['label']];
             $site = $this->api->partDraft($name);
-            $was = $exported['parts'][$name] ?? null;
+            $was = $this->exported($exported, 'parts', $name);
             $by['parts'][$name] = $site;
             if ($site === null) {
                 $parts[] = $row + ['state' => 'refused', 'why' => 'no-parts'];
@@ -149,7 +149,7 @@ final class PluginAdopt
         foreach (is_array($raw['types'] ?? null) ? $raw['types'] : [] as $t) {
             $id = (string) $t['id'];
             $row = ['id' => $id, 'label' => (string) $t['label']];
-            $was = $exported['types'][$id] ?? null;
+            $was = $this->exported($exported, 'types', $id);
             if (isset($ownTypes[$id])) {
                 $types[] = $row + ['state' => 'refused', 'why' => 'plugin', 'plugin' => ['id' => $ownTypes[$id], 'name' => $names[$ownTypes[$id]] ?? $ownTypes[$id]]];
             } elseif (!isset($have[$id])) {
@@ -186,6 +186,8 @@ final class PluginAdopt
                 }
             } else {
                 [, $siteRules] = $this->rules->manage('GET', '/api/rules', '', $this->forms !== null ? ($this->forms)() : []);
+                // (The rules as the screen reads them, its objects as arrays, as the types are: the review of #233, low 1.)
+                $siteRules = json_decode(json_encode($siteRules, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), true);
                 $by['rulesHash'] = $siteRules['hash'] ?? null;
                 $haveRules = array_column(is_array($siteRules['rules']['rules'] ?? null) ? $siteRules['rules']['rules'] : [], null, 'id');
                 $count = count($haveRules);
@@ -213,6 +215,17 @@ final class PluginAdopt
         $judged['zipRules'] = $zipRules;
         $judged['siteRules'] = $siteRules;
         return $judged;
+    }
+
+    /**
+     * What the zip's record says a part or type was when exported, taken only when this site exported
+     * that very one (Plugins::exportedHere; the review of #233, low 2): a record naming anything else
+     * (forged, or another site's) is as none, so nothing the site has is written over by it.
+     */
+    private function exported(?array $record, string $what, string $name): ?string
+    {
+        $hash = $record[$what][$name] ?? null;
+        return is_string($hash) && $this->plugins->exportedHere($what === 'parts' ? 'part' : 'type', $name, $hash) ? $hash : null;
     }
 
     private static function same(array $a, array $b): bool
@@ -254,7 +267,13 @@ final class PluginAdopt
             }
         }
         $failed = array_filter([$done['types'], $done['rules'], ...array_values($done['parts'])], static fn (?array $r): bool => $r !== null && $r['ok'] !== true);
-        return [200, ['ok' => true, 'taken' => $done, 'complete' => $failed === []] + self::said($judged)];
+        // What went in, by name, for the audit (the review of #233): the way alone does not say it.
+        $went = [
+            'parts' => array_keys(array_filter($done['parts'], static fn (array $r): bool => $r['ok'] === true)),
+            'types' => ($done['types']['ok'] ?? false) === true ? $taking : [],
+            'rules' => ($done['rules']['ok'] ?? false) === true ? $newRules : [],
+        ];
+        return [200, ['ok' => true, 'taken' => $done, 'went' => $went, 'complete' => $failed === []] + self::said($judged)];
     }
 
     /** types.json with the zip's new and changed types, and the site's references to them as the plugin's made the same file's. */

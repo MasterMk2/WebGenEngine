@@ -2336,7 +2336,7 @@ $ad = static function (string $method, string $target, mixed $body = null, strin
     $forms = $opened['forms'] === null ? null : $opened['forms']->publishedForms(...);
     $files = $opened['plugins'] === null ? null : new \WebGenEngine\Server\PluginFiles($opened['api'], $opened['plugins'], $format, $adDir . '/site', 'Asia/Tokyo', static fn (): int => 1_765_500_000, forms: $forms);
     $adopt = $files === null ? null : new \WebGenEngine\Server\PluginAdopt($files, $opened['api'], $opened['plugins'], $siteAdmin, $opened['rules'], $forms);
-    $sa = new Standalone($adAccounts, $opened['api'], $adDb, $packages, $adDir . '/site', ['http://127.0.0.1:8770'], null, $now, copySamples: $opened['copySamples'], theme: $opened['theme'], forms: $opened['forms'], siteAdmin: $siteAdmin, plugins: $opened['plugins'], rules: $opened['rules'], pluginFiles: $files, pluginAdopt: $adopt);
+    $sa = new Standalone($adAccounts, $opened['api'], $adDb, $packages, $adDir . '/site', ['http://127.0.0.1:8770'], $adDir . '/audit.jsonl', $now, copySamples: $opened['copySamples'], theme: $opened['theme'], forms: $opened['forms'], siteAdmin: $siteAdmin, plugins: $opened['plugins'], rules: $opened['rules'], pluginFiles: $files, pluginAdopt: $adopt);
     if (!isset($adJar[$as])) {
         [, $h] = $sa->handle('POST', '/api/login', json_encode(['name' => $as, 'password' => $pw[$as]]), ['host' => $host] + $json);
         preg_match('/^wge-session=([^;]*)/', $h['Set-Cookie'] ?? '', $m);
@@ -2403,6 +2403,16 @@ $adChanged2 = $adChanged;
 $adChanged2['fest/card.wge'] = str_replace('固定の文', 'もう一度手で直した文', $adCard);
 [, , $body] = $ad('POST', '/api/plugin-files/adopt', ['zip' => $adZip($adChanged2)]);
 check(($adState($body['parts'] ?? [])['card'] ?? null) === 'conflict', 'a part the site changed since the export: never written over (conflict): ' . json_encode($body['parts'] ?? $body, JSON_UNESCAPED_UNICODE));
+// The review of #233 (low 2, PoC 2): a record naming the site's draft now (forged: the site never exported
+// that one) made it a change, and the site's edit was written over. What the zip says it was is taken only
+// when this site exported that very one (the server's record of its exports).
+$adSiteNow = (string) $adDb->query("SELECT draft_source FROM pages WHERE id = 'part-card'")->fetchColumn();
+$adForged = $adChanged2;
+$adForgedRecord = json_decode($adEntries['fest/' . \WebGenEngine\Server\PluginFiles::EXPORTED], true);
+$adForgedRecord['parts']['card'] = hash('sha256', $adSiteNow);
+$adForged['fest/' . \WebGenEngine\Server\PluginFiles::EXPORTED] = json_encode($adForgedRecord);
+[, , $body] = $ad('POST', '/api/plugin-files/adopt', ['zip' => $adZip($adForged)]);
+check(($adState($body['parts'] ?? [])['card'] ?? null) === 'conflict', 'a record that names the site\'s draft, never exported: not taken (conflict), the site\'s edit not written over: ' . json_encode($body['parts'] ?? $body, JSON_UNESCAPED_UNICODE));
 // A plugin written by hand (no record): new things go in; the site's reference to its type as the plugin's loses "plugin".
 [, , $adTypes] = $ad('GET', '/api/types');
 $adVisit = ['id' => 'visit', 'label' => '来場', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text'], ['name' => 'guest', 'label' => '招待客', 'type' => 'ref', 'to' => 'guest', 'plugin' => 'hand']]];
@@ -2415,6 +2425,11 @@ $adHand = ['version' => 1, 'id' => 'hand', 'name' => '手で書いたもの', 'p
     'parts' => [['name' => 'badge', 'label' => '名札', 'file' => 'badge.wge', 'slots' => []]],
     'rules' => [['id' => 'tell', 'label' => '申し込みの通知', 'on' => ['form' => 'apply'], 'do' => [['action' => 'notify', 'subject' => '申し込み']]]]];
 $adHandZip = $adZip(['hand/plugin.json' => json_encode($adHand, JSON_UNESCAPED_UNICODE), 'hand/badge.wge' => "<Text>名札</Text>\n"]);
+// The review of #233 (low 1, PoC 4): with a rules.json of the site's, a zip with rules was refused 500
+// (the rules' screen answers them as an object). A rule of the site's own first.
+[, , $adRules] = $ad('GET', '/api/rules');
+check($ad('POST', '/api/rules', ['rules' => ['version' => 1, 'rules' => [['id' => 'own', 'label' => 'サイトの通知', 'on' => ['form' => 'apply'], 'do' => [['action' => 'notify', 'subject' => 'サイト']]]]], 'expectedHash' => $adRules['hash'] ?? null])[0] === 200, 'a rule of the site\'s own');
+$adAuditBefore = is_file($adDir . '/audit.jsonl') ? count(file($adDir . '/audit.jsonl')) : 0;
 [$status, , $body] = $ad('POST', '/api/plugin-files/adopt', ['zip' => $adHandZip]);
 check($status === 200 && $adState($body['parts'] ?? []) === ['badge' => 'new'] && $adState($body['types'] ?? [], 'id') === ['guest' => 'new'] && $adState($body['rules'] ?? [], 'id') === ['tell' => 'new'] && ($body['exported'] ?? null) === false
     && ($body['refs'] ?? null) === [['type' => 'visit', 'typeLabel' => '来場', 'field' => 'guest', 'to' => 'guest']], 'a plugin written by hand: each new, and the reference said: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
@@ -2426,6 +2441,11 @@ check($status === 200 && ($body['complete'] ?? null) === true && in_array('guest
     'taken in: the type in types.json, the reference the same file\'s: ' . json_encode([$body['taken'] ?? $body, $adVisitNow], JSON_UNESCAPED_UNICODE));
 check((array_column($adRules['rules']['rules'] ?? [], 'enabled', 'id')['tell'] ?? null) === false && $adDb->query("SELECT draft_source FROM pages WHERE id = 'part-badge'")->fetchColumn() === "<Text>名札</Text>\n" && $adDb->query("SELECT published FROM pages WHERE id = 'part-badge'")->fetchColumn() === null,
     'the rule in rules.json turned off; the part a draft, not published: ' . json_encode($adRules['rules'] ?? $adRules, JSON_UNESCAPED_UNICODE));
+check(array_column($adRules['rules']['rules'] ?? [], 'id') === ['own', 'tell'], 'the site\'s own rule kept, the zip\'s after it');
+// The review of #233 (information): the audit says what went in, not only the way.
+$adAudit = array_map(static fn (string $l): array => (array) json_decode($l, true), array_slice(is_file($adDir . '/audit.jsonl') ? file($adDir . '/audit.jsonl') : [], $adAuditBefore));
+$adTaken = array_values(array_filter($adAudit, static fn (array $l): bool => ($l['path'] ?? null) === '/api/plugin-files/adopt' && isset($l['went'])));
+check(count($adTaken) === 1 && ($adTaken[0]['plugin'] ?? null) === 'hand' && ($adTaken[0]['went'] ?? null) === ['parts' => ['badge'], 'types' => ['guest'], 'rules' => ['tell']], 'the audit\'s line of the taking-in names what went in: ' . json_encode($adAudit, JSON_UNESCAPED_UNICODE));
 // A name a plugin that is on has: refused (taking it would stop that plugin).
 mkdir($adDir . '/plugins/owner', 0775, true);
 file_put_contents($adDir . '/plugins/owner/plugin.json', json_encode(['version' => 1, 'id' => 'owner', 'name' => '持ち主', 'permissions' => ['data-types'], 'types' => [['id' => 'owned', 'label' => '持ち物', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]], JSON_UNESCAPED_UNICODE));

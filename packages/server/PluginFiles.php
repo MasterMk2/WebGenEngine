@@ -310,6 +310,14 @@ final class PluginFiles
         if (strlen($zip) > $this->limit()) {
             return [413, ['ok' => false, 'reason' => 'too-large', 'bytes' => strlen($zip), 'limit' => $this->limit()]];
         }
+        // What went out, kept on the server: taken back in, a zip's record is believed only of these (§4.9).
+        $at = ($this->now !== null ? ($this->now)() : time()) * 1000;
+        foreach ($record['parts'] as $name => $hash) {
+            $this->plugins->noteExported('part', (string) $name, $hash, $at);
+        }
+        foreach ($record['types'] as $name => $hash) {
+            $this->plugins->noteExported('type', (string) $name, $hash, $at);
+        }
         return [200, ['ok' => true, 'zip' => $zip, 'filename' => $id . '-' . preg_replace('/[^0-9A-Za-z.-]/', '-', (string) $version) . '.zip']];
     }
 

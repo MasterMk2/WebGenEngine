@@ -242,6 +242,8 @@ final class Standalone
     private \Closure $now;
     /** Who the change being answered is recorded under; null records nothing. */
     private ?string $actor = null;
+    /** What a request adds to its line of the audit (a plugin's zip taken into the site: what went in); written once, then gone. */
+    private ?array $auditMore = null;
     /** Whether the one asking is signed in but must set up the second step before anything else (§10.3). */
     private bool $enroll = false;
 
@@ -725,6 +727,10 @@ final class Standalone
             } catch (\Throwable $e) {
                 error_log('wge: a plugin\'s zip taken into the site: ' . get_class($e) . ': ' . $e->getMessage());
                 return self::json(500, ['ok' => false, 'reason' => 'failed']);
+            }
+            // Taken in: the audit's line says what went in, by name (the review of #233).
+            if (isset($reply['went'])) {
+                $this->auditMore = ['plugin' => (string) ($reply['plugin']['id'] ?? ''), 'went' => $reply['went']];
             }
             return self::json($status, $reply);
         }
@@ -1347,7 +1353,9 @@ final class Standalone
         if ($this->auditFile === null) {
             return;
         }
-        $line = json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z', intdiv(($this->now)(), 1000)), 'actor' => $actor, 'path' => $path, 'status' => $status], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $more = $this->auditMore ?? [];
+        $this->auditMore = null;
+        $line = json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z', intdiv(($this->now)(), 1000)), 'actor' => $actor, 'path' => $path, 'status' => $status] + $more, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         file_put_contents($this->auditFile, $line . "\n", FILE_APPEND | LOCK_EX);
     }
 
