@@ -49,6 +49,9 @@ if (me.external === true) {
   for (const id of ['password-form', 'second-factor', 'passkeys']) $(id).hidden = true;
   $('external-note').hidden = false;
   $('external-who').textContent = me.display ? `${me.display}（${me.name}）` : me.name;
+  // Its password is the provider's, and who one is is confirmed there (§7).
+  $('sessions-hint').textContent = '心当たりのない端末があれば、その端末をログアウトしてから、外部のアカウントのパスワードを変更してください。';
+  $('mail-address-hint').textContent = '入力したアドレスに、メールアドレスの確認コードを送信します。メールに届いた確認コードを入力すると、そのアドレスに通知が届くようになります。送信の前に、外部のアカウントでもう一度ログインして本人確認します。';
 }
 if (location.hash === '#second-factor') $('second-factor').scrollIntoView();
 // One's passkeys as last listed: the password's and the second step's forms say what becomes of them.
