@@ -3,6 +3,32 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deviceName, enrollNeeded, loginNeeded, nextPage, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import { unseenPasskeys } from './passkey.mjs';
+import * as session from './session.mjs';
+
+test('the editor\'s first ping: the server\'s own error (5xx) is never taken for no API (the review of #223)', async () => {
+  assert.equal(typeof session.pingOf, 'function');
+  const answer = (status, body) => async () => ({ status, ok: status < 300, json: async () => (body === undefined ? Promise.reject(new SyntaxError('not JSON')) : body) });
+  // The API's own answer, as it is (an API's error with its own body too).
+  assert.deepEqual(await session.pingOf(answer(200, { wge: 1, ok: true })), { wge: 1, ok: true });
+  assert.deepEqual(await session.pingOf(answer(500, { wge: 1, ok: false, reason: 'storage' })), { wge: 1, ok: false, reason: 'storage' });
+  // A gateway's or the server's page in its place (a request stopped at its time limit: 502, 504, an empty 500):
+  // a refusal in the API's form, so that the editor says so and never keeps the pages in this browser.
+  for (const status of [500, 502, 503, 504]) {
+    const res = await session.pingOf(answer(status));
+    assert.equal(res.wge, 1);
+    assert.equal(res.ok, false);
+    assert.equal(res.reason, 'server');
+    assert.match(res.message, new RegExp(`${status}`));
+  }
+  // A gateway's own error in JSON (not the API's: no wge): the server's error too, never no API.
+  const gateway = await session.pingOf(answer(502, { message: 'Bad Gateway' }));
+  assert.equal(gateway.wge, 1);
+  assert.equal(gateway.reason, 'server');
+  // No API here (a page of files only, not found, or no network): null, as before.
+  assert.equal(await session.pingOf(answer(404)), null);
+  assert.equal(await session.pingOf(answer(200)), null);
+  assert.equal(await session.pingOf(async () => { throw new TypeError('network'); }), null);
+});
 
 test('the second step comes first only where ping says so (standalone.md §10.3)', () => {
   assert.equal(enrollNeeded({ wge: 1, ok: false, reason: 'enroll', enroll: true, account: { name: 'a' } }), true);

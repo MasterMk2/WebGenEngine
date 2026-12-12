@@ -32,6 +32,10 @@ require __DIR__ . '/MysqlDb.php';
 // passkey rows are asked too (passkey.md §3, §6).
 require __DIR__ . '/Passkeys.php';
 require __DIR__ . '/test-passkey-authenticator.php';
+// The e-mail to the admins (§13); the tables as the catalog has them, for the entry's database.
+require __DIR__ . '/Mail.php';
+require __DIR__ . '/Notices.php';
+require_once __DIR__ . '/Schema.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
@@ -41,9 +45,12 @@ use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Db;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Integrity;
+use WebGenEngine\Server\Mail;
 use WebGenEngine\Server\MysqlOutage;
+use WebGenEngine\Server\Notices;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Passkeys;
+use WebGenEngine\Server\Schema;
 use WebGenEngine\Server\Security;
 use WebGenEngine\Server\Standalone;
 use WebGenEngine\Server\TestAuthenticator;
@@ -585,6 +592,12 @@ $at = $clock;
 check(($taken['complete'] ?? null) === true && $item($security()->report(), 'backups')['state'] === 'ok' && $item($security()->report(), 'backups')['latest']['at'] === $at, 'a backup now: fine');
 $clock += 2 * 86_400_000 + 1;
 check($item($security()->report(), 'backups')['state'] === 'old' && $item($security()->report(), 'backups')['level'] === 'alert', 'the newest two days old: an alert');
+// Cut off on opening the editor three days in a row, so none tried there any more (Backups::whenOpened,
+// operations.md §3.2; the review of #223): said with the backups, until one is made another way.
+file_put_contents("{$data}/backups/.opened.json", json_encode(['at' => $clock, 'day' => gmdate('Y-m-d', intdiv($clock, 1000)), 'state' => 'stopped', 'cut' => 3]));
+check(($item($security()->report(), 'backups')['cutOff'] ?? null) === 3, 'the backups on opening given up after three cut off in a row: said with the backups');
+unlink("{$data}/backups/.opened.json");
+check(!array_key_exists('cutOff', $item($security()->report(), 'backups')), 'not given up: nothing said of it');
 $off = new Backups($db, $data, $siteDir, now: $now, daily: false);
 check($item($security([], null, $off)->report(), 'backups')['state'] === 'off' && $item($security([], null, $off)->report(), 'backups')['level'] === 'notice', 'the daily ones off by the operator\'s setting: a notice');
 $clock = $at + 60_000;
@@ -790,6 +803,11 @@ check($status === 404 && ($reply['reason'] ?? null) === 'no-quarantine', 'once')
 $clock += 11 * 60_000;
 [$status, $reply] = $as('admin', 'POST', '/api/security/quarantine', ['id' => $gateId]);
 check($status === 403 && $reply['reason'] === 'reauth', 'ten minutes later it is asked again');
+// The look that the published site refuses scripts (§3.2) writes two harmless files of its own and
+// takes them away: an admin's, not asked to confirm who they are again (the screen does it each time).
+[$status, $reply] = $as('admin', 'POST', '/api/security/site-probe', []);
+[$editorStatus] = $as('editor', 'POST', '/api/security/site-probe', []);
+check(($reply['reason'] ?? null) !== 'reauth' && $status !== 403 && $editorStatus === 403, 'the look at the site\'s scripts: an admin\'s, without confirming again; never an editor\'s (' . $status . ' ' . json_encode($reply) . ')');
 unlink("{$home}/gate.php");
 // Without a Security (another entry): the ways answer 404 for an admin, and nothing else changes.
 $plain = new Standalone($gAccounts, $gApi, $gdb, $packages, $gSite, ['http://127.0.0.1:8770'], null, $now);
@@ -804,7 +822,7 @@ $samples = [
     ['GET', '/api/reviews'], ['POST', '/api/pages/nopage/request'], ['POST', '/api/pages/nopage/reject'], ['GET', '/api/users'], ['POST', '/api/users'],
     ['POST', '/api/users/nobody/role'], ['POST', '/api/forms/nopage/inquiry'], ['GET', '/api/inquiries'], ['POST', '/api/inquiries/1/read'], ['POST', '/api/inquiries/delete'],
     ['GET', '/api/inquiries/notify'], ['POST', '/api/inquiries/notify'], ['POST', '/api/inquiries/notify/add'], ['GET', '/api/rules'], ['POST', '/api/rules/test'], ['POST', '/api/rules/plugin'], ['GET', '/api/schedules'], ['POST', '/api/pages/nopage/schedule'], ['GET', '/api/cron'],
-    ['GET', '/api/backups'], ['POST', '/api/backups'], ['POST', '/api/backups/20261201-000000-auto/restore'], ['GET', '/api/design'], ['POST', '/api/design/draft'],
+    ['GET', '/api/backups'], ['POST', '/api/backups'], ['POST', '/api/backups/20261201-000000-auto/restore'], ['POST', '/api/backups/20261201-000000-auto/download'], ['GET', '/api/backups/download/' . str_repeat('0', 64)], ['GET', '/api/design'], ['POST', '/api/design/draft'],
     ['GET', '/api/settings'], ['POST', '/api/settings'], ['GET', '/api/account'], ['POST', '/api/account/reauth'], ['POST', '/api/account/second-factor/begin'],
     ['POST', '/api/account/sessions/end-others'], ['POST', '/api/users/nobody/second-factor'], ['GET', '/api/security'], ['POST', '/api/security/quarantine'],
     // The theme's versions before, and one put back (site-settings.md §6.1).
@@ -831,6 +849,8 @@ $samples = [
     ['GET', '/api/updates'], ['POST', '/api/updates/check'],
     // The lines outside a .htaccess's block, accepted (security-status.md §4.8).
     ['POST', '/api/security/htaccess/accept'],
+    // The look that the published site refuses scripts (§3.2).
+    ['POST', '/api/security/site-probe'],
     // Last: it ends the sessions the rows before are asked with.
     ['POST', '/api/logout'],
 ];
@@ -884,13 +904,38 @@ $kdb = new PDO('sqlite:' . $kitData . '/wge.sqlite');
 $report = json_decode((string) $kdb->query('SELECT report FROM cron_runs ORDER BY rowid DESC LIMIT 1')->fetchColumn(), true);
 check($code === 0 && $out === '' && $err === '' && ($report['integrity'] ?? null) === ['findings' => 0] && is_file("{$kitData}/integrity.json"), "index.php --cron checks the files once a day, quietly, into its record ({$code} {$out}{$err}): " . json_encode($report));
 put("{$kitHome}/packages/server/dropped.php", '<?php');
+// The entry runs on the real clock, which a virtual machine's time sync may step back a little
+// between the two runs (about 0.6 s every half minute under WSL2's Docker; 1 run in 120 failed so):
+// a last check dated after now is rightly taken as none (part 7's 8), and checked again. Dated a
+// minute back, the check is still under a day old, whatever such a step.
+$kState = json_decode((string) file_get_contents("{$kitData}/integrity.json"), true);
+$kState['at'] -= 60_000;
+file_put_contents("{$kitData}/integrity.json", json_encode($kState, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
 [$code, $out, $err] = $run(["{$kitPublic}/index.php", '--cron']);
 $report = json_decode((string) $kdb->query('SELECT report FROM cron_runs ORDER BY rowid DESC LIMIT 1')->fetchColumn(), true);
-check($code === 0 && $out === '' && $err === '' && !isset($report['integrity']), 'not again the same day');
+check($code === 0 && $out === '' && $err === '' && !isset($report['integrity']), "not again the same day ({$code} {$out}{$err}): " . json_encode($report));
 unlink("{$kitData}/integrity.json");
+// An admin with an address confirmed (§13): cron's run tells them of the file found. Whether this
+// server can hand it over (sendmail) is the host's: what it answered is in cron's record only.
+$kdb->exec((string) Schema::TABLES['users'][0]);
+$kdb->exec((string) Schema::TABLES['user_mail'][0]);
+$kdb->exec("INSERT INTO users (name, password_hash, role, disabled, created_at, password_at) VALUES ('boss', 'x', 'admin', 0, 1, 1)");
+$kdb->exec("INSERT INTO user_mail (user, address, confirmed_at, login, review, changed_at) VALUES ('boss', 'boss@example.com', 1, 1, 1, 1)");
 [$code, $out, $err] = $run(["{$kitPublic}/index.php", '--cron']);
 $report = json_decode((string) $kdb->query('SELECT report FROM cron_runs ORDER BY rowid DESC LIMIT 1')->fetchColumn(), true);
 check($code === 0 && $out === '' && $err === '' && ($report['integrity'] ?? null) === ['findings' => 1] && !isset($report['errors']), 'a file found: counted in the record, nothing printed, not an error (cron says nothing unless it fails)');
+// Whether it was handed over (told) is the host's (sendmail here or not): the state only.
+$turns = $kdb->query('SELECT topic, bad FROM security_notices ORDER BY topic')->fetchAll(PDO::FETCH_NUM);
+$tried = $kdb->query("SELECT user, error FROM mail_notices WHERE kind = 'security'")->fetchAll(PDO::FETCH_NUM);
+check(array_map(static fn (array $r): string => implode(':', $r), $turns) === ['cron:0', 'files:1'] && array_column($tried, 0) === ['boss'] && array_keys($report['securityNotices'] ?? []) === ['files'], 'cron\'s run told the admin of the file found (cron itself running: kept as good), and its record says so: ' . json_encode([$turns, $tried, $report['securityNotices'] ?? null]));
+// The record of the turns broken: cron's output stays empty, its exit 0, what stopped it in its record.
+$kdb->exec('ALTER TABLE security_notices RENAME TO security_notices_kept');
+$kdb->exec('CREATE VIEW security_notices AS SELECT 1 AS topic');
+[$code, $out, $err] = $run(["{$kitPublic}/index.php", '--cron']);
+$report = json_decode((string) $kdb->query('SELECT report FROM cron_runs ORDER BY rowid DESC LIMIT 1')->fetchColumn(), true);
+check($code === 0 && $out === '' && $err === '' && is_string($report['securityNotices']['error'] ?? null) && !isset($report['errors']), "the turns' record broken: nothing printed, exit 0, what stopped it in the record ({$code} {$out}{$err}): " . json_encode($report['securityNotices'] ?? null));
+$kdb->exec('DROP VIEW security_notices');
+$kdb->exec('ALTER TABLE security_notices_kept RENAME TO security_notices');
 // The entry by the environment (php -S): no WebGenEngine folder, no list, nothing of it in the record nor the data folder.
 $envData = "{$tmp}/env-data";
 [$code, $out, $err] = $run(["{$packages}/server/standalone-entry.php", '--cron'], ['WGE_DATA' => $envData]);
@@ -2017,6 +2062,227 @@ $noBasedir = found($try('L4 without open_basedir', static fn (): array => (new I
 check(!in_array('above::above-unseen', $noBasedir, true), 'L4 without open_basedir: nothing of it');
 $level = $try('L4 a notice', static fn (): array => (new \ReflectionMethod(Security::class, 'filesItem'))->invoke(new Security($accounts, $cron, $backups, null, $setup, $now), ['state' => 'checked', 'at' => $clock, 'made' => null, 'known' => 1, 'findings' => [['id' => 'x', 'scope' => 'above', 'path' => '', 'kind' => 'above-unseen', 'since' => $clock]]]));
 check(($level['level'] ?? null) === 'notice', 'L4 a notice, not an alert (nothing is known to be wrong): ' . json_encode($level['level'] ?? null));
+
+// ------------------------------------------------- part 13: the published site refusing scripts, seen from the browser (C15, §3.2)
+// The server puts a picture and a script beside it in the site's folder, by an unguessable name; the
+// script, run, answers the same picture and nothing else. The screen loads both as pictures (another
+// origin's pictures load without CORS): the picture alone is the site refusing scripts, the script too
+// is scripts running, neither is not known. Taken away once looked at, or else by the next report or
+// cron's step two minutes on; only the ones it put there.
+$probeSite = "{$tmp}/probe-site";
+$probeData = "{$tmp}/probe-data";
+mkdir($probeSite, 0775, true);
+mkdir($probeData, 0775, true);
+$probeSetup = ['siteDir' => $probeSite, 'siteUrl' => 'https://example.com/', 'data' => $probeData] + $setup;
+$probeMs = defined(Security::class . '::SITE_PROBE_MS') ? constant(Security::class . '::SITE_PROBE_MS') : 120_000;
+$sec = new Security($accounts, $cron, $backups, null, $probeSetup, $now);
+check(($sec->report()['siteProbe'] ?? null) === true, 'the screen is told the look can be made');
+[$status, $made] = $sec->handle('POST', '/api/security/site-probe', '', 'chief');
+$probeName = basename((string) ($made['script'] ?? ''), '.php');
+check($status === 200 && preg_match('/^wge-check-[0-9a-f]{16}$/D', $probeName) === 1 && ($made['image'] ?? null) === "https://example.com/{$probeName}.gif" && is_file("{$probeSite}/{$probeName}.gif") && is_file("{$probeSite}/{$probeName}.php"), 'a picture and a script put in the site\'s folder, by an unguessable name: ' . json_encode($made));
+$probeScript = (string) @file_get_contents("{$probeSite}/{$probeName}.php");
+$ran = (string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg("{$probeSite}/{$probeName}.php"));
+check($ran !== '' && $ran === file_get_contents("{$probeSite}/{$probeName}.gif") && preg_match('/\$_|\$GLOBALS|getenv|php:\/\/|include|require|eval|exec/i', $probeScript) === 0, 'the script, run, answers the picture alone, and reads nothing');
+[$status, $probeDone] = $sec->handle('POST', '/api/security/site-probe/done', '', 'chief');
+check($status === 200 && !file_exists("{$probeSite}/{$probeName}.gif") && !file_exists("{$probeSite}/{$probeName}.php"), 'taken away once the screen has looked');
+// Run, the script leaves a mark beside it (<name>.ran, empty): told to the screen by "done", so that a
+// script that ran and answered what is not a picture (a php.ini's auto_prepend_file that prints, an
+// error shown before it: the review of #232, low 1) is not taken for refused. The mark goes too.
+check(($probeDone['ran'] ?? null) === true && !file_exists("{$probeSite}/{$probeName}.ran"), 'the script run leaves a mark, told by "done" and taken away: ' . json_encode($probeDone));
+[, $unrun] = $sec->handle('POST', '/api/security/site-probe', '', 'chief');
+[, $unrunDone] = $sec->handle('POST', '/api/security/site-probe/done', '', 'chief');
+check(($unrun['ok'] ?? null) === true && ($unrunDone['ran'] ?? null) === false, 'not run: no mark ("ran" false)');
+[, $left] = $sec->handle('POST', '/api/security/site-probe', '', 'chief');
+$leftName = basename((string) ($left['script'] ?? ''), '.php');
+file_put_contents("{$probeSite}/wge-check-0123456789abcdef.php", 'not the look\'s own');
+$clock += 30_000;
+$sec->report();
+$early = is_file("{$probeSite}/{$leftName}.php");
+$clock += $probeMs;
+$sec->report();
+check($early && !is_file("{$probeSite}/{$leftName}.php") && !is_file("{$probeSite}/{$leftName}.gif") && is_file("{$probeSite}/wge-check-0123456789abcdef.php"), 'one left behind (the screen closed): taken away by the next report two minutes on, only the ones it put there');
+[, $again] = $sec->handle('POST', '/api/security/site-probe', '', 'chief');
+$againName = basename((string) ($again['script'] ?? ''), '.php');
+$clock += $probeMs + 1;
+$sec->cronStep();
+check($againName !== '' && !is_file("{$probeSite}/{$againName}.php"), 'and by cron\'s step');
+[, $first] = $sec->handle('POST', '/api/security/site-probe', '', 'chief');
+[, $second] = $sec->handle('POST', '/api/security/site-probe', '', 'chief');
+check(!is_file($probeSite . '/' . basename((string) ($first['script'] ?? 'x'), '.php') . '.php') && is_file($probeSite . '/' . basename((string) ($second['script'] ?? 'x'), '.php') . '.php'), 'one look at a time: a new one takes the one before away');
+$sec->handle('POST', '/api/security/site-probe/done', '', 'chief');
+$noUrl = new Security($accounts, $cron, $backups, null, ['siteUrl' => null] + $probeSetup, $now);
+[$status, $reply] = $noUrl->handle('POST', '/api/security/site-probe', '', 'chief');
+check(($noUrl->report()['siteProbe'] ?? null) === false && $status === 404 && ($reply['reason'] ?? null) === 'no-site', 'no address of the site: no look (404 no-site)');
+// A note whose time is ahead (a clock set back since, or written by another): taken as old, so that
+// the report and cron take its files away (the review of #232, information).
+file_put_contents("{$probeSite}/wge-check-aaaaaaaaaaaaaaaa.gif", 'x');
+file_put_contents("{$probeSite}/wge-check-aaaaaaaaaaaaaaaa.php", 'x');
+file_put_contents("{$probeData}/site-probe.json", json_encode(['name' => 'wge-check-aaaaaaaaaaaaaaaa', 'at' => $clock + 86_400_000]));
+$sec->report();
+check(!is_file("{$probeSite}/wge-check-aaaaaaaaaaaaaaaa.php") && !is_file("{$probeSite}/wge-check-aaaaaaaaaaaaaaaa.gif"), 'a note whose time is ahead is taken as old: its files go at the next report');
+// Two looks at once (two tabs of the screen, two processes): each one's taking away, noting and
+// putting is one step under a lock in the data folder, so that no file is put that the note does not
+// name (the review of #232, low 2: 668 left by 2 × 300 before).
+$race = "{$tmp}/probe-race.php";
+file_put_contents($race, <<<'PHP'
+    <?php
+    declare(strict_types=1);
+    [, $server, $site, $data, $start, $n] = $argv;
+    foreach (['../source/php/SourceFormat.php', '../source/php/Renderer.php', 'PageStore.php', 'Api.php', 'Taxonomy.php', 'Media.php', 'Blog.php', 'Site.php', 'Data.php', 'Plugins.php', 'StaticFiles.php', 'Accounts.php', 'Htaccess.php', 'Standalone.php', 'Forms.php', 'Schedules.php', 'Cron.php', 'Backups.php', 'Integrity.php', 'Security.php', 'MysqlDb.php', 'Passkeys.php'] as $f) {
+        require_once $server . '/' . $f;
+    }
+    $db = WebGenEngine\Server\PageStore::openDatabase('sqlite::memory:');
+    $now = static fn (): int => (int) floor(microtime(true) * 1000);
+    $sec = new WebGenEngine\Server\Security(new WebGenEngine\Server\Accounts($db, $now, hashOptions: ['cost' => 4]), new WebGenEngine\Server\Cron($db, $data, $now), new WebGenEngine\Server\Backups($db, $data, $site, now: $now), null, ['siteDir' => $site, 'siteUrl' => 'https://example.com/', 'data' => $data], $now);
+    while (microtime(true) < (float) $start) {
+        usleep(1000);
+    }
+    $bad = 0;
+    for ($i = 0; $i < (int) $n; $i++) {
+        [$s] = $sec->handle('POST', '/api/security/site-probe', '', 'chief');
+        $bad += $s === 200 ? 0 : 1;
+    }
+    echo $bad;
+    PHP);
+$raceSite = "{$tmp}/race-site";
+$raceData = "{$tmp}/race-data";
+mkdir($raceSite, 0775, true);
+mkdir($raceData, 0775, true);
+$raceStart = (string) (microtime(true) + 1.5);
+$racers = [];
+foreach ([1, 2] as $r) {
+    $racers[] = proc_open([PHP_BINARY, $race, __DIR__, $raceSite, $raceData, $raceStart, '150'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $racePipes[$r]);
+}
+$raceBad = '';
+foreach ($racers as $i => $p) {
+    $raceBad .= stream_get_contents($racePipes[$i + 1][1]) . stream_get_contents($racePipes[$i + 1][2]);
+    proc_close($p);
+}
+$raceSec = new Security($accounts, $cron, $backups, null, ['siteDir' => $raceSite, 'siteUrl' => 'https://example.com/', 'data' => $raceData] + $setup, $now);
+$raceSec->handle('POST', '/api/security/site-probe/done', '', 'chief');
+$raceLeft = array_values(array_filter(scandir($raceSite) ?: [], static fn (string $f): bool => str_starts_with($f, 'wge-check-')));
+check($raceBad === '00' && $raceLeft === [], 'two looks at once: once looked at, no file of theirs is left in the site\'s folder (' . count($raceLeft) . ' left; ' . $raceBad . ')');
+
+// ------------------------------------------------- part 14: the e-mail to the admins (§13)
+
+$mDb = PageStore::openDatabase('sqlite::memory:');
+$mAccounts = new Accounts($mDb, $now, hashOptions: ['cost' => 4]);
+foreach (['chief' => 'admin', 'ed' => 'editor'] as $name => $role) {
+    $mAccounts->addUser($name, $role, "{$name}-password-1");
+}
+mkdir("{$tmp}/mail-data", 0775, true);
+$mCron = new Cron($mDb, "{$tmp}/mail-data", $now);
+$mSite = "{$tmp}/mail-site";
+$mBackups = new Backups($mDb, "{$tmp}/mail-data", $mSite, now: $now);
+[$mHome, $mPublic, $mData] = $fresh('mail');
+$mFiles = new Integrity($mHome, $mPublic, $mData, null, $now);
+// The updates' item as Updates::item() gives it (the fields alarms() reads).
+$mUpdate = ['id' => 'updates', 'level' => 'ok', 'state' => 'not-ready', 'version' => '1.2.0', 'latest' => null, 'reason' => null];
+$mSecurity = new Security($mAccounts, $mCron, $mBackups, $mFiles, ['updates' => static function () use (&$mUpdate): array {
+    return $mUpdate;
+}] + $setup, $now);
+check($mSecurity->alarms() === [], 'nothing known yet (cron never ran, no check of the files, the updates not ready): nothing to tell: ' . json_encode($mSecurity->alarms()));
+$mApi = new Api($mDb, $mSite, $format, $renderer, $now, hosts: ['cms.example.com']);
+$mCron->run($mApi);
+$mFiles->check('cron');
+check($mSecurity->alarms() === ['cron' => ['bad' => false, 'state' => 'ok', 'lastRun' => $clock, 'stopped' => 0], 'files' => ['bad' => false, 'total' => 0]], 'cron ran, the files checked clean: both good: ' . json_encode($mSecurity->alarms()));
+put("{$mHome}/packages/server/shell.php", '<?php');
+$atBefore = $mFiles->latest()['at'] ?? null;
+$clock += 60_000;
+check(($mSecurity->alarms()['files'] ?? null) === ['bad' => false, 'total' => 0] && ($mFiles->latest()['at'] ?? null) === $atBefore, 'a script put in, not checked yet: still good, and alarms() never checks');
+$mFiles->check('screen');
+check(($mSecurity->alarms()['files'] ?? null) === ['bad' => true, 'total' => 1], 'checked: the script found, bad: ' . json_encode($mSecurity->alarms()['files'] ?? null));
+$clock += 16 * 60_000;
+$cronAlarm = $mSecurity->alarms()['cron'] ?? null;
+check(($cronAlarm['bad'] ?? null) === true && ($cronAlarm['state'] ?? null) === 'stale', 'cron stopped for 16 minutes: bad: ' . json_encode($cronAlarm));
+// The updates: gone back, stuck, failed (not by an admin's own going back); off, not ready and on
+// their way (applying, on trial, trying again, not checked for a week) not known.
+$updatesBad = static function (array $item) use (&$mUpdate, $mSecurity): mixed {
+    $mUpdate = $item + ['id' => 'updates', 'level' => 'notice', 'version' => '1.2.0', 'latest' => '1.3.0', 'reason' => null];
+    return $mSecurity->alarms()['updates']['bad'] ?? 'unknown';
+};
+$seen = [];
+foreach (['rolled-back', 'stuck', 'failed', 'available', 'current', 'retrying', 'applying', 'trial', 'stale', 'off', 'not-ready'] as $state) {
+    $seen[$state] = $updatesBad(['state' => $state]);
+}
+$seen['failed:reverted'] = $updatesBad(['state' => 'failed', 'reason' => 'reverted']);
+check($seen === ['rolled-back' => true, 'stuck' => true, 'failed' => true, 'available' => false, 'current' => false, 'retrying' => 'unknown', 'applying' => 'unknown', 'trial' => 'unknown', 'stale' => 'unknown', 'off' => 'unknown', 'not-ready' => 'unknown', 'failed:reverted' => false], 'the updates: bad when gone back, stuck or failed; an admin\'s own going back is not; off, not ready and on their way are not known: ' . json_encode($seen));
+// An item that cannot be made now: not known (never a turn told of a passing failure).
+$broken = new Security($mAccounts, $mCron, $mBackups, $mFiles, ['updates' => static function (): array {
+    throw new \RuntimeException('the state file could not be read');
+}] + $setup, $now);
+check(!array_key_exists('updates', $broken->alarms()), 'the updates\' item failing: not known');
+$mUpdate = ['id' => 'updates', 'level' => 'ok', 'state' => 'current', 'version' => '1.2.0', 'latest' => null, 'reason' => null];
+
+// tell(): cron's runs look each time; opening the editor only while cron is not running.
+$mOutbox = [];
+$mMail = new Mail('noreply@example.com', '合成', static function (string $to, string $subject) use (&$mOutbox): bool {
+    $mOutbox[] = $to . ' ' . preg_replace_callback('/=\?UTF-8\?B\?([A-Za-z0-9+\/=]+)\?= ?/', static fn (array $m): string => (string) base64_decode($m[1], true), $subject);
+    return true;
+});
+$mNotices = new Notices($mDb, $mMail, '合成', 'https://cms.example.com', 'Asia/Tokyo', $now);
+$mNotices->manage('POST', '/api/notices/address', ['address' => 'chief@example.com'], ['name' => 'chief'], true, null, '');
+foreach (['chief', 'ed'] as $name) {
+    $mDb->prepare('INSERT OR REPLACE INTO user_mail (user, address, confirmed_at, login, review, changed_at) VALUES (?, ?, 1, 1, 1, 1)')->execute([$name, "{$name}@example.com"]);
+}
+$mOutbox = [];
+check($mSecurity->tell(null) === [], 'no notices here (another entry): nothing');
+$told = $mSecurity->tell($mNotices);
+check(array_keys($told['securityNotices'] ?? []) === ['cron', 'files'] && $mOutbox === ['chief@example.com 【合成】セキュリティの確認が必要です：定期実行（cron）', 'chief@example.com 【合成】セキュリティの確認が必要です：本体ファイル'], 'cron stopped and a script found: the admin told of each, the editor not: ' . json_encode([$told, $mOutbox]));
+$mOutbox = [];
+check($mSecurity->tell($mNotices, opening: true) === [] && $mOutbox === [], 'opening the editor while cron has stopped: looked, nothing new');
+// Cron runs again: opening the editor leaves it to cron, which tells it is solved.
+$mCron->run($mApi);
+check($mSecurity->tell($mNotices, opening: true) === [] && $mOutbox === [], 'cron running: opening the editor does not look (cron does)');
+$told = $mSecurity->tell($mNotices);
+check($told === ['securityNotices' => ['cron' => ['sent']]] && $mOutbox === ['chief@example.com 【合成】セキュリティの問題が解消しました：定期実行（cron）'], 'cron\'s run: it is solved, told once: ' . json_encode($mOutbox));
+
+// Through the gate: anyone signed in opening the editor (an editor here) while cron has stopped tells
+// the admins; the answer is the same, and no check of the files is made.
+$mGate = new Standalone($mAccounts, $mApi, $mDb, $packages, $mSite, ['https://cms.example.com'], null, $now, security: $mSecurity, notices: $mNotices);
+$mJson = ['content-type' => 'application/json', 'x-wge-request' => '1', 'host' => 'cms.example.com', 'origin' => 'https://cms.example.com'];
+[, $h] = $mGate->handle('POST', '/api/login', json_encode(['name' => 'ed', 'password' => 'ed-password-1']), $mJson);
+// The session's cookie (on https, __Host-), the first of those set (the browser's mark is the other).
+preg_match('/^((?:__Host-)?wge-session=[^;]*)/', (string) ((array) ($h['Set-Cookie'] ?? ''))[0], $m);
+$edCookie = ['cookie' => $m[1] ?? ''];
+$mOutbox = [];
+[$status, , $out] = $mGate->handle('GET', '/api/ping', '', $mJson + $edCookie);
+$quiet = json_decode($out, true);
+check($status === 200 && $mOutbox === [], 'cron running: a ping tells nothing');
+$clock += 16 * 60_000;
+$atBefore = $mFiles->latest()['at'] ?? null;
+[$status, , $out] = $mGate->handle('GET', '/api/ping', '', $mJson + $edCookie);
+$stopped = json_decode($out, true);
+check($status === 200 && array_keys($stopped ?? []) === array_keys($quiet ?? []) && ($stopped['account']['name'] ?? null) === 'ed', 'the ping\'s answer as before: ' . json_encode(array_keys($stopped ?? [])));
+check($mOutbox === ['chief@example.com 【合成】セキュリティの確認が必要です：定期実行（cron）'] && ($mFiles->latest()['at'] ?? null) === $atBefore, 'cron stopped, an editor opens the editor: the admin is told, and no check is made: ' . json_encode($mOutbox));
+$mOutbox = [];
+$mGate->handle('GET', '/api/ping', '', $mJson + $edCookie);
+check($mOutbox === [], 'and not again at the next ping');
+[$status] = $mGate->handle('GET', '/api/ping', '', $mJson);
+check($status === 401 && $mOutbox === [], 'before signing in: 401, nothing looked at');
+// An update failed and told of, then tried again: while it is on its way, not "solved"; solved once
+// it is current (a passing state never makes a pair of notices).
+$mUpdate = ['id' => 'updates', 'level' => 'notice', 'state' => 'failed', 'version' => '1.2.0', 'latest' => '1.3.0', 'reason' => 'check-failed'];
+$mOutbox = [];
+$told = $mSecurity->tell($mNotices);
+$onTheWay = [];
+foreach (['applying', 'trial', 'retrying', 'stale', 'off'] as $state) {
+    $mUpdate['state'] = $state;
+    $onTheWay[$state] = $mSecurity->tell($mNotices);
+}
+check($told === ['securityNotices' => ['updates' => ['sent']]] && $mOutbox === ['chief@example.com 【合成】セキュリティの確認が必要です：WebGenEngine の更新'] && array_filter($onTheWay) === [], 'an update failed: told; tried again (applying, on trial, ...): nothing more: ' . json_encode([$told, $onTheWay, $mOutbox]));
+$mUpdate = ['id' => 'updates', 'level' => 'ok', 'state' => 'current', 'version' => '1.3.0', 'latest' => '1.3.0', 'reason' => null];
+$told = $mSecurity->tell($mNotices);
+check($told === ['securityNotices' => ['updates' => ['sent']]] && ($mOutbox[1] ?? '') === 'chief@example.com 【合成】セキュリティの問題が解消しました：WebGenEngine の更新', 'and current at last: solved, told once');
+// The record broken: cron's run says why in what it answers (the record), never thrown nor printed;
+// opening the editor says it in the server's error log.
+$mDb->exec('ALTER TABLE security_notices RENAME TO security_notices_kept');
+$mDb->exec('CREATE VIEW security_notices AS SELECT 1 AS topic');
+$told = $mSecurity->tell($mNotices);
+check(array_keys($told) === ['securityNotices'] && array_keys($told['securityNotices']) === ['error'] && ($told['securityNotices']['error'] ?? '') !== '', 'its record broken: cron\'s run answers what stopped it, for its record (Db::errorShown): ' . json_encode($told));
+check($mSecurity->tell($mNotices, opening: true) === [], 'and opening the editor answers nothing (the error log has it)');
+$mDb->exec('DROP VIEW security_notices');
+$mDb->exec('ALTER TABLE security_notices_kept RENAME TO security_notices');
 
 removeTree($tmp);
 

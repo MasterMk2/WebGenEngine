@@ -30,8 +30,9 @@ final class Schema
             'CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user)',
         ],
         'login_attempts' => [
-            'CREATE TABLE IF NOT EXISTS login_attempts ( id INTEGER PRIMARY KEY, name TEXT NOT NULL, at INTEGER NOT NULL )',
+            "CREATE TABLE IF NOT EXISTS login_attempts ( id INTEGER PRIMARY KEY, name TEXT NOT NULL, at INTEGER NOT NULL, source TEXT NOT NULL DEFAULT '' )",
             'CREATE INDEX IF NOT EXISTS login_attempts_name ON login_attempts (name, at)',
+            "ALTER TABLE login_attempts ADD COLUMN source TEXT NOT NULL DEFAULT ''",
         ],
         'second_factors' => [
             'CREATE TABLE IF NOT EXISTS second_factors ( user TEXT PRIMARY KEY REFERENCES users(name) ON DELETE CASCADE, secret TEXT, confirmed_at INTEGER, last_step INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0, missed INTEGER NOT NULL DEFAULT 0, pending TEXT, pending_at INTEGER )',
@@ -130,6 +131,9 @@ final class Schema
         ],
         'mail_notices' => [
             'CREATE TABLE IF NOT EXISTS mail_notices ( id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, user TEXT NOT NULL, page TEXT, ok INTEGER, error TEXT )',
+        ],
+        'security_notices' => [
+            'CREATE TABLE IF NOT EXISTS security_notices ( topic TEXT PRIMARY KEY, bad INTEGER NOT NULL, told INTEGER NOT NULL, tried INTEGER NOT NULL )',
         ],
         'user_mail' => [
             'CREATE TABLE IF NOT EXISTS user_mail ( user TEXT PRIMARY KEY REFERENCES users(name) ON DELETE CASCADE, address TEXT, confirmed_at INTEGER, pending TEXT, code_hash TEXT, pending_at INTEGER, tries INTEGER NOT NULL DEFAULT 0, login INTEGER NOT NULL DEFAULT 1, review INTEGER NOT NULL DEFAULT 1, changed_at INTEGER NOT NULL )',

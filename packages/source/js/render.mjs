@@ -432,20 +432,38 @@ export function createRenderer(schema, theme, baseCss) {
 
   // A field of a form (rendering.md §7.15): its label (with "required" in words when it is), its
   // hint and its control, in a box of its own. The ids come from the form's name and the field's.
+  // Radio buttons and a group of check boxes are a fieldset named by its legend, each choice's id the
+  // field's and its number after "_" (which no field's name has, so no other field's id is one).
   function renderField(node, indent, at, labels) {
     const p = node.props;
     const has = (k) => Object.prototype.hasOwnProperty.call(p, k);
     const words = wordsFor(labels.lang ?? 'ja');
     const id = `wge-${labels.form?.name ?? ''}_${p.name}`;
-    const required = p.required === 'true';
+    // A group of check boxes is never required: no browser checks "one at least" without a script (forms.md §2.2).
+    const required = p.required === 'true' && p.type !== 'checkboxes';
     const check = p.type === 'checkbox';
+    const group = p.type === 'radio' || p.type === 'checkboxes';
     const hint = has('hint') && p.hint !== '' ? `<p class="wge-field-hint" id="${id}_hint">${escapeText(p.hint)}</p>` : null;
-    const label = `<label class="wge-field-label" for="${id}">${escapeText(p.label)}${required ? ` <span class="wge-field-required">${escapeText(words.required)}</span>` : ''}</label>`;
+    const mark = required ? ` <span class="wge-field-required">${escapeText(words.required)}</span>` : '';
+    const label = group ? `<legend class="wge-field-label">${escapeText(p.label)}${mark}</legend>` : `<label class="wge-field-label" for="${id}">${escapeText(p.label)}${mark}</label>`;
     const named = ` id="${id}" name="${p.name}"`;
-    const tail = (required ? ' required=""' : '') + (has('autocomplete') && !check ? ` autocomplete="${p.autocomplete}"` : '') + (hint ? ` aria-describedby="${id}_hint"` : '');
+    const typed = ['text', 'email', 'tel', 'textarea', 'select'].includes(p.type);
+    const tail = (required ? ' required=""' : '') + (has('autocomplete') && typed ? ` autocomplete="${p.autocomplete}"` : '') + (hint ? ` aria-describedby="${id}_hint"` : '');
     const max = forms.maxLength[p.type];
+    if (group) {
+      const box = p.type === 'radio' ? 'radio' : 'checkbox';
+      const choices = (has('options') ? p.options.split('|') : []).map((c, i) => `<div class="wge-field-choice"><input class="wge-field-check" type="${box}" id="${id}_${i + 1}" name="${p.name}" value="${escapeAttr(c)}"${required ? ' required=""' : ''}><label for="${id}_${i + 1}">${escapeText(c)}</label></div>`);
+      const lines = [label, ...(hint ? [hint] : []), ...choices];
+      return `<fieldset${at} class="wge-field" id="${id}"${hint ? ` aria-describedby="${id}_hint"` : ''}>${lines.map((l) => `\n${indent}  ${l}`).join('')}\n${indent}</fieldset>`;
+    }
     let control;
-    if (p.type === 'textarea') {
+    if (p.type === 'date') {
+      // max: a year of four digits, as the server takes (a browser lets one type six).
+      control = [`<input class="wge-field-input" type="date"${named} max="9999-12-31"${tail}>`];
+    } else if (p.type === 'number') {
+      // Digits only, as the server takes: a text box the browser checks (pattern, maxlength) and phones type in digits.
+      control = [`<input class="wge-field-input" type="text" inputmode="numeric" pattern="[0-9]*"${named} maxlength="${max}" title="${escapeAttr(words.digits)}"${tail}>`];
+    } else if (p.type === 'textarea') {
       control = [`<textarea class="wge-field-input"${named} rows="6" maxlength="${max}"${tail}></textarea>`];
     } else if (p.type === 'select') {
       const choices = has('options') ? p.options.split('|') : [];
@@ -581,7 +599,17 @@ export function createRenderer(schema, theme, baseCss) {
       // add anyway), so the page's elements are the ones written.
       const wrap = comp.render.inner;
       const inner = indent + (wrap ? '    ' : '  ');
-      const kids = node.children.map((c, i) => renderNode(c, inner, path && [...path, i], trustRaw, inert, labels)).filter((s) => s !== null);
+      // A stacked table's cells say their column's heading (rendering.md §7.22): the table gives its
+      // rows the headings' words, and a row gives each of its cells the one of its place. Never in the
+      // editor, where a cell is written in.
+      const cl = comp.render.cellLabels;
+      const words = cl && !path && !inert && node.props[cl.attr] === cl.value ? columnWords(node) : null;
+      let place = 0;
+      const kids = node.children.map((c, i) => {
+        const own = words ? { ...labels, cellWords: words, cellClass: cl.class }
+          : labels.cellWords ? { ...labels, cellWords: null, cellWord: c.type === 'comment' ? null : labels.cellWords[place++] ?? null } : labels;
+        return renderNode(c, inner, path && [...path, i], trustRaw, inert, own);
+      }).filter((s) => s !== null);
       if (wrap) {
         if (kids.length === 0) return `${open}<${wrap}></${wrap}></${tag}>`;
         return `${open}\n${indent}  <${wrap}>` + kids.map((k) => `\n${inner}${k}`).join('') + `\n${indent}  </${wrap}>\n${indent}</${tag}>`;
@@ -589,7 +617,22 @@ export function createRenderer(schema, theme, baseCss) {
       if (kids.length === 0) return `${open}</${tag}>`;
       return open + kids.map((k) => `\n${inner}${k}`).join('') + `\n${indent}</${tag}>`;
     }
-    return `${open}${inline(node.children, labels)}</${tag}>`;
+    const label = comp.render.label && typeof labels.cellWord === 'string' && /[^ \t\n\r]/.test(labels.cellWord)
+      ? `<span class="${labels.cellClass}" aria-hidden="true">${escapeText(labels.cellWord)}</span>` : '';
+    return `${open}${label}${inline(node.children, labels)}</${tag}>`;
+  }
+
+  // The words of a table's column headings (rendering.md §7.22), by the place of a cell in its row: from
+  // the first row with a heading of a column (scope="col"), its text without its marks (a line break a
+  // space); '' where a place has no heading of a column. Null without such a row.
+  function columnWords(table) {
+    const cells = (row) => row.children.filter((c) => c.type !== 'comment');
+    const row = table.children.find((r) => r.type !== 'comment' && cells(r).some((c) => c.props?.scope === 'col'));
+    return row ? cells(row).map((c) => (c.props?.scope === 'col' ? plainText(c.children) : '')) : null;
+  }
+
+  function plainText(nodes) {
+    return nodes.map((n) => (n.type === 'text' ? n.value : n.type === 'comment' ? '' : n.type === 'Br' ? ' ' : plainText(n.children ?? []))).join('');
   }
 
   // `annotate` and `inert` are for the editor preview only; published pages never carry them.
@@ -663,8 +706,14 @@ export function createRenderer(schema, theme, baseCss) {
   // expands the Parts of the page, the header and the footer alike (rendering.md §7.20). `template` is
   // the page's layout, the page put in it first (§7.21; never the header's or footer's), and `blogHref`
   // and `feedHref` where links to the blog and its feed go from the page, in its header and footer too.
-  function renderPage(doc, { title, lang = 'ja', stylesheetHref = 'style.css', trustRaw = false, head = {}, header = null, footer = null, scripts = null, formAction = null, parts = null, partsLenient = false, template = null, blogHref = null, feedHref = null }) {
+  // `headerLang` and `footerLang` are the languages the header and footer are written in, when the
+  // server knows them (i18n.md §5): one other than the page's says so on its element (rendering.md §7.22).
+  function renderPage(doc, { title, lang = 'ja', stylesheetHref = 'style.css', trustRaw = false, head = {}, header = null, footer = null, scripts = null, formAction = null, parts = null, partsLenient = false, template = null, blogHref = null, feedHref = null, headerLang = null, footerLang = null }) {
     if (!LANG.test(lang)) throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
+    for (const [key, value] of [['headerLang', headerLang], ['footerLang', footerLang]]) {
+      if (value !== null && (typeof value !== 'string' || !LANG.test(value))) throw new RenderError('E_LANG', key, '使えない言語コードです');
+    }
+    const partLang = { header: headerLang ?? lang, footer: footerLang ?? lang };
     const given = (k) => head?.[k] !== null && head?.[k] !== undefined;
     const [policy, scriptTags] = scriptLines(scripts, given('analytics'), given('tagManager'));
     const hrefs = blogHrefs({ blogHref, feedHref });
@@ -672,13 +721,13 @@ export function createRenderer(schema, theme, baseCss) {
     // expansion is held at once (rendering.md §7.20); a skip link is looked for in each as it is expanded.
     let skip = false;
     const written = {};
-    for (const [k, d, options] of [['main', doc, { trustRaw, lang, formAction, ...hrefs }], ['header', header, { trustRaw, lang, ...hrefs }], ['footer', footer, { trustRaw, lang, ...hrefs }]]) {
+    for (const [k, d, options] of [['main', doc, { trustRaw, lang, formAction, ...hrefs }], ['header', header, { trustRaw, lang: partLang.header, ...hrefs }], ['footer', footer, { trustRaw, lang: partLang.footer, ...hrefs }]]) {
       if (d == null) continue;
       const x = expanded(k === 'main' ? templated(d, template) : d, parts, partsLenient);
       skip = skip || hasSkipLink(x.doc);
       written[k] = fragment(x.doc, '  ', options, x.raws);
     }
-    const part = (tag, cls, html) => (html === undefined ? [] : [`<${tag} class="${cls}">`, `${html}</${tag}>`]);
+    const part = (tag, cls, html) => (html === undefined ? [] : [`<${tag} class="${cls}"${partLang[tag] === lang ? '' : ` lang="${partLang[tag]}"`}>`, `${html}</${tag}>`]);
     // The head is checked here, as before (after the page), so that what is written above it
     // (Google Tag Manager's lines) is only ever what was checked.
     const headPart = headLines(title, head, lang);
@@ -738,14 +787,21 @@ export function createRenderer(schema, theme, baseCss) {
     for (const k of schema.tokens.space) tokenRules.push(`.wge-gap-${slug(k)} { gap: var(--wge-space-${k}); }`);
     for (const k of schema.tokens.space) tokenRules.push(`.wge-padding-${slug(k)} { padding-block: var(--wge-space-${k}); }`);
     // A look the theme chooses by name (decor) is a block of base.css, kept only when chosen. The
-    // rules for narrow screens (@narrow) are moved into the breakpoint's @media.
+    // rules for narrow screens (@narrow) are moved into the breakpoint's @media, and so are those of a
+    // chosen look's block marked "@decor <name>=<value> @narrow" (rendering.md §7.22), before them.
     const narrow = [];
+    const toNarrow = (rules) => narrow.push(...rules.replace(/\n$/, '').split('\n').map((line) => (line === '' ? '' : `  ${line}`)));
     const base = baseCss.replace(/\r\n/g, '\n').replace(/\n*$/, '\n')
       .replace(/\/\* @forms \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, rules) => (withForms ? rules : ''))
       .replace(/\/\* @layout \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, rules) => (withLayout ? rules : ''))
-      .replace(/\/\* @decor ([a-z0-9]+)=([a-z0-9-]+) \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, k, v, rules) => (theme.decor?.[k] === v ? rules : ''))
+      .replace(/\/\* @decor ([a-z0-9]+)=([a-z0-9-]+)( @narrow)? \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, k, v, inNarrow, rules) => {
+        if (theme.decor?.[k] !== v) return '';
+        if (!inNarrow) return rules;
+        toNarrow(rules);
+        return '';
+      })
       .replace(/\/\* @narrow \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, rules) => {
-        narrow.push(...rules.replace(/\n$/, '').split('\n').map((line) => (line === '' ? '' : `  ${line}`)));
+        toNarrow(rules);
         return '';
       });
     return [

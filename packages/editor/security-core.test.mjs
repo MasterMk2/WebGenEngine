@@ -6,6 +6,36 @@ process.env.TZ = 'Asia/Tokyo';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { acceptQuestion, acceptRefusal, acceptReloads, browserWords, configsWords, findingWords, itemWords, lineAtWords, linesWords, markWords, moveRefusal, movedWords, placeWords, quarantineQuestion, refusalReloads, restoreQuestion, sinceWords, summaryWords } from './security-core.mjs';
+import * as core from './security-core.mjs';
+
+test('the published site refusing scripts, seen from the browser (C15, §3.2): what the two pictures say', () => {
+  assert.equal(typeof core.siteScriptResult, 'function');
+  // The script answered as a picture: it ran (whatever the picture beside it did).
+  assert.equal(core.siteScriptResult(true, true), 'runs');
+  assert.equal(core.siteScriptResult(false, true), 'runs');
+  // The picture alone: the site's folder is reached, and refuses the script.
+  assert.equal(core.siteScriptResult(true, false), 'refused');
+  // Neither: not known (the site not reached from here, its address wrong, the browser refusing): never "refused".
+  assert.equal(core.siteScriptResult(false, false), 'unchecked');
+  // The mark the script leaves when run (told by the server's "done"): it ran, even when what it
+  // answered was not a picture (a php.ini's prepend that prints; the review of #232, low 1).
+  assert.equal(core.siteScriptResult(true, false, true), 'runs');
+  assert.equal(core.siteScriptResult(false, false, true), 'runs');
+  assert.equal(core.siteScriptResult(true, false, false), 'refused');
+  const item = (result) => core.siteScriptItem(result);
+  assert.equal(item('runs').level, 'alert');
+  assert.equal(item('refused').level, 'ok');
+  assert.equal(item('unchecked').level, 'notice');
+  assert.equal(item('failed').level, 'notice');
+  assert.match(core.siteScriptWords(item('runs')).text, /PHP.*実行される/);
+  // What was looked at is a .php file, and a run that answered what is not a picture and left no mark
+  // is not seen: "not found", never "confirmed not to run", nor of scripts other than PHP.
+  assert.match(core.siteScriptWords(item('refused')).text, /PHP の実行は見つかりませんでした/);
+  assert.doesNotMatch(core.siteScriptWords(item('refused')).text, /実行されないこと|スクリプト/);
+  assert.match(core.siteScriptWords(item('unchecked')).text, /確認できませんでした/);
+  assert.doesNotMatch(core.siteScriptWords(item('unchecked')).text, /実行されないこと|見つかりませんでした/);
+  assert.match(core.siteScriptWords(item('failed')).text, /確認できませんでした/);
+});
 
 const now = Date.UTC(2026, 11, 9, 9, 0); // 18:00 in Tokyo
 const min = 60_000;
@@ -29,6 +59,13 @@ test('backups: none, old, off, fine', () => {
   assert.match(off, /backups: false/);
   assert.match(off, /バックアップはまだありません/);
   assert.match(itemWords({ id: 'backups', state: 'ok', latest: { at: now, local: '2026-12-09T03:00' } }, now, 2026).text, /12月9日（水）3:00/);
+  // Given up on opening the editor after tries cut off three days in a row (the review of #223): said, with what to do.
+  const cut = itemWords({ id: 'backups', state: 'old', latest, cutOff: 3 }, now, 2026).text;
+  assert.match(cut, /^最後のバックアップは 12月6日（日）3:00 です。/);
+  assert.match(cut, /3 日続けて.*止められ/);
+  assert.match(cut, /cron/);
+  assert.match(itemWords({ id: 'backups', state: 'none', latest: null, cutOff: 3 }, now).text, /3 日続けて/);
+  assert.doesNotMatch(itemWords({ id: 'backups', state: 'old', latest }, now, 2026).text, /日続けて/);
 });
 
 test('the second step: names, at most five and how many more', () => {

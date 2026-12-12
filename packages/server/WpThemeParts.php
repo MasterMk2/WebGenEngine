@@ -30,6 +30,8 @@ final class WpThemeParts
      * with them. What they may weigh in all is not raised (MAX_TOTAL, limit()).
      */
     public const MAX_FILES = 300;
+    /** The export's navigations sent at most (theme-import.md §14.3: the screen sends those the files name, and the newest). */
+    public const MAX_NAVIGATIONS = 100;
     /**
      * The templates each layout is made of, the first there (theme-import.md §12.3, as WordPress's
      * template hierarchy chooses them: from memory, not checked against WordPress).
@@ -138,9 +140,14 @@ final class WpThemeParts
         }
         try {
             $site = $this->site($headers);
-            $files = self::readFiles($input['files'], $limit);
+            // The export's navigations (theme-import.md §14.3), weighed with the files.
+            [$navigations, $navBytes] = self::readNavigations($input['navigations'] ?? null);
+            if ($navBytes > $limit) {
+                throw new ImportRefused(413, 'import-too-large', self::tooLarge($limit));
+            }
+            $files = self::readFiles($input['files'], $limit - $navBytes);
             $assign = self::assignOf($input['assign'] ?? null, $files);
-            $plan = $this->plan($files, $assign, $site);
+            $plan = $this->plan($files, $assign, $site, $navigations);
             if ($input['dryRun']) {
                 return [200, ['ok' => true, 'dryRun' => true] + $plan['report']];
             }
@@ -246,6 +253,68 @@ final class WpThemeParts
             }
         }
         return $out;
+    }
+
+    /**
+     * The export's navigations (wp_navigation, theme-import.md §14.3) as the screen took them from it:
+     * { site: { blog, link, site } (wp:base_blog_url, the channel's link, wp:base_site_url), posts: [{ id,
+     * title, date, text }] }, MAX_NAVIGATIONS at most, each text a file's size at most and UTF-8; refused
+     * whole for any other shape. Null where none were sent. With the newest of them (by date, then number,
+     * as WordPress orders them), and the old site's hosts and folder as WpImport reads them (the blog's
+     * address first). The bytes of their texts, weighed with the files.
+     *
+     * @return array{0: ?array{posts: array<int, array{id: int, title: string, date: string, markup: string}>, newest: ?int, hosts: list<string>, basePath: string}, 1: int}
+     */
+    private static function readNavigations(mixed $sent): array
+    {
+        if ($sent === null) {
+            return [null, 0];
+        }
+        $bad = static fn (): ImportRefused => new ImportRefused(400, 'bad-request', '要求の形が正しくありません。');
+        if (!is_array($sent) || !is_array($sent['site'] ?? null) || !is_array($sent['posts'] ?? null) || !array_is_list($sent['posts'])) {
+            throw $bad();
+        }
+        if (count($sent['posts']) > self::MAX_NAVIGATIONS) {
+            throw new ImportRefused(422, 'import-invalid', 'エクスポートファイルのナビゲーションは、一度に ' . self::MAX_NAVIGATIONS . ' 個まで送れます。');
+        }
+        $addresses = [];
+        foreach (['blog', 'link', 'site'] as $key) {
+            $address = $sent['site'][$key] ?? '';
+            if (!is_string($address) || strlen($address) > 2000 || ($address !== '' && preg_match('#^https?://[^\s"<>\\\\]+$#iD', $address) !== 1)) {
+                throw $bad();
+            }
+            $addresses[$key] = $address;
+        }
+        $posts = [];
+        $bytes = 0;
+        $newest = null;
+        foreach ($sent['posts'] as $p) {
+            if (!is_array($p) || !is_int($p['id'] ?? null) || $p['id'] < 1 || !is_string($p['title'] ?? null) || !is_string($p['date'] ?? null) || !is_string($p['text'] ?? null)
+                || isset($posts[$p['id']]) || strlen($p['title']) > 1000 || ($p['date'] !== '' && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $p['date']) !== 1)) {
+                throw $bad();
+            }
+            $id = $p['id'];
+            if (strlen($p['text']) > self::MAX_FILE) {
+                throw new ImportRefused(413, 'import-too-large', "エクスポートファイルのナビゲーション（番号 {$id}）は大きすぎます（1 つ " . self::megabytes(self::MAX_FILE) . ' まで）。');
+            }
+            if (!mb_check_encoding($p['text'], 'UTF-8') || !mb_check_encoding($p['title'], 'UTF-8')) {
+                throw new ImportRefused(422, 'import-invalid', "エクスポートファイルのナビゲーション（番号 {$id}）は UTF-8 のテキストではありません。");
+            }
+            $bytes += strlen($p['text']);
+            $posts[$id] = ['id' => $id, 'title' => $p['title'], 'date' => $p['date'], 'markup' => str_replace(["\r\n", "\r"], "\n", $p['text'])];
+            if ($newest === null || [$p['date'], $id] > [$posts[$newest]['date'], $newest]) {
+                $newest = $id;
+            }
+        }
+        $base = rtrim($addresses['blog'] !== '' ? $addresses['blog'] : ($addresses['link'] !== '' ? $addresses['link'] : $addresses['site']), '/');
+        $hosts = [];
+        foreach ($addresses as $address) {
+            $host = (string) preg_replace('/^www\./', '', strtolower((string) parse_url($address, PHP_URL_HOST)));
+            if ($host !== '') {
+                $hosts[$host] = true;
+            }
+        }
+        return [['posts' => $posts, 'newest' => $newest, 'hosts' => array_keys($hosts), 'basePath' => rtrim((string) parse_url($base, PHP_URL_PATH), '/')], $bytes];
     }
 
     /**
@@ -449,8 +518,9 @@ final class WpThemeParts
     /**
      * Each part converted (WpContent::part), with what it would do to the site's part: make it, replace
      * its draft (asking first where someone wrote in it or it is published), or nothing (the same).
+     * The menus with the export's navigations where they were sent ($navigations, readNavigations).
      */
-    private function plan(array $files, array $assign, array $site): array
+    private function plan(array $files, array $assign, array $site, ?array $navigations = null): array
     {
         $paths = $site['paths'];
         $linkTo = static function (string $abs) use ($paths): ?string {
@@ -473,6 +543,8 @@ final class WpThemeParts
             'patterns' => array_map(static fn (array $p): array => ['markup' => $p['markup'], 'php' => $p['php']], $files['patterns']),
             // (A template's lists of posts need the site's blog.)
             'blog' => $site['kind']['blog'],
+            // The export's navigations (theme-import.md §14), where they were sent.
+            'navigations' => $navigations,
         ];
         $parts = [];
         $writes = [];

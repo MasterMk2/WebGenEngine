@@ -262,6 +262,12 @@ test("the header's and footer's first sources read back as pages", () => {
   // A blog's header links to where the blog is seen, or to nothing (blog.md §8).
   assert.ok(partTemplate(HEADER, 'x', 'https://fest.example/blog/').includes('<Link href="https://fest.example/blog/">x</Link>'));
   assert.ok(partTemplate(HEADER, 'x', null).includes('<Text size="lg">x</Text>'));
+  // The header starts with a skip link, as the starter's does (rendering.md §7.22); the footer has none.
+  assert.ok(partTemplate(HEADER, 'x').startsWith('<SkipLink>本文へ移動</SkipLink>\n<Section padding="sm">'));
+  assert.ok(partTemplate(HEADER, 'x', null).startsWith('<SkipLink>本文へ移動</SkipLink>\n'));
+  assert.ok(!partTemplate(FOOTER, 'x').includes('SkipLink'));
+  // The one before it, for a header made then and never written in (starter-core.mjs untouchedSources).
+  assert.equal(partTemplate(HEADER, 'x', '/', { skip: false }), partTemplate(HEADER, 'x').replace('<SkipLink>本文へ移動</SkipLink>\n', ''));
 });
 
 test('the page for addresses not found (site.md §11): its id is no page\'s, its first source reads back, with the way to the top', () => {

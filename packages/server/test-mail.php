@@ -1332,6 +1332,249 @@ $why = $eDb->query('SELECT error FROM mail_notices ORDER BY id')->fetchAll(PDO::
 check($eAnswered < 0.5 && $why === ['smtp-timeout', 'not-tried', 'not-tried'], sprintf('review E, after the answer: the request answered at once (%.2f s); after the first timed out, the rest are not tried (%.1f s): %s', $eAnswered, $took, json_encode($why)));
 $logged();
 
+// ------------------------------------------------- part 10: the security status's notices to the admins (security-status.md §13)
+
+$clock += 3_600_001;
+$sDb = PageStore::openDatabase('sqlite::memory:');
+$sAccounts = new Accounts($sDb, $now, hashOptions: ['cost' => 4]);
+foreach (['boss' => 'admin', 'deputy' => 'admin', 'away' => 'admin', 'unsure' => 'admin', 'ed' => 'editor'] as $name => $role) {
+    $sAccounts->addUser($name, $role, 'security-password-1');
+}
+$sAccounts->setDisabled('away', true);
+$sOutbox = [];
+$sMail = new Mail('noreply@example.com', '合成の祭', static function (string $to, string $subject, string $body) use (&$sOutbox): bool {
+    $sOutbox[] = ['to' => $to, 'subject' => words($subject), 'body' => (string) base64_decode(str_replace("\r\n", '', $body), true)];
+    return true;
+});
+$sNotices = new Notices($sDb, $sMail, '合成の祭', 'https://cms.example.com/cms', 'Asia/Tokyo', $now);
+$sTables = static fn (): array => $sDb->query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN);
+$sRows = static fn (): array => array_map(static fn (array $r): array => [(string) $r[0], (int) $r[1], (int) $r[2]], $sDb->query('SELECT topic, bad, told FROM security_notices ORDER BY topic')->fetchAll(PDO::FETCH_NUM));
+$stale = ['cron' => ['bad' => true, 'state' => 'stale', 'lastRun' => $clock - 3_600_000, 'stopped' => 0]];
+$cronOk = ['cron' => ['bad' => false, 'state' => 'ok', 'lastRun' => $clock, 'stopped' => 0]];
+check($sNotices->securityAlarms($stale) === [] && !in_array('security_notices', $sTables(), true) && $sOutbox === [], 'no admin with an address: nothing sent, and no table made');
+// Addresses: two admins confirmed, one disabled, one only waiting for its code, and an editor.
+$sNotices->manage('POST', '/api/notices/address', ['address' => 'boss@example.com'], ['name' => 'boss'], true, null, '');
+foreach (['boss', 'deputy', 'away', 'ed'] as $name) {
+    $sDb->prepare('INSERT OR REPLACE INTO user_mail (user, address, confirmed_at, login, review, changed_at) VALUES (?, ?, 1, 1, 1, 1)')->execute([$name, "{$name}@example.com"]);
+}
+$sDb->prepare('INSERT OR REPLACE INTO user_mail (user, address, pending, pending_at, login, review, changed_at) VALUES (?, NULL, ?, ?, 1, 1, 1)')->execute(['unsure', 'unsure@example.com', $clock]);
+$sDb->exec('DELETE FROM mail_notices');
+$sOutbox = [];
+// Seen bad first: each enabled admin with an address confirmed, one message each.
+$r = $sNotices->securityAlarms($stale);
+check($r === ['cron' => ['sent', 'sent']] && array_column($sOutbox, 'to') === ['boss@example.com', 'deputy@example.com'], 'cron stopped, seen first: one notice to each enabled admin with an address confirmed (not the disabled one, the one waiting for a code, nor the editor): ' . json_encode([$r, array_column($sOutbox, 'to')]));
+$first = $sOutbox[0] ?? ['subject' => '', 'body' => ''];
+check($first['subject'] === '【合成の祭】セキュリティの確認が必要です：定期実行（cron）', 'its subject: ' . $first['subject']);
+check(str_contains($first['body'], '定期実行（cron）が停止しています（最後の実行：') && preg_match('/編集画面の「セキュリティ」で確認してください。\r?\nhttps:\/\/cms\.example\.com\/cms\/editor\/security\.html\r?\n/u', $first['body']) === 1 && str_contains($first['body'], 'メールアドレスを確認した管理者全員') && !str_contains($first['body'], '通知の設定は'), 'its body: what happened, when it last ran, the way to the security screen, to whom it goes; no settings to turn it off: ' . $first['body']);
+check((int) $sDb->query("SELECT COUNT(*) FROM mail_notices WHERE kind = 'security' AND ok = 1")->fetchColumn() === 2 && $sRows() === [['cron', 1, 1]], 'recorded as the other notices are, the turn kept: ' . json_encode($sRows()));
+// The same again (another run, opening the editor): nothing; nor when it is bad another way.
+$sOutbox = [];
+$r1 = $sNotices->securityAlarms($stale);
+$r2 = $sNotices->securityAlarms(['cron' => ['bad' => true, 'state' => 'stopping', 'lastRun' => $clock, 'stopped' => 2]]);
+check($r1 === [] && $r2 === [] && $sOutbox === [], 'still bad, the same or another way: nothing more');
+// Good again: told once.
+$r = $sNotices->securityAlarms($cronOk);
+check($r === ['cron' => ['sent', 'sent']] && ($sOutbox[0]['subject'] ?? '') === '【合成の祭】セキュリティの問題が解消しました：定期実行（cron）' && str_contains($sOutbox[0]['body'] ?? '', '定期実行（cron）は、また動いています') && $sRows() === [['cron', 0, 1]], 'good again: one notice each that it is solved: ' . json_encode([$r, $sOutbox[0]['subject'] ?? null]));
+$sOutbox = [];
+check($sNotices->securityAlarms($cronOk) === [] && $sOutbox === [], 'still good: nothing');
+// A topic seen good first: kept, not told. One not given (not known now): nothing changes.
+check($sNotices->securityAlarms(['files' => ['bad' => false, 'total' => 0]]) === [] && $sOutbox === [] && $sRows() === [['cron', 0, 1], ['files', 0, 1]], 'seen good first: kept quietly (nothing owed)');
+check($sNotices->securityAlarms([]) === [] && $sNotices->securityAlarms(['php' => ['bad' => true], 'cron' => ['bad' => 'yes']]) === [] && $sRows() === [['cron', 0, 1], ['files', 0, 1]], 'a topic not given, one not told of, one without a yes or no: nothing changes');
+// The files: a count, never a path, nor what was found.
+$r = $sNotices->securityAlarms(['files' => ['bad' => true, 'total' => 3, 'findings' => [['path' => 'packages/server/shell.php']], 'error' => 'SQLSTATE[HY000] wge@db.example.com']]);
+$body = $sOutbox[0]['body'] ?? '';
+check($r === ['files' => ['sent', 'sent']] && ($sOutbox[0]['subject'] ?? '') === '【合成の祭】セキュリティの確認が必要です：本体ファイル' && str_contains($body, '全部で 3 件') && !str_contains($body, 'shell.php') && !str_contains($body, 'SQLSTATE') && !str_contains($body, 'db.example.com'), 'the files: how many, never a path nor an error\'s words: ' . $body);
+// The updates: versions on one line, at most 32 characters.
+$sOutbox = [];
+$r = $sNotices->securityAlarms(['updates' => ['bad' => true, 'state' => 'failed', 'version' => '1.2.0', 'latest' => "1.3.0\nBcc: x@example.com" . str_repeat('9', 40)]]);
+$body = $sOutbox[0]['body'] ?? '';
+check($r === ['updates' => ['sent', 'sent']] && ($sOutbox[0]['subject'] ?? '') === '【合成の祭】セキュリティの確認が必要です：WebGenEngine の更新' && str_contains($body, '（現在 1.2.0）') && !str_contains($body, "\nBcc") && !str_contains($body, str_repeat('9', 30)), 'the updates: the versions, on one line and cut: ' . $body);
+// Bad while no one could be told: kept untold; told once someone can; good again after that, told.
+$sOutbox = [];
+$sDb->exec("UPDATE user_mail SET address = NULL WHERE user IN ('boss', 'deputy')");
+check($sNotices->securityAlarms($stale) === [] && $sOutbox === [] && $sRows()[0] === ['cron', 1, 0], 'bad while no admin has an address: kept as not told');
+check($sNotices->securityAlarms($cronOk) === [] && $sOutbox === [] && $sRows()[0] === ['cron', 0, 1], 'and good again: its solving is not told either (they never heard of it): nothing owed');
+$sNotices->securityAlarms($stale);
+$sDb->exec("UPDATE user_mail SET address = 'boss@example.com' WHERE user = 'boss'");
+$r = $sNotices->securityAlarms($stale);
+check($r === ['cron' => ['sent']] && array_column($sOutbox, 'to') === ['boss@example.com'] && $sRows()[0] === ['cron', 1, 1], 'still bad when an admin\'s address is confirmed: told then: ' . json_encode($r));
+// Two requests looking at once: the one whose statement wrote the turn sends; the other, holding the
+// row as it was before, writes nothing and sends nothing.
+$written = new \ReflectionMethod(Notices::class, 'securityWritten');
+$lateUpdate = $written->invoke($sNotices, 'cron', ['bad' => false, 'told' => true, 'tried' => 0], true, false, $clock);
+$lateInsert = $written->invoke($sNotices, 'cron', null, true, false, $clock);
+check($lateUpdate === false && $lateInsert === false && $sRows()[0] === ['cron', 1, 1], 'the other request, late: its update and its insert write nothing (so it sends nothing)');
+// A try again (owed, the last try old enough): of two requests that read the same row, one writes it.
+$sDb->exec("UPDATE security_notices SET told = 0, tried = 100 WHERE topic = 'cron'");
+$owedRow = ['bad' => true, 'told' => false, 'tried' => 100];
+$first = $written->invoke($sNotices, 'cron', $owedRow, true, false, $clock);
+$second = $written->invoke($sNotices, 'cron', $owedRow, true, false, $clock);
+check($first === true && $second === false, 'a try again: the first request\'s statement writes it, the second\'s, holding the same row, writes nothing');
+$sDb->exec("UPDATE security_notices SET told = 1 WHERE topic = 'cron'");
+// A class of its own: the account notices used up leave these alone, and these leave those alone.
+$sOutbox = [];
+$owned = [];
+for ($i = 0; $i < 6; $i++) {
+    $owned[] = $sNotices->toOwner('boss', 'login-off', 'お知らせ', ['お知らせです。']);
+}
+$r = $sNotices->securityAlarms($cronOk);
+check(array_slice($owned, 0, 5) === ['sent', 'sent', 'sent', 'sent', 'sent'] && $owned[5] === 'limit' && $r === ['cron' => ['sent']], 'the account notices used up (five an hour), the security notice is sent still; and the security notices before did not count against them: ' . json_encode([$owned, $r]));
+// With the entry's Outbox (a request): queued, sent once the answer is out.
+$sLater = new Outbox();
+$sQueued = new Notices($sDb, $sMail, '合成の祭', 'https://cms.example.com/cms', 'Asia/Tokyo', $now, outbox: $sLater);
+$sOutbox = [];
+$r = $sQueued->securityAlarms($stale);
+$before = count($sOutbox);
+$sLater->run();
+check($r === ['cron' => ['queued']] && $before === 0 && count($sOutbox) === 1, 'in a request: queued, sent after the answer');
+// Where the editor's address is not known (cron's environment without WGE_ORIGIN): no address line.
+$sNoUrl = new Notices($sDb, $sMail, '合成の祭', '', 'Asia/Tokyo', $now);
+$sOutbox = [];
+$sNoUrl->securityAlarms($cronOk);
+check(count($sOutbox) === 1 && str_contains($sOutbox[0]['body'], '編集画面の「セキュリティ」で確認してください。') && !str_contains($sOutbox[0]['body'], '/editor/security.html'), 'without the editor\'s address: no address line: ' . ($sOutbox[0]['body'] ?? ''));
+// Its table broken: nothing sent; thrown, for the caller to say where it keeps such things
+// (Security::tell: cron's record, or the error log), never logged here (cron would print it).
+$sDb->exec('ALTER TABLE security_notices RENAME TO security_notices_kept');
+$sDb->exec('CREATE VIEW security_notices AS SELECT 1 AS topic');
+$sOutbox = [];
+$logged();
+$threw = false;
+try {
+    $sNotices->securityAlarms($stale);
+} catch (\Throwable) {
+    $threw = true;
+}
+check($threw && $sOutbox === [] && $logged() === '', 'its table broken: nothing sent, thrown to the caller, nothing logged');
+$sDb->exec('DROP VIEW security_notices');
+
+// The review of #243 (low 1, low 2): a turn no admin was handed (the mail failing, the hour's limit)
+// is owed, and tried again (security-status.md §13); what they last heard is the state now.
+$oSite = static function (bool &$deliver, array &$sent) use ($now): array {
+    $db = PageStore::openDatabase('sqlite::memory:');
+    $accounts = new Accounts($db, $now, hashOptions: ['cost' => 4]);
+    foreach (['boss', 'deputy'] as $name) {
+        $accounts->addUser($name, 'admin', 'security-password-1');
+    }
+    $mail = new Mail('noreply@example.com', '合成の祭', static function (string $to, string $subject) use (&$deliver, &$sent): bool {
+        if ($deliver) {
+            $sent[] = $to . ' ' . words($subject);
+        }
+        return $deliver;
+    });
+    $notices = new Notices($db, $mail, '合成の祭', 'https://cms.example.com', 'Asia/Tokyo', $now);
+    $notices->manage('POST', '/api/notices/address', ['address' => 'boss@example.com'], ['name' => 'boss'], true, null, '');
+    foreach (['boss', 'deputy'] as $name) {
+        $db->prepare('INSERT OR REPLACE INTO user_mail (user, address, confirmed_at, login, review, changed_at) VALUES (?, ?, 1, 1, 1, 1)')->execute([$name, "{$name}@example.com"]);
+    }
+    $db->exec('DELETE FROM mail_notices');
+    $sent = [];
+    return [$db, $notices];
+};
+$oRow = static fn (PDO $db, string $topic = 'cron'): array => array_map('intval', $db->query("SELECT bad, told FROM security_notices WHERE topic = '{$topic}'")->fetch(PDO::FETCH_NUM) ?: []);
+// Low 1: the mail failing when cron stopped; working again later.
+$clock += 3_600_001;
+$deliver = false;
+$oSent = [];
+[$oDb, $oNotices] = $oSite($deliver, $oSent);
+$r = $oNotices->securityAlarms($stale);
+check($r === ['cron' => ['failed', 'failed']] && $oRow($oDb) === [1, 0], 'low 1: the mail failing for every admin: the turn is kept as not told: ' . json_encode([$r, $oRow($oDb)]));
+$deliver = true;
+$clock += 5 * 60_000;
+check($oNotices->securityAlarms($stale) === [] && $oSent === [], 'five minutes later: not tried again yet (at most once a quarter of an hour)');
+$clock += 10 * 60_000;
+$r = $oNotices->securityAlarms($stale);
+check($r === ['cron' => ['sent', 'sent']] && $oSent === ['boss@example.com 【合成の祭】セキュリティの確認が必要です：定期実行（cron）', 'deputy@example.com 【合成の祭】セキュリティの確認が必要です：定期実行（cron）'] && $oRow($oDb) === [1, 1], 'a quarter of an hour after the try: tried again, sent, told: ' . json_encode([$r, $oSent]));
+$oSent = [];
+$clock += 20 * 60_000;
+check($oNotices->securityAlarms($stale) === [] && $oSent === [], 'told: not again');
+// The re-review's low: a try written while the clock ran a year ahead, the clock then set right: the
+// try "in the future" is no reason to wait; the notice owed goes out at the next look.
+$clock += 3_600_001;
+$deliver = false;
+$oSent = [];
+[$oDb, $oNotices] = $oSite($deliver, $oSent);
+$clockNow = $clock;
+$clock += 365 * 86_400_000;
+$r = $oNotices->securityAlarms($stale);
+$clock = $clockNow;
+$deliver = true;
+$clock += 15 * 60_000;
+$r2 = $oNotices->securityAlarms($stale);
+check($r === ['cron' => ['failed', 'failed']] && $r2 === ['cron' => ['sent', 'sent']] && $oRow($oDb) === [1, 1], 'a try dated ahead (the clock set back since): tried again at the next look, sent, told: ' . json_encode([$r, $r2, $oRow($oDb)]));
+// Low 2: cron coming and going fourteen times in an hour, ten notices an hour an admin: the last they
+// hear is the state now, once the hour lets it through.
+$clock += 3_600_001;
+$oSent = [];
+[$oDb, $oNotices] = $oSite($deliver, $oSent);
+$turns = [];
+for ($i = 0; $i < 14; $i++) {
+    $clock += 60_000;
+    $turns[] = implode(',', $oNotices->securityAlarms($i % 2 === 0 ? $stale : $cronOk)['cron'] ?? []);
+}
+$toBoss = array_values(array_filter($oSent, static fn (string $s): bool => str_starts_with($s, 'boss@')));
+check(count($toBoss) === 10 && str_ends_with($toBoss[9], '解消しました：定期実行（cron）') && $oRow($oDb) === [0, 1], 'fourteen turns: ten notices each, the last of them "solved", and the state now (good) is what they heard: ' . json_encode([$turns, $oRow($oDb)]));
+$clock += 60_000;
+$r = $oNotices->securityAlarms($stale);
+check($r === ['cron' => ['limit', 'limit']] && $oRow($oDb) === [1, 0], 'the fifteenth (bad) held back by the hour\'s limit: kept as not told: ' . json_encode([$r, $oRow($oDb)]));
+$oSent = [];
+$clock += 3_600_000;
+$r = $oNotices->securityAlarms($stale);
+check($r === ['cron' => ['sent', 'sent']] && ($oSent[0] ?? '') === 'boss@example.com 【合成の祭】セキュリティの確認が必要です：定期実行（cron）' && $oRow($oDb) === [1, 1], 'an hour later, still bad: the state now reaches them: ' . json_encode([$r, $oSent]));
+// A turn back before they heard of the turn: nothing owed (what they last heard is so again).
+$oSent = [];
+$deliver = false;
+$clock += 60_000;
+$oNotices->securityAlarms($cronOk);
+$deliver = true;
+$clock += 60_000;
+check($oNotices->securityAlarms($stale) === [] && $oSent === [] && $oRow($oDb) === [1, 1], '"solved" not handed to anyone, then bad again: nothing to tell (they last heard "bad")');
+// One request at a time sends, the told written once one was handed it: with the entry's Outbox,
+// another request meanwhile sends nothing; after the answer, told; all failing, owed.
+$clock += 3_600_001;
+$oSent = [];
+[$oDb, $oNotices] = $oSite($deliver, $oSent);
+$oLater = new Outbox();
+$oQueued = new Notices($oDb, new Mail('noreply@example.com', '合成の祭', static function (string $to) use (&$deliver, &$oSent): bool {
+    if ($deliver) {
+        $oSent[] = $to;
+    }
+    return $deliver;
+}), '合成の祭', 'https://cms.example.com', 'Asia/Tokyo', $now, outbox: $oLater);
+$r = $oQueued->securityAlarms($stale);
+$meanwhile = $oNotices->securityAlarms($stale);
+$rowBefore = $oRow($oDb);
+$oLater->run();
+check($r === ['cron' => ['queued', 'queued']] && $meanwhile === [] && $rowBefore === [1, 0] && count($oSent) === 2 && $oRow($oDb) === [1, 1], 'queued: another request meanwhile sends nothing; told once sent after the answer: ' . json_encode([$r, $meanwhile, $rowBefore, $oSent, $oRow($oDb)]));
+$deliver = false;
+$clock += 60_000;
+$oQueued->securityAlarms($cronOk);
+$oLater->run();
+check($oRow($oDb) === [0, 0], 'queued and failing for all: "solved" still owed');
+$deliver = true;
+$oSent = [];
+$clock += 15 * 60_000;
+$r1 = $oQueued->securityAlarms($cronOk);
+$r2 = $oNotices->securityAlarms($cronOk);
+$oLater->run();
+check($r1 === ['cron' => ['queued', 'queued']] && $r2 === [] && count($oSent) === 2 && $oRow($oDb) === [0, 1], 'tried again: two requests at once, one sends: ' . json_encode([$r1, $r2, $oSent]));
+// Turned back while a notice waits for the answer: the other request takes the turn back as never
+// heard of, but the notice then reaches them; what they heard is not the state now, which is owed.
+$clock += 60_000;
+$oQueued->securityAlarms($stale);
+$oLater->run();
+$oSent = [];
+$clock += 60_000;
+$solved = $oQueued->securityAlarms($cronOk);
+$clock += 1_000;
+$meanwhile = $oNotices->securityAlarms($stale);
+$oLater->run();
+$heard = $oSent;
+$oSent = [];
+$clock += 1_000;
+$after = $oNotices->securityAlarms($stale);
+check($solved === ['cron' => ['queued', 'queued']] && $meanwhile === [] && count($heard) === 2 && $after === ['cron' => ['sent', 'sent']] && $oRow($oDb) === [1, 1], '"solved" queued, bad again before it went, then "solved" handed over: "bad" is owed and told at the next look: ' . json_encode([$solved, $meanwhile, $heard, $after, $oRow($oDb)]));
+$logged();
+
 // ------------------------------------------------- end
 
 removeTree($dir . '/unused');

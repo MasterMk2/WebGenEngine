@@ -604,19 +604,44 @@ final class Renderer
 
     // A field of a form (rendering.md §7.15): its label (with "required" in words when it is), its
     // hint and its control, in a box of its own. The ids come from the form's name and the field's.
+    // Radio buttons and a group of check boxes are a fieldset named by its legend, each choice's id the
+    // field's and its number after "_" (which no field's name has, so no other field's id is one).
     private function renderField(Node $node, string $indent, array $ctx): string
     {
         $p = $node->props;
         $words = $this->wordsFor($ctx['lang'] ?? 'ja');
         $id = 'wge-' . ($ctx['form']['name'] ?? '') . '_' . $p['name'];
-        $required = ($p['required'] ?? null) === 'true';
+        // A group of check boxes is never required: no browser checks "one at least" without a script (forms.md §2.2).
+        $required = ($p['required'] ?? null) === 'true' && $p['type'] !== 'checkboxes';
         $check = $p['type'] === 'checkbox';
+        $group = $p['type'] === 'radio' || $p['type'] === 'checkboxes';
         $hint = isset($p['hint']) && $p['hint'] !== '' ? '<p class="wge-field-hint" id="' . $id . '_hint">' . self::escapeText($p['hint']) . '</p>' : null;
-        $label = '<label class="wge-field-label" for="' . $id . '">' . self::escapeText($p['label']) . ($required ? ' <span class="wge-field-required">' . self::escapeText($words['required']) . '</span>' : '') . '</label>';
+        $mark = $required ? ' <span class="wge-field-required">' . self::escapeText($words['required']) . '</span>' : '';
+        $label = $group ? '<legend class="wge-field-label">' . self::escapeText($p['label']) . $mark . '</legend>' : '<label class="wge-field-label" for="' . $id . '">' . self::escapeText($p['label']) . $mark . '</label>';
         $named = ' id="' . $id . '" name="' . $p['name'] . '"';
-        $tail = ($required ? ' required=""' : '') . (isset($p['autocomplete']) && !$check ? ' autocomplete="' . $p['autocomplete'] . '"' : '') . ($hint !== null ? ' aria-describedby="' . $id . '_hint"' : '');
+        $typed = in_array($p['type'], ['text', 'email', 'tel', 'textarea', 'select'], true);
+        $tail = ($required ? ' required=""' : '') . (isset($p['autocomplete']) && $typed ? ' autocomplete="' . $p['autocomplete'] . '"' : '') . ($hint !== null ? ' aria-describedby="' . $id . '_hint"' : '');
         $max = $this->schema['forms']['maxLength'][$p['type']] ?? null;
-        if ($p['type'] === 'textarea') {
+        if ($group) {
+            $box = $p['type'] === 'radio' ? 'radio' : 'checkbox';
+            $lines = $hint === null ? [$label] : [$label, $hint];
+            foreach (isset($p['options']) ? explode('|', $p['options']) : [] as $i => $c) {
+                $n = $i + 1;
+                $lines[] = '<div class="wge-field-choice"><input class="wge-field-check" type="' . $box . '" id="' . $id . '_' . $n . '" name="' . $p['name'] . '" value="' . self::escapeAttr($c) . '"' . ($required ? ' required=""' : '') . '><label for="' . $id . '_' . $n . '">' . self::escapeText($c) . '</label></div>';
+            }
+            $out = '<fieldset class="wge-field" id="' . $id . '"' . ($hint !== null ? ' aria-describedby="' . $id . '_hint"' : '') . '>';
+            foreach ($lines as $line) {
+                $out .= "\n" . $indent . '  ' . $line;
+            }
+            return $out . "\n" . $indent . '</fieldset>';
+        }
+        if ($p['type'] === 'date') {
+            // max: a year of four digits, as the server takes (a browser lets one type six).
+            $control = ['<input class="wge-field-input" type="date"' . $named . ' max="9999-12-31"' . $tail . '>'];
+        } elseif ($p['type'] === 'number') {
+            // Digits only, as the server takes: a text box the browser checks (pattern, maxlength) and phones type in digits.
+            $control = ['<input class="wge-field-input" type="text" inputmode="numeric" pattern="[0-9]*"' . $named . ' maxlength="' . $max . '" title="' . self::escapeAttr($words['digits']) . '"' . $tail . '>'];
+        } elseif ($p['type'] === 'textarea') {
             $control = ['<textarea class="wge-field-input"' . $named . ' rows="6" maxlength="' . $max . '"' . $tail . '></textarea>'];
         } elseif ($p['type'] === 'select') {
             $control = ['<select class="wge-field-input"' . $named . $tail . '>', '  <option value="">' . self::escapeText($words['choose']) . '</option>'];
@@ -787,9 +812,21 @@ final class Renderer
             // browsers add anyway), so the page's elements are the ones written.
             $wrap = $comp['render']['inner'] ?? null;
             $inner = $indent . ($wrap !== null ? '    ' : '  ');
+            // A stacked table's cells say their column's heading (rendering.md §7.22): the table gives its
+            // rows the headings' words, and a row gives each of its cells the one of its place.
+            $cl = $comp['render']['cellLabels'] ?? null;
+            $words = $cl !== null && ($node->props[$cl['attr']] ?? null) === $cl['value'] ? self::columnWords($node) : null;
+            $place = 0;
             $kids = [];
             foreach ($node->children as $c) {
-                $s = $this->renderNode($c, $inner, $trustRaw, $ctx);
+                if ($words !== null) {
+                    $own = ['cellWords' => $words, 'cellClass' => $cl['class']] + $ctx;
+                } elseif (isset($ctx['cellWords'])) {
+                    $own = ['cellWords' => null, 'cellWord' => $c->type === 'comment' ? null : ($ctx['cellWords'][$place++] ?? null)] + $ctx;
+                } else {
+                    $own = $ctx;
+                }
+                $s = $this->renderNode($c, $inner, $trustRaw, $own);
                 if ($s !== null) {
                     $kids[] = $s;
                 }
@@ -806,7 +843,45 @@ final class Renderer
             }
             return $out . "\n" . $indent . '</' . $tag . '>';
         }
-        return $open . $this->inline($node->children) . '</' . $tag . '>';
+        $word = $ctx['cellWord'] ?? null;
+        $label = ($comp['render']['label'] ?? false) && is_string($word) && preg_match('/[^ \t\n\r]/', $word) === 1
+            ? '<span class="' . $ctx['cellClass'] . '" aria-hidden="true">' . self::escapeText($word) . '</span>' : '';
+        return $open . $label . $this->inline($node->children) . '</' . $tag . '>';
+    }
+
+    /**
+     * The words of a table's column headings (rendering.md §7.22), by the place of a cell in its row: from
+     * the first row with a heading of a column (scope="col"), its text without its marks (a line break a
+     * space); '' where a place has no heading of a column. Null without such a row.
+     *
+     * @return list<string>|null
+     */
+    private static function columnWords(Node $table): ?array
+    {
+        $cells = static fn (Node $row): array => array_values(array_filter($row->children ?? [], static fn (Node $c): bool => $c->type !== 'comment'));
+        foreach ($table->children as $row) {
+            if ($row->type === 'comment') {
+                continue;
+            }
+            $found = false;
+            foreach ($cells($row) as $c) {
+                $found = $found || ($c->props['scope'] ?? null) === 'col';
+            }
+            if ($found) {
+                return array_map(static fn (Node $c): string => ($c->props['scope'] ?? null) === 'col' ? self::plainText($c->children ?? []) : '', $cells($row));
+            }
+        }
+        return null;
+    }
+
+    /** @param list<Node> $nodes */
+    private static function plainText(array $nodes): string
+    {
+        $out = '';
+        foreach ($nodes as $n) {
+            $out .= $n->type === 'text' ? (string) $n->value : ($n->type === 'comment' ? '' : ($n->type === 'Br' ? ' ' : self::plainText($n->children ?? [])));
+        }
+        return $out;
     }
 
     /**
@@ -840,12 +915,20 @@ final class Renderer
      * @param Document|null $header,$footer the site's header and footer (site.md §5), around <main>;
      *   with parts (withParts), their Parts are expanded as the page's (§7.20), and their links to the
      *   blog go where the page's do (withBlogLinks); only the page is put in its layout (withTemplate, §7.21)
+     * @param string|null $headerLang,$footerLang the languages the header and footer are written in, when
+     *   the server knows them (i18n.md §5): one other than the page's says so on its element (§7.22)
      */
-    public function renderPage(Document $doc, string $title, string $lang = 'ja', string $stylesheetHref = 'style.css', bool $trustRaw = false, array $head = [], ?Document $header = null, ?Document $footer = null, array $scripts = []): string
+    public function renderPage(Document $doc, string $title, string $lang = 'ja', string $stylesheetHref = 'style.css', bool $trustRaw = false, array $head = [], ?Document $header = null, ?Document $footer = null, array $scripts = [], ?string $headerLang = null, ?string $footerLang = null): string
     {
         if (preg_match(self::LANG, $lang) !== 1) {
             throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
         }
+        foreach (['headerLang' => $headerLang, 'footerLang' => $footerLang] as $key => $value) {
+            if ($value !== null && preg_match(self::LANG, $value) !== 1) {
+                throw new RenderError('E_LANG', $key, '使えない言語コードです');
+            }
+        }
+        $partLang = ['header' => $headerLang ?? $lang, 'footer' => $footerLang ?? $lang];
         [$policy, $scriptTags] = self::scriptLines($scripts, isset($head['analytics']), isset($head['tagManager']));
         // A form in the header or footer never sends: where a form sends is the page's own forms' (§7.15).
         $parts = $this->withFormAction(null);
@@ -858,11 +941,11 @@ final class Renderer
                 // The page in its layout (withTemplate, §7.21); never the header or the footer.
                 [$x, $raws] = $this->expanded($k === 'main' ? $this->templated($d) : $d);
                 $skip = $skip || self::hasSkipLink($x);
-                $written[$k] = $by->fragment($x, '  ', $trustRaw, $lang, $raws);
+                $written[$k] = $by->fragment($x, '  ', $trustRaw, $partLang[$k] ?? $lang, $raws);
             }
         }
         unset($x, $raws);
-        $part = static fn (string $tag, string $class, ?string $html): array => $html === null ? [] : ['<' . $tag . ' class="' . $class . '">', $html . '</' . $tag . '>'];
+        $part = static fn (string $tag, string $class, ?string $html): array => $html === null ? [] : ['<' . $tag . ' class="' . $class . '"' . ($partLang[$tag] === $lang ? '' : ' lang="' . $partLang[$tag] . '"') . '>', $html . '</' . $tag . '>'];
         // The head is checked here, as before (after the page), so that what is written above it
         // (Google Tag Manager's lines) is only ever what was checked.
         $headLines = $this->headLines($title, $head, $lang);
@@ -1273,22 +1356,35 @@ final class Renderer
         }
         $lines[] = '}';
         // A look the theme chooses by name (decor) is a block of base.css, kept only when chosen. The
-        // rules for narrow screens (@narrow) are moved into the breakpoint's @media.
+        // rules for narrow screens (@narrow) are moved into the breakpoint's @media, and so are those of a
+        // chosen look's block marked "@decor <name>=<value> @narrow" (rendering.md §7.22), before them.
+        $narrow = [];
+        $toNarrow = static function (string $rules) use (&$narrow): void {
+            foreach (explode("\n", (string) preg_replace('/\n$/D', '', $rules)) as $line) {
+                $narrow[] = $line === '' ? '' : '  ' . $line;
+            }
+        };
         $base = rtrim(str_replace("\r\n", "\n", $this->baseCss), "\n") . "\n";
         $base = (string) preg_replace_callback('#/\* @forms \*/\n(.*?)/\* @end \*/\n#s', static fn (array $m): string => $forms ? $m[1] : '', $base);
         $base = (string) preg_replace_callback('#/\* @layout \*/\n(.*?)/\* @end \*/\n#s', static fn (array $m): string => $layout ? $m[1] : '', $base);
         $base = (string) preg_replace_callback(
-            '#/\* @decor ([a-z0-9]+)=([a-z0-9-]+) \*/\n(.*?)/\* @end \*/\n#s',
-            fn (array $m): string => ($t['decor'][$m[1]] ?? null) === $m[2] ? $m[3] : '',
+            '#/\* @decor ([a-z0-9]+)=([a-z0-9-]+)( @narrow)? \*/\n(.*?)/\* @end \*/\n#s',
+            static function (array $m) use ($t, $toNarrow): string {
+                if (($t['decor'][$m[1]] ?? null) !== $m[2]) {
+                    return '';
+                }
+                if ($m[3] === '') {
+                    return $m[4];
+                }
+                $toNarrow($m[4]);
+                return '';
+            },
             $base,
         );
-        $narrow = [];
         $lines[] = (string) preg_replace_callback(
             '#/\* @narrow \*/\n(.*?)/\* @end \*/\n#s',
-            static function (array $m) use (&$narrow): string {
-                foreach (explode("\n", (string) preg_replace('/\n$/D', '', $m[1])) as $line) {
-                    $narrow[] = $line === '' ? '' : '  ' . $line;
-                }
+            static function (array $m) use ($toNarrow): string {
+                $toNarrow($m[1]);
                 return '';
             },
             $base,
