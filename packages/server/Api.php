@@ -196,6 +196,12 @@ final class Api
          * (classic-theme-import.md §8.3 の 6). Null: all written at once, as before.
          */
         private readonly ?Rewrites $rewrites = null,
+        /**
+         * What waits for the answer to be out (the entry's, mail.md §22.3): the day's backup taken on
+         * opening the editor while cron has stopped goes there, so that a long copy never turns the
+         * ping into the server's error (operations.md §3.2). Null: done before the answer, as before.
+         */
+        private readonly ?Outbox $outbox = null,
     ) {
         // A translation's language, its original and the original's version it was last published
         // from (i18n.md §2). Made only for a site with languages, so other databases stay as they were.
@@ -3139,7 +3145,7 @@ final class Api
             try {
                 $this->publishDue(5);
             } catch (\Throwable $e) {
-                error_log('wge: publishing pages at their time: ' . $e->getMessage());
+                error_log('wge: publishing pages at their time: ' . Db::errorShown($e));
             }
         }
         if ($this->rewrites !== null) {
@@ -3147,17 +3153,31 @@ final class Api
             try {
                 $this->rewrites->requestStep($this);
             } catch (\Throwable $e) {
-                error_log('wge: writing the published pages again: ' . $e->getMessage());
+                error_log('wge: writing the published pages again: ' . Db::errorShown($e));
             }
             // A file not written here stays in what is left (and the screens say the rewrite stopped).
             $this->notSaved = array_slice($this->notSaved, 0, $saved);
         }
         if ($this->backups !== null) {
+            // Never in the editor's way: said in the server's log (never the database's own words, which
+            // may name its user and host); tried again an hour on. With the entry's outbox, once the
+            // answer is out, and only when there is something to do (else the answer as it always was).
+            $backups = $this->backups;
+            $work = static function () use ($backups): void {
+                try {
+                    $backups->whenOpened();
+                } catch (\Throwable $e) {
+                    error_log('wge: the day\'s backup, on opening the editor: ' . Db::errorShown($e));
+                }
+            };
             try {
-                $this->backups->whenOpened();
+                $due = $backups->openedDue();
             } catch (\Throwable $e) {
-                // Never in the editor's way: said in the server's log; tried again an hour on.
-                error_log('wge: the day\'s backup, on opening the editor: ' . $e->getMessage());
+                $due = false;
+                error_log('wge: the day\'s backup, on opening the editor: ' . Db::errorShown($e));
+            }
+            if ($due) {
+                $this->outbox === null ? $work() : $this->outbox->add($work);
             }
         }
     }
