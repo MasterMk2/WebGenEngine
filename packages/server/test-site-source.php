@@ -343,6 +343,27 @@ $fiHello = array_column($fiBack['items'] ?? [], null, 'file')['posts/hello.wge']
 check($fiOff === 200 && $status === 200 && ($fiHello['meta'] ?? null) === ['featured'], 'cleared on the site: the manifest\'s featured picture said, not put back: ' . json_encode($fiHello, JSON_UNESCAPED_UNICODE));
 [$fiGone] = $admin('POST', '/api/media/' . $fiName . '/delete', []);
 check($fiGone === 200, 'back as it was');
+// A title for search results and "not shown in search engines" (wp-import.md §12.9): in the item of a post
+// and of a page when set, none when not; read back the same; changed on the site, said, never put back.
+$seTopMeta = ['title' => '合成のトップ', 'path' => 'index.html'];
+[$status, $seZip] = $admin('POST', '/api/site-source/export', ['of' => 'published', 'media' => false]);
+$seItems = array_column(json_decode(unzip($seZip)['manifest.json'], true)['files'], null, 'file');
+check($status === 200 && !array_key_exists('seoTitle', $seItems['posts/hello.wge'] ?? ['seoTitle' => 1]) && !array_key_exists('noindex', $seItems['posts/hello.wge'] ?? []) && !array_key_exists('seoTitle', $seItems['pages/index.wge'] ?? ['seoTitle' => 1]), 'none set: the items as before');
+[$seSet] = $admin('POST', '/api/pages/hello/meta', ['title' => '合成の記事', 'date' => '2026-12-01', 'seoTitle' => '合成の記事を読む', 'noindex' => true]);
+[$seSet2] = $admin('POST', '/api/pages/top/meta', $seTopMeta + ['seoTitle' => '合成の祭 | 公式サイト']);
+[$status, $seZip] = $admin('POST', '/api/site-source/export', ['of' => 'published', 'media' => false]);
+$seItems = array_column(json_decode(unzip($seZip)['manifest.json'], true)['files'], null, 'file');
+check($seSet === 200 && $seSet2 === 200 && $status === 200 && ($seItems['posts/hello.wge']['seoTitle'] ?? null) === '合成の記事を読む' && ($seItems['posts/hello.wge']['noindex'] ?? null) === true
+    && ($seItems['pages/index.wge']['seoTitle'] ?? null) === '合成の祭 | 公式サイト' && !array_key_exists('noindex', $seItems['pages/index.wge'] ?? []),
+    'a title for search results and noindex: in the items when set: ' . json_encode([$seSet, $seSet2, $seItems['posts/hello.wge'] ?? null, $seItems['pages/index.wge'] ?? null], JSON_UNESCAPED_UNICODE));
+[$status, $seBack] = $admin('POST', '/api/site-source/check', ['zip' => base64_encode($seZip)]);
+$seHello = array_column($seBack['items'] ?? [], null, 'file')['posts/hello.wge'] ?? [];
+check($status === 200 && ($seHello['state'] ?? null) === 'same' && !isset($seHello['meta']), 'read back: the post the same: ' . json_encode($seHello, JSON_UNESCAPED_UNICODE));
+$admin('POST', '/api/pages/hello/meta', ['title' => '合成の記事', 'date' => '2026-12-01', 'seoTitle' => '', 'noindex' => false]);
+$admin('POST', '/api/pages/top/meta', $seTopMeta + ['seoTitle' => '']);
+[$status, $seBack] = $admin('POST', '/api/site-source/check', ['zip' => base64_encode($seZip)]);
+$seByFile = array_column($seBack['items'] ?? [], null, 'file');
+check($status === 200 && ($seByFile['posts/hello.wge']['meta'] ?? null) === ['seoTitle', 'noindex'] && ($seByFile['pages/index.wge']['meta'] ?? null) === ['seoTitle'], 'taken off on the site: the manifest\'s said, not put back: ' . json_encode([$seByFile['posts/hello.wge'] ?? null, $seByFile['pages/index.wge'] ?? null], JSON_UNESCAPED_UNICODE));
 // Setting it and clearing it wrote the published post and lists again: the same bytes, but a later time
 // once a second has gone by. The site's folder is the same byte for byte, and compared from here on.
 $bytesOf = static fn (array $state): array => array_map(static fn (string $v): string => explode(' ', $v)[0], $state);
