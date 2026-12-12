@@ -1688,6 +1688,56 @@ check($code === 1 && str_contains($err, 'site.json is not JSON'), 'a site.json t
 [$code, $out] = $runIn(['--add-admin', 'chief'], [], "chief-password-1\n");
 check($code === 0 && str_contains($out, 'chief'), 'making an admin from the command line does not read it (an operator can still get in to put it right)');
 
+// The time zone through the entry over HTTP (site-settings.md §12): the request that chooses it writes
+// the published pages again with the zone chosen, Japan's again too (the entry decides the zone at the
+// request's start, from the site.json before it).
+$tzWeb = $site . '-screen-web';
+mkdir($tzWeb . '/site', 0775, true);
+$tzPort = random_int(20000, 59999);
+$tzOrigin = "http://127.0.0.1:{$tzPort}";
+$tzEnv = ['WGE_DATA' => $tzWeb, 'WGE_SITE_DIR' => $tzWeb . '/site', 'WGE_ORIGIN' => $tzOrigin, 'WGE_SITE_URL' => 'https://www.example.com/', 'WGE_BLOG_TITLE' => '時差の日記', 'WGE_SECOND_FACTOR' => 'optional', 'WGE_BACKUPS' => '0']
+    + array_diff_key(getenv(), array_flip(['WGE_ORIGIN', 'WGE_BASE', 'WGE_SITE_NAME', 'WGE_BLOG_TITLE', 'WGE_SITE_URL', 'WGE_TIME_ZONE', 'WGE_SITE_DIR']));
+$tzAdd = proc_open([PHP_BINARY, ...TestDb::entryArgs($tzWeb), __DIR__ . '/standalone-entry.php', '--add-admin', 'chief'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $tzPipes, null, $tzEnv);
+fwrite($tzPipes[0], "chief-password-1\n");
+fclose($tzPipes[0]);
+stream_get_contents($tzPipes[1]);
+stream_get_contents($tzPipes[2]);
+proc_close($tzAdd);
+$tzServer = proc_open([PHP_BINARY, '-d', 'display_errors=0', ...TestDb::entryArgs($tzWeb), '-S', "127.0.0.1:{$tzPort}", __DIR__ . '/standalone-entry.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $tzPipes, null, $tzEnv);
+for ($i = 0; $i < 100 && ($sock = @fsockopen('127.0.0.1', $tzPort, $errno, $errstr, 0.1)) === false; $i++) {
+    usleep(50_000);
+}
+if ($sock !== false) {
+    fclose($sock);
+}
+$tzCookie = '';
+$tzHttp = static function (string $method, string $path, ?array $input = null) use ($tzOrigin, &$tzCookie): array {
+    $headers = ["Origin: {$tzOrigin}", 'Content-Type: application/json', 'X-WGE-Request: 1'] + ($tzCookie === '' ? [] : [3 => "Cookie: {$tzCookie}"]);
+    $context = stream_context_create(['http' => ['method' => $method, 'header' => implode("\r\n", $headers), 'content' => $input === null ? '' : json_encode($input, JSON_UNESCAPED_UNICODE), 'ignore_errors' => true, 'timeout' => 60]]);
+    $text = @file_get_contents($tzOrigin . $path, false, $context);
+    $head = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
+    foreach ($head as $line) {
+        if (preg_match('/^Set-Cookie: (wge-session=[A-Za-z0-9_-]{43})/i', $line, $m) === 1) {
+            $tzCookie = $m[1];
+        }
+    }
+    return [preg_match('#^HTTP/\S+ (\d{3})#', $head[0] ?? '', $m) === 1 ? (int) $m[1] : 0, json_decode((string) $text, true) ?? $text];
+};
+$tzHttp('POST', '/api/login', ['name' => 'chief', 'password' => 'chief-password-1']);
+$tzFeed = static fn (): string => (string) @file_get_contents($tzWeb . '/site/feed.xml');
+[, $tzRead] = $tzHttp('GET', '/api/settings');
+[$tzStatus] = $tzHttp('POST', '/api/settings', ['settings' => ['timeZone' => 'America/New_York'], 'expectedHash' => $tzRead['hash'] ?? null]);
+$tzHttp('POST', '/api/pages/east/load', ['initialSource' => $page]);
+$tzHttp('POST', '/api/pages/east/meta', ['title' => '東の記事', 'date' => '2026-12-01']);
+$tzHttp('POST', '/api/pages/east/publish', ['revision' => 0]);
+check($tzStatus === 200 && str_contains($tzFeed(), '-0500</pubDate>'), 'over HTTP: a zone chosen, a post published in it: ' . $tzStatus . ' ' . substr($tzFeed(), -300));
+[, $tzRead] = $tzHttp('GET', '/api/settings');
+[$tzStatus, $tzSaved] = $tzHttp('POST', '/api/settings', ['settings' => ['timeZone' => ''], 'expectedHash' => $tzRead['hash'] ?? null]);
+check($tzStatus === 200 && ($tzSaved['rewrote'] ?? 0) > 0 && str_contains($tzFeed(), '<pubDate>Tue, 01 Dec 2026 00:00:00 +0900</pubDate>'), 'over HTTP: Japan\'s chosen again, the request writes the pages again in Japan\'s (not the zone the request began with): ' . json_encode([$tzStatus, $tzSaved['rewrote'] ?? null]) . ' ' . substr($tzFeed(), -300));
+proc_terminate($tzServer);
+proc_close($tzServer);
+removeTree($tzWeb);
+
 // The data types' screen sees the plugins as the site has them (the review of 2026-12-11, low): those
 // added from the screen too, so types.json takes no name of theirs while they are on (no plugins/ here).
 $ssAdded = $ssMake($site . '-screen-added');

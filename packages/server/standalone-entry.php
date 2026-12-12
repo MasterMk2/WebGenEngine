@@ -568,9 +568,12 @@ $outbox = $cli ? null : new Outbox();
 // forms, and the Api over them. Opened the same way again after the screen changes them (SiteAdmin).
 // Old addresses sent on (redirects.md): none under the editor's folder or WebGenEngine's, where they may be inside the site's.
 $redirects = new Redirects($db, Redirects::foldersUnder($site, $skip));
-$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, $viewerScripts, $smtp, $outbox, $redirects, $rewrites): array|string {
+// The time zone it is opened with is the settings' as they are when it is opened (SiteAdmin::open):
+// where they give none, Asia/Tokyo, never the zone this request began with (the screen's may have been
+// taken away since, and the pages written again then are written in Japan's: site-settings.md §12).
+$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $viewerScripts, $smtp, $outbox, $redirects, $rewrites): array|string {
     $screen = SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE);
-    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, !$viewerScripts, $smtp, $outbox, $redirects, $rewrites);
+    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, $redirects, $rewrites);
 };
 $opened = $open();
 if (is_string($opened)) {
