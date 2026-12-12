@@ -20,6 +20,10 @@ test('the editor\'s first ping: the server\'s own error (5xx) is never taken for
     assert.equal(res.reason, 'server');
     assert.match(res.message, new RegExp(`${status}`));
   }
+  // A gateway's own error in JSON (not the API's: no wge): the server's error too, never no API.
+  const gateway = await session.pingOf(answer(502, { message: 'Bad Gateway' }));
+  assert.equal(gateway.wge, 1);
+  assert.equal(gateway.reason, 'server');
   // No API here (a page of files only, not found, or no network): null, as before.
   assert.equal(await session.pingOf(answer(404)), null);
   assert.equal(await session.pingOf(answer(200)), null);

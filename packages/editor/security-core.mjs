@@ -71,7 +71,7 @@ export function itemWords(item, now, thisYear = null) {
       const latest = item.latest ? `最後のバックアップは ${localLabel(item.latest.local, thisYear)} です。` : '';
       // Given up on opening the editor, the tries cut off day after day (operations.md §3.2).
       const cutOff = Number.isInteger(item.cutOff) && item.cutOff > 0
-        ? `cron が止まっているあいだ、画面を開いたときにバックアップを取っていましたが、${item.cutOff} 日続けてサーバーに途中で止められたため、取るのをやめています（データベースが大きく、1 回の処理の時間内に写しきれない可能性があります）。cron を動かしてください。cron か手動でバックアップが取れると、また画面を開いたときに取るようになります。`
+        ? `cron が止まっているあいだ、画面を開いたときにバックアップを取っていましたが、${item.cutOff} 日続けてサーバーに途中で止められたため、停止しています（データベースが大きく、1 回の処理の時間内にコピーしきれない可能性があります）。cron を動かしてください。cron か手動でバックアップが取れると、また画面を開いたときに取るようになります。`
         : '';
       if (item.state === 'none') return { title: 'バックアップ', text: `バックアップがまだありません。${cutOff || 'cron が動いていれば毎日 1 回自動でバックアップします。今すぐバックアップすることもできます。'}`, link: { href: 'operations.html', text: 'バックアップを開く' } };
       if (item.state === 'old') return { title: 'バックアップ', text: `${latest}2 日以上、新しいバックアップがありません。${cutOff || 'cron が動いているか確認してください。'}`, link: { href: 'operations.html', text: 'バックアップを開く' } };
