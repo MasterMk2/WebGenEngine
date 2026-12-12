@@ -21,7 +21,10 @@ export class DisplayError extends Error {
 const SLOT = 'slot';
 // The parts a display may hold (display-templates.md §6.1), named one by one: a part the schema gains
 // later may not stand in one until it is named here.
-const ALLOWED = new Set(['Stack', 'Grid', 'Heading', 'Text', 'Button', 'Image', 'Divider', 'Quote', 'List', 'ListItem', 'Link', 'Strong', 'Em', 'Small', 'Color', 'Mark', 'Underline', 'Br']);
+export const DISPLAY_ALLOWED = ['Stack', 'Grid', 'Heading', 'Text', 'Button', 'Image', 'Divider', 'Quote', 'List', 'ListItem', 'Link', 'Strong', 'Em', 'Small', 'Color', 'Mark', 'Underline', 'Br'];
+const ALLOWED = new Set(DISPLAY_ALLOWED);
+// The frames a slot taken out may leave empty: taken out too (an empty card is no card).
+const FRAMES = new Set(['Stack', 'Grid', 'Quote', 'List']);
 // The fields each kind of slot takes (§2.2).
 const TAKES = {
   Heading: ['text', 'choice', 'int', 'longtext'],
@@ -35,7 +38,14 @@ export const DISPLAY_PARTS = 50;
 const MEDIA = /^\.\.\/media\/[0-9a-f]{16}\.(?:jpg|png|gif|webp)$/;
 // A stand-in picture (patterns.md §4), only where a thing's picture replaces it.
 const SAMPLE = /^sample\/[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/;
-const ADDRESS = /^https?:\/\/[^\s"<>]+$/i;
+// An address a thing's url field may give a button: http(s), with no ASCII space, control character,
+// quote nor angle bracket (named byte by byte, so that JS and PHP read it alike: \s is not the same in both).
+const ADDRESS = /^https?:\/\/[^\x00-\x20\x7f"<>]+$/i;
+// What a thing's words may not keep: the control characters but tab, line feed and carriage return.
+// eslint-disable-next-line no-control-regex
+const CONTROLS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
+// A lone surrogate: words that are not text (PHP cannot have them; it gives no words for bytes not UTF-8).
+const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const WORDS = {
   Section: 'セクション', Embed: '埋め込み', Html: 'HTML', Collection: 'データの一覧', Part: '共通パーツ', Fill: '共通パーツの差し込み', Form: 'フォーム', Field: 'フォームの欄', Submit: '送信ボタン',
@@ -78,10 +88,12 @@ function copyOf(node) {
 // Spaces at the ends, ASCII's only (as PHP's trim with these: String.prototype.trim would take more).
 const trimmed = (s) => s.replace(/^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g, '');
 
-// A value of a thing as words: a string as it is, an integer in figures; anything else is none.
+// A value of a thing as words: a string without its control characters (one that is not text: none),
+// a whole number within ±(2^53 − 1) in figures (1.0, 1e3 and -0 are whole: "1", "1000", "0"; PHP reads
+// them as floats); anything else is none.
 function wordsOf(value) {
-  if (typeof value === 'string') return value;
-  if (Number.isInteger(value)) return String(value);
+  if (typeof value === 'string') return LONE.test(value) ? '' : value.replace(CONTROLS, '');
+  if (Number.isSafeInteger(value)) return String(value);
   return '';
 }
 
@@ -150,7 +162,8 @@ export function createDisplays(schema) {
     walk(def.children);
     if (found !== null) return found;
     if (parts > DISPLAY_PARTS) return problem(def, null, 'display-too-large', `表示の形の部品が多すぎます。${DISPLAY_PARTS} 個までにしてください（件の数だけ繰り返して書くため）`);
-    const given = fields !== null && typeof fields === 'object' && !Array.isArray(fields) ? Object.keys(fields) : null;
+    // (An empty list is no pair, as an empty object: PHP reads [] and {} alike.)
+    const given = Array.isArray(fields) ? (fields.length === 0 ? [] : null) : fields !== null && typeof fields === 'object' ? Object.keys(fields) : null;
     if (given === null || given.some((k) => typeof fields[k] !== 'string' || fields[k] === '')) return problem(def, null, 'display-fields', 'fields は、差し込み口の名前 → 欄の名前の組で書いてください');
     for (const s of slots) {
       if (!given.includes(s.name)) return problem(def, s.node, 'display-fields', `差し込み口「${s.name}」に当てる欄が fields にありません`);
@@ -172,12 +185,14 @@ export function createDisplays(schema) {
 
   /**
    * One thing written with a display (§2.2, §5): a new document, the definition with each slot filled
-   * from `item` (field name → value) or taken out when the field is empty, the headings moved so that
-   * the first is at `titleLevel` (the level of the things' titles in the list: 2–6) and the others as
-   * far, at most 6, and no slot attribute left. A button's words are the thing's `title` and its own,
-   * as a card's are (data.md §4.1). A picture takes only an uploaded one (../media/…) and an address
-   * only http(s): anything else is as an empty field. Throws DisplayError when the definition breaks
-   * the rules (displayProblem with the declaration).
+   * from `item` (field name → value) or taken out when the field is empty (and a frame left empty with
+   * it), the headings left moved so that the highest is at `titleLevel` (the level of the things'
+   * titles in the list: 2–6) and the others as far, at most 6, and no slot attribute left. A button's
+   * words are the thing's `title` and its own, as a card's are (data.md §4.1). A picture takes only an
+   * uploaded one (../media/…, as the thing keeps it: made relative to the page after) and an address
+   * only http(s); anything else, and a value the edit refuses, is as an empty field: a thing's value
+   * never throws. Throws DisplayError when the definition breaks the rules (displayProblem with the
+   * declaration).
    */
   function fillDisplay(def, fields, item, declaration, { titleLevel = 2, title = '' } = {}) {
     const bad = displayProblem(def, fields, declaration);
@@ -185,47 +200,72 @@ export function createDisplays(schema) {
     if (!Number.isInteger(titleLevel) || titleLevel < 2 || titleLevel > 6) throw new TypeError('titleLevel: 2 to 6');
     const scratch = { type: 'document', children: def.children.map(copyOf) };
     const slots = [];
-    const headings = [];
     const find = (list, path) => list.forEach((n, i) => {
       if (n.type === 'text' || n.type === 'comment') return;
-      if (n.type === 'Heading') headings.push([...path, i]);
       if (hasOwn(n.props, SLOT)) slots.push({ name: n.props[SLOT], type: n.type, path: [...path, i] });
       if (n.children) find(n.children, [...path, i]);
     });
     find(scratch.children, []);
     const at = (path) => path.reduce((n, i) => n.children[i], scratch);
-    // The headings moved first (their paths change once empty slots are taken out).
+    const name = trimmed(wordsOf(title));
+    const gone = [];
+    for (const s of slots) {
+      const value = item !== null && typeof item === 'object' && hasOwn(item, fields[s.name]) ? item[fields[s.name]] : null;
+      const words = wordsOf(value);
+      // A value the edit refuses (as it would from the editor) is as an empty field: one thing's value
+      // never stops the list being written (§5).
+      try {
+        if (s.type === 'Image') {
+          if (!MEDIA.test(words)) gone.push(s.path);
+          else {
+            fmt.edit.setProp(scratch, s.path, 'src', words);
+            fmt.edit.setProp(scratch, s.path, 'alt', '');
+            // The stand-in's own size is not the thing's picture's: none, as an upload without one.
+            for (const k of ['width', 'height']) if (hasOwn(at(s.path).props, k)) fmt.edit.setProp(scratch, s.path, k, null);
+          }
+        } else if (s.type === 'Button') {
+          if (!ADDRESS.test(words)) gone.push(s.path);
+          else {
+            fmt.edit.setProp(scratch, s.path, 'href', words);
+            const own = at(s.path).children.map(fmt.toJSON);
+            if (name !== '') fmt.edit.setInline(scratch, s.path, [{ type: 'text', value: `${name} ` }, ...own]);
+          }
+        } else if (trimmed(words) === '') gone.push(s.path);
+        else fmt.edit.setInline(scratch, s.path, inlineOf(words));
+      } catch (e) {
+        if (!(e instanceof EditError)) throw e;
+        gone.push(s.path);
+      }
+    }
+    // Taken out last first, so that the paths before stay where they were; a frame (a card's Stack, a
+    // Quote, a List) left with nothing in it goes too, and so on up.
+    gone.sort((a, b) => {
+      for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return b[i] - a[i];
+      return b.length - a.length;
+    });
+    for (const p of gone) {
+      fmt.edit.remove(scratch, p);
+      for (let up = p.slice(0, -1); up.length > 0; up = up.slice(0, -1)) {
+        const frame = at(up);
+        if (!FRAMES.has(frame.type) || frame.children.some((c) => c.type !== 'comment' && c.type !== 'text')) break;
+        fmt.edit.remove(scratch, up);
+      }
+    }
+    // The headings left moved together, the highest to the things' titles' level, the others as far
+    // (at most 6): a thing whose title heading was empty has its next heading as its title, and no
+    // level is skipped under the list's (§2.2).
+    const headings = [];
+    const findHeadings = (list, path) => list.forEach((n, i) => {
+      if (n.type === 'text' || n.type === 'comment') return;
+      if (n.type === 'Heading') headings.push([...path, i]);
+      if (n.children) findHeadings(n.children, [...path, i]);
+    });
+    findHeadings(scratch.children, []);
     const levels = headings.map((p) => Number(at(p).props.level));
     if (levels.length > 0) {
       const by = titleLevel - Math.min(...levels);
       headings.forEach((p, i) => fmt.edit.setProp(scratch, p, 'level', String(Math.min(6, Math.max(2, levels[i] + by)))));
     }
-    const gone = [];
-    for (const s of slots) {
-      const value = item !== null && typeof item === 'object' && hasOwn(item, fields[s.name]) ? item[fields[s.name]] : null;
-      const words = wordsOf(value);
-      if (s.type === 'Image') {
-        if (!MEDIA.test(words)) gone.push(s.path);
-        else {
-          fmt.edit.setProp(scratch, s.path, 'src', words);
-          fmt.edit.setProp(scratch, s.path, 'alt', '');
-        }
-      } else if (s.type === 'Button') {
-        if (!ADDRESS.test(words)) gone.push(s.path);
-        else {
-          fmt.edit.setProp(scratch, s.path, 'href', words);
-          const own = at(s.path).children.map(fmt.toJSON);
-          if (trimmed(title) !== '') fmt.edit.setInline(scratch, s.path, [{ type: 'text', value: `${trimmed(title)} ` }, ...own]);
-        }
-      } else if (trimmed(words) === '') gone.push(s.path);
-      else fmt.edit.setInline(scratch, s.path, inlineOf(words));
-    }
-    // Taken out last first, so that the paths before stay where they were.
-    gone.sort((a, b) => {
-      for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return b[i] - a[i];
-      return b.length - a.length;
-    });
-    for (const p of gone) fmt.edit.remove(scratch, p);
     const strip = (n) => {
       if (n.type === 'text' || n.type === 'comment') return;
       if (hasOwn(n.props, SLOT)) delete n.props[SLOT];
@@ -237,5 +277,3 @@ export function createDisplays(schema) {
 
   return { displayProblem, fillDisplay };
 }
-
-export { EditError };

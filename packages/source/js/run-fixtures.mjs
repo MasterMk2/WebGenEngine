@@ -7,7 +7,7 @@ import { createRenderer, RenderError } from './render.mjs';
 import { createFonts } from './fonts.mjs';
 import { createParts, PartError } from './parts.mjs';
 import { createTemplates, TemplateError } from './templates.mjs';
-import { createDisplays, DisplayError } from './displays.mjs';
+import { createDisplays, DisplayError, DISPLAY_ALLOWED } from './displays.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const fmt = createSourceFormat(JSON.parse(readFileSync(join(root, 'schema.json'), 'utf8')));
@@ -490,6 +490,7 @@ for (const c of JSON.parse(readFileSync(join(root, 'fixtures', 'templates.json')
 
 const displaysApi = createDisplays(schema);
 const displaysRenderer = createRenderer(schema, defaultTheme, baseCss);
+const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
 // A display's definition with the fields its slots take: why it is refused (and that filling refuses it
 // the same way); else one thing filled in (its canonical source), written by the renderer, with no
@@ -499,14 +500,25 @@ function runDisplaysCase(c) {
   const check = (ok, what, actual, expected) => {
     if (!ok) errors.push(`${what}\n      actual:   ${JSON.stringify(actual)}\n      expected: ${JSON.stringify(expected)}`);
   };
+  // What a display may hold, and every other part of the schema named as refused: a part allowed on
+  // one side only, or one the schema gains, is caught here.
+  if (c.allowed) {
+    check(canon([...DISPLAY_ALLOWED].sort()) === canon([...c.allowed].sort()), 'what a display may hold', DISPLAY_ALLOWED, c.allowed);
+    const named = [...c.allowed, ...c.refused].sort();
+    const all = schema.components.map((x) => x.name).sort();
+    check(canon(named) === canon(all), 'every part of the schema named once', named, all);
+    return errors;
+  }
   const def = fmt.parse(c.definition);
   const tree = canon(fmt.toJSON(def));
   const got = placeOf(displaysApi.displayProblem(def, c.fields, c.declaration ?? null));
   check(canon(got) === canon(c.problem ?? null), 'problem', got, c.problem ?? null);
   const options = { titleLevel: c.titleLevel ?? 2, title: c.title ?? '' };
+  // A value {"repeat": s, "times": n} is that string (for the limits); any other value as it is.
+  const item = Object.fromEntries(Object.entries(c.item ?? {}).map(([k, v]) => [k, v !== null && typeof v === 'object' && !Array.isArray(v) && hasOwn(v, 'repeat') ? textOf([v]) : v]));
   if (c.problem) {
     try {
-      displaysApi.fillDisplay(def, c.fields, c.item ?? {}, c.declaration ?? {}, options);
+      displaysApi.fillDisplay(def, c.fields, item, c.declaration ?? {}, options);
       errors.push('filled a definition that is refused');
     } catch (e) {
       if (!(e instanceof DisplayError)) throw e;
@@ -514,13 +526,14 @@ function runDisplaysCase(c) {
     }
     return errors;
   }
-  const out = displaysApi.fillDisplay(def, c.fields, c.item ?? {}, c.declaration, options);
+  const out = displaysApi.fillDisplay(def, c.fields, item, c.declaration, options);
   const filled = fmt.serializeCanonical(out);
   check(filled === c.filled, 'filled', filled, c.filled);
   const html = displaysRenderer.renderFragment(out);
   if (c.html !== undefined) check(html === c.html, 'html', html, c.html);
   check(!/<script|<img src=x|javascript:/i.test(html), 'no script nor a thing\'s markup in the HTML', html, null);
-  for (const m of html.matchAll(/ src="([^"]*)"/g)) check(/^(?:\.\.\/media\/[0-9a-f]{16}\.(?:jpg|png|gif|webp)|sample\/)/.test(m[1]), 'a picture is an uploaded one', m[1], '../media/…');
+  // (A stand-in picture stands only in a slot, which a thing's picture fills or takes out.)
+  for (const m of html.matchAll(/ src="([^"]*)"/g)) check(/^\.\.\/media\/[0-9a-f]{16}\.(?:jpg|png|gif|webp)$/.test(m[1]), 'a picture is an uploaded one', m[1], '../media/…');
   check(!/ slot=/.test(filled), 'no slot is left', filled, null);
   check(canon(fmt.toJSON(def)) === tree && fmt.serialize(def) === c.definition, 'the definition is as it was', null, null);
   return errors;

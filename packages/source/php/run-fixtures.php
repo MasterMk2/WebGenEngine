@@ -732,22 +732,39 @@ function runDisplaysCase(SourceFormat $fmt, Displays $displaysApi, Renderer $ren
             $errors[] = $what . "\n      actual:   " . canon($actual) . "\n      expected: " . canon($expected);
         }
     };
+    // What a display may hold, and every other part of the schema named as refused: a part allowed on
+    // one side only, or one the schema gains, is caught here.
+    if (isset($c['allowed'])) {
+        $allowed = Displays::ALLOWED;
+        sort($allowed);
+        $want = $c['allowed'];
+        sort($want);
+        $check($allowed === $want, 'what a display may hold', Displays::ALLOWED, $c['allowed']);
+        $named = [...$c['allowed'], ...$c['refused']];
+        sort($named);
+        $all = array_map(static fn (array $x): string => $x['name'], $fmt->schema()['components']);
+        sort($all);
+        $check($named === $all, 'every part of the schema named once', $named, $all);
+        return $errors;
+    }
     $def = $fmt->parse($c['definition']);
     $tree = canon($fmt->toJSON($def));
     $got = placeOfProblem($displaysApi->displayProblem($def, $c['fields'], $c['declaration'] ?? null));
     $check(canon($got) === canon($c['problem'] ?? null), 'problem', $got, $c['problem'] ?? null);
     $level = $c['titleLevel'] ?? 2;
     $title = $c['title'] ?? '';
+    // A value {"repeat": s, "times": n} is that string (for the limits); any other value as it is.
+    $item = array_map(static fn (mixed $v): mixed => is_array($v) && array_key_exists('repeat', $v) ? textOf([$v]) : $v, $c['item'] ?? []);
     if (isset($c['problem'])) {
         try {
-            $displaysApi->fillDisplay($def, $c['fields'], $c['item'] ?? [], $c['declaration'] ?? [], $level, $title);
+            $displaysApi->fillDisplay($def, $c['fields'], $item, $c['declaration'] ?? [], $level, $title);
             $errors[] = 'filled a definition that is refused';
         } catch (DisplayError $e) {
             $check($e->errorCode === $c['problem']['code'], 'filling refuses it the same way', $e->errorCode, $c['problem']['code']);
         }
         return $errors;
     }
-    $out = $displaysApi->fillDisplay($def, $c['fields'], $c['item'] ?? [], $c['declaration'], $level, $title);
+    $out = $displaysApi->fillDisplay($def, $c['fields'], $item, $c['declaration'], $level, $title);
     $filled = $fmt->serializeCanonical($out);
     $check($filled === $c['filled'], 'filled', $filled, $c['filled']);
     $html = $renderer->renderFragment($out);
@@ -755,16 +772,24 @@ function runDisplaysCase(SourceFormat $fmt, Displays $displaysApi, Renderer $ren
         $check($html === $c['html'], 'html', $html, $c['html']);
     }
     $check(preg_match('/<script|<img src=x|javascript:/i', $html) !== 1, 'no script nor a thing\'s markup in the HTML', $html, null);
+    // (A stand-in picture stands only in a slot, which a thing's picture fills or takes out.)
     preg_match_all('/ src="([^"]*)"/', $html, $srcs);
     foreach ($srcs[1] as $src) {
-        $check(preg_match('#^(?:\.\./media/[0-9a-f]{16}\.(?:jpg|png|gif|webp)|sample/)#', $src) === 1, 'a picture is an uploaded one', $src, '../media/…');
+        $check(preg_match('#^\.\./media/[0-9a-f]{16}\.(?:jpg|png|gif|webp)$#D', $src) === 1, 'a picture is an uploaded one', $src, '../media/…');
     }
     $check(!str_contains($filled, ' slot='), 'no slot is left', $filled, null);
     $check(canon($fmt->toJSON($def)) === $tree && $fmt->serialize($def) === $c['definition'], 'the definition is as it was', null, null);
-    // Written again from inside a Collection the same renderer is writing: as alone, at the list's indent.
-    $inPage = $renderer->withCollection(static fn (array $props, string $indent): string => $renderer->renderFragment($out, $indent))->renderFragment($fmt->parse("<Section>\n  <Collection type=\"stall\" />\n</Section>\n"));
-    $want = $renderer->withCollection(static fn (array $props, string $indent): string => implode('', array_map(static fn (string $l): string => $l === '' ? '' : $indent . $l . "\n", explode("\n", rtrim($html, "\n")))))->renderFragment($fmt->parse("<Section>\n  <Collection type=\"stall\" />\n</Section>\n"));
-    $check($inPage === $want, 'written again from inside a Collection, as alone', $inPage, $want);
+    // Written again from inside a Collection by the very renderer writing the page (the copy
+    // withCollection made, the closure holding it), in a fragment and in a whole page: as the thing
+    // written alone and put in at the list's indent.
+    $page = $fmt->parse("<Section>\n  <Collection type=\"stall\" />\n  <Collection type=\"stall\" />\n</Section>\n");
+    $self = null;
+    $self = $renderer->withCollection(static function (array $props, string $indent) use (&$self, $out): string {
+        return $self->renderFragment($out, $indent);
+    });
+    $alone = $renderer->withCollection(static fn (array $props, string $indent): string => implode('', array_map(static fn (string $l): string => $indent . $l . "\n", $html === '' ? [] : explode("\n", rtrim($html, "\n")))));
+    $check($self->renderFragment($page) === $alone->renderFragment($page), 'written again from inside a Collection, as alone', $self->renderFragment($page), $alone->renderFragment($page));
+    $check($self->renderPage($page, '合成') === $alone->renderPage($page, '合成'), 'written again from inside a Collection of a whole page, as alone', null, null);
     return $errors;
 }
 

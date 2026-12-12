@@ -33,7 +33,9 @@ final class Displays
      * The parts a display may hold (display-templates.md §6.1), named one by one: a part the schema
      * gains later may not stand in one until it is named here.
      */
-    private const ALLOWED = ['Stack', 'Grid', 'Heading', 'Text', 'Button', 'Image', 'Divider', 'Quote', 'List', 'ListItem', 'Link', 'Strong', 'Em', 'Small', 'Color', 'Mark', 'Underline', 'Br'];
+    public const ALLOWED = ['Stack', 'Grid', 'Heading', 'Text', 'Button', 'Image', 'Divider', 'Quote', 'List', 'ListItem', 'Link', 'Strong', 'Em', 'Small', 'Color', 'Mark', 'Underline', 'Br'];
+    /** The frames a slot taken out may leave empty: taken out too (an empty card is no card). */
+    private const FRAMES = ['Stack', 'Grid', 'Quote', 'List'];
     /** The fields each kind of slot takes (§2.2). */
     private const TAKES = [
         'Heading' => ['text', 'choice', 'int', 'longtext'],
@@ -47,7 +49,15 @@ final class Displays
     private const MEDIA = '#^\.\./media/[0-9a-f]{16}\.(?:jpg|png|gif|webp)$#D';
     /** A stand-in picture (patterns.md §4), only where a thing's picture replaces it. */
     private const SAMPLE = '#^sample/[A-Za-z0-9_-][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$#D';
-    private const ADDRESS = '#^https?://[^\s"<>]+$#Di';
+    /**
+     * An address a thing's url field may give a button: http(s), with no ASCII space, control character,
+     * quote nor angle bracket (named byte by byte, so that JS and PHP read it alike).
+     */
+    private const ADDRESS = '#^https?://[^\x00-\x20\x7f"<>]+$#Di';
+    /** What a thing's words may not keep: the control characters but tab, line feed and carriage return. */
+    private const CONTROLS = '/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/';
+    /** The largest whole number a thing's figures are written for (as JS's Number.isSafeInteger). */
+    private const SAFE = 9007199254740991;
     /** Spaces at the ends, ASCII's only (as the JS trims them). */
     private const SPACES = " \t\n\r\f\v";
     private const WORDS = [
@@ -127,13 +137,23 @@ final class Displays
         return $out;
     }
 
-    /** A value of a thing as words: a string as it is, an integer in figures; anything else is none. */
+    /**
+     * A value of a thing as words: a string without its control characters (one that is not UTF-8:
+     * none), a whole number within ±(2^53 − 1) in figures (a float that is whole, 1.0 or 1e3 or -0.0, as
+     * JS writes it: "1", "1000", "0"); anything else is none.
+     */
     private static function wordsOf(mixed $value): string
     {
         if (is_string($value)) {
-            return $value;
+            return mb_check_encoding($value, 'UTF-8') ? (string) preg_replace(self::CONTROLS, '', $value) : '';
         }
-        return is_int($value) ? (string) $value : '';
+        if (is_int($value)) {
+            return abs($value) <= self::SAFE ? (string) $value : '';
+        }
+        if (is_float($value) && is_finite($value) && floor($value) === $value && abs($value) <= self::SAFE) {
+            return (string) (int) $value;
+        }
+        return '';
     }
 
     /** Words as a paragraph's inline parts: each line break (CRLF, CR or LF) a Br. */
@@ -256,12 +276,14 @@ final class Displays
 
     /**
      * One thing written with a display (§2.2, §5): a new document, the definition with each slot filled
-     * from $item (field name → value) or taken out when the field is empty, the headings moved so that
-     * the first is at $titleLevel (the level of the things' titles in the list: 2–6) and the others as
-     * far, at most 6, and no slot attribute left. A button's words are the thing's $title and its own,
-     * as a card's are (data.md §4.1). A picture takes only an uploaded one (../media/…) and an address
-     * only http(s): anything else is as an empty field. Throws DisplayError when the definition breaks
-     * the rules (displayProblem with the declaration).
+     * from $item (field name → value) or taken out when the field is empty (and a frame left empty with
+     * it), the headings left moved so that the highest is at $titleLevel (the level of the things'
+     * titles in the list: 2–6) and the others as far, at most 6, and no slot attribute left. A button's
+     * words are the thing's $title and its own, as a card's are (data.md §4.1). A picture takes only an
+     * uploaded one (../media/…, as the thing keeps it: made relative to the page after) and an address
+     * only http(s); anything else, and a value the edit refuses, is as an empty field: a thing's value
+     * never throws. Throws DisplayError when the definition breaks the rules (displayProblem with the
+     * declaration).
      */
     public function fillDisplay(Document $def, mixed $fields, array $item, array $declaration, int $titleLevel = 2, string $title = ''): Document
     {
@@ -284,43 +306,48 @@ final class Displays
             }
             return $n;
         };
-        // The headings moved first (their paths change once empty slots are taken out).
-        $levels = array_map(static fn (array $p): int => (int) $at($p)->props['level'], $headings);
-        if ($levels !== []) {
-            $by = $titleLevel - min($levels);
-            foreach ($headings as $i => $p) {
-                $this->format->setProp($scratch, $p, 'level', (string) min(6, max(2, $levels[$i] + $by)));
-            }
-        }
+        $name = trim(self::wordsOf($title), self::SPACES);
         $gone = [];
         foreach ($slots as $s) {
             $field = $fields[$s['name']];
             $words = self::wordsOf(array_key_exists($field, $item) ? $item[$field] : null);
-            if ($s['type'] === 'Image') {
-                if (preg_match(self::MEDIA, $words) !== 1) {
-                    $gone[] = $s['path'];
-                } else {
-                    $this->format->setProp($scratch, $s['path'], 'src', $words);
-                    $this->format->setProp($scratch, $s['path'], 'alt', '');
-                }
-            } elseif ($s['type'] === 'Button') {
-                if (preg_match(self::ADDRESS, $words) !== 1) {
-                    $gone[] = $s['path'];
-                } else {
-                    $this->format->setProp($scratch, $s['path'], 'href', $words);
-                    $own = array_map(self::plain(...), $at($s['path'])->children);
-                    $name = trim($title, self::SPACES);
-                    if ($name !== '') {
-                        $this->format->setInline($scratch, $s['path'], [['type' => 'text', 'value' => $name . ' '], ...$own]);
+            // A value the edit refuses (as it would from the editor) is as an empty field: one thing's
+            // value never stops the list being written (§5).
+            try {
+                if ($s['type'] === 'Image') {
+                    if (preg_match(self::MEDIA, $words) !== 1) {
+                        $gone[] = $s['path'];
+                    } else {
+                        $this->format->setProp($scratch, $s['path'], 'src', $words);
+                        $this->format->setProp($scratch, $s['path'], 'alt', '');
+                        // The stand-in's own size is not the thing's picture's: none, as an upload without one.
+                        foreach (['width', 'height'] as $k) {
+                            if (array_key_exists($k, $at($s['path'])->props)) {
+                                $this->format->setProp($scratch, $s['path'], $k, null);
+                            }
+                        }
                     }
+                } elseif ($s['type'] === 'Button') {
+                    if (preg_match(self::ADDRESS, $words) !== 1) {
+                        $gone[] = $s['path'];
+                    } else {
+                        $this->format->setProp($scratch, $s['path'], 'href', $words);
+                        $own = array_map(self::plain(...), $at($s['path'])->children);
+                        if ($name !== '') {
+                            $this->format->setInline($scratch, $s['path'], [['type' => 'text', 'value' => $name . ' '], ...$own]);
+                        }
+                    }
+                } elseif (trim($words, self::SPACES) === '') {
+                    $gone[] = $s['path'];
+                } else {
+                    $this->format->setInline($scratch, $s['path'], self::inlineOf($words));
                 }
-            } elseif (trim($words, self::SPACES) === '') {
+            } catch (EditError) {
                 $gone[] = $s['path'];
-            } else {
-                $this->format->setInline($scratch, $s['path'], self::inlineOf($words));
             }
         }
-        // Taken out last first, so that the paths before stay where they were.
+        // Taken out last first, so that the paths before stay where they were; a frame (a card's Stack,
+        // a Quote, a List) left with nothing in it goes too, and so on up.
         usort($gone, static function (array $a, array $b): int {
             for ($i = 0; $i < min(count($a), count($b)); $i++) {
                 if ($a[$i] !== $b[$i]) {
@@ -331,6 +358,30 @@ final class Displays
         });
         foreach ($gone as $p) {
             $this->format->remove($scratch, $p);
+            for ($up = array_slice($p, 0, -1); $up !== []; $up = array_slice($up, 0, -1)) {
+                $frame = $at($up);
+                $left = false;
+                foreach ($frame->children ?? [] as $c) {
+                    $left = $left || ($c->type !== 'comment' && $c->type !== 'text');
+                }
+                if (!in_array($frame->type, self::FRAMES, true) || $left) {
+                    break;
+                }
+                $this->format->remove($scratch, $up);
+            }
+        }
+        // The headings left moved together, the highest to the things' titles' level, the others as far
+        // (at most 6): a thing whose title heading was empty has its next heading as its title, and no
+        // level is skipped under the list's (§2.2).
+        $slots = [];
+        $headings = [];
+        self::find($scratch->children, [], $slots, $headings);
+        $levels = array_map(static fn (array $p): int => (int) $at($p)->props['level'], $headings);
+        if ($levels !== []) {
+            $by = $titleLevel - min($levels);
+            foreach ($headings as $i => $p) {
+                $this->format->setProp($scratch, $p, 'level', (string) min(6, max(2, $levels[$i] + $by)));
+            }
         }
         foreach ($scratch->children as $n) {
             self::strip($n);
