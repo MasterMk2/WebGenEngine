@@ -2760,8 +2760,8 @@ final class Api
                 if (($problem = $this->checkPathFree($pageId, $path)) !== null) {
                     return $problem;
                 }
-                // Without "description" (or a site's "path", or "featured"), the one kept stays.
-                $this->setMeta($pageId, $input['title'], $input['date'] ?? '', $input['description'] ?? null, $path, $input['featured'] ?? null);
+                // Without "description" (or a site's "path", "featured", "seoTitle", "noindex"), the one kept stays.
+                $this->setMeta($pageId, $input['title'], $input['date'] ?? '', $input['description'] ?? null, $path, $input['featured'] ?? null, $input['seoTitle'] ?? null, $input['noindex'] ?? null);
                 if (is_string($layout)) {
                     $this->setLayout($pageId, $layout);
                 }
@@ -3888,7 +3888,58 @@ final class Api
         if (array_key_exists('featured', $meta) && $meta['featured'] !== '' && (!is_string($meta['featured']) || $this->featuredFile($meta['featured']) === null)) {
             return self::reply(422, ['ok' => false, 'reason' => 'invalid-featured']);
         }
+        // An optional title for search results and "not shown in search engines" (wp-import.md §12.9):
+        // the title one line of 120 characters at most, "" for none; noindex true or false.
+        if (array_key_exists('seoTitle', $meta) && !self::seoTitleOk($meta['seoTitle'])) {
+            return self::reply(422, ['ok' => false, 'reason' => 'invalid-seo-title']);
+        }
+        if (array_key_exists('noindex', $meta) && !is_bool($meta['noindex'])) {
+            return self::reply(422, ['ok' => false, 'reason' => 'invalid-noindex']);
+        }
         return null;
+    }
+
+    /**
+     * A title for search results as the page keeps it (wp-import.md §12.9): a string of UTF-8, one line
+     * (no control character), 120 characters at most once trimmed, and none of the characters that turn
+     * the writing's direction (U+202A–202E, U+2066–2069: in a tab and a search result they can make the
+     * words read in another order, as the import takes them off, §12.8).
+     */
+    private static function seoTitleOk(mixed $title): bool
+    {
+        return is_string($title) && mb_check_encoding($title, 'UTF-8') && mb_strlen(trim($title)) <= self::MAX_TITLE
+            && preg_match('/[\x00-\x1f\x7f]/', $title) !== 1 && preg_match('/[\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', $title) !== 1;
+    }
+
+    /**
+     * A page's title for search results ('' for none) and whether it is kept out of them (wp-import.md
+     * §12.9); none for a page with no names of its own.
+     *
+     * @return array{0: string, 1: bool}
+     */
+    private function seoOf(string $pageId): array
+    {
+        $q = $this->db->prepare('SELECT seo_title, noindex FROM page_meta WHERE id = ?');
+        $q->execute([$pageId]);
+        $row = $q->fetch(PDO::FETCH_NUM);
+        return $row === false ? ['', false] : [(string) $row[0], (int) $row[1] === 1];
+    }
+
+    /**
+     * $head with the page's own title for search results in <title> (head.documentTitle: as it is, the
+     * site's name not added, og:title still the page's title) and, when it is kept out of the search
+     * results, robots "noindex-follow" (a page not for search engines at all keeps "noindex").
+     */
+    private function seoHead(string $pageId, array $head): array
+    {
+        [$title, $noindex] = $this->seoOf($pageId);
+        if ($title !== '') {
+            $head['documentTitle'] = $title;
+        }
+        if ($noindex && !isset($head['robots'])) {
+            $head['robots'] = 'noindex-follow';
+        }
+        return $head;
     }
 
     /** $name when it is a picture uploaded to media/ (a plain file, the folder no link), else null. */
@@ -3925,7 +3976,7 @@ final class Api
     /** @return array{title: string, date: string, description: string, path?: string}|null a site's page has its path too */
     private function metaOf(string $pageId): ?array
     {
-        $q = $this->db->prepare('SELECT title, date, description, featured FROM page_meta WHERE id = ?');
+        $q = $this->db->prepare('SELECT title, date, description, featured, seo_title, noindex FROM page_meta WHERE id = ?');
         $q->execute([$pageId]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
         if ($row === false) {
@@ -3935,6 +3986,13 @@ final class Api
         // A post's featured picture, as its name, only when one is set (blog.md §15).
         if ((string) $row['featured'] !== '' && $this->isBlogPost($pageId)) {
             $meta['featured'] = (string) $row['featured'];
+        }
+        // Its title for search results and "not shown in search engines", only when set (wp-import.md §12.9).
+        if ((string) $row['seo_title'] !== '') {
+            $meta['seoTitle'] = (string) $row['seo_title'];
+        }
+        if ((int) $row['noindex'] === 1) {
+            $meta['noindex'] = true;
         }
         // A page written without a layout says so; one written with the layout of its kind, nothing (as before).
         if ($this->site !== null && $this->layoutOff($pageId)) {
@@ -3950,13 +4008,17 @@ final class Api
         return $meta + ['path' => $this->pathOf($pageId), 'livePath' => $this->livePath($pageId)] + ($this->withBlog() ? ['kind' => 'page'] : []) + $this->langFields($pageId);
     }
 
-    // A null description (or path, or featured picture) keeps the one stored (or none, for a new row).
-    private function setMeta(string $pageId, string $title, string $date, ?string $description, ?string $path = null, ?string $featured = null): void
+    // A null description (or path, featured picture, title for search results, noindex) keeps the one
+    // stored (or none, for a new row).
+    private function setMeta(string $pageId, string $title, string $date, ?string $description, ?string $path = null, ?string $featured = null, ?string $seoTitle = null, ?bool $noindex = null): void
     {
         $description = $description === null ? null : trim($description);
-        $this->db->prepare('INSERT INTO page_meta (id, title, date, description, path, featured) VALUES (?, ?, ?, COALESCE(?, \'\'), ?, COALESCE(?, \'\'))
-            ON CONFLICT(id) DO UPDATE SET title = excluded.title, date = excluded.date, description = COALESCE(?, page_meta.description), path = COALESCE(?, page_meta.path), featured = COALESCE(?, page_meta.featured)')
-            ->execute([$pageId, trim($title), $date, $description, $path, $featured, $description, $path, $featured]);
+        $seoTitle = $seoTitle === null ? null : trim($seoTitle);
+        $noindex = $noindex === null ? null : ($noindex ? 1 : 0);
+        $this->db->prepare('INSERT INTO page_meta (id, title, date, description, path, featured, seo_title, noindex) VALUES (?, ?, ?, COALESCE(?, \'\'), ?, COALESCE(?, \'\'), COALESCE(?, \'\'), COALESCE(?, 0))
+            ON CONFLICT(id) DO UPDATE SET title = excluded.title, date = excluded.date, description = COALESCE(?, page_meta.description), path = COALESCE(?, page_meta.path), featured = COALESCE(?, page_meta.featured),
+            seo_title = COALESCE(?, page_meta.seo_title), noindex = COALESCE(?, page_meta.noindex)')
+            ->execute([$pageId, trim($title), $date, $description, $path, $featured, $seoTitle, $noindex, $description, $path, $featured, $seoTitle, $noindex]);
     }
 
     // ------------------------------------------------------------ a site with a blog (site.md §9)
@@ -4858,7 +4920,8 @@ final class Api
             // A blog's post says so for search engines (rendering.md §5.1); a page that is no blog's, nothing.
             $data = $this->blog !== null && $pageId !== 'top' ? $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->siteUrl) : [];
             // A blog's post is titled with the blog's name too (rendering.md §5.2); a page that is no blog's, as before.
-            $head = Site::titledHead($this->robots($this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl) + $this->googleHead($depth, $pageId === 'top' && $this->blog === null) + $data), $title, $this->titleName());
+            // Its own title for search results and noindex over them, when set (wp-import.md §12.9).
+            $head = $this->seoHead($pageId, Site::titledHead($this->robots($this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl) + $this->googleHead($depth, $pageId === 'top' && $this->blog === null) + $data), $title, $this->titleName()));
             $html = $this->formsIn($this->renderer, $pageId)->renderPage($doc, $title, 'ja', $pageId === 'top' ? 'style.css' : '../style.css', false, $head, $this->blog !== null ? $this->partOf(Site::HEADER, $depth) : null, $this->blog !== null ? $this->partOf(Site::FOOTER, $depth) : null);
             // A post carries its date and the way back to the contents (blog.md §7), and its
             // categories and tags (taxonomy.md §5.2).
@@ -4921,8 +4984,9 @@ final class Api
             self::markCurrentIn('blog/' . $pageId . '/index.html', 2, $doc, $header, $footer);
             $renderer = $this->blogIn($this->formsIn($this->rendererAt(2), $pageId), 2, '../', ['post' => ['id' => $pageId, 'title' => $ownTitle ? null : $title, 'date' => (string) ($meta['date'] ?? '')]]);
             // Titled with the site's name, a post being written in the blog's language, the site's main
-            // one (rendering.md §5.2, §7.22.6).
-            $head = Site::titledHead($this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false) + $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->blogUrl())), $title, $this->titleName($this->blogLang()));
+            // one (rendering.md §5.2, §7.22.6); its own title for search results and noindex over them,
+            // when set (wp-import.md §12.9).
+            $head = $this->seoHead($pageId, Site::titledHead($this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false) + $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->blogUrl())), $title, $this->titleName($this->blogLang())));
             $html = $renderer->renderPage($doc, $title, $this->blogLang(), '../style.css', false, $head, $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
             if ($layout === null && is_string($meta['date'] ?? null) && $meta['date'] !== '') {
                 [$newer, $older] = $this->neighboursOf($pageId);
@@ -5139,7 +5203,8 @@ final class Api
             // Titled with the site's name in the page's language; the top page and its translations
             // with the name alone (rendering.md §5.2).
             $top = $pageId === 'top' || ($lang !== null && ($this->translationOf($pageId)['of'] ?? null) === 'top');
-            $head = Site::titledHead($this->robots($head), $title, $this->site->nameIn($lang), $top);
+            // Its own title for search results and noindex over them, when set (wp-import.md §12.9).
+            $head = $this->seoHead($pageId, Site::titledHead($this->robots($head), $title, $this->site->nameIn($lang), $top));
             $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', Site::up($depth) . 'style.css', false, $head, $header, $footer, $this->pageScripts($doc, $depth, $header, $footer), $headerLang, $footerLang);
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
@@ -5198,12 +5263,14 @@ final class Api
         foreach ($this->db->query('SELECT p.id, v.at FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published')->fetchAll(PDO::FETCH_NUM) as [$id, $at]) {
             $published[(string) $id] = (int) $at;
         }
-        // Not the page for addresses not found (site.md §11).
+        // Not the page for addresses not found (site.md §11), nor a page or post kept out of the search
+        // results (wp-import.md §12.9).
+        $hidden = array_fill_keys(array_map('strval', $this->db->query('SELECT id FROM page_meta WHERE noindex = 1')->fetchAll(PDO::FETCH_COLUMN)), true);
         $q = $this->db->prepare("SELECT path, page FROM site_files WHERE page != '' AND page != ? ORDER BY path");
         $q->execute([Site::NOT_FOUND]);
         $owners = [];
         foreach ($q->fetchAll(PDO::FETCH_NUM) as [$path, $page]) {
-            if (str_ends_with((string) $path, '.html')) {
+            if (str_ends_with((string) $path, '.html') && !isset($hidden[(string) $page])) {
                 $owners[(string) $path] = (string) $page;
             }
         }
@@ -5216,7 +5283,9 @@ final class Api
         if ($this->withBlog() && is_file($this->blogDir() . '/index.html')) {
             $when['blog/index.html'] = null;
             foreach ($this->listPages(true, 'post') as $post) {
-                $when['blog/' . $post['id'] . '/index.html'] = $published[$post['id']] ?? null;
+                if (!isset($hidden[(string) $post['id']])) {
+                    $when['blog/' . $post['id'] . '/index.html'] = $published[$post['id']] ?? null;
+                }
             }
             // The pages of the categories, then the tags' (taxonomy.md §5.5): those written now.
             foreach ($this->termFiles('blog/') as $path) {

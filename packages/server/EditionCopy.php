@@ -120,8 +120,10 @@ final class EditionCopy
                 $rows[(string) $r['id']] = $r['live'] !== null ? (string) $r['live'] : (string) $r['draft_source'];
             }
             $meta = [];
-            foreach ($db->query('SELECT id, title, date, description, path FROM page_meta')->fetchAll(PDO::FETCH_ASSOC) as $r) {
-                $meta[(string) $r['id']] = ['title' => (string) $r['title'], 'date' => (string) $r['date'], 'description' => (string) $r['description'], 'path' => $r['path'] === null ? null : (string) $r['path']];
+            // With a page's title for search results and its "not shown in search engines" (wp-import.md §12.9).
+            foreach ($db->query('SELECT id, title, date, description, path, seo_title, noindex FROM page_meta')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $meta[(string) $r['id']] = ['title' => (string) $r['title'], 'date' => (string) $r['date'], 'description' => (string) $r['description'], 'path' => $r['path'] === null ? null : (string) $r['path'],
+                    'seoTitle' => (string) $r['seo_title'], 'noindex' => (int) $r['noindex'] === 1 ? 1 : 0];
             }
             // The pages on its site now (a link to one not copied finds nothing in the new edition).
             $written = $db->query("SELECT path FROM site_files WHERE page != ''")->fetchAll(PDO::FETCH_COLUMN);
@@ -248,13 +250,13 @@ final class EditionCopy
         $now = ($this->now)();
         $db->beginTransaction();
         try {
-            $meta = $db->prepare('INSERT INTO page_meta (id, title, date, description, path) VALUES (?, ?, ?, ?, ?)');
+            $meta = $db->prepare('INSERT INTO page_meta (id, title, date, description, path, seo_title, noindex) VALUES (?, ?, ?, ?, ?, ?, ?)');
             $lang = null;
             foreach ($plan['take'] as $id => $page) {
                 // As a page is made: revision 0, never published, no versions (its history stays behind).
                 (new PageStore($db, $id))->load($page['source']);
                 if ($page['meta'] !== null) {
-                    $meta->execute([$id, $page['meta']['title'], $page['meta']['date'], $page['meta']['description'], $page['meta']['path']]);
+                    $meta->execute([$id, $page['meta']['title'], $page['meta']['date'], $page['meta']['description'], $page['meta']['path'], $page['meta']['seoTitle'], $page['meta']['noindex']]);
                 }
                 if (isset($page['of'])) {
                     // Not published here: behind nothing until it is (i18n.md §2).
