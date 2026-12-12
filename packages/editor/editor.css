@@ -1257,6 +1257,7 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 /* A blog post's featured picture, after its categories and tags (featured-panel.mjs, blog.md §14). */
 .post-featured { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .post-featured-img { display: block; max-width: 100%; max-height: 10rem; height: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); object-fit: contain; }
+.post-featured-img[hidden] { display: none; }
 .post-featured-none { margin: 0; }
 .post-featured .entry-image-buttons button { min-height: 36px; }
 .term-checks { display: grid; max-height: 14em; overflow: auto; }
