@@ -217,6 +217,12 @@ Access-Control-Allow-Origin: *（モジュール（`.mjs`・`.js` と `_wge/api.
 - 1 つの要求：`{id: 数, op: 名前, args: {…}}`。答え：`{id, ok: true, value}` か `{id, ok: false, reason, message}`
 - 中身は JSON で書ける値だけ（文字・数・真偽・null・配列・オブジェクト）。関数・`Blob`・`MessagePort` などは断る。1 つの要求は 256 KB まで
 - 同時に答えを待てる要求は 8 つまで。書く要求は 1 分に 60 回まで。読む要求（`context`・`entries.list`・`entries.get`）は 1 分に 120 回まで、うち `entries.list`（1 回で 2,000 件まで読む）は 1 分に 10 回まで。超えたら `busy` で断る（プラグインの不具合でエディタの画面と API を詰まらせないため）
+  - `notify`・`resize`（すぐ答える。待つ数には入れない）も、1 分に 120 回まで（推奨で決定 2026-12-12、PR 3：プラグインの不具合で知らせの行を書き続けるのを、そこで止める）
+- **口の受け渡し**（PR 3 で決めた形。主担当の確認 2026-12-12）
+  - 枠の中の `api.mjs` は、口を受け取るために、枠の窓の `message` を 1 回だけ聞く。受けるのは、`event.source === window.parent`（自分の窓ではない）で、`event.ports.length === 1` で、中身がちょうど `{wge: 'plugin-ui', v: 1}` のものだけ。受けたら、聞くのをやめる（`plugin-ui-api.test.mjs` で縛る）
+  - 受けた口に、すぐ `{wge: 'ready', v: 1}` を送る。エディタはこれを 10 秒（`READY_MS`）待ち、来なければ「プラグインの画面を読み込めませんでした。」と言って枠を捨てる。これより前に来たものは何もしない
+  - だから、プラグインのモジュールは `api.mjs` を最初に（静的な `import` で）読む。あとから動的に読むと、口を受け取り損ねることがある
+  - 「窓の `message` を聞かない」の試験（`no-window-message.test.mjs`）は、枠の中で動く `packages/editor/plugin-ui/` を除いて、エディタのすべてのモジュールとページを読む。口（`port…`）の `onmessage` だけを許し、`addEventListener('message', …)` はどこにも書かない
 
 ### 2.2 プラグインが使うモジュール
 
@@ -227,9 +233,13 @@ import { wge } from '/editor/plugin-ui/_wge/api.mjs';
 
 const { site, user, types } = await wge.context();
 const list = await wge.entries.list('stall');
-await wge.entries.saveDraft(list[0].id, { name: '合成の店' }, list[0].revision);
+const one = await wge.entries.get(list[0].id);
+await wge.entries.saveDraft(one.id, { ...one.values, name: '合成の店' }, one.revision);
 wge.notify('保存しました');
 ```
+
+- 一覧は版（`revision`）を返さない。保存の前に `entries.get` で、その件の今の版を読む（主担当の判断、推奨で決定 2026-12-12：サーバーの一覧の答えを広げず、保存の直前に新しい版を読む形にする）
+- 断られた要求は `WgeError` で拒否される（`reason` と、画面に出せる文の `message`。ほかの人が先に保存したときは `reason: 'conflict'` と、その版の `revision`）
 
 - 型定義（`tools/plugin-ui-api.d.ts`）も作る（開発者の道具。nocode-plugins.md §4.8 と同じ考え）
 
@@ -238,10 +248,10 @@ wge.notify('保存しました');
 | 操作 | 中身 | 要る権限（プラグイン） | 要る権限（開いている人） | エディタが使う道 |
 |---|---|---|---|---|
 | `context` | プラグインの id・名前・版、サイトの名前・言語・種類（サイト・ブログ）、開いている人の役割（`admin`・`publish`・`edit`。名前とメールアドレスは渡さない）、このプラグインのデータの種類の宣言 | `admin-ui` | — | `GET /api/ping`・`GET /api/plugin-ui`（§2.6） |
-| `entries.list` | 自分のデータの種類の件の一覧（id・鍵・タイトル・公開中か・下書きの版）。1 種類 2,000 件まで | `admin-ui` ＋ `data-types` | `edit` | `GET /api/pages`（件の行を種類で絞る） |
-| `entries.get` | 自分のデータの種類の件 1 つ（欄の値・訳・下書きの版・公開中か） | 同上 | `edit` | `POST /api/pages/<id>/load`（作らない読み） |
-| `entries.saveDraft` | 自分のデータの種類の件の下書きを保存する（欄の値・訳・前の版）。公開はしない | `admin-ui-drafts` | `edit` | `POST /api/pages/<id>/draft` |
-| `entries.create` | 自分のデータの種類の件を、下書きで作る | `admin-ui-drafts` | `edit` | `POST /api/pages/<id>/load`（`create`） |
+| `entries.list` | 自分のデータの種類の件の一覧（id・鍵・タイトル・公開中か）。版は返さない（§2.2）。1 種類 2,000 件まで | `admin-ui` ＋ `data-types` | `edit` | `GET /api/pages`（件の行を種類で絞る） |
+| `entries.get` | 自分のデータの種類の件 1 つ（id・種類・鍵・欄の値・訳・下書きの版・公開中か・公開のあとに変えたか） | 同上 | `edit` | `POST /api/pages/<id>/load`（作らない読み） |
+| `entries.saveDraft` | 自分のデータの種類の件の下書きを保存する（欄の値・訳・`entries.get` で読んだ版）。公開はしない。答えは新しい版 | `admin-ui-drafts` | `edit` | `POST /api/pages/<id>/draft` |
+| `entries.create` | 自分のデータの種類の件を、下書きで作る（鍵を渡さなければ、エディタが 4 桁の 16 進で作る）。答えは id・鍵・版 | `admin-ui-drafts` | `edit` | `POST /api/pages/<id>/load`（`create`） |
 | `notify` | 枠の外の WGE の行に、1 行の文を出す（200 文字まで・制御文字と書字方向の文字は不可）。文の前に「プラグイン「名前」：」を WGE が付ける | `admin-ui` | — | — |
 | `resize` | 枠の高さを頼む（120〜4,000 px に収める） | `admin-ui` | — | — |
 
@@ -249,7 +259,14 @@ wge.notify('保存しました');
 - 「自分のデータの種類」は、そのプラグインが宣言し、有効なもの（`resolve()` の `types` で、そのプラグインのもの）。ほかのプラグインや `types.json` の種類は読めない
 - 書く値は、エディタが件の書き方（`data-core.mjs` の `encode`）で書き、件の検査（`checkEntry`）を通す。サーバーも今までどおり検める（data.md）
 - 開いている人の権限を超えない：書き手が開けば、書き手のできる範囲（下書き）。サーバーが道ごとに役割を確かめる（standalone.md §3 の表）ので、エディタの仲介に不具合があっても、その人ができないことはできない
-- 変更の記録（standalone.md §4.9）：エディタは書く要求に見出し `X-WGE-Via: plugin:<id>` を付け、記録に「プラグイン「id」の画面から」と残す（エディタのコードが付けるもの。プラグインは付けられない）
+- 変更の記録（standalone.md §4.9）：エディタは書く要求に見出し `X-WGE-Via: plugin:<id>` を付け、記録に「プラグイン「id」の画面から」と残す（エディタのコードが付けるもの。プラグインは付けられない）。記録の側（`via: "plugin:<id>"`）は PR 2 で作る（主担当の判断 2026-12-12）
+- **PR 3 で決めた細部**（エディタの側だけで完結するもの。主担当の確認 2026-12-12）
+  - `context` の役割は、ping の `account.role` を読み替える：admin → `admin`、editor → `publish`、writer → `edit`。名前とメールアドレスは渡さない
+  - 書く操作（`entries.saveDraft`・`entries.create`）は、`GET /api/plugin-ui` の行の `drafts` が真のときだけ通す（偽なら `no-drafts` で断る。サーバーも役割と権限で断る）
+  - 書く値は、エディタが種類の欄だけに限って検める。宣言に無い欄の名前は、`encode` に黙って落とさせず `invalid` で断る。そのあと `checkEntry` を通す
+  - 件の id は、`Data::entryOf` と同じく、前置き `data-` のあとの最初の `-` で種類と鍵に分け、自分の種類と `entryId` で確かめる
+  - プラグインに返すのは決まった項目だけ（`answerOf`）。サーバーの断りは理由と文だけ。ほかの人が先に保存したときは、その人の下書きの中身を返さず、版だけを返す
+  - プラグインの名前は、`GET /api/plugin-ui` の行の `name`。PR 2 が入るまで無いときは `label` で代わりにする
 
 ### 2.4 権限と承認
 
