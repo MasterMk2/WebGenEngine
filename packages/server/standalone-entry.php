@@ -310,6 +310,8 @@ foreach ($skip as $folder) {
 // line's auto_prepend_file), names their server without settings.php; nothing on a server defines it.
 $testDatabase = $home === null && defined('WGE_TEST_DATABASE') ? constant('WGE_TEST_DATABASE') : null;
 $database = $home !== null ? ($file['database'] ?? null) : $testDatabase;
+// settings.php's as it is, checked below (a site's prefix never one of the throwaway ones').
+$siteDatabase = $database;
 // A self-check on MySQL works on tables of its own (a throwaway prefix of the updater's, of its form,
 // never the site's own prefix), filled from a backup's rows: never on the site's tables.
 if ($check !== null && ($database !== null || isset($checkMore['db-prefix']))) {
@@ -319,7 +321,7 @@ if ($check !== null && ($database !== null || isset($checkMore['db-prefix']))) {
     }
     $database = ['prefix' => $throwaway] + $database;
 }
-$databaseProblem = Db::databaseProblem($database) ?? ($database !== null && $testDatabase === null ? Db::NOT_YET : null);
+$databaseProblem = Db::databaseProblem($siteDatabase) ?? ($database !== null && $testDatabase === null ? Db::NOT_YET : null);
 if ($databaseProblem !== null) {
     return $refuse($databaseProblem);
 }
@@ -620,7 +622,8 @@ if ($cli && ($args[0] ?? '') === '--cron') {
         try {
             $rewrite = $rewrites->cronStep($api, Updates::VERSION, $updates?->onTrial() ?? false);
         } catch (\Throwable $e) {
-            $rewrite = ['rewrite' => ['error' => mb_scrub($e->getMessage(), 'UTF-8')]];
+            // A server's error by its number alone in cron's report (Db::errorShown: its words name the user and the host).
+            $rewrite = ['rewrite' => ['error' => Db::errorShown($e)]];
         }
         return $report + $rewrite;
     });

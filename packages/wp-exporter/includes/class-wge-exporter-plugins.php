@@ -52,31 +52,35 @@ class WGE_Exporter_Plugins {
 	}
 
 	/**
-	 * Writes the next part of yoast.json from $offset (plugins/yoast.part, a line of JSON a post); at
-	 * the end, yoast.json. Returns the next offset, or null when done.
+	 * The ids of the posts and pages whose plugins' data is written (published, scheduled, drafts,
+	 * pending, private), after the id $after, $count at most, in the order of their ids. Read by id,
+	 * not by how many are written: a post added, restored from the trash or deleted between two requests
+	 * neither writes another one twice nor leaves one out (the review of #207).
 	 *
-	 * @param WGE_Exporter_Job $job    The job.
-	 * @param int              $offset How many posts are written.
+	 * @param int $after The last id written (0 at first).
+	 * @param int $count How many at most.
+	 * @return int[]
+	 */
+	private static function next_ids( $after, $count ) {
+		global $wpdb;
+		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type IN ('post', 'page') AND post_status IN ('publish', 'future', 'draft', 'pending', 'private') AND ID > %d ORDER BY ID ASC LIMIT %d", (int) $after, (int) $count ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
+		return array_map( 'intval', (array) $ids );
+	}
+
+	/**
+	 * Writes the next part of yoast.json after the id $after (plugins/yoast.part, a line of JSON a
+	 * post); at the end, yoast.json. Returns the last id written, or null when done.
+	 *
+	 * @param WGE_Exporter_Job $job   The job.
+	 * @param int              $after The last id written (0 at first).
 	 * @return int|null|WP_Error An error when the part cannot be written or read back whole.
 	 */
-	public static function write_yoast( WGE_Exporter_Job $job, $offset ) {
+	public static function write_yoast( WGE_Exporter_Job $job, $after ) {
 		$part = 'plugins/yoast.part';
-		if ( 0 === $offset ) {
+		if ( 0 === $after ) {
 			$job->delete( $part );
 		}
-		$ids   = get_posts(
-			array(
-				'post_type'        => array( 'post', 'page' ),
-				'post_status'      => array( 'publish', 'future', 'draft', 'pending', 'private' ),
-				'orderby'          => 'ID',
-				'order'            => 'ASC',
-				'fields'           => 'ids',
-				'posts_per_page'   => self::YOAST_BATCH,
-				'offset'           => $offset,
-				'suppress_filters' => true,
-				'no_found_rows'    => true,
-			)
-		);
+		$ids   = self::next_ids( $after, self::YOAST_BATCH );
 		$lines = '';
 		foreach ( $ids as $id ) {
 			$post = self::yoast_post( (int) $id );
@@ -96,7 +100,7 @@ class WGE_Exporter_Plugins {
 			}
 		}
 		if ( count( $ids ) === self::YOAST_BATCH ) {
-			return $offset + count( $ids );
+			return (int) end( $ids );
 		}
 		$posts = array();
 		$in    = $job->reader( $part );
@@ -168,33 +172,21 @@ class WGE_Exporter_Plugins {
 	}
 
 	/**
-	 * Writes the next part of aioseo.json from $offset (plugins/aioseo.part, a line of JSON a post); at
-	 * the end, aioseo.json (docs/design/wp-plugin-data.md §10.3): the posts and pages whose values were
-	 * read, in the shape of yoast.json's, and how many could not be read ("unread"). Returns the next
-	 * offset, or null when done.
+	 * Writes the next part of aioseo.json after the id $after (plugins/aioseo.part, a line of JSON a
+	 * post); at the end, aioseo.json (docs/design/wp-plugin-data.md §10.3): the posts and pages whose
+	 * values were read, in the shape of yoast.json's, and how many could not be read ("unread"). Returns
+	 * the last id written, or null when done.
 	 *
-	 * @param WGE_Exporter_Job $job    The job.
-	 * @param int              $offset How many posts are written.
+	 * @param WGE_Exporter_Job $job   The job.
+	 * @param int              $after The last id written (0 at first).
 	 * @return int|null|WP_Error An error when the part cannot be written or read back whole.
 	 */
-	public static function write_aioseo( WGE_Exporter_Job $job, $offset ) {
+	public static function write_aioseo( WGE_Exporter_Job $job, $after ) {
 		$part = 'plugins/aioseo.part';
-		if ( 0 === $offset ) {
+		if ( 0 === $after ) {
 			$job->delete( $part );
 		}
-		$ids   = get_posts(
-			array(
-				'post_type'        => array( 'post', 'page' ),
-				'post_status'      => array( 'publish', 'future', 'draft', 'pending', 'private' ),
-				'orderby'          => 'ID',
-				'order'            => 'ASC',
-				'fields'           => 'ids',
-				'posts_per_page'   => self::AIOSEO_BATCH,
-				'offset'           => $offset,
-				'suppress_filters' => true,
-				'no_found_rows'    => true,
-			)
-		);
+		$ids   = self::next_ids( $after, self::AIOSEO_BATCH );
 		$lines = '';
 		foreach ( $ids as $id ) {
 			$lines .= wp_json_encode( self::aioseo_post( (int) $id ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) . "\n";
@@ -211,7 +203,7 @@ class WGE_Exporter_Plugins {
 			}
 		}
 		if ( count( $ids ) === self::AIOSEO_BATCH ) {
-			return $offset + count( $ids );
+			return (int) end( $ids );
 		}
 		$posts  = array();
 		$unread = 0;

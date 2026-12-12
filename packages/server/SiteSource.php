@@ -113,6 +113,9 @@ final class SiteSource
         // source; the layouts themselves are pages (parts/post.wge and the others).
         'page_layout' => 'left',
         'post_titles' => 'left',
+        // What the last writing of each page found of its parts (nocode-plugins.md §2.5): it follows the
+        // site's files, as site_files; the pages written from a zip note their own.
+        'part_problems' => 'left',
     ];
 
     /** A source's bytes at most, as Api takes one (its MAX_SOURCE). */

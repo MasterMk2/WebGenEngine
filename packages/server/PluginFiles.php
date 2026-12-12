@@ -761,7 +761,8 @@ final class PluginFiles
     /**
      * Runs $change holding plugins-added/.lock (Plugins::locked, as turning one on or off does): one
      * change at a time (a second waits, then finds its plan changed), the folders read again first and
-     * what this request had of them forgotten. The folder is made here when it is not there yet.
+     * what this request had of them forgotten. The folder is made here when it is not there yet. What
+     * a change stopped halfway left there is taken away first (sweep()).
      *
      * @param \Closure(): array{0: int, 1: array<string, mixed>} $change
      * @return array{0: int, 1: array<string, mixed>}
@@ -773,10 +774,38 @@ final class PluginFiles
         if (is_link($added) || (file_exists($added) && !is_dir($added)) || (!is_dir($added) && !@mkdir($added, 0775, true))) {
             return $cannot;
         }
-        return $this->plugins->locked(function () use ($change): array {
+        return $this->plugins->locked(function () use ($change, $added): array {
+            self::sweep($added);
             $this->api->pluginsRead();
             return $change();
         }, $cannot);
+    }
+
+    /**
+     * Takes away what a change stopped halfway left in plugins-added/ (nocode-plugins.md §4.7, v1's A10):
+     * a new version written beside the folders (".new-<16 hex>") or the one before moved aside
+     * (".old-<16 hex>"), when the process was cut short before it took them away itself. Only names of
+     * that shape, and only here, holding the lock (no change is half way then); a link of that name is
+     * taken away as a link, never followed. Returns the names taken away.
+     *
+     * @return list<string>
+     */
+    private static function sweep(string $added): array
+    {
+        $gone = [];
+        foreach (is_dir($added) && !is_link($added) ? (scandir($added) ?: []) : [] as $name) {
+            if (preg_match('/^\.(?:new|old)-[0-9a-f]{16}$/D', $name) !== 1) {
+                continue;
+            }
+            self::removeTree($added . '/' . $name);
+            if (!file_exists($added . '/' . $name) && !is_link($added . '/' . $name)) {
+                $gone[] = $name;
+            }
+        }
+        if ($gone !== []) {
+            error_log('wge: took away what an adding of plugins left halfway: ' . implode(', ', $gone));
+        }
+        return $gone;
     }
 
     /** Removes a folder this made (and what is in it), never following a link out of it. */

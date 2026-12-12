@@ -660,7 +660,10 @@ final class Db
      */
     public static function open(string $dataDir, mixed $database = null, ?int $busyMs = self::BUSY_MS): PDO
     {
-        $problem = self::databaseProblem($database);
+        // settings.php's database; or, for an update's self-check, the same with a throwaway prefix in
+        // place of the site's (MysqlDb::THROWAWAY), which settings.php itself never has (databaseProblem).
+        $throwaway = is_array($database) && is_string($database['prefix'] ?? null) && preg_match(MysqlDb::THROWAWAY, $database['prefix']) === 1;
+        $problem = $database === null ? null : MysqlDb::problem($database, $throwaway);
         if ($problem !== null) {
             throw new \InvalidArgumentException($problem);
         }
@@ -679,5 +682,36 @@ final class Db
     public static function databaseProblem(mixed $database): ?string
     {
         return $database === null ? null : MysqlDb::problem($database);
+    }
+
+    /**
+     * An error as a record may keep it (cron's report, an update's history, an import's or export's
+     * reason, an edition not made; the reviews of the MySQL layer): MySQL's or MariaDB's by its
+     * number alone, since their words name the user and the host. A number is read only for an
+     * error of the database's: a PDOException (MysqlDb::errorNumber), or words of PDO's own form,
+     * SQLSTATE[…] (a process's output; MysqlDb::errorNumberIn), read only where MysqlDb is loaded,
+     * the only place such an error comes from. Others (SQLite's, anything else) as they are, but for
+     * a user and a host in them: 'user'@'host', a name being looked up, where mysqlnd connects
+     * (tcp://…, connect via …), a certificate's CN, Host '…'.
+     */
+    public static function errorShown(\Throwable|string $error): string
+    {
+        $words = $error instanceof \Throwable ? $error->getMessage() : $error;
+        $number = 0;
+        if (class_exists(MysqlDb::class, false)) {
+            $number = $error instanceof \PDOException ? MysqlDb::errorNumber($error) : MysqlDb::errorNumberIn($words);
+        }
+        if ($number >= 1000) {
+            return 'database server error ' . $number;
+        }
+        $hosts = [
+            "/'[^'\\n]*'@'[^'\\n]*'/" => "'…'@'…'",
+            '/getaddrinfo for \S+ failed/' => 'getaddrinfo for … failed',
+            '/\b(tcp|udp|unix|ssl|tls):\/\/[^\s)\'"]+/' => '$1://…',
+            '/connect via [^\s)]+/' => 'connect via …',
+            '/\bCN=\S+/' => 'CN=…',
+            "/\\bHost '[^'\\n]*'/i" => "Host '…'",
+        ];
+        return mb_scrub((string) preg_replace(array_keys($hosts), array_values($hosts), $words), 'UTF-8');
     }
 }

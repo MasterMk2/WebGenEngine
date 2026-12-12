@@ -800,7 +800,7 @@ $samples = [
     ['GET', '/'], ['GET', '/editor/'], ['GET', '/source/theme.json'], ['GET', '/source/schema.json'], ['GET', '/media/0123456789abcdef.png'],
     ['GET', '/api/ping'], ['POST', '/api/login'], ['GET', '/api/setup'], ['POST', '/api/setup/check'],
     ['POST', '/api/account/password'], ['GET', '/api/pages'], ['GET', '/api/deleted-pages'], ['POST', '/api/media'], ['POST', '/api/pages/nopage/load'],
-    ['POST', '/api/pages/nopage/meta'], ['GET', '/api/pages/nopage/versions'], ['POST', '/api/pages/nopage/publish'], ['GET', '/api/plugins'], ['POST', '/api/plugins/nothing/enable'],
+    ['POST', '/api/pages/nopage/meta'], ['GET', '/api/pages/nopage/versions'], ['GET', '/api/pages/part-nopart/impact'], ['POST', '/api/pages/nopage/publish'], ['GET', '/api/plugins'], ['POST', '/api/plugins/nothing/enable'],
     ['GET', '/api/reviews'], ['POST', '/api/pages/nopage/request'], ['POST', '/api/pages/nopage/reject'], ['GET', '/api/users'], ['POST', '/api/users'],
     ['POST', '/api/users/nobody/role'], ['POST', '/api/forms/nopage/inquiry'], ['GET', '/api/inquiries'], ['POST', '/api/inquiries/1/read'], ['POST', '/api/inquiries/delete'],
     ['GET', '/api/inquiries/notify'], ['POST', '/api/inquiries/notify'], ['POST', '/api/inquiries/notify/add'], ['GET', '/api/rules'], ['POST', '/api/rules/test'], ['POST', '/api/rules/plugin'], ['GET', '/api/schedules'], ['POST', '/api/pages/nopage/schedule'], ['GET', '/api/cron'],

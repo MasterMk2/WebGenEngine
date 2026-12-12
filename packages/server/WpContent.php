@@ -62,6 +62,12 @@ final class WpContent
     /** Pictures of one [gallery] at most (its ids once each). */
     private const MAX_GALLERY = 100;
     /**
+     * [gallery] and [playlist] in one page at most, each counted whether it is written or not (the review
+     * of #203, L-1: one with none of the page's attachments writes nothing, so grow() never saw them): the
+     * rest stay as words (said as shortcodes), never looked up.
+     */
+    private const MAX_LISTS = 200;
+    /**
      * HTML elements one page is read from at most: past it, the page is not made ("too-many"). Less
      * where memory_limit is small (elementsFor): a page of 19,000 paragraphs ran 64 MB out.
      */
@@ -214,6 +220,12 @@ final class WpContent
     private int $expanded = 0;
     private int $expansions = 0;
     private int $elements = 0;
+    /** The page's [gallery] and [playlist], written or not (MAX_LISTS). */
+    private int $lists = 0;
+    /** @var array<string, list<int>> the page's own attachments ("all", or of a kind: "audio", "video"), each found once a page */
+    private array $own = [];
+    /** @var array<int, list<int>>|null the attachments by the post they are attached to, in the export's order: made once */
+    private ?array $byParent = null;
     /** Over all the pages made with this converter (one file's): never set back. */
     private int $fileExpanded = 0;
     private int $fileExpansions = 0;
@@ -541,6 +553,8 @@ final class WpContent
         $this->expanded = 0;
         $this->expansions = 0;
         $this->elements = 0;
+        $this->lists = 0;
+        $this->own = [];
         $this->nonce = bin2hex(random_bytes(6));
         $this->pageUrl = $pageUrl;
         $this->itemId = $itemId;
@@ -1552,10 +1566,13 @@ final class WpContent
     /** [playlist] (audio, or type="video"): each of its attachments of that kind (ids, else the page's own) as mediaHtml makes one. */
     private function playlistHtml(string $whole, array $attrs): string
     {
+        if (!$this->oneMoreList()) {
+            return $whole;
+        }
         $kind = ($attrs['type'] ?? '') === 'video' ? 'video' : 'audio';
         $ids = isset($attrs['ids'])
             ? array_map('intval', preg_split('/\s*,\s*/', trim($attrs['ids'])) ?: [])
-            : array_keys(array_filter($this->attachments, fn (array $x): bool => $x['parent'] === $this->itemId && $this->itemId !== 0 && preg_match(self::MEDIA_FILES[$kind], (string) parse_url($x['url'], PHP_URL_PATH)) === 1));
+            : $this->ownAttachments($kind);
         // Each once, MAX_GALLERY at most; what they add counts against the page's expansion (as [gallery]).
         $html = '';
         foreach (array_slice(array_values(array_unique($ids)), 0, self::MAX_GALLERY) as $id) {
@@ -1580,10 +1597,45 @@ final class WpContent
         return $inner;
     }
 
+    /** One more [gallery] or [playlist] in the page: false past MAX_LISTS (it stays as words, never looked up). */
+    private function oneMoreList(): bool
+    {
+        return ++$this->lists <= self::MAX_LISTS;
+    }
+
+    /**
+     * The page's own attachments, in the export's order: all ($kind null), or the files of a kind ("audio",
+     * "video": by MEDIA_FILES). Found once a page, from an index of the attachments by their post made once
+     * (before, each [gallery] and [playlist] looked through them all: the review of #203, L-1).
+     *
+     * @return list<int>
+     */
+    private function ownAttachments(?string $kind): array
+    {
+        if ($this->itemId === 0) {
+            return [];
+        }
+        $key = $kind ?? 'all';
+        if (!isset($this->own[$key])) {
+            if ($this->byParent === null) {
+                $this->byParent = [];
+                foreach ($this->attachments as $id => $x) {
+                    $this->byParent[$x['parent']][] = $id;
+                }
+            }
+            $ids = $this->byParent[$this->itemId] ?? [];
+            $this->own[$key] = $kind === null ? $ids : array_values(array_filter($ids, fn (int $id): bool => preg_match(self::MEDIA_FILES[$kind], (string) parse_url($this->attachments[$id]['url'], PHP_URL_PATH)) === 1));
+        }
+        return $this->own[$key];
+    }
+
     private function galleryHtml(string $whole, string $attrs): string
     {
+        if (!$this->oneMoreList()) {
+            return $whole;
+        }
         $a = self::attrs($attrs);
-        $ids = isset($a['ids']) ? array_map('intval', preg_split('/\s*,\s*/', trim($a['ids'])) ?: []) : array_keys(array_filter($this->attachments, fn (array $x): bool => $x['parent'] === $this->itemId && $this->itemId !== 0));
+        $ids = isset($a['ids']) ? array_map('intval', preg_split('/\s*,\s*/', trim($a['ids'])) ?: []) : $this->ownAttachments(null);
         // Each picture once, MAX_GALLERY at most; what they add counts against the page's expansion.
         $ids = array_slice(array_values(array_unique($ids)), 0, self::MAX_GALLERY);
         $figures = '';
@@ -3241,12 +3293,20 @@ final class WpContent
         $this->notes[] = ['kind' => $kind, 'message' => self::MESSAGES[$kind] ?? self::FORM_MESSAGES[$kind] ?? $kind, 'detail' => mb_substr(self::utf8($detail), 0, 200), 'near' => $this->near];
     }
 
-    /** A part of an address with its %xx read, when that is UTF-8 (an old site may have EUC-JP or Shift_JIS there); else as it was. */
+    /**
+     * A part of an address with its %xx read, when that is UTF-8 (an old site may have EUC-JP or Shift_JIS
+     * there); else as it was. Read as words (a file's name as a link's words or a theme's, a note's detail):
+     * without a control character, nor one Plugins::wordsProblem refuses (that turns the writing's
+     * direction, or is not seen; the review of #203, information 1: "x%00y.mp3" put a NUL in a source).
+     */
     public static function decoded(string $part): string
     {
         $text = rawurldecode($part);
-        return mb_check_encoding($text, 'UTF-8') ? $text : $part;
+        return mb_check_encoding($text, 'UTF-8') ? (preg_replace(self::UNSEEN, '', $text) ?? $text) : $part;
     }
+
+    /** Control characters, and what Plugins::wordsProblem refuses in words (its SPOOF and HIDDEN, kept the same). */
+    private const UNSEEN = '/[\x{0000}-\x{001F}\x{007F}-\x{009F}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{2028}\x{2029}\x{FFF9}-\x{FFFB}\p{Cf}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}\x{180B}-\x{180D}\x{180F}\x{034F}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{17B4}\x{17B5}]/u';
 
     /** Words as UTF-8, a stray byte replaced (what goes in a note or the source is always UTF-8). */
     private static function utf8(string $text): string
