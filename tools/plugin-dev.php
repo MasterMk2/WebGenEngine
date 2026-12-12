@@ -329,10 +329,12 @@ final class DevSite
         $db = $this->db();
         $format = SourceFormat::fromSchemaFile($this->packages . '/source/schema.json');
         $design = $this->design();
-        $renderer = Renderer::fromFiles($this->packages . '/source', null)->withTheme($design->theme(...))->withLayoutStyles(static fn (): bool => Api::layoutsUsed($db));
-        // As the site on its own reads them (SiteAdmin): parts and rules; the plugins of the same folder too,
-        // as the server reads a folder of plugins (only this one is turned on by this server).
-        $this->plugins = Plugins::open($db, dirname($this->plugin), null, null, false, null, $format, true);
+        $renderer = Renderer::fromFiles($this->packages . '/source', null)->withTheme($design->theme(...))->withLayoutStyles(static fn (): bool => Api::layoutsUsed($db))
+            // The styles of the plugins that are on at the end of style.css, as on the site (plugins.md §12).
+            ->withPluginStyles(fn (): array => $this->plugins?->styles() ?? []);
+        // As the site on its own reads them (SiteAdmin): parts, rules and styles; the plugins of the same folder
+        // too, as the server reads a folder of plugins (only this one is turned on by this server).
+        $this->plugins = Plugins::open($db, dirname($this->plugin), null, null, false, null, $format, true, true);
         $schema = json_decode((string) file_get_contents($this->packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR);
         $names = Site::parseNames(null, static fn (string $lang): string => '');
         $site = $this->data . '/site';
