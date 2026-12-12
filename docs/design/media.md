@@ -361,15 +361,21 @@ RESUME の「手打ちの欄を減らす」の ⑧。前は、画像の部品の
      - WebP は今のブラウザのどれでも表示できる（Safari は 14 から）
      - (b) は 1 枚の画像に 2 つのファイルを対で持つ。§2.5 で縮小版を採らなかった理由（復元・エディションの写し・削除・バックアップ・使っている所の数え方で、対を一緒に扱う）がそのまま当たる。書き出し器も変わる
      - (a) なら公開ページの書き出し器（JS と PHP）は変わらない。画像の部品の `src` の拡張子が `.webp` になるだけ
-   - 共有の画像（`og:image`）は WebP にしない
-     - Meta の資料は `og:image` の形式に JPEG・GIF・PNG だけを挙げ、LinkedIn は WebP を表示しない、と検索の結果にあった（2026-12-12。資料そのものは読んでいない。LINE は分からない）。WebP の `og:image` は安全と言えない
+   - 共有の画像（`og:image`）は、できるだけ WebP にしない
+     - Meta の資料は `og:image` の形式に JPEG・GIF・PNG だけを挙げ、LinkedIn は WebP を表示しない、と検索の結果にあった。X と Discord は WebP を挙げていた（2026-12-12。資料そのものは読んでいない。LINE は分からない）。WebP の `og:image` は、どのサービスでも出るとは言えない
      - サイト設定のアイコンと共有の画像、記事のアイキャッチ画像は、アップロードのときに WebP にしない（前と同じ JPEG・PNG）。「メディアから選択…」の窓でも WebP の画像を出さない（窓にその旨を書く）
-     - ページや記事の本文の画像から `og:image` を選ぶとき（アイキャッチが無い、本文の最初の画像）は、WebP の画像を飛ばして次の画像を使う。どれも WebP なら、サイトの共有の画像（あれば）。構造化データの画像も同じ値
      - 記事の一覧の小さな画像（`wge-posts-thumb`）は今までどおり（表示するだけなので WebP でよい）
+   - 本文の画像から `og:image` を選ぶ順（アイキャッチが無いときや、サイトのページ）。これから本文に入れる画像は WebP になるので、ここで決まる
+     - 選択肢：(a) 自分の WebP でない画像 → サイトの共有の画像 → 自分の WebP、(b) 自分の WebP でない画像 → 自分の WebP → サイトの共有の画像、(c) 自分の WebP でない画像 → サイトの共有の画像（自分の WebP は出さない）
+     - 推奨で決定（2026-12-12、推奨は主担当の依頼で担当が書いた）：**(a)**。構造化データの画像も同じ値
+     - 理由：サイトの共有の画像（JPEG・PNG）はどのサービスでも出る。それも無いとき（ブログだけの形、共有の画像を決めていないサイト）は、何も出さないより自分の WebP の方がよい（X などでは出る。画像があれば `twitter:card` も大きい形になる）。(b) は自分の写真を優先するが、Meta・LinkedIn では画像が出ないことがある。(c) は、共有の画像の無いサイトで、新しく作るページの画像が共有に一切出なくなる
+     - 欠点：共有の画像のあるサイトでは、アイキャッチを決めていない新しい記事やサイトのページは、自分の写真でなくサイトの共有の画像で共有される（前は本文の最初の写真だった）。記事はアイキャッチ画像を決めれば、その画像で共有される。ページごとの共有の画像の欄は作っていない（v1 の外）
 4. **形式と品質**（WebP を作れるブラウザ）
    - 不透明な画像（前の JPEG 0.85）：非可逆の WebP、品質 0.85。上の合成の画像で、PSNR が JPEG 0.85 と同じくらいで 35〜75% 軽い。0.85 より下は、写真ふうの画像で JPEG より元から離れる
-   - 透けのある画像（前の PNG）：可逆の WebP（品質 1）。透けも画素も元のまま。作ったものが可逆でなければ（品質 1 を可逆にしないブラウザ）、前と同じ PNG
+   - 透けのある画像（前の PNG）：可逆の WebP（品質 1）。作ったものが可逆でなければ（品質 1 を可逆にしないブラウザ）、前と同じ PNG
+     - Chromium で測った（半透明のぼかしとグラデーション、256×64）：透け（alpha）は PNG と同じ。半透明の画素の色は、白の上に重ねた見え方で最大 1.33/255 ずれた（Chromium が色を透けで掛けた形で持つため。目では分からない差）。PNG は canvas の画素と同じだった
    - そのまま送っていた PNG（上限の中の、透けのあるもの・1MB までの不透明なもの）：可逆の WebP を作り、軽ければそちら、重ければ元の PNG
+   - 動く PNG（APNG。先頭から最初の `IDAT` までに `acTL` があるもの）：WebP にしない（前と同じ扱い）。canvas に描くと 1 コマになるため
    - GIF：今までどおりそのまま（動きを残す）
 5. **AVIF**：v1 では扱わない
    - 理由：Chromium の `toBlob` は AVIF を作れない（PNG が返る。上で測った）。サーバーで作ると重く（AVIF の書き出しは CPU とメモリを多く使う）、GD の AVIF 対応も少ない。共有の画像にも使えない
@@ -381,12 +387,21 @@ RESUME の「手打ちの欄を減らす」の ⑧。前は、画像の部品の
 7. **サーバーでの守り**
    - サーバーは今までどおり画素を読まない（種類は先頭の印、縦横は先頭の情報だけ。`getimagesizefromstring` は GD が要らない）
    - WebP の見分けを固くした（`Api::imageType`。アップロード・サイトのソースの zip・プラグインの画像が通る）：`RIFF` の長さがファイルの長さと合い（短い＝途中で切れた、長い＝後ろに別のものが付いた、どちらも断る）、最初のかたまりが `VP8 `・`VP8L`・`VP8X` のどれか
-   - 縦横・画素数の上限は足していない。サーバーは画素を広げないので、大きな縦横で困るのは見る人のブラウザだけで、それは外のアドレスの画像（`http(s)://`）でも同じため（§10.4 の確かめていないことに挙げる）
+   - 縦横・画素数の上限（`Api::saveMedia`。アップロードのほか、サイトのソースの zip の取り込みとプラグインの画像もここを通る）
+     - 先頭の情報の縦横が 1 辺 20,000px を超えるか、4,000 万画素（`Api::MAX_PIXELS`。見る人のブラウザで約 160MB）を超えれば、書く前に 413 `too-many-pixels` で断る。画面は「画像の縦横が大きすぎます（4,000 万画素、1 辺 20,000px まで）。小さくしてから選んでください。」
+     - エディタは送る前に 1 辺 4,000px 以下（1,600 万画素）に縮めるので、これに当たるのは、そのまま送る GIF と、エディタを通らない道だけ
+     - PNG は、先頭の情報が `IHDR` のときだけ縦横を見る（`getimagesizefromstring` は `IHDR` でなくても同じ所を読むため。`IHDR` の無い PNG は今までどおり縦横なしで残す）
+     - WebP は、先頭の情報から縦横を読めなければ壊れたものとして 415 `not-image`
+   - 絵の中身（画素のデータ）が正しいかは、サーバーでは見ない（画素を読まない決まりのため）。見る人のブラウザが読む。外のアドレスの画像（`http(s)://`）も同じ
+   - 作られた WebP が通ること：Chromium（非可逆・可逆・透けあり）、Pillow（透けと Exif つき・可逆・動くもの）、GD（不透明・透け・可逆）、Imagick（透け・動くもの）で作った WebP は、どれも `Api::imageType` で WebP と見分けられ、縦横も読めた（2026-12-12、手元の像）
 
 ### 10.3 出力が変わるもの
 
 - 新しくアップロードする画像：WebP を作れるブラウザでは `media/<16 桁>.webp`。前にアップロードした画像はそのまま（選び直せば WebP になる）
-- `og:image`（と構造化データの画像）：本文の最初の画像が WebP のページだけ、次の WebP でない画像かサイトの共有の画像に変わる。今は、WordPress の取り込みなどで WebP の画像が本文の最初にあるページだけ（ブラウザからのアップロードは、これまで WebP を作っていない）。公開・`--rebuild` で書き直される
+- `og:image`（と構造化データの画像）：§10.2 の 3 の順で選ぶ
+  - 今あるページで変わるのは、本文の最初の画像が WebP のページだけ（WordPress の取り込みなどで入った WebP。ブラウザからのアップロードは、これまで WebP を作っていない）。次の WebP でない画像、サイトの共有の画像、自分の WebP の順になる
+  - これから作るページ・記事は、本文の画像が WebP になるので、アイキャッチ画像が無ければ、サイトの共有の画像（あれば）か自分の WebP で共有される（前は本文の最初の写真）
+  - 公開・`--rebuild` で書き直される
 - 公開ページの書き出し器（JS と PHP）は変わらない
 
 ### 10.4 作ったもの・確かめたこと・確かめていないこと
@@ -399,7 +414,8 @@ RESUME の「手打ちの欄を減らす」の ⑧。前は、画像の部品の
   - `media-library-core.mjs`：`filterFiles` の `share`（WebP を出さない）と `shareNote`
   - `media-library.mjs`：`upload`・`chooseMedia` の `share`
   - `settings.mjs`（アイコンと共有の画像）と `featured-panel.mjs`（アイキャッチ）が `share` を使う
-- サーバー：`Api::imageType` の WebP の見分け、`firstImage` の `$share` と `isWebp`、`postImage`
+  - `media-core.mjs` の `isAnimatedPng`（動く PNG は前と同じ扱い）、`featured-core.mjs` のアイキャッチの欄の文（共有の順）、断りの文 `too-many-pixels`（`media-library-core.mjs`・`editor.mjs`・`entries.mjs`・`settings.mjs`）
+- サーバー：`Api::imageType` の WebP の見分け、`saveMedia` の縦横・画素数の上限（`MAX_PIXELS`）と WebP の先頭の情報、`firstImage` の `$share` と `isWebp`、`postImage` の `$share`、`siteHead`・`pageHead` の共有の画像の順
 - 診断：`tools/diagnose.php` の「画像」の行を情報だけにし、文を直した
 
 **直す前に落ちた試験**
@@ -407,12 +423,13 @@ RESUME の「手打ちの欄を減らす」の ⑧。前は、画像の部品の
 - `media-core.test.mjs`（新しい関数が無い）、`media-library-core.test.mjs`（`shareNote` が無い）
 - `test.php` part 33 の 11 件（WebP の見分けの 6 件、`og:image` の 5 件）
 - `test-diagnose.php` の 1 件（GD の無い PHP で「警告」だった）
+- 見直しのあと（2026-12-12）：`test.php` part 34 の共有の順の 3 件と上限・壊れた WebP の 5 件、`media-core.test.mjs` の動く PNG の 1 件、`media-library-core.test.mjs` の断りの文と窓の文の 2 件、`featured-core.test.mjs` の 1 件
 
 **確かめたこと**（2026-12-12）
 
-- node：`media-core`・`media-library-core`・`featured-core`・`settings-core` の 77 件
-- PHP 8.3.36（`php:8.3-apache`、GD なし）：`test.php` 2123、`test-media.php` 89、`test-diagnose.php` 12、`test-site-source.php` 181、`test-plugin-tools.php` 708、`test-standalone.php` 1037、`test-theme-parts.php` 248、どれも失敗 0
-- PHP 8.3.37（`wordpress:php8.3-apache`、GD と Imagick あり。手元にあった像）：`test.php` 2123、`test-media.php` 89、`test-diagnose.php` 12、失敗 0。GD・Imagick の有る無しで結果が変わらない
+- node：`media-core`・`media-library-core`・`featured-core`・`settings-core` の 78 件（見直しのあと）
+- PHP 8.3.36（`php:8.3-apache`、GD なし。main #246・#250・#253・#255 を取り込み、見直しを直したあと）：`test.php` 2163、`test-media.php` 89、`test-site-source.php` 186、`test-standalone.php` 1047、`test-taxonomy.php` 187、`test-plugin-tools.php` 708、`test-edition-visibility.php` 289、`test-editions-admin.php` 241、`test-editions.php` 84、`test-operations.php` 284、`test-security.php` 400、`test-switch.php` 261、どれも失敗 0。その前に `test-diagnose.php` 12、`test-theme-parts.php` 248
+- PHP 8.3.37（`wordpress:php8.3-apache`、GD と Imagick あり。手元にあった像）：`test.php` 2123、`test-media.php` 89、`test-diagnose.php` 12、失敗 0（見直しの前）。GD・Imagick の有る無しで結果が変わらない
 - `test-media.php` で、サーバーのコードに GD・Imagick を呼ぶ所が無いことを縛った
 - 実際のブラウザ（Playwright の Chromium、一時プロファイル）から使い捨てのサーバーへ送った（`POST /api/media` の本文を見た。合成の画像）
   - 位置情報の入った 3000×2000 の JPEG（668KB）：1600 幅の非可逆の WebP（15KB）。位置情報は無い。共有の画像としては 1600 幅の JPEG（59KB）
@@ -422,12 +439,19 @@ RESUME の「手打ちの欄を減らす」の ⑧。前は、画像の部品の
   - 共有の画像を選ぶ窓は WebP を出さず、その旨を書く。ふつうの窓は WebP も出す
   - canvas が WebP を作れないようにしたページ（`toBlob('image/webp')` が PNG を返す）では、前と同じ JPEG・PNG
   - コンソールの誤りは、ログインの前の 401 だけ
+- 画面の欄から、人が選ぶのと同じに（その欄のファイルの入力に画像を入れて）送った（見直しのあと。10 件、失敗 0、コンソールの誤り 0）
+  - 画像の部品の「画像を選択…」：写真は非可逆の WebP。部品の `src` が `.webp` になり、公開したページの `og:image` はその WebP（このサーバーにはサイトの共有の画像が無い）、`twitter:card` は `summary_large_image`
+  - 記事のアイキャッチ画像の欄：写真は JPEG。記事はそれで共有される
+  - サイト設定のアイコン（透けのある PNG）は PNG、共有の画像（写真）は JPEG
+- 半透明の画素（§10.2 の 4）と、Chromium・Pillow・GD・Imagick で作った WebP の見分け（§10.2 の 7）は、上に書いたとおり測った
 
 **確かめていないこと**
 
 - Chromium 以外のブラウザ。Firefox の品質 1 が可逆になるか（ならなければ透けのある画像は PNG のまま）、Safari が本当に WebP を作れないか
 - Facebook・LinkedIn・LINE・X が、実際に WebP の `og:image` をどう扱うか（資料の一覧と検索の結果だけ）
 - 本物の写真やロゴでの見た目の差（合成の画像の PSNR だけ。人の目で並べて見ていない）
-- 縦横・画素数の上限（§10.2 の 7）。見る人のブラウザが大きな縦横の画像で重くなることは、今も防いでいない
+- データの種類の画像の欄（`entries.mjs`）は画面から通していない（画像の部品と同じ `imageForUpload` の既定で WebP になる）
+- サイト設定の共有の画像に、WebP のアドレスを直に書いた場合は、そのまま `og:image` に出る（運営者が決めた値として扱い、ふさいでいない）
+- 外のアドレスの画像（`http(s)://`）の縦横は見ない
 - WordPress の取り込み・サイトのソースの zip・プラグインの画像は変換しない。WebP の見分けを固くしたので、`RIFF` の長さが合わない WebP は、それらの道でも断られるようになった（WordPress で作った WebP は合うはずだが、実物では確かめていない）
 - CI の PHP 8.4・8.5 と MySQL（CI で回る）
