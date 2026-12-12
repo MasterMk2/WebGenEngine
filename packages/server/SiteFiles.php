@@ -561,6 +561,11 @@ final class SiteFiles
      * kind. The forms' rules keep theirs here too (FormRules.php, "rules"). $stamp: the tests' second
      * (as gmdate('Ymd-His') gives it). Throws a RuntimeException when it cannot be kept whole (history/
      * not made, the folder full): nothing is left of it, and the caller changes nothing.
+     *
+     * The wall clock can be set back (by its time service; in WSL2 by about 0.6 s every 33 s or so): one
+     * kept after it would sort as older than the one kept before it, be listed after it and pruned
+     * before it. So it takes the second of the newest kept when that is later (by an hour at most; past
+     * that, its own second: a file put there by hand, a clock put right after being far off).
      */
     public static function keep(string $dataDir, string $kind, string $bytes, ?string $stamp = null): string
     {
@@ -572,6 +577,15 @@ final class SiteFiles
             throw new \InvalidArgumentException('a stamp is Ymd-His');
         }
         $stamp ??= gmdate('Ymd-His');
+        $newest = null;
+        foreach (glob($dir . '/' . $kind . '-*.json') ?: [] as $path) {
+            if (preg_match('/-(\d{8}-\d{6})(?:-\d+)?\.json$/D', $path, $m) === 1 && ($newest === null || strcmp($m[1], $newest) > 0)) {
+                $newest = $m[1];
+            }
+        }
+        if ($newest !== null && strcmp($newest, $stamp) > 0 && self::secondsOf($newest) - self::secondsOf($stamp) <= 3600) {
+            $stamp = $newest;
+        }
         // The number after the second: one past the highest kept in it. A name the pruning below freed
         // is never taken again: the newest would sort as the oldest of its second, and be the one pruned.
         $taken = 0;
@@ -602,6 +616,13 @@ final class SiteFiles
             @unlink($old);
         }
         return $file;
+    }
+
+    /** The seconds since 1970 of a stamp as keep() writes it (Ymd-His, UTC). */
+    private static function secondsOf(string $stamp): int
+    {
+        $at = \DateTimeImmutable::createFromFormat('!Ymd-His', $stamp, new \DateTimeZone('UTC'));
+        return $at === false ? 0 : $at->getTimestamp();
     }
 
     /** The tests' hook at $point (testHook): nothing otherwise. */
