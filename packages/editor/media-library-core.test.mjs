@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   cannotDelete, chosenValue, countWords, dateWords, deleteQuestion, deleteRefusal, dimensionWords, emptyWords, filterFiles, isValueOf,
-  listRefusal, PAGE_SIZE, readFiles, shownName, sizeWords, tileLabel, uploadRefusal, usageLines, usageSummary,
+  listRefusal, PAGE_SIZE, readFiles, shareNote, shownName, sizeWords, tileLabel, uploadRefusal, usageLines, usageSummary,
 } from './media-library-core.mjs';
 import { uploadName } from './media-core.mjs';
 
@@ -70,6 +70,12 @@ test('looked for by every word typed, full-width and upper case as typed, and by
   assert.deepEqual(filterFiles(files, { query: '00000000000000aa' }).map((f) => f.file), ['00000000000000aa.jpg']);
   assert.deepEqual(filterFiles(files, { kind: 'image' }).map((f) => f.file), ['0123456789abcdef.png', '00000000000000aa.jpg']);
   assert.deepEqual(filterFiles(files, { kind: 'document', query: 'ロゴ' }), []);
+  // For a picture to share (the site's icon and share picture, a post's featured picture): no WebP (media.md §10.2 の 3).
+  const withWebp = [...files, { ...files[0], file: '1111111111111111.webp', src: '../media/1111111111111111.webp', name: 'ロゴ.webp' }];
+  assert.deepEqual(filterFiles(withWebp, { kind: 'image', query: 'ロゴ' }).map((f) => f.file), ['0123456789abcdef.png', '1111111111111111.webp']);
+  assert.deepEqual(filterFiles(withWebp, { kind: 'image', query: 'ロゴ', share: true }).map((f) => f.file), ['0123456789abcdef.png']);
+  assert.deepEqual(filterFiles([{ ...files[0], file: '2222222222222222.WEBP' }], { share: true }), []);
+  assert.equal(shareNote, 'SNS などで共有するときの画像に使うため、WebP の画像は表示していません。');
   // A name given decomposed (as a Mac gives it) is composed when uploaded, so it is found as typed.
   assert.equal(uploadName({ name: 'ガイド.png'.normalize('NFD') }), 'ガイド.png');
   assert.equal(uploadName({}), '');

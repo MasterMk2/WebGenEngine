@@ -47,12 +47,17 @@ const fold = (text) => String(text ?? '').normalize('NFKC').toLowerCase();
 
 /**
  * The files whose name (or name in media/) has every word of `query` (split at spaces), of `kind`
- * ('image', 'document' or 'all'), in the order given.
+ * ('image', 'document' or 'all'), in the order given. With `share` (a field whose picture is shared:
+ * the site's icon and share picture, a post's featured picture), no WebP: not every service shows one
+ * when a page is shared (media.md §10.2 の 3).
  */
-export function filterFiles(files, { query = '', kind = 'all' } = {}) {
+export function filterFiles(files, { query = '', kind = 'all', share = false } = {}) {
   const words = fold(query).split(/\s+/).filter(Boolean);
-  return files.filter((f) => (kind === 'all' || f.kind === kind) && words.every((w) => fold(shownName(f)).includes(w) || f.file.includes(w)));
+  return files.filter((f) => (kind === 'all' || f.kind === kind) && !(share && /\.webp$/i.test(f.file)) && words.every((w) => fold(shownName(f)).includes(w) || f.file.includes(w)));
 }
+
+/** Said in the window to choose a picture for sharing, which shows no WebP. */
+export const shareNote = 'SNS などで共有するときの画像に使うため、WebP の画像は表示していません。';
 
 /** 「48 KB」「1.2 MB」: as the screens say a file's size. */
 export function sizeWords(bytes) {

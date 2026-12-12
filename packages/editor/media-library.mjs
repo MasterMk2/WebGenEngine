@@ -8,7 +8,7 @@ import { h, status, text } from './admin-dom.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import {
   cannotDelete, chosenValue, countWords, dateWords, deleteQuestion, deleteRefusal, dimensionWords, emptyWords, filterFiles, isValueOf,
-  listRefusal, PAGE_SIZE, readFiles, shownName, sizeWords, tileLabel, uploadRefusal, usageLines, usageSummary,
+  listRefusal, PAGE_SIZE, readFiles, shareNote, shownName, sizeWords, tileLabel, uploadRefusal, usageLines, usageSummary,
 } from './media-library-core.mjs';
 
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
@@ -30,16 +30,17 @@ const isPdf = (file) => file.type === 'application/pdf' || /\.pdf$/i.test(file.n
 
 /**
  * Uploads `file` as the fields do: a picture made smaller first (blog.md §11, to `maxSide`), a PDF as it
- * is, each with its own name (media.md §2.2). The server's answer, or { ok: false, words } saying why not.
+ * is, each with its own name (media.md §2.2). With `share` (a picture for sharing), made a JPEG or a PNG,
+ * never a WebP (media.md §10.2 の 3). The server's answer, or { ok: false, words } saying why not.
  */
-export async function upload(file, { kind = isPdf(file) ? 'document' : 'image', maxSide } = {}) {
+export async function upload(file, { kind = isPdf(file) ? 'document' : 'image', maxSide, share = false } = {}) {
   let blob = file;
   if (kind === 'document') {
     if (!isPdf(file)) return { ok: false, words: 'この形式は使えません。PDF を選んでください。' };
     if (file.size > IMAGE_MAX) return { ok: false, words: 'PDF が大きすぎます（2.5MB まで）。ページを分けるか、小さくしてから選んでください。' };
   } else {
     try {
-      blob = await imageForUpload(file, maxSide);
+      blob = await imageForUpload(file, maxSide, { webp: !share });
     } catch {
       return { ok: false, words: 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。' };
     }
@@ -114,9 +115,10 @@ function grid({ onPick, current = '' }) {
  * Opens the window to choose an uploaded picture (`kind` 'image') or PDF ('document'), or to upload a
  * new one there (to `maxSide`). `current` is the field's value now, marked 「選択中」. Resolves with what
  * was chosen ({ file, src, width?, height?, name } as an upload's answer, media-library-core.mjs
- * chosenValue) or null when closed; the keyboard goes back to `opener`.
+ * chosenValue) or null when closed; the keyboard goes back to `opener`. With `share` (a picture for
+ * sharing), no WebP is shown, one uploaded there is not made one, and the window says so (media.md §10).
  */
-export function chooseMedia({ kind = 'image', current = '', maxSide, opener = document.activeElement, target = kind } = {}) {
+export function chooseMedia({ kind = 'image', current = '', maxSide, opener = document.activeElement, target = kind, share = false } = {}) {
   return new Promise((resolve) => {
     // Latin letters with a space either side, as the screens write 「PDF を選択…」.
     const what = kind === 'document' ? 'PDF ' : '画像';
@@ -142,7 +144,7 @@ export function chooseMedia({ kind = 'image', current = '', maxSide, opener = do
     const pick = (f) => close(chosenValue(f, target));
     const tiles = grid({ onPick: pick, current });
     const draw = () => {
-      const all = files.filter((f) => f.kind === kind);
+      const all = filterFiles(files, { kind, share });
       tiles.draw(filterFiles(all, { query: filter.value, kind }), { query: filter.value, kind, all: all.length });
     };
     // data-keeps-editing: in the editor, a click here leaves the link box open and the words being edited (editor.mjs).
@@ -151,6 +153,7 @@ export function chooseMedia({ kind = 'image', current = '', maxSide, opener = do
       h('div', { class: 'media-tools' },
         h('div', { class: 'media-filter' }, h('label', { for: filterId, text: 'ファイル名で絞り込み' }), filter),
         h('div', { class: 'media-add' }, add, file)),
+      ...(share ? [h('p', { class: 'media-share-note', text: shareNote })] : []),
       line,
       tiles.el);
     dialog.addEventListener('cancel', (e) => {
@@ -164,7 +167,7 @@ export function chooseMedia({ kind = 'image', current = '', maxSide, opener = do
       if (!chosen) return;
       add.disabled = true;
       status(line, `${what}をアップロードしています…`);
-      const res = await upload(chosen, { kind, maxSide });
+      const res = await upload(chosen, { kind, maxSide, share });
       add.disabled = false;
       if (!res.ok) {
         status(line, res.words, 'error');

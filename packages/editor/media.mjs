@@ -4,15 +4,19 @@
 // pixels stays a PNG, one without becomes a JPEG, and a GIF goes as it is.
 // Shared by the page editor (editor.mjs) and the form for things of data types (entries.mjs), which
 // passes an image field's own longer side (data.md §9.14).
+// Where the browser makes WebP (media.md §10), a picture becomes a WebP instead: lossy for what was a
+// JPEG, lossless for what was a PNG. A picture for sharing (the site's icon and share picture, a post's
+// featured picture) is made a JPEG or a PNG still: `{ webp: false }`.
 
 import { fitWithin } from './posts-core.mjs';
-import { halvings, IMAGE_MAX, keptAsItIs, MAX_SIDE, needsAlpha, pickUpload, uploadName, uploadPlan } from './media-core.mjs';
+import { halvings, IMAGE_MAX, keptAsItIs, MAX_SIDE, needsAlpha, pickUpload, uploadName, uploadPlan, WEBP_QUALITY, webpAbility } from './media-core.mjs';
 
 export { IMAGE_MAX, uploadName };
 
-/** The picture to send for `file`: the file itself, or a smaller PNG or JPEG of it (a Blob). */
-export async function imageForUpload(file, maxSide = MAX_SIDE) {
+/** The picture to send for `file`: the file itself, or a smaller WebP, PNG or JPEG of it (a Blob). */
+export async function imageForUpload(file, maxSide = MAX_SIDE, { webp = true } = {}) {
   if (keptAsItIs(file.type)) return file;
+  const can = webp ? await canMake() : {};
   const bitmap = await createImageBitmap(file);
   try {
     const info = { type: file.type, size: file.size, width: bitmap.width, height: bitmap.height };
@@ -21,7 +25,7 @@ export async function imageForUpload(file, maxSide = MAX_SIDE) {
     let atFit = null;
     const drawn = (size) => (size.width === fit.width && size.height === fit.height ? (atFit ??= draw(bitmap, fit)) : draw(bitmap, size));
     const hasAlpha = needsAlpha(info, maxSide) && seeThrough(drawn(fit));
-    const plan = uploadPlan({ ...info, hasAlpha }, maxSide);
+    const plan = uploadPlan({ ...info, hasAlpha }, maxSide, can);
     if (plan.send === 'original') return file;
     return await pickUpload(plan, file, (size) => encode(drawn(size), plan));
   } finally {
@@ -53,9 +57,35 @@ function seeThrough(canvas) {
   return false;
 }
 
+// What this browser makes of WebP (media-core.mjs webpAbility), found once: a 2×2 picture with a
+// see-through pixel made at WEBP_QUALITY and at 1, and their bytes read.
+let ability = null;
+function canMake() {
+  ability ??= (async () => {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 2;
+      canvas.height = 2;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#c33';
+      ctx.fillRect(0, 0, 2, 1);
+      const made = async (quality) => {
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', quality));
+        return blob ? { type: blob.type, bytes: new Uint8Array(await blob.arrayBuffer()) } : null;
+      };
+      return webpAbility(await made(WEBP_QUALITY), await made(1));
+    } catch {
+      return { webp: false, webpLossless: false };
+    }
+  })();
+  return ability;
+}
+
 function encode(canvas, plan) {
-  if (plan.type === 'image/jpeg') {
-    // JPEG has no transparency: what was see-through becomes white, not black.
+  // A lossy picture has no see-through pixels (one with them stays lossless: a PNG or a lossless WebP).
+  if (plan.type === 'image/jpeg' || (plan.type === 'image/webp' && plan.quality !== 1)) {
+    // JPEG has no transparency: what was see-through becomes white, not black. A lossy WebP made
+    // of an opaque picture the same, so it has no see-through layer (lighter).
     const ctx = canvas.getContext('2d');
     ctx.globalCompositeOperation = 'destination-over';
     ctx.fillStyle = '#fff';

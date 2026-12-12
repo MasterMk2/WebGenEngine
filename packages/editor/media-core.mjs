@@ -13,6 +13,11 @@ export const MAX_SIDE = 1600;
 export const MAX_SIDE_MIN = 160;
 export const MAX_SIDE_MAX = 4000;
 export const JPEG_QUALITY = 0.85;
+/**
+ * A lossy WebP's quality (media.md §10.2 の 4): on the pictures measured, as near the original as a JPEG
+ * at 0.85 and 35–75% lighter. A WebP at 1 is lossless where the browser makes it so (Chromium).
+ */
+export const WEBP_QUALITY = 0.85;
 /** When what was made is still over the limit: this much smaller each time, at most this often. */
 const STEP = 0.75;
 const STEPS = 4;
@@ -49,20 +54,58 @@ export function needsAlpha({ type, size, width, height }, maxSide = MAX_SIDE) {
  * longer side is never over it: a browser decodes a PNG at its full size however small it is shown,
  * so a page of many large logos may be slow even when their files are light (not measured). What is
  * made may then be heavier than the original (blog.md §11).
+ *
+ * `can` is what the browser makes (webpAbility; media.md §10): with `webp`, what was a JPEG is a lossy
+ * WebP; with `webpLossless` too, what was a PNG is a lossless WebP, and a PNG that would go as it is
+ * goes as one when that is lighter. Without them (a browser that cannot, or a picture for sharing,
+ * which stays a JPEG or a PNG), as before.
  */
-export function uploadPlan({ type, size, width, height, hasAlpha }, maxSide = MAX_SIDE) {
+export function uploadPlan({ type, size, width, height, hasAlpha }, maxSide = MAX_SIDE, can = {}) {
   if (keptAsItIs(type)) return { send: 'original' };
+  const webp = can.webp === true;
+  const lossless = webp && can.webpLossless === true;
   const alpha = hasAlpha === true && type !== 'image/jpeg';
   const sendable = type === 'image/png' && size <= IMAGE_MAX && !over(width, height, maxSide);
-  if (sendable && (alpha || size <= RECODE_OVER)) return { send: 'original' };
-  return {
-    send: 'encode',
-    // A JPEG has no transparency: what is see-through would become white, so such a picture stays a PNG.
-    type: alpha ? 'image/png' : 'image/jpeg',
-    quality: alpha ? null : JPEG_QUALITY,
-    sizes: smallerSizes(fitWithin(width, height, maxSide)),
-    orOriginal: sendable,
-  };
+  const sizes = smallerSizes(fitWithin(width, height, maxSide));
+  if (sendable && (alpha || size <= RECODE_OVER)) {
+    return lossless ? { send: 'encode', type: 'image/webp', quality: 1, sizes, orOriginal: true } : { send: 'original' };
+  }
+  // A JPEG has no transparency: what is see-through would become white, so such a picture stays a PNG
+  // (or a lossless WebP, which keeps it).
+  if (alpha) return { send: 'encode', type: lossless ? 'image/webp' : 'image/png', quality: lossless ? 1 : null, sizes, orOriginal: sendable };
+  return { send: 'encode', type: webp ? 'image/webp' : 'image/jpeg', quality: webp ? WEBP_QUALITY : JPEG_QUALITY, sizes, orOriginal: sendable };
+}
+
+/**
+ * Whether `bytes` (a Uint8Array) are a still WebP, and of which kind: 'lossless' (its picture a VP8L
+ * chunk), 'lossy' (VP8), or null (not a WebP, an animated one, or cut short). The chunks after a VP8X
+ * one (a colour profile, see-through pixels) are walked, never past the end.
+ */
+export function webpKind(bytes) {
+  const name = (at) => String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
+  if (!(bytes instanceof Uint8Array) || bytes.length < 20 || name(0) !== 'RIFF' || name(8) !== 'WEBP') return null;
+  for (let at = 12; at + 8 <= bytes.length;) {
+    const id = name(at);
+    if (id === 'VP8L') return 'lossless';
+    if (id === 'VP8 ') return 'lossy';
+    if (id === 'ANIM' || id === 'ANMF') return null;
+    const n = bytes[at + 4] | (bytes[at + 5] << 8) | (bytes[at + 6] << 16) | (bytes[at + 7] << 24);
+    if (n < 0) return null;
+    at += 8 + n + (n & 1);
+  }
+  return null;
+}
+
+/**
+ * What the browser makes (uploadPlan's `can`), from a small picture with see-through pixels it made
+ * as image/webp at WEBP_QUALITY (`lossy`) and at 1 (`lossless`): each { type, bytes } as toBlob gave
+ * it, or null. A browser that cannot make WebP gives a PNG instead; one whose WebP at 1 is not lossless
+ * makes lossy ones only.
+ */
+export function webpAbility(lossy, lossless) {
+  const made = (b, kind) => b?.type === 'image/webp' && webpKind(b.bytes) === kind;
+  const webp = made(lossy, 'lossy');
+  return { webp, webpLossless: webp && made(lossless, 'lossless') };
 }
 
 /** The size to make a picture at, then the ones to try when that is still too heavy. */

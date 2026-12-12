@@ -99,7 +99,8 @@ export async function featuredPanel({ pageId, initial, metaBody, status, publish
     file.value = '';
     if (!picked) return;
     status('画像をアップロードしています…');
-    const res = await media.upload(picked, { kind: 'image' });
+    // Shared as the post's picture (og:image), so a JPEG or a PNG, never a WebP (media.md §10.2 の 3).
+    const res = await media.upload(picked, { kind: 'image', share: true });
     const name = res.ok === true ? featuredName(res.src) : null;
     if (name === null) {
       status(res.words ?? featuredRefusal(res), 'error');
@@ -108,7 +109,7 @@ export async function featuredPanel({ pageId, initial, metaBody, status, publish
     await save(name);
   });
   pick.addEventListener('click', async () => {
-    const chosen = await media.chooseMedia({ kind: 'image', current: featuredSrc(saved), opener: pick });
+    const chosen = await media.chooseMedia({ kind: 'image', current: featuredSrc(saved), opener: pick, share: true });
     if (!chosen) return;
     const name = featuredName(chosen.src);
     if (name === null) {
