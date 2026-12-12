@@ -1040,6 +1040,8 @@ $main = $navPost(5, '<b>メイン</b>の&amp;メニュー', '2026-11-01 10:00:00
     . $link('店について', 'https://old.example.com/wp/?page_id=12')
     . $link('ない', 'https://old.example.com/wp/?page_id=99')
     . $link('外', 'https://old.example.com/other/')
+    // (Outside the folder, a path that would be a page's here were the folder's length cut off it.)
+    . $link('よそ', 'https://old.example.com/xx/menu.html')
     . '<!-- wp:navigation {"ref":5} /-->' . "\n"
     . '<!-- wp:search /-->');
 $newest = $navPost(7, '新しいメニュー', '2026-12-01 09:00:00', $link('お問い合わせ', '/contact/') . $link('メニュー表', 'https://old.example.com/wp/menu.html'));
@@ -1060,7 +1062,7 @@ foreach (['a right-to-left override' => "\u{202E}x", 'an isolate' => "x\u{2066}y
     [$status, $b] = $post($tpN, $send([$header('<!-- wp:navigation {"ref":5} /-->')], true, $navSend([$navPost(5, $titleB, '2026-11-01 10:00:00', $link('a', '/about/'))])));
     check($status === 200 && (partOf($b, 'header')['reason'] ?? null) === 'unexpected', "{$whatB} in a navigation's title: the header refused: " . json_encode(partOf($b, 'header')['reason'] ?? partOf($b, 'header'), JSON_UNESCAPED_UNICODE));
 }
-check($detailsOf($hp, 'theme-nav-post') === ['「メインの&メニュー」（番号 5）'] && $detailsOf($hp, 'theme-nav-link') === ['古い記事（https://old.example.com/wp/2026/01/hello/）', '危険（javascript:alert(1)）', 'ない（https://old.example.com/wp/?page_id=99）', '外（https://old.example.com/other/）']
+check($detailsOf($hp, 'theme-nav-post') === ['「メインの&メニュー」（番号 5）'] && $detailsOf($hp, 'theme-nav-link') === ['古い記事（https://old.example.com/wp/2026/01/hello/）', '危険（javascript:alert(1)）', 'ない（https://old.example.com/wp/?page_id=99）', '外（https://old.example.com/other/）', 'よそ（https://old.example.com/xx/menu.html）']
     && in_array('theme-submenu', kindsOf($hp), true) && $detailsOf($hp, 'dynamic') === ['core/navigation', 'core/search'] && !in_array('theme-nav', kindsOf($hp), true),
     'said: the navigation used, the links that go nowhere here as the navigation has them (a post, a script, a number of the old site\'s, outside its folder), the submenu, a navigation in it never read: ' . json_encode($hp['notes'] ?? null, JSON_UNESCAPED_UNICODE));
 // (The old site's ?page_id=12 by its words: 店について, once.)
