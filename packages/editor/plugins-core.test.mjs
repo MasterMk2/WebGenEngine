@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { afterWords, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, pagesLine, partsLine, ruleLine, rulesLines, RULES_PRIVACY, segmentsText, typesLine } from './plugins-core.mjs';
+import { adoptedText, adoptLines, adoptWrites, afterWords, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, pagesLine, partsLine, ruleLine, RULES_PRIVACY, rulesLines, rulesOffNote, segmentsText, typesLine } from './plugins-core.mjs';
 import { PRIVACY_NOTE } from './rules-core.mjs';
 
 test('a plugin that is off offers to be turned on with its rights', () => {
@@ -149,6 +149,35 @@ test('the check of a zip in lines: what it adds, what becomes of it, what stops,
   assert.match(afterWords('on'), /有効のまま/);
 });
 
+test('v1\'s A5: what importing a zip into the site does, a line each, the zip\'s names apart', () => {
+  const res = {
+    exported: true,
+    parts: [{ name: 'card', label: 'カード', state: 'change' }, { name: 'badge', label: '名札', state: 'new' }, { name: 'old', label: '古い」は消えます（', state: 'conflict' }],
+    types: [{ id: 'stall', label: '出展', state: 'same' }, { id: 'owned', label: '持ち物', state: 'refused', why: 'plugin', plugin: { id: 'owner', name: '持ち主' } }],
+    rules: [{ id: 'tell', label: '通知', state: 'new' }, { id: 'keep', label: '控え', state: 'conflict' }],
+    refs: [{ type: 'visit', typeLabel: '来場', field: 'guest', to: 'guest' }],
+  };
+  const lines = adoptLines(res).map(segmentsText);
+  assert.deepEqual(lines, [
+    '共通パーツ「カード」の下書きを、zip の内容に置き換えます（公開はしません。公開中のページは、公開するまで変わりません）。',
+    '共通パーツ「名札」を下書きとして作成します（公開するまで、ページには置けません）。',
+    '共通パーツ「古い」は消えます（」：エクスポートしたあとにサイトで変更されているため、上書きしません。',
+    'データの種類「出展」：エクスポートしたときから変わっていないため、何もしません。',
+    'データの種類「持ち物」：有効なプラグイン「持ち主」が同じ名前を使っているため、インポートできません。',
+    'ルール「通知」を無効のまま追加します。動かすときは、「フォームのルール」の画面で有効にしてください。',
+    'ルール「控え」：サイトに同じ id のルールがあるため、上書きしません。',
+    'データの種類「来場」の項目「guest」の参照先を、インポートするデータの種類（このサイトのもの）にします。',
+  ]);
+  // What the zip wrote is a value of its own.
+  assert.deepEqual(adoptLines(res)[2].filter((s) => s.value).map((s) => s.text), ['古い」は消えます（']);
+  assert.equal(segmentsText(adoptLines({ exported: false, parts: [{ label: 'x', state: 'conflict' }] })[0]), '共通パーツ「x」：サイトに同じ名前のものがあり、エクスポートしたときの記録が無いため、上書きしません。');
+  assert.deepEqual(adoptLines({ parts: [], types: [] }), ['インポートするものはありません。']);
+  assert.equal(adoptWrites(res), true);
+  assert.equal(adoptWrites({ parts: [{ state: 'already' }], types: [{ state: 'same' }] }), false);
+  assert.equal(adoptedText({ taken: { types: { ok: true }, parts: { card: { ok: true } } } }), 'サイトにインポートしました。共通パーツは下書きです。「ページ一覧」の「共通パーツ」から確認して公開してください。');
+  assert.equal(adoptedText({ taken: { types: { ok: false, status: 409 }, parts: {} } }), 'サイトにインポートしました。次のものはインポートしませんでした：データの種類（ほかの画面で変更されたため）。もう一度選択してやり直してください。');
+});
+
 test('a plugin\'s rules, each in a line as declared: the form, the conditions, what is sent and what is copied (nocode-plugins.md §5.9)', () => {
   const tell = { id: 'tell', label: '申し込みの通知', on: { form: 'apply' }, do: [{ action: 'notify', subject: '申し込みがありました', fields: ['name'] }] };
   const keep = { id: 'keep', label: '申し込みをデータに', enabled: false, on: { form: 'apply' }, if: { any: [{ field: 'kind', is: 'equals', value: '模擬店' }, { field: 'agree', is: 'filled' }] }, do: [{ action: 'entry', type: 'stall', typeLabel: '出展', typeFrom: 'site', map: { name: 'name', about: 'message' } }, { action: 'notify', subject: 'x', fields: [] }] };
@@ -164,6 +193,49 @@ test('a plugin\'s rules, each in a line as declared: the form, the conditions, w
   const again = '権限が同じため、ルールも承認し直さずに、インポートした時点から上の新しい内容で実行されます。';
   assert.ok(checkLines({ plugin: { rules: [tell] }, update: true, after: 'on' }).includes(again));
   assert.ok(!checkLines({ plugin: { rules: [tell] }, update: true, after: 'changed' }).includes(again) && !checkLines({ plugin: { parts: [] }, update: true, after: 'on' }).includes(again));
+});
+
+test('the list of plugins says a rule an admin turned off on the rules\' screen, and where to turn it back on (A18\'s finding)', () => {
+  const tell = { id: 'tell', label: '申し込みの通知', on: { form: 'apply' }, do: [{ action: 'notify', subject: 'x' }], off: true };
+  const keep = { id: 'keep', label: '控え', on: { form: 'apply' }, do: [{ action: 'notify', subject: 'y' }] };
+  // In the list: said as the rules' screen says the plugin's own (「無効（プラグインで設定）」).
+  assert.deepEqual(ruleLine(tell, { listed: true })[0], { text: '無効（フォームのルールの画面で設定）', state: 'off' });
+  assert.deepEqual(rulesLines({ rules: [tell, keep] }, { listed: true }).map((l) => l[0].text), ['無効（フォームのルールの画面で設定）', '有効']);
+  // In the check of an update, as before: 無効 (it comes in off).
+  assert.deepEqual(ruleLine(tell)[0], { text: '無効', state: 'off' });
+  // Where to turn it back on, only when one is off.
+  assert.equal(rulesOffNote({ rules: [tell, keep] }), '無効にしたルールは、「フォームのルール」の画面で有効に戻せます。');
+  assert.equal(rulesOffNote({ rules: [keep] }), null);
+  assert.equal(rulesOffNote({}), null);
+});
+
+test('the review of #216 (中-1): an update of a plugin with rules turned off says what becomes of them, each name apart', () => {
+  const tell2 = { id: 'tell-2', label: '申し込みの通知', on: { form: 'apply' }, do: [{ action: 'notify', subject: 'x' }], off: true };
+  // A rule that comes in off (an admin's, kept or new): its line says so.
+  assert.deepEqual(ruleLine(tell2)[0], { text: '無効', state: 'off' });
+  const lines = checkLines({ plugin: { rules: [tell2] }, update: true, after: 'on', ruleOffs: {
+    kept: [{ id: 'keep', label: '申し込みをデータに' }], gone: [{ id: 'tell', label: '申し込みの通知' }], new: [{ id: 'tell-2', label: '申し込みの通知」は有効です（' }],
+  } });
+  const said = lines.filter((l) => Array.isArray(l) && l !== lines[0]);
+  assert.deepEqual(said.map(segmentsText), [
+    'ルール「申し込みをデータに」は、無効にしてあるため、更新しても無効のままです。',
+    '無効にしてあるルール「申し込みの通知」は、この版に無いため無くなります。',
+    '新しいルール「申し込みの通知」は有効です（」は、このプラグインに無効にしたルールがあるため、無効のまま入ります。使うときは、「フォームのルール」の画面で有効にしてください。',
+  ]);
+  // What the plugin wrote (a label) is a value of its own.
+  assert.deepEqual(said[2].filter((s) => s.value).map((s) => s.text), ['申し込みの通知」は有効です（']);
+  // One the plugin had off in the version before, on in this one (the second review of #216, 低-1): said as such.
+  const woken = checkLines({ plugin: { rules: [] }, update: true, after: 'on', ruleOffs: { kept: [], gone: [], new: [{ id: 'later', label: 'あとで使う通知', wasOff: true }] } });
+  assert.deepEqual(woken.filter(Array.isArray).map(segmentsText), ['プラグインが無効にしていたルール「あとで使う通知」は、この版で有効になりますが、このプラグインに無効にしたルールがあるため、無効のまま入ります。使うときは、「フォームのルール」の画面で有効にしてください。']);
+  // None said: nothing.
+  assert.equal(checkLines({ plugin: { rules: [] }, update: true, after: 'on' }).filter(Array.isArray).length, 0);
+  // Kept on with the same rights: the line on running never says that rules said off run.
+  const again = '権限が同じため、ルールも承認し直さずに、インポートした時点から上の新しい内容で実行されます';
+  const tell = { id: 'tell', label: 'x', on: { form: 'apply' }, do: [] };
+  assert.ok(!lines.some((l) => typeof l === 'string' && l.startsWith(again)), 'all off: nothing said of running');
+  assert.ok(checkLines({ plugin: { rules: [tell, tell2] }, update: true, after: 'on' }).includes(`${again}（「無効」のルールは実行されません）。`));
+  assert.ok(checkLines({ plugin: { rules: [tell, { ...tell, id: 'idle', enabled: false }] }, update: true, after: 'on' }).includes(`${again}（「無効」のルールは実行されません）。`));
+  assert.ok(checkLines({ plugin: { rules: [tell] }, update: true, after: 'on' }).includes(`${again}。`));
 });
 
 test('the review of ⑤b (低-1・低-2): what a plugin wrote is shown apart from WGE\'s words, the state before it; all fields, and whose type', () => {

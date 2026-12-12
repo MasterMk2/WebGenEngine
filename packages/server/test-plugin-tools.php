@@ -676,6 +676,8 @@ $changes = [
     ['a side too small', [['types.0.fields.3.maxSide', 100]]],
     ['a ref without its type', [['types.0.fields.6.to', '<unset>']]],
     ['a type on a text', [['types.0.fields.0.to', 'group']]],
+    // A plugin's ref points to its own types only (data.md §9.15): naming a plugin is types.json's.
+    ['a ref naming a plugin', [['types.0.fields.6.plugin', 'others']]],
     ['translated, a number', [['types.0.fields.5.translate', true]]],
     ['required as words', [['types.0.fields.0.required', 'yes']]],
     ['a hint on two lines', [['types.0.fields.0.hint', "店の\n名前"]]],
@@ -814,7 +816,8 @@ foreach ($ruleCases as $case) {
 check($ruleGaps === 2, "the rules.json a schema cannot refuse are the two named ({$ruleGaps})");
 // types.json: each refused declaration of fixtures/declarations.json, refused by the schema too, but those named.
 $declGaps = ['two types of one id', 'two fields of one name', 'a ref to its own type', 'a ref to a type not declared', 'sorted by a picture', 'a badge of a picture',
-    'a link through a field that is no ref', 'a logo of an address field', 'words of a field the type has not', 'the English of a value it has not'];
+    'a link through a field that is no ref', 'a logo of an address field', 'words of a field the type has not', 'the English of a value it has not',
+    'a ref naming a plugin for a type of the file itself (data.md §9.15)'];
 $seenGaps = [];
 foreach ($declCases['refused'] as $case) {
     $text = json_encode($case['declaration'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);

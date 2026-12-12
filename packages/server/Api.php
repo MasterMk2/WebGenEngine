@@ -62,6 +62,8 @@ final class Api
     /** A part's name to show and each slot's: one line of 40 characters at most, as plugin.json's (§4.2). */
     private const MAX_PART_LABEL = 40;
     private const MAX_PART_SLOTS = 50;
+    /** The slots' names a part keeps as published once (noteUsedSlots): 4 parts' worth of MAX_PART_SLOTS. */
+    private const MAX_USED_SLOTS = 200;
     /** The parts of the plugins that are on, by name (nocode-plugins.md §4.5), read once a request; null until needed. */
     private ?array $pluginPartsNow = null;
     /** The plugins' scripts that are on, read once (plugins.md §8); null until needed. */
@@ -559,6 +561,65 @@ final class Api
     }
 
     /**
+     * Keeps the names of the slots a part's version $source has, as one is published (nocode-plugins.md
+     * §3.5; the review of #224, low 1): a page may fill one of them, a draft page too (the impact reads
+     * published pages only), so a slot made later on the part's page never takes one again (the editor's
+     * slotNamesTaken, from "usedSlots"). The last MAX_USED_SLOTS of a part, by when each was last
+     * published. The table is made with the first part published, as part_meta is.
+     */
+    private function noteUsedSlots(string $pageId, string $source): void
+    {
+        try {
+            $doc = $this->format->parse($source);
+        } catch (SourceError) {
+            return;
+        }
+        $names = [];
+        $walk = static function (array $list) use (&$walk, &$names): void {
+            foreach ($list as $n) {
+                if ($n->type === 'text' || $n->type === 'comment') {
+                    continue;
+                }
+                if (is_string($n->props['slot'] ?? null)) {
+                    $names[$n->props['slot']] = true;
+                }
+                if ($n->children !== null) {
+                    $walk($n->children);
+                }
+            }
+        };
+        $walk($doc->children);
+        if ($names === []) {
+            return;
+        }
+        $this->db->exec('CREATE TABLE IF NOT EXISTS part_used_slots ( id TEXT NOT NULL, slot TEXT NOT NULL, used_at INTEGER NOT NULL, PRIMARY KEY (id, slot) )');
+        $at = $this->now !== null ? ($this->now)() : (int) floor(microtime(true) * 1000);
+        $put = $this->db->prepare('INSERT INTO part_used_slots (id, slot, used_at) VALUES (?, ?, ?) ON CONFLICT(id, slot) DO UPDATE SET used_at = excluded.used_at');
+        foreach (array_keys($names) as $name) {
+            $put->execute([$pageId, (string) $name, $at]);
+        }
+        // Past the limit, the ones published longest ago go (a page filling one of those is long left behind).
+        $q = $this->db->prepare('SELECT slot FROM part_used_slots WHERE id = ? ORDER BY used_at DESC, slot');
+        $q->execute([$pageId]);
+        $old = array_slice($q->fetchAll(PDO::FETCH_COLUMN), self::MAX_USED_SLOTS);
+        $drop = $this->db->prepare('DELETE FROM part_used_slots WHERE id = ? AND slot = ?');
+        foreach ($old as $name) {
+            $drop->execute([$pageId, (string) $name]);
+        }
+    }
+
+    /** The slots' names a part's published versions had (noteUsedSlots), sorted; [] where none is kept. */
+    private function usedSlotsOf(string $pageId): array
+    {
+        if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'part_used_slots'")->fetchColumn() === false) {
+            return [];
+        }
+        $q = $this->db->prepare('SELECT slot FROM part_used_slots WHERE id = ? ORDER BY slot');
+        $q->execute([$pageId]);
+        return array_map('strval', $q->fetchAll(PDO::FETCH_COLUMN));
+    }
+
+    /**
      * Whether taking back the publish $versionId of $pageId takes it off the site: it is the live one,
      * and with $unpublish, or with no version before it to go back to. Any other is "not-live" anyway.
      */
@@ -855,7 +916,9 @@ final class Api
             }
             $users ??= $this->partUsers();
             $uses = $users[Site::partName($id)] ?? [];
-            $out[] = ['id' => $id, 'name' => Site::partName($id)] + $this->partMetaOf($id) + [
+            // The slots' names it published once (noteUsedSlots), where any is kept: not given again.
+            $used = $this->usedSlotsOf($id);
+            $out[] = ['id' => $id, 'name' => Site::partName($id)] + $this->partMetaOf($id) + ($used === [] ? [] : ['usedSlots' => $used]) + [
                 'published' => $row['published'] !== null,
                 'savedAt' => $row['draft_saved_at'] === null ? null : (int) $row['draft_saved_at'],
                 'source' => $row['published'] === null ? null : (new PageStore($this->db, $id, $this->now))->publishedSource(),
@@ -1647,6 +1710,22 @@ final class Api
                 $list[$i]['ruleDrafts'] = $n;
             }
         }
+        // The rules an admin turned off one by one on the rules' screen (nocode-plugins.md §5.10): each says
+        // "off", for the plugins' screen to say so beside what the plugin declares. The list is the admins'
+        // (Standalone::ROUTES), as the rules' screen is. Where what is turned off cannot be read (a table of
+        // that name this did not make), none is said: the list still answers.
+        try {
+            $offs = $this->plugins->ruleOffs();
+        } catch (\Throwable) {
+            $offs = [];
+        }
+        foreach ($offs === [] ? [] : $list as $i => $row) {
+            foreach ($row['rules'] ?? [] as $j => $rule) {
+                if (is_string($rule['id'] ?? null) && isset($offs[$row['id']][$rule['id']])) {
+                    $list[$i]['rules'][$j]['off'] = true;
+                }
+            }
+        }
         return $list;
     }
 
@@ -1768,6 +1847,28 @@ final class Api
     }
 
     /**
+     * A site's own part as taking a plugin into the site judges it (nocode-plugins.md §4.9): null when
+     * the site takes no parts or the name is not one a site part may have; else whether it is there
+     * (loaded), in the bin, its draft's revision and source, and whether it is published.
+     *
+     * @return array{loaded: bool, deleted: bool, revision: int, source: ?string, published: bool}|null
+     */
+    public function partDraft(string $name): ?array
+    {
+        $id = Site::PART_PREFIX . $name;
+        if (!$this->takesParts() || !$this->isUserPart($id)) {
+            return null;
+        }
+        $q = $this->db->prepare('SELECT draft_source, draft_revision, published FROM pages WHERE id = ?');
+        $q->execute([$id]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        if ($row === false) {
+            return ['loaded' => false, 'deleted' => false, 'revision' => 0, 'source' => null, 'published' => false];
+        }
+        return ['loaded' => true, 'deleted' => $this->isDeleted($id), 'revision' => (int) $row['draft_revision'], 'source' => is_string($row['draft_source']) ? $row['draft_source'] : null, 'published' => $row['published'] !== null];
+    }
+
+    /**
      * POST /api/plugins/{id}/disable with {copy: true} (nocode-plugins.md §4.5, §8 の 6 A): each part
      * of the plugin becomes the site's own part of the same name, published with the plugin's
      * definition and names, and the plugin is turned off, in one write; then every page is written
@@ -1802,6 +1903,7 @@ final class Api
                 $pageId = Site::PART_PREFIX . $name;
                 (new PageStore($this->db, $pageId, $this->now))->importPublished($sources[$name]);
                 $this->setPartMeta($pageId, $part['label'], $part['slots']);
+                $this->noteUsedSlots($pageId, $sources[$name]);
                 $copied[] = (string) $name;
             }
             $this->db->exec('COMMIT');
@@ -3835,6 +3937,13 @@ final class Api
         return $this->site !== null && $this->blog !== null;
     }
 
+    // The name after a page's title (rendering.md §5.2): a site's, in $lang; a blog alone's; none
+    // without either (Site::titled).
+    private function titleName(?string $lang = null): string
+    {
+        return $this->site !== null ? $this->site->nameIn($lang) : ($this->blog?->title() ?? '');
+    }
+
     /**
      * In a site with a blog, whether $pageId is one of the blog's posts: neither the top page nor a
      * part, and given no path (a site's page is given one when it is made, site.md §9). Decided
@@ -4204,14 +4313,21 @@ final class Api
     {
         $file = $stub ?? substr($from, 1);
         $names = explode('/', rtrim($file, '/'));
+        // Compared in lower case: on a file system that does not tell cases apart, Media/ is media/
+        // (#226's review, info 4). Only refuses more.
+        $lower = strtolower($file);
         foreach ($this->redirects?->editorFolders() ?? [] as $folder) {
-            if ($file === $folder || str_starts_with($file, $folder . '/')) {
+            $folder = strtolower($folder);
+            if ($lower === $folder || str_starts_with($lower, $folder . '/')) {
                 return 'editor';
             }
         }
-        // A blog alone's folders of its lists' pages: category/, tag/ and page/ (blog.md §14).
-        $kept = ['media', '_wge', ...$this->reserved, ...($this->withBlog() ? ['blog'] : []), ...($this->site === null ? [...array_values(Taxonomy::FOLDERS), Blog::PAGES] : [])];
-        if (in_array($names[0], $kept, true) || in_array($file, ['index.html', 'style.css', 'sitemap.xml', 'feed.xml', Site::NOT_FOUND_PATH], true)) {
+        // A blog alone's folders of its lists' pages: category/, tag/ and page/ (blog.md §14). WGE's
+        // own files are kept as a first folder's name too: a page put at style.css/news/ would make a
+        // folder that keeps WGE from writing style.css, with a 409 that never says why (#226's review,
+        // low 1: a category's base /style.css/).
+        $kept = array_map('strtolower', ['media', '_wge', ...$this->reserved, ...($this->withBlog() ? ['blog'] : []), ...($this->site === null ? [...array_values(Taxonomy::FOLDERS), Blog::PAGES] : []), 'index.html', 'style.css', 'sitemap.xml', 'feed.xml', Site::NOT_FOUND_PATH]);
+        if (in_array(strtolower($names[0]), $kept, true)) {
             return 'reserved';
         }
         // A blog on its own writes each post in a folder of its id.
@@ -4709,7 +4825,9 @@ final class Api
             $depth = $pageId === 'top' ? 0 : 1;
             // A blog's post says so for search engines (rendering.md §5.1); a page that is no blog's, nothing.
             $data = $this->blog !== null && $pageId !== 'top' ? $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->siteUrl) : [];
-            $html = $this->formsIn($this->renderer, $pageId)->renderPage($doc, $title, 'ja', $pageId === 'top' ? 'style.css' : '../style.css', false, $this->robots($this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl) + $this->googleHead($depth, $pageId === 'top' && $this->blog === null) + $data), $this->blog !== null ? $this->partOf(Site::HEADER, $depth) : null, $this->blog !== null ? $this->partOf(Site::FOOTER, $depth) : null);
+            // A blog's post is titled with the blog's name too (rendering.md §5.2); a page that is no blog's, as before.
+            $head = Site::titledHead($this->robots($this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl) + $this->googleHead($depth, $pageId === 'top' && $this->blog === null) + $data), $title, $this->titleName());
+            $html = $this->formsIn($this->renderer, $pageId)->renderPage($doc, $title, 'ja', $pageId === 'top' ? 'style.css' : '../style.css', false, $head, $this->blog !== null ? $this->partOf(Site::HEADER, $depth) : null, $this->blog !== null ? $this->partOf(Site::FOOTER, $depth) : null);
             // A post carries its date and the way back to the contents (blog.md §7), and its
             // categories and tags (taxonomy.md §5.2).
             if ($this->blog !== null && $pageId !== 'top' && is_string($meta['date'] ?? null)) {
@@ -4770,7 +4888,9 @@ final class Api
             $footer = $this->partOf(Site::FOOTER, 2);
             self::markCurrentIn('blog/' . $pageId . '/index.html', 2, $doc, $header, $footer);
             $renderer = $this->blogIn($this->formsIn($this->rendererAt(2), $pageId), 2, '../', ['post' => ['id' => $pageId, 'title' => $ownTitle ? null : $title, 'date' => (string) ($meta['date'] ?? '')]]);
-            $html = $renderer->renderPage($doc, $title, 'ja', '../style.css', false, $this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false) + $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->blogUrl())), $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
+            // Titled with the site's name, a post being written in Japanese (rendering.md §5.2).
+            $head = Site::titledHead($this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false) + $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->blogUrl())), $title, $this->titleName('ja'));
+            $html = $renderer->renderPage($doc, $title, 'ja', '../style.css', false, $head, $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
             if ($layout === null && is_string($meta['date'] ?? null) && $meta['date'] !== '') {
                 [$newer, $older] = $this->neighboursOf($pageId);
                 $html = $this->blog->framePost($html, $meta['date'], $newer, $older, $this->frameTerms($pageId), $frameTitle);
@@ -4920,6 +5040,11 @@ final class Api
     private function writeSitePage(string $pageId, ?string $source, bool $move): void
     {
         if ($this->isPart($pageId)) {
+            // A part of the site's own published (in any way: from the editor, a schedule, a request, a
+            // version gone back to): the names of its slots kept (noteUsedSlots).
+            if ($source !== null && $this->isUserPart($pageId)) {
+                $this->noteUsedSlots($pageId, $source);
+            }
             $this->rewriteAll();
             if ($this->withBlog()) {
                 $this->rewritePosts();
@@ -4978,7 +5103,11 @@ final class Api
             $footer = $this->partFor(Site::FOOTER, $lang, $depth);
             // The page for addresses not found is no page of the menus: none is marked on it.
             self::markCurrentIn($notFound ? null : $path, $depth, $doc, $header, $footer);
-            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', Site::up($depth) . 'style.css', false, $this->robots($head), $header, $footer, $this->pageScripts($doc, $depth, $header, $footer));
+            // Titled with the site's name in the page's language; the top page and its translations
+            // with the name alone (rendering.md §5.2).
+            $top = $pageId === 'top' || ($lang !== null && ($this->translationOf($pageId)['of'] ?? null) === 'top');
+            $head = Site::titledHead($this->robots($head), $title, $this->site->nameIn($lang), $top);
+            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', Site::up($depth) . 'style.css', false, $head, $header, $footer, $this->pageScripts($doc, $depth, $header, $footer));
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             $this->notWritten[] = $pageId;
@@ -5464,17 +5593,20 @@ final class Api
             // In pages where the blog keeps its categories and tags (blog.md §14): the first here, the
             // others with them (writeTerms). An edition's and a past one's, all on one page, as before.
             $pages = $this->taxonomy() !== null ? Blog::pageCount(count($posts)) : 1;
+            // A site's blog's lists are titled with the site's name; a blog alone's are titled with its
+            // name already, and nothing is added (rendering.md §5.2).
+            $listName = $this->withBlog() ? $this->titleName('ja') : '';
             if ($layout !== null) {
                 $doc = $this->expandIn($this->inLayout($layout, null), 1);
                 self::markCurrentIn('blog/index.html', 1, $doc);
                 $renderer = $this->blogIn($this->rendererAt(1), 1, './', ['list' => ['posts' => $pages > 1 ? Blog::pageOf($posts, 1) : $posts, 'term' => null, 'current' => null, 'page' => 1, 'pages' => $pages]]);
                 $files = [
-                    'index.html' => $renderer->renderPage($doc, $this->blog->title(), 'ja', 'style.css', false, $this->blog->contentsHead($more), $header, $footer, $this->pageScripts($doc, 1, $header, $footer)),
+                    'index.html' => $renderer->renderPage($doc, $this->blog->title(), 'ja', 'style.css', false, Site::titledHead($this->blog->contentsHead($more), $this->blog->title(), $listName), $header, $footer, $this->pageScripts($doc, 1, $header, $footer)),
                     'feed.xml' => $this->blog->feed($posts),
                 ];
             } else {
                 // The blog's boxes and links in the site's header and footer filled, as on its other pages.
-                $files = $this->blog->files($posts, $header, $footer, $more, $scripts, $categories, $this->withBlog() ? $this->blogIn($this->renderer, 1, './') : null, $pages > 1);
+                $files = $this->blog->files($posts, $header, $footer, $more, $scripts, $categories, $this->withBlog() ? $this->blogIn($this->renderer, 1, './') : null, $pages > 1, $listName);
             }
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render the blog contents: ' . $e->getMessage());
@@ -5743,12 +5875,14 @@ final class Api
                     $doc = $this->expandIn($this->inLayout($layout, null), $d);
                     self::markCurrentIn('blog/' . Taxonomy::FOLDERS['category'] . '/index.html', $d, $doc);
                     $renderer = $this->blogIn($this->rendererAt($d), $d, $up, ['list' => ['posts' => Blog::pageOf($list, $n), 'term' => $t, 'current' => $t !== null && $t['kind'] === 'category' ? $t['id'] : null, 'page' => $n, 'pages' => Blog::pageCount(count($list))]]);
-                    $title = $t === null ? Blog::pageTitle($this->blog->title(), $n) : Blog::pageTitle($words . '：' . $t['name'], $n) . ' – ' . $this->blog->title();
-                    $wanted[$path] = $renderer->renderPage($doc, $title, 'ja', $up . 'style.css', false, $this->robots($head), $header, $footer, $this->pageScripts($doc, $d, $header, $footer));
+                    // As Blog titles its lists (contentsPage, archive): the site's name after (rendering.md §5.2).
+                    $title = $t === null ? Blog::pageTitle($this->blog->title(), $n) : Blog::pageTitle($words . '：' . $t['name'], $n);
+                    $wanted[$path] = $renderer->renderPage($doc, $title, 'ja', $up . 'style.css', false, Site::titledHead($this->robots($head), $title, $this->titleName('ja')), $header, $footer, $this->pageScripts($doc, $d, $header, $footer));
                 } elseif ($t === null) {
-                    $wanted[$path] = $this->blog->contentsPage($n, $list, $up, $categories, $header, $footer, $this->robots($head), $scripts, $this->withBlog() ? $this->blogIn($this->renderer, $d, $up) : null);
+                    // A blog alone's contents pages are titled with its name already (writeBlog).
+                    $wanted[$path] = $this->blog->contentsPage($n, $list, $up, $categories, $header, $footer, $this->robots($head), $scripts, $this->withBlog() ? $this->blogIn($this->renderer, $d, $up) : null, $this->withBlog() ? $this->titleName('ja') : '');
                 } else {
-                    $wanted[$path] = $this->blog->archive($t['kind'], $t['id'], $t['name'], $t['description'], $list, $up, $categories, $header, $footer, $this->robots($head), $scripts, $this->withBlog() ? $this->blogIn($this->renderer, $d, $up) : null, $n);
+                    $wanted[$path] = $this->blog->archive($t['kind'], $t['id'], $t['name'], $t['description'], $list, $up, $categories, $header, $footer, $this->robots($head), $scripts, $this->withBlog() ? $this->blogIn($this->renderer, $d, $up) : null, $n, $this->titleName('ja'));
                 }
             } catch (SourceError | RenderError | PartError | TemplateError $e) {
                 // One that cannot be written (a bug) keeps the page it had; the others are written.
