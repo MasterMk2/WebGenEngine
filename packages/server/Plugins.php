@@ -1585,8 +1585,9 @@ final class Plugins
             return [409, ['ok' => false, 'reason' => 'clash', 'problem' => ['key' => $stop['problem']['key'], 'message' => "有効にすると、先に有効なプラグイン「{$stop['name']}」が止まります（{$stop['problem']['message']}）"]]];
         }
         // A page loads MAX_PAGE_SCRIPTS at most, whichever pages they are for (plugins.md §8.6): past it, a page
-        // would not be written, and with scripts on all pages none would.
-        if (count($tried['scripts']) > self::MAX_PAGE_SCRIPTS) {
+        // would not be written, and with scripts on all pages none would. Asked only of one with scripts: one
+        // without adds none (a site past it already, by a new version's, turns its others on as before).
+        if (isset($p['manifest']['scripts']) && count($tried['scripts']) > self::MAX_PAGE_SCRIPTS) {
             return [409, ['ok' => false, 'reason' => 'scripts-many', 'problem' => ['key' => 'scripts', 'message' => '有効にすると、有効なプラグインのスクリプトが合わせて ' . count($tried['scripts']) . ' 個になり、1 ページに読み込める ' . self::MAX_PAGE_SCRIPTS . ' 個を超えます。ほかのスクリプトのプラグインを無効にしてから有効にしてください']]];
         }
         $sorted = $declared;

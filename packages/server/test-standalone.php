@@ -1740,6 +1740,17 @@ check($status === 200 && $byId($body['plugins'])['nav-menu']['state'] === 'on' &
 [$status, $body] = $bdReq($sa, 'POST', '/api/plugins/ticker/enable', $enable);
 check($status === 409 && $body['reason'] === 'same-origin' && str_contains($body['message'], 'サブドメイン'), 'another\'s plugin with scripts is refused there, as before');
 check(!is_dir($bdSite . '/_wge/plugins/ticker'), 'and nothing of it is written');
+// Another's plugin with a script on all pages (plugins.md §8.6): refused there as well, asked with both rights,
+// and asked with the right for all pages alone (past the entry, which looks for viewer-script, Plugins refuses).
+mkdir($bd . '/data/plugins/everywhere', 0775, true);
+file_put_contents($bd . '/data/plugins/everywhere/plugin.json', json_encode(['version' => 1, 'id' => 'everywhere', 'name' => '合成のどのページにも', 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => [['file' => 'all.js', 'on' => 'all']]], JSON_UNESCAPED_UNICODE));
+file_put_contents($bd . '/data/plugins/everywhere/all.js', "// synthetic\n");
+[, , $sa] = $bdOpen(false);
+[$status, $body] = $bdReq($sa, 'POST', '/api/plugins/everywhere/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+[$status2, $body2] = $bdReq($sa, 'POST', '/api/plugins/everywhere/enable', ['permissions' => ['viewer-script-all-pages']]);
+check($status === 409 && $body['reason'] === 'same-origin' && $status2 === 409 && $body2['reason'] === 'same-origin' && !is_dir($bdSite . '/_wge/plugins/everywhere'), 'another\'s plugin of a script on all pages is refused there too, however its rights are named: ' . json_encode([$status, $body['reason'] ?? null, $status2, $body2['reason'] ?? null]));
+removeTree($bd . '/data/plugins/everywhere');
+[, , $sa] = $bdOpen(false);
 [$status, $body] = $bdReq($sa, 'POST', '/api/plugins/collection-filter/enable', $enable);
 check($status === 200, 'the other of WGE\'s own too');
 

@@ -4496,6 +4496,15 @@ $alLog = ini_set('error_log', $alDir . '/error.log');
 $al->rebuildSite();
 ini_set('error_log', (string) $alLog);
 check(substr_count($alr($alCatPath . 'page/2/index.html'), '<script src=') === 10 && str_contains((string) @file_get_contents($alDir . '/error.log'), 'left out'), 'a new version past ten: the pages written with ten, the rest said in the log: ' . (string) @file_get_contents($alDir . '/error.log'));
+// Past ten so, a plugin without scripts is turned on as before (it adds none); one with a script is refused.
+$alPut('notes', ['name' => '覚え書き', 'permissions' => ['data-types'], 'types' => [['id' => 'memo', 'label' => '覚え書き', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]], []);
+$al = $alApi();
+[$sNotes] = $alp('/api/plugins/notes/enable', ['permissions' => ['data-types']]);
+[$sFold, $fold] = $alp('/api/plugins/folding/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+check($sNotes === 200 && $sFold === 409 && ($fold['reason'] ?? null) === 'scripts-many', 'past ten: one without scripts turned on, one with a script refused: ' . json_encode([$sNotes, $sFold, $fold['reason'] ?? null]));
+// The renderer takes as many (JS and PHP), as the server cuts them to.
+preg_match('/const MAX_SCRIPTS = (\d+);/', (string) file_get_contents($packages . '/source/js/render.mjs'), $alMax);
+check((new ReflectionClassConstant(Renderer::class, 'MAX_SCRIPTS'))->getValue() === Plugins::MAX_PAGE_SCRIPTS && (int) ($alMax[1] ?? 0) === Plugins::MAX_PAGE_SCRIPTS, 'the scripts a page loads at most: the same in Plugins and both renderers');
 // Google Analytics on the same pages: the category's second page, five folders down, has it too (it was not
 // written while the renderer took four folders up at most).
 $alGa = new Api($alDb, $alSite, $format, $renderer, static function () use (&$alClock): int {
