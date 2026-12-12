@@ -1162,6 +1162,10 @@ check(($r['posts']['move'] ?? null) === [] && array_column($r['posts']['prepared
 file_put_contents($root . '/index.html', $pageTop25 . '<!-- by hand -->');
 [, $r] = $look($ready);
 check(($r['ready'] ?? null) === true && str_contains(implode(' ', $r['notes'] ?? []), 'トップの転送は書き換えられています'), 'the top changed by hand: said, not refused');
+unlink($root . '/index.html');
+[, $r] = $look($ready);
+$notes = implode(' ', $r['notes'] ?? []);
+check(($r['ready'] ?? null) === true && str_contains($notes, 'index.html がありません') && str_contains($notes, '転送先を変更') && !str_contains($notes, '書き換えられています'), 'the top taken away by hand: said as missing, not as changed: ' . $notes);
 file_put_contents($root . '/index.html', $pageTop25);
 // Never into the first folder of a page of another edition written again: the one live now (past
 // after, in its folder, and still edited).

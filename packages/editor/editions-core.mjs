@@ -986,7 +986,9 @@ export function switchDetails(a) {
     // Between folders (§14.7): where the site's top sends now.
     a?.kind === 'folder-switch' && (readTop(a.top)?.id === a.to
       ? 'サイトのトップの転送先を、新しく公開したエディションに変更しました。'
-      : 'サイトのトップの転送のページが書き換えられているため、転送先は変更していません。サーバー管理者に確認を依頼してください。'),
+      : readTop(a.top)?.state === 'missing'
+        ? 'サイトのトップの index.html がありません（削除された可能性があります）。転送のページは置いていません。「転送先を変更」で置き直せます。'
+        : 'サイトのトップの転送のページが書き換えられているため、転送先は変更していません。サーバー管理者に確認を依頼してください。'),
   ].filter(Boolean);
 }
 

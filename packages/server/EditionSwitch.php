@@ -1760,7 +1760,10 @@ final class EditionSwitch
             $topNow = ['id' => $topRow['id'], 'url' => $target === null || Editions::isPrivate($target) ? null : $this->editions->siteUrlOf($target)];
         }
         $notes = [];
-        if ($this->top !== null && !$this->top->mayRewrite($this->siteDir)) {
+        if ($topRow !== null && $this->top?->state($this->siteDir) === 'missing') {
+            // Taken away by hand: nothing to write over, and "転送先を変更" puts it again (§14.14).
+            $notes[] = 'サイトのトップの index.html がありません。切り替えてもトップの転送のページは置きません（「転送先を変更」で置き直せます）';
+        } elseif ($this->top !== null && !$this->top->mayRewrite($this->siteDir)) {
             $notes[] = 'トップの転送は書き換えられています。切り替えてもトップの転送先は変わりません';
         } elseif ($topRow !== null && $topRow['kind'] === 'stopped') {
             $notes[] = 'サイトのトップは今、停止中の表示です。切り替えると「' . $to['label'] . '」へ転送します';

@@ -757,6 +757,11 @@ test('the switch while the live one is in its folder: its body, its look (posts 
   const top = { id: '2027', url: 'https://fest.example/2027/', kind: 'redirect', state: 'ok' };
   assert.deepEqual(switchDetails({ kind: 'folder-switch', to: '2027', moved: [], kept: ['p1'], dropped: [], top }), ['準備中のエディションで書いた記事 1 件を残しました。', 'サイトのトップの転送先を、新しく公開したエディションに変更しました。']);
   assert.match(switchDetails({ kind: 'folder-switch', to: '2027', top: { ...top, id: '2026' } }).at(-1), /転送先は変更していません/);
+  // The top's index.html taken away by hand: said as missing, with the way to put it again, never as changed.
+  const missing = switchDetails({ kind: 'folder-switch', to: '2027', top: { ...top, id: '2026', state: 'missing' } }).at(-1);
+  assert.match(missing, /index\.html がありません/);
+  assert.match(missing, /「転送先を変更」/);
+  assert.doesNotMatch(missing, /書き換えられて/);
 });
 
 test('the last switch in words by what it was, and taking it back', () => {
