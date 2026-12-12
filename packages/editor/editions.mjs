@@ -16,15 +16,22 @@
 // and for a private one, 片付ける (what WGE left where it was served) and 見られる人を締め出す (the
 // cookies given before); a private one's row links 委員に見せる to the front's way in, in a new tab
 // (the way of viewing may not be framed), or says why there is none.
+//
+// Editions in folders (§14.12): the live one at the site's top may be moved to its own folder
+// (フォルダに移す: its look first, the live one's name tag typed); then a line above the list says
+// where the site's top sends (転送先を変更 chooses it), the switch asks only the new one's folder and
+// the prepared posts, a past one there may be edited, and the last switch is said by what it was.
 
 import { field, fieldNote, h, newId, status, text } from './admin-dom.mjs';
 import { STATE_WORDS } from './edition-core.mjs';
 import {
   LANG_CHOICES, WHAT, answerOf, archivePathProblem, checkNew, createBody, createOutcome, editionIn, editionPageHref, fileRows, manageRefusal, otherNameKey, pendingWords,
   planLines, postsToChoose, problemWords, readList, readPlan, readPreview, readSettings, readUndoLook, refusal, removeOutcome, rootPathOf, sameSettings,
-  serverRoot, settingsBody, settingsProblems, settingsRefusal, stateLine, switchBody, switchDetails, switchOutcome, timeText, undoDetails, undoOutcome,
+  serverRoot, settingsBody, settingsProblems, settingsRefusal, stateLine, switchBody, switchDetails, switchOutcome, undoDetails, undoOutcome,
   leftWords, revokeDone, sweepDone, viewLinkOf, visibilityBadge, visibilityBody, visibilityChoices, visibilityDone, visibilityEffects, visibilityOutcome, visibilityRefusal,
   pastedFrom, SEARCH_KEYS, searchValue,
+  editable, folderProblem, foldersBody, foldersDone, foldersOutcome, foldersTaken, folderSwitchBody, lastSwitchWords, needsConfirm, readFoldersLook, relayRefusal,
+  topLine, topOutcome, topTargets, undoLines,
 } from './editions-core.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -56,8 +63,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let editions = [];
 let switching = false;
 let lastSwitch = null;
-// The front's way in to view a private one, or why there is none (§8.6): { viewLink, viewOff }.
-let view = { viewLink: null, viewOff: null };
+// The front's way in to view a private one, or why there is none (§8.6), and the page at the site's
+// top (§14.6, null at the root's way): { viewLink, viewOff, top }.
+let view = { viewLink: null, viewOff: null, top: null };
 // The front lets this one manage the site (its GET of an edition's settings answered): only then are
 // the managing buttons and the form shown (a front passes the list to those who edit, too).
 let manage = false;
@@ -66,6 +74,8 @@ let manage = false;
 let sending = false;
 const labelOf = (id) => editions.find((e) => e.id === id)?.label ?? id;
 const liveOne = () => editions.find((e) => e.state === 'live') ?? null;
+// The panels that are not under a row: taking the last switch back, and where the site's top sends.
+const APART = ['undo', 'top'];
 
 // ------------------------------------------------------------ what happened (a line above the list)
 
@@ -109,13 +119,14 @@ function renderList() {
     li.append(text('p', 'edition-id', about));
     const actions = document.createElement('p');
     actions.className = 'edition-actions';
-    const editor = text('a', '', e.state === 'past' ? '編集画面で見る' : '編集画面を開く');
+    const editor = text('a', '', editable(e) ? '編集画面を開く' : '編集画面で見る');
     editor.href = `${root}e/${e.id}/editor/posts.html`;
     actions.append(editor);
     // Its theme and data types (theme.html, types.html; §8.5: beside this page, the edition named after
     // #, since one whose files are wrong cannot serve its own editor) and the fonts, chosen on the design
-    // screen (design.md), each on a page of its own; a past one is kept as it was.
-    if (manage && e.state !== 'past') {
+    // screen (design.md), each on a page of its own; a past one is kept as it was (one in its own
+    // folder is edited as the live one, §14.3).
+    if (manage && editable(e)) {
       for (const [page, words] of [['theme', '色・スタイル'], ['design', 'フォント'], ['types', 'データの種類']]) {
         const link = text('a', '', words);
         link.href = page === 'design' ? `${root}e/${e.id}/editor/design.html` : editionPageHref(page, e.id);
@@ -141,11 +152,11 @@ function renderList() {
     if (manage) for (const l of leftWords(e)) li.append(text('p', `edition-note ${l.kind}`, l.text));
     if (manage) li.append(tools(e));
     // The panel open under this row stays (what was typed and chosen in it is kept).
-    if (open !== null && open.id === e.id && open.kind !== 'undo') li.append(open.el);
+    if (open !== null && open.id === e.id && !APART.includes(open.kind)) li.append(open.el);
     list.append(li);
   }
   // A panel whose edition is gone, or may no longer do it, is closed.
-  if (open !== null && open.kind !== 'undo' && !open.el.isConnected) open = null;
+  if (open !== null && !APART.includes(open.kind) && !open.el.isConnected) open = null;
   // The editions to copy from, the live one first (and chosen).
   const from = $('from');
   const was = from.value;
@@ -157,14 +168,16 @@ function renderList() {
   from.value = editions.some((e) => e.id === was) ? was : (liveOne()?.id ?? editions[0]?.id ?? '');
 }
 
-const KINDS = { settings: '設定', visibility: '公開範囲', switch: '公開を切り替え', remove: '一覧から外す' };
-const KIND_WORDS = { settings: '設定', visibility: '公開範囲', switch: '公開の切り替え' };
+const KINDS = { settings: '設定', visibility: '公開範囲', switch: '公開を切り替え', remove: '一覧から外す', folders: 'フォルダに移す' };
+const KIND_WORDS = { settings: '設定', visibility: '公開範囲', switch: '公開の切り替え', folders: 'フォルダへの移動' };
 
 // The buttons of a row: its settings (every one), and for one being prepared, the switch and taking it
-// off (apart, at the end: it takes the edition away).
+// off (apart, at the end: it takes the edition away). The live one at the site's top, shown, may be
+// moved to its own folder (§14.12).
 function tools(e) {
   const p = h('p', { class: 'edition-tools' });
-  const kinds = e.state === 'preparing' && liveOne() !== null ? ['settings', 'visibility', 'switch', 'remove'] : ['settings', 'visibility'];
+  const kinds = e.state === 'preparing' && liveOne() !== null ? ['settings', 'visibility', 'switch', 'remove']
+    : e.state === 'live' && !e.folder && e.visibility !== 'private' ? ['settings', 'visibility', 'folders'] : ['settings', 'visibility'];
   for (const kind of kinds) {
     const isOpen = open !== null && open.kind === kind && open.id === e.id;
     p.append(h('button', {
@@ -192,20 +205,14 @@ function toggle(kind, e) {
   was?.el.remove();
   if (!same) {
     clearNotice();
-    const make = { settings: settingsPanel, visibility: visibilityPanel, switch: switchPanel, remove: removePanel, undo: undoPanel }[kind];
+    const make = { settings: settingsPanel, visibility: visibilityPanel, switch: switchPanel, remove: removePanel, undo: undoPanel, folders: foldersPanel, top: topPanel }[kind];
     open = { kind, id: e?.id ?? null, ...make(e) };
   }
   renderList();
   renderLastSwitch();
+  renderTop();
   // A panel may name what takes the focus (見せ方: the way it is shown now, so the arrows move from it).
   (open?.first ?? open?.el.querySelector('input:not([disabled]), select:not([disabled]), button:not([disabled])'))?.focus();
-}
-
-function closePanel() {
-  open?.el.remove();
-  open = null;
-  renderList();
-  renderLastSwitch();
 }
 
 function renderLastSwitch() {
@@ -218,12 +225,38 @@ function renderLastSwitch() {
     $('undo-panel').replaceChildren();
     return;
   }
-  const at = l.at === null ? '' : `${timeText(l.at)} に`;
-  $('last-switch-line').textContent = `${at}「${labelOf(l.from)}」から「${labelOf(l.to)}」へ公開を切り替えました。「${labelOf(l.from)}」は過去のエディションとして、サイト内の ${l.archivePath}/ にあります。`;
+  // Its words by what it was (§14.14): a switch, a move to folders, a switch between folders.
+  const words = lastSwitchWords(l, labelOf);
+  $('last-switch-title').textContent = words.title;
+  $('last-switch-line').textContent = words.line;
   const button = $('undo-open');
+  button.textContent = words.button;
   button.setAttribute('aria-expanded', String(open?.kind === 'undo'));
   button.disabled = switching || sending;
   $('undo-panel').replaceChildren(...(open?.kind === 'undo' ? [open.el] : []));
+}
+
+// The site's top above the list (§14.12): where it sends, why it may not, and "転送先を変更" (shown only
+// while the live one is in its folder, to those who manage the site).
+function renderTop() {
+  const section = $('site-top');
+  const top = view.top;
+  section.hidden = top === null;
+  if (top === null) {
+    if (open?.kind === 'top') open = null;
+    $('top-panel').replaceChildren();
+    return;
+  }
+  const said = topLine(top, editions);
+  $('site-top-line').textContent = said.text;
+  $('site-top-line').className = `site-top-line ${said.tone}`;
+  const offered = manage && said.canChange && editions.some((e) => e.state === 'live' && e.folder);
+  const button = $('top-open');
+  button.hidden = !offered;
+  button.setAttribute('aria-expanded', String(open?.kind === 'top'));
+  button.disabled = switching || sending;
+  if (!offered && open?.kind === 'top') open = null;
+  $('top-panel').replaceChildren(...(open?.kind === 'top' ? [open.el] : []));
 }
 
 let switchingTimer = null;
@@ -250,7 +283,7 @@ function apply(list) {
   editions = list.editions;
   switching = list.switching;
   lastSwitch = list.lastSwitch;
-  view = { viewLink: list.viewLink ?? null, viewOff: list.viewOff ?? null };
+  view = { viewLink: list.viewLink ?? null, viewOff: list.viewOff ?? null, top: list.top ?? null };
   // The edition this page was opened in was taken off: the page is the live one's from now on, so going
   // back (and reloading) leads somewhere that is there.
   if (here !== null && !editions.some((e) => e.id === here) && liveOne() !== null) {
@@ -260,6 +293,7 @@ function apply(list) {
   keepFocus(() => {
     renderList();
     renderLastSwitch();
+    renderTop();
   });
   renderSwitching();
   status($('status'), '');
@@ -293,6 +327,7 @@ function sendingNow(on) {
   sending = on;
   for (const b of document.querySelectorAll('#edition-list .edition-tools button')) b.disabled = on || (switching && b.dataset.kind !== 'settings');
   $('undo-open').disabled = on || switching;
+  $('top-open').disabled = on || switching;
   for (const b of document.querySelectorAll('.panel-cancel')) b.disabled = on;
   for (const b of document.querySelectorAll('.edition-private-tools button')) b.disabled = on || switching;
 }
@@ -380,11 +415,12 @@ function settingsPanel(e) {
   }
 
   function form() {
-    const readOnly = loaded.fromEnvironment || e.state === 'past';
+    const readOnly = loaded.fromEnvironment || !editable(e);
     const before = loaded.problem === null ? loaded.settings : null;
     const notes = [];
     if (loaded.fromEnvironment) notes.push(text('p', 'edition-note', 'このエディションの設定はサーバー側で決められているため、画面からは変更できません。変更はサーバー管理者に依頼してください。'));
-    else if (e.state === 'past') notes.push(text('p', 'edition-note', '過去のエディションは編集できません。'));
+    else if (!editable(e)) notes.push(text('p', 'edition-note', '過去のエディションは編集できません。'));
+    else if (e.state === 'past') notes.push(text('p', 'edition-note', `過去のエディションですが、フォルダ ${e.folder}/ にあるため編集できます。保存すると、このエディションの公開済みのページに反映されます。`));
     if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `このエディションの設定に誤りがあるため、現在このサイトを開けません（詳細: ${loaded.problem}）。修正して保存すると上書きします。`));
     inputs = {};
     const fields = [];
@@ -575,12 +611,14 @@ function removePanel(e) {
 // ------------------------------------------------------------ 見せ方 (editions.md §5.1, §5.2, §8.6)
 
 function visibilityPanel(e) {
-  const stopping = (to) => e.state === 'live' && to === 'private' && e.visibility !== 'private';
+  // Its name tag typed before it is made private: the live one stopped, and the one the site's top
+  // sends to (§14.14: the top then says the site is stopped).
+  const stopping = (to) => needsConfirm(e, to, view);
   const el = panel(`「${e.label}」の公開範囲`);
   el.append(text('p', '', `現在の公開範囲は「${visibilityBadge(e)}」です。`));
   const name = newId('v');
   const choices = h('fieldset', { class: 'form-field form-choices' }, h('legend', { text: '公開範囲を選択' }));
-  for (const c of visibilityChoices(e)) {
+  for (const c of visibilityChoices(e, view)) {
     choices.append(h('label', {},
       h('input', { type: 'radio', name, value: c.value, checked: c.value === e.visibility }),
       ` ${c.label}${c.value === e.visibility || c.own ? `（${[c.value === e.visibility && '現在', c.own && '標準'].filter(Boolean).join('・')}）` : ''} `,
@@ -588,7 +626,7 @@ function visibilityPanel(e) {
   }
   const chosen = () => choices.querySelector('input:checked')?.value ?? e.visibility;
   const effects = h('div', { class: 'edition-plan', 'aria-live': 'polite' });
-  const typed = field(`確認のため、公開中のエディションの表示名「${e.label}」を入力してください`, h('input', { autocomplete: 'off', spellcheck: 'false' }));
+  const typed = field(`確認のため、${e.state === 'live' ? '公開中の' : ''}エディションの表示名「${e.label}」を入力してください`, h('input', { autocomplete: 'off', spellcheck: 'false' }));
   typed.el.hidden = true;
   const go = h('button', { type: 'submit', class: 'primary', text: '公開範囲を変更', disabled: true });
   const why = text('p', 'posts-hint', '');
@@ -603,7 +641,7 @@ function visibilityPanel(e) {
     effects.replaceChildren(...(lines.length === 0 ? [] : [text('p', '', '変更すると、次のようになります。'), h('ul', {}, lines.map((x) => text('li', '', x)))]));
     typed.el.hidden = !stopping(to);
     go.className = stopping(to) ? 'danger' : 'primary';
-    go.textContent = stopping(to) ? '公開を停止' : e.state === 'live' && e.visibility === 'private' && to !== 'private' ? '公開を再開' : '公開範囲を変更';
+    go.textContent = stopping(to) ? (e.state === 'live' ? '公開を停止' : '非公開にする') : e.state === 'live' && e.visibility === 'private' && to !== 'private' ? '公開を再開' : '公開範囲を変更';
     const reason = to === e.visibility ? '現在の公開範囲と同じです。別の公開範囲を選んでください。'
       : stopping(to) && typed.input.value.trim() !== e.label ? '表示名を入力すると押せます。' : '';
     // While one is sent the button is held by the send itself (sends() refuses a second one): after a
@@ -629,7 +667,7 @@ function visibilityPanel(e) {
     const res = await call(`/editions/${e.id}/visibility`, visibilityBody(to, stopping(to) ? typed.input.value.trim() : ''));
     go.textContent = was;
     if (res.ok === true) {
-      const said = visibilityDone(res, e, to);
+      const said = visibilityDone(res, e, to, view);
       open = null;
       await refresh();
       notify(said.words, 'ok', said.details);
@@ -641,7 +679,7 @@ function visibilityPanel(e) {
       if (outcome === 'done') {
         open = null;
         renderList();
-        notify(visibilityDone({ changed: true }, e, to).words);
+        notify(visibilityDone({ changed: true }, e, to, view).words);
         return;
       }
       gate();
@@ -674,7 +712,7 @@ function visibilityPanel(e) {
       text('h4', '', '非公開中の操作'),
       h('div', { class: 'tool-row' },
         h('button', { type: 'button', 'data-kind': 'sweep', text: '残ったファイルを削除', disabled: sending || switching, onclick: ask({ sweep: true }, (res) => sweepDone(res, e)) }),
-        text('p', 'posts-hint', `${e.state === 'live' ? 'サイトのトップ' : '以前公開していた場所'}に残った、WebGenEngine が作成したファイルを削除します。WebGenEngine 以外で置かれたファイルや、変更されたファイルは削除しません（ある場合はファイル名を表示します）。`)),
+        text('p', 'posts-hint', `${e.folder ? `フォルダ ${e.folder}/` : e.state === 'live' ? 'サイトのトップ' : '以前公開していた場所'}に残った、WebGenEngine が作成したファイルを削除します。WebGenEngine 以外で置かれたファイルや、変更されたファイルは削除しません（ある場合はファイル名を表示します）。`)),
       h('div', { class: 'tool-row' },
         h('button', { type: 'button', 'data-kind': 'revoke', text: '閲覧を取り消す', disabled: sending || switching, onclick: ask({ revoke: true }, (res) => ({ words: revokeDone(res, e), details: [] })) }),
         text('p', 'posts-hint', 'これまでに「関係者に見せる」から開いた人が、見られなくなります。もう一度見るには、ポータルから開き直します。')),
@@ -683,16 +721,114 @@ function visibilityPanel(e) {
   return { el, dirty: () => chosen() !== e.visibility || typed.input.value.trim() !== '', first: choices.querySelector('input:checked') };
 }
 
+// ------------------------------------------------------------ the files the server did not write (§9, §14.4)
+
+// Where a switch or the move to folders puts what is chosen: the past one's folder, or its own.
+const PAST_FOLDER = {
+  copy: '過去のフォルダへコピー',
+  retire: '過去のフォルダへ移動',
+  hint: 'サイトのトップにある、WebGenEngine 以外で置かれたもの（画像・地図・ページなど）と、現在のページからリンクされているものです。リンクされているものは過去のフォルダへコピーしないと、過去のエディションのページからリンク切れになります。「過去のフォルダへ移動」を選ぶと、過去のフォルダへコピーしてからサイトのトップから外します（切り替えを取り消すと元の場所に戻ります）。',
+};
+const OWN_FOLDER = {
+  copy: 'フォルダへコピー',
+  retire: 'フォルダへ移動',
+  hint: 'サイトのトップにある、WebGenEngine 以外で置かれたもの（画像・地図・ページなど）と、現在のページからリンクされているものです。リンクされているものはフォルダへコピーしないと、フォルダに移したページからリンク切れになります。「フォルダへ移動」を選ぶと、フォルダへコピーしてからサイトのトップから外します（この操作を取り消すと元の場所に戻ります）。',
+};
+
+/**
+ * The files and folders the server did not write (the look's rootOther and outside), each with its
+ * choice: not copied, copied, or copied and taken off the root; and, when there are too many to list,
+ * a path typed by hand. $state: { key (the panel's), files (per path), extra (paths typed), ask (the
+ * look asked again) }; $words: where they go.
+ */
+function fileSection(p, state, words) {
+  const { key, files, extra, ask } = state;
+  const rows = fileRows(p);
+  const typedRows = extra.filter((x) => !rows.some((r) => r.path === x));
+  const fileRow = (r, typed) => {
+    const notes = [];
+    if (r.kind === 'dir') notes.push('（フォルダ）');
+    if (!r.exists) notes.push('（サイトに無いファイル）');
+    if (r.referenced === false) notes.push('どのページからもリンクされていません');
+    if (r.pages.length > 0) notes.push(`リンク元のページ: ${r.pages.join('、')}`);
+    if (r.inside.length > 0) notes.push(`この中でリンクされているもの: ${r.inside.map((x) => x.path).join('、')}`);
+    const li = h('li', { class: 'switch-item', 'data-path': r.path }, h('span', { class: 'switch-path' }, r.path, notes.map((n) => text('span', 'switch-note', n))));
+    if (!r.exists) {
+      li.append(text('span', 'switch-note', 'サイトに無いため、コピーできません。'));
+      return li;
+    }
+    const choices = typed ? [['copy', words.copy], ['retire', words.retire]] : [['none', 'コピーしない'], ['copy', words.copy], ['retire', words.retire]];
+    const group = h('span', { class: 'switch-choices', role: 'radiogroup', 'aria-label': `${r.path} をどうするか` },
+      choices.map(([v, w]) => h('label', {}, h('input', { type: 'radio', name: `file-${key}-${r.path}`, value: v, checked: (files[r.path] ?? 'none') === v, onchange: () => { files[r.path] = v; ask(); } }), ` ${w}`)));
+    if (typed) {
+      group.append(h('button', { type: 'button', text: '一覧から除く', 'data-key': `drop-${r.path}`, onclick: () => {
+        extra.splice(extra.indexOf(r.path), 1);
+        delete files[r.path];
+        ask(0);
+      } }));
+    }
+    li.append(group);
+    return li;
+  };
+  const fileList = h('ul', { class: 'switch-list' });
+  for (const r of rows) fileList.append(fileRow(r, false));
+  for (const x of typedRows) fileList.append(fileRow({ path: x, kind: null, exists: true, referenced: null, pages: [], inside: [] }, true));
+  const section = h('section', { class: 'switch-part' },
+    text('h4', '', 'WebGenEngine 以外で置かれたファイルとフォルダ'),
+    text('p', 'posts-hint', words.hint),
+    rows.length === 0 && typedRows.length === 0 ? text('p', 'posts-hint', 'ありません。') : fileList);
+  if (p.rootOtherTruncated) {
+    const typed = field('ほかにコピー・移動するもの（サイト内の場所）', h('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-key': 'typed-path' }), 'ファイルとフォルダが多いため、一部だけを表示しています。ほかは場所を入力して追加します（例: check.html、img/map.png）。');
+    const add = h('button', { type: 'button', text: '追加', 'data-key': 'typed-add' });
+    add.addEventListener('click', () => {
+      const path = rootPathOf(typed.input.value);
+      if (path === null) {
+        fieldNote(typed.input, typed.note, 'サイト内の場所を、英数字と . _ - / で入力してください（例: check.html）。');
+        return;
+      }
+      if (!extra.includes(path) && !rows.some((r) => r.path === path)) extra.push(path);
+      if (!files[path] || files[path] === 'none') files[path] = 'copy';
+      ask(0);
+    });
+    section.append(h('div', { class: 'switch-add' }, typed.el, add));
+  }
+  return section;
+}
+
+/** The look drawn again keeps the focus where it was (a choice just made). */
+function redraw(look, parts) {
+  const active = document.activeElement;
+  const key = active?.closest?.('.switch-look') === look ? `${active.name}|${active.value}|${active.dataset.key ?? ''}` : null;
+  look.replaceChildren(...parts);
+  if (key !== null) {
+    for (const input of look.querySelectorAll('input, button')) {
+      if (`${input.name}|${input.value}|${input.dataset.key ?? ''}` === key) {
+        input.focus();
+        break;
+      }
+    }
+  }
+}
+
 // ------------------------------------------------------------ 入れ替え (editions.md §9)
 
 function switchPanel(e) {
   const live = liveOne();
+  // The live one in its own folder (§14.7, §14.12): the new one goes to a folder of its own, named here
+  // (its id at first); the live one stays in its folder as it is, and no post moves.
+  const between = Boolean(live.folder);
   const el = panel(`「${e.label}」に公開を切り替え`);
-  el.append(text('p', '', `現在公開中の「${live.label}」は過去のエディションになり、サイト内のフォルダに残ります。まず事前チェックで何が起きるかを確認し、必要な項目を選びます（事前チェックでは何も変更されません）。`));
-  const taken = editions.filter((x) => x.state === 'past' && x.archivePath).map((x) => x.archivePath.split('/')[0]);
-  const archive = field('現在のサイトを残すフォルダ名', h('input', { value: live.id, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }));
+  el.append(text('p', '', between
+    ? `現在公開中の「${live.label}」は過去のエディションになり、フォルダ ${live.folder}/ にそのまま残ります（アドレスは変わりません）。「${e.label}」は新しいフォルダに公開し、サイトのトップの転送先も「${e.label}」に変更します。まず事前チェックで何が起きるかを確認します（事前チェックでは何も変更されません）。`
+    : `現在公開中の「${live.label}」は過去のエディションになり、サイト内のフォルダに残ります。まず事前チェックで何が起きるかを確認し、必要な項目を選びます（事前チェックでは何も変更されません）。`));
+  const taken = between ? foldersTaken(editions, e.id) : editions.filter((x) => x.state === 'past' && x.archivePath).map((x) => x.archivePath.split('/')[0]);
+  const pathProblem = (path) => (between ? folderProblem(path, taken) : archivePathProblem(path, taken));
+  const archive = field(between ? '公開するフォルダ名' : '現在のサイトを残すフォルダ名', h('input', { value: between ? e.id : live.id, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }));
+  // The site's address: the live one's without its folder.
+  const siteUrl = between && live.url?.endsWith(`/${live.folder}/`) ? live.url.slice(0, -live.folder.length - 1) : null;
   const archiveHint = () => {
     const path = archive.input.value.trim();
+    if (between) return siteUrl ? `切り替え後、「${e.label}」は ${siteUrl}${path}/ で見られます。` : `切り替え後、「${e.label}」はサイト内の ${path}/ で見られます。`;
     return live.url ? `切り替え後、現在のサイトは ${live.url.replace(/\/?$/, '/')}${path}/ で見られます。` : `切り替え後、現在のサイトはサイト内の ${path}/ で見られます。`;
   };
   archive.note.textContent = archiveHint();
@@ -710,7 +846,7 @@ function switchPanel(e) {
   let asked = 0;
   let timer = null;
   let running = false;
-  const body = () => switchBody({ archivePath: archive.input.value, files, posts });
+  const body = () => (between ? folderSwitchBody({ folder: archive.input.value, posts }) : switchBody({ archivePath: archive.input.value, files, posts }));
   const fresh = () => preview !== null && previewedWith === JSON.stringify(body());
 
   // The last part: the new live one's name tag typed, then the switch.
@@ -729,7 +865,7 @@ function switchPanel(e) {
   function gate() {
     let reason = '';
     if (running) reason = '';
-    else if (archivePathProblem(archive.input.value.trim(), taken) !== null) reason = 'フォルダ名を修正すると、事前チェックをします。';
+    else if (pathProblem(archive.input.value.trim()) !== null) reason = 'フォルダ名を修正すると、事前チェックをします。';
     else if (preview === null) reason = '事前チェックが終わると、切り替えられます。';
     else if (!fresh()) reason = '選択が変わったため、事前チェックをやり直しています…';
     else if (!preview.ready) reason = '事前チェックで見つかった問題を解決すると、切り替えられます。';
@@ -743,7 +879,7 @@ function switchPanel(e) {
   function ask(wait = 300) {
     clearTimeout(timer);
     gate();
-    const problem = archivePathProblem(archive.input.value.trim(), taken);
+    const problem = pathProblem(archive.input.value.trim());
     fieldNote(archive.input, archive.note, problem);
     if (problem === null) archive.note.textContent = archiveHint();
     if (problem !== null) {
@@ -782,61 +918,42 @@ function switchPanel(e) {
   archive.input.addEventListener('input', () => ask());
   again.addEventListener('click', () => ask(0));
 
-  // The look drawn again keeps the focus where it was (a choice just made).
-  function drawLook() {
-    const active = document.activeElement;
-    const key = active?.closest?.('.switch-look') ? `${active.name}|${active.value}|${active.dataset.key ?? ''}` : null;
-    look.replaceChildren(...lookParts());
-    if (key !== null) {
-      for (const input of look.querySelectorAll('input, button')) {
-        if (`${input.name}|${input.value}|${input.dataset.key ?? ''}` === key) {
-          input.focus();
-          break;
-        }
-      }
-    }
-  }
+  const drawLook = () => redraw(look, lookParts());
 
   function lookParts() {
     const p = preview;
     const parts = [];
     const from = p.from?.label ?? live.label;
-    parts.push(text('p', '', `「${p.to?.label ?? e.label}」を公開中にし、「${from}」を過去のフォルダ ${p.archive?.path ?? archive.input.value.trim()}/${p.archive?.url ? `（${p.archive.url}）` : ''} に残します。`));
+    if (between) {
+      const folder = p.folder?.name ?? archive.input.value.trim();
+      parts.push(text('p', '', `「${p.to?.label ?? e.label}」をフォルダ ${folder}/${p.folder?.url ? `（${p.folder.url}）` : ''} に公開し、「${from}」は過去のエディションとしてフォルダ ${live.folder}/ に残します。`));
+    } else {
+      parts.push(text('p', '', `「${p.to?.label ?? e.label}」を公開中にし、「${from}」を過去のフォルダ ${p.archive?.path ?? archive.input.value.trim()}/${p.archive?.url ? `（${p.archive.url}）` : ''} に残します。`));
+    }
     // How the two are shown after it (§9.3), when either is not as its state's own.
     if (p.visibilityNotes.length > 0) parts.push(h('div', { class: 'switch-part visibility-notes' }, text('h4', '', '公開範囲'), h('ul', {}, p.visibilityNotes.map((x) => text('li', '', x)))));
     if (p.problems.length > 0) {
-      parts.push(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', 'このままでは切り替えられません。'), h('ul', {}, p.problems.map((x) => text('li', '', problemWords(x))))));
+      parts.push(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', 'このままでは切り替えられません。'), h('ul', {}, p.problems.map((x) => text('li', '', problemWords(x, between ? 'folder-switch' : null))))));
     } else if (p.ready) {
       parts.push(text('p', 'posts-status ok', '切り替えられます。下の「公開の切り替え」で表示名を入力してください。'));
     }
     if (!p.opened) return parts;
 
-    // The files and folders the server did not write.
-    const rows = fileRows(p);
-    const typedRows = extra.filter((x) => !rows.some((r) => r.path === x));
-    const fileList = h('ul', { class: 'switch-list' });
-    for (const r of rows) fileList.append(fileRow(r, false));
-    for (const x of typedRows) fileList.append(fileRow({ path: x, kind: null, exists: true, referenced: null, pages: [], inside: [] }, true));
-    const fileSection = h('section', { class: 'switch-part' },
-      text('h4', '', 'WebGenEngine 以外で置かれたファイルとフォルダ'),
-      text('p', 'posts-hint', 'サイトのトップにある、WebGenEngine 以外で置かれたもの（画像・地図・ページなど）と、現在のページからリンクされているものです。リンクされているものは過去のフォルダへコピーしないと、過去のエディションのページからリンク切れになります。「過去のフォルダへ移動」を選ぶと、過去のフォルダへコピーしてからサイトのトップから外します（切り替えを取り消すと元の場所に戻ります）。'),
-      rows.length === 0 && typedRows.length === 0 ? text('p', 'posts-hint', 'ありません。') : fileList);
-    if (p.rootOtherTruncated) {
-      const typed = field('ほかにコピー・移動するもの（サイト内の場所）', h('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-key': 'typed-path' }), 'ファイルとフォルダが多いため、一部だけを表示しています。ほかは場所を入力して追加します（例: check.html、img/map.png）。');
-      const add = h('button', { type: 'button', text: '追加', 'data-key': 'typed-add' });
-      add.addEventListener('click', () => {
-        const path = rootPathOf(typed.input.value);
-        if (path === null) {
-          fieldNote(typed.input, typed.note, 'サイト内の場所を、英数字と . _ - / で入力してください（例: check.html）。');
-          return;
-        }
-        if (!extra.includes(path) && !rows.some((r) => r.path === path)) extra.push(path);
-        if (!files[path] || files[path] === 'none') files[path] = 'copy';
-        ask(0);
-      });
-      fileSection.append(h('div', { class: 'switch-add' }, typed.el, add));
+    if (between) {
+      // Where the site's top sends, before and after (§14.6), and the server's notes.
+      const name = (t) => (t === null ? null : `「${labelOf(t.id)}」${t.url ? `（${t.url}）` : ''}`);
+      const topNow = name(p.top?.now ?? null);
+      const topAfter = name(p.top?.after ?? null);
+      const topLines = [
+        topNow !== null && `現在の転送先: ${topNow}`,
+        topAfter !== null && `切り替え後の転送先: ${topAfter}`,
+        ...(p.notes ?? []).map((x) => `${x}。`),
+      ].filter(Boolean);
+      if (topLines.length > 0) parts.push(h('section', { class: 'switch-part' }, text('h4', '', 'サイトのトップの転送'), h('ul', { class: 'switch-plain' }, topLines.map((x) => text('li', '', x)))));
+    } else {
+      // The files and folders the server did not write.
+      parts.push(fileSection(p, { key: e.id, files, extra, ask }, PAST_FOLDER));
     }
-    parts.push(fileSection);
 
     // The posts: the live one's go with it; the prepared one's are chosen one by one.
     const choose = postsToChoose(p);
@@ -844,9 +961,11 @@ function switchPanel(e) {
     const left = choose.filter((x) => posts[x.id] !== 'keep' && posts[x.id] !== 'drop').length;
     const postSection = h('section', { class: 'switch-part' },
       text('h4', '', 'ブログの記事'),
-      text('p', 'posts-hint', `現在のサイトの記事 ${p.move.length} 件は、そのまま新しい公開中のサイトへ移ります（記事のアドレスは変わりません）。`));
+      text('p', 'posts-hint', between
+        ? `記事は移しません。「${from}」の記事は、フォルダ ${live.folder}/ のブログにそのまま残ります（各エディションのブログは、それぞれのフォルダにあります）。`
+        : `現在のサイトの記事 ${p.move.length} 件は、そのまま新しい公開中のサイトへ移ります（記事のアドレスは変わりません）。`));
     if (choose.length > 0) {
-      postSection.append(text('p', '', `「${e.label}」で書いた記事です。テスト用の記事がそのまま公開されないよう、1 件ずつ「残す」（公開中のブログに追加）か「削除」かを選んでください。${left > 0 ? `あと ${left} 件です。` : ''}`));
+      postSection.append(text('p', '', `「${e.label}」で書いた記事です。テスト用の記事がそのまま公開されないよう、1 件ずつ「残す」（${between ? `「${e.label}」のブログで公開` : '公開中のブログに追加'}）か「削除」かを選んでください。${left > 0 ? `あと ${left} 件です。` : ''}`));
       postSection.append(h('ul', { class: 'switch-list' }, choose.map((post) => h('li', { class: 'switch-item' },
         h('span', { class: 'switch-path' }, post.title, text('span', 'switch-note', post.published ? '（確認用サイトに公開中）' : '（下書き）')),
         h('span', { class: 'switch-choices', role: 'radiogroup', 'aria-label': `記事「${post.title}」をどうするか` },
@@ -871,32 +990,6 @@ function switchPanel(e) {
     return parts;
   }
 
-  function fileRow(r, typed) {
-    const notes = [];
-    if (r.kind === 'dir') notes.push('（フォルダ）');
-    if (!r.exists) notes.push('（サイトに無いファイル）');
-    if (r.referenced === false) notes.push('どのページからもリンクされていません');
-    if (r.pages.length > 0) notes.push(`リンク元のページ: ${r.pages.join('、')}`);
-    if (r.inside.length > 0) notes.push(`この中でリンクされているもの: ${r.inside.map((x) => x.path).join('、')}`);
-    const li = h('li', { class: 'switch-item', 'data-path': r.path }, h('span', { class: 'switch-path' }, r.path, notes.map((n) => text('span', 'switch-note', n))));
-    if (!r.exists) {
-      li.append(text('span', 'switch-note', 'サイトに無いため、コピーできません。'));
-      return li;
-    }
-    const choices = typed ? [['copy', '過去のフォルダへコピー'], ['retire', '過去のフォルダへ移動']] : [['none', 'コピーしない'], ['copy', '過去のフォルダへコピー'], ['retire', '過去のフォルダへ移動']];
-    const group = h('span', { class: 'switch-choices', role: 'radiogroup', 'aria-label': `${r.path} をどうするか` },
-      choices.map(([v, w]) => h('label', {}, h('input', { type: 'radio', name: `file-${e.id}-${r.path}`, value: v, checked: (files[r.path] ?? 'none') === v, onchange: () => { files[r.path] = v; ask(); } }), ` ${w}`)));
-    if (typed) {
-      group.append(h('button', { type: 'button', text: '一覧から除く', 'data-key': `drop-${r.path}`, onclick: () => {
-        extra.splice(extra.indexOf(r.path), 1);
-        delete files[r.path];
-        ask(0);
-      } }));
-    }
-    li.append(group);
-    return li;
-  }
-
   go.addEventListener('click', sends(async () => {
     if (go.disabled || !fresh()) return;
     const sent = JSON.parse(previewedWith);
@@ -907,7 +1000,9 @@ function switchPanel(e) {
     gate();
     go.textContent = '切り替えています…';
     status(done, '公開を切り替えています。サイトが大きいと数分かかることがあります。この画面を閉じても、処理は最後まで続きます。');
-    const said = (a) => `公開を切り替えました。「${e.label}」が公開中になり、「${fromLabel}」は過去のエディションとしてフォルダ ${a?.path ?? sent.archivePath}/${a?.url ? `（${a.url}）` : ''} に残りました。`;
+    const said = (a) => (between
+      ? `公開を切り替えました。「${e.label}」がフォルダ ${sent.folder}/ で公開中になり、「${fromLabel}」は過去のエディションとしてフォルダ ${live.folder}/ に残っています。`
+      : `公開を切り替えました。「${e.label}」が公開中になり、「${fromLabel}」は過去のエディションとしてフォルダ ${a?.path ?? sent.archivePath}/${a?.url ? `（${a.url}）` : ''} に残りました。`);
     const res = await call(`/editions/${e.id}/switch`, sent);
     const finish = () => {
       running = false;
@@ -967,8 +1062,11 @@ function undoPanel() {
   const l = lastSwitch;
   const from = labelOf(l.from);
   const to = labelOf(l.to);
-  const el = panel('切り替えの取り消し');
-  el.append(text('p', '', `取り消すと、公開中のサイトが「${from}」に戻り、「${to}」は準備中に戻ります。過去のフォルダ ${l.archivePath}/ からは、切り替えで作成したファイルを削除します。`));
+  // Its words by what it was (§14.14): a switch, a move to folders, a switch between folders.
+  const kind = l.kind ?? null;
+  const words = lastSwitchWords(l, labelOf);
+  const el = panel(words.panelTitle);
+  el.append(text('p', '', words.intro));
   const lookLine = line();
   const look = h('div', { class: 'switch-look' });
   const go = h('button', { type: 'button', class: 'danger', text: '取り消す', disabled: true });
@@ -976,12 +1074,8 @@ function undoPanel() {
   el.append(lookLine, look, h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'キャンセル', onclick: () => toggle('undo') }), done));
 
   const draw = (u) => {
-    look.replaceChildren(h('ul', { class: 'switch-plain' },
-      text('li', '', `ブログの記事 ${u.back} 件を「${from}」へ戻します（切り替え後に書いた記事も含みます）。`),
-      u.stay > 0 ? text('li', '', `準備中のエディションから残した記事 ${u.stay} 件は、「${to}」に残ります。`) : null,
-      u.stubs > 0 ? text('li', '', `切り替えで置いた案内ページ ${u.stubs} 件を削除し、それ以前の案内ページを元に戻します。`) : null,
-      u.retired.length > 0 ? text('li', '', `切り替えで過去のフォルダへ移動したもの ${u.retired.length} 件（${u.retired.slice(0, 3).join('、')}${u.retired.length > 3 ? ' ほか' : ''}）を元の場所に戻します。`) : null));
-    if (u.problems.length > 0) look.append(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', 'このままでは取り消せません。'), h('ul', {}, u.problems.map((x) => text('li', '', problemWords(x))))));
+    look.replaceChildren(h('ul', { class: 'switch-plain' }, undoLines(u, kind, from, to).map((x) => text('li', '', x))));
+    if (u.problems.length > 0) look.append(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', 'このままでは取り消せません。'), h('ul', {}, u.problems.map((x) => text('li', '', problemWords(x, kind))))));
     go.disabled = !u.ready;
   };
 
@@ -997,7 +1091,7 @@ function undoPanel() {
     draw(u);
   })();
 
-  const undone = `公開の切り替えを取り消しました。公開中は「${from}」に戻り、「${to}」は準備中に戻りました。`;
+  const undone = words.done;
   go.addEventListener('click', sends(async () => {
     go.disabled = true;
     go.textContent = '取り消しています…';
@@ -1007,7 +1101,7 @@ function undoPanel() {
     if (res.ok === true) {
       open = null;
       await refresh();
-      notify(undone, 'ok', undoDetails(res, l.archivePath));
+      notify(undone, 'ok', undoDetails(res, l.archivePath, kind));
       return;
     }
     if (res.reason === 'not-ready') {
@@ -1019,9 +1113,7 @@ function undoPanel() {
     if (res.reason === 'undo-failed') {
       open = null;
       await refresh();
-      notify(res.recovered === true
-        ? `取り消しに失敗しました。途中までの変更は切り替え後の状態に戻したため、公開中は「${to}」のままです。サーバー管理者に連絡してください。`
-        : '取り消しに失敗し、元の状態に戻しきれていません。すぐにサーバー管理者に連絡してください。', 'error', [typeof res.message === 'string' ? res.message : '', ...(Array.isArray(res.errors) ? res.errors.filter((x) => typeof x === 'string') : [])].filter(Boolean));
+      notify(words.failed(res.recovered === true), 'error', [typeof res.message === 'string' ? res.message : '', ...(Array.isArray(res.errors) ? res.errors.filter((x) => typeof x === 'string') : [])].filter(Boolean));
       return;
     }
     if (res.reason === 'no-answer') {
@@ -1043,7 +1135,268 @@ function undoPanel() {
   return { el, dirty: () => false };
 }
 
+// ------------------------------------------------------------ フォルダに移す (editions.md §14.4, §14.12)
+
+function foldersPanel(e) {
+  const el = panel(`「${e.label}」をフォルダに移す`);
+  el.append(text('p', '', `「${e.label}」のページ・ブログ・画像をサイトのトップからフォルダに移し、サイトのトップ（index.html）には、そのフォルダへ転送するページを置きます。移したあとは、公開を切り替えてもエディションのアドレスは変わらず、サイトのトップの転送先だけが変わります。まず事前チェックで何が起きるかを確認します（事前チェックでは何も変更されません）。`));
+  const taken = foldersTaken(editions, e.id);
+  const folder = field('移すフォルダ名', h('input', { value: e.id, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }));
+  const folderHint = () => {
+    const name = folder.input.value.trim();
+    return e.url ? `移したあと、「${e.label}」は ${e.url.replace(/\/?$/, '/')}${name}/ で見られます。` : `移したあと、「${e.label}」はサイト内の ${name}/ で見られます。`;
+  };
+  folder.note.textContent = folderHint();
+  const again = h('button', { type: 'button', text: '再チェック' });
+  const lookLine = line();
+  const look = h('div', { class: 'switch-look' });
+  el.append(folder.el, h('p', { class: 'edition-tools' }, again), lookLine, look);
+
+  // What was chosen: per path of the root; paths typed by hand.
+  const files = {};
+  const extra = [];
+  let preview = null;
+  let previewedWith = null;
+  let asked = 0;
+  let timer = null;
+  let running = false;
+  const body = () => foldersBody({ folder: folder.input.value, files });
+  const fresh = () => preview !== null && previewedWith === JSON.stringify(body());
+
+  // The last part: the live one's name tag typed (the site's top changes), then the move.
+  const confirm = field(`確認のため、公開中のエディションの表示名「${e.label}」を入力してください`, h('input', { autocomplete: 'off' }));
+  const go = h('button', { type: 'button', class: 'primary', text: 'フォルダに移して転送を開始', disabled: true });
+  const why = text('p', 'posts-hint', '');
+  const done = line();
+  el.append(h('div', { class: 'switch-go' },
+    text('h4', '', 'フォルダへの移動'),
+    text('p', '', 'フォルダに移すと、サイトのトップはすぐにフォルダへの転送に変わります。数分かかることがあります。この操作のあとは、サイトのトップに置く形には戻せません（この操作の直後に「フォルダへの移動を取り消す」で取り消す場合を除きます）。'),
+    confirm.el,
+    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'キャンセル', onclick: () => toggle('folders', e) })),
+    why, done));
+
+  function gate() {
+    let reason = '';
+    if (running) reason = '';
+    else if (folderProblem(folder.input.value.trim(), taken) !== null) reason = 'フォルダ名を修正すると、事前チェックをします。';
+    else if (preview === null) reason = '事前チェックが終わると、フォルダに移せます。';
+    else if (!fresh()) reason = '選択が変わったため、事前チェックをやり直しています…';
+    else if (!preview.ready) reason = '事前チェックで見つかった問題を解決すると、フォルダに移せます。';
+    else if (confirm.input.value.trim() !== e.label) reason = `表示名「${e.label}」を入力すると押せます。`;
+    go.disabled = running || reason !== '';
+    why.textContent = reason;
+  }
+  confirm.input.addEventListener('input', gate);
+
+  // The look, asked again a moment after the choices change (the last one asked wins).
+  function ask(wait = 300) {
+    clearTimeout(timer);
+    gate();
+    const problem = folderProblem(folder.input.value.trim(), taken);
+    fieldNote(folder.input, folder.note, problem);
+    if (problem === null) folder.note.textContent = folderHint();
+    if (problem !== null) {
+      asked++;
+      preview = null;
+      look.classList.remove('loading');
+      look.replaceChildren();
+      status(lookLine, '');
+      gate();
+      return;
+    }
+    timer = setTimeout(async () => {
+      const n = ++asked;
+      const sent = body();
+      look.classList.add('loading');
+      status(lookLine, '事前チェックしています…');
+      const res = await call('/editions/folders', sent);
+      if (n !== asked) return;
+      look.classList.remove('loading');
+      const p = res.ok === true ? readFoldersLook(res) : null;
+      if (p === null) {
+        preview = null;
+        look.replaceChildren();
+        status(lookLine, res.reason === 'no-answer' ? '事前チェックの応答がありませんでした。「再チェック」を押してください。' : relayRefusal(res, '事前チェックができませんでした。'), 'error');
+        gate();
+        return;
+      }
+      preview = p;
+      previewedWith = JSON.stringify(sent);
+      status(lookLine, '');
+      drawLook();
+      gate();
+    }, wait);
+  }
+  folder.input.addEventListener('input', () => ask());
+  again.addEventListener('click', () => ask(0));
+
+  const drawLook = () => redraw(look, lookParts());
+
+  function lookParts() {
+    const p = preview;
+    const parts = [];
+    const name = p.folder?.name ?? folder.input.value.trim();
+    parts.push(text('p', '', `「${e.label}」をフォルダ ${name}/${p.folder?.url ? `（${p.folder.url}）` : ''} に移し、サイトのトップ${p.top?.url ? `（${p.top.url}）` : ''}から ${name}/ へ転送します。`));
+    if (p.problems.length > 0) {
+      parts.push(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', 'このままではフォルダに移せません。'), h('ul', {}, p.problems.map((x) => text('li', '', problemWords(x))))));
+    } else if (p.ready) {
+      parts.push(text('p', 'posts-status ok', 'フォルダに移せます。下の「フォルダへの移動」で表示名を入力してください。'));
+    }
+    if (!p.opened) return parts;
+    if (p.notes.length > 0) {
+      parts.push(h('section', { class: 'switch-part' }, text('h4', '', '移したあとに必要なこと'), h('ul', { class: 'switch-plain' }, p.notes.map((x) => text('li', '', `${x}。`)))));
+    }
+    if (p.stubs.count > 0) {
+      parts.push(h('section', { class: 'switch-part' },
+        text('h4', '', `案内ページ ${p.stubs.count} 件`),
+        text('p', 'posts-hint', `サイトのトップにあったページの場所には、${name}/ の同じページへの案内ページを置きます。外部のリンクや検索結果から来た人が、行き止まりにならないようにするためです。これらのアドレスは、以後の切り替えでも ${name}/ のページへ案内します（変わりません）。`),
+        p.stubs.sample.length > 0 ? h('details', {}, h('summary', { text: '置く場所の例を表示' }), h('ul', { class: 'switch-plain' }, p.stubs.sample.map((s) => text('li', '', `${s.path} → ${s.to}`)))) : null));
+    }
+    parts.push(fileSection(p, { key: `folders-${e.id}`, files, extra, ask }, OWN_FOLDER));
+    return parts;
+  }
+
+  go.addEventListener('click', sends(async () => {
+    if (go.disabled || !fresh()) return;
+    // As it was looked at, without dryRun, with the name tag typed.
+    const looked = previewedWith;
+    const sent = JSON.parse(looked);
+    delete sent.dryRun;
+    sent.confirm = confirm.input.value.trim();
+    running = true;
+    gate();
+    go.textContent = '移しています…';
+    status(done, 'フォルダに移しています。サイトが大きいと数分かかることがあります。この画面を閉じても、処理は最後まで続きます。');
+    const res = await call('/editions/folders', sent);
+    const finish = () => {
+      running = false;
+      go.textContent = 'フォルダに移して転送を開始';
+      gate();
+    };
+    if (res.ok === true) {
+      open = null;
+      await refresh();
+      const said = foldersDone(res, e.label);
+      notify(said.words, 'ok', said.details);
+      return;
+    }
+    if (res.reason === 'not-ready') {
+      finish();
+      // The answer is the look as it is now: shown, and the move waits for it.
+      preview = readFoldersLook(res);
+      previewedWith = looked;
+      if (preview !== null) drawLook();
+      gate();
+      status(done, 'フォルダに移す準備ができていません。事前チェックで見つかった問題を解決してください。', 'error');
+      return;
+    }
+    if (res.reason === 'folders-failed') {
+      open = null;
+      await refresh();
+      notify(res.recovered === true
+        ? `フォルダへの移動に失敗しました。途中までの変更は元に戻したため、「${e.label}」はサイトのトップにあるままです。サーバー管理者に連絡してください。`
+        : 'フォルダへの移動に失敗し、元の状態に戻しきれていません。すぐにサーバー管理者に連絡してください。', 'error', [typeof res.message === 'string' ? res.message : '', ...(Array.isArray(res.errors) ? res.errors.filter((x) => typeof x === 'string') : [])].filter(Boolean));
+      return;
+    }
+    if (res.reason === 'no-answer') {
+      status(done, 'サーバーから応答がありませんでした。フォルダに移せたかどうかを一覧で確認しています…（数分かかることがあります）');
+      const outcome = await settle((list) => foldersOutcome(list, sent.folder), () => status(done, 'フォルダに移しています。終わるまで待っています。この画面を閉じても、処理は最後まで続きます…'));
+      if (outcome === 'done') {
+        open = null;
+        el.remove();
+        renderList();
+        notify(`${foldersDone({ folder: { name: sent.folder } }, e.label).words}（応答はありませんでしたが、一覧を再読み込みして確認しました）`);
+        return;
+      }
+      finish();
+      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、フォルダには移っていませんでした。「再チェック」を押してから、もう一度試してください。' : 'サーバーから応答がなく、フォルダに移せたかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
+      return;
+    }
+    finish();
+    status(done, res.reason === 'confirm-needed'
+      ? `確認のために入力した表示名が違います。公開中のエディションの表示名「${e.label}」をそのまま入力してください（何も変更していません）。`
+      : relayRefusal(res, 'フォルダに移せませんでした。もう一度試してください。'), 'error');
+  }));
+
+  ask(0);
+  return { el, dirty: () => Object.values(files).some((v) => v !== 'none') || confirm.input.value.trim() !== '' };
+}
+
+// ------------------------------------------------------------ トップの転送先 (editions.md §14.6, §14.12)
+
+function topPanel() {
+  const top = view.top;
+  const el = panel('サイトのトップの転送先');
+  el.append(text('p', '', 'サイトのトップ（index.html）が転送する先のエディションを選びます。選べるのは、フォルダにあり、公開範囲が非公開でないエディションです（過去のエディションも選べます）。公開を切り替えると、転送先は新しく公開したエディションに変わります。'));
+  const name = newId('t');
+  const choices = h('fieldset', { class: 'form-field form-choices' }, h('legend', { text: '転送先' }));
+  const targets = topTargets(editions);
+  for (const t of targets) {
+    choices.append(h('label', {},
+      h('input', { type: 'radio', name, value: t.id, checked: t.id === top?.id }),
+      ` ${t.label}（${STATE_WORDS[t.state]}・${t.folder}/）${t.id === top?.id ? '（現在）' : ''} `,
+      text('span', 'choice-note', t.url ?? `サイト内の ${t.folder}/`)));
+  }
+  if (targets.length === 0) choices.append(text('p', 'posts-hint', '選べるエディションがありません。'));
+  const chosen = () => choices.querySelector('input:checked')?.value ?? null;
+  // The same one again puts it back where it is not as it was put (taken away, or stopped).
+  const same = (id) => id === top?.id && top.kind === 'redirect' && top.state === 'ok';
+  const go = h('button', { type: 'submit', class: 'primary', text: '転送先を変更', disabled: true });
+  const why = text('p', 'posts-hint', '');
+  const done = line();
+  const f = h('form', { class: 'edition-form', novalidate: '' }, choices,
+    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'キャンセル', onclick: () => toggle('top') }), done), why);
+  function gate() {
+    const id = chosen();
+    const reason = id === null ? '転送先を選ぶと押せます。' : same(id) ? '現在の転送先と同じです。別のエディションを選んでください。' : '';
+    go.disabled = reason !== '' || switching;
+    why.textContent = switching ? '公開の切り替えなどの処理中です。終わるまでお待ちください。' : reason;
+  }
+  choices.addEventListener('change', () => {
+    status(done, '');
+    gate();
+  });
+  gate();
+  f.addEventListener('submit', sends(async (event) => {
+    event.preventDefault();
+    const id = chosen();
+    if (id === null || same(id)) return;
+    const label = labelOf(id);
+    go.disabled = true;
+    go.textContent = '変更しています…';
+    status(done, '変更しています…');
+    const res = await call('/editions/top', { id });
+    go.textContent = '転送先を変更';
+    if (res.ok === true) {
+      open = null;
+      await refresh();
+      notify(res.changed === false ? `サイトのトップの転送先は「${label}」のままです（何も変更していません）。` : `サイトのトップの転送先を「${label}」に変更しました。`);
+      return;
+    }
+    if (res.reason === 'no-answer') {
+      status(done, 'サーバーから応答がありませんでした。変更できたかどうかを一覧で確認しています…');
+      const outcome = await settle(async (list) => topOutcome(list, id), () => status(done, '公開の切り替えなどの処理中です。終わるのを待っています…'));
+      if (outcome === 'done') {
+        open = null;
+        renderTop();
+        notify(`サイトのトップの転送先を「${label}」に変更しました（応答はありませんでしたが、一覧を再読み込みして確認しました）。`);
+        return;
+      }
+      gate();
+      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、転送先は変更されていませんでした。もう一度押してください。' : 'サーバーから応答がなく、変更できたかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
+      return;
+    }
+    gate();
+    status(done, res.reason === 'storage'
+      ? (res.restored === false ? 'サイトのトップを書き換えられず、元に戻しきれませんでした。すぐにサーバー管理者に連絡してください。' : 'サイトのトップを書き換えられなかったため、元に戻しました（何も変わっていません）。もう一度押すか、サーバー管理者に連絡してください。')
+      : relayRefusal(res, '転送先を変更できませんでした。もう一度試してください。'), 'error');
+  }));
+  el.append(f);
+  return { el, dirty: () => chosen() !== null && chosen() !== top?.id, first: choices.querySelector('input:checked') ?? choices.querySelector('input') };
+}
+
 $('undo-open').addEventListener('click', () => toggle('undo'));
+$('top-open').addEventListener('click', () => toggle('top'));
 $('reload').addEventListener('click', () => refresh());
 
 // ------------------------------------------------------------ the form

@@ -424,8 +424,9 @@ $openEdition = static function (array $row) use ($editions, $env, $envNames, $op
         [$reserved, $moved, $past] = [$outer === null ? $editions->archiveFirsts() : [], $row['state'] === 'live' && !Editions::isPrivate($row) ? $movedPages : null, null];
     }
     try {
-        // Its pages say noindex as it is shown (§5.1).
-        return $open($dataDir, $editions->siteDirOf($row), $editions->siteUrlOf($row), $get, $nameOf, $first ? $db : $openDatabase($dataDir), Editions::said($row) + (Editions::visibilityOf($row) === Editions::DEFAULT_VISIBILITY[$row['state']] ? [] : ['visibility' => Editions::visibilityOf($row)]), Editions::noindexOf($row), $outer, $reserved, $moved, $past);
+        // Its pages say noindex as it is shown (§5.1). Ping says its folder where it is kept in one
+        // (§14.14: the editor's line says a past one there may be edited).
+        return $open($dataDir, $editions->siteDirOf($row), $editions->siteUrlOf($row), $get, $nameOf, $first ? $db : $openDatabase($dataDir), Editions::said($row) + (Editions::visibilityOf($row) === Editions::DEFAULT_VISIBILITY[$row['state']] ? [] : ['visibility' => Editions::visibilityOf($row)]) + ($folder !== null ? ['folder' => $folder] : []), Editions::noindexOf($row), $outer, $reserved, $moved, $past);
     } catch (\Throwable $e) {
         return $e->getMessage();
     }

@@ -6,7 +6,7 @@
 
 import { field, fieldNote, h, status, text } from './admin-dom.mjs';
 import { call, editionNote, holdWhile, settle, thisEdition } from './edition-page.mjs';
-import { manageRefusal } from './editions-core.mjs';
+import { editable, manageRefusal } from './editions-core.mjs';
 import { mountPalette } from './theme-palette.mjs';
 import {
   colorForPicker, colorFromPicker, historyLabel, historySwatches, markedOptional, otherProblem, readHistory, readTheme, restoredWords, restoreQuestion, restoreRefusal, sameJson,
@@ -130,7 +130,7 @@ function sync() {
 }
 
 function render() {
-  const readOnly = edition.state === 'past';
+  const readOnly = !editable(edition);
   base = plain(loaded.theme ?? loaded.defaults);
   draft = plain(base);
   inputs = {};
@@ -261,7 +261,7 @@ function drawVersions() {
     return;
   }
   $('history').hidden = false;
-  const readOnly = edition.state === 'past';
+  const readOnly = !editable(edition);
   $('history-hint').textContent = history.versions.length === 0
     ? '保存すると、それまでの色・スタイルがここに残ります。'
     : `保存するたびに、それまでの色・スタイルが新しい順に${history.kept === null ? '' : ` ${history.kept} 件まで`}残ります。復元しても今の色・スタイルは残るので、元に戻せます。`;

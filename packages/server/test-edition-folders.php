@@ -482,6 +482,7 @@ check($status === 409 && ($body['reason'] ?? null) === 'path-reserved', 'nor a p
 check($status === 200, 'a name of its own is its own');
 [$status, $ping] = $get('/e/2025/api/ping');
 check($status === 200 && ($ping['siteUrl'] ?? null) === 'https://fest.example/2025/' && ($ping['edition']['state'] ?? null) === 'past', 'a past one in its folder is seen there');
+check(($ping['edition']['folder'] ?? null) === '2025', 'ping names its folder (the editor says it may be edited): ' . json_encode($ping['edition'] ?? null, JSON_UNESCAPED_UNICODE));
 
 // ------------------------------------------------- a past one in its folder: its settings, theme and types
 

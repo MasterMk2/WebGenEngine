@@ -13,7 +13,7 @@
 import { field, fieldNote, h, newId, status, text } from './admin-dom.mjs';
 import { call, callEdition, editionNote, holdWhile, settle, thisEdition } from './edition-page.mjs';
 import { MAX_SIDE } from './media-core.mjs';
-import { manageRefusal } from './editions-core.mjs';
+import { editable, manageRefusal } from './editions-core.mjs';
 import {
   addField, addType, addValue, affectedWords, CARD_PLACES, changed, fieldNameTyped, fieldsFor, fieldWords, formOf, KIND_WORDS, KINDS, LIMITS, moveField, moveType, moveValue, otherLangs,
   pageAddress, pageChoices, pagePathOf, placeOf, PLACES, pluginTargets, pointing, readAffected, readTypes, refusalWords, removeField, removeType, removeValue, sameDecl, setCard, setField,
@@ -807,7 +807,7 @@ async function read() {
 async function start() {
   edition = await thisEdition($('status'), 'データの種類');
   if (edition === null) return;
-  readOnly = edition.state === 'past';
+  readOnly = !editable(edition);
   $('title').textContent = `「${edition.label}」のデータの種類`;
   // The site's languages (the words in another one are asked only then) and its pages: neither stops the form.
   const [ping, list] = await Promise.all([callEdition(edition.id, '/ping'), callEdition(edition.id, '/pages')]);
