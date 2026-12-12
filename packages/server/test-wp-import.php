@@ -2621,6 +2621,34 @@ check(($fields25($db25b, 'data-product-to-other')['guide_page'] ?? null) === 'ht
 check(($fields25($db25b, 'data-product-to-www')['guide_page'] ?? null) === '/product/', 'the old site\'s host with "www.", a port, no last "/": the same list: ' . json_encode($fields25($db25b, 'data-product-to-www'), JSON_UNESCAPED_UNICODE));
 $post25b = $sourceOf($db25b, itemOf($r25b, 63)['id'] ?? null);
 check(str_contains($post25b, '<Cell>/product/</Cell>') && !str_contains($post25b, 'old.example.com/product'), 'a post\'s table, made before the things: the list\'s address too: ' . $post25b);
+// The list's page moved in the editor after the first import, and another page put at its old place
+// (#214's review, low 1): a second import's page link to the old list goes where the list is now.
+$listId25b = '';
+foreach ($r25b['acf']['types'] ?? [] as $t) {
+    if (($t['cpt'] ?? null) === 'product') {
+        $listId25b = (string) ($t['archive']['id'] ?? '');
+    }
+}
+[$sMoved25b] = $api25b->handle('POST', '/api/pages/' . $listId25b . '/meta', json_encode(['title' => '商品', 'path' => 'items/index.html']), $json);
+[$sOther25b] = $api25b->handle('POST', '/api/pages/campaign/load', json_encode(['initialSource' => "<Text>キャンペーン</Text>\n", 'meta' => ['title' => 'キャンペーン', 'path' => 'product/index.html']]), $json);
+$xmlMoved25b = $export25([$wp(41, 'product', '', ['title' => '移した一覧へ', 'name' => 'to-moved', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://old.example.com/product/')])]);
+[$s, $moved25b] = $imp25b->handle('POST', '/api/import', $send25($xmlMoved25b, false, $acfL25b), 'chief');
+check($listId25b !== '' && $sMoved25b === 200 && $sOther25b === 200 && $s === 200 && ($fields25($db25b, 'data-product-to-moved')['guide_page'] ?? null) === '/items/', 'the list moved after the first import, another page at its old place: a second import\'s page link to the old list goes where the list is now (/items/), not to that page: ' . json_encode([$listId25b, $sMoved25b, $sOther25b, $s, $fields25($db25b, 'data-product-to-moved'), $entryOf25($moved25b['report'] ?? null, 41)], JSON_UNESCAPED_UNICODE));
+// An old site in a folder (#214's review, info 2): an address of the same host outside the folder is not
+// one of its lists (WordPress did not make it): kept, and said as an old address.
+[$dbBase25b, , $impBase25b] = $acfSite25('acf-base', $shared25['declaration']);
+$xmlBase25b = str_replace(
+    ['<wp:base_site_url>https://old.example.com</wp:base_site_url>', '<wp:base_blog_url>https://old.example.com</wp:base_blog_url>'],
+    ['<wp:base_site_url>https://old.example.com/wp</wp:base_site_url>', '<wp:base_blog_url>https://old.example.com/wp</wp:base_blog_url>'],
+    $export25([
+        $wp(42, 'product', '', ['title' => '中の一覧へ', 'name' => 'in-base', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://old.example.com/wp/product/')]),
+        $wp(43, 'product', '', ['title' => '外の一覧へ', 'name' => 'out-of-base', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://old.example.com/product/')]),
+    ]),
+);
+[$s, $based25b] = $impBase25b->handle('POST', '/api/import', $send25($xmlBase25b, false, $acfL25b), 'chief');
+check($s === 200 && ($fields25($dbBase25b, 'data-product-in-base')['guide_page'] ?? null) === '/product/', 'an old site in /wp: its list\'s address (/wp/product/) goes to the list made: ' . json_encode([$s, $based25b['reason'] ?? null, $fields25($dbBase25b, 'data-product-in-base')], JSON_UNESCAPED_UNICODE));
+check(($fields25($dbBase25b, 'data-product-out-of-base')['guide_page'] ?? null) === 'https://old.example.com/product/' && $codes25($entryOf25($based25b['report'] ?? null, 43)) === ['guide_page:old-address'], 'and the same host\'s /product/ outside /wp: not its list; kept and said: ' . json_encode([$fields25($dbBase25b, 'data-product-out-of-base'), $entryOf25($based25b['report'] ?? null, 43)], JSON_UNESCAPED_UNICODE));
+[$dbBase25b, $impBase25b] = [null, null];
 // Without the table of addresses, as before: the post of the other file is "missing".
 [$dbN25b, , $impN25b] = $acfSite25('acf-nolinks', $shared25['declaration']);
 [$s, $noLinks25b] = $impN25b->handle('POST', '/api/import', $send25($xml25b, false, $acfL25b), 'chief');

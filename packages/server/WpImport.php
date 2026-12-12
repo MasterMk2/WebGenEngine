@@ -2613,7 +2613,7 @@ final class WpImport
     }
 
     /** Where a page is, written from the site's root (Site::relink makes it relative when published). */
-    private static function pageHref(string $path): string
+    public static function pageHref(string $path): string
     {
         if ($path === 'index.html') {
             return '/';

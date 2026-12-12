@@ -1059,7 +1059,8 @@ final class ImportData
 
     /**
      * The lists' pages that will be at their old addresses, as things() decides them below (the ids and
-     * paths the posts and pages take, $ids and $paths, known before any value is made): a value's
+     * paths the posts and pages take, $ids and $paths, known before any value is made), and those an
+     * import made before, where they are now (moved or not; $paths has them by path): a value's
      * address of one of them goes there, in the posts' and pages' tables and in the things alike
      * (classic-theme-import.md §3.12, 4). Called once, before table() and things(). A list left for the
      * file's size (too-big-file) is not foreseen: its address is still given.
@@ -1076,9 +1077,17 @@ final class ImportData
                 continue;
             }
             $was = $this->known[self::LIST_SOURCE . $this->base . ':' . $t['spec']['cpt']] ?? null;
+            $old = rtrim($archive['path'], '/') . '/';
+            if ($was !== null && isset($ids[$was])) {
+                // The list made before, where it is now: the editor may have moved it, and put another
+                // page at the old list's place (#214's review, low 1).
+                $now = array_search($was, $paths, true);
+                $lists[$old] = WpImport::pageHref(is_string($now) ? $now : Site::defaultPath($was));
+                continue;
+            }
             $path = self::listPath($archive['path']);
-            if ($path !== null && (($was !== null && isset($ids[$was])) || (!isset($paths[$path]) && !Data::reserved(WpImport::pageIdFor($path, $ids))))) {
-                $lists[rtrim($archive['path'], '/') . '/'] = '/' . substr($path, 0, -strlen('index.html'));
+            if ($path !== null && !isset($paths[$path]) && !Data::reserved(WpImport::pageIdFor($path, $ids))) {
+                $lists[$old] = '/' . substr($path, 0, -strlen('index.html'));
             }
         }
         $this->addresses = $this->addressesWith($lists);
@@ -1491,11 +1500,13 @@ final class ImportData
                 return null;
             }
             $path = (string) parse_url($url, PHP_URL_PATH);
-            if ($basePath !== '' && str_starts_with($path, $basePath . '/')) {
+            // An old site in a folder: only an address in it can be one of its lists (#214's review, info 2).
+            $inside = $basePath === '' || $path === $basePath || str_starts_with($path, $basePath . '/');
+            if ($basePath !== '' && $inside) {
                 $path = substr($path, strlen($basePath));
             }
             $path = rtrim($path, '/') . '/';
-            if (isset($lists[$path])) {
+            if ($inside && isset($lists[$path])) {
                 return $lists[$path];
             }
             $to = $linkTo === null ? null : $linkTo($url);
