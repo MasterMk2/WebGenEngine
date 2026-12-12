@@ -537,14 +537,27 @@ const overPage = (n) => ['absolute', 'fixed'].includes(st(n, 'position'));
 
 function bandsOf(page) {
   let n = page.root;
+  const marked = (names, k) => names.some((m) => rangesOf(page, m).some((r) => within(r.parent, k)));
+  // A row of the theme's own: a header, a footer, the content or a sidebar (a landmark, a name or a mark in it).
+  const themeRow = (k) => LANDMARK.header(k) || LANDMARK.footer(k) || LANDMARK.content(k) || LANDMARK.sidebar(k)
+    || ['header', 'footer', 'content', 'sidebar'].some((a) => named(k, a))
+    || find(k, (x) => LANDMARK.header(x) || LANDMARK.footer(x) || named(x, 'header') || named(x, 'footer')) !== null
+    || marked(['menu', 'logo', 'content'], k);
+  // The theme's wrapper holds its header (a landmark, a name, a menu or the logo's mark).
+  const holdsHeader = (k) => find(k, (x) => LANDMARK.header(x) || named(x, 'header')) !== null || marked(['menu', 'logo'], k);
   // Boxes beside the theme's wrapper (a plugin's banner placed over the page, a line after it): the
-  // wrapper is gone into all the same, and they are bands of their own among its (§3.12, 1).
+  // wrapper that holds the header is gone into all the same, and they are bands of their own among its
+  // (§3.12, 1). Never past a row of the theme's own: the content row of a long page, 9 in 10 of its
+  // height, is not gone into beside the theme's header and footer.
   const beside = [];
   for (let depth = 0; depth < 64; depth++) {
     const flow = n.kids.filter((k) => !offscreen(k));
     const wrapper = (k) => k.kids.length > 0 && k.rect.h >= n.rect.h * 0.9 && !named(k, 'header') && !LANDMARK.header(k);
     const into = flow.filter(wrapper);
-    if (into.length === 1 && flow.every((k) => k === into[0] || overPage(k) || k.rect.h <= n.rect.h * 0.1)) {
+    const alone = flow.length === 1 && into.length === 1;
+    const besideIt = !alone && into.length === 1 && holdsHeader(into[0])
+      && flow.every((k) => k === into[0] || ((overPage(k) || k.rect.h <= n.rect.h * 0.1) && !themeRow(k)));
+    if (alone || besideIt) {
       beside.push(...flow.filter((k) => k !== into[0]));
       n = into[0];
       continue;

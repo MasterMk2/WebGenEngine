@@ -269,6 +269,52 @@ test('boxes beside the theme\'s wrapper in the body: the same header, the wrappe
   assert.deepEqual(uncovered(beside, r), []);
 });
 
+// A long page: the theme's content row 9 in 10 of the wrapper's height, its header and footer each
+// under 1 in 10. They are the theme's own rows, not boxes beside it: the wrapper is not gone through
+// to the content row (the review of the fix of §3.12's 1). The content row and its columns grown, what is
+// after it moved down.
+const tall = (data, by = 3000) => {
+  const out = plain(data);
+  for (const box of Object.values(out.pages)) {
+    const path = [box.body];
+    while (path.at(-1).kids.length === 1 && path.at(-1).kids[0].kids.length > 0) path.push(path.at(-1).kids[0]);
+    const wrap = path.at(-1);
+    if (wrap.kids.length < 2) continue;
+    const mid = [...wrap.kids].sort((a, b) => b.rect.h - a.rect.h)[0];
+    const end = mid.rect.y + mid.rect.h;
+    const grow = (n, bottom) => {
+      n.rect.h += by;
+      for (const k of n.kids ?? []) if (Math.abs(k.rect.y + k.rect.h - bottom) < 60) grow(k, k.rect.y + k.rect.h);
+    };
+    const down = (n) => {
+      n.rect.y += by;
+      (n.kids ?? []).forEach(down);
+    };
+    grow(mid, end);
+    for (const k of wrap.kids) if (k !== mid && k.rect.y >= end - 1) down(k);
+    for (const n of path) n.rect.h += by;
+  }
+  return out;
+};
+for (const name of ['footer-widgets', 'no-sidebar']) {
+  test(`a long page (${name}): the theme's header, footer and layouts as on a short one`, () => {
+    const data = load(cases.find((c) => c.dir.endsWith(`/${name}`)));
+    const base = inferClassicTheme(data, opts);
+    const r = inferClassicTheme(tall(data), opts);
+    assert.equal(r.header?.source, base.header?.source);
+    assert.equal(r.footer?.source, base.footer?.source);
+    for (const k of Object.keys(base.layouts)) assert.equal(r.layouts[k]?.source ?? null, base.layouts[k]?.source ?? null, k);
+  });
+}
+test('a long page with boxes beside the theme\'s wrapper: the same header and layouts as without them', () => {
+  const long = tall(load(P0));
+  const base = inferClassicTheme(long, opts);
+  const r = inferClassicTheme(besideWrapper(long), opts);
+  assert.equal(r.header?.source, base.header?.source);
+  for (const k of Object.keys(base.layouts)) assert.equal(r.layouts[k]?.source ?? null, base.layouts[k]?.source ?? null, k);
+  assert.deepEqual(r.report.filter((l) => l.code === 'overlay').map((l) => l.title), ['「お知らせの帯」']);
+});
+
 // The top page's title outside its text (a theme's entry-title over a static front page): in WGE the
 // top page's own text holds it, as its first heading 1 (the import from WordPress's front page), so the
 // top page's layout must not write it again (classic-theme-import.md §3.12, 2).
