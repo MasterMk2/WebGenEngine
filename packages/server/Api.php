@@ -2099,6 +2099,12 @@ final class Api
             }
         }
         $data['breadcrumb'] = [['name' => $this->blog->title(), 'url' => rtrim($blogUrl, '/') . '/']];
+        // The post's author and publisher, the site (rendering.md §5.1.3.1): by the name its <title> is
+        // given (a blog alone's; a site's in Japanese, a post being written in it), its top the address.
+        $name = $this->titleName('ja');
+        if ($name !== '' && $this->siteUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $this->siteUrl) === 1) {
+            $data['publisher'] = ['name' => $name, 'url' => rtrim($this->siteUrl, '/') . '/'];
+        }
         return ['structuredData' => $data];
     }
 
