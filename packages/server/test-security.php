@@ -927,7 +927,7 @@ check($code === 0 && $out === '' && $err === '' && ($report['integrity'] ?? null
 // Whether it was handed over (told) is the host's (sendmail here or not): the state only.
 $turns = $kdb->query('SELECT topic, bad FROM security_notices ORDER BY topic')->fetchAll(PDO::FETCH_NUM);
 $tried = $kdb->query("SELECT user, error FROM mail_notices WHERE kind = 'security'")->fetchAll(PDO::FETCH_NUM);
-check(array_map(static fn (array $r): string => implode(':', $r), $turns) === ['cron:0', 'files:1'] && array_column($tried, 0) === ['boss'] && array_keys($report['securityNotices'] ?? []) === ['files'], 'cron\'s run told the admin of the file found (cron itself running: kept as good), and its record says so: ' . json_encode([$turns, $tried, $report['securityNotices'] ?? null]));
+check(array_map(static fn (array $r): string => implode(':', $r), $turns) === ['checks:0', 'cron:0', 'files:1'] && array_column($tried, 0) === ['boss'] && array_keys($report['securityNotices'] ?? []) === ['files'], 'cron\'s run told the admin of the file found (cron itself running, and the check completed: kept as good, §13.1), and its record says so: ' . json_encode([$turns, $tried, $report['securityNotices'] ?? null]));
 // The record of the turns broken: cron's output stays empty, its exit 0, what stopped it in its record.
 $kdb->exec('ALTER TABLE security_notices RENAME TO security_notices_kept');
 $kdb->exec('CREATE VIEW security_notices AS SELECT 1 AS topic');
@@ -936,6 +936,41 @@ $report = json_decode((string) $kdb->query('SELECT report FROM cron_runs ORDER B
 check($code === 0 && $out === '' && $err === '' && is_string($report['securityNotices']['error'] ?? null) && !isset($report['errors']), "the turns' record broken: nothing printed, exit 0, what stopped it in the record ({$code} {$out}{$err}): " . json_encode($report['securityNotices'] ?? null));
 $kdb->exec('DROP VIEW security_notices');
 $kdb->exec('ALTER TABLE security_notices_kept RENAME TO security_notices');
+// §13.1: the last check three days old, and the day's check does not end (a listed file made huge:
+// sparse, 16 GB); the run killed on its way, as a host would: its try is left marked. The next run
+// does not check again within the hour, and so goes on to its end and tells the admin (the e-mail,
+// Security::tell, comes after the check).
+$bigFile = "{$kitHome}/packages/editor/security-core.mjs";
+$bigKept = (string) file_get_contents($bigFile);
+$big = fopen($bigFile, 'c');
+ftruncate($big, 16_000_000_000);
+fclose($big);
+$kState = json_decode((string) file_get_contents("{$kitData}/integrity.json"), true);
+$kState['at'] = (int) floor(microtime(true) * 1000) - 3 * 86_400_000;
+file_put_contents("{$kitData}/integrity.json", json_encode($kState, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+$killed = proc_open([PHP_BINARY, "{$kitPublic}/index.php", '--cron'], [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, '/', ['PATH' => (string) getenv('PATH')]);
+fclose($pipes[0]);
+// Killed once the check has begun (its try marked), whatever this machine's speed.
+for ($i = 0; $i < 600 && !is_file("{$kitData}/" . Integrity::TRIES_FILE); $i++) {
+    usleep(50_000);
+}
+usleep(300_000);
+proc_terminate($killed, 9);
+proc_close($killed);
+$kTries = json_decode((string) @file_get_contents("{$kitData}/" . Integrity::TRIES_FILE), true);
+$row = $kdb->query('SELECT finished_at FROM cron_runs ORDER BY rowid DESC LIMIT 1')->fetch(PDO::FETCH_NUM);
+$kAt = json_decode((string) file_get_contents("{$kitData}/integrity.json"), true)['at'] ?? null;
+check(is_int($kTries['since'] ?? null) && ($kTries['last'] ?? null) === $kTries['since'] && $row[0] === null && $kAt === $kState['at'], 'cron killed during the check: its try marked, the run unfinished, the last result as it was: ' . json_encode([$kTries, $row, $kAt]));
+$began = microtime(true);
+[$code, $out, $err] = $run(["{$kitPublic}/index.php", '--cron']);
+$row = $kdb->query('SELECT finished_at, report FROM cron_runs ORDER BY rowid DESC LIMIT 1')->fetch(PDO::FETCH_NUM);
+$report = json_decode((string) $row[1], true);
+$kAfter = json_decode((string) @file_get_contents("{$kitData}/" . Integrity::TRIES_FILE), true);
+$turns = $kdb->query("SELECT bad FROM security_notices WHERE topic = 'checks'")->fetchColumn();
+check($code === 0 && $out === '' && $err === '' && $row[0] !== null && !isset($report['integrity']) && $kAfter === $kTries && microtime(true) - $began < 60, 'the next run: no check within the hour, so it ends: ' . json_encode([$code, $out, $err, $report]));
+check((int) $turns === 1 && array_key_exists('checks', $report['securityNotices'] ?? []), 'and tells the admin the checks have not completed (cron running, the last check three days old): ' . json_encode([$turns, $report['securityNotices'] ?? null]));
+file_put_contents($bigFile, $bigKept);
+unlink("{$kitData}/" . Integrity::TRIES_FILE);
 // The entry by the environment (php -S): no WebGenEngine folder, no list, nothing of it in the record nor the data folder.
 $envData = "{$tmp}/env-data";
 [$code, $out, $err] = $run(["{$packages}/server/standalone-entry.php", '--cron'], ['WGE_DATA' => $envData]);
@@ -1065,6 +1100,12 @@ if ($do === 'lines') {
 } elseif ($do === 'check') {
     $c = $in->check('child');
     echo json_encode(array_map(static fn (array $f): string => $f['scope'] . ':' . $f['path'] . ':' . $f['kind'] . (isset($f['what']) ? ':' . $f['what'] : ''), $c['findings'] ?? []), $flags), "\n";
+} elseif ($do === 'stopped') {
+    // part 15: a check ended on its way with nothing after it run, as a time-out or a kill ends it.
+    $in = new Integrity($home, $public === '-' ? null : $public, $data, $site === '-' ? null : $site, signed: static function (): never {
+        exit(9);
+    });
+    $in->check('child');
 } elseif (str_starts_with($do, 'quarantine=')) {
     $path = substr($do, 11);
     foreach ($in->check('child')['findings'] as $f) {
@@ -2185,7 +2226,7 @@ check($mSecurity->alarms() === [], 'nothing known yet (cron never ran, no check 
 $mApi = new Api($mDb, $mSite, $format, $renderer, $now, hosts: ['cms.example.com']);
 $mCron->run($mApi);
 $mFiles->check('cron');
-check($mSecurity->alarms() === ['cron' => ['bad' => false, 'state' => 'ok', 'lastRun' => $clock, 'stopped' => 0], 'files' => ['bad' => false, 'total' => 0]], 'cron ran, the files checked clean: both good: ' . json_encode($mSecurity->alarms()));
+check($mSecurity->alarms() === ['cron' => ['bad' => false, 'state' => 'ok', 'lastRun' => $clock, 'stopped' => 0], 'files' => ['bad' => false, 'total' => 0], 'checks' => ['bad' => false, 'lastChecked' => $clock]], 'cron ran, the files checked clean: all good (the check completed, §13.1): ' . json_encode($mSecurity->alarms()));
 put("{$mHome}/packages/server/shell.php", '<?php');
 $atBefore = $mFiles->latest()['at'] ?? null;
 $clock += 60_000;
@@ -2293,6 +2334,175 @@ check($item !== null && $item['id'] === 'unused-settings' && $item['level'] === 
     && $item['files'][0]['names'] === ['fontSize.h9x', str_repeat('あ', 64)] && $item['files'][0]['count'] === 2
     && $item['files'][1]['names'] === array_slice($many, 0, 10) && $item['files'][1]['count'] === 12,
     'the item: by file, names cleaned and cut, ten shown: ' . json_encode($item, JSON_UNESCAPED_UNICODE));
+
+// ------------------------------------------------- part 15: the files' checks not completed for days (§13.1)
+
+[$fHome, $fPublic, $fData] = $fresh('failing');
+$fDb = PageStore::openDatabase('sqlite::memory:');
+$fAccounts = new Accounts($fDb, $now, hashOptions: ['cost' => 4]);
+mkdir("{$tmp}/failing-cron", 0775, true);
+$fCron = new Cron($fDb, "{$tmp}/failing-cron", $now);
+$fBackups = new Backups($fDb, "{$tmp}/failing-cron", "{$tmp}/failing-site", now: $now);
+// A check stopped on its way (an error thrown after the files were looked through) while $fStop says why.
+$fStop = null;
+$fFiles = new Integrity($fHome, $fPublic, $fData, null, $now, signed: static function () use (&$fStop): ?bool {
+    if ($fStop !== null) {
+        throw new \RuntimeException($fStop);
+    }
+    return null;
+});
+$fSecurity = new Security($fAccounts, $fCron, $fBackups, $fFiles, $setup, $now);
+$fTries = "{$fData}/" . Integrity::TRIES_FILE;
+$fMark = static fn (): mixed => is_file($fTries) ? json_decode((string) file_get_contents($fTries), true) : null;
+$fChecks = static fn (): mixed => $fSecurity->alarms()['checks'] ?? 'unknown';
+$fFilesItem = static fn (Security $s): ?array => array_values(array_filter($s->report()['items'], static fn (array $i): bool => $i['id'] === 'files'))[0] ?? null;
+check(Integrity::FAILING_MS === 2 * 86_400_000, 'two days, as the e-mail says (Notices::securityLines)');
+check($fChecks() === 'unknown', 'never checked: the checks not known (nothing told)');
+$t0 = $clock;
+$fFiles->check('cron');
+check($fChecks() === ['bad' => false, 'lastChecked' => $t0] && $fMark() === null, 'checked: good, and no mark left: ' . json_encode([$fChecks(), $fMark()]));
+// The next day's check stops on its way: its try is marked; not bad yet.
+$clock += 25 * 3_600_000;
+$t1 = $clock;
+$fStop = 'stopped on its way';
+$r = $fSecurity->cronStep();
+check(($r['integrity']['error'] ?? null) === 'stopped on its way' && $fMark() === ['v' => 1, 'since' => $t1, 'last' => $t1], 'a check stopped on its way: its try marked: ' . json_encode([$r, $fMark()]));
+check($fChecks() === ['bad' => false, 'lastChecked' => $t0], 'failing a day after the last completed check: not bad yet: ' . json_encode($fChecks()));
+// Cron while the last try is under an hour old: no check, so that a check that never ends leaves
+// the run's e-mail (Security::tell, after it) its turn.
+$clock += 5 * 60_000;
+check($fSecurity->cronStep() === [] && ($fMark()['last'] ?? null) === $t1, 'cron five minutes later: no check (the try not made again)');
+$clock = $t1 + 3_600_000 - 1;
+check($fSecurity->cronStep() === [] && ($fMark()['last'] ?? null) === $t1, 'nor just under an hour later');
+$clock = $t1 + 3_600_000;
+$r = $fSecurity->cronStep();
+check(isset($r['integrity']['error']) && $fMark() === ['v' => 1, 'since' => $t1, 'last' => $clock], 'an hour later: tried again, the first try kept: ' . json_encode($fMark()));
+// Two days from the last completed check: bad.
+$clock = $t0 + Integrity::FAILING_MS - 1;
+check($fChecks() === ['bad' => false, 'lastChecked' => $t0], 'just under two days from the last completed check: not bad');
+$clock = $t0 + Integrity::FAILING_MS;
+check($fChecks() === ['bad' => true, 'lastChecked' => $t0], 'two days: bad: ' . json_encode($fChecks()));
+// Nothing tried (no mark) and cron not running: not known to fail (a site no one opened).
+rename($fTries, "{$fTries}.kept");
+check($fChecks() === ['bad' => false, 'lastChecked' => $t0], 'no try marked and cron not running: not bad (nothing was tried)');
+// Cron running checks once a day: a last check two days old is one not completed (a mark that could not be written).
+$fApi = new Api($fDb, "{$tmp}/failing-site", $format, $renderer, $now, hosts: ['cms.example.com']);
+$fCron->run($fApi);
+check($fChecks() === ['bad' => true, 'lastChecked' => $t0], 'cron running, no check completed for two days: bad without a mark: ' . json_encode($fChecks()));
+rename("{$fTries}.kept", $fTries);
+// The screen: the item that could not be made says when the files were last checked.
+$item = $fFilesItem($fSecurity);
+check(($item['state'] ?? null) === 'error' && ($item['level'] ?? null) === 'alert' && ($item['lastChecked'] ?? null) === $t0, 'the screen\'s item: could not check, and when it last did: ' . json_encode($item));
+// A check that completes: the mark gone, good again.
+$fStop = null;
+$fFiles->check('cron');
+check($fChecks() === ['bad' => false, 'lastChecked' => $clock] && $fMark() === null, 'a check completed: good again, the mark gone: ' . json_encode([$fChecks(), $fMark()]));
+check(!array_key_exists('lastChecked', $fFilesItem($fSecurity) ?? []), 'and the screen\'s item as before');
+
+// A check ended with nothing after it run (as a time-out or a kill ends it): its mark is left.
+[$kHome, $kPublic, $kData] = $fresh('killed');
+[$code, , $err] = $child([$kHome, $kPublic, $kData], 'stopped');
+$kMark = is_file("{$kData}/" . Integrity::TRIES_FILE) ? json_decode((string) file_get_contents("{$kData}/" . Integrity::TRIES_FILE), true) : null;
+check($code === 9 && is_int($kMark['since'] ?? null) && ($kMark['last'] ?? null) === $kMark['since'] && !file_exists("{$kData}/" . Integrity::STATE_FILE), 'a check ended on its way (exit): its try marked, no result: ' . json_encode([$code, $kMark, $err]));
+
+// A result that cannot be written (its name a folder): the check is answered, said not kept, its try marked.
+[$uHome, $uPublic, $uData] = $fresh('unkept');
+$uFiles = new Integrity($uHome, $uPublic, $uData, null, $now);
+$uSecurity = new Security($fAccounts, $fCron, $fBackups, $uFiles, $setup, $now);
+mkdir("{$uData}/" . Integrity::STATE_FILE);
+$tu = $clock;
+$checked = $uFiles->check('screen');
+check(($checked['state'] ?? null) === 'checked' && ($checked['kept'] ?? null) === false && ($checked['unkept'] ?? null) === 'write' && is_file("{$uData}/" . Integrity::TRIES_FILE), 'the result not written: the check answered, said not kept, its try marked: ' . json_encode(array_intersect_key($checked, ['state' => 1, 'kept' => 1])));
+$item = $fFilesItem($uSecurity);
+check(($item['level'] ?? null) === 'alert' && ($item['unkept'] ?? null) === 'write' && ($item['total'] ?? null) === 0, 'the screen: an alert that the result could not be kept: ' . json_encode(array_intersect_key($item ?? [], ['level' => 1, 'unkept' => 1, 'total' => 1])));
+$fCron->run($fApi);
+check(($uSecurity->alarms()['checks'] ?? null) === ['bad' => false, 'lastChecked' => null], 'nothing completed, tried for under two days: not bad: ' . json_encode($uSecurity->alarms()['checks'] ?? null));
+$clock = $tu + Integrity::FAILING_MS;
+check(($uSecurity->alarms()['checks'] ?? null) === ['bad' => true, 'lastChecked' => null], 'two days of checks not kept: bad (counted from the first try)');
+rmdir("{$uData}/" . Integrity::STATE_FILE);
+$checked = $uFiles->check('screen');
+check(($checked['kept'] ?? null) === true && !file_exists("{$uData}/" . Integrity::TRIES_FILE) && ($uSecurity->alarms()['checks']['bad'] ?? null) === false, 'written again: kept, the mark gone, good');
+
+// The clock: a mark dated more than an hour ahead is counted again from now at the next try; one an
+// hour ahead at most is kept. A last check dated more than an hour ahead is not taken as completed.
+[$cHome, $cPublic, $cData] = $fresh('clock');
+$cFiles = new Integrity($cHome, $cPublic, $cData, null, $now, signed: static function (): ?bool {
+    throw new \RuntimeException('stopped');
+});
+$cOk = new Integrity($cHome, $cPublic, $cData, null, $now);
+$cSecurity = new Security($fAccounts, $fCron, $fBackups, $cFiles, $setup, $now);
+$cTries = "{$cData}/" . Integrity::TRIES_FILE;
+$cMark = static fn (): mixed => json_decode((string) @file_get_contents($cTries), true);
+$cTry = static function () use ($cFiles): void {
+    try {
+        $cFiles->check('cron');
+    } catch (\RuntimeException) {
+    }
+};
+$far = $clock + 3_600_001;
+file_put_contents($cTries, json_encode(['v' => 1, 'since' => $far, 'last' => $far]));
+check(($cSecurity->alarms()['checks'] ?? null) === ['bad' => false, 'lastChecked' => null], 'a mark from a clock set back: not bad');
+$r = $cSecurity->cronStep();
+check(isset($r['integrity']['error']) && $cMark() === ['v' => 1, 'since' => $clock, 'last' => $clock], 'cron does not wait for it: tried, counted again from now: ' . json_encode($cMark()));
+$near = $clock + 3_600_000;
+file_put_contents($cTries, json_encode(['v' => 1, 'since' => $near, 'last' => $near]));
+check($cSecurity->cronStep() === [] && $cMark()['last'] === $near, 'a try an hour ahead at most: cron waits for it (two hours at most)');
+$cTry();
+check($cMark() === ['v' => 1, 'since' => $near, 'last' => $clock], 'and a try keeps its first time');
+unlink($cTries);
+$back = $clock;
+$clock += 3 * 86_400_000;
+$cOk->check('cron');
+$clock = $back;
+$cTry();
+check(($cSecurity->alarms()['checks'] ?? null) === ['bad' => false, 'lastChecked' => null], 'a last check dated three days ahead: not taken as completed: ' . json_encode($cSecurity->alarms()['checks'] ?? null));
+$clock = $back + Integrity::FAILING_MS;
+check(($cSecurity->alarms()['checks'] ?? null) === ['bad' => true, 'lastChecked' => null], 'and two days from the first try: bad (the check dated ahead does not hold it off)');
+$item = $fFilesItem($cSecurity);
+check(($item['state'] ?? null) === 'error' && !array_key_exists('lastChecked', $item ?? []), 'nor does the screen say it was last checked then (days ahead): ' . json_encode($item));
+
+// A check under way is not one that failed (the review before the push): a try begun just now, on a
+// site without cron whose last check is days old, is not bad until it has been under way for
+// Security::RUN_STOPPED_MS (a check takes seconds; cron's runs are stopped after as long).
+[$wHome, $wPublic, $wData] = $fresh('under-way');
+$wDb = PageStore::openDatabase('sqlite::memory:');
+$wCron = new Cron($wDb, "{$tmp}/failing-cron", $now);
+$wFiles = new Integrity($wHome, $wPublic, $wData, null, $now);
+$wSecurity = new Security($fAccounts, $wCron, $fBackups, $wFiles, $setup, $now);
+$wLast = $clock;
+$wFiles->check('screen');
+$clock += 3 * 86_400_000;
+file_put_contents("{$wData}/" . Integrity::TRIES_FILE, json_encode(['v' => 1, 'since' => $clock, 'last' => $clock]));
+check(($wSecurity->alarms()['checks'] ?? null) === ['bad' => false, 'lastChecked' => $wLast], 'a check begun just now, the last one three days old, no cron: not bad (under way): ' . json_encode($wSecurity->alarms()['checks'] ?? null));
+$clock += Security::RUN_STOPPED_MS - 1;
+check(($wSecurity->alarms()['checks']['bad'] ?? null) === false, 'nor just under ten minutes later');
+$clock += 1;
+check(($wSecurity->alarms()['checks']['bad'] ?? null) === true, 'ten minutes: not completed, bad');
+
+// A result too large to be read back (Integrity::latest reads 8,000,000 bytes at most): never taken as
+// completed. Before, it was written, could not be read, and the e-mail went quiet (no last check):
+// a thousand files under a deep folder of names that are not UTF-8 (each byte shown as \xFF, and
+// its bytes in hex besides) make it so.
+[$bHome, $bPublic, $bData] = $fresh('too-large');
+$bFiles = new Integrity($bHome, $bPublic, $bData, null, $now);
+$bSecurity = new Security($fAccounts, $fCron, $fBackups, $bFiles, $setup, $now);
+$bFiles->check('cron');
+$bAt = $bFiles->latest()['at'] ?? null;
+$deep = $bPublic;
+for ($i = 0; $i < 12; $i++) {
+    $deep .= '/' . str_repeat("\xff", 250);
+}
+mkdir($deep, 0775, true);
+for ($i = 0; $i < 1000; $i++) {
+    file_put_contents("{$deep}/\xff{$i}.php", '<?php');
+}
+$clock += 60_000;
+$big = $bFiles->check('cron');
+check(count($big['findings'] ?? []) >= 1000 && ($big['kept'] ?? null) === false && ($big['unkept'] ?? null) === 'large' && is_file("{$bData}/" . Integrity::TRIES_FILE) && ($bFiles->latest()['at'] ?? null) === $bAt, 'a result too large to read back: not written, said not kept, its try marked, the last one kept: ' . json_encode([count($big['findings'] ?? []), $big['kept'] ?? null, $bFiles->latest()['at'] ?? null, $bAt]));
+$item = $fFilesItem($bSecurity);
+check(($item['level'] ?? null) === 'alert' && ($item['unkept'] ?? null) === 'large', 'the screen says so: ' . json_encode(array_intersect_key($item ?? [], ['level' => 1, 'unkept' => 1])));
+$clock = $bAt + Integrity::FAILING_MS;
+check(($bSecurity->alarms()['checks'] ?? null) === ['bad' => true, 'lastChecked' => $bAt], 'and two days from the last one read back: bad: ' . json_encode($bSecurity->alarms()['checks'] ?? null));
 
 removeTree($tmp);
 

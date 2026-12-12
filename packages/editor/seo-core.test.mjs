@@ -2,7 +2,7 @@
 // docs/design/wp-import.md §12.9): kept as the server keeps it, refused as it refuses it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SEO_TITLE_MAX, seoAfterSave, seoChanges, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
+import { oneAtATime, SEO_TITLE_MAX, seoAfterSave, seoChanges, seoState, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
 
 test('one line, trimmed, as the server keeps it', () => {
   assert.equal(seoTitleValue('  合成の祭について \n| 合成の祭\t'), '合成の祭について | 合成の祭');
@@ -68,4 +68,79 @@ test('seoChanges: only what changed since the page was read is sent with a save 
   assert.deepEqual(seoChanges({ seoTitle: 'あ'.repeat(121), noindex: false }, read), {});
   // The same words typed with other spaces are no change.
   assert.deepEqual(seoChanges({ seoTitle: ' 合成  の祭 ', noindex: false }, { seoTitle: '合成 の祭', noindex: false }), {});
+});
+
+// The night's e2e (2026-12-12, docs/design/e2e-checks.md §1.4 の 1): the title typed, then the box clicked at
+// once. The field's change and the box's change each save; the second is sent before the first answers.
+// A server that keeps what each save sends, as Api's meta does (a key left out is kept).
+function server(start) {
+  let kept = { ...start };
+  return {
+    take(changes) {
+      kept = { ...kept, ...changes };
+      return { ...(kept.seoTitle ? { seoTitle: kept.seoTitle } : {}), ...(kept.noindex ? { noindex: true } : {}) };
+    },
+    get kept() { return kept; },
+  };
+}
+
+test('seoState: two saves crossing (the second sent before the first answers) leave "not shown" on, seen and kept', () => {
+  const srv = server({ seoTitle: '', noindex: false });
+  const state = seoState({});
+  let fields = { seoTitle: '重なる検索タイトル', noindex: false };
+  const a = state.body(fields); // the field's change
+  fields = { ...fields, noindex: true }; // the box clicked at once
+  const b = state.body(fields); // the box's change, sent before a's answer
+  assert.deepEqual(b.changes, { seoTitle: '重なる検索タイトル', noindex: true });
+  const answerA = srv.take(a.changes);
+  const answerB = srv.take(b.changes);
+  fields = { ...fields, ...state.saved(answerA, a, fields) };
+  assert.equal(fields.noindex, true, 'the first answer does not untick what the second save sent');
+  fields = { ...fields, ...state.saved(answerB, b, fields) };
+  assert.deepEqual(fields, { seoTitle: '重なる検索タイトル', noindex: true });
+  assert.deepEqual(srv.kept, { seoTitle: '重なる検索タイトル', noindex: true });
+  // The next save, of the title only: nothing that turns "not shown" off.
+  fields = { ...fields, seoTitle: '重なる検索タイトル（改）' };
+  const c = state.body(fields);
+  assert.deepEqual(c.changes, { seoTitle: '重なる検索タイトル（改）' });
+  fields = { ...fields, ...state.saved(srv.take(c.changes), c, fields) };
+  assert.deepEqual([fields, srv.kept], [{ seoTitle: '重なる検索タイトル（改）', noindex: true }, { seoTitle: '重なる検索タイトル（改）', noindex: true }]);
+});
+
+test('seoState: the answers coming back the other way round, what is seen and sent next still match what was ticked', () => {
+  const srv = server({ seoTitle: '', noindex: false });
+  const state = seoState({});
+  let fields = { seoTitle: 'タイトル', noindex: false };
+  const a = state.body(fields);
+  fields = { ...fields, noindex: true };
+  const b = state.body(fields);
+  const answerA = srv.take(a.changes);
+  const answerB = srv.take(b.changes);
+  fields = { ...fields, ...state.saved(answerB, b, fields) };
+  fields = { ...fields, ...state.saved(answerA, a, fields) };
+  assert.equal(fields.noindex, true);
+  // What the next save sends never turns it off: at most what is ticked, again.
+  const c = state.body({ ...fields, seoTitle: 'タイトル（改）' });
+  assert.notEqual(c.changes.noindex, false);
+  srv.take(c.changes);
+  assert.equal(srv.kept.noindex, true);
+});
+
+test('seoState: read as the page was given, and only what changed sent', () => {
+  const state = seoState({ seoTitle: '前から', noindex: true });
+  assert.deepEqual(state.body({ seoTitle: '前から', noindex: true }).changes, {});
+  assert.deepEqual(state.body({ seoTitle: '前から', noindex: false }).changes, { noindex: false });
+});
+
+test('oneAtATime: each job starts after the one before it ends, failed or not, in the order given', async () => {
+  const inTurn = oneAtATime();
+  const seen = [];
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const first = inTurn(async () => { seen.push('a start'); await wait(30); seen.push('a end'); return 'a'; });
+  const second = inTurn(async () => { seen.push('b start'); throw new Error('b'); });
+  const third = inTurn(async () => { seen.push('c start'); return 'c'; });
+  assert.equal(await first, 'a');
+  await assert.rejects(second, /b/);
+  assert.equal(await third, 'c');
+  assert.deepEqual(seen, ['a start', 'a end', 'b start', 'c start']);
 });

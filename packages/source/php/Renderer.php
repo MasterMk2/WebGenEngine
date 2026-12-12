@@ -173,6 +173,15 @@ final class Renderer
      */
     private ?\Closure $layoutStyles = null;
 
+    /**
+     * The plugins' styles at the end of the stylesheet (plugins.md §12): asked when the stylesheet is
+     * written, [{id, css}] each as the server checked and wrote it again (Plugins::checkStyles). Without
+     * it, none: the stylesheet is as before.
+     *
+     * @var (\Closure(): list<array{id: string, css: string}>)|null
+     */
+    private ?\Closure $pluginStyles = null;
+
     public function __construct(private readonly array $schema, private readonly array $theme, private readonly string $baseCss)
     {
         self::validateTheme($schema, $theme);
@@ -341,6 +350,101 @@ final class Renderer
         $copy = clone $this;
         $copy->layoutStyles = $layoutStyles;
         return $copy;
+    }
+
+    /** The same renderer, whose stylesheet ends with the plugins' styles $pluginStyles gives when it is written (plugins.md §12). */
+    public function withPluginStyles(\Closure $pluginStyles): self
+    {
+        $copy = clone $this;
+        $copy->pluginStyles = $pluginStyles;
+        return $copy;
+    }
+
+    /**
+     * The plugins' styles as lines of the stylesheet, after a line naming each plugin. Checked again here,
+     * after the server's checker (E_STYLES): a list of {id, css}, an id of a plugin's form, a css with
+     * no "<" (it is put in a <style> in the editor's preview), no backslash and no comment.
+     *
+     * @return list<string>
+     */
+    private static function pluginStyleLines(mixed $styles): array
+    {
+        if (!is_array($styles) || !array_is_list($styles)) {
+            throw new RenderError('E_STYLES', 'pluginStyles', '{id, css} の並びにしてください');
+        }
+        $lines = [];
+        foreach ($styles as $i => $s) {
+            if (!is_array($s) || array_keys($s) !== ['id', 'css']) {
+                throw new RenderError('E_STYLES', "pluginStyles[{$i}]", 'id と css だけにしてください');
+            }
+            if (!is_string($s['id']) || preg_match('/^[a-z][a-z0-9-]{0,31}$/D', $s['id']) !== 1) {
+                throw new RenderError('E_STYLES', "pluginStyles[{$i}].id", 'プラグインの id にしてください');
+            }
+            if (!is_string($s['css']) || !self::stylesGuarded($s['css'])) {
+                throw new RenderError('E_STYLES', "pluginStyles[{$i}].css", 'WebGenEngine が検査した CSS にしてください');
+            }
+            array_push($lines, "/* plugin {$s['id']} */", $s['css']);
+        }
+        return $lines;
+    }
+
+    /**
+     * The plugins' styles that passed stylesGuarded(), kept as they were (each page written asks again
+     * with the same styles: the second review of #263, low 2). At most STYLES_GUARDED_KEPT.
+     *
+     * @var array<string, true>
+     */
+    private static array $stylesGuarded = [];
+    private const STYLES_GUARDED_KEPT = 64;
+
+    /**
+     * The guard after the server's checker (E_STYLES): no "<" (it is put in a <style> in the preview), no
+     * backslash, no comment, no @ rule but @media (a layer's !important would be stronger than the
+     * preview's marks: the second review of #263), and brackets closed (bracketsClosed).
+     */
+    private static function stylesGuarded(string $css): bool
+    {
+        if (isset(self::$stylesGuarded[$css])) {
+            return true;
+        }
+        if (preg_match('/[<\\\\]|\/\*|\*\/|@(?!media )/', $css) !== 0 || !self::bracketsClosed($css)) {
+            return false;
+        }
+        if (count(self::$stylesGuarded) >= self::STYLES_GUARDED_KEPT) {
+            self::$stylesGuarded = [];
+        }
+        self::$stylesGuarded[$css] = true;
+        return true;
+    }
+
+    /**
+     * Whether every bracket of $css ("[", "(", "{") is closed by its own kind, innermost first, outside
+     * its strings (the review of #263, low 1): one left open takes all after it, the next plugin's
+     * styles and the preview's marks. A string not closed, or one with a line break in it (the browser
+     * ends a string there: the second review of #263), is as a bracket not closed. Only the quotes,
+     * brackets and line breaks are looked at, the rest taken out first (the same review, low 2).
+     */
+    private static function bracketsClosed(string $css): bool
+    {
+        $css = (string) preg_replace('/[^"\'\[\](){}\n\r\f]+/', '', $css);
+        $open = [];
+        $pairs = [']' => '[', ')' => '(', '}' => '{'];
+        $n = strlen($css);
+        for ($i = 0; $i < $n; $i++) {
+            $c = $css[$i];
+            if ($c === '"' || $c === "'") {
+                $end = strpos($css, $c, $i + 1);
+                if ($end === false || strpbrk(substr($css, $i + 1, $end - $i - 1), "\n\r\f") !== false) {
+                    return false;
+                }
+                $i = $end;
+            } elseif ($c === '[' || $c === '(' || $c === '{') {
+                $open[] = $c;
+            } elseif (isset($pairs[$c]) && array_pop($open) !== $pairs[$c]) {
+                return false;
+            }
+        }
+        return $open === [];
     }
 
     /** The page in its layout (withTemplate), or as it is. */
@@ -1501,7 +1605,12 @@ final class Renderer
         foreach ($s['tokens']['space'] as $k) {
             $lines[] = '.wge-padding-' . self::slug($k) . " { padding-block: var(--wge-space-{$k}); }";
         }
-        array_push($lines, '', "@media (max-width: {$t['breakpoint']}) {", '  .wge-grid { grid-template-columns: minmax(0, 1fr); }', ...[...$narrow, '}', '']);
+        array_push($lines, '', "@media (max-width: {$t['breakpoint']}) {", '  .wge-grid { grid-template-columns: minmax(0, 1fr); }', ...[...$narrow, '}']);
+        // The plugins' styles last (plugins.md §12): after WGE's own rules, those for narrow screens too.
+        if ($this->pluginStyles !== null) {
+            array_push($lines, ...self::pluginStyleLines(($this->pluginStyles)()));
+        }
+        $lines[] = '';
         return implode("\n", $lines);
     }
 }
