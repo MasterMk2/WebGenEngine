@@ -38,6 +38,9 @@ test('a backup taken out from the screen (C19): the hint says how, and what it h
   assert.equal(typeof core.downloadWords, 'function');
   assert.match(core.downloadWords('started'), /他人に渡さず/);
   assert.match(core.downloadWords('started'), /メール/);
+  // The zip holds no secret to sign in with any more (the review of #229): said so, not that it does.
+  assert.match(core.downloadWords('started'), /入れていません/);
+  assert.doesNotMatch(core.downloadWords('started'), /メールアドレスが入っています/);
   assert.match(core.downloadWords('reauth'), /パスワード/);
   assert.match(core.downloadWords('busy'), /少し待って/);
   assert.match(core.downloadWords('not-complete'), /復元できない|完了/);
