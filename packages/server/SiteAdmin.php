@@ -177,7 +177,7 @@ final class SiteAdmin
      * @param Rewrites|null $rewrites the published pages written again (site.md §3.3), as the entry makes it
      *        (the version running: the editors' requests write them where cron does not run); null: one
      *        of the data folder's without a version (a post's change leaves what it did not write to cron)
-     * @return array{api: Api, forms: ?Forms, notices: ?FormNotices, rules: ?FormRules, plugins: ?Plugins, design: Design, theme: ?array, copySamples: bool, mail: Mail, mailName: string, data: ?Data}|string
+     * @return array{api: Api, forms: ?Forms, formsOff: ?string, notices: ?FormNotices, rules: ?FormRules, plugins: ?Plugins, design: Design, theme: ?array, copySamples: bool, mail: Mail, mailName: string, data: ?Data}|string
      */
     public static function open(
         string $packages,
@@ -292,6 +292,8 @@ final class SiteAdmin
         return [
             'api' => $api,
             'forms' => $forms,
+            // Why the forms are off, for their ways' 404 to say (Standalone::formsOffReply).
+            'formsOff' => $forms === null && $siteUrl === null ? 'no-site-url' : null,
             'notices' => $notices,
             'rules' => $forms === null ? null : $rules,
             'plugins' => $plugins,

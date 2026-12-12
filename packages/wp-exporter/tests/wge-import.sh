@@ -13,6 +13,8 @@
 # the results (made new). [port]: 8794 unless given (must be free). [originals]: a folder of the WordPress
 # pages' screenshots (e2e.py's out/originals) to set beside the converted ones (classic §5.1).
 # WGE_TEST_CHROMIUM (from Windows, with WSLENV) names another Chromium build for Playwright, as for e2e.py.
+# WGE_TEST_NO_SITE_URL=1: the site without its address (no WGE_SITE_URL), its forms off: the screen must
+# say why the rules and the recipients are not made (classic-theme-import.md §3.12 の 5).
 
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -37,17 +39,25 @@ mkdir -p "$OUT"
 
 echo "== a standalone WGE site (pages and a blog) at $URL"
 # The site's address (a documentation domain, never asked for): the contact forms, their notices and
-# their rules need one (standalone-entry.php; without it /api/rules and /api/inquiries answer 404).
+# their rules need one (standalone-entry.php; without it /api/rules and /api/inquiries answer 404, and
+# say why: no-site-url).
+SITE_URL=https://www.example.com/
+NO_SITE_URL=
+if [ "${WGE_TEST_NO_SITE_URL:-}" = 1 ]; then
+	SITE_URL=
+	NO_SITE_URL=--no-site-url
+	echo "   (without the site's address)"
+fi
 docker run -d --rm --pull never --name "$NAME" -p "127.0.0.1:$PORT:8080" \
 	-e WGE_ORIGIN="$URL,http://localhost:$PORT" -e WGE_DATA=/app/data \
 	-e WGE_BLOG_TITLE="お知らせ" -e WGE_SITE_NAME="合成の商店" -e WGE_SECOND_FACTOR=optional \
-	-e WGE_SITE_URL="https://www.example.com/" \
+	${SITE_URL:+-e WGE_SITE_URL=$SITE_URL} \
 	-w /app php:8.3-apache sleep 3000 >/dev/null
 docker exec "$NAME" mkdir -p /app/data
 (cd "$ROOT" && tar --exclude=packages/server/data -cf - packages) | docker exec -i "$NAME" tar -xf - -C /app
 
 # What the container runs, against the working copy.
-FILES="packages/server/WpImport.php packages/server/WpData.php packages/server/WpContent.php packages/server/Wxr.php packages/server/WpThemeParts.php packages/server/Api.php packages/editor/import.mjs packages/editor/cf7-import.mjs packages/editor/acf-import.mjs packages/editor/classic-import.mjs packages/editor/wp-export-core.mjs"
+FILES="packages/server/WpImport.php packages/server/WpData.php packages/server/WpContent.php packages/server/Wxr.php packages/server/WpThemeParts.php packages/server/Api.php packages/server/Standalone.php packages/server/SiteAdmin.php packages/server/standalone-entry.php packages/editor/import.mjs packages/editor/cf7-import.mjs packages/editor/cf7-import-core.mjs packages/editor/acf-import.mjs packages/editor/acf-core.mjs packages/editor/classic-import.mjs packages/editor/classic-theme-core.mjs packages/editor/wp-export-core.mjs"
 inside=$(docker exec -w /app "$NAME" sha256sum $FILES)
 outside=$(cd "$ROOT" && sha256sum $FILES)
 if [ "$inside" = "$outside" ]; then
@@ -72,6 +82,7 @@ chmod 600 "$OUT/secrets.json"
 echo "== the zip through 「WordPress からインポート」 (Playwright on Windows)"
 set -- --base "$URL" --zip "$(wslpath -w "$ZIP")" --secrets "$(wslpath -w "$OUT/secrets.json")" --out "$(wslpath -w "$OUT")" --container "$NAME"
 [ -z "$ORIGINALS" ] || set -- "$@" --originals "$(wslpath -w "$ORIGINALS")"
+[ -z "$NO_SITE_URL" ] || set -- "$@" "$NO_SITE_URL"
 if python.exe -B -P "$(wslpath -w "$HERE/wge-import.py")" "$@"; then
 	echo "ok   the import (see $OUT/results.json)"
 else
