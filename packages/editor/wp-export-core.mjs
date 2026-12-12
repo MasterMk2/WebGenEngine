@@ -864,8 +864,10 @@ const REQUIRED = ['content/links.json', 'site/site.json', 'site/menus.json', 'si
  * files' names in order), links, site, menus, widgets, pages ({ "front-1280": box, … }), plugins
  * ({ yoast, cf7, acf }), refused ([{ name, code, why }]: the JSON files not read) }. A file not read
  * is null in its place.
+ * onProgress (optional): called with how far the check is, from 0 to 1, as each file is hashed and
+ * read (by their bytes), for the screen's progress (classic-theme-import.md §3.8, B15).
  */
-export function checkExport(files, { entries = null, zipBytes = 0 } = {}) {
+export function checkExport(files, { entries = null, zipBytes = 0, onProgress = null } = {}) {
   if (!(files instanceof Map)) return refuse('not-zip', `zip の形式ではありません。${AGAIN}`);
   const listed = checkEntries(entries ?? [...files].map(([name, bytes]) => ({ name, size: bytes?.length ?? -1 })), zipBytes);
   if (!listed.ok) return listed;
@@ -877,6 +879,15 @@ export function checkExport(files, { entries = null, zipBytes = 0 } = {}) {
   const read = readManifest(files.get('manifest.json'));
   if (!read.ok) return read;
   const { manifest } = read;
+
+  // How far the check is, by bytes: each file hashed, then each but the WXR files read.
+  const sizeOf = (f) => files.get(f.path)?.length ?? 0;
+  const all = manifest.files.reduce((n, f) => n + sizeOf(f) * (fileKind(f.path).kind === 'wxr' ? 1 : 2), 0) || 1;
+  let done = 0;
+  const step = (bytes) => {
+    done += bytes?.length ?? 0;
+    if (typeof onProgress === 'function') onProgress(Math.min(1, done / all));
+  };
 
   // Every file is the one the manifest lists, and the manifest lists every file.
   const byPath = new Map(manifest.files.map((f) => [f.path, f]));
@@ -890,6 +901,7 @@ export function checkExport(files, { entries = null, zipBytes = 0 } = {}) {
     if (bytes === undefined) return refuse('missing', `目録にあるファイル（${shown}）が zip の中にありません。${AGAIN}`);
     if (bytes.length !== f.size) return refuse('size', `${shown} の大きさが目録と一致しません。zip が壊れている可能性があります。${AGAIN}`);
     if (sha256(bytes) !== f.sha256) return refuse('sha256', `${shown} の内容が目録と一致しません。zip が壊れている可能性があります。${AGAIN}`);
+    step(bytes);
   }
 
   // The files that are always there: the WXR files numbered from 001 with no gap, and the site's.
@@ -916,6 +928,7 @@ export function checkExport(files, { entries = null, zipBytes = 0 } = {}) {
     const kind = fileKind(name);
     if (kind.kind === 'manifest' || kind.kind === 'wxr') continue;
     const r = readFile(name, files.get(name), ctx);
+    step(files.get(name));
     if (!r.ok) {
       out.refused.push({ name, code: r.code, why: r.why });
       continue;
@@ -924,5 +937,6 @@ export function checkExport(files, { entries = null, zipBytes = 0 } = {}) {
     else if (PLUGINS.includes(kind.kind)) out.plugins[kind.kind] = r.value;
     else out[kind.kind] = r.value;
   }
+  if (typeof onProgress === 'function') onProgress(1);
   return out;
 }

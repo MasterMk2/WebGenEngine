@@ -900,7 +900,10 @@ check($without === [] && ($headers['Cache-Control'] ?? null) === 'no-store, priv
 [$kitHome, $kitPublic, $kitData] = makeKit("{$tmp}/entry", $packages, $indexPhp, $settingsPhp);
 copyTree($packages, "{$kitHome}/packages");
 mkdir("{$tmp}/entry/site", 0775, true);
-file_put_contents("{$kitHome}/settings.php", "<?php\nreturn ['editorUrl' => 'http://127.0.0.1:8925/', 'siteUrl' => 'http://127.0.0.1:8926/', 'siteDir' => " . var_export("{$tmp}/entry/site", true) . ", 'secondFactor' => 'optional'];\n");
+// WebGenEngine's own updates off (updates.md §6): with the release keys in Updates::KEYS, cron's run
+// would ask GitHub for the latest release, and what it finds (none, or one published since) would
+// change what this part reads. The updates' own tests are test-update.php's, offline.
+file_put_contents("{$kitHome}/settings.php", "<?php\nreturn ['editorUrl' => 'http://127.0.0.1:8925/', 'siteUrl' => 'http://127.0.0.1:8926/', 'siteDir' => " . var_export("{$tmp}/entry/site", true) . ", 'secondFactor' => 'optional', 'autoUpdate' => 'off'];\n");
 file_put_contents("{$kitHome}/checksums.json", Integrity::listJson(Integrity::listFor($kitHome, $kitPublic)));
 $run = static function (array $args, array $env = [], string $cwd = '/'): array {
     $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd, $env + ['PATH' => (string) getenv('PATH')]);
