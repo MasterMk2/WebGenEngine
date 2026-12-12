@@ -35,6 +35,12 @@ final class Security
     /** While checks begun are not completed, cron tries again once in this long (§13.1). */
     public const CHECK_RETRY_MS = 3_600_000;
     /**
+     * Cron's check ends unfinished past this long (§13.1; the review of #271, information 1): PHP from
+     * the command line has no time limit, and a check that never ended held cron's lock, so that every
+     * run after it did nothing. Under the five minutes between runs, so that the next one runs.
+     */
+    public const CHECK_LIMIT_MS = 180_000;
+    /**
      * The look that the published site's folder refuses scripts (§3.2): how long its two files may
      * stay before the next report or cron's step takes them away (the screen takes them away at once),
      * the note of their name in the data folder, and the picture (a GIF of one dot) both answer.
@@ -73,6 +79,8 @@ final class Security
         ?\Closure $now = null,
         /** The database, for the cron runs that never finished; null does not look */
         private readonly ?\PDO $db = null,
+        /** How long cron's check may take (CHECK_LIMIT_MS; shorter in the tests) */
+        private readonly int $checkLimitMs = self::CHECK_LIMIT_MS,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -192,11 +200,26 @@ final class Security
         try {
             // While checks begun are not completed (§13.1), once an hour at most: a check that never
             // ends stops the run where it is, and the runs between leave the e-mail (tell, after this) its turn.
-            if ($this->integrity === null || $this->integrity->checkedWithin(self::CRON_EVERY_MS) || $this->integrity->triedWithin(self::CHECK_RETRY_MS)) {
+            // While cron's own last check stopped by its time limit (the screen says so until one of
+            // cron's ends), cron owes one: a check of the screen's completed since does not put it off a
+            // day, only its try marked does, an hour (the second review of #301, middle 1).
+            if ($this->integrity === null) {
                 return [];
             }
-            $checked = $this->integrity->check('cron');
-            return $checked['state'] === 'none' ? [] : ['integrity' => ['findings' => count($checked['findings'])]];
+            $owed = is_int($this->integrity->latest()['cronUnfinished'] ?? null);
+            if ((!$owed && $this->integrity->checkedWithin(self::CRON_EVERY_MS)) || $this->integrity->triedWithin(self::CHECK_RETRY_MS)) {
+                return [];
+            }
+            // With a time limit: past it, the check ends with what it found so far kept (told of at once)
+            // and its try left marked, and this run goes on (the e-mail, the updates); the next try is
+            // an hour on, and two days without a check completed are told of (§13.1, §13.2).
+            $checked = $this->integrity->check('cron', $this->checkLimitMs);
+            return match ($checked['state']) {
+                'none' => [],
+                // Stopped by its time limit, what it found so far kept and told of (§13.2).
+                'unfinished' => ['integrity' => ['unfinished' => $checked['reason'], 'findings' => count($checked['findings'] ?? [])]],
+                default => ['integrity' => ['findings' => count($checked['findings'])]],
+            };
         } catch (\Throwable $e) {
             // A database server's error by its number alone in cron's report (Db::errorShown: its words name the user and the host).
             return ['integrity' => ['error' => Db::errorShown($e)]];
@@ -288,7 +311,7 @@ final class Security
     {
         $now = ($this->now)();
         $taken = static fn (mixed $at): ?int => is_int($at) && $at <= $now + Integrity::FAILING_AHEAD_MS ? $at : null;
-        $lastChecked = $taken($last['at'] ?? null);
+        $lastChecked = $taken(Integrity::completedAt($last));
         $from = $lastChecked ?? $taken($tries['since'] ?? null);
         $tried = ($tries !== null && $now - $tries['since'] >= self::RUN_STOPPED_MS) || in_array($cron, ['ok', 'stopping'], true);
         return ['bad' => $tried && $from !== null && $now - $from >= Integrity::FAILING_MS, 'lastChecked' => $lastChecked];
@@ -355,7 +378,7 @@ final class Security
         if ($item['state'] === 'error' && $this->integrity !== null) {
             // When the files were last checked (§13.1): how long nothing has been seen. Not one dated
             // days ahead (a clock set back since), as the e-mail does not take it either.
-            $at = self::known(fn (): ?int => $this->integrity->latest()['at'] ?? null);
+            $at = self::known(fn (): ?int => Integrity::completedAt($this->integrity->latest()));
             if (is_int($at) && $at <= $now + Integrity::FAILING_AHEAD_MS) {
                 $item['lastChecked'] = $at;
             }
@@ -711,15 +734,17 @@ final class Security
         return [
             'id' => 'files',
             // A result that could not be written, or was too large to be (§13.1): cron and the e-mail
-            // go on with the last one kept, so that it needs doing too.
-            'level' => $alert || isset($checked['unkept']) ? 'alert' : ($notice ? 'notice' : 'ok'),
+            // go on with the last one kept, so that it needs doing too. So does cron's check stopped by
+            // its time limit since its last one that ended (§13.2: what it did not look at may be anything).
+            'level' => $alert || isset($checked['unkept']) || is_int($checked['cronUnfinished'] ?? null) ? 'alert' : ($notice ? 'notice' : 'ok'),
             'state' => 'checked',
             'checkedAt' => $checked['at'],
             'made' => $checked['made'],
             'known' => $checked['known'],
             'findings' => array_slice($findings, 0, self::SHOW_FINDINGS),
             'total' => count($findings),
-        ] + (isset($checked['unkept']) ? ['unkept' => $checked['unkept']] : []);
+        ] + (isset($checked['unkept']) ? ['unkept' => $checked['unkept']] : [])
+            + (is_int($checked['cronUnfinished'] ?? null) ? ['cronUnfinished' => $checked['cronUnfinished']] : []);
     }
 
     private static function rank(array $f): int

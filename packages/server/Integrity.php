@@ -17,6 +17,11 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
+/** A check past its time limit (Integrity::check's $limitMs): caught there, never thrown out of it. */
+final class IntegrityLate extends \RuntimeException
+{
+}
+
 final class Integrity
 {
     /** The list, in the WebGenEngine folder. */
@@ -52,6 +57,12 @@ final class Integrity
     public const LOOK_AT_NAMES = 50_000;
     /** Findings kept, at most, from each place; past it the place is said not to be looked through. */
     public const MAX_FINDINGS = 1_000;
+    /**
+     * Version folders whose lists are read, at most (an update keeps two: the one running and the one
+     * before; security-status.md §13.2, the review of #301, middle 2). Past it, the others' lists are not
+     * read (their files are strangers then) and the WebGenEngine folder is told not looked through.
+     */
+    public const VERSIONS_READ = 10;
     /** What a finding and a file moved aside are called by. */
     public const ID = '[0-9a-f]{16}';
     /**
@@ -120,6 +131,23 @@ final class Integrity
      */
     private const ABOVE_LEVELS = 16;
     /**
+     * The steps of a check (scan()), in order, each by the place it looks through: what is compared
+     * with the lists first, then every place's names, last what must be read to be told, so that a
+     * check stopped by its time limit has looked at every place's names (the second review of #301, low 2).
+     */
+    private const STEPS = [
+        'public' => 'public',
+        'home' => 'home',
+        'site' => 'site',
+        'above' => 'above',
+        'public-names' => 'public',
+        'data-names' => 'data',
+        'home-names' => 'home',
+        'public-reads' => 'public',
+        'data-reads' => 'data',
+        'site-configs' => 'site',
+    ];
+    /**
      * Letters shown as \uXXXX (shown()): C1 controls, format characters (right to left, zero width,
      * the BOM: Cf), line and paragraph separators (Zl, Zp), combining marks that draw over the letter
      * before them (Mn, Me), every space but the plain one (Zs: no-break, ideographic...), and the
@@ -136,6 +164,27 @@ final class Integrity
     private array $unreadable = [];
     /** @var array<string, int> findings given so far in this check, by place */
     private array $told = [];
+    /**
+     * When this check must end by (hrtime()'s [seconds, nanoseconds], so that a PHP of 32 bits, whose
+     * hrtime(true) is a float, works too), or null: no limit (check()'s $limitMs).
+     *
+     * @var array{0: int, 1: int}|null
+     */
+    private ?array $deadline = null;
+    /** The place being looked through, for a check stopped by its time limit ("incomplete" there). */
+    private string $place = 'home';
+    /** The step of scan() being done (STEPS), for what a check stopped by its time limit keeps of the one before (carried()). */
+    private string $step = 'public';
+    /** @var array<string, array<string, mixed>> the paths compared with the lists in this check, by place ("public", "home") */
+    private array $listed = [];
+    /** @var array<string, true> the folders whose lists were read in this check ("versions/<name>/", "" the folder as made) */
+    private array $versionsRead = [];
+    /** @var list<array<string, mixed>> the findings so far (scan()'s), kept by a check stopped by its time limit */
+    private array $sofar = [];
+    /** The known files compared so far (scan()'s) */
+    private int $sofarKnown = 0;
+    /** Whether there were more version folders than VERSIONS_READ */
+    private bool $versionsOver = false;
     /** Whether aboveNow() passed over folders above that PHP may not look at (open_basedir) */
     private bool $aboveUnseen = false;
 
@@ -193,6 +242,7 @@ final class Integrity
     public static function listFor(string $home, string $public, ?int $at = null): array
     {
         $files = [];
+        $sizes = [];
         $stack = [''];
         while ($stack !== []) {
             $folder = array_pop($stack);
@@ -204,17 +254,23 @@ final class Integrity
                 if (is_dir($home . '/' . $rel)) {
                     $stack[] = $rel;
                 } elseif ($rel !== self::LIST_FILE && !in_array($rel, self::OPERATOR, true)) {
-                    $files[$rel] = (string) hash_file('sha256', $home . '/' . $rel);
+                    $bytes = (string) file_get_contents($home . '/' . $rel);
+                    $files[$rel] = hash('sha256', $bytes);
+                    // Its size, and its line ends (what CRLF adds): a file of another size is changed,
+                    // told without reading it (security-status.md §4.1; the review of #271, information 3).
+                    $sizes[$rel] = ['bytes' => strlen($bytes), 'lf' => substr_count($bytes, "\n")];
                 }
             }
         }
         ksort($files, SORT_STRING);
+        ksort($sizes, SORT_STRING);
         return [
             'wge' => 'checksums',
             'v' => 1,
             'algorithm' => 'sha256',
             'made' => gmdate('Y-m-d\TH:i:s\Z', $at ?? time()),
             'home' => $files,
+            'sizes' => $sizes,
             'public' => [
                 '.htaccess' => ['sha256' => hash('sha256', (string) self::block((string) file_get_contents($public . '/.htaccess'))), 'compare' => 'block'],
                 'index.php' => ['sha256' => hash('sha256', self::homeLine((string) file_get_contents($public . '/index.php'))), 'compare' => 'home-line'],
@@ -654,10 +710,50 @@ final class Integrity
     /**
      * A check now, kept as the last one ($by says where it came from: "screen", "summary", "cron").
      * "none" when there is no list and none was ever checked with: then nothing is written.
+     * "unfinished" (reason "time") when it was not through the files within $limitMs (cron's, from the
+     * command line, where PHP has no time limit of its own: the review of #271, information 1): what
+     * it found so far is kept then, with "incomplete" (what: "time") where it stopped, so that a change
+     * found is told at once (the review of #301, middle 1); but it is not a check completed: its try is
+     * left marked, as a check ended any other way leaves it, and the time of the last one completed
+     * is kept with it ("completed"; §13.1, §13.2).
      *
      * @return array<string, mixed>
      */
-    public function check(string $by): array
+    public function check(string $by, ?int $limitMs = null): array
+    {
+        $this->deadline = $limitMs === null ? null : self::deadlineIn($limitMs);
+        try {
+            return $this->checkNow($by);
+        } finally {
+            $this->deadline = null;
+            $this->sofar = [];
+            $this->sofarKnown = 0;
+        }
+    }
+
+    /**
+     * hrtime() $limitMs from now, as [seconds, nanoseconds]: whole numbers of 32 bits each (hrtime(true)
+     * is a float on a PHP of 32 bits, and seconds times 10^9 is past 32 bits).
+     *
+     * @return array{0: int, 1: int}
+     */
+    private static function deadlineIn(int $limitMs): array
+    {
+        [$seconds, $nanoseconds] = hrtime();
+        $seconds += intdiv($limitMs, 1000);
+        $nanoseconds += ($limitMs % 1000) * 1_000_000;
+        if ($nanoseconds < 0) {
+            $nanoseconds += 1_000_000_000;
+            $seconds--;
+        } elseif ($nanoseconds >= 1_000_000_000) {
+            $nanoseconds -= 1_000_000_000;
+            $seconds++;
+        }
+        return [$seconds, $nanoseconds];
+    }
+
+    /** @return array<string, mixed> */
+    private function checkNow(string $by): array
     {
         $before = $this->latest();
         $listFile = $this->listFile();
@@ -681,7 +777,16 @@ final class Integrity
         }
         $listHash = hash('sha256', (string) $text);
         $this->remember($listHash);
-        [$known, $findings] = $this->scan($list);
+        $late = false;
+        try {
+            [$known, $findings] = $this->scan($list);
+        } catch (IntegrityLate) {
+            // Past the time limit: what was found so far, and where it stopped (§13.2), with what the
+            // check before found where this one did not reach (carried()).
+            $late = true;
+            $known = $this->sofarKnown;
+            $findings = $this->carried($before, $this->ending($this->sofar, $this->place));
+        }
         // A list an update brought: the one its signed manifest names, or said not to be (updates.md §7).
         // A version folder must have that manifest (taking it away must not stop the check); the folder
         // as made has none to have.
@@ -689,7 +794,8 @@ final class Integrity
         if ($signed === false || ($signed !== true && $this->programPrefix() !== '')) {
             array_unshift($findings, $this->finding('home', $listRel, 'list-broken', 'signature'));
         }
-        return $this->keep($by, $before, $listHash, $list['made'], $known, $findings);
+        $kept = $this->keep($by, $before, $listHash, $list['made'], $known, $findings, $late);
+        return $late ? ['state' => 'unfinished', 'reason' => 'time'] + $kept : $kept;
     }
 
     /**
@@ -709,12 +815,25 @@ final class Integrity
         return $this->check($by);
     }
 
-    /** Whether the last check is younger than $ms (and not dated after now). */
+    /** Whether the last check completed is younger than $ms (and not dated after now): one stopped by its time limit is not. */
     public function checkedWithin(int $ms): bool
     {
-        $latest = $this->latest();
+        $at = self::completedAt($this->latest());
         $now = ($this->now)();
-        return $latest !== null && $latest['at'] <= $now && $now - $latest['at'] < $ms;
+        return $at !== null && $at <= $now && $now - $at < $ms;
+    }
+
+    /**
+     * When the last check completed, from the last one kept ($latest, latest()): its time, or, when it
+     * was stopped by its time limit, the time it kept of the last one completed before it (null: none).
+     */
+    public static function completedAt(?array $latest): ?int
+    {
+        if ($latest === null) {
+            return null;
+        }
+        $at = array_key_exists('completed', $latest) ? $latest['completed'] : $latest['at'];
+        return is_int($at) ? $at : null;
     }
 
     /**
@@ -758,8 +877,12 @@ final class Integrity
 
     /**
      * The places looked through with the list: [known files compared, findings with their paths as
-     * bytes]. The public folder first, then the data folder, then the WebGenEngine folder, each with
-     * its own limit, so that what fills one place does not hide another.
+     * bytes]. In the order of STEPS: first what is compared with the lists (the public folder's two, the
+     * WebGenEngine folder's files) and the .htaccess compared with those accepted, then every place's
+     * names (the public folder, the data folder, the WebGenEngine folder), last what must be read to be
+     * told (a .user.ini, a php.ini, the data folder's .htaccess, the site's folder's), so that a check
+     * stopped by its time limit has compared the files and looked at the names (the second review of
+     * #301, low 2). Each place with its own limit, so that what fills one place does not hide another.
      *
      * @return array{0: int, 1: list<array<string, mixed>>}
      */
@@ -769,12 +892,23 @@ final class Integrity
         $this->names = self::LOOK_AT_NAMES;
         $this->unreadable = [];
         $this->told = [];
+        $this->versionsOver = false;
+        $this->versionsRead = [];
+        $this->listed = ['public' => $list['public']];
         $findings = [];
         $known = 0;
+        // What a check stopped by its time limit keeps (check()).
+        $this->sofar = &$findings;
+        $this->sofarKnown = &$known;
+        $publicThere = $this->public !== null && is_dir($this->public);
+        $siteCompared = $this->site !== null && $this->siteCompared && $this->db !== null;
+        // The files whose names alone do not tell what they are, read in the last steps, by place.
+        $reads = ['public' => [], 'data' => []];
+
         // The editor's public folder: its index.php and .htaccess by their own parts, and what is
-        // outside WebGenEngine's block of the .htaccess; scripts and what changes how PHP runs there
-        // are strangers (its other files are never served: every request goes to index.php).
-        if ($this->public === null || !is_dir($this->public)) {
+        // outside WebGenEngine's block of the .htaccess.
+        $this->stepTo('public');
+        if (!$publicThere) {
             $this->add($findings, $this->finding('public', '', 'unchecked'));
         } else {
             foreach ($list['public'] as $rel => $rule) {
@@ -792,18 +926,13 @@ final class Integrity
             // And whatever changed outside the block since the admin accepted it (or the first
             // check saw it), whether the directives above know it or not (§4.8).
             $this->addChange($findings, 'public', '.htaccess', 'outside-changed', 'lines', $this->outsideChange('public'));
-            foreach ($this->walk('public', $this->public, array_filter([$this->home, $this->data, $this->site])) as [$rel, $type]) {
-                if (isset($list['public'][$rel])) {
-                    continue;
-                }
-                $kind = $type === 'file' ? $this->strangerIn($this->public . '/' . $rel, $rel, false) : 'other';
-                if ($kind !== null) {
-                    $this->add($findings, $this->entryFinding('public', $rel, $type, $kind));
-                }
-            }
         }
-        // Every program folder of the WebGenEngine folder, each by its own list (updates.md §7).
-        [$homeList, $listsBroken, $listsTaken] = $this->homeList($list);
+
+        // Every program folder of the WebGenEngine folder, each by its own list (updates.md §7): every
+        // file listed, compared.
+        $this->stepTo('home');
+        [$homeList, $listsBroken, $listsTaken, $homeSizes] = $this->homeList($list);
+        $this->listed['home'] = $homeList;
         foreach ($listsBroken as [$rel, $what]) {
             $this->add($findings, $this->finding('home', $rel, 'list-broken', $what));
         }
@@ -834,21 +963,40 @@ final class Integrity
                 $this->add($findings, $this->finding('home', $running . 'trial.json', 'changed', 'trial'));
             }
         }
+        foreach ($homeList as $rel => $sha) {
+            $known++;
+            $state = $this->compare($this->home . '/' . $rel, $sha, 'file', $homeSizes[$rel] ?? null);
+            if ($state !== 'same') {
+                $this->add($findings, $this->finding('home', $rel, $state));
+            }
+            $this->inTime();
+        }
+        // settings.php: the operator's, so not compared; but it runs, so it holds values only. (Read with
+        // PHP's tokenizer; a server built without it is not told of this, rather than told always.)
+        $settings = $this->home . '/settings.php';
+        if ((file_exists($settings) || is_link($settings)) && function_exists('token_get_all')) {
+            $code = self::readSmall($settings, self::READ_TEXT);
+            if ($code === null || !self::settingsAreValues($code)) {
+                $this->add($findings, $this->finding('home', 'settings.php', 'settings'));
+            }
+        }
+
         // The site's folder: never looked into for strangers (its own scripts), but its .htaccess
-        // outside the block, and the .htaccess, .user.ini and php.ini below it, against those accepted
-        // (§4.8; the review of 2026-12-11), so that cron's check keeps and compares them too.
-        if ($this->site !== null && $this->siteCompared && $this->db !== null) {
+        // outside the block, and the .htaccess, .user.ini and php.ini below it (the last step), against
+        // those accepted (§4.8; the review of 2026-12-11), so that cron's check keeps and compares them too.
+        if ($siteCompared) {
+            $this->stepTo('site');
             $this->budget['site'] = self::LOOK_AT_NAMES;
             if (!is_dir($this->site) && $this->keptRoot() !== null) {
                 // The lines were kept for a folder that is not where settings.php says now.
                 $this->add($findings, $this->finding('site', '', 'site-missing'));
             } elseif (is_dir($this->site)) {
                 $this->addChange($findings, 'site', '.htaccess', 'outside-changed', 'lines', $this->outsideChange('site'));
-                $this->addChange($findings, 'site', '', 'configs-changed', 'configs', $this->configsChange());
             }
         }
         // The folders above both: their .htaccess (the second review of 2026-12-11).
         if ($this->db !== null) {
+            $this->stepTo('above');
             $this->aboveUnseen = false;
             $this->addChange($findings, 'above', '', 'above-changed', 'configs', $this->aboveChange());
             if ($this->aboveUnseen) {
@@ -856,18 +1004,49 @@ final class Integrity
                 $this->add($findings, $this->finding('above', '', 'above-unseen'));
             }
         }
+
+        // The public folder's other entries: scripts and what changes how PHP runs there are strangers
+        // (its other files are never served: every request goes to index.php).
+        if ($publicThere) {
+            $this->stepTo('public-names');
+            foreach ($this->walk('public', $this->public, array_filter([$this->home, $this->data, $this->site])) as [$rel, $type]) {
+                $this->inTime();
+                if (isset($list['public'][$rel])) {
+                    continue;
+                }
+                if ($type === 'file' && self::readFor($rel, false)) {
+                    $reads['public'][] = $rel;
+                    continue;
+                }
+                $kind = $type === 'file' ? $this->strangerIn($this->public . '/' . $rel, $rel, false) : 'other';
+                if ($kind !== null) {
+                    $this->add($findings, $this->entryFinding('public', $rel, $type, $kind));
+                }
+            }
+        }
         // The data folder: the people's files are not looked at; only what could run, or change what
         // is refused there. The quarantine and the backups' pictures have names of a known shape.
+        $this->stepTo('data-names');
         $dataListed = $this->inside($this->data, $this->home) && isset($homeList[$this->relative($this->home, $this->data) . '/.htaccess']);
         foreach ($this->walk('data', $this->data, array_filter([$this->site]), [self::QUARANTINE, 'backups/media']) as [$rel, $type]) {
+            $this->inTime();
             if ($rel === '.htaccess') {
                 // On the list (the data folder in the WebGenEngine folder): compared with it above.
-                if (!$dataListed && ($type !== 'file' || !self::denies((string) self::readSmall($this->data . '/.htaccess', self::READ_TEXT)))) {
+                if ($dataListed) {
+                    continue;
+                }
+                if ($type === 'file') {
+                    $reads['data'][] = $rel;
+                } else {
                     $this->add($findings, $this->finding('data', $rel, 'changed'));
                 }
                 continue;
             }
             if (str_starts_with($rel, self::QUARANTINE . '/')) {
+                if ($type === 'file' && $rel === self::QUARANTINE . '/.htaccess') {
+                    $reads['data'][] = $rel;
+                    continue;
+                }
                 $finding = $this->inQuarantine($rel, $type);
                 if ($finding !== null) {
                     $this->add($findings, $finding);
@@ -875,6 +1054,10 @@ final class Integrity
                 continue;
             }
             if ($type === 'file' && str_starts_with($rel, 'backups/media/') && substr_count($rel, '/') === 2 && preg_match(self::MEDIA_NAME, basename($rel)) === 1) {
+                continue;
+            }
+            if ($type === 'file' && self::readFor($rel, true)) {
+                $reads['data'][] = $rel;
                 continue;
             }
             // A link is told of when its name could run or change what runs (the people's files may be links).
@@ -887,16 +1070,22 @@ final class Integrity
                 $this->add($findings, $this->entryFinding('data', $rel, $type, $kind));
             }
         }
-        // The WebGenEngine folder: every file listed, compared; any other file is a stranger.
-        foreach ($homeList as $rel => $sha) {
-            $known++;
-            $state = $this->compare($this->home . '/' . $rel, $sha, 'file');
-            if ($state !== 'same') {
-                $this->add($findings, $this->finding('home', $rel, $state));
-            }
-        }
+        // The WebGenEngine folder: any file not listed is a stranger.
+        $this->stepTo('home-names');
+        $notRead = [];
         foreach ($this->walk('home', $this->home, array_filter([$this->data, $this->site])) as [$rel, $type]) {
+            $this->inTime();
             if (isset($homeList[$rel]) || $rel === self::LIST_FILE || in_array($rel, self::OPERATOR, true) || self::versionFile($rel)) {
+                continue;
+            }
+            // In a version folder whose list was not read (more than VERSIONS_READ): that folder told of
+            // once, not looked through (the second review of #301, low 4), rather than each file in it.
+            $folder = $this->versionsOver ? $this->versionNotRead($rel) : null;
+            if ($folder !== null) {
+                if (!isset($notRead[$folder])) {
+                    $notRead[$folder] = true;
+                    $this->add($findings, $this->finding('home', $folder, 'incomplete', 'version'));
+                }
                 continue;
             }
             $name = basename($rel);
@@ -906,27 +1095,157 @@ final class Integrity
             }
             $this->add($findings, $this->entryFinding('home', $rel, $type, $this->kindOf($rel, $script, true)));
         }
-        // settings.php: the operator's, so not compared; but it runs, so it holds values only. (Read with
-        // PHP's tokenizer; a server built without it is not told of this, rather than told always.)
-        $settings = $this->home . '/settings.php';
-        if ((file_exists($settings) || is_link($settings)) && function_exists('token_get_all')) {
-            $code = self::readSmall($settings, self::READ_TEXT);
-            if ($code === null || !self::settingsAreValues($code)) {
-                $this->add($findings, $this->finding('home', 'settings.php', 'settings'));
+
+        // What the names did not tell: a .user.ini or php.ini, read as PHP reads it.
+        if ($publicThere) {
+            $this->stepTo('public-reads');
+            foreach ($reads['public'] as $rel) {
+                $this->inTime();
+                $kind = $this->strangerIn($this->public . '/' . $rel, $rel, false);
+                if ($kind !== null) {
+                    $this->add($findings, $this->entryFinding('public', $rel, 'file', $kind));
+                }
             }
         }
+        // And in the data folder, its .htaccess too (WebGenEngine's own refuses everything).
+        $this->stepTo('data-reads');
+        foreach ($reads['data'] as $rel) {
+            $this->inTime();
+            if ($rel === '.htaccess') {
+                if (!self::denies((string) self::readSmall($this->data . '/.htaccess', self::READ_TEXT))) {
+                    $this->add($findings, $this->finding('data', $rel, 'changed'));
+                }
+                continue;
+            }
+            if (str_starts_with($rel, self::QUARANTINE . '/')) {
+                $finding = $this->inQuarantine($rel, 'file');
+                if ($finding !== null) {
+                    $this->add($findings, $finding);
+                }
+                continue;
+            }
+            $kind = $this->strangerIn($this->data . '/' . $rel, $rel, true);
+            if ($kind !== null) {
+                $this->add($findings, $this->entryFinding('data', $rel, 'file', $kind));
+            }
+        }
+        // The site's folder's .htaccess, .user.ini and php.ini below it, each read and hashed.
+        if ($siteCompared && is_dir($this->site)) {
+            $this->stepTo('site-configs');
+            $this->addChange($findings, 'site', '', 'configs-changed', 'configs', $this->configsChange());
+        }
+        return [$known, $this->ending($findings, null)];
+    }
+
+    /** The step of scan() begun, and the place it looks through (STEPS). */
+    private function stepTo(string $step): void
+    {
+        $this->step = $step;
+        $this->place = self::STEPS[$step];
+    }
+
+    /** Whether what a plain file not in the list is takes reading it (strangerIn()): then it is read in the last steps (scan()). */
+    private static function readFor(string $rel, bool $inData): bool
+    {
+        $name = basename($rel);
+        return preg_match(self::SCRIPT, $name) !== 1 && (($inData && $name === '.htaccess') || in_array(strtolower($name), ['.user.ini', 'php.ini'], true));
+    }
+
+    /** The version folder ("versions/<name>") a path of the WebGenEngine folder is in when its list was not read this check, or null. */
+    private function versionNotRead(string $rel): ?string
+    {
+        $parts = explode('/', $rel, 3);
+        return count($parts) === 3 && $parts[0] === self::VERSIONS && preg_match(self::VERSION_FOLDER, $parts[1]) === 1 && !isset($this->versionsRead[$parts[0] . '/' . $parts[1] . '/'])
+            ? $parts[0] . '/' . $parts[1]
+            : null;
+    }
+
+    /**
+     * The findings of a check stopped by its time limit ($findings, ending()'s), with those of the check
+     * before in the steps this one did not reach (the one it stopped in too), as they were found (their
+     * "since" kept by keep()), unless found now: a change found is told until a check that reaches it
+     * no more finds it (the second review of #301, low 3; before, a check stopped early dropped it).
+     * Not the time limit's "incomplete" of the check before, nor what is not found in a step (the
+     * list's own: list-missing, the running list's list-broken, told before any step), and at most
+     * MAX_FINDINGS by place.
+     *
+     * @param list<array<string, mixed>> $findings
+     * @return list<array<string, mixed>>
+     */
+    private function carried(?array $before, array $findings): array
+    {
+        $steps = array_keys(self::STEPS);
+        $at = (int) array_search($this->step, $steps, true);
+        $now = array_fill_keys(array_column($findings, 'id'), true);
+        foreach ($before['findings'] ?? [] as $f) {
+            if (!is_array($f) || !is_string($f['id'] ?? null) || isset($now[$f['id']]) || !is_string($f['scope'] ?? null) || !is_string($f['path'] ?? null) || !is_string($f['kind'] ?? null)
+                || ($f['kind'] === 'incomplete' && ($f['what'] ?? null) === 'time')) {
+                continue;
+            }
+            // The path as bytes again (keep() shows it in letters, with its bytes beside when it is not those).
+            $path = is_string($f['pathHex'] ?? null) ? @hex2bin($f['pathHex']) : $f['path'];
+            $step = is_string($path) ? $this->stepOf($f['scope'], $path, $f['kind'], is_string($f['what'] ?? null) ? $f['what'] : null) : null;
+            if ($step === null || array_search($step, $steps, true) < $at || ($this->told[$f['scope']] ?? 0) >= self::MAX_FINDINGS) {
+                continue;
+            }
+            $this->told[$f['scope']] = ($this->told[$f['scope']] ?? 0) + 1;
+            unset($f['since'], $f['pathHex']);
+            $f['path'] = $path;
+            $findings[] = $f;
+            $now[$f['id']] = true;
+        }
+        return $findings;
+    }
+
+    /** The step of scan() (STEPS) that finds a finding of this kind at this path, or null for one found before them (the list's own). */
+    private function stepOf(string $scope, string $path, string $kind, ?string $what): ?string
+    {
+        return match ($scope) {
+            'public' => in_array($kind, ['unchecked', 'changed', 'missing', 'outside', 'outside-changed', 'outside-unchecked'], true) || isset($this->listed['public'][$path])
+                ? 'public'
+                : ($kind === 'unknown' && in_array(strtolower(basename($path)), ['.user.ini', 'php.ini'], true) ? 'public-reads' : 'public-names'),
+            'home' => match (true) {
+                $kind === 'list-missing', $kind === 'list-broken' && $path === $this->programPrefix() . self::LIST_FILE => null,
+                in_array($kind, ['list-broken', 'changed', 'missing', 'settings'], true), isset($this->listed['home'][$path]) => 'home',
+                default => 'home-names',
+            },
+            'data' => $kind === 'changed' || ($kind === 'unknown' && $what === 'config') ? 'data-reads' : 'data-names',
+            'site' => $kind === 'site-missing' || ($path === '.htaccess' && in_array($kind, ['outside-changed', 'outside-unchecked'], true)) ? 'site' : 'site-configs',
+            'above' => 'above',
+            default => null,
+        };
+    }
+
+    /**
+     * The findings of scan() with what it could not look through: the folders that could not be
+     * listed, and each place not looked through to its end (past its limit of entries or of findings,
+     * more version folders than are read, or, $late, the place where the time limit stopped the check:
+     * "incomplete" with what "time").
+     *
+     * @param list<array<string, mixed>> $findings
+     * @return list<array<string, mixed>>
+     */
+    private function ending(array $findings, ?string $late): array
+    {
         foreach ($this->unreadable as $f) {
             $this->add($findings, $f);
         }
-        // A place not looked through to its end: past its limit of entries or of findings.
         $incomplete = array_keys(array_filter($this->budget, static fn (int $left): bool => $left < 0));
         if ($this->names < 0) {
             $incomplete[] = 'data';
         }
-        foreach (array_unique($incomplete) as $scope) {
-            $findings[] = $this->finding($scope, '', 'incomplete');
+        if ($this->versionsOver) {
+            $incomplete[] = 'home';
         }
-        return [$known, $findings];
+        foreach (array_unique($incomplete) as $scope) {
+            if ($scope !== $late) {
+                $findings[] = $this->finding($scope, '', 'incomplete');
+            }
+        }
+        if ($late !== null) {
+            $findings[] = $this->finding($late, '', 'incomplete', 'time');
+        }
+        return $findings;
     }
 
     // ------------------------------------------------------------ the lines outside the block (§4.8)
@@ -1288,6 +1607,8 @@ final class Integrity
         $this->budget['site'] = self::LOOK_AT_NAMES;
         $files = [];
         foreach ($this->walk('site', $this->site, array_values(array_filter([$this->public, $this->home, $this->data]))) as [$rel, $type]) {
+            // Each may be read and hashed: under the time limit (the review of #301, middle 2).
+            $this->inTime();
             if ($rel === '.htaccess') {
                 continue;
             }
@@ -1661,7 +1982,13 @@ final class Integrity
             if (!is_file($file) || is_link($file)) {
                 return ['ok' => false, 'reason' => 'link'];
             }
-            if (!is_readable($file) || hash_file('sha256', $file) === false) {
+            // Read without waiting, and only as a plain file (hashPlain()): what was put there since the
+            // look (a named pipe) is not one, and is left where it is.
+            $read = is_readable($file) ? self::hashPlain($file) : false;
+            if ($read === null) {
+                return ['ok' => false, 'reason' => 'link'];
+            }
+            if ($read === false) {
                 // Not read, so not kept for certain, nor put back: left where it is.
                 return ['ok' => false, 'reason' => 'unreadable'];
             }
@@ -1676,9 +2003,11 @@ final class Integrity
             }
             clearstatcache();
             // What was moved is what is recorded: a file put in its place since the check is moved as
-            // it is; a link put there is not kept.
-            $sha = is_link($kept) ? false : hash_file('sha256', $kept);
-            if ($sha === false) {
+            // it is; a link put there, or anything else that is not a plain file (a named pipe), is not
+            // kept (it is put back).
+            $moved = @lstat($kept);
+            $sha = $moved !== false && ($moved['mode'] & 0170000) === 0100000 ? self::hashPlain($kept) : null;
+            if (!is_string($sha)) {
                 self::moveBack($kept, $file);
                 return ['ok' => false, 'reason' => 'link'];
             }
@@ -1722,7 +2051,8 @@ final class Integrity
             if ($record === null || isset($record['restored']) || !is_file($kept) || is_link($kept)) {
                 return ['ok' => false, 'reason' => 'no-quarantine'];
             }
-            if (hash_file('sha256', $kept) !== $record['sha256']) {
+            // Read without waiting, as a plain file only (hashPlain()): anything else is not what was moved.
+            if (self::hashPlain($kept) !== $record['sha256']) {
                 return ['ok' => false, 'reason' => 'changed'];
             }
             $to = $this->inPlace($record['scope'], $record['raw'], true);
@@ -1780,7 +2110,26 @@ final class Integrity
                 return null;
             }
         }
-        return $list + ['made' => null];
+        // The files' sizes (2026-12-12): optional, so that a list made before them is read as it was
+        // (and an older WebGenEngine reads a newer list, an update's package's: it passes over them).
+        // When there, each of a file listed, its bytes and line ends whole numbers; any other key of
+        // one is passed over, so that a later version may add one without this one refusing its list.
+        $sizes = [];
+        if (array_key_exists('sizes', $list)) {
+            if (!is_array($list['sizes']) || ($list['sizes'] !== [] && array_is_list($list['sizes']))) {
+                return null;
+            }
+            foreach ($list['sizes'] as $rel => $size) {
+                if (!is_string($rel) || !isset($list['home'][$rel]) || !is_array($size)
+                    || !is_int($size['bytes'] ?? null) || !is_int($size['lf'] ?? null) || $size['bytes'] < 0 || $size['lf'] < 0 || $size['lf'] > $size['bytes']) {
+                    return null;
+                }
+                $sizes[$rel] = ['bytes' => $size['bytes'], 'lf' => $size['lf']];
+            }
+        }
+        $read = $list + ['made' => null];
+        $read['sizes'] = $sizes;
+        return $read;
     }
 
     /** A .htaccess or another small file of words, read as the check reads them (readSmall), or null. */
@@ -1814,34 +2163,51 @@ final class Integrity
      * that names that list (else anyone could put a folder there with a list that names their own
      * files); last the folder as made's own checksums.json. That list is never signed, so it vouches
      * for nothing under versions/ (its lines there are not taken: the security review of 2026-12-11,
-     * updates.md §13.1). A list not taken is said so, and the folder's files are strangers.
+     * updates.md §13.1). A list not taken is said so, and the folder's files are strangers. Last, each
+     * file's size as the list that names it has it (null where that list has none: one made before them).
      *
-     * @return array{0: array<string, string>, 1: list<array{0: string, 1: string|null}>, 2: array<string, array<string, mixed>>}
+     * @return array{0: array<string, string>, 1: list<array{0: string, 1: string|null}>, 2: array<string, array<string, mixed>>, 3: array<string, array{bytes: int, lf: int}|null>}
      */
     private function homeList(array $list): array
     {
         $prefix = $this->programPrefix();
         $files = [];
+        $sizes = [];
         foreach ($list['home'] as $rel => $sha) {
             if ($prefix === '' && self::underVersions($rel)) {
                 continue;
             }
             $files[$prefix . $rel] = $sha;
+            $sizes[$prefix . $rel] = $list['sizes'][$rel] ?? null;
         }
         $lists = [$prefix => $list];
         $broken = [];
         $others = [];
+        // The version the running one goes back to (its before.json's) first: folders put beside it
+        // must not push it out of those read (the second review of #301, low 4).
+        $back = $prefix === '' ? null : $this->goesBackTo($prefix);
+        if ($back !== null) {
+            $others[$back] = $this->home . '/' . $back . self::LIST_FILE;
+        }
         $versions = $this->home . '/' . self::VERSIONS;
         foreach (is_dir($versions) && !is_link($versions) ? (scandir($versions) ?: []) : [] as $name) {
             $rel = self::VERSIONS . '/' . $name . '/';
-            if (preg_match(self::VERSION_FOLDER, $name) === 1 && $rel !== $prefix && !is_link($versions . '/' . $name) && is_dir($versions . '/' . $name)) {
+            if (preg_match(self::VERSION_FOLDER, $name) === 1 && $rel !== $prefix && !isset($others[$rel]) && !is_link($versions . '/' . $name) && is_dir($versions . '/' . $name)) {
+                // VERSIONS_READ at most (each list read up to 8 MB, its signature checked): the others'
+                // files are strangers, and the folder is told not looked through (§13.2).
+                if (count($others) >= self::VERSIONS_READ) {
+                    $this->versionsOver = true;
+                    break;
+                }
                 $others[$rel] = $versions . '/' . $name . '/' . self::LIST_FILE;
             }
         }
         if ($prefix !== '') {
             $others[''] = $this->home . '/' . self::LIST_FILE;
         }
+        $this->versionsRead = array_fill_keys([$prefix, ...array_keys($others)], true);
         foreach ($others as $rel => $file) {
+            $this->inTime();
             if ($rel === '' && !file_exists($file) && !is_link($file)) {
                 // The folder as made, its list taken away after an update: its files are strangers.
                 continue;
@@ -1858,13 +2224,32 @@ final class Integrity
             }
             $lists[$rel] = $other;
             foreach ($other['home'] as $path => $sha) {
-                if ($rel === '' && self::underVersions($path)) {
+                if (($rel === '' && self::underVersions($path)) || isset($files[$rel . $path])) {
                     continue;
                 }
-                $files[$rel . $path] ??= $sha;
+                $files[$rel . $path] = $sha;
+                $sizes[$rel . $path] = $other['sizes'][$path] ?? null;
             }
         }
-        return [$files, $broken, $lists];
+        return [$files, $broken, $lists, $sizes];
+    }
+
+    /**
+     * The version folder ("versions/<name>/") the running one ($prefix) goes back to, as its
+     * before.json's "dir" names it, or null: none, or not a version folder of this WebGenEngine folder.
+     * Only which list homeList() reads first: before.json itself is checked after (scan()), as ever.
+     */
+    private function goesBackTo(string $prefix): ?string
+    {
+        $text = self::readSmall($this->home . '/' . $prefix . 'before.json', self::READ_TEXT);
+        $before = $text === null ? null : json_decode($text, true);
+        $dir = is_array($before) && is_string($before['dir'] ?? null) && $before['dir'] !== '' ? realpath($before['dir']) : false;
+        $home = realpath($this->home);
+        if ($dir === false || $home === false || dirname($dir) !== $home . '/' . self::VERSIONS || preg_match(self::VERSION_FOLDER, basename($dir)) !== 1 || !is_dir($dir)) {
+            return null;
+        }
+        $rel = self::VERSIONS . '/' . basename($dir) . '/';
+        return $rel === $prefix ? null : $rel;
     }
 
     /** Whether a path of the WebGenEngine folder is under versions/. */
@@ -1955,20 +2340,111 @@ final class Integrity
     }
 
     /**
+     * A file's SHA-256, read a part at a time so that a check with a time limit ends on time however
+     * big the file (one of a list made before the sizes; the review of #271, information 1); false when
+     * it cannot be opened, null when it is not a plain file now (openPlain()).
+     */
+    private function hashOf(string $file): string|false|null
+    {
+        return self::hashPlain($file, fn () => $this->inTime());
+    }
+
+    /**
+     * A plain file's SHA-256, read a part (1 MB) at a time, $each called after each part: false when it
+     * cannot be opened or read, null when it is not a plain file as opened (openPlain(): a named pipe
+     * put in its place is never waited on). Moving aside and back hash with it too (the second review
+     * of #301, low 1: hash_file() waited there for a writer that never came, the quarantine's lock held).
+     */
+    private static function hashPlain(string $file, ?\Closure $each = null): string|false|null
+    {
+        $handle = self::openPlain($file);
+        if (!is_resource($handle)) {
+            return $handle;
+        }
+        try {
+            $context = hash_init('sha256');
+            while (!feof($handle)) {
+                $part = fread($handle, 1 << 20);
+                if ($part === false) {
+                    return false;
+                }
+                hash_update($context, $part);
+                if ($each !== null) {
+                    $each();
+                }
+            }
+            return hash_final($context);
+        } finally {
+            fclose($handle);
+        }
+    }
+
+    /** Throws IntegrityLate once this check is past its time limit (check()'s $limitMs). */
+    private function inTime(): void
+    {
+        if ($this->deadline !== null && hrtime() > $this->deadline) {
+            throw new IntegrityLate();
+        }
+    }
+
+    /**
+     * A file opened to be read, only when it is a plain file as opened: false when it cannot be opened,
+     * null when it is something else (a named pipe, a device). Opened without waiting (O_NONBLOCK): a
+     * named pipe put where a file was, between a look at it and its opening, would have the opening
+     * wait for a writer for ever (the review of #301, middle 3); a plain file is read as ever.
+     *
+     * @return resource|false|null
+     */
+    private static function openPlain(string $file): mixed
+    {
+        $handle = @fopen($file, 'rbn');
+        if ($handle === false) {
+            return false;
+        }
+        $stat = @fstat($handle);
+        if ($stat === false || ($stat['mode'] & 0170000) !== 0100000) {
+            fclose($handle);
+            return null;
+        }
+        return $handle;
+    }
+
+    /**
      * A plain file's bytes, at most $max of them, or null: not there, not a plain file (a link, a
-     * folder, a named pipe that would never end), not readable, or bigger.
+     * folder, a named pipe that would never end: openPlain()), not readable, or bigger.
      */
     private static function readSmall(string $file, int $max): ?string
     {
-        if (is_link($file) || !is_file($file) || !is_readable($file) || filesize($file) > $max) {
+        if (is_link($file) || !is_file($file)) {
             return null;
         }
-        $text = @file_get_contents($file, false, null, 0, $max + 1);
-        return is_string($text) && strlen($text) <= $max ? $text : null;
+        $handle = self::openPlain($file);
+        if (!is_resource($handle)) {
+            return null;
+        }
+        try {
+            $stat = @fstat($handle);
+            if ($stat === false || $stat['size'] > $max) {
+                return null;
+            }
+            $text = @stream_get_contents($handle, $max + 1);
+            return is_string($text) && strlen($text) <= $max ? $text : null;
+        } finally {
+            fclose($handle);
+        }
     }
 
-    /** "same", "changed", "missing", "link" or "unreadable", by the rule: the whole file, its block, or index.php without its home line. */
-    private function compare(string $file, string $sha, string $rule): string
+    /**
+     * "same", "changed", "missing", "link" or "unreadable", by the rule: the whole file, its block, or
+     * index.php without its home line. A whole file whose size the list has ($size) and that is of
+     * another size is changed, told without reading it: the same file is its bytes, or its bytes with
+     * every line end CRLF, nothing between (the review of #271, information 3: a file made huge is not
+     * read through; the review of #301: a CR put before some line ends only is changed). A file that is
+     * not a plain one when it is opened (a named pipe put in its place) is changed.
+     *
+     * @param array{bytes: int, lf: int}|null $size
+     */
+    private function compare(string $file, string $sha, string $rule, ?array $size = null): string
     {
         if (is_link($file)) {
             return 'link';
@@ -1983,7 +2459,20 @@ final class Integrity
             return 'unreadable';
         }
         if ($rule === 'file') {
-            $hash = hash_file('sha256', $file);
+            if ($size !== null) {
+                clearstatcache(true, $file);
+                $bytes = @filesize($file);
+                if ($bytes === false) {
+                    return 'unreadable';
+                }
+                if ($bytes !== $size['bytes'] && $bytes !== $size['bytes'] + $size['lf']) {
+                    return 'changed';
+                }
+            }
+            $hash = $this->hashOf($file);
+            if ($hash === null) {
+                return 'changed';
+            }
             if ($hash === false) {
                 return 'unreadable';
             }
@@ -2130,6 +2619,7 @@ final class Integrity
                 if ($isCheap ? --$this->names < 0 : --$this->budget[$scope] < 0) {
                     return $out;
                 }
+                $this->inTime();
                 $rel = $folder === '' ? $name : $folder . '/' . $name;
                 $path = $real . '/' . $rel;
                 if (is_link($path)) {
@@ -2176,8 +2666,14 @@ final class Integrity
         return (string) preg_replace_callback('/[\x00-\x1f\x7f-\xff]/', $escape, $path);
     }
 
-    /** The check kept as the last one, each finding with when it was first found (carried from before). */
-    private function keep(string $by, ?array $before, string $listHash, ?string $made, int $known, array $findings): array
+    /**
+     * The check kept as the last one, each finding with when it was first found (carried from before).
+     * One stopped by its time limit ($late) with "unfinished" and when the last check completed
+     * ("completed": the one kept before's; a check completed is completed at its own "at"). And when
+     * cron's check last stopped so ("cronUnfinished": carried by the checks of the screen, which have
+     * no limit, until one of cron's ends).
+     */
+    private function keep(string $by, ?array $before, string $listHash, ?string $made, int $known, array $findings, bool $late = false): array
     {
         $at = ($this->now)();
         $since = [];
@@ -2195,13 +2691,22 @@ final class Integrity
         }
         unset($f);
         $state = ['v' => 1, 'at' => $at, 'by' => $by, 'list' => $listHash, 'made' => $made, 'known' => $known, 'incomplete' => in_array('incomplete', array_column($findings, 'kind'), true), 'findings' => $findings];
+        if ($late) {
+            $state['unfinished'] = 'time';
+            $state['completed'] = self::completedAt($before);
+        }
+        $cronUnfinished = $by === 'cron' ? ($late ? $at : null) : ($before['cronUnfinished'] ?? null);
+        if (is_int($cronUnfinished)) {
+            $state['cronUnfinished'] = $cronUnfinished;
+        }
         // Completed once its result is written: the mark of checks begun taken away (§13.1). A result
         // that cannot be written leaves it, and is said ("kept": the screen tells of it). So does one
         // too large for latest() to read back (findings with long paths): never written, so that the
-        // last one kept stays, and the e-mail is not left without one.
+        // last one kept stays, and the e-mail is not left without one. One stopped by its time limit
+        // is written (what it found is told at once) and leaves it too: it is not completed (§13.2).
         $text = self::json($state) . "\n";
         $unkept = strlen($text) > self::READ_STATE ? 'large' : (self::writeFile($this->data . '/' . self::STATE_FILE, $text) ? null : 'write');
-        if ($unkept === null) {
+        if ($unkept === null && !$late) {
             @unlink($this->data . '/' . self::TRIES_FILE);
         }
         return ['state' => 'checked', 'kept' => $unkept === null] + ($unkept === null ? [] : ['unkept' => $unkept]) + $state;
@@ -2330,14 +2835,21 @@ final class Integrity
         }
     }
 
-    /** rename, else a copy made new (never over a name taken, nor through a link) checked by its hash, and the original taken away. */
+    /**
+     * rename, else a copy made new (never over a name taken, nor through a link) checked by its hash, and
+     * the original taken away. Only a plain file is copied (hashPlain(), copyNew()): one that is not is
+     * left where it is.
+     */
     private static function move(string $from, string $to): bool
     {
         if (@rename($from, $to)) {
             return true;
         }
-        $sha = hash_file('sha256', $from);
-        if ($sha === false || !self::copyNew($from, $to) || hash_file('sha256', $to) !== $sha) {
+        $sha = self::hashPlain($from);
+        if (!is_string($sha) || !self::copyNew($from, $to)) {
+            return false;
+        }
+        if (self::hashPlain($to) !== $sha) {
             @unlink($to);
             return false;
         }
@@ -2371,11 +2883,15 @@ final class Integrity
         if (file_exists($to) || is_link($to)) {
             return 'occupied';
         }
-        $sha = hash_file('sha256', $kept);
+        // A plain file only, read without waiting (hashPlain()).
+        $sha = self::hashPlain($kept);
+        if (!is_string($sha)) {
+            return 'move-failed';
+        }
         if (!self::copyNew($kept, $to)) {
             return file_exists($to) || is_link($to) ? 'occupied' : 'move-failed';
         }
-        if (hash_file('sha256', $to) !== $sha) {
+        if (self::hashPlain($to) !== $sha) {
             @unlink($to);
             return 'move-failed';
         }
@@ -2383,15 +2899,19 @@ final class Integrity
         return 'ok';
     }
 
-    /** A copy into a file made new ("x": never over a name taken, nor through a link there). */
+    /**
+     * A copy into a file made new ("x": never over a name taken, nor through a link there), of a plain
+     * file only, opened without waiting (openPlain()): nothing is made when it is not one.
+     */
     private static function copyNew(string $from, string $to): bool
     {
-        $in = @fopen($from, 'rb');
-        $out = @fopen($to, 'xb');
-        $ok = $in !== false && $out !== false && stream_copy_to_stream($in, $out) !== false;
-        if ($in !== false) {
-            fclose($in);
+        $in = self::openPlain($from);
+        if (!is_resource($in)) {
+            return false;
         }
+        $out = @fopen($to, 'xb');
+        $ok = $out !== false && stream_copy_to_stream($in, $out) !== false;
+        fclose($in);
         if ($out !== false) {
             fclose($out);
         } else {

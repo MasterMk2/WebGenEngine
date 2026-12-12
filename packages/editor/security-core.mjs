@@ -136,8 +136,10 @@ export function itemWords(item, now, thisYear = null) {
       const after = 'このままでは、定期実行（cron）での確認とメールでのお知らせが、前の結果のままになります。';
       const unkept = item.unkept === 'large' ? `見つかったものが多すぎて、確認の結果を保存できませんでした。${after}`
         : item.unkept ? `ただし、確認の結果を保存できませんでした。${after}サーバー管理者に、データのフォルダの空き容量と書き込みの権限を確認してもらってください。` : '';
-      if (item.total === 0) return { title, text: `本体ファイル ${item.known} 個に、書き換えや見覚えのないファイルはありません${checked}。${made}${unkept}` };
-      return { title, text: `本体ファイルに、書き換えられたファイルや見覚えのないファイルが ${item.total} 件あります${checked}。下の一覧を確認してください。${unkept}` };
+      // Cron's check stopped by its time limit (Security::CHECK_LIMIT_MS) since its last one that ended (§13.2).
+      const late = item.cronUnfinished ? `ただし、定期実行（cron）での確認が、${when(item.cronUnfinished, thisYear)} に時間の上限（3 分）までに終わりませんでした。終わらなかった部分は確認できていません。大量のファイルや大きなファイルが置かれていないか、サーバー管理者に確認してもらってください。` : '';
+      if (item.total === 0) return { title, text: `本体ファイル ${item.known} 個に、書き換えや見覚えのないファイルはありません${checked}。${made}${unkept}${late}` };
+      return { title, text: `本体ファイルに、書き換えられたファイルや見覚えのないファイルが ${item.total} 件あります${checked}。下の一覧を確認してください。${unkept}${late}` };
     }
     case 'site-php':
       return siteScriptWords(item);
@@ -298,6 +300,10 @@ export function findingWords(f) {
       if (f.what === 'signature') return { what: 'ファイルの一覧が、配布元の署名と一致しません', todo: '一覧（checksums.json）が書き換えられたおそれがあります。本体ファイルも書き換えられている可能性があるため、サーバー管理者に確認してもらってください。' };
       return { what: 'ファイルの一覧が読み取れません', todo: '配布された一式の checksums.json をアップロードし直してください。' };
     case 'incomplete':
+      // Stopped by its time limit (cron's, §13.2): what it found before is told of above.
+      if (f.what === 'time') return { what: '時間の上限までに、最後まで確認できませんでした', todo: '確認できていない部分に何があるかは分かりません。大量のファイルや大きなファイルが置かれていないか、サーバー管理者に確認してもらってください。' };
+      // A version folder past those whose lists are read (Integrity::VERSIONS_READ; the second review of #301, low 4).
+      if (f.what === 'version') return { what: 'バージョンのフォルダが多すぎるため、このフォルダの中は確認していません', todo: '更新で残るのは、動いているバージョンとその前のバージョンのフォルダだけです。心当たりが無ければ、サーバー管理者にこのフォルダを削除してもらってください。' };
       return { what: 'ファイルが多すぎるため、一部を確認できませんでした', todo: '確認できていない部分に何があるかは分かりません。不要なファイルが大量に置かれていないか、サーバー管理者に確認してもらってください。' };
     default:
       return { what: f.kind, todo: '' };

@@ -721,6 +721,13 @@ try {
     $prRows = -1;
 }
 check($prRows === 20, 'twenty rows a session at most (' . $prRows . ')');
+// The cleaning (by seen_at) and the counting of a session's rows (by session) each go by an index of
+// their own (the review of #261, information 2: the one on (page, seen_at) served neither). SQLite's plan.
+if ($prDb->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+    $prPlan = static fn (string $sql): string => implode(' | ', array_column($prDb->query('EXPLAIN QUERY PLAN ' . $sql)->fetchAll(PDO::FETCH_ASSOC), 'detail'));
+    $prPlans = [$prPlan('DELETE FROM page_presence WHERE seen_at <= 1 OR seen_at > 2'), $prPlan("SELECT id FROM page_presence WHERE session = 'x' ORDER BY seen_at DESC, id")];
+    check(str_contains($prPlans[0], 'page_presence_seen') && str_contains($prPlans[1], 'page_presence_session'), 'the beats\' cleaning and a session\'s count go by indexes: ' . json_encode($prPlans));
+}
 // Never in the record of changes (a line every 30 s would fill it).
 check(!str_contains((string) @file_get_contents($prAudit), '/presence') && str_contains((string) @file_get_contents($prAudit), '/api/pages/news/load'), 'the beats are not in the record of changes, the rest is');
 // Signed out: not shown, though its last beat is fresh.

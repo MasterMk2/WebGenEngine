@@ -150,6 +150,8 @@ final class Schema
         'page_presence' => [
             'CREATE TABLE IF NOT EXISTS page_presence ( id TEXT PRIMARY KEY, page TEXT NOT NULL, session TEXT NOT NULL, user TEXT NOT NULL, seen_at INTEGER NOT NULL )',
             'CREATE INDEX IF NOT EXISTS page_presence_page ON page_presence (page, seen_at)',
+            'CREATE INDEX IF NOT EXISTS page_presence_seen ON page_presence (seen_at)',
+            'CREATE INDEX IF NOT EXISTS page_presence_session ON page_presence (session)',
         ],
         // Notices.php
         'login_devices' => [
