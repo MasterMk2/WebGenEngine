@@ -770,6 +770,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     }
     return out.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   })();
+  const postPaths = posts === null ? null : new Set(posts.map((x) => x.path));
 
   // ---- the report
   const lines = [];
@@ -1974,20 +1975,23 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     return { props, view: { props, notes, many: across > 3 ? across : 0 } };
   }
   // The top page's lists of the latest posts (§3.7.7, B14): boxes of one shape side by side, two or
-  // more, each a post's: linking to a published post of the export's table (links.json), or, without
-  // the table, of WordPress's class for a post (post_class(): type-post). A run of cards that link to
-  // pages, or say nothing of posts, is no such list (converted as measured, as before).
+  // more, each one post's: its links to published posts of the export's table (links.json) all to the
+  // same one, or, without the table, one box of WordPress's class for a post (post_class(): type-post)
+  // in it. A box of more than one post (columns of news and of the blog side by side) is no item: the
+  // lists in it are looked at instead. A run of cards that link to pages, or say nothing of posts, is
+  // no such list (converted as measured, as before).
   function recentListsOf(p, middle, outside) {
     const found = [];
     const postOf = (item) => {
-      if (posts === null) return [...walk(item)].some((x) => hasCls(x, ['type-post'])) ? '' : null;
+      if (postPaths === null) return [...walk(item)].filter((x) => hasCls(x, ['type-post'])).length === 1 ? '' : null;
+      const linked = new Set();
       for (const a of walk(item)) {
         if (a.tag !== 'a' || offscreen(a)) continue;
         const t = linkTarget(a.attrs.href, home, p.box.url);
         const path = typeof t.href === 'string' ? t.href.split('#')[0] : null;
-        if (path !== null && posts.some((x) => x.path === path)) return path;
+        if (path !== null && postPaths.has(path)) linked.add(path);
       }
-      return null;
+      return linked.size === 1 ? [...linked][0] : null;
     };
     for (const b of middle) {
       for (const n of walk(b)) {

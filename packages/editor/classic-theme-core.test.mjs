@@ -898,8 +898,10 @@ test('a box\'s words beside its boxes: before them all or after them all, there;
 
 // The left sidebar's sample with a band of news between its hero and its text: a heading, a list of
 // posts (each a date and a link), a link to them all. The posts' table (links.json) as the screen passes it.
+// columns: 2 puts a column of the blog's posts beside the news, each column its heading and list.
 const NEWS_POSTS = [['/2026/12/third/', '2026-12-03'], ['/2026/12/second/', '2026-12-02'], ['/2026/12/first/', '2026-12-01']];
-function withNews({ hrefs = NEWS_POSTS.map(([h]) => h), table = 'posts', item = {}, pictures = false, inContent = false } = {}) {
+const BLOG_POSTS = [['/2026/11/c/', '2026-11-03'], ['/2026/11/b/', '2026-11-02'], ['/2026/11/a/', '2026-11-01']];
+function withNews({ hrefs = NEWS_POSTS.map(([h]) => h), table = 'posts', item = {}, pictures = false, inContent = false, columns = 1 } = {}) {
   const c = cases.find((x) => x.dir === 'classic-theme/left-sidebar');
   const data = plain(load(c));
   const page = data.pages['front-1280'];
@@ -918,15 +920,15 @@ function withNews({ hrefs = NEWS_POSTS.map(([h]) => h), table = 'posts', item = 
   const text = site.kids[2].kids[0].kids[0].kids[0];
   const [x0, y0, w0] = inContent ? [text.rect.x, text.rect.y, text.rect.w] : [100, 352, 1080];
   const row = Math.min(28, inContent ? Math.floor(text.rect.h / hrefs.length) : 28);
-  const li = (href, i) => ({
-    tag: 'li', cls: item.cls ?? '', rect: { x: x0, y: y0 + row * i, w: w0, h: row },
+  const li = (href, i, x = x0, w = w0) => ({
+    tag: 'li', cls: item.cls ?? '', rect: { x, y: y0 + row * i, w, h: row },
     kids: [
-      ...(pictures ? [{ tag: 'img', attrs: { src: `https://books.example.com/wp-content/uploads/${i}.jpg`, alt: '' }, rect: { x: x0, y: y0 + row * i, w: 40, h: row } }] : []),
-      { tag: 'time', rect: { x: x0 + 50, y: y0 + row * i, w: 100, h: row }, text: `2026年12月${3 - (i % 3)}日` },
-      { tag: 'a', attrs: { href: `https://books.example.com${href}` }, rect: { x: x0 + 160, y: y0 + row * i, w: 300, h: row }, text: `測ったときの記事 ${i + 1}` },
+      ...(pictures ? [{ tag: 'img', attrs: { src: `https://books.example.com/wp-content/uploads/${i}.jpg`, alt: '' }, rect: { x, y: y0 + row * i, w: 40, h: row } }] : []),
+      { tag: 'time', rect: { x: x + 50, y: y0 + row * i, w: 100, h: row }, text: `2026年12月${3 - (i % 3)}日` },
+      { tag: 'a', attrs: { href: `https://books.example.com${href}` }, rect: { x: x + 160, y: y0 + row * i, w: 300, h: row }, text: `測ったときの記事 ${i + 1}` },
     ],
   });
-  const list = { tag: 'ul', rect: { x: x0, y: y0, w: w0, h: row * hrefs.length }, kids: hrefs.map(li) };
+  const list = { tag: 'ul', rect: { x: x0, y: y0, w: w0, h: row * hrefs.length }, kids: hrefs.map((h, i) => li(h, i)) };
   if (inContent) {
     // In the page's own text instead, before the mark that ends it (the import of the pages writes it): never the layout's.
     text.kids.push(keyed(list, `${text.key}/${text.kids.length}`));
@@ -941,13 +943,21 @@ function withNews({ hrefs = NEWS_POSTS.map(([h]) => h), table = 'posts', item = 
         { tag: 'a', attrs: { href: 'https://books.example.com/news/' }, rect: { x: 100, y: 352 + 28 * hrefs.length + 8, w: 120, h: 24 }, text: '一覧を見る' },
       ],
     };
+    if (columns === 2) {
+      // Two columns of one shape side by side, each a heading and a list: each column holds three posts.
+      const column = (title, hs, x) => ({
+        tag: 'div', cls: 'col', rect: { x, y: 312, w: 520, h: 40 + 28 * hs.length },
+        kids: [{ tag: 'h2', rect: { x, y: 312, w: 520, h: 32 }, text: title }, { tag: 'ul', rect: { x, y: 352, w: 520, h: 28 * hs.length }, kids: hs.map((h, i) => li(h, i, x, 520)) }],
+      });
+      band.kids = [{ tag: 'div', cls: 'row', rect: { x: 100, y: 312, w: 1080, h: 40 + 28 * hrefs.length }, kids: [column('お知らせ', hrefs, 100), column('ブログ', BLOG_POSTS.map(([h]) => h), 660)] }];
+    }
     for (const n of site.kids.slice(2)) shift(n, H);
     page.body.rect.h += H;
     site.rect.h += H;
     site.kids.splice(2, 0, band);
     site.kids.forEach((k, i) => keyed(k, `${site.key}/${i}`));
   }
-  if (table === 'posts') data.links = { version: 1, base: 'https://books.example.com', items: NEWS_POSTS.map(([h, d], i) => ({ id: 10 + i, type: 'post', status: 'publish', link: `https://books.example.com${h}`, date: `${d} 09:00:00` })) };
+  if (table === 'posts') data.links = { version: 1, base: 'https://books.example.com', items: [...NEWS_POSTS, ...BLOG_POSTS].map(([h, d], i) => ({ id: 10 + i, type: 'post', status: 'publish', link: `https://books.example.com${h}`, date: `${d} 09:00:00` })) };
   if (table === 'pages') data.links = { version: 1, base: 'https://books.example.com', items: NEWS_POSTS.map(([h, d], i) => ({ id: 10 + i, type: 'page', status: 'publish', link: `https://books.example.com${h}`, date: `${d} 09:00:00` })) };
   return data;
 }
@@ -996,6 +1006,23 @@ test('no list of posts: links to pages, two of one shape that are not posts, the
   assert.ok(!inText.front.includes('<RecentPosts') && !inText.front.includes('測ったときの記事') && inText.said.length === 0, inText.front);
   // One post alone is no list.
   assert.ok(!frontOf(withNews({ hrefs: [NEWS_POSTS[0][0]] })).front.includes('<RecentPosts'));
+});
+
+test('the latest posts: a box of more than one post is no item (two columns side by side: a list in each, their headings kept)', () => {
+  // The row of the two columns is of two boxes of one shape that link to posts, but each holds three:
+  // each column's list is taken, not the row (the columns' headings would be lost unsaid).
+  for (const [what, data] of [['the table', withNews({ columns: 2 })], ['the class', withNews({ columns: 2, table: null, item: { cls: 'post type-post hentry' } })]]) {
+    const { r, front, said } = frontOf(data);
+    assert.equal((front.match(/<RecentPosts view="rows" thumb="none" count="3" \/>/g) ?? []).length, 2, `${what}: ${front}`);
+    assert.ok(front.includes('<Heading level="2">お知らせ</Heading>') && front.includes('<Heading level="2">ブログ</Heading>'), `${what}: the headings kept`);
+    assert.ok(!front.includes('測ったときの記事'), what);
+    // Said for each (the same line twice is said once, counted twice: §3.4).
+    assert.equal(said.reduce((n, l) => n + l.count, 0), 2, what);
+    layoutsHold(r);
+    assert.deepEqual(uncovered(data, r), [], what);
+  }
+  // The blog's column is not the latest three (the news are): said, with the table.
+  assert.deepEqual(frontOf(withNews({ columns: 2 })).said.map((l) => /最新の記事の順と違います/.test(l.why)), [false, true]);
 });
 
 test('the fixed pages\' width (B14): normal where a sidebar stands beside the text, however narrow its column', () => {
