@@ -285,9 +285,10 @@ final class SiteFiles
         if (!is_array($theme) || ($theme !== [] && array_is_list($theme)) || !$raw instanceof \stdClass) {
             return [422, ['ok' => false, 'reason' => 'theme-invalid', 'message' => 'この版は読み込めないため、復元できません']];
         }
-        $schema = json_decode((string) file_get_contents($this->source . '/schema.json'), true, 512, JSON_THROW_ON_ERROR);
+        // Checked as the entries read a theme.json (updates.md §11): what this version does not use (a
+        // later version's, kept by a save here) left out; the version written as it was.
         try {
-            Renderer::validateTheme($schema, $theme);
+            Renderer::validateTheme($this->schema(), Renderer::knownTheme($this->schema(), $theme)[0]);
         } catch (RenderError $e) {
             return [422, ['ok' => false, 'reason' => 'theme-invalid', 'key' => $e->key, 'message' => 'この版は今の決まりに合わないため、復元できません: ' . $e->getMessage()]];
         }

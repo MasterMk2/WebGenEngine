@@ -84,7 +84,7 @@ test('settings this version does not use (updates.md §11): by file, the names g
     { file: 'other.json', names: ['x'], count: 1 },
   ] }, now);
   assert.equal(words.title, '使われていない設定');
-  assert.equal(words.text, 'このバージョンの WebGenEngine では使わない設定があります（色・スタイル（theme.json）の fontSize.h9、shadow、サイト設定（site.json）の timeZone ほか 2 件）。新しいバージョンで保存された設定なら、そのバージョンに更新すると使われます。それまでは、これらの設定が無いものとして、既定の値で表示しています。ファイルからは消していません。');
+  assert.equal(words.text, 'このバージョンの WebGenEngine では使わない設定があります（色・スタイル（theme.json）の設定名: fontSize.h9、shadow。サイト設定（site.json）の設定名: timeZone ほか 2 件）。新しいバージョンで保存された設定なら、そのバージョンに更新すると使われます。それまでは、これらの設定が無いものとして、既定値で表示しています。ファイルからは消していません。');
 });
 
 test('PHP: its version, the day its fixes end, and when the table was written', () => {

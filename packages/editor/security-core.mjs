@@ -147,9 +147,9 @@ export function itemWords(item, now, thisYear = null) {
       const files = (Array.isArray(item.files) ? item.files : []).filter((f) => Object.hasOwn(FILE_WORDS, f?.file) && Array.isArray(f.names));
       const listed = files.map((f) => {
         const more = Number.isInteger(f.count) && f.count > f.names.length ? ` ほか ${f.count - f.names.length} 件` : '';
-        return `${FILE_WORDS[f.file]}の ${f.names.map(String).join('、')}${more}`;
-      }).join('、');
-      return { title: '使われていない設定', text: `このバージョンの WebGenEngine では使わない設定があります（${listed}）。新しいバージョンで保存された設定なら、そのバージョンに更新すると使われます。それまでは、これらの設定が無いものとして、既定の値で表示しています。ファイルからは消していません。` };
+        return `${FILE_WORDS[f.file]}の設定名: ${f.names.map(String).join('、')}${more}`;
+      }).join('。');
+      return { title: '使われていない設定', text: `このバージョンの WebGenEngine では使わない設定があります（${listed}）。新しいバージョンで保存された設定なら、そのバージョンに更新すると使われます。それまでは、これらの設定が無いものとして、既定値で表示しています。ファイルからは消していません。` };
     }
     default:
       return { title: item.id, text: '' };

@@ -1722,6 +1722,16 @@ $sent = $edited;
 $sent['fontSize']['h9'] = '2rem';
 [$status, , $refused] = $ss('POST', '/api/theme', ['theme' => $sent, 'expectedHash' => $body['hash']]);
 check($status === 422 && $refused['reason'] === 'theme-invalid' && $refused['key'] === 'fontSize.h9', 'a theme sent with a key this version does not know is refused, as before');
+// The version before (kept by the save, the later keys in it) is put back as it was: checked without
+// them, as the entries read it.
+[, , $history] = $ss('GET', '/api/theme/history');
+$version = $history['versions'][0] ?? [];
+$versionBytes = (string) @file_get_contents($ssDir . '/history/' . ($version['name'] ?? '-'));
+[$status, , $put] = $ss('POST', '/api/theme/restore', ['name' => $version['name'] ?? '', 'expectedHash' => $body['hash']]);
+$css = (string) file_get_contents($ssSite . '/style.css');
+check($status === 200 && str_contains($versionBytes, '"h9"') && (string) file_get_contents($ssDir . '/theme.json') === $versionBytes && !str_contains($css, '#3a7d44') && !str_contains($css, 'font-size-h9'),
+    'a version with the later keys is put back as it was, the pages written without them: ' . json_encode([$status, $put['reason'] ?? null, $put['message'] ?? null], JSON_UNESCAPED_UNICODE));
+$body = $put;
 // As it was, for what follows (the pages are as with it: the same keys this version knows).
 [$status, , $body] = $ss('POST', '/api/theme', ['theme' => json_decode($themeBefore, true), 'expectedHash' => $body['hash']]);
 file_put_contents($ssDir . '/theme.json', $themeBefore);
