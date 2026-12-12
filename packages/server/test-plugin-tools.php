@@ -1170,15 +1170,17 @@ function http(int $port, string $method, string $path, ?string $host, string $bo
 
 /**
  * The development server for the plugin folder $plugin, started as the tool starts it (PHP's built-in server,
- * the tool its router), with its data in $data: [the process, its port]. Stopped by devStop().
+ * the tool its router), with its data in $data: [the process, its port]. Stopped by devStop(). $more: more
+ * of its environment (the clock a test sets).
  *
+ * @param array<string, string> $more
  * @return array{0: resource, 1: int}
  */
-function devStart(string $plugin, string $data, string $log): array
+function devStart(string $plugin, string $data, string $log, array $more = []): array
 {
     for ($try = 0; $try < 5; $try++) {
         $port = random_int(20000, 45000);
-        $env = getenv() + [];
+        $env = $more + getenv();
         $env['WGE_PLUGIN_DEV'] = $plugin;
         $env['WGE_PLUGIN_DEV_DATA'] = $data;
         $env['WGE_PLUGIN_DEV_PORT'] = (string) $port;
@@ -1303,19 +1305,37 @@ try {
     [, , $html] = http($port, 'GET', '/site/index.html', $host);
     check($fifth['version'] === 5 && $sixth['version'] === 6 && $sixth['ok'] === true && str_contains($html, '大きなフォルダの後ろでも'),
         'a part saved after a folder of 2,100 files: still seen: ' . json_encode([$fifth['version'], $sixth['version']]));
-    // The review of #206 (low 1): a question does not read the folder's files again. Within half a second of
-    // the last, its answer is given again; after it, a file's content is read only when its size or time
-    // changed (or changed within the last second, which a time cannot tell apart).
-    // (Files saved within a second of their reading are read once more when older; then not again.)
-    usleep(2_100_000);
-    $status();
+    // The review of #206 (low 1): a question does not read the folder's files again. A file's content is read
+    // only when its size or time changed (or changed within the last second, which a time cannot tell apart).
+    // (Files saved within a second of their reading are read once more when older; then not again.) Every file
+    // of the folder dated ten seconds back, not waited for: the wall clock the times are in is set back now
+    // and then (below), and waiting two seconds by it failed at random. Within half a second of the last look,
+    // the last answer: with a clock the test sets, below.
+    $tenBack = time() - 10;
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator("{$dev}/plugins/hello", FilesystemIterator::SKIP_DOTS)) as $old) {
+        touch($old->getPathname(), $tenBack);
+    }
+    $dated = $saved();
     $quiet = $saved();
     file_put_contents($wge, str_replace('大きなフォルダの後ろでも', '急いで保存', (string) file_get_contents($wge)));
-    $soon = $status();
     $later = $saved();
     [, , $html] = http($port, 'GET', '/site/index.html', $host);
-    check(($quiet['version'] ?? null) === 6 && ($quiet['hashed'] ?? null) === 0 && ($soon['version'] ?? null) === 6 && ($later['version'] ?? null) === 7 && ($later['hashed'] ?? null) === 1 && str_contains($html, '急いで保存'),
-        'the files read again only when changed; within half a second, the last answer: ' . json_encode([$quiet['version'] ?? null, $quiet['hashed'] ?? null, $soon['version'] ?? null, $later['version'] ?? null, $later['hashed'] ?? null]));
+    check(($dated['version'] ?? null) === 6 && ($dated['hashed'] ?? 0) > 2 && ($quiet['version'] ?? null) === 6 && ($quiet['hashed'] ?? null) === 0 && ($later['version'] ?? null) === 7 && ($later['hashed'] ?? null) === 1 && str_contains($html, '急いで保存'),
+        'the files read again only when changed: ' . json_encode([$dated['version'] ?? null, $dated['hashed'] ?? null, $quiet['version'] ?? null, $quiet['hashed'] ?? null, $later['version'] ?? null, $later['hashed'] ?? null]));
+    // The wall clock set back: the half second is not counted by it. The clock a test sleeps by (and the
+    // pages' second) never goes back, but the wall clock is set back now and then (in WSL2, by about 0.6 s
+    // every 33 s or so, idle or not), and a save half a second old was then answered with the last answer:
+    // checks above failed at random ([5,5], [6,0,6,6,0]). Here the clock is set back by as long as since the
+    // last look, every time: the last look is put at the wall clock's now, as a server counting by the wall
+    // clock (before 2026-12-12) kept it. The server counts by the monotonic one.
+    file_put_contents($wge, str_replace('急いで保存', '時計が戻っても', (string) file_get_contents($wge)));
+    usleep(600_000);
+    $kept = json_decode((string) file_get_contents("{$dev}/data/plugin-dev.json"), true);
+    $kept['lookedAt'] = microtime(true);
+    file_put_contents("{$dev}/data/plugin-dev.json", json_encode($kept, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    $back = $status();
+    [, , $html] = http($port, 'GET', '/site/index.html', $host);
+    check(($back['version'] ?? null) === 8 && str_contains($html, '時計が戻っても'), 'a save half a second old is seen, the wall clock set back: ' . json_encode([$back['version'] ?? null, $back['hashed'] ?? null]));
     // The review of #206 (information): no page of it in another site's frame, as the site on its own sends them.
     $framed = [];
     foreach (['/dev/', '/dev/status', '/dev/live.js', '/editor/', '/site/index.html', '/api/ping', '/source/theme.json', '/nothing'] as $path) {
@@ -1334,6 +1354,34 @@ try {
 }
 $log = (string) @file_get_contents("{$dev}/server.log");
 check(preg_match('/PHP (?:Warning|Notice|Deprecated|Fatal)|Uncaught/', $log) !== 1, 'the server said no warning nor error: ' . substr($log, 0, 600));
+// Within half a second of the last look, its answer is given again (the review of #206, low 1), counted by a
+// clock the test sets (WGE_PLUGIN_DEV_CLOCK, for tests only), never by how long the questions take: a look
+// slow on CI let the question right after it read the folder again ([6,0,7,7,1]). From the end of the last look.
+$clock = "{$dev}/clock";
+file_put_contents($clock, '1000');
+[$server, $port] = devStart("{$dev}/plugins/hello", "{$dev}/data-clock", "{$dev}/server-clock.log", ['WGE_PLUGIN_DEV_CLOCK' => $clock]);
+$host = "127.0.0.1:{$port}";
+try {
+    $asked = [$status()];
+    file_put_contents($wge, str_replace('時計が戻っても', '時計の窓', (string) file_get_contents($wge)));
+    // Longer than the half second by every clock but the test's: not counted.
+    usleep(600_000);
+    $asked[] = $status();
+    file_put_contents($clock, '1000.49');
+    $asked[] = $status();
+    file_put_contents($clock, '1000.5');
+    $asked[] = $status();
+    // A clock behind the last look (the machine started again): looked again.
+    file_put_contents($wge, str_replace('時計の窓', '時計の巻き戻し', (string) file_get_contents($wge)));
+    file_put_contents($clock, '1');
+    $asked[] = $status();
+    [, , $html] = http($port, 'GET', '/site/index.html', $host);
+    $seen = array_map(static fn (array $s): array => [$s['version'] ?? null, ($s['hashed'] ?? 0) > 0], $asked);
+    check($seen === [[1, true], [1, false], [1, false], [2, true], [3, true]] && str_contains($html, '時計の巻き戻し'),
+        'within half a second of the last look by the clock, the last answer; at it, and with the clock behind it, the folder looked at again: ' . json_encode($seen));
+} finally {
+    devStop($server);
+}
 // A plugin with a script is read, never turned on by this server: an admin does it on the plugins' screen.
 [$server, $port] = devStart("{$dev}/plugins/menu", "{$dev}/data-menu", "{$dev}/server-menu.log");
 $host = "127.0.0.1:{$port}";

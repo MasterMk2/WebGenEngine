@@ -30,7 +30,7 @@ const FONT_STYLESHEET = /^https:\/\/[a-z0-9.-]+(:[0-9]+)?\/[A-Za-z0-9._~:\/?#@!$
 const MAX_FONT_STYLESHEETS = 4;
 const fontStylesheetsOk = (v) => (typeof v === 'string' && FONT_STYLESHEET.test(v))
   || (Array.isArray(v) && v.length >= 1 && v.length <= MAX_FONT_STYLESHEETS && v.every((s) => typeof s === 'string' && FONT_STYLESHEET.test(s)));
-const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots', 'verification', 'analytics', 'tagManager', 'structuredData'];
+const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots', 'verification', 'analytics', 'tagManager', 'structuredData', 'documentTitle'];
 // Structured data (rendering.md §5.1): a date of schema.org, a day or a time with its offset.
 const ISO_DATE = /^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])(?:T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9]))?$/;
 const MAX_CRUMBS = 8;
@@ -682,6 +682,9 @@ export function createRenderer(schema, theme, baseCss) {
     // The head is checked here, as before (after the page), so that what is written above it
     // (Google Tag Manager's lines) is only ever what was checked.
     const headPart = headLines(title, head, lang);
+    // The tab's and the search results' title, the site's name with it (head.documentTitle, rendering.md
+    // §5.2); og:title and the structured data keep the page's own.
+    const shown = typeof head.documentTitle === 'string' && head.documentTitle !== '' ? head.documentTitle : title;
     return [
       '<!doctype html>',
       `<html lang="${lang}">`,
@@ -691,7 +694,7 @@ export function createRenderer(schema, theme, baseCss) {
       ...policy,
       // Google Tag Manager (head.tagManager) as high as may be: after the policy, which must come first to hold.
       ...tagManagerLines(head),
-      `<title>${escapeText(title)}</title>`,
+      `<title>${escapeText(shown)}</title>`,
       ...headPart,
       // The theme's fonts, before the site's own stylesheet (rendering.md §4).
       ...[theme.font.stylesheet ?? []].flat().map((href) => `<link rel="stylesheet" href="${escapeAttr(href)}">`),

@@ -128,6 +128,8 @@ export function itemWords(item, now, thisYear = null) {
       if (item.total === 0) return { title, text: `本体ファイル ${item.known} 個に、書き換えや見覚えのないファイルはありません${checked}。${made}` };
       return { title, text: `本体ファイルに、書き換えられたファイルや見覚えのないファイルが ${item.total} 件あります${checked}。下の一覧を確認してください。` };
     }
+    case 'site-php':
+      return siteScriptWords(item);
     case 'browser':
       return browserWords(item);
     case 'updates': {
@@ -180,6 +182,39 @@ export function browserWords(item) {
   const title = 'ブラウザからの確認';
   if (item.open.length > 0) return { title, text: `WebGenEngine のファイルがブラウザから読み取れる状態です（${item.open.join('、')}）。.htaccess が有効になっていないおそれがあります。すぐにサーバー管理者に連絡してください。` };
   return { title, text: `公開フォルダ内の WebGenEngine のファイル（${item.probes} 件）が、ブラウザから読み取れないことを確認しました。` };
+}
+
+/**
+ * The look that the published site's folder refuses scripts (security-status.md §3.2), from what the
+ * two pictures did and the mark the script leaves when run ($ran, told by the server): the script
+ * answered as a picture, or its mark there (it ran, whatever it answered: a php.ini's prepend that
+ * prints), "runs", whatever the picture beside it did; the picture alone, "refused" (no run seen: a
+ * run that answered what is not a picture and could not leave its mark is not seen); neither,
+ * "unchecked" (the site not reached from this browser, its address wrong, or the browser refusing the
+ * pictures): never taken for refused.
+ */
+export function siteScriptResult(pictureLoaded, scriptLoaded, ran = false) {
+  if (scriptLoaded || ran) return 'runs';
+  return pictureLoaded ? 'refused' : 'unchecked';
+}
+
+/** The item for the screen's list: "runs" an alert, "refused" ok, not known ("unchecked", or the server could not put the files: "failed") a notice. */
+export function siteScriptItem(result) {
+  return { id: 'site-php', level: result === 'runs' ? 'alert' : result === 'refused' ? 'ok' : 'notice', result };
+}
+
+export function siteScriptWords(item) {
+  const title = '公開サイトでの PHP の実行';
+  switch (item.result) {
+    case 'runs':
+      return { title, text: '公開サイトのフォルダに置いた PHP のファイルが、ブラウザから開くと実行される状態です。公開サイトの .htaccess の設定が効いていないおそれがあります。すぐにサーバー管理者に連絡してください。' };
+    case 'refused':
+      return { title, text: '公開サイトのフォルダに確認用の PHP のファイル（.php）を置き、このブラウザから開いて確認しました。PHP の実行は見つかりませんでした。' };
+    case 'failed':
+      return { title, text: '確認用のファイルを公開サイトのフォルダに置けなかったため、確認できませんでした。フォルダに書き込めるかを、サーバー管理者に確認してもらってください。' };
+    default:
+      return { title, text: '公開サイトに、このブラウザから接続できなかったため、確認できませんでした（公開サイトのアドレスが違う、公開サイトがまだ無い、または接続が止められた可能性があります）。公開サイトのアドレスを確認してください。' };
+  }
 }
 
 /** One finding of the files: { what, todo } (what it is, and what to do). */

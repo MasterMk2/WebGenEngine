@@ -233,7 +233,7 @@ RESUME.md にはもう 1 つの案（公開フォルダの HTML の `javascript:
 | installer.md | 9 | §18 の 1・4〜11 |
 | patterns.md | 9 | §8 の 1〜9（1 はサーバーでも断るか。本文 §4 から指す） |
 | redirects.md | 9 | §11 の 1〜9 |
-| taxonomy.md | 9 | §10 の 1〜6・8〜10 |
+| taxonomy.md | 9 | §10 の 1〜6・8〜10（10 は、あとで主担当の依頼で担当が推奨を書き、推奨で決めた。rendering.md §5.2、2026-12-12） |
 | analytics.md | 8 | §10 の 1〜5・7・8（Bing など。Google タグ マネージャーは決定済み）・9 |
 | forms.md | 8 | §13（保存期間、上限の値、`siteUrl` のほかの名前、隠し欄、識別名の 3 項目、届いたものをバックアップに写さない） |
 | design.md | 7 | §11 の 1〜7 |
