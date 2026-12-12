@@ -629,6 +629,29 @@
           "type": "checkbox"
         },
         {
+          "name": "style",
+          "label": "参加の形",
+          "type": "radio",
+          "options": [
+            "見学",
+            "出展"
+          ]
+        },
+        {
+          "name": "days",
+          "label": "参加する日",
+          "type": "checkboxes",
+          "options": [
+            "1 日目",
+            "2 日目"
+          ]
+        },
+        {
+          "name": "day",
+          "label": "希望日",
+          "type": "date"
+        },
+        {
           "name": "contact",
           "label": "連絡先",
           "type": "text"
@@ -1145,6 +1168,93 @@
             "at": "rules[0].on.form",
             "code": "no-form",
             "message": "フォーム「other」は公開中のページにありません。ページを公開するまで、このルールは実行されません",
+            "blocking": false
+          }
+        ]
+      },
+      {
+        "name": "radio buttons, a group of check boxes and a date (forms.md §2.2): a radio's choice as a select's; a group compared by \"contains\" one of its choices only, never copied",
+        "rules": [
+          {
+            "id": "apply-days",
+            "label": "参加の日",
+            "enabled": true,
+            "on": {
+              "form": "apply"
+            },
+            "if": {
+              "all": [
+                {
+                  "field": "style",
+                  "is": "equals",
+                  "value": "飲食"
+                },
+                {
+                  "field": "style",
+                  "is": "contains",
+                  "value": "見"
+                },
+                {
+                  "field": "days",
+                  "is": "equals",
+                  "value": "1 日目"
+                },
+                {
+                  "field": "days",
+                  "is": "contains",
+                  "value": "3 日目"
+                },
+                {
+                  "field": "days",
+                  "is": "contains",
+                  "value": "1 日目"
+                },
+                {
+                  "field": "day",
+                  "is": "equals",
+                  "value": "2026-12-24"
+                }
+              ]
+            },
+            "do": [
+              {
+                "action": "entry",
+                "type": "stall",
+                "map": {
+                  "about": "days",
+                  "name": "style"
+                }
+              }
+            ]
+          }
+        ],
+        "problems": [
+          {
+            "rule": 0,
+            "at": "rules[0].if.all[0].value",
+            "code": "no-choice",
+            "message": "「飲食」は欄「参加の形」の選択肢にありません",
+            "blocking": false
+          },
+          {
+            "rule": 0,
+            "at": "rules[0].if.all[2].is",
+            "code": "op-kind",
+            "message": "チェックボックス（複数選択）の欄「参加する日」は、「を含む」「が空でない」「が空」の条件にしてください",
+            "blocking": false
+          },
+          {
+            "rule": 0,
+            "at": "rules[0].if.all[3].value",
+            "code": "no-choice",
+            "message": "「3 日目」は欄「参加する日」の選択肢にありません",
+            "blocking": false
+          },
+          {
+            "rule": 0,
+            "at": "rules[0].do[0].map.about",
+            "code": "map-kind",
+            "message": "チェックボックス（複数選択）の欄「参加する日」は、データにコピーできません",
             "blocking": false
           }
         ]
