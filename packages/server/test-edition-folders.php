@@ -829,26 +829,23 @@ check($code === 1 && ($r['reason'] ?? null) === 'folders-failed' && ($r['recover
 check($snapshot($root) === $rootBefore && $state() === $stateBefore, 'and the site as it was, that page at the root byte for byte: ' . json_encode(array_keys(array_diff_assoc($snapshot($root), $rootBefore) + array_diff_assoc($rootBefore, $snapshot($root)))));
 $publishedSource($db25(), 'info-b', $infoB);
 // The bytes taken off the root are kept on disk, never all in memory: a large file of its ledger, a
-// PHP that may hold less than it, made to fail after the root changed: all put back.
-$bigFile = fopen($root . '/big.bin', 'wb');
+// PHP that may hold less than it, made to fail after the root changed: all put back. The root's
+// sitemap.xml made large: one the folder has written again, so taken off the root (what is not
+// written there is left at the root, never kept aside).
+$sitemapBytes = (string) file_get_contents($root . '/sitemap.xml');
+$bigFile = fopen($root . '/sitemap.xml', 'wb');
 $chunk = str_repeat('0123456789abcdef', 65536);
 for ($i = 0; $i < 80; $i++) {
     fwrite($bigFile, $chunk);
 }
 fclose($bigFile);
 unset($chunk);
-$db = $db25();
-$db->exec("INSERT INTO site_files (path, page) VALUES ('big.bin', 'big')");
-unset($db);
 $withBig = $snapshot($root);
 $roomForBackups();
 [$code, $r, $err] = $run(['--edition-folders', '--folder', '2025'], ['WGE_TEST_SWITCH_FAIL' => 'live'], ['-d', 'memory_limit=64M']);
 check($code === 1 && ($r['reason'] ?? null) === 'folders-failed' && ($r['recovered'] ?? null) === true, 'a file of 80 MiB taken off the root with 64 MiB of memory, made to fail: all put back: ' . $err . json_encode($r['errors'] ?? null));
 check($snapshot($root) === $withBig && $state() === $stateBefore && glob($data . '/switch-removed/*') === [], 'the site as it was, byte for byte; nothing kept aside is left');
-$db = $db25();
-$db->exec("DELETE FROM site_files WHERE path = 'big.bin'");
-unset($db);
-unlink($root . '/big.bin');
+file_put_contents($root . '/sitemap.xml', $sitemapBytes);
 check($snapshot($root) === $rootBefore, 'the site as it was');
 
 // ------------------------------------------------- the move (by the front: the guard of the lock lets it through)
