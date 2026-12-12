@@ -14,6 +14,8 @@
 </header>
 <main class="posts" id="account" hidden>
   <h1 class="sr-only">アカウント</h1>
+  <!-- Just accepted an invitation (docs/design/invites.md §3.3): account.mjs says what comes next. -->
+  <p class="welcome-note" id="welcome-note" role="status" hidden></p>
   <p class="enroll-note" id="enroll-note" role="alert" hidden>このサイトでは、ログインに 2 段階認証が必須です。下の「2 段階認証」を設定すると、編集画面を使えるようになります。</p>
 
   <!-- The second step of signing in (docs/design/standalone.md §10). -->
@@ -209,8 +211,43 @@
     <ul class="post-list" id="user-list"></ul>
     <p class="posts-hint">管理者：編集・公開・ユーザー管理。編集者：編集・公開。書き手：編集のみ（公開・非公開にする・削除は、編集者か管理者が行います）。役割の変更はすぐに反映されます。パスワードを再設定するか無効にすると、そのユーザーはログアウトされ、登録したパスキーも削除されます。スマートフォンとバックアップコードを両方なくしたユーザーは、管理者がその行の「2 段階認証を無効にする」を押すと、次のログイン時に設定し直せます（登録したパスキーも削除されます）。心当たりのないパスキーがあるユーザーは、その行の「パスキーを削除」で、2 段階認証を残したままパスキーだけを削除できます。</p>
     <p class="posts-status" id="users-status" role="status" aria-live="polite"></p>
+    <!-- Invitations by e-mail (docs/design/invites.md §7.1): the person chooses their own password. -->
+    <form class="new-post account-section" id="invite-user" method="post" novalidate>
+      <h2>ユーザーを招待</h2>
+      <p class="posts-hint">招待されたユーザーは、メールのリンクから自分でパスワードを設定します。リンクは 7 日間、1 回だけ使えます。送信の前に、あなたのパスワードをもう一度確認します。</p>
+      <div class="signin-step">
+        <label for="invite-user-name">ユーザー名</label>
+        <input id="invite-user-name" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32" required aria-describedby="invite-user-name-hint">
+        <p class="posts-hint" id="invite-user-name-hint">英小文字・数字・ハイフン・アンダースコアで 32 文字まで（ログイン時に入力します）。</p>
+        <label for="invite-user-role">役割</label>
+        <select id="invite-user-role">
+          <option value="writer">書き手</option>
+          <option value="editor">編集者</option>
+          <option value="admin">管理者</option>
+        </select>
+        <label for="invite-user-address">メールアドレス</label>
+        <input id="invite-user-address" type="email" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="254" required>
+      </div>
+      <div class="account-actions">
+        <button type="submit" class="primary">招待メールを送信</button>
+      </div>
+    </form>
+    <!-- What sending (or sending again) did; where the mail did not go, the link, this once (invites.md §3.5). -->
+    <div class="invite-result" id="invite-result">
+      <p class="posts-status" id="invite-status" role="status" aria-live="polite"></p>
+      <div class="signin-step" id="invite-link-box" hidden>
+        <label for="invite-link">招待のリンク（本人に直接渡す）</label>
+        <input id="invite-link" readonly spellcheck="false">
+        <button type="button" id="invite-link-copy">リンクをコピー</button>
+      </div>
+    </div>
+    <section class="account-section" id="invites" aria-labelledby="invites-title" hidden>
+      <h3 id="invites-title">招待の一覧</h3>
+      <ul class="post-list" id="invite-list"></ul>
+    </section>
+    <details class="add-user-more">
+      <summary>メールを使わずに追加する（初期パスワードを決めて本人に伝える）</summary>
     <form class="new-post" id="add-user" method="post">
-      <h2>ユーザーの追加</h2>
       <div class="new-post-row">
         <label for="add-name">ユーザー名</label>
         <input id="add-name" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32" required>
@@ -226,6 +263,7 @@
       </div>
       <p class="posts-hint">ユーザー名は、英小文字・数字・ハイフン・アンダースコアで 32 文字まで（ログイン時に入力します）。初期パスワードは本人に直接伝え、本人に変更してもらってください。</p>
     </form>
+    </details>
   </section>
 </main>
 <!-- The backup codes as printed (standalone.md §10.4): filled only while the print dialog is open, then

@@ -229,11 +229,47 @@ final class Accounts
     /**
      * Counts a try of something guessed (a passphrase, under a key no name can be) as signing in is
      * counted: the attempt's id while under the limits, else null. forgetAttempt() takes it back
-     * when it was right.
+     * when it was right. Without $byName, the key's own limit is not applied, only the source's and
+     * the whole's: for the keys every visitor shares (an invitation's token, invites.md §3.4), which
+     * five wrong tries would otherwise shut for everyone.
      */
-    public function attempt(string $key): ?int
+    public function attempt(string $key, bool $byName = true): ?int
     {
-        return $this->beginAttempt($key);
+        return $this->beginAttempt($key, $byName);
+    }
+
+    /**
+     * Someone invited (Invitations.php, invites.md §3.3), made with the password they chose: under
+     * the write lock, only while the name is no one's and $claim (run under the same lock) takes the
+     * invitation. Their session is one of the password only (the second step not passed): where it
+     * is required, they set it up before anything else (§10.3). The hash is made before the lock.
+     *
+     * @param \Closure(): bool $claim
+     * @return array{ok: true, token: string, account: array}|array{ok: false, reason: string}
+     */
+    public function addInvited(string $name, string $role, string $password, \Closure $claim, string $agent = ''): array
+    {
+        if (!self::validName($name)) {
+            return ['ok' => false, 'reason' => 'invalid-name'];
+        }
+        if (!isset(self::ROLES[$role])) {
+            return ['ok' => false, 'reason' => 'invalid-role'];
+        }
+        if (($problem = self::passwordProblem($password)) !== null) {
+            return ['ok' => false, 'reason' => $problem];
+        }
+        $hash = $this->hash($password);
+        return $this->write(function () use ($name, $role, $hash, $claim, $agent): array {
+            if ($this->row('SELECT 1 FROM users WHERE name = ?', [$name]) !== null) {
+                return ['ok' => false, 'reason' => 'exists'];
+            }
+            if (!$claim()) {
+                return ['ok' => false, 'reason' => 'invite-invalid'];
+            }
+            $at = ($this->now)();
+            $this->run('INSERT INTO users (name, password_hash, role, disabled, created_at, password_at) VALUES (?, ?, ?, 0, ?, ?)', [$name, $hash, $role, $at, $at]);
+            return ['ok' => true, 'token' => $this->newSession($name, $agent, false), 'account' => self::account($name, $role)];
+        });
     }
 
     public function forgetAttempt(int $id): void
@@ -885,15 +921,15 @@ final class Accounts
     // The limits (standalone.md §4.4.1): the name's, the source's, and the whole's, which refuses
     // only a source that has failed in the window, so that no one can shut out everyone.
     // Returns the attempt's id, or null when refused. Old attempts are cleared here.
-    private function beginAttempt(string $key): ?int
+    private function beginAttempt(string $key, bool $byName = true): ?int
     {
-        return $this->write(function () use ($key): array {
+        return $this->write(function () use ($key, $byName): array {
             $now = ($this->now)();
             $this->run('DELETE FROM login_attempts WHERE at <= ?', [$now - $this->windowMs]);
             $forName = (int) $this->value('SELECT COUNT(*) FROM login_attempts WHERE name = ?', [$key]);
             $forSource = (int) $this->value('SELECT COUNT(*) FROM login_attempts WHERE source = ?', [$this->source]);
             $forAll = (int) $this->value('SELECT COUNT(*) FROM login_attempts', []);
-            if ($forName >= $this->nameLimit || $forSource >= $this->sourceLimit || ($forAll >= $this->allLimit && $forSource > 0)) {
+            if (($byName && $forName >= $this->nameLimit) || $forSource >= $this->sourceLimit || ($forAll >= $this->allLimit && $forSource > 0)) {
                 return ['ok' => true, 'id' => null];
             }
             $this->run('INSERT INTO login_attempts (name, at, source) VALUES (?, ?, ?)', [$key, $now, $this->source]);

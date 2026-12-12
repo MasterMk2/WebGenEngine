@@ -160,6 +160,8 @@ require __DIR__ . '/FormRules.php';
 // The people's own e-mail notices, and SMTP (mail.md §12–§16).
 require __DIR__ . '/Notices.php';
 require __DIR__ . '/Smtp.php';
+// Invitations by e-mail (docs/design/invites.md).
+require __DIR__ . '/Invitations.php';
 // The notices sent once the answer is out (mail.md §22).
 require __DIR__ . '/Outbox.php';
 require __DIR__ . '/Schedules.php';
@@ -219,6 +221,7 @@ use WebGenEngine\Server\Security;
 use WebGenEngine\Server\SiteAdmin;
 use WebGenEngine\Server\SiteSource;
 use WebGenEngine\Server\Smtp;
+use WebGenEngine\Server\Invitations;
 use WebGenEngine\Server\Standalone;
 use WebGenEngine\Server\Updates;
 use WebGenEngine\Server\WpImport;
@@ -862,6 +865,9 @@ $standalone = new Standalone(
     // A plugin's zip taken into the site: its parts as drafts, its types into types.json, its rules
     // (turned off) into rules.json, each by its own screen's way, admins only (nocode-plugins.md §4.9).
     pluginAdopt: $pluginFiles === null ? null : new PluginAdopt($pluginFiles, $api, $plugins, $siteAdmin, $opened['rules'], $forms === null ? null : $forms->publishedForms(...)),
+    // Invitations by e-mail, admins only; the links made from where the editor is, never from a
+    // request's Host (invites.md §3.2).
+    invitations: new Invitations($db, $accounts, $people, $origins[0] . $base, $secondFactor === 'required'),
 );
 // Changing them writes every published page again: let it finish however long it takes, and if the
 // browser goes meanwhile (as an edition's are, editions.md §6). A rental server may have turned

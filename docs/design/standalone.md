@@ -108,6 +108,8 @@
 | POST | パスキーでのログイン（`/api/login/passkey/begin`・`/api/login/passkey`） | だれでも（2026-12-09、passkey.md §3） |
 | GET・POST | 自分のパスキー（`/api/account/passkeys`・`…/begin`・`…/{番号}/delete`） | ログインしていれば（追加はパスワードとコード、削除は本人確認も要る。passkey.md §3） |
 | POST | `/api/users/{名前}/passkeys` | `admin`（その人のパスキーだけを外す。本人確認が要る。2026-12-10、passkey.md §2.8） |
+| GET・POST | 招待（GET・POST `/api/invites`、POST `/api/invites/{名前}/resend`・`/revoke`） | `admin`（送る・送り直すは本人確認も要る。2026-12-12、invites.md §4） |
+| POST | `/api/invites/check`・`/api/invites/accept` | だれでも（招待のリンクの印を確かめる・パスワードを決めて受け入れる。invites.md §3.3） |
 
 - 道の形は先に `Front.php` と同じ規則で弾く（クエリ・`%`・`..`・`//` は 404）
 - 断るときの答え：ログインしていない＝401 `unauthenticated`。権限が足りない＝403 `forbidden` に `need`（足りない権限）と `message`。エディタは `message` をそのまま出す（server.md §6.3 と同じ扱い）
