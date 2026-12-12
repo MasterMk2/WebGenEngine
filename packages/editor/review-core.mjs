@@ -211,9 +211,10 @@ export function settingsLines(page, { first, address }) {
   }
   lines.push({ label: '説明文', value: page.description || 'なし' });
   lines.push({ label: '検索結果のタイトル', value: page.seoTitle || 'なし（タイトルを使います）' });
+  // Named as the editor's panel heads them (「検索エンジンでの表示」), so that neither says "not ... no".
   lines.push(page.noindex === true
-    ? { label: '検索エンジンに表示しない', value: 'はい', note: '公開しても検索結果に表示されず、サイトマップにも入りません。', tone: 'warn' }
-    : { label: '検索エンジンに表示しない', value: 'いいえ' });
+    ? { label: '検索エンジンでの表示', value: '検索エンジンに表示しない', note: '公開しても検索結果に表示されず、サイトマップにも入りません。', tone: 'warn' }
+    : { label: '検索エンジンでの表示', value: '表示する' });
   return lines;
 }
 

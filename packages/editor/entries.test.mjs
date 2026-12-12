@@ -381,3 +381,21 @@ test('a thing written otherwise than the form writes it (made through the API) i
   assert.deepEqual(api.saves.map((s) => nameOf(s.source)), ['合成の合唱 2']);
   assert.equal(thing.revision(), 2);
 });
+
+test('compared by what the form shows: white space around a line, a translation of a language the site does not have', async () => {
+  alone();
+  const api = server({ 'data-event-a': '合成の合唱' });
+  api.drafts.get('data-event-a').source = '{"v":1,"fields":{"name":"  合成の合唱 "},"tr":{"fr":{"name":"Chorale"}}}';
+  const schedules = schedulesStub();
+  const entries = makeForm(api, { schedules });
+  await entries.open('data-event-a');
+  const thing = schedules.seen.shown.at(-1);
+  assert.equal(await thing.ready(), null);
+  assert.deepEqual(api.saves, []);
+  // Something the form shows otherwise than saved is still not scheduled until saved (a save that failed).
+  const failing = { ...api, call: async (path, body) => (/\/draft$/.test(path) ? { ok: false, reason: 'network' } : api.call(path, body)) };
+  const other = makeForm(failing, { schedules });
+  await other.open('data-event-a');
+  typeInto('f-name', '合成の合唱（直した）');
+  assert.equal(await schedules.seen.shown.at(-1).ready(), '保存できていないため、予約できません。しばらくしてから、もう一度押してください。');
+});

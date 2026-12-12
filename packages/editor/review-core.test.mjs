@@ -147,7 +147,7 @@ test('the window that publishes a request says the page\'s settings: its title, 
     ['アドレス', '/about.html', '', ''],
     ['説明文', '合成の祭の紹介', '', ''],
     ['検索結果のタイトル', '合成の祭について', '', ''],
-    ['検索エンジンに表示しない', 'はい', '公開しても検索結果に表示されず、サイトマップにも入りません。', 'warn'],
+    ['検索エンジンでの表示', '検索エンジンに表示しない', '公開しても検索結果に表示されず、サイトマップにも入りません。', 'warn'],
   ]);
   // None set: said so, nothing to watch for.
   assert.deepEqual(words(settingsLines({ id: 'x', title: '', description: '', path: 'x.html', livePath: null }, { first: true, address })), [
@@ -155,7 +155,7 @@ test('the window that publishes a request says the page\'s settings: its title, 
     ['アドレス', '/x.html', '', ''],
     ['説明文', 'なし', '', ''],
     ['検索結果のタイトル', 'なし（タイトルを使います）', '', ''],
-    ['検索エンジンに表示しない', 'いいえ', '', ''],
+    ['検索エンジンでの表示', '表示する', '', ''],
   ]);
   // Published already: the address to move to is said against the one on the site now; the rest are
   // those of the page on the site (they are written to it when saved).
@@ -163,7 +163,7 @@ test('the window that publishes a request says the page\'s settings: its title, 
   assert.deepEqual(words(moving)[1], ['アドレス', '/about.html', '公開中は /old/about.html です。公開すると変わります。', 'changed']);
   assert.deepEqual(words(settingsLines({ ...page, livePath: 'about.html' }, { first: false, address }))[1], ['アドレス', '/about.html', '', '']);
   // A post: no address of its own to set.
-  assert.deepEqual(words(settingsLines({ id: '20261201-a', title: '記事', description: '', seoTitle: '記事を読む', kind: 'post' }, { first: true, address })).map((l) => l[0]), ['タイトル', '説明文', '検索結果のタイトル', '検索エンジンに表示しない']);
+  assert.deepEqual(words(settingsLines({ id: '20261201-a', title: '記事', description: '', seoTitle: '記事を読む', kind: 'post' }, { first: true, address })).map((l) => l[0]), ['タイトル', '説明文', '検索結果のタイトル', '検索エンジンでの表示']);
   // A page not in the list (deleted meanwhile): nothing said.
   assert.deepEqual(settingsLines(undefined, { first: true, address }), []);
 });

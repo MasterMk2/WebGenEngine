@@ -172,6 +172,8 @@ export function reviewList(deps) {
     const d = dialog('review-title');
     const problem = el('p', { className: 'posts-status error' });
     problem.setAttribute('role', 'status');
+    // The page's settings, from the list as it was read, then as they are now (below).
+    const settingsBox = el('div', { className: 'review-settings-box' }, ...settingsOf(review));
     const diffBox = el('div', { className: 'review-diff', textContent: '読み込んでいます…' });
     diffBox.setAttribute('role', 'region');
     diffBox.setAttribute('aria-label', '変更箇所');
@@ -187,7 +189,7 @@ export function reviewList(deps) {
       el('p', { className: 'review-who', textContent: `${whoOf(review.by)}・${when(review.at)}に依頼` }),
       review.note ? el('p', { className: 'review-note', textContent: `ひとこと：「${review.note}」` }) : null,
       review.changed ? el('p', { className: 'review-warn', textContent: REFUSED.changed }) : null,
-      ...settingsOf(review),
+      settingsBox,
       el('h3', { textContent: review.live === null ? '初めての公開です。依頼された内容' : '公開中の内容との違い' }),
       diffBox,
       el('p', { className: 'review-open' }, el('a', { href: `index.html#p=${review.page}`, textContent: 'エディタで開く' }), review.changed ? '（今の下書きが開きます）' : ''),
@@ -241,10 +243,17 @@ export function reviewList(deps) {
       }
     });
 
-    const [asked, live] = await Promise.all([
+    const [asked, live, listed] = await Promise.all([
       deps.call(`/pages/${review.page}/versions/${review.version}`),
       review.live === null ? null : deps.call(`/pages/${review.page}/versions/${review.live}`),
+      deps.call('/pages'),
     ]);
+    // The settings as they are now, not as the list was read: saving them does not move the draft on, so
+    // one changed after the request is neither "changed since" nor refused when published (review.md §5).
+    if (listed?.ok) {
+      for (const p of [...(listed.pages ?? []), ...(listed.sitePages ?? [])]) rows.set(p.id, p);
+      settingsBox.replaceChildren(...settingsOf(review));
+    }
     if (!asked.ok || (live && !live.ok)) {
       diffBox.textContent = said(asked.ok ? live : asked, '内容を読み込めませんでした。閉じて、もう一度開いてください。');
       return;
