@@ -4141,6 +4141,12 @@ final class Api
         ]];
     }
 
+    /** The backups, where there are (a backup taken out goes through the gate, Standalone, which checks who). */
+    public function backups(): ?Backups
+    {
+        return $this->backups;
+    }
+
     // ------------------------------------------------------------ old addresses sent on (redirects.md)
 
     /**

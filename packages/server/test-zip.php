@@ -333,6 +333,55 @@ $before = memory_get_usage();
 refusal($lying);
 check(memory_get_peak_usage() - $before < 8_000_000, 'the lying bomb never grows past a few MB: ' . (memory_get_peak_usage() - $before));
 
+// ------------------------------------------------- part 5: written as it is sent (Zip::stream; a backup taken out, operations.md §3.4)
+// Files read from the disk a piece at a time and words of the caller's, stored: the length said
+// before, every piece at most 1 MB, read back whole; a file that changed between the two readings
+// is refused rather than sent wrong; the names as build() takes them.
+check(method_exists(Zip::class, 'stream'), 'Zip::stream is there');
+if (method_exists(Zip::class, 'stream')) {
+    $dir = sys_get_temp_dir() . '/wge-zip-stream-' . bin2hex(random_bytes(4));
+    mkdir($dir . '/sub', 0700, true);
+    $big = random_bytes(2_500_000);
+    file_put_contents($dir . '/big.bin', $big);
+    file_put_contents($dir . '/sub/empty.txt', '');
+    $plan = Zip::stream([['b/big.bin', $dir . '/big.bin'], ['b/sub/empty.txt', $dir . '/sub/empty.txt'], ['README.txt', null, "words\n"]], 1_765_500_000);
+    $pieces = [];
+    ($plan['send'])(static function (string $piece) use (&$pieces): void {
+        $pieces[] = $piece;
+    });
+    $streamed = implode('', $pieces);
+    $entries = [];
+    try {
+        foreach (Zip::read($streamed) as $e) {
+            $entries[$e['name']] = Zip::extract($streamed, $e);
+        }
+    } catch (ZipError $e) {
+        $entries = ['refused' => $e->getMessage()];
+    }
+    check(strlen($streamed) === $plan['length'] && max(array_map('strlen', $pieces)) <= 1 << 20 && $entries === ['b/big.bin' => $big, 'b/sub/empty.txt' => '', 'README.txt' => "words\n"], 'streamed: the length said before, pieces of 1 MB at most, read back whole: ' . json_encode(array_map('strlen', $entries)));
+    $changing = Zip::stream([['b/big.bin', $dir . '/big.bin']], 1_765_500_000);
+    file_put_contents($dir . '/big.bin', 'shorter now');
+    $threw = null;
+    try {
+        ($changing['send'])(static function (string $piece): void {
+        });
+    } catch (\RuntimeException $e) {
+        $threw = $e->getMessage();
+    }
+    check($threw !== null, 'a file that changed between its CRC and its sending: refused, not sent wrong');
+    $badName = null;
+    try {
+        Zip::stream([['../up.txt', null, 'x']], 1_765_500_000);
+    } catch (\InvalidArgumentException $e) {
+        $badName = $e->getMessage();
+    }
+    check($badName !== null, 'a name build() would not write: refused');
+    unlink($dir . '/big.bin');
+    unlink($dir . '/sub/empty.txt');
+    rmdir($dir . '/sub');
+    rmdir($dir);
+}
+
 echo 'php ' . PHP_VERSION . ' (zip): ' . $passed . ' passed, ' . count($failures) . " failed\n";
 foreach ($failures as $f) {
     echo "  FAIL: {$f}\n";

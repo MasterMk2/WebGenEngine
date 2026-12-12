@@ -3,8 +3,9 @@
 // cannot be undone. The server decides who may (admins); this page shows its answers.
 
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
-import { backupFolderWords, backupRefusal, backupsHint, KIND_WORDS, localLabel, operatorFilesSteps, restoreQuestion, sizeLabel } from './operations-core.mjs';
+import { backupFolderWords, backupRefusal, backupsHint, downloadWords, KIND_WORDS, localLabel, operatorFilesSteps, restoreQuestion, sizeLabel } from './operations-core.mjs';
 import { cronPanel } from './operations-ui.mjs';
+import { weighty } from './reauth.mjs';
 import { updatesPanel } from './updates-ui.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -86,10 +87,31 @@ function backupRow(b) {
     restore.textContent = 'この時点に復元';
     restore.setAttribute('aria-label', `${localLabel(b.local, thisYear)}（${KIND_WORDS[b.kind] ?? b.kind}）の時点に復元`);
     restore.addEventListener('click', () => askRestore(b, restore));
-    side.append(restore);
+    const download = document.createElement('button');
+    download.type = 'button';
+    download.textContent = 'ダウンロード';
+    download.setAttribute('aria-label', `${localLabel(b.local, thisYear)}（${KIND_WORDS[b.kind] ?? b.kind}）のバックアップをダウンロード`);
+    download.addEventListener('click', () => downloadBackup(b, download));
+    side.append(download, restore);
   }
   li.append(head, side);
   return li;
+}
+
+// A backup taken out (operations.md §3.3): its ticket asked for (the password confirmed again where
+// the server asks), then the zip opened with it, which the browser saves as a file.
+async function downloadBackup(backup, button) {
+  button.disabled = true;
+  status('backups-status', 'ダウンロードを準備しています…');
+  const res = await weighty(`/backups/${backup.id}/download`, {});
+  button.disabled = false;
+  if (!res.ok || typeof res.ticket !== 'string') {
+    if (signedOut(res)) offerSignIn();
+    status('backups-status', downloadWords(res.reason) ?? said(res, 'ダウンロードできませんでした。もう一度押してください。'), 'error');
+    return;
+  }
+  location.assign(`../api/backups/download/${encodeURIComponent(res.ticket)}`);
+  status('backups-status', downloadWords('started'), 'ok');
 }
 
 $('take').addEventListener('click', async () => {

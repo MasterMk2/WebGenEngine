@@ -177,10 +177,20 @@ export function operatorFilesSteps() {
 
 /** The line under the backups: when they are taken (by cron each day; while cron has stopped, on opening the editor). */
 export function backupsHint(daily) {
-  const kept = '保存されるのは直近 7 日分と、その前の 4 週間は週 1 つずつです。手動のバックアップと「復元前」「更新前」は、それぞれ最新の 3 つです。対象はページと下書き・履歴・予約・画像・フォント・色・スタイル・データの種類・プラグインのファイルです。保存先はサーバーの WebGenEngine のデータフォルダ内の backups で、ブラウザからはダウンロードできません。';
+  const kept = '保存されるのは直近 7 日分と、その前の 4 週間は週 1 つずつです。手動のバックアップと「復元前」「更新前」は、それぞれ最新の 3 つです。対象はページと下書き・履歴・予約・画像・フォント・色・スタイル・データの種類・プラグインのファイルです。保存先はサーバーの WebGenEngine のデータフォルダ内の backups です。各行の「ダウンロード」で zip として取り出せます（パスワードの確認のあと。取り出したことは管理者全員にメールでお知らせします）。';
   return daily
     ? `毎日 1 回、cron で自動的にバックアップします。cron が止まっているあいだは、編集画面や管理画面を開いたときに、その日の分を取ります。${kept}`
     : `サーバー管理者の設定（backups: false）により、毎日の自動バックアップは停止しています。手動のバックアップと復元はできます。${kept}`;
+}
+
+/** What the backups' screen says as a backup is taken out (operations.md §3.3), or for why it was not. */
+export function downloadWords(reason) {
+  return {
+    started: 'ダウンロードを始めました。ページや下書きなどサイトの中身が入っています（ユーザーのパスワードのハッシュ、2 段階認証の秘密、パスキー、ユーザーとフォームの通知先のメールアドレスは入れていません）。他人に渡さず、使い終わったら削除してください。ダウンロードしたことは、管理者全員にメールでお知らせします。',
+    reauth: 'パスワードの確認が済まなかったため、ダウンロードしませんでした。',
+    busy: '別のバックアップまたは復元を実行中です。少し待ってから、もう一度押してください。',
+    'not-complete': 'このバックアップは画像のコピーが完了していないため、まだダウンロードできません（復元できないものと同じです）。',
+  }[reason] ?? null;
 }
 
 const majorMinor = (v) => String(v).split('.').slice(0, 2).join('.');

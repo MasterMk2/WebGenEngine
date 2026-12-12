@@ -1486,6 +1486,233 @@ if ($qapi !== null) {
 $odb = $oapi = $ob = $ocron = $ndb = $napi = $nb = $fdb = $fapi = $fb = null;
 $cdb = $capi = $cb = $hdb = $hapi = $hb = $tdb = $tapi = $tb = $gdb = $gapi = $gb = $udb = $uapi = $ub = $adb = $aapi = $ab = $ldb = $lapi = $lb = $qdb = $qapi = $qb = null;
 
+// ------------------------------------------------- part 14: a backup taken out from the screen (C19, operations.md §3.3)
+// Admins only, having confirmed who they are again; a ticket of one use, for a minute, for the session
+// that asked; the zip written as it is sent (Zip::stream): the backup's folder as it is, the pictures
+// it names and a README; said in the record of changes, and told by e-mail to every admin.
+require_once __DIR__ . '/Zip.php';
+require_once __DIR__ . '/Mail.php';
+require_once __DIR__ . '/Notices.php';
+$clock = $noon;
+$ddata = "{$tmp}/download-data";
+$dsite = "{$tmp}/download-site";
+mkdir($ddata, 0775, true);
+mkdir($dsite . '/media', 0775, true);
+$ddb = TestDb::open('sqlite:' . $ddata . '/wge.sqlite');
+$daccounts = new Accounts($ddb, $now, hashOptions: ['cost' => 4]);
+foreach (['chief' => 'admin', 'second' => 'admin', 'ed' => 'editor'] as $name => $role) {
+    $daccounts->addUser($name, $role, "{$name}-password-1");
+}
+$ddb->exec('CREATE TABLE IF NOT EXISTS user_mail ( user TEXT PRIMARY KEY REFERENCES users(name) ON DELETE CASCADE, address TEXT, confirmed_at INTEGER, pending TEXT, code_hash TEXT, pending_at INTEGER, tries INTEGER NOT NULL DEFAULT 0, login INTEGER NOT NULL DEFAULT 1, review INTEGER NOT NULL DEFAULT 1, changed_at INTEGER NOT NULL )');
+foreach (['chief', 'second', 'ed'] as $name) {
+    $ddb->prepare('INSERT INTO user_mail (user, address, confirmed_at, changed_at) VALUES (?, ?, 1, 1)')->execute([$name, "{$name}@example.com"]);
+}
+$mailed = [];
+$dmail = new \WebGenEngine\Server\Mail('wge@example.com', 'WGE', static function (string $to, string $subject, string $body = '') use (&$mailed): bool {
+    $mailed[] = [$to, mb_decode_mimeheader($subject), (string) base64_decode(str_replace(["\r", "\n"], '', $body), true)];
+    return true;
+});
+$dbackups = new Backups($ddb, $ddata, $dsite, now: $now, deny: Htaccess::denyAll());
+$dapi = new Api($ddb, $dsite, $format, $renderer, $now, hosts: ['127.0.0.1:8770'], schedules: new Schedules($ddb), backups: $dbackups, cron: new Cron($ddb, $ddata, $now));
+$dgate = new Standalone($daccounts, $dapi, $ddb, $packages, $dsite, ['http://127.0.0.1:8770'], $ddata . '/audit.jsonl', $now, notices: new \WebGenEngine\Server\Notices($ddb, $dmail, '合成の祭', 'http://127.0.0.1:8770/editor/', 'Asia/Tokyo', $now));
+$dcookies = [];
+foreach (['chief', 'second', 'ed'] as $name) {
+    [, $h] = $dgate->handle('POST', '/api/login', json_encode(['name' => $name, 'password' => "{$name}-password-1"]), $json + ['host' => '127.0.0.1:8770']);
+    preg_match('/^wge-session=([^;]*)/', is_array($h['Set-Cookie']) ? $h['Set-Cookie'][0] : $h['Set-Cookie'], $m);
+    $dcookies[$name] = $m[1];
+}
+$dask = static function (string $name, string $method, string $target, ?array $body = null) use ($dgate, $json, &$dcookies): array {
+    return $dgate->handle($method, $target, $body === null ? '' : json_encode($body), $json + ['host' => '127.0.0.1:8770', 'cookie' => 'wge-session=' . $dcookies[$name]]);
+};
+file_put_contents($ddata . '/theme.json', '{"color": {}}');
+file_put_contents($dsite . '/media/0123456789abcdef.png', $png);
+$dapi->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => $page('取り出すページ')], JSON_UNESCAPED_UNICODE), $json + ['host' => '127.0.0.1:8770']);
+// The secrets a backup holds and a zip taken out never does (the review of #229, medium): a second
+// step's secret, a recovery code's hash, the password's hash, the addresses. (Put after signing in:
+// the second step set, signing in would ask for it: one who does not sign in here.)
+$daccounts->addUser('quiet', 'writer', 'quiet-password-1');
+$ddb->exec("INSERT INTO second_factors (user, secret, confirmed_at) VALUES ('quiet', 'JBSWY3DPEHPK3PXPWGESECRET', 1)");
+$ddb->exec("INSERT INTO recovery_codes (user, code_hash) VALUES ('quiet', 'recovery-hash-0123456789abcdef')");
+$chiefHash = (string) $ddb->query("SELECT password_hash FROM users WHERE name = 'chief'")->fetchColumn();
+$secrets = [$chiefHash, 'JBSWY3DPEHPK3PXPWGESECRET', 'recovery-hash-0123456789abcdef', 'chief@example.com'];
+$did = $takeNow($dbackups)['id'];
+$mailed = [];
+[$status] = $dask('ed', 'POST', "/api/backups/{$did}/download", []);
+check($status === 403, 'an editor may not take a backup out');
+[$status, , $out] = $dask('chief', 'POST', "/api/backups/{$did}/download", []);
+check($status === 403 && (json_decode($out, true)['reason'] ?? null) === 'reauth', 'an admin is asked to confirm who they are again first');
+$dask('chief', 'POST', '/api/account/reauth', ['password' => 'chief-password-1']);
+[$status, , $out] = $dask('chief', 'POST', "/api/backups/{$did}/download", []);
+$ticket = (string) (json_decode($out, true)['ticket'] ?? '');
+check($status === 200 && preg_match('/^[0-9a-f]{64}$/D', $ticket) === 1, 'then a ticket for it: ' . $out);
+[$status] = $dask('second', 'GET', "/api/backups/download/{$ticket}");
+check($status === 404, 'the ticket is the session\'s that asked for it: another admin\'s session gets nothing');
+[$status, $headers, $out] = $dask('chief', 'GET', "/api/backups/download/{$ticket}");
+$zipBytes = '';
+if ($out instanceof \Closure) {
+    ob_start();
+    $out();
+    $zipBytes = (string) ob_get_clean();
+}
+$names = [];
+try {
+    foreach (\WebGenEngine\Server\Zip::read($zipBytes) as $e) {
+        $names[$e['name']] = \WebGenEngine\Server\Zip::extract($zipBytes, $e);
+    }
+} catch (\Throwable $e) {
+    $names = ['refused' => $e->getMessage()];
+}
+$db1 = TestDb::onMysql() ? "{$did}/tables/pages.jsonl" : "{$did}/wge.sqlite";
+check($status === 200 && ($headers['Content-Type'] ?? '') === 'application/zip' && ($headers['Content-Disposition'] ?? '') === "attachment; filename=\"wge-backup-{$did}.zip\"" && ($headers['Cache-Control'] ?? '') === 'no-store, private' && (int) ($headers['Content-Length'] ?? -1) === strlen($zipBytes), 'the zip sent as a file, never kept by a cache, its length said: ' . json_encode($headers));
+check(isset($names["{$did}/manifest.json"], $names[$db1], $names["{$did}/data/theme.json"], $names['media/0123456789abcdef.png'], $names['README.txt']) && $names['media/0123456789abcdef.png'] === $png && !isset($names['settings.php']), 'it holds the backup\'s folder, the pictures it names, and a README: ' . json_encode(array_keys($names)));
+// The secrets left out (the review of #229, medium): the people and how they sign in are kept as they are
+// by every way of putting a backup back (KEPT), so a zip taken out never needs them. Not a byte of them
+// in any file of the zip (SQLite's freed pages included), while the backup on the server still has them.
+$withheldTables = defined(Backups::class . '::WITHHELD') ? constant(Backups::class . '::WITHHELD') : [];
+$onServer = TestDb::onMysql() ? implode('', array_map('file_get_contents', glob("{$ddata}/backups/{$did}/tables/*.jsonl") ?: [])) : (string) file_get_contents("{$ddata}/backups/{$did}/wge.sqlite");
+$inZip = implode("\n", $names);
+check(str_contains($onServer, 'JBSWY3DPEHPK3PXPWGESECRET') && array_filter($secrets, static fn (string $s): bool => str_contains($inZip, $s)) === [], 'no password hash, second step\'s secret, recovery code or address in the zip: ' . json_encode(array_values(array_filter($secrets, static fn (string $s): bool => str_contains($inZip, $s)))));
+check($withheldTables !== [] && array_diff($withheldTables, Backups::KEPT) === [] && array_diff(['users', 'second_factors', 'recovery_codes', 'passkeys', 'user_mail', 'form_notify'], $withheldTables) === [], 'what is left out is kept as it is by a restore (KEPT): ' . json_encode($withheldTables));
+$zipManifest = json_decode($names["{$did}/manifest.json"] ?? '', true);
+$serverManifest = json_decode((string) file_get_contents("{$ddata}/backups/{$did}/manifest.json"), true);
+check(is_array($zipManifest) && ($zipManifest['withheld'] ?? null) === $withheldTables && ($zipManifest['pages'] ?? null) === $serverManifest['pages'] && preg_grep('#/(?:wge\.sqlite-(?:wal|shm|journal))$#', array_keys($names)) === [], 'its manifest says what was left out, the rest as it was; no journal of SQLite\'s');
+check(TestDb::onMysql()
+    ? array_intersect(array_map(static fn (string $t): string => "{$did}/tables/{$t}.jsonl", $withheldTables), array_keys($names)) === [] && array_intersect($withheldTables, array_keys($zipManifest['tables'] ?? [])) === [] && array_intersect($withheldTables, array_keys($zipManifest['sha256'] ?? [])) === []
+    : array_filter(array_intersect_key($zipManifest['tables'] ?? [], array_flip($withheldTables)), static fn (int $n): bool => $n !== 0) === [] && ($zipManifest['tables']['pages'] ?? null) === $serverManifest['tables']['pages'], 'the manifest\'s counts agree with what the zip holds');
+// The README's promise: put back as it says, it works, and the people stay as they are now. Into another
+// site's backups/ (its own people), put back: the pages come, the people and their second step stay.
+$rdata = "{$tmp}/download-back-data";
+mkdir("{$rdata}/backups/media", 0775, true);
+foreach ($names as $entry => $bytes) {
+    if (str_starts_with($entry, "{$did}/") || str_starts_with($entry, 'media/')) {
+        $to = "{$rdata}/backups/{$entry}";
+        is_dir(dirname($to)) || mkdir(dirname($to), 0775, true);
+        file_put_contents($to, $bytes);
+    }
+}
+$rdb = TestDb::open('sqlite:' . $rdata . '/wge.sqlite');
+$raccounts = new Accounts($rdb, $now, hashOptions: ['cost' => 4]);
+$raccounts->addUser('keeper', 'admin', 'keeper-password-1');
+$rdb->exec("INSERT INTO second_factors (user, secret, confirmed_at) VALUES ('keeper', 'KEEPERSECRET', 1)");
+$rbackups = new Backups($rdb, $rdata, "{$tmp}/download-back-site", now: $now, deny: Htaccess::denyAll());
+// As the screen's "この時点に復元" and --restore-backup put it back (a backup of now first, the
+// pictures, the site's pages settled), not the database's step alone.
+[$putBack, $putReply] = (new Api($rdb, "{$tmp}/download-back-site", $format, $renderer, $now, backups: $rbackups))->restoreFromBackup($did);
+$pagesThere = (int) $ddb->query('SELECT COUNT(*) FROM pages')->fetchColumn();
+check($putBack === 200 && (int) $rdb->query('SELECT COUNT(*) FROM pages')->fetchColumn() === $pagesThere && $pagesThere > 0 && is_file("{$tmp}/download-back-site/media/0123456789abcdef.png") && $rdb->query('SELECT name FROM users')->fetchAll(PDO::FETCH_COLUMN) === ['keeper'] && $rdb->query('SELECT secret FROM second_factors')->fetchAll(PDO::FETCH_COLUMN) === ['KEEPERSECRET'], 'the zip put back as its README says: the pages and pictures come back, the people and their second step stay as they are: ' . json_encode($putReply));
+$readme = (string) ($names['README.txt'] ?? '');
+check(str_contains($readme, '入れていないもの') && str_contains($readme, 'wge.sqlite') && str_contains($readme, '使えません') && !str_contains($readme, '2 段階認証の秘密、予備コードのハッシュ、メールアドレスも入っています'), 'the README says what is left out, and that it is not for putting wge.sqlite back by hand');
+$rdb = $raccounts = $rbackups = null;
+// The rows' form (MySQL's backups, mysql.md §4.2), here too: the tables left out are not in the zip nor
+// in its manifest, and the rest read back whole (checkTables) and are put back.
+$jdata = "{$tmp}/download-jsonl-data";
+mkdir($jdata, 0775, true);
+$jbackups = new Backups($ddb, $jdata, $dsite, now: $now, deny: Htaccess::denyAll(), format: 'jsonl');
+$jid = $takeNow($jbackups)['id'];
+$jentries = $jbackups->downloadEntries($jid) ?? [];
+$jzip = \WebGenEngine\Server\Zip::stream($jentries, intdiv($clock, 1000));
+ob_start();
+($jzip['send'])(static function (string $piece): void {
+    echo $piece;
+});
+$jbytes = (string) ob_get_clean();
+if (method_exists($jbackups, 'downloadDone')) {
+    $jbackups->downloadDone();
+}
+$jnames = [];
+foreach (\WebGenEngine\Server\Zip::read($jbytes) as $e) {
+    $jnames[$e['name']] = \WebGenEngine\Server\Zip::extract($jbytes, $e);
+}
+$jmanifest = json_decode($jnames["{$jid}/manifest.json"] ?? '', true);
+check(!isset($jnames["{$jid}/tables/users.jsonl"]) && isset($jnames["{$jid}/tables/pages.jsonl"]) && !isset($jmanifest['tables']['users']) && !isset($jmanifest['sha256']['users']) && array_filter($secrets, static fn (string $s): bool => str_contains(implode("\n", $jnames), $s)) === [], 'the rows\' form: the tables left out are not in the zip nor in its manifest');
+$jback = "{$tmp}/download-jsonl-back";
+mkdir("{$jback}/backups/media", 0775, true);
+foreach ($jnames as $entry => $bytes) {
+    if (str_starts_with($entry, "{$jid}/") || str_starts_with($entry, 'media/')) {
+        is_dir(dirname("{$jback}/backups/{$entry}")) || mkdir(dirname("{$jback}/backups/{$entry}"), 0775, true);
+        file_put_contents("{$jback}/backups/{$entry}", $bytes);
+    }
+}
+$jbdb = TestDb::open('sqlite:' . $jback . '/wge.sqlite');
+(new Accounts($jbdb, $now, hashOptions: ['cost' => 4]))->addUser('keeper', 'admin', 'keeper-password-1');
+$jbBackups = new Backups($jbdb, $jback, "{$tmp}/download-jsonl-back-site", now: $now, deny: Htaccess::denyAll(), format: 'jsonl');
+[$jputBack, $jputReply] = (new Api($jbdb, "{$tmp}/download-jsonl-back-site", $format, $renderer, $now, backups: $jbBackups))->restoreFromBackup($jid);
+check($jputBack === 200 && (int) $jbdb->query('SELECT COUNT(*) FROM pages')->fetchColumn() === $pagesThere && is_file("{$tmp}/download-jsonl-back-site/media/0123456789abcdef.png") && $jbdb->query('SELECT name FROM users')->fetchAll(PDO::FETCH_COLUMN) === ['keeper'], 'the rows\' form put back as the README says: ' . json_encode($jputReply));
+$jbdb = $jbBackups = $jbackups = null;
+[$status] = $dask('chief', 'GET', "/api/backups/download/{$ticket}");
+check($status === 404, 'the ticket is used once');
+check(str_contains((string) file_get_contents($ddata . '/audit.jsonl'), '"actor":"chief","path":"/api/backups/' . $did . '/downloaded","status":200'), 'said in the record of changes: who took which out (the zip sent, beside the ticket\'s POST)');
+$told = array_column($mailed, 0);
+sort($told);
+check($told === ['chief@example.com', 'second@example.com'] && str_contains((string) ($mailed[0][1] ?? ''), 'バックアップ'), 'every admin told by e-mail, not the editor: ' . json_encode(array_column($mailed, 1), JSON_UNESCAPED_UNICODE));
+// What the notice says matches what the zip holds now (the review of #229, low 1): the secrets are not
+// in it, and what to do is more than changing one's password.
+$noticeBody = (string) ($mailed[0][2] ?? '');
+check(str_contains($noticeBody, 'ユーザーとフォームの通知先のメールアドレスは入れていません') && str_contains($noticeBody, 'ほかの管理者に確認してください') && !str_contains($noticeBody, '2 段階認証の秘密、メールアドレスが入っています'), 'the notice says which secrets and addresses are not in it (the pages may hold others), and to ask the other admins');
+// A minute at most; none while another takes or puts one back; none for a backup not finished.
+[, , $out] = $dask('chief', 'POST', "/api/backups/{$did}/download", []);
+$late = (string) (json_decode($out, true)['ticket'] ?? '');
+$clock += 61_000;
+[$status] = $dask('chief', 'GET', "/api/backups/download/{$late}");
+check($late !== '' && $status === 404, 'a ticket a minute old is no more');
+$dask('chief', 'POST', '/api/account/reauth', ['password' => 'chief-password-1']);
+[, , $out] = $dask('chief', 'POST', "/api/backups/{$did}/download", []);
+$busyTicket = (string) (json_decode($out, true)['ticket'] ?? '');
+$held = $dbackups->lock();
+[$status] = $dask('chief', 'GET', "/api/backups/download/{$busyTicket}");
+$dbackups->unlock($held);
+[$status2, , $out2] = $dask('chief', 'GET', "/api/backups/download/{$busyTicket}");
+if ($out2 instanceof \Closure) {
+    ob_start();
+    $out2();
+    ob_end_clean();
+}
+check($status === 409 && $status2 === 200, 'while another holds the backups\' lock: busy, the ticket kept; then sent');
+$free = $dbackups->lock();
+check($free !== null, 'the lock let go once the zip is sent');
+if ($free !== null) {
+    $dbackups->unlock($free);
+}
+[$status] = $dask('chief', 'POST', '/api/backups/20200101-000000-manual/download', []);
+check($status === 409, 'a backup not there (or not finished) is not taken out');
+// No copy left behind: the one made to leave the secrets out goes once sent, and one a request cut off
+// left (a SIGKILL while it was sent) goes at the next (the lock held: none is another's).
+$leftCopies = glob("{$ddata}/backups/.download-*") ?: [];
+file_put_contents("{$ddata}/backups/.download-0123456789abcdef.sqlite", 'left by a request cut off');
+// (and its journal beside it, cut off in the middle of emptying the tables or of VACUUM: as large as the database)
+file_put_contents("{$ddata}/backups/.download-0123456789abcdef.sqlite-journal", 'its journal');
+// Two names that differ only in case (a zip, and the computers it is opened on, take them as one):
+// the second left out and counted in the README, never a 500 every time (the review of #229).
+@mkdir("{$ddata}/backups/{$did}/data/plugins/p", 0775, true);
+file_put_contents("{$ddata}/backups/{$did}/data/plugins/p/Note.txt", 'one');
+file_put_contents("{$ddata}/backups/{$did}/data/plugins/p/note.txt", 'two');
+$dask('chief', 'POST', '/api/account/reauth', ['password' => 'chief-password-1']);
+[, , $out] = $dask('chief', 'POST', "/api/backups/{$did}/download", []);
+[$status, , $out] = $dask('chief', 'GET', '/api/backups/download/' . (string) (json_decode($out, true)['ticket'] ?? ''));
+$caseBytes = '';
+if ($out instanceof \Closure) {
+    ob_start();
+    $out();
+    $caseBytes = (string) ob_get_clean();
+}
+$caseNames = [];
+try {
+    foreach (\WebGenEngine\Server\Zip::read($caseBytes) as $e) {
+        $caseNames[$e['name']] = \WebGenEngine\Server\Zip::extract($caseBytes, $e);
+    }
+} catch (\Throwable $e) {
+}
+check($status === 200 && count(preg_grep('#/plugins/p/note\.txt$#i', array_keys($caseNames))) === 1 && str_contains((string) ($caseNames['README.txt'] ?? ''), '1 個'), 'two names that differ only in case: one left out, said in the README (' . $status . ')');
+check($leftCopies === [] && (glob("{$ddata}/backups/.download-*") ?: []) === [], 'no copy left once sent, and one left by a request cut off goes at the next: ' . json_encode(glob("{$ddata}/backups/.download-*")));
+// The ticket's file is the backups folder's own: never written through a link (the review of #229).
+if (@symlink('../theme.json', "{$ddata}/backups/.download.json")) {
+    $themeBefore = (string) file_get_contents("{$ddata}/theme.json");
+    $dask('chief', 'POST', "/api/backups/{$did}/download", []);
+    check(file_get_contents("{$ddata}/theme.json") === $themeBefore, 'the ticket is never written through a link');
+    @unlink("{$ddata}/backups/.download.json");
+}
+$ddb = $daccounts = $dbackups = $dapi = $dgate = null;
+
 $db = null;
 $api = null;
 $cron = null;
