@@ -1163,19 +1163,6 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 /* The lists' and the admins' pages: their many ways in wrap onto more rows on a narrow screen, each kept whole. */
 .posts-body .toolbar .group.end { flex-wrap: wrap; row-gap: 2px; }
 .posts-body .toolbar .group.end > .link { white-space: nowrap; }
-/* The list's ways in on a phone (posts.html, posts.mjs): folded under 「メニュー」, so the toolbar is a few
-   rows, not five; opened, each is a full row of 40px to press. The site's link and a security mark that
-   needs something done stay out of the fold. */
-.tools-toggle { display: none; }
-@media (max-width: 640px) {
-  .posts-body .toolbar .tools-toggle { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; margin-left: auto; }
-  .posts-body .toolbar .tools-toggle::after { content: "▾"; color: var(--muted); }
-  .posts-body .toolbar .tools-toggle[aria-expanded="true"]::after { content: "▴"; }
-  .posts-body #tools-links:not(.open) > .link:not(#view-site):not(.security-mark.alert) { display: none; }
-  .posts-body #tools-links.open { flex-basis: 100%; flex-direction: column; align-items: stretch; margin-left: 0; border-top: 1px solid var(--line); padding-top: 4px; }
-  .posts-body #tools-links.open > .link:not([hidden]) { display: flex; align-items: center; min-height: 40px; padding-inline: 4px; border-bottom: 1px solid var(--line); }
-  .posts-body #tools-links.open > .link.security-mark.alert { align-self: flex-start; min-height: 32px; border-bottom: 0; margin-block: 4px; }
-}
 /* The security status (security.html, docs/design/security-status.md): items by what they need, the level in words. */
 .sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .sec-head h1 { margin: 0; font-size: 20px; }

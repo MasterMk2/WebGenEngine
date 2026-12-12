@@ -491,7 +491,7 @@ check($status === 200 && $pageStatus === 200 && str_contains($pageBody, '<iframe
 foreach (['/cms/editor/index.html', '/cms/editor/login.html', '/cms/editor/editor.mjs', '/cms/api/ping', '/cms/', '/cms/editor/none.html', '/cms/api/none'] as $path) {
     foreach ([[], ['Cookie' => (string) $cookieB]] as $signedIn) {
         [$status, $headers] = http('GET', $b . $path, null, $signedIn);
-        check(($headers['x-frame-options'] ?? null) === 'DENY' && ($headers['content-security-policy'] ?? null) === "frame-ancestors 'none'", "B: {$path} is put in no frame" . ($signedIn === [] ? '' : ', signed in') . " ({$status} " . ($headers['x-frame-options'] ?? '-') . ' / ' . ($headers['content-security-policy'] ?? '-') . ')');
+        check(($headers['x-frame-options'] ?? null) === 'DENY' && in_array("frame-ancestors 'none'", array_map('trim', explode(';', $headers['content-security-policy'] ?? '')), true), "B: {$path} is put in no frame" . ($signedIn === [] ? '' : ', signed in') . " ({$status} " . ($headers['x-frame-options'] ?? '-') . ' / ' . ($headers['content-security-policy'] ?? '-') . ')');
     }
 }
 

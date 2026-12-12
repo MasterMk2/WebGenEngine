@@ -1704,6 +1704,22 @@ final class Api
                 $list[$i]['ruleDrafts'] = $n;
             }
         }
+        // The rules an admin turned off one by one on the rules' screen (nocode-plugins.md §5.10): each says
+        // "off", for the plugins' screen to say so beside what the plugin declares. The list is the admins'
+        // (Standalone::ROUTES), as the rules' screen is. Where what is turned off cannot be read (a table of
+        // that name this did not make), none is said: the list still answers.
+        try {
+            $offs = $this->plugins->ruleOffs();
+        } catch (\Throwable) {
+            $offs = [];
+        }
+        foreach ($offs === [] ? [] : $list as $i => $row) {
+            foreach ($row['rules'] ?? [] as $j => $rule) {
+                if (is_string($rule['id'] ?? null) && isset($offs[$row['id']][$rule['id']])) {
+                    $list[$i]['rules'][$j]['off'] = true;
+                }
+            }
+        }
         return $list;
     }
 
