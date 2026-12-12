@@ -326,6 +326,11 @@ check(is_array($trusted) && $sourceOf(['REMOTE_ADDR' => '198.51.100.20', 'HTTP_X
 check($sourceOf(['REMOTE_ADDR' => '198.51.100.20', 'HTTP_X_FORWARDED_FOR' => 'not-an-address'], $trusted ?? []) === '198.51.100.20' && $sourceOf(['REMOTE_ADDR' => '198.51.100.20'], $trusted ?? []) === '198.51.100.20', 'a front named but nothing readable from it: REMOTE_ADDR');
 check($sourceOf([]) === '' && $sourceOf(['REMOTE_ADDR' => 'nonsense']) === '', 'no address, or not one: the one unknown source');
 check(method_exists(Accounts::class, 'proxies') && Accounts::proxies('') === [] && Accounts::proxies(['2001:db8::/32']) !== null && Accounts::proxies('198.51.100.0/33') === null && Accounts::proxies('example.com') === null, 'trustedProxies: addresses and CIDRs, the wrong ones refused');
+// A row written without its source (an older version put back, updates.md) is taken, its source ''.
+// (On MySQL too: an index on the column would make it VARCHAR without its default.)
+$db->exec("INSERT INTO login_attempts (name, at) VALUES ('older-version', 1)");
+check($db->query("SELECT source FROM login_attempts WHERE name = 'older-version'")->fetchColumn() === '', 'a row written without a source is taken, its source empty');
+$db->exec("DELETE FROM login_attempts WHERE name = 'older-version'");
 // A table made before: the column is added when it is opened.
 $oldDb = TestDb::open('sqlite::memory:');
 $oldDb->exec('CREATE TABLE login_attempts ( id INTEGER PRIMARY KEY, name TEXT NOT NULL, at INTEGER NOT NULL )');
