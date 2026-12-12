@@ -224,7 +224,7 @@ function headLines(title, head, lang) {
       : k === 'type' ? v === 'website' || v === 'article'
         : k === 'alternates' ? alternatesOk(v)
           : k === 'icon' ? typeof v === 'string' && ICON.test(v)
-            : k === 'robots' ? v === 'noindex'
+            : k === 'robots' ? v === 'noindex' || v === 'noindex-follow'
               : k === 'verification' ? typeof v === 'string' && VERIFICATION.test(v)
                 : k === 'analytics' ? googleTagOk(v, MEASUREMENT_ID, ANALYTICS_SRC)
                   : k === 'tagManager' ? googleTagOk(v, CONTAINER_ID, TAG_MANAGER_SRC)
@@ -247,8 +247,9 @@ function headLines(title, head, lang) {
     ...(has('verification') ? [meta('name', 'google-site-verification', head.verification)] : []),
   ];
   const lines = [];
-  // A page not for search engines (a site being prepared, editions.md §5) says so first.
-  if (has('robots')) lines.push(meta('name', 'robots', 'noindex, nofollow'));
+  // A page not for search engines (a site being prepared, editions.md §5) says so first; one page kept
+  // out of the search results (noindex-follow, wp-import.md §12.9) lets its links be followed.
+  if (has('robots')) lines.push(meta('name', 'robots', head.robots === 'noindex-follow' ? 'noindex, follow' : 'noindex, nofollow'));
   if (description !== '') lines.push(meta('name', 'description', description));
   if (!has('url')) return [...lines, ...alternates, ...last];
   lines.push(`<link rel="canonical" href="${escapeAttr(head.url)}">`);
