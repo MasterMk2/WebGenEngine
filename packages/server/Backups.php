@@ -125,6 +125,9 @@ final class Backups
     public const OPEN_BUDGET_MS = 5_000;
     public const OPEN_LOOK_MS = 3_600_000;
     private const OPENED = '.opened.json';
+    /** A backup taken out (downloadTicket): how long its ticket lasts, and where it is kept (its SHA-256 only). */
+    public const DOWNLOAD_MS = 60_000;
+    private const DOWNLOAD = '.download.json';
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -199,6 +202,105 @@ final class Backups
     {
         flock($handle, LOCK_UN);
         fclose($handle);
+    }
+
+    // ------------------------------------------------------------ taken out (operations.md §3.4)
+
+    /**
+     * A ticket to take backup $id out: of one use, for DOWNLOAD_MS, for the session $session of
+     * $user. Null where $id is no finished backup. Kept as its SHA-256 and the session's, one at a
+     * time (a new one takes the place of the one before).
+     */
+    public function downloadTicket(string $id, string $user, string $session): ?string
+    {
+        if ($this->manifest($id) === null) {
+            return null;
+        }
+        $this->makeDir();
+        $ticket = bin2hex(random_bytes(32));
+        $kept = ['ticket' => hash('sha256', $ticket), 'session' => hash('sha256', $session), 'id' => $id, 'user' => $user, 'until' => ($this->now)() + self::DOWNLOAD_MS];
+        if (@file_put_contents($this->dir() . '/' . self::DOWNLOAD, json_encode($kept, JSON_THROW_ON_ERROR), LOCK_EX) === false) {
+            throw new \RuntimeException('cannot keep the ticket to take a backup out');
+        }
+        return $ticket;
+    }
+
+    /**
+     * The backup a ticket was given for (its id and who asked), the ticket used up; null where it is
+     * not the one given, or is over (used up then too), or is another session's (left for its own).
+     *
+     * @return array{id: string, user: string}|null
+     */
+    public function useDownloadTicket(string $ticket, string $session): ?array
+    {
+        $file = $this->dir() . '/' . self::DOWNLOAD;
+        $kept = is_file($file) ? json_decode((string) @file_get_contents($file), true) : null;
+        if (!is_array($kept) || !hash_equals((string) ($kept['ticket'] ?? ''), hash('sha256', $ticket)) || !hash_equals((string) ($kept['session'] ?? ''), hash('sha256', $session))) {
+            return null;
+        }
+        @unlink($file);
+        if (($this->now)() > (int) ($kept['until'] ?? 0)) {
+            return null;
+        }
+        return ['id' => (string) ($kept['id'] ?? ''), 'user' => (string) ($kept['user'] ?? '')];
+    }
+
+    /**
+     * What a backup taken out holds, for Zip::stream: its folder as it is (the database's copy or its
+     * tables' rows, the operator's files, its manifest) under <id>/, the pictures it names from the
+     * shared folder under media/, and a README saying what it holds and how to put it back. Null
+     * where $id is no finished backup. A name a zip cannot hold (not ASCII, say) is left out, and the
+     * README says how many.
+     *
+     * @return list<array{0: string, 1: ?string, 2?: string}>|null
+     */
+    public function downloadEntries(string $id): ?array
+    {
+        $manifest = $this->manifest($id);
+        if ($manifest === null) {
+            return null;
+        }
+        $root = $this->dir() . '/' . $id;
+        $entries = [];
+        $left = 0;
+        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS));
+        foreach ($files as $file) {
+            if ($file->isLink() || !$file->isFile()) {
+                continue;
+            }
+            $name = $id . '/' . str_replace('\\', '/', substr($file->getPathname(), strlen($root) + 1));
+            if (preg_match('/[^\x20-\x7e]/', $name) === 1 || Zip::nameProblem($name) !== null) {
+                $left++;
+                continue;
+            }
+            $entries[$name] = [$name, $file->getPathname()];
+        }
+        ksort($entries);
+        $pictures = [...($manifest['media'] ?? []), ...array_map(static fn (mixed $p): string => basename((string) $p), $manifest['pluginMedia'] ?? [])];
+        foreach ($pictures as $picture) {
+            $path = $this->mediaDir() . '/' . $picture;
+            if (is_string($picture) && preg_match(self::MEDIA_NAME, $picture) === 1 && is_file($path) && !is_link($path)) {
+                $entries['media/' . $picture] = ['media/' . $picture, $path];
+            }
+        }
+        return [...array_values($entries), ['README.txt', null, self::downloadReadme($id, $left)]];
+    }
+
+    private static function downloadReadme(string $id, int $left): string
+    {
+        return implode("\r\n", [
+            "WebGenEngine のバックアップ（{$id}）",
+            '',
+            '中身：ページ・下書き・履歴・予約などのデータベースの写し（SQLite のファイル、または表ごとの行）、色・スタイル・データの種類・サイトの設定・プラグインのファイル（data/）、画像（media/）。',
+            'ユーザーのパスワードのハッシュ、2 段階認証の秘密、予備コードのハッシュ、メールアドレスも入っています。他人に渡さず、使い終わったら削除してください。サーバーの設定ファイル（settings.php）は入っていません。',
+            '',
+            '戻すとき（サーバーにファイルを置ける人）：',
+            "1. {$id}/ のフォルダを、WebGenEngine のデータフォルダの backups/ に置きます（data/backups/{$id}/）。",
+            '2. media/ の中の画像を、data/backups/media/ に置きます（同じ名前のファイルがあれば、置かなくてかまいません）。',
+            "3. 管理者の画面「バックアップ」で「この時点に復元」を押すか、SSH で php index.php --restore-backup {$id} を実行します。",
+            ...($left > 0 ? ['', "名前に使えない文字を含むため入れなかったファイル：{$left} 個（サーバーの data/backups/{$id}/ にあります）"] : []),
+            '',
+        ]);
     }
 
     // ------------------------------------------------------------ the list

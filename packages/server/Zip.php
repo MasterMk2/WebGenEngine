@@ -115,6 +115,97 @@ final class Zip
         return implode('', $local) . $directory . self::END . pack('vvvvVVv', 0, 0, count($files), count($files), strlen($directory), $offset, 0);
     }
 
+    /**
+     * An archive written as it is sent, for what is too large to hold in memory (a backup taken out,
+     * operations.md §3.4): each entry [name, the path of a file] or [name, null, bytes of the
+     * caller's], stored (not deflated: a file is read once for its CRC and once to send), dated $time.
+     * Answers its length (for Content-Length) and the function that sends it, a piece of 1 MB at most
+     * to $write each time, which throws if a file's size changed in between. The names as build()
+     * takes them; no zip64 (4 GB at most).
+     *
+     * @param list<array{0: string, 1: ?string, 2?: string}> $entries
+     * @return array{length: int, send: \Closure(\Closure(string): void): void}
+     */
+    public static function stream(array $entries, int $time, string $timeZone = 'UTC'): array
+    {
+        [$dosTime, $dosDate] = self::dosTime($time, $timeZone);
+        $seen = [];
+        $plan = [];
+        $central = [];
+        $offset = 0;
+        foreach ($entries as $entry) {
+            [$name, $path] = $entry;
+            $bytes = $entry[2] ?? '';
+            if (!is_string($name) || preg_match('/[^\x20-\x7e]/', $name) === 1 || str_ends_with($name, '/') || self::nameProblem($name) !== null) {
+                throw new \InvalidArgumentException('not a name to write in a zip: ' . json_encode($name));
+            }
+            if (isset($seen[strtolower($name)])) {
+                throw new \InvalidArgumentException('the same name twice in a zip: ' . $name);
+            }
+            $seen[strtolower($name)] = true;
+            if ($path !== null) {
+                $size = is_file($path) && !is_link($path) ? filesize($path) : false;
+                $hex = $size === false ? false : hash_file('crc32b', $path);
+                if ($size === false || $hex === false) {
+                    throw new \RuntimeException('not a file to put in a zip: ' . $name);
+                }
+                $crc = (int) hexdec($hex);
+            } else {
+                [$size, $crc] = [strlen($bytes), crc32($bytes)];
+            }
+            if ($size >= 0xFFFFFFFF || $offset >= 0xFFFFFFFF) {
+                throw new \InvalidArgumentException('too large for a zip without zip64');
+            }
+            $common = pack('vvvvvVVVv', 10, 0, 0, $dosTime, $dosDate, $crc, $size, $size, strlen($name));
+            $plan[] = [self::LOCAL . $common . pack('v', 0) . $name, $path, $bytes, $size];
+            $central[] = self::CENTRAL . pack('v', (3 << 8) | 20) . $common . pack('vvvvVV', 0, 0, 0, 0, 0o100644 << 16, $offset) . $name;
+            $offset += 30 + strlen($name) + $size;
+        }
+        if (count($plan) > 0xFFFE) {
+            throw new \InvalidArgumentException('too many files for a zip without zip64');
+        }
+        $directory = implode('', $central);
+        $end = self::END . pack('vvvvVVv', 0, 0, count($plan), count($plan), strlen($directory), $offset, 0);
+        if ($offset + strlen($directory) >= 0xFFFFFFFF) {
+            throw new \InvalidArgumentException('too large for a zip without zip64');
+        }
+        $send = static function (\Closure $write) use ($plan, $directory, $end): void {
+            foreach ($plan as [$header, $path, $bytes, $size]) {
+                $write($header);
+                if ($path === null) {
+                    if ($bytes !== '') {
+                        $write($bytes);
+                    }
+                    continue;
+                }
+                $handle = @fopen($path, 'rb');
+                if ($handle === false) {
+                    throw new \RuntimeException('a file to send could not be opened');
+                }
+                $sent = 0;
+                try {
+                    while ($sent < $size) {
+                        $piece = fread($handle, min(1 << 20, $size - $sent));
+                        if ($piece === false || $piece === '') {
+                            break;
+                        }
+                        $write($piece);
+                        $sent += strlen($piece);
+                    }
+                    $more = fread($handle, 1);
+                } finally {
+                    fclose($handle);
+                }
+                if ($sent !== $size || ($more !== false && $more !== '')) {
+                    throw new \RuntimeException('a file changed while it was sent');
+                }
+            }
+            $write($directory);
+            $write($end);
+        };
+        return ['length' => $offset + strlen($directory) + strlen($end), 'send' => $send];
+    }
+
     /** @return array{0: int, 1: int} MS-DOS's time and date: two seconds at a time, from 1980 */
     private static function dosTime(int $time, string $timeZone): array
     {
