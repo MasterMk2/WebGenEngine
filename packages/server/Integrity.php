@@ -57,6 +57,12 @@ final class Integrity
     public const LOOK_AT_NAMES = 50_000;
     /** Findings kept, at most, from each place; past it the place is said not to be looked through. */
     public const MAX_FINDINGS = 1_000;
+    /**
+     * Version folders whose lists are read, at most (an update keeps two: the one running and the one
+     * before; security-status.md §13.2, the review of #301, middle 2). Past it, the others' lists are not
+     * read (their files are strangers then) and the WebGenEngine folder is told not looked through.
+     */
+    public const VERSIONS_READ = 10;
     /** What a finding and a file moved aside are called by. */
     public const ID = '[0-9a-f]{16}';
     /**
@@ -141,8 +147,21 @@ final class Integrity
     private array $unreadable = [];
     /** @var array<string, int> findings given so far in this check, by place */
     private array $told = [];
-    /** When this check must end by (hrtime, nanoseconds), or null: no limit (check()'s $limitMs). */
-    private ?int $deadline = null;
+    /**
+     * When this check must end by (hrtime()'s [seconds, nanoseconds], so that a PHP of 32 bits, whose
+     * hrtime(true) is a float, works too), or null: no limit (check()'s $limitMs).
+     *
+     * @var array{0: int, 1: int}|null
+     */
+    private ?array $deadline = null;
+    /** The place being looked through, for a check stopped by its time limit ("incomplete" there). */
+    private string $place = 'home';
+    /** @var list<array<string, mixed>> the findings so far (scan()'s), kept by a check stopped by its time limit */
+    private array $sofar = [];
+    /** The known files compared so far (scan()'s) */
+    private int $sofarKnown = 0;
+    /** Whether there were more version folders than VERSIONS_READ */
+    private bool $versionsOver = false;
     /** Whether aboveNow() passed over folders above that PHP may not look at (open_basedir) */
     private bool $aboveUnseen = false;
 
@@ -668,22 +687,46 @@ final class Integrity
     /**
      * A check now, kept as the last one ($by says where it came from: "screen", "summary", "cron").
      * "none" when there is no list and none was ever checked with: then nothing is written.
-     * "unfinished" when it was not through the files within $limitMs (cron's, from the command line,
-     * where PHP has no time limit of its own: the review of #271, information 1): nothing is written
-     * then, and its try is left marked, as a check ended any other way leaves it (§13.1).
+     * "unfinished" (reason "time") when it was not through the files within $limitMs (cron's, from the
+     * command line, where PHP has no time limit of its own: the review of #271, information 1): what
+     * it found so far is kept then, with "incomplete" (what: "time") where it stopped, so that a change
+     * found is told at once (the review of #301, middle 1); but it is not a check completed: its try is
+     * left marked, as a check ended any other way leaves it, and the time of the last one completed
+     * is kept with it ("completed"; §13.1, §13.2).
      *
      * @return array<string, mixed>
      */
     public function check(string $by, ?int $limitMs = null): array
     {
-        $this->deadline = $limitMs === null ? null : hrtime(true) + $limitMs * 1_000_000;
+        $this->deadline = $limitMs === null ? null : self::deadlineIn($limitMs);
         try {
             return $this->checkNow($by);
-        } catch (IntegrityLate) {
-            return ['state' => 'unfinished', 'reason' => 'time'];
         } finally {
             $this->deadline = null;
+            $this->sofar = [];
+            $this->sofarKnown = 0;
         }
+    }
+
+    /**
+     * hrtime() $limitMs from now, as [seconds, nanoseconds]: whole numbers of 32 bits each (hrtime(true)
+     * is a float on a PHP of 32 bits, and seconds times 10^9 is past 32 bits).
+     *
+     * @return array{0: int, 1: int}
+     */
+    private static function deadlineIn(int $limitMs): array
+    {
+        [$seconds, $nanoseconds] = hrtime();
+        $seconds += intdiv($limitMs, 1000);
+        $nanoseconds += ($limitMs % 1000) * 1_000_000;
+        if ($nanoseconds < 0) {
+            $nanoseconds += 1_000_000_000;
+            $seconds--;
+        } elseif ($nanoseconds >= 1_000_000_000) {
+            $nanoseconds -= 1_000_000_000;
+            $seconds++;
+        }
+        return [$seconds, $nanoseconds];
     }
 
     /** @return array<string, mixed> */
@@ -711,7 +754,15 @@ final class Integrity
         }
         $listHash = hash('sha256', (string) $text);
         $this->remember($listHash);
-        [$known, $findings] = $this->scan($list);
+        $late = false;
+        try {
+            [$known, $findings] = $this->scan($list);
+        } catch (IntegrityLate) {
+            // Past the time limit: what was found so far, and where it stopped (§13.2).
+            $late = true;
+            $known = $this->sofarKnown;
+            $findings = $this->ending($this->sofar, $this->place);
+        }
         // A list an update brought: the one its signed manifest names, or said not to be (updates.md §7).
         // A version folder must have that manifest (taking it away must not stop the check); the folder
         // as made has none to have.
@@ -719,7 +770,8 @@ final class Integrity
         if ($signed === false || ($signed !== true && $this->programPrefix() !== '')) {
             array_unshift($findings, $this->finding('home', $listRel, 'list-broken', 'signature'));
         }
-        return $this->keep($by, $before, $listHash, $list['made'], $known, $findings);
+        $kept = $this->keep($by, $before, $listHash, $list['made'], $known, $findings, $late);
+        return $late ? ['state' => 'unfinished', 'reason' => 'time'] + $kept : $kept;
     }
 
     /**
@@ -739,12 +791,25 @@ final class Integrity
         return $this->check($by);
     }
 
-    /** Whether the last check is younger than $ms (and not dated after now). */
+    /** Whether the last check completed is younger than $ms (and not dated after now): one stopped by its time limit is not. */
     public function checkedWithin(int $ms): bool
     {
-        $latest = $this->latest();
+        $at = self::completedAt($this->latest());
         $now = ($this->now)();
-        return $latest !== null && $latest['at'] <= $now && $now - $latest['at'] < $ms;
+        return $at !== null && $at <= $now && $now - $at < $ms;
+    }
+
+    /**
+     * When the last check completed, from the last one kept ($latest, latest()): its time, or, when it
+     * was stopped by its time limit, the time it kept of the last one completed before it (null: none).
+     */
+    public static function completedAt(?array $latest): ?int
+    {
+        if ($latest === null) {
+            return null;
+        }
+        $at = array_key_exists('completed', $latest) ? $latest['completed'] : $latest['at'];
+        return is_int($at) ? $at : null;
     }
 
     /**
@@ -799,8 +864,13 @@ final class Integrity
         $this->names = self::LOOK_AT_NAMES;
         $this->unreadable = [];
         $this->told = [];
+        $this->versionsOver = false;
         $findings = [];
         $known = 0;
+        // What a check stopped by its time limit keeps (check()).
+        $this->sofar = &$findings;
+        $this->sofarKnown = &$known;
+        $this->place = 'public';
         // The editor's public folder: its index.php and .htaccess by their own parts, and what is
         // outside WebGenEngine's block of the .htaccess; scripts and what changes how PHP runs there
         // are strangers (its other files are never served: every request goes to index.php).
@@ -823,6 +893,8 @@ final class Integrity
             // check saw it), whether the directives above know it or not (§4.8).
             $this->addChange($findings, 'public', '.htaccess', 'outside-changed', 'lines', $this->outsideChange('public'));
             foreach ($this->walk('public', $this->public, array_filter([$this->home, $this->data, $this->site])) as [$rel, $type]) {
+                // Each entry may be read (a .user.ini, a php.ini): under the time limit too (the review of #301, middle 2).
+                $this->inTime();
                 if (isset($list['public'][$rel])) {
                     continue;
                 }
@@ -833,6 +905,7 @@ final class Integrity
             }
         }
         // Every program folder of the WebGenEngine folder, each by its own list (updates.md §7).
+        $this->place = 'home';
         [$homeList, $listsBroken, $listsTaken, $homeSizes] = $this->homeList($list);
         foreach ($listsBroken as [$rel, $what]) {
             $this->add($findings, $this->finding('home', $rel, 'list-broken', $what));
@@ -868,6 +941,7 @@ final class Integrity
         // outside the block, and the .htaccess, .user.ini and php.ini below it, against those accepted
         // (§4.8; the review of 2026-12-11), so that cron's check keeps and compares them too.
         if ($this->site !== null && $this->siteCompared && $this->db !== null) {
+            $this->place = 'site';
             $this->budget['site'] = self::LOOK_AT_NAMES;
             if (!is_dir($this->site) && $this->keptRoot() !== null) {
                 // The lines were kept for a folder that is not where settings.php says now.
@@ -879,6 +953,7 @@ final class Integrity
         }
         // The folders above both: their .htaccess (the second review of 2026-12-11).
         if ($this->db !== null) {
+            $this->place = 'above';
             $this->aboveUnseen = false;
             $this->addChange($findings, 'above', '', 'above-changed', 'configs', $this->aboveChange());
             if ($this->aboveUnseen) {
@@ -888,8 +963,10 @@ final class Integrity
         }
         // The data folder: the people's files are not looked at; only what could run, or change what
         // is refused there. The quarantine and the backups' pictures have names of a known shape.
+        $this->place = 'data';
         $dataListed = $this->inside($this->data, $this->home) && isset($homeList[$this->relative($this->home, $this->data) . '/.htaccess']);
         foreach ($this->walk('data', $this->data, array_filter([$this->site]), [self::QUARANTINE, 'backups/media']) as [$rel, $type]) {
+            $this->inTime();
             if ($rel === '.htaccess') {
                 // On the list (the data folder in the WebGenEngine folder): compared with it above.
                 if (!$dataListed && ($type !== 'file' || !self::denies((string) self::readSmall($this->data . '/.htaccess', self::READ_TEXT)))) {
@@ -918,14 +995,17 @@ final class Integrity
             }
         }
         // The WebGenEngine folder: every file listed, compared; any other file is a stranger.
+        $this->place = 'home';
         foreach ($homeList as $rel => $sha) {
             $known++;
             $state = $this->compare($this->home . '/' . $rel, $sha, 'file', $homeSizes[$rel] ?? null);
             if ($state !== 'same') {
                 $this->add($findings, $this->finding('home', $rel, $state));
             }
+            $this->inTime();
         }
         foreach ($this->walk('home', $this->home, array_filter([$this->data, $this->site])) as [$rel, $type]) {
+            $this->inTime();
             if (isset($homeList[$rel]) || $rel === self::LIST_FILE || in_array($rel, self::OPERATOR, true) || self::versionFile($rel)) {
                 continue;
             }
@@ -945,18 +1025,39 @@ final class Integrity
                 $this->add($findings, $this->finding('home', 'settings.php', 'settings'));
             }
         }
+        return [$known, $this->ending($findings, null)];
+    }
+
+    /**
+     * The findings of scan() with what it could not look through: the folders that could not be
+     * listed, and each place not looked through to its end (past its limit of entries or of findings,
+     * more version folders than are read, or, $late, the place where the time limit stopped the check:
+     * "incomplete" with what "time").
+     *
+     * @param list<array<string, mixed>> $findings
+     * @return list<array<string, mixed>>
+     */
+    private function ending(array $findings, ?string $late): array
+    {
         foreach ($this->unreadable as $f) {
             $this->add($findings, $f);
         }
-        // A place not looked through to its end: past its limit of entries or of findings.
         $incomplete = array_keys(array_filter($this->budget, static fn (int $left): bool => $left < 0));
         if ($this->names < 0) {
             $incomplete[] = 'data';
         }
-        foreach (array_unique($incomplete) as $scope) {
-            $findings[] = $this->finding($scope, '', 'incomplete');
+        if ($this->versionsOver) {
+            $incomplete[] = 'home';
         }
-        return [$known, $findings];
+        foreach (array_unique($incomplete) as $scope) {
+            if ($scope !== $late) {
+                $findings[] = $this->finding($scope, '', 'incomplete');
+            }
+        }
+        if ($late !== null) {
+            $findings[] = $this->finding($late, '', 'incomplete', 'time');
+        }
+        return $findings;
     }
 
     // ------------------------------------------------------------ the lines outside the block (§4.8)
@@ -1318,6 +1419,8 @@ final class Integrity
         $this->budget['site'] = self::LOOK_AT_NAMES;
         $files = [];
         foreach ($this->walk('site', $this->site, array_values(array_filter([$this->public, $this->home, $this->data]))) as [$rel, $type]) {
+            // Each may be read and hashed: under the time limit (the review of #301, middle 2).
+            $this->inTime();
             if ($rel === '.htaccess') {
                 continue;
             }
@@ -1887,6 +1990,12 @@ final class Integrity
         foreach (is_dir($versions) && !is_link($versions) ? (scandir($versions) ?: []) : [] as $name) {
             $rel = self::VERSIONS . '/' . $name . '/';
             if (preg_match(self::VERSION_FOLDER, $name) === 1 && $rel !== $prefix && !is_link($versions . '/' . $name) && is_dir($versions . '/' . $name)) {
+                // VERSIONS_READ at most (each list read up to 8 MB, its signature checked): the others'
+                // files are strangers, and the folder is told not looked through (§13.2).
+                if (count($others) >= self::VERSIONS_READ) {
+                    $this->versionsOver = true;
+                    break;
+                }
                 $others[$rel] = $versions . '/' . $name . '/' . self::LIST_FILE;
             }
         }
@@ -1894,6 +2003,7 @@ final class Integrity
             $others[''] = $this->home . '/' . self::LIST_FILE;
         }
         foreach ($others as $rel => $file) {
+            $this->inTime();
             if ($rel === '' && !file_exists($file) && !is_link($file)) {
                 // The folder as made, its list taken away after an update: its files are strangers.
                 continue;
@@ -2008,18 +2118,15 @@ final class Integrity
     }
 
     /**
-     * A plain file's bytes, at most $max of them, or null: not there, not a plain file (a link, a
-     * folder, a named pipe that would never end), not readable, or bigger.
-     */
-    /**
      * A file's SHA-256, read a part at a time so that a check with a time limit ends on time however
-     * big the file (one of a list made before the sizes; the review of #271, information 1), or false.
+     * big the file (one of a list made before the sizes; the review of #271, information 1); false when
+     * it cannot be opened, null when it is not a plain file now (openPlain()).
      */
-    private function hashOf(string $file): string|false
+    private function hashOf(string $file): string|false|null
     {
-        $handle = @fopen($file, 'rb');
-        if ($handle === false) {
-            return false;
+        $handle = self::openPlain($file);
+        if (!is_resource($handle)) {
+            return $handle;
         }
         try {
             $context = hash_init('sha256');
@@ -2040,26 +2147,65 @@ final class Integrity
     /** Throws IntegrityLate once this check is past its time limit (check()'s $limitMs). */
     private function inTime(): void
     {
-        if ($this->deadline !== null && hrtime(true) > $this->deadline) {
+        if ($this->deadline !== null && hrtime() > $this->deadline) {
             throw new IntegrityLate();
         }
     }
 
-    private static function readSmall(string $file, int $max): ?string
+    /**
+     * A file opened to be read, only when it is a plain file as opened: false when it cannot be opened,
+     * null when it is something else (a named pipe, a device). Opened without waiting (O_NONBLOCK): a
+     * named pipe put where a file was, between a look at it and its opening, would have the opening
+     * wait for a writer for ever (the review of #301, middle 3); a plain file is read as ever.
+     *
+     * @return resource|false|null
+     */
+    private static function openPlain(string $file): mixed
     {
-        if (is_link($file) || !is_file($file) || !is_readable($file) || filesize($file) > $max) {
+        $handle = @fopen($file, 'rbn');
+        if ($handle === false) {
+            return false;
+        }
+        $stat = @fstat($handle);
+        if ($stat === false || ($stat['mode'] & 0170000) !== 0100000) {
+            fclose($handle);
             return null;
         }
-        $text = @file_get_contents($file, false, null, 0, $max + 1);
-        return is_string($text) && strlen($text) <= $max ? $text : null;
+        return $handle;
+    }
+
+    /**
+     * A plain file's bytes, at most $max of them, or null: not there, not a plain file (a link, a
+     * folder, a named pipe that would never end: openPlain()), not readable, or bigger.
+     */
+    private static function readSmall(string $file, int $max): ?string
+    {
+        if (is_link($file) || !is_file($file)) {
+            return null;
+        }
+        $handle = self::openPlain($file);
+        if (!is_resource($handle)) {
+            return null;
+        }
+        try {
+            $stat = @fstat($handle);
+            if ($stat === false || $stat['size'] > $max) {
+                return null;
+            }
+            $text = @stream_get_contents($handle, $max + 1);
+            return is_string($text) && strlen($text) <= $max ? $text : null;
+        } finally {
+            fclose($handle);
+        }
     }
 
     /**
      * "same", "changed", "missing", "link" or "unreadable", by the rule: the whole file, its block, or
      * index.php without its home line. A whole file whose size the list has ($size) and that is of
-     * another size is changed, told without reading it: the same file is its bytes, or more by what
-     * CRLF adds to its line ends, never less nor more (the review of #271, information 3: a file made
-     * huge is not read through).
+     * another size is changed, told without reading it: the same file is its bytes, or its bytes with
+     * every line end CRLF, nothing between (the review of #271, information 3: a file made huge is not
+     * read through; the review of #301: a CR put before some line ends only is changed). A file that is
+     * not a plain one when it is opened (a named pipe put in its place) is changed.
      *
      * @param array{bytes: int, lf: int}|null $size
      */
@@ -2084,11 +2230,14 @@ final class Integrity
                 if ($bytes === false) {
                     return 'unreadable';
                 }
-                if ($bytes < $size['bytes'] || $bytes > $size['bytes'] + $size['lf']) {
+                if ($bytes !== $size['bytes'] && $bytes !== $size['bytes'] + $size['lf']) {
                     return 'changed';
                 }
             }
             $hash = $this->hashOf($file);
+            if ($hash === null) {
+                return 'changed';
+            }
             if ($hash === false) {
                 return 'unreadable';
             }
@@ -2282,8 +2431,14 @@ final class Integrity
         return (string) preg_replace_callback('/[\x00-\x1f\x7f-\xff]/', $escape, $path);
     }
 
-    /** The check kept as the last one, each finding with when it was first found (carried from before). */
-    private function keep(string $by, ?array $before, string $listHash, ?string $made, int $known, array $findings): array
+    /**
+     * The check kept as the last one, each finding with when it was first found (carried from before).
+     * One stopped by its time limit ($late) with "unfinished" and when the last check completed
+     * ("completed": the one kept before's; a check completed is completed at its own "at"). And when
+     * cron's check last stopped so ("cronUnfinished": carried by the checks of the screen, which have
+     * no limit, until one of cron's ends).
+     */
+    private function keep(string $by, ?array $before, string $listHash, ?string $made, int $known, array $findings, bool $late = false): array
     {
         $at = ($this->now)();
         $since = [];
@@ -2301,13 +2456,22 @@ final class Integrity
         }
         unset($f);
         $state = ['v' => 1, 'at' => $at, 'by' => $by, 'list' => $listHash, 'made' => $made, 'known' => $known, 'incomplete' => in_array('incomplete', array_column($findings, 'kind'), true), 'findings' => $findings];
+        if ($late) {
+            $state['unfinished'] = 'time';
+            $state['completed'] = self::completedAt($before);
+        }
+        $cronUnfinished = $by === 'cron' ? ($late ? $at : null) : ($before['cronUnfinished'] ?? null);
+        if (is_int($cronUnfinished)) {
+            $state['cronUnfinished'] = $cronUnfinished;
+        }
         // Completed once its result is written: the mark of checks begun taken away (§13.1). A result
         // that cannot be written leaves it, and is said ("kept": the screen tells of it). So does one
         // too large for latest() to read back (findings with long paths): never written, so that the
-        // last one kept stays, and the e-mail is not left without one.
+        // last one kept stays, and the e-mail is not left without one. One stopped by its time limit
+        // is written (what it found is told at once) and leaves it too: it is not completed (§13.2).
         $text = self::json($state) . "\n";
         $unkept = strlen($text) > self::READ_STATE ? 'large' : (self::writeFile($this->data . '/' . self::STATE_FILE, $text) ? null : 'write');
-        if ($unkept === null) {
+        if ($unkept === null && !$late) {
             @unlink($this->data . '/' . self::TRIES_FILE);
         }
         return ['state' => 'checked', 'kept' => $unkept === null] + ($unkept === null ? [] : ['unkept' => $unkept]) + $state;

@@ -801,6 +801,9 @@ $listBefore = (string) file_get_contents("{$program}/checksums.json");
 $forged = Integrity::listOf($listBefore);
 $forged['home']['packages/server/Blog.php'] = hash_file('sha256', "{$program}/packages/server/Blog.php");
 $forged['home']['packages/server/x.php'] = hash('sha256', '<?php');
+// Blog.php's size too, as one hiding the change would (else its size alone tells it changed: the review of #301).
+$blogNow = (string) file_get_contents("{$program}/packages/server/Blog.php");
+$forged['sizes']['packages/server/Blog.php'] = ['bytes' => strlen($blogNow), 'lf' => substr_count($blogNow, "\n")];
 file_put_contents("{$program}/checksums.json", Integrity::listJson($forged));
 check(found($fx, $home, $public, $data) === ["home:versions/{$folder}/checksums.json:list-broken:signature"], 'the list rewritten to hide them: it is not the one the signed manifest names (security-status.md §10 the 2): ' . json_encode(found($fx, $home, $public, $data)));
 // The same with the signed manifest taken away too: still said (a version must have one).

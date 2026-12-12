@@ -171,6 +171,18 @@ test('the files\' checks not completed (§13.1): when they last were, a result n
     '本体ファイルに、書き換えられたファイルや見覚えのないファイルが 1000 件あります（12月10日（木）18:05 に確認）。下の一覧を確認してください。見つかったものが多すぎて、確認の結果を保存できませんでした。このままでは、定期実行（cron）での確認とメールでのお知らせが、前の結果のままになります。');
 });
 
+test('cron\'s check stopped by its time limit (§13.2, the review of #301): said with the files, and where it stopped', () => {
+  const last = new Date(2026, 11, 10, 18, 5).getTime();
+  const late = new Date(2026, 11, 11, 3, 0).getTime();
+  assert.equal(itemWords({ id: 'files', level: 'alert', state: 'checked', total: 0, known: 120, checkedAt: last, cronUnfinished: late }, now, 2026).text,
+    '本体ファイル 120 個に、書き換えや見覚えのないファイルはありません（12月10日（木）18:05 に確認）。ただし、定期実行（cron）での確認が、12月11日（金）3:00 に時間の上限（3 分）までに終わりませんでした。終わらなかった部分は確認できていません。大量のファイルや大きなファイルが置かれていないか、サーバー管理者に確認してもらってください。');
+  assert.doesNotMatch(itemWords({ id: 'files', level: 'ok', state: 'checked', total: 0, known: 120, checkedAt: last }, now, 2026).text, /時間の上限/);
+  const time = findingWords({ kind: 'incomplete', what: 'time' });
+  assert.equal(time.what, '時間の上限までに、最後まで確認できませんでした');
+  assert.match(time.todo, /確認できていない部分に何があるかは分かりません。/);
+  assert.equal(findingWords({ kind: 'incomplete' }).what, 'ファイルが多すぎるため、一部を確認できませんでした');
+});
+
 test('the security review of 2026-12-10: a check that stops, what is told of besides, the mark when the server cannot say', () => {
   // An item the server could not make is an alert that says so (the files, and any other).
   assert.match(itemWords({ id: 'files', level: 'alert', state: 'error' }, now).text, /確認できませんでした.*エラーログ/);

@@ -2580,8 +2580,9 @@ $r = $sFiles->check('screen');
 check(in_array('home:packages/server/Api.php:changed', $sFound($r), true), 'a byte fewer: changed');
 // Cron's check past its time limit (information 1): with the list made before the sizes, the huge file
 // is read through; the check ends unfinished at the limit (here a second; Security::CHECK_LIMIT_MS on a
-// server), its try left marked and the last result as it was, and cron's run ends, its lock let go, so
-// that the next run runs (before, every run found the lock held while the check went on).
+// server), its try left marked, what it found so far kept with incomplete (time) and the last check
+// completed kept beside it (part 17), and cron's run ends, its lock let go, so that the next run runs
+// (before, every run found the lock held while the check went on).
 $sLimit = defined(Security::class . '::CHECK_LIMIT_MS') ? constant(Security::class . '::CHECK_LIMIT_MS') : null;
 check(is_int($sLimit) && $sLimit < 5 * 60_000 && $sLimit < Security::RUN_STOPPED_MS, 'cron\'s check ends within the five minutes between runs: ' . json_encode($sLimit));
 file_put_contents($sListFile, Integrity::listJson($sOld));
@@ -2596,13 +2597,140 @@ $began = microtime(true);
 $r = $fCron->run($fApi, $sStep);
 $took = microtime(true) - $began;
 $sMark = json_decode((string) @file_get_contents("{$sData}/" . Integrity::TRIES_FILE), true);
-check(($r['integrity'] ?? null) === ['unfinished' => 'time'] && !isset($r['errors']) && $took < 10 && ($sMark['since'] ?? null) === $clock && ($sFiles->latest()['at'] ?? null) === $sAt,
-    sprintf('cron\'s run with its check past the time limit: it ends (%.1f s), the check unfinished, its try marked, the last result as it was: ', $took) . json_encode([$r, $sMark]));
+$sLatest = $sFiles->latest() ?? [];
+check(($r['integrity']['unfinished'] ?? null) === 'time' && !isset($r['errors']) && $took < 10 && ($sMark['since'] ?? null) === $clock && ($sLatest['unfinished'] ?? null) === 'time' && ($sLatest['completed'] ?? null) === $sAt
+    && in_array('home::incomplete', $sFound($sLatest), true) && Integrity::completedAt($sLatest) === $sAt,
+    sprintf('cron\'s run with its check past the time limit: it ends (%.1f s), the check unfinished, its try marked, the last check completed kept: ', $took) . json_encode([$r, $sMark, $sFound($sLatest)]));
 $clock += 5 * 60_000;
 $r = $fCron->run($fApi, $sStep);
 check(is_array($r) && !isset($r['integrity']), 'the next run: not stopped by a lock held, and within the hour no check (so it goes on to its end): ' . json_encode($r));
 $clock = $sAt + Integrity::FAILING_MS;
 check(($sSecurity->alarms()['checks'] ?? null) === ['bad' => true, 'lastChecked' => $sAt], 'two days without a check completed: told of (§13.1): ' . json_encode($sSecurity->alarms()['checks'] ?? null));
+
+// ------------------------------------------------- part 17: the review of #301 (a check stopped by its time limit, reads under it, a named pipe, sizes exact)
+
+// Middle 1: a change found, then the check stopped by its time limit (none left here: 0 ms, so that it
+// stops at the first entry of the public folder, after that folder's own two were compared). What was
+// found is kept, with "incomplete" (time), and told at once (the files' topic); its try stays marked:
+// a check stopped on its way is not one completed (§13.1, §13.2). Before, nothing was written, and the
+// last result (nothing found) stayed for two days.
+[$lHome, $lPublic, $lData] = $fresh('late');
+$lFiles = new Integrity($lHome, $lPublic, $lData, null, $now);
+$lSecurity = new Security($fAccounts, $fCron, $fBackups, $lFiles, $setup, $now, null, 0);
+$lFiles->check('cron');
+$lAt = $lFiles->latest()['at'] ?? null;
+file_put_contents("{$lPublic}/index.php", "<?php system(\$_GET['c']);\n", FILE_APPEND);
+$clock += Security::CRON_EVERY_MS;
+$r = $lSecurity->cronStep();
+$lLatest = $lFiles->latest() ?? [];
+$lLate = array_values(array_filter($lLatest['findings'] ?? [], static fn (array $f): bool => $f['kind'] === 'incomplete'))[0] ?? null;
+check(($r['integrity'] ?? null) === ['unfinished' => 'time', 'findings' => 2] && $sFound($lLatest) === ['public:index.php:changed', 'public::incomplete'] && ($lLate['what'] ?? null) === 'time'
+    && ($lLatest['at'] ?? null) === $clock && ($lLatest['unfinished'] ?? null) === 'time',
+    'cron\'s check stopped by its time limit after a change found: what was found kept, with incomplete (time): ' . json_encode([$r, $sFound($lLatest), $lLate]));
+check(is_file("{$lData}/" . Integrity::TRIES_FILE) && !$lFiles->checkedWithin(Security::CRON_EVERY_MS), 'its try left marked, and not taken as a check completed (cron tries again in an hour)');
+$lAlarms = $lSecurity->alarms();
+check(($lAlarms['files']['bad'] ?? null) === true && ($lAlarms['checks'] ?? null) === ['bad' => false, 'lastChecked' => $lAt], 'told at once (the files\' topic); the checks\' topic counts from the last check completed: ' . json_encode($lAlarms));
+$clock = $lAt + Integrity::FAILING_MS;
+check(($lSecurity->alarms()['checks'] ?? null) === ['bad' => true, 'lastChecked' => $lAt], 'and two days from the last check completed, the checks\' topic too (results stopped on their way never count)');
+$clock = $lLatest['at'] + 60_000;
+// Low 1: the screen says cron's check did not end within its limit (its own check, without one, ends),
+// until one of cron's checks ends.
+$item = $fFilesItem($lSecurity);
+check(($item['level'] ?? null) === 'alert' && ($item['cronUnfinished'] ?? null) === $lLatest['at'] && !is_file("{$lData}/" . Integrity::TRIES_FILE),
+    'the screen: cron\'s check not ended within its limit, said (when); the screen\'s own completed: ' . json_encode(array_intersect_key($item ?? [], ['level' => 1, 'cronUnfinished' => 1])));
+file_put_contents("{$lPublic}/index.php", (string) file_get_contents("{$fPublic}/index.php"));
+$clock += Security::CRON_EVERY_MS;
+$r = (new Security($fAccounts, $fCron, $fBackups, $lFiles, $setup, $now, null, 600_000))->cronStep();
+$item = $fFilesItem($lSecurity);
+check(($r['integrity'] ?? null) === ['findings' => 0] && ($item['level'] ?? null) === 'ok' && !isset($item['cronUnfinished']), 'once a check of cron\'s ends, no more: ' . json_encode([$r, $item['level'] ?? null]));
+
+// Middle 2: what is read after the walk is under the time limit too (here 100 ms): many .user.ini in
+// the public folder (each near 1 MB, read and parsed), many in the site's folder (each read and
+// hashed), many version folders (each list read, up to 8 MB). Before, each was read through: seconds.
+file_put_contents("{$tmp}/one.ini", str_repeat("a_key_=value\n", 75_000));
+$lTimed = static function (Integrity $in): array {
+    $began = microtime(true);
+    $r = $in->check('cron', 100);
+    return [$r['state'] ?? null, microtime(true) - $began];
+};
+[$uHome, $uPublic, $uData] = $fresh('late-ini');
+for ($i = 0; $i < 600; $i++) {
+    mkdir("{$uPublic}/f{$i}");
+    link("{$tmp}/one.ini", "{$uPublic}/f{$i}/.user.ini");
+}
+[$state, $took] = $lTimed(new Integrity($uHome, $uPublic, $uData, null, $now));
+check($state === 'unfinished' && $took < 1.0, sprintf('600 .user.ini of 1 MB in the public folder, a limit of 100 ms: ended in %.2f s', $took));
+[$uHome, $uPublic, $uData] = $fresh('late-site');
+$uSite = "{$tmp}/review/late-site/site";
+for ($i = 0; $i < 1000; $i++) {
+    mkdir("{$uSite}/f{$i}", 0775, true);
+    link("{$tmp}/one.ini", "{$uSite}/f{$i}/.user.ini");
+}
+[$state, $took] = $lTimed(new Integrity($uHome, $uPublic, $uData, $uSite, $now, db: PageStore::openDatabase('sqlite::memory:')));
+check($state === 'unfinished' && $took < 1.0, sprintf('1,000 .user.ini of 1 MB in the site\'s folder, a limit of 100 ms: ended in %.2f s', $took));
+[$vHome, $vPublic, $vData] = $fresh('late-versions');
+$vHomeList = [];
+for ($i = 0; $i < 70_000; $i++) {
+    $vHomeList[sprintf('packages/f%06d.php', $i)] = str_repeat('a', 64);
+}
+file_put_contents("{$tmp}/big.json", Integrity::listJson(['wge' => 'checksums', 'v' => 1, 'algorithm' => 'sha256', 'made' => null, 'home' => $vHomeList, 'public' => []]));
+unset($vHomeList);
+mkdir("{$vHome}/versions");
+for ($i = 0; $i < 60; $i++) {
+    mkdir("{$vHome}/versions/1.0.{$i}-0000000a");
+    link("{$tmp}/big.json", "{$vHome}/versions/1.0.{$i}-0000000a/checksums.json");
+}
+$vFiles = new Integrity($vHome, $vPublic, $vData, null, $now, signed: static fn (): bool => false);
+[$state, $took] = $lTimed($vFiles);
+check($state === 'unfinished' && $took < 1.0, sprintf('60 version folders with a 7 MB list each, a limit of 100 ms: ended in %.2f s', $took));
+// And their number has a limit of its own (an update keeps two): past it, the lists are not read
+// (their folders' files are strangers then) and the WebGenEngine folder is told not looked through.
+$r = $vFiles->check('screen');
+check(in_array('home::incomplete', $sFound($r), true) && in_array('home:versions/1.0.0-0000000a/checksums.json:list-broken', $sFound($r), true) && !in_array('home:versions/1.0.59-0000000a/checksums.json:list-broken', $sFound($r), true),
+    'more version folders than are read: incomplete, the first read: ' . json_encode(array_slice($sFound($r), 0, 12)));
+
+// Middle 3: a listed file swapped for a named pipe between the look and the opening (the review's
+// race.sh): opened without waiting, and read only when it is a plain file, so that the check never
+// hangs there. The two that open files (hashOf, readSmall) are given a named pipe straight, in a
+// process of its own with a time limit (before, each waited for a writer that never came).
+if (function_exists('posix_mkfifo')) {
+    $pipe = "{$tmp}/pipe";
+    posix_mkfifo($pipe, 0644);
+    file_put_contents("{$tmp}/pipe-child.php", <<<'PHP'
+    <?php
+    require $argv[1] . '/Htaccess.php';
+    require $argv[1] . '/Integrity.php';
+    $in = new WebGenEngine\Server\Integrity($argv[2], null, $argv[2]);
+    $hash = (new ReflectionMethod($in, 'hashOf'))->invoke($in, $argv[3]);
+    $small = (new ReflectionMethod($in, 'readSmall'))->invoke(null, $argv[3], 1000);
+    echo json_encode([$hash, $small]);
+    PHP);
+    $proc = proc_open([PHP_BINARY, "{$tmp}/pipe-child.php", __DIR__, $tmp, $pipe], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $io);
+    $began = microtime(true);
+    while (proc_get_status($proc)['running'] && microtime(true) - $began < 5) {
+        usleep(20_000);
+    }
+    $hung = proc_get_status($proc)['running'];
+    if ($hung) {
+        proc_terminate($proc, 9);
+    }
+    $out = (string) stream_get_contents($io[1]) . (string) stream_get_contents($io[2]);
+    proc_close($proc);
+    check(!$hung && $out === '[null,null]', 'a named pipe where a listed file was: not read, never waited on: ' . ($hung ? 'hung' : $out));
+} else {
+    check(false, 'posix_mkfifo is there (the named pipe test)');
+}
+
+// Information: a file's size is its bytes, or its bytes with every line end CRLF, nothing between: a
+// CR put before some of the line ends only is changed by its size (the hash, CRLF taken away, is the same).
+[$cHome, $cPublic, $cData] = $fresh('cr-some');
+$cOwn = "{$cHome}/packages/server/Api.php";
+$cBytes = (string) file_get_contents($cOwn);
+$cFiles = new Integrity($cHome, $cPublic, $cData, null, $now);
+file_put_contents($cOwn, preg_replace('/\n/', "\r\n", $cBytes, 1));
+check(in_array('home:packages/server/Api.php:changed', $sFound($cFiles->check('screen')), true), 'a CR before one line end only: changed (its size neither the bytes nor all CRLF)');
+file_put_contents($cOwn, str_replace("\n", "\r\n", $cBytes));
+check(!in_array('home:packages/server/Api.php:changed', $sFound($cFiles->check('screen')), true), 'every line end CRLF: the same');
 
 removeTree($tmp);
 

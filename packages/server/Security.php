@@ -203,13 +203,14 @@ final class Security
             if ($this->integrity === null || $this->integrity->checkedWithin(self::CRON_EVERY_MS) || $this->integrity->triedWithin(self::CHECK_RETRY_MS)) {
                 return [];
             }
-            // With a time limit: past it, the check ends with its try left marked, and this run goes on
-            // (the e-mail, the updates); the next try is an hour on, and two days without a check
-            // completed are told of (§13.1).
+            // With a time limit: past it, the check ends with what it found so far kept (told of at once)
+            // and its try left marked, and this run goes on (the e-mail, the updates); the next try is
+            // an hour on, and two days without a check completed are told of (§13.1, §13.2).
             $checked = $this->integrity->check('cron', $this->checkLimitMs);
             return match ($checked['state']) {
                 'none' => [],
-                'unfinished' => ['integrity' => ['unfinished' => $checked['reason']]],
+                // Stopped by its time limit, what it found so far kept and told of (§13.2).
+                'unfinished' => ['integrity' => ['unfinished' => $checked['reason'], 'findings' => count($checked['findings'] ?? [])]],
                 default => ['integrity' => ['findings' => count($checked['findings'])]],
             };
         } catch (\Throwable $e) {
@@ -303,7 +304,7 @@ final class Security
     {
         $now = ($this->now)();
         $taken = static fn (mixed $at): ?int => is_int($at) && $at <= $now + Integrity::FAILING_AHEAD_MS ? $at : null;
-        $lastChecked = $taken($last['at'] ?? null);
+        $lastChecked = $taken(Integrity::completedAt($last));
         $from = $lastChecked ?? $taken($tries['since'] ?? null);
         $tried = ($tries !== null && $now - $tries['since'] >= self::RUN_STOPPED_MS) || in_array($cron, ['ok', 'stopping'], true);
         return ['bad' => $tried && $from !== null && $now - $from >= Integrity::FAILING_MS, 'lastChecked' => $lastChecked];
@@ -370,7 +371,7 @@ final class Security
         if ($item['state'] === 'error' && $this->integrity !== null) {
             // When the files were last checked (§13.1): how long nothing has been seen. Not one dated
             // days ahead (a clock set back since), as the e-mail does not take it either.
-            $at = self::known(fn (): ?int => $this->integrity->latest()['at'] ?? null);
+            $at = self::known(fn (): ?int => Integrity::completedAt($this->integrity->latest()));
             if (is_int($at) && $at <= $now + Integrity::FAILING_AHEAD_MS) {
                 $item['lastChecked'] = $at;
             }
@@ -726,15 +727,17 @@ final class Security
         return [
             'id' => 'files',
             // A result that could not be written, or was too large to be (§13.1): cron and the e-mail
-            // go on with the last one kept, so that it needs doing too.
-            'level' => $alert || isset($checked['unkept']) ? 'alert' : ($notice ? 'notice' : 'ok'),
+            // go on with the last one kept, so that it needs doing too. So does cron's check stopped by
+            // its time limit since its last one that ended (§13.2: what it did not look at may be anything).
+            'level' => $alert || isset($checked['unkept']) || is_int($checked['cronUnfinished'] ?? null) ? 'alert' : ($notice ? 'notice' : 'ok'),
             'state' => 'checked',
             'checkedAt' => $checked['at'],
             'made' => $checked['made'],
             'known' => $checked['known'],
             'findings' => array_slice($findings, 0, self::SHOW_FINDINGS),
             'total' => count($findings),
-        ] + (isset($checked['unkept']) ? ['unkept' => $checked['unkept']] : []);
+        ] + (isset($checked['unkept']) ? ['unkept' => $checked['unkept']] : [])
+            + (is_int($checked['cronUnfinished'] ?? null) ? ['cronUnfinished' => $checked['cronUnfinished']] : []);
     }
 
     private static function rank(array $f): int
