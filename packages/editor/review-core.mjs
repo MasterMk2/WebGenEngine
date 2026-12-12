@@ -2,6 +2,8 @@
 // keeps it, the lines that changed between two versions, and the words for a request's state.
 // review.mjs draws them; the tests run here in node.
 
+import { decode, decodeTr } from './data-core.mjs';
+
 /**
  * Whether the server answered GET /api/reviews: it has requests to publish, and a front in front of
  * it relays their ways. Otherwise (a front that does not, review.md §6) nothing of them is offered.
@@ -223,6 +225,70 @@ export function settingsLines(page, { first, address }) {
   return lines;
 }
 
+const emptyValue = (v) => v === '' || v === null || v === undefined;
+
+// A field's value in words: "なし" when empty, a picture as "画像あり" (drawn beside it), a reference as
+// the title of the thing it points to where known.
+function valueWords(field, v, refTitle) {
+  if (emptyValue(v)) return 'なし';
+  if (field.type === 'image') return '画像あり';
+  if (field.type === 'ref') return refTitle(field.to, String(v)) ?? `#${v}`;
+  return String(v);
+}
+
+/**
+ * A thing of a data type as the window that publishes a request shows it (review.md §5): its fields in
+ * the declared order, then its translated fields in each language either version has one in (i18n.md §6,
+ * named "名前（English）"), each { label, value, image?, note?, tone? }. `live` is the content on the site
+ * (null: not published), `asked` the content asked for. A field whose value would change is marked
+ * `changed`, the value on the site said in words. `langName` names a language; `refTitle(type, key)`
+ * the title of the thing a reference points to, or null where not known.
+ *
+ * @param {{fields: {name: string, label: string, type: string, to?: string, translate?: boolean}[]}} type
+ * @param {string|null} live
+ * @param {string} asked
+ * @param {{langName?: (lang: string) => string, refTitle?: (type: string, key: string) => string|null}} [how]
+ * @returns {{label: string, value: string, image?: string, note?: string, tone?: string}[]}
+ */
+export function entryLines(type, live, asked, { langName = (lang) => lang, refTitle = () => null } = {}) {
+  const now = decode(asked) ?? {};
+  const before = live === null ? null : decode(live) ?? {};
+  const trNow = decodeTr(asked);
+  const trBefore = live === null ? {} : decodeTr(live);
+  const line = (field, label, value, old) => {
+    const out = { label, value: valueWords(field, value, refTitle), ...(field.type === 'image' && !emptyValue(value) ? { image: String(value) } : {}) };
+    if (before === null || (emptyValue(value) && emptyValue(old)) || value === old) return out;
+    const note = emptyValue(old) ? '公開中は空欄です。公開すると変わります。'
+      : field.type === 'image' && !emptyValue(value) ? '公開中は別の画像です。公開すると変わります。'
+        : `公開中は「${valueWords(field, old, refTitle)}」です。公開すると変わります。`;
+    return { ...out, note, tone: 'changed' };
+  };
+  const lines = type.fields.map((f) => line(f, f.label, now[f.name], before?.[f.name]));
+  const langs = [...new Set([...Object.keys(trBefore), ...Object.keys(trNow)])].sort();
+  for (const lang of langs) {
+    for (const f of type.fields) {
+      if (f.translate === true) lines.push(line(f, `${f.label}（${langName(lang)}）`, trNow[lang]?.[f.name], trBefore[lang]?.[f.name]));
+    }
+  }
+  return lines;
+}
+
+/** What the window says above a thing's fields: how many would change, or null for a first publish. */
+export function entrySummary(lines, first) {
+  if (first) return null;
+  const n = lines.filter((l) => l.tone === 'changed').length;
+  return n === 0 ? '違いはありません。' : `${n} 個の項目を変更しています。`;
+}
+
+/**
+ * What the window that publishes a thing's request says when the server refuses it for a required field
+ * left empty (409 incomplete: the field was made required after the request, review.md §4.7). `label` is
+ * the field's name. (The writer asking is told in the thing's form, as 「公開」 tells it.)
+ */
+export function incompleteWords(label) {
+  return `「${label}」が入力されていないため、公開できません。差し戻すか、データを開いて入力してから公開してください。`;
+}
+
 /**
  * What the window that asks to publish says of the two for search engines, where set (review.md §5): the
  * writer sees what the editor will. `settings` is { noindex, seoTitle? } as the editor's panel sends
@@ -248,7 +314,6 @@ export const REFUSED = {
   changed: '依頼後に変更されているため、依頼された内容としては公開できません。書き手にもう一度依頼してもらうか、エディタで開いて今の内容を確認してから公開してください。',
   closed: 'この依頼は、もう確認待ちではありません（取り下げられたか、ほかの人が対応しました）。',
   'not-yours': 'ほかの人の依頼は取り下げられません。',
-  entry: 'この種類のものは、まだ公開を依頼できません。',
   deleted: 'このページは削除されています。',
   'path-occupied': 'アドレスに、WebGenEngine 以外で置かれたファイルがあるため公開できません。アドレスを変更するか、サーバー管理者にファイルの削除か移動を依頼してください。',
 };

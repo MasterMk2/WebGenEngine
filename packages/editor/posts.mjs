@@ -828,16 +828,19 @@ if (ping.ok === false) {
   // The uploaded files (media.md §4): the window to choose one in the things' forms (the way in is the
   // navigation's). A module of its own, loaded so that a front which does not pass its files leaves this list as it was.
   const mediaUi = await import('./media-library.mjs').catch(() => null);
+  // Requests to publish (review.md §5): a module of its own, loaded so that a front which does not
+  // pass its files leaves this list (and a thing's form) as it was.
+  const reviewUi = await import('./review.mjs').catch(() => null);
   // A site's data types, each with a list of its things (data.md §5).
   if (siteMode && Array.isArray(ping.types) && ping.types.length > 0) {
-    // 「日時を指定して公開」 in a thing's form too (operations.md §2.3), where the server has schedules.
-    entries = createEntries(ping.types, { call, said, rowButton, refresh, status, taken: () => taken, langs: siteLangs, media: mediaUi, schedules: scheduleInEntries() });
+    // 「日時を指定して公開」 in a thing's form too (operations.md §2.3), where the server has schedules,
+    // and a writer's 「公開を依頼」 (review.md §5).
+    entries = createEntries(ping.types, { call, said, rowButton, refresh, status, taken: () => taken, langs: siteLangs, media: mediaUi, schedules: scheduleInEntries(), reviews: reviewUi?.entryReview({ call }) ?? null });
     $('trash-label').textContent = 'ゴミ箱';
     window.addEventListener('hashchange', route);
   }
-  // Requests to publish (review.md §5): a module of its own, loaded so that a front which does not
-  // pass its files leaves this list as it was.
-  reviews = await import('./review.mjs').then((m) => m.reviewList({ call, refresh, status })).catch(() => null);
+  // The requests waiting, a thing's named with its type and opened in its form.
+  reviews = reviewUi?.reviewList({ call, refresh, status, types: entries ? ping.types : [] }) ?? null;
   // Who has a page open (editor-ux.md §6.1): a module of its own, loaded as the requests' are.
   presence = await import('./presence.mjs').then((m) => m.listPresence()).catch(() => null);
   // A site made from a starting set (patterns.md §3): a module of its own, loaded as the requests' are.

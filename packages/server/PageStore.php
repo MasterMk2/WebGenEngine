@@ -432,14 +432,21 @@ final class Reviews
     /**
      * Asks for the draft at $revision to be published: it is kept as a version, and a request still
      * open for the page is replaced by this one (there is one draft, so the newest request has it
-     * all). Refused when the draft is the version on the site already ("same").
+     * all). Refused when the draft is the version on the site already ("same"), or when $refuse,
+     * given the draft's source, says why it cannot be published (a thing of a data type without a
+     * required field, review.md §4.7): its answer is the answer, and nothing is kept.
+     *
+     * @param (\Closure(string): ?array)|null $refuse
      */
-    public function request(PageStore $store, string $page, int $revision, string $note, string $by): array
+    public function request(PageStore $store, string $page, int $revision, string $note, string $by, ?\Closure $refuse = null): array
     {
-        return $store->snapshot($revision, function (array $version, array $draft) use ($page, $note, $by): array {
+        return $store->snapshot($revision, function (array $version, array $draft) use ($page, $note, $by, $refuse): array {
             $live = $draft['published'] === null ? null : $this->value('SELECT source FROM versions WHERE page = ? AND id = ?', [$page, $draft['published']]);
             if ($live === $draft['draft_source']) {
                 return ['ok' => false, 'reason' => 'same'];
+            }
+            if ($refuse !== null && ($refused = $refuse((string) $draft['draft_source'])) !== null) {
+                return ['ok' => false] + $refused;
             }
             // Made here, in the write lock: a request refused leaves no table behind.
             $this->db->exec('CREATE TABLE IF NOT EXISTS review_requests (

@@ -860,9 +860,12 @@ final class Notices
      * or answered by publishing the page, $open), tells whoever asked. $actor is who did it, never
      * told of their own doing. Who and what are settled now; the messages go once the answer is out,
      * one after the other (mail.md §22): the record failing stops the rest, said in one fixed line.
-     * Never throws.
+     * $thingTitle names a thing of a data type (Api::entryTitle: its type's name and title, null for
+     * anything else): such a request is said to be of data, and its way back is its form. Never throws.
+     *
+     * @param (\Closure(string): ?string)|null $thingTitle
      */
-    public function afterApi(string $target, int $status, array $reply, ?array $open, string $actor): void
+    public function afterApi(string $target, int $status, array $reply, ?array $open, string $actor, ?\Closure $thingTitle = null): void
     {
         try {
             if ($status !== 200 || preg_match('#^/api/pages/(' . self::PAGE . ')/(request|reject|publish)$#D', $target, $m) !== 1 || !$this->hasTable('user_mail')) {
@@ -870,17 +873,18 @@ final class Notices
             }
             [, $page, $what] = $m;
             $review = is_array($reply['review'] ?? null) ? $reply['review'] : null;
+            $thing = $thingTitle === null ? null : $thingTitle($page);
             $letters = [];
             if ($what === 'request' && $review !== null && $review['state'] === 'open') {
-                $letters = $this->toPublishers($page, $review, $actor);
+                $letters = $this->toPublishers($page, $review, $actor, $thing);
             } elseif ($what === 'reject' && $review !== null && $review['state'] === 'rejected') {
-                $letters = $this->toAsker('review-rejected', $page, $review, $actor);
+                $letters = $this->toAsker('review-rejected', $page, $review, $actor, $thing);
             } elseif ($what === 'publish' && $review !== null && $review['state'] === 'published') {
-                $letters = $this->toAsker('review-published', $page, $review, $actor);
+                $letters = $this->toAsker('review-published', $page, $review, $actor, $thing);
             } elseif ($what === 'publish' && $open !== null && $open['page'] === $page) {
                 $now = (new Reviews($this->db, $this->now))->of($page, '');
                 if ($now !== null && (int) $now['id'] === $open['id'] && $now['state'] === 'published') {
-                    $letters = $this->toAsker('review-published', $page, $now, $actor);
+                    $letters = $this->toAsker('review-published', $page, $now, $actor, $thing);
                 }
             }
             if ($letters !== []) {
@@ -901,14 +905,14 @@ final class Notices
      *
      * @return list<array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string}> what send() takes, a message each
      */
-    private function toPublishers(string $page, array $review, string $actor): array
+    private function toPublishers(string $page, array $review, string $actor, ?string $thing): array
     {
         $by = (string) ($review['by'] ?? '');
         $q = $this->db->prepare("SELECT u.name, m.address FROM users u JOIN user_mail m ON m.user = u.name
             WHERE u.role IN ('admin', 'editor') AND u.disabled = 0 AND m.address IS NOT NULL AND m.review = 1 AND u.name <> ? AND u.name <> ?
             ORDER BY u.name LIMIT " . (int) $this->limits['people']);
         $q->execute([$by, $actor]);
-        $title = $this->titleOf($page);
+        $title = $this->titleOf($page, $thing);
         $at = $this->time((int) ($review['at'] ?? ($this->now)()));
         $letters = [];
         foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $p) {
@@ -916,7 +920,7 @@ final class Notices
                 "{$this->siteName}の編集画面で、" . self::name($by) . ' さんから公開の依頼が届きました。',
                 '',
                 // In brackets, said to be the writer's: it comes from the site's own sender (review H).
-                'ページ：「' . $title . '」（タイトルは依頼した人が付けたものです）',
+                ($thing === null ? 'ページ' : 'データ') . '：「' . $title . '」（タイトルは依頼した人が付けたものです）',
                 '依頼の日時：' . $at,
                 '',
                 '内容の確認と、公開・差し戻しは、一覧の「確認待ち」から行います（ログインが必要です）。',
@@ -931,7 +935,7 @@ final class Notices
      *
      * @return list<array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string}>
      */
-    private function toAsker(string $kind, string $page, array $review, string $actor): array
+    private function toAsker(string $kind, string $page, array $review, string $actor, ?string $thing): array
     {
         $by = (string) ($review['by'] ?? '');
         if ($by === '' || $by === $actor) {
@@ -945,24 +949,27 @@ final class Notices
         }
         $who = self::name((string) ($review['decidedBy'] ?? $actor) ?: $actor);
         $at = $this->time((int) ($review['decidedAt'] ?? ($this->now)()));
-        $title = '「' . $this->titleOf($page) . '」';
+        $title = '「' . $this->titleOf($page, $thing) . '」';
+        // A page, or a thing of a data type (opened from its form, posts.html#e=…, review.md §4.7).
+        $noun = $thing === null ? 'ページ' : 'データ';
         if ($kind === 'review-rejected') {
             $subject = '公開の依頼が差し戻されました';
-            $lines = ["{$this->siteName}の編集画面で、あなたが依頼したページの公開が差し戻されました。", '', 'ページ：' . $title, '差し戻した人：' . $who, '日時：' . $at, '', '理由は、エディタでそのページを開くと確認できます（ログインが必要です）。'];
+            $lines = ["{$this->siteName}の編集画面で、あなたが依頼した{$noun}の公開が差し戻されました。", '', "{$noun}：" . $title, '差し戻した人：' . $who, '日時：' . $at, '', "理由は、エディタでその{$noun}を開くと確認できます（ログインが必要です）。"];
         } else {
-            $subject = '依頼したページが公開されました';
+            $subject = "依頼した{$noun}が公開されました";
             $lines = [($review['asRequested'] ?? true) === false
-                ? "{$this->siteName}の編集画面で、あなたが依頼したページは、依頼のあとでほかの内容が公開され、依頼は完了しました。"
-                : "{$this->siteName}の編集画面で、あなたが依頼したページが公開されました。", '', 'ページ：' . $title, '公開した人：' . $who, '日時：' . $at];
+                ? "{$this->siteName}の編集画面で、あなたが依頼した{$noun}は、依頼のあとでほかの内容が公開され、依頼は完了しました。"
+                : "{$this->siteName}の編集画面で、あなたが依頼した{$noun}が公開されました。", '', "{$noun}：" . $title, '公開した人：' . $who, '日時：' . $at];
         }
-        $lines[] = $this->editorUrl . '/editor/index.html#p=' . $page;
+        $lines[] = $this->editorUrl . ($thing === null ? '/editor/index.html#p=' : '/editor/posts.html#e=') . $page;
         return [[$kind, $by, (string) $address, $page, $this->subject($subject), $this->body($lines, true)]];
     }
 
     // A page's title as the list shows it, on one line: someone wrote it (as mail.md §4.4 does with labels).
-    private function titleOf(string $page): string
+    // A thing of a data type is named by $thing (its type's name and title), made one line the same way.
+    private function titleOf(string $page, ?string $thing = null): string
     {
-        $title = $this->hasTable('page_meta') ? $this->one('SELECT title FROM page_meta WHERE id = ?', [$page]) : false;
+        $title = $thing ?? ($this->hasTable('page_meta') ? $this->one('SELECT title FROM page_meta WHERE id = ?', [$page]) : false);
         $title = is_string($title) && trim($title) !== '' ? $title : ($page === 'top' ? 'トップページ' : $page);
         $title = self::oneLine($title);
         return mb_strlen($title, 'UTF-8') > 100 ? mb_substr($title, 0, 99, 'UTF-8') . '…' : $title;

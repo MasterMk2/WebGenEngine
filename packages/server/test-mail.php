@@ -41,11 +41,13 @@ require __DIR__ . '/Media.php';
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Backups;
+use WebGenEngine\Server\Data;
 use WebGenEngine\Server\FormNotices;
 use WebGenEngine\Server\Mail;
 use WebGenEngine\Server\Notices;
 use WebGenEngine\Server\Outbox;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Site;
 use WebGenEngine\Server\Smtp;
 use WebGenEngine\Server\Standalone;
 use WebGenEngine\Source\Renderer;
@@ -796,6 +798,34 @@ $asked = $req('POST', '/api/pages/w2/request', ['revision' => 0, 'note' => ''], 
 check(count($newMail()) === 2, 'a writer without an address asks: the editors are told');
 $req('POST', '/api/pages/w2/reject', ['request' => $asked[2]['review']['id'], 'reason' => 'x'], 'ed@pc');
 check($newMail() === [], 'and sending it back tells no one (the address waiting is not one notices go to)');
+// A thing of a data type (review.md §4.7): named by its type and its title, never by its id, and
+// the way back is its form (posts.html#e=…). The same accounts, sessions and notices, on a site with types.
+$dSite = $dir . '/data-site';
+mkdir($dSite, 0775, true);
+$dTypes = Data::fromDeclaration(['version' => 1, 'types' => [['id' => 'event', 'label' => '企画', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]]);
+$dApi = new Api($db, $dSite, $format, $renderer, $now, hosts: ['127.0.0.1:8770'], site: new Site('合成の祭', json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR)), data: $dTypes);
+$dSa = new Standalone($accounts, $dApi, $db, $packages, $dSite, ['http://127.0.0.1:8770'], null, $now, notices: $notices);
+$dReq = static function (string $target, array $body, string $as) use ($dSa, &$jar, $later): array {
+    [$status, , $out] = $dSa->handle('POST', $target, json_encode($body, JSON_THROW_ON_ERROR), ['host' => '127.0.0.1:8770', 'x-wge-request' => '1', 'content-type' => 'application/json', 'origin' => 'http://127.0.0.1:8770', 'cookie' => 'wge-session=' . $jar[$as]['session']]);
+    $later->run();
+    return [$status, json_decode($out, true)];
+};
+$dReq('/api/pages/data-event-m/load', ['initialSource' => "{\"v\":1,\"fields\":{\"name\":\"合成の夕べ\u{2028}偽の行\"}}\n", 'create' => true], 'wr@pc');
+$newMail();
+[$status, $body] = $dReq('/api/pages/data-event-m/request', ['revision' => 0, 'note' => ''], 'wr@pc');
+$sentMail = $newMail();
+$note = $sentMail[0] ?? ['subject' => '', 'body' => ''];
+check($status === 200 && count($sentMail) === 2 && $note['subject'] === '【合成の祭】公開の依頼が届きました' && str_contains($note['body'], 'データ：「企画：合成の夕べ 偽の行」（タイトルは依頼した人が付けたものです）') && !str_contains($note['body'], 'ページ：') && !str_contains($note['body'], 'data-event-m') && str_contains($note['body'], 'http://127.0.0.1:8770/editor/posts.html'), 'a thing asked for: the editors are told its type and title on one line, not its id: ' . json_encode(array_slice(explode("\n", $note['body']), 0, 4), JSON_UNESCAPED_UNICODE));
+[$status] = $dReq('/api/pages/data-event-m/reject', ['request' => $body['review']['id'] ?? 0, 'reason' => 'x'], 'ed@pc');
+$sentMail = $newMail();
+$note = $sentMail[0] ?? ['to' => '', 'subject' => '', 'body' => ''];
+check($status === 200 && count($sentMail) === 1 && $note['to'] === 'wr@example.jp' && str_contains($note['body'], 'あなたが依頼したデータの公開が差し戻されました') && str_contains($note['body'], 'データ：「企画：合成の夕べ 偽の行」') && str_contains($note['body'], 'エディタでそのデータを開くと') && str_contains($note['body'], 'http://127.0.0.1:8770/editor/posts.html#e=data-event-m') && !str_contains($note['body'], 'index.html#p='), 'a thing sent back: the writer is told, with the way to its form: ' . json_encode(explode("\n", $note['body']), JSON_UNESCAPED_UNICODE));
+[, $body] = $dReq('/api/pages/data-event-m/request', ['revision' => 0, 'note' => ''], 'wr@pc');
+$newMail();
+[$status] = $dReq('/api/pages/data-event-m/publish', ['revision' => 0, 'request' => $body['review']['id'] ?? 0], 'ed@pc');
+$sentMail = $newMail();
+$note = $sentMail[0] ?? ['to' => '', 'subject' => '', 'body' => ''];
+check($status === 200 && count($sentMail) === 1 && $note['to'] === 'wr@example.jp' && $note['subject'] === '【合成の祭】依頼したデータが公開されました' && str_contains($note['body'], 'あなたが依頼したデータが公開されました') && str_contains($note['body'], 'データ：「企画：合成の夕べ 偽の行」') && str_contains($note['body'], 'posts.html#e=data-event-m'), 'a thing published as asked: the writer is told: ' . json_encode([$note['subject'], explode("\n", $note['body'])], JSON_UNESCAPED_UNICODE));
 // Not sent: the request is made all the same, and the record says so.
 $failNext = true;
 $req('POST', '/api/pages/w3/load', ['initialSource' => $page], 'wr@pc');

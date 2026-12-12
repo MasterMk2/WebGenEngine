@@ -29,6 +29,9 @@ const NO_TITLE = '（タイトルなし）';
  * @param {object|null} [deps.schedules] operations-ui.mjs scheduleInEntries(): 「日時を指定して公開」 for
  *   the thing shown (operations.md §2.3): show(thing or null), draw(), afterPublish(); none where the
  *   screen has none
+ * @param {object|null} [deps.reviews] review.mjs entryReview(): a writer's 「公開を依頼」 for the thing
+ *   shown and the line about its request (review.md §5): show(thing or null), saved(), published(),
+ *   refused(res); none where review.mjs could not be loaded
  */
 export function createEntries(types, deps) {
   const byId = new Map(types.map((t) => [t.id, t]));
@@ -311,6 +314,7 @@ export function createEntries(types, deps) {
     clearTimeout(form.timer);
     Object.assign(form, { id: null, ready: false, timer: null, revision: 0, savedSource: null, live: false, changed: false, savedHere: false });
     deps.schedules?.show(null);
+    deps.reviews?.show(null);
     form.listTitle ??= document.title;
     $('posts').hidden = true;
     $('entry').hidden = false;
@@ -353,6 +357,32 @@ export function createEntries(types, deps) {
     document.title = `${of.type.label}：${titleNow()} – WebGenEngine`;
     // Publishing at a set time (operations.md §2.3), as the editor's: the draft saved, at its revision.
     deps.schedules?.show({ id, revision: () => form.revision, ready: () => scheduleReady(id), status: entryStatus });
+    // A writer's request to publish it (review.md §5): asked for as saved, with the fields 「公開」 needs.
+    deps.reviews?.show({ id, source: () => form.savedSource, ready: () => askReady(id), status: entryStatus, missing: (name) => missingField(name, '依頼') });
+  }
+
+  // Before a request to publish is sent: what is written saved, and checked as 「公開」 checks it, its
+  // required fields too (the server checks them again, review.md §4.7). The draft's revision, or null
+  // when it may not be asked for, said under the form.
+  async function askReady(id) {
+    await flush();
+    if (!form.ready || form.id !== id) return null;
+    const source = check();
+    if (source === null) {
+      entryStatus('修正するまで依頼できません。赤字の欄を修正してください。', 'error');
+      return null;
+    }
+    // Compared by what the form shows, as before scheduling: the version asked for is what is seen.
+    if (source !== form.savedSource && source !== asFormReads(form.type, form.savedSource, others)) {
+      entryStatus('保存できていないため、依頼できません。しばらくしてから、もう一度押してください。', 'error');
+      return null;
+    }
+    const missing = firstMissing(form.type, form.savedSource);
+    if (missing !== null) {
+      missingField(missing, '依頼');
+      return null;
+    }
+    return form.revision;
   }
 
   // Before 「日時を指定して公開」 sends: what is written saved, and checked as 「公開」 checks it. Null
@@ -745,6 +775,8 @@ export function createEntries(types, deps) {
       showState();
       // A schedule of an older revision: its line says the draft has moved on.
       deps.schedules?.draw();
+      // So does a request's line, and its button becomes 「依頼し直す」.
+      deps.reviews?.saved();
       return true;
     }
     if (res.reason === 'conflict') {
@@ -761,6 +793,7 @@ export function createEntries(types, deps) {
       }
       Object.assign(form, { revision: res.draft.revision, savedSource: res.draft.source });
       deps.schedules?.draw();
+      deps.reviews?.saved();
       fill(merged, mergedTr);
       saveState('');
       entryStatus(clashes.length > 0
@@ -815,6 +848,8 @@ export function createEntries(types, deps) {
         // A schedule of this draft or an older one has nothing left to do (operations.md §2.2).
         const note = await deps.schedules?.afterPublish();
         if (note && form.id === id) entryStatus(`${done}${note}。`, 'ok');
+        // A request of this thing is answered by publishing it (review.md §4.3).
+        if (form.id === id) deps.reviews?.published();
       } else if (res.reason === 'incomplete') {
         missingField(res.field);
       } else if (res.reason === 'stale') {
@@ -822,15 +857,18 @@ export function createEntries(types, deps) {
         entryStatus('ほかの人がこのデータを編集していたため、公開しませんでした。再読み込みした内容を確認して、もう一度押してください。', 'error');
       } else {
         entryStatus(deps.said(res, '公開できませんでした。もう一度押してください。'), 'error');
+        // Refused the right to publish (behind a front that lets this person edit only): ask instead.
+        deps.reviews?.refused(res);
       }
     } finally {
       showState();
     }
   }
 
-  function missingField(name) {
+  // A required field empty, named and focused; `doing` is what it stops (公開, or 依頼 of a request).
+  function missingField(name, doing = '公開') {
     const field = form.type.fields.find((f) => f.name === name);
-    entryStatus(`「${field?.label ?? name}」を入力してから公開してください。下書きは保存されています。`, 'error');
+    entryStatus(`「${field?.label ?? name}」を入力してから${doing}してください。下書きは保存されています。`, 'error');
     $(fieldId(field ?? { name }))?.focus();
   }
 
@@ -867,6 +905,7 @@ export function createEntries(types, deps) {
       if (ticket !== opening) return;
       Object.assign(form, { id: null, ready: false });
       deps.schedules?.show(null);
+      deps.reviews?.show(null);
       if (form.listTitle !== null) document.title = form.listTitle;
       $('entry').hidden = true;
       $('posts').hidden = false;
