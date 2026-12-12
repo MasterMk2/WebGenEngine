@@ -29,6 +29,13 @@ test('backups: none, old, off, fine', () => {
   assert.match(off, /backups: false/);
   assert.match(off, /バックアップはまだありません/);
   assert.match(itemWords({ id: 'backups', state: 'ok', latest: { at: now, local: '2026-12-09T03:00' } }, now, 2026).text, /12月9日（水）3:00/);
+  // Given up on opening the editor after tries cut off three days in a row (the review of #223): said, with what to do.
+  const cut = itemWords({ id: 'backups', state: 'old', latest, cutOff: 3 }, now, 2026).text;
+  assert.match(cut, /^最後のバックアップは 12月6日（日）3:00 です。/);
+  assert.match(cut, /3 日続けて.*止められ/);
+  assert.match(cut, /cron/);
+  assert.match(itemWords({ id: 'backups', state: 'none', latest: null, cutOff: 3 }, now).text, /3 日続けて/);
+  assert.doesNotMatch(itemWords({ id: 'backups', state: 'old', latest }, now, 2026).text, /日続けて/);
 });
 
 test('the second step: names, at most five and how many more', () => {

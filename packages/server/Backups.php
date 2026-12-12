@@ -125,6 +125,10 @@ final class Backups
     public const OPEN_BUDGET_MS = 5_000;
     public const OPEN_LOOK_MS = 3_600_000;
     private const OPENED = '.opened.json';
+    /** Tries on opening cut off in a row (one a day at most) after which none is tried there (the review of #223). */
+    public const OPEN_CUTS = 3;
+    /** How far ahead of now the note's time may be and still be taken (the clock set back since; as MysqlOutage's). */
+    private const OPEN_AHEAD_MS = 300_000;
     /** A backup taken out (downloadTicket): how long its ticket lasts, and where it is kept (its SHA-256 only). */
     public const DOWNLOAD_MS = 60_000;
     private const DOWNLOAD = '.download.json';
@@ -394,9 +398,13 @@ final class Backups
      * pictures as far as the time allows (the rest by the next cron run). Throws when the database
      * cannot be copied, leaving nothing behind.
      *
+     * $begun, when given, is told the new backup's id once its folder is made and before the database
+     * is copied (whenOpened notes it, to take the copy away if the server cuts the request off).
+     *
+     * @param (\Closure(string): mixed)|null $begun
      * @return array{id: string, complete: bool}
      */
-    public function take(string $kind, ?float $deadline = null): array
+    public function take(string $kind, ?float $deadline = null, ?\Closure $begun = null): array
     {
         if (!in_array($kind, ['auto', 'manual', 'restore', 'update'], true)) {
             throw new \InvalidArgumentException('kind: ' . $kind);
@@ -409,6 +417,9 @@ final class Backups
         $dir = $this->dir() . '/' . $id . self::PARTIAL;
         mkdir($dir . '/data', 0775, true);
         try {
+            if ($begun !== null) {
+                $begun($id);
+            }
             if ($this->format() === 'jsonl') {
                 $rows = self::writeTables($this->db, $dir . '/' . self::TABLES, self::NOT_COPIED);
                 $counts = $rows['tables'];
@@ -480,26 +491,28 @@ final class Backups
      * are still being copied goes on, the day's is taken, the old ones go. Bounded for a request: the
      * pictures copied for OPEN_BUDGET_MS at most (the rest for the next time); never two at once (the
      * lock: another taking or restoring one, nothing is done, looked for again at the next opening);
-     * looked for at most once an hour (OPEN_LOOK_MS, noted in backups/.opened.json); and after a try
-     * the server cut off (the note still says "taking"), none again that day, so that a database too
-     * large for one request is not copied at every opening (cron, or one taken by hand, does it). A
-     * try that failed is tried again an hour on. Daily backups off: nothing.
+     * looked for at most once an hour (OPEN_LOOK_MS, noted in backups/.opened.json: nothing is tried
+     * where the note cannot be written, else that guard would be lost); and after a try the server cut
+     * off (the note still says "taking"), none again that day, so that a database too large for one
+     * request is not copied at every opening (cron, or one taken by hand, does it). The next try first
+     * takes away the copy the cut-off one left (named in the note: a .partial whose database was never
+     * all copied) and lets the old ones go; after OPEN_CUTS cut off in a row, none is tried on opening
+     * until a backup is made another way (openedCutOff(), said on the security screen). A try that
+     * failed is tried again an hour on. Daily backups off: nothing.
      *
      * @return array<string, mixed> what a cron run would report ("backup", "pruned"), or nothing
      */
     public function whenOpened(): array
     {
-        if (!$this->daily) {
+        if (!$this->openedDue()) {
             return [];
         }
         $now = ($this->now)();
         $today = substr($this->local($now), 0, 10);
-        $note = $this->dir() . '/' . self::OPENED;
-        $last = is_file($note) ? json_decode((string) @file_get_contents($note), true) : null;
-        if (is_array($last) && ((($last['state'] ?? null) === 'taking' && ($last['day'] ?? null) === $today) || $now - (int) ($last['at'] ?? 0) < self::OPEN_LOOK_MS)) {
-            return [];
-        }
-        $noted = static fn (string $state): bool => @file_put_contents($note, json_encode(['at' => $now, 'day' => $today, 'state' => $state]), LOCK_EX) !== false;
+        $last = $this->openedNote($now);
+        // The tries cut off in a row before this one (a note still "taking" is one more).
+        $cut = ($last['state'] ?? null) === 'taking' ? $last['cut'] + 1 : 0;
+        $noted = fn (string $state, array $more = []): bool => $this->noteOpened(['at' => $now, 'day' => $today, 'state' => $state, 'cut' => in_array($state, ['taking', 'stopped'], true) ? $cut : 0] + $more);
         try {
             $lock = $this->lock();
         } catch (\Throwable $e) {
@@ -511,18 +524,29 @@ final class Backups
             return [];
         }
         try {
-            $noted('taking');
+            // The copy the try cut off left (its database never all copied), whatever comes next.
+            $gone = ($last['state'] ?? null) === 'taking' && isset($last['id']) && $this->dropCutOff($last['id']) ? [$last['id']] : [];
+            if ($cut >= self::OPEN_CUTS || !$noted('taking')) {
+                if ($cut >= self::OPEN_CUTS) {
+                    $noted('stopped');
+                }
+                $gone = [...$gone, ...$this->prune()];
+                return $gone === [] ? [] : ['pruned' => $gone];
+            }
+            // The old ones first too: a try cut off again never reaches the prune after it.
+            $gone = [...$gone, ...$this->prune()];
             $deadline = microtime(true) + self::OPEN_BUDGET_MS / 1000;
             $report = [];
             $partial = $this->goOn($deadline);
             if ($partial !== null) {
                 $report['backup'] = $partial;
             } elseif (!$this->hasToday()) {
-                $report['backup'] = $this->take('auto', $deadline);
+                // Its id noted before its database is copied: the copy taken away if this is cut off.
+                $report['backup'] = $this->take('auto', $deadline, fn (string $id): bool => $noted('taking', ['id' => $id]));
             }
-            $pruned = $this->prune();
-            if ($pruned !== []) {
-                $report['pruned'] = $pruned;
+            $gone = [...$gone, ...$this->prune()];
+            if ($gone !== []) {
+                $report['pruned'] = $gone;
             }
             $noted('done');
             return $report;
@@ -532,6 +556,115 @@ final class Backups
         } finally {
             $this->unlock($lock);
         }
+    }
+
+    /**
+     * Whether opening the editor has something to do with the backups now (whenOpened): daily ones on,
+     * none looked for this hour, no try cut off today, and not given up (or a backup made since). Cheap
+     * (the note; the list only once given up): Api asks it before it leaves the work for after the answer.
+     */
+    public function openedDue(): bool
+    {
+        if (!$this->daily) {
+            return false;
+        }
+        $now = ($this->now)();
+        $last = $this->openedNote($now);
+        if ($last === null) {
+            return true;
+        }
+        if ($last['state'] === 'taking' && $last['day'] === substr($this->local($now), 0, 10)) {
+            return false;
+        }
+        if ($now - $last['at'] < self::OPEN_LOOK_MS) {
+            return false;
+        }
+        return $last['state'] !== 'stopped' || $this->madeSince($last['at']);
+    }
+
+    /**
+     * How many tries on opening were cut off in a row when they were given up (whenOpened), while none
+     * has been made another way since; null while they are tried (and with daily backups off).
+     */
+    public function openedCutOff(): ?int
+    {
+        if (!$this->daily) {
+            return null;
+        }
+        $last = $this->openedNote(($this->now)());
+        return $last !== null && $last['state'] === 'stopped' && !$this->madeSince($last['at']) ? $last['cut'] : null;
+    }
+
+    /**
+     * The note of the last look on opening (backups/.opened.json), or null: none, a link (never read
+     * through), or one that cannot be (a time more than OPEN_AHEAD_MS ahead: the clock set back since).
+     *
+     * @return array{at: int, day: string, state: string, cut: int, id?: string}|null
+     */
+    private function openedNote(int $now): ?array
+    {
+        $file = $this->dir() . '/' . self::OPENED;
+        if (is_link($file) || !is_file($file)) {
+            return null;
+        }
+        $n = json_decode((string) @file_get_contents($file), true);
+        if (!is_array($n) || !is_int($n['at'] ?? null) || $n['at'] > $now + self::OPEN_AHEAD_MS || !is_string($n['day'] ?? null)
+            || !in_array($n['state'] ?? null, ['taking', 'done', 'failed', 'stopped'], true)) {
+            return null;
+        }
+        $id = $n['id'] ?? null;
+        return ['at' => $n['at'], 'day' => $n['day'], 'state' => $n['state'], 'cut' => is_int($n['cut'] ?? null) && $n['cut'] >= 0 ? $n['cut'] : 0]
+            + (is_string($id) && preg_match('/^' . self::ID . '$/D', $id) === 1 ? ['id' => $id] : []);
+    }
+
+    /**
+     * Writes the note: the backups folder's own file, never written through a link, nor through one
+     * put in its place while it is opened (as MysqlOutage::note). Whether it was written.
+     */
+    private function noteOpened(array $note): bool
+    {
+        $file = $this->dir() . '/' . self::OPENED;
+        if (!is_dir($this->dir()) || is_link($file)) {
+            return false;
+        }
+        $handle = @fopen($file, 'c');
+        if ($handle === false) {
+            return false;
+        }
+        try {
+            $opened = fstat($handle);
+            $there = @lstat($file);
+            if ($opened === false || $there === false || is_link($file) || $opened['ino'] !== $there['ino'] || $opened['dev'] !== $there['dev'] || !flock($handle, LOCK_EX)) {
+                return false;
+            }
+            $written = ftruncate($handle, 0) && rewind($handle) && fwrite($handle, (string) json_encode($note)) !== false && fflush($handle);
+            flock($handle, LOCK_UN);
+            return $written;
+        } finally {
+            fclose($handle);
+        }
+    }
+
+    /** Takes away the copy a try cut off left: <id>.partial whose database was never all copied (no progress.json). */
+    private function dropCutOff(string $id): bool
+    {
+        $dir = $this->dir() . '/' . $id . self::PARTIAL;
+        if (is_link($dir) || !is_dir($dir) || file_exists($dir . '/' . self::PROGRESS)) {
+            return false;
+        }
+        self::removeTree($dir);
+        return !file_exists($dir);
+    }
+
+    /** Whether a backup was finished (any kind: cron's, one taken by hand) after $at. */
+    private function madeSince(int $at): bool
+    {
+        foreach ($this->list() as $b) {
+            if ($b['complete'] && $b['at'] > $at) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1336,7 +1469,8 @@ final class Backups
     {
         $today = substr($this->local(($this->now)()), 0, 10);
         foreach ($this->list() as $b) {
-            if ($b['kind'] === 'auto' && substr($b['local'], 0, 10) === $today) {
+            // (One whose database was never all copied, a try cut off, is not the day's: taken again.)
+            if ($b['kind'] === 'auto' && !isset($b['broken']) && substr($b['local'], 0, 10) === $today) {
                 return true;
             }
         }

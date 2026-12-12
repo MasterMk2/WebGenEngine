@@ -11,7 +11,7 @@ import { createPageStore } from './store.mjs';
 import { openServerPage } from './http-store.mjs';
 import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, NOT_FOUND, notFoundTemplate, PAGE_ID, partLang, partTemplate, postTemplate, readAddress, shownLater, unsavedWords, youtubeEmbedFrom } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
-import { currentAccount, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
+import { currentAccount, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, pingOf, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
 import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
 import { choiceFor, linkChoices, OTHER } from './link-core.mjs';
@@ -4670,8 +4670,8 @@ const readable = (source) => {
 
 // Served with the PHP API, the page lives on the server; the first open there starts from
 // the sample. Otherwise it lives in this browser, starting from what the earlier prototype
-// kept, else the sample.
-const ping = await fetch('../api/ping', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+// kept, else the sample. The server's own error in its place (5xx) is not that: said below as a refusal.
+const ping = await pingOf();
 pingRead(ping);
 // A server with accounts of its own asks to sign in first; nothing is written yet, so the page can go.
 if (loginNeeded(ping)) await goToLogin();

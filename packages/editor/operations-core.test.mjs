@@ -11,6 +11,11 @@ test('the operator\'s files a restore leaves: how to put them back by hand, on t
   // Where they are, by the backup's folder name (shown in the list), and what is in it.
   assert.ok(s.lines.some((l) => l.includes('data/backups/') && l.includes('フォルダ名')));
   assert.ok(s.lines.some((l) => ['theme.json', 'types.json', 'site.json', 'plugins/', 'plugins-added/'].every((f) => l.includes(f))));
+  // Every file a backup keeps and a restore leaves (Backups::DATA_FILES: the forms' rules too; the review of #223).
+  assert.ok(s.lines.some((l) => l.includes('rules.json')));
+  // The pictures of the plugins added from the screen are not in the backup's data/: in the shared
+  // data/backups/media/, by the names its manifest.json lists (pluginMedia).
+  assert.ok(s.lines.some((l) => l.includes('data/backups/media/') && l.includes('manifest.json') && l.includes('pluginMedia')));
   // Written again with what was put back (--rebuild), the plugins' approvals as they are, and whom to ask.
   assert.ok(s.lines.some((l) => l.includes('--rebuild')));
   assert.ok(s.lines.some((l) => l.includes('プラグイン') && l.includes('承認')));
