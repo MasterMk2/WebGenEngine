@@ -169,7 +169,7 @@ export function operatorFilesSteps() {
       'そのフォルダの中の data/ から、戻したいファイルを FTP などで WebGenEngine のデータフォルダ（data/）に上書きします。色・スタイル・フォントは theme.json、データの種類は types.json、フォームのルールは rules.json、サイトの設定は site.json、プラグインは plugins/ と plugins-added/ のフォルダです。',
       '画面から追加したプラグイン（plugins-added/）の画像は、バックアップのフォルダの data/ には入っていません。ほかのバックアップと共有の data/backups/media/ にあります。どれをどこへ戻すかは、バックアップのフォルダの manifest.json の pluginMedia に「plugins-added/（プラグイン）/media/（ファイル名）」の形で書いてあります。同じファイル名のものを data/backups/media/ から、その場所に置きます。',
       '公開中のページに反映するには、ファイルを置き直したあとで、サーバーで php index.php --rebuild を実行します（公開フォルダの index.php）。',
-      'プラグインのファイルを戻しても、プラグインの承認（有効／無効）は今のままです。「プラグイン」の画面で確かめてください。',
+      'プラグインのファイルを戻しても、プラグインの承認（有効／無効）は今のままです。「プラグイン」の画面で確認してください。',
       'サーバーのファイルを置ける人がいないときは、サーバーの管理者に依頼してください。',
     ],
   };

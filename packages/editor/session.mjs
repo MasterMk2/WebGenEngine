@@ -26,9 +26,10 @@ export async function call(path, body) {
 /**
  * The editor's first look at the server (GET /api/ping): the answer as it came (JSON), or null where
  * there is no API (not found, not JSON, no network: the pages then live in this browser). The
- * server's own error page in its place (5xx: a request stopped at its time limit, a gateway that
- * gave up) is a refusal in the API's form instead (reason "server"), never taken for no API, so that
- * the editor says so and does not keep the pages in this browser (the review of #223).
+ * server's own error in its place (5xx not the API's: a request stopped at its time limit, a gateway
+ * that gave up, its page or its JSON) is a refusal in the API's form instead (reason "server"), never
+ * taken for no API, so that the editor says so and does not keep the pages in this browser (the
+ * review of #223).
  */
 export async function pingOf(fetchIt = fetch) {
   let res;
@@ -38,7 +39,7 @@ export async function pingOf(fetchIt = fetch) {
     return null;
   }
   const data = await res.json().catch(() => undefined);
-  if (data !== undefined) return data;
+  if (data !== undefined && (res.status < 500 || data?.wge === 1)) return data;
   if (res.status >= 500) return { wge: 1, ok: false, reason: 'server', message: `サーバーでエラーが起きました（応答 ${res.status}）。しばらくしてから再読み込みしてください。続くときはサーバー管理者に連絡してください。` };
   return null;
 }
