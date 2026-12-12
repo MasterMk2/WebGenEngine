@@ -598,6 +598,17 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .recovery h3 { margin: 0; font-size: 15px; }
 .recovery-codes { margin: 0; padding-left: 2.2em; display: grid; grid-template-columns: repeat(auto-fill, minmax(10em, 1fr)); gap: 4px 16px; font-family: ui-monospace, Consolas, monospace; font-size: 16px; }
 .recovery-kept { display: flex; align-items: center; gap: 6px; }
+/* The backup codes as printed (account.mjs): never on screen; when printing, nothing else. */
+.recovery-sheet { display: none; }
+@media print {
+  body.printing-codes > :not(.recovery-sheet) { display: none !important; }
+  /* Not the screen's grid of the left navigation (body.with-nav, later in this file): the sheet takes the page's width. */
+  body.printing-codes { display: block !important; background: #fff; color: #000; }
+  body.printing-codes .recovery-sheet { display: block; font-size: 12pt; }
+  .recovery-sheet h1 { font-size: 16pt; margin: 0 0 8pt; }
+  .recovery-sheet p { margin: 0 0 6pt; }
+  .recovery-sheet ol { margin: 12pt 0 0; padding-left: 2.2em; columns: 2; font-family: ui-monospace, Consolas, monospace; font-size: 14pt; line-height: 1.8; }
+}
 .password-ask { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
 #sessions { display: grid; gap: 8px; }
 /* Where the server keeps no accounts (behind a front, router.php), account.mjs hides these: their display above would keep them shown. */
@@ -1152,19 +1163,6 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 /* The lists' and the admins' pages: their many ways in wrap onto more rows on a narrow screen, each kept whole. */
 .posts-body .toolbar .group.end { flex-wrap: wrap; row-gap: 2px; }
 .posts-body .toolbar .group.end > .link { white-space: nowrap; }
-/* The list's ways in on a phone (posts.html, posts.mjs): folded under 「メニュー」, so the toolbar is a few
-   rows, not five; opened, each is a full row of 40px to press. The site's link and a security mark that
-   needs something done stay out of the fold. */
-.tools-toggle { display: none; }
-@media (max-width: 640px) {
-  .posts-body .toolbar .tools-toggle { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; margin-left: auto; }
-  .posts-body .toolbar .tools-toggle::after { content: "▾"; color: var(--muted); }
-  .posts-body .toolbar .tools-toggle[aria-expanded="true"]::after { content: "▴"; }
-  .posts-body #tools-links:not(.open) > .link:not(#view-site):not(.security-mark.alert) { display: none; }
-  .posts-body #tools-links.open { flex-basis: 100%; flex-direction: column; align-items: stretch; margin-left: 0; border-top: 1px solid var(--line); padding-top: 4px; }
-  .posts-body #tools-links.open > .link:not([hidden]) { display: flex; align-items: center; min-height: 40px; padding-inline: 4px; border-bottom: 1px solid var(--line); }
-  .posts-body #tools-links.open > .link.security-mark.alert { align-self: flex-start; min-height: 32px; border-bottom: 0; margin-block: 4px; }
-}
 /* The security status (security.html, docs/design/security-status.md): items by what they need, the level in words. */
 .sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .sec-head h1 { margin: 0; font-size: 20px; }

@@ -3069,6 +3069,34 @@ check(($by32['shop']['metaKeysCut'] ?? null) === true, 'an item of more than 500
 check(($by32['shop']['metaKeys'] ?? null) === [] && ($by32['shop']['metaKeysCut'] ?? null) === true, 'a key longer than 200 bytes: said cut');
 $summary32 = $by32 = $items32 = null;
 
+// ------------------------------------------------- part 33: the fixed pages' width the zip's screen sends (B14, classic-theme-import.md §3.7.7)
+
+// "narrow" (the theme's measured pages say so): the pages' sections narrow, the posts as before; the
+// check and the import the same; without it, normal as before; any other value refused.
+$xml33 = $export([$wp(901, 'page', '<p>固定ページの本文</p>'), $wp(902, 'post', '<p>記事の本文</p>')]);
+$send33 = static fn (array $extra, bool $dryRun): string => json_encode(['name' => 'zip / content/wxr-001.xml', 'data' => base64_encode($xml33), 'dryRun' => $dryRun] + $extra);
+// Each width on a site of its own: the page's and the post's sections as imported, and the check's counts as the import's.
+$made33 = static function (string $name, array $extra) use ($siteWithBlog, $format, $now, $send33, $sourceOf): array {
+    [$db, $api] = $siteWithBlog($name);
+    $imp = new WpImport($db, $api, $format, now: $now);
+    [$s1, $checked] = $imp->handle('POST', '/api/import', $send33($extra, true), 'chief');
+    [$s2, $done] = $imp->handle('POST', '/api/import', $send33($extra, false), 'chief');
+    $head = static fn (int $wp): string => strtok($sourceOf($db, itemOf($done['report'] ?? ['items' => []], $wp)['id'] ?? null), "\n") ?: '';
+    return [$s1, $s2, $head(901), $head(902), ($checked['report']['counts'] ?? null) === ($done['report']['counts'] ?? false)];
+};
+$narrow33 = $made33('page-width', ['pageWidth' => 'narrow']);
+check($narrow33 === [200, 200, '<Section padding="lg" width="narrow">', '<Section padding="lg" width="narrow">', true], 'pageWidth "narrow": the page\'s section narrow, the post\'s narrow as before; the check as the import: ' . json_encode($narrow33));
+check($made33('page-width-none', []) === [200, 200, '<Section padding="lg" width="normal">', '<Section padding="lg" width="narrow">', true], 'without it, the page\'s section normal as before');
+check($made33('page-width-normal', ['pageWidth' => 'normal']) === [200, 200, '<Section padding="lg" width="normal">', '<Section padding="lg" width="narrow">', true], '"normal": as without it');
+[$db33, $api33] = $siteWithBlog('page-width-bad');
+$imp33 = new WpImport($db33, $api33, $format, now: $now);
+$pages33 = (int) $db33->query('SELECT COUNT(*) FROM pages')->fetchColumn();
+foreach (['wide', 'full', 'NARROW', 3, ['narrow'], '', false] as $bad33) {
+    [$status, $body] = $imp33->handle('POST', '/api/import', $send33(['pageWidth' => $bad33], false), 'chief');
+    check($status === 422 && ($body['reason'] ?? null) === 'import-invalid' && ($body['code'] ?? null) === 'pageWidth' && (int) $db33->query('SELECT COUNT(*) FROM pages')->fetchColumn() === $pages33, 'a width not one of the two is refused, nothing made: ' . json_encode($bad33));
+}
+$db33 = $api33 = $imp33 = $made33 = $narrow33 = null;
+
 $db16 = $api16 = $db = $api = $importer = $db7 =$api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
 removeTree($tmp);

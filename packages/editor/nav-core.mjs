@@ -27,9 +27,12 @@ export const NAV_ITEMS = [
   { id: 'import', href: 'import.html', label: 'WordPress からインポート', group: '管理', who: 'admin', ask: 'import' },
 ];
 
-/** The screens with the navigation and the item each is (terms.html is the list's: categories are posts' business). */
+/**
+ * The screens with the navigation and the item each is (terms.html is the list's: categories are posts'
+ * business; rules.html, the forms' rules, is the messages' screen's, where it is opened from).
+ */
 const SCREENS = {
-  'home.html': 'home', 'posts.html': 'list', 'terms.html': 'list', 'media.html': 'media', 'inquiries.html': 'inquiries',
+  'home.html': 'home', 'posts.html': 'list', 'terms.html': 'list', 'media.html': 'media', 'inquiries.html': 'inquiries', 'rules.html': 'inquiries',
   'theme.html': 'theme', 'design.html': 'design', 'plugins.html': 'plugins', 'security.html': 'security', 'settings.html': 'settings',
   'types.html': 'types', 'editions.html': 'editions', 'redirects.html': 'redirects', 'operations.html': 'operations',
   'source.html': 'source', 'import.html': 'import',
