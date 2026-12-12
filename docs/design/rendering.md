@@ -708,8 +708,8 @@ v1 の残りの表では「小（全ページの出力が変わる）、判断�
 
 | 部品 | 種類・置ける場所 | 属性 | 書き出すもの |
 |---|---|---|---|
-| `Form` | `container`。中は `Field`・`Submit`・`Text` だけ | `name`（必須。`ident`）・`aria-label` | `<form class="wge-form" method="post">`。サーバーが送り先を渡したときだけ `action`（下） |
-| `Field`（欄） | `void`。`Form` の中だけ | `type`（必須。`text`・`email`・`tel`・`textarea`・`select`・`checkbox`・`radio`・`checkboxes`・`date`・`number`。後ろの 4 つは 2026-12-12、forms.md §2.2）・`name`（必須。`ident`）・`label`（必須）・`required="true"`・`autocomplete`・`options`（`choices`。選択・ラジオボタン・チェックボックス（複数選択）の選択肢）・`hint`（補足） | 下の箱 |
+| `Form` | `container`。中は `Field`・`Submit`・`Text` だけ | `name`（必須。`ident`）・`aria-label`・`thanks`（送信後のページの id。2026-12-13、forms.md §5.1。書き出さない） | `<form class="wge-form" method="post">`。サーバーが送り先を渡したときだけ `action`（下） |
+| `Field`（欄） | `void`。`Form` の中だけ | `type`（必須。`text`・`email`・`tel`・`textarea`・`select`・`checkbox`・`radio`・`checkboxes`・`date`・`number`。後ろの 4 つは 2026-12-12、forms.md §2.2）・`name`（必須。`ident`）・`label`（必須）・`required="true"`・`autocomplete`・`options`（`choices`。選択・ラジオボタン・チェックボックス（複数選択）の選択肢）・`hint`（補足）・`min`・`max`・`step`（日付と数値の範囲。2026-12-13、forms.md §2.3） | 下の箱 |
 | `Submit`（送信ボタン） | `text`。`Form` の中だけ。中に `Link` は置けない | なし | `<button class="wge-button" type="submit">`（色はボタンと同じ） |
 
 欄の書き出し（`wge-<フォームの名前>_<欄の名前>` が `id`。フォームと欄の名前に `_` は使えないので、名前が違えば `id` も違う）:
@@ -724,7 +724,10 @@ v1 の残りの表では「小（全ページの出力が変わる）、判断�
 
 - `textarea` は `rows="6"`、`select` は先頭に値の空の「選んでください」と選択肢（`value` も同じ文字）、`checkbox` は箱を先に、見出しを横に（`value="on"`、`autocomplete` は書かない）。`maxlength` はスキーマの `forms.maxLength`（1 行 200・メール 254・電話 30・複数行 4000）で、受け口の上限と同じ
 - `radio`・`checkboxes`（2026-12-12）は `<fieldset class="wge-field" id="…">` にし、見出しを `<legend class="wge-field-label">`（必須の印もその中）、補足を `aria-describedby` で `fieldset` に結ぶ。選択肢ごとに `<div class="wge-field-choice"><input class="wge-field-check" type="radio|checkbox" id="…_<番号>" name="<欄の名前>" value="<選択肢>"><label for="…_<番号>">選択肢</label></div>`（番号は 1 から。`_` は名前に使えないので、ほかの欄の `id` と重ならない）。ラジオボタンの必須は各ボタンの `required=""`（ブラウザが「どれか 1 つ」を確かめる）。チェックボックス（複数選択）は必須にしない（`required` を書かない。「1 つ以上」をブラウザが JS なしで確かめられないため。forms.md §2.2）
+  - 2026-12-13 から：チェックボックス（複数選択）も必須にできる。印は `legend` の中の「必須」だけで、各箱に `required` は書かない（書くと「全部」になる）。「1 つ以上」は受け口が確かめる（forms.md §2.3）
 - `date` は `<input type="date" … max="9999-12-31">`（年を 4 桁にする。受け口と同じ）。`number` は `<input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="15" title="…">`（半角の数字だけ。`type="number"` は `maxlength` が効かず、受け口と同じ検査をブラウザにさせられないため。`title` はスキーマの `forms.words` の `digits`）。どちらも `autocomplete` は書かない
+  - 範囲（2026-12-13、forms.md §2.3）：日付は `min`・`max` を書く（形 `[0-9]{4}-[0-9]{2}-[0-9]{2}` に合うものだけ。`max` があれば `9999-12-31` の代わり）。数値は `min`・`max`（`-?[0-9]{1,10}(\.[0-9]{1,6})?`）・`step`（同じ形で `-` なし）のどれかが合えば `<input type="number" … min max step>`（`inputmode`・`pattern`・`maxlength`・`title` は書かない）、無ければ上の文字の欄のまま。形の合わないものは書かない（公開はサーバーが `bad-range` で断る）
+  - `Form` の `thanks` は書き出さない（受け口だけが読む。forms.md §5.1）
 - `fieldset` の枠と余白は `@forms` の規則で消す（`fieldset.wge-field`・`legend.wge-field-label`・`.wge-field-choice`）
 - 必須の印は見出しの中の文字（「必須」）と `required=""`。色だけでは伝えない（WCAG 1.4.1）。補足は `aria-describedby` で欄に結ぶ（3.3.2）。`autocomplete` は欄の目的を伝える（1.3.5）。入力の誤りは、ブラウザが送る前に欄ごとに知らせる（必須・メールの形・長さ。JS なしで動く。3.3.1）。受け口の誤りの伝え方は forms.md §5
 - 属性の値は書く前にいつもの決まりで文字参照にする。`name`・`id` は `ident` なので、そのまま書ける
