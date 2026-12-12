@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { allPartsFrom, blockProblem, blockWord, definitionFrom, fillIndex, fillUsed, inUseWords, isUserPartId, nameFor, nameOk, labelOk, pagesWords, partImpactWords, partNode, partProblemsFrom, partProblemWords, partRefusalWords, partsOffered, partStateWords, pluginPartsFrom, publishImpactWords, slotCandidates, slotLabels, slotsOf, slotWrite, userPartsFrom } from './parts-core.mjs';
+import { allPartsFrom, blockProblem, blockWord, definitionFrom, fillIndex, fillUsed, inUseWords, isUserPartId, nameFor, nameOk, labelOk, pagesWords, partImpactWords, partNode, partProblemsFrom, partProblemWords, partRefusalWords, partsOffered, partStateWords, pluginPartsFrom, publishImpactWords, slotCandidates, slotCount, SLOT_IDS, slotLabels, SLOT_MAX, slotMetaFrom, slotNamesTaken, slotNameFor, slotsOf, slotWrite, userPartsFrom } from './parts-core.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
 import { createParts } from '../source/js/parts.mjs';
 
@@ -249,4 +249,63 @@ test('the editor\'s preview draws each Part where it stands: the page\'s paths, 
   // Without annotate, the page is expanded first, as published: no editor's attributes.
   const plain = renderer.renderFragment(sf.parse('<Part name="staff-card" />\n'), '', { parts: defs });
   assert.doesNotMatch(plain, /data-wge/);
+});
+
+test('v1\'s A6: a slot added on the part\'s page takes a name no page may still fill, a valid one, under the limit', () => {
+  // By its kind, numbered past the names taken: the part's slots now, its published version's, its names
+  // kept, and those the pages' Fills name that it has no more (the impact's part-unused).
+  assert.equal(slotNameFor('Text', [[], [], []]), 'text');
+  assert.equal(slotNameFor('Text', [['text'], ['text-2'], ['text-3']]), 'text-4', 'a name a page still fills is not given to another block');
+  assert.equal(slotNameFor('Heading', [new Set(['heading'])]), 'heading-2');
+  assert.equal(slotNameFor('Image', []), 'image');
+  assert.equal(slotNameFor('Button', [['button', null, 7]]), 'button-2', 'what is not a name is passed over');
+  assert.equal(SLOT_IDS.Text, 'text');
+  // Always a name a source writes, put in a definition the server takes (no name twice).
+  const taken = Array.from({ length: 60 }, (_, i) => (i === 0 ? 'text' : `text-${i + 1}`));
+  const name = slotNameFor('Text', [taken]);
+  assert.ok(nameOk(name) && !taken.includes(name), name);
+  const def = sf.parse(`<Stack>\n  <Text slot="text">a</Text>\n  <Text slot="${slotNameFor('Text', [['text']])}">b</Text>\n</Stack>\n`);
+  assert.equal(parts.definitionProblem(def), null);
+  assert.equal(SLOT_MAX, 50);
+});
+
+test('v1\'s A6: the names a slot added may not take: on the screen, in the draft saved, published, kept, and filled by pages', () => {
+  const tree = (source) => sf.toJSON(sf.parse(source)).children;
+  const taken = slotNamesTaken({
+    // On the screen: one released already (not saved), a name written twice.
+    children: tree('<Stack>\n  <Text slot="text-2">a</Text>\n  <Text slot="text-2">b</Text>\n  <Text>c</Text>\n</Stack>\n'),
+    // The draft saved still has the one released on the screen (the impact reads that one).
+    saved: tree('<Stack>\n  <Text slot="text">a</Text>\n</Stack>\n'),
+    // Published: one taken off in a draft before.
+    published: tree('<Stack>\n  <Heading level="2" slot="heading">a</Heading>\n</Stack>\n'),
+    kept: [{ name: 'image', label: '画像' }, { label: 'no name' }],
+    // Fills the published pages hold that the draft has not, or that do not fit.
+    impact: { ok: true, pages: [], unfit: [{ id: 'a', code: 'part-unused', slot: 'text-3' }, { id: 'b', code: 'part-fill', slot: 'button' }, { id: 'c', code: 'kept', reason: 'part-too-large', slot: null }] },
+  });
+  assert.deepEqual([...taken].sort(), ['button', 'heading', 'image', 'text', 'text-2', 'text-3']);
+  assert.equal(slotNameFor('Text', [taken]), 'text-4');
+  // Where the impact does not answer (a writer: 403; a front before it), the others still count.
+  const without = slotNamesTaken({ children: tree('<Text slot="text">a</Text>\n'), impact: { ok: false, reason: 'forbidden' } });
+  assert.deepEqual([...without], ['text']);
+  assert.deepEqual([...slotNamesTaken({ impact: null })], []);
+  assert.deepEqual([...slotNamesTaken()], []);
+});
+
+test('v1\'s A6: the slots\' names to show: those kept, else the kind\'s word numbered past those shown (as the window names them)', () => {
+  const slots = [{ name: 'heading', type: 'Heading' }, { name: 'text', type: 'Text' }, { name: 'text-2', type: 'Text' }, { name: 'image', type: 'Image' }];
+  assert.deepEqual(slotMetaFrom(slots, [{ name: 'heading', label: '名前' }, { name: 'text', label: '文章' }]), [
+    { name: 'heading', label: '名前' }, { name: 'text', label: '文章' }, { name: 'text-2', label: '文章 2' }, { name: 'image', label: '画像' },
+  ]);
+  // A label kept elsewhere is not taken twice by a new one.
+  assert.deepEqual(slotMetaFrom([{ name: 'text-3', type: 'Text' }, { name: 'text', type: 'Text' }], [{ name: 'text', label: '文章 2' }]), [{ name: 'text-3', label: '文章' }, { name: 'text', label: '文章 2' }]);
+  assert.deepEqual(slotMetaFrom(slots.slice(0, 1), null), [{ name: 'heading', label: '見出し' }]);
+  assert.deepEqual(slotMetaFrom([], [{ name: 'gone', label: 'x' }]), [], 'a name kept for a slot no more is not said');
+});
+
+test('v1\'s A6: how many blocks mark a slot (2: refused when saved, part-slot-twice)', () => {
+  const children = sf.toJSON(sf.parse('<Stack>\n  <Heading level="2" slot="a">x</Heading>\n  <Text slot="a">y</Text>\n  <Text slot="b">z</Text>\n</Stack>\n')).children;
+  assert.equal(slotCount(children, 'a'), 2);
+  assert.equal(slotCount(children, 'b'), 1);
+  assert.equal(slotCount(children, 'c'), 0);
+  assert.equal(slotsOf(children).length, 2, 'slotsOf says each name once');
 });

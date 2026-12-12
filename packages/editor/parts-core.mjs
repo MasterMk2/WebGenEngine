@@ -155,6 +155,78 @@ export function slotLabels(candidates) {
   });
 }
 
+// ------------------------------------------------------------ slots added and taken off on the part's page (v1's A6)
+
+/** The English name a slot is written with in the source, by its kind (heading, text-2…). */
+export const SLOT_IDS = { Heading: 'heading', Text: 'text', Button: 'button', Image: 'image' };
+
+/** The slots a part may have: its names to show are kept with the part (the server's MAX_PART_SLOTS). */
+export const SLOT_MAX = 50;
+
+/**
+ * The name a slot added to a $type block takes (heading, text-2…): none of $taken (lists of names). The
+ * names a page may still fill are among them, not only the part's slots now: those of its published
+ * version, of its names kept, and those the pages' Fills name that it has no more (the impact's
+ * part-unused). A name a page fills, taken again by another block, would put that page's words there.
+ */
+export function slotNameFor(type, taken = []) {
+  const busy = new Set();
+  for (const list of taken) for (const name of list ?? []) if (typeof name === 'string') busy.add(name);
+  return nameFor(SLOT_IDS[type] ?? 'item', busy, 'item');
+}
+
+/**
+ * The names a slot added on the part's own page may not take: every slot marked in the source on the
+ * screen ($children), in its draft last saved ($saved: the server's impact reads that one) and in its
+ * published version ($published), its names kept ($kept: [{name}]), and every slot the published pages'
+ * Fills name that the impact says ($impact: GET …/impact's answer; null where there is none: a writer,
+ * a front before it). Trees as JSON (or as read); a name marked twice counts too.
+ */
+export function slotNamesTaken({ children = [], saved = [], published = [], kept = [], impact = null } = {}) {
+  const out = new Set();
+  const walk = (list) => (Array.isArray(list) ? list : []).forEach((n) => {
+    if (!n || n.type === 'text' || n.type === 'comment') return;
+    if (typeof n.props?.slot === 'string') out.add(n.props.slot);
+    walk(n.children);
+  });
+  walk(children);
+  walk(saved);
+  walk(published);
+  for (const s of Array.isArray(kept) ? kept : []) if (typeof s?.name === 'string') out.add(s.name);
+  if (impact?.ok === true && Array.isArray(impact.unfit)) for (const u of impact.unfit) if (typeof u?.slot === 'string') out.add(u.slot);
+  return out;
+}
+
+/**
+ * The slots' names to show, for the slots of a definition ($slots, slotsOf): each the one kept for its
+ * name ($kept: [{name, label}], the part's names), else its kind's word, numbered past those shown
+ * already (文章, 文章 2), as the window that makes a part names them.
+ */
+export function slotMetaFrom(slots, kept = []) {
+  const labelOf = new Map((Array.isArray(kept) ? kept : []).filter((s) => typeof s?.name === 'string' && typeof s?.label === 'string').map((s) => [s.name, s.label]));
+  const used = new Set(slots.filter((s) => labelOf.has(s.name)).map((s) => labelOf.get(s.name)));
+  return slots.map((s) => {
+    if (labelOf.has(s.name)) return { name: s.name, label: labelOf.get(s.name) };
+    const base = SLOT_WORDS[s.type] ?? s.name;
+    let label = base;
+    for (let n = 2; used.has(label); n++) label = `${base} ${n}`;
+    used.add(label);
+    return { name: s.name, label };
+  });
+}
+
+/** How many blocks of a definition ($children) mark the slot $name (more than 1: the server refuses it, part-slot-twice). */
+export function slotCount(children, name) {
+  let n = 0;
+  const walk = (list) => (Array.isArray(list) ? list : []).forEach((c) => {
+    if (!c || c.type === 'text' || c.type === 'comment') return;
+    if (c.props?.slot === name) n++;
+    walk(c.children);
+  });
+  walk(children);
+  return n;
+}
+
 // The n-th name of a base: base, base-2, base-3…, cut to fit NAME_MAX.
 function numbered(base, n) {
   if (n === 1) return base;
