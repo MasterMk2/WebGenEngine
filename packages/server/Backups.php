@@ -86,8 +86,12 @@ final class Backups
      * left in, it would be a copy of every secret to sign in with on someone's computer.
      */
     public const WITHHELD = ['users', 'second_factors', 'recovery_codes', 'passkeys', 'user_mail', 'form_notify'];
-    /** The copy of SQLite's file made for a zip taken out, the tables WITHHELD emptied: .download-<16 hex>.sqlite. */
-    private const DOWNLOAD_COPY = '/^\.download-[0-9a-f]{16}\.sqlite$/D';
+    /**
+     * The copy of SQLite's file made for a zip taken out, the tables WITHHELD emptied:
+     * .download-<16 hex>.sqlite, and SQLite's files beside it (a journal left by a request cut off
+     * while it emptied them or rebuilt the file, as large as the database).
+     */
+    private const DOWNLOAD_COPY = '/^\.download-[0-9a-f]{16}\.sqlite(?:-journal|-wal|-shm)?$/D';
 
     private const DIR = 'backups';
     private const LOCK = '.lock';
