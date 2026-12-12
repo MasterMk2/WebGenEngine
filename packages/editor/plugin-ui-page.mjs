@@ -4,7 +4,7 @@
 // plugin's line under it. Where the page is not a secure context, no frame at all (§1.5). Everything
 // the plugin gives is written as text.
 
-import { WORDS, screenIdOf, screenOf, screenTitle } from './plugin-host-core.mjs';
+import { WORDS, screenIdOf, screenOf, screenTitleParts } from './plugin-host-core.mjs';
 import { hostScreen } from './plugin-host.mjs';
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, pingOf, showAccount } from './session.mjs';
 import { applyWords, words } from './words.mjs';
@@ -12,6 +12,10 @@ import { applyWords, words } from './words.mjs';
 applyWords();
 
 const $ = (id) => document.getElementById(id);
+
+// Segments as nodes: what the plugin wrote (its name, its line) each in a <bdi> of its own, so that its
+// brackets cannot run into WGE's words around it (the review of #299, information 1).
+const drawn = (segments) => segments.map((s) => (s.value ? Object.assign(document.createElement('bdi'), { textContent: s.text }) : s.text));
 
 function say(text, kind = '') {
   $('status').textContent = text;
@@ -54,14 +58,14 @@ async function open() {
     return;
   }
   document.title = words('plugin-ui.page-title', { name: screen.name || screen.label });
-  $('band-title').textContent = screenTitle(screen);
+  $('band-title').replaceChildren(...drawn(screenTitleParts(screen)));
   $('band').hidden = false;
   say('');
   hostScreen($('frame-box'), {
     screen,
     ping,
-    notify: (text) => {
-      $('notify').textContent = text;
+    notify: (text, parts) => {
+      $('notify').replaceChildren(...(Array.isArray(parts) ? drawn(parts) : [text]));
       $('notify').hidden = false;
     },
     closed: (said) => {

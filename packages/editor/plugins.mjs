@@ -254,6 +254,8 @@ function askBeforeDisable(p, li) {
       status(res.reason === 'part-exists' ? `同じ名前の共通パーツ（${(res.parts ?? []).join('、')}）がサイトにあるため、コピーできませんでした。` : said(res, '無効にできませんでした。もう一度押してください。'), 'error');
       return;
     }
+    // Turned off: its screen is no longer given (the review of #299, information 3).
+    await readAround();
     render(res.plugins);
     document.querySelector(`li[data-id="${p.id}"] .plugin-actions button`)?.focus();
     status(copiedText(p.name, res.copied) + offTooText(res.offToo), 'ok');
@@ -272,6 +274,7 @@ async function remove(p) {
     status(importRefusal(res) ?? said(res, '削除できませんでした。もう一度押してください。'), 'error');
     return;
   }
+  await readAround();
   render(res.plugins);
   status(`プラグイン「${p.name}」を削除しました。`);
 }
@@ -448,6 +451,9 @@ async function runImport() {
   $('import-name').textContent = '';
   $('import-choose').textContent = 'ZIP ファイルを選択…';
   status('', '', null, 'import-status');
+  // Its rules may copy into a type a screen reads: the screens and the site's rules read again first
+  // (the review of #299, information 3).
+  await readAround();
   render(res.plugins);
   // On to turning it on: the button is next to its rights, in its row.
   document.querySelector(`li[data-id="${res.id}"] .plugin-actions button`)?.focus();

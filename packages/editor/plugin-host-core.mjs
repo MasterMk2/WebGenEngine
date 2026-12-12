@@ -81,6 +81,14 @@ export function screenTitle(screen) {
   return words('plugin-ui.heading', { name: nameOf(screen) });
 }
 
+/**
+ * The same, as segments for the band's heading: the plugin's name apart (in a <bdi>), so that a name
+ * with brackets in it cannot read as WGE's words (the review of #299, information 1).
+ */
+export function screenTitleParts(screen) {
+  return segmentsOf(wordsParts('plugin-ui.heading', { name: apart(nameOf(screen)) }));
+}
+
 // The plugin's name as the screens say it: its name, else its label (until GET /api/plugin-ui gives
 // the name; plugin-admin-ui.md §2.6), else its id.
 const nameOf = (screen) => (typeof screen?.name === 'string' && screen.name !== '' ? screen.name : typeof screen?.label === 'string' && screen.label !== '' ? screen.label : String(screen?.id ?? ''));
@@ -359,7 +367,8 @@ export function planOf(op, args, screen, langs = [], random = randomKey) {
     case 'notify': {
       const text = typeof args.text === 'string' ? args.text.trim() : null;
       if (!text || [...text].length > NOTIFY_MAX || REFUSED_TEXT.test(text)) return refusal('invalid', words('plugin-ui.refused.notify', { max: NOTIFY_MAX }));
-      return { ok: true, do: 'notify', text: words('plugin-ui.notify', { name: nameOf(screen), text }) };
+      // As text, and as segments with the plugin's name and its words each apart (the page draws those).
+      return { ok: true, do: 'notify', text: words('plugin-ui.notify', { name: nameOf(screen), text }), parts: segmentsOf(wordsParts('plugin-ui.notify', { name: apart(nameOf(screen)), text: apart(text) })) };
     }
     case 'resize': {
       if (typeof args.height !== 'number' || !Number.isFinite(args.height)) return refusal('invalid', words('plugin-ui.refused.height'));
@@ -410,7 +419,7 @@ export function hostSession({ post, fetchIt, now = () => Date.now(), notify, res
     if (!plan.ok) return plan;
     if (plan.do === 'context') return { ok: true, value: contextOf(ping, screen) };
     if (plan.do === 'notify') {
-      notify(plan.text);
+      notify(plan.text, plan.parts);
       return { ok: true, value: null };
     }
     if (plan.do === 'resize') {

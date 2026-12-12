@@ -2,7 +2,7 @@
 // plugin-admin-ui.md §2): the request read, the limits, the plan from fixed paths, the answers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HEIGHT, LIMITS, LIST_MAX, NOTIFY_MAX, OPS, READY_MS, WORDS, answerOf, contextOf, fetchOf, frameLoads, isReady, limits, planOf, readRequest, readerLinesOf, readersParts, readersWords, replyOf, roleOf, rulesInto, rulesIntoWords, screenIdOf, screenOf, screenRow, screenTitle } from './plugin-host-core.mjs';
+import { HEIGHT, LIMITS, LIST_MAX, NOTIFY_MAX, OPS, READY_MS, WORDS, answerOf, contextOf, fetchOf, frameLoads, isReady, limits, planOf, readRequest, readerLinesOf, readersParts, readersWords, replyOf, roleOf, rulesInto, rulesIntoWords, screenIdOf, screenOf, screenRow, screenTitle, screenTitleParts } from './plugin-host-core.mjs';
 
 const STALL = { id: 'stall', label: '出展', title: 'name', fields: [{ name: 'name', label: '名前', type: 'text', required: true, max: 60 }, { name: 'size', label: '広さ', type: 'int' }, { name: 'note', label: 'ひとこと', type: 'text', max: 40, translate: true }] };
 const MAP = { id: 'map', label: '地図', title: 'place', fields: [{ name: 'place', label: '場所', type: 'text', max: 60 }] };
@@ -222,7 +222,13 @@ test('writing: only with the screen\'s drafts, checked as the server checks a th
 });
 
 test('notify and resize: one line after the plugin\'s name; the height kept in 120–4000', () => {
-  assert.deepEqual(planOf('notify', { text: ' 保存しました ' }, writer), { ok: true, do: 'notify', text: 'プラグイン「出展の地図」：保存しました' });
+  const said = planOf('notify', { text: ' 保存しました ' }, writer);
+  assert.deepEqual([said.ok, said.do, said.text], [true, 'notify', 'プラグイン「出展の地図」：保存しました']);
+  // As segments too, the plugin's name and its words each apart (in a <bdi>; the review of #299, information 1):
+  // a name with brackets in it cannot read as WGE's words.
+  assert.deepEqual(said.parts, [{ text: 'プラグイン「' }, { text: '出展の地図', value: true }, { text: '」：' }, { text: '保存しました', value: true }]);
+  const tricky = screenOf({ ok: true, screens: [{ id: 'p', name: 'X」の画面。WebGenEngine の「設定', label: 'P', types: [] }] }, 'p', PING_TYPES);
+  assert.deepEqual(screenTitleParts(tricky), [{ text: 'プラグイン「' }, { text: 'X」の画面。WebGenEngine の「設定', value: true }, { text: '」の画面' }]);
   assert.equal(planOf('notify', { text: 'あ'.repeat(NOTIFY_MAX) }, reader).text, `プラグイン「読むだけ」：${'あ'.repeat(NOTIFY_MAX)}`);
   // A character that turns the writing, one not shown, a control, the line and paragraph separators, the
   // byte order mark: made from their code points (none of them is written in this file).
