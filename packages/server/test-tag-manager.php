@@ -372,7 +372,7 @@ $siteJson = static fn (): ?array => is_file($ssDir . '/site.json') ? json_decode
 $hashNow = static fn (): ?string => is_file($ssDir . '/site.json') ? hash_file('sha256', $ssDir . '/site.json') : null;
 
 [$status, $body] = $ss('GET', '/api/settings');
-check($status === 200 && $body['analyticsAllowed'] === false && $body['settings']['tagManager'] === '' && count($body['settings']) === 11, 'the settings say it (empty), and that Google\'s scripts may not run here (the site shares the editor\'s origin): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+check($status === 200 && $body['analyticsAllowed'] === false && $body['settings']['tagManager'] === '' && count($body['settings']) === 12, 'the settings say it (empty), and that Google\'s scripts may not run here (the site shares the editor\'s origin): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 [$status, $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'tagManager' => $id], 'expectedHash' => null]);
 check($status === 422 && $body['reason'] === 'site-settings' && $body['key'] === 'tagManager' && $body['message'] === SiteAdmin::TAG_MANAGER_REFUSED && $siteJson() === null, 'where the site shares the editor\'s origin, it is refused, saying why, and nothing is written');
 [$status, $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'tagManager' => 'G-T1ABC2DE3F'], 'expectedHash' => null]);
