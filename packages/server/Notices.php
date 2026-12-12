@@ -453,7 +453,9 @@ final class Notices
     /**
      * One notice to each admin of $people (one message each: no one sees another's address), sent
      * once the answer is out (mail.md §22); then, if one of them was handed it, the turn is told,
-     * while the row is still this try's (a later turn or try is not overwritten).
+     * while the row is still this try's (a later turn or try is not overwritten). Where the state
+     * turned back meanwhile and was written as never heard of, the state now is made owed: what they
+     * heard last is this notice (the second review of #243).
      *
      * @param list<array<string, mixed>> $people
      * @param list<string> $what
@@ -480,7 +482,13 @@ final class Notices
                 $answers[] = $this->trySend('security', (string) $person['name'], (string) $person['address'], null, $subject, $body);
             }
             if (in_array('sent', $answers, true)) {
-                $this->db->prepare('UPDATE security_notices SET told = 1 WHERE topic = ? AND bad = ? AND told = 0 AND tried = ?')->execute([$topic, (int) $bad, $tried]);
+                $told = $this->db->prepare('UPDATE security_notices SET told = 1 WHERE topic = ? AND bad = ? AND told = 0 AND tried = ?');
+                $told->execute([$topic, (int) $bad, $tried]);
+                // Turned back while this was sent, and written then as never heard of: but they heard
+                // this one, so the state now is owed (told at the next look).
+                if ($told->rowCount() === 0) {
+                    $this->db->prepare('UPDATE security_notices SET told = 0, tried = 0 WHERE topic = ? AND bad = ? AND told = 1')->execute([$topic, (int) !$bad]);
+                }
             }
             return $answers;
         };

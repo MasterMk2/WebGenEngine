@@ -1543,6 +1543,22 @@ $r1 = $oQueued->securityAlarms($cronOk);
 $r2 = $oNotices->securityAlarms($cronOk);
 $oLater->run();
 check($r1 === ['cron' => ['queued', 'queued']] && $r2 === [] && count($oSent) === 2 && $oRow($oDb) === [0, 1], 'tried again: two requests at once, one sends: ' . json_encode([$r1, $r2, $oSent]));
+// Turned back while a notice waits for the answer: the other request takes the turn back as never
+// heard of, but the notice then reaches them; what they heard is not the state now, which is owed.
+$clock += 60_000;
+$oQueued->securityAlarms($stale);
+$oLater->run();
+$oSent = [];
+$clock += 60_000;
+$solved = $oQueued->securityAlarms($cronOk);
+$clock += 1_000;
+$meanwhile = $oNotices->securityAlarms($stale);
+$oLater->run();
+$heard = $oSent;
+$oSent = [];
+$clock += 1_000;
+$after = $oNotices->securityAlarms($stale);
+check($solved === ['cron' => ['queued', 'queued']] && $meanwhile === [] && count($heard) === 2 && $after === ['cron' => ['sent', 'sent']] && $oRow($oDb) === [1, 1], '"solved" queued, bad again before it went, then "solved" handed over: "bad" is owed and told at the next look: ' . json_encode([$solved, $meanwhile, $heard, $after, $oRow($oDb)]));
 $logged();
 
 // ------------------------------------------------- end
