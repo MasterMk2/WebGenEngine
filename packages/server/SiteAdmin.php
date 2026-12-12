@@ -267,7 +267,7 @@ final class SiteAdmin
         // Contact forms (forms.md): sent to the editor's address and answered with the site's own pages, so
         // only with the site's address; without it the forms say they cannot be sent.
         $forms = $origins !== null && $base !== null && $siteUrl !== null
-            ? new Forms($db, $format, $renderer, $siteDir, $siteUrl, $origins[0] . $base, $origins, $langs, notices: $notices, analytics: $analytics, rules: $rules, tagManager: $tagManager)
+            ? new Forms($db, $format, $renderer, $siteDir, $siteUrl, $origins[0] . $base, $origins, $langs, notices: $notices, analytics: $analytics, rules: $rules, tagManager: $tagManager, timeZone: $timeZone)
             : null;
         // The plugins, read as trusted-front.php reads them (plugins.md), with those that come with WGE
         // (§9): only admins turn one on (Standalone::ROUTES). Where only WGE's own scripts may run, those

@@ -380,6 +380,25 @@ check($status === 404 && $status2 === 404, 'one that is not there: 404');
 check($status === 403, 'changes to them need the editor\'s header (CSRF), as every other change');
 check(str_contains((string) file_get_contents($audit), '/api/inquiries/' . $first['id'] . '/delete'), 'deleting one is in the record of changes, as every change by someone signed in');
 [, , $listed] = $req('GET', '/api/inquiries', null, 'editor');
+// All of them as a CSV file (forms.md §7.2): for those who publish, a POST with the editor's header,
+// in the record of changes (its way only); the file as it is, oldest first, never kept by a cache.
+[$status, $headers, $csv] = $req('POST', '/api/inquiries/export', [], 'editor');
+$rows = explode("\r\n", substr((string) $csv, 3));
+$numbers = array_map(static fn (string $r): int => (int) trim(explode(',', $r)[0], '"'), array_slice($rows, 1, -1));
+$sorted = array_column($listed['inquiries'], 'id');
+sort($sorted);
+check($status === 200 && $headers['Content-Type'] === 'text/csv; charset=utf-8' && preg_match('/^attachment; filename="inquiries-\d{8}-\d{4}\.csv"$/D', $headers['Content-Disposition'] ?? '') === 1
+    && $headers['Cache-Control'] === 'no-store, private' && $headers['X-Content-Type-Options'] === 'nosniff' && ($headers['X-WGE-Count'] ?? null) === (string) $listed['kept'],
+    'the CSV of them all: a file to save, never kept by a cache, how many said: ' . json_encode([$status, $headers['Content-Type'] ?? null, $headers['Content-Disposition'] ?? null]));
+// The forms "inquiry" and "other" both have a field "name": one column, headed by the newest message's label ("名").
+check($rows[0] === "\"番号\",\"受信日時\",\"ページ\",\"フォーム\",\"状態\",\"名\",\"メールアドレス\",\"電話番号\",\"種類\",\"内容\",\"同意する\"" && str_starts_with((string) $csv, "\xEF\xBB\xBF") && end($rows) === '' && $numbers === $sorted,
+    'UTF-8 with its BOM, a row for each (CRLF), oldest first, a column for each field\'s name: ' . json_encode([$rows[0], $numbers], JSON_UNESCAPED_UNICODE));
+check(preg_match('/^"\d+","\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}","お問い合わせ","inquiry","(?:既読|未読)"/u', $rows[1]) === 1, 'each row: its number, when it came, its page, its form, read or not: ' . $rows[1]);
+[$status] = $req('POST', '/api/inquiries/export', [], 'writer');
+[$status2] = $req('POST', '/api/inquiries/export', [], 'editor', ['x-wge-request' => '']);
+[$status3] = $req('GET', '/api/inquiries/export', null, 'editor');
+check($status === 403 && $status2 === 403 && $status3 !== 200, 'a writer may not take them out, nor a request without the editor\'s header, nor a GET: ' . json_encode([$status, $status2, $status3]));
+check(str_contains((string) file_get_contents($audit), '"path":"/api/inquiries/export","status":200') && !str_contains((string) file_get_contents($audit), '合成'), 'taking them out is in the record of changes, without what they say');
 [$status, , $body] = $req('GET', '/api/inquiries/count', null, 'editor');
 check($status === 200 && $body === ['wge' => 1, 'ok' => true, 'unread' => $listed['unread'], 'kept' => $listed['kept'], 'limit' => $listed['limit']], 'how many only (the list of pages asks this), as the list says');
 [$status] = $req('GET', '/api/inquiries/count', null, 'writer');
@@ -2153,6 +2172,63 @@ $clock += 600_001;
 ($psw->send)($applicant);
 check($psRan($psw) === ['wide:tell-2 notify skipped one-mail', 'wide:tell-1 notify ok'], 'six notices that meet: one sent, the rest one row: ' . json_encode($psRan($psw)));
 $ps = $psl = $psu = $psh = $psw = null;
+
+// ------------------------------------------------- part 13: the CSV of the messages (forms.md §7.2)
+
+// Two forms on a page, a field of each with the same label; what anyone types starts as a formula does.
+$cDb = TestDb::open('sqlite::memory:');
+$cDir = $tmp . '/csv';
+$cForms = new Forms($cDb, $format, $plain, $cDir, 'https://example.com/', $editor, [$editor], null, $now, timeZone: 'UTC');
+$cApi = new Api($cDb, $cDir, $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('x', $schema), formAction: $cForms->actionFor(...));
+$cPage = static fn (string $nameLabel): string => "<Form name=\"a\">\n  <Field type=\"text\" name=\"name\" label=\"{$nameLabel}\" />\n  <Field type=\"textarea\" name=\"note\" label=\"内容\" />\n  <Field type=\"checkbox\" name=\"agree\" label=\"同意\" />\n  <Submit>送る</Submit>\n</Form>\n"
+    . "<Form name=\"b\">\n  <Field type=\"text\" name=\"who\" label=\"お名前\" />\n  <Submit>送る</Submit>\n</Form>\n";
+$cCall = static function (string $path, array $body) use ($cApi, $call): array {
+    return $call($cApi, $path, $body);
+};
+$cCall('/api/pages/top/load', ['initialSource' => $cPage('お名前')]);
+$cCall('/api/pages/top/publish', ['revision' => 0]);
+$cSend = static fn (string $form, array $fields): string => $cForms->receive('top', $form, http_build_query($fields, '', '&', PHP_QUERY_RFC1738), ['content-type' => 'application/x-www-form-urlencoded', 'origin' => 'https://example.com']);
+$clock = 1_800_000_000_000;
+$cAt = static function () use (&$clock): string {
+    return gmdate('Y-m-d H:i:s', intdiv($clock, 1000));
+};
+$sentAll = [$cSend('a', ['name' => '=1+2', 'note' => "\"引用\", カンマ\r\n2 行目", 'agree' => 'on'])];
+$t1 = $cAt();
+$clock += 61_000;
+$sentAll[] = $cSend('b', ['who' => '＠全角']);
+$t2 = $cAt();
+$clock += 61_000;
+$sentAll[] = $cSend('a', ['name' => '-5', 'note' => "\tタブ"]);
+$t3 = $cAt();
+$cForms->manage('POST', '/api/inquiries/1/read', ['read' => true]);
+[$status, $out] = $cForms->manage('POST', '/api/inquiries/export', []);
+$want = "\xEF\xBB\xBF" . '"番号","受信日時","ページ","フォーム","状態","お名前（name）","内容","同意","お名前（who）"' . "\r\n"
+    . "\"1\",\"{$t1}\",\"トップページ\",\"a\",\"既読\",\"'=1+2\",\"\"\"引用\"\", カンマ\n2 行目\",\"チェックあり\",\"\"\r\n"
+    . "\"2\",\"{$t2}\",\"トップページ\",\"b\",\"未読\",\"\",\"\",\"\",\"'＠全角\"\r\n"
+    . "\"3\",\"{$t3}\",\"トップページ\",\"a\",\"未読\",\"'-5\",\"'\tタブ\",\"チェックなし\",\"\"\r\n";
+check($sentAll === array_fill(0, 3, 'https://example.com/_wge/forms/sent.html') && $status === 200 && $out['csv'] === $want && $out['count'] === 3 && $out['filename'] === 'inquiries-' . gmdate('Ymd-Hi', intdiv($clock, 1000)) . '.csv',
+    'the CSV: oldest first, times in the site\'s zone, a column a field name (labels alike told apart by the name), quotes doubled, line ends in a cell kept, a check box in words, and what starts as a formula starts with \' : ' . json_encode([$out['csv'] ?? null], JSON_UNESCAPED_UNICODE));
+// The label a field has now heads its column; a message whose fields cannot be read is a row of its own still.
+[, $saved] = $cCall('/api/pages/top/draft', ['source' => $cPage('氏名'), 'baseRevision' => 0]);
+[$status] = $cCall('/api/pages/top/publish', ['revision' => $saved['revision'] ?? -1]);
+$clock += 61_000;
+$cSend('a', ['name' => '合成 花子']);
+$cDb->prepare("INSERT INTO form_messages (page, form, at, fields, read_at) VALUES ('top', 'a', ?, 'not json', NULL)")->execute([$clock + 1]);
+[, $out] = $cForms->manage('POST', '/api/inquiries/export', []);
+$lines = explode("\r\n", $out['csv']);
+check($status === 200 && $lines[0] === "\xEF\xBB\xBF" . '"番号","受信日時","ページ","フォーム","状態","氏名","内容","同意","お名前"' && str_ends_with($lines[4], '"未読","合成 花子","","チェックなし",""') && str_ends_with($lines[5], '"a","未読","","","",""') && $out['count'] === 5,
+    'the newest label heads the column; a message that cannot be read is a row with its cells empty: ' . json_encode(array_slice($lines, 0, 6), JSON_UNESCAPED_UNICODE));
+// Each cell: quoted; what a spreadsheet would take for a formula made words (=, +, -, @, a tab, a line end, the wide ones).
+$cells = [];
+foreach (['=A1', '+1', '-1', '@x', "\tx", "\rx", "\nx", '＝1', '＋1', '－1', '＠x', 'a=b', ' =1', '', '"', '合成'] as $v) {
+    $cells[] = Forms::csvCell($v);
+}
+check($cells === ['"\'=A1"', '"\'+1"', '"\'-1"', '"\'@x"', "\"'\tx\"", "\"'\rx\"", "\"'\nx\"", '"\'＝1"', '"\'＋1"', '"\'－1"', '"\'＠x"', '"a=b"', '" =1"', '""', '""""', '"合成"'],
+    'a cell: quoted, its quotes doubled, a formula\'s start made words: ' . json_encode($cells, JSON_UNESCAPED_UNICODE));
+// None kept: the header only.
+$eForms = new Forms(TestDb::open('sqlite::memory:'), $format, $plain, $tmp . '/csv-none', 'https://example.com/', $editor, [$editor], null, $now);
+check($eForms->manage('POST', '/api/inquiries/export', [])[1]['csv'] === "\xEF\xBB\xBF\"番号\",\"受信日時\",\"ページ\",\"フォーム\",\"状態\"\r\n", 'none kept (no table yet): the header only');
+$cDb = $cForms = $cApi = $eForms = null;
 
 removeTree($tmp);
 if (is_file($audit)) {

@@ -119,6 +119,8 @@ final class Forms
         private readonly ?FormRules $rules = null,
         /** Google Tag Manager's container ID (docs/design/tag-manager.md): the result pages load it too; null: none, as before */
         private readonly ?string $tagManager = null,
+        /** The site's time zone: the times the CSV of the messages says (forms.md §7.2) */
+        private readonly string $timeZone = 'Asia/Tokyo',
     ) {
         $site = Standalone::originOf($siteUrl);
         if ($site === null || preg_match('#^https?://[^\s"<>]+$#D', $siteUrl) !== 1) {
@@ -668,6 +670,11 @@ final class Forms
         if ($target === '/api/inquiries/notify' || $target === '/api/inquiries/notify/add' || $target === '/api/inquiries/notify/test') {
             return $this->notices === null ? [404, ['ok' => false, 'reason' => 'not-found']] : $this->notices->manage($method, $target, $input);
         }
+        // All of them as a CSV file (forms.md §7.2): a POST, so it needs the editor's header and is in
+        // the record of changes (its way only, nothing of what it holds).
+        if ($method === 'POST' && $target === '/api/inquiries/export') {
+            return [200, ['ok' => true] + $this->exported()];
+        }
         // Only how many: the list of pages asks this each time it opens, without reading them all.
         if ($method === 'GET' && $target === '/api/inquiries/count') {
             return [200, ['ok' => true, 'unread' => $this->unread(), 'kept' => $this->kept(), 'limit' => $this->limits['kept']]];
@@ -788,5 +795,98 @@ final class Forms
         }
         $what = (string) preg_replace('/\s+/u', ' ', $what);
         return $out + ['who' => mb_substr($who, 0, 60, 'UTF-8'), 'summary' => mb_strlen($what, 'UTF-8') > 80 ? mb_substr($what, 0, 80, 'UTF-8') . '…' : $what];
+    }
+
+    // ------------------------------------------------------------ the CSV of the messages (forms.md §7.2)
+
+    /** The CSV's own columns, before one for each field. */
+    public const CSV_HEAD = ['番号', '受信日時', 'ページ', 'フォーム', '状態'];
+
+    /**
+     * Every message kept, oldest first, as a CSV file a spreadsheet opens: UTF-8 with its BOM (Excel
+     * reads one without as the local code page), CRLF between rows, every cell quoted. A column for
+     * each field's name, in the order the names first came, headed by the label the newest message
+     * had for it (and its name besides, where two columns would have the same label). Read twice, a
+     * row at a time, rather than all at once.
+     *
+     * @return array{csv: string, filename: string, count: int}
+     */
+    private function exported(): array
+    {
+        $zone = new \DateTimeZone($this->timeZone);
+        $time = static fn (int $ms, string $format): string => (new \DateTimeImmutable('@' . intdiv($ms, 1000)))->setTimezone($zone)->format($format);
+        $labels = [];
+        $count = 0;
+        if ($this->hasTable()) {
+            foreach ($this->db->query('SELECT fields FROM form_messages ORDER BY at, id') as $r) {
+                foreach (self::fieldsOf($r['fields']) as $f) {
+                    $labels[$f['name']] = $f['label'] !== '' ? $f['label'] : $f['name'];
+                }
+                $count++;
+            }
+        }
+        $seen = array_count_values(array_values($labels));
+        $heads = [];
+        foreach ($labels as $name => $label) {
+            $heads[] = $seen[$label] > 1 ? "{$label}（{$name}）" : $label;
+        }
+        $csv = "\xEF\xBB\xBF" . self::csvLine([...self::CSV_HEAD, ...$heads]);
+        if ($count > 0) {
+            foreach ($this->db->query('SELECT m.id, m.page, m.form, m.at, m.fields, m.read_at, t.title FROM form_messages m LEFT JOIN page_meta t ON t.id = m.page ORDER BY m.at, m.id') as $r) {
+                $by = [];
+                foreach (self::fieldsOf($r['fields']) as $f) {
+                    $by[$f['name']] = $f;
+                }
+                $cells = [(string) $r['id'], $time((int) $r['at'], 'Y-m-d H:i:s'),
+                    $r['title'] !== null ? (string) $r['title'] : ((string) $r['page'] === 'top' ? 'トップページ' : (string) $r['page']),
+                    (string) $r['form'], $r['read_at'] !== null ? '既読' : '未読'];
+                foreach (array_keys($labels) as $name) {
+                    $cells[] = isset($by[$name]) ? self::csvValue($by[$name]) : '';
+                }
+                $csv .= self::csvLine($cells);
+            }
+        }
+        return ['csv' => $csv, 'filename' => 'inquiries-' . $time(($this->now)(), 'Ymd-Hi') . '.csv', 'count' => $count];
+    }
+
+    /** @return list<array{name: string, label: string, type: string, value: string}> a kept message's fields, as far as they can be read */
+    private static function fieldsOf(mixed $json): array
+    {
+        $fields = json_decode((string) $json, true);
+        $out = [];
+        foreach (is_array($fields) ? $fields : [] as $f) {
+            if (is_array($f) && is_string($f['name'] ?? null) && $f['name'] !== '') {
+                $out[] = ['name' => $f['name'], 'label' => (string) ($f['label'] ?? ''), 'type' => (string) ($f['type'] ?? ''), 'value' => (string) ($f['value'] ?? '')];
+            }
+        }
+        return $out;
+    }
+
+    // A field's value in the CSV: a check box's as the list says it, the rest as kept (the choices of
+    // a group of check boxes one to a line, as kept).
+    private static function csvValue(array $f): string
+    {
+        if ($f['type'] === 'checkbox') {
+            return $f['value'] === 'on' ? 'チェックあり' : 'チェックなし';
+        }
+        return $f['value'];
+    }
+
+    private static function csvLine(array $cells): string
+    {
+        return implode(',', array_map(self::csvCell(...), $cells)) . "\r\n";
+    }
+
+    /**
+     * One cell, quoted, its quotes doubled. What anyone typed in a form may start as a spreadsheet's
+     * formula does (=, +, -, @, a tab, a line end; the wide ＝＋－＠ too, which some spreadsheets may
+     * read so): such a cell starts with ' so that it is read as words, never run (forms.md §7.2).
+     */
+    public static function csvCell(string $value): string
+    {
+        if (preg_match('/^[=+\-@\t\r\n\x{FF1D}\x{FF0B}\x{FF0D}\x{FF20}]/u', $value) === 1) {
+            $value = "'" . $value;
+        }
+        return '"' . str_replace('"', '""', $value) . '"';
     }
 }

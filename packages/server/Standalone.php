@@ -89,7 +89,8 @@ final class Standalone
         ['POST', self::FORM_POST, 'open'],
         ['GET', '#^/api/inquiries(?:/\d{1,12}|/count)?$#D', 'publish'],
         ['POST', '#^/api/inquiries/\d{1,12}/(?:read|delete)$#D', 'publish'],
-        ['POST', '#^/api/inquiries/delete$#D', 'publish'],
+        // Many deleted at once, or all taken out as a CSV file (forms.md §7.2): as the list, for those who publish.
+        ['POST', '#^/api/inquiries/(?:delete|export)$#D', 'publish'],
         // Telling people by e-mail that a message came (mail.md §4): where someone's personal data
         // may be sent, so admins only. The list says to editors whether it is on, without the addresses.
         ['GET', '#^/api/inquiries/notify$#D', 'admin'],
@@ -643,6 +644,10 @@ final class Standalone
                 return self::json(404, $this->formsOffReply());
             }
             [$status, $reply] = $this->forms->manage($method, $target, self::input($body));
+            // The CSV of them all is sent as the file it is (forms.md §7.2).
+            if ($status === 200 && isset($reply['csv'])) {
+                return [200, ['Content-Type' => 'text/csv; charset=utf-8', 'Content-Disposition' => 'attachment; filename="' . $reply['filename'] . '"', 'X-WGE-Count' => (string) $reply['count']] + self::HEADERS, $reply['csv']];
+            }
             return self::json($status, $reply);
         }
         // The forms' rules (rules.md): what they name is checked against the forms published now.
