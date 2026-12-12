@@ -1334,7 +1334,8 @@ final class Api
             case 'ListTitle':
                 return $list === null ? null : $this->blog->listTitleBox($list['term'], $indent);
             case 'PostList':
-                return $list === null ? null : Blog::postsBox($list['posts'], $toBlog, $props, $indent);
+                // The list's page's posts, and under them the way to its other pages (blog.md §14).
+                return $list === null ? null : Blog::postsBox($list['posts'], $toBlog, $props, $indent) . (Blog::listPagerBox($list['page'] ?? 1, $list['pages'] ?? 1, $indent) ?? '');
             case 'RecentPosts':
                 $count = (int) ($props['count'] ?? '5');
                 $titles = ($props['view'] ?? 'titles') === 'titles';
@@ -4114,7 +4115,8 @@ final class Api
                 return 'editor';
             }
         }
-        $kept = ['media', '_wge', ...$this->reserved, ...($this->withBlog() ? ['blog'] : []), ...($this->site === null ? array_values(Taxonomy::FOLDERS) : [])];
+        // A blog alone's folders of its lists' pages: category/, tag/ and page/ (blog.md §14).
+        $kept = ['media', '_wge', ...$this->reserved, ...($this->withBlog() ? ['blog'] : []), ...($this->site === null ? [...array_values(Taxonomy::FOLDERS), Blog::PAGES] : [])];
         if (in_array($names[0], $kept, true) || in_array($file, ['index.html', 'style.css', 'sitemap.xml', 'feed.xml', Site::NOT_FOUND_PATH], true)) {
             return 'reserved';
         }
@@ -4922,7 +4924,9 @@ final class Api
     // The site's map for search engines (site.md §4.1): every page WGE has written, at the address
     // it is seen from WGE_SITE_URL, the first page first. The ledger is the list of what is published
     // where. Without a site URL there are no addresses to write, so nothing is; a sitemap.xml WGE did
-    // not write is left alone (writeOwned); with no page published, the one WGE wrote goes.
+    // not write is left alone (writeOwned); with no page published, the one WGE wrote goes. Each page
+    // and post says when it was published (lastmod: its live version's time, read from the database,
+    // so the map written again is the same); the blog's lists, which no one publishes, say nothing.
     private function writeSitemap(): void
     {
         // Not for search engines (editions.md §5): one written before goes, none is written.
@@ -4933,28 +4937,45 @@ final class Api
         if ($this->siteUrl === null || preg_match('#^https?://[^\s"<>]+$#D', $this->siteUrl) !== 1) {
             return;
         }
+        // When each page now on the site was published: its live version's time (ms).
+        $published = [];
+        foreach ($this->db->query('SELECT p.id, v.at FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published')->fetchAll(PDO::FETCH_NUM) as [$id, $at]) {
+            $published[(string) $id] = (int) $at;
+        }
         // Not the page for addresses not found (site.md §11).
-        $q = $this->db->prepare("SELECT path FROM site_files WHERE page != '' AND page != ? ORDER BY path");
+        $q = $this->db->prepare("SELECT path, page FROM site_files WHERE page != '' AND page != ? ORDER BY path");
         $q->execute([Site::NOT_FOUND]);
-        $paths = $q->fetchAll(PDO::FETCH_COLUMN);
-        $paths = array_values(array_filter(array_map('strval', $paths), static fn (string $p): bool => str_ends_with($p, '.html')));
+        $owners = [];
+        foreach ($q->fetchAll(PDO::FETCH_NUM) as [$path, $page]) {
+            if (str_ends_with((string) $path, '.html')) {
+                $owners[(string) $path] = (string) $page;
+            }
+        }
+        $paths = array_keys($owners);
         usort($paths, static fn (string $a, string $b): int => [$a !== 'index.html', $a] <=> [$b !== 'index.html', $b]);
+        $when = [];
+        foreach ($paths as $path) {
+            $when[$path] = $published[$owners[$path]] ?? null;
+        }
         if ($this->withBlog() && is_file($this->blogDir() . '/index.html')) {
-            $paths[] = 'blog/index.html';
+            $when['blog/index.html'] = null;
             foreach ($this->listPages(true, 'post') as $post) {
-                $paths[] = 'blog/' . $post['id'] . '/index.html';
+                $when['blog/' . $post['id'] . '/index.html'] = $published[$post['id']] ?? null;
             }
             // The pages of the categories, then the tags' (taxonomy.md §5.5): those written now.
-            array_push($paths, ...$this->termFiles('blog/'));
+            foreach ($this->termFiles('blog/') as $path) {
+                $when[$path] = null;
+            }
         }
-        if ($paths === []) {
+        if ($when === []) {
             $this->removeOwned(self::SITEMAP);
             return;
         }
         $xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n";
-        foreach ($paths as $path) {
-            $url = rtrim($this->siteUrl, '/') . '/' . Site::addressOf($path);
-            $xml .= '  <url><loc>' . htmlspecialchars($url, ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</loc></url>\n";
+        foreach ($when as $path => $at) {
+            $url = rtrim($this->siteUrl, '/') . '/' . Site::addressOf((string) $path);
+            $xml .= '  <url><loc>' . htmlspecialchars($url, ENT_XML1 | ENT_QUOTES, 'UTF-8') . '</loc>'
+                . ($at === null ? '' : '<lastmod>' . gmdate(DATE_W3C, intdiv($at, 1000)) . '</lastmod>') . "</url>\n";
         }
         $this->writeOwned(self::SITEMAP, '', $xml . "</urlset>\n");
     }
@@ -5340,17 +5361,20 @@ final class Api
             // In the list's layout (classic-theme-import.md §3.7): its ListTitle and PostList, written
             // here, in place of the blog's own heading and list. Without one, as before.
             $layout = $this->withBlog() ? $this->layoutOf(Site::layoutId('posts'), 1) : null;
+            // In pages where the blog keeps its categories and tags (blog.md §14): the first here, the
+            // others with them (writeTerms). An edition's and a past one's, all on one page, as before.
+            $pages = $this->taxonomy() !== null ? Blog::pageCount(count($posts)) : 1;
             if ($layout !== null) {
                 $doc = $this->expandIn($this->inLayout($layout, null), 1);
                 self::markCurrentIn('blog/index.html', 1, $doc);
-                $renderer = $this->blogIn($this->rendererAt(1), 1, './', ['list' => ['posts' => $posts, 'term' => null, 'current' => null]]);
+                $renderer = $this->blogIn($this->rendererAt(1), 1, './', ['list' => ['posts' => $pages > 1 ? Blog::pageOf($posts, 1) : $posts, 'term' => null, 'current' => null, 'page' => 1, 'pages' => $pages]]);
                 $files = [
                     'index.html' => $renderer->renderPage($doc, $this->blog->title(), 'ja', 'style.css', false, $this->blog->contentsHead($more), $header, $footer, $this->pageScripts($doc, 1, $header, $footer)),
                     'feed.xml' => $this->blog->feed($posts),
                 ];
             } else {
                 // The blog's boxes and links in the site's header and footer filled, as on its other pages.
-                $files = $this->blog->files($posts, $header, $footer, $more, $scripts, $categories, $this->withBlog() ? $this->blogIn($this->renderer, 1, './') : null);
+                $files = $this->blog->files($posts, $header, $footer, $more, $scripts, $categories, $this->withBlog() ? $this->blogIn($this->renderer, 1, './') : null, $pages > 1);
             }
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render the blog contents: ' . $e->getMessage());
@@ -5501,11 +5525,14 @@ final class Api
     /**
      * The files WGE wrote for the pages of categories and tags, from the ledger: those under $base
      * (the blog's folder, "blog/" in a site), the categories' then the tags', each by path; or, with
-     * $base null, those under either (a blog alone may have become a site's, or the other way).
+     * $base null, those under either (a blog alone may have become a site's, or the other way). Their
+     * first pages only, or with $paging the lists' pages after the first too (blog.md §14): the
+     * categories' and tags' (…/page/<n>/index.html) and the contents' (page/<n>/index.html, that form
+     * only: nothing else WGE wrote at a site's root page/ is taken for one).
      *
      * @return list<string>
      */
-    private function termFiles(?string $base): array
+    private function termFiles(?string $base, bool $paging = false): array
     {
         $out = [];
         $q = $this->db->prepare("SELECT path FROM site_files WHERE page = '' AND substr(path, 1, ?) = ? ORDER BY path");
@@ -5513,14 +5540,19 @@ final class Api
         // a site whose blog is in blog/, redirects.md §2): those are the redirects', never taken away here.
         $stubs = $this->redirects?->stubPaths() ?? [];
         foreach ($base === null ? ['', 'blog/'] : [$base] as $b) {
-            foreach (Taxonomy::FOLDERS as $folder) {
+            foreach ([...array_values(Taxonomy::FOLDERS), ...($paging ? [Blog::PAGES] : [])] as $folder) {
                 $prefix = $b . $folder . '/';
                 $q->execute([strlen($prefix), $prefix]);
                 foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $path) {
-                    if (isset($stubs[(string) $path])) {
+                    $path = (string) $path;
+                    if (isset($stubs[$path])) {
                         continue;
                     }
-                    $out[] = (string) $path;
+                    $rest = substr($path, strlen($b));
+                    if ($folder === Blog::PAGES ? preg_match('#^' . Blog::PAGES . '/[1-9][0-9]*/index\.html$#D', $rest) !== 1 : !$paging && preg_match('#/' . Blog::PAGES . '/[1-9][0-9]*/index\.html$#D', $rest) === 1) {
+                        continue;
+                    }
+                    $out[] = $path;
                 }
             }
         }
@@ -5532,7 +5564,9 @@ final class Api
      * the blog's category/ and tag/, as files of the ledger: never over a file WGE did not write
      * (site.md §4). Those WGE wrote before that no published post has now are taken away; a file that
      * is as it would be written is left as it is. In a site, the sitemap follows when the pages change.
-     * Where none were ever made, only the ledger is read.
+     * Where none were ever made, only the ledger is read. With them, the pages of the lists after their
+     * first (blog.md §14): the contents' in page/<n>/ of the blog's folder, each category's and tag's in
+     * page/<n>/ of its own, PER_PAGE posts each; those no longer needed are taken away as the others.
      *
      * @param list<array{id: string, title: string, date: string, description: string, image: string|null}> $posts the published posts, newest first, as the contents page lists them
      * @param array<int, array<string, true>> $of termPosts()
@@ -5543,70 +5577,102 @@ final class Api
         if ($this->taxonomy() === null) {
             return;
         }
-        $had = $this->termFiles(null);
+        $had = $this->termFiles(null, true);
         $now = $this->termsNow();
-        if ($had === [] && $of === []) {
+        if ($had === [] && $of === [] && count($posts) <= Blog::PER_PAGE) {
             return;
         }
         $base = $this->withBlog() ? 'blog/' : '';
-        // category/<slug>/ in the blog's folder, which is the site's blog/ in a site (site.md §9).
+        // category/<slug>/ and page/<n>/ in the blog's folder, which is the site's blog/ in a site (site.md
+        // §9); the pages of a category or tag after its first, two folders further down.
         $depth = $this->withBlog() ? 3 : 2;
-        $up = '../../';
         $wanted = [];
-        try {
-            $header = $this->partOf(Site::HEADER, $depth);
-            $footer = $this->partOf(Site::FOOTER, $depth);
+        // The site's header and footer for a page $d folders down, its icon, a menu's script and Google's.
+        $frames = [];
+        $frame = function (int $d) use (&$frames): array {
+            if (isset($frames[$d])) {
+                return $frames[$d];
+            }
+            $header = $this->partOf(Site::HEADER, $d);
+            $footer = $this->partOf(Site::FOOTER, $d);
             $more = [];
             $scripts = [];
             if ($this->withBlog()) {
                 // As the contents page: the site's menus mark the blog, with its icon and a menu's script.
-                self::markCurrentIn('blog/' . Taxonomy::FOLDERS['category'] . '/index.html', $depth, $header, $footer);
-                $icon = $this->site->iconAt($depth);
+                self::markCurrentIn('blog/' . Taxonomy::FOLDERS['category'] . '/index.html', $d, $header, $footer);
+                $icon = $this->site->iconAt($d);
                 $more = $icon === null ? [] : ['icon' => $icon];
-                $scripts = $this->pageScripts($this->format->parse(''), $depth, $header, $footer);
+                $scripts = $this->pageScripts($this->format->parse(''), $d, $header, $footer);
             }
+            return $frames[$d] = [$header, $footer, $more + $this->googleHead($d, false), $scripts];
+        };
+        try {
+            $frame($depth);
         } catch (SourceError | RenderError | PartError $e) {
             // The header or footer cannot be read (a bug: drafts are checked when saved): the pages stay as they are.
             error_log('wge: cannot render the pages of categories and tags: ' . $e->getMessage());
             $this->notWritten[] = 'blog/' . Taxonomy::FOLDERS['category'];
             return;
         }
-        $more += $this->googleHead($depth, false);
         $blogUrl = $this->blogUrl();
+        $blogUrl = $blogUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $blogUrl) === 1 ? rtrim($blogUrl, '/') . '/' : null;
         // In the list's layout, as the contents page (classic-theme-import.md §3.7).
         $layout = $this->withBlog() ? $this->layoutOf(Site::layoutId('posts'), $depth) : null;
-        foreach ([...$now['category'], ...$now['tag']] as $t) {
-            if (($of[$t['id']] ?? []) === []) {
-                continue;
-            }
-            $list = [];
-            foreach ($posts as $p) {
-                if (isset($of[$t['id']][$p['id']])) {
-                    // Its picture as the contents page has it, two folders up from here.
-                    $list[] = ['image' => $p['image'] === null || preg_match('#^https?://#', $p['image']) === 1 ? $p['image'] : $up . $p['image']] + $p;
-                }
-            }
-            $address = self::termAddress($t);
-            $head = ['description' => $t['description']];
-            if ($blogUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $blogUrl) === 1) {
-                $head += ['url' => rtrim($blogUrl, '/') . '/' . $address, 'type' => 'website', 'siteName' => $this->blog->title()];
-            }
+        // The posts with their pictures as seen from $up below the blog's folder (the contents page's are from it).
+        $seenFrom = static fn (array $list, string $up): array => array_map(static fn (array $p): array => ['image' => $p['image'] === null || preg_match('#^https?://#', $p['image']) === 1 ? $p['image'] : $up . $p['image']] + $p, $list);
+        // One page of a list: of $t, a category or tag, or with null the contents'; page $n of its $list,
+        // the posts' pictures as seen from there (seenFrom, made once for each depth of a list).
+        $page = function (?array $t, array $list, int $n) use ($base, $depth, $frame, $blogUrl, $layout, $categories, &$wanted): void {
+            $address = ($t === null ? '' : self::termAddress($t)) . Blog::pageAddress($n);
             $path = $base . $address . 'index.html';
+            // Two folders below the list's first page after it (page/<n>/); a category's first is as deep as the contents' others.
+            $d = $t !== null && $n > 1 ? $depth + 2 : $depth;
+            $up = $d === $depth ? '../../' : '../../../../';
+            $words = $t === null ? null : ($t['kind'] === 'tag' ? 'タグ' : 'カテゴリー');
             try {
-                if ($layout !== null) {
-                    $doc = $this->expandIn($this->inLayout($layout, null), $depth);
-                    self::markCurrentIn('blog/' . Taxonomy::FOLDERS['category'] . '/index.html', $depth, $doc);
-                    $renderer = $this->blogIn($this->rendererAt($depth), $depth, $up, ['list' => ['posts' => $list, 'term' => $t, 'current' => $t['kind'] === 'category' ? $t['id'] : null]]);
-                    $words = $t['kind'] === 'tag' ? 'タグ' : 'カテゴリー';
-                    $wanted[$path] = $renderer->renderPage($doc, $words . '：' . $t['name'] . ' – ' . $this->blog->title(), 'ja', $up . 'style.css', false, $this->robots($head + $more), $header, $footer, $this->pageScripts($doc, $depth, $header, $footer));
+                [$header, $footer, $more, $scripts] = $frame($d);
+                if ($t === null) {
+                    $head = $this->blog->contentsHead($more);
+                    if (isset($head['url'])) {
+                        $head['url'] .= $address;
+                    }
                 } else {
-                    $wanted[$path] = $this->blog->archive($t['kind'], $t['id'], $t['name'], $t['description'], $list, $up, $categories, $header, $footer, $this->robots($head + $more), $scripts, $this->withBlog() ? $this->blogIn($this->renderer, $depth, $up) : null);
+                    $head = ['description' => $t['description']] + ($blogUrl === null ? [] : ['url' => $blogUrl . $address, 'type' => 'website', 'siteName' => $this->blog->title()]) + $more;
+                }
+                if ($layout !== null) {
+                    $doc = $this->expandIn($this->inLayout($layout, null), $d);
+                    self::markCurrentIn('blog/' . Taxonomy::FOLDERS['category'] . '/index.html', $d, $doc);
+                    $renderer = $this->blogIn($this->rendererAt($d), $d, $up, ['list' => ['posts' => Blog::pageOf($list, $n), 'term' => $t, 'current' => $t !== null && $t['kind'] === 'category' ? $t['id'] : null, 'page' => $n, 'pages' => Blog::pageCount(count($list))]]);
+                    $title = $t === null ? Blog::pageTitle($this->blog->title(), $n) : Blog::pageTitle($words . '：' . $t['name'], $n) . ' – ' . $this->blog->title();
+                    $wanted[$path] = $renderer->renderPage($doc, $title, 'ja', $up . 'style.css', false, $this->robots($head), $header, $footer, $this->pageScripts($doc, $d, $header, $footer));
+                } elseif ($t === null) {
+                    $wanted[$path] = $this->blog->contentsPage($n, $list, $up, $categories, $header, $footer, $this->robots($head), $scripts, $this->withBlog() ? $this->blogIn($this->renderer, $d, $up) : null);
+                } else {
+                    $wanted[$path] = $this->blog->archive($t['kind'], $t['id'], $t['name'], $t['description'], $list, $up, $categories, $header, $footer, $this->robots($head), $scripts, $this->withBlog() ? $this->blogIn($this->renderer, $d, $up) : null, $n);
                 }
             } catch (SourceError | RenderError | PartError | TemplateError $e) {
                 // One that cannot be written (a bug) keeps the page it had; the others are written.
                 error_log('wge: cannot render ' . $path . ': ' . $e->getMessage());
                 $this->notWritten[] = $path;
                 $wanted[$path] = null;
+            }
+        };
+        // The contents' pages after its first, which writeBlog writes: two folders down (page/<n>/).
+        $pages = Blog::pageCount(count($posts));
+        $seen = $pages > 1 ? $seenFrom($posts, '../../') : [];
+        for ($n = 2; $n <= $pages; $n++) {
+            $page(null, $seen, $n);
+        }
+        foreach ([...$now['category'], ...$now['tag']] as $t) {
+            if (($of[$t['id']] ?? []) === []) {
+                continue;
+            }
+            $list = array_values(array_filter($posts, static fn (array $p): bool => isset($of[$t['id']][$p['id']])));
+            $pages = Blog::pageCount(count($list));
+            // Its first page two folders down (category/<slug>/), its others four (…/page/<n>/).
+            $seen = [1 => $seenFrom($list, '../../'), 2 => $pages > 1 ? $seenFrom($list, '../../../../') : []];
+            for ($n = 1; $n <= $pages; $n++) {
+                $page($t, $seen[min($n, 2)], $n);
             }
         }
         // As writeOwned and removeOwned, but the ledger in one write for all (a blog may have hundreds
@@ -5650,7 +5716,7 @@ final class Api
                 }
             });
         }
-        if ($this->withBlog() && $this->termFiles(null) !== $had) {
+        if ($this->withBlog() && $this->termFiles(null, true) !== $had) {
             $this->writeSitemap();
         }
     }
