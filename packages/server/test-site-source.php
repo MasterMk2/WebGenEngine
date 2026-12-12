@@ -24,6 +24,8 @@ require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Forms.php';
 require __DIR__ . '/Mail.php';
+// Its data in SQLite, or in MySQL where WGE_TEST_MYSQL names a server (CI's mysql jobs).
+require __DIR__ . '/test-db-open.php';
 require __DIR__ . '/FormNotices.php';
 require __DIR__ . '/FormRules.php';
 require __DIR__ . '/Schedules.php';
@@ -183,7 +185,7 @@ function makeSite(string $dir, array $screen, ?array $types, string $siteUrl = '
         file_put_contents($dir . '/types.json', json_encode($types, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
         copy($packages . '/source/theme.default.json', $dir . '/theme.json');
     }
-    $db = PageStore::openDatabase('sqlite:' . $dir . '/wge.sqlite');
+    $db = TestDb::open('sqlite:' . $dir . '/wge.sqlite');
     $accounts = new Accounts($db, $now, hashOptions: ['cost' => 4]);
     foreach (['admin', 'editor', 'writer'] as $role) {
         $accounts->addUser($role, $role, $pw[$role]);

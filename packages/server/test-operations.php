@@ -593,11 +593,8 @@ check(in_array('session_info', Backups::NOT_COPIED, true), 'the sessions\' own i
 check(in_array('form_messages', Backups::NOT_COPIED, true), 'the messages from the site\'s forms are not copied: personal data deleted on purpose stays deleted (forms.md §6)');
 check(in_array('schedules', Backups::RESTORED, true) && in_array('site_files', Backups::KEPT, true), 'schedules go back with their pages; the ledger follows the files on the disk');
 
-// From here on, backups taken and put back: copies of SQLite's file. MySQL's form is still to come
-// (mysql.md §6, 6): on MySQL the rest is skipped, to the end.
-if (!TestDb::sqliteOnly('parts 8 on: backups taken and put back (copies of SQLite\'s file; mysql.md §6, 6)')) {
-    goto theEnd;
-}
+// From here on, backups taken and put back: copies of SQLite's file, or on MySQL each table's rows
+// (mysql.md §4.2); where a check reads the backup itself, it reads the form there is.
 
 // ------------------------------------------------- part 8: what a backup holds
 
@@ -655,10 +652,17 @@ $call($hapi, 'POST', '/api/pages/top/publish', ['revision' => 0]);
 check($status === 200 && $reply['backup']['complete'] === true && str_ends_with($reply['backup']['id'], '-manual'), 'POST /api/backups takes one now: ' . json_encode($reply));
 $hid = $reply['backup']['id'];
 $folder = $hdata . '/backups/' . $hid;
-$copy = new PDO('sqlite:' . $folder . '/wge.sqlite');
-$copied = tablesOf($copy);
+// SQLite's: a copy of its file. MySQL's: each table's rows (tables/<table>.jsonl), as its manifest lists them.
+$rowsManifest = json_decode((string) @file_get_contents($folder . '/manifest.json'), true) ?? [];
+$copy = TestDb::onMysql() ? null : new PDO('sqlite:' . $folder . '/wge.sqlite');
+$copied = $copy === null ? array_map('strval', array_keys($rowsManifest['tables'] ?? [])) : tablesOf($copy);
 check(in_array('users', $copied, true) && in_array('pages', $copied, true) && in_array('site_files', $copied, true) && !in_array('sessions', $copied, true) && !in_array('login_attempts', $copied, true), 'the copy has the tables but sessions and the failed sign-ins: ' . json_encode($copied));
-check($copy->query('PRAGMA quick_check')->fetchColumn() === 'ok' && (int) $copy->query('SELECT COUNT(*) FROM users')->fetchColumn() === 1 && (int) $copy->query("SELECT COUNT(*) FROM pages WHERE published IS NOT NULL")->fetchColumn() === 1, 'and reads back whole, with the rows');
+if ($copy === null) {
+    $published = array_filter(array_map(static fn (string $line): mixed => json_decode($line, true), file($folder . '/tables/pages.jsonl', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []), static fn (mixed $row): bool => is_array($row) && $row['published'] !== null);
+    check(($rowsManifest['format'] ?? null) === 'jsonl' && Backups::checkTables($folder . '/tables', $rowsManifest, true) === [] && ($rowsManifest['tables']['users'] ?? null) === 1 && count($published) === 1, 'and reads back whole, with the rows (on MySQL, the tables\' rows)');
+} else {
+    check($copy->query('PRAGMA quick_check')->fetchColumn() === 'ok' && (int) $copy->query('SELECT COUNT(*) FROM users')->fetchColumn() === 1 && (int) $copy->query("SELECT COUNT(*) FROM pages WHERE published IS NOT NULL")->fetchColumn() === 1, 'and reads back whole, with the rows');
+}
 $copy = null;
 check(is_file($folder . '/data/theme.json') && is_file($folder . '/data/plugins/demo/plugin.json') && !file_exists($folder . '/data/plugins/demo/.secret') && !file_exists($folder . '/data/first-admin.txt') && !file_exists($folder . '/data/audit.jsonl'), 'the operator\'s files are copied; the passphrase, the audit log and hidden files are not');
 $manifest = json_decode((string) file_get_contents($folder . '/manifest.json'), true);
@@ -711,7 +715,14 @@ $writer = $tmp . '/writer.php';
 file_put_contents($writer, <<<'PHP'
 <?php
 require $argv[1] . '/PageStore.php';
-$db = WebGenEngine\Server\PageStore::openDatabase('sqlite:' . $argv[2]);
+// On MySQL, the same database as the test's (TestDb::entryArgs's constant names its prefix).
+if (defined('WGE_TEST_DATABASE')) {
+    require $argv[1] . '/MysqlDb.php';
+    require $argv[1] . '/Schema.php';
+    $db = WebGenEngine\Server\PageStore::makeTables(new WebGenEngine\Server\MysqlDb(WGE_TEST_DATABASE));
+} else {
+    $db = WebGenEngine\Server\PageStore::openDatabase('sqlite:' . $argv[2]);
+}
 $db->exec('PRAGMA busy_timeout = 10000');
 $end = microtime(true) + (float) $argv[3];
 $n = 0;
@@ -733,18 +744,41 @@ PHP);
 // is then told to stop (7 s at most); slow disks make few writes in that time, so the copies stop at
 // five or after five seconds.
 $stop = $tmp . '/writer.stop';
-$proc = proc_open([PHP_BINARY, $writer, __DIR__, $hdata . '/wge.sqlite', '7', $stop], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+$proc = proc_open([PHP_BINARY, ...TestDb::entryArgs($hdata), $writer, __DIR__, $hdata . '/wge.sqlite', '7', $stop], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
 usleep(300_000);
+// What in a backup's pages and versions disagrees: SQLite's copy asked, or on MySQL its tables' rows read.
+$tornRows = static function (string $folder): int {
+    $read = static fn (string $table): array => array_map(static fn (string $line): array => (array) json_decode($line, true), @file($folder . '/tables/' . $table . '.jsonl', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []);
+    $pages = $read('pages');
+    $versions = $read('versions');
+    $have = [];
+    foreach ($versions as $v) {
+        $have[$v['page'] . "\0" . $v['id']] = true;
+    }
+    $next = array_column($pages, 'next_id', 'id');
+    $n = 0;
+    foreach ($pages as $p) {
+        $n += $p['published'] !== null && !isset($have[$p['id'] . "\0" . $p['published']]) ? 1 : 0;
+    }
+    foreach ($versions as $v) {
+        $n += isset($next[$v['page']]) && $v['id'] >= $next[$v['page']] ? 1 : 0;
+    }
+    return $n;
+};
 $copies = 0;
 $torn = 0;
 $end = microtime(true) + 5;
 while (microtime(true) < $end && $copies < 5) {
     $clock += 1000;
     $t = $takeNow($hb);
-    $c = new PDO('sqlite:' . $hdata . '/backups/' . $t['id'] . '/wge.sqlite');
-    $torn += (int) $c->query('SELECT COUNT(*) FROM pages p WHERE p.published IS NOT NULL AND NOT EXISTS (SELECT 1 FROM versions v WHERE v.page = p.id AND v.id = p.published)')->fetchColumn();
-    $torn += (int) $c->query('SELECT COUNT(*) FROM versions v JOIN pages p ON p.id = v.page WHERE v.id >= p.next_id')->fetchColumn();
-    $c = null;
+    if (TestDb::onMysql()) {
+        $torn += $tornRows($hdata . '/backups/' . $t['id']);
+    } else {
+        $c = new PDO('sqlite:' . $hdata . '/backups/' . $t['id'] . '/wge.sqlite');
+        $torn += (int) $c->query('SELECT COUNT(*) FROM pages p WHERE p.published IS NOT NULL AND NOT EXISTS (SELECT 1 FROM versions v WHERE v.page = p.id AND v.id = p.published)')->fetchColumn();
+        $torn += (int) $c->query('SELECT COUNT(*) FROM versions v JOIN pages p ON p.id = v.page WHERE v.id >= p.next_id')->fetchColumn();
+        $c = null;
+    }
     $copies++;
 }
 touch($stop);
@@ -873,7 +907,8 @@ check($status === 200 && ($reply['unwritten'] ?? null) === [['id' => 'x', 'path'
 // A backup that does not read back: nothing changes.
 $tree = treeOf($osite);
 $pagesBefore = $odb->query('SELECT id, published, draft_revision FROM pages ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
-file_put_contents($odata . '/backups/' . $xid . '/wge.sqlite', str_repeat('not a database ', 100));
+// (SQLite's copy, or on MySQL a table's rows: not what its manifest says.)
+file_put_contents($odata . '/backups/' . $xid . (TestDb::onMysql() ? '/tables/pages.jsonl' : '/wge.sqlite'), str_repeat('not a database ', 100));
 [$status, $reply] = $call($oapi, 'POST', "/api/backups/{$xid}/restore", []);
 check($status === 500 && $reply['reason'] === 'restore-failed' && treeOf($osite) === $tree && $odb->query('SELECT id, published, draft_revision FROM pages ORDER BY id')->fetchAll(PDO::FETCH_ASSOC) === $pagesBefore, 'a backup that does not read back changes nothing: ' . json_encode($reply));
 
@@ -882,11 +917,21 @@ check($status === 500 && $reply['reason'] === 'restore-failed' && treeOf($osite)
 $call($aapi, 'POST', '/api/pages/top/load', ['initialSource' => $page('古い版')]);
 $call($aapi, 'POST', '/api/pages/top/publish', ['revision' => 0]);
 $aid = $takeNow($ab)['id'];
-$old = new PDO('sqlite:' . $adata . '/backups/' . $aid . '/wge.sqlite');
-$old->exec('CREATE TABLE page_meta_old (id TEXT PRIMARY KEY, title TEXT NOT NULL, date TEXT NOT NULL)');
-$old->exec('DROP TABLE page_meta');
-$old->exec('ALTER TABLE page_meta_old RENAME TO page_meta');
-$old = null;
+if (TestDb::onMysql()) {
+    // MySQL's: page_meta's rows without the newer columns (only id, title, date), the manifest's hash with them.
+    $oldFolder = $adata . '/backups/' . $aid;
+    $oldRows = array_map(static fn (string $line): string => json_encode(array_intersect_key((array) json_decode($line, true), ['id' => 1, 'title' => 1, 'date' => 1]), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), file($oldFolder . '/tables/page_meta.jsonl', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []);
+    file_put_contents($oldFolder . '/tables/page_meta.jsonl', $oldRows === [] ? '' : implode("\n", $oldRows) . "\n");
+    $oldManifest = json_decode((string) file_get_contents($oldFolder . '/manifest.json'), true);
+    $oldManifest['sha256']['page_meta'] = hash_file('sha256', $oldFolder . '/tables/page_meta.jsonl');
+    file_put_contents($oldFolder . '/manifest.json', json_encode($oldManifest, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n");
+} else {
+    $old = new PDO('sqlite:' . $adata . '/backups/' . $aid . '/wge.sqlite');
+    $old->exec('CREATE TABLE page_meta_old (id TEXT PRIMARY KEY, title TEXT NOT NULL, date TEXT NOT NULL)');
+    $old->exec('DROP TABLE page_meta');
+    $old->exec('ALTER TABLE page_meta_old RENAME TO page_meta');
+    $old = null;
+}
 $call($aapi, 'POST', '/api/pages/top/load', ['initialSource' => '']);
 $call($aapi, 'POST', '/api/pages/top/draft', ['source' => $page('新しい版'), 'baseRevision' => 0]);
 $call($aapi, 'POST', '/api/pages/top/publish', ['revision' => 1]);
@@ -1289,7 +1334,6 @@ if ($rwHas) {
     $rwApi = $rwApi2 = $rwApi3 = $rwPApi = $rwDb = null;
 }
 
-theEnd:
 $db = null;
 $api = null;
 $cron = null;

@@ -1543,8 +1543,8 @@ file_put_contents($ssDir . '/site.json', json_encode($kept + ['laterKey' => 'x']
 check($status === 200 && json_decode((string) file_get_contents($ssDir . '/site.json'), true) == ['name' => '合成の喫茶', 'blogTitle' => 'ニュース', 'laterKey' => 'x'], 'a key this version does not know is kept; an icon taken away goes');
 
 // The backups take site.json with theme.json and types.json; a restore does not put them back (site-settings.md §6).
-// (A backup is a copy of SQLite's file; MySQL's form is still to come, mysql.md §6, 6.)
-if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+// (A backup is a copy of SQLite's file, or on MySQL its tables' rows: mysql.md §4.2.)
+{
     [$status, , $body] = $ss('POST', '/api/backups', []);
     $backupId = $body['backup']['id'] ?? '';
     check($status === 200 && is_file($ssDir . '/backups/' . $backupId . '/data/site.json') && is_file($ssDir . '/backups/' . $backupId . '/data/theme.json') && is_file($ssDir . '/backups/' . $backupId . '/data/types.json'), 'a backup has site.json, theme.json and types.json: ' . $backupId);
