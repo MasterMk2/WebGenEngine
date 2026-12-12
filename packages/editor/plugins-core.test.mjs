@@ -181,6 +181,9 @@ test('the review of #216 (中-1): an update of a plugin with rules turned off sa
   ]);
   // What the plugin wrote (a label) is a value of its own.
   assert.deepEqual(said[2].filter((s) => s.value).map((s) => s.text), ['申し込みの通知」は有効です（']);
+  // One the plugin had off in the version before, on in this one (the second review of #216, 低-1): said as such.
+  const woken = checkLines({ plugin: { rules: [] }, update: true, after: 'on', ruleOffs: { kept: [], gone: [], new: [{ id: 'later', label: 'あとで使う通知', wasOff: true }] } });
+  assert.deepEqual(woken.filter(Array.isArray).map(segmentsText), ['プラグインが無効にしていたルール「あとで使う通知」は、この版で有効になりますが、このプラグインに無効にしたルールがあるため、無効のまま入ります。使うときは、「フォームのルール」の画面で有効にしてください。']);
   // None said: nothing.
   assert.equal(checkLines({ plugin: { rules: [] }, update: true, after: 'on' }).filter(Array.isArray).length, 0);
   // Kept on with the same rights: the line on running never says that rules said off run.

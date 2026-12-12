@@ -158,7 +158,7 @@ export function rulesLines(plugin) {
 /**
  * What an update does to the rules an admin turned off (the check's `ruleOffs`, A9; the review of #216,
  * 中-1), a line each, the rule's label apart: those that stay off, those this version has not, and the new
- * ones, which come in off where any of its rules is turned off.
+ * ones (and those the plugin had off, now on), which come in off where any of its rules is turned off.
  */
 export function ruleOffsLines(ruleOffs) {
   const list = (key) => (Array.isArray(ruleOffs?.[key]) ? ruleOffs[key] : []);
@@ -166,7 +166,10 @@ export function ruleOffsLines(ruleOffs) {
   return [
     ...list('kept').map((r) => named('ルール「', r, '」は、無効にしてあるため、更新しても無効のままです。')),
     ...list('gone').map((r) => named('無効にしてあるルール「', r, '」は、この版に無いため無くなります。')),
-    ...list('new').map((r) => named('新しいルール「', r, '」は、このプラグインに無効にしたルールがあるため、無効のまま入ります。使うときは、「フォームのルール」の画面で有効にしてください。')),
+    // A rule the plugin had off in the version before, on in this one (wasOff; the second review of #216, 低-1).
+    ...list('new').map((r) => (r?.wasOff === true
+      ? named('プラグインが無効にしていたルール「', r, '」は、この版で有効になりますが、このプラグインに無効にしたルールがあるため、無効のまま入ります。使うときは、「フォームのルール」の画面で有効にしてください。')
+      : named('新しいルール「', r, '」は、このプラグインに無効にしたルールがあるため、無効のまま入ります。使うときは、「フォームのルール」の画面で有効にしてください。'))),
   ];
 }
 

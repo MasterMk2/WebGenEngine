@@ -616,13 +616,16 @@ final class PluginFiles
      * to be said. They are kept by the rule's id: "kept", those of this version still off (the same id);
      * "gone", those of the version now that this one has not. Where any of its rules is turned off (one
      * of a version before too: a rule dropped, then brought back under another id, is caught so), "new",
-     * the rules this version adds, come in off until an admin turns them on (install()). Each a rule's
-     * id and label. Unreadable (a table of that name not as made here): none, as nothing can be turned
-     * off then, and no plugin's rule runs (FormRules).
+     * the rules that run in this version and did not in the one now, come in off until an admin turns
+     * them on (install()): those it adds, and those the plugin had off ("wasOff": no switch on the rules'
+     * screen, so no admin could turn them off beforehand; the second review of #216, 低-1). One the
+     * plugin has off in this version is left as it is: the update that turns it on is judged then. Each
+     * a rule's id and label. Unreadable (a table of that name not as made here): none, as nothing can be
+     * turned off then, and no plugin's rule runs (FormRules).
      *
      * @param array<string, mixed>|null $old the manifest of the version now (null: unreadable)
      * @param array<string, mixed> $new
-     * @return array{kept: list<array{id: string, label: string}>, gone: list<array{id: string, label: string}>, new: list<array{id: string, label: string}>}|null
+     * @return array{kept: list<array{id: string, label: string}>, gone: list<array{id: string, label: string}>, new: list<array{id: string, label: string, wasOff?: true}>}|null
      */
     private function ruleOffsOf(string $id, ?array $old, array $new): ?array
     {
@@ -643,11 +646,12 @@ final class PluginFiles
         $out = ['kept' => [], 'gone' => [], 'new' => []];
         $now = [];
         foreach ($new['rules'] ?? [] as $r) {
-            $now[(string) $r['id']] = true;
-            if (isset($marks[$r['id']])) {
+            $rule = (string) $r['id'];
+            $now[$rule] = true;
+            if (isset($marks[$rule])) {
                 $out['kept'][] = $shown($r);
-            } elseif (!isset($was[(string) $r['id']])) {
-                $out['new'][] = $shown($r);
+            } elseif (($r['enabled'] ?? true) !== false && (!isset($was[$rule]) || ($was[$rule]['enabled'] ?? true) === false)) {
+                $out['new'][] = $shown($r) + (isset($was[$rule]) ? ['wasOff' => true] : []);
             }
         }
         foreach ($was as $rule => $r) {

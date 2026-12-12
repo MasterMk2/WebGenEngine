@@ -2019,6 +2019,39 @@ $pso = $psSite('plugin-rules-operator');
 $psoStates = array_column($pso->rules->manage('GET', '/api/rules', '', $pso->forms->publishedForms())[1]['pluginRules'] ?? [], 'enabled', 'id');
 check($status === 200 && $psoStates === ['notes:tell-2' => true, 'notes:keep' => true], 'the operator\'s folder renaming a rule turned off: the new id comes in on (out of the check\'s way): ' . json_encode($psoStates));
 $pso = null;
+// The second review of #216 (低-1, PoC 8): a rule the plugin had off (no switch on the screen, so an admin
+// cannot turn it off beforehand), turned on by an update that drops the one the admin turned off, came in
+// on. A rule that did not run in the version before and runs in this one comes in off as a new one does;
+// one the plugin has off in both is left as it is.
+$psw = $psSite('plugin-rules-woken');
+$psLater = ['id' => 'later', 'label' => 'あとで使う通知', 'enabled' => false, 'on' => ['form' => 'apply'], 'do' => [['action' => 'notify', 'subject' => '眠っていた通知']]];
+$pswFiles = static fn (): \WebGenEngine\Server\PluginFiles => new \WebGenEngine\Server\PluginFiles($psw->api, $psw->plugins, $format, $psw->dir . '/site', 'Asia/Tokyo', static fn (): int => 1_765_500_000, 4_000_000, forms: $psw->forms->publishedForms(...));
+$pswCheck = static fn (string $zip): array => $pswFiles()->handle('POST', 'check', null, json_encode(['zip' => $zip]), []);
+$pswAdd = static function (string $zip) use ($psw, $pswFiles, $pswCheck): int {
+    [$status, $checked] = $pswCheck($zip);
+    if ($status === 200) {
+        [$status] = $pswFiles()->handle('POST', 'import', null, json_encode(['zip' => $zip, 'plan' => $checked['plan']]), []);
+    }
+    ($psw->open)();
+    return $status;
+};
+$pswRead = static fn (): array => $psw->rules->manage('GET', '/api/rules', '', $psw->forms->publishedForms())[1];
+$pswStates = static fn (): array => array_column($pswRead()['pluginRules'] ?? [], 'enabled', 'id');
+check($pswAdd($psrZip('notes', [$psTell, $psKeep, $psLater], '1')) === 200 && ($psw->enable)('notes', ['rule-mail', 'rule-entries']) === 200
+    && (array_column($pswRead()['pluginRules'] ?? [], 'pluginEnabled', 'id')['notes:later'] ?? null) === false, 'a plugin with a rule it has off (no switch on the screen), on');
+[$status] = $psw->rules->manage('POST', '/api/rules/plugin', json_encode(['plugin' => 'notes', 'rule' => 'tell', 'enabled' => false, 'expectedHash' => $pswRead()['pluginHash'] ?? '']), $psw->forms->publishedForms());
+check($status === 200, 'an admin turns its notice off');
+$pswV2 = $psrZip('notes', [$psKeep, ['enabled' => true] + $psLater, $psIdle], '2');
+[, $checked] = $pswCheck($pswV2);
+check(($checked['ruleOffs'] ?? null) === ['kept' => [], 'gone' => [['id' => 'tell', 'label' => '申し込みの通知']], 'new' => [['id' => 'later', 'label' => 'あとで使う通知', 'wasOff' => true]]]
+    && array_column($checked['plugin']['rules'] ?? [], 'off', 'id') === ['later' => true], 'the check of a version dropping it and turning the plugin\'s own off on: that one comes in off, said as off before by the plugin (one the plugin has off still is not): ' . json_encode($checked['ruleOffs'] ?? $checked, JSON_UNESCAPED_UNICODE));
+check($pswAdd($pswV2) === 200 && $pswStates() === ['notes:keep' => true, 'notes:later' => false, 'notes:idle' => false] && !isset($psw->plugins->ruleOffs()['notes']['idle']), 'added: it is off until an admin turns it on: ' . json_encode([$pswStates(), $psw->plugins->ruleOffs()]));
+$clock += 600_001;
+$before = count($outbox);
+($psw->send)($applicant);
+check(count($outbox) === $before + 1 && $decodeWords(($outbox[$before] ?? $none)['subject']) === '【合成の祭】お問い合わせが届きました' && $psRan($psw) === ['notes:keep entry ok'],
+    'a message: the rule the plugin had off sends nothing (the built-in notice goes): ' . json_encode($psRan($psw)));
+$psw = null;
 
 // A new version asking for other rights waits for an admin: none of its rules run meanwhile.
 ($ps->put)('plugins', 'notes', ['permissions' => ['rule-mail'], 'rules' => [$psTell]] + $psNotes);
