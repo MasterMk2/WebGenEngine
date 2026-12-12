@@ -196,6 +196,10 @@ function producibleClasses(array $schema, bool $withForms = false, bool $withLay
         if (isset($comp['render']['caption'])) {
             array_push($list, $comp['render']['caption']['class'], $comp['render']['caption']['captionClass']);
         }
+        // A stacked table's cells' column headings (rendering.md §7.22).
+        if (isset($comp['render']['cellLabels'])) {
+            $list[] = $comp['render']['cellLabels']['class'];
+        }
         if (isset($comp['render']['summary'])) {
             $list[] = $comp['render']['summary']['class'];
         }
@@ -277,7 +281,7 @@ function runRenderCase(SourceFormat $fmt, array $schema, array $defaultTheme, st
                 // The site's header and footer are given as sources (site.md §5).
                 $header = isset($p['header']) ? $fmt->parse($p['header']) : null;
                 $footer = isset($p['footer']) ? $fmt->parse($p['footer']) : null;
-                $page = $renderer->renderPage($doc, $p['title'], $p['lang'] ?? 'ja', $p['stylesheetHref'] ?? 'style.css', $trustRaw, $p['head'] ?? [], $header, $footer, $p['scripts'] ?? []);
+                $page = $renderer->renderPage($doc, $p['title'], $p['lang'] ?? 'ja', $p['stylesheetHref'] ?? 'style.css', $trustRaw, $p['head'] ?? [], $header, $footer, $p['scripts'] ?? [], $p['headerLang'] ?? null, $p['footerLang'] ?? null);
                 if (isset($c['pageHtml'])) {
                     $check($page === $c['pageHtml'], 'page', $page, $c['pageHtml']);
                 }

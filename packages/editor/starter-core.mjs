@@ -207,7 +207,8 @@ export function footerSource(ctx) {
 export function untouchedSources(siteName) {
   return {
     top: [postTemplate(siteName || 'トップページ'), postTemplate('トップページ')],
-    [HEADER]: [partTemplate(HEADER, siteName)],
+    // A header made before the first one began with a skip link (rendering.md §7.22) is as untouched.
+    [HEADER]: [partTemplate(HEADER, siteName), partTemplate(HEADER, siteName, '/', { skip: false })],
     [FOOTER]: [partTemplate(FOOTER, siteName)],
   };
 }
