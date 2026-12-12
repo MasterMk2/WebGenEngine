@@ -53,6 +53,8 @@ final class SiteSource
         'login_attempts' => 'left',
         'second_factors' => 'left',
         'recovery_codes' => 'left',
+        // Each person's language for the admin screens (admin-english.md §4.1).
+        'account_prefs' => 'left',
         'operator_files' => 'left',
         // What admins approved (the plugins' rules they turned off too), what the server did.
         'plugin_state' => 'left',

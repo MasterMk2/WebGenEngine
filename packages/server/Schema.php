@@ -44,6 +44,9 @@ final class Schema
         'session_info' => [
             "CREATE TABLE IF NOT EXISTS session_info ( token_hash TEXT PRIMARY KEY, agent TEXT NOT NULL DEFAULT '', second INTEGER NOT NULL DEFAULT 0, confirmed_at INTEGER )",
         ],
+        'account_prefs' => [
+            "CREATE TABLE IF NOT EXISTS account_prefs ( name TEXT PRIMARY KEY REFERENCES users(name) ON DELETE CASCADE, lang TEXT NOT NULL DEFAULT 'auto', last_lang TEXT )",
+        ],
         'operator_files' => [
             'CREATE TABLE IF NOT EXISTS operator_files ( name TEXT PRIMARY KEY, stamp TEXT NOT NULL, at INTEGER NOT NULL )',
         ],

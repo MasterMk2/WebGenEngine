@@ -831,8 +831,9 @@ check($status === 403 && $body['reason'] === 'reauth' && count($accounts->users(
 check($status === 409 && $body['reason'] === 'wrong-password', 'confirming who one is needs one\'s password');
 // The window shows the server's sentence as it is: it ends as the screen's own do (third review, L4).
 check(($body['message'] ?? null) === '現在のパスワードが違います。', 'a wrong password in the window is said in a sentence that ends: ' . json_encode($body['message'] ?? null, JSON_UNESCAPED_UNICODE));
-$unended = array_filter((new ReflectionClassConstant(Standalone::class, 'MESSAGES'))->getValue(), static fn (string $m): bool => !str_ends_with($m, '。'));
-check($unended === [], 'every refusal the server words ends with 「。」: ' . json_encode(array_keys($unended)));
+// Its words are in the tables (admin-english.md): each ends its sentence in Japanese and in English.
+$unended = array_filter((new ReflectionClassConstant(Standalone::class, 'MESSAGES'))->getValue(), static fn (string $key): bool => !str_ends_with((new \WebGenEngine\Server\Words('ja'))->t($key), '。') || !str_ends_with((new \WebGenEngine\Server\Words('en'))->t($key), '.'));
+check($unended === [], 'every refusal the server words ends with 「。」 (and "." in English): ' . json_encode(array_keys($unended)));
 [$status, , $body] = $req('POST', '/api/account/reauth', ['password' => $pw['admin']], 'admin');
 check($status === 200 && $body['until'] === $clock + Accounts::REAUTH_MS, 'with it, the weighty changes are open for 10 minutes');
 [$status, , $body] = $req('POST', '/api/users', ['name' => 'Hanako', 'role' => 'writer', 'password' => 'hanako-password'], 'admin');
@@ -2935,6 +2936,118 @@ check($status === 200 && (array_column($body['types'] ?? [], null, 'id')['owned'
 $adDb = null;
 removeTree($adDir);
 
+// ------------------------------------------------- part 19: the admin screens' language (admin-english.md §4)
+
+$lgDb = TestDb::open('sqlite::memory:');
+$lgAccounts = new Accounts($lgDb, $now, nameLimit: 50, allLimit: 500, hashOptions: $cheap);
+$lgSite = $site . '-lang';
+mkdir($lgSite, 0775, true);
+$lgApi = new Api($lgDb, $lgSite, $format, $renderer, $now, hosts: [$host]);
+$lgSa = new Standalone($lgAccounts, $lgApi, $lgDb, $packages, $lgSite, ['http://127.0.0.1:8770'], null, $now);
+$lgAccounts->addUser('boss', 'admin', 'boss-password-12');
+$lgAccounts->addUser('pen', 'writer', 'pen-password-123');
+$lgPost = $json + ['origin' => 'http://127.0.0.1:8770', 'sec-fetch-site' => 'same-origin'];
+$lgSessions = [];
+// One request as [status, headers, body]: $lang the headers that say a language ("cookie" one beside the session's).
+$lg = static function (string $method, string $target, ?array $body, ?string $as, array $lang = []) use ($lgSa, $host, $lgPost, &$lgSessions): array {
+    $cookies = array_filter([$lang['cookie'] ?? null, $as === null ? null : 'wge-session=' . ($lgSessions[$as] ?? '')]);
+    unset($lang['cookie']);
+    $h = $lang + ['host' => $host] + ($cookies === [] ? [] : ['cookie' => implode('; ', $cookies)]) + ($method === 'POST' ? $lgPost : []);
+    [$status, $headers, $out] = $lgSa->handle($method, $target, $body === null ? '' : json_encode($body, JSON_THROW_ON_ERROR), $h);
+    if ($as !== null && preg_match('/^wge-session=([^;]+)/', (array) ($headers['Set-Cookie'] ?? []) === [] ? '' : ((array) $headers['Set-Cookie'])[0], $m) === 1) {
+        $lgSessions[$as] = $m[1];
+    }
+    return [$status, $headers, json_decode($out, true)];
+};
+foreach (['boss' => 'boss-password-12', 'pen' => 'pen-password-123'] as $name => $password) {
+    $lg('POST', '/api/login', ['name' => $name, 'password' => $password], $name);
+}
+check(isset($lgSessions['boss'], $lgSessions['pen']), 'two people signed in to try the languages with');
+
+// The language picks the words only: whatever a request says it in, or says that is no language,
+// the same status, the same answer but its words, the same headers; never a file named by it.
+$variants = [
+    'none' => [[], 'ja'], 'ja' => [['x-wge-lang' => 'ja'], 'ja'], 'en' => [['x-wge-lang' => 'en'], 'en'],
+    'en cookie' => [['cookie' => 'wge_lang=en'], 'en'], 'en browser' => [['accept-language' => 'en-US,en;q=0.9'], 'en'],
+    'header over cookie' => [['x-wge-lang' => 'ja', 'cookie' => 'wge_lang=en', 'accept-language' => 'en'], 'ja'],
+    'a path' => [['x-wge-lang' => '../../../../etc/passwd'], 'ja'], 'a path to a table' => [['x-wge-lang' => '../words/en'], 'ja'],
+    'upper case' => [['x-wge-lang' => 'EN'], 'ja'], 'long' => [['x-wge-lang' => str_repeat('e', 9000)], 'ja'],
+    'NUL' => [['x-wge-lang' => "en\0"], 'ja'], 'a cookie that is a path' => [['cookie' => 'wge_lang=../en'], 'ja'],
+    'not a language' => [['x-wge-lang' => 'fr', 'accept-language' => 'fr'], 'en'],
+];
+$japanese = static fn (string $text): bool => preg_match('/[\x{3040}-\x{30ff}\x{3400}-\x{9fff}\x{ff01}-\x{ff60}]/u', $text) === 1;
+$without = static fn (?array $body): ?array => $body === null ? null : array_diff_key($body, ['message' => true]);
+$asked = [
+    'ping before signing in' => ['GET', '/api/ping', null, null],
+    'a wrong password' => ['POST', '/api/login', ['name' => 'pen', 'password' => 'not-the-password-1'], null],
+    'a writer on the users' => ['GET', '/api/users', null, 'pen'],
+    'a writer adding someone' => ['POST', '/api/users', ['name' => 'new', 'role' => 'admin', 'password' => 'new-password-123'], 'pen'],
+    'an admin on the users' => ['GET', '/api/users', null, 'boss'],
+    'an admin adding someone, not confirmed' => ['POST', '/api/users', ['name' => 'new', 'role' => 'writer', 'password' => 'new-password-123'], 'boss'],
+    'ping signed in' => ['GET', '/api/ping', null, 'pen'],
+    'a wrong current password' => ['POST', '/api/account/password', ['current' => 'not-the-password-1', 'password' => 'another-password-1'], 'pen'],
+    'a body not JSON' => ['POST', '/api/account/password', null, 'pen'],
+    'one\'s own account' => ['GET', '/api/account', null, 'pen'],
+];
+foreach ($asked as $what => [$method, $target, $body, $as]) {
+    $base = $lg($method, $target, $body, $as);
+    $same = true;
+    $words = true;
+    foreach ($variants as $name => [$lang, $expected]) {
+        $got = $lg($method, $target, $body, $as, $lang);
+        $same = $same && $got[0] === $base[0] && $got[1] === $base[1] && $without($got[2]) === $without($base[2]);
+        if (isset($base[2]['message'])) {
+            $words = $words && is_string($got[2]['message'] ?? null) && ($expected === 'ja' ? $got[2]['message'] === $base[2]['message'] : !$japanese($got[2]['message']) && $got[2]['message'] !== '');
+        }
+    }
+    check($same, "{$what}: the same status, answer and headers in every language ({$base[0]})");
+    check($words, "{$what}: the words in the language asked, Japanese for anything else");
+}
+check($lg('GET', '/api/ping', null, null)[2]['message'] === 'ログインしてください。しばらく操作しなかったときは、もう一度ログインしてください。' && $lg('GET', '/api/ping', null, null, ['x-wge-lang' => 'en'])[2]['message'] === 'Please sign in. If you have been away for a while, sign in again.', 'ping\'s words before signing in, in each language');
+[$status, , $body] = $lg('GET', '/api/users', null, 'pen', ['x-wge-lang' => 'en']);
+check($status === 403 && $body['reason'] === 'forbidden' && $body['need'] === 'admin' && $body['message'] === 'Only administrators can do this.', 'a refusal for want of a right: the same reason and need, its words in English');
+
+// Each person's own choice (§4.1): auto at first, then Japanese or English, only those.
+[$status, , $body] = $lg('GET', '/api/account', null, 'pen');
+check($status === 200 && ($body['lang'] ?? null) === 'auto', 'one\'s account says the language chosen: auto at first');
+[$status, , $body] = $lg('GET', '/api/ping', null, 'pen');
+$penCan = $body['account']['can'] ?? null;
+check($status === 200 && !array_key_exists('lang', $body['account'] ?? []), 'while it is auto, ping\'s account has no language (the browser\'s is used)');
+foreach ([['lang' => 'fr'], ['lang' => 'EN'], ['lang' => '../en'], ['lang' => ['en']], ['lang' => null], [], ['lang' => 'en', 'role' => 'admin']] as $sent) {
+    [$status, , $body] = $lg('POST', '/api/account/lang', $sent, 'pen');
+    $ok = $sent === ['lang' => 'en', 'role' => 'admin'];
+    check($ok ? $status === 200 : ($status === 400 && $body['reason'] === 'bad-request'), 'a language that is not auto, ja or en is refused: ' . json_encode($sent));
+}
+[$status, , $body] = $lg('GET', '/api/ping', null, 'pen');
+check($status === 200 && ($body['account']['lang'] ?? null) === 'en' && $body['account']['can'] === $penCan && $body['account']['role'] === 'writer', 'chosen: ping\'s account says English; the role and the rights are as they were (a "role" beside it does nothing)');
+[$status, , $body] = $lg('GET', '/api/users', null, 'pen', ['x-wge-lang' => 'en']);
+check($status === 403 && $body['reason'] === 'forbidden', 'English chosen, a writer is still refused the users');
+[$status, , $body] = $lg('POST', '/api/account/lang', ['lang' => 'ja'], 'pen');
+check($status === 200 && $body === ['wge' => 1, 'ok' => true, 'lang' => 'ja'] && $lgAccounts->langOf('pen') === 'ja', 'Japanese chosen');
+[$status, $headers, $body] = $lg('POST', '/api/account/lang', ['lang' => 'auto'], 'pen');
+check($status === 200 && $lgAccounts->langOf('pen') === 'auto' && !array_key_exists('lang', $lg('GET', '/api/ping', null, 'pen')[2]['account']), 'auto again: the browser\'s');
+check(!str_contains(json_encode($headers), 'wge_lang'), 'the server never sets the language\'s cookie: the screens keep it (§4.2)');
+check($lg('POST', '/api/account/lang', ['lang' => 'en'], null)[0] === 401, 'not signed in: no language to keep');
+check($lgAccounts->setLang('nobody', 'en') === false && $lgAccounts->setLang('pen', 'fr') === false && $lgAccounts->langOf('nobody') === 'auto', 'Accounts keeps a language only for someone, and only one WGE has');
+
+// The language last used (for the mail sent while it is auto, §4.4): noted at each sign-in, from the
+// screen's; one made by an admin starts with the admin's.
+$lg('POST', '/api/login', ['name' => 'pen', 'password' => 'pen-password-123'], 'pen', ['x-wge-lang' => 'en']);
+check($lgAccounts->lastLangOf('pen') === 'en', 'signing in notes the language the screen was in');
+$lg('POST', '/api/login', ['name' => 'pen', 'password' => 'pen-password-123'], 'pen', ['x-wge-lang' => '../x', 'accept-language' => 'fr']);
+check($lgAccounts->lastLangOf('pen') === 'en', 'a language that is not one WGE has notes nothing new (fr falls to English as before)');
+$lg('POST', '/api/login', ['name' => 'pen', 'password' => 'not-the-password-1'], null, ['x-wge-lang' => 'ja']);
+check($lgAccounts->lastLangOf('pen') === 'en', 'a failed sign-in notes nothing');
+$lgAccounts->setLang('pen', 'en');
+[$status, , $body] = $lg('POST', '/api/login', ['name' => 'pen', 'password' => 'pen-password-123'], 'pen');
+check($status === 200 && ($body['account']['lang'] ?? null) === 'en', 'signing in says the language chosen, for the screen to follow');
+$lg('POST', '/api/account/reauth', ['password' => 'boss-password-12'], 'boss');
+[$status, , $body] = $lg('POST', '/api/users', ['name' => 'newcomer', 'role' => 'writer', 'password' => 'newcomer-password-1'], 'boss', ['x-wge-lang' => 'en']);
+check($status === 200 && $lgAccounts->lastLangOf('newcomer') === 'en' && $lgAccounts->langOf('newcomer') === 'auto', 'one made by an admin starts with the admin\'s language as the last used, and auto');
+check(in_array('account_prefs', Backups::KEPT, true) && in_array('account_prefs', Backups::WITHHELD, true) && !in_array('account_prefs', Backups::NOT_COPIED, true), 'the languages are kept as the people are when a backup is put back, and stay out of a zip taken out as they do');
+$lgDb = null;
+$lgSa = null;
+removeTree($lgSite);
 
 $db = null;
 $sa = null;
