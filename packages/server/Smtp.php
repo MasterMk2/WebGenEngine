@@ -62,7 +62,7 @@ final class Smtp
      *
      * @param list<string> $served folders the web server hands out as they are (the site's): a password file in one is refused
      */
-    public static function fromSettings(mixed $s, array $served = []): self|string|null
+    public static function fromSettings(#[\SensitiveParameter] mixed $s, array $served = []): self|string|null
     {
         if ($s === null || $s === false || $s === '' || $s === []) {
             return null;
@@ -131,8 +131,11 @@ final class Smtp
      */
     private static function readPasswordFile(mixed $file, array $served): string|array
     {
-        // Absolute: cron and the web run from different folders, and a relative path would be read from each.
-        if (!is_string($file) || strlen($file) > 4096 || str_contains($file, "\0") || preg_match('#^(?:/|[A-Za-z]:[\\\\/])#', $file) !== 1) {
+        // Absolute: cron and the web run from different folders, and a relative path would be read from
+        // each. A drive's letter on Windows only: elsewhere "C:/…" is a folder named "C:" wherever PHP
+        // runs (the review of #257, info 5).
+        $absolute = PHP_OS_FAMILY === 'Windows' ? '#^(?:/|[A-Za-z]:[\\\\/])#' : '#^/#';
+        if (!is_string($file) || strlen($file) > 4096 || str_contains($file, "\0") || preg_match($absolute, $file) !== 1) {
             return ['smtp: passwordFile must be the absolute path of a file that holds the password, such as /run/secrets/smtp-password'];
         }
         clearstatcache(true, $file);
@@ -146,16 +149,17 @@ final class Smtp
             return ['smtp: passwordFile is larger than a password can be (at most 512 bytes)'];
         }
         // A file anyone may fetch from the site is no place for it: the site's folder is served as it is.
-        $real = @realpath($file);
-        foreach ($served as $folder) {
-            $top = @realpath($folder);
-            if ($real !== false && $top !== false && str_starts_with($real, rtrim($top, '/\\') . DIRECTORY_SEPARATOR)) {
-                return ['smtp: passwordFile is inside the site\'s folder (siteDir), which the web server hands out as it is; put it outside'];
-            }
+        if (self::inside($file, $served)) {
+            return ['smtp: passwordFile is inside the site\'s folder (siteDir), which the web server hands out as it is; put it outside'];
         }
-        $text = @file_get_contents($file);
+        // No further than a password can be: a file may say it is empty and hold more (those of /proc),
+        // or grow after its size was read (the review of #257, low 1).
+        $text = @file_get_contents($file, false, null, 0, self::PASSWORD_FILE_BYTES + 1);
         if (!is_string($text)) {
             return ['smtp: passwordFile cannot be read (no such file, a folder, or not readable by PHP: its rights or open_basedir)'];
+        }
+        if (strlen($text) > self::PASSWORD_FILE_BYTES) {
+            return ['smtp: passwordFile is larger than a password can be (at most 512 bytes)'];
         }
         $text = str_starts_with($text, "\xEF\xBB\xBF") ? substr($text, 3) : $text;
         $text = str_ends_with($text, "\r\n") ? substr($text, 0, -2) : (str_ends_with($text, "\n") ? substr($text, 0, -1) : $text);
@@ -163,6 +167,54 @@ final class Smtp
             return ['smtp: passwordFile is empty'];
         }
         return $text;
+    }
+
+    /**
+     * Whether $file is in one of $folders, by where it leads (its real path) and where it is itself
+     * (its folder's real path and its own name: a link in the site's folder is served there whatever
+     * it leads to; the review of #257, low 2). Each place's folders are walked up to the root and
+     * compared by their device and inode, so that a folder written in other letters where case is not
+     * told apart, or seen at another path through a mount, is the same folder (low 3); where a system
+     * gives no inodes (0), by their real paths, letters' case aside on Windows. A folder that is not
+     * there refuses nothing.
+     *
+     * @param list<string> $folders
+     */
+    private static function inside(string $file, array $folders): bool
+    {
+        $marks = [];
+        $paths = [];
+        foreach ($folders as $folder) {
+            $top = @realpath($folder);
+            $stat = $top === false ? false : @stat($top);
+            if ($stat === false) {
+                continue;
+            }
+            if ((int) $stat['ino'] > 0) {
+                $marks[$stat['dev'] . ':' . $stat['ino']] = true;
+            }
+            $paths[] = rtrim($top, '/\\') . DIRECTORY_SEPARATOR;
+        }
+        $dir = @realpath(dirname($file));
+        $places = array_unique(array_filter([@realpath($file), $dir === false ? false : rtrim($dir, '/\\') . DIRECTORY_SEPARATOR . basename($file)], 'is_string'));
+        $fold = static fn (string $p): string => PHP_OS_FAMILY === 'Windows' ? strtolower($p) : $p;
+        foreach ($places as $place) {
+            foreach ($paths as $path) {
+                if (str_starts_with($fold($place), $fold($path))) {
+                    return true;
+                }
+            }
+            for ($up = dirname($place); $marks !== []; $up = dirname($up)) {
+                $stat = @stat($up);
+                if ($stat !== false && (int) $stat['ino'] > 0 && isset($marks[$stat['dev'] . ':' . $stat['ino']])) {
+                    return true;
+                }
+                if (dirname($up) === $up) {
+                    break;
+                }
+            }
+        }
+        return false;
     }
 
     /** The name it signs in with, or null (an address, often: the sender then, mail.md §16.1). */

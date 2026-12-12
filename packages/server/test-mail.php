@@ -273,37 +273,89 @@ $fromFile = Smtp::fromSettings($pfBase + ['passwordFile' => $pfWrite('lf', "smtp
 check($fromFile instanceof Smtp && $fromFile->shown()['auth'] === true && $fromFile->user() === 'noreply@example.jp', 'passwordFile: the password is read from the file, its one line end taken off');
 check(Smtp::fromSettings($pfBase + ['passwordFile' => $pfWrite('plain', 'smtp-secret-1')]) instanceof Smtp && Smtp::fromSettings($pfBase + ['passwordFile' => $pfWrite('crlf-bom', "\xEF\xBB\xBFsmtp-secret-1\r\n")]) instanceof Smtp, 'without a line end, and with a BOM and CRLF as Notepad leaves them');
 check(Smtp::fromSettings(['host' => 'smtp.example.jp', 'passwordFile' => '']) instanceof Smtp && Smtp::fromSettings(['host' => 'smtp.example.jp', 'passwordFile' => null])?->shown()['auth'] === false, 'an empty passwordFile is none, as an empty password is');
-$pfRefused = [
-    'both password and passwordFile' => [$pfBase + ['password' => 'smtp-secret-1', 'passwordFile' => $pf . '/lf'], 'one or the other'],
-    'a relative path' => [$pfBase + ['passwordFile' => 'password-files/lf'], 'absolute path'],
-    'not a string' => [$pfBase + ['passwordFile' => ['/run/secrets/x']], 'absolute path'],
-    'a NUL in the path' => [$pfBase + ['passwordFile' => $pf . "/lf\0x"], 'absolute path'],
-    'no such file' => [$pfBase + ['passwordFile' => $pf . '/no-such-file'], 'cannot be read'],
-    'a folder (Docker makes one where the file to mount is missing)' => [$pfBase + ['passwordFile' => $pf . '/a-folder'], 'cannot be read'],
-    'an empty file' => [$pfBase + ['passwordFile' => $pfWrite('empty', '')], 'is empty'],
-    'a line end only' => [$pfBase + ['passwordFile' => $pfWrite('newline', "\n")], 'is empty'],
-    'a BOM and a line end only' => [$pfBase + ['passwordFile' => $pfWrite('bom', "\xEF\xBB\xBF\r\n")], 'is empty'],
-    'two lines' => [$pfBase + ['passwordFile' => $pfWrite('two', "smtp-secret-1\nQUIT\n")], 'one line'],
-    'two line ends at its end' => [$pfBase + ['passwordFile' => $pfWrite('two-ends', "smtp-secret-1\n\n")], 'one line'],
-    'a CR alone at its end' => [$pfBase + ['passwordFile' => $pfWrite('cr', "smtp-secret-1\r")], 'one line'],
-    'a tab inside' => [$pfBase + ['passwordFile' => $pfWrite('tab', "smtp\tsecret-1")], 'one line'],
-    'not UTF-8' => [$pfBase + ['passwordFile' => $pfWrite('latin1', "smtp-secret-1\xE9")], 'one line'],
-    'longer than 512 bytes' => [$pfBase + ['passwordFile' => $pfWrite('long', str_repeat('p', 513))], 'one line'],
-    'larger than a password can be' => [$pfBase + ['passwordFile' => $pfWrite('huge', str_repeat('p', 5000))], 'larger'],
-    'no user with it' => [['host' => 'smtp.example.jp', 'passwordFile' => $pf . '/lf'], 'user and passwordFile go together'],
+// The reasons, word for word: fixed words, never a part of the value (the review of #257, low 4).
+$pfSays = [
+    'both' => 'smtp: password and passwordFile go one or the other, never both',
+    'path' => 'smtp: passwordFile must be the absolute path of a file that holds the password, such as /run/secrets/smtp-password',
+    'unread' => 'smtp: passwordFile cannot be read (no such file, a folder, or not readable by PHP: its rights or open_basedir)',
+    'empty' => 'smtp: passwordFile is empty',
+    'line' => 'smtp: passwordFile must hold one line of at most 512 bytes in UTF-8 (one line end at its end is taken off)',
+    'large' => 'smtp: passwordFile is larger than a password can be (at most 512 bytes)',
+    'user' => 'smtp: user and passwordFile go together (both, or neither)',
+    'site' => 'smtp: passwordFile is inside the site\'s folder (siteDir), which the web server hands out as it is; put it outside',
 ];
+$pfRefused = [
+    'both password and passwordFile' => [$pfBase + ['password' => 'smtp-secret-1', 'passwordFile' => $pf . '/lf'], 'both'],
+    'a relative path' => [$pfBase + ['passwordFile' => 'password-files/lf'], 'path'],
+    'not a string' => [$pfBase + ['passwordFile' => ['/run/secrets/x']], 'path'],
+    'a NUL in the path' => [$pfBase + ['passwordFile' => $pf . "/lf\0x"], 'path'],
+    'no such file' => [$pfBase + ['passwordFile' => $pf . '/no-such-file'], 'unread'],
+    'a folder (Docker makes one where the file to mount is missing)' => [$pfBase + ['passwordFile' => $pf . '/a-folder'], 'unread'],
+    'an empty file' => [$pfBase + ['passwordFile' => $pfWrite('empty', '')], 'empty'],
+    'a line end only' => [$pfBase + ['passwordFile' => $pfWrite('newline', "\n")], 'empty'],
+    'a BOM and a line end only' => [$pfBase + ['passwordFile' => $pfWrite('bom', "\xEF\xBB\xBF\r\n")], 'empty'],
+    'two lines' => [$pfBase + ['passwordFile' => $pfWrite('two', "smtp-secret-1\nQUIT\n")], 'line'],
+    'two line ends at its end' => [$pfBase + ['passwordFile' => $pfWrite('two-ends', "smtp-secret-1\n\n")], 'line'],
+    'a CR alone at its end' => [$pfBase + ['passwordFile' => $pfWrite('cr', "smtp-secret-1\r")], 'line'],
+    'a tab inside' => [$pfBase + ['passwordFile' => $pfWrite('tab', "smtp\tsecret-1")], 'line'],
+    'not UTF-8' => [$pfBase + ['passwordFile' => $pfWrite('latin1', "smtp-secret-1\xE9")], 'line'],
+    'longer than 512 bytes' => [$pfBase + ['passwordFile' => $pfWrite('long', str_repeat('p', 513))], 'line'],
+    'larger than a password can be' => [$pfBase + ['passwordFile' => $pfWrite('huge', str_repeat('p', 5000))], 'large'],
+    'no user with it' => [['host' => 'smtp.example.jp', 'passwordFile' => $pf . '/lf'], 'user'],
+];
+// A device is no file (is_file): never read, however it answers (the review of #257, low 4).
+if (is_readable('/dev/null')) {
+    $pfRefused['a device (/dev/null)'] = [$pfBase + ['passwordFile' => '/dev/null'], 'unread'];
+}
+// A file that says its size is 0 and holds more (/proc): read no further than a password can be (the review of #257, low 1).
+if (PHP_OS_FAMILY === 'Linux' && strlen((string) @file_get_contents('/proc/self/maps')) > 4096) {
+    $pfRefused['a file of /proc that says it is empty (/proc/self/maps)'] = [$pfBase + ['passwordFile' => '/proc/self/maps'], 'large'];
+}
+// A drive on Windows only: elsewhere "C:/…" is a folder named "C:" wherever PHP runs (the review of #257, info 5).
+if (PHP_OS_FAMILY !== 'Windows') {
+    $pfRefused['a drive\'s path where there are no drives'] = [$pfBase + ['passwordFile' => 'C:/smtp-password'], 'path'];
+}
 foreach ($pfRefused as $what => [$s, $says]) {
     $why = Smtp::fromSettings($s, [$pf . '/site']);
-    check(is_string($why) && str_starts_with($why, 'smtp') && str_contains($why, $says) && !str_contains($why, 'smtp-secret-1') && !str_contains($why, 'QUIT'), "passwordFile refused: {$what} (" . (is_string($why) ? $why : get_debug_type($why)) . ')');
+    check($why === $pfSays[$says], "passwordFile refused: {$what} (" . (is_string($why) ? $why : get_debug_type($why)) . ')');
+}
+// One that never ends (it says it is empty): read only as far as a password can be, never to the end
+// of the memory (read whole, this test stops with a fatal error; the review of #257, low 1).
+if (PHP_OS_FAMILY === 'Linux' && @is_readable('/proc/self/pagemap')) {
+    $why = Smtp::fromSettings($pfBase + ['passwordFile' => '/proc/self/pagemap'], [$pf . '/site']);
+    check(is_string($why) && in_array($why, $pfSays, true), 'passwordFile refused: a file of /proc that never ends (/proc/self/pagemap), read no further than 4097 bytes (' . (is_string($why) ? $why : get_debug_type($why)) . ')');
 }
 // Inside the site's folder, which the web server hands out as it is: refused, however it is reached.
 $inSite = $pfWrite('site/inside/smtp-password', "smtp-secret-1\n");
-foreach (['the file' => $inSite, 'through ".."' => $pf . '/a-folder/../site/inside/smtp-password'] as $what => $path) {
+symlink($inSite, $pf . '/link-in');
+symlink($pf . '/lf', $pf . '/site/inside/link-out');
+foreach ([
+    'the file' => $inSite,
+    'through ".."' => $pf . '/a-folder/../site/inside/smtp-password',
+    'a link outside to the file inside' => $pf . '/link-in',
+    // The link itself is in the site's folder (served where links are followed: the review of #257, low 2).
+    'a link inside to a file outside' => $pf . '/site/inside/link-out',
+] as $what => $path) {
     $why = Smtp::fromSettings($pfBase + ['passwordFile' => $path], [$pf . '/site']);
-    check(is_string($why) && str_contains($why, 'inside the site\'s folder'), "passwordFile in the site's folder is refused: {$what} (" . (is_string($why) ? $why : get_debug_type($why)) . ')');
+    check($why === $pfSays['site'], "passwordFile in the site's folder is refused: {$what} (" . (is_string($why) ? $why : get_debug_type($why)) . ')');
 }
 check(Smtp::fromSettings($pfBase + ['passwordFile' => $pfWrite('site-beside', "smtp-secret-1\n")], [$pf . '/site']) instanceof Smtp, 'a file beside the site\'s folder (a name that starts as the folder\'s) is not inside it');
 check(Smtp::fromSettings($pfBase + ['passwordFile' => $inSite], [$pf . '/no-site-yet']) instanceof Smtp, 'a site\'s folder that is not there yet refuses nothing');
+// Where letters' case is not told apart (Windows' and macOS' folders, one of theirs in Docker), the
+// same folder written in other letters is the same folder (the review of #257, low 3). Tried where the
+// temporary folder, or WGE_TEST_CASELESS_DIR, is such a one.
+$caseless = (string) (getenv('WGE_TEST_CASELESS_DIR') ?: $pf) . '/caseless-' . bin2hex(random_bytes(3));
+mkdir($caseless . '/site/inside', 0775, true);
+file_put_contents($caseless . '/site/inside/smtp-password', "smtp-secret-1\n");
+if (is_dir($caseless . '/SITE')) {
+    $why = Smtp::fromSettings($pfBase + ['passwordFile' => $caseless . '/SITE/inside/smtp-password'], [$caseless . '/site']);
+    // (Nothing is printed here: output before part 8 would stand for headers sent, Outbox::closing.)
+    check($why === $pfSays['site'], 'where case is not told apart, the site\'s folder in other letters is still the site\'s folder (' . (is_string($why) ? $why : get_debug_type($why)) . ')');
+}
+unlink($caseless . '/site/inside/smtp-password');
+rmdir($caseless . '/site/inside');
+rmdir($caseless . '/site');
+rmdir($caseless);
 
 // ------------------------------------------------- part 2: the message as DATA sends it (mail.md §16.2)
 
@@ -991,6 +1043,14 @@ for ($i = 0, $status = 0; $i < 40 && $status !== 503; $i++) {
     $status === 503 || usleep(250_000);
 }
 check($status === 503 && $body === "not configured\n", 'passwordFile not there: the editor is not served (503), as with any setting that cannot be used (' . $status . ')');
+// One that is read and refused (two lines, the first the password): its words never reach the log.
+$writeSmtp(['host' => 'localhost', 'port' => $fake[1], 'security' => 'starttls', 'user' => 'noreply@example.jp', 'passwordFile' => $pf . '/two', 'timeout' => 5]);
+for ($i = 0, $logNow = ''; $i < 40 && !str_contains($logNow, 'passwordFile must hold one line'); $i++) {
+    [$status] = $http('GET', '/api/ping', null, $eSession);
+    $logNow = (string) @file_get_contents($dir . '/entry.log');
+    str_contains($logNow, 'passwordFile must hold one line') || usleep(250_000);
+}
+check($status === 503 && str_contains($logNow, 'wge: smtp: passwordFile must hold one line') && !str_contains($logNow, 'smtp-secret-1') && !str_contains($logNow, 'QUIT'), 'a passwordFile read and refused: 503, and the log says why without its words');
 $writeSmtp(['host' => 'localhost', 'port' => $fake[1], 'security' => 'starttls', 'user' => 'noreply@example.jp', 'passwordFile' => $pf . '/lf', 'timeout' => 5]);
 for ($i = 0, $status = 0; $i < 40 && $status !== 200; $i++) {
     [$status] = $http('GET', '/api/ping', null, $eSession);
