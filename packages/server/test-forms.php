@@ -2261,16 +2261,19 @@ check($cells === array_map(static fn (string $v): string => '"\'' . $v . '"', $g
 $eForms = new Forms(TestDb::open('sqlite::memory:'), $format, $plain, $tmp . '/csv-none', 'https://example.com/', $editor, [$editor], null, $now);
 check($csvOf($eForms->manage('POST', '/api/inquiries/export', [])[1]) === "\xEF\xBB\xBF\"番号\",\"受信日時\",\"ページ\",\"フォーム\",\"状態\"\r\n", 'none kept (no table yet): the header only');
 // Not made (here: a table without a column the second read asks for): a 500 that says so, so the record of
-// changes has it (the review's info 7).
-$fDb = TestDb::open('sqlite::memory:');
-$fDb->exec('CREATE TABLE form_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, page TEXT NOT NULL, form TEXT NOT NULL, at INTEGER NOT NULL, fields TEXT NOT NULL)');
-$fDb->exec("INSERT INTO form_messages (page, form, at, fields) VALUES ('top', 'a', 1, '[]')");
-$fForms = new Forms($fDb, $format, $plain, $tmp . '/csv-failed', 'https://example.com/', $editor, [$editor], null, $now);
-$logged = ini_set('error_log', $tmp . '/csv-failed.log');
-[$status, $failed] = $fForms->manage('POST', '/api/inquiries/export', []);
-ini_set('error_log', (string) $logged);
-check($status === 500 && $failed['reason'] === 'export-failed' && !isset($failed['file']) && str_contains($failed['message'] ?? '', 'CSV ファイルを作成できませんでした'), 'a CSV not made: a 500 that says so: ' . json_encode([$status, $failed], JSON_UNESCAPED_UNICODE));
-$cDb = $cForms = $cApi = $eForms = $fForms = $fDb = null;
+// changes has it (the review's info 7). (On MySQL the table made so still had the column: SQLite's only.)
+if (TestDb::sqliteOnly('a table made without a column (SQLite\'s CREATE TABLE as written)')) {
+    $fDb = TestDb::open('sqlite::memory:');
+    $fDb->exec('CREATE TABLE form_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, page TEXT NOT NULL, form TEXT NOT NULL, at INTEGER NOT NULL, fields TEXT NOT NULL)');
+    $fDb->exec("INSERT INTO form_messages (page, form, at, fields) VALUES ('top', 'a', 1, '[]')");
+    $fForms = new Forms($fDb, $format, $plain, $tmp . '/csv-failed', 'https://example.com/', $editor, [$editor], null, $now);
+    $logged = ini_set('error_log', $tmp . '/csv-failed.log');
+    [$status, $failed] = $fForms->manage('POST', '/api/inquiries/export', []);
+    ini_set('error_log', (string) $logged);
+    check($status === 500 && $failed['reason'] === 'export-failed' && !isset($failed['file']) && str_contains($failed['message'] ?? '', 'CSV ファイルを作成できませんでした'), 'a CSV not made: a 500 that says so: ' . json_encode([$status, array_diff_key($failed, ['file' => 1])], JSON_UNESCAPED_UNICODE));
+    $fForms = $fDb = $failed = null;
+}
+$cDb = $cForms = $cApi = $eForms = null;
 
 // Made a few rows at a time and never held whole (the review of #240, middle 1: 2,000 messages of
 // 10,000 four-byte characters took a CSV of some 80 MB at once, and a server of 128 MB stopped): 300 such
