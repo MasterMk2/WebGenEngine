@@ -23,7 +23,7 @@
 
 import { createSourceFormat } from '../source/js/source-format.mjs';
 import { plainLabel } from './classic-theme-core.mjs';
-import { fieldNameBase, nameAmong, NAME_MAX } from './forms-core.mjs';
+import { fieldAttrShown, fieldNameBase, nameAmong, NAME_MAX } from './forms-core.mjs';
 import { validAddress } from './inquiries-core.mjs';
 import { checkRules, MAX_LABEL, MAX_SUBJECT } from './rules-core.mjs';
 
@@ -58,22 +58,22 @@ export const CODES = [
 /** Words the import screen shows beside the candidates (§2.6), as they are. */
 export const RECIPIENT_NOTE = 'このアドレスは、サイトのすべてのお問い合わせフォームの通知の宛先になります。「内容を含める」がオンのときは、問い合わせの内容も届きます。';
 export const ADMIN_NOTE = 'WordPress の管理者のメールアドレス宛てでした。アドレスはエクスポートファイルに含まれていないため、入力して追加してください。';
-/** The example a date field (now one line) is given as its hint (§2.2). */
-export const DATE_HINT = '例：2026-12-11';
 const SUBMIT_WORDS = '送信';
 
 // ------------------------------------------------------------ words of the report
 
 const W = {
   url: 'URL の欄を 1 行の欄にしました。アドレスの形は確認されなくなります。',
-  number: '数値の欄を 1 行の欄にしました。最小値・最大値は確認されなくなります。',
-  date: '日付の欄を 1 行の欄にしました。日付の入力欄ではなくなります。',
-  radio: 'ラジオボタンを選択（プルダウン）の欄にしました。',
+  range: 'スライダー（range）の欄を数値の欄にしました。',
+  numberLost: (what) => `${what}は、数値の欄で使える形（整数 10 桁・小数 6 桁まで。刻みは 0 より大きい数）ではないため移せません。`,
+  dateLost: (what) => `${what}は、日付（2026-12-31 の形）で書かれていないため移せません。「today」のような、日によって変わる指定は使えません。`,
+  dateStep: '日付の刻み（step）は移せません。',
+  reversed: (what) => `${what}の順が逆のため、範囲は移しません。`,
   multiple: '複数選択の欄を、1 つだけ選べる選択の欄にしました。',
   exclusive: '1 つだけ選べるチェックボックスを、選択の欄にしました。',
-  split: '選択肢ごとのチェックボックスに分けました。',
+  split: '選択肢が 30 個を超えるか、100 文字を超える選択肢があるため、選択肢ごとのチェックボックスに分けました。',
   splitRequired: '「少なくとも 1 つ選ぶ」決まりは移せません。どれも選ばなくても送信できます。',
-  crowded: '欄が 30 個を超えるため、1 つだけ選べる選択の欄にしました。',
+  crowded: '欄が 30 個を超えるため、1 行の欄にしました。',
   manyChoices: '選択肢が 30 個を超えるため、1 行の欄にしました。',
   longChoice: '100 文字を超える選択肢があるため、1 行の欄にしました。',
   noChoices: '選択肢が無いため、1 行の欄にしました。',
@@ -603,7 +603,7 @@ function headingOf(s, required) {
 
 // ------------------------------------------------------------ one form
 
-const TEXT_KINDS = { text: 'text', email: 'email', tel: 'tel', textarea: 'textarea', url: 'text', number: 'text', range: 'text', date: 'text' };
+const TEXT_KINDS = { text: 'text', email: 'email', tel: 'tel', textarea: 'textarea', url: 'text', number: 'number', range: 'number', date: 'date' };
 const CONSUMES = new Set(['file', 'quiz', 'captchar', 'stripe']);
 
 // A choice list's words: shown words only (before "|"), one line, empty ones and repeats left out.
@@ -614,6 +614,90 @@ function choicesOf(values) {
     if (c !== '') seen.add(c);
   }
   return [...seen];
+}
+
+// form-tag.php's get_option($name, $pattern, true): the value of the first option "name:value" whose
+// value is of the pattern, the name in any case; null when none is. Options of another form are not
+// read there either.
+function optionOf(tag, name, pattern) {
+  const re = new RegExp(`^${name}:(${pattern})$`, 'i');
+  for (const o of tag.options) {
+    const m = re.exec(o);
+    if (m) return m[1];
+  }
+  return null;
+}
+// Its patterns "signed_num" and "num", and "int".
+const SIGNED_NUM = '-?(?:[0-9]+|[0-9]*\\.[0-9]+)';
+const NUM = '(?:[0-9]+|[0-9]*\\.[0-9]+)';
+// A number as a field's min, max and step are written (Forms::RANGE_NUMBER, forms.md §2.3).
+const RANGE_NUMBER = /^-?[0-9]{1,10}(?:\.[0-9]{1,6})?$/;
+// What a number box (a range written) lets one type counts as this towards the total (Forms::RANGE_LENGTH).
+const RANGE_LENGTH = 22;
+// A number written as RANGE_NUMBER, times 10^6, exactly (Forms::scaled): doubles would make
+// 9999999999.999999 and 9999999999.999998 one number.
+function scaled(n) {
+  const [whole, part = ''] = n.replace(/^-/, '').split('.');
+  const v = BigInt(whole + part.padEnd(6, '0'));
+  return n.startsWith('-') ? -v : v;
+}
+const LEAST_MOST = ['最小値と最大値', '最小値（min）', '最大値（max）', '刻み（step）'];
+
+// A number's least, most and step (number.php: min and max "signed_num", step "num"), as the field
+// writes them (".5" is "0.5"); what cannot be written so is said, and a least above the most leaves
+// both. The browser's step is 1 from the least without one, in both.
+function numberRange(tag, notes) {
+  const read = (name, pattern) => {
+    const v = optionOf(tag, name, pattern);
+    return v === null ? null : v.replace(/^(-?)\./, '$10.');
+  };
+  const range = { min: read('min', SIGNED_NUM), max: read('max', SIGNED_NUM), step: read('step', NUM) };
+  const lost = [];
+  for (const [name, i] of [['min', 1], ['max', 2], ['step', 3]]) {
+    if (range[name] !== null && (!RANGE_NUMBER.test(range[name]) || (name === 'step' && !/[1-9]/.test(range[name])))) {
+      lost.push(LEAST_MOST[i]);
+      range[name] = null;
+    }
+  }
+  if (lost.length > 0) notes.push(['cf7-option', W.numberLost(lost.join('・'))]);
+  if (range.min !== null && range.max !== null && scaled(range.min) > scaled(range.max)) {
+    notes.push(['cf7-option', W.reversed(LEAST_MOST[0])]);
+    range.min = null;
+    range.max = null;
+  }
+  return range;
+}
+
+// A day there is, written YYYY-MM-DD from the year 0001 (Forms::isDate).
+function isDay(s) {
+  const m = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(s);
+  if (!m) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  return y >= 1 && mo >= 1 && mo <= 12 && d >= 1 && d <= [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1];
+}
+
+// A date's first and last day (date.php's get_date_option(): any words a date is made of, "today"
+// among them), carried when written as a day; a step of days ("int") is not. The first after the
+// last leaves both.
+function dateRange(tag, notes) {
+  const range = { min: optionOf(tag, 'min', '.+'), max: optionOf(tag, 'max', '.+') };
+  const lost = [];
+  for (const [name, words] of [['min', '選べる最初の日（min）'], ['max', '選べる最後の日（max）']]) {
+    if (range[name] !== null && !isDay(range[name])) {
+      lost.push(words);
+      range[name] = null;
+    }
+  }
+  if (lost.length > 0) notes.push(['cf7-option', W.dateLost(lost.join('・'))]);
+  const step = optionOf(tag, 'step', '[0-9]+');
+  if (step !== null && Number(step) !== 1) notes.push(['cf7-option', W.dateStep]);
+  if (range.min !== null && range.max !== null && range.min > range.max) {
+    notes.push(['cf7-option', W.reversed('選べる最初の日と最後の日')]);
+    range.min = null;
+    range.max = null;
+  }
+  return range;
 }
 
 // What becomes of a tag (before any heading is chosen): its kind, and the field's kind and choices.
@@ -631,20 +715,20 @@ function planOf(tag, w) {
     plan.policy = 'text';
     plan.type = TEXT_KINDS[b];
     if (b === 'url') plan.notes.push(['cf7-kind', W.url]);
-    if (b === 'number' || b === 'range') plan.notes.push(['cf7-kind', W.number]);
-    if (b === 'date') plan.notes.push(['cf7-kind', W.date]);
+    if (b === 'range') plan.notes.push(['cf7-kind', W.range]);
+    if (b === 'number' || b === 'range') plan.range = numberRange(tag, plan.notes);
+    if (b === 'date') plan.range = dateRange(tag, plan.notes);
     // text.php: with "placeholder" (or the old "watermark") the first value is the placeholder.
     if (option(tag, 'placeholder') || option(tag, 'watermark')) plan.placeholder = oneLine(words(tag.values[0] ?? ''));
-    const max = maxlengthOf(tag);
+    // A date's and a number's length is their own (number.php and date.php read no maxlength).
+    const max = Object.hasOwn(KIND_WORDS, plan.type) ? maxlengthOf(tag) : null;
     if (max !== null && max > w.maxLength[plan.type]) plan.notes.push(['cf7-option', W.maxlength(KIND_WORDS[plan.type], w.maxLength[plan.type])]);
     return plan;
   }
   if (b === 'select' || b === 'radio') {
     plan.policy = 'text';
-    if (b === 'radio') {
-      plan.required = true;
-      plan.notes.push(['cf7-kind', W.radio]);
-    }
+    // checkbox.php: a radio button is always required (it has no "*").
+    if (b === 'radio') plan.required = true;
     if (b === 'select' && option(tag, 'multiple')) plan.notes.push(['cf7-kind', W.multiple]);
     let values = tag.values;
     if (b === 'select' && option(tag, 'first_as_label')) {
@@ -652,7 +736,7 @@ function planOf(tag, w) {
       values = values.slice(1);
     }
     if (option(tag, 'free_text')) plan.notes.push(['cf7-option', W.freeText]);
-    return withChoices(plan, tag, values, w);
+    return withChoices(plan, tag, values, w, b);
   }
   if (b === 'checkbox') {
     const choices = choicesOf(tag.values);
@@ -662,6 +746,15 @@ function planOf(tag, w) {
       plan.policy = 'text';
       plan.notes.push(['cf7-kind', W.exclusive]);
       return withChoices(plan, tag, tag.values, w);
+    }
+    // Many choices: one group of check boxes, required as it was (forms.md §2.3), when they fit its
+    // choices; else a check box each, as before there were groups (§2.2).
+    if (choices.length > 1 && choices.length <= w.maxChoices && choices.every((c) => length(c) <= w.maxChoice)) {
+      plan.policy = 'text';
+      plan.type = 'checkboxes';
+      plan.choices = choices;
+      plan.count = 1;
+      return plan;
     }
     plan.policy = 'option';
     plan.choices = choices;
@@ -685,8 +778,9 @@ function planOf(tag, w) {
   return { kind: 'unknown' };
 }
 
-// A select field's choices, or one line when they cannot be one (too many, too long, none).
-function withChoices(plan, tag, values, w) {
+// A select field's (or radio buttons') choices, or one line when they cannot be one (too many, too
+// long, none).
+function withChoices(plan, tag, values, w, kind = 'select') {
   plan.count = 1;
   const choices = choicesOf(values);
   let why = null;
@@ -698,22 +792,23 @@ function withChoices(plan, tag, values, w) {
     plan.type = 'text';
     plan.notes.push(['cf7-kind', why]);
   } else {
-    plan.type = 'select';
+    plan.type = kind;
     plan.choices = choices;
   }
   return plan;
 }
 
-// The fields a form's plans make, at most LIMITS-many: check boxes of many choices become a select,
-// from the last, until the fields fit (§2.2).
-function fitPlans(tags, w, max) {
+// The fields a form's plans make, at most LIMITS-many: check boxes made a check box each become one
+// line, from the last, until the fields fit (§2.2). They were split for choices no group or select
+// takes (too many, too long): one line is what is left (D26; a select before there were groups).
+function fitPlans(tags, max) {
   const count = () => tags.reduce((n, t) => n + (t.plan.kind === 'field' ? t.plan.count ?? 1 : 0), 0);
   for (let i = tags.length - 1; i >= 0 && count() > max; i--) {
     const p = tags[i].plan;
     if (p.kind !== 'field' || p.policy !== 'option' || p.count < 2) continue;
-    const plan = { kind: 'field', policy: 'text', required: tags[i].star, notes: p.notes.filter(([, t]) => t !== W.split && t !== W.splitRequired) };
+    const plan = { kind: 'field', policy: 'text', type: 'text', count: 1, required: tags[i].star, notes: p.notes.filter(([, t]) => t !== W.split && t !== W.splitRequired) };
     plan.notes.push(['cf7-kind', W.crowded]);
-    tags[i].plan = withChoices(plan, tags[i], tags[i].values, w);
+    tags[i].plan = plan;
   }
 }
 
@@ -766,7 +861,7 @@ function convertOne(f, ctx) {
   const collect = (nodes) => nodes.forEach((n) => (n.k === 'tag' ? tags.push(n) : n.k === 'label' ? collect(n.nodes) : null));
   paras.forEach(collect);
   for (const t of tags) t.plan = planOf(t, w);
-  fitPlans(tags, w, ctx.maxFields);
+  fitPlans(tags, ctx.maxFields);
 
   const children = [];
   const fields = []; // { node, tag }
@@ -902,12 +997,12 @@ function convertOne(f, ctx) {
       }
       const chosen = chooseHeading(tag, plan, [['label', groupRuns ?? []], ['before', pending], ['first', plan.first ?? ''], ['placeholder', plan.placeholder ?? '']]);
       const label = chosen?.h ?? noLabel(tag);
-      let hint = chosen?.what !== 'placeholder' && plan.placeholder ? cut(plan.placeholder, LIMITS.hint) : null;
-      if (hint === null && tag.base === 'date') hint = DATE_HINT;
+      const hint = chosen?.what !== 'placeholder' && plan.placeholder ? cut(plan.placeholder, LIMITS.hint) : null;
       const fieldProps = {
         type: plan.type, label, required: plan.required ? 'true' : null,
-        autocomplete: plan.type !== 'checkbox' && w.autocompletes.has(autocomplete) ? autocomplete : null,
-        options: plan.type === 'select' ? plan.choices.join('|') : null, hint,
+        autocomplete: fieldAttrShown(plan.type, 'autocomplete') && w.autocompletes.has(autocomplete) ? autocomplete : null,
+        options: fieldAttrShown(plan.type, 'options') ? plan.choices.join('|') : null, hint,
+        min: plan.range?.min ?? null, max: plan.range?.max ?? null, step: plan.range?.step ?? null,
       };
       notes(addField(tag, fieldProps, identFrom(tag.rawName) ?? fieldNameBase(fieldProps)));
     };
@@ -947,7 +1042,11 @@ function convertOne(f, ctx) {
   if (fields.length === 0) report('cf7-publish', W.noFields);
   const most = fields.reduce((sum, { node }) => {
     const p = node.props;
-    if (p.type === 'select') return sum + Math.max(...p.options.split('|').map(length));
+    const lengths = fieldAttrShown(p.type, 'options') ? p.options.split('|').map(length) : [];
+    if (p.type === 'select' || p.type === 'radio') return sum + Math.max(...lengths);
+    // Every choice of a group, one to a line.
+    if (p.type === 'checkboxes') return sum + lengths.reduce((a, b) => a + b, 0) + lengths.length - 1;
+    if (p.type === 'number' && (p.min != null || p.max != null || p.step != null)) return sum + RANGE_LENGTH;
     return sum + (p.type === 'checkbox' ? 2 : w.maxLength[p.type]);
   }, 0);
   if (most > ctx.maxTotal) report('cf7-publish', W.tooLong);

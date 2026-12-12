@@ -2,6 +2,8 @@
 // DOM so that node can test it: the blocks offered in the menu, names that stay their own in a page
 // and in a form, and the choices of a select field written one to a line.
 
+import { isPart, LANG_WORDS, pageHref } from './posts-core.mjs';
+
 /** The words for a field's kinds and the like, by attribute (editor.mjs's VALUES_OF). */
 export const FORM_VALUES = {
   type: {
@@ -18,12 +20,44 @@ export const FORM_VALUES = {
 /** The names of the form's blocks and their attributes (editor.mjs's NAMES and ATTRS_OF). */
 export const FORM_NAMES = { Form: 'お問い合わせフォーム', Field: '欄', Submit: '送信ボタン' };
 export const FORM_ATTRS = {
-  Form: { name: '識別名', 'aria-label': 'フォームの名前（読み上げ用）' },
+  Form: { name: '識別名', 'aria-label': 'フォームの名前（読み上げ用）', thanks: '送信後に表示するページ' },
   Field: {
     type: '欄の種類', name: '識別名', label: '見出し', required: '必須', autocomplete: '自動入力の種類',
     options: '選択肢（1 行に 1 つ）', hint: '補足説明（見出しの下に表示）',
+    min: '最小値', max: '最大値', step: '刻み（0.1 なら小数第 1 位まで。空欄なら整数）',
   },
 };
+
+/** A date's range in its own words (forms.md §2.3); null: the attribute's words (FORM_ATTRS). */
+export function fieldAttrWords(type, attr) {
+  if (type === 'date' && attr === 'min') return '選べる最初の日';
+  if (type === 'date' && attr === 'max') return '選べる最後の日';
+  return null;
+}
+
+/**
+ * The pages a form may show after sending (its `thanks`, forms.md §5.1), from GET /api/pages: first
+ * the fixed page (no `thanks`), then the site's pages by id, those published first, as the list has
+ * them; the header and footer are no pages to show. A page chosen before that is not in the list
+ * (deleted, its id written by hand) stays a choice, said so and marked `missing`: the server shows
+ * the fixed page then. Null when there is no list.
+ */
+export function thanksChoices(res, langs = [], current = null) {
+  if (res?.ok !== true) return null;
+  const list = Array.isArray(res.sitePages) ? res.sitePages : Array.isArray(res.pages) ? res.pages : null;
+  if (list === null) return null;
+  const others = langs.slice(1);
+  const pages = list.filter((p) => typeof p?.id === 'string' && typeof p.path === 'string' && !isPart(p.id, others) && !p.id.startsWith('part-'));
+  const label = (p) => {
+    const title = typeof p.title === 'string' && p.title.trim() !== '' ? p.title.trim() : pageHref(p.path);
+    const lang = typeof p.lang === 'string' && typeof p.of === 'string' ? `（${LANG_WORDS[p.lang] ?? p.lang}）` : '';
+    return `${title}${lang}${p.published === false ? '（未公開）' : ''}`;
+  };
+  const choices = [{ value: '', label: '（「送信しました」と表示する決まったページ）' }];
+  for (const p of [...pages.filter((p) => p.published !== false), ...pages.filter((p) => p.published === false)]) choices.push({ value: p.id, label: label(p) });
+  if (typeof current === 'string' && current !== '' && !choices.some((c) => c.value === current)) choices.push({ value: current, label: `（見つからないページ：${current}）`, missing: true });
+  return choices;
+}
 
 const field = (type, name, label, more = {}) => ({ type: 'Field', props: { type, name, label, ...more } });
 
@@ -286,13 +320,14 @@ export function problemPath(doc, res) {
 
 /**
  * Which attributes of a field the panel shows for its kind: choices for a select, radio buttons and a
- * group of check boxes; the kind of autocomplete for words typed or chosen from a list only; no
- * "required" for a group of check boxes (no browser checks "one at least" without a script, forms.md §2.2).
+ * group of check boxes; the kind of autocomplete for words typed or chosen from a list only; a range
+ * for a date (its first and last day) and a number (its least, most and step; forms.md §2.3).
  */
 export function fieldAttrShown(type, attr) {
   if (attr === 'options') return type === 'select' || type === 'radio' || type === 'checkboxes';
   if (attr === 'autocomplete') return ['text', 'email', 'tel', 'textarea', 'select'].includes(type);
-  if (attr === 'required') return type !== 'checkboxes';
+  if (attr === 'min' || attr === 'max') return type === 'date' || type === 'number';
+  if (attr === 'step') return type === 'number';
   return true;
 }
 
