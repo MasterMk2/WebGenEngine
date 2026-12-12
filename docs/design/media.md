@@ -388,3 +388,46 @@ RESUME の「手打ちの欄を減らす」の ⑧。前は、画像の部品の
 - 新しくアップロードする画像：WebP を作れるブラウザでは `media/<16 桁>.webp`。前にアップロードした画像はそのまま（選び直せば WebP になる）
 - `og:image`（と構造化データの画像）：本文の最初の画像が WebP のページだけ、次の WebP でない画像かサイトの共有の画像に変わる。今は、WordPress の取り込みなどで WebP の画像が本文の最初にあるページだけ（ブラウザからのアップロードは、これまで WebP を作っていない）。公開・`--rebuild` で書き直される
 - 公開ページの書き出し器（JS と PHP）は変わらない
+
+### 10.4 作ったもの・確かめたこと・確かめていないこと
+
+**作ったもの**
+
+- エディタ
+  - `media-core.mjs`：`uploadPlan` の 3 つ目の引数（ブラウザが作れるもの）、`WEBP_QUALITY`、`webpKind`（バイトから可逆・非可逆を読む）、`webpAbility`
+  - `media.mjs`：作れるかを一度だけ確かめ（2×2 の絵を品質 0.85 と 1 で）、計画どおりに作る。`imageForUpload(file, maxSide, { webp: false })` で共有の画像
+  - `media-library-core.mjs`：`filterFiles` の `share`（WebP を出さない）と `shareNote`
+  - `media-library.mjs`：`upload`・`chooseMedia` の `share`
+  - `settings.mjs`（アイコンと共有の画像）と `featured-panel.mjs`（アイキャッチ）が `share` を使う
+- サーバー：`Api::imageType` の WebP の見分け、`firstImage` の `$share` と `isWebp`、`postImage`
+- 診断：`tools/diagnose.php` の「画像」の行を情報だけにし、文を直した
+
+**直す前に落ちた試験**
+
+- `media-core.test.mjs`（新しい関数が無い）、`media-library-core.test.mjs`（`shareNote` が無い）
+- `test.php` part 33 の 11 件（WebP の見分けの 6 件、`og:image` の 5 件）
+- `test-diagnose.php` の 1 件（GD の無い PHP で「警告」だった）
+
+**確かめたこと**（2026-12-12）
+
+- node：`media-core`・`media-library-core`・`featured-core`・`settings-core` の 77 件
+- PHP 8.3.36（`php:8.3-apache`、GD なし）：`test.php` 2123、`test-media.php` 89、`test-diagnose.php` 12、`test-site-source.php` 181、`test-plugin-tools.php` 708、`test-standalone.php` 1037、`test-theme-parts.php` 248、どれも失敗 0
+- PHP 8.3.37（`wordpress:php8.3-apache`、GD と Imagick あり。手元にあった像）：`test.php` 2123、`test-media.php` 89、`test-diagnose.php` 12、失敗 0。GD・Imagick の有る無しで結果が変わらない
+- `test-media.php` で、サーバーのコードに GD・Imagick を呼ぶ所が無いことを縛った
+- 実際のブラウザ（Playwright の Chromium、一時プロファイル）から使い捨てのサーバーへ送った（`POST /api/media` の本文を見た。合成の画像）
+  - 位置情報の入った 3000×2000 の JPEG（668KB）：1600 幅の非可逆の WebP（15KB）。位置情報は無い。共有の画像としては 1600 幅の JPEG（59KB）
+  - 透けのある 2426×2494 のロゴの PNG：1556×1600 の可逆の WebP（1.10MB）。共有の画像としては PNG（1.43MB）
+  - 400×300 の小さな PNG（2KB）：可逆の WebP の方が重く、元の PNG のまま
+  - 動く GIF：そのまま
+  - 共有の画像を選ぶ窓は WebP を出さず、その旨を書く。ふつうの窓は WebP も出す
+  - canvas が WebP を作れないようにしたページ（`toBlob('image/webp')` が PNG を返す）では、前と同じ JPEG・PNG
+  - コンソールの誤りは、ログインの前の 401 だけ
+
+**確かめていないこと**
+
+- Chromium 以外のブラウザ。Firefox の品質 1 が可逆になるか（ならなければ透けのある画像は PNG のまま）、Safari が本当に WebP を作れないか
+- Facebook・LinkedIn・LINE・X が、実際に WebP の `og:image` をどう扱うか（資料の一覧と検索の結果だけ）
+- 本物の写真やロゴでの見た目の差（合成の画像の PSNR だけ。人の目で並べて見ていない）
+- 縦横・画素数の上限（§10.2 の 7）。見る人のブラウザが大きな縦横の画像で重くなることは、今も防いでいない
+- WordPress の取り込み・サイトのソースの zip・プラグインの画像は変換しない。WebP の見分けを固くしたので、`RIFF` の長さが合わない WebP は、それらの道でも断られるようになった（WordPress で作った WebP は合うはずだが、実物では確かめていない）
+- CI の PHP 8.4・8.5 と MySQL（CI で回る）
