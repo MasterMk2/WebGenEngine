@@ -4487,6 +4487,90 @@ removeTree($hsDir);
 // The site's name in the pages' <title> (rendering.md §5.2), in a file of its own.
 require __DIR__ . '/test-titles.php';
 
+// ------------------------------------------------------- part 33: a page's title for search results, and not shown in search engines (wp-import.md §12.9)
+
+// A site with its blog and its address: a page and a post, published.
+$seDir = sys_get_temp_dir() . '/wge-test-seo-' . bin2hex(random_bytes(4));
+mkdir($seDir);
+$seDb = TestDb::open('sqlite::memory:');
+$se = new Api($seDb, $seDir, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema));
+$sep = static fn (string $path, array $body): array => $se->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$seRead = static fn (string $path): string => (string) @file_get_contents($seDir . '/' . $path);
+$seTitle = static fn (string $html): ?string => preg_match('#<title>(.*?)</title>#', $html, $m) === 1 ? $m[1] : null;
+$seOg = static fn (string $html): ?string => preg_match('#<meta property="og:title" content="([^"]*)">#', $html, $m) === 1 ? $m[1] : null;
+$seRobots = static fn (string $html): ?string => preg_match('#<meta name="robots" content="([^"]*)">#', $html, $m) === 1 ? $m[1] : null;
+$sep('/api/pages/top/load', ['initialSource' => "<Text>トップ</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+$sep('/api/pages/top/publish', ['revision' => 0]);
+$sep('/api/pages/about/load', ['initialSource' => "<Text>私たちについて</Text>\n", 'meta' => ['title' => '私たちについて', 'path' => 'about.html']]);
+$sep('/api/pages/about/publish', ['revision' => 0]);
+$sep('/api/pages/20261201-s001/load', ['initialSource' => "<Section>\n  <Heading level=\"1\">合成の記事</Heading>\n</Section>\n", 'meta' => ['title' => '合成の記事', 'date' => '2026-12-01']]);
+$sep('/api/pages/20261201-s001/publish', ['revision' => 0]);
+$seAbout = $seAboutFirst = $seRead('about.html');
+check($seTitle($seAbout) === '私たちについて – 合成の祭' && $seRobots($seAbout) === null && str_contains($seRead('sitemap.xml'), '<loc>https://fest.example/about.html</loc>'), 'without them: the title with the site\'s name, for search engines, in the sitemap (as before)');
+[, $body] = $sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html']);
+check(!array_key_exists('seoTitle', $body['meta']) && !array_key_exists('noindex', $body['meta']), 'none set: the meta says neither (as before)');
+
+// Set: <title> is the title for search results as it is, og:title the page's; noindex, follow; off the sitemap.
+[$status, $body] = $sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html', 'seoTitle' => '  合成の祭について | 合成の祭 <b>  ', 'noindex' => true]);
+$seAbout = $seRead('about.html');
+check($status === 200 && ($body['meta']['seoTitle'] ?? null) === '合成の祭について | 合成の祭 <b>' && ($body['meta']['noindex'] ?? null) === true, 'set: kept trimmed, said by the meta: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+check($seTitle($seAbout) === '合成の祭について | 合成の祭 &lt;b&gt;' && $seOg($seAbout) === '私たちについて' && $seRobots($seAbout) === 'noindex, follow', 'the published page at once: its <title> the one set (escaped), og:title the page\'s, noindex with its links followed: ' . $seAbout);
+check(!str_contains($seRead('sitemap.xml'), 'about.html') && str_contains($seRead('sitemap.xml'), '<loc>https://fest.example/</loc>'), 'a page not shown in search engines leaves the sitemap; the others stay');
+[$status, $body] = $sep('/api/pages/about/meta', ['title' => '私たちについて（改）', 'path' => 'about.html', 'description' => '説明']);
+check($status === 200 && ($body['meta']['seoTitle'] ?? null) === '合成の祭について | 合成の祭 <b>' && ($body['meta']['noindex'] ?? null) === true && $seRobots($seRead('about.html')) === 'noindex, follow', 'saved without them, both are kept');
+foreach ([
+    'too long' => ['seoTitle' => str_repeat('あ', 121)],
+    'a line break' => ['seoTitle' => "一行目\n二行目"],
+    'a control character' => ['seoTitle' => "合成\x01"],
+    'a right-to-left override' => ['seoTitle' => "合成\u{202E}題名"],
+    'an isolate' => ['seoTitle' => "合成\u{2066}題名"],
+    'not a string' => ['seoTitle' => 3],
+    'null' => ['seoTitle' => null],
+] as $what => $bad) {
+    [$status, $body] = $sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html'] + $bad);
+    check($status === 422 && ($body['reason'] ?? null) === 'invalid-seo-title', "a title for search results with {$what} is refused: " . json_encode([$status, $body], JSON_UNESCAPED_UNICODE));
+}
+foreach (['yes', 1, null, []] as $bad) {
+    [$status, $body] = $sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html', 'noindex' => $bad]);
+    check($status === 422 && ($body['reason'] ?? null) === 'invalid-noindex', 'noindex not true or false is refused: ' . json_encode($bad));
+}
+check(($sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html'])[1]['meta']['seoTitle'] ?? null) === '合成の祭について | 合成の祭 <b>', 'what was refused changed nothing');
+check(($sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html', 'seoTitle' => str_repeat('あ', 120)])[0]) === 200, '120 characters are taken');
+
+// A post: the same, in the blog's folder; off the sitemap too.
+[$status, $body] = $sep('/api/pages/20261201-s001/meta', ['title' => '合成の記事', 'date' => '2026-12-01', 'seoTitle' => '合成の記事を読む', 'noindex' => true]);
+$sePost = $seRead('blog/20261201-s001/index.html');
+check($status === 200 && $seTitle($sePost) === '合成の記事を読む' && $seOg($sePost) === '合成の記事' && $seRobots($sePost) === 'noindex, follow' && !str_contains($sePost, 'application/ld+json'), 'a post: its own title, noindex, no structured data: ' . $sePost);
+check(!str_contains($seRead('sitemap.xml'), '20261201-s001') && str_contains($seRead('blog/index.html'), '合成の記事'), 'the post leaves the sitemap, and stays in the blog\'s list');
+
+// Written again by --rebuild as they are.
+$se->rebuildSite();
+check($seTitle($seRead('about.html')) === str_repeat('あ', 120) && $seRobots($seRead('about.html')) === 'noindex, follow' && $seTitle($seRead('blog/20261201-s001/index.html')) === '合成の記事を読む' && !str_contains($seRead('sitemap.xml'), 'about.html'), 'a rebuild writes them as they are');
+
+// Taken off: as before, to the byte.
+$sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html', 'description' => '', 'seoTitle' => '', 'noindex' => false]);
+[$status, $body] = $sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html']);
+check($status === 200 && !array_key_exists('seoTitle', $body['meta']) && !array_key_exists('noindex', $body['meta']) && $seRead('about.html') === $seAboutFirst && str_contains($seRead('sitemap.xml'), 'about.html'), 'taken off: the page as it was first, to the byte, and in the sitemap again');
+check($seDb->query("SELECT seo_title, noindex FROM page_meta WHERE id = 'about'")->fetch(PDO::FETCH_NUM) === ['', 0], 'page_meta keeps them as seo_title (empty for none) and noindex (0 or 1)');
+$se = null;
+removeTree($seDir);
+
+// A blog alone (its posts one folder down), and the same site not for search engines (an edition being
+// prepared, editions.md §5): there "noindex, nofollow" stays, the title for search results still taken.
+foreach ([false, true] as $seHidden) {
+    $seDir = sys_get_temp_dir() . '/wge-test-seo-blog-' . bin2hex(random_bytes(4));
+    mkdir($seDir);
+    $se = new Api(TestDb::open('sqlite::memory:'), $seDir, $format, $renderer, siteUrl: 'https://blog.example/', blog: new Blog('合成の日記', $format, $renderer, 'https://blog.example/', noindex: $seHidden), noindex: $seHidden);
+    $se->handle('POST', '/api/pages/20261201-b001/load', json_encode(['initialSource' => "<Text>本文</Text>\n", 'meta' => ['title' => '日記の記事', 'date' => '2026-12-01']]), $json);
+    $se->handle('POST', '/api/pages/20261201-b001/publish', json_encode(['revision' => 0]), $json);
+    [$status] = $se->handle('POST', '/api/pages/20261201-b001/meta', json_encode(['title' => '日記の記事', 'date' => '2026-12-01', 'seoTitle' => '日記の記事を読む', 'noindex' => true]), $json);
+    $sePost = (string) @file_get_contents($seDir . '/20261201-b001/index.html');
+    check($status === 200 && $seTitle($sePost) === '日記の記事を読む' && $seOg($sePost) === '日記の記事' && $seRobots($sePost) === ($seHidden ? 'noindex, nofollow' : 'noindex, follow') && !str_contains((string) @file_get_contents($seDir . '/sitemap.xml'), '20261201-b001'),
+        ($seHidden ? 'a blog not for search engines: noindex, nofollow stays' : 'a blog alone: its post\'s own title, noindex with its links followed, off the sitemap') . ': ' . $sePost);
+    $se = null;
+    removeTree($seDir);
+}
+
 // Requests to publish (review.md), in a file of their own.
 require __DIR__ . '/test-review.php';
 

@@ -17,14 +17,27 @@ export function pluginIdFor(name, taken = new Set()) {
 }
 
 /**
- * What to know before taking out the parts $parts and the types $types (§4.3): a part with a list of
- * a type of the site's that is not taken with it, said as one line each.
+ * What a part's line says after its name (§4.3): one never published cannot go; one whose draft is
+ * not as published goes as published (GET /api/plugin-files changed; the review of #233, information 3).
+ */
+export function partNote(p) {
+  if (!p?.published) return '（まだ公開していません。公開するとエクスポートできます）';
+  return p.changed === true ? '（公開していない変更があります）' : '';
+}
+
+/**
+ * What to know before taking out the parts $parts and the types $types (§4.3), said as one line each:
+ * a part chosen with changes not published (the published one goes: publish first to take them), and
+ * a part with a list of a type of the site's that is not taken with it.
  */
 export function exportWarnings(info, parts, types) {
   const out = [];
   const labelOf = new Map((info?.types ?? []).map((t) => [t.id, t.label]));
   for (const p of info?.parts ?? []) {
     if (!parts.includes(p.name)) continue;
+    if (p.published && p.changed === true) {
+      out.push(`共通パーツ「${p.label}」には、公開していない変更があります。エクスポートされるのは公開中の内容です。変更も含めるときは、先に共通パーツを公開してからエクスポートしてください。`);
+    }
     for (const type of p.types ?? []) {
       if (labelOf.has(type) && !types.includes(type)) out.push(`共通パーツ「${p.label}」には、データの種類「${labelOf.get(type)}」の一覧があります。一緒にエクスポートしないと、インポートしたサイトに同じデータの種類が無い場合、一覧は空になります。`);
     }

@@ -3,7 +3,7 @@
 // (a zip) another site imports on its list of plugins. What it decides is plugin-export-core.mjs; the
 // server checks the plugin as the site it goes to will (PluginFiles). Loaded when first opened.
 
-import { exportRefusalWords, exportWarnings, pluginIdFor } from './plugin-export-core.mjs';
+import { exportRefusalWords, exportWarnings, partNote, pluginIdFor } from './plugin-export-core.mjs';
 
 const el = (tag, props = {}, kids = []) => {
   const e = Object.assign(document.createElement(tag), props);
@@ -66,8 +66,7 @@ export async function openExportDialog(ctx) {
   const partBoxes = info.parts.map((p, i) => {
     const box = el('input', { type: 'checkbox', id: `export-part-${i}`, checked: p.published, disabled: !p.published });
     box.dataset.name = p.name;
-    const note = p.published ? '' : '（まだ公開していません。公開するとエクスポートできます）';
-    return el('li', {}, [box, el('label', { htmlFor: box.id, textContent: `${p.label}${note}` })]);
+    return el('li', {}, [box, el('label', { htmlFor: box.id, textContent: `${p.label}${partNote(p)}` })]);
   });
   const parts = el('fieldset', { className: 'form-choices' }, [el('legend', { textContent: '共通パーツ' }), el('ul', { className: 'align-choices' }, partBoxes)]);
   // The site's data types: chosen at first where a part chosen has a list of one.
