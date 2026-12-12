@@ -30,6 +30,20 @@ for (const c of fixture.refs.cases) {
   });
 }
 
+// A ref of types.json to a plugin's type (data.md §9.15): its values as any ref's, the plugin on or off.
+for (const [when, editor] of [['off', fixture.outward.editorOff], ['on', fixture.outward.editorOn]]) {
+  const outType = editor.find((t) => t.id === fixture.outward.type);
+  for (const c of fixture.outward.cases) {
+    test(`data.json outward (${when}): ${c.name}`, () => {
+      assert.deepEqual(checkEntry(outType, c.source), c.error);
+      if (c.error === null) {
+        assert.equal(firstMissing(outType, c.source), c.missing);
+        assert.equal(titleOf(outType, c.source), c.title);
+      }
+    });
+  }
+}
+
 // A type with translated fields (i18n.md §6): the translations of its things, in the site's languages.
 const trType = fixture.translations.editor;
 for (const c of fixture.translations.cases) {

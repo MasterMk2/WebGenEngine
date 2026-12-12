@@ -313,6 +313,12 @@ button.danger { color: var(--danger); }
 .part-save { display: grid; gap: 4px; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
 .part-save > button { justify-self: start; }
 .parts-sub { margin: 16px 0 4px; font-size: 14px; }
+/* A block of a part's own page made a slot or not (nocode-plugins.md §3.5, v1's A6). */
+.slot-switch { display: grid; gap: 4px; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.slot-switch-row { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.slot-switch input { flex: none; width: 20px; height: 20px; margin: 0; }
+.slot-switch p { margin: 0; overflow-wrap: anywhere; }
+.slot-switch .problem { color: var(--danger); }
 /* 「レイアウトを使わない」 in the panel of a page in a layout (classic-theme-import.md §3.7.5). */
 .layout-choice { display: grid; gap: 4px; margin: 0 0 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .layout-choice-row { display: flex; align-items: center; gap: 8px; min-height: 28px; }
