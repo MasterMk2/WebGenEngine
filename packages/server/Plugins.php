@@ -108,8 +108,8 @@ final class Plugins
             'filter.js' => '18b30ada3523f64014a806e4c9f62099b00a375161b57e02caa30e13f4a6923c',
         ],
         'nav-menu' => [
-            'plugin.json' => '4d11a81e743233cedc9a1d5d3afaad6a33791840679034405649b727e3392743',
-            'menu.js' => 'edfa0c27881ee65cd5363871e1cd0aa6891c1311bea3f6d1d2f7b07fed8c59f2',
+            'plugin.json' => 'ffb5af416fcc3df08942e8bc961e837abd104c9e7e3299eff87e12d078e0810f',
+            'menu.js' => 'c29958552e1c0d6df824cb0f5c7aa22104ed64836d59ab5489a676b78c1982d7',
         ],
     ];
 
