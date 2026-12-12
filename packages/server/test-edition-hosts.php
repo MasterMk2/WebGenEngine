@@ -96,7 +96,7 @@ foreach (['', 'https://fest.example/{folder}/', 'https://{folder}.fest.example',
     'https://{folder}-x.fest.example/', 'https://{folder}{folder}.fest.example/', 'https://{folder}.{folder}.example/', 'https://u@{folder}.fest.example/',
     'https://{folder}.fest.example/?a', 'https://{folder}.fest.example/#a', 'https://{folder}.Fest.example/', 'ftp://{folder}.fest.example/',
     'https://{folder}.fest.example:0/', 'https://{folder}.fest.example:70000/', "https://{folder}.fest.example/\n", 'https://{folder}.-a.example/',
-    'https://{folder}/', 'https://{folder}.fest..example/', 'https://{folder}.0.0.1/', 'https://{folder}.fest.123/', 'https://{folder}.fest.example./', 'javascript://{folder}.x/', '//{folder}.fest.example/', 'https://{folder}.fest.example/ ', 7, null] as $url) {
+    'https://{folder}/', 'https://{folder}.fest..example/', 'https://{folder}.0.0.1/', 'https://{folder}.fest.123/', 'https://{folder}.0x1/', 'https://{folder}.fest.0x7f/', 'https://{folder}.fest.example./', 'javascript://{folder}.x/', '//{folder}.fest.example/', 'https://{folder}.fest.example/ ', 7, null] as $url) {
     check(!Editions::validEditionUrl($url), 'may not be WGE_EDITION_URL: ' . json_encode($url));
 }
 

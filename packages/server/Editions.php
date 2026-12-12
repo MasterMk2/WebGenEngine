@@ -508,7 +508,8 @@ final class Editions
             return false;
         }
         $labels = explode('.', $m[1]);
-        if (preg_match('/^[0-9]+$/D', (string) end($labels)) === 1) {
+        // Nor 0x… (a browser reads a host ending so as an IP address too).
+        if (preg_match('/^(?:[0-9]+|0x[0-9a-f]*)$/D', (string) end($labels)) === 1) {
             return false;
         }
         return !isset($m[2]) || $m[2] === '' || ((int) $m[2] >= 1 && (int) $m[2] <= 65535);

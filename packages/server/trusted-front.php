@@ -612,8 +612,8 @@ if ($switchRun || $undoRun || $foldersRun) {
     exit($fine ? 0 : 1);
 }
 // After WGE_EDITION_URL is set, changed or taken away (editions.md §14.11.1 6), --rebuild writes the
-// page at the site's top again first, where it sends on and is as it was put, if the page made now
-// differs: as "--edition-top" to the same one does, under its own lock, taken and let go before the
+// page at the site's top again first, where it sends on and is as it was put, if where it sends
+// differs from where the server says now: as "--edition-top" to the same one does, under its own lock, taken and let go before the
 // editions are written again. A folder whose host is another's is said: it stays in its folder.
 if ($rebuild && $editions->exist()) {
     if ($editionUrl !== null) {
