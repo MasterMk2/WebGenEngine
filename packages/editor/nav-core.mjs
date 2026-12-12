@@ -3,6 +3,10 @@
 // admin-nav.mjs draws it and asks the server which screens it gives.
 
 import { editionOf } from './edition-core.mjs';
+import { words } from './words.mjs';
+
+const DESIGN = words('nav.group.design');
+const ADMIN = words('nav.group.admin');
 
 /**
  * The items in their order. `who` is what one must be able to do to have the item: everyone signed in
@@ -10,21 +14,21 @@ import { editionOf } from './edition-core.mjs';
  * it (questionsFor); without one, it shows for whoever `who` lets.
  */
 export const NAV_ITEMS = [
-  { id: 'home', href: 'home.html', label: 'ホーム', group: '', who: 'edit' },
+  { id: 'home', href: 'home.html', label: words('nav.item.home'), group: '', who: 'edit' },
   { id: 'list', href: 'posts.html', label: '', group: '', who: 'edit' },
-  { id: 'media', href: 'media.html', label: 'メディア', group: '', who: 'edit', ask: 'media' },
-  { id: 'inquiries', href: 'inquiries.html', label: 'お問い合わせ', group: '', who: 'publish', ask: 'inquiries' },
-  { id: 'theme', href: 'theme.html', label: '色・スタイル', group: 'デザイン', who: 'admin', ask: 'settings' },
-  { id: 'design', href: 'design.html', label: 'フォント', group: 'デザイン', who: 'admin', ask: 'design' },
-  { id: 'plugins', href: 'plugins.html', label: 'プラグイン', group: '管理', who: 'admin', ask: 'plugins' },
-  { id: 'security', href: 'security.html', label: 'セキュリティ', group: '管理', who: 'admin', ask: 'security' },
-  { id: 'settings', href: 'settings.html', label: 'サイト設定', group: '管理', who: 'admin', ask: 'settings' },
-  { id: 'types', href: 'types.html', label: 'データの種類', group: '管理', who: 'admin', ask: 'types' },
-  { id: 'editions', href: 'editions.html', label: 'エディション', group: '管理', who: 'admin', ask: 'editions' },
-  { id: 'redirects', href: 'redirects.html', label: 'アドレスの転送', group: '管理', who: 'admin', ask: 'import' },
-  { id: 'operations', href: 'operations.html', label: 'バックアップと定期実行', group: '管理', who: 'admin', ask: 'cron' },
-  { id: 'source', href: 'source.html', label: 'エクスポート・インポート', group: '管理', who: 'admin', ask: 'settings' },
-  { id: 'import', href: 'import.html', label: 'WordPress からインポート', group: '管理', who: 'admin', ask: 'import' },
+  { id: 'media', href: 'media.html', label: words('nav.item.media'), group: '', who: 'edit', ask: 'media' },
+  { id: 'inquiries', href: 'inquiries.html', label: words('nav.item.inquiries'), group: '', who: 'publish', ask: 'inquiries' },
+  { id: 'theme', href: 'theme.html', label: words('nav.item.theme'), group: DESIGN, who: 'admin', ask: 'settings' },
+  { id: 'design', href: 'design.html', label: words('nav.item.fonts'), group: DESIGN, who: 'admin', ask: 'design' },
+  { id: 'plugins', href: 'plugins.html', label: words('nav.item.plugins'), group: ADMIN, who: 'admin', ask: 'plugins' },
+  { id: 'security', href: 'security.html', label: words('nav.item.security'), group: ADMIN, who: 'admin', ask: 'security' },
+  { id: 'settings', href: 'settings.html', label: words('nav.item.settings'), group: ADMIN, who: 'admin', ask: 'settings' },
+  { id: 'types', href: 'types.html', label: words('nav.item.types'), group: ADMIN, who: 'admin', ask: 'types' },
+  { id: 'editions', href: 'editions.html', label: words('nav.item.editions'), group: ADMIN, who: 'admin', ask: 'editions' },
+  { id: 'redirects', href: 'redirects.html', label: words('nav.item.redirects'), group: ADMIN, who: 'admin', ask: 'import' },
+  { id: 'operations', href: 'operations.html', label: words('nav.item.operations'), group: ADMIN, who: 'admin', ask: 'cron' },
+  { id: 'source', href: 'source.html', label: words('nav.item.source'), group: ADMIN, who: 'admin', ask: 'settings' },
+  { id: 'import', href: 'import.html', label: words('nav.item.import'), group: ADMIN, who: 'admin', ask: 'import' },
 ];
 
 /**
@@ -46,7 +50,7 @@ export function placeOf(ping) {
 
 /** The list's name, as posts.html calls itself there. */
 export function listLabel(ping) {
-  return { blog: '記事一覧', plain: '記事一覧', site: 'ページ一覧', both: '記事・ページ一覧' }[placeOf(ping)];
+  return { blog: words('nav.list.posts'), plain: words('nav.list.posts'), site: words('nav.list.pages'), both: words('nav.list.both') }[placeOf(ping)];
 }
 
 /**
@@ -119,8 +123,8 @@ export function cacheKey(ping) {
 
 /** The words of the item for the messages from the forms, with how many are unread. */
 export function inquiriesLabel(unread) {
-  return Number.isInteger(unread) && unread > 0 ? `お問い合わせ（未読 ${unread}）` : 'お問い合わせ';
+  return Number.isInteger(unread) && unread > 0 ? words('nav.item.inquiries-unread', { count: unread }) : words('nav.item.inquiries');
 }
 
 /** The words of the navigation's own controls. */
-export const NAV_WORDS = { name: '管理メニュー', toggle: 'メニュー' };
+export const NAV_WORDS = { name: words('nav.name'), toggle: words('nav.toggle') };

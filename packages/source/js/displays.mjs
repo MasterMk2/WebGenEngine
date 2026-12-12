@@ -49,6 +49,8 @@ const ADDRESS = /^(?:https?:\/\/[^\x00-\x20\x7f"<>\\]+|\/(?!\/)[^\x00-\x20\x7f"<
 // of 5,000 characters, each at most 5 bytes written (&amp;), is well under its 2,000,000 bytes.
 const LONGEST = { text: 500, choice: 500, longtext: 5000, url: 2000 };
 const LONGEST_TITLE = 500;
+// The lines a slot shows at most (inlineOf).
+export const MAX_LINES = 200;
 // What a thing's words may not keep: the control characters but tab, line feed and carriage return.
 // eslint-disable-next-line no-control-regex
 const CONTROLS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
@@ -116,10 +118,17 @@ function wordsOf(value) {
   return '';
 }
 
-// Words as a paragraph's inline parts: each line break (CRLF, CR or LF) a Br.
+// Words as a paragraph's inline parts: each line break (CRLF, CR or LF) a Br, for MAX_LINES lines at
+// most; the lines after are put in the last one, each after a space, those empty left out (the review
+// of #272, I-4: a thing's long text of many lines made each thing slow to fill, and could reach the
+// page's limit on parts: 50 slots of 199 Br are far from its 20,000).
 function inlineOf(words) {
   const out = [];
-  words.split(/\r\n|\r|\n/).forEach((line, i) => {
+  let lines = words.split(/\r\n|\r|\n/);
+  if (lines.length > MAX_LINES) {
+    lines = [...lines.slice(0, MAX_LINES - 1), lines.slice(MAX_LINES - 1).filter((line) => line !== '').join(' ')];
+  }
+  lines.forEach((line, i) => {
     if (i > 0) out.push({ type: 'Br', props: {} });
     if (line !== '') out.push({ type: 'text', value: line });
   });

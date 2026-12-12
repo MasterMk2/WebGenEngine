@@ -14,7 +14,8 @@ const read = (f) => readFileSync(join(here, f), 'utf8');
 test('no page has a script written in it, nor one from another site', () => {
   for (const f of files('.html')) {
     for (const [tag] of read(f).matchAll(/<script\b[^>]*>/gi)) {
-      assert.match(tag, /\bsrc="[a-z0-9-]+\.mjs"/, `${f}: ${tag}`);
+      // A module, or the editor's one classic script (words-boot.js: the page's language before it is drawn).
+      assert.match(tag, /\bsrc="(?:[a-z0-9-]+\.mjs|words-boot\.js)"/, `${f}: ${tag}`);
       assert.doesNotMatch(tag, /src="(?:https?:)?\/\//, `${f}: ${tag}`);
     }
   }
@@ -29,7 +30,7 @@ test('no page has a handler in an attribute nor a javascript: address', () => {
 });
 
 test('no module runs code from a string, sets a handler as an attribute or loads a module from another site', () => {
-  for (const f of files('.mjs')) {
+  for (const f of [...files('.mjs'), ...files('.js')]) {
     // Comments may name what is not done.
     const src = read(f).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
     assert.doesNotMatch(src, /\beval\s*\(/, `${f}: eval`);

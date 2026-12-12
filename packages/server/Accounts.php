@@ -13,6 +13,9 @@ namespace WebGenEngine\Server;
 
 use PDO;
 
+// The words of the admin screens, and the languages there are (each person's choice).
+require_once __DIR__ . '/Words.php';
+
 final class Accounts
 {
     /** What each role may do (foundation.md §2). Standalone.php's table names these permissions. */
@@ -151,6 +154,13 @@ final class Accounts
             second INTEGER NOT NULL DEFAULT 0,
             confirmed_at INTEGER
         )');
+        // Each person's language for the admin screens (admin-english.md §4.1): auto (the browser's),
+        // ja or en; and the one last used, for the mail sent them while it is auto.
+        $db->exec('CREATE TABLE IF NOT EXISTS account_prefs (
+            name TEXT PRIMARY KEY REFERENCES users(name) ON DELETE CASCADE,
+            lang TEXT NOT NULL DEFAULT \'auto\',
+            last_lang TEXT
+        )');
         // Accounts of another provider (external-login.md §6): bound by the provider and its sub only,
         // never by a name or an address. One row per account; its user has no password (NO_PASSWORD).
         $db->exec('CREATE TABLE IF NOT EXISTS external_accounts (
@@ -225,6 +235,40 @@ final class Accounts
         $insert = $this->db->prepare('INSERT OR IGNORE INTO users (name, password_hash, role, disabled, created_at, password_at) VALUES (?, ?, ?, 0, ?, ?)');
         $insert->execute([$name, $this->hash($password), $role, $at, $at]);
         return $insert->rowCount() === 1 ? ['ok' => true, 'user' => $this->user($name)] : ['ok' => false, 'reason' => 'exists'];
+    }
+
+    /** A person's language for the admin screens (admin-english.md §4.1): "auto" (the browser's), "ja" or "en". */
+    public function langOf(string $name): string
+    {
+        $lang = $this->value('SELECT lang FROM account_prefs WHERE name = ?', [$name]);
+        return Words::langOf($lang) ?? 'auto';
+    }
+
+    /** The language last used by a person (for the mail sent them while theirs is "auto"), or null. */
+    public function lastLangOf(string $name): ?string
+    {
+        return Words::langOf($this->value('SELECT last_lang FROM account_prefs WHERE name = ?', [$name]));
+    }
+
+    /** Sets a person's language ("auto", or one WGE has). False for anything else, or no one of that name. */
+    public function setLang(string $name, string $lang): bool
+    {
+        if (($lang !== 'auto' && Words::langOf($lang) === null) || $this->user($name) === null) {
+            return false;
+        }
+        $this->run('INSERT OR IGNORE INTO account_prefs (name, lang) VALUES (?, \'auto\')', [$name]);
+        $this->run('UPDATE account_prefs SET lang = ? WHERE name = ?', [$lang, $name]);
+        return true;
+    }
+
+    /** Notes the language a person last used (one WGE has; anything else is passed over). */
+    public function noteLang(string $name, string $used): void
+    {
+        if (Words::langOf($used) === null || $this->user($name) === null) {
+            return;
+        }
+        $this->run('INSERT OR IGNORE INTO account_prefs (name, lang) VALUES (?, \'auto\')', [$name]);
+        $this->run('UPDATE account_prefs SET last_lang = ? WHERE name = ?', [$used, $name]);
     }
 
     /**

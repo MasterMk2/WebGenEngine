@@ -111,7 +111,7 @@
 | `group`（任意） | 分ける項目（`choice` の名前）。無ければ分けない |
 | `level`（任意、2〜5、既定 2） | 一覧の中のいちばん上の見出しの段階。分けるときは区分が `level`、カードの題名が `level + 1` |
 
-- 2026-12-12：プラグインの表示テンプレートで件を出す属性 `display`（`ident`）をスキーマに足した（display-templates.md §11、v1 の残りの A14 の PR 2）。サーバーが使うのは PR 3 からで、それまでは書いてあっても既定の形（カード）で出る
+- 2026-12-12：プラグインの表示テンプレートで件を出す属性 `display`（`ident`）をスキーマに足した（display-templates.md §11、v1 の残りの A14 の PR 2）。PR 3 から、サーバーが使える表示の形で件を書く（`Data::render` の `display`、display-templates.md §12）。使えないときは `display` を書かないときと同じに書き、ページ一覧で知らせる
 - 書き出し器（JS・PHP）は、ふだん空の `<div class="wge-collection"></div>` を書く。サーバーが公開のときに中身を渡す（PHP の `Renderer::withCollection()`）。宣言に無い型・項目は、空のまま書く
 - エディタのプレビューでは枠だけ（Embed と同じ）。枠の文字は型の名前（JS の `collectionLabel`）
 - 1 件の値は、すべて文字参照にしてから書く。`longtext` は空行で段落を分け、1 つの改行は `<br>` にする

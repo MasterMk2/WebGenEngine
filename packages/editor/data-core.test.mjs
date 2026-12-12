@@ -197,3 +197,11 @@ test('a conflict is merged field by field: one side’s change is kept, both sid
   // The same change on both sides is no clash.
   assert.deepEqual(mergeFields(type, base, { ...base, order: 5 }, { ...base, order: 5 }).clashes, []);
 });
+
+test('encode reads a value only where it is given: not one an object has from its kind (the review of #286)', () => {
+  // A field named as what every object has: nothing given is nothing written (no empty translation).
+  const type = { id: 't', label: 'T', title: 'constructor', fields: [{ name: 'constructor', label: 'c', type: 'text', max: 10, translate: true }, { name: 'toString', label: 's', type: 'text', max: 10 }] };
+  assert.equal(encode(type, {}, { en: {} }), encode(type, {}));
+  assert.equal(encode(type, {}), '{\n  "v": 1,\n  "fields": {}\n}\n');
+  assert.equal(encode(type, { constructor: 'a', toString: 'b' }, { en: { constructor: 'x' } }), '{\n  "v": 1,\n  "fields": {\n    "constructor": "a",\n    "toString": "b"\n  },\n  "tr": {\n    "en": {\n      "constructor": "x"\n    }\n  }\n}\n');
+});

@@ -1,0 +1,14 @@
+{
+  "common.lang.ja": "日本語",
+  "common.lang.en": "English",
+  "common.lang.switch": "表示する言語",
+  "common.cancel": "キャンセル",
+  "common.continue": "続ける",
+  "common.checking": "確認しています…",
+  "common.sign-in": "ログイン",
+  "common.username": "ユーザー名",
+  "common.password": "パスワード",
+  "common.current-password": "現在のパスワード",
+  "common.code-or-backup": "確認コード（認証アプリの 6 桁、またはバックアップコード）",
+  "common.list.separator": "、"
+}
