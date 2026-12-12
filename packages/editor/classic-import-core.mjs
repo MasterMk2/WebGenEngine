@@ -252,10 +252,12 @@ const jsonBytes = (v) => (v === null || v === undefined ? 0 : new TextEncoder().
  * files that name Contact Form 7 (mentionsCf7; null for the others). `acf` (D3c): the bytes of the
  * "acf" sent with every file (acf-import-core.mjs acfBytes; 0 without ACF). `limit` is the server's
  * (GET /api/import's limits.bytes), counted as it counts them: the file and what goes with it.
+ * `pageWidth` (B14, classic-theme-import.md §3.7.7): the fixed pages' sections' width the theme's
+ * measured pages say (classic-theme-core.mjs's pageWidth: "narrow", or null for normal), sent with each.
  */
-export function wxrSends(checked, limit, forms = null, acf = 0) {
-  const extras = { links: checked.links ?? null, yoast: checked.plugins?.yoast ?? null, aioseo: checked.plugins?.aioseo ?? null };
-  const extraBytes = jsonBytes(extras.links) + jsonBytes(extras.yoast) + jsonBytes(extras.aioseo);
+export function wxrSends(checked, limit, forms = null, acf = 0, pageWidth = null) {
+  const extras = { links: checked.links ?? null, yoast: checked.plugins?.yoast ?? null, aioseo: checked.plugins?.aioseo ?? null, pageWidth: pageWidth === 'narrow' ? 'narrow' : null };
+  const extraBytes = jsonBytes(extras.links) + jsonBytes(extras.yoast) + jsonBytes(extras.aioseo) + (extras.pageWidth ? jsonBytes(extras.pageWidth) : 0);
   const sent = forms && forms.length > 0 ? forms : null;
   const items = (checked.wxr ?? []).map((name) => {
     const bytes = checked.files.get(name);
@@ -279,9 +281,9 @@ export const restWords = (rest) => `ファイルが多いため、${CHECK_FILES 
 /**
  * The body of POST /api/import for one WXR file of the zip (its data in base64), with the forms when it
  * names them, ACF's "acf" when there is one (acf-import-core.mjs: acfEmpty at the first check) and All
- * in One SEO's data only when the export has it.
+ * in One SEO's data only when the export has it, the fixed pages' width only when it is not normal (B14).
  */
-export const wxrBody = (zipName, item, data, extras, dryRun, acf = null) => ({ name: `${zipName} / ${item.name}`, data, dryRun, links: extras.links, yoast: extras.yoast, ...(extras.aioseo ? { aioseo: extras.aioseo } : {}), ...(item.forms ? { forms: item.forms } : {}), ...(acf ? { acf } : {}) });
+export const wxrBody = (zipName, item, data, extras, dryRun, acf = null) => ({ name: `${zipName} / ${item.name}`, data, dryRun, links: extras.links, yoast: extras.yoast, ...(extras.aioseo ? { aioseo: extras.aioseo } : {}), ...(extras.pageWidth ? { pageWidth: extras.pageWidth } : {}), ...(item.forms ? { forms: item.forms } : {}), ...(acf ? { acf } : {}) });
 
 /**
  * The WXR files' checks (or imports) taken together: how many posts and pages are made, whether there

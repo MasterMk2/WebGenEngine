@@ -190,6 +190,21 @@ def seeded(a, results, pages, check, api):
         cf7 = json.loads(z.read('plugins/cf7.json')) if 'plugins/cf7.json' in names else None
         acf = json.loads(z.read('plugins/acf.json')) if 'plugins/acf.json' in names else None
         site = json.loads(z.read('site/site.json'))
+        links = json.loads(z.read('content/links.json')) if 'content/links.json' in names else {}
+    # Where the categories' and tags' addresses start on the old site (links.json's terms, redirects.md
+    # §2.2): the terms' old addresses kept there, none at WordPress's defaults when the bases differ.
+    terms = links.get('terms')
+    if isinstance(terms, dict):
+        from urllib.parse import unquote
+        rows = [r for r in ((api('/redirects')['body'] or {}).get('redirects') or []) if r.get('kind') == 'term']
+        results['term_redirects'] = {'terms': terms, 'from': [r.get('from') for r in rows]}
+        for kind, default in (('category', '/category/'), ('tag', '/tag/')):
+            base = terms.get(kind)
+            if base is None:
+                continue
+            base = unquote(base)
+            check(any(str(r.get('from', '')).startswith(base) for r in rows) and (base == default or not any(str(r.get('from', '')).startswith(default) for r in rows)),
+                  f'the {kind} redirects at the base the old site set ({base})', json.dumps(results['term_redirects'], ensure_ascii=False)[:500])
     results['zip_plugins'] = {
         'cf7_forms': [f.get('title') for f in cf7['forms']] if cf7 else None,
         'acf_groups': [g.get('title') for g in acf['groups']] if acf else None,

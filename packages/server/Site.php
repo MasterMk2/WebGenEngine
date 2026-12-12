@@ -229,6 +229,33 @@ final class Site
     }
 
     /**
+     * A page's title in the browser's tab and the search results (rendering.md §5.2): its own title,
+     * " – " and the site's $name; the name alone when the title is the name or empty; without a name,
+     * the title as it is.
+     */
+    public static function titled(string $title, string $name): string
+    {
+        if ($name === '') {
+            return $title;
+        }
+        return $title === '' || $title === $name ? $name : $title . ' – ' . $name;
+    }
+
+    /**
+     * $head for the renderer, with the <title> of a page titled $title (head.documentTitle, rendering.md
+     * §5) when it says other than the title: the title with $name (titled), or $name alone on a top
+     * page ($top). og:title and the structured data keep $title.
+     *
+     * @param array<string, mixed> $head
+     * @return array<string, mixed>
+     */
+    public static function titledHead(array $head, string $title, string $name, bool $top = false): array
+    {
+        $shown = $top && $name !== '' ? $name : self::titled($title, $name);
+        return $shown === $title ? $head : $head + ['documentTitle' => $shown];
+    }
+
+    /**
      * The site's name in its languages other than the main one (i18n.md §1), each read by $read from
      * its own setting (WGE_SITE_NAME_EN; siteNameEn on a rental server): one line, as WGE_SITE_NAME;
      * "" leaves it out. The main language's name is WGE_SITE_NAME, and a language the site does not

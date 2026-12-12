@@ -229,6 +229,38 @@ class WGE_Exporter_Content {
 	}
 
 	/**
+	 * Where WordPress puts the addresses of its categories and tags, as its permalink settings make them
+	 * (the front of the posts' structure, "index.php/", and the bases the permalink screen sets:
+	 * docs/design/redirects.md §2.2): for each, the path from the home address before the term's slug
+	 * ("/topics/"; a category's parents' slugs come after it), its segments percent-encoded as a list's
+	 * path is (WGE_Exporter_Site::archive_path), or null where there is none (plain permalinks: "?cat=12")
+	 * or one WGE's check would refuse. A plugin that changes the terms' links with a filter (one that
+	 * takes the base away) is not followed.
+	 *
+	 * @return array{category: string|null, tag: string|null}
+	 */
+	public static function term_bases() {
+		global $wp_rewrite;
+		$home = (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH );
+		$home = '' === $home ? '/' : trailingslashit( $home );
+		$out  = array();
+		foreach ( array( 'category' => 'category', 'tag' => 'post_tag' ) as $key => $taxonomy ) {
+			$out[ $key ] = null;
+			$struct      = $wp_rewrite instanceof WP_Rewrite ? $wp_rewrite->get_extra_permastruct( $taxonomy ) : false;
+			$tag         = '%' . $taxonomy . '%';
+			if ( ! is_string( $struct ) || strlen( $struct ) <= strlen( $tag ) || substr( $struct, -strlen( $tag ) ) !== $tag ) {
+				continue;
+			}
+			$base = substr( $struct, 0, -strlen( $tag ) );
+			if ( false !== strpos( $base, '%' ) ) {
+				continue;
+			}
+			$out[ $key ] = WGE_Exporter_Site::archive_path( home_url( '/' . ltrim( $base, '/' ) ), $home );
+		}
+		return $out;
+	}
+
+	/**
 	 * Writes the next part of links.json's items (content/links.part, a line of JSON each) from $offset;
 	 * at the end, links.json itself. Returns the next offset, or null when done.
 	 *
@@ -291,7 +323,7 @@ class WGE_Exporter_Content {
 		if ( false === $out ) {
 			return new WP_Error( 'wge-write', '記事とページのアドレスの一覧を書き込めませんでした。' );
 		}
-		$out->write( '{"version":1,"base":' . wp_json_encode( home_url(), JSON_UNESCAPED_SLASHES ) . ',"items":[' );
+		$out->write( '{"version":1,"base":' . wp_json_encode( home_url(), JSON_UNESCAPED_SLASHES ) . ',"terms":' . wp_json_encode( self::term_bases(), JSON_UNESCAPED_SLASHES ) . ',"items":[' );
 		$first = true;
 		while ( false !== $in && false !== ( $line = $in->line() ) ) { // phpcs:ignore WordPress.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition
 			$line = rtrim( $line, "\n" );

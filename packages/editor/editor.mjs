@@ -9,7 +9,7 @@ import { inlineFromDom } from './inline-dom.mjs';
 import { colorOf, markedThroughout, putMark, takeMark, touches } from './inline-marks.mjs';
 import { createPageStore } from './store.mjs';
 import { openServerPage } from './http-store.mjs';
-import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, NOT_FOUND, notFoundTemplate, PAGE_ID, partLang, partTemplate, postTemplate, readAddress, shownLater, unsavedWords, youtubeEmbedFrom } from './posts-core.mjs';
+import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, NOT_FOUND, notFoundTemplate, PAGE_ID, partLang, partTemplate, postTemplate, readAddress, shownLater, titleHint, unsavedWords, youtubeEmbedFrom } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import { currentAccount, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, pingOf, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
@@ -19,7 +19,9 @@ import { defaultGroup, groupAfter, groupChoices, typeChoices } from './data-core
 import { choicesFromText, fieldAttrShown, fieldKey, followedName, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords, freeName, isFormClosed, nameKeys, nameProblemWords, namesTaken, namesToMend, problemPath, readName, textFromChoices, withOwnNames } from './forms-core.mjs';
 import { imageSizeProps, imageSizeWords } from './media-core.mjs';
 import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeEmptyItem, splitItem, withoutMarker } from './lists-core.mjs';
+import { joinParagraphNext, joinParagraphPrevious } from './paragraphs-core.mjs';
 import { blockOrder, canvasAction, chosenBlockWords, cutWords, EDGE_WORDS, movedWords, pasteRefusal, pasteTarget, step } from './keys-core.mjs';
+import { backToSaved, lostSaveFound } from './save-core.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
@@ -109,6 +111,9 @@ const fontsUi = await Promise.all([import('./design-core.mjs'), import('../sourc
 const insertUi = await Promise.all([import('./insert-menu.mjs'), import('./patterns.mjs')])
   .then(([menu, patterns]) => ({ menu, patterns }))
   .catch(() => null);
+// The placeholder words the patterns and the starting pages leave (patterns.md §4.1), said before
+// publishing: a module of its own, loaded the same way; without it, nothing is said.
+const placeholderUi = await import('./placeholders-core.mjs').catch(() => null);
 // The uploaded files to choose again (docs/design/media.md): a module of its own, loaded so that a front
 // which passes the editor's files one by one, and not this one yet, leaves the fields as they were.
 const mediaUi = await import('./media-library.mjs').catch(() => null);
@@ -1806,6 +1811,7 @@ function onEditKey(e) {
   // While the IME is composing, Enter and Esc belong to the IME (R2).
   if (e.isComposing || ed.composing || e.keyCode === 229) return;
   if (nodeAt(state.doc, ed.path).type === 'ListItem' && onItemKey(e)) return;
+  if (nodeAt(state.doc, ed.path).type === 'Text' && onParagraphKey(e)) return;
   const mod = e.ctrlKey || e.metaKey;
   if (e.key === 'Escape') {
     e.preventDefault();
@@ -2454,6 +2460,31 @@ function onItemKey(e) {
   return false;
 }
 
+// Backspace at a paragraph's head joins it to the paragraph (or the list's last item) before it, and
+// Delete at its end takes in the paragraph after it, as in a word processor (editor-ux.md §3.13; what
+// each does to the page is in paragraphs-core.mjs). Tried on a copy of the page first: with nothing
+// to join with, or words that may not stand there, the key does what it did before (nothing at the
+// edge of the words) and what is being written stays as it is. True when the key was taken.
+function onParagraphKey(e) {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+  const back = e.key === 'Backspace';
+  if (!back && e.key !== 'Delete') return false;
+  const { el, path } = state.editing;
+  if (!caretAtEdge(el, back ? 'start' : 'end')) return false;
+  const own = inlineFromDom(el);
+  const join = back ? joinParagraphPrevious : joinParagraphNext;
+  try {
+    if (join(sf, sf.parse(state.source), path, own) === null) return false;
+  } catch {
+    return false;
+  }
+  e.preventDefault();
+  stopEditing();
+  // The words written so far and the joining are one edit: one undo step.
+  writeListEdit((doc) => join(sf, doc, path, own));
+  return true;
+}
+
 // Whether the block being written is empty in the source and still is: a paragraph or an item, which
 // finishEditing would remove (onEditKey's Ctrl+Z leaves it as it is instead).
 function stillEmpty(ed) {
@@ -3004,7 +3035,11 @@ function renderProps() {
   const named = node?.type === 'Form' || node?.type === 'Field' ? [freeName(state.doc, path), nameFollows(node, path)] : null;
   // A Part's panel shows its Fills and its part's state, which change without its own attributes.
   const part = node?.type === 'Part' ? [sf.toJSON(node).children, partRows.get(node.props.name) ?? null, partDefs.has(node.props.name)] : null;
-  const key = JSON.stringify([path, node?.type, node?.props, sourceShown(), named, part, partsOn, layoutOfPage, layoutNone]);
+  // On a part's own page, a block's slot switch says its name to show and whether it is published, and
+  // whether its name marks another block too (they change with the part's names kept, and elsewhere).
+  const slotKey = userPartOpen && partsUi && node && partsUi.core.SLOT_TYPES.includes(node.type)
+    ? [partMetaNow?.slots ?? null, partRows.get(partsUi.core.partNameOf(pageId)) ?? null, partsUi.core.slotsOf(sf.toJSON(state.doc).children), typeof node.props.slot === 'string' ? partsUi.core.slotCount(sf.toJSON(state.doc).children, node.props.slot) : 0] : null;
+  const key = JSON.stringify([path, node?.type, node?.props, sourceShown(), named, part, partsOn, layoutOfPage, layoutNone, slotKey]);
   if (key === propsKey) return;
   propsKey = key;
   panel.replaceChildren();
@@ -3073,8 +3108,8 @@ function renderProps() {
   }
 
   for (const attr of comp.attributes) {
-    // A part's slot (source-format.md §13) is set where a part is made, not here: hidden until that
-    // screen comes (nocode-plugins.md §7 ③).
+    // A part's slot (source-format.md §13) is not a field: on a part's own page it is the switch below
+    // (slotSwitchFor, v1's A6), and a page takes one off only (pageSlotNote).
     if (attr.name === 'slot') continue;
     // A field shows what its kind uses (forms.md).
     if (node.type === 'Field' && !fieldAttrShown(node.props.type, attr.name)) continue;
@@ -3107,6 +3142,12 @@ function renderProps() {
     }
     const control = attrControl(attr, node.props[attr.name], set);
     panel.append(field(words, attr.name, control));
+  }
+  // A heading, words, a button or a picture (nocode-plugins.md §3.5, v1's A6): on a part's own page, made
+  // a slot or not; on any other page, a slot marked (written by hand, or brought from a part) taken off.
+  if (partsUi && partsUi.core.SLOT_TYPES.includes(node.type)) {
+    if (userPartOpen) panel.append(...slotSwitchFor(path, node));
+    else if (typeof node.props.slot === 'string') panel.append(...partsUi.ui.pageSlotNote({ node: sf.toJSON(node), sourceShown: sourceShown(), button, onRemove: () => takeSlotOff(path) }));
   }
   if (node.type === 'Form' || node.type === 'Field') panel.append(...nameControls(node, path));
   if (node.type === 'Image') panel.append(imageSizeControl(path, node, comp));
@@ -3372,6 +3413,7 @@ const saving = {
   publishedSource: null,
   failed: null, // why the last save failed: 'blocked' (a WAF, most likely), 'network', ...
   closed: null, // the words of a draft refused for its contact form (forms.md §8), until one is saved
+  lost: null, // the text of a save no answer came to ('network'): it may be the draft on the server
   conflict: null, // the other tab's draft, until the user chooses
   timer: null,
   chain: Promise.resolve(),
@@ -3446,17 +3488,38 @@ async function saveDraft() {
   }
   const source = state.source;
   if (source === saving.savedSource) {
-    // Back to the text saved (undone after a refusal for what it held): nothing refused is waiting.
-    if (saving.failed === 'refused' && saving.closed !== null) {
-      Object.assign(saving, { failed: null, closed: null });
+    // Back to the text saved (undone after a refusal for what it held, or what was refused taken out:
+    // a slot on a page, v1's A6): nothing refused is waiting. A refusal of who saves (signed out, deleted)
+    // or of the front (blocked) stays said (save-core.mjs's backToSaved).
+    const back = backToSaved(saving.failed, saving.closed);
+    if (back === 'clear') {
+      Object.assign(saving, { failed: null, closed: null, lost: null });
       showSaveState(restingSaveState());
     }
-    return;
+    if (back !== 'ask') return;
+    // No answer came to the save before (the review of #224, low 2): it may have been saved, its answer
+    // lost, leaving that text as the draft on the server. Read the draft first (lostSaveFound).
+    const now = await store.load(source).catch(() => null);
+    if (state.source !== source) return;
+    const found = lostSaveFound(now?.draft ?? null, saving.revision, saving.lost);
+    if (found === 'retry') {
+      clearTimeout(saving.timer);
+      saving.timer = setTimeout(saveNow, 5000);
+      return;
+    }
+    if (found === 'clear') {
+      Object.assign(saving, { failed: null, closed: null, lost: null });
+      showSaveState(restingSaveState());
+      return;
+    }
+    // Saved after all: that one taken as the draft saved, the text now saved over it. Another's: saved
+    // from the revision known, which the server answers as a conflict.
+    if (found === 'adopt') Object.assign(saving, { revision: now.draft.revision, savedSource: now.draft.source, savedAt: now.draft.savedAt ?? saving.savedAt });
   }
   showSaveState('saving');
   const res = await store.saveDraft(source, saving.revision);
   if (res.ok) {
-    Object.assign(saving, { revision: res.revision, savedSource: source, savedAt: res.savedAt, failed: null, closed: null });
+    Object.assign(saving, { revision: res.revision, savedSource: source, savedAt: res.savedAt, failed: null, closed: null, lost: null });
     showSaveState(restingSaveState());
     renderHistory();
     review?.saved();
@@ -3496,6 +3559,8 @@ async function saveDraft() {
     status(`${deletedHelp()}書いた内容はこの画面に残っていますが、保存されていません。`, 'error');
   } else {
     saving.failed = res.reason ?? 'unknown';
+    // No answer: the text may be saved all the same; kept to know it again (lostSaveFound).
+    saving.lost = res.reason === 'network' ? source : null;
     showSaveState('failed');
     // A front's refusal that may pass (unavailable, server.md §6.3): its words, and the retry below.
     if (typeof res.message === 'string' && res.message !== '') status(res.message, 'error');
@@ -3541,6 +3606,8 @@ function showMeta(meta) {
   $('page-name').hidden = true;
   $('page-meta').hidden = false;
   $('page-title').value = meta.title;
+  // A site's top page shows the site's name in the tab, not its title (rendering.md §5.2).
+  $('page-title').title = titleHint({ site: siteMode, id: pageId, of: meta.of ?? null });
   $('page-date').value = meta.date;
   $('page-description').value = meta.description ?? '';
   if (siteMode && meta.kind !== 'post') {
@@ -3892,6 +3959,59 @@ function placeholdersLeft() {
   return left;
 }
 
+// The blocks of words whose words a pattern or a starting page left to be written over (patterns.md
+// §4.1: 「…を書きます」, 「〇〇円」, 「〒000-0000」…), where the photos are looked at, each Part's as it shows.
+const TEXT_TYPES = new Set(schema.components.filter((c) => c.kind === 'text').map((c) => c.name));
+function placeholderTextsLeft() {
+  if (!placeholderUi || !insertUi || !serverMode || !(siteMode || ping?.blog === true) || userPartOpen) return [];
+  const doc = sf.toJSON(state.doc);
+  const left = placeholderUi.placeholderTextsIn(doc, TEXT_TYPES);
+  if (!partsUi) return left;
+  doc.children.forEach(function look(n, i, _, at = [i]) {
+    if (n.type === 'Part') {
+      try {
+        const shown = partsUi.parts.expand({ type: 'document', children: [nodeAt(state.doc, at)] }, partDefs).doc;
+        for (const p of placeholderUi.placeholderTextsIn(sf.toJSON(shown), TEXT_TYPES)) left.push({ ...p, path: at });
+      } catch {
+        // Refused at its publish with its own words.
+      }
+    } else (n.children ?? []).forEach((c, k) => look(c, k, null, [...at, k]));
+  });
+  return left.sort((a, b) => comparePaths(a.path, b.path));
+}
+
+// The order of two paths in the page.
+function comparePaths(a, b) {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return a.length - b.length;
+}
+
+// Placeholder words left: asked whether to go on anyway (one may mean to write 「〇〇」; patterns.md §4.1),
+// never refused. `what`: 公開, 予約, 公開を依頼. Null to go on; else the words said once the first was chosen.
+function askPlaceholderTexts(what) {
+  const left = placeholderTextsLeft();
+  if (left.length === 0 || window.confirm(placeholderUi.placeholderTextWords(left, what))) return null;
+  return choosePlaceholderText(left, 0);
+}
+
+// Chooses the `i`th placeholder words and shows them, the keys on the preview (Enter writes in them,
+// §4.3), with a way to the next one; the words said.
+function choosePlaceholderText(left, i) {
+  const at = left[i].path;
+  selectOnly(at);
+  elementFor(at)?.scrollIntoView({ block: 'nearest' });
+  frameWrap.focus({ preventScroll: true });
+  const words = placeholderUi.placeholderChosenWords(left, i);
+  status(words, '', i + 1 < left.length ? { label: '次の仮の文を選ぶ', run: () => {
+    // Read again (one may have been written over meanwhile): the next after this one, else the first.
+    const now = placeholderTextsLeft();
+    if (now.length === 0) return;
+    const next = now.findIndex((p) => comparePaths(p.path, at) > 0);
+    choosePlaceholderText(now, next >= 0 ? next : 0);
+  } } : []);
+  return words;
+}
+
 // Says why it does not go on (`what`: 公開, 予約, 公開を依頼) with a way to the first one; true when it stopped.
 function stopForPlaceholders(what) {
   const left = placeholdersLeft();
@@ -3915,6 +4035,7 @@ async function publish() {
     return;
   }
   if (stopForPlaceholders('公開')) return;
+  if (askPlaceholderTexts('公開') !== null) return;
   await saveNow();
   // Pressed again before choosing: the choice stays offered (not words without its buttons).
   if (saving.conflict) {
@@ -4012,6 +4133,110 @@ function partPath(name, node = state.doc, at = []) {
   return null;
 }
 
+// ------------------------------------------- a part's slots added and taken off (nocode-plugins.md §3.5, v1's A6)
+
+// The slots of the part open (its own page) that pages may fill now: those of its published version
+// and of its names kept (they say the published version's, made so when it is published).
+function liveSlotNames() {
+  const core = partsUi.core;
+  const name = core.partNameOf(pageId);
+  const def = partDefs.get(name);
+  return new Set([...(def ? core.slotsOf(sf.toJSON(def).children).map((s) => s.name) : []), ...(partRows.get(name)?.slots ?? []).map((s) => s.name)]);
+}
+
+// The switch of a heading, words, a button or a picture of the part open.
+function slotSwitchFor(path, node) {
+  const core = partsUi.core;
+  const children = sf.toJSON(state.doc).children;
+  const slots = core.slotsOf(children);
+  const slot = typeof node.props.slot === 'string' ? node.props.slot : null;
+  const kept = partRows.get(core.partNameOf(pageId))?.slots ?? partMetaNow?.slots ?? [];
+  return partsUi.ui.slotSwitch({
+    node: sf.toJSON(node),
+    label: slot === null ? null : core.slotMetaFrom(slots, kept).find((s) => s.name === slot)?.label ?? null,
+    sourceShown: sourceShown(),
+    live: slot !== null && liveSlotNames().has(slot),
+    twice: slot !== null && core.slotCount(children, slot) > 1,
+    full: slots.length >= core.SLOT_MAX,
+    onAdd: () => addSlot(path),
+    onRemove: () => takeSlotOff(path),
+  });
+}
+
+// The switch drawn again as the source has it (a change refused or given up leaves it as it was).
+function slotSwitchAgain() {
+  propsKey = null;
+  renderProps();
+}
+
+// Makes the block at `path` a slot, under a name no page may still fill (parts-core's slotNamesTaken): a
+// Fill left for a slot taken off would put that page's words in this block. The part's names and its
+// published version are read again first (one published in this session too), and what the pages fill
+// (the impact, read from the draft last saved: the names of that draft are taken too). Given up when
+// the source changed meanwhile.
+async function addSlot(path) {
+  const core = partsUi.core;
+  const before = state.source;
+  const [list, impact] = await Promise.all([
+    siteList(),
+    fetch(`../api/pages/${pageId}/impact`, { cache: 'no-store' }).then((r) => r.json()).catch(() => null),
+  ]);
+  readUserParts(list);
+  const node = nodeAt(state.doc, path);
+  if (state.source !== before || !node || !core.SLOT_TYPES.includes(node.type) || typeof node.props.slot === 'string') {
+    slotSwitchAgain();
+    status('共通パーツの内容が変わったため、差し込み口にしませんでした。もう一度チェックを付けてください', 'error');
+    return;
+  }
+  const children = sf.toJSON(state.doc).children;
+  if (core.slotsOf(children).length >= core.SLOT_MAX) {
+    slotSwitchAgain();
+    return;
+  }
+  const treeOf = (source) => {
+    try {
+      return typeof source === 'string' ? sf.toJSON(sf.parse(source)).children : [];
+    } catch {
+      return [];
+    }
+  };
+  const name = core.partNameOf(pageId);
+  const def = partDefs.get(name);
+  const taken = core.slotNamesTaken({
+    children,
+    saved: treeOf(saving.savedSource),
+    published: def ? sf.toJSON(def).children : [],
+    kept: partRows.get(name)?.slots ?? partMetaNow?.slots ?? [],
+    used: partRows.get(name)?.usedSlots ?? [],
+    impact: impact?.wge === 1 ? impact : null,
+  });
+  const slot = core.slotNameFor(node.type, [taken]);
+  if (!apply((doc) => sf.edit.setProp(doc, path, 'slot', slot), path)) {
+    slotSwitchAgain();
+    return;
+  }
+  const label = core.slotMetaFrom(core.slotsOf(sf.toJSON(state.doc).children), partRows.get(name)?.slots ?? partMetaNow?.slots ?? []).find((s) => s.name === slot)?.label ?? slot;
+  status(`「${label}」を差し込み口にしました。公開すると、この共通パーツを置いたページごとに内容を変えられるようになります`, 'ok', { label: '元に戻す', run: undo });
+}
+
+// Releases the slot of the block at `path`: on a part's own page, the same on every page once published;
+// on a page, the mark it may not have.
+function takeSlotOff(path) {
+  const node = nodeAt(state.doc, path);
+  const slot = node?.props.slot;
+  if (typeof slot !== 'string') return;
+  const core = partsUi.core;
+  const label = userPartOpen ? core.slotMetaFrom(core.slotsOf(sf.toJSON(state.doc).children), partRows.get(core.partNameOf(pageId))?.slots ?? partMetaNow?.slots ?? []).find((s) => s.name === slot)?.label ?? slot : null;
+  const live = userPartOpen && liveSlotNames().has(slot);
+  if (!apply((doc) => sf.edit.setProp(doc, path, 'slot', null), path)) {
+    slotSwitchAgain();
+    return;
+  }
+  status(!userPartOpen ? '差し込み口を解除しました'
+    : live ? `差し込み口「${label}」を解除しました。公開すると、どのページでも共通パーツの内容になり、各ページでこの差し込み口に入れた内容は表示されなくなります`
+      : `差し込み口「${label}」を解除しました`, 'ok', { label: '元に戻す', run: undo });
+}
+
 // Before a part is published: its slots' names as its source has them now (kept with the names
 // people read, nocode-plugins.md §2.6), and a question when pages on the site change with it.
 async function partReady() {
@@ -4020,7 +4245,8 @@ async function partReady() {
   readUserParts(await siteList());
   const row = partRows.get(name);
   const label = row?.label ?? name;
-  const slots = core.slotsOf(sf.toJSON(state.doc).children).map((s) => ({ name: s.name, label: row?.slots.find((m) => m.name === s.name)?.label ?? core.SLOT_WORDS[s.type] ?? s.name }));
+  // A slot added here (v1's A6) is named as the window that makes a part names it (文章 2).
+  const slots = core.slotMetaFrom(core.slotsOf(sf.toJSON(state.doc).children), row?.slots ?? []);
   if (row && JSON.stringify(slots) !== JSON.stringify(row.slots)) {
     const res = await postJson(`../api/pages/${pageId}/meta`, { label, slots });
     // The name's field sends these from now on, not the ones read when the page opened.
@@ -4056,6 +4282,7 @@ async function readyToAsk() {
     return null;
   }
   if (stopForPlaceholders('公開を依頼')) return null;
+  if (askPlaceholderTexts('公開を依頼') !== null) return null;
   await saveNow();
   if (saving.conflict || state.source !== saving.savedSource) {
     status('保存できていないため、依頼できません', 'error');
@@ -4112,6 +4339,8 @@ let scheduling = null;
 async function scheduleReady() {
   if (state.sourceError) return 'ソースにエラーがあります。修正してから予約してください';
   if (placeholdersLeft().length > 0) return insertUi.patterns.placeholderWords(placeholdersLeft(), '予約');
+  const chosen = askPlaceholderTexts('予約');
+  if (chosen !== null) return chosen;
   await saveNow();
   if (saving.conflict || state.source !== saving.savedSource) return '保存できていないため、予約できません';
   // The version scheduled is published as it is: its forms' and fields' names stay (forms.md §2.1).

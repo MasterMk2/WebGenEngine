@@ -56,6 +56,9 @@ final class Schema
         'part_problems' => [
             'CREATE TABLE IF NOT EXISTS part_problems ( id TEXT PRIMARY KEY, problems TEXT NOT NULL, at INTEGER NOT NULL )',
         ],
+        'part_used_slots' => [
+            'CREATE TABLE IF NOT EXISTS part_used_slots ( id TEXT NOT NULL, slot TEXT NOT NULL, used_at INTEGER NOT NULL, PRIMARY KEY (id, slot) )',
+        ],
         'page_layout' => [
             'CREATE TABLE IF NOT EXISTS page_layout ( id TEXT PRIMARY KEY REFERENCES pages(id), layout TEXT NOT NULL )',
         ],
@@ -168,6 +171,12 @@ final class Schema
         // Plugins.php
         'plugin_state' => [
             'CREATE TABLE IF NOT EXISTS plugin_state ( id TEXT PRIMARY KEY, permissions TEXT NOT NULL, approved_at INTEGER NOT NULL )',
+        ],
+        'plugin_rule_offs' => [
+            'CREATE TABLE IF NOT EXISTS plugin_rule_offs ( plugin TEXT NOT NULL, rule TEXT NOT NULL, off_at INTEGER NOT NULL, PRIMARY KEY (plugin, rule) )',
+        ],
+        'plugin_exports' => [
+            'CREATE TABLE IF NOT EXISTS plugin_exports ( kind TEXT NOT NULL, name TEXT NOT NULL, sha256 TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (kind, name, sha256) )',
         ],
         // PrivateView.php
         'view_tickets' => [

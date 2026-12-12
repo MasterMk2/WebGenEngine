@@ -85,6 +85,21 @@
       {"name":"another ref wrong","source":"{\"v\":1,\"fields\":{\"name\":\"a\",\"event\":\"b\",\"also\":\"C\"}}","error":{"code":"E_DATA_VALUE","field":"also"}}
     ]
   },
+  "outward": {
+    "about": "A ref of types.json to a plugin's type, the plugin named (data.md §9.15). declared is types.json alone; plugin is the plugin's id and types. editorOff is what GET /api/ping gives while the plugin is not on (types.json read alone: the ref says it points to nothing there, absent), editorOn with it on (its types after types.json's). The values the ref takes are any ref's: the name a thing of the type it points to could have, checked by Data.php and data-core.mjs alike, on or off.",
+    "declared": [{"id": "timetable", "label": "タイムテーブル", "title": "name", "fields": [{"name": "name", "label": "企画名", "type": "text", "required": true}, {"name": "event", "label": "出展", "type": "ref", "to": "exhibitor", "plugin": "shows"}], "table": ["name", "event"], "links": {"name": "event"}}],
+    "plugin": {"id": "shows", "types": [{"id": "exhibitor", "label": "出展", "title": "name", "fields": [{"name": "name", "label": "企画名", "type": "text"}], "page": "exhibitors.html"}]},
+    "editorOff": [{"id": "timetable", "label": "タイムテーブル", "title": "name", "fields": [{"name": "name", "label": "企画名", "type": "text", "required": true, "max": 200}, {"name": "event", "label": "出展", "type": "ref", "required": false, "to": "exhibitor", "plugin": "shows", "absent": true}]}],
+    "editorOn": [{"id": "timetable", "label": "タイムテーブル", "title": "name", "fields": [{"name": "name", "label": "企画名", "type": "text", "required": true, "max": 200}, {"name": "event", "label": "出展", "type": "ref", "required": false, "to": "exhibitor", "plugin": "shows"}]}, {"id": "exhibitor", "label": "出展", "title": "name", "fields": [{"name": "name", "label": "企画名", "type": "text", "required": false, "max": 200}]}],
+    "type": "timetable",
+    "cases": [
+      {"name":"a thing's name","source":"{\"v\":1,\"fields\":{\"name\":\"合成のコーラス\",\"event\":\"chorus\"}}","error":null,"missing":null,"title":"合成のコーラス"},
+      {"name":"empty","source":"{\"v\":1,\"fields\":{\"name\":\"a\",\"event\":\"\"}}","error":null,"missing":null,"title":"a"},
+      {"name":"the longest name exhibitor may have (49)","source":"{\"v\":1,\"fields\":{\"name\":\"a\",\"event\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}","error":null,"missing":null,"title":"a"},
+      {"name":"one more than that (50)","source":"{\"v\":1,\"fields\":{\"name\":\"a\",\"event\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}","error":{"code":"E_DATA_VALUE","field":"event"}},
+      {"name":"capitals","source":"{\"v\":1,\"fields\":{\"name\":\"a\",\"event\":\"Chorus\"}}","error":{"code":"E_DATA_VALUE","field":"event"}}
+    ]
+  },
   "translations": {
     "about": "A type with translated fields (i18n.md §6) and the translations of things of it (\"tr\", by language), checked by Data.php and data-core.mjs alike. langs are the languages a translation may be in (the site’s but its main one; none for a site in one language). declared is as types.json has it; editor is what GET /api/ping gives the editor for it.",
     "declared": {"id":"exhibitor","label":"出展","title":"name","fields":[{"name":"name","label":"名前","type":"text","required":true,"max":20,"translate":true},{"name":"kind","label":"区分","type":"choice","values":["ステージ","屋内"]},{"name":"about","label":"紹介","type":"longtext","max":30,"translate":true},{"name":"site","label":"サイト","type":"url"},{"name":"note","label":"メモ","type":"text","translate":false}],"page":"exhibitors.html","i18n":{"en":{"label":"Exhibitors","fields":{"name":{"label":"Name"},"kind":{"label":"Category","values":{"ステージ":"Stage","屋内":"Indoor"}}}}}},

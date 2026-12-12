@@ -54,8 +54,9 @@ final class SiteSource
         'second_factors' => 'left',
         'recovery_codes' => 'left',
         'operator_files' => 'left',
-        // What admins approved, what the server did.
+        // What admins approved (the plugins' rules they turned off too), what the server did.
         'plugin_state' => 'left',
+        'plugin_rule_offs' => 'left',
         'svc_nonces' => 'left',
         'cron_runs' => 'left',
         // What the site's forms took, and who is told of them by e-mail (someone's personal data).
@@ -115,6 +116,11 @@ final class SiteSource
         // What the last writing of each page found of its parts (nocode-plugins.md §2.5): it follows the
         // site's files, as site_files; the pages written from a zip note their own.
         'part_problems' => 'left',
+        // The slots' names each part published once (nocode-plugins.md §3.5): what this site's pages may
+        // fill, kept so the editor never names a new slot so; a site made from a zip starts its own.
+        'part_used_slots' => 'left',
+        // What this site exported as plugins (nocode-plugins.md §4.9): its own record, never another site's source.
+        'plugin_exports' => 'left',
     ];
 
     /** A source's bytes at most, as Api takes one (its MAX_SOURCE). */

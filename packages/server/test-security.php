@@ -809,7 +809,7 @@ $samples = [
     ['POST', '/api/pages/nopage/meta'], ['GET', '/api/pages/nopage/versions'], ['GET', '/api/pages/part-nopart/impact'], ['POST', '/api/pages/nopage/publish'], ['GET', '/api/plugins'], ['POST', '/api/plugins/nothing/enable'],
     ['GET', '/api/reviews'], ['POST', '/api/pages/nopage/request'], ['POST', '/api/pages/nopage/reject'], ['GET', '/api/users'], ['POST', '/api/users'],
     ['POST', '/api/users/nobody/role'], ['POST', '/api/forms/nopage/inquiry'], ['GET', '/api/inquiries'], ['POST', '/api/inquiries/1/read'], ['POST', '/api/inquiries/delete'],
-    ['GET', '/api/inquiries/notify'], ['POST', '/api/inquiries/notify'], ['POST', '/api/inquiries/notify/add'], ['GET', '/api/rules'], ['POST', '/api/rules/test'], ['GET', '/api/schedules'], ['POST', '/api/pages/nopage/schedule'], ['GET', '/api/cron'],
+    ['GET', '/api/inquiries/notify'], ['POST', '/api/inquiries/notify'], ['POST', '/api/inquiries/notify/add'], ['GET', '/api/rules'], ['POST', '/api/rules/test'], ['POST', '/api/rules/plugin'], ['GET', '/api/schedules'], ['POST', '/api/pages/nopage/schedule'], ['GET', '/api/cron'],
     ['GET', '/api/backups'], ['POST', '/api/backups'], ['POST', '/api/backups/20261201-000000-auto/restore'], ['GET', '/api/design'], ['POST', '/api/design/draft'],
     ['GET', '/api/settings'], ['POST', '/api/settings'], ['GET', '/api/account'], ['POST', '/api/account/reauth'], ['POST', '/api/account/second-factor/begin'],
     ['POST', '/api/account/sessions/end-others'], ['POST', '/api/users/nobody/second-factor'], ['GET', '/api/security'], ['POST', '/api/security/quarantine'],
@@ -831,6 +831,8 @@ $samples = [
     ['GET', '/api/site-source'], ['POST', '/api/site-source/check'],
     // A plugin as a zip, taken out and added from the screen (nocode-plugins.md §4.3, §4.4).
     ['GET', '/api/plugin-files'], ['POST', '/api/plugin-files/check'],
+    // A plugin's zip taken into the site (nocode-plugins.md §4.9).
+    ['POST', '/api/plugin-files/adopt'],
     // WebGenEngine's own updates (updates.md §9).
     ['GET', '/api/updates'], ['POST', '/api/updates/check'],
     // The lines outside a .htaccess's block, accepted (security-status.md §4.8).

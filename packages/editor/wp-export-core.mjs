@@ -370,6 +370,14 @@ const segmentOk = (s) => {
   return d !== '' && !d.startsWith('.') && !/[\u0000- \u007f/\\%?#]/.test(d);
 };
 const urlOrEmpty = (v, where) => (v === '' ? v : url(v, where));
+/**
+ * A path from the home address as the plugin writes a list's (site.json's postTypes[].archive) or where a
+ * category's or tag's address starts (links.json's terms): segments of letters, digits and "_%.-" (not
+ * "." nor ".."), each ending with "/"; no "//" (another host's address as a browser reads it). Each
+ * segment read as a browser and a server read it, decoded (the review of #207): UTF-8, not starting with
+ * "." (".", "..", ".htaccess"), no "/", "\", "%" (encoded twice), "?", "#", space nor control character.
+ */
+const homePath = (v) => typeof v === 'string' && v.length <= 201 && /^\/(?:(?!\.\.?\/)[A-Za-z0-9_%.-]+\/)+$/.test(v) && v.split('/').slice(1, -1).every(segmentOk);
 const version = (v, where) => str(v, where, 50);
 
 // ------------------------------------------------------------ the manifest
@@ -597,6 +605,12 @@ const CHECKS = {
     obj(d, 'links');
     if (d.version !== 1) wrong('version');
     url(d.base, 'base');
+    // Where the categories' and the tags' addresses start (redirects.md §2.2; an export of an older plugin
+    // has none, and a site without pretty addresses null): each a path from the home address (homePath).
+    opt(d, 'terms', (t) => {
+      obj(t, 'terms');
+      for (const k of ['category', 'tag']) opt(t, k, (v) => (homePath(v) ? v : wrong(`terms.${k}`)));
+    });
     const ids = new Set();
     arr(d.items, 'items').forEach((it, i) => {
       const at = `items[${i}]`;
@@ -653,11 +667,8 @@ const CHECKS = {
         names.add(t.name);
         str(t.label, `${at}.label`, 1000);
         bool(t.hasArchive, `${at}.hasArchive`);
-        // A path from the home address: segments of letters, digits and "_%.-" (not "." nor ".."), each
-        // ending with "/"; no "//" (another host's address as a browser reads it). Each segment read as a
-        // browser and a server read it, decoded (the review of #207): UTF-8, not starting with "." (".",
-        // "..", ".htaccess"), no "/", "\", "%" (encoded twice), "?", "#", space nor control character.
-        if (t.archive !== null && !(typeof t.archive === 'string' && t.archive.length <= 201 && /^\/(?:(?!\.\.?\/)[A-Za-z0-9_%.-]+\/)+$/.test(t.archive) && t.archive.split('/').slice(1, -1).every(segmentOk))) wrong(`${at}.archive`);
+        // A path from the home address (homePath), or null.
+        if (t.archive !== null && !homePath(t.archive)) wrong(`${at}.archive`);
       });
     });
   },

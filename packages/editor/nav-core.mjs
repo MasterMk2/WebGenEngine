@@ -1,0 +1,126 @@
+// The admin screens' navigation on the left (docs/design/editor-ux.md §4.1.1): which items, for whom,
+// in which group and under which names. The judgement alone, tested in node (nav-core.test.mjs);
+// admin-nav.mjs draws it and asks the server which screens it gives.
+
+import { editionOf } from './edition-core.mjs';
+
+/**
+ * The items in their order. `who` is what one must be able to do to have the item: everyone signed in
+ * ("edit"), editors and admins ("publish"), admins ("admin"). `ask` names the question whose yes shows
+ * it (questionsFor); without one, it shows for whoever `who` lets.
+ */
+export const NAV_ITEMS = [
+  { id: 'home', href: 'home.html', label: 'ホーム', group: '', who: 'edit' },
+  { id: 'list', href: 'posts.html', label: '', group: '', who: 'edit' },
+  { id: 'media', href: 'media.html', label: 'メディア', group: '', who: 'edit', ask: 'media' },
+  { id: 'inquiries', href: 'inquiries.html', label: 'お問い合わせ', group: '', who: 'publish', ask: 'inquiries' },
+  { id: 'theme', href: 'theme.html', label: '色・スタイル', group: 'デザイン', who: 'admin', ask: 'settings' },
+  { id: 'design', href: 'design.html', label: 'フォント', group: 'デザイン', who: 'admin', ask: 'design' },
+  { id: 'plugins', href: 'plugins.html', label: 'プラグイン', group: '管理', who: 'admin', ask: 'plugins' },
+  { id: 'security', href: 'security.html', label: 'セキュリティ', group: '管理', who: 'admin', ask: 'security' },
+  { id: 'settings', href: 'settings.html', label: 'サイト設定', group: '管理', who: 'admin', ask: 'settings' },
+  { id: 'types', href: 'types.html', label: 'データの種類', group: '管理', who: 'admin', ask: 'types' },
+  { id: 'editions', href: 'editions.html', label: 'エディション', group: '管理', who: 'admin', ask: 'editions' },
+  { id: 'redirects', href: 'redirects.html', label: 'アドレスの転送', group: '管理', who: 'admin', ask: 'import' },
+  { id: 'operations', href: 'operations.html', label: 'バックアップと定期実行', group: '管理', who: 'admin', ask: 'cron' },
+  { id: 'source', href: 'source.html', label: 'エクスポート・インポート', group: '管理', who: 'admin', ask: 'settings' },
+  { id: 'import', href: 'import.html', label: 'WordPress からインポート', group: '管理', who: 'admin', ask: 'import' },
+];
+
+/**
+ * The screens with the navigation and the item each is (terms.html is the list's: categories are posts'
+ * business; rules.html, the forms' rules, is the messages' screen's, where it is opened from).
+ */
+const SCREENS = {
+  'home.html': 'home', 'posts.html': 'list', 'terms.html': 'list', 'media.html': 'media', 'inquiries.html': 'inquiries', 'rules.html': 'inquiries',
+  'theme.html': 'theme', 'design.html': 'design', 'plugins.html': 'plugins', 'security.html': 'security', 'settings.html': 'settings',
+  'types.html': 'types', 'editions.html': 'editions', 'redirects.html': 'redirects', 'operations.html': 'operations',
+  'source.html': 'source', 'import.html': 'import',
+};
+
+/** What the site is, from ping: "blog" (a blog alone), "site", "both" (a site with its blog) or "plain" (no kind chosen). */
+export function placeOf(ping) {
+  if (ping?.site === true) return ping.blog === true ? 'both' : 'site';
+  return ping?.blog === true ? 'blog' : 'plain';
+}
+
+/** The list's name, as posts.html calls itself there. */
+export function listLabel(ping) {
+  return { blog: '記事一覧', plain: '記事一覧', site: 'ページ一覧', both: '記事・ページ一覧' }[placeOf(ping)];
+}
+
+/**
+ * What the person may do: "admin", "publish" or "edit". Behind a front there is no account in ping, and
+ * WebGenEngine does not know who is an admin: "admin", so that the screens the front gives are asked
+ * for, as the list of pages did (posts-core.mjs mayBeAdmin). The server refuses what one may not do anyway.
+ */
+export function roleOf(account) {
+  if (!Array.isArray(account?.can)) return 'admin';
+  if (account.can.includes('admin')) return 'admin';
+  return account.can.includes('publish') ? 'publish' : 'edit';
+}
+
+const RANK = { edit: 0, publish: 1, admin: 2 };
+const mayHave = (role, who) => RANK[role] >= RANK[who];
+
+/**
+ * The questions to ask the server for this person and place, each a screen it may give: none of an
+ * admin's for one who is not one (a writer's and an editor's screens ask nothing of them).
+ * - media: its module loads (a front may not pass its files)
+ * - inquiries: a site with its address on its own (where its forms send)
+ * - settings, import: on its own (behind a front there is no account, and these are not asked)
+ * - design, cron: asked of an admin, or behind a front
+ * - plugins: where the operator made a place for them (ping.plugins)
+ * - types: the settings' yes, for a site
+ * - editions: an edition's settings at the server's root, for an edition
+ * - security: an admin's account (its count is the security mark's, security-ui.mjs)
+ */
+export function questionsFor(ping) {
+  const role = roleOf(ping?.account);
+  const own = Boolean(ping?.account);
+  const asks = ['media'];
+  if (own && mayHave(role, 'publish') && typeof ping?.siteUrl === 'string') asks.push('inquiries');
+  if (role !== 'admin') return asks;
+  asks.push('design', 'cron');
+  if (own) asks.push('settings', 'import', 'security');
+  if (own && ping?.site === true) asks.push('types');
+  if (ping?.plugins === true) asks.push('plugins');
+  if (editionOf(ping) !== null) asks.push('editions');
+  return asks;
+}
+
+/**
+ * The items to show, in their order, for this person and place: those `who` lets whose question (if
+ * any) answered yes ($answered, a set of the questions' names). Each {id, href, label, group}.
+ */
+export function navItems(ping, answered) {
+  const role = roleOf(ping?.account);
+  const yes = answered instanceof Set ? answered : new Set(answered ?? []);
+  return NAV_ITEMS
+    .filter((item) => mayHave(role, item.who) && (item.ask === undefined || yes.has(item.ask)))
+    .map(({ id, href, label, group }) => ({ id, href, label: id === 'list' ? listLabel(ping) : label, group }));
+}
+
+/** The item of the screen at `pathname` (its last name), for aria-current; null for a screen without the navigation. */
+export function currentOf(pathname) {
+  const name = String(pathname ?? '').split('/').pop() || '';
+  return SCREENS[name] ?? null;
+}
+
+/**
+ * Where the answers are kept for the tab (sessionStorage): by the person, what they may do, the place,
+ * whether plugins have a place and the edition, so that another person or another edition in the same
+ * tab asks again. The counts (unread, security) are never kept.
+ */
+export function cacheKey(ping) {
+  const a = ping?.account;
+  return ['wge-nav', typeof a?.name === 'string' ? a.name : '', roleOf(a), placeOf(ping), ping?.plugins === true ? 'p' : '', editionOf(ping)?.id ?? ''].join(':');
+}
+
+/** The words of the item for the messages from the forms, with how many are unread. */
+export function inquiriesLabel(unread) {
+  return Number.isInteger(unread) && unread > 0 ? `お問い合わせ（未読 ${unread}）` : 'お問い合わせ';
+}
+
+/** The words of the navigation's own controls. */
+export const NAV_WORDS = { name: '管理メニュー', toggle: 'メニュー' };

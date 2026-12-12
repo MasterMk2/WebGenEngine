@@ -540,14 +540,83 @@ final class FormRules
         }
         try {
             $out = [];
+            // Those an admin turned off one by one (A9): "enabled" is whether it runs, the one value every
+            // reader looks at; "off" says an admin turned it off, "pluginEnabled" what the plugin says.
+            $offs = $plugins->ruleOffs();
             foreach ($plugins->resolve()['rules'] as $r) {
-                $out[] = array_replace($r['rule'], ['id' => $r['plugin'] . ':' . $r['rule']['id']]) + ['plugin' => ['id' => $r['plugin'], 'name' => $r['pluginName']], 'ruleId' => $r['rule']['id']];
+                $own = ($r['rule']['enabled'] ?? true) === true;
+                $off = isset($offs[$r['plugin']][$r['rule']['id']]);
+                $out[] = array_replace($r['rule'], ['id' => $r['plugin'] . ':' . $r['rule']['id'], 'enabled' => $own && !$off])
+                    + ['plugin' => ['id' => $r['plugin'], 'name' => $r['pluginName']], 'ruleId' => $r['rule']['id'], 'pluginEnabled' => $own, 'off' => $off];
             }
             return $out;
         } catch (\Throwable) {
             error_log('wge: the plugins\' rules could not be read; they do not run');
             return [];
         }
+    }
+
+    /**
+     * $rules (as for() gave them) without the plugins' rules an admin has turned off by now, read again just
+     * before they run (afterKept may run them once the visitor is answered). The site's own as they are.
+     *
+     * @param list<array<string, mixed>> $rules
+     * @return list<array<string, mixed>>
+     */
+    private function notTurnedOff(array $rules): array
+    {
+        if (array_filter($rules, static fn (array $r): bool => isset($r['plugin'])) === []) {
+            return $rules;
+        }
+        try {
+            $plugins = ($this->site)()['plugins'] ?? null;
+            $offs = $plugins instanceof Plugins ? $plugins->ruleOffs() : [];
+        } catch (\Throwable) {
+            // Not known which are off: none of the plugins' runs (the site's own do).
+            error_log('wge: the plugins\' rules turned off could not be read; the plugins\' rules do not run');
+            return array_values(array_filter($rules, static fn (array $r): bool => !isset($r['plugin'])));
+        }
+        return array_values(array_filter($rules, static fn (array $r): bool => !isset($r['plugin']) || !isset($offs[$r['plugin']['id']][$r['ruleId']])));
+    }
+
+    /** What the plugins' rules are as the screen was shown them (pluginRules()), as a hash: what a change is asked against. */
+    private static function pluginHash(array $rules): string
+    {
+        return hash('sha256', json_encode($rules, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * POST /api/rules/plugin ({"plugin", "rule", "enabled", "expectedHash"}; nocode-plugins.md §5.9, A9): an
+     * admin turns one rule of a plugin that is on off (it does not run, whatever it is on its form), or back
+     * on (as the plugin has it: one the plugin turned off stays off). Only a rule the plugins that are on
+     * declare; judged with the folders read again, holding the plugins' lock and the rules' (an import, an
+     * update, a plugin turned on or off come one at a time with it), against the plugins' rules as the
+     * screen showed them (pluginHash: who turned which off, and what each rule is, so a rule a new version
+     * changed is never turned on unseen). Said as GET says it.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private function turnPluginRule(array $input, array $forms): array
+    {
+        $plugins = ($this->site)()['plugins'] ?? null;
+        if (array_diff(array_keys($input), ['plugin', 'rule', 'enabled', 'expectedHash']) !== [] || !is_string($input['plugin'] ?? null) || preg_match('/^' . Plugins::ID . '$/D', $input['plugin']) !== 1
+            || !self::ident($input['rule'] ?? null) || !is_bool($input['enabled'] ?? null) || !is_string($input['expectedHash'] ?? null) || preg_match('/^[0-9a-f]{64}$/D', $input['expectedHash']) !== 1) {
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'plugin・rule・enabled（true か false）・expectedHash（読んだときの pluginHash）が要ります。']];
+        }
+        if (!$plugins instanceof Plugins) {
+            return [404, ['ok' => false, 'reason' => 'not-found']];
+        }
+        return $this->locked(fn (): array => $plugins->locked(function () use ($plugins, $input, $forms): array {
+            $now = $this->pluginRules();
+            if (!hash_equals(self::pluginHash($now), $input['expectedHash'])) {
+                return [409, ['ok' => false, 'reason' => 'plugin-rules-changed', 'message' => 'プラグインのルールが変わりました（ほかの人の操作か、プラグインの更新・有効化）。再読み込みしてから操作してください。']];
+            }
+            if (array_filter($now, static fn (array $r): bool => $r['plugin']['id'] === $input['plugin'] && $r['ruleId'] === $input['rule']) === []) {
+                return [404, ['ok' => false, 'reason' => 'not-found', 'message' => 'そのルールは、有効なプラグインのルールにありません。']];
+            }
+            $plugins->setRuleOff($input['plugin'], $input['rule'], !$input['enabled'], ($this->now)());
+            return [200, ['ok' => true] + $this->shown($forms)];
+        }, [500, ['ok' => false, 'reason' => 'storage']]));
     }
 
     /**
@@ -610,6 +679,8 @@ final class FormRules
         $mail = null;
         $made = [];
         try {
+            // A plugin's rule an admin turned off since the message's rules were chosen (for()): not run (A9).
+            $rules = $this->notTurnedOff($rules);
             $count = 0;
             // What was not run is one row a message for each reason, of the first rule it was of (the review
             // of ⑤b, 6: 1,500 rows a message with 500 rules of plugins that meet, before).
@@ -1088,6 +1159,10 @@ final class FormRules
         if ($target === '/api/rules/test') {
             return $this->test($input, $raw, $published);
         }
+        if ($target === '/api/rules/plugin') {
+            [$status, $reply] = $this->turnPluginRule($input, $forms);
+            return [$status, $status === 200 ? $reply + ['forms' => self::formsShown($published)] : $reply];
+        }
         // Saved: said as GET says it, so the screen goes on from the answer.
         [$status, $reply] = $this->save($input, $raw, $forms);
         return [$status, $status === 200 ? $reply + ['forms' => self::formsShown($published)] : $reply];
@@ -1100,12 +1175,12 @@ final class FormRules
         $types = $this->types();
         $notify = $this->notices?->preview();
         // The plugins' rules that run after the site's (nocode-plugins.md §5.9), only when there are any.
-        // The screen shows them without changing them: a plugin's rules change with a new version of it,
-        // and stop when it is turned off.
+        // The screen changes none of what they are (a plugin's rules change with a new version of it, and
+        // stop when it is turned off); an admin may turn one off, or back on (A9), against pluginHash.
         $plugin = $this->pluginRules();
         $refs = $plugin === [] ? [] : self::pluginRefs($plugin, $forms, $types);
         $pluginShown = array_map(static fn (int $i, array $r): array => $r + ['problems' => $refs[$i] ?? []], array_keys($plugin), $plugin);
-        return ($pluginShown === [] ? [] : ['pluginRules' => $pluginShown]) + [
+        return ($pluginShown === [] ? [] : ['pluginRules' => $pluginShown, 'pluginHash' => self::pluginHash($plugin)]) + [
             'rules' => $now['raw'],
             'hash' => $now['hash'],
             'problems' => $now['rules'] === null ? [] : self::refs($now['rules'], $forms, $types),

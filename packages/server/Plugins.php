@@ -290,6 +290,97 @@ final class Plugins
         $this->db->prepare('DELETE FROM plugin_state WHERE id = ?')->execute([$id]);
     }
 
+    // ------------------------------------------------------------ the rules an admin turned off (nocode-plugins.md §5.9, A9)
+
+    /**
+     * The rules of plugins an admin turned off one by one, on the rules' screen (FormRules): by plugin id,
+     * each rule's id => when. Kept apart from the approvals (plugin_state, which turning a plugin off
+     * takes away): a rule stays off while its plugin is turned off and on, and across new versions of it,
+     * by the plugin's id and the rule's; deleted with the plugin, or a plugin added anew, they are
+     * forgotten (forgetRuleOffs). The table is made when one is first turned off: a site that never does
+     * has the tables it had.
+     *
+     * @return array<string, array<string, int>>
+     */
+    public function ruleOffs(): array
+    {
+        if (!$this->hasRuleOffs()) {
+            return [];
+        }
+        $out = [];
+        foreach ($this->db->query('SELECT plugin, rule, off_at FROM plugin_rule_offs ORDER BY plugin, rule')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $out[(string) $r['plugin']][(string) $r['rule']] = (int) $r['off_at'];
+        }
+        return $out;
+    }
+
+    /** Turns the rule $rule of the plugin $id off (not to run) or back on (as its plugin says). */
+    public function setRuleOff(string $id, string $rule, bool $off, int $now): void
+    {
+        if ($off) {
+            $this->db->exec('CREATE TABLE IF NOT EXISTS plugin_rule_offs ( plugin TEXT NOT NULL, rule TEXT NOT NULL, off_at INTEGER NOT NULL, PRIMARY KEY (plugin, rule) )');
+            $this->db->prepare('INSERT OR IGNORE INTO plugin_rule_offs (plugin, rule, off_at) VALUES (?, ?, ?)')->execute([$id, $rule, $now]);
+        } elseif ($this->hasRuleOffs()) {
+            $this->db->prepare('DELETE FROM plugin_rule_offs WHERE plugin = ? AND rule = ?')->execute([$id, $rule]);
+        }
+    }
+
+    /**
+     * Forgets the rules turned off of $id: a plugin deleted from the screen, or one added anew (not one
+     * whose approval a clash took). A table of that name not as made here (the review of #216): said in
+     * the log, and the deleting or adding goes on; what is turned off cannot be read then either, and no
+     * plugin's rule runs (FormRules), so nothing turned off of it runs by this.
+     */
+    public function forgetRuleOffs(string $id): void
+    {
+        try {
+            if ($this->hasRuleOffs()) {
+                $this->db->prepare('DELETE FROM plugin_rule_offs WHERE plugin = ?')->execute([$id]);
+            }
+        } catch (\Throwable $e) {
+            error_log('wge: the plugins\' rules turned off could not be forgotten: ' . $e->getMessage());
+        }
+    }
+
+    private function hasRuleOffs(): bool
+    {
+        return $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'plugin_rule_offs'")->fetchColumn() !== false;
+    }
+
+    // ------------------------------------------------------------ what this site exported (nocode-plugins.md §4.9, A5)
+
+    /** The exports kept of each part's or type's name, the newest ones. */
+    public const MAX_EXPORTED = 20;
+
+    /**
+     * Keeps that this site exported $kind ('part' or 'type') $name as it was then ($sha256), so that a
+     * zip taken back in is judged by the server's record of what was exported, never by what the zip says
+     * it was (the review of #233, low 2). The newest MAX_EXPORTED of each name. The table is made with
+     * the first export.
+     */
+    public function noteExported(string $kind, string $name, string $sha256, int $at): void
+    {
+        $this->db->exec('CREATE TABLE IF NOT EXISTS plugin_exports ( kind TEXT NOT NULL, name TEXT NOT NULL, sha256 TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (kind, name, sha256) )');
+        $this->db->prepare('INSERT INTO plugin_exports (kind, name, sha256, at) VALUES (?, ?, ?, ?) ON CONFLICT(kind, name, sha256) DO UPDATE SET at = excluded.at')->execute([$kind, $name, $sha256, $at]);
+        $q = $this->db->prepare('SELECT sha256 FROM plugin_exports WHERE kind = ? AND name = ? ORDER BY at DESC, sha256');
+        $q->execute([$kind, $name]);
+        $drop = $this->db->prepare('DELETE FROM plugin_exports WHERE kind = ? AND name = ? AND sha256 = ?');
+        foreach (array_slice($q->fetchAll(PDO::FETCH_COLUMN), self::MAX_EXPORTED) as $old) {
+            $drop->execute([$kind, $name, (string) $old]);
+        }
+    }
+
+    /** Whether this site exported $kind $name as $sha256 (noteExported); false where none is kept. */
+    public function exportedHere(string $kind, string $name, string $sha256): bool
+    {
+        if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'plugin_exports'")->fetchColumn() === false) {
+            return false;
+        }
+        $q = $this->db->prepare('SELECT 1 FROM plugin_exports WHERE kind = ? AND name = ? AND sha256 = ?');
+        $q->execute([$kind, $name, $sha256]);
+        return $q->fetchColumn() !== false;
+    }
+
     /**
      * Runs $change, a change of which plugins are on (turning one on or off, adding, updating or deleting
      * one from the screen), one at a time: holding plugins-added/.lock, with the folders read again
@@ -538,7 +629,8 @@ final class Plugins
         }
         if (array_key_exists('types', $m)) {
             try {
-                Data::fromDeclaration(['version' => 1, 'types' => $m['types']]);
+                // Its refs point to its own types only, naming no plugin (data.md §9.15).
+                Data::fromDeclaration(['version' => 1, 'types' => $m['types']], ofPlugin: true);
             } catch (DataError $e) {
                 return [$e->key, $e->getMessage()];
             }
@@ -1294,7 +1386,10 @@ final class Plugins
             }
             if ($clash === null && isset($m['types'])) {
                 try {
-                    Data::fromDeclaration(['version' => 1, 'types' => array_merge($types, $m['types'])]);
+                    // With whose each plugin's type is: types.json's refs to a plugin's type, there or not,
+                    // never stop another plugin (data.md §9.15).
+                    $owners = array_map(static fn (array $o): string => $o['id'], $typeOwner) + array_fill_keys(array_column($m['types'], 'id'), $p['id']);
+                    Data::fromDeclaration(['version' => 1, 'types' => array_merge($types, $m['types'])], $owners);
                 } catch (DataError $e) {
                     $clash = ['key' => 'types', 'message' => 'ほかのデータの種類と合わせると、' . $e->getMessage()];
                 }
@@ -1354,7 +1449,8 @@ final class Plugins
         ksort($scriptsOf, SORT_STRING);
         ksort($partsOf, SORT_STRING);
         return [
-            'data' => $types === [] ? null : Data::fromDeclaration(['version' => 1, 'types' => $types]),
+            // With whose each plugin's type is: a ref of types.json naming a plugin points to its type only (data.md §9.15).
+            'data' => $types === [] ? null : Data::fromDeclaration(['version' => 1, 'types' => $types], array_map(static fn (array $o): string => $o['id'], $typeOwner)),
             'list' => array_values($list),
             'scripts' => array_merge([], ...array_values($scriptsOf)),
             'parts' => array_merge([], ...array_values($partsOf)),

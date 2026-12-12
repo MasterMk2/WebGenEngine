@@ -66,8 +66,13 @@ test('after signing in, it goes back to one of the editor\'s own pages only', ()
   assert.equal(nextPage('#next=rules.html%23edit%3Dstall'), 'rules.html#edit=stall');
   assert.equal(nextPage('#next=import.html'), 'import.html');
   assert.equal(nextPage('#next=design.html'), 'design.html');
+  assert.equal(nextPage('#next=home.html'), 'home.html');
+  // The editor without a page (/editor/, where the server's root goes) is the home; with one, that page.
+  assert.equal(nextPage('#next=index.html'), 'home.html');
+  assert.equal(nextPage('#next=index.html%23p%3Dtop'), 'index.html#p=top');
+  // Anywhere else, or nowhere said: the home (editor-ux.md §4.1.1, §5).
   for (const away of ['#next=https%3A%2F%2Fevil.example%2F', '#next=%2F%2Fevil.example', '#next=..%2Fsite%2F', '#next=javascript%3Aalert(1)', '#next=index.html%3Fx', '#next=%E0%A4%A', '', '#p=top']) {
-    assert.equal(nextPage(away), 'index.html', away);
+    assert.equal(nextPage(away), 'home.html', away);
   }
 });
 
@@ -149,4 +154,23 @@ test('signing in again tells of passkeys added lately that this browser has not 
   delete globalThis.document;
   delete globalThis.localStorage;
   delete globalThis.fetch;
+});
+
+test('the second step advised where it is optional and not set up: a link to it beside the name (standalone.md §10.3)', () => {
+  const nudgeIn = (account, pathname) => {
+    const { toolbar, document } = fakePage();
+    Object.assign(globalThis, { document, location: { pathname } });
+    showAccount(account);
+    delete globalThis.document;
+    delete globalThis.location;
+    return toolbar.find((e) => e.className === 'link second-factor-nudge');
+  };
+  const writer = { name: 'writer', role: 'writer', can: ['edit'] };
+  const link = nudgeIn({ ...writer, secondFactor: 'suggested' }, '/editor/posts.html');
+  assert.equal(link?.href, 'account.html#second-factor');
+  assert.equal(link?.textContent, '2 段階認証を設定する');
+  // Set up, or where it is required (ping says nothing then): none.
+  assert.equal(nudgeIn(writer, '/editor/posts.html'), null);
+  // On the account page its section says it: none in the toolbar.
+  assert.equal(nudgeIn({ ...writer, secondFactor: 'suggested' }, '/editor/account.html'), null);
 });

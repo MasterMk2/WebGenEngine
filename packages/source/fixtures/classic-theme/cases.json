@@ -816,8 +816,10 @@
         "comments/layout-post/skip: コメント",
         "layout-extra/layout-post/skip: 関連記事",
         "post-list/layout-posts/guess: 記事一覧: カード 2 列（画像は上）",
-        "layout-same/layout-front/skip: トップページのレイアウト"
+        "layout-same/layout-front/skip: トップページのレイアウト",
+        "page-width/layout-page/guess: 固定ページの本文の幅 720px → 狭い（720px）"
       ],
+      "pageWidth": "narrow",
       "layouts": {
         "post": {
           "sidebar": null,
