@@ -133,6 +133,22 @@ check(Media::cleanName('') === null && Media::cleanName(' / ') === null && Media
 check(Media::cleanName(5) === false && Media::cleanName(null) === false && Media::cleanName(['a']) === false && Media::cleanName("\xff") === false, 'anything but a string of UTF-8 is refused');
 check(preg_match('/^' . Media::FILE . '$/D', '0123456789abcdef.png') === 1 && preg_match('/^' . Media::FILE . '$/D', '0123456789ABCDEF.png') !== 1 && preg_match('/^' . Media::FILE . '$/D', '0123456789abcdef.svg') !== 1 && preg_match('/^' . Media::FILE . '$/D', '../0123456789abcdef.png') !== 1, 'a file is named as Api names it: 16 lower-case hex digits and jpg, png, gif, webp or pdf');
 
+// The server never reads a picture's pixels (media.md §2.5, §10.2 の 1): no GD nor Imagick call in its
+// code, so it is the same with them as on a server without them (php:8.3-apache, the CI's). Only the
+// diagnosis (tools/diagnose.php) looks for them, to say so. (getimagesize reads a picture's head only,
+// and needs no GD: Media and Api use it for the width and height.)
+$readsPixels = [];
+foreach (glob(__DIR__ . '/*.php') ?: [] as $file) {
+    if (str_starts_with(basename($file), 'test')) {
+        continue;
+    }
+    $code = (string) file_get_contents($file);
+    if (preg_match('/\b(?:image(?:create\w*|webp|avif|jpeg|png|gif|scale|copy\w*)|gd_info)\s*\(|\bImagick\b|\bGmagick\b/i', $code, $m) === 1) {
+        $readsPixels[] = basename($file) . ': ' . $m[0];
+    }
+}
+check($readsPixels === [], 'no GD nor Imagick in the server\'s code: ' . json_encode($readsPixels));
+
 // ------------------------------------------------- part 2: without it, as before
 
 $oldDir = $tmp . '/old';

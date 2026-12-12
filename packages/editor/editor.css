@@ -1209,7 +1209,9 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .media-dialog[open] { display: flex; flex-direction: column; }
 .media-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px 0; }
 .media-dialog h2 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
-.media-dialog > .media-tools, .media-dialog > .posts-status { padding-inline: 16px; }
+.media-dialog > .media-tools, .media-dialog > .posts-status, .media-dialog > .media-share-note { padding-inline: 16px; }
+/* A window choosing a picture to share shows no WebP, and says so (media.md §10.2 の 3). */
+.media-share-note { margin: 0 0 4px; color: var(--muted); font-size: 13px; }
 .media-dialog > .media-list { padding: 0 16px 16px; overflow: auto; min-height: 0; flex: 1 1 auto; }
 .media-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; padding-block: 12px 4px; }
 .media-filter, .media-kind { display: grid; gap: 2px; }
