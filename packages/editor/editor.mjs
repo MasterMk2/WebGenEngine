@@ -5158,6 +5158,9 @@ if (ping?.wge === 1) {
 }
 if (serverMode) {
   $('posts-link').hidden = false;
+  // Who else has this page open (editor-ux.md §6.1): a module of its own, so that a front without its
+  // way, or a page not answered, says nothing. Told only: saving keeps its 409.
+  import('./presence.mjs').then((m) => m.startPresence(pageId, $('presence-bar'))).catch(() => {});
   // "サンプルに戻す" is for trying the editor alone; on the server it would replace a real page.
   $('reset').hidden = true;
   postInSite = siteMode && page.meta?.kind === 'post';
@@ -5220,7 +5223,7 @@ if (serverMode && siteMode) loadLinkChoices();
 if (serverMode) scheduling = await scheduleInEditor({ pageId, revision: () => saving.revision, ready: scheduleReady, status });
 // Requests to publish (review.md §5): a module of its own, loaded so that a front which does not
 // pass its files leaves the editor as it was.
-if (serverMode) review = await import('./review.mjs').then((m) => m.editorReview({ pageId, status, ready: readyToAsk, source: () => state.source })).catch(() => null);
+if (serverMode) review = await import('./review.mjs').then((m) => m.editorReview({ pageId, status, ready: readyToAsk, source: () => state.source, search: () => (seoBox ? { seoTitle: seoTitleValue($('page-seo-title').value), noindex: $('page-noindex').checked } : null) })).catch(() => null);
 // A blog post's categories and tags (taxonomy.md §6.1), as the requests' module: none where the server
 // (or a front) does not answer their list. A writer may change a published post's no more than its title.
 if (serverMode && ping.blog === true && !isPart(pageId) && (!siteMode || postInSite)) {

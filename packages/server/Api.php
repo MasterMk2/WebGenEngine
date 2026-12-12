@@ -4929,11 +4929,11 @@ final class Api
     /**
      * The pages, newest date first (pages without a date last, by id).
      *
-     * @return list<array{id: string, title: string, date: string|null, description: string, published: bool, savedAt: int|null}>
+     * @return list<array{id: string, title: string, date: string|null, description: string, published: bool, savedAt: int|null, seoTitle?: string, noindex?: true}>
      */
     private function listPages(bool $publishedOnly, ?string $kind = null): array
     {
-        $rows = $this->db->query('SELECT p.id, p.published, p.draft_saved_at, m.title, m.date, m.description FROM pages p LEFT JOIN page_meta m ON m.id = p.id
+        $rows = $this->db->query('SELECT p.id, p.published, p.draft_saved_at, m.title, m.date, m.description, m.seo_title, m.noindex FROM pages p LEFT JOIN page_meta m ON m.id = p.id
             WHERE p.id NOT IN (SELECT id FROM deleted_pages)')->fetchAll(PDO::FETCH_ASSOC);
         $pages = [];
         foreach ($rows as $r) {
@@ -4952,6 +4952,14 @@ final class Api
                 'published' => $r['published'] !== null,
                 'savedAt' => $r['draft_saved_at'] !== null ? (int) $r['draft_saved_at'] : null,
             ];
+            // Its title for search results and "not shown in search engines", only when set, as metaOf() says
+            // them (wp-import.md §12.9): the window that publishes a writer's request shows them (review.md §5).
+            if ((string) ($r['seo_title'] ?? '') !== '') {
+                $page['seoTitle'] = (string) $r['seo_title'];
+            }
+            if ((int) ($r['noindex'] ?? 0) === 1) {
+                $page['noindex'] = true;
+            }
             // A site's page: where it goes when next published, and where it is now (site.md §3).
             // A post's categories and tags, when it has any (taxonomy.md §4).
             if ($post) {

@@ -201,7 +201,7 @@ final class SiteAdmin
      *        of the data folder's without a version (a post's change leaves what it did not write to cron)
      * @param bool $rawHtml raw HTML of admins: the operator allowed it and the site is apart from the
      *        editor's origin (rendering.md §7.23); false: every Html sanitized, as before
-     * @return array{api: Api, forms: ?Forms, formsOff: ?string, notices: ?FormNotices, rules: ?FormRules, plugins: ?Plugins, design: Design, theme: ?array, copySamples: bool, mail: Mail, mailName: string, data: ?Data}|string
+     * @return array{api: Api, forms: ?Forms, formsOff: ?string, notices: ?FormNotices, rules: ?FormRules, plugins: ?Plugins, design: Design, theme: ?array, copySamples: bool, mail: Mail, mailName: string, data: ?Data, unused: array<string, list<string>>}|string
      */
     public static function open(
         string $packages,
@@ -227,12 +227,17 @@ final class SiteAdmin
         bool $rawHtml = false,
     ): array|string {
         $theme = null;
+        $unused = [];
         if (is_file($data . '/theme.json')) {
             $theme = json_decode((string) file_get_contents($data . '/theme.json'), true);
             if (!is_array($theme)) {
                 return 'theme.json is not a JSON object';
             }
+            // What this version does not know (a later version's) is left out, and the site served with
+            // the rest; the file stays as it is, and the security screen says so (updates.md §11).
+            [$theme, $unused['theme.json']] = Renderer::knownTheme(json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $theme);
         }
+        $unused['site.json'] = self::unusedKeys($data . '/' . self::FILE);
         try {
             $renderer = Renderer::fromFiles($packages . '/source', $theme);
         } catch (RenderError $e) {
@@ -341,7 +346,27 @@ final class SiteAdmin
             'mailName' => $siteName ?: $blogTitle,
             // The data types as Api has them, for taking the site's source out and back (site-export.md).
             'data' => $types,
+            // The keys of theme.json and site.json this version does not use, by file (none: no file).
+            'unused' => array_filter($unused),
         ];
+    }
+
+    /**
+     * The keys of a site.json (readScreen's file) this version does not use: a later version's, or one
+     * an earlier version had; readScreen passes them over and a save keeps them. In the order of their
+     * bytes. None when the file cannot be read (readScreen says why).
+     *
+     * @return list<string>
+     */
+    public static function unusedKeys(string $file): array
+    {
+        [$value] = is_file($file) ? SiteFiles::readJson($file, true) : [null];
+        if (!is_array($value)) {
+            return [];
+        }
+        $keys = array_values(array_diff(array_map('strval', array_keys($value)), array_keys(self::KEYS)));
+        usort($keys, 'strcmp');
+        return $keys;
     }
 
     // ------------------------------------------------------------ the ways (GET|POST /api/settings, /api/theme, /api/types)

@@ -818,7 +818,7 @@ $samples = [
     ['GET', '/'], ['GET', '/editor/'], ['GET', '/source/theme.json'], ['GET', '/source/schema.json'], ['GET', '/media/0123456789abcdef.png'],
     ['GET', '/api/ping'], ['POST', '/api/login'], ['GET', '/api/setup'], ['POST', '/api/setup/check'],
     ['POST', '/api/account/password'], ['GET', '/api/pages'], ['GET', '/api/deleted-pages'], ['POST', '/api/media'], ['POST', '/api/pages/nopage/load'],
-    ['POST', '/api/pages/nopage/meta'], ['GET', '/api/pages/nopage/versions'], ['GET', '/api/pages/part-nopart/impact'], ['GET', '/api/pages/nopage/raw-html'], ['POST', '/api/pages/nopage/raw-html'], ['POST', '/api/pages/nopage/publish'], ['GET', '/api/plugins'], ['POST', '/api/plugins/nothing/enable'],
+    ['POST', '/api/pages/nopage/meta'], ['GET', '/api/pages/nopage/versions'], ['POST', '/api/pages/nopage/presence'], ['GET', '/api/presence'], ['GET', '/api/pages/part-nopart/impact'], ['GET', '/api/pages/nopage/raw-html'], ['POST', '/api/pages/nopage/raw-html'], ['POST', '/api/pages/nopage/publish'], ['GET', '/api/plugins'], ['POST', '/api/plugins/nothing/enable'],
     ['GET', '/api/reviews'], ['POST', '/api/pages/nopage/request'], ['POST', '/api/pages/nopage/reject'], ['GET', '/api/users'], ['POST', '/api/users'],
     ['POST', '/api/users/nobody/role'], ['POST', '/api/forms/nopage/inquiry'], ['GET', '/api/inquiries'], ['POST', '/api/inquiries/1/read'], ['POST', '/api/inquiries/delete'],
     ['GET', '/api/inquiries/notify'], ['POST', '/api/inquiries/notify'], ['POST', '/api/inquiries/notify/add'], ['GET', '/api/rules'], ['POST', '/api/rules/test'], ['POST', '/api/rules/plugin'], ['GET', '/api/schedules'], ['POST', '/api/pages/nopage/schedule'], ['GET', '/api/cron'],
@@ -2283,6 +2283,16 @@ check(array_keys($told) === ['securityNotices'] && array_keys($told['securityNot
 check($mSecurity->tell($mNotices, opening: true) === [], 'and opening the editor answers nothing (the error log has it)');
 $mDb->exec('DROP VIEW security_notices');
 $mDb->exec('ALTER TABLE security_notices_kept RENAME TO security_notices');
+
+// The settings this version does not use (updates.md §11): by file, theme.json's and site.json's only,
+// the names from the files without control characters, cut, ten shown with how many there are.
+check(Security::unusedItem([]) === null && Security::unusedItem(['theme.json' => [], 'site.json' => []]) === null && Security::unusedItem('x') === null, 'none: no item');
+$many = array_map(static fn (int $i): string => "later{$i}", range(1, 12));
+$item = Security::unusedItem(['theme.json' => ["fontSize.h9\n\u{202E}x", str_repeat('あ', 70)], 'site.json' => $many, 'other.json' => ['x']]);
+check($item !== null && $item['id'] === 'unused-settings' && $item['level'] === 'notice' && array_column($item['files'], 'file') === ['theme.json', 'site.json']
+    && $item['files'][0]['names'] === ['fontSize.h9x', str_repeat('あ', 64)] && $item['files'][0]['count'] === 2
+    && $item['files'][1]['names'] === array_slice($many, 0, 10) && $item['files'][1]['count'] === 12,
+    'the item: by file, names cleaned and cut, ten shown: ' . json_encode($item, JSON_UNESCAPED_UNICODE));
 
 removeTree($tmp);
 
