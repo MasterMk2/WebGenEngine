@@ -208,7 +208,7 @@ function rawEndTag(html, name, from) {
 /**
  * Whether raw HTML (an Html box written as it is, rendering.md §7.23.3) ends closed, as a browser
  * tokenizes it: null, or why not ('tag', 'comment', 'raw-text', 'script-comment', 'plaintext',
- * 'foreign', 'select', 'template'). Closed: the tokenizer is back in the data state at its end, inside no tag,
+ * 'foreign', 'select', 'template', 'noscript'). Closed: the tokenizer is back in the data state at its end, inside no tag,
  * attribute, comment, nor the text of a script, style, textarea…, so that the words after it (written
  * by others, as text) are never read as a script, an attribute or a comment. As HtmlSanitizer::rawProblem
  * (fixtures/render/raw-html.json). Only ASCII letters change case.
@@ -280,6 +280,8 @@ export function rawHtmlProblem(html) {
       if (close === -1) return 'raw-text';
       // A script's <!-- can make the browser pass over its end tag (the script's escaped states).
       if (name === 'script' && html.slice(end, close).includes('<!--')) return 'script-comment';
+      // A browser with scripts off reads a noscript's content as markup: it must end closed too.
+      if (name === 'noscript' && rawHtmlProblem(html.slice(end, close)) !== null) return 'noscript';
       i = close;
       continue;
     }

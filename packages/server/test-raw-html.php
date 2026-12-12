@@ -76,22 +76,46 @@ check($status === 422 && ($body['reason'] ?? null) === 'raw-html-open' && ($body
 [$status, $body] = $rh('POST', '/api/pages/news/raw-html', ['content' => $rhScript, 'trust' => true]);
 check($status === 200 && ($body['trusted'] ?? null) === [$rhScript], 'raw HTML: an admin trusts one: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 check(($rh('GET', '/api/pages/news/raw-html', null, 'writer')[1]['trusted'] ?? null) === [$rhScript], 'raw HTML: all who write see which are trusted');
-check(!str_contains($rhRead('news.html'), 'wgeRaw'), 'raw HTML: trusting does not write the published page (the next publish does)');
+check(($body['rewritten'] ?? null) === true && str_contains($rhRead('news.html'), $rhScript), 'raw HTML: the published version has it: the published page written again at once');
 // Published by an editor: the trusted one as written, the others sanitized.
 check($rh('POST', '/api/pages/news/publish', ['revision' => 0], 'editor')[0] === 200, 'raw HTML: published again by an editor');
 $page = $rhRead('news.html');
 check(str_contains($page, $rhScript) && !str_contains($page, '<iframe') && !str_contains($page, '<script>/*'), 'raw HTML: the trusted content as written, whoever publishes; the one not trusted and the one not closed sanitized: ' . $page);
-// A writer changes it: sanitized again; back to the very content: as written again.
-[$status, $body] = $rh('POST', '/api/pages/news/draft', ['source' => $rhSource('<script>window.wgeRaw = 2;</script>'), 'baseRevision' => 0], 'writer');
-check($status === 200, 'raw HTML: a writer changes the trusted content');
+// A writer's draft changes it: what is published stays as written (it is still there, trusted).
+[$status] = $rh('POST', '/api/pages/news/draft', ['source' => $rhSource('<script>window.wgeRaw = 2;</script>'), 'baseRevision' => 0], 'writer');
+check($status === 200 && ($rh('GET', '/api/pages/news/raw-html', null, 'writer')[1]['trusted'] ?? null) === [$rhScript], 'raw HTML: a writer changes the trusted content in the draft; the trust stays while the published version has it');
+check($rh('POST', '/api/pages/news/request', ['revision' => 1, 'note' => ''], 'writer')[0] === 200, 'raw HTML: the writer asks for it to be published');
+$reviews = array_column($rh('GET', '/api/reviews', null, 'editor')[1]['reviews'] ?? [], null, 'page');
+check(!isset($reviews['news']['rawHtml']), 'raw HTML: the request says none go out as written (the content changed): ' . json_encode($reviews['news'] ?? null, JSON_UNESCAPED_UNICODE));
+// Published: sanitized; the trust is let go (in neither the draft nor the published version now), so
+// putting the old content back does not make it go out as written again (the advisor's review of D13).
 $rh('POST', '/api/pages/news/publish', ['revision' => 1], 'editor');
-check(!str_contains($rhRead('news.html'), 'wgeRaw'), 'raw HTML: a content changed is sanitized, published by anyone');
+check(!str_contains($rhRead('news.html'), 'wgeRaw') && ($rh('GET', '/api/pages/news/raw-html', null, 'writer')[1]['trusted'] ?? null) === [], 'raw HTML: a content changed and published is sanitized, and its trust let go');
 $rh('POST', '/api/pages/news/draft', ['source' => $rhSource($rhScript), 'baseRevision' => 1], 'writer');
-check($rh('POST', '/api/pages/news/request', ['revision' => 2, 'note' => ''], 'writer')[0] === 200, 'raw HTML: the writer asks for it to be published');
+$rh('POST', '/api/pages/news/request', ['revision' => 2, 'note' => ''], 'writer');
+$reviews = array_column($rh('GET', '/api/reviews', null, 'editor')[1]['reviews'] ?? [], null, 'page');
+check(!isset($reviews['news']['rawHtml']), 'raw HTML: the old content put back by a writer: the request says none go out as written');
+$rh('POST', '/api/pages/news/publish', ['revision' => 2], 'editor');
+check(!str_contains($rhRead('news.html'), 'wgeRaw'), 'raw HTML: the old content put back by a writer is sanitized');
+// Trusted again by an admin: the request says so, the published page written again at once.
+[, $body] = $rh('POST', '/api/pages/news/raw-html', ['content' => $rhScript, 'trust' => true]);
+check(($body['rewritten'] ?? null) === true && str_contains($rhRead('news.html'), $rhScript), 'raw HTML: trusted again by an admin: as written at once');
+$rh('POST', '/api/pages/news/draft', ['source' => $rhSource($rhScript) . "<Text>追記</Text>\n", 'baseRevision' => 2], 'writer');
+$rh('POST', '/api/pages/news/request', ['revision' => 3, 'note' => ''], 'writer');
 $reviews = array_column($rh('GET', '/api/reviews', null, 'editor')[1]['reviews'] ?? [], null, 'page');
 check(($reviews['news']['rawHtml'] ?? null) === 1, 'raw HTML: the request says how many go out as written: ' . json_encode($reviews['news'] ?? null, JSON_UNESCAPED_UNICODE));
-$rh('POST', '/api/pages/news/publish', ['revision' => 2], 'editor');
-check(str_contains($rhRead('news.html'), $rhScript), 'raw HTML: back to the trusted content, as written again');
+$rh('POST', '/api/pages/news/publish', ['revision' => 3], 'editor');
+check(str_contains($rhRead('news.html'), $rhScript) && str_contains($rhRead('news.html'), '追記'), 'raw HTML: published with it, as written');
+// A part of the site with the same content, put on the page: the part's Html is never as written, nor
+// then the page's own of the same content (they cannot be told apart once the part is put in).
+$rh('POST', '/api/pages/part-card/load', ['initialSource' => "<Stack>\n  <Html>{$rhScript}</Html>\n</Stack>\n", 'meta' => ['label' => 'カード', 'slots' => []]]);
+check($rh('POST', '/api/pages/part-card/publish', ['revision' => 0])[0] === 200, 'raw HTML: a part of the site with the same content');
+$rh('POST', '/api/pages/news/draft', ['source' => $rhSource($rhScript) . "<Text>追記</Text>\n<Part name=\"card\" />\n", 'baseRevision' => 3]);
+$rh('POST', '/api/pages/news/publish', ['revision' => 4]);
+check(!str_contains($rhRead('news.html'), 'wgeRaw') && str_contains($rhRead('news.html'), '追記'), 'raw HTML: with a part of the same content on the page, neither goes out as written: ' . $rhRead('news.html'));
+$rh('POST', '/api/pages/news/draft', ['source' => $rhSource($rhScript) . "<Text>追記</Text>\n", 'baseRevision' => 4]);
+$rh('POST', '/api/pages/news/publish', ['revision' => 5]);
+check(substr_count($rhRead('news.html'), $rhScript) === 1, 'raw HTML: the part taken off, the page\'s own as written again');
 // Never another page's, nor a header's, a part's or a layout's.
 $rh('POST', '/api/pages/other/load', ['initialSource' => "<Html>{$rhScript}</Html>\n", 'meta' => ['title' => '別', 'path' => 'other.html']]);
 $rh('POST', '/api/pages/other/publish', ['revision' => 0]);

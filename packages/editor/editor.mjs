@@ -3253,7 +3253,7 @@ function renderProps() {
     note.className = 'note';
     note.textContent = rawTrusted === null || !trusted
       ? `HTML はプレビューでは実行しません。公開するときに、スクリプトなど安全でない部分は取り除かれます。${rawTrusted !== null && admin ? '管理者は、書いたとおりに公開することを許可できます。' : ''}`
-      : `HTML はプレビューでは実行しません。管理者の許可により、公開するときに書いたとおりに公開されます（スクリプトも動きます）。内容を変更すると許可が外れ、安全でない部分が取り除かれます。プラグインのスクリプトがあるページでは、HTML の中のスクリプトは動きません。${admin ? '' : '内容を変更できるのは管理者だけです。'}`;
+      : `HTML はプレビューでは実行しません。管理者の許可により、公開するときに書いたとおりに公開されます（スクリプトも動きます）。内容を変更すると許可が解除され、安全でない部分が取り除かれます。プラグインのスクリプトがあるページでは、HTML の中のスクリプトは動きません。${admin ? '' : '内容を変更できるのは管理者だけです。'}`;
     panel.append(note);
     if (rawTrusted !== null && admin) {
       const content = node.raw;
@@ -3638,7 +3638,7 @@ async function loadRawTrusted() {
 // An admin allows an Html's content to go out as written (asked first, saved first: the server trusts
 // only what is in the saved draft), or takes that back (the published page is written again at once).
 async function trustRawHtml(content, trust) {
-  if (trust && !window.confirm('この HTML を、書いたとおりに公開することを許可します。スクリプトや埋め込みは、サイトを見る人のブラウザで動きます。内容を変更すると、許可は外れます。')) return;
+  if (trust && !window.confirm('この HTML を、書いたとおりに公開することを許可します。スクリプトや埋め込みは、サイトを見る人のブラウザで動きます。内容を変更すると、許可は解除されます。')) return;
   if (trust) {
     await saveNow();
     if (saving.conflict || state.source !== saving.savedSource) {
@@ -3652,7 +3652,9 @@ async function trustRawHtml(content, trust) {
     return;
   }
   rawTrusted = Array.isArray(res.trusted) ? res.trusted.filter((c) => typeof c === 'string') : rawTrusted;
-  status(trust ? '許可しました。次に公開すると、この HTML は書いたとおりに公開されます' : (res.rewritten === true ? '許可を取り消し、公開中のページを書き直しました' : '許可を取り消しました'), 'ok');
+  status(trust
+    ? (res.rewritten === true ? '許可しました。公開中のページを書き直しました' : '許可しました。公開すると、この HTML は書いたとおりに公開されます')
+    : (res.rewritten === true ? '許可を取り消し、公開中のページを書き直しました' : '許可を取り消しました'), 'ok');
   propsKey = null;
   if (!state.editing) renderProps();
 }

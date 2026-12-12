@@ -80,6 +80,9 @@
     { "html": "<select><style>", "problem": "select" },
     { "html": "<select></select>", "problem": "select" },
     { "html": "<template><p>x</p>", "problem": "template", "note": "what follows an open template is inert: the words after it would not be on the page" },
-    { "html": "<template></template>", "problem": "template" }
+    { "html": "<template></template>", "problem": "template" },
+    { "html": "<noscript><style></noscript>", "problem": "noscript", "note": "with scripts off, the style would take the words after it" },
+    { "html": "<noscript><a title=\"x</noscript>", "problem": "noscript" },
+    { "html": "<noscript><img src=x><p>JavaScript を有効にしてください</p></noscript>", "problem": null }
   ]
 }
