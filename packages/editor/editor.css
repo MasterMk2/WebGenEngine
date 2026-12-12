@@ -602,7 +602,8 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .recovery-sheet { display: none; }
 @media print {
   body.printing-codes > :not(.recovery-sheet) { display: none !important; }
-  body.printing-codes { background: #fff; color: #000; }
+  /* Not the screen's grid of the left navigation (body.with-nav, later in this file): the sheet takes the page's width. */
+  body.printing-codes { display: block !important; background: #fff; color: #000; }
   body.printing-codes .recovery-sheet { display: block; font-size: 12pt; }
   .recovery-sheet h1 { font-size: 16pt; margin: 0 0 8pt; }
   .recovery-sheet p { margin: 0 0 6pt; }
