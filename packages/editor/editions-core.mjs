@@ -224,6 +224,8 @@ export function readTop(t) {
     url: typeof t.url === 'string' && /^https?:\/\//.test(t.url) ? t.url : null,
     kind: t.kind === 'stopped' || t.stopped === true ? 'stopped' : 'redirect',
     state: ['ok', 'changed', 'missing'].includes(t.state) ? t.state : 'ok',
+    // The site's top's own address, said only where the editions are at addresses of their own (§14.11.4).
+    ...(typeof t.rootUrl === 'string' && /^https?:\/\//.test(t.rootUrl) ? { rootUrl: t.rootUrl } : {}),
   };
 }
 
@@ -255,6 +257,7 @@ export function folderProblem(name, taken = []) {
 
 /** The site's top's address, from where it sends: the target's address without its folder (null when it cannot be told). */
 export function topRootUrl(top, editions) {
+  if (typeof top?.rootUrl === 'string') return top.rootUrl;
   const folder = editions.find((e) => e.id === top?.id)?.folder;
   if (!top?.url || !folder || !top.url.endsWith(`/${folder}/`)) return null;
   return top.url.slice(0, -folder.length - 1);
@@ -269,7 +272,9 @@ export function topLine(top, editions) {
   const target = editions.find((e) => e.id === top.id) ?? null;
   const root = topRootUrl(top, editions);
   const where = `サイトのトップ${root ? `（${root}）` : ''}`;
-  const name = target === null ? `「${top.id}」` : `「${target.label}」${target.folder ? `（${target.folder}/）` : ''}`;
+  // Where the target is: its folder, or its own address where it is at one (§14.11.4).
+  const away = target?.folder && top.url && !top.url.endsWith(`/${target.folder}/`);
+  const name = target === null ? `「${top.id}」` : `「${target.label}」${target.folder ? `（${away ? top.url : `${target.folder}/`}）` : ''}`;
   if (top.state === 'changed') {
     return { text: `${where}の index.html が、WebGenEngine 以外で書き換えられています。転送先は${name}として記録していますが、WebGenEngine は書き換えられたファイルを上書きしないため、転送先を変更できません。サーバー管理者に確認を依頼してください。`, tone: 'warn', canChange: false };
   }
@@ -383,6 +388,7 @@ const REFUSED = {
   'folder-private': '公開中のエディションは公開を停止しています。フォルダに移す前に、公開範囲を「公開」か「検索エンジンに表示しない」に変更してください。',
   'folder-name': 'フォルダ名は、英小文字・数字・ハイフンの名前を 1 つにしてください（例: 2026）。',
   'folder-taken': 'そのフォルダ名は、サイト内ですでに使われています。別の名前にしてください。',
+  'folder-host': 'このフォルダ名から作るアドレスは、サイトのトップ・確認用サイト・管理画面のどれかと同じになるため使えません。別の名前にしてください。',
   'folder-needed': '公開するフォルダ名を入力してください。',
   'folder-switch': '公開中のエディションの場所（サイトのトップかフォルダか）が変わりました。画面を再読み込みしてから、もう一度試してください。',
   'top-occupied': 'サイトのトップの index.html は WebGenEngine 以外で置かれたファイルのため、上書きしません。サーバー管理者にファイルの削除か移動を依頼してください。',
@@ -680,6 +686,8 @@ export function readProblems(v) {
     // What has the folder asked for (folder-taken, §14.2): another edition, the root, a page put there,
     // a page of an edition written again whose place begins with it.
     ...(['edition', 'root', 'stub', 'page'].includes(p.by) ? { by: p.by } : {}),
+    // The address a folder's name would make (folder-host, §14.11.1 5).
+    ...(p.reason === 'folder-host' && typeof p.host === 'string' ? { host: p.host } : {}),
   })) : [];
 }
 
@@ -935,6 +943,7 @@ export function problemWords(p, kind = null) {
       stub: 'このフォルダ名は、サイトのトップに置いた案内ページの場所に使われています。別の名前にしてください。',
       page: `このフォルダ名は、${id ? `エディション${id}の` : ''}ページの場所${path}の最初のフォルダと同じです。別の名前にするか、そのページの場所を変更してください。`,
     }[p.by] ?? 'このフォルダ名と同じ名前のファイルかフォルダが、サイトのトップにすでにあります。別の名前にしてください。';
+    case 'folder-host': return `このフォルダ名から作るアドレス${p.host ? `（${p.host}）` : ''}は、サイトのトップ・確認用サイト・管理画面のどれかと同じになるため使えません。別の名前にしてください。`;
     case 'folder-needed': return '公開するフォルダ名を入力してください（例: 2027）。';
     case 'top-occupied': return REFUSED['top-occupied'];
     case 'top-changed': return REFUSED['top-changed'];

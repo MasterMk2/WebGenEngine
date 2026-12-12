@@ -772,8 +772,13 @@ const C = (value) => ({ type: 'comment', value });
  * roles ([{ page, key, part }]: the boxes a part the server fills stands for), used, filled, reported
  * (box keys by page: of front-1280, of the reference page's header and footer and of the bodies of the
  * pages the layouts come from) }.
+ *
+ * onProgress (optional): called with how far the work is, from 0 to 1, between its steps (the pages
+ * read, the theme, the header and footer, each layout, the top page's body), for the screen's
+ * progress (classic-theme-import.md §3.8, B15). It changes nothing of the result.
  */
-export function inferClassicTheme(data, { schema, defaults, current = defaults, fonts = null, date = '' } = {}) {
+export function inferClassicTheme(data, { schema, defaults, current = defaults, fonts = null, date = '', onProgress = null } = {}) {
+  const step = typeof onProgress === 'function' ? onProgress : () => {};
   const input = isObject(data) ? data : {};
   const site = isObject(input.site) ? input.site : null;
   const menus = isObject(input.menus) ? input.menus : null;
@@ -851,7 +856,10 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
 
   // ---- the pages
   const pages = {};
-  for (const [name, box] of Object.entries(isObject(input.pages) ? input.pages : {})) {
+  const pageEntries = Object.entries(isObject(input.pages) ? input.pages : {});
+  // Where each step ends, as a share of the whole work (measured on pages of 20,000 boxes, §3.8, B15).
+  for (const [i, [name, box]] of pageEntries.entries()) {
+    step((0.25 * i) / pageEntries.length);
     if (box === null || box === undefined) continue;
     const [kind, width] = name.split('-');
     const problem = pageProblem(box, { page: kind, width: Number(width) });
@@ -861,6 +869,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     }
     pages[name] = loadPage(name, box);
   }
+  step(0.25);
   for (const p of Object.values(pages)) {
     if (p.box.truncated === true) tell('truncated', 'page', 'skip', `${PAGE_WORDS[p.kind]}（幅 ${p.width}px）`, '要素が多すぎるため、ページの途中までしか測れていません', '測れなかった所は変換していません。元のページと比べてください。', [], p.name);
     if (p.broken.length > 0) tell('marks-broken', 'page', 'guess', `${PAGE_WORDS[p.kind]}（幅 ${p.width}px）の区画の印`, '始まりと終わりが対応していない印があったため、その印は使わずに推定しました', '', [], p.name);
@@ -920,6 +929,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   const widthPx = (k) => lengthPx(theme.width?.[k]);
   const sizeScale = [['sm', lengthPx(theme.fontSize?.sm)], ['md', lengthPx(theme.fontSize?.md)], ['lg', lengthPx(theme.fontSize?.lg)], ['xl', XL_PX]].filter(([, v]) => v !== null).sort((a, b) => a[1] - b[1]);
   const roles = themeOut?.roles ?? {};
+  step(0.5);
 
   const images = [];
   const spaceOf = (value, what, nodes, area, place = null) => {
@@ -1775,6 +1785,8 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     } else tell('no-footer', 'footer', 'skip', 'フッター', 'フッターが見つからなかったため、作成していません', 'エディタでフッターを作成してください。', []);
   }
 
+  step(0.52);
+
   // ---- the layouts (E2b, §3.7.7): the sidebars as parts first, then the frame of each kind of page
   const frontShowsPosts = site?.front?.show === 'posts';
   const layoutPages = {
@@ -2125,7 +2137,11 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     return false;
   };
   const layouts = { post: null, posts: null, page: null, front: null };
-  for (const kind of KINDS) if (layoutPages[kind]) layouts[kind] = layoutOf(kind, layoutPages[kind]);
+  for (const [i, kind] of KINDS.entries()) {
+    step(0.6 + (0.25 * i) / KINDS.length);
+    if (layoutPages[kind]) layouts[kind] = layoutOf(kind, layoutPages[kind]);
+  }
+  step(0.85);
   const unmeasured = ['post', 'posts', 'page'].filter((k) => !layoutPages[k]);
   if (ref !== null && unmeasured.length > 0) tell('no-layout', 'page', 'skip', `レイアウト（${unmeasured.map((k) => LAYOUT_WORDS[k]).join('・')}）`, `${unmeasured.map((k) => UNMEASURED_WORDS[k]).join('・')}を測っていないため、作成していません`, '', [], null);
 
@@ -2189,6 +2205,8 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     if (blocks.length === 0) tell('no-top', 'top', 'skip', 'トップページの本文', '本文の区画が見つからなかったため、作成していません', '', []);
   }
 
+  step(0.97);
+
   // ---- anything left: said, so nothing is dropped unsaid
   const coverPages = [...new Set([front, ref, pages['single-1280'], pages['list-1280'], pages['page-1280']].filter(Boolean))];
   for (const p of coverPages) {
@@ -2213,6 +2231,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     grouped.push(g);
   }
   const keysOf = (store) => Object.fromEntries([...store].map(([p, s]) => [p, [...s]]));
+  step(1);
   return {
     reference: ref?.name ?? null,
     header,

@@ -631,6 +631,14 @@ $removed = $accounts->removeSecondFactor('keeper', 'keeper-password-1', $keeperC
 $sf = $item($security()->report(), 'second-factor');
 check(($removed['ok'] ?? null) === true && Passkeys::holders($db) === [] && $sf['without'] === ['keeper'] && $sf['level'] === 'notice', 'the second step taken off takes the passkey with it, and they are counted again: ' . json_encode($sf));
 $accounts->setDisabled('keeper', true);
+// Another provider's account (external-login.md §6.1): it has no WGE password and cannot set up
+// WGE's second step (the provider enforces mfa when secondFactor is required), so it is never
+// listed among users without the second step.
+$ext = $accounts->openExternal('https://idp.example.com', ['sub' => 'user-42', 'role' => 'editor', 'name' => '外部 太郎']);
+$sfExtReq = $item($security()->report(), 'second-factor');
+$sfExtOpt = $item($security(['secondFactorRequired' => false])->report(), 'second-factor');
+check(($ext['ok'] ?? null) === true && $sfExtReq === ['id' => 'second-factor', 'level' => 'ok', 'required' => true, 'without' => [], 'withoutCount' => 0], 'an external account is not counted as missing WGE\'s second step when required: ' . json_encode($sfExtReq));
+check($sfExtOpt === ['id' => 'second-factor', 'level' => 'notice', 'required' => false, 'without' => [], 'withoutCount' => 0], 'nor when optional: ' . json_encode($sfExtOpt));
 // PHP
 $day = static fn (string $d): int => (int) strtotime($d . 'T09:00:00Z') * 1000;
 foreach ([
@@ -892,7 +900,10 @@ check($without === [] && ($headers['Cache-Control'] ?? null) === 'no-store, priv
 [$kitHome, $kitPublic, $kitData] = makeKit("{$tmp}/entry", $packages, $indexPhp, $settingsPhp);
 copyTree($packages, "{$kitHome}/packages");
 mkdir("{$tmp}/entry/site", 0775, true);
-file_put_contents("{$kitHome}/settings.php", "<?php\nreturn ['editorUrl' => 'http://127.0.0.1:8925/', 'siteUrl' => 'http://127.0.0.1:8926/', 'siteDir' => " . var_export("{$tmp}/entry/site", true) . ", 'secondFactor' => 'optional'];\n");
+// WebGenEngine's own updates off (updates.md §6): with the release keys in Updates::KEYS, cron's run
+// would ask GitHub for the latest release, and what it finds (none, or one published since) would
+// change what this part reads. The updates' own tests are test-update.php's, offline.
+file_put_contents("{$kitHome}/settings.php", "<?php\nreturn ['editorUrl' => 'http://127.0.0.1:8925/', 'siteUrl' => 'http://127.0.0.1:8926/', 'siteDir' => " . var_export("{$tmp}/entry/site", true) . ", 'secondFactor' => 'optional', 'autoUpdate' => 'off'];\n");
 file_put_contents("{$kitHome}/checksums.json", Integrity::listJson(Integrity::listFor($kitHome, $kitPublic)));
 $run = static function (array $args, array $env = [], string $cwd = '/'): array {
     $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd, $env + ['PATH' => (string) getenv('PATH')]);

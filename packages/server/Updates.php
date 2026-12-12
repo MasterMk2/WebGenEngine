@@ -20,13 +20,13 @@ namespace WebGenEngine\Server;
 final class Updates
 {
     /** This version of WebGenEngine. tools/build-rental.php --version= writes a release's here. */
-    public const VERSION = '0.1.0';
+    public const VERSION = '0.2.0';
     /**
      * The release keys an update must be signed with: their names and Ed25519 public keys (base64).
-     * Empty until the owner makes the release key (updates.md §10): then the updates are not ready,
-     * and nothing is fetched. Two or more may be here while one key replaces another.
+     * Keep this constant on one line (Updates::stamp() and tools/build-update.php read it as one).
+     * Two or more may be here while one key replaces another, or as a reserve key (updates.md §10).
      */
-    public const KEYS = [];
+    public const KEYS = ['release-2026' => 'CSxEufqPO7a7bYEojqAtsI3ZEW+5bJwgTo4LNb4dOHA=', 'backup-2026' => 'Dgoi10gnRwfXZQbFnTTQu0e4Z1VXH8SeKmacPz4cui8='];
     /** Where the releases are (GitHub's, MasterMk2/WebGenEngine). */
     public const SOURCE = 'https://github.com/MasterMk2/WebGenEngine/releases';
     /** The signed manifest: a release's asset, and its copy in the data folder and in each version folder. */

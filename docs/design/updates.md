@@ -1,6 +1,6 @@
 # WebGenEngine の自動更新：署名つきの配布と、異常時の自動の巻き戻し（単独の形、v0）
 
-- 状態: 試作。2026-12-11（ブランチ `feat/auto-update-20261211`）。**試験用の鍵で仕組みだけを作った。本番の鍵は無く（`Updates::KEYS` は空）、リリースも公開していない。** 鍵が無い間、自動更新は「準備中」として外へ何も取りに行かない
+- 状態: 試作→本番鍵登録済み（2026-12-13）。2026-12-11 に仕組みを実装し、2026-12-13 に本番の署名鍵（主鍵 `release-2026` と予備鍵 `backup-2026`）の公開鍵を `Updates::KEYS` に登録した。秘密鍵はリポジトリ外（権限 `0600`）で保管し、GitHub や CI には置かない。初回の GitHub リリース公開は持ち主の承認待ち
 - 実装: `packages/server/Updates.php`（署名の検証・目録・取得・展開・自己試験・切り替え・試用・巻き戻し・状態）、`packages/sodium-compat/`（同梱の純 PHP の Ed25519）、`tools/build-update.php`（パッケージと署名つきの目録を作る）、`tools/build-rental.php`（`Updates.php` と同梱の実装を一式に入れる・`index.php` の見張り・`autoUpdate` の設定・版と鍵の書き込み）、`Integrity.php`（版のフォルダの照合と一覧の署名）、`Security.php`（項目）、`Standalone.php`（道）、`Backups.php`（「更新前」のバックアップ）、`standalone-entry.php`（組み立て・cron・`--update`・`--rollback`・`--self-check`）。画面は `operations.html` の「WebGenEngine の更新」（`updates-ui.mjs`・`updates-core.mjs`）とセキュリティの画面の項目（`security-core.mjs`）
 - 元にした決定: 要件 R6（本体とプラグインは署名付きで自動更新し、異常があれば自動で元に戻す）、§5（署名を検証してから差し替える。旧版を残し、異常時は自動で戻す。sodium が無い環境に備えて純 PHP 実装を同梱する。展開は zip 拡張なしで動く方式）、§8 のリスク「自動更新と書き込み権限の衝突」、R7（ファイル数を少なく）、security-status.md §10 の 1・2、installer.md §18 の 3・7、standalone.md §8（一式の形）・§10.6（重い操作の前の再確認）、operations.md（cron とバックアップ）、wording.md（画面の言葉）
 - **持ち主の決定（2026-12-11）**: 配布元は GitHub の MasterMk2/WebGenEngine のリリース。署名の検証は sodium 拡張があればそれ、無ければ同梱の paragonie/sodium_compat（ISC）。sodium_compat の取得は承認済み。本番の鍵の作成とリリースの公開は、別に持ち主の承認が要る
@@ -294,7 +294,14 @@ cron の 1 回（`Updates::cronStep`。`--cron` の最後、改ざん検知の�
 - `php tools/build-update.php --make-key=<ファイル> --name=<鍵の名前>`：鍵の組を作り、秘密鍵をファイル（持ち主だけが読める 0600。すでにあれば書かない）に、公開鍵の行（`<名前> <base64>`）を標準出力に出す。**秘密鍵はリポジトリの外のパスに置く**。秘密鍵は出力しない
 - 署名と鍵の作成には sodium 拡張が要る（リリースを作る PC の PHP）
 - `build-rental.php` に `--version=`・`--update-keys=<ファイル>`・`--update-source=<URL>` を足した（`Updates::stamp` が `Updates.php` の 3 行を書き換える。`--update-source` は https か、このパソコンの http だけ）。本番は `Updates::KEYS` に公開鍵を書いてから作る（**`KEYS` は 1 行に書く**。`stamp` と `build-update` は 1 行を読む）。試験は試験の中で作る鍵を `--update-keys` で入れる
-- リリースの手順（持ち主の判断を待つ。§17 の 3）の案：`Updates::VERSION` を上げてタグ → `build-update.php` → GitHub のリリースに 2 つの資産を付けて公開
+- **本番の鍵（2026-12-13 登録）**：`Updates::KEYS` に 2 本の Ed25519 公開鍵を入れた（主鍵 `release-2026`、予備鍵 `backup-2026`）。通常リリースは `release-2026` のみで署名し、`backup-2026` の秘密鍵はオフライン／パスワードマネージャに退避しておく。主鍵が漏れた・失われたときは `backup-2026` で署名した版を出して主鍵を安全に入れ替える
+- **リリースの手順（手元でビルド＆署名し、GitHub Releases へ公開）**：
+  1. `packages/server/Updates.php` の `VERSION` を新しい版 `<x.y.z>` へ上げて main にマージし、CI の通過を確認する（`tools/build-installer.php` も同じ `VERSION` と `KEYS` を取り込む）
+  2. リポジトリ外の隔離ディレクトリ（例：`<出力先>`）に対して、手元の秘密鍵（GitHub Actions には置かない）で署名つきの更新資産を作る：
+     - `php tools/build-update.php <出力先> --version=<x.y.z> --key=<鍵フォルダ>/release-2026.secret`（セキュリティ修正の版は `--security` を付ける）
+     - 新規設置向けのインストーラーも配る場合は `php tools/build-installer.php <出力先>/wge-install.php`
+  3. 出力された `wge-update.json` と `wge-update-<x.y.z>.zip` を確認し、タグ `v<x.y.z>` と GitHub Release（`MasterMk2/WebGenEngine`）を作成して 2 つの資産を添付・公開する（初回・毎回、持ち主の明示承認のうえで公開）
+  4. ※ 鍵登録前（`Updates::KEYS = []`）に設置済みの一式は配布元を見に行かないため、公開鍵入りの一式へ 1 回だけ手動で置き換えると、以後の版から自動更新が働く
 
 ## 11. データベースの形を変える版と巻き戻しの決まり
 
@@ -641,9 +648,9 @@ main を取り込んだあと、Docker の `php:8.3-apache`（PHP 8.3.36）で�
 1. **自動の範囲**：既定を `patch`（修正版だけ自動、ほかは管理者）にした。`all` を既定にするか。`security: true` の版は範囲によらず自動にするか
    - **決めていない（2026-12-12）：推奨が書かれていない。** 今の形（既定は `patch`。`security: true` は状態の画面で強く知らせるだけで、範囲は変えない）のまま。持ち主に聞く（owner-calls-2026-12-12.md §3）
 2. **本番の鍵の作り方と保管**：誰がどの PC で `--make-key` を作るか、秘密鍵の保管（オフラインの媒体・パスワードマネージャ・ハードウェアキー）、予備の鍵を最初から 2 つ目として `KEYS` に入れておくか（漏れたときに、その鍵だけで署名した版で古い鍵を外せる）。鍵の名前の付け方
-   - **決めていない（2026-12-12）：本番の鍵が要る。** 推奨は書かれていない。今は鍵が無い（`Updates::KEYS` は空）。持ち主に聞く（owner-calls-2026-12-12.md §3）
+   - **決定（2026-12-13）**：持ち主の指示で主鍵 `release-2026` と予備鍵 `backup-2026` の 2 本をリポジトリ外（権限 `0600`）に作成し、両方の公開鍵を `Updates::KEYS` に登録した。秘密鍵はリポジトリおよび CI には置かず、持ち主がパスワードマネージャ／オフライン媒体へバックアップする
 3. **リリースの手順**：版の上げ方、タグ、`build-update.php` を回す場所（手元か CI か。CI に秘密鍵を置くかどうか）、`security` の付け方、リリースノート
-   - **決めていない（2026-12-12）：リリースの公開と本番の鍵が要る。** 推奨は書かれていない（§10 の手順は案）。持ち主に聞く（owner-calls-2026-12-12.md §3）
+   - **決定（2026-12-13）**：秘密鍵を GitHub に置かない方針（§13）どおり、手元で `tools/build-update.php` を実行して署名し、GitHub Releases（タグ `v<x.y.z>`）に `wge-update.json` と `wge-update-<x.y.z>.zip` を添付して公開する（§10）。初回の公開版と公開タイミングは持ち主の承認を得て行う
 4. **戻した版の扱い**：自動で戻した版は、自動では二度と当てない（管理者が「今すぐ更新」で再び試せる）。1 日後に 1 回だけ自動で試し直すか
    - **決めていない（2026-12-12）：推奨が書かれていない。** 今の形（自動では二度と当てない）のまま。持ち主に聞く（owner-calls-2026-12-12.md §3）
 5. **作ったときの一式の署名**：インストーラーと手で置く一式にも同じ鍵で署名を付けるか（installer.md §18 の 3）。今は更新で入った版の一覧だけが署名で守られる
