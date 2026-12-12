@@ -4615,8 +4615,71 @@ $capH = array_column($pl->resolve()['list'], null, 'id')['h'] ?? [];
 check($capOn === [null, null, null] && $capStates($pl) === ['a' => 'on', 'h' => 'changed:scripts-many', 'z' => 'on'] && $capHolds($pl) && str_contains($capH['problem']['message'] ?? '', 'このプラグインを加えると') && str_contains($capH['problem']['message'] ?? '', '11 個'),
     'one away when another was approved, put back: it waits, not the other: ' . json_encode([$capOn, $capStates($pl), $capH['problem'] ?? null], JSON_UNESCAPED_UNICODE));
 
-// Approvals with no count (made before it was kept, or put in the database by hand): none grew; the one
-// approved last waits, then the one before it, until it fits.
+// Counted whenever they fit (the second review of #256, L1 and I1): approvals from before the count
+// (NULL, as an update leaves them), the site at nine; read once (any request), then aa and bb grow to five.
+// Those that grew since they last fitted wait, by id: aa; the consent banner, approved last, stays.
+$capCounts = static fn (PDO $db): array => array_map(static fn (mixed $n): ?int => $n === null ? null : (int) $n, array_column($db->query('SELECT id, scripts FROM plugin_state ORDER BY id')->fetchAll(PDO::FETCH_ASSOC), 'scripts', 'id'));
+[$capDir, $capDb] = $capCase('update');
+foreach (['aa' => 4, 'bb' => 4, 'zz-consent' => 1] as $id => $n) {
+    $capPut($capDir, $id, $n);
+}
+$pl = Plugins::open($capDb, $capDir, null);
+foreach (['aa', 'bb', 'zz-consent'] as $i => $id) {
+    $pl->enable($id, $capRights, $i + 1);
+}
+$capDb->exec('UPDATE plugin_state SET scripts = NULL');
+$capStates($pl);
+$capRead = $capCounts($capDb);
+$capPut($capDir, 'aa', 5);
+$capPut($capDir, 'bb', 5);
+$pl = Plugins::open($capDb, $capDir, null);
+check($capRead === ['aa' => 4, 'bb' => 4, 'zz-consent' => 1] && $capStates($pl) === ['aa' => 'changed:scripts-many', 'bb' => 'on', 'zz-consent' => 'on'] && $capHolds($pl),
+    'approvals not counted, read once while they fit: counted then; the consent banner stays when two grow: ' . json_encode([$capRead, $capStates($pl)]));
+
+// One grown and fitting is counted so: aa to five (ten); then bb to five (eleven). bb grew last, and waits.
+[$capDir, $capDb] = $capCase('fitting');
+foreach (['aa' => 4, 'bb' => 4, 'zz-consent' => 1] as $id => $n) {
+    $capPut($capDir, $id, $n);
+}
+$pl = Plugins::open($capDb, $capDir, null);
+foreach (['aa', 'bb', 'zz-consent'] as $i => $id) {
+    $pl->enable($id, $capRights, $i + 1);
+}
+$capPut($capDir, 'aa', 5);
+$pl = Plugins::open($capDb, $capDir, null);
+$capTen = [$capStates($pl), $capCounts($capDb)];
+$capPut($capDir, 'bb', 5);
+$pl = Plugins::open($capDb, $capDir, null);
+$capBb = array_column($pl->resolve()['list'], null, 'id')['bb'] ?? [];
+check($capTen === [['aa' => 'on', 'bb' => 'on', 'zz-consent' => 'on'], ['aa' => 5, 'bb' => 4, 'zz-consent' => 1]] && $capStates($pl) === ['aa' => 'on', 'bb' => 'changed:scripts-many', 'zz-consent' => 'on'] && str_contains($capBb['problem']['message'] ?? '', '4 個から 5 個'),
+    'one grown and fitting is counted at five; the one that grew after it waits: ' . json_encode([$capTen, $capStates($pl), $capBb['problem'] ?? null], JSON_UNESCAPED_UNICODE));
+// Read again with nothing changed: nothing written (SQLite counts the rows a connection changed).
+if (TestDb::sqliteOnly('the rows a connection changed')) {
+    $capPut($capDir, 'bb', 4);
+    $pl = Plugins::open($capDb, $capDir, null);
+    $capStates($pl);
+    $capBefore = (int) $capDb->query('SELECT total_changes()')->fetchColumn();
+    $capStates(Plugins::open($capDb, $capDir, null));
+    $capStates(Plugins::open($capDb, $capDir, null));
+    check((int) $capDb->query('SELECT total_changes()')->fetchColumn() === $capBefore, 'read again with nothing changed: no row written');
+}
+// Two requests at once: one that read the folders before a new version does not write its count back
+// over the one that read them after (the counts are written only from what is still on the disk).
+$capPut($capDir, 'bb', 4);
+$capOld = Plugins::open($capDb, $capDir, null);
+$capPut($capDir, 'aa', 4);
+$capNew = Plugins::open($capDb, $capDir, null);
+$capStates($capNew);
+$capAfterNew = $capCounts($capDb);
+$capStates($capOld);
+check($capAfterNew === ['aa' => 4, 'bb' => 4, 'zz-consent' => 1] && $capCounts($capDb) === $capAfterNew, 'a request that read the folders before a change does not write its counts back: ' . json_encode([$capAfterNew, $capCounts($capDb)]));
+$capOld = $capNew = null;
+// A change tried first (as one added from the screen is, with aa away there) writes no count.
+Plugins::open($capDb, $capDir, null)->resolve(null, ['aa' => null]);
+check($capCounts($capDb) === $capAfterNew, 'a change tried first writes no count: ' . json_encode($capCounts($capDb)));
+
+// Approvals with no count (made before it was kept, or put in the database by hand), never fitting since:
+// none grew; the one approved last waits, then the one before it, until it fits.
 [$capDir, $capDb] = $capCase('uncounted');
 foreach (['p1', 'p2', 'p3'] as $i => $id) {
     $capPut($capDir, $id, 4);

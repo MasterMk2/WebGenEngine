@@ -1325,12 +1325,17 @@ final class Plugins
      */
     public function resolve(?array $approved = null, ?array $instead = null, ?string $newest = null): array
     {
+        // What is saved and read, not a change tried first: its counts are kept when it fits (keepCounts()).
+        $asItIs = $approved === null && $instead === null && $newest === null;
         $approved ??= $this->approved();
         $waiting = [];
         while (true) {
             $resolved = $this->resolveWith($approved, $instead, $newest, $waiting);
             $more = $this->pastCap($resolved['scripts'], $newest);
             if ($more === []) {
+                if ($asItIs && $waiting === []) {
+                    $this->keepCounts($resolved['list'], $approved);
+                }
                 return $resolved;
             }
             $waiting += $more;
@@ -1338,11 +1343,82 @@ final class Plugins
     }
 
     /**
+     * The scripts of each approval as they fit now (plugins.md §8.6.1 の 5; the second review of #256,
+     * L1 and I1), written to plugin_state.scripts: each plugin on, its scripts; each approved and not on
+     * (new rights, held, not read, its folder away), none. Done by resolve() whenever what is saved fits,
+     * and by enable(); so "grew" is always "more than when they last fitted", and approvals from before the
+     * count (NULL) are counted at the first request that reads them. Written only where a count changed
+     * (resolve() runs for every request that reads), under the write lock, and only while the folders are
+     * as this one read them: a request that read them before a new version never writes its counts back
+     * over one that read them after. Written or not, what was resolved stands (a database that cannot be
+     * written now is counted by a later request).
+     *
+     * @param list<array<string, mixed>> $list resolve()'s list
+     * @param array<string, list<string>> $approved
+     */
+    private function keepCounts(array $list, array $approved): void
+    {
+        $rows = array_column($list, null, 'id');
+        $now = [];
+        foreach (array_keys($approved) as $id) {
+            $id = (string) $id;
+            $now[$id] = ($rows[$id]['state'] ?? null) === 'on' ? count($rows[$id]['scripts'] ?? []) : 0;
+        }
+        $counted = $this->scriptCounts();
+        $changed = array_filter($now, static fn (int $n, string $id): bool => array_key_exists($id, $counted) && $counted[$id] !== $n, ARRAY_FILTER_USE_BOTH);
+        if ($changed === []) {
+            return;
+        }
+        $own = !$this->db->inTransaction();
+        try {
+            if ($own) {
+                $this->db->exec('BEGIN IMMEDIATE');
+            }
+            // The folders as read: each approval's manifest then, and as it is on the disk now.
+            $read = [];
+            foreach ($this->found as $p) {
+                $read[$p['id']] = $p['manifest'];
+            }
+            foreach (array_keys($now) as $id) {
+                if (json_encode($read[$id] ?? null) !== json_encode($this->manifestOnDisk($id))) {
+                    if ($own) {
+                        $this->db->exec('ROLLBACK');
+                    }
+                    return;
+                }
+            }
+            $q = $this->db->prepare('UPDATE plugin_state SET scripts = ? WHERE id = ?');
+            foreach ($changed as $id => $n) {
+                $q->execute([$n, $id]);
+            }
+            if ($own) {
+                $this->db->exec('COMMIT');
+            }
+        } catch (\Throwable $e) {
+            if ($own && $this->db->inTransaction()) {
+                $this->db->exec('ROLLBACK');
+            }
+            error_log('wge: the plugins\' counts of scripts were not written: ' . $e->getMessage());
+        }
+    }
+
+    /** The manifest of the plugin $id as it would be read now (readAll()'s order), or null. @return array<string, mixed>|null */
+    private function manifestOnDisk(string $id): ?array
+    {
+        foreach ([[$this->dir, 'operator'], [$this->bundled, 'wge'], [$this->added, 'added']] as [$dir, $from]) {
+            if ($dir !== null && is_dir($dir . '/' . $id) && ($from !== 'added' || !isset(self::BUNDLED[$id]))) {
+                return $this->readManifest($dir, $id, $from)['manifest'];
+            }
+        }
+        return null;
+    }
+
+    /**
      * Those to wait when the scripts of the plugins on are past MAX_PAGE_SCRIPTS, by id => why, until
-     * the rest fit: first those with more scripts than when they were last counted (when one was turned
-     * on, enable(); one not on then counts as none), in the order of their ids; then the others, the one
-     * approved last first ($newest, being approved now, before all; else only approvals never counted get
-     * here). A plugin without scripts never waits.
+     * the rest fit: first those with more scripts than when they last fitted (keepCounts(); one not on then
+     * counts as none), in the order of their ids; then the others, the one approved last first ($newest,
+     * being approved now, before all; else only approvals never counted get here: from before the count,
+     * past the cap since). A plugin without scripts never waits.
      *
      * @param list<array{plugin: string, file: string}> $scripts
      * @return array<string, string>
