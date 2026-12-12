@@ -51,6 +51,8 @@ final class AcfValue
         'not-url' => 'アドレスの形ではないため、空にしました。',
         'not-choice' => '選択肢に無い値のため、空にしました。',
         'missing' => '参照先（記事・ファイル・カテゴリーなど）がエクスポートファイルに無いため、移せない値があります。',
+        'elsewhere' => '参照先（記事・ファイルなど）が別の WordPress のエクスポートファイルにあるため、移せない値があります。',
+        'old-address' => '旧サイトのページを指しています。インポートした記事・ページではないため、旧サイトのアドレスのままです。',
         'unread' => '値の形が想定と違うため、空にしました。',
         'as-is' => '日付・時刻の形が想定と違うため、書かれたままの文字にしました。',
         'image' => '画像は移りません。元の画像のアドレスを一覧に表示します。',
@@ -79,6 +81,10 @@ final class AcfValue
         $posts = is_array($ctx['posts'] ?? null) ? $ctx['posts'] : [];
         $files = is_array($ctx['attachments'] ?? null) ? $ctx['attachments'] : [];
         $terms = is_array($ctx['terms'] ?? null) ? $ctx['terms'] : [];
+        // The ids of the export's other WXR files (content/links.json: id => type): a value pointing there
+        // is said as such, not as missing (classic-theme-import.md §3.12, 3). Not moved: its title is not here.
+        $elsewhere = is_array($ctx['elsewhere'] ?? null) ? $ctx['elsewhere'] : [];
+        $notHere = static fn (?string $id): array => ['code' => $id !== null && array_key_exists($id, $elsewhere) && !array_key_exists($id, $posts) ? 'elsewhere' : 'missing'];
         $one = self::scalar($raw);
         if ($one === null && !in_array($how, self::MANY, true) && !in_array($how, ['link', 'map', 'bool'], true)) {
             return ['value' => '', 'notes' => [['code' => 'unread']]];
@@ -118,7 +124,7 @@ final class AcfValue
                     $id = self::idOf($raw);
                     $s = array_key_exists($id, $files) ? self::scalar($files[$id]) : null;
                     if ($s === null) {
-                        return ['value' => '', 'notes' => [['code' => 'missing']]];
+                        return ['value' => '', 'notes' => [$notHere($id)]];
                     }
                 } else {
                     $s = $one;
@@ -183,35 +189,45 @@ final class AcfValue
                 if (($spec['kind'] ?? null) === 'ref') {
                     $key = $post !== null && ($post['type'] ?? null) === ($spec['target'] ?? null) && is_string($post['key'] ?? null) && self::isKeyOf((string) ($spec['to'] ?? ''), $post['key']) ? $post['key'] : null;
                     if ($key === null) {
-                        return ['value' => '', 'notes' => [...$notes, ['code' => 'missing']]];
+                        return ['value' => '', 'notes' => [...$notes, $notHere($id)]];
                     }
                     return ['value' => $key, 'notes' => $notes];
                 }
                 if ($post !== null && self::scalar($post['title'] ?? null) !== null) {
                     $s = self::scalar($post['title']);
                 } elseif ($id === null && count($items) === 1) {
+                    // An address (a page link to a list, say): where the import put it; one of the old site
+                    // where nothing was taken in is kept, and said (classic-theme-import.md §3.12, 4).
                     $s = $items[0];
+                    $to = ($ctx['linkTo'] ?? null) instanceof \Closure && preg_match('#^https?://#i', self::trim($s)) === 1 ? $ctx['linkTo'](self::trim($s)) : null;
+                    if (is_string($to)) {
+                        $s = $to;
+                    } elseif ($to === false) {
+                        $notes[] = ['code' => 'old-address'];
+                    }
                 } else {
-                    return ['value' => '', 'notes' => [...$notes, ['code' => 'missing']]];
+                    return ['value' => '', 'notes' => [...$notes, $notHere($id)]];
                 }
                 break;
             case 'posts':
             case 'terms':
                 $found = [];
-                $lost = 0;
+                $away = [];
                 foreach (self::listOf($raw, $notes) as $item) {
                     $id = self::idOf($item);
                     $name = $how === 'posts'
                         ? ($id !== null && array_key_exists($id, $posts) && self::isObject($posts[$id]) ? self::scalar($posts[$id]['title'] ?? null) : null)
                         : ($id !== null && array_key_exists($id, $terms) ? self::scalar($terms[$id]) : null);
                     if ($name === null) {
-                        $lost++;
+                        $away[$how === 'posts' ? $notHere($id)['code'] : 'missing'] = true;
                     } else {
                         $found[] = $name;
                     }
                 }
-                if ($lost > 0) {
-                    $notes[] = ['code' => 'missing'];
+                foreach (['elsewhere', 'missing'] as $code) {
+                    if (isset($away[$code])) {
+                        $notes[] = ['code' => $code];
+                    }
                 }
                 $s = implode('、', $found);
                 break;
@@ -589,6 +605,8 @@ final class ImportData
     private ?array $refused = null;
     /** @var array{count: int, pages: list<array{id: string, title: string}>}|null pages a first declaration keeps for things (data.md §7) */
     private ?array $dataPages = null;
+    /** @var \Closure(string): (string|false|null) what an address of a value becomes (addressesWith) */
+    private \Closure $addresses;
 
     /**
      * @param array{types: list<array<string, mixed>>, posts: list<array<string, mixed>>, pages: list<array<string, mixed>>, derived: ?Data} $acf read()'s
@@ -596,6 +614,9 @@ final class ImportData
      * @param array<string, string> $known what was taken in before (wp_import_items: source → page)
      * @param array<string, string> $knownKind and as what
      * @param bool $check the check before the import (the summary said; the types not saved yet checked by the specs' own)
+     * @param array<string, string> $elsewhere the ids of the export's other files (content/links.json: id => type)
+     * @param ?\Closure(string): ?string $linkTo the import's: an old address to where it is now (WpImport::linkToOf)
+     * @param list<string> $hosts the old site's hosts
      */
     public function __construct(
         private readonly PDO $db,
@@ -608,9 +629,14 @@ final class ImportData
         private readonly array $known,
         private readonly array $knownKind,
         private readonly bool $check,
+        private readonly array $elsewhere = [],
+        private readonly ?\Closure $linkTo = null,
+        private readonly array $hosts = [],
     ) {
+        $this->addresses = $this->addressesWith([]);
         // What a value may name (convertValue's ctx), of this file only: the export's other files
-        // (content/links.json) list posts and pages alone, without titles (§9.11).
+        // (content/links.json) list their items without titles (§9.11). A value naming one of them is
+        // said as such ($elsewhere; classic-theme-import.md §3.12, 3).
         foreach ($wxr['items'] as $it) {
             $id = (string) $it['id'];
             if ($it['type'] === 'attachment') {
@@ -1031,6 +1057,42 @@ final class ImportData
         return $q->fetchColumn() !== false;
     }
 
+    /**
+     * The lists' pages that will be at their old addresses, as things() decides them below (the ids and
+     * paths the posts and pages take, $ids and $paths, known before any value is made), and those an
+     * import made before, where they are now (moved or not; $paths has them by path): a value's
+     * address of one of them goes there, in the posts' and pages' tables and in the things alike
+     * (classic-theme-import.md §3.12, 4). Called once, before table() and things(). A list left for the
+     * file's size (too-big-file) is not foreseen: its address is still given.
+     *
+     * @param array<string, true> $ids
+     * @param array<string, string> $paths
+     */
+    public function planLists(array $ids, array $paths): void
+    {
+        $lists = [];
+        foreach ($this->types as $t) {
+            $archive = $t['spec']['archive'];
+            if ($t['type'] === null || $archive === null) {
+                continue;
+            }
+            $was = $this->known[self::LIST_SOURCE . $this->base . ':' . $t['spec']['cpt']] ?? null;
+            $old = rtrim($archive['path'], '/') . '/';
+            if ($was !== null && isset($ids[$was])) {
+                // The list made before, where it is now: the editor may have moved it, and put another
+                // page at the old list's place (#214's review, low 1).
+                $now = array_search($was, $paths, true);
+                $lists[$old] = WpImport::pageHref(is_string($now) ? $now : Site::defaultPath($was));
+                continue;
+            }
+            $path = self::listPath($archive['path']);
+            if ($path !== null && !isset($paths[$path]) && !Data::reserved(WpImport::pageIdFor($path, $ids))) {
+                $lists[$old] = '/' . substr($path, 0, -strlen('index.html'));
+            }
+        }
+        $this->addresses = $this->addressesWith($lists);
+    }
+
     // ------------------------------------------------------------ a post's or a page's table (§3.6)
 
     /**
@@ -1178,7 +1240,7 @@ final class ImportData
                     unset($read);
                 }
         }
-        $made = AcfValue::convert($spec, $raw, ['posts' => $this->posts, 'attachments' => $this->files, 'terms' => $this->terms]);
+        $made = AcfValue::convert($spec, $raw, ['posts' => $this->posts, 'attachments' => $this->files, 'terms' => $this->terms, 'elsewhere' => $this->elsewhere, 'linkTo' => $this->addresses]);
         unset($raw);
         foreach ($made['notes'] as $n => $note) {
             if (isset($note['url'])) {
@@ -1416,6 +1478,40 @@ final class ImportData
             }
         }
         return null;
+    }
+
+    /**
+     * What an address in a value becomes (convert's ctx linkTo): the address of the list's page made at
+     * the old list's ($lists: old path => new address), else the import's (a page, a post), else false
+     * for an address of the old site where nothing was taken in and null for another site's.
+     *
+     * @param array<string, string> $lists
+     * @return \Closure(string): (string|false|null)
+     */
+    private function addressesWith(array $lists): \Closure
+    {
+        $basePath = rtrim((string) parse_url($this->base, PHP_URL_PATH), '/');
+        // A host as the import compares them (WpImport::host: lower case, no "www.", no port).
+        $hostOf = static fn (string $u): string => (string) preg_replace('/^www\./', '', strtolower((string) parse_url($u, PHP_URL_HOST)));
+        $hosts = $this->hosts !== [] ? $this->hosts : [$hostOf($this->base)];
+        $linkTo = $this->linkTo;
+        return static function (string $url) use ($lists, $basePath, $hosts, $hostOf, $linkTo): string|false|null {
+            if (!in_array($hostOf($url), $hosts, true)) {
+                return null;
+            }
+            $path = (string) parse_url($url, PHP_URL_PATH);
+            // An old site in a folder: only an address in it can be one of its lists (#214's review, info 2).
+            $inside = $basePath === '' || $path === $basePath || str_starts_with($path, $basePath . '/');
+            if ($basePath !== '' && $inside) {
+                $path = substr($path, strlen($basePath));
+            }
+            $path = rtrim($path, '/') . '/';
+            if ($inside && isset($lists[$path])) {
+                return $lists[$path];
+            }
+            $to = $linkTo === null ? null : $linkTo($url);
+            return is_string($to) ? $to : false;
+        };
     }
 
     /** A list's page's path from the old list's address ("/product/" → product/index.html), as a page's is made (WpImport::pagePath); null when none can be made of it. */

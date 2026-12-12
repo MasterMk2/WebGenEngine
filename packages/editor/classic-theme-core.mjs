@@ -532,22 +532,44 @@ const signature = (n) => `${n.tag}#${n.id}"${n.text}"(${n.kids.filter((k) => !of
 
 // ------------------------------------------------------------ the page's sections (§2.4 1)
 
+/** Placed over the page (absolute or fixed): out of the flow of the boxes beside it. */
+const overPage = (n) => ['absolute', 'fixed'].includes(st(n, 'position'));
+
 function bandsOf(page) {
   let n = page.root;
+  const marked = (names, k) => names.some((m) => rangesOf(page, m).some((r) => within(r.parent, k)));
+  // A row of the theme's own: a header, a footer, the content or a sidebar (a landmark, a name or a mark in it).
+  const themeRow = (k) => LANDMARK.header(k) || LANDMARK.footer(k) || LANDMARK.content(k) || LANDMARK.sidebar(k)
+    || ['header', 'footer', 'content', 'sidebar'].some((a) => named(k, a))
+    || find(k, (x) => LANDMARK.header(x) || LANDMARK.footer(x) || named(x, 'header') || named(x, 'footer')) !== null
+    || marked(['menu', 'logo', 'content'], k);
+  // The theme's wrapper holds its header (a landmark, a name, a menu or the logo's mark).
+  const holdsHeader = (k) => find(k, (x) => LANDMARK.header(x) || named(x, 'header')) !== null || marked(['menu', 'logo'], k);
+  // Boxes beside the theme's wrapper (a plugin's banner placed over the page, a line after it): the
+  // wrapper that holds the header is gone into all the same, and they are bands of their own among its
+  // (§3.12, 1). Never past a row of the theme's own: the content row of a long page, 9 in 10 of its
+  // height, is not gone into beside the theme's header and footer.
+  const beside = [];
   for (let depth = 0; depth < 64; depth++) {
     const flow = n.kids.filter((k) => !offscreen(k));
-    if (flow.length === 1 && flow[0].kids.length > 0 && flow[0].rect.h >= n.rect.h * 0.9 && !named(flow[0], 'header') && !LANDMARK.header(flow[0])) {
-      n = flow[0];
+    const wrapper = (k) => k.kids.length > 0 && k.rect.h >= n.rect.h * 0.9 && !named(k, 'header') && !LANDMARK.header(k);
+    const into = flow.filter(wrapper);
+    const alone = flow.length === 1 && into.length === 1;
+    const besideIt = !alone && into.length === 1 && holdsHeader(into[0])
+      && flow.every((k) => k === into[0] || ((overPage(k) || k.rect.h <= n.rect.h * 0.1) && !themeRow(k)));
+    if (alone || besideIt) {
+      beside.push(...flow.filter((k) => k !== into[0]));
+      n = into[0];
       continue;
     }
-    return { container: n, bands: [...flow].sort((a, b) => a.rect.y - b.rect.y) };
+    return { container: n, bands: [...flow, ...beside].sort((a, b) => a.rect.y - b.rect.y), beside };
   }
-  return { container: n, bands: [] };
+  return { container: n, bands: [], beside: [] };
 }
 
 /** The page's sections: header and footer bands, the bands between, the body's anchor and how each was found. */
 function regionsOf(page) {
-  const { bands } = bandsOf(page);
+  const { bands: all, beside } = bandsOf(page);
   const content = rangesOf(page, 'content')[0] ?? null;
   let anchor = null;
   let how = null;
@@ -565,8 +587,12 @@ function regionsOf(page) {
   const headerish = (b) => menuIn(b, null) || rangesOf(page, 'logo').some((r) => within(r.parent, b)) || LANDMARK.header(b) || named(b, 'header')
     || find(b, (x) => LANDMARK.header(x) || named(x, 'header')) !== null;
   const footerish = (b) => menuIn(b, null) || LANDMARK.footer(b) || named(b, 'footer') || find(b, (x) => LANDMARK.footer(x) || named(x, 'footer')) !== null;
+  // A box beside the wrapper placed over the page (a banner, a chat's button) is no band: it is said
+  // (overlays). One there that is a header or a footer (a theme's fixed header) is one.
+  const overlays = beside.filter((b) => overPage(b) && !headerish(b) && !footerish(b));
+  const bands = all.filter((b) => !overlays.includes(b));
   let c = anchor === null ? -1 : bandOf(anchor);
-  const out = { bands, header: [], before: [], content: null, after: [], footer: [], anchor, how };
+  const out = { bands, header: [], before: [], content: null, after: [], footer: [], anchor, how, overlays };
   if (c < 0) {
     // No body found: the first band is the header when it is at the top or looks like one, the last the footer.
     out.how = 'position';
@@ -724,6 +750,8 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   const menus = isObject(input.menus) ? input.menus : null;
   const widgets = isObject(input.widgets) ? input.widgets : null;
   const home = site?.home ?? input.manifest?.site?.url ?? null;
+  // WordPress's front page when it is a page: its title (the top page's text holds it as its first heading 1).
+  const frontTitle = site?.front?.show === 'page' && typeof site.front.page?.title === 'string' ? cleanWords(site.front.page.title) : '';
   const writer = makeWriter(schema);
   const { E } = writer;
   const templates = createTemplates(schema);
@@ -796,6 +824,20 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   }
   const wide1280 = PART_PAGES.map((k) => pages[`${k}-1280`]).filter(Boolean);
   const regions = new Map(wide1280.map((p) => [p, regionsOf(p)]));
+  // What a plugin placed over the page beside the theme's wrapper: said once by its words, on each page
+  // that has it (§3.12, 1).
+  const overlaysSaid = new Set();
+  for (const p of wide1280) {
+    for (const n of regions.get(p).overlays) {
+      const words = shown(textOf(n) || n.tag);
+      if (overlaysSaid.has(words)) {
+        mark(reportedKeys, n);
+        continue;
+      }
+      overlaysSaid.add(words);
+      tell('overlay', 'page', 'skip', `「${words}」`, 'テーマの外枠の外で、ページに重ねて表示される要素のため、変換していません', '必要なら、エディタで追加してください。', [n], p.name);
+    }
+  }
 
   // ---- the page whose header and footer are the parts: the one most pages share (§3.1)
   const sigOf = (p) => {
@@ -1793,6 +1835,10 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
         if (navish(n, PAGINATION)) return roleMap.set(n, { type: 'report', code: 'pagination', title: 'ページ送り', why: 'WebGenEngine の記事一覧は、10 件ごとのページ送りを自動で表示するため、テーマのページ送りは使いません', next: '' });
       } else if (kind === 'page' && n.tag === 'h1' && first('title')) {
         // A page's title is the first heading of its own text in WGE (wp-import.md §2.4).
+        return roleMap.set(n, { type: 'part', part: 'Content', dup: true });
+      } else if (kind === 'front' && n.tag === 'h1' && frontTitle !== '' && cleanWords(textOf(n)) === frontTitle && first('title')) {
+        // So is the top page's, when WordPress's front page is a page: the top page's text is that page's
+        // (the import of the posts and pages), its title its first heading 1 (§3.12, 2). Not written again.
         return roleMap.set(n, { type: 'part', part: 'Content', dup: true });
       }
       n.kids.forEach(visit);
