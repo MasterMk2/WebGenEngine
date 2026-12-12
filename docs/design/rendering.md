@@ -1150,7 +1150,7 @@ source-format.md §4.2。要点は次のとおり。
 **回した試験**（main の題名の作業（§5.2）を取り込んだあとの数）
 
 - 共通テストデータ：JS 821 件、PHP 8.3.36 821 件。無作為テスト（2 万件ずつ。取り込み前に種 7、取り込み後に種 11。PHP 8.3 だけ）：JS の不変条件の違反 0、JS と PHP の食い違い 0
-- サーバー（PHP 8.3.36）：`test.php` 2,108 件（`test-titles.php`・`test-review.php` を含む）、`test-taxonomy.php` 187 件、`test-standalone.php` 1,012 件（`Plugins::BUNDLED` と同梱のファイルの照らし合わせを含む）、`test-plugin-tools.php` 706 件、`test-analytics.php` 112 件、`test-notfound.php` 87 件、`test-design.php` 86 件、`test-operations.php` 240 件
+- サーバー（PHP 8.3.36）：`test.php` 2,108 件（`test-titles.php`・`test-review.php` を含む）、`test-taxonomy.php` 187 件、`test-standalone.php` 1,013 件（`Plugins::BUNDLED` と同梱のファイルの照らし合わせを含む）、`test-plugin-tools.php` 708 件（この 2 つは、さらにあとの main（#232・#244）を取り込んだあとの数）、`test-analytics.php` 112 件、`test-notfound.php` 87 件、`test-design.php` 86 件、`test-operations.php` 240 件
 - エディタ：`posts-core`・`starter-core`・`placeholders-core`・`align-core`・`insert-core`・`plugins-core`・`layout-core`・`palette-core` の試験。最初のヘッダーの「本文へ移動」が仮の文（patterns.md §4.1）に数えられないことも確かめた（仮の文は「書きます」を含む文だけ）
 - 同じ見本の監査（§7.22.1 の道具）を、取り込み後の作業コピーで回した。`sticky` でプラグインを切った形の「丸ごとヘッダーの下」は 611 回から 0 回。積んだ料金の表は 375px で各セルに「内容」「料金（税込）」が出て、1280px では出ない（どちらも `aria-hidden`）。メニューのボタンは開いても「メニュー」、開いたメニューから Tab で出ると閉じ、`sticky` の 375px・320px でその先は隠れない。英語が主のサイトのブログは `lang="en"`、日本語の決まった言葉 0、名前に矢印 0、ボタンは Menu
 
