@@ -220,7 +220,7 @@
     - **1205（MySQL 8.0・8.4）**：外部キーの先の表に書いているトランザクションがある間は、別の接続でその表を参照する表を作れない。作る側がトランザクションの終わりを待ち、待ち時間（3 秒）で誤りになる。MariaDB 10.5・10.11・11.8 は待たずに作れた
     - **1412（MySQL 8.0・8.4、MariaDB 10.5・10.11 とも）**：もう読んだトランザクションの中で作った表を、同じトランザクションで読むと誤りになる（スナップショットが表より古い）。今のコードでは `Reviews::request` がそうする
   - だから **§6 の 3（表の目録）で、設置のあとに最初に開いたときと版の更新のときに、トランザクションの外でまとめて作る形（この節の初め）にした**。目録の表は、トランザクションの中では台帳に書くだけになり、2 つ目の接続も DDL も無い。`test-db.php` の part 5 は、`pages` を読んで書いたトランザクションの中で `review_requests` を作り、読み書きし、取り消す筋書きを、4 つの DB で分岐なしに確かめる（CI で見る。§8.7）
-  - 入口は、`settings.php` の MySQL をまだ断ったまま（`Db::NOT_YET`）。試験一式を MySQL でも回す（§6 の 5）まで外さない。`test-db.php` がこの断りを縛る（形の正しい MySQL の設定で入口が断り、何も作らないこと）
+  - 入口は、`settings.php` の MySQL をまだ断ったまま（`Db::NOT_YET`）。試験一式を MySQL でも回す（§6 の 5）まで外さない。`test-db.php` がこの断りを縛る（形の正しい MySQL の設定で入口が断り、何も作らないこと） → 2026-12-12 に外した（§6.3）
 
 ### 2.5 書き込みの錠
 
@@ -387,7 +387,7 @@ SQLite の比べ方（`BINARY`）は、バイトで比べ、末尾の空白も�
   - pdo_mysql の無い PHP は「届かない」ではなくサーバーの設定なので、接続の前に今までどおりの断り（「not configured」の 503、コマンドは終了コード 1）にし、書き留めない
   - 安全性の状態：項目 `database`（「保存先のサーバー」）。MySQL のときだけ出す（入口が `settings.php` の `database` があるときだけ `mysql: true` を渡す）。最初に並べる。今 `SELECT 1` が通らなければ要対応（`unreachable`。番号つき）、書き留めた最後が 1 週間以内なら確認（`was-unreachable`。最後の時刻・回数・番号）、そのほかは OK。1 週間より前の分は数えず、次に書き留めるときは 1 回目から数え直す。言葉は `security-core.mjs`（技術用語を出さず、番号は「詳細: エラー N」）
   - 書き留め（`database-unreachable.json`）は、リンクなら読み書きしない（開いたあとも `fstat` と `lstat` を比べる）。ありえない値（回数が 1 未満・最初が最後より後・最後が今より 5 分を超えて後・番号が負）は受けない（#190 のレビューの情報、`fix/mysql-small-20261212`）。エラー番号は `MysqlDb::errorNumber`（ドライバの番号、無ければ文の「[2002]」か「error: 2006」の番号。`errorNumberIn`）の 1 か所で読む
-  - **今は出る道が無い**：入口は `Db::NOT_YET` で MySQL を断るので、`mysql: true` を渡すのは試験の定数（`WGE_TEST_DATABASE`）の形だけ。`test-security.php` で、SQLite では項目が無いこと、入口が `mysql` を `database` があるときだけ渡し `NOT_YET` で断っていることを縛った
+  - **今は出る道が無い**：入口は `Db::NOT_YET` で MySQL を断るので、`mysql: true` を渡すのは試験の定数（`WGE_TEST_DATABASE`）の形だけ。`test-security.php` で、SQLite では項目が無いこと、入口が `mysql` を `database` があるときだけ渡し `NOT_YET` で断っていることを縛った → 2026-12-12 に `NOT_YET` を外し、MySQL のサイトで出る（§6.3）
 - 1 つの要求で 1 回だけ接続する。持続的な接続は使わない。単独の形では 1 要求 1 接続
 - **各社の制限**（§3.8）：
   - 接続数の上限は、6 社とも公式の資料に書かれていなかった
@@ -509,7 +509,7 @@ WGE_DATA/backups/20261211-150000-auto/
     - 入れるときは、全部を確かめてから 1 つのトランザクションで。入れ先の表にもう行があれば断る。`--replace` は、利用者と 2 段階認証も含めて置き換える（使い方の文に書いた）
     - 断ったとき（409）と失敗したとき（500）も、1 行の理由で終わり、監査の記録に `/command-line/db-export`・`db-import` を書く。途中の失敗はトランザクションごと巻き戻る
     - 案として残すもの：書き出しを合言葉で暗号化すること（今回は入れていない）
-  - `NOT_YET` がある間、MySQL への `--db-import` は、試験の定数（`WGE_TEST_DATABASE`）のときしか通らない。SQLite では、マージした時点で動く
+  - `NOT_YET` がある間、MySQL への `--db-import` は、試験の定数（`WGE_TEST_DATABASE`）のときしか通らない。SQLite では、マージした時点で動く → 2026-12-12 に `NOT_YET` を外した（§6.3）。手順は standalone.md §8.8
   - MySQL では、戻したあとの採番が続きからになる（SQLite は最大＋1）
   - **見送ったもの**：更新の自己試験を使い捨ての前置きの表で回すこと、`Updates::backupDigest` を `tables/*.jsonl` に広げること。どちらも `Updates.php` で、並行の担当がその周りを直しているため。MySQL で版の更新を動かす前の条件（`NOT_YET` を外す前に要る）→ 下で実装した
 - **更新の自己試験の実装（2026-12-12、`feat/mysql-update-20261212`。#182 のあと）**：
@@ -518,12 +518,12 @@ WGE_DATA/backups/20261211-150000-auto/
   - **MySQL の使い捨ての前置き（持ち主の決定）**：`wgck` と 16 進 8 桁と `_`（`MysqlDb::THROWAWAY`。層の前置きの決まりに合う 12 文字。毎回ランダムで、推測できる必要の無い名前）。更新する側が作って `--db-prefix=` で渡す。試される版の入口は、`settings.php` の接続のまま前置きだけをそれに替える。**サイトの本物の表には決して触らない**：MySQL のサイトの自己試験は、その形の使い捨ての前置き（サイトの前置きと違うもの）が無ければ、何も開く前に断る（`--rows` が無いとき・前置きの形が違うとき・サイトの前置きと同じとき。SQLite で前置きが来たときも断る）
   - **消し方と掃除**：前置きは、表を作る前に更新のフォルダの `check-prefixes.json` に書き、試験のあと（成否にかかわらず、`finally`）その前置きの表を全部消してから、書いたものを消す。消すのは更新する側が、層を通らない別の接続で行う（`MysqlDb::dropThrowaway`：`THROWAWAY` の形で、サイトの前置きでないものだけ、その前置きで始まる名前の表だけ。外部キーを切って `DROP TABLE`。更新のロックの中・cron の中で動くので、待ちはすべて縛る：接続 5 秒、読み込み 10 秒（`mysqlnd.net_read_timeout`、終わったら戻す）、表の錠 10 秒（`lock_wait_timeout`・`innodb_lock_wait_timeout`）。待ち切れなければ false で、書いたものは残して次に回す）。途中で止まって表が残ったとき（cron の打ち切り・サーバーが落ちた）は、書いた前置きが残るので、次の自己試験の前と、次の cron（試験の写しを消す所と同じ、更新のロックの中）が消す（`Updates::sweepChecks`）。書いたものに無い前置きは消さない（同じ DB にほかの WGE があっても、その表は消さない）
   - **`Updates::backupDigest`**：行の形では、マニフェストの行を言う所（JSON）と `tables/` の各ファイルの SHA-256 を、今までの `wge.sqlite` の代わりに入れる（`data/` のファイルは今までどおり）。写真の一覧と大きさは入れない（写真を写し終えるとマニフェストに足されるので、切り替えのときの写しの途中と試用のときで変わらないように）
-  - **`NOT_YET` のあいだ**：入口は `settings.php` の MySQL を断るので、MySQL のサイトの自己試験は、上の確かめのあとで `Db::NOT_YET` で止まる（試験で縛った）。MySQL のサイトはまだ無いので、更新が MySQL で通るところまでの通しは、`NOT_YET` を外すまで動かない
+  - **`NOT_YET` のあいだ**：入口は `settings.php` の MySQL を断るので、MySQL のサイトの自己試験は、上の確かめのあとで `Db::NOT_YET` で止まる（試験で縛った）。MySQL のサイトはまだ無いので、更新が MySQL で通るところまでの通しは、`NOT_YET` を外すまで動かない → 2026-12-12 に外し、`test-update.php` の第 16 部で通しを縛った（§6.3）
   - **試験**：
     - `test-update.php` part 15（SQLite で、`Backups` の形を `jsonl` にして）：切り替えの自己試験が行から自分の DB を作って通り、試用の cron の試験も同じバックアップで通ること（`checked: after`）、試験の間に行が変わると `backup-changed` で切り替えないこと、自己試験の引数の断り（前置きだけ・SQLite に前置き・MySQL で前置きが無い・形が違う・サイトの前置き）と、正しい前置きでも今は `NOT_YET` で止まること、「準備ができない」の 1 行で、切り替えの前は `write`（失敗にしない）・試用中は `skipped`（巻き戻さない）になること、サーバーの事情と版の誤りの見分け。足した 15 件のうち、main（9823ab6）のコードで回せる 13 件を先に回し、12 件が落ちることを確かめた（行の 4 件は `write`、引数の断りの 6 件は main の使い方の断りか `NOT_YET`、準備ができない 2 件は版の失敗と巻き戻し。前置きだけの引数の 1 件は、main でも使い方の断りになるので通る）。残り 2 件（定数と `serverWouldNot`）は新しいものを読むので、直す前のコードでは回らない
     - `test-db.php` part 2（サーバーなし）：使い捨ての前置きの形、`dropThrowaway` がサイトの前置きと形の違う前置きを断り、サーバーが無ければ false（例外を出さない）、サーバーが無いときの cron の掃除が例外を出さず、書いたものを残すこと
     - `test-db.php` part 5（CI の `mysql` の組）：使い捨ての前置きの表を開いて行を入れ（`Updates::fillCheck`）、`dropThrowaway` で消え、サイトの表は変わらないこと。書いた前置きの表が残っていれば cron（`Updates::cronStep`）が消し、書いたものの中のサイトの前置きは消さないこと
-    - CI の `mysql` の組に `test-update.php` は載せていない：版の更新は一式（`WGE_HOME`）の入口で動き、入口は `settings.php` の MySQL を `NOT_YET` で断るので、MySQL では通らない（試験の定数は `WGE_HOME` の無いときだけ）
+    - CI の `mysql` の組に `test-update.php` は載せていない：版の更新は一式（`WGE_HOME`）の入口で動き、入口は `settings.php` の MySQL を `NOT_YET` で断るので、MySQL では通らない（試験の定数は `WGE_HOME` の無いときだけ） → 2026-12-12 に載せた（§6.3 の 2）
 
 ### 4.3 版の更新での形の変更
 
@@ -702,7 +702,7 @@ WGE_DATA/backups/20261211-150000-auto/
     - コンソールに出たのは、決まった応答の状態（404 が 2 つ、拒否の確かめの 403 が 2 つ、ポートの断りの 400、pdo_mysql が無いことの 409）だけで、スクリプトの誤りと CSP の違反は無かった
 - **まだのもの・確かめていないもの**：
   - 実サーバーへの接続（パスワード違い・権限・通ったあとの `settings.php`）は、手元で一度も動かしていない。手元の PHP のイメージに pdo_mysql が無いため（§7.1 の決定 6）。CI の `mysql` の組が初めて
-  - §4.1 の 1（SQLite が無く pdo_mysql があるサーバーで、止めずに MySQL で進む）：`wgi_checks` は今までどおり SQLite が無ければ止める。`NOT_YET` を外すときに入れる
+  - §4.1 の 1（SQLite が無く pdo_mysql があるサーバーで、止めずに MySQL で進む）：`wgi_checks` は今までどおり SQLite が無ければ止める。`NOT_YET` を外すときに入れる → 2026-12-12 に入れた（§6.3 の 5）
   - §6 の 7 の `tools/diagnose.php` と、安全性の状態の「保存先に接続できない」（§3.7）：別のブランチ（`feat/mysql-diagnose-20261212`）で実装（そちらの §3.7・§4.4）
   - WebGenEngine のフォルダを公開フォルダの中に置く形（installer.md の F・J）では、`settings.php` のパスワードを守るのは `.htaccess` と 0600 だけ（SQLite のデータと同じ扱い）
   - 試験のためのビルドの画面で MySQL を選ぶ所は、pdo_mysql が無いので画面からは選べず、`site` の段をページの要求として送って確かめた
@@ -728,7 +728,7 @@ WGE_DATA/backups/20261211-150000-auto/
 
 ### 6.3 `NOT_YET` を外す前の条件（2026-12-12。持ち主に伝える一覧）
 
-入口は今、`settings.php` の MySQL を `Db::NOT_YET` で断る（インストーラーも、同じビルドの `WGE_MYSQL` で MySQL を出さない）。外す前の条件を、ここにまとめる。
+**2026-12-12、`feat/mysql-on-20261212` で外した**（下書きの PR。独立のレビューと CI のあとにマージする）。入口は `settings.php` の MySQL・MariaDB を受け、インストーラーは同じビルドで MySQL を出す（`WGE_MYSQL`。§6.2 のスイッチは、`NOT_YET` をまた置く版のために残し、試験で縛る）。以下は外す前の条件の一覧と、そのときの状態。
 
 **済み（main に入っている）**
 - §6 の 1〜6：SQL を両方で動く形に、`Db::open`、表の目録、MySQL の層、試験を両方で（CI の `mysql` の組、MariaDB 10.5・10.11、MySQL 8.0・8.4）、バックアップの行の形と `--db-export`・`--db-import`
@@ -738,20 +738,21 @@ WGE_DATA/backups/20261211-150000-auto/
 - 小さな直し（#198）：保存先に接続できなかった書き留め（`MysqlOutage`）をリンク越しに読み書きしない・ありえない値を受けない、エラー番号の読み方を 1 か所に
 - **MySQL の層の独立の安全性レビュー**（#197 の acfdb58 と #198 を含めて）：重大・高・中 0、低 7、情報 3。レビュー担当は `NOT_YET` を外すことに反対しない（外す前に低 1〜4 を入れることを勧めた）
 
-**ブランチがあり、入るのを待つもの**
-- レビューの低 7 件の直しと、`Updates::serverWouldNot` を `MysqlDb::errorNumberIn` に寄せること（`fix/mysql-layer-lows-20261212`。§6.4）。同じレビュー担当の短い見直しにかける
+- レビューの低 7 件の直しと、`Updates::serverWouldNot` を `MysqlDb::errorNumberIn` に寄せること（#205。§6.4。2 回目の見直しの低 1 件と、CI の MariaDB の `LIKE` も）
 
-**まだのもの（外す前に要る）**
-1. **`NOT_YET` を外す PR で、一緒に入れるもの**：
-   - 入口の `Db::NOT_YET` を外す（インストーラーの `WGE_MYSQL` は、同じビルドで自動で開く。§6.2）
-   - `test-update.php` を CI の `mysql` の組に載せ、MySQL での版の更新（自己試験・試用・巻き戻し）の通しを試験で縛る（今は一式の入口が MySQL を断るので、一度も通っていない）
-   - 入口が MySQL に接続できないときの Web の 503（JSON とテキスト。#190）を通る試験
-   - **移設と手での復元の手順**を、README か standalone.md に書く（§4.2：MySQL の契約では、フォルダの写しだけでは移せず、`--db-export`・`--db-import` がその代わり。#194 で書き直した README は、MySQL を「作りかけ」としか書いていない）
-   - インストーラーの §4.1 の 1（SQLite が無く pdo_mysql があるサーバーで、止めずに MySQL で進む）。`wgi_checks` は今、SQLite が無ければ止める
-2. **統合試験の MySQL での飛ばし**（§6.1）：バックアップと復元を「SQLite のファイルの写し」として飛ばしている 8 か所（`test`・`test-standalone`・`test-taxonomy`・`test-media`・`test-forms`・`test-wp-import`×2・`test-operations` の第 8 部から）を、行の形のバックアップで回す。MySQL の組に載っていない試験（`test-site-source`・`test-theme-parts`・`test-mail`・`test-design`・`test-analytics`・`test-tag-manager`・`test-security`・`test-passkeys` など。エディションは範囲の外、§3.5）を載せるか、載せない理由を書く
+**`NOT_YET` を外す PR（`feat/mysql-on-20261212`）で入れたもの**
+1. 入口の `Db::NOT_YET` を外した。インストーラーの `WGE_MYSQL` は、同じビルドで自動で開く（§6.2）。スイッチは、コピーに型付きの `NOT_YET` を置いたビルドが MySQL を出さないことで縛る（`test-installer-db.php`）
+2. `test-update.php` を CI の `mysql` の組に載せた。第 16 部が、`settings.php` にそのサーバーを書いた一式を、一式の入口（cron とコマンド）で最後まで更新する：パッチの版が自己試験（使い捨ての前置きの表）のあと切り替わり、試用の試験を通って残ること、切り替えのバックアップが行の形であること、自己試験に落ちる版に切り替わらないこと、試用で落ちる版から前の版に戻ること。どの場合も、サイトの行は変わらず、使い捨ての表は残らない
+3. 入口が MySQL に接続できないときの Web の 503 を通る試験（`test-installer-db.php` の R：インストーラーが置いた一式で、ページは文、API は JSON、どちらもエラーの番号だけ。pdo_mysql の無い PHP では、設定の断りの 503）。`settings.php` の MySQL を入口が読み、`WGE_HOME` のときは試験の定数を読まないことも（`test-db.php`）。CI のサーバーでは、インストーラーの T が切り替えまで通り、前置きに表が作られる
+4. **移設と手での復元の手順**：standalone.md §8.8（`settings.php` の `database` と `ssl` の書き方、バックアップの行の形、`--db-export`・`--db-import`、行の形のバックアップのフォルダを `--db-import` に渡して手で戻すこと）と、README の短い節。行の形のバックアップのフォルダを `--db-import` が読むことは `test-db-rows.php` で縛った
+5. インストーラーの §4.1 の 1：SQLite が無いか古く、MySQL を出せる（`WGE_MYSQL` と pdo_mysql）なら、注意（`warn`）を出して止めずに進み、SQLite は選べない（画面で選べず、選ばれても 409 `db-no-sqlite`）。どちらも無ければ今までどおり止める。試験は、SQLite を無いものとみなす試験用のビルド（`--try-without-sqlite`）で（`test-installer-db.php` の N）
+6. CI の `mysql` の組に、PHP 8.4（MariaDB 10.11）と 8.5（MySQL 8.4）を足した（下の持ち主の判断の 1 つ目。8.5 で非推奨になる `PDO::MYSQL_*` の代わりに `Pdo\Mysql::*` を読む道を、試験でも通す）
+
+**まだのもの**
+1. **統合試験の MySQL での飛ばし**（§6.1。別の PR に分けた。この PR より大きいため）：バックアップと復元を「SQLite のファイルの写し」として飛ばしている 8 か所（`test`・`test-standalone`・`test-taxonomy`・`test-media`・`test-forms`・`test-wp-import`×2・`test-operations` の第 8 部から）を、行の形のバックアップで回す。MySQL の組に載っていない試験（`test-site-source`・`test-theme-parts`・`test-mail`・`test-design`・`test-analytics`・`test-tag-manager`・`test-security`・`test-passkeys` など。エディションは範囲の外、§3.5）を載せるか、載せない理由を書く
 
 **外す前か後か、持ち主が決めるもの（§9 の確かめていないこと。推奨を添える）**
-- PHP 8.4・8.5 の pdo_mysql（CI の `mysql` の組は 8.3 だけ。`Pdo\Mysql::ATTR_FOUND_ROWS` の道は未通過）：**外す前**を推奨（CI の組を足すだけ）
+- PHP 8.4・8.5 の pdo_mysql（CI の `mysql` の組は 8.3 だけ。`Pdo\Mysql::ATTR_FOUND_ROWS` の道は未通過）：**外す前**を推奨（CI の組を足すだけ） → `feat/mysql-on-20261212` で足した（上の 6）
 - レンタルサーバーの実機（権限・接続数・接続先のホスト・容量の上限での誤り）と、cron（コマンドラインの PHP）からの接続：**外す前**を推奨（要件 R7。§3.8 の 6 社のうち少なくとも MySQL 8 と MariaDB の 1 社ずつ）
   - **持ち主の決定（2026-12-12）：実機なしで進める**（推奨と違う。実機はアカウントの費用が要るため）。`NOT_YET` を外す条件から実機を外し、CI の `mysql` の組（MariaDB 10.5・10.11、MySQL 8.0・8.4）で確かめる。cron からの接続は、CI でコマンドラインの PHP から開く試験（`test-update` など）で見る。実機での振る舞い（権限・接続数・接続先のホスト・容量の上限・大きなサイトでの目録の作り直しの時間）は、§9 の確かめていないことに残す
 - 2 つの要求が同時に開いたときの `GET_LOCK`、別の接続の 1412、`INSERT OR IGNORE` の採番の飛び、`max_sort_length` で並べ方が変わる列、UTF-8 でない値が入りうる列の全数、`START TRANSACTION WITH CONSISTENT SNAPSHOT`：外したあとでよい（推奨。SQLite のサイトには影響しない）
@@ -995,7 +996,7 @@ WGE_DATA/backups/20261211-150000-auto/
 - `INSERT OR IGNORE` の重複で、MySQL は採番を 1 つ使う（InnoDB の `AUTO_INCREMENT` は、入らなかった行の番号も戻さない）。SQLite は使わない。番号が続くことを確かめる試験があれば、MySQL だけで落ちうる
 - 文字列をつないで組み立てる文（§8.8 の PREPARE に入らない）に、§8.8 で直した 3 つのほか、MySQL で通らない形が残っていないこと（目で探しただけ）
 - `innodb_snapshot_isolation`（MariaDB 11.8 の既定）が、錠を最初に取る規則（§2.5）の外で効く所が無いこと
-- **pdo_mysql の PHP 8.4・8.5**：CI の `mysql` の組は PHP 8.3 だけ。`Pdo\Mysql::ATTR_FOUND_ROWS`（8.4 から）の道は、まだ通っていない
+- **pdo_mysql の PHP 8.4・8.5**：CI の `mysql` の組は PHP 8.3 だけ。`Pdo\Mysql::ATTR_FOUND_ROWS`（8.4 から）の道は、まだ通っていない → 2026-12-12 に組を足した（8.4 は MariaDB 10.11、8.5 は MySQL 8.4。`feat/mysql-on-20261212` の CI が初回）
 - レンタルサーバーの実機（接続数の上限、権限、接続先のホスト、容量の上限に達したときの誤り）
 - cron（コマンドラインの PHP）からの接続。Web の PHP と版や拡張が違いうる（調査メモでは、エックスサーバーのコマンドラインの既定は 8.0）。`localhost` で使うソケットの設定が違う可能性もある
 - `GET_LOCK`（§2.4 の移行）：part 5 で 1 つの要求として通る（CI で見る）。2 つの要求が同時に開いて、片方が待つことは回していない。`lock_wait_timeout` で止まり、次に開いたときに続きから足す道も回していない
@@ -1009,6 +1010,8 @@ WGE_DATA/backups/20261211-150000-auto/
 - WGE のコードそのものを MySQL で動かすこと（`test-db.php` の外。§6 の 5）
 - （確かめた、2026-12-12）MariaDB で、別の接続の DDL が錠を待たなかったことは、MySQL 8.0・8.4 では成り立たなかった（1205。§2.4・§8.6）
 - `LONGTEXT` の `ORDER BY` が `max_sort_length`（既定 1,024 バイト）で切れて、並べ方が変わる列が無いこと（並べている列は短いと見ているが、数えていない）
+- **`NOT_YET` を外した PR（`feat/mysql-on-20261212`）で、CI でしか回らないもの**（手元には pdo_mysql の PHP が無い）：`test-update.php` の第 16 部（MySQL での版の更新の通し）、`test-installer-db.php` の Web の 503 の文と JSON（pdo_mysql のある PHP の道）と、T の切り替えのあと前置きに表が作られること、N の MySQL を選んで進む道、PHP 8.4・8.5 の組。手元では、pdo_mysql の無い道（設定の断りの 503・`warn` でなく `ng`）だけを回した
+- **レンタルサーバーの実機での振る舞い**（持ち主の決定で `NOT_YET` を外す条件から外した、2026-12-12。§6.3・§7.1）：権限、接続数の上限、接続先のホスト、容量の上限に達したときの誤り、cron（コマンドラインの PHP）からの接続、大きなサイトでの目録の作り直しの時間、TLS で実際に繋ぐこと
 
 ## 10. 出典（2026-12-11 に読んだ）
 

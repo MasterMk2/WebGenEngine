@@ -1089,7 +1089,9 @@ if (!is_string($given) || $given === '') {
     restore_error_handler();
     check(($checked['ok'] ?? null) === false && $swept === false && $warned === [], 'second review, low: the installer\'s check and the sweep, to a host that cannot be looked up: no warning naming it: ' . json_encode([$checked, $warned]));
     $opened = (new \ReflectionMethod(MysqlDb::class, 'options'))->invoke(null, $settings);
-    check(($opened[PDO::MYSQL_ATTR_MULTI_STATEMENTS] ?? null) === false && ($opened[PDO::ATTR_TIMEOUT] ?? null) === MysqlDb::CONNECT_SECONDS, 'low 3, 4: the connection takes one statement a string, and connecting is bounded');
+    // (Pdo\Mysql's constant from PHP 8.4, PDO's before it: 8.5 deprecates PDO's.)
+    $multiStatements = defined('Pdo\Mysql::ATTR_MULTI_STATEMENTS') ? constant('Pdo\Mysql::ATTR_MULTI_STATEMENTS') : constant('PDO::MYSQL_ATTR_MULTI_STATEMENTS');
+    check(($opened[$multiStatements] ?? null) === false &&($opened[PDO::ATTR_TIMEOUT] ?? null) === MysqlDb::CONNECT_SECONDS, 'low 3, 4: the connection takes one statement a string, and connecting is bounded');
     $silentPort = (static function (): int {
         $s = stream_socket_server('tcp://127.0.0.1:0');
         $port = (int) substr((string) strrchr((string) stream_socket_get_name($s, false), ':'), 1);
