@@ -713,6 +713,26 @@ for ($s = 1; $s <= 30; $s++) {
     }
 }
 check($extM->begin('login', 'https://cms.example.com', '', 'home.html', '198.51.100.99')['ok'] === true, '30 sources at their limit do not stop someone else beginning');
+// Begun by a link (external-login.md §8.1, "link": true): a count of its own, so that another site
+// opening the link again and again does not use up the button's (the link's review, medium 1).
+$pL = new FakeProvider('https://id.example.org', 'wge', 's3cret:with&odd=chars', $seconds);
+[$sL] = $serve($pL, perSource: ExternalLogin::BEGINS_PER_SOURCE);
+$linkStatuses = [];
+for ($i = 0; $i < ExternalLogin::LINK_BEGINS_PER_SOURCE + 2; $i++) {
+    [$status, , $body] = $req($sL, 'POST', '/api/login/external/begin', ['next' => 'home.html', 'link' => true], 'link');
+    $linkStatuses[] = $status === 200 ? 200 : $status . ':' . ($body['reason'] ?? '');
+}
+check(ExternalLogin::LINK_BEGINS_PER_SOURCE === 5, 'five links in 10 minutes from one source (people behind one address arrive by the link too; the re-review\'s low 1)');
+check($linkStatuses === array_merge(array_fill(0, ExternalLogin::LINK_BEGINS_PER_SOURCE, 200), ['429:link-limit', '429:link-limit']), 'begun by a link: ' . ExternalLogin::LINK_BEGINS_PER_SOURCE . ' in 10 minutes, then 429 link-limit (' . json_encode($linkStatuses) . ')');
+$pressed = 0;
+for ($i = 0; $i < ExternalLogin::BEGINS_PER_SOURCE; $i++) {
+    $pressed += $req($sL, 'POST', '/api/login/external/begin', ['next' => 'home.html'], 'link')[0] === 200 ? 1 : 0;
+}
+check($pressed === ExternalLogin::BEGINS_PER_SOURCE, "and the button's own {$pressed} of " . ExternalLogin::BEGINS_PER_SOURCE . ' are all there still');
+[$status] = $req($sL, 'POST', '/api/login/external/begin', ['next' => 'home.html', 'link' => 'yes'], 'link2');
+check($status === 400, 'link is true or nothing');
+$sL = null;
+
 // A provider down with no document kept: asked again no sooner than a minute (the review's low 1), each try counted.
 $pD = new FakeProvider('https://id.example.org', 'wge', 's3cret:with&odd=chars', $seconds);
 $pD->down = true;

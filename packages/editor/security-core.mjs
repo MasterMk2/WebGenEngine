@@ -5,6 +5,7 @@
 
 import { ago, localLabel } from './operations-core.mjs';
 import { rewriteWords } from './updates-core.mjs';
+import { words } from './words.mjs';
 
 export const LEVEL_WORDS = { alert: '要対応', notice: '確認', ok: 'OK' };
 export const PLACE_WORDS = { home: 'WebGenEngine のフォルダ', public: '編集画面の公開フォルダ', data: 'データのフォルダ', site: '公開サイトのフォルダ', above: '編集画面と公開サイトのフォルダの上のフォルダ', 'public-path': '編集画面の公開フォルダ（リンクをたどる前の場所）', 'site-path': '公開サイトのフォルダ（settings.php の siteDir に書かれた、リンクをたどる前の場所）' };
@@ -320,9 +321,10 @@ export function summaryWords(levels) {
  * server could not say (an error, no answer): shown everywhere, as something to look at.
  */
 export function markWords(summary, hub) {
-  if (summary === null) return 'セキュリティ（確認できません）';
-  if (summary.alerts > 0) return `セキュリティ（要対応 ${summary.alerts}）`;
-  return hub ? 'セキュリティ' : null;
+  // The navigation's words (admin-english.md, stage 0): the rest of this file's are moved in stage 3.
+  if (summary === null) return words('nav.security.unknown');
+  if (summary.alerts > 0) return words('nav.security.alerts', { count: summary.alerts });
+  return hub ? words('nav.item.security') : null;
 }
 
 /** What the windows ask before moving a file aside and putting it back. */

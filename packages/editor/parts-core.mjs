@@ -381,21 +381,35 @@ export function publishImpactWords(label, usesLive) {
 /**
  * The published pages their parts do not go into as written, from GET …/api/pages "partProblems"
  * (nocode-plugins.md §2.5, v1's A8): [{id, title, code ("kept" or "part-fill"), reason, part, slot}],
- * only those of a page's id and a part's name, in the order given.
+ * only those of a page's id and a part's name, in the order given. And those whose list names a
+ * plugin's display that cannot be used (display-templates.md §3): {id, title, code "display-missing",
+ * display (its name)}, the list written without it.
  */
 export function partProblemsFrom(listed) {
-  return (Array.isArray(listed?.partProblems) ? listed.partProblems : []).filter((p) => p && /^[a-z0-9][a-z0-9-]{0,63}$/.test(p.id) && ['kept', 'part-fill'].includes(p.code) && typeof p.part === 'string').map((p) => ({
+  const page = (p) => p && /^[a-z0-9][a-z0-9-]{0,63}$/.test(p.id);
+  return (Array.isArray(listed?.partProblems) ? listed.partProblems : []).filter((p) => page(p) && ((['kept', 'part-fill'].includes(p.code) && typeof p.part === 'string')
+    || (p.code === 'display-missing' && typeof p.display === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(p.display)))).map((p) => ({
     id: p.id,
     title: typeof p.title === 'string' ? p.title : '',
     code: p.code,
     reason: typeof p.reason === 'string' ? p.reason : null,
-    part: p.part,
+    part: typeof p.part === 'string' ? p.part : null,
     slot: typeof p.slot === 'string' ? p.slot : null,
+    ...(p.code === 'display-missing' ? { display: p.display } : {}),
   }));
+}
+
+/** The words above the list of those pages: its parts', or its parts' and its lists' displays' when one is of a display. */
+export function partProblemsHead(problems) {
+  return problems.some((p) => p.code === 'display-missing')
+    ? '共通パーツやデータ一覧の表示の形の都合で、意図どおりに公開できていないページがあります。ページを開いて確認してください。'
+    : '共通パーツの都合で、意図どおりに公開できていないページがあります。ページを開いて、共通パーツか、そのページに入れた内容を直してください。';
 }
 
 /** What became of a page its part did not go into as written, in the list's words ($labelOf names a part, $slotLabel a part's slot). */
 export function partProblemWords(problem, labelOf = (name) => name, slotLabel = (part, slot) => slot) {
+  // A list whose display cannot be used (the plugin off, the type or its fields not as it takes them).
+  if (problem.code === 'display-missing') return `データ一覧の表示の形「${problem.display}」が使えないため、表示の形なしで表示されています。プラグインが有効か、データの種類が合っているか確認してください。`;
   const part = `共通パーツ「${labelOf(problem.part)}」`;
   if (problem.code === 'part-fill') return `${part}の「${slotLabel(problem.part, problem.slot)}」に入れた内容が合わないため、共通パーツの元の内容で表示されています。`;
   const why = problem.reason === 'part-too-large' ? 'を入れるとページが大きくなりすぎるため' : problem.reason === 'part-missing' ? 'がないため' : 'を入れられないため';

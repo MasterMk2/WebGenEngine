@@ -1,0 +1,22 @@
+{
+  "session.role.admin": "Administrator",
+  "session.role.editor": "Editor",
+  "session.role.writer": "Writer",
+  "session.server-error": "The server had an error (response {status}). Reload after a while. If it keeps happening, contact your server administrator.",
+  "session.network": "Could not connect to the server. Check your connection and try again.",
+  "session.blocked": "The server refused the request. Its protection (a WAF) may have stopped it.",
+  "session.device": "{browser} on {os}",
+  "session.who": "{name} ({role})",
+  "session.who.admin": "Account settings and users",
+  "session.who.own": "Account settings",
+  "session.sign-out": "Sign out",
+  "session.nudge": "Set up two-step verification",
+  "session.nudge.title": "Two-step verification is not set up. With it, no one can sign in with your password alone.",
+  "session.expired": "Your sign-in has expired. What you were editing is still on this screen.",
+  "session.expired.again": "Sign in again",
+  "session.again.title": "Sign in again as {name}",
+  "session.sign-in-failed": "Could not sign in. Try again.",
+  "session.enroll-needed": "To continue, set up two-step verification: {link}. When it is set up, sign in again.",
+  "session.enroll-needed.link": "open the Account screen in a new tab",
+  "session.account-tab": "Open the Account screen in a new tab"
+}

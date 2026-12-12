@@ -1,60 +1,62 @@
 <!doctype html>
-<html lang="ja">
+<html lang="ja" data-words-groups="account">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>アカウント – WebGenEngine</title>
+<title data-words="account.title">アカウント – WebGenEngine</title>
 <link rel="stylesheet" href="editor.css">
+<!-- The page's language before it is drawn (docs/design/admin-english.md §8). -->
+<script src="words-boot.js"></script>
 </head>
 <body class="posts-body with-nav">
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
-  <a class="link" href="posts.html" id="list-link">一覧</a>
-  <span class="page-name">アカウント</span>
+  <a class="link" href="posts.html" id="list-link" data-words="account.list">一覧</a>
+  <span class="page-name" data-words="account.name">アカウント</span>
 </header>
 <main class="posts" id="account" hidden>
-  <h1 class="sr-only">アカウント</h1>
-  <p class="enroll-note" id="enroll-note" role="alert" hidden>このサイトでは、ログインに 2 段階認証が必須です。下の「2 段階認証」を設定すると、編集画面を使えるようになります。</p>
+  <h1 class="sr-only" data-words="account.name">アカウント</h1>
+  <p class="enroll-note" id="enroll-note" role="alert" hidden data-words="account.enroll-note">このサイトでは、ログインに 2 段階認証が必須です。下の「2 段階認証」を設定すると、編集画面を使えるようになります。</p>
 
-  <!-- The second step of signing in (docs/design/standalone.md §10). -->
   <!-- Another provider's account (docs/design/external-login.md §8): its password, second step and passkeys are there. -->
   <section class="new-post account-section" id="external-note" aria-labelledby="external-note-title" hidden>
-    <h2 id="external-note-title">外部のアカウント</h2>
-    <p><span id="external-who"></span> として、外部のアカウントでログインしています。</p>
-    <p class="posts-hint">パスワード・2 段階認証・パスキー・役割は、外部のアカウントの側で管理します。重い操作の前の本人確認も、外部のアカウントでもう一度ログインして行います。</p>
+    <h2 id="external-note-title" data-words="account.external.title">外部のアカウント</h2>
+    <p data-words-parts="account.external.who"><span id="external-who" data-words-slot="who"></span> として、外部のアカウントでログインしています。</p>
+    <p class="posts-hint" data-words="account.external.hint">パスワード・2 段階認証・パスキー・役割は、外部のアカウントの側で管理します。重い操作の前の本人確認も、外部のアカウントでもう一度ログインして行います。</p>
   </section>
 
+  <!-- The second step of signing in (docs/design/standalone.md §10). -->
   <section class="new-post account-section" id="second-factor" aria-labelledby="second-factor-title">
-    <h2 id="second-factor-title">2 段階認証</h2>
-    <p class="posts-hint">ログイン時に、パスワードに加えて、スマートフォンの認証アプリ（Google Authenticator、Microsoft Authenticator など）に表示される 6 桁の確認コードを入力します。パスワードが知られても、そのスマートフォンがなければログインできません。</p>
+    <h2 id="second-factor-title" data-words="account.sf.title">2 段階認証</h2>
+    <p class="posts-hint" data-words="account.sf.hint">ログイン時に、パスワードに加えて、スマートフォンの認証アプリ（Google Authenticator、Microsoft Authenticator など）に表示される 6 桁の確認コードを入力します。パスワードが知られても、そのスマートフォンがなければログインできません。</p>
     <p class="second-factor-state" id="second-factor-state"></p>
     <div class="account-actions" id="second-factor-actions">
-      <button type="button" class="primary" id="second-factor-begin">設定する</button>
-      <button type="button" id="codes-open" hidden>バックアップコードを再発行</button>
-      <button type="button" class="danger" id="remove-open" hidden>2 段階認証を無効にする</button>
+      <button type="button" class="primary" id="second-factor-begin" data-words="account.sf.begin">設定する</button>
+      <button type="button" id="codes-open" hidden data-words="account.codes.renew-open">バックアップコードを再発行</button>
+      <button type="button" class="danger" id="remove-open" hidden data-words="account.sf.off">2 段階認証を無効にする</button>
     </div>
 
     <form class="enroll" id="enroll-form" method="post" hidden>
       <ol class="enroll-steps">
-        <li>スマートフォンに認証アプリをインストールします（インストール済みなら、そのまま使えます）。</li>
-        <li>アプリの「追加」（＋）から QR コードのスキャンを選び、次の QR コードをスキャンします。
-          <div class="enroll-qr" id="enroll-qr" role="img" aria-label="認証アプリでスキャンする QR コード"></div>
+        <li data-words="account.enroll.step1">スマートフォンに認証アプリをインストールします（インストール済みなら、そのまま使えます）。</li>
+        <li><span data-words="account.enroll.step2">アプリの「追加」（＋）から QR コードのスキャンを選び、次の QR コードをスキャンします。</span>
+          <div class="enroll-qr" id="enroll-qr" role="img" aria-label="認証アプリでスキャンする QR コード" data-words-aria-label="account.enroll.qr"></div>
           <details class="enroll-key">
-            <summary>QR コードをスキャンできないとき</summary>
-            <p>アプリで「セットアップキーを入力」を選び、アカウント名（任意）と次のキーを入力します。キーの種類は「時間ベース」です。</p>
+            <summary data-words="account.enroll.no-scan">QR コードをスキャンできないとき</summary>
+            <p data-words="account.enroll.key">アプリで「セットアップキーを入力」を選び、アカウント名（任意）と次のキーを入力します。キーの種類は「時間ベース」です。</p>
             <p><code class="enroll-key-text" id="enroll-key"></code></p>
-            <p>この画面をスマートフォンで開いているときは、<a class="link" id="enroll-open" href="#">認証アプリで開く</a>こともできます。</p>
+            <p data-words-parts="account.enroll.open-here">この画面をスマートフォンで開いているときは、<a class="link" id="enroll-open" href="#" data-words-slot="link" data-words="account.enroll.open-link">認証アプリで開く</a>こともできます。</p>
           </details>
         </li>
-        <li>アプリに表示された 6 桁の確認コードと、現在のパスワードを入力して確認します。
+        <li><span data-words="account.enroll.step3">アプリに表示された 6 桁の確認コードと、現在のパスワードを入力して確認します。</span>
           <div class="signin-step">
             <input id="enroll-name" name="username" autocomplete="username" hidden>
-            <label for="enroll-code">確認コード（認証アプリの 6 桁）</label>
+            <label for="enroll-code" data-words="account.enroll.code">確認コード（認証アプリの 6 桁）</label>
             <input id="enroll-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required>
-            <label for="enroll-password">現在のパスワード</label>
+            <label for="enroll-password" data-words="common.current-password">現在のパスワード</label>
             <input id="enroll-password" type="password" autocomplete="current-password" required>
             <!-- Moving it to another phone: a code of the one in use too (standalone.md §10.4). -->
-            <label for="enroll-current" class="when-on" hidden>これまでの認証アプリの確認コード（スマートフォンをなくしたときはバックアップコード）</label>
+            <label for="enroll-current" class="when-on" hidden data-words="account.enroll.current">これまでの認証アプリの確認コード（スマートフォンをなくしたときはバックアップコード）</label>
             <input id="enroll-current" class="when-on" autocomplete="off" spellcheck="false" maxlength="20" hidden>
             <!-- Moving it to another phone takes the passkeys too, unless kept (passkey.md §2.8). -->
             <label class="recovery-kept passkeys-choice" id="enroll-passkeys-row" hidden><input type="checkbox" id="enroll-keep-passkeys"> <span id="enroll-passkeys-text"></span></label>
@@ -62,47 +64,47 @@
         </li>
       </ol>
       <div class="account-actions">
-        <button type="submit" class="primary">確認して有効にする</button>
-        <button type="button" id="enroll-cancel">キャンセル</button>
+        <button type="submit" class="primary" data-words="account.enroll.confirm">確認して有効にする</button>
+        <button type="button" id="enroll-cancel" data-words="common.cancel">キャンセル</button>
       </div>
-      <p class="posts-hint">有効にすると、ほかの画面や端末はログアウトされます。この画面はそのまま使えます。</p>
+      <p class="posts-hint" data-words="account.enroll.after">有効にすると、ほかの画面や端末はログアウトされます。この画面はそのまま使えます。</p>
     </form>
 
     <section class="recovery" id="recovery" aria-labelledby="recovery-title" hidden>
-      <h3 id="recovery-title">バックアップコード</h3>
-      <p>スマートフォンをなくしたり機種変更したりしたときに、6 桁の確認コードの代わりに入力するコードです。各コードは 1 回だけ使えます。<strong>この欄を閉じたり、このページを離れたりすると、二度と表示されません。</strong>印刷するか紙に書き写すか、パスワード管理ソフトなどに保存してください。</p>
+      <h3 id="recovery-title" data-words="account.codes.title">バックアップコード</h3>
+      <p data-words-parts="account.codes.lead">スマートフォンをなくしたり機種変更したりしたときに、6 桁の確認コードの代わりに入力するコードです。各コードは 1 回だけ使えます。<strong data-words-slot="warning" data-words="account.codes.warning">この欄を閉じたり、このページを離れたりすると、二度と表示されません。</strong>印刷するか紙に書き写すか、パスワード管理ソフトなどに保存してください。</p>
       <ol class="recovery-codes" id="recovery-codes"></ol>
       <div class="account-actions">
-        <button type="button" id="recovery-copy">コピー</button>
-        <button type="button" id="recovery-save">ファイルに保存</button>
-        <button type="button" id="recovery-print">印刷</button>
+        <button type="button" id="recovery-copy" data-words="account.codes.copy">コピー</button>
+        <button type="button" id="recovery-save" data-words="account.codes.save">ファイルに保存</button>
+        <button type="button" id="recovery-print" data-words="account.codes.print">印刷</button>
       </div>
-      <label class="recovery-kept"><input type="checkbox" id="recovery-kept"> バックアップコードを安全な場所に保存しました</label>
+      <label class="recovery-kept"><input type="checkbox" id="recovery-kept"> <span data-words="account.codes.kept">バックアップコードを安全な場所に保存しました</span></label>
       <div class="account-actions">
-        <button type="button" class="primary" id="recovery-done" disabled>閉じる</button>
+        <button type="button" class="primary" id="recovery-done" disabled data-words="account.codes.close">閉じる</button>
       </div>
     </section>
 
     <form class="signin-step password-ask" id="codes-form" method="post" hidden>
-      <p>現在のバックアップコードはすべて無効になり、新しいコードを 10 個表示します。</p>
-      <label for="codes-password">現在のパスワード</label>
+      <p data-words="account.codes.renew-lead">現在のバックアップコードはすべて無効になり、新しいコードを 10 個表示します。</p>
+      <label for="codes-password" data-words="common.current-password">現在のパスワード</label>
       <input id="codes-password" type="password" autocomplete="current-password" required>
-      <label for="codes-current">確認コード（認証アプリの 6 桁、またはバックアップコード）</label>
+      <label for="codes-current" data-words="common.code-or-backup">確認コード（認証アプリの 6 桁、またはバックアップコード）</label>
       <input id="codes-current" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="20" required>
       <div class="account-actions">
-        <button type="submit" class="primary">再発行</button>
-        <button type="button" data-cancel>キャンセル</button>
+        <button type="submit" class="primary" data-words="account.codes.renew">再発行</button>
+        <button type="button" data-cancel data-words="common.cancel">キャンセル</button>
       </div>
     </form>
     <form class="signin-step password-ask" id="remove-form" method="post" hidden>
-      <p>無効にすると、パスワードだけでログインできるようになります。登録したパスキーも削除されます。</p>
-      <label for="remove-password">現在のパスワード</label>
+      <p data-words="account.sf.remove-lead">無効にすると、パスワードだけでログインできるようになります。登録したパスキーも削除されます。</p>
+      <label for="remove-password" data-words="common.current-password">現在のパスワード</label>
       <input id="remove-password" type="password" autocomplete="current-password" required>
-      <label for="remove-current">確認コード（認証アプリの 6 桁、またはバックアップコード）</label>
+      <label for="remove-current" data-words="common.code-or-backup">確認コード（認証アプリの 6 桁、またはバックアップコード）</label>
       <input id="remove-current" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="20" required>
       <div class="account-actions">
-        <button type="submit" class="danger">無効にする</button>
-        <button type="button" data-cancel>キャンセル</button>
+        <button type="submit" class="danger" data-words="account.sf.remove">無効にする</button>
+        <button type="button" data-cancel data-words="common.cancel">キャンセル</button>
       </div>
     </form>
     <p class="posts-status" id="second-factor-status" role="status" aria-live="polite"></p>
@@ -110,54 +112,67 @@
 
   <!-- Passkeys, on top of the second step (docs/design/passkey.md §5). -->
   <section class="new-post account-section" id="passkeys" aria-labelledby="passkeys-title">
-    <h2 id="passkeys-title">パスキー</h2>
-    <p class="posts-hint">パスキーを追加すると、次からはこの端末の指紋認証・顔認証・PIN だけでログインできます（ユーザー名・パスワード・確認コードの入力は不要です）。パスキーは端末やパスワード管理ソフトに保存され、このサイトのログインにだけ使われます。パスワードと確認コードでのログインも、これまでどおり使えます。</p>
+    <h2 id="passkeys-title" data-words="account.pk.title">パスキー</h2>
+    <p class="posts-hint" data-words="account.pk.hint">パスキーを追加すると、次からはこの端末の指紋認証・顔認証・PIN だけでログインできます（ユーザー名・パスワード・確認コードの入力は不要です）。パスキーは端末やパスワード管理ソフトに保存され、このサイトのログインにだけ使われます。パスワードと確認コードでのログインも、これまでどおり使えます。</p>
     <p class="second-factor-state" id="passkeys-state"></p>
     <!-- Added within 7 days: someone else may have added it (passkey.md §2.8). -->
-    <p class="enroll-note" id="passkeys-recent" role="alert" hidden>最近 7 日以内に追加されたパスキーがあります（「最近追加」）。心当たりがなければ削除して、パスワードを変更してください。</p>
+    <p class="enroll-note" id="passkeys-recent" role="alert" hidden data-words="account.pk.recent">最近 7 日以内に追加されたパスキーがあります（「最近追加」）。心当たりがなければ削除して、パスワードを変更してください。</p>
     <ul class="post-list" id="passkey-list" hidden></ul>
     <form class="signin-step" id="passkey-form" method="post" hidden>
-      <label for="passkey-name">名前（どの端末のパスキーか分かるように）</label>
+      <label for="passkey-name" data-words="account.pk.name">名前（どの端末のパスキーか分かるように）</label>
       <input id="passkey-name" maxlength="40" autocomplete="off" required>
       <input id="passkey-user" name="username" autocomplete="username" hidden>
-      <label for="passkey-password">現在のパスワード</label>
+      <label for="passkey-password" data-words="common.current-password">現在のパスワード</label>
       <input id="passkey-password" type="password" autocomplete="current-password" required>
-      <label for="passkey-current">確認コード（認証アプリの 6 桁、またはバックアップコード）</label>
+      <label for="passkey-current" data-words="common.code-or-backup">確認コード（認証アプリの 6 桁、またはバックアップコード）</label>
       <input id="passkey-current" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="20" required>
       <div class="account-actions">
-        <button type="submit" id="passkey-add">パスキーを追加</button>
+        <button type="submit" id="passkey-add" data-words="account.pk.add">パスキーを追加</button>
       </div>
-      <p class="posts-hint">追加するたびに、パスワードと確認コードを入力します。</p>
+      <p class="posts-hint" data-words="account.pk.add-hint">追加するたびに、パスワードと確認コードを入力します。</p>
     </form>
     <p class="posts-status" id="passkeys-status" role="status" aria-live="polite"></p>
   </section>
 
   <form class="new-post signin-form" id="password-form" method="post">
-    <h2>パスワードの変更</h2>
+    <h2 data-words="account.pw.title">パスワードの変更</h2>
     <input id="own-name" name="username" autocomplete="username" hidden>
-    <label for="own-current">現在のパスワード</label>
+    <label for="own-current" data-words="common.current-password">現在のパスワード</label>
     <input id="own-current" type="password" autocomplete="current-password" required>
-    <label for="own-new">新しいパスワード</label>
+    <label for="own-new" data-words="account.pw.new">新しいパスワード</label>
     <input id="own-new" type="password" autocomplete="new-password" minlength="12" required aria-describedby="password-rule">
-    <label for="own-again">新しいパスワード（確認）</label>
+    <label for="own-again" data-words="account.pw.again">新しいパスワード（確認）</label>
     <input id="own-again" type="password" autocomplete="new-password" minlength="12" required>
-    <label for="own-code" class="when-on" hidden>確認コード（認証アプリの 6 桁、またはバックアップコード）</label>
+    <label for="own-code" class="when-on" hidden data-words="common.code-or-backup">確認コード（認証アプリの 6 桁、またはバックアップコード）</label>
     <input id="own-code" class="when-on" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="20" hidden>
     <!-- One's passkeys, listed, and taken off with the new password unless kept (passkey.md §2.8). -->
     <label class="recovery-kept passkeys-choice" id="own-passkeys-row" hidden><input type="checkbox" id="own-keep-passkeys"> <span id="own-passkeys-text"></span></label>
-    <button type="submit" class="primary">変更</button>
-    <p class="posts-hint" id="password-rule">12 文字以上、72 バイト（半角 72 文字、全角でおよそ 24 文字）まで。変更すると、ほかの画面や端末はログアウトされます。</p>
+    <button type="submit" class="primary" data-words="account.pw.change">変更</button>
+    <p class="posts-hint" id="password-rule" data-words="account.pw.rule">12 文字以上、72 バイト（半角 72 文字、全角でおよそ 24 文字）まで。変更すると、ほかの画面や端末はログアウトされます。</p>
     <p class="posts-status" id="password-status" role="status" aria-live="polite"></p>
   </form>
 
   <section id="sessions" aria-labelledby="sessions-title">
-    <h2 id="sessions-title">ログイン中の端末</h2>
+    <h2 id="sessions-title" data-words="account.sessions.title">ログイン中の端末</h2>
     <ul class="post-list" id="session-list"></ul>
     <div class="account-actions">
-      <button type="button" class="danger" id="sessions-end-others" hidden>ほかの端末をすべてログアウト</button>
+      <button type="button" class="danger" id="sessions-end-others" hidden data-words="account.sessions.end-others">ほかの端末をすべてログアウト</button>
     </div>
-    <p class="posts-hint" id="sessions-hint">心当たりのない端末があれば、その端末をログアウトしてから、パスワードを変更してください。</p>
+    <p class="posts-hint" id="sessions-hint" data-words="account.sessions.hint">心当たりのない端末があれば、その端末をログアウトしてから、パスワードを変更してください。</p>
     <p class="posts-status" id="sessions-status" role="status" aria-live="polite"></p>
+  </section>
+
+  <!-- The language of the admin screens (docs/design/admin-english.md §4.1): auto (the browser's), Japanese or English. -->
+  <section class="new-post account-section" id="language" aria-labelledby="language-title">
+    <h2 id="language-title" data-words="common.lang.switch">表示する言語</h2>
+    <label for="lang-choice" data-words="account.lang.label">管理画面の言語</label>
+    <select id="lang-choice" aria-describedby="lang-hint">
+      <option value="auto" data-words="account.lang.auto">自動（ブラウザの設定に合わせる）</option>
+      <option value="ja" lang="ja" data-words="common.lang.ja">日本語</option>
+      <option value="en" lang="en" data-words="common.lang.en">English</option>
+    </select>
+    <p class="posts-hint" id="lang-hint" data-words="account.lang.hint">管理画面の言葉の言語です。サイトの言語とは別に設定します。変更すると、この画面を再読み込みします。</p>
+    <p class="posts-status" id="lang-status" role="status" aria-live="polite"></p>
   </section>
 
   <!-- One's e-mail notices (docs/design/mail.md §17); account-mail.mjs. -->
@@ -212,26 +227,26 @@
   </section>
 
   <section id="users" aria-labelledby="users-title" hidden>
-    <h2 id="users-title">ユーザー管理</h2>
+    <h2 id="users-title" data-words="account.users.title">ユーザー管理</h2>
     <ul class="post-list" id="user-list"></ul>
-    <p class="posts-hint">管理者：編集・公開・ユーザー管理。編集者：編集・公開。書き手：編集のみ（公開・非公開にする・削除は、編集者か管理者が行います）。役割の変更はすぐに反映されます。パスワードを再設定するか無効にすると、そのユーザーはログアウトされ、登録したパスキーも削除されます。スマートフォンとバックアップコードを両方なくしたユーザーは、管理者がその行の「2 段階認証を無効にする」を押すと、次のログイン時に設定し直せます（登録したパスキーも削除されます）。心当たりのないパスキーがあるユーザーは、その行の「パスキーを削除」で、2 段階認証を残したままパスキーだけを削除できます。</p>
+    <p class="posts-hint" data-words="account.users.hint">管理者：編集・公開・ユーザー管理。編集者：編集・公開。書き手：編集のみ（公開・非公開にする・削除は、編集者か管理者が行います）。役割の変更はすぐに反映されます。パスワードを再設定するか無効にすると、そのユーザーはログアウトされ、登録したパスキーも削除されます。スマートフォンとバックアップコードを両方なくしたユーザーは、管理者がその行の「2 段階認証を無効にする」を押すと、次のログイン時に設定し直せます（登録したパスキーも削除されます）。心当たりのないパスキーがあるユーザーは、その行の「パスキーを削除」で、2 段階認証を残したままパスキーだけを削除できます。</p>
     <p class="posts-status" id="users-status" role="status" aria-live="polite"></p>
     <form class="new-post" id="add-user" method="post">
-      <h2>ユーザーの追加</h2>
+      <h2 data-words="account.users.add-title">ユーザーの追加</h2>
       <div class="new-post-row">
-        <label for="add-name">ユーザー名</label>
+        <label for="add-name" data-words="common.username">ユーザー名</label>
         <input id="add-name" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32" required>
-        <label for="add-role">役割</label>
+        <label for="add-role" data-words="account.users.role">役割</label>
         <select id="add-role">
-          <option value="writer">書き手</option>
-          <option value="editor">編集者</option>
-          <option value="admin">管理者</option>
+          <option value="writer" data-words="session.role.writer">書き手</option>
+          <option value="editor" data-words="session.role.editor">編集者</option>
+          <option value="admin" data-words="session.role.admin">管理者</option>
         </select>
-        <label for="add-password">初期パスワード</label>
+        <label for="add-password" data-words="account.users.initial">初期パスワード</label>
         <input id="add-password" type="password" autocomplete="new-password" minlength="12" required>
-        <button type="submit" class="primary">追加</button>
+        <button type="submit" class="primary" data-words="account.users.add">追加</button>
       </div>
-      <p class="posts-hint">ユーザー名は、英小文字・数字・ハイフン・アンダースコアで 32 文字まで（ログイン時に入力します）。初期パスワードは本人に直接伝え、本人に変更してもらってください。</p>
+      <p class="posts-hint" data-words="account.users.add-hint">ユーザー名は、英小文字・数字・ハイフン・アンダースコアで 32 文字まで（ログイン時に入力します）。初期パスワードは本人に直接伝え、本人に変更してもらってください。</p>
     </form>
   </section>
 </main>

@@ -540,6 +540,15 @@ body.posts-body { grid-template-rows: auto 1fr; }
 .entry-actions button { min-height: 36px; }
 .save-state.ok { color: var(--ok); }
 
+/* A page in another language than Japanese, until its words are put in (words-boot.js, words.mjs;
+   admin-english.md §8): not drawn in Japanese first. words-boot.js shows it after 3 seconds anyway. */
+.wge-words-pending body { visibility: hidden; }
+/* The language chosen before signing in (login.html, setup.html; admin-english.md §4.2): the one in use pressed. */
+.lang-switch { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.lang-switch button { min-height: 32px; }
+.lang-switch button[aria-pressed="true"] { font-weight: 600; }
+.account-section select { width: min(22em, 100%); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: inherit; }
+
 /* Signing in (session.mjs, login.html, account.html; standalone.md §5). */
 .account { display: flex; align-items: center; gap: 4px; }
 .account .link { padding-inline: 4px; }
