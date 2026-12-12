@@ -2894,6 +2894,27 @@ check($code === 0 && preg_match('/would make \d+ drafts/', $out) === 1, '--impor
 check($code === 1 && str_contains($err, 'plugins/aioseo.json'), '--aioseo with a file that is not its data: refused (' . $err . ')');
 [$db31, $api31, $imp31] = [null, null, null];
 
+// The characters that turn the direction of what follows (U+202A–202E, U+2066–2069; the review of #207):
+// not in a line of metadata (the description, a note's detail: one line, where they could make the
+// admin's screen read otherwise); the page's title keeps them as the old site's words (as its text
+// does), and the marks RLM and LRM (U+200F, U+200E), which right-to-left words need, stay (§12.8).
+$turns31 = "\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}";
+$xmlTurn31 = $export([
+    $wp(1, 'post', '<p>本文。</p>', ['title' => "題名\u{202E}txt.exe", 'name' => 'turn-a', 'extra' => $meta30(['ssp_meta_description' => "SSP\u{202E}説明\u{200F}です{$turns31}。", 'ssp_meta_title' => "SSP 題名\u{2066}x"])]),
+    $wp(2, 'post', '<p>本文。</p>', ['title' => '二つ目', 'name' => 'turn-b']),
+    $wp(3, 'post', '<p>本文。</p>', ['title' => str_repeat('長', 130) . "\u{202E}", 'name' => 'turn-c']),
+]);
+$aioseoTurn31 = ['version' => 1, 'plugin' => '4.9.8', 'unread' => 0, 'posts' => [['id' => 2, 'type' => 'post', 'title' => "AIOSEO\u{202E}題名", 'description' => "AIOSEO\u{2067}説明\u{200E}。", 'noindex' => false, 'canonical' => '']]];
+[$dbT31, $apiT31] = $siteWithBlog('turns');
+[$s, $doneT31] = (new WpImport($dbT31, $apiT31, $format, now: $now))->handle('POST', '/api/import', json_encode(['name' => 'export.xml', 'data' => base64_encode($xmlTurn31), 'dryRun' => false, 'aioseo' => $aioseoTurn31]), 'chief');
+$rT31 = $doneT31['report'] ?? ['items' => []];
+$metaT31 = static fn (int $wp): array => (array) $dbT31->query('SELECT title, description FROM page_meta WHERE id = ' . $dbT31->quote((string) (itemOf($rT31, $wp)['id'] ?? '')))->fetch(PDO::FETCH_ASSOC);
+$detailsT31 = implode("\n", array_merge(...array_map(static fn (array $i): array => array_column($i['notes'] ?? [], 'detail'), $rT31['items'])));
+check($s === 200 && ($metaT31(1)['description'] ?? null) === "SSP説明\u{200F}です。" && ($metaT31(2)['description'] ?? null) === "AIOSEO説明\u{200E}。", 'the descriptions without the turning characters, the marks RLM and LRM kept: ' . json_encode([$s, $metaT31(1), $metaT31(2)]));
+check(preg_match('/[\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', $detailsT31) === 0 && str_contains($detailsT31, 'SSP 題名x') && str_contains($detailsT31, 'AIOSEO題名') && str_contains($detailsT31, str_repeat('長', 10)), 'no note\'s detail has them (the titles for search results, a long title): ' . json_encode($detailsT31));
+check(($metaT31(1)['title'] ?? null) === "題名\u{202E}txt.exe", 'the page\'s title keeps them, as the old site\'s words: ' . json_encode($metaT31(1)['title'] ?? null));
+[$dbT31, $apiT31] = [null, null];
+
 $db16 = $api16 = $db = $api = $importer = $db7 =$api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
 removeTree($tmp);

@@ -245,8 +245,9 @@ class WGE_Exporter_Site {
 	/**
 	 * A list's address as a path from the home address's ("/product/"), its segments percent-encoded
 	 * (a Japanese slug is read by WGE as what it is: not a page's path, said), or null when it is not one
-	 * (another host, a query, a segment "." or "..", longer than 200 characters): what WGE's check of
-	 * site.json would refuse is never written.
+	 * (another host, a query, longer than 200 characters, a segment that decoded starts with "." or has
+	 * "/", "\", "%", "?", "#", a space or a control character, or is not UTF-8): what WGE's check of
+	 * site.json would refuse is never written (the review of #207).
 	 *
 	 * @param mixed  $link The list's address (get_post_type_archive_link).
 	 * @param string $home The home address's path, ending with "/".
@@ -268,7 +269,7 @@ class WGE_Exporter_Site {
 		$segments = array();
 		foreach ( explode( '/', substr( $path, strlen( $home ) ) ) as $segment ) {
 			$segment = rawurldecode( $segment );
-			if ( '.' === $segment || '..' === $segment ) {
+			if ( '' !== $segment && ( '.' === $segment[0] || 1 !== preg_match( '//u', $segment ) || 1 === preg_match( '#[\x00-\x20\x7f/\\\\%?\#]#', $segment ) ) ) {
 				return null;
 			}
 			if ( '' !== $segment ) {

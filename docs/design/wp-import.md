@@ -671,6 +671,7 @@ classic-theme-import.md §7 の D0・D1・T5。ブランチ `feat/wp-import-link
   - 同じ id と種類の件の説明文を、§12.6 の順の 2 番目に使う。変数の注記は出さない（プラグインが置き換えたあとの値のため）
   - タイトル：書き出しにあるのは、その記事に独自のタイトルがあるときだけ。ページのタイトルと違えば注記 `aioseo-title`（報告だけ。Yoast と同じ）
   - `noindex` と `canonical` は確かめるだけで使わない（Yoast と同じ。§12.5 の 2）
+  - `canonical` は `"`・`<`・`'` などを含みうる（http(s) で空白・制御文字が無ければ通す。2026-12-12、#207 のレビュー）。将来 `<link rel="canonical">` などに使うときは、書き出すときに属性としてエスケープすること
   - 文字の扱いは Yoast の書き出しと同じ（`line()` で 1 行にし、説明文は 300 文字まで）
 - 報告：`aioseo: {posts, used, unread}`。`used` は、説明文かタイトルにその値を使ったページの数。`unread` は、移行用プラグインが読めなかった記事・ページの数
 - 画面の事前チェックの「主要プラグインのデータ」に、件数と、読めなかった件数を出す（`classic-import-core.mjs` の `pluginLines`）
@@ -690,3 +691,16 @@ classic-theme-import.md §7 の D0・D1・T5。ブランチ `feat/wp-import-link
   - `wp-export-core.test.mjs`：`aioseo.json` の受け入れと、断る形 16 通り
   - `classic-import-core.test.mjs`：送るときに足す・数える・無ければ足さない、事前チェックの行、413 の文
   - `import-core.test.mjs`・`acf-import-core.test.mjs`・`cf7-import-core.test.mjs` と合わせて 99 件、失敗 0
+
+### 12.8 向きを上書きする制御文字（2026-12-12、#207 のレビュー）
+
+- 指摘：U+202E（右から左への上書き）が、説明文（`page_meta.description`。公開するページの `<meta name="description">` になる）と、題名の注記（`aioseo-title`）に残った。1 行のメタデータでは、管理画面や検索結果で並びを偽って見せうる
+- 決めたこと（推奨で決定。レビュー担当の意見に沿う）
+  - 1 行のメタデータからだけ、向きを上書きする制御文字（U+202A〜202E・U+2066〜2069）を外す（`WpImport::unturned`）
+  - 当てる所：説明文（`description()`。SEO プラグインのものも抜粋も）と、報告の注記の詳細（`note()`。`yoast-title`・`ssp-title`・`aioseo-title`・`seo-other`・`title-long` など、この道の注記すべて）
+  - 説明文を選ぶとき（`firstDescription`）も、外したあとで空かを見る。制御文字だけの説明文は無いものとして次に進む
+  - 残すもの：RLM・LRM（U+200F・U+200E。右から左の言語の文に要る）。ページのタイトルと本文（移行元の内容として残す。本文は描画器が文字として書き出す）
+  - `line()` では外さない。ページのタイトルも `line()` を通るため
+- 当てていない所：本文の変換（`WpContent`）と ACF（`WpData`）の注記の詳細。この直しの範囲の外（同じ考えで当てるかは、別に決める）
+- 直す前に落ちた試験：`test-wp-import.php` の part 31 の最後に足した 3 件のうち 2 件（説明文に U+202E などが残った、注記の詳細に U+2066・U+202E が残った）。ページのタイトルが残す件は、直す前も通った（決めたことを固定する試験）
+- 直したあと：`test-wp-import.php` 613 件、失敗 0（PHP 8.3.36）
