@@ -136,6 +136,12 @@ final class Backups
     /** A backup left unfinished this long (a server stopped it every time) is given up. */
     private const GIVE_UP_MS = 86_400_000;
     /**
+     * How far ahead of the clock the newest backup's time may be and still be followed (newIdAt): a
+     * clock set back by a time service (seconds, WSL2's 0.6 s) is; one that was an hour or more wrong
+     * before is not followed, the clock is.
+     */
+    private const CLOCK_AHEAD_MS = 3_600_000;
+    /**
      * Opening the editor while cron has stopped (whenOpened): how long it copies pictures (the
      * request's own time is bounded, 30 s on many servers; the rest for the next time), how often it
      * looks, and where it notes its last look.
@@ -501,8 +507,7 @@ final class Backups
         // Until when it copies pictures (the rest for the next run): the budget, or less (whenOpened).
         $deadline ??= microtime(true) + $this->budgetMs / 1000;
         $this->makeDir();
-        $at = ($this->now)();
-        $id = $this->newId($at, $kind);
+        [$id, $at] = $this->newIdAt($kind);
         $dir = $this->dir() . '/' . $id . self::PARTIAL;
         mkdir($dir . '/data', 0775, true);
         try {
@@ -1590,16 +1595,41 @@ final class Backups
         return (int) $this->db->query('SELECT COUNT(*) FROM pages WHERE published IS NOT NULL')->fetchColumn();
     }
 
-    private function newId(int $at, string $kind): string
+    /**
+     * A new backup's id and its time (operations.md §3.2.1): never before the newest one there (of any
+     * kind, finished or not), so that one taken after the wall clock was set back (a time service
+     * correcting it) is still listed first, never the one let go as the oldest, and its id sorts
+     * after theirs. The clock is followed again where the newest is more than CLOCK_AHEAD_MS ahead of
+     * it (that clock was wrong, not this one). In its second, the number after the highest there
+     * (the order is the time's, which only goes up); past the ninth, the start of the next second,
+     * so that none is refused for want of a name.
+     *
+     * @return array{0: string, 1: int} [id, at]
+     */
+    private function newIdAt(string $kind): array
     {
-        $base = gmdate('Ymd-His', intdiv($at, 1000)) . '-' . $kind;
-        foreach (['', '-2', '-3', '-4', '-5', '-6', '-7', '-8', '-9'] as $n) {
-            $id = $base . $n;
-            if (!file_exists($this->dir() . '/' . $id) && !file_exists($this->dir() . '/' . $id . self::PARTIAL)) {
-                return $id;
-            }
+        $at = ($this->now)();
+        $newest = null;
+        foreach ($this->list() as $b) {
+            $newest = max($newest ?? $b['at'], $b['at']);
         }
-        throw new \RuntimeException('too many backups in one second');
+        if ($newest !== null && $newest >= $at && $newest - $at <= self::CLOCK_AHEAD_MS) {
+            $at = $newest + 1;
+        }
+        for (;;) {
+            $base = gmdate('Ymd-His', intdiv($at, 1000)) . '-' . $kind;
+            $taken = 0;
+            foreach (is_dir($this->dir()) ? (scandir($this->dir()) ?: []) : [] as $name) {
+                if (preg_match('/^' . preg_quote($base, '/') . '(?:-([2-9]))?(?:' . preg_quote(self::PARTIAL, '/') . ')?$/D', $name, $m) === 1) {
+                    $taken = max($taken, (int) ($m[1] ?? 1));
+                }
+            }
+            if ($taken < 9) {
+                return [$base . ($taken === 0 ? '' : '-' . ($taken + 1)), $at];
+            }
+            // The second's nine used: the start of the next.
+            $at = (intdiv($at, 1000) + 1) * 1000;
+        }
     }
 
     private static function kindOf(string $id): string
