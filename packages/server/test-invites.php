@@ -542,10 +542,14 @@ check($sentNow[2] === ['sent' => false, 'reason' => 'limit'] && count($newMail()
 $login('chief');
 $auditLines();
 $huge = str_repeat('[', 2_000_000);
+// Too large is measured against memory_limit (Api::jsonFits): a finite one here, whatever this PHP has (CI's has none).
+$memory = (string) ini_get('memory_limit');
+ini_set('memory_limit', '128M');
 foreach (['/api/invites/check', '/api/invites/accept'] as $path) {
     [$status] = $sa->handle('POST', $path, $huge, ['host' => '127.0.0.1:8770', 'x-wge-request' => '1', 'content-type' => 'application/json', 'origin' => 'http://127.0.0.1:8770', 'cookie' => 'wge-session=' . $jar['chief']['session']]);
     check($status === 413, "{$path}: a body too large is refused ({$status})");
 }
+ini_set('memory_limit', $memory);
 check($auditLines() === [], 'and is not in the audit under the one signed in (the review of #262, low 2)');
 
 // ------------------------------------------------- part 9: the tables and the lists that sort them
