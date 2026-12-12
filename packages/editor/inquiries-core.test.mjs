@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { failedNote, failedWhy, idInAddress, keptNote, lastNote, listLine, mailStateNote, MAX_RECIPIENTS, noticeLabel, notifyLine, readRecipients, replyHref, timeLabel, titleOf, validAddress, valueText } from './inquiries-core.mjs';
+import { csvDone, csvName, failedNote, failedWhy, idInAddress, keptNote, lastNote, listLine, mailStateNote, MAX_RECIPIENTS, noticeLabel, notifyLine, readRecipients, replyHref, timeLabel, titleOf, validAddress, valueText } from './inquiries-core.mjs';
 import { nextPage } from './session.mjs';
 
 test('the address opens one message, or the list', () => {
@@ -96,4 +96,11 @@ test('the settings say when the server cannot send, and how the last notice went
   assert.equal(lastNote(null), 'まだ通知を送信していません。');
   assert.match(lastNote({ at, count: 2, state: 'sent', reason: null }), /10:05（2 件分）、サーバーのメール送信機能に渡しました/);
   assert.match(lastNote({ at, count: 1, state: 'failed', reason: 'mail-failed' }), /送信できませんでした（サーバーのメール送信機能が受け付けませんでした）/);
+});
+
+test('the CSV: saved as the server names it (a plain name else), said with how many and that it holds personal data', () => {
+  assert.equal(csvName('attachment; filename="inquiries-20261212-1030.csv"'), 'inquiries-20261212-1030.csv');
+  for (const d of [null, '', 'attachment', 'attachment; filename="../x.csv"', 'attachment; filename="a b.csv"', 'attachment; filename="x.exe"']) assert.equal(csvName(d), 'inquiries.csv', String(d));
+  assert.equal(csvDone('inquiries.csv', 3), 'ダウンロードしました（inquiries.csv・3 件）。個人情報を含むファイルのため、使い終わったら削除してください。');
+  assert.equal(csvDone('inquiries.csv', Number.NaN), 'ダウンロードしました（inquiries.csv）。個人情報を含むファイルのため、使い終わったら削除してください。');
 });

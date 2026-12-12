@@ -250,6 +250,94 @@ check((int) $db->query('SELECT COUNT(*) FROM login_attempts')->fetchColumn() ===
 unset($jar['guesser']);
 $clock += 900_001;
 
+// ------------------------------------------------- part 4b: by where the attempt comes from too (C22, §4.4.1)
+// Each source (REMOTE_ADDR; IPv6 by its /64) has its own count: an attacker from one uses up only
+// its own, and the whole's limit refuses only sources that have failed, so no one can shut everyone
+// out. The limits as small as part 4's here: 5 a name, 10 a source, 30 for all.
+// (Before C22, Accounts was told nothing of the source: the same checks then run without it.)
+$told = true;
+$from = static function (string $source, int $sourceLimit = 10, int $allLimit = 30, int $nameLimit = 5) use ($db, $now, $cheap, &$told): Accounts {
+    try {
+        return new Accounts(...['db' => $db, 'now' => $now, 'nameLimit' => $nameLimit, 'sourceLimit' => $sourceLimit, 'allLimit' => $allLimit, 'windowMs' => 900_000, 'hashOptions' => $cheap, 'source' => $source]);
+    } catch (\Error) {
+        $told = false;
+        return new Accounts($db, $now, nameLimit: $nameLimit, allLimit: $allLimit, windowMs: 900_000, hashOptions: $cheap);
+    }
+};
+$attacker = $from('203.0.113.9');
+$owner = $from('198.51.100.7');
+check($told, 'Accounts is told where the request comes from');
+{
+    for ($i = 0; $i < 40; $i++) {
+        $attacker->signIn('spray-' . $i, 'guess');
+    }
+    check(($attacker->signIn('admin', $pw['admin'])['reason'] ?? null) === 'throttled', 'one source that failed 10 times is refused, even with the right password');
+    check(($owner->signIn('writer', $pw['writer'])['ok'] ?? false) === true, 'one attacker never shuts out the others: the right person from another source signs in');
+    $clock += 900_001;
+    // Many sources together reach the whole's limit: those that failed are refused, a source that
+    // has not failed still signs in.
+    foreach (['203.0.113.1', '203.0.113.2', '203.0.113.3'] as $k => $one) {
+        $many = $from($one);
+        for ($i = 0; $i < 10; $i++) {
+            $many->signIn("spray-{$k}-{$i}", 'guess');
+        }
+    }
+    $typo = $from('192.0.2.50');
+    $typo->signIn('editor', 'typo');
+    check(($typo->signIn('editor', $pw['editor'])['reason'] ?? null) === 'throttled' && ($from('203.0.113.1')->signIn('admin', $pw['admin'])['reason'] ?? null) === 'throttled', 'the whole\'s limit reached: the sources that failed are refused');
+    check(($from('192.0.2.77')->signIn('admin', $pw['admin'])['ok'] ?? false) === true, 'the whole\'s limit reached: a source with no failure still signs in');
+    $clock += 900_001;
+    // IPv6 by its /64: another address of the same /64 is the same source.
+    $v6 = $from('2001:db8:1:2::/64');
+    for ($i = 0; $i < 10; $i++) {
+        $v6->signIn('v6-' . $i, 'guess');
+    }
+    $v6of = static fn (string $address): string => method_exists(Accounts::class, 'sourceOf') ? Accounts::sourceOf(['REMOTE_ADDR' => $address], []) : $address;
+    check(($from($v6of('2001:db8:1:2:ffff::9'))->signIn('admin', $pw['admin'])['reason'] ?? null) === 'throttled' && ($from($v6of('2001:db8:1:3::9'))->signIn('admin', $pw['admin'])['ok'] ?? false) === true, 'IPv6: the same /64 is one source, the next /64 another');
+    $clock += 900_001;
+    // The defaults: a source has 100 tries in the window, as all names together had before, so that
+    // where everyone comes through one proxy no one is refused sooner than before.
+    try {
+        $proxied = new Accounts(...['db' => $db, 'now' => $now, 'hashOptions' => $cheap, 'source' => '198.51.100.250']);
+    } catch (\Error) {
+        $proxied = new Accounts($db, $now, hashOptions: $cheap);
+    }
+    for ($i = 0; $i < 99; $i++) {
+        $proxied->signIn('one-ip-' . $i, 'guess');
+    }
+    check(($proxied->signIn('writer', $pw['writer'])['ok'] ?? false) === true, 'by default, a source that failed 99 times still signs in (no sooner than the old whole\'s 100)');
+    for ($i = 0; $i < 100; $i++) {
+        $proxied->signIn('one-ip-more-' . $i, 'guess');
+    }
+    check(($proxied->signIn('writer', $pw['writer'])['reason'] ?? null) === 'throttled', 'and is refused after 100');
+    // Passkeys, codes and the setup's passphrase are counted the same way (one beginAttempt): an
+    // attempt from a refused source is refused.
+    check($proxied->attempt('anything') === null, 'every other try (passkeys, codes, the passphrase) is counted by the source too');
+    $clock += 900_001;
+}
+// Which address is the source (sourceOf): REMOTE_ADDR; X-Forwarded-For only from a front the operator
+// named (trustedProxies), read from the right, the first address not named; IPv4 as it is, IPv6 by /64.
+$sourceOf = static fn (array $server, array $trusted = []): ?string => method_exists(Accounts::class, 'sourceOf') ? Accounts::sourceOf($server, $trusted) : null;
+check($sourceOf(['REMOTE_ADDR' => '192.0.2.1']) === '192.0.2.1' && $sourceOf(['REMOTE_ADDR' => '::ffff:192.0.2.1']) === '192.0.2.1', 'IPv4 is the address itself, written in IPv6 or not');
+check($sourceOf(['REMOTE_ADDR' => '2001:db8:1:2::5']) === '2001:db8:1:2::/64' && $sourceOf(['REMOTE_ADDR' => '2001:DB8:1:2:abcd::1']) === '2001:db8:1:2::/64', 'IPv6 is its /64');
+check($sourceOf(['REMOTE_ADDR' => '192.0.2.1', 'HTTP_X_FORWARDED_FOR' => '203.0.113.5']) === '192.0.2.1', 'X-Forwarded-For from a front no one named is not read (anyone can write it)');
+$trusted = method_exists(Accounts::class, 'proxies') ? Accounts::proxies('198.51.100.0/24, 192.0.2.10') : null;
+check(is_array($trusted) && $sourceOf(['REMOTE_ADDR' => '198.51.100.20', 'HTTP_X_FORWARDED_FOR' => '203.0.113.99, 203.0.113.5, 192.0.2.10'], $trusted) === '203.0.113.5', 'from a named front: the right-most address that is not one of the named fronts');
+check($sourceOf(['REMOTE_ADDR' => '198.51.100.20', 'HTTP_X_FORWARDED_FOR' => 'not-an-address'], $trusted ?? []) === '198.51.100.20' && $sourceOf(['REMOTE_ADDR' => '198.51.100.20'], $trusted ?? []) === '198.51.100.20', 'a front named but nothing readable from it: REMOTE_ADDR');
+check($sourceOf([]) === '' && $sourceOf(['REMOTE_ADDR' => 'nonsense']) === '', 'no address, or not one: the one unknown source');
+check(method_exists(Accounts::class, 'proxies') && Accounts::proxies('') === [] && Accounts::proxies(['2001:db8::/32']) !== null && Accounts::proxies('198.51.100.0/33') === null && Accounts::proxies('example.com') === null, 'trustedProxies: addresses and CIDRs, the wrong ones refused');
+// A row written without its source (an older version put back, updates.md) is taken, its source ''.
+// (On MySQL too: an index on the column would make it VARCHAR without its default.)
+$db->exec("INSERT INTO login_attempts (name, at) VALUES ('older-version', 1)");
+check($db->query("SELECT source FROM login_attempts WHERE name = 'older-version'")->fetchColumn() === '', 'a row written without a source is taken, its source empty');
+$db->exec("DELETE FROM login_attempts WHERE name = 'older-version'");
+// A table made before: the column is added when it is opened.
+$oldDb = TestDb::open('sqlite::memory:');
+$oldDb->exec('CREATE TABLE login_attempts ( id INTEGER PRIMARY KEY, name TEXT NOT NULL, at INTEGER NOT NULL )');
+new Accounts($oldDb, $now, hashOptions: $cheap);
+check(in_array('source', array_column($oldDb->query('PRAGMA table_info(login_attempts)')->fetchAll(PDO::FETCH_ASSOC), 'name'), true), 'a login_attempts made before gets its source column');
+$oldDb = null;
+
 // ------------------------------------------------- part 5: how long a session lasts
 
 $login('editor', $pw['editor']);
@@ -868,6 +956,11 @@ check($code === 0 && str_contains($out, 'sets up the second step'), '--add-admin
 check($code === 0 && !str_contains($out, 'second step'), 'and not where it is optional');
 [$code, , $err] = $run(['--add-admin', 'fourth'], "fourth-password-1\n", ['WGE_SECOND_FACTOR' => 'sometimes']);
 check($code === 1 && str_contains($err, 'required') && count($made->users()) === 3, 'a setting that is neither is refused');
+// The fronts trusted to say where a request comes from (§4.4.1): addresses and CIDRs, a wrong one refused.
+[$code, , $err] = $run(['--rebuild'], '', ['WGE_TRUSTED_PROXIES' => '198.51.100.0/24, 192.0.2.10']);
+check($code === 0, 'WGE_TRUSTED_PROXIES of addresses and CIDRs is taken (' . trim($err) . ')');
+[$code, , $err] = $run(['--rebuild'], '', ['WGE_TRUSTED_PROXIES' => '198.51.100.0/33']);
+check($code === 1 && str_contains($err, 'trustedProxies'), 'one that is not an address or a CIDR is refused');
 $begun = $made->beginSecondFactor('chief');
 $made->confirmSecondFactor('chief', 'chief-password-1', Accounts::totp((string) Accounts::base32Decode($begun['secret']), intdiv(time(), 30)));
 [$code, $out] = $run(['--reset-2fa', 'Chief'], '');
@@ -897,6 +990,10 @@ check($code === 0 && str_contains($out, 'wrote 0') && $dbMade, 'settings.php wit
 check($code === 0 && str_contains($out, 'wrote 0') && $dbMade, 'settings.php with database null: the same');
 [$code, , $err, $dbMade] = $runKit(", 'database' => ['driver' => 'mysql', 'host' => 'localhost', 'name' => 'example_wge', 'user' => 'example_wge', 'password' => 'change-me']");
 check($code === 1 && str_contains($err, 'database') && !str_contains($err, 'change-me') && !$dbMade, 'settings.php naming MySQL: refused by this version, the password not said, no wge.sqlite made (' . trim($err) . ')');
+[$code, , $err] = $runKit(", 'trustedProxies' => ['203.0.113.0/24', '2001:db8::/32']");
+check($code === 0, 'settings.php\'s trustedProxies, a list of addresses and CIDRs, is taken (' . trim($err) . ')');
+[$code, , $err] = $runKit(", 'trustedProxies' => 'example.com'");
+check($code === 1 && str_contains($err, 'trustedProxies'), 'settings.php\'s trustedProxies that is not one is refused');
 removeTree($dbKit);
 
 // ------------------------------------------------- part 15: the second step of signing in (standalone.md §10)
