@@ -295,6 +295,79 @@ export function checkLines(res) {
   return lines.filter((l) => l !== '');
 }
 
+// ------------------------------------------------------------ a zip imported into the site (nocode-plugins.md §4.9, v1's A5)
+
+const KIND_WORDS = { parts: '共通パーツ', types: 'データの種類', rules: 'ルール' };
+
+/**
+ * What importing a zip into the site does to each thing (POST /api/plugin-files/adopt's judgement), a
+ * line each, its label apart (what the zip wrote): what it makes or replaces, what it leaves (as it is,
+ * changed on the site since the export), what it may not, and the site's references it points at the
+ * types it brings. The way back of R1: no plugin is added.
+ */
+export function adoptLines(res) {
+  const w = (text) => ({ text });
+  const v = (text) => ({ text: String(text ?? ''), value: true });
+  const lines = [];
+  const what = (kind, item) => [w(`${KIND_WORDS[kind]}「`), v(item.label), w('」')];
+  const said = (kind, item) => {
+    switch (item.state) {
+      case 'new':
+        return kind === 'parts' ? [...what(kind, item), w('を下書きとして作成します（公開するまで、ページには置けません）。')]
+          : kind === 'types' ? [...what(kind, item), w('を追加します。')]
+            : [...what(kind, item), w('を無効のまま追加します。動かすときは、「フォームのルール」の画面で有効にしてください。')];
+      case 'change':
+        return kind === 'parts' ? [...what(kind, item), w('の下書きを、zip の内容に置き換えます（公開はしません。公開中のページは、公開するまで変わりません）。')]
+          : [...what(kind, item), w('を、zip の内容に置き換えます。')];
+      case 'same':
+        return [...what(kind, item), w('：エクスポートしたときから変わっていないため、何もしません。')];
+      case 'already':
+        return [...what(kind, item), w('：サイトの内容と同じため、何もしません。')];
+      case 'conflict':
+        // Rules are not exported: one of the same id is the site's own, whatever the zip says.
+        return [...what(kind, item), w(kind === 'rules' ? '：サイトに同じ id のルールがあるため、上書きしません。'
+          : res?.exported === true ? '：エクスポートしたあとにサイトで変更されているため、上書きしません。'
+            : '：サイトに同じ名前のものがあり、エクスポートしたときの記録が無いため、上書きしません。')];
+      default: {
+        const why = item.why === 'plugin' ? [w('：有効なプラグイン「'), v(item.plugin?.name), w('」が同じ名前を使っているため、インポートできません。')]
+          : item.why === 'deleted' ? [w('：ゴミ箱にあるため、インポートできません。ゴミ箱から復元してから、もう一度選択してください。')]
+            : item.why === 'no-forms' ? [w('：このサイトはフォームを受け付けていないため、インポートできません。')]
+              : item.why === 'too-many' ? [w('：ルールは 20 個までのため、インポートできません。')]
+                : [w('：このサイトでは共通パーツを作成できないため、インポートできません。')];
+        return [...what(kind, item), ...why];
+      }
+    }
+  };
+  for (const kind of ['parts', 'types', 'rules']) {
+    for (const item of Array.isArray(res?.[kind]) ? res[kind] : []) lines.push(said(kind, item));
+  }
+  for (const r of Array.isArray(res?.refs) ? res.refs : []) {
+    lines.push([w('データの種類「'), v(r.typeLabel), w('」の項目「'), v(r.field), w('」の参照先を、インポートするデータの種類（このサイトのもの）にします。')]);
+  }
+  if (lines.length === 0) lines.push('インポートするものはありません。');
+  return lines;
+}
+
+/** Whether a judgement writes anything (else the button that imports is not offered). */
+export const adoptWrites = (res) => ['parts', 'types', 'rules'].some((k) => (Array.isArray(res?.[k]) ? res[k] : []).some((i) => i.state === 'new' || i.state === 'change'));
+
+/**
+ * What importing into the site did (the answer's "taken"): a sentence, each thing that did not go in
+ * said with why (another's change meanwhile, a refusal of the screen's own check).
+ */
+export function adoptedText(res) {
+  const t = res?.taken ?? {};
+  const failed = [];
+  if (t.types && t.types.ok !== true) failed.push(`データの種類（${t.types.status === 409 ? 'ほかの画面で変更されたため' : t.types.message ?? '保存できなかったため'}）`);
+  if (t.rules && t.rules.ok !== true) failed.push(`ルール（${t.rules.status === 409 ? 'ほかの画面で変更されたため' : t.rules.message ?? '保存できなかったため'}）`);
+  for (const [name, p] of Object.entries(t.parts ?? {})) {
+    if (p?.ok !== true) failed.push(`共通パーツ「${name}」（${p?.status === 409 ? 'ほかの画面で変更されたため' : p?.message ?? '保存できなかったため'}）`);
+  }
+  const parts = Object.values(t.parts ?? {}).some((p) => p?.ok === true);
+  const done = `サイトにインポートしました。${parts ? '共通パーツは下書きです。「ページ一覧」の「共通パーツ」から確認して公開してください。' : ''}`;
+  return failed.length === 0 ? done : `${done}次のものはインポートしませんでした：${failed.join('、')}。もう一度選択してやり直してください。`;
+}
+
 /** Why a zip was not checked or added, in words; null when the reason is not one of these (said as the server says it). */
 export function importRefusal(res) {
   if (['scripts', 'reserved-id', 'manifest', 'storage', 'on', 'too-many', 'too-large', 'clash'].includes(res?.reason) && typeof res.message === 'string') return res.message;

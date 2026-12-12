@@ -1841,6 +1841,28 @@ final class Api
     }
 
     /**
+     * A site's own part as taking a plugin into the site judges it (nocode-plugins.md §4.9): null when
+     * the site takes no parts or the name is not one a site part may have; else whether it is there
+     * (loaded), in the bin, its draft's revision and source, and whether it is published.
+     *
+     * @return array{loaded: bool, deleted: bool, revision: int, source: ?string, published: bool}|null
+     */
+    public function partDraft(string $name): ?array
+    {
+        $id = Site::PART_PREFIX . $name;
+        if (!$this->takesParts() || !$this->isUserPart($id)) {
+            return null;
+        }
+        $q = $this->db->prepare('SELECT draft_source, draft_revision, published FROM pages WHERE id = ?');
+        $q->execute([$id]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        if ($row === false) {
+            return ['loaded' => false, 'deleted' => false, 'revision' => 0, 'source' => null, 'published' => false];
+        }
+        return ['loaded' => true, 'deleted' => $this->isDeleted($id), 'revision' => (int) $row['draft_revision'], 'source' => is_string($row['draft_source']) ? $row['draft_source'] : null, 'published' => $row['published'] !== null];
+    }
+
+    /**
      * POST /api/plugins/{id}/disable with {copy: true} (nocode-plugins.md §4.5, §8 の 6 A): each part
      * of the plugin becomes the site's own part of the same name, published with the plugin's
      * definition and names, and the plugin is turned off, in one write; then every page is written
@@ -3886,6 +3908,13 @@ final class Api
         return $this->site !== null && $this->blog !== null;
     }
 
+    // The name after a page's title (rendering.md §5.2): a site's, in $lang; a blog alone's; none
+    // without either (Site::titled).
+    private function titleName(?string $lang = null): string
+    {
+        return $this->site !== null ? $this->site->nameIn($lang) : ($this->blog?->title() ?? '');
+    }
+
     /**
      * In a site with a blog, whether $pageId is one of the blog's posts: neither the top page nor a
      * part, and given no path (a site's page is given one when it is made, site.md §9). Decided
@@ -4761,7 +4790,9 @@ final class Api
             $depth = $pageId === 'top' ? 0 : 1;
             // A blog's post says so for search engines (rendering.md §5.1); a page that is no blog's, nothing.
             $data = $this->blog !== null && $pageId !== 'top' ? $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->siteUrl) : [];
-            $html = $this->formsIn($this->renderer, $pageId)->renderPage($doc, $title, 'ja', $pageId === 'top' ? 'style.css' : '../style.css', false, $this->robots($this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl) + $this->googleHead($depth, $pageId === 'top' && $this->blog === null) + $data), $this->blog !== null ? $this->partOf(Site::HEADER, $depth) : null, $this->blog !== null ? $this->partOf(Site::FOOTER, $depth) : null);
+            // A blog's post is titled with the blog's name too (rendering.md §5.2); a page that is no blog's, as before.
+            $head = Site::titledHead($this->robots($this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl) + $this->googleHead($depth, $pageId === 'top' && $this->blog === null) + $data), $title, $this->titleName());
+            $html = $this->formsIn($this->renderer, $pageId)->renderPage($doc, $title, 'ja', $pageId === 'top' ? 'style.css' : '../style.css', false, $head, $this->blog !== null ? $this->partOf(Site::HEADER, $depth) : null, $this->blog !== null ? $this->partOf(Site::FOOTER, $depth) : null);
             // A post carries its date and the way back to the contents (blog.md §7), and its
             // categories and tags (taxonomy.md §5.2).
             if ($this->blog !== null && $pageId !== 'top' && is_string($meta['date'] ?? null)) {
@@ -4822,7 +4853,9 @@ final class Api
             $footer = $this->partOf(Site::FOOTER, 2);
             self::markCurrentIn('blog/' . $pageId . '/index.html', 2, $doc, $header, $footer);
             $renderer = $this->blogIn($this->formsIn($this->rendererAt(2), $pageId), 2, '../', ['post' => ['id' => $pageId, 'title' => $ownTitle ? null : $title, 'date' => (string) ($meta['date'] ?? '')]]);
-            $html = $renderer->renderPage($doc, $title, 'ja', '../style.css', false, $this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false) + $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->blogUrl())), $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
+            // Titled with the site's name, a post being written in Japanese (rendering.md §5.2).
+            $head = Site::titledHead($this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false) + $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->blogUrl())), $title, $this->titleName('ja'));
+            $html = $renderer->renderPage($doc, $title, 'ja', '../style.css', false, $head, $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
             if ($layout === null && is_string($meta['date'] ?? null) && $meta['date'] !== '') {
                 [$newer, $older] = $this->neighboursOf($pageId);
                 $html = $this->blog->framePost($html, $meta['date'], $newer, $older, $this->frameTerms($pageId), $frameTitle);
@@ -5035,7 +5068,11 @@ final class Api
             $footer = $this->partFor(Site::FOOTER, $lang, $depth);
             // The page for addresses not found is no page of the menus: none is marked on it.
             self::markCurrentIn($notFound ? null : $path, $depth, $doc, $header, $footer);
-            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', Site::up($depth) . 'style.css', false, $this->robots($head), $header, $footer, $this->pageScripts($doc, $depth, $header, $footer));
+            // Titled with the site's name in the page's language; the top page and its translations
+            // with the name alone (rendering.md §5.2).
+            $top = $pageId === 'top' || ($lang !== null && ($this->translationOf($pageId)['of'] ?? null) === 'top');
+            $head = Site::titledHead($this->robots($head), $title, $this->site->nameIn($lang), $top);
+            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', Site::up($depth) . 'style.css', false, $head, $header, $footer, $this->pageScripts($doc, $depth, $header, $footer));
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             $this->notWritten[] = $pageId;
@@ -5521,17 +5558,20 @@ final class Api
             // In pages where the blog keeps its categories and tags (blog.md §14): the first here, the
             // others with them (writeTerms). An edition's and a past one's, all on one page, as before.
             $pages = $this->taxonomy() !== null ? Blog::pageCount(count($posts)) : 1;
+            // A site's blog's lists are titled with the site's name; a blog alone's are titled with its
+            // name already, and nothing is added (rendering.md §5.2).
+            $listName = $this->withBlog() ? $this->titleName('ja') : '';
             if ($layout !== null) {
                 $doc = $this->expandIn($this->inLayout($layout, null), 1);
                 self::markCurrentIn('blog/index.html', 1, $doc);
                 $renderer = $this->blogIn($this->rendererAt(1), 1, './', ['list' => ['posts' => $pages > 1 ? Blog::pageOf($posts, 1) : $posts, 'term' => null, 'current' => null, 'page' => 1, 'pages' => $pages]]);
                 $files = [
-                    'index.html' => $renderer->renderPage($doc, $this->blog->title(), 'ja', 'style.css', false, $this->blog->contentsHead($more), $header, $footer, $this->pageScripts($doc, 1, $header, $footer)),
+                    'index.html' => $renderer->renderPage($doc, $this->blog->title(), 'ja', 'style.css', false, Site::titledHead($this->blog->contentsHead($more), $this->blog->title(), $listName), $header, $footer, $this->pageScripts($doc, 1, $header, $footer)),
                     'feed.xml' => $this->blog->feed($posts),
                 ];
             } else {
                 // The blog's boxes and links in the site's header and footer filled, as on its other pages.
-                $files = $this->blog->files($posts, $header, $footer, $more, $scripts, $categories, $this->withBlog() ? $this->blogIn($this->renderer, 1, './') : null, $pages > 1);
+                $files = $this->blog->files($posts, $header, $footer, $more, $scripts, $categories, $this->withBlog() ? $this->blogIn($this->renderer, 1, './') : null, $pages > 1, $listName);
             }
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render the blog contents: ' . $e->getMessage());
@@ -5800,12 +5840,14 @@ final class Api
                     $doc = $this->expandIn($this->inLayout($layout, null), $d);
                     self::markCurrentIn('blog/' . Taxonomy::FOLDERS['category'] . '/index.html', $d, $doc);
                     $renderer = $this->blogIn($this->rendererAt($d), $d, $up, ['list' => ['posts' => Blog::pageOf($list, $n), 'term' => $t, 'current' => $t !== null && $t['kind'] === 'category' ? $t['id'] : null, 'page' => $n, 'pages' => Blog::pageCount(count($list))]]);
-                    $title = $t === null ? Blog::pageTitle($this->blog->title(), $n) : Blog::pageTitle($words . '：' . $t['name'], $n) . ' – ' . $this->blog->title();
-                    $wanted[$path] = $renderer->renderPage($doc, $title, 'ja', $up . 'style.css', false, $this->robots($head), $header, $footer, $this->pageScripts($doc, $d, $header, $footer));
+                    // As Blog titles its lists (contentsPage, archive): the site's name after (rendering.md §5.2).
+                    $title = $t === null ? Blog::pageTitle($this->blog->title(), $n) : Blog::pageTitle($words . '：' . $t['name'], $n);
+                    $wanted[$path] = $renderer->renderPage($doc, $title, 'ja', $up . 'style.css', false, Site::titledHead($this->robots($head), $title, $this->titleName('ja')), $header, $footer, $this->pageScripts($doc, $d, $header, $footer));
                 } elseif ($t === null) {
-                    $wanted[$path] = $this->blog->contentsPage($n, $list, $up, $categories, $header, $footer, $this->robots($head), $scripts, $this->withBlog() ? $this->blogIn($this->renderer, $d, $up) : null);
+                    // A blog alone's contents pages are titled with its name already (writeBlog).
+                    $wanted[$path] = $this->blog->contentsPage($n, $list, $up, $categories, $header, $footer, $this->robots($head), $scripts, $this->withBlog() ? $this->blogIn($this->renderer, $d, $up) : null, $this->withBlog() ? $this->titleName('ja') : '');
                 } else {
-                    $wanted[$path] = $this->blog->archive($t['kind'], $t['id'], $t['name'], $t['description'], $list, $up, $categories, $header, $footer, $this->robots($head), $scripts, $this->withBlog() ? $this->blogIn($this->renderer, $d, $up) : null, $n);
+                    $wanted[$path] = $this->blog->archive($t['kind'], $t['id'], $t['name'], $t['description'], $list, $up, $categories, $header, $footer, $this->robots($head), $scripts, $this->withBlog() ? $this->blogIn($this->renderer, $d, $up) : null, $n, $this->titleName('ja'));
                 }
             } catch (SourceError | RenderError | PartError | TemplateError $e) {
                 // One that cannot be written (a bug) keeps the page it had; the others are written.

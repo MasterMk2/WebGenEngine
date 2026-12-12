@@ -124,6 +124,8 @@ final class Forms
         private readonly ?FormRules $rules = null,
         /** Google Tag Manager's container ID (docs/design/tag-manager.md): the result pages load it too; null: none, as before */
         private readonly ?string $tagManager = null,
+        /** The site's name in a language (Site::nameIn; a blog alone's, its name): the result pages' titles end with it (rendering.md §5.2); null: none, as before */
+        private readonly ?\Closure $nameIn = null,
         /** The site's time zone: the times the CSV of the messages says (forms.md §7.2) */
         private readonly string $timeZone = 'Asia/Tokyo',
     ) {
@@ -689,6 +691,8 @@ final class Forms
         $head = $this->analytics === null ? [] : ['analytics' => Site::analyticsHead($this->analytics, $depth)];
         // And Google Tag Manager the same way (tag-manager.md; never with Google Analytics: Editions::checkSettings).
         $head += $this->tagManager === null ? [] : ['tagManager' => Site::tagManagerHead($this->tagManager, $depth)];
+        // Titled with the site's name in the page's language, as the site's pages (rendering.md §5.2).
+        $head = Site::titledHead($head, $title, $this->nameIn === null ? '' : (string) ($this->nameIn)($lang));
         return $this->renderer->renderPage($this->format->parse($source), $title, $lang, $up . 'style.css', false, $head);
     }
 

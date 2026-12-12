@@ -6,7 +6,7 @@
 // copy them to the site (§4.5). A plugin without scripts is added from a zip: checked first, then
 // added, off until it is turned on here.
 
-import { changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, partsLine, rulesLines, rulesOffNote, typesLine } from './plugins-core.mjs';
+import { adoptedText, adoptLines, adoptWrites, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, partsLine, rulesLines, rulesOffNote, typesLine } from './plugins-core.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -263,6 +263,61 @@ async function showImport() {
   $('import-choose').addEventListener('click', () => $('import-file').click());
   $('import-file').addEventListener('change', chooseFile);
   $('import-run').addEventListener('click', runImport);
+  $('adopt-check').addEventListener('click', checkAdopt);
+  $('adopt-run').addEventListener('click', runAdopt);
+  $('adopt-cancel').addEventListener('click', () => {
+    $('adopt-report').hidden = true;
+    $('adopt-check').focus();
+  });
+}
+
+// ------------------------------------------------------------ a zip imported into the site (nocode-plugins.md §4.9)
+
+// The judgement shown: what importing the zip into the site does to each thing.
+function showAdopt(res) {
+  chosen.adoptPlan = res.plan;
+  $('adopt-lines').replaceChildren(...adoptLines(res).map(line));
+  $('adopt-run').hidden = !adoptWrites(res);
+  $('adopt-report').hidden = false;
+}
+
+async function checkAdopt() {
+  if (!chosen?.zip) return;
+  $('adopt-check').disabled = true;
+  status('確認しています…', '', null, 'import-status');
+  const res = await call('/plugin-files/adopt', { zip: chosen.zip });
+  $('adopt-check').disabled = false;
+  if (!res.ok) {
+    status(zipWords(res), 'error', null, 'import-status');
+    return;
+  }
+  status('', '', null, 'import-status');
+  showAdopt(res);
+  ($('adopt-run').hidden ? $('adopt-cancel') : $('adopt-run')).focus();
+}
+
+async function runAdopt() {
+  if (!chosen?.adoptPlan) return;
+  $('adopt-run').disabled = true;
+  status('サイトにインポートしています…', '', null, 'import-status');
+  const res = await call('/plugin-files/adopt', { zip: chosen.zip, plan: chosen.adoptPlan });
+  $('adopt-run').disabled = false;
+  if (res.reason === 'plan-changed') {
+    showAdopt(res);
+    status('確認したあとに、サイトが変わりました。新しい確認の結果を見てから、もう一度押してください。', 'error', null, 'import-status');
+    return;
+  }
+  if (!res.ok) {
+    status(zipWords(res), 'error', null, 'import-status');
+    return;
+  }
+  chosen = null;
+  $('adopt-report').hidden = true;
+  $('import-report').hidden = true;
+  $('import-name').textContent = '';
+  $('import-choose').textContent = 'ZIP ファイルを選択…';
+  status(adoptedText(res), res.complete === true ? 'ok' : 'error', null, 'import-status');
+  $('import-choose').focus();
 }
 
 function base64Of(file) {
@@ -285,6 +340,7 @@ async function chooseFile() {
   if (!file) return;
   chosen = null;
   $('import-report').hidden = true;
+  $('adopt-report').hidden = true;
   $('import-name').textContent = `${file.name}（${zipCore.sizeLabel(file.size)}）`;
   const tooLarge = zipCore.fileRefusal(file.size, importInfo.limit);
   if (tooLarge) {
@@ -344,6 +400,7 @@ async function runImport() {
   const row = res.plugins.find((q) => q.id === res.id);
   chosen = null;
   $('import-report').hidden = true;
+  $('adopt-report').hidden = true;
   $('import-name').textContent = '';
   $('import-choose').textContent = 'ZIP ファイルを選択…';
   status('', '', null, 'import-status');

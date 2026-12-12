@@ -347,6 +347,40 @@ final class Plugins
         return $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'plugin_rule_offs'")->fetchColumn() !== false;
     }
 
+    // ------------------------------------------------------------ what this site exported (nocode-plugins.md §4.9, A5)
+
+    /** The exports kept of each part's or type's name, the newest ones. */
+    public const MAX_EXPORTED = 20;
+
+    /**
+     * Keeps that this site exported $kind ('part' or 'type') $name as it was then ($sha256), so that a
+     * zip taken back in is judged by the server's record of what was exported, never by what the zip says
+     * it was (the review of #233, low 2). The newest MAX_EXPORTED of each name. The table is made with
+     * the first export.
+     */
+    public function noteExported(string $kind, string $name, string $sha256, int $at): void
+    {
+        $this->db->exec('CREATE TABLE IF NOT EXISTS plugin_exports ( kind TEXT NOT NULL, name TEXT NOT NULL, sha256 TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (kind, name, sha256) )');
+        $this->db->prepare('INSERT INTO plugin_exports (kind, name, sha256, at) VALUES (?, ?, ?, ?) ON CONFLICT(kind, name, sha256) DO UPDATE SET at = excluded.at')->execute([$kind, $name, $sha256, $at]);
+        $q = $this->db->prepare('SELECT sha256 FROM plugin_exports WHERE kind = ? AND name = ? ORDER BY at DESC, sha256');
+        $q->execute([$kind, $name]);
+        $drop = $this->db->prepare('DELETE FROM plugin_exports WHERE kind = ? AND name = ? AND sha256 = ?');
+        foreach (array_slice($q->fetchAll(PDO::FETCH_COLUMN), self::MAX_EXPORTED) as $old) {
+            $drop->execute([$kind, $name, (string) $old]);
+        }
+    }
+
+    /** Whether this site exported $kind $name as $sha256 (noteExported); false where none is kept. */
+    public function exportedHere(string $kind, string $name, string $sha256): bool
+    {
+        if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'plugin_exports'")->fetchColumn() === false) {
+            return false;
+        }
+        $q = $this->db->prepare('SELECT 1 FROM plugin_exports WHERE kind = ? AND name = ? AND sha256 = ?');
+        $q->execute([$kind, $name, $sha256]);
+        return $q->fetchColumn() !== false;
+    }
+
     /**
      * Runs $change, a change of which plugins are on (turning one on or off, adding, updating or deleting
      * one from the screen), one at a time: holding plugins-added/.lock, with the folders read again
