@@ -27,6 +27,17 @@ test('the backups\' hint: taken each day by cron, or on opening this screen whil
   assert.doesNotMatch(core.backupsHint(false), /開いたとき/);
 });
 
+test('a backup taken out from the screen (C19): the hint says how, and what it holds', () => {
+  assert.doesNotMatch(core.backupsHint(true), /ダウンロードできません/);
+  assert.match(core.backupsHint(true), /「ダウンロード」/);
+  assert.equal(typeof core.downloadWords, 'function');
+  assert.match(core.downloadWords('started'), /他人に渡さず/);
+  assert.match(core.downloadWords('started'), /メール/);
+  assert.match(core.downloadWords('reauth'), /パスワード/);
+  assert.match(core.downloadWords('busy'), /少し待って/);
+  assert.match(core.downloadWords('not-complete'), /復元できない|完了/);
+});
+
 test('local times read as people read them, the weekday from the date itself', () => {
   assert.equal(localLabel('2026-12-03T10:00'), '12月3日（木）10:00');
   assert.equal(localLabel('2026-12-03T09:05', 2026), '12月3日（木）9:05');
