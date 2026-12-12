@@ -914,9 +914,10 @@ if (!is_string($given) || $given === '') {
     $other = new MysqlDb($settings);
     $other->exec('PRAGMA busy_timeout = 1000');
     $db->exec('BEGIN IMMEDIATE');
-    $started = microtime(true);
+    // How long, by the clock that never goes back (the wall clock is set back now and then: in WSL2 by about 0.6 s).
+    $started = hrtime(true);
     $waited = thrown(static fn () => $other->exec("INSERT INTO t_keys (k, v) VALUES ('w', 'w')"));
-    $ms = (int) ((microtime(true) - $started) * 1000);
+    $ms = intdiv(hrtime(true) - $started, 1_000_000);
     check($waited !== null && str_contains($waited, '1205') && $ms >= 800, "a write outside a transaction waits for the lock another holds, then gives up ({$ms} ms): " . ($waited ?? 'it did not wait'));
     check((int) $other->query("SELECT COUNT(*) FROM t_keys WHERE k = 'a'")->fetchColumn() === 1, 'reading does not wait');
     // Refused in SQLite's words, which the code reads as "inside the caller's transaction"

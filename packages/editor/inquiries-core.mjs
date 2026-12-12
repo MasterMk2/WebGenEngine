@@ -144,6 +144,20 @@ export function mailStateNote(mail) {
   return `${NOT_READY[mail.reason] ?? NOT_READY['no-sendmail']}。通知をオンにしても届きません。`;
 }
 
+// ------------------------------------------------------------ the CSV of them all (forms.md §7.2)
+
+/** The CSV's file name as the server says it (Content-Disposition), else a plain one. */
+export function csvName(disposition) {
+  const m = /filename="([A-Za-z0-9._-]+\.csv)"/.exec(String(disposition ?? ''));
+  return m ? m[1] : 'inquiries.csv';
+}
+
+/** What the list says once the CSV is saved: how many, and that it holds personal data. */
+export function csvDone(name, count) {
+  const n = Number.isInteger(count) && count >= 0 ? `・${count} 件` : '';
+  return `ダウンロードしました（${name}${n}）。個人情報を含むファイルのため、使い終わったら削除してください。`;
+}
+
 /** How the last notice went, for the settings. */
 export function lastNote(last) {
   if (!last) return 'まだ通知を送信していません。';

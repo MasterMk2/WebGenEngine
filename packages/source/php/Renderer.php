@@ -604,19 +604,44 @@ final class Renderer
 
     // A field of a form (rendering.md §7.15): its label (with "required" in words when it is), its
     // hint and its control, in a box of its own. The ids come from the form's name and the field's.
+    // Radio buttons and a group of check boxes are a fieldset named by its legend, each choice's id the
+    // field's and its number after "_" (which no field's name has, so no other field's id is one).
     private function renderField(Node $node, string $indent, array $ctx): string
     {
         $p = $node->props;
         $words = $this->wordsFor($ctx['lang'] ?? 'ja');
         $id = 'wge-' . ($ctx['form']['name'] ?? '') . '_' . $p['name'];
-        $required = ($p['required'] ?? null) === 'true';
+        // A group of check boxes is never required: no browser checks "one at least" without a script (forms.md §2.2).
+        $required = ($p['required'] ?? null) === 'true' && $p['type'] !== 'checkboxes';
         $check = $p['type'] === 'checkbox';
+        $group = $p['type'] === 'radio' || $p['type'] === 'checkboxes';
         $hint = isset($p['hint']) && $p['hint'] !== '' ? '<p class="wge-field-hint" id="' . $id . '_hint">' . self::escapeText($p['hint']) . '</p>' : null;
-        $label = '<label class="wge-field-label" for="' . $id . '">' . self::escapeText($p['label']) . ($required ? ' <span class="wge-field-required">' . self::escapeText($words['required']) . '</span>' : '') . '</label>';
+        $mark = $required ? ' <span class="wge-field-required">' . self::escapeText($words['required']) . '</span>' : '';
+        $label = $group ? '<legend class="wge-field-label">' . self::escapeText($p['label']) . $mark . '</legend>' : '<label class="wge-field-label" for="' . $id . '">' . self::escapeText($p['label']) . $mark . '</label>';
         $named = ' id="' . $id . '" name="' . $p['name'] . '"';
-        $tail = ($required ? ' required=""' : '') . (isset($p['autocomplete']) && !$check ? ' autocomplete="' . $p['autocomplete'] . '"' : '') . ($hint !== null ? ' aria-describedby="' . $id . '_hint"' : '');
+        $typed = in_array($p['type'], ['text', 'email', 'tel', 'textarea', 'select'], true);
+        $tail = ($required ? ' required=""' : '') . (isset($p['autocomplete']) && $typed ? ' autocomplete="' . $p['autocomplete'] . '"' : '') . ($hint !== null ? ' aria-describedby="' . $id . '_hint"' : '');
         $max = $this->schema['forms']['maxLength'][$p['type']] ?? null;
-        if ($p['type'] === 'textarea') {
+        if ($group) {
+            $box = $p['type'] === 'radio' ? 'radio' : 'checkbox';
+            $lines = $hint === null ? [$label] : [$label, $hint];
+            foreach (isset($p['options']) ? explode('|', $p['options']) : [] as $i => $c) {
+                $n = $i + 1;
+                $lines[] = '<div class="wge-field-choice"><input class="wge-field-check" type="' . $box . '" id="' . $id . '_' . $n . '" name="' . $p['name'] . '" value="' . self::escapeAttr($c) . '"' . ($required ? ' required=""' : '') . '><label for="' . $id . '_' . $n . '">' . self::escapeText($c) . '</label></div>';
+            }
+            $out = '<fieldset class="wge-field" id="' . $id . '"' . ($hint !== null ? ' aria-describedby="' . $id . '_hint"' : '') . '>';
+            foreach ($lines as $line) {
+                $out .= "\n" . $indent . '  ' . $line;
+            }
+            return $out . "\n" . $indent . '</fieldset>';
+        }
+        if ($p['type'] === 'date') {
+            // max: a year of four digits, as the server takes (a browser lets one type six).
+            $control = ['<input class="wge-field-input" type="date"' . $named . ' max="9999-12-31"' . $tail . '>'];
+        } elseif ($p['type'] === 'number') {
+            // Digits only, as the server takes: a text box the browser checks (pattern, maxlength) and phones type in digits.
+            $control = ['<input class="wge-field-input" type="text" inputmode="numeric" pattern="[0-9]*"' . $named . ' maxlength="' . $max . '" title="' . self::escapeAttr($words['digits']) . '"' . $tail . '>'];
+        } elseif ($p['type'] === 'textarea') {
             $control = ['<textarea class="wge-field-input"' . $named . ' rows="6" maxlength="' . $max . '"' . $tail . '></textarea>'];
         } elseif ($p['type'] === 'select') {
             $control = ['<select class="wge-field-input"' . $named . $tail . '>', '  <option value="">' . self::escapeText($words['choose']) . '</option>'];

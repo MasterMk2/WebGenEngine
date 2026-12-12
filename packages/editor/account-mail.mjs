@@ -3,7 +3,7 @@
 // each person's notices go. account.mjs starts it, giving its way of sending (a session that ran out
 // offers to sign in again) and of asking who one is before a weighty change (403 reauth).
 
-import { addressLine, lastLine, notReadyNote, pendingLine, personLine, plainCode, reviewChoice, validAddress, viaLine } from './account-mail-core.mjs';
+import { addressLine, lastLine, notReadyNote, pendingLine, personLine, plainCode, removeQuestion, reviewChoice, securityNote, validAddress, viaLine } from './account-mail-core.mjs';
 import { ROLE_NAMES, said } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -53,6 +53,9 @@ export async function start({ me, send, weighty }) {
   }
 
   $('mail-review-label').textContent = reviewChoice(me.can);
+  // Admins get the security notices too, not among the choices (security-status.md §13).
+  $('mail-security-note').textContent = securityNote(me.can);
+  $('mail-security-note').hidden = $('mail-security-note').textContent === '';
   $('mail-notices').hidden = false;
   await load();
 
@@ -128,7 +131,7 @@ export async function start({ me, send, weighty }) {
   });
 
   $('mail-remove').addEventListener('click', async () => {
-    if (state?.address && !window.confirm(`通知先のメールアドレス（${state.address}）を削除しますか？\nログインや公開の依頼の通知が届かなくなります。削除したことは、このアドレスに通知します。`)) return;
+    if (state?.address && !window.confirm(removeQuestion(state.address, me.can))) return;
     const res = await weighty('/notices/address', { address: '' });
     if (res.ok) show(res);
     status(res.ok ? 'メールアドレスを削除しました。' : said(res, '削除できませんでした。'), res.ok ? 'ok' : 'error');

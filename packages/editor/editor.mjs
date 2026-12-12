@@ -11,7 +11,7 @@ import { createPageStore } from './store.mjs';
 import { openServerPage } from './http-store.mjs';
 import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, NOT_FOUND, notFoundTemplate, PAGE_ID, partLang, partTemplate, postTemplate, readAddress, shownLater, titleHint, unsavedWords, youtubeEmbedFrom } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
-import { currentAccount, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
+import { currentAccount, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, pingOf, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
 import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
 import { choiceFor, linkChoices, OTHER } from './link-core.mjs';
@@ -3125,6 +3125,8 @@ function renderProps() {
     const follows = node.type === 'Field' && ['type', 'label', 'autocomplete'].includes(attr.name);
     const set = (value) => apply((doc) => {
       sf.edit.setProp(doc, path, attr.name, value);
+      // A group of check boxes is never required (forms.md §2.2): made one, it is no longer (its panel has no 「必須」 to undo it).
+      if (node.type === 'Field' && attr.name === 'type' && value === 'checkboxes') sf.edit.setProp(doc, path, 'required', null);
       if (follows) followName(doc, path);
     }, path, { name: attr.name, words });
     // A picture: chosen from those uploaded; its address typed under 「アドレスを入力」 (media.md §4.5).
@@ -4974,8 +4976,8 @@ const readable = (source) => {
 
 // Served with the PHP API, the page lives on the server; the first open there starts from
 // the sample. Otherwise it lives in this browser, starting from what the earlier prototype
-// kept, else the sample.
-const ping = await fetch('../api/ping', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+// kept, else the sample. The server's own error in its place (5xx) is not that: said below as a refusal.
+const ping = await pingOf();
 pingRead(ping);
 // A server with accounts of its own asks to sign in first; nothing is written yet, so the page can go.
 if (loginNeeded(ping)) await goToLogin();

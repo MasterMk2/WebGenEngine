@@ -39,6 +39,10 @@ final class Forms
     /** Forms on a page, and fields in a form, at most (forms.md §2). */
     public const MAX_FORMS = 5;
     public const MAX_FIELDS = 30;
+    /** A field's choices at most (the schema's "options" of Field: max) */
+    public const MAX_CHOICES = 30;
+    /** The kinds of field that offer choices (their "options") */
+    public const CHOOSING = ['select', 'radio', 'checkboxes'];
     /** Where the pages a form answers with are written, in the site: WebGenEngine's own folder. */
     public const DIR = '_wge/forms/';
     /** The pages the answer goes to: "sent", and each reason a message was not taken. */
@@ -84,7 +88,8 @@ final class Forms
         'no-submit' => 'フォーム「%s」に送信ボタンがありません',
         'field-name-twice' => 'フォーム「%s」に、識別名が「%s」の欄が 2 つあります。どちらかの識別名を変えてください',
         'no-label' => 'フォーム「%s」の欄「%s」に見出しがありません',
-        'no-choices' => 'フォーム「%s」の選択の欄「%s」に選択肢がありません',
+        'no-choices' => 'フォーム「%s」の欄「%s」に選択肢がありません',
+        'checkboxes-required' => 'フォーム「%s」の欄「%s」はチェックボックス（複数選択）のため、必須にできません。必須の指定を解除してください',
         'too-long' => 'フォーム「%s」の欄に入力できる文字の合計が多すぎます（' . self::MAX_TOTAL . ' 文字まで。複数行の欄は 2 つまでが目安です）',
     ];
 
@@ -121,6 +126,10 @@ final class Forms
         private readonly ?string $tagManager = null,
         /** The site's name in a language (Site::nameIn; a blog alone's, its name): the result pages' titles end with it (rendering.md §5.2); null: none, as before */
         private readonly ?\Closure $nameIn = null,
+        /** The site's time zone: the times the CSV of the messages says (forms.md §7.2) */
+        private readonly string $timeZone = 'Asia/Tokyo',
+        /** WGE's data folder: the CSV's temporary file is made there (forms.md §7.2); null: the system's temporary folder */
+        private readonly ?string $dataDir = null,
     ) {
         $site = Standalone::originOf($siteUrl);
         if ($site === null || preg_match('#^https?://[^\s"<>]+$#D', $siteUrl) !== 1) {
@@ -169,7 +178,7 @@ final class Forms
                 $out[$name]['fields'] ??= [];
                 foreach (self::all($form, 'Field') as $f) {
                     $field = ['name' => (string) $f->props['name'], 'label' => (string) $f->props['label'], 'type' => (string) $f->props['type']];
-                    if ($f->props['type'] === 'select') {
+                    if (in_array($f->props['type'], self::CHOOSING, true)) {
                         $field['options'] = explode('|', (string) ($f->props['options'] ?? ''));
                     }
                     if (!in_array($field, $out[$name]['fields'], true)) {
@@ -250,15 +259,22 @@ final class Forms
                 if (self::strip($f->props['label']) === '') {
                     return self::problem('no-label', $name, $field);
                 }
-                if ($f->props['type'] === 'select' && ($f->props['options'] ?? '') === '') {
+                if (in_array($f->props['type'], self::CHOOSING, true) && ($f->props['options'] ?? '') === '') {
                     return self::problem('no-choices', $name, $field);
+                }
+                // No browser checks "one at least" of a group of check boxes without a script (§2.2).
+                if ($f->props['type'] === 'checkboxes' && ($f->props['required'] ?? null) === 'true') {
+                    return self::problem('checkboxes-required', $name, $field);
                 }
             }
             // What the browser lets one type in all the fields stays within what is taken (MAX_TOTAL).
             $most = 0;
             foreach ($fields as $f) {
+                $lengths = in_array($f->props['type'], self::CHOOSING, true) ? array_map(static fn (string $c): int => mb_strlen($c, 'UTF-8'), explode('|', $f->props['options'])) : [];
                 $most += match ($f->props['type']) {
-                    'select' => max(array_map(static fn (string $c): int => mb_strlen($c, 'UTF-8'), explode('|', $f->props['options']))),
+                    'select', 'radio' => max($lengths),
+                    // Every choice, one to a line.
+                    'checkboxes' => array_sum($lengths) + count($lengths) - 1,
                     'checkbox' => 2,
                     default => (int) $this->renderer->formMaxLength($f->props['type']),
                 };
@@ -320,8 +336,11 @@ final class Forms
             return $this->resultUrl('error-invalid', $lang);
         }
         $trap = $this->renderer->formTrap();
+        if (count($input[$trap] ?? []) > 1) {
+            return $this->resultUrl('error-invalid', $lang);
+        }
         // Filled in by a robot: people neither see it nor reach it. Answered as sent, kept nowhere.
-        if (($input[$trap] ?? '') !== '') {
+        if (($input[$trap][0] ?? '') !== '') {
             return $this->resultUrl('sent', $lang);
         }
         unset($input[$trap]);
@@ -337,14 +356,23 @@ final class Forms
         }
         $fields = self::all($form, 'Field');
         $declared = array_map(static fn (Node $f): string => $f->props['name'], $fields);
-        // A field the form does not have (now): the page was opened before it was published again.
+        // A field the form does not have (now): the page was opened before it was published again
+        // (a group of check boxes since taken out says so too, however many of its boxes are sent).
         if (array_diff(array_keys($input), $declared) !== []) {
             return $this->resultUrl('error-changed', $lang);
+        }
+        // A name sent twice: a group of check boxes' only (a value for each box checked).
+        $groups = array_map(static fn (Node $f): string => $f->props['name'], array_filter($fields, static fn (Node $f): bool => $f->props['type'] === 'checkboxes'));
+        foreach ($input as $name => $sent) {
+            if (count($sent) > 1 && !in_array((string) $name, $groups, true)) {
+                return $this->resultUrl('error-invalid', $lang);
+            }
         }
         $values = [];
         $total = 0;
         foreach ($fields as $f) {
-            $value = $this->checked($f->props, $input[$f->props['name']] ?? '');
+            $sent = $input[$f->props['name']] ?? [];
+            $value = $f->props['type'] === 'checkboxes' ? self::checkedChoices($f->props, $sent) : $this->checked($f->props, $sent[0] ?? '');
             if ($value === null) {
                 return $this->resultUrl('error-invalid', $lang);
             }
@@ -402,10 +430,12 @@ final class Forms
 
     /**
      * The body as a browser's form writes it (name=value&…, + for a space), read here rather than by
-     * parse_str, which renames and nests names. Null when a name comes twice, there are more pairs
-     * than any form has, or a value is not UTF-8.
+     * parse_str, which renames and nests names: each name's values in order (a group of check boxes
+     * sends its name once for each box checked; take() refuses a name twice for any other field).
+     * Null when there are more pairs than any form has (a value for each field, each choice of a group,
+     * and the field for robots), or a name or value is not UTF-8.
      *
-     * @return array<string, string>|null
+     * @return array<string, list<string>>|null
      */
     private static function pairs(string $body): ?array
     {
@@ -414,19 +444,41 @@ final class Forms
             return $out;
         }
         $pairs = explode('&', $body);
-        if (count($pairs) > self::MAX_FIELDS + 1) {
+        if (count($pairs) > self::MAX_FIELDS * self::MAX_CHOICES + 1) {
             return null;
         }
         foreach ($pairs as $pair) {
             [$name, $value] = array_pad(explode('=', $pair, 2), 2, '');
             $name = urldecode($name);
             $value = urldecode($value);
-            if (array_key_exists($name, $out) || !mb_check_encoding($name, 'UTF-8') || !mb_check_encoding($value, 'UTF-8')) {
+            if (!mb_check_encoding($name, 'UTF-8') || !mb_check_encoding($value, 'UTF-8')) {
                 return null;
             }
-            $out[$name] = $value;
+            $out[$name][] = $value;
         }
         return $out;
+    }
+
+    /**
+     * A group of check boxes' value as kept, or null when the form must refuse it: each value sent one
+     * of its choices (a page opened before its choices changed sends another), no more than it has. The
+     * choices checked, in the order the field has them, one to a line (no choice has a line end); none,
+     * an empty value. Never required (forms.md §2.2).
+     *
+     * @param list<string> $sent
+     */
+    private static function checkedChoices(array $props, array $sent): ?string
+    {
+        $choices = explode('|', $props['options'] ?? '');
+        if (count($sent) > count($choices)) {
+            return null;
+        }
+        foreach ($sent as $value) {
+            if (!in_array($value, $choices, true)) {
+                return null;
+            }
+        }
+        return implode("\n", array_values(array_unique(array_filter($choices, static fn (string $c): bool => in_array($c, $sent, true)))));
     }
 
     /**
@@ -457,8 +509,17 @@ final class Forms
         if (self::strip($value) === '') {
             return $required ? null : '';
         }
-        if ($type === 'select') {
+        if ($type === 'select' || $type === 'radio') {
             return in_array($value, explode('|', $props['options'] ?? ''), true) ? $value : null;
+        }
+        // A date as a browser's date field sends it (YYYY-MM-DD), a day there is; its year of four
+        // digits, as the field's max says (forms.md §2.2).
+        if ($type === 'date') {
+            return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $value, $m) === 1 && (int) $m[1] >= 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1]) ? $value : null;
+        }
+        // A number: the digits 0 to 9, as the field's pattern and maxlength let one type.
+        if ($type === 'number') {
+            return preg_match('/^[0-9]+$/D', $value) === 1 && strlen($value) <= (int) $this->renderer->formMaxLength('number') ? $value : null;
         }
         $max = $this->renderer->formMaxLength($type);
         if ($max === null || mb_strlen($value, 'UTF-8') > $max) {
@@ -672,6 +733,18 @@ final class Forms
         if ($target === '/api/inquiries/notify' || $target === '/api/inquiries/notify/add' || $target === '/api/inquiries/notify/test') {
             return $this->notices === null ? [404, ['ok' => false, 'reason' => 'not-found']] : $this->notices->manage($method, $target, $input);
         }
+        // All of them as a CSV file (forms.md §7.2): a POST, so it needs the editor's header and is in
+        // the record of changes (its way only, nothing of what it holds).
+        if ($method === 'POST' && $target === '/api/inquiries/export') {
+            try {
+                return [200, ['ok' => true] + $this->exported()];
+            } catch (\Throwable $e) {
+                // Not made (the database, the temporary file): said, and in the record of changes as a 500.
+                // What happened is the log's (it may name files), never the answer's.
+                error_log('wge: the CSV of the messages was not made: ' . get_class($e) . ': ' . $e->getMessage());
+                return [500, ['ok' => false, 'reason' => 'export-failed', 'message' => 'CSV ファイルを作成できませんでした。もう一度試しても同じなら、サーバー管理者に相談してください。']];
+            }
+        }
         // Only how many: the list of pages asks this each time it opens, without reading them all.
         if ($method === 'GET' && $target === '/api/inquiries/count') {
             return [200, ['ok' => true, 'unread' => $this->unread(), 'kept' => $this->kept(), 'limit' => $this->limits['kept']]];
@@ -793,4 +866,222 @@ final class Forms
         $what = (string) preg_replace('/\s+/u', ' ', $what);
         return $out + ['who' => mb_substr($who, 0, 60, 'UTF-8'), 'summary' => mb_strlen($what, 'UTF-8') > 80 ? mb_substr($what, 0, 80, 'UTF-8') . '…' : $what];
     }
+
+    // ------------------------------------------------------------ the CSV of the messages (forms.md §7.2)
+
+    /** The CSV's own columns, before one for each field. */
+    public const CSV_HEAD = ['番号', '受信日時', 'ページ', 'フォーム', '状態'];
+
+    /**
+     * Every message kept, oldest first, as a CSV file a spreadsheet opens: UTF-8 with its BOM (Excel
+     * reads one without as the local code page), CRLF between rows, every cell quoted. A column for
+     * each field's name, in the order the names first came, headed by the label the newest message
+     * had for it (and its name besides, where two columns would have the same label). Read twice, a
+     * row at a time, rather than all at once (on MySQL too: pdo_mysql holds a result whole by default),
+     * and written a row at a time to a temporary file (csvFile), never held as one string: 2,000 messages
+     * of 10,000 four-byte characters make some 80 MB (the review of #240, middle 1). The file is answered
+     * with its length (and its path where its name is still there: csvDone takes it away once sent).
+     *
+     * @return array{file: resource, path: ?string, length: int, filename: string, count: int}
+     */
+    private function exported(): array
+    {
+        $zone = new \DateTimeZone($this->timeZone);
+        $time = static fn (int $ms, string $format): string => (new \DateTimeImmutable('@' . intdiv($ms, 1000)))->setTimezone($zone)->format($format);
+        [$file, $path] = $this->csvFile();
+        $length = 0;
+        $write = static function (string $line) use ($file, &$length): void {
+            if (fwrite($file, $line) !== strlen($line)) {
+                throw new \RuntimeException('the CSV was not written whole (the temporary file)');
+            }
+            $length += strlen($line);
+        };
+        $labels = [];
+        $last = 0;
+        $count = 0;
+        $table = $this->hasTable();
+        // On MySQL the rows are read as they come, not all held first (as Backups reads its tables).
+        $buffered = $table && $this->db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? self::bufferedAttribute() : null;
+        if ($buffered !== null) {
+            $this->db->setAttribute($buffered, false);
+        }
+        try {
+            if ($table) {
+                // The names and their labels only are kept of the first read (the values come with them, a row at a time).
+                $q = $this->db->query('SELECT id, fields FROM form_messages ORDER BY at, id');
+                foreach ($q as $r) {
+                    foreach (self::fieldsOf($r['fields']) as $f) {
+                        $labels[$f['name']] = $f['label'] !== '' ? $f['label'] : $f['name'];
+                    }
+                    $last = max($last, (int) $r['id']);
+                }
+                $q->closeCursor();
+            }
+            $seen = array_count_values(array_values($labels));
+            $heads = [];
+            foreach ($labels as $name => $label) {
+                $heads[] = $seen[$label] > 1 ? "{$label}（{$name}）" : $label;
+            }
+            $write("\xEF\xBB\xBF" . self::csvLine([...self::CSV_HEAD, ...$heads]));
+            if ($last > 0) {
+                // Those the columns were made from: one that came between the two reads (a field of no
+                // column) waits for the next CSV; the count is of the rows written.
+                $q = $this->db->prepare('SELECT m.id, m.page, m.form, m.at, m.fields, m.read_at, t.title FROM form_messages m LEFT JOIN page_meta t ON t.id = m.page WHERE m.id <= ? ORDER BY m.at, m.id');
+                $q->execute([$last]);
+                foreach ($q as $r) {
+                    $by = [];
+                    foreach (self::fieldsOf($r['fields']) as $f) {
+                        $by[$f['name']] = $f;
+                    }
+                    $cells = [(string) $r['id'], $time((int) $r['at'], 'Y-m-d H:i:s'),
+                        $r['title'] !== null ? (string) $r['title'] : ((string) $r['page'] === 'top' ? 'トップページ' : (string) $r['page']),
+                        (string) $r['form'], $r['read_at'] !== null ? '既読' : '未読'];
+                    foreach (array_keys($labels) as $name) {
+                        $cells[] = isset($by[$name]) ? self::csvValue($by[$name]) : '';
+                    }
+                    $write(self::csvLine($cells));
+                    $count++;
+                }
+                $q->closeCursor();
+            }
+        } catch (\Throwable $e) {
+            self::csvDone($file, $path);
+            throw $e;
+        } finally {
+            if ($buffered !== null) {
+                $this->db->setAttribute($buffered, true);
+            }
+        }
+        rewind($file);
+        return ['file' => $file, 'path' => $path, 'length' => $length, 'filename' => 'inquiries-' . $time(($this->now)(), 'Ymd-Hi') . '.csv', 'count' => $count];
+    }
+
+    /** The name of the CSV's temporary files (csvFile): one made by a request cut off is taken away at the next. */
+    private const CSV_TEMP = '/^\.csv-[0-9a-f]{16}\.tmp$/D';
+
+    /**
+     * The CSV's temporary file (the review of #240's second look, low 1): made new in WGE's data folder
+     * (never through a link: "x" fails where anything of the name is there), its mode 0600 before a byte
+     * is written, and its name taken away at once where the system lets an open file go (POSIX): so that
+     * a process killed while it sends (a shared server's limits, PHP-FPM's request_terminate_timeout)
+     * leaves nothing of the messages behind. Where the name stays (Windows), it is the path given back,
+     * taken away when sent (csvDone). Those of the name left by a request cut off are taken away first:
+     * one another request is sending now is still sent whole where its name can go (its file is open).
+     *
+     * @return array{0: resource, 1: ?string} the file, and its path where its name is still there
+     */
+    private function csvFile(): array
+    {
+        $dir = $this->dataDir ?? sys_get_temp_dir();
+        foreach (is_dir($dir) ? (scandir($dir) ?: []) : [] as $name) {
+            if (preg_match(self::CSV_TEMP, $name) === 1 && is_file($dir . '/' . $name) && !is_link($dir . '/' . $name)) {
+                @unlink($dir . '/' . $name);
+            }
+        }
+        $path = $dir . '/.csv-' . bin2hex(random_bytes(8)) . '.tmp';
+        $file = @fopen($path, 'x+b');
+        if ($file === false) {
+            throw new \RuntimeException('no temporary file for the CSV in ' . $dir);
+        }
+        if (!@chmod($path, 0600) && DIRECTORY_SEPARATOR === '/') {
+            fclose($file);
+            @unlink($path);
+            throw new \RuntimeException('the CSV\'s temporary file could not be made private');
+        }
+        return [$file, @unlink($path) ? null : $path];
+    }
+
+    /**
+     * Writes the CSV exported() made, from its start, a piece of 1 MB at most at a time (fpassthru maps
+     * the file and writes it whole at once, which PHP's output buffers would then hold whole).
+     *
+     * @param resource $file
+     */
+    public static function sendCsv($file): void
+    {
+        rewind($file);
+        while (!feof($file)) {
+            $piece = fread($file, 1_048_576);
+            if ($piece === false || $piece === '') {
+                break;
+            }
+            echo $piece;
+        }
+    }
+
+    /**
+     * The CSV's temporary file closed and, where its name was still there (csvFile), taken away.
+     *
+     * @param resource $file
+     */
+    public static function csvDone($file, ?string $path): void
+    {
+        if (is_resource($file)) {
+            fclose($file);
+        }
+        if ($path !== null && preg_match(self::CSV_TEMP, basename($path)) === 1) {
+            @unlink($path);
+        }
+    }
+
+    /** pdo_mysql's attribute for reading a result as it comes (PHP 8.4 named it anew), or null: as Backups'. */
+    private static function bufferedAttribute(): ?int
+    {
+        if (defined('Pdo\Mysql::ATTR_USE_BUFFERED_QUERY')) {
+            return (int) constant('Pdo\Mysql::ATTR_USE_BUFFERED_QUERY');
+        }
+        return defined('PDO::MYSQL_ATTR_USE_BUFFERED_QUERY') ? (int) constant('PDO::MYSQL_ATTR_USE_BUFFERED_QUERY') : null;
+    }
+
+    /** @return list<array{name: string, label: string, type: string, value: string}> a kept message's fields, as far as they can be read */
+    private static function fieldsOf(mixed $json): array
+    {
+        $fields = json_decode((string) $json, true);
+        $out = [];
+        foreach (is_array($fields) ? $fields : [] as $f) {
+            if (is_array($f) && is_string($f['name'] ?? null) && $f['name'] !== '') {
+                $out[] = ['name' => $f['name'], 'label' => (string) ($f['label'] ?? ''), 'type' => (string) ($f['type'] ?? ''), 'value' => (string) ($f['value'] ?? '')];
+            }
+        }
+        return $out;
+    }
+
+    // A field's value in the CSV: a check box's as the list says it, the rest as kept (the choices of
+    // a group of check boxes one to a line, as kept).
+    private static function csvValue(array $f): string
+    {
+        if ($f['type'] === 'checkbox') {
+            return $f['value'] === 'on' ? 'チェックあり' : 'チェックなし';
+        }
+        return $f['value'];
+    }
+
+    private static function csvLine(array $cells): string
+    {
+        return implode(',', array_map(self::csvCell(...), $cells)) . "\r\n";
+    }
+
+    /**
+     * One cell, quoted, its quotes doubled. What anyone typed in a form may start as a spreadsheet's
+     * formula does (=, +, -, @, |, a tab, a line end; the wide ＝＋－＠, the small ﹦﹢ and the minus
+     * sign − too, which some spreadsheets may read so), also after spaces or marks that are not seen
+     * (CSV_PASSED): such a cell starts with ' so that it is read as words, never run (forms.md §7.2).
+     * Bytes that are not UTF-8 (the test cannot read them) get it too.
+     */
+    public static function csvCell(string $value): string
+    {
+        $formula = preg_match('/^(?:[\t\r\n]|[' . self::CSV_PASSED . ']*[=+\-@|\x{FF1D}\x{FF0B}\x{FF0D}\x{FF20}\x{FE66}\x{FE62}\x{2212}])/u', $value);
+        if ($formula !== 0) {
+            $value = "'" . $value;
+        }
+        return '"' . str_replace('"', '""', $value) . '"';
+    }
+
+    /**
+     * What a cell may start with before a formula's first character (csvCell), by Unicode's categories:
+     * spaces (Z: the no-break and wide ones and the rest), the control characters (Cc), and the marks of
+     * format that are not seen (Cf: zero width, the byte order mark, the soft hyphen, those that turn the
+     * direction of the words).
+     */
+    private const CSV_PASSED = '\s\p{Z}\p{Cc}\p{Cf}';
 }
