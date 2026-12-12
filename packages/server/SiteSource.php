@@ -116,6 +116,9 @@ final class SiteSource
         // What the last writing of each page found of its parts (nocode-plugins.md §2.5): it follows the
         // site's files, as site_files; the pages written from a zip note their own.
         'part_problems' => 'left',
+        // The slots' names each part published once (nocode-plugins.md §3.5): what this site's pages may
+        // fill, kept so the editor never names a new slot so; a site made from a zip starts its own.
+        'part_used_slots' => 'left',
     ];
 
     /** A source's bytes at most, as Api takes one (its MAX_SOURCE). */
