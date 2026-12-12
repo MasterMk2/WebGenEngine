@@ -261,8 +261,9 @@ function runRenderCase(SourceFormat $fmt, array $schema, array $defaultTheme, st
                 }
                 $n->props[$u['name']] = $u['value'];
             }
-            // `trustRaw` marks a case rendered for an author who may publish raw HTML.
-            $trustRaw = ($c['trustRaw'] ?? false) === true;
+            // `trustRaw` marks a case rendered for an author who may publish raw HTML: true (every Html), or
+            // the contents an admin trusted for the page (rendering.md §7.23).
+            $trustRaw = is_array($c['trustRaw'] ?? null) ? $c['trustRaw'] : ($c['trustRaw'] ?? false) === true;
             // "formAction" is where the server says a form sends: the address before the form's name.
             if (is_string($c['formAction'] ?? null)) {
                 $prefix = $c['formAction'];

@@ -164,8 +164,9 @@ function runRenderCase(c) {
       // `unchecked` puts values on the tree as they are, past the checks of the source (as a rewrite of
       // the server's might leave them, site.md §3.1): each a path of child indexes, a prop and its value.
       for (const u of c.unchecked ?? []) u.path.reduce((n, i) => n.children[i], doc).props[u.name] = u.value;
-      // `trustRaw` marks a case rendered for an author who may publish raw HTML.
-      const trustRaw = c.trustRaw === true;
+      // `trustRaw` marks a case rendered for an author who may publish raw HTML: true (every Html), or the
+      // contents an admin trusted for the page (rendering.md §7.23).
+      const trustRaw = Array.isArray(c.trustRaw) ? c.trustRaw : c.trustRaw === true;
       // `formAction` is where the server says a form sends: the address before the form's name.
       const formAction = typeof c.formAction === 'string' ? (props) => c.formAction + props.name : null;
       // Where links to the blog and its feed go from the page (BlogLink, rendering.md §7.21).

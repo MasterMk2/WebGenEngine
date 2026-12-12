@@ -2,7 +2,7 @@
 // Spec: docs/design/rendering.md. Behaviour must match php/Renderer.php; both are
 // checked against ../fixtures/render by their run-fixtures scripts.
 
-import { createSanitizer } from './sanitize-html.mjs';
+import { createSanitizer, rawHtmlProblem } from './sanitize-html.mjs';
 import { createParts, PartError } from './parts.mjs';
 import { createTemplates } from './templates.mjs';
 
@@ -573,7 +573,10 @@ export function createRenderer(schema, theme, baseCss) {
     const at = path ? ` data-wge-path="${path.join('.')}"` : '';
     if (comp.kind === 'raw') {
       if (path || inert) return `<div${at} class="wge-edit-raw">Html</div>`;
-      return trustRaw && !labels.partRaws?.has(node) ? node.raw : sanitizers.get(node.type)(node.raw);
+      // As written: every Html (trustRaw true), or those of the contents listed (an admin trusted them,
+      // rendering.md §7.23); never one from a part, nor one that does not end closed.
+      const trusted = trustRaw === true || (Array.isArray(trustRaw) && trustRaw.includes(node.raw));
+      return trusted && !labels.partRaws?.has(node) && rawHtmlProblem(node.raw) === null ? node.raw : sanitizers.get(node.type)(node.raw);
     }
     // An address safeUrl would not write is left out, as if it were not there.
     node = withSafeUrls(node);
@@ -739,7 +742,9 @@ export function createRenderer(schema, theme, baseCss) {
     // expansion is held at once (rendering.md §7.20); a skip link is looked for in each as it is expanded.
     let skip = false;
     const written = {};
-    for (const [k, d, options] of [['main', doc, { trustRaw, lang, formAction, ...hrefs }], ['header', header, { trustRaw, lang: partLang.header, ...hrefs }], ['footer', footer, { trustRaw, lang: partLang.footer, ...hrefs }]]) {
+    // A list of trusted contents is the page's own, never the header's or the footer's (rendering.md §7.23).
+    const aroundRaw = Array.isArray(trustRaw) ? false : trustRaw;
+    for (const [k, d, options] of [['main', doc, { trustRaw, lang, formAction, ...hrefs }], ['header', header, { trustRaw: aroundRaw, lang: partLang.header, ...hrefs }], ['footer', footer, { trustRaw: aroundRaw, lang: partLang.footer, ...hrefs }]]) {
       if (d == null) continue;
       const x = expanded(k === 'main' ? templated(d, template) : d, parts, partsLenient);
       skip = skip || hasSkipLink(x.doc);
