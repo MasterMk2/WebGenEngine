@@ -5,7 +5,7 @@
 // The server decides who may (admins); this page shows its answers.
 
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
-import { acceptQuestion, acceptRefusal, acceptReloads, configsWords, findingWords, itemWords, LEVEL_WORDS, lineAtWords, linesWords, movedWords, moveRefusal, PLACE_WORDS, placeWords, quarantineQuestion, refusalReloads, restoreQuestion, sinceWords, summaryWords } from './security-core.mjs';
+import { acceptQuestion, acceptRefusal, acceptReloads, configsWords, findingWords, itemWords, LEVEL_WORDS, lineAtWords, linesWords, movedWords, moveRefusal, PLACE_WORDS, placeWords, quarantineQuestion, refusalReloads, restoreQuestion, siteScriptItem, siteScriptResult, sinceWords, summaryWords } from './security-core.mjs';
 import { weighty } from './reauth.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -29,8 +29,41 @@ if (ping.ok === true) showAccount(ping.account);
 
 let report = null;
 let browser = null;
+// The published site's folder refusing scripts, seen from here (security-status.md §3.2).
+let siteScripts = null;
 // What was last moved aside or back, or taken as checked, said under the files until the next action.
 let moved = { text: '', kind: '' };
+
+// Whether an address loads as a picture, within its time: another origin's pictures load without CORS.
+function loads(url, ms = 8000) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    let timer = null;
+    const done = (ok) => {
+      clearTimeout(timer);
+      img.onload = null;
+      img.onerror = null;
+      resolve(ok);
+    };
+    timer = setTimeout(() => done(false), ms);
+    img.onload = () => done(img.naturalWidth > 0);
+    img.onerror = () => done(false);
+    img.referrerPolicy = 'no-referrer';
+    img.src = `${url}?wge-probe=${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+  });
+}
+
+// Whether the published site's folder refuses scripts (security-status.md §3.2): the server puts a
+// picture and a script that, run, leaves a mark beside it and answers the same picture there; both
+// loaded as pictures, then the server says whether the mark is there and takes them away. Not known
+// (neither loaded) is said so, never as refused.
+async function lookAtSiteScripts() {
+  const made = await call('/security/site-probe', {});
+  if (!made.ok || typeof made.image !== 'string' || typeof made.script !== 'string') return siteScriptItem('failed');
+  const [picture, script] = await Promise.all([loads(made.image), loads(made.script)]);
+  const done = await call('/security/site-probe/done', {});
+  return siteScriptItem(siteScriptResult(picture, script, done?.ran === true));
+}
 
 // Whether a browser reads the address: only an answer with the file (2xx) is reading it (as setup.mjs).
 async function readable(path) {
@@ -61,12 +94,13 @@ async function load() {
     if (await readable(path)) open.push(path);
   }
   browser = (res.probes ?? []).length > 0 ? { id: 'browser', level: open.length > 0 ? 'alert' : 'ok', probes: res.probes.length, open } : null;
+  siteScripts = res.siteProbe === true ? await lookAtSiteScripts() : null;
   draw();
 }
 
 function draw() {
   const thisYear = new Date(report.now).getFullYear();
-  const items = [...report.items, ...(browser ? [browser] : [])];
+  const items = [...report.items, ...(browser ? [browser] : []), ...(siteScripts ? [siteScripts] : [])];
   const counts = { alert: 0, notice: 0, ok: 0 };
   for (const level of LEVELS) {
     const mine = items.filter((i) => i.level === level);
