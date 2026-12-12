@@ -75,7 +75,8 @@ final class Standalone
         // A plugin as a zip (PluginFiles, nocode-plugins.md §4.3, §4.4): the site's parts and types
         // taken out, and one without scripts added from the screen and deleted again, by admins only.
         ['GET', '#^/api/plugin-files$#D', 'admin'],
-        ['POST', '#^/api/plugin-files/(?:export|check|import|' . Plugins::ID . '/delete)$#D', 'admin'],
+        // (adopt: a plugin's zip taken into the site, nocode-plugins.md §4.9.)
+        ['POST', '#^/api/plugin-files/(?:export|check|import|adopt|' . Plugins::ID . '/delete)$#D', 'admin'],
         // Asking for a page to be published and taking it back; sending it back is for those who
         // may publish (review.md §5). Publishing what was asked for is "publish" above.
         ['GET', '#^/api/reviews$#D', 'edit'],
@@ -322,6 +323,8 @@ final class Standalone
         private readonly ?PluginFiles $pluginFiles = null,
         /** Why the contact forms are off when they are ('no-site-url': no site's address set); their ways' 404 says it */
         private readonly ?string $formsOff = null,
+        /** A plugin's zip taken into the site (nocode-plugins.md §4.9); null: no such way (404) */
+        private readonly ?PluginAdopt $pluginAdopt = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -706,6 +709,22 @@ final class Standalone
             }
             if ($status === 200 && isset($reply['zip'])) {
                 return [200, ['Content-Type' => 'application/zip', 'Content-Disposition' => 'attachment; filename="' . $reply['filename'] . '"', 'X-WGE-Skipped' => (string) ($reply['skipped'] ?? 0)] + self::HEADERS, $reply['zip']];
+            }
+            return self::json($status, $reply);
+        }
+        // A plugin's zip taken into the site (nocode-plugins.md §4.9): its parts, types and rules the site's own.
+        if ($target === '/api/plugin-files/adopt') {
+            if ($this->pluginAdopt === null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+            }
+            if ($method !== 'POST') {
+                return self::json(405, ['ok' => false, 'reason' => 'method']);
+            }
+            try {
+                [$status, $reply] = $this->pluginAdopt->handle($body, $headers);
+            } catch (\Throwable $e) {
+                error_log('wge: a plugin\'s zip taken into the site: ' . get_class($e) . ': ' . $e->getMessage());
+                return self::json(500, ['ok' => false, 'reason' => 'failed']);
             }
             return self::json($status, $reply);
         }

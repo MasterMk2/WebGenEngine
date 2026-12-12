@@ -1762,6 +1762,28 @@ final class Api
     }
 
     /**
+     * A site's own part as taking a plugin into the site judges it (nocode-plugins.md §4.9): null when
+     * the site takes no parts or the name is not one a site part may have; else whether it is there
+     * (loaded), in the bin, its draft's revision and source, and whether it is published.
+     *
+     * @return array{loaded: bool, deleted: bool, revision: int, source: ?string, published: bool}|null
+     */
+    public function partDraft(string $name): ?array
+    {
+        $id = Site::PART_PREFIX . $name;
+        if (!$this->takesParts() || !$this->isUserPart($id)) {
+            return null;
+        }
+        $q = $this->db->prepare('SELECT draft_source, draft_revision, published FROM pages WHERE id = ?');
+        $q->execute([$id]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        if ($row === false) {
+            return ['loaded' => false, 'deleted' => false, 'revision' => 0, 'source' => null, 'published' => false];
+        }
+        return ['loaded' => true, 'deleted' => $this->isDeleted($id), 'revision' => (int) $row['draft_revision'], 'source' => is_string($row['draft_source']) ? $row['draft_source'] : null, 'published' => $row['published'] !== null];
+    }
+
+    /**
      * POST /api/plugins/{id}/disable with {copy: true} (nocode-plugins.md §4.5, §8 の 6 A): each part
      * of the plugin becomes the site's own part of the same name, published with the plugin's
      * definition and names, and the plugin is turned off, in one write; then every page is written
