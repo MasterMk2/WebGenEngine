@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
 import {
-  choicesFromText, copyName, fieldAttrShown, fieldKey, fieldNameBase, followedName, FORM_CLOSED_WORDS, FORM_MENU, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords,
-  freeName, isFormClosed, nameAmong, nameFromWords, nameKeys, nameProblemWords, namesTaken, namesToMend, NAME_MAX, problemPath, readName, textFromChoices, uniqueName, withOwnNames,
+  choicesFromText, copyName, fieldAttrShown, fieldAttrWords, fieldKey, fieldNameBase, followedName, FORM_CLOSED_WORDS, FORM_MENU, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords,
+  FORM_ATTRS, freeName, isFormClosed, nameAmong, nameFromWords, nameKeys, nameProblemWords, namesTaken, namesToMend, NAME_MAX, problemPath, readName, textFromChoices, thanksChoices, uniqueName, withOwnNames,
 } from './forms-core.mjs';
 
 const schema = JSON.parse(readFileSync(new URL('../source/schema.json', import.meta.url), 'utf8'));
@@ -194,10 +194,50 @@ test('the panel shows what a field\'s kind uses', () => {
   assert.ok(fieldAttrShown('select', 'options') && !fieldAttrShown('text', 'options'));
   assert.ok(!fieldAttrShown('checkbox', 'autocomplete') && fieldAttrShown('email', 'autocomplete') && fieldAttrShown('checkbox', 'label'));
   // D26: choices for radio buttons and a group of check boxes; no autocomplete for them, a date nor a
-  // number; a group of check boxes is never required (forms.md §2.2).
+  // number (forms.md §2.2).
   for (const t of ['radio', 'checkboxes']) assert.ok(fieldAttrShown(t, 'options') && !fieldAttrShown(t, 'autocomplete'), t);
   for (const t of ['date', 'number']) assert.ok(!fieldAttrShown(t, 'options') && !fieldAttrShown(t, 'autocomplete') && fieldAttrShown(t, 'required'), t);
-  assert.ok(!fieldAttrShown('checkboxes', 'required') && fieldAttrShown('radio', 'required'));
+  // A group of check boxes may be required since 2026-12-13: the server checks "one at least" (forms.md §2.3).
+  assert.ok(fieldAttrShown('checkboxes', 'required') && fieldAttrShown('radio', 'required'));
+  // Ranges: a date's first and last day, a number's least, most and step; no other kind has them.
+  for (const a of ['min', 'max']) assert.ok(fieldAttrShown('date', a) && fieldAttrShown('number', a) && !fieldAttrShown('text', a) && !fieldAttrShown('checkboxes', a), a);
+  assert.ok(fieldAttrShown('number', 'step') && !fieldAttrShown('date', 'step') && !fieldAttrShown('text', 'step'));
+});
+
+test('a range\'s words for a date and for a number', () => {
+  assert.equal(fieldAttrWords('date', 'min'), '選べる最初の日');
+  assert.equal(fieldAttrWords('date', 'max'), '選べる最後の日');
+  assert.equal(fieldAttrWords('number', 'min'), null);
+  assert.equal(FORM_ATTRS.Field.min, '最小値');
+  assert.equal(fieldAttrWords('text', 'label'), null);
+  assert.ok(FORM_ATTRS.Field.step.includes('刻み') && FORM_ATTRS.Form.thanks === '送信後に表示するページ');
+});
+
+test('the pages a form may show after sending: the site\'s pages by id, not the header and footer', () => {
+  const res = {
+    ok: true,
+    sitePages: [
+      { id: 'top', title: 'トップ', path: 'index.html', published: true },
+      { id: 'thanks', title: 'ありがとうございました', path: 'thanks.html', published: true },
+      { id: 'draft', title: '', path: 'draft.html', published: false },
+      { id: 'thanks-en', title: 'Thank you', path: 'en/thanks.html', published: true, lang: 'en', of: 'thanks' },
+      { id: 'part-header', title: 'ヘッダー', path: 'x.html', published: true },
+      { id: 'part-footer-en', title: 'Footer', path: 'y.html', published: true },
+      { id: 42, title: 'x', path: 'z.html' },
+    ],
+  };
+  assert.deepEqual(thanksChoices(res, ['ja', 'en']), [
+    { value: '', label: '（「送信しました」と表示する決まったページ）' },
+    { value: 'top', label: 'トップ' },
+    { value: 'thanks', label: 'ありがとうございました' },
+    { value: 'thanks-en', label: 'Thank you（英語）' },
+    { value: 'draft', label: '/draft.html（未公開）' },
+  ]);
+  // A page chosen before that is not in the list now stays chosen, said so (the server shows the fixed page).
+  assert.deepEqual(thanksChoices(res, ['ja'], 'gone').at(-1), { value: 'gone', label: '（見つからないページ：gone）', missing: true });
+  assert.equal(thanksChoices(res, ['ja'], 'thanks').length, 5);
+  assert.equal(thanksChoices({ ok: false }), null);
+  assert.equal(thanksChoices(null), null);
 });
 
 test('every kind of field and every kind of autocomplete has its words', () => {

@@ -2362,7 +2362,8 @@ check($tProblem('p1', $kinds) === null, 'a form of radio buttons, a group of che
 check($tProblem('p2', "  <Field type=\"radio\" name=\"r\" label=\"R\" />\n") === 'no-choices' && $tProblem('p3', "  <Field type=\"checkboxes\" name=\"c\" label=\"C\" />\n") === 'no-choices', 'radio buttons and a group without choices: refused');
 $call($tApi, '/api/pages/p4/load', ['initialSource' => $tSource("  <Field type=\"checkboxes\" name=\"c\" label=\"C\" options=\"a|b\" required=\"true\" />\n")]);
 $required = $tForms->publishProblem('p4', 0);
-check(($required['problem'] ?? null) === 'checkboxes-required' && ($required['field'] ?? null) === 'c' && str_contains($required['message'] ?? '', '必須にできません'), 'a group of check boxes required: refused (no browser checks "one at least" without a script): ' . json_encode($required, JSON_UNESCAPED_UNICODE));
+// Since 2026-12-13 (forms.md §2.3): a group required is published; the server refuses one sent with none checked.
+check($required === null, 'a group of check boxes required: published (the server checks "one at least"): ' . json_encode($required, JSON_UNESCAPED_UNICODE));
 $many = implode('|', array_map(static fn (int $i): string => sprintf('%02d', $i) . str_repeat('あ', 98), range(1, 30)));
 check($tProblem('p5', "  <Field type=\"textarea\" name=\"t1\" label=\"T\" />\n  <Field type=\"textarea\" name=\"t2\" label=\"T\" />\n  <Field type=\"checkboxes\" name=\"c\" label=\"C\" options=\"{$many}\" />\n") === 'too-long',
     'a group counts all its choices, one to a line (2 × 4,000 + 30 × 100 + 29 > 10,000): too long to take');
@@ -2416,6 +2417,175 @@ check(FormRules::meets(['if' => ['all' => [['field' => 'days', 'is' => 'contains
     && FormRules::meets(['if' => ['all' => [['field' => 'days', 'is' => 'contains', 'value' => '日目']]]], [['name' => 'days', 'type' => 'text', 'value' => '1 日目']]),
     'a group\'s "contains": one of its choices whole, never part of one (another kind of field: part of its words, as before)');
 $tDb = $tForms = $tApi = null;
+
+// ------------------------------------------------- part 15: the page after sending, ranges, decimals, a group required (forms.md §2.3, §5.1)
+
+$uDb = TestDb::open('sqlite::memory:');
+$uDir = $tmp . '/after';
+$uForms = new Forms($uDb, $format, $plain, $uDir, 'https://example.com/', $editor, [$editor], null, $now);
+$uApi = new Api($uDb, $uDir, $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('x', $schema), formAction: $uForms->actionFor(...));
+$uPage = static function (string $id, string $source, ?string $path = null, bool $publish = true) use ($uApi, $call): void {
+    $call($uApi, "/api/pages/{$id}/load", ['initialSource' => $source, 'meta' => ['title' => $id] + ($path === null ? [] : ['path' => $path])]);
+    if ($publish) {
+        $call($uApi, "/api/pages/{$id}/publish", ['revision' => 0]);
+    }
+};
+$uText = "<Section>\n  <Heading level=\"1\">ありがとうございました</Heading>\n</Section>\n";
+$uPage('thanks', $uText, 'thanks.html');
+$uPage('sub', $uText);
+$uPage('draft-only', $uText, 'draft-only.html', false);
+$uPage('later-off', $uText, 'later-off.html');
+$uPage('later-gone', $uText, 'later-gone.html');
+$uPage('part-header', "<Section>\n  <Text>ヘッダー</Text>\n</Section>\n");
+$uForm = static fn (string $thanks): string => '<Form name="apply" thanks="' . htmlspecialchars($thanks, ENT_QUOTES) . "\">\n  <Field type=\"text\" name=\"name\" label=\"お名前\" required=\"true\" />\n  <Submit>送る</Submit>\n</Form>\n";
+$uAfter = [
+    'to-thanks' => 'thanks',
+    'to-sub' => 'sub',
+    'to-draft' => 'draft-only',
+    'to-off' => 'later-off',
+    'to-gone' => 'later-gone',
+    'to-none' => 'no-such-page',
+    'to-part' => 'part-header',
+    'to-evil' => 'https://evil.example/',
+    'to-slashes' => '//evil.example',
+    'to-script' => 'javascript:alert(1)',
+    'to-up' => '../thanks',
+    'to-self' => 'to-self',
+];
+foreach ($uAfter as $page => $thanks) {
+    $uPage($page, $uForm($thanks), "{$page}.html");
+}
+check(is_file($uDir . '/to-evil.html') && !str_contains((string) file_get_contents($uDir . '/to-evil.html'), 'evil.example') && !str_contains((string) file_get_contents($uDir . '/to-thanks.html'), 'thanks='), 'the page after sending is not written in the published page (the server alone reads it)');
+$call($uApi, '/api/pages/later-off/undo-publish', ['versionId' => 1, 'unpublish' => true]);
+$call($uApi, '/api/pages/later-gone/undo-publish', ['versionId' => 1, 'unpublish' => true]);
+[$goneStatus] = $call($uApi, '/api/pages/later-gone/delete', []);
+$uSend = static fn (string $page, string $body = 'name=a'): string => $uForms->receive($page, 'apply', $body, ['content-type' => 'application/x-www-form-urlencoded', 'origin' => 'https://example.com']);
+$uSent = 'https://example.com/_wge/forms/sent.html';
+$went = [];
+foreach (array_keys($uAfter) as $page) {
+    $went[$page] = $uSend($page);
+}
+check($went['to-thanks'] === 'https://example.com/thanks.html' && $went['to-sub'] === 'https://example.com/sub/',
+    'sent, the form names a published page: the answer goes to that page, its address made from the site\'s and the page\'s path: ' . json_encode($went));
+check($went['to-self'] === 'https://example.com/to-self.html', 'the form\'s own page may be the one after sending');
+check($goneStatus === 200 && $went['to-draft'] === $uSent && $went['to-off'] === $uSent && $went['to-gone'] === $uSent && $went['to-none'] === $uSent && $went['to-part'] === $uSent,
+    "a page never published, taken off the site, deleted ({$goneStatus}), not there, the header: the fixed page that says it was sent: " . json_encode($went));
+check($went['to-evil'] === $uSent && $went['to-slashes'] === $uSent && $went['to-script'] === $uSent && $went['to-up'] === $uSent,
+    'an address elsewhere, //, javascript:, ../ written as the page: never followed, the fixed page: ' . json_encode($went));
+// What the request says never chooses the page: a field the form does not have is the page changed.
+check($uSend('to-evil', 'name=a&thanks=' . rawurlencode('https://evil.example/')) === 'https://example.com/_wge/forms/error-changed.html' && $uSend('to-thanks', 'name=a&thanks=sub') === 'https://example.com/_wge/forms/error-changed.html',
+    'a "thanks" sent with the message: not a field of the form (changed), never where the answer goes');
+check($uSend('to-thanks', 'name=') === 'https://example.com/_wge/forms/error-invalid.html', 'refused, it still goes to the page that says why');
+check($uSend('to-thanks', 'wge_trap=x&name=a') === 'https://example.com/thanks.html' && $uSend('to-evil', 'wge_trap=x&name=a') === $uSent, 'a robot that filled the hidden field goes where a person goes (so it cannot tell)');
+check((int) $uDb->query('SELECT COUNT(*) FROM form_messages')->fetchColumn() === 12, 'the twelve messages sent are kept (not the robots\'): ' . $uDb->query('SELECT COUNT(*) FROM form_messages')->fetchColumn());
+// The page's address moved: the answer follows it.
+[$metaStatus] = $call($uApi, '/api/pages/thanks/meta', ['title' => 'thanks', 'path' => 'done/index.html']);
+[$movedStatus] = $call($uApi, '/api/pages/thanks/publish', ['revision' => 0]);
+$moved = $uSend('to-thanks');
+check($moved === 'https://example.com/done/', "the page moved to another address: the answer goes to the new one ({$metaStatus} {$movedStatus} {$moved})");
+check($uForms->publishProblem('to-evil', 0) === null, 'a page after sending that is not one is no reason to refuse publishing (the fixed page is used)');
+
+// Ranges: a date's first and last day, a number's least and most and its step (decimals, below zero).
+$vSource = "<Form name=\"apply\">\n"
+    . "  <Field type=\"date\" name=\"day\" label=\"希望日\" min=\"2026-12-01\" max=\"2027-01-31\" />\n"
+    . "  <Field type=\"number\" name=\"temp\" label=\"気温\" min=\"-20\" max=\"40.5\" step=\"0.1\" />\n"
+    . "  <Field type=\"number\" name=\"people\" label=\"人数\" required=\"true\" min=\"1\" max=\"10\" />\n"
+    . "  <Field type=\"number\" name=\"weight\" label=\"重さ\" step=\"0.25\" />\n"
+    . "  <Field type=\"number\" name=\"count\" label=\"個数\" />\n"
+    . "  <Field type=\"checkboxes\" name=\"days\" label=\"参加する日\" required=\"true\" options=\"1 日目|2 日目\" />\n"
+    . "  <Submit>送る</Submit>\n</Form>\n";
+$uPage('ranges', $vSource, 'ranges.html', false);
+check($uForms->publishProblem('ranges', 0) === null, 'a form with ranges, a step, and a group of check boxes required is published: ' . json_encode($uForms->publishProblem('ranges', 0), JSON_UNESCAPED_UNICODE));
+$call($uApi, '/api/pages/ranges/publish', ['revision' => 0]);
+$html = (string) file_get_contents($uDir . '/ranges.html');
+check(str_contains($html, '<input class="wge-field-input" type="date" id="wge-apply_day" name="day" min="2026-12-01" max="2027-01-31">')
+    && str_contains($html, '<input class="wge-field-input" type="number" id="wge-apply_temp" name="temp" min="-20" max="40.5" step="0.1">')
+    && str_contains($html, '<input class="wge-field-input" type="number" id="wge-apply_people" name="people" min="1" max="10" required="">')
+    && str_contains($html, '<input class="wge-field-input" type="number" id="wge-apply_weight" name="weight" step="0.25">')
+    && str_contains($html, 'inputmode="numeric" pattern="[0-9]*" id="wge-apply_count"')
+    && str_contains($html, '<legend class="wge-field-label">参加する日 <span class="wge-field-required">必須</span></legend>') && !str_contains($html, 'name="days" value="1 日目" required'),
+    'published: a date with its range, numbers with theirs (a number box), digits as before without; a group required says so (its boxes are not each required)');
+$vSend = static fn (string $body): string => basename($uForms->receive('ranges', 'apply', $body, ['content-type' => 'application/x-www-form-urlencoded', 'origin' => 'https://example.com']), '.html');
+$vOk = 'people=3&days=' . rawurlencode('1 日目');
+$taken = [];
+foreach ([
+    'the first day' => '&day=2026-12-01',
+    'the last day' => '&day=2027-01-31',
+    'below zero, a decimal' => '&temp=-12.5',
+    'the least' => '&temp=-20',
+    'the most' => '&temp=40.5',
+    'a decimal of the step\'s' => '&temp=0.1',
+    'a trailing zero' => '&temp=1.50',
+    'a point first' => '&temp=.5',
+    'a step from zero (no least)' => '&weight=-0.75',
+    'many steps' => '&weight=1000000',
+    'an exponent, as a browser lets one type' => '&weight=1e2',
+    'digits as before' => '&count=0042',
+    'both boxes' => '&days=' . rawurlencode('2 日目'),
+] as $what => $more) {
+    $taken[$what] = $vSend($vOk . $more);
+}
+check(array_unique(array_values($taken)) === ['sent'], 'taken: ' . json_encode($taken, JSON_UNESCAPED_UNICODE));
+$refused = [];
+foreach ([
+    'a day before the first' => $vOk . '&day=2026-11-30',
+    'a day after the last' => $vOk . '&day=2027-02-01',
+    'below the least' => $vOk . '&temp=-20.1',
+    'above the most' => $vOk . '&temp=40.6',
+    'more decimals than the step' => $vOk . '&temp=1.25',
+    'off the step' => $vOk . '&weight=0.3',
+    'a decimal where the step is 1 (least and most only)' => 'people=2.5&days=' . rawurlencode('1 日目'),
+    'above the most where the step is 1' => 'people=11&days=' . rawurlencode('1 日目'),
+    'a number of another shape' => $vOk . '&temp=1.2.3',
+    'a plus sign' => $vOk . '&temp=%2B1',
+    'a comma' => $vOk . '&temp=1%2C5',
+    'a point last' => $vOk . '&temp=1.',
+    'a point alone' => $vOk . '&temp=.',
+    'a minus alone' => $vOk . '&temp=-',
+    'wide digits' => $vOk . '&temp=' . rawurlencode('１'),
+    'spaces inside' => $vOk . '&temp=1%20000',
+    'Infinity' => $vOk . '&weight=Infinity',
+    'NaN' => $vOk . '&weight=NaN',
+    'hex' => $vOk . '&weight=0x10',
+    'an exponent past the range' => $vOk . '&temp=1e3',
+    'a tiny exponent off the step' => $vOk . '&weight=1e-300',
+    'a huge exponent' => $vOk . '&weight=1e300',
+    'too long' => $vOk . '&weight=' . str_repeat('1', 16),
+    'a negative where the field takes digits' => $vOk . '&count=-1',
+    'a decimal where the field takes digits' => $vOk . '&count=1.5',
+    'required, left' => 'days=' . rawurlencode('1 日目'),
+    'a group required, none checked' => 'people=3',
+    'a group required, an empty value' => 'people=3&days=',
+] as $what => $body) {
+    $refused[$what] = $vSend($body);
+}
+check(array_unique(array_values($refused)) === ['error-invalid'], 'refused as invalid: ' . json_encode($refused, JSON_UNESCAPED_UNICODE));
+// Publishing refuses a range written wrong: the shape for its kind, the least above the most, a step not above zero.
+$vProblem = static function (string $id, string $field) use ($uPage, $uForms): ?array {
+    $uPage($id, "<Form name=\"apply\">\n{$field}  <Submit>送る</Submit>\n</Form>\n", "{$id}.html", false);
+    return $uForms->publishProblem($id, 0);
+};
+$bad = [];
+foreach ([
+    'a date of another shape' => "  <Field type=\"date\" name=\"d\" label=\"D\" min=\"2026/12/01\" />\n",
+    'a day there is not' => "  <Field type=\"date\" name=\"d\" label=\"D\" max=\"2026-02-30\" />\n",
+    'the first after the last' => "  <Field type=\"date\" name=\"d\" label=\"D\" min=\"2027-01-01\" max=\"2026-12-31\" />\n",
+    'a date with a step' => "  <Field type=\"date\" name=\"d\" label=\"D\" step=\"7\" />\n",
+    'a number not one' => "  <Field type=\"number\" name=\"n\" label=\"N\" min=\"ten\" />\n",
+    'an exponent' => "  <Field type=\"number\" name=\"n\" label=\"N\" max=\"1e3\" />\n",
+    'too many digits' => "  <Field type=\"number\" name=\"n\" label=\"N\" max=\"12345678901\" />\n",
+    'too many decimals' => "  <Field type=\"number\" name=\"n\" label=\"N\" step=\"0.0000001\" />\n",
+    'the least above the most' => "  <Field type=\"number\" name=\"n\" label=\"N\" min=\"5\" max=\"-5\" />\n",
+    'a step of zero' => "  <Field type=\"number\" name=\"n\" label=\"N\" step=\"0\" />\n",
+    'a step below zero' => "  <Field type=\"number\" name=\"n\" label=\"N\" step=\"-1\" />\n",
+    'a range on a one-line field' => "  <Field type=\"text\" name=\"t\" label=\"T\" min=\"1\" />\n",
+] as $what => $field) {
+    $p = $vProblem('bad-' . substr(md5($what), 0, 8), $field);
+    $bad[$what] = ($p['problem'] ?? 'none') . (isset($p['field']) && str_contains($p['message'] ?? '', '「' . $p['field'] . '」') ? '' : ' (no field)');
+}
+check(array_unique(array_values($bad)) === ['bad-range'], 'a range written wrong: not published (bad-range, with the field): ' . json_encode($bad, JSON_UNESCAPED_UNICODE));
+$uDb = $uForms = $uApi = null;
+
 
 removeTree($tmp);
 if (is_file($audit)) {

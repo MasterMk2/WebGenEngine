@@ -16,7 +16,7 @@ import { scheduleInEditor } from './operations-ui.mjs';
 import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
 import { choiceFor, linkChoices, OTHER } from './link-core.mjs';
 import { defaultGroup, groupAfter, groupChoices, typeChoices } from './data-core.mjs';
-import { choicesFromText, fieldAttrShown, fieldKey, followedName, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords, freeName, isFormClosed, nameKeys, nameProblemWords, namesTaken, namesToMend, problemPath, readName, textFromChoices, withOwnNames } from './forms-core.mjs';
+import { choicesFromText, fieldAttrShown, fieldAttrWords, fieldKey, followedName, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords, freeName, isFormClosed, nameKeys, nameProblemWords, namesTaken, namesToMend, problemPath, readName, textFromChoices, thanksChoices, withOwnNames } from './forms-core.mjs';
 import { imageSizeProps, imageSizeWords } from './media-core.mjs';
 import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeEmptyItem, splitItem, withoutMarker } from './lists-core.mjs';
 import { joinParagraphNext, joinParagraphPrevious } from './paragraphs-core.mjs';
@@ -607,12 +607,17 @@ const siteList = () => fetch('../api/pages', { cache: 'no-store' }).then((r) => 
 // The site's pages to choose a link's address from (site.md §6.2): read when the editor opens and
 // again when the link box opens. Null until read, and for a blog alone: the address is typed then.
 let linkChoicesNow = null;
+// The list as read with them: the pages a form may show after sending (forms.md §5.1). Null as above.
+let siteListNow = null;
 async function loadLinkChoices() {
   if (!siteMode || !serverMode) return;
-  const choices = linkChoices(await siteList(), siteLangs);
+  const res = await siteList();
+  const choices = linkChoices(res, siteLangs);
   if (choices === null) return;
-  const changed = JSON.stringify(choices) !== JSON.stringify(linkChoicesNow);
+  const changed = JSON.stringify(choices) !== JSON.stringify(linkChoicesNow)
+    || JSON.stringify(thanksChoices(res, siteLangs)) !== JSON.stringify(thanksChoices(siteListNow, siteLangs));
   linkChoicesNow = choices;
+  siteListNow = res;
   // The panel shows them at once, unless one is working in it (rebuilding it would take the field away).
   if (changed && !$('props').contains(document.activeElement)) {
     propsKey = null;
@@ -3148,13 +3153,16 @@ function renderProps() {
     // A list's plugin display (display-templates.md §3): chosen among the plugins' when the server has
     // them (§8, PR 4); until then not offered as a name to type. A source that has one keeps it.
     if (node.type === 'Collection' && attr.name === 'display') continue;
-    const words = ATTRS_OF[node.type]?.[attr.name] ?? ATTRS[attr.name] ?? attr.name;
+    const words = (node.type === 'Field' ? fieldAttrWords(node.props.type, attr.name) : null) ?? ATTRS_OF[node.type]?.[attr.name] ?? ATTRS[attr.name] ?? attr.name;
     // A field named here takes a name from its new words or kind in the same edit (one undo for both).
     const follows = node.type === 'Field' && ['type', 'label', 'autocomplete'].includes(attr.name);
     const set = (value) => apply((doc) => {
       sf.edit.setProp(doc, path, attr.name, value);
-      // A group of check boxes is never required (forms.md §2.2): made one, it is no longer (its panel has no 「必須」 to undo it).
-      if (node.type === 'Field' && attr.name === 'type' && value === 'checkboxes') sf.edit.setProp(doc, path, 'required', null);
+      // A range is a date's or a number's own (forms.md §2.3): the field made another kind leaves it
+      // in the same edit (a day is no number; the other kinds' panels have no range to take off).
+      if (node.type === 'Field' && attr.name === 'type' && value !== node.props.type) {
+        for (const name of ['min', 'max', 'step']) if (Object.hasOwn(node.props, name)) sf.edit.setProp(doc, path, name, null);
+      }
       if (follows) followName(doc, path);
     }, path, { name: attr.name, words });
     // A picture: chosen from those uploaded; its address typed under 「アドレスを入力」 (media.md §4.5).
@@ -3168,6 +3176,29 @@ function renderProps() {
     if (attr.name === 'href' && attr.type === 'url' && linkChoicesNow) {
       const picker = linkPicker({ id: `f-${attr.name}`, value: node.props[attr.name], choices: linkChoicesNow, optional: !attr.required, onChange: (v) => set(v === '' && !attr.required ? null : v) });
       panel.append(field(words, attr.name, picker.el, picker.labelled));
+      continue;
+    }
+    // The page a form shows after sending (forms.md §5.1): chosen among the site's pages. Without the
+    // list (a blog alone) it is not offered; a source that has one keeps it.
+    if (node.type === 'Form' && attr.name === 'thanks') {
+      const choices = thanksChoices(siteListNow, siteLangs, node.props.thanks ?? null);
+      if (!choices) continue;
+      const select = document.createElement('select');
+      for (const c of choices) select.add(new Option(sourceShown() && c.value !== '' && !c.missing ? `${c.label} (${c.value})` : c.label, c.value));
+      select.value = node.props.thanks ?? '';
+      select.addEventListener('change', () => set(select.value === '' ? null : select.value));
+      panel.append(field(words, attr.name, select));
+      const note = document.createElement('p');
+      note.className = 'note';
+      note.textContent = '送信を受け付けたあとに表示するページです。公開していないページや削除したページを選んだときは、決まったページ（「送信しました」）を表示します。';
+      panel.append(note);
+      continue;
+    }
+    // A date's first and last day: picked on a calendar (forms.md §2.3).
+    if (node.type === 'Field' && node.props.type === 'date' && (attr.name === 'min' || attr.name === 'max')) {
+      const input = Object.assign(document.createElement('input'), { type: 'date', value: node.props[attr.name] ?? '' });
+      input.addEventListener('change', () => set(input.value === '' ? null : input.value));
+      panel.append(field(words, attr.name, input));
       continue;
     }
     // A list's type and the field it is grouped by: chosen from the site's types (data.md §5).
@@ -3220,8 +3251,14 @@ function renderProps() {
   if (node.type === 'Form' || node.type === 'Field') {
     const note = document.createElement('p');
     note.className = 'note';
+    // What a kind's own settings do (forms.md §2.3).
+    const kindNote = node.type === 'Field' ? {
+      checkboxes: '複数選択を必須にすると、1 つも選ばずに送信したときは受け付けず、入力し直すよう表示します。',
+      date: '選べる最初の日・最後の日を入力すると、その外の日は送信できません。',
+      number: '最小値・最大値・刻みのどれかを入力すると、上下の矢印で増減できる数値の欄になり、範囲の外や刻みに合わない数値は送信できません。',
+    }[node.props.type] ?? '' : '';
     note.textContent = node.type === 'Field'
-      ? '見出しは入力欄の上（チェックボックスは横）に表示されます。必須にすると「必須」の印が付き、空のままでは送信できません。自動入力の種類を選ぶと、ブラウザが名前やメールアドレスを自動で入力できます。'
+      ? `見出しは入力欄の上（チェックボックスは横）に表示されます。必須にすると「必須」の印が付き、空のままでは送信できません。自動入力の種類を選ぶと、ブラウザが名前やメールアドレスを自動で入力できます。${kindNote}`
       : formsOn
         ? '送信された内容は、一覧画面の「お問い合わせ」に届きます。メールで知らせるには、管理者が「お問い合わせ」画面の「メール通知」で設定します。欄は ＋ で追加し、欄を選ぶと種類や必須を変更できます。プレビューでは送信できません。'
         : 'このサーバーの構成では、フォームの送信先がありません。公開すると「このフォームは、いまは送れません」と表示され、送信ボタンは押せません。送信先は、WebGenEngine 単独で動かし、サーバー管理者が公開サイトのアドレスを設定すると使えるようになります。';

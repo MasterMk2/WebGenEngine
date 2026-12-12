@@ -43,6 +43,30 @@ const REPLACEMENT = String.fromCharCode(0xfffd);
 // Forms::strip: white space and wide spaces at either end.
 const STRIP = new RegExp(`^[ \\t\\n\\r${WIDE_SPACE}]+|[ \\t\\n\\r${WIDE_SPACE}]+$`, 'g');
 
+// A field's min, max and step as publishing refuses them (Forms::rangeWritten, forms.md §2.3): a date's
+// two days (a day there is, the first not after the last, no step); a number's least and most, the
+// least not above the most, and a step above zero; on no other kind.
+function badRange(p) {
+  const written = ['min', 'max', 'step'].filter((a) => p[a] !== undefined);
+  if (written.length === 0) return false;
+  const both = p.min !== undefined && p.max !== undefined;
+  if (p.type === 'date') {
+    const day = (s) => {
+      const m = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(s);
+      if (!m || Number(m[1]) < 1) return false;
+      const d = new Date(0);
+      d.setUTCFullYear(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+    };
+    return p.step !== undefined || !written.every((a) => day(p[a])) || (both && p.min > p.max);
+  }
+  if (p.type === 'number') {
+    const number = /^-?[0-9]{1,10}(?:\.[0-9]{1,6})?$/;
+    return !written.every((a) => number.test(p[a])) || (p.step !== undefined && (p.step.startsWith('-') || !/[1-9]/.test(p.step))) || (both && Number(p.min) > Number(p.max));
+  }
+  return true;
+}
+
 // What publishing refuses (Forms::publishProblem), counted again from the parsed source.
 function publishProblems(source) {
   const doc = fmt.parse(source);
@@ -61,8 +85,14 @@ function publishProblems(source) {
     if (names.has(f.props.name)) out.push('field-name-twice');
     names.add(f.props.name);
     if (f.props.label.replace(STRIP, '') === '') out.push('no-label');
-    if (f.props.type === 'select' && (f.props.options ?? '') === '') out.push('no-choices');
-    most += f.props.type === 'select' ? Math.max(...f.props.options.split('|').map((c) => [...c].length)) : f.props.type === 'checkbox' ? 2 : schema.forms.maxLength[f.props.type];
+    const type = f.props.type;
+    const choosing = ['select', 'radio', 'checkboxes'].includes(type);
+    if (choosing && (f.props.options ?? '') === '') out.push('no-choices');
+    const lengths = choosing ? f.props.options.split('|').map((c) => [...c].length) : [];
+    most += type === 'select' || type === 'radio' ? Math.max(...lengths)
+      : type === 'checkboxes' ? lengths.reduce((a, b) => a + b, 0) + lengths.length - 1
+        : type === 'checkbox' ? 2 : schema.forms.maxLength[type];
+    if (badRange(f.props)) out.push('bad-range');
   }
   if (most > 10000) out.push('too-long');
   return out;
@@ -120,34 +150,41 @@ test('every core tag: kinds, choices, headings and what is reported', () => {
   const shape = f.fields.map((x) => `${x.name}:${x.type}:${x.label}${x.required ? '*' : ''}`);
   assert.deepEqual(shape, [
     'your-name:text:お名前*', 'your-email:email:メールアドレス*', 'your-tel:tel:電話番号', 'your-site:text:ウェブサイト',
-    'your-count:text:人数', 'your-score:text:満足度', 'your-date:text:希望日', 'your-topic:select:ご用件*',
-    'your-department:select:担当部署', 'your-products:select:関心のある製品', 'your-gender:select:性別（任意）*',
-    'your-areas-1:checkbox:デザイン', 'your-areas-2:checkbox:開発', 'your-areas-3:checkbox:運用', 'your-news:checkbox:お知らせを受け取る',
+    'your-count:number:人数', 'your-score:number:満足度', 'your-date:date:希望日', 'your-topic:select:ご用件*',
+    'your-department:select:担当部署', 'your-products:select:関心のある製品', 'your-gender:radio:性別（任意）*',
+    'your-areas:checkboxes:ご興味のある分野*', 'your-news:checkbox:お知らせを受け取る',
     'your-contact:select:連絡方法', 'your-subject:text:件名*', 'your-message:textarea:メッセージ本文*', 'your-consent:checkbox:利用規約に同意します*',
   ]);
   const doc = fmt.parse(f.source);
   const field = (name) => doc.children[0].children.find((c) => c.type === 'Field' && c.props.name === name);
-  // The placeholder is the hint when there is a heading; a date gets its example.
+  // The placeholder is the hint when there is a heading; a date is a date field, with no example (D26).
   assert.equal(field('your-name').props.hint, '山田 太郎');
   assert.equal(field('your-name').props.autocomplete, 'name');
-  assert.equal(field('your-date').props.hint, '例：2026-12-11');
+  assert.equal(field('your-date').props.hint, undefined);
+  // A number's and a range's least and most are carried (forms.md §2.3); radio buttons and a group
+  // of check boxes have their choices, the group required as checkbox* was.
+  assert.deepEqual([field('your-count').props.min, field('your-count').props.max, field('your-count').props.step], ['1', '10', undefined]);
+  assert.deepEqual([field('your-score').props.min, field('your-score').props.max], ['1', '5']);
+  assert.equal(field('your-gender').props.options, '回答しない|女性|男性');
+  assert.equal(field('your-areas').props.options, 'デザイン|開発|運用');
+  assert.equal(field('your-areas').props.required, 'true');
   // Only the words before "|" are shown: the addresses after them are nowhere in the source.
   assert.equal(field('your-department').props.options, '営業|採用');
   assert.ok(!f.source.includes('sales@') && !f.source.includes('jobs@'));
   // first_as_label leaves the first value out; include_blank is the select's own "選んでください".
   assert.equal(field('your-products').props.options, '製品 A|製品 B');
   assert.equal(field('your-topic').props.options, '見積もり|取材|その他');
-  // The words before the check boxes, and the link before the consent, are kept as Text.
+  // The link before the consent is kept as Text; the words before the check boxes are their group's heading.
   const texts = doc.children[0].children.filter((c) => c.type === 'Text');
-  assert.equal(texts.length, 3);
+  assert.equal(texts.length, 2);
   assert.deepEqual(texts[0].children.map((c) => c.type), ['text', 'Link', 'text']);
   assert.equal(texts[0].children[1].props.href, 'https://example.com/privacy/');
-  assert.equal(texts[1].children[0].value, 'ご興味のある分野');
-  assert.equal(texts[2].children[0].props.href, 'https://example.com/terms/');
+  assert.equal(texts[1].children[0].props.href, 'https://example.com/terms/');
   assert.equal(doc.children[0].children.at(-1).children[0].value, '送信する');
   const said = (code, name) => f.report.some((x) => x.code === code && x.name === name);
-  for (const name of ['your-site', 'your-count', 'your-score', 'your-date', 'your-products', 'your-gender', 'your-areas', 'your-contact']) assert.ok(said('cf7-kind', name), name);
-  assert.ok(said('cf7-option', 'your-areas'), 'checkbox* lost "at least one"');
+  for (const name of ['your-site', 'your-score', 'your-products', 'your-contact']) assert.ok(said('cf7-kind', name), name);
+  // A number, a date, radio buttons and a group of check boxes are their own kinds now (D26), nothing lost.
+  for (const name of ['your-count', 'your-date', 'your-gender', 'your-areas']) assert.ok(!said('cf7-kind', name) && !said('cf7-option', name), name);
   assert.ok(said('cf7-option', 'your-subject'), 'maxlength:300');
   assert.ok(f.report.some((x) => x.code === 'cf7-file' && x.strong && x.label === '添付ファイル'));
   assert.ok(f.report.some((x) => x.code === 'cf7-spam' && x.name === 'your-quiz' && x.label === 'クイズ'));
@@ -335,7 +372,10 @@ test('the rule\'s subject: tags out, empty quotes out, the form\'s words when no
 
 test('the rule: the fields its body named, all of them left out; ids of their own', () => {
   const mail = (body) => ({ mail: { recipient: '', subject: 'S', body } });
-  assert.deepEqual(one('[text a] [checkbox b "x" "y"] [text c] [submit]', mail('[a] [_raw_b]')).rule.rule.do[0].fields, ['a', 'b-1', 'b-2']);
+  // A group of check boxes is one field (D26); split into a check box each (a choice of over 100
+  // characters), all of them are named.
+  assert.deepEqual(one('[text a] [checkbox b "x" "y"] [text c] [submit]', mail('[a] [_raw_b]')).rule.rule.do[0].fields, ['a', 'b']);
+  assert.deepEqual(one(`[text a] [checkbox b "x" "${'y'.repeat(101)}"] [text c] [submit]`, mail('[a] [_raw_b]')).rule.rule.do[0].fields, ['a', 'b-1', 'b-2']);
   assert.equal(one('[text a] [text c] [submit]', mail('[a]\n[c]')).rule.rule.do[0].fields, undefined, 'all: left out');
   assert.deepEqual(one('[text a] [submit]', mail('nothing')).rule.rule.do[0].fields, []);
   assert.equal(one('[text a] [submit]', { mail: { active: false, subject: 'S' } }).rule, null, 'mail off');
@@ -384,20 +424,32 @@ test('words: a paragraph each, links kept only where the source takes them, 2,00
 
 // ------------------------------------------------------------ the limits
 
-test('publishing\'s limits: 30 fields, check boxes made a select, choices, the total, no submit', () => {
+test('publishing\'s limits: 30 fields, check boxes made one line, choices, the total, no submit', () => {
   const thirty = Array.from({ length: 32 }, (_, i) => `[text f${i}]`).join('\n');
   const f = one(`${thirty} [submit]`);
   assert.equal(f.fields.length, 30);
   assert.ok(has(f, 'cf7-publish', 'f30、f31'));
-  // 28 fields and a check box of 5 choices: it becomes a select (from the last such).
-  const g = one(`${Array.from({ length: 28 }, (_, i) => `[text f${i}]`).join(' ')} [checkbox x "a" "b" "c" "d" "e"] [checkbox y "p" "q"] [submit]`);
-  // 28 + 5 + 2 = 35: y becomes a select (34), then x (30).
-  assert.deepEqual(g.fields.slice(28).map((x) => `${x.name}:${x.type}`), ['x:select', 'y:select']);
+  const texts = (n) => Array.from({ length: n }, (_, i) => `[text f${i}]`).join(' ');
+  // 28 fields and two groups of check boxes: a field each (D26), 30 in all.
+  const g0 = one(`${texts(28)} [checkbox x "a" "b" "c" "d" "e"] [checkbox y "p" "q"] [submit]`);
+  assert.deepEqual(g0.fields.slice(28).map((x) => `${x.name}:${x.type}`), ['x:checkboxes', 'y:checkboxes']);
+  assert.ok(!has(g0, 'cf7-kind'));
+  // A choice of over 100 characters (no group nor select takes it): a check box each (§2.2), and
+  // past 30 fields one line, from the last such.
+  const L = 'l'.repeat(101);
+  const g = one(`${texts(28)} [checkbox x "a" "b" "c" "d" "${L}"] [checkbox y "p" "${L}"] [submit]`);
+  // 28 + 5 + 2 = 35: y becomes one line (34), then x (30).
+  assert.deepEqual(g.fields.slice(28).map((x) => `${x.name}:${x.type}`), ['x:text', 'y:text']);
   assert.equal(g.fields.length, 30);
-  const k = one(`${Array.from({ length: 26 }, (_, i) => `[text f${i}]`).join(' ')} [checkbox x "a" "b" "c"] [checkbox y "p" "q"] [submit]`);
-  // 26 + 3 + 2 = 31: only y becomes a select.
-  assert.deepEqual(k.fields.slice(26).map((x) => `${x.name}:${x.type}`), ['x-1:checkbox', 'x-2:checkbox', 'x-3:checkbox', 'y:select']);
-  assert.ok(g.report.some((x) => x.code === 'cf7-kind' && x.text.includes('30 個を超える')));
+  const k = one(`${texts(26)} [checkbox x "a" "b" "${L}"] [checkbox y "p" "${L}"] [submit]`);
+  // 26 + 3 + 2 = 31: only y becomes one line.
+  assert.deepEqual(k.fields.slice(26).map((x) => `${x.name}:${x.type}`), ['x-1:checkbox', 'x-2:checkbox', 'x-3:checkbox', 'y:text']);
+  assert.ok(g.report.some((x) => x.code === 'cf7-kind' && x.text.includes('30 個を超えるため、1 行')));
+  assert.ok(!g.report.some((x) => x.text.includes('分けました')), 'no longer split: not said so');
+  assert.ok(k.report.some((x) => x.name === 'x' && x.text.includes('分けました')));
+  // 31 choices: a check box each, 31 fields, then one line.
+  const many31 = Array.from({ length: 31 }, (_, i) => `"c${i}"`).join(' ');
+  assert.deepEqual(one(`[checkbox c ${many31}]`).fields.map((x) => x.type), ['text']);
   const many = Array.from({ length: 31 }, (_, i) => `"c${i}"`).join(' ');
   assert.equal(one(`[select s ${many}]`).fields[0].type, 'text');
   assert.ok(has(one(`[select s ${many}]`), 'cf7-kind', '30 個を超える'));
@@ -407,6 +459,61 @@ test('publishing\'s limits: 30 fields, check boxes made a select, choices, the t
   assert.ok(has(one('[textarea a] [textarea b] [textarea c] [submit]'), 'cf7-publish', '10,000'));
   assert.ok(has(one('<p>words only</p>'), 'cf7-publish', '欄が無い'));
   assert.ok(has(one('[checkbox c]'), 'cf7-dropped', '選択肢の無い'));
+});
+
+// D26 (forms.md §2.3, wp-plugin-data.md §2.2): radio buttons, a group of check boxes, a date and a
+// number are made their own kinds, and a range carried when the field writes it the same.
+test('radio buttons, a group of check boxes, a date and a number: their kinds, and their ranges', () => {
+  const f = one([
+    'R\n[radio r "a" "b"]', 'C\n[checkbox* c "x" "y"]', 'D\n[checkbox d exclusive "p" "q"]',
+    'E\n[date e min:2026-01-01 max:2026-12-31 autocomplete:name]', 'N\n[number n min:-1.5 max:.5 step:0.25 maxlength:500]', 'S\n[range s min:0 max:100 step:5]', '[submit]',
+  ].join('\n\n'));
+  sound({ ok: true, forms: [f] });
+  const props = Object.fromEntries(fmt.parse(f.source).children[0].children.filter((c) => c.type === 'Field').map((c) => [c.props.name, c.props]));
+  assert.deepEqual(props.r, { type: 'radio', name: 'r', label: 'R', required: 'true', options: 'a|b' }, 'a radio button is always required in Contact Form 7');
+  assert.deepEqual(props.c, { type: 'checkboxes', name: 'c', label: 'C', required: 'true', options: 'x|y' }, 'checkbox*: one at least, as the server checks it');
+  assert.deepEqual(props.d, { type: 'select', name: 'd', label: 'D', options: 'p|q' }, 'exclusive: a select as before (it can be chosen back to none)');
+  assert.deepEqual(props.e, { type: 'date', name: 'e', label: 'E', min: '2026-01-01', max: '2026-12-31' }, 'no autocomplete on a date');
+  assert.deepEqual(props.n, { type: 'number', name: 'n', label: 'N', min: '-1.5', max: '0.5', step: '0.25' }, '".5" written "0.5"');
+  assert.deepEqual(props.s, { type: 'number', name: 's', label: 'S', min: '0', max: '100', step: '5' });
+  // Said: the range is a number box (the slider is not), the exclusive check boxes a select; no maxlength on a number.
+  assert.deepEqual(f.report.filter((x) => x.code !== 'cf7-mail' && x.code !== 'cf7-messages').map((x) => `${x.name}:${x.code}`), ['d:cf7-kind', 's:cf7-kind']);
+  assert.ok(has(f, 'cf7-kind', 'スライダー'));
+
+  // What the field cannot write is not carried, and said; the first option of the form Contact
+  // Form 7 reads is the one (the name in any case); one of another form it does not read either.
+  const range = (tag) => {
+    const g = one(`[${tag}]`);
+    sound({ ok: true, forms: [g] });
+    const p = fmt.parse(g.source).children[0].children.find((c) => c.type === 'Field').props;
+    return [p.type, p.min ?? null, p.max ?? null, p.step ?? null, g.report.filter((x) => x.code === 'cf7-option').map((x) => x.text)];
+  };
+  const lost = (what) => `${what}は、数値の欄で使える形（整数 10 桁・小数 6 桁まで。刻みは 0 より大きい数）ではないため移せません。`;
+  assert.deepEqual(range('number a min:12345678901 max:1.1234567'), ['number', null, null, null, [lost('最小値（min）・最大値（max）')]]);
+  assert.deepEqual(range('number a min:1234567890.123456 step:0'), ['number', '1234567890.123456', null, null, [lost('刻み（step）')]]);
+  assert.deepEqual(range('number a step:0.000'), ['number', null, null, null, [lost('刻み（step）')]]);
+  assert.deepEqual(range('number a step:-1 min:abc'), ['number', null, null, null, []], 'not of the form Contact Form 7 reads: not read there either');
+  assert.deepEqual(range('number a MIN:-3 min:abc min:4 Max:-.25'), ['number', '-3', '-0.25', null, []]);
+  assert.deepEqual(range('number a min:5 max:1 step:2'), ['number', null, null, '2', ['最小値と最大値の順が逆のため、範囲は移しません。']]);
+  assert.deepEqual(range('number a min:2 max:2'), ['number', '2', '2', null, []]);
+  assert.deepEqual(range('number a'), ['number', null, null, null, []], 'none: the field of digits');
+  const dateLost = (what) => `${what}は、日付（2026-12-31 の形）で書かれていないため移せません。「today」のような、日によって変わる指定は使えません。`;
+  assert.deepEqual(range('date a min:today max:today+30_days'), ['date', null, null, null, [dateLost('選べる最初の日（min）・選べる最後の日（max）')]]);
+  assert.deepEqual(range('date a min:2026-02-30 max:2028-02-29'), ['date', null, '2028-02-29', null, [dateLost('選べる最初の日（min）')]]);
+  assert.deepEqual(range('date a min:0000-01-01 max:2026-1-1'), ['date', null, null, null, [dateLost('選べる最初の日（min）・選べる最後の日（max）')]]);
+  assert.deepEqual(range('date a step:7'), ['date', null, null, null, ['日付の刻み（step）は移せません。']]);
+  assert.deepEqual(range('date a step:1 min:2026-12-31 max:2026-01-01'), ['date', null, null, null, ['選べる最初の日と最後の日の順が逆のため、範囲は移しません。']]);
+
+  // Radio buttons of too many or too long choices are one line, as a select is.
+  const many = Array.from({ length: 31 }, (_, i) => `"c${i}"`).join(' ');
+  assert.equal(one(`[radio r ${many}]`).fields[0].type, 'text');
+  assert.equal(one(`[checkbox c ${Array.from({ length: 30 }, (_, i) => `"c${i}"`).join(' ')}]`).fields[0].type, 'checkboxes', '30 choices: a group');
+  // A group's choices all count toward the total (one to a line), as publishing counts them.
+  const wide = Array.from({ length: 30 }, (_, i) => `"${String(i).padStart(2, '0')}${'w'.repeat(98)}"`).join(' ');
+  const t = one(`[checkbox c ${wide}] [checkbox d ${wide}] [checkbox e ${wide}] [checkbox g ${wide}] [submit]`);
+  assert.deepEqual(t.fields.map((x) => x.type), ['checkboxes', 'checkboxes', 'checkboxes', 'checkboxes']);
+  assert.ok(has(t, 'cf7-publish', '10,000'), '4 x (3,000 + 29) is over 10,000');
+  assert.ok(!has(one(`[checkbox c ${wide}] [checkbox d ${wide}] [checkbox e ${wide}] [submit]`), 'cf7-publish'), '3 x 3,029 is not');
 });
 
 test('the size limits: forms, a form\'s characters and tags', () => {

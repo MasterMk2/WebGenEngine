@@ -43,6 +43,10 @@ const VERIFICATION = /^[A-Za-z0-9_-]{43}$/;
 const MEASUREMENT_ID = /^G-[A-Z0-9]{4,20}$/;
 // (Six folders up at most: a category's page after its first is five down, blog/category/<name>/page/<n>/; rendering.md §7.9, plugins.md §8.6.)
 const ANALYTICS_SRC = /^(?:(?:\.\.\/){0,6}|\/(?:(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/){0,8})_wge\/analytics\.js\?v=[0-9a-f]{16}$/;
+// The shapes of a form field's range written (forms.md §2.3): a day, a number, a step (Renderer.php's FORM_*).
+const FORM_DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+const FORM_NUMBER = /^-?[0-9]{1,10}(?:\.[0-9]{1,6})?$/;
+const FORM_STEP = /^[0-9]{1,10}(?:\.[0-9]{1,6})?$/;
 // Google Tag Manager (a web container): its ID, and the site's file that sets its queue up first
 // (rendering.md §5, tag-manager.md).
 const CONTAINER_ID = /^GTM-[A-Z0-9]{4,20}$/;
@@ -531,8 +535,9 @@ export function createRenderer(schema, theme, baseCss) {
     const has = (k) => Object.prototype.hasOwnProperty.call(p, k);
     const words = wordsFor(labels.lang ?? 'ja');
     const id = `wge-${labels.form?.name ?? ''}_${p.name}`;
-    // A group of check boxes is never required: no browser checks "one at least" without a script (forms.md §2.2).
-    const required = p.required === 'true' && p.type !== 'checkboxes';
+    // A group of check boxes required says so in its legend; its boxes are not each required (that
+    // would be all of them): the server checks "one at least" (forms.md §2.3).
+    const required = p.required === 'true';
     const check = p.type === 'checkbox';
     const group = p.type === 'radio' || p.type === 'checkboxes';
     const hint = has('hint') && p.hint !== '' ? `<p class="wge-field-hint" id="${id}_hint">${escapeText(p.hint)}</p>` : null;
@@ -544,14 +549,21 @@ export function createRenderer(schema, theme, baseCss) {
     const max = forms.maxLength[p.type];
     if (group) {
       const box = p.type === 'radio' ? 'radio' : 'checkbox';
-      const choices = (has('options') ? p.options.split('|') : []).map((c, i) => `<div class="wge-field-choice"><input class="wge-field-check" type="${box}" id="${id}_${i + 1}" name="${p.name}" value="${escapeAttr(c)}"${required ? ' required=""' : ''}><label for="${id}_${i + 1}">${escapeText(c)}</label></div>`);
+      const choices = (has('options') ? p.options.split('|') : []).map((c, i) => `<div class="wge-field-choice"><input class="wge-field-check" type="${box}" id="${id}_${i + 1}" name="${p.name}" value="${escapeAttr(c)}"${required && p.type === 'radio' ? ' required=""' : ''}><label for="${id}_${i + 1}">${escapeText(c)}</label></div>`);
       const lines = [label, ...(hint ? [hint] : []), ...choices];
       return `<fieldset${at} class="wge-field" id="${id}"${hint ? ` aria-describedby="${id}_hint"` : ''}>${lines.map((l) => `\n${indent}  ${l}`).join('')}\n${indent}</fieldset>`;
     }
+    // A range (forms.md §2.3), written only in the shape its kind takes (publishing refuses another).
+    const range = (attr, shape) => (has(attr) && shape.test(p[attr]) ? ` ${attr}="${p[attr]}"` : '');
+    const bounds = p.type === 'number' ? range('min', FORM_NUMBER) + range('max', FORM_NUMBER) + range('step', FORM_STEP) : '';
     let control;
     if (p.type === 'date') {
-      // max: a year of four digits, as the server takes (a browser lets one type six).
-      control = [`<input class="wge-field-input" type="date"${named} max="9999-12-31"${tail}>`];
+      // max: a year of four digits, as the server takes (a browser lets one type six), unless an earlier last day is written.
+      const last = range('max', FORM_DATE);
+      control = [`<input class="wge-field-input" type="date"${named}${range('min', FORM_DATE)}${last !== '' ? last : ' max="9999-12-31"'}${tail}>`];
+    } else if (p.type === 'number' && bounds !== '') {
+      // With a least, a most or a step: a number box the browser checks (range, step), as the server does.
+      control = [`<input class="wge-field-input" type="number"${named}${bounds}${tail}>`];
     } else if (p.type === 'number') {
       // Digits only, as the server takes: a text box the browser checks (pattern, maxlength) and phones type in digits.
       control = [`<input class="wge-field-input" type="text" inputmode="numeric" pattern="[0-9]*"${named} maxlength="${max}" title="${escapeAttr(words.digits)}"${tail}>`];

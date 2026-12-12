@@ -89,7 +89,7 @@ final class Forms
         'field-name-twice' => 'フォーム「%s」に、識別名が「%s」の欄が 2 つあります。どちらかの識別名を変えてください',
         'no-label' => 'フォーム「%s」の欄「%s」に見出しがありません',
         'no-choices' => 'フォーム「%s」の欄「%s」に選択肢がありません',
-        'checkboxes-required' => 'フォーム「%s」の欄「%s」はチェックボックス（複数選択）のため、必須にできません。必須の指定を解除してください',
+        'bad-range' => 'フォーム「%s」の欄「%s」の最小値・最大値・刻みが正しくありません（日付は 2026-12-31 の形、数値は半角の数字で、最小値は最大値以下に。刻みは 0 より大きい数値で、数値の欄だけに書けます）',
         'too-long' => 'フォーム「%s」の欄に入力できる文字の合計が多すぎます（' . self::MAX_TOTAL . ' 文字まで。複数行の欄は 2 つまでが目安です）',
     ];
 
@@ -262,9 +262,9 @@ final class Forms
                 if (in_array($f->props['type'], self::CHOOSING, true) && ($f->props['options'] ?? '') === '') {
                     return self::problem('no-choices', $name, $field);
                 }
-                // No browser checks "one at least" of a group of check boxes without a script (§2.2).
-                if ($f->props['type'] === 'checkboxes' && ($f->props['required'] ?? null) === 'true') {
-                    return self::problem('checkboxes-required', $name, $field);
+                // A date's first and last day, a number's least, most and step, written as the field takes them (§2.3).
+                if (!self::rangeWritten($f->props)) {
+                    return self::problem('bad-range', $name, $field);
                 }
             }
             // What the browser lets one type in all the fields stays within what is taken (MAX_TOTAL).
@@ -339,12 +339,13 @@ final class Forms
         if (count($input[$trap] ?? []) > 1) {
             return $this->resultUrl('error-invalid', $lang);
         }
-        // Filled in by a robot: people neither see it nor reach it. Answered as sent, kept nowhere.
+        $form = $this->publishedForm($pageId, $formName);
+        // Filled in by a robot: people neither see it nor reach it. Answered as sent (where a person
+        // would go after sending, so it cannot tell), kept nowhere.
         if (($input[$trap][0] ?? '') !== '') {
-            return $this->resultUrl('sent', $lang);
+            return $form === null ? $this->resultUrl('sent', $lang) : $this->sentUrl($form, $lang);
         }
         unset($input[$trap]);
-        $form = $this->publishedForm($pageId, $formName);
         if ($form === null) {
             return $this->resultUrl('error-changed', $lang);
         }
@@ -411,7 +412,31 @@ final class Forms
         } catch (\Throwable) {
             error_log('wge: a contact form notice could not be sent');
         }
-        return $this->resultUrl('sent', $lang);
+        return $this->sentUrl($form, $lang);
+    }
+
+    /**
+     * Where the answer goes once a message is taken (forms.md §5.1): the site's page the form names
+     * (its `thanks`, a page's id), while that page is published and written on the site; else the
+     * fixed page that says it was sent. The address is made from the site's address and the path
+     * WGE wrote the page at (the ledger of the site's files): never from what the request says, and
+     * never from the attribute itself, so no address elsewhere ("https://…", "//…", "javascript:")
+     * can be where a form sends people.
+     */
+    private function sentUrl(Node $form, string $lang): string
+    {
+        $id = $form->props['thanks'] ?? null;
+        if (!is_string($id) || preg_match('#^[a-z0-9][a-z0-9-]{0,63}$#D', $id) !== 1 || str_starts_with($id, Site::PART_PREFIX)) {
+            return $this->resultUrl('sent', $lang);
+        }
+        $path = $this->one('SELECT f.path FROM site_files f JOIN pages p ON p.id = f.page
+            WHERE f.page = ? AND p.published IS NOT NULL AND p.id NOT IN (SELECT id FROM deleted_pages) ORDER BY f.path LIMIT 1', [$id]);
+        // A path as WGE writes a page's: below the site's root, of letters, digits, "-", "_", "." and
+        // folders, an HTML file; no "..", no empty folder (a "//" would make the address another host's).
+        if (!is_string($path) || preg_match('#^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.html$#D', $path) !== 1 || preg_match('#(?:^|/)\.\.?(?:/|$)#', $path) === 1) {
+            return $this->resultUrl('sent', $lang);
+        }
+        return rtrim($this->siteUrl, '/') . '/' . Site::addressOf($path);
     }
 
     // Browsers say where a form was sent from (Origin; older ones Referer). When they do, it must be
@@ -463,13 +488,18 @@ final class Forms
      * A group of check boxes' value as kept, or null when the form must refuse it: each value sent one
      * of its choices (a page opened before its choices changed sends another), no more than it has. The
      * choices checked, in the order the field has them, one to a line (no choice has a line end); none,
-     * an empty value. Never required (forms.md §2.2).
+     * an empty value; required, one checked at least (forms.md §2.3).
      *
      * @param list<string> $sent
      */
     private static function checkedChoices(array $props, array $sent): ?string
     {
         $choices = explode('|', $props['options'] ?? '');
+        // Required: one checked at least (forms.md §2.3). No browser checks it; the page that says
+        // why has the way back to the form, with what was typed.
+        if (($props['required'] ?? null) === 'true' && array_filter($sent, static fn (string $v): bool => $v !== '') === []) {
+            return null;
+        }
         if (count($sent) > count($choices)) {
             return null;
         }
@@ -514,11 +544,18 @@ final class Forms
         }
         // A date as a browser's date field sends it (YYYY-MM-DD), a day there is; its year of four
         // digits, as the field's max says (forms.md §2.2).
+        // Within its first and last day, as the field's min and max say (§2.3; the same shape, compared as written).
         if ($type === 'date') {
-            return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $value, $m) === 1 && (int) $m[1] >= 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1]) ? $value : null;
+            return self::isDate($value) && $value >= ($props['min'] ?? '0001-01-01') && $value <= ($props['max'] ?? '9999-12-31') ? $value : null;
         }
-        // A number: the digits 0 to 9, as the field's pattern and maxlength let one type.
         if ($type === 'number') {
+            // With a least, a most or a step (§2.3): a number box, which the browser lets send a number
+            // as HTML writes one, within the range and on a step from the least (one when none is
+            // written). Not longer than the digits the field takes without them.
+            if (isset($props['min']) || isset($props['max']) || isset($props['step'])) {
+                return strlen($value) <= (int) $this->renderer->formMaxLength('number') && self::onStep($value, $props) ? $value : null;
+            }
+            // Without: the digits 0 to 9, as the field's pattern and maxlength let one type.
             return preg_match('/^[0-9]+$/D', $value) === 1 && strlen($value) <= (int) $this->renderer->formMaxLength('number') ? $value : null;
         }
         $max = $this->renderer->formMaxLength($type);
@@ -530,6 +567,113 @@ final class Forms
             return null;
         }
         return $value;
+    }
+
+    // ------------------------------------------------------------ ranges (forms.md §2.3)
+
+    /** A number a field's least, most and step may be: up to ten digits, up to six after a point (a step: none below zero). */
+    public const RANGE_NUMBER = '-?[0-9]{1,10}(?:\.[0-9]{1,6})?';
+    private const SCALE = 6;
+
+    /** Whether $s is a day as a date field writes it: YYYY-MM-DD, a year of four digits from 0001, a day there is. */
+    private static function isDate(string $s): bool
+    {
+        return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $s, $m) === 1 && (int) $m[1] >= 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1]);
+    }
+
+    /**
+     * Whether a field's min, max and step are written as its kind takes them: a date's two days (no
+     * step), the first not after the last; a number's least and most (RANGE_NUMBER), the least not
+     * above the most, and a step above zero. Other kinds have none.
+     */
+    private static function rangeWritten(array $props): bool
+    {
+        $min = $props['min'] ?? null;
+        $max = $props['max'] ?? null;
+        $step = $props['step'] ?? null;
+        if ($min === null && $max === null && $step === null) {
+            return true;
+        }
+        if ($props['type'] === 'date') {
+            return $step === null && ($min === null || self::isDate($min)) && ($max === null || self::isDate($max)) && ($min === null || $max === null || $min <= $max);
+        }
+        if ($props['type'] !== 'number') {
+            return false;
+        }
+        $number = '/^' . self::RANGE_NUMBER . '$/D';
+        foreach ([$min, $max, $step] as $n) {
+            if ($n !== null && preg_match($number, $n) !== 1) {
+                return false;
+            }
+        }
+        return ($step === null || (!str_starts_with($step, '-') && self::scaled($step) > 0))
+            && ($min === null || $max === null || self::scaled($min) <= self::scaled($max));
+    }
+
+    /** A number written as RANGE_NUMBER, times 10^SCALE: an integer (at most 17 digits, within PHP's). */
+    private static function scaled(string $n): int
+    {
+        [$whole, $part] = array_pad(explode('.', ltrim($n, '-'), 2), 2, '');
+        $v = (int) ($whole . str_pad($part, self::SCALE, '0'));
+        return str_starts_with($n, '-') ? -$v : $v;
+    }
+
+    /**
+     * Whether $value is a number as a browser's number box sends one (HTML's valid floating-point
+     * number: "-1.5", ".5", "1e2"), within the field's min and max, and on its step from its min (or
+     * zero; a step of one when none is written), as browsers check: exactly, in decimals, never in
+     * binary fractions. Its digits times 10^SCALE are kept as a string (an exponent may make it long),
+     * so nothing overflows: the step is reached by a remainder taken digit by digit.
+     */
+    private static function onStep(string $value, array $props): bool
+    {
+        if (preg_match('/^(-?)([0-9]*)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/D', $value, $m) !== 1 || ($m[2] === '' && ($m[3] ?? '') === '')) {
+            return false;
+        }
+        // "1." and "." are no numbers (HTML wants a digit after the point); "1" and ".5" are.
+        if (str_contains($value, '.') && ($m[3] ?? '') === '') {
+            return false;
+        }
+        $digits = $m[2] . ($m[3] ?? '');
+        $exp = (int) ($m[4] ?? '0') - strlen($m[3] ?? '');
+        $digits = ltrim($digits, '0');
+        while ($digits !== '' && str_ends_with($digits, '0')) {
+            $digits = substr($digits, 0, -1);
+            $exp++;
+        }
+        $negative = $m[1] === '-' && $digits !== '';
+        // More decimals than any step and least are written with, or more digits than are taken.
+        if ($digits !== '' && ($exp < -self::SCALE || strlen($digits) + $exp > 15)) {
+            return false;
+        }
+        $big = $digits === '' ? '0' : $digits . str_repeat('0', $exp + self::SCALE);
+        // Compared with an integer of the field's: by sign, then length, then digits.
+        $cmp = static function (int $bound) use ($negative, $big): int {
+            $b = (string) abs($bound);
+            if ($big === '0' && $bound === 0) {
+                return 0;
+            }
+            $sign = $big === '0' ? 0 : ($negative ? -1 : 1);
+            $boundSign = $bound <=> 0;
+            if ($sign !== $boundSign) {
+                return $sign <=> $boundSign;
+            }
+            $abs = strlen($big) <=> strlen($b) ?: strcmp($big, $b) <=> 0;
+            return $sign * $abs;
+        };
+        if ((isset($props['min']) && $cmp(self::scaled($props['min'])) < 0) || (isset($props['max']) && $cmp(self::scaled($props['max'])) > 0)) {
+            return false;
+        }
+        $step = self::scaled($props['step'] ?? '1');
+        $remainder = 0;
+        foreach (str_split($big) as $d) {
+            $remainder = ($remainder * 10 + (int) $d) % $step;
+        }
+        if ($negative) {
+            $remainder = ($step - $remainder) % $step;
+        }
+        $base = isset($props['min']) ? self::scaled($props['min']) : 0;
+        return $remainder === (($base % $step) + $step) % $step;
     }
 
     // Spaces at either end, the wide one too (trim() would cut the bytes of other characters).

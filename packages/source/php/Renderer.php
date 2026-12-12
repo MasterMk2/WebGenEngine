@@ -482,6 +482,11 @@ final class Renderer
         return $theme;
     }
 
+    /** The shapes of a field's range written (forms.md §2.3): a day, a number, a step. */
+    private const FORM_DATE = '[0-9]{4}-[0-9]{2}-[0-9]{2}';
+    private const FORM_NUMBER = '-?[0-9]{1,10}(?:\.[0-9]{1,6})?';
+    private const FORM_STEP = '[0-9]{1,10}(?:\.[0-9]{1,6})?';
+
     /** The name of a form's field for robots (rendering.md §7.15). */
     public function formTrap(): string
     {
@@ -800,8 +805,9 @@ final class Renderer
         $p = $node->props;
         $words = $this->wordsFor($ctx['lang'] ?? 'ja');
         $id = 'wge-' . ($ctx['form']['name'] ?? '') . '_' . $p['name'];
-        // A group of check boxes is never required: no browser checks "one at least" without a script (forms.md §2.2).
-        $required = ($p['required'] ?? null) === 'true' && $p['type'] !== 'checkboxes';
+        // A group of check boxes required says so in its legend; its boxes are not each required (that
+        // would be all of them): the server checks "one at least" (forms.md §2.3).
+        $required = ($p['required'] ?? null) === 'true';
         $check = $p['type'] === 'checkbox';
         $group = $p['type'] === 'radio' || $p['type'] === 'checkboxes';
         $hint = isset($p['hint']) && $p['hint'] !== '' ? '<p class="wge-field-hint" id="' . $id . '_hint">' . self::escapeText($p['hint']) . '</p>' : null;
@@ -816,7 +822,7 @@ final class Renderer
             $lines = $hint === null ? [$label] : [$label, $hint];
             foreach (isset($p['options']) ? explode('|', $p['options']) : [] as $i => $c) {
                 $n = $i + 1;
-                $lines[] = '<div class="wge-field-choice"><input class="wge-field-check" type="' . $box . '" id="' . $id . '_' . $n . '" name="' . $p['name'] . '" value="' . self::escapeAttr($c) . '"' . ($required ? ' required=""' : '') . '><label for="' . $id . '_' . $n . '">' . self::escapeText($c) . '</label></div>';
+                $lines[] = '<div class="wge-field-choice"><input class="wge-field-check" type="' . $box . '" id="' . $id . '_' . $n . '" name="' . $p['name'] . '" value="' . self::escapeAttr($c) . '"' . ($required && $p['type'] === 'radio' ? ' required=""' : '') . '><label for="' . $id . '_' . $n . '">' . self::escapeText($c) . '</label></div>';
             }
             $out = '<fieldset class="wge-field" id="' . $id . '"' . ($hint !== null ? ' aria-describedby="' . $id . '_hint"' : '') . '>';
             foreach ($lines as $line) {
@@ -824,9 +830,18 @@ final class Renderer
             }
             return $out . "\n" . $indent . '</fieldset>';
         }
+        // A range (forms.md §2.3), written only in the shape its kind takes (publishing refuses another).
+        $range = static function (string $attr, string $pattern) use ($p): string {
+            $v = $p[$attr] ?? null;
+            return is_string($v) && preg_match('/^' . $pattern . '$/D', $v) === 1 ? ' ' . $attr . '="' . $v . '"' : '';
+        };
         if ($p['type'] === 'date') {
-            // max: a year of four digits, as the server takes (a browser lets one type six).
-            $control = ['<input class="wge-field-input" type="date"' . $named . ' max="9999-12-31"' . $tail . '>'];
+            // max: a year of four digits, as the server takes (a browser lets one type six), unless an earlier last day is written.
+            $last = $range('max', self::FORM_DATE);
+            $control = ['<input class="wge-field-input" type="date"' . $named . $range('min', self::FORM_DATE) . ($last !== '' ? $last : ' max="9999-12-31"') . $tail . '>'];
+        } elseif ($p['type'] === 'number' && ($bounds = $range('min', self::FORM_NUMBER) . $range('max', self::FORM_NUMBER) . $range('step', self::FORM_STEP)) !== '') {
+            // With a least, a most or a step: a number box the browser checks (range, step), as the server does.
+            $control = ['<input class="wge-field-input" type="number"' . $named . $bounds . $tail . '>'];
         } elseif ($p['type'] === 'number') {
             // Digits only, as the server takes: a text box the browser checks (pattern, maxlength) and phones type in digits.
             $control = ['<input class="wge-field-input" type="text" inputmode="numeric" pattern="[0-9]*"' . $named . ' maxlength="' . $max . '" title="' . self::escapeAttr($words['digits']) . '"' . $tail . '>'];
