@@ -382,8 +382,16 @@ check(str_contains((string) file_get_contents($audit), '/api/inquiries/' . $firs
 [, , $listed] = $req('GET', '/api/inquiries', null, 'editor');
 // All of them as a CSV file (forms.md §7.2): for those who publish, a POST with the editor's header,
 // in the record of changes (its way only); the file as it is, oldest first, never kept by a cache.
-[$status, $headers, $csv] = $req('POST', '/api/inquiries/export', [], 'editor');
-$rows = explode("\r\n", substr((string) $csv, 3));
+[$status, $headers, $csvSend] = $req('POST', '/api/inquiries/export', [], 'editor');
+// Written by the entry as it is read from its temporary file (never held as one string), its length said first.
+ob_start();
+if ($csvSend instanceof \Closure) {
+    $csvSend();
+}
+$csv = (string) ob_get_clean();
+check($csvSend instanceof \Closure && ($headers['Content-Length'] ?? null) === (string) strlen($csv) && strlen($csv) > 100, 'the CSV is sent as it is read, its length said: ' . json_encode([get_debug_type($csvSend), $headers['Content-Length'] ?? null, strlen($csv)]));
+$csvSend = null;
+$rows = explode("\r\n", substr($csv, 3));
 $numbers = array_map(static fn (string $r): int => (int) trim(explode(',', $r)[0], '"'), array_slice($rows, 1, -1));
 $sorted = array_column($listed['inquiries'], 'id');
 sort($sorted);
@@ -2175,6 +2183,8 @@ $ps = $psl = $psu = $psh = $psw = null;
 
 // ------------------------------------------------- part 13: the CSV of the messages (forms.md §7.2)
 
+// The CSV of an answer of Forms::manage, read from its temporary file.
+$csvOf = static fn (array $reply): ?string => is_resource($reply['file'] ?? null) ? (string) stream_get_contents($reply['file'], -1, 0) : null;
 // Two forms on a page, a field of each with the same label; what anyone types starts as a formula does.
 $cDb = TestDb::open('sqlite::memory:');
 $cDir = $tmp . '/csv';
@@ -2206,8 +2216,8 @@ $want = "\xEF\xBB\xBF" . '"番号","受信日時","ページ","フォーム","�
     . "\"1\",\"{$t1}\",\"トップページ\",\"a\",\"既読\",\"'=1+2\",\"\"\"引用\"\", カンマ\n2 行目\",\"チェックあり\",\"\"\r\n"
     . "\"2\",\"{$t2}\",\"トップページ\",\"b\",\"未読\",\"\",\"\",\"\",\"'＠全角\"\r\n"
     . "\"3\",\"{$t3}\",\"トップページ\",\"a\",\"未読\",\"'-5\",\"'\tタブ\",\"チェックなし\",\"\"\r\n";
-check($sentAll === array_fill(0, 3, 'https://example.com/_wge/forms/sent.html') && $status === 200 && $out['csv'] === $want && $out['count'] === 3 && $out['filename'] === 'inquiries-' . gmdate('Ymd-Hi', intdiv($clock, 1000)) . '.csv',
-    'the CSV: oldest first, times in the site\'s zone, a column a field name (labels alike told apart by the name), quotes doubled, line ends in a cell kept, a check box in words, and what starts as a formula starts with \' : ' . json_encode([$out['csv'] ?? null], JSON_UNESCAPED_UNICODE));
+check($sentAll === array_fill(0, 3, 'https://example.com/_wge/forms/sent.html') && $status === 200 && $csvOf($out) === $want && $out['length'] === strlen($want) && $out['count'] === 3 && $out['filename'] === 'inquiries-' . gmdate('Ymd-Hi', intdiv($clock, 1000)) . '.csv',
+    'the CSV: oldest first, times in the site\'s zone, a column a field name (labels alike told apart by the name), quotes doubled, line ends in a cell kept, a check box in words, and what starts as a formula starts with \' : ' . json_encode([$csvOf($out)], JSON_UNESCAPED_UNICODE));
 // The label a field has now heads its column; a message whose fields cannot be read is a row of its own still.
 [, $saved] = $cCall('/api/pages/top/draft', ['source' => $cPage('氏名'), 'baseRevision' => 0]);
 [$status] = $cCall('/api/pages/top/publish', ['revision' => $saved['revision'] ?? -1]);
@@ -2215,20 +2225,80 @@ $clock += 61_000;
 $cSend('a', ['name' => '合成 花子']);
 $cDb->prepare("INSERT INTO form_messages (page, form, at, fields, read_at) VALUES ('top', 'a', ?, 'not json', NULL)")->execute([$clock + 1]);
 [, $out] = $cForms->manage('POST', '/api/inquiries/export', []);
-$lines = explode("\r\n", $out['csv']);
+$lines = explode("\r\n", (string) $csvOf($out));
 check($status === 200 && $lines[0] === "\xEF\xBB\xBF" . '"番号","受信日時","ページ","フォーム","状態","氏名","内容","同意","お名前"' && str_ends_with($lines[4], '"未読","合成 花子","","チェックなし",""') && str_ends_with($lines[5], '"a","未読","","","",""') && $out['count'] === 5,
     'the newest label heads the column; a message that cannot be read is a row with its cells empty: ' . json_encode(array_slice($lines, 0, 6), JSON_UNESCAPED_UNICODE));
-// Each cell: quoted; what a spreadsheet would take for a formula made words (=, +, -, @, a tab, a line end, the wide ones).
+// Each cell: quoted; what a spreadsheet would take for a formula made words (=, +, -, @, |, a tab, a line end, the wide ones).
 $cells = [];
-foreach (['=A1', '+1', '-1', '@x', "\tx", "\rx", "\nx", '＝1', '＋1', '－1', '＠x', 'a=b', ' =1', '', '"', '合成'] as $v) {
+foreach (['=A1', '+1', '-1', '@x', "\tx", "\rx", "\nx", '＝1', '＋1', '－1', '＠x', 'a=b', '', '"', '合成'] as $v) {
     $cells[] = Forms::csvCell($v);
 }
-check($cells === ['"\'=A1"', '"\'+1"', '"\'-1"', '"\'@x"', "\"'\tx\"", "\"'\rx\"", "\"'\nx\"", '"\'＝1"', '"\'＋1"', '"\'－1"', '"\'＠x"', '"a=b"', '" =1"', '""', '""""', '"合成"'],
+check($cells === ['"\'=A1"', '"\'+1"', '"\'-1"', '"\'@x"', "\"'\tx\"", "\"'\rx\"", "\"'\nx\"", '"\'＝1"', '"\'＋1"', '"\'－1"', '"\'＠x"', '"a=b"', '""', '""""', '"合成"'],
     'a cell: quoted, its quotes doubled, a formula\'s start made words: ' . json_encode($cells, JSON_UNESCAPED_UNICODE));
+// Past spaces and marks not seen, the pipe, the small ＝＋ and the minus sign (the review of #240, low 1), and bytes
+// not UTF-8 (its info 1: the test cannot read them): made words too. Spaces before words stay as they are.
+$guarded = [' =1+1', '  +1', "\u{00A0}=1+1", "\u{3000}=1+1", "\u{200B}=1+1", "\u{FEFF}=1+1", "\u{202E}=1+1", "\u{2066}@x", "\x0B=1", "\x00=1", "\u{0085}+1", "\t =1",
+    '|cmd', "\u{2212}1+1", "\u{FE66}1", "\u{FE62}1", "=1+1\xFF", "\xFF=1", "a\xFF"];
+$cells = array_map(Forms::csvCell(...), $guarded);
+$notGuarded = array_map(Forms::csvCell(...), [' 合成', "\u{3000}花子", ' ', 'a|b', '1−2']);
+check($cells === array_map(static fn (string $v): string => '"\'' . $v . '"', $guarded) && $notGuarded === ['" 合成"', "\"\u{3000}花子\"", '" "', '"a|b"', '"1−2"'],
+    'a formula past spaces or marks not seen, a pipe, the small and the minus sign, bytes not UTF-8: made words; spaces before words kept as they are: '
+    . json_encode([$cells, $notGuarded], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
 // None kept: the header only.
 $eForms = new Forms(TestDb::open('sqlite::memory:'), $format, $plain, $tmp . '/csv-none', 'https://example.com/', $editor, [$editor], null, $now);
-check($eForms->manage('POST', '/api/inquiries/export', [])[1]['csv'] === "\xEF\xBB\xBF\"番号\",\"受信日時\",\"ページ\",\"フォーム\",\"状態\"\r\n", 'none kept (no table yet): the header only');
-$cDb = $cForms = $cApi = $eForms = null;
+check($csvOf($eForms->manage('POST', '/api/inquiries/export', [])[1]) === "\xEF\xBB\xBF\"番号\",\"受信日時\",\"ページ\",\"フォーム\",\"状態\"\r\n", 'none kept (no table yet): the header only');
+// Not made (here: a table without a column the second read asks for): a 500 that says so, so the record of
+// changes has it (the review's info 7).
+$fDb = TestDb::open('sqlite::memory:');
+$fDb->exec('CREATE TABLE form_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, page TEXT NOT NULL, form TEXT NOT NULL, at INTEGER NOT NULL, fields TEXT NOT NULL)');
+$fDb->exec("INSERT INTO form_messages (page, form, at, fields) VALUES ('top', 'a', 1, '[]')");
+$fForms = new Forms($fDb, $format, $plain, $tmp . '/csv-failed', 'https://example.com/', $editor, [$editor], null, $now);
+$logged = ini_set('error_log', $tmp . '/csv-failed.log');
+[$status, $failed] = $fForms->manage('POST', '/api/inquiries/export', []);
+ini_set('error_log', (string) $logged);
+check($status === 500 && $failed['reason'] === 'export-failed' && !isset($failed['file']) && str_contains($failed['message'] ?? '', 'CSV ファイルを作成できませんでした'), 'a CSV not made: a 500 that says so: ' . json_encode([$status, $failed], JSON_UNESCAPED_UNICODE));
+$cDb = $cForms = $cApi = $eForms = $fForms = $fDb = null;
+
+// Made a few rows at a time and never held whole (the review of #240, middle 1: 2,000 messages of
+// 10,000 four-byte characters took a CSV of some 80 MB at once, and a server of 128 MB stopped): 300 such
+// messages (a CSV of some 12 MB) take a few MB more than none, not the CSV's size and more.
+$mDbig = TestDb::open('sqlite::memory:');
+$mBig = new Forms($mDbig, $format, $plain, $tmp . '/csv-big', 'https://example.com/', $editor, [$editor], null, $now, ['form' => 1000, 'all' => 1000, 'windowMs' => 600_000, 'kept' => 2000], timeZone: 'UTC');
+$mApi = new Api($mDbig, $tmp . '/csv-big', $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('x', $schema), formAction: $mBig->actionFor(...));
+$call($mApi, '/api/pages/top/load', ['initialSource' => "<Form name=\"a\">\n  <Field type=\"textarea\" name=\"note\" label=\"内容\" />\n  <Submit>送る</Submit>\n</Form>\n"]);
+$call($mApi, '/api/pages/top/publish', ['revision' => 0]);
+$mBig->receive('top', 'a', 'note=x', ['content-type' => 'application/x-www-form-urlencoded']);
+$bigFields = json_encode([['name' => 'note', 'label' => '内容', 'type' => 'textarea', 'value' => str_repeat("\u{1F600}", 10_000)]], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+$insert = $mDbig->prepare("INSERT INTO form_messages (page, form, at, fields, read_at) VALUES ('top', 'a', ?, ?, NULL)");
+$mDbig->exec('BEGIN');
+for ($i = 0; $i < 300; $i++) {
+    $insert->execute([$clock + 1 + $i, $bigFields]);
+}
+$mDbig->exec('COMMIT');
+gc_collect_cycles();
+memory_reset_peak_usage();
+$before = memory_get_usage();
+[$status, $big] = $mBig->manage('POST', '/api/inquiries/export', []);
+$grew = memory_get_peak_usage() - $before;
+check($status === 200 && $big['count'] === 301 && $big['length'] > 12_000_000 && $grew < 8 * 1048576, 'a CSV of some 12 MB (300 messages of 10,000 4-byte characters) made with a few MB, never held whole: ' . round($grew / 1048576, 1) . ' MB more at the most');
+// And sent as it is read (as the entry sends it, Forms::sendCsv; PHP's output passed on a piece at a time): its bytes all, in a few MB.
+$sentBytes = 0;
+$hash = hash_init('sha256');
+memory_reset_peak_usage();
+$before = memory_get_usage();
+ob_start(static function (string $piece) use (&$sentBytes, $hash): string {
+    $sentBytes += strlen($piece);
+    hash_update($hash, $piece);
+    return '';
+}, 65_536);
+Forms::sendCsv($big['file']);
+ob_end_clean();
+$grew = memory_get_peak_usage() - $before;
+// (What was sent is what was written: its last row the last message's.)
+$whole = (string) stream_get_contents($big['file'], -1, 0);
+check($sentBytes === $big['length'] && $grew < 8 * 1048576 && hash_final($hash) === hash('sha256', $whole) && str_ends_with($whole, '"a","未読","' . str_repeat("\u{1F600}", 10_000) . "\"\r\n") && substr_count($whole, "\r\n") === 302,
+    'the CSV sent a piece at a time, every byte of it, in a few MB: ' . json_encode([$sentBytes, $big['length'], round($grew / 1048576, 1)]));
+$big = $whole = $insert = $mBig = $mApi = $mDbig = $hash = null;
 
 // ------------------------------------------------- part 14: radio buttons, a group of check boxes, a date, a number (forms.md §2.2)
 
@@ -2294,7 +2364,7 @@ check($tSend($base . '&people=' . str_repeat('9', 15)) === 'sent' && $tSend('nam
 // A group since taken out of the form, two of its boxes sent from a page opened before: the page changed (not invalid).
 check($tSend($base . '&gone=a&gone=b') === 'error-changed', 'a name the form no longer has, sent twice: changed, so the visitor opens the page again');
 // In the CSV and the e-mail notice, the boxes checked: one to a line in the CSV's cell, on one line in the notice.
-$csv = $tForms->manage('POST', '/api/inquiries/export', [])[1]['csv'];
+$csv = (string) $csvOf($tForms->manage('POST', '/api/inquiries/export', [])[1]);
 $field = new ReflectionMethod(FormNotices::class, 'field');
 check(str_contains($csv, "\"1 日目\n3 日目\"") && $field->invoke(null, ['name' => 'days', 'label' => '参加する日', 'type' => 'checkboxes', 'value' => "1 日目\n3 日目"]) === ['参加する日：1 日目、3 日目'] && $field->invoke(null, ['name' => 'days', 'label' => '参加する日', 'type' => 'checkboxes', 'value' => '']) === ['参加する日：（未入力）'],
     'the boxes checked: in the CSV one to a line, in the notice on one line');

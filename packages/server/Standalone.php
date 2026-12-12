@@ -506,7 +506,7 @@ final class Standalone
     /**
      * @param string $target the request target as received (path and query, not decoded)
      * @param array<string, string> $headers lower-case names
-     * @return array{0: int, 1: array<string, string>, 2: string}
+     * @return array{0: int, 1: array<string, string>, 2: string|\Closure(): void} the body, or what writes it (the CSV of the messages)
      */
     public function handle(string $method, string $target, string $body, array $headers): array
     {
@@ -655,9 +655,15 @@ final class Standalone
                 return self::json(404, $this->formsOffReply());
             }
             [$status, $reply] = $this->forms->manage($method, $target, self::input($body));
-            // The CSV of them all is sent as the file it is (forms.md §7.2).
-            if ($status === 200 && isset($reply['csv'])) {
-                return [200, ['Content-Type' => 'text/csv; charset=utf-8', 'Content-Disposition' => 'attachment; filename="' . $reply['filename'] . '"', 'X-WGE-Count' => (string) $reply['count']] + self::HEADERS, $reply['csv']];
+            // The CSV of them all is sent as the file it is (forms.md §7.2), from its temporary file as
+            // it is read: never held as one string (it may weigh some 80 MB).
+            if ($status === 200 && isset($reply['file'])) {
+                $file = $reply['file'];
+                $send = static function () use ($file): void {
+                    Forms::sendCsv($file);
+                    fclose($file);
+                };
+                return [200, ['Content-Type' => 'text/csv; charset=utf-8', 'Content-Disposition' => 'attachment; filename="' . $reply['filename'] . '"', 'Content-Length' => (string) $reply['length'], 'X-WGE-Count' => (string) $reply['count']] + self::HEADERS, $send];
             }
             return self::json($status, $reply);
         }

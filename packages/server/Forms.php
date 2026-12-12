@@ -730,7 +730,14 @@ final class Forms
         // All of them as a CSV file (forms.md §7.2): a POST, so it needs the editor's header and is in
         // the record of changes (its way only, nothing of what it holds).
         if ($method === 'POST' && $target === '/api/inquiries/export') {
-            return [200, ['ok' => true] + $this->exported()];
+            try {
+                return [200, ['ok' => true] + $this->exported()];
+            } catch (\Throwable $e) {
+                // Not made (the database, the temporary file): said, and in the record of changes as a 500.
+                // What happened is the log's (it may name files), never the answer's.
+                error_log('wge: the CSV of the messages was not made: ' . get_class($e) . ': ' . $e->getMessage());
+                return [500, ['ok' => false, 'reason' => 'export-failed', 'message' => 'CSV ファイルを作成できませんでした。もう一度試しても同じなら、サーバー管理者に相談してください。']];
+            }
         }
         // Only how many: the list of pages asks this each time it opens, without reading them all.
         if ($method === 'GET' && $target === '/api/inquiries/count') {
@@ -864,52 +871,113 @@ final class Forms
      * reads one without as the local code page), CRLF between rows, every cell quoted. A column for
      * each field's name, in the order the names first came, headed by the label the newest message
      * had for it (and its name besides, where two columns would have the same label). Read twice, a
-     * row at a time, rather than all at once.
+     * row at a time, rather than all at once (on MySQL too: pdo_mysql holds a result whole by default),
+     * and written a row at a time to a temporary file (PHP's php://temp: in memory up to 2 MB, then on
+     * the disk), never held as one string: 2,000 messages of 10,000 four-byte characters make some 80 MB
+     * (the review of #240, middle 1). The file is answered at its start, its length beside it.
      *
-     * @return array{csv: string, filename: string, count: int}
+     * @return array{file: resource, length: int, filename: string, count: int}
      */
     private function exported(): array
     {
         $zone = new \DateTimeZone($this->timeZone);
         $time = static fn (int $ms, string $format): string => (new \DateTimeImmutable('@' . intdiv($ms, 1000)))->setTimezone($zone)->format($format);
+        $file = fopen('php://temp', 'w+b');
+        if ($file === false) {
+            throw new \RuntimeException('no temporary file for the CSV');
+        }
+        $length = 0;
+        $write = static function (string $line) use ($file, &$length): void {
+            if (fwrite($file, $line) !== strlen($line)) {
+                throw new \RuntimeException('the CSV was not written whole (the temporary file)');
+            }
+            $length += strlen($line);
+        };
         $labels = [];
         $last = 0;
-        if ($this->hasTable()) {
-            foreach ($this->db->query('SELECT id, fields FROM form_messages ORDER BY at, id') as $r) {
-                foreach (self::fieldsOf($r['fields']) as $f) {
-                    $labels[$f['name']] = $f['label'] !== '' ? $f['label'] : $f['name'];
-                }
-                $last = max($last, (int) $r['id']);
-            }
-        }
-        $seen = array_count_values(array_values($labels));
-        $heads = [];
-        foreach ($labels as $name => $label) {
-            $heads[] = $seen[$label] > 1 ? "{$label}（{$name}）" : $label;
-        }
-        $csv = "\xEF\xBB\xBF" . self::csvLine([...self::CSV_HEAD, ...$heads]);
         $count = 0;
-        if ($last > 0) {
-            // Those the columns were made from: one that came between the two reads (a field of no
-            // column) waits for the next CSV; the count is of the rows written.
-            $q = $this->db->prepare('SELECT m.id, m.page, m.form, m.at, m.fields, m.read_at, t.title FROM form_messages m LEFT JOIN page_meta t ON t.id = m.page WHERE m.id <= ? ORDER BY m.at, m.id');
-            $q->execute([$last]);
-            foreach ($q as $r) {
-                $by = [];
-                foreach (self::fieldsOf($r['fields']) as $f) {
-                    $by[$f['name']] = $f;
+        $table = $this->hasTable();
+        // On MySQL the rows are read as they come, not all held first (as Backups reads its tables).
+        $buffered = $table && $this->db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? self::bufferedAttribute() : null;
+        if ($buffered !== null) {
+            $this->db->setAttribute($buffered, false);
+        }
+        try {
+            if ($table) {
+                // The names and their labels only are kept of the first read (the values come with them, a row at a time).
+                $q = $this->db->query('SELECT id, fields FROM form_messages ORDER BY at, id');
+                foreach ($q as $r) {
+                    foreach (self::fieldsOf($r['fields']) as $f) {
+                        $labels[$f['name']] = $f['label'] !== '' ? $f['label'] : $f['name'];
+                    }
+                    $last = max($last, (int) $r['id']);
                 }
-                $cells = [(string) $r['id'], $time((int) $r['at'], 'Y-m-d H:i:s'),
-                    $r['title'] !== null ? (string) $r['title'] : ((string) $r['page'] === 'top' ? 'トップページ' : (string) $r['page']),
-                    (string) $r['form'], $r['read_at'] !== null ? '既読' : '未読'];
-                foreach (array_keys($labels) as $name) {
-                    $cells[] = isset($by[$name]) ? self::csvValue($by[$name]) : '';
+                $q->closeCursor();
+            }
+            $seen = array_count_values(array_values($labels));
+            $heads = [];
+            foreach ($labels as $name => $label) {
+                $heads[] = $seen[$label] > 1 ? "{$label}（{$name}）" : $label;
+            }
+            $write("\xEF\xBB\xBF" . self::csvLine([...self::CSV_HEAD, ...$heads]));
+            if ($last > 0) {
+                // Those the columns were made from: one that came between the two reads (a field of no
+                // column) waits for the next CSV; the count is of the rows written.
+                $q = $this->db->prepare('SELECT m.id, m.page, m.form, m.at, m.fields, m.read_at, t.title FROM form_messages m LEFT JOIN page_meta t ON t.id = m.page WHERE m.id <= ? ORDER BY m.at, m.id');
+                $q->execute([$last]);
+                foreach ($q as $r) {
+                    $by = [];
+                    foreach (self::fieldsOf($r['fields']) as $f) {
+                        $by[$f['name']] = $f;
+                    }
+                    $cells = [(string) $r['id'], $time((int) $r['at'], 'Y-m-d H:i:s'),
+                        $r['title'] !== null ? (string) $r['title'] : ((string) $r['page'] === 'top' ? 'トップページ' : (string) $r['page']),
+                        (string) $r['form'], $r['read_at'] !== null ? '既読' : '未読'];
+                    foreach (array_keys($labels) as $name) {
+                        $cells[] = isset($by[$name]) ? self::csvValue($by[$name]) : '';
+                    }
+                    $write(self::csvLine($cells));
+                    $count++;
                 }
-                $csv .= self::csvLine($cells);
-                $count++;
+                $q->closeCursor();
+            }
+        } catch (\Throwable $e) {
+            fclose($file);
+            throw $e;
+        } finally {
+            if ($buffered !== null) {
+                $this->db->setAttribute($buffered, true);
             }
         }
-        return ['csv' => $csv, 'filename' => 'inquiries-' . $time(($this->now)(), 'Ymd-Hi') . '.csv', 'count' => $count];
+        rewind($file);
+        return ['file' => $file, 'length' => $length, 'filename' => 'inquiries-' . $time(($this->now)(), 'Ymd-Hi') . '.csv', 'count' => $count];
+    }
+
+    /**
+     * Writes the CSV exported() made, from its start, a piece of 1 MB at most at a time (fpassthru maps
+     * the file and writes it whole at once, which PHP's output buffers would then hold whole).
+     *
+     * @param resource $file
+     */
+    public static function sendCsv($file): void
+    {
+        rewind($file);
+        while (!feof($file)) {
+            $piece = fread($file, 1_048_576);
+            if ($piece === false || $piece === '') {
+                break;
+            }
+            echo $piece;
+        }
+    }
+
+    /** pdo_mysql's attribute for reading a result as it comes (PHP 8.4 named it anew), or null: as Backups'. */
+    private static function bufferedAttribute(): ?int
+    {
+        if (defined('Pdo\Mysql::ATTR_USE_BUFFERED_QUERY')) {
+            return (int) constant('Pdo\Mysql::ATTR_USE_BUFFERED_QUERY');
+        }
+        return defined('PDO::MYSQL_ATTR_USE_BUFFERED_QUERY') ? (int) constant('PDO::MYSQL_ATTR_USE_BUFFERED_QUERY') : null;
     }
 
     /** @return list<array{name: string, label: string, type: string, value: string}> a kept message's fields, as far as they can be read */
@@ -942,14 +1010,24 @@ final class Forms
 
     /**
      * One cell, quoted, its quotes doubled. What anyone typed in a form may start as a spreadsheet's
-     * formula does (=, +, -, @, a tab, a line end; the wide ＝＋－＠ too, which some spreadsheets may
-     * read so): such a cell starts with ' so that it is read as words, never run (forms.md §7.2).
+     * formula does (=, +, -, @, |, a tab, a line end; the wide ＝＋－＠, the small ﹦﹢ and the minus
+     * sign − too, which some spreadsheets may read so), also after spaces or marks that are not seen
+     * (CSV_PASSED): such a cell starts with ' so that it is read as words, never run (forms.md §7.2).
+     * Bytes that are not UTF-8 (the test cannot read them) get it too.
      */
     public static function csvCell(string $value): string
     {
-        if (preg_match('/^[=+\-@\t\r\n\x{FF1D}\x{FF0B}\x{FF0D}\x{FF20}]/u', $value) === 1) {
+        $formula = preg_match('/^(?:[\t\r\n]|[' . self::CSV_PASSED . ']*[=+\-@|\x{FF1D}\x{FF0B}\x{FF0D}\x{FF20}\x{FE66}\x{FE62}\x{2212}])/u', $value);
+        if ($formula !== 0) {
             $value = "'" . $value;
         }
         return '"' . str_replace('"', '""', $value) . '"';
     }
+
+    /**
+     * What a cell may start with before a formula's first character (csvCell): spaces (a tab, a line end,
+     * the no-break and wide ones and the rest of Unicode's), the control characters, and the marks that
+     * are not seen (zero width, the byte order mark, those that turn the direction of the words).
+     */
+    private const CSV_PASSED = '\s\x00-\x1F\x7F\x{0080}-\x{009F}\x{00A0}\x{1680}\x{180E}\x{2000}-\x{200F}\x{2028}-\x{202F}\x{205F}-\x{2064}\x{2066}-\x{2069}\x{3000}\x{FEFF}';
 }
