@@ -1339,32 +1339,66 @@ final class WpContent
     }
 
     /**
-     * An address of a navigation's link (theme-import.md §14.4): one on the old site (the export's hosts,
-     * www. or not, http or https) under its folder, as the theme's address of it ("https://old.example.com/
-     * wp/about/#team" → "/about/#team"), which menuHref finds the page of by its path; one there with a
-     * query ("?page_id=12": no path to find it by) or outside its folder as "#" (found by its words only).
-     * Any other as it is.
+     * An address of a navigation's link (theme-import.md §14.4) that menuHref would find a page of by its
+     * path, as the theme's address of that path: one on the old site (the export's hosts, www. or not, http
+     * or https) under its folder ("https://old.example.com/wp/about/#team" → "/about/#team"), and one written
+     * relative, from the root or on the theme's own host, each with its dots made plain ("..", ".", their
+     * %2e). One of these with a query ("?page_id=12", however written: menuHref reads the path alone, which
+     * made the top page of it) or out of the folder (through ".." too) as "#": found by its words only (the
+     * review of #251, L-1). Another site's, a mail's, a telephone's, a script's and "#…" as they are.
      *
      * @param array{hosts: list<string>, basePath: string} $old
      */
     private static function oldToTheme(string $url, array $old): string
     {
-        if (preg_match('#^(?:https?:)?//#i', $url) !== 1) {
+        if ($url === '' || str_starts_with($url, '#')) {
             return $url;
         }
-        $parts = parse_url(str_starts_with($url, '//') ? 'https:' . $url : $url);
-        $host = is_array($parts) ? (string) preg_replace('/^www\./', '', strtolower((string) ($parts['host'] ?? ''))) : '';
-        if ($host === '' || !in_array($host, $old['hosts'], true)) {
+        $absolute = preg_match('#^(?:https?:)?//#i', $url) === 1;
+        if (!$absolute && preg_match('/^[A-Za-z][A-Za-z0-9+.-]*:/', $url) === 1) {
             return $url;
         }
-        $path = (string) ($parts['path'] ?? '/');
-        $base = $old['basePath'];
-        if (($parts['query'] ?? '') !== '' || ($base !== '' && $path !== $base && !str_starts_with($path, $base . '/'))) {
+        $theme = (string) parse_url(self::THEME_BASE, PHP_URL_HOST);
+        $base = '';
+        if ($absolute) {
+            $parts = parse_url(str_starts_with($url, '//') ? 'https:' . $url : $url);
+            $host = is_array($parts) ? (string) preg_replace('/^www\./', '', strtolower((string) ($parts['host'] ?? ''))) : '';
+            if ($host === '' || ($host !== $theme && !in_array($host, $old['hosts'], true))) {
+                return $url;
+            }
+            $base = $host === $theme ? '' : $old['basePath'];
+        } else {
+            // As menuHref reads it: from the theme's root.
+            $parts = parse_url(self::THEME_BASE . '/' . ltrim($url, '/'));
+        }
+        if (!is_array($parts) || str_contains(explode('#', $url, 2)[0], '?')) {
+            return '#';
+        }
+        $path = self::plainPath((string) ($parts['path'] ?? '/'));
+        if ($base !== '' && $path !== $base && !str_starts_with($path, $base . '/')) {
             return '#';
         }
         $path = substr($path, strlen($base));
         $fragment = (string) ($parts['fragment'] ?? '');
         return ($path === '' ? '/' : $path) . ($fragment !== '' ? '#' . $fragment : '');
+    }
+
+    /** A path from the root with its "." and ".." (and their %2e) taken as a browser takes them ("/wp/../a/" → "/a/"). */
+    private static function plainPath(string $path): string
+    {
+        $segments = explode('/', str_ireplace('%2e', '.', $path));
+        $out = [];
+        foreach ($segments as $segment) {
+            if ($segment === '..') {
+                if (count($out) > 1) {
+                    array_pop($out);
+                }
+            } elseif ($segment !== '.') {
+                $out[] = $segment;
+            }
+        }
+        $last = end($segments);
+        return implode('/', $out) . ($last === '.' || $last === '..' ? '/' : '');
     }
 
     /**
@@ -1571,14 +1605,17 @@ final class WpContent
         }
     }
 
-    /** A label written in a block's attributes (it may hold HTML) as one line of words, 80 characters at most. */
+    /**
+     * A label written in a block's attributes (it may hold HTML) as one line of words, 80 characters at most,
+     * without control characters (C1's too: the review of #251, I-3).
+     */
     private static function label(mixed $raw): string
     {
         if (!is_string($raw)) {
             return '';
         }
         $words = self::words(html_entity_decode(strip_tags(self::utf8($raw)), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-        $words = (string) preg_replace('/[\x00-\x1f\x7f]/', '', $words);
+        $words = trim((string) preg_replace('/[\x00-\x1f\x7f\x{0080}-\x{009F}]/u', '', $words));
         return mb_strlen($words) > 80 ? mb_substr($words, 0, 79) . '…' : $words;
     }
 
@@ -3303,6 +3340,9 @@ final class WpContent
     {
         $url = str_replace([' ', '"', '<', '>'], ['%20', '%22', '%3C', '%3E'], trim($url));
         $url = preg_replace('/[\x00-\x1f\x7f]/', '', $url) ?? '';
+        // What turns the direction of what follows, and the marks of it, percent-encoded (as a browser sends
+        // them): an address shown or copied reads as it goes ("…/\u{202E}gpj.exe"; the review of #251, I-2).
+        $url = preg_replace_callback('/[\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', static fn (array $m): string => rawurlencode($m[0]), $url) ?? $url;
         return $url === '' ? null : $url;
     }
 

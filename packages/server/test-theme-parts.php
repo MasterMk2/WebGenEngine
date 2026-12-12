@@ -1120,6 +1120,35 @@ check(substr_count($hp['source'] ?? '', '<NavLink ') === 5 && kindsOf($hp) === [
 [, $a] = $post($tpN, $send([$header('<!-- wp:navigation {"ref":4} /-->')], true, $navSend([$navPost(4, 'm', '2026-01-01 00:00:00', $link('x', 'https://old.example.com/menu.html') . $link('y', 'https://old.example.com/'))], ['blog' => '', 'link' => 'https://old.example.com/'])));
 $hp = partOf($a, 'header');
 check(str_contains($hp['source'] ?? '', '<NavLink href="/menu.html">x</NavLink>') && str_contains($hp['source'] ?? '', '<NavLink href="/">y</NavLink>'), 'a site at the root: the channel\'s link the base (no blog address): ' . json_encode([$hp['source'] ?? null], JSON_UNESCAPED_UNICODE));
+// The review of #251, L-1: an address with a query written relative, from the root or on the theme's own host,
+// and one out of the old site's folder through "..": found by its words only (none here), never by its path
+// (which made the top page of "?page_id=2", the page of "/about/?x=1", and of "/wp/../about/").
+$byWordsOnly = [];
+foreach (['in /wp' => ['blog' => 'https://old.example.com/wp'], 'at the root' => ['blog' => 'https://old.example.com']] as $whereL => $siteL) {
+    foreach (['?page_id=2', '/?page_id=2', '/?p=5', '?p=5', 'about/?page_id=9', '/about/?x=1', 'https://old.example.com/?page_id=2', 'https://old.example.com/about/?x=1', 'https://theme.invalid/?page_id=2', 'https://old.example.com/wp?',
+        'https://old.example.com/wp/../about/', 'https://old.example.com/wp/%2e%2e/about/', 'https://old.example.com/wp/./../about/', 'https://old.example.com/wp/about/../../menu.html'] as $u) {
+        if ($whereL === 'at the root' && str_contains($u, '/wp/')) {
+            continue;
+        }
+        [, $l1] = $post($tpN, $send([$header('<!-- wp:navigation {"ref":5} /-->')], true, $navSend([$navPost(5, 'メイン', '2026-11-01 10:00:00', $link('ない項目', $u))], $siteL + ['link' => '', 'site' => ''])));
+        $hl = partOf($l1, 'header');
+        if (!(in_array('theme-nav-unmatched', kindsOf($hl), true) && $detailsOf($hl, 'theme-nav-link') === ["ない項目（{$u}）"])) {
+            $byWordsOnly[] = "{$whereL} {$u}: " . json_encode([kindsOf($hl), $detailsOf($hl, 'theme-nav-link')], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        }
+    }
+}
+check($byWordsOnly === [], 'addresses with a query (relative, from the root, the theme\'s host) and out of the folder through "..": by their words only, dropped and said: ' . json_encode($byWordsOnly, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+// In the folder still after its dots: by the path ("/wp/about/../menu.html" is the old site's /menu.html).
+[, $l1] = $post($tpN, $send([$header('<!-- wp:navigation {"ref":5} /-->')], true, $navSend([$navPost(5, 'メイン', '2026-11-01 10:00:00', $link('ない項目', 'https://old.example.com/wp/about/%2e%2e/menu.html') . $link('ない', '/about/./'))])));
+check(str_contains(partOf($l1, 'header')['source'] ?? '', '<NavLink href="/menu.html">ない項目</NavLink>') && str_contains(partOf($l1, 'header')['source'] ?? '', '<NavLink href="/about/">ない</NavLink>'),
+    'dots that stay in the folder: the path made plain, the page found: ' . json_encode([partOf($l1, 'header')['source'] ?? null], JSON_UNESCAPED_UNICODE));
+// I-2 and I-3 of the same review: what turns the direction in another site's address percent-encoded (a
+// navigation's link and a theme's link alike); a link's words without C1 controls (NEL a space, as a line end).
+[, $i2] = $post($tpN, $send([$text('header.html', '<!-- wp:paragraph --><p><a href="https://evil.example/' . "\u{202E}" . 'gpj.exe">x</a></p><!-- /wp:paragraph --><!-- wp:navigation {"ref":5} /-->')], true,
+    $navSend([$navPost(5, 'メイン', '2026-11-01 10:00:00', $link("a\u{0085}b\u{009B}c", 'https://evil.example/' . "\u{2066}" . 'x'))])));
+$i2s = partOf($i2, 'header')['source'] ?? '';
+check(str_contains($i2s, '<Link href="https://evil.example/%E2%80%AEgpj.exe">x</Link>') && str_contains($i2s, '<NavLink href="https://evil.example/%E2%81%A6x">a bc</NavLink>') && preg_match('/[\x{202A}-\x{202E}\x{2066}-\x{2069}\x{0080}-\x{009F}]/u', $i2s) === 0,
+    'direction marks in another site\'s address encoded, a theme\'s link and a navigation\'s; C1 controls out of a link\'s words: ' . json_encode([$i2s], JSON_UNESCAPED_UNICODE));
 // A template's menu (the layouts, §12) the same way.
 [$status, $t] = $post($tpN, $send([$text('templates/single.html', '<!-- wp:post-content /--><!-- wp:navigation {"ref":4} /-->')], true, $navSend([$navPost(4, '記事のメニュー', '2026-01-01 00:00:00', $link('店について', 'https://old.example.com/wp/about/'))])));
 check($status === 200 && str_contains(partOf($t, 'post')['source'] ?? '', "<Nav aria-label=\"記事のメニュー\" narrow=\"list\" current=\"auto\">\n    <NavLink href=\"/about/\">店について</NavLink>") && $detailsOf(partOf($t, 'post'), 'theme-nav-post') === ['「記事のメニュー」（番号 4）'],
