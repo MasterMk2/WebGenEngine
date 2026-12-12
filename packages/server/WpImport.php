@@ -725,7 +725,9 @@ final class WpImport
             // ACF's values, as the browser's core planned them (wp-plugin-data.md §9.11): the file is
             // then read with the field keys it names.
             $extras += ['acf' => ImportData::read($input['acf'] ?? null)];
-            unset($input['links'], $input['yoast'], $input['aioseo'], $input['forms'], $input['acf']);
+            // The fixed pages' sections' width the theme's measured pages say (B14): the zip's screen sends it.
+            $extras += ['pageWidth' => self::readPageWidth($input['pageWidth'] ?? null)];
+            unset($input['links'], $input['yoast'], $input['aioseo'], $input['forms'], $input['acf'], $input['pageWidth']);
             $fields = ImportData::wanted($extras['acf']);
             $read = static fn (): array => Wxr::fromString($bytes, $fields);
             return [200, ['ok' => true] + (($input['dryRun'] ?? false) ? ['dryRun' => true, 'report' => $this->check($read, $file, $extras)] : $this->import($read, $file, $actor, $extras))];
@@ -1814,12 +1816,12 @@ final class WpImport
             $heading = !($postsInLayout && $e['kind'] === 'post');
             try {
                 try {
-                    $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? 'normal' : 'narrow', $featured, $it['link'], $it['id'], $table['nodes'] ?? [], $heading);
+                    $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? ($extras['pageWidth'] ?? 'normal') : 'narrow', $featured, $it['link'], $it['id'], $table['nodes'] ?? [], $heading);
                 } catch (ContentTooBig $tooBig) {
                     if (($table['nodes'] ?? []) === [] || $tooBig->reason === 'too-big-file') {
                         throw $tooBig;
                     }
-                    $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? 'normal' : 'narrow', $featured, $it['link'], $it['id'], [], $heading);
+                    $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? ($extras['pageWidth'] ?? 'normal') : 'narrow', $featured, $it['link'], $it['id'], [], $heading);
                     $table = ['nodes' => [], 'notes' => [ImportData::tableLeft()], 'images' => $table['images']];
                 }
             } catch (ContentTooBig $tooBig) {
@@ -2402,7 +2404,7 @@ final class WpImport
     private static function extraBytes(array $input): int
     {
         $bytes = 0;
-        foreach (['links', 'yoast', 'aioseo', 'forms', 'acf'] as $key) {
+        foreach (['links', 'yoast', 'aioseo', 'forms', 'acf', 'pageWidth'] as $key) {
             if (($input[$key] ?? null) !== null) {
                 $bytes += strlen((string) json_encode($input[$key], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
             }
@@ -2883,6 +2885,22 @@ final class WpImport
      *
      * @return array{separator: string, templates: array{post: string, page: string}, posts: array<int, array{type: string, title: string, description: string}>}|null
      */
+    /**
+     * The width of the fixed pages' sections the screen sends with a migration plugin's zip (B14,
+     * classic-theme-import.md §3.7.7): "narrow" or "normal" (as wp-import.md §2.4 has them, never wide);
+     * null when none is sent, which is normal, as before.
+     */
+    public static function readPageWidth(mixed $width): ?string
+    {
+        if ($width === null) {
+            return null;
+        }
+        if ($width !== 'narrow' && $width !== 'normal') {
+            throw new ImportRefused(422, 'import-invalid', 'ページの幅の指定が正しくありません。もう一度インポートしてください（詳細: pageWidth）。', ['code' => 'pageWidth']);
+        }
+        return $width;
+    }
+
     public static function readYoast(mixed $yoast): ?array
     {
         if ($yoast === null) {
