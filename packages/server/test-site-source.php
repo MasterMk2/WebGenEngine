@@ -853,7 +853,7 @@ $e = makeSite($tmp . '/frames', ['name' => '合成の祭'], null);
 $eAdmin = static fn (string $m, string $t, mixed $b = null): array => ($e['as'])('admin', $m, $t, $b);
 $eAdmin('POST', '/api/pages/top/load', ['initialSource' => "<Heading level=\"1\">合成のトップ</Heading>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
 [$status, $eZip, $eHeaders] = $eAdmin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
-check($status === 200 && ($eHeaders['X-Frame-Options'] ?? null) === 'DENY' && ($eHeaders['Content-Security-Policy'] ?? null) === "frame-ancestors 'none'", 'the zip taken out is an answer no page may frame either: ' . json_encode($eHeaders));
+check($status === 200 && ($eHeaders['X-Frame-Options'] ?? null) === 'DENY' && in_array("frame-ancestors 'none'", array_map('trim', explode(';', $eHeaders['Content-Security-Policy'] ?? '')), true), 'the zip taken out is an answer no page may frame either: ' . json_encode($eHeaders));
 $framing = [
     'pages/index.wge' => "<Heading level=\"1\">合成のトップ</Heading>\n<Embed src=\"/../cms/editor/index.html\" title=\"合成の枠\" />\n",
     'pages/frame-dots.wge' => "<Embed src=\"/map/%2e%2E/cms/editor/\" title=\"合成の枠\" />\n",

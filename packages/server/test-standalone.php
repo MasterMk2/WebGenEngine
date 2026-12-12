@@ -450,11 +450,22 @@ foreach ([['GET', '/editor/', null, null], ['GET', '/editor/login.html', null, n
     ['GET', '/api/ping', null, null], ['GET', '/api/ping', null, 'admin'], ['GET', '/api/pages', null, 'writer'], ['GET', '/api/users', null, 'writer'],
     ['GET', '/editor/none.html', null, null], ['GET', '/site/index.html', null, null], ['POST', '/api/login', [], null]] as [$method, $path, $body, $who]) {
     [$status, $headers] = $req($method, $path, $body, $who);
-    if (($headers['X-Frame-Options'] ?? null) !== 'DENY' || ($headers['Content-Security-Policy'] ?? null) !== "frame-ancestors 'none'") {
+    if (($headers['X-Frame-Options'] ?? null) !== 'DENY' || !in_array("frame-ancestors 'none'", array_map('trim', explode(';', $headers['Content-Security-Policy'] ?? '')), true)) {
         $framed[] = "{$method} {$path} ({$status})";
     }
 }
 check($framed === [], 'no answer may be put in a frame, by any page: ' . implode(', ', $framed));
+// The editor's pages run this server's scripts alone (standalone.md §7.1, v1's C21): none inline, no
+// handler in an attribute, no eval (editor-csp.test.mjs keeps packages/editor/ so); styles inline too
+// (the previews, srcdoc frames that take this policy) and from https addresses (the theme's fonts).
+[, $headers] = $req('GET', '/editor/');
+$csp = array_map('trim', explode(';', $headers['Content-Security-Policy'] ?? ''));
+$scriptSrc = array_values(array_filter($csp, static fn (string $d): bool => str_starts_with($d, 'script-src ')));
+check($scriptSrc === ["script-src 'self'"] && in_array("default-src 'self'", $csp, true) && in_array("object-src 'none'", $csp, true) && in_array("base-uri 'none'", $csp, true)
+    && in_array("connect-src 'self'", $csp, true) && in_array("form-action 'self'", $csp, true) && in_array("frame-ancestors 'none'", $csp, true), 'the editor\'s pages run this server\'s scripts alone: ' . ($headers['Content-Security-Policy'] ?? ''));
+[, $loginHeaders] = $req('GET', '/editor/login.html');
+[, $apiHeaders] = $req('GET', '/api/ping', null, 'admin');
+check(($loginHeaders['Content-Security-Policy'] ?? null) === $headers['Content-Security-Policy'] && ($apiHeaders['Content-Security-Policy'] ?? null) === $headers['Content-Security-Policy'], 'the same policy on every answer (the sign-in page, the API)');
 [$status, $headers] = $req('GET', '/');
 check($status === 302 && $headers['Location'] === '/editor/', '/ goes to the editor');
 [$status, , $theme] = $req('GET', '/source/theme.json', null, 'writer');
