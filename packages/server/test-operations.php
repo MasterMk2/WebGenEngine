@@ -874,6 +874,37 @@ check(!in_array($takenId, array_column($fb->list(), 'id'), true), 'the limit lef
 $spare = method_exists($fb, 'prune') && (new \ReflectionMethod($fb, 'prune'))->getNumberOfParameters() === 1;
 check($spare, 'prune() is told which one the request took, to spare it');
 $fdb = $fapi = $fb = null;
+// The review of #252 (low 1): one taken by hand while the clock was 40 minutes ahead, past midnight
+// (12-13 00:20 in Tokyo), and the clock set back to 12-12 23:40: the day's one taken then follows it
+// to 12-13 00:20 (within the hour). It is the day's all the same (an auto at or after today's 0:00,
+// not more than the hour ahead): cron every five minutes takes no other that night, and lets none of
+// the days before go for it.
+$dayStart = gmmktime(15, 0, 0, 12, 11, 2026) * 1000; // 2026-12-12 00:00 in Tokyo
+[$ndb, $napi, $nb] = $mk('clock-midnight', []);
+$call($napi, 'POST', '/api/pages/top/load', ['initialSource' => $page('日付')]);
+for ($d = 8; $d >= 1; $d--) {
+    $clock = $dayStart + 12 * 3_600_000 - $d * 86_400_000;
+    $nb->cronStep();
+}
+$clock = $dayStart + 24 * 3_600_000 + 20 * 60_000;
+$takeNow($nb);
+$tonight = [];
+foreach ([40, 45, 50, 55] as $minute) {
+    $clock = $dayStart + 23 * 3_600_000 + $minute * 60_000;
+    $tonight[] = $nb->cronStep();
+}
+$takenTonight = array_values(array_filter(array_map(static fn (array $r): ?string => $r['backup']['id'] ?? null, $tonight)));
+$autosLeft = array_values(array_filter($nb->list(), static fn (array $b): bool => $b['kind'] === 'auto'));
+check(count($takenTonight) === 1 && count($autosLeft) === 9, 'the day\'s one taken after a clock ahead past midnight is the day\'s: cron takes no other that night, none let go for it: ' . json_encode([$takenTonight, array_column($autosLeft, 'id')]));
+// More than the hour ahead (put back by hand, say): not the day's; the day's is taken.
+[$xdb, $xapi, $xb, $xdata] = $mk('clock-far-auto', []);
+$call($xapi, 'POST', '/api/pages/top/load', ['initialSource' => $page('遠い先')]);
+$clock = $dayStart + 72 * 3_600_000;
+$takeNow($xb, 'auto');
+$clock = $dayStart + 12 * 3_600_000;
+$farStep = $xb->cronStep();
+check(isset($farStep['backup']['id']), 'an auto more than an hour ahead is not the day\'s: the day\'s is taken');
+$ndb = $napi = $nb = $xdb = $xapi = $xb = null;
 
 // ------------------------------------------------- part 11: putting one back
 
