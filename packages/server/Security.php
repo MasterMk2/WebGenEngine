@@ -32,6 +32,8 @@ final class Security
     public const SUMMARY_FRESH_MS = 3_600_000;
     /** Cron checks the files once in this long. */
     public const CRON_EVERY_MS = 86_400_000;
+    /** While checks begun are not completed, cron tries again once in this long (§13.1). */
+    public const CHECK_RETRY_MS = 3_600_000;
     /**
      * The look that the published site's folder refuses scripts (§3.2): how long its two files may
      * stay before the next report or cron's step takes them away (the screen takes them away at once),
@@ -188,7 +190,9 @@ final class Security
         // A look at the site's scripts left behind (§3.2), taken away whatever else is done.
         self::guarded(fn (): array => ['removed' => $this->probeLocked(fn (): int => $this->sweepSiteProbe(false))], []);
         try {
-            if ($this->integrity === null || $this->integrity->checkedWithin(self::CRON_EVERY_MS)) {
+            // While checks begun are not completed (§13.1), once an hour at most: a check that never
+            // ends stops the run where it is, and the runs between leave the e-mail (tell, after this) its turn.
+            if ($this->integrity === null || $this->integrity->checkedWithin(self::CRON_EVERY_MS) || $this->integrity->triedWithin(self::CHECK_RETRY_MS)) {
                 return [];
             }
             $checked = $this->integrity->check('cron');
@@ -253,6 +257,12 @@ final class Security
         if (is_array($files) && $files['state'] === 'checked') {
             $alarms['files'] = ['bad' => $files['level'] === 'alert', 'total' => $files['total']];
         }
+        // The files' checks themselves (§13.1): once one was tried (a result kept, or a try marked).
+        // A topic of its own, so that a change found while it is bad is told too.
+        $tries = $this->integrity === null ? null : self::known(fn (): ?array => $this->integrity->tries());
+        if (is_array($last) || is_array($tries)) {
+            $alarms['checks'] = $this->checksAlarm($last, $tries, is_array($cron) ? $cron['state'] : null);
+        }
         $updates = $this->setup['updates'] ?? null;
         $item = $updates instanceof \Closure ? self::known($updates) : null;
         if (is_array($item) && !in_array($item['state'], ['off', 'not-ready', 'applying', 'trial', 'retrying', 'stale'], true)) {
@@ -260,6 +270,27 @@ final class Security
             $alarms['updates'] = ['bad' => $bad, 'state' => $item['state'], 'version' => $item['version'], 'latest' => $item['latest']];
         }
         return $alarms;
+    }
+
+    /**
+     * The files' checks (security-status.md §13.1): bad when checks are tried (one begun and not
+     * completed is marked, or cron runs, which checks once a day) and none completed for
+     * Integrity::FAILING_MS: counted from the last completed check, else from the first try marked.
+     * A time dated over Integrity::FAILING_AHEAD_MS ahead is from a clock set back since: not taken
+     * (a check "completed" days ahead must not hold the notice off).
+     *
+     * @param array<string, mixed>|null $last the last check kept (Integrity::latest)
+     * @param array{since: int, last: int}|null $tries the checks begun and not completed (Integrity::tries)
+     * @return array{bad: bool, lastChecked: ?int}
+     */
+    private function checksAlarm(?array $last, ?array $tries, ?string $cron): array
+    {
+        $now = ($this->now)();
+        $taken = static fn (mixed $at): ?int => is_int($at) && $at <= $now + Integrity::FAILING_AHEAD_MS ? $at : null;
+        $lastChecked = $taken($last['at'] ?? null);
+        $from = $lastChecked ?? $taken($tries['since'] ?? null);
+        $tried = $tries !== null || in_array($cron, ['ok', 'stopping'], true);
+        return ['bad' => $tried && $from !== null && $now - $from >= Integrity::FAILING_MS, 'lastChecked' => $lastChecked];
     }
 
     /** $make's value, or null when it throws (not known now; nothing logged). */
@@ -310,10 +341,18 @@ final class Security
             // it should not be left where it was.
             $items[] = ['id' => 'passphrase', 'level' => 'alert'];
         }
-        $items[] = self::guarded(function () use ($files): array {
+        $item = self::guarded(function () use ($files): array {
             $checked = $files();
             return $checked === null ? ['id' => 'files', 'level' => 'notice', 'state' => 'none'] : $this->filesItem($checked);
         }, ['id' => 'files', 'level' => 'alert', 'state' => 'error']);
+        if ($item['state'] === 'error' && $this->integrity !== null) {
+            // When the files were last checked (§13.1): how long nothing has been seen.
+            $at = self::known(fn (): ?int => $this->integrity->latest()['at'] ?? null);
+            if (is_int($at)) {
+                $item['lastChecked'] = $at;
+            }
+        }
+        $items[] = $item;
         return $items;
     }
 
@@ -633,14 +672,16 @@ final class Security
         usort($findings, static fn (array $a, array $b): int => [self::rank($a), $a['scope'], $a['path']] <=> [self::rank($b), $b['scope'], $b['path']]);
         return [
             'id' => 'files',
-            'level' => $alert ? 'alert' : ($notice ? 'notice' : 'ok'),
+            // A result that could not be written (§13.1): cron and the e-mail go on with the last one
+            // kept, so that it needs doing too.
+            'level' => $alert || ($checked['kept'] ?? true) === false ? 'alert' : ($notice ? 'notice' : 'ok'),
             'state' => 'checked',
             'checkedAt' => $checked['at'],
             'made' => $checked['made'],
             'known' => $checked['known'],
             'findings' => array_slice($findings, 0, self::SHOW_FINDINGS),
             'total' => count($findings),
-        ];
+        ] + (($checked['kept'] ?? true) === false ? ['unkept' => true] : []);
     }
 
     private static function rank(array $f): int

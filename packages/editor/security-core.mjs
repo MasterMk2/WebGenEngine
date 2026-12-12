@@ -48,8 +48,10 @@ export const detailWords = (detail) => (detail ?? []).map((d) => `${d.what}（${
 export function itemWords(item, now, thisYear = null) {
   // An item the server could not make (the check stopped): an alert that says so, whatever it is.
   if (item.state === 'error') {
+    // The files: when they were last checked (§13.1), if ever.
+    const last = item.id === 'files' && item.lastChecked ? `最後に確認できたのは ${when(item.lastChecked, thisYear)} です。` : '';
     return { title: TITLES[item.id] ?? item.id, text: item.id === 'files'
-      ? '本体ファイルを確認できませんでした（確認の途中で止まりました）。サーバー管理者に、サーバーのエラーログを確認してもらってください。'
+      ? `本体ファイルを確認できませんでした（確認の途中で止まりました）。${last}サーバー管理者に、サーバーのエラーログを確認してもらってください。`
       : 'この項目を確認できませんでした。サーバー管理者に、サーバーのエラーログを確認してもらってください。' };
   }
   switch (item.id) {
@@ -129,8 +131,10 @@ export function itemWords(item, now, thisYear = null) {
       // The kit's time is UTC ("2026-12-09T15:00:00Z"): its day as here.
       const madeAt = item.made ? new Date(item.made) : null;
       const made = madeAt && !Number.isNaN(madeAt.getTime()) ? `この WebGenEngine の一式は ${madeAt.getFullYear()}年${madeAt.getMonth() + 1}月${madeAt.getDate()}日に作成されたものです。` : '';
-      if (item.total === 0) return { title, text: `本体ファイル ${item.known} 個に、書き換えや見覚えのないファイルはありません${checked}。${made}` };
-      return { title, text: `本体ファイルに、書き換えられたファイルや見覚えのないファイルが ${item.total} 件あります${checked}。下の一覧を確認してください。` };
+      // A result that could not be written (§13.1): cron and the e-mail go on with the last one kept.
+      const unkept = item.unkept ? 'ただし、確認の結果を保存できませんでした。このままでは、定期実行（cron）での確認とメールでのお知らせが、前の結果のままになります。サーバー管理者に、データのフォルダの空き容量と書き込みの権限を確認してもらってください。' : '';
+      if (item.total === 0) return { title, text: `本体ファイル ${item.known} 個に、書き換えや見覚えのないファイルはありません${checked}。${made}${unkept}` };
+      return { title, text: `本体ファイルに、書き換えられたファイルや見覚えのないファイルが ${item.total} 件あります${checked}。下の一覧を確認してください。${unkept}` };
     }
     case 'site-php':
       return siteScriptWords(item);

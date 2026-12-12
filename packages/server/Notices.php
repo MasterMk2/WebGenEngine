@@ -38,7 +38,7 @@ final class Notices
      */
     private const SHARED = ['confirm', 'review'];
     /** What the security status tells admins of (security-status.md §13), in this order, by the security screen's names of its items. */
-    private const SECURITY_TOPICS = ['cron' => '定期実行（cron）', 'files' => '本体ファイル', 'updates' => 'WebGenEngine の更新'];
+    private const SECURITY_TOPICS = ['cron' => '定期実行（cron）', 'files' => '本体ファイル', 'checks' => '本体ファイルの照合', 'updates' => 'WebGenEngine の更新'];
     /**
      * A security notice no admin was handed is tried again at most this often (security-status.md §13):
      * longer than the longest a request may send (STUCK_MS), so another request never sends it twice
@@ -520,6 +520,9 @@ final class Notices
             $topic === 'cron' => "定期実行（cron）は、また動いています{$lastRun}。",
             $topic === 'files' && $bad => '本体ファイルの照合で、書き換えられたファイルや見覚えのないファイルなど、対応が必要なものが見つかりました（全部で ' . (int) ($alarm['total'] ?? 0) . ' 件）。WebGenEngine のファイルが書き換えられたおそれがあります。',
             $topic === 'files' => '本体ファイルの照合で、対応が必要なものはなくなりました。',
+            // security-status.md §13.1: the two days are Integrity::FAILING_MS (not loaded with this file everywhere).
+            $topic === 'checks' && $bad => '本体ファイルの照合が、2 日以上完了していません' . (is_int($alarm['lastChecked'] ?? null) ? '（最後に完了した照合：' . $this->time($alarm['lastChecked']) . '）' : '') . '。照合が途中で止まっているか、結果を保存できていません。書き換えに気づかれないよう照合を妨げている場合もあります。サーバー管理者に、サーバーのエラーログと、データのフォルダの空き容量や書き込みの権限を確認してもらってください。',
+            $topic === 'checks' => '本体ファイルの照合は、また完了しています。',
             $bad && $state === 'stuck' => 'WebGenEngine のバージョン ' . $version('version') . ' の動作確認に失敗しましたが、前のバージョンに戻せませんでした。サーバー管理者に確認してもらい、更新の画面で、このバージョンを使い続けるか前のバージョンに戻すかを選んでください。',
             $bad && $state === 'rolled-back' => 'WebGenEngine の新しいバージョンでエラーが発生したため、前のバージョン（' . $version('version') . '）に戻しました。',
             $bad => 'WebGenEngine の新しいバージョン ' . $version('latest') . ' に更新できませんでした（現在 ' . $version('version') . '）。',

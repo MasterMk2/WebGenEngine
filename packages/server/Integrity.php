@@ -23,6 +23,16 @@ final class Integrity
     public const LIST_FILE = 'checksums.json';
     /** The last check's result, in the data folder. */
     public const STATE_FILE = 'integrity.json';
+    /**
+     * A check begun and its result not written yet, in the data folder (security-status.md §13.1):
+     * written before the files are looked through, taken away once the result is written, so that a
+     * check ended any way at all (an error, a time-out, a kill) leaves it.
+     */
+    public const TRIES_FILE = 'integrity-tries.json';
+    /** How long since the last check completed before checks being tried and failing is told of (§13.1). */
+    public const FAILING_MS = 2 * 86_400_000;
+    /** A time further ahead of now than this is from a clock set back since (§13.1): not taken. */
+    public const FAILING_AHEAD_MS = 3_600_000;
     /** Files moved aside, in the data folder. */
     public const QUARANTINE = 'quarantine';
     /** Files of the WebGenEngine folder the operator writes: neither compared nor taken for strangers. */
@@ -656,11 +666,14 @@ final class Integrity
             // A list that was checked with before and is gone now: taking it away must not stop the
             // checks, nor taking away the last result with it (the database remembers too).
             $seen = $before['list'] ?? $this->remembered();
-            if ($seen === null && !file_exists($this->data . '/' . self::STATE_FILE)) {
+            if ($seen === null && !file_exists($this->data . '/' . self::STATE_FILE) && !file_exists($this->data . '/' . self::TRIES_FILE)) {
                 return ['state' => 'none'];
             }
+            $this->trying();
             return $this->keep($by, $before, $seen ?? '', null, 0, [$this->finding('home', $listRel, 'list-missing')]);
         }
+        // Begun: marked before anything that could stop it (§13.1), taken away once its result is written.
+        $this->trying();
         $text = self::readSmall($listFile, self::READ_STATE);
         $list = $text === null ? null : self::readList($text);
         if ($list === null) {
@@ -702,6 +715,45 @@ final class Integrity
         $latest = $this->latest();
         $now = ($this->now)();
         return $latest !== null && $latest['at'] <= $now && $now - $latest['at'] < $ms;
+    }
+
+    /**
+     * The checks begun and not completed (TRIES_FILE, security-status.md §13.1): when the first of
+     * them was begun and the last, or null (none, or a mark that cannot be read).
+     *
+     * @return array{since: int, last: int}|null
+     */
+    public function tries(): ?array
+    {
+        $text = self::readSmall($this->data . '/' . self::TRIES_FILE, self::READ_TEXT);
+        $mark = $text === null ? null : json_decode($text, true);
+        return is_array($mark) && ($mark['v'] ?? null) === 1 && is_int($mark['since'] ?? null) && is_int($mark['last'] ?? null)
+            ? ['since' => $mark['since'], 'last' => $mark['last']]
+            : null;
+    }
+
+    /**
+     * Whether a check was begun less than $ms ago and not completed. A try dated over
+     * FAILING_AHEAD_MS ahead (a clock set back since) is not waited for; one less far ahead is.
+     */
+    public function triedWithin(int $ms): bool
+    {
+        $tries = $this->tries();
+        $now = ($this->now)();
+        return $tries !== null && $tries['last'] <= $now + self::FAILING_AHEAD_MS && $now - $tries['last'] < $ms;
+    }
+
+    /**
+     * A check begun (TRIES_FILE): the first try's time kept, unless it is dated over FAILING_AHEAD_MS
+     * ahead (a clock set back since: counted again from now). Nothing when it cannot be written: then
+     * the result cannot be either, and cron's runs tell of a last check grown old (Security::alarms).
+     */
+    private function trying(): void
+    {
+        $now = ($this->now)();
+        $since = $this->tries()['since'] ?? $now;
+        $mark = ['v' => 1, 'since' => $since > $now + self::FAILING_AHEAD_MS ? $now : $since, 'last' => $now];
+        self::writeFile($this->data . '/' . self::TRIES_FILE, self::json($mark) . "\n");
     }
 
     /**
@@ -2143,8 +2195,13 @@ final class Integrity
         }
         unset($f);
         $state = ['v' => 1, 'at' => $at, 'by' => $by, 'list' => $listHash, 'made' => $made, 'known' => $known, 'incomplete' => in_array('incomplete', array_column($findings, 'kind'), true), 'findings' => $findings];
-        self::writeFile($this->data . '/' . self::STATE_FILE, self::json($state) . "\n");
-        return ['state' => 'checked'] + $state;
+        // Completed once its result is written: the mark of checks begun taken away (§13.1). A result
+        // that cannot be written leaves it, and is said ("kept": the screen tells of it).
+        $kept = self::writeFile($this->data . '/' . self::STATE_FILE, self::json($state) . "\n");
+        if ($kept) {
+            @unlink($this->data . '/' . self::TRIES_FILE);
+        }
+        return ['state' => 'checked', 'kept' => $kept] + $state;
     }
 
     /** JSON that never fails on what a file system may hold. */

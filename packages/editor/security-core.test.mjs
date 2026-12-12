@@ -147,6 +147,17 @@ test('the summary line, the mark, the browser\'s check', () => {
   assert.match(browserWords({ probes: 3, open: ['/wge-x/settings.php'] }).text, /読み取れる状態です（\/wge-x\/settings\.php）/);
 });
 
+test('the files\' checks not completed (§13.1): when they last were, a result not kept', () => {
+  const last = new Date(2026, 11, 10, 18, 5).getTime();
+  assert.equal(itemWords({ id: 'files', level: 'alert', state: 'error', lastChecked: last }, now, 2026).text,
+    '本体ファイルを確認できませんでした（確認の途中で止まりました）。最後に確認できたのは 12月10日（木）18:05 です。サーバー管理者に、サーバーのエラーログを確認してもらってください。');
+  assert.doesNotMatch(itemWords({ id: 'files', level: 'alert', state: 'error' }, now).text, /最後に確認できた/);
+  const unkept = itemWords({ id: 'files', level: 'alert', state: 'checked', total: 0, known: 120, checkedAt: last, unkept: true }, now, 2026).text;
+  assert.match(unkept, /^本体ファイル 120 個に、書き換えや見覚えのないファイルはありません（12月10日（木）18:05 に確認）。/);
+  assert.match(unkept, /ただし、確認の結果を保存できませんでした。.*サーバー管理者に、データのフォルダの空き容量と書き込みの権限を確認してもらってください。$/);
+  assert.doesNotMatch(itemWords({ id: 'files', level: 'ok', state: 'checked', total: 0, known: 120, checkedAt: last }, now, 2026).text, /保存できませんでした/);
+});
+
 test('the security review of 2026-12-10: a check that stops, what is told of besides, the mark when the server cannot say', () => {
   // An item the server could not make is an alert that says so (the files, and any other).
   assert.match(itemWords({ id: 'files', level: 'alert', state: 'error' }, now).text, /確認できませんでした.*エラーログ/);
