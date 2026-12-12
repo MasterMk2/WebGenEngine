@@ -52,7 +52,14 @@ final class Editions
     /** The path of the way of viewing private editions, before an edition's id (server.md §6.5). */
     public const VIEW_PATH = '/_view/';
     /** What a refusal says while the server's lock is held (a switch, a change of how one is shown, taking one off, or a save, cron or --rebuild writing). */
-    public const BUSY = 'ほかの操作（公開の切り替え・公開範囲の変更・エディションを一覧から外す操作、または保存・予約した公開・ページの更新）を実行中です。終わってから、もう一度お試しください';
+    public const BUSY = 'ほかの操作（公開の切り替え・公開範囲の変更・エディションを一覧から外す操作・フォルダへの移動・トップの転送先の変更、または保存・予約した公開・ページの更新）を実行中です。終わってから、もう一度お試しください';
+    /**
+     * The table of the editions kept each in its own folder of the site (2026-12-12, editions.md §14.2):
+     * a server's table, made by the first move to folders; a row only for each such edition.
+     */
+    public const FOLDERS = 'edition_folders';
+    /** An edition's folder in the site: one lower-case name, no hyphen at either end (editions.md §14.2). */
+    private const FOLDER = '#^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$#D';
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -73,6 +80,20 @@ final class Editions
         private readonly ?\Closure $testHook = null,
         /** WGE_VIEW_ORIGIN: the origin private editions are viewed on, with a ticket of the front's (server.md §6.5); null: none */
         private readonly ?string $viewOrigin = null,
+        /**
+         * WGE_EDITION_URL: where an edition kept in its own folder is seen at an address of its own
+         * (https://{folder}.fest.example/, editions.md §14.11), checked by validEditionUrl; null: in
+         * its folder of the site, as before
+         */
+        private readonly ?string $editionUrl = null,
+        /**
+         * The hosts no folder may make with WGE_EDITION_URL, by the setting they are of (WGE_SITE_URL and
+         * its name with or without "www.", WGE_PREVIEW_URL, WGE_VIEW_ORIGIN as set, WGE_VIEW_LINK: the
+         * front's): hosts as hostOf says them
+         *
+         * @var array<string, string>
+         */
+        private readonly array $otherHosts = [],
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -91,9 +112,10 @@ final class Editions
      * visibility_since is when it was last made private (the cookies to view it are of that time,
      * server.md §6.5); null when it is not. visibility_written is what WGE had written where it was
      * served when it was made private (path => SHA-256): the files left there with those bytes are
-     * WGE's to take away (editions.md §5.1).
+     * WGE's to take away (editions.md §5.1). folder is its own folder in the site where it is kept in
+     * one (edition_folders, §14.2); null where it is not.
      *
-     * @return list<array{id: string, label: string, state: string, dir: string, archive_path: string|null, created_at: int, switched_at: int|null, visibility_set: string|null, visibility_since: int|null, visibility_written: array<string, string>}>
+     * @return list<array{id: string, label: string, state: string, dir: string, archive_path: string|null, created_at: int, switched_at: int|null, visibility_set: string|null, visibility_since: int|null, visibility_written: array<string, string>, folder: string|null}>
      */
     public function all(): array
     {
@@ -102,6 +124,7 @@ final class Editions
         }
         $rows = $this->db->query("SELECT id, label, state, dir, archive_path, created_at, switched_at FROM editions ORDER BY state != 'live', created_at, id")->fetchAll(PDO::FETCH_ASSOC);
         $set = $this->visibilitiesSet();
+        $folders = $this->folders();
         return array_map(static fn (array $r): array => [
             'id' => (string) $r['id'],
             'label' => (string) $r['label'],
@@ -113,7 +136,133 @@ final class Editions
             'visibility_set' => $set[(string) $r['id']][0] ?? null,
             'visibility_since' => $set[(string) $r['id']][1] ?? null,
             'visibility_written' => $set[(string) $r['id']][2] ?? [],
+            'folder' => $folders[(string) $r['id']] ?? null,
         ], $rows);
+    }
+
+    // ------------------------------------------------------------ each in its own folder (editions.md §14)
+
+    /** Whether the table of the editions' folders is there: made by the first move to folders (§14.2). */
+    public function foldersExist(): bool
+    {
+        return $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '" . self::FOLDERS . "'")->fetchColumn() !== false;
+    }
+
+    /**
+     * The editions kept each in its own folder of the site, by id: their folders. None without the
+     * table (a server that never moved to folders reads nothing more than before).
+     *
+     * @return array<string, string>
+     */
+    public function folders(): array
+    {
+        if (!$this->foldersExist()) {
+            return [];
+        }
+        $out = [];
+        foreach ($this->db->query('SELECT id, folder FROM ' . self::FOLDERS . ' ORDER BY id')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $out[(string) $r['id']] = (string) $r['folder'];
+        }
+        return $out;
+    }
+
+    /**
+     * The edition's folder in the site, or null where it is not kept in one (the root's way, as
+     * before). A row given with the key folder (a string or null) is taken as it says, before the
+     * table: an operation decides how it opens an edition before it writes the table (§14.2).
+     */
+    public function folderOf(array $row): ?string
+    {
+        if (array_key_exists('folder', $row)) {
+            return is_string($row['folder']) ? $row['folder'] : null;
+        }
+        return $this->folders()[(string) ($row['id'] ?? '')] ?? null;
+    }
+
+    /**
+     * Sets the edition $id's folder (null: none), in the caller's transaction if any. The table is
+     * made by the first folder set, so a server that sets none keeps its database as it was.
+     */
+    public function setFolder(string $id, ?string $folder): void
+    {
+        if ($folder === null) {
+            if ($this->foldersExist()) {
+                $this->db->prepare('DELETE FROM ' . self::FOLDERS . ' WHERE id = ?')->execute([$id]);
+            }
+            return;
+        }
+        if (!self::validFolder($folder)) {
+            throw new \InvalidArgumentException('not a folder of the site: ' . $folder);
+        }
+        $this->db->exec('CREATE TABLE IF NOT EXISTS edition_folders (
+            id TEXT PRIMARY KEY,
+            folder TEXT NOT NULL UNIQUE,
+            since INTEGER NOT NULL
+        )');
+        // Its row before goes, then a plain insert: a folder another edition has is refused by the
+        // table (UNIQUE), never taken from it (as INSERT OR REPLACE would, its row taken away).
+        $this->db->prepare('DELETE FROM ' . self::FOLDERS . ' WHERE id = ?')->execute([$id]);
+        $this->db->prepare('INSERT INTO ' . self::FOLDERS . ' (id, folder, since) VALUES (?, ?, ?)')->execute([$id, $folder, ($this->now)()]);
+    }
+
+    /**
+     * Whether $folder may be an edition's folder (§14.2): one name of lower-case letters, digits and
+     * hyphens, no hyphen at either end; not an internationalized name's (xn--), nor one WGE keeps
+     * (media, blog; _wge and _view never pass the form).
+     */
+    public static function validFolder(mixed $folder): bool
+    {
+        return is_string($folder) && preg_match(self::FOLDER, $folder) === 1 && !str_starts_with($folder, 'xn--') && !in_array($folder, self::ARCHIVE_RESERVED, true);
+    }
+
+    /**
+     * What $folder would be taken by, or null when it is free for the edition $except (§14.2):
+     * "edition" (another edition's folder, or a past one's first folder), "root" (anything at the
+     * site's root by that name, a file, a folder or a link, whatever is in it), "stub" (the first
+     * folder of a page a switch put at the root, shown or kept apart).
+     */
+    public function folderTaken(string $folder, ?string $except = null): ?string
+    {
+        if (in_array($folder, $this->archiveFirsts($except), true)) {
+            return 'edition';
+        }
+        $at = $this->siteDir . '/' . $folder;
+        if (file_exists($at) || is_link($at)) {
+            return 'root';
+        }
+        $moved = new MovedPages($this->db);
+        foreach (array_merge(array_keys($moved->all()), array_keys($moved->hidden())) as $path) {
+            if (explode('/', (string) $path)[0] === $folder) {
+                return 'stub';
+            }
+        }
+        return null;
+    }
+
+    /** The edition read only: a past one at the root's way (a folder's past one is written as a live one, §14.1 3). */
+    public static function pastAtRoot(array $row): bool
+    {
+        return $row['state'] === 'past' && ($row['folder'] ?? null) === null;
+    }
+
+    /**
+     * The folder the pages a switch put at the root lead to for the edition (§14.14): its own folder,
+     * else a past one's archive path; null for the others (they have none). The pages are kept apart
+     * by it while the edition is private (MovedPages::hide, show).
+     */
+    public static function stubKeyOf(array $row): ?string
+    {
+        $folder = $row['folder'] ?? null;
+        if (is_string($folder)) {
+            return $folder;
+        }
+        return $row['state'] === 'past' && is_string($row['archive_path'] ?? null) ? $row['archive_path'] : null;
+    }
+
+    /** WGE_SITE_DIR: the site's root. */
+    public function siteRoot(): string
+    {
+        return $this->siteDir;
     }
 
     /**
@@ -282,6 +431,11 @@ final class Editions
         if (self::isPrivate($row)) {
             return $this->privateDirOf($row);
         }
+        // Kept in its own folder (§14.3): there whatever its state.
+        $folder = $this->folderOf($row);
+        if ($folder !== null) {
+            return $this->siteDir . '/' . $folder;
+        }
         return match ($row['state']) {
             'live' => $this->siteDir,
             'past' => $this->siteDir . '/' . $row['archive_path'],
@@ -325,11 +479,141 @@ final class Editions
         if (self::isPrivate($row)) {
             return $this->viewUrlOf($row);
         }
+        $folder = $this->folderOf($row);
+        if ($folder !== null) {
+            // At its own address where the server says one (§14.11), else in its folder of the site.
+            return $this->hostUrlOf($folder) ?? ($this->siteUrl === null ? null : rtrim($this->siteUrl, '/') . '/' . $folder . '/');
+        }
         return match ($row['state']) {
             'live' => $this->siteUrl,
             'past' => $this->siteUrl === null ? null : rtrim($this->siteUrl, '/') . '/' . $row['archive_path'] . '/',
             default => $this->previewUrl === null ? null : rtrim($this->previewUrl, '/') . '/' . $row['id'] . '/',
         };
+    }
+
+    // ------------------------------------------------------------ each at an address of its own (editions.md §14.11)
+
+    /**
+     * WGE_EDITION_URL's form (§14.11.1): http(s), "{folder}" as the whole first name of the host, the
+     * rest of the host lower-case names of letters, digits and hyphens, a port at most, and the path
+     * "/" alone (no one's name before "@", no query, no "#"). A folder's name (FOLDER) is a name a
+     * host may have, so the address made is one.
+     */
+    private const EDITION_URL = '#^https?://\{folder\}((?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)(?::([0-9]{1,5}))?/$#D';
+
+    /** Whether $url may be WGE_EDITION_URL (§14.11.1): its last name not digits alone (never an IP address). */
+    public static function validEditionUrl(mixed $url): bool
+    {
+        if (!is_string($url) || preg_match(self::EDITION_URL, $url, $m) !== 1) {
+            return false;
+        }
+        $labels = explode('.', $m[1]);
+        // Nor 0x… (a browser reads a host ending so as an IP address too).
+        if (preg_match('/^(?:[0-9]+|0x[0-9a-f]*)$/D', (string) end($labels)) === 1) {
+            return false;
+        }
+        return !isset($m[2]) || $m[2] === '' || ((int) $m[2] >= 1 && (int) $m[2] <= 65535);
+    }
+
+    /**
+     * The host of an http(s) address, lower case, its last "." left off, without its port (a cookie is
+     * the host's whatever the port); null when none.
+     */
+    public static function hostOf(?string $url): ?string
+    {
+        $parts = $url === null ? false : parse_url($url);
+        $host = is_array($parts) && isset($parts['host']) ? rtrim(strtolower($parts['host']), '.') : '';
+        return $host === '' ? null : $host;
+    }
+
+    /** WGE_EDITION_URL, or null: the editions in folders are then seen in their folders of the site (as before §14.11). */
+    public function editionUrl(): ?string
+    {
+        return $this->editionUrl;
+    }
+
+    /** WGE_SITE_URL: the site's top, or null. */
+    public function rootUrl(): ?string
+    {
+        return $this->siteUrl;
+    }
+
+    /**
+     * What the host WGE_EDITION_URL makes of $folder would be the same as (§14.11.1 5): the setting
+     * whose host it is (WGE_SITE_URL, WGE_PREVIEW_URL, WGE_VIEW_ORIGIN, WGE_VIEW_LINK), or "length"
+     * when it is longer than a host may be. Null when it is free, and always without WGE_EDITION_URL.
+     */
+    public function folderHostTaken(string $folder): ?string
+    {
+        if ($this->editionUrl === null) {
+            return null;
+        }
+        $host = self::hostOf(str_replace('{folder}', $folder, $this->editionUrl));
+        if ($host === null || strlen($host) > 253) {
+            return 'length';
+        }
+        foreach ($this->otherHosts as $name => $other) {
+            if ($other === $host) {
+                return (string) $name;
+            }
+        }
+        return null;
+    }
+
+    /** The host WGE_EDITION_URL makes of $folder (said with the refusal folder-host); null without one. */
+    public function hostFor(string $folder): ?string
+    {
+        return $this->editionUrl === null ? null : self::hostOf(str_replace('{folder}', $folder, $this->editionUrl));
+    }
+
+    /**
+     * Where the edition kept in $folder is seen at an address of its own (§14.11.2): WGE_EDITION_URL
+     * with $folder for {folder}. Made of the setting checked when the server started and a folder's
+     * name (validFolder) alone, never of what a request says. Null without WGE_EDITION_URL, and for a
+     * folder whose host is another's (folderHostTaken): it is then seen in its folder of the site.
+     */
+    public function hostUrlOf(string $folder): ?string
+    {
+        if ($this->editionUrl === null || !self::validFolder($folder) || $this->folderHostTaken($folder) !== null) {
+            return null;
+        }
+        return str_replace('{folder}', $folder, $this->editionUrl);
+    }
+
+    /**
+     * The addresses the edition $row's pages give the other years at (Site::withOuter's $absolute,
+     * §14.11.3): by the first folder of an address from the root, the absolute address that takes
+     * the place of "/<first>". An edition in a folder at an address of its own: every other year's
+     * (their own addresses, else under WGE_SITE_URL); any other: the other editions' own addresses
+     * alone (the rest are reached in the site as before). None without WGE_EDITION_URL.
+     *
+     * @return array<string, string>
+     */
+    public function outerUrls(array $row): array
+    {
+        if ($this->editionUrl === null) {
+            return [];
+        }
+        $folder = $this->folderOf($row);
+        $root = $this->siteUrl === null ? null : rtrim($this->siteUrl, '/');
+        $away = $folder !== null && $this->hostUrlOf($folder) !== null && $root !== null;
+        $out = [];
+        foreach ($this->all() as $other) {
+            if ($other['id'] === ($row['id'] ?? null)) {
+                continue;
+            }
+            $first = $other['folder'] ?? ($other['state'] === 'past' && $other['archive_path'] !== null ? explode('/', $other['archive_path'])[0] : null);
+            if ($first === null || isset($out[$first])) {
+                continue;
+            }
+            $own = $other['folder'] !== null ? $this->hostUrlOf($other['folder']) : null;
+            if ($own !== null) {
+                $out[$first] = rtrim($own, '/');
+            } elseif ($away) {
+                $out[$first] = $root . '/' . $first;
+            }
+        }
+        return $out;
     }
 
     /** What ping says of the edition (editions.md §6). */
@@ -353,19 +637,28 @@ final class Editions
     {
         $private = self::isPrivate($row);
         return self::said($row) + ['url' => $private ? null : $this->siteUrlOf($row), 'createdAt' => $row['created_at'], 'switchedAt' => $row['switched_at']] + ($row['state'] === 'past' ? ['archivePath' => $row['archive_path']] : [])
-            + ['visibility' => self::visibilityOf($row)] + ($private ? ['viewUrl' => $this->viewUrlOf($row)] : []);
+            + ['visibility' => self::visibilityOf($row)] + ($private ? ['viewUrl' => $this->viewUrlOf($row)] : [])
+            // Its folder, only where it is kept in one (§14.14): the list is as before without.
+            + (($row['folder'] ?? null) !== null ? ['folder' => $row['folder']] : []);
     }
 
     /**
      * The last switch as GET /api/editions says it (editions.md §6): what a front reads again when the
      * answer of a switch did not reach it. Null when there was none.
      *
-     * @return array{n: int, from: string, to: string, archivePath: string, at: int, undone: bool, undoneAt: int|null}|null
+     * The moves to folders and the switches between folders say their kind and folder too (§14.14).
+     *
+     * @return array{n: int, from: string, to: string, archivePath: string, at: int, undone: bool, undoneAt: int|null, kind?: string, folder?: string|null}|null
      */
     public function lastSwitchSaid(): ?array
     {
         $last = $this->lastSwitch();
-        return $last === null ? null : ['n' => $last['n'], 'from' => $last['from'], 'to' => $last['to'], 'archivePath' => $last['archive_path'], 'at' => $last['at'], 'undone' => $last['undone_at'] !== null, 'undoneAt' => $last['undone_at']];
+        if ($last === null) {
+            return null;
+        }
+        $kind = $last['record']['kind'] ?? null;
+        return ['n' => $last['n'], 'from' => $last['from'], 'to' => $last['to'], 'archivePath' => $last['archive_path'], 'at' => $last['at'], 'undone' => $last['undone_at'] !== null, 'undoneAt' => $last['undone_at']]
+            + (is_string($kind) ? ['kind' => $kind, 'folder' => is_string($last['record']['folder'] ?? null) ? $last['record']['folder'] : null] : []);
     }
 
     /** WGE_DATA, where the editions' folders and the server's own are. */
@@ -941,12 +1234,20 @@ final class Editions
         return is_string($path) && preg_match(self::ARCHIVE, $path) === 1 && !in_array(explode('/', $path)[0], self::ARCHIVE_RESERVED, true);
     }
 
-    /** The first folders of the past editions' places in the site, but $except's. @return list<string> */
+    /**
+     * The first folders of the past editions' places in the site and the folders of the editions
+     * kept each in its own (the live one's too, §14.14), but $except's. @return list<string>
+     */
     public function archiveFirsts(?string $except = null): array
     {
         $out = [];
         foreach ($this->all() as $row) {
-            if ($row['state'] === 'past' && $row['archive_path'] !== null && $row['id'] !== $except) {
+            if ($row['id'] === $except) {
+                continue;
+            }
+            if ($row['folder'] !== null) {
+                $out[] = $row['folder'];
+            } elseif ($row['state'] === 'past' && $row['archive_path'] !== null) {
                 $out[] = explode('/', $row['archive_path'])[0];
             }
         }
@@ -1014,10 +1315,135 @@ final class Editions
     }
 
     /**
-     * The ledger after taking switch $n back, in one transaction: $from is live again, $to is being
-     * prepared again, and the switch is marked as taken back.
+     * The ledger after the live edition $id was moved to its own folder (editions.md §14.4), in one
+     * transaction: its folder set, and the move recorded as number $n (from and to the same edition,
+     * the folder as its archive path; record.kind = "folders"). Its state does not change. $also runs
+     * in the same transaction (the page put at the top, the pages put at the root).
+     *
+     * @param array<string, mixed> $record
      */
-    public function recordUndo(int $n, string $from, string $to, ?string $toVisibility = null, ?string $fromVisibility = null): void
+    public function recordFolders(string $id, string $folder, array $record, int $n, ?\Closure $also = null): void
+    {
+        $now = ($this->now)();
+        $this->db->beginTransaction();
+        try {
+            $this->makeSwitches();
+            if ($this->db->query("SELECT state FROM editions WHERE id = " . $this->db->quote($id))->fetchColumn() !== 'live') {
+                throw new \RuntimeException('the edition moved is not the live one');
+            }
+            $this->setFolder($id, $folder);
+            $this->db->prepare('INSERT INTO ' . self::SWITCHES . ' (n, at, from_id, to_id, archive_path, record, undone_at) VALUES (?, ?, ?, ?, ?, ?, NULL)')
+                ->execute([$n, $now, $id, $id, $folder, json_encode(['kind' => 'folders', 'folder' => $folder] + $record, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)]);
+            if ((int) $this->db->lastInsertId() !== $n) {
+                throw new \RuntimeException('the move was not recorded as number ' . $n);
+            }
+            if ($also !== null) {
+                $also();
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * The ledger after taking the move to folders $n back (editions.md §14.4), in one transaction: the
+     * live edition $id is at the root again (its folder's row goes) and the move is marked as taken
+     * back. $also runs in the same transaction (the page at the top and the pages put go).
+     */
+    public function recordFoldersUndo(int $n, string $id, ?\Closure $also = null): void
+    {
+        $now = ($this->now)();
+        $this->db->beginTransaction();
+        try {
+            $this->setFolder($id, null);
+            $this->db->prepare('UPDATE ' . self::SWITCHES . ' SET undone_at = ? WHERE n = ? AND undone_at IS NULL')->execute([$now, $n]);
+            if ($also !== null) {
+                $also();
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * The ledger after a switch between editions each in its own folder (editions.md §14.7), in one
+     * transaction: $from (live in $fromFolder) is past there, its folder as its archive path; $to is
+     * live in its new folder $folder; the switch is recorded as number $n (record.kind =
+     * "folder-switch", the archive path the folder of the one that was live). $also runs in the same
+     * transaction (the page at the top, how the one made live is shown).
+     *
+     * @param array<string, mixed> $record
+     */
+    public function recordFolderSwitch(string $from, string $to, string $fromFolder, string $folder, array $record, int $n, ?\Closure $also = null): void
+    {
+        $now = ($this->now)();
+        $this->db->beginTransaction();
+        try {
+            $this->makeSwitches();
+            // Two live ones for a moment would break the index: the one going first.
+            $this->db->prepare("UPDATE editions SET state = 'past', archive_path = ?, switched_at = ? WHERE id = ? AND state = 'live'")->execute([$fromFolder, $now, $from]);
+            $this->db->prepare("UPDATE editions SET state = 'live', archive_path = NULL, switched_at = ? WHERE id = ? AND state = 'preparing'")->execute([$now, $to]);
+            $this->setFolder($to, $folder);
+            $this->db->prepare('INSERT INTO ' . self::SWITCHES . ' (n, at, from_id, to_id, archive_path, record, undone_at) VALUES (?, ?, ?, ?, ?, ?, NULL)')
+                ->execute([$n, $now, $from, $to, $fromFolder, json_encode(['kind' => 'folder-switch', 'folder' => $folder] + $record, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)]);
+            if ((int) $this->db->lastInsertId() !== $n) {
+                throw new \RuntimeException('the switch was not recorded as number ' . $n);
+            }
+            if ($also !== null) {
+                $also();
+            }
+            if ((int) $this->db->query("SELECT COUNT(*) FROM editions WHERE state = 'live'")->fetchColumn() !== 1
+                || $this->db->query("SELECT state FROM editions WHERE id = " . $this->db->quote($to))->fetchColumn() !== 'live'
+                || ($this->folders()[$from] ?? null) !== $fromFolder) {
+                throw new \RuntimeException('the ledger did not change as asked');
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * The ledger after taking the switch between folders $n back (editions.md §14.7), in one
+     * transaction: $from is live again (in its folder, shown as it is now: its folder was not written
+     * again), $to is being prepared again, shown as before the switch ($toVisibility), its folder's row
+     * gone; the switch is marked as taken back. $also runs in the same transaction (the page at the top).
+     */
+    public function recordFolderSwitchUndo(int $n, string $from, string $to, ?string $toVisibility, ?\Closure $also = null): void
+    {
+        $now = ($this->now)();
+        $this->db->beginTransaction();
+        try {
+            $this->db->prepare("UPDATE editions SET state = 'preparing', archive_path = NULL, switched_at = ? WHERE id = ? AND state = 'live'")->execute([$now, $to]);
+            $this->setFolder($to, null);
+            $this->setVisibility($to, $toVisibility);
+            $this->db->prepare("UPDATE editions SET state = 'live', archive_path = NULL, switched_at = ? WHERE id = ? AND state = 'past'")->execute([$now, $from]);
+            $this->db->prepare('UPDATE ' . self::SWITCHES . ' SET undone_at = ? WHERE n = ? AND undone_at IS NULL')->execute([$now, $n]);
+            if ($also !== null) {
+                $also();
+            }
+            if ($this->db->query("SELECT state FROM editions WHERE id = " . $this->db->quote($from))->fetchColumn() !== 'live'
+                || $this->db->query("SELECT state FROM editions WHERE id = " . $this->db->quote($to))->fetchColumn() !== 'preparing') {
+                throw new \RuntimeException('the ledger did not change as asked');
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * The ledger after taking switch $n back, in one transaction: $from is live again, $to is being
+     * prepared again, and the switch is marked as taken back. $also runs in the same transaction (the
+     * tables of the folders and of the page at the top, editions.md §14.14).
+     */
+    public function recordUndo(int $n, string $from, string $to, ?string $toVisibility = null, ?string $fromVisibility = null, ?\Closure $also = null): void
     {
         $now = ($this->now)();
         $this->db->beginTransaction();
@@ -1029,6 +1455,9 @@ final class Editions
             $this->setVisibility($from, $fromVisibility);
             $this->db->prepare("UPDATE editions SET state = 'live', archive_path = NULL, switched_at = ? WHERE id = ? AND state = 'past'")->execute([$now, $from]);
             $this->db->prepare('UPDATE ' . self::SWITCHES . ' SET undone_at = ? WHERE n = ?')->execute([$now, $n]);
+            if ($also !== null) {
+                $also();
+            }
             if ($this->db->query("SELECT state FROM editions WHERE id = " . $this->db->quote($from))->fetchColumn() !== 'live') {
                 throw new \RuntimeException('the ledger did not change as asked');
             }

@@ -12,6 +12,9 @@ declare(strict_types=1);
 
 namespace WebGenEngine\Server;
 
+// The words of the answers, in the request's language (docs/design/admin-english.md).
+require_once __DIR__ . '/Words.php';
+
 final class Standalone
 {
     /** A page's id, as Api reads it. */
@@ -41,6 +44,12 @@ final class Standalone
      */
     public const ROUTES = [
         ['GET', '#^/$#D', 'open'],
+        // A plugin's screen in the admin (plugin-admin-ui.md §1.3, PluginUi): its shell to one signed in
+        // (the second step too), who it is opened to (answer()); its files by their mark and WGE's two
+        // files to the shell's document; nothing else under the way. Before the editor's files' row, so
+        // that no file of packages/editor/plugin-ui/ is given there as an editor's file.
+        ['GET', '#^/editor/plugin-ui/' . Plugins::ID . '/$#D', 'edit'],
+        ['GET', '#^/editor/plugin-ui/#', 'open'],
         // The editor's files and the source's, as in the repository; the sign-in page is one of them.
         ['GET', '#^/editor/[A-Za-z0-9._/-]*$#D', 'open'],
         // The site's theme, before the row for the source's other files.
@@ -74,6 +83,10 @@ final class Standalone
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:publish|undo-publish|delete|restore)$#D', 'publish'],
         // A part's: the pages its publishing would change, asked before it is published (nocode-plugins.md §2.6).
         ['GET', '#^/api/pages/' . self::PAGE . '/impact$#D', 'publish'],
+        // Raw HTML of admins (rendering.md §7.23): which contents go out as written, seen by all who write
+        // (the editor says so on the box); trusting one, or taking it back, by admins only.
+        ['GET', '#^/api/pages/' . self::PAGE . '/raw-html$#D', 'edit'],
+        ['POST', '#^/api/pages/' . self::PAGE . '/raw-html$#D', 'admin'],
         // A blog's categories and tags (taxonomy.md §2.7): seen by all who write and put on a post as its
         // title is; made, changed and deleted by those who publish (a change writes the published posts).
         ['GET', '#^/api/terms$#D', 'edit'],
@@ -82,6 +95,9 @@ final class Standalone
         // The site's plugins, listed and turned on or off by admins (plugins.md §5).
         ['GET', '#^/api/plugins$#D', 'admin'],
         ['POST', '#^/api/plugins/' . Plugins::ID . '/(?:enable|disable)$#D', 'admin'],
+        // The plugins' screens in the admin one may open (plugin-admin-ui.md §2.6): to all signed in,
+        // each answered only those opened to them.
+        ['GET', '#^/api/plugin-ui$#D', 'edit'],
         // A plugin as a zip (PluginFiles, nocode-plugins.md §4.3, §4.4): the site's parts and types
         // taken out, and one without scripts added from the screen and deleted again, by admins only.
         ['GET', '#^/api/plugin-files$#D', 'admin'],
@@ -140,6 +156,8 @@ final class Standalone
         // The second step of signing in, and one's own sessions (§10). Someone who must set the second
         // step up first may use only these, ping, signing out and their own password.
         ['GET', '#^/api/account$#D', 'signed-in'],
+        // One's language for the admin screens (admin-english.md §4.1): a choice of words, while setting the second step up too.
+        ['POST', '#^/api/account/lang$#D', 'signed-in'],
         // Confirming who one is again, before the weighty changes to others' accounts (§10.6).
         ['POST', '#^/api/account/reauth$#D', 'signed-in'],
         ['POST', '#^/api/account/second-factor/(?:begin|confirm|recovery-codes|remove)$#D', 'signed-in'],
@@ -176,6 +194,12 @@ final class Standalone
         // Passkeys (Passkeys.php, passkey.md §3): signing in with one, and one's own, added and deleted
         // after confirming who one is.
         ['POST', '#^/api/login/passkey(?:/begin)?$#D', 'open'],
+        // Signing in with another provider's account (ExternalLogin.php, external-login.md §3): begun
+        // here, back at the callback (the one way with a query, answered before the plain paths' check),
+        // and who one is confirmed again at the provider by those whose account is its.
+        ['POST', '#^/api/login/external/begin$#D', 'open'],
+        ['GET', '#^/api/login/external/callback$#D', 'open'],
+        ['POST', '#^/api/account/reauth/external$#D', 'signed-in'],
         ['GET', '#^/api/account/passkeys$#D', 'signed-in'],
         ['POST', '#^/api/account/passkeys(?:/begin|/\d{1,9}/delete)?$#D', 'signed-in'],
         // An admin takes someone's passkeys off, the second step staying (passkey.md §2.8).
@@ -214,51 +238,64 @@ final class Standalone
     private const GOOGLE_FONTS = 'https://fonts.gstatic.com';
 
     /**
-     * What the editor shows for a refusal; it shows "message" as it is, beside sentences of its own:
-     * each one ends with "。" (wording.md §3.6).
+     * What the editor shows for a refusal, as the key of its words (words/<language>/auth.json): the
+     * editor shows "message" as it is, beside sentences of its own, so each one ends a sentence
+     * (wording.md §3.6). Written in the request's language (messageFor; admin-english.md §5).
      */
     private const MESSAGES = [
-        'unauthenticated' => 'ログインしてください。しばらく操作しなかったときは、もう一度ログインしてください。',
-        'edit' => 'この操作をする権限がありません。',
-        'publish' => '公開・公開の取り消し・削除・復元は、編集者か管理者だけができます。公開中のページのタイトルや日付の変更も同じです。',
-        'admin' => '管理者だけができる操作です。',
-        'login-failed' => 'ユーザー名かパスワードが違います。',
-        'throttled' => 'ログインの失敗が続いたため、しばらく受け付けません。15 分ほど待ってから、もう一度試してください。',
-        'wrong-password' => '現在のパスワードが違います。',
-        'invalid-name' => 'ユーザー名は、英小文字・数字・ハイフン・アンダースコアで 32 文字までにしてください（先頭は英小文字か数字）。',
-        'invalid-role' => '役割は、管理者・編集者・書き手から選んでください。',
-        'exists' => 'そのユーザー名はすでに使われています。',
-        'no-user' => 'そのユーザーはいません。',
-        'last-admin' => '管理者が 1 人もいなくなるため、変更できません。先にほかの人を管理者にしてください。',
-        'self' => '自分自身には使えません。自分のパスワードは「パスワードの変更」から変更してください。',
-        'password-short' => 'パスワードは 12 文字以上にしてください。',
-        'password-long' => 'パスワードが長すぎます。72 バイト（半角で 72 文字、全角ならおよそ 24 文字）までにしてください。',
-        'password-chars' => 'パスワードに使えない文字（改行など）が入っています。',
-        'bad-request' => '要求の形が正しくありません。',
-        'same-origin' => '編集画面と公開サイトが同じアドレス（オリジン）にあるため、サイトを見る人のブラウザで動くスクリプトを持つプラグインは有効にできません。公開サイトを別のサブドメインに分けるか、サーバー管理者に相談してください。',
-        'done' => '管理者はすでに登録されています。ログインしてください。',
-        'no-passphrase' => 'サーバーにセットアップ用パスフレーズのファイルがありません。サーバー管理者が、WebGenEngine のデータのフォルダに first-admin.txt を置いてください。',
-        'passphrase-short' => 'セットアップ用パスフレーズが短すぎます（' . self::MIN_PASSPHRASE . ' 文字以上）。サーバー管理者がファイルを書き直してください。',
-        'wrong-passphrase' => 'セットアップ用パスフレーズが違います。',
-        'code-needed' => '認証アプリに表示されている 6 桁の確認コードを入力してください。スマートフォンが手元にないときは、バックアップコードを入力します。',
-        'code-failed' => '確認コードが違います。確認コードは 30 秒ごとに変わるため、いま表示されている確認コードを入力してください。バックアップコードは 1 つにつき 1 回しか使えません。',
-        'enroll' => 'このサイトでは 2 段階認証が必須です。続けるには、「アカウント」の画面で 2 段階認証を設定してください。',
-        'no-pending' => '設定の途中の情報がありません。はじめからやり直してください。',
-        'no-second-factor' => '2 段階認証を設定していません。',
-        'second-factor-required' => 'このサイトでは 2 段階認証が必須のため、無効にできません。機種変更のときは「再設定」を使ってください。',
-        'no-session' => 'そのログインはすでに終了しています。',
-        'current-session' => 'いま使っているこの画面のログインは、「ログアウト」で終了してください。',
-        'code-locked' => '確認コードの間違いが続いたため、認証アプリの確認コードは受け付けていません。バックアップコードを入力してください（無ければ管理者に 2 段階認証を無効にしてもらってください）。パスワードが人に知られているおそれがあるので、ログインしたらパスワードを変更してください。',
-        'reauth' => 'この操作の前に、あなたのパスワード（2 段階認証を設定していれば、確認コードも）をもう一度確認します。',
-        'current-code-failed' => '確認コードが違うか、入力されていません。認証アプリの 6 桁の確認コードか、バックアップコードを入力してください。',
+        'unauthenticated' => 'auth.unauthenticated',
+        'edit' => 'auth.edit',
+        'publish' => 'auth.publish',
+        'admin' => 'auth.admin',
+        'login-failed' => 'auth.login-failed',
+        'throttled' => 'auth.throttled',
+        'wrong-password' => 'auth.wrong-password',
+        'invalid-name' => 'auth.invalid-name',
+        'invalid-role' => 'auth.invalid-role',
+        'exists' => 'auth.exists',
+        'no-user' => 'auth.no-user',
+        'last-admin' => 'auth.last-admin',
+        'self' => 'auth.self',
+        'password-short' => 'auth.password-short',
+        'password-long' => 'auth.password-long',
+        'password-chars' => 'auth.password-chars',
+        'bad-request' => 'auth.bad-request',
+        'same-origin' => 'auth.same-origin',
+        'done' => 'auth.done',
+        'no-passphrase' => 'auth.no-passphrase',
+        'passphrase-short' => 'auth.passphrase-short',
+        'wrong-passphrase' => 'auth.wrong-passphrase',
+        'code-needed' => 'auth.code-needed',
+        'code-failed' => 'auth.code-failed',
+        'enroll' => 'auth.enroll',
+        'no-pending' => 'auth.no-pending',
+        'no-second-factor' => 'auth.no-second-factor',
+        'second-factor-required' => 'auth.second-factor-required',
+        'no-session' => 'auth.no-session',
+        'current-session' => 'auth.current-session',
+        'code-locked' => 'auth.code-locked',
+        'reauth' => 'auth.reauth',
+        'current-code-failed' => 'auth.current-code-failed',
+        // Signing in with another provider's account (external-login.md).
+        'external-account' => 'auth.external-account',
+        'not-external' => 'auth.not-external',
+        'provider' => 'auth.provider',
     ];
-    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409, 'code-locked' => 423, 'current-code-failed' => 409, 'reauth' => 403];
+    /** The values the words of MESSAGES put in. */
+    private const MESSAGE_VALUES = ['passphrase-short' => ['min' => self::MIN_PASSPHRASE]];
+    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409, 'code-locked' => 423, 'current-code-failed' => 409, 'reauth' => 403, 'external-account' => 409, 'not-external' => 409, 'provider' => 502];
 
     /** The passphrase for the first admin: a file the operator writes, at least this many characters. */
     public const MIN_PASSPHRASE = 20;
     public const PASSPHRASE_FILE = 'first-admin.txt';
     /** Under this key the passphrase's tries are limited; no name can be it. */
     private const SETUP_KEY = '#setup';
+
+    /**
+     * The way another provider sends people back to (self::EXTERNAL_CALLBACK, the same; written out so
+     * that every request is answered without ExternalLogin.php, which only a server that has one reads).
+     */
+    public const EXTERNAL_CALLBACK = '/api/login/external/callback';
 
     private const NOT_FOUND = [404, ['Content-Type' => 'text/plain; charset=utf-8'] + self::HEADERS, "not found\n"];
 
@@ -276,8 +313,12 @@ final class Standalone
     private bool $presenceReady = false;
     /** What a request adds to its line of the audit (a plugin's zip taken into the site: what went in); written once, then gone. */
     private ?array $auditMore = null;
+    /** The answer the way of the plugins' screens gave in this request (handle() gives it as it is), or null. */
+    private ?array $pluginUiReply = null;
     /** Whether the one asking is signed in but must set up the second step before anything else (§10.3). */
     private bool $enroll = false;
+    /** The words of this request's answers, in its language (admin-english.md §4.3): never a right. */
+    private ?Words $words = null;
     /** The editor's Content-Security-Policy, with the hosts of the themes' fonts (policy()): on every answer. */
     private readonly string $policy;
 
@@ -357,6 +398,8 @@ final class Standalone
         private readonly ?WpThemeParts $themeParts = null,
         /** A plugin as a zip, taken out and added from the screen (nocode-plugins.md §4.3, §4.4); null: those ways answer 404 */
         private readonly ?PluginFiles $pluginFiles = null,
+        /** Signing in with another provider's account (external-login.md); null: those ways answer 404 */
+        private readonly ?ExternalLogin $externalLogin = null,
         /** Why the contact forms are off when they are ('no-site-url': no site's address set); their ways' 404 says it */
         private readonly ?string $formsOff = null,
         /** A plugin's zip taken into the site (nocode-plugins.md §4.9); null: no such way (404) */
@@ -369,6 +412,8 @@ final class Standalone
          * @var list<array<string, mixed>|null>
          */
         array $fontThemes = [],
+        /** The public site's address (siteUrl): an http:// one's origin is let in for pictures (policy()) */
+        ?string $siteUrl = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -383,7 +428,7 @@ final class Standalone
         // folder the path is the folder's, which __Host- does not allow: __Secure- keeps the rest.
         $this->cookie = !$this->secure ? 'wge-session' : ($base === '' ? '__Host-wge-session' : '__Secure-wge-session');
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
-        $this->policy = self::policy([$theme, ...$fontThemes]);
+        $this->policy = self::policy([$theme, ...$fontThemes], $siteUrl);
     }
 
     /**
@@ -395,8 +440,13 @@ final class Standalone
      *
      * @param list<mixed> $themes
      */
-    public static function policy(array $themes): string
+    public static function policy(array $themes, ?string $siteUrl = null): string
     {
+        // The public site's origin where it is http:// (an https one is in "https:" already): the
+        // security screen's check of the public folder loads pictures from it (security.mjs). That one
+        // origin only, and only in its plain form (the night's e2e, e2e-checks.md §1.4 の 3).
+        $site = $siteUrl === null ? null : self::originOf($siteUrl);
+        $images = $site !== null && preg_match('#^http://[a-z0-9.-]+(?::[0-9]{1,5})?$#D', $site) === 1 ? " {$site}" : '';
         $styles = [self::GOOGLE_STYLES];
         foreach ($themes as $theme) {
             $sheets = is_array($theme) && is_array($theme['font'] ?? null) ? ($theme['font']['stylesheet'] ?? []) : [];
@@ -407,7 +457,7 @@ final class Standalone
             }
         }
         $fonts = count($styles) > 1 ? 'https:' : self::GOOGLE_FONTS;
-        return str_replace(["style-src 'self' 'unsafe-inline';", "font-src 'self';"], ["style-src 'self' 'unsafe-inline' " . implode(' ', $styles) . ';', "font-src 'self' {$fonts};"], self::POLICY);
+        return str_replace(["style-src 'self' 'unsafe-inline';", "font-src 'self';", "img-src 'self' blob: https:;"], ["style-src 'self' 'unsafe-inline' " . implode(' ', $styles) . ';', "font-src 'self' {$fonts};", "img-src 'self' blob: https:{$images};"], self::POLICY);
     }
 
     /**
@@ -576,9 +626,35 @@ final class Standalone
      */
     public function handle(string $method, string $target, string $body, array $headers): array
     {
+        $this->pluginUiReply = null;
+        // Its header, else its cookie, else the browser's, each only when it is ja or en: it picks
+        // the words of "message" and nothing else (admin-english.md §3.3, §4.3).
+        $this->words = Words::forRequest($headers);
         $reply = $this->respond($method, $target, $body, $headers);
+        // Under the way of the plugins' screens (plugin-admin-ui.md §1.3, §1.5), judged on the target as
+        // received (the folder's base, a query, escapes), in any case of its letters (a server whose
+        // files' names take any case would give /editor/Plugin-UI/… as the editor's files): the way's own
+        // answer, or its 404, with the way's headers alone. Never the editor's (its CSP would undo the
+        // sandbox), never a 3xx.
+        $raw = strtolower($target);
+        $base = strtolower($this->base);
+        if (str_starts_with($raw, $base . '/editor/plugin-ui/')) {
+            return $this->pluginUiReply ?? PluginUi::notFound($this->requestOrigin($headers));
+        }
         $reply[1]['Content-Security-Policy'] = $this->policy;
+        // The page that frames a screen (§1.2, §9.1): its frames go to the way only, never elsewhere on
+        // this origin. Failing to narrow it fails the page, never the guard.
+        if (explode('?', $raw, 2)[0] === $base . '/editor/plugin-ui.html') {
+            $reply[1]['Content-Security-Policy'] = PluginUi::pagePolicy($this->policy, $this->requestOrigin($headers), $this->base)
+                ?? throw new \LogicException('the editor\'s policy has no single frame-src \'self\' to narrow');
+        }
         return $reply;
+    }
+
+    /** The editor's origin a request came to (by its Host; the first where it is none of them). */
+    private function requestOrigin(array $headers): string
+    {
+        return $this->origins[(int) array_search(strtolower($headers['host'] ?? ''), $this->hosts, true)];
     }
 
     /**
@@ -598,7 +674,7 @@ final class Standalone
         }
         // Only the names it is set up for: another name pointed at this server (DNS rebinding) is refused.
         if (!in_array(strtolower($headers['host'] ?? ''), $this->hosts, true)) {
-            return self::refused($target, 403, 'forbidden');
+            return $this->refused($target, 403, 'forbidden');
         }
         // In a folder ("/cms"), only what is under it is the editor's; the table reads the rest of the path.
         if ($this->base !== '') {
@@ -610,22 +686,27 @@ final class Standalone
             }
             $target = substr($target, strlen($this->base));
         }
+        // The provider's answer comes back with a query (external-login.md §3): the one way that has one,
+        // answered here, before the plain paths' check, with no session's cookie read (none comes).
+        if ($method === 'GET' && ($target === self::EXTERNAL_CALLBACK || str_starts_with($target, self::EXTERNAL_CALLBACK . '?'))) {
+            return $this->externalCallback((string) substr($target, strlen(self::EXTERNAL_CALLBACK) + 1), $headers);
+        }
         // Plain paths only, as Front.php: no query, no escapes, no dot segments.
         if (preg_match('#^/[A-Za-z0-9._/-]*$#D', $target) !== 1 || str_contains($target, '..') || str_contains($target, '//')) {
             return self::NOT_FOUND;
         }
         $route = self::routeOf($method, $target);
         if ($route === null) {
-            return self::refused($target, 403, 'forbidden');
+            return $this->refused($target, 403, 'forbidden');
         }
         // A contact form (FORM_POST): before the editor's own checks, and with no cookie (forms.md §3).
         if ($method === 'POST' && preg_match(self::FORM_POST, $target, $m) === 1) {
-            return $this->forms === null ? self::refused($target, 403, 'forbidden')
+            return $this->forms === null ? $this->refused($target, 403, 'forbidden')
                 : [303, ['Location' => $this->forms->receive($m[1], $m[2], $body, $headers), 'Content-Type' => 'text/plain; charset=utf-8'] + self::HEADERS, ''];
         }
         // A change must come from the editor's own pages (server.md §2.2, standalone.md §4).
         if ($method === 'POST' && !$this->fromHere($headers)) {
-            return self::refused($target, 403, 'forbidden');
+            return $this->refused($target, 403, 'forbidden');
         }
         $token = self::cookieOf($headers['cookie'] ?? '', $this->cookie);
         // The editor's beat and the list's reading every minute (editor-ux.md §6.1): read without
@@ -639,20 +720,21 @@ final class Standalone
         if ($method === 'POST' && $account !== null && !$beat) {
             $this->actor = $account['name'];
         }
-        $this->enroll = $account !== null && $this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']);
+        // Another provider's account passed that provider's second step instead (external-login.md §6.1).
+        $this->enroll = $account !== null && $this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']) && !$this->accounts->isExternal($account['name']);
         if ($need !== 'open' && $account === null) {
-            $reply = self::refused($target, 401, 'unauthenticated');
+            $reply = $this->refused($target, 401, 'unauthenticated');
         } elseif ($this->enroll && $need !== 'open' && $need !== 'signed-in') {
             // Signed in with the password only, where the second step is required: nothing but setting it up.
-            $reply = self::json(403, ['ok' => false, 'reason' => 'enroll', 'enroll' => true, 'message' => self::MESSAGES['enroll']]);
+            $reply = self::json(403, ['ok' => false, 'reason' => 'enroll', 'enroll' => true] + $this->messageFor('enroll'));
         } elseif ($need !== 'open' && $need !== 'signed-in' && !in_array($need, $account['can'], true)) {
-            $reply = self::json(403, ['ok' => false, 'reason' => 'forbidden', 'need' => $need, 'message' => self::MESSAGES[$need]]);
+            $reply = self::json(403, ['ok' => false, 'reason' => 'forbidden', 'need' => $need] + $this->messageFor($need));
         } else {
             try {
                 $reply = $this->answer($method, $target, $body, $headers, $token, $account);
             } catch (BodyTooLarge) {
                 // A body input() does not decode (it would take far more than its bytes): as the save API says one.
-                $reply = self::failed('too-large', 413);
+                $reply = $this->failed('too-large', 413);
             }
         }
         // A session that is over is forgotten by the browser too.
@@ -660,6 +742,12 @@ final class Standalone
             $reply[1]['Set-Cookie'] = $this->cookieFor('');
         }
         if ($method === 'POST' && $this->actor !== null) {
+            // A change a plugin's screen asked for (plugin-admin-ui.md §2.3): the editor's code says so, and
+            // the record says it. A mark, not a guard: any code of the editor's origin could send it. A
+            // plugin's id only (Plugins::ID); anything else is not written.
+            if (preg_match('/^plugin:(' . Plugins::ID . ')$/D', $headers['x-wge-via'] ?? '', $via) === 1) {
+                $this->auditMore = ($this->auditMore ?? []) + ['via' => 'plugin:' . $via[1]];
+            }
             $this->record($this->actor, $target, $reply[0]);
         }
         return $reply;
@@ -667,6 +755,16 @@ final class Standalone
 
     private function answer(string $method, string $target, string $body, array $headers, ?string $token, ?array $account): array
     {
+        // A plugin's screen in the admin (plugin-admin-ui.md §1.3): everything under its way is answered
+        // here, never as the editor's files (handle() gives what this kept, or the way's 404).
+        if (str_starts_with($target, '/editor/plugin-ui/')) {
+            return $this->pluginUi($target, $headers, $account);
+        }
+        if ($target === '/api/plugin-ui') {
+            // The screens this person may open (§2.6): none where there are no plugins (as /api/plugins).
+            return $this->plugins === null ? self::json(404, ['ok' => false, 'reason' => 'not-found'])
+                : self::json(200, ['ok' => true, 'screens' => $this->pluginScreens()->screensFor($account['can'] ?? [])]);
+        }
         // Api is told who asks (review.md §4): the name signed in, never what the browser sent.
         $headers = ['x-svc-actor' => $account['name'] ?? ''] + $headers;
         if ($target === '/') {
@@ -689,17 +787,20 @@ final class Standalone
         if (!$this->viewerScripts && preg_match('#^/api/plugins/([^/]+)/enable$#D', $target, $m) === 1) {
             $rights = self::input($body)['permissions'] ?? null;
             if (is_array($rights) && in_array('viewer-script', $rights, true) && !($this->plugins?->isBundled($m[1]) ?? false)) {
-                return self::failed('same-origin', 409);
+                return $this->failed('same-origin', 409);
             }
         }
         if ($target === '/api/ping') {
             if ($account === null) {
                 // Nothing of the site before signing in: only that this server signs people in.
-                return self::json(401, ['ok' => false, 'reason' => 'unauthenticated', 'login' => true, 'message' => self::MESSAGES['unauthenticated']]);
+                // The button's words: the operator's own as written; WGE's own in the request's language.
+                $label = $this->externalLogin?->label();
+                return self::json(401, ['ok' => false, 'reason' => 'unauthenticated', 'login' => true] + $this->messageFor('unauthenticated') + ($label === null ? [] : ['external' => $label === ExternalLogin::DEFAULT_LABEL ? $this->words()->t('auth.external-label') : $label]));
             }
             if ($this->enroll) {
                 // Nor before the second step is set up where it is required: who, and that it is needed.
-                return self::json(403, ['ok' => false, 'reason' => 'enroll', 'enroll' => true, 'account' => $account, 'message' => self::MESSAGES['enroll']]);
+                // The language chosen goes with the account here too, the screens following it (admin-english.md §2.6).
+                return self::json(403, ['ok' => false, 'reason' => 'enroll', 'enroll' => true, 'account' => $account + $this->chosenLang($account['name'])] + $this->messageFor('enroll'));
             }
             [$status, $reply] = $this->api->handle('GET', '/api/ping', '', $headers);
             // While cron is not running, opening the editor tells the admins by e-mail what turned bad or
@@ -709,11 +810,24 @@ final class Standalone
             }
             // Where the second step is each one's choice (optional), one who has not set it up is told
             // it is advised: the screens show a link to it (standalone.md §10.3).
-            $suggest = !$this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']);
-            return self::json($status, $reply + ($status === 200 ? ['account' => $account + ($suggest ? ['secondFactor' => 'suggested'] : [])] : []));
+            $external = $this->externalOf($account);
+            $suggest = $external === [] && !$this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']);
+            // And the language they chose, for the screens to follow (admin-english.md §2.6); none while it is auto.
+            // Where the server has WebGenEngine's own updates (a rental server's kit), the admins are
+            // told so: their page asks for them only then (updates.md §9; no 404 elsewhere).
+            $updates = $this->updates !== null && ($account['role'] ?? null) === 'admin' ? ['updates' => true] : [];
+            return self::json($status, $reply + ($status === 200 ? ['account' => $account + $external + ($suggest ? ['secondFactor' => 'suggested'] : []) + $this->chosenLang($account['name'])] + $updates : []));
         }
         if ($target === '/api/login') {
             return $this->login($body, $token, $headers);
+        }
+        // Another provider's account (external-login.md §3, §7): signing in begun, and who one is confirmed there again.
+        if ($target === '/api/login/external/begin' || $target === '/api/account/reauth/external') {
+            return $this->externalBegin($target, $body, $headers, $token, $account);
+        }
+        // What another provider's account does not have here: a password, a second step, passkeys (§6).
+        if ($account !== null && $method === 'POST' && preg_match('#^/api/account/(?:password|reauth|second-factor/(?:begin|confirm|recovery-codes)|passkeys(?:/begin)?)$#D', $target) === 1 && $this->accounts->isExternal($account['name'])) {
+            return $this->failed('external-account', 409);
         }
         // Passkeys, before the other ways under /api/account/ (passkey.md). The rows say which paths.
         if (str_starts_with($target, '/api/login/passkey') || str_starts_with($target, '/api/account/passkeys') || preg_match('#^/api/users/[^/]+/passkeys$#D', $target) === 1) {
@@ -876,7 +990,7 @@ final class Standalone
             // Only these two ways, by their whole address: a way added later under the same name is
             // weighty unless added here on purpose.)
             if ($method === 'POST' && !in_array($target, ['/api/security/site-probe', '/api/security/site-probe/done'], true) && !$this->accounts->identityConfirmed((string) $token)) {
-                return self::failed('reauth', 403);
+                return $this->failed('reauth', 403);
             }
             [$status, $reply] = $this->security->handle($method, $target, $body, (string) $account['name']);
             return self::json($status, $reply);
@@ -888,7 +1002,7 @@ final class Standalone
                 return self::json(404, ['ok' => false, 'reason' => 'not-found']);
             }
             if (in_array($target, ['/api/updates/apply', '/api/updates/rollback', '/api/updates/keep'], true) && !$this->accounts->identityConfirmed((string) $token)) {
-                return self::failed('reauth', 403);
+                return $this->failed('reauth', 403);
             }
             try {
                 [$status, $reply] = $this->updates->handle($method, $target, $body, (string) $account['name']);
@@ -910,7 +1024,7 @@ final class Standalone
             // A request to publish, its answer, and a publishing that answers one, told by e-mail (mail.md §14).
             $open = $this->notices?->openRequest($target, self::input($body));
             [$status, $reply] = $this->api->handle($method, $target, $body, $headers);
-            $this->notices?->afterApi($target, $status, $reply, $open, $account['name'] ?? '');
+            $this->notices?->afterApi($target, $status, $reply, $open, $account['name'] ?? '', $this->api->entryTitle(...));
             if ($status === 200 && preg_match('#^/api/pages/([a-z0-9-]+)/(publish|undo-publish)$#D', $target, $m) === 1) {
                 if ($this->copySamples) {
                     $this->copySampleImages();
@@ -973,7 +1087,7 @@ final class Standalone
         $input = self::input($body);
         $code = $input['code'] ?? null;
         if (!is_string($input['name'] ?? null) || !is_string($input['password'] ?? null) || ($code !== null && (!is_string($code) || strlen($code) > 64))) {
-            return self::failed('bad-request', 400);
+            return $this->failed('bad-request', 400);
         }
         $result = $this->accounts->signIn(strtolower(trim($input['name'])), $input['password'], $code, (string) ($headers['user-agent'] ?? ''));
         if (!$result['ok']) {
@@ -985,7 +1099,7 @@ final class Standalone
             } elseif (in_array($result['reason'], ['code-needed', 'code-failed', 'code-locked'], true)) {
                 $this->actor = strtolower(trim($input['name']));
             }
-            return self::failed($result['reason'], 401);
+            return $this->failed($result['reason'], 401);
         }
         // A new session every time: one the browser brought ends here.
         if ($token !== null) {
@@ -999,6 +1113,10 @@ final class Standalone
         $device = $this->notices?->signedIn($result['account']['name'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''), fn (): bool => $this->accounts->session($result['token']) !== null, hash('sha256', $result['token']));
         // Passkeys added lately are told of at every sign-in for a while (passkey.md §2.8); none, no key.
         $recent = $this->passkeys?->recentFor($result['account']['name']) ?? [];
+        // The language the sign-in page was in, kept for the mail sent while theirs is auto; the one
+        // they chose said, for the screens to follow (admin-english.md §4.1, §4.4).
+        $this->accounts->noteLang($result['account']['name'], $this->words?->lang() ?? '');
+        $result['account'] += $this->chosenLang($result['account']['name']);
         return self::json(200, ['ok' => true, 'account' => $result['account']] + ($enroll ? ['enroll' => true] : []) + ($recent === [] ? [] : ['newPasskeys' => $recent]), ['Set-Cookie' => $device === null ? $session : [$session, $this->deviceCookieFor($device)]]);
     }
 
@@ -1007,11 +1125,11 @@ final class Standalone
         $input = self::input($body);
         $code = $input['code'] ?? null;
         if (!is_string($input['current'] ?? null) || !is_string($input['password'] ?? null) || ($code !== null && (!is_string($code) || strlen($code) > 64))) {
-            return self::failed('bad-request', 400);
+            return $this->failed('bad-request', 400);
         }
         $result = $this->accounts->changePassword($account['name'], $input['current'], $input['password'], (string) ($headers['user-agent'] ?? ''), (string) $token, $code);
         if (!$result['ok']) {
-            return self::failed($result['reason'], 422);
+            return $this->failed($result['reason'], 422);
         }
         // The browsers known for the sign-in notices, but this one, are new again (mail.md §13.1).
         $this->notices?->forgetDevices($account['name'], $this->deviceOf($headers));
@@ -1042,10 +1160,15 @@ final class Standalone
         if (array_key_exists('actor', $r)) {
             $this->actor = $r['actor'];
         }
+        // The words of a refusal (and of the list's "not here" with its reason), in the request's language.
         $reason = $r['body']['reason'] ?? '';
-        $reply = $r['body'] + (($r['body']['ok'] ?? false) === false && isset(self::MESSAGES[$reason]) ? ['message' => self::MESSAGES[$reason]] : []);
+        $reply = $r['body'] + ($reason !== '' && (($r['body']['ok'] ?? false) === false || isset(Passkeys::MESSAGES[$reason])) ? $this->messageFor($reason) : []);
         $cookie = [];
         if (isset($r['session'])) {
+            // Signed in: the language the screen was in noted, and the one chosen said (as signing in with the password).
+            $signedIn = (string) $r['body']['account']['name'];
+            $this->accounts->noteLang($signedIn, $this->words?->lang() ?? '');
+            $reply['account'] += $this->chosenLang($signedIn);
             if ($token !== null) {
                 $this->accounts->signOut($token);
             }
@@ -1072,6 +1195,126 @@ final class Standalone
         return self::json($r['status'], $reply, $cookie);
     }
 
+    // ------------------------------------------------------------ another provider's account (external-login.md)
+
+    /** What an account of another provider adds to its account's answer: external, and its display name. */
+    private function externalOf(array $account): array
+    {
+        $external = $this->accounts->externalOf($account['name']);
+        return $external === null ? [] : ['external' => true] + ($external['display'] !== '' ? ['display' => $external['display']] : []);
+    }
+
+    /**
+     * A sign-in at the provider begun (§4): its address to go to, and the binding's cookie. For
+     * /api/account/reauth/external, confirming who one is again (§7), only for another provider's account.
+     */
+    private function externalBegin(string $target, string $body, array $headers, ?string $token, ?array $account): array
+    {
+        if ($this->externalLogin === null) {
+            return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+        }
+        $input = self::input($body);
+        if ($input === null) {
+            return $this->failed('bad-request', 400);
+        }
+        $reauth = $target === '/api/account/reauth/external';
+        if ($reauth && ($account === null || !$this->accounts->isExternal($account['name']))) {
+            return $this->failed('not-external', 409);
+        }
+        $origin = $this->origins[(int) array_search(strtolower($headers['host'] ?? ''), $this->hosts, true)];
+        // Begun by a link (external-login.md §8.1): the page says so, and it is counted apart.
+        $link = $input['link'] ?? false;
+        if (!is_bool($link) || ($link && $reauth)) {
+            return $this->failed('bad-request', 400);
+        }
+        $begun = $this->externalLogin->begin($reauth ? 'reauth' : 'login', $origin, $this->base, ExternalLogin::page($input['next'] ?? null), $this->accounts->source(), $reauth ? hash('sha256', (string) $token) : null, $this->deviceOf($headers), $link);
+        if (($begun['reason'] ?? '') === 'link-limit') {
+            return self::json(429, ['ok' => false, 'reason' => 'link-limit']);
+        }
+        if (!$begun['ok']) {
+            // Its own words for too many begun: not the password's limit (15 minutes) but the provider's (10).
+            return $begun['reason'] === 'throttled'
+                ? self::json(429, ['ok' => false, 'reason' => 'throttled', 'message' => $this->words()->t('auth.external-throttled')])
+                : $this->failed($begun['reason'], self::STATUS[$begun['reason']] ?? 400);
+        }
+        return self::json(200, ['ok' => true, 'url' => $begun['url']], ['Set-Cookie' => $this->bindingCookie($begun['binding'])]);
+    }
+
+    /**
+     * The provider's answer (§3–§6): a session opened, or who one is confirmed (§7), and back to the
+     * editor's page with 303; refused, to the sign-in page (or the page, for confirming) with why in
+     * its fragment. The binding's cookie goes either way.
+     */
+    private function externalCallback(string $query, array $headers): array
+    {
+        if ($this->externalLogin === null) {
+            return self::NOT_FOUND;
+        }
+        $name = self::bindingName($this->secure);
+        $bindings = [];
+        foreach (explode(';', $headers['cookie'] ?? '') as $part) {
+            $pair = explode('=', trim($part), 2);
+            if ($pair[0] === $name && ($pair[1] ?? '') !== '' && count($bindings) < ExternalLogin::BINDINGS) {
+                $bindings[] = $pair[1];
+            }
+        }
+        $done = $this->externalLogin->finish($query, $bindings);
+        $flow = $done['flow'] ?? null;
+        $cookies = [$this->bindingCookie('')];
+        $back = fn (string $page, array $more = []): array => [303, ['Location' => $this->base . '/editor/' . $page, 'Content-Type' => 'text/plain; charset=utf-8', 'Set-Cookie' => [...$cookies, ...$more]] + self::HEADERS, ''];
+        // The page to come back to, without its own fragment, for confirming who one is.
+        $page = $flow === null ? 'home.html' : (string) strstr(ExternalLogin::page($flow['next']) . '#', '#', true);
+        $issuer = $this->externalLogin->issuer();
+        if (!$done['ok']) {
+            $reason = (string) $done['reason'];
+            // Only answers to a sign-in begun here are recorded (anyone could send the others).
+            if ($flow !== null) {
+                $ended = null;
+                // The role taken away at the provider: their sessions here end (§10, 2).
+                if (in_array($reason, ['no-role', 'role-ambiguous'], true) && isset($done['subject'])) {
+                    $ended = $this->accounts->endExternal($issuer, (string) $done['subject']);
+                }
+                $this->record($ended ?? '', self::EXTERNAL_CALLBACK, 401);
+            }
+            return $back(($flow['purpose'] ?? 'login') === 'reauth' ? $page . '#reauth=' . $reason : 'login.html#external=' . $reason);
+        }
+        $identity = $done['identity'];
+        $agent = (string) ($headers['user-agent'] ?? '');
+        if ($flow['purpose'] === 'reauth') {
+            $confirmed = $this->accounts->confirmExternal((string) $flow['sessionHash'], $issuer, $identity['sub']);
+            $this->record($confirmed['name'] ?? '', '/api/account/reauth/external', $confirmed['ok'] ? 200 : 401);
+            return $back($page . '#reauth=' . ($confirmed['ok'] ? 'done' : $confirmed['reason']));
+        }
+        $opened = $this->accounts->openExternal($issuer, $identity, $agent);
+        if (!$opened['ok']) {
+            $this->record('', self::EXTERNAL_CALLBACK, 401);
+            return $back('login.html#external=' . $opened['reason']);
+        }
+        $user = (string) $opened['account']['name'];
+        $this->record($user, self::EXTERNAL_CALLBACK, 200);
+        $session = (string) $opened['token'];
+        // A browser not seen before is told of by e-mail, as at the other ways of signing in (mail.md §13):
+        // its marks as begin's request brought them (the way back from another site brings no Strict cookie).
+        $device = $this->notices?->signedIn($user, $flow['device'] ?? $this->deviceOf($headers), $agent, fn (): bool => $this->accounts->session($session) !== null, hash('sha256', $session));
+        return $back(ExternalLogin::page($flow['next']), $device === null ? [$this->cookieFor($session)] : [$this->cookieFor($session), $this->deviceCookieFor($device)]);
+    }
+
+    // The cookie a sign-in at the provider is bound to (§4): named and scoped as the session's, but
+    // SameSite=Lax, since the provider sends the browser back from another site (a Strict cookie would
+    // not come), and kept FLOW_MS. An empty value removes it.
+    // Always __Host- (Path=/) over https, the editor in a folder too: a sibling subdomain could plant a
+    // __Secure- one of its own value, and sign someone in as the planter (the review's low 2). The way
+    // back is under the folder, which Path=/ covers.
+    private function bindingCookie(string $value): string
+    {
+        return self::bindingName($this->secure) . '=' . $value . '; Path=/; HttpOnly; SameSite=Lax' . ($this->secure ? '; Secure' : '') . '; Max-Age=' . ($value === '' ? 0 : intdiv(ExternalLogin::FLOW_MS, 1000));
+    }
+
+    private static function bindingName(bool $secure): string
+    {
+        return $secure ? '__Host-wge-external' : 'wge-external';
+    }
+
     // ------------------------------------------------------------ one's own second step and sessions (§10)
 
     private function own(string $target, string $body, array $headers, string $token, array $account): array
@@ -1080,22 +1323,33 @@ final class Standalone
         if ($target === '/api/account') {
             return self::json(200, [
                 'ok' => true,
-                'account' => $account,
+                'account' => $account + $this->externalOf($account),
                 'secondFactor' => $this->accounts->secondFactorState($name) + ['required' => $this->secondFactorRequired],
                 'sessions' => $this->accounts->sessionsOf($name, $token),
+                // The language of the admin screens they chose: auto (the browser's), ja or en (admin-english.md §4.1).
+                'lang' => $this->accounts->langOf($name),
             ]);
+        }
+        // Their language: auto, ja or en, nothing else (admin-english.md §4.1). It is a choice of
+        // words only: no confirming who one is, and nothing beside it is read.
+        if ($target === '/api/account/lang') {
+            $lang = self::input($body)['lang'] ?? null;
+            if (!is_string($lang) || !$this->accounts->setLang($name, $lang)) {
+                return $this->failed('bad-request', 400);
+            }
+            return self::json(200, ['ok' => true, 'lang' => $lang]);
         }
         if ($target === '/api/account/second-factor/begin') {
             $begun = $this->accounts->beginSecondFactor($name);
             if (!$begun['ok']) {
-                return self::failed($begun['reason'], 409);
+                return $this->failed($begun['reason'], 409);
             }
             return self::json(200, ['ok' => true, 'secret' => $begun['secret']] + self::otpauth($name, $begun['secret'], self::hostOf($this->origins[0])));
         }
         if ($target === '/api/account/sessions/end-others') {
             // Said in so many words, so a request sent without meaning it ends nothing.
             if ((self::input($body)['all'] ?? null) !== true) {
-                return self::failed('bad-request', 400);
+                return $this->failed('bad-request', 400);
             }
             // And the browsers known for the sign-in notices, but this one (mail.md §13.1): after the
             // sessions are ended, so a notice sent meanwhile does not make one known again (§22.4).
@@ -1109,22 +1363,22 @@ final class Standalone
             if ($ended['ok']) {
                 $this->notices?->sessionEnded($name, $m[1]);
             }
-            return $ended['ok'] ? self::json(200, $ended) : self::failed($ended['reason'], 409);
+            return $ended['ok'] ? self::json(200, $ended) : $this->failed($ended['reason'], 409);
         }
         // The rest change one's second step: the password, and a code of the one in use if there is one.
         $input = self::input($body);
         $current = $input['current'] ?? null;
         if (!is_string($input['password'] ?? null) || ($current !== null && (!is_string($current) || strlen($current) > 64))) {
-            return self::failed('bad-request', 400);
+            return $this->failed('bad-request', 400);
         }
         if ($target === '/api/account/second-factor/confirm') {
             if (!is_string($input['code'] ?? null) || strlen($input['code']) > 64) {
-                return self::failed('bad-request', 400);
+                return $this->failed('bad-request', 400);
             }
             $had = $this->accounts->hasSecondFactor($name);
             $done = $this->accounts->confirmSecondFactor($name, $input['password'], $input['code'], (string) ($headers['user-agent'] ?? ''), $current);
             if (!$done['ok']) {
-                return self::failed($done['reason'], 422);
+                return $this->failed($done['reason'], 422);
             }
             // Moved to another phone: the passkeys go too, unless kept in so many words (passkey.md §2.8).
             $removed = $had && ($input['keepPasskeys'] ?? null) !== true ? ($this->passkeys?->removeAll($name) ?? 0) : 0;
@@ -1134,19 +1388,19 @@ final class Standalone
         }
         if ($target === '/api/account/reauth') {
             $confirmed = $this->accounts->confirmIdentity($name, $token, $input['password'], $current);
-            return $confirmed['ok'] ? self::json(200, $confirmed) : self::failed($confirmed['reason'], 422);
+            return $confirmed['ok'] ? self::json(200, $confirmed) : $this->failed($confirmed['reason'], 422);
         }
         if ($target === '/api/account/second-factor/recovery-codes') {
             $made = $this->accounts->newRecoveryCodes($name, $input['password'], $current);
-            return $made['ok'] ? self::json(200, $made) : self::failed($made['reason'], 422);
+            return $made['ok'] ? self::json(200, $made) : $this->failed($made['reason'], 422);
         }
         if ($target === '/api/account/second-factor/remove') {
             // One's own choice, only where the site does not require it.
             if ($this->secondFactorRequired) {
-                return self::failed('second-factor-required', 409);
+                return $this->failed('second-factor-required', 409);
             }
             $removed = $this->accounts->removeSecondFactor($name, $input['password'], $current);
-            return $removed['ok'] ? self::json(200, $removed) : self::failed($removed['reason'], 422);
+            return $removed['ok'] ? self::json(200, $removed) : $this->failed($removed['reason'], 422);
         }
         // A way under /api/account/ given a row but not an answer here is answered with nothing.
         return self::NOT_FOUND;
@@ -1175,20 +1429,20 @@ final class Standalone
     private function resetFor(string $name, string $body, array $account, string $token): array
     {
         if ((self::input($body)['reset'] ?? null) !== true) {
-            return self::failed('bad-request', 400);
+            return $this->failed('bad-request', 400);
         }
         if ($name === $account['name']) {
-            return self::failed('self', 409);
+            return $this->failed('self', 409);
         }
         if (!$this->accounts->identityConfirmed($token)) {
-            return self::failed('reauth', 403);
+            return $this->failed('reauth', 403);
         }
         // The sessions ended first, then the browsers forgotten (mail.md §22.4).
         $done = $this->accounts->resetSecondFactor($name);
         if ($done['ok']) {
             $this->notices?->forgetDevices($name);
         }
-        return self::result($done);
+        return $this->result($done);
     }
 
     // ------------------------------------------------------------ the first admin (§8.4)
@@ -1201,24 +1455,24 @@ final class Standalone
     {
         $state = $this->setupState();
         if ($method === 'GET') {
-            return self::json(200, ['ok' => true, 'open' => $state === null] + ($state === null ? [] : ['reason' => $state, 'message' => self::MESSAGES[$state]]));
+            return self::json(200, ['ok' => true, 'open' => $state === null] + ($state === null ? [] : ['reason' => $state] + $this->messageFor($state)));
         }
         if ($state !== null) {
-            return self::failed($state, 409);
+            return $this->failed($state, 409);
         }
         $input = self::input($body);
         $given = $input['passphrase'] ?? null;
         if (!is_string($given) || ($target === '/api/setup' && (!is_string($input['name'] ?? null) || !is_string($input['password'] ?? null)))) {
-            return self::failed('bad-request', 400);
+            return $this->failed('bad-request', 400);
         }
         // Guessing it is limited as signing in is, under a key no name can be.
         $attempt = $this->accounts->attempt(self::SETUP_KEY);
         if ($attempt === null) {
-            return self::failed('throttled', 429);
+            return $this->failed('throttled', 429);
         }
         if (!hash_equals((string) $this->passphrase(), $given)) {
             $this->actor = '';
-            return self::failed('wrong-passphrase', 401);
+            return $this->failed('wrong-passphrase', 401);
         }
         $this->accounts->forgetAttempt($attempt);
         if ($target === '/api/setup/check') {
@@ -1226,9 +1480,11 @@ final class Standalone
         }
         $made = $this->accounts->addFirstAdmin(strtolower(trim($input['name'])), $input['password']);
         if (!$made['ok']) {
-            return self::failed($made['reason'], 422);
+            return $this->failed($made['reason'], 422);
         }
         $this->actor = $made['account']['name'];
+        // The language the setup page was in, for the mail sent them before they choose (admin-english.md §4.4).
+        $this->accounts->noteLang($made['account']['name'], $this->words?->lang() ?? '');
         // The passphrase is spent: no one is made here again whatever happens to the file (there is
         // someone now). The file goes too, and the operator is told when it could not.
         $removed = @unlink((string) $this->passphraseFile) || !is_file((string) $this->passphraseFile);
@@ -1298,29 +1554,34 @@ final class Standalone
         }
         $input = self::input($body);
         if ($input === null) {
-            return self::failed('bad-request', 400);
+            return $this->failed('bad-request', 400);
         }
         if ($target === '/api/users') {
             if (!is_string($input['name'] ?? null) || !is_string($input['role'] ?? null) || !is_string($input['password'] ?? null)) {
-                return self::failed('bad-request', 400);
+                return $this->failed('bad-request', 400);
             }
             if (!$this->accounts->identityConfirmed($token)) {
-                return self::failed('reauth', 403);
+                return $this->failed('reauth', 403);
             }
-            return self::result($this->accounts->addUser(strtolower(trim($input['name'])), $input['role'], $input['password']));
+            $made = $this->accounts->addUser(strtolower(trim($input['name'])), $input['role'], $input['password']);
+            // The admin's language as the last used, for the mail sent before they first sign in (admin-english.md §4.1).
+            if ($made['ok']) {
+                $this->accounts->noteLang($made['user']['name'], $this->words?->lang() ?? '');
+            }
+            return $this->result($made);
         }
         preg_match('#^/api/users/(' . Accounts::NAME . ')/(role|password|disabled)$#D', $target, $m);
         [, $name, $what] = $m;
         // One's own password needs the one in use (account/password), and no admin disables themselves.
         if ($name === $account['name'] && $what !== 'role') {
-            return self::failed('self', 409);
+            return $this->failed('self', 409);
         }
         $value = $input[$what] ?? null;
         if ($what === 'disabled' ? !is_bool($value) : !is_string($value)) {
-            return self::failed('bad-request', 400);
+            return $this->failed('bad-request', 400);
         }
         if (($what === 'password' || ($what === 'role' && $value === 'admin')) && !$this->accounts->identityConfirmed($token)) {
-            return self::failed('reauth', 403);
+            return $this->failed('reauth', 403);
         }
         $done = match ($what) {
             'role' => $this->accounts->setRole($name, $value),
@@ -1334,7 +1595,7 @@ final class Standalone
         // And they take the person's passkeys too: one added by whoever had the account must not
         // outlive this clean-up (passkey.md §2.8).
         $removed = $done['ok'] && ($what === 'password' || ($what === 'disabled' && $value === true)) ? ($this->passkeys?->removeAll($name) ?? 0) : 0;
-        return self::result($done + ($removed > 0 ? ['passkeysRemoved' => $removed] : []));
+        return $this->result($done + ($removed > 0 ? ['passkeysRemoved' => $removed] : []));
     }
 
     // ------------------------------------------------------------ helpers
@@ -1378,7 +1639,7 @@ final class Standalone
         $input = self::input($body);
         $tab = $input['tab'] ?? null;
         if (!is_string($tab) || preg_match('/^[A-Za-z0-9_-]{16,64}$/D', $tab) !== 1 || (array_key_exists('leave', $input) && $input['leave'] !== true)) {
-            return self::failed('bad-request', 400);
+            return $this->failed('bad-request', 400);
         }
         $pages = $this->db->prepare('SELECT 1 FROM pages WHERE id = ?');
         try {
@@ -1475,6 +1736,34 @@ final class Standalone
         }
     }
 
+    /** The plugins' screens (PluginUi): those of the plugins that are on, read when asked; none without plugins. */
+    private function pluginScreens(): PluginUi
+    {
+        $plugins = $this->plugins;
+        return new PluginUi($this->db, static fn (): array => $plugins === null ? [] : $plugins->resolve()['screens'], $this->accounts, $this->packages, $this->now, $this->secondFactorRequired);
+    }
+
+    /**
+     * Under the way of the plugins' screens (plugin-admin-ui.md §1.3): the shell (respond() checked the
+     * sign-in and the second step), a plugin's file by its mark, or WGE's two files; kept for handle(),
+     * which gives it as it is. Anything else is the way's 404 (handle()).
+     *
+     * @param array<string, string> $headers lower-case names
+     */
+    private function pluginUi(string $target, array $headers, ?array $account): array
+    {
+        $origin = $this->requestOrigin($headers);
+        $screens = $this->pluginScreens();
+        if (preg_match(PluginUi::SHELL, $target, $m) === 1) {
+            $this->pluginUiReply = $account === null ? null : $screens->shell($m[1], $account, $headers, $origin, $this->base, $this->words()->lang());
+        } elseif (preg_match(PluginUi::WGE, $target, $m) === 1) {
+            $this->pluginUiReply = $screens->wgeFile($m[1], $headers, $origin);
+        } elseif (preg_match(PluginUi::FILE, $target, $m) === 1) {
+            $this->pluginUiReply = $screens->file($m[1], $m[2], $m[3], $headers, $origin);
+        }
+        return $this->pluginUiReply ?? PluginUi::notFound($origin);
+    }
+
     private function file(string $target): array
     {
         if (preg_match('#^/media/([0-9a-f]{16}\.(?:jpg|png|gif|webp))$#D', $target, $m) === 1) {
@@ -1546,23 +1835,54 @@ final class Standalone
         return is_array($input) ? $input : null;
     }
 
-    private static function result(array $result): array
+    private function result(array $result): array
     {
-        return $result['ok'] ? self::json(200, $result) : self::failed($result['reason'], 422);
+        return $result['ok'] ? self::json(200, $result) : $this->failed($result['reason'], 422);
     }
 
-    private static function failed(string $reason, int $status): array
+    private function failed(string $reason, int $status): array
     {
-        return self::json(self::STATUS[$reason] ?? $status, ['ok' => false, 'reason' => $reason] + (isset(self::MESSAGES[$reason]) ? ['message' => self::MESSAGES[$reason]] : []));
+        return self::json(self::STATUS[$reason] ?? $status, ['ok' => false, 'reason' => $reason] + $this->messageFor($reason));
     }
 
     // The save API's form for its own ways, plain text for the others.
-    private static function refused(string $target, int $status, string $reason): array
+    private function refused(string $target, int $status, string $reason): array
     {
         if (str_starts_with($target, '/api/')) {
-            return self::json($status, ['ok' => false, 'reason' => $reason] + (isset(self::MESSAGES[$reason]) ? ['message' => self::MESSAGES[$reason]] : []));
+            return self::json($status, ['ok' => false, 'reason' => $reason] + $this->messageFor($reason));
         }
         return [$status, ['Content-Type' => 'text/plain; charset=utf-8'] + self::HEADERS, $reason . "\n"];
+    }
+
+    /**
+     * ["message" => the words for a refusal, in the request's language] for a reason the screens
+     * show as it is (MESSAGES, and the passkeys' own); [] for any other.
+     *
+     * @return array{message?: string}
+     */
+    private function messageFor(string $reason): array
+    {
+        $words = $this->words();
+        if (isset(self::MESSAGES[$reason])) {
+            return ['message' => $words->t(self::MESSAGES[$reason], self::MESSAGE_VALUES[$reason] ?? [])];
+        }
+        if (class_exists(Passkeys::class, false) && isset(Passkeys::MESSAGES[$reason])) {
+            return ['message' => $words->t(Passkeys::MESSAGES[$reason], Passkeys::MESSAGE_VALUES[$reason] ?? [])];
+        }
+        return [];
+    }
+
+    /** This request's words (Japanese outside a request). */
+    private function words(): Words
+    {
+        return $this->words ??= new Words('ja');
+    }
+
+    /** ["lang" => ja or en] where the person chose one; [] while it is auto (the browser's): ping's and the sign-in's account. */
+    private function chosenLang(string $name): array
+    {
+        $lang = $this->accounts->langOf($name);
+        return $lang === 'auto' ? [] : ['lang' => $lang];
     }
 
     private static function json(int $status, array $body, array $headers = []): array
@@ -1585,7 +1905,7 @@ final class Standalone
                 return self::json(403, ['ok' => false, 'reason' => 'forbidden']);
             }
             if (!$this->accounts->identityConfirmed($token)) {
-                return self::failed('reauth', 403);
+                return $this->failed('reauth', 403);
             }
             try {
                 $ticket = $backups->downloadTicket($m[1], (string) $account['name'], $token);

@@ -432,14 +432,21 @@ final class Reviews
     /**
      * Asks for the draft at $revision to be published: it is kept as a version, and a request still
      * open for the page is replaced by this one (there is one draft, so the newest request has it
-     * all). Refused when the draft is the version on the site already ("same").
+     * all). Refused when the draft is the version on the site already ("same"), or when $refuse,
+     * given the draft's source, says why it cannot be published (a thing of a data type without a
+     * required field, review.md §4.7): its answer is the answer, and nothing is kept.
+     *
+     * @param (\Closure(string): ?array)|null $refuse
      */
-    public function request(PageStore $store, string $page, int $revision, string $note, string $by): array
+    public function request(PageStore $store, string $page, int $revision, string $note, string $by, ?\Closure $refuse = null): array
     {
-        return $store->snapshot($revision, function (array $version, array $draft) use ($page, $note, $by): array {
+        return $store->snapshot($revision, function (array $version, array $draft) use ($page, $note, $by, $refuse): array {
             $live = $draft['published'] === null ? null : $this->value('SELECT source FROM versions WHERE page = ? AND id = ?', [$page, $draft['published']]);
             if ($live === $draft['draft_source']) {
                 return ['ok' => false, 'reason' => 'same'];
+            }
+            if ($refuse !== null && ($refused = $refuse((string) $draft['draft_source'])) !== null) {
+                return ['ok' => false] + $refused;
             }
             // Made here, in the write lock: a request refused leaves no table behind.
             $this->db->exec('CREATE TABLE IF NOT EXISTS review_requests (
@@ -666,7 +673,7 @@ final class Db
      * opens it (foreign keys on, the pages' tables), waiting $busyMs for another's write (null: as
      * SQLite does by itself, not waiting; the development router and a new edition's database).
      */
-    public static function open(string $dataDir, mixed $database = null, ?int $busyMs = self::BUSY_MS): PDO
+    public static function open(string $dataDir, #[\SensitiveParameter] mixed $database = null, ?int $busyMs = self::BUSY_MS): PDO
     {
         // settings.php's database; or, for an update's self-check, the same with a throwaway prefix in
         // place of the site's (MysqlDb::THROWAWAY), which settings.php itself never has (databaseProblem).
@@ -687,7 +694,7 @@ final class Db
      * in SQLite; MySQL's settings must be as MysqlDb::problem says. Never says what a value is (the
      * password may be in it).
      */
-    public static function databaseProblem(mixed $database): ?string
+    public static function databaseProblem(#[\SensitiveParameter] mixed $database): ?string
     {
         return $database === null ? null : MysqlDb::problem($database);
     }

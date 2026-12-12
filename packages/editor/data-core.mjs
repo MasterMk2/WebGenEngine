@@ -165,15 +165,18 @@ export function titleOf(type, source) {
  * Without any, "tr" is left out, so the content is as before languages.
  */
 export function encode(type, values, tr = {}) {
+  // A value only where it is given: never one an object has from its kind (a field named "constructor"
+  // would otherwise be read from Object; the review of #286).
+  const given = (o, name) => (o !== null && typeof o === 'object' && Object.hasOwn(o, name) ? o[name] : undefined);
   const fields = {};
   for (const f of type.fields) {
-    const v = values[f.name];
+    const v = given(values, f.name);
     if (!isEmpty(v)) fields[f.name] = v;
   }
   const translations = {};
   for (const [lang, of] of Object.entries(tr)) {
     const t = {};
-    for (const f of type.fields) if (f.translate === true && !isEmpty(of?.[f.name])) t[f.name] = of[f.name];
+    for (const f of type.fields) if (f.translate === true && !isEmpty(given(of, f.name))) t[f.name] = of[f.name];
     if (Object.keys(t).length > 0) translations[lang] = t;
   }
   const doc = Object.keys(translations).length > 0 ? { v: 1, fields, tr: translations } : { v: 1, fields };

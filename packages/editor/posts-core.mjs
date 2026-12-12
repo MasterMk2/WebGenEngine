@@ -33,6 +33,16 @@ export function unsavedWords(paths) {
   return `公開しましたが、サーバーに書き込めなかったファイルがあります（${paths[0]}${more}）。サイトでは前のファイルのままです。サーバーの空き容量を確認してから、もう一度公開してください。`;
 }
 
+// A part made by a module loaded on its own (review.mjs): null when the module is not there, or when
+// making it throws, so the list is made all the same, as when the module is not loaded.
+export function madeOr(make) {
+  try {
+    return make() ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Said after a page is published, its publishing taken back or taken off the site (requirements §3.3, editor-ux.md §6). */
 export const SHOWN_LATER = 'サイトの表示が変わるまで、数分かかることがあります';
 

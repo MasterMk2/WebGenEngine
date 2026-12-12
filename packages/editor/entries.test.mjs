@@ -56,6 +56,7 @@ class Element {
   removeAttribute(k) { delete this.attributes[k]; }
   addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
   dispatch(type) { for (const fn of this.listeners[type] ?? []) fn({ type, target: this, preventDefault() {} }); }
+  focus() { this.focused = true; }
 
   get isConnected() {
     let n = this;
@@ -398,4 +399,88 @@ test('compared by what the form shows: white space around a line, a translation 
   await other.open('data-event-a');
   typeInto('f-name', '合成の合唱（直した）');
   assert.equal(await schedules.seen.shown.at(-1).ready(), '保存できていないため、予約できません。しばらくしてから、もう一度押してください。');
+});
+
+// ------------------------------------------------------------ a writer's request to publish (review.md §5)
+
+// What the form gives 「公開を依頼」 (review.mjs entryReview), as a stand-in: the things shown, and the
+// saves, publishes by hand and refusals it was told of.
+function reviewsStub() {
+  const seen = { shown: [], saved: 0, published: 0, refused: [] };
+  return {
+    seen,
+    show: (thing) => { seen.shown.push(thing); },
+    saved: () => { seen.saved += 1; },
+    published: () => { seen.published += 1; },
+    refused: (res) => { seen.refused.push(res); },
+  };
+}
+
+test('the thing shown is given to the request as it is saved, and taken back when the form leaves it', async () => {
+  alone();
+  const api = server({ 'data-event-a': '合成の合唱', 'data-event-b': '合成の展示' });
+  const reviews = reviewsStub();
+  const entries = makeForm(api, { reviews });
+  await entries.open('data-event-a');
+  const a = reviews.seen.shown.at(-1);
+  assert.equal(a.id, 'data-event-a');
+  assert.equal(nameOf(a.source()), '合成の合唱');
+  typeInto('f-name', '合成の合唱（直した）');
+  await sleep(900);
+  assert.equal(nameOf(a.source()), '合成の合唱（直した）', 'the source saved, for the line to say it is not the one asked for');
+  assert.ok(reviews.seen.saved >= 1);
+  await entries.open('data-event-b');
+  assert.deepEqual(reviews.seen.shown.slice(-2).map((t) => t?.id ?? null), [null, 'data-event-b'], 'none while the next is read, then the next');
+  await entries.close();
+  assert.equal(reviews.seen.shown.at(-1), null);
+});
+
+test('before it is asked for, what is written is saved; a field needed to publish, empty, is said under the form by its name', async () => {
+  alone();
+  const api = server({ 'data-event-a': '合成の合唱' });
+  const reviews = reviewsStub();
+  const entries = makeForm(api, { reviews });
+  await entries.open('data-event-a');
+  const thing = reviews.seen.shown.at(-1);
+  const line = () => document.getElementById('entry-status').textContent;
+  // Not waited for: it is saved before it is asked for, and the revision saved is the one asked for.
+  typeInto('f-name', '合成の合唱 2');
+  assert.equal(await thing.ready(), 2);
+  assert.deepEqual(api.saves.map((s) => nameOf(s.source)), ['合成の合唱 2']);
+  typeInto('f-name', '');
+  assert.equal(await thing.ready(), null);
+  assert.equal(line(), '「名前」を入力してから依頼してください。下書きは保存されています。');
+  assert.equal(document.getElementById('f-name').focused, true);
+  typeInto('f-name', 'x'.repeat(201));
+  assert.equal(await thing.ready(), null);
+  assert.equal(line(), '修正するまで依頼できません。赤字の欄を修正してください。');
+  // The server finding a field empty (another person emptied it meanwhile) is said the same way.
+  thing.missing('name');
+  assert.equal(line(), '「名前」を入力してから依頼してください。下書きは保存されています。');
+});
+
+test('published by hand, the request is told; refused the right to publish, it is told to offer asking instead', async () => {
+  alone();
+  const api = server({ 'data-event-a': '合成の合唱' });
+  const reviews = reviewsStub();
+  let answer = { ok: true };
+  const call = async (path, body) => (/\/publish$/.test(path) ? answer : api.call(path, body));
+  const entries = makeForm({ ...api, call }, { reviews });
+  await entries.open('data-event-a');
+  document.getElementById('entry-publish').dispatch('click');
+  await sleep(50);
+  assert.equal(reviews.seen.published, 1);
+  assert.deepEqual(reviews.seen.refused, []);
+  answer = { ok: false, reason: 'forbidden', message: '公開する権限がありません。' };
+  document.getElementById('entry-publish').dispatch('click');
+  await sleep(50);
+  assert.equal(reviews.seen.published, 1);
+  assert.deepEqual(reviews.seen.refused, [answer]);
+  assert.equal(document.getElementById('entry-status').textContent, '公開する権限がありません。');
+  // A field found empty is not a refusal of the right: nothing is offered.
+  answer = { ok: false, reason: 'incomplete', field: 'name' };
+  document.getElementById('entry-publish').dispatch('click');
+  await sleep(50);
+  assert.equal(reviews.seen.refused.length, 1);
+  assert.equal(document.getElementById('entry-status').textContent, '「名前」を入力してから公開してください。下書きは保存されています。');
 });

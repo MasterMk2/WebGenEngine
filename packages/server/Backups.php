@@ -35,9 +35,11 @@ final class Backups
      * made with (passkey.md §4); and what the forms' rules did with those messages (rule_runs,
      * rules.md), which goes with them as form_notices does; and what the admins were told of the
      * security status (security-status.md §13), as mail_notices; and what the checker said of the
-     * plugins' stylesheets (plugins.md §12.3), worked out again from the files when it is not there.
+     * plugins' stylesheets (plugins.md §12.3), worked out again from the files when it is not there;
+     * and the key of the marks of the plugins' screens' files (plugin-admin-ui.md §1.3), as the
+     * passkeys' key: a site put back or moved makes a new one, and the old marks are just no longer good.
      */
-    public const NOT_COPIED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'form_messages', 'view_tickets', 'form_notices', 'integrity_state', 'login_devices', 'mail_notices', 'passkey_challenges', 'passkey_secrets', 'rule_runs', 'security_notices', 'page_presence', 'plugin_styles'];
+    public const NOT_COPIED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'form_messages', 'view_tickets', 'form_notices', 'integrity_state', 'login_devices', 'mail_notices', 'passkey_challenges', 'passkey_secrets', 'plugin_ui_secrets', 'rule_runs', 'security_notices', 'page_presence', 'plugin_styles', 'external_flows', 'external_begins'];
     /**
      * Tables a restore puts back: the pages and what goes with them, and the site's design (its
      * fonts, design.md §6), so the site looks as it did. A backup taken before the design was first
@@ -80,12 +82,14 @@ final class Backups
      * forgotten by going back), and what the site exported as plugins (nocode-plugins.md §4.9: zips of
      * those may come back after any restore), and what the admins were told of the security status
      * (security-status.md §13: put back, the same turn would be told again), and what the checker said
-     * of the plugins' stylesheets (plugins.md §12.3: of the files as they are now). Tables not made yet are
+     * of the plugins' stylesheets (plugins.md §12.3: of the files as they are now), and the Html contents
+     * the admins trusted to go out as written (rendering.md §7.23.6: what they decided, as plugin_state;
+     * one taken back never comes back by a restore). Tables not made yet are
      * named too; one that is
      * not in the database is passed over. Every table WebGenEngine makes is in one of the two lists
      * (the tests read the CREATE TABLEs).
      */
-    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'plugin_rule_offs', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'wp_imports', 'passkeys', 'passkey_challenges', 'passkey_secrets', 'redirects', 'rule_runs', 'part_problems', 'part_used_slots', 'plugin_exports', 'security_notices', 'page_presence', 'plugin_styles'];
+    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'plugin_rule_offs', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'edition_folders', 'top_page', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'wp_imports', 'passkeys', 'passkey_challenges', 'passkey_secrets', 'plugin_ui_secrets', 'redirects', 'rule_runs', 'part_problems', 'part_used_slots', 'plugin_exports', 'security_notices', 'page_presence', 'plugin_styles', 'external_accounts', 'external_flows', 'external_begins', 'raw_html', 'account_prefs'];
     /**
      * Tables a backup holds that a zip taken out never does (operations.md §3.3; the review of #229):
      * the people and how they sign in (the passwords' hashes, the second step's secrets, the recovery
@@ -93,7 +97,7 @@ final class Backups
      * Every way of putting a backup back keeps them as they are (KEPT), so the zip never needs them;
      * left in, it would be a copy of every secret to sign in with on someone's computer.
      */
-    public const WITHHELD = ['users', 'second_factors', 'recovery_codes', 'passkeys', 'user_mail', 'form_notify'];
+    public const WITHHELD = ['users', 'second_factors', 'recovery_codes', 'passkeys', 'user_mail', 'form_notify', 'external_accounts', 'account_prefs'];
     /**
      * The copy of SQLite's file made for a zip taken out, the tables WITHHELD emptied:
      * .download-<16 hex>.sqlite, and SQLite's files beside it (a journal left by a request cut off
@@ -124,7 +128,7 @@ final class Backups
      * people, their second step's secrets, recovery codes and passkeys are written: they sign in
      * after the move as before (docs/design/mysql.md §4.2).
      */
-    public const EXPORT_SKIPPED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'view_tickets', 'passkey_challenges', 'passkey_secrets', 'login_devices', 'integrity_state', 'page_presence', 'plugin_styles'];
+    public const EXPORT_SKIPPED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'view_tickets', 'passkey_challenges', 'passkey_secrets', 'plugin_ui_secrets', 'login_devices', 'integrity_state', 'page_presence', 'plugin_styles', 'external_flows', 'external_begins'];
     /**
      * The operator's files of the data folder, and its plugins' folder (never first-admin.txt, the
      * audit log, keys); the forms' rules beside them (rules.md), copied and, as these, never put back.

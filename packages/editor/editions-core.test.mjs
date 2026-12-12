@@ -7,6 +7,8 @@ import {
   OWN_VISIBILITY, leftWords, placeWords, revokeDone, sweepDone, viewLinkOf, visibilityBadge, visibilityBody, visibilityChoices, visibilityDone, visibilityEffects,
   visibilityOutcome, visibilityRefusal,
   analyticsFrom, PASTE_PROBLEMS, pastedFrom, SEARCH_KEYS, searchProblem, searchValue, tagManagerFrom, verificationFrom,
+  editable, folderProblem, foldersBody, foldersDone, foldersOutcome, foldersTaken, folderSwitchBody, inFolders, isTopOf, lastSwitchWords, needsConfirm, readFoldersLook,
+  readProblems, readTop, relayRefusal, topLine, topOutcome, topRootUrl, topTargets, undoLines,
 } from './editions-core.mjs';
 
 test('the server\'s own ways are at its root, also from an edition\'s editor', () => {
@@ -593,4 +595,232 @@ test('the container ID is checked as the server checks it; never with a measurem
   assert.deepEqual(settingsRefusal({ reason: 'site-settings', key: 'tagManager', message: refused }), { field: 'tagManager', text: refused }, 'its own words, where the site shares the editor\'s origin');
   assert.deepEqual(settingsRefusal({ reason: 'site-settings', key: 'tagManager', message: 'settings.tagManager must be a Google Tag Manager container ID: GTM- and 4 to 20 capital letters and digits' }), { field: 'tagManager', text: PASTE_PROBLEMS.tagManager.form });
   assert.deepEqual(settingsRefusal({ reason: 'site-settings', key: 'tagManager', message: 'settings.tagManager and settings.analytics cannot both be set: leave the measurement ID empty, and set Google Analytics up in the container' }), { field: 'tagManager', text: PASTE_PROBLEMS.tagManager.both }, 'Editions::checkSettings\' words for both');
+});
+
+// ------------------------------------------------------------ editions in folders (editions.md §14)
+
+const folderList = (more = {}) => readList({
+  wge: 1,
+  ok: true,
+  editions: [
+    { id: '2025', label: '2025 年のサイト', state: 'past', url: 'https://fest.example/2025/', archivePath: '2025', visibility: 'public', folder: '2025' },
+    { id: '2024', label: '2024 年のサイト', state: 'past', url: 'https://fest.example/2024/', archivePath: '2024', visibility: 'public' },
+    { id: '2026', label: '2026 年のサイト', state: 'live', url: 'https://fest.example/2026/', visibility: 'public', folder: '2026' },
+    { id: '2027', label: '2027 年のサイト', state: 'preparing', url: 'https://preview.fest.example/2027/', visibility: 'noindex' },
+  ],
+  switching: false,
+  lastSwitch: null,
+  top: { id: '2026', url: 'https://fest.example/2026/', kind: 'redirect', state: 'ok' },
+  ...more,
+});
+
+test('the list says which are kept in their own folder and where the site\'s top sends; without them, as before', () => {
+  const list = folderList();
+  assert.equal(list.editions.find((e) => e.id === '2026').folder, '2026');
+  assert.equal(Object.hasOwn(list.editions.find((e) => e.id === '2024'), 'folder'), false, 'at the root\'s way: no folder said');
+  assert.deepEqual(list.top, { id: '2026', url: 'https://fest.example/2026/', kind: 'redirect', state: 'ok' });
+  assert.equal(inFolders(list), true);
+  assert.equal(readList({ wge: 1, ok: true, editions: [] }).top, null);
+  assert.equal(readTop({ id: '2026', kind: 'stopped', stopped: true, state: 'odd', url: 'javascript:x' }).kind, 'stopped');
+  assert.equal(readTop({ id: '2026', state: 'odd', url: 'javascript:x' }).url, null);
+  assert.equal(readTop({ id: 'Bad!' }), null);
+  assert.equal(readEditions({ wge: 1, ok: true, editions: [{ id: 'a', label: 'a', state: 'live', folder: 'Bad/' }] })[0].folder, undefined, 'not a folder\'s name: none');
+  const last = readList({ wge: 1, ok: true, editions: [], lastSwitch: { n: 4, from: '2026', to: '2026', archivePath: '2026', at: 9, undone: false, undoneAt: null, kind: 'folders', folder: '2026' } }).lastSwitch;
+  assert.equal(last.kind, 'folders');
+  assert.equal(last.folder, '2026');
+});
+
+test('a past one in its own folder may be edited, and each row says where it is seen', () => {
+  const list = folderList();
+  const [past, rootPast, live] = list.editions;
+  assert.equal(editable(past), true);
+  assert.equal(editable(rootPast), false);
+  assert.equal(stateLine(past), '過去（https://fest.example/2025/ に公開しています。編集できます）');
+  assert.equal(stateLine({ ...past, url: null, visibility: 'private' }), '過去（非公開。サイトの 2025/ には表示していません。編集できます）');
+  assert.equal(stateLine(rootPast), '過去（サイトの 2024/ に残しています）', 'the root\'s way: as before');
+  assert.equal(stateLine(live), '公開中（https://fest.example/2026/ に公開しています）');
+  assert.equal(stateLine({ ...live, visibility: 'noindex' }), '公開中（https://fest.example/2026/ に公開しています。検索エンジンには表示されません）');
+  assert.equal(stateLine({ ...live, url: null, visibility: 'private' }), '公開中（公開を停止しています。サイトの 2026/ には表示していません）');
+  assert.equal(placeWords(live), 'フォルダ（2026/）');
+  assert.equal(placeWords(past), 'フォルダ（2025/）');
+});
+
+test('an edition\'s folder is checked as the server checks its form, and never another\'s', () => {
+  const list = folderList();
+  assert.deepEqual(foldersTaken(list.editions, '2027').sort(), ['2024', '2025', '2026']);
+  assert.deepEqual(foldersTaken(list.editions, '2026').sort(), ['2024', '2025'], 'its own is not taken');
+  assert.equal(folderProblem('', []), 'フォルダ名を入力してください（例: 2026）。');
+  for (const bad of ['-2027', '2027-', 'a/b', 'A27', 'media', 'blog', 'xn--abc', 'a'.repeat(64)]) assert.notEqual(folderProblem(bad), null, bad);
+  for (const good of ['2027', 'fest-2027', 'a', 'a'.repeat(63)]) assert.equal(folderProblem(good), null, good);
+  assert.equal(folderProblem('2025', foldersTaken(list.editions, '2027')), '2025/ はほかのエディションが使っています。別の名前にしてください。');
+});
+
+test('the line of the site\'s top: where it sends, changed by hand, taken away, stopped', () => {
+  const list = folderList();
+  assert.equal(topRootUrl(list.top, list.editions), 'https://fest.example/');
+  assert.deepEqual(topLine(list.top, list.editions), { text: 'サイトのトップ（https://fest.example/）は、「2026 年のサイト」（2026/）へ転送しています。', tone: 'ok', canChange: true });
+  const changed = topLine({ ...list.top, state: 'changed' }, list.editions);
+  assert.equal(changed.canChange, false, 'a file changed by hand is never written over');
+  assert.equal(changed.tone, 'warn');
+  assert.match(changed.text, /サーバー管理者に確認/);
+  const missing = topLine({ ...list.top, state: 'missing' }, list.editions);
+  assert.equal(missing.canChange, true, 'one taken away is put again by the change');
+  assert.match(missing.text, /index\.html がありません/);
+  const stopped = topLine({ id: '2026', url: null, kind: 'stopped', state: 'ok' }, list.editions);
+  assert.equal(stopped.text, 'サイトのトップは、転送先の「2026 年のサイト」（2026/）が非公開のため、「公開を停止しています」のページを表示しています。公開範囲を戻すか、転送先を変更すると転送に戻ります。');
+  assert.deepEqual(topTargets(list.editions).map((e) => e.id), ['2025', '2026'], 'kept in a folder, not private: a past one too');
+  assert.deepEqual(topTargets(list.editions.map((e) => (e.id === '2025' ? { ...e, visibility: 'private' } : e))).map((e) => e.id), ['2026']);
+});
+
+test('the line of the site\'s top where each edition is at an address of its own (§14.11.4)', () => {
+  const list = folderList();
+  const away = readTop({ id: '2026', url: 'https://2026.fest.example/', kind: 'redirect', state: 'ok', rootUrl: 'https://fest.example/' });
+  assert.equal(away.rootUrl, 'https://fest.example/', 'the top\'s address is read');
+  assert.equal(topRootUrl(away, list.editions), 'https://fest.example/', 'said by the server: not made from where it sends');
+  assert.deepEqual(topLine(away, list.editions), { text: 'サイトのトップ（https://fest.example/）は、「2026 年のサイト」（https://2026.fest.example/）へ転送しています。', tone: 'ok', canChange: true });
+  assert.equal(topRootUrl({ ...away, rootUrl: undefined }, list.editions), null, 'without it, none made from another host');
+  assert.equal(readTop({ id: '2026', url: null, kind: 'redirect', state: 'ok', rootUrl: 'javascript:x' }).rootUrl, undefined, 'only an http(s) address');
+  assert.equal('rootUrl' in readTop(list.top), false, 'without it, the top read as before');
+  const [problem] = readProblems([{ reason: 'folder-host', host: 'www.fest.example', message: 'x' }]);
+  assert.equal(problem.host, 'www.fest.example');
+  assert.equal(problemWords(problem), 'このフォルダ名から作るアドレス（www.fest.example）は、サイトのトップ・確認用サイト・管理画面のどれかと同じになるため使えません。別の名前にしてください。');
+  assert.equal(readProblems([{ reason: 'folder-taken', host: 'x' }])[0].host, undefined, 'a host only with folder-host');
+  assert.match(manageRefusal({ reason: 'folder-host' }), /管理画面のどれかと同じ/);
+});
+
+test('what the list read again says of a move to folders and of a change of the top whose answer did not come', () => {
+  const before = folderList({ editions: folderList().editions.map((e) => ({ ...e, folder: e.id === '2026' ? undefined : e.folder })), top: null });
+  assert.equal(foldersOutcome(before, '2026'), 'not-done');
+  assert.equal(foldersOutcome({ ...before, switching: true }, '2026'), 'running');
+  assert.equal(foldersOutcome(folderList(), '2026'), 'done');
+  assert.equal(foldersOutcome(null, '2026'), null);
+  assert.equal(topOutcome(folderList(), '2026'), 'done');
+  assert.equal(topOutcome(folderList(), '2025'), 'not-done');
+  assert.equal(topOutcome(folderList({ top: { id: '2025', kind: 'stopped', state: 'ok' } }), '2025'), 'not-done', 'stopped is not sent there');
+  assert.equal(topOutcome(folderList({ switching: true }), '2025'), 'running');
+});
+
+test('the new reasons are in words, both as refusals and as problems of a look; a 403 there is the front not passing the way yet', () => {
+  for (const reason of ['already-folders', 'folder-private', 'folder-name', 'folder-taken', 'folder-needed', 'folder-switch', 'top-occupied', 'top-changed', 'top-target', 'not-folders', 'switch-unknown', 'edition-private']) {
+    assert.notEqual(manageRefusal({ reason }, 'FALLBACK'), 'FALLBACK', reason);
+  }
+  for (const reason of ['already-folders', 'folder-private', 'folder-name', 'folder-taken', 'folder-needed', 'top-occupied', 'top-changed', 'edition-private']) {
+    assert.doesNotMatch(problemWords({ reason }), /エラーコード/, reason);
+  }
+  assert.equal(problemWords({ reason: 'folder-taken', by: 'edition' }), 'このフォルダ名は、ほかのエディションが使っています。別の名前にしてください。');
+  assert.match(problemWords({ reason: 'folder-taken', by: 'stub' }), /案内ページ/);
+  assert.match(problemWords({ reason: 'folder-taken', by: 'root' }), /ファイルかフォルダ/);
+  assert.deepEqual(readProblems([{ reason: 'folder-taken', by: 'stub', message: 'm' }]), [{ reason: 'folder-taken', message: 'm', path: undefined, id: undefined, ids: undefined, by: 'stub' }]);
+  // A page of an edition written again whose place begins with that name (§14.2): its place said.
+  assert.match(problemWords({ reason: 'folder-taken', by: 'page', id: '2025', path: 'next/a.html' }), /next\/a\.html/);
+  assert.doesNotMatch(problemWords({ reason: 'folder-taken', by: 'page', id: '2025', path: 'next/a.html' }), /サイトのトップにすでにあります/);
+  assert.deepEqual(readProblems([{ reason: 'folder-taken', by: 'page', id: '2025', path: 'next/a.html', message: 'm' }]), [{ reason: 'folder-taken', message: 'm', path: 'next/a.html', id: '2025', ids: undefined, by: 'page' }]);
+  assert.match(problemWords({ reason: 'path-occupied', path: 'index.html' }, 'folder-switch'), /準備中に戻す場所/);
+  assert.match(problemWords({ reason: 'path-reserved', path: '2025/x.html' }, 'folder-switch'), /ほかのエディションのフォルダ/);
+  assert.match(problemWords({ reason: 'path-reserved', path: '2025/x.html' }), /現在のサイトを残すフォルダ名/, 'the root\'s way: as before');
+  assert.equal(problemWords({ reason: 'copy-path', path: 'x', message: 'm' }, 'folders'), '「x」はフォルダへコピーできません。m');
+  assert.equal(relayRefusal({ ok: false, reason: 'retire-path', path: 'x', message: 'm' }, 'f'), '「x」はフォルダへ移動できません。m', 'the move\'s 422 is said as the move\'s');
+  assert.equal(problemWords({ reason: 'not-a-site' }, 'folders'), 'フォルダに移せるのは、サイト名が設定されたサイトだけです。');
+  assert.match(problemWords({ reason: 'retire-path', path: 'x' }), /過去のフォルダへ移動できません/, 'a switch: as before');
+  assert.match(relayRefusal({ ok: false, reason: 'forbidden' }, 'x'), /ポータルがまだ中継していません/);
+  assert.equal(relayRefusal(answerOf(403, null), 'x'), relayRefusal({ reason: 'forbidden' }, 'x'), 'a front\'s 403 without the server\'s answer');
+  assert.equal(relayRefusal({ reason: 'busy' }, 'x'), manageRefusal({ reason: 'busy' }, 'x'));
+  assert.equal(manageRefusal({ reason: 'forbidden' }), 'エディションを管理できるのは、サイトの管理者だけです。', 'the other ways: as before');
+});
+
+test('the move to folders: its body, its look, and what it did', () => {
+  assert.deepEqual(foldersBody({ folder: ' 2026 ', files: { 'b.png': 'copy', 'a.html': 'retire', 'c.txt': 'none' } }), { folder: '2026', copy: ['b.png'], retire: ['a.html'], dryRun: true });
+  assert.deepEqual(foldersBody({ folder: '2026' }, '2026 年のサイト'), { folder: '2026', copy: [], retire: [], confirm: '2026 年のサイト' });
+  const look = readFoldersLook({
+    wge: 1, ok: true, ready: false, edition: { id: '2026', label: '2026 年のサイト', state: 'live' },
+    problems: [{ reason: 'folder-taken', by: 'root', message: 'x' }],
+    folder: { name: '2026', url: 'https://fest.example/2026/' }, top: { url: 'https://fest.example/', target: '2026' },
+    stubs: { count: 2, sample: [{ path: 'access.html', to: '2026/access.html' }, 'odd', { path: 'blog/a/index.html', to: '2026/blog/a/' }] },
+    outside: [{ path: 'map.png', pages: ['access.html'] }], rootOther: [{ path: 'map.png', kind: 'file', referenced: true }], rootOtherTruncated: false,
+    copy: [], retire: [], notes: ['sitemap.xml はサイトのトップから無くなります'],
+  });
+  assert.equal(look.opened, true);
+  assert.equal(look.ready, false);
+  assert.equal(look.problems[0].by, 'root');
+  assert.deepEqual(look.stubs, { count: 2, sample: [{ path: 'access.html', to: '2026/access.html' }, { path: 'blog/a/index.html', to: '2026/blog/a/' }] });
+  assert.deepEqual(look.top, { url: 'https://fest.example/', target: '2026' });
+  assert.deepEqual(look.notes, ['sitemap.xml はサイトのトップから無くなります']);
+  assert.deepEqual(fileRows(look).map((r) => r.path), ['map.png'], 'the files are listed as a switch lists them');
+  const stopped = readFoldersLook({ wge: 1, ok: true, ready: false, edition: { id: '2026', label: 'x', state: 'live' }, problems: [{ reason: 'folder-private', message: 'm' }] });
+  assert.equal(stopped.opened, false, 'not opened: its problems alone');
+  assert.equal(readFoldersLook({ ok: false, ready: false, reason: 'not-ready', problems: [] }).ready, false, 'a 409 not-ready is its look');
+  assert.equal(readFoldersLook({ ok: false, ready: false, reason: 'retire-path', path: 'x' }), null, 'a refusal is said by manageRefusal');
+  const done = foldersDone({ ok: true, folder: { name: '2026', url: 'https://fest.example/2026/' }, copied: ['map.png'], retired: [], stubs: { count: 3, sample: [] } }, '2026 年のサイト');
+  assert.equal(done.words, '「2026 年のサイト」をフォルダ 2026/（https://fest.example/2026/） に移しました。サイトのトップは 2026/ へ転送しています。');
+  assert.deepEqual(done.details, ['フォルダへコピーしたもの: map.png', 'サイトのトップの、無くなったページの場所に、2026/ の同じページへの案内ページを 3 件置きました。', 'Search Console に送ったサイトマップは、2026/sitemap.xml に送り直してください。']);
+});
+
+test('the switch while the live one is in its folder: its body, its look (posts to choose, the top before and after), what it did', () => {
+  assert.deepEqual(folderSwitchBody({ folder: ' 2027 ', posts: { b: 'drop', a: 'keep' } }), { folder: '2027', keepPosts: ['a'], dropPosts: ['b'] });
+  const p = readPreview({
+    ok: true, ready: false, kind: 'folder-switch', from: { id: '2026', label: '2026 年のサイト', state: 'live' }, to: { id: '2027', label: '2027 年のサイト', state: 'preparing' },
+    folder: { name: '2027', url: 'https://fest.example/2027/' }, top: { now: { id: '2025', url: 'https://fest.example/2025/' }, after: { id: '2027', url: 'https://fest.example/2027/' } },
+    problems: [{ reason: 'post-decision', ids: ['p1'] }], posts: { move: [], prepared: [{ id: 'p1', title: 'テスト', published: true }] },
+    pending: { from: {}, to: {} }, notes: ['サイトのトップは今「2025 年のサイト」へ転送しています'],
+  });
+  assert.equal(p.kind, 'folder-switch');
+  assert.equal(p.opened, true, 'its posts are chosen though it lists no files');
+  assert.deepEqual(postsToChoose(p).map((x) => x.id), ['p1']);
+  assert.deepEqual(p.folder, { name: '2027', url: 'https://fest.example/2027/' });
+  assert.deepEqual(p.top, { now: { id: '2025', url: 'https://fest.example/2025/' }, after: { id: '2027', url: 'https://fest.example/2027/' } });
+  assert.deepEqual(p.notes, ['サイトのトップは今「2025 年のサイト」へ転送しています']);
+  assert.equal(Object.hasOwn(readPreview({ ok: true, ready: true, outside: [] }), 'kind'), false, 'the root\'s way: as before');
+  const top = { id: '2027', url: 'https://fest.example/2027/', kind: 'redirect', state: 'ok' };
+  assert.deepEqual(switchDetails({ kind: 'folder-switch', to: '2027', moved: [], kept: ['p1'], dropped: [], top }), ['準備中のエディションで書いた記事 1 件を残しました。', 'サイトのトップの転送先を、新しく公開したエディションに変更しました。']);
+  assert.match(switchDetails({ kind: 'folder-switch', to: '2027', top: { ...top, id: '2026' } }).at(-1), /転送先は変更していません/);
+  // The top's index.html taken away by hand: said as missing, with the way to put it again, never as changed.
+  const missing = switchDetails({ kind: 'folder-switch', to: '2027', top: { ...top, id: '2026', state: 'missing' } }).at(-1);
+  assert.match(missing, /index\.html がありません/);
+  assert.match(missing, /「転送先を変更」/);
+  assert.doesNotMatch(missing, /書き換えられて/);
+});
+
+test('the last switch in words by what it was, and taking it back', () => {
+  const labels = { 2026: '2026 年のサイト', 2027: '2027 年のサイト' };
+  const labelOf = (id) => labels[id] ?? id;
+  const moved = lastSwitchWords({ n: 4, from: '2026', to: '2026', archivePath: '2026', at: null, kind: 'folders', folder: '2026' }, labelOf);
+  assert.equal(moved.title, '直前のフォルダへの移動');
+  assert.equal(moved.line, '「2026 年のサイト」をフォルダ 2026/ に移し、サイトのトップを転送に変えました。');
+  assert.equal(moved.button, 'フォルダへの移動を取り消す');
+  assert.match(moved.intro, /サイトのトップに戻ります/);
+  assert.equal(moved.done, 'フォルダへの移動を取り消しました。「2026 年のサイト」はサイトのトップに戻りました。');
+  const between = lastSwitchWords({ n: 5, from: '2026', to: '2027', archivePath: '2026', at: null, kind: 'folder-switch', folder: '2027' }, labelOf);
+  assert.equal(between.title, '直前の切り替え');
+  assert.equal(between.intro, '取り消すと、公開中のサイトが「2026 年のサイト」に戻り、「2027 年のサイト」は準備中に戻ります。2027/ のページを削除し、準備中に戻します。2026/ には触りません。');
+  const root = lastSwitchWords({ n: 3, from: '2025', to: '2026', archivePath: '2025', at: null }, labelOf);
+  assert.equal(root.line, '「2025」から「2026 年のサイト」へ公開を切り替えました。「2025」は過去のエディションとして、サイト内の 2025/ にあります。', 'the root\'s way: as before');
+  const u = { back: 0, stay: 1, stubs: 2, retired: ['map.png'], problems: [], ready: true };
+  assert.deepEqual(undoLines(u, 'folders', 'a', 'a'), ['サイトのトップに置いた案内ページ 2 件を削除します。', 'フォルダへ移動したもの 1 件（map.png）を元の場所に戻します。', 'Search Console のサイトマップをフォルダのものに送り直していた場合は、サイトのトップの sitemap.xml に戻してください。']);
+  assert.doesNotMatch(undoLines(u, 'folder-switch', 'a', 'b').join(''), /戻します（切り替え後に書いた記事/, 'no post moves back');
+  assert.equal(undoLines(u, 'folder-switch', 'a', 'b').at(-1), 'サイトのトップの転送先は、切り替える前のエディションに戻します。');
+  assert.equal(undoLines(u, 'folder-switch', 'a', 'b', false).at(-1), 'サイトのトップの転送先は変わりません（今は「b」以外へ転送しているため）。', 'the top sent elsewhere since is left');
+  assert.match(undoLines(u, null, 'a', 'b')[0], /ブログの記事 0 件を「a」へ戻します/);
+  assert.deepEqual(undoDetails({ folder: '2027', leftInFolder: ['note.txt'] }, '2026', 'folder-switch'), ['フォルダ 2027/ に、WebGenEngine が作成したもの以外のファイルが残っているため、フォルダは削除していません: note.txt']);
+  assert.deepEqual(undoDetails({ stubsRemoved: 2, retiredBack: ['map.png'] }, '2026', 'folders'), ['サイトのトップに置いた案内ページ 2 件を削除しました。', 'フォルダへ移動していたもの 1 件を元の場所に戻しました。']);
+});
+
+test('how one in its own folder is shown: private is its folder not served, and only the one the top sends to stops the top', () => {
+  const list = folderList();
+  const [past, , live] = list.editions;
+  assert.equal(isTopOf(live, list), true);
+  assert.equal(isTopOf(past, list), false);
+  assert.equal(needsConfirm(live, 'private', list), true);
+  assert.equal(needsConfirm(past, 'private', list), false);
+  assert.equal(needsConfirm(past, 'private', { top: { id: '2025' } }), true, 'the past one the top sends to: its name tag typed');
+  assert.equal(needsConfirm(past, 'noindex', { top: { id: '2025' } }), false);
+  const stop = visibilityEffects(live, 'private', list);
+  assert.match(stop[0], /2026\/ の中のアドレスは表示されなくなります/);
+  assert.equal(stop[1], 'サイトのトップの転送のページを、「ただいま公開を停止しています」のページに替えます（公開範囲を戻すと転送に戻ります）。');
+  assert.equal(visibilityEffects(past, 'private', list)[1], 'サイトのトップの転送先は変わりません。');
+  assert.match(visibilityEffects({ ...live, visibility: 'private' }, 'public', list).join(''), /停止中のページから転送に戻ります/);
+  assert.match(visibilityChoices(live, list).find((c) => c.value === 'private').note, /サイトのトップは「ただいま公開を停止しています」のページに替わります/);
+  assert.doesNotMatch(visibilityChoices(past, list).find((c) => c.value === 'private').note, /サイトのトップ/);
+  assert.equal(visibilityDone({ changed: true }, live, 'private', list).words, '「2026 年のサイト」の公開を停止しました。2026/ は表示されなくなり、「関係者に見せる」からだけ見られます。サイトのトップには「公開を停止しています」のページが表示されています。');
+  assert.equal(visibilityRefusal({ reason: 'confirm-needed' }, past), '確認のために入力した表示名が違います。エディションの表示名「2025 年のサイト」をそのまま入力してください（何も変更していません）。');
+  assert.match(visibilityRefusal({ reason: 'confirm-needed' }, live), /公開中のエディションの表示名/, 'the live one: as before');
 });

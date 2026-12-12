@@ -19,6 +19,8 @@ require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/Accounts.php';
 require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
+// A plugin's screen in the admin (part 40, plugin-admin-ui.md).
+require __DIR__ . '/PluginUi.php';
 // The site's settings, theme and data types from the screen (part 16, site-settings.md).
 require __DIR__ . '/Forms.php';
 // SiteAdmin::open makes the e-mail notices of the forms (mail.md).
@@ -585,6 +587,18 @@ check($policyOf([['font' => ['stylesheet' => ['https://use.typekit.net/abc.css',
 $badSheets = ['http://a.example/x.css', 'https://B.example/x.css', 'https://*.example/x.css', "https://a.example\n/x.css", 'https://a.example', 'https://a.example;font-src */x.css', 'https://a b.example/x.css', '//a.example/x.css', 1, null];
 check($policyOf([['font' => ['stylesheet' => [...$badSheets, ['https://a.example/x.css']]]]]) === $plain && $policyOf(array_map(static fn (mixed $s): array => ['font' => ['stylesheet' => $s]], $badSheets)) === $plain && $policyOf([['font' => 'x'], 'x', ['font' => ['stylesheet' => []]]]) === $plain,
     'anything not an https host (a scheme, upper case, a wildcard, a line break, no path, a space, not a string, a list in the list) is passed over');
+// The public site's origin, where it is http:// (the night's e2e, e2e-checks.md §1.4 の 3): the security
+// screen's check of the public folder loads pictures from there, which img-src https: does not let in.
+// That one origin only; an https site is in https: already, and nothing else is taken from the address.
+$imgOf = static fn (?string $siteUrl): ?string => $sourceOf(Standalone::policy([], $siteUrl), 'img-src');
+check($imgOf(null) === "img-src 'self' blob: https:" && $imgOf('https://example.com/fest/') === "img-src 'self' blob: https:" && $imgOf('http://site.example:8845/fest/') === "img-src 'self' blob: https: http://site.example:8845"
+    && $imgOf('http://Example.COM/') === "img-src 'self' blob: https: http://example.com" && $imgOf('http://example.com:80/') === "img-src 'self' blob: https: http://example.com",
+    'an http:// public site: its origin let in for pictures, one origin, as originOf gives it; https and none: as before');
+foreach (['http://a.example;img-src */', 'http://[::1]:8080/', 'http://a b.example/', 'javascript:alert(1)', 'http://a.example/x y', '//a.example/', 'ftp://a.example/', ''] as $odd) {
+    check(in_array($imgOf($odd), ["img-src 'self' blob: https:", "img-src 'self' blob: https: http://a.example"], true) && !str_contains((string) Standalone::policy([], $odd), ';img-src') && substr_count((string) Standalone::policy([], $odd), 'img-src') === 1,
+        'an odd site address adds no more than its plain origin: ' . json_encode([$odd, $imgOf($odd)]));
+}
+check(Standalone::policy([]) === Standalone::policy([], null), 'without a site address, the policy as before');
 [$status, $headers] = $req('GET', '/');
 check($status === 302 && $headers['Location'] === '/editor/', '/ goes to the editor');
 [$status, , $theme] = $req('GET', '/source/theme.json', null, 'writer');
@@ -838,8 +852,9 @@ check($status === 403 && $body['reason'] === 'reauth' && count($accounts->users(
 check($status === 409 && $body['reason'] === 'wrong-password', 'confirming who one is needs one\'s password');
 // The window shows the server's sentence as it is: it ends as the screen's own do (third review, L4).
 check(($body['message'] ?? null) === '現在のパスワードが違います。', 'a wrong password in the window is said in a sentence that ends: ' . json_encode($body['message'] ?? null, JSON_UNESCAPED_UNICODE));
-$unended = array_filter((new ReflectionClassConstant(Standalone::class, 'MESSAGES'))->getValue(), static fn (string $m): bool => !str_ends_with($m, '。'));
-check($unended === [], 'every refusal the server words ends with 「。」: ' . json_encode(array_keys($unended)));
+// Its words are in the tables (admin-english.md): each ends its sentence in Japanese and in English.
+$unended = array_filter((new ReflectionClassConstant(Standalone::class, 'MESSAGES'))->getValue(), static fn (string $key): bool => !str_ends_with((new \WebGenEngine\Server\Words('ja'))->t($key), '。') || !str_ends_with((new \WebGenEngine\Server\Words('en'))->t($key), '.'));
+check($unended === [], 'every refusal the server words ends with 「。」 (and "." in English): ' . json_encode(array_keys($unended)));
 [$status, , $body] = $req('POST', '/api/account/reauth', ['password' => $pw['admin']], 'admin');
 check($status === 200 && $body['until'] === $clock + Accounts::REAUTH_MS, 'with it, the weighty changes are open for 10 minutes');
 [$status, , $body] = $req('POST', '/api/users', ['name' => 'Hanako', 'role' => 'writer', 'password' => 'hanako-password'], 'admin');
@@ -2421,6 +2436,12 @@ check($status === 422 && ($reply['reason'] ?? null) === 'styles' && ($reply['mes
 check($status === 422 && ($reply['reason'] ?? null) === 'styles' && $same, 'and so is one with parts and styles');
 [$status, $reply, , $same] = $pzRefused(base64_encode(\WebGenEngine\Server\Zip::build([['plugin.json', json_encode(['version' => 1, 'id' => 'Bad Id', 'name' => 'x', 'permissions' => ['styles'], 'styles' => [['file' => 'a.css']]])]], 1_765_500_000)));
 check($status === 422 && ($reply['reason'] ?? null) === 'styles' && $same, 'one with styles is refused for them before its id (as one with scripts)');
+// A screen in the admin (plugin-admin-ui.md §4.1): its scripts run in the browsers of those signed in;
+// refused as scripts are, in their words, checked or added, before its id too.
+[$status, $reply, $status2, $same] = $pzRefused($pzBuild('stall-map', ['name' => '出展の地図', 'permissions' => ['admin-ui'], 'adminUi' => ['label' => '出展の地図', 'scripts' => ['admin.mjs']]], ['stall-map/admin.mjs' => 'export {};']));
+check($status === 422 && ($reply['reason'] ?? null) === 'scripts' && ($reply['message'] ?? null) === \WebGenEngine\Server\PluginFiles::MESSAGES['scripts'] && $status2 === 422 && $same, 'a plugin with a screen in the admin is refused as one with scripts, checked or added, and nothing written: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+[$status, $reply, , $same] = $pzRefused(base64_encode(\WebGenEngine\Server\Zip::build([['plugin.json', json_encode(['version' => 1, 'id' => 'Bad Id', 'name' => 'x', 'permissions' => ['admin-ui'], 'adminUi' => ['label' => 'x', 'scripts' => ['a.mjs']]])]], 1_765_500_000)));
+check($status === 422 && ($reply['reason'] ?? null) === 'scripts' && $same, 'one with a screen is refused for it before its id');
 [$status, $reply, , $same] = $pzRefused($pzBuild('ticker', ['name' => '運営者と同じ id', 'permissions' => ['parts'], 'parts' => $pzManifest['parts']], ['ticker/staff-card.wge' => $pzCard, "ticker/media/{$pzPngName}" => $pzPng]));
 check($status === 409 && ($reply['reason'] ?? null) === 'reserved-id' && ($reply['by'] ?? null) === 'operator' && $same, 'the id of the operator\'s plugin is refused');
 [$status, $reply, , $same] = $pzRefused($pzBuild('nav-menu', ['name' => '同梱と同じ id', 'permissions' => ['parts'], 'parts' => $pzManifest['parts']], ['nav-menu/staff-card.wge' => $pzCard, "nav-menu/media/{$pzPngName}" => $pzPng]));
@@ -2805,7 +2826,36 @@ file_put_contents("{$j['dir']}/site/index.html", "<!doctype html>\n<main><a clas
 $j2['api']->rebuildSite();
 $pzIndex = (string) @file_get_contents("{$j['dir']}/site/index.html");
 check(!str_contains($pzIndex, '"javascript:') && str_contains($pzIndex, 'href="./javascript:alert(document.domain)"'), 'a file of before, with "javascript:" in it, is written again as a path of this site');
-$a = $b = $c = $d = $d2 = $e = $f1 = $f2 = $f3 = $g1 = $g2 = $g3 = $g4 = $h = $h2 = $j = $j2 = $j3 = $rl = $rm = $rm2 = $rm3 = null;
+// A plugin of displays as a zip (display-templates.md §4; A14 PR 3): one whose definition breaks a
+// display's rules (an Html block, a picture of another site) is refused at the check, nothing written;
+// a good one is checked (its displays, its right in WGE's words, the other sites it links to), added with
+// its definition and picture, and read again from what was checked (.checked.json, its displays in it).
+$k = $pzSite('k');
+$pzLooksType = ['id' => 'stall', 'label' => '出展', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true], ['name' => 'photo', 'label' => '写真', 'type' => 'image']]];
+$pzLooksDef = "<Stack>\n  <Image src=\"sample/photo.svg\" alt=\"\" slot=\"photo\" />\n  <Heading level=\"3\" slot=\"name\">名前</Heading>\n  <Image src=\"../media/{$pzPngName}\" alt=\"しるし\" />\n  <Text><Link href=\"https://map.fest.example/hall\">会場の地図</Link></Text>\n</Stack>\n";
+$pzLooks = ['name' => '出展の見せ方', 'pluginVersion' => '1.0.0', 'permissions' => ['data-types', 'displays'], 'types' => [$pzLooksType],
+    'displays' => [['name' => 'stall-card', 'label' => '出展のカード', 'type' => 'stall', 'file' => 'stall-card.wge', 'fields' => ['photo' => 'photo', 'name' => 'name']]]];
+foreach ([
+    'an Html block' => [str_replace("  <Text><Link", "  <Html><img src=\"https://cdn.example/x.png\" alt=\"\"></Html>\n  <Text><Link", $pzLooksDef), '表示の形には「HTML」（Html）は置けません'],
+    'a picture of another site' => [str_replace("../media/{$pzPngName}", 'https://cdn.example/x.png', $pzLooksDef), '表示の形の画像は、プラグインの media/ の画像'],
+] as $what => [$pzBad, $pzWhy]) {
+    [$status, $reply] = $k['req']('POST', '/api/plugin-files/check', ['zip' => $pzBuild('looks', $pzLooks, ['looks/stall-card.wge' => $pzBad, "looks/media/{$pzPngName}" => $pzPng])]);
+    check($status === 422 && ($reply['problem']['key'] ?? null) === 'displays[0].file' && str_contains($reply['problem']['message'] ?? '', $pzWhy) && !is_dir("{$k['added']}/looks"), "a zip whose display has {$what} is refused at the check, nothing written: " . json_encode($reply, JSON_UNESCAPED_UNICODE));
+}
+$pzLooksZip = $pzBuild('looks', $pzLooks, ['looks/stall-card.wge' => $pzLooksDef, "looks/media/{$pzPngName}" => $pzPng]);
+[$status, $checked] = $k['req']('POST', '/api/plugin-files/check', ['zip' => $pzLooksZip]);
+check($status === 200 && ($checked['plugin']['displays'] ?? null) === [['name' => 'stall-card', 'label' => '出展のカード', 'type' => 'stall']] && in_array(['id' => 'displays', 'label' => Plugins::RIGHTS['displays']], $checked['plugin']['permissions'] ?? [], true)
+    && ($checked['plugin']['external'] ?? null) === ['map.fest.example'] && ($checked['plugin']['media'] ?? null) === 1, 'the check says its displays, its right in WGE\'s words, the other site it links to, its picture: ' . json_encode($checked['plugin'] ?? $checked, JSON_UNESCAPED_UNICODE));
+[$status, $reply] = $k['req']('POST', '/api/plugin-files/import', ['zip' => $pzLooksZip, 'plan' => $checked['plan'] ?? '']);
+$pzKept = json_decode((string) @file_get_contents("{$k['added']}/looks/" . Plugins::CHECKED), true);
+check($status === 200 && array_values(array_diff(scandir("{$k['added']}/looks") ?: [], ['.', '..'])) === [Plugins::CHECKED, 'media', 'plugin.json', 'stall-card.wge']
+    && ($pzKept['displays']['stall-card']['sha256'] ?? null) === hash('sha256', $pzLooksDef) && ($pzKept['displays']['stall-card']['external'] ?? null) === ['map.fest.example'], 'added: its definition and picture written, what was checked of its display kept beside them');
+$k2 = $pzSite('k', null, $k['db']);
+$pzLooksRow = array_column($k2['plugins']->resolve()['list'], null, 'id')['looks'] ?? [];
+check(($pzLooksRow['state'] ?? null) === 'off' && ($pzLooksRow['displays'] ?? null) === [['name' => 'stall-card', 'label' => '出展のカード', 'type' => 'stall']] && ($pzLooksRow['from'] ?? null) === 'added', 'another request reads it as checked, its display listed');
+[$status] = $k2['req']('POST', '/api/plugins/looks/enable', ['permissions' => ['data-types', 'displays']]);
+check($status === 200 && is_file("{$k2['dir']}/site/media/{$pzPngName}") && isset($k2['plugins']->resolve()['displays']['stall-card']), 'turned on, its display is the site\'s to use, its picture in the site\'s media/');
+$a = $b = $c = $d = $d2 = $e = $f1 = $f2 = $f3 = $g1 = $g2 = $g3 = $g4 = $h = $h2 = $j = $j2 = $j3 = $rl = $rm = $rm2 = $rm3 = $k = $k2 = null;
 removeTree($pzRoot);
 
 // ------------------------------------------------- part 18b: a plugin's zip taken into the site (nocode-plugins.md §4.9, v1's A5)
@@ -2964,12 +3014,582 @@ file_put_contents($adDir . '/plugins/owner/plugin.json', json_encode(['version' 
 check($ad('POST', '/api/plugins/owner/enable', ['permissions' => ['data-types']])[0] === 200, 'a plugin with the type "owned", on');
 [$status, , $body] = $ad('POST', '/api/plugin-files/adopt', ['zip' => $adZip(['x/plugin.json' => json_encode(['version' => 1, 'id' => 'x', 'name' => 'x', 'permissions' => ['data-types'], 'types' => [['id' => 'owned', 'label' => '奪う', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]], JSON_UNESCAPED_UNICODE)])]);
 check($status === 200 && (array_column($body['types'] ?? [], null, 'id')['owned']['state'] ?? null) === 'refused' && (array_column($body['types'] ?? [], null, 'id')['owned']['plugin']['id'] ?? null) === 'owner', 'a type a plugin that is on has: refused, naming it: ' . json_encode($body['types'] ?? $body, JSON_UNESCAPED_UNICODE));
+// A zip with a screen in the admin (plugin-admin-ui.md §4.1) is refused for taking in, as one with scripts.
+[$status, , $body] = $ad('POST', '/api/plugin-files/adopt', ['zip' => $adZip(['ui/plugin.json' => json_encode(['version' => 1, 'id' => 'ui', 'name' => 'ui', 'permissions' => ['admin-ui'], 'adminUi' => ['label' => 'ui', 'scripts' => ['a.mjs']]]), 'ui/a.mjs' => 'export {};'])]);
+check($status === 422 && ($body['reason'] ?? null) === 'scripts', 'a zip with a screen in the admin is refused for taking in too: ' . json_encode([$status, $body], JSON_UNESCAPED_UNICODE));
 $adDb = null;
 removeTree($adDir);
 
 // The plugins' styles (plugins.md §12), in a file of their own.
 require __DIR__ . '/test-plugin-styles.php';
 
+// Raw HTML of admins (rendering.md §7.23), in a file of its own.
+require __DIR__ . '/test-raw-html.php';
+
+// ------------------------------------------------- part 40: a plugin's screen in the admin (plugin-admin-ui.md §1.3–§2.6, §9.1; A15, PR 2)
+
+// Plugins with screens: for admins only (map), editors too (board), writers too and writing drafts
+// (notes); one off (dark), one whose rights changed since it was approved (later), one without a
+// screen (plain). The editor's packages as given here: WGE's two files of the screens and the page
+// that frames one are PR 3's, made here for the test, beside an editor's page.
+$uiRoot = sys_get_temp_dir() . '/wge-test-plugin-ui-' . bin2hex(random_bytes(4));
+$uiPackages = "{$uiRoot}/packages";
+mkdir("{$uiPackages}/editor/plugin-ui", 0775, true);
+mkdir("{$uiRoot}/site", 0775, true);
+file_put_contents("{$uiPackages}/editor/plugin-ui/api.mjs", "export const wge = {};\n");
+file_put_contents("{$uiPackages}/editor/plugin-ui/plugin-ui.css", "body { margin: 0; }\n");
+file_put_contents("{$uiPackages}/editor/plugin-ui.html", "<!doctype html>\n<title>プラグインの画面</title>\n");
+file_put_contents("{$uiPackages}/editor/index.html", "<!doctype html>\n<title>WebGenEngine</title>\n");
+$uiPut = static function (string $id, array $manifest, array $files) use ($uiRoot): void {
+    @mkdir("{$uiRoot}/plugins/{$id}/media", 0775, true);
+    file_put_contents("{$uiRoot}/plugins/{$id}/plugin.json", json_encode(['version' => 1, 'id' => $id] + $manifest, JSON_UNESCAPED_UNICODE));
+    foreach ($files as $name => $bytes) {
+        file_put_contents("{$uiRoot}/plugins/{$id}/{$name}", $bytes);
+    }
+};
+$uiType = static fn (string $id): array => ['id' => $id, 'label' => '項目', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]];
+$uiPng = "\x89PNG\r\n\x1A\n" . str_repeat("\1", 24);
+$uiMap = ['name' => '出展の地図', 'pluginVersion' => '1.0.0', 'permissions' => ['data-types', 'admin-ui'], 'types' => [$uiType('stall')], 'adminUi' => ['label' => '出展の地図', 'scripts' => ['admin.mjs'], 'styles' => ['admin.css']]];
+$uiPut('map', $uiMap, ['admin.mjs' => "export const map = 1;\n", 'admin.css' => "body { color: #222; }\n", 'other.mjs' => "export {};\n", '.hidden.mjs' => "export {};\n",
+    'media/pin.png' => $uiPng, 'media/plan.svg' => '<svg xmlns="http://www.w3.org/2000/svg"/>', 'media/plan.pdf' => "%PDF-1.4\n", 'media/.pin.png' => $uiPng, 'media/Pin.png' => $uiPng]);
+symlink("{$uiRoot}/plugins/map/media/pin.png", "{$uiRoot}/plugins/map/media/link.png");
+$uiPut('board', ['name' => '掲示', 'permissions' => ['admin-ui', 'admin-ui-publish'], 'adminUi' => ['label' => '掲示', 'who' => 'publish', 'scripts' => ['board.js']]], ['board.js' => "export {};\n"]);
+$uiPut('notes', ['name' => '覚え書き', 'pluginVersion' => '2.1', 'permissions' => ['data-types', 'admin-ui', 'admin-ui-drafts', 'admin-ui-edit'], 'types' => [$uiType('memo')], 'adminUi' => ['label' => '覚え書き', 'who' => 'edit', 'scripts' => ['notes.mjs'], 'drafts' => true]], ['notes.mjs' => "export {};\n"]);
+$uiPut('dark', ['name' => '止めたもの', 'permissions' => ['admin-ui'], 'adminUi' => ['label' => '止めたもの', 'scripts' => ['a.mjs']]], ['a.mjs' => "export {};\n"]);
+$uiPut('later', ['name' => '新しい版', 'permissions' => ['admin-ui', 'admin-ui-publish'], 'adminUi' => ['label' => '新しい版', 'who' => 'publish', 'scripts' => ['a.mjs']]], ['a.mjs' => "export {};\n"]);
+$uiPut('plain', ['name' => '種類だけ', 'permissions' => ['data-types'], 'types' => [$uiType('plain')]], []);
+$uiDb = TestDb::open('sqlite::memory:');
+$uiAccounts = new Accounts($uiDb, $now, hashOptions: $cheap);
+foreach (['admin' => 'admin', 'editor' => 'editor', 'writer' => 'writer', 'gone' => 'admin'] as $name => $role) {
+    $uiAccounts->addUser($name, $role, "{$name}-password-1");
+}
+$uiPlugins = Plugins::open($uiDb, "{$uiRoot}/plugins", null);
+foreach (['map' => ['data-types', 'admin-ui'], 'board' => ['admin-ui', 'admin-ui-publish'], 'notes' => ['data-types', 'admin-ui', 'admin-ui-drafts', 'admin-ui-edit'], 'plain' => ['data-types']] as $id => $rights) {
+    check($uiPlugins->enable($id, $rights, 1000) === null, "{$id} on");
+}
+// Approved before the version that opened it to editors too: it waits (changed).
+$uiDb->exec("INSERT INTO plugin_state (id, permissions, approved_at) VALUES ('later', '[\"admin-ui\"]', 1000)");
+// A site of pages: the plugins are a site's (Api::hasPlugins).
+$uiApi = new Api($uiDb, "{$uiRoot}/site", $format, $renderer, $now, hosts: [$host], site: new Site('合成の祭', json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR)), plugins: $uiPlugins);
+$uiAudit = "{$uiRoot}/audit.jsonl";
+$o = 'http://127.0.0.1:8770';
+$uiGate = static fn (string $base = '', bool $second = false, bool $withPlugins = true): Standalone => new Standalone($uiAccounts, $uiApi, $uiDb, $uiPackages, "{$uiRoot}/site", [$o], $uiAudit, $now, copySamples: false, base: $base, viewerScripts: true, secondFactorRequired: $second, plugins: $withPlugins ? $uiPlugins : null);
+$uiSa = $uiGate();
+$uiJar = [];
+foreach (['admin', 'editor', 'writer', 'gone'] as $name) {
+    [, $h] = $uiSa->handle('POST', '/api/login', json_encode(['name' => $name, 'password' => "{$name}-password-1"]), ['host' => $host] + $json);
+    preg_match('/^wge-session=([^;]+)/', (string) ((array) ($h['Set-Cookie'] ?? ''))[0], $m);
+    $uiJar[$name] = $m[1] ?? '';
+}
+check(count(array_filter($uiJar)) === 4, 'four people signed in');
+// A request as the browser sends it ($headers before the Host, so that a test may give another).
+$ui = static function (string $method, string $target, array $headers = [], ?string $as = null, ?Standalone $sa = null) use (&$uiSa, &$uiJar, $host): array {
+    return ($sa ?? $uiSa)->handle($method, $target, '', $headers + ['host' => $host] + ($as === null ? [] : ['cookie' => 'wge-session=' . $uiJar[$as]]));
+};
+$frame = ['sec-fetch-dest' => 'iframe', 'sec-fetch-site' => 'same-origin', 'sec-fetch-mode' => 'navigate'];
+$asScript = ['sec-fetch-dest' => 'script', 'sec-fetch-site' => 'cross-site', 'sec-fetch-mode' => 'cors', 'origin' => 'null'];
+$asStyle = ['sec-fetch-dest' => 'style', 'sec-fetch-site' => 'cross-site', 'sec-fetch-mode' => 'no-cors'];
+$asImage = ['sec-fetch-dest' => 'image', 'sec-fetch-site' => 'cross-site', 'sec-fetch-mode' => 'no-cors'];
+// The headers the way's answers carry, written out here (§1.3): never computed by what is tested.
+$uiHeaders = ['Content-Security-Policy' => "sandbox; default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors {$o}", 'X-Content-Type-Options' => 'nosniff', 'Referrer-Policy' => 'no-referrer', 'Cache-Control' => 'no-store, private'];
+$ui404 = ['Content-Type' => 'text/plain; charset=utf-8'] + $uiHeaders;
+$same = static function (array $got, array $want): bool {
+    ksort($got);
+    ksort($want);
+    return $got === $want;
+};
+$markOf = static fn (string $html, string $id): string => preg_match('#/editor/plugin-ui/' . $id . '/(s\.[0-9]+\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{43})/#', $html, $mm) === 1 ? $mm[1] : '';
+
+// The shell, to an admin, asked by the editor's frame: as WGE makes it, its headers exactly.
+[$status, $h, $html] = $ui('GET', '/editor/plugin-ui/map/', $frame, 'admin');
+$mark = $markOf($html, 'map');
+$files = "{$o}/editor/plugin-ui/map/{$mark}/";
+$wgeWay = "{$o}/editor/plugin-ui/_wge/";
+$shellHeaders = ['Content-Type' => 'text/html; charset=utf-8', 'Content-Security-Policy' => "sandbox allow-scripts; default-src 'none'; script-src {$files} {$wgeWay}; style-src {$files} {$wgeWay} 'unsafe-inline'; img-src {$files}media/ data: blob:; font-src 'none'; connect-src 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors {$o}",
+    'X-Content-Type-Options' => 'nosniff', 'Referrer-Policy' => 'no-referrer', 'Cache-Control' => 'no-store, private'];
+check($status === 200 && $mark !== '' && $same($h, $shellHeaders), 'the shell: 200, its headers exactly (the sandbox, its files\' and WGE\'s ways only): ' . json_encode($h, JSON_UNESCAPED_SLASHES));
+check($html === "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>出展の地図</title>\n<link rel=\"stylesheet\" href=\"/editor/plugin-ui/_wge/plugin-ui.css\">\n<link rel=\"stylesheet\" href=\"/editor/plugin-ui/map/{$mark}/admin.css\">\n<script type=\"module\" src=\"/editor/plugin-ui/map/{$mark}/admin.mjs\"></script>\n</head>\n<body></body>\n</html>\n", 'the shell as WGE makes it: ' . $html);
+check(preg_match('/^s\.([0-9]+)\./', $mark, $mm) === 1 && (int) $mm[1] === $clock + 43_200_000 && !str_contains($mark, 'admin'), 'its mark: good for twelve hours, the name not in it');
+// Its language is the admin's (admin-english.md §4.3): the frame's request carries the cookie and the
+// browser's languages, not the editor's header. Only the lang attribute changes.
+$uiLangs = [];
+foreach ([['cookie' => 'wge-session=' . $uiJar['admin'] . '; wge_lang=en'], ['accept-language' => 'en-US,en;q=0.9'], ['cookie' => 'wge-session=' . $uiJar['admin'] . '; wge_lang=ja', 'accept-language' => 'en'], ['cookie' => 'wge-session=' . $uiJar['admin'] . '; wge_lang=fr']] as $uiLangHeaders) {
+    [, , $uiLangHtml] = $ui('GET', '/editor/plugin-ui/map/', $uiLangHeaders + $frame, 'admin');
+    $uiLangs[] = preg_match('/^<!doctype html>\n<html lang="([a-z]+)">\n/', $uiLangHtml, $mm) === 1 && str_replace("lang=\"{$mm[1]}\"", 'lang="ja"', preg_replace('#/s\.[^/]+/#', "/{$mark}/", $uiLangHtml)) === $html ? $mm[1] : null;
+}
+check($uiLangs === ['en', 'en', 'ja', 'ja'], 'the shell\'s lang: the cookie\'s, else the browser\'s, else Japanese; the rest as before: ' . json_encode($uiLangs));
+// Its files, each asked as the shell's document asks it; WGE's two files too.
+$fileCases = [
+    'its module' => ["/editor/plugin-ui/map/{$mark}/admin.mjs", $asScript, 'text/javascript; charset=utf-8', "export const map = 1;\n", true],
+    'its stylesheet' => ["/editor/plugin-ui/map/{$mark}/admin.css", $asStyle, 'text/css; charset=utf-8', "body { color: #222; }\n", false],
+    'a picture of its media/' => ["/editor/plugin-ui/map/{$mark}/media/pin.png", $asImage, 'image/png', $uiPng, false],
+    'WGE\'s module' => ['/editor/plugin-ui/_wge/api.mjs', $asScript, 'text/javascript; charset=utf-8', "export const wge = {};\n", true],
+    'WGE\'s stylesheet' => ['/editor/plugin-ui/_wge/plugin-ui.css', $asStyle, 'text/css; charset=utf-8', "body { margin: 0; }\n", false],
+];
+foreach ($fileCases as $what => [$target, $headers, $type, $bytes, $module]) {
+    [$status, $h, $out] = $ui('GET', $target, $headers);
+    check($status === 200 && $out === $bytes && $same($h, ['Content-Type' => $type] + $uiHeaders + ($module ? ['Access-Control-Allow-Origin' => '*'] : [])), "{$what}: given, its headers exactly (Access-Control-Allow-Origin on modules alone): " . json_encode([$status, $h]));
+}
+// Refused, each the same 404 with the way's headers exactly: never the editor's, never a 3xx (§1.3, §1.5, §9.1).
+$changedSignature = substr($mark, 0, -1) . (str_ends_with($mark, 'A') ? 'B' : 'A');
+$refusals = [
+    // The shell.
+    'the shell, not signed in' => ['GET', '/editor/plugin-ui/map/', $frame, null],
+    'the shell for admins, to an editor' => ['GET', '/editor/plugin-ui/map/', $frame, 'editor'],
+    'the shell for editors, to a writer' => ['GET', '/editor/plugin-ui/board/', $frame, 'writer'],
+    'the shell of a plugin off' => ['GET', '/editor/plugin-ui/dark/', $frame, 'admin'],
+    'the shell of one waiting to be approved again' => ['GET', '/editor/plugin-ui/later/', $frame, 'admin'],
+    'the shell of a plugin without a screen' => ['GET', '/editor/plugin-ui/plain/', $frame, 'admin'],
+    'the shell of no plugin' => ['GET', '/editor/plugin-ui/nowhere/', $frame, 'admin'],
+    'the shell without Fetch Metadata' => ['GET', '/editor/plugin-ui/map/', [], 'admin'],
+    'the shell with Sec-Fetch-Dest alone' => ['GET', '/editor/plugin-ui/map/', ['sec-fetch-dest' => 'iframe'], 'admin'],
+    'the shell opened at the top' => ['GET', '/editor/plugin-ui/map/', ['sec-fetch-dest' => 'document', 'sec-fetch-site' => 'none', 'sec-fetch-mode' => 'navigate'], 'admin'],
+    'the shell the frame moved to (no cookie)' => ['GET', '/editor/plugin-ui/map/', ['sec-fetch-dest' => 'iframe', 'sec-fetch-site' => 'cross-site', 'sec-fetch-mode' => 'navigate'], null],
+    'the shell the frame moved to, a cookie besides' => ['GET', '/editor/plugin-ui/map/', ['sec-fetch-dest' => 'iframe', 'sec-fetch-site' => 'cross-site', 'sec-fetch-mode' => 'navigate'], 'admin'],
+    'the shell framed by another site' => ['GET', '/editor/plugin-ui/map/', ['sec-fetch-dest' => 'iframe', 'sec-fetch-site' => 'same-site'], 'admin'],
+    'the shell without its trailing slash' => ['GET', '/editor/plugin-ui/map', $frame, 'admin'],
+    'the shell posted to' => ['POST', '/editor/plugin-ui/map/', $frame + $json, 'admin'],
+    'the shell asked by HEAD' => ['HEAD', '/editor/plugin-ui/map/', $frame, 'admin'],
+    'the way itself' => ['GET', '/editor/plugin-ui/', $frame, 'admin'],
+    'the shell with a query' => ['GET', '/editor/plugin-ui/map/?a', $frame, 'admin'],
+    'the shell with an escape' => ['GET', '/editor/plugin-ui/%6dap/', $frame, 'admin'],
+    'the shell to another Host' => ['GET', '/editor/plugin-ui/map/', $frame + ['host' => 'evil.example'], 'admin'],
+    'an expired session\'s cookie' => ['GET', '/editor/plugin-ui/map/', $frame + ['cookie' => 'wge-session=' . str_repeat('A', 43)], null],
+    // A plugin's files.
+    'a file without a mark' => ['GET', '/editor/plugin-ui/map/admin.mjs', $asScript, null],
+    'a module asked as a stylesheet' => ['GET', "/editor/plugin-ui/map/{$mark}/admin.mjs", $asStyle, null],
+    'a module asked without Origin null' => ['GET', "/editor/plugin-ui/map/{$mark}/admin.mjs", array_diff_key($asScript, ['origin' => 1]), null],
+    'a module asked without CORS' => ['GET', "/editor/plugin-ui/map/{$mark}/admin.mjs", ['sec-fetch-mode' => 'no-cors'] + $asScript, null],
+    'a module the frame moved to' => ['GET', "/editor/plugin-ui/map/{$mark}/admin.mjs", ['sec-fetch-dest' => 'iframe', 'sec-fetch-site' => 'cross-site', 'sec-fetch-mode' => 'navigate'], null],
+    'a module opened at the top' => ['GET', "/editor/plugin-ui/map/{$mark}/admin.mjs", ['sec-fetch-dest' => 'document', 'sec-fetch-site' => 'none'], 'admin'],
+    'a module asked from the same origin' => ['GET', "/editor/plugin-ui/map/{$mark}/admin.mjs", ['sec-fetch-site' => 'same-origin'] + $asScript, 'admin'],
+    'a module without Fetch Metadata' => ['GET', "/editor/plugin-ui/map/{$mark}/admin.mjs", [], null],
+    'a stylesheet asked with an Origin' => ['GET', "/editor/plugin-ui/map/{$mark}/admin.css", $asStyle + ['origin' => 'null'], null],
+    'a stylesheet asked as a picture' => ['GET', "/editor/plugin-ui/map/{$mark}/admin.css", $asImage, null],
+    'a picture asked as a module' => ['GET', "/editor/plugin-ui/map/{$mark}/media/pin.png", $asScript, null],
+    'a module it does not declare' => ['GET', "/editor/plugin-ui/map/{$mark}/other.mjs", $asScript, null],
+    'a hidden file' => ['GET', "/editor/plugin-ui/map/{$mark}/.hidden.mjs", $asScript, null],
+    'an SVG of its media/' => ['GET', "/editor/plugin-ui/map/{$mark}/media/plan.svg", $asImage, null],
+    'a PDF of its media/' => ['GET', "/editor/plugin-ui/map/{$mark}/media/plan.pdf", $asImage, null],
+    'a hidden picture' => ['GET', "/editor/plugin-ui/map/{$mark}/media/.pin.png", $asImage, null],
+    'a picture of an upper-case name' => ['GET', "/editor/plugin-ui/map/{$mark}/media/Pin.png", $asImage, null],
+    'a link in its media/' => ['GET', "/editor/plugin-ui/map/{$mark}/media/link.png", $asImage, null],
+    'its plugin.json' => ['GET', "/editor/plugin-ui/map/{$mark}/plugin.json", $asScript, null],
+    'dot segments' => ['GET', "/editor/plugin-ui/map/{$mark}/../plugin.json", $asScript, null],
+    'escaped dot segments' => ['GET', "/editor/plugin-ui/map/{$mark}/%2e%2e/plugin.json", $asScript, null],
+    'another plugin\'s file with this mark' => ['GET', "/editor/plugin-ui/board/{$mark}/board.js", $asScript, null],
+    'a signature changed' => ['GET', "/editor/plugin-ui/map/{$changedSignature}/admin.mjs", $asScript, null],
+    'a mark of another form' => ['GET', '/editor/plugin-ui/map/s.1.abc.def/admin.mjs', $asScript, null],
+    'a mark with a leading zero' => ['GET', '/editor/plugin-ui/map/s.0' . substr($mark, 2) . '/admin.mjs', $asScript, null],
+    // WGE's two files, and nothing else of its folder nor of the editor's.
+    'WGE\'s module the frame moved to' => ['GET', '/editor/plugin-ui/_wge/api.mjs', ['sec-fetch-dest' => 'iframe', 'sec-fetch-site' => 'cross-site', 'sec-fetch-mode' => 'navigate'], null],
+    'WGE\'s module opened at the top' => ['GET', '/editor/plugin-ui/_wge/api.mjs', ['sec-fetch-dest' => 'document', 'sec-fetch-site' => 'none'], 'admin'],
+    'WGE\'s module asked as a stylesheet' => ['GET', '/editor/plugin-ui/_wge/api.mjs', $asStyle, null],
+    'WGE\'s stylesheet asked as a module' => ['GET', '/editor/plugin-ui/_wge/plugin-ui.css', $asScript, null],
+    'WGE\'s module without Fetch Metadata' => ['GET', '/editor/plugin-ui/_wge/api.mjs', [], null],
+    'another file of WGE\'s folder' => ['GET', '/editor/plugin-ui/_wge/index.html', $asScript, null],
+    'WGE\'s module by the editor\'s files\' way' => ['GET', '/editor/plugin-ui/api.mjs', $asScript, null],
+    'WGE\'s module by an escape of the way' => ['GET', '/editor/plugin-ui/%61pi.mjs', $asScript, null],
+];
+$wrong = [];
+foreach ($refusals as $what => [$method, $target, $headers, $as]) {
+    [$status, $h, $out] = $ui($method, $target, $headers, $as);
+    if ($status !== 404 || !$same($h, $ui404) || $out !== "Not found\n") {
+        $wrong[] = "{$what}: " . json_encode([$status, $h, mb_strimwidth((string) $out, 0, 80)], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+}
+check($wrong === [], count($refusals) . ' requests under the way refused, each the same 404 with the way\'s headers exactly: ' . implode("\n  ", $wrong));
+// Not under the way, as received: the editor's files' way refuses a dot segment before it ever reaches WGE's files.
+[$status, $h] = $ui('GET', '/editor/./plugin-ui/api.mjs', $asScript);
+check($status === 404 && ($h['X-Frame-Options'] ?? null) === 'DENY', 'the editor\'s files\' way with a dot segment: its 404 (WGE\'s module never given as an editor\'s file)');
+// The shell to those it is opened to: board to an editor, notes to a writer.
+[$status] = $ui('GET', '/editor/plugin-ui/board/', $frame, 'editor');
+[$status2] = $ui('GET', '/editor/plugin-ui/notes/', $frame, 'writer');
+[$status3] = $ui('GET', '/editor/plugin-ui/notes/', $frame, 'admin');
+check([$status, $status2, $status3] === [200, 200, 200], 'board to an editor, notes to a writer and to an admin');
+
+// In a folder ("/cms", standalone.md §8.1's B): the way judged with its base; the shell's ways and the
+// page's frame-src with it.
+$uiCms = $uiGate('/cms');
+[$status, $h, $html] = $ui('GET', '/cms/editor/plugin-ui/map/', $frame, 'admin', $uiCms);
+$cmsMark = $markOf($html, 'map');
+check($status === 200 && str_contains($h['Content-Security-Policy'] ?? '', "script-src {$o}/cms/editor/plugin-ui/map/{$cmsMark}/ {$o}/cms/editor/plugin-ui/_wge/;") && str_contains($html, "src=\"/cms/editor/plugin-ui/map/{$cmsMark}/admin.mjs\""), 'in a folder: the shell, its ways with the folder: ' . json_encode($h, JSON_UNESCAPED_SLASHES));
+foreach (['/cms/editor/plugin-ui/x/?a', '/cms/editor/plugin-ui/%2e%2e/editor/index.html', '/cms/editor/plugin-ui/map'] as $target) {
+    [$status, $h] = $ui('GET', $target, $frame, 'admin', $uiCms);
+    check($status === 404 && $same($h, $ui404), "in a folder, {$target}: the way's 404: " . json_encode($h, JSON_UNESCAPED_SLASHES));
+}
+[$status, $h] = $ui('GET', '/editor/plugin-ui/map/', $frame, 'admin', $uiCms);
+check($status === 404 && ($h['X-Frame-Options'] ?? null) === 'DENY', 'in a folder, the way without it is not WGE\'s (the editor\'s 404)');
+
+// The page that frames a screen (§1.2, §9.1): its frame-src the way only, with the folder; the other
+// pages' policy as it was.
+[, $h] = $ui('GET', '/editor/index.html');
+$editorPolicy = (string) ($h['Content-Security-Policy'] ?? '');
+check(substr_count($editorPolicy, "frame-src 'self'") === 1, 'the editor\'s policy has one frame-src \'self\'');
+[$status, $h] = $ui('GET', '/editor/plugin-ui.html');
+check($status === 200 && ($h['Content-Security-Policy'] ?? null) === str_replace("frame-src 'self'", "frame-src {$o}/editor/plugin-ui/", $editorPolicy), 'plugin-ui.html: frame-src the way only, the rest of the policy as the editor\'s: ' . ($h['Content-Security-Policy'] ?? ''));
+[$status, $h] = $ui('GET', '/cms/editor/plugin-ui.html', [], null, $uiCms);
+check($status === 200 && ($h['Content-Security-Policy'] ?? null) === str_replace("frame-src 'self'", "frame-src {$o}/cms/editor/plugin-ui/", $editorPolicy), 'in a folder, with it');
+[, $h] = $ui('GET', '/editor/plugin-ui.html?x=1');
+check(str_contains($h['Content-Security-Policy'] ?? '', "frame-src {$o}/editor/plugin-ui/;"), 'refused with a query: narrowed too');
+foreach (['/editor/index.html', '/api/ping', '/editor/plugin-ui.htm', '/editor/plugin-ui.html.bak'] as $target) {
+    [, $h] = $ui('GET', $target, [], 'admin');
+    check(($h['Content-Security-Policy'] ?? null) === $editorPolicy, "{$target}: the editor's policy as it was");
+}
+
+// The screens one may open (§2.6): each role its own; nothing of those off, waiting or without a screen.
+$screensOf = static function (?string $as, ?Standalone $sa = null) use ($ui): array {
+    [$status, , $out] = $ui('GET', '/api/plugin-ui', [], $as, $sa);
+    return [$status, json_decode((string) $out, true)];
+};
+[$status, $reply] = $screensOf('admin');
+check($status === 200 && array_column($reply['screens'] ?? [], 'id') === ['board', 'map', 'notes'], 'an admin: all three screens: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+check(($reply['screens'][2] ?? null) === ['id' => 'notes', 'label' => '覚え書き', 'who' => 'edit', 'types' => ['memo'], 'name' => '覚え書き', 'pluginVersion' => '2.1', 'drafts' => true]
+    && ($reply['screens'][1]['types'] ?? null) === ['stall'] && ($reply['screens'][0]['types'] ?? null) === []
+    && ($reply['screens'][1]['pluginVersion'] ?? null) === '1.0.0' && ($reply['screens'][0]['pluginVersion'] ?? null) === '' && ($reply['screens'][1]['drafts'] ?? null) === false, 'each: its id, label, who may open it, its types\' ids, its name, version and whether it writes drafts; nothing else');
+check(array_column($screensOf('editor')[1]['screens'] ?? [], 'id') === ['board', 'notes'] && array_column($screensOf('writer')[1]['screens'] ?? [], 'id') === ['notes'], 'an editor: board and notes; a writer: notes');
+check($screensOf(null)[0] === 401 && $screensOf('admin', $uiGate(withPlugins: false))[0] === 404, 'not signed in: 401; no plugins: 404');
+
+// A mark is good only while what made it holds (§1.3): the same person, there, not stopped, still one
+// it is opened to; the plugin on and the same version; not past its time. Each refused as the 404 above.
+$fileOf = static fn (string $id, string $mark, string $file): array => $ui('GET', "/editor/plugin-ui/{$id}/{$mark}/{$file}", $asScript);
+[, , $html] = $ui('GET', '/editor/plugin-ui/board/', $frame, 'editor');
+$editorMark = $markOf($html, 'board');
+[, , $html] = $ui('GET', '/editor/plugin-ui/board/', $frame, 'gone');
+$goneMark = $markOf($html, 'board');
+check($fileOf('board', $editorMark, 'board.js')[0] === 200 && $fileOf('board', $goneMark, 'board.js')[0] === 200, 'an editor\'s and another admin\'s marks: given');
+// Another's person part with this signature.
+$swapped = implode('.', [...array_slice(explode('.', $editorMark), 0, 2), explode('.', $goneMark)[2], explode('.', $editorMark)[3]]);
+check($same($fileOf('board', $swapped, 'board.js')[1], $ui404), 'a mark with another person\'s part: 404');
+$uiAccounts->setDisabled('gone', true);
+check($fileOf('board', $goneMark, 'board.js')[0] === 404, 'one stopped: their mark no longer good');
+$uiAccounts->setRole('editor', 'writer');
+check($fileOf('board', $editorMark, 'board.js')[0] === 404, 'one whose role no longer opens it: no longer good');
+$uiAccounts->setRole('editor', 'editor');
+check($fileOf('board', $editorMark, 'board.js')[0] === 200, 'and good again with the role back (the mark is the person\'s, checked each time)');
+// A new version of the plugin (another plugin.json, the same rights): the marks of the old one are not good.
+$uiPut('map', ['description' => '新しい版'] + $uiMap, []);
+// (Each request reads the folders; this test keeps one Plugins, so it reads them again here.)
+$uiPlugins->reread();
+check($fileOf('map', $mark, 'admin.mjs')[0] === 404, 'its plugin.json changed: the old version\'s mark no longer good');
+[, , $html] = $ui('GET', '/editor/plugin-ui/map/', $frame, 'admin');
+$mark = $markOf($html, 'map');
+check($fileOf('map', $mark, 'admin.mjs')[0] === 200, 'a new shell gives a mark of the new version');
+// The plugin turned off: nothing of it.
+$uiPlugins->disable('board');
+check($fileOf('board', $editorMark, 'board.js')[0] === 404 && $ui('GET', '/editor/plugin-ui/board/', $frame, 'editor')[0] === 404, 'turned off: its shell and files 404');
+// The second step required, not set up (§9.1): the shell refused as any way but setting it up; and the file.
+$uiStep = $uiGate(second: true);
+check($ui('GET', '/editor/plugin-ui/map/', $frame, 'admin', $uiStep)[0] === 404 && $same($ui('GET', '/editor/plugin-ui/map/', $frame, 'admin', $uiStep)[1], $ui404)
+    && $ui('GET', "/editor/plugin-ui/map/{$mark}/admin.mjs", $asScript, null, $uiStep)[0] === 404, 'the second step required and not set up: the shell and its files refused (enroll)');
+// Past its time: twelve hours.
+$clock += 43_200_000;
+check($fileOf('map', $mark, 'admin.mjs')[0] === 404, 'past twelve hours: no longer good');
+$clock -= 43_200_000;
+check($fileOf('map', $mark, 'admin.mjs')[0] === 200, 'within them: good');
+// The clock set back a little after the shell (a virtual machine's steps back): still good. Set back an
+// hour, its time is further ahead than any mark this server makes: not good (PluginUi::MARK_AHEAD_MS).
+$clock -= 1_000;
+check($fileOf('map', $mark, 'admin.mjs')[0] === 200, 'the clock a second back: still good');
+$clock -= 3_600_000 - 1_000;
+check($fileOf('map', $mark, 'admin.mjs')[0] === 404, 'an hour back: its time thirteen hours ahead, not good');
+$clock += 3_600_000;
+// The way's letters in another case (a server whose files' names take any case): still the way.
+[$status, $h] = $ui('GET', '/editor/Plugin-UI/_wge/api.mjs', $asScript);
+check($status === 404 && $same($h, $ui404), 'the way in capitals: the way\'s 404, never the editor\'s file: ' . json_encode($h, JSON_UNESCAPED_SLASHES));
+[, $h] = $ui('GET', '/editor/PLUGIN-UI.html');
+check(($h['Content-Security-Policy'] ?? null) === str_replace("frame-src 'self'", "frame-src {$o}/editor/plugin-ui/", $editorPolicy), 'the page in capitals: narrowed too');
+// The plugins' list says each one's screen (§6: its row's words; for admins).
+[$status, , $out] = $ui('GET', '/api/plugins', [], 'admin');
+$uiRows = array_column(json_decode((string) $out, true)['plugins'] ?? [], null, 'id');
+check(($uiRows['notes']['adminUi'] ?? null) === ['label' => '覚え書き', 'who' => 'edit', 'drafts' => true] && !isset($uiRows['plain']['adminUi']), 'the plugins\' list: each screen\'s label, who may open it and whether it writes drafts: ' . $status . ' ' . mb_strimwidth((string) $out, 0, 300));
+
+// The key of the marks (§1.3): one, made with the first mark; never copied into a backup nor an export.
+$uiKeys = (static function () use ($uiDb): int {
+    try {
+        return (int) $uiDb->query('SELECT COUNT(*) FROM plugin_ui_secrets')->fetchColumn();
+    } catch (\PDOException) {
+        return -1;
+    }
+})();
+check($uiKeys === 1 && in_array('plugin_ui_secrets', Backups::NOT_COPIED, true) && in_array('plugin_ui_secrets', Backups::KEPT, true)
+    && in_array('plugin_ui_secrets', Backups::EXPORT_SKIPPED, true) && (\WebGenEngine\Server\SiteSource::TABLES['plugin_ui_secrets'] ?? null) === 'left', 'its key: one row; neither copied into a backup, put back, exported, nor the site\'s source');
+// The key, once made, is only read: a shell writes nothing (no write lock for a GET). A database that
+// tells what it is asked, and plugins that tell when they are read.
+$uiSaid = new class ('sqlite::memory:') extends \PDO {
+    /** @var list<string> */
+    public array $said = [];
+
+    public function exec(string $statement): int|false
+    {
+        $this->said[] = $statement;
+        return parent::exec($statement);
+    }
+
+    public function prepare(string $query, array $options = []): \PDOStatement|false
+    {
+        $this->said[] = $query;
+        return parent::prepare($query, $options);
+    }
+};
+$uiResolved = 0;
+$uiDirect = new \WebGenEngine\Server\PluginUi($uiSaid, static function () use ($uiPlugins, &$uiResolved): array {
+    $uiResolved++;
+    return $uiPlugins->resolve()['screens'];
+}, $uiAccounts, $uiPackages, $now);
+$uiAsAdmin = ['name' => 'admin', 'can' => Accounts::ROLES['admin']];
+$uiFirst = $uiDirect->shell('map', $uiAsAdmin, $frame, $o, '');
+$uiSaid->said = [];
+$uiSecond = $uiDirect->shell('map', $uiAsAdmin, $frame, $o, '');
+$uiWrites = array_values(array_filter($uiSaid->said, static fn (string $s): bool => preg_match('/^\s*(?:CREATE|INSERT|UPDATE|DELETE|REPLACE)\b/i', $s) === 1));
+check(($uiFirst[0] ?? 0) === 200 && ($uiSecond[0] ?? 0) === 200 && $uiWrites === [], 'the marks\' key, once made, is only read: a second shell writes nothing: ' . json_encode($uiWrites));
+// A mark of the right form and time but of no one: refused before the plugins are read, whatever the
+// plugin and the file, so that its time does not tell whether a plugin has a screen or declares a
+// file (§9.2); through the gate, the same 404 for each.
+$uiForged = 's.' . ($clock + 3_600_000) . '.' . str_repeat('A', 16) . '.' . str_repeat('B', 43);
+$uiResolved = 0;
+$uiForgedAnswers = [];
+foreach ([['map', 'admin.mjs'], ['map', 'other.mjs'], ['nowhere', 'admin.mjs'], ['plain', 'admin.mjs']] as [$uiId, $uiFile]) {
+    $uiForgedAnswers[] = $uiDirect->file($uiId, $uiForged, $uiFile, $asScript, $o);
+    $uiForgedAnswers[] = $ui('GET', "/editor/plugin-ui/{$uiId}/{$uiForged}/{$uiFile}", $asScript) === [404, $ui404, "Not found\n"];
+}
+check($uiForgedAnswers === [null, true, null, true, null, true, null, true] && $uiResolved === 0, 'a mark of no one: refused before the plugins are read (read ' . $uiResolved . ' times), the same 404 through the gate: ' . json_encode($uiForgedAnswers));
+// One's own mark: the plugins read, the file given.
+$uiOwn = $uiDirect->file('map', $markOf((string) ($uiFirst[2] ?? ''), 'map'), 'admin.mjs', $asScript, $o);
+check(($uiOwn[0] ?? 0) === 200 && ($uiOwn[2] ?? '') === "export const map = 1;\n" && $uiResolved === 1, 'one\'s own mark: the plugins read once, the file given');
+
+// The record of changes says a change came from a plugin's screen (the editor's mark, X-WGE-Via): a
+// plugin's id only (§2.3).
+@unlink($uiAudit);
+foreach (['plugin:map', 'plugin:Map', 'plugin:map/x', 'plugin:' . str_repeat('a', 33), 'plugin:', 'map', "plugin:map\n"] as $i => $via) {
+    $uiSa->handle('POST', "/api/pages/via-{$i}/load", json_encode(['initialSource' => "<Text>a</Text>\n"]), ['host' => $host, 'cookie' => 'wge-session=' . $uiJar['admin'], 'x-wge-via' => $via] + $json);
+}
+$uiLines = array_map(static fn (string $l): array => json_decode($l, true), file($uiAudit, FILE_IGNORE_NEW_LINES) ?: []);
+check(count($uiLines) === 7 && array_column($uiLines, 'via') === ['plugin:map'] && ($uiLines[0]['via'] ?? null) === 'plugin:map' && !array_key_exists('via', $uiLines[1]), 'the record: via for a plugin\'s id alone, nothing for any other value: ' . json_encode($uiLines, JSON_UNESCAPED_UNICODE));
+
+// Through the real entry over HTTP (PHP's built-in server): what reaches the browser, line by line (the
+// headers' sandbox is one of the two guards, §7 の 2): one CSP, the way's; no X-Frame-Options; no 3xx.
+$uiWeb = $uiRoot . '/web';
+mkdir("{$uiWeb}/site", 0775, true);
+mkdir("{$uiWeb}/plugins/map", 0775, true);
+file_put_contents("{$uiWeb}/plugins/map/plugin.json", json_encode(['version' => 1, 'id' => 'map'] + $uiMap, JSON_UNESCAPED_UNICODE));
+file_put_contents("{$uiWeb}/plugins/map/admin.mjs", "export {};\n");
+file_put_contents("{$uiWeb}/plugins/map/admin.css", "body {}\n");
+$uiPort = random_int(20000, 59999);
+$uiOrigin = "http://127.0.0.1:{$uiPort}";
+$uiEnv = ['WGE_DATA' => $uiWeb, 'WGE_SITE_DIR' => "{$uiWeb}/site", 'WGE_ORIGIN' => $uiOrigin, 'WGE_SITE_URL' => 'https://www.example.com/', 'WGE_SITE_NAME' => '合成の祭', 'WGE_SECOND_FACTOR' => 'optional']
+    + array_diff_key(getenv(), array_flip(['WGE_ORIGIN', 'WGE_BASE', 'WGE_SITE_NAME', 'WGE_BLOG_TITLE', 'WGE_SITE_URL', 'WGE_TIME_ZONE', 'WGE_SITE_DIR', 'WGE_DATA', 'WGE_HOME']));
+$uiAdd = proc_open([PHP_BINARY, ...TestDb::entryArgs($uiWeb), __DIR__ . '/standalone-entry.php', '--add-admin', 'chief'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $uiPipes, null, $uiEnv);
+fwrite($uiPipes[0], "chief-password-1\n");
+fclose($uiPipes[0]);
+stream_get_contents($uiPipes[1]);
+stream_get_contents($uiPipes[2]);
+proc_close($uiAdd);
+$uiServer = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$uiPort}", TestDb::entryRouter($uiWeb, __DIR__ . '/standalone-entry.php')], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $uiPipes, null, $uiEnv);
+for ($i = 0; $i < 100 && ($sock = @fsockopen('127.0.0.1', $uiPort, $errno, $errstr, 0.1)) === false; $i++) {
+    usleep(50_000);
+}
+if ($sock !== false) {
+    fclose($sock);
+}
+$uiCookie = '';
+/** [status, the header lines as sent, body]. */
+$uiHttp = static function (string $method, string $path, array $headers = [], ?array $input = null) use ($uiOrigin, &$uiCookie): array {
+    $lines = [...$headers, ...($uiCookie === '' ? [] : ["Cookie: {$uiCookie}"])];
+    if ($input !== null) {
+        $lines = [...$lines, "Origin: {$uiOrigin}", 'Content-Type: application/json', 'X-WGE-Request: 1'];
+    }
+    $context = stream_context_create(['http' => ['method' => $method, 'header' => implode("\r\n", $lines), 'content' => $input === null ? '' : json_encode($input), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 30]]);
+    $text = @file_get_contents($uiOrigin . $path, false, $context);
+    $head = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
+    foreach ($head as $line) {
+        if (preg_match('/^Set-Cookie: (wge-session=[A-Za-z0-9_-]{43})/i', $line, $m) === 1) {
+            $uiCookie = $m[1];
+        }
+    }
+    return [preg_match('#^HTTP/\S+ (\d{3})#', $head[0] ?? '', $m) === 1 ? (int) $m[1] : 0, $head, (string) $text];
+};
+$uiHttp('POST', '/api/login', [], ['name' => 'chief', 'password' => 'chief-password-1']);
+[$status, , $out] = $uiHttp('POST', '/api/plugins/map/enable', [], ['permissions' => ['data-types', 'admin-ui']]);
+check($status === 200, 'the real entry: the plugin with a screen turned on: ' . $status . ' ' . mb_strimwidth($out, 0, 300));
+$cspOf = static fn (array $head): array => array_values(array_filter($head, static fn (string $l): bool => stripos($l, 'Content-Security-Policy:') === 0));
+$xfoOf = static fn (array $head): array => array_values(array_filter($head, static fn (string $l): bool => stripos($l, 'X-Frame-Options:') === 0));
+[$status, $head, $html] = $uiHttp('GET', '/editor/plugin-ui/map/', ['Sec-Fetch-Dest: iframe', 'Sec-Fetch-Site: same-origin', 'Sec-Fetch-Mode: navigate']);
+$csp = $cspOf($head);
+check($status === 200 && count($csp) === 1 && str_starts_with($csp[0], 'Content-Security-Policy: sandbox allow-scripts; default-src \'none\';') && $xfoOf($head) === [] && str_contains($html, '<script type="module" src="/editor/plugin-ui/map/s.'), 'the real entry: the shell with one CSP, its own sandbox, no X-Frame-Options: ' . json_encode($head));
+$uiMark = preg_match('#/editor/plugin-ui/map/(s\.[^/]+)/admin\.mjs#', $html, $mm) === 1 ? $mm[1] : '';
+[$status, $head] = $uiHttp('GET', "/editor/plugin-ui/map/{$uiMark}/admin.mjs", ['Sec-Fetch-Dest: script', 'Sec-Fetch-Site: cross-site', 'Sec-Fetch-Mode: cors', 'Origin: null']);
+$csp = $cspOf($head);
+check($status === 200 && count($csp) === 1 && str_starts_with($csp[0], 'Content-Security-Policy: sandbox; default-src \'none\';') && $xfoOf($head) === [] && in_array('Access-Control-Allow-Origin: *', $head, true), 'the real entry: its module, one CSP (sandbox), CORS open: ' . json_encode($head));
+foreach (['/editor/plugin-ui/nowhere/', '/editor/plugin-ui/map', '/editor/plugin-ui/map/?a', '/editor/plugin-ui/_wge/api.mjs'] as $path) {
+    [$status, $head] = $uiHttp('GET', $path);
+    $csp = $cspOf($head);
+    check($status === 404 && count($csp) === 1 && str_starts_with($csp[0], 'Content-Security-Policy: sandbox; default-src \'none\';') && $xfoOf($head) === [], "the real entry: {$path} refused, one CSP (sandbox), no X-Frame-Options, no 3xx: " . json_encode($head));
+}
+[, $head] = $uiHttp('GET', '/editor/plugin-ui.html');
+$csp = $cspOf($head);
+check(count($csp) === 1 && str_contains($csp[0], "frame-src {$uiOrigin}/editor/plugin-ui/;"), 'the real entry: plugin-ui.html\'s one CSP, its frame-src the way only: ' . json_encode($csp));
+proc_terminate($uiServer);
+proc_close($uiServer);
+
+// The development server (router.php, §4.1): no plugin's screen, nothing of its way in any case of its
+// letters, and, as Standalone and a front, no editor's or source's file by a path with "//" in it (it
+// would reach the way as /editor//plugin-ui/…). Asked as sent, never made tidy by a client.
+$uiDevPort = random_int(20000, 59999);
+$uiDev = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$uiDevPort}", '-t', dirname(__DIR__), __DIR__ . '/router.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $uiPipes, null, ['WGE_DATA' => "{$uiRoot}/dev-data"] + array_diff_key(getenv(), array_flip(['WGE_DATA', 'WGE_SITE_NAME', 'WGE_BLOG_TITLE'])));
+for ($i = 0; $i < 100 && ($sock = @fsockopen('127.0.0.1', $uiDevPort, $errno, $errstr, 0.1)) === false; $i++) {
+    usleep(50_000);
+}
+if ($sock !== false) {
+    fclose($sock);
+}
+$uiDevStatus = [];
+foreach (['/editor/index.html', '/editor//index.html', '/editor///index.html', '/source//schema.json', '/editor/%2Findex.html', '/editor//plugin-ui/api.mjs', '/editor/plugin-ui/api.mjs', '/editor/Plugin-UI/api.mjs', '/editor/plugin-ui%2Fapi.mjs'] as $path) {
+    $sock = @fsockopen('127.0.0.1', $uiDevPort, $errno, $errstr, 5);
+    if ($sock === false) {
+        $uiDevStatus[$path] = 0;
+        continue;
+    }
+    fwrite($sock, "GET {$path} HTTP/1.0\r\nHost: 127.0.0.1:{$uiDevPort}\r\n\r\n");
+    $uiDevStatus[$path] = preg_match('#^HTTP/\S+ (\d{3})#', (string) stream_get_contents($sock), $mm) === 1 ? (int) $mm[1] : 0;
+    fclose($sock);
+}
+proc_terminate($uiDev);
+proc_close($uiDev);
+check(array_values($uiDevStatus) === [200, 404, 404, 404, 404, 404, 404, 404, 404], 'the development server: the editor\'s file, and nothing by a path with "//" nor under the way: ' . json_encode($uiDevStatus));
+$uiDb = null;
+removeTree($uiRoot);
+
+// ------------------------------------------------- part 19: the admin screens' language (admin-english.md §4)
+
+$lgDb = TestDb::open('sqlite::memory:');
+$lgAccounts = new Accounts($lgDb, $now, nameLimit: 50, allLimit: 500, hashOptions: $cheap);
+$lgSite = $site . '-lang';
+mkdir($lgSite, 0775, true);
+$lgApi = new Api($lgDb, $lgSite, $format, $renderer, $now, hosts: [$host]);
+$lgSa = new Standalone($lgAccounts, $lgApi, $lgDb, $packages, $lgSite, ['http://127.0.0.1:8770'], null, $now);
+$lgAccounts->addUser('boss', 'admin', 'boss-password-12');
+$lgAccounts->addUser('pen', 'writer', 'pen-password-123');
+$lgPost = $json + ['origin' => 'http://127.0.0.1:8770', 'sec-fetch-site' => 'same-origin'];
+$lgSessions = [];
+// One request as [status, headers, body]: $lang the headers that say a language ("cookie" one beside the session's).
+$lg = static function (string $method, string $target, ?array $body, ?string $as, array $lang = []) use ($lgSa, $host, $lgPost, &$lgSessions): array {
+    $cookies = array_filter([$lang['cookie'] ?? null, $as === null ? null : 'wge-session=' . ($lgSessions[$as] ?? '')]);
+    unset($lang['cookie']);
+    $h = $lang + ['host' => $host] + ($cookies === [] ? [] : ['cookie' => implode('; ', $cookies)]) + ($method === 'POST' ? $lgPost : []);
+    [$status, $headers, $out] = $lgSa->handle($method, $target, $body === null ? '' : json_encode($body, JSON_THROW_ON_ERROR), $h);
+    if ($as !== null && preg_match('/^wge-session=([^;]+)/', (array) ($headers['Set-Cookie'] ?? []) === [] ? '' : ((array) $headers['Set-Cookie'])[0], $m) === 1) {
+        $lgSessions[$as] = $m[1];
+    }
+    return [$status, $headers, json_decode($out, true)];
+};
+foreach (['boss' => 'boss-password-12', 'pen' => 'pen-password-123'] as $name => $password) {
+    $lg('POST', '/api/login', ['name' => $name, 'password' => $password], $name);
+}
+check(isset($lgSessions['boss'], $lgSessions['pen']), 'two people signed in to try the languages with');
+
+// The language picks the words only: whatever a request says it in, or says that is no language,
+// the same status, the same answer but its words, the same headers; never a file named by it.
+$variants = [
+    'none' => [[], 'ja'], 'ja' => [['x-wge-lang' => 'ja'], 'ja'], 'en' => [['x-wge-lang' => 'en'], 'en'],
+    'en cookie' => [['cookie' => 'wge_lang=en'], 'en'], 'en browser' => [['accept-language' => 'en-US,en;q=0.9'], 'en'],
+    'header over cookie' => [['x-wge-lang' => 'ja', 'cookie' => 'wge_lang=en', 'accept-language' => 'en'], 'ja'],
+    'a path' => [['x-wge-lang' => '../../../../etc/passwd'], 'ja'], 'a path to a table' => [['x-wge-lang' => '../words/en'], 'ja'],
+    'upper case' => [['x-wge-lang' => 'EN'], 'ja'], 'long' => [['x-wge-lang' => str_repeat('e', 9000)], 'ja'],
+    'NUL' => [['x-wge-lang' => "en\0"], 'ja'], 'a cookie that is a path' => [['cookie' => 'wge_lang=../en'], 'ja'],
+    'not a language' => [['x-wge-lang' => 'fr', 'accept-language' => 'fr'], 'en'],
+];
+$japanese = static fn (string $text): bool => preg_match('/[\x{3040}-\x{30ff}\x{3400}-\x{9fff}\x{ff01}-\x{ff60}]/u', $text) === 1;
+$without = static fn (?array $body): ?array => $body === null ? null : array_diff_key($body, ['message' => true]);
+$asked = [
+    'ping before signing in' => ['GET', '/api/ping', null, null],
+    'a wrong password' => ['POST', '/api/login', ['name' => 'pen', 'password' => 'not-the-password-1'], null],
+    'a writer on the users' => ['GET', '/api/users', null, 'pen'],
+    'a writer adding someone' => ['POST', '/api/users', ['name' => 'new', 'role' => 'admin', 'password' => 'new-password-123'], 'pen'],
+    'an admin on the users' => ['GET', '/api/users', null, 'boss'],
+    'an admin adding someone, not confirmed' => ['POST', '/api/users', ['name' => 'new', 'role' => 'writer', 'password' => 'new-password-123'], 'boss'],
+    'ping signed in' => ['GET', '/api/ping', null, 'pen'],
+    'a wrong current password' => ['POST', '/api/account/password', ['current' => 'not-the-password-1', 'password' => 'another-password-1'], 'pen'],
+    'a body not JSON' => ['POST', '/api/account/password', null, 'pen'],
+    'one\'s own account' => ['GET', '/api/account', null, 'pen'],
+];
+foreach ($asked as $what => [$method, $target, $body, $as]) {
+    $base = $lg($method, $target, $body, $as);
+    $same = true;
+    $words = true;
+    foreach ($variants as $name => [$lang, $expected]) {
+        $got = $lg($method, $target, $body, $as, $lang);
+        $same = $same && $got[0] === $base[0] && $got[1] === $base[1] && $without($got[2]) === $without($base[2]);
+        if (isset($base[2]['message'])) {
+            $words = $words && is_string($got[2]['message'] ?? null) && ($expected === 'ja' ? $got[2]['message'] === $base[2]['message'] : !$japanese($got[2]['message']) && $got[2]['message'] !== '');
+        }
+    }
+    check($same, "{$what}: the same status, answer and headers in every language ({$base[0]})");
+    check($words, "{$what}: the words in the language asked, Japanese for anything else");
+}
+check($lg('GET', '/api/ping', null, null)[2]['message'] === 'ログインしてください。しばらく操作しなかったときは、もう一度ログインしてください。' && $lg('GET', '/api/ping', null, null, ['x-wge-lang' => 'en'])[2]['message'] === 'Please sign in. If you have been away for a while, sign in again.', 'ping\'s words before signing in, in each language');
+[$status, , $body] = $lg('GET', '/api/users', null, 'pen', ['x-wge-lang' => 'en']);
+check($status === 403 && $body['reason'] === 'forbidden' && $body['need'] === 'admin' && $body['message'] === 'Only administrators can do this.', 'a refusal for want of a right: the same reason and need, its words in English');
+
+// Each person's own choice (§4.1): auto at first, then Japanese or English, only those.
+[$status, , $body] = $lg('GET', '/api/account', null, 'pen');
+check($status === 200 && ($body['lang'] ?? null) === 'auto', 'one\'s account says the language chosen: auto at first');
+[$status, , $body] = $lg('GET', '/api/ping', null, 'pen');
+$penCan = $body['account']['can'] ?? null;
+check($status === 200 && !array_key_exists('lang', $body['account'] ?? []), 'while it is auto, ping\'s account has no language (the browser\'s is used)');
+foreach ([['lang' => 'fr'], ['lang' => 'EN'], ['lang' => '../en'], ['lang' => ['en']], ['lang' => null], [], ['lang' => 'en', 'role' => 'admin']] as $sent) {
+    [$status, , $body] = $lg('POST', '/api/account/lang', $sent, 'pen');
+    $ok = $sent === ['lang' => 'en', 'role' => 'admin'];
+    check($ok ? $status === 200 : ($status === 400 && $body['reason'] === 'bad-request'), 'a language that is not auto, ja or en is refused: ' . json_encode($sent));
+}
+[$status, , $body] = $lg('GET', '/api/ping', null, 'pen');
+check($status === 200 && ($body['account']['lang'] ?? null) === 'en' && $body['account']['can'] === $penCan && $body['account']['role'] === 'writer', 'chosen: ping\'s account says English; the role and the rights are as they were (a "role" beside it does nothing)');
+[$status, , $body] = $lg('GET', '/api/users', null, 'pen', ['x-wge-lang' => 'en']);
+check($status === 403 && $body['reason'] === 'forbidden', 'English chosen, a writer is still refused the users');
+[$status, , $body] = $lg('POST', '/api/account/lang', ['lang' => 'ja'], 'pen');
+check($status === 200 && $body === ['wge' => 1, 'ok' => true, 'lang' => 'ja'] && $lgAccounts->langOf('pen') === 'ja', 'Japanese chosen');
+[$status, $headers, $body] = $lg('POST', '/api/account/lang', ['lang' => 'auto'], 'pen');
+check($status === 200 && $lgAccounts->langOf('pen') === 'auto' && !array_key_exists('lang', $lg('GET', '/api/ping', null, 'pen')[2]['account']), 'auto again: the browser\'s');
+check(!str_contains(json_encode($headers), 'wge_lang'), 'the server never sets the language\'s cookie: the screens keep it (§4.2)');
+check($lg('POST', '/api/account/lang', ['lang' => 'en'], null)[0] === 401, 'not signed in: no language to keep');
+check($lgAccounts->setLang('nobody', 'en') === false && $lgAccounts->setLang('pen', 'fr') === false && $lgAccounts->langOf('nobody') === 'auto', 'Accounts keeps a language only for someone, and only one WGE has');
+
+// The language last used (for the mail sent while it is auto, §4.4): noted at each sign-in, from the
+// screen's; one made by an admin starts with the admin's.
+$lg('POST', '/api/login', ['name' => 'pen', 'password' => 'pen-password-123'], 'pen', ['x-wge-lang' => 'en']);
+check($lgAccounts->lastLangOf('pen') === 'en', 'signing in notes the language the screen was in');
+$lg('POST', '/api/login', ['name' => 'pen', 'password' => 'pen-password-123'], 'pen', ['x-wge-lang' => '../x', 'accept-language' => 'fr']);
+check($lgAccounts->lastLangOf('pen') === 'en', 'a language that is not one WGE has notes nothing new (fr falls to English as before)');
+$lg('POST', '/api/login', ['name' => 'pen', 'password' => 'not-the-password-1'], null, ['x-wge-lang' => 'ja']);
+check($lgAccounts->lastLangOf('pen') === 'en', 'a failed sign-in notes nothing');
+$lgAccounts->setLang('pen', 'en');
+[$status, , $body] = $lg('POST', '/api/login', ['name' => 'pen', 'password' => 'pen-password-123'], 'pen');
+check($status === 200 && ($body['account']['lang'] ?? null) === 'en', 'signing in says the language chosen, for the screen to follow');
+$lg('POST', '/api/account/reauth', ['password' => 'boss-password-12'], 'boss');
+[$status, , $body] = $lg('POST', '/api/users', ['name' => 'newcomer', 'role' => 'writer', 'password' => 'newcomer-password-1'], 'boss', ['x-wge-lang' => 'en']);
+check($status === 200 && $lgAccounts->lastLangOf('newcomer') === 'en' && $lgAccounts->langOf('newcomer') === 'auto', 'one made by an admin starts with the admin\'s language as the last used, and auto');
+check(in_array('account_prefs', Backups::KEPT, true) && in_array('account_prefs', Backups::WITHHELD, true) && !in_array('account_prefs', Backups::NOT_COPIED, true), 'the languages are kept as the people are when a backup is put back, and stay out of a zip taken out as they do');
+// The editor's tables and the script before a page is drawn, to anyone (the sign-in page needs them); nothing beside.
+[$status, $headers, $body] = $lg('GET', '/editor/words/en/nav.json', null, null);
+[$bootStatus, $bootHeaders] = $lgSa->handle('GET', '/editor/words-boot.js', '', ['host' => $host]);
+check($status === 200 && str_starts_with($headers['Content-Type'] ?? '', 'application/json') && ($body['nav.item.home'] ?? null) === 'Home' && $bootStatus === 200 && str_starts_with($bootHeaders['Content-Type'] ?? '', 'text/javascript'), 'the words\' tables and words-boot.js are served before signing in');
+check($lgSa->handle('GET', '/editor/words/../../server/words/ja/auth.json', '', ['host' => $host])[0] === 404 && $lgSa->handle('GET', '/editor/words/en/nav.php', '', ['host' => $host])[0] === 404, 'no path out of the editor\'s folder, nor a file of another kind');
+// Where the second step is required, one who has not set it up yet may still choose the language (admin-english.md §14.2 3), and nothing else is opened.
+$lgReq = new Standalone($lgAccounts, $lgApi, $lgDb, $packages, $lgSite, ['http://127.0.0.1:8770'], null, $now, secondFactorRequired: true);
+$lgAccounts->addUser('enrolling', 'admin', 'enrolling-password-1');
+[, $h] = $lgReq->handle('POST', '/api/login', json_encode(['name' => 'enrolling', 'password' => 'enrolling-password-1']), ['host' => $host] + $lgPost);
+preg_match('/^wge-session=([^;]+)/', ((array) ($h['Set-Cookie'] ?? ['']))[0], $m);
+$asEnrolling = ['host' => $host, 'cookie' => 'wge-session=' . ($m[1] ?? '')];
+[$status] = $lgReq->handle('POST', '/api/account/lang', json_encode(['lang' => 'en']), $asEnrolling + $lgPost);
+[$pingStatus, , $ping] = $lgReq->handle('GET', '/api/ping', '', $asEnrolling);
+[$usersStatus, , $users] = $lgReq->handle('GET', '/api/users', '', $asEnrolling + ['x-wge-lang' => 'en']);
+check($status === 200 && $lgAccounts->langOf('enrolling') === 'en' && $pingStatus === 403 && (json_decode($ping, true)['account']['lang'] ?? null) === 'en' && $usersStatus === 403 && (json_decode($users, true)['reason'] ?? null) === 'enroll', 'before the required second step is set up: the language may be chosen (ping says it), nothing else is opened');
+// Its refusals are the instance's, in the request's language: a static call another branch adds to Standalone would fail when run.
+check(preg_match('/self::(?:failed|refused|result)\(/', (string) file_get_contents(__DIR__ . '/Standalone.php')) === 0, 'Standalone calls failed(), refused() and result() on $this');
+$lgReq = null;
+$lgDb = null;
+$lgSa = null;
+removeTree($lgSite);
 
 $db = null;
 $sa = null;

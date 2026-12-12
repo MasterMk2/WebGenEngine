@@ -2,6 +2,8 @@
 // navigator.credentials takes, the browser's answer into what the server reads (base64url text),
 // and the words for what went wrong in the browser. No DOM here; login.mjs and account.mjs use it.
 
+import { words, wordsLocale } from './words.mjs';
+
 /** base64url (no padding) to bytes. */
 export function fromB64(text) {
   const plain = text.replace(/-/g, '+').replace(/_/g, '/');
@@ -71,17 +73,13 @@ export function attestationBody(credential, name) {
  */
 export function browserProblem(error, kind) {
   const name = error?.name ?? '';
-  if (name === 'NotAllowedError' || name === 'AbortError') {
-    return kind === 'add'
-      ? 'パスキーの追加がキャンセルされたか、時間切れになりました。もう一度「パスキーを追加」を押してください。'
-      : 'パスキーでのログインがキャンセルされたか、時間切れになりました。この端末にパスキーがないときは、ユーザー名とパスワードでログインしてください。';
-  }
-  if (name === 'InvalidStateError') return 'この端末のパスキーは、すでに登録されています。';
-  if (name === 'SecurityError') return 'この画面のアドレスでは、パスキーを使えません。';
-  if (name === 'NotSupportedError') return 'このブラウザか端末は、このサイトのパスキーに対応していません。';
+  if (name === 'NotAllowedError' || name === 'AbortError') return kind === 'add' ? words('passkey.browser.cancelled-add') : words('passkey.browser.cancelled-sign-in');
+  if (name === 'InvalidStateError') return words('passkey.browser.exists');
+  if (name === 'SecurityError') return words('passkey.browser.address');
+  if (name === 'NotSupportedError') return words('passkey.browser.not-supported');
   // One not listed: its name for whoever helps, labelled as the other screens do (wording.md).
-  const code = /^[A-Za-z]{1,40}$/.test(name) ? `（エラーコード: ${name}）` : '';
-  return kind === 'add' ? `パスキーを追加できませんでした${code}。もう一度試してください。` : `パスキーでログインできませんでした${code}。もう一度試してください。`;
+  if (/^[A-Za-z]{1,40}$/.test(name)) return kind === 'add' ? words('passkey.browser.add-failed-code', { code: name }) : words('passkey.browser.sign-in-failed-code', { code: name });
+  return kind === 'add' ? words('passkey.browser.add-failed') : words('passkey.browser.sign-in-failed');
 }
 
 // Passkeys this browser has seen told of after signing in (or added itself). Kept in the browser:
@@ -108,10 +106,10 @@ export function unseenPasskeys(list, storage = globalThis.localStorage) {
   return list.filter((p) => seenKey(p) !== null && typeof p.name === 'string' && !seen.has(seenKey(p)));
 }
 
-/** One passkey told of after signing in, in words: 「名前」（いつ に追加）. */
+/** One passkey told of after signing in, in words: its name and when it was added. */
 export function addedWords(p) {
-  const when = new Date(p.createdAt).toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' });
-  return `「${p.name}」（${when} に追加）`;
+  const when = new Date(p.createdAt).toLocaleString(wordsLocale(), { dateStyle: 'medium', timeStyle: 'short' });
+  return words('passkey.added', { name: p.name, when });
 }
 
 /** Marks passkeys ({id, createdAt}, as the server gives them) seen in this browser (the last 50 kept). */

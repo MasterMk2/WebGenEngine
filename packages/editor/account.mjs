@@ -7,10 +7,15 @@ import { attestationBody, browserProblem, creationOptions, markSeen, passkeysHer
 import { qrCode } from './qr.mjs';
 import { askBeforeLeaving } from './recovery-core.mjs';
 import { call, deviceName, enrollNeeded, goToLogin, loginNeeded, offerSignIn, ROLE_NAMES, said, showAccount, signedOut } from './session.mjs';
+import { applyWords, endSentence, keepLang, langFor, words, wordsLang, wordsLocale } from './words.mjs';
 
+applyWords();
+// A user's row: who they are to the list, one word for each (admin-english.md §2.5). Here, above the
+// awaits below, which draw the rows before the rest of this module is read.
+const WHO = { self: 'account.users.self', off: 'account.users.disabled', on: 'account.users.enabled' };
 const $ = (id) => document.getElementById(id);
-const time = (ms) => new Date(ms).toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' });
-const day = (ms) => new Date(ms).toLocaleDateString('ja-JP', { dateStyle: 'medium' });
+const time = (ms) => new Date(ms).toLocaleString(wordsLocale(), { dateStyle: 'medium', timeStyle: 'short' });
+const day = (ms) => new Date(ms).toLocaleDateString(wordsLocale(), { dateStyle: 'medium' });
 
 function status(id, text, kind = '') {
   $(id).textContent = text;
@@ -31,8 +36,8 @@ let enrolling = enrollNeeded(ping);
 if (!enrolling && (ping.ok !== true || !ping.account)) {
   // Behind a front or with router.php there are no accounts here.
   document.querySelector('main').hidden = false;
-  for (const id of ['password-form', 'second-factor', 'passkeys', 'sessions', 'add-user']) $(id).hidden = true;
-  status('users-status', ping.ok === true ? 'このサーバーでは、ログインとユーザーを WebGenEngine の外で管理しています。' : said(ping, 'サーバーに接続できません。'), 'error');
+  for (const id of ['password-form', 'second-factor', 'passkeys', 'sessions', 'language', 'add-user']) $(id).hidden = true;
+  status('users-status', ping.ok === true ? words('account.outside') : said(ping, words('account.unreachable')), 'error');
   $('users').hidden = false;
   await new Promise(() => {});
 }
@@ -44,6 +49,15 @@ $('enroll-name').value = me.name;
 $('passkey-user').value = me.name;
 $('enroll-note').hidden = !enrolling;
 $('list-link').hidden = enrolling;
+// Another provider's account has no password, second step or passkeys here (external-login.md §6, §8).
+if (me.external === true) {
+  for (const id of ['password-form', 'second-factor', 'passkeys']) $(id).hidden = true;
+  $('external-note').hidden = false;
+  $('external-who').textContent = me.display ? words('account.external.display', { display: me.display, name: me.name }) : me.name;
+  // Its password is the provider's, and who one is is confirmed there (§7).
+  $('sessions-hint').textContent = words('account.external.sessions-hint');
+  $('mail-address-hint').textContent = words('account.external.mail-hint');
+}
 if (location.hash === '#second-factor') $('second-factor').scrollIntoView();
 // One's passkeys as last listed: the password's and the second step's forms say what becomes of them.
 let myPasskeys = [];
@@ -55,17 +69,24 @@ let state = null;
 async function load() {
   const res = await send('/account', undefined, load);
   if (!res.ok) {
-    status('second-factor-status', said(res, 'アカウント情報を読み込めませんでした。'), 'error');
+    status('second-factor-status', said(res, words('account.load-failed')), 'error');
+    return;
+  }
+  if (me.external === true) {
+    showSessions(res.sessions);
     return;
   }
   state = res.secondFactor;
   const s = state;
+  const since = { since: day(s.since), count: s.codesLeft };
   $('second-factor-state').textContent = s.on
-    ? `設定済みです（${day(s.since)} から）。バックアップコードの残りは ${s.codesLeft} 個です。${s.codesLeft <= 3 ? '残りが少ないため、再発行してください。' : ''}`
-    : s.required ? '未設定です。このサイトでは必須です。' : '未設定です。パスワードが知られてもログインされにくくなるよう、設定をおすすめします。';
+    ? (s.codesLeft <= 3 ? words('account.sf.on-few', since) : words('account.sf.on', since))
+    : s.required ? words('account.sf.off-required') : words('account.sf.off-advised');
   // Wrong codes before the last right one: someone may know the password.
-  if (s.on && s.missed > 0) status('second-factor-status', `前回のログインまでに、誤った確認コードの入力が ${s.missed} 回ありました。心当たりがなければ、パスワードを変更してください。`, 'error');
-  $('second-factor-begin').textContent = s.on ? '再設定（機種変更したとき）' : '設定する';
+  if (s.on && s.missed > 0) status('second-factor-status', words('account.sf.missed', { count: s.missed }), 'error');
+  $('second-factor-begin').textContent = s.on ? words('account.sf.again') : words('account.sf.begin');
+  // The language chosen (auto, ja or en).
+  $('lang-choice').value = ['auto', 'ja', 'en'].includes(res.lang) ? res.lang : 'auto';
   $('codes-open').hidden = !s.on;
   $('remove-open').hidden = !s.on || s.required;
   // Moving it to another phone asks for a code of the one in use too.
@@ -116,7 +137,7 @@ $('second-factor-begin').addEventListener('click', async () => {
   closeForms();
   const res = await send('/account/second-factor/begin', {});
   if (!res.ok) {
-    status('second-factor-status', said(res, '設定を開始できませんでした。'), 'error');
+    status('second-factor-status', said(res, words('account.sf.begin-failed')), 'error');
     return;
   }
   status('second-factor-status', '');
@@ -130,7 +151,7 @@ $('second-factor-begin').addEventListener('click', async () => {
 
 $('enroll-cancel').addEventListener('click', () => {
   closeForms();
-  status('second-factor-status', state?.on ? 'キャンセルしました。これまでの設定のまま使えます。' : 'キャンセルしました。');
+  status('second-factor-status', state?.on ? words('account.enroll.cancelled-on') : words('account.enroll.cancelled'));
 });
 
 $('enroll-form').addEventListener('submit', async (e) => {
@@ -140,7 +161,7 @@ $('enroll-form').addEventListener('submit', async (e) => {
   const res = await send('/account/second-factor/confirm', { password: $('enroll-password').value, code: $('enroll-code').value, ...(state?.on ? { current: $('enroll-current').value } : {}), ...(keep ? { keepPasskeys: true } : {}) });
   if (!res.ok) {
     // The new app's code: the server's words for a wrong code speak of backup codes too, which are made only after this.
-    status('second-factor-status', res.reason === 'code-failed' ? '確認コードが違います。確認コードは 30 秒ごとに変わるため、アプリにいま表示されている確認コードを入力してください。' : said(res, '有効にできませんでした。もう一度試してください。'), 'error');
+    status('second-factor-status', res.reason === 'code-failed' ? words('account.enroll.code-failed') : said(res, words('account.enroll.failed')), 'error');
     if (res.reason === 'wrong-password') $('enroll-password').select();
     else if (res.reason === 'current-code-failed' || res.reason === 'code-locked') $('enroll-current').select();
     else $('enroll-code').select();
@@ -149,7 +170,7 @@ $('enroll-form').addEventListener('submit', async (e) => {
   closeForms();
   // Set up: the line asking for it at the top goes.
   $('enroll-note').hidden = true;
-  status('second-factor-status', `2 段階認証を有効にしました。ほかの画面や端末はログアウトされました。${res.passkeysRemoved ? `登録していたパスキー（${res.passkeysRemoved} 個）も削除しました。` : ''}`, 'ok');
+  status('second-factor-status', res.passkeysRemoved ? words('account.enroll.done-passkeys', { count: res.passkeysRemoved }) : words('account.enroll.done'), 'ok');
   showCodes(res.codes);
   await load();
 });
@@ -171,8 +192,8 @@ function showCodes(codes) {
 }
 
 const codesText = () => [
-  `WebGenEngine のバックアップコード（${location.host}、${me.name}、${day(Date.now())}）`,
-  '6 桁の確認コードの代わりに入力します。各コードは 1 回だけ使えます。',
+  words('account.codes.file-title', { host: location.host, name: me.name, day: day(Date.now()) }),
+  words('account.codes.file-how'),
   '',
   ...shown,
   '',
@@ -182,9 +203,9 @@ $('recovery-copy').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(codesText());
     kept = true;
-    status('second-factor-status', 'バックアップコードをコピーしました。安全な場所に貼り付けて保存してください。', 'ok');
+    status('second-factor-status', words('account.codes.copied'), 'ok');
   } catch {
-    status('second-factor-status', 'コピーできませんでした。書き写すか、「ファイルに保存」を使ってください。', 'error');
+    status('second-factor-status', words('account.codes.copy-failed'), 'error');
   }
 });
 
@@ -209,11 +230,11 @@ function emptySheet() {
 }
 function fillSheet() {
   const title = document.createElement('h1');
-  title.textContent = 'WebGenEngine のバックアップコード';
+  title.textContent = words('account.codes.sheet-title');
   const about = document.createElement('p');
-  about.textContent = `${location.host}、${me.name}、${day(Date.now())} に発行`;
+  about.textContent = words('account.codes.sheet-about', { host: location.host, name: me.name, day: day(Date.now()) });
   const how = document.createElement('p');
-  how.textContent = '6 桁の確認コードの代わりに入力します。各コードは 1 回だけ使えます。人に見られない場所に保管してください。';
+  how.textContent = words('account.codes.sheet-how');
   const list = document.createElement('ol');
   list.append(...shown.map((c) => Object.assign(document.createElement('li'), { textContent: c })));
   sheet.replaceChildren(title, about, how, list);
@@ -288,12 +309,12 @@ $('codes-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const res = await send('/account/second-factor/recovery-codes', { password: $('codes-password').value, current: $('codes-current').value });
   if (!res.ok) {
-    status('second-factor-status', said(res, '再発行できませんでした。'), 'error');
+    status('second-factor-status', said(res, words('account.codes.renew-failed')), 'error');
     $(res.reason === 'wrong-password' ? 'codes-password' : 'codes-current').select();
     return;
   }
   closeForms();
-  status('second-factor-status', 'バックアップコードを再発行しました。以前のコードは使えなくなりました。', 'ok');
+  status('second-factor-status', words('account.codes.renewed'), 'ok');
   showCodes(res.codes);
   await load();
 });
@@ -302,12 +323,12 @@ $('remove-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const res = await send('/account/second-factor/remove', { password: $('remove-password').value, current: $('remove-current').value });
   if (!res.ok) {
-    status('second-factor-status', said(res, '無効にできませんでした。'), 'error');
+    status('second-factor-status', said(res, words('account.sf.remove-failed')), 'error');
     $(res.reason === 'wrong-password' ? 'remove-password' : 'remove-current').select();
     return;
   }
   closeForms();
-  status('second-factor-status', '2 段階認証を無効にしました。登録したパスキーも削除しました。', 'ok');
+  status('second-factor-status', words('account.sf.removed'), 'ok');
   await load();
 });
 
@@ -321,7 +342,7 @@ async function refreshUsers() {
 async function loadPasskeys() {
   const res = await send('/account/passkeys', undefined, loadPasskeys);
   if (!res.ok) {
-    status('passkeys-status', said(res, 'パスキーの一覧を読み込めませんでした。'), 'error');
+    status('passkeys-status', said(res, words('account.pk.load-failed')), 'error');
     return;
   }
   const list = res.passkeys;
@@ -331,44 +352,46 @@ async function loadPasskeys() {
   $('passkeys-recent').hidden = !list.some((p) => p.recent);
   // What the new password and another phone do to them (passkey.md §2.8): listed by name; both take
   // them unless kept, and only those listed here are offered to be kept.
-  const names = list.map((p) => `「${p.name}」`).join('');
+  const names = list.map((p) => words('account.pk.quoted', { name: p.name })).join(words('account.pk.names-separator'));
   $('own-passkeys-row').hidden = list.length === 0;
-  $('own-passkeys-text').textContent = `登録済みのパスキー（${list.length} 個：${names}）を残す（残さなければ、パスワードの変更と同時に削除されます）`;
+  $('own-passkeys-text').textContent = words('account.pk.keep-password', { count: list.length, names });
   $('enroll-passkeys-row').hidden = list.length === 0;
-  $('enroll-passkeys-text').textContent = `登録済みのパスキー（${list.length} 個：${names}）を残す（残さなければ、再設定と同時に削除されます）`;
+  $('enroll-passkeys-text').textContent = words('account.pk.keep-enroll', { count: list.length, names });
   let note = '';
   let canAdd = false;
-  if (!res.available) note = res.message ?? 'このサーバーではパスキーを使えません。';
-  else if (!passkeysHere()) note = 'このブラウザはパスキーに対応していません。パスキーを使えるブラウザで開いてください。';
-  else if (!res.secondFactor) note = '先に 2 段階認証を設定すると、パスキーを追加できます。';
-  else if (list.length >= res.limit) note = `上限の ${res.limit} 個に達しています。追加するには、使っていないものを削除してください。`;
+  if (!res.available) note = res.message ?? words('account.pk.unavailable');
+  else if (!passkeysHere()) note = words('account.pk.browser');
+  else if (!res.secondFactor) note = words('account.pk.needs-second-factor');
+  else if (list.length >= res.limit) note = words('account.pk.limit', { limit: res.limit });
   else {
     canAdd = true;
-    note = list.length === 0 ? 'まだ登録していません。' : `${list.length} 個登録しています（${res.limit} 個まで）。`;
+    note = list.length === 0 ? words('account.pk.none') : words('account.pk.count', { count: list.length, limit: res.limit });
   }
   $('passkeys-state').textContent = note;
   $('passkey-form').hidden = !canAdd;
   // The device's name as a start: 「Windows の Chrome」.
-  if (canAdd && $('passkey-name').value === '') $('passkey-name').value = deviceName(navigator.userAgent) || 'この端末';
+  if (canAdd && $('passkey-name').value === '') $('passkey-name').value = deviceName(navigator.userAgent) || words('account.pk.this-device');
 }
 
 function passkeyRow(p) {
   const li = document.createElement('li');
   const head = document.createElement('span');
   head.className = 'post-side';
-  const used = p.usedAt === null ? '未使用' : `最終使用 ${time(p.usedAt)}`;
   head.append(Object.assign(document.createElement('span'), { className: 'post-title', textContent: p.name }));
   // Added within 7 days: someone else may have added it (passkey.md §2.8).
-  if (p.recent) head.append(Object.assign(document.createElement('span'), { className: 'passkey-recent', textContent: '最近追加' }));
-  head.append(Object.assign(document.createElement('span'), { className: 'post-meta', textContent: `追加 ${time(p.createdAt)}・${used}${p.here ? '' : '・このアドレスでは使えません'}` }));
+  if (p.recent) head.append(Object.assign(document.createElement('span'), { className: 'passkey-recent', textContent: words('account.pk.recent-mark') }));
+  // When it was added and last used, and whether this address can use it: one sentence for each case (§2.5).
+  const when = { added: time(p.createdAt), used: p.usedAt === null ? '' : time(p.usedAt) };
+  const meta = p.usedAt === null ? (p.here ? words('account.pk.meta-unused', when) : words('account.pk.meta-unused-elsewhere', when)) : (p.here ? words('account.pk.meta-used', when) : words('account.pk.meta-used-elsewhere', when));
+  head.append(Object.assign(document.createElement('span'), { className: 'post-meta', textContent: meta }));
   const side = document.createElement('span');
   side.className = 'post-side';
-  const remove = Object.assign(document.createElement('button'), { type: 'button', className: 'danger', textContent: '削除' });
-  remove.setAttribute('aria-label', `パスキー「${p.name}」を削除`);
+  const remove = Object.assign(document.createElement('button'), { type: 'button', className: 'danger', textContent: words('account.pk.delete') });
+  remove.setAttribute('aria-label', words('account.pk.delete-label', { name: p.name }));
   remove.addEventListener('click', async () => {
-    if (!window.confirm(`パスキー「${p.name}」を削除しますか？\nこのパスキーではログインできなくなり、ほかの画面や端末はログアウトされます。`)) return;
+    if (!window.confirm(words('account.pk.delete-ask', { name: p.name }))) return;
     const res = await weighty(`/account/passkeys/${p.id}/delete`, {});
-    status('passkeys-status', res.ok ? `「${p.name}」を削除しました。端末やパスワード管理ソフトに残ったパスキーも、その設定から削除してください。` : said(res, '削除できませんでした。'), res.ok ? 'ok' : 'error');
+    status('passkeys-status', res.ok ? words('account.pk.deleted', { name: p.name }) : said(res, words('account.delete-failed')), res.ok ? 'ok' : 'error');
     // The other sessions ended: the list of sessions changes too (and an admin's own row in the users).
     if (res.ok) {
       await load();
@@ -387,19 +410,19 @@ $('passkey-form').addEventListener('submit', async (e) => {
   const name = $('passkey-name').value.trim();
   $('passkey-add').disabled = true;
   try {
-    status('passkeys-status', '確認しています…');
+    status('passkeys-status', words('common.checking'));
     const begun = await send('/account/passkeys/begin', { name, password: $('passkey-password').value, current: $('passkey-current').value });
     // A code is used once: another is typed for the next try, whatever happens.
     $('passkey-current').value = '';
     if (!begun.ok) {
-      status('passkeys-status', said(begun, 'パスキーを追加できませんでした。'), 'error');
+      status('passkeys-status', said(begun, words('account.pk.add-failed')), 'error');
       if (begun.reason === 'passkey-name') $('passkey-name').select();
       else if (begun.reason === 'wrong-password') $('passkey-password').select();
       else $('passkey-current').focus();
       return;
     }
     $('passkey-password').value = '';
-    status('passkeys-status', 'ブラウザに表示される案内に従って、指紋認証・顔認証・PIN で確認してください。');
+    status('passkeys-status', words('account.pk.follow-browser'));
     let credential;
     try {
       credential = await navigator.credentials.create({ publicKey: creationOptions(begun.publicKey) });
@@ -409,13 +432,13 @@ $('passkey-form').addEventListener('submit', async (e) => {
     }
     const res = await send('/account/passkeys', attestationBody(credential, name));
     if (!res.ok) {
-      status('passkeys-status', said(res, 'パスキーを追加できませんでした。'), 'error');
+      status('passkeys-status', said(res, words('account.pk.add-failed')), 'error');
       return;
     }
     $('passkey-name').value = '';
     // Added from this browser: not told of again here at signing in.
     markSeen([res.passkey]);
-    status('passkeys-status', `「${res.passkey?.name ?? name}」を追加しました。次からは、ログイン画面の「パスキーでログイン」でログインできます。`, 'ok');
+    status('passkeys-status', words('account.pk.added', { name: res.passkey?.name ?? name }), 'ok');
     await loadPasskeys();
     await refreshUsers();
   } finally {
@@ -434,19 +457,19 @@ function sessionRow(s) {
   const li = document.createElement('li');
   const head = document.createElement('span');
   head.className = 'post-side';
-  const name = Object.assign(document.createElement('span'), { className: 'post-title', textContent: deviceName(s.agent) || '不明な端末' });
-  const meta = Object.assign(document.createElement('span'), { className: 'post-meta', textContent: `ログイン ${time(s.createdAt)}・最後の操作 ${time(s.seenAt)}` });
+  const name = Object.assign(document.createElement('span'), { className: 'post-title', textContent: deviceName(s.agent) || words('account.sessions.unknown') });
+  const meta = Object.assign(document.createElement('span'), { className: 'post-meta', textContent: words('account.sessions.meta', { signed: time(s.createdAt), seen: time(s.seenAt) }) });
   head.append(name, meta);
   const side = document.createElement('span');
   side.className = 'post-side';
   if (s.current) {
-    side.append(Object.assign(document.createElement('span'), { className: 'post-meta', textContent: 'この画面' }));
+    side.append(Object.assign(document.createElement('span'), { className: 'post-meta', textContent: words('account.sessions.this') }));
   } else {
-    const end = Object.assign(document.createElement('button'), { type: 'button', className: 'danger', textContent: 'この端末をログアウト' });
-    end.setAttribute('aria-label', `${name.textContent}（${time(s.createdAt)} にログイン）をログアウト`);
+    const end = Object.assign(document.createElement('button'), { type: 'button', className: 'danger', textContent: words('account.sessions.end') });
+    end.setAttribute('aria-label', words('account.sessions.end-label', { device: name.textContent, signed: time(s.createdAt) }));
     end.addEventListener('click', async () => {
       const res = await send(`/account/sessions/${s.id}/end`, {});
-      status('sessions-status', res.ok ? `${name.textContent} をログアウトしました。` : said(res, 'ログアウトできませんでした。'), res.ok ? 'ok' : 'error');
+      status('sessions-status', res.ok ? words('account.sessions.ended', { device: name.textContent }) : said(res, words('account.sessions.end-failed')), res.ok ? 'ok' : 'error');
       await load();
     });
     side.append(end);
@@ -456,10 +479,31 @@ function sessionRow(s) {
 }
 
 $('sessions-end-others').addEventListener('click', async () => {
-  if (!window.confirm('この画面以外の、すべての画面と端末をログアウトしますか？\nほかの端末で編集中の内容は、ログインし直すまで保存されません。')) return;
+  if (!window.confirm(words('account.sessions.end-others-ask'))) return;
   const res = await send('/account/sessions/end-others', { all: true });
-  status('sessions-status', res.ok ? `ほかの ${res.ended} 件をログアウトしました。` : said(res, 'ログアウトできませんでした。'), res.ok ? 'ok' : 'error');
+  status('sessions-status', res.ok ? words('account.sessions.others-ended', { count: res.ended }) : said(res, words('account.sessions.end-failed')), res.ok ? 'ok' : 'error');
   await load();
+});
+
+// ------------------------------------------------------------ the language (admin-english.md §4.1)
+
+// Kept on the server for the person (their other devices, the mail sent them), in the cookie for this
+// browser's screens; this page read again in the language it gives, when that changed.
+$('lang-choice').addEventListener('change', async () => {
+  const choice = $('lang-choice').value;
+  $('lang-choice').disabled = true;
+  const res = await send('/account/lang', { lang: choice });
+  $('lang-choice').disabled = false;
+  if (!res.ok) {
+    status('lang-status', said(res, words('account.lang.failed')), 'error');
+    return;
+  }
+  keepLang(choice);
+  if (langFor(choice) !== wordsLang()) {
+    location.reload();
+    return;
+  }
+  status('lang-status', words('account.lang.saved'), 'ok');
 });
 
 await load();
@@ -471,7 +515,7 @@ if (!enrolling) import('./account-mail.mjs').then((m) => m.start({ me, send, wei
 $('password-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   if ($('own-new').value !== $('own-again').value) {
-    status('password-status', '新しいパスワードが一致しません。同じパスワードを入力してください。', 'error');
+    status('password-status', words('account.pw.mismatch'), 'error');
     return;
   }
   // One's passkeys go with it unless kept (listed beside the button; passkey.md §2.8). A page opened
@@ -479,11 +523,11 @@ $('password-form').addEventListener('submit', async (e) => {
   const keepPasskeys = !$('own-passkeys-row').hidden && $('own-keep-passkeys').checked;
   const res = await send('/account/password', { current: $('own-current').value, password: $('own-new').value, ...(state?.on ? { code: $('own-code').value } : {}), ...(keepPasskeys ? { keepPasskeys: true } : {}) });
   if (!res.ok) {
-    status('password-status', said(res, '変更できませんでした。もう一度試してください。'), 'error');
+    status('password-status', said(res, words('account.pw.failed')), 'error');
     return;
   }
   e.target.reset();
-  status('password-status', `パスワードを変更しました。ほかの画面や端末はログアウトされました。${res.passkeysRemoved ? `登録していたパスキー（${res.passkeysRemoved} 個）も削除しました。` : ''}`, 'ok');
+  status('password-status', res.passkeysRemoved ? words('account.pw.changed-passkeys', { count: res.passkeysRemoved }) : words('account.pw.changed'), 'ok');
   await load();
 });
 
@@ -499,23 +543,25 @@ async function weighty(path, body) {
 }
 
 function reauth(refusal) {
+  // Another provider's account confirms who it is there (external-login.md §7): this page is left.
+  if (me.external === true) return import('./external.mjs').then((m) => m.reauthAtProvider(call, said));
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
     d.className = 'signin-dialog';
     d.setAttribute('aria-labelledby', 'reauth-title');
     const form = document.createElement('form');
     form.method = 'dialog';
-    const title = Object.assign(document.createElement('h2'), { id: 'reauth-title', textContent: '本人確認' });
-    // The server's words end without "。" (as all its messages): one is put between the two sentences.
-    const note = Object.assign(document.createElement('p'), { className: 'posts-hint', textContent: `${said(refusal, 'この操作の前に、パスワードをもう一度入力してください。').replace(/。?$/, '。')}確認後 10 分間は、再入力せずに続けられます。` });
+    const title = Object.assign(document.createElement('h2'), { id: 'reauth-title', textContent: words('reauth.title') });
+    // The server's sentence (ended, should it not be: a full stop put between the two), then these.
+    const note = Object.assign(document.createElement('p'), { className: 'posts-hint', textContent: words('reauth.note', { said: endSentence(said(refusal, words('reauth.ask'))) }) });
     const name = Object.assign(document.createElement('input'), { type: 'text', autocomplete: 'username', value: me.name, hidden: true });
-    // "現在のパスワード" as the server says when it is wrong; "あなたの" as it is not the other person's.
-    const label = Object.assign(document.createElement('label'), { htmlFor: 'reauth-password', textContent: 'あなたの現在のパスワード' });
+    // "Current password" as the server says when it is wrong; "your" as it is not the other person's.
+    const label = Object.assign(document.createElement('label'), { htmlFor: 'reauth-password', textContent: words('reauth.password') });
     const password = Object.assign(document.createElement('input'), { id: 'reauth-password', type: 'password', autocomplete: 'current-password', required: true });
     const parts = [title, note, name, label, password];
     let code = null;
     if (state?.on) {
-      const codeLabel = Object.assign(document.createElement('label'), { htmlFor: 'reauth-code', textContent: '確認コード（認証アプリの 6 桁、またはバックアップコード）' });
+      const codeLabel = Object.assign(document.createElement('label'), { htmlFor: 'reauth-code', textContent: words('common.code-or-backup') });
       code = Object.assign(document.createElement('input'), { id: 'reauth-code', inputMode: 'numeric', autocomplete: 'one-time-code', spellcheck: false, maxLength: 20, required: true });
       parts.push(codeLabel, code);
     }
@@ -523,8 +569,8 @@ function reauth(refusal) {
     problem.setAttribute('role', 'status');
     const buttons = document.createElement('div');
     buttons.className = 'signin-buttons';
-    const ok = Object.assign(document.createElement('button'), { type: 'submit', className: 'primary', textContent: '確認' });
-    const cancel = Object.assign(document.createElement('button'), { type: 'button', textContent: 'キャンセル' });
+    const ok = Object.assign(document.createElement('button'), { type: 'submit', className: 'primary', textContent: words('reauth.confirm') });
+    const cancel = Object.assign(document.createElement('button'), { type: 'button', textContent: words('common.cancel') });
     buttons.append(ok, cancel);
     form.append(...parts, problem, buttons);
     d.append(form);
@@ -536,7 +582,7 @@ function reauth(refusal) {
       const res = await send('/account/reauth', { password: password.value, ...(code ? { current: code.value } : {}) });
       ok.disabled = false;
       if (!res.ok) {
-        problem.textContent = said(res, '確認できませんでした。もう一度試してください。');
+        problem.textContent = said(res, words('reauth.failed'));
         (res.reason === 'wrong-password' || !code ? password : code).select();
         return;
       }
@@ -563,7 +609,7 @@ async function listUsers() {
   const res = await send('/users', undefined, listUsers);
   const list = $('user-list');
   if (!res.ok) {
-    status('users-status', said(res, 'ユーザー一覧を読み込めませんでした。'), 'error');
+    status('users-status', said(res, words('account.users.load-failed')), 'error');
     return;
   }
   list.replaceChildren(...res.users.map(userRow));
@@ -577,7 +623,14 @@ function userRow(user) {
   name.textContent = user.name;
   const state = document.createElement('span');
   state.className = 'post-meta';
-  state.textContent = `${self ? '自分' : user.disabled ? '無効' : '有効'}・2 段階認証${user.secondFactor ? 'あり' : 'なし'}${user.passkeys ? `・パスキー ${user.passkeys} 個` : ''}`;
+  // Another provider's account (external-login.md §6): that, and its display name; else the second step and the passkeys.
+  const facts = [words(WHO[self ? 'self' : user.disabled ? 'off' : 'on'])];
+  if (user.external) facts.push(user.display ? words('account.users.external-named', { display: user.display }) : words('account.users.external'));
+  else {
+    facts.push(user.secondFactor ? words('account.users.sf-on') : words('account.users.sf-off'));
+    if (user.passkeys) facts.push(words('account.users.passkeys', { count: user.passkeys }));
+  }
+  state.textContent = facts.join(words('account.users.separator'));
   const head = document.createElement('span');
   head.className = 'post-side';
   head.append(name, state);
@@ -585,52 +638,70 @@ function userRow(user) {
   const side = document.createElement('span');
   side.className = 'post-side';
   const role = document.createElement('select');
-  role.setAttribute('aria-label', `${user.name} の役割`);
+  role.setAttribute('aria-label', words('account.users.role-of', { name: user.name }));
   for (const [value, label] of Object.entries(ROLE_NAMES)) role.append(new Option(label, value, false, value === user.role));
   role.addEventListener('change', async () => {
     const res = await weighty(`/users/${user.name}/role`, { role: role.value });
     if (!res.ok) role.value = user.role;
     else user.role = role.value;
-    status('users-status', res.ok ? `${user.name} を${ROLE_NAMES[user.role]}にしました。` : said(res, '役割を変更できませんでした。'), res.ok ? 'ok' : 'error');
+    status('users-status', res.ok ? words('account.users.role-set', { name: user.name, role: ROLE_NAMES[user.role] }) : said(res, words('account.users.role-failed')), res.ok ? 'ok' : 'error');
   });
+  // Another provider's account takes its role from there at every sign-in, and has no password here:
+  // only disabled and enabled again (external-login.md §6).
+  if (user.external) {
+    role.disabled = true;
+    role.title = words('account.users.external-role');
+  }
   side.append(role);
-  if (!self) {
-    const password = Object.assign(document.createElement('input'), { type: 'password', autocomplete: 'new-password', placeholder: '新しいパスワード', minLength: 12 });
-    password.setAttribute('aria-label', `${user.name} の新しいパスワード`);
-    const reset = Object.assign(document.createElement('button'), { type: 'button', textContent: '再設定' });
+  if (!self && !user.external) {
+    const password = Object.assign(document.createElement('input'), { type: 'password', autocomplete: 'new-password', placeholder: words('account.pw.new'), minLength: 12 });
+    password.setAttribute('aria-label', words('account.users.password-of', { name: user.name }));
+    const reset = Object.assign(document.createElement('button'), { type: 'button', textContent: words('account.users.reset') });
     reset.addEventListener('click', async () => {
       const res = await weighty(`/users/${user.name}/password`, { password: password.value });
       if (res.ok) password.value = '';
-      status('users-status', res.ok ? `${user.name} のパスワードを再設定しました。本人に直接伝えてください。${res.passkeysRemoved ? `登録されていたパスキー（${res.passkeysRemoved} 個）も削除しました。` : ''}` : said(res, '再設定できませんでした。'), res.ok ? 'ok' : 'error');
+      const done = res.passkeysRemoved ? words('account.users.reset-done-passkeys', { name: user.name, count: res.passkeysRemoved }) : words('account.users.reset-done', { name: user.name });
+      status('users-status', res.ok ? done : said(res, words('account.users.reset-failed')), res.ok ? 'ok' : 'error');
       if (res.ok && res.passkeysRemoved) await listUsers();
     });
     side.append(password, reset);
     // Someone's passkeys alone, the second step staying (passkey.md §2.8).
     if (user.passkeys) {
-      const keys = Object.assign(document.createElement('button'), { type: 'button', className: 'danger', textContent: 'パスキーを削除' });
+      const keys = Object.assign(document.createElement('button'), { type: 'button', className: 'danger', textContent: words('account.users.passkeys-delete') });
       keys.addEventListener('click', async () => {
-        if (!window.confirm(`${user.name} のパスキー（${user.passkeys} 個）をすべて削除しますか？\n本人はログアウトされます。パスワードと 2 段階認証でのログインは、そのまま使えます。`)) return;
+        if (!window.confirm(words('account.users.passkeys-ask', { name: user.name, count: user.passkeys }))) return;
         const res = await weighty(`/users/${user.name}/passkeys`, { remove: true });
-        status('users-status', res.ok ? `${user.name} のパスキー（${res.removed} 個）を削除しました。` : said(res, '削除できませんでした。'), res.ok ? 'ok' : 'error');
+        status('users-status', res.ok ? words('account.users.passkeys-deleted', { name: user.name, count: res.removed }) : said(res, words('account.delete-failed')), res.ok ? 'ok' : 'error');
         if (res.ok) await listUsers();
       });
       side.append(keys);
     }
     if (user.secondFactor) {
-      const off = Object.assign(document.createElement('button'), { type: 'button', textContent: '2 段階認証を無効にする' });
+      const off = Object.assign(document.createElement('button'), { type: 'button', textContent: words('account.sf.off') });
       off.addEventListener('click', async () => {
-        if (!window.confirm(`${user.name} の 2 段階認証を無効にしますか？\nスマートフォンとバックアップコードを両方なくしたときに使います。本人はログアウトされ、次のログイン時に設定し直します。登録したパスキーも削除されます。`)) return;
+        if (!window.confirm(words('account.users.sf-off-ask', { name: user.name }))) return;
         const res = await weighty(`/users/${user.name}/second-factor`, { reset: true });
-        status('users-status', res.ok ? `${user.name} の 2 段階認証を無効にしました。ログインして設定し直すよう、本人に伝えてください。` : said(res, '無効にできませんでした。'), res.ok ? 'ok' : 'error');
+        status('users-status', res.ok ? words('account.users.sf-off-done', { name: user.name }) : said(res, words('account.sf.remove-failed')), res.ok ? 'ok' : 'error');
         if (res.ok) await listUsers();
       });
       side.append(off);
     }
-    const toggle = Object.assign(document.createElement('button'), { type: 'button', textContent: user.disabled ? 'アカウントを有効にする' : 'アカウントを無効にする', className: user.disabled ? '' : 'danger' });
+    const toggle = Object.assign(document.createElement('button'), { type: 'button', textContent: user.disabled ? words('account.users.enable') : words('account.users.disable'), className: user.disabled ? '' : 'danger' });
     toggle.addEventListener('click', async () => {
-      if (!user.disabled && !window.confirm(`${user.name} を無効にしますか？\nログイン中の画面もすぐに使えなくなります。${user.passkeys ? '登録したパスキーも削除されます。' : ''}`)) return;
+      if (!user.disabled && !window.confirm(user.passkeys ? words('account.users.disable-ask-passkeys', { name: user.name }) : words('account.users.disable-ask', { name: user.name }))) return;
       const res = await send(`/users/${user.name}/disabled`, { disabled: !user.disabled });
-      status('users-status', res.ok ? `${user.name} を${user.disabled ? '有効' : '無効'}にしました。` : said(res, '変更できませんでした。'), res.ok ? 'ok' : 'error');
+      status('users-status', res.ok ? (user.disabled ? words('account.users.enabled-done', { name: user.name }) : words('account.users.disabled-done', { name: user.name })) : said(res, words('account.users.change-failed')), res.ok ? 'ok' : 'error');
+      if (res.ok) await listUsers();
+    });
+    side.append(toggle);
+  }
+  if (!self && user.external) {
+    const toggle = Object.assign(document.createElement('button'), { type: 'button', textContent: user.disabled ? words('account.users.enable') : words('account.users.disable'), className: user.disabled ? '' : 'danger' });
+    toggle.addEventListener('click', async () => {
+      const who = user.display || user.name;
+      if (!user.disabled && !window.confirm(words('account.users.disable-ask-external', { name: who }))) return;
+      const res = await send(`/users/${user.name}/disabled`, { disabled: !user.disabled });
+      status('users-status', res.ok ? (user.disabled ? words('account.users.enabled-done', { name: who }) : words('account.users.disabled-done', { name: who })) : said(res, words('account.users.change-failed')), res.ok ? 'ok' : 'error');
       if (res.ok) await listUsers();
     });
     side.append(toggle);
@@ -643,10 +714,10 @@ $('add-user').addEventListener('submit', async (e) => {
   e.preventDefault();
   const res = await weighty('/users', { name: $('add-name').value, role: $('add-role').value, password: $('add-password').value });
   if (!res.ok) {
-    status('users-status', said(res, '追加できませんでした。'), 'error');
+    status('users-status', said(res, words('account.users.add-failed')), 'error');
     return;
   }
   e.target.reset();
-  status('users-status', `${res.user.name} を${ROLE_NAMES[res.user.role]}として追加しました。初期パスワードは本人に直接伝えてください。`, 'ok');
+  status('users-status', words('account.users.added', { name: res.user.name, role: ROLE_NAMES[res.user.role] }), 'ok');
   await listUsers();
 });

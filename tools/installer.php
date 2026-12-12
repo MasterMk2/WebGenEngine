@@ -2,7 +2,8 @@
 // WebGenEngine's installer (docs/design/installer.md). Put this one file by FTP in the public folder
 // the editor is to be opened from, open it in a browser and follow the screen. WebGenEngine's files
 // are in this file, after __halt_compiler(): tools/build-installer.php puts them there. Nothing is
-// fetched from elsewhere.
+// fetched from elsewhere. The one call out is the server's check (§16): tools/diagnose.php's, to its
+// own fixed address (OUTBOUND_TEST_URL), never to one the browser sends.
 //
 // Before anything is written, the one at the browser shows they can put files on this server: they
 // rename this file by FTP to a name made for their browser alone (§5). Once WebGenEngine is in place
@@ -35,6 +36,12 @@ define('WGE_SERVER_FILES', 'index.html index.htm .htaccess .user.ini php.ini .we
 // The first line of the state file (§12): fetched over HTTP it answers an empty 404, and PHP reads no
 // further (the JSON below it is never parsed as PHP, so no error with the file's path either).
 define('WGE_STATE_HEAD', "<?php http_response_code(404); exit; __halt_compiler();\n");
+// In WebGenEngine's data folder: what this server's PHP let the installer do with its limits of time
+// and memory (§16), read by the rewrites' budget (Rewrites::LIMITS_FILE, the same name).
+define('WGE_LIMITS_FILE', 'php-limits.json');
+// Made true by tools/build-installer.php, which puts tools/diagnose.php's text right after this line:
+// the server's check (§16) is that one's, never a copy. False here: no check, nothing said of it.
+define('WGE_DIAGNOSE', false);
 
 wgi_headers();
 if (PHP_SAPI === 'cli') {
@@ -106,6 +113,143 @@ function wgi_answer($status, $data)
 function wgi_refuse($status, $reason, $message)
 {
     wgi_answer($status, array('ok' => false, 'reason' => $reason, 'message' => $message));
+}
+
+
+/* ---------- The server's check (§16) ---------- */
+
+// The notices of tools/diagnose.php's checks for this page: what each would get in the way of, and what
+// to do. Never a stop (the installer's own checks decide that, as before).
+function wgi_diagnosis()
+{
+    if (!WGE_DIAGNOSE || !function_exists('wge_check_ini')) {
+        return array();
+    }
+    // Read before the checks: wge_check_ini tries set_time_limit, which changes it.
+    $limited = (int)ini_get('max_execution_time') > 0;
+    $rows = array();
+    foreach (array('wge_check_extensions', 'wge_check_ini', 'wge_check_outbound') as $check) {
+        try {
+            $check($rows);
+        } catch (Throwable $e) {
+            wge_add($rows, '診断の失敗', $check, 'warn', get_class($e));
+        }
+    }
+    return wgi_notices($rows, $limited);
+}
+
+// The rows of the checks (wge_add's: group, item, status, value, ...) as the page's notices, each
+// {id, state 'warn', title, fix}. $limited: this server stops PHP after a time of its own.
+function wgi_notices($rows, $limited)
+{
+    $rows = array_values(array_filter($rows, function ($row) {
+        return is_array($row) && isset($row['group'], $row['item'], $row['status'], $row['value'])
+            && is_string($row['group']) && is_string($row['item']) && is_string($row['status']);
+    }));
+    $by = array();
+    foreach ($rows as $row) {
+        $by[$row['group'] . "\n" . $row['item']] = $row;
+    }
+    $status = function ($group, $item) use ($by) {
+        return isset($by[$group . "\n" . $item]) ? $by[$group . "\n" . $item]['status'] : '';
+    };
+    $value = function ($group, $item) use ($by) {
+        return isset($by[$group . "\n" . $item]) ? wgi_cut($by[$group . "\n" . $item]['value']) : '';
+    };
+    $notices = array();
+    $add = function ($id, $title, $fix) use (&$notices) {
+        $notices[] = array('id' => $id, 'state' => 'warn', 'title' => $title, 'fix' => $fix);
+    };
+    // Rows said below, or of no matter to WebGenEngine (it packs and reads its own archives, takes no
+    // upload through $_FILES, has its own stand-in for sodium, and so on).
+    $known = array(
+        '拡張' => array('mbstring', 'json', 'dom', 'xmlreader', 'fileinfo', 'sodium', 'openssl', 'curl', 'zip', 'phar', 'zlib', 'intl', 'exif', 'iconv', 'アーカイブの展開'),
+        'PHP の設定' => array('memory_limit', 'max_execution_time', 'upload_max_filesize', 'post_max_size', 'max_file_uploads', 'file_uploads', 'memory_limit を実行中に上げられるか', 'set_time_limit で延ばせるか'),
+        '外部通信' => array('HTTPS（PHP のストリーム）', 'HTTPS（curl）'),
+    );
+    $missing = array();
+    foreach (array('xmlreader', 'dom') as $item) {
+        if ($status('拡張', $item) === 'ng') {
+            $missing[] = $item;
+        }
+    }
+    if ($missing !== array()) {
+        $add('diag-wxr', 'WordPress からのインポートが使えません',
+            'このサーバーの PHP には、WordPress のエクスポートファイルを読む機能がありません。WordPress から移行する場合は、サーバーの管理画面で PHP の拡張機能を確認するか、サーバー会社に相談してください（詳細: PHP の拡張 ' . implode('・', $missing) . '）。');
+    }
+    if (in_array($status('拡張', 'openssl'), array('warn', 'ng'), true)) {
+        $add('diag-openssl', 'パスキーや外部のアカウントでのログインが使えません',
+            'このサーバーの PHP には、暗号化の機能がありません。パスキー、外部のアカウントでのログイン、外部のメールサーバー（SMTP）を経由した送信が使えません。使う場合は、サーバーの管理画面で PHP の拡張機能を確認するか、サーバー会社に相談してください（詳細: PHP の拡張 openssl）。');
+    }
+    if ($status('PHP の設定', 'memory_limit') === 'warn') {
+        $add('diag-memory', 'PHP のメモリの上限が小さめです',
+            'WordPress からのインポートなど、大きなデータを扱う処理が途中で止まることがあります。サーバーの管理画面で変更できる場合は、128M 以上にしてください（設定名: memory_limit、現在の値: ' . $value('PHP の設定', 'memory_limit') . '）。');
+    }
+    if ($status('PHP の設定', 'max_execution_time') === 'warn') {
+        $add('diag-time', 'PHP の処理時間の上限が短めです',
+            '大きなインポートなど、時間のかかる処理が途中で止まることがあります。サーバーの管理画面で変更できる場合は、30 秒以上にしてください（設定名: max_execution_time、現在の値: ' . $value('PHP の設定', 'max_execution_time') . '）。');
+    }
+    if ($limited && $status('PHP の設定', 'set_time_limit で延ばせるか') === 'warn') {
+        $add('diag-extend', '処理時間の上限を延ばせません',
+            '大きなバックアップのダウンロードや大きなインポートが、途中で止まることがあります。止まる場合は、サーバー会社に相談してください（詳細: set_time_limit）。');
+    }
+    // WebGenEngine's updates go by curl where there is curl, else by PHP's streams (Updates).
+    $curl = $status('外部通信', 'HTTPS（curl）');
+    $outbound = null;
+    if ($curl === 'warn') {
+        $outbound = 'curl: ' . $value('外部通信', 'HTTPS（curl）');
+    } elseif ($curl === 'info' && $status('外部通信', 'HTTPS（PHP のストリーム）') === 'warn') {
+        $outbound = 'PHP のストリーム: ' . $value('外部通信', 'HTTPS（PHP のストリーム）');
+    }
+    if ($outbound !== null) {
+        $add('diag-outbound', '外部のサーバーに接続できませんでした',
+            '自動更新が使えない可能性があります。その場合、新しい版は一式を FTP でアップロードして更新します。自動更新を使う場合は、外部への接続が許されているかをサーバー会社に確認してください（詳細: ' . $outbound . '）。');
+    }
+    // Whatever else warns: said as it is.
+    foreach ($rows as $row) {
+        if (($row['status'] !== 'warn' && $row['status'] !== 'ng')
+            || (isset($known[$row['group']]) && in_array($row['item'], $known[$row['group']], true))) {
+            continue;
+        }
+        $add('diag-other', 'サーバーの診断で注意が見つかりました',
+            '設置は続けられます。気になる場合は、サーバー会社に相談してください（詳細: ' . wgi_cut($row['group'] . '・' . $row['item'] . ': ' . $row['value']) . '）。');
+    }
+    return $notices;
+}
+
+// At most 160 characters of a check's words (an error may be long), on one line; nothing where they
+// are not UTF-8.
+function wgi_cut($text)
+{
+    $text = preg_replace('/\s+/u', ' ', trim((string)$text));
+    return is_string($text) && preg_match('/^.{0,160}/us', $text, $m) === 1 ? $m[0] : '';
+}
+
+// tools/diagnose.php's measure of the limits of time and memory, once a request (before this
+// installer's own set_time_limit); null where the check is not in this build.
+function wgi_limits()
+{
+    static $limits = false;
+    if ($limits === false) {
+        $limits = WGE_DIAGNOSE && function_exists('wge_measure_limits') ? wge_measure_limits() : null;
+    }
+    return $limits;
+}
+
+// The file the rewrites' budget reads (its version 1), or null with nothing measured.
+function wgi_limits_record($limits)
+{
+    if (!is_array($limits)) {
+        return null;
+    }
+    return json_encode(array(
+        'v' => 1,
+        'at' => (int)round(microtime(true) * 1000),
+        'php' => PHP_VERSION,
+        'sapi' => PHP_SAPI,
+        'time' => array('limit' => (int)$limits['time']['limit'], 'extend' => (bool)$limits['time']['extend']),
+        'memory' => array('limit' => (int)$limits['memory']['limit'], 'raise' => $limits['memory']['raise'] === null ? null : (bool)$limits['memory']['raise']),
+    ), JSON_UNESCAPED_SLASHES) . "\n";
 }
 
 
@@ -714,8 +858,11 @@ function wgi_write_whole($file, $content, $private = false)
 // A file with a secret in it (MySQL's password in settings.php, mysql.md §4.1): its owner's alone
 // whoever PHP runs as and whether that can be told (not as wgi_private() says), from its first byte:
 // written aside under umask 077, then 0600, then renamed. Whether it ended so is wgi_secret_open's.
-function wgi_write_secret($file, $content)
-{
+function wgi_write_secret(
+    $file,
+    #[\SensitiveParameter]
+    $content
+) {
     $tmp = wgi_aside($file);
     $mask = function_exists('umask') ? umask(077) : null;
     $written = @file_put_contents($tmp, $content) === strlen($content);
@@ -802,6 +949,12 @@ function wgi_post()
         wgi_refuse(403, 'not-proven', 'FTP でのファイル名の変更が確認できていないため、続けられません。画面の最初からやり直してください。');
         return;
     }
+    // The server's check (§16): only once the FTP check is passed (it reaches out, and says what this
+    // PHP has). Nothing written, no lock taken, nothing of the request's body used.
+    if ($in['do'] === 'diagnose') {
+        wgi_answer(200, array('ok' => true, 'notices' => wgi_diagnosis()));
+        return;
+    }
     $actions = array('site' => 'wgi_do_site', 'checked' => 'wgi_do_checked', 'extract' => 'wgi_do_extract',
         'configure' => 'wgi_do_configure', 'activate' => 'wgi_do_activate', 'reset' => 'wgi_do_reset');
     if (!isset($actions[$in['do']])) {
@@ -837,6 +990,10 @@ function wgi_post()
             ? '前回の設置の状態を記録したファイル（' . basename($file) . '）を削除できませんでした。FTP でこのファイルを削除してから、画面を再読み込みしてください。'
             : 'ほかの画面での操作で、設置の状態が変わりました。画面を再読み込みしてください。');
         return;
+    }
+    if ($in['do'] === 'configure') {
+        // Measured before this request's own set_time_limit below, which would hide the server's limit.
+        wgi_limits();
     }
     if (function_exists('set_time_limit')) {
         @set_time_limit(60);
@@ -1386,6 +1543,12 @@ function wgi_do_configure(
         || !wgi_write_whole(wgi_dir() . '/index.php', $index)) {
         return wgi_fail(507, 'write', '設定のファイルを書き込めませんでした。「続きから試す」を押してください。', $state);
     }
+    // What the limits of time and memory allowed here (§16): kept for the rewrites' budget. Where it
+    // cannot be written, nothing is missed: the budget keeps its fixed seconds.
+    $limits = wgi_limits_record(wgi_limits());
+    if ($limits !== null) {
+        wgi_write_whole($home . '/data/' . WGE_LIMITS_FILE, $limits, true);
+    }
     $state['configured'] = true;
     $state['settingsOpen'] = $database !== null && wgi_secret_open($home . '/settings.php');
     $answer = array('ok' => true, 'progress' => wgi_progress($state), 'preflight' => 'index.php');
@@ -1754,6 +1917,10 @@ summary { cursor: pointer; color: var(--accent); }
     <h1 id="h-site" tabindex="-1">公開サイトの場所</h1>
     <p>WebGenEngine で作ったページを書き出す、公開サイトのフォルダとアドレスを選びます。</p>
     <div class="problem notice" id="site-warnings" hidden></div>
+    <div id="site-diagnosis-area" aria-live="polite">
+      <p class="hint" id="site-diagnosing" hidden>サーバーの設定を確認しています…</p>
+      <div class="problem notice" id="site-diagnosis" hidden></div>
+    </div>
     <p class="problem notice" id="same-origin" hidden>編集画面を、公開サイトと同じアドレスの中（例: /cms）に置いています。できれば、編集画面は別のサブドメイン（例: cms.example.com）に置いてください。公開ページで動くスクリプトが、編集画面に届かなくなります。サブドメインに置き直す場合は、このファイルを削除し、そのサブドメインの公開フォルダに置き直してください。</p>
     <form id="site-form" novalidate>
       <fieldset>
@@ -1865,6 +2032,10 @@ summary { cursor: pointer; color: var(--accent); }
   const secure = location.protocol === 'https:' || local;
   const order = ['check', 'ftp', 'site', 'install', 'done'];
   let state = null;
+  // The server's check (§16): asked once, after the FTP check; no step waits for it.
+  let diagnosis = null;
+  let diagnosing = false;
+  let diagnosisFailed = false;
   let siteAnyway = false;
   let busy = false;
   let opened = false;
@@ -2010,7 +2181,31 @@ summary { cursor: pointer; color: var(--accent); }
     location.href = next;
   });
 
+  async function diagnose() {
+    if (diagnosis !== null || diagnosing) return;
+    diagnosing = true;
+    renderDiagnosis();
+    const got = await post({ do: 'diagnose' });
+    diagnosing = false;
+    diagnosisFailed = !got.ok || !Array.isArray(got.notices);
+    diagnosis = diagnosisFailed ? [] : got.notices;
+    renderDiagnosis();
+  }
+
+  function renderDiagnosis() {
+    $('site-diagnosing').textContent = diagnosisFailed ? 'サーバーの設定を確認できませんでした。設置はこのまま続けられます。' : 'サーバーの設定を確認しています…';
+    $('site-diagnosing').hidden = !diagnosing && !diagnosisFailed;
+    const notices = diagnosis || [];
+    $('site-diagnosis').replaceChildren(...notices.map((c) => {
+      const p = document.createElement('p');
+      p.append(Object.assign(document.createElement('strong'), { textContent: c.title }), document.createTextNode(`　${c.fix}`));
+      return p;
+    }));
+    $('site-diagnosis').hidden = notices.length === 0;
+  }
+
   function renderSites() {
+    diagnose();
     const box = $('site-choices');
     box.replaceChildren();
     $('site-base').textContent = `基準のフォルダ: ${state.base}`;

@@ -40,11 +40,11 @@
       "patternErrorMessage": "英数字と . + - で 32 文字までにしてください（例: 1.0.0）"
     },
     "permissions": {
-      "description": "求める権限。使う機能にちょうど同じものを重ねずに並べる: types は data-types、scripts は viewer-script（on が all のスクリプトがあれば viewer-script-all-pages も）、parts は parts、ルールの notify は rule-mail、entry は rule-entries、styles は styles",
+      "description": "求める権限。使う機能にちょうど同じものを重ねずに並べる: types は data-types、scripts は viewer-script（on が all のスクリプトがあれば viewer-script-all-pages も）、parts は parts、ルールの notify は rule-mail、entry は rule-entries、styles は styles、displays は displays、adminUi は admin-ui（drafts が true なら admin-ui-drafts も、who が publish なら admin-ui-publish、edit なら admin-ui-edit も）",
       "type": "array",
       "minItems": 1,
       "uniqueItems": true,
-      "items": { "enum": ["data-types", "viewer-script", "viewer-script-all-pages", "parts", "rule-mail", "rule-entries", "styles"] }
+      "items": { "enum": ["data-types", "viewer-script", "viewer-script-all-pages", "parts", "rule-mail", "rule-entries", "styles", "displays", "admin-ui", "admin-ui-drafts", "admin-ui-publish", "admin-ui-edit"] }
     },
     "types": {
       "description": "追加するデータの種類。1〜20 個。types.json と同じ形",
@@ -95,6 +95,51 @@
           }
         }
       }
+    },
+    "displays": {
+      "description": "データ一覧の表示の形（display-templates.md §2.1）。1〜20 個",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": { "$ref": "#/definitions/display" }
+    },
+    "adminUi": {
+      "description": "管理画面に加えるプラグインの画面（plugin-admin-ui.md §2.5）。画面は WebGenEngine の画面と切り離した枠の中で動く。1 つのプラグインに 1 つ。画面からインポートするプラグインには書けません",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "scripts"],
+      "properties": {
+        "label": {
+          "description": "左のナビと画面の見出しに出す名前。1 行 20 文字まで。WebGenEngine の画面と同じ名前（日本語・英語。半角と全角、空白（どこにあっても）、大文字小文字の違いは同じとみなす）は使えません",
+          "type": "string",
+          "maxLength": 20,
+          "allOf": [{ "$ref": "#/definitions/oneLine" }],
+          "not": { "enum": ["ホーム", "記事一覧", "ページ一覧", "記事・ページ一覧", "メディア", "お問い合わせ", "色・スタイル", "フォント", "プラグイン", "セキュリティ", "サイト設定", "データの種類", "エディション", "アドレスの転送", "バックアップと定期実行", "エクスポート・インポート", "WordPress からインポート", "Home", "Posts", "Pages", "Posts & pages", "Media", "Inquiries", "Colors & style", "Fonts", "Plugins", "Security", "Site settings", "Data types", "Editions", "Redirects", "Backups & scheduled tasks", "Export & import", "Import from WordPress"] }
+        },
+        "who": {
+          "description": "開ける人: admin（既定。管理者だけ）・publish（編集者も。権限 admin-ui-publish）・edit（書き手も。権限 admin-ui-edit）",
+          "enum": ["admin", "publish", "edit"]
+        },
+        "scripts": {
+          "description": "画面の ES モジュール。1〜5 個。プラグインのフォルダの直下の .mjs か .js（英小文字・数字・_・- で 64 文字まで）。256 KB まで",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}\\.(?:mjs|js)$" }
+        },
+        "styles": {
+          "description": "画面のスタイルシート。0〜3 個。プラグインのフォルダの直下の .css。64 KB まで。この画面の枠の中だけに読む",
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}\\.css$" }
+        },
+        "drafts": {
+          "description": "true なら、画面から自分のデータの種類の件を下書きで作成・保存する（権限 admin-ui-drafts。types が要る）",
+          "type": "boolean"
+        }
+      }
     }
   },
   "anyOf": [
@@ -102,13 +147,40 @@
     { "required": ["scripts"] },
     { "required": ["parts"] },
     { "required": ["rules"] },
-    { "required": ["styles"] }
+    { "required": ["styles"] },
+    { "required": ["displays"] },
+    { "required": ["adminUi"] }
   ],
   "allOf": [
+    {
+      "if": { "required": ["adminUi"] },
+      "then": { "properties": { "permissions": { "contains": { "const": "admin-ui" } } } },
+      "else": { "properties": { "permissions": { "not": { "contains": { "const": "admin-ui" } } } } }
+    },
+    {
+      "if": { "required": ["adminUi"], "properties": { "adminUi": { "required": ["drafts"], "properties": { "drafts": { "const": true } } } } },
+      "then": { "required": ["types"], "properties": { "permissions": { "contains": { "const": "admin-ui-drafts" } } } },
+      "else": { "properties": { "permissions": { "not": { "contains": { "const": "admin-ui-drafts" } } } } }
+    },
+    {
+      "if": { "required": ["adminUi"], "properties": { "adminUi": { "required": ["who"], "properties": { "who": { "const": "publish" } } } } },
+      "then": { "properties": { "permissions": { "contains": { "const": "admin-ui-publish" } } } },
+      "else": { "properties": { "permissions": { "not": { "contains": { "const": "admin-ui-publish" } } } } }
+    },
+    {
+      "if": { "required": ["adminUi"], "properties": { "adminUi": { "required": ["who"], "properties": { "who": { "const": "edit" } } } } },
+      "then": { "properties": { "permissions": { "contains": { "const": "admin-ui-edit" } } } },
+      "else": { "properties": { "permissions": { "not": { "contains": { "const": "admin-ui-edit" } } } } }
+    },
     {
       "if": { "required": ["styles"] },
       "then": { "properties": { "permissions": { "contains": { "const": "styles" } } } },
       "else": { "properties": { "permissions": { "not": { "contains": { "const": "styles" } } } } }
+    },
+    {
+      "if": { "required": ["displays"] },
+      "then": { "properties": { "permissions": { "contains": { "const": "displays" } } } },
+      "else": { "properties": { "permissions": { "not": { "contains": { "const": "displays" } } } } }
     },
     {
       "if": { "required": ["types"] },
@@ -227,6 +299,40 @@
           "type": "array",
           "maxItems": 50,
           "items": { "$ref": "#/definitions/slot" }
+        }
+      }
+    },
+    "display": {
+      "description": "データ一覧の表示の形",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "label", "type", "file", "fields"],
+      "properties": {
+        "name": {
+          "description": "ページのソースの <Collection display=\"…\"> の名前。英小文字で始まる英小文字・数字・ハイフン 32 文字まで。重ねない",
+          "allOf": [{ "$ref": "#/definitions/ident" }]
+        },
+        "label": {
+          "description": "画面に出す名前。1 行 40 文字まで",
+          "type": "string",
+          "maxLength": 40,
+          "allOf": [{ "$ref": "#/definitions/oneLine" }]
+        },
+        "type": {
+          "description": "書くデータの種類の id",
+          "allOf": [{ "$ref": "#/definitions/typeId" }]
+        },
+        "file": {
+          "description": "定義のファイル: プラグインのフォルダの直下の .wge（英小文字・数字・_・- で 64 文字まで）。256 KB まで。置ける部品は決まっていて（display-templates.md §6.1）、画像はプラグインの media/ のものだけ",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}\\.wge$"
+        },
+        "fields": {
+          "description": "差し込み口の名前 → 当てる項目の名前。定義の slot=\"…\" とちょうど同じ名前を並べる。50 個まで",
+          "type": "object",
+          "maxProperties": 50,
+          "propertyNames": { "$ref": "#/definitions/ident" },
+          "additionalProperties": { "$ref": "#/definitions/fieldName" }
         }
       }
     },

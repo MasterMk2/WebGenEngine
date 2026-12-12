@@ -52,8 +52,10 @@ button.primary:hover:not(:disabled) { background: #0842a0; }
 .link { color: var(--accent); padding-inline: 6px; }
 .link[hidden] { display: none; }
 /* A narrow screen: the toolbar's links wrap onto rows of their own; each takes a finger (24px and more).
-   Not a hidden one: this rule weighs as much as .link[hidden] and comes after it. */
-@media (max-width: 640px) { .group .link:not([hidden]) { display: inline-block; padding-block: 4px; } }
+   Not a hidden one: this rule weighs as much as .link[hidden] and comes after it. The links straight in
+   the toolbar (「記事一覧」) and the account's (its name, 「2 段階認証を設定する」) too, which are in no
+   .group (the night's e2e: 21px high at 375px, ui-audit's small targets). */
+@media (max-width: 640px) { .group .link:not([hidden]), .toolbar > .link:not([hidden]), .account .link:not([hidden]) { display: inline-block; padding-block: 4px; } }
 /* A button's words stay on one line (Japanese would otherwise break after any character, one to a row
    on a phone); the groups wrap instead. */
 .toolbar button { white-space: nowrap; }
@@ -538,6 +540,15 @@ body.posts-body { grid-template-rows: auto 1fr; }
 .entry-actions button { min-height: 36px; }
 .save-state.ok { color: var(--ok); }
 
+/* A page in another language than Japanese, until its words are put in (words-boot.js, words.mjs;
+   admin-english.md §8): not drawn in Japanese first. words-boot.js shows it after 3 seconds anyway. */
+.wge-words-pending body { visibility: hidden; }
+/* The language chosen before signing in (login.html, setup.html; admin-english.md §4.2): the one in use pressed. */
+.lang-switch { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.lang-switch button { min-height: 32px; }
+.lang-switch button[aria-pressed="true"] { font-weight: 600; }
+.account-section select { width: min(22em, 100%); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: inherit; }
+
 /* Signing in (session.mjs, login.html, account.html; standalone.md §5). */
 .account { display: flex; align-items: center; gap: 4px; }
 .account .link { padding-inline: 4px; }
@@ -571,6 +582,13 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .signin-passkey[hidden] { display: none; }
 .signin-passkey .signin-or { margin: 0; color: var(--muted); font-size: 13px; }
 .signin-passkey button { margin-top: 0; }
+/* Another provider's account first, this site's own folded under it (external-login.md §8). */
+.signin-external { display: grid; gap: 6px; justify-items: start; margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); width: min(22em, 100%); }
+.signin-external[hidden] { display: none; }
+.signin-external button { margin-top: 0; }
+#local-step[hidden] { display: none; }
+/* What came of confirming who one is at the provider, at the top of the page it came back to (§7). */
+.reauth-result { margin: 8px 0; }
 /* Passkeys added lately, and what the new password and another phone do to one's passkeys (passkey.md §2.8). */
 .passkey-recent { padding: 1px 8px; border-radius: 999px; background: #fdecea; color: var(--danger); font-size: 12px; font-weight: 600; }
 .passkeys-choice { align-items: flex-start; max-width: 40em; }
@@ -787,6 +805,12 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
   .review-settings { grid-template-columns: minmax(0, 1fr); }
   .review-settings dd { margin-bottom: 4px; }
 }
+/* A thing of a data type in that window, field by field in the same list: its longer texts keep their
+   lines, its pictures are small. */
+.review-fields { max-height: 50vh; overflow: auto; }
+.review-fields .review-summary { padding: 0 0 4px; border-bottom: 0; }
+.review-fields .review-value { white-space: pre-wrap; }
+.review-image { display: block; max-width: min(240px, 100%); max-height: 160px; margin-top: 4px; border: 1px solid var(--line); border-radius: 4px; }
 .review-diff { max-height: 50vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font: 12px/1.5 var(--mono); }
 .review-summary { margin: 0; padding: 4px 8px; border-bottom: 1px solid var(--line); font-family: system-ui, sans-serif; color: var(--muted); }
 .review-line { display: flex; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -973,6 +997,13 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .last-switch[hidden] { display: none; }
 .last-switch h2 { margin: 0; }
 .last-switch-line { margin: 0; overflow-wrap: anywhere; }
+/* The site's top while the editions are in folders (editions.md §14.12): where it sends, above the list. */
+.site-top { display: grid; gap: 8px; margin: 0 0 8px; padding: 8px 12px; border-left: 4px solid var(--line); background: var(--panel); min-width: 0; }
+.site-top[hidden] { display: none; }
+.site-top:has(.site-top-line.warn) { border-color: var(--warn); }
+.site-top-line { margin: 0; overflow-wrap: anywhere; }
+.site-top-line.warn { color: var(--warn); }
+.site-top .edition-tools:has(button[hidden]) { display: none; }
 
 /* An edition's theme and data types (theme.html, types.html; docs/design/editions.md §8.5): opened from a
    row of the editions' screen, the form in groups, and its buttons held at the foot of the screen

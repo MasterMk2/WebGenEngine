@@ -3,7 +3,7 @@
 // and restore it. Needs the save API (packages/server); the editor opens a page with
 // index.html#p=<id>.
 
-import { addressShown, cleanTitle, dateLabel, foldersOf, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, mayBeAdmin, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, pageIdFor, pairPages, partLang, postsInLayout, postTemplate, readAddress, shownLater, siteZone, today, translationPath } from './posts-core.mjs';
+import { addressShown, cleanTitle, dateLabel, foldersOf, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, madeOr, mayBeAdmin, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, pageIdFor, pairPages, partLang, postsInLayout, postTemplate, readAddress, shownLater, siteZone, today, translationPath } from './posts-core.mjs';
 import { createEntries } from './entries.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { markScheduled, scheduleInEntries, showOperations } from './operations-ui.mjs';
@@ -310,7 +310,7 @@ function renderPartProblems(listed) {
   const slotLabel = (part, slot) => parts.get(part)?.slots.find((s) => s.name === slot)?.label ?? slot;
   const head = document.createElement('p');
   head.className = 'part-problems-head';
-  head.textContent = '共通パーツの都合で、意図どおりに公開できていないページがあります。ページを開いて、共通パーツか、そのページに入れた内容を直してください。';
+  head.textContent = partsCore.partProblemsHead(problems);
   const list = document.createElement('ul');
   for (const p of problems.slice(0, PROBLEMS_SHOWN)) {
     const li = document.createElement('li');
@@ -828,16 +828,19 @@ if (ping.ok === false) {
   // The uploaded files (media.md §4): the window to choose one in the things' forms (the way in is the
   // navigation's). A module of its own, loaded so that a front which does not pass its files leaves this list as it was.
   const mediaUi = await import('./media-library.mjs').catch(() => null);
+  // Requests to publish (review.md §5): a module of its own, loaded so that a front which does not
+  // pass its files leaves this list (and a thing's form) as it was.
+  const reviewUi = await import('./review.mjs').catch(() => null);
   // A site's data types, each with a list of its things (data.md §5).
   if (siteMode && Array.isArray(ping.types) && ping.types.length > 0) {
-    // 「日時を指定して公開」 in a thing's form too (operations.md §2.3), where the server has schedules.
-    entries = createEntries(ping.types, { call, said, rowButton, refresh, status, taken: () => taken, langs: siteLangs, media: mediaUi, schedules: scheduleInEntries() });
+    // 「日時を指定して公開」 in a thing's form too (operations.md §2.3), where the server has schedules,
+    // and a writer's 「公開を依頼」 (review.md §5).
+    entries = createEntries(ping.types, { call, said, rowButton, refresh, status, taken: () => taken, langs: siteLangs, media: mediaUi, schedules: scheduleInEntries(), reviews: madeOr(() => reviewUi?.entryReview({ call })) });
     $('trash-label').textContent = 'ゴミ箱';
     window.addEventListener('hashchange', route);
   }
-  // Requests to publish (review.md §5): a module of its own, loaded so that a front which does not
-  // pass its files leaves this list as it was.
-  reviews = await import('./review.mjs').then((m) => m.reviewList({ call, refresh, status })).catch(() => null);
+  // The requests waiting, a thing's named with its type and opened in its form.
+  reviews = madeOr(() => reviewUi?.reviewList({ call, refresh, status, types: entries ? ping.types : [] }));
   // Who has a page open (editor-ux.md §6.1): a module of its own, loaded as the requests' are.
   presence = await import('./presence.mjs').then((m) => m.listPresence()).catch(() => null);
   // A site made from a starting set (patterns.md §3): a module of its own, loaded as the requests' are.

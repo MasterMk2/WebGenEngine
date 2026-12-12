@@ -199,6 +199,8 @@ final class SiteAdmin
      * @param Rewrites|null $rewrites the published pages written again (site.md §3.3), as the entry makes it
      *        (the version running: the editors' requests write them where cron does not run); null: one
      *        of the data folder's without a version (a post's change leaves what it did not write to cron)
+     * @param bool $rawHtml raw HTML of admins: the operator allowed it and the site is apart from the
+     *        editor's origin (rendering.md §7.23); false: every Html sanitized, as before
      * @return array{api: Api, forms: ?Forms, formsOff: ?string, notices: ?FormNotices, rules: ?FormRules, plugins: ?Plugins, design: Design, theme: ?array, copySamples: bool, mail: Mail, mailName: string, data: ?Data, unused: array<string, list<string>>}|string
      */
     public static function open(
@@ -222,6 +224,7 @@ final class SiteAdmin
         ?Outbox $outbox = null,
         ?Redirects $redirects = null,
         ?Rewrites $rewrites = null,
+        bool $rawHtml = false,
     ): array|string {
         $theme = null;
         $unused = [];
@@ -325,14 +328,15 @@ final class SiteAdmin
         $stylesFrom = $plugins;
         // The uploaded files to choose again (media.md): the icon and share picture as merged, and
         // site.json as it is (a value the operator's settings hide is kept there), name files too.
-        // The pictures the parts of the plugins that are on use are in use too (nocode-plugins.md §4.2).
+        // The pictures the parts and displays of the plugins that are on use are in use too
+        // (nocode-plugins.md §4.2, display-templates.md §4).
         $media = new Media($db, $siteDir, static fn (): array => ['icon' => $settings('icon'), 'image' => $settings('image'), 'site' => (string) @file_get_contents($data . '/' . self::FILE)],
-            others: $plugins === null ? null : static fn (): array => Plugins::mediaOwners($plugins->resolve()['parts']));
+            others: $plugins === null ? null : static fn (): array => Plugins::mediaInUse($plugins->resolve()));
         // The pages a post's change asks for that a request does not write in its time, left to cron
         // (Rewrites, site.md §3.2): the data folder keeps what is left. Where cron does not run, the
         // editors' requests write it, and the pages after a new version (§3.3). The day's backup they
         // take while cron has stopped waits for the answer to be out, with the entry's $outbox (operations.md §3.2).
-        $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, tagManager: $tagManager, media: $media, redirects: $redirects, rewrites: $rewrites ?? new Rewrites($data . '/' . Rewrites::FILE), outbox: $outbox);
+        $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, tagManager: $tagManager, media: $media, redirects: $redirects, rewrites: $rewrites ?? new Rewrites($data . '/' . Rewrites::FILE), outbox: $outbox, rawHtml: $rawHtml);
         // Data is a site's only (data.md §2): a blog's rules make no drafts.
         $late = ['api' => $api, 'data' => $sitePages !== null ? $types : null, 'plugins' => $plugins];
         return [

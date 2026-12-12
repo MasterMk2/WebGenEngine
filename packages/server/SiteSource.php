@@ -53,7 +53,13 @@ final class SiteSource
         'login_attempts' => 'left',
         'second_factors' => 'left',
         'recovery_codes' => 'left',
+        // Each person's language for the admin screens (admin-english.md §4.1).
+        'account_prefs' => 'left',
         'operator_files' => 'left',
+        // Accounts of another provider, and the sign-ins at it in flight (external-login.md §4, §6).
+        'external_accounts' => 'left',
+        'external_flows' => 'left',
+        'external_begins' => 'left',
         // What admins approved (the plugins' rules they turned off too), what the server did.
         'plugin_state' => 'left',
         'plugin_rule_offs' => 'left',
@@ -74,6 +80,8 @@ final class SiteSource
         'moved_pages_hidden' => 'left',
         'edition_visibility' => 'left',
         'stopped_pages' => 'left',
+        'edition_folders' => 'left',
+        'top_page' => 'left',
         'view_tickets' => 'left',
         // A blog's categories and tags and which posts have them (taxonomy.md): not in a post's source,
         // and set on their own screen (terms.html) and the editor's panel, as a post's title and date
@@ -106,6 +114,8 @@ final class SiteSource
         'passkeys' => 'left',
         'passkey_challenges' => 'left',
         'passkey_secrets' => 'left',
+        // The key of the marks of the plugins' screens' files (plugin-admin-ui.md §1.3): this server's, never the site's source.
+        'plugin_ui_secrets' => 'left',
         // The old addresses sent on (redirects.md §7): addresses of this site's past on the web, and the
         // pages put at them, which follow the site's folder as the ledger does; not the site's source.
         'redirects' => 'left',
@@ -127,6 +137,9 @@ final class SiteSource
         'plugin_exports' => 'left',
         // What the checker said of the plugins' stylesheets (plugins.md §12.3): this server's, of its files.
         'plugin_styles' => 'left',
+        // The Html contents its admins trusted to go out as written (rendering.md §7.23.6): this site's
+        // decisions, never carried to another by its source.
+        'raw_html' => 'left',
     ];
 
     /** A source's bytes at most, as Api takes one (its MAX_SOURCE). */

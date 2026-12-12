@@ -3,11 +3,14 @@
 // this and none of it shows: the pages work as before.
 
 import { addedWords, markSeen, unseenPasskeys } from './passkey.mjs';
+import { keepLang, langOf, words, wordsLang, wordsParts } from './words.mjs';
 
-export const ROLE_NAMES = { admin: '管理者', editor: '編集者', writer: '書き手' };
+export const ROLE_NAMES = { admin: words('session.role.admin'), editor: words('session.role.editor'), writer: words('session.role.writer') };
 // Where the sign-in page may go after: the editor's own pages only, never another site.
 const PAGES = /^(?:index|home|posts|account|operations|inquiries|rules|design|settings|theme|types|terms|media|security|import|source|redirects)\.html(?:#[A-Za-z0-9=._%-]*)?$/;
-const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
+// The screen's language goes with every request, for the server's words (admin-english.md §4.3).
+const lang = { 'x-wge-lang': wordsLang() };
+const headers = { 'content-type': 'application/json', 'x-wge-request': '1', ...lang };
 
 // The account signed in, once ping has said who (null: no accounts here, or not yet known).
 let account = null;
@@ -15,7 +18,7 @@ let account = null;
 /** The save API's answer, or a refusal in the same form (network, or a page that is not the API's). */
 export async function call(path, body) {
   try {
-    const res = await fetch(`../api${path}`, body === undefined ? { cache: 'no-store' } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
+    const res = await fetch(`../api${path}`, body === undefined ? { cache: 'no-store', headers: lang } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
     const data = await res.json().catch(() => null);
     return data?.wge === 1 ? data : { ok: false, reason: 'blocked' };
   } catch {
@@ -34,22 +37,41 @@ export async function call(path, body) {
 export async function pingOf(fetchIt = fetch) {
   let res;
   try {
-    res = await fetchIt('../api/ping', { cache: 'no-store' });
+    res = await fetchIt('../api/ping', { cache: 'no-store', headers: lang });
   } catch {
     return null;
   }
   const data = await res.json().catch(() => undefined);
   if (data !== undefined && (res.status < 500 || data?.wge === 1)) return data;
-  if (res.status >= 500) return { wge: 1, ok: false, reason: 'server', message: `サーバーでエラーが起きました（応答 ${res.status}）。しばらくしてから再読み込みしてください。続くときはサーバー管理者に連絡してください。` };
+  if (res.status >= 500) return { wge: 1, ok: false, reason: 'server', message: words('session.server-error', { status: res.status }) };
   return null;
 }
 
 /** The words for a refusal: the server's own, else a fallback. */
 export function said(res, fallback) {
   if (typeof res?.message === 'string' && res.message !== '') return res.message;
-  if (res?.reason === 'network') return 'サーバーに接続できませんでした。接続を確認して、もう一度試してください。';
-  if (res?.reason === 'blocked') return 'サーバーに拒否されました。サーバーの防御機能（WAF）が止めた可能性があります。';
+  if (res?.reason === 'network') return words('session.network');
+  if (res?.reason === 'blocked') return words('session.blocked');
   return fallback;
+}
+
+/**
+ * The screens in the language the person chose (ping's or the sign-in's account.lang; none while it
+ * is auto): kept in the cookie, and this page read again in it, once (another device changed it, the
+ * cookie went; admin-english.md §2.6). True when the page is being read again.
+ */
+export function followLang(chosen, win = globalThis) {
+  if (langOf(chosen) === null || chosen === wordsLang()) return false;
+  keepLang(chosen);
+  try {
+    // Read again once for it: a browser that keeps no cookie would else read it again and again.
+    if (win.sessionStorage.getItem('wge-lang-read') === chosen) return false;
+    win.sessionStorage.setItem('wge-lang-read', chosen);
+  } catch {
+    return false;
+  }
+  win.location.reload();
+  return true;
 }
 
 /** Whether /api/ping asks to sign in first (Standalone.php's answer before signing in). */
@@ -84,7 +106,7 @@ export function deviceName(agent) {
   const browser = [
     [/Edg(?:e|A|iOS)?\//, 'Edge'], [/OPR\//, 'Opera'], [/Firefox\/|FxiOS\//, 'Firefox'], [/Chrome\/|CriOS\//, 'Chrome'], [/Safari\//, 'Safari'],
   ].find(([re]) => re.test(agent))?.[1];
-  if (os && browser) return `${os} の ${browser}`;
+  if (os && browser) return words('session.device', { os, browser });
   return os ?? browser ?? '';
 }
 
@@ -116,6 +138,8 @@ export function nextPage(hash) {
  */
 export function showAccount(a, { beforeSignOut } = {}) {
   if (!a || typeof a.name !== 'string' || !Array.isArray(a.can)) return;
+  // In the language they chose (read again in it, once, when this page is not).
+  if (followLang(a.lang)) return;
   account = a;
   document.body.dataset.wgeCan = a.can.join(' ');
   const box = document.createElement('span');
@@ -123,11 +147,12 @@ export function showAccount(a, { beforeSignOut } = {}) {
   const who = document.createElement('a');
   who.className = 'link';
   who.href = 'account.html';
-  who.textContent = `${a.name}（${ROLE_NAMES[a.role] ?? a.role}）`;
-  who.title = a.can.includes('admin') ? 'アカウント設定・ユーザー管理' : 'アカウント設定';
+  // Another provider's account shows its display name, where it has one (external-login.md §8).
+  who.textContent = words('session.who', { name: typeof a.display === 'string' && a.display !== '' ? a.display : a.name, role: ROLE_NAMES[a.role] ?? a.role });
+  who.title = a.can.includes('admin') ? words('session.who.admin') : words('session.who.own');
   const out = document.createElement('button');
   out.type = 'button';
-  out.textContent = 'ログアウト';
+  out.textContent = words('session.sign-out');
   out.addEventListener('click', async () => {
     out.disabled = true;
     await beforeSignOut?.();
@@ -141,14 +166,16 @@ export function showAccount(a, { beforeSignOut } = {}) {
     const nudge = document.createElement('a');
     nudge.className = 'link second-factor-nudge';
     nudge.href = 'account.html#second-factor';
-    nudge.textContent = '2 段階認証を設定する';
-    nudge.title = '2 段階認証が未設定です。設定すると、パスワードが知られてもログインされにくくなります。';
+    nudge.textContent = words('session.nudge');
+    nudge.title = words('session.nudge.title');
     box.append(nudge);
   }
   box.append(who, out);
   document.querySelector('.toolbar')?.append(box);
   // The way to the security status, with a mark while something needs doing (security-status.md §2).
   if (a.can.includes('admin')) import('./security-ui.mjs').then((m) => m.securityMark()).catch(() => {});
+  // Back from confirming who one is at another provider (#reauth=…, external-login.md §7): said here.
+  if ((globalThis.location?.hash ?? '').startsWith('#reauth=')) import('./external.mjs').then((m) => m.showReauthResult()).catch(() => {});
 }
 
 /** The account signed in, or null. */
@@ -176,14 +203,25 @@ export function offerSignIn(retry) {
   const again = document.createElement('button');
   again.type = 'button';
   again.className = 'primary';
-  again.textContent = 'ログインし直す';
+  again.textContent = words('session.expired.again');
   again.addEventListener('click', () => signInAgain());
-  banner.append('ログインの期限が切れました。編集中の内容はこの画面に残っています。', again);
+  banner.append(words('session.expired'), again);
   document.querySelector('.toolbar')?.append(banner);
 }
 
 // The same person signs in again (another person signs out first, then in).
 function signInAgain() {
+  // Another provider's account has no password here: signed in again in another tab (external-login.md §8).
+  if (account.external === true) {
+    import('./external.mjs').then((m) => m.signInAgainAtProvider(call, account, () => {
+      banner?.remove();
+      banner = null;
+      const retries = [...waiting];
+      waiting.clear();
+      for (const retry of retries) retry();
+    }));
+    return;
+  }
   const d = document.createElement('dialog');
   d.className = 'signin-dialog';
   d.setAttribute('aria-labelledby', 'signin-again-title');
@@ -191,19 +229,19 @@ function signInAgain() {
   form.method = 'dialog';
   const title = document.createElement('h2');
   title.id = 'signin-again-title';
-  title.textContent = `${account.name} としてログインし直す`;
+  title.textContent = words('session.again.title', { name: account.name });
   const name = Object.assign(document.createElement('input'), { type: 'text', autocomplete: 'username', value: account.name, hidden: true });
-  const label = Object.assign(document.createElement('label'), { htmlFor: 'signin-again-password', textContent: 'パスワード' });
+  const label = Object.assign(document.createElement('label'), { htmlFor: 'signin-again-password', textContent: words('common.password') });
   const password = Object.assign(document.createElement('input'), { id: 'signin-again-password', type: 'password', autocomplete: 'current-password', required: true });
   // The second step (standalone.md §10.2): asked for once the password is right.
-  const codeLabel = Object.assign(document.createElement('label'), { htmlFor: 'signin-again-code', textContent: '確認コード（認証アプリの 6 桁、またはバックアップコード）', hidden: true });
+  const codeLabel = Object.assign(document.createElement('label'), { htmlFor: 'signin-again-code', textContent: words('common.code-or-backup'), hidden: true });
   const code = Object.assign(document.createElement('input'), { id: 'signin-again-code', type: 'text', inputMode: 'numeric', autocomplete: 'one-time-code', spellcheck: false, maxLength: 20, hidden: true });
   const problem = Object.assign(document.createElement('p'), { className: 'posts-status error' });
   problem.setAttribute('role', 'status');
   const buttons = document.createElement('div');
   buttons.className = 'signin-buttons';
-  const ok = Object.assign(document.createElement('button'), { type: 'submit', className: 'primary', textContent: 'ログイン' });
-  const cancel = Object.assign(document.createElement('button'), { type: 'button', textContent: 'キャンセル' });
+  const ok = Object.assign(document.createElement('button'), { type: 'submit', className: 'primary', textContent: words('common.sign-in') });
+  const cancel = Object.assign(document.createElement('button'), { type: 'button', textContent: words('common.cancel') });
   cancel.addEventListener('click', () => d.close());
   buttons.append(ok, cancel);
   form.append(title, name, label, password, codeLabel, code, problem, buttons);
@@ -223,14 +261,14 @@ function signInAgain() {
       return;
     }
     if (!res.ok) {
-      problem.textContent = said(res, 'ログインできませんでした。もう一度試してください。');
+      problem.textContent = said(res, words('session.sign-in-failed'));
       if (code.hidden) password.select();
       else code.select();
       return;
     }
     if (res.enroll === true) {
       // Signed in, but the second step must be set up first: on one's own page, in another tab, so this one keeps what was written.
-      problem.replaceChildren('続けるには、2 段階認証の設定が必要です。', Object.assign(document.createElement('a'), { href: 'account.html#second-factor', target: '_blank', className: 'link', textContent: 'アカウント画面を新しいタブで開く' }), '。設定が終わったら、もう一度ログインしてください。');
+      problem.replaceChildren(...wordsParts('session.enroll-needed', { link: Object.assign(document.createElement('a'), { href: 'account.html#second-factor', target: '_blank', className: 'link', textContent: words('session.enroll-needed.link') }) }));
       code.hidden = true;
       codeLabel.hidden = true;
       return;
@@ -248,11 +286,11 @@ function signInAgain() {
       d.close();
       return;
     }
-    title.textContent = '最近追加されたパスキー';
+    title.textContent = words('passkey.notice.title');
     const list = Object.assign(document.createElement('ul'), { className: 'passkey-notice-list' });
     list.append(...unseen.map((p) => Object.assign(document.createElement('li'), { textContent: addedWords(p) })));
-    const go = Object.assign(document.createElement('button'), { type: 'button', className: 'primary', textContent: '続ける' });
-    const look = Object.assign(document.createElement('a'), { href: 'account.html#passkeys', target: '_blank', className: 'link', textContent: 'アカウントの画面を新しいタブで開く' });
+    const go = Object.assign(document.createElement('button'), { type: 'button', className: 'primary', textContent: words('common.continue') });
+    const look = Object.assign(document.createElement('a'), { href: 'account.html#passkeys', target: '_blank', className: 'link', textContent: words('session.account-tab') });
     go.addEventListener('click', () => {
       markSeen(unseen);
       d.close();
@@ -263,9 +301,9 @@ function signInAgain() {
     notice.append(go, look);
     form.replaceChildren(
       title,
-      Object.assign(document.createElement('p'), { textContent: 'このアカウントに、最近 7 日以内に次のパスキーが追加されました。' }),
+      Object.assign(document.createElement('p'), { textContent: words('passkey.notice.lead') }),
       list,
-      Object.assign(document.createElement('p'), { className: 'enroll-note', textContent: '心当たりがなければ、アカウントの画面でそのパスキーを削除し、パスワードを変更してください。' }),
+      Object.assign(document.createElement('p'), { className: 'enroll-note', textContent: words('passkey.notice.note') }),
       notice,
     );
     go.focus();

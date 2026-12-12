@@ -1,0 +1,14 @@
+{
+  "common.lang.ja": "日本語",
+  "common.lang.en": "English",
+  "common.lang.switch": "Display language",
+  "common.cancel": "Cancel",
+  "common.continue": "Continue",
+  "common.checking": "Checking…",
+  "common.sign-in": "Sign in",
+  "common.username": "Username",
+  "common.password": "Password",
+  "common.current-password": "Current password",
+  "common.code-or-backup": "Verification code (6 digits from your authenticator app, or a backup code)",
+  "common.list.separator": ", "
+}

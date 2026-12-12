@@ -23,7 +23,8 @@
 # Usage: sh packages/server/test-installer.sh            in WSL: in php:8.3-apache (--pull never), and the
 #            page for an old PHP in php:7.0-cli-alpine when that image is there
 #        sh packages/server/test-installer.sh --here     inside a php:*-apache container (CI)
-#        sh packages/server/test-installer.sh --old-php  inside php:7.0-cli-alpine (CI)
+#        sh packages/server/test-installer.sh --old-php < <the installer PHP 8.3 built>
+#                                                        inside php:7.0-cli-alpine (CI)
 set -eu
 cd "$(dirname "$0")/../.."
 image=${WGE_APACHE_IMAGE:-php:8.3-apache}
@@ -31,25 +32,57 @@ case "${1:-}" in
   --here) ;;
   --old-php)
     # PHP 7.0 reads the installer, and answers only that PHP must be switched (§4). The server
-    # diagnosis is written for PHP 7.0 too (its check of MySQL among it): read here as well.
+    # diagnosis is written for PHP 7.0 too (its check of MySQL among it): read here as well. Then the
+    # one file as PHP 8.3 built it (tools/build-installer.php, diagnose.php's text put in), given on
+    # the standard input since this PHP cannot build it: read, and answering that page alone, the
+    # template's very bytes, to a request for the check too (nothing of the code shown).
     php -l tools/installer.php >/dev/null
     php -l tools/diagnose.php >/dev/null
+    rm -rf /tmp/wge-old-php
+    mkdir /tmp/wge-old-php
+    cat > /tmp/wge-old-php/wge-install.php
+    if ! grep -q "^define('WGE_DIAGNOSE', true);\$" /tmp/wge-old-php/wge-install.php; then
+      echo "test-installer.sh --old-php: give the installer a PHP 8.3 built (php tools/build-installer.php) on the standard input" >&2
+      exit 1
+    fi
+    php -l /tmp/wge-old-php/wge-install.php >/tmp/wge-old-php.lint 2>&1 || { cat /tmp/wge-old-php.lint; exit 1; }
     php -S 127.0.0.1:8099 tools/installer.php >/dev/null 2>&1 &
     server=$!
+    php -S 127.0.0.1:8098 -t /tmp/wge-old-php >/dev/null 2>&1 &
+    built=$!
     sleep 1
     status=0
     php -r '
-      $body = (string) @file_get_contents("http://127.0.0.1:8099/wge-install.php");
-      $head = implode("\n", $http_response_header ?? []);
-      $ok = strpos($body, "PHP 8.3") !== false && strpos($body, "WGE_") === false && stripos($head, "Cache-Control: no-store, private") !== false;
-      echo "installer (php " . PHP_VERSION . "): " . ($ok ? "1 passed, 0 failed" : "0 passed, 1 failed") . "\n";
-      exit($ok ? 0 : 1);' || status=1
-    kill "$server"
+      $ask = function ($url, $post) {
+        $http = array("ignore_errors" => true);
+        if ($post !== null) {
+          $http += array("method" => "POST", "header" => "Content-Type: application/json\r\nX-WGE-Request: 1", "content" => $post);
+        }
+        $body = (string) @file_get_contents($url, false, stream_context_create(array("http" => $http)));
+        return array($body, implode("\n", isset($http_response_header) ? $http_response_header : array()));
+      };
+      list($body, $head) = $ask("http://127.0.0.1:8099/wge-install.php", null);
+      list($built, $builtHead) = $ask("http://127.0.0.1:8098/wge-install.php", null);
+      list($check, $checkHead) = $ask("http://127.0.0.1:8098/wge-install.php", "{\"do\":\"diagnose\"}");
+      $checks = array(
+        "the template: the page asking for PHP 8.3" => strpos($body, "PHP 8.3") !== false && strpos($body, "WGE_") === false && stripos($head, "Cache-Control: no-store, private") !== false,
+        "as built: the same page, nothing of the code" => $built === $body && preg_match("/<\\?php|\\bwg[ei]_|WGE_|__halt_compiler/i", $built) === 0 && strpos($builtHead, " 200 ") !== false && stripos($builtHead, "Cache-Control: no-store, private") !== false,
+        "as built: the same page for the check" => $check === $body && strpos($checkHead, " 200 ") !== false,
+      );
+      $failed = array_keys(array_filter($checks, function ($ok) { return !$ok; }));
+      echo "installer (php " . PHP_VERSION . "): " . (count($checks) - count($failed)) . " passed, " . count($failed) . " failed\n";
+      foreach ($failed as $what) {
+        echo "  FAIL: " . $what . "\n";
+      }
+      exit($failed === array() ? 0 : 1);' || status=1
+    kill "$server" "$built"
     exit $status ;;
   *)
     status=0
     if docker image inspect php:7.0-cli-alpine >/dev/null 2>&1; then
-      docker run --rm --pull never -v "$PWD":/w:ro -w /w php:7.0-cli-alpine sh packages/server/test-installer.sh --old-php || status=1
+      # The installer built in $image, handed to PHP 7.0 on the standard input.
+      docker run --rm --pull never -v "$PWD":/w:ro -w /w "$image" sh -c 'php tools/build-installer.php /tmp/wge-install.php >/dev/null && cat /tmp/wge-install.php' \
+        | docker run --rm -i --pull never -v "$PWD":/w:ro -w /w php:7.0-cli-alpine sh packages/server/test-installer.sh --old-php || status=1
     fi
     docker run --rm --pull never -v "$PWD":/w:ro -w /w "$image" sh packages/server/test-installer.sh --here || status=1
     exit $status ;;

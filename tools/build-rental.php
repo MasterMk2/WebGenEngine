@@ -103,22 +103,29 @@ $server = [...$server, 'Wxr.php', 'WpContent.php', 'PhpSerialized.php', 'WpData.
 // A block theme's header and footer made the site's drafts (docs/design/theme-import.md §11).
 $server[] = 'WpThemeParts.php';
 // The people's own e-mail notices (a sign-in from a new browser, requests to publish), and SMTP (mail.md §12–§16).
-$server = [...$server, 'Notices.php', 'Smtp.php'];
+$server = [...$server, 'Notices.php', 'Smtp.php', 'SecretFile.php'];
 // The notices sent once the answer is out (mail.md §22).
 $server[] = 'Outbox.php';
 // Signing in with a passkey (docs/design/passkey.md).
 $server[] = 'Passkeys.php';
+// Signing in with another provider's account (docs/design/external-login.md).
+$server[] = 'ExternalLogin.php';
 // The site's source as a zip, taken out and put back (docs/design/site-export.md).
 $server = [...$server, 'Zip.php', 'SiteSource.php'];
 // A plugin as a zip, taken out and added from the screen (docs/design/nocode-plugins.md §4.3, §4.4).
 $server[] = 'PluginFiles.php';
 // A plugin's zip taken into the site, its parts, types and rules the site's own (nocode-plugins.md §4.9).
 $server[] = 'PluginAdopt.php';
+// A plugin's screen in the admin: its shell, files and headers (docs/design/plugin-admin-ui.md).
+$server[] = 'PluginUi.php';
 // WebGenEngine's own updates, signed (docs/design/updates.md); its version, keys and the releases'
 // address as given here (Updates::stamp).
 $server[] = 'Updates.php';
 // Old addresses sent on to where their pages are now (docs/design/redirects.md).
 $server[] = 'Redirects.php';
+// The server's words in each language, and their tables (docs/design/admin-english.md).
+$server[] = 'Words.php';
+copyTree($repo . '/packages/server/words', $home . '/packages/server/words', static fn (string $f): bool => str_ends_with($f, '.json'));
 foreach ($server as $file) {
     $content = read($repo . '/packages/server/' . $file);
     if ($file === 'Updates.php') {
@@ -138,6 +145,8 @@ $source = ['schema.json', 'theme.default.json', 'render/base.css', 'js/render.mj
 $source = [...$source, 'js/parts.mjs', 'php/Parts.php'];
 // The site's layouts, a page put in its own before it is written (rendering.md §7.21).
 $source = [...$source, 'js/templates.mjs', 'php/Templates.php'];
+// The plugins' displays, each thing of a list filled and written (display-templates.md; Renderer.php reads it).
+$source = [...$source, 'js/displays.mjs', 'php/Displays.php'];
 // The fonts a design may choose, read by the server and the screen alike (design.md).
 $source = [...$source, 'fonts.json', 'js/fonts.mjs', 'php/Fonts.php'];
 foreach ($source as $file) {
@@ -165,9 +174,10 @@ return [
     // __DIR__ . '/../public_html'.
     'siteDir' => '',
     // The database: null keeps the data in SQLite, in the data folder. MySQL or MariaDB
-    // (docs/design/mysql.md §3.1; this version does not use one yet): ['driver' => 'mysql',
+    // (docs/design/mysql.md §3.1): ['driver' => 'mysql',
     // 'host' => 'localhost', 'port' => 3306, 'name' => '…', 'user' => '…', 'password' => '…',
-    // 'prefix' => 'wge_'].
+    // 'prefix' => 'wge_']. In place of 'password', 'passwordFile' => the absolute path of a file
+    // holding the password alone, outside this folder (one line; never inside siteDir).
     'database' => null,
     // The rest of these, down to 'siteTagManager', may be left '': admins then choose them on the
     // editor's screen ("サイト設定"), right after the first admin is made. A value written here
@@ -200,6 +210,11 @@ return [
     // Plugins' scripts (and Google Analytics or Tag Manager) on the published pages when the editor and the site
     // share one origin. They then run with the editor's rights; leave it false unless you have read §8.3.
     'sameOriginScripts' => false,
+    // An Html box's content published as written (scripts, iframes…), each content an admin allows, where
+    // the site is apart from the editor's origin, whatever sameOriginScripts says (docs/design/rendering.md
+    // §7.23). false: every Html box is sanitized. After turning it off, run --rebuild so that the
+    // published pages lose them at once.
+    'rawHtml' => false,
     // The .htaccess block that runs no script in the site's folder (§8.2): 'auto' writes it only
     // while that folder has no scripts of its own (a contact form's PHP keeps running, and the
     // setup page says so); true always writes it (such scripts stop); false never does.
@@ -240,6 +255,16 @@ return [
     // named in place of 'password' (one line; never inside siteDir; mail.md §16.5):
     //              'user' => 'noreply@example.jp', 'passwordFile' => '/path/outside/this/folder/smtp-password'],
     'smtp' => null,
+    // Signing in with another provider's accounts (OpenID Connect; docs/design/external-login.md). Leave
+    // it null for this site's own accounts only (they stay either way). The client's secret is not
+    // written here: put it alone in a file outside the public folder, and name the file:
+    //   'externalLogin' => ['issuer' => 'https://id.example.org', 'clientId' => 'wge',
+    //                       'clientSecretFile' => '/run/secrets/wge-oidc', 'label' => '〇〇でログイン',
+    //                       'requireAmr' => ['mfa'], 'maxAge' => 600,
+    //                       'roleClaim' => 'roles', 'roles' => ['admin' => 'admin', 'editor' => 'editor', 'writer' => 'writer']],
+    // The provider sends people back to editorUrl + api/login/external/callback (register it there).
+    // Where secondFactor is 'required', requireAmr must have 'mfa' (the provider's second step).
+    'externalLogin' => null,
 ];
 
 PHP);
@@ -368,6 +393,10 @@ WebGenEngine の更新は、配布元（GitHub のリリース）の署名を確
 パスワードを settings.php に書きたくないとき（{$name} のフォルダごとバックアップするときなど）は、password の代わりに
 passwordFile にパスワードだけを書いたファイルの絶対パスを書きます（1 行。公開サイトのフォルダの中には置けません）。
 
+外部のアカウント（OpenID Connect の発行元）でログインさせるときは、settings.php の externalLogin に発行元とクライアントを書き、
+クライアントの秘密は公開フォルダの外の別のファイルに 1 行で置いて、そのファイルの絶対パスを clientSecretFile に書きます（docs/design/external-login.md）。
+発行元には、戻り先として editorUrl に api/login/external/callback を足したアドレスを登録します。このサイトのアカウント（管理者など）はそのまま使えます。
+
 HTTPS を有効にしてから開いてください（http:// の編集画面は動きません）。
 mod_rewrite が使えないサーバーでは、編集画面が開きません。
 
@@ -412,10 +441,15 @@ function copyTree(string $from, string $to, \Closure $keep): void
 }
 
 // A keys file: one key a line, "<name> <Ed25519 public key in base64>" (tools/build-update.php --make-key prints one).
+// An empty file gives no keys (a kit whose auto-update is "not ready", for tests).
 function readKeys(string $file): array
 {
+    $raw = trim(read($file));
+    if ($raw === '') {
+        return [];
+    }
     $keys = [];
-    foreach (preg_split('/\R/', trim(read($file))) ?: [] as $line) {
+    foreach (preg_split('/\R/', $raw) ?: [] as $line) {
         if (preg_match('#^([a-z0-9][a-z0-9-]{0,31}) ([A-Za-z0-9+/]{43}=)$#D', trim($line), $m) !== 1 || strlen((string) base64_decode($m[2], true)) !== 32 || isset($keys[$m[1]])) {
             fail("{$file}: each line is a key's name and its public key in base64 (\"<name> <44 characters>\")");
         }

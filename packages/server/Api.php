@@ -10,8 +10,10 @@ declare(strict_types=1);
 namespace WebGenEngine\Server;
 
 use PDO;
+use WebGenEngine\Source\Displays;
 use WebGenEngine\Source\Document;
 use WebGenEngine\Source\EditError;
+use WebGenEngine\Source\HtmlSanitizer;
 use WebGenEngine\Source\Node;
 use WebGenEngine\Source\PartError;
 use WebGenEngine\Source\Parts;
@@ -74,6 +76,18 @@ final class Api
     private const MAX_USED_SLOTS = 200;
     /** The parts of the plugins that are on, by name (nocode-plugins.md §4.5), read once a request; null until needed. */
     private ?array $pluginPartsNow = null;
+    /** The displays of the plugins that are on, by name (display-templates.md §3), read once a request; null until needed. */
+    private ?array $pluginDisplaysNow = null;
+    /**
+     * Each display a list names, by its name and the list's type, as checked once (usableDisplay): its
+     * definition read and the fields it takes, or null when it cannot be used. Forgotten with the above.
+     *
+     * @var array<string, ?array{def: Document, fields: array<string, string>, declaration: array<string, array<string, mixed>>}>
+     */
+    private array $displaysUsable = [];
+    private ?Displays $displaysApi = null;
+    /** @var array<string, list<string>>|null the attributes of type url, by component (relativeIn) */
+    private ?array $urlAttrs = null;
     /** The plugins' scripts that are on, read once (plugins.md §8); null until needed. */
     private ?array $scriptFiles = null;
     /** Whether they were copied into the site in this request. */
@@ -212,6 +226,12 @@ final class Api
          * ping into the server's error (operations.md §3.2). Null: done before the answer, as before.
          */
         private readonly ?Outbox $outbox = null,
+        /**
+         * Raw HTML of admins (rendering.md §7.23): the operator allowed it, where the site is apart from
+         * the editor's origin (the entry says so). With a site of pages only; false: every Html is
+         * sanitized, as before.
+         */
+        private readonly bool $rawHtml = false,
     ) {
         // A translation's language, its original and the original's version it was last published
         // from (i18n.md §2). Made only for a site with languages, so other databases stay as they were.
@@ -506,6 +526,227 @@ final class Api
     private function isUserPart(string $pageId): bool
     {
         return $this->takesParts() && Site::isUserPart($pageId);
+    }
+
+    // ------------------------------------------------------------ raw HTML of admins (rendering.md §7.23)
+
+    /** Why an Html's content is not trusted, by rawProblem()'s code, in the admin's words. */
+    private const RAW_PROBLEMS = [
+        'tag' => 'タグや属性の途中で終わっています。タグを閉じてください',
+        'comment' => 'コメント（<!-- -->）が閉じていません',
+        'raw-text' => 'script・style・iframe・textarea などが閉じていません。閉じタグを書いてください',
+        'script-comment' => 'script の中に <!-- があります。取り除いてください',
+        'plaintext' => 'plaintext は使えません',
+        'foreign' => 'svg と math は使えません。画像として置いてください',
+        'select' => 'select は使えません',
+        'template' => 'template は使えません',
+        'noscript' => 'noscript の中のタグが閉じていません（スクリプトを無効にしたブラウザは、中をタグとして読みます）',
+    ];
+
+    /** raw_html made in this request (rawHtmlTable), once. */
+    private bool $rawTableMade = false;
+
+    /** Whether raw_html is there, looked at once (rawKept, while raw HTML is off): null before. */
+    private ?bool $rawTableThere = null;
+
+    /** Raw HTML is on: the operator allowed it (rawHtml), and there is a site of pages. */
+    private function rawHtmlOn(): bool
+    {
+        return $this->rawHtml && $this->site !== null;
+    }
+
+    /** Whether a page's Html may go out as written: a page or a post of the site, never a part, a layout, a header or footer. */
+    private function rawHtmlFor(string $pageId): bool
+    {
+        return $this->rawHtmlOn() && !$this->isPart($pageId);
+    }
+
+    private function rawHtmlTable(): void
+    {
+        if ($this->rawTableMade) {
+            return;
+        }
+        $this->rawTableMade = true;
+        $this->db->exec('CREATE TABLE IF NOT EXISTS raw_html (
+            page TEXT NOT NULL,
+            hash TEXT NOT NULL,
+            content TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            at INTEGER NOT NULL,
+            PRIMARY KEY (page, hash)
+        )');
+    }
+
+    /**
+     * The contents an admin trusted for $pageId (oldest first) that go out as written now: none while the
+     * operator has raw HTML off, or for a part. The trusts are let go as the page changes either way.
+     *
+     * @return list<string>
+     */
+    private function rawTrusted(string $pageId): array
+    {
+        $kept = $this->rawKept($pageId);
+        return $this->rawHtmlFor($pageId) ? $kept : [];
+    }
+
+    /**
+     * The trusts kept for $pageId (oldest first): each a row whose content is its hash's, and in the page's
+     * draft or its published version; the others taken away. Whether the operator has raw HTML on or not
+     * (the review of #277, low 1): a content an admin changed and published while it was off must not come
+     * back as written when it is on again. Nothing is made where the table never was.
+     *
+     * @return list<string>
+     */
+    private function rawKept(string $pageId): array
+    {
+        if (!$this->rawTableMade) {
+            if (!$this->rawHtmlFor($pageId)) {
+                $this->rawTableThere ??= $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'raw_html'")->fetchColumn() !== false;
+                if (!$this->rawTableThere) {
+                    return [];
+                }
+            }
+            $this->rawHtmlTable();
+        }
+        $q = $this->db->prepare('SELECT hash, content FROM raw_html WHERE page = ? ORDER BY at, hash');
+        $q->execute([$pageId]);
+        $rows = $q->fetchAll(PDO::FETCH_ASSOC);
+        if ($rows === []) {
+            return [];
+        }
+        // A trust lasts while its content is in the page's draft or its published version: one an admin
+        // changed or took out, once that is saved and published, is let go, and never comes back by a
+        // writer putting the old content back (the advisor's review of D13).
+        $q = $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?');
+        $q->execute([$pageId]);
+        $sources = [(string) $q->fetchColumn(), (string) (new PageStore($this->db, $pageId, $this->now))->publishedSource()];
+        $present = [];
+        foreach ($sources as $source) {
+            try {
+                $present = array_merge($present, $source === '' ? [] : self::rawContents($this->format->parse($source)));
+            } catch (SourceError) {
+                // A source not read keeps what it had (taken out only when it is read and has it not).
+                return array_values(array_map(static fn (array $r): string => (string) $r['content'], $rows));
+            }
+        }
+        $out = [];
+        $gone = [];
+        foreach ($rows as $row) {
+            $content = is_string($row['content']) ? $row['content'] : '';
+            if (!hash_equals((string) $row['hash'], hash('sha256', $content)) || !in_array($content, $present, true)) {
+                $gone[] = (string) $row['hash'];
+                continue;
+            }
+            $out[] = $content;
+        }
+        foreach ($gone as $hash) {
+            $this->db->prepare('DELETE FROM raw_html WHERE page = ? AND hash = ?')->execute([$pageId, $hash]);
+        }
+        return $out;
+    }
+
+    /**
+     * What renderPage takes as trustRaw for a page (rendering.md §7.23.4): its trusted contents found in
+     * its own Html ($own, read before its layout and parts were put in), each only while no part or
+     * layout put in ($doc, the whole) has the same content: the parts' Html are never written as they are
+     * (§7.20), so neither is a page's own of the same content then.
+     *
+     * @param list<string> $own
+     * @return list<string>
+     */
+    private function rawFor(string $pageId, array $own, Node $doc): array
+    {
+        $trusted = $this->rawTrusted($pageId);
+        if ($trusted === []) {
+            return [];
+        }
+        $all = array_count_values(self::rawContents($doc));
+        $mine = array_count_values($own);
+        return array_values(array_filter($trusted, static fn (string $c): bool => isset($mine[$c]) && ($all[$c] ?? 0) === $mine[$c]));
+    }
+
+    /** How many Html of a page's version go out as written: their contents trusted, and closed. */
+    private function rawCountIn(string $pageId, int $versionId): int
+    {
+        $trusted = $this->rawTrusted($pageId);
+        if ($trusted === []) {
+            return 0;
+        }
+        $source = (new PageStore($this->db, $pageId, $this->now))->getVersion($versionId);
+        try {
+            $contents = $source === null ? [] : self::rawContents($this->format->parse($source));
+        } catch (SourceError) {
+            return 0;
+        }
+        return count(array_filter($contents, static fn (string $c): bool => in_array($c, $trusted, true) && HtmlSanitizer::rawProblem($c) === null));
+    }
+
+    /** The contents of the Html blocks of $node and below. @return list<string> */
+    private static function rawContents(Node $node): array
+    {
+        $out = $node->raw !== null && $node->type !== 'comment' ? [$node->raw] : [];
+        foreach ($node->children ?? [] as $child) {
+            array_push($out, ...self::rawContents($child));
+        }
+        return $out;
+    }
+
+    /**
+     * POST /api/pages/{id}/raw-html {content, trust}: an admin (Standalone's ROUTES) trusts an Html's
+     * content of the page to go out as written, or takes that back. Trusted: one in the draft as an Html's
+     * content, and that ends closed (HtmlSanitizer::rawProblem). Taken back: the published page is written
+     * again at once, so that it is not on the site until the next publish.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private function rawHtmlChange(PageStore $store, string $pageId, array $input, array $headers): array
+    {
+        $content = $input['content'] ?? null;
+        $trust = $input['trust'] ?? null;
+        if (!is_string($content) || $content === '' || strlen($content) > self::MAX_SOURCE || !is_bool($trust)) {
+            return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
+        }
+        $this->rawHtmlTable();
+        $hash = hash('sha256', $content);
+        if (!$trust) {
+            $q = $this->db->prepare('DELETE FROM raw_html WHERE page = ? AND hash = ?');
+            $q->execute([$pageId, $hash]);
+            $rewritten = false;
+            if ($q->rowCount() > 0 && ($published = $store->publishedSource()) !== null) {
+                $this->writeSite($pageId, $published);
+                $rewritten = true;
+            }
+            return self::reply(200, ['ok' => true, 'trusted' => $this->rawTrusted($pageId), 'rewritten' => $rewritten]);
+        }
+        $q = $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?');
+        $q->execute([$pageId]);
+        $draft = $q->fetchColumn();
+        try {
+            $inDraft = is_string($draft) && in_array($content, self::rawContents($this->format->parse($draft)), true);
+        } catch (SourceError) {
+            $inDraft = false;
+        }
+        if (!$inDraft) {
+            return self::reply(409, ['ok' => false, 'reason' => 'raw-html-not-in-draft', 'message' => 'この HTML は、保存された下書きにありません。保存してから、もう一度押してください。']);
+        }
+        if (($problem = HtmlSanitizer::rawProblem($content)) !== null) {
+            return self::reply(422, ['ok' => false, 'reason' => 'raw-html-open', 'problem' => $problem, 'message' => self::RAW_PROBLEMS[$problem] ?? $problem]);
+        }
+        $this->db->prepare('INSERT OR REPLACE INTO raw_html (page, hash, content, actor, at) VALUES (?, ?, ?, ?, ?)')
+            ->execute([$pageId, $hash, $content, self::actorOf($headers), $this->now !== null ? ($this->now)() : (int) floor(microtime(true) * 1000)]);
+        // The published version has it too: written again now, so that what the site shows follows the
+        // trust at once, as it does when one is taken back (not at whatever writing comes next).
+        $rewritten = false;
+        $published = $store->publishedSource();
+        try {
+            if ($published !== null && in_array($content, self::rawContents($this->format->parse($published)), true)) {
+                $this->writeSite($pageId, $published);
+                $rewritten = true;
+            }
+        } catch (SourceError) {
+            // Not read: left as it is, as any writing of it would.
+        }
+        return self::reply(200, ['ok' => true, 'trusted' => $this->rawTrusted($pageId), 'rewritten' => $rewritten]);
     }
 
     private function parts(): Parts
@@ -1023,7 +1264,9 @@ final class Api
      * page's own (Site::relink, which the page had already). Written again after a part changed, a
      * Fill that no longer fits keeps the part's own content (lenient, logged); a part that is not
      * there throws PartError, and the page keeps the file it had (the writers catch it). What it found is
-     * noted for $owner (the page, post, header or footer being written; notePartProblems), the list's.
+     * noted for $owner (the page, post, header or footer being written; notePartProblems), the list's:
+     * with the lists in it, its parts' too, that name a display that cannot be used (display-templates.md
+     * §3), in the same one write.
      */
     private function expandIn(Document $doc, int|string $depth, ?string $owner = null): Document
     {
@@ -1033,7 +1276,7 @@ final class Api
         $names = $this->parts()->partNames($doc);
         if ($names === []) {
             if ($owner !== null) {
-                $this->notePartProblems($owner, []);
+                $this->notePartProblems($owner, $this->displayProblemsIn($doc));
             }
             return $doc;
         }
@@ -1055,7 +1298,7 @@ final class Api
             }
         }
         if ($owner !== null) {
-            $this->notePartProblems($owner, $problems);
+            $this->notePartProblems($owner, [...$problems, ...$this->displayProblemsIn($out)]);
         }
         return $out;
     }
@@ -1693,6 +1936,8 @@ final class Api
             return;
         }
         $this->pluginPartsNow = null;
+        $this->pluginDisplaysNow = null;
+        $this->displaysUsable = [];
         $this->data = $this->plugins->resolve()['data'];
         $this->scriptFiles = null;
         $this->scriptsCopied = false;
@@ -1803,6 +2048,132 @@ final class Api
             return [];
         }
         return $this->pluginPartsNow ??= $this->plugins->resolve()['parts'];
+    }
+
+    // ------------------------------------------------------------ the plugins' displays (display-templates.md)
+
+    /**
+     * The displays of the plugins that are on, by name (Plugins::resolve): none without plugins, or where
+     * the site takes no parts (behind a front: a plugin with displays does not read there, §4).
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function pluginDisplays(): array
+    {
+        if (!$this->hasPlugins() || !$this->takesParts()) {
+            return [];
+        }
+        return $this->pluginDisplaysNow ??= $this->plugins->resolve()['displays'];
+    }
+
+    private function displays(): Displays
+    {
+        return $this->displaysApi ??= new Displays($this->format);
+    }
+
+    /**
+     * The display $name for a list of the type $typeId, when it can be used (display-templates.md §2.3,
+     * §3): a plugin that is on has it, for that very type, which the site declares; its definition reads
+     * as it was checked (its hash) and keeps a display's rules with the type's fields as they are now.
+     * Checked once a request for each name and type (the definition read once, every thing filled from
+     * it); null otherwise, and the list is written as if it named none (and the page says so,
+     * displayProblemsIn).
+     *
+     * @return array{def: Document, fields: array<string, string>, declaration: array<string, array<string, mixed>>}|null
+     */
+    private function usableDisplay(string $name, string $typeId): ?array
+    {
+        $key = $name . "\0" . $typeId;
+        if (array_key_exists($key, $this->displaysUsable)) {
+            return $this->displaysUsable[$key];
+        }
+        $display = $this->pluginDisplays()[$name] ?? null;
+        $type = $this->hasData() ? $this->data->type($typeId) : null;
+        $usable = null;
+        if ($display !== null && $display['type'] === $typeId && $type !== null && ($source = Plugins::partSource($display)) !== null) {
+            try {
+                $def = $this->format->parse($source);
+                $problem = $this->displays()->displayProblem($def, $display['fields'], $type['fields']);
+                if ($problem === null) {
+                    $usable = ['def' => $def, 'fields' => $display['fields'], 'declaration' => $type['fields']];
+                } else {
+                    error_log('wge: the display ' . $name . ' of the plugin ' . $display['plugin'] . ' does not fit the type ' . $typeId . ' now: ' . $problem['message']);
+                }
+            } catch (SourceError) {
+                // As one not there.
+            }
+        }
+        return $this->displaysUsable[$key] = $usable;
+    }
+
+    /**
+     * What writes each thing of a list with the display it names (Data::render's $display), or null when
+     * it names none or one that cannot be used (usableDisplay). Each thing: the definition filled with its
+     * values (Displays::fillDisplay: its words as words, a picture only an uploaded one, an address only as
+     * the data takes it), its addresses then made relative to the page as a card's are ($relative, after:
+     * the data's ../media/… and /… are what fillDisplay takes), written by the renderer as any source.
+     */
+    private function displayWriter(array $props, \Closure $relative, string $lang): ?\Closure
+    {
+        $name = $props['display'] ?? null;
+        $usable = is_string($name) && is_string($props['type'] ?? null) ? $this->usableDisplay($name, $props['type']) : null;
+        if ($usable === null) {
+            return null;
+        }
+        return function (array $values, string $title, int $level, string $indent) use ($usable, $relative, $lang): string {
+            $doc = $this->displays()->fillDisplay($usable['def'], $usable['fields'], $values, $usable['declaration'], $level, $title);
+            $this->relativeIn($doc, $relative);
+            return $this->renderer->renderFragment($doc, $indent, false, $lang);
+        };
+    }
+
+    /** Rewrites, in place, each address of $node and below it (the attributes of type url) by $relative. */
+    private function relativeIn(Node $node, \Closure $relative): void
+    {
+        if ($this->urlAttrs === null) {
+            $this->urlAttrs = [];
+            foreach ($this->format->schema()['components'] as $c) {
+                foreach ($c['attributes'] ?? [] as $a) {
+                    if (($a['type'] ?? null) === 'url') {
+                        $this->urlAttrs[$c['name']][] = $a['name'];
+                    }
+                }
+            }
+        }
+        foreach ($this->urlAttrs[$node->type] ?? [] as $attr) {
+            if (is_string($node->props[$attr] ?? null)) {
+                $node->props[$attr] = $relative($node->props[$attr]);
+            }
+        }
+        foreach ($node->children ?? [] as $child) {
+            $this->relativeIn($child, $relative);
+        }
+    }
+
+    /**
+     * The lists of $doc (a page, a post, a header or footer, as written) that name a display that cannot
+     * be used (usableDisplay), each display once, as notePartProblems keeps them: {code: display-missing,
+     * display}. Those lists are written as if they named none (display-templates.md §3).
+     *
+     * @return list<array{code: string, display: string}>
+     */
+    private function displayProblemsIn(Document $doc): array
+    {
+        $out = [];
+        $walk = function (array $list) use (&$walk, &$out): void {
+            foreach ($list as $n) {
+                if ($n->type === 'Collection' && is_string($n->props['display'] ?? null)) {
+                    $name = $n->props['display'];
+                    if (!isset($out[$name]) && $this->usableDisplay($name, (string) ($n->props['type'] ?? '')) === null) {
+                        $out[$name] = ['code' => 'display-missing', 'display' => $name];
+                    }
+                } elseif ($n->type !== 'text' && $n->type !== 'comment' && $n->children !== null) {
+                    $walk($n->children);
+                }
+            }
+        };
+        $walk($doc->children);
+        return array_values($out);
     }
 
     /**
@@ -1946,14 +2317,14 @@ final class Api
     }
 
     /**
-     * Puts the pictures and PDFs the parts of the plugins that are on use in the site's media/, as
-     * one sent from the editor (saveMedia: named by their hash, told by their bytes): checked again
-     * as they are read, so a file changed in the plugin's folder since is not put.
+     * Puts the pictures and PDFs the parts and displays of the plugins that are on use in the site's
+     * media/, as one sent from the editor (saveMedia: named by their hash, told by their bytes): checked
+     * again as they are read, so a file changed in the plugin's folder since is not put.
      */
     private function addPluginMedia(): void
     {
         $done = [];
-        foreach ($this->pluginParts() as $part) {
+        foreach ([...array_values($this->pluginParts()), ...array_values($this->pluginDisplays())] as $part) {
             foreach (array_keys($part['media']) as $name) {
                 $name = (string) $name;
                 if (isset($done[$name]) || is_file($this->siteDir . '/media/' . $name)) {
@@ -2389,15 +2760,18 @@ final class Api
             return $read[$type] ??= $this->publishedEntries($type);
         };
         $translate = $lang !== null && $lang !== $this->langs()[0] ? $lang : null;
+        $relative = static fn (string $value): string => Site::relative($value, $up);
         return $this->renderer->withCollection(fn (array $props, string $indent): ?string => $this->data->render(
             $props,
             $published,
             $indent,
-            static fn (string $value): string => Site::relative($value, $up),
+            $relative,
             $path,
             lang: $lang ?? 'ja',
             translate: $translate,
             pageIn: $translate === null ? null : fn (string $page): string => $this->translatedPath($page, $translate),
+            // A plugin's display the list names (display-templates.md §3): only when it can be used.
+            display: isset($props['display']) ? $this->displayWriter($props, $relative, $lang ?? 'ja') : null,
         ));
     }
 
@@ -2466,6 +2840,8 @@ final class Api
         // Read again for each request: another may have changed them.
         $this->termsNow = null;
         $this->pluginPartsNow = null;
+        $this->pluginDisplaysNow = null;
+        $this->displaysUsable = [];
         $this->blogNow = null;
         $this->layoutTable = null;
         $this->titlesTable = null;
@@ -2505,7 +2881,9 @@ final class Api
                 + ($this->hasData() ? ['types' => $this->data->forEditor()] : []) + ($this->hasPlugins() ? ['plugins' => true] : [])
                 + ($this->langs() !== null ? ['langs' => $this->langs()] : []) + ($this->edition !== null ? ['edition' => $this->edition] : [])
                 // The site's time zone, for the editor's "today" (a new post's date; site-settings.md §12).
-                + ($this->schedules !== null ? ['timeZone' => $this->schedules->timeZone()] : []));
+                + ($this->schedules !== null ? ['timeZone' => $this->schedules->timeZone()] : [])
+                // Raw HTML of admins, where the operator allowed it (rendering.md §7.23).
+                + ($this->rawHtmlOn() ? ['rawHtml' => true] : []));
         }
         // The plugins and turning them on and off (plugins.md §3). Without a plugins folder, these are not here.
         if ($this->hasPlugins() && preg_match('#^/api/plugins(?:/(' . Plugins::ID . ')/(enable|disable))?$#D', $path, $m) === 1) {
@@ -2564,7 +2942,13 @@ final class Api
         }
         // Requests to publish and their answers, the latest of each page (review.md §3).
         if ($method === 'GET' && $path === '/api/reviews') {
-            return self::reply(200, ['ok' => true, 'reviews' => (new Reviews($this->db, $this->now))->list(self::actorOf($headers))]);
+            // Each with how many Html of the version asked for go out as written (rendering.md §7.23.5).
+            // A thing whose type is not declared now is not opened (data.md §7), so its request,
+            // which no one could answer, is left out until the type is back (review.md §4.7).
+            $reviews = array_map(fn (array $r): array => $r + (($n = $this->rawCountIn((string) $r['page'], (int) $r['version'])) > 0 ? ['rawHtml' => $n] : []),
+                array_values(array_filter((new Reviews($this->db, $this->now))->list(self::actorOf($headers)),
+                    fn (array $r): bool => $this->entryOf((string) $r['page']) !== null || !$this->isEntryId((string) $r['page']))));
+            return self::reply(200, ['ok' => true, 'reviews' => $reviews]);
         }
         if ($path === '/api/media') {
             // The uploaded files, newest first, with where each is used (media.md §3).
@@ -2639,6 +3023,10 @@ final class Api
             if ($action === 'impact' && $versionId === null && $this->isUserPart($pageId)) {
                 return $this->partImpact($pageId);
             }
+            // The contents of its Html an admin trusted to go out as written (rendering.md §7.23).
+            if ($action === 'raw-html' && $versionId === null && $entry === null && $this->rawHtmlFor($pageId)) {
+                return self::reply(200, ['ok' => true, 'trusted' => $this->rawTrusted($pageId)]);
+            }
             return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
         }
         if ($method !== 'POST' || $versionId !== null) {
@@ -2666,6 +3054,12 @@ final class Api
             case 'withdraw':
             case 'reject':
                 return $this->review($action, $store, $pageId, $entry, $input, $headers);
+            // An admin trusts an Html's content to go out as written, or takes that back (rendering.md §7.23).
+            case 'raw-html':
+                if ($entry === null && $this->rawHtmlFor($pageId)) {
+                    return $this->rawHtmlChange($store, $pageId, $input, $headers);
+                }
+                break;
             case 'load':
                 $source = $input['initialSource'] ?? null;
                 if ($entry !== null) {
@@ -2995,6 +3389,27 @@ final class Api
         }
     }
 
+    /**
+     * A thing of a declared type as the notices of a request name it (mail.md §14, review.md §4.7):
+     * its type's name and the title of the version asked for, $version ("企画：合成の夕べ", "（タイトルなし）"
+     * without one), never of what was written since (anyone who edits may retitle the draft). The draft's
+     * without a version. Null for anything else, which is named as before.
+     */
+    public function entryTitle(string $pageId, ?int $version = null): ?string
+    {
+        $of = $this->entryOf($pageId);
+        $type = $of === null ? null : $this->data->type($of[0]);
+        if ($type === null) {
+            return null;
+        }
+        $q = $version === null
+            ? $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?')
+            : $this->db->prepare('SELECT source FROM versions WHERE page = ? AND id = ?');
+        $q->execute($version === null ? [$pageId] : [$pageId, $version]);
+        $title = Data::titleOf($type, (string) $q->fetchColumn());
+        return $type['label'] . '：' . ($title !== '' ? $title : '（タイトルなし）');
+    }
+
     // Publishing needs the required fields (the title's too); a draft may be without them.
     private function publishEntry(PageStore $store, string $pageId, string $type, int $revision): array
     {
@@ -3029,10 +3444,6 @@ final class Api
 
     private function review(string $action, PageStore $store, string $pageId, ?array $entry, array $input, array $headers): array
     {
-        // A thing of a data type is published from its own form, which has no way to ask yet (review.md §7).
-        if ($entry !== null) {
-            return self::reply(409, ['ok' => false, 'reason' => 'entry']);
-        }
         if ($this->isDeleted($pageId)) {
             throw new PageDeleted("page {$pageId} is deleted");
         }
@@ -3044,7 +3455,13 @@ final class Api
             if (!is_int($revision) || $note === null) {
                 return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
             }
-            return $this->result($reviews->request($store, $pageId, $revision, $note, $actor));
+            // A thing of a data type is asked for as a page is, with what its form needs to publish it:
+            // its required fields and title, read from the draft in the same write lock (review.md §4.7).
+            $type = $entry === null ? null : $this->data->type($entry[0]);
+            $refuse = $type === null ? null : static fn (string $source): ?array => ($missing = Data::firstMissing($type, $source)) === null
+                ? null
+                : ['reason' => 'incomplete', 'field' => $missing];
+            return $this->result($reviews->request($store, $pageId, $revision, $note, $actor, $refuse));
         }
         // Taking back and sending back name the request seen, so an older screen never answers a newer one.
         $id = $input['request'] ?? null;
@@ -4802,13 +5219,18 @@ final class Api
         if ($this->isUserPart($pageId)) {
             return ['title' => $this->partMetaOf($pageId)['label'], 'kind' => 'part'];
         }
-        // The parts of a plugin that is on (Media's "plugin:<id>", nocode-plugins.md §4.2), by the plugin's name.
+        // The parts of a plugin that is on (Media's "plugin:<id>", nocode-plugins.md §4.2), by the plugin's
+        // name; its displays (display-templates.md §4) when it has no part.
         if (str_starts_with($pageId, 'plugin:')) {
             $name = null;
-            foreach ($this->pluginParts() as $part) {
-                $name = $part['plugin'] === substr($pageId, 7) ? $part['pluginName'] : $name;
+            $what = 'の表示の形';
+            foreach ($this->pluginDisplays() as $display) {
+                $name = $display['plugin'] === substr($pageId, 7) ? $display['pluginName'] : $name;
             }
-            return ['title' => 'プラグイン「' . ($name ?? substr($pageId, 7)) . '」の共通パーツ', 'kind' => 'plugin'];
+            foreach ($this->pluginParts() as $part) {
+                [$name, $what] = $part['plugin'] === substr($pageId, 7) ? [$part['pluginName'], 'の共通パーツ'] : [$name, $what];
+            }
+            return ['title' => 'プラグイン「' . ($name ?? substr($pageId, 7)) . '」' . ($name === null ? 'の共通パーツ' : $what), 'kind' => 'plugin'];
         }
         // A layout, by its kind (レイアウト（記事）; classic-theme-import.md §3.7.11).
         if (($layout = $this->layoutTitle($pageId)) !== null) {
@@ -5060,6 +5482,8 @@ final class Api
         $title = $meta['title'] ?? $pageId;
         try {
             $doc = $this->format->parse($source);
+            // Its own Html, before its layout and parts are put in (rawFor, rendering.md §7.23.4).
+            $own = self::rawContents($doc);
             $this->site->relink($doc, 2);
             // In the posts' layout (classic-theme-import.md §3.7): its PostTitle, PostDate and the rest in
             // place of the blog's own frame. A post set to none, and every post while there is none, as before.
@@ -5086,7 +5510,8 @@ final class Api
             // one (rendering.md §5.2, §7.22.6); its own title for search results and noindex over them,
             // when set (wp-import.md §12.9).
             $head = $this->seoHead($pageId, Site::titledHead($this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false) + $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->blogUrl())), $title, $this->titleName($this->blogLang())));
-            $html = $renderer->renderPage($doc, $title, $this->blogLang(), '../style.css', false, $head, $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
+            // Its Html an admin trusted, as written (rendering.md §7.23); the rest sanitized.
+            $html = $renderer->renderPage($doc, $title, $this->blogLang(), '../style.css', $this->rawFor($pageId, $own, $doc), $head, $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
             if ($layout === null && is_string($meta['date'] ?? null) && $meta['date'] !== '') {
                 [$newer, $older] = $this->neighboursOf($pageId);
                 $html = $this->blogOut()->framePost($html, $meta['date'], $newer, $older, $this->frameTerms($pageId), $frameTitle);
@@ -5271,6 +5696,8 @@ final class Api
         $renderer = $this->blogIn($renderer, $depth, Site::up($depth) . 'blog/');
         try {
             $doc = $this->format->parse($source);
+            // Its own Html, before its layout and parts are put in (rawFor, rendering.md §7.23.4).
+            $own = self::rawContents($doc);
             // Addresses from the site's root and the editor's pictures, as seen from this page (site.md §3.1).
             $this->site->relink($doc, $depth);
             // The page in its layout (classic-theme-import.md §3.7.4), before the parts: a layout names them too.
@@ -5304,7 +5731,8 @@ final class Api
             $top = $pageId === 'top' || ($lang !== null && ($this->translationOf($pageId)['of'] ?? null) === 'top');
             // Its own title for search results and noindex over them, when set (wp-import.md §12.9).
             $head = $this->seoHead($pageId, Site::titledHead($this->robots($head), $title, $this->site->nameIn($lang), $top));
-            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', Site::up($depth) . 'style.css', false, $head, $header, $footer, $this->pageScripts($doc, $depth, $header, $footer), $headerLang, $footerLang);
+            // Its Html an admin trusted, as written (rendering.md §7.23); the rest sanitized.
+            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', Site::up($depth) . 'style.css', $this->rawFor($pageId, $own, $doc), $head, $header, $footer, $this->pageScripts($doc, $depth, $header, $footer), $headerLang, $footerLang);
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             $this->notWritten[] = $pageId;
@@ -5972,6 +6400,18 @@ final class Api
     }
 
     /**
+     * The files of the ledger this one writes no more (editions.md §14.14): the pages of the blog's
+     * categories and tags and of the lists after their first, written before it was an edition (an
+     * edition has none, taxonomy.md §2.2); none where they are written (taxonomy() is not null).
+     *
+     * @return list<string>
+     */
+    public function filesNotWritten(): array
+    {
+        return $this->taxonomy() === null ? $this->termFiles(null, true) : [];
+    }
+
+    /**
      * The files WGE wrote for the pages of categories and tags, from the ledger: those under $base
      * (the blog's folder, "blog/" in a site), the categories' then the tags', each by path; or, with
      * $base null, those under either (a blog alone may have become a site's, or the other way). Their
@@ -6321,8 +6761,8 @@ final class Api
  *   not write in its time (Api::rewriteBlogLists), left to cron or to the editors' requests;
  * - after a file of the site could not be written when the theme, the types or the settings changed
  *   (the folder full: Api::rewriteLater, "unsaved"): every page, once it can be.
- * Cron writes what is left in steps that fit a run (CRON_SECONDS, and below MEMORY_SHARE of PHP's
- * memory), noting what is done every batch: a step stopped halfway (cut short, an error) is taken up
+ * Cron writes what is left in steps that fit a run (CRON_SECONDS, less where the installer found the
+ * server's time limit short: LIMITS_FILE; and below MEMORY_SHARE of PHP's memory), noting what is done every batch: a step stopped halfway (cut short, an error) is taken up
  * again by the next where it stood, what it wrote after its last note written once more. Each page is
  * written whole or not at all (Api writes a file beside it and renames it over it), so the site is
  * never broken meanwhile: a page is the old file or the new. A page whose source cannot be read any
@@ -6338,6 +6778,12 @@ final class Api
 final class Rewrites
 {
     public const FILE = 'rewrite.json';
+    /**
+     * In the data folder: the limits of time and memory the installer found this server's PHP to have
+     * (tools/installer.php's WGE_LIMITS_FILE, the same name; docs/design/installer.md §16). Read for
+     * the time of a step alone: {"v":1, "time":{"limit":seconds, ...}, ...}.
+     */
+    public const LIMITS_FILE = 'php-limits.json';
     /** A cron run's time for writing, at most: a step stops after the page it is on (a page takes milliseconds). */
     public const CRON_SECONDS = 20.0;
     /** A request's (an editor publishing a post, or opening a screen where cron does not run) before the rest is left. */
@@ -6352,6 +6798,8 @@ final class Rewrites
 
     /** @var \Closure(): int */
     private \Closure $now;
+    /** The limits file's max_execution_time, once read (null: none to go by); false before it is read. */
+    private float|false|null $limitSeconds = false;
 
     public function __construct(
         private readonly string $file,
@@ -6368,13 +6816,45 @@ final class Rewrites
         private readonly ?\Closure $onTrial = null,
         /** @var (\Closure(array): void)|null told when every page was written again for an update (the report of step()): the forms' pages, the update's history */
         private readonly ?\Closure $finished = null,
+        /** The limits file (LIMITS_FILE in the data folder); null: the fixed seconds alone. */
+        private readonly ?string $limits = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
 
+    /** A request's time for writing: REQUEST_SECONDS (or the one given), less where the server's limit is short. */
     public function requestSeconds(): float
     {
-        return $this->requestSeconds;
+        return $this->underLimit($this->requestSeconds);
+    }
+
+    /** A cron run's time for writing: CRON_SECONDS, less where the server's limit is short. */
+    public function cronSeconds(): float
+    {
+        return $this->underLimit(self::CRON_SECONDS);
+    }
+
+    // At most two thirds of the max_execution_time the installer found (the rest for what the request
+    // or the run does besides, and for the page it is on when the time is up). Without a record, or
+    // one this version cannot read, the seconds as they are (docs/design/site.md §3.2).
+    private function underLimit(float $seconds): float
+    {
+        $limit = $this->limitSeconds();
+        return $limit === null ? $seconds : min($seconds, $limit * 2 / 3);
+    }
+
+    private function limitSeconds(): ?float
+    {
+        if ($this->limitSeconds === false) {
+            $this->limitSeconds = null;
+            $text = $this->limits === null || is_link($this->limits) ? false : @file_get_contents($this->limits, false, null, 0, 4096);
+            $record = is_string($text) ? json_decode($text, true) : null;
+            $limit = is_array($record) && ($record['v'] ?? null) === 1 && is_array($record['time'] ?? null) ? ($record['time']['limit'] ?? null) : null;
+            if (is_int($limit) && $limit >= 1 && $limit <= 86400) {
+                $this->limitSeconds = (float) $limit;
+            }
+        }
+        return $this->limitSeconds;
     }
 
     /** The units a request writes at most (null: as its time allows). */
@@ -6602,7 +7082,7 @@ final class Rewrites
         if (!$this->begin($api, $version, $trial)) {
             return [];
         }
-        $report = $this->step(static fn (string $unit): array => $api->rebuildUnit($unit), self::CRON_SECONDS);
+        $report = $this->step(static fn (string $unit): array => $api->rebuildUnit($unit), $this->cronSeconds());
         return $report === null ? [] : ['rewrite' => $report];
     }
 
@@ -6618,7 +7098,7 @@ final class Rewrites
         if ($this->version === null || !$this->begin($api, $this->version, $this->onTrial !== null && ($this->onTrial)())) {
             return null;
         }
-        return $this->step(static fn (string $unit): array => $api->rebuildUnit($unit), $this->requestSeconds, $this->requestUnits);
+        return $this->step(static fn (string $unit): array => $api->rebuildUnit($unit), $this->requestSeconds(), $this->requestUnits);
     }
 
     // Whether a step may write now, the full rewrite started first when the version running did not write

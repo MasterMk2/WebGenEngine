@@ -60,6 +60,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test.php
       - name: Standalone tests
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-standalone.php
+      - name: Words tests (the admin screens' words in a language; a request's language, never a path)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-words.php
       - name: Plugin developer tools tests (tools/check-plugin.php; the JSON Schemas held to the server's checks)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-plugin-tools.php
       - name: Operations tests (publishing at a set time, cron, backups)
@@ -76,6 +78,10 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-editions-admin.php
       - name: Edition visibility tests (public, noindex, private; the way of viewing a private one)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-edition-visibility.php
+      - name: Edition folders tests (each edition in its own folder, the page at the site's top)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-edition-folders.php
+      - name: Edition hosts tests (each edition in its own folder at an address of its own, WGE_EDITION_URL)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-edition-hosts.php
       - name: Page for addresses not found tests (404.html, its .htaccess line)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-notfound.php
       - name: Search Console and Google Analytics tests (the token, the tag, where the site may run scripts)
@@ -84,6 +90,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-tag-manager.php
       - name: Passkey tests (CBOR, COSE keys, a real browser's answers, signing in with one)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-passkeys.php
+      - name: Another provider's account tests (OpenID Connect against a provider made in the test, each check of the ID token spoilt)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-external-login.php
       - name: Security status tests (WGE's own files checked, moved aside and back; Cache-Control everywhere)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-security.php
       - name: Media tests (the uploaded files listed, where each is used, taking away the unused)
@@ -106,6 +114,17 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-redirects.php
       - name: Update tests (signed releases, the switch, the trial, the rollbacks)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-update.php
+      # An older version's tree (the commit fixtures/upgrade-from.txt names; updates.md §11.1): its
+      # entry makes a site, and this version opens its database.
+      - name: The older version's tree, for the upgrade tests
+        run: |
+          git fetch --no-tags --depth=1 origin "$(head -1 packages/server/fixtures/upgrade-from.txt)"
+          mkdir -p "$RUNNER_TEMP/wge-older"
+          git archive FETCH_HEAD packages | tar -x -C "$RUNNER_TEMP/wge-older"
+      - name: Upgrade tests (an older version's database opened by this one, the main ways after)
+        env:
+          WGE_UPGRADE_FROM: ${{ runner.temp }}/wge-older
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-db-upgrade.php
       - name: Portable SQL tests (statements written for MySQL too give on SQLite what they gave)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-sql-portable.php
       - name: Server diagnosis's MySQL check without a server (tools/diagnose.php; its thresholds the layer's)
@@ -116,6 +135,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-db-rows.php
       - name: Installer's database step without a server (the switch, the fields, the refusals)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-installer-db.php
+      - name: Installer's check of the server (tools/diagnose.php put in; its notices, the one call out, the limits kept)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-installer-diagnose.php
       - name: Entries parse
         run: php -l packages/server/trusted-front.php && php -l packages/server/router.php && php -l packages/server/standalone-entry.php && php -l tools/build-rental.php && php -l tools/build-installer.php && php -l tools/installer.php && php -l tools/build-update.php
 
@@ -166,12 +187,20 @@ jobs:
       # test-db-open.php; mysql.md §6, 5), the small ones first: one step, every file run, the
       # failures told at the end. Each file says how long it took, and what of SQLite's own it skipped.
       # test-update.php: its part 16 updates a kit whose settings.php names this server, end to end.
+      # test-db-upgrade.php: an older version's database on this server, opened by this version: what
+      # the catalog added made as on a new database (updates.md §11.1); its tree taken out first.
+      - name: The older version's tree, for the upgrade tests
+        run: |
+          git fetch --no-tags --depth=1 origin "$(head -1 packages/server/fixtures/upgrade-from.txt)"
+          mkdir -p "$RUNNER_TEMP/wge-older"
+          git archive FETCH_HEAD packages | tar -x -C "$RUNNER_TEMP/wge-older"
       - name: MySQL layer tests, and the tests on both, on ${{ matrix.db }} (PHP ${{ matrix.php }})
         env:
           WGE_TEST_MYSQL: '{"host": "127.0.0.1", "port": 3306, "name": "wge_test", "user": "root", "password": "ci-only-password"}'
+          WGE_UPGRADE_FROM: ${{ runner.temp }}/wge-older
         run: |
           status=0
-          for test in test-db.php test-db-rows.php test-installer-db.php test-diagnose.php test-notfound.php test-redirects.php test-media.php test-taxonomy.php test-operations.php test-forms.php test-wp-import.php test-update.php test-site-source.php test-theme-parts.php test-passkeys.php test-standalone.php test.php; do
+          for test in test-db.php test-db-upgrade.php test-db-rows.php test-installer-db.php test-diagnose.php test-notfound.php test-redirects.php test-media.php test-taxonomy.php test-operations.php test-forms.php test-wp-import.php test-update.php test-site-source.php test-theme-parts.php test-passkeys.php test-external-login.php test-standalone.php test.php; do
             started=$(date +%s)
             php -d error_reporting=-1 -d display_errors=1 "packages/server/$test" || { status=1; echo "FAILED: $test"; }
             echo "$test: $(( $(date +%s) - started )) s"
@@ -189,10 +218,14 @@ jobs:
       - name: The installer of one file under Apache (installer.md)
         run: sh packages/server/test-installer.sh --here
 
-  # The installer read by an old PHP: a page asking for 8.3, not a blank error (installer.md §4).
+  # The installer read by an old PHP: a page asking for 8.3, not a blank error (installer.md §4). The
+  # template and tools/diagnose.php each, and the one file as PHP 8.3 builds it (diagnose.php's text
+  # in it), handed to PHP 7.0 on the standard input.
   installer-old-php:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: The installer on PHP 7.0
-        run: docker run --rm -v "$PWD":/w:ro -w /w php:7.0-cli-alpine sh packages/server/test-installer.sh --old-php
+      - name: The installer on PHP 7.0 (the template, the diagnosis, the one file built)
+        run: |
+          docker run --rm -v "$PWD":/w:ro -w /w php:8.3-cli sh -c 'php tools/build-installer.php /tmp/wge-install.php >/dev/null && cat /tmp/wge-install.php' \
+            | docker run --rm -i -v "$PWD":/w:ro -w /w php:7.0-cli-alpine sh packages/server/test-installer.sh --old-php

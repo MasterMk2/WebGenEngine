@@ -41,8 +41,9 @@ final class Front
         /**
          * The server's own ways of the editions (/api/editions, and the switch: /api/editions/<id>/switch,
          * …/switch/preview, /api/editions/undo-switch; an edition's settings, theme and types, taking
-         * one off and how it is shown: /api/editions/<id>/(settings|theme|types|remove|visibility);
-         * editions.md §5.1, §6, §9): given the method, the path,
+         * one off and how it is shown: /api/editions/<id>/(settings|theme|types|remove|visibility); the
+         * move to folders and the page at the site's top: /api/editions/folders, /api/editions/top;
+         * editions.md §5.1, §6, §9, §14): given the method, the path,
          * the body and the headers, [status, body]; null leaves the request to the live edition's Api
          * (as before).
          *
@@ -83,13 +84,14 @@ final class Front
                 error_log('wge: the edition ' . $m[1] . ' is not served: ' . $edition);
                 return [503, ['Content-Type' => 'text/plain; charset=utf-8', 'Cache-Control' => 'no-store'], "not configured\n"];
             }
-            // A past edition is kept as it was written: it is read, never written (editions.md §6).
-            if ($edition['state'] === 'past' && $method === 'POST' && str_starts_with($m[2], '/api/')) {
+            // A past edition is kept as it was written: it is read, never written (editions.md §6). One
+            // kept in its own folder is written as a live one (§14.1 3).
+            if ($edition['state'] === 'past' && ($edition['folder'] ?? null) === null && $method === 'POST' && str_starts_with($m[2], '/api/')) {
                 return self::reply(409, ['ok' => false, 'reason' => 'edition-past']);
             }
             [$api, $siteDir, $theme, $copySamples] = [$edition['api'], $edition['siteDir'], $edition['theme'], $edition['copySamples']];
             $target = $m[2];
-        } elseif ($this->editions !== null && preg_match('#^/api/editions(?:/' . Editions::ID . '/(?:switch(?:/preview)?|settings|theme|types|remove|visibility|theme/history|theme/restore)|/undo-switch)?$#D', $target) === 1) {
+        } elseif ($this->editions !== null && preg_match('#^/api/editions(?:/' . Editions::ID . '/(?:switch(?:/preview)?|settings|theme|types|remove|visibility|theme/history|theme/restore)|/undo-switch|/folders|/top)?$#D', $target) === 1) {
             $answer = ($this->editions)($method, $target, $body, $headers);
             if ($answer !== null) {
                 if ($method === 'POST') {
@@ -116,6 +118,12 @@ final class Front
         if ($method === 'GET' && $target === '/source/theme.json') {
             $theme = $theme ?? json_decode((string) file_get_contents($this->packages . '/source/theme.default.json'), true, 512, JSON_THROW_ON_ERROR);
             return [200, ['Content-Type' => 'application/json; charset=utf-8', 'Cache-Control' => 'no-store'], json_encode($theme, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)];
+        }
+        // No plugin's screen behind a front (plugin-admin-ui.md §4.1): nothing of its way, nor WGE's files
+        // for it, is given as the editor's files; in any case of its letters, as Standalone judges it (a
+        // server whose files' names take any case would give /editor/Plugin-UI/… as the editor's files).
+        if (str_starts_with(strtolower($target), '/editor/plugin-ui/')) {
+            return self::NOT_FOUND;
         }
         if ($method === 'GET' && preg_match('#^/(editor|source)/(.*)$#D', $target, $m) === 1) {
             $file = StaticFiles::read($this->packages . '/' . $m[1], $m[2]);

@@ -693,7 +693,7 @@ final class MysqlDb extends PDO
      *   throwaway prefix in place of the site's (an update's self-check, THROWAWAY)
      * @param int $readSeconds each read waits this long at most (READ_SECONDS; the tests give less)
      */
-    public function __construct(private readonly array $settings, int $readSeconds = self::READ_SECONDS)
+    public function __construct(#[\SensitiveParameter] private readonly array $settings, int $readSeconds = self::READ_SECONDS)
     {
         $problem = self::problem($settings, preg_match(self::THROWAWAY, (string) ($settings['prefix'] ?? '')) === 1);
         if ($problem !== null) {
@@ -730,20 +730,55 @@ final class MysqlDb extends PDO
     }
 
     /**
+     * settings.php's database with its password read from the file "passwordFile" names, in place of
+     * "password" (mysql.md §3.1; read as smtp's is, SecretFile, mail.md §16.5): [the settings as
+     * problem() and the constructor take them (passwordFile gone, password the file's), null] or
+     * [null, why not] (for the log: never the value). Settings without a passwordFile (null, an empty
+     * one, or none at all) come back as they are, for problem() to say what is wrong with them. Both
+     * password and passwordFile: refused. A file inside $served (the site's folder): refused. Read on
+     * every start, so a file changed is used at once.
+     *
+     * @param list<string> $served
+     * @return array{0: mixed, 1: ?string}
+     */
+    public static function passwordFromFile(#[\SensitiveParameter] mixed $settings, array $served = []): array
+    {
+        if (!is_array($settings) || !array_key_exists('passwordFile', $settings)) {
+            return [$settings, null];
+        }
+        $file = $settings['passwordFile'];
+        unset($settings['passwordFile']);
+        if ($file === null || $file === '') {
+            return [$settings, null];
+        }
+        if (array_key_exists('password', $settings)) {
+            return [null, 'settings.php: database.password and database.passwordFile go one or the other, never both'];
+        }
+        $password = SecretFile::read($file, 'settings.php: database.passwordFile', 'the password', '/run/secrets/db-password', $served, 'a password', 512);
+        if (is_array($password)) {
+            return [null, $password[0]];
+        }
+        if (!SecretFile::oneLine($password, 512)) {
+            return [null, 'settings.php: database.passwordFile must hold one line of at most 512 bytes in UTF-8 (one line end at its end is taken off)'];
+        }
+        return [['password' => $password] + $settings, null];
+    }
+
+    /**
      * Why settings.php's database cannot be used, or null: driver "mysql", host, name, user and
      * password strings, a port, a prefix (§3.6), never one starting as an update's throwaway ones
      * (THROWAWAY_STEM; the review of the layer, low 7), TLS (ssl: ca, verify). Never says what a
      * value is (the password). $throwaway: the prefix is an update's self-check's own (MysqlDb's
      * constructor), of THROWAWAY's form.
      */
-    public static function problem(mixed $settings, bool $throwaway = false): ?string
+    public static function problem(#[\SensitiveParameter] mixed $settings, bool $throwaway = false): ?string
     {
         if (!is_array($settings)) {
             return 'settings.php: database must be null, or the MySQL settings as an array';
         }
         $unknown = array_diff(array_keys($settings), self::KEYS);
         if ($unknown !== []) {
-            return 'settings.php: database has keys it does not know: ' . implode(', ', array_map('strval', $unknown)) . ' (it knows ' . implode(', ', self::KEYS) . ')';
+            return 'settings.php: database has keys it does not know: ' . implode(', ', array_map('strval', $unknown)) . ' (it knows ' . implode(', ', self::KEYS) . ', and passwordFile in place of password)';
         }
         if (($settings['driver'] ?? null) !== 'mysql') {
             return 'settings.php: database.driver must be "mysql" (for MySQL and MariaDB)';
@@ -784,7 +819,7 @@ final class MysqlDb extends PDO
      *
      * @return array{timeout: int, multiStatements: false, sslCa: ?string, sslVerify: bool}
      */
-    public static function connectOptions(array $settings): array
+    public static function connectOptions(#[\SensitiveParameter] array $settings): array
     {
         $ssl = is_array($settings['ssl'] ?? null) ? $settings['ssl'] : [];
         $ca = is_string($ssl['ca'] ?? null) ? $ssl['ca'] : null;
@@ -1415,7 +1450,7 @@ final class MysqlDb extends PDO
         return $q->fetchColumn() !== false;
     }
 
-    private static function dsn(array $settings): string
+    private static function dsn(#[\SensitiveParameter] array $settings): string
     {
         return 'mysql:host=' . $settings['host'] . ';port=' . (int) ($settings['port'] ?? 3306) . ';dbname=' . $settings['name'] . ';charset=utf8mb4';
     }
@@ -1427,7 +1462,7 @@ final class MysqlDb extends PDO
      *
      * @return array<int, mixed>
      */
-    private static function options(array $settings): array
+    private static function options(#[\SensitiveParameter] array $settings): array
     {
         $mysql = static fn (string $name): ?int => defined('Pdo\Mysql::' . $name) ? constant('Pdo\Mysql::' . $name) : (defined('PDO::MYSQL_' . $name) ? constant('PDO::MYSQL_' . $name) : null);
         $foundRows = $mysql('ATTR_FOUND_ROWS');

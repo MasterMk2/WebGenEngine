@@ -16,13 +16,13 @@ import { scheduleInEditor } from './operations-ui.mjs';
 import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
 import { choiceFor, linkChoices, OTHER } from './link-core.mjs';
 import { defaultGroup, groupAfter, groupChoices, typeChoices } from './data-core.mjs';
-import { choicesFromText, fieldAttrShown, fieldKey, followedName, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords, freeName, isFormClosed, nameKeys, nameProblemWords, namesTaken, namesToMend, problemPath, readName, textFromChoices, withOwnNames } from './forms-core.mjs';
+import { choicesFromText, fieldAttrShown, fieldAttrWords, fieldKey, followedName, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords, freeName, isFormClosed, nameKeys, nameProblemWords, namesTaken, namesToMend, problemPath, readName, textFromChoices, thanksChoices, withOwnNames } from './forms-core.mjs';
 import { imageSizeProps, imageSizeWords } from './media-core.mjs';
 import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeEmptyItem, splitItem, withoutMarker } from './lists-core.mjs';
 import { joinParagraphNext, joinParagraphPrevious } from './paragraphs-core.mjs';
 import { blockOrder, canvasAction, chosenBlockWords, cutWords, EDGE_WORDS, movedWords, pasteRefusal, pasteTarget, step } from './keys-core.mjs';
 import { backToSaved, lostSaveFound } from './save-core.mjs';
-import { seoAfterSave, seoChanges, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
+import { oneAtATime, seoState, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
@@ -452,7 +452,8 @@ function render() {
       return '';
     }
   };
-  const part = (tag, cls, doc, label) => (doc ? `<${tag} class="${cls}" data-wge-part="${label}">\n${around(doc)}</${tag}>` : '');
+  // The part's name goes into an attribute: escaped, whatever its words (admin-english.md §3.1).
+  const part = (tag, cls, doc, label) => (doc ? `<${tag} class="${cls}" data-wge-part="${escapeHtml(label)}">\n${around(doc)}</${tag}>` : '');
   // A page in another language is previewed in it, with that language's parts, or the main ones
   // until its own are published (i18n.md §5).
   const list = siteMode ? 'ページ' : '記事';
@@ -467,7 +468,6 @@ function render() {
     `<style>${renderer.stylesheet({ forms: true, layout: true, plugins: pluginStyles })}${PREVIEW_CSS}</style></head><body>`,
     part('header', 'wge-site-header', siteParts.header, `ヘッダー（${shared(siteParts.headerLang)}）`),
     ...mainHtml(),
-    part('footer', 'wge-site-footer', siteParts.footer, `フッター（${shared(siteParts.footerLang)}）`),
     part('footer', 'wge-site-footer', siteParts.footer, `フッター（${shared(siteParts.footerLang)}）`),
     '</body></html>',
   ].join('\n');
@@ -529,6 +529,9 @@ function partLabel(name, code) {
 // Until the list is read, the preview is drawn without parts (a Part draws nothing, as before): never
 // "no such part" for one that is there.
 let partsRead = false;
+// Raw HTML of admins (rendering.md §7.23): the contents of this page's Html an admin trusted to go out as
+// written; null where the server does not offer it (the operator did not allow it, a part, a header…).
+let rawTrusted = null;
 // The plugins' styles the preview ends its stylesheet with (readUserParts); null: none.
 let pluginStyles = null;
 function readUserParts(res) {
@@ -604,12 +607,17 @@ const siteList = () => fetch('../api/pages', { cache: 'no-store' }).then((r) => 
 // The site's pages to choose a link's address from (site.md §6.2): read when the editor opens and
 // again when the link box opens. Null until read, and for a blog alone: the address is typed then.
 let linkChoicesNow = null;
+// The list as read with them: the pages a form may show after sending (forms.md §5.1). Null as above.
+let siteListNow = null;
 async function loadLinkChoices() {
   if (!siteMode || !serverMode) return;
-  const choices = linkChoices(await siteList(), siteLangs);
+  const res = await siteList();
+  const choices = linkChoices(res, siteLangs);
   if (choices === null) return;
-  const changed = JSON.stringify(choices) !== JSON.stringify(linkChoicesNow);
+  const changed = JSON.stringify(choices) !== JSON.stringify(linkChoicesNow)
+    || JSON.stringify(thanksChoices(res, siteLangs)) !== JSON.stringify(thanksChoices(siteListNow, siteLangs));
   linkChoicesNow = choices;
+  siteListNow = res;
   // The panel shows them at once, unless one is working in it (rebuilding it would take the field away).
   if (changed && !$('props').contains(document.activeElement)) {
     propsKey = null;
@@ -3142,13 +3150,19 @@ function renderProps() {
     if (node.type === 'Field' && !fieldAttrShown(node.props.type, attr.name)) continue;
     // A form's and a field's name: made here, shown at the end under 「識別名」 (forms.md §2.1).
     if ((node.type === 'Form' || node.type === 'Field') && attr.name === 'name') continue;
-    const words = ATTRS_OF[node.type]?.[attr.name] ?? ATTRS[attr.name] ?? attr.name;
+    // A list's plugin display (display-templates.md §3): chosen among the plugins' when the server has
+    // them (§8, PR 4); until then not offered as a name to type. A source that has one keeps it.
+    if (node.type === 'Collection' && attr.name === 'display') continue;
+    const words = (node.type === 'Field' ? fieldAttrWords(node.props.type, attr.name) : null) ?? ATTRS_OF[node.type]?.[attr.name] ?? ATTRS[attr.name] ?? attr.name;
     // A field named here takes a name from its new words or kind in the same edit (one undo for both).
     const follows = node.type === 'Field' && ['type', 'label', 'autocomplete'].includes(attr.name);
     const set = (value) => apply((doc) => {
       sf.edit.setProp(doc, path, attr.name, value);
-      // A group of check boxes is never required (forms.md §2.2): made one, it is no longer (its panel has no 「必須」 to undo it).
-      if (node.type === 'Field' && attr.name === 'type' && value === 'checkboxes') sf.edit.setProp(doc, path, 'required', null);
+      // A range is a date's or a number's own (forms.md §2.3): the field made another kind leaves it
+      // in the same edit (a day is no number; the other kinds' panels have no range to take off).
+      if (node.type === 'Field' && attr.name === 'type' && value !== node.props.type) {
+        for (const name of ['min', 'max', 'step']) if (Object.hasOwn(node.props, name)) sf.edit.setProp(doc, path, name, null);
+      }
       if (follows) followName(doc, path);
     }, path, { name: attr.name, words });
     // A picture: chosen from those uploaded; its address typed under 「アドレスを入力」 (media.md §4.5).
@@ -3162,6 +3176,29 @@ function renderProps() {
     if (attr.name === 'href' && attr.type === 'url' && linkChoicesNow) {
       const picker = linkPicker({ id: `f-${attr.name}`, value: node.props[attr.name], choices: linkChoicesNow, optional: !attr.required, onChange: (v) => set(v === '' && !attr.required ? null : v) });
       panel.append(field(words, attr.name, picker.el, picker.labelled));
+      continue;
+    }
+    // The page a form shows after sending (forms.md §5.1): chosen among the site's pages. Without the
+    // list (a blog alone) it is not offered; a source that has one keeps it.
+    if (node.type === 'Form' && attr.name === 'thanks') {
+      const choices = thanksChoices(siteListNow, siteLangs, node.props.thanks ?? null);
+      if (!choices) continue;
+      const select = document.createElement('select');
+      for (const c of choices) select.add(new Option(sourceShown() && c.value !== '' && !c.missing ? `${c.label} (${c.value})` : c.label, c.value));
+      select.value = node.props.thanks ?? '';
+      select.addEventListener('change', () => set(select.value === '' ? null : select.value));
+      panel.append(field(words, attr.name, select));
+      const note = document.createElement('p');
+      note.className = 'note';
+      note.textContent = '送信を受け付けたあとに表示するページです。公開していないページや削除したページを選んだときは、決まったページ（「送信しました」）を表示します。';
+      panel.append(note);
+      continue;
+    }
+    // A date's first and last day: picked on a calendar (forms.md §2.3).
+    if (node.type === 'Field' && node.props.type === 'date' && (attr.name === 'min' || attr.name === 'max')) {
+      const input = Object.assign(document.createElement('input'), { type: 'date', value: node.props[attr.name] ?? '' });
+      input.addEventListener('change', () => set(input.value === '' ? null : input.value));
+      panel.append(field(words, attr.name, input));
       continue;
     }
     // A list's type and the field it is grouped by: chosen from the site's types (data.md §5).
@@ -3214,8 +3251,14 @@ function renderProps() {
   if (node.type === 'Form' || node.type === 'Field') {
     const note = document.createElement('p');
     note.className = 'note';
+    // What a kind's own settings do (forms.md §2.3).
+    const kindNote = node.type === 'Field' ? {
+      checkboxes: '複数選択を必須にすると、1 つも選ばずに送信したときは受け付けず、入力し直すよう表示します。',
+      date: '選べる最初の日・最後の日を入力すると、その外の日は送信できません。',
+      number: '最小値・最大値・刻みのどれかを入力すると、上下の矢印で増減できる数値の欄になり、範囲の外や刻みに合わない数値は送信できません。',
+    }[node.props.type] ?? '' : '';
     note.textContent = node.type === 'Field'
-      ? '見出しは入力欄の上（チェックボックスは横）に表示されます。必須にすると「必須」の印が付き、空のままでは送信できません。自動入力の種類を選ぶと、ブラウザが名前やメールアドレスを自動で入力できます。'
+      ? `見出しは入力欄の上（チェックボックスは横）に表示されます。必須にすると「必須」の印が付き、空のままでは送信できません。自動入力の種類を選ぶと、ブラウザが名前やメールアドレスを自動で入力できます。${kindNote}`
       : formsOn
         ? '送信された内容は、一覧画面の「お問い合わせ」に届きます。メールで知らせるには、管理者が「お問い合わせ」画面の「メール通知」で設定します。欄は ＋ で追加し、欄を選ぶと種類や必須を変更できます。プレビューでは送信できません。'
         : 'このサーバーの構成では、フォームの送信先がありません。公開すると「このフォームは、いまは送れません」と表示され、送信ボタンは押せません。送信先は、WebGenEngine 単独で動かし、サーバー管理者が公開サイトのアドレスを設定すると使えるようになります。';
@@ -3257,14 +3300,26 @@ function renderProps() {
     panel.append(note);
   }
   if (comp.kind === 'raw') {
+    // Where raw HTML is offered (rendering.md §7.23): whether this content goes out as written, and the
+    // admins' buttons to allow it or take that back. A content an admin trusted is changed by admins
+    // alone here (the server sanitizes it once changed anyway, by any way).
+    const admin = Array.isArray(ping?.account?.can) && ping.account.can.includes('admin');
+    const trusted = rawTrusted !== null && rawTrusted.includes(node.raw);
     const ta = document.createElement('textarea');
     ta.value = node.raw;
+    ta.readOnly = trusted && !admin;
     ta.addEventListener('change', () => apply((doc) => sf.edit.setRaw(doc, path, ta.value), path));
     panel.append(field('内容', 'raw', ta));
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = 'HTML はプレビューでは実行しません。公開するときに、スクリプトなど安全でない部分は取り除かれます。';
+    note.textContent = rawTrusted === null || !trusted
+      ? `HTML はプレビューでは実行しません。公開するときに、スクリプトなど安全でない部分は取り除かれます。${rawTrusted !== null && admin ? '管理者は、書いたとおりに公開することを許可できます。' : ''}`
+      : `HTML はプレビューでは実行しません。管理者の許可により、公開するときに書いたとおりに公開されます（スクリプトも動きます）。内容を変更すると許可が解除され、安全でない部分が取り除かれます。プラグインのスクリプトがあるページでは、HTML の中のスクリプトは動きません。${admin ? '' : '内容を変更できるのは管理者だけです。'}`;
     panel.append(note);
+    if (rawTrusted !== null && admin) {
+      const content = node.raw;
+      panel.append(button(trusted ? '許可を取り消す' : '書いたとおりに公開することを許可…', () => trustRawHtml(content, !trusted)));
+    }
   }
   // The block saved as one of the site's parts (nocode-plugins.md §3.1), to be put on other pages too:
   // a block that may stand on its own (no "parents": not a row, a cell, an item…) where a Part may.
@@ -3303,7 +3358,11 @@ function renderProps() {
 
 // ------------------------------------------------------------ source pane
 
-const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+// Text put into HTML, in an element or an attribute's quotes (the preview's parts' names: admin-english.md
+// §3.1). A declaration, so that render() above may use it whenever it runs.
+function escapeHtml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
 
 // Marks the selected block in a layer behind the textarea, since a textarea
 // cannot show a selection while it has no focus.
@@ -3631,6 +3690,40 @@ async function postJson(url, body) {
   }
 }
 
+// Raw HTML of admins (rendering.md §7.23): the contents of this page's Html trusted to go out as written,
+// read where the server offers it; the panel is drawn again with them.
+async function loadRawTrusted() {
+  if (!serverMode || ping?.rawHtml !== true) return;
+  const res = await fetch(`../api/pages/${pageId}/raw-html`, { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+  rawTrusted = res?.ok === true && Array.isArray(res.trusted) ? res.trusted.filter((c) => typeof c === 'string') : null;
+  propsKey = null;
+  if (!state.editing) renderProps();
+}
+
+// An admin allows an Html's content to go out as written (asked first, saved first: the server trusts
+// only what is in the saved draft), or takes that back (the published page is written again at once).
+async function trustRawHtml(content, trust) {
+  if (trust && !window.confirm('この HTML を、書いたとおりに公開することを許可します。スクリプトや埋め込みは、サイトを見る人のブラウザで動きます。ページの文章を HTML として読むスクリプトなら、ほかの人が書いた文章も実行されることがあります。内容を変更すると、許可は解除されます。')) return;
+  if (trust) {
+    await saveNow();
+    if (saving.conflict || state.source !== saving.savedSource) {
+      status(saving.closed ?? '保存できていないため、許可できません', 'error');
+      return;
+    }
+  }
+  const res = await postJson(`../api/pages/${pageId}/raw-html`, { content, trust });
+  if (!res.ok) {
+    status(typeof res.message === 'string' ? res.message : (trust ? '許可できませんでした。もう一度押してください' : '許可を取り消せませんでした。もう一度押してください'), 'error');
+    return;
+  }
+  rawTrusted = Array.isArray(res.trusted) ? res.trusted.filter((c) => typeof c === 'string') : rawTrusted;
+  status(trust
+    ? (res.rewritten === true ? '許可しました。公開中のページを書き直しました' : '許可しました。公開すると、この HTML は書いたとおりに公開されます')
+    : (res.rewritten === true ? '許可を取り消し、公開中のページを書き直しました' : '許可を取り消しました'), 'ok');
+  propsKey = null;
+  if (!state.editing) renderProps();
+}
+
 // The page's title and date (a blog post's): shown in the toolbar and saved when changed (blog.md).
 function showMeta(meta) {
   $('page-name').hidden = true;
@@ -3708,7 +3801,8 @@ async function saveSiteMeta(said = null) {
     return;
   }
   $('page-path').removeAttribute('aria-invalid');
-  const res = await postJson(`../api/pages/${pageId}/meta`, { title, path, description: descriptionValue(), ...(seoBox?.body() ?? {}) });
+  const seo = seoBox?.body();
+  const res = await postJson(`../api/pages/${pageId}/meta`, { title, path, description: descriptionValue(), ...(seo?.changes ?? {}) });
   if (!res.ok) {
     const why = {
       'path-taken': `アドレス「${addressShown(path)}」は、ほかのページ（ゴミ箱のページを含む）が使っています`,
@@ -3719,7 +3813,7 @@ async function saveSiteMeta(said = null) {
     status(why ?? serverMessage(res, 'タイトルとアドレスを保存できませんでした'), 'error');
     return;
   }
-  seoBox?.saved(res.meta);
+  if (seo) seoBox?.saved(res.meta, seo);
   showPathName(path);
   sitePaths.path = path;
   showPathNote();
@@ -3764,8 +3858,16 @@ async function savePartMeta() {
 }
 
 // `said`: what the status line names as saved, when not the toolbar's fields (the right panel's). The
-// toolbar's fields call this as their listener, with an event: not words.
-async function saveMeta(said = null) {
+// toolbar's fields call this as their listener, with an event: not words. One save at a time, in the
+// order made (a field's change and the box's click come together): each is sent after the one before
+// it answered, so the server takes them in that order and each is made from what the last left
+// (oneAtATime; the night's e2e, e2e-checks.md §1.4 の 1).
+const metaInTurn = oneAtATime();
+function saveMeta(said = null) {
+  return metaInTurn(() => saveMetaNow(said));
+}
+
+async function saveMetaNow(said = null) {
   if (typeof said !== 'string') said = null;
   if (userPartOpen) {
     await savePartMeta();
@@ -3781,12 +3883,13 @@ async function saveMeta(said = null) {
     status('タイトルは 1 行・120 文字以内で、日付は必ず入力してください', 'error');
     return;
   }
-  const res = await postJson(`../api/pages/${pageId}/meta`, { title, date, description: descriptionValue(), ...(seoBox?.body() ?? {}) });
+  const seo = seoBox?.body();
+  const res = await postJson(`../api/pages/${pageId}/meta`, { title, date, description: descriptionValue(), ...(seo?.changes ?? {}) });
   if (!res.ok) {
     status(res.reason === 'invalid-description' ? '説明文は 300 文字以内にしてください' : SEO_REFUSALS[res.reason] ?? serverMessage(res, 'タイトルと日付を保存できませんでした'), 'error');
     return;
   }
-  seoBox?.saved(res.meta);
+  if (seo) seoBox?.saved(res.meta, seo);
   document.title = `${title} – エディタ`;
   const what = said ?? 'タイトル・日付・説明文';
   status(saving.publishedSource !== null ? `${what}を保存しました。公開中のページにも反映されています` : `${what}を保存しました`, 'ok');
@@ -3844,24 +3947,22 @@ function seoPanel(meta) {
   update();
   // What the server had when this tab read them, then after each save of the page's names: only what
   // was changed here since is sent (seoChanges; the review of #253, I3), so a save of the title in a
-  // tab opened before does not put back what another tab changed meanwhile.
-  let read = { seoTitle: typeof meta.seoTitle === 'string' ? meta.seoTitle : '', noindex: meta.noindex === true };
-  // What the fields had when the last save was sent (seoAfterSave compares the fields with it).
-  let sent = { ...read };
+  // tab opened before does not put back what another tab changed meanwhile. Save by save: each answer
+  // with what its own save sent (seoState; the night's e2e, e2e-checks.md §1.4 の 1).
+  const state = seoState(meta);
+  const fields = () => ({ seoTitle: input.value, noindex: box.checked });
   return {
     element,
     update,
-    body: () => {
-      sent = { seoTitle: input.value, noindex: box.checked };
-      return seoChanges(sent, read);
-    },
-    // After a save the server answered (its meta): what it keeps now is what this tab has read; a field
-    // shows it only where it still has what was sent, so what was typed meanwhile stays (#267).
-    saved: (answer) => {
-      const after = seoAfterSave(sent, answer, { seoTitle: input.value, noindex: box.checked });
-      read = after.read;
-      if (input.value !== after.show.seoTitle) input.value = after.show.seoTitle;
-      if (box.checked !== after.show.noindex) box.checked = after.show.noindex;
+    // What goes with one save (`changes`), and that save's mark, to give back with its answer.
+    body: () => state.body(fields()),
+    // After a save the server answered (its meta) with that save's mark: what it keeps now is what this
+    // tab has read; a field shows it only where it still has what was sent, so what was typed or ticked
+    // meanwhile stays (#267).
+    saved: (answer, mark) => {
+      const show = state.saved(answer, mark, fields());
+      if (input.value !== show.seoTitle) input.value = show.seoTitle;
+      if (box.checked !== show.noindex) box.checked = show.noindex;
       showHint();
     },
   };
@@ -5185,6 +5286,8 @@ if (readable(page.draft.source)) {
 }
 showSaveState(saving.savedSource === state.source ? 'saved' : 'pending');
 if (serverMode && hasParts && !isPart(pageId)) loadSiteParts();
+// Which of its Html go out as written, where raw HTML is offered (rendering.md §7.23).
+if (serverMode && !isPart(pageId)) loadRawTrusted();
 // The header and footer draw the site's parts they put too (nocode-plugins.md §3.4).
 else if (serverMode && siteMode && isPart(pageId)) {
   siteList().then((res) => {

@@ -280,6 +280,10 @@ check($status === 403 && json_decode($out, true) === ['wge' => 1, 'ok' => false,
 check($status === 200 && str_starts_with($headers['Content-Type'], 'text/html') && str_contains($out, 'editor.mjs'), 'a signed request opens the editor');
 [$status, $headers] = $call('GET', '/source/js/render.mjs');
 check($status === 200 && str_starts_with($headers['Content-Type'], 'text/javascript'), 'the source packages are served for the editor');
+// The admin screens' words (admin-english.md): the tables in a folder of the editor's, and the script run before a page is drawn.
+[$status, $headers, $out] = $call('GET', '/editor/words/en/nav.json');
+[$bootStatus, $bootHeaders] = $call('GET', '/editor/words-boot.js');
+check($status === 200 && str_starts_with($headers['Content-Type'], 'application/json') && (json_decode($out, true)['nav.item.home'] ?? null) === 'Home' && $bootStatus === 200 && str_starts_with($bootHeaders['Content-Type'], 'text/javascript'), 'the words\' tables and words-boot.js are served for the editor');
 foreach (['/server/Api.php', '/source/php/Renderer.php', '/editor/../server/Api.php', '/editor/editor.mjs?x=1', '/editor/%2e%2e/server/Api.php', '/site/index.html', '/'] as $path) {
     [$status] = $call('GET', $path);
     check($status === 404, "the front entry serves nothing else: {$path}");
@@ -292,6 +296,31 @@ $json = ['x-wge-request' => '1', 'content-type' => 'application/json'];
 check($status === 200 && is_file($site . '/index.html') && is_file($site . '/sample/coffee.svg'), 'publish writes the page, with the sample images beside it');
 $lines = array_map(static fn (string $l) => json_decode($l, true), file($audit, FILE_IGNORE_NEW_LINES) ?: []);
 check(count($lines) === 2 && $lines[1]['actor'] === '21000002' && $lines[1]['path'] === '/api/pages/top/publish' && $lines[1]['status'] === 200, 'each change is recorded with who made it');
+// No plugin's screen behind a front (plugin-admin-ui.md §4.1): nothing under its way, though the
+// files are in the editor's packages (made here: they are the editor's of A15's PR 3).
+$frontPackages = $site . '-packages';
+@mkdir("{$frontPackages}/editor/plugin-ui", 0775, true);
+file_put_contents("{$frontPackages}/editor/plugin-ui/api.mjs", "export const wge = {};\n");
+file_put_contents("{$frontPackages}/editor/index.html", "<!doctype html>\n<title>WebGenEngine</title>\n");
+$uiFront = new Front(new SvcAuth($key, 'front-app', $frontDb, static function () use (&$clock): int {
+    return $clock;
+}), new Api($frontDb, $site, SourceFormat::fromSchemaFile($packages . '/source/schema.json'), Renderer::fromFiles($packages . '/source')), $frontPackages, $site);
+// The way in other letters too (a server whose files' names take any case gives /editor/Plugin-UI/…
+// as the editor's files: here a folder of that name stands for it), as Standalone judges it.
+@mkdir("{$frontPackages}/editor/Plugin-UI", 0775, true);
+file_put_contents("{$frontPackages}/editor/Plugin-UI/api.mjs", "export const wge = {};\n");
+$frontStatus = [];
+foreach (['/editor/index.html', '/editor/plugin-ui/api.mjs', '/editor/plugin-ui/_wge/api.mjs', '/editor/plugin-ui/map/', '/api/plugin-ui', '/editor/Plugin-UI/api.mjs', '/editor//plugin-ui/api.mjs'] as $path) {
+    $frontStatus[] = $uiFront->handle('GET', $path, '', $signed('GET', $path, ''))[0];
+}
+check($frontStatus === [200, 404, 404, 404, 404, 404, 404], 'behind a front, nothing under the way of the plugins\' screens in any case of its letters, nor the list of them (the editor says it cannot open them): ' . json_encode($frontStatus));
+@unlink("{$frontPackages}/editor/Plugin-UI/api.mjs");
+@rmdir("{$frontPackages}/editor/Plugin-UI");
+@unlink("{$frontPackages}/editor/plugin-ui/api.mjs");
+unlink("{$frontPackages}/editor/index.html");
+@rmdir("{$frontPackages}/editor/plugin-ui");
+rmdir("{$frontPackages}/editor");
+rmdir($frontPackages);
 
 array_map('unlink', glob($site . '/*/*') ?: []);
 array_map('rmdir', glob($site . '/*', GLOB_ONLYDIR) ?: []);
@@ -1721,6 +1750,73 @@ try {
     $threw = true;
 }
 check($threw, 'no starter takes the id of a plugin of WGE\'s own');
+
+// Displays (display-templates.md §2.1, §2.3, §6; A14 PR 3): the list's shape in plugin.json, and the
+// right "displays" exactly when there are displays.
+$okDisplay = ['name' => 'stall-card', 'label' => '出展のカード', 'type' => 'stall', 'file' => 'stall-card.wge', 'fields' => ['name' => 'name', 'photo' => 'photo']];
+$displaysManifest = ['version' => 1, 'id' => 'stalls', 'name' => '出展の見せ方', 'permissions' => ['displays'], 'displays' => [$okDisplay]];
+$withDisplays = static fn (array $change): array => array_merge($displaysManifest, $change);
+$withDisplay = static fn (array $change): array => array_merge($displaysManifest, ['displays' => [array_merge($okDisplay, $change)]]);
+check(Plugins::check('stalls', $displaysManifest) === null, 'plugin.json: displays alone, with their right');
+check(Plugins::check('stalls', $withDisplays(['permissions' => ['displays', 'data-types'], 'types' => [$stallType]])) === null && Plugins::check('stalls', $withDisplay(['fields' => []])) === null, 'plugin.json: displays and types, with both rights; a display with no slot ([] or {})');
+check(Plugins::RIGHTS['displays'] === 'データ一覧の表示の形を追加します。表示の形はこのサイトの部品（見出し・文章・ボタン・画像など）を組み合わせたもので、スクリプトを含まず、ほかのサイトの画像や埋め込みも表示しません。表示の形が使う画像は、サイトの画像に追加されます。ほかのサイトへリンクすることがあります。ページのデータ一覧で選んだときだけ使われます', 'the right is said in WGE\'s words (display-templates.md §4)');
+$badDisplays = [
+    'displays as an object' => [$withDisplays(['displays' => ['a' => $okDisplay]]), 'displays'],
+    'no displays in the list' => [$withDisplays(['displays' => []]), 'displays'],
+    'too many displays' => [$withDisplays(['displays' => array_map(static fn (int $i): array => array_merge($okDisplay, ['name' => "card-{$i}"]), range(1, 21))]), 'displays'],
+    'a display as a string' => [$withDisplays(['displays' => ['stall-card']]), 'displays[0]'],
+    'a display with more' => [$withDisplay(['css' => 'a{}']), 'displays[0].css'],
+    'a display without its label' => [$withDisplays(['displays' => [array_diff_key($okDisplay, ['label' => 1])]]), 'displays[0].label'],
+    'a display without fields' => [$withDisplays(['displays' => [array_diff_key($okDisplay, ['fields' => 1])]]), 'displays[0].fields'],
+    'a display named in capitals' => [$withDisplay(['name' => 'Card']), 'displays[0].name'],
+    'two displays of one name' => [$withDisplays(['displays' => [$okDisplay, $okDisplay]]), 'displays[1].name'],
+    'a label of two lines' => [$withDisplay(['label' => "出展\nカード"]), 'displays[0].label'],
+    'a type not a name' => [$withDisplay(['type' => 'Stall']), 'displays[0].type'],
+    'a file not a .wge of the folder' => [$withDisplay(['file' => 'cards/stall.wge']), 'displays[0].file'],
+    'fields as a list' => [$withDisplay(['fields' => ['name']]), 'displays[0].fields'],
+    'a slot not a name' => [$withDisplay(['fields' => ['Name' => 'name']]), 'displays[0].fields'],
+    'a field not a name' => [$withDisplay(['fields' => ['name' => 5]]), 'displays[0].fields'],
+    'too many slots' => [$withDisplay(['fields' => array_combine(array_map(static fn (int $i): string => "s{$i}", range(1, 51)), array_fill(0, 51, 'name'))]), 'displays[0].fields'],
+    'displays without their right' => [$withDisplays(['permissions' => []]), 'permissions'],
+    'the right without displays' => [array_diff_key($withDisplays(['permissions' => ['displays', 'data-types'], 'types' => [$stallType]]), ['displays' => 1]), 'permissions'],
+];
+foreach ($badDisplays as $what => [$manifest, $key]) {
+    $problem = Plugins::check('stalls', $manifest);
+    check($problem !== null && $problem[0] === $key, "plugin.json: {$what} is refused at {$key}: " . json_encode($problem, JSON_UNESCAPED_UNICODE));
+}
+
+// Their files, read from the plugin's folder: each definition must read and keep a display's rules
+// (Displays::displayProblem: the parts allowed, no picture from another site, the slots exactly those
+// of "fields"), against the plugin's own type when it lists one of its own; the pictures it shows must
+// be in its media/. A display for a type that is not its own is checked when a list uses it.
+$dpType = ['id' => 'stall', 'label' => '出展', 'title' => 'name', 'fields' => [
+    ['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true],
+    ['name' => 'kind', 'label' => '区分', 'type' => 'choice', 'values' => ['食べ物', '物販']],
+    ['name' => 'photo', 'label' => '写真', 'type' => 'image'],
+    ['name' => 'about', 'label' => '紹介', 'type' => 'longtext'],
+    ['name' => 'url', 'label' => 'サイト', 'type' => 'url'],
+]];
+$dpFields = ['photo' => 'photo', 'kind' => 'kind', 'name' => 'name', 'about' => 'about', 'site' => 'url'];
+$dpDef = "<Stack surface=\"card\" gap=\"sm\">\n  <Image src=\"sample/photo.svg\" alt=\"\" ratio=\"4:3\" slot=\"photo\" />\n  <Text tone=\"muted\" slot=\"kind\">区分</Text>\n  <Heading level=\"3\" slot=\"name\">店の名前</Heading>\n  <Text slot=\"about\">紹介</Text>\n  <Image src=\"../media/{$prPngName}\" alt=\"出展者のしるし\" />\n  <Button href=\"https://example.com/\" variant=\"secondary\" slot=\"site\">お店のサイト</Button>\n</Stack>\n";
+$dpManifest = static fn (array $display = [], array $more = []): array => ['name' => '出展の見せ方', 'permissions' => ['data-types', 'displays'], 'types' => [$dpType], 'displays' => [array_merge(['name' => 'stall-card', 'label' => '出展のカード', 'type' => 'stall', 'file' => 'stall-card.wge', 'fields' => $dpFields], $display)]] + $more;
+$prPut('plugins', 'dshow', $dpManifest(), ['stall-card.wge' => $dpDef, "media/{$prPngName}" => $prPng]);
+$prPut('plugins', 'dhtml', $dpManifest(), ['stall-card.wge' => str_replace("  <Text slot=\"about\">紹介</Text>\n", "  <Text slot=\"about\">紹介</Text>\n  <Html><img src=\"https://cdn.example/x.png\" alt=\"\"></Html>\n", $dpDef), "media/{$prPngName}" => $prPng]);
+$prPut('plugins', 'dext', $dpManifest(), ['stall-card.wge' => str_replace("../media/{$prPngName}", 'https://cdn.example/logo.png', $dpDef)]);
+$prPut('plugins', 'dslot', $dpManifest(['fields' => array_diff_key($dpFields, ['about' => 1])]), ['stall-card.wge' => $dpDef, "media/{$prPngName}" => $prPng]);
+$prPut('plugins', 'dkind', $dpManifest(['fields' => ['photo' => 'name'] + $dpFields]), ['stall-card.wge' => $dpDef, "media/{$prPngName}" => $prPng]);
+$prPut('plugins', 'dnopic', $dpManifest(), ['stall-card.wge' => $dpDef]);
+$prPut('plugins', 'dother', ['name' => 'お店の見せ方', 'permissions' => ['displays'], 'displays' => [['name' => 'shop-card', 'label' => 'お店のカード', 'type' => 'shop', 'file' => 'shop.wge', 'fields' => ['photo' => 'nothing_yet']]]], ['shop.wge' => "<Image src=\"sample/photo.svg\" alt=\"\" slot=\"photo\" />\n"]);
+$dpList = array_column(Plugins::open($prDb, "{$prDir}/plugins", null, null, false, null, $format)->resolve()['list'], null, 'id');
+$dpProblem = static fn (string $id): string => ($dpList[$id]['problem']['key'] ?? '') . ' ' . ($dpList[$id]['problem']['message'] ?? '');
+check(($dpList['dshow']['state'] ?? null) === 'off' && ($dpList['dshow']['displays'] ?? null) === [['name' => 'stall-card', 'label' => '出展のカード', 'type' => 'stall']] && !isset($dpList['dshow']['parts']) && !isset($dpList['cards']['displays']), 'a plugin with a display reads, listed with it (and one without lists as before): ' . $dpProblem('dshow'));
+check(($dpList['dhtml']['state'] ?? null) === 'broken' && str_starts_with($dpProblem('dhtml'), 'displays[0].file stall-card.wge 6 行 3 列: 表示の形には「HTML」（Html）は置けません'), 'a definition with Html is refused, with the file, the line and the column: ' . $dpProblem('dhtml'));
+check(($dpList['dext']['state'] ?? null) === 'broken' && str_starts_with($dpProblem('dext'), 'displays[0].file stall-card.wge 6 行 3 列: 表示の形の画像は、プラグインの media/ の画像'), 'a picture from another site is refused: ' . $dpProblem('dext'));
+check(str_starts_with($dpProblem('dslot'), 'displays[0].fields stall-card.wge 5 行 3 列: 差し込み口「about」に当てる項目が fields にありません'), 'the slots are exactly those of fields: ' . $dpProblem('dslot'));
+check(str_starts_with($dpProblem('dkind'), 'displays[0].fields stall-card.wge 2 行 3 列: 差し込み口「photo」（Image）には、項目「name」（入力形式 text）を当てられません'), 'with its own type, the kinds of the fields are checked when it is read: ' . $dpProblem('dkind'));
+check(str_contains($dpProblem('dnopic'), "stall-card.wge が使う media/{$prPngName}: ありません"), 'a picture it shows must be in its media/: ' . $dpProblem('dnopic'));
+check(($dpList['dother']['state'] ?? null) === 'off' && ($dpList['dother']['displays'][0]['type'] ?? null) === 'shop', 'a display for a type not its own reads (its fields are checked when a list uses it)');
+$dpFront = array_column(Plugins::open($prDb, "{$prDir}/plugins", null)->resolve()['list'], null, 'id');
+check(($dpFront['dshow']['state'] ?? null) === 'broken' && ($dpFront['dshow']['problem'] ?? null) === ['key' => 'displays', 'message' => 'この置き方では、表示の形を持つプラグインは使えません'] && ($dpFront['dother']['problem']['key'] ?? null) === 'displays', 'without a source format (behind a front), one with displays does not read');
 $prRead = $prDb = null;
 removeTree($prDir);
 
@@ -4180,6 +4276,147 @@ check($status === 200 && ($reply['copied'] ?? null) === ['stall-list'] && !str_c
 $ppApi = $ppPlugins = $ppMedia = $ppDb = null;
 removeTree($ppDir);
 
+// ------------------------------------------------------- part 29b: plugins' displays (display-templates.md §2–§4, §7; A14 PR 3)
+// A list that names a plugin's display writes each thing with it: only while the plugin is on, the
+// display for that very type, its definition as checked; its things' words as words, a picture only an
+// uploaded one, its addresses relative to the page as a card's. One that cannot be used writes the list
+// as if it named none, and the list of pages says so (display-missing), until it can again.
+$dsClock = 1_765_600_000_000;
+$dsNow = static function () use (&$dsClock): int {
+    return $dsClock += 1000;
+};
+$dsDir = sys_get_temp_dir() . '/wge-test-ds-' . bin2hex(random_bytes(4));
+$dsSite = "{$dsDir}/site";
+$dsAdded = "{$dsDir}/plugins-added";
+mkdir($dsSite . '/media', 0775, true);
+$dsPng = "\x89PNG\r\n\x1A\n" . str_repeat("\5", 40);
+$dsPngName = substr(hash('sha256', $dsPng), 0, 16) . '.png';
+$dsPhoto = '../media/0123456789abcdef.jpg';
+$dsType = $dpType + ['card' => ['image' => 'photo', 'button' => 'url']];
+$dsShop = ['id' => 'shop', 'label' => 'お店', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true], ['name' => 'photo', 'label' => '写真', 'type' => 'image']]];
+$dsDef = "<Stack surface=\"card\" gap=\"sm\">\n  <Image src=\"sample/photo.svg\" alt=\"\" ratio=\"4:3\" slot=\"photo\" />\n  <Text tone=\"muted\" slot=\"kind\">区分</Text>\n  <Heading level=\"3\" slot=\"name\">店の名前</Heading>\n  <Text slot=\"about\">紹介</Text>\n  <Image src=\"../media/{$dsPngName}\" alt=\"出展者のしるし\" />\n  <Button href=\"https://example.com/\" variant=\"secondary\" slot=\"site\">お店のサイト</Button>\n</Stack>\n";
+// A plugin added from the screen: its displays ([name => [type, fields, source]]), its rights, the rest.
+$dsPut = static function (string $id, string $name, array $displays, array $permissions, array $more = []) use ($dsAdded, $dsPng, $dsPngName): void {
+    @mkdir("{$dsAdded}/{$id}/media", 0775, true);
+    $list = [];
+    foreach ($displays as $display => [$type, $fields, $source]) {
+        file_put_contents("{$dsAdded}/{$id}/{$display}.wge", $source);
+        $list[] = ['name' => $display, 'label' => "{$name}の形", 'type' => $type, 'file' => "{$display}.wge", 'fields' => (object) $fields];
+    }
+    file_put_contents("{$dsAdded}/{$id}/media/{$dsPngName}", $dsPng);
+    file_put_contents("{$dsAdded}/{$id}/plugin.json", json_encode(['version' => 1, 'id' => $id, 'name' => $name, 'permissions' => $permissions, 'displays' => $list] + $more, JSON_UNESCAPED_UNICODE));
+};
+$dsPut('stalls', '出展の見せ方', ['stall-card' => ['stall', $dpFields, $dsDef]], ['data-types', 'displays'], ['types' => [$dsType]]);
+$dsPut('stalls-two', '同じ名前の見せ方', ['stall-card' => ['stall', ['name' => 'name'], "<Heading level=\"3\" slot=\"name\">x</Heading>\n"]], ['displays']);
+// A display for the site's own type (types.json), and one that does not fit it (a heading for a picture).
+$dsPut('looks', 'お店の見せ方', ['shop-card' => ['shop', ['name' => 'name', 'photo' => 'photo'], "<Stack>\n  <Image src=\"sample/photo.svg\" alt=\"\" slot=\"photo\" />\n  <Heading level=\"2\" slot=\"name\">名前</Heading>\n</Stack>\n"],
+    'shop-unfit' => ['shop', ['name' => 'photo'], "<Heading level=\"2\" slot=\"name\">名前</Heading>\n"],
+    'shop-photo' => ['shop', ['photo' => 'photo'], "<Stack>\n  <Image src=\"sample/photo.svg\" alt=\"\" slot=\"photo\" />\n</Stack>\n"]], ['displays']);
+$dsDb = TestDb::open('sqlite::memory:');
+$dsPlugins = Plugins::open($dsDb, "{$dsDir}/plugins", ['version' => 1, 'types' => [$dsShop]], null, false, $dsAdded, $format);
+$dsMedia = new \WebGenEngine\Server\Media($dsDb, $dsSite, null, $dsNow, others: static fn (): array => Plugins::mediaInUse($dsPlugins->resolve()));
+$dsApi = new Api($dsDb, $dsSite, $format, $renderer, $dsNow, siteUrl: 'https://example.com/', site: new Site('合成', $schema), plugins: $dsPlugins, media: $dsMedia);
+$ds = static fn (string $path, array $body): array => $dsApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$dsFile = static fn (string $path): string => (string) @file_get_contents("{$dsSite}/{$path}");
+$dsProblems = static function () use (&$dsApi, $json): array {
+    [, $reply] = $dsApi->handle('GET', '/api/pages', '', $json);
+    return $reply['partProblems'] ?? [];
+};
+$dsPage = static function (string $id, string $path, string $source) use ($ds): int {
+    $ds("/api/pages/{$id}/load", ['initialSource' => $source, 'meta' => ['title' => $id, 'path' => $path]]);
+    return $ds("/api/pages/{$id}/publish", ['revision' => 0])[0];
+};
+// The list's box as written: from <div class="wge-collection"> to its own end (the line of its indent).
+$dsBox = static fn (string $html, int $n = 0): string => (preg_match_all('#^([ \t]*)<div class="wge-collection">(?:</div>|.*?\n\1</div>)$#ms', $html, $m) > $n ? $m[0][$n] : '');
+
+// A site that names no display: a list of the site's own type is written the same with the plugins of
+// displays on or off (each a writing of the whole site), and no table of the list's problems is made
+// (display-templates.md §7).
+check($dsPage('shops', 'shops.html', "<Collection type=\"shop\" />\n") === 200, 'a page listing the site\'s own type is published');
+[$status] = $ds('/api/plugins/looks/enable', ['permissions' => ['displays']]);
+$dsWith = $dsFile('shops.html');
+$ds('/api/plugins/looks/disable', []);
+$dsWithout = $dsFile('shops.html');
+check($status === 200 && $dsWith === $dsWithout && str_contains($dsWith, '準備中です') && $dsDb->query("SELECT 1 FROM sqlite_master WHERE name = 'part_problems'")->fetchColumn() === false,
+    'a page that names no display is written the same with a plugin of displays on or off, and no table is made');
+check($ds('/api/plugins/looks/enable', ['permissions' => ['displays']])[0] === 200, 'it is on again');
+
+// Off: the list naming its display is written as naming none, and the list of pages says why.
+check($dsPage('stalls', 'stalls.html', "<Collection type=\"stall\" display=\"stall-card\" />\n") === 200, 'a page naming a display of a plugin that is off is published');
+check(in_array(['id' => 'stalls', 'title' => 'stalls', 'code' => 'display-missing', 'display' => 'stall-card'], $dsProblems(), true) && !str_contains($dsFile('stalls.html'), 'wge-cards-display'), 'it is written without it, and the list of pages says so: ' . json_encode($dsProblems(), JSON_UNESCAPED_UNICODE));
+
+// On: its picture put in the site's media/, its things written with it; the notice gone.
+[$status, $reply] = $ds('/api/plugins/stalls/enable', ['permissions' => ['data-types', 'displays']]);
+check($status === 200 && file_get_contents("{$dsSite}/media/{$dsPngName}") === $dsPng, 'turned on, the picture its display shows is put in the site\'s media/: ' . json_encode($reply['reason'] ?? null));
+$ds('/api/pages/data-stall-curry/load', ['initialSource' => $entry(['name' => '合成のカレー', 'kind' => '食べ物', 'photo' => $dsPhoto, 'about' => "<script>alert(1)</script> & \"x\"\n二行目", 'url' => '/stalls/curry']), 'create' => true]);
+$ds('/api/pages/data-stall-curry/publish', ['revision' => 0]);
+$ds('/api/pages/data-stall-tea/load', ['initialSource' => $entry(['name' => '合成のお茶', 'kind' => '物販', 'url' => 'https://tea.example/menu']), 'create' => true]);
+$ds('/api/pages/data-stall-tea/publish', ['revision' => 0]);
+check($dsPage('both', 'both.html', "<Collection type=\"stall\" display=\"stall-card\" />\n<Collection type=\"stall\" />\n") === 200, 'a page naming it is published, with a list of cards beside');
+$dsHtml = $dsFile('both.html');
+$dsShown = $dsBox($dsHtml);
+check(str_contains($dsShown, "<ul class=\"wge-cards wge-cards-display\">\n") && str_contains($dsShown, '<li class="wge-collection-item" id="curry">') && str_contains($dsShown, '<li class="wge-collection-item" id="tea">')
+    && str_contains($dsShown, '<h2 class="wge-heading">合成のカレー</h2>') && str_contains($dsShown, '<p class="wge-text wge-tone-muted">食べ物</p>'), 'each thing is written with the display, its heading at the titles\' level, in the cards\' grid, marked and anchored as a card: ' . $dsShown);
+check(str_contains($dsShown, '<p class="wge-text">&lt;script&gt;alert(1)&lt;/script&gt; &amp; "x"<br>二行目</p>') && !str_contains($dsHtml, '<script>alert'), 'a thing\'s words are words (its markup written as text), its line breaks <br>');
+check(str_contains($dsShown, '<img class="wge-image wge-ratio-4-3" src="media/0123456789abcdef.jpg" alt=""') && str_contains($dsShown, "src=\"media/{$dsPngName}\" alt=\"出展者のしるし\"") && preg_match_all('/ src="([^"]*)"/', $dsShown, $dsSrcs) === 3
+    && array_filter($dsSrcs[1], static fn (string $s): bool => !str_starts_with($s, 'media/')) === [], 'its pictures are the uploaded ones, relative to the page (the thing\'s and the display\'s own); none from elsewhere: ' . json_encode($dsSrcs[1]));
+check(str_contains($dsShown, '<a class="wge-button wge-variant-secondary" href="stalls/curry">合成のカレー お店のサイト</a>') && str_contains($dsShown, 'href="https://tea.example/menu">合成のお茶 お店のサイト</a>'), 'a button goes where the thing\'s address says (a path of the site made relative), named by the thing\'s title and its own words');
+check(substr_count($dsShown, '<p class="wge-text">') === 1 && !str_contains($dsShown, '紹介') && !str_contains($dsShown, 'sample/'), 'a thing\'s empty field takes its slot out; the stand-in picture and the stand-in words are not written');
+// The same addresses as the cards of the same things, at each depth (Site::relative after filling).
+preg_match('#<img class="wge-card-image" src="([^"]*)"#', $dsBox($dsHtml, 1), $dsCardImg);
+check(($dsCardImg[1] ?? null) === 'media/0123456789abcdef.jpg' && str_contains($dsBox($dsHtml, 1), 'wge-button-width-full" href="stalls/curry"'), 'the cards beside have the same addresses: ' . json_encode([$dsCardImg, substr($dsBox($dsHtml, 1), 0, 300)], JSON_UNESCAPED_UNICODE));
+check(str_contains($dsFile('stalls.html'), 'wge-cards-display'), 'the page published while it was off is written with it when it is turned on');
+foreach (['about/stalls.html' => '../', 'a/b/stalls.html' => '../../'] as $dsPath => $dsUp) {
+    $dsPage('stalls-' . substr_count($dsPath, '/'), $dsPath, "<Collection type=\"stall\" display=\"stall-card\" />\n<Collection type=\"stall\" />\n");
+    $dsAt = $dsFile($dsPath);
+    preg_match('#<img class="wge-card-image" src="([^"]*)"#', $dsBox($dsAt, 1), $dsCardImg);
+    check(str_contains($dsBox($dsAt), "src=\"{$dsUp}media/0123456789abcdef.jpg\"") && str_contains($dsBox($dsAt), "src=\"{$dsUp}media/{$dsPngName}\"") && str_contains($dsBox($dsAt), "href=\"{$dsUp}stalls/curry\"")
+        && ($dsCardImg[1] ?? null) === "{$dsUp}media/0123456789abcdef.jpg", "at {$dsPath}, its addresses are relative to the page as the cards' are");
+}
+check(!in_array('stall-card', array_column($dsProblems(), 'display'), true), 'and the list of pages no longer says it is missing: ' . json_encode($dsProblems(), JSON_UNESCAPED_UNICODE));
+// Grouped: the groups as ever, each thing's heading one level below the group's.
+$dsPage('stalls-grouped', 'grouped.html', "<Collection type=\"stall\" group=\"kind\" level=\"3\" switch=\"filter\" display=\"stall-card\" />\n");
+$dsGrouped = $dsBox($dsFile('grouped.html'));
+check(str_contains($dsGrouped, '<nav class="wge-collection-jump wge-collection-filter"') && str_contains($dsGrouped, '<h3 class="wge-collection-group-title" id="stall--1">食べ物</h3>') && str_contains($dsGrouped, '<h4 class="wge-heading">合成のカレー</h4>'), 'grouped and switched as ever, a thing\'s heading below its group\'s: ' . $dsGrouped);
+// The picture is in use while the plugin is on, said as its display's.
+[, $dsFiles] = $dsApi->handle('GET', '/api/media', '', $json);
+check(in_array(['id' => 'plugin:stalls', 'title' => 'プラグイン「出展の見せ方」の表示の形', 'kind' => 'plugin', 'how' => ['published']], array_column($dsFiles['files'] ?? [], null, 'file')[$dsPngName]['usedBy'] ?? [], true), 'its picture is in use, by the plugin\'s display');
+
+// Another plugin's display of that name clashes; one that does not fit the type, or one for another
+// type, writes the list as naming none, said so.
+[$status, $reply] = $ds('/api/plugins/stalls-two/enable', ['permissions' => ['displays']]);
+check($status === 409 && ($reply['reason'] ?? null) === 'clash' && ($reply['problem']['key'] ?? null) === 'displays' && str_contains($reply['problem']['message'], '出展の見せ方'), 'another plugin\'s display of that name is refused (clash): ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+$ds('/api/pages/data-shop-corner/load', ['initialSource' => $entry(['name' => '角のお店', 'photo' => $dsPhoto]), 'create' => true]);
+$ds('/api/pages/data-shop-corner/publish', ['revision' => 0]);
+$dsPage('shops-unfit', 'unfit.html', "<Collection type=\"shop\" display=\"shop-unfit\" />\n<Collection type=\"shop\" display=\"stall-card\" />\n<Collection type=\"shop\" />\n<Collection type=\"shop\" display=\"shop-card\" />\n");
+$dsUnfit = $dsFile('unfit.html');
+check($dsBox($dsUnfit, 0) === $dsBox($dsUnfit, 2) && $dsBox($dsUnfit, 1) === $dsBox($dsUnfit, 2) && str_contains($dsBox($dsUnfit, 2), '<li class="wge-card" id="corner">')
+    && str_contains($dsBox($dsUnfit, 3), '<li class="wge-collection-item" id="corner">') && str_contains($dsBox($dsUnfit, 3), '<h2 class="wge-heading">角のお店</h2>'), 'a display that does not fit the type, or is for another type, writes the list as one naming none, to the byte; one that fits the site\'s own type is used: ' . $dsUnfit);
+$dsUnfitSaid = array_values(array_filter($dsProblems(), static fn (array $p): bool => $p['id'] === 'shops-unfit'));
+check(array_column($dsUnfitSaid, 'display') === ['shop-unfit', 'stall-card'], 'each said once on the list of pages: ' . json_encode($dsUnfitSaid, JSON_UNESCAPED_UNICODE));
+// A display for another type is not used even where the fields it takes are there of the same kinds
+// (stall has a name and a photo as shop has): its type is the list's, or none.
+$dsPage('stalls-shopcard', 'shopcard.html', "<Collection type=\"stall\" display=\"shop-card\" />\n<Collection type=\"stall\" />\n");
+check($dsBox($dsFile('shopcard.html'), 0) === $dsBox($dsFile('shopcard.html'), 1) && in_array(['id' => 'stalls-shopcard', 'title' => 'stalls-shopcard', 'code' => 'display-missing', 'display' => 'shop-card'], $dsProblems(), true), 'a display for another type whose fields the list\'s type has too is not used, and said so');
+// A thing all of whose slots are empty keeps its item and its anchor (the groups' counts and the links to it as the cards').
+$ds('/api/pages/data-shop-back/load', ['initialSource' => $entry(['name' => '裏のお店']), 'create' => true]);
+$ds('/api/pages/data-shop-back/publish', ['revision' => 0]);
+$dsPage('shops-photo', 'photos.html', "<Collection type=\"shop\" display=\"shop-photo\" />\n");
+check(preg_match('#<li class="wge-collection-item" id="back">\n\s*</li>#', $dsFile('photos.html')) === 1 && str_contains($dsFile('photos.html'), '<li class="wge-collection-item" id="corner">'), 'a thing whose slots are all empty keeps its item and anchor, empty: ' . $dsBox($dsFile('photos.html')));
+// Its definition changed after it was read (not as checked), within a display's rules even: as one not there.
+file_put_contents("{$dsAdded}/stalls/stall-card.wge", str_replace('お店のサイト', '書き換えた文', $dsDef));
+$dsPage('stalls', 'stalls.html', "<Collection type=\"stall\" display=\"stall-card\" />\n");
+check(!str_contains($dsFile('stalls.html'), 'wge-cards-display') && !str_contains($dsFile('stalls.html'), '書き換えた文') && in_array('stall-card', array_column($dsProblems(), 'display'), true), 'a definition not as it was checked is not used, and said so');
+file_put_contents("{$dsAdded}/stalls/stall-card.wge", $dsDef);
+
+// Off: the pages are written again without it (its type gone with it: the list is empty), said so; on again, as before.
+$ds('/api/plugins/stalls/disable', []);
+check(!str_contains($dsFile('about/stalls.html'), 'wge-cards-display') && in_array(['id' => 'stalls-1', 'title' => 'stalls-1', 'code' => 'display-missing', 'display' => 'stall-card'], $dsProblems(), true), 'turned off, the pages naming it are written without it, and said so');
+$ds('/api/plugins/stalls/enable', ['permissions' => ['data-types', 'displays']]);
+check(str_contains($dsFile('about/stalls.html'), 'wge-cards-display') && !in_array('stalls-1', array_column(array_filter($dsProblems(), static fn (array $p): bool => ($p['display'] ?? null) === 'stall-card'), 'id'), true), 'on again, they are written with it, and nothing is said');
+$dsApi = $dsPlugins = $dsMedia = $dsDb = null;
+removeTree($dsDir);
+
 // Which one keeps a name (the review of 2026-12-11, high): the one on first, never the one whose id
 // comes first. The operator's plugins come before WGE's own and those added from the screen, which
 // come in the order they were approved; turning one on that would take a name from one that is on is
@@ -5290,8 +5527,144 @@ check(!str_contains(implode('', $psRead), 'url(') && $psDb->query("SELECT COUNT(
 $psDb->exec('DELETE FROM plugin_styles');
 $psDb->prepare('INSERT INTO plugin_styles (hash, result, at) VALUES (?, ?, ?)')->execute([hash('sha256', "2\n" . $psDense), $psEvil, time()]);
 check(!str_contains($psStyles(), 'url('), 'an answer kept under the version alone (its checker\'s source not in the key) is not used');
+// The running code's WGE version is in the key too: during an update, a process still running the older
+// code (opcache) has the older version, so what it said is apart from the new code's, though the file
+// on disk (the fingerprint) is the new one already. An answer of another version, all else the same, is
+// not used.
+$psDb->exec('DELETE FROM plugin_styles');
+$psDb->prepare('INSERT INTO plugin_styles (hash, result, at) VALUES (?, ?, ?)')->execute([Plugins::styleKey($psDense, 'another-version'), $psEvil, time()]);
+check(!str_contains($psStyles(), 'url(') && Plugins::styleKey($psDense, 'another-version') !== Plugins::styleKey($psDense), 'an answer kept by another WGE version is not used');
 $psDb = null;
 removeTree($psDir);
+
+// ------------------------------------------------------- part 36: a plugin's screen in the admin (plugin-admin-ui.md §2.4, §2.5; A15, PR 2)
+
+// adminUi and its rights: admin-ui; admin-ui-drafts for drafts; admin-ui-publish or admin-ui-edit for
+// who; exactly those (plugins.md §2.1), each mistake refused where it is.
+$auType = ['id' => 'stall', 'label' => '出展', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]];
+$au = static fn (array $adminUi, array $rights, bool $types = true): array => ['version' => 1, 'id' => 'g', 'name' => '出展の地図', 'permissions' => $rights, 'adminUi' => $adminUi] + ($types ? ['types' => [$auType]] : []);
+$auUi = ['label' => '出展の地図', 'scripts' => ['admin.mjs']];
+check(Plugins::check('g', $au($auUi, ['data-types', 'admin-ui'])) === null, 'a screen: adminUi with admin-ui');
+check(Plugins::check('g', $au($auUi, ['admin-ui'], false)) === null, 'a screen alone, without types (it reads the site\'s name only)');
+check(Plugins::check('g', $au($auUi + ['who' => 'admin', 'styles' => ['admin.css', 'b_2.css'], 'drafts' => false] + ['scripts' => ['admin.mjs', 'b.js']], ['data-types', 'admin-ui'])) === null, 'who admin, styles, .mjs and .js, drafts false: no more rights');
+check(Plugins::check('g', $au($auUi + ['drafts' => true], ['data-types', 'admin-ui', 'admin-ui-drafts'])) === null
+    && Plugins::check('g', $au($auUi + ['who' => 'publish'], ['data-types', 'admin-ui', 'admin-ui-publish'])) === null
+    && Plugins::check('g', $au($auUi + ['who' => 'edit', 'drafts' => true], ['admin-ui-edit', 'data-types', 'admin-ui', 'admin-ui-drafts'])) === null, 'drafts, who publish, who edit: each with its right');
+$auRefused = [
+    'adminUi without admin-ui' => [$au($auUi, ['data-types']), 'permissions'],
+    'admin-ui without adminUi' => [['version' => 1, 'id' => 'g', 'name' => 'g', 'permissions' => ['data-types', 'admin-ui'], 'types' => [$auType]], 'permissions'],
+    'drafts without admin-ui-drafts' => [$au($auUi + ['drafts' => true], ['data-types', 'admin-ui']), 'permissions'],
+    'admin-ui-drafts without drafts' => [$au($auUi, ['data-types', 'admin-ui', 'admin-ui-drafts']), 'permissions'],
+    'who publish without admin-ui-publish' => [$au($auUi + ['who' => 'publish'], ['data-types', 'admin-ui']), 'permissions'],
+    'who publish with admin-ui-edit too' => [$au($auUi + ['who' => 'publish'], ['data-types', 'admin-ui', 'admin-ui-publish', 'admin-ui-edit']), 'permissions'],
+    'who edit with admin-ui-publish' => [$au($auUi + ['who' => 'edit'], ['data-types', 'admin-ui', 'admin-ui-publish']), 'permissions'],
+    'who edit with both' => [$au($auUi + ['who' => 'edit'], ['data-types', 'admin-ui', 'admin-ui-publish', 'admin-ui-edit']), 'permissions'],
+    'who admin with admin-ui-publish' => [$au($auUi + ['who' => 'admin'], ['data-types', 'admin-ui', 'admin-ui-publish']), 'permissions'],
+    'who left out with admin-ui-edit' => [$au($auUi, ['data-types', 'admin-ui', 'admin-ui-edit']), 'permissions'],
+    'drafts without types' => [$au($auUi + ['drafts' => true], ['admin-ui', 'admin-ui-drafts'], false), 'adminUi.drafts'],
+    'drafts not true or false' => [$au($auUi + ['drafts' => 'yes'], ['data-types', 'admin-ui']), 'adminUi.drafts'],
+    'a who WGE does not know' => [$au($auUi + ['who' => 'everyone'], ['data-types', 'admin-ui']), 'adminUi.who'],
+    'adminUi as a list (two screens)' => [$au([$auUi, $auUi], ['data-types', 'admin-ui']), 'adminUi'],
+    'a key WGE does not know' => [$au($auUi + ['pages' => ['top']], ['data-types', 'admin-ui']), 'adminUi.pages'],
+    'no label' => [$au(['scripts' => ['admin.mjs']], ['data-types', 'admin-ui']), 'adminUi.label'],
+    'a label of 21 letters' => [$au(['label' => str_repeat('あ', 21)] + $auUi, ['data-types', 'admin-ui']), 'adminUi.label'],
+    'a label of two lines' => [$au(['label' => "出展\n地図"] + $auUi, ['data-types', 'admin-ui']), 'adminUi.label'],
+    'a label with a direction mark' => [$au(['label' => "地図\u{202E}"] + $auUi, ['data-types', 'admin-ui']), 'adminUi.label'],
+    'a label of a WGE screen' => [$au(['label' => 'セキュリティ'] + $auUi, ['data-types', 'admin-ui']), 'adminUi.label'],
+    'a label of the list\'s screen' => [$au(['label' => '記事・ページ一覧'] + $auUi, ['data-types', 'admin-ui']), 'adminUi.label'],
+    'no scripts' => [$au(['label' => '地図'], ['data-types', 'admin-ui']), 'adminUi.scripts'],
+    'no script listed' => [$au(['label' => '地図', 'scripts' => []], ['data-types', 'admin-ui']), 'adminUi.scripts'],
+    'six scripts' => [$au(['label' => '地図', 'scripts' => ['a.mjs', 'b.mjs', 'c.mjs', 'd.mjs', 'e.mjs', 'f.mjs']], ['data-types', 'admin-ui']), 'adminUi.scripts'],
+    'a script in a folder' => [$au(['label' => '地図', 'scripts' => ['ui/admin.mjs']], ['data-types', 'admin-ui']), 'adminUi.scripts[0]'],
+    'a script that is not a module' => [$au(['label' => '地図', 'scripts' => ['admin.ts']], ['data-types', 'admin-ui']), 'adminUi.scripts[0]'],
+    'a hidden script' => [$au(['label' => '地図', 'scripts' => ['.admin.mjs']], ['data-types', 'admin-ui']), 'adminUi.scripts[0]'],
+    'a script twice' => [$au(['label' => '地図', 'scripts' => ['a.mjs', 'a.mjs']], ['data-types', 'admin-ui']), 'adminUi.scripts[1]'],
+    'four styles' => [$au($auUi + ['styles' => ['a.css', 'b.css', 'c.css', 'd.css']], ['data-types', 'admin-ui']), 'adminUi.styles'],
+    'a style that is not .css' => [$au($auUi + ['styles' => ['a.scss']], ['data-types', 'admin-ui']), 'adminUi.styles[0]'],
+    'a style twice' => [$au($auUi + ['styles' => ['a.css', 'a.css']], ['data-types', 'admin-ui']), 'adminUi.styles[1]'],
+];
+$auWrong = [];
+foreach ($auRefused as $what => [$manifest, $where]) {
+    $got = Plugins::check('g', $manifest);
+    if (($got[0] ?? null) !== $where) {
+        $auWrong[] = "{$what}: " . json_encode($got, JSON_UNESCAPED_UNICODE);
+    }
+}
+check($auWrong === [], 'each mistake in adminUi or its rights refused where it is: ' . implode('; ', $auWrong));
+// The names of WGE's own screens a label may not take: those of the editor's menu in both languages
+// (words/ja|en/nav.json: its items, but the one with a count in it, and the list's names).
+$auReserved = [];
+foreach (['ja', 'en'] as $auLang) {
+    foreach (json_decode((string) file_get_contents(dirname(__DIR__) . "/editor/words/{$auLang}/nav.json"), true, 512, JSON_THROW_ON_ERROR) as $auKey => $auWord) {
+        if (preg_match('/^nav\.(?:item|list)\./', $auKey) === 1 && !str_contains($auWord, '{')) {
+            $auReserved[] = $auWord;
+        }
+    }
+}
+$auReserved = array_values(array_unique($auReserved));
+sort($auReserved);
+$auKept = Plugins::SCREEN_NAMES;
+sort($auKept);
+check(count($auReserved) >= 30 && $auKept === $auReserved, 'the names a label may not take are the editor menu\'s, in Japanese and English (words/*/nav.json): ' . json_encode([$auReserved, $auKept], JSON_UNESCAPED_UNICODE));
+// Nor those written another way that reads the same (§9.2): padded, spaced inside, in another case,
+// in the other width (half-width kana, full-width letters and signs), with a blank (U+2800).
+$auPadded = [];
+$auSpelled = ["セキュリティ ", "\u{3000}サイト設定", 'Security', 'security', ' PLUGINS ', 'ｾｷｭﾘﾃｨ', 'ｻｲﾄ設定', 'ﾎｰﾑ', 'ﾃﾞｰﾀの種類', 'Ｓｅｃｕｒｉｔｙ', 'Ｈｏｍｅ',
+    'セ キュリティ', "セ\u{00A0}キュリティ", 'サイト 設定', 'Site  settings', 'Sitesettings', 'Posts＆pages', 'Posts&pages', "Security\u{2800}", "\u{2800}ホーム"];
+foreach ($auSpelled as $auLabel) {
+    $auPadded[$auLabel] = Plugins::check('g', $au(['label' => $auLabel] + $auUi, ['data-types', 'admin-ui']))[0] ?? null;
+}
+$auTaken = [];
+foreach (['Security notes', 'サイト設定メモ', 'ホームの地図', 'Posts and maps'] as $auLabel) {
+    $auTaken[$auLabel] = Plugins::check('g', $au(['label' => $auLabel] + $auUi, ['data-types', 'admin-ui']));
+}
+check(array_values($auPadded) === array_fill(0, count($auSpelled), 'adminUi.label') && array_values($auTaken) === [null, null, null, null], 'a WGE screen\'s name written another way that reads the same: refused; another name: taken: ' . json_encode([array_filter($auPadded, static fn ($p) => $p === null), array_filter($auTaken)], JSON_UNESCAPED_UNICODE));
+// The rights in WGE's words, said before it is approved (§2.4).
+check(str_contains(Plugins::RIGHTS['admin-ui'] ?? '', 'サイトの外へ送れます') && str_contains(Plugins::RIGHTS['admin-ui'] ?? '', 'フォームのルールがコピーした訪問者の内容')
+    && str_contains(Plugins::RIGHTS['admin-ui-drafts'] ?? '', '下書き') && str_contains(Plugins::RIGHTS['admin-ui-publish'] ?? '', '編集者も開けます') && str_contains(Plugins::RIGHTS['admin-ui-edit'] ?? '', '書き手も開けます'), 'the four rights in WGE\'s words');
+// Never added from the screen (§4.1): the reader refuses it, as scripts.
+[$auNone, $auWhy] = Plugins::decode('g', (string) json_encode($au($auUi, ['data-types', 'admin-ui'])), true);
+check($auNone === null && ($auWhy[0] ?? null) === 'adminUi', 'a plugin added from the screen with a screen: refused by the reader: ' . json_encode($auWhy, JSON_UNESCAPED_UNICODE));
+
+// Read from the folder: its files there (each within its size), its screen listed only while it is on;
+// a version that opens it to more people, or to fewer, waits to be approved again.
+$auDir = sys_get_temp_dir() . '/wge-test-admin-ui-' . bin2hex(random_bytes(4));
+$auPut = static function (string $id, array $manifest, array $files) use ($auDir): void {
+    @mkdir("{$auDir}/{$id}", 0775, true);
+    file_put_contents("{$auDir}/{$id}/plugin.json", json_encode(['id' => $id] + $manifest, JSON_UNESCAPED_UNICODE));
+    foreach ($files as $name => $bytes) {
+        file_put_contents("{$auDir}/{$id}/{$name}", $bytes);
+    }
+};
+$auMap = static fn (array $ui, array $rights): array => ['version' => 1, 'name' => '出展の地図', 'pluginVersion' => '1.2.0', 'permissions' => $rights, 'types' => [$auType], 'adminUi' => ['label' => '出展の地図', 'scripts' => ['admin.mjs'], 'styles' => ['admin.css']] + $ui];
+$auPut('map', $auMap([], ['data-types', 'admin-ui']), ['admin.mjs' => "export {};\n", 'admin.css' => "body { margin: 0; }\n"]);
+$auPut('nofile', $auMap([], ['data-types', 'admin-ui']), ['admin.mjs' => "export {};\n"]);
+$auPut('large', $auMap([], ['data-types', 'admin-ui']), ['admin.mjs' => str_repeat('/', 262_145), 'admin.css' => '']);
+$auDb = TestDb::open('sqlite::memory:');
+$auPlugins = static fn (): Plugins => Plugins::open($auDb, $auDir, null);
+$auRows = static fn (): array => array_column($auPlugins()->resolve()['list'], null, 'id');
+$rows = $auRows();
+check(($rows['map']['state'] ?? null) === 'off' && ($rows['nofile']['state'] ?? null) === 'broken' && ($rows['nofile']['problem']['key'] ?? null) === 'adminUi.styles[0]'
+    && ($rows['large']['state'] ?? null) === 'broken' && ($rows['large']['problem']['key'] ?? null) === 'adminUi.scripts[0]', 'its files must be there, each within its size: ' . json_encode([$rows['nofile']['problem'] ?? null, $rows['large']['problem'] ?? null], JSON_UNESCAPED_UNICODE));
+check($auPlugins()->resolve()['screens'] === [], 'off: no screen');
+check($auPlugins()->enable('map', ['data-types', 'admin-ui'], 1000) === null, 'turned on with its rights');
+$auScreens = $auPlugins()->resolve()['screens'];
+$auText = (string) file_get_contents("{$auDir}/map/plugin.json");
+check(count($auScreens) === 1 && array_diff_key($auScreens[0], ['types' => 1]) === ['id' => 'map', 'name' => '出展の地図', 'pluginVersion' => '1.2.0', 'label' => '出展の地図', 'who' => 'admin', 'drafts' => false, 'scripts' => ['admin.mjs'], 'styles' => ['admin.css'], 'dir' => "{$auDir}/map", 'version' => hash('sha256', $auText)]
+    && ($auScreens[0]['types'][0]['id'] ?? null) === 'stall' && ($auScreens[0]['types'][0]['fields'][0]['name'] ?? null) === 'name', 'on: its screen, with its own types as declared and the hash of its plugin.json: ' . json_encode($auScreens, JSON_UNESCAPED_UNICODE));
+// Opened to editors by a new version: other rights, so approved again; not listed meanwhile.
+$auPut('map', $auMap(['who' => 'publish'], ['data-types', 'admin-ui', 'admin-ui-publish']), []);
+check(($auRows()['map']['state'] ?? null) === 'changed' && $auPlugins()->resolve()['screens'] === [], 'opened to more people: changed, no screen until approved again');
+$auPlugins()->enable('map', ['data-types', 'admin-ui', 'admin-ui-publish'], 2000);
+$auScreens = $auPlugins()->resolve()['screens'];
+check(($auScreens[0]['who'] ?? null) === 'publish', 'approved again: its screen, for editors too');
+// To admins only again (fewer people): changed too (§2.4).
+$auPut('map', $auMap(['drafts' => true], ['data-types', 'admin-ui', 'admin-ui-drafts']), []);
+check(($auRows()['map']['state'] ?? null) === 'changed' && $auPlugins()->resolve()['screens'] === [], 'to admins only, writing drafts: changed as well');
+$auPlugins()->enable('map', ['data-types', 'admin-ui', 'admin-ui-drafts'], 3000);
+check(($auPlugins()->resolve()['screens'][0]['drafts'] ?? null) === true, 'approved: it writes drafts');
+$auDb = null;
+removeTree($auDir);
 
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";

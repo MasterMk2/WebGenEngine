@@ -20,6 +20,7 @@ require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/Accounts.php';
 require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
+require __DIR__ . '/PluginUi.php';
 require __DIR__ . '/Forms.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
@@ -631,6 +632,14 @@ $removed = $accounts->removeSecondFactor('keeper', 'keeper-password-1', $keeperC
 $sf = $item($security()->report(), 'second-factor');
 check(($removed['ok'] ?? null) === true && Passkeys::holders($db) === [] && $sf['without'] === ['keeper'] && $sf['level'] === 'notice', 'the second step taken off takes the passkey with it, and they are counted again: ' . json_encode($sf));
 $accounts->setDisabled('keeper', true);
+// Another provider's account (external-login.md §6.1): it has no WGE password and cannot set up
+// WGE's second step (the provider enforces mfa when secondFactor is required), so it is never
+// listed among users without the second step.
+$ext = $accounts->openExternal('https://idp.example.com', ['sub' => 'user-42', 'role' => 'editor', 'name' => '外部 太郎']);
+$sfExtReq = $item($security()->report(), 'second-factor');
+$sfExtOpt = $item($security(['secondFactorRequired' => false])->report(), 'second-factor');
+check(($ext['ok'] ?? null) === true && $sfExtReq === ['id' => 'second-factor', 'level' => 'ok', 'required' => true, 'without' => [], 'withoutCount' => 0], 'an external account is not counted as missing WGE\'s second step when required: ' . json_encode($sfExtReq));
+check($sfExtOpt === ['id' => 'second-factor', 'level' => 'notice', 'required' => false, 'without' => [], 'withoutCount' => 0], 'nor when optional: ' . json_encode($sfExtOpt));
 // PHP
 $day = static fn (string $d): int => (int) strtotime($d . 'T09:00:00Z') * 1000;
 foreach ([
@@ -818,12 +827,12 @@ $samples = [
     ['GET', '/'], ['GET', '/editor/'], ['GET', '/source/theme.json'], ['GET', '/source/schema.json'], ['GET', '/media/0123456789abcdef.png'],
     ['GET', '/api/ping'], ['POST', '/api/login'], ['GET', '/api/setup'], ['POST', '/api/setup/check'],
     ['POST', '/api/account/password'], ['GET', '/api/pages'], ['GET', '/api/deleted-pages'], ['POST', '/api/media'], ['POST', '/api/pages/nopage/load'],
-    ['POST', '/api/pages/nopage/meta'], ['GET', '/api/pages/nopage/versions'], ['POST', '/api/pages/nopage/presence'], ['GET', '/api/presence'], ['GET', '/api/pages/part-nopart/impact'], ['POST', '/api/pages/nopage/publish'], ['GET', '/api/plugins'], ['POST', '/api/plugins/nothing/enable'],
+    ['POST', '/api/pages/nopage/meta'], ['GET', '/api/pages/nopage/versions'], ['POST', '/api/pages/nopage/presence'], ['GET', '/api/presence'], ['GET', '/api/pages/part-nopart/impact'], ['GET', '/api/pages/nopage/raw-html'], ['POST', '/api/pages/nopage/raw-html'], ['POST', '/api/pages/nopage/publish'], ['GET', '/api/plugins'], ['POST', '/api/plugins/nothing/enable'],
     ['GET', '/api/reviews'], ['POST', '/api/pages/nopage/request'], ['POST', '/api/pages/nopage/reject'], ['GET', '/api/users'], ['POST', '/api/users'],
     ['POST', '/api/users/nobody/role'], ['POST', '/api/forms/nopage/inquiry'], ['GET', '/api/inquiries'], ['POST', '/api/inquiries/1/read'], ['POST', '/api/inquiries/delete'],
     ['GET', '/api/inquiries/notify'], ['POST', '/api/inquiries/notify'], ['POST', '/api/inquiries/notify/add'], ['GET', '/api/rules'], ['POST', '/api/rules/test'], ['POST', '/api/rules/plugin'], ['GET', '/api/schedules'], ['POST', '/api/pages/nopage/schedule'], ['GET', '/api/cron'],
     ['GET', '/api/backups'], ['POST', '/api/backups'], ['POST', '/api/backups/20261201-000000-auto/restore'], ['POST', '/api/backups/20261201-000000-auto/download'], ['GET', '/api/backups/download/' . str_repeat('0', 64)], ['GET', '/api/design'], ['POST', '/api/design/draft'],
-    ['GET', '/api/settings'], ['POST', '/api/settings'], ['GET', '/api/account'], ['POST', '/api/account/reauth'], ['POST', '/api/account/second-factor/begin'],
+    ['GET', '/api/settings'], ['POST', '/api/settings'], ['GET', '/api/account'], ['POST', '/api/account/lang'], ['POST', '/api/account/reauth'], ['POST', '/api/account/second-factor/begin'],
     ['POST', '/api/account/sessions/end-others'], ['POST', '/api/users/nobody/second-factor'], ['GET', '/api/security'], ['POST', '/api/security/quarantine'],
     // The theme's versions before, and one put back (site-settings.md §6.1).
     ['GET', '/api/theme/history'], ['POST', '/api/theme/restore'],
@@ -839,12 +848,16 @@ $samples = [
     ['GET', '/api/notices'], ['POST', '/api/notices/address'], ['GET', '/api/notices/mail'],
     // Passkeys (passkey.md §3): signing in with one, one's own, and an admin taking someone's off.
     ['POST', '/api/login/passkey/begin'], ['GET', '/api/account/passkeys'], ['POST', '/api/account/passkeys/begin'], ['POST', '/api/users/nobody/passkeys'],
+    // Another provider's account (external-login.md §3): begun, the way back, and who one is confirmed there.
+    ['POST', '/api/login/external/begin'], ['GET', '/api/login/external/callback'], ['POST', '/api/account/reauth/external'],
     // The site's source as a zip (site-export.md).
     ['GET', '/api/site-source'], ['POST', '/api/site-source/check'],
     // A plugin as a zip, taken out and added from the screen (nocode-plugins.md §4.3, §4.4).
     ['GET', '/api/plugin-files'], ['POST', '/api/plugin-files/check'],
     // A plugin's zip taken into the site (nocode-plugins.md §4.9).
     ['POST', '/api/plugin-files/adopt'],
+    // A plugin's screen in the admin (plugin-admin-ui.md §1.3, §2.6): its shell, the rest of its way, the screens one may open.
+    ['GET', '/editor/plugin-ui/map/'], ['GET', '/editor/plugin-ui/_wge/api.mjs'], ['GET', '/api/plugin-ui'],
     // WebGenEngine's own updates (updates.md §9).
     ['GET', '/api/updates'], ['POST', '/api/updates/check'],
     // The lines outside a .htaccess's block, accepted (security-status.md §4.8).
@@ -890,7 +903,10 @@ check($without === [] && ($headers['Cache-Control'] ?? null) === 'no-store, priv
 [$kitHome, $kitPublic, $kitData] = makeKit("{$tmp}/entry", $packages, $indexPhp, $settingsPhp);
 copyTree($packages, "{$kitHome}/packages");
 mkdir("{$tmp}/entry/site", 0775, true);
-file_put_contents("{$kitHome}/settings.php", "<?php\nreturn ['editorUrl' => 'http://127.0.0.1:8925/', 'siteUrl' => 'http://127.0.0.1:8926/', 'siteDir' => " . var_export("{$tmp}/entry/site", true) . ", 'secondFactor' => 'optional'];\n");
+// WebGenEngine's own updates off (updates.md §6): with the release keys in Updates::KEYS, cron's run
+// would ask GitHub for the latest release, and what it finds (none, or one published since) would
+// change what this part reads. The updates' own tests are test-update.php's, offline.
+file_put_contents("{$kitHome}/settings.php", "<?php\nreturn ['editorUrl' => 'http://127.0.0.1:8925/', 'siteUrl' => 'http://127.0.0.1:8926/', 'siteDir' => " . var_export("{$tmp}/entry/site", true) . ", 'secondFactor' => 'optional', 'autoUpdate' => 'off'];\n");
 file_put_contents("{$kitHome}/checksums.json", Integrity::listJson(Integrity::listFor($kitHome, $kitPublic)));
 $run = static function (array $args, array $env = [], string $cwd = '/'): array {
     $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd, $env + ['PATH' => (string) getenv('PATH')]);

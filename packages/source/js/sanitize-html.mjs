@@ -156,3 +156,139 @@ export function createSanitizer(policy, urlSchemes) {
     return out;
   };
 }
+
+// The elements whose content a browser reads as text up to their own end tag (raw text and RCDATA),
+// and those after which the tags are read otherwise (foreign content; a select ignores a style's start)
+// or which take what follows out of the page (a template left open makes it inert).
+const RAW_TEXT = ['script', 'style', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'textarea', 'title'];
+const RAW_REFUSED = { plaintext: 'plaintext', svg: 'foreign', math: 'foreign', select: 'select', template: 'template' };
+
+// A tag read as a browser's tokenizer reads it, from its name at `at`: [its name in small ASCII letters,
+// where it ends (after its ">")], or [name, null] when the text ends inside it. As HtmlSanitizer::rawTag.
+function rawTag(html, at) {
+  const n = html.length;
+  let j = until(html, at, `${WS}/>`);
+  const name = lower(html.slice(at, j));
+  for (;;) {
+    j = skip(html, j, WS);
+    if (j >= n) return [name, null];
+    if (html[j] === '>') return [name, j + 1];
+    if (html[j] === '/') {
+      j++;
+      continue;
+    }
+    // An attribute's name (its first character whatever it is, "=" too), then its value.
+    j = until(html, j + 1, `${WS}/>=`);
+    j = skip(html, j, WS);
+    if (j >= n) return [name, null];
+    if (html[j] !== '=') continue;
+    j = skip(html, j + 1, WS);
+    if (j >= n) return [name, null];
+    const q = html[j];
+    if (q === '"' || q === "'") {
+      const close = html.indexOf(q, j + 1);
+      if (close === -1) return [name, null];
+      j = close + 1;
+    } else if (q !== '>') {
+      j = until(html, j, `${WS}>`);
+    }
+  }
+}
+
+// Where the end tag of `name` begins from `from` ("</name" then a space, "/" or ">"), or -1.
+function rawEndTag(html, name, from) {
+  const low = lower(html);
+  for (let at = low.indexOf(`</${name}`, from); at !== -1; at = low.indexOf(`</${name}`, at + 1)) {
+    const after = low[at + 2 + name.length];
+    if (after !== undefined && `${WS}/>`.includes(after)) return at;
+  }
+  return -1;
+}
+
+/**
+ * Whether raw HTML (an Html box written as it is, rendering.md §7.23.3) ends closed, as a browser
+ * tokenizes it: null, or why not ('tag', 'comment', 'raw-text', 'script-comment', 'plaintext',
+ * 'foreign', 'select', 'template', 'noscript'). Closed: the tokenizer is back in the data state at its end, inside no tag,
+ * attribute, comment, nor the text of a script, style, textarea…, so that the words after it (written
+ * by others, as text) are never read as a script, an attribute or a comment. As HtmlSanitizer::rawProblem
+ * (fixtures/render/raw-html.json). Only ASCII letters change case.
+ */
+export function rawHtmlProblem(html) {
+  const n = html.length;
+  let i = 0;
+  while (i < n) {
+    const lt = html.indexOf('<', i);
+    if (lt === -1) return null;
+    const next = html[lt + 1];
+    if (next === '!') {
+      if (html.startsWith('<!--', lt)) {
+        // Closed at once (<!--> and <!--->), else by the first of --> and --!>.
+        if (html[lt + 4] === '>') {
+          i = lt + 5;
+          continue;
+        }
+        if (html.startsWith('->', lt + 4)) {
+          i = lt + 6;
+          continue;
+        }
+        const a = html.indexOf('-->', lt + 4);
+        const b = html.indexOf('--!>', lt + 4);
+        if (a === -1 && b === -1) return 'comment';
+        i = b === -1 || (a !== -1 && a < b) ? a + 3 : b + 4;
+        continue;
+      }
+      // <!DOCTYPE …>, <![CDATA[…]]> and the like: a bogus comment, to the first >.
+      const gt = html.indexOf('>', lt + 2);
+      if (gt === -1) return 'comment';
+      i = gt + 1;
+      continue;
+    }
+    if (next === '?') {
+      const gt = html.indexOf('>', lt + 2);
+      if (gt === -1) return 'comment';
+      i = gt + 1;
+      continue;
+    }
+    if (next === '/') {
+      const after = html[lt + 2];
+      if (after === undefined) return 'tag';
+      if (after === '>') {
+        i = lt + 3;
+        continue;
+      }
+      if (!isLetter(after)) {
+        const gt = html.indexOf('>', lt + 2);
+        if (gt === -1) return 'comment';
+        i = gt + 1;
+        continue;
+      }
+      const [, end] = rawTag(html, lt + 2);
+      if (end === null) return 'tag';
+      i = end;
+      continue;
+    }
+    // A "<" at the very end: what comes after it (with no line break between, as a part put inline
+    // would have it) would begin a tag (the review of #277).
+    if (next === undefined) return 'tag';
+    if (!isLetter(next)) {
+      // A "<" before no letter is a character.
+      i = lt + 1;
+      continue;
+    }
+    const [name, end] = rawTag(html, lt + 1);
+    if (end === null) return 'tag';
+    if (Object.hasOwn(RAW_REFUSED, name)) return RAW_REFUSED[name];
+    if (RAW_TEXT.includes(name)) {
+      const close = rawEndTag(html, name, end);
+      if (close === -1) return 'raw-text';
+      // A script's <!-- can make the browser pass over its end tag (the script's escaped states).
+      if (name === 'script' && html.slice(end, close).includes('<!--')) return 'script-comment';
+      // A browser with scripts off reads a noscript's content as markup: it must end closed too.
+      if (name === 'noscript' && rawHtmlProblem(html.slice(end, close)) !== null) return 'noscript';
+      i = close;
+      continue;
+    }
+    i = end;
+  }
+  return null;
+}

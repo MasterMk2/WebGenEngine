@@ -17,14 +17,18 @@
  *   6. 終わったら「後片付け」で、テスト用ファイルとこのスクリプトを削除する
  *
  * 置いたディレクトリの下に「wge-diag-（英数字）」というテスト用ディレクトリを作る。
- * 外への通信の確認で、OUTBOUND_TEST_URL に 1 ページの表示につき最大 2 回アクセスする。
+ * 外への通信の確認で、OUTBOUND_TEST_URL に 1 ページの表示につき最大 2 回（PHP のストリームと curl で 1 回ずつ）
+ * アクセスする。転送（3xx）は追わず、相手の応答の本文は結果に入れない。
  * 古い PHP が選ばれているサイトでも結果を出せるよう、PHP 7.0 で動く書き方にしてある。
+ * インストーラー（tools/installer.php）にも、tools/build-installer.php がこの本文を埋め込む。
+ * そのため、名前空間と declare は使わず、ファイルの最後に PHP 以外のデータを置かない。関数名は wge_ で始め、
+ * 定数名はインストーラーの定数（WGE_ で始まる）と重ならない名前にする。
  */
 
 // 16 文字以上のランダムな文字列に書き換える。空のままでは動かない。
 const ACCESS_KEY = '';
 
-// 外への HTTPS 通信の確認先。PHP の最新版の情報（JSON）を返す。
+// 外への HTTPS 通信の確認先。証明書を確かめて接続し、200 か 3xx（転送先へは行かない）が返れば接続できたとする。
 const OUTBOUND_TEST_URL = 'https://www.php.net/releases/index.php?json&version=8';
 
 const TOOL_VERSION = '2';
@@ -43,39 +47,43 @@ const COOKIE_NAME = 'wge_diag';
 // テスト用の PHP ファイルが実行されたときだけ応答に出る文字列。そのファイルのソースには、この形では現れない。
 const PROBE_MARKER = 'WGE-PROBE-EXECUTED-42';
 
-error_reporting(E_ALL);
-// PHP 8 では、無効化された関数を呼ぶと止まる。以下でも無効化されうる関数は function_exists で確かめる
-if (function_exists('ini_set')) {
-    ini_set('display_errors', '0');
-}
+// インストーラー（tools/installer.php）は、build-installer.php でこのファイルの本文を埋め込み、
+// WGE_DIAGNOSE を先に定義して関数だけを使う（docs/design/installer.md §16）。そのときは下を実行しない
+if (!defined('WGE_DIAGNOSE')) {
+    error_reporting(E_ALL);
+    // PHP 8 では、無効化された関数を呼ぶと止まる。以下でも無効化されうる関数は function_exists で確かめる
+    if (function_exists('ini_set')) {
+        ini_set('display_errors', '0');
+    }
 
-if (wge_is_command_line()) {
-    wge_run_cron_mode();
-    exit(0);
-}
+    if (wge_is_command_line()) {
+        wge_run_cron_mode();
+        exit(0);
+    }
 
-$wge_action = isset($_GET['action']) && is_string($_GET['action']) ? $_GET['action'] : '';
-if ($wge_action === 'nonce') {
-    wge_handle_nonce();
+    $wge_action = isset($_GET['action']) && is_string($_GET['action']) ? $_GET['action'] : '';
+    if ($wge_action === 'nonce') {
+        wge_handle_nonce();
+        exit;
+    }
+
+    wge_send_security_headers();
+
+    if (!wge_key_configured()) {
+        wge_render_setup_page();
+        exit;
+    }
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        wge_handle_post();
+        exit;
+    }
+    if (!wge_is_authed()) {
+        wge_render_login_page('');
+        exit;
+    }
+    wge_render_report_page();
     exit;
 }
-
-wge_send_security_headers();
-
-if (!wge_key_configured()) {
-    wge_render_setup_page();
-    exit;
-}
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    wge_handle_post();
-    exit;
-}
-if (!wge_is_authed()) {
-    wge_render_login_page('');
-    exit;
-}
-wge_render_report_page();
-exit;
 
 
 /* ---------- 起動と認証 ---------- */
@@ -554,8 +562,10 @@ function wge_mysql_input()
 }
 
 // 入力の形。インストーラーの欄の確かめと同じ決まり。空の文字列なら問題なし
-function wge_mysql_problem($in)
-{
+function wge_mysql_problem(
+    #[\SensitiveParameter]
+    $in
+) {
     if (strlen($in['host']) > 255 || !preg_match('/^[A-Za-z0-9._-]+$/D', $in['host'])) {
         return 'ホスト名は、管理画面に表示されるものをそのまま入れる（ポート番号は付けない）';
     }
@@ -603,8 +613,10 @@ function wge_mysql_code($e)
 // MySQL・MariaDB に接続して、WebGenEngine が使えるかを確かめる（mysql.md §4.1。MysqlDb::installCheck と同じ判定）。
 // 行に出すのはバージョン・照合順序・エラー番号・足りない権限・テーブル接頭辞だけで、ホスト名・データベース名・
 // ユーザー名・パスワード・サーバーの文は出さない。例外は 1 つも外に出さない
-function wge_check_mysql($in)
-{
+function wge_check_mysql(
+    #[\SensitiveParameter]
+    $in
+) {
     $rows = array();
     $g = 'MySQL・MariaDB の接続';
     $drivers = class_exists('PDO') ? PDO::getAvailableDrivers() : array();
@@ -630,8 +642,12 @@ function wge_check_mysql($in)
     return $rows;
 }
 
-function wge_check_mysql_connect($rows, $g, $in)
-{
+function wge_check_mysql_connect(
+    $rows,
+    $g,
+    #[\SensitiveParameter]
+    $in
+) {
     try {
         $pdo = new PDO('mysql:host=' . $in['host'] . ';port=' . (int)$in['port'] . ';dbname=' . $in['name'] . ';charset=utf8mb4',
             $in['user'], $in['password'], array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 5));
@@ -870,26 +886,56 @@ function wge_check_ini(&$rows)
     wge_add($rows, $g, 'date.timezone', 'info', $timezone === '' ? '（未設定。UTC になる）' : $timezone);
 
     // 処理を分けずに済む範囲を知るため、実行中に上限を上げられるかを試す
-    if ($memoryBytes < 0 || $memoryBytes >= 256 * $mb) {
+    $limits = wge_measure_limits();
+    if ($limits['memory']['raise'] === null) {
         wge_add($rows, $g, 'memory_limit を実行中に上げられるか', 'info', '確認不要（すでに 256M 以上か無制限）');
     } elseif (!function_exists('ini_set')) {
         wge_add($rows, $g, 'memory_limit を実行中に上げられるか', 'warn', 'ini_set が無効', '処理を細かく分ける');
     } else {
-        $result = @ini_set('memory_limit', '256M');
-        $raised = $result !== false && wge_bytes(ini_get('memory_limit')) >= 256 * $mb;
-        @ini_set('memory_limit', $memory);
+        $raised = $limits['memory']['raise'];
         wge_add($rows, $g, 'memory_limit を実行中に上げられるか', $raised ? 'ok' : 'warn',
             $raised ? '256M まで上げられた' : '上げられない', $raised ? '' : '処理を細かく分ける');
     }
     if (function_exists('set_time_limit')) {
-        $result = @set_time_limit(60);
-        $after = (int)ini_get('max_execution_time');
-        $extended = $result !== false && $after === 60;
+        $extended = $limits['time']['extend'];
         wge_add($rows, $g, 'set_time_limit で延ばせるか', $extended ? 'ok' : 'warn',
-            $extended ? '60 秒に延ばせた' : '延ばせない（' . $after . ' 秒のまま）', $extended ? '' : '処理を細かく分ける');
+            $extended ? '60 秒に延ばせた' : '延ばせない（' . $limits['time']['after'] . ' 秒のまま）', $extended ? '' : '処理を細かく分ける');
     } else {
         wge_add($rows, $g, 'set_time_limit で延ばせるか', 'warn', 'set_time_limit が無効', '処理を細かく分ける');
     }
+}
+
+/*
+ * 実行時間とメモリの上限を測る。インストーラーも、この結果をデータのフォルダに残す（installer.md §16）。
+ *   time:   limit = 試す前の max_execution_time（秒。0 は無制限）、extend = set_time_limit(60) で 60 秒にできたか、
+ *           after = 試した後の max_execution_time
+ *   memory: limit = memory_limit（バイト。-1 は無制限）、raise = 256M まで上げられたか（試さないときは null）
+ * memory_limit は試した後で元に戻す。max_execution_time は 60 秒のまま残る。
+ */
+function wge_measure_limits()
+{
+    $mb = 1024 * 1024;
+    $memory = (string)ini_get('memory_limit');
+    $memoryBytes = wge_bytes($memory);
+    $raise = null;
+    if ($memoryBytes >= 0 && $memoryBytes < 256 * $mb) {
+        $raise = false;
+        if (function_exists('ini_set')) {
+            $result = @ini_set('memory_limit', '256M');
+            $raise = $result !== false && wge_bytes(ini_get('memory_limit')) >= 256 * $mb;
+            @ini_set('memory_limit', $memory);
+        }
+    }
+    $limit = (int)ini_get('max_execution_time');
+    $extend = false;
+    if (function_exists('set_time_limit')) {
+        $result = @set_time_limit(60);
+        $extend = $result !== false && (int)ini_get('max_execution_time') === 60;
+    }
+    return array(
+        'time' => array('limit' => $limit, 'extend' => $extend, 'after' => (int)ini_get('max_execution_time')),
+        'memory' => array('limit' => $memoryBytes, 'raise' => $raise),
+    );
 }
 
 function wge_check_files(&$rows, $workFailed)
@@ -1036,29 +1082,33 @@ function wge_check_outbound(&$rows)
     $host = (string)parse_url(OUTBOUND_TEST_URL, PHP_URL_HOST);
     $userAgent = 'WebGenEngine-diagnose/' . TOOL_VERSION;
 
+    // どちらの方法も、確認先へ 1 回だけ接続し、転送（3xx）は追わない（転送先がサーバー自身や内部の宛先でも
+    // そこへは接続しない）。証明書を確かめた接続で 200 か 3xx が返れば「接続できた」とする。
+    // 相手の応答の本文は結果に入れない
     if (ini_get('allow_url_fopen') && extension_loaded('openssl')) {
+        // 6 秒は、接続と 1 回ごとの読みの待ちの上限（全体の上限ではない）。本文は読まず、見出しまでで閉じる
         $context = stream_context_create(array(
-            'http' => array('timeout' => 6, 'ignore_errors' => true, 'header' => 'User-Agent: ' . $userAgent . "\r\n"),
+            'http' => array('timeout' => 6, 'ignore_errors' => true, 'follow_location' => 0, 'header' => 'User-Agent: ' . $userAgent . "\r\n"),
             'ssl' => array('verify_peer' => true, 'verify_peer_name' => true),
         ));
         error_clear_last();
         $start = microtime(true);
-        $body = false;
+        $opened = false;
         $headers = array();
         $fp = @fopen(OUTBOUND_TEST_URL, 'rb', false, $context);
         if ($fp) {
+            $opened = true;
             // 応答ヘッダーは wrapper_data から読む（$http_response_header は PHP 8.5 で非推奨）
             $meta = stream_get_meta_data($fp);
             $headers = isset($meta['wrapper_data']) && is_array($meta['wrapper_data']) ? $meta['wrapper_data'] : array();
-            $body = stream_get_contents($fp);
             fclose($fp);
         }
         $ms = (int)((microtime(true) - $start) * 1000);
         $status = wge_last_status_line($headers);
-        if ($body !== false && strpos($status, ' 200') !== false) {
-            $latest = wge_latest_php($body);
+        $code = preg_match('#^HTTP/\S+\s+(\d{3})#', $status, $match) ? (int)$match[1] : 0;
+        if ($opened && wge_outbound_reached($code)) {
             wge_add($rows, $g, 'HTTPS（PHP のストリーム）', 'ok',
-                $host . ' に接続できた（' . $ms . ' ms）' . ($latest !== '' ? ' / PHP 8 の最新版: ' . $latest : ''));
+                $host . ' に接続できた（HTTP ' . $code . '、' . $ms . ' ms）');
         } else {
             wge_add($rows, $g, 'HTTPS（PHP のストリーム）', 'warn',
                 '接続できない' . ($status !== '' ? '（' . $status . '）' : '') . ' ' . wge_last_error(''),
@@ -1070,22 +1120,27 @@ function wge_check_outbound(&$rows)
 
     if (function_exists('curl_init') && function_exists('curl_exec')) {
         $ch = curl_init(OUTBOUND_TEST_URL);
+        // 6 秒は全体の上限。本文は受け取るが（画面には出さない）、結果には使わない
         curl_setopt_array($ch, array(
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_MAXREDIRS => 3,
+            CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_CONNECTTIMEOUT => 4,
             CURLOPT_TIMEOUT => 6,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_USERAGENT => $userAgent,
         ));
+        // https だけで接続する（古い curl で定数が無いときは、確認先の https のまま）
+        if (defined('CURLOPT_PROTOCOLS') && defined('CURLPROTO_HTTPS')) {
+            curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);
+        }
         $body = curl_exec($ch);
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $error = curl_error($ch);
         unset($ch);
-        wge_add($rows, $g, 'HTTPS（curl）', ($body !== false && $code === 200) ? 'ok' : 'warn',
-            ($body !== false && $code === 200) ? $host . ' に接続できた' : '接続できない（' . ($error !== '' ? $error : 'HTTP ' . $code) . '）');
+        $reached = $body !== false && wge_outbound_reached($code);
+        wge_add($rows, $g, 'HTTPS（curl）', $reached ? 'ok' : 'warn',
+            $reached ? $host . ' に接続できた（HTTP ' . $code . '）' : '接続できない（' . ($error !== '' ? $error : 'HTTP ' . $code) . '）');
     } else {
         wge_add($rows, $g, 'HTTPS（curl）', 'info', 'curl が使えない');
     }
@@ -1102,10 +1157,10 @@ function wge_last_status_line($headers)
     return $status;
 }
 
-function wge_latest_php($body)
+// 確認先が答えたか。200 と、転送（3xx。転送先へは行かない）を「接続できた」とする
+function wge_outbound_reached($code)
 {
-    $data = json_decode((string)$body, true);
-    return (is_array($data) && isset($data['version']) && is_string($data['version'])) ? $data['version'] : '';
+    return $code === 200 || ($code >= 300 && $code <= 399);
 }
 
 function wge_check_request(&$rows)

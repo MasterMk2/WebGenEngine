@@ -343,3 +343,31 @@ test('published or taken off on a server: the site may show the change only some
   assert.equal(shownLater(shownLater('公開しました')), shownLater('公開しました'));
   assert.equal(shownLater(''), '');
 });
+
+// ------------------------------------------------------------ parts made by modules of their own
+
+// Read as a whole, so that without madeOr these tests fail and the others still run.
+const postsCore = await import('./posts-core.mjs');
+
+test('a part that throws as it is made is left out, and the list goes on being made (review.mjs, review.md §5)', () => {
+  const made = [];
+  const throwing = {
+    entryReview: () => { throw new Error('no #entry-actions'); },
+    reviewList: () => { throw new Error('no #posts'); },
+  };
+  // As posts.mjs makes them: the thing's form first, then the list's part, then the rest of the list.
+  for (const ui of [throwing, null, { entryReview: () => ({ show() {} }), reviewList: () => ({ show() {} }) }]) {
+    const inForm = postsCore.madeOr?.(() => ui?.entryReview({ call: null }));
+    const inList = postsCore.madeOr?.(() => ui?.reviewList({ call: null }));
+    made.push([inForm === null ? null : typeof inForm?.show, inList === null ? null : typeof inList?.show]);
+  }
+  assert.deepEqual(made, [[null, null], [null, null], ['function', 'function']]);
+});
+
+test('posts.mjs makes every part of the requests through madeOr, so one that throws never stops the list', () => {
+  const js = readFileSync(new URL('./posts.mjs', import.meta.url), 'utf8');
+  const uses = js.match(/reviewUi\?\.\w+\(/g) ?? [];
+  const guarded = js.match(/madeOr\(\(\) => reviewUi\?\.\w+\(/g) ?? [];
+  assert.deepEqual(uses, ['reviewUi?.entryReview(', 'reviewUi?.reviewList(']);
+  assert.equal(guarded.length, uses.length);
+});
