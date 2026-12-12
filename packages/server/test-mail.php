@@ -30,6 +30,7 @@ require __DIR__ . '/FormNotices.php';
 require __DIR__ . '/FormRules.php';
 require __DIR__ . '/Notices.php';
 require __DIR__ . '/Smtp.php';
+require __DIR__ . '/SecretFile.php';
 require __DIR__ . '/Outbox.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';

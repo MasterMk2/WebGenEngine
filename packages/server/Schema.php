@@ -44,8 +44,15 @@ final class Schema
         'session_info' => [
             "CREATE TABLE IF NOT EXISTS session_info ( token_hash TEXT PRIMARY KEY, agent TEXT NOT NULL DEFAULT '', second INTEGER NOT NULL DEFAULT 0, confirmed_at INTEGER )",
         ],
+        'external_accounts' => [
+            "CREATE TABLE IF NOT EXISTS external_accounts ( issuer TEXT NOT NULL, subject TEXT NOT NULL, user TEXT NOT NULL UNIQUE REFERENCES users(name) ON DELETE CASCADE, display TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, seen_at INTEGER NOT NULL, PRIMARY KEY (issuer, subject) )",
+        ],
         'operator_files' => [
             'CREATE TABLE IF NOT EXISTS operator_files ( name TEXT PRIMARY KEY, stamp TEXT NOT NULL, at INTEGER NOT NULL )',
+        ],
+        // ExternalLogin.php
+        'external_flows' => [
+            "CREATE TABLE IF NOT EXISTS external_flows ( state_hash TEXT PRIMARY KEY, binding_hash TEXT NOT NULL, nonce TEXT NOT NULL, verifier TEXT NOT NULL, purpose TEXT NOT NULL CHECK (purpose IN ('login', 'reauth')), session_hash TEXT, origin TEXT NOT NULL, base TEXT NOT NULL, next TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', device TEXT, created_at INTEGER NOT NULL )",
         ],
         // Api.php
         'page_lang' => [

@@ -103,11 +103,13 @@ $server = [...$server, 'Wxr.php', 'WpContent.php', 'PhpSerialized.php', 'WpData.
 // A block theme's header and footer made the site's drafts (docs/design/theme-import.md §11).
 $server[] = 'WpThemeParts.php';
 // The people's own e-mail notices (a sign-in from a new browser, requests to publish), and SMTP (mail.md §12–§16).
-$server = [...$server, 'Notices.php', 'Smtp.php'];
+$server = [...$server, 'Notices.php', 'Smtp.php', 'SecretFile.php'];
 // The notices sent once the answer is out (mail.md §22).
 $server[] = 'Outbox.php';
 // Signing in with a passkey (docs/design/passkey.md).
 $server[] = 'Passkeys.php';
+// Signing in with another provider's account (docs/design/external-login.md).
+$server[] = 'ExternalLogin.php';
 // The site's source as a zip, taken out and put back (docs/design/site-export.md).
 $server = [...$server, 'Zip.php', 'SiteSource.php'];
 // A plugin as a zip, taken out and added from the screen (docs/design/nocode-plugins.md §4.3, §4.4).
@@ -238,6 +240,16 @@ return [
     // named in place of 'password' (one line; never inside siteDir; mail.md §16.5):
     //              'user' => 'noreply@example.jp', 'passwordFile' => '/path/outside/this/folder/smtp-password'],
     'smtp' => null,
+    // Signing in with another provider's accounts (OpenID Connect; docs/design/external-login.md). Leave
+    // it null for this site's own accounts only (they stay either way). The client's secret is not
+    // written here: put it alone in a file outside the public folder, and name the file:
+    //   'externalLogin' => ['issuer' => 'https://id.example.org', 'clientId' => 'wge',
+    //                       'clientSecretFile' => '/run/secrets/wge-oidc', 'label' => '〇〇でログイン',
+    //                       'requireAmr' => ['mfa'], 'maxAge' => 600,
+    //                       'roleClaim' => 'roles', 'roles' => ['admin' => 'admin', 'editor' => 'editor', 'writer' => 'writer']],
+    // The provider sends people back to editorUrl + api/login/external/callback (register it there).
+    // Where secondFactor is 'required', requireAmr must have 'mfa' (the provider's second step).
+    'externalLogin' => null,
 ];
 
 PHP);
@@ -365,6 +377,10 @@ WebGenEngine の更新は、配布元（GitHub のリリース）の署名を確
 サーバー会社の SMTP サーバー（ホスト名・ポート・ユーザー名・パスワード）を書くと、そこから送信します（暗号化した接続だけ）。
 パスワードを settings.php に書きたくないとき（{$name} のフォルダごとバックアップするときなど）は、password の代わりに
 passwordFile にパスワードだけを書いたファイルの絶対パスを書きます（1 行。公開サイトのフォルダの中には置けません）。
+
+外部のアカウント（OpenID Connect の発行元）でログインさせるときは、settings.php の externalLogin に発行元とクライアントを書き、
+クライアントの秘密は公開フォルダの外の別のファイルに 1 行で置いて、そのファイルの絶対パスを clientSecretFile に書きます（docs/design/external-login.md）。
+発行元には、戻り先として editorUrl に api/login/external/callback を足したアドレスを登録します。このサイトのアカウント（管理者など）はそのまま使えます。
 
 HTTPS を有効にしてから開いてください（http:// の編集画面は動きません）。
 mod_rewrite が使えないサーバーでは、編集画面が開きません。

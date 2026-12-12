@@ -19,8 +19,6 @@ final class Smtp
     /** The ways of encrypting, and the port each has unless one is given. */
     public const SECURITY = ['starttls' => 587, 'tls' => 465];
     private const KEYS = ['host', 'port', 'security', 'user', 'password', 'passwordFile', 'timeout'];
-    /** A password file larger than this is not read: a password is 512 bytes at most, with a BOM and a line end. */
-    private const PASSWORD_FILE_BYTES = 4096;
     /**
      * A host name (letters, digits and hyphens, with dots): never a scheme, a port or a space. An IPv4
      * address passes too; its certificate must then name that address (few do).
@@ -122,99 +120,15 @@ final class Smtp
 
     /**
      * The password in the file passwordFile names (mail.md §16.5), or [why not] (for the log: never
-     * the value, nor a part of it). A UTF-8 BOM at its start and one line end at its end (LF or CRLF,
-     * as editors leave them) are taken off; whatever else it holds is the password, and is checked as
-     * one written in settings.php is. Read on every start, so a file changed is used at once.
+     * the value, nor a part of it): read as every secret's file is (SecretFile, the same for
+     * externalLogin's clientSecretFile), then checked as one written in settings.php is.
      *
      * @param list<string> $served
      * @return string|array{0: string}
      */
     private static function readPasswordFile(mixed $file, array $served): string|array
     {
-        // Absolute: cron and the web run from different folders, and a relative path would be read from
-        // each. A drive's letter on Windows only: elsewhere "C:/…" is a folder named "C:" wherever PHP
-        // runs (the review of #257, info 5).
-        $absolute = PHP_OS_FAMILY === 'Windows' ? '#^(?:/|[A-Za-z]:[\\\\/])#' : '#^/#';
-        if (!is_string($file) || strlen($file) > 4096 || str_contains($file, "\0") || preg_match($absolute, $file) !== 1) {
-            return ['smtp: passwordFile must be the absolute path of a file that holds the password, such as /run/secrets/smtp-password'];
-        }
-        clearstatcache(true, $file);
-        // A folder (Docker makes one where the file it is to mount is missing), a link to nothing, a
-        // file PHP may not read (its rights, open_basedir): all the same reason, said without a value.
-        if (!@is_file($file) || !@is_readable($file)) {
-            return ['smtp: passwordFile cannot be read (no such file, a folder, or not readable by PHP: its rights or open_basedir)'];
-        }
-        $size = @filesize($file);
-        if ($size === false || $size > self::PASSWORD_FILE_BYTES) {
-            return ['smtp: passwordFile is larger than a password can be (at most 512 bytes)'];
-        }
-        // A file anyone may fetch from the site is no place for it: the site's folder is served as it is.
-        if (self::inside($file, $served)) {
-            return ['smtp: passwordFile is inside the site\'s folder (siteDir), which the web server hands out as it is; put it outside'];
-        }
-        // No further than a password can be: a file may say it is empty and hold more (those of /proc),
-        // or grow after its size was read (the review of #257, low 1).
-        $text = @file_get_contents($file, false, null, 0, self::PASSWORD_FILE_BYTES + 1);
-        if (!is_string($text)) {
-            return ['smtp: passwordFile cannot be read (no such file, a folder, or not readable by PHP: its rights or open_basedir)'];
-        }
-        if (strlen($text) > self::PASSWORD_FILE_BYTES) {
-            return ['smtp: passwordFile is larger than a password can be (at most 512 bytes)'];
-        }
-        $text = str_starts_with($text, "\xEF\xBB\xBF") ? substr($text, 3) : $text;
-        $text = str_ends_with($text, "\r\n") ? substr($text, 0, -2) : (str_ends_with($text, "\n") ? substr($text, 0, -1) : $text);
-        if ($text === '') {
-            return ['smtp: passwordFile is empty'];
-        }
-        return $text;
-    }
-
-    /**
-     * Whether $file is in one of $folders, by where it leads (its real path) and where it is itself
-     * (its folder's real path and its own name: a link in the site's folder is served there whatever
-     * it leads to; the review of #257, low 2). Each place's folders are walked up to the root and
-     * compared by their device and inode, so that a folder written in other letters where case is not
-     * told apart, or seen at another path through a mount, is the same folder (low 3); where a system
-     * gives no inodes (0), by their real paths, letters' case aside on Windows. A folder that is not
-     * there refuses nothing.
-     *
-     * @param list<string> $folders
-     */
-    private static function inside(string $file, array $folders): bool
-    {
-        $marks = [];
-        $paths = [];
-        foreach ($folders as $folder) {
-            $top = @realpath($folder);
-            $stat = $top === false ? false : @stat($top);
-            if ($stat === false) {
-                continue;
-            }
-            if ((int) $stat['ino'] > 0) {
-                $marks[$stat['dev'] . ':' . $stat['ino']] = true;
-            }
-            $paths[] = rtrim($top, '/\\') . DIRECTORY_SEPARATOR;
-        }
-        $dir = @realpath(dirname($file));
-        $places = array_unique(array_filter([@realpath($file), $dir === false ? false : rtrim($dir, '/\\') . DIRECTORY_SEPARATOR . basename($file)], 'is_string'));
-        $fold = static fn (string $p): string => PHP_OS_FAMILY === 'Windows' ? strtolower($p) : $p;
-        foreach ($places as $place) {
-            foreach ($paths as $path) {
-                if (str_starts_with($fold($place), $fold($path))) {
-                    return true;
-                }
-            }
-            for ($up = dirname($place); $marks !== []; $up = dirname($up)) {
-                $stat = @stat($up);
-                if ($stat !== false && (int) $stat['ino'] > 0 && isset($marks[$stat['dev'] . ':' . $stat['ino']])) {
-                    return true;
-                }
-                if (dirname($up) === $up) {
-                    break;
-                }
-            }
-        }
-        return false;
+        return SecretFile::read($file, 'smtp: passwordFile', 'the password', '/run/secrets/smtp-password', $served, 'a password', 512);
     }
 
     /** The name it signs in with, or null (an address, often: the sender then, mail.md §16.1). */

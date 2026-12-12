@@ -51,6 +51,13 @@ final class Accounts
     private const SETTLED_SECONDS = 5;
     /** After confirming who one is again (reauth), the weighty changes to others' accounts are open this long. */
     public const REAUTH_MS = 10 * 60_000;
+    /**
+     * The password hash of an account of another provider (external-login.md §6): no password matches
+     * it (password_verify takes only hashes that start with "$"), so its name and a password never sign in.
+     */
+    public const NO_PASSWORD = '!external';
+    /** The names made for accounts of another provider start so (externalName()). */
+    public const EXTERNAL_PREFIX = 'ext-';
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -144,12 +151,29 @@ final class Accounts
             second INTEGER NOT NULL DEFAULT 0,
             confirmed_at INTEGER
         )');
+        // Accounts of another provider (external-login.md §6): bound by the provider and its sub only,
+        // never by a name or an address. One row per account; its user has no password (NO_PASSWORD).
+        $db->exec('CREATE TABLE IF NOT EXISTS external_accounts (
+            issuer TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            user TEXT NOT NULL UNIQUE REFERENCES users(name) ON DELETE CASCADE,
+            display TEXT NOT NULL DEFAULT \'\',
+            created_at INTEGER NOT NULL,
+            seen_at INTEGER NOT NULL,
+            PRIMARY KEY (issuer, subject)
+        )');
         // Files the operator put in the data folder that were acted on, so one that cannot be removed is not acted on again.
         $db->exec('CREATE TABLE IF NOT EXISTS operator_files (
             name TEXT PRIMARY KEY,
             stamp TEXT NOT NULL,
             at INTEGER NOT NULL
         )');
+    }
+
+    /** Where this request comes from (sourceOf()), for limits of other kinds (external-login.md §4). */
+    public function source(): string
+    {
+        return $this->source;
     }
 
     public static function validName(string $name): bool
@@ -241,11 +265,15 @@ final class Accounts
         $this->run('DELETE FROM login_attempts WHERE id = ?', [$id]);
     }
 
-    /** @return list<array{name: string, role: string, disabled: bool, createdAt: int, secondFactor: bool}> */
+    /**
+     * Everyone, with whether their account is another provider's (external, and its display name).
+     *
+     * @return list<array{name: string, role: string, disabled: bool, createdAt: int, secondFactor: bool, external?: true, display?: string}>
+     */
     public function users(): array
     {
-        $rows = $this->db->query('SELECT u.name, u.role, u.disabled, u.created_at, f.secret IS NOT NULL AS second FROM users u LEFT JOIN second_factors f ON f.user = u.name ORDER BY u.name')->fetchAll(PDO::FETCH_ASSOC);
-        return array_map(static fn (array $r): array => ['name' => $r['name'], 'role' => $r['role'], 'disabled' => (int) $r['disabled'] === 1, 'createdAt' => (int) $r['created_at'], 'secondFactor' => (int) $r['second'] === 1], $rows);
+        $rows = $this->db->query('SELECT u.name, u.role, u.disabled, u.created_at, f.secret IS NOT NULL AS second, x.user AS external, x.display FROM users u LEFT JOIN second_factors f ON f.user = u.name LEFT JOIN external_accounts x ON x.user = u.name ORDER BY u.name')->fetchAll(PDO::FETCH_ASSOC);
+        return array_map(static fn (array $r): array => ['name' => $r['name'], 'role' => $r['role'], 'disabled' => (int) $r['disabled'] === 1, 'createdAt' => (int) $r['created_at'], 'secondFactor' => (int) $r['second'] === 1] + ($r['external'] !== null ? ['external' => true, 'display' => (string) $r['display']] : []), $rows);
     }
 
     // The check that someone stays an admin and the change are made under one write lock, so two
@@ -259,6 +287,10 @@ final class Accounts
             $user = $this->row('SELECT role, disabled FROM users WHERE name = ?', [$name]);
             if ($user === null) {
                 return ['ok' => false, 'reason' => 'no-user'];
+            }
+            // Another provider's account takes its role from there at every sign-in (external-login.md §6).
+            if ($this->isExternal($name)) {
+                return ['ok' => false, 'reason' => 'external-account'];
             }
             if ($user['role'] === 'admin' && $role !== 'admin' && (int) $user['disabled'] === 0 && $this->enabledAdmins() <= 1) {
                 return ['ok' => false, 'reason' => 'last-admin'];
@@ -297,6 +329,10 @@ final class Accounts
         return $this->write(function () use ($name, $hash): array {
             if ($this->row('SELECT 1 FROM users WHERE name = ?', [$name]) === null) {
                 return ['ok' => false, 'reason' => 'no-user'];
+            }
+            // No password for another provider's account (external-login.md §6).
+            if ($this->isExternal($name)) {
+                return ['ok' => false, 'reason' => 'external-account'];
             }
             $this->run('UPDATE users SET password_hash = ?, password_at = ? WHERE name = ?', [$hash, ($this->now)(), $name]);
             $this->run('DELETE FROM sessions WHERE user = ?', [$name]);
@@ -365,6 +401,114 @@ final class Accounts
         }
         $this->run('DELETE FROM login_attempts WHERE name = ?', [$name]);
         return ['token' => $this->newSession($name, $agent, true), 'account' => self::account($name, (string) $user['role'])];
+    }
+
+    // ------------------------------------------------------------ accounts of another provider (external-login.md §6)
+
+    /** The name made for the account of $sub at $issuer: never from a claim (a name or an address). */
+    public static function externalName(string $issuer, string $sub): string
+    {
+        $bits = '';
+        foreach (str_split(substr(hash('sha256', $issuer . "\n" . $sub, true), 0, 8)) as $byte) {
+            $bits .= str_pad(decbin(ord($byte)), 8, '0', STR_PAD_LEFT);
+        }
+        $out = '';
+        foreach (str_split(substr($bits, 0, 60), 5) as $five) {
+            $out .= strtolower(self::BASE32[bindec($five)]);
+        }
+        return self::EXTERNAL_PREFIX . $out;
+    }
+
+    public function isExternal(string $name): bool
+    {
+        return $this->value('SELECT 1 FROM external_accounts WHERE user = ?', [$name]) !== null;
+    }
+
+    /** The provider and display name of another provider's account, or null for one of this site's own. */
+    public function externalOf(string $name): ?array
+    {
+        $row = $this->row('SELECT issuer, display FROM external_accounts WHERE user = ?', [$name]);
+        return $row === null ? null : ['issuer' => (string) $row['issuer'], 'display' => (string) $row['display']];
+    }
+
+    /**
+     * A session for whom another provider said it is (ExternalLogin::finish, external-login.md §6): the
+     * account bound to $issuer and $identity's sub, made at the first sign-in (with no password), its
+     * role written again from $identity's every time. Refused: "disabled" (made unusable here, and
+     * not made again), "name-taken" (an account of this site's own has the name made for it: never
+     * joined), "last-admin" (the role taken would leave no admin). The session counts as having passed
+     * the second step (the provider's, required by the settings: §6.1).
+     *
+     * @param array{sub: string, name: string, role: string} $identity
+     * @return array{ok: true, token: string, account: array, made: bool}|array{ok: false, reason: string}
+     */
+    public function openExternal(string $issuer, array $identity, string $agent = ''): array
+    {
+        $role = $identity['role'];
+        if (!isset(self::ROLES[$role])) {
+            return ['ok' => false, 'reason' => 'no-role'];
+        }
+        return $this->write(function () use ($issuer, $identity, $role, $agent): array {
+            $now = ($this->now)();
+            $name = $this->value('SELECT user FROM external_accounts WHERE issuer = ? AND subject = ?', [$issuer, $identity['sub']]);
+            $made = false;
+            if ($name === null) {
+                $name = self::externalName($issuer, $identity['sub']);
+                if ($this->row('SELECT 1 FROM users WHERE name = ?', [$name]) !== null) {
+                    return ['ok' => false, 'reason' => 'name-taken'];
+                }
+                $this->run('INSERT INTO users (name, password_hash, role, disabled, created_at, password_at) VALUES (?, ?, ?, 0, ?, ?)', [$name, self::NO_PASSWORD, $role, $now, $now]);
+                $this->run('INSERT INTO external_accounts (issuer, subject, user, display, created_at, seen_at) VALUES (?, ?, ?, ?, ?, ?)', [$issuer, $identity['sub'], $name, $identity['name'], $now, $now]);
+                $made = true;
+            } else {
+                $name = (string) $name;
+                $user = $this->row('SELECT role, disabled FROM users WHERE name = ?', [$name]);
+                if ($user === null || (int) $user['disabled'] === 1) {
+                    return ['ok' => false, 'reason' => 'disabled'];
+                }
+                if ($user['role'] === 'admin' && $role !== 'admin' && $this->enabledAdmins() <= 1) {
+                    return ['ok' => false, 'reason' => 'last-admin'];
+                }
+                $this->run('UPDATE users SET role = ? WHERE name = ?', [$role, $name]);
+                $this->run('UPDATE external_accounts SET display = ?, seen_at = ? WHERE issuer = ? AND subject = ?', [$identity['name'], $now, $issuer, $identity['sub']]);
+            }
+            return ['ok' => true, 'token' => $this->newSession($name, $agent, true), 'account' => self::account($name, $role), 'made' => $made];
+        });
+    }
+
+    /**
+     * Every session of the account bound to $issuer and $sub ended (its role was taken away at the
+     * provider: external-login.md §10, 2). The name, or null when there is no such account.
+     */
+    public function endExternal(string $issuer, string $sub): ?string
+    {
+        $name = $this->value('SELECT user FROM external_accounts WHERE issuer = ? AND subject = ?', [$issuer, $sub]);
+        if ($name === null) {
+            return null;
+        }
+        $this->run('DELETE FROM sessions WHERE user = ?', [$name]);
+        return (string) $name;
+    }
+
+    /**
+     * Who one is confirmed again at the provider (external-login.md §7): the session whose token hashes
+     * to $sessionHash, still open, is the account bound to $issuer and $sub; then its weighty changes
+     * are open for REAUTH_MS, as after confirmIdentity. Refused: "session" (over), "other-person".
+     */
+    public function confirmExternal(string $sessionHash, string $issuer, string $sub): array
+    {
+        $now = ($this->now)();
+        $row = $this->row('SELECT s.token_hash, s.user, s.created_at, s.seen_at, u.disabled FROM sessions s JOIN users u ON u.name = s.user WHERE s.token_hash = ?', [$sessionHash]);
+        if ($row === null || !hash_equals((string) $row['token_hash'], $sessionHash) || (int) $row['disabled'] === 1 || $now - (int) $row['seen_at'] >= $this->idleMs || $now - (int) $row['created_at'] >= $this->lifetimeMs) {
+            return ['ok' => false, 'reason' => 'session'];
+        }
+        $bound = $this->value('SELECT user FROM external_accounts WHERE issuer = ? AND subject = ?', [$issuer, $sub]);
+        if ($bound === null || $bound !== $row['user']) {
+            return ['ok' => false, 'reason' => 'other-person'];
+        }
+        $this->run('INSERT OR IGNORE INTO session_info (token_hash, agent, second) VALUES (?, \'\', 0)', [$sessionHash]);
+        $this->run('UPDATE session_info SET confirmed_at = ? WHERE token_hash = ?', [$now, $sessionHash]);
+        return ['ok' => true, 'name' => (string) $row['user']];
     }
 
     // One's own new password needs the one in use, and ends every session of theirs; the one
@@ -564,6 +708,10 @@ final class Accounts
      */
     public function beginSecondFactor(string $name): array
     {
+        // Another provider's account passes its second step there (external-login.md §6.1).
+        if ($this->isExternal($name)) {
+            return ['ok' => false, 'reason' => 'external-account'];
+        }
         $secret = self::base32Encode(random_bytes(20));
         return $this->write(function () use ($name, $secret): array {
             if ($this->row('SELECT 1 FROM users WHERE name = ?', [$name]) === null) {
@@ -1022,16 +1170,18 @@ final class Accounts
     private function passwordMatches(string $password, ?array $user): bool
     {
         // Too long to be anyone's (and bcrypt would cut it): checked anyway, then refused.
-        $hash = $user !== null ? (string) $user['password_hash'] : $this->stranger();
+        // Another provider's account has no hash (NO_PASSWORD): one is checked all the same, then refused.
+        $own = $user !== null && str_starts_with((string) $user['password_hash'], '$');
+        $hash = $own ? (string) $user['password_hash'] : $this->stranger();
         $verified = strlen($password) <= 4096 && password_verify($password, $hash);
-        return $user !== null && (int) $user['disabled'] === 0 && strlen($password) <= self::MAX_PASSWORD_BYTES && $verified;
+        return $own && (int) $user['disabled'] === 0 && strlen($password) <= self::MAX_PASSWORD_BYTES && $verified;
     }
 
     // A hash made as the users' are: the first user's (no one types their password under another
     // name and gets in, since the name has no user), or a new one while there are none.
     private function stranger(): string
     {
-        $hash = $this->value('SELECT password_hash FROM users ORDER BY created_at LIMIT 1', []);
+        $hash = $this->value("SELECT password_hash FROM users WHERE password_hash LIKE '$%' ORDER BY created_at LIMIT 1", []);
         return $hash !== null ? (string) $hash : $this->hash(bin2hex(random_bytes(16)));
     }
 

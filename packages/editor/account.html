@@ -17,6 +17,13 @@
   <p class="enroll-note" id="enroll-note" role="alert" hidden>このサイトでは、ログインに 2 段階認証が必須です。下の「2 段階認証」を設定すると、編集画面を使えるようになります。</p>
 
   <!-- The second step of signing in (docs/design/standalone.md §10). -->
+  <!-- Another provider's account (docs/design/external-login.md §8): its password, second step and passkeys are there. -->
+  <section class="new-post account-section" id="external-note" aria-labelledby="external-note-title" hidden>
+    <h2 id="external-note-title">外部のアカウント</h2>
+    <p><span id="external-who"></span> として、外部のアカウントでログインしています。</p>
+    <p class="posts-hint">パスワード・2 段階認証・パスキー・役割は、外部のアカウントの側で管理します。重い操作の前の本人確認も、外部のアカウントでもう一度ログインして行います。</p>
+  </section>
+
   <section class="new-post account-section" id="second-factor" aria-labelledby="second-factor-title">
     <h2 id="second-factor-title">2 段階認証</h2>
     <p class="posts-hint">ログイン時に、パスワードに加えて、スマートフォンの認証アプリ（Google Authenticator、Microsoft Authenticator など）に表示される 6 桁の確認コードを入力します。パスワードが知られても、そのスマートフォンがなければログインできません。</p>
@@ -149,7 +156,7 @@
     <div class="account-actions">
       <button type="button" class="danger" id="sessions-end-others" hidden>ほかの端末をすべてログアウト</button>
     </div>
-    <p class="posts-hint">心当たりのない端末があれば、その端末をログアウトしてから、パスワードを変更してください。</p>
+    <p class="posts-hint" id="sessions-hint">心当たりのない端末があれば、その端末をログアウトしてから、パスワードを変更してください。</p>
     <p class="posts-status" id="sessions-status" role="status" aria-live="polite"></p>
   </section>
 
