@@ -3659,7 +3659,7 @@ async function loadRawTrusted() {
 // An admin allows an Html's content to go out as written (asked first, saved first: the server trusts
 // only what is in the saved draft), or takes that back (the published page is written again at once).
 async function trustRawHtml(content, trust) {
-  if (trust && !window.confirm('この HTML を、書いたとおりに公開することを許可します。スクリプトや埋め込みは、サイトを見る人のブラウザで動きます。内容を変更すると、許可は解除されます。')) return;
+  if (trust && !window.confirm('この HTML を、書いたとおりに公開することを許可します。スクリプトや埋め込みは、サイトを見る人のブラウザで動きます。ページの文章を HTML として読むスクリプトなら、ほかの人が書いた文章も実行されることがあります。内容を変更すると、許可は解除されます。')) return;
   if (trust) {
     await saveNow();
     if (saving.conflict || state.source !== saving.savedSource) {

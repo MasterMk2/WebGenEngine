@@ -201,8 +201,9 @@ return [
     // share one origin. They then run with the editor's rights; leave it false unless you have read §8.3.
     'sameOriginScripts' => false,
     // An Html box's content published as written (scripts, iframes…), each content an admin allows, where
-    // plugins' scripts may run (docs/design/rendering.md §7.23). false: every Html box is sanitized. After
-    // turning it off, run --rebuild so that the published pages lose them at once.
+    // the site is apart from the editor's origin, whatever sameOriginScripts says (docs/design/rendering.md
+    // §7.23). false: every Html box is sanitized. After turning it off, run --rebuild so that the
+    // published pages lose them at once.
     'rawHtml' => false,
     // The .htaccess block that runs no script in the site's folder (§8.2): 'auto' writes it only
     // while that folder has no scripts of its own (a contact form's PHP keeps running, and the

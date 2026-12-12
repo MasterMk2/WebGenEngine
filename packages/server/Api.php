@@ -533,6 +533,9 @@ final class Api
     /** raw_html made in this request (rawHtmlTable), once. */
     private bool $rawTableMade = false;
 
+    /** Whether raw_html is there, looked at once (rawKept, while raw HTML is off): null before. */
+    private ?bool $rawTableThere = null;
+
     /** Raw HTML is on: the operator allowed it (rawHtml), and there is a site of pages. */
     private function rawHtmlOn(): bool
     {
@@ -562,16 +565,36 @@ final class Api
     }
 
     /**
-     * The contents an admin trusted for $pageId (oldest first): each a row whose content is its hash's.
+     * The contents an admin trusted for $pageId (oldest first) that go out as written now: none while the
+     * operator has raw HTML off, or for a part. The trusts are let go as the page changes either way.
      *
      * @return list<string>
      */
     private function rawTrusted(string $pageId): array
     {
-        if (!$this->rawHtmlFor($pageId)) {
-            return [];
+        $kept = $this->rawKept($pageId);
+        return $this->rawHtmlFor($pageId) ? $kept : [];
+    }
+
+    /**
+     * The trusts kept for $pageId (oldest first): each a row whose content is its hash's, and in the page's
+     * draft or its published version; the others taken away. Whether the operator has raw HTML on or not
+     * (the review of #277, low 1): a content an admin changed and published while it was off must not come
+     * back as written when it is on again. Nothing is made where the table never was.
+     *
+     * @return list<string>
+     */
+    private function rawKept(string $pageId): array
+    {
+        if (!$this->rawTableMade) {
+            if (!$this->rawHtmlFor($pageId)) {
+                $this->rawTableThere ??= $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'raw_html'")->fetchColumn() !== false;
+                if (!$this->rawTableThere) {
+                    return [];
+                }
+            }
+            $this->rawHtmlTable();
         }
-        $this->rawHtmlTable();
         $q = $this->db->prepare('SELECT hash, content FROM raw_html WHERE page = ? ORDER BY at, hash');
         $q->execute([$pageId]);
         $rows = $q->fetchAll(PDO::FETCH_ASSOC);

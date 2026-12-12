@@ -148,8 +148,24 @@ $rhRebuild = static function (array $env) use ($rhDir): array {
 check($code === 0 && str_contains($rhRead('news.html'), $rhScript) && str_contains($rhRead('blog/20261212-aaaa/index.html'), $rhScript), '--rebuild with raw HTML allowed and the site apart: as written: ' . $out);
 [$code, $out] = $rhRebuild(['WGE_RAW_HTML' => '1', 'WGE_ORIGIN' => 'http://127.0.0.1:8770', 'WGE_SITE_URL' => 'http://127.0.0.1:8770/']);
 check($code === 0 && !str_contains($rhRead('news.html'), 'wgeRaw'), '--rebuild with the site on the editor\'s origin: sanitized: ' . $out);
+// The review of #277, low 2: sameOriginScripts lets the operator's plugins' files run there, never the
+// contents trusted on the screen: on the editor's origin, sanitized still.
+$rhRebuild(['WGE_RAW_HTML' => '1', 'WGE_ORIGIN' => 'http://127.0.0.1:8770', 'WGE_SITE_URL' => 'https://fest.example/']);
+[$code, $out] = $rhRebuild(['WGE_RAW_HTML' => '1', 'WGE_ORIGIN' => 'http://127.0.0.1:8770', 'WGE_SITE_URL' => 'http://127.0.0.1:8770/', 'WGE_SAME_ORIGIN_SCRIPTS' => '1']);
+check($code === 0 && !str_contains($rhRead('news.html'), 'wgeRaw'), '--rebuild with the site on the editor\'s origin and sameOriginScripts: sanitized still: ' . $out);
 $rhRebuild(['WGE_RAW_HTML' => '1', 'WGE_ORIGIN' => 'http://127.0.0.1:8770', 'WGE_SITE_URL' => 'https://fest.example/']);
 [$code, $out] = $rhRebuild(['WGE_ORIGIN' => 'http://127.0.0.1:8770', 'WGE_SITE_URL' => 'https://fest.example/']);
 check($code === 0 && !str_contains($rhRead('news.html'), 'wgeRaw') && !str_contains($rhRead('blog/20261212-aaaa/index.html'), 'wgeRaw'), '--rebuild with the setting off: every Html sanitized: ' . $out);
+// The review of #277, low 1: while the operator has it off, the trusts are still let go as the pages
+// change. The admin changes the trusted content and publishes; a writer puts the old one back and asks;
+// with it on again, an editor publishes: the old content is sanitized.
+check($rh('POST', '/api/pages/news/draft', ['source' => $rhSource('<script>window.wgeNew = 1;</script>'), 'baseRevision' => 5], 'admin', false)[0] === 200
+    && $rh('POST', '/api/pages/news/publish', ['revision' => 6], 'admin', false)[0] === 200, 'raw HTML off: the admin changes the trusted content and publishes');
+$rh('POST', '/api/pages/news/draft', ['source' => $rhSource($rhScript), 'baseRevision' => 6], 'writer', false);
+$rh('POST', '/api/pages/news/request', ['revision' => 7, 'note' => ''], 'writer', false);
+$reviews = array_column($rh('GET', '/api/reviews', null, 'editor')[1]['reviews'] ?? [], null, 'page');
+$rh('POST', '/api/pages/news/publish', ['revision' => 7], 'editor');
+check(!isset($reviews['news']['rawHtml']) && !str_contains($rhRead('news.html'), 'wgeRaw') && ($rh('GET', '/api/pages/news/raw-html')[1]['trusted'] ?? null) === [],
+    'raw HTML on again: the old content a writer put back while it was off is sanitized, its trust let go: ' . json_encode($reviews['news'] ?? null));
 $rhDb = null;
 removeTree($rhDir);

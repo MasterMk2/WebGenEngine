@@ -313,6 +313,11 @@ final class HtmlSanitizer
                 $i = $end;
                 continue;
             }
+            // A "<" at the very end: what comes after it (with no line break between, as a part put
+            // inline would have it) would begin a tag (the review of #277).
+            if ($next === '') {
+                return 'tag';
+            }
             if (preg_match('/^[A-Za-z]$/D', $next) !== 1) {
                 // A "<" before no letter is a character.
                 $i = $lt + 1;

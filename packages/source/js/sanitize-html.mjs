@@ -267,6 +267,9 @@ export function rawHtmlProblem(html) {
       i = end;
       continue;
     }
+    // A "<" at the very end: what comes after it (with no line break between, as a part put inline
+    // would have it) would begin a tag (the review of #277).
+    if (next === undefined) return 'tag';
     if (!isLetter(next)) {
       // A "<" before no letter is a character.
       i = lt + 1;

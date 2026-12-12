@@ -17,7 +17,8 @@
 //   sameOriginScripts  true lets plugins' scripts run on a site that shares the editor's origin (§8.3);
 //                      without it, only those that come with WebGenEngine, as it ships them (plugins.md §9)
 //   rawHtml            true lets admins publish an Html box's content as written, each content they
-//                      trust (scripts, iframes…), where plugins' scripts may run (rendering.md §7.23);
+//                      trust (scripts, iframes…), where the site is apart from the editor's origin
+//                      (never by sameOriginScripts; rendering.md §7.23);
 //                      without it, every Html box is sanitized. Turned off: --rebuild writes them all again
 //   siteHtaccess       the site's .htaccess block: "auto" (default: not over scripts the site has of its
 //                      own), true (always) or false (never) (§8.2)
@@ -591,10 +592,11 @@ $redirects = new Redirects($db, Redirects::foldersUnder($site, $skip));
 // The time zone it is opened with is the settings' as they are when it is opened (SiteAdmin::open):
 // where they give none, Asia/Tokyo, never the zone this request began with (the screen's may have been
 // taken away since, and the pages written again then are written in Japan's: site-settings.md §12).
-// Raw HTML of admins (rendering.md §7.23): where the operator allows it, and only where plugins' scripts
-// may run (the site apart from the editor's origin, or sameOriginScripts): a script there would act as
-// whoever opens the page on the editor's origin.
-$rawHtml = $setting('rawHtml', 'WGE_RAW_HTML') === '1' && $viewerScripts;
+// Raw HTML of admins (rendering.md §7.23): where the operator allows it, and only where the site is apart
+// from the editor's origin: a script there would act as whoever opens the page on the editor's origin.
+// Never by sameOriginScripts, which lets the operator's plugins' files run there, not what is trusted on
+// the screen (the review of #277, low 2).
+$rawHtml = $setting('rawHtml', 'WGE_RAW_HTML') === '1' && $origins !== null && Standalone::siteApart($siteUrl, $origins);
 $open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml): array|string {
     $screen = SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE);
     return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml);
