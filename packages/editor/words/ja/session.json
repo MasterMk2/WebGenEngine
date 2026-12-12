@@ -1,0 +1,22 @@
+{
+  "session.role.admin": "管理者",
+  "session.role.editor": "編集者",
+  "session.role.writer": "書き手",
+  "session.server-error": "サーバーでエラーが起きました（応答 {status}）。しばらくしてから再読み込みしてください。続くときはサーバー管理者に連絡してください。",
+  "session.network": "サーバーに接続できませんでした。接続を確認して、もう一度試してください。",
+  "session.blocked": "サーバーに拒否されました。サーバーの防御機能（WAF）が止めた可能性があります。",
+  "session.device": "{os} の {browser}",
+  "session.who": "{name}（{role}）",
+  "session.who.admin": "アカウント設定・ユーザー管理",
+  "session.who.own": "アカウント設定",
+  "session.sign-out": "ログアウト",
+  "session.nudge": "2 段階認証を設定する",
+  "session.nudge.title": "2 段階認証が未設定です。設定すると、パスワードが知られてもログインされにくくなります。",
+  "session.expired": "ログインの期限が切れました。編集中の内容はこの画面に残っています。",
+  "session.expired.again": "ログインし直す",
+  "session.again.title": "{name} としてログインし直す",
+  "session.sign-in-failed": "ログインできませんでした。もう一度試してください。",
+  "session.enroll-needed": "続けるには、2 段階認証の設定が必要です。{link}。設定が終わったら、もう一度ログインしてください。",
+  "session.enroll-needed.link": "アカウント画面を新しいタブで開く",
+  "session.account-tab": "アカウントの画面を新しいタブで開く"
+}

@@ -53,6 +53,8 @@ final class SiteSource
         'login_attempts' => 'left',
         'second_factors' => 'left',
         'recovery_codes' => 'left',
+        // Each person's language for the admin screens (admin-english.md §4.1).
+        'account_prefs' => 'left',
         'operator_files' => 'left',
         // Accounts of another provider, and the sign-ins at it in flight (external-login.md §4, §6).
         'external_accounts' => 'left',

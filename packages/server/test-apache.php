@@ -303,6 +303,13 @@ check($status === 200 && str_contains($body, 'editor.mjs') && ($headers['cache-c
 check($status === 200 && str_contains($body, 'export function convertWpTheme') && str_contains($headers['content-type'] ?? '', 'javascript') && $importStatus === 200 && str_contains($importHeaders['content-type'] ?? '', 'javascript'), "A: the theme screen's reading of WordPress themes is served ({$status} {$importStatus})");
 [$status, $headers, $body] = http('GET', "{$a}/api/ping");
 check($status === 401 && (json_decode($body, true)['login'] ?? null) === true && ($headers['cache-control'] ?? '') === 'no-store, private', "A: ping before signing in ({$status})");
+// The admin screens' words (admin-english.md): the editor's tables in a folder of its own, the script
+// run before a page is drawn, and the server's own tables (its words in the language asked).
+[$status, $headers, $body] = http('GET', "{$a}/editor/words/en/nav.json");
+[$bootStatus, $bootHeaders, $boot] = http('GET', "{$a}/editor/words-boot.js");
+check($status === 200 && (json_decode($body, true)['nav.item.home'] ?? null) === 'Home' && str_contains($headers['content-type'] ?? '', 'json') && $bootStatus === 200 && str_contains($bootHeaders['content-type'] ?? '', 'javascript') && str_contains($boot, 'wge_lang'), "A: the words' tables and words-boot.js come with the editor ({$status}, {$bootStatus})");
+[$status, , $body] = http('GET', "{$a}/api/ping", null, ['X-WGE-Lang' => 'en']);
+check($status === 401 && (json_decode($body, true)['message'] ?? null) === 'Please sign in. If you have been away for a while, sign in again.', "A: the server's words in English, from its own tables ({$status})");
 // The editor's answers are PHP's, each saying nosniff once (Standalone::HEADERS): its page, its files, the API.
 foreach (['/editor/', '/editor/editor.mjs', '/api/ping'] as $path) {
     [$status, $headers] = http('GET', $a . $path);
@@ -371,7 +378,9 @@ check(in_array($status, [301, 302], true) && str_ends_with($headers['location'] 
 check($status === 302 && ($headers['location'] ?? '') === '/cms/editor/', "B: /cms/ goes to the editor ({$status})");
 [$status, , $body] = http('GET', "{$b}/cms/editor/");
 check($status === 200 && str_contains($body, 'editor.mjs'), "B: the editor in the folder ({$status})");
-foreach (['data/wge.sqlite', 'data/audit.jsonl', 'data/first-admin.txt', 'data/plugins/collection-filter/plugin.json', 'settings.php', 'packages/server/Accounts.php', ''] as $path) {
+[$status, , $body] = http('GET', "{$b}/cms/editor/words/ja/common.json");
+check($status === 200 && (json_decode($body, true)['common.lang.en'] ?? null) === 'English', "B: the words' tables in the folder ({$status})");
+foreach (['data/wge.sqlite', 'data/audit.jsonl', 'data/first-admin.txt', 'data/plugins/collection-filter/plugin.json', 'settings.php', 'packages/server/Accounts.php', 'packages/server/words/ja/auth.json', ''] as $path) {
     refused("{$wgeB}/{$path}", 'B: the WebGenEngine folder in the public one', 'WebGenEngine');
 }
 refused("{$wgeB}/data/wge.sqlite", 'B: the database', 'SQLite format');

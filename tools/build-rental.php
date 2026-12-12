@@ -121,6 +121,9 @@ $server[] = 'PluginAdopt.php';
 $server[] = 'Updates.php';
 // Old addresses sent on to where their pages are now (docs/design/redirects.md).
 $server[] = 'Redirects.php';
+// The server's words in each language, and their tables (docs/design/admin-english.md).
+$server[] = 'Words.php';
+copyTree($repo . '/packages/server/words', $home . '/packages/server/words', static fn (string $f): bool => str_ends_with($f, '.json'));
 foreach ($server as $file) {
     $content = read($repo . '/packages/server/' . $file);
     if ($file === 'Updates.php') {

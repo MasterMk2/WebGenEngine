@@ -1,0 +1,8 @@
+{
+  "reauth.title": "Confirm it’s you",
+  "reauth.ask": "Before you do this, enter your password again.",
+  "reauth.note": "{said} For 10 minutes after this, you can continue without entering it again.",
+  "reauth.password": "Your current password",
+  "reauth.confirm": "Confirm",
+  "reauth.failed": "Could not confirm. Try again."
+}
