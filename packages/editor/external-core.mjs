@@ -35,6 +35,37 @@ export function reauthWords(reason) {
   return [`${REAUTH[reason] ?? LOGIN[reason] ?? '本人確認できませんでした。'}`, false];
 }
 
+/**
+ * A link that begins signing in with the provider at once (external-login.md §8.1): "#external=start",
+ * or "#external=start&next=<the page, encodeURIComponent'd>". Null for any other fragment (a refusal
+ * coming back, "#external=flow", never begins again). The page is as written, not yet checked: the
+ * sign-in page checks it as every #next= (session.mjs PAGES), and the server again.
+ */
+export function startLink(hash) {
+  const m = /^#external=start(?:&next=([A-Za-z0-9._%-]{1,200}))?$/.exec(typeof hash === 'string' ? hash : '');
+  if (!m) return null;
+  let next = '';
+  try {
+    next = m[1] === undefined ? '' : decodeURIComponent(m[1]);
+  } catch {
+    // A broken escape: the home.
+  }
+  return { next };
+}
+
+/** Resolves once `doc` (the page's document) is in front: at once when it is, else at its visibilitychange to visible. */
+export function whenShown(doc) {
+  if (doc.visibilityState === 'visible') return Promise.resolve();
+  return new Promise((shown) => {
+    const seen = () => {
+      if (doc.visibilityState !== 'visible') return;
+      doc.removeEventListener('visibilitychange', seen);
+      shown();
+    };
+    doc.addEventListener('visibilitychange', seen);
+  });
+}
+
 /** The value of `key` in a fragment such as "#external=flow" or "#reauth=done"; null when it has none. */
 export function fragmentValue(hash, key) {
   const m = new RegExp(`^#${key}=([a-z-]{1,32})$`).exec(typeof hash === 'string' ? hash : '');

@@ -1,12 +1,21 @@
 // The sign-in page (docs/design/standalone.md §5). It comes back to the page that sent people here
-// (#next=), one of the editor's own pages only.
+// (#next=), one of the editor's own pages only. Opened by a link "#external=start" (with "&next="),
+// it begins signing in with the provider by itself (external-login.md §8.1).
 
-import { fragmentValue, loginWords } from './external-core.mjs';
+import { fragmentValue, loginWords, startLink, whenShown } from './external-core.mjs';
 import { addedWords, markSeen, passkeysHere, signInWithPasskey, unseenPasskeys } from './passkey.mjs';
 import { call, enrollNeeded, loginNeeded, nextPage, said } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
-const next = nextPage(location.hash);
+// A link that begins at once: its page checked as every #next= is, and the mark taken away now, so
+// that reloading this page, or coming back to it, never begins again (§8.1).
+const start = startLink(location.hash);
+const next = start === null ? nextPage(location.hash) : nextPage(`#next=${encodeURIComponent(start.next)}`);
+if (start !== null) history.replaceState(null, '', `${location.pathname}#next=${encodeURIComponent(next)}`);
+// The link followed on this page already open: only its fragment changes, and nothing runs again. Read afresh.
+addEventListener('hashchange', () => {
+  if (startLink(location.hash) !== null) location.reload();
+});
 const form = $('login-form');
 // Shown once ping says this server signs people in, where this browser and address can use passkeys.
 let passkeys = false;
@@ -147,6 +156,13 @@ if (enrollNeeded(ping)) {
     }
   }
   if (refused) status(refused, 'error');
+  // Opened by a link that begins at once (§8.1), where this server has a provider: as if its button
+  // were pressed, once this page is in front (a tab opened behind begins when it is shown). Without
+  // a provider, the page stays as it is.
+  if (start !== null && !$('external-step').hidden) {
+    await whenShown(document);
+    $('external-signin').click();
+  }
   // Not when something is typed already (the page was quick to type into).
   if (document.activeElement === document.body && !$('local-step').hidden) $('login-name').focus();
   // No one yet, and the operator put a passphrase on the server: the first admin is made there (§8.4).
