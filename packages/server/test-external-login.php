@@ -39,6 +39,8 @@ use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\ExternalLogin;
+use WebGenEngine\Server\Mail;
+use WebGenEngine\Server\Notices;
 use WebGenEngine\Server\Passkeys;
 use WebGenEngine\Server\Schema;
 use WebGenEngine\Server\SecretFile;
@@ -309,7 +311,7 @@ check(Accounts::externalName('https://a', 's') !== Accounts::externalName('https
 $secondsOf = $seconds;
 $jar = [];
 /** A server on its own, as standalone-entry.php makes one, with sign-in at $p. */
-$serve = static function (FakeProvider $p, array $settings = [], bool $required = true, string $base = '', array $origins = ['https://cms.example.com']) use ($now, $cheap, $tmp, $format, $renderer, $packages, $secretFile): array {
+$serve = static function (FakeProvider $p, array $settings = [], bool $required = true, string $base = '', array $origins = ['https://cms.example.com'], ?Mail $mail = null) use ($now, $cheap, $tmp, $format, $renderer, $packages, $secretFile): array {
     $db = TestDb::open('sqlite::memory:');
     $accounts = new Accounts($db, $now, hashOptions: $cheap, source: '198.51.100.7');
     $audit = $tmp . '/audit-' . bin2hex(random_bytes(4)) . '.jsonl';
@@ -319,8 +321,9 @@ $serve = static function (FakeProvider $p, array $settings = [], bool $required 
         throw new RuntimeException((string) $s);
     }
     $external = new ExternalLogin($db, $s['config'], $s['secret'], $tmp . '/cache-' . bin2hex(random_bytes(4)) . '.json', $p->http(), $now);
-    $sa = new Standalone($accounts, $api, $db, $packages, $tmp . '/site', $origins, $audit, $now, copySamples: false, base: $base, secondFactorRequired: $required, passkeys: new Passkeys($db, $accounts, $now), externalLogin: $external);
-    return [$sa, $accounts, $db, $audit, $external];
+    $notices = $mail === null ? null : new Notices($db, $mail, '合成の会', $origins[0], 'Asia/Tokyo', $now);
+    $sa = new Standalone($accounts, $api, $db, $packages, $tmp . '/site', $origins, $audit, $now, copySamples: false, base: $base, secondFactorRequired: $required, notices: $notices, passkeys: new Passkeys($db, $accounts, $now), externalLogin: $external);
+    return [$sa, $accounts, $db, $audit, $external, $notices];
 };
 /** One request as a browser sends it; [status, headers, body (decoded JSON, or the text)]. */
 $req = static function (Standalone $sa, string $method, string $target, ?array $body = null, ?string $as = null, array $headers = [], string $host = 'cms.example.com') use (&$jar): array {
@@ -439,10 +442,45 @@ check($location($headers) === '/editor/home.html', 'and this provider\'s iss is 
 [$status, $headers] = $req($sa, 'GET', '/api/login/external/callback?' . $q8, null, 'b8', [], 'evil.example');
 check($status === 403, 'the way back on a host not the editor\'s is refused');
 
+// A browser not seen before is told of by e-mail (mail.md §13); one known is not, though its mark (a
+// Strict cookie) does not come with the provider's way back: begin's request brought it.
+$outbox = [];
+$mailed = new Mail('noreply@example.com', '合成の会', static function (string $to, string $subject) use (&$outbox): bool {
+    $outbox[] = (string) preg_replace_callback('/=\?UTF-8\?B\?([A-Za-z0-9+\/=]+)\?= ?/', static fn (array $m): string => (string) base64_decode($m[1], true), $subject);
+    return true;
+});
+$pn = new FakeProvider('https://id.example.org', 'wge', 's3cret:with&odd=chars', $seconds);
+[$sn, , $dbN, , , $notN] = $serve($pn, mail: $mailed);
+// The way back as a browser sends it from the provider's site: the Lax binding only, no Strict cookie.
+$backFrom = static function (string $as) use (&$jar): array {
+    return ['cookie' => '__Host-wge-external=' . ($jar[$as]['__Host-wge-external'] ?? '')];
+};
+$noticed = static function (string $as) use ($req, $sn, $pn, $backFrom): void {
+    [, , $b] = $req($sn, 'POST', '/api/login/external/begin', [], $as);
+    $req($sn, 'GET', '/api/login/external/callback?' . $pn->authorize((string) $b['url'], ['sub' => 'person-n']), null, $as, $backFrom($as));
+};
+$noticed('phone');
+$nn = Accounts::externalName('https://id.example.org', 'person-n');
+// An address confirmed, taking the sign-in notices (as passkeys' test sets one).
+$notN->manage('POST', '/api/notices/address', ['address' => 'person@example.jp'], ['name' => $nn], true, null, '');
+$dbN->prepare('INSERT OR REPLACE INTO user_mail (user, address, confirmed_at, login, review, changed_at) VALUES (?, ?, 1, 1, 1, 1)')->execute([$nn, 'person@example.jp']);
+$outbox = [];
+$noticed('phone');
+check(count($outbox) === 1 && str_contains($outbox[0], '新しい端末') && isset($jar['phone']['__Host-wge-device']), 'signed in at the provider from a browser not seen before: told of, and the browser gets its mark');
+$outbox = [];
+$noticed('phone');
+check($outbox === [], 'again from that browser: known (its mark taken at begin), nothing sent');
+$outbox = [];
+$noticed('laptop');
+check(count($outbox) === 1, 'another browser: told of');
+$sn = $dbN = $notN = null;
+
 // ------------------------------------------------- part 5: each check of the ID token, spoilt
 
 $spoilt = [
     'signed with RS256 where ES256 is set' => [[], ['alg' => 'RS256'], 'r1'],
+    'signed with the ES256 key but saying RS256 in its header' => [[], ['alg' => 'RS256'], 'k1'],
+    'signed with the ES256 key but saying ES384 in its header' => [[], ['alg' => 'ES384'], 'k1'],
     'alg none and no signature' => [[], ['alg' => 'none', 'kid' => null], null, static fn (FakeProvider $p, array $h, array $c): string => ExternalLogin::b64(json_encode(['alg' => 'none'])) . '.' . ExternalLogin::b64(json_encode($c)) . '.'],
     'HS256 keyed with the client\'s secret' => [[], [], null, static fn (FakeProvider $p, array $h, array $c): string => ($in = ExternalLogin::b64(json_encode(['alg' => 'HS256'])) . '.' . ExternalLogin::b64(json_encode($c))) . '.' . ExternalLogin::b64(hash_hmac('sha256', $in, $p->secret, true))],
     'a signature of another key of the same kid' => [[], [], null, static function (FakeProvider $p, array $h, array $c): string {

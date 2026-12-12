@@ -52,7 +52,7 @@ final class Schema
         ],
         // ExternalLogin.php
         'external_flows' => [
-            "CREATE TABLE IF NOT EXISTS external_flows ( state_hash TEXT PRIMARY KEY, binding_hash TEXT NOT NULL, nonce TEXT NOT NULL, verifier TEXT NOT NULL, purpose TEXT NOT NULL CHECK (purpose IN ('login', 'reauth')), session_hash TEXT, origin TEXT NOT NULL, base TEXT NOT NULL, next TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL )",
+            "CREATE TABLE IF NOT EXISTS external_flows ( state_hash TEXT PRIMARY KEY, binding_hash TEXT NOT NULL, nonce TEXT NOT NULL, verifier TEXT NOT NULL, purpose TEXT NOT NULL CHECK (purpose IN ('login', 'reauth')), session_hash TEXT, origin TEXT NOT NULL, base TEXT NOT NULL, next TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', device TEXT, created_at INTEGER NOT NULL )",
         ],
         // Api.php
         'page_lang' => [

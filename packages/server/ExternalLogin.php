@@ -75,6 +75,7 @@ final class ExternalLogin
             base TEXT NOT NULL,
             next TEXT NOT NULL,
             source TEXT NOT NULL DEFAULT \'\',
+            device TEXT,
             created_at INTEGER NOT NULL
         )');
     }
@@ -207,11 +208,13 @@ final class ExternalLogin
     /**
      * A sign-in begun (§4): the provider's address to go to, and the binding's value for the cookie.
      * $purpose "login", or "reauth" for confirming who one is again (§7), with the session's token's
-     * hash. Refused: "throttled" (too many begun), "provider" (its discovery document cannot be read).
+     * hash. $device is the browser's marks of the sign-in notices (mail.md §13), sent with this request
+     * (the editor's own) but not with the provider's way back (their cookie is Strict): kept for it.
+     * Refused: "throttled" (too many begun), "provider" (its discovery document cannot be read).
      *
      * @return array{ok: true, url: string, binding: string}|array{ok: false, reason: string}
      */
-    public function begin(string $purpose, string $origin, string $base, string $next, string $source, ?string $sessionHash = null): array
+    public function begin(string $purpose, string $origin, string $base, string $next, string $source, ?string $sessionHash = null, ?string $device = null): array
     {
         $now = ($this->now)();
         $this->run('DELETE FROM external_flows WHERE created_at <= ?', [$now - self::FLOW_MS]);
@@ -229,8 +232,8 @@ final class ExternalLogin
         $nonce = self::b64(random_bytes(32));
         $verifier = self::b64(random_bytes(32));
         $binding = self::b64(random_bytes(32));
-        $this->run('INSERT INTO external_flows (state_hash, binding_hash, nonce, verifier, purpose, session_hash, origin, base, next, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
-            hash('sha256', $state), hash('sha256', $binding), $nonce, $verifier, $purpose, $sessionHash, $origin, $base, self::page($next), $source, $now,
+        $this->run('INSERT INTO external_flows (state_hash, binding_hash, nonce, verifier, purpose, session_hash, origin, base, next, source, device, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+            hash('sha256', $state), hash('sha256', $binding), $nonce, $verifier, $purpose, $sessionHash, $origin, $base, self::page($next), $source, $device !== null && strlen($device) <= 1024 ? $device : null, $now,
         ]);
         $query = [
             'response_type' => 'code',
@@ -336,7 +339,7 @@ final class ExternalLogin
         if (!$bound) {
             return null;
         }
-        return ['purpose' => (string) $row['purpose'], 'sessionHash' => $row['session_hash'], 'origin' => (string) $row['origin'], 'base' => (string) $row['base'], 'next' => (string) $row['next'], 'nonce' => (string) $row['nonce'], 'verifier' => (string) $row['verifier'], 'createdAt' => (int) $row['created_at']];
+        return ['purpose' => (string) $row['purpose'], 'sessionHash' => $row['session_hash'], 'origin' => (string) $row['origin'], 'base' => (string) $row['base'], 'next' => (string) $row['next'], 'device' => $row['device'] === null ? null : (string) $row['device'], 'nonce' => (string) $row['nonce'], 'verifier' => (string) $row['verifier'], 'createdAt' => (int) $row['created_at']];
     }
 
     /** The code exchanged at the token endpoint (§5.3): the ID token, or why not (for the log). */

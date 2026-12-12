@@ -1052,7 +1052,7 @@ final class Standalone
             return self::failed('not-external', 409);
         }
         $origin = $this->origins[(int) array_search(strtolower($headers['host'] ?? ''), $this->hosts, true)];
-        $begun = $this->externalLogin->begin($reauth ? 'reauth' : 'login', $origin, $this->base, ExternalLogin::page($input['next'] ?? null), $this->accounts->source(), $reauth ? hash('sha256', (string) $token) : null);
+        $begun = $this->externalLogin->begin($reauth ? 'reauth' : 'login', $origin, $this->base, ExternalLogin::page($input['next'] ?? null), $this->accounts->source(), $reauth ? hash('sha256', (string) $token) : null, $this->deviceOf($headers));
         if (!$begun['ok']) {
             return $begun['reason'] === 'throttled'
                 ? self::json(429, ['ok' => false, 'reason' => 'throttled', 'message' => '外部のアカウントでのログインが続けて始められたため、しばらく受け付けません。10 分ほど待ってから、もう一度試してください。'])
@@ -1114,8 +1114,9 @@ final class Standalone
         $user = (string) $opened['account']['name'];
         $this->record($user, self::EXTERNAL_CALLBACK, 200);
         $session = (string) $opened['token'];
-        // A browser not seen before is told of by e-mail, as at the other ways of signing in (mail.md §13).
-        $device = $this->notices?->signedIn($user, $this->deviceOf($headers), $agent, fn (): bool => $this->accounts->session($session) !== null, hash('sha256', $session));
+        // A browser not seen before is told of by e-mail, as at the other ways of signing in (mail.md §13):
+        // its marks as begin's request brought them (the way back from another site brings no Strict cookie).
+        $device = $this->notices?->signedIn($user, $flow['device'] ?? $this->deviceOf($headers), $agent, fn (): bool => $this->accounts->session($session) !== null, hash('sha256', $session));
         return $back(ExternalLogin::page($flow['next']), $device === null ? [$this->cookieFor($session)] : [$this->cookieFor($session), $this->deviceCookieFor($device)]);
     }
 

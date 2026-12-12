@@ -85,6 +85,7 @@ WGE のアカウントの代わりに、外の発行元（OpenID Provider）の�
 | `session_hash` | `reauth` のとき、始めたセッションのトークンの SHA-256 |
 | `origin`・`next` | 戻り先の origin と、エディタのページ |
 | `source`・`created_at` | アクセス元（`Accounts::sourceOf`）と時刻 |
+| `device` | 新しい端末からのログインの知らせ（mail.md §13）の、ブラウザの印。印の Cookie は Strict で戻りには付かないので、`begin`（同じオリジンの要求）で受けて残す。10 分で消える |
 
 - **束縛の Cookie**：`__Host-wge-external`（フォルダに置いたときは `__Secure-wge-external`、http の開発では `wge-external`）。`HttpOnly`・`Secure`・`Path=<base>/`・`Max-Age=600`、**`SameSite=Lax`**
   - Lax にする理由：発行元から戻る遷移はよそのサイトからの GET なので、`Strict` の Cookie は付かない（セッションの Cookie もパスキーの束縛も Strict）。Lax はよそからの最上位の GET には付き、よそからの POST や枠の中の要求には付かない
@@ -165,7 +166,7 @@ WGE のアカウントの代わりに、外の発行元（OpenID Provider）の�
 
 - 今のセッションと同じ（無操作 2 時間・最長 12 時間。Cookie も同じ）。外のアカウントだけ短くはしない（§10 の 2）
 - 戻りの要求には `Strict` のセッションの Cookie が付かないので、「ブラウザが持ってきた古いセッションを消す」（standalone.md §4.2）は外のログインでは効かない。新しいトークンの Cookie で上書きするので、古いセッションはブラウザからは使われず、期限で消える
-- 新しい端末からのログインの知らせ（mail.md §13）は、パスワードやパスキーのログインと同じに送る
+- 新しい端末からのログインの知らせ（mail.md §13）は、パスワードやパスキーのログインと同じに送る。ブラウザの印は `begin` のときのもの（§4 の `device`）で見る。戻りの要求には Strict の印が付かず、そのままでは毎回「新しい端末」になるため
 
 ### 6.3 ログインの試行の制限との関係
 
