@@ -1269,6 +1269,10 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .post-featured-img[hidden] { display: none; }
 .post-featured-none { margin: 0; }
 .post-featured .entry-image-buttons button { min-height: 36px; }
+/* A page's or a post's title for search results and "not shown in search engines", after them (wp-import.md §12.9). */
+.seo-settings { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.seo-settings .field { margin: 0; }
+.seo-settings .note { margin: 0; }
 .term-checks { display: grid; max-height: 14em; overflow: auto; }
 .term-check { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; overflow-wrap: anywhere; }
 .term-check input { flex: none; width: 18px; height: 18px; margin: 0; }

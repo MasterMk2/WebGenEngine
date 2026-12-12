@@ -450,7 +450,7 @@ final class SiteSource
             $rows = $this->db->query('SELECT p.id, ' . ($of === 'draft' ? 'p.draft_source' : 'v.source') . ' AS source, v.id IS NOT NULL AS live FROM pages p LEFT JOIN versions v ON v.page = p.id AND v.id = p.published
                 WHERE p.id NOT IN (SELECT id FROM deleted_pages)')->fetchAll(PDO::FETCH_ASSOC);
             $meta = [];
-            foreach ($this->db->query('SELECT id, title, date, description, path, featured FROM page_meta')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            foreach ($this->db->query('SELECT id, title, date, description, path, featured, seo_title, noindex FROM page_meta')->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $meta[(string) $r['id']] = $r;
             }
             // The names of the parts people made and of their slots (nocode-plugins.md §2.6), when there are any.
@@ -521,6 +521,16 @@ final class SiteSource
             } elseif (isset($partMeta[$id])) {
                 // A part people made: its name to show and its slots' (site-export.md §2.1, nocode-plugins.md §2.6).
                 $item += $partMeta[$id];
+            }
+            // A page's or a post's title for search results and "not shown in search engines", when set
+            // (wp-import.md §12.9; site-export.md §2.1).
+            if ($m !== null && in_array($kind['kind'], ['page', 'other', 'post'], true) && $id !== Site::NOT_FOUND) {
+                if ((string) ($m['seo_title'] ?? '') !== '') {
+                    $item['seoTitle'] = (string) $m['seo_title'];
+                }
+                if ((int) ($m['noindex'] ?? 0) === 1) {
+                    $item['noindex'] = true;
+                }
             }
             $item['published'] = $source['live'];
             $files[] = ['file' => $file, 'bytes' => $bytes, 'item' => $item];
@@ -877,7 +887,7 @@ final class SiteSource
                 $deleted[(string) $id] = true;
             }
             $meta = [];
-            foreach ($this->db->query('SELECT id, title, date, description, path, featured FROM page_meta')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            foreach ($this->db->query('SELECT id, title, date, description, path, featured, seo_title, noindex FROM page_meta')->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $meta[(string) $r['id']] = $r;
                 // A post's featured picture (blog.md §15) is its use too, as Media::uses counts it.
                 if (preg_match(self::FEATURED, (string) $r['featured']) === 1) {
@@ -1021,7 +1031,9 @@ final class SiteSource
 
     /**
      * The titles and such the manifest says that the server does not (site-export.md §4.4): never put
-     * back, said so. Only what the manifest gives as a string is looked at.
+     * back, said so. Only what the manifest gives as a string is looked at; but a title for search
+     * results and noindex (wp-import.md §12.9), written only when set, are none when it leaves them out
+     * (a zip made before them says the site's differ, when the site has them).
      */
     private function metaNote(array $item, string $id, string $kind, array $server): array
     {
@@ -1035,6 +1047,14 @@ final class SiteSource
             if (is_string($item[$key] ?? null) && ($m[$key] ?? null) !== null && $item[$key] !== (string) $m[$key] && !($key === 'path' && (string) $m[$key] === '')) {
                 $differ[] = $key;
             }
+        }
+        // A title for search results and "not shown in search engines" (wp-import.md §12.9): written only
+        // when set, so one the manifest leaves out is none.
+        if ((is_string($item['seoTitle'] ?? null) ? $item['seoTitle'] : '') !== (string) ($m['seo_title'] ?? '')) {
+            $differ[] = 'seoTitle';
+        }
+        if (($item['noindex'] ?? false) !== ((int) ($m['noindex'] ?? 0) === 1)) {
+            $differ[] = 'noindex';
         }
         return $differ === [] ? [] : ['meta' => $differ];
     }

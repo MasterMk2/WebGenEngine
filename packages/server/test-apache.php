@@ -491,7 +491,10 @@ check($status === 200 && $pageStatus === 200 && str_contains($pageBody, '<iframe
 foreach (['/cms/editor/index.html', '/cms/editor/login.html', '/cms/editor/editor.mjs', '/cms/api/ping', '/cms/', '/cms/editor/none.html', '/cms/api/none'] as $path) {
     foreach ([[], ['Cookie' => (string) $cookieB]] as $signedIn) {
         [$status, $headers] = http('GET', $b . $path, null, $signedIn);
-        check(($headers['x-frame-options'] ?? null) === 'DENY' && in_array("frame-ancestors 'none'", array_map('trim', explode(';', $headers['content-security-policy'] ?? '')), true), "B: {$path} is put in no frame" . ($signedIn === [] ? '' : ', signed in') . " ({$status} " . ($headers['x-frame-options'] ?? '-') . ' / ' . ($headers['content-security-policy'] ?? '-') . ')');
+        // And stylesheets and fonts from the editor's server and Google Fonts only (the site's theme has no font.stylesheet; standalone.md §7.1).
+        $policy = array_map('trim', explode(';', $headers['content-security-policy'] ?? ''));
+        check(in_array("style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", $policy, true) && in_array("font-src 'self' https://fonts.gstatic.com", $policy, true), "B: {$path}: stylesheets and fonts from the editor's server and Google Fonts only" . ($signedIn === [] ? '' : ', signed in'));
+        check(($headers['x-frame-options'] ?? null) === 'DENY' && in_array("frame-ancestors 'none'", array_map('trim', explode(';', $headers['content-security-policy'] ?? '')), true), "B: {$path} is put in no frame" . ($signedIn === [] ? '' : ', signed in') ." ({$status} " . ($headers['x-frame-options'] ?? '-') . ' / ' . ($headers['content-security-policy'] ?? '-') . ')');
     }
 }
 
