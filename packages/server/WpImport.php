@@ -552,16 +552,16 @@ final class WpImport
         'description-long' => '説明文（抜粋・SEO プラグインの説明文）が 300 文字を超えていたため、切りました。',
         'yoast-variables' => '説明文に Yoast SEO の変数（%%title%% など）があります。そのままでは文字として表示されるので、修正してください。',
         // Yoast SEO's title for search results (§12.2): put in the page's own since B11 (§12.9).
-        'yoast-title' => 'Yoast SEO で設定されていた検索結果用のタイトルを、このページの「検索結果のタイトル」（エディタの「検索と共有」）に入れました。',
-        'yoast-title-variables' => 'Yoast SEO の検索結果用のタイトルに、置き換えられない変数（%%title%% など）があるため、入れていません。WordPress の画面で実際のタイトルを確認し、必要ならエディタの「検索と共有」で入力してください。',
+        'yoast-title' => 'Yoast SEO で設定されていた検索結果用のタイトルを、このページの「検索結果のタイトル」（エディタの右の欄の「検索エンジンでの表示」）に入れました。',
+        'yoast-title-variables' => 'Yoast SEO の検索結果用のタイトルに、置き換えられない変数（%%title%% など）があるため、入れていません。WordPress の画面で実際のタイトルを確認し、必要ならエディタの右の欄の「検索結果のタイトル」に入力してください。',
         // SEO SIMPLE PACK's (§12.6): the same as Yoast SEO's; its snippet tags are %_page_title_% and the like.
         'ssp-variables' => '説明文に SEO SIMPLE PACK のスニペットタグ（%_sep_% など）があります。そのままでは文字として表示されるので、修正してください。',
-        'ssp-title' => 'SEO SIMPLE PACK で設定されていた検索結果用のタイトルを、このページの「検索結果のタイトル」（エディタの「検索と共有」）に入れました。',
-        'ssp-title-variables' => 'SEO SIMPLE PACK の検索結果用のタイトルに、置き換えられないスニペットタグ（%_sep_% など）があるため、入れていません。WordPress の画面で実際のタイトルを確認し、必要ならエディタの「検索と共有」で入力してください。',
+        'ssp-title' => 'SEO SIMPLE PACK で設定されていた検索結果用のタイトルを、このページの「検索結果のタイトル」（エディタの右の欄の「検索エンジンでの表示」）に入れました。',
+        'ssp-title-variables' => 'SEO SIMPLE PACK の検索結果用のタイトルに、置き換えられないスニペットタグ（%_sep_% など）があるため、入れていません。WordPress の画面で実際のタイトルを確認し、必要ならエディタの右の欄の「検索結果のタイトル」に入力してください。',
         // All in One SEO's title for search results (§12.7), as it wrote it out: the same as Yoast SEO's.
-        'aioseo-title' => 'All in One SEO で設定されていた検索結果用のタイトルを、このページの「検索結果のタイトル」（エディタの「検索と共有」）に入れました。',
+        'aioseo-title' => 'All in One SEO で設定されていた検索結果用のタイトルを、このページの「検索結果のタイトル」（エディタの右の欄の「検索エンジンでの表示」）に入れました。',
         // Two SEO plugins with a title of the page (§12.9): the one not used, said.
-        'seo-title-other' => 'ほかの SEO プラグインにも検索結果用のタイトルがありましたが、使っていません（使う順は説明文と同じ）。必要ならエディタの「検索と共有」で変更してください。',
+        'seo-title-other' => 'ほかの SEO プラグインにも検索結果用のタイトルがありましたが、使っていません（使う順は説明文と同じ）。必要ならエディタの右の欄の「検索結果のタイトル」で変更してください。',
         'seo-title-long' => '検索結果用のタイトルが 120 文字を超えていたため、切りました。',
         // A page the SEO plugin kept out of the search results (§12.9).
         'seo-noindex' => 'SEO プラグインで「検索結果に表示しない」になっていたため、このページも「検索エンジンに表示しない」にしました。公開しても検索結果には出ず、サイトマップにも入りません。',
