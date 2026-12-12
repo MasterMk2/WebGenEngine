@@ -815,6 +815,18 @@ check(in_array('edition-private', $reasonsOf($r), true), 'a private one: refused
 $db = $database();
 $db->exec("DELETE FROM edition_visibility WHERE id = '2025'");
 unset($db);
+$db = $database();
+$db->exec("UPDATE edition_folders SET folder = 'other' WHERE id = '2025'");
+unset($db);
+[$status, $r] = $post('/api/editions/undo-switch', ['dryRun' => true]);
+check($status === 409 && ($r['reason'] ?? null) === 'switch-changed', 'its folder changed since: refused');
+$db = $database();
+$db->exec("UPDATE edition_folders SET folder = '2025' WHERE id = '2025'");
+unset($db);
+rename($data . '/switch-retired/2/robots.txt', $data . '/switch-retired/2/robots.away');
+[, $r] = $post('/api/editions/undo-switch', ['dryRun' => true]);
+check(in_array('retired-missing', $reasonsOf($r), true), 'the bytes of a file retired gone: refused');
+rename($data . '/switch-retired/2/robots.away', $data . '/switch-retired/2/robots.txt');
 check($snapshot($root) === $moved && $state() === $stateMoved, 'nothing changed');
 
 // ------------------------------------------------- the undo made to fail: everything as the move left it
