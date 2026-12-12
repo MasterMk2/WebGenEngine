@@ -106,6 +106,17 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-redirects.php
       - name: Update tests (signed releases, the switch, the trial, the rollbacks)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-update.php
+      # An older version's tree (the commit fixtures/upgrade-from.txt names; updates.md §11.1): its
+      # entry makes a site, and this version opens its database.
+      - name: The older version's tree, for the upgrade tests
+        run: |
+          git fetch --no-tags --depth=1 origin "$(head -1 packages/server/fixtures/upgrade-from.txt)"
+          mkdir -p "$RUNNER_TEMP/wge-older"
+          git archive FETCH_HEAD packages | tar -x -C "$RUNNER_TEMP/wge-older"
+      - name: Upgrade tests (an older version's database opened by this one, the main ways after)
+        env:
+          WGE_UPGRADE_FROM: ${{ runner.temp }}/wge-older
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-db-upgrade.php
       - name: Portable SQL tests (statements written for MySQL too give on SQLite what they gave)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-sql-portable.php
       - name: Server diagnosis's MySQL check without a server (tools/diagnose.php; its thresholds the layer's)
@@ -166,12 +177,20 @@ jobs:
       # test-db-open.php; mysql.md §6, 5), the small ones first: one step, every file run, the
       # failures told at the end. Each file says how long it took, and what of SQLite's own it skipped.
       # test-update.php: its part 16 updates a kit whose settings.php names this server, end to end.
+      # test-db-upgrade.php: an older version's database on this server, opened by this version: what
+      # the catalog added made as on a new database (updates.md §11.1); its tree taken out first.
+      - name: The older version's tree, for the upgrade tests
+        run: |
+          git fetch --no-tags --depth=1 origin "$(head -1 packages/server/fixtures/upgrade-from.txt)"
+          mkdir -p "$RUNNER_TEMP/wge-older"
+          git archive FETCH_HEAD packages | tar -x -C "$RUNNER_TEMP/wge-older"
       - name: MySQL layer tests, and the tests on both, on ${{ matrix.db }} (PHP ${{ matrix.php }})
         env:
           WGE_TEST_MYSQL: '{"host": "127.0.0.1", "port": 3306, "name": "wge_test", "user": "root", "password": "ci-only-password"}'
+          WGE_UPGRADE_FROM: ${{ runner.temp }}/wge-older
         run: |
           status=0
-          for test in test-db.php test-db-rows.php test-installer-db.php test-diagnose.php test-notfound.php test-redirects.php test-media.php test-taxonomy.php test-operations.php test-forms.php test-wp-import.php test-update.php test-site-source.php test-theme-parts.php test-passkeys.php test-standalone.php test.php; do
+          for test in test-db.php test-db-upgrade.php test-db-rows.php test-installer-db.php test-diagnose.php test-notfound.php test-redirects.php test-media.php test-taxonomy.php test-operations.php test-forms.php test-wp-import.php test-update.php test-site-source.php test-theme-parts.php test-passkeys.php test-standalone.php test.php; do
             started=$(date +%s)
             php -d error_reporting=-1 -d display_errors=1 "packages/server/$test" || { status=1; echo "FAILED: $test"; }
             echo "$test: $(( $(date +%s) - started )) s"
