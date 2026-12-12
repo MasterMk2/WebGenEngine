@@ -631,6 +631,14 @@ $removed = $accounts->removeSecondFactor('keeper', 'keeper-password-1', $keeperC
 $sf = $item($security()->report(), 'second-factor');
 check(($removed['ok'] ?? null) === true && Passkeys::holders($db) === [] && $sf['without'] === ['keeper'] && $sf['level'] === 'notice', 'the second step taken off takes the passkey with it, and they are counted again: ' . json_encode($sf));
 $accounts->setDisabled('keeper', true);
+// Another provider's account (external-login.md §6.1): it has no WGE password and cannot set up
+// WGE's second step (the provider enforces mfa when secondFactor is required), so it is never
+// listed among users without the second step.
+$ext = $accounts->openExternal('https://idp.example.com', ['sub' => 'user-42', 'role' => 'editor', 'name' => '外部 太郎']);
+$sfExtReq = $item($security()->report(), 'second-factor');
+$sfExtOpt = $item($security(['secondFactorRequired' => false])->report(), 'second-factor');
+check(($ext['ok'] ?? null) === true && $sfExtReq === ['id' => 'second-factor', 'level' => 'ok', 'required' => true, 'without' => [], 'withoutCount' => 0], 'an external account is not counted as missing WGE\'s second step when required: ' . json_encode($sfExtReq));
+check($sfExtOpt === ['id' => 'second-factor', 'level' => 'notice', 'required' => false, 'without' => [], 'withoutCount' => 0], 'nor when optional: ' . json_encode($sfExtOpt));
 // PHP
 $day = static fn (string $d): int => (int) strtotime($d . 'T09:00:00Z') * 1000;
 foreach ([

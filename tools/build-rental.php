@@ -439,10 +439,15 @@ function copyTree(string $from, string $to, \Closure $keep): void
 }
 
 // A keys file: one key a line, "<name> <Ed25519 public key in base64>" (tools/build-update.php --make-key prints one).
+// An empty file gives no keys (a kit whose auto-update is "not ready", for tests).
 function readKeys(string $file): array
 {
+    $raw = trim(read($file));
+    if ($raw === '') {
+        return [];
+    }
     $keys = [];
-    foreach (preg_split('/\R/', trim(read($file))) ?: [] as $line) {
+    foreach (preg_split('/\R/', $raw) ?: [] as $line) {
         if (preg_match('#^([a-z0-9][a-z0-9-]{0,31}) ([A-Za-z0-9+/]{43}=)$#D', trim($line), $m) !== 1 || strlen((string) base64_decode($m[2], true)) !== 32 || isset($keys[$m[1]])) {
             fail("{$file}: each line is a key's name and its public key in base64 (\"<name> <44 characters>\")");
         }
