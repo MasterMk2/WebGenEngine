@@ -201,7 +201,7 @@ function emptySheet() {
   sheet.replaceChildren();
   document.body.classList.remove('printing-codes');
 }
-$('recovery-print').addEventListener('click', () => {
+function fillSheet() {
   const title = document.createElement('h1');
   title.textContent = 'WebGenEngine のバックアップコード';
   const about = document.createElement('p');
@@ -212,7 +212,14 @@ $('recovery-print').addEventListener('click', () => {
   list.append(...shown.map((c) => Object.assign(document.createElement('li'), { textContent: c })));
   sheet.replaceChildren(title, about, how, list);
   document.body.classList.add('printing-codes');
+}
+$('recovery-print').addEventListener('click', () => {
+  fillSheet();
   window.print();
+});
+// The browser's own print (Ctrl+P, its menu) while the codes are shown prints the same sheet.
+window.addEventListener('beforeprint', () => {
+  if (shown.length > 0 && sheet.childElementCount === 0) fillSheet();
 });
 // Emptied when the print dialog closes (afterprint; some browsers return from print() before the page
 // is printed, so not right after it), else with 閉じる or when the page is left.
