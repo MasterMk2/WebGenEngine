@@ -444,7 +444,10 @@ final class FormRules
                     $f = $of($c['field'])[0];
                     if ($f['type'] === 'checkbox' && ($c['is'] === 'equals' || $c['is'] === 'contains')) {
                         $say("{$where}.is", 'op-kind', "チェックの欄「{$f['label']}」は、「チェックあり」か「チェックなし」の条件にしてください");
-                    } elseif ($f['type'] === 'select' && $c['is'] === 'equals' && !in_array(self::strip($c['value']), $f['options'] ?? [], true)) {
+                    } elseif ($f['type'] === 'checkboxes' && $c['is'] === 'equals') {
+                        // A group's choices checked are any number of them: one of them is "contains" (forms.md §2.2).
+                        $say("{$where}.is", 'op-kind', "チェックボックス（複数選択）の欄「{$f['label']}」は、「を含む」「が空でない」「が空」の条件にしてください");
+                    } elseif (self::picksChoice($f['type'], $c['is']) && !in_array(self::strip($c['value']), $f['options'] ?? [], true)) {
                         $say("{$where}.value", 'no-choice', "「{$c['value']}」は欄「{$f['label']}」の選択肢にありません");
                     }
                 }
@@ -481,6 +484,9 @@ final class FormRules
                     } elseif (array_filter($of($name), static fn (array $f): bool => $f['type'] === 'checkbox') !== []) {
                         $label = $of($name)[0]['label'];
                         $say($here, 'map-kind', "チェックの欄「{$label}」は、データにコピーできません");
+                    } elseif (array_filter($of($name), static fn (array $f): bool => $f['type'] === 'checkboxes') !== []) {
+                        $label = $of($name)[0]['label'];
+                        $say($here, 'map-kind', "チェックボックス（複数選択）の欄「{$label}」は、データにコピーできません");
                     }
                 }
             }
@@ -758,15 +764,26 @@ final class FormRules
             return [true, []];
         }
         $all = isset($if['all']);
-        $each = array_map(static fn (array $c): bool => self::holds($c, (string) (self::fieldOf($values, $c['field'])['value'] ?? '')), $if[$all ? 'all' : 'any']);
+        $each = array_map(static function (array $c) use ($values): bool {
+            $f = self::fieldOf($values, $c['field']);
+            return self::holds($c, (string) ($f['value'] ?? ''), (string) ($f['type'] ?? ''));
+        }, $if[$all ? 'all' : 'any']);
         return [$all ? !in_array(false, $each, true) : in_array(true, $each, true), $each];
     }
 
-    private static function holds(array $c, string $value): bool
+    /** Whether a condition's value is one of the field's choices: a select's or radio buttons' "equals", a group of check boxes' "contains" (rules-core.mjs's picksChoice). */
+    public static function picksChoice(string $type, string $is): bool
+    {
+        return (($type === 'select' || $type === 'radio') && $is === 'equals') || ($type === 'checkboxes' && $is === 'contains');
+    }
+
+    private static function holds(array $c, string $value, string $type = ''): bool
     {
         return match ($c['is']) {
             'equals' => $value === self::strip((string) $c['value']),
-            'contains' => str_contains($value, self::strip((string) $c['value'])),
+            // A group of check boxes keeps its choices one to a line: "contains" is one of them, whole
+            // ("東京" is not in "東京都"), never part of one.
+            'contains' => $type === 'checkboxes' ? in_array(self::strip((string) $c['value']), explode("\n", $value), true) : str_contains($value, self::strip((string) $c['value'])),
             'filled' => $value !== '',
             'empty' => $value === '',
             default => false,
@@ -874,7 +891,8 @@ final class FormRules
             }
             $f = $all[0];
             $value = (string) ($f['value'] ?? '');
-            if (($f['type'] ?? '') === 'checkbox' || $value === '') {
+            // A check box and a group of them are never copied (the rule's check says so, §2.1).
+            if (($f['type'] ?? '') === 'checkbox' || ($f['type'] ?? '') === 'checkboxes' || $value === '') {
                 continue;
             }
             if ($kind === 'text') {

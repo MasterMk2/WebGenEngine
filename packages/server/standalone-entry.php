@@ -880,13 +880,14 @@ if ($waiting) {
     if (function_exists('ignore_user_abort')) {
         ignore_user_abort(true);
     }
-    // (An answer sent as it is written says its own length already: a backup taken out.)
+    // (An answer sent as it is written says its own length already: the CSV of the messages, a backup taken out.)
     if (is_string($out)) {
         $replyHeaders = Outbox::closing((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'), $status, $out) + $replyHeaders;
     }
 }
-// A backup taken out (operations.md §3.3): what waits (every admin's notice) is sent before it, so
-// that they are told even when its sending is cut off (the browser stopped, a server's time limit).
+// The CSV of the messages (forms.md §7.2) and a backup taken out (operations.md §3.3): what waits
+// (every admin's notice) is sent before it, so that they are told even when its sending is cut off
+// (the browser stopped, a server's time limit).
 if ($waiting && $out instanceof \Closure) {
     if (function_exists('set_time_limit')) {
         @set_time_limit(Outbox::seconds($smtp));
@@ -902,9 +903,9 @@ foreach ($replyHeaders as $name => $value) {
     }
 }
 if ($out instanceof \Closure) {
-    // An answer too large to hold (a backup taken out, operations.md §3.3): sent as it is written,
-    // past any of PHP's output buffers, so that its memory stays small (one that cannot be ended,
-    // as Outbox::endAnswer: no loop for ever).
+    // An answer too large to hold (the CSV of the messages, forms.md §7.2; a backup taken out,
+    // operations.md §3.3): sent as it is written, past any of PHP's output buffers, so that its memory
+    // stays small (one that cannot be ended, as Outbox::endAnswer: no loop for ever).
     while (ob_get_level() > 0 && @ob_end_flush()) {
     }
     $out();

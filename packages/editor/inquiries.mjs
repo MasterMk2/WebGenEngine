@@ -5,7 +5,7 @@
 // Admins also turn on the e-mail notices here (docs/design/mail.md §4); all who see the list are
 // told whether they are on, and when the last one could not be sent.
 
-import { failedNote, idInAddress, keptNote, lastNote, listLine, mailStateNote, noticeLabel, notifyLine, readRecipients, replyHref, timeLabel, titleOf, valueText } from './inquiries-core.mjs';
+import { csvDone, csvName, failedNote, idInAddress, keptNote, lastNote, listLine, mailStateNote, noticeLabel, notifyLine, readRecipients, replyHref, timeLabel, titleOf, valueText } from './inquiries-core.mjs';
 import { call, currentAccount, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -118,7 +118,8 @@ async function showOne(id) {
   document.title = `#${m.id} – ${TITLE}`;
   $('one-state').textContent = `${timeLabel(m.at)} に、ページ「${m.pageTitle}」のフォーム「${m.form}」から届きました。`;
   for (const f of m.fields) {
-    $('one-fields').append(text('dt', '', f.label), text('dd', f.type === 'textarea' ? 'inquiry-long' : '', valueText(f)));
+    // Many lines kept as they are: a long answer's, and a group of check boxes' choices (one to a line).
+    $('one-fields').append(text('dt', '', f.label), text('dd', f.type === 'textarea' || f.type === 'checkboxes' ? 'inquiry-long' : '', valueText(f)));
   }
   const reply = replyHref(m.fields);
   $('one-reply').hidden = reply === null;
@@ -214,6 +215,43 @@ $('delete-all').addEventListener('click', () => {
   const n = document.querySelectorAll('.inquiry-pick').length;
   deleteMany({ all: true, upTo: shownUpTo }, `未読を含むすべてのお問い合わせ（${n} 件）を削除しますか？\n削除すると元に戻せません。`);
 });
+
+// ------------------------------------------------------------ all of them as a CSV file (forms.md §7.2)
+
+// A POST with the editor's header (so it is in the record of changes), the file saved as the server names it.
+async function exportCsv() {
+  $('export-csv').disabled = true;
+  status('status', 'CSV ファイルを作成しています…');
+  try {
+    const res = await fetch('../api/inquiries/export', { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json', 'x-wge-request': '1' }, body: '{}' });
+    if (res.ok && (res.headers.get('content-type') ?? '').startsWith('text/csv')) {
+      const blob = await res.blob();
+      const name = csvName(res.headers.get('content-disposition'));
+      const url = URL.createObjectURL(blob);
+      const a = Object.assign(document.createElement('a'), { href: url, download: name, hidden: true });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      status('status', csvDone(name, Number.parseInt(res.headers.get('x-wge-count') ?? '', 10)), 'ok');
+      return;
+    }
+    const data = await res.json().catch(() => null);
+    const answer = data?.wge === 1 ? data : { ok: false, reason: 'blocked' };
+    if (signedOut(answer)) {
+      offerSignIn(exportCsv);
+      status('status', 'ログインし直すと、ダウンロードを続けます。', 'error');
+      return;
+    }
+    status('status', refusal(answer, 'ダウンロードできませんでした。もう一度試してください。'), 'error');
+  } catch {
+    status('status', said({ reason: 'network' }, ''), 'error');
+  } finally {
+    $('export-csv').disabled = false;
+  }
+}
+
+$('export-csv').addEventListener('click', exportCsv);
 
 // ------------------------------------------------------------ the e-mail notices (mail.md §4)
 

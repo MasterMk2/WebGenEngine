@@ -41,10 +41,14 @@ test('a block the groups do not know goes in 「その他」 at the end, so none
 test('where few blocks may go (a table, a list, a form) the menu is the plain list it was, never narrowed down', () => {
   const row = [item(['Row', '行'])];
   assert.deepEqual(menuSections(row, 'ちず'), { flat: true, sections: [{ id: null, label: null, items: [{ key: 'Row', name: 'Row', label: '行', group: 'lists', keywords: KEYWORDS.Row }] }], shown: 1, total: 1 });
+  // Up to FLAT_UP_TO blocks, a plain list; one more, its groups.
   const form = [item(['Text', '文章']), ...FORM_MENU.map((n) => item([n, FORM_PRESET_NAMES[n]]))];
-  assert.equal(form.length, FLAT_UP_TO);
-  assert.equal(menuSections(form).flat, true);
-  assert.equal(menuSections([...form, item(['Heading', '見出し'])]).flat, false);
+  const few = form.slice(0, FLAT_UP_TO);
+  assert.equal(menuSections(few).flat, true);
+  assert.equal(menuSections([...few, item(['Heading', '見出し'])]).flat, false);
+  // A form's own blocks are more than that since the kinds of D26 (forms.md §2.2): in their groups (words, the form's), with the search.
+  assert.ok(form.length > FLAT_UP_TO);
+  assert.deepEqual(menuSections(form).sections.map((s) => s.id), ['basic', 'form']);
 });
 
 test('typing narrows the menu down by its words, its readings, its other names and the words of its group', () => {
