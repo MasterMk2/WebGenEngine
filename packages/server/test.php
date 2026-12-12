@@ -367,8 +367,8 @@ check(str_contains($contents, '<p class="wge-posts-description">合成の説明 
 check(substr_count($contents, 'class="wge-posts-thumb"') === 1 && substr_count($contents, 'class="wge-posts-description"') === 1 && substr_count($contents, 'class="wge-posts-item"') === 2, 'a post without a picture or a description shows none');
 check(str_contains($contents, '<a href="feed.xml">') && str_contains($contents, "</ol>\n  <p class=\"wge-posts-feed\">") && str_contains($contents, "</div>\n</main>\n"), 'the list and the link to the feed are the last part of <main>');
 $page = (string) @file_get_contents($site . '/20261123-a1b2/index.html');
-check(str_contains($page, "<main class=\"wge-page\">\n<div class=\"wge-post-head\">\n  <div>\n    <p class=\"wge-post-crumb\"><a href=\"../\">‹ 合成のお知らせ</a></p>\n    <time class=\"wge-post-date\" datetime=\"2026-11-23\">2026年11月23日</time>"), 'a post opens with the way back to the contents and its date');
-check(str_contains($page, "<nav class=\"wge-post-pager\" aria-label=\"前後の記事\">\n      <a class=\"wge-post-pager-link wge-post-older\" href=\"../20261101-c3d4/\" rel=\"prev\">") && str_contains($page, "    <a class=\"wge-post-back\" href=\"../\">‹ 記事の一覧へ</a>\n  </div>\n</div>\n</main>\n") && strpos($page, 'wge-post-head') < strpos($page, '<h1 class="wge-heading">合成の記事</h1>') && strpos($page, '<h1 class="wge-heading">合成の記事</h1>') < strpos($page, 'wge-post-foot'), 'the post comes between its frame, all inside <main>');
+check(str_contains($page, "<main class=\"wge-page\">\n<div class=\"wge-post-head\">\n  <div>\n    <p class=\"wge-post-crumb\"><a href=\"../\"><span aria-hidden=\"true\">‹&nbsp;</span>合成のお知らせ</a></p>\n    <time class=\"wge-post-date\" datetime=\"2026-11-23\">2026年11月23日</time>"), 'a post opens with the way back to the contents and its date');
+check(str_contains($page, "<nav class=\"wge-post-pager\" aria-label=\"前後の記事\">\n      <a class=\"wge-post-pager-link wge-post-older\" href=\"../20261101-c3d4/\" rel=\"prev\">") && str_contains($page, "    <a class=\"wge-post-back\" href=\"../\"><span aria-hidden=\"true\">‹&nbsp;</span>記事の一覧へ</a>\n  </div>\n</div>\n</main>\n") && strpos($page, 'wge-post-head') < strpos($page, '<h1 class="wge-heading">合成の記事</h1>') && strpos($page, '<h1 class="wge-heading">合成の記事</h1>') < strpos($page, 'wge-post-foot'), 'the post comes between its frame, all inside <main>');
 $framed = (new Blog('合成', $format, $renderer))->framePost("<body>\n<main class=\"wge-page\">\n<pre></main>\n<main class=\"wge-page\">\n</pre>\n</main>\n</body>\n", '2026-11-23');
 check(preg_match('#^<body>\n<main class="wge-page">\n<div class="wge-post-head">.*</div>\n</div>\n<pre></main>\n<main class="wge-page">\n</pre>\n<div class="wge-post-foot">.*</div>\n</main>\n</body>\n$#sD', $framed) === 1, "the frame goes after the first <main> and before the last </main>, whatever the post's text holds");
 check((new Blog('合成', $format, $renderer))->framePost("<p>no main</p>\n", '2026-11-23') === "<p>no main</p>\n", 'a page without <main> is left as it is');
@@ -899,7 +899,7 @@ check($rebuilt === ['20261120-aaaa'], 'a rebuild writes the published post again
 $sbPost = $sbr('blog/20261120-aaaa/index.html');
 check(str_contains($sbPost, 'src="../../media/' . $pic . '"') && str_contains($sbPost, 'href="../../about.html"') && str_contains($sbPost, 'href="../style.css"'), "a post's picture and links are made relative to blog/<id>/");
 check(str_contains($sbPost, '<meta property="og:url" content="https://fest.example/blog/20261120-aaaa/">') && str_contains($sbPost, '<meta property="og:image" content="https://fest.example/media/' . $pic . '">') && str_contains($sbPost, 'og:site_name" content="合成のブログ"'), "a post's address and picture for sharing are where they are seen");
-check(str_contains($sbPost, 'class="wge-post-head"') && str_contains($sbPost, '<a href="../">‹ 合成のブログ</a>'), 'a post keeps its frame');
+check(str_contains($sbPost, 'class="wge-post-head"') && str_contains($sbPost, '<a href="../"><span aria-hidden="true">‹&nbsp;</span>合成のブログ</a>'), 'a post keeps its frame');
 $sbContents = $sbr('blog/index.html');
 check(str_contains($sbContents, 'href="20261120-aaaa/"') && str_contains($sbContents, 'src="../media/' . $pic . '"'), "the contents page lists the post, its picture from the site's media/");
 check(str_contains($sbr('blog/feed.xml'), '<link>https://fest.example/blog/20261120-aaaa/</link>') && is_file($sbDir . '/blog/style.css'), 'the feed links the post where it is seen');
@@ -970,9 +970,9 @@ foreach ([['20261101-aaaa', '合成の一', '2026-11-01'], ['20261110-bbbb', '�
     $pgPost("/api/pages/{$id}/load", ['initialSource' => $pgBody('合成'), 'meta' => ['title' => $title, 'date' => $date]]);
 }
 $pgPost('/api/pages/20261101-aaaa/publish', ['revision' => 0]);
-check($pgPager($pgRead('20261101-aaaa')) === '' && str_contains($pgRead('20261101-aaaa'), "<div class=\"wge-post-foot\">\n  <div><a class=\"wge-post-back\" href=\"../\">‹ 記事の一覧へ</a></div>\n</div>\n"), 'a post alone has no posts on either side, and its foot is as before');
+check($pgPager($pgRead('20261101-aaaa')) === '' && str_contains($pgRead('20261101-aaaa'), "<div class=\"wge-post-foot\">\n  <div><a class=\"wge-post-back\" href=\"../\"><span aria-hidden=\"true\">‹&nbsp;</span>記事の一覧へ</a></div>\n</div>\n"), 'a post alone has no posts on either side, and its foot is as before');
 $pgPost('/api/pages/20261120-cccc/publish', ['revision' => 0]);
-check(str_contains($pgPager($pgRead('20261101-aaaa')), '<a class="wge-post-pager-link wge-post-newer" href="../20261120-cccc/" rel="next"><span class="wge-post-pager-label">次の記事 ›</span><span class="wge-post-pager-title">合成の三</span></a>'), 'publishing a newer post links the older one to it');
+check(str_contains($pgPager($pgRead('20261101-aaaa')), '<a class="wge-post-pager-link wge-post-newer" href="../20261120-cccc/" rel="next"><span class="wge-post-pager-label">次の記事<span aria-hidden="true">&nbsp;›</span></span><span class="wge-post-pager-title">合成の三</span></a>'), 'publishing a newer post links the older one to it');
 check(str_contains($pgPager($pgRead('20261120-cccc')), 'href="../20261101-aaaa/" rel="prev"') && !str_contains($pgRead('20261120-cccc'), 'wge-post-newer'), 'the newest post links only to the one before it');
 check(!str_contains($pgRead('20261101-aaaa'), '20261110-bbbb') && !is_file($pgDir . '/20261110-bbbb/index.html'), 'a draft is never linked, nor written');
 $pgPost('/api/pages/20261110-bbbb/publish', ['revision' => 0]);
@@ -2472,7 +2472,8 @@ $header = "<Section padding=\"sm\">\n  <Stack direction=\"horizontal\" justify=\
 $lnp('/api/pages/part-header/load', ['initialSource' => $header]);
 $lnp('/api/pages/part-header/publish', ['revision' => 0]);
 $en = $lnr('en/exhibitors.html');
-check(str_contains($en, "<header class=\"wge-site-header\">") && str_contains($en, '<a href="../">合成の祭</a>') && str_contains($en, "      <div class=\"wge-lang-switch\">\n        <a class=\"wge-lang-link\" href=\"../exhibitors.html\" hreflang=\"ja\" lang=\"ja\">日本語</a>\n        <span class=\"wge-lang-current\" lang=\"en\">English</span>\n      </div>"), 'a translation without a header of its language gets the main one, its switch filled for the page');
+// The main language's header says its language on the English page (rendering.md §7.22).
+check(str_contains($en, "<header class=\"wge-site-header\" lang=\"ja\">") && str_contains($en, '<a href="../">合成の祭</a>') && str_contains($en, "      <div class=\"wge-lang-switch\">\n        <a class=\"wge-lang-link\" href=\"../exhibitors.html\" hreflang=\"ja\" lang=\"ja\">日本語</a>\n        <span class=\"wge-lang-current\" lang=\"en\">English</span>\n      </div>"), 'a translation without a header of its language gets the main one, its switch filled for the page');
 check(str_contains($lnr('exhibitors.html'), "        <a class=\"wge-lang-link\" href=\"en/exhibitors.html\" hreflang=\"en\" lang=\"en\">English</a>"), 'the same header in the original links the other way');
 [, $body] = $ln->handle('GET', '/api/pages', '', []);
 check(array_map(static fn (array $p): array => [$p['id'], $p['lang'], $p['loaded']], $body['parts']) === [['part-header', 'ja', true], ['part-footer', 'ja', false], ['part-header-en', 'en', false], ['part-footer-en', 'en', false]], 'the list of parts has each language\'s, with their languages');
@@ -4378,6 +4379,85 @@ $xHtml = (string) @file_get_contents($xDir . '/alone/timetable.html');
 check($s1 === 200 && $s2 === 200 && $s3 === 200 && str_contains($xHtml, 'コーラス') && !str_contains($xHtml, 'exhibitors.html'), 'no folder of plugins: types.json alone is served, the list in words: ' . json_encode([$s1, $s2, $s3]));
 $x = $xAlone = $xDb = $xPlugins = null;
 removeTree($xDir);
+
+// ------------------------------------------------------- part 32: the public pages' accessibility (rendering.md §7.22)
+
+// A list's stacked table names each cell by its column, as a Table does (the shared fixtures); without
+// narrow="stack", as before.
+$axDecl = ['version' => 1, 'types' => [['id' => 'slot', 'label' => '合成の枠', 'title' => 'name', 'fields' => [
+    ['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true],
+    ['name' => 'time', 'label' => '時間', 'type' => 'text'],
+], 'sort' => ['time'], 'table' => ['time', 'name']]]];
+$axDir = sys_get_temp_dir() . '/wge-test-a11y-' . bin2hex(random_bytes(4));
+mkdir($axDir);
+$ax = new Api(TestDb::open('sqlite::memory:'), $axDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), data: Data::fromDeclaration($axDecl));
+$axp = static fn (string $path, array $body): array => $ax->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$axp('/api/pages/data-slot-a/load', ['initialSource' => $entry(['name' => '合成の開会', 'time' => '09:00']), 'create' => true]);
+$axp('/api/pages/data-slot-a/publish', ['revision' => 0]);
+$axp('/api/pages/tables/load', ['initialSource' => "<Section>\n  <Collection type=\"slot\" view=\"table\" narrow=\"stack\" />\n  <Collection type=\"slot\" view=\"table\" />\n</Section>\n", 'meta' => ['title' => '表', 'path' => 'tables.html']]);
+[$axStatus] = $axp('/api/pages/tables/publish', ['revision' => 0]);
+$axHtml = (string) @file_get_contents($axDir . '/tables.html');
+check($axStatus === 200 && str_contains($axHtml, '<td><span class="wge-table-label" aria-hidden="true">時間</span>09:00</td><td><span class="wge-table-label" aria-hidden="true">名前</span>合成の開会</td>'), 'a list\'s stacked table names each cell by its column: ' . $axHtml);
+check(substr_count($axHtml, 'wge-table-label') === 2, 'and only the stacked one');
+$ax = null;
+removeTree($axDir);
+
+// A page in a language whose own header or footer is not published has the main language's: the
+// part says its language (i18n.md §5). Once its own is published, the page's language is the part's.
+$hlDir = sys_get_temp_dir() . '/wge-test-a11y-lang-' . bin2hex(random_bytes(4));
+mkdir($hlDir);
+$hl = new Api(TestDb::open('sqlite::memory:'), $hlDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema, ['ja', 'en']));
+$hlp = static fn (string $path, array $body): array => $hl->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$hlPublish = static function (string $id, string $source, ?array $meta = null) use ($hlp): int {
+    $hlp("/api/pages/{$id}/load", ['initialSource' => $source] + ($meta === null ? [] : ['meta' => $meta]));
+    return $hlp("/api/pages/{$id}/publish", ['revision' => 0])[0];
+};
+$hlRead = static fn (string $path): string => (string) @file_get_contents($hlDir . '/' . $path);
+$hlStatus = [
+    $hlPublish('top', "<Text>トップ</Text>\n", ['title' => 'トップ', 'path' => 'index.html']),
+    $hlPublish('part-header', "<SkipLink>本文へ移動</SkipLink>\n<Text>合成の祭</Text>\n"),
+    $hlPublish('part-footer', "<Text>© 合成</Text>\n"),
+    $hlPublish('en-top', "<Text>Top</Text>\n", ['title' => 'Top', 'path' => 'en/index.html', 'lang' => 'en', 'of' => 'top']),
+];
+$hlEn = $hlRead('en/index.html');
+check($hlStatus === [200, 200, 200, 200] && str_contains($hlEn, '<html lang="en">') && str_contains($hlEn, "<header class=\"wge-site-header\" lang=\"ja\">\n") && str_contains($hlEn, "<footer class=\"wge-site-footer\" lang=\"ja\">\n"), 'an English page with the Japanese header and footer: they say so: ' . $hlEn);
+check(str_contains($hlRead('index.html'), "<header class=\"wge-site-header\">\n") && str_contains($hlRead('index.html'), "<footer class=\"wge-site-footer\">\n"), 'the Japanese page\'s are its own language: nothing said');
+check($hlPublish('part-header-en', "<SkipLink>Skip to main content</SkipLink>\n<Text>Synthetic</Text>\n") === 200, 'the English header published');
+$hlEn = $hlRead('en/index.html');
+check(str_contains($hlEn, "<header class=\"wge-site-header\">\n") && str_contains($hlEn, 'Skip to main content') && str_contains($hlEn, "<footer class=\"wge-site-footer\" lang=\"ja\">\n"), 'with its own header, the English page\'s header says nothing; its footer still does');
+$hl = null;
+removeTree($hlDir);
+
+// The blog of a site whose main language is English (i18n.md §1): its pages say so, and its own words
+// (the way back, the posts on either side, the dates, the lists' pages) are English.
+$beDir = sys_get_temp_dir() . '/wge-test-a11y-blog-' . bin2hex(random_bytes(4));
+mkdir($beDir);
+$be = new Api(TestDb::open('sqlite::memory:'), $beDir, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('Synthetic news', $format, $renderer, 'https://fest.example/blog/'), site: new Site('Synthetic', $schema, ['en', 'ja']));
+$bep = static fn (string $path, array $body): array => $be->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$beRead = static fn (string $path): string => (string) @file_get_contents($beDir . '/' . $path);
+$bep('/api/pages/top/load', ['initialSource' => "<Text>Home</Text>\n", 'meta' => ['title' => 'Home', 'path' => 'index.html']]);
+$bep('/api/pages/top/publish', ['revision' => 0]);
+[, $beTerm] = $bep('/api/terms', ['kind' => 'category', 'name' => 'News']);
+$beStatus = [];
+foreach ([['20261101-aaaa', 'The first post', '2026-11-01'], ['20261120-bbbb', 'The second post', '2026-11-20']] as [$id, $title, $date]) {
+    $bep("/api/pages/{$id}/load", ['initialSource' => "<Section>\n  <Text>Body</Text>\n</Section>\n", 'meta' => ['title' => $title, 'date' => $date]]);
+    $beStatus[] = $bep("/api/pages/{$id}/terms", ['categories' => [$beTerm['term']['id'] ?? 0], 'tags' => []])[0];
+    $beStatus[] = $bep("/api/pages/{$id}/publish", ['revision' => 0])[0];
+}
+$beContents = $beRead('blog/index.html');
+$bePost = $beRead('blog/20261101-aaaa/index.html');
+$beCategory = $beRead('blog/category/news/index.html');
+check($beStatus === [200, 200, 200, 200], 'two English posts in a category, published: ' . json_encode($beStatus));
+check(str_contains($beContents, '<html lang="en">') && str_contains($beContents, '<time class="wge-posts-date" datetime="2026-11-20">November 20, 2026</time>') && str_contains($beContents, '<nav class="wge-posts-categories" aria-label="Categories">') && str_contains($beContents, 'RSS feed'), 'the contents page is in English: ' . $beContents);
+check(str_contains($bePost, '<html lang="en">') && str_contains($bePost, '<a href="../"><span aria-hidden="true">‹&nbsp;</span>Synthetic news</a>') && str_contains($bePost, '<nav class="wge-post-pager" aria-label="Previous and next posts">')
+    && str_contains($bePost, '<span class="wge-post-pager-label">Next post<span aria-hidden="true">&nbsp;›</span></span>') && str_contains($bePost, '<span aria-hidden="true">‹&nbsp;</span>All posts</a>') && str_contains($bePost, '<ul class="wge-post-categories" aria-label="Categories">'), 'a post is in English: ' . $bePost);
+check(str_contains($beCategory, '<html lang="en">') && str_contains($beCategory, '<title>Category: News – Synthetic</title>') && str_contains($beCategory, '<meta property="og:title" content="Category: News">'), 'a category\'s page is in English, titled with the site\'s name (rendering.md §5.2): ' . $beCategory);
+$beAll = $beContents . $bePost . $beCategory;
+check(preg_match('/[\x{3040}-\x{30ff}\x{4e00}-\x{9fff}]/u', $beAll) !== 1, 'no Japanese word is left on them');
+$be = null;
+removeTree($beDir);
+
+// ------------------------------------------------------- part 33: the headings' sizes (rendering.md §8)
 
 // The headings' sizes (fontSize.h1-h3, rendering.md §4.1): written to the site's stylesheet and the
 // blog's, only those the theme has; a stylesheet written before them is written again by a rebuild.
