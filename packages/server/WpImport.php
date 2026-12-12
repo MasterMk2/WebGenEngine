@@ -551,15 +551,20 @@ final class WpImport
         'title-long' => 'タイトルが 120 文字を超えていたため、切りました。',
         'description-long' => '説明文（抜粋・SEO プラグインの説明文）が 300 文字を超えていたため、切りました。',
         'yoast-variables' => '説明文に Yoast SEO の変数（%%title%% など）があります。そのままでは文字として表示されるので、修正してください。',
-        // Yoast SEO's title for search results (§12.2): WGE has none of its own, so it is only said.
-        'yoast-title' => 'Yoast SEO で、検索結果用のタイトルが別に設定されていました。WebGenEngine にはこの設定が無いため、ページのタイトルは WordPress のタイトルのままです。必要ならタイトルを変更してください。',
-        'yoast-title-variables' => 'Yoast SEO の検索結果用のタイトルに、置き換えられない変数（%%title%% など）があります。WebGenEngine にはこの設定が無いため、インポートしていません。WordPress の画面で実際のタイトルを確認してください。',
+        // Yoast SEO's title for search results (§12.2): put in the page's own since B11 (§12.9).
+        'yoast-title' => 'Yoast SEO で設定されていた検索結果用のタイトルを、このページの「検索結果のタイトル」（エディタの「検索と共有」）に入れました。',
+        'yoast-title-variables' => 'Yoast SEO の検索結果用のタイトルに、置き換えられない変数（%%title%% など）があるため、入れていません。WordPress の画面で実際のタイトルを確認し、必要ならエディタの「検索と共有」で入力してください。',
         // SEO SIMPLE PACK's (§12.6): the same as Yoast SEO's; its snippet tags are %_page_title_% and the like.
         'ssp-variables' => '説明文に SEO SIMPLE PACK のスニペットタグ（%_sep_% など）があります。そのままでは文字として表示されるので、修正してください。',
-        'ssp-title' => 'SEO SIMPLE PACK で、検索結果用のタイトルが別に設定されていました。WebGenEngine にはこの設定が無いため、ページのタイトルは WordPress のタイトルのままです。必要ならタイトルを変更してください。',
-        'ssp-title-variables' => 'SEO SIMPLE PACK の検索結果用のタイトルに、置き換えられないスニペットタグ（%_sep_% など）があります。WebGenEngine にはこの設定が無いため、インポートしていません。WordPress の画面で実際のタイトルを確認してください。',
+        'ssp-title' => 'SEO SIMPLE PACK で設定されていた検索結果用のタイトルを、このページの「検索結果のタイトル」（エディタの「検索と共有」）に入れました。',
+        'ssp-title-variables' => 'SEO SIMPLE PACK の検索結果用のタイトルに、置き換えられないスニペットタグ（%_sep_% など）があるため、入れていません。WordPress の画面で実際のタイトルを確認し、必要ならエディタの「検索と共有」で入力してください。',
         // All in One SEO's title for search results (§12.7), as it wrote it out: the same as Yoast SEO's.
-        'aioseo-title' => 'All in One SEO で、検索結果用のタイトルが別に設定されていました。WebGenEngine にはこの設定が無いため、ページのタイトルは WordPress のタイトルのままです。必要ならタイトルを変更してください。',
+        'aioseo-title' => 'All in One SEO で設定されていた検索結果用のタイトルを、このページの「検索結果のタイトル」（エディタの「検索と共有」）に入れました。',
+        // Two SEO plugins with a title of the page (§12.9): the one not used, said.
+        'seo-title-other' => 'ほかの SEO プラグインにも検索結果用のタイトルがありましたが、使っていません（使う順は説明文と同じ）。必要ならエディタの「検索と共有」で変更してください。',
+        'seo-title-long' => '検索結果用のタイトルが 120 文字を超えていたため、切りました。',
+        // A page the SEO plugin kept out of the search results (§12.9).
+        'seo-noindex' => 'SEO プラグインで「検索結果に表示しない」になっていたため、このページも「検索エンジンに表示しない」にしました。公開しても検索結果には出ず、サイトマップにも入りません。',
         // Two SEO plugins with a description of the page (§12.6): the one not used, said.
         'seo-other' => 'ほかの SEO プラグインにも説明文がありましたが、使っていません（使う順は、移行用プラグインが書き出した Yoast SEO・All in One SEO の値、次に記事に保存されていた Yoast SEO・SEO SIMPLE PACK の値）。必要なら説明文を変更してください。',
         'date-missing' => 'WordPress に日付が無かったため、インポートした日にしました。',
@@ -1036,7 +1041,7 @@ final class WpImport
             $run = (int) $this->db->lastInsertId();
             // The records of the latest RUNS_KEPT imports are kept (each holds its report).
             $this->db->exec('DELETE FROM ' . self::RUNS . ' WHERE id NOT IN (SELECT id FROM (SELECT id FROM ' . self::RUNS . ' ORDER BY id DESC LIMIT ' . self::RUNS_KEPT . ') AS keep)');
-            $meta = $this->db->prepare('INSERT INTO page_meta (id, title, date, description, path) VALUES (?, ?, ?, ?, ?)');
+            $meta = $this->db->prepare('INSERT INTO page_meta (id, title, date, description, path, seo_title, noindex) VALUES (?, ?, ?, ?, ?, ?, ?)');
             $item = $this->db->prepare('INSERT OR REPLACE INTO ' . self::ITEMS . ' (source, page, run, wp_id, kind, terms, sha256) VALUES (?, ?, ?, ?, ?, ?, ?)');
             foreach ($plan['writes'] as $w) {
                 if ($asMade && $w['id'] === 'top') {
@@ -1048,7 +1053,7 @@ final class WpImport
                     // As a page is made from the editor: revision 0, no versions, not published.
                     (new PageStore($this->db, $w['id']))->load($w['source']);
                 }
-                $meta->execute([$w['id'], $w['meta']['title'], $w['meta']['date'], $w['meta']['description'], $w['meta']['path']]);
+                $meta->execute([$w['id'], $w['meta']['title'], $w['meta']['date'], $w['meta']['description'], $w['meta']['path'], $w['meta']['seoTitle'] ?? '', ($w['meta']['noindex'] ?? false) ? 1 : 0]);
                 $item->execute([$w['key'], $w['id'], $run, $w['wp'], $w['kind'], json_encode($w['terms'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $file['sha256']]);
             }
             // The forms of Contact Form 7 put, under their names (§2.5): the table made when one is first
@@ -1786,9 +1791,20 @@ final class WpImport
             $seo = self::yoast($it, $e['kind'], $yoast, $source['title'], $notes);
             $yoastUsed += $seo['used'] ? 1 : 0;
             $aio = self::aioseo($it, $e['kind'], $aioseo, $notes);
-            $ssp = self::ssp($it, $source['title'], $notes);
+            $sspOf = self::ssp($it, $source['title'], $notes);
+            $ssp = $sspOf['description'];
             [$metadesc, $from] = self::firstDescription([['yoast', $seo['data']], ['aioseo', $aio['description']], ['yoast', $seo['meta']], ['ssp', $ssp]], $notes);
-            $aioseoUsed += $from === 'aioseo' || $aio['title'] ? 1 : 0;
+            $aioseoUsed += $from === 'aioseo' || $aio['title'] !== '' ? 1 : 0;
+            // Their title for search results and noindex put in (B11, §12.9), in the same order. The
+            // exports' noindex is the plugin's decision for the page as it was then, which for one not
+            // published may be "not public" rather than the operator's: taken for published ones only.
+            $live = $it['status'] === 'publish';
+            [$seoTitle, $noindex] = self::seoOf([
+                ['yoast', $seo['titleData'] ? $seo['title'] : '', $live ? $seo['noindexData'] : null],
+                ['aioseo', $aio['title'], $live ? $aio['noindex'] : null],
+                ['yoast', $seo['titleData'] ? '' : $seo['title'], $seo['noindexMeta']],
+                ['ssp', $sspOf['title'], $sspOf['noindex']],
+            ], $notes);
             $sspUsed += $from === 'ssp' ? 1 : 0;
             $description = self::description($metadesc, $from, $it['excerpt'], $notes);
             if ($it['status'] === 'private') {
@@ -1855,7 +1871,7 @@ final class WpImport
                 'wp' => $e['wp'],
                 'terms' => $e['kind'] === 'post' ? $e['terms'] : [],
                 'source' => $made['source'],
-                'meta' => ['title' => $title, 'date' => $e['kind'] === 'post' ? $e['date'] : '', 'description' => $description, 'path' => $e['kind'] === 'page' ? $e['path'] : null],
+                'meta' => ['title' => $title, 'date' => $e['kind'] === 'post' ? $e['date'] : '', 'description' => $description, 'path' => $e['kind'] === 'page' ? $e['path'] : null, 'seoTitle' => $seoTitle, 'noindex' => $noindex],
             ];
             if ($e['kind'] === 'post') {
                 $posts[] = [$e['id'], $give];
@@ -2734,7 +2750,12 @@ final class WpImport
      * template), else as it is; said only when it is not the title nor the template's, and as variables
      * when some are left.
      *
-     * @return array{data: string, meta: string, used: bool}
+     * Since B11 (§12.9) its title for search results goes in when it is the post's own ("title", from
+     * its data or its post meta: "titleData"), and its noindex: as its data says it for the post
+     * ("noindexData"), else as the post meta _yoast_wpseo_meta-robots-noindex says it (1 hidden, 2
+     * shown, from memory: "noindexMeta"); null where it says nothing.
+     *
+     * @return array{data: string, meta: string, used: bool, title: string, titleData: bool, noindexData: ?bool, noindexMeta: ?bool}
      */
     private static function yoast(array $it, string $kind, ?array $yoast, string $siteName, array &$notes): array
     {
@@ -2749,19 +2770,23 @@ final class WpImport
         if ($vars !== null && $meta !== '') {
             $meta = self::fill($meta, $vars);
         }
+        $robots = (string) ($it['meta']['_yoast_wpseo_meta-robots-noindex'] ?? '');
+        $out = ['data' => $data, 'meta' => $meta, 'used' => $used, 'title' => '', 'titleData' => false,
+            'noindexData' => $post === null ? null : $post['noindex'], 'noindexMeta' => $robots === '1' ? true : ($robots === '2' ? false : null)];
         $raw = self::line((string) ($it['meta']['_yoast_wpseo_title'] ?? ''));
         if ($raw === '') {
-            return ['data' => $data, 'meta' => $meta, 'used' => $used];
+            return $out;
         }
         $given = $post === null ? '' : self::line($post['title']);
         $seo = $given !== '' ? $given : ($vars === null ? $raw : self::fill($raw, $vars));
-        $used = $used || $given !== '';
+        $out['used'] = $used || $given !== '';
         if (preg_match('/%%[A-Za-z0-9_]+%%/', $seo) === 1) {
             $notes[] = self::note('yoast-title-variables', $seo);
         } elseif ($seo !== self::line($it['title']) && ($vars === null || $seo !== self::fill($yoast['templates'][$kind] ?? '', $vars))) {
-            $notes[] = self::note('yoast-title', $seo);
+            $out['title'] = $seo;
+            $out['titleData'] = $given !== '';
         }
-        return ['data' => $data, 'meta' => $meta, 'used' => $used];
+        return $out;
     }
 
     /**
@@ -2769,20 +2794,19 @@ final class WpImport
      * (same id and kind): its description as it wrote it out, and whether its title for search results
      * (there only when the post has one of its own) was said (when it is not the page's title).
      *
-     * @return array{description: string, title: bool}
+     * Since B11 (§12.9) that title goes in ("title", '' for none), and its noindex as it wrote it out for
+     * the post ("noindex"; null without the post).
+     *
+     * @return array{description: string, title: string, noindex: ?bool}
      */
     private static function aioseo(array $it, string $kind, ?array $aioseo, array &$notes): array
     {
         $post = $aioseo['posts'][$it['id']] ?? null;
         if ($post === null || ($post['type'] !== '' && $post['type'] !== $kind)) {
-            return ['description' => '', 'title' => false];
+            return ['description' => '', 'title' => '', 'noindex' => null];
         }
         $title = self::line($post['title']);
-        $said = $title !== '' && $title !== self::line($it['title']);
-        if ($said) {
-            $notes[] = self::note('aioseo-title', $title);
-        }
-        return ['description' => $post['description'], 'title' => $said];
+        return ['description' => $post['description'], 'title' => $title !== '' && $title !== self::line($it['title']) ? $title : '', 'noindex' => $post['noindex']];
     }
 
     /** SEO SIMPLE PACK's snippet tags (%_page_title_%), as its documents list them (§12.6). */
@@ -2791,24 +2815,75 @@ final class WpImport
     /**
      * SEO SIMPLE PACK's of a page to make (§12.6): its description (ssp_meta_description, the post's
      * own: SSP's settings make the rest's, and those are not in the WXR), its snippet tags filled as
-     * this import knows them (sspFill). Its title for search results (ssp_meta_title) said as Yoast
-     * SEO's is: as variables when tags are left, else when it is not the page's title.
+     * this import knows them (sspFill). Its title for search results (ssp_meta_title) as Yoast SEO's
+     * is: said as variables when tags are left, else, when it is not the page's title, the one to put in
+     * (B11, §12.9: "title"). Its robots (ssp_meta_robots): hidden when the word noindex is in it, shown
+     * for another value, nothing said when empty ("noindex"; the values' form not checked).
+     *
+     * @return array{description: string, title: string, noindex: ?bool}
      */
-    private static function ssp(array $it, string $siteName, array &$notes): string
+    private static function ssp(array $it, string $siteName, array &$notes): array
     {
         $vars = ['page_title' => self::line($it['title']), 'site_title' => self::line($siteName)];
         $description = (string) ($it['meta']['ssp_meta_description'] ?? '');
         $description = $description === '' ? '' : self::sspFill($description, $vars);
+        $title = '';
         $raw = self::line((string) ($it['meta']['ssp_meta_title'] ?? ''));
         if ($raw !== '') {
             $seo = self::sspFill($raw, $vars);
             if (preg_match(self::SSP_TAG, $seo) === 1) {
                 $notes[] = self::note('ssp-title-variables', $seo);
             } elseif ($seo !== self::line($it['title'])) {
-                $notes[] = self::note('ssp-title', $seo);
+                $title = $seo;
             }
         }
-        return $description;
+        $robots = trim((string) ($it['meta']['ssp_meta_robots'] ?? ''));
+        return ['description' => $description, 'title' => $title, 'noindex' => $robots === '' ? null : preg_match('/\bnoindex\b/i', $robots) === 1];
+    }
+
+    /** The SEO plugins' names, in the notes (§12.6, §12.9). */
+    private const SEO_NAMES = ['yoast' => 'Yoast SEO', 'aioseo' => 'All in One SEO', 'ssp' => 'SEO SIMPLE PACK'];
+
+    /**
+     * The title for search results and the noindex of a page to make (B11, §12.9), from the SEO plugins'
+     * ($candidates: [plugin, title, noindex] in the order taken, §12.6: their exports first, then the
+     * post meta). The title: the first that is not '' (one line as line() made it, the characters that
+     * turn the writing's direction taken off, 120 characters at most: cut as a page's title, said), said
+     * as its plugin's (yoast-title, aioseo-title, ssp-title); another plugin's not the same, said as not
+     * used (seo-title-other). The noindex: the first that says one (null says nothing); hidden, said
+     * with its plugin's name (seo-noindex).
+     *
+     * @param list<array{0: string, 1: string, 2: ?bool}> $candidates
+     * @return array{0: string, 1: bool}
+     */
+    private static function seoOf(array $candidates, array &$notes): array
+    {
+        $title = '';
+        foreach ($candidates as [$plugin, $text]) {
+            $text = self::unturned($text);
+            if ($text === '') {
+                continue;
+            }
+            if ($title === '') {
+                $notes[] = self::note($plugin . '-title', $text);
+                $title = $text;
+            } elseif ($text !== $title) {
+                $notes[] = self::note('seo-title-other', self::SEO_NAMES[$plugin] . '：' . $text);
+            }
+        }
+        if (mb_strlen($title) > self::MAX_TITLE) {
+            $notes[] = self::note('seo-title-long', $title);
+            $title = mb_substr($title, 0, self::MAX_TITLE - 1) . '…';
+        }
+        foreach ($candidates as [$plugin, , $noindex]) {
+            if ($noindex !== null) {
+                if ($noindex) {
+                    $notes[] = self::note('seo-noindex', self::SEO_NAMES[$plugin]);
+                }
+                return [$title, $noindex];
+            }
+        }
+        return [$title, false];
     }
 
     /**
@@ -2883,7 +2958,7 @@ final class WpImport
      * kind, title and description as Yoast writes them out), its separator and title templates. Null
      * when none was sent.
      *
-     * @return array{separator: string, templates: array{post: string, page: string}, posts: array<int, array{type: string, title: string, description: string}>}|null
+     * @return array{separator: string, templates: array{post: string, page: string}, posts: array<int, array{type: string, title: string, description: string, noindex: ?bool}>}|null
      */
     /**
      * The width of the fixed pages' sections the screen sends with a migration plugin's zip (B14,
@@ -2943,7 +3018,8 @@ final class WpImport
             if (!is_bool($p['noindex'] ?? false)) {
                 $wrong($at . '.noindex');
             }
-            $posts[$p['id']] = ['type' => $type, 'title' => $p['title'], 'description' => $p['description']];
+            // Its noindex as Yoast decides it for the post (§12.9); null where the file leaves it out.
+            $posts[$p['id']] = ['type' => $type, 'title' => $p['title'], 'description' => $p['description'], 'noindex' => $p['noindex'] ?? null];
         }
         $text = static fn (string $k): string => is_string($titles[$k] ?? null) && mb_strlen($titles[$k]) <= 10_000 ? $titles[$k] : '';
         return ['separator' => self::SEPARATORS[$text('separator')] ?? '-', 'templates' => ['post' => $text('title-post'), 'page' => $text('title-page')], 'posts' => $posts];
@@ -2955,10 +3031,10 @@ final class WpImport
      * migration source taken over can write anything). As readYoast checks Yoast's, and each post's
      * canonical address too ('' or an http(s) address of 2,048 bytes at most, no space nor control
      * character, as Renderer::safeUrl writes a link). Its posts by id (their kind, title and
-     * description; noindex and the canonical address are checked, not used), and how many of the
+     * description, and noindex since B11, §12.9; the canonical address is checked, not used), and how many of the
      * export's posts and pages the plugin could not read. Null when none was sent.
      *
-     * @return array{posts: array<int, array{type: string, title: string, description: string}>, unread: int}|null
+     * @return array{posts: array<int, array{type: string, title: string, description: string, noindex: bool}>, unread: int}|null
      */
     public static function readAioseo(mixed $aioseo): ?array
     {
@@ -3009,7 +3085,8 @@ final class WpImport
             if (!is_string($canonical) || ($canonical !== '' && (strlen($canonical) > 2048 || preg_match('#^https?://[^\x00-\x20\x7f]+$#iD', $canonical) !== 1 || !\WebGenEngine\Source\Renderer::safeUrl($canonical, 'href')))) {
                 $wrong($at . '.canonical');
             }
-            $posts[$p['id']] = ['type' => $type, 'title' => $p['title'], 'description' => $p['description']];
+            // Its noindex goes in since B11 (§12.9); the canonical address is still only checked.
+            $posts[$p['id']] = ['type' => $type, 'title' => $p['title'], 'description' => $p['description'], 'noindex' => $p['noindex']];
         }
         return ['posts' => $posts, 'unread' => $unread];
     }
