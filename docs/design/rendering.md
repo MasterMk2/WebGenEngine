@@ -127,8 +127,8 @@ PHP の `renderPage($doc, $title, $lang = 'ja', $stylesheetHref = 'style.css', $
 | `alternates`（2026-11-30） | `[{lang, href}]`（空なら書かない）。`lang` は言語コードか `x-default`、`href` は `http(s)://` の絶対 URL、同じ言語は 1 つ | 項目ごとに `<link rel="alternate" hreflang href>`。canonical のすぐ後ろ（`url` が無ければ説明文の後ろ）。同じページのほかの言語の版（i18n.md §3） |
 | `robots`（2026-12-04） | `noindex` だけ → 2026-12-12 から `noindex` か `noindex-follow` | `noindex` は `<meta name="robots" content="noindex, nofollow">`。`head` の行の最初（`<title>` のすぐ後ろ。`url` が無くても書く）。準備中のエディションのページ（editions.md §5）。`noindex-follow` は `content="noindex, follow"`：ページごとの「検索エンジンに表示しない」（wp-import.md §12.9）。どちらでも構造化データは書かない |
 | `verification`（2026-12-09） | 英数字と `-` `_` の 43 文字 | `<meta name="google-site-verification" content="…">`。`head` の行の最後（アイコンの後ろ。`url` が無くても書く）。Search Console の所有権の確認。サーバーはサイトのトップにだけ渡す（analytics.md §3.1） |
-| `analytics`（2026-12-09） | `{id, src, integrity}` だけ。`id` は `G-` と大文字の英数字 4〜20 文字、`src` は `(../)*_wge/analytics.js?v=<16 桁の 16 進>`（`../` は 4 つまで）かホストの根からサイトのフォルダを通る形（`/fest/_wge/analytics.js?v=…`。プラグインのスクリプトと同じ決まり）、`integrity` は `sha384-` と base64 の 64 文字 | `<head>` の最後（サイトの CSS とプラグインのスクリプトの後ろ）に `<script async src="https://www.googletagmanager.com/gtag/js?id=…"></script>` と `<script src="…" integrity="…" defer></script>`。ページの中にスクリプトは書かない。プラグインの CSP があれば、その `script-src` に決まった値を足す（§7.9）。Google アナリティクス（analytics.md §3.2） |
-| `tagManager`（2026-12-11） | `{id, src, integrity}` だけ。`id` は `GTM-` と大文字の英数字 4〜20 文字、`src` は `(../)*_wge/tag-manager.js?v=<16 桁の 16 進>`（`../` は 4 つまで）かホストの根からサイトのフォルダを通る形、`integrity` は `analytics` と同じ。`analytics` と一緒には渡せない（`E_HEAD`、key は `head.tagManager`。ほかの項目の値と知らない項目を調べたあと） | `<head>` の上、ビューポートの meta（プラグインの CSP があればその meta）のすぐ後ろ、`<title>` の前に `<script src="…" integrity="…"></script>`（`async`・`defer` なし）と `<script async src="https://www.googletagmanager.com/gtm.js?id=…"></script>`。ページの中にスクリプトは書かない。プラグインの CSP があれば、その `script-src` に決まった値を足す（§7.9）。Google タグ マネージャー（tag-manager.md §3.2） |
+| `analytics`（2026-12-09） | `{id, src, integrity}` だけ。`id` は `G-` と大文字の英数字 4〜20 文字、`src` は `(../)*_wge/analytics.js?v=<16 桁の 16 進>`（`../` は 6 つまで。2026-12-12 に 4 つから広げた。§7.9 の「深さ」）かホストの根からサイトのフォルダを通る形（`/fest/_wge/analytics.js?v=…`。プラグインのスクリプトと同じ決まり）、`integrity` は `sha384-` と base64 の 64 文字 | `<head>` の最後（サイトの CSS とプラグインのスクリプトの後ろ）に `<script async src="https://www.googletagmanager.com/gtag/js?id=…"></script>` と `<script src="…" integrity="…" defer></script>`。ページの中にスクリプトは書かない。プラグインの CSP があれば、その `script-src` に決まった値を足す（§7.9）。Google アナリティクス（analytics.md §3.2） |
+| `tagManager`（2026-12-11） | `{id, src, integrity}` だけ。`id` は `GTM-` と大文字の英数字 4〜20 文字、`src` は `(../)*_wge/tag-manager.js?v=<16 桁の 16 進>`（`../` は 6 つまで。2026-12-12 に 4 つから広げた。§7.9 の「深さ」）かホストの根からサイトのフォルダを通る形、`integrity` は `analytics` と同じ。`analytics` と一緒には渡せない（`E_HEAD`、key は `head.tagManager`。ほかの項目の値と知らない項目を調べたあと） | `<head>` の上、ビューポートの meta（プラグインの CSP があればその meta）のすぐ後ろ、`<title>` の前に `<script src="…" integrity="…"></script>`（`async`・`defer` なし）と `<script async src="https://www.googletagmanager.com/gtm.js?id=…"></script>`。ページの中にスクリプトは書かない。プラグインの CSP があれば、その `script-src` に決まった値を足す（§7.9）。Google タグ マネージャー（tag-manager.md §3.2） |
 | `structuredData`（2026-12-11） | `{"type": "WebSite"}` か `{"type": "BlogPosting", "datePublished", "dateModified"（任意）, "breadcrumb"（任意）}`（§5.1） | `<script type="application/ld+json">` を 1 項目 1 行。`twitter:card` のすぐ後ろ（アイコンの前）。`url` が無いとき、`robots` があるときは書かない。構造化データ（§5.1） |
 | `documentTitle`（2026-12-12） | 文字列（空なら書かない） | `<title>` の中身。渡さなければ、今までどおりページの題名（`title`）。`og:title` と構造化データ（`headline`・パンくずの最後）は題名のまま。`url` が無くても使う。サイトの名前を添えた題名（§5.2） |
 
@@ -571,8 +571,15 @@ v1 の残りの表では「小（全ページの出力が変わる）、判断�
 値は書き出し器が確かめる（誤りは `E_SCRIPTS`）。
 
 - 読み込み元は `'self'` か、`https://ホスト[:ポート]/フォルダ/`（`/` で終わる）。`;`・`,`・空白・引用符は書けないので、ほかの指示を足せない
-- 場所は `(../)*_wge/plugins/<プラグインの id>/<名前>.js?v=<16 桁の 16 進>`（`../` は 4 つまで）。プラグインのフォルダの外や、ほかのサイトは書けない
+- 場所は `(../)*_wge/plugins/<プラグインの id>/<名前>.js?v=<16 桁の 16 進>`（`../` は 6 つまで。2026-12-12 に 4 つから広げた。§7.9 の「深さ」）。プラグインのフォルダの外や、ほかのサイトは書けない
   - 2026-12-09 から、ホストの根からサイトのフォルダを通る形（`/_wge/…`・`/fest/_wge/…`。フォルダは 8 段まで、`.` と `..` のフォルダは不可）も受け付ける。見つからないときのページ（site.md §11）のため。`//` で始まるものは不可。共通テストデータに 4 件（受け付ける 2 件・断る 2 件）と、アイコンの 2 件（根からを受け付ける・`//` を断る）を足した。前は根からのアイコンを断る 1 件だったので、その 1 件は受け付ける形に書き換えた
+- **深さ**（2026-12-12）：`../` は 6 つまで受ける。Google アナリティクス・タグ マネージャーのファイル（§5 の表）も同じ。前は 4 つまでで、サイトの中のブログのカテゴリー・タグの 2 ページ目から（5 段下）は、開閉するメニューのスクリプトや Google のファイルがあると書き出しが場所を断り、そのページは書かれていなかった（前の版が残る）。WGE が書くページの深さは次のとおりで、いちばん深いのは 5 段。6 は 1 段の余裕
+  - サイトのページ：書き出し先は 3 段まで（`Site::PATH`。訳のページ `en/…` も同じ決まりの中）。見つからないときのページは、相対でなくホストの根からの形（下の 2026-12-09）
+  - サイトの中のブログ：記事 `blog/<id>/` は 2 段、目次の 2 ページ目から `blog/page/<n>/` は 3 段、カテゴリー・タグ `blog/category/<名前>/` は 3 段、その 2 ページ目から `blog/category/<名前>/page/<n>/` は **5 段**（カテゴリーの名前に `/` は入らない。`Taxonomy::SLUG`）
+  - ブログだけのサイト：プラグインのスクリプトは入らない。Google のファイルは入り、いちばん深いのはカテゴリー・タグの 2 ページ目から `category/<名前>/page/<n>/` の 4 段
+  - エディション（editions.md §5）：準備中・過去のエディションは、それぞれの書き出し先のフォルダを根にして書き（エディションごとの `Api` を、書き出し先と URL をそのフォルダにして開く）、スクリプトと Google のファイルもそのフォルダの `_wge/` に写す。過去の場所の下でも、段は 1 つも増えない。エディションはカテゴリー・タグのページを書かない（`Api::taxonomy()` が無い）ので 3 段まで。過去のエディションはブログも書かない
+  - データの 1 件ごとのページは無い（一覧のページの中のアンカー）
+  - フォームを送ったあとのページ（`_wge/forms/`）にはプラグインのスクリプトを入れない。Google のファイルは入り、2 段（訳は `_wge/forms/en/` の 3 段）
 - ハッシュは `sha384-` と base64 の 64 文字（SRI）。ブラウザは中身がハッシュと違えば読み込まない
 - ファイルは 1〜10 個。`src` と `integrity` のほかの項目は断る
 
