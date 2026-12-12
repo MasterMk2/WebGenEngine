@@ -24,6 +24,8 @@ require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Forms.php';
 require __DIR__ . '/Mail.php';
+// Its data in SQLite, or in MySQL where WGE_TEST_MYSQL names a server (CI's mysql jobs).
+require __DIR__ . '/test-db-open.php';
 require __DIR__ . '/FormNotices.php';
 require __DIR__ . '/FormRules.php';
 require __DIR__ . '/Schedules.php';
@@ -183,7 +185,7 @@ function makeSite(string $dir, array $screen, ?array $types, string $siteUrl = '
         file_put_contents($dir . '/types.json', json_encode($types, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
         copy($packages . '/source/theme.default.json', $dir . '/theme.json');
     }
-    $db = PageStore::openDatabase('sqlite:' . $dir . '/wge.sqlite');
+    $db = TestDb::open('sqlite:' . $dir . '/wge.sqlite');
     $accounts = new Accounts($db, $now, hashOptions: ['cost' => 4]);
     foreach (['admin', 'editor', 'writer'] as $role) {
         $accounts->addUser($role, $role, $pw[$role]);
@@ -320,6 +322,32 @@ check($status === 200 && !isset($pfiles['pages/access.wge']) && !isset($pfiles['
 [$status, $withMedia] = $admin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => true]);
 $mfiles = unzip($withMedia);
 check($status === 200 && ($mfiles['media/' . $picture] ?? null) === $png && json_decode($mfiles['manifest.json'], true)['files'][count($mfiles) - 3]['kind'] === 'media', 'with the pictures: the one a page uses, listed');
+// A post's featured picture (blog.md §15): in its item, its file with the pictures and counted on the screen,
+// though no source names it. Then back as it was (the file taken away once nothing names it).
+[, $fiUp] = $admin('POST', '/api/media', ['data' => base64_encode($png . "\0featured")]);
+$fiName = substr((string) ($fiUp['src'] ?? ''), strlen('../media/'));
+[$fiSet] = $admin('POST', '/api/pages/hello/meta', ['title' => '合成の記事', 'date' => '2026-12-01', 'featured' => $fiName]);
+[$status, $fiZip] = $admin('POST', '/api/site-source/export', ['of' => 'published', 'media' => true]);
+$fiFiles = unzip($fiZip);
+$fiItem = array_column(json_decode($fiFiles['manifest.json'], true)['files'], null, 'file')['posts/hello.wge'] ?? [];
+[, $fiInfo] = $admin('GET', '/api/site-source');
+check($fiSet === 200 && $status === 200 && ($fiItem['featured'] ?? null) === $fiName && isset($fiFiles['media/' . $fiName]) && ($fiInfo['media']['published']['count'] ?? null) === 2,
+    'a post\'s featured picture: in its item, its file with the pictures, counted: ' . json_encode([$fiSet, $fiItem, array_keys($fiFiles), $fiInfo['media'] ?? null]));
+// Read back: the same; once the site's is cleared, the manifest's said and never put back (site-export.md §4.4).
+[$status, $fiBack] = $admin('POST', '/api/site-source/check', ['zip' => base64_encode($fiZip)]);
+$fiHello = array_column($fiBack['items'] ?? [], null, 'file')['posts/hello.wge'] ?? [];
+check($status === 200 && ($fiHello['state'] ?? null) === 'same' && !isset($fiHello['meta']), 'its export read back: the post the same: ' . json_encode($fiHello, JSON_UNESCAPED_UNICODE));
+[$fiOff] = $admin('POST', '/api/pages/hello/meta', ['title' => '合成の記事', 'date' => '2026-12-01', 'featured' => '']);
+[$status, $fiBack] = $admin('POST', '/api/site-source/check', ['zip' => base64_encode($fiZip)]);
+$fiHello = array_column($fiBack['items'] ?? [], null, 'file')['posts/hello.wge'] ?? [];
+check($fiOff === 200 && $status === 200 && ($fiHello['meta'] ?? null) === ['featured'], 'cleared on the site: the manifest\'s featured picture said, not put back: ' . json_encode($fiHello, JSON_UNESCAPED_UNICODE));
+[$fiGone] = $admin('POST', '/api/media/' . $fiName . '/delete', []);
+check($fiGone === 200, 'back as it was');
+// Setting it and clearing it wrote the published post and lists again: the same bytes, but a later time
+// once a second has gone by. The site's folder is the same byte for byte, and compared from here on.
+$bytesOf = static fn (array $state): array => array_map(static fn (string $v): string => explode(' ', $v)[0], $state);
+check($bytesOf(folderState($s['dir'] . '/site')) === $bytesOf($siteBefore), 'the published pages after the featured picture was set and cleared: the same, byte for byte');
+$siteBefore = folderState($s['dir'] . '/site');
 foreach ([['of' => 'all'], ['of' => 'draft', 'media' => 'yes'], [1, 2], 'x'] as $body) {
     [$status] = $admin('POST', '/api/site-source/export', $body);
     check($status === 400, 'a choice not known is refused: ' . json_encode($body));

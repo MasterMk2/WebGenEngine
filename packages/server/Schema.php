@@ -142,6 +142,7 @@ final class Schema
             "CREATE TABLE IF NOT EXISTS page_meta ( id TEXT PRIMARY KEY REFERENCES pages(id), title TEXT NOT NULL, date TEXT NOT NULL, description TEXT NOT NULL DEFAULT '' )",
             "ALTER TABLE page_meta ADD COLUMN description TEXT NOT NULL DEFAULT ''",
             'ALTER TABLE page_meta ADD COLUMN path TEXT',
+            "ALTER TABLE page_meta ADD COLUMN featured TEXT NOT NULL DEFAULT ''",
         ],
         'site_files' => [
             'CREATE TABLE IF NOT EXISTS site_files ( path TEXT PRIMARY KEY, page TEXT NOT NULL )',
