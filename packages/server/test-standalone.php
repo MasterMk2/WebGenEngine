@@ -3103,6 +3103,14 @@ $shellHeaders = ['Content-Type' => 'text/html; charset=utf-8', 'Content-Security
 check($status === 200 && $mark !== '' && $same($h, $shellHeaders), 'the shell: 200, its headers exactly (the sandbox, its files\' and WGE\'s ways only): ' . json_encode($h, JSON_UNESCAPED_SLASHES));
 check($html === "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>出展の地図</title>\n<link rel=\"stylesheet\" href=\"/editor/plugin-ui/_wge/plugin-ui.css\">\n<link rel=\"stylesheet\" href=\"/editor/plugin-ui/map/{$mark}/admin.css\">\n<script type=\"module\" src=\"/editor/plugin-ui/map/{$mark}/admin.mjs\"></script>\n</head>\n<body></body>\n</html>\n", 'the shell as WGE makes it: ' . $html);
 check(preg_match('/^s\.([0-9]+)\./', $mark, $mm) === 1 && (int) $mm[1] === $clock + 43_200_000 && !str_contains($mark, 'admin'), 'its mark: good for twelve hours, the name not in it');
+// Its language is the admin's (admin-english.md §4.3): the frame's request carries the cookie and the
+// browser's languages, not the editor's header. Only the lang attribute changes.
+$uiLangs = [];
+foreach ([['cookie' => 'wge-session=' . $uiJar['admin'] . '; wge_lang=en'], ['accept-language' => 'en-US,en;q=0.9'], ['cookie' => 'wge-session=' . $uiJar['admin'] . '; wge_lang=ja', 'accept-language' => 'en'], ['cookie' => 'wge-session=' . $uiJar['admin'] . '; wge_lang=fr']] as $uiLangHeaders) {
+    [, , $uiLangHtml] = $ui('GET', '/editor/plugin-ui/map/', $uiLangHeaders + $frame, 'admin');
+    $uiLangs[] = preg_match('/^<!doctype html>\n<html lang="([a-z]+)">\n/', $uiLangHtml, $mm) === 1 && str_replace("lang=\"{$mm[1]}\"", 'lang="ja"', preg_replace('#/s\.[^/]+/#', "/{$mark}/", $uiLangHtml)) === $html ? $mm[1] : null;
+}
+check($uiLangs === ['en', 'en', 'ja', 'ja'], 'the shell\'s lang: the cookie\'s, else the browser\'s, else Japanese; the rest as before: ' . json_encode($uiLangs));
 // Its files, each asked as the shell's document asks it; WGE's two files too.
 $fileCases = [
     'its module' => ["/editor/plugin-ui/map/{$mark}/admin.mjs", $asScript, 'text/javascript; charset=utf-8', "export const map = 1;\n", true],

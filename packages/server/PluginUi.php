@@ -125,14 +125,16 @@ final class PluginUi
     /**
      * The shell (§1.4), to one signed in (Standalone checked that, the second step too) who may open it,
      * asked by the editor's frame: Sec-Fetch-Dest iframe and Sec-Fetch-Site same-origin, else null (a
-     * 404). Its files' paths carry a mark made for this person, this plugin and its version.
+     * 404). Its files' paths carry a mark made for this person, this plugin and its version. Its lang is
+     * the request's language (Words::forRequest: the admin's cookie, else the browser's).
      *
      * @param array<string, mixed> $account Accounts' (name, can)
      * @param array<string, string> $headers lower-case names
      * @return array{0: int, 1: array<string, string>, 2: string}|null
      */
-    public function shell(string $id, array $account, array $headers, string $origin, string $base): ?array
+    public function shell(string $id, array $account, array $headers, string $origin, string $base, string $lang = 'ja'): ?array
     {
+        $lang = Words::langOf($lang) ?? 'ja';
         if (($headers['sec-fetch-dest'] ?? '') !== 'iframe' || ($headers['sec-fetch-site'] ?? '') !== 'same-origin') {
             return null;
         }
@@ -148,7 +150,7 @@ final class PluginUi
         $mark = 's.' . $until . '.' . self::whoMark($key, (string) $account['name']) . '.' . self::signature($key, $until, (string) $account['name'], $id, $screen['version']);
         $files = $base . self::WAY . $id . '/' . $mark . '/';
         $wge = $base . self::WAY . '_wge/';
-        $html = "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+        $html = "<!doctype html>\n<html lang=\"{$lang}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
             . '<title>' . htmlspecialchars($screen['label'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "</title>\n"
             . "<link rel=\"stylesheet\" href=\"{$wge}plugin-ui.css\">\n";
         foreach ($screen['styles'] as $file) {

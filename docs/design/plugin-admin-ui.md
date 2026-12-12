@@ -152,6 +152,7 @@ Access-Control-Allow-Origin: *（モジュール（`.mjs`・`.js` と `_wge/api.
 ```
 
 - 理由：プラグインの HTML に、書いたスクリプト・属性のハンドラ・`<base>` を入れさせない（CSP でも止まるが、入口で無くす）。殻は WGE のものなので、見出しと合わせて試験で縛れる
+- `lang` は、要求の言語（admin-english.md §4.3。枠の要求はエディタの見出し `X-WGE-Lang` を持たないので、言語の Cookie、無ければブラウザの言語）で `ja` か `en`。殻は言葉を持たないので、変わるのはこの属性だけ（#284 のあと。推奨で決定）
 - `plugin-ui.css`：WGE の画面に近い見た目（文字・色・ボタン・入力欄）を渡す。プラグインは使わなくてもよい
 - プラグインのスクリプトは ES モジュール。`/editor/plugin-ui/_wge/api.mjs`（§2.2）を `import` して API を使う
 - 殻の道には印が無いので、殻から見た相対の道（`<img src="media/…">`）ではプラグインのファイルを読めない。スクリプトは `new URL('media/a.png', import.meta.url)` で道を作り、スタイルの `url(media/…)` はスタイルのファイルから見た相対の道なので、そのまま読める（Chromium 159 で、印の形の区切りを入れた道に置いたスタイルとモジュールで見た：`url()` の画像は印の付いた `media/` へ求められ、`new URL(…, import.meta.url)` の `<img>` は読み込まれ（幅 1px の画像の `naturalWidth` が 1）、`img-src` を `<印>/media/` に絞っても CSP の違反は 0 件。§11 の 3 度目の試し）。`<base>` は `base-uri 'none'` で使えない

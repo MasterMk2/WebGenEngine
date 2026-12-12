@@ -1751,7 +1751,7 @@ final class Standalone
         $origin = $this->requestOrigin($headers);
         $screens = $this->pluginScreens();
         if (preg_match(PluginUi::SHELL, $target, $m) === 1) {
-            $this->pluginUiReply = $account === null ? null : $screens->shell($m[1], $account, $headers, $origin, $this->base);
+            $this->pluginUiReply = $account === null ? null : $screens->shell($m[1], $account, $headers, $origin, $this->base, $this->words()->lang());
         } elseif (preg_match(PluginUi::WGE, $target, $m) === 1) {
             $this->pluginUiReply = $screens->wgeFile($m[1], $headers, $origin);
         } elseif (preg_match(PluginUi::FILE, $target, $m) === 1) {
