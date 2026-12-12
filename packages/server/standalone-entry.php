@@ -818,6 +818,9 @@ $standalone = new Standalone(
     copySamples: $opened['copySamples'],
     // The editor's preview has the design too (design.md §7); without one, the theme as before.
     theme: $design->live() === null ? $theme : $design->theme(),
+    // theme.json's own fonts are shown on the design screen too: their hosts are let in by the editor's
+    // policy, whatever the design (standalone.md §7.1).
+    fontThemes: [$theme],
     base: $base,
     // Plugins' scripts only where the site is on an origin of its own, or where the operator said so (§8.3).
     viewerScripts: $viewerScripts,
