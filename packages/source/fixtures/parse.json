@@ -235,5 +235,10 @@
     "name": "parts: a Fill's attributes in the schema's order, slot last on a part, an empty Fill closed with />",
     "source": "<Part\n  name=\"a\"><Fill alt=\"x\" slot=\"b\"\n src=\"/a.png\"></Fill><Fill slot=\"c\">\n  ことば\n</Fill></Part>\n<Heading slot=\"t\" level=\"2\">見出し</Heading>",
     "canonical": "<Part name=\"a\">\n  <Fill slot=\"b\" src=\"/a.png\" alt=\"x\" />\n  <Fill slot=\"c\">ことば</Fill>\n</Part>\n<Heading level=\"2\" slot=\"t\">見出し</Heading>\n"
+  },
+  {
+    "name": "a list's display (display-templates.md §3): last of its attributes in the canonical form, so a source without it is as before",
+    "source": "<Collection display=\"stall-card\" type=\"stall\" group=\"category\" />",
+    "canonical": "<Collection type=\"stall\" group=\"category\" display=\"stall-card\" />\n"
   }
 ]

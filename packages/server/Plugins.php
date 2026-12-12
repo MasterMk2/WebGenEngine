@@ -278,14 +278,20 @@ final class Plugins
 
     /**
      * What checkStyles() said of $bytes is kept by (checkedStyles): the SHA-256 of the checker's version,
-     * the checker's own source (this file's bytes: whatever of it changes, nothing said before is used,
-     * the version raised or not; the second review of #263, low 1) and the very bytes read.
+     * the running code's WGE version (Updates::VERSION), the checker's own source on disk (this file's
+     * bytes: whatever of it changes, nothing said before is used, the version raised or not; the second
+     * review of #263, low 1) and the very bytes read.
      */
-    public static function styleKey(string $bytes): string
+    public static function styleKey(string $bytes, ?string $version = null): string
     {
         static $source = null;
         $source ??= hash_file('sha256', __FILE__) ?: '';
-        return hash('sha256', self::STYLE_CHECKER . "\n" . $source . "\n" . $bytes);
+        // The running code's WGE version too (the entry loads Updates.php before any request): during an
+        // update, a process still running the older code (opcache) reads the new file's fingerprint but
+        // keeps its older version, so what it says is kept apart. Where Updates.php is not loaded (the
+        // tools), none: the fingerprint still tells checkers apart. $version: for the tests.
+        $version ??= class_exists(Updates::class, false) ? Updates::VERSION : '';
+        return hash('sha256', self::STYLE_CHECKER . "\n" . $version . "\n" . $source . "\n" . $bytes);
     }
 
     /**

@@ -870,6 +870,8 @@ $standalone = new Standalone(
     // theme.json's own fonts are shown on the design screen too: their hosts are let in by the editor's
     // policy, whatever the design (standalone.md §7.1).
     fontThemes: [$theme],
+    // An http:// public site's origin, for the security screen's check of its folder (standalone.md §7.1.2).
+    siteUrl: $siteUrl,
     base: $base,
     // Plugins' scripts only where the site is on an origin of its own, or where the operator said so (§8.3).
     viewerScripts: $viewerScripts,
