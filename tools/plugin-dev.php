@@ -60,7 +60,11 @@ const HEADERS = [
     'Content-Security-Policy' => "frame-ancestors 'none'",
     'Referrer-Policy' => 'same-origin',
 ];
-/** Within this long of the last look at the plugin's folder, its answer is given again (seconds). */
+/**
+ * Within this long of the end of the last look at the plugin's folder, its answer is given again (seconds),
+ * counted by the monotonic clock (DevSite::now): the wall clock is set back now and then (in WSL2, by about
+ * 0.6 s every 33 s or so), and a save was then answered with the last answer.
+ */
 const LOOK_AGAIN = 0.5;
 const DEFAULT_PORT = 8790;
 /** The site's name here (a site of pages, so that parts are taken; Api::takesParts). */
@@ -347,6 +351,17 @@ final class DevSite
     }
 
     /**
+     * Seconds on the monotonic clock (hrtime), which every process of this machine shares and which never
+     * goes back: LOOK_AGAIN is counted by it. A test sets its own (WGE_PLUGIN_DEV_CLOCK: a file holding the
+     * seconds; for tests only), so that the half second does not hang on how long the questions take.
+     */
+    private static function now(): float
+    {
+        $clock = (string) getenv('WGE_PLUGIN_DEV_CLOCK');
+        return $clock !== '' ? (float) trim((string) @file_get_contents($clock)) : hrtime(true) / 1e9;
+    }
+
+    /**
      * The state, the plugin read again first when a file of its folder changed (its fingerprint): turned on
      * with the rights it declares when it is not (never one with scripts: an admin does that on the
      * plugins' screen), the site's pages written again with it, the top page made with its parts the first
@@ -367,12 +382,14 @@ final class DevSite
             $file = $this->data . '/plugin-dev.json';
             $kept = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
             $state = is_array($kept) ? $kept : ['version' => 0, 'fingerprint' => null, 'seeded' => false];
-            $at = microtime(true);
-            $last = (float) ($state['lookedAt'] ?? 0);
+            // Counted from the end of the last look (a slow one does not let the next question read the folder
+            // at once), on the clock of now(); a last look later than now (the machine started again) is looked again.
+            $at = self::now();
+            $last = (float) ($state['lookedAtMonotonic'] ?? 0);
             $hashed = 0;
             if ($at < $last || $at - $last >= LOOK_AGAIN) {
                 [$now, $hashed] = $this->fingerprint();
-                $state['lookedAt'] = $at;
+                $state['lookedAtMonotonic'] = self::now();
                 if ($now === ($state['fingerprint'] ?? null)) {
                     file_put_contents($file . '.new', json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
                     rename($file . '.new', $file);
@@ -390,7 +407,7 @@ final class DevSite
                     error_log('plugin-dev: reading the plugin again stopped: ' . $e->getMessage());
                     $read = ['ok' => false, 'name' => null, 'problem' => ['key' => '', 'message' => '読み直す途中で止まりました（' . str_replace(["\r", "\n"], ' ', $e->getMessage()) . '）。ファイルを保存し直すと、もう一度読みます'], 'notes' => [], 'seeded' => $seeded];
                 }
-                $state = ['version' => (int) ($state['version'] ?? 0) + 1, 'fingerprint' => $now, 'lookedAt' => $state['lookedAt'] ?? $at] + $read;
+                $state = ['version' => (int) ($state['version'] ?? 0) + 1, 'fingerprint' => $now, 'lookedAtMonotonic' => self::now()] + $read;
                 file_put_contents($file . '.new', json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
                 rename($file . '.new', $file);
             }
