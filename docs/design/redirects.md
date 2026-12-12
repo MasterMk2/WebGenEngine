@@ -238,7 +238,8 @@ RedirectMatch 301 ^/fest/old\.html$ /fest/guide/
 - カテゴリー・タグのベース（§2.2。2026-12-12）
   - `test-redirects.php` の part 3b：ベースのある対応表で、子カテゴリーを親の下に、日本語のベース（符号化して書いたもの）のタグも作る、事前チェックが同じ数を言う、公開で 301 の行と案内ページ、`null` の種類は作らない、`terms` 無しと空のときは既定のベース、WGE のフォルダ（`media/`）のベースは作るが働かない、プラグインが書かない形 10 通りは対応表ごと `422`。サーバーの直しを外すと 15 件が落ちる
   - `wp-export-core.test.mjs`：受ける形（`null`・片方だけ・空・`index.php/`・投稿の構造の前の部分）と断る形 16 通り
-  - 手元の WordPress（`run-wp.sh latest`、`WGE_TEST_BASES=1` でパーマリンクの画面と同じくカテゴリーを `/topics`、タグを `/label` に）：書き出した `links.json` の `terms` は `{"category":"/topics/","tag":"/label/"}`。訪問者のページの確かめ（カテゴリーのページは `/topics/news/`）を含めて `export` と `wge` の部分とも 0 件の失敗。その zip を WGE の画面に通し（`wge-import.sh`）、転送が `/topics/news/` と `/label/winter/` にでき、既定のベースには無い（18 項目すべて通過）。既定のベースのサイトも同じく通し、`terms` は `/category/`・`/tag/`（18 項目すべて通過）。WordPress 6.0・PHP 7.4（`min` の `export`。このブランチのプラグインを `WGE_TEST_PLUGIN` で、WordPress 6.0 の写しを待てる版のドライバに載せて）でも 0 件の失敗で、`terms` は既定のベース。このブランチのドライバの `min` は、作業コピーを新しく作ったところでは WordPress 6.0 の写しが終わる前に WP-CLI が動いて止まった（`wp-settings.php` が先に写ることがある。写しの終わりを待つ直しは、ドライバの同じ所を変えている別の作業に回す）
+  - 手元の WordPress（`run-wp.sh latest`、`WGE_TEST_BASES=1` でパーマリンクの画面と同じくカテゴリーを `/topics`、タグを `/label` に）：書き出した `links.json` の `terms` は `{"category":"/topics/","tag":"/label/"}`。訪問者のページの確かめ（カテゴリーのページは `/topics/news/`）を含めて `export` と `wge` の部分とも 0 件の失敗。その zip を WGE の画面に通し（`wge-import.sh`）、転送が `/topics/news/` と `/label/winter/` にでき、既定のベースには無い（18 項目すべて通過）。既定のベースのサイトも同じく通し、`terms` は `/category/`・`/tag/`（18 項目すべて通過）。WordPress 6.0・PHP 7.4（`min` の `export`）でも 0 件の失敗で、`terms` は既定のベース。ただしこの回は、別の作業コピーのドライバと試験（`seed.php` を含む）に、このブランチのプラグインだけを `WGE_TEST_PLUGIN` で載せたもの
+  - このブランチのドライバの `min` は、この作業コピーでは 3 回とも WordPress 6.0 の写しが終わる前に WP-CLI が動いて止まった（「This does not seem to be a WordPress installation」）。写しの完了を `wp-settings.php` があるかで見ていて、写しの順でこのファイルが先に来ることがあるため（コンテナの中で写しを見て確かめた。待つ時間を延ばしても直らない）。ドライバの同じ所を変えている作業があるので、ここでは直さず主担当に報告した（直しの案：写しのあとに目印のファイルを作り、それを待つ）
 
 ## 10. 確かめていないこと
 
