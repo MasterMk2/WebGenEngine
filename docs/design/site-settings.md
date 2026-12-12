@@ -520,6 +520,15 @@
   - 直した後：`test-standalone.php` 1357、`test-editions-admin.php` 255、`test-security.php` 441、`test-editions.php` 84、`test-edition-folders.php` 439、`test-site-source.php` 186（どれも 0 件落ち）。
   - 件の表（`pages`・`versions`・`deleted_pages`・`schedules`・`review_requests`）は、戻す前・戻した後・戻しを戻した後で同じ。種類の消える版のあいだはその件が 404、戻しを戻すと公開フォルダのファイルがすべて元のバイト。
   - 壊した写しで落ちることを確かめた：件の表に触る（公開を外す）・今の宣言を履歴に残さない・名前の確かめを外す・プラグインの型との合わせを外す・道を `edit` にする（どれも該当の試験が落ちた）。
+- 独立の安全性レビュー（#304）の低 4 つを直した（推奨で決定（2026-12-13、担当が推奨を書いた））：
+  - 低-1：戻す版の大きさは、版のファイルに加えて、書くバイト（`encode` したもの）でも測る。1 MB を超えれば下見も本番も 422 `types-invalid`。詰めて書いた版が戻すと 2 MB になっていた。`Data::fromDeclaration` の後で測る（小さな値の多い手置きの版を整形すると、メモリを多く使うため）。
+  - 低-2：`SiteFiles::keep` に刈り込みを止める引数を足し、刈り込みを `prune` に分けた。`replace` は成功したあとにだけ刈り込む。版 20 件でいちばん古い版を戻して失敗すると、その版が消えていた。テーマの保存・戻し、型の保存も同じ `replace` なので一緒に直る。フォームのルールの `keep` は今までどおりその場で刈り込む。保存・戻しの途中は、一覧に 21 件が一時的に出ることがある。
+  - 低-3：種類が `Data::MAX_TYPES`（20。public にした）を超える版は、一覧で `summary: null`・`problem`（`more than 20 types`）。種類 95,321 個の 1 MB の版 3 個で 128M を超えていた（直した後は 50 MB）。
+  - 低-4：`dryRun` は、送られたなら真偽だけ（`null` は 400）。戻しの `checkTypesRestore` と保存の `checkTypes` の両方。`dryRun: null` で本当に戻っていた。
+- 情報（直さない）：
+  - 書きかけの版が一覧に一時的に出る（`keep` が一時ファイルを通さずその場で書く）。読めない版として出る。
+  - 種類の消える版のあいだに時刻が来た予約は、失敗のまま残る。PR 3 の下見で予約も数える。
+  - PR 2 では `summary` と 422 の `message` を `textContent` で出す。`id` を要素の id や CSS のセレクタに使わない（検査していない中身のため）。
 - 確かめていないこと：画面（PR 2）。`affected` の `incomplete`・`collections`・`rules`（PR 3）。`Collection` が空の枠になること。データ・公開フォルダがいっぱいのとき（tmpfs）の戻し。前段の中継（このリポジトリの外）。
 
 ## 7. 前段の形・router.php・main と同じであること

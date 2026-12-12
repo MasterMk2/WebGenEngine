@@ -707,6 +707,39 @@ $before = (string) file_get_contents($data . '/editions/next/theme.json');
 unlink($data . '/.test-fail-rebuild');
 check($status === 500 && ($body['reason'] ?? null) === 'storage' && ($body['restored'] ?? null) === true && file_get_contents($data . '/editions/next/theme.json') === $before, 'a rewrite that stops in the middle is answered in JSON (500 storage), the theme before put back: ' . json_encode($body));
 check(str_contains((string) file_get_contents($preview . '/next/style.css'), '#111111'), 'and its pages written with it again');
+// With 20 versions kept already, the oldest stays when it stops (the review of #304: keep() pruned it before
+// the file was written, and the one kept was taken back: one fewer, and the oldest put back was gone): a
+// theme saved, types saved, and the oldest of the types put back.
+$nextTheme = $data . '/editions/next/theme.json';
+$nextTypes = $data . '/editions/next/types.json';
+$shop = static fn (string $label): array => ['version' => 1, 'types' => [['id' => 'shop', 'label' => $label, 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]];
+[$status] = $post('/api/editions/next/types', ['types' => $shop('店'), 'expectedHash' => $sha($nextTypes)]);
+foreach (['theme' => json_encode($t1), 'types' => null] as $kind => $bytes) {
+    // An hour apart and long ago (keep() takes its own second): the oldest is <kind>-20000101-000000.json.
+    for ($i = 1, $n = 20 - count(glob($data . "/editions/next/history/{$kind}-*.json") ?: []); $i <= $n; $i++) {
+        file_put_contents(sprintf('%s/editions/next/history/%s-200001%02d-000000.json', $data, $kind, $i), $bytes ?? json_encode($shop('店 ' . $i), JSON_UNESCAPED_UNICODE));
+    }
+}
+$themeBefore = (string) file_get_contents($nextTheme);
+$typesBefore = (string) file_get_contents($nextTypes);
+file_put_contents($data . '/.test-fail-rebuild', '');
+[$s1, , $b1] = $post('/api/editions/next/theme', ['theme' => $t2, 'expectedHash' => $sha($nextTheme)]);
+[$s2, , $b2] = $post('/api/editions/next/types', ['types' => $shop('店 改'), 'expectedHash' => $sha($nextTypes)]);
+[$s3, , $b3] = $post('/api/editions/next/types/restore', ['name' => 'types-20000101-000000.json', 'expectedHash' => $sha($nextTypes)]);
+unlink($data . '/.test-fail-rebuild');
+$kept = static fn (string $kind): array => array_map('basename', glob($data . "/editions/next/history/{$kind}-*.json") ?: []);
+check($status === 200 && [$s1, $b1['reason'] ?? null, $b1['restored'] ?? null, $s2, $b2['reason'] ?? null, $b2['restored'] ?? null, $s3, $b3['reason'] ?? null, $b3['restored'] ?? null] === [500, 'storage', true, 500, 'storage', true, 500, 'storage', true]
+    && file_get_contents($nextTheme) === $themeBefore && file_get_contents($nextTypes) === $typesBefore
+    && count($kept('theme')) === 20 && in_array('theme-20000101-000000.json', $kept('theme'), true) && count($kept('types')) === 20 && in_array('types-20000101-000000.json', $kept('types'), true),
+    'stopped with 20 versions kept: the files as they were, the 20 versions as they were, the oldest still there: ' . json_encode([$status, $s1, $s2, $s3, $b3['reason'] ?? null, count($kept('theme')), count($kept('types')), $kept('types')[0] ?? null]));
+// Once it goes through, the oldest is pruned after (20 kept, the types before among them).
+[$status, , $body] = $post('/api/editions/next/types/restore', ['name' => 'types-20000101-000000.json', 'expectedHash' => $sha($nextTypes)]);
+$keptBytes = array_map(static fn (string $name): string => (string) file_get_contents($data . '/editions/next/history/' . $name), $kept('types'));
+check($status === 200 && ($body['restored'] ?? null) === 'types-20000101-000000.json' && count($kept('types')) === 20 && !in_array('types-20000101-000000.json', $kept('types'), true) && in_array($typesBefore, $keptBytes, true),
+    'put back once it goes through: the oldest pruned after, the types before kept: ' . json_encode([$status, $body['reason'] ?? null, $kept('types')]));
+[$status] = $post('/api/editions/next/types', ['types' => null, 'expectedHash' => $sha($nextTypes)]);
+check($status === 200 && !is_file($nextTypes), 'and the types taken away again');
+unset($nextTheme, $nextTypes, $shop, $themeBefore, $typesBefore, $kept, $keptBytes);
 
 // ------------------------------------------------- two made with one id at once
 

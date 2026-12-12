@@ -362,8 +362,9 @@ final class SiteFiles
      */
     public function checkTypes(array $input, \stdClass $raw): ?array
     {
-        $dryRun = $input['dryRun'] ?? false;
-        if (!array_key_exists('types', $input) || !array_key_exists('expectedHash', $input) || !self::hashOrNull($input['expectedHash']) || !is_bool($dryRun)) {
+        // dryRun, when sent, is true or false: null is not taken as without it (the review of #304).
+        if (!array_key_exists('types', $input) || !array_key_exists('expectedHash', $input) || !self::hashOrNull($input['expectedHash'])
+            || (array_key_exists('dryRun', $input) && !is_bool($input['dryRun']))) {
             return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'types と expectedHash（読んだときの hash。無ければ null）が要ります。dryRun は真偽です']];
         }
         $types = $input['types'];
@@ -466,9 +467,15 @@ final class SiteFiles
             [$types, $hash, $problem] = (int) @filesize($file) > self::TYPES_VERSION_BYTES
                 ? [null, null, 'larger than ' . intdiv(self::TYPES_VERSION_BYTES, 1024) . ' KB']
                 : self::readJson($file, true);
-            $summary = is_array($types) ? self::summary($types) : null;
-            if (is_array($types) && $summary === null) {
-                $problem = 'not a declaration of types';
+            // One of more types than a declaration may have (put there by hand: a megabyte holds some 95,000)
+            // is not summed up, so that the summaries kept stay small (the review of #304).
+            if (is_array($types) && is_array($types['types'] ?? null) && count($types['types']) > Data::MAX_TYPES) {
+                [$summary, $problem] = [null, 'more than ' . Data::MAX_TYPES . ' types'];
+            } else {
+                $summary = is_array($types) ? self::summary($types) : null;
+                if (is_array($types) && $summary === null) {
+                    $problem = 'not a declaration of types';
+                }
             }
             $versions[] = ['name' => $name, 'at' => $at, 'hash' => $hash, 'summary' => $summary, 'current' => $hash !== null && $hash === $now] + ($problem === null ? [] : ['problem' => $problem]);
             unset($types);
@@ -503,8 +510,9 @@ final class SiteFiles
     /** What is wrong with a POST …/types/restore before anything is held: its form. Null: nothing. */
     public function checkTypesRestore(array $input): ?array
     {
+        // dryRun, when sent, is true or false: null is not taken as without it (it put the version back; the review of #304).
         if (!is_string($input['name'] ?? null) || preg_match(self::TYPES_VERSION, $input['name']) !== 1 || !array_key_exists('expectedHash', $input) || !self::hashOrNull($input['expectedHash'])
-            || !is_bool($input['dryRun'] ?? false)) {
+            || (array_key_exists('dryRun', $input) && !is_bool($input['dryRun']))) {
             return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'name（履歴の版の名前）と expectedHash（読んだときの hash。無ければ null）が要ります。dryRun は真偽です']];
         }
         return null;
@@ -553,6 +561,14 @@ final class SiteFiles
         } catch (DataError $e) {
             return self::typesInvalid('この版は今の決まりに合わないため、復元できません: ' . $e->getMessage(), $e->key);
         }
+        // Measured as it would be written (encode(), as a save measures the types sent: checkTypes), the look
+        // too: one kept with no spaces (by hand) may be twice as large once written (the review of #304).
+        // After Data's check, which bounds what is written: one of many small values (by hand) would take
+        // more memory written so than read.
+        $bytes = self::encode($raw);
+        if (strlen($bytes) > self::TYPES_VERSION_BYTES) {
+            return self::typesInvalid('この版は大きすぎるため、復元できません');
+        }
         // With the plugins that are on, as a save: one turned on after this version was kept may have a type of its id.
         [$refused, $affected] = $this->lookTypes($types);
         if ($refused !== null) {
@@ -562,7 +578,6 @@ final class SiteFiles
             return [200, ['ok' => true, 'types' => $raw, 'affected' => $affected]];
         }
         $this->hook('write');
-        $bytes = self::encode($raw);
         [$error, $rewrote, $unserved, $more] = $this->replace($file, $bytes, 'types');
         if ($error !== null) {
             return $error;
@@ -688,6 +703,10 @@ final class SiteFiles
      * published page is left to write again once it can be ("later": Rewrites, by cron or the editors'
      * requests), so that the site and the file do not stay apart (the review of #196).
      *
+     * The versions past the newest HISTORY are pruned only once it went through (prune()): one that fails
+     * takes back the version it kept alone, the others as they were, the oldest too (it may be the one put
+     * back; the review of #304).
+     *
      * @return array{0: array{0: int, 1: array<string, mixed>}|null, 1: int, 2: string|null, 3: array{unsaved?: list<string>, later?: bool}}
      */
     public function replace(string $file, ?string $bytes, ?string $kind): array
@@ -695,11 +714,17 @@ final class SiteFiles
         $opened = !is_string(($this->open)());
         $old = is_file($file) ? (string) file_get_contents($file) : null;
         try {
-            $kept = $kind !== null && $old !== null ? self::keep(dirname($file), $kind, $old) : null;
+            $kept = $kind !== null && $old !== null ? self::keep(dirname($file), $kind, $old, prune: false) : null;
         } catch (\RuntimeException $e) {
             error_log('wge: ' . $this->name . ': ' . $e->getMessage() . '; ' . basename($file) . ' is left as it was');
             return [[500, ['ok' => false, 'reason' => 'storage', 'message' => '変更前の内容を履歴に残せなかったため、変更していません。サーバーの空き容量を確認してください']], 0, null, []];
         }
+        // Once it went through: the versions of the kind past the newest HISTORY.
+        $prune = static function () use ($kept, $file, $kind): void {
+            if ($kept !== null && $kind !== null) {
+                self::prune(dirname($file), $kind);
+            }
+        };
         $put = static function (?string $content) use ($file): void {
             if ($content === null) {
                 if (is_file($file) && !unlink($file)) {
@@ -726,6 +751,7 @@ final class SiteFiles
         if (is_string($site)) {
             if (!$opened) {
                 // It could not be served before either (another file of it is wrong): this one is checked, and kept.
+                $prune();
                 return [null, 0, $site, []];
             }
             $put($old);
@@ -736,6 +762,7 @@ final class SiteFiles
             return [[500, ['ok' => false, 'reason' => 'storage', 'message' => '保存したあとにファイルを開けなかったため、元のファイルに戻しました: ' . $site]], 0, null, []];
         }
         if ($this->published !== null && !($this->published)()) {
+            $prune();
             return [null, 0, null, []];
         }
         try {
@@ -746,7 +773,7 @@ final class SiteFiles
             }
             // A file of the site not written whole: said, and the pages left to write again once they can be.
             $unsaved = $site['api']->unsaved();
-            return [null, $written, null, $unsaved === [] ? [] : ['unsaved' => $unsaved, 'later' => $site['api']->rewriteLater()]];
+            $more = $unsaved === [] ? [] : ['unsaved' => $unsaved, 'later' => $site['api']->rewriteLater()];
         } catch (\Throwable $e) {
             // Stopped while the pages were written again: the file before, and the pages written
             // with it again, as far as that goes.
@@ -770,20 +797,23 @@ final class SiteFiles
             }
             return [[500, ['ok' => false, 'reason' => 'storage', 'restored' => $restored, 'message' => 'ページの更新の途中で止まりました' . ($restored ? '。元のファイルに戻して更新し直しました' : '。元のファイルに戻せませんでした（サーバー管理者に --rebuild の実行を依頼してください）') . ': ' . $e->getMessage()]], 0, null, []];
         }
+        $prune();
+        return [null, $written, null, $more];
     }
 
     /**
      * Keeps a file's bytes before it is replaced: history/<kind>-<UTC>.json, the newest HISTORY of the
      * kind. The forms' rules keep theirs here too (FormRules.php, "rules"). $stamp: the tests' second
      * (as gmdate('Ymd-His') gives it). Throws a RuntimeException when it cannot be kept whole (history/
-     * not made, the folder full): nothing is left of it, and the caller changes nothing.
+     * not made, the folder full): nothing is left of it, and the caller changes nothing. $prune false:
+     * the older ones are left for the caller to prune (prune()) once the file is replaced (replace()).
      *
      * The wall clock can be set back (by its time service; in WSL2 by about 0.6 s every 33 s or so): one
      * kept after it would sort as older than the one kept before it, be listed after it and pruned
      * before it. So it takes the second of the newest kept when that is later (by an hour at most; past
      * that, its own second: a file put there by hand, a clock put right after being far off).
      */
-    public static function keep(string $dataDir, string $kind, string $bytes, ?string $stamp = null): string
+    public static function keep(string $dataDir, string $kind, string $bytes, ?string $stamp = null, bool $prune = true): string
     {
         $dir = $dataDir . '/history';
         if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
@@ -802,7 +832,7 @@ final class SiteFiles
         if ($newest !== null && strcmp($newest, $stamp) > 0 && self::secondsOf($newest) - self::secondsOf($stamp) <= 3600) {
             $stamp = $newest;
         }
-        // The number after the second: one past the highest kept in it. A name the pruning below freed
+        // The number after the second: one past the highest kept in it. A name the pruning (prune()) freed
         // is never taken again: the newest would sort as the oldest of its second, and be the one pruned.
         $taken = 0;
         foreach (glob($dir . '/' . $kind . '-' . $stamp . '*.json') ?: [] as $path) {
@@ -820,6 +850,16 @@ final class SiteFiles
             @unlink($file);
             throw new \RuntimeException('cannot keep the ' . $kind . ' before');
         }
+        if ($prune) {
+            self::prune($dataDir, $kind);
+        }
+        return $file;
+    }
+
+    /** Takes away the versions of a kind kept in history/ (keep()) past the newest HISTORY. */
+    public static function prune(string $dataDir, string $kind): void
+    {
+        $dir = $dataDir . '/history';
         // Newest first: by the time, then by the number after it (none is 1).
         $all = [];
         foreach (glob($dir . '/' . $kind . '-*.json') ?: [] as $path) {
@@ -831,7 +871,6 @@ final class SiteFiles
         foreach (array_slice(array_keys($all), self::HISTORY) as $old) {
             @unlink($old);
         }
-        return $file;
     }
 
     /** The seconds since 1970 of a stamp as keep() writes it (Ymd-His, UTC). */

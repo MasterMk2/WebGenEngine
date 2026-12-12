@@ -1956,6 +1956,12 @@ check($status === 409 && ($body['reason'] ?? null) === 'types-changed' && ($body
 [$status] = $ss('POST', '/api/types/restore', ['name' => $kept['name'] ?? '']);
 [$s2] = $ss('POST', '/api/types/restore', ['name' => $kept['name'] ?? '', 'expectedHash' => $typesHash, 'dryRun' => 'yes']);
 check($status === 400 && $s2 === 400, 'the hash read is needed; dryRun is true or false');
+// dryRun: null is no truth value either: refused, not taken as without it (the review of #304: it put the
+// version back); a save's alike.
+[$status, , $body] = $ss('POST', '/api/types/restore', ['name' => $kept['name'] ?? '', 'expectedHash' => $typesHash, 'dryRun' => null]);
+[$s2, , $b2] = $ss('POST', '/api/types', ['types' => $decl, 'expectedHash' => $typesHash, 'dryRun' => null]);
+check($status === 400 && ($body['reason'] ?? null) === 'bad-request' && $s2 === 400 && ($b2['reason'] ?? null) === 'bad-request' && hash_file('sha256', $typesFile) === $typesHash && count(glob($ssDir . '/history/types-*.json') ?: []) === 1,
+    'dryRun: null is refused (400), neither put back nor saved: ' . json_encode([$status, $body['reason'] ?? null, $s2, $b2['reason'] ?? null]));
 // Only admins: an editor is refused at the gate (the table of ways, above, asks as a writer and without
 // signing in too; the writer's password is another by now).
 [$status, , $body] = $ss('GET', '/api/types/history', null, 'editor');
@@ -1990,6 +1996,31 @@ foreach (['types-20000103-000000.json', 'types-20000104-000000.json', 'types-200
 foreach (['03', '04', '05', '06', '07'] as $n) {
     @unlink($ssDir . "/history/types-200001{$n}-000000.json");
 }
+// The review of #304. Kept with no spaces (by hand), within 1 MB, but over it as types.json is written
+// (SiteFiles::encode, as a save measures it): not put back, the look neither (types.json was 2 MB). And
+// one of more types than a declaration may have: listed with no summary (95,000 types' summaries, of
+// three such versions, went over 128 MB), said why; one of 20 is summed up.
+$bigValues = array_map(static fn (int $v): string => 'v' . $v, range(0, 49));
+$bigFields = array_merge([['name' => 'name', 'label' => 'N', 'type' => 'text']],
+    array_map(static fn (int $n): array => ['name' => 'f' . $n, 'label' => 'F', 'type' => 'choice', 'values' => $bigValues, 'notes' => array_fill_keys($bigValues, 'n')], range(1, 29)));
+$bigTypes = array_map(static fn (int $n): array => ['id' => 't' . $n, 'label' => 'T', 'title' => 'name', 'fields' => $bigFields], range(0, 19));
+$tight = json_encode(['version' => 1, 'types' => $bigTypes], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+file_put_contents($ssDir . '/history/types-20000108-000000.json', $tight);
+file_put_contents($ssDir . '/history/types-20000109-000000.json', json_encode(['version' => 1, 'types' => array_map(static fn (int $i): array => ['id' => 'k' . $i], range(1, 21))]));
+[, , $body] = $ss('GET', '/api/types/history');
+$byName = array_column($body['versions'] ?? [], null, 'name');
+$many = $byName['types-20000109-000000.json'] ?? [];
+check(array_key_exists('summary', $many) && $many['summary'] === null && str_contains((string) ($many['problem'] ?? ''), '20') && is_string($many['hash'] ?? null)
+    && count($byName['types-20000108-000000.json']['summary'] ?? []) === 20,
+    'a version of more types than a declaration may have: listed with no summary, said why; one of 20 summed up: ' . json_encode($many, JSON_UNESCAPED_UNICODE));
+[$status, , $body] = $ss('POST', '/api/types/restore', ['name' => 'types-20000108-000000.json', 'expectedHash' => $typesHash]);
+[$s2, , $b2] = $ss('POST', '/api/types/restore', ['name' => 'types-20000108-000000.json', 'expectedHash' => $typesHash, 'dryRun' => true]);
+check(strlen($tight) <= 1_048_576 && $status === 422 && ($body['reason'] ?? null) === 'types-invalid' && $s2 === 422 && ($b2['reason'] ?? null) === 'types-invalid'
+    && hash_file('sha256', $typesFile) === $typesHash && count(glob($ssDir . '/history/types-*.json') ?: []) === 3,
+    'a version within 1 MB as kept, over it as written: not put back, the look neither, nothing changed: ' . json_encode([strlen($tight), $status, $body['message'] ?? null, $s2], JSON_UNESCAPED_UNICODE));
+@unlink($ssDir . '/history/types-20000108-000000.json');
+@unlink($ssDir . '/history/types-20000109-000000.json');
+unset($bigValues, $bigFields, $bigTypes, $tight, $many);
 // A save is held to the same size, so that no version is kept that could not be put back (§6.2.1).
 $huge = $decl2;
 $huge['types'][0]['label'] = str_repeat('長', 400_000);
