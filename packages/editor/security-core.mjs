@@ -302,6 +302,8 @@ export function findingWords(f) {
     case 'incomplete':
       // Stopped by its time limit (cron's, §13.2): what it found before is told of above.
       if (f.what === 'time') return { what: '時間の上限までに、最後まで確認できませんでした', todo: '確認できていない部分に何があるかは分かりません。大量のファイルや大きなファイルが置かれていないか、サーバー管理者に確認してもらってください。' };
+      // A version folder past those whose lists are read (Integrity::VERSIONS_READ; the second review of #301, low 4).
+      if (f.what === 'version') return { what: 'バージョンのフォルダが多すぎるため、このフォルダの中は確認していません', todo: '更新で残るのは、動いているバージョンとその前のバージョンのフォルダだけです。心当たりが無ければ、サーバー管理者にこのフォルダを削除してもらってください。' };
       return { what: 'ファイルが多すぎるため、一部を確認できませんでした', todo: '確認できていない部分に何があるかは分かりません。不要なファイルが大量に置かれていないか、サーバー管理者に確認してもらってください。' };
     default:
       return { what: f.kind, todo: '' };

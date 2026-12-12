@@ -183,6 +183,13 @@ test('cron\'s check stopped by its time limit (§13.2, the review of #301): said
   assert.equal(findingWords({ kind: 'incomplete' }).what, 'ファイルが多すぎるため、一部を確認できませんでした');
 });
 
+test('a version folder not looked into (the second review of #301, low 4): which, and what to do', () => {
+  const version = { scope: 'home', path: 'versions/0.0.9-00000000', kind: 'incomplete', what: 'version' };
+  assert.equal(findingWords(version).what, 'バージョンのフォルダが多すぎるため、このフォルダの中は確認していません');
+  assert.equal(findingWords(version).todo, '更新で残るのは、動いているバージョンとその前のバージョンのフォルダだけです。心当たりが無ければ、サーバー管理者にこのフォルダを削除してもらってください。');
+  assert.equal(placeWords(version), 'WebGenEngine のフォルダ / versions/0.0.9-00000000');
+});
+
 test('the security review of 2026-12-10: a check that stops, what is told of besides, the mark when the server cannot say', () => {
   // An item the server could not make is an alert that says so (the files, and any other).
   assert.match(itemWords({ id: 'files', level: 'alert', state: 'error' }, now).text, /確認できませんでした.*エラーログ/);

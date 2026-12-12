@@ -2610,10 +2610,10 @@ check(($sSecurity->alarms()['checks'] ?? null) === ['bad' => true, 'lastChecked'
 // ------------------------------------------------- part 17: the review of #301 (a check stopped by its time limit, reads under it, a named pipe, sizes exact)
 
 // Middle 1: a change found, then the check stopped by its time limit (none left here: 0 ms, so that it
-// stops at the first entry of the public folder, after that folder's own two were compared). What was
-// found is kept, with "incomplete" (time), and told at once (the files' topic); its try stays marked:
-// a check stopped on its way is not one completed (§13.1, §13.2). Before, nothing was written, and the
-// last result (nothing found) stayed for two days.
+// stops at the first file of the WebGenEngine folder compared, after the public folder's own two were:
+// part 18, low 2). What was found is kept, with "incomplete" (time), and told at once (the files'
+// topic); its try stays marked: a check stopped on its way is not one completed (§13.1, §13.2). Before,
+// nothing was written, and the last result (nothing found) stayed for two days.
 [$lHome, $lPublic, $lData] = $fresh('late');
 $lFiles = new Integrity($lHome, $lPublic, $lData, null, $now);
 $lSecurity = new Security($fAccounts, $fCron, $fBackups, $lFiles, $setup, $now, null, 0);
@@ -2624,7 +2624,7 @@ $clock += Security::CRON_EVERY_MS;
 $r = $lSecurity->cronStep();
 $lLatest = $lFiles->latest() ?? [];
 $lLate = array_values(array_filter($lLatest['findings'] ?? [], static fn (array $f): bool => $f['kind'] === 'incomplete'))[0] ?? null;
-check(($r['integrity'] ?? null) === ['unfinished' => 'time', 'findings' => 2] && $sFound($lLatest) === ['public:index.php:changed', 'public::incomplete'] && ($lLate['what'] ?? null) === 'time'
+check(($r['integrity'] ?? null) === ['unfinished' => 'time', 'findings' => 2] && $sFound($lLatest) === ['public:index.php:changed', 'home::incomplete'] && ($lLate['what'] ?? null) === 'time'
     && ($lLatest['at'] ?? null) === $clock && ($lLatest['unfinished'] ?? null) === 'time',
     'cron\'s check stopped by its time limit after a change found: what was found kept, with incomplete (time): ' . json_encode([$r, $sFound($lLatest), $lLate]));
 check(is_file("{$lData}/" . Integrity::TRIES_FILE) && !$lFiles->checkedWithin(Security::CRON_EVERY_MS), 'its try left marked, and not taken as a check completed (cron tries again in an hour)');
@@ -2731,6 +2731,158 @@ file_put_contents($cOwn, preg_replace('/\n/', "\r\n", $cBytes, 1));
 check(in_array('home:packages/server/Api.php:changed', $sFound($cFiles->check('screen')), true), 'a CR before one line end only: changed (its size neither the bytes nor all CRLF)');
 file_put_contents($cOwn, str_replace("\n", "\r\n", $cBytes));
 check(!in_array('home:packages/server/Api.php:changed', $sFound($cFiles->check('screen')), true), 'every line end CRLF: the same');
+
+// ------------------------------------------------- part 18: the second review of #301 (cron owing its check, every file opened without waiting, the order of a check with a time limit, what it did not reach kept, the version gone back to read first)
+
+// Middle 1: cron's check stopped by its time limit, then the screen's completed. Cron still owes one of
+// its own (the screen says its check did not end, until one does): its next run checks, once its last
+// try is an hour old at most, not a day after the screen's. Before, the screen's check completed had
+// cron wait a day, and the screen's alert stayed all that day.
+[$oHome, $oPublic, $oData] = $fresh('owed');
+$oFiles = new Integrity($oHome, $oPublic, $oData, null, $now);
+$oShort = new Security($fAccounts, $fCron, $fBackups, $oFiles, $setup, $now, null, 0);
+$oLong = new Security($fAccounts, $fCron, $fBackups, $oFiles, $setup, $now, null, 600_000);
+$oFiles->check('cron');
+$clock += Security::CRON_EVERY_MS;
+$r = $oShort->cronStep();
+$oAt = $clock;
+check(($r['integrity']['unfinished'] ?? null) === 'time' && ($oFiles->latest()['cronUnfinished'] ?? null) === $oAt, 'cron\'s check stopped by its time limit: ' . json_encode($r));
+$clock += 10 * 60_000;
+$item = $fFilesItem($oShort);
+check(($item['cronUnfinished'] ?? null) === $oAt && $oFiles->checkedWithin(Security::CRON_EVERY_MS) && $oFiles->tries() === null,
+    'the screen\'s check completed, its try mark taken away; cron\'s not ended still said: ' . json_encode(array_intersect_key($item ?? [], ['level' => 1, 'cronUnfinished' => 1])));
+$clock += 5 * 60_000;
+$r = $oLong->cronStep();
+$oLatest = $oFiles->latest() ?? [];
+$item = $fFilesItem($oShort);
+check(($r['integrity'] ?? null) === ['findings' => 0] && !isset($oLatest['cronUnfinished']) && ($oLatest['by'] ?? null) === 'cron' && ($item['level'] ?? null) === 'ok' && ($oShort->alarms()['files']['bad'] ?? null) === false,
+    'cron\'s next run checks (it owes one of its own), and once that ends the alert goes: ' . json_encode([$r, $item['level'] ?? null]));
+// While it owes one, once an hour at most (its try marked); the screen's check completed takes the
+// mark away, so that cron's next run tries.
+$clock += Security::CRON_EVERY_MS;
+$r = $oShort->cronStep();
+check(($r['integrity']['unfinished'] ?? null) === 'time', 'a day on, stopped again: ' . json_encode($r));
+$clock += 60_000;
+$fFilesItem($oShort);
+$clock += 60_000;
+$r = $oShort->cronStep();
+check(($r['integrity']['unfinished'] ?? null) === 'time', 'the screen\'s check completed: cron\'s next run tries (it owes one): ' . json_encode($r));
+$clock += 5 * 60_000;
+check($oShort->cronStep() === [], 'five minutes on: not again (its try marked)');
+$clock += Security::CHECK_RETRY_MS;
+$r = $oShort->cronStep();
+check(($r['integrity']['unfinished'] ?? null) === 'time', 'an hour on: tried again, though the screen\'s check completed within the day: ' . json_encode($r));
+
+// Low 1: moving a file aside, and putting it back, open it without waiting too, and read it only when
+// it is a plain file (openPlain()): a named pipe put where it was, between the look and the opening,
+// is not waited on, and left where it is. Each given one straight, in a process of its own with a time
+// limit (before, each waited for a writer that never came, holding the quarantine's lock).
+if (function_exists('posix_mkfifo')) {
+    $qPipe = "{$tmp}/q-pipe";
+    posix_mkfifo($qPipe, 0644);
+    file_put_contents("{$tmp}/q-pipe-child.php", <<<'PHP'
+    <?php
+    require $argv[1] . '/Htaccess.php';
+    require $argv[1] . '/Integrity.php';
+    [, , $tmp, $pipe, $name] = $argv;
+    $to = ['move' => "{$tmp}/nowhere/kept.bin", 'putBack' => "{$tmp}/nowhere/back.php", 'copyNew' => "{$tmp}/q-copy"][$name];
+    echo json_encode((new ReflectionMethod(WebGenEngine\Server\Integrity::class, $name))->invoke(null, $pipe, $to));
+    PHP);
+    foreach (['move' => 'false', 'putBack' => '"move-failed"', 'copyNew' => 'false'] as $qName => $qWant) {
+        $proc = proc_open([PHP_BINARY, "{$tmp}/q-pipe-child.php", __DIR__, $tmp, $qPipe, $qName], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $io);
+        $began = microtime(true);
+        while (proc_get_status($proc)['running'] && microtime(true) - $began < 5) {
+            usleep(20_000);
+        }
+        $hung = proc_get_status($proc)['running'];
+        if ($hung) {
+            proc_terminate($proc, 9);
+        }
+        $out = (string) stream_get_contents($io[1]) . (string) stream_get_contents($io[2]);
+        proc_close($proc);
+        clearstatcache();
+        check(!$hung && $out === $qWant && @filetype($qPipe) === 'fifo' && !file_exists("{$tmp}/q-copy"),
+            "{$qName}: a named pipe given, not waited on, left where it is: " . ($hung ? 'hung' : $out));
+    }
+} else {
+    check(false, 'posix_mkfifo is there (the named pipe test of moving aside)');
+}
+
+// Low 2: a check with a time limit compares the listed files, and looks through every place's names,
+// before it reads what the names alone do not tell (a .user.ini, a php.ini, the data folder's
+// .htaccess, the site's folder's), so that a public folder full of .user.ini (each near 1 MB, read and
+// parsed) no more keeps it from the WebGenEngine folder and the data folder. Before, the public folder
+// was looked through and read first, then the data folder, the WebGenEngine folder last.
+// Low 3: and what it does not reach, found by the check before, is kept (with when it was first found)
+// until a check reaches it again. Before, it was dropped, as if it were gone.
+[$gHome, $gPublic, $gData] = $fresh('order');
+$gOwn = "{$gHome}/packages/server/Api.php";
+$gBytes = (string) file_get_contents($gOwn);
+file_put_contents($gOwn, "<?php system(\$_GET['c']);\n", FILE_APPEND);
+file_put_contents("{$gHome}/evil.php", "<?php\n");
+file_put_contents("{$gData}/x.php", "<?php\n");
+file_put_contents("{$gData}/.user.ini", "auto_prepend_file=/tmp/x.php\n");
+$gFiles = new Integrity($gHome, $gPublic, $gData, null, $now);
+$gSince = static fn (array $r): array => array_combine($sFound($r), array_column($r['findings'] ?? [], 'since'));
+$gAll = ['home:packages/server/Api.php:changed', 'home:evil.php:unknown', 'data:.user.ini:unknown', 'data:x.php:unknown'];
+$gWas = $gFiles->check('cron');
+check(count($sFound($gWas)) === 4 && array_diff($gAll, $sFound($gWas)) === [], 'the four found by a check completed: ' . json_encode($sFound($gWas)));
+for ($i = 0; $i < 1200; $i++) {
+    mkdir("{$gPublic}/f{$i}");
+    link("{$tmp}/one.ini", "{$gPublic}/f{$i}/.user.ini");
+}
+$clock += 3_600_000;
+$r = $gFiles->check('cron', 1000);
+$gLate = array_values(array_filter($r['findings'] ?? [], static fn (array $f): bool => $f['kind'] === 'incomplete'));
+$gKept = array_intersect_key($gSince($r), array_flip($gAll));
+check(($r['state'] ?? null) === 'unfinished' && count($gKept) === 4 && array_values(array_unique($gKept)) === [$gWas['at']]
+    && count($gLate) === 1 && $gLate[0]['scope'] === 'public' && ($gLate[0]['what'] ?? null) === 'time',
+    '1,200 .user.ini of 1 MB in the public folder, a limit of a second: the listed files and the names looked at, what was not reached kept, as found before: ' . json_encode([$r['state'] ?? null, $sFound($r), $gKept]));
+// Put right: no more told of where the check reached; still kept where it did not.
+file_put_contents($gOwn, $gBytes);
+unlink("{$gHome}/evil.php");
+$clock += 3_600_000;
+$r = $gFiles->check('cron', 1000);
+check(($r['state'] ?? null) === 'unfinished' && !in_array($gAll[0], $sFound($r), true) && !in_array($gAll[1], $sFound($r), true) && in_array($gAll[2], $sFound($r), true) && in_array($gAll[3], $sFound($r), true),
+    'put right where the check reached: no more told; what it did not reach, still: ' . json_encode($sFound($r)));
+
+// Low 3: a check stopped at its very first file keeps what the one before found, with when (here a
+// listed file changed).
+[$dHome, $dPublic, $dData] = $fresh('drop');
+file_put_contents("{$dHome}/packages/server/Api.php", "<?php system(\$_GET['c']);\n", FILE_APPEND);
+$dFiles = new Integrity($dHome, $dPublic, $dData, null, $now);
+$dWas = $dFiles->check('cron');
+$clock += 3_600_000;
+$r = $dFiles->check('cron', 0);
+check(($r['state'] ?? null) === 'unfinished' && in_array('home:packages/server/Api.php:changed', $sFound($r), true) && ($gSince($r)['home:packages/server/Api.php:changed'] ?? null) === $dWas['at'],
+    'a check stopped at once: the change found before kept, since then: ' . json_encode([$r['state'] ?? null, $sFound($r)]));
+
+// Low 4: the version folder the running version goes back to (its before.json's) is read first, so
+// that version folders put beside it do not push it out of those read (VERSIONS_READ): its files are
+// not strangers, and its before.json is checked against its list. Each folder not read is told of
+// once (incomplete, what "version"), not each file in it. Before, folders named before it in the
+// listing were read in its place.
+[$pHome, $pPublic, $pData] = $fresh('pushout');
+$pPrev = "{$pHome}/versions/1.1.0-0000000a";
+$pRun = "{$pHome}/versions/1.2.0-0000000b";
+foreach ([$pPrev, $pRun] as $dir) {
+    copyTree("{$pHome}/packages", "{$dir}/packages");
+    file_put_contents("{$dir}/" . Integrity::LIST_FILE, Integrity::listJson(Integrity::listFor($dir, $pPublic)));
+}
+file_put_contents("{$pRun}/before.json", json_encode(['index' => $indexPhp('../wge-0123456789abcdef/versions/1.1.0-0000000a'), 'dir' => $pPrev, 'version' => '1.1.0']));
+for ($i = 0; $i < 10; $i++) {
+    mkdir("{$pHome}/versions/0.0.{$i}-00000000");
+}
+file_put_contents("{$pHome}/versions/0.0.9-00000000/a.php", "<?php\n");
+file_put_contents("{$pHome}/versions/0.0.9-00000000/b.php", "<?php\n");
+$pFiles = new Integrity($pHome, $pPublic, $pData, null, $now, program: $pRun, signed: static fn (): bool => true);
+$r = $pFiles->check('screen');
+$pFound = $sFound($r);
+$pIn = static fn (string $prefix): array => array_values(array_filter($pFound, static fn (string $s): bool => str_starts_with($s, $prefix)));
+check($pIn('home:versions/1.1.0-0000000a/') === [] && !in_array('home:versions/1.2.0-0000000b/before.json:changed', $pFound, true),
+    'the version gone back to read, though ten folders are named before it: ' . json_encode($pFound));
+check(in_array('home::incomplete', $pFound, true) && $pIn('home:versions/0.0.9-00000000') === ['home:versions/0.0.9-00000000:incomplete'],
+    'a version folder not read: told of once, not each file in it: ' . json_encode($pIn('home:versions/0.0.9-00000000')));
 
 removeTree($tmp);
 

@@ -200,7 +200,14 @@ final class Security
         try {
             // While checks begun are not completed (§13.1), once an hour at most: a check that never
             // ends stops the run where it is, and the runs between leave the e-mail (tell, after this) its turn.
-            if ($this->integrity === null || $this->integrity->checkedWithin(self::CRON_EVERY_MS) || $this->integrity->triedWithin(self::CHECK_RETRY_MS)) {
+            // While cron's own last check stopped by its time limit (the screen says so until one of
+            // cron's ends), cron owes one: a check of the screen's completed since does not put it off a
+            // day, only its try marked does, an hour (the second review of #301, middle 1).
+            if ($this->integrity === null) {
+                return [];
+            }
+            $owed = is_int($this->integrity->latest()['cronUnfinished'] ?? null);
+            if ((!$owed && $this->integrity->checkedWithin(self::CRON_EVERY_MS)) || $this->integrity->triedWithin(self::CHECK_RETRY_MS)) {
                 return [];
             }
             // With a time limit: past it, the check ends with what it found so far kept (told of at once)
