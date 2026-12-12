@@ -1,0 +1,8 @@
+{
+  "reauth.title": "本人確認",
+  "reauth.ask": "この操作の前に、パスワードをもう一度入力してください。",
+  "reauth.note": "{said}確認後 10 分間は、再入力せずに続けられます。",
+  "reauth.password": "あなたの現在のパスワード",
+  "reauth.confirm": "確認",
+  "reauth.failed": "確認できませんでした。もう一度試してください。"
+}

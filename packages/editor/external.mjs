@@ -1,9 +1,10 @@
 // Another provider's account in the editor's pages (docs/design/external-login.md §7, §8): confirming
 // who one is at the provider before a weighty change (in place of the password's window), what came of
 // it on the page it comes back to, and signing in again after the session ran out without leaving the
-// page (in another tab). The words are external-core.mjs'.
+// page (in another tab). The words are in the tables (words/<language>/external.json; admin-english.md).
 
 import { fragmentValue, reauthWords } from './external-core.mjs';
+import { words, wordsParts } from './words.mjs';
 
 /** The page one is on, as the server takes it to come back to (ExternalLogin::PAGES). */
 function here() {
@@ -22,13 +23,13 @@ export function reauthAtProvider(call, said) {
     d.setAttribute('aria-labelledby', 'reauth-title');
     const form = document.createElement('form');
     form.method = 'dialog';
-    const title = Object.assign(document.createElement('h2'), { id: 'reauth-title', textContent: '本人確認' });
-    const note = Object.assign(document.createElement('p'), { className: 'posts-hint', textContent: 'この操作の前に、外部のアカウントでもう一度ログインして本人確認します。確認が済むとこの画面に戻るので、もう一度操作してください。確認後 10 分間は、確認なしで続けられます。入力中の内容は残りません。' });
+    const title = Object.assign(document.createElement('h2'), { id: 'reauth-title', textContent: words('reauth.title') });
+    const note = Object.assign(document.createElement('p'), { className: 'posts-hint', textContent: words('external.reauth.note') });
     const problem = Object.assign(document.createElement('p'), { className: 'posts-status error' });
     problem.setAttribute('role', 'status');
     const buttons = Object.assign(document.createElement('div'), { className: 'signin-buttons' });
-    const ok = Object.assign(document.createElement('button'), { type: 'submit', className: 'primary', textContent: '外部のアカウントで本人確認' });
-    const cancel = Object.assign(document.createElement('button'), { type: 'button', textContent: 'キャンセル' });
+    const ok = Object.assign(document.createElement('button'), { type: 'submit', className: 'primary', textContent: words('external.reauth.go') });
+    const cancel = Object.assign(document.createElement('button'), { type: 'button', textContent: words('common.cancel') });
     buttons.append(ok, cancel);
     form.append(title, note, problem, buttons);
     d.append(form);
@@ -42,7 +43,7 @@ export function reauthAtProvider(call, said) {
         return;
       }
       ok.disabled = false;
-      problem.textContent = said(res, '本人確認を始められませんでした。もう一度試してください。');
+      problem.textContent = said(res, words('external.reauth.begin-failed'));
     });
     d.addEventListener('close', () => {
       d.remove();
@@ -80,14 +81,14 @@ export function signInAgainAtProvider(call, account, done) {
   d.setAttribute('aria-labelledby', 'signin-again-title');
   const form = document.createElement('form');
   form.method = 'dialog';
-  const title = Object.assign(document.createElement('h2'), { id: 'signin-again-title', textContent: 'ログインし直す' });
+  const title = Object.assign(document.createElement('h2'), { id: 'signin-again-title', textContent: words('session.expired.again') });
   const note = Object.assign(document.createElement('p'), { className: 'posts-hint' });
-  note.append('新しいタブで ', Object.assign(document.createElement('a'), { href: 'login.html', target: '_blank', rel: 'noopener', className: 'link', textContent: 'ログイン画面' }), ' を開き、外部のアカウントでログインしてから、「続ける」を押してください。この画面の編集中の内容は残っています。');
+  note.append(...wordsParts('external.again.note', { link: Object.assign(document.createElement('a'), { href: 'login.html', target: '_blank', rel: 'noopener', className: 'link', textContent: words('external.again.link') }) }));
   const problem = Object.assign(document.createElement('p'), { className: 'posts-status error' });
   problem.setAttribute('role', 'status');
   const buttons = Object.assign(document.createElement('div'), { className: 'signin-buttons' });
-  const ok = Object.assign(document.createElement('button'), { type: 'submit', className: 'primary', textContent: '続ける' });
-  const cancel = Object.assign(document.createElement('button'), { type: 'button', textContent: 'キャンセル' });
+  const ok = Object.assign(document.createElement('button'), { type: 'submit', className: 'primary', textContent: words('common.continue') });
+  const cancel = Object.assign(document.createElement('button'), { type: 'button', textContent: words('common.cancel') });
   cancel.addEventListener('click', () => d.close());
   buttons.append(ok, cancel);
   form.append(title, note, problem, buttons);
@@ -96,7 +97,7 @@ export function signInAgainAtProvider(call, account, done) {
     e.preventDefault();
     const ping = await call('/ping');
     if (ping.ok !== true || ping.account?.name !== account.name) {
-      problem.textContent = ping.ok === true ? '別のアカウントでログインしています。この画面の人のアカウントでログインし直してください。' : 'まだログインしていません。新しいタブでログインしてから、もう一度押してください。';
+      problem.textContent = ping.ok === true ? words('external.again.other') : words('external.again.not-yet');
       return;
     }
     d.close();

@@ -48,24 +48,27 @@ final class Passkeys
     private const P256_SPKI = '3059301306072a8648ce3d020106082a8648ce3d030107034200';
 
     /**
-     * What the screen shows for a refusal of this file's own (Standalone has the shared ones): as it is,
-     * so each one ends with "。" (wording.md §3.6).
+     * What the screen shows for a refusal of this file's own (Standalone has the shared ones), as the
+     * key of its words (words/<language>/auth.json): Standalone writes them in the request's language
+     * (admin-english.md §5). The screen shows them as they are, so each one ends a sentence (wording.md §3.6).
      */
     public const MESSAGES = [
-        'passkey-failed' => 'パスキーでログインできませんでした。もう一度試すか、ユーザー名とパスワードでログインしてください。',
-        'passkey-unavailable' => 'このサーバーではパスキーを使えません。サーバー管理者に相談してください（詳細: PHP の openssl 拡張が読み込まれていません）。',
-        'passkey-address' => 'この画面のアドレス（数字だけのアドレス）では、パスキーを使えません。ドメイン名のアドレスで開き直してください。',
-        'passkey-needs-second-factor' => 'パスキーを追加するには、先に 2 段階認証を設定してください。',
-        'passkey-limit' => 'パスキーは 1 人 ' . self::PER_PERSON . ' 個まで登録できます。使っていないものを削除してから追加してください。',
-        'passkey-name' => 'パスキーの名前は 1〜' . self::NAME_LENGTH . ' 文字で入力してください（改行などは使えません）。',
-        'passkey-expired' => '登録の途中の情報がありません。時間がたったか、別の画面で始め直したためです。もう一度「パスキーを追加」を押してください。',
-        'passkey-invalid' => 'パスキーを登録できませんでした。もう一度試してください。',
-        'passkey-attestation' => 'この種類のパスキーには対応していません。別の端末かブラウザで試してください。',
-        'passkey-exists' => 'このパスキーはすでに登録されています。',
-        'no-passkey' => 'そのパスキーはすでに削除されています。',
-        'passkey-self' => '自分のパスキーは、「アカウント」の画面の「パスキー」から削除してください。',
-        'passkey-same-origin' => 'この編集画面は公開サイトと同じアドレス（オリジン）にあるため、パスキーは使えません。公開サイトを別のサブドメインに分けるか、サーバー管理者に相談してください（設定名: settings.php の sameOriginPasskeys）。',
+        'passkey-failed' => 'auth.passkey-failed',
+        'passkey-unavailable' => 'auth.passkey-unavailable',
+        'passkey-address' => 'auth.passkey-address',
+        'passkey-needs-second-factor' => 'auth.passkey-needs-second-factor',
+        'passkey-limit' => 'auth.passkey-limit',
+        'passkey-name' => 'auth.passkey-name',
+        'passkey-expired' => 'auth.passkey-expired',
+        'passkey-invalid' => 'auth.passkey-invalid',
+        'passkey-attestation' => 'auth.passkey-attestation',
+        'passkey-exists' => 'auth.passkey-exists',
+        'no-passkey' => 'auth.no-passkey',
+        'passkey-self' => 'auth.passkey-self',
+        'passkey-same-origin' => 'auth.passkey-same-origin',
     ];
+    /** The values the words of MESSAGES put in. */
+    public const MESSAGE_VALUES = ['passkey-limit' => ['limit' => self::PER_PERSON], 'passkey-name' => ['length' => self::NAME_LENGTH]];
     private const STATUS = [
         'passkey-failed' => 401, 'passkey-unavailable' => 409, 'passkey-address' => 409,
         'passkey-needs-second-factor' => 409, 'passkey-limit' => 409, 'passkey-name' => 422, 'passkey-expired' => 409,
@@ -334,7 +337,7 @@ final class Passkeys
             'secondFactor' => $this->accounts->hasSecondFactor($name),
             'limit' => self::PER_PERSON,
             'available' => $problem === null,
-        ] + ($problem === null ? [] : ['reason' => $problem, 'message' => self::MESSAGES[$problem]]);
+        ] + ($problem === null ? [] : ['reason' => $problem]);
     }
 
     // Asked by someone with the second step, with their password and a code of it given here and now,
@@ -846,7 +849,8 @@ final class Passkeys
     /** @return array{status: int, body: array} */
     private static function refuse(string $reason): array
     {
-        return ['status' => self::STATUS[$reason] ?? 400, 'body' => ['ok' => false, 'reason' => $reason] + (isset(self::MESSAGES[$reason]) ? ['message' => self::MESSAGES[$reason]] : [])];
+        // The words are Standalone's to write, in the request's language (MESSAGES).
+        return ['status' => self::STATUS[$reason] ?? 400, 'body' => ['ok' => false, 'reason' => $reason]];
     }
 
     private static function der(int $tag, string $content): string
