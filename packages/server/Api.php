@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace WebGenEngine\Server;
 
 use PDO;
+use WebGenEngine\Source\Displays;
 use WebGenEngine\Source\Document;
 use WebGenEngine\Source\EditError;
 use WebGenEngine\Source\Node;
@@ -74,6 +75,18 @@ final class Api
     private const MAX_USED_SLOTS = 200;
     /** The parts of the plugins that are on, by name (nocode-plugins.md §4.5), read once a request; null until needed. */
     private ?array $pluginPartsNow = null;
+    /** The displays of the plugins that are on, by name (display-templates.md §3), read once a request; null until needed. */
+    private ?array $pluginDisplaysNow = null;
+    /**
+     * Each display a list names, by its name and the list's type, as checked once (usableDisplay): its
+     * definition read and the fields it takes, or null when it cannot be used. Forgotten with the above.
+     *
+     * @var array<string, ?array{def: Document, fields: array<string, string>, declaration: array<string, array<string, mixed>>}>
+     */
+    private array $displaysUsable = [];
+    private ?Displays $displaysApi = null;
+    /** @var array<string, list<string>>|null the attributes of type url, by component (relativeIn) */
+    private ?array $urlAttrs = null;
     /** The plugins' scripts that are on, read once (plugins.md §8); null until needed. */
     private ?array $scriptFiles = null;
     /** Whether they were copied into the site in this request. */
@@ -1023,7 +1036,9 @@ final class Api
      * page's own (Site::relink, which the page had already). Written again after a part changed, a
      * Fill that no longer fits keeps the part's own content (lenient, logged); a part that is not
      * there throws PartError, and the page keeps the file it had (the writers catch it). What it found is
-     * noted for $owner (the page, post, header or footer being written; notePartProblems), the list's.
+     * noted for $owner (the page, post, header or footer being written; notePartProblems), the list's:
+     * with the lists in it, its parts' too, that name a display that cannot be used (display-templates.md
+     * §3), in the same one write.
      */
     private function expandIn(Document $doc, int|string $depth, ?string $owner = null): Document
     {
@@ -1033,7 +1048,7 @@ final class Api
         $names = $this->parts()->partNames($doc);
         if ($names === []) {
             if ($owner !== null) {
-                $this->notePartProblems($owner, []);
+                $this->notePartProblems($owner, $this->displayProblemsIn($doc));
             }
             return $doc;
         }
@@ -1055,7 +1070,7 @@ final class Api
             }
         }
         if ($owner !== null) {
-            $this->notePartProblems($owner, $problems);
+            $this->notePartProblems($owner, [...$problems, ...$this->displayProblemsIn($out)]);
         }
         return $out;
     }
@@ -1693,6 +1708,8 @@ final class Api
             return;
         }
         $this->pluginPartsNow = null;
+        $this->pluginDisplaysNow = null;
+        $this->displaysUsable = [];
         $this->data = $this->plugins->resolve()['data'];
         $this->scriptFiles = null;
         $this->scriptsCopied = false;
@@ -1803,6 +1820,132 @@ final class Api
             return [];
         }
         return $this->pluginPartsNow ??= $this->plugins->resolve()['parts'];
+    }
+
+    // ------------------------------------------------------------ the plugins' displays (display-templates.md)
+
+    /**
+     * The displays of the plugins that are on, by name (Plugins::resolve): none without plugins, or where
+     * the site takes no parts (behind a front: a plugin with displays does not read there, §4).
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function pluginDisplays(): array
+    {
+        if (!$this->hasPlugins() || !$this->takesParts()) {
+            return [];
+        }
+        return $this->pluginDisplaysNow ??= $this->plugins->resolve()['displays'];
+    }
+
+    private function displays(): Displays
+    {
+        return $this->displaysApi ??= new Displays($this->format);
+    }
+
+    /**
+     * The display $name for a list of the type $typeId, when it can be used (display-templates.md §2.3,
+     * §3): a plugin that is on has it, for that very type, which the site declares; its definition reads
+     * as it was checked (its hash) and keeps a display's rules with the type's fields as they are now.
+     * Checked once a request for each name and type (the definition read once, every thing filled from
+     * it); null otherwise, and the list is written as if it named none (and the page says so,
+     * displayProblemsIn).
+     *
+     * @return array{def: Document, fields: array<string, string>, declaration: array<string, array<string, mixed>>}|null
+     */
+    private function usableDisplay(string $name, string $typeId): ?array
+    {
+        $key = $name . "\0" . $typeId;
+        if (array_key_exists($key, $this->displaysUsable)) {
+            return $this->displaysUsable[$key];
+        }
+        $display = $this->pluginDisplays()[$name] ?? null;
+        $type = $this->hasData() ? $this->data->type($typeId) : null;
+        $usable = null;
+        if ($display !== null && $display['type'] === $typeId && $type !== null && ($source = Plugins::partSource($display)) !== null) {
+            try {
+                $def = $this->format->parse($source);
+                $problem = $this->displays()->displayProblem($def, $display['fields'], $type['fields']);
+                if ($problem === null) {
+                    $usable = ['def' => $def, 'fields' => $display['fields'], 'declaration' => $type['fields']];
+                } else {
+                    error_log('wge: the display ' . $name . ' of the plugin ' . $display['plugin'] . ' does not fit the type ' . $typeId . ' now: ' . $problem['message']);
+                }
+            } catch (SourceError) {
+                // As one not there.
+            }
+        }
+        return $this->displaysUsable[$key] = $usable;
+    }
+
+    /**
+     * What writes each thing of a list with the display it names (Data::render's $display), or null when
+     * it names none or one that cannot be used (usableDisplay). Each thing: the definition filled with its
+     * values (Displays::fillDisplay: its words as words, a picture only an uploaded one, an address only as
+     * the data takes it), its addresses then made relative to the page as a card's are ($relative, after:
+     * the data's ../media/… and /… are what fillDisplay takes), written by the renderer as any source.
+     */
+    private function displayWriter(array $props, \Closure $relative, string $lang): ?\Closure
+    {
+        $name = $props['display'] ?? null;
+        $usable = is_string($name) && is_string($props['type'] ?? null) ? $this->usableDisplay($name, $props['type']) : null;
+        if ($usable === null) {
+            return null;
+        }
+        return function (array $values, string $title, int $level, string $indent) use ($usable, $relative, $lang): string {
+            $doc = $this->displays()->fillDisplay($usable['def'], $usable['fields'], $values, $usable['declaration'], $level, $title);
+            $this->relativeIn($doc, $relative);
+            return $this->renderer->renderFragment($doc, $indent, false, $lang);
+        };
+    }
+
+    /** Rewrites, in place, each address of $node and below it (the attributes of type url) by $relative. */
+    private function relativeIn(Node $node, \Closure $relative): void
+    {
+        if ($this->urlAttrs === null) {
+            $this->urlAttrs = [];
+            foreach ($this->format->schema()['components'] as $c) {
+                foreach ($c['attributes'] ?? [] as $a) {
+                    if (($a['type'] ?? null) === 'url') {
+                        $this->urlAttrs[$c['name']][] = $a['name'];
+                    }
+                }
+            }
+        }
+        foreach ($this->urlAttrs[$node->type] ?? [] as $attr) {
+            if (is_string($node->props[$attr] ?? null)) {
+                $node->props[$attr] = $relative($node->props[$attr]);
+            }
+        }
+        foreach ($node->children ?? [] as $child) {
+            $this->relativeIn($child, $relative);
+        }
+    }
+
+    /**
+     * The lists of $doc (a page, a post, a header or footer, as written) that name a display that cannot
+     * be used (usableDisplay), each display once, as notePartProblems keeps them: {code: display-missing,
+     * display}. Those lists are written as if they named none (display-templates.md §3).
+     *
+     * @return list<array{code: string, display: string}>
+     */
+    private function displayProblemsIn(Document $doc): array
+    {
+        $out = [];
+        $walk = function (array $list) use (&$walk, &$out): void {
+            foreach ($list as $n) {
+                if ($n->type === 'Collection' && is_string($n->props['display'] ?? null)) {
+                    $name = $n->props['display'];
+                    if (!isset($out[$name]) && $this->usableDisplay($name, (string) ($n->props['type'] ?? '')) === null) {
+                        $out[$name] = ['code' => 'display-missing', 'display' => $name];
+                    }
+                } elseif ($n->type !== 'text' && $n->type !== 'comment' && $n->children !== null) {
+                    $walk($n->children);
+                }
+            }
+        };
+        $walk($doc->children);
+        return array_values($out);
     }
 
     /**
@@ -1946,14 +2089,14 @@ final class Api
     }
 
     /**
-     * Puts the pictures and PDFs the parts of the plugins that are on use in the site's media/, as
-     * one sent from the editor (saveMedia: named by their hash, told by their bytes): checked again
-     * as they are read, so a file changed in the plugin's folder since is not put.
+     * Puts the pictures and PDFs the parts and displays of the plugins that are on use in the site's
+     * media/, as one sent from the editor (saveMedia: named by their hash, told by their bytes): checked
+     * again as they are read, so a file changed in the plugin's folder since is not put.
      */
     private function addPluginMedia(): void
     {
         $done = [];
-        foreach ($this->pluginParts() as $part) {
+        foreach ([...array_values($this->pluginParts()), ...array_values($this->pluginDisplays())] as $part) {
             foreach (array_keys($part['media']) as $name) {
                 $name = (string) $name;
                 if (isset($done[$name]) || is_file($this->siteDir . '/media/' . $name)) {
@@ -2382,15 +2525,18 @@ final class Api
             return $read[$type] ??= $this->publishedEntries($type);
         };
         $translate = $lang !== null && $lang !== $this->langs()[0] ? $lang : null;
+        $relative = static fn (string $value): string => Site::relative($value, $up);
         return $this->renderer->withCollection(fn (array $props, string $indent): ?string => $this->data->render(
             $props,
             $published,
             $indent,
-            static fn (string $value): string => Site::relative($value, $up),
+            $relative,
             $path,
             lang: $lang ?? 'ja',
             translate: $translate,
             pageIn: $translate === null ? null : fn (string $page): string => $this->translatedPath($page, $translate),
+            // A plugin's display the list names (display-templates.md §3): only when it can be used.
+            display: isset($props['display']) ? $this->displayWriter($props, $relative, $lang ?? 'ja') : null,
         ));
     }
 
@@ -2459,6 +2605,8 @@ final class Api
         // Read again for each request: another may have changed them.
         $this->termsNow = null;
         $this->pluginPartsNow = null;
+        $this->pluginDisplaysNow = null;
+        $this->displaysUsable = [];
         $this->blogNow = null;
         $this->layoutTable = null;
         $this->titlesTable = null;
@@ -4782,13 +4930,18 @@ final class Api
         if ($this->isUserPart($pageId)) {
             return ['title' => $this->partMetaOf($pageId)['label'], 'kind' => 'part'];
         }
-        // The parts of a plugin that is on (Media's "plugin:<id>", nocode-plugins.md §4.2), by the plugin's name.
+        // The parts of a plugin that is on (Media's "plugin:<id>", nocode-plugins.md §4.2), by the plugin's
+        // name; its displays (display-templates.md §4) when it has no part.
         if (str_starts_with($pageId, 'plugin:')) {
             $name = null;
-            foreach ($this->pluginParts() as $part) {
-                $name = $part['plugin'] === substr($pageId, 7) ? $part['pluginName'] : $name;
+            $what = 'の表示の形';
+            foreach ($this->pluginDisplays() as $display) {
+                $name = $display['plugin'] === substr($pageId, 7) ? $display['pluginName'] : $name;
             }
-            return ['title' => 'プラグイン「' . ($name ?? substr($pageId, 7)) . '」の共通パーツ', 'kind' => 'plugin'];
+            foreach ($this->pluginParts() as $part) {
+                [$name, $what] = $part['plugin'] === substr($pageId, 7) ? [$part['pluginName'], 'の共通パーツ'] : [$name, $what];
+            }
+            return ['title' => 'プラグイン「' . ($name ?? substr($pageId, 7)) . '」' . ($name === null ? 'の共通パーツ' : $what), 'kind' => 'plugin'];
         }
         // A layout, by its kind (レイアウト（記事）; classic-theme-import.md §3.7.11).
         if (($layout = $this->layoutTitle($pageId)) !== null) {

@@ -419,6 +419,9 @@ foreach ([
     'part label' => [$pd->part->properties->label->maxLength, $const(Plugins::class, 'MAX_PART_LABEL')],
     'slot label' => [$pd->slot->properties->label->maxLength, $const(Plugins::class, 'MAX_PART_LABEL')],
     'plugin rules' => [$pp->rules->maxItems, Plugins::MAX_RULES],
+    'displays' => [$pp->displays->maxItems, Plugins::MAX_DISPLAYS],
+    'display label' => [$pd->display->properties->label->maxLength, $const(Plugins::class, 'MAX_PART_LABEL')],
+    'display fields' => [$pd->display->properties->fields->maxProperties, $const(Plugins::class, 'MAX_SLOTS')],
     'rules.json rules' => [$rules->root->properties->rules->maxItems, FormRules::MAX_RULES],
     'conditions' => [$rd->conditions->maxItems, FormRules::MAX_CONDITIONS],
     'actions' => [$rd->rule->properties->do->maxItems, FormRules::MAX_ACTIONS],
@@ -453,6 +456,7 @@ $sameNames = [
     'a version' => [static fn (string $s): bool => preg_match($const(Plugins::class, 'VERSION'), $s) === 1, '#/properties/pluginVersion'],
     'a script\'s file' => [static fn (string $s): bool => preg_match($const(Plugins::class, 'SCRIPT_FILE'), $s) === 1, '#/definitions/script/properties/file'],
     'a part\'s file' => [static fn (string $s): bool => preg_match(Plugins::PART_FILE, $s) === 1, '#/definitions/part/properties/file'],
+    'a display\'s file' => [static fn (string $s): bool => preg_match(Plugins::PART_FILE, $s) === 1, '#/definitions/display/properties/file'],
     'a part\'s name' => [static fn (string $s): bool => Site::isUserPart(Site::PART_PREFIX . $s), '#/definitions/partName'],
     'a slot\'s name' => [static fn (string $s): bool => strlen($s) <= SourceFormat::MAX_IDENT && preg_match(SourceFormat::IDENT, $s) === 1, '#/definitions/ident'],
     'a type\'s id' => [static fn (string $s): bool => preg_match($const(Data::class, 'TYPE_ID'), $s) === 1, '#/definitions/typeId'],
@@ -785,6 +789,38 @@ foreach ($changes as $change) {
     }
 }
 check($gaps === 20, "the things a schema cannot say are named ({$gaps})");
+// The displays (display-templates.md §2.1, A14 PR 3): a plugin with two, read by the server and taken by the
+// schema; each change from it refused by both, but two of one name, which the server alone refuses.
+$looks = '{"version": 1, "id": "looks", "name": "出展の見せ方", "permissions": ["data-types", "displays"], "types": [{ "id": "stall", "label": "出展", "title": "name", "fields": [{ "name": "name", "label": "名前", "type": "text" }, { "name": "photo_2", "label": "写真", "type": "image" }] }],'
+    . ' "displays": [{ "name": "stall-card", "label": "出展のカード", "type": "stall", "file": "stall-card.wge", "fields": { "name": "name", "photo": "photo_2" } }, { "name": "plain", "label": "見出しだけ", "type": "stall", "file": "plain.wge", "fields": {} }]}';
+check(serverOn('looks', $looks) === null && $plugin->valid(asObjects($looks)), 'a plugin with displays is read by the server and taken by the schema: ' . $plugin->error(asObjects($looks)));
+foreach ([
+    ['no displays', [['displays', $o('[]')]]],
+    ['21 displays', [['displays', json_decode(json_encode(array_map(static fn (int $i): array => ['name' => "d{$i}", 'label' => "形{$i}", 'type' => 'stall', 'file' => 'a.wge', 'fields' => (object) []], range(1, 21))))]]],
+    ['a display with an unknown name', [['displays.0.css', 'a{}']]],
+    ['a display named in capitals', [['displays.0.name', 'Card']]],
+    ['a display without a name to show', [['displays.0.label', '<unset>']]],
+    ['a display\'s name to show of 41', [['displays.0.label', $long(41)]]],
+    ['a display of a type not an id', [['displays.0.type', 'stall-2']]],
+    ['a display\'s file in a folder', [['displays.0.file', 'looks/stall-card.wge']]],
+    ['a display without fields', [['displays.0.fields', '<unset>']]],
+    ['fields as a list', [['displays.0.fields', $o('["name"]')]]],
+    ['a slot not a name', [['displays.0.fields', $o('{"Name": "name"}')]]],
+    ['a field not a name', [['displays.0.fields', $o('{"name": "a-b"}')]]],
+    ['51 slots', [['displays.0.fields', (object) array_combine(array_map(static fn (int $i): string => "s{$i}", range(1, 51)), array_fill(0, 51, 'name'))]]],
+    ['displays without their right', [['permissions', $o('["data-types"]')]]],
+    ['the right without displays', [['displays', '<unset>']]],
+    ['two displays of one name', [['displays.1.name', 'stall-card']], 'gap'],
+] as $change) {
+    [$what, $steps] = $change;
+    $m = asObjects($looks);
+    foreach ($steps as [$path, $value]) {
+        $set($m, $path, $value);
+    }
+    $text = json_encode($m, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $server = serverOn('looks', $text);
+    check($server !== null && $plugin->valid(asObjects($text)) === (($change[2] ?? null) === 'gap'), "plugin.json with {$what} is refused by the server, and by the schema " . (($change[2] ?? null) === 'gap' ? 'not (it cannot say it)' : 'too') . ': ' . json_encode($server, JSON_UNESCAPED_UNICODE));
+}
 // And the ways the schema is stricter than the server: $schema not words; a list that may be empty written as
 // {} (read as an empty list: a part's slots, a type's sort, a card's meta).
 $stricter = [

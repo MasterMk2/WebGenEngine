@@ -11,6 +11,8 @@ require_once __DIR__ . '/SourceFormat.php';
 require_once __DIR__ . '/HtmlSanitizer.php';
 require_once __DIR__ . '/Parts.php';
 require_once __DIR__ . '/Templates.php';
+// The plugins' displays (display-templates.md): filled here, each thing then written as any source.
+require_once __DIR__ . '/Displays.php';
 
 final class RenderError extends \RuntimeException
 {

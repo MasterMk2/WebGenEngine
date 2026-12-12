@@ -6,7 +6,7 @@ declare(strict_types=1);
 require __DIR__ . '/SourceFormat.php';
 require __DIR__ . '/Renderer.php';
 require __DIR__ . '/Fonts.php';
-require __DIR__ . '/Displays.php';
+require_once __DIR__ . '/Displays.php';
 
 use WebGenEngine\Source\DisplayError;
 use WebGenEngine\Source\Displays;
