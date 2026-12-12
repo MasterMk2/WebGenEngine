@@ -876,7 +876,7 @@ php packages/server/trusted-front.php --edition-switch-undo [--dry-run]
   5. トップの 1 枚を新しい公開中へ書き直す（記録のままのときだけ）
   6. 台帳と同じトランザクションで: 状態（今の公開中は過去、`archive_path` = そのフォルダ。ファイルは動かさず、書き直しもしない）、`edition_folders` に新しい行、`top_page`、`edition_switches` の記録（`record.kind = "folder-switch"`、`folder`・`top`（前の行とバイト）・`dropped`）
 - 非公開が関わるフォルダ式の切り替え（非公開の準備中から）は、今の切り替えと同じく、そのままでは取り消せない（§9.3）
-- 取り消し（直前の操作のときだけ）: 新しい公開中の `<folder>/media/` の画像を準備中の書き出し先へ写し、準備中として開き直して書き直し、`<folder>/` を消す（この操作が作ったので、記録にない物が無ければ丸ごと）、トップの 1 枚を前の転送先に書き直し（記録のままのときだけ）、状態を戻し、`edition_folders` の新しい行を消す。**記事は移さない**（記録に `kind` があれば、今の取り消しの「戻す記事」の計算をしない）。削除と決めた記事は、今の取り消しと同じく元に戻す。前の公開中のフォルダには触らない
+- 取り消し（直前の操作のときだけ）: 新しい公開中の `<folder>/media/` の画像を準備中の書き出し先へ写し、準備中として開き直して書き直し、`<folder>/` を消す（この操作が作ったので、記録にない物が無ければ丸ごと）、トップの 1 枚を前の転送先に書き直し（記録のままのときだけ）、状態を戻し、`edition_folders` の新しい行を消す。**記事は移さない**（記録に `kind` があれば、今の取り消しの「戻す記事」の計算をしない）。削除と決めた記事は、今の取り消しと同じく戻さない（削除の印が付いたまま準備中に戻る）。前の公開中のフォルダには触らない
 - 失敗したとき: `<folder>/`（この操作が作った）を消し、準備中の書き出し先を書き直し、トップの 1 枚を前のバイトに戻す。表は触らない
 - 公開中が根に置く形のときの切り替えは、`folder` を送らなければ今のまま。`folder` を送ると 422 `folder-switch`（「先にフォルダへ移してください」）
 
@@ -917,8 +917,48 @@ php packages/server/trusted-front.php --edition-switch-undo [--dry-run]
 - フォルダ式を使わないサーバーでは、表が作られず、答えも書き出しも変わらない
 - フォルダへ移す: 事前チェックの各問題（`folder-name`・`folder-taken`（根の物・ほかのフォルダ・案内ページの道・リンク）・`top-occupied`・`folder-private`・`not-a-site`・`already-folders`・表示名の違い）、移したあとのフォルダの中身（リンクがフォルダの中とほかの年のフォルダに届く、ブログ・サイトマップ・RSS）、根の中身（案内ページ・トップの 1 枚・`404.html` が無い・運営者のファイルが残る）、表の行、`--rebuild` で変わらない
 - フォルダ式の過去が編集できる（ページの公開・設定）。根に置く形の過去は今のまま 409
-- トップの転送先の変更（過去を選ぶ・非公開は断る・書き換えられたトップは 409 `top-changed`）、転送先の非公開化を断る
+- トップの転送先の変更（過去を選ぶ・非公開は断る・書き換えられたトップは 409 `top-changed`）。転送先を非公開にするとトップが停止中の文になり、戻すと転送に戻る。転送先でないフォルダ式の公開中を非公開にしてもトップは変わらない。フォルダ式の公開中を非公開にすると、フォルダが配られなくなり、根の案内ページが控えに移り、戻すと元どおり。途中の失敗（`visibility-written`・`visibility-cleared`）でトップが元のバイトに戻る
+- 「フォルダへ移す」の取り消しが通る道、取り消しで根の運営者のファイルを上書きしないこと、新しい 2 本の道が `busy` にならず `Front` から届くこと、取り消しが途中で失敗したときの戻し
 - フォルダ式の切り替え: 準備中の記事の判断、非公開の準備中からの切り替え、前の公開中のフォルダのバイトが変わらない、トップの付け替え、取り消しで記事が動かない・フォルダが消える・トップが戻る
 - 失敗の段（`WGE_TEST_SWITCH_FAIL` に足す点）で戻ること、取り消しの各断り
 - 根に置く形の過去がある状態でフォルダへ移したとき、その過去のブログへのリンクが案内ページで届く
 - `--edition-visibility-check` が 1 で終わる
+
+### 14.14 実装の決まり（2026-12-12、2 回目の反証から）
+
+**公開範囲（`EditionVisibility`）の振り分け**。`state` ではなく次で分ける:
+
+```php
+$folder   = $row['folder'] ?? null;                         // Editions::find が edition_folders から入れる
+$atRoot   = $row['state'] === 'live' && $folder === null;   // 根に置く公開中だけが「根を止める」（stop・takeAway）
+$likePast = $row['state'] === 'past' || $folder !== null;   // 過去と同じ道（自分のフォルダ ⇔ private-site/）
+$stubKey  = $folder ?? ($row['state'] === 'past' ? (string) $row['archive_path'] : null); // moved->hide/show の鍵
+$isTop    = $folder !== null && <top_page の id> === $row['id'];
+```
+
+- 非公開にするときの確認（表示名）は `$atRoot || $isTop || state === 'live'` で求める。文は `$isTop` なら「サイトのトップが停止中の表示に替わります」、転送先でないフォルダ式なら「このフォルダの公開をやめます（フォルダの中のアドレスは表示されなくなります）」
+- `stop()`・`takeAway()` は `$atRoot` のときだけ。フォルダ式は `clearPlace($oldDir, $paths, $newDir, $oldDir !== $root)`（ブログも消し、空のフォルダも消す）
+- 案内ページの `hide`/`show` は `$likePast && $stubKey !== null` のとき、鍵は `$stubKey`。`EditionSwitch` の取り消しのあとの `hide` も同じ鍵
+- `$isTop` なら、非公開にしたときトップの 1 枚を停止中の文に、戻したとき転送に（どちらも記録のままのときだけ）。公開 ⇔ 検索エンジンに表示しない（`inPlace`）でも書き直す（確認の文字列）。控え（`top_page` の行と根の `index.html` のバイト）を `$snap` に入れ、`putBack` で戻す
+- フォルダ式の中のアドレスは、非公開のあいだ 404（停止中の文はトップだけ）。`copy` でフォルダに写した運営者のファイルは非公開にしても残る（`leftBehind` に出る。今の過去と同じ）
+
+**`top_page`** は `path`・`id`・`kind`（`redirect`／`stopped`）・`sha256`（今置いているバイト）。`stopped_pages` には記録しない（`takeAway` の対象外）。確かめのコマンドは `topPage` に出す。設定の置き換え（`EditionAdmin::putSettings`）で、転送先ならトップを今の `kind` のまま書き直す。`TopPage` は `EditionVisibility`・`EditionAdmin`・`EditionSwitch` にコンストラクタで渡す
+
+**編集できる過去**: `EditionAdmin` の `edition-past` 5 か所（putSettings・putTheme・restoreTheme・putTypes・locked の読み直し）と `Front` の `edition-past` は「`past` かつ `folder === null`」で断る。`$openEdition` は `outer` と Api の `past` を分ける（Api の `past` は「根に置く形の過去」だけ）。`moved` を Api に渡すのは「公開中・非公開でない・フォルダ式でない」とき。`archiveFirsts` は公開中のフォルダも含める。cron はフォルダ式の過去も回す
+
+**記録と取り消し**:
+
+- `edition_switches.record.kind`: 無し（今の切り替え）・`folders`（フォルダへ移す。`from_id` = `to_id` = 公開中、`archive_path` 列 = フォルダ）・`folder-switch`（`archive_path` 列 = 前の公開中のフォルダ）。記録を書く関数は kind ごとに分ける（`recordSwitch`・`recordUndo` は from = to に使えない）。`recordUndo` には、表の行（`edition_folders`・`top_page`）を同じトランザクションで書く引数を足す
+- `undo()` は判定より前に `kind` で分ける（知らない kind は断る）。`folders`: 公開中が記録の id・`edition_folders` のフォルダが記録どおり・トップが記録のまま（違えば `top-changed`）・非公開でない（`edition-private`）・根の書き戻し先の空き（今の台帳とブログ・`sitemap.xml`・`feed.xml` の全部の道を根の `occupied()` で見る。この操作の案内ページと記録のままのトップの 1 枚は WGE のもの）。`folder-switch`: 前の公開中が過去で `archive_path` がそのフォルダ・新しい公開中が公開中で `edition_folders` が記録どおり・準備中の書き出し先の空き。記事は移さない
+- `folder-switch` の取り消しでトップを戻すのは、今の転送先が新しい公開中のときだけ。前の転送先がその後に非公開になっていれば停止中の文で
+- 記録の鍵は、今の切り替えの鍵（`moved`・`kept`・`dropped`・`removed`・`copied`・`retired`・`stubs`・`stubsReplaced`・`backups`・`visibilityTo`・`visibilityFrom`）に `kind`・`folder`・`top`（前の `top_page` の行と根の `index.html` のバイト、無ければ null）・`rootMedia`（根から消した画像の名前と SHA-256。`folders` のとき）を足したもの
+- 失敗時の戻し: 「フォルダへ移す」は、根の画像を `<folder>/media/` から戻して**から** `<folder>/` を消す（画像の一次データを失わないため）。根の画像を消すのは最後の段。台帳 `site_files` と `moved_pages` も控えて戻す（今の `putBack` の `setLedger` と同じ）。根の `index.html` が記録のままの案内ページだったなら、その行とバイトを記録に残す。取り消しの失敗も同じ考え（今の `putForward`）。フォルダ式の切り替えの失敗では `dropPosts` の印と台帳も戻す
+
+**道と錠と中継**:
+
+- `Front` の道の正規表現と `trusted-front.php` の振り分け（`ignore_user_abort`・`set_time_limit(0)`）に `POST /api/editions/folders`・`POST /api/editions/top` を足す。どちらも錠の番人の `$exclusive`（排他の錠を自分で取る道）に入れる。`Editions::BUSY` の文に「フォルダへの移動・トップの転送先の変更」を足す
+- 一覧の答え: 各エディションに `folder`（フォルダ式のときだけ）、答えそのものに `top`（`{id, url, kind, state}`。`state` は `ok`・`changed`・`missing`。`top_page` に行があるときだけ）、`lastSwitch` に `kind`・`folder`
+- 前段（ポータル）は道を 1 本ずつ権限つきで中継する決まり（workflow.md §5）。足すのは `POST /api/editions/folders`（`manage`、待ち時間 300 秒）と `POST /api/editions/top`（`manage`）。反映の順番は WGE → 前段 → 使う。前段が通さないうちは、画面の事前チェックが 403 になる（画面は「この操作はポータルがまだ中継していません」と分けて出す）
+
+**画面**: `lastSwitch` の `kind` で、直前の切り替えの文・取り消しのパネルの説明・見出し・ボタンを分ける（`folders`: 「サイトのトップを転送に変えました」「取り消すと、<表示名> はサイトのトップに戻ります」、`folder-switch`: 「<folder>/ のページを削除し、準備中に戻します。<前の年>/ には触りません」）。取り消しの答えの `leftInFolder` も読む。新しい理由は `problemWords` と `REFUSED` の両方に足す
+
