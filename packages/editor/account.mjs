@@ -6,6 +6,7 @@
 import { attestationBody, browserProblem, creationOptions, markSeen, passkeysHere } from './passkey.mjs';
 import { qrCode } from './qr.mjs';
 import { askBeforeLeaving } from './recovery-core.mjs';
+import { afterEnroll } from './setup-core.mjs';
 import { call, deviceName, enrollNeeded, goToLogin, loginNeeded, offerSignIn, ROLE_NAMES, said, showAccount, signedOut } from './session.mjs';
 import { applyWords, endSentence, keepLang, langFor, words, wordsLang, wordsLocale } from './words.mjs';
 
@@ -280,18 +281,42 @@ $('recovery-kept').addEventListener('change', () => {
   if ($('recovery-kept').checked) kept = true;
 });
 
-$('recovery-done').addEventListener('click', () => {
+$('recovery-done').addEventListener('click', async () => {
   shown = [];
   emptySheet();
   $('recovery-codes').replaceChildren();
   $('recovery').hidden = true;
   $('second-factor-actions').hidden = false;
   if (enrolling) {
-    // Set up now: the home opens (editor-ux.md §4.1.1).
+    // Set up now: the home opens (editor-ux.md §4.1.1); for the first admin, setting up goes on
+    // first, here, until cron's first run (requirements R7, operations.md §1.3).
     enrolling = false;
+    const cron = me.can?.includes('admin') ? await call('/cron') : null;
+    if (afterEnroll(me, cron) === 'cron') {
+      await setupCron();
+      return;
+    }
     location.replace('home.html');
   }
 });
+
+// Cron's first run awaited, as on the setup page (setup.mjs): its command, and a check every 20
+// seconds until the run is recorded. The editor opens from its link, whenever the admin goes on.
+async function setupCron() {
+  const el = (tag, props) => Object.assign(document.createElement(tag), props);
+  const box = el('section', { className: 'new-post account-section ops-setup', id: 'setup-cron' });
+  box.setAttribute('aria-labelledby', 'setup-cron-title');
+  box.append(
+    el('h2', { id: 'setup-cron-title', textContent: words('account.setup-cron.title') }),
+    el('p', { className: 'posts-hint', textContent: words('account.setup-cron.hint') }),
+  );
+  $('enroll-note').after(box);
+  $('list-link').hidden = false;
+  box.scrollIntoView({ block: 'start' });
+  const { cronPanel } = await import('./operations-ui.mjs');
+  await cronPanel(box, { untilRun: true });
+  box.append(el('a', { className: 'link', href: 'home.html', textContent: words('account.setup-cron.next') }));
+}
 
 $('codes-open').addEventListener('click', () => {
   closeForms();

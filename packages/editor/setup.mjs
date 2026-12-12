@@ -117,7 +117,7 @@ $('admin-form').addEventListener('submit', async (e) => {
   $('done').querySelector('a.link')?.before(cron);
   if (res.enroll === true) {
     // Until the second step is set up, the server answers nothing else (403 enroll): cron's state and
-    // command are read after it, on the admins' page and in the lists' line (operations-ui.mjs).
+    // command are read after it, where it is set up (account.mjs, setupCron; operations.md §1.3).
     cron.append(Object.assign(document.createElement('p'), { className: 'posts-hint', textContent: words('setup.cron.later') }));
     return;
   }
