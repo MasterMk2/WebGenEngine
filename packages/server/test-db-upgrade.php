@@ -190,6 +190,33 @@ sort($made['columns']);
 sort($made['indexes']);
 check($made['tables'] === $tablesAdded && $made['columns'] === $columnsAdded && $made['indexes'] === $indexesAdded && $made['other'] === [], 'MysqlSql::catalog on a server with the older catalog makes what this one adds, and nothing else: ' . json_encode($made));
 
+// No index of the catalog is on a long text column with a declared default: MySQL takes no such
+// column in an index, so MysqlSql::indexStatements makes it VARCHAR first with MODIFY, which takes its
+// DEFAULT away (#245), on a new database and an opened one alike. Said here without a server (part 3
+// sees it with one: a row written without the column is refused).
+$defaultsLost = [];
+foreach (Schema::TABLES as $table => $statements) {
+    [, , $types] = MysqlSql::createTable($statements[0], 'wge_', MysqlSql::COLLATION_MYSQL);
+    $defaults = array_column(MysqlSql::sqliteColumns($statements), 'dflt_value', 'name');
+    $indexes = [];
+    foreach (array_slice($statements, 1) as $sql) {
+        if (preg_match('/^\s*ALTER\s/i', $sql) === 1) {
+            [, $column] = MysqlSql::addColumn($sql, 'wge_', MysqlSql::COLLATION_MYSQL);
+            $types[$column] = $addedType->invoke(null, $sql);
+        } else {
+            $indexes[] = MysqlSql::createIndex($sql);
+        }
+    }
+    foreach ($indexes as $index) {
+        foreach ($index['where'] === null ? $index['columns'] : [] as $column) {
+            if (in_array($types[$column]['type'] ?? '', ['longtext', 'mediumtext', 'text'], true) && ($defaults[$column] ?? null) !== null) {
+                $defaultsLost[] = "{$index['name']} on {$table}.{$column}";
+            }
+        }
+    }
+}
+check($defaultsLost === [], 'no index on a long text column with a default (MODIFY to VARCHAR would take the default away on MySQL, #245): ' . implode(', ', $defaultsLost));
+
 // ------------------------------------------------- part 2: the older version's site, opened by this one
 
 $data = "{$tmp}/data";
