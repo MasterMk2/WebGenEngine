@@ -995,8 +995,12 @@ final class Data
     private function table(array $type, array $things, string $in, array $at, string $caption = '', string $looks = ''): string
     {
         $head = '';
+        // Stacked on a narrow screen, each cell says its column's heading, as a Table does (rendering.md §7.22).
+        $labels = [];
         foreach ($type['table'] as $name) {
-            $head .= '<th scope="col">' . self::h($this->fieldWord($type, $name, $at['tr'])) . '</th>';
+            $word = self::h($this->fieldWord($type, $name, $at['tr']));
+            $head .= '<th scope="col">' . $word . '</th>';
+            $labels[$name] = str_contains(' ' . $looks . ' ', ' wge-table-narrow-stack ') && trim($word) !== '' ? '<span class="wge-table-label" aria-hidden="true">' . $word . '</span>' : '';
         }
         $out = $in . '<div class="wge-table-scroll">' . "\n";
         $out .= $in . '  <table class="wge-table wge-data-table' . $looks . '">' . "\n";
@@ -1008,7 +1012,7 @@ final class Data
         foreach ($things as $thing) {
             $cells = '';
             foreach ($type['table'] as $name) {
-                $cells .= '<td>' . $this->value($type, $name, $thing, $at, true) . '</td>';
+                $cells .= '<td>' . $labels[$name] . $this->value($type, $name, $thing, $at, true) . '</td>';
             }
             $out .= $in . '      <tr class="wge-data-row" id="' . self::h(self::keyOf($thing['id'])) . '">' . $cells . "</tr>\n";
         }

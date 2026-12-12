@@ -76,6 +76,14 @@ final class PageStore
         if (!in_array('featured', $columns, true)) {
             $db->exec("ALTER TABLE page_meta ADD COLUMN featured TEXT NOT NULL DEFAULT ''");
         }
+        // A page's own title for search results, '' for none, and whether it is kept out of them
+        // (wp-import.md §12.9, 2026-12-12).
+        if (!in_array('seo_title', $columns, true)) {
+            $db->exec("ALTER TABLE page_meta ADD COLUMN seo_title TEXT NOT NULL DEFAULT ''");
+        }
+        if (!in_array('noindex', $columns, true)) {
+            $db->exec('ALTER TABLE page_meta ADD COLUMN noindex INTEGER NOT NULL DEFAULT 0');
+        }
         // The files a site's publishing wrote (site.md §4): only these are ever replaced or removed.
         // "page" is the page's id, or "" for the stylesheet the pages share.
         $db->exec('CREATE TABLE IF NOT EXISTS site_files (

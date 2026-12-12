@@ -30,8 +30,9 @@ final class Schema
             'CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user)',
         ],
         'login_attempts' => [
-            'CREATE TABLE IF NOT EXISTS login_attempts ( id INTEGER PRIMARY KEY, name TEXT NOT NULL, at INTEGER NOT NULL )',
+            "CREATE TABLE IF NOT EXISTS login_attempts ( id INTEGER PRIMARY KEY, name TEXT NOT NULL, at INTEGER NOT NULL, source TEXT NOT NULL DEFAULT '' )",
             'CREATE INDEX IF NOT EXISTS login_attempts_name ON login_attempts (name, at)',
+            "ALTER TABLE login_attempts ADD COLUMN source TEXT NOT NULL DEFAULT ''",
         ],
         'second_factors' => [
             'CREATE TABLE IF NOT EXISTS second_factors ( user TEXT PRIMARY KEY REFERENCES users(name) ON DELETE CASCADE, secret TEXT, confirmed_at INTEGER, last_step INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0, missed INTEGER NOT NULL DEFAULT 0, pending TEXT, pending_at INTEGER )',
@@ -149,6 +150,8 @@ final class Schema
             "ALTER TABLE page_meta ADD COLUMN description TEXT NOT NULL DEFAULT ''",
             'ALTER TABLE page_meta ADD COLUMN path TEXT',
             "ALTER TABLE page_meta ADD COLUMN featured TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE page_meta ADD COLUMN seo_title TEXT NOT NULL DEFAULT ''",
+            'ALTER TABLE page_meta ADD COLUMN noindex INTEGER NOT NULL DEFAULT 0',
         ],
         'site_files' => [
             'CREATE TABLE IF NOT EXISTS site_files ( path TEXT PRIMARY KEY, page TEXT NOT NULL )',

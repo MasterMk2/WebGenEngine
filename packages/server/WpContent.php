@@ -117,6 +117,10 @@ final class WpContent
         'theme-nav-empty' => '項目がこのサイトのページに 1 つも対応しなかったメニューは、作成していません。',
         'theme-nav-none' => 'このサイトにはメニューに追加できるページがないため、メニューは作成していません。ページを作成してから、編集画面でメニューを追加してください。',
         'theme-submenu' => 'サブメニューは、1 段のメニューにまとめました。',
+        // The export's navigations (theme-import.md §14).
+        'theme-nav-post' => 'エクスポートファイルの WordPress のナビゲーション（メニュー）から、メニューを作成しました。項目と順番を確認してください。',
+        'theme-nav-ref' => 'テーマが使うナビゲーション（メニュー）がエクスポートファイルに無いため（下書きか、エクスポートの範囲の外）、WordPress と同じく、いちばん新しいナビゲーションか、このサイトのページからメニューを作成しました。',
+        'theme-nav-unmatched' => 'ナビゲーション（メニュー）の項目が、このサイトのページに 1 つも対応しなかったため、このサイトのページからメニューを作成しました。記事とページを先にインポートすると、対応することがあります。',
         'theme-link' => 'このサイトのページに対応できなかったリンクは、リンクを解除して文字だけ残しました。',
         'theme-social' => 'ソーシャルアイコンは、文字のリンクにしました。',
         'theme-color' => 'この背景色は WebGenEngine の色に対応できなかったため、インポートしていません。',
@@ -247,6 +251,8 @@ final class WpContent
     /** Menus made in this part, and whether one was made from the site's pages already. */
     private int $navs = 0;
     private bool $pagesNav = false;
+    /** Whether a menu of this part was made of the export's newest navigation already (theme-import.md §14.2). */
+    private bool $newestNav = false;
     /** @var array<string, true> notes said once in a part */
     private array $saidOnce = [];
     /** @var array<string, true> the components a layout holds once (Content, PostTitle, PostList) made in this template */
@@ -382,7 +388,8 @@ final class WpContent
      * A theme's header or footer ($area "header" or "footer"; theme-import.md §11), from a part's block
      * markup: its blocks in a Section (the header's after a skip link), the theme's blocks as WGE has
      * them (the site's name, a menu of its pages, a group's row), what the part uses of the theme's
-     * other parts and patterns put in. Notes and pictures as page() says them.
+     * other parts and patterns put in. Notes and pictures as page() says them. With "navigations" (the
+     * export's wp_navigation, WpThemeParts::readNavigations), the menus are made of them (navOf).
      *
      * @param array{siteName: string, home: ?string, pages: list<array{href: string, title: string, key: string}>, menu: list<array{href: string, words: string}>, more: int, parts: array<string, array{markup: string, php: list<string>}>, patterns: array<string, array{markup: string, php: list<string>}>, self: string} $theme
      * @return array{source: string, notes: list<array{kind: string, message: string, detail: string, near: string}>, images: list<array{url: string, alt: string, where: string, near: string}>, oneByOne: bool, empty: bool}
@@ -565,6 +572,7 @@ final class WpContent
         $this->outerKey = null;
         $this->navs = 0;
         $this->pagesNav = false;
+        $this->newestNav = false;
         $this->saidOnce = [];
         $this->placedOnce = [];
         $this->sidebarNames = [];
@@ -1232,13 +1240,52 @@ final class WpContent
      * link and then its items), whether it lists the site's pages, its name, and what in it is not a
      * link (said). MAX_NAV × 5 links read at most.
      *
-     * @return array{items: list<array{label: string, url: string, home?: bool}>, pages: bool, label: string, notes: list<array{kind: string, detail: string}>}
+     * With the export's navigations (wp_navigation; theme-import.md §14), in WordPress's order: the one
+     * the block names ("ref", or the old "navigationMenuId"; one not there said), else the links written
+     * in it, else the newest navigation (once in a part), else the site's pages. A navigation's own blocks
+     * are read as the theme's are, never a navigation in it; the old site's addresses in it as the theme's
+     * address of them (oldToTheme). Its name: the block's, else the navigation's title it names.
+     *
+     * @return array{items: list<array{label: string, url: string, shown?: string, home?: bool}>, pages: bool, label: string, notes: list<array{kind: string, detail: string}>, post?: true, newest?: true}
      */
     private function navOf(array $block): array
     {
         $out = ['items' => [], 'pages' => false, 'label' => self::label($block['attrs']['ariaLabel'] ?? ''), 'notes' => []];
         $said = [];
-        $walk = function (array $inner) use (&$walk, &$out, &$said): void {
+        $inner = $block['inner'];
+        $navs = $this->theme['navigations'] ?? null;
+        $old = null;
+        if (is_array($navs)) {
+            $a = $block['attrs'];
+            $ref = self::navRef($a['ref'] ?? $a['navigationMenuId'] ?? null);
+            $post = null;
+            if ($ref !== null) {
+                // The navigation named, not the links written (WordPress reads them only without one).
+                $inner = [];
+                $post = $navs['posts'][$ref] ?? null;
+                if ($post === null) {
+                    $said['theme-nav-ref'] = ['kind' => 'theme-nav-ref', 'detail' => '番号 ' . $ref];
+                } else {
+                    $inner = $this->parseBlocks($post['markup']);
+                    if ($out['label'] === '') {
+                        $out['label'] = self::label($post['title']);
+                    }
+                }
+            }
+            if (!self::named($inner) && $navs['newest'] !== null && !$this->newestNav) {
+                $this->newestNav = true;
+                $post = $navs['posts'][$navs['newest']];
+                $inner = $this->parseBlocks($post['markup']);
+                $out['newest'] = true;
+            }
+            if ($post !== null && self::named($inner)) {
+                // (Its title said on one line without what turns the words' direction, as theme-nav-link's detail.)
+                $said['theme-nav-post:' . $post['id']] = ['kind' => 'theme-nav-post', 'detail' => '「' . preg_replace('/[\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', self::label($post['title'])) . '」（番号 ' . $post['id'] . '）'];
+                $out['post'] = true;
+                $old = $navs;
+            }
+        }
+        $walk = function (array $inner) use (&$walk, &$out, &$said, $old): void {
             foreach ($inner as $b) {
                 if (!is_array($b) || $b['name'] === null) {
                     continue;
@@ -1250,7 +1297,9 @@ final class WpContent
                     continue;
                 }
                 if ($name === 'core/navigation-link' || $name === 'core/navigation-submenu') {
-                    $out['items'][] = ['label' => self::label($a['label'] ?? ''), 'url' => is_string($a['url'] ?? null) ? trim($a['url']) : ''];
+                    $url = is_string($a['url'] ?? null) ? trim($a['url']) : '';
+                    $theirs = $old === null ? $url : self::oldToTheme($url, $old);
+                    $out['items'][] = ['label' => self::label($a['label'] ?? ''), 'url' => $theirs] + ($theirs !== $url ? ['shown' => mb_substr(self::utf8($url), 0, 200)] : []);
                     if ($name === 'core/navigation-submenu') {
                         $said['theme-submenu'] ??= ['kind' => 'theme-submenu', 'detail' => ''];
                         $walk($b['inner']);
@@ -1264,9 +1313,92 @@ final class WpContent
                 }
             }
         };
-        $walk($block['inner']);
+        $walk($inner);
         $out['notes'] = array_values($said);
         return $out;
+    }
+
+    /** A navigation's number as a block names it (an integer, or its digits written as words), or null. */
+    private static function navRef(mixed $ref): ?int
+    {
+        if (is_int($ref)) {
+            return $ref > 0 ? $ref : null;
+        }
+        return is_string($ref) && preg_match('/^[1-9][0-9]{0,17}$/D', $ref) === 1 ? (int) $ref : null;
+    }
+
+    /** Whether blocks read have a block in them (WordPress's "empty" navigation has none: only spaces or HTML). */
+    private static function named(array $blocks): bool
+    {
+        foreach ($blocks as $b) {
+            if (is_array($b) && $b['name'] !== null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * An address of a navigation's link (theme-import.md §14.4) that menuHref would find a page of by its
+     * path, as the theme's address of that path: one on the old site (the export's hosts, www. or not, http
+     * or https) under its folder ("https://old.example.com/wp/about/#team" → "/about/#team"), and one written
+     * relative, from the root or on the theme's own host, each with its dots made plain ("..", ".", their
+     * %2e). One of these with a query ("?page_id=12", however written: menuHref reads the path alone, which
+     * made the top page of it) or out of the folder (through ".." too) as "#": found by its words only (the
+     * review of #251, L-1). Another site's, a mail's, a telephone's, a script's and "#…" as they are.
+     *
+     * @param array{hosts: list<string>, basePath: string} $old
+     */
+    private static function oldToTheme(string $url, array $old): string
+    {
+        if ($url === '' || str_starts_with($url, '#')) {
+            return $url;
+        }
+        $absolute = preg_match('#^(?:https?:)?//#i', $url) === 1;
+        if (!$absolute && preg_match('/^[A-Za-z][A-Za-z0-9+.-]*:/', $url) === 1) {
+            return $url;
+        }
+        $theme = (string) parse_url(self::THEME_BASE, PHP_URL_HOST);
+        $base = '';
+        if ($absolute) {
+            $parts = parse_url(str_starts_with($url, '//') ? 'https:' . $url : $url);
+            $host = is_array($parts) ? (string) preg_replace('/^www\./', '', strtolower((string) ($parts['host'] ?? ''))) : '';
+            if ($host === '' || ($host !== $theme && !in_array($host, $old['hosts'], true))) {
+                return $url;
+            }
+            $base = $host === $theme ? '' : $old['basePath'];
+        } else {
+            // As menuHref reads it: from the theme's root.
+            $parts = parse_url(self::THEME_BASE . '/' . ltrim($url, '/'));
+        }
+        if (!is_array($parts) || str_contains(explode('#', $url, 2)[0], '?')) {
+            return '#';
+        }
+        $path = self::plainPath((string) ($parts['path'] ?? '/'));
+        if ($base !== '' && $path !== $base && !str_starts_with($path, $base . '/')) {
+            return '#';
+        }
+        $path = substr($path, strlen($base));
+        $fragment = (string) ($parts['fragment'] ?? '');
+        return ($path === '' ? '/' : $path) . ($fragment !== '' ? '#' . $fragment : '');
+    }
+
+    /** A path from the root with its "." and ".." (and their %2e) taken as a browser takes them ("/wp/../a/" → "/a/"). */
+    private static function plainPath(string $path): string
+    {
+        $segments = explode('/', str_ireplace('%2e', '.', $path));
+        $out = [];
+        foreach ($segments as $segment) {
+            if ($segment === '..') {
+                if (count($out) > 1) {
+                    array_pop($out);
+                }
+            } elseif ($segment !== '.') {
+                $out[] = $segment;
+            }
+        }
+        $last = end($segments);
+        return implode('/', $out) . ($last === '.' || $last === '..' ? '/' : '');
     }
 
     /**
@@ -1332,7 +1464,10 @@ final class WpContent
             $url = (string) ($item['url'] ?? '');
             $to = ($item['home'] ?? false) === true ? ($this->theme['home'] === null ? null : [$this->theme['home'], 'トップ']) : $this->menuHref($url, $label);
             if ($to === null) {
-                $this->note('theme-nav-link', trim($label . ($url !== '' ? '（' . $url . '）' : '')));
+                // (As the navigation has it: the old site's address, not the theme's made of it; on the admin's
+                // one line without what turns the words' direction, as WpImport::unturned keeps a note's detail.)
+                $shown = (string) ($item['shown'] ?? $url);
+                $this->note('theme-nav-link', (string) preg_replace('/[\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', trim($label . ($shown !== '' ? '（' . $shown . '）' : ''))));
                 continue;
             }
             $links[] = ['href' => $to[0], 'words' => $label !== '' ? $label : $to[1]];
@@ -1342,12 +1477,23 @@ final class WpContent
             if ($this->theme['menu'] === []) {
                 $this->noteOnce('theme-nav-none');
             } else {
-                $this->noteOnce('theme-nav');
+                if (($nav['post'] ?? false) !== true) {
+                    // Without an export's navigations, where to find them (theme-import.md §14).
+                    $this->noteOnce('theme-nav', ($this->theme['navigations'] ?? null) === null ? 'WordPress のエクスポートファイルも選択すると、WordPress のナビゲーション（メニュー）から作成します' : '');
+                } elseif (($nav['pages'] ?? false) !== true) {
+                    // A navigation was read, but none of its links went anywhere here (its list of pages is the site's pages).
+                    $this->noteOnce('theme-nav-unmatched');
+                }
                 if ($this->theme['more'] > 0) {
                     $this->noteOnce('theme-nav-many', 'ほか ' . $this->theme['more'] . ' ページ');
                 }
                 array_push($links, ...$this->theme['menu']);
             }
+        }
+        // The part's menu of its own (the newest navigation, as the site's pages are) made once: a next
+        // menu without links of its own is left out, as after the site's pages.
+        if (($nav['newest'] ?? false) === true) {
+            $this->pagesNav = true;
         }
         $items = [];
         foreach ($links as $link) {
@@ -1459,14 +1605,17 @@ final class WpContent
         }
     }
 
-    /** A label written in a block's attributes (it may hold HTML) as one line of words, 80 characters at most. */
+    /**
+     * A label written in a block's attributes (it may hold HTML) as one line of words, 80 characters at most,
+     * without control characters (C1's too: the review of #251, I-3).
+     */
     private static function label(mixed $raw): string
     {
         if (!is_string($raw)) {
             return '';
         }
         $words = self::words(html_entity_decode(strip_tags(self::utf8($raw)), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-        $words = (string) preg_replace('/[\x00-\x1f\x7f]/', '', $words);
+        $words = trim((string) preg_replace('/[\x00-\x1f\x7f\x{0080}-\x{009F}]/u', '', $words));
         return mb_strlen($words) > 80 ? mb_substr($words, 0, 79) . '…' : $words;
     }
 
@@ -3191,6 +3340,9 @@ final class WpContent
     {
         $url = str_replace([' ', '"', '<', '>'], ['%20', '%22', '%3C', '%3E'], trim($url));
         $url = preg_replace('/[\x00-\x1f\x7f]/', '', $url) ?? '';
+        // What turns the direction of what follows, and the marks of it, percent-encoded (as a browser sends
+        // them): an address shown or copied reads as it goes ("…/\u{202E}gpj.exe"; the review of #251, I-2).
+        $url = preg_replace_callback('/[\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', static fn (array $m): string => rawurlencode($m[0]), $url) ?? $url;
         return $url === '' ? null : $url;
     }
 

@@ -125,6 +125,8 @@ function producibleClasses(withForms = false, withLayout = false) {
     // A quotation's figure and caption, a disclosure's summary (rendering.md §7.17).
     if (comp.render.caption) list.push(comp.render.caption.class, comp.render.caption.captionClass);
     if (comp.render.summary) list.push(comp.render.summary.class);
+    // A stacked table's cells' column headings (rendering.md §7.22).
+    if (comp.render.cellLabels) list.push(comp.render.cellLabels.class);
     for (const entry of comp.render.classes ?? []) {
       const [name, prefix = name] = entry.split(':');
       const attr = comp.attributes.find((a) => a.name === name);

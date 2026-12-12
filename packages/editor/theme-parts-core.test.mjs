@@ -7,6 +7,7 @@ import { KIND_LABELS } from './import-core.mjs';
 import {
   actionWords, AREA_WORDS, canImport, confirmNeeded, folderFiles, hasLayouts, ignoredLines, importBody, nowWords, partFiles, partHref, partWords, previewPlan, previewSources, resultLines,
   SITE_EDITOR_MAX, siteEditorFiles, siteEditorWords, templateFiles, THEME_LIMITS, themeFilesProblem, themeSummary,
+  NAVIGATIONS_MAX, navigationBytes, navigationPosts, navigationsSent, navigationWords,
 } from './theme-parts-core.mjs';
 import { previewParts } from './classic-import-core.mjs';
 
@@ -99,9 +100,9 @@ test('the check\'s summary, the files not read, the preview, the result', () => 
 test('every kind of a theme\'s note the server says has a label on the screen', () => {
   const php = readFileSync(new URL('../server/WpContent.php', import.meta.url), 'utf8');
   const kinds = [...php.matchAll(/^\s*'(theme-[a-z-]+)' => '/gm)].map((m) => m[1]);
-  // (23: the seven of the templates made layouts, theme-import.md §12, and a theme's audio and video (B8),
-  // after the fifteen of the parts.)
-  assert.equal(kinds.length, 23);
+  // (26: the seven of the templates made layouts, theme-import.md §12, and a theme's audio and video (B8),
+  // after the fifteen of the parts; then the three of the export's navigations, §14.)
+  assert.equal(kinds.length, 26);
   for (const kind of kinds) assert.ok(KIND_LABELS[kind], kind);
 });
 
@@ -186,4 +187,47 @@ test('the layouts and the sidebars in the screen\'s words; the preview as the cl
   assert.deepEqual(resultLines({ ...report, written: [] }), ['ヘッダー・フッター・レイアウトは変更していません。']);
   // The body sent to write: each layout and the sidebar with the revision the check saw.
   assert.deepEqual(importBody([], report, new Set(['part-posts'])).expected, { 'part-header': null, 'part-post': null, 'part-posts': 2, 'part-sidebar': null });
+});
+
+test('the export\'s navigations: published, a number of 1 and up once, a file\'s size at most, newest first (theme-import.md §14.3)', () => {
+  const nav = (id, o = {}) => ({ type: 'wp_navigation', status: 'publish', id: String(id), title: `m${id}`, date: '2026-01-01 00:00:00', text: `<!-- wp:navigation-link {"url":"/${id}/"} /-->`, ...o });
+  const site = { blog: 'https://old.example.com/wp', link: 'https://old.example.com/wp', site: 'javascript:alert(1)' };
+  const taken = navigationPosts([
+    nav(3), nav(5, { date: '2026-02-01 00:00:00' }), nav(7, { date: '2026-02-01 00:00:00' }), nav(5, { title: 'again' }), nav(8, { status: 'draft' }), nav('0'), nav('1e3'), nav(-2),
+    nav(9, { text: 'あ'.repeat(400_000) }), nav(10, { text: 5 }), { type: 'wp_template', status: 'publish', id: '11', text: '' }, nav(12, { date: 'yesterday', title: '😀'.repeat(300) }),
+  ], site);
+  assert.deepEqual(taken.posts.map((p) => p.id), [7, 5, 3, 12]);
+  // (Published ones only: the draft and the template are not counted.)
+  assert.equal(taken.skipped, 6);
+  assert.deepEqual(taken.site, { blog: 'https://old.example.com/wp', link: 'https://old.example.com/wp', site: '' });
+  // A date not WordPress's is no date (oldest); a title of 200 characters, never half a character.
+  assert.equal(taken.posts[3].date, '');
+  assert.equal(Array.from(taken.posts[3].title).length, 200);
+  assert.equal(taken.posts[3].title, '😀'.repeat(200));
+  assert.equal(navigationWords(taken), 'ナビゲーション（メニュー）4 個を、WordPress と同じ順で、ヘッダー・フッターなどのメニューに使います。');
+  assert.equal(navigationWords(navigationPosts([], site)), '');
+});
+
+test('the navigations sent: those the files name by number, and the newest; within the limit; weighed with the files', () => {
+  const posts = Array.from({ length: 150 }, (_, i) => ({ id: 150 - i, title: 't', date: '', text: 'x'.repeat(10) }));
+  const nav = { posts, skipped: 0, site: { blog: '', link: 'https://old.example.com/', site: '' } };
+  const files = [{ name: 'parts/header.html', text: '<!-- wp:navigation {"ref":3,"ariaLabel":"a"} /-->' }, { name: 'parts/footer.html', text: '<!-- wp:navigation {"navigationMenuId":"40"} /--><!-- wp:navigation {"ref":999} /-->' }];
+  const sent = navigationsSent(nav, files);
+  assert.deepEqual(sent.posts.map((p) => p.id), [150, 40, 3]);
+  assert.equal(sent.site, nav.site);
+  assert.deepEqual(navigationsSent(nav, []).posts.map((p) => p.id), [150]);
+  assert.equal(navigationsSent({ ...nav, posts: [] }, files), undefined);
+  assert.equal(navigationsSent(null, files), undefined);
+  const all = navigationsSent(nav, [{ name: 'p.html', text: posts.map((p) => `"ref":${p.id}`).join(' ') }]);
+  assert.equal(all.posts.length, NAVIGATIONS_MAX);
+  assert.equal(NAVIGATIONS_MAX, 100);
+  assert.equal(navigationBytes(sent), 30);
+  assert.equal(navigationBytes(undefined), 0);
+  // Weighed with the files: within the total alone, past it together.
+  const file = [{ name: 'parts/header.html', size: THEME_LIMITS.total - 10 }];
+  assert.equal(themeFilesProblem(file, { ...THEME_LIMITS, bytes: THEME_LIMITS.total }), null);
+  assert.match(themeFilesProblem(file, { ...THEME_LIMITS, bytes: THEME_LIMITS.total }, 11), /ファイルが大きすぎます/);
+  // Sent again to write, as the check was sent; none where none were.
+  assert.deepEqual(importBody([], { parts: [] }, new Set(), sent).navigations, sent);
+  assert.equal('navigations' in importBody([], { parts: [] }, new Set()), false);
 });

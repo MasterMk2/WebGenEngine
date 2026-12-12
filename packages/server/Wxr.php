@@ -48,10 +48,11 @@ final class Wxr
     private const NS_WP = 'http://wordpress.org/export/1.';
     /**
      * The post meta that is read; a key without "_" is a custom field, only counted. SEO SIMPLE PACK's
-     * title and description (wp-import.md §12.6) are read; its other keys (ssp_meta_robots and the rest)
-     * stay custom fields, said as not taken in.
+     * title and description (wp-import.md §12.6) and its robots (§12.9, 2026-12-12) are read; its other
+     * keys (ssp_meta_canonical and the rest) stay custom fields, said as not taken in. Yoast SEO's
+     * noindex (_yoast_wpseo_meta-robots-noindex, §12.9) is read too.
      */
-    private const META = ['_yoast_wpseo_metadesc', '_yoast_wpseo_title', 'ssp_meta_description', 'ssp_meta_title', '_thumbnail_id', '_wp_attachment_image_alt'];
+    private const META = ['_yoast_wpseo_metadesc', '_yoast_wpseo_title', '_yoast_wpseo_meta-robots-noindex', 'ssp_meta_description', 'ssp_meta_title', 'ssp_meta_robots', '_thumbnail_id', '_wp_attachment_image_alt'];
     /**
      * The post meta page builders keep a page's design in (wp-import.md §4.4; their names from memory):
      * an item that has one is given "builderMeta" (each key once, its value's first 40 characters), and

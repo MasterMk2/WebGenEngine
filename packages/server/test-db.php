@@ -702,8 +702,9 @@ $all = MysqlSql::catalog(Schema::TABLES, 'wge_', MysqlSql::COLLATION_MYSQL, []);
 $creates = array_values(array_filter($all, static fn (string $s): bool => str_starts_with($s, 'CREATE TABLE IF NOT EXISTS "wge_')));
 check(count($creates) === count(Schema::TABLES), 'an empty database: every table of the catalog made (' . count($creates) . ')');
 $alters = array_values(array_filter($all, static fn (string $s): bool => preg_match('/^ALTER TABLE "[a-z_]+" ADD COLUMN "(?!editions_one_live")/', $s) === 1));
-// (page_meta.featured, a post's featured picture: blog.md §15, 2026-12-12.)
-check($alters === ['ALTER TABLE "wge_page_meta" ADD COLUMN "path" LONGTEXT', 'ALTER TABLE "wge_page_meta" ADD COLUMN "featured" LONGTEXT NOT NULL DEFAULT (\'\')'], 'an empty database: the columns no CREATE TABLE has, added after it (page_meta.path and page_meta.featured): ' . json_encode($alters));
+// (page_meta.featured, a post's featured picture: blog.md §15, 2026-12-12; seo_title and noindex, a page's title
+// for search results and whether it is kept out of them: wp-import.md §12.9, 2026-12-12.)
+check($alters === ['ALTER TABLE "wge_page_meta" ADD COLUMN "path" LONGTEXT', 'ALTER TABLE "wge_page_meta" ADD COLUMN "featured" LONGTEXT NOT NULL DEFAULT (\'\')', 'ALTER TABLE "wge_page_meta" ADD COLUMN "seo_title" LONGTEXT NOT NULL DEFAULT (\'\')', 'ALTER TABLE "wge_page_meta" ADD COLUMN "noindex" BIGINT NOT NULL DEFAULT 0'], 'an empty database: the columns no CREATE TABLE has, added after it (page_meta.path, featured, seo_title and noindex): ' . json_encode($alters));
 $indexNames = [];
 foreach (Schema::TABLES as $statements) {
     foreach ($statements as $sql) {
@@ -758,7 +759,7 @@ foreach (Schema::TABLES as $table => $statements) {
     }
 }
 check($differ === [], 'every table\'s columns from the catalog as SQLite\'s PRAGMA table_info gives them (cid, name, type, notnull, dflt_value, pk): ' . implode('; ', array_slice($differ, 0, 3)));
-check(array_column(MysqlSql::sqliteColumns(Schema::TABLES['page_meta']), 'name') === ['id', 'title', 'date', 'description', 'path', 'featured'] && !in_array('rowid', array_column(MysqlSql::sqliteColumns(Schema::TABLES['cron_runs']), 'name'), true), 'page_meta with path and featured, added after; cron_runs without MySQL\'s rowid');
+check(array_column(MysqlSql::sqliteColumns(Schema::TABLES['page_meta']), 'name') === ['id', 'title', 'date', 'description', 'path', 'featured', 'seo_title', 'noindex'] && !in_array('rowid', array_column(MysqlSql::sqliteColumns(Schema::TABLES['cron_runs']), 'name'), true), 'page_meta with path, featured, seo_title and noindex, added after; cron_runs without MySQL\'s rowid');
 $lite = null;
 
 // ------------------------------------------------- part 5: with a server
@@ -832,7 +833,7 @@ if (!is_string($given) || $given === '') {
     check($catalogMissing() === [], 'every column and index of the catalog on the server: ' . implode(', ', $catalogMissing()));
     check($raw->query("SELECT `catalog` FROM {$p}_lock WHERE id = 1")->fetchColumn() === Schema::digest(), 'the catalog\'s version noted');
     $columns = array_column($db->query('PRAGMA table_info(page_meta)')->fetchAll(PDO::FETCH_ASSOC), 'name');
-    check($columns === ['id', 'title', 'date', 'description', 'path', 'featured'], 'PRAGMA table_info(page_meta), from the catalog: path and featured (blog.md §15), added after, among them: ' . implode(', ', $columns));
+    check($columns === ['id', 'title', 'date', 'description', 'path', 'featured', 'seo_title', 'noindex'], 'PRAGMA table_info(page_meta), from the catalog: path, featured (blog.md §15), seo_title and noindex (wp-import.md §12.9), added after, among them: ' . implode(', ', $columns));
     check($db->query('PRAGMA table_info(cron_runs)')->fetchAll() === [], 'PRAGMA table_info of a table the code has not made yet: no columns, as on SQLite');
     $db->exec(Schema::TABLES['cron_runs'][0]);
     $columns = array_column($db->query('PRAGMA table_info(cron_runs)')->fetchAll(PDO::FETCH_ASSOC), 'name');

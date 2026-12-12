@@ -185,18 +185,23 @@ final class Standalone
      * The editor's pages run this server's scripts alone (standalone.md §7.1): packages/editor/ has no
      * script inline, no handler in an attribute, no javascript: and no eval (editor-csp.test.mjs). The
      * previews are srcdoc frames, which take this policy: their stylesheet is inline, with a few style
-     * attributes, so styles may be inline, and from https addresses as the theme's fonts are (Google
-     * Fonts, or the operator's font.stylesheet); so may fonts. Pictures as pages show them (this
+     * attributes, so styles may be inline. Stylesheets and fonts from elsewhere are the theme's fonts
+     * only (Google Fonts, the operator's font.stylesheet): handle() puts their hosts in (policy()); this
+     * one, without them, is what an answer would carry without it. Pictures as pages show them (this
      * server's, https addresses) and blob: for one chosen before it is uploaded. Nothing else is
      * fetched, framed, posted to or embedded.
      */
+    private const POLICY = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https:; font-src 'self'; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
     private const HEADERS = [
         'Cache-Control' => 'no-store, private',
         'X-Content-Type-Options' => 'nosniff',
         'X-Frame-Options' => 'DENY',
-        'Content-Security-Policy' => "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https:; img-src 'self' blob: https:; font-src 'self' https:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+        'Content-Security-Policy' => self::POLICY,
         'Referrer-Policy' => 'same-origin',
     ];
+    /** Google Fonts: the design screen's stylesheets (source/fonts.json's google.css) and the fonts they name. */
+    private const GOOGLE_STYLES = 'https://fonts.googleapis.com';
+    private const GOOGLE_FONTS = 'https://fonts.gstatic.com';
 
     /**
      * What the editor shows for a refusal; it shows "message" as it is, beside sentences of its own:
@@ -261,6 +266,8 @@ final class Standalone
     private ?array $auditMore = null;
     /** Whether the one asking is signed in but must set up the second step before anything else (§10.3). */
     private bool $enroll = false;
+    /** The editor's Content-Security-Policy, with the hosts of the themes' fonts (policy()): on every answer. */
+    private readonly string $policy;
 
     public function __construct(
         private readonly Accounts $accounts,
@@ -342,6 +349,14 @@ final class Standalone
         private readonly ?string $formsOff = null,
         /** A plugin's zip taken into the site (nocode-plugins.md §4.9); null: no such way (404) */
         private readonly ?PluginAdopt $pluginAdopt = null,
+        /**
+         * More themes whose fonts the editor's screens load, beside $theme: theme.json's own while a
+         * design is live (the design screen shows its fonts, design.md). Their font.stylesheet's hosts
+         * are let in by the editor's policy (policy())
+         *
+         * @var list<array<string, mixed>|null>
+         */
+        array $fontThemes = [],
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -356,6 +371,31 @@ final class Standalone
         // folder the path is the folder's, which __Host- does not allow: __Secure- keeps the rest.
         $this->cookie = !$this->secure ? 'wge-session' : ($base === '' ? '__Host-wge-session' : '__Secure-wge-session');
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
+        $this->policy = self::policy([$theme, ...$fontThemes]);
+    }
+
+    /**
+     * The editor's Content-Security-Policy (standalone.md §7.1) for the themes whose fonts its screens
+     * load: POLICY, with stylesheets from Google Fonts and the hosts of each font.stylesheet (a string or
+     * a list), and fonts from Google's. Only an https origin is taken from an address (never its path,
+     * which may hold ";"); anything else is passed over (the renderer refuses such a theme anyway). With
+     * a stylesheet not Google's, fonts from any https address: a stylesheet names its fonts' hosts itself.
+     *
+     * @param list<mixed> $themes
+     */
+    public static function policy(array $themes): string
+    {
+        $styles = [self::GOOGLE_STYLES];
+        foreach ($themes as $theme) {
+            $sheets = is_array($theme) && is_array($theme['font'] ?? null) ? ($theme['font']['stylesheet'] ?? []) : [];
+            foreach (is_array($sheets) ? $sheets : [$sheets] as $href) {
+                if (is_string($href) && preg_match('#^(https://[a-z0-9.-]+(?::[0-9]+)?)/#D', $href, $m) === 1 && !in_array($m[1], $styles, true)) {
+                    $styles[] = $m[1];
+                }
+            }
+        }
+        $fonts = count($styles) > 1 ? 'https:' : self::GOOGLE_FONTS;
+        return str_replace(["style-src 'self' 'unsafe-inline';", "font-src 'self';"], ["style-src 'self' 'unsafe-inline' " . implode(' ', $styles) . ';', "font-src 'self' {$fonts};"], self::POLICY);
     }
 
     /**
@@ -515,11 +555,25 @@ final class Standalone
     }
 
     /**
+     * The answer, with the editor's policy for the site's fonts (policy()): the one place it is put on
+     * every answer (the rest of HEADERS is there already).
+     *
      * @param string $target the request target as received (path and query, not decoded)
      * @param array<string, string> $headers lower-case names
      * @return array{0: int, 1: array<string, string>, 2: string|\Closure(): void} the body, or what writes it (the CSV of the messages)
      */
     public function handle(string $method, string $target, string $body, array $headers): array
+    {
+        $reply = $this->respond($method, $target, $body, $headers);
+        $reply[1]['Content-Security-Policy'] = $this->policy;
+        return $reply;
+    }
+
+    /**
+     * @param array<string, string> $headers lower-case names
+     * @return array{0: int, 1: array<string, string>, 2: string}
+     */
+    private function respond(string $method, string $target, string $body, array $headers): array
     {
         $this->actor = null;
         $this->enroll = false;

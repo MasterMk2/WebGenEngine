@@ -83,6 +83,63 @@ export function siteEditorWords(taken) {
   return `サイトエディターで変更したテンプレート・パーツ ${taken.files.length} 個${theme}を、テーマのファイルより先に使います。${taken.otherThemes > 0 ? `ほかのテーマの ${taken.otherThemes} 個は使いません。` : ''}`;
 }
 
+/** The navigations sent at most (WpThemeParts::MAX_NAVIGATIONS; theme-import.md §14.3). */
+export const NAVIGATIONS_MAX = 100;
+
+/**
+ * The menus of an export (wp_navigation, theme-import.md §14.3): `items` as siteEditorItems reads them
+ * (type, status, id, title, date, text). The published ones whose number is a whole number of 1 and up,
+ * each number once, each text of a file's size at most, newest first (by date, then number, as WordPress
+ * orders them), and how many were not taken. `site`: the export's addresses ({ blog, link, site }).
+ */
+export function navigationPosts(items, site, limits = THEME_LIMITS) {
+  const bytes = { ...THEME_LIMITS, ...(limits ?? {}) }.bytes;
+  const seen = new Set();
+  const posts = [];
+  let skipped = 0;
+  for (const it of items ?? []) {
+    if (it?.type !== 'wp_navigation' || it.status !== 'publish') continue;
+    const id = /^[1-9][0-9]{0,14}$/.test(String(it.id ?? '')) ? Number(it.id) : null;
+    const text = typeof it.text === 'string' ? it.text : null;
+    const date = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(String(it.date ?? '')) ? String(it.date) : '';
+    if (id === null || seen.has(id) || text === null || new TextEncoder().encode(text).length > bytes) {
+      skipped++;
+      continue;
+    }
+    seen.add(id);
+    // (A title of 200 characters at most, by characters: the server takes 1,000 bytes.)
+    posts.push({ id, title: Array.from(String(it.title ?? '')).slice(0, 200).join(''), date, text });
+  }
+  posts.sort((a, b) => (a.date === b.date ? b.id - a.id : a.date < b.date ? 1 : -1));
+  const address = (v) => (typeof v === 'string' && /^https?:\/\/[^\s"<>\\]+$/i.test(v) && v.length <= 2000 ? v : '');
+  return { posts, skipped, site: { blog: address(site?.blog), link: address(site?.link), site: address(site?.site) } };
+}
+
+/**
+ * The navigations sent with the files (`files`: { name, text }): those a file names by number ("ref", or
+ * the old "navigationMenuId"), and the newest (used where a menu names none and has no links of its
+ * own), NAVIGATIONS_MAX at most. Undefined where the export has none.
+ */
+export function navigationsSent(nav, files) {
+  if (!nav || nav.posts.length === 0) return undefined;
+  const named = new Set();
+  for (const f of files ?? []) {
+    for (const m of String(f?.text ?? '').matchAll(/"(?:ref|navigationMenuId)"\s*:\s*"?([1-9][0-9]{0,14})"?/g)) named.add(Number(m[1]));
+  }
+  const posts = nav.posts.filter((p, i) => i === 0 || named.has(p.id)).slice(0, NAVIGATIONS_MAX);
+  return { site: nav.site, posts };
+}
+
+/** The bytes of the navigations sent (weighed with the files: themeFilesProblem's extra). */
+export const navigationBytes = (sent) => (sent?.posts ?? []).reduce((sum, p) => sum + new TextEncoder().encode(p.text).length, 0);
+
+/** What was taken of an export's menus, one line (empty where it has none). */
+export function navigationWords(nav) {
+  const n = nav?.posts.length ?? 0;
+  if (n === 0) return '';
+  return `ナビゲーション（メニュー）${n} 個を、WordPress と同じ順で、ヘッダー・フッターなどのメニューに使います。`;
+}
+
 /** The site's other languages, in the screen's words. */
 const LANG_WORDS = { en: '英語' };
 
@@ -93,14 +150,15 @@ const sizeLabel = (bytes) => `${Math.round(bytes / 100_000) / 10} MB`;
  * Why the files chosen are not sent (too many, too large, none of them a part), or null. `files` are
  * { name, size } (File objects will do); `limits` the server's (GET's limits), else THEME_LIMITS.
  */
-export function themeFilesProblem(files, limits = THEME_LIMITS) {
+export function themeFilesProblem(files, limits = THEME_LIMITS, extra = 0) {
   const list = [...(files ?? [])];
   const max = { ...THEME_LIMITS, ...(limits ?? {}) };
   if (list.length === 0) return 'ファイルを選択してください。';
   if (list.length > max.files) return `一度に選択できるファイルは ${max.files} 個までです。ヘッダー・フッターと、その中で使われているパーツとパターンだけを選択してください。`;
   const big = list.find((f) => !(f.size <= max.bytes));
   if (big) return `「${big.name}」は大きすぎます（1 つのファイルは ${sizeLabel(max.bytes)} まで）。`;
-  const total = list.reduce((sum, f) => sum + f.size, 0);
+  // (`extra`: the bytes of what is sent with them, the export's navigations.)
+  const total = list.reduce((sum, f) => sum + f.size, extra);
   if (total > max.total) return `ファイルが大きすぎます（合わせて ${sizeLabel(max.total)} まで）。ヘッダー・フッターと、その中で使われているパーツとパターンだけを選択してください。`;
   // (A theme's folder: its parts and templates, named with their folders.)
   if (list.some((f) => /^(parts|templates|block-template-parts|block-templates)\/[^/]+\.html$/i.test(f.name))) return null;
@@ -156,12 +214,13 @@ const joined = (names) => names.join(names.length > 2 ? '・' : 'と');
  * What is sent to write: the same files and choice of files as the check, each part to write with the
  * state the check saw (its revision, or null when it was not there), and the parts confirmed.
  */
-export function importBody(files, report, confirmed = new Set()) {
+export function importBody(files, report, confirmed = new Set(), navigations = undefined) {
   const expected = {};
   for (const p of report.parts ?? []) {
     if (p.action === 'create' || p.action === 'replace') expected[p.id] = p.now?.revision ?? null;
   }
-  return { files, assign: report.assign, dryRun: false, expected, confirm: confirmNeeded(report).map((p) => p.id).filter((id) => confirmed.has(id)) };
+  // (The navigations the check was sent with, sent again: the menus written are the ones it showed.)
+  return { files, assign: report.assign, dryRun: false, expected, confirm: confirmNeeded(report).map((p) => p.id).filter((id) => confirmed.has(id)), ...(navigations === undefined ? {} : { navigations }) };
 }
 
 /** The check's summary: what was read, and what is not converted (other languages, files not read). */
