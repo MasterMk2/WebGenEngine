@@ -117,6 +117,14 @@ final class Backups
     private const MEDIA_NAME = '/^[0-9a-f]{16}\.(?:jpg|png|gif|webp|pdf)$/D';
     /** A backup left unfinished this long (a server stopped it every time) is given up. */
     private const GIVE_UP_MS = 86_400_000;
+    /**
+     * Opening the editor while cron has stopped (whenOpened): how long it copies pictures (the
+     * request's own time is bounded, 30 s on many servers; the rest for the next time), how often it
+     * looks, and where it notes its last look.
+     */
+    public const OPEN_BUDGET_MS = 5_000;
+    public const OPEN_LOOK_MS = 3_600_000;
+    private const OPENED = '.opened.json';
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -286,12 +294,13 @@ final class Backups
      *
      * @return array{id: string, complete: bool}
      */
-    public function take(string $kind): array
+    public function take(string $kind, ?float $deadline = null): array
     {
         if (!in_array($kind, ['auto', 'manual', 'restore', 'update'], true)) {
             throw new \InvalidArgumentException('kind: ' . $kind);
         }
-        $deadline = microtime(true) + $this->budgetMs / 1000;
+        // Until when it copies pictures (the rest for the next run): the budget, or less (whenOpened).
+        $deadline ??= microtime(true) + $this->budgetMs / 1000;
         $this->makeDir();
         $at = ($this->now)();
         $id = $this->newId($at, $kind);
@@ -358,6 +367,66 @@ final class Backups
                 $report['pruned'] = $pruned;
             }
             return $report;
+        } finally {
+            $this->unlock($lock);
+        }
+    }
+
+    /**
+     * While cron has stopped or never ran, opening the editor (Api::catchUp, GET /api/ping) does with
+     * the backups what a cron run does (requirements §3.3; operations.md §3.2): the one whose pictures
+     * are still being copied goes on, the day's is taken, the old ones go. Bounded for a request: the
+     * pictures copied for OPEN_BUDGET_MS at most (the rest for the next time); never two at once (the
+     * lock: another taking or restoring one, nothing is done, looked for again at the next opening);
+     * looked for at most once an hour (OPEN_LOOK_MS, noted in backups/.opened.json); and after a try
+     * the server cut off (the note still says "taking"), none again that day, so that a database too
+     * large for one request is not copied at every opening (cron, or one taken by hand, does it). A
+     * try that failed is tried again an hour on. Daily backups off: nothing.
+     *
+     * @return array<string, mixed> what a cron run would report ("backup", "pruned"), or nothing
+     */
+    public function whenOpened(): array
+    {
+        if (!$this->daily) {
+            return [];
+        }
+        $now = ($this->now)();
+        $today = substr($this->local($now), 0, 10);
+        $note = $this->dir() . '/' . self::OPENED;
+        $last = is_file($note) ? json_decode((string) @file_get_contents($note), true) : null;
+        if (is_array($last) && ((($last['state'] ?? null) === 'taking' && ($last['day'] ?? null) === $today) || $now - (int) ($last['at'] ?? 0) < self::OPEN_LOOK_MS)) {
+            return [];
+        }
+        $noted = static fn (string $state): bool => @file_put_contents($note, json_encode(['at' => $now, 'day' => $today, 'state' => $state]), LOCK_EX) !== false;
+        try {
+            $lock = $this->lock();
+        } catch (\Throwable $e) {
+            // (Its file cannot be opened: tried again an hour on, not at every opening.)
+            $noted('failed');
+            throw $e;
+        }
+        if ($lock === null) {
+            return [];
+        }
+        try {
+            $noted('taking');
+            $deadline = microtime(true) + self::OPEN_BUDGET_MS / 1000;
+            $report = [];
+            $partial = $this->goOn($deadline);
+            if ($partial !== null) {
+                $report['backup'] = $partial;
+            } elseif (!$this->hasToday()) {
+                $report['backup'] = $this->take('auto', $deadline);
+            }
+            $pruned = $this->prune();
+            if ($pruned !== []) {
+                $report['pruned'] = $pruned;
+            }
+            $noted('done');
+            return $report;
+        } catch (\Throwable $e) {
+            $noted('failed');
+            throw $e;
         } finally {
             $this->unlock($lock);
         }

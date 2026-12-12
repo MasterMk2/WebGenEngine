@@ -3127,8 +3127,9 @@ final class Api
     // While cron has stopped or never ran (or there is none), opening the editor publishes a few of
     // the pages whose time has come (requirements §3.3). With none due, nothing is made nor written.
     // Then, as cron would, it writes a few of the published pages again (Rewrites::requestStep, site.md
-    // §3.3): after a new version (out of its trial), and what a post's publishing left. Where cron runs,
-    // neither: cron does both.
+    // §3.3): after a new version (out of its trial), and what a post's publishing left. And it takes the
+    // day's backup (Backups::whenOpened: bounded for a request, never two at once, looked for at most
+    // once an hour; operations.md §3.2). Where cron runs, none of these: cron does them.
     private function catchUp(): void
     {
         if ($this->cron !== null && Cron::stateOf($this->db, $this->nowMs()) === 'ok') {
@@ -3150,6 +3151,14 @@ final class Api
             }
             // A file not written here stays in what is left (and the screens say the rewrite stopped).
             $this->notSaved = array_slice($this->notSaved, 0, $saved);
+        }
+        if ($this->backups !== null) {
+            try {
+                $this->backups->whenOpened();
+            } catch (\Throwable $e) {
+                // Never in the editor's way: said in the server's log; tried again an hour on.
+                error_log('wge: the day\'s backup, on opening the editor: ' . $e->getMessage());
+            }
         }
     }
 

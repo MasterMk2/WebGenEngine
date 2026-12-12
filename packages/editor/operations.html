@@ -42,7 +42,11 @@
     </div>
     <p class="posts-status" id="backups-status" role="status" aria-live="polite"></p>
     <ul class="post-list" id="backup-list" aria-labelledby="backups-title"></ul>
-    <p class="posts-hint" id="backups-hint">毎日 1 回、cron で自動的にバックアップします。保存されるのは直近 7 日分と、その前の 4 週間は週 1 つずつです。手動のバックアップと「復元前」「更新前」は、それぞれ最新の 3 つです。対象はページと下書き・履歴・予約・画像・フォント・色・スタイル・データの種類・プラグインのファイルです。保存先はサーバーの WebGenEngine のデータフォルダ内の backups で、ブラウザからはダウンロードできません。</p>
+    <p class="posts-hint" id="backups-hint"></p>
+    <details class="notify-about" id="operator-files">
+      <summary id="operator-files-title"></summary>
+      <ol class="posts-hint" id="operator-files-steps"></ol>
+    </details>
   </section>
 </main>
 <script type="module" src="operations.mjs"></script>

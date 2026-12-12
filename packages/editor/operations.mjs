@@ -3,12 +3,18 @@
 // cannot be undone. The server decides who may (admins); this page shows its answers.
 
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
-import { backupRefusal, KIND_WORDS, localLabel, restoreQuestion, sizeLabel } from './operations-core.mjs';
+import { backupFolderWords, backupRefusal, backupsHint, KIND_WORDS, localLabel, operatorFilesSteps, restoreQuestion, sizeLabel } from './operations-core.mjs';
 import { cronPanel } from './operations-ui.mjs';
 import { updatesPanel } from './updates-ui.mjs';
 
 const $ = (id) => document.getElementById(id);
 let thisYear = null;
+
+// When the backups are taken, and how to put back by hand what a restore leaves (operations.md §5).
+$('backups-hint').textContent = backupsHint(true);
+const steps = operatorFilesSteps();
+$('operator-files-title').textContent = steps.summary;
+$('operator-files-steps').replaceChildren(...steps.lines.map((line) => Object.assign(document.createElement('li'), { textContent: line })));
 
 function status(id, text, kind = '') {
   $(id).textContent = text;
@@ -44,7 +50,7 @@ async function listBackups() {
   const list = $('backup-list');
   list.replaceChildren(...(res.backups.length > 0 ? res.backups.map(backupRow) : [emptyRow(res.daily)]));
   $('usage').textContent = `${res.backups.length} 個・${sizeLabel(res.usage.bytes)}・${res.usage.files} ファイル（画像はすべてのバックアップで共有）`;
-  if (!res.daily) $('backups-hint').textContent = `サーバー管理者の設定（backups: false）により、毎日の自動バックアップは停止しています。手動のバックアップと復元はできます。${$('backups-hint').textContent.replace(/^毎日 1 回、cron で自動的にバックアップします。/, '')}`;
+  $('backups-hint').textContent = backupsHint(res.daily);
 }
 
 function emptyRow(daily) {
@@ -71,7 +77,7 @@ function backupRow(b) {
   meta.className = 'post-meta';
   if (b.broken) meta.textContent = '途中で停止したバックアップ（復元できません。1 日後に削除されます）';
   else if (!b.complete) meta.textContent = `画像をコピー中（次の cron で完了します）・ページ ${b.pages}`;
-  else meta.textContent = `ページ ${b.pages}（公開 ${b.published}）・画像 ${b.media}・${sizeLabel(b.bytes)}`;
+  else meta.textContent = `ページ ${b.pages}（公開 ${b.published}）・画像 ${b.media}・${sizeLabel(b.bytes)}・${backupFolderWords(b)}`;
   side.append(meta);
   if (b.complete) {
     const restore = document.createElement('button');
