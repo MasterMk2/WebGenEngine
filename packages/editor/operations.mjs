@@ -3,12 +3,19 @@
 // cannot be undone. The server decides who may (admins); this page shows its answers.
 
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
-import { backupRefusal, KIND_WORDS, localLabel, restoreQuestion, sizeLabel } from './operations-core.mjs';
+import { backupFolderWords, backupRefusal, backupsHint, downloadWords, KIND_WORDS, localLabel, operatorFilesSteps, restoreQuestion, sizeLabel } from './operations-core.mjs';
 import { cronPanel } from './operations-ui.mjs';
+import { weighty } from './reauth.mjs';
 import { updatesPanel } from './updates-ui.mjs';
 
 const $ = (id) => document.getElementById(id);
 let thisYear = null;
+
+// When the backups are taken, and how to put back by hand what a restore leaves (operations.md §5).
+$('backups-hint').textContent = backupsHint(true);
+const steps = operatorFilesSteps();
+$('operator-files-title').textContent = steps.summary;
+$('operator-files-steps').replaceChildren(...steps.lines.map((line) => Object.assign(document.createElement('li'), { textContent: line })));
 
 function status(id, text, kind = '') {
   $(id).textContent = text;
@@ -44,7 +51,7 @@ async function listBackups() {
   const list = $('backup-list');
   list.replaceChildren(...(res.backups.length > 0 ? res.backups.map(backupRow) : [emptyRow(res.daily)]));
   $('usage').textContent = `${res.backups.length} 個・${sizeLabel(res.usage.bytes)}・${res.usage.files} ファイル（画像はすべてのバックアップで共有）`;
-  if (!res.daily) $('backups-hint').textContent = `サーバー管理者の設定（backups: false）により、毎日の自動バックアップは停止しています。手動のバックアップと復元はできます。${$('backups-hint').textContent.replace(/^毎日 1 回、cron で自動的にバックアップします。/, '')}`;
+  $('backups-hint').textContent = backupsHint(res.daily);
 }
 
 function emptyRow(daily) {
@@ -71,7 +78,7 @@ function backupRow(b) {
   meta.className = 'post-meta';
   if (b.broken) meta.textContent = '途中で停止したバックアップ（復元できません。1 日後に削除されます）';
   else if (!b.complete) meta.textContent = `画像をコピー中（次の cron で完了します）・ページ ${b.pages}`;
-  else meta.textContent = `ページ ${b.pages}（公開 ${b.published}）・画像 ${b.media}・${sizeLabel(b.bytes)}`;
+  else meta.textContent = `ページ ${b.pages}（公開 ${b.published}）・画像 ${b.media}・${sizeLabel(b.bytes)}・${backupFolderWords(b)}`;
   side.append(meta);
   if (b.complete) {
     const restore = document.createElement('button');
@@ -80,10 +87,31 @@ function backupRow(b) {
     restore.textContent = 'この時点に復元';
     restore.setAttribute('aria-label', `${localLabel(b.local, thisYear)}（${KIND_WORDS[b.kind] ?? b.kind}）の時点に復元`);
     restore.addEventListener('click', () => askRestore(b, restore));
-    side.append(restore);
+    const download = document.createElement('button');
+    download.type = 'button';
+    download.textContent = 'ダウンロード';
+    download.setAttribute('aria-label', `${localLabel(b.local, thisYear)}（${KIND_WORDS[b.kind] ?? b.kind}）のバックアップをダウンロード`);
+    download.addEventListener('click', () => downloadBackup(b, download));
+    side.append(download, restore);
   }
   li.append(head, side);
   return li;
+}
+
+// A backup taken out (operations.md §3.3): its ticket asked for (the password confirmed again where
+// the server asks), then the zip opened with it, which the browser saves as a file.
+async function downloadBackup(backup, button) {
+  button.disabled = true;
+  status('backups-status', 'ダウンロードを準備しています…');
+  const res = await weighty(`/backups/${backup.id}/download`, {});
+  button.disabled = false;
+  if (!res.ok || typeof res.ticket !== 'string') {
+    if (signedOut(res)) offerSignIn();
+    status('backups-status', downloadWords(res.reason) ?? said(res, 'ダウンロードできませんでした。もう一度押してください。'), 'error');
+    return;
+  }
+  location.assign(`../api/backups/download/${encodeURIComponent(res.ticket)}`);
+  status('backups-status', downloadWords('started'), 'ok');
 }
 
 $('take').addEventListener('click', async () => {

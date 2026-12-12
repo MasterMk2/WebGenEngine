@@ -22,6 +22,7 @@ require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
+require __DIR__ . '/Outbox.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
@@ -30,6 +31,7 @@ use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\Htaccess;
+use WebGenEngine\Server\Outbox;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Rewrites;
 use WebGenEngine\Server\Schedules;
@@ -1333,6 +1335,383 @@ if ($rwHas) {
     $newSite = $newDb = $oldApi = $oldDb = null;
     $rwApi = $rwApi2 = $rwApi3 = $rwPApi = $rwDb = null;
 }
+
+// ------------------------------------------------- part 13: the day's backup when the editor opens, cron stopped
+// (operations.md §3.2, requirements §3.3 "管理画面を開いたときにまとめて処理する"). Where cron has stopped or
+// never ran, opening the editor (GET /api/ping) takes the day's backup as a cron run would: once a day,
+// never two at once (the backups' lock), looked for at most once an hour, never again that day after a
+// try that was cut off (a request the server stopped), and never in the editor's way (a failure logged).
+$clock = $noon;
+$opened = static function (string $name, bool $daily = true, ?Outbox $outbox = null) use ($tmp, $format, $renderer, $now): array {
+    $data = "{$tmp}/{$name}-data";
+    mkdir($data, 0775, true);
+    $db = TestDb::open('sqlite:' . $data . '/wge.sqlite');
+    $cron = new Cron($db, $data, $now);
+    $backups = new Backups($db, $data, "{$tmp}/{$name}-site", now: $now, deny: Htaccess::denyAll(), daily: $daily);
+    $api = new Api(...['db' => $db, 'siteDir' => "{$tmp}/{$name}-site", 'format' => $format, 'renderer' => $renderer, 'now' => $now, 'siteUrl' => 'https://site.example/', 'schedules' => new Schedules($db), 'backups' => $backups, 'cron' => $cron] + ($outbox !== null ? ['outbox' => $outbox] : []));
+    return [$db, $api, $backups, $cron, $data];
+};
+$autosOf = static fn (Backups $b): array => array_values(array_filter($b->list(), static fn (array $x): bool => $x['kind'] === 'auto'));
+[$odb, $oapi, $ob, $ocron, $odata] = $opened('opened');
+$call($oapi, 'POST', '/api/pages/top/load', ['initialSource' => $page('開いたとき')]);
+$ocron->run($oapi);
+[$status] = $call($oapi, 'GET', '/api/ping');
+check($status === 200 && $autosOf($ob) === [], 'cron runs: opening the editor takes no backup (cron takes it)');
+$clock += Cron::STALE_MS + 60_000;
+[$status] = $call($oapi, 'GET', '/api/ping');
+$autos = $autosOf($ob);
+check($status === 200 && count($autos) === 1 && $autos[0]['complete'] === true, 'cron stopped: opening the editor takes the day\'s backup: ' . json_encode($autos));
+$clock += 2 * 3_600_000;
+$call($oapi, 'GET', '/api/ping');
+check(count($autosOf($ob)) === 1, 'the same day, no second one');
+// The next day, another holding the lock (taking or restoring one): none taken, the ping as ever; the next ping takes it.
+$clock += 86_400_000;
+$held = $ob->lock();
+[$status] = $call($oapi, 'GET', '/api/ping');
+$ob->unlock($held);
+$busy = count($autosOf($ob));
+$call($oapi, 'GET', '/api/ping');
+check($status === 200 && $busy === 1 && count($autosOf($ob)) === 2, 'while another holds the lock, none taken and the ping answers as ever; once it is let go, the next opening takes it');
+// A try that was cut off (the server stopped the request while it copied): none tried again that day, the next day one.
+$clock += 86_400_000;
+$local = (new DateTimeImmutable('@' . intdiv($clock, 1000)))->setTimezone(new DateTimeZone('Asia/Tokyo'))->format('Y-m-d');
+file_put_contents($odata . '/backups/.opened.json', json_encode(['at' => $clock - 2 * 3_600_000, 'day' => $local, 'state' => 'taking']));
+$call($oapi, 'GET', '/api/ping');
+$cutOff = count($autosOf($ob));
+$clock += 86_400_000;
+$call($oapi, 'GET', '/api/ping');
+check($cutOff === 2 && count($autosOf($ob)) === 3, 'after a try cut off that day, none tried again until the next day');
+// Looked for at most once an hour: a look ten minutes ago (the day before), none tried now; an hour on, taken.
+$clock += 86_400_000;
+file_put_contents($odata . '/backups/.opened.json', json_encode(['at' => $clock - 10 * 60_000, 'day' => '2000-01-01', 'state' => 'done']));
+$call($oapi, 'GET', '/api/ping');
+$withinHour = count($autosOf($ob));
+$clock += 60 * 60_000;
+$call($oapi, 'GET', '/api/ping');
+check($withinHour === 3 && count($autosOf($ob)) === 4, 'looked for at most once an hour');
+// Daily backups off (settings: backups false): none on opening either.
+[$ndb, $napi, $nb] = $opened('opened-off', false);
+$clock += Cron::STALE_MS + 60_000;
+$call($napi, 'GET', '/api/ping');
+check($nb->list() === [], 'daily backups off: none taken on opening');
+// One that cannot be taken (the lock's file cannot be opened): logged, the ping answers as ever.
+[$fdb, $fapi, $fb, , $fdata] = $opened('opened-fails');
+mkdir($fdata . '/backups/.lock', 0775, true);
+[$status, $reply] = $call($fapi, 'GET', '/api/ping');
+check($status === 200 && ($reply['ok'] ?? null) === true, 'a backup that cannot be taken on opening never stops the editor');
+check(defined(Backups::class . '::OPEN_BUDGET_MS') && constant(Backups::class . '::OPEN_BUDGET_MS') <= 5_000,'on opening, the pictures are copied for 5 s at most (the request\'s own time is bounded; the rest for the next time)');
+// The review of #223 (2026-12-12). A try the server cut off (killed while it copied the database: a
+// .partial without progress.json, the note still "taking" and naming it): the next opening takes that
+// copy away before it tries again (prune lets an unfinished one go only a day on, and is never reached
+// when the try is cut off again: one more such copy a day, kept for ever).
+$dayOf = static fn (int $ms): string => (new DateTimeImmutable('@' . intdiv($ms, 1000)))->setTimezone(new DateTimeZone('Asia/Tokyo'))->format('Y-m-d');
+$cutNote = static fn (string $data, array $note) => (is_dir("{$data}/backups") || mkdir("{$data}/backups", 0775, true)) && file_put_contents("{$data}/backups/.opened.json", json_encode($note)) !== false;
+$cutCopy = static function (string $data, int $at): string {
+    $id = gmdate('Ymd-His', intdiv($at, 1000)) . '-auto';
+    mkdir("{$data}/backups/{$id}.partial/data", 0775, true);
+    file_put_contents("{$data}/backups/{$id}.partial/wge.sqlite", str_repeat('x', 4096));
+    return $id;
+};
+[$cdb, $capi, $cb, , $cdata] = $opened('opened-cut');
+$cutId = $cutCopy($cdata, $clock - 86_400_000);
+$cutNote($cdata, ['at' => $clock - 86_400_000, 'day' => $dayOf($clock - 86_400_000), 'state' => 'taking', 'cut' => 0, 'id' => $cutId]);
+$call($capi, 'GET', '/api/ping');
+$autos = $autosOf($cb);
+check(!file_exists("{$cdata}/backups/{$cutId}.partial") && count($autos) === 1 && $autos[0]['complete'] === true, 'the copy of a try cut off (named in the note) goes at the next opening, and the day\'s is taken: ' . json_encode($autos));
+// The same day, cron back: the broken copy is not the day's backup (hasToday counts the finished ones and those going on).
+[$hdb, $hapi, $hb, , $hdata] = $opened('opened-cron-back');
+mkdir("{$hdata}/backups", 0775, true);
+$cutCopy($hdata, $clock - 60_000);
+$hb->cronStep();
+$done = array_values(array_filter($autosOf($hb), static fn (array $b): bool => $b['complete']));
+check(count($done) === 1 && $dayOf($done[0]['at']) === $dayOf($clock), 'cron back the same day as a try cut off: the day\'s backup is taken (the broken copy is not it)');
+// Cut off day after day: two in a row, tried again; three in a row, none tried on opening (the security
+// screen says so) until a backup is made another way (cron back, or one taken by hand).
+[$tdb, $tapi, $tb] = $opened('opened-cut-twice');
+$cutNote("{$tmp}/opened-cut-twice-data", ['at' => $clock - 86_400_000, 'day' => $dayOf($clock - 86_400_000), 'state' => 'taking', 'cut' => 1]);
+$call($tapi, 'GET', '/api/ping');
+check(count($autosOf($tb)) === 1, 'two tries cut off in a row: tried again');
+[$gdb, $gapi, $gb, , $gdata] = $opened('opened-giveup');
+$cutNote($gdata, ['at' => $clock - 86_400_000, 'day' => $dayOf($clock - 86_400_000), 'state' => 'taking', 'cut' => 2]);
+$call($gapi, 'GET', '/api/ping');
+$clock += 86_400_000;
+$call($gapi, 'GET', '/api/ping');
+$stopped = method_exists($gb, 'openedCutOff') ? $gb->openedCutOff() : null;
+check($autosOf($gb) === [] && $stopped === 3, 'three tries cut off in a row: none tried on opening, a day on either (' . json_encode($stopped) . ')');
+$held = $gb->lock();
+$gb->take('manual');
+$gb->unlock($held);
+$clock += 86_400_000;
+$call($gapi, 'GET', '/api/ping');
+check(count($autosOf($gb)) === 1 && (method_exists($gb, 'openedCutOff') ? $gb->openedCutOff() : 'none') === null, 'once one is taken by hand, tried again on opening');
+// The note not writable (a folder there, as a full disk or another owner would): none tried, since
+// without it the hour's guard is lost (the review: 50 tries in 50 minutes).
+[$udb, $uapi, $ub, , $udata] = $opened('opened-unwritable');
+mkdir("{$udata}/backups/.opened.json", 0775, true);
+$call($uapi, 'GET', '/api/ping');
+check($autosOf($ub) === [], 'the note cannot be written: none tried');
+// A note whose time is ahead (the clock set back since): taken as none.
+[$adb, $aapi, $ab, , $adata] = $opened('opened-ahead');
+$cutNote($adata, ['at' => $clock + 2 * 86_400_000, 'day' => $dayOf($clock + 2 * 86_400_000), 'state' => 'done', 'cut' => 0]);
+$call($aapi, 'GET', '/api/ping');
+check(count($autosOf($ab)) === 1, 'a note whose time is ahead is not waited for');
+// The note a link (to the operator's theme.json, say): neither written nor read through; none tried.
+[$ldb, $lapi, $lb, , $ldata] = $opened('opened-link');
+mkdir("{$ldata}/backups", 0775, true);
+file_put_contents("{$ldata}/theme.json", '{"poc":"the operator theme"}');
+if (@symlink('../theme.json', "{$ldata}/backups/.opened.json")) {
+    $call($lapi, 'GET', '/api/ping');
+    check(file_get_contents("{$ldata}/theme.json") === '{"poc":"the operator theme"}' && is_link("{$ldata}/backups/.opened.json"), 'a note that is a link is never written through');
+}
+// With the entry's outbox (what waits for the answer to be out, mail.md §22.3), the backup is taken once
+// the answer is out, so that a long copy never turns the ping into the server's error (502, 504): the
+// editor would take that for no API and keep the pages in the browser. Queued only when there is
+// something to do (else the answer as it always was).
+$afterOut = new Outbox();
+try {
+    [$qdb, $qapi, $qb] = $opened('opened-after', true, $afterOut);
+} catch (\Error $e) {
+    $qapi = null;
+}
+check($qapi !== null, 'Api takes the entry\'s outbox');
+if ($qapi !== null) {
+    [$status] = $call($qapi, 'GET', '/api/ping');
+    $before = count($autosOf($qb));
+    $queued = $afterOut->count();
+    $afterOut->run();
+    $after = count($autosOf($qb));
+    $call($qapi, 'GET', '/api/ping');
+    check($status === 200 && $before === 0 && $queued === 1 && $after === 1 && $afterOut->count() === 0, 'with an outbox, the ping answers first and the backup is taken after; nothing queued when nothing is to do');
+}
+$odb = $oapi = $ob = $ocron = $ndb = $napi = $nb = $fdb = $fapi = $fb = null;
+$cdb = $capi = $cb = $hdb = $hapi = $hb = $tdb = $tapi = $tb = $gdb = $gapi = $gb = $udb = $uapi = $ub = $adb = $aapi = $ab = $ldb = $lapi = $lb = $qdb = $qapi = $qb = null;
+
+// ------------------------------------------------- part 14: a backup taken out from the screen (C19, operations.md §3.3)
+// Admins only, having confirmed who they are again; a ticket of one use, for a minute, for the session
+// that asked; the zip written as it is sent (Zip::stream): the backup's folder as it is, the pictures
+// it names and a README; said in the record of changes, and told by e-mail to every admin.
+require_once __DIR__ . '/Zip.php';
+require_once __DIR__ . '/Mail.php';
+require_once __DIR__ . '/Notices.php';
+$clock = $noon;
+$ddata = "{$tmp}/download-data";
+$dsite = "{$tmp}/download-site";
+mkdir($ddata, 0775, true);
+mkdir($dsite . '/media', 0775, true);
+$ddb = TestDb::open('sqlite:' . $ddata . '/wge.sqlite');
+$daccounts = new Accounts($ddb, $now, hashOptions: ['cost' => 4]);
+foreach (['chief' => 'admin', 'second' => 'admin', 'ed' => 'editor'] as $name => $role) {
+    $daccounts->addUser($name, $role, "{$name}-password-1");
+}
+$ddb->exec('CREATE TABLE IF NOT EXISTS user_mail ( user TEXT PRIMARY KEY REFERENCES users(name) ON DELETE CASCADE, address TEXT, confirmed_at INTEGER, pending TEXT, code_hash TEXT, pending_at INTEGER, tries INTEGER NOT NULL DEFAULT 0, login INTEGER NOT NULL DEFAULT 1, review INTEGER NOT NULL DEFAULT 1, changed_at INTEGER NOT NULL )');
+foreach (['chief', 'second', 'ed'] as $name) {
+    $ddb->prepare('INSERT INTO user_mail (user, address, confirmed_at, changed_at) VALUES (?, ?, 1, 1)')->execute([$name, "{$name}@example.com"]);
+}
+$mailed = [];
+$dmail = new \WebGenEngine\Server\Mail('wge@example.com', 'WGE', static function (string $to, string $subject, string $body = '') use (&$mailed): bool {
+    $mailed[] = [$to, mb_decode_mimeheader($subject), (string) base64_decode(str_replace(["\r", "\n"], '', $body), true)];
+    return true;
+});
+$dbackups = new Backups($ddb, $ddata, $dsite, now: $now, deny: Htaccess::denyAll());
+$dapi = new Api($ddb, $dsite, $format, $renderer, $now, hosts: ['127.0.0.1:8770'], schedules: new Schedules($ddb), backups: $dbackups, cron: new Cron($ddb, $ddata, $now));
+$dgate = new Standalone($daccounts, $dapi, $ddb, $packages, $dsite, ['http://127.0.0.1:8770'], $ddata . '/audit.jsonl', $now, notices: new \WebGenEngine\Server\Notices($ddb, $dmail, '合成の祭', 'http://127.0.0.1:8770/editor/', 'Asia/Tokyo', $now));
+$dcookies = [];
+foreach (['chief', 'second', 'ed'] as $name) {
+    [, $h] = $dgate->handle('POST', '/api/login', json_encode(['name' => $name, 'password' => "{$name}-password-1"]), $json + ['host' => '127.0.0.1:8770']);
+    preg_match('/^wge-session=([^;]*)/', is_array($h['Set-Cookie']) ? $h['Set-Cookie'][0] : $h['Set-Cookie'], $m);
+    $dcookies[$name] = $m[1];
+}
+$dask = static function (string $name, string $method, string $target, ?array $body = null) use ($dgate, $json, &$dcookies): array {
+    return $dgate->handle($method, $target, $body === null ? '' : json_encode($body), $json + ['host' => '127.0.0.1:8770', 'cookie' => 'wge-session=' . $dcookies[$name]]);
+};
+file_put_contents($ddata . '/theme.json', '{"color": {}}');
+file_put_contents($dsite . '/media/0123456789abcdef.png', $png);
+$dapi->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => $page('取り出すページ')], JSON_UNESCAPED_UNICODE), $json + ['host' => '127.0.0.1:8770']);
+// The secrets a backup holds and a zip taken out never does (the review of #229, medium): a second
+// step's secret, a recovery code's hash, the password's hash, the addresses. (Put after signing in:
+// the second step set, signing in would ask for it: one who does not sign in here.)
+$daccounts->addUser('quiet', 'writer', 'quiet-password-1');
+$ddb->exec("INSERT INTO second_factors (user, secret, confirmed_at) VALUES ('quiet', 'JBSWY3DPEHPK3PXPWGESECRET', 1)");
+$ddb->exec("INSERT INTO recovery_codes (user, code_hash) VALUES ('quiet', 'recovery-hash-0123456789abcdef')");
+$chiefHash = (string) $ddb->query("SELECT password_hash FROM users WHERE name = 'chief'")->fetchColumn();
+$secrets = [$chiefHash, 'JBSWY3DPEHPK3PXPWGESECRET', 'recovery-hash-0123456789abcdef', 'chief@example.com'];
+$did = $takeNow($dbackups)['id'];
+$mailed = [];
+[$status] = $dask('ed', 'POST', "/api/backups/{$did}/download", []);
+check($status === 403, 'an editor may not take a backup out');
+[$status, , $out] = $dask('chief', 'POST', "/api/backups/{$did}/download", []);
+check($status === 403 && (json_decode($out, true)['reason'] ?? null) === 'reauth', 'an admin is asked to confirm who they are again first');
+$dask('chief', 'POST', '/api/account/reauth', ['password' => 'chief-password-1']);
+[$status, , $out] = $dask('chief', 'POST', "/api/backups/{$did}/download", []);
+$ticket = (string) (json_decode($out, true)['ticket'] ?? '');
+check($status === 200 && preg_match('/^[0-9a-f]{64}$/D', $ticket) === 1, 'then a ticket for it: ' . $out);
+[$status] = $dask('second', 'GET', "/api/backups/download/{$ticket}");
+check($status === 404, 'the ticket is the session\'s that asked for it: another admin\'s session gets nothing');
+[$status, $headers, $out] = $dask('chief', 'GET', "/api/backups/download/{$ticket}");
+$zipBytes = '';
+if ($out instanceof \Closure) {
+    ob_start();
+    $out();
+    $zipBytes = (string) ob_get_clean();
+}
+$names = [];
+try {
+    foreach (\WebGenEngine\Server\Zip::read($zipBytes) as $e) {
+        $names[$e['name']] = \WebGenEngine\Server\Zip::extract($zipBytes, $e);
+    }
+} catch (\Throwable $e) {
+    $names = ['refused' => $e->getMessage()];
+}
+$db1 = TestDb::onMysql() ? "{$did}/tables/pages.jsonl" : "{$did}/wge.sqlite";
+check($status === 200 && ($headers['Content-Type'] ?? '') === 'application/zip' && ($headers['Content-Disposition'] ?? '') === "attachment; filename=\"wge-backup-{$did}.zip\"" && ($headers['Cache-Control'] ?? '') === 'no-store, private' && (int) ($headers['Content-Length'] ?? -1) === strlen($zipBytes), 'the zip sent as a file, never kept by a cache, its length said: ' . json_encode($headers));
+check(isset($names["{$did}/manifest.json"], $names[$db1], $names["{$did}/data/theme.json"], $names['media/0123456789abcdef.png'], $names['README.txt']) && $names['media/0123456789abcdef.png'] === $png && !isset($names['settings.php']), 'it holds the backup\'s folder, the pictures it names, and a README: ' . json_encode(array_keys($names)));
+// The secrets left out (the review of #229, medium): the people and how they sign in are kept as they are
+// by every way of putting a backup back (KEPT), so a zip taken out never needs them. Not a byte of them
+// in any file of the zip (SQLite's freed pages included), while the backup on the server still has them.
+$withheldTables = defined(Backups::class . '::WITHHELD') ? constant(Backups::class . '::WITHHELD') : [];
+$onServer = TestDb::onMysql() ? implode('', array_map('file_get_contents', glob("{$ddata}/backups/{$did}/tables/*.jsonl") ?: [])) : (string) file_get_contents("{$ddata}/backups/{$did}/wge.sqlite");
+$inZip = implode("\n", $names);
+check(str_contains($onServer, 'JBSWY3DPEHPK3PXPWGESECRET') && array_filter($secrets, static fn (string $s): bool => str_contains($inZip, $s)) === [], 'no password hash, second step\'s secret, recovery code or address in the zip: ' . json_encode(array_values(array_filter($secrets, static fn (string $s): bool => str_contains($inZip, $s)))));
+check($withheldTables !== [] && array_diff($withheldTables, Backups::KEPT) === [] && array_diff(['users', 'second_factors', 'recovery_codes', 'passkeys', 'user_mail', 'form_notify'], $withheldTables) === [], 'what is left out is kept as it is by a restore (KEPT): ' . json_encode($withheldTables));
+$zipManifest = json_decode($names["{$did}/manifest.json"] ?? '', true);
+$serverManifest = json_decode((string) file_get_contents("{$ddata}/backups/{$did}/manifest.json"), true);
+check(is_array($zipManifest) && ($zipManifest['withheld'] ?? null) === $withheldTables && ($zipManifest['pages'] ?? null) === $serverManifest['pages'] && preg_grep('#/(?:wge\.sqlite-(?:wal|shm|journal))$#', array_keys($names)) === [], 'its manifest says what was left out, the rest as it was; no journal of SQLite\'s');
+check(TestDb::onMysql()
+    ? array_intersect(array_map(static fn (string $t): string => "{$did}/tables/{$t}.jsonl", $withheldTables), array_keys($names)) === [] && array_intersect($withheldTables, array_keys($zipManifest['tables'] ?? [])) === [] && array_intersect($withheldTables, array_keys($zipManifest['sha256'] ?? [])) === []
+    : array_filter(array_intersect_key($zipManifest['tables'] ?? [], array_flip($withheldTables)), static fn (int $n): bool => $n !== 0) === [] && ($zipManifest['tables']['pages'] ?? null) === $serverManifest['tables']['pages'], 'the manifest\'s counts agree with what the zip holds');
+// The README's promise: put back as it says, it works, and the people stay as they are now. Into another
+// site's backups/ (its own people), put back: the pages come, the people and their second step stay.
+$rdata = "{$tmp}/download-back-data";
+mkdir("{$rdata}/backups/media", 0775, true);
+foreach ($names as $entry => $bytes) {
+    if (str_starts_with($entry, "{$did}/") || str_starts_with($entry, 'media/')) {
+        $to = "{$rdata}/backups/{$entry}";
+        is_dir(dirname($to)) || mkdir(dirname($to), 0775, true);
+        file_put_contents($to, $bytes);
+    }
+}
+$rdb = TestDb::open('sqlite:' . $rdata . '/wge.sqlite');
+$raccounts = new Accounts($rdb, $now, hashOptions: ['cost' => 4]);
+$raccounts->addUser('keeper', 'admin', 'keeper-password-1');
+$rdb->exec("INSERT INTO second_factors (user, secret, confirmed_at) VALUES ('keeper', 'KEEPERSECRET', 1)");
+$rbackups = new Backups($rdb, $rdata, "{$tmp}/download-back-site", now: $now, deny: Htaccess::denyAll());
+// As the screen's "この時点に復元" and --restore-backup put it back (a backup of now first, the
+// pictures, the site's pages settled), not the database's step alone.
+[$putBack, $putReply] = (new Api($rdb, "{$tmp}/download-back-site", $format, $renderer, $now, backups: $rbackups))->restoreFromBackup($did);
+$pagesThere = (int) $ddb->query('SELECT COUNT(*) FROM pages')->fetchColumn();
+check($putBack === 200 && (int) $rdb->query('SELECT COUNT(*) FROM pages')->fetchColumn() === $pagesThere && $pagesThere > 0 && is_file("{$tmp}/download-back-site/media/0123456789abcdef.png") && $rdb->query('SELECT name FROM users')->fetchAll(PDO::FETCH_COLUMN) === ['keeper'] && $rdb->query('SELECT secret FROM second_factors')->fetchAll(PDO::FETCH_COLUMN) === ['KEEPERSECRET'], 'the zip put back as its README says: the pages and pictures come back, the people and their second step stay as they are: ' . json_encode($putReply));
+$readme = (string) ($names['README.txt'] ?? '');
+check(str_contains($readme, '入れていないもの') && str_contains($readme, 'wge.sqlite') && str_contains($readme, '使えません') && !str_contains($readme, '2 段階認証の秘密、予備コードのハッシュ、メールアドレスも入っています'), 'the README says what is left out, and that it is not for putting wge.sqlite back by hand');
+$rdb = $raccounts = $rbackups = null;
+// The rows' form (MySQL's backups, mysql.md §4.2), here too: the tables left out are not in the zip nor
+// in its manifest, and the rest read back whole (checkTables) and are put back.
+$jdata = "{$tmp}/download-jsonl-data";
+mkdir($jdata, 0775, true);
+$jbackups = new Backups($ddb, $jdata, $dsite, now: $now, deny: Htaccess::denyAll(), format: 'jsonl');
+$jid = $takeNow($jbackups)['id'];
+$jentries = $jbackups->downloadEntries($jid) ?? [];
+$jzip = \WebGenEngine\Server\Zip::stream($jentries, intdiv($clock, 1000));
+ob_start();
+($jzip['send'])(static function (string $piece): void {
+    echo $piece;
+});
+$jbytes = (string) ob_get_clean();
+if (method_exists($jbackups, 'downloadDone')) {
+    $jbackups->downloadDone();
+}
+$jnames = [];
+foreach (\WebGenEngine\Server\Zip::read($jbytes) as $e) {
+    $jnames[$e['name']] = \WebGenEngine\Server\Zip::extract($jbytes, $e);
+}
+$jmanifest = json_decode($jnames["{$jid}/manifest.json"] ?? '', true);
+check(!isset($jnames["{$jid}/tables/users.jsonl"]) && isset($jnames["{$jid}/tables/pages.jsonl"]) && !isset($jmanifest['tables']['users']) && !isset($jmanifest['sha256']['users']) && array_filter($secrets, static fn (string $s): bool => str_contains(implode("\n", $jnames), $s)) === [], 'the rows\' form: the tables left out are not in the zip nor in its manifest');
+$jback = "{$tmp}/download-jsonl-back";
+mkdir("{$jback}/backups/media", 0775, true);
+foreach ($jnames as $entry => $bytes) {
+    if (str_starts_with($entry, "{$jid}/") || str_starts_with($entry, 'media/')) {
+        is_dir(dirname("{$jback}/backups/{$entry}")) || mkdir(dirname("{$jback}/backups/{$entry}"), 0775, true);
+        file_put_contents("{$jback}/backups/{$entry}", $bytes);
+    }
+}
+$jbdb = TestDb::open('sqlite:' . $jback . '/wge.sqlite');
+(new Accounts($jbdb, $now, hashOptions: ['cost' => 4]))->addUser('keeper', 'admin', 'keeper-password-1');
+$jbBackups = new Backups($jbdb, $jback, "{$tmp}/download-jsonl-back-site", now: $now, deny: Htaccess::denyAll(), format: 'jsonl');
+[$jputBack, $jputReply] = (new Api($jbdb, "{$tmp}/download-jsonl-back-site", $format, $renderer, $now, backups: $jbBackups))->restoreFromBackup($jid);
+check($jputBack === 200 && (int) $jbdb->query('SELECT COUNT(*) FROM pages')->fetchColumn() === $pagesThere && is_file("{$tmp}/download-jsonl-back-site/media/0123456789abcdef.png") && $jbdb->query('SELECT name FROM users')->fetchAll(PDO::FETCH_COLUMN) === ['keeper'], 'the rows\' form put back as the README says: ' . json_encode($jputReply));
+$jbdb = $jbBackups = $jbackups = null;
+[$status] = $dask('chief', 'GET', "/api/backups/download/{$ticket}");
+check($status === 404, 'the ticket is used once');
+check(str_contains((string) file_get_contents($ddata . '/audit.jsonl'), '"actor":"chief","path":"/api/backups/' . $did . '/downloaded","status":200'), 'said in the record of changes: who took which out (the zip sent, beside the ticket\'s POST)');
+$told = array_column($mailed, 0);
+sort($told);
+check($told === ['chief@example.com', 'second@example.com'] && str_contains((string) ($mailed[0][1] ?? ''), 'バックアップ'), 'every admin told by e-mail, not the editor: ' . json_encode(array_column($mailed, 1), JSON_UNESCAPED_UNICODE));
+// What the notice says matches what the zip holds now (the review of #229, low 1): the secrets are not
+// in it, and what to do is more than changing one's password.
+$noticeBody = (string) ($mailed[0][2] ?? '');
+check(str_contains($noticeBody, 'ユーザーとフォームの通知先のメールアドレスは入れていません') && str_contains($noticeBody, 'ほかの管理者に確認してください') && !str_contains($noticeBody, '2 段階認証の秘密、メールアドレスが入っています'), 'the notice says which secrets and addresses are not in it (the pages may hold others), and to ask the other admins');
+// A minute at most; none while another takes or puts one back; none for a backup not finished.
+[, , $out] = $dask('chief', 'POST', "/api/backups/{$did}/download", []);
+$late = (string) (json_decode($out, true)['ticket'] ?? '');
+$clock += 61_000;
+[$status] = $dask('chief', 'GET', "/api/backups/download/{$late}");
+check($late !== '' && $status === 404, 'a ticket a minute old is no more');
+$dask('chief', 'POST', '/api/account/reauth', ['password' => 'chief-password-1']);
+[, , $out] = $dask('chief', 'POST', "/api/backups/{$did}/download", []);
+$busyTicket = (string) (json_decode($out, true)['ticket'] ?? '');
+$held = $dbackups->lock();
+[$status] = $dask('chief', 'GET', "/api/backups/download/{$busyTicket}");
+$dbackups->unlock($held);
+[$status2, , $out2] = $dask('chief', 'GET', "/api/backups/download/{$busyTicket}");
+if ($out2 instanceof \Closure) {
+    ob_start();
+    $out2();
+    ob_end_clean();
+}
+check($status === 409 && $status2 === 200, 'while another holds the backups\' lock: busy, the ticket kept; then sent');
+$free = $dbackups->lock();
+check($free !== null, 'the lock let go once the zip is sent');
+if ($free !== null) {
+    $dbackups->unlock($free);
+}
+[$status] = $dask('chief', 'POST', '/api/backups/20200101-000000-manual/download', []);
+check($status === 409, 'a backup not there (or not finished) is not taken out');
+// No copy left behind: the one made to leave the secrets out goes once sent, and one a request cut off
+// left (a SIGKILL while it was sent) goes at the next (the lock held: none is another's).
+$leftCopies = glob("{$ddata}/backups/.download-*") ?: [];
+file_put_contents("{$ddata}/backups/.download-0123456789abcdef.sqlite", 'left by a request cut off');
+// (and its journal beside it, cut off in the middle of emptying the tables or of VACUUM: as large as the database)
+file_put_contents("{$ddata}/backups/.download-0123456789abcdef.sqlite-journal", 'its journal');
+// Two names that differ only in case (a zip, and the computers it is opened on, take them as one):
+// the second left out and counted in the README, never a 500 every time (the review of #229).
+@mkdir("{$ddata}/backups/{$did}/data/plugins/p", 0775, true);
+file_put_contents("{$ddata}/backups/{$did}/data/plugins/p/Note.txt", 'one');
+file_put_contents("{$ddata}/backups/{$did}/data/plugins/p/note.txt", 'two');
+$dask('chief', 'POST', '/api/account/reauth', ['password' => 'chief-password-1']);
+[, , $out] = $dask('chief', 'POST', "/api/backups/{$did}/download", []);
+[$status, , $out] = $dask('chief', 'GET', '/api/backups/download/' . (string) (json_decode($out, true)['ticket'] ?? ''));
+$caseBytes = '';
+if ($out instanceof \Closure) {
+    ob_start();
+    $out();
+    $caseBytes = (string) ob_get_clean();
+}
+$caseNames = [];
+try {
+    foreach (\WebGenEngine\Server\Zip::read($caseBytes) as $e) {
+        $caseNames[$e['name']] = \WebGenEngine\Server\Zip::extract($caseBytes, $e);
+    }
+} catch (\Throwable $e) {
+}
+check($status === 200 && count(preg_grep('#/plugins/p/note\.txt$#i', array_keys($caseNames))) === 1 && str_contains((string) ($caseNames['README.txt'] ?? ''), '1 個'), 'two names that differ only in case: one left out, said in the README (' . $status . ')');
+check($leftCopies === [] && (glob("{$ddata}/backups/.download-*") ?: []) === [], 'no copy left once sent, and one left by a request cut off goes at the next: ' . json_encode(glob("{$ddata}/backups/.download-*")));
+// The ticket's file is the backups folder's own: never written through a link (the review of #229).
+if (@symlink('../theme.json', "{$ddata}/backups/.download.json")) {
+    $themeBefore = (string) file_get_contents("{$ddata}/theme.json");
+    $dask('chief', 'POST', "/api/backups/{$did}/download", []);
+    check(file_get_contents("{$ddata}/theme.json") === $themeBefore, 'the ticket is never written through a link');
+    @unlink("{$ddata}/backups/.download.json");
+}
+$ddb = $daccounts = $dbackups = $dapi = $dgate = null;
 
 $db = null;
 $api = null;
