@@ -873,6 +873,15 @@ if ($waiting) {
         $replyHeaders = Outbox::closing((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'), $status, $out) + $replyHeaders;
     }
 }
+// The CSV of the messages (forms.md §7.2): what waits (every admin's notice) is sent before it, so
+// that they are told even when its sending is cut off (the browser stopped, a server's time limit).
+if ($waiting && $out instanceof \Closure) {
+    if (function_exists('set_time_limit')) {
+        @set_time_limit(Outbox::seconds($smtp));
+    }
+    $outbox->run();
+    $waiting = false;
+}
 http_response_code($status);
 foreach ($replyHeaders as $name => $value) {
     // Several of one name (the session's cookie and the browser's mark, mail.md §13) are each sent.
@@ -882,9 +891,9 @@ foreach ($replyHeaders as $name => $value) {
 }
 if ($out instanceof \Closure) {
     // An answer too large to hold (the CSV of the messages, forms.md §7.2): sent as it is written,
-    // past any of PHP's output buffers, so that its memory stays small.
-    while (ob_get_level() > 0) {
-        ob_end_flush();
+    // past any of PHP's output buffers, so that its memory stays small (one that cannot be ended,
+    // as Outbox::endAnswer: no loop for ever).
+    while (ob_get_level() > 0 && @ob_end_flush()) {
     }
     $out();
 } else {

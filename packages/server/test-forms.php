@@ -2314,7 +2314,33 @@ $grew = memory_get_peak_usage() - $before;
 $whole = (string) stream_get_contents($big['file'], -1, 0);
 check($sentBytes === $big['length'] && $grew < 8 * 1048576 && hash_final($hash) === hash('sha256', $whole) && str_ends_with($whole, '"a","未読","' . str_repeat("\u{1F600}", 10_000) . "\"\r\n") && substr_count($whole, "\r\n") === 302,
     'the CSV sent a piece at a time, every byte of it, in a few MB: ' . json_encode([$sentBytes, $big['length'], round($grew / 1048576, 1)]));
+Forms::csvDone($big['file'], $big['path']);
 $big = $whole = $insert = $mBig = $mApi = $mDbig = $hash = null;
+
+// Its temporary file (the review of #240's second look, low 1): in WGE's data folder, 0600, its name gone
+// at once where the system lets it (so a process killed while it sends leaves nothing); one a request cut
+// off left is taken away at the next CSV, nothing else of the folder, a link neither followed nor written.
+$lDir = $tmp . '/csv-data';
+mkdir($lDir, 0700, true);
+$lDb = TestDb::open('sqlite::memory:');
+$lForms = new Forms($lDb, $format, $plain, $tmp . '/csv-data-site', 'https://example.com/', $editor, [$editor], null, $now, dataDir: $lDir);
+file_put_contents($lDir . '/.csv-0123456789abcdef.tmp', "\xEF\xBB\xBF\"番号\" left by a request cut off");
+file_put_contents($lDir . '/.csv-keep.tmp', 'not of the name');
+file_put_contents($lDir . '/wge.json', '{}');
+$target = $tmp . '/csv-link-target.txt';
+file_put_contents($target, 'never written');
+$linked = DIRECTORY_SEPARATOR === '/' && @symlink($target, $lDir . '/.csv-fedcba9876543210.tmp');
+[$status, $lOut] = $lForms->manage('POST', '/api/inquiries/export', []);
+$meta = is_resource($lOut['file'] ?? null) ? stream_get_meta_data($lOut['file']) : [];
+$mode = is_resource($lOut['file'] ?? null) ? fstat($lOut['file'])['mode'] & 0777 : -1;
+$during = array_values(array_filter(scandir($lDir) ?: [], static fn (string $f): bool => str_starts_with($f, '.csv-')));
+Forms::csvDone($lOut['file'], $lOut['path']);
+$after = array_values(array_filter(scandir($lDir) ?: [], static fn (string $f): bool => str_starts_with($f, '.csv-')));
+check($status === 200 && dirname((string) ($meta['uri'] ?? '')) === $lDir && (DIRECTORY_SEPARATOR !== '/' || ($mode === 0600 && $lOut['path'] === null))
+    && $during === array_values(array_filter(['.csv-fedcba9876543210.tmp', '.csv-keep.tmp'], static fn (string $f): bool => $f !== '.csv-fedcba9876543210.tmp' || $linked))
+    && $after === $during && is_file($lDir . '/wge.json') && file_get_contents($target) === 'never written',
+    'the CSV\'s temporary file: in the data folder, 0600, its name gone while it is held; the one left before taken away, nothing else, the link left as it is: ' . json_encode([$meta['uri'] ?? null, decoct($mode), $lOut['path'] ?? null, $during, $after]));
+$lForms = $lDb = $lOut = null;
 
 // ------------------------------------------------- part 14: radio buttons, a group of check boxes, a date, a number (forms.md §2.2)
 

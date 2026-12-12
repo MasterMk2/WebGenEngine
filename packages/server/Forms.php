@@ -128,6 +128,8 @@ final class Forms
         private readonly ?\Closure $nameIn = null,
         /** The site's time zone: the times the CSV of the messages says (forms.md §7.2) */
         private readonly string $timeZone = 'Asia/Tokyo',
+        /** WGE's data folder: the CSV's temporary file is made there (forms.md §7.2); null: the system's temporary folder */
+        private readonly ?string $dataDir = null,
     ) {
         $site = Standalone::originOf($siteUrl);
         if ($site === null || preg_match('#^https?://[^\s"<>]+$#D', $siteUrl) !== 1) {
@@ -876,20 +878,17 @@ final class Forms
      * each field's name, in the order the names first came, headed by the label the newest message
      * had for it (and its name besides, where two columns would have the same label). Read twice, a
      * row at a time, rather than all at once (on MySQL too: pdo_mysql holds a result whole by default),
-     * and written a row at a time to a temporary file (PHP's php://temp: in memory up to 2 MB, then on
-     * the disk), never held as one string: 2,000 messages of 10,000 four-byte characters make some 80 MB
-     * (the review of #240, middle 1). The file is answered at its start, its length beside it.
+     * and written a row at a time to a temporary file (csvFile), never held as one string: 2,000 messages
+     * of 10,000 four-byte characters make some 80 MB (the review of #240, middle 1). The file is answered
+     * with its length (and its path where its name is still there: csvDone takes it away once sent).
      *
-     * @return array{file: resource, length: int, filename: string, count: int}
+     * @return array{file: resource, path: ?string, length: int, filename: string, count: int}
      */
     private function exported(): array
     {
         $zone = new \DateTimeZone($this->timeZone);
         $time = static fn (int $ms, string $format): string => (new \DateTimeImmutable('@' . intdiv($ms, 1000)))->setTimezone($zone)->format($format);
-        $file = fopen('php://temp', 'w+b');
-        if ($file === false) {
-            throw new \RuntimeException('no temporary file for the CSV');
-        }
+        [$file, $path] = $this->csvFile();
         $length = 0;
         $write = static function (string $line) use ($file, &$length): void {
             if (fwrite($file, $line) !== strlen($line)) {
@@ -946,7 +945,7 @@ final class Forms
                 $q->closeCursor();
             }
         } catch (\Throwable $e) {
-            fclose($file);
+            self::csvDone($file, $path);
             throw $e;
         } finally {
             if ($buffered !== null) {
@@ -954,7 +953,42 @@ final class Forms
             }
         }
         rewind($file);
-        return ['file' => $file, 'length' => $length, 'filename' => 'inquiries-' . $time(($this->now)(), 'Ymd-Hi') . '.csv', 'count' => $count];
+        return ['file' => $file, 'path' => $path, 'length' => $length, 'filename' => 'inquiries-' . $time(($this->now)(), 'Ymd-Hi') . '.csv', 'count' => $count];
+    }
+
+    /** The name of the CSV's temporary files (csvFile): one made by a request cut off is taken away at the next. */
+    private const CSV_TEMP = '/^\.csv-[0-9a-f]{16}\.tmp$/D';
+
+    /**
+     * The CSV's temporary file (the review of #240's second look, low 1): made new in WGE's data folder
+     * (never through a link: "x" fails where anything of the name is there), its mode 0600 before a byte
+     * is written, and its name taken away at once where the system lets an open file go (POSIX): so that
+     * a process killed while it sends (a shared server's limits, PHP-FPM's request_terminate_timeout)
+     * leaves nothing of the messages behind. Where the name stays (Windows), it is the path given back,
+     * taken away when sent (csvDone). Those of the name left by a request cut off are taken away first:
+     * one another request is sending now is still sent whole where its name can go (its file is open).
+     *
+     * @return array{0: resource, 1: ?string} the file, and its path where its name is still there
+     */
+    private function csvFile(): array
+    {
+        $dir = $this->dataDir ?? sys_get_temp_dir();
+        foreach (is_dir($dir) ? (scandir($dir) ?: []) : [] as $name) {
+            if (preg_match(self::CSV_TEMP, $name) === 1 && is_file($dir . '/' . $name) && !is_link($dir . '/' . $name)) {
+                @unlink($dir . '/' . $name);
+            }
+        }
+        $path = $dir . '/.csv-' . bin2hex(random_bytes(8)) . '.tmp';
+        $file = @fopen($path, 'x+b');
+        if ($file === false) {
+            throw new \RuntimeException('no temporary file for the CSV in ' . $dir);
+        }
+        if (!@chmod($path, 0600) && DIRECTORY_SEPARATOR === '/') {
+            fclose($file);
+            @unlink($path);
+            throw new \RuntimeException('the CSV\'s temporary file could not be made private');
+        }
+        return [$file, @unlink($path) ? null : $path];
     }
 
     /**
@@ -972,6 +1006,21 @@ final class Forms
                 break;
             }
             echo $piece;
+        }
+    }
+
+    /**
+     * The CSV's temporary file closed and, where its name was still there (csvFile), taken away.
+     *
+     * @param resource $file
+     */
+    public static function csvDone($file, ?string $path): void
+    {
+        if (is_resource($file)) {
+            fclose($file);
+        }
+        if ($path !== null && preg_match(self::CSV_TEMP, basename($path)) === 1) {
+            @unlink($path);
         }
     }
 

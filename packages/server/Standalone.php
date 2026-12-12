@@ -663,10 +663,13 @@ final class Standalone
             // The CSV of them all is sent as the file it is (forms.md §7.2), from its temporary file as
             // it is read: never held as one string (it may weigh some 80 MB).
             if ($status === 200 && isset($reply['file'])) {
-                $file = $reply['file'];
-                $send = static function () use ($file): void {
-                    Forms::sendCsv($file);
-                    fclose($file);
+                [$file, $path] = [$reply['file'], $reply['path']];
+                $send = static function () use ($file, $path): void {
+                    try {
+                        Forms::sendCsv($file);
+                    } finally {
+                        Forms::csvDone($file, $path);
+                    }
                 };
                 return [200, ['Content-Type' => 'text/csv; charset=utf-8', 'Content-Disposition' => 'attachment; filename="' . $reply['filename'] . '"', 'Content-Length' => (string) $reply['length'], 'X-WGE-Count' => (string) $reply['count']] + self::HEADERS, $send];
             }
