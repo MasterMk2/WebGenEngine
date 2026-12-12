@@ -45,7 +45,7 @@
 | `rules` | サイトのフォームのルールの並び。1〜10 個、`rules.json` の `rules[]` と同じ形・同じ検査（2026-12-11。nocode-plugins.md §5.9） |
 | `styles` | サイトの `style.css` の末尾に足すスタイルシートの並び。1〜3 個、`{"file": "<名前>.css"}`（2026-12-12。§12） |
 | `displays`（設計。まだ作っていない） | データの一覧の表示テンプレート（件の出し方）の並び。定義はソース形式の `.wge`、差し込み口と欄の対応つき。権限 `displays`（2026-12-12、v1 の残りの A14。display-templates.md。コードの「template」はレイアウトの意味で使っているので、名前は display にした） |
-| `adminUi`（設計。まだ作っていない） | 管理画面に加えるプラグインの画面（隔離した iframe で動くスクリプトと、決まった API）。運営者が置くものだけ。権限 `admin-ui`・`admin-ui-drafts`（2026-12-12、v1 の残りの A15。plugin-admin-ui.md） |
+| `adminUi`（設計。まだ作っていない） | 管理画面に加えるプラグインの画面（隔離した iframe で動くスクリプトと、決まった API）。運営者が置くものだけ。権限 `admin-ui`・`admin-ui-drafts`・`admin-ui-publish`・`admin-ui-edit`（2026-12-12、v1 の残りの A15。plugin-admin-ui.md）。最上位の `styles`（§12。公開サイトの CSS）とは別に、`adminUi.styles` は画面の枠の中だけに読む |
 
 - 知らない項目は断る（書き間違いを黙って読み飛ばさない。`types.json` と同じ）
 - ファイルは UTF-8 で 64 KB まで。リンク（シンボリックリンク）のフォルダとファイルは読まない
