@@ -1172,7 +1172,15 @@ final class Standalone
             return $this->failed('not-external', 409);
         }
         $origin = $this->origins[(int) array_search(strtolower($headers['host'] ?? ''), $this->hosts, true)];
-        $begun = $this->externalLogin->begin($reauth ? 'reauth' : 'login', $origin, $this->base, ExternalLogin::page($input['next'] ?? null), $this->accounts->source(), $reauth ? hash('sha256', (string) $token) : null, $this->deviceOf($headers));
+        // Begun by a link (external-login.md §8.1): the page says so, and it is counted apart.
+        $link = $input['link'] ?? false;
+        if (!is_bool($link) || ($link && $reauth)) {
+            return $this->failed('bad-request', 400);
+        }
+        $begun = $this->externalLogin->begin($reauth ? 'reauth' : 'login', $origin, $this->base, ExternalLogin::page($input['next'] ?? null), $this->accounts->source(), $reauth ? hash('sha256', (string) $token) : null, $this->deviceOf($headers), $link);
+        if (($begun['reason'] ?? '') === 'link-limit') {
+            return self::json(429, ['ok' => false, 'reason' => 'link-limit']);
+        }
         if (!$begun['ok']) {
             // Its own words for too many begun: not the password's limit (15 minutes) but the provider's (10).
             return $begun['reason'] === 'throttled'

@@ -328,9 +328,10 @@ final class SiteAdmin
         $stylesFrom = $plugins;
         // The uploaded files to choose again (media.md): the icon and share picture as merged, and
         // site.json as it is (a value the operator's settings hide is kept there), name files too.
-        // The pictures the parts of the plugins that are on use are in use too (nocode-plugins.md §4.2).
+        // The pictures the parts and displays of the plugins that are on use are in use too
+        // (nocode-plugins.md §4.2, display-templates.md §4).
         $media = new Media($db, $siteDir, static fn (): array => ['icon' => $settings('icon'), 'image' => $settings('image'), 'site' => (string) @file_get_contents($data . '/' . self::FILE)],
-            others: $plugins === null ? null : static fn (): array => Plugins::mediaOwners($plugins->resolve()['parts']));
+            others: $plugins === null ? null : static fn (): array => Plugins::mediaInUse($plugins->resolve()));
         // The pages a post's change asks for that a request does not write in its time, left to cron
         // (Rewrites, site.md §3.2): the data folder keeps what is left. Where cron does not run, the
         // editors' requests write it, and the pages after a new version (§3.3). The day's backup they

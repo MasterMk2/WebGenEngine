@@ -9,8 +9,9 @@
 (() => {
   'use strict';
 
-  // The things a group holds: cards, the rows of a table, logos.
-  const ITEMS = 'li.wge-card, tr.wge-data-row, li.wge-logo';
+  // The things a group holds: cards, the rows of a table, logos, those a plugin's display writes
+  // (display-templates.md §3, 2.2.0).
+  const ITEMS = 'li.wge-card, tr.wge-data-row, li.wge-logo, li.wge-collection-item';
 
   // Its words in the page's language (i18n.md §7): English for a page in English, else Japanese
   // (read as nav-menu reads it).

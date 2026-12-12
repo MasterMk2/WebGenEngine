@@ -310,7 +310,7 @@ function renderPartProblems(listed) {
   const slotLabel = (part, slot) => parts.get(part)?.slots.find((s) => s.name === slot)?.label ?? slot;
   const head = document.createElement('p');
   head.className = 'part-problems-head';
-  head.textContent = '共通パーツの都合で、意図どおりに公開できていないページがあります。ページを開いて、共通パーツか、そのページに入れた内容を直してください。';
+  head.textContent = partsCore.partProblemsHead(problems);
   const list = document.createElement('ul');
   for (const p of problems.slice(0, PROBLEMS_SHOWN)) {
     const li = document.createElement('li');

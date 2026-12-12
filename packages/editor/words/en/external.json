@@ -11,6 +11,7 @@
   "external.login.name-taken": "You cannot sign in because your name is the same as an account of this site. Contact the site's administrator.",
   "external.login.last-admin": "You cannot sign in because it would take the role away from this site's last administrator. Contact the site's administrator.",
   "external.login.throttled": "Too many sign-ins were started, so none are accepted for a while. Wait about 10 minutes, then try again.",
+  "external.login.link-limit": "Select the button to sign in (when a link is opened again and again, signing in does not start by itself).",
   "external.reauth.session": "Your sign-in on this screen had expired, so it could not be confirmed that it's you. Sign in again, then do it again.",
   "external.reauth.other-person": "It was confirmed with an account other than the one signed in on this screen, so it could not be confirmed that it's you.",
   "external.reauth.done": "Confirmed it's you. Do it again (for 10 minutes after this, you can continue without confirming).",

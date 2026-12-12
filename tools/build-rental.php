@@ -143,6 +143,8 @@ $source = ['schema.json', 'theme.default.json', 'render/base.css', 'js/render.mj
 $source = [...$source, 'js/parts.mjs', 'php/Parts.php'];
 // The site's layouts, a page put in its own before it is written (rendering.md §7.21).
 $source = [...$source, 'js/templates.mjs', 'php/Templates.php'];
+// The plugins' displays, each thing of a list filled and written (display-templates.md; Renderer.php reads it).
+$source = [...$source, 'js/displays.mjs', 'php/Displays.php'];
 // The fonts a design may choose, read by the server and the screen alike (design.md).
 $source = [...$source, 'fonts.json', 'js/fonts.mjs', 'php/Fonts.php'];
 foreach ($source as $file) {
