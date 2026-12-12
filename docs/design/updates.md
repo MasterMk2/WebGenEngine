@@ -563,11 +563,13 @@ main を取り込んだあと、Docker の `php:8.3-apache`（PHP 8.3.36）で�
 
 ### 14.5 前の版のデータベースを今の版で開く（2026-12-12、§11.1）で確かめたこと
 
-- 前の版は 901920d（2026-12-12 の朝の main）。目録が足したもの：表 `page_presence`・`part_used_slots`・`plugin_exports`・`plugin_rule_offs`・`security_notices`、列 `login_attempts.source`・`page_meta.featured`・`page_meta.seo_title`・`page_meta.noindex`・`plugin_state.scripts`、索引 `page_presence_page`
-  - `plugin_styles`（#263）は、この時点の main に無い（#263 は開いたまま）。入ったあとの CI で、この試験が通る
+- 前の版は 901920d（2026-12-12 の朝の main）。目録が足したもの（main の 34b16da を取り込んだあと。試験は 2 つの目録の差から出すので、足した PR ごとに書き足さなくてよい）
+  - 表：`external_accounts`・`external_begins`・`external_flows`（#264）、`page_presence`、`part_used_slots`、`plugin_exports`、`plugin_rule_offs`、`plugin_styles`（#263）、`security_notices`
+  - 列：`login_attempts.source`、`page_meta.featured`・`seo_title`・`noindex`、`plugin_state.scripts`
+  - 索引：`external_begins_at`・`external_begins_source`・`external_flows_created`、`page_presence_page`
 - 手元（Docker の `php:8.3-cli`。pdo_mysql は、イメージの中の PHP のソースから通信なしで作った）
-  - SQLite：31 件すべて通った
-  - MariaDB 11.8（手元にあったイメージ。CI の 4 つには入らない）：35 件すべて通った。既定値を宣言した列 27 個を、書かずに入れて確かめた
+  - SQLite：31 件すべて通った（main を取り込む前もあとも）
+  - MariaDB 11.8（手元にあったイメージ。CI の 4 つには入らない）：35 件すべて通った（main を取り込む前もあとも）。既定値を宣言した列（取り込む前は 27 個）を、書かずに入れて確かめた
 - CI（#278）
   - 1061cb5（今の版のバックアップと復元の確かめを強める前）：12 段すべて通った。mysql の組は 33 件、MariaDB 10.5.29・10.11.20、MySQL 8.0.46・8.4.13（PHP 8.3。MariaDB 10.11 は 8.4 でも、MySQL 8.4 は 8.5 でも）。かかった時間は 2〜5 秒。php の組（SQLite）は 29 件（PHP 8.3・8.4・8.5）
   - 強めたあとの結果は PR に書く
