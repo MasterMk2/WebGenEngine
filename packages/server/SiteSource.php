@@ -90,6 +90,8 @@ final class SiteSource
         // them (mail.md §12): someone's personal data, as the forms' messages are.
         'user_mail' => 'left',
         'login_devices' => 'left',
+        // Who has a page open (editor-ux.md §6.1): minutes long, of the people.
+        'page_presence' => 'left',
         'mail_notices' => 'left',
         // What the admins were told of the security status (security-status.md §13): this server's.
         'security_notices' => 'left',
