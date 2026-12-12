@@ -136,7 +136,11 @@ class WGE_Test_Db {
 $GLOBALS['wpdb'] = new WGE_Test_Db();
 // For Yoast SEO's (its data read without Yoast here: every value empty).
 define( 'WPSEO_VERSION', '26.0' );
-function get_option( $name ) {
+function get_option( $name, $default = false ) {
+	// WordPress's "discourage search engines" (Settings > Reading), as a test sets it.
+	if ( 'blog_public' === $name ) {
+		return array_key_exists( 'blog_public', $GLOBALS['wge_test'] ) ? $GLOBALS['wge_test']['blog_public'] : $default;
+	}
 	return array();
 }
 // The job and WGE_Exporter::json and ::map, as the plugin uses them here.
@@ -415,6 +419,22 @@ $rounds                     = $batches(
 $written = json_decode( $GLOBALS['wge_test']['files']['plugins/yoast.json'] ?? 'null', true );
 $ids     = is_array( $written ) ? array_column( $written['posts'], 'id' ) : array();
 check( 2 === $rounds && count( $ids ) === count( array_unique( $ids ) ) && 151 === count( $ids ) && ! isset( $GLOBALS['wge_test']['files']['plugins/yoast.part'] ), 'Yoast SEO\'s: the same: ' . json_encode( array( $rounds, count( $ids ), array_diff_assoc( $ids, array_unique( $ids ) ) ) ) );
+
+// ------------------------------------------------------------ the site's search engine visibility
+
+// site.json's blogPublic (wp-plugin-data.md §10.1, the review of #253 I1): 0 when Settings > Reading
+// discourages search engines ("0"; a privacy plugin's "-1" or "-2" too), else 1; an option not there is 1.
+$visibility = array();
+foreach ( array( '0' => 0, '1' => 1, '-1' => 0, '-2' => 0, 'none' => 1 ) as $stored => $want ) {
+	if ( 'none' === $stored ) {
+		unset( $GLOBALS['wge_test']['blog_public'] );
+	} else {
+		$GLOBALS['wge_test']['blog_public'] = (string) $stored;
+	}
+	$visibility[ $stored ] = WGE_Exporter_Site::blog_public();
+	check( $want === $visibility[ $stored ], "blogPublic of {$stored}: {$want}" );
+}
+unset( $GLOBALS['wge_test']['blog_public'] );
 
 // ------------------------------------------------------------ the end
 
