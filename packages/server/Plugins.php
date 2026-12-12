@@ -157,8 +157,8 @@ final class Plugins
             'filter.js' => '18b30ada3523f64014a806e4c9f62099b00a375161b57e02caa30e13f4a6923c',
         ],
         'nav-menu' => [
-            'plugin.json' => 'ffb5af416fcc3df08942e8bc961e837abd104c9e7e3299eff87e12d078e0810f',
-            'menu.js' => 'c29958552e1c0d6df824cb0f5c7aa22104ed64836d59ab5489a676b78c1982d7',
+            'plugin.json' => '7cdd715b074cfdbdfd149f14c101bb3043c276d9cfbbd5d8ff89ed0d80cddadf',
+            'menu.js' => 'c35a0ea1080852a062f6674ad8b8ed9e6a73a0f177f31f64dd2ac1c7d7e2508c',
         ],
     ];
 
