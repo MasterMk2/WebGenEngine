@@ -396,6 +396,12 @@ test('what is sent for each WXR file: the file with the table of addresses and Y
   assert.equal(body.name, 'wge-export-shop.zip / content/wxr-001.xml');
   // Without plugins/yoast.json, null (the import reads none).
   assert.equal(wxrSends({ ...checked, plugins: { yoast: null } }, 1e9).extras.yoast, null);
+  // The fixed pages' width the theme's pages say (B14): "narrow" sent with each file, and counted; anything else none.
+  const narrow = wxrSends(checked, 8 * 1024 * 1024, null, 0, 'narrow');
+  assert.equal(narrow.extraBytes, sends.extraBytes + '"narrow"'.length);
+  assert.deepEqual(Object.keys(wxrBody('wge-export-shop.zip', sends.items[0], 'QUJD', narrow.extras, true)), ['name', 'data', 'dryRun', 'links', 'yoast', 'pageWidth']);
+  assert.equal(wxrBody('wge-export-shop.zip', sends.items[0], 'QUJD', narrow.extras, true).pageWidth, 'narrow');
+  for (const other of [null, 'normal', 'wide', 'full', 3]) assert.equal(wxrSends(checked, 1e9, null, 0, other).extras.pageWidth, null, String(other));
 });
 
 test('the imports taken together, and whether they make the top page', () => {
