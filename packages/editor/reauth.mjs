@@ -13,6 +13,8 @@ export async function weighty(path, body) {
 }
 
 async function confirmWho(refusal) {
+  // Another provider's account confirms who it is there (external-login.md §7): this page is left.
+  if (currentAccount()?.external === true) return (await import('./external.mjs')).reauthAtProvider(call, said);
   const own = await call('/account');
   const withCode = own.ok === true && own.secondFactor?.on === true;
   return new Promise((resolve) => {

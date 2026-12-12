@@ -406,6 +406,7 @@ https://cms.example.com/editor/account.html
 ### 14.2 セキュリティのお知らせ（`Notices::securityAlarms`、2026-12-12）
 
 - 定期実行（cron）の停止・本体ファイルの照合・WebGenEngine の更新の失敗が、悪くなったときと直ったときに 1 回ずつ、アドレスを確認した有効な管理者全員に 1 人 1 通（決め方は security-status.md §13）
+  - 2026-12-12：本体ファイルの照合が 2 日以上完了しないことも、別の話題（`checks`）で知らせる（security-status.md §13.1）
 - 種類 `security`。区分も `security`（1 人 1 時間 10 通。ほかの区分とは数え合わない。サイト全体の 1 時間には数えない）。止める設定は無い
 - 変わり目は表 `security_notices`（話題ごとに 1 行：悪いか・その状態を聞いたか・前に試した時刻）に書いてから送る
 - ほかの知らせと違い、だれにも渡せなかった知らせ（送信の失敗・上限）は借りとして残し、15 分以上あけてもう一度試す（2026-12-12、#243 のレビュー。security-status.md §13）
@@ -539,6 +540,7 @@ https://cms.example.com/editor/account.html
   - 比べないもの（#257 のレビュー 情報。運営者だけが書ける設定の置き間違いを防ぐためのもので、すべては捕まえない）：外の実体を名指しし、`siteDir` の中に別のリンクやハードリンクを置いたもの（中を見て回らないと分からない）、`open_basedir` で `siteDir` そのものが見えないとき（その設定では公開もできない）、編集画面の公開フォルダ（`index.php` だけを動かし、ほかのファイルは配らない。standalone.md §8.2）
 - **ファイルの持ち主と権限は問わない。** 読めればよい。だれでも読める権限（`0444`・`0644`）でも注意を出さない（**持ち主の決定、2026-12-12**：Docker で読み取り専用に付けると、コンテナの利用者が読めるよう、だれでも読める権限にすることが多く、正しい置き方でも注意が出続けるため。代わりに公開サイトのフォルダの中を断る）
 - レンタルサーバーの一式（`tools/build-rental.php`）の `settings.php` のひな形と案内の文に、書き方を足した。`php -S` の `WGE_SMTP_FILE` が返す配列にも同じく書ける（同じ `Smtp::fromSettings` が読む）
+- 2026-12-12（external-login.md §2.1）：ファイルの読み方（上の「読み方」と「断る場合」）は `SecretFile.php` に移し、外のアカウントでログインのクライアントの秘密（`clientSecretFile`）と共通にした。断る理由の文は変わらない
 - 実装：`Smtp::fromSettings($s, $served)`（`$served` は入口が渡す `siteDir`。`$s` には `#[\SensitiveParameter]`）と `Smtp::readPasswordFile`・`Smtp::inside`。試験は `test-mail.php` の部 1（読み方と、断る場合を理由の文まで一字一句。`/dev/null`・`/proc/self/maps`・`/proc/self/pagemap`・Windows 以外の `C:/`、`siteDir` の中・`..` でたどった先・外のリンクから中・中のリンクから外・横の名前の似たファイル、大文字小文字を区別しないフォルダ（一時フォルダがそうであるとき、または `WGE_TEST_CASELESS_DIR`。手元では WSL の Docker に Windows のフォルダを付けて確かめた））、部 3（偽の SMTP サーバーに、BOM と CRLF を落とした値が渡る）、部 8（`WGE_SMTP_FILE` の入口で、読めないと 503・戻すと 200、読んで断ったファイル（2 行）でもログに値が無い、コマンドは終了 1。レンタルの一式の `index.php --rebuild` で、外のファイルなら起動、両方・無い・`siteDir` の中は断る）
 
 ## 17. 画面（アカウントの「メール通知」）

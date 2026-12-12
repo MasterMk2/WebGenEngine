@@ -30,6 +30,7 @@ require __DIR__ . '/FormNotices.php';
 require __DIR__ . '/FormRules.php';
 require __DIR__ . '/Notices.php';
 require __DIR__ . '/Smtp.php';
+require __DIR__ . '/SecretFile.php';
 require __DIR__ . '/Outbox.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
@@ -1728,6 +1729,39 @@ $clock += 1_000;
 $after = $oNotices->securityAlarms($stale);
 check($solved === ['cron' => ['queued', 'queued']] && $meanwhile === [] && count($heard) === 2 && $after === ['cron' => ['sent', 'sent']] && $oRow($oDb) === [1, 1], '"solved" queued, bad again before it went, then "solved" handed over: "bad" is owed and told at the next look: ' . json_encode([$solved, $meanwhile, $heard, $after, $oRow($oDb)]));
 $logged();
+
+// ------------------------------------------------- part 11: the files' checks not completed for days (security-status.md §13.1)
+
+// A topic of its own: a change found while the checks were told of as not completed is told too.
+$clock += 3_600_001;
+$cDb = PageStore::openDatabase('sqlite::memory:');
+(new Accounts($cDb, $now, hashOptions: ['cost' => 4]))->addUser('boss', 'admin', 'security-password-1');
+$cOutbox = [];
+$cNotices = new Notices($cDb, new Mail('noreply@example.com', '合成の祭', static function (string $to, string $subject, string $body) use (&$cOutbox): bool {
+    $cOutbox[] = ['subject' => words($subject), 'body' => (string) base64_decode(str_replace("\r\n", '', $body), true)];
+    return true;
+}), '合成の祭', 'https://cms.example.com/cms', 'Asia/Tokyo', $now);
+$cNotices->manage('POST', '/api/notices/address', ['address' => 'boss@example.com'], ['name' => 'boss'], true, null, '');
+$cDb->prepare('INSERT OR REPLACE INTO user_mail (user, address, confirmed_at, login, review, changed_at) VALUES (?, ?, 1, 1, 1, 1)')->execute(['boss', 'boss@example.com']);
+$cDb->exec('DELETE FROM mail_notices');
+$cGood = ['files' => ['bad' => false, 'total' => 0], 'checks' => ['bad' => false, 'lastChecked' => $clock]];
+$cOutbox = [];
+check($cNotices->securityAlarms($cGood) === [] && $cOutbox === [], 'seen good first: nothing');
+$lastChecked = $clock - 2 * 86_400_000;
+$r = $cNotices->securityAlarms(['checks' => ['bad' => true, 'lastChecked' => $lastChecked]] + $cGood);
+$body = $cOutbox[0]['body'] ?? '';
+check($r === ['checks' => ['sent']] && ($cOutbox[0]['subject'] ?? '') === '【合成の祭】セキュリティの確認が必要です：本体ファイルの照合', 'the checks not completed: told, a topic of its own: ' . json_encode([$r, $cOutbox[0]['subject'] ?? null]));
+check(preg_match('/本体ファイルの照合が、2 日以上完了していません（最後に完了した照合：\d{4}年\d{1,2}月\d{1,2}日 \d{1,2}:\d{2}）。/u', $body) === 1 && str_contains($body, 'エラーログ'), 'its words: since when, and what to look at: ' . $body);
+$cOutbox = [];
+$r = $cNotices->securityAlarms(['checks' => ['bad' => true, 'lastChecked' => $lastChecked], 'files' => ['bad' => true, 'total' => 2]]);
+check($r === ['files' => ['sent']] && ($cOutbox[0]['subject'] ?? '') === '【合成の祭】セキュリティの確認が必要です：本体ファイル', 'then a change found: told too (not held back by the checks\' notice): ' . json_encode($r));
+$cOutbox = [];
+$r = $cNotices->securityAlarms(['checks' => ['bad' => false, 'lastChecked' => $clock], 'files' => ['bad' => true, 'total' => 2]]);
+check($r === ['checks' => ['sent']] && ($cOutbox[0]['subject'] ?? '') === '【合成の祭】セキュリティの問題が解消しました：本体ファイルの照合' && str_contains($cOutbox[0]['body'] ?? '', '本体ファイルの照合は、また完了しています。'), 'completed again: told once: ' . json_encode($cOutbox));
+// No check ever completed (the result never written): no time said.
+$cOutbox = [];
+$r = $cNotices->securityAlarms(['checks' => ['bad' => true, 'lastChecked' => null]]);
+check($r === ['checks' => ['sent']] && str_contains($cOutbox[0]['body'] ?? '', '本体ファイルの照合が、2 日以上完了していません。') && !str_contains($cOutbox[0]['body'] ?? '', '最後に完了した照合'), 'none completed: no time said');
 
 // ------------------------------------------------- end
 

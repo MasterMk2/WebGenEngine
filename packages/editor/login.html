@@ -15,6 +15,13 @@
   <!-- method="post": should the script not run, the form goes to this page (and is refused), never into an address. -->
   <form class="new-post signin-form" id="login-form" method="post">
     <h1>ログイン</h1>
+    <!-- Another provider's account (docs/design/external-login.md §8): shown when the server has one set up;
+         this site's own accounts then fold under the second button. -->
+    <div class="signin-external" id="external-step" hidden>
+      <button type="button" class="primary" id="external-signin">外部のアカウントでログイン</button>
+      <button type="button" class="link" id="local-open" aria-expanded="false" aria-controls="local-step">このサイトのアカウントでログイン</button>
+    </div>
+    <div id="local-step">
     <div class="signin-step" id="password-step">
       <label for="login-name">ユーザー名</label>
       <input id="login-name" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required>
@@ -34,6 +41,7 @@
       <p class="signin-or">または</p>
       <button type="button" id="passkey-signin">パスキーでログイン</button>
       <p class="posts-hint">登録した端末の指紋認証・顔認証・PIN でログインします。</p>
+    </div>
     </div>
     <p class="posts-status" id="login-status" role="status" aria-live="polite"></p>
   </form>

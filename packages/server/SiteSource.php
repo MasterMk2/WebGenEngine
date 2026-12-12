@@ -54,6 +54,10 @@ final class SiteSource
         'second_factors' => 'left',
         'recovery_codes' => 'left',
         'operator_files' => 'left',
+        // Accounts of another provider, and the sign-ins at it in flight (external-login.md §4, §6).
+        'external_accounts' => 'left',
+        'external_flows' => 'left',
+        'external_begins' => 'left',
         // What admins approved (the plugins' rules they turned off too), what the server did.
         'plugin_state' => 'left',
         'plugin_rule_offs' => 'left',
@@ -125,6 +129,8 @@ final class SiteSource
         'part_used_slots' => 'left',
         // What this site exported as plugins (nocode-plugins.md §4.9): its own record, never another site's source.
         'plugin_exports' => 'left',
+        // What the checker said of the plugins' stylesheets (plugins.md §12.3): this server's, of its files.
+        'plugin_styles' => 'left',
     ];
 
     /** A source's bytes at most, as Api takes one (its MAX_SOURCE). */
