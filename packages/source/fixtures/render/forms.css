@@ -449,6 +449,12 @@ textarea.wge-field-input { min-height: 9rem; resize: vertical; }
 .wge-field-checkbox .wge-field-label { flex: 1 1 0; min-width: 0; }
 .wge-field-checkbox .wge-field-hint { flex-basis: 100%; padding-inline-start: calc(1.5rem + var(--wge-space-sm)); }
 .wge-field-check { flex: none; width: 1.5rem; height: 1.5rem; margin: 0.125rem 0 0; accent-color: var(--wge-color-primary); }
+/* Radio buttons and a group of check boxes: a fieldset named by its legend (the field's label), each
+   choice its box and words in a row. The browser's frame and its padding taken off. */
+fieldset.wge-field { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+legend.wge-field-label { margin-block-end: var(--wge-space-xs); padding: 0; }
+.wge-field-choice { display: flex; align-items: flex-start; column-gap: var(--wge-space-sm); }
+.wge-field-choice label { flex: 1 1 0; min-width: 0; }
 .wge-form .wge-button { align-self: flex-start; min-height: 2.75rem; font: inherit; font-weight: var(--wge-button-weight, 700); cursor: pointer; }
 .wge-form .wge-button:disabled { cursor: not-allowed; opacity: 0.6; }
 /* A form that cannot be sent here (no address, rendering.md §7.15) says so above its fields. */

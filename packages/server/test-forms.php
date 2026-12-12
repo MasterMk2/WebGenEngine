@@ -2230,6 +2230,79 @@ $eForms = new Forms(TestDb::open('sqlite::memory:'), $format, $plain, $tmp . '/c
 check($eForms->manage('POST', '/api/inquiries/export', [])[1]['csv'] === "\xEF\xBB\xBF\"番号\",\"受信日時\",\"ページ\",\"フォーム\",\"状態\"\r\n", 'none kept (no table yet): the header only');
 $cDb = $cForms = $cApi = $eForms = null;
 
+// ------------------------------------------------- part 14: radio buttons, a group of check boxes, a date, a number (forms.md §2.2)
+
+$tDb = TestDb::open('sqlite::memory:');
+$tDir = $tmp . '/kinds';
+$tForms = new Forms($tDb, $format, $plain, $tDir, 'https://example.com/', $editor, [$editor], null, $now, timeZone: 'UTC');
+$tApi = new Api($tDb, $tDir, $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('x', $schema), formAction: $tForms->actionFor(...));
+$tSource = static fn (string $fields): string => "<Form name=\"apply\">\n  <Field type=\"text\" name=\"name\" label=\"お名前\" />\n{$fields}  <Submit>送る</Submit>\n</Form>\n";
+$kinds = "  <Field type=\"radio\" name=\"style\" label=\"参加の形\" options=\"見学|出展 &amp; 協賛\" required=\"true\" />\n"
+    . "  <Field type=\"checkboxes\" name=\"days\" label=\"参加する日\" options=\"1 日目|2 日目|3 日目\" />\n"
+    . "  <Field type=\"date\" name=\"day\" label=\"希望日\" required=\"true\" />\n"
+    . "  <Field type=\"number\" name=\"people\" label=\"人数\" />\n";
+// Publishing: choices for radio buttons and a group; a group is never required; the longest each lets one type counted.
+$tProblem = static function (string $id, string $fields) use ($tDb, $tForms, $call, $tApi, $tSource): ?string {
+    $call($tApi, "/api/pages/{$id}/load", ['initialSource' => $tSource($fields), 'meta' => ['title' => $id, 'path' => "{$id}.html"]]);
+    return $tForms->publishProblem($id, 0)['problem'] ?? null;
+};
+check($tProblem('p1', $kinds) === null, 'a form of radio buttons, a group of check boxes, a date and a number is published');
+check($tProblem('p2', "  <Field type=\"radio\" name=\"r\" label=\"R\" />\n") === 'no-choices' && $tProblem('p3', "  <Field type=\"checkboxes\" name=\"c\" label=\"C\" />\n") === 'no-choices', 'radio buttons and a group without choices: refused');
+$call($tApi, '/api/pages/p4/load', ['initialSource' => $tSource("  <Field type=\"checkboxes\" name=\"c\" label=\"C\" options=\"a|b\" required=\"true\" />\n")]);
+$required = $tForms->publishProblem('p4', 0);
+check(($required['problem'] ?? null) === 'checkboxes-required' && ($required['field'] ?? null) === 'c' && str_contains($required['message'] ?? '', '必須にできません'), 'a group of check boxes required: refused (no browser checks "one at least" without a script): ' . json_encode($required, JSON_UNESCAPED_UNICODE));
+$many = implode('|', array_map(static fn (int $i): string => sprintf('%02d', $i) . str_repeat('あ', 98), range(1, 30)));
+check($tProblem('p5', "  <Field type=\"textarea\" name=\"t1\" label=\"T\" />\n  <Field type=\"textarea\" name=\"t2\" label=\"T\" />\n  <Field type=\"checkboxes\" name=\"c\" label=\"C\" options=\"{$many}\" />\n") === 'too-long',
+    'a group counts all its choices, one to a line (2 × 4,000 + 30 × 100 + 29 > 10,000): too long to take');
+check($tProblem('p6', "  <Field type=\"textarea\" name=\"t1\" label=\"T\" />\n  <Field type=\"textarea\" name=\"t2\" label=\"T\" />\n  <Field type=\"radio\" name=\"c\" label=\"C\" options=\"{$many}\" />\n") === null, 'radio buttons count their longest choice only');
+$call($tApi, '/api/pages/p1/publish', ['revision' => 0]);
+$html = (string) file_get_contents($tDir . '/p1.html');
+check(str_contains($html, '<fieldset class="wge-field" id="wge-apply_style">') && str_contains($html, 'type="date" id="wge-apply_day" name="day" max="9999-12-31" required=""') && str_contains($html, 'inputmode="numeric" pattern="[0-9]*" id="wge-apply_people"'), 'published as fieldsets, a date field and a field of digits');
+// Taking them: what a browser sends, kept; anything else refused as invalid.
+$tSend = static function (string $body) use ($tForms): string {
+    return basename($tForms->receive('p1', 'apply', $body, ['content-type' => 'application/x-www-form-urlencoded', 'origin' => 'https://example.com']), '.html');
+};
+$enc = static fn (string $s): string => rawurlencode($s);
+$base = 'name=a&style=' . $enc('見学') . '&day=2026-12-24';
+$taken = [$tSend($base . '&days=' . $enc('3 日目') . '&days=' . $enc('1 日目') . '&people=0042'), $tSend('style=' . $enc('出展 & 協賛') . '&day=2028-02-29'), $tSend($base . '&people=')];
+$kept = array_map(static fn (string $f): array => array_column(json_decode($f, true), 'value', 'name'), $tDb->query('SELECT fields FROM form_messages ORDER BY id')->fetchAll(PDO::FETCH_COLUMN));
+check($taken === ['sent', 'sent', 'sent'] && $kept[0] === ['name' => 'a', 'style' => '見学', 'days' => "1 日目\n3 日目", 'day' => '2026-12-24', 'people' => '0042'] && $kept[1]['days'] === '' && $kept[1]['style'] === '出展 & 協賛' && $kept[2]['people'] === '',
+    'taken: a radio button\'s choice, the boxes checked (in the field\'s order, one to a line), a date that is, digits as typed; none checked, none typed, empty: ' . json_encode([$taken, $kept], JSON_UNESCAPED_UNICODE));
+$refused = [];
+foreach ([
+    'a choice the radio buttons do not have' => 'name=a&style=' . $enc('飲食') . '&day=2026-12-24',
+    'radio buttons left (required)' => 'name=a&day=2026-12-24',
+    'a radio button twice' => $base . '&style=' . $enc('見学'),
+    'a box the group does not have' => $base . '&days=' . $enc('4 日目'),
+    'more boxes than the group has' => $base . str_repeat('&days=' . $enc('1 日目'), 4),
+    'a day there is not' => 'name=a&style=' . $enc('見学') . '&day=2026-02-30',
+    'a date of another shape' => 'name=a&style=' . $enc('見学') . '&day=2026%2F12%2F24',
+    'a year of five digits' => 'name=a&style=' . $enc('見学') . '&day=12026-12-24',
+    'the year 0' => 'name=a&style=' . $enc('見学') . '&day=0000-01-01',
+    'a date left (required)' => 'name=a&style=' . $enc('見学') . '&day=',
+    'a number with a letter' => $base . '&people=12a',
+    'a number below zero' => $base . '&people=-1',
+    'wide digits' => $base . '&people=' . $enc('１２'),
+    'a number of 16 digits' => $base . '&people=' . str_repeat('9', 16),
+    'a decimal' => $base . '&people=1.5',
+    'a one-line field twice' => $base . '&name=b',
+] as $what => $body) {
+    $refused[$what] = $tSend($body);
+}
+check(array_unique(array_values($refused)) === ['error-invalid'], 'refused as invalid: ' . json_encode($refused, JSON_UNESCAPED_UNICODE));
+check($tSend($base . '&people=' . str_repeat('9', 15)) === 'sent' && $tSend('name=a&style=' . $enc('見学') . '&day=9999-12-31') === 'sent', '15 digits, and the last day of the year 9999: taken');
+// In the CSV and the e-mail notice, the boxes checked: one to a line in the CSV's cell, on one line in the notice.
+$csv = $tForms->manage('POST', '/api/inquiries/export', [])[1]['csv'];
+$field = new ReflectionMethod(FormNotices::class, 'field');
+check(str_contains($csv, "\"1 日目\n3 日目\"") && $field->invoke(null, ['name' => 'days', 'label' => '参加する日', 'type' => 'checkboxes', 'value' => "1 日目\n3 日目"]) === ['参加する日：1 日目、3 日目'] && $field->invoke(null, ['name' => 'days', 'label' => '参加する日', 'type' => 'checkboxes', 'value' => '']) === ['参加する日：（未入力）'],
+    'the boxes checked: in the CSV one to a line, in the notice on one line');
+// A rule's "contains" of a group is one of its choices whole; a radio's "equals" as a select's (rules.md).
+check(FormRules::meets(['if' => ['all' => [['field' => 'days', 'is' => 'contains', 'value' => '1 日目']]]], [['name' => 'days', 'type' => 'checkboxes', 'value' => "1 日目\n3 日目"]])
+    && !FormRules::meets(['if' => ['all' => [['field' => 'days', 'is' => 'contains', 'value' => '日目']]]], [['name' => 'days', 'type' => 'checkboxes', 'value' => "1 日目\n3 日目"]])
+    && FormRules::meets(['if' => ['all' => [['field' => 'days', 'is' => 'contains', 'value' => '日目']]]], [['name' => 'days', 'type' => 'text', 'value' => '1 日目']]),
+    'a group\'s "contains": one of its choices whole, never part of one (another kind of field: part of its words, as before)');
+$tDb = $tForms = $tApi = null;
+
 removeTree($tmp);
 if (is_file($audit)) {
     unlink($audit);

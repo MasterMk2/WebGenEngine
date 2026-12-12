@@ -118,7 +118,8 @@ async function showOne(id) {
   document.title = `#${m.id} – ${TITLE}`;
   $('one-state').textContent = `${timeLabel(m.at)} に、ページ「${m.pageTitle}」のフォーム「${m.form}」から届きました。`;
   for (const f of m.fields) {
-    $('one-fields').append(text('dt', '', f.label), text('dd', f.type === 'textarea' ? 'inquiry-long' : '', valueText(f)));
+    // Many lines kept as they are: a long answer's, and a group of check boxes' choices (one to a line).
+    $('one-fields').append(text('dt', '', f.label), text('dd', f.type === 'textarea' || f.type === 'checkboxes' ? 'inquiry-long' : '', valueText(f)));
   }
   const reply = replyHref(m.fields);
   $('one-reply').hidden = reply === null;

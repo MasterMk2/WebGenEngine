@@ -39,6 +39,10 @@ final class Forms
     /** Forms on a page, and fields in a form, at most (forms.md §2). */
     public const MAX_FORMS = 5;
     public const MAX_FIELDS = 30;
+    /** A field's choices at most (the schema's "options" of Field: max) */
+    public const MAX_CHOICES = 30;
+    /** The kinds of field that offer choices (their "options") */
+    public const CHOOSING = ['select', 'radio', 'checkboxes'];
     /** Where the pages a form answers with are written, in the site: WebGenEngine's own folder. */
     public const DIR = '_wge/forms/';
     /** The pages the answer goes to: "sent", and each reason a message was not taken. */
@@ -84,7 +88,8 @@ final class Forms
         'no-submit' => 'フォーム「%s」に送信ボタンがありません',
         'field-name-twice' => 'フォーム「%s」に、識別名が「%s」の欄が 2 つあります。どちらかの識別名を変えてください',
         'no-label' => 'フォーム「%s」の欄「%s」に見出しがありません',
-        'no-choices' => 'フォーム「%s」の選択の欄「%s」に選択肢がありません',
+        'no-choices' => 'フォーム「%s」の欄「%s」に選択肢がありません',
+        'checkboxes-required' => 'フォーム「%s」の欄「%s」はチェックボックス（複数選択）のため、必須にできません。必須の指定を解除してください',
         'too-long' => 'フォーム「%s」の欄に入力できる文字の合計が多すぎます（' . self::MAX_TOTAL . ' 文字まで。複数行の欄は 2 つまでが目安です）',
     ];
 
@@ -169,7 +174,7 @@ final class Forms
                 $out[$name]['fields'] ??= [];
                 foreach (self::all($form, 'Field') as $f) {
                     $field = ['name' => (string) $f->props['name'], 'label' => (string) $f->props['label'], 'type' => (string) $f->props['type']];
-                    if ($f->props['type'] === 'select') {
+                    if (in_array($f->props['type'], self::CHOOSING, true)) {
                         $field['options'] = explode('|', (string) ($f->props['options'] ?? ''));
                     }
                     if (!in_array($field, $out[$name]['fields'], true)) {
@@ -250,15 +255,22 @@ final class Forms
                 if (self::strip($f->props['label']) === '') {
                     return self::problem('no-label', $name, $field);
                 }
-                if ($f->props['type'] === 'select' && ($f->props['options'] ?? '') === '') {
+                if (in_array($f->props['type'], self::CHOOSING, true) && ($f->props['options'] ?? '') === '') {
                     return self::problem('no-choices', $name, $field);
+                }
+                // No browser checks "one at least" of a group of check boxes without a script (§2.2).
+                if ($f->props['type'] === 'checkboxes' && ($f->props['required'] ?? null) === 'true') {
+                    return self::problem('checkboxes-required', $name, $field);
                 }
             }
             // What the browser lets one type in all the fields stays within what is taken (MAX_TOTAL).
             $most = 0;
             foreach ($fields as $f) {
+                $lengths = in_array($f->props['type'], self::CHOOSING, true) ? array_map(static fn (string $c): int => mb_strlen($c, 'UTF-8'), explode('|', $f->props['options'])) : [];
                 $most += match ($f->props['type']) {
-                    'select' => max(array_map(static fn (string $c): int => mb_strlen($c, 'UTF-8'), explode('|', $f->props['options']))),
+                    'select', 'radio' => max($lengths),
+                    // Every choice, one to a line.
+                    'checkboxes' => array_sum($lengths) + count($lengths) - 1,
                     'checkbox' => 2,
                     default => (int) $this->renderer->formMaxLength($f->props['type']),
                 };
@@ -320,8 +332,11 @@ final class Forms
             return $this->resultUrl('error-invalid', $lang);
         }
         $trap = $this->renderer->formTrap();
+        if (count($input[$trap] ?? []) > 1) {
+            return $this->resultUrl('error-invalid', $lang);
+        }
         // Filled in by a robot: people neither see it nor reach it. Answered as sent, kept nowhere.
-        if (($input[$trap] ?? '') !== '') {
+        if (($input[$trap][0] ?? '') !== '') {
             return $this->resultUrl('sent', $lang);
         }
         unset($input[$trap]);
@@ -337,6 +352,13 @@ final class Forms
         }
         $fields = self::all($form, 'Field');
         $declared = array_map(static fn (Node $f): string => $f->props['name'], $fields);
+        // A name sent twice: a group of check boxes' only (a value for each box checked).
+        $groups = array_map(static fn (Node $f): string => $f->props['name'], array_filter($fields, static fn (Node $f): bool => $f->props['type'] === 'checkboxes'));
+        foreach ($input as $name => $sent) {
+            if (count($sent) > 1 && !in_array((string) $name, $groups, true)) {
+                return $this->resultUrl('error-invalid', $lang);
+            }
+        }
         // A field the form does not have (now): the page was opened before it was published again.
         if (array_diff(array_keys($input), $declared) !== []) {
             return $this->resultUrl('error-changed', $lang);
@@ -344,7 +366,8 @@ final class Forms
         $values = [];
         $total = 0;
         foreach ($fields as $f) {
-            $value = $this->checked($f->props, $input[$f->props['name']] ?? '');
+            $sent = $input[$f->props['name']] ?? [];
+            $value = $f->props['type'] === 'checkboxes' ? self::checkedChoices($f->props, $sent) : $this->checked($f->props, $sent[0] ?? '');
             if ($value === null) {
                 return $this->resultUrl('error-invalid', $lang);
             }
@@ -402,10 +425,12 @@ final class Forms
 
     /**
      * The body as a browser's form writes it (name=value&…, + for a space), read here rather than by
-     * parse_str, which renames and nests names. Null when a name comes twice, there are more pairs
-     * than any form has, or a value is not UTF-8.
+     * parse_str, which renames and nests names: each name's values in order (a group of check boxes
+     * sends its name once for each box checked; take() refuses a name twice for any other field).
+     * Null when there are more pairs than any form has (a value for each field, each choice of a group,
+     * and the field for robots), or a name or value is not UTF-8.
      *
-     * @return array<string, string>|null
+     * @return array<string, list<string>>|null
      */
     private static function pairs(string $body): ?array
     {
@@ -414,19 +439,41 @@ final class Forms
             return $out;
         }
         $pairs = explode('&', $body);
-        if (count($pairs) > self::MAX_FIELDS + 1) {
+        if (count($pairs) > self::MAX_FIELDS * self::MAX_CHOICES + 1) {
             return null;
         }
         foreach ($pairs as $pair) {
             [$name, $value] = array_pad(explode('=', $pair, 2), 2, '');
             $name = urldecode($name);
             $value = urldecode($value);
-            if (array_key_exists($name, $out) || !mb_check_encoding($name, 'UTF-8') || !mb_check_encoding($value, 'UTF-8')) {
+            if (!mb_check_encoding($name, 'UTF-8') || !mb_check_encoding($value, 'UTF-8')) {
                 return null;
             }
-            $out[$name] = $value;
+            $out[$name][] = $value;
         }
         return $out;
+    }
+
+    /**
+     * A group of check boxes' value as kept, or null when the form must refuse it: each value sent one
+     * of its choices (a page opened before its choices changed sends another), no more than it has. The
+     * choices checked, in the order the field has them, one to a line (no choice has a line end); none,
+     * an empty value. Never required (forms.md §2.2).
+     *
+     * @param list<string> $sent
+     */
+    private static function checkedChoices(array $props, array $sent): ?string
+    {
+        $choices = explode('|', $props['options'] ?? '');
+        if (count($sent) > count($choices)) {
+            return null;
+        }
+        foreach ($sent as $value) {
+            if (!in_array($value, $choices, true)) {
+                return null;
+            }
+        }
+        return implode("\n", array_values(array_unique(array_filter($choices, static fn (string $c): bool => in_array($c, $sent, true)))));
     }
 
     /**
@@ -457,8 +504,17 @@ final class Forms
         if (self::strip($value) === '') {
             return $required ? null : '';
         }
-        if ($type === 'select') {
+        if ($type === 'select' || $type === 'radio') {
             return in_array($value, explode('|', $props['options'] ?? ''), true) ? $value : null;
+        }
+        // A date as a browser's date field sends it (YYYY-MM-DD), a day there is; its year of four
+        // digits, as the field's max says (forms.md §2.2).
+        if ($type === 'date') {
+            return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $value, $m) === 1 && (int) $m[1] >= 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1]) ? $value : null;
+        }
+        // A number: the digits 0 to 9, as the field's pattern and maxlength let one type.
+        if ($type === 'number') {
+            return preg_match('/^[0-9]+$/D', $value) === 1 && strlen($value) <= (int) $this->renderer->formMaxLength('number') ? $value : null;
         }
         $max = $this->renderer->formMaxLength($type);
         if ($max === null || mb_strlen($value, 'UTF-8') > $max) {
