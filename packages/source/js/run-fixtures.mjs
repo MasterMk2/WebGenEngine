@@ -7,6 +7,7 @@ import { createRenderer, knownTheme, RenderError } from './render.mjs';
 import { createFonts } from './fonts.mjs';
 import { createParts, PartError } from './parts.mjs';
 import { createTemplates, TemplateError } from './templates.mjs';
+import { rawHtmlProblem } from './sanitize-html.mjs';
 import { createDisplays, DisplayError, DISPLAY_ALLOWED } from './displays.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -187,8 +188,9 @@ function runRenderCase(c) {
       // `unchecked` puts values on the tree as they are, past the checks of the source (as a rewrite of
       // the server's might leave them, site.md §3.1): each a path of child indexes, a prop and its value.
       for (const u of c.unchecked ?? []) u.path.reduce((n, i) => n.children[i], doc).props[u.name] = u.value;
-      // `trustRaw` marks a case rendered for an author who may publish raw HTML.
-      const trustRaw = c.trustRaw === true;
+      // `trustRaw` marks a case rendered for an author who may publish raw HTML: true (every Html), or the
+      // contents an admin trusted for the page (rendering.md §7.23).
+      const trustRaw = Array.isArray(c.trustRaw) ? c.trustRaw : c.trustRaw === true;
       // `formAction` is where the server says a form sends: the address before the form's name.
       const formAction = typeof c.formAction === 'string' ? (props) => c.formAction + props.name : null;
       // Where links to the blog and its feed go from the page (BlogLink, rendering.md §7.21).
@@ -506,6 +508,17 @@ for (const c of JSON.parse(readFileSync(join(root, 'fixtures', 'templates.json')
     failed++;
     console.log(`FAIL templates.json (layouts) :: ${c.name}`);
     for (const e of errors) console.log(`    ${e}`);
+  }
+}
+
+// Whether raw HTML ends closed (rendering.md §7.23.3): the same answer as HtmlSanitizer::rawProblem.
+for (const c of JSON.parse(readFileSync(join(root, 'fixtures', 'render', 'raw-html.json'), 'utf8')).cases) {
+  const got = rawHtmlProblem(c.html);
+  if (got === c.problem) {
+    passed++;
+  } else {
+    failed++;
+    console.log(`FAIL render/raw-html.json :: ${JSON.stringify(c.html)}\n      actual:   ${JSON.stringify(got)}\n      expected: ${JSON.stringify(c.problem)}`);
   }
 }
 
