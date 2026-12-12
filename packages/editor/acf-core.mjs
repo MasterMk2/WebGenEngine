@@ -517,6 +517,8 @@ function readSummary(s) {
     bodies: count(s.bodies),
     images: count(s.images),
     metaKeys: (Array.isArray(s.metaKeys) ? s.metaKeys : []).slice(0, LIMITS.metaKeys).map(scalar).filter((x) => x !== null).map((x) => x.slice(0, 200)),
+    // Its meta keys not all known (the server's caps said, or more than read here: wp-plugin-data.md §10.6).
+    metaKeysCut: s.metaKeysCut === true || (Array.isArray(s.metaKeys) && s.metaKeys.length > LIMITS.metaKeys),
     taxonomies,
     stats,
     archive: s.archive === false ? false : typeof s.archive === 'string' && /^\/[a-z0-9/_%.-]{0,200}$/i.test(s.archive) ? s.archive : null,
@@ -526,9 +528,9 @@ function readSummary(s) {
 /**
  * The summaries of several WXR files (each file's from the server) as one: by post type, in the order
  * first seen; counts added, meta keys and terms joined, the longest value the longest of all. In the
- * form the server gives them (a field's figures by its key in "fields").
+ * form the server gives them (a field's figures by its key in "fields"; "metaKeysCut" only when true).
  */
-export const mergeSummaries = (lists) => mergeRead(lists).map(({ stats, ...s }) => ({ ...s, fields: Object.fromEntries(stats) }));
+export const mergeSummaries = (lists) => mergeRead(lists).map(({ stats, metaKeysCut, ...s }) => ({ ...s, ...(metaKeysCut ? { metaKeysCut: true } : {}), fields: Object.fromEntries(stats) }));
 
 /** mergeSummaries' list as read here (the figures of the fields in a Map, "stats"). */
 function mergeRead(lists) {
@@ -548,7 +550,12 @@ function mergeRead(lists) {
       was.images = add(was.images, s.images);
       was.label ||= s.label;
       was.archive ??= s.archive;
-      for (const k of s.metaKeys) if (!was.metaKeys.includes(k) && was.metaKeys.length < LIMITS.metaKeys) was.metaKeys.push(k);
+      was.metaKeysCut ||= s.metaKeysCut;
+      for (const k of s.metaKeys) {
+        if (was.metaKeys.includes(k)) continue;
+        if (was.metaKeys.length < LIMITS.metaKeys) was.metaKeys.push(k);
+        else was.metaKeysCut = true;
+      }
       for (const t of s.taxonomies) {
         const w = was.taxonomies.find((x) => x.taxonomy === t.taxonomy);
         if (w === undefined) {
@@ -653,9 +660,11 @@ function flatten(fields, path = [], labels = []) {
 
 /**
  * The marks of a candidate that looks like holding people's details: [{ code: 'personal-name', word }
- * | { code: 'personal-field', kinds: ['email' | 'tel' | 'address'], fields: [names, at most 5] }].
+ * | { code: 'personal-field', kinds: ['email' | 'tel' | 'address'], fields: [names, at most 5] }]; or,
+ * with none of those and its meta keys not all known ($keysCut: the summary's metaKeysCut), [{ code:
+ * 'personal-unchecked' }]: what was not read may hold them (wp-plugin-data.md §10.6).
  */
-export function personalMarks(slug, label, fields, metaKeys) {
+export function personalMarks(slug, label, fields, metaKeys, keysCut = false) {
   const marks = [];
   const word = personalName(slug, label);
   if (word !== null) marks.push({ code: 'personal-name', word });
@@ -678,12 +687,14 @@ export function personalMarks(slug, label, fields, metaKeys) {
     }
   }
   if (kinds.size > 0) marks.push({ code: 'personal-field', kinds: ['email', 'tel', 'address'].filter((k) => kinds.has(k)), fields: named });
+  if (marks.length === 0 && keysCut === true) marks.push({ code: 'personal-unchecked' });
   return marks;
 }
 
 /** A mark in words (the candidate's list and the report). */
 export function markWords(mark, label) {
   if (mark.code === 'personal-name') return `「${label}」は、名前から注文・会員・問い合わせなどの個人情報を含むデータと思われるため、既定では選んでいません。`;
+  if (mark.code === 'personal-unchecked') return `「${label}」は、項目が多いため、個人情報を含むかを確認できませんでした。既定では選んでいません。個人情報を含まないことを確認してから選んでください。`;
   const kinds = mark.kinds.map((k) => PERSONAL_WORDS[k]).join('・');
   return `「${label}」には、${kinds}に当たる項目（${mark.fields.join('、')}）があるため、既定では選んでいません。個人情報を含まないことを確認してから選んでください。`;
 }
@@ -908,7 +919,7 @@ export function planOf(acf, summaries = [], opts = {}) {
     const groups = byDest.get(s.type) ?? [];
     const label = s.label || made.types.get(s.type)?.label || nameOf(s.type, TYPE_LIMITS.label) || 'データ';
     const fields = groups.flatMap((g) => flatten(g.fields));
-    const marks = personalMarks(s.type, label, fields, s.metaKeys);
+    const marks = personalMarks(s.type, label, fields, s.metaKeys, s.metaKeysCut);
     const chosen = ownChoice(choices.types, s.type);
     candidates.push({
       type: s.type, label, count: s.count, acf: groups.length > 0 || made.types.has(s.type), groups: groups.map((g) => g.title), marks,
