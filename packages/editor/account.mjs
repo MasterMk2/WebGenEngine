@@ -5,6 +5,7 @@
 
 import { attestationBody, browserProblem, creationOptions, markSeen, passkeysHere } from './passkey.mjs';
 import { qrCode } from './qr.mjs';
+import { askBeforeLeaving } from './recovery-core.mjs';
 import { call, deviceName, enrollNeeded, goToLogin, loginNeeded, offerSignIn, ROLE_NAMES, said, showAccount, signedOut } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -153,10 +154,13 @@ $('enroll-form').addEventListener('submit', async (e) => {
   await load();
 });
 
-// Recovery codes, shown once: copied, saved as a file, or written down, then closed.
+// Recovery codes, shown once: copied, saved as a file, printed or written down, then closed. Until one
+// of those is done (kept), leaving the page asks first: they are never shown again (askBeforeLeaving).
 let shown = [];
+let kept = false;
 function showCodes(codes) {
   shown = codes;
+  kept = false;
   $('recovery-codes').replaceChildren(...codes.map((c) => Object.assign(document.createElement('li'), { textContent: c })));
   $('recovery-kept').checked = false;
   $('recovery-done').disabled = true;
@@ -177,6 +181,7 @@ const codesText = () => [
 $('recovery-copy').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(codesText());
+    kept = true;
     status('second-factor-status', 'バックアップコードをコピーしました。安全な場所に貼り付けて保存してください。', 'ok');
   } catch {
     status('second-factor-status', 'コピーできませんでした。書き写すか、「ファイルに保存」を使ってください。', 'error');
@@ -190,6 +195,7 @@ $('recovery-save').addEventListener('click', () => {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+  kept = true;
 });
 
 // Printed (standalone.md §10.4): a sheet of their own, filled only while printing and emptied after.
@@ -215,11 +221,22 @@ function fillSheet() {
 }
 $('recovery-print').addEventListener('click', () => {
   fillSheet();
+  kept = true;
   window.print();
 });
 // The browser's own print (Ctrl+P, its menu) while the codes are shown prints the same sheet.
 window.addEventListener('beforeprint', () => {
-  if (shown.length > 0 && sheet.childElementCount === 0) fillSheet();
+  if (shown.length > 0 && sheet.childElementCount === 0) {
+    fillSheet();
+    kept = true;
+  }
+});
+
+// Leaving while the codes are shown and not kept: the browser asks first (the review of #230, low-1).
+window.addEventListener('beforeunload', (event) => {
+  if (!askBeforeLeaving({ shown: shown.length, kept })) return;
+  event.preventDefault();
+  event.returnValue = '';
 });
 // Emptied when the print dialog closes (afterprint; some browsers return from print() before the page
 // is printed, so not right after it), else with 閉じる or when the page is left.
@@ -238,6 +255,8 @@ window.addEventListener('pagehide', () => {
 
 $('recovery-kept').addEventListener('change', () => {
   $('recovery-done').disabled = !$('recovery-kept').checked;
+  // Ticked as kept (written down): leaving no longer asks.
+  if ($('recovery-kept').checked) kept = true;
 });
 
 $('recovery-done').addEventListener('click', () => {
