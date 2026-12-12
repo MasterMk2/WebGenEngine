@@ -328,6 +328,10 @@ final class SiteSource
         foreach ($this->settingsMedia() as $name) {
             $out['draft']['media'][$name] = $out['published']['media'][$name] = true;
         }
+        // The posts' featured pictures (blog.md §14), named in their meta: with either choice, as the files above.
+        foreach ($this->db->query("SELECT featured FROM page_meta WHERE featured <> '' AND id NOT IN (SELECT id FROM deleted_pages)")->fetchAll(PDO::FETCH_COLUMN) as $name) {
+            $out['draft']['media'][(string) $name] = $out['published']['media'][(string) $name] = true;
+        }
         foreach ($out as $of => $o) {
             $names = array_map('strval', array_keys($o['media']));
             sort($names);
@@ -426,7 +430,7 @@ final class SiteSource
             $rows = $this->db->query('SELECT p.id, ' . ($of === 'draft' ? 'p.draft_source' : 'v.source') . ' AS source, v.id IS NOT NULL AS live FROM pages p LEFT JOIN versions v ON v.page = p.id AND v.id = p.published
                 WHERE p.id NOT IN (SELECT id FROM deleted_pages)')->fetchAll(PDO::FETCH_ASSOC);
             $meta = [];
-            foreach ($this->db->query('SELECT id, title, date, description, path FROM page_meta')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            foreach ($this->db->query('SELECT id, title, date, description, path, featured FROM page_meta')->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $meta[(string) $r['id']] = $r;
             }
             // The names of the parts people made and of their slots (nocode-plugins.md §2.6), when there are any.
@@ -485,6 +489,10 @@ final class SiteSource
             } elseif ($kind['kind'] === 'post') {
                 $item['date'] = (string) ($m['date'] ?? '');
                 $item['description'] = (string) ($m['description'] ?? '');
+                // Its featured picture's name, when one is set (blog.md §14); its file goes with the pictures below.
+                if ((string) ($m['featured'] ?? '') !== '') {
+                    $item['featured'] = (string) $m['featured'];
+                }
             } elseif ($kind['kind'] === 'entry') {
                 $item['type'] = $kind['type'];
                 $item['title'] = Data::titleOf($this->data->type($kind['type']), $bytes);
@@ -523,6 +531,10 @@ final class SiteSource
         foreach ($files as $f) {
             foreach (self::mediaIn($f['bytes']) as $name) {
                 $media[$name] = true;
+            }
+            // A post's featured picture (blog.md §14), named in its meta rather than its source.
+            if (isset($f['item']['featured'])) {
+                $media[$f['item']['featured']] = true;
             }
         }
         foreach ($this->settingsMedia() as $name) {
@@ -845,8 +857,12 @@ final class SiteSource
                 $deleted[(string) $id] = true;
             }
             $meta = [];
-            foreach ($this->db->query('SELECT id, title, date, description, path FROM page_meta')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            foreach ($this->db->query('SELECT id, title, date, description, path, featured FROM page_meta')->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $meta[(string) $r['id']] = $r;
+                // A post's featured picture (blog.md §14) is its use too, as Media::uses counts it.
+                if ((string) $r['featured'] !== '') {
+                    $media[(string) $r['featured']] = true;
+                }
             }
             $this->db->commit();
         } catch (\Throwable $e) {

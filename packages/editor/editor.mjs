@@ -2964,6 +2964,8 @@ function moveBy(delta) {
 let propsKey = null;
 // A blog post's categories and tags in the right panel (terms-panel.mjs, taxonomy.md §6.1); null elsewhere.
 let termsBox = null;
+// A blog post's featured picture (featured-panel.mjs, blog.md §14): in the right panel after them, when loaded.
+let featuredBox = null;
 // Whether they are open from the toolbar instead (set by the popover's toggle: a browser without the
 // Popover API never opens it, and nothing here asks it about :popover-open).
 let termsInPopover = false;
@@ -3010,6 +3012,7 @@ function renderProps() {
     // A blog post's categories and tags, while nothing is selected (taxonomy.md §6.1), unless they
     // are open from the toolbar (one element, in one place at a time).
     if (termsBox && !termsInPopover) panel.append(termsBox.element);
+    if (featuredBox) panel.append(featuredBox.element);
     // Written in its layout or not (classic-theme-import.md §8.3 の 3), where its kind has one published.
     if (layoutOfPage !== null) panel.append(layoutChoice());
     const p = document.createElement('p');
@@ -3392,8 +3395,9 @@ function showSaveState(kind) {
   el.textContent = text;
   el.className = `save-state ${kind === 'failed' || kind === 'blocked' || kind === 'conflict' ? 'error' : ''}`;
   $('view-site').hidden = !serverMode || saving.publishedSource === null;
-  // Published or taken back: who may change the post's categories and tags, and what it says.
+  // Published or taken back: who may change the post's categories and tags (and its featured picture), and what it says.
   termsBox?.update();
+  featuredBox?.update();
   // Text being written counts as a change, so "公開" can be pressed without leaving it first;
   // the press saves the text and then publishes it.
   // A site's page with a new path is published again to move it, even with the same content (site.md §3).
@@ -3688,6 +3692,14 @@ $('page-address').addEventListener('mousedown', (e) => {
 });
 $('page-description').addEventListener('input', showDescriptionCount);
 $('page-description').addEventListener('change', saveMeta);
+
+// A post's title, date and description as the toolbar has them, saved with its featured picture
+// (featured-panel.mjs: the server keeps them as they are); null when they cannot be saved.
+function postMetaBody() {
+  const title = cleanTitle($('page-title').value);
+  const date = $('page-date').value;
+  return title && /^\d{4}-\d{2}-\d{2}$/.test(date) ? { title, date, description: descriptionValue() } : null;
+}
 
 // A picture for an Image block (with the server only), made smaller first (media.mjs; its longer
 // side to 1600 px: an Image block has no maxSide of its own, as a data type's field may).
@@ -4847,6 +4859,22 @@ if (serverMode && ping.blog === true && !isPart(pageId) && (!siteMode || postInS
         renderProps();
       }
     });
+    propsKey = null;
+    renderProps();
+  }
+}
+// A blog post's featured picture (blog.md §14), loaded as the categories' module: none where the
+// media's module cannot be read. A writer may not change a published post's, as its title and the rest.
+if (serverMode && ping.blog === true && !isPart(pageId) && (!siteMode || postInSite)) {
+  featuredBox = await import('./featured-panel.mjs').then((m) => m.featuredPanel({
+    pageId,
+    initial: typeof page.meta?.featured === 'string' ? page.meta.featured : '',
+    metaBody: postMetaBody,
+    status,
+    published: () => saving.publishedSource !== null,
+    canPublish: () => !Array.isArray(currentAccount()?.can) || currentAccount().can.includes('publish'),
+  })).catch(() => null);
+  if (featuredBox) {
     propsKey = null;
     renderProps();
   }

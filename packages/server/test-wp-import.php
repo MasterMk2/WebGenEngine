@@ -306,6 +306,9 @@ check(preg_match('/^20240510-[0-9a-f]{4}$/D', $postId) === 1 && $pages[$postId][
 $src = $pages[$postId]['draft_source'];
 $has = static fn (string $line): bool => str_contains($src, $line);
 check($has("<Section padding=\"lg\" width=\"narrow\">\n  <Stack gap=\"md\">\n    <Heading level=\"1\">ブロックの見本 &amp; お知らせ</Heading>\n    <!-- WordPress の画像（アイキャッチ）: https://old.example.com/wp-content/uploads/2024/05/cafe.jpg -->\n    <Image src=\"sample/photo.svg\" alt=\"店の外観\" />"), 'the title, then the featured picture as the placeholder photo with its old address above it');
+// The post's own featured picture (blog.md §14) is an upload's: none is set by an import, which brings no
+// picture; the placeholder above is the post's picture until one is chosen (wp-import.md §2.4).
+check($db->query('SELECT featured FROM page_meta WHERE id = ' . $db->quote($postId))->fetchColumn() === '' && (int) $db->query("SELECT COUNT(*) FROM page_meta WHERE featured <> ''")->fetchColumn() === 0, 'its _thumbnail_id sets no featured picture of the post (no picture is imported)');
 check($has('<Text>新しい<Strong>季節のメニュー</Strong>が<Em>始まりました</Em>。<Link href="/company/">会社案内</Link>と<Link href="/blog/' . $byWp[101] . '/">下書きの記事</Link>、<Link href="https://old.example.com/category/news/">お知らせの一覧</Link>、<Link href="https://example.org/" target="_blank">よそのサイト</Link>。</Text>'), 'a paragraph: bold, italic, links to what was taken in rewritten, the old site\'s other pages and other sites kept');
 check($has("<List>\n      <ListItem>ラテ</ListItem>\n      <ListItem><Strong>抹茶</Strong>のケーキ</ListItem>\n    </List>") && $has("<List ordered=\"true\">\n      <ListItem>注文する</ListItem>"), 'lists (list-item blocks too) and an ordered list');
 check($has('<Html><ul><li>飲み物<ul><li>コーヒー</li></ul></li></ul></Html>'), 'a nested list: an Html box');

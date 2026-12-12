@@ -696,7 +696,8 @@ $all = MysqlSql::catalog(Schema::TABLES, 'wge_', MysqlSql::COLLATION_MYSQL, []);
 $creates = array_values(array_filter($all, static fn (string $s): bool => str_starts_with($s, 'CREATE TABLE IF NOT EXISTS "wge_')));
 check(count($creates) === count(Schema::TABLES), 'an empty database: every table of the catalog made (' . count($creates) . ')');
 $alters = array_values(array_filter($all, static fn (string $s): bool => preg_match('/^ALTER TABLE "[a-z_]+" ADD COLUMN "(?!editions_one_live")/', $s) === 1));
-check($alters === ['ALTER TABLE "wge_page_meta" ADD COLUMN "path" LONGTEXT'], 'an empty database: the columns no CREATE TABLE has, added after it (page_meta.path alone): ' . json_encode($alters));
+// (page_meta.featured, a post's featured picture: blog.md §14, 2026-12-12.)
+check($alters === ['ALTER TABLE "wge_page_meta" ADD COLUMN "path" LONGTEXT', 'ALTER TABLE "wge_page_meta" ADD COLUMN "featured" LONGTEXT NOT NULL DEFAULT (\'\')'], 'an empty database: the columns no CREATE TABLE has, added after it (page_meta.path and page_meta.featured): ' . json_encode($alters));
 $indexNames = [];
 foreach (Schema::TABLES as $statements) {
     foreach ($statements as $sql) {
@@ -751,7 +752,7 @@ foreach (Schema::TABLES as $table => $statements) {
     }
 }
 check($differ === [], 'every table\'s columns from the catalog as SQLite\'s PRAGMA table_info gives them (cid, name, type, notnull, dflt_value, pk): ' . implode('; ', array_slice($differ, 0, 3)));
-check(array_column(MysqlSql::sqliteColumns(Schema::TABLES['page_meta']), 'name') === ['id', 'title', 'date', 'description', 'path'] && !in_array('rowid', array_column(MysqlSql::sqliteColumns(Schema::TABLES['cron_runs']), 'name'), true), 'page_meta with path, added after; cron_runs without MySQL\'s rowid');
+check(array_column(MysqlSql::sqliteColumns(Schema::TABLES['page_meta']), 'name') === ['id', 'title', 'date', 'description', 'path', 'featured'] && !in_array('rowid', array_column(MysqlSql::sqliteColumns(Schema::TABLES['cron_runs']), 'name'), true), 'page_meta with path and featured, added after; cron_runs without MySQL\'s rowid');
 $lite = null;
 
 // ------------------------------------------------- part 5: with a server

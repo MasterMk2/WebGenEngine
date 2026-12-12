@@ -320,6 +320,20 @@ check($status === 200 && !isset($pfiles['pages/access.wge']) && !isset($pfiles['
 [$status, $withMedia] = $admin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => true]);
 $mfiles = unzip($withMedia);
 check($status === 200 && ($mfiles['media/' . $picture] ?? null) === $png && json_decode($mfiles['manifest.json'], true)['files'][count($mfiles) - 3]['kind'] === 'media', 'with the pictures: the one a page uses, listed');
+// A post's featured picture (blog.md §14): in its item, its file with the pictures and counted on the screen,
+// though no source names it. Then back as it was (the file taken away once nothing names it).
+[, $fiUp] = $admin('POST', '/api/media', ['data' => base64_encode($png . "\0featured")]);
+$fiName = substr((string) ($fiUp['src'] ?? ''), strlen('../media/'));
+[$fiSet] = $admin('POST', '/api/pages/hello/meta', ['title' => '合成の記事', 'date' => '2026-12-01', 'featured' => $fiName]);
+[$status, $fiZip] = $admin('POST', '/api/site-source/export', ['of' => 'published', 'media' => true]);
+$fiFiles = unzip($fiZip);
+$fiItem = array_column(json_decode($fiFiles['manifest.json'], true)['files'], null, 'file')['posts/hello.wge'] ?? [];
+[, $fiInfo] = $admin('GET', '/api/site-source');
+check($fiSet === 200 && $status === 200 && ($fiItem['featured'] ?? null) === $fiName && isset($fiFiles['media/' . $fiName]) && ($fiInfo['media']['published']['count'] ?? null) === 2,
+    'a post\'s featured picture: in its item, its file with the pictures, counted: ' . json_encode([$fiSet, $fiItem, array_keys($fiFiles), $fiInfo['media'] ?? null]));
+[$fiOff] = $admin('POST', '/api/pages/hello/meta', ['title' => '合成の記事', 'date' => '2026-12-01', 'featured' => '']);
+[$fiGone] = $admin('POST', '/api/media/' . $fiName . '/delete', []);
+check($fiOff === 200 && $fiGone === 200, 'back as it was');
 foreach ([['of' => 'all'], ['of' => 'draft', 'media' => 'yes'], [1, 2], 'x'] as $body) {
     [$status] = $admin('POST', '/api/site-source/export', $body);
     check($status === 400, 'a choice not known is refused: ' . json_encode($body));

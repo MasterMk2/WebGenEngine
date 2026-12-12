@@ -465,6 +465,14 @@ check($status === 200 && str_contains((string) @file_get_contents($site . '/news
 check($status === 403 && $body['need'] === 'publish', 'a writer cannot rename a published page (it would change the site at once)');
 [$status] = $req('POST', '/api/pages/news/meta', ['title' => '公開後の題名', 'date' => '2026-11-30'], 'editor');
 check($status === 200, 'an editor can');
+// A featured picture (blog.md §14) is of the meta too: on a published page, the way needs publishing
+// before anything else; and it is a blog post's only (this site has no blog: its pages take none).
+[, , $fiUp] = $req('POST', '/api/media', ['data' => base64_encode("\x89PNG\r\n\x1A\n" . str_repeat("\5", 40))], 'writer');
+$fiName = basename((string) ($fiUp['src'] ?? ''));
+[$status, , $body] = $req('POST', '/api/pages/news/meta', ['title' => '公開後の題名', 'date' => '2026-11-30', 'featured' => $fiName], 'writer');
+check($fiName !== '' && $status === 403 && ($body['need'] ?? null) === 'publish', 'a writer cannot set a published page\'s featured picture (the site would change at once)');
+[$status, , $body] = $req('POST', '/api/pages/news/meta', ['title' => '公開後の題名', 'date' => '2026-11-30', 'featured' => $fiName], 'editor');
+check($status === 422 && ($body['reason'] ?? null) === 'invalid-featured', 'an editor neither, on a page of a site with no blog: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 [$status] = $req('POST', '/api/pages/news/undo-publish', ['versionId' => 2, 'unpublish' => true], 'writer');
 check($status === 403 && is_file($site . '/news/index.html'), 'a writer cannot take a page off the site');
 [$status, , $body] = $req('POST', '/api/pages/news/undo-publish', ['versionId' => 2, 'unpublish' => true], 'editor');
