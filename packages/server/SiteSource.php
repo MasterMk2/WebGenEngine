@@ -125,6 +125,8 @@ final class SiteSource
         'part_used_slots' => 'left',
         // What this site exported as plugins (nocode-plugins.md §4.9): its own record, never another site's source.
         'plugin_exports' => 'left',
+        // What the checker said of the plugins' stylesheets (plugins.md §12.3): this server's, of its files.
+        'plugin_styles' => 'left',
         // The Html contents its admins trusted to go out as written (rendering.md §7.23.6): this site's
         // decisions, never carried to another by its source.
         'raw_html' => 'left',
