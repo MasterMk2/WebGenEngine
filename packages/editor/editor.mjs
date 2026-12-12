@@ -19,6 +19,7 @@ import { defaultGroup, groupAfter, groupChoices, typeChoices } from './data-core
 import { choicesFromText, fieldAttrShown, fieldKey, followedName, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords, freeName, isFormClosed, nameKeys, nameProblemWords, namesTaken, namesToMend, problemPath, readName, textFromChoices, withOwnNames } from './forms-core.mjs';
 import { imageSizeProps, imageSizeWords } from './media-core.mjs';
 import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeEmptyItem, splitItem, withoutMarker } from './lists-core.mjs';
+import { joinParagraphNext, joinParagraphPrevious } from './paragraphs-core.mjs';
 import { blockOrder, canvasAction, chosenBlockWords, cutWords, EDGE_WORDS, movedWords, pasteRefusal, pasteTarget, step } from './keys-core.mjs';
 import { backToSaved, lostSaveFound } from './save-core.mjs';
 
@@ -110,6 +111,9 @@ const fontsUi = await Promise.all([import('./design-core.mjs'), import('../sourc
 const insertUi = await Promise.all([import('./insert-menu.mjs'), import('./patterns.mjs')])
   .then(([menu, patterns]) => ({ menu, patterns }))
   .catch(() => null);
+// The placeholder words the patterns and the starting pages leave (patterns.md §4.1), said before
+// publishing: a module of its own, loaded the same way; without it, nothing is said.
+const placeholderUi = await import('./placeholders-core.mjs').catch(() => null);
 // The uploaded files to choose again (docs/design/media.md): a module of its own, loaded so that a front
 // which passes the editor's files one by one, and not this one yet, leaves the fields as they were.
 const mediaUi = await import('./media-library.mjs').catch(() => null);
@@ -1807,6 +1811,7 @@ function onEditKey(e) {
   // While the IME is composing, Enter and Esc belong to the IME (R2).
   if (e.isComposing || ed.composing || e.keyCode === 229) return;
   if (nodeAt(state.doc, ed.path).type === 'ListItem' && onItemKey(e)) return;
+  if (nodeAt(state.doc, ed.path).type === 'Text' && onParagraphKey(e)) return;
   const mod = e.ctrlKey || e.metaKey;
   if (e.key === 'Escape') {
     e.preventDefault();
@@ -2453,6 +2458,31 @@ function onItemKey(e) {
     return true;
   }
   return false;
+}
+
+// Backspace at a paragraph's head joins it to the paragraph (or the list's last item) before it, and
+// Delete at its end takes in the paragraph after it, as in a word processor (editor-ux.md §3.13; what
+// each does to the page is in paragraphs-core.mjs). Tried on a copy of the page first: with nothing
+// to join with, or words that may not stand there, the key does what it did before (nothing at the
+// edge of the words) and what is being written stays as it is. True when the key was taken.
+function onParagraphKey(e) {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+  const back = e.key === 'Backspace';
+  if (!back && e.key !== 'Delete') return false;
+  const { el, path } = state.editing;
+  if (!caretAtEdge(el, back ? 'start' : 'end')) return false;
+  const own = inlineFromDom(el);
+  const join = back ? joinParagraphPrevious : joinParagraphNext;
+  try {
+    if (join(sf, sf.parse(state.source), path, own) === null) return false;
+  } catch {
+    return false;
+  }
+  e.preventDefault();
+  stopEditing();
+  // The words written so far and the joining are one edit: one undo step.
+  writeListEdit((doc) => join(sf, doc, path, own));
+  return true;
 }
 
 // Whether the block being written is empty in the source and still is: a paragraph or an item, which
@@ -3929,6 +3959,59 @@ function placeholdersLeft() {
   return left;
 }
 
+// The blocks of words whose words a pattern or a starting page left to be written over (patterns.md
+// §4.1: 「…を書きます」, 「〇〇円」, 「〒000-0000」…), where the photos are looked at, each Part's as it shows.
+const TEXT_TYPES = new Set(schema.components.filter((c) => c.kind === 'text').map((c) => c.name));
+function placeholderTextsLeft() {
+  if (!placeholderUi || !insertUi || !serverMode || !(siteMode || ping?.blog === true) || userPartOpen) return [];
+  const doc = sf.toJSON(state.doc);
+  const left = placeholderUi.placeholderTextsIn(doc, TEXT_TYPES);
+  if (!partsUi) return left;
+  doc.children.forEach(function look(n, i, _, at = [i]) {
+    if (n.type === 'Part') {
+      try {
+        const shown = partsUi.parts.expand({ type: 'document', children: [nodeAt(state.doc, at)] }, partDefs).doc;
+        for (const p of placeholderUi.placeholderTextsIn(sf.toJSON(shown), TEXT_TYPES)) left.push({ ...p, path: at });
+      } catch {
+        // Refused at its publish with its own words.
+      }
+    } else (n.children ?? []).forEach((c, k) => look(c, k, null, [...at, k]));
+  });
+  return left.sort((a, b) => comparePaths(a.path, b.path));
+}
+
+// The order of two paths in the page.
+function comparePaths(a, b) {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return a.length - b.length;
+}
+
+// Placeholder words left: asked whether to go on anyway (one may mean to write 「〇〇」; patterns.md §4.1),
+// never refused. `what`: 公開, 予約, 公開を依頼. Null to go on; else the words said once the first was chosen.
+function askPlaceholderTexts(what) {
+  const left = placeholderTextsLeft();
+  if (left.length === 0 || window.confirm(placeholderUi.placeholderTextWords(left, what))) return null;
+  return choosePlaceholderText(left, 0);
+}
+
+// Chooses the `i`th placeholder words and shows them, the keys on the preview (Enter writes in them,
+// §4.3), with a way to the next one; the words said.
+function choosePlaceholderText(left, i) {
+  const at = left[i].path;
+  selectOnly(at);
+  elementFor(at)?.scrollIntoView({ block: 'nearest' });
+  frameWrap.focus({ preventScroll: true });
+  const words = placeholderUi.placeholderChosenWords(left, i);
+  status(words, '', i + 1 < left.length ? { label: '次の仮の文を選ぶ', run: () => {
+    // Read again (one may have been written over meanwhile): the next after this one, else the first.
+    const now = placeholderTextsLeft();
+    if (now.length === 0) return;
+    const next = now.findIndex((p) => comparePaths(p.path, at) > 0);
+    choosePlaceholderText(now, next >= 0 ? next : 0);
+  } } : []);
+  return words;
+}
+
 // Says why it does not go on (`what`: 公開, 予約, 公開を依頼) with a way to the first one; true when it stopped.
 function stopForPlaceholders(what) {
   const left = placeholdersLeft();
@@ -3952,6 +4035,7 @@ async function publish() {
     return;
   }
   if (stopForPlaceholders('公開')) return;
+  if (askPlaceholderTexts('公開') !== null) return;
   await saveNow();
   // Pressed again before choosing: the choice stays offered (not words without its buttons).
   if (saving.conflict) {
@@ -4198,6 +4282,7 @@ async function readyToAsk() {
     return null;
   }
   if (stopForPlaceholders('公開を依頼')) return null;
+  if (askPlaceholderTexts('公開を依頼') !== null) return null;
   await saveNow();
   if (saving.conflict || state.source !== saving.savedSource) {
     status('保存できていないため、依頼できません', 'error');
@@ -4254,6 +4339,8 @@ let scheduling = null;
 async function scheduleReady() {
   if (state.sourceError) return 'ソースにエラーがあります。修正してから予約してください';
   if (placeholdersLeft().length > 0) return insertUi.patterns.placeholderWords(placeholdersLeft(), '予約');
+  const chosen = askPlaceholderTexts('予約');
+  if (chosen !== null) return chosen;
   await saveNow();
   if (saving.conflict || state.source !== saving.savedSource) return '保存できていないため、予約できません';
   // The version scheduled is published as it is: its forms' and fields' names stay (forms.md §2.1).

@@ -6,7 +6,7 @@
 // copy them to the site (§4.5). A plugin without scripts is added from a zip: checked first, then
 // added, off until it is turned on here.
 
-import { changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, partsLine, rulesLines, typesLine } from './plugins-core.mjs';
+import { changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, partsLine, rulesLines, rulesOffNote, typesLine } from './plugins-core.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -100,13 +100,20 @@ function render(plugins) {
     if (typesLine(p).length > 0) li.append(segmented('p', 'plugin-adds', typesLine(p)));
     if (partsLine(p).length > 0) li.append(segmented('p', 'plugin-adds', partsLine(p)));
     // Its rules (nocode-plugins.md §5.9), each as declared, above the rights they need.
-    const rules = rulesLines(p);
+    const rules = rulesLines(p, { listed: true });
     if (rules.length > 0) {
       li.append(text('p', 'plugin-adds', `追加するもの: フォームのルール ${rules.length} 個（サイトのルールのあとに実行されます）`));
       const ul = document.createElement('ul');
       ul.className = 'plugin-import-lines';
       ul.append(...rules.map(line));
       li.append(ul);
+      // Those an admin turned off are turned back on where they were turned off (the rules' screen).
+      const note = rulesOffNote(p);
+      if (note !== null) {
+        const hint = text('p', 'posts-hint', `${note} `);
+        hint.append(Object.assign(document.createElement('a'), { className: 'link', href: 'rules.html#plugin-rules', textContent: 'フォームのルールを開く' }));
+        li.append(hint);
+      }
     }
     if (Array.isArray(p.scripts) && p.scripts.length > 0) {
       li.append(text('p', 'plugin-adds', `追加するもの: スクリプト ${p.scripts.map((s) => `${s.file}（${SCRIPT_ON[s.on] ?? s.on}）`).join('、')}`));

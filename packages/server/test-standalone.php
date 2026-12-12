@@ -450,11 +450,22 @@ foreach ([['GET', '/editor/', null, null], ['GET', '/editor/login.html', null, n
     ['GET', '/api/ping', null, null], ['GET', '/api/ping', null, 'admin'], ['GET', '/api/pages', null, 'writer'], ['GET', '/api/users', null, 'writer'],
     ['GET', '/editor/none.html', null, null], ['GET', '/site/index.html', null, null], ['POST', '/api/login', [], null]] as [$method, $path, $body, $who]) {
     [$status, $headers] = $req($method, $path, $body, $who);
-    if (($headers['X-Frame-Options'] ?? null) !== 'DENY' || ($headers['Content-Security-Policy'] ?? null) !== "frame-ancestors 'none'") {
+    if (($headers['X-Frame-Options'] ?? null) !== 'DENY' || !in_array("frame-ancestors 'none'", array_map('trim', explode(';', $headers['Content-Security-Policy'] ?? '')), true)) {
         $framed[] = "{$method} {$path} ({$status})";
     }
 }
 check($framed === [], 'no answer may be put in a frame, by any page: ' . implode(', ', $framed));
+// The editor's pages run this server's scripts alone (standalone.md §7.1, v1's C21): none inline, no
+// handler in an attribute, no eval (editor-csp.test.mjs keeps packages/editor/ so); styles inline too
+// (the previews, srcdoc frames that take this policy) and from https addresses (the theme's fonts).
+[, $headers] = $req('GET', '/editor/');
+$csp = array_map('trim', explode(';', $headers['Content-Security-Policy'] ?? ''));
+$scriptSrc = array_values(array_filter($csp, static fn (string $d): bool => str_starts_with($d, 'script-src ')));
+check($scriptSrc === ["script-src 'self'"] && in_array("default-src 'self'", $csp, true) && in_array("object-src 'none'", $csp, true) && in_array("base-uri 'none'", $csp, true)
+    && in_array("connect-src 'self'", $csp, true) && in_array("form-action 'self'", $csp, true) && in_array("frame-ancestors 'none'", $csp, true), 'the editor\'s pages run this server\'s scripts alone: ' . ($headers['Content-Security-Policy'] ?? ''));
+[, $loginHeaders] = $req('GET', '/editor/login.html');
+[, $apiHeaders] = $req('GET', '/api/ping', null, 'admin');
+check(($loginHeaders['Content-Security-Policy'] ?? null) === $headers['Content-Security-Policy'] && ($apiHeaders['Content-Security-Policy'] ?? null) === $headers['Content-Security-Policy'], 'the same policy on every answer (the sign-in page, the API)');
 [$status, $headers] = $req('GET', '/');
 check($status === 302 && $headers['Location'] === '/editor/', '/ goes to the editor');
 [$status, , $theme] = $req('GET', '/source/theme.json', null, 'writer');
@@ -2152,6 +2163,11 @@ check($status === 200 && isset($pzOffs['rules']['tell']), 'an update keeps its r
 $rl['req']('POST', '/api/plugins/rules/disable', []);
 $rl['req']('POST', '/api/plugins/rules/enable', ['permissions' => ['rule-mail', 'rule-entries']]);
 check(isset($rl['plugins']->ruleOffs()['rules']['tell']), 'and so does turning the plugin off and on (its approval is taken and given again)');
+// The list of plugins (the admins') says which of its rules an admin turned off on the rules' screen, for
+// the plugins' screen to say so (A18's finding): that rule's row "off": true, the others as declared.
+$pzListed = array_column(array_column($rl['req']('GET', '/api/plugins')[1]['plugins'] ?? [], null, 'id')['rules']['rules'] ?? [], null, 'id');
+check(($pzListed['tell']['off'] ?? null) === true && !array_key_exists('off', $pzListed['keep'] ?? ['off' => 1]), 'the list says the rule an admin turned off is off, the others as declared: ' . json_encode($pzListed, JSON_UNESCAPED_UNICODE));
+check($rl['req']('GET', '/api/plugins', null, 'editor')[0] === 403, 'and the list stays the admins\'');
 [$status] = $rl['req']('POST', '/api/plugins/rules/disable', []);
 [$status2] = $rl['req']('POST', '/api/plugin-files/rules/delete', []);
 check($status === 200 && $status2 === 200 && !isset($rl['plugins']->ruleOffs()['rules']), 'deleted from the screen: what was turned off of it is forgotten, as its approval: ' . json_encode([$status, $status2, $rl['plugins']->ruleOffs()]));
@@ -2165,6 +2181,8 @@ $ro = $pzSite('ro', [$pzStall], null, [], static fn (): array => $pzForms);
 $ro['db']->exec('CREATE TABLE plugin_rule_offs (x TEXT)');
 [$status] = $pzImport($ro, $pzRuled([$pzTell], ['rule-mail'], '1.0.0', 'fresh'));
 [$status2] = $pzImport($ro, $pzRuled([$pzTell, $pzKeep], ['rule-mail', 'rule-entries'], '1.1.0', 'fresh'));
+[$listStatus, $roList] = $ro['req']('GET', '/api/plugins');
+check($listStatus === 200 && !str_contains(json_encode($roList), '"off":true'), 'and the list of plugins still answers, saying no rule off: ' . json_encode([$listStatus, $roList['reason'] ?? null]));
 [$status3] = $ro['req']('POST', '/api/plugin-files/fresh/delete', []);
 check([$status, $status2, $status3] === [200, 200, 200] && !is_dir("{$ro['added']}/fresh"), 'a table of offs this cannot read: added anew, updated and deleted all the same: ' . json_encode([$status, $status2, $status3]));
 unset($ro);
