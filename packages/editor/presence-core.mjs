@@ -5,7 +5,8 @@
 const NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 // Names shown at most; the rest are counted.
 const MOST = 3;
-const SAVE_NOTE = '同じところを直すと、保存のときにお知らせします。';
+// What saving does when both save (§3.3: the one who saves later chooses which to keep).
+const SAVE_NOTE = '相手が先に保存した場合は、あなたが保存するときに、どちらの内容を残すか選べます。';
 const ELSEWHERE = 'このページを別のタブ（または別の端末）でも開いています。';
 
 /** The names in an answer, each once, in its order; what is not a name is left out. */
@@ -25,12 +26,24 @@ function nameList(names) {
  * too. '' when there is nothing to say (no one, or an answer that is not the server's).
  */
 export function presenceWords(res) {
-  if (res === null || typeof res !== 'object' || res.ok === false) return '';
+  if (res === null || typeof res !== 'object' || res.ok !== true) return '';
   const names = Array.isArray(res.others) ? namesOf(res) : [];
   const parts = [];
   if (names.length > 0) parts.push(`${nameList(names)}がこのページを編集中です。${SAVE_NOTE}`);
   if (res.elsewhere === true) parts.push(ELSEWHERE);
   return parts.join('');
+}
+
+/**
+ * What an answer does (status, and its JSON or null): "show" (the server's own answer: written from
+ * it), "stop" (no such way here, signed out, not allowed: nothing more is sent, the line taken away),
+ * "keep" (the server's error for a while, an answer not the API's, not reached: the line as it was,
+ * so that a screen reader does not say it again).
+ */
+export function presenceStep(status, res) {
+  if ([401, 403, 404, 405].includes(status)) return 'stop';
+  if (status === 200 && res !== null && typeof res === 'object' && res.ok === true) return 'show';
+  return 'keep';
 }
 
 /** The mark beside a page in the list: "編集中：hanako さん"; '' for none. */

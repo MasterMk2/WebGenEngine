@@ -79,6 +79,8 @@
 | POST | `/api/pages/{id}/load`、`/draft` | `edit` |
 | POST | `/api/pages/{id}/meta` | `edit`。**ただし公開中のページは `publish`**（§4.7） |
 | GET | `/api/pages/{id}/versions`、`/versions/{n}` | `edit` |
+| POST | `/api/pages/{id}/presence` | `edit`（エディタの心拍。変更の記録に残さず、セッションの放置の時刻を延ばさない。editor-ux.md §6.1） |
+| GET | `/api/presence` | `edit`（一覧の「編集中」の印。セッションの放置の時刻を延ばさない） |
 | POST | `/api/pages/{id}/publish`、`/undo-publish`、`/delete`、`/restore` | `publish` |
 | GET | `/api/plugins` | `admin`（plugins.md §5） |
 | POST | `/api/plugins/{id}/enable`、`/disable` | `admin` |

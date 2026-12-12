@@ -628,10 +628,13 @@ final class Standalone
             return self::refused($target, 403, 'forbidden');
         }
         $token = self::cookieOf($headers['cookie'] ?? '', $this->cookie);
-        // The editor's beat (editor-ux.md §6.1): read without counting the session as used, and kept
-        // out of the record of changes (a line every 30 s), as it changes nothing of the site.
+        // The editor's beat and the list's reading every minute (editor-ux.md §6.1): read without
+        // counting the session as used (a screen left open never keeps it from its two hours left
+        // alone); the beat kept out of the record of changes (a line every 30 s), as it changes
+        // nothing of the site.
         $beat = $method === 'POST' && preg_match(self::PRESENCE, $target) === 1;
-        $account = $token === null ? null : $this->accounts->session($token, !$beat);
+        $quiet = $beat || ($method === 'GET' && $target === '/api/presence');
+        $account = $token === null ? null : $this->accounts->session($token, !$quiet);
         $need = isset($route[3]) && $this->isLive($target) ? $route[3] : $route[2];
         if ($method === 'POST' && $account !== null && !$beat) {
             $this->actor = $account['name'];

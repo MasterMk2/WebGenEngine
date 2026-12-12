@@ -3,7 +3,7 @@
 // nothing is locked, saving keeps its 409 (§3.3). Where the server has no such way (a front, the
 // editor alone in a browser), nothing is shown and nothing more is sent.
 
-import { newTab, presenceMark, presenceWords } from './presence-core.mjs';
+import { newTab, presenceMark, presenceStep, presenceWords } from './presence-core.mjs';
 
 const BEAT_MS = 30_000;
 const LIST_MS = 60_000;
@@ -36,21 +36,24 @@ export function startPresence(pageId, bar) {
 
   async function beat() {
     if (stopped) return;
+    let status = 0;
     let res = null;
     try {
       const r = await fetch(url, { method: 'POST', cache: 'no-store', headers: HEADERS, body: JSON.stringify({ tab }) });
-      // No such way here, the page gone, or signed out: say nothing, and send no more.
-      if (r.status === 401 || r.status === 403 || r.status === 404) {
-        stop();
-        show('');
-        return;
-      }
+      status = r.status;
       res = await r.json().catch(() => null);
     } catch {
-      // Not reached this time: the line stays as it was; the next beat tries again.
-      return;
+      // Not reached this time: kept as it was (presenceStep); the next beat tries again.
     }
-    if (!stopped) show(presenceWords(res));
+    if (stopped) return;
+    const step = presenceStep(status, res);
+    // No such way here, the page gone, signed out: say nothing, and send no more.
+    if (step === 'stop') {
+      stop();
+      show('');
+    } else if (step === 'show') {
+      show(presenceWords(res));
+    }
   }
 
   function start() {
@@ -76,14 +79,32 @@ export function startPresence(pageId, bar) {
 
 /**
  * The list's marks (posts.mjs): beside each page's state, who has it open; read now and every
- * minute while the list is seen. `call` is the list's own (GET).
+ * minute while the list is seen. Where the server has no such way, or one is signed out, it is read
+ * no more; on the server's error for a while, the marks stay as they were.
  */
-export function listPresence(call) {
+export function listPresence() {
+  let timer = null;
+  let stopped = false;
   async function mark() {
-    if (document.hidden) return;
-    const res = await call('/presence');
+    if (stopped || document.hidden) return;
+    let status = 0;
+    let res = null;
+    try {
+      const r = await fetch('../api/presence', { cache: 'no-store' });
+      status = r.status;
+      res = await r.json().catch(() => null);
+    } catch {
+      // Not reached: the marks as they were.
+    }
+    const step = presenceStep(status, res);
+    if (step === 'stop') {
+      stopped = true;
+      clearInterval(timer);
+      for (const old of document.querySelectorAll('.post-presence')) old.remove();
+      return;
+    }
+    if (step !== 'show' || res.pages === null || typeof res.pages !== 'object') return;
     for (const old of document.querySelectorAll('.post-presence')) old.remove();
-    if (!res?.ok || res.pages === null || typeof res.pages !== 'object') return;
     for (const [page, names] of Object.entries(res.pages)) {
       const text = presenceMark(names);
       if (text === '') continue;
@@ -99,7 +120,7 @@ export function listPresence(call) {
       }
     }
   }
-  setInterval(mark, LIST_MS);
+  timer = setInterval(mark, LIST_MS);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) mark();
   });

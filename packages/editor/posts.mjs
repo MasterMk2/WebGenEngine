@@ -836,7 +836,7 @@ if (ping.ok === false) {
   // pass its files leaves this list as it was.
   reviews = await import('./review.mjs').then((m) => m.reviewList({ call, refresh, status })).catch(() => null);
   // Who has a page open (editor-ux.md §6.1): a module of its own, loaded as the requests' are.
-  presence = await import('./presence.mjs').then((m) => m.listPresence(call)).catch(() => null);
+  presence = await import('./presence.mjs').then((m) => m.listPresence()).catch(() => null);
   // A site made from a starting set (patterns.md §3): a module of its own, loaded as the requests' are.
   if (siteMode) starter = await import('./starter.mjs').then((m) => m.starterPanel({ call, refresh, ping, taken: () => taken })).catch(() => null);
   // A blog's categories (taxonomy.md §6.2): a module of its own, loaded as the requests' are.
