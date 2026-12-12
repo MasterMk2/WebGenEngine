@@ -400,6 +400,22 @@ for ($i = 0; $i < 25; $i++) {
 $keptBytes = array_map(static fn (string $path): string => (string) file_get_contents($path), glob($keepDir . '/history/theme-*.json') ?: []);
 sort($keptBytes, SORT_NUMERIC);
 check($keptBytes === array_map('strval', range(5, 24)), 'kept 25 times in one second: the newest 20 stay: ' . json_encode($keptBytes));
+// The wall clock set back (in WSL2 by about 0.6 s every 33 s or so; a server's by its time service): one kept
+// after it is still the newest, listed first and pruned last. It takes the second of the newest kept when that
+// is later than now (by an hour at most; past that, its own: a file put there by hand, a clock put right).
+// Before 2026-12-12 it sorted as older than the one kept before it, and test-standalone put back the wrong one.
+$backDir = $data . '/keep-clock-back';
+mkdir($backDir);
+$before = SiteFiles::keep($backDir, 'theme', 'before', '20261212-120001');
+$after = SiteFiles::keep($backDir, 'theme', 'after', '20261212-120000');
+$farBack = SiteFiles::keep($backDir, 'theme', 'far back', '20261212-100000');
+for ($i = 0; $i < 19; $i++) {
+    SiteFiles::keep($backDir, 'theme', "then {$i}", '20261212-120000');
+}
+$left = array_map(static fn (string $path): string => (string) file_get_contents($path), glob($backDir . '/history/theme-*.json') ?: []);
+check(basename($before) === 'theme-20261212-120001.json' && basename($after) === 'theme-20261212-120001-2.json' && basename($farBack) === 'theme-20261212-100000.json'
+    && !in_array('before', $left, true) && in_array('after', $left, true) && !in_array('far back', $left, true) && count($left) === 20,
+    'kept after the clock went back: the newest still, the one before pruned first: ' . json_encode([basename($before), basename($after), basename($farBack), $left], JSON_UNESCAPED_UNICODE));
 [$status, , $body] = $post('/api/editions/2027/theme', ['theme' => null, 'expectedHash' => $sha($themeFile)]);
 check($status === 200 && $body['hash'] === null && $body['theme'] === null && !is_file($themeFile), 'null takes the theme away: the default one again');
 check(str_contains((string) file_get_contents($preview . '/2027/style.css'), strtolower((string) $defaultTheme['color']['primary'])) || str_contains((string) file_get_contents($preview . '/2027/style.css'), (string) $defaultTheme['color']['primary']), 'its pages are written with the default theme');

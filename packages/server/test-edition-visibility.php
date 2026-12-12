@@ -351,7 +351,8 @@ check(($editionOf('2027')['visibility'] ?? null) === 'noindex' && $snapshot($p27
 // Held only for a moment (a list read, a short save): a person's change waits for it, and is done.
 $lockFile = fopen($data . '/.editions.lock', 'c');
 flock($lockFile, LOCK_SH);
-$t0 = microtime(true);
+// How long it waited, by the clock that never goes back (the wall clock is set back now and then: in WSL2 by about 0.6 s).
+$t0 = hrtime(true);
 $body = json_encode(['visibility' => 'public']);
 $ts = (string) (int) floor(microtime(true) * 1000);
 $nn = $nonce();
@@ -364,7 +365,7 @@ stream_set_timeout($sock, 60);
 $waited = (string) stream_get_contents($sock);
 fclose($sock);
 clearstatcache();
-check(preg_match('#^HTTP/\S+ 200#', $waited) === 1 && microtime(true) - $t0 >= 0.4 && ($editionOf('2027')['visibility'] ?? null) === 'public', 'a lock held for half a second: the change waits for it and is done (not busy)');
+check(preg_match('#^HTTP/\S+ 200#', $waited) === 1 && (hrtime(true) - $t0) / 1e9 >= 0.4 &&($editionOf('2027')['visibility'] ?? null) === 'public', 'a lock held for half a second: the change waits for it and is done (not busy)');
 [$s] = $post('/api/editions/2027/visibility', ['visibility' => 'noindex']);
 check($s === 200 && $snapshot($p27) === $prev0, 'and back as it was');
 
