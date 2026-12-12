@@ -431,6 +431,17 @@ $redirects->add([['from' => '/media/x/', 'kind' => 'page', 'id' => 'access'], ['
 $api->syncRedirects();
 [, $list] = $api->handle('GET', '/api/redirects', '', []);
 check(array_map(static fn (string $f): ?string => rowOf($list, $f)['state'] ?? null, ['/media/x/', '/blog/old/', '/style.css', '/_wge/x/', '/sitemap.xml']) === ['reserved', 'reserved', 'reserved', 'reserved', 'reserved'] && !is_dir($siteDir . '/media/x') && !is_dir($siteDir . '/blog/old'), 'WebGenEngine\'s own folders and files: never');
+// Its own files' names as a folder (a category's base /style.css/, #226's review, low 1) and its own
+// places in other cases (info 4): never either. A folder of such a name would keep WGE from writing
+// the file (the top page, the style sheet) with a 409 that never says why.
+$asFolders = ['/style.css/news/', '/index.html/x/', '/404.html/x/', '/feed.xml/x/', '/sitemap.xml/x/', '/Media/x/', '/_WGE/x/', '/BLOG/x/'];
+$redirects->add(array_map(static fn (string $f): array => ['from' => $f, 'kind' => 'page', 'id' => 'access'], $asFolders), 'import', null, 1);
+$api->syncRedirects();
+[, $list] = $api->handle('GET', '/api/redirects', '', []);
+$asFolderStates = array_map(static fn (string $f): ?string => rowOf($list, $f)['state'] ?? null, $asFolders);
+check($asFolderStates === array_fill(0, count($asFolders), 'reserved') && !is_dir($siteDir . '/style.css') && !is_dir($siteDir . '/index.html') && !is_dir($siteDir . '/Media'), 'WebGenEngine\'s own files\' names as a folder, and its own folders in capitals: never: ' . json_encode(array_combine($asFolders, $asFolderStates)));
+$redirects->delete($asFolders);
+$api->syncRedirects();
 // A link on the way: never written through.
 symlink($tmp, $siteDir . '/linked');
 $redirects->add([['from' => '/linked/x/', 'kind' => 'page', 'id' => 'access']], 'import', null, 1);

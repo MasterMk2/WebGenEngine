@@ -4169,14 +4169,21 @@ final class Api
     {
         $file = $stub ?? substr($from, 1);
         $names = explode('/', rtrim($file, '/'));
+        // Compared in lower case: on a file system that does not tell cases apart, Media/ is media/
+        // (#226's review, info 4). Only refuses more.
+        $lower = strtolower($file);
         foreach ($this->redirects?->editorFolders() ?? [] as $folder) {
-            if ($file === $folder || str_starts_with($file, $folder . '/')) {
+            $folder = strtolower($folder);
+            if ($lower === $folder || str_starts_with($lower, $folder . '/')) {
                 return 'editor';
             }
         }
-        // A blog alone's folders of its lists' pages: category/, tag/ and page/ (blog.md §14).
-        $kept = ['media', '_wge', ...$this->reserved, ...($this->withBlog() ? ['blog'] : []), ...($this->site === null ? [...array_values(Taxonomy::FOLDERS), Blog::PAGES] : [])];
-        if (in_array($names[0], $kept, true) || in_array($file, ['index.html', 'style.css', 'sitemap.xml', 'feed.xml', Site::NOT_FOUND_PATH], true)) {
+        // A blog alone's folders of its lists' pages: category/, tag/ and page/ (blog.md §14). WGE's
+        // own files are kept as a first folder's name too: a page put at style.css/news/ would make a
+        // folder that keeps WGE from writing style.css, with a 409 that never says why (#226's review,
+        // low 1: a category's base /style.css/).
+        $kept = array_map('strtolower', ['media', '_wge', ...$this->reserved, ...($this->withBlog() ? ['blog'] : []), ...($this->site === null ? [...array_values(Taxonomy::FOLDERS), Blog::PAGES] : []), 'index.html', 'style.css', 'sitemap.xml', 'feed.xml', Site::NOT_FOUND_PATH]);
+        if (in_array(strtolower($names[0]), $kept, true)) {
             return 'reserved';
         }
         // A blog on its own writes each post in a folder of its id.
