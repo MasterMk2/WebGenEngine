@@ -6,28 +6,17 @@
 <title>記事一覧 – WebGenEngine</title>
 <link rel="stylesheet" href="editor.css">
 </head>
-<body class="posts-body">
+<body class="posts-body with-nav">
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
   <span class="page-name" id="site-name">記事一覧</span>
-  <!-- On a phone the ways in below fold under this button (editor.css); elsewhere it is not shown. -->
-  <button type="button" class="tools-toggle" id="tools-toggle" aria-expanded="false" aria-controls="tools-links">メニュー</button>
-  <div class="group end" id="tools-links">
-    <a id="media-link" class="link" href="media.html" hidden>メディア</a>
-    <a id="settings-link" class="link needs-admin" href="settings.html" hidden>サイト設定</a>
-    <a id="theme-link" class="link needs-admin" href="theme.html" hidden>色・スタイル</a>
-    <a id="types-link" class="link needs-admin" href="types.html" hidden>データの種類</a>
-    <a id="plugins-link" class="link needs-admin" href="plugins.html" hidden>プラグイン</a>
-    <a id="design-link" class="link needs-admin" href="design.html" hidden>フォント</a>
-    <a id="editions-link" class="link needs-admin" href="editions.html" hidden>エディション</a>
-    <a id="source-link" class="link needs-admin" href="source.html" hidden>エクスポート・インポート</a>
-    <a id="import-link" class="link needs-admin" href="import.html" hidden>WordPress からインポート</a>
-    <a id="redirects-link" class="link needs-admin" href="redirects.html" hidden>アドレスの転送</a>
-    <a id="inquiries-link" class="link needs-publish" href="inquiries.html" hidden>お問い合わせ</a>
+  <!-- The ways in to the other screens are the navigation's on the left (editor-ux.md §4.1.1, admin-nav.mjs). -->
+  <div class="group end">
     <a id="view-site" class="link" href="../site/" target="_blank" rel="noopener" hidden>サイトを見る</a>
   </div>
   <p class="edition-bar" id="edition-bar" hidden></p>
 </header>
+<nav class="admin-nav" id="admin-nav" hidden></nav>
 <main class="posts" id="posts">
   <form class="new-post" id="new-post">
     <h1 id="new-heading">新しい記事</h1>
@@ -132,6 +121,7 @@
   </div>
   <p class="posts-status" id="entry-status" role="status" aria-live="polite"></p>
 </main>
+<script type="module" src="admin-nav.mjs"></script>
 <script type="module" src="posts.mjs"></script>
 </body>
 </html>
