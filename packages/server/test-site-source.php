@@ -349,8 +349,14 @@ $seTopMeta = ['title' => '合成のトップ', 'path' => 'index.html'];
 [$status, $seZip] = $admin('POST', '/api/site-source/export', ['of' => 'published', 'media' => false]);
 $seItems = array_column(json_decode(unzip($seZip)['manifest.json'], true)['files'], null, 'file');
 check($status === 200 && !array_key_exists('seoTitle', $seItems['posts/hello.wge'] ?? ['seoTitle' => 1]) && !array_key_exists('noindex', $seItems['posts/hello.wge'] ?? []) && !array_key_exists('seoTitle', $seItems['pages/index.wge'] ?? ['seoTitle' => 1]), 'none set: the items as before');
+$seNone = $seZip;
 [$seSet] = $admin('POST', '/api/pages/hello/meta', ['title' => '合成の記事', 'date' => '2026-12-01', 'seoTitle' => '合成の記事を読む', 'noindex' => true]);
 [$seSet2] = $admin('POST', '/api/pages/top/meta', $seTopMeta + ['seoTitle' => '合成の祭 | 公式サイト']);
+// A zip without them (none set then, or made before them: the keys are written only when set) says the
+// site's differ; never put back.
+[$status, $seBack] = $admin('POST', '/api/site-source/check', ['zip' => base64_encode($seNone)]);
+$seByFile = array_column($seBack['items'] ?? [], null, 'file');
+check($status === 200 && ($seByFile['posts/hello.wge']['meta'] ?? null) === ['seoTitle', 'noindex'] && ($seByFile['pages/index.wge']['meta'] ?? null) === ['seoTitle'], 'a zip without them: said as differing: ' . json_encode([$seByFile['posts/hello.wge'] ?? null, $seByFile['pages/index.wge'] ?? null], JSON_UNESCAPED_UNICODE));
 [$status, $seZip] = $admin('POST', '/api/site-source/export', ['of' => 'published', 'media' => false]);
 $seItems = array_column(json_decode(unzip($seZip)['manifest.json'], true)['files'], null, 'file');
 check($seSet === 200 && $seSet2 === 200 && $status === 200 && ($seItems['posts/hello.wge']['seoTitle'] ?? null) === '合成の記事を読む' && ($seItems['posts/hello.wge']['noindex'] ?? null) === true

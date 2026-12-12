@@ -1027,7 +1027,9 @@ final class SiteSource
 
     /**
      * The titles and such the manifest says that the server does not (site-export.md §4.4): never put
-     * back, said so. Only what the manifest gives as a string is looked at.
+     * back, said so. Only what the manifest gives as a string is looked at; but a title for search
+     * results and noindex (wp-import.md §12.9), written only when set, are none when it leaves them out
+     * (a zip made before them says the site's differ, when the site has them).
      */
     private function metaNote(array $item, string $id, string $kind, array $server): array
     {
