@@ -233,7 +233,10 @@ return [
     //   'smtp' => ['host' => 'smtp.example.jp', 'port' => 587, 'security' => 'starttls',
     //              'user' => 'noreply@example.jp', 'password' => '…'],
     // 'security' is 'starttls' (port 587) or 'tls' (port 465): it is always encrypted, and the
-    // server's certificate always checked. The password stays in this file only.
+    // server's certificate always checked. The password stays in this file only; or, where this
+    // folder is copied elsewhere (a backup of the whole folder), in a file of its own outside it,
+    // named in place of 'password' (one line; never inside siteDir; mail.md §16.5):
+    //              'user' => 'noreply@example.jp', 'passwordFile' => '/path/outside/this/folder/smtp-password'],
     'smtp' => null,
 ];
 
@@ -360,6 +363,8 @@ WebGenEngine の更新は、配布元（GitHub のリリース）の署名を確
 
 メールは、このサーバーのメール送信機能（PHP の mail 関数）で送信します。届かないときは、settings.php の smtp に
 サーバー会社の SMTP サーバー（ホスト名・ポート・ユーザー名・パスワード）を書くと、そこから送信します（暗号化した接続だけ）。
+パスワードを settings.php に書きたくないとき（{$name} のフォルダごとバックアップするときなど）は、password の代わりに
+passwordFile にパスワードだけを書いたファイルの絶対パスを書きます（1 行。公開サイトのフォルダの中には置けません）。
 
 HTTPS を有効にしてから開いてください（http:// の編集画面は動きません）。
 mod_rewrite が使えないサーバーでは、編集画面が開きません。

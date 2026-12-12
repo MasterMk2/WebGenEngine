@@ -15,7 +15,7 @@ export const featuredSrc = (name) => (typeof name === 'string' && featuredName(`
 export function featuredHint(name) {
   return name
     ? '記事の一覧・ブログの目次・SNS などで共有するときの画像に使います。'
-    : '選択していないときは、本文の最初の画像を使います（記事の一覧・ブログの目次・SNS などで共有するときの画像）。';
+    : '選択していないときは、本文の最初の画像を使います（記事の一覧・ブログの目次・SNS などで共有するときの画像）。共有するときは、WebP でない画像を先に使い、無ければサイト設定の共有の画像を使います。';
 }
 
 /** The words after a save: the site changes at once where the post is published, as its title does. */
