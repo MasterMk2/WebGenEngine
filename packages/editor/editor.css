@@ -313,6 +313,12 @@ button.danger { color: var(--danger); }
 .part-save { display: grid; gap: 4px; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
 .part-save > button { justify-self: start; }
 .parts-sub { margin: 16px 0 4px; font-size: 14px; }
+/* A block of a part's own page made a slot or not (nocode-plugins.md §3.5, v1's A6). */
+.slot-switch { display: grid; gap: 4px; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.slot-switch-row { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.slot-switch input { flex: none; width: 20px; height: 20px; margin: 0; }
+.slot-switch p { margin: 0; overflow-wrap: anywhere; }
+.slot-switch .problem { color: var(--danger); }
 /* 「レイアウトを使わない」 in the panel of a page in a layout (classic-theme-import.md §3.7.5). */
 .layout-choice { display: grid; gap: 4px; margin: 0 0 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .layout-choice-row { display: flex; align-items: center; gap: 8px; min-height: 28px; }
@@ -592,6 +598,17 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .recovery h3 { margin: 0; font-size: 15px; }
 .recovery-codes { margin: 0; padding-left: 2.2em; display: grid; grid-template-columns: repeat(auto-fill, minmax(10em, 1fr)); gap: 4px 16px; font-family: ui-monospace, Consolas, monospace; font-size: 16px; }
 .recovery-kept { display: flex; align-items: center; gap: 6px; }
+/* The backup codes as printed (account.mjs): never on screen; when printing, nothing else. */
+.recovery-sheet { display: none; }
+@media print {
+  body.printing-codes > :not(.recovery-sheet) { display: none !important; }
+  /* Not the screen's grid of the left navigation (body.with-nav, later in this file): the sheet takes the page's width. */
+  body.printing-codes { display: block !important; background: #fff; color: #000; }
+  body.printing-codes .recovery-sheet { display: block; font-size: 12pt; }
+  .recovery-sheet h1 { font-size: 16pt; margin: 0 0 8pt; }
+  .recovery-sheet p { margin: 0 0 6pt; }
+  .recovery-sheet ol { margin: 12pt 0 0; padding-left: 2.2em; columns: 2; font-family: ui-monospace, Consolas, monospace; font-size: 14pt; line-height: 1.8; }
+}
 .password-ask { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
 #sessions { display: grid; gap: 8px; }
 /* Where the server keeps no accounts (behind a front, router.php), account.mjs hides these: their display above would keep them shown. */
@@ -1551,3 +1568,44 @@ a.button-link.primary:hover { background: #0842a0; }
   .rule-map-row { grid-template-columns: minmax(0, 1fr); }
   .rule-row select, .rule-row input { flex-basis: 100%; }
 }
+
+/* The admin screens' navigation on the left (editor-ux.md §4.1.1, admin-nav.mjs): a column of its own beside
+   the screen, always in sight, the screen's own item marked; on a phone (640px and less) it folds under
+   「メニュー」 in the toolbar and opens above the screen as full rows to press. */
+/* As tall as the screen's content (not the window's 100%), so that the column holds the whole height and
+   the navigation stays in sight down a long list. */
+body.with-nav { height: auto; min-height: 100%; grid-template-columns: 13rem minmax(0, 1fr); grid-template-rows: auto 1fr; }
+body.with-nav > .toolbar { grid-column: 1 / -1; }
+body.with-nav > .admin-nav { grid-column: 1; grid-row: 2 / span 20; align-self: start; position: sticky; top: 0; max-height: 100vh; overflow-y: auto; padding: 12px 8px 24px; }
+body.with-nav > :not(.toolbar, .admin-nav) { grid-column: 2; min-width: 0; }
+.admin-nav[hidden] { display: none; }
+.admin-nav-head { margin: 16px 8px 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.admin-nav-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.admin-nav-list a { display: flex; align-items: center; min-height: 32px; padding: 4px 8px; border-radius: 6px; color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.admin-nav-list a:hover { background: var(--accent-soft); color: var(--accent); }
+.admin-nav-list a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.admin-nav-list a.alert { color: var(--danger); font-weight: 700; }
+.nav-toggle { display: none; }
+@media (max-width: 640px) {
+  /* One column in the page's order: the toolbar, the navigation when opened, the screen. */
+  body.with-nav { display: block; }
+  body.with-nav > .admin-nav { position: static; max-height: none; padding: 4px 12px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  body.with-nav > .admin-nav:not(.open) { display: none; }
+  .admin-nav-list a { min-height: 44px; }
+  .toolbar .nav-toggle { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; margin-left: auto; }
+  .toolbar .nav-toggle::after { content: "▾"; color: var(--muted); }
+  .toolbar .nav-toggle[aria-expanded="true"]::after { content: "▴"; }
+  .toolbar .nav-toggle + .group.end { margin-left: 0; }
+}
+/* The admin home (home.html): the ways to make one, then the lists, as the list of pages draws its rows. */
+.home-title { margin: 0; font-size: 20px; }
+.home-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.home-steps .home-step-list { margin: 0; padding: 10px 16px 10px 36px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 6px; }
+.home-step-list li a { font-weight: 600; }
+.home-step-list li.done { color: var(--muted); }
+.home-step-list .home-step-also { margin-left: 8px; font-weight: normal; font-size: 13px; }
+.home-step-done { color: var(--ok); }
+.home-security-line { margin: 0; padding: 10px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.home-security-line.alert, .home-security-line.error { border-color: var(--danger); color: var(--danger); font-weight: 600; }
+.home-security-line.notice { border-color: var(--warn); color: var(--warn); }
+.home-security-line a { font-weight: normal; margin-left: 8px; }

@@ -6,7 +6,7 @@
 <title>アカウント – WebGenEngine</title>
 <link rel="stylesheet" href="editor.css">
 </head>
-<body class="posts-body">
+<body class="posts-body with-nav">
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
   <a class="link" href="posts.html" id="list-link">一覧</a>
@@ -63,11 +63,12 @@
 
     <section class="recovery" id="recovery" aria-labelledby="recovery-title" hidden>
       <h3 id="recovery-title">バックアップコード</h3>
-      <p>スマートフォンをなくしたり機種変更したりしたときに、6 桁の確認コードの代わりに入力するコードです。各コードは 1 回だけ使えます。<strong>この画面を閉じると、二度と表示されません。</strong>紙に書き写すか、パスワード管理ソフトなどに保存してください。</p>
+      <p>スマートフォンをなくしたり機種変更したりしたときに、6 桁の確認コードの代わりに入力するコードです。各コードは 1 回だけ使えます。<strong>この欄を閉じたり、このページを離れたりすると、二度と表示されません。</strong>印刷するか紙に書き写すか、パスワード管理ソフトなどに保存してください。</p>
       <ol class="recovery-codes" id="recovery-codes"></ol>
       <div class="account-actions">
         <button type="button" id="recovery-copy">コピー</button>
         <button type="button" id="recovery-save">ファイルに保存</button>
+        <button type="button" id="recovery-print">印刷</button>
       </div>
       <label class="recovery-kept"><input type="checkbox" id="recovery-kept"> バックアップコードを安全な場所に保存しました</label>
       <div class="account-actions">
@@ -226,6 +227,10 @@
     </form>
   </section>
 </main>
+<!-- The backup codes as printed (standalone.md §10.4): filled only while the print dialog is open, then
+     emptied; on screen it is never shown, and printing shows nothing else. -->
+<section class="recovery-sheet" id="recovery-sheet" aria-hidden="true"></section>
+<script type="module" src="admin-nav.mjs"></script>
 <script type="module" src="account.mjs"></script>
 </body>
 </html>

@@ -9,6 +9,8 @@ import { markWords } from './security-core.mjs';
 
 export async function securityMark() {
   if (/(?:^|\/)security\.html$/.test(location.pathname)) return;
+  // A screen with the navigation on the left: its item says it (admin-nav.mjs, editor-ux.md §4.1.1).
+  if (document.getElementById('admin-nav')) return;
   let summary = null;
   try {
     const res = await fetch('../api/security/summary', { cache: 'no-store' });

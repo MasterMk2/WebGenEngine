@@ -725,7 +725,9 @@ final class WpImport
             // ACF's values, as the browser's core planned them (wp-plugin-data.md §9.11): the file is
             // then read with the field keys it names.
             $extras += ['acf' => ImportData::read($input['acf'] ?? null)];
-            unset($input['links'], $input['yoast'], $input['aioseo'], $input['forms'], $input['acf']);
+            // The fixed pages' sections' width the theme's measured pages say (B14): the zip's screen sends it.
+            $extras += ['pageWidth' => self::readPageWidth($input['pageWidth'] ?? null)];
+            unset($input['links'], $input['yoast'], $input['aioseo'], $input['forms'], $input['acf'], $input['pageWidth']);
             $fields = ImportData::wanted($extras['acf']);
             $read = static fn (): array => Wxr::fromString($bytes, $fields);
             return [200, ['ok' => true] + (($input['dryRun'] ?? false) ? ['dryRun' => true, 'report' => $this->check($read, $file, $extras)] : $this->import($read, $file, $actor, $extras))];
@@ -945,7 +947,7 @@ final class WpImport
         if ($this->api->redirects() !== null) {
             $tax = $this->api->taxonomy();
             $lists = $plan['termLists'];
-            $terms = $tax === null || $posts === [] || ($lists['category'] === [] && $lists['tag'] === []) ? [] : $this->termRedirects($lists, $this->usedLists($lists, $posts, $tax), null);
+            $terms = $tax === null || $posts === [] || ($lists['category'] === [] && $lists['tag'] === []) ? [] : $this->termRedirects($lists, $this->usedLists($lists, $posts, $tax), null, $plan['termBases']);
             $report['redirects'] = $this->redirectCounts(array_column($plan['redirects'], null, 'from') + $terms, $plan['noRedirect'], null);
         }
         return $report;
@@ -1085,7 +1087,7 @@ final class WpImport
             // The old addresses kept, to go on to what they were (redirects.md §2), with the pages.
             $redirects = $this->api->redirects();
             if ($redirects !== null) {
-                $rows = array_column($plan['redirects'], null, 'from') + ($this->termsGiven === null ? [] : $this->termRedirects($plan['termLists'], $this->termsGiven['used'], $this->termsGiven['map']));
+                $rows = array_column($plan['redirects'], null, 'from') + ($this->termsGiven === null ? [] : $this->termRedirects($plan['termLists'], $this->termsGiven['used'], $this->termsGiven['map'], $plan['termBases']));
                 $report['redirects'] = $this->redirectCounts($rows, $plan['noRedirect'], $redirects->add(array_values($rows), 'import', $run, $at));
             }
             if ($this->testHook !== null) {
@@ -1814,12 +1816,12 @@ final class WpImport
             $heading = !($postsInLayout && $e['kind'] === 'post');
             try {
                 try {
-                    $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? 'normal' : 'narrow', $featured, $it['link'], $it['id'], $table['nodes'] ?? [], $heading);
+                    $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? ($extras['pageWidth'] ?? 'normal') : 'narrow', $featured, $it['link'], $it['id'], $table['nodes'] ?? [], $heading);
                 } catch (ContentTooBig $tooBig) {
                     if (($table['nodes'] ?? []) === [] || $tooBig->reason === 'too-big-file') {
                         throw $tooBig;
                     }
-                    $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? 'normal' : 'narrow', $featured, $it['link'], $it['id'], [], $heading);
+                    $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? ($extras['pageWidth'] ?? 'normal') : 'narrow', $featured, $it['link'], $it['id'], [], $heading);
                     $table = ['nodes' => [], 'notes' => [ImportData::tableLeft()], 'images' => $table['images']];
                 }
             } catch (ContentTooBig $tooBig) {
@@ -1982,7 +1984,7 @@ final class WpImport
             // file's post types for the screen's plan (§9.5).
             $report['acf'] = $data->report();
         }
-        return ['report' => self::fitReport(self::utf8Deep($report)), 'writes' => $writes, 'posts' => $posts, 'existing' => $existing, 'termLists' => $lists, 'redirects' => array_values($redirects), 'noRedirect' => $noRedirect, 'forms' => $forms, 'base' => $base, 'formNames' => $formNames, 'formCopies' => array_map('strval', array_keys($formCopies)), 'formUses' => $formUses, 'data' => $dataWrites, 'topAsMade' => $topAsMade];
+        return ['report' => self::fitReport(self::utf8Deep($report)), 'writes' => $writes, 'posts' => $posts, 'existing' => $existing, 'termLists' => $lists, 'termBases' => $links['terms'] ?? null, 'redirects' => array_values($redirects), 'noRedirect' => $noRedirect, 'forms' => $forms, 'base' => $base, 'formNames' => $formNames, 'formCopies' => array_map('strval', array_keys($formCopies)), 'formUses' => $formUses, 'data' => $dataWrites, 'topAsMade' => $topAsMade];
     }
 
     // ------------------------------------------------------------ the forms of Contact Form 7 (wp-plugin-data.md §2.5)
@@ -2272,7 +2274,7 @@ final class WpImport
      * a file: checked again here (it is the sender's), its posts and pages kept (the rest, and those
      * never taken in, as WordPress's trash, are not links to anything made). Null when none was sent.
      *
-     * @return array{base: string, items: list<array{id: int, type: string, status: string, guid: string, link: string, date: string, name: string, parent: int, file: ?int}>, all: array<string, string>}|null
+     * @return array{base: string, items: list<array{id: int, type: string, status: string, guid: string, link: string, date: string, name: string, parent: int, file: ?int}>, all: array<string, string>, terms: array{category: ?string, tag: ?string}}|null
      */
     public static function readLinks(mixed $links): ?array
     {
@@ -2287,6 +2289,25 @@ final class WpImport
         }
         if (!is_string($links['base'] ?? null) || strlen($links['base']) > 2048 || preg_match('~^https?://[^\s/?#]+~i', $links['base']) !== 1) {
             $wrong('base');
+        }
+        // Where the categories' and the tags' addresses start on the old site (redirects.md §2.2): a path
+        // from its home address as wp-export-core.mjs checks it (homePath), or null where it has none. An
+        // older export has none: WordPress's default bases. Other keys are not read.
+        $terms = ['category' => '/category/', 'tag' => '/tag/'];
+        if (array_key_exists('terms', $links) && $links['terms'] !== null) {
+            if (!is_array($links['terms']) || array_is_list($links['terms']) && $links['terms'] !== []) {
+                $wrong('terms');
+            }
+            foreach (array_keys($terms) as $kind) {
+                if (!array_key_exists($kind, $links['terms'])) {
+                    continue;
+                }
+                $base = $links['terms'][$kind];
+                if ($base !== null && !self::homePath($base)) {
+                    $wrong('terms.' . $kind);
+                }
+                $terms[$kind] = $base;
+            }
         }
         if (!is_array($links['items'] ?? null) || !array_is_list($links['items'])) {
             $wrong('items');
@@ -2333,7 +2354,26 @@ final class WpImport
         }
         // Every item's id and type too, of those the table puts in a file: what a value of ACF may point
         // to in another of the export's files (ImportData; one of no file is not said to be in one).
-        return ['base' => $links['base'], 'items' => $out, 'all' => $all];
+        return ['base' => $links['base'], 'items' => $out, 'all' => $all, 'terms' => $terms];
+    }
+
+    /**
+     * A path from the old site's home address as wp-export-core.mjs's homePath reads it: segments of
+     * letters, digits and "_%.-" (not "." nor ".."), each ending with "/", at most 201 bytes; each segment
+     * decoded UTF-8, not starting with ".", without "/", "\", "%", "?", "#", a space or a control character.
+     */
+    private static function homePath(mixed $v): bool
+    {
+        if (!is_string($v) || strlen($v) > 201 || preg_match('#^/(?:(?!\.\.?/)[A-Za-z0-9_%.-]+/)+$#D', $v) !== 1) {
+            return false;
+        }
+        foreach (array_slice(explode('/', $v), 1, -1) as $segment) {
+            $name = rawurldecode($segment);
+            if ($name === '' || str_starts_with($name, '.') || !mb_check_encoding($name, 'UTF-8') || preg_match('#[\x00-\x20\x7f/\\\\%?\#]#', $name) === 1) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -2364,7 +2404,7 @@ final class WpImport
     private static function extraBytes(array $input): int
     {
         $bytes = 0;
-        foreach (['links', 'yoast', 'aioseo', 'forms', 'acf'] as $key) {
+        foreach (['links', 'yoast', 'aioseo', 'forms', 'acf', 'pageWidth'] as $key) {
             if (($input[$key] ?? null) !== null) {
                 $bytes += strlen((string) json_encode($input[$key], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
             }
@@ -2400,16 +2440,20 @@ final class WpImport
 
     /**
      * The old addresses of the categories and tags the import makes or finds, each to the one here
-     * (redirects.md §2). WordPress's are /category/<its parents>/<slug>/ and /tag/<slug>/ with its
-     * default bases; a site that changed them in its settings has others, which the export does not
-     * say. With $map (Taxonomy::import's, the import) each one's id; without it (the check) the id is
-     * "" and the address here as Taxonomy::slugFor makes it, to be counted only.
+     * (redirects.md §2). WordPress's are <base><its parents>/<slug>/ and <base><slug>/; the bases are
+     * the export's table of addresses' (links.json's terms, as the site's permalink settings made them),
+     * else WordPress's defaults, /category/ and /tag/. A base of null (a site without pretty addresses,
+     * whose terms are at "?cat=12") keeps none of that kind. With $map (Taxonomy::import's, the import)
+     * each one's id; without it (the check) the id is "" and the address here as Taxonomy::slugFor makes
+     * it, to be counted only.
      *
      * @param array{category: list<array>, tag: list<array>} $used usedLists()
+     * @param array{category: ?string, tag: ?string}|null $bases readLinks()'s terms; null: the defaults
      * @return array<string, array{from: string, kind: string, id: string}>
      */
-    private function termRedirects(array $lists, array $used, ?array $map): array
+    private function termRedirects(array $lists, array $used, ?array $map, ?array $bases = null): array
     {
+        $bases ??= ['category' => '/category/', 'tag' => '/tag/'];
         $base = $this->api->hasSiteBlog() ? '/blog/' : '/';
         $parentOf = [];
         foreach ($lists['category'] as $t) {
@@ -2417,6 +2461,10 @@ final class WpImport
         }
         $out = [];
         foreach (['category' => 'categories', 'tag' => 'tags'] as $kind => $list) {
+            $prefix = $bases[$kind] ?? null;
+            if ($prefix === null) {
+                continue;
+            }
             foreach ($used[$kind] as $t) {
                 if ($t['slug'] === '') {
                     continue;
@@ -2425,7 +2473,7 @@ final class WpImport
                 for ($up = $kind === 'category' ? ($parentOf[$t['slug']] ?? '') : '', $n = 0; $up !== '' && $n < 16 && !in_array($up, $chain, true); $up = $parentOf[$up] ?? '', $n++) {
                     array_unshift($chain, $up);
                 }
-                [$from] = Redirects::fromPath('/' . $kind . '/' . implode('/', $chain) . '/');
+                [$from] = Redirects::fromPath($prefix . implode('/', $chain) . '/');
                 $made = $map[$list][$t['slug']] ?? null;
                 if ($from === null || ($map !== null && $made === null)) {
                     continue;
@@ -2837,6 +2885,22 @@ final class WpImport
      *
      * @return array{separator: string, templates: array{post: string, page: string}, posts: array<int, array{type: string, title: string, description: string}>}|null
      */
+    /**
+     * The width of the fixed pages' sections the screen sends with a migration plugin's zip (B14,
+     * classic-theme-import.md §3.7.7): "narrow" or "normal" (as wp-import.md §2.4 has them, never wide);
+     * null when none is sent, which is normal, as before.
+     */
+    public static function readPageWidth(mixed $width): ?string
+    {
+        if ($width === null) {
+            return null;
+        }
+        if ($width !== 'narrow' && $width !== 'normal') {
+            throw new ImportRefused(422, 'import-invalid', 'ページの幅の指定が正しくありません。もう一度インポートしてください（詳細: pageWidth）。', ['code' => 'pageWidth']);
+        }
+        return $width;
+    }
+
     public static function readYoast(mixed $yoast): ?array
     {
         if ($yoast === null) {

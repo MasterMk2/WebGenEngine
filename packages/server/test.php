@@ -1974,6 +1974,54 @@ $problem = Plugins::check('times', $ttManifest);
 check($problem !== null && $problem[0] === 'types[0].fields[3].to', 'plugin.json: a ref to a type of types.json is refused: ' . json_encode($problem, JSON_UNESCAPED_UNICODE));
 check(Plugins::check('times', array_merge($ttManifest, ['types' => [$ttType, $exType]])) === null, 'plugin.json: a ref to a type of the same plugin');
 
+// A ref of types.json to a plugin's type, the plugin named (data.md §9.15): read alone, it is not checked
+// to be there (the plugin may be off or gone, and the site is served all the same); with the plugins'
+// types (Plugins::resolve), it is that plugin's type, never another's of the same id. The shared cases
+// (fixtures/data.json outward) are run by data-core.mjs too.
+$outward = $dataFixture['outward'];
+$outOff = Data::fromDeclaration(['version' => 1, 'types' => $outward['declared']]);
+check($outOff->forEditor() === $outward['editorOff'], 'data.json outward: types.json alone reads, the ref said to point to nothing there (absent): ' . json_encode($outOff->forEditor(), JSON_UNESCAPED_UNICODE));
+$outOwners = array_fill_keys(array_column($outward['plugin']['types'], 'id'), $outward['plugin']['id']);
+$outOn = Data::fromDeclaration(['version' => 1, 'types' => [...$outward['declared'], ...$outward['plugin']['types']]], $outOwners);
+check($outOn->forEditor() === $outward['editorOn'], 'data.json outward: with the plugin\'s types, the ref is that type\'s: ' . json_encode($outOn->forEditor(), JSON_UNESCAPED_UNICODE));
+$outOther = Data::fromDeclaration(['version' => 1, 'types' => [...$outward['declared'], ...$outward['plugin']['types']]], array_fill_keys(array_keys($outOwners), 'fake'));
+check(array_column($outOther->forEditor()[0]['fields'], null, 'name')['event']['absent'] ?? false, 'another plugin\'s type of the same id is not the one pointed to');
+foreach ([[$outOff, 'off'], [$outOn, 'on']] as [$outData, $when]) {
+    foreach ($outward['cases'] as $c) {
+        $outType = $outData->type($outward['type']);
+        check(Data::checkEntry($outType, $c['source']) === $c['error'], "data.json outward ({$when}): {$c['name']}");
+        if ($c['error'] === null) {
+            check(Data::firstMissing($outType, $c['source']) === $c['missing'] && Data::titleOf($outType, $c['source']) === $c['title'], "data.json outward ({$when}): {$c['name']}: missing and title");
+        }
+    }
+}
+// Without a plugin named, a ref is as before for the editor, to the byte (no key added).
+check(array_column(Data::fromDeclaration(['version' => 1, 'types' => [$ttType, $exType]])->forEditor()[0]['fields'], null, 'name')['event'] === ['name' => 'event', 'label' => '出展', 'type' => 'ref', 'required' => false, 'to' => 'exhibitor'], 'a ref of its own declaration: for the editor as before');
+// What is refused, at the field's plugin: on a field that is no ref, an id not of a plugin's form, a type of
+// types.json's own (or its own type) named with a plugin; and a plugin's own type naming one.
+$outTt = $outward['declared'][0];
+$outField = static fn (array $change): array => ['version' => 1, 'types' => [array_merge($outTt, ['fields' => [$outTt['fields'][0], array_merge($outTt['fields'][1], $change)]])]];
+$outBad = [
+    'plugin on a field that is no ref' => [['version' => 1, 'types' => [array_merge($outTt, ['fields' => [...$outTt['fields'], ['name' => 'other', 'label' => '別', 'type' => 'text', 'plugin' => 'shows']]])]], 'types[0].fields[2].plugin'],
+    'a plugin id of capitals' => [$outField(['plugin' => 'Shows']), 'types[0].fields[1].plugin'],
+    'a plugin id empty' => [$outField(['plugin' => '']), 'types[0].fields[1].plugin'],
+    'a plugin id not a string' => [$outField(['plugin' => 1]), 'types[0].fields[1].plugin'],
+    'a plugin id too long (33)' => [$outField(['plugin' => 'a' . str_repeat('b', 32)]), 'types[0].fields[1].plugin'],
+    'a plugin named for its own type' => [$outField(['to' => 'timetable']), 'types[0].fields[1].plugin'],
+    'a plugin named for another type of types.json' => [['version' => 1, 'types' => [$outTt, array_merge($outward['plugin']['types'][0], ['page' => 'x.html'])]], 'types[0].fields[1].plugin'],
+];
+foreach ($outBad as $what => [$decl, $key]) {
+    try {
+        Data::fromDeclaration($decl);
+        check(false, "types.json §9.15: {$what} is refused");
+    } catch (DataError $e) {
+        check($e->key === $key, "types.json §9.15: {$what} is refused at {$key}, not {$e->key}");
+    }
+}
+check(Data::fromDeclaration($outField(['plugin' => 'a' . str_repeat('b', 31)]))->has('timetable'), 'types.json §9.15: a plugin id of 32 characters');
+$problem = Plugins::check('times', array_merge($ttManifest, ['types' => [$outTt]]));
+check($problem !== null && $problem[0] === 'types[0].fields[1].plugin' && str_contains($problem[1], 'プラグインのデータの種類は'), 'plugin.json: a ref naming a plugin is refused (a plugin\'s types point to its own only): ' . json_encode($problem, JSON_UNESCAPED_UNICODE));
+
 // A site with a blog, and the two types: the exhibitors listed on exhibitors.html, the timetable
 // on timetable.html, its names linked to the exhibitors. Synthetic names only.
 $viewDecl = ['version' => 1, 'types' => [
@@ -3565,6 +3613,34 @@ $pcApi->rebuildSite();
 // (Its live version is the one whose role is a picture again, since it was taken back: staff's Fill for it does not fit.)
 $pcAfter = $pcApi->handle('GET', '/api/pages', '', $json)[1]['partProblems'] ?? null;
 check($pcAfter === [['id' => 'staff', 'title' => 'スタッフ', 'code' => 'part-fill', 'part' => 'staff-card', 'slot' => 'role']] && str_contains($pcFile('about/team/staff.html'), 'ヘッダーの人'), 'the part back and the pages written again: the list says none kept any more: ' . json_encode($pcAfter, JSON_UNESCAPED_UNICODE));
+// The review of #224 (low 1, PoC): a slot released and another made, by the editor's names, took the
+// released name (text-2) again, and a draft page's Fill for it (which the impact does not read) went in
+// the other block, said nowhere. The names each part published are kept, listed as usedSlots, and the
+// editor's slotNamesTaken never gives one again (parts-core.test.mjs).
+$pcRecall = static fn (string $a, string $b): string => "<Section>\n  <Text slot=\"text\">見出しの代わり</Text>\n  <Text{$a}>A の既定</Text>\n  <Text{$b}>B の既定</Text>\n</Section>\n";
+$pc('/api/pages/part-recall/load', ['initialSource' => $pcRecall(' slot="text-2"', ''), 'meta' => ['label' => '付け直し', 'slots' => [['name' => 'text', 'label' => '文章'], ['name' => 'text-2', 'label' => '文章 2']]]]);
+check($pc('/api/pages/part-recall/publish', ['revision' => 0])[0] === 200, 'a part with text-2 published');
+check($pc('/api/pages/recall-draft/load', ['initialSource' => "<Part name=\"recall\">\n  <Fill slot=\"text-2\">A に入れた文</Fill>\n</Part>\n", 'meta' => ['title' => '下書きのページ', 'path' => 'recall-draft.html']])[0] === 200, 'a page filling it, left a draft');
+$pc('/api/pages/part-recall/draft', ['source' => $pcRecall('', ''), 'baseRevision' => 0]);
+check($pc('/api/pages/part-recall/publish', ['revision' => 1])[0] === 200, 'the slot released, published');
+[, $reply] = $pcApi->handle('GET', '/api/pages', '', $json);
+$pcRow = array_column($reply['userParts'] ?? [], null, 'id')['part-recall'] ?? [];
+check(($pcRow['usedSlots'] ?? null) === ['text', 'text-2'] && array_column($pcRow['slots'] ?? [], 'name') === ['text', 'text-2'], 'the list keeps the name released as used (the editor never gives it again): ' . json_encode($pcRow['usedSlots'] ?? $pcRow, JSON_UNESCAPED_UNICODE));
+// Past MAX_USED_SLOTS (200) a part keeps the names published last; one never published is not kept.
+for ($pcRound = 0; $pcRound < 5; $pcRound++) {
+    $pcClock += 1000;
+    $pcMany = "<Stack>\n" . implode('', array_map(static fn (int $i): string => "  <Text slot=\"r{$pcRound}-{$i}\">x</Text>\n", range(1, 50))) . "</Stack>\n";
+    $pcRev = $pcRevision('part-recall');
+    $pc('/api/pages/part-recall/draft', ['source' => $pcMany, 'baseRevision' => $pcRev]);
+    $pc('/api/pages/part-recall/publish', ['revision' => $pcRev + 1]);
+}
+$pc('/api/pages/part-recall/draft', ['source' => "<Text slot=\"never\">x</Text>\n", 'baseRevision' => $pcRevision('part-recall')]);
+[, $reply] = $pcApi->handle('GET', '/api/pages', '', $json);
+$pcUsed = array_column($reply['userParts'] ?? [], null, 'id')['part-recall']['usedSlots'] ?? [];
+check(count($pcUsed) === 200 && in_array('r1-1', $pcUsed, true) && in_array('r4-50', $pcUsed, true) && !in_array('r0-50', $pcUsed, true) && !in_array('text-2', $pcUsed, true) && !in_array('never', $pcUsed, true),
+    'past 200 the oldest go, the last published stay; a draft\'s are not kept: ' . count($pcUsed));
+// A site that publishes no part keeps no such table (part 26's first check: no part_meta; nor this).
+check($pcTable('part_used_slots'), 'the table is made with the first part published');
 $pcApi = null;
 removeTree($pcDir);
 
@@ -4218,6 +4294,90 @@ check($status === 200 && $lyStatus === 200 && str_contains($fsRead('blog/index.h
 check($status === 422 && ($body['reason'] ?? null) === 'invalid-featured', "a site's page takes no featured picture");
 $fs = $fsDb = null;
 removeTree($fsDir);
+
+// ------------------------------------------------------- part 31: a ref of types.json to a plugin's type (data.md §9.15)
+// A timetable of types.json pointing to the exhibitors of the plugin "shows": linked while it is on; while
+// it is off (or another plugin has a type of the same id, or its rights changed, or there is no folder of
+// plugins at all) the site is served, the list shows the words alone, and the things keep their values.
+$xDir = sys_get_temp_dir() . '/wge-test-xref-' . bin2hex(random_bytes(4));
+$xSite = $xDir . '/site';
+$xFolder = $xDir . '/plugins';
+mkdir($xSite, 0775, true);
+$xPut = static function (string $id, array $types) use ($xFolder): void {
+    @mkdir($xFolder . '/' . $id, 0775, true);
+    file_put_contents($xFolder . '/' . $id . '/plugin.json', json_encode(['version' => 1, 'id' => $id, 'name' => "合成の{$id}", 'permissions' => ['data-types'], 'types' => $types], JSON_UNESCAPED_UNICODE));
+};
+$xShows = $dataFixture['outward']['plugin']['types'];
+$xPut('shows', $xShows);
+$xPut('fake', [array_merge($xShows[0], ['label' => '偽の出展', 'page' => 'fake.html'])]);
+$xPut('other', [['id' => 'stall', 'label' => '屋台', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]);
+$xDecl = ['version' => 1, 'types' => [array_merge($dataFixture['outward']['declared'][0], ['page' => 'timetable.html'])]];
+$xDb = TestDb::open('sqlite::memory:');
+$xClock = 3_000_000;
+$xNow = static function () use (&$xClock): int {
+    return $xClock += 1000;
+};
+$xPlugins = Plugins::open($xDb, $xFolder, $xDecl);
+$x = new Api($xDb, $xSite, $format, $renderer, $xNow, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), data: $xPlugins->resolve()['data'], plugins: $xPlugins);
+$xp = static fn (string $path, array $body) => $x->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$xRead = static fn (string $path): string => (string) @file_get_contents($xSite . '/' . $path);
+$xStates = static fn (): array => array_column($x->handle('GET', '/api/plugins', '', [])[1]['plugins'] ?? [], 'state', 'id');
+$xEvent = static fn (): ?array => array_column(array_column($x->handle('GET', '/api/ping', '', [])[1]['types'] ?? [], null, 'id')['timetable']['fields'] ?? [], null, 'name')['event'] ?? null;
+$xLinked = '<a href="exhibitors.html#chorus">合成のコーラス</a>';
+
+// Off: the site runs, an unrelated plugin turns on all the same, the timetable is made and listed as words.
+[$status] = $xp('/api/plugins/other/enable', ['permissions' => ['data-types']]);
+check($status === 200 && ($xStates()['other'] ?? null) === 'on', 'a plugin types.json does not point to turns on while the one it points to is off: ' . json_encode($xStates()));
+check(($xEvent()['absent'] ?? null) === true && $xEvent()['plugin'] === 'shows', 'off: the editor is told the ref points to nothing there');
+$xp('/api/pages/timetable/load', ['initialSource' => "<Section>\n  <Collection type=\"timetable\" view=\"table\" />\n</Section>\n", 'meta' => ['title' => 'タイムテーブル', 'path' => 'timetable.html']]);
+$xp('/api/pages/timetable/publish', ['revision' => 0]);
+[$s1] = $xp('/api/pages/data-timetable-chorus/load', ['initialSource' => $entry(['name' => 'コーラス', 'event' => 'chorus']), 'create' => true]);
+[$s2] = $xp('/api/pages/data-timetable-chorus/publish', ['revision' => 0]);
+$xHtml = $xRead('timetable.html');
+check($s1 === 200 && $s2 === 200 && str_contains($xHtml, 'コーラス') && !str_contains($xHtml, 'exhibitors.html') && !str_contains($xHtml, '合成のコーラス'), 'off: a thing pointing to it is saved and published, its list in words alone: ' . (preg_match('#<tr class="wge-data-row".*?</tr>#s', $xHtml, $m) === 1 ? $m[0] : 'no row'));
+
+// On: linked, both ways the type says (its name links, the ref is the title of the thing pointed to).
+[$status] = $xp('/api/plugins/shows/enable', ['permissions' => ['data-types']]);
+$xp('/api/pages/exhibitors/load', ['initialSource' => "<Section>\n  <Collection type=\"exhibitor\" />\n</Section>\n", 'meta' => ['title' => '出展', 'path' => 'exhibitors.html']]);
+$xp('/api/pages/exhibitors/publish', ['revision' => 0]);
+$xp('/api/pages/data-exhibitor-chorus/load', ['initialSource' => $entry(['name' => '合成のコーラス']), 'create' => true]);
+$xp('/api/pages/data-exhibitor-chorus/publish', ['revision' => 0]);
+$xHtml = $xRead('timetable.html');
+check($status === 200 && !isset($xEvent()['absent']) && str_contains($xHtml, $xLinked) && str_contains($xHtml, '<a href="exhibitors.html#chorus">コーラス</a>'), 'on: the timetable links to the plugin\'s thing: ' . (preg_match('#<tr class="wge-data-row".*?</tr>#s', $xHtml, $m) === 1 ? $m[0] : 'no row'));
+
+// Turned off: the pages written again without the links; the thing keeps its value; turned on again, back.
+[$status] = $xp('/api/plugins/shows/disable', []);
+$xHtml = $xRead('timetable.html');
+$xDraft = (string) $xDb->query("SELECT draft_source FROM pages WHERE id = 'data-timetable-chorus'")->fetchColumn();
+check($status === 200 && !str_contains($xHtml, 'exhibitors.html') && !str_contains($xHtml, '合成のコーラス') && str_contains($xHtml, 'コーラス'), 'turned off: the timetable written again in words alone');
+check(str_contains($xDraft, '"event":"chorus"'), 'and the thing pointing to it keeps its value: ' . json_encode($xDraft, JSON_UNESCAPED_UNICODE));
+// Another plugin with a type of the same id (its own page): never the one pointed to, though the thing of that id is there.
+[$status] = $xp('/api/plugins/fake/enable', ['permissions' => ['data-types']]);
+$xHtml = $xRead('timetable.html');
+check($status === 200 && ($xStates()['fake'] ?? null) === 'on' && ($xEvent()['absent'] ?? null) === true && !str_contains($xHtml, 'fake.html') && !str_contains($xHtml, '合成のコーラス'), 'another plugin\'s type of the same id is not pointed to: ' . json_encode([$xStates(), $xEvent()], JSON_UNESCAPED_UNICODE));
+$xp('/api/plugins/fake/disable', []);
+[$status] = $xp('/api/plugins/shows/enable', ['permissions' => ['data-types']]);
+check($status === 200 && str_contains($xRead('timetable.html'), $xLinked), 'turned on again: linked as before');
+
+// Its rights changed (waiting for an approval), broken, or no folder of plugins (a backup taken elsewhere): served, nothing linked.
+$xDb->exec("UPDATE plugin_state SET permissions = '[]' WHERE id = 'shows'");
+$xChanged = Plugins::open($xDb, $xFolder, $xDecl)->resolve();
+check((array_column($xChanged['list'], 'state', 'id')['shows'] ?? null) === 'changed' && (array_column($xChanged['data']->forEditor()[0]['fields'], null, 'name')['event']['absent'] ?? null) === true, 'its rights changed: the ref points to nothing there, the rest as it is');
+$xDb->exec("UPDATE plugin_state SET permissions = '[\"data-types\"]' WHERE id = 'shows'");
+file_put_contents($xFolder . '/shows/plugin.json', '{"version": 1,');
+$xBroken = Plugins::open($xDb, $xFolder, $xDecl)->resolve();
+check((array_column($xBroken['list'], 'state', 'id')['shows'] ?? null) === 'broken' && $xBroken['data']->has('timetable') && (array_column($xBroken['data']->forEditor()[0]['fields'], null, 'name')['event']['absent'] ?? null) === true, 'broken: the same');
+mkdir($xDir . '/alone', 0775, true);
+$xAlone = new Api(TestDb::open('sqlite::memory:'), $xDir . '/alone', $format, $renderer, $xNow, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), data: Data::fromDeclaration($xDecl));
+$xa = static fn (string $path, array $body) => $xAlone->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$xa('/api/pages/timetable/load', ['initialSource' => "<Section>\n  <Collection type=\"timetable\" view=\"table\" />\n</Section>\n", 'meta' => ['title' => 'タイムテーブル', 'path' => 'timetable.html']]);
+[$s1] = $xa('/api/pages/timetable/publish', ['revision' => 0]);
+[$s2] = $xa('/api/pages/data-timetable-chorus/load', ['initialSource' => $entry(['name' => 'コーラス', 'event' => 'chorus']), 'create' => true]);
+[$s3] = $xa('/api/pages/data-timetable-chorus/publish', ['revision' => 0]);
+$xHtml = (string) @file_get_contents($xDir . '/alone/timetable.html');
+check($s1 === 200 && $s2 === 200 && $s3 === 200 && str_contains($xHtml, 'コーラス') && !str_contains($xHtml, 'exhibitors.html'), 'no folder of plugins: types.json alone is served, the list in words: ' . json_encode([$s1, $s2, $s3]));
+$x = $xAlone = $xDb = $xPlugins = null;
+removeTree($xDir);
 
 // Requests to publish (review.md), in a file of their own.
 require __DIR__ . '/test-review.php';

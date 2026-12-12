@@ -162,8 +162,13 @@
           "additionalProperties": { "$ref": "#/definitions/dataHint" }
         },
         "to": {
-          "description": "ref だけ（必須）。参照先のデータの種類の id（同じファイルの中の、ほかのデータの種類）",
+          "description": "ref だけ（必須）。参照先のデータの種類の id（同じファイルの中の、ほかのデータの種類。plugin を書いたときは、そのプラグインのデータの種類）",
           "allOf": [{ "$ref": "#/definitions/typeId" }]
+        },
+        "plugin": {
+          "description": "ref だけ。types.json からプラグインのデータの種類を参照するとき、そのプラグインの id（英小文字で始まる英小文字・数字・- 32 文字まで）。プラグインが無効のあいだは参照先が無いものとして扱う",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,31}$"
         },
         "translate": {
           "description": "text・longtext だけ。値の訳を持てるか",
@@ -179,7 +184,7 @@
         {
           "if": { "required": ["type"], "properties": { "type": { "const": "ref" } } },
           "then": { "required": ["to"] },
-          "else": { "properties": { "to": false } }
+          "else": { "properties": { "to": false, "plugin": false } }
         },
         {
           "if": { "required": ["type"], "properties": { "type": { "const": "image" } } },

@@ -62,6 +62,8 @@ final class Api
     /** A part's name to show and each slot's: one line of 40 characters at most, as plugin.json's (§4.2). */
     private const MAX_PART_LABEL = 40;
     private const MAX_PART_SLOTS = 50;
+    /** The slots' names a part keeps as published once (noteUsedSlots): 4 parts' worth of MAX_PART_SLOTS. */
+    private const MAX_USED_SLOTS = 200;
     /** The parts of the plugins that are on, by name (nocode-plugins.md §4.5), read once a request; null until needed. */
     private ?array $pluginPartsNow = null;
     /** The plugins' scripts that are on, read once (plugins.md §8); null until needed. */
@@ -553,6 +555,65 @@ final class Api
     }
 
     /**
+     * Keeps the names of the slots a part's version $source has, as one is published (nocode-plugins.md
+     * §3.5; the review of #224, low 1): a page may fill one of them, a draft page too (the impact reads
+     * published pages only), so a slot made later on the part's page never takes one again (the editor's
+     * slotNamesTaken, from "usedSlots"). The last MAX_USED_SLOTS of a part, by when each was last
+     * published. The table is made with the first part published, as part_meta is.
+     */
+    private function noteUsedSlots(string $pageId, string $source): void
+    {
+        try {
+            $doc = $this->format->parse($source);
+        } catch (SourceError) {
+            return;
+        }
+        $names = [];
+        $walk = static function (array $list) use (&$walk, &$names): void {
+            foreach ($list as $n) {
+                if ($n->type === 'text' || $n->type === 'comment') {
+                    continue;
+                }
+                if (is_string($n->props['slot'] ?? null)) {
+                    $names[$n->props['slot']] = true;
+                }
+                if ($n->children !== null) {
+                    $walk($n->children);
+                }
+            }
+        };
+        $walk($doc->children);
+        if ($names === []) {
+            return;
+        }
+        $this->db->exec('CREATE TABLE IF NOT EXISTS part_used_slots ( id TEXT NOT NULL, slot TEXT NOT NULL, used_at INTEGER NOT NULL, PRIMARY KEY (id, slot) )');
+        $at = $this->now !== null ? ($this->now)() : (int) floor(microtime(true) * 1000);
+        $put = $this->db->prepare('INSERT INTO part_used_slots (id, slot, used_at) VALUES (?, ?, ?) ON CONFLICT(id, slot) DO UPDATE SET used_at = excluded.used_at');
+        foreach (array_keys($names) as $name) {
+            $put->execute([$pageId, (string) $name, $at]);
+        }
+        // Past the limit, the ones published longest ago go (a page filling one of those is long left behind).
+        $q = $this->db->prepare('SELECT slot FROM part_used_slots WHERE id = ? ORDER BY used_at DESC, slot');
+        $q->execute([$pageId]);
+        $old = array_slice($q->fetchAll(PDO::FETCH_COLUMN), self::MAX_USED_SLOTS);
+        $drop = $this->db->prepare('DELETE FROM part_used_slots WHERE id = ? AND slot = ?');
+        foreach ($old as $name) {
+            $drop->execute([$pageId, (string) $name]);
+        }
+    }
+
+    /** The slots' names a part's published versions had (noteUsedSlots), sorted; [] where none is kept. */
+    private function usedSlotsOf(string $pageId): array
+    {
+        if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'part_used_slots'")->fetchColumn() === false) {
+            return [];
+        }
+        $q = $this->db->prepare('SELECT slot FROM part_used_slots WHERE id = ? ORDER BY slot');
+        $q->execute([$pageId]);
+        return array_map('strval', $q->fetchAll(PDO::FETCH_COLUMN));
+    }
+
+    /**
      * Whether taking back the publish $versionId of $pageId takes it off the site: it is the live one,
      * and with $unpublish, or with no version before it to go back to. Any other is "not-live" anyway.
      */
@@ -849,7 +910,9 @@ final class Api
             }
             $users ??= $this->partUsers();
             $uses = $users[Site::partName($id)] ?? [];
-            $out[] = ['id' => $id, 'name' => Site::partName($id)] + $this->partMetaOf($id) + [
+            // The slots' names it published once (noteUsedSlots), where any is kept: not given again.
+            $used = $this->usedSlotsOf($id);
+            $out[] = ['id' => $id, 'name' => Site::partName($id)] + $this->partMetaOf($id) + ($used === [] ? [] : ['usedSlots' => $used]) + [
                 'published' => $row['published'] !== null,
                 'savedAt' => $row['draft_saved_at'] === null ? null : (int) $row['draft_saved_at'],
                 'source' => $row['published'] === null ? null : (new PageStore($this->db, $id, $this->now))->publishedSource(),
@@ -1796,6 +1859,7 @@ final class Api
                 $pageId = Site::PART_PREFIX . $name;
                 (new PageStore($this->db, $pageId, $this->now))->importPublished($sources[$name]);
                 $this->setPartMeta($pageId, $part['label'], $part['slots']);
+                $this->noteUsedSlots($pageId, $sources[$name]);
                 $copied[] = (string) $name;
             }
             $this->db->exec('COMMIT');
@@ -4169,14 +4233,21 @@ final class Api
     {
         $file = $stub ?? substr($from, 1);
         $names = explode('/', rtrim($file, '/'));
+        // Compared in lower case: on a file system that does not tell cases apart, Media/ is media/
+        // (#226's review, info 4). Only refuses more.
+        $lower = strtolower($file);
         foreach ($this->redirects?->editorFolders() ?? [] as $folder) {
-            if ($file === $folder || str_starts_with($file, $folder . '/')) {
+            $folder = strtolower($folder);
+            if ($lower === $folder || str_starts_with($lower, $folder . '/')) {
                 return 'editor';
             }
         }
-        // A blog alone's folders of its lists' pages: category/, tag/ and page/ (blog.md §14).
-        $kept = ['media', '_wge', ...$this->reserved, ...($this->withBlog() ? ['blog'] : []), ...($this->site === null ? [...array_values(Taxonomy::FOLDERS), Blog::PAGES] : [])];
-        if (in_array($names[0], $kept, true) || in_array($file, ['index.html', 'style.css', 'sitemap.xml', 'feed.xml', Site::NOT_FOUND_PATH], true)) {
+        // A blog alone's folders of its lists' pages: category/, tag/ and page/ (blog.md §14). WGE's
+        // own files are kept as a first folder's name too: a page put at style.css/news/ would make a
+        // folder that keeps WGE from writing style.css, with a 409 that never says why (#226's review,
+        // low 1: a category's base /style.css/).
+        $kept = array_map('strtolower', ['media', '_wge', ...$this->reserved, ...($this->withBlog() ? ['blog'] : []), ...($this->site === null ? [...array_values(Taxonomy::FOLDERS), Blog::PAGES] : []), 'index.html', 'style.css', 'sitemap.xml', 'feed.xml', Site::NOT_FOUND_PATH]);
+        if (in_array(strtolower($names[0]), $kept, true)) {
             return 'reserved';
         }
         // A blog on its own writes each post in a folder of its id.
@@ -4885,6 +4956,11 @@ final class Api
     private function writeSitePage(string $pageId, ?string $source, bool $move): void
     {
         if ($this->isPart($pageId)) {
+            // A part of the site's own published (in any way: from the editor, a schedule, a request, a
+            // version gone back to): the names of its slots kept (noteUsedSlots).
+            if ($source !== null && $this->isUserPart($pageId)) {
+                $this->noteUsedSlots($pageId, $source);
+            }
             $this->rewriteAll();
             if ($this->withBlog()) {
                 $this->rewritePosts();

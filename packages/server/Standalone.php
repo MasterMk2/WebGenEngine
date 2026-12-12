@@ -604,7 +604,10 @@ final class Standalone
                 return self::json(403, ['ok' => false, 'reason' => 'enroll', 'enroll' => true, 'account' => $account, 'message' => self::MESSAGES['enroll']]);
             }
             [$status, $reply] = $this->api->handle('GET', '/api/ping', '', $headers);
-            return self::json($status, $reply + ($status === 200 ? ['account' => $account] : []));
+            // Where the second step is each one's choice (optional), one who has not set it up is told
+            // it is advised: the screens show a link to it (standalone.md §10.3).
+            $suggest = !$this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']);
+            return self::json($status, $reply + ($status === 200 ? ['account' => $account + ($suggest ? ['secondFactor' => 'suggested'] : [])] : []));
         }
         if ($target === '/api/login') {
             return $this->login($body, $token, $headers);

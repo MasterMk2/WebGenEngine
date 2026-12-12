@@ -102,6 +102,8 @@ export function formOf(types, plugins = []) {
     marks: decl.types.map((t) => ({ isNew: false, auto: false, fields: t.fields.map(() => ({ isNew: false, auto: false })) })),
     base: plain(decl),
     plugins: plugins.map((p) => (typeof p === 'string' ? p : p.id)),
+    // The plugins' types that are on, as readTypes gives them: what a ref may point to besides (§9.15).
+    pluginTypes: plugins.filter(isObject).map((p) => ({ id: p.id, label: p.label ?? p.id, plugin: p.plugin ?? '' })),
   };
 }
 
@@ -205,8 +207,9 @@ export function uniqueId(base, taken, max) {
   }
 }
 
-/** The ids a type made here may not have: the others', those read, and the plugins' types'. */
-const typeIdsTaken = (form, i) => [...form.decl.types.filter((_, k) => k !== i).map((t) => t.id), ...form.base.types.map((t) => t.id), ...form.plugins];
+/** The ids a type made here may not have: the others', those read, the plugins' types', and those a ref names in a plugin (on or not: data.md §9.15). */
+const typeIdsTaken = (form, i) => [...form.decl.types.filter((_, k) => k !== i).map((t) => t.id), ...form.base.types.map((t) => t.id), ...form.plugins,
+  ...form.decl.types.flatMap((t) => t.fields.filter((f) => f.type === 'ref' && typeof f.plugin === 'string').map((f) => f.to))];
 
 /** The names a field made here may not have: the type's others', and those its type had when read. */
 function fieldNamesTaken(form, i, j) {
@@ -357,8 +360,11 @@ export function addType(form) {
   return next;
 }
 
+/** Whether a field is a ref to a type of this declaration (not one naming a plugin's: data.md §9.15). */
+const ownRef = (f) => f.type === 'ref' && f.plugin === undefined;
+
 /** The fields of other types that point to type $i (a ref's to), as [type, field]. */
-export const pointing = (form, i) => form.decl.types.flatMap((t, k) => (k === i ? [] : t.fields.flatMap((f, j) => (f.type === 'ref' && f.to === form.decl.types[i]?.id ? [[k, j]] : []))));
+export const pointing = (form, i) => form.decl.types.flatMap((t, k) => (k === i ? [] : t.fields.flatMap((f, j) => (ownRef(f) && f.to === form.decl.types[i]?.id ? [[k, j]] : []))));
 
 /** The form without type $i, and without the fields of other types that pointed to it (the declaration may not name a type it has not). */
 export function removeType(form, i) {
@@ -368,7 +374,7 @@ export function removeType(form, i) {
   next.decl.types.splice(i, 1);
   next.marks.splice(i, 1);
   next.decl.types.forEach((t, k) => {
-    const keep = t.fields.map((f) => !(f.type === 'ref' && f.to === id));
+    const keep = t.fields.map((f) => !(ownRef(f) && f.to === id));
     if (keep.every(Boolean)) return;
     t.fields = t.fields.filter((_, j) => keep[j]);
     next.marks[k].fields = next.marks[k].fields.filter((_, j) => keep[j]);
@@ -397,7 +403,7 @@ export function renameType(form, i, id) {
   t.id = id;
   // Typed by hand, an id may pass through another's: what points to that one stays its.
   if (!next.decl.types.some((x, k) => k !== i && (x.id === from || x.id === id))) {
-    for (const x of next.decl.types) for (const f of x.fields) if (f.type === 'ref' && f.to === from) f.to = id;
+    for (const x of next.decl.types) for (const f of x.fields) if (ownRef(f) && f.to === from) f.to = id;
   }
   return next;
 }
@@ -546,7 +552,25 @@ export const setKind = (form, i, j, kind) => withType(form, i, (t, next) => {
   }
   if (kind === 'ref') f.to = next.decl.types.find((x, k) => k !== i)?.id ?? '';
   else delete f.to;
+  delete f.plugin;
 });
+
+/**
+ * Ref field $j of type $i pointed to another type of this declaration ($to: its id), or to a plugin's
+ * type ({ plugin, id }: data.md §9.15; the plugin named, so another's of the same id is never it).
+ */
+export const setRefTo = (form, i, j, to) => setField(form, i, j, typeof to === 'string' ? { to, plugin: undefined } : { to: to.id, plugin: to.plugin });
+
+/**
+ * What a ref field may point to besides the types of this declaration: the plugins' types that are on
+ * now, and the one it points to already when its plugin is not (kept, said so: off). [{ id, plugin,
+ * label, off }].
+ */
+export function pluginTargets(form, f) {
+  const on = (form.pluginTypes ?? []).filter((p) => p.plugin !== '').map((p) => ({ id: p.id, plugin: p.plugin, label: p.label, off: false }));
+  if (f?.type === 'ref' && typeof f.plugin === 'string' && !on.some((p) => p.id === f.to && p.plugin === f.plugin)) on.push({ id: String(f.to ?? ''), plugin: f.plugin, label: String(f.to ?? ''), off: true });
+  return on;
+}
 
 /**
  * Choice field $j of type $i with its value $k typed over: its note and its words in other languages
@@ -599,7 +623,7 @@ export const setNote = (form, i, j, value, text) => withType(form, i, (t) => {
 /** The changes by name, as the shared cases (declarations.json) say them. */
 export const OPERATIONS = {
   addType, removeType, moveType, typeIdTyped, setTypeKey, setCard, setLogo, setLink, setWords,
-  addField, removeField, moveField, fieldNameTyped, setField, setKind, setValue, addValue, removeValue, moveValue, setNote, stopAuto,
+  addField, removeField, moveField, fieldNameTyped, setField, setKind, setRefTo, setValue, addValue, removeValue, moveValue, setNote, stopAuto,
 };
 
 // ------------------------------------------------------------ the server's refusal, on the part of the form
@@ -622,6 +646,8 @@ export function placeOf(key) {
     rest = field[2];
     const f = /^\.(name|label|type|required|hint|max|maxSide|to|translate)$/.exec(rest);
     if (f !== null) return { ...out, part: f[1] };
+    // The plugin a ref names (data.md §9.15): said where what it points to is chosen.
+    if (rest === '.plugin') return { ...out, part: 'to' };
     const v = /^\.values(?:\[(\d+)\])?$/.exec(rest);
     if (v !== null) return { ...out, part: 'values', ...(v[1] !== undefined ? { index: Number(v[1]) } : {}) };
     const n = /^\.notes(?:\.(.*))?$/s.exec(rest);

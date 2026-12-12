@@ -3,16 +3,13 @@
 // the editor gives what they act with (`ctx`), so that this module is loaded on its own and an editor
 // without it stays as it was.
 
-import { blockProblem, blockWord, definitionFrom, fillIndex, fillUsed, headOf, isUserPartId, labelOk, nameFor, nameOk, partIdOf, partNode, slotCandidates, slotLabels, slotsOf, SLOT_WORDS, wordsOf } from './parts-core.mjs';
+import { blockProblem, blockWord, definitionFrom, fillIndex, fillUsed, headOf, isUserPartId, labelOk, nameFor, nameOk, partIdOf, partNode, slotCandidates, SLOT_IDS, slotLabels, SLOT_MAX, slotsOf, SLOT_WORDS, wordsOf } from './parts-core.mjs';
 
 const el = (tag, props = {}, kids = []) => {
   const e = Object.assign(document.createElement(tag), props);
   e.append(...kids);
   return e;
 };
-
-// The English name a slot is written with in the source, by its kind (heading, text-2…).
-const SLOT_IDS = { Heading: 'heading', Text: 'text', Button: 'button', Image: 'image' };
 
 /**
  * The window 「共通パーツとして保存」 (§3.1): the slots chosen among the block's headings, paragraphs,
@@ -161,6 +158,52 @@ async function saveAsPart(ctx, { label, name, chosen, publishing }) {
   }, at);
   if (put) ctx.status(`共通パーツ「${label}」を保存して公開し、このまとまりを共通パーツに置き換えました。ほかのページには、＋ の「共通パーツ」から置けます`, 'ok', { label: '元に戻す（置き換えだけ）', run: ctx.undo });
   return { ok: true };
+}
+
+/**
+ * On a part's own page (v1's A6), a heading's, words', button's or picture's switch 「ページごとに変えられ
+ * るようにする（差し込み口）」: on, it is a slot (its name to show; the source's under it for those who
+ * read the source); off, it is the same on every page. `ctx`: { node, label (its name to show, when a
+ * slot), sourceShown, live (a slot of the version published), twice (its name marks another block too),
+ * full (no slot may be added: SLOT_MAX), onAdd, onRemove }.
+ */
+export function slotSwitch(ctx) {
+  const { node } = ctx;
+  const name = typeof node.props?.slot === 'string' ? node.props.slot : null;
+  const what = SLOT_WORDS[node.type] ?? '部品';
+  const box = el('input', { type: 'checkbox', id: 'slot-switch', checked: name !== null, disabled: name === null && ctx.full });
+  box.addEventListener('change', () => (box.checked ? ctx.onAdd() : ctx.onRemove()));
+  const row = el('div', { className: 'slot-switch-row' }, [box, el('label', { htmlFor: 'slot-switch', textContent: 'ページごとに変えられるようにする（差し込み口）' })]);
+  const out = el('div', { className: 'slot-switch' }, [row]);
+  if (name === null) {
+    out.append(el('p', { className: 'note', textContent: ctx.full
+      ? `差し込み口は 1 つの共通パーツに ${SLOT_MAX} 個までです。ほかの差し込み口を解除してから、チェックを付けてください。`
+      : `チェックを付けると、この共通パーツを置いたページごとに、この${what}の内容を変えられるようになります。公開するまで、置いたページは変わりません。` }));
+    return [out];
+  }
+  const said = el('p', { className: 'slot-switch-name' }, [`差し込み口の名前：${ctx.label ?? name}`]);
+  if (ctx.sourceShown) said.append(' ', el('code', { textContent: `slot="${name}"` }));
+  out.append(said);
+  if (ctx.twice) {
+    out.append(el('p', { className: 'problem', textContent: `ほかの部品にも同じ差し込み口「${ctx.label ?? name}」が付いています。このままでは保存できません。どちらかの差し込み口を解除してください。` }));
+  }
+  out.append(el('p', { className: 'note', textContent: ctx.live
+    ? `置いたページごとに、この${what}の内容を変えられます。チェックを外して公開すると、各ページでこの差し込み口に入れた内容は表示されなくなります（ページのソースには残ります）。公開の前に、影響するページを確認できます。`
+    : `置いたページごとに、この${what}の内容を変えられます（公開すると、置いたページで変えられるようになります）。` }));
+  return [out];
+}
+
+/**
+ * On a page (not a part's own), a block that marks a slot (written in its source, or brought from a part's
+ * page): a page may not (the server refuses it, part-slot), so the way to take it off. `ctx`: { node,
+ * sourceShown, onRemove, button }.
+ */
+export function pageSlotNote(ctx) {
+  const name = ctx.node.props.slot;
+  const words = el('p', { className: 'problem', textContent: 'この部品には差し込み口が付いています。差し込み口は共通パーツの中でだけ使えるため、このままではページを保存できません。' });
+  if (ctx.sourceShown) words.append(' ', el('code', { textContent: `slot="${name}"` }));
+  const off = ctx.button('差し込み口を解除', ctx.onRemove);
+  return [el('div', { className: 'slot-switch' }, [words, el('div', {}, [off])])];
 }
 
 /**
