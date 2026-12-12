@@ -1430,7 +1430,8 @@ $badManifests = [
     'a script up a folder' => [$withManifest(['scripts' => [['file' => '../filter.js', 'on' => 'collection']]]), 'scripts[0].file'],
     'a script that is no .js' => [$withManifest(['scripts' => [['file' => 'filter.php', 'on' => 'collection']]]), 'scripts[0].file'],
     'a script twice' => [$withManifest(['permissions' => ['data-types', 'viewer-script'], 'scripts' => [['file' => 'a.js', 'on' => 'collection'], ['file' => 'a.js', 'on' => 'collection']]]), 'scripts[1].file'],
-    'a script for every page' => [$withManifest(['scripts' => [['file' => 'a.js', 'on' => 'all']]]), 'scripts[0].on'],
+    // (Every page is "all" since plugins.md §8.6, with a right of its own: part 32.)
+    'a script for a kind of page WGE does not know' => [$withManifest(['scripts' => [['file' => 'a.js', 'on' => 'every']]]), 'scripts[0].on'],
     'a script with more' => [$withManifest(['scripts' => [['file' => 'a.js', 'on' => 'collection', 'async' => true]]]), 'scripts[0].async'],
     'scripts without their right' => [$withManifest(['scripts' => [['file' => 'a.js', 'on' => 'collection']]]), 'permissions'],
 ];
@@ -4378,6 +4379,132 @@ $xHtml = (string) @file_get_contents($xDir . '/alone/timetable.html');
 check($s1 === 200 && $s2 === 200 && $s3 === 200 && str_contains($xHtml, 'コーラス') && !str_contains($xHtml, 'exhibitors.html'), 'no folder of plugins: types.json alone is served, the list in words: ' . json_encode([$s1, $s2, $s3]));
 $x = $xAlone = $xDb = $xPlugins = null;
 removeTree($xDir);
+
+// ------------------------------------------------------- part 32: scripts on all the site's pages (plugins.md §8.6, A12)
+
+// The right: a script on all pages asks viewer-script-all-pages besides viewer-script, exactly.
+$alManifest = static fn (array $scripts, array $rights): array => ['version' => 1, 'id' => 'e', 'name' => 'e', 'permissions' => $rights, 'scripts' => $scripts];
+check(Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'all']], ['viewer-script', 'viewer-script-all-pages'])) === null
+    && Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'nav'], ['file' => 'b.js', 'on' => 'all']], ['viewer-script-all-pages', 'viewer-script'])) === null, 'a script on all pages: viewer-script and viewer-script-all-pages');
+check((Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'all']], ['viewer-script']))[0] ?? null) === 'permissions' && (Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'all']], ['viewer-script-all-pages']))[0] ?? null) === 'permissions'
+    && (Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'nav']], ['viewer-script', 'viewer-script-all-pages']))[0] ?? null) === 'permissions' && (Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'everywhere']], ['viewer-script']))[0] ?? null) === 'scripts[0].on',
+    'without the right for all pages, without viewer-script, the right without a script on all pages, or a kind of page WGE does not know: refused');
+check(str_contains(Plugins::RIGHTS['viewer-script-all-pages'], 'すべてのページ') && str_contains(Plugins::RIGHTS['viewer-script-all-pages'], '入力中の内容') && str_contains(Plugins::RIGHTS['viewer-script-all-pages'], 'カスタム HTML タグ')
+    && str_contains(Plugins::RIGHTS['viewer-script-all-pages'], 'フォームを送信したあとのページは除きます'), 'its words: all pages but the forms\' answers, what is typed in a form, the tag manager\'s own tags stopped');
+
+// A site with its blog; its header without a menu (so nav's scripts go nowhere); a page three folders down,
+// an English one, the page for addresses not found; eleven posts in a category (the contents' and the
+// category's second pages, the latter five folders down).
+$alDir = sys_get_temp_dir() . '/wge-test-all-pages-' . bin2hex(random_bytes(4));
+$alSite = $alDir . '/site';
+$alFolder = $alDir . '/plugins';
+mkdir($alSite, 0775, true);
+$alPut = static function (string $id, array $manifest, array $files) use ($alFolder): void {
+    @mkdir($alFolder . '/' . $id, 0775, true);
+    file_put_contents($alFolder . '/' . $id . '/plugin.json', json_encode(['version' => 1, 'id' => $id] + $manifest, JSON_UNESCAPED_UNICODE));
+    foreach ($files as $name => $bytes) {
+        file_put_contents($alFolder . '/' . $id . '/' . $name, $bytes);
+    }
+};
+$alPut('everywhere', ['name' => 'どのページにも', 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => [['file' => 'all.js', 'on' => 'all']]], ['all.js' => "// on every page\n"]);
+$alPut('folding', ['name' => '開閉', 'permissions' => ['viewer-script'], 'scripts' => [['file' => 'fold.js', 'on' => 'nav']]], ['fold.js' => "// with a menu\n"]);
+$alDb = TestDb::open('sqlite::memory:');
+$alClock = 9_000_000;
+$alApi = static function () use ($alDb, $alSite, $alFolder, $format, $renderer, $schema, &$alClock): Api {
+    $plugins = Plugins::open($alDb, $alFolder, null);
+    return new Api($alDb, $alSite, $format, $renderer, static function () use (&$alClock): int {
+        return $alClock += 1000;
+    }, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema), plugins: $plugins);
+};
+$al = $alApi();
+$alp = static function (string $path, array $body) use (&$al, $json): array {
+    return $al->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+};
+$alr = static fn (string $path): string => (string) @file_get_contents($alSite . '/' . $path);
+$alp('/api/pages/part-header/load', ['initialSource' => "<Section>\n  <Text>合成の祭</Text>\n</Section>\n"]);
+$alp('/api/pages/part-header/publish', ['revision' => 0]);
+foreach ([['top', 'index.html'], ['deep', 'a/b/c/x.html'], ['en-top', 'en/index.html']] as [$id, $path]) {
+    $alp("/api/pages/{$id}/load", ['initialSource' => "<Text>合成の{$id}</Text>\n", 'meta' => ['title' => $id, 'path' => $path]]);
+    $alp("/api/pages/{$id}/publish", ['revision' => 0]);
+}
+$alp('/api/pages/' . Site::NOT_FOUND . '/load', ['initialSource' => "<Text>見つかりません</Text>\n"]);
+$alp('/api/pages/' . Site::NOT_FOUND . '/publish', ['revision' => 0]);
+[, $alCat] = $alp('/api/terms', ['kind' => 'category', 'name' => 'お知らせ']);
+for ($i = 1; $i <= 11; $i++) {
+    $pid = sprintf('20261201-al%02d', $i);
+    $alp("/api/pages/{$pid}/load", ['initialSource' => "<Text>記事 {$i}</Text>\n", 'meta' => ['title' => "記事 {$i}", 'date' => sprintf('2026-12-%02d', $i)]]);
+    $alp("/api/pages/{$pid}/publish", ['revision' => 0]);
+    $alp("/api/pages/{$pid}/terms", ['categories' => [$alCat['term']['id']], 'tags' => []]);
+}
+$alCatPath = 'blog/category/' . $alCat['term']['slug'] . '/';
+// Each kind of page, and how it reaches the site's folder (the page for addresses not found from the host's root, standalone.md §8.2).
+$alPages = ['index.html' => '', 'a/b/c/x.html' => '../../../', 'en/index.html' => '../', '404.html' => '/', 'blog/20261201-al01/index.html' => '../../', 'blog/index.html' => '../', 'blog/page/2/index.html' => '../../../', $alCatPath . 'index.html' => '../../../', $alCatPath . 'page/2/index.html' => '../../../../../'];
+$alBefore = array_map(static fn (string $p): string => $alr($p), array_combine(array_keys($alPages), array_keys($alPages)));
+check(array_filter($alBefore, static fn (string $h): bool => $h === '' || runsScript($h)) === [], 'every kind of page written, none with a script while the plugins are off: ' . json_encode(array_map('strlen', $alBefore)));
+
+// The right asked for exactly: refused without it, taken with both.
+[$status, $refused] = $alp('/api/plugins/everywhere/enable', ['permissions' => ['viewer-script']]);
+[, $listed] = $al->handle('GET', '/api/plugins', '', []);
+$alRow = array_column($listed['plugins'], null, 'id')['everywhere'] ?? [];
+check($status === 409 && ($refused['reason'] ?? null) === 'permissions' && array_column($alRow['permissions'] ?? [], 'id') === ['viewer-script', 'viewer-script-all-pages'] && ($alRow['scripts'] ?? null) === [['file' => 'all.js', 'on' => 'all']], 'the list says both rights and the script\'s pages; turned on with viewer-script alone: refused');
+[$status] = $alp('/api/plugins/everywhere/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+$alJs = "// on every page\n";
+$alTag = '_wge/plugins/everywhere/all.js?v=' . substr(hash('sha256', $alJs), 0, 16) . '" integrity="sha384-' . base64_encode(hash('sha384', $alJs, true)) . '" defer></script>';
+$alPolicy = "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src https://fest.example/_wge/plugins/; object-src 'none'; base-uri 'none'\">\n";
+$alMissing = [];
+foreach ($alPages as $p => $up) {
+    $h = $alr($p);
+    if (!str_contains($h, '<script src="' . $up . $alTag) || !str_contains($h, $alPolicy) || str_contains($h, 'fold.js')) {
+        $alMissing[] = $p;
+    }
+}
+check($status === 200 && $alMissing === [] && $alr('_wge/plugins/everywhere/all.js') === $alJs, 'turned on, every kind of page loads it from its depth (five folders down too) under the policy; nav\'s script (no menu) on none: ' . json_encode($alMissing));
+// A page with it differs only by the policy and the script's line.
+check(str_replace([$alPolicy, '<script src="' . $alTag . "\n"], '', $alr('index.html')) === $alBefore['index.html'], 'and a page differs only by those two lines');
+// Written again (as --rebuild does): the same; turned off: every page as before, to the byte.
+$al->rebuildSite();
+check(str_contains($alr($alCatPath . 'page/2/index.html'), '<script src="../../../../../' . $alTag) && str_contains($alr('404.html'), '<script src="/' . $alTag), 'the site written again: every page has it still');
+[$status] = $alp('/api/plugins/everywhere/disable', []);
+$alAfter = array_map(static fn (string $p): string => $alr($p), array_combine(array_keys($alPages), array_keys($alPages)));
+check($status === 200 && $alAfter === $alBefore && !is_dir($alSite . '/_wge/plugins'), 'turned off: every page as before, to the byte, the script gone: ' . json_encode(array_keys(array_diff_assoc($alAfter, $alBefore))));
+
+// A new version from some pages to all of them asks the new right: changed, nothing loaded until approved again.
+[$status] = $alp('/api/plugins/folding/enable', ['permissions' => ['viewer-script']]);
+$alPut('folding', ['name' => '開閉', 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => [['file' => 'fold.js', 'on' => 'all']]], []);
+$al = $alApi();
+$al->rebuildSite();
+[, $listed] = $al->handle('GET', '/api/plugins', '', []);
+check($status === 200 && (array_column($listed['plugins'], null, 'id')['folding']['state'] ?? null) === 'changed' && !str_contains($alr('index.html'), 'fold.js'), 'a version going from the menu\'s pages to all of them: changed, on no page until approved again');
+[$status] = $alp('/api/plugins/folding/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+check($status === 200 && str_contains($alr('a/b/c/x.html'), '<script src="../../../_wge/plugins/folding/fold.js'), 'approved again: on every page');
+$alp('/api/plugins/folding/disable', []);
+
+// Ten scripts a page at most: one more to turn on is refused (whichever its pages), and a new version past
+// it is cut to ten on the pages, which are written.
+$alPut('five', ['name' => '五つ', 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => array_map(static fn (int $i): array => ['file' => "f{$i}.js", 'on' => 'all'], range(1, 5))], array_combine(array_map(static fn (int $i): string => "f{$i}.js", range(1, 5)), array_map(static fn (int $i): string => "// f{$i}\n", range(1, 5))));
+$alPut('four', ['name' => '四つ', 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => array_map(static fn (int $i): array => ['file' => "g{$i}.js", 'on' => 'all'], range(1, 4))], array_combine(array_map(static fn (int $i): string => "g{$i}.js", range(1, 5)), array_map(static fn (int $i): string => "// g{$i}\n", range(1, 5))));
+$al = $alApi();
+$alp('/api/plugins/five/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+$alp('/api/plugins/four/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+[$status] = $alp('/api/plugins/everywhere/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+[$s11, $many] = $alp('/api/plugins/folding/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+check($status === 200 && substr_count($alr('index.html'), '<script src=') === 10 && $s11 === 409 && ($many['reason'] ?? null) === 'scripts-many' && str_contains($many['problem']['message'] ?? '', '11 個') && !str_contains($alr('index.html'), 'fold.js'),
+    'ten scripts on: the eleventh refused, said: ' . json_encode($many, JSON_UNESCAPED_UNICODE));
+$alPut('four', ['name' => '四つ', 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => array_map(static fn (int $i): array => ['file' => "g{$i}.js", 'on' => 'all'], range(1, 5))], []);
+$al = $alApi();
+$alLog = ini_set('error_log', $alDir . '/error.log');
+$al->rebuildSite();
+ini_set('error_log', (string) $alLog);
+check(substr_count($alr($alCatPath . 'page/2/index.html'), '<script src=') === 10 && str_contains((string) @file_get_contents($alDir . '/error.log'), 'left out'), 'a new version past ten: the pages written with ten, the rest said in the log: ' . (string) @file_get_contents($alDir . '/error.log'));
+// Google Analytics on the same pages: the category's second page, five folders down, has it too (it was not
+// written while the renderer took four folders up at most).
+$alGa = new Api($alDb, $alSite, $format, $renderer, static function () use (&$alClock): int {
+    return $alClock += 1000;
+}, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema), analytics: 'G-T1ABC2DE3F');
+$alGa->rebuildSite();
+check(str_contains($alr($alCatPath . 'page/2/index.html'), '<script src="../../../../../_wge/analytics.js?v=') && str_contains($alr('blog/page/2/index.html'), '<script src="../../../_wge/analytics.js?v='), 'Google Analytics on a category\'s second page, five folders down, and on the contents\' second');
+$al = $alDb = $alGa = null;
+removeTree($alDir);
 
 // The site's name in the pages' <title> (rendering.md §5.2), in a file of its own.
 require __DIR__ . '/test-titles.php';

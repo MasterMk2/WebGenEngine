@@ -1999,16 +1999,22 @@ final class Api
 
     /**
      * What a page loads of the plugins' scripts (rendering.md §7.9): those for pages with a list of
-     * data, when it has one, and those for pages with a menu that folds (Nav narrow="menu", plugins.md
-     * §8.4), when it or its header or footer has one. Nothing ([]) otherwise, so a page is as before.
+     * data, when it has one, those for pages with a menu that folds (Nav narrow="menu", plugins.md
+     * §8.4), when it or its header or footer has one, and those for all pages (§8.6: every page this
+     * asks for). Nothing ([]) otherwise, so a page is as before. Plugins::MAX_PAGE_SCRIPTS at most (the
+     * renderer takes no more): those past it, of a plugin's new version past what was let on, are logged.
      */
     private function pageScripts(Document $doc, int|string $depth, ?Document ...$parts): array
     {
         $menu = self::has($doc, self::isMenu(...)) || array_filter($parts, static fn (?Document $p): bool => $p !== null && self::has($p, self::isMenu(...))) !== [];
         $collection = self::hasCollection($doc);
-        $files = array_values(array_filter($this->scriptFiles(), static fn (array $f): bool => ($f['on'] === 'collection' && $collection) || ($f['on'] === 'nav' && $menu)));
+        $files = array_values(array_filter($this->scriptFiles(), static fn (array $f): bool => ($f['on'] === 'collection' && $collection) || ($f['on'] === 'nav' && $menu) || $f['on'] === 'all'));
         if ($files === []) {
             return [];
+        }
+        if (count($files) > Plugins::MAX_PAGE_SCRIPTS) {
+            error_log('wge: a page loads ' . Plugins::MAX_PAGE_SCRIPTS . ' of the plugins\' scripts at most; left out: ' . implode(', ', array_column(array_slice($files, Plugins::MAX_PAGE_SCRIPTS), 'path')));
+            $files = array_slice($files, 0, Plugins::MAX_PAGE_SCRIPTS);
         }
         $this->copyScripts();
         $up = Site::up($depth);

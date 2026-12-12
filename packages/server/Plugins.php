@@ -1584,6 +1584,11 @@ final class Plugins
         foreach (self::stopped($this->resolve(), $tried, $id) as $stop) {
             return [409, ['ok' => false, 'reason' => 'clash', 'problem' => ['key' => $stop['problem']['key'], 'message' => "有効にすると、先に有効なプラグイン「{$stop['name']}」が止まります（{$stop['problem']['message']}）"]]];
         }
+        // A page loads MAX_PAGE_SCRIPTS at most, whichever pages they are for (plugins.md §8.6): past it, a page
+        // would not be written, and with scripts on all pages none would.
+        if (count($tried['scripts']) > self::MAX_PAGE_SCRIPTS) {
+            return [409, ['ok' => false, 'reason' => 'scripts-many', 'problem' => ['key' => 'scripts', 'message' => '有効にすると、有効なプラグインのスクリプトが合わせて ' . count($tried['scripts']) . ' 個になり、1 ページに読み込める ' . self::MAX_PAGE_SCRIPTS . ' 個を超えます。ほかのスクリプトのプラグインを無効にしてから有効にしてください']]];
+        }
         $sorted = $declared;
         sort($sorted, SORT_STRING);
         $q = $this->db->prepare('INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at) VALUES (?, ?, ?)');
