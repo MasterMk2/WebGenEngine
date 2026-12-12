@@ -310,6 +310,28 @@ test('the narrow width never wider than the new width; fonts said the same as th
   assert.equal(none.fonts[0].words, 'G');
 });
 
+test('the first three headings\' sizes (rendering.md §8): each level\'s own, else the headings\', a preset read as one; not reported', () => {
+  const data = {
+    settings: { typography: { fontSizes: [{ slug: 'large', name: 'Large', size: '1.75rem', fluid: false }] } },
+    styles: { elements: { h1: { typography: { fontSize: '2.5rem' } }, h2: { typography: { fontSize: 'var:preset|font-size|large' } }, heading: { typography: { fontSize: '20px' } } } },
+  };
+  const result = convertWpTheme(data, { schema, defaults, current: defaults, fonts });
+  const changed = Object.fromEntries(result.changes.map((x) => [x.key, x.to]));
+  assert.deepEqual([changed['fontSize.h1'], changed['fontSize.h2'], changed['fontSize.h3']], ['2.5rem', '1.75rem', '20px']);
+  assert.equal(result.changes.find((x) => x.key === 'fontSize.h3').basis, 'WordPress の見出し 3（見出し全体の指定）の文字サイズ（20px）');
+  assert.equal(result.changes.find((x) => x.key === 'fontSize.h1').basis, 'WordPress の見出し 1 の文字サイズ（2.5rem）');
+  assert.equal(result.report.some((r) => /見出し/.test(r.title)), false, 'none of them reported');
+  assert.deepEqual(uncoveredLeaves(data, result), []);
+  assert.equal(result.refusal, null);
+  // A fluid size is its value at 1280px, as the body's; one the theme cannot take is reported, not written.
+  const fluid = convertWpTheme({ styles: { elements: { h1: { typography: { fontSize: 'clamp(2rem, 4vw, 3rem)' } }, h2: { typography: { fontSize: '0' } } } } }, { schema, defaults, current: defaults, fonts });
+  const got = Object.fromEntries(fluid.changes.map((x) => [x.key, x.to]));
+  assert.equal(got['fontSize.h1'], '3rem');
+  assert.equal(got['fontSize.h2'], undefined);
+  assert.ok(fluid.report.some((r) => r.title.includes('fontSize.h2')), fluid.report.map((r) => r.title).join('\n'));
+  validateTheme(schema, fluid.theme);
+});
+
 test('values the theme cannot take are reported, not written', () => {
   const theme = {
     settings: { color: { palette: [{ slug: 'base', color: '#fff' }, { slug: 'contrast', color: '#000' }] } },

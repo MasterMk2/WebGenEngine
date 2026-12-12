@@ -2372,6 +2372,21 @@ function inferTheme(ref, pages, regions, { schema, defaults, current, fonts, tel
   if (small) put('fontSize.sm', rem(small[0]), `本文より小さい文字でいちばん多い大きさ（${pxWords(small[0])}・${small[1]} か所）`);
   const large = most((s) => s > bodySize + 0.5);
   if (large) put('fontSize.lg', rem(large[0]), `本文より大きい文字でいちばん多い大きさ（${pxWords(large[0])}・${large[1]} か所）`);
+  // The first three headings' sizes on a wide screen (fontSize.h1-h3, rendering.md §8): for each level, the
+  // size most used in the pages 1280px wide, out of the site's header and footer (the site's name may be one);
+  // of two used as often, the larger.
+  for (const level of [1, 2, 3]) {
+    const counts = new Map();
+    for (const p of wide) {
+      for (const n of walk(p.root)) {
+        if (n.tag !== `h${level}` || offscreen(n) || [...ancestors(n)].some((a) => a.tag === 'header' || a.tag === 'footer')) continue;
+        const s = px(st(n, 'fontSize'));
+        if (s !== null && s > 0) counts.set(s, (counts.get(s) ?? 0) + 1);
+      }
+    }
+    const top = [...counts].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
+    if (top) put(`fontSize.h${level}`, rem(top[0]), `見出し ${level} でいちばん多い大きさ（${pxWords(top[0])}・${top[1]} か所）`);
+  }
   const lh = px(st(body, 'lineHeight'));
   if (lh !== null && bodySize > 0) {
     const v = Math.round((lh / bodySize) * 100) / 100;

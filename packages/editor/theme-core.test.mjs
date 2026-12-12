@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { validateTheme } from '../source/js/render.mjs';
 import { manageRefusal } from './editions-core.mjs';
 import {
-  colorForPicker, colorFromPicker, historyLabel, historySwatches, markedOptional, otherProblem, readHistory, readTheme, restoredWords, restoreQuestion, restoreRefusal, sameJson,
+  colorForPicker, colorFromPicker, historyLabel, historySwatches, keyWords, markedOptional, otherProblem, readHistory, readTheme, restoredWords, restoreQuestion, restoreRefusal, sameJson,
   themeBody, themeFields, themeGroups, themeProblems, themeRefusal, themeUnsavedWords, themeValue, WEIGHTS, withDefaults, withThemeValue,
 } from './theme-core.mjs';
 
@@ -130,6 +130,10 @@ test('the headings\' sizes (fontSize.h1-h3, rendering.md §4.1) are not shown, a
   assert.deepEqual(withDefaults(read, defaults, fields).fontSize, { ...defaults.fontSize, h1: '2.5rem', h3: '1.25rem' }, 'the default values keep them, as the fonts');
   assert.deepEqual(themeBody(changed, null).theme.fontSize, changed.fontSize, 'and they are sent');
   assert.doesNotThrow(() => validateTheme(schema, changed));
+  // An import may set them: the list of what changes names them in words, as a field's name.
+  for (const k of schema.theme.fontSizeOptional) assert.match(keyWords(fields, `fontSize.${k}`), new RegExp(`^見出し ${k[1]} の文字サイズ`));
+  assert.equal(keyWords(fields, 'fontSize.md'), byKey['fontSize.md'].label);
+  assert.equal(keyWords(fields, 'shade'), 'shade');
 });
 
 test('what the renderer refuses besides the fields', () => {

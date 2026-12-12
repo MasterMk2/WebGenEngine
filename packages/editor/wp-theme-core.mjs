@@ -768,6 +768,24 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
       put(`fontSize.${k}`, x.value, `WordPress の${why}「${x.name}」${approxWords(x)}`, [x.path], x.approx);
     }
   }
+  // The first three headings' sizes on a wide screen (fontSize.h1-h3, rendering.md §4.1, §8): each level's
+  // own, else the headings' (styles.elements.heading), read as the other sizes are (at 1280px).
+  for (const n of [1, 2, 3]) {
+    const own = ['styles', 'elements', `h${n}`, 'typography', 'fontSize'];
+    const all = ['styles', 'elements', 'heading', 'typography', 'fontSize'];
+    const at = get(data, own) !== undefined ? own : get(data, all) !== undefined ? all : null;
+    if (at === null) continue;
+    const x = sizeAt(at);
+    if (x?.problem) {
+      tell('size', `見出し ${n} の文字サイズ`, x.problem, '', [x.path]);
+      continue;
+    }
+    if (x === null || x.px === null) continue;
+    use(...x.paths);
+    if (x.approx) fluidUsed();
+    const who = at === all ? `見出し ${n}（見出し全体の指定）` : `見出し ${n} `;
+    put(`fontSize.h${n}`, x.value, `WordPress の${who}の文字サイズ${x.literal ? x.words : `（${x.words}）`}${approxWords(x)}`, x.paths, x.approx);
+  }
   const unusedSizes = sizePresets.filter((x) => !used.has(key(x.path)));
   if (unusedSizes.length > 0) {
     tell('size', `使わなかった文字サイズ: ${unusedSizes.map((x) => `「${x.name}」`).join('・')}`, 'WebGenEngine の文字サイズは 3 段階（小さい文字・本文の文字・大きい文字）です', '見出しの大きさは、まだテーマで変えられません。', unusedSizes.map((x) => x.path));

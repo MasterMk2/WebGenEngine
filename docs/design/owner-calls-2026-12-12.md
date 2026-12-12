@@ -223,7 +223,7 @@ RESUME.md にはもう 1 つの案（公開フォルダの HTML の `javascript:
 | security-status.md | 22 | §10 の 3〜14・17〜23・25〜27 |
 | theme-import.md | 21 | §10 の 1〜8・10〜12。§11.11 の 1〜10 |
 | wp-import.md | 20 | §11 の 2〜7・9・11〜18。§12.5 の 1〜5 |
-| rendering.md | 18 | §5.1.3（`author`・`publisher`・`datePublished`）。§7.16 の 1〜5。§7.17 の 1〜3。§7.18.6 の 1〜6。§8（見出しの大きさのトークン） |
+| rendering.md | 18 | §5.1.3（`author`・`publisher`・`datePublished`）。§7.16 の 1〜5。§7.17 の 1〜3。§7.18.6 の 1〜6。§8（見出しの大きさのトークン。あとで主担当の依頼で担当が推奨を書き、推奨で決めた。2026-12-12） |
 | site-export.md | 16 | §13 の 1〜16 |
 | nocode-plugins.md | 14 | §3.4（③）の 1〜3。§4.7（④）の 2〜12 |
 | updates.md | 12 | §17 の 1・4・6〜10・12〜16 |

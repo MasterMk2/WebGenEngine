@@ -1076,6 +1076,7 @@ theme-import.md と同じく、**色・スタイルの画面の下書き**に入
 | `color.border` | ヘッダーの下の線の色 |
 | `color.muted` | 灰色に近い、本文より薄い文字の色（キャッチフレーズなど） |
 | `fontSize.md`・`sm`・`lg` | 本文の文字サイズ。小さい・大きい文字は、本文の中で多く使われている大きさ |
+| `fontSize.h1`・`h2`・`h3`（2026-12-12、rendering.md §8） | 幅 1280px で測ったページの、各段の見出しでいちばん多い大きさ（ヘッダー・フッターの中は数えない。同じ数なら大きいほう）。テーマの画面への受け渡し（`classic-handoff-core.mjs`）も、この 3 つを通す |
 | `font.lineHeight` | 本文の行間 ÷ 文字サイズ |
 | `width.normal` | ヘッダー・本文の箱の `max-width` |
 | `radius` | ボタンの角の丸み（theme-import.md §3.3 と同じく、大きすぎる丸みは使わない） |
