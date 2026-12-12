@@ -550,7 +550,8 @@ classic-theme-import.md §7 の D0・D1・T5。ブランチ `feat/wp-import-link
 
 - 入れ先：**報告だけ**にした。WGE には「検索結果用のタイトル」が無い。書き出す `<title>` と `og:title` はページのタイトル（`page_meta.title`）で、記事一覧・フィード・エディタの一覧も同じ値を使う。`page_meta.title` に入れると一覧の題名が変わる。新しい鍵にすると、書き出し器（JS と PHP の `<title>`）・保存の検査・エディタの欄・サイト一式の zip まで変えることになり、この作業の外。欄を作るかは持ち主の判断（§12.5）
   - 2026-12-12 から、`<title>` はページのタイトルにサイトの名前を添えた形（「ページのタイトル – サイトの名前」、rendering.md §5.2）。`og:title` はページのタイトルのまま
-- WXR の postmeta の `_yoast_wpseo_title`（Yoast でその記事に決めたタイトル。無ければ Yoast はひな形を使う）を読む。あれば件の注記 `yoast-title`（詳細にそのタイトル）。ページのタイトル・Yoast のひな形の結果と同じなら出さない。置き換えられない変数が残れば `yoast-title-variables`（詳細に残った形）
+  - **2026-12-12（B11）から、ページの「検索結果のタイトル」（`page_meta.seo_title`）に入れる。** §12.9
+- WXR の postmeta の `_yoast_wpseo_title`（Yoast でその記事に決めたタイトル。無ければ Yoast はひな形を使う）を読む。あれば件の注記 `yoast-title`（詳細にそのタイトル。B11 から「入れました」）。ページのタイトル・Yoast のひな形の結果と同じなら出さない（入れない）。置き換えられない変数が残れば `yoast-title-variables`（詳細に残った形。入れない）
 - `yoast.json`（P0 の形）：`POST /api/import` の任意の欄 `yoast`、コマンドラインの `--yoast <yoast.json>`。サーバーで検査し直す（`version` 1、`titles` はオブジェクト、`posts` は 20,000 件まで、各件の `id`・`title`・`description`（10,000 文字まで）・`type`・`noindex`）。合わなければ 422（`code: yoast`）
   - 同じ id と種類の件があれば、そのタイトルと説明文（Yoast が実際に書き出す、変数を解いた値）を使う。説明文は `page_meta.description` に入る（前は `_yoast_wpseo_metadesc` をそのまま入れ、変数があれば報告だけだった）
   - その件が無ければ、変数をこちらで埋める：`%%title%%`（記事のタイトル）・`%%sitename%%`（WXR のサイト名）・`%%sep%%`（`titles.separator` のコードの文字）・`%%page%%`・`%%pagenumber%%`・`%%pagetotal%%`（空）・`%%excerpt%%`（抜粋があれば）・`%%category%%`（カテゴリーがあれば、名前を「, 」でつなぐ）。ほかの変数（`%%primary_category%%` など）は残して報告する。ひな形（`titles.title-post`・`title-page`）は、決めたタイトルがひな形どおりかを見るのに使う
@@ -558,6 +559,7 @@ classic-theme-import.md §7 の D0・D1・T5。ブランチ `feat/wp-import-link
   - 無いとき（WXR だけ）は前と同じ。変数は埋めず、報告する（タイトルの変数は `yoast-title-variables`）
 - 報告の `yoast`：`posts`（`yoast.json` の件数）・`used`（その値を説明文かタイトルに使った件数）
 - `noindex`（Yoast の「検索結果に表示しない」）は形だけ確かめて使わない（ページごとの公開範囲に入れるかは決めていない。§12.5）
+  - **2026-12-12（B11）から、ページの「検索エンジンに表示しない」（`page_meta.noindex`）に入れる。** postmeta の `_yoast_wpseo_meta-robots-noindex` も読む。§12.9
 
 ### 12.3 ブロックのマークアップの変換の道（T5）
 
@@ -619,6 +621,7 @@ classic-theme-import.md §7 の D0・D1・T5。ブランチ `feat/wp-import-link
   - 検索結果用のタイトルは報告だけにする（注記）
   - 「検索結果に表示しない」（`ssp_meta_robots`）は読まない。Yoast の `noindex` と同じく §12.5 の 2 の判断を待つ
   - 依頼には「題名・説明・noindex」とあったが、Yoast と同じ扱いにそろえた。WGE にはタイトルと noindex の入れ先がまだ無いため
+  - **2026-12-12（B11）から、タイトルと「検索結果に表示しない」も Yoast と同じ入れ先に入れる。`ssp_meta_robots` も読む（カスタムフィールドとして数えない）。** §12.9
 - 読むもの：WXR の postmeta の `ssp_meta_description`・`ssp_meta_title`（`Wxr::META` に足した）
   - プラグインのファイルは読んでいない。鍵の名前は調査のときに公開の資料で確かめた。スニペットタグは開発元の使い方のページ（loos.co.jp の「SEO SIMPLE PACK の使い方」、2026-12-12 に読んだ）の一覧による
   - この 2 つは「カスタムフィールド」として数えなくなった。ほかの `ssp_meta_*`（`robots`・`canonical`・`image`・`keyword`）は、今までどおり取り込まないカスタムフィールドとして報告に出る
@@ -679,6 +682,7 @@ classic-theme-import.md §7 の D0・D1・T5。ブランチ `feat/wp-import-link
   - 同じ id と種類の件の説明文を、§12.6 の順の 2 番目に使う。変数の注記は出さない（プラグインが置き換えたあとの値のため）
   - タイトル：書き出しにあるのは、その記事に独自のタイトルがあるときだけ。ページのタイトルと違えば注記 `aioseo-title`（報告だけ。Yoast と同じ）
   - `noindex` と `canonical` は確かめるだけで使わない（Yoast と同じ。§12.5 の 2）
+  - **2026-12-12（B11）から、タイトルと `noindex` は §12.9 の入れ先に入れる（`noindex` は WordPress で公開済みの件だけ）。`canonical` は今も確かめるだけ**
   - `canonical` は `"`・`<`・`'` などを含みうる（http(s) で空白・制御文字が無ければ通す。2026-12-12、#207 のレビュー）。将来 `<link rel="canonical">` などに使うときは、書き出すときに属性としてエスケープすること
   - 文字の扱いは Yoast の書き出しと同じ（`line()` で 1 行にし、説明文は 300 文字まで）
 - 報告：`aioseo: {posts, used, unread}`。`used` は、説明文かタイトルにその値を使ったページの数。`unread` は、移行用プラグインが読めなかった記事・ページの数
