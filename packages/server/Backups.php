@@ -82,6 +82,20 @@ final class Backups
      * (the tests read the CREATE TABLEs).
      */
     public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'plugin_rule_offs', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'wp_imports', 'passkeys', 'passkey_challenges', 'passkey_secrets', 'redirects', 'rule_runs', 'part_problems', 'part_used_slots', 'plugin_exports'];
+    /**
+     * Tables a backup holds that a zip taken out never does (operations.md §3.3; the review of #229):
+     * the people and how they sign in (the passwords' hashes, the second step's secrets, the recovery
+     * codes' hashes, the passkeys) and the addresses mail goes to (the people's, the forms' notices').
+     * Every way of putting a backup back keeps them as they are (KEPT), so the zip never needs them;
+     * left in, it would be a copy of every secret to sign in with on someone's computer.
+     */
+    public const WITHHELD = ['users', 'second_factors', 'recovery_codes', 'passkeys', 'user_mail', 'form_notify'];
+    /**
+     * The copy of SQLite's file made for a zip taken out, the tables WITHHELD emptied:
+     * .download-<16 hex>.sqlite, and SQLite's files beside it (a journal left by a request cut off
+     * while it emptied them or rebuilt the file, as large as the database).
+     */
+    private const DOWNLOAD_COPY = '/^\.download-[0-9a-f]{16}\.sqlite(?:-journal|-wal|-shm)?$/D';
 
     private const DIR = 'backups';
     private const LOCK = '.lock';
@@ -121,6 +135,21 @@ final class Backups
     private const MEDIA_NAME = '/^[0-9a-f]{16}\.(?:jpg|png|gif|webp|pdf)$/D';
     /** A backup left unfinished this long (a server stopped it every time) is given up. */
     private const GIVE_UP_MS = 86_400_000;
+    /**
+     * Opening the editor while cron has stopped (whenOpened): how long it copies pictures (the
+     * request's own time is bounded, 30 s on many servers; the rest for the next time), how often it
+     * looks, and where it notes its last look.
+     */
+    public const OPEN_BUDGET_MS = 5_000;
+    public const OPEN_LOOK_MS = 3_600_000;
+    private const OPENED = '.opened.json';
+    /** Tries on opening cut off in a row (one a day at most) after which none is tried there (the review of #223). */
+    public const OPEN_CUTS = 3;
+    /** How far ahead of now the note's time may be and still be taken (the clock set back since; as MysqlOutage's). */
+    private const OPEN_AHEAD_MS = 300_000;
+    /** A backup taken out (downloadTicket): how long its ticket lasts, and where it is kept (its SHA-256 only). */
+    public const DOWNLOAD_MS = 60_000;
+    private const DOWNLOAD = '.download.json';
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -195,6 +224,176 @@ final class Backups
     {
         flock($handle, LOCK_UN);
         fclose($handle);
+    }
+
+    // ------------------------------------------------------------ taken out (operations.md §3.3)
+
+    /**
+     * A ticket to take backup $id out: of one use, for DOWNLOAD_MS, for the session $session of
+     * $user. Null where $id is no finished backup. Kept as its SHA-256 and the session's, one at a
+     * time (a new one takes the place of the one before), in the backups folder's own file (never
+     * written through a link: writeOwn()).
+     */
+    public function downloadTicket(string $id, string $user, string $session): ?string
+    {
+        if ($this->manifest($id) === null) {
+            return null;
+        }
+        $this->makeDir();
+        $ticket = bin2hex(random_bytes(32));
+        $kept = ['ticket' => hash('sha256', $ticket), 'session' => hash('sha256', $session), 'id' => $id, 'user' => $user, 'until' => ($this->now)() + self::DOWNLOAD_MS];
+        if (!$this->writeOwn(self::DOWNLOAD, json_encode($kept, JSON_THROW_ON_ERROR))) {
+            throw new \RuntimeException('cannot keep the ticket to take a backup out');
+        }
+        return $ticket;
+    }
+
+    /**
+     * The backup a ticket was given for (its id and who asked), the ticket used up; null where it is
+     * not the one given, or is over (used up then too), or is another session's (left for its own).
+     *
+     * @return array{id: string, user: string}|null
+     */
+    public function useDownloadTicket(string $ticket, string $session): ?array
+    {
+        $file = $this->dir() . '/' . self::DOWNLOAD;
+        $kept = is_file($file) && !is_link($file) ? json_decode((string) @file_get_contents($file), true) : null;
+        if (!is_array($kept) || !hash_equals((string) ($kept['ticket'] ?? ''), hash('sha256', $ticket)) || !hash_equals((string) ($kept['session'] ?? ''), hash('sha256', $session))) {
+            return null;
+        }
+        @unlink($file);
+        if (($this->now)() > (int) ($kept['until'] ?? 0)) {
+            return null;
+        }
+        return ['id' => (string) ($kept['id'] ?? ''), 'user' => (string) ($kept['user'] ?? '')];
+    }
+
+    /**
+     * What a backup taken out holds, for Zip::stream: its folder (the database's copy or its tables'
+     * rows, the operator's files) under <id>/, without the tables WITHHELD: SQLite's file as a copy
+     * made for it (DOWNLOAD_COPY, in the backups folder) with those tables emptied and the file
+     * rebuilt (VACUUM: no freed page keeps a byte of them), the rows' form without their files; its
+     * manifest saying so ("withheld", their counts 0 or gone, so that it agrees with what is there);
+     * the pictures it names from the shared folder under media/, and a README saying what it holds
+     * and how to put it back. Null where $id is no finished backup. A name a zip cannot hold (not
+     * ASCII, say), or one another differs from only in case (one name to a zip, and to the computers
+     * it is opened on), is left out, and the README says how many. The caller holds the lock: a copy
+     * left by a request cut off goes first, and downloadDone() takes this one away once sent.
+     *
+     * @return list<array{0: string, 1: ?string, 2?: string}>|null
+     */
+    public function downloadEntries(string $id): ?array
+    {
+        $manifest = $this->manifest($id);
+        if ($manifest === null) {
+            return null;
+        }
+        $this->downloadDone();
+        $root = $this->dir() . '/' . $id;
+        $jsonl = ($manifest['format'] ?? 'sqlite') === 'jsonl';
+        $entries = [];
+        $seen = [strtolower($id . '/' . self::MANIFEST) => true, strtolower($id . '/wge.sqlite') => true];
+        $left = 0;
+        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS));
+        foreach ($files as $file) {
+            if ($file->isLink() || !$file->isFile()) {
+                continue;
+            }
+            $rel = str_replace('\\', '/', substr($file->getPathname(), strlen($root) + 1));
+            // Its manifest and SQLite's file as they are made below; the withheld tables' rows never.
+            if ($rel === self::MANIFEST || str_starts_with($rel, 'wge.sqlite') || ($jsonl && in_array($rel, array_map(static fn (string $t): string => self::TABLES . "/{$t}.jsonl", self::WITHHELD), true))) {
+                continue;
+            }
+            $name = $id . '/' . $rel;
+            if (preg_match('/[^\x20-\x7e]/', $name) === 1 || Zip::nameProblem($name) !== null || isset($seen[strtolower($name)])) {
+                $left++;
+                continue;
+            }
+            $seen[strtolower($name)] = true;
+            $entries[$name] = [$name, $file->getPathname()];
+        }
+        if (!$jsonl && is_file($root . '/wge.sqlite') && !is_link($root . '/wge.sqlite')) {
+            $entries[$id . '/wge.sqlite'] = [$id . '/wge.sqlite', $this->withheldCopy($root . '/wge.sqlite')];
+        }
+        $shown = $manifest + ['withheld' => self::WITHHELD];
+        foreach (self::WITHHELD as $table) {
+            if ($jsonl) {
+                unset($shown['tables'][$table], $shown['sha256'][$table]);
+            } elseif (isset($shown['tables'][$table])) {
+                $shown['tables'][$table] = 0;
+            }
+        }
+        $entries[$id . '/' . self::MANIFEST] = [$id . '/' . self::MANIFEST, null, json_encode($shown, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . "\n"];
+        ksort($entries);
+        $pictures = [...($manifest['media'] ?? []), ...array_map(static fn (mixed $p): string => basename((string) $p), $manifest['pluginMedia'] ?? [])];
+        foreach ($pictures as $picture) {
+            $path = $this->mediaDir() . '/' . $picture;
+            if (is_string($picture) && preg_match(self::MEDIA_NAME, $picture) === 1 && is_file($path) && !is_link($path)) {
+                $entries['media/' . $picture] = ['media/' . $picture, $path];
+            }
+        }
+        return [...array_values($entries), ['README.txt', null, self::downloadReadme($id, $left)]];
+    }
+
+    /** Takes away the copies made for zips taken out (DOWNLOAD_COPY): once sent, and any a request cut off left. */
+    public function downloadDone(): void
+    {
+        foreach (is_dir($this->dir()) ? (scandir($this->dir()) ?: []) : [] as $name) {
+            $path = $this->dir() . '/' . $name;
+            if (preg_match(self::DOWNLOAD_COPY, $name) === 1 && is_file($path) && !is_link($path)) {
+                @unlink($path);
+            }
+        }
+    }
+
+    /**
+     * A copy of a backup's SQLite file without the tables WITHHELD: copied into the backups folder,
+     * those tables emptied, then the file rebuilt (VACUUM), in the rollback journal's mode so that no
+     * -wal is left beside it. Its path.
+     */
+    private function withheldCopy(string $file): string
+    {
+        $copy = $this->dir() . '/.download-' . bin2hex(random_bytes(8)) . '.sqlite';
+        if (!@copy($file, $copy)) {
+            throw new \RuntimeException('cannot copy the backup\'s database to take it out');
+        }
+        try {
+            $db = new PDO('sqlite:' . $copy, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            $db->exec('PRAGMA journal_mode = DELETE');
+            $db->exec('PRAGMA secure_delete = ON');
+            foreach (self::WITHHELD as $table) {
+                if (self::tableIn($db, 'main', $table)) {
+                    $db->exec('DELETE FROM ' . self::quote($table));
+                }
+            }
+            $db->exec('VACUUM');
+            $db = null;
+        } catch (\Throwable $e) {
+            $db = null;
+            @unlink($copy);
+            throw $e;
+        }
+        return $copy;
+    }
+
+    private static function downloadReadme(string $id, int $left): string
+    {
+        return implode("\r\n", [
+            "WebGenEngine のバックアップ（{$id}）",
+            '',
+            '中身：ページ・下書き・履歴・予約などのデータベースの写し（SQLite のファイル、または表ごとの行）、色・スタイル・データの種類・フォームのルール・サイトの設定・プラグインのファイル（data/）、画像（media/）。',
+            '入れていないもの：ユーザー（パスワードのハッシュ）、2 段階認証の秘密と予備コード、パスキー、ユーザーのメールアドレス、フォームの通知先（' . implode('・', self::WITHHELD) . ' の表。manifest.json の withheld）。サーバーの設定ファイル（settings.php）も入っていません。',
+            'ページの作成者の名前など、サイトの中身は入っています。他人に渡さず、使い終わったら削除してください。',
+            '',
+            'この zip は、ユーザーとログインの情報を今のまま残す戻し方（下の手順）のためのものです。データベースのファイル（wge.sqlite）を手で置き換える、全体の戻しには使えません（ユーザーがいなくなり、だれもログインできなくなります）。',
+            '',
+            '戻すとき（サーバーにファイルを置ける人）：',
+            "1. {$id}/ のフォルダを、WebGenEngine のデータフォルダの backups/ に置きます（data/backups/{$id}/）。",
+            '2. media/ の中の画像を、data/backups/media/ に置きます（同じ名前のファイルがあれば、置かなくてかまいません）。',
+            "3. 管理者の画面「バックアップ」で「この時点に復元」を押すか、SSH で php index.php --restore-backup {$id} を実行します。ユーザー・2 段階認証・パスキー・メールアドレスは、今のまま残ります。",
+            ...($left > 0 ? ['', "名前に使えない文字を含む、または大文字と小文字だけが違う名前がほかにあるため入れなかったファイル：{$left} 個（サーバーの data/backups/{$id}/ にあります）"] : []),
+            '',
+        ]);
     }
 
     // ------------------------------------------------------------ the list
@@ -288,20 +487,28 @@ final class Backups
      * pictures as far as the time allows (the rest by the next cron run). Throws when the database
      * cannot be copied, leaving nothing behind.
      *
+     * $begun, when given, is told the new backup's id once its folder is made and before the database
+     * is copied (whenOpened notes it, to take the copy away if the server cuts the request off).
+     *
+     * @param (\Closure(string): mixed)|null $begun
      * @return array{id: string, complete: bool}
      */
-    public function take(string $kind): array
+    public function take(string $kind, ?float $deadline = null, ?\Closure $begun = null): array
     {
         if (!in_array($kind, ['auto', 'manual', 'restore', 'update'], true)) {
             throw new \InvalidArgumentException('kind: ' . $kind);
         }
-        $deadline = microtime(true) + $this->budgetMs / 1000;
+        // Until when it copies pictures (the rest for the next run): the budget, or less (whenOpened).
+        $deadline ??= microtime(true) + $this->budgetMs / 1000;
         $this->makeDir();
         $at = ($this->now)();
         $id = $this->newId($at, $kind);
         $dir = $this->dir() . '/' . $id . self::PARTIAL;
         mkdir($dir . '/data', 0775, true);
         try {
+            if ($begun !== null) {
+                $begun($id);
+            }
             if ($this->format() === 'jsonl') {
                 $rows = self::writeTables($this->db, $dir . '/' . self::TABLES, self::NOT_COPIED);
                 $counts = $rows['tables'];
@@ -365,6 +572,195 @@ final class Backups
         } finally {
             $this->unlock($lock);
         }
+    }
+
+    /**
+     * While cron has stopped or never ran, opening the editor (Api::catchUp, GET /api/ping) does with
+     * the backups what a cron run does (requirements §3.3; operations.md §3.2): the one whose pictures
+     * are still being copied goes on, the day's is taken, the old ones go. Bounded for a request: the
+     * pictures copied for OPEN_BUDGET_MS at most (the rest for the next time); never two at once (the
+     * lock: another taking or restoring one, nothing is done, looked for again at the next opening);
+     * looked for at most once an hour (OPEN_LOOK_MS, noted in backups/.opened.json: nothing is tried
+     * where the note cannot be written, else that guard would be lost); and after a try the server cut
+     * off (the note still says "taking"), none again that day, so that a database too large for one
+     * request is not copied at every opening (cron, or one taken by hand, does it). The next try first
+     * takes away the copy the cut-off one left (named in the note: a .partial whose database was never
+     * all copied) and lets the old ones go; after OPEN_CUTS cut off in a row, none is tried on opening
+     * until a backup is made another way (openedCutOff(), said on the security screen). A try that
+     * failed is tried again an hour on. Daily backups off: nothing.
+     *
+     * @return array<string, mixed> what a cron run would report ("backup", "pruned"), or nothing
+     */
+    public function whenOpened(): array
+    {
+        if (!$this->openedDue()) {
+            return [];
+        }
+        $now = ($this->now)();
+        $today = substr($this->local($now), 0, 10);
+        $last = $this->openedNote($now);
+        // The tries cut off in a row before this one (a note still "taking" is one more).
+        $cut = ($last['state'] ?? null) === 'taking' ? $last['cut'] + 1 : 0;
+        $noted = fn (string $state, array $more = []): bool => $this->noteOpened(['at' => $now, 'day' => $today, 'state' => $state, 'cut' => in_array($state, ['taking', 'stopped'], true) ? $cut : 0] + $more);
+        try {
+            $lock = $this->lock();
+        } catch (\Throwable $e) {
+            // (Its file cannot be opened: tried again an hour on, not at every opening.)
+            $noted('failed');
+            throw $e;
+        }
+        if ($lock === null) {
+            return [];
+        }
+        try {
+            // The copy the try cut off left (its database never all copied), whatever comes next.
+            $gone = ($last['state'] ?? null) === 'taking' && isset($last['id']) && $this->dropCutOff($last['id']) ? [$last['id']] : [];
+            if ($cut >= self::OPEN_CUTS || !$noted('taking')) {
+                if ($cut >= self::OPEN_CUTS) {
+                    $noted('stopped');
+                }
+                $gone = [...$gone, ...$this->prune()];
+                return $gone === [] ? [] : ['pruned' => $gone];
+            }
+            // The old ones first too: a try cut off again never reaches the prune after it.
+            $gone = [...$gone, ...$this->prune()];
+            $deadline = microtime(true) + self::OPEN_BUDGET_MS / 1000;
+            $report = [];
+            $partial = $this->goOn($deadline);
+            if ($partial !== null) {
+                $report['backup'] = $partial;
+            } elseif (!$this->hasToday()) {
+                // Its id noted before its database is copied: the copy taken away if this is cut off.
+                $report['backup'] = $this->take('auto', $deadline, fn (string $id): bool => $noted('taking', ['id' => $id]));
+            }
+            $gone = [...$gone, ...$this->prune()];
+            if ($gone !== []) {
+                $report['pruned'] = $gone;
+            }
+            $noted('done');
+            return $report;
+        } catch (\Throwable $e) {
+            $noted('failed');
+            throw $e;
+        } finally {
+            $this->unlock($lock);
+        }
+    }
+
+    /**
+     * Whether opening the editor has something to do with the backups now (whenOpened): daily ones on,
+     * none looked for this hour, no try cut off today, and not given up (or a backup made since). Cheap
+     * (the note; the list only once given up): Api asks it before it leaves the work for after the answer.
+     */
+    public function openedDue(): bool
+    {
+        if (!$this->daily) {
+            return false;
+        }
+        $now = ($this->now)();
+        $last = $this->openedNote($now);
+        if ($last === null) {
+            return true;
+        }
+        if ($last['state'] === 'taking' && $last['day'] === substr($this->local($now), 0, 10)) {
+            return false;
+        }
+        if ($now - $last['at'] < self::OPEN_LOOK_MS) {
+            return false;
+        }
+        return $last['state'] !== 'stopped' || $this->madeSince($last['at']);
+    }
+
+    /**
+     * How many tries on opening were cut off in a row when they were given up (whenOpened), while none
+     * has been made another way since; null while they are tried (and with daily backups off).
+     */
+    public function openedCutOff(): ?int
+    {
+        if (!$this->daily) {
+            return null;
+        }
+        $last = $this->openedNote(($this->now)());
+        return $last !== null && $last['state'] === 'stopped' && !$this->madeSince($last['at']) ? $last['cut'] : null;
+    }
+
+    /**
+     * The note of the last look on opening (backups/.opened.json), or null: none, a link (never read
+     * through), or one that cannot be (a time more than OPEN_AHEAD_MS ahead: the clock set back since).
+     *
+     * @return array{at: int, day: string, state: string, cut: int, id?: string}|null
+     */
+    private function openedNote(int $now): ?array
+    {
+        $file = $this->dir() . '/' . self::OPENED;
+        if (is_link($file) || !is_file($file)) {
+            return null;
+        }
+        $n = json_decode((string) @file_get_contents($file), true);
+        if (!is_array($n) || !is_int($n['at'] ?? null) || $n['at'] > $now + self::OPEN_AHEAD_MS || !is_string($n['day'] ?? null)
+            || !in_array($n['state'] ?? null, ['taking', 'done', 'failed', 'stopped'], true)) {
+            return null;
+        }
+        $id = $n['id'] ?? null;
+        return ['at' => $n['at'], 'day' => $n['day'], 'state' => $n['state'], 'cut' => is_int($n['cut'] ?? null) && $n['cut'] >= 0 ? $n['cut'] : 0]
+            + (is_string($id) && preg_match('/^' . self::ID . '$/D', $id) === 1 ? ['id' => $id] : []);
+    }
+
+    /** Writes the note (writeOwn()). Whether it was written. */
+    private function noteOpened(array $note): bool
+    {
+        return $this->writeOwn(self::OPENED, (string) json_encode($note));
+    }
+
+    /**
+     * Writes a file of the backups folder's own (the note of the last look on opening, the ticket to
+     * take one out): never through a link, nor through one put in its place while it is opened (as
+     * MysqlOutage::note). Whether it was written.
+     */
+    private function writeOwn(string $name, string $bytes): bool
+    {
+        $file = $this->dir() . '/' . $name;
+        if (!is_dir($this->dir()) || is_link($file)) {
+            return false;
+        }
+        $handle = @fopen($file, 'c');
+        if ($handle === false) {
+            return false;
+        }
+        try {
+            $opened = fstat($handle);
+            $there = @lstat($file);
+            if ($opened === false || $there === false || is_link($file) || $opened['ino'] !== $there['ino'] || $opened['dev'] !== $there['dev'] || !flock($handle, LOCK_EX)) {
+                return false;
+            }
+            $written = ftruncate($handle, 0) && rewind($handle) && fwrite($handle, $bytes) !== false && fflush($handle);
+            flock($handle, LOCK_UN);
+            return $written;
+        } finally {
+            fclose($handle);
+        }
+    }
+
+    /** Takes away the copy a try cut off left: <id>.partial whose database was never all copied (no progress.json). */
+    private function dropCutOff(string $id): bool
+    {
+        $dir = $this->dir() . '/' . $id . self::PARTIAL;
+        if (is_link($dir) || !is_dir($dir) || file_exists($dir . '/' . self::PROGRESS)) {
+            return false;
+        }
+        self::removeTree($dir);
+        return !file_exists($dir);
+    }
+
+    /** Whether a backup was finished (any kind: cron's, one taken by hand) after $at. */
+    private function madeSince(int $at): bool
+    {
+        foreach ($this->list() as $b) {
+            if ($b['complete'] && $b['at'] > $at) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1169,7 +1565,8 @@ final class Backups
     {
         $today = substr($this->local(($this->now)()), 0, 10);
         foreach ($this->list() as $b) {
-            if ($b['kind'] === 'auto' && substr($b['local'], 0, 10) === $today) {
+            // (One whose database was never all copied, a try cut off, is not the day's: taken again.)
+            if ($b['kind'] === 'auto' && !isset($b['broken']) && substr($b['local'], 0, 10) === $today) {
                 return true;
             }
         }
