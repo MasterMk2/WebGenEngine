@@ -9,12 +9,14 @@
 import { h, text } from './admin-dom.mjs';
 import {
   acfReports, acfSummary, archiveWords, chooseField, chooseKind, chooseTable, chooseType, entryNotes, entryWords, factWords, fieldRows, kindWords, limitLines,
-  markLines, nameWords, otherLines, savedWhy, saveTypes, sentence, tableRows, typeLines, typesThere,
+  markLines, nameWords, noAcf, otherLines, savedWhy, saveTypes, sectionName, sentence, tableRows, typeLines, typesThere,
 } from './acf-import-core.mjs';
 import { call } from './session.mjs';
 
 // What the section says of when and how its things are made (the words checked by the tests: wording.md).
 export const SECTION_HINT = 'データの種類とデータ、記事・固定ページの表は、「記事とページ」をインポートするときに作成します。データは下書きです。データの種類はインポートの前に保存します（保存すると公開中のページが更新されますが、見た目は変わりません。データは、ページにデータの一覧を置くまで公開ページに表示されません）。';
+// The same for a site without ACF (wp-plugin-data.md §10.5): its post types registered for the public.
+export const SECTION_HINT_NO_ACF = 'WordPress に登録された投稿タイプ（記事と固定ページのほか）を、データの種類にできます。データの種類とデータは、「記事とページ」をインポートするときに作成します。データは下書きです。データの種類はインポートの前に保存します（保存すると公開中のページが更新されますが、見た目は変わりません。データは、ページにデータの一覧を置くまで公開ページに表示されません）。';
 
 /** The site's data types (GET /api/types), read before the section is drawn (and again before they are saved: saveTypes). */
 export const readTypes = async () => typesThere(await call('/types'));
@@ -26,14 +28,14 @@ export const readTypes = async () => typesThere(await call('/types'));
  */
 export function checkNodes(state, change) {
   const { plan, site, facts } = state;
-  const out = [text('h4', 'wpi-sub', 'カスタムフィールド（ACF）')];
+  const out = [text('h4', 'wpi-sub', sectionName(state.acf))];
   out.push(text('p', 'posts-hint', acfSummary(plan, site, state.acf)));
-  out.push(text('p', 'posts-hint', SECTION_HINT));
+  out.push(text('p', 'posts-hint', noAcf(state.acf) ? SECTION_HINT_NO_ACF : SECTION_HINT));
   if (!site.ok) out.push(text('p', 'posts-status warn', facts?.refused?.message ? sentence(facts.refused.message) : site.why));
   else if (facts?.refused?.message) out.push(text('p', 'posts-status warn', sentence(facts.refused.message)));
   if (state.factsWhy) out.push(text('p', 'posts-status warn', `データの件数を事前チェックできませんでした：${state.factsWhy}`));
   for (const l of limitLines(plan)) out.push(text('p', 'posts-status warn', sentence(l)));
-  if (state.tooLarge.length > 0) out.push(text('p', 'posts-status error', `${state.tooLarge.join('・')} は、選択したカスタムフィールドの項目と合わせると大きすぎるため、インポートできないことがあります。選択する投稿タイプや項目を減らしてください。`));
+  if (state.tooLarge.length > 0) out.push(text('p', 'posts-status error', noAcf(state.acf) ? `${state.tooLarge.join('・')} は、選択した投稿タイプの項目と合わせると大きすぎるため、インポートできないことがあります。選択する投稿タイプや項目を減らしてください。` : `${state.tooLarge.join('・')} は、選択したカスタムフィールドの項目と合わせると大きすぎるため、インポートできないことがあります。選択する投稿タイプや項目を減らしてください。`));
   const making = site.ok && site.existing === null && plan.types.some((t) => t.use && !t.kept);
   if (making && facts?.dataPages) out.push(dataPagesNodes(facts.dataPages, 'check', state));
   // The second check failed: whether a first declaration would close pages is known when it is saved.
@@ -91,7 +93,7 @@ function typesNodes(state, change) {
     for (const m of markLines(cand)) lines.push(text('p', 'posts-status warn', sentence(m)));
     const fact = facts?.types.get(cand.type);
     const about = [];
-    about.push(cand.groups.length > 0 ? `フィールドグループ：${cand.groups.map((g) => `「${nameWords(g)}」`).join('・')}。` : cand.acf ? 'ACF で作成した投稿タイプです。' : 'ACF のフィールドグループは付いていません（タイトル・本文・アイキャッチ画像・分類だけを移します）。');
+    about.push(noAcf(state.acf) ? 'タイトル・本文・アイキャッチ画像・分類を移します。' : cand.groups.length > 0 ? `フィールドグループ：${cand.groups.map((g) => `「${nameWords(g)}」`).join('・')}。` : cand.acf ? 'ACF で作成した投稿タイプです。' : 'ACF のフィールドグループは付いていません（タイトル・本文・アイキャッチ画像・分類だけを移します）。');
     if (fact) about.push(factWords(fact));
     if (type?.use && type.kept) about.push(`作成済みのデータの種類「${nameWords(type.label)}」（識別名 ${type.id}）に追加します。`);
     else if (type?.use) about.push(`識別名 ${type.id} で作成します。`);
@@ -158,9 +160,9 @@ function tableNodes(state, dest, change) {
 /** Before the WXR files: the new data types saved (acf-import-core.mjs saveTypes). */
 export const beforeImport = (state) => saveTypes(state, call);
 
-/** What was done, for the result: the types saved, the data made of each, the tables, the items' notes. */
-export function resultNodes(done, reports) {
-  const out = [text('h3', 'wpi-sub', 'カスタムフィールド（ACF）')];
+/** What was done, for the result: the types saved, the data made of each, the tables, the items' notes. `acf`: the section's (its name). */
+export function resultNodes(done, reports, acf = null) {
+  const out = [text('h3', 'wpi-sub', sectionName(acf))];
   const all = acfReports(reports);
   const lines = [];
   if (done.added.length > 0) lines.push(text('li', '', `データの種類 ${done.added.map((l) => `「${nameWords(l)}」`).join('')}を保存しました。`));

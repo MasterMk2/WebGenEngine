@@ -12,7 +12,7 @@
 
 import { createRenderer } from '../source/js/render.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
-import { acfBytes, acfData, acfEmpty, acfOf, acfPlan, acfReports, dataMade, fileWants, newChoices, probeData, summariesOf, withoutDataTypes } from './acf-import-core.mjs';
+import { acfBytes, acfData, acfEmpty, acfPlan, acfReports, acfSource, dataMade, fileWants, newChoices, noAcf, probeData, sectionName, summariesOf, withoutDataTypes } from './acf-import-core.mjs';
 import * as acfUi from './acf-import.mjs';
 import { h, newId, status, text } from './admin-dom.mjs';
 import { cf7Of, FORMS_REFUSAL, isFormsRefusal } from './cf7-import-core.mjs';
@@ -101,9 +101,10 @@ export async function checkZip(file, context) {
     plan = null;
   }
   // Contact Form 7's forms (wp-plugin-data.md D2c): sent with the WXR files that name them. ACF's
-  // fields (D3c): each file checked first with an empty "acf", which brings its summary.
+  // fields (D3c): each file checked first with an empty "acf", which brings its summary. A site without
+  // ACF whose export lists post types registered for the public: the same, of no field groups (§10.5).
   const cf7 = cf7Of(checked, assets.schema);
-  const acf = acfOf(checked);
+  const acf = acfSource(checked);
   const sends = wxrSends(checked, ctx.limits?.bytes, cf7?.ok ? cf7.send : null, acf ? acfBytes(acfEmpty()) : 0);
   const tooLarge = tooLargeWords(sends, ctx.limits?.bytes, sizeLabel);
   const reports = [];
@@ -162,8 +163,9 @@ export async function checkZip(file, context) {
  */
 async function acfCheck(acf, reports, sends, check, file, line, postTypes = null) {
   const site = await acfUi.readTypes();
-  // With the post types the export says are registered: their names and lists (wp-plugin-data.md §10.1).
-  const summaries = summariesOf(reports.filter((r) => r.report).map((r) => r.report), postTypes);
+  // With the post types the export says are registered: their names and lists (wp-plugin-data.md §10.1);
+  // without ACF, those alone (§10.5).
+  const summaries = summariesOf(reports.filter((r) => r.report).map((r) => r.report), postTypes, noAcf(acf));
   const choices = newChoices();
   const state = { acf, summaries, site, choices, plan: acfPlan(acf, summaries, site, choices), facts: null, factsWhy: '', tooLarge: [], open: new Set() };
   const probe = probeData(acf, summaries, site, choices);
@@ -171,7 +173,7 @@ async function acfCheck(acf, reports, sends, check, file, line, postTypes = null
   for (const [i, item] of check.entries()) {
     const r = reports[i];
     if (probe === null || !r?.report || !fileWants(r.report.acf?.summary, probe)) continue;
-    status(line, `カスタムフィールド（ACF）を事前チェックしています…（${i + 1} / ${check.length}）`);
+    status(line, `${sectionName(acf)}を事前チェックしています…（${i + 1} / ${check.length}）`);
     const res = await call('/import', wxrBody(file.name, item, await base64Of(new Blob([item.bytes])), sends.extras, true, probe));
     if (!res.ok) {
       state.factsWhy = isFormsRefusal(res) ? FORMS_REFUSAL : refusalWords(res);
@@ -700,7 +702,7 @@ function showResult(done, take) {
   // Contact Form 7's forms: where they were put, the rules made, the recipients added (D2c).
   if (done.forms !== null) out.push(...cf7Ui.resultNodes(cur.cf7, done.forms));
   // ACF's data types, their data and the tables (D3c).
-  if (done.acf !== null) out.push(...acfUi.resultNodes(done.acf, done.content.map((c) => c.report)));
+  if (done.acf !== null) out.push(...acfUi.resultNodes(done.acf, done.content.map((c) => c.report), cur.acf?.acf ?? null));
 
   // The posts and pages, each file as the import of one file says it. Where the header was made from
   // the menus of the export, its menu items are not "left out" (as the import of a WXR file says).

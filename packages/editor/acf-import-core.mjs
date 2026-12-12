@@ -22,6 +22,32 @@ export const acfEmpty = () => ({ v: 1, types: [], posts: [], pages: [] });
 /** acf.json of a checked export (P0 read its outer shape), or null. */
 export const acfOf = (checked) => (isObject(checked?.plugins?.acf) ? checked.plugins.acf : null);
 
+// The mark of the "acf" a site without ACF is planned with (noAcf): a symbol, so it is no key of the
+// object (JSON and the core do not see it).
+const NO_ACF = Symbol('no ACF');
+
+/**
+ * What the section plans with (wp-plugin-data.md §10.5): the export's acf.json; or, when it has none and
+ * its site.json lists post types registered for the public (postTypes, as wp-export-core.mjs checked
+ * them), an acf.json of no field groups, marked (noAcf): the section then offers those post types alone
+ * as data types (their title, text, featured image and terms). Null when there is neither.
+ */
+export function acfSource(checked) {
+  const acf = acfOf(checked);
+  if (acf !== null) return acf;
+  const types = checked?.site?.postTypes;
+  if (!Array.isArray(types) || !types.some((t) => isObject(t) && typeof t.name === 'string' && t.name !== '')) return null;
+  const none = { version: 1, plugin: '', groups: [], postTypes: [], taxonomies: [] };
+  Object.defineProperty(none, NO_ACF, { value: true });
+  return none;
+}
+
+/** Whether the section plans without ACF (acfSource's acf.json of no field groups). */
+export const noAcf = (acf) => isObject(acf) && acf[NO_ACF] === true;
+
+/** The section's name: ACF's, or the post types' when the site has no ACF. */
+export const sectionName = (acf) => (noAcf(acf) ? '投稿タイプ' : 'カスタムフィールド（ACF）');
+
 /**
  * GET /api/types read: { ok: true, existing (types.json, or null), hash, plugins (the plugins' types'
  * ids) } or { ok: false, why, notASite? }. A types.json that cannot be read is never written over from
@@ -43,12 +69,14 @@ export function typesThere(res) {
  * label where the summary has none, and its list's path, or false when it has no list (the core then
  * makes no list's page); a list whose address is not a path (null) leaves the summary's as it was.
  * postTypes is read as wp-export-core.mjs checked it; the core reads label and archive again.
+ * registeredOnly (a site without ACF, §10.5): only the post types postTypes lists; the others (a
+ * plugin's types not for the public: orders, an inbox) are no candidates and stay "other post types".
  */
-export function summariesOf(reports, postTypes = null) {
+export function summariesOf(reports, postTypes = null, registeredOnly = false) {
   const merged = mergeSummaries(reports.map((r) => (Array.isArray(r?.acf?.summary) ? r.acf.summary : [])));
-  if (!Array.isArray(postTypes)) return merged;
+  if (!Array.isArray(postTypes)) return registeredOnly ? [] : merged;
   const byName = new Map(postTypes.filter((t) => isObject(t) && typeof t.name === 'string').map((t) => [t.name, t]));
-  return merged.map((s) => {
+  return merged.filter((s) => !registeredOnly || byName.has(s.type)).map((s) => {
     const t = byName.get(s.type);
     if (t === undefined) return s;
     const label = s.label || str(t.label);
@@ -177,7 +205,8 @@ export function acfSummary(plan, site, acf) {
   if (post > 0) parts.push(`記事の表に ${post} 項目`);
   if (page > 0) parts.push(`固定ページの表に ${page} 項目`);
   const groups = Array.isArray(acf?.groups) ? acf.groups.length : 0;
-  const head = `カスタムフィールド（ACF）：フィールドグループ ${n(groups)} 個。`;
+  const head = noAcf(acf) ? `${sectionName(acf)}：` : `${sectionName(acf)}：フィールドグループ ${n(groups)} 個。`;
+  if (parts.length === 0 && noAcf(acf)) return `${head}${site?.ok === false ? 'データの種類は作成しません。' : '作成するデータの種類はありません。'}`;
   if (parts.length === 0) return `${head}${site?.ok === false ? '' : '作成するデータの種類と、記事・固定ページに追加する表はありません。'}`;
   return `${head}${parts.join('。')}。`;
 }
