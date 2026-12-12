@@ -57,6 +57,43 @@ final class Plugins
     private const SCRIPT_ON = ['collection', 'nav'];
     private const MAX_SCRIPTS = 5;
     private const MAX_SCRIPT_BYTES = 262_144;
+    /** A stylesheet is a .css file in the plugin's own folder (plugins.md §12): this many, this large, this many rules. */
+    private const STYLE_FILE = '/^[a-z0-9][a-z0-9_-]{0,63}\.css$/D';
+    private const MAX_STYLES = 3;
+    public const MAX_STYLE_BYTES = 65_536;
+    private const MAX_STYLE_RULES = 500;
+    /**
+     * The functions a plugin's styles may call (plugins.md §12.2), by their names in small letters: colours,
+     * sums, gradients, grids, transforms, timing, filters, counters. Any other name( is refused: url,
+     * image-set, image, cross-fade, element, src, attr, env, paint, expression and those yet to come.
+     */
+    private const STYLE_FUNCTIONS = [
+        'rgb', 'rgba', 'hsl', 'hsla', 'hwb', 'lab', 'lch', 'oklab', 'oklch', 'color-mix',
+        'calc', 'min', 'max', 'clamp', 'var',
+        'linear-gradient', 'radial-gradient', 'conic-gradient', 'repeating-linear-gradient', 'repeating-radial-gradient', 'repeating-conic-gradient',
+        'repeat', 'minmax', 'fit-content',
+        'translate', 'translatex', 'translatey', 'rotate', 'scale', 'scalex', 'scaley', 'skew', 'skewx', 'skewy', 'matrix',
+        'cubic-bezier', 'steps',
+        'blur', 'brightness', 'contrast', 'drop-shadow', 'grayscale', 'hue-rotate', 'invert', 'opacity', 'saturate', 'sepia',
+        'counter', 'counters',
+    ];
+    /** The pseudo-classes with a list a selector may use (after ":"). */
+    private const STYLE_PSEUDO = ['not', 'is', 'where', 'has', 'nth-child', 'nth-last-child', 'nth-of-type', 'nth-last-of-type', 'lang', 'dir'];
+    /** Why a stylesheet is refused, by the code checkStyles gives (fixtures/plugin-styles.json). */
+    private const STYLE_WORDS = [
+        'escape' => 'バックスラッシュ（\\）は使えません',
+        'character' => '使えない文字があります（<、制御文字、文字列の外の英数字と記号以外の文字など）',
+        'comment' => '注釈（/* … */）が閉じていません',
+        'string' => '文字列は閉じてください。中には改行と、記号の { } ; ( ) / * < > @ \\ と引用符は書けません',
+        'at-rule' => '@ で始まる規則は @media だけです（@import・@font-face などは使えません。@media の中に @media は書けません）',
+        'function' => '使えない関数があります。使えるのは色・計算・グラデーション・グリッド・変形・フィルターなどの関数だけです（url など、ほかの場所から読み込むものは使えません）',
+        'parenthesis' => 'かっこは関数の中だけに書き、閉じてください',
+        'selector' => 'セレクタに使えないものがあります（入れ子の &、;、関数でないかっこ、閉じていない [ ] など）',
+        'declaration' => '「名前: 値;」の形にしてください（名前は英小文字とハイフン、値に { } : [ ] > は書けません。!important は最後に 1 つだけ）',
+        'block' => '{ } の数が合いません',
+        'rules' => '規則は 1 つのファイルに 500 個までにしてください',
+        'size' => '64 KB までにしてください',
+    ];
 
     /** A part's definition: a .wge file in the plugin's own folder (nocode-plugins.md §4.2). */
     public const PART_FILE = '/^[a-z0-9][a-z0-9_-]{0,63}\.wge$/D';
@@ -1652,5 +1689,374 @@ final class Plugins
     private static function oneLine(mixed $s, int $max): bool
     {
         return is_string($s) && trim($s) !== '' && mb_check_encoding($s, 'UTF-8') && mb_strlen($s) <= $max && preg_match('/[\x00-\x1f\x7f]/', $s) !== 1 && self::wordsProblem($s) === null;
+    }
+
+    // ------------------------------------------------------------ styles (plugins.md §12)
+
+    /**
+     * A plugin's stylesheet checked (plugins.md §12.2): the CSS as WGE writes it again, or why not. It is
+     * split into tokens once, in the browser's order (comments, strings, the rest), and only what is
+     * known passes: @media alone, the functions of STYLE_FUNCTIONS, no backslash, no "<", strings of
+     * plain characters. What goes on the pages is the tokens written again here, never the file as it
+     * was. [css, null] or [null, [code, message, line]]; the codes are fixtures/plugin-styles.json's.
+     *
+     * @return array{0: ?string, 1: ?array{0: string, 1: string, 2: int}}
+     */
+    public static function checkStyles(string $css): array
+    {
+        if (strlen($css) > self::MAX_STYLE_BYTES) {
+            return [null, ['size', '64 KB までにしてください', 1]];
+        }
+        if (!mb_check_encoding($css, 'UTF-8')) {
+            return [null, ['character', 'UTF-8 で書いてください', 1]];
+        }
+        try {
+            $tokens = self::styleTokens($css);
+            $out = self::styleRules($tokens);
+        } catch (\UnexpectedValueException $e) {
+            [$code, $line] = explode(':', $e->getMessage(), 2) + [1 => '1'];
+            return [null, [$code, self::STYLE_WORDS[$code] ?? self::STYLE_WORDS['character'], (int) $line]];
+        }
+        // Written again, no comment may open or close (a "/" by a "*"): checked, never assumed.
+        if (str_contains($out, '/*') || str_contains($out, '*/')) {
+            return [null, ['comment', self::STYLE_WORDS['comment'], 1]];
+        }
+        return [$out, null];
+    }
+
+    /** @return list<array{0: string, 1: string, 2: int}> [type, text, line]: ws, string, ident, function, at, hash, number, delim */
+    private static function styleTokens(string $css): array
+    {
+        $bad = static fn (string $code, int $at): never => throw new \UnexpectedValueException($code . ':' . (substr_count($css, "\n", 0, $at) + 1));
+        $slash = strpos($css, '\\');
+        if ($slash !== false) {
+            $bad('escape', $slash);
+        }
+        if (preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $css, $m, PREG_OFFSET_CAPTURE) !== 0) {
+            $bad('character', (int) ($m[0][1] ?? 0));
+        }
+        $tokens = [];
+        $n = strlen($css);
+        $i = 0;
+        $line = 1;
+        while ($i < $n) {
+            $c = $css[$i];
+            if ($c === '/' && ($css[$i + 1] ?? '') === '*') {
+                $end = strpos($css, '*/', $i + 2);
+                if ($end === false) {
+                    $bad('comment', $i);
+                }
+                // A comment is a space: the tokens on either side are never joined.
+                $tokens[] = ['ws', ' ', $line];
+                $line += substr_count($css, "\n", $i, $end + 2 - $i);
+                $i = $end + 2;
+                continue;
+            }
+            if ($c === ' ' || $c === "\t" || $c === "\n" || $c === "\r") {
+                $tokens[] = ['ws', ' ', $line];
+                $line += $c === "\n" ? 1 : 0;
+                $i++;
+                continue;
+            }
+            if ($c === '"' || $c === "'") {
+                $end = strpos($css, $c, $i + 1);
+                $body = $end === false ? null : substr($css, $i + 1, $end - $i - 1);
+                // Plain characters only: nothing that would start a comment, a block or a function once written again.
+                if ($body === null || preg_match('/[\n\r"\'{};()\/*<>@\\\\]/', $body) !== 0) {
+                    $bad('string', $i);
+                }
+                $tokens[] = ['string', $c . $body . $c, $line];
+                $i = $end + 1;
+                continue;
+            }
+            if (ord($c) > 0x7F) {
+                $bad('character', $i);
+            }
+            if (preg_match('/\G[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:e[+-]?[0-9]+)?(?:%|[a-zA-Z]+)?/', $css, $m, 0, $i) === 1) {
+                $tokens[] = ['number', $m[0], $line];
+                $i += strlen($m[0]);
+                continue;
+            }
+            if (preg_match('/\G(?:--[a-zA-Z0-9_-]+|-?[a-zA-Z_][a-zA-Z0-9_-]*)/', $css, $m, 0, $i) === 1) {
+                $i += strlen($m[0]);
+                if (($css[$i] ?? '') === '(') {
+                    $tokens[] = ['function', $m[0], $line];
+                    $i++;
+                } else {
+                    $tokens[] = ['ident', $m[0], $line];
+                }
+                continue;
+            }
+            if ($c === '@') {
+                if (preg_match('/\G@[a-zA-Z-]+/', $css, $m, 0, $i) !== 1) {
+                    $bad('at-rule', $i);
+                }
+                $tokens[] = ['at', $m[0], $line];
+                $i += strlen($m[0]);
+                continue;
+            }
+            if ($c === '#') {
+                if (preg_match('/\G#[a-zA-Z0-9_-]+/', $css, $m, 0, $i) !== 1) {
+                    $bad('character', $i);
+                }
+                $tokens[] = ['hash', $m[0], $line];
+                $i += strlen($m[0]);
+                continue;
+            }
+            if (str_contains('{};:,.>+~*/!=[]()^$|&-', $c)) {
+                $tokens[] = ['delim', $c, $line];
+                $i++;
+                continue;
+            }
+            $bad('character', $i);
+        }
+        return $tokens;
+    }
+
+    /** The rules of $tokens written again: one a line, @media's within its own. */
+    private static function styleRules(array $tokens): string
+    {
+        $bad = static fn (string $code, array $t): never => throw new \UnexpectedValueException($code . ':' . $t[2]);
+        $end = ['end', '', $tokens === [] ? 1 : $tokens[count($tokens) - 1][2]];
+        $at = 0;
+        $peek = static function () use (&$at, $tokens, $end): array {
+            while (($tokens[$at][0] ?? null) === 'ws') {
+                $at++;
+            }
+            return $tokens[$at] ?? $end;
+        };
+        $rules = [];
+        $count = 0;
+        // One rule: its selectors, then its declarations up to the "}" that closes it.
+        $rule = static function () use (&$at, $tokens, $end, $bad, $peek, &$count): string {
+            $selector = [];
+            $depth = ['[' => 0, '(' => 0];
+            // What each item of the list has (none: an empty item, "a,,b" or a comma at either end).
+            $item = 0;
+            while (true) {
+                $t = $tokens[$at] ?? $end;
+                if ($t[0] === 'end') {
+                    $bad('block', $t);
+                }
+                if ($t[0] === 'delim' && $t[1] === '{' && $depth['['] === 0 && $depth['('] === 0) {
+                    if ($item === 0) {
+                        $bad('selector', $t);
+                    }
+                    break;
+                }
+                if ($t[0] === 'delim' && $t[1] === ',' && $depth['['] === 0 && $depth['('] === 0) {
+                    if ($item === 0) {
+                        $bad('selector', $t);
+                    }
+                    $item = -1;
+                }
+                $item += $t[0] === 'ws' ? 0 : 1;
+                $prev = $selector === [] ? null : $selector[count($selector) - 1];
+                $ok = match ($t[0]) {
+                    'ws', 'ident', 'hash', 'string', 'number' => true,
+                    'function' => $prev !== null && $prev[0] === 'delim' && $prev[1] === ':' && in_array(strtolower($t[1]), self::STYLE_PSEUDO, true),
+                    'delim' => str_contains('.:*>+~,[]=^$|()', $t[1]),
+                    default => false,
+                };
+                if (!$ok) {
+                    $bad('selector', $t);
+                }
+                if ($t[0] === 'function') {
+                    $depth['(']++;
+                } elseif ($t[0] === 'delim' && ($t[1] === '[' || $t[1] === '(')) {
+                    // A bracket alone is no function's: only "[" for an attribute.
+                    if ($t[1] === '(') {
+                        $bad('selector', $t);
+                    }
+                    $depth['[']++;
+                } elseif ($t[0] === 'delim' && ($t[1] === ']' || $t[1] === ')')) {
+                    $k = $t[1] === ']' ? '[' : '(';
+                    if (--$depth[$k] < 0) {
+                        $bad('selector', $t);
+                    }
+                }
+                $selector[] = $t;
+                $at++;
+            }
+            $at++;
+            $declarations = [];
+            while (true) {
+                $t = $peek();
+                if ($t[0] === 'end') {
+                    $bad('block', $t);
+                }
+                if ($t[0] === 'delim' && $t[1] === '}') {
+                    $at++;
+                    break;
+                }
+                if ($t[0] === 'delim' && $t[1] === ';') {
+                    $at++;
+                    continue;
+                }
+                if ($t[0] !== 'ident' || preg_match('/^(?:--[a-zA-Z0-9_-]+|-?[a-z][a-z-]*)$/D', $t[1]) !== 1) {
+                    $bad('declaration', $t);
+                }
+                $name = $t[1];
+                $at++;
+                $colon = $peek();
+                if ($colon[0] !== 'delim' || $colon[1] !== ':') {
+                    $bad('declaration', $colon);
+                }
+                $at++;
+                $value = [];
+                $depth = 0;
+                $important = false;
+                while (true) {
+                    $t = $tokens[$at] ?? $end;
+                    if ($t[0] === 'end') {
+                        $bad('block', $t);
+                    }
+                    if ($t[0] === 'delim' && ($t[1] === ';' || $t[1] === '}')) {
+                        if ($depth !== 0) {
+                            $bad('parenthesis', $t);
+                        }
+                        break;
+                    }
+                    if ($important && $t[0] !== 'ws') {
+                        $bad('declaration', $t);
+                    }
+                    if ($t[0] === 'function') {
+                        if (!in_array(strtolower($t[1]), self::STYLE_FUNCTIONS, true)) {
+                            $bad('function', $t);
+                        }
+                        $depth++;
+                    } elseif ($t[0] === 'delim') {
+                        if ($t[1] === '(') {
+                            if ($depth === 0) {
+                                $bad('parenthesis', $t);
+                            }
+                            $depth++;
+                        } elseif ($t[1] === ')') {
+                            if ($depth === 0) {
+                                $bad('parenthesis', $t);
+                            }
+                            $depth--;
+                        } elseif ($t[1] === '!') {
+                            $next = $tokens[$at + 1] ?? $end;
+                            if ($next[0] !== 'ident' || $next[1] !== 'important' || $depth !== 0) {
+                                $bad('declaration', $t);
+                            }
+                            $value[] = $t;
+                            $value[] = $next;
+                            $at += 2;
+                            $important = true;
+                            continue;
+                        } elseif (!str_contains(',/+-*', $t[1])) {
+                            $bad('declaration', $t);
+                        }
+                    } elseif ($t[0] === 'at') {
+                        $bad('declaration', $t);
+                    }
+                    $value[] = $t;
+                    $at++;
+                }
+                $text = self::styleText($value, false);
+                if ($text === '' || $text === '!important') {
+                    $bad('declaration', $t);
+                }
+                $declarations[] = $name . ':' . $text;
+            }
+            if (++$count > self::MAX_STYLE_RULES) {
+                $bad('rules', $tokens[$at - 1]);
+            }
+            return self::styleText($selector, true) . '{' . implode(';', $declarations) . '}';
+        };
+        while (true) {
+            $t = $peek();
+            if ($t[0] === 'end') {
+                break;
+            }
+            if ($t[0] === 'delim' && $t[1] === '}') {
+                $bad('block', $t);
+            }
+            if ($t[0] !== 'at') {
+                $rules[] = $rule();
+                continue;
+            }
+            if ($t[1] !== '@media') {
+                $bad('at-rule', $t);
+            }
+            $at++;
+            $prelude = [];
+            $depth = 0;
+            while (true) {
+                $p = $tokens[$at] ?? $end;
+                if ($p[0] === 'end' || ($p[0] === 'delim' && $p[1] === ';')) {
+                    $bad('at-rule', $p);
+                }
+                if ($p[0] === 'delim' && $p[1] === '{' && $depth === 0) {
+                    break;
+                }
+                $ok = match ($p[0]) {
+                    'ws', 'ident', 'number' => true,
+                    'delim' => str_contains('():,/', $p[1]),
+                    default => false,
+                };
+                if (!$ok) {
+                    $bad('at-rule', $p);
+                }
+                if ($p[0] === 'delim' && $p[1] === '(') {
+                    $depth++;
+                } elseif ($p[0] === 'delim' && $p[1] === ')' && --$depth < 0) {
+                    $bad('at-rule', $p);
+                }
+                $prelude[] = $p;
+                $at++;
+            }
+            $condition = self::styleText($prelude, false);
+            if ($condition === '' || $depth !== 0) {
+                $bad('at-rule', $tokens[$at]);
+            }
+            $at++;
+            $inside = [];
+            while (true) {
+                $q = $peek();
+                if ($q[0] === 'end') {
+                    $bad('block', $q);
+                }
+                if ($q[0] === 'delim' && $q[1] === '}') {
+                    $at++;
+                    break;
+                }
+                if ($q[0] === 'at') {
+                    $bad('at-rule', $q);
+                }
+                $inside[] = $rule();
+            }
+            $rules[] = '@media ' . $condition . '{' . implode('', $inside) . '}';
+        }
+        return implode("\n", $rules);
+    }
+
+    /**
+     * Tokens written again: a run of spaces is one space, none at either end; "/" and "*" never side by
+     * side (a comment would open); in a selector, none around a comma.
+     */
+    private static function styleText(array $tokens, bool $selector): string
+    {
+        $out = '';
+        $prev = null;
+        $space = false;
+        foreach ($tokens as $t) {
+            if ($t[0] === 'ws') {
+                $space = $out !== '';
+                continue;
+            }
+            $comma = $selector && $t[0] === 'delim' && $t[1] === ',';
+            $afterComma = $selector && $prev !== null && $prev[0] === 'delim' && $prev[1] === ',';
+            $slashStar = $prev !== null && $prev[0] === 'delim' && $t[0] === 'delim' && (($prev[1] === '/' && $t[1] === '*') || ($prev[1] === '*' && $t[1] === '/'));
+            if (($space && !$comma && !$afterComma) || $slashStar) {
+                $out .= ' ';
+            }
+            $out .= $t[0] === 'function' ? $t[1] . '(' : $t[1];
+            $prev = $t;
+            $space = false;
+        }
+        return $out;
     }
 }

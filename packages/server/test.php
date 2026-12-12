@@ -4385,6 +4385,27 @@ require __DIR__ . '/test-titles.php';
 // Requests to publish (review.md), in a file of their own.
 require __DIR__ . '/test-review.php';
 
+// ------------------------------------------------------- part 32: the plugins' styles checked (plugins.md §12.2)
+
+// Each case of fixtures/plugin-styles.json: refused for its reason; taken, as written again, and the
+// same again when what was written is checked once more (nothing it writes reads otherwise).
+$psCases = json_decode((string) file_get_contents(__DIR__ . '/fixtures/plugin-styles.json'), true, 16, JSON_THROW_ON_ERROR);
+foreach ($psCases['refused'] as $k => $case) {
+    [$css, $why] = Plugins::checkStyles($case['css']);
+    check($css === null && ($why[0] ?? null) === $case['code'] && is_string($why[1] ?? null) && $why[1] !== '', "styles refused #{$k} ({$case['code']}): " . json_encode([$case['css'], $why], JSON_UNESCAPED_UNICODE));
+}
+foreach ($psCases['accepted'] as $k => $case) {
+    [$css, $why] = Plugins::checkStyles($case['css']);
+    [$again] = $css === null ? [null] : Plugins::checkStyles($css);
+    check($css === $case['out'] && $again === $css && !str_contains((string) $css, '/*') && !str_contains((string) $css, '*/'), "styles taken #{$k}, written again the same: " . json_encode([$case['css'], $css, $why, $again], JSON_UNESCAPED_UNICODE));
+}
+// Sizes and counts, and where it is said (the line).
+check((Plugins::checkStyles(str_repeat(' ', Plugins::MAX_STYLE_BYTES + 1))[1][0] ?? null) === 'size', 'over 64 KB: refused');
+check((Plugins::checkStyles(str_repeat("a{color:red}\n", 501))[1][0] ?? null) === 'rules', 'over 500 rules: refused');
+check(Plugins::checkStyles(str_repeat("a{color:red}\n", 500))[0] !== null, '500 rules: taken');
+check((Plugins::checkStyles("a{color:red}\n\n/* x */\nb{background:url(x)}")[1][2] ?? null) === 4, 'what is refused says its line');
+check((Plugins::checkStyles("a{color:red}\xff")[1][0] ?? null) === 'character', 'not UTF-8: refused');
+
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";
 }
