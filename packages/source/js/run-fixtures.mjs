@@ -149,7 +149,10 @@ function runRenderCase(c) {
     // a site with layouts (§7.21).
     const forms = c.forms === true;
     const layout = c.layout === true;
-    if (c.stylesheet) check(renderer.stylesheet({ forms, layout }) === readFileSync(join(root, 'fixtures', 'render', c.stylesheet), 'utf8'), 'stylesheet', renderer.stylesheet({ forms, layout }), c.stylesheet);
+    // `pluginStyles` are the plugins' styles at the stylesheet's end (plugins.md §12).
+    const plugins = c.pluginStyles === undefined ? null : c.pluginStyles;
+    // `stylesheetEnd` is what follows the named stylesheet (the plugins' styles), not kept in a file of its own.
+    if (c.stylesheet) check(renderer.stylesheet({ forms, layout, plugins }) === readFileSync(join(root, 'fixtures', 'render', c.stylesheet), 'utf8') + (c.stylesheetEnd ?? ''), 'stylesheet', renderer.stylesheet({ forms, layout, plugins }), c.stylesheet);
     if (c.classCoverage) {
       const css = renderer.stylesheet({ forms, layout });
       for (const cls of producibleClasses(forms, layout)) {

@@ -234,8 +234,13 @@ function runRenderCase(SourceFormat $fmt, array $schema, array $defaultTheme, st
         // of a site with layouts (§7.21).
         $forms = ($c['forms'] ?? false) === true;
         $layout = ($c['layout'] ?? false) === true;
+        // "pluginStyles" are the plugins' styles at the stylesheet's end (plugins.md §12).
+        if (array_key_exists('pluginStyles', $c)) {
+            $renderer = $renderer->withPluginStyles(static fn (): mixed => $c['pluginStyles']);
+        }
         if (isset($c['stylesheet'])) {
-            $expected = (string) file_get_contents($root . '/fixtures/render/' . $c['stylesheet']);
+            // "stylesheetEnd" is what follows the named stylesheet (the plugins' styles), not kept in a file of its own.
+            $expected = (string) file_get_contents($root . '/fixtures/render/' . $c['stylesheet']) . ($c['stylesheetEnd'] ?? '');
             $check($renderer->stylesheet($forms, $layout) === $expected, 'stylesheet', $renderer->stylesheet($forms, $layout), $c['stylesheet']);
         }
         if (isset($c['classCoverage'])) {

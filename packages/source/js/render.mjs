@@ -736,7 +736,19 @@ export function createRenderer(schema, theme, baseCss) {
   // `forms` keeps the rules of base.css's "@forms" block: a site has them while a published page
   // has a form (rendering.md §7.15), so a site without one gets the stylesheet it had before. `layout`
   // keeps those of its "@layout" block the same way, while the site uses layouts or their parts (§7.21).
-  function stylesheet({ forms: withForms = false, layout: withLayout = false } = {}) {
+  // The plugins' styles as lines of the stylesheet (plugins.md §12), after a line naming each plugin:
+  // checked again after the server's checker (E_STYLES), as the PHP's pluginStyleLines.
+  function pluginStyleLines(styles) {
+    if (!Array.isArray(styles)) throw new RenderError('E_STYLES', 'pluginStyles', '{id, css} の並びにしてください');
+    return styles.flatMap((s, i) => {
+      if (s === null || typeof s !== 'object' || Array.isArray(s) || Object.keys(s).join(',') !== 'id,css') throw new RenderError('E_STYLES', `pluginStyles[${i}]`, 'id と css だけにしてください');
+      if (typeof s.id !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(s.id)) throw new RenderError('E_STYLES', `pluginStyles[${i}].id`, 'プラグインの id にしてください');
+      if (typeof s.css !== 'string' || /[<\\]|\/\*|\*\//.test(s.css)) throw new RenderError('E_STYLES', `pluginStyles[${i}].css`, 'WebGenEngine が検査した CSS にしてください');
+      return [`/* plugin ${s.id} */`, s.css];
+    });
+  }
+
+  function stylesheet({ forms: withForms = false, layout: withLayout = false, plugins = null } = {}) {
     const vars = [];
     for (const k of schema.tokens.space) vars.push(`  --wge-space-${k}: ${theme.space[k]};`);
     for (const k of schema.theme.fontSize) vars.push(`  --wge-font-size-${k}: ${theme.fontSize[k]};`);
@@ -778,6 +790,8 @@ export function createRenderer(schema, theme, baseCss) {
       '  .wge-grid { grid-template-columns: minmax(0, 1fr); }',
       ...narrow,
       '}',
+      // The plugins' styles last: after WGE's own rules, those for narrow screens too.
+      ...(plugins === null ? [] : pluginStyleLines(plugins)),
       '',
     ].join('\n');
   }
