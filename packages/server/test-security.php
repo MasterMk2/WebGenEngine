@@ -790,6 +790,11 @@ check($status === 404 && ($reply['reason'] ?? null) === 'no-quarantine', 'once')
 $clock += 11 * 60_000;
 [$status, $reply] = $as('admin', 'POST', '/api/security/quarantine', ['id' => $gateId]);
 check($status === 403 && $reply['reason'] === 'reauth', 'ten minutes later it is asked again');
+// The look that the published site refuses scripts (§3.2) writes two harmless files of its own and
+// takes them away: an admin's, not asked to confirm who they are again (the screen does it each time).
+[$status, $reply] = $as('admin', 'POST', '/api/security/site-probe', []);
+[$editorStatus] = $as('editor', 'POST', '/api/security/site-probe', []);
+check(($reply['reason'] ?? null) !== 'reauth' && $status !== 403 && $editorStatus === 403, 'the look at the site\'s scripts: an admin\'s, without confirming again; never an editor\'s (' . $status . ' ' . json_encode($reply) . ')');
 unlink("{$home}/gate.php");
 // Without a Security (another entry): the ways answer 404 for an admin, and nothing else changes.
 $plain = new Standalone($gAccounts, $gApi, $gdb, $packages, $gSite, ['http://127.0.0.1:8770'], null, $now);
@@ -829,6 +834,8 @@ $samples = [
     ['GET', '/api/updates'], ['POST', '/api/updates/check'],
     // The lines outside a .htaccess's block, accepted (security-status.md §4.8).
     ['POST', '/api/security/htaccess/accept'],
+    // The look that the published site refuses scripts (§3.2).
+    ['POST', '/api/security/site-probe'],
     // Last: it ends the sessions the rows before are asked with.
     ['POST', '/api/logout'],
 ];
@@ -2015,6 +2022,50 @@ $noBasedir = found($try('L4 without open_basedir', static fn (): array => (new I
 check(!in_array('above::above-unseen', $noBasedir, true), 'L4 without open_basedir: nothing of it');
 $level = $try('L4 a notice', static fn (): array => (new \ReflectionMethod(Security::class, 'filesItem'))->invoke(new Security($accounts, $cron, $backups, null, $setup, $now), ['state' => 'checked', 'at' => $clock, 'made' => null, 'known' => 1, 'findings' => [['id' => 'x', 'scope' => 'above', 'path' => '', 'kind' => 'above-unseen', 'since' => $clock]]]));
 check(($level['level'] ?? null) === 'notice', 'L4 a notice, not an alert (nothing is known to be wrong): ' . json_encode($level['level'] ?? null));
+
+// ------------------------------------------------- part 13: the published site refusing scripts, seen from the browser (C15, §3.2)
+// The server puts a picture and a script beside it in the site's folder, by an unguessable name; the
+// script, run, answers the same picture and nothing else. The screen loads both as pictures (another
+// origin's pictures load without CORS): the picture alone is the site refusing scripts, the script too
+// is scripts running, neither is not known. Taken away once looked at, or else by the next report or
+// cron's step two minutes on; only the ones it put there.
+$probeSite = "{$tmp}/probe-site";
+$probeData = "{$tmp}/probe-data";
+mkdir($probeSite, 0775, true);
+mkdir($probeData, 0775, true);
+$probeSetup = ['siteDir' => $probeSite, 'siteUrl' => 'https://example.com/', 'data' => $probeData] + $setup;
+$probeMs = defined(Security::class . '::SITE_PROBE_MS') ? constant(Security::class . '::SITE_PROBE_MS') : 120_000;
+$sec = new Security($accounts, $cron, $backups, null, $probeSetup, $now);
+check(($sec->report()['siteProbe'] ?? null) === true, 'the screen is told the look can be made');
+[$status, $made] = $sec->handle('POST', '/api/security/site-probe', '', 'chief');
+$probeName = basename((string) ($made['script'] ?? ''), '.php');
+check($status === 200 && preg_match('/^wge-check-[0-9a-f]{16}$/D', $probeName) === 1 && ($made['image'] ?? null) === "https://example.com/{$probeName}.gif" && is_file("{$probeSite}/{$probeName}.gif") && is_file("{$probeSite}/{$probeName}.php"), 'a picture and a script put in the site\'s folder, by an unguessable name: ' . json_encode($made));
+$probeScript = (string) @file_get_contents("{$probeSite}/{$probeName}.php");
+$ran = (string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg("{$probeSite}/{$probeName}.php"));
+check($ran !== '' && $ran === file_get_contents("{$probeSite}/{$probeName}.gif") && preg_match('/\$_|\$GLOBALS|getenv|php:\/\/|include|require|eval|exec/i', $probeScript) === 0, 'the script, run, answers the picture alone, and reads nothing');
+[$status] = $sec->handle('POST', '/api/security/site-probe/done', '', 'chief');
+check($status === 200 && !file_exists("{$probeSite}/{$probeName}.gif") && !file_exists("{$probeSite}/{$probeName}.php"), 'taken away once the screen has looked');
+[, $left] = $sec->handle('POST', '/api/security/site-probe', '', 'chief');
+$leftName = basename((string) ($left['script'] ?? ''), '.php');
+file_put_contents("{$probeSite}/wge-check-0123456789abcdef.php", 'not the look\'s own');
+$clock += 30_000;
+$sec->report();
+$early = is_file("{$probeSite}/{$leftName}.php");
+$clock += $probeMs;
+$sec->report();
+check($early && !is_file("{$probeSite}/{$leftName}.php") && !is_file("{$probeSite}/{$leftName}.gif") && is_file("{$probeSite}/wge-check-0123456789abcdef.php"), 'one left behind (the screen closed): taken away by the next report two minutes on, only the ones it put there');
+[, $again] = $sec->handle('POST', '/api/security/site-probe', '', 'chief');
+$againName = basename((string) ($again['script'] ?? ''), '.php');
+$clock += $probeMs + 1;
+$sec->cronStep();
+check($againName !== '' && !is_file("{$probeSite}/{$againName}.php"), 'and by cron\'s step');
+[, $first] = $sec->handle('POST', '/api/security/site-probe', '', 'chief');
+[, $second] = $sec->handle('POST', '/api/security/site-probe', '', 'chief');
+check(!is_file($probeSite . '/' . basename((string) ($first['script'] ?? 'x'), '.php') . '.php') && is_file($probeSite . '/' . basename((string) ($second['script'] ?? 'x'), '.php') . '.php'), 'one look at a time: a new one takes the one before away');
+$sec->handle('POST', '/api/security/site-probe/done', '', 'chief');
+$noUrl = new Security($accounts, $cron, $backups, null, ['siteUrl' => null] + $probeSetup, $now);
+[$status, $reply] = $noUrl->handle('POST', '/api/security/site-probe', '', 'chief');
+check(($noUrl->report()['siteProbe'] ?? null) === false && $status === 404 && ($reply['reason'] ?? null) === 'no-site', 'no address of the site: no look (404 no-site)');
 
 removeTree($tmp);
 

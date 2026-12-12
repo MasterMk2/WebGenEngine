@@ -6,6 +6,28 @@ process.env.TZ = 'Asia/Tokyo';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { acceptQuestion, acceptRefusal, acceptReloads, browserWords, configsWords, findingWords, itemWords, lineAtWords, linesWords, markWords, moveRefusal, movedWords, placeWords, quarantineQuestion, refusalReloads, restoreQuestion, sinceWords, summaryWords } from './security-core.mjs';
+import * as core from './security-core.mjs';
+
+test('the published site refusing scripts, seen from the browser (C15, §3.2): what the two pictures say', () => {
+  assert.equal(typeof core.siteScriptResult, 'function');
+  // The script answered as a picture: it ran (whatever the picture beside it did).
+  assert.equal(core.siteScriptResult(true, true), 'runs');
+  assert.equal(core.siteScriptResult(false, true), 'runs');
+  // The picture alone: the site's folder is reached, and refuses the script.
+  assert.equal(core.siteScriptResult(true, false), 'refused');
+  // Neither: not known (the site not reached from here, its address wrong, the browser refusing): never "refused".
+  assert.equal(core.siteScriptResult(false, false), 'unchecked');
+  const item = (result) => core.siteScriptItem(result);
+  assert.equal(item('runs').level, 'alert');
+  assert.equal(item('refused').level, 'ok');
+  assert.equal(item('unchecked').level, 'notice');
+  assert.equal(item('failed').level, 'notice');
+  assert.match(core.siteScriptWords(item('runs')).text, /PHP.*実行される/);
+  assert.match(core.siteScriptWords(item('refused')).text, /実行されないこと/);
+  assert.match(core.siteScriptWords(item('unchecked')).text, /確認できませんでした/);
+  assert.doesNotMatch(core.siteScriptWords(item('unchecked')).text, /実行されないこと/);
+  assert.match(core.siteScriptWords(item('failed')).text, /確認できませんでした/);
+});
 
 const now = Date.UTC(2026, 11, 9, 9, 0); // 18:00 in Tokyo
 const min = 60_000;
