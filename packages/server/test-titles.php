@@ -102,5 +102,29 @@ check($tiTitle($sbR('index.html')) === '合成の祭', 'a site with its blog: th
 check($tiTitle($sbPost) === '合成の記事 – 合成の祭' && $tiOg($sbPost) === '合成の記事' && str_contains($sbPost, '<meta property="og:site_name" content="合成のブログ">'), 'its post: its title, then the site\'s name; og:title and og:site_name as before');
 check($tiTitle($sbR('blog/index.html')) === '合成のブログ – 合成の祭' && $tiOg($sbR('blog/index.html')) === '合成のブログ', 'its contents page: the blog\'s name, then the site\'s');
 
+// A post's author and publisher (rendering.md §5.1.3.1): the site, as an Organization, by the name
+// its <title> is given (§5.2.1 5): a blog alone's name; a site's name, not its blog's; in Japanese,
+// a post being written in it. With the site's top as its address. Never a person's account name.
+$tiPosting = static fn (string $html): ?array => preg_match('#<script type="application/ld\+json">(\{"@context":"https://schema.org","@type":"BlogPosting",[^<]*)</script>#', $html, $m) === 1 ? json_decode($m[1], true) : null;
+$tiOrg = static fn (string $name, string $url): array => ['@type' => 'Organization', 'name' => $name, 'url' => $url];
+$soloLd = $tiPosting($soloR('20261212-aaaa/index.html'));
+check(($soloLd['author'] ?? null) === $tiOrg('合成の日記', 'https://blog.example/') && ($soloLd['publisher'] ?? null) === $tiOrg('合成の日記', 'https://blog.example/'), 'a blog alone: a post\'s author and publisher are the blog, by its name: ' . json_encode($soloLd, JSON_UNESCAPED_UNICODE));
+$sbLd = $tiPosting($sbPost);
+check(($sbLd['author'] ?? null) === $tiOrg('合成の祭', 'https://fest.example/') && ($sbLd['publisher'] ?? null) === $tiOrg('合成の祭', 'https://fest.example/'), 'a site with its blog: the site, by the site\'s name (not the blog\'s): ' . json_encode($sbLd, JSON_UNESCAPED_UNICODE));
+[$lbApi, $lbP, $lbR] = $tiOpen($tiDir . '/langs-blog', ['siteUrl' => 'https://fest.example/', 'site' => new Site('合成の祭 & <夏>', $schema, ['en', 'ja'], [], ['ja' => '合成の祭（日本語）']), 'blog' => new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/')]);
+$tiPublish($lbP, 'top', ['title' => 'Home', 'path' => 'index.html']);
+$tiPublish($lbP, '20261212-cccc', ['title' => '合成の記事', 'date' => '2026-12-12']);
+$lbLd = $tiPosting($lbR('blog/20261212-cccc/index.html'));
+check(($lbLd['author']['name'] ?? null) === '合成の祭（日本語）' && $tiTitle($lbR('blog/20261212-cccc/index.html')) === '合成の記事 – 合成の祭（日本語）', 'a site whose main language is another: the post\'s publisher is its Japanese name, as its <title> says: ' . json_encode($lbLd, JSON_UNESCAPED_UNICODE));
+$tiAccountNames = (string) json_encode([$soloLd, $sbLd, $lbLd], JSON_UNESCAPED_UNICODE);
+check(!str_contains($tiAccountNames, 'Person'), 'never a person');
+// Written again by a rebuild (--rebuild): a post written before (no author nor publisher) gets them.
+$lbFile = $tiDir . '/langs-blog/blog/20261212-cccc/index.html';
+file_put_contents($lbFile, (string) preg_replace('#,"author":\{[^}]*\},"publisher":\{[^}]*\}#', '', (string) file_get_contents($lbFile)));
+$lbOld = (string) file_get_contents($lbFile);
+$lbApi->rebuildSite();
+check(!str_contains($lbOld, '"author"') && ($tiPosting((string) file_get_contents($lbFile))['publisher']['name'] ?? null) === '合成の祭（日本語）', 'a rebuild writes them in a post written before');
+$lbApi = null;
+
 $siteApi = null;
 removeTree($tiDir);

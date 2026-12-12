@@ -144,7 +144,7 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
 | 種類 | 渡す値 | 書く JSON（鍵はこの順） |
 |---|---|---|
 | `WebSite` | `type` だけ | `@context`・`@type`・`name`（`head.siteName`）・`url`（`head.url`）・`inLanguage`（`lang`） |
-| `BlogPosting` | `type`、`datePublished`、`dateModified`（任意）、`breadcrumb`（任意） | `@context`・`@type`・`headline`（`title`）・`description`（空でなければ）・`image`（あれば）・`datePublished`・`dateModified`（あれば）・`inLanguage`・`url` |
+| `BlogPosting` | `type`、`datePublished`、`dateModified`（任意）、`breadcrumb`（任意）、`publisher`（任意。`{name, url}`。2026-12-12、§5.1.3.1） | `@context`・`@type`・`headline`（`title`）・`description`（空でなければ）・`image`（あれば）・`datePublished`・`dateModified`（あれば）・`inLanguage`・`url`・`author` と `publisher`（`publisher` があれば。どちらも `Organization` の `@type`・`name`・`url`） |
 | （`breadcrumb` があるとき、もう 1 行） | — | `BreadcrumbList`。`itemListElement` は `breadcrumb` の各項目と、最後にそのページ自身（`title`・`url`）。各項目は `@type`（`ListItem`）・`position`（1 から）・`name`・`item` |
 
 - 値の検査（誤りは `E_HEAD`、key は `head.structuredData`。`head` の中では `analytics` のあと（2026-12-11 から `analytics`・`tagManager` のあと）、知らない項目の前に調べる）
@@ -182,10 +182,27 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
 
 ### 5.1.3 決めたことと、持ち主の判断を待つこと
 
-- **著者（`author`）は書かない。** WGE は公開用の著者名を持っていない。アカウントの名前はログイン用で、公開してよい名前とは限らない。Google の記事の構造化データでは推奨で、必須ではない。公開用の名前（記事ごとかサイトで 1 つか）を設定に足すかは、持ち主の判断
-  - **決めていない（2026-12-12）：推奨が書かれていない。** 今の形（公開用の名前の設定は無く、`author` を書かない）のまま。持ち主に聞く（owner-calls-2026-12-12.md §3）
-- **`publisher` と `Organization` は書かない。** サイトの名前は運営者の名前とは限らず、団体か個人かも WGE は知らない。サイトのアイコンは、ロゴに求められる大きさ（Google の説明では 112×112px 以上）を満たすとも限らない。Google の記事の構造化データの推奨の項目の表に `publisher` は無い（著者の欄に発行元の名前を入れず `publisher` を使う、という注意の中に出てくるだけ）。運営者の名前・種類（団体か個人か）・ロゴを設定に足すなら、そのとき `publisher`・`Organization` を書く（持ち主の判断）
-  - **決めていない（2026-12-12）：推奨が書かれていない。** 今の形（運営者の名前・種類・ロゴの設定は無く、`publisher`・`Organization` を書かない）のまま。持ち主に聞く（owner-calls-2026-12-12.md §3）
+- ~~**著者（`author`）は書かない。**~~ WGE は公開用の著者名を持っていない。アカウントの名前はログイン用で、公開してよい名前とは限らない。Google の記事の構造化データでは推奨で、必須ではない
+  - ~~決めていない（2026-12-12）~~ → 2026-12-12（v1 の残りの D20）に決めた。下の §5.1.3.1
+- ~~**`publisher` と `Organization` は書かない。**~~ サイトの名前は運営者の名前とは限らず、団体か個人かも WGE は知らない。サイトのアイコンは、ロゴに求められる大きさ（Google の説明では 112×112px 以上）を満たすとも限らない
+  - ~~決めていない（2026-12-12）~~ → 2026-12-12（D20）に決めた。下の §5.1.3.1
+
+#### 5.1.3.1 記事の `author`・`publisher`（2026-12-12、v1 の残りの D20。推奨で決定（2026-12-12、推奨は主担当の依頼で担当が書いた））
+
+v1 の残りの表では「小〜中、判断（推奨なし）」だった。持ち主の指示（2026-12-12「判断系は一旦お勧めで進めよう」）に沿って、決める所ごとに選択肢・推奨・理由を書き、推奨で決めた。
+
+| 決めること | 選択肢 | 推奨（決定） | 理由 |
+|---|---|---|---|
+| `author` | ① 書かない（今のまま） ② 記事を書いた利用者のアカウントの名前（`Person`） ③ サイトの名前（`Organization`） | **③** | ②は、ログイン用の名前を公開ページと検索エンジンに出す（個人情報に当たりうる。名前が分かれば、ログインの総当たりの的にもなる。standalone.md §4.4）。版の作者は編集のたびに変わり、記事の「書いた人」とも限らない。①は Google の推奨の項目を欠いたまま。③は、記事を出しているのがそのサイトであることを、公開ページにすでに出ている名前だけで言える。Google も、著者が団体なら `Organization` と書くように言っている |
+| `publisher` | ① 書かない ② サイトの名前（`Organization`） ③ サイトの名前とサイトのアイコンをロゴに | **②** | `author` と同じ名前の団体を、発行元としても書く（schema.org の `Article` の検証で、`publisher` が無いと言われることがある）。③は採らない：サイトのアイコンは、ロゴに求められる大きさ（112×112px 以上）や形式を満たすとは限らず（`.ico`・小さな `.png`・外部の URL もある）、WGE は確かめられない。ロゴを書くのは、ロゴの設定を足すとき |
+| 名前 | ① ページの `og:site_name`（サイトの中のブログではブログの名前） ② `<title>` に添える名前（§5.2.1 の 5：サイトの中のブログはサイトの名前、ブログだけの形はブログの名前） | **②** | 発行元は、ブログ（「お知らせ」など）ではなくサイト。`<title>` と同じ名前にそろえる（§5.2.1）。サイトの中のブログの記事は日本語で書くページなので、日本語の名前（`nameIn('ja')`）。言語ごとの名前は、記事に訳が無いので使わない |
+| `url` | ① 書かない ② サイトのトップ（`WGE_SITE_URL`） | **②** | Google は著者を見分けるための `url` を勧めている。サイトのトップは、その団体のページとして使える |
+| 運営者が変える設定 | ① 作らない ② 公開用の名前・種類（団体か個人か）・ロゴの設定を足す | **①** | 名前はサイトの設定（`siteName`、ブログの名前）にすでにある。種類とロゴの設定は、要る運営者が出てから（そのとき `logo` と `Person` を足せる）。設定が増えるほど、画面と既定値の説明が要る |
+
+- 書き出し器：`head.structuredData` の `BlogPosting` に、任意の `publisher`（`{name, url}`。`name` は空でない文字列、`url` は `http(s)://` の絶対 URL、ほかの鍵は断る。`null` も断る）を足した。書くときは、`url` の後ろに `author`、`publisher` の順で、どちらも `{"@type":"Organization","name":…,"url":…}`（鍵はこの順）。値は §5.1.1 と同じエスケープ。`WebSite` は今までどおりほかの鍵を断る。`author` という鍵は今までどおり断る（著者は書き出し器が `publisher` から書く）
+- サーバー：記事（ブログだけの形・サイトの中のブログ）の `BlogPosting` に、`<title>` に添える名前（`Api::titleName('ja')`）と、サイトのトップの URL（`WGE_SITE_URL` に `/` を付けたもの）を渡す。名前が空なら渡さない（`author`・`publisher` を書かない）
+- 出力が変わるもの：`WGE_SITE_URL` があるサイトの、ブログの記事の `BlogPosting` の行だけ（`author`・`publisher` が増える）。次の公開か `--rebuild` で書き直される。トップの `WebSite`、パンくず、ほかのページは変わらない
+- 前の版に戻すとき：データベースは変えていない。前の版で `--rebuild` すれば、前の出力に戻る
 - **`datePublished` は日付だけにした。** Google は時差（タイムゾーン）を付けることを勧めていて、無ければ Googlebot の時刻帯で読む。WGE は記事の時刻を持っていないので、作った時刻（フィードと同じサイトの時刻帯の 0 時）は書かず、記事の上の `<time datetime>` と同じ日付だけにした。0 時の時刻で書くかは持ち主の判断
   - **決めていない（2026-12-12）：推奨が書かれていない。** 今の形（日付だけ）のまま。持ち主に聞く（owner-calls-2026-12-12.md §3）
 - Google の説明（記事・サイト名・組織の構造化データ）は 2026-12-11 に読み直した。記事は必須の項目が無く、推奨は `author`・`dateModified`・`datePublished`・`headline`・`image`。サイト名は `WebSite` の `name`・`url` をトップに置き、サブディレクトリでは読まない
