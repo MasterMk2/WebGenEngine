@@ -491,6 +491,68 @@ final class Renderer
         }
     }
 
+    /** A look chosen by a name that a later version may add (decor): a name, not any text. */
+    private const DECOR_NAME = '/^[a-z][a-z0-9-]{0,31}$/D';
+
+    /**
+     * A theme as this version reads one from a file (theme.json; updates.md §11), as render.mjs's
+     * knownTheme: what a later version may have written that this one does not know left out, so that
+     * the site is served with the rest. Left out: a key no group of this version has (a group, or a key
+     * in one), and a look (decor) chosen by a name this version does not have. Returns [the theme without
+     * them, their places ("fontSize.h9", "shadow") in the order of their bytes (UTF-8: of their code
+     * points)]. What it keeps is not checked here: validateTheme checks it as before; a theme that is no
+     * object is returned as it is.
+     *
+     * @return array{0: mixed, 1: list<string>}
+     */
+    public static function knownTheme(array $schema, mixed $theme): array
+    {
+        if (!self::isObject($theme)) {
+            return [$theme, []];
+        }
+        $groups = [
+            'space' => $schema['tokens']['space'],
+            'fontSize' => [...$schema['theme']['fontSize'], ...$schema['theme']['fontSizeOptional']],
+            'width' => $schema['theme']['width'],
+            'color' => [...$schema['theme']['color'], ...$schema['theme']['colorOptional']],
+            'font' => ['body', 'stylesheet', 'lineHeight', 'buttonWeight', 'heading'],
+            'decor' => array_keys($schema['theme']['decor']),
+            'logo' => $schema['theme']['logo'],
+        ];
+        $scalars = ['radius', 'breakpoint'];
+        $unknown = [];
+        $out = [];
+        foreach ($theme as $k => $values) {
+            $k = (string) $k;
+            if (in_array($k, $scalars, true)) {
+                $out[$k] = $values;
+                continue;
+            }
+            if (!array_key_exists($k, $groups)) {
+                $unknown[] = $k;
+                continue;
+            }
+            if (!self::isObject($values)) {
+                $out[$k] = $values;
+                continue;
+            }
+            $kept = [];
+            foreach ($values as $key => $v) {
+                $key = (string) $key;
+                $laterLook = $k === 'decor' && in_array($key, $groups['decor'], true) && is_string($v) && preg_match(self::DECOR_NAME, $v) === 1
+                    && !in_array($v, $schema['theme']['decor'][$key], true);
+                if (!in_array($key, $groups[$k], true) || $laterLook) {
+                    $unknown[] = "{$k}.{$key}";
+                } else {
+                    $kept[$key] = $v;
+                }
+            }
+            $out[$k] = $kept;
+        }
+        usort($unknown, 'strcmp');
+        return [$out, $unknown];
+    }
+
     private function classesOf(array $comp, array $props): array
     {
         $r = $comp['render'];

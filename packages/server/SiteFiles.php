@@ -19,6 +19,9 @@ final class SiteFiles
     /** The versions before of a theme or of the types kept in history/, the newest. */
     public const HISTORY = 20;
 
+    /** The source package's schema once read (schema()). */
+    private ?array $schema = null;
+
     public function __construct(
         /** The site's data folder: theme.json, types.json, plugins/ and history/ */
         private readonly string $dataDir,
@@ -78,12 +81,87 @@ final class SiteFiles
 
     // ------------------------------------------------------------ the theme (rendering.md §4)
 
-    /** GET …/theme: the theme.json (null without one), its hash, and the default theme. @return array{0: int, 1: array<string, mixed>} */
+    /**
+     * GET …/theme: the theme.json (null without one), its hash, and the default theme. What the file has
+     * that this version does not use (a later version's) is not given: the screen edits the rest, and a
+     * save keeps it in the file (putTheme); "unused" names it (updates.md §11). @return array{0: int, 1: array<string, mixed>}
+     */
     public function theme(): array
     {
         [$theme, $hash, $problem] = self::readJson($this->dataDir . '/theme.json');
+        $unused = [];
+        if ($theme instanceof \stdClass) {
+            [$assoc] = self::readJson($this->dataDir . '/theme.json', true);
+            [$known, $unused] = Renderer::knownTheme($this->schema(), $assoc);
+            if ($unused !== []) {
+                $theme = self::themeObject($known);
+            }
+        }
         $default = json_decode((string) file_get_contents($this->source . '/theme.default.json'), false, 64, JSON_THROW_ON_ERROR);
-        return [200, ['ok' => true, 'theme' => $theme, 'hash' => $hash, 'default' => $default] + ($problem === null ? [] : ['problem' => $problem])];
+        return [200, ['ok' => true, 'theme' => $theme, 'hash' => $hash, 'default' => $default] + ($unused === [] ? [] : ['unused' => $unused]) + ($problem === null ? [] : ['problem' => $problem])];
+    }
+
+    /** The schema of the source package, read once. */
+    private function schema(): array
+    {
+        return $this->schema ??= json_decode((string) file_get_contents($this->source . '/schema.json'), true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    /** A theme read as arrays, as JSON writes one: its groups objects ({} stays {}). */
+    private static function themeObject(array $theme): \stdClass
+    {
+        $out = new \stdClass();
+        foreach ($theme as $k => $v) {
+            $out->{(string) $k} = is_array($v) && ($v === [] || !array_is_list($v)) ? (object) $v : $v;
+        }
+        return $out;
+    }
+
+    /**
+     * $theme (as a save sends it) with what the file has now that this version does not use, as the
+     * file has it: a save here does not take a later version's keys away (updates.md §11), as a save of
+     * the settings keeps site.json's (SiteAdmin). A key of no name is not kept (no property has one).
+     */
+    private function withUnused(\stdClass $theme, string $file): \stdClass
+    {
+        [$now] = self::readJson($file, true);
+        [$nowRaw] = self::readJson($file);
+        if (!is_array($now) || !$nowRaw instanceof \stdClass) {
+            return $theme;
+        }
+        [$known, $unused] = Renderer::knownTheme($this->schema(), $now);
+        if ($unused === []) {
+            return $theme;
+        }
+        $out = json_decode(json_encode($theme, JSON_THROW_ON_ERROR), false, 64, JSON_THROW_ON_ERROR);
+        foreach ($now as $k => $values) {
+            $k = (string) $k;
+            if ($k === '' || !property_exists($nowRaw, $k)) {
+                continue;
+            }
+            if (!array_key_exists($k, $known)) {
+                if (!property_exists($out, $k)) {
+                    $out->{$k} = $nowRaw->{$k};
+                }
+                continue;
+            }
+            if (!is_array($values) || !is_array($known[$k]) || !$nowRaw->{$k} instanceof \stdClass) {
+                continue;
+            }
+            foreach (array_keys($values) as $key) {
+                $key = (string) $key;
+                if ($key === '' || array_key_exists($key, $known[$k]) || !property_exists($nowRaw->{$k}, $key)) {
+                    continue;
+                }
+                if (!property_exists($out, $k)) {
+                    $out->{$k} = new \stdClass();
+                }
+                if ($out->{$k} instanceof \stdClass && !property_exists($out->{$k}, $key)) {
+                    $out->{$k}->{$key} = $nowRaw->{$k}->{$key};
+                }
+            }
+        }
+        return $out;
     }
 
     /** What is wrong with a POST …/theme before anything is held: its form, and the theme as the renderer checks it. Null: nothing. */
@@ -128,7 +206,7 @@ final class SiteFiles
             return [409, ['ok' => false, 'reason' => 'theme-changed', 'hash' => $hash, 'message' => '色・スタイルがほかの人によって変更されました。再読み込みしてから編集してください']];
         }
         $this->hook('write');
-        $bytes = $theme === null ? null : self::encode($raw->theme);
+        $bytes = $theme === null ? null : self::encode($this->withUnused($raw->theme, $file));
         [$error, $rewrote, $unserved, $more] = $this->replace($file, $bytes, 'theme');
         if ($error !== null) {
             return $error;
@@ -207,9 +285,10 @@ final class SiteFiles
         if (!is_array($theme) || ($theme !== [] && array_is_list($theme)) || !$raw instanceof \stdClass) {
             return [422, ['ok' => false, 'reason' => 'theme-invalid', 'message' => 'この版は読み込めないため、復元できません']];
         }
-        $schema = json_decode((string) file_get_contents($this->source . '/schema.json'), true, 512, JSON_THROW_ON_ERROR);
+        // Checked as the entries read a theme.json (updates.md §11): what this version does not use (a
+        // later version's, kept by a save here) left out; the version written as it was.
         try {
-            Renderer::validateTheme($schema, $theme);
+            Renderer::validateTheme($this->schema(), Renderer::knownTheme($this->schema(), $theme)[0]);
         } catch (RenderError $e) {
             return [422, ['ok' => false, 'reason' => 'theme-invalid', 'key' => $e->key, 'message' => 'この版は今の決まりに合わないため、復元できません: ' . $e->getMessage()]];
         }

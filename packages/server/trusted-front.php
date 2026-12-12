@@ -308,6 +308,9 @@ $open = static function (string $dataDir, string $siteDir, ?string $url, \Closur
         if (!is_array($theme)) {
             return 'theme.json is not a JSON object';
         }
+        // What this version does not know (a later version's) is left out, as standalone-entry.php
+        // does (SiteAdmin::open, updates.md §11); the file stays as it is.
+        [$theme] = Renderer::knownTheme(json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $theme);
     }
     try {
         $renderer = Renderer::fromFiles($packages . '/source', $theme);

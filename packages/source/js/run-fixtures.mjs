@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSourceFormat, SourceError, EditError } from './source-format.mjs';
-import { createRenderer, RenderError } from './render.mjs';
+import { createRenderer, knownTheme, RenderError } from './render.mjs';
 import { createFonts } from './fonts.mjs';
 import { createParts, PartError } from './parts.mjs';
 import { createTemplates, TemplateError } from './templates.mjs';
@@ -113,6 +113,18 @@ function patch(base, p) {
   return out;
 }
 
+// As patch, each key set as the object's own: a file's "__proto__" is a key, as JSON.parse makes it.
+function patchOwn(base, p) {
+  const out = {};
+  const put = (k, v) => Object.defineProperty(out, k, { value: v, enumerable: true, writable: true, configurable: true });
+  for (const [k, v] of Object.entries(base)) put(k, v);
+  for (const [k, v] of Object.entries(p)) {
+    const own = Object.prototype.hasOwnProperty.call(out, k);
+    put(k, v && typeof v === 'object' && !Array.isArray(v) && own && out[k] && typeof out[k] === 'object' ? patchOwn(out[k], v) : v);
+  }
+  return out;
+}
+
 // Every class name the schema can put on an element. A form's are in base.css's "@forms" block,
 // which only a stylesheet with forms has (rendering.md §7.15); the layouts' and their parts' (a
 // component or an attribute marked "css": "layout") in its "@layout" block the same way (§7.21).
@@ -146,7 +158,15 @@ function runRenderCase(c) {
     if (!ok) errors.push(`${what}\n      actual:   ${JSON.stringify(actual)}\n      expected: ${JSON.stringify(expected)}`);
   };
   try {
-    const renderer = createRenderer(schema, c.themePatch ? patch(defaultTheme, c.themePatch) : defaultTheme, baseCss);
+    let theme = c.themePatch ? patch(defaultTheme, c.themePatch) : defaultTheme;
+    // `themeRead` is a theme as a file gives it (a later version's, updates.md §11): read as the entries
+    // read one (knownTheme), the keys left out said in `unknown`.
+    if (c.themeRead) {
+      const read = knownTheme(schema, patchOwn(defaultTheme, c.themeRead));
+      check(canon(read.unknown) === canon(c.unknown), 'unknown', read.unknown, c.unknown);
+      theme = read.theme;
+    }
+    const renderer = createRenderer(schema, theme, baseCss);
     // `forms` asks for the stylesheet of a site with a form (rendering.md §7.15), `layout` for that of
     // a site with layouts (§7.21).
     const forms = c.forms === true;

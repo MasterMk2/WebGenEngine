@@ -626,6 +626,8 @@ $security = new Security($accounts, $cron, $backups, $integrity, [
     'updates' => $updates === null ? null : $updates->item(...),
     // The database's item (mysql.md §3.7): the data on MySQL or MariaDB, never while the entry refuses it.
     'mysql' => $database !== null,
+    // The keys of theme.json and site.json this version does not use (a later version's, updates.md §11).
+    'unused' => $opened['unused'],
 ], db: $db);
 // The people's own e-mail notices (mail.md §12), for Standalone and for the passkeys added, sent once
 // the answer is out (§22); and the security status's to the admins (security-status.md §13), which
