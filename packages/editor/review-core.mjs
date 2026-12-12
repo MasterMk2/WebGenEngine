@@ -186,6 +186,11 @@ export function barWords(review, { canPublish, when }) {
   return null;
 }
 
+/** What the request's window says of its Html that goes out as written (rendering.md §7.23.5): n of them. */
+export function rawHtmlWords(n) {
+  return `管理者が許可した HTML（${n} 個）は、公開すると書いたとおりに公開されます（スクリプトも動きます）。許可は管理者だけが付けられ、内容が変わると外れます。`;
+}
+
 /** What the writer's button says: ask, ask again, or asked already (not pressable). */
 export function askButton(review) {
   if (review?.state === 'open' && review.mine && !review.changed) return { text: '依頼済み', disabled: true };

@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { askButton, barWords, cleanText, countChanges, foldDiff, lineDiff, markOf, offersAsk, ownToSee, reviewsAnswered, waiting } from './review-core.mjs';
+import { askButton, barWords, cleanText, countChanges, foldDiff, lineDiff, markOf, offersAsk, ownToSee, rawHtmlWords, reviewsAnswered, waiting } from './review-core.mjs';
+
+test('a request says how many of its Html go out as written (rendering.md §7.23.5)', () => {
+  assert.equal(rawHtmlWords(2), '管理者が許可した HTML（2 個）は、公開すると書いたとおりに公開されます（スクリプトも動きます）。許可は管理者だけが付けられ、内容が変わると外れます。');
+});
 
 const when = (at) => `t${at}`;
 
