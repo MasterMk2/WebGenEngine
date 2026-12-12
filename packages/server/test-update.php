@@ -263,13 +263,17 @@ function repack(array $fx, string $version, ?\Closure $change = null, ?\Closure 
     $files = $change === null ? $files : $change($files);
     $list = Integrity::listOf($files['program/checksums.json']);
     $home = [];
+    $sizes = [];
     foreach ($files as $name => $bytes) {
         if (str_starts_with($name, 'program/') && $name !== 'program/checksums.json') {
             $home[substr($name, 8)] = hash('sha256', $bytes);
+            $sizes[substr($name, 8)] = ['bytes' => strlen($bytes), 'lf' => substr_count($bytes, "\n")];
         }
     }
     ksort($home, SORT_STRING);
+    ksort($sizes, SORT_STRING);
     $list['home'] = $home;
+    $list['sizes'] = $sizes;
     $list['public']['index.php']['sha256'] = hash('sha256', Integrity::homeLine($files['public/index.php']));
     $list['public']['.htaccess']['sha256'] = hash('sha256', (string) Integrity::block($files['public/.htaccess']));
     $files['program/checksums.json'] = Integrity::listJson($list);
@@ -631,6 +635,17 @@ $pristineHome = $homes[0];
 check(is_file("{$pristineHome}/packages/server/Updates.php") && hashesOf("{$pristineHome}/packages/sodium-compat") === $expected, 'the kit has Updates.php and the bundled files');
 $kitList = Integrity::listOf((string) file_get_contents("{$pristineHome}/checksums.json"));
 check(isset($kitList['home']['packages/server/Updates.php'], $kitList['home']['packages/sodium-compat/src/Core/Ed25519.php'], $kitList['home']['packages/sodium-compat/LICENSE']), 'and its list has them');
+// The lists build-rental and build-update write carry each file's size (the review of #271, information 3).
+$sizesOf = static function (string $home, ?array $list): bool {
+    foreach ($list['home'] ?? [] as $rel => $sha) {
+        $bytes = (string) file_get_contents("{$home}/{$rel}");
+        if (($list['sizes'][$rel] ?? null) !== ['bytes' => strlen($bytes), 'lf' => substr_count($bytes, "\n")]) {
+            return false;
+        }
+    }
+    return ($list['home'] ?? []) !== [];
+};
+check($sizesOf($pristineHome, $kitList), 'the kit\'s list (build-rental) has each file\'s size');
 check(str_contains((string) file_get_contents("{$pristineHome}/packages/server/Updates.php"), "'test-a' => '{$fx['keys']['test-a']}'") && str_contains((string) file_get_contents("{$pristineHome}/settings.php"), "'autoUpdate' => 'patch',"), 'the test kit trusts the test keys; settings.php says autoUpdate');
 $zipBytes = (string) file_get_contents($fx['releases']['0.1.1'] . '/' . Updates::packageName('0.1.1'));
 $names = array_column(array_filter(Zip::read($zipBytes), static fn (array $e): bool => !$e['dir']), 'name');
@@ -646,6 +661,15 @@ foreach (Zip::read($zipBytes) as $e) {
     }
 }
 check($pList !== null && hash('sha256', $pList) === $m['checksums'], 'the manifest names the package\'s list by its SHA-256');
+$pRead = Integrity::listOf((string) $pList);
+$pSized = $pRead !== null && $pRead['home'] !== [];
+foreach (Zip::read($zipBytes) as $e) {
+    if (!$e['dir'] && str_starts_with($e['name'], 'program/') && $e['name'] !== 'program/checksums.json') {
+        $bytes = Zip::extract($zipBytes, $e);
+        $pSized = $pSized && ($pRead['sizes'][substr($e['name'], 8)] ?? null) === ['bytes' => strlen($bytes), 'lf' => substr_count($bytes, "\n")];
+    }
+}
+check($pSized && ($pRead['v'] ?? null) === 1, 'the package\'s list (build-update) has each file\'s size, and is still v 1 (the version running reads it)');
 // The key that signs must be one the new version keeps (else it could not check its own list).
 [$code, $out, $err] = runPhp(["{$tools}/build-update.php", "{$tmp}/releases/x", '--version=0.1.9', "--key={$tmp}/keys/test-x.secret", "--update-keys={$tmp}/keys/trusted.txt"]);
 check($code === 1 && str_contains($err, 'not among the new version\'s own keys') && !is_dir("{$tmp}/releases/x") && !str_contains($out . $err, $fx['secret']['test-x']), 'build-update refuses a key the new version does not trust, and never prints a secret key');
@@ -777,6 +801,9 @@ $listBefore = (string) file_get_contents("{$program}/checksums.json");
 $forged = Integrity::listOf($listBefore);
 $forged['home']['packages/server/Blog.php'] = hash_file('sha256', "{$program}/packages/server/Blog.php");
 $forged['home']['packages/server/x.php'] = hash('sha256', '<?php');
+// Blog.php's size too, as one hiding the change would (else its size alone tells it changed: the review of #301).
+$blogNow = (string) file_get_contents("{$program}/packages/server/Blog.php");
+$forged['sizes']['packages/server/Blog.php'] = ['bytes' => strlen($blogNow), 'lf' => substr_count($blogNow, "\n")];
 file_put_contents("{$program}/checksums.json", Integrity::listJson($forged));
 check(found($fx, $home, $public, $data) === ["home:versions/{$folder}/checksums.json:list-broken:signature"], 'the list rewritten to hide them: it is not the one the signed manifest names (security-status.md §10 the 2): ' . json_encode(found($fx, $home, $public, $data)));
 // The same with the signed manifest taken away too: still said (a version must have one).

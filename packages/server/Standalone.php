@@ -1723,6 +1723,10 @@ final class Standalone
             seen_at INTEGER NOT NULL
         )');
         $this->db->exec('CREATE INDEX IF NOT EXISTS page_presence_page ON page_presence (page, seen_at)');
+        // The cleaning goes by seen_at, the count of a session's rows by session (the review of #261,
+        // information 2): neither is served by the one above.
+        $this->db->exec('CREATE INDEX IF NOT EXISTS page_presence_seen ON page_presence (seen_at)');
+        $this->db->exec('CREATE INDEX IF NOT EXISTS page_presence_session ON page_presence (session)');
         $this->presenceReady = true;
     }
 
