@@ -77,6 +77,16 @@ test('the second step: names, at most five and how many more', () => {
   assert.match(itemWords({ id: 'second-factor', required: false, without: [], withoutCount: 0 }, now).text, /任意.*全員が設定済み/);
 });
 
+test('settings this version does not use (updates.md §11): by file, the names given and how many more', () => {
+  const words = itemWords({ id: 'unused-settings', level: 'notice', files: [
+    { file: 'theme.json', names: ['fontSize.h9', 'shadow'], count: 2 },
+    { file: 'site.json', names: ['timeZone'], count: 3 },
+    { file: 'other.json', names: ['x'], count: 1 },
+  ] }, now);
+  assert.equal(words.title, '使われていない設定');
+  assert.equal(words.text, 'このバージョンの WebGenEngine では使わない設定があります（色・スタイル（theme.json）の設定名: fontSize.h9、shadow。サイト設定（site.json）の設定名: timeZone ほか 2 件）。新しいバージョンで保存された設定なら、そのバージョンに更新すると使われます。それまでは、これらの設定が無いものとして、既定値で表示しています。ファイルからは消していません。');
+});
+
 test('PHP: its version, the day its fixes end, and when the table was written', () => {
   assert.equal(itemWords({ id: 'php', state: 'security', version: '8.3.36', securityUntil: '2027-12-31', asOf: '2026-12' }, now).text, 'PHP 8.3.36 です。セキュリティ更新は 2027年12月31日まで提供されます（2026年12月時点の情報）。');
   assert.match(itemWords({ id: 'php', state: 'ending', version: '8.2.30', securityUntil: '2026-12-31', asOf: '2026-12' }, now).text, /2026年12月31日で終了します。それまでに/);
@@ -145,6 +155,20 @@ test('the summary line, the mark, the browser\'s check', () => {
   assert.equal(markWords({ alerts: 0, notices: 1 }, false), null);
   assert.match(browserWords({ probes: 3, open: [] }).text, /（3 件）が、ブラウザから読み取れない/);
   assert.match(browserWords({ probes: 3, open: ['/wge-x/settings.php'] }).text, /読み取れる状態です（\/wge-x\/settings\.php）/);
+});
+
+test('the files\' checks not completed (§13.1): when they last were, a result not kept', () => {
+  const last = new Date(2026, 11, 10, 18, 5).getTime();
+  assert.equal(itemWords({ id: 'files', level: 'alert', state: 'error', lastChecked: last }, now, 2026).text,
+    '本体ファイルを確認できませんでした（確認の途中で止まりました）。最後に確認できたのは 12月10日（木）18:05 です。サーバー管理者に、サーバーのエラーログを確認してもらってください。');
+  assert.doesNotMatch(itemWords({ id: 'files', level: 'alert', state: 'error' }, now).text, /最後に確認できた/);
+  const unkept = itemWords({ id: 'files', level: 'alert', state: 'checked', total: 0, known: 120, checkedAt: last, unkept: 'write' }, now, 2026).text;
+  assert.match(unkept, /^本体ファイル 120 個に、書き換えや見覚えのないファイルはありません（12月10日（木）18:05 に確認）。/);
+  assert.match(unkept, /ただし、確認の結果を保存できませんでした。.*サーバー管理者に、データのフォルダの空き容量と書き込みの権限を確認してもらってください。$/);
+  assert.doesNotMatch(itemWords({ id: 'files', level: 'ok', state: 'checked', total: 0, known: 120, checkedAt: last }, now, 2026).text, /保存できませんでした/);
+  // Too large to be kept (findings with long paths, in their thousands): the list below is what to look at.
+  assert.equal(itemWords({ id: 'files', level: 'alert', state: 'checked', total: 1000, known: 120, checkedAt: last, unkept: 'large' }, now, 2026).text,
+    '本体ファイルに、書き換えられたファイルや見覚えのないファイルが 1000 件あります（12月10日（木）18:05 に確認）。下の一覧を確認してください。見つかったものが多すぎて、確認の結果を保存できませんでした。このままでは、定期実行（cron）での確認とメールでのお知らせが、前の結果のままになります。');
 });
 
 test('the security review of 2026-12-10: a check that stops, what is told of besides, the mark when the server cannot say', () => {

@@ -206,7 +206,20 @@ class WGE_Exporter_Site {
 			'customCss'    => strlen( $css ) > 1000000 ? '' : $css,
 			'pages'        => $chosen,
 			'postTypes'    => self::post_types(),
+			'blogPublic'   => self::blog_public(),
 		);
+	}
+
+	/**
+	 * Whether the site lets search engines in (docs/design/wp-plugin-data.md §10.1, site.json's
+	 * blogPublic): 0 when Settings > Reading discourages them (blog_public "0"; a privacy plugin's "-1"
+	 * or "-2" too), else 1. WGE then leaves out the SEO plugins' noindex written out for each post, which
+	 * may say only this (wp-import.md §12.9).
+	 *
+	 * @return int
+	 */
+	public static function blog_public() {
+		return (int) get_option( 'blog_public', '1' ) < 1 ? 0 : 1;
 	}
 
 	/**

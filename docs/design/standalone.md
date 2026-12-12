@@ -79,6 +79,8 @@
 | POST | `/api/pages/{id}/load`、`/draft` | `edit` |
 | POST | `/api/pages/{id}/meta` | `edit`。**ただし公開中のページは `publish`**（§4.7） |
 | GET | `/api/pages/{id}/versions`、`/versions/{n}` | `edit` |
+| POST | `/api/pages/{id}/presence` | `edit`（エディタの心拍。変更の記録に残さず、セッションの放置の時刻を延ばさない。editor-ux.md §6.1） |
+| GET | `/api/presence` | `edit`（一覧の「編集中」の印。セッションの放置の時刻を延ばさない） |
 | POST | `/api/pages/{id}/publish`、`/undo-publish`、`/delete`、`/restore` | `publish` |
 | GET | `/api/plugins` | `admin`（plugins.md §5） |
 | POST | `/api/plugins/{id}/enable`、`/disable` | `admin` |
@@ -377,6 +379,15 @@ style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://use.typeki
   - 運営者の `theme.json` に名前の引けないホストの `font.stylesheet` を置いたサイト：管理者・1280 でエディタ・フォント・色とスタイル・ホームの画面。6 項目すべて通った。stylesheet は止められずに要求され（名前が引けずに失敗）、違反は 0 件、方針は運営者のホストと `font-src 'self' https:`。
 - 確かめていないこと：前段の形、Google 以外の書体の配信元で実際に書体が出ること（通しでは名前の引けないホストを使った）、PHP 8.4・8.5。
 
+#### 7.1.2 http:// の公開サイトのオリジンを画像に許す（2026-12-12、夜の通し。e2e-checks.md §1.4 の 3）
+
+- 起きていたこと：セキュリティの画面の「公開サイトでの PHP の実行」の確かめは、公開サイトの `wge-check-<16 桁>.gif`・`.php` を画像として読む（`security.mjs`）。公開サイトのアドレス（`siteUrl`）が `http://` のとき、エディタの `img-src 'self' blob: https:` がそれを止め、画面は「接続できなかったため、確認できませんでした」と言っていた
+- 選択肢：(a) `img-src` に、`http://` の公開サイトのオリジンを 1 つだけ加える、(b) 確かめを画像の読み込みでない形にする（`fetch` は `connect-src 'self'` で止まるので、サーバーから読む形になり、編集画面のサーバーから公開サイトへ届くかという別のことを確かめることになる）
+- **推奨で決定（2026-12-12。主担当が挙げた 2 案から、担当が推奨を選んだ）：(a)**。理由：確かめたいのは「閲覧者のブラウザから公開フォルダの中が読めないこと」なので、ブラウザから読む今の形を保つ。広げるのは運営者が決めたアドレスのオリジン 1 つだけで、`https:` の公開サイトでは何も変わらない
+- 作り方：`Standalone::policy($themes, $siteUrl)`。`Standalone::originOf` が返すオリジン（スキーム・小文字のホスト・既定でないポート）のうち、`http://<英小文字・数字・.・->[:<数字>]` の形のものだけを `img-src` の最後に加える。パス・`;`・空白・IPv6 の書き方などは加えない（#238 と同じく、方針のほかの部分を変えられない形だけ）。入口（`standalone-entry.php`）は `siteUrl` を渡す
+- 閉じていないこと：編集画面が `https://` で公開サイトが `http://` のときは、ブラウザが混在の画像として止めうる（方針の外の理由）。前段の形は前段の方針のまま
+- 試験：`test-standalone.php`（`http://` の公開サイトのオリジンが 1 つだけ加わること、`https://` と無しでは前のまま、形の違うアドレスでは加えないか、元のオリジンだけ）。直す前は 1 件落ちた。画面の通し：`http://` の公開サイトのアドレスで、セキュリティの画面の確かめに CSP の違反が出ないこと（1280px・375px。公開サイトへの要求には Playwright の route が答えた。本物の Apache と `.htaccess` では見ていない）
+
 ## 8. レンタルサーバーに置く（2026-11-30）
 
 ### 8.1 置き方
@@ -462,6 +473,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 - 同じオリジンかどうかは、`siteUrl` のオリジンが編集画面のオリジンのどれかと同じかで決める。**`siteUrl` が無いときは、分かれていないとして扱う**
 - **http と https の違い、前の `www.` の有無、ホスト名の末尾の `.` の有無だけの違いは、同じとして扱う（2026-12-09、安全性レビューの指摘）。** 1 つのホストがどちらも同じように配ることが多く、そのときサイトのページは編集画面のオリジンでも開けるため（例：編集画面 `https://example.com/cms/` とサイト `https://www.example.com/`）。ほかのサブドメイン（`cms.example.com`）・ポート・ドメインの違いは今までどおり別のオリジン。この置き方で同梱でないプラグインのスクリプトとアクセス解析を使うには、運営者が `sameOriginScripts` で許す。すでに有効なものは上の決まりのまま止めない（アクセス解析の値は残し、書かない）
 - 判定は入口（`Standalone`）が、`POST /api/plugins/{id}/enable` の本文の `permissions` で行う。`Plugins::enable` は宣言とちょうど同じ権限を求めるので、`viewer-script` を持つプラグインを有効にする要求は、必ずそれを含む。断るときは 409 `same-origin` と理由。`Api` と `Plugins` は変えていない。無効にする道は断らない
+  - 2026-12-12：すべてのページのスクリプト（`on: "all"`）の権限 `viewer-script-all-pages` は、`viewer-script` に**加えて**求める（plugins.md §8.6）。だから `viewer-script` で見るこの判定と `tools/plugin-dev.php` の判定は、そのまま `all` のプラグインにも効く
 - **すでに有効なものが、設定の変更で同じオリジンになった場合は止めない**（有効にする瞬間だけを見る）。運営者が設定を変えるときは、管理者がプラグインの画面で無効にする。ページを書き直すときにスクリプトを外す形は、`Api`・`Plugins` に手を入れることになるので見送った（§8.7）
 - 前段の形（server.md §6）は公開サイトを別のオリジンで配る前提なので、この決まりは単独の形の入口だけにある
 - パスキーも同じ考えで、同じオリジンでは運営者が `sameOriginPasskeys` で許したときだけ使える（2026-12-10、passkey.md §2.4。判断は同じ `siteApart`）

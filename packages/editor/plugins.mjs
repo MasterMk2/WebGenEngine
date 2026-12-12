@@ -6,13 +6,13 @@
 // copy them to the site (§4.5). A plugin without scripts is added from a zip: checked first, then
 // added, off until it is turned on here.
 
-import { adoptedText, adoptLines, adoptWrites, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, partsLine, rulesLines, rulesOffNote, typesLine } from './plugins-core.mjs';
+import { adoptedText, adoptLines, adoptWrites, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, partsLine, rulesLines, rulesOffNote, stylesLine, typesLine } from './plugins-core.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
 // Which pages a script is put in (plugins.md §8).
-const SCRIPT_ON = { collection: '「データ一覧」のあるページ', nav: '開閉するメニューのあるページ' };
+const SCRIPT_ON = { collection: '「データ一覧」のあるページ', nav: '開閉するメニューのあるページ。ヘッダー・フッターにあれば、ほぼすべてのページ', all: 'サイトのすべてのページ' };
 
 // The API's answer, or a refusal in the same form (network, or a page that is not the API's).
 async function call(path, body) {
@@ -99,6 +99,7 @@ function render(plugins) {
     if (p.description) li.append(text('p', 'plugin-description', p.description));
     if (typesLine(p).length > 0) li.append(segmented('p', 'plugin-adds', typesLine(p)));
     if (partsLine(p).length > 0) li.append(segmented('p', 'plugin-adds', partsLine(p)));
+    if (stylesLine(p).length > 0) li.append(segmented('p', 'plugin-adds', stylesLine(p)));
     // Its rules (nocode-plugins.md §5.9), each as declared, above the rights they need.
     const rules = rulesLines(p, { listed: true });
     if (rules.length > 0) {
@@ -167,7 +168,7 @@ async function change(p, kind, undo = false) {
     status(`「${p.name}」が必要とする権限が変わりました。一覧を再読み込みしたので、権限を確認してからもう一度押してください。`, 'error');
     return;
   }
-  if (res.reason === 'clash' || res.reason === 'invalid') {
+  if (res.reason === 'clash' || res.reason === 'invalid' || res.reason === 'scripts-many') {
     await load();
     status(`「${p.name}」は有効にできません。${res.problem?.message ?? ''}`, 'error');
     return;

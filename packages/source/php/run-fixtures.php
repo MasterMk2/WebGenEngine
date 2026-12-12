@@ -236,13 +236,24 @@ function runRenderCase(SourceFormat $fmt, array $schema, array $defaultTheme, st
     };
     try {
         $theme = isset($c['themePatch']) ? patch($defaultTheme, $c['themePatch']) : $defaultTheme;
+        // "themeRead" is a theme as a file gives it (a later version's, updates.md §11): read as the
+        // entries read one (knownTheme), the keys left out said in "unknown".
+        if (isset($c['themeRead'])) {
+            [$theme, $unknown] = Renderer::knownTheme($schema, patch($defaultTheme, $c['themeRead']));
+            $check($unknown === $c['unknown'], 'unknown', $unknown, $c['unknown']);
+        }
         $renderer = new Renderer($schema, $theme, $baseCss);
         // "forms" asks for the stylesheet of a site with a form (rendering.md §7.15), "layout" for that
         // of a site with layouts (§7.21).
         $forms = ($c['forms'] ?? false) === true;
         $layout = ($c['layout'] ?? false) === true;
+        // "pluginStyles" are the plugins' styles at the stylesheet's end (plugins.md §12).
+        if (array_key_exists('pluginStyles', $c)) {
+            $renderer = $renderer->withPluginStyles(static fn (): mixed => $c['pluginStyles']);
+        }
         if (isset($c['stylesheet'])) {
-            $expected = (string) file_get_contents($root . '/fixtures/render/' . $c['stylesheet']);
+            // "stylesheetEnd" is what follows the named stylesheet (the plugins' styles), not kept in a file of its own.
+            $expected = (string) file_get_contents($root . '/fixtures/render/' . $c['stylesheet']) . ($c['stylesheetEnd'] ?? '');
             $check($renderer->stylesheet($forms, $layout) === $expected, 'stylesheet', $renderer->stylesheet($forms, $layout), $c['stylesheet']);
         }
         if (isset($c['classCoverage'])) {

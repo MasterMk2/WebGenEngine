@@ -3,7 +3,7 @@
 // and restore it. Needs the save API (packages/server); the editor opens a page with
 // index.html#p=<id>.
 
-import { addressShown, cleanTitle, dateLabel, foldersOf, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, mayBeAdmin, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, pageIdFor, pairPages, partLang, postsInLayout, postTemplate, readAddress, shownLater, today, translationPath } from './posts-core.mjs';
+import { addressShown, cleanTitle, dateLabel, foldersOf, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, mayBeAdmin, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, pageIdFor, pairPages, partLang, postsInLayout, postTemplate, readAddress, shownLater, siteZone, today, translationPath } from './posts-core.mjs';
 import { createEntries } from './entries.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { markScheduled, scheduleInEntries, showOperations } from './operations-ui.mjs';
@@ -24,6 +24,8 @@ const WORDS = {
 let sitePagesNow = [];
 // Where the site (or the edition opened) is seen, from ping; null when the server does not say.
 let siteUrl = null;
+// The site's time zone, from ping (site-settings.md §12): "today", a new post's date, is its.
+let zone = 'Asia/Tokyo';
 let words = WORDS.blog;
 let siteMode = false;
 // A site with a blog (site.md §9): the blog's posts and the site's pages, each in a list of its own.
@@ -34,6 +36,8 @@ let taken = new Set([HEADER, FOOTER]);
 let entries = null;
 // Requests to publish (review.md §5): what waits for an editor, and a mark on each page's row.
 let reviews = null;
+// Who has a page open (editor-ux.md §6.1): a mark on its row, read again every minute.
+let presence = null;
 // 「ひな形からサイトを作る」 (patterns.md §3), in a site of pages.
 let starter = null;
 // The site's languages, the main one first (i18n.md §8); empty for a site in one language.
@@ -498,7 +502,7 @@ function renderDeleted(pages) {
     side.className = 'post-side';
     const meta = document.createElement('span');
     meta.className = 'post-meta';
-    meta.textContent = `${dateLabel(today(new Date(page.deletedAt)))}に削除`;
+    meta.textContent = `${dateLabel(today(new Date(page.deletedAt), zone))}に削除`;
     side.append(meta, rowButton('復元', `「${page.title || '（タイトルなし）'}」を復元`, 'needs-publish', () => restore(page)));
     li.append(title, side);
     list.append(li);
@@ -607,6 +611,7 @@ async function refresh() {
   // Pages waiting for their time: a mark with it (operations.md §2), where the server has schedules.
   if (listed.ok) await markScheduled(refresh);
   if (listed.ok) await reviews?.show(listed);
+  if (listed.ok) await presence?.();
   if (listed.ok) starter?.update(listed);
   return listed.ok;
 }
@@ -784,6 +789,7 @@ if (ping.ok === false) {
   showAccount(ping.account);
   // Where a new page will be seen is said under its address as it is typed.
   if (typeof ping.siteUrl === 'string' && /^https?:\/\//.test(ping.siteUrl)) siteUrl = ping.siteUrl;
+  zone = siteZone(ping);
   // A site's languages (i18n.md §8): nothing of them shows without.
   if (ping.site === true && Array.isArray(ping.langs) && ping.langs.length > 1 && ping.langs.every((l) => typeof l === 'string')) siteLangs = ping.langs;
   if (ping.site === true && ping.blog === true && typeof ping.siteName === 'string') {
@@ -818,7 +824,7 @@ if (ping.ok === false) {
     $('view-site').href = ping.siteUrl;
     $('view-site').hidden = false;
   }
-  $('new-date').value = today();
+  $('new-date').value = today(new Date(), zone);
   // The uploaded files (media.md §4): the window to choose one in the things' forms (the way in is the
   // navigation's). A module of its own, loaded so that a front which does not pass its files leaves this list as it was.
   const mediaUi = await import('./media-library.mjs').catch(() => null);
@@ -832,6 +838,8 @@ if (ping.ok === false) {
   // Requests to publish (review.md §5): a module of its own, loaded so that a front which does not
   // pass its files leaves this list as it was.
   reviews = await import('./review.mjs').then((m) => m.reviewList({ call, refresh, status })).catch(() => null);
+  // Who has a page open (editor-ux.md §6.1): a module of its own, loaded as the requests' are.
+  presence = await import('./presence.mjs').then((m) => m.listPresence()).catch(() => null);
   // A site made from a starting set (patterns.md §3): a module of its own, loaded as the requests' are.
   if (siteMode) starter = await import('./starter.mjs').then((m) => m.starterPanel({ call, refresh, ping, taken: () => taken })).catch(() => null);
   // A blog's categories (taxonomy.md §6.2): a module of its own, loaded as the requests' are.

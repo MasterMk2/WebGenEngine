@@ -32,7 +32,7 @@ const agoWords = (at, now) => {
 const TITLES = {
   cron: '定期実行（cron）', backups: 'バックアップ', 'second-factor': '2 段階認証', php: 'PHP のバージョン', https: 'HTTPS',
   'site-scripts': '公開サイトのフォルダ', 'same-origin': '編集画面と公開サイトのアドレス', passphrase: 'セットアップ用パスフレーズ', files: '本体ファイル',
-  updates: 'WebGenEngine の更新', database: '保存先のサーバー',
+  updates: 'WebGenEngine の更新', database: '保存先のサーバー', 'unused-settings': '使われていない設定',
 };
 
 /** What to do about lines outside WebGenEngine's block that changed (§4.8). */
@@ -48,8 +48,10 @@ export const detailWords = (detail) => (detail ?? []).map((d) => `${d.what}（${
 export function itemWords(item, now, thisYear = null) {
   // An item the server could not make (the check stopped): an alert that says so, whatever it is.
   if (item.state === 'error') {
+    // The files: when they were last checked (§13.1), if ever.
+    const last = item.id === 'files' && item.lastChecked ? `最後に確認できたのは ${when(item.lastChecked, thisYear)} です。` : '';
     return { title: TITLES[item.id] ?? item.id, text: item.id === 'files'
-      ? '本体ファイルを確認できませんでした（確認の途中で止まりました）。サーバー管理者に、サーバーのエラーログを確認してもらってください。'
+      ? `本体ファイルを確認できませんでした（確認の途中で止まりました）。${last}サーバー管理者に、サーバーのエラーログを確認してもらってください。`
       : 'この項目を確認できませんでした。サーバー管理者に、サーバーのエラーログを確認してもらってください。' };
   }
   switch (item.id) {
@@ -129,8 +131,12 @@ export function itemWords(item, now, thisYear = null) {
       // The kit's time is UTC ("2026-12-09T15:00:00Z"): its day as here.
       const madeAt = item.made ? new Date(item.made) : null;
       const made = madeAt && !Number.isNaN(madeAt.getTime()) ? `この WebGenEngine の一式は ${madeAt.getFullYear()}年${madeAt.getMonth() + 1}月${madeAt.getDate()}日に作成されたものです。` : '';
-      if (item.total === 0) return { title, text: `本体ファイル ${item.known} 個に、書き換えや見覚えのないファイルはありません${checked}。${made}` };
-      return { title, text: `本体ファイルに、書き換えられたファイルや見覚えのないファイルが ${item.total} 件あります${checked}。下の一覧を確認してください。` };
+      // A result that could not be written, or was too large to be (§13.1): cron and the e-mail go on with the last one kept.
+      const after = 'このままでは、定期実行（cron）での確認とメールでのお知らせが、前の結果のままになります。';
+      const unkept = item.unkept === 'large' ? `見つかったものが多すぎて、確認の結果を保存できませんでした。${after}`
+        : item.unkept ? `ただし、確認の結果を保存できませんでした。${after}サーバー管理者に、データのフォルダの空き容量と書き込みの権限を確認してもらってください。` : '';
+      if (item.total === 0) return { title, text: `本体ファイル ${item.known} 個に、書き換えや見覚えのないファイルはありません${checked}。${made}${unkept}` };
+      return { title, text: `本体ファイルに、書き換えられたファイルや見覚えのないファイルが ${item.total} 件あります${checked}。下の一覧を確認してください。${unkept}` };
     }
     case 'site-php':
       return siteScriptWords(item);
@@ -140,6 +146,16 @@ export function itemWords(item, now, thisYear = null) {
       // The published pages not all written again yet by the version running (site.md §3.3), after.
       const words = updatesWords(item, now);
       return { ...words, text: words.text + rewriteWords(item.rewrite) };
+    }
+    case 'unused-settings': {
+      // The keys this version does not use, by file (updates.md §11): names from the files, cut by the server.
+      const FILE_WORDS = { 'theme.json': '色・スタイル（theme.json）', 'site.json': 'サイト設定（site.json）' };
+      const files = (Array.isArray(item.files) ? item.files : []).filter((f) => Object.hasOwn(FILE_WORDS, f?.file) && Array.isArray(f.names));
+      const listed = files.map((f) => {
+        const more = Number.isInteger(f.count) && f.count > f.names.length ? ` ほか ${f.count - f.names.length} 件` : '';
+        return `${FILE_WORDS[f.file]}の設定名: ${f.names.map(String).join('、')}${more}`;
+      }).join('。');
+      return { title: '使われていない設定', text: `このバージョンの WebGenEngine では使わない設定があります（${listed}）。新しいバージョンで保存された設定なら、そのバージョンに更新すると使われます。それまでは、これらの設定が無いものとして、既定値で表示しています。ファイルからは消していません。` };
     }
     default:
       return { title: item.id, text: '' };

@@ -157,7 +157,12 @@ return true;
 function devTheme(string $data): ?array
 {
     $file = $data . '/theme.json';
-    return is_file($file) ? json_decode((string) file_get_contents($file), true, 512, JSON_THROW_ON_ERROR) : null;
+    if (!is_file($file)) {
+        return null;
+    }
+    // As the entries read it: what this version does not know left out (updates.md §11).
+    $schema = json_decode((string) file_get_contents(dirname(__DIR__) . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR);
+    return Renderer::knownTheme($schema, json_decode((string) file_get_contents($file), true, 512, JSON_THROW_ON_ERROR))[0];
 }
 
 // The site's design over its theme (design.md).

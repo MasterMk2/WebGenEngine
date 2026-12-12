@@ -32,7 +32,11 @@ final class Plugins
     private const MAX_NAME = 60;
     private const MAX_DESCRIPTION = 300;
     private const VERSION = '/^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/D';
-    private const KEYS = ['$schema', 'version', 'id', 'name', 'description', 'pluginVersion', 'permissions', 'types', 'scripts', 'parts', 'rules', 'displays'];
+    private const KEYS = ['$schema', 'version', 'id', 'name', 'description', 'pluginVersion', 'permissions', 'types', 'scripts', 'parts', 'rules', 'styles', 'displays'];
+    /** Why a plugin with styles does not read where they are not written (behind a front, router.php; plugins.md §12.1). */
+    private const NO_STYLES_HERE = 'この置き方では、スタイル（CSS）を持つプラグインは使えません';
+    /** The styles of all the plugins read, at most (plugins.md §12.3): checking them takes a request's time. */
+    private const MAX_STYLES_ALL = 262_144;
     /** A plugin's rules for the site's forms (nocode-plugins.md §5.9): as rules.json's, this many at most. */
     public const MAX_RULES = 10;
     /** The right each action of a rule needs (nocode-plugins.md §4.2). */
@@ -54,10 +58,58 @@ final class Plugins
     private const HIDDEN = '/[\p{Cf}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}\x{180B}-\x{180D}\x{180F}\x{034F}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{17B4}\x{17B5}]/u';
     /** A script is a file in the plugin's own folder (no folders below it), run on the pages it is for. */
     private const SCRIPT_FILE = '/^[a-z0-9][a-z0-9_-]{0,63}\.js$/D';
-    /** Which pages a script goes in: those with a list of data, those with a menu that folds (plugins.md §8). */
-    private const SCRIPT_ON = ['collection', 'nav'];
+    /**
+     * Which pages a script goes in: those with a list of data, those with a menu that folds (plugins.md §8),
+     * all the site's pages (§8.6; asking viewer-script-all-pages besides).
+     */
+    private const SCRIPT_ON = ['collection', 'nav', 'all'];
     private const MAX_SCRIPTS = 5;
+    /** The scripts a page may load at most (Renderer's MAX_SCRIPTS): the plugins on together, never more (§8.6). */
+    public const MAX_PAGE_SCRIPTS = 10;
     private const MAX_SCRIPT_BYTES = 262_144;
+    /** A stylesheet is a .css file in the plugin's own folder (plugins.md §12): this many, this large, this many rules. */
+    private const STYLE_FILE = '/^[a-z0-9][a-z0-9_-]{0,63}\.css$/D';
+    private const MAX_STYLES = 3;
+    public const MAX_STYLE_BYTES = 65_536;
+    private const MAX_STYLE_RULES = 500;
+    /**
+     * The checker's version, part of the key what it said is kept by (checkedStyles): a checker changed
+     * (what it takes or how it writes it) changes this, so that nothing it said before is used.
+     * 2: the selectors' brackets nested (the review of #263, low 1).
+     */
+    private const STYLE_CHECKER = 2;
+    /**
+     * The functions a plugin's styles may call (plugins.md §12.2), by their names in small letters: colours,
+     * sums, gradients, grids, transforms, timing, filters, counters. Any other name( is refused: url,
+     * image-set, image, cross-fade, element, src, attr, env, paint, expression and those yet to come.
+     */
+    private const STYLE_FUNCTIONS = [
+        'rgb', 'rgba', 'hsl', 'hsla', 'hwb', 'lab', 'lch', 'oklab', 'oklch', 'color-mix',
+        'calc', 'min', 'max', 'clamp', 'var',
+        'linear-gradient', 'radial-gradient', 'conic-gradient', 'repeating-linear-gradient', 'repeating-radial-gradient', 'repeating-conic-gradient',
+        'repeat', 'minmax', 'fit-content',
+        'translate', 'translatex', 'translatey', 'rotate', 'scale', 'scalex', 'scaley', 'skew', 'skewx', 'skewy', 'matrix',
+        'cubic-bezier', 'steps',
+        'blur', 'brightness', 'contrast', 'drop-shadow', 'grayscale', 'hue-rotate', 'invert', 'opacity', 'saturate', 'sepia',
+        'counter', 'counters',
+    ];
+    /** The pseudo-classes with a list a selector may use (after ":"). */
+    private const STYLE_PSEUDO = ['not', 'is', 'where', 'has', 'nth-child', 'nth-last-child', 'nth-of-type', 'nth-last-of-type', 'lang', 'dir'];
+    /** Why a stylesheet is refused, by the code checkStyles gives (fixtures/plugin-styles.json). */
+    private const STYLE_WORDS = [
+        'escape' => 'バックスラッシュ（\\）は使えません',
+        'character' => '使えない文字があります（<、制御文字、文字列の外の英数字と記号以外の文字など）',
+        'comment' => '注釈（/* … */）が閉じていません',
+        'string' => '文字列は閉じてください。中には改行と、記号の { } ; ( ) * < > @ \\ と引用符は書けません',
+        'at-rule' => '@ で始まる規則は @media だけです（@import・@font-face などは使えません。@media の中に @media は書けません）',
+        'function' => '使えない関数があります。使えるのは色・計算・グラデーション・グリッド・変形・フィルターなどの関数だけです（url など、ほかの場所から読み込むものは使えません）',
+        'parenthesis' => 'かっこは関数の中だけに書き、閉じてください',
+        'selector' => 'セレクタに使えないものがあります（入れ子の &、;、関数でないかっこ、閉じていない [ ] など）',
+        'declaration' => '「名前: 値;」の形にしてください（名前は英小文字とハイフン、値に { } : [ ] > は書けません。!important は最後に 1 つだけ）',
+        'block' => '{ } の数が合いません',
+        'rules' => '規則は 1 つのファイルに 500 個までにしてください',
+        'size' => '64 KB までにしてください',
+    ];
 
     /** A part's definition: a .wge file in the plugin's own folder (nocode-plugins.md §4.2). */
     public const PART_FILE = '/^[a-z0-9][a-z0-9_-]{0,63}\.wge$/D';
@@ -89,11 +141,16 @@ final class Plugins
     public const RIGHTS = [
         'data-types' => '独自のデータの種類を追加し、画面でデータを 1 件ずつ入力して公開できるようにします。データの種類を追加するだけで、ほかのデータは読みません',
         'viewer-script' => 'サイトを見る人のブラウザで、このプラグインのスクリプトを動かします。スクリプトはそのページの内容を読み書きでき、ログインしている人が公開ページを開いたときにも動きます。読み込めるのは、このプラグインのファイルだけです',
+        // A script on every page (plugins.md §8.6): asked besides viewer-script, so that a version going
+        // from some pages to all of them is approved again (changed).
+        'viewer-script-all-pages' => 'このプラグインのスクリプトを、サイトのすべてのページ（ブログの記事・一覧を含みます。フォームを送信したあとのページは除きます）で動かします。お問い合わせフォームのあるページでは、入力中の内容も読めます。すべてのページにスクリプトの読み込み元の決まりが入るため、Google タグ マネージャーのカスタム HTML タグなど、ほかの場所から読み込むスクリプトはサイト全体で動かなくなります',
         'parts' => 'ページに置ける共通パーツを追加します。共通パーツはこのサイトの部品（見出し・文章・ボタン・画像など）を組み合わせたもので、スクリプトは含みません。共通パーツが使う画像は、サイトの画像に追加されます。ほかのサイトの画像や埋め込みを表示したり、ほかのサイトへリンクしたりすることがあります',
         // The rules (nocode-plugins.md §5.9): they attach to the site's forms by their names, as a site's own rule does.
         'rule-mail' => 'このサイトのフォームが送信されたとき、ルールの条件に合えば、管理者が決めた宛先（お問い合わせの通知の設定の宛先）にメールで知らせます。宛先はプラグインでは決められません。件名と、含める欄はプラグインが決め、その送信では組み込みの通知の代わりになります（1 回の送信でメールは 1 通まで。サイトのルールが先です）。お問い合わせのメール通知がオフでも送信します。内容を含めるかは通知の設定に従います',
         // As the rules screen says it (rules-core.mjs's PRIVACY_NOTE; the review of ⑤b, 低-4), and the limits shared (低-3).
-        'rule-entries' => 'このサイトのフォームが送信されたとき、ルールの条件に合えば、送信内容からデータの下書きを作成します。公開はしません。メールアドレスと電話番号の入力形式の欄はコピーしませんが、ほかの欄（1 行の文字・複数行の文字など）に書かれたメールアドレスや電話番号、氏名はそのままコピーされます。コピーした内容は、データを編集できるすべての人（書き手を含む）に表示され、変更履歴・バックアップ・サイトのエクスポートにも残ります。下書きの数の上限（1 時間・1 日・未確認の全体）はサイトのルールと共有し、プラグインのルールが使えるのはそれぞれの半分までです',
+        'rule-entries' =>'このサイトのフォームが送信されたとき、ルールの条件に合えば、送信内容からデータの下書きを作成します。公開はしません。メールアドレスと電話番号の入力形式の欄はコピーしませんが、ほかの欄（1 行の文字・複数行の文字など）に書かれたメールアドレスや電話番号、氏名はそのままコピーされます。コピーした内容は、データを編集できるすべての人（書き手を含む）に表示され、変更履歴・バックアップ・サイトのエクスポートにも残ります。下書きの数の上限（1 時間・1 日・未確認の全体）はサイトのルールと共有し、プラグインのルールが使えるのはそれぞれの半分までです',
+        // The styles (plugins.md §12.1): every page's, not scoped; nothing loaded from elsewhere (the checker).
+        'styles' => '公開サイトのすべてのページに、このプラグインのスタイルシート（CSS）を追加します。サイト全体の色・大きさ・配置などの見た目を変えるほか、ページの内容を隠したり、文字を追加したり、ページ全体を覆ったりすることもできます。ほかのサイトからは何も読み込みません（画像・フォントの読み込みと @import は、WebGenEngine が使えないようにしています）',
         // The displays (display-templates.md §4): no script, no picture nor embed of another site (§6), but
         // links may lead out, as a part's (the review of #272, I-3).
         'displays' => 'データ一覧の表示の形を追加します。表示の形はこのサイトの部品（見出し・文章・ボタン・画像など）を組み合わせたもので、スクリプトを含まず、ほかのサイトの画像や埋め込みも表示しません。表示の形が使う画像は、サイトの画像に追加されます。ほかのサイトへリンクすることがあります。ページのデータ一覧で選んだときだけ使われます',
@@ -113,13 +170,17 @@ final class Plugins
             'filter.js' => '63ec477cbc0a9874cf24d5c5840521044d49fbf693509f5448347bc662f3cee2',
         ],
         'nav-menu' => [
-            'plugin.json' => 'ffb5af416fcc3df08942e8bc961e837abd104c9e7e3299eff87e12d078e0810f',
-            'menu.js' => 'c29958552e1c0d6df824cb0f5c7aa22104ed64836d59ab5489a676b78c1982d7',
+            'plugin.json' => '7cdd715b074cfdbdfd149f14c101bb3043c276d9cfbbd5d8ff89ed0d80cddadf',
+            'menu.js' => 'c35a0ea1080852a062f6674ad8b8ed9e6a73a0f177f31f64dd2ac1c7d7e2508c',
         ],
     ];
 
     /** @var list<array<string, mixed>> the plugins as read, by id (read()) */
     private array $found;
+    /** The styles' bytes read so far in this reading of the folders (MAX_STYLES_ALL). */
+    private int $styleBytes = 0;
+    /** @var array{0: string, 1: list<array{id: string, css: string}>}|null styles() kept, by what it was of */
+    private ?array $stylesNow = null;
 
     /**
      * @param list<array<string, mixed>> $base the types of types.json, which come first and always win
@@ -133,6 +194,7 @@ final class Plugins
         private readonly ?string $added,
         private readonly ?SourceFormat $format,
         private readonly bool $rules,
+        private readonly bool $styles = false,
     ) {
         $this->found = $this->readAll();
     }
@@ -160,14 +222,83 @@ final class Plugins
      * forms, FormRules.php loaded; nocode-plugins.md §5.9). Without (behind a front, router.php: no
      * forms there), a plugin with rules cannot be read, as one with parts.
      */
-    public static function open(PDO $db, string $dir, ?array $base, ?string $bundled = null, bool $onlyBundled = false, ?string $added = null, ?SourceFormat $format = null, bool $rules = false): self
+    public static function open(PDO $db, string $dir, ?array $base, ?string $bundled = null, bool $onlyBundled = false, ?string $added = null, ?SourceFormat $format = null, bool $rules = false, bool $styles = false): self
     {
         $db->exec('CREATE TABLE IF NOT EXISTS plugin_state (
             id TEXT PRIMARY KEY,
             permissions TEXT NOT NULL,
-            approved_at INTEGER NOT NULL
+            approved_at INTEGER NOT NULL,
+            scripts INTEGER
         )');
-        return new self($db, $dir, $base['types'] ?? [], $bundled, $onlyBundled, $added, $format, $rules);
+        // How many scripts it had when last counted (enable(); plugins.md §8.6.1 の 5, 2026-12-12). A table
+        // made before gets the column, NULL in its rows: not counted yet.
+        if (!in_array('scripts', array_column($db->query('PRAGMA table_info(plugin_state)')->fetchAll(PDO::FETCH_ASSOC), 'name'), true)) {
+            $db->exec('ALTER TABLE plugin_state ADD COLUMN scripts INTEGER');
+        }
+        if ($styles) {
+            // What the checker said of each stylesheet's bytes (checkedStyles), kept to be read at each request.
+            $db->exec('CREATE TABLE IF NOT EXISTS plugin_styles (
+                hash TEXT PRIMARY KEY,
+                result TEXT NOT NULL,
+                at INTEGER NOT NULL
+            )');
+        }
+        return new self($db, $dir, $base['types'] ?? [], $bundled, $onlyBundled, $added, $format, $rules, $styles);
+    }
+
+    /** How long what the checker said is used (checkedStyles): then the file is checked again. */
+    private const STYLES_KEPT = 30 * 86400;
+
+    /**
+     * checkStyles() of $bytes, kept in the database (plugin_styles) by styleKey(), worked out again at each
+     * reading (the review of #263, low 2: each request opens the plugins, and checking 256 KB took up to
+     * 280 ms). Never beside the plugin's files: what a plugin's folder holds is never taken as checked. A
+     * bytes' change, or a checker changed, is a new key, so checked again. An answer is used for 30 days
+     * from when it was worked out, read or not (the second review of #263, low 1), then worked out again.
+     * A row that does not read as one checkStyles() gives is checked again too.
+     *
+     * @return array{0: ?string, 1: ?array{0: string, 1: string, 2: int}}
+     */
+    private function checkedStyles(string $bytes): array
+    {
+        $key = self::styleKey($bytes);
+        $now = time();
+        try {
+            $q = $this->db->prepare('SELECT result FROM plugin_styles WHERE hash = ? AND at >= ?');
+            $q->execute([$key, $now - self::STYLES_KEPT]);
+            $kept = json_decode((string) $q->fetchColumn(), true);
+        } catch (\PDOException) {
+            $kept = null;
+        }
+        if (is_array($kept) && array_keys($kept) === ['css'] && is_string($kept['css'])) {
+            return [$kept['css'], null];
+        }
+        if (is_array($kept) && array_keys($kept) === ['problem'] && is_array($kept['problem']) && count($kept['problem']) === 3
+            && is_string($kept['problem'][0]) && is_string($kept['problem'][1]) && is_int($kept['problem'][2])) {
+            return [null, $kept['problem']];
+        }
+        $result = self::checkStyles($bytes);
+        try {
+            $this->db->prepare('INSERT OR REPLACE INTO plugin_styles (hash, result, at) VALUES (?, ?, ?)')
+                ->execute([$key, json_encode($result[0] !== null ? ['css' => $result[0]] : ['problem' => $result[1]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $now]);
+            // Those past their time go (never used, above; one in use was just worked out again).
+            $this->db->prepare('DELETE FROM plugin_styles WHERE at < ?')->execute([$now - self::STYLES_KEPT]);
+        } catch (\PDOException) {
+            // Not kept (a database read only): checked again next time, as before.
+        }
+        return $result;
+    }
+
+    /**
+     * What checkStyles() said of $bytes is kept by (checkedStyles): the SHA-256 of the checker's version,
+     * the checker's own source (this file's bytes: whatever of it changes, nothing said before is used,
+     * the version raised or not; the second review of #263, low 1) and the very bytes read.
+     */
+    public static function styleKey(string $bytes): string
+    {
+        static $source = null;
+        $source ??= hash_file('sha256', __FILE__) ?: '';
+        return hash('sha256', self::STYLE_CHECKER . "\n" . $source . "\n" . $bytes);
     }
 
     /**
@@ -179,9 +310,31 @@ final class Plugins
         $this->found = $this->readAll();
     }
 
+    /**
+     * The styles of the plugins that are on, as resolve() gives them (plugins.md §12): what style.css
+     * ends with. Asked each time a style.css is written (once a page as the site is written again), so
+     * kept while the plugins read and those approved are the same; none at once where no plugin read has
+     * styles (the stylesheet as before, no question of the database).
+     *
+     * @return list<array{id: string, css: string}>
+     */
+    public function styles(): array
+    {
+        if (array_filter($this->found, static fn (array $p): bool => isset($p['css'])) === []) {
+            return [];
+        }
+        $approved = $this->approved();
+        $key = json_encode([array_map(static fn (array $p): string => $p['id'] . ':' . md5($p['css'] ?? ''), $this->found), $approved], JSON_THROW_ON_ERROR);
+        if ($this->stylesNow === null || $this->stylesNow[0] !== $key) {
+            $this->stylesNow = [$key, $this->resolve($approved)['styles']];
+        }
+        return $this->stylesNow[1];
+    }
+
     /** @return list<array<string, mixed>> */
     private function readAll(): array
     {
+        $this->styleBytes = 0;
         $found = [];
         foreach (self::folders($this->dir) as $name) {
             if (count($found) === self::MAX_PLUGINS) {
@@ -533,6 +686,37 @@ final class Plugins
                 return $broken("scripts[{$i}].file", '256 KB までにしてください');
             }
         }
+        // The styles (plugins.md §12.2): files of the folder itself, each checked and written again here;
+        // what goes on the pages is that, never the files as they are.
+        $css = null;
+        if (isset($manifest['styles'])) {
+            if (!$this->styles) {
+                return $broken('styles', self::NO_STYLES_HERE);
+            }
+            $written = [];
+            foreach ($manifest['styles'] as $i => $style) {
+                $path = $dir . '/' . $name . '/' . $style['file'];
+                if (!is_file($path) || is_link($path)) {
+                    return $broken("styles[{$i}].file", "{$style['file']} がありません");
+                }
+                $size = (int) filesize($path);
+                if ($size > self::MAX_STYLE_BYTES) {
+                    return $broken("styles[{$i}].file", "{$style['file']}：64 KB までにしてください");
+                }
+                $this->styleBytes += $size;
+                if ($this->styleBytes > self::MAX_STYLES_ALL) {
+                    return $broken('styles', 'プラグインの CSS の合計が 256 KB を超えるため、使えません（ほかのプラグインの CSS を減らしてください）');
+                }
+                [$one, $why] = $this->checkedStyles((string) file_get_contents($path));
+                if ($one === null) {
+                    return $broken("styles[{$i}].file", "{$style['file']} の {$why[2]} 行目：{$why[1]}");
+                }
+                if ($one !== '') {
+                    $written[] = $one;
+                }
+            }
+            $css = implode("\n", $written);
+        }
         $parts = [];
         $displays = [];
         if (isset($manifest['parts']) || isset($manifest['displays'])) {
@@ -554,7 +738,7 @@ final class Plugins
                 [$parts, $displays] = $checked;
             }
         }
-        return ['id' => $name, 'manifest' => $manifest, 'problem' => null, 'text' => $text, 'parts' => $parts, 'displays' => $displays];
+        return ['id' => $name, 'manifest' => $manifest, 'problem' => null, 'text' => $text, 'parts' => $parts, 'displays' => $displays] + ($css === null ? [] : ['css' => $css]);
     }
 
     /**
@@ -581,6 +765,10 @@ final class Plugins
         }
         if ($added && is_array($manifest) && array_key_exists('scripts', $manifest)) {
             return [null, ['scripts', 'スクリプトを含むプラグインは、画面から追加できません。サーバー管理者がサーバーに置きます']];
+        }
+        // Nor styles (plugins.md §12.1): they change every page's look, with the checker alone to guard.
+        if ($added && is_array($manifest) && array_key_exists('styles', $manifest)) {
+            return [null, ['styles', 'スタイル（CSS）を含むプラグインは、画面から追加できません。サーバー管理者がサーバーに置きます']];
         }
         $raw = null;
         if (is_array($manifest) && array_key_exists('rules', $manifest)) {
@@ -641,8 +829,33 @@ final class Plugins
                 return ["permissions[{$i}]", implode('・', array_keys(self::RIGHTS)) . ' のどれかにしてください'];
             }
         }
-        if (!array_key_exists('types', $m) && !array_key_exists('scripts', $m) && !array_key_exists('parts', $m) && !array_key_exists('rules', $m) && !array_key_exists('displays', $m)) {
-            return ['types', '追加するもの（types・scripts・parts・rules・displays のどれか）がありません'];
+        if (!array_key_exists('types', $m) && !array_key_exists('scripts', $m) && !array_key_exists('parts', $m) && !array_key_exists('rules', $m) && !array_key_exists('styles', $m) && !array_key_exists('displays', $m)) {
+            return ['types', '追加するもの（types・scripts・parts・rules・styles・displays のどれか）がありません'];
+        }
+        if (array_key_exists('styles', $m)) {
+            $styles = $m['styles'];
+            if (!is_array($styles) || !array_is_list($styles) || $styles === [] || count($styles) > self::MAX_STYLES) {
+                return ['styles', 'スタイルシートを 1〜' . self::MAX_STYLES . ' 個、[ ] で囲んで並べてください'];
+            }
+            $files = [];
+            foreach ($styles as $i => $style) {
+                if (!is_array($style) || array_is_list($style)) {
+                    return ["styles[{$i}]", '{ } で囲んだ形にしてください'];
+                }
+                foreach (array_keys($style) as $k) {
+                    if ($k !== 'file') {
+                        return ["styles[{$i}].{$k}", '使えない項目です'];
+                    }
+                }
+                $file = $style['file'] ?? null;
+                if (!is_string($file) || preg_match(self::STYLE_FILE, $file) !== 1) {
+                    return ["styles[{$i}].file", 'プラグインのフォルダの中の .css の名前（英小文字・数字・_・- で 64 文字まで）にしてください'];
+                }
+                if (in_array($file, $files, true)) {
+                    return ["styles[{$i}].file", "{$file} が 2 つあります"];
+                }
+                $files[] = $file;
+            }
         }
         if (array_key_exists('types', $m)) {
             try {
@@ -715,8 +928,10 @@ final class Plugins
         // The rights must be exactly what the plugin uses: approving them is approving all it does. A
         // rule that tells by e-mail needs rule-mail, one that makes a draft rule-entries (§4.2).
         $actions = array_merge([], ...array_map(static fn (array $r): array => array_column($r['do'], 'action'), array_key_exists('rules', $m) ? $m['rules'] : []));
-        $needs = array_merge(array_key_exists('types', $m) ? ['data-types'] : [], array_key_exists('scripts', $m) ? ['viewer-script'] : [], array_key_exists('parts', $m) ? ['parts'] : [],
-            array_values(array_unique(array_map(static fn (string $a): string => self::RULE_RIGHTS[$a], $actions))), array_key_exists('displays', $m) ? ['displays'] : []);
+        // A script on every page asks viewer-script-all-pages besides (§8.6).
+        $everywhere = array_key_exists('scripts', $m) && in_array('all', array_column($m['scripts'], 'on'), true);
+        $needs = array_merge(array_key_exists('types', $m) ? ['data-types'] : [], array_key_exists('scripts', $m) ? ['viewer-script'] : [], $everywhere ? ['viewer-script-all-pages'] : [], array_key_exists('parts', $m) ? ['parts'] : [],
+            array_values(array_unique(array_map(static fn (string $a): string => self::RULE_RIGHTS[$a], $actions))), array_key_exists('styles', $m) ? ['styles'] : [], array_key_exists('displays', $m) ? ['displays'] : []);
         foreach ($needs as $right) {
             if (!in_array($right, $asked, true)) {
                 return ['permissions', "使う機能に必要な権限 {$right} がありません"];
@@ -1483,14 +1698,167 @@ final class Plugins
      * before it. Each as declared, its actions those its approved rights allow (they are all, as check()
      * made the rights exactly what the rules do). A row lists the rules a plugin declares, on or not.
      *
+     * The scripts of the plugins that are on always fit a page, MAX_PAGE_SCRIPTS at most, whichever pages
+     * they are for (plugins.md §8.6.1 の 5; the review of #256, 低-1): past it, some wait to be approved
+     * again, as one with new rights does ("changed", with reason "scripts-many" and why), and add nothing
+     * (pastCap() says which). Tried again without them, until it fits.
+     *
      * @param array<string, list<string>>|null $approved by id, in place of what is saved (to try a change first)
      * @param array<string, array<string, mixed>|null>|null $instead plugins as read, by id, in place of those read (null: none), to try one first (candidate())
      * @param string|null $newest the one approved now, after all the others (to try turning it on)
-     * @return array{data: ?Data, list: list<array<string, mixed>>, scripts: list<array{plugin: string, file: string, on: string, path: string, bytes?: string}>, parts: array<string, array<string, mixed>>, rules: list<array{plugin: string, pluginName: string, rule: array<string, mixed>}>}
+     * @return array{data: ?Data, list: list<array<string, mixed>>, scripts: list<array{plugin: string, file: string, on: string, path: string, bytes?: string}>, parts: array<string, array<string, mixed>>, rules: list<array{plugin: string, pluginName: string, rule: array<string, mixed>}>, styles: list<array{id: string, css: string}>}
      */
     public function resolve(?array $approved = null, ?array $instead = null, ?string $newest = null): array
     {
+        // What is saved and read, not a change tried first: its counts are kept when it fits (keepCounts()).
+        $asItIs = $approved === null && $instead === null && $newest === null;
         $approved ??= $this->approved();
+        $waiting = [];
+        while (true) {
+            $resolved = $this->resolveWith($approved, $instead, $newest, $waiting);
+            $more = $this->pastCap($resolved['scripts'], $newest);
+            if ($more === []) {
+                if ($asItIs && $waiting === []) {
+                    $this->keepCounts($resolved['list'], $approved);
+                }
+                return $resolved;
+            }
+            $waiting += $more;
+        }
+    }
+
+    /**
+     * The scripts of each approval as they fit now (plugins.md §8.6.1 の 5; the second review of #256,
+     * L1 and I1), written to plugin_state.scripts: each plugin on, its scripts; each approved and not on
+     * (new rights, held, not read, its folder away), none. Done by resolve() whenever what is saved fits,
+     * and by enable(); so "grew" is always "more than when they last fitted", and approvals from before the
+     * count (NULL) are counted at the first request that reads them. Written only where a count changed
+     * (resolve() runs for every request that reads), under the write lock, and only while the folders are
+     * as this one read them: a request that read them before a new version never writes its counts back
+     * over one that read them after. Written or not, what was resolved stands (a database that cannot be
+     * written now is counted by a later request).
+     *
+     * @param list<array<string, mixed>> $list resolve()'s list
+     * @param array<string, list<string>> $approved
+     */
+    private function keepCounts(array $list, array $approved): void
+    {
+        $rows = array_column($list, null, 'id');
+        $now = [];
+        foreach (array_keys($approved) as $id) {
+            $id = (string) $id;
+            $now[$id] = ($rows[$id]['state'] ?? null) === 'on' ? count($rows[$id]['scripts'] ?? []) : 0;
+        }
+        $counted = $this->scriptCounts();
+        $changed = array_filter($now, static fn (int $n, string $id): bool => array_key_exists($id, $counted) && $counted[$id] !== $n, ARRAY_FILTER_USE_BOTH);
+        if ($changed === []) {
+            return;
+        }
+        $own = !$this->db->inTransaction();
+        try {
+            if ($own) {
+                $this->db->exec('BEGIN IMMEDIATE');
+            }
+            // The folders as read: each approval's manifest then, and as it is on the disk now.
+            $read = [];
+            foreach ($this->found as $p) {
+                $read[$p['id']] = $p['manifest'];
+            }
+            foreach (array_keys($now) as $id) {
+                if (json_encode($read[$id] ?? null) !== json_encode($this->manifestOnDisk($id))) {
+                    if ($own) {
+                        $this->db->exec('ROLLBACK');
+                    }
+                    return;
+                }
+            }
+            $q = $this->db->prepare('UPDATE plugin_state SET scripts = ? WHERE id = ?');
+            foreach ($changed as $id => $n) {
+                $q->execute([$n, $id]);
+            }
+            if ($own) {
+                $this->db->exec('COMMIT');
+            }
+        } catch (\Throwable $e) {
+            if ($own && $this->db->inTransaction()) {
+                $this->db->exec('ROLLBACK');
+            }
+            error_log('wge: the plugins\' counts of scripts were not written: ' . $e->getMessage());
+        }
+    }
+
+    /** The manifest of the plugin $id as it would be read now (readAll()'s order), or null. @return array<string, mixed>|null */
+    private function manifestOnDisk(string $id): ?array
+    {
+        foreach ([[$this->dir, 'operator'], [$this->bundled, 'wge'], [$this->added, 'added']] as [$dir, $from]) {
+            if ($dir !== null && is_dir($dir . '/' . $id) && ($from !== 'added' || !isset(self::BUNDLED[$id]))) {
+                return $this->readManifest($dir, $id, $from)['manifest'];
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Those to wait when the scripts of the plugins on are past MAX_PAGE_SCRIPTS, by id => why, until
+     * the rest fit: first those with more scripts than when they last fitted (keepCounts(); one not on then
+     * counts as none), in the order of their ids; then the others, the one approved last first ($newest,
+     * being approved now, before all; else only approvals never counted get here: from before the count,
+     * past the cap since). A plugin without scripts never waits.
+     *
+     * @param list<array{plugin: string, file: string}> $scripts
+     * @return array<string, string>
+     */
+    private function pastCap(array $scripts, ?string $newest): array
+    {
+        $total = count($scripts);
+        if ($total <= self::MAX_PAGE_SCRIPTS) {
+            return [];
+        }
+        $of = [];
+        foreach ($scripts as $s) {
+            $of[$s['plugin']] = ($of[$s['plugin']] ?? 0) + 1;
+        }
+        $counted = $this->scriptCounts();
+        $at = $this->approvedAt();
+        $grown = [];
+        $rest = [];
+        foreach ($of as $id => $n) {
+            $id = (string) $id;
+            $was = $id === $newest ? null : ($counted[$id] ?? null);
+            if ($was !== null && $n > $was) {
+                $grown[$id] = $was;
+            } else {
+                $rest[] = $id;
+            }
+        }
+        ksort($grown, SORT_STRING);
+        usort($rest, static fn (string $a, string $b): int => [$b === $newest, $at[$b] ?? PHP_INT_MAX, $b] <=> [$a === $newest, $at[$a] ?? PHP_INT_MAX, $a]);
+        $out = [];
+        $left = $total;
+        foreach ([...array_map('strval', array_keys($grown)), ...$rest] as $id) {
+            if ($left <= self::MAX_PAGE_SCRIPTS) {
+                break;
+            }
+            // Why, as the list says it: grown by a new version; counted as none (not on when another was
+            // turned on); or by the second rule.
+            $out[$id] = (!isset($grown[$id]) ? '' : ($grown[$id] > 0 ? "新しいバージョンでスクリプトが {$grown[$id]} 個から {$of[$id]} 個に増え、" : 'このプラグインを加えると、'))
+                . "有効なプラグインのスクリプトが合わせて {$total} 個になり、1 ページに読み込める " . self::MAX_PAGE_SCRIPTS . ' 個を超えるため、'
+                . (isset($grown[$id]) ? '' : 'あとから有効にした') . 'このプラグインは動作していません';
+            $left -= $of[$id];
+        }
+        return $out;
+    }
+
+    /**
+     * resolve() with those in $waiting (pastCap(), by id => why) left waiting.
+     *
+     * @param array<string, list<string>> $approved
+     * @param array<string, array<string, mixed>|null>|null $instead
+     * @param array<string, string> $waiting
+     * @return array<string, mixed>
+     */
+    private function resolveWith(array $approved, ?array $instead, ?string $newest, array $waiting): array
+    {
         $found = [];
         foreach ($this->found as $p) {
             $found[$p['id']] = $p;
@@ -1506,6 +1874,7 @@ final class Plugins
         // What each plugin that is on brings, by id: put in the order of the ids at the end, as before.
         $scriptsOf = [];
         $partsOf = [];
+        $stylesOf = [];
         $displaysOf = [];
         $displayFrom = [];
         $from = [];
@@ -1541,6 +1910,8 @@ final class Plugins
                 'scripts' => array_map(static fn (array $s): array => ['file' => $s['file'], 'on' => $s['on']], $m['scripts'] ?? []),
             ] + (isset($m['parts']) ? ['parts' => array_map(static fn (array $q): array => ['name' => $q['name'], 'label' => $q['label']], array_values($p['parts']))] : [])
               + (isset($m['rules']) ? ['rules' => $m['rules']] : [])
+              // Its stylesheets' names (plugins.md §12.3): what the screen says it adds.
+              + (isset($m['styles']) ? ['styles' => array_column($m['styles'], 'file')] : [])
               // Its displays (display-templates.md §2.1), only on the row of one that has them.
               + (isset($m['displays']) ? ['displays' => array_map(static fn (array $q): array => ['name' => $q['name'], 'label' => $q['label'], 'type' => $q['type']], array_values($p['displays'] ?? []))] : []) + $marks;
             if (isset($m['rules'])) {
@@ -1565,6 +1936,11 @@ final class Plugins
             // Another plugin turned on before stays on, as standalone.md §8.3 decided.
             if ($sameOrigin && $p['bundled'] === false) {
                 $list[$p['id']] = $row + ['state' => 'held'];
+                continue;
+            }
+            // Its scripts would be past what a page loads (pastCap()): it waits to be approved again.
+            if (isset($waiting[$p['id']])) {
+                $list[$p['id']] = $row + ['state' => 'changed', 'approved' => $was, 'reason' => 'scripts-many', 'problem' => ['key' => 'scripts', 'message' => $waiting[$p['id']]]];
                 continue;
             }
             $clash = null;
@@ -1610,6 +1986,10 @@ final class Plugins
                 // WGE's own with the bytes checked when it was read, so those are what is written.
                 $scriptsOf[$p['id']][] = ['plugin' => $p['id'], 'file' => $s['file'], 'on' => $s['on'], 'path' => $p['dir'] . '/' . $s['file']] + (isset($p['bytes'][$s['file']]) ? ['bytes' => $p['bytes'][$s['file']]] : []);
             }
+            // Its styles as checked and written again when it was read (plugins.md §12.2).
+            if (($p['css'] ?? '') !== '') {
+                $stylesOf[$p['id']] = ['id' => $p['id'], 'css' => $p['css']];
+            }
             foreach ($p['parts'] as $name => $part) {
                 $partFrom[$name] = "プラグイン「{$m['name']}」の共通パーツ";
                 $partsOf[$p['id']][$name] = ['plugin' => $p['id'], 'pluginName' => $m['name']] + array_diff_key($part, ['file' => true, 'source' => true]) + ['dir' => $p['dir']];
@@ -1649,6 +2029,7 @@ final class Plugins
         ksort($list, SORT_STRING);
         ksort($scriptsOf, SORT_STRING);
         ksort($partsOf, SORT_STRING);
+        ksort($stylesOf, SORT_STRING);
         ksort($displaysOf, SORT_STRING);
         return [
             // With whose each plugin's type is: a ref of types.json naming a plugin points to its type only (data.md §9.15).
@@ -1657,6 +2038,8 @@ final class Plugins
             'scripts' => array_merge([], ...array_values($scriptsOf)),
             'parts' => array_merge([], ...array_values($partsOf)),
             'rules' => $rules,
+            // The styles of those on, in the order of the ids (plugins.md §12.1): the end of style.css.
+            'styles' => array_values($stylesOf),
             // The displays of the plugins that are on, by name (display-templates.md §3), as the parts.
             'displays' => array_merge([], ...array_values($displaysOf)),
         ];
@@ -1777,13 +2160,37 @@ final class Plugins
                 return [409, ['ok' => false, 'reason' => 'clash', 'problem' => $row['problem']]];
             }
         }
-        foreach (self::stopped($this->resolve(), $tried, $id) as $stop) {
+        $before = $this->resolve();
+        // A page loads MAX_PAGE_SCRIPTS at most, whichever pages they are for (plugins.md §8.6.1 の 5): one that
+        // would wait (being the newest, it is the first to, pastCap()) or leave another on now waiting is
+        // refused, saying how many there would be. One that waits already is not asked of: a plugin without
+        // scripts is turned on as before, and so is one with scripts that fit with those on.
+        $waitingBefore = array_column(array_filter($before['list'], static fn (array $r): bool => ($r['reason'] ?? null) === 'scripts-many'), 'id');
+        foreach ($tried['list'] as $row) {
+            if (($row['reason'] ?? null) === 'scripts-many' && ($row['id'] === $id || !in_array($row['id'], $waitingBefore, true))) {
+                $wanted = array_sum(array_map(static fn (array $r): int => $r['state'] === 'on' || ($r['reason'] ?? null) === 'scripts-many' ? count($r['scripts'] ?? []) : 0, $tried['list']));
+                return [409, ['ok' => false, 'reason' => 'scripts-many', 'problem' => ['key' => 'scripts', 'message' => "有効にすると、有効なプラグインのスクリプトが合わせて {$wanted} 個になり、1 ページに読み込める " . self::MAX_PAGE_SCRIPTS . ' 個を超えます。ほかのスクリプトのプラグインを無効にしてから有効にしてください']]];
+            }
+        }
+        foreach (self::stopped($before, $tried, $id) as $stop) {
             return [409, ['ok' => false, 'reason' => 'clash', 'problem' => ['key' => $stop['problem']['key'], 'message' => "有効にすると、先に有効なプラグイン「{$stop['name']}」が止まります（{$stop['problem']['message']}）"]]];
         }
         $sorted = $declared;
         sort($sorted, SORT_STRING);
-        $q = $this->db->prepare('INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at) VALUES (?, ?, ?)');
-        $q->execute([$id, json_encode($sorted, JSON_THROW_ON_ERROR), $now]);
+        $q = $this->db->prepare('INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at, scripts) VALUES (?, ?, ?, ?)');
+        $q->execute([$id, json_encode($sorted, JSON_THROW_ON_ERROR), $now, count($p['manifest']['scripts'] ?? [])]);
+        // Every approval counted with it (pastCap()): each on, its scripts; each approved and not on (waiting,
+        // new rights, held, not read, its folder away), none. From here, a version with more, or one coming
+        // back, is one that grew. So the counts add up to MAX_PAGE_SCRIPTS at most, and those that grew are
+        // always enough to wait (the second rule is for approvals never counted).
+        $rows = array_column($tried['list'], null, 'id');
+        $count = $this->db->prepare('UPDATE plugin_state SET scripts = ? WHERE id = ?');
+        foreach (array_keys($this->approved()) as $one) {
+            $one = (string) $one;
+            if ($one !== $id) {
+                $count->execute([($rows[$one]['state'] ?? null) === 'on' ? count($rows[$one]['scripts'] ?? []) : 0, $one]);
+            }
+        }
         return null;
     }
 
@@ -1824,6 +2231,16 @@ final class Plugins
         return count($this->found);
     }
 
+    /** How many scripts each approved one had when last counted (enable()), by id; null: not counted yet. @return array<string, int|null> */
+    private function scriptCounts(): array
+    {
+        $out = [];
+        foreach ($this->db->query('SELECT id, scripts FROM plugin_state')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $out[(string) $r['id']] = $r['scripts'] === null ? null : (int) $r['scripts'];
+        }
+        return $out;
+    }
+
     /** @return array<string, list<string>> the rights approved, by plugin id */
     public function approved(): array
     {
@@ -1858,5 +2275,382 @@ final class Plugins
     private static function oneLine(mixed $s, int $max): bool
     {
         return is_string($s) && trim($s) !== '' && mb_check_encoding($s, 'UTF-8') && mb_strlen($s) <= $max && preg_match('/[\x00-\x1f\x7f]/', $s) !== 1 && self::wordsProblem($s) === null;
+    }
+
+    // ------------------------------------------------------------ styles (plugins.md §12)
+
+    /**
+     * A plugin's stylesheet checked (plugins.md §12.2): the CSS as WGE writes it again, or why not. It is
+     * split into tokens once, in the browser's order (comments, strings, the rest), and only what is
+     * known passes: @media alone, the functions of STYLE_FUNCTIONS, no backslash, no "<", strings of
+     * plain characters. What goes on the pages is the tokens written again here, never the file as it
+     * was. [css, null] or [null, [code, message, line]]; the codes are fixtures/plugin-styles.json's.
+     *
+     * @return array{0: ?string, 1: ?array{0: string, 1: string, 2: int}}
+     */
+    public static function checkStyles(string $css): array
+    {
+        if (strlen($css) > self::MAX_STYLE_BYTES) {
+            return [null, ['size', '64 KB までにしてください', 1]];
+        }
+        // A byte order mark at the start (an editor of Windows' may write one) is no character of the CSS.
+        if (str_starts_with($css, "\xEF\xBB\xBF")) {
+            $css = substr($css, 3);
+        }
+        if (!mb_check_encoding($css, 'UTF-8')) {
+            return [null, ['character', 'UTF-8 で書いてください', 1]];
+        }
+        try {
+            $tokens = self::styleTokens($css);
+            $out = self::styleRules($tokens);
+        } catch (\UnexpectedValueException $e) {
+            [$code, $line] = explode(':', $e->getMessage(), 2) + [1 => '1'];
+            return [null, [$code, self::STYLE_WORDS[$code] ?? self::STYLE_WORDS['character'], (int) $line]];
+        }
+        // Written again, no comment may open or close (a "/" by a "*"): checked, never assumed.
+        if (str_contains($out, '/*') || str_contains($out, '*/')) {
+            return [null, ['comment', self::STYLE_WORDS['comment'], 1]];
+        }
+        return [$out, null];
+    }
+
+    /** @return list<array{0: string, 1: string, 2: int}> [type, text, line]: ws, string, ident, function, at, hash, number, delim */
+    private static function styleTokens(string $css): array
+    {
+        $bad = static fn (string $code, int $at): never => throw new \UnexpectedValueException($code . ':' . (substr_count($css, "\n", 0, $at) + 1));
+        $slash = strpos($css, '\\');
+        if ($slash !== false) {
+            $bad('escape', $slash);
+        }
+        if (preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $css, $m, PREG_OFFSET_CAPTURE) !== 0) {
+            $bad('character', (int) ($m[0][1] ?? 0));
+        }
+        $tokens = [];
+        $n = strlen($css);
+        $i = 0;
+        $line = 1;
+        while ($i < $n) {
+            $c = $css[$i];
+            if ($c === '/' && ($css[$i + 1] ?? '') === '*') {
+                $end = strpos($css, '*/', $i + 2);
+                if ($end === false) {
+                    $bad('comment', $i);
+                }
+                // A comment is a space: the tokens on either side are never joined.
+                $tokens[] = ['ws', ' ', $line];
+                $line += substr_count($css, "\n", $i, $end + 2 - $i);
+                $i = $end + 2;
+                continue;
+            }
+            if ($c === ' ' || $c === "\t" || $c === "\n" || $c === "\r") {
+                // A run of spaces is one token (fewer tokens to look at).
+                $run = strspn($css, " \t\n\r", $i);
+                $tokens[] = ['ws', ' ', $line];
+                $line += substr_count($css, "\n", $i, $run);
+                $i += $run;
+                continue;
+            }
+            if ($c === '"' || $c === "'") {
+                $end = strpos($css, $c, $i + 1);
+                $body = $end === false ? null : substr($css, $i + 1, $end - $i - 1);
+                // Nothing that would start a comment ("*" never: a "/" alone opens none), a block or a
+                // function once written again, nor a line break, a quote or a backslash.
+                if ($body === null || preg_match('/[\n\r"\'{};()*<>@\\\\]/', $body) !== 0) {
+                    $bad('string', $i);
+                }
+                $tokens[] = ['string', $c . $body . $c, $line];
+                $i = $end + 1;
+                continue;
+            }
+            if (ord($c) > 0x7F) {
+                $bad('character', $i);
+            }
+            if (preg_match('/\G[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:e[+-]?[0-9]+)?(?:%|[a-zA-Z]+)?/', $css, $m, 0, $i) === 1) {
+                $tokens[] = ['number', $m[0], $line];
+                $i += strlen($m[0]);
+                continue;
+            }
+            if (preg_match('/\G(?:--[a-zA-Z0-9_-]+|-?[a-zA-Z_][a-zA-Z0-9_-]*)/', $css, $m, 0, $i) === 1) {
+                $i += strlen($m[0]);
+                if (($css[$i] ?? '') === '(') {
+                    $tokens[] = ['function', $m[0], $line];
+                    $i++;
+                } else {
+                    $tokens[] = ['ident', $m[0], $line];
+                }
+                continue;
+            }
+            if ($c === '@') {
+                if (preg_match('/\G@[a-zA-Z-]+/', $css, $m, 0, $i) !== 1) {
+                    $bad('at-rule', $i);
+                }
+                $tokens[] = ['at', $m[0], $line];
+                $i += strlen($m[0]);
+                continue;
+            }
+            if ($c === '#') {
+                if (preg_match('/\G#[a-zA-Z0-9_-]+/', $css, $m, 0, $i) !== 1) {
+                    $bad('character', $i);
+                }
+                $tokens[] = ['hash', $m[0], $line];
+                $i += strlen($m[0]);
+                continue;
+            }
+            if (str_contains('{};:,.>+~*/!=[]()^$|&-', $c)) {
+                $tokens[] = ['delim', $c, $line];
+                $i++;
+                continue;
+            }
+            $bad('character', $i);
+        }
+        return $tokens;
+    }
+
+    /** The rules of $tokens written again: one a line, @media's within its own. */
+    private static function styleRules(array $tokens): string
+    {
+        $bad = static fn (string $code, array $t): never => throw new \UnexpectedValueException($code . ':' . $t[2]);
+        $end = ['end', '', $tokens === [] ? 1 : $tokens[count($tokens) - 1][2]];
+        $at = 0;
+        $peek = static function () use (&$at, $tokens, $end): array {
+            while (($tokens[$at][0] ?? null) === 'ws') {
+                $at++;
+            }
+            return $tokens[$at] ?? $end;
+        };
+        $rules = [];
+        $count = 0;
+        // One rule: its selectors, then its declarations up to the "}" that closes it.
+        $rule = static function () use (&$at, $tokens, $end, $bad, $peek, &$count): string {
+            $selector = [];
+            // The brackets open, innermost last: each closed by its own kind, as the browser nests them (the
+            // review of #263, low 1: counted apart, ":not([)]" passed, and its "(" took all after it).
+            $open = [];
+            // What each item of the list has (none: an empty item, "a,,b" or a comma at either end).
+            $item = 0;
+            while (true) {
+                $t = $tokens[$at] ?? $end;
+                if ($t[0] === 'end') {
+                    $bad('block', $t);
+                }
+                if ($t[0] === 'delim' && $t[1] === '{' && $open === []) {
+                    if ($item === 0) {
+                        $bad('selector', $t);
+                    }
+                    break;
+                }
+                if ($t[0] === 'delim' && $t[1] === ',' && $open === []) {
+                    if ($item === 0) {
+                        $bad('selector', $t);
+                    }
+                    $item = -1;
+                }
+                $item += $t[0] === 'ws' ? 0 : 1;
+                $prev = $selector === [] ? null : $selector[count($selector) - 1];
+                $ok = match ($t[0]) {
+                    'ws', 'ident', 'hash', 'string', 'number' => true,
+                    'function' => $prev !== null && $prev[0] === 'delim' && $prev[1] === ':' && in_array(strtolower($t[1]), self::STYLE_PSEUDO, true),
+                    'delim' => str_contains('.:*>+~,[]=^$|()', $t[1]),
+                    default => false,
+                };
+                if (!$ok) {
+                    $bad('selector', $t);
+                }
+                if ($t[0] === 'function') {
+                    $open[] = '(';
+                } elseif ($t[0] === 'delim' && ($t[1] === '[' || $t[1] === '(')) {
+                    // A bracket alone is no function's: only "[" for an attribute.
+                    if ($t[1] === '(') {
+                        $bad('selector', $t);
+                    }
+                    $open[] = '[';
+                } elseif ($t[0] === 'delim' && ($t[1] === ']' || $t[1] === ')')) {
+                    if (array_pop($open) !== ($t[1] === ']' ? '[' : '(')) {
+                        $bad('selector', $t);
+                    }
+                }
+                $selector[] = $t;
+                $at++;
+            }
+            $at++;
+            $declarations = [];
+            while (true) {
+                $t = $peek();
+                if ($t[0] === 'end') {
+                    $bad('block', $t);
+                }
+                if ($t[0] === 'delim' && $t[1] === '}') {
+                    $at++;
+                    break;
+                }
+                if ($t[0] === 'delim' && $t[1] === ';') {
+                    $at++;
+                    continue;
+                }
+                if ($t[0] !== 'ident' || preg_match('/^(?:--[a-zA-Z0-9_-]+|-?[a-z][a-z-]*)$/D', $t[1]) !== 1) {
+                    $bad('declaration', $t);
+                }
+                $name = $t[1];
+                $at++;
+                $colon = $peek();
+                if ($colon[0] !== 'delim' || $colon[1] !== ':') {
+                    $bad('declaration', $colon);
+                }
+                $at++;
+                $value = [];
+                $depth = 0;
+                $important = false;
+                while (true) {
+                    $t = $tokens[$at] ?? $end;
+                    if ($t[0] === 'end') {
+                        $bad('block', $t);
+                    }
+                    if ($t[0] === 'delim' && ($t[1] === ';' || $t[1] === '}')) {
+                        if ($depth !== 0) {
+                            $bad('parenthesis', $t);
+                        }
+                        break;
+                    }
+                    if ($important && $t[0] !== 'ws') {
+                        $bad('declaration', $t);
+                    }
+                    if ($t[0] === 'function') {
+                        if (!in_array(strtolower($t[1]), self::STYLE_FUNCTIONS, true)) {
+                            $bad('function', $t);
+                        }
+                        $depth++;
+                    } elseif ($t[0] === 'delim') {
+                        if ($t[1] === '(') {
+                            if ($depth === 0) {
+                                $bad('parenthesis', $t);
+                            }
+                            $depth++;
+                        } elseif ($t[1] === ')') {
+                            if ($depth === 0) {
+                                $bad('parenthesis', $t);
+                            }
+                            $depth--;
+                        } elseif ($t[1] === '!') {
+                            $next = $tokens[$at + 1] ?? $end;
+                            if ($next[0] !== 'ident' || $next[1] !== 'important' || $depth !== 0) {
+                                $bad('declaration', $t);
+                            }
+                            $value[] = $t;
+                            $value[] = $next;
+                            $at += 2;
+                            $important = true;
+                            continue;
+                        } elseif (!str_contains(',/+-*', $t[1])) {
+                            $bad('declaration', $t);
+                        }
+                    } elseif ($t[0] === 'at') {
+                        $bad('declaration', $t);
+                    }
+                    $value[] = $t;
+                    $at++;
+                }
+                $text = self::styleText($value, false);
+                if ($text === '' || $text === '!important') {
+                    $bad('declaration', $t);
+                }
+                $declarations[] = $name . ':' . $text;
+            }
+            if (++$count > self::MAX_STYLE_RULES) {
+                $bad('rules', $tokens[$at - 1]);
+            }
+            return self::styleText($selector, true) . '{' . implode(';', $declarations) . '}';
+        };
+        while (true) {
+            $t = $peek();
+            if ($t[0] === 'end') {
+                break;
+            }
+            if ($t[0] === 'delim' && $t[1] === '}') {
+                $bad('block', $t);
+            }
+            if ($t[0] !== 'at') {
+                $rules[] = $rule();
+                continue;
+            }
+            if ($t[1] !== '@media') {
+                $bad('at-rule', $t);
+            }
+            $at++;
+            $prelude = [];
+            $depth = 0;
+            while (true) {
+                $p = $tokens[$at] ?? $end;
+                if ($p[0] === 'end' || ($p[0] === 'delim' && $p[1] === ';')) {
+                    $bad('at-rule', $p);
+                }
+                if ($p[0] === 'delim' && $p[1] === '{' && $depth === 0) {
+                    break;
+                }
+                $ok = match ($p[0]) {
+                    'ws', 'ident', 'number' => true,
+                    'delim' => str_contains('():,/', $p[1]),
+                    default => false,
+                };
+                if (!$ok) {
+                    $bad('at-rule', $p);
+                }
+                if ($p[0] === 'delim' && $p[1] === '(') {
+                    $depth++;
+                } elseif ($p[0] === 'delim' && $p[1] === ')' && --$depth < 0) {
+                    $bad('at-rule', $p);
+                }
+                $prelude[] = $p;
+                $at++;
+            }
+            $condition = self::styleText($prelude, false);
+            if ($condition === '' || $depth !== 0) {
+                $bad('at-rule', $tokens[$at]);
+            }
+            $at++;
+            $inside = [];
+            while (true) {
+                $q = $peek();
+                if ($q[0] === 'end') {
+                    $bad('block', $q);
+                }
+                if ($q[0] === 'delim' && $q[1] === '}') {
+                    $at++;
+                    break;
+                }
+                if ($q[0] === 'at') {
+                    $bad('at-rule', $q);
+                }
+                $inside[] = $rule();
+            }
+            $rules[] = '@media ' . $condition . '{' . implode('', $inside) . '}';
+        }
+        return implode("\n", $rules);
+    }
+
+    /**
+     * Tokens written again: a run of spaces is one space, none at either end; "/" and "*" never side by
+     * side (a comment would open); in a selector, none around a comma.
+     */
+    private static function styleText(array $tokens, bool $selector): string
+    {
+        $out = '';
+        $prev = null;
+        $space = false;
+        foreach ($tokens as $t) {
+            if ($t[0] === 'ws') {
+                $space = $out !== '';
+                continue;
+            }
+            $comma = $selector && $t[0] === 'delim' && $t[1] === ',';
+            $afterComma = $selector && $prev !== null && $prev[0] === 'delim' && $prev[1] === ',';
+            $slashStar = $prev !== null && $prev[0] === 'delim' && $t[0] === 'delim' && (($prev[1] === '/' && $t[1] === '*') || ($prev[1] === '*' && $t[1] === '/'));
+            if (($space && !$comma && !$afterComma) || $slashStar) {
+                $out .= ' ';
+            }
+            $out .= $t[0] === 'function' ? $t[1] . '(' : $t[1];
+            $prev = $t;
+            $space = false;
+        }
+        return $out;
     }
 }

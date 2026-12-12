@@ -1408,7 +1408,7 @@ check(Plugins::check('f', ['version' => 1, 'id' => 'f', 'name' => 'f', 'permissi
 $badManifests = [
     'a list' => [[1], 'plugin.json'],
     'a string' => ['stalls', 'plugin.json'],
-    'an unknown name' => [$withManifest(['styles' => []]), 'styles'],
+    'an unknown name' => [$withManifest(['fonts' => []]), 'fonts'],
     'another version' => [$withManifest(['version' => 2]), 'version'],
     'version as a string' => [$withManifest(['version' => '1']), 'version'],
     'an id that is not the folder' => [$withManifest(['id' => 'other']), 'id'],
@@ -1431,10 +1431,24 @@ $badManifests = [
     'a script up a folder' => [$withManifest(['scripts' => [['file' => '../filter.js', 'on' => 'collection']]]), 'scripts[0].file'],
     'a script that is no .js' => [$withManifest(['scripts' => [['file' => 'filter.php', 'on' => 'collection']]]), 'scripts[0].file'],
     'a script twice' => [$withManifest(['permissions' => ['data-types', 'viewer-script'], 'scripts' => [['file' => 'a.js', 'on' => 'collection'], ['file' => 'a.js', 'on' => 'collection']]]), 'scripts[1].file'],
-    'a script for every page' => [$withManifest(['scripts' => [['file' => 'a.js', 'on' => 'all']]]), 'scripts[0].on'],
+    // (Every page is "all" since plugins.md §8.6, with a right of its own: part 32.)
+    'a script for a kind of page WGE does not know' => [$withManifest(['scripts' => [['file' => 'a.js', 'on' => 'every']]]), 'scripts[0].on'],
     'a script with more' => [$withManifest(['scripts' => [['file' => 'a.js', 'on' => 'collection', 'async' => true]]]), 'scripts[0].async'],
     'scripts without their right' => [$withManifest(['scripts' => [['file' => 'a.js', 'on' => 'collection']]]), 'permissions'],
+    // Styles (plugins.md §12): the files' shape, and the right "styles" exactly when there are styles.
+    'styles without their right' => [$withManifest(['styles' => [['file' => 'a.css']]]), 'permissions'],
+    'the right styles without styles' => [$withManifest(['permissions' => ['data-types', 'styles']]), 'permissions'],
+    'no styles in the list' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => []]), 'styles'],
+    'too many stylesheets' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => [['file' => 'a.css'], ['file' => 'b.css'], ['file' => 'c.css'], ['file' => 'd.css']]]), 'styles'],
+    'a stylesheet as a string' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => ['a.css']]), 'styles[0]'],
+    'a stylesheet in a folder' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => [['file' => 'css/a.css']]]), 'styles[0].file'],
+    'a stylesheet up a folder' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => [['file' => '../a.css']]]), 'styles[0].file'],
+    'a stylesheet that is no .css' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => [['file' => 'a.scss']]]), 'styles[0].file'],
+    'a stylesheet twice' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => [['file' => 'a.css'], ['file' => 'a.css']]]), 'styles[1].file'],
+    'a stylesheet with more' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => [['file' => 'a.css', 'media' => 'print']]]), 'styles[0].media'],
 ];
+check(Plugins::check('f', ['version' => 1, 'id' => 'f', 'name' => 'f', 'permissions' => ['styles'], 'styles' => [['file' => 'a.css'], ['file' => 'print_2.css']]]) === null, 'plugin.json: styles alone, with their right');
+check(Plugins::decode('f', (string) json_encode(['version' => 1, 'id' => 'f', 'name' => 'f', 'permissions' => ['styles'], 'styles' => [['file' => 'a.css']]]), true)[1][0] === 'styles', 'plugin.json: styles in one added from the screen are refused before anything else');
 foreach ($badManifests as $what => [$manifest, $key]) {
     $problem = Plugins::check('stalls', $manifest);
     check($problem !== null && $problem[0] === $key, "plugin.json: {$what} is refused at {$key}: " . json_encode($problem, JSON_UNESCAPED_UNICODE));
@@ -2802,7 +2816,8 @@ $themeWith = array_replace_recursive(json_decode((string) file_get_contents(__DI
 $css = Renderer::fromFiles(__DIR__ . '/../source', $themeWith)->stylesheet();
 check(str_contains($css, "  --wge-color-border: #cfd4da;\n") && str_contains($css, "  --wge-line-height: 1.75;\n") && str_contains($css, "  --wge-logo-md: 7rem;\n") && str_contains($css, '.wge-surface-card { box-shadow: none; }') && !str_contains($css, '/* @decor ') && !str_contains($css, 'h2.wge-heading:not('), 'a theme with optional tokens writes them, and keeps only the looks it chooses');
 $cssDefault = Renderer::fromFiles(__DIR__ . '/../source')->stylesheet();
-check(!str_contains($cssDefault, '--wge-color-border:') && !str_contains($cssDefault, 'box-shadow: none') && !str_contains($cssDefault, '/* @decor '), 'the default theme writes none of them');
+// (The look shadow=none's own rule: an open menu that flows in its header has box-shadow: none of its own, #269.)
+check(!str_contains($cssDefault, '--wge-color-border:') && !str_contains($cssDefault, '.wge-surface-card { box-shadow: none; }') && !str_contains($cssDefault, '/* @decor '), 'the default theme writes none of them');
 
 // ------------------------------------------------------- part 18: a table on a narrow screen (rendering.md §7.12, data.md §9.12)
 
@@ -4599,6 +4614,378 @@ check($s1 === 200 && $s2 === 200 && $s3 === 200 && str_contains($xHtml, 'コー�
 $x = $xAlone = $xDb = $xPlugins = null;
 removeTree($xDir);
 
+// ------------------------------------------------------- part 33: scripts on all the site's pages (plugins.md §8.6, A12; put before part 32, which came beside it)
+
+// The right: a script on all pages asks viewer-script-all-pages besides viewer-script, exactly.
+$alManifest = static fn (array $scripts, array $rights): array => ['version' => 1, 'id' => 'e', 'name' => 'e', 'permissions' => $rights, 'scripts' => $scripts];
+check(Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'all']], ['viewer-script', 'viewer-script-all-pages'])) === null
+    && Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'nav'], ['file' => 'b.js', 'on' => 'all']], ['viewer-script-all-pages', 'viewer-script'])) === null, 'a script on all pages: viewer-script and viewer-script-all-pages');
+check((Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'all']], ['viewer-script']))[0] ?? null) === 'permissions' && (Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'all']], ['viewer-script-all-pages']))[0] ?? null) === 'permissions'
+    && (Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'nav']], ['viewer-script', 'viewer-script-all-pages']))[0] ?? null) === 'permissions' && (Plugins::check('e', $alManifest([['file' => 'a.js', 'on' => 'everywhere']], ['viewer-script']))[0] ?? null) === 'scripts[0].on',
+    'without the right for all pages, without viewer-script, the right without a script on all pages, or a kind of page WGE does not know: refused');
+check(str_contains(Plugins::RIGHTS['viewer-script-all-pages'], 'すべてのページ') && str_contains(Plugins::RIGHTS['viewer-script-all-pages'], '入力中の内容') && str_contains(Plugins::RIGHTS['viewer-script-all-pages'], 'カスタム HTML タグ')
+    && str_contains(Plugins::RIGHTS['viewer-script-all-pages'], 'フォームを送信したあとのページは除きます'), 'its words: all pages but the forms\' answers, what is typed in a form, the tag manager\'s own tags stopped');
+
+// A site with its blog; its header without a menu (so nav's scripts go nowhere); a page three folders down,
+// an English one, the page for addresses not found; eleven posts in a category (the contents' and the
+// category's second pages, the latter five folders down).
+$alDir = sys_get_temp_dir() . '/wge-test-all-pages-' . bin2hex(random_bytes(4));
+$alSite = $alDir . '/site';
+$alFolder = $alDir . '/plugins';
+mkdir($alSite, 0775, true);
+$alPut = static function (string $id, array $manifest, array $files) use ($alFolder): void {
+    @mkdir($alFolder . '/' . $id, 0775, true);
+    file_put_contents($alFolder . '/' . $id . '/plugin.json', json_encode(['version' => 1, 'id' => $id] + $manifest, JSON_UNESCAPED_UNICODE));
+    foreach ($files as $name => $bytes) {
+        file_put_contents($alFolder . '/' . $id . '/' . $name, $bytes);
+    }
+};
+$alPut('everywhere', ['name' => 'どのページにも', 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => [['file' => 'all.js', 'on' => 'all']]], ['all.js' => "// on every page\n"]);
+$alPut('folding', ['name' => '開閉', 'permissions' => ['viewer-script'], 'scripts' => [['file' => 'fold.js', 'on' => 'nav']]], ['fold.js' => "// with a menu\n"]);
+$alDb = TestDb::open('sqlite::memory:');
+$alClock = 9_000_000;
+$alApi = static function () use ($alDb, $alSite, $alFolder, $format, $renderer, $schema, &$alClock): Api {
+    $plugins = Plugins::open($alDb, $alFolder, null);
+    return new Api($alDb, $alSite, $format, $renderer, static function () use (&$alClock): int {
+        return $alClock += 1000;
+    }, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema), plugins: $plugins);
+};
+$al = $alApi();
+$alp = static function (string $path, array $body) use (&$al, $json): array {
+    return $al->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+};
+$alr = static fn (string $path): string => (string) @file_get_contents($alSite . '/' . $path);
+$alp('/api/pages/part-header/load', ['initialSource' => "<Section>\n  <Text>合成の祭</Text>\n</Section>\n"]);
+$alp('/api/pages/part-header/publish', ['revision' => 0]);
+foreach ([['top', 'index.html'], ['deep', 'a/b/c/x.html'], ['en-top', 'en/index.html']] as [$id, $path]) {
+    $alp("/api/pages/{$id}/load", ['initialSource' => "<Text>合成の{$id}</Text>\n", 'meta' => ['title' => $id, 'path' => $path]]);
+    $alp("/api/pages/{$id}/publish", ['revision' => 0]);
+}
+$alp('/api/pages/' . Site::NOT_FOUND . '/load', ['initialSource' => "<Text>見つかりません</Text>\n"]);
+$alp('/api/pages/' . Site::NOT_FOUND . '/publish', ['revision' => 0]);
+[, $alCat] = $alp('/api/terms', ['kind' => 'category', 'name' => 'お知らせ']);
+for ($i = 1; $i <= 11; $i++) {
+    $pid = sprintf('20261201-al%02d', $i);
+    $alp("/api/pages/{$pid}/load", ['initialSource' => "<Text>記事 {$i}</Text>\n", 'meta' => ['title' => "記事 {$i}", 'date' => sprintf('2026-12-%02d', $i)]]);
+    $alp("/api/pages/{$pid}/publish", ['revision' => 0]);
+    $alp("/api/pages/{$pid}/terms", ['categories' => [$alCat['term']['id']], 'tags' => []]);
+}
+$alCatPath = 'blog/category/' . $alCat['term']['slug'] . '/';
+// Each kind of page, and how it reaches the site's folder (the page for addresses not found from the host's root, standalone.md §8.2).
+$alPages = ['index.html' => '', 'a/b/c/x.html' => '../../../', 'en/index.html' => '../', '404.html' => '/', 'blog/20261201-al01/index.html' => '../../', 'blog/index.html' => '../', 'blog/page/2/index.html' => '../../../', $alCatPath . 'index.html' => '../../../', $alCatPath . 'page/2/index.html' => '../../../../../'];
+$alBefore = array_map(static fn (string $p): string => $alr($p), array_combine(array_keys($alPages), array_keys($alPages)));
+check(array_filter($alBefore, static fn (string $h): bool => $h === '' || runsScript($h)) === [], 'every kind of page written, none with a script while the plugins are off: ' . json_encode(array_map('strlen', $alBefore)));
+
+// The right asked for exactly: refused without it, taken with both.
+[$status, $refused] = $alp('/api/plugins/everywhere/enable', ['permissions' => ['viewer-script']]);
+[, $listed] = $al->handle('GET', '/api/plugins', '', []);
+$alRow = array_column($listed['plugins'], null, 'id')['everywhere'] ?? [];
+check($status === 409 && ($refused['reason'] ?? null) === 'permissions' && array_column($alRow['permissions'] ?? [], 'id') === ['viewer-script', 'viewer-script-all-pages'] && ($alRow['scripts'] ?? null) === [['file' => 'all.js', 'on' => 'all']], 'the list says both rights and the script\'s pages; turned on with viewer-script alone: refused');
+[$status] = $alp('/api/plugins/everywhere/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+$alJs = "// on every page\n";
+$alTag = '_wge/plugins/everywhere/all.js?v=' . substr(hash('sha256', $alJs), 0, 16) . '" integrity="sha384-' . base64_encode(hash('sha384', $alJs, true)) . '" defer></script>';
+$alPolicy = "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src https://fest.example/_wge/plugins/; object-src 'none'; base-uri 'none'\">\n";
+$alMissing = [];
+foreach ($alPages as $p => $up) {
+    $h = $alr($p);
+    if (!str_contains($h, '<script src="' . $up . $alTag) || !str_contains($h, $alPolicy) || str_contains($h, 'fold.js')) {
+        $alMissing[] = $p;
+    }
+}
+check($status === 200 && $alMissing === [] && $alr('_wge/plugins/everywhere/all.js') === $alJs, 'turned on, every kind of page loads it from its depth (five folders down too) under the policy; nav\'s script (no menu) on none: ' . json_encode($alMissing));
+// A page with it differs only by the policy and the script's line.
+check(str_replace([$alPolicy, '<script src="' . $alTag . "\n"], '', $alr('index.html')) === $alBefore['index.html'], 'and a page differs only by those two lines');
+// Written again (as --rebuild does): the same; turned off: every page as before, to the byte.
+$al->rebuildSite();
+check(str_contains($alr($alCatPath . 'page/2/index.html'), '<script src="../../../../../' . $alTag) && str_contains($alr('404.html'), '<script src="/' . $alTag), 'the site written again: every page has it still');
+[$status] = $alp('/api/plugins/everywhere/disable', []);
+$alAfter = array_map(static fn (string $p): string => $alr($p), array_combine(array_keys($alPages), array_keys($alPages)));
+check($status === 200 && $alAfter === $alBefore && !is_dir($alSite . '/_wge/plugins'), 'turned off: every page as before, to the byte, the script gone: ' . json_encode(array_keys(array_diff_assoc($alAfter, $alBefore))));
+
+// A new version from some pages to all of them asks the new right: changed, nothing loaded until approved again.
+[$status] = $alp('/api/plugins/folding/enable', ['permissions' => ['viewer-script']]);
+$alPut('folding', ['name' => '開閉', 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => [['file' => 'fold.js', 'on' => 'all']]], []);
+$al = $alApi();
+$al->rebuildSite();
+[, $listed] = $al->handle('GET', '/api/plugins', '', []);
+check($status === 200 && (array_column($listed['plugins'], null, 'id')['folding']['state'] ?? null) === 'changed' && !str_contains($alr('index.html'), 'fold.js'), 'a version going from the menu\'s pages to all of them: changed, on no page until approved again');
+[$status] = $alp('/api/plugins/folding/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+check($status === 200 && str_contains($alr('a/b/c/x.html'), '<script src="../../../_wge/plugins/folding/fold.js'), 'approved again: on every page');
+$alp('/api/plugins/folding/disable', []);
+
+// Ten scripts a page at most: one more to turn on is refused (whichever its pages), and a new version past
+// it is cut to ten on the pages, which are written.
+$alPut('five', ['name' => '五つ', 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => array_map(static fn (int $i): array => ['file' => "f{$i}.js", 'on' => 'all'], range(1, 5))], array_combine(array_map(static fn (int $i): string => "f{$i}.js", range(1, 5)), array_map(static fn (int $i): string => "// f{$i}\n", range(1, 5))));
+$alPut('four', ['name' => '四つ', 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => array_map(static fn (int $i): array => ['file' => "g{$i}.js", 'on' => 'all'], range(1, 4))], array_combine(array_map(static fn (int $i): string => "g{$i}.js", range(1, 5)), array_map(static fn (int $i): string => "// g{$i}\n", range(1, 5))));
+$al = $alApi();
+$alp('/api/plugins/five/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+$alp('/api/plugins/four/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+[$status] = $alp('/api/plugins/everywhere/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+[$s11, $many] = $alp('/api/plugins/folding/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+check($status === 200 && substr_count($alr('index.html'), '<script src=') === 10 && $s11 === 409 && ($many['reason'] ?? null) === 'scripts-many' && str_contains($many['problem']['message'] ?? '', '11 個') && !str_contains($alr('index.html'), 'fold.js'),
+    'ten scripts on: the eleventh refused, said: ' . json_encode($many, JSON_UNESCAPED_UNICODE));
+// A new version with one more (eleven): that version waits to be approved again (changed, scripts-many; the
+// review of #256, 低-1), as one with new rights does; every other script is on the pages, none cut.
+$alPut('four', ['name' => '四つ', 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => array_map(static fn (int $i): array => ['file' => "g{$i}.js", 'on' => 'all'], range(1, 5))], []);
+$al = $alApi();
+$alLog = ini_set('error_log', $alDir . '/error.log');
+$al->rebuildSite();
+ini_set('error_log', (string) $alLog);
+$alRows = array_column($al->pluginList(), null, 'id');
+$alDeep = $alr($alCatPath . 'page/2/index.html');
+check(($alRows['four']['state'] ?? null) === 'changed' && ($alRows['four']['reason'] ?? null) === 'scripts-many' && str_contains($alRows['four']['problem']['message'] ?? '', '4 個から 5 個') && str_contains($alRows['four']['problem']['message'] ?? '', '11 個')
+    && ($alRows['five']['state'] ?? null) === 'on' && ($alRows['everywhere']['state'] ?? null) === 'on',
+    'a new version past ten: it waits, why said in the list (the others on): ' . json_encode(array_map(static fn (array $r): array => array_intersect_key($r, array_flip(['state', 'reason', 'problem'])), $alRows), JSON_UNESCAPED_UNICODE));
+check(substr_count($alDeep, '<script src=') === 6 && str_contains($alDeep, '/_wge/plugins/everywhere/all.js') && !str_contains($alDeep, '/_wge/plugins/four/') && !str_contains((string) @file_get_contents($alDir . '/error.log'), 'left out'),
+    'the pages written with all the scripts of those on, none cut, nothing in the log: ' . (string) @file_get_contents($alDir . '/error.log'));
+[$sFour, $four] = $alp('/api/plugins/four/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+check($sFour === 409 && ($four['reason'] ?? null) === 'scripts-many' && str_contains($four['problem']['message'] ?? '', '11 個'), 'approving it again is refused as turning one on past ten is: ' . json_encode($four, JSON_UNESCAPED_UNICODE));
+// With it waiting, a plugin without scripts is turned on as before (it adds none), and so is one with a
+// script that fits (seven); the one waiting is still refused (twelve).
+$alPut('notes', ['name' => '覚え書き', 'permissions' => ['data-types'], 'types' => [['id' => 'memo', 'label' => '覚え書き', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]], []);
+$al = $alApi();
+[$sNotes] = $alp('/api/plugins/notes/enable', ['permissions' => ['data-types']]);
+[$sFold] = $alp('/api/plugins/folding/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+[$sFour, $four] = $alp('/api/plugins/four/enable', ['permissions' => ['viewer-script', 'viewer-script-all-pages']]);
+check($sNotes === 200 && $sFold === 200 && $sFour === 409 && ($four['reason'] ?? null) === 'scripts-many' && str_contains($four['problem']['message'] ?? '', '12 個'),
+    'one without scripts and one that fits turned on; the one waiting still refused: ' . json_encode([$sNotes, $sFold, $sFour, $four['problem']['message'] ?? null], JSON_UNESCAPED_UNICODE));
+// Room made: the one waiting does not come on by itself (its approval is forgotten and said, as for a name freed).
+$alp('/api/plugins/folding/disable', []);
+[$sOff, $off] = $alp('/api/plugins/five/disable', []);
+check($sOff === 200 && array_column($off['offToo'] ?? [], 'id') === ['four'] && (array_column($al->pluginList(), 'state', 'id')['four'] ?? null) === 'off', 'room made: the one waiting is off, said: ' . json_encode($off['offToo'] ?? null, JSON_UNESCAPED_UNICODE));
+$alp('/api/plugins/everywhere/disable', []);
+$alp('/api/plugins/notes/disable', []);
+// The renderer takes as many (JS and PHP), as the server cuts them to.
+preg_match('/const MAX_SCRIPTS = (\d+);/', (string) file_get_contents($packages . '/source/js/render.mjs'), $alMax);
+check((new ReflectionClassConstant(Renderer::class, 'MAX_SCRIPTS'))->getValue() === Plugins::MAX_PAGE_SCRIPTS && (int) ($alMax[1] ?? 0) === Plugins::MAX_PAGE_SCRIPTS, 'the scripts a page loads at most: the same in Plugins and both renderers');
+
+// The scripts of the plugins that are on always fit a page, whatever new versions bring (plugins.md §8.6.1
+// の 5): so a page is never cut (Api::pageScripts keeps its cut as a guard only). Plugins driven directly,
+// each case in its own folder and database. Each of $n scripts on all pages.
+$capPut = static function (string $dir, string $id, int $n): void {
+    @mkdir($dir . '/' . $id, 0775, true);
+    $scripts = array_map(static fn (int $i): array => ['file' => "s{$i}.js", 'on' => 'all'], range(1, $n));
+    file_put_contents($dir . '/' . $id . '/plugin.json', json_encode(['version' => 1, 'id' => $id, 'name' => '名前 ' . $id, 'permissions' => ['viewer-script', 'viewer-script-all-pages'], 'scripts' => $scripts]));
+    foreach ($scripts as $s) {
+        file_put_contents($dir . '/' . $id . '/' . $s['file'], "// {$id}\n");
+    }
+};
+$capRights = ['viewer-script', 'viewer-script-all-pages'];
+// Whether it holds: ten at most, and each script of each plugin on among them; and the states by id.
+$capHolds = static function (Plugins $pl): bool {
+    $r = $pl->resolve();
+    $files = array_map(static fn (array $s): string => $s['plugin'] . '/' . $s['file'], $r['scripts']);
+    foreach ($r['list'] as $row) {
+        foreach ($row['state'] === 'on' ? $row['scripts'] ?? [] : [] as $s) {
+            if (!in_array($row['id'] . '/' . $s['file'], $files, true)) {
+                return false;
+            }
+        }
+    }
+    return count($files) <= Plugins::MAX_PAGE_SCRIPTS;
+};
+$capStates = static fn (Plugins $pl): array => array_map(static fn (array $r): string => $r['state'] . (isset($r['reason']) ? ':' . $r['reason'] : ''), array_column($pl->resolve()['list'], null, 'id'));
+$capCase = static function (string $name) use ($alDir): array {
+    $dir = $alDir . '/cap-' . $name;
+    mkdir($dir, 0775, true);
+    return [$dir, TestDb::open('sqlite::memory:')];
+};
+
+// The review's case: aa (4), zz-consent (1, a consent banner), bb (4) on; cc (2) refused; then new versions of
+// aa and bb with five each (eleven), the same rights. Those that grew wait, by id, until it fits: aa. The
+// consent banner, which did not change, stays on every page.
+[$capDir, $capDb] = $capCase('review');
+$capPut($capDir, 'aa', 4);
+$capPut($capDir, 'zz-consent', 1);
+$capPut($capDir, 'bb', 4);
+$capPut($capDir, 'cc', 2);
+$pl = Plugins::open($capDb, $capDir, null);
+$capOn = [$pl->enable('aa', $capRights, 1), $pl->enable('zz-consent', $capRights, 2), $pl->enable('bb', $capRights, 3)];
+$capCc = $pl->enable('cc', $capRights, 4);
+check($capOn === [null, null, null] && ($capCc[0] ?? null) === 409 && ($capCc[1]['reason'] ?? null) === 'scripts-many' && str_contains($capCc[1]['problem']['message'] ?? '', '11 個') && $capHolds($pl),
+    'nine on, the eleventh refused: ' . json_encode([$capOn, $capCc], JSON_UNESCAPED_UNICODE));
+$capPut($capDir, 'aa', 5);
+$capPut($capDir, 'bb', 5);
+$pl = Plugins::open($capDb, $capDir, null);
+$capAa = array_column($pl->resolve()['list'], null, 'id')['aa'] ?? [];
+check($capStates($pl) === ['aa' => 'changed:scripts-many', 'bb' => 'on', 'cc' => 'off', 'zz-consent' => 'on'] && $capHolds($pl) && in_array('zz-consent/s1.js', array_map(static fn (array $s): string => $s['plugin'] . '/' . $s['file'], $pl->resolve()['scripts']), true)
+    && ($capAa['problem']['key'] ?? null) === 'scripts' && str_contains($capAa['problem']['message'] ?? '', '4 個から 5 個') && str_contains($capAa['problem']['message'] ?? '', '11 個'),
+    'new versions past ten: aa waits (the first by id of those that grew), the consent banner stays: ' . json_encode([$capStates($pl), $capAa['problem'] ?? null], JSON_UNESCAPED_UNICODE));
+// Room made by turning bb off: aa does not come on by itself (its approval forgotten, said).
+$capForgot = [];
+check($pl->disable('bb', $capForgot) === null && $capForgot === ['aa'] && $capStates(Plugins::open($capDb, $capDir, null))['aa'] === 'off', 'room made: the one waiting is off, said: ' . json_encode($capForgot));
+
+// A plugin that had fewer scripts when another was approved counts from there: a (5) and b (5) on; a's
+// version with one; c (4) on (ten); a's with five again. a grew since c was approved, so a waits, not c.
+[$capDir, $capDb] = $capCase('shrunk');
+$capPut($capDir, 'a', 5);
+$capPut($capDir, 'b', 5);
+$capPut($capDir, 'c', 4);
+$pl = Plugins::open($capDb, $capDir, null);
+$capOn = [$pl->enable('a', $capRights, 1), $pl->enable('b', $capRights, 2)];
+$capPut($capDir, 'a', 1);
+$pl = Plugins::open($capDb, $capDir, null);
+$capOn[] = $pl->enable('c', $capRights, 3);
+$capPut($capDir, 'a', 5);
+$pl = Plugins::open($capDb, $capDir, null);
+check($capOn === [null, null, null] && $capStates($pl) === ['a' => 'changed:scripts-many', 'b' => 'on', 'c' => 'on'] && $capHolds($pl), 'one that shrank and grew again after another was approved waits: ' . json_encode([$capOn, $capStates($pl)]));
+
+// One approved but not on when another was approved (its folder taken away, a plugin.json that cannot be
+// read, one waiting) counts as none from there: h (5) and a (5) on; h's folder away; z (1) on; h put back.
+// h waits, not z, which did not change.
+[$capDir, $capDb] = $capCase('away');
+$capPut($capDir, 'h', 5);
+$capPut($capDir, 'a', 5);
+$capPut($capDir, 'z', 1);
+$pl = Plugins::open($capDb, $capDir, null);
+$capOn = [$pl->enable('h', $capRights, 1), $pl->enable('a', $capRights, 2)];
+removeTree($capDir . '/h');
+$pl = Plugins::open($capDb, $capDir, null);
+$capOn[] = $pl->enable('z', $capRights, 3);
+$capPut($capDir, 'h', 5);
+$pl = Plugins::open($capDb, $capDir, null);
+$capH = array_column($pl->resolve()['list'], null, 'id')['h'] ?? [];
+check($capOn === [null, null, null] && $capStates($pl) === ['a' => 'on', 'h' => 'changed:scripts-many', 'z' => 'on'] && $capHolds($pl) && str_contains($capH['problem']['message'] ?? '', 'このプラグインを加えると') && str_contains($capH['problem']['message'] ?? '', '11 個'),
+    'one away when another was approved, put back: it waits, not the other: ' . json_encode([$capOn, $capStates($pl), $capH['problem'] ?? null], JSON_UNESCAPED_UNICODE));
+
+// Counted whenever they fit (the second review of #256, L1 and I1): approvals from before the count
+// (NULL, as an update leaves them), the site at nine; read once (any request), then aa and bb grow to five.
+// Those that grew since they last fitted wait, by id: aa; the consent banner, approved last, stays.
+$capCounts = static fn (PDO $db): array => array_map(static fn (mixed $n): ?int => $n === null ? null : (int) $n, array_column($db->query('SELECT id, scripts FROM plugin_state ORDER BY id')->fetchAll(PDO::FETCH_ASSOC), 'scripts', 'id'));
+[$capDir, $capDb] = $capCase('update');
+foreach (['aa' => 4, 'bb' => 4, 'zz-consent' => 1] as $id => $n) {
+    $capPut($capDir, $id, $n);
+}
+$pl = Plugins::open($capDb, $capDir, null);
+foreach (['aa', 'bb', 'zz-consent'] as $i => $id) {
+    $pl->enable($id, $capRights, $i + 1);
+}
+$capDb->exec('UPDATE plugin_state SET scripts = NULL');
+$capStates($pl);
+$capRead = $capCounts($capDb);
+$capPut($capDir, 'aa', 5);
+$capPut($capDir, 'bb', 5);
+$pl = Plugins::open($capDb, $capDir, null);
+check($capRead === ['aa' => 4, 'bb' => 4, 'zz-consent' => 1] && $capStates($pl) === ['aa' => 'changed:scripts-many', 'bb' => 'on', 'zz-consent' => 'on'] && $capHolds($pl),
+    'approvals not counted, read once while they fit: counted then; the consent banner stays when two grow: ' . json_encode([$capRead, $capStates($pl)]));
+
+// One grown and fitting is counted so: aa to five (ten); then bb to five (eleven). bb grew last, and waits.
+[$capDir, $capDb] = $capCase('fitting');
+foreach (['aa' => 4, 'bb' => 4, 'zz-consent' => 1] as $id => $n) {
+    $capPut($capDir, $id, $n);
+}
+$pl = Plugins::open($capDb, $capDir, null);
+foreach (['aa', 'bb', 'zz-consent'] as $i => $id) {
+    $pl->enable($id, $capRights, $i + 1);
+}
+$capPut($capDir, 'aa', 5);
+$pl = Plugins::open($capDb, $capDir, null);
+$capTen = [$capStates($pl), $capCounts($capDb)];
+$capPut($capDir, 'bb', 5);
+$pl = Plugins::open($capDb, $capDir, null);
+$capBb = array_column($pl->resolve()['list'], null, 'id')['bb'] ?? [];
+check($capTen === [['aa' => 'on', 'bb' => 'on', 'zz-consent' => 'on'], ['aa' => 5, 'bb' => 4, 'zz-consent' => 1]] && $capStates($pl) === ['aa' => 'on', 'bb' => 'changed:scripts-many', 'zz-consent' => 'on'] && str_contains($capBb['problem']['message'] ?? '', '4 個から 5 個'),
+    'one grown and fitting is counted at five; the one that grew after it waits: ' . json_encode([$capTen, $capStates($pl), $capBb['problem'] ?? null], JSON_UNESCAPED_UNICODE));
+// Read again with nothing changed: nothing written (SQLite counts the rows a connection changed).
+if (TestDb::sqliteOnly('the rows a connection changed')) {
+    $capPut($capDir, 'bb', 4);
+    $pl = Plugins::open($capDb, $capDir, null);
+    $capStates($pl);
+    $capBefore = (int) $capDb->query('SELECT total_changes()')->fetchColumn();
+    $capStates(Plugins::open($capDb, $capDir, null));
+    $capStates(Plugins::open($capDb, $capDir, null));
+    check((int) $capDb->query('SELECT total_changes()')->fetchColumn() === $capBefore, 'read again with nothing changed: no row written');
+}
+// Two requests at once: one that read the folders before a new version does not write its count back
+// over the one that read them after (the counts are written only from what is still on the disk).
+$capPut($capDir, 'bb', 4);
+$capOld = Plugins::open($capDb, $capDir, null);
+$capPut($capDir, 'aa', 4);
+$capNew = Plugins::open($capDb, $capDir, null);
+$capStates($capNew);
+$capAfterNew = $capCounts($capDb);
+$capStates($capOld);
+check($capAfterNew === ['aa' => 4, 'bb' => 4, 'zz-consent' => 1] && $capCounts($capDb) === $capAfterNew, 'a request that read the folders before a change does not write its counts back: ' . json_encode([$capAfterNew, $capCounts($capDb)]));
+$capOld = $capNew = null;
+// A change tried first (as one added from the screen is, with aa away there) writes no count.
+Plugins::open($capDb, $capDir, null)->resolve(null, ['aa' => null]);
+check($capCounts($capDb) === $capAfterNew, 'a change tried first writes no count: ' . json_encode($capCounts($capDb)));
+
+// Approvals with no count (made before it was kept, or put in the database by hand), never fitting since:
+// none grew; the one approved last waits, then the one before it, until it fits.
+[$capDir, $capDb] = $capCase('uncounted');
+foreach (['p1', 'p2', 'p3'] as $i => $id) {
+    $capPut($capDir, $id, 4);
+}
+$pl = Plugins::open($capDb, $capDir, null);
+foreach (['p3' => 1000, 'p1' => 2000, 'p2' => 3000] as $id => $at) {
+    $capDb->prepare('INSERT INTO plugin_state (id, permissions, approved_at) VALUES (?, ?, ?)')->execute([$id, json_encode($capRights), $at]);
+}
+$pl = Plugins::open($capDb, $capDir, null);
+$capP2 = array_column($pl->resolve()['list'], null, 'id')['p2'] ?? [];
+check($capStates($pl) === ['p1' => 'on', 'p2' => 'changed:scripts-many', 'p3' => 'on'] && $capHolds($pl) && str_contains($capP2['problem']['message'] ?? '', 'あとから有効にした') && str_contains($capP2['problem']['message'] ?? '', '12 個'),
+    'with no counts, the one approved last waits: ' . json_encode([$capStates($pl), $capP2['problem'] ?? null], JSON_UNESCAPED_UNICODE));
+// Turning one on keeps the count of each that is on (so it counts from there).
+check($pl->enable('p2', $capRights, 4) !== null && $pl->disable('p3') === null && $pl->enable('p2', $capRights, 5) === null
+    && array_map('intval', array_column($capDb->query('SELECT id, scripts FROM plugin_state ORDER BY id')->fetchAll(PDO::FETCH_ASSOC), 'scripts', 'id')) === ['p1' => 4, 'p2' => 4], 'turned on: the counts of those on are kept: ' . json_encode($capDb->query('SELECT id, scripts FROM plugin_state ORDER BY id')->fetchAll(PDO::FETCH_ASSOC)));
+
+// Any order of new versions, versions that cannot be read, turning on and off (a fixed seed): it always
+// holds, and the cap is met often; and one waits only for having more than when counted (the second rule,
+// the one approved last, is for approvals never counted: none here).
+[$capDir, $capDb] = $capCase('random');
+mt_srand(20261212);
+$capIds = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8'];
+foreach ($capIds as $id) {
+    $capPut($capDir, $id, mt_rand(2, 5));
+}
+$capBroke = [];
+$capMet = 0;
+for ($step = 1; $step <= 600; $step++) {
+    $id = $capIds[mt_rand(0, count($capIds) - 1)];
+    // A new version (3 in 10), turning on (4), off (2), a version that cannot be read (1).
+    $r = mt_rand(0, 9);
+    $what = $r < 3 ? 0 : ($r < 7 ? 1 : ($r < 9 ? 2 : 3));
+    if ($what === 0) {
+        $capPut($capDir, $id, mt_rand(1, 5));
+    } elseif ($what === 3) {
+        file_put_contents($capDir . '/' . $id . '/plugin.json', '{');
+    }
+    $pl = Plugins::open($capDb, $capDir, null);
+    $said = $what === 1 ? $pl->enable($id, $capRights, $step) : ($what === 2 ? $pl->disable($id) : null);
+    $pl = Plugins::open($capDb, $capDir, null);
+    $last = array_column(array_filter($pl->resolve()['list'], static fn (array $r): bool => str_contains($r['problem']['message'] ?? '', 'あとから有効にした')), 'id');
+    if (!$capHolds($pl) || $last !== []) {
+        $capBroke[] = [$step, $what, $id, $capStates($pl), $last];
+    }
+    if (($said[1]['reason'] ?? null) === 'scripts-many' || in_array('changed:scripts-many', $capStates($pl), true)) {
+        $capMet++;
+    }
+}
+check($capBroke === [] && $capMet >= 30, 'any order: the scripts of those on always fit, none waits by the second rule (the cap met ' . $capMet . ' times): ' . json_encode(array_slice($capBroke, 0, 3)));
+$pl = $capDb = null;
+
+// A database whose table was made before the count (2026-12-12): the column is added, its approvals kept.
+if (TestDb::sqliteOnly('a table of an older version, made by hand')) {
+    [$capDir] = $capCase('older');
+    $capPut($capDir, 'old', 2);
+    $capOld = new PDO('sqlite:' . $capDir . '/old.sqlite');
+    $capOld->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $capOld->exec('CREATE TABLE plugin_state ( id TEXT PRIMARY KEY, permissions TEXT NOT NULL, approved_at INTEGER NOT NULL )');
+    $capOld->exec("INSERT INTO plugin_state VALUES ('old', '[\"viewer-script\",\"viewer-script-all-pages\"]', 1000)");
+    $pl = Plugins::open($capOld, $capDir, null);
+    check(in_array('scripts', array_column($capOld->query('PRAGMA table_info(plugin_state)')->fetchAll(PDO::FETCH_ASSOC), 'name'), true) && $capStates($pl) === ['old' => 'on'] && $capHolds($pl), 'an older table: the count\'s column added, the approval kept');
+    $pl = $capOld = null;
+}
+// Google Analytics on the same pages: the category's second page, five folders down, has it too (it was not
+// written while the renderer took four folders up at most).
+$alGa = new Api($alDb, $alSite, $format, $renderer, static function () use (&$alClock): int {
+    return $alClock += 1000;
+}, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema), analytics: 'G-T1ABC2DE3F');
+$alGa->rebuildSite();
+check(str_contains($alr($alCatPath . 'page/2/index.html'), '<script src="../../../../../_wge/analytics.js?v=') && str_contains($alr('blog/page/2/index.html'), '<script src="../../../_wge/analytics.js?v='), 'Google Analytics on a category\'s second page, five folders down, and on the contents\' second');
+$al = $alDb = $alGa = null;
+removeTree($alDir);
+
 // ------------------------------------------------------- part 32: the public pages' accessibility (rendering.md §7.22)
 
 // A list's stacked table names each cell by its column, as a Table does (the shared fixtures); without
@@ -4879,11 +5266,22 @@ check(!str_contains($seRead('sitemap.xml'), '20261201-s001') && str_contains($se
 $se->rebuildSite();
 check($seTitle($seRead('about.html')) === str_repeat('あ', 120) && $seRobots($seRead('about.html')) === 'noindex, follow' && $seTitle($seRead('blog/20261201-s001/index.html')) === '合成の記事を読む' && !str_contains($seRead('sitemap.xml'), 'about.html'), 'a rebuild writes them as they are');
 
+// The list of pages says them, only when set, as the meta does: the window that publishes a writer's
+// request shows them (review.md §5).
+$seListed = static function () use ($se, $json): array {
+    [, $listed] = $se->handle('GET', '/api/pages', '', $json);
+    return array_column([...$listed['pages'] ?? [], ...$listed['sitePages'] ?? []], null, 'id');
+};
+$seRows = $seListed();
+check(($seRows['about']['seoTitle'] ?? null) === str_repeat('あ', 120) && ($seRows['about']['noindex'] ?? null) === true && ($seRows['20261201-s001']['seoTitle'] ?? null) === '合成の記事を読む' && ($seRows['20261201-s001']['noindex'] ?? null) === true
+    && !array_key_exists('seoTitle', $seRows['top'] ?? []) && !array_key_exists('noindex', $seRows['top'] ?? []), 'the list of pages says them where set: ' . json_encode([$seRows['about'] ?? null, $seRows['top'] ?? null], JSON_UNESCAPED_UNICODE));
+
 // Taken off: as before, to the byte.
 $sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html', 'description' => '', 'seoTitle' => '', 'noindex' => false]);
 [$status, $body] = $sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html']);
 check($status === 200 && !array_key_exists('seoTitle', $body['meta']) && !array_key_exists('noindex', $body['meta']) && $seRead('about.html') === $seAboutFirst && str_contains($seRead('sitemap.xml'), 'about.html'), 'taken off: the page as it was first, to the byte, and in the sitemap again');
 check($seDb->query("SELECT seo_title, noindex FROM page_meta WHERE id = 'about'")->fetch(PDO::FETCH_NUM) === ['', 0], 'page_meta keeps them as seo_title (empty for none) and noindex (0 or 1)');
+check(!array_key_exists('seoTitle', $seListed()['about'] ?? []) && !array_key_exists('noindex', $seListed()['about'] ?? []), 'taken off: the list says neither');
 $se = null;
 removeTree($seDir);
 
@@ -4905,6 +5303,193 @@ foreach ([false, true] as $seHidden) {
 
 // Requests to publish (review.md), in a file of their own.
 require __DIR__ . '/test-review.php';
+
+// ------------------------------------------------------- part 35: the plugins' styles checked (plugins.md §12.2)
+
+// Each case of fixtures/plugin-styles.json: refused for its reason; taken, as written again, and the
+// same again when what was written is checked once more (nothing it writes reads otherwise).
+$psCases = json_decode((string) file_get_contents(__DIR__ . '/fixtures/plugin-styles.json'), true, 16, JSON_THROW_ON_ERROR);
+foreach ($psCases['refused'] as $k => $case) {
+    [$css, $why] = Plugins::checkStyles($case['css']);
+    check($css === null && ($why[0] ?? null) === $case['code'] && is_string($why[1] ?? null) && $why[1] !== '', "styles refused #{$k} ({$case['code']}): " . json_encode([$case['css'], $why], JSON_UNESCAPED_UNICODE));
+}
+foreach ($psCases['accepted'] as $k => $case) {
+    [$css, $why] = Plugins::checkStyles($case['css']);
+    [$again] = $css === null ? [null] : Plugins::checkStyles($css);
+    check($css === $case['out'] && $again === $css && !str_contains((string) $css, '/*') && !str_contains((string) $css, '*/'), "styles taken #{$k}, written again the same: " . json_encode([$case['css'], $css, $why, $again], JSON_UNESCAPED_UNICODE));
+}
+// Sizes and counts, and where it is said (the line).
+check((Plugins::checkStyles(str_repeat(' ', Plugins::MAX_STYLE_BYTES + 1))[1][0] ?? null) === 'size', 'over 64 KB: refused');
+check((Plugins::checkStyles(str_repeat("a{color:red}\n", 501))[1][0] ?? null) === 'rules', 'over 500 rules: refused');
+check(Plugins::checkStyles(str_repeat("a{color:red}\n", 500))[0] !== null, '500 rules: taken');
+check((Plugins::checkStyles("a{color:red}\n\n/* x */\nb{background:url(x)}")[1][2] ?? null) === 4, 'what is refused says its line');
+check((Plugins::checkStyles("a{color:red}\xff")[1][0] ?? null) === 'character', 'not UTF-8: refused');
+// Another eye than the cases written by hand (the review of the checker): random mixes of what is
+// awkward, seeded; each taken is the same when checked again, opens no comment, and has no "(" but a
+// function's of the lists or one inside a function.
+$psPieces = ['a', 'b', '.wge-button', '#x', ' ', "\n", '{', '}', ';', ':', ',', '(', ')', '[', ']', '"', "'", '/', '*', '/*', '*/', '@import', '@media', 'url(', 'url', 'calc(', 'var(', '--x', 'color', 'red', '1', '1px', '1url(', '-url(', '.url(', 'image-set(', 'x"', '"x', '!important', '>', '+', '~', '&', '=', 'nth-child(', ':not(', 'rgb(', '%', 'e', '-', '\\', '<', ':not([', ')]', '])', ':is(', 'a[x'];
+mt_srand(20261212);
+$psTaken = 0;
+$psBad = [];
+$psOuts = [];
+$psAllowed = static function (string $out): bool {
+    // Every "(" is a function's of STYLE_FUNCTIONS or STYLE_PSEUDO, or stands inside one (strings hold none).
+    $depth = 0;
+    $n = strlen($out);
+    for ($i = 0; $i < $n; $i++) {
+        $c = $out[$i];
+        if ($c === '"' || $c === "'") {
+            $i = (int) strpos($out, $c, $i + 1);
+            continue;
+        }
+        if ($c === ')') {
+            $depth--;
+            continue;
+        }
+        if ($c !== '(') {
+            continue;
+        }
+        // An @media's condition: its brackets are no function's, up to its "{".
+        $media = strrpos(substr($out, 0, $i), '@media ');
+        if ($media !== false && !str_contains(substr($out, $media, $i - $media), '{')) {
+            continue;
+        }
+        preg_match('/(-?-?[a-zA-Z_][a-zA-Z0-9_-]*)$/', substr($out, 0, $i), $m);
+        $name = strtolower($m[1] ?? '');
+        $ok = $name !== '' ? in_array($name, ['rgb', 'rgba', 'hsl', 'hsla', 'hwb', 'lab', 'lch', 'oklab', 'oklch', 'color-mix', 'calc', 'min', 'max', 'clamp', 'var', 'linear-gradient', 'radial-gradient', 'conic-gradient', 'repeating-linear-gradient', 'repeating-radial-gradient', 'repeating-conic-gradient', 'repeat', 'minmax', 'fit-content', 'translate', 'translatex', 'translatey', 'rotate', 'scale', 'scalex', 'scaley', 'skew', 'skewx', 'skewy', 'matrix', 'cubic-bezier', 'steps', 'blur', 'brightness', 'contrast', 'drop-shadow', 'grayscale', 'hue-rotate', 'invert', 'opacity', 'saturate', 'sepia', 'counter', 'counters', 'not', 'is', 'where', 'has', 'nth-child', 'nth-last-child', 'nth-of-type', 'nth-last-of-type', 'lang', 'dir'], true) : $depth > 0;
+        if (!$ok) {
+            return false;
+        }
+        $depth++;
+    }
+    return true;
+};
+// Half free mixes, half rules with awkward pieces put in (so that many are taken).
+$psSelectors = ['a', '.wge-button', 'h1 > a', 'a:hover', 'li:nth-child(2n+1)', 'a[href^="x"]', ':root', 'a::after', 'a, b', ':not([x])', 'a:is(.b, [c])', ':not([)]', 'a[x:not(])'];
+$psValues = ['red', '1px', 'calc(1px + 2px)', 'var(--x, red)', '"x"', "'y'", '#fff', '1/2', 'rgb(0 0 0 / 50%)', '0 auto', 'url', '-1', '+2', '.5em'];
+$psPiece = static fn (): string => $psPieces[mt_rand(0, count($psPieces) - 1)];
+for ($k = 0; $k < 20000; $k++) {
+    $css = '';
+    if ($k % 2 === 0) {
+        for ($j = 0, $len = mt_rand(1, 24); $j < $len; $j++) {
+            $css .= $psPiece();
+        }
+    } else {
+        for ($r = 0, $rules = mt_rand(1, 3); $r < $rules; $r++) {
+            $value = $psValues[mt_rand(0, count($psValues) - 1)];
+            for ($j = 0, $len = mt_rand(0, 3); $j < $len; $j++) {
+                $value .= (mt_rand(0, 1) === 1 ? ' ' : '') . (mt_rand(0, 2) === 0 ? $psPiece() : $psValues[mt_rand(0, count($psValues) - 1)]);
+            }
+            $rule = $psSelectors[mt_rand(0, count($psSelectors) - 1)] . '{' . (mt_rand(0, 1) === 1 ? '--x' : 'color') . ':' . $value . '}';
+            $css .= mt_rand(0, 4) === 0 ? '@media (min-width:600px){' . $rule . '}' : $rule;
+        }
+    }
+    [$out] = Plugins::checkStyles($css);
+    if ($out === null) {
+        continue;
+    }
+    $psTaken++;
+    [$again] = Plugins::checkStyles($out);
+    if ($again !== $out || str_contains($out, '/*') || str_contains($out, '*/') || stripos($out, 'url(') !== false || !$psAllowed($out)) {
+        $psBad[] = [$css, $out, $again];
+    }
+    if ($out !== '' && count($psOuts) < 500) {
+        $psOuts[] = $out;
+    }
+}
+check($psBad === [] && $psTaken > 100, "random mixes (seed 20261212, 20000 tried, {$psTaken} taken): each taken is the same again, opens no comment, calls no function not listed: " . json_encode(array_slice($psBad, 0, 3), JSON_UNESCAPED_UNICODE));
+// And each, and every case taken, passes the renderer's own guard (E_STYLES: brackets closed by their own
+// kind, the review of #263, low 1), so that what the checker takes never stops the site's style.css.
+$psGuarded = [];
+foreach (array_merge(array_column($psCases['accepted'], 'out'), $psOuts) as $out) {
+    try {
+        $renderer->withPluginStyles(static fn (): array => [['id' => 'x', 'css' => $out]])->stylesheet();
+    } catch (\WebGenEngine\Source\RenderError $e) {
+        $psGuarded[] = $out;
+    }
+}
+check($psGuarded === [], 'what the checker takes, the renderer writes: ' . json_encode(array_slice($psGuarded, 0, 3), JSON_UNESCAPED_UNICODE));
+echo "  styles at random: 20000 tried, {$psTaken} taken\n";
+// What was taken, for a browser to read (the screen's check: no request out, no url( in its rules).
+if (getenv('WGE_STYLES_OUT') !== false && getenv('WGE_STYLES_OUT') !== '') {
+    file_put_contents((string) getenv('WGE_STYLES_OUT'), json_encode(array_merge(array_column($psCases['accepted'], 'out'), $psOuts), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+}
+// How long checking takes (§12.3): a plain file of about 20 KB, and the worst of 64 KB.
+$psPlain = str_repeat(".wge-button:hover, .wge-card > .wge-heading { color: var(--wge-color-accent, #b5542b); padding: calc(1rem + 2px) 0; }\n", 160);
+$psWorst = str_repeat('a{margin:1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1}', 400);
+$psWorst = substr($psWorst, 0, Plugins::MAX_STYLE_BYTES - 200);
+$psWorst = substr($psWorst, 0, (int) strrpos($psWorst, '}') + 1);
+$t0 = hrtime(true);
+[$psOutPlain] = Plugins::checkStyles($psPlain);
+$psMsPlain = (hrtime(true) - $t0) / 1e6;
+$t0 = hrtime(true);
+[$psOutWorst] = Plugins::checkStyles($psWorst);
+$psMsWorst = (hrtime(true) - $t0) / 1e6;
+check($psOutPlain !== null && $psOutWorst !== null, 'the measured ones are taken');
+echo sprintf("  styles checked: %d bytes in %.1f ms, %d bytes (the worst) in %.1f ms\n", strlen($psPlain), $psMsPlain, strlen($psWorst), $psMsWorst);
+
+// What the checker said is kept by the bytes' hash (the review of #263, low 2): each request opens the
+// plugins, and the densest 256 KB took up to 280 ms. Four plugins of the densest 64 KB that passes
+// (stars in a selector, the reviewer's time3), opened as the entry opens them each request.
+$psDir = sys_get_temp_dir() . '/wge-test-styles-' . bin2hex(random_bytes(4));
+$psDense = str_repeat('*', Plugins::MAX_STYLE_BYTES - 3) . '{}';
+foreach (['p1', 'p2', 'p3', 'p4'] as $id) {
+    mkdir("{$psDir}/{$id}", 0775, true);
+    file_put_contents("{$psDir}/{$id}/plugin.json", json_encode(['version' => 1, 'id' => $id, 'name' => $id, 'permissions' => ['styles'], 'styles' => [['file' => 'a.css']]]));
+    file_put_contents("{$psDir}/{$id}/a.css", $psDense);
+}
+$psDb = TestDb::open('sqlite::memory:');
+$psOpen = static function () use ($psDb, $psDir): array {
+    $t0 = hrtime(true);
+    $plugins = Plugins::open($psDb, $psDir, null, null, false, null, null, true, true);
+    return [(hrtime(true) - $t0) / 1e6, array_column($plugins->resolve()['list'], null, 'id')];
+};
+[$psCold, $psRows] = $psOpen();
+$psWarm = [];
+for ($k = 0; $k < 5; $k++) {
+    $psWarm[] = $psOpen()[0];
+}
+$psKey = Plugins::styleKey($psDense);
+$psKept = $psDb->query("SELECT COUNT(*) FROM plugin_styles WHERE hash = '{$psKey}'")->fetchColumn();
+check(array_column($psRows, 'state', 'id') === ['p1' => 'off', 'p2' => 'off', 'p3' => 'off', 'p4' => 'off'] && (int) $psKept === 1 && max($psWarm) < 60,
+    sprintf('the checker\'s answer kept by the bytes\' hash: opened again in %.1f ms at most (the first, %.1f ms): ', max($psWarm), $psCold) . json_encode([$psKept, array_column($psRows, 'state', 'id')]));
+echo sprintf("  4 x %d bytes of styles: the first open %.1f ms, again %.1f-%.1f ms\n", strlen($psDense), $psCold, min($psWarm), max($psWarm));
+check(array_values(array_diff(scandir("{$psDir}/p1") ?: [], ['.', '..'])) === ['a.css', 'plugin.json'], 'nothing is written beside the plugin\'s files');
+// The bytes changed (the same size, the same time): a new key, checked again, refused.
+$psMtime = filemtime("{$psDir}/p1/a.css");
+file_put_contents("{$psDir}/p1/a.css", 'a{background:url(x)}' . str_repeat(' ', strlen($psDense) - 20));
+touch("{$psDir}/p1/a.css", (int) $psMtime);
+[, $psRows] = $psOpen();
+check(($psRows['p1']['state'] ?? null) === 'broken' && str_contains($psRows['p1']['problem']['message'] ?? '', '使えない関数'), 'a file changed, keeping its size and time, is checked again: ' . json_encode($psRows['p1'] ?? null, JSON_UNESCAPED_UNICODE));
+// A refusal is kept too, and a row that does not read as an answer is worked out again.
+[, $psRows] = $psOpen();
+check(($psRows['p1']['state'] ?? null) === 'broken', 'a refusal kept is a refusal');
+$psDb->exec("UPDATE plugin_styles SET result = 'not json'");
+[, $psRows] = $psOpen();
+check(($psRows['p1']['state'] ?? null) === 'broken' && ($psRows['p2']['state'] ?? null) === 'off' && $psDb->query("SELECT result FROM plugin_styles WHERE hash = '{$psKey}'")->fetchColumn() !== 'not json', 'a row that does not read is checked again, and kept anew');
+// The checker's version is in the key: a row kept by another version is never used.
+$psDb->exec('DELETE FROM plugin_styles');
+$psDb->prepare('INSERT INTO plugin_styles (hash, result, at) VALUES (?, ?, ?)')->execute([hash('sha256', "1\n" . $psDense), '{"css":"a{color:red}"}', time()]);
+[, $psRows] = $psOpen();
+check(($psRows['p2']['state'] ?? null) === 'off' && (int) $psDb->query("SELECT COUNT(*) FROM plugin_styles WHERE hash = '{$psKey}'")->fetchColumn() === 1, 'a row of another checker\'s version is not used');
+// The second review of #263, low 1: an answer older than 30 days is never used, read or not; and the key
+// holds the checker's own source (Plugins.php's bytes), so that a checker changed without its version
+// raised never reads what an older one said. Each with an answer that would let url() through.
+$psEvil = '{"css":"b{background:url(https://e.example/a)}"}';
+$psStyles = static function () use ($psDb, $psDir): string {
+    $plugins = Plugins::open($psDb, $psDir, null, null, false, null, null, true, true);
+    $plugins->enable('p2', ['styles'], time());
+    return implode("\n", array_column($plugins->styles(), 'css'));
+};
+$psDb->exec("UPDATE plugin_styles SET result = '{$psEvil}', at = " . (time() - 100 * 86400));
+$psRead = [$psStyles(), $psStyles(), $psStyles()];
+check(!str_contains(implode('', $psRead), 'url(') && $psDb->query("SELECT COUNT(*) FROM plugin_styles WHERE result = '{$psEvil}'")->fetchColumn() == 0,
+    'an answer kept more than 30 days ago is not used, however often it would be read: ' . json_encode($psRead));
+$psDb->exec('DELETE FROM plugin_styles');
+$psDb->prepare('INSERT INTO plugin_styles (hash, result, at) VALUES (?, ?, ?)')->execute([hash('sha256', "2\n" . $psDense), $psEvil, time()]);
+check(!str_contains($psStyles(), 'url('), 'an answer kept under the version alone (its checker\'s source not in the key) is not used');
+$psDb = null;
+removeTree($psDir);
 
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";

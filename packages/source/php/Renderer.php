@@ -50,7 +50,7 @@ final class Renderer
     private const VERIFICATION = '/^[A-Za-z0-9_-]{43}$/D';
     /** Google Analytics (GA4): its measurement ID, and the site's file that sets it up (rendering.md §5). */
     private const MEASUREMENT_ID = '/^G-[A-Z0-9]{4,20}$/D';
-    /** (Six folders up at most: a category's page after its first is five down, blog/category/<name>/page/<n>/; rendering.md §7.9.) */
+    /** (Six folders up at most: a category's page after its first is five down, blog/category/<name>/page/<n>/; rendering.md §7.9, plugins.md §8.6.) */
     private const ANALYTICS_SRC = '#^(?:(?:\.\./){0,6}|/(?:(?!\.{1,2}/)[A-Za-z0-9._~-]+/){0,8})_wge/analytics\.js\?v=[0-9a-f]{16}$#D';
     /** Google Tag Manager (a web container): its ID, and the site's file that sets its queue up first
      *  (rendering.md §5, tag-manager.md). */
@@ -174,6 +174,15 @@ final class Renderer
      * @var (\Closure(): bool)|null
      */
     private ?\Closure $layoutStyles = null;
+
+    /**
+     * The plugins' styles at the end of the stylesheet (plugins.md §12): asked when the stylesheet is
+     * written, [{id, css}] each as the server checked and wrote it again (Plugins::checkStyles). Without
+     * it, none: the stylesheet is as before.
+     *
+     * @var (\Closure(): list<array{id: string, css: string}>)|null
+     */
+    private ?\Closure $pluginStyles = null;
 
     public function __construct(private readonly array $schema, private readonly array $theme, private readonly string $baseCss)
     {
@@ -345,6 +354,101 @@ final class Renderer
         return $copy;
     }
 
+    /** The same renderer, whose stylesheet ends with the plugins' styles $pluginStyles gives when it is written (plugins.md §12). */
+    public function withPluginStyles(\Closure $pluginStyles): self
+    {
+        $copy = clone $this;
+        $copy->pluginStyles = $pluginStyles;
+        return $copy;
+    }
+
+    /**
+     * The plugins' styles as lines of the stylesheet, after a line naming each plugin. Checked again here,
+     * after the server's checker (E_STYLES): a list of {id, css}, an id of a plugin's form, a css with
+     * no "<" (it is put in a <style> in the editor's preview), no backslash and no comment.
+     *
+     * @return list<string>
+     */
+    private static function pluginStyleLines(mixed $styles): array
+    {
+        if (!is_array($styles) || !array_is_list($styles)) {
+            throw new RenderError('E_STYLES', 'pluginStyles', '{id, css} の並びにしてください');
+        }
+        $lines = [];
+        foreach ($styles as $i => $s) {
+            if (!is_array($s) || array_keys($s) !== ['id', 'css']) {
+                throw new RenderError('E_STYLES', "pluginStyles[{$i}]", 'id と css だけにしてください');
+            }
+            if (!is_string($s['id']) || preg_match('/^[a-z][a-z0-9-]{0,31}$/D', $s['id']) !== 1) {
+                throw new RenderError('E_STYLES', "pluginStyles[{$i}].id", 'プラグインの id にしてください');
+            }
+            if (!is_string($s['css']) || !self::stylesGuarded($s['css'])) {
+                throw new RenderError('E_STYLES', "pluginStyles[{$i}].css", 'WebGenEngine が検査した CSS にしてください');
+            }
+            array_push($lines, "/* plugin {$s['id']} */", $s['css']);
+        }
+        return $lines;
+    }
+
+    /**
+     * The plugins' styles that passed stylesGuarded(), kept as they were (each page written asks again
+     * with the same styles: the second review of #263, low 2). At most STYLES_GUARDED_KEPT.
+     *
+     * @var array<string, true>
+     */
+    private static array $stylesGuarded = [];
+    private const STYLES_GUARDED_KEPT = 64;
+
+    /**
+     * The guard after the server's checker (E_STYLES): no "<" (it is put in a <style> in the preview), no
+     * backslash, no comment, no @ rule but @media (a layer's !important would be stronger than the
+     * preview's marks: the second review of #263), and brackets closed (bracketsClosed).
+     */
+    private static function stylesGuarded(string $css): bool
+    {
+        if (isset(self::$stylesGuarded[$css])) {
+            return true;
+        }
+        if (preg_match('/[<\\\\]|\/\*|\*\/|@(?!media )/', $css) !== 0 || !self::bracketsClosed($css)) {
+            return false;
+        }
+        if (count(self::$stylesGuarded) >= self::STYLES_GUARDED_KEPT) {
+            self::$stylesGuarded = [];
+        }
+        self::$stylesGuarded[$css] = true;
+        return true;
+    }
+
+    /**
+     * Whether every bracket of $css ("[", "(", "{") is closed by its own kind, innermost first, outside
+     * its strings (the review of #263, low 1): one left open takes all after it, the next plugin's
+     * styles and the preview's marks. A string not closed, or one with a line break in it (the browser
+     * ends a string there: the second review of #263), is as a bracket not closed. Only the quotes,
+     * brackets and line breaks are looked at, the rest taken out first (the same review, low 2).
+     */
+    private static function bracketsClosed(string $css): bool
+    {
+        $css = (string) preg_replace('/[^"\'\[\](){}\n\r\f]+/', '', $css);
+        $open = [];
+        $pairs = [']' => '[', ')' => '(', '}' => '{'];
+        $n = strlen($css);
+        for ($i = 0; $i < $n; $i++) {
+            $c = $css[$i];
+            if ($c === '"' || $c === "'") {
+                $end = strpos($css, $c, $i + 1);
+                if ($end === false || strpbrk(substr($css, $i + 1, $end - $i - 1), "\n\r\f") !== false) {
+                    return false;
+                }
+                $i = $end;
+            } elseif ($c === '[' || $c === '(' || $c === '{') {
+                $open[] = $c;
+            } elseif (isset($pairs[$c]) && array_pop($open) !== $pairs[$c]) {
+                return false;
+            }
+        }
+        return $open === [];
+    }
+
     /** The page in its layout (withTemplate), or as it is. */
     private function templated(Document $doc): Document
     {
@@ -470,27 +574,107 @@ final class Renderer
         if (!self::isObject($theme)) {
             throw new RenderError('E_THEME', '', 'テーマはオブジェクトで指定してください');
         }
-        self::checkGroup($theme, 'space', $schema['tokens']['space'], self::LENGTH);
-        self::checkGroup($theme, 'fontSize', $schema['theme']['fontSize'], self::LENGTH, array_fill_keys($schema['theme']['fontSizeOptional'], self::HEADING_SIZE));
-        self::checkGroup($theme, 'width', $schema['theme']['width'], self::LENGTH);
-        self::checkScalar($theme, 'radius', self::LENGTH);
-        self::checkScalar($theme, 'breakpoint', self::BREAKPOINT);
-        self::checkGroup($theme, 'color', $schema['theme']['color'], self::COLOR, array_fill_keys($schema['theme']['colorOptional'], self::COLOR));
-        self::checkGroup($theme, 'font', ['body'], self::FONT, ['stylesheet' => self::fontStylesheetsOk(...), 'lineHeight' => self::LINE_HEIGHT, 'buttonWeight' => self::WEIGHT, 'heading' => self::FONT]);
-        // Groups a theme may leave out: looks chosen by name, and the sizes of square logos.
+        $groups = self::themeGroups($schema);
+        self::checkGroup($theme, 'space', ...$groups['space']);
+        self::checkGroup($theme, 'fontSize', ...$groups['fontSize']);
+        self::checkGroup($theme, 'width', ...$groups['width']);
+        self::checkScalar($theme, 'radius', self::THEME_SCALARS['radius']);
+        self::checkScalar($theme, 'breakpoint', self::THEME_SCALARS['breakpoint']);
+        self::checkGroup($theme, 'color', ...$groups['color']);
+        self::checkGroup($theme, 'font', ...$groups['font']);
         if (array_key_exists('decor', $theme)) {
-            $choices = array_map(static fn (array $values): string => '/^(?:' . implode('|', array_map(static fn (string $v): string => preg_quote($v, '/'), $values)) . ')$/D', $schema['theme']['decor']);
-            self::checkGroup($theme, 'decor', [], '', $choices);
+            self::checkGroup($theme, 'decor', ...$groups['decor']);
         }
         if (array_key_exists('logo', $theme)) {
-            self::checkGroup($theme, 'logo', [], '', array_fill_keys($schema['theme']['logo'], self::SIZE));
+            self::checkGroup($theme, 'logo', ...$groups['logo']);
         }
-        $known = ['space', 'fontSize', 'width', 'radius', 'breakpoint', 'color', 'font', 'decor', 'logo'];
+        $known = [...array_keys($groups), ...array_keys(self::THEME_SCALARS)];
         foreach (array_keys($theme) as $k) {
             if (!in_array((string) $k, $known, true)) {
                 throw new RenderError('E_THEME', (string) $k, '使えない項目です');
             }
         }
+    }
+
+    /** A theme's values that are no group, with their check. */
+    private const THEME_SCALARS = ['radius' => self::LENGTH, 'breakpoint' => self::BREAKPOINT];
+
+    /**
+     * A theme's groups, each [the keys it must have, their check, the keys it may have with theirs], as
+     * render.mjs's themeGroups: what validateTheme checks and knownTheme keeps, written once (a key added
+     * here is known to both).
+     *
+     * @return array<string, array{0: list<string>, 1: string, 2: array<string, string|\Closure>}>
+     */
+    private static function themeGroups(array $schema): array
+    {
+        return [
+            'space' => [$schema['tokens']['space'], self::LENGTH, []],
+            'fontSize' => [$schema['theme']['fontSize'], self::LENGTH, array_fill_keys($schema['theme']['fontSizeOptional'], self::HEADING_SIZE)],
+            'width' => [$schema['theme']['width'], self::LENGTH, []],
+            'color' => [$schema['theme']['color'], self::COLOR, array_fill_keys($schema['theme']['colorOptional'], self::COLOR)],
+            'font' => [['body'], self::FONT, ['stylesheet' => self::fontStylesheetsOk(...), 'lineHeight' => self::LINE_HEIGHT, 'buttonWeight' => self::WEIGHT, 'heading' => self::FONT]],
+            // Groups a theme may leave out: looks chosen by name, and the sizes of square logos.
+            'decor' => [[], '', array_map(static fn (array $values): string => '/^(?:' . implode('|', array_map(static fn (string $v): string => preg_quote($v, '/'), $values)) . ')$/D', $schema['theme']['decor'])],
+            'logo' => [[], '', array_fill_keys($schema['theme']['logo'], self::SIZE)],
+        ];
+    }
+
+    /** A look chosen by a name that a later version may add (decor): a name, not any text. */
+    private const DECOR_NAME = '/^[a-z][a-z0-9-]{0,31}$/D';
+
+    /**
+     * A theme as this version reads one from a file (theme.json; updates.md §11), as render.mjs's
+     * knownTheme: what a later version may have written that this one does not know left out, so that
+     * the site is served with the rest. Left out: a key no group of this version has (a group, or a key
+     * in one), and a look (decor) chosen by a name this version does not have. Returns [the theme without
+     * them, their places ("fontSize.h9", "shadow") in the order of their bytes (UTF-8: of their code
+     * points)]. What it keeps is not checked here: validateTheme checks it as before; a theme that is no
+     * object is returned as it is.
+     *
+     * @return array{0: mixed, 1: list<string>}
+     */
+    public static function knownTheme(array $schema, mixed $theme): array
+    {
+        if (!self::isObject($theme)) {
+            return [$theme, []];
+        }
+        // The keys of each group, as validateTheme checks them (themeGroups).
+        $groups = array_map(static fn (array $g): array => [...$g[0], ...array_map('strval', array_keys($g[2]))], self::themeGroups($schema));
+        $unknown = [];
+        $out = [];
+        foreach ($theme as $k => $values) {
+            $k = (string) $k;
+            if (array_key_exists($k, self::THEME_SCALARS)) {
+                $out[$k] = $values;
+                continue;
+            }
+            if (!array_key_exists($k, $groups)) {
+                $unknown[] = $k;
+                continue;
+            }
+            // A group of keys from "0" up is read as an array here, and as an object by render.mjs, which
+            // reads a group written as an array as one with keys from "0" up: either way its keys are
+            // its places, none of them known, and the two leave out the same (an empty one stays empty).
+            if (!is_array($values)) {
+                $out[$k] = $values;
+                continue;
+            }
+            $kept = [];
+            foreach ($values as $key => $v) {
+                $key = (string) $key;
+                $laterLook = $k === 'decor' && in_array($key, $groups['decor'], true) && is_string($v) && preg_match(self::DECOR_NAME, $v) === 1
+                    && !in_array($v, $schema['theme']['decor'][$key], true);
+                if (!in_array($key, $groups[$k], true) || $laterLook) {
+                    $unknown[] = "{$k}.{$key}";
+                } else {
+                    $kept[$key] = $v;
+                }
+            }
+            $out[$k] = $kept;
+        }
+        usort($unknown, 'strcmp');
+        return [$out, $unknown];
     }
 
     private function classesOf(array $comp, array $props): array
@@ -1423,7 +1607,12 @@ final class Renderer
         foreach ($s['tokens']['space'] as $k) {
             $lines[] = '.wge-padding-' . self::slug($k) . " { padding-block: var(--wge-space-{$k}); }";
         }
-        array_push($lines, '', "@media (max-width: {$t['breakpoint']}) {", '  .wge-grid { grid-template-columns: minmax(0, 1fr); }', ...[...$narrow, '}', '']);
+        array_push($lines, '', "@media (max-width: {$t['breakpoint']}) {", '  .wge-grid { grid-template-columns: minmax(0, 1fr); }', ...[...$narrow, '}']);
+        // The plugins' styles last (plugins.md §12): after WGE's own rules, those for narrow screens too.
+        if ($this->pluginStyles !== null) {
+            array_push($lines, ...self::pluginStyleLines(($this->pluginStyles)()));
+        }
+        $lines[] = '';
         return implode("\n", $lines);
     }
 }
