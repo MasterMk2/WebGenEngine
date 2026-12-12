@@ -113,6 +113,12 @@ const WIDGET_NEXT = {
   search: '検索は今後の版で対応します。',
 };
 const MAX_RECENT = 20;
+// The top page's lists of the latest posts made RecentPosts (the review of #225, information 1); the others as measured, said.
+const MAX_FRONT_RECENT = 4;
+// A post's own words in a list of them, beside its link: a box named for its date, category or tags
+// (not WordPress's post_class() names, which every box of a post has: POST_CLASS), or words of a date.
+const POST_INFO = /(?:^|[-_])(?:date|time|posted|cat|cats|category|categories|tag|tags)(?:$|[-_])/;
+const POST_DATE = /^\d{4}\s*[./年-]\s*\d{1,2}\s*[./月-]\s*\d{1,2}\s*日?\s*(?:[（(][^）)]{1,4}[）)])?$/;
 
 // ------------------------------------------------------------ small helpers
 
@@ -520,7 +526,30 @@ const union = (rects) => {
   return { x, y, w: Math.max(...rects.map((r) => r.x + r.w)) - x, h: Math.max(...rects.map((r) => r.y + r.h)) - y };
 };
 // A box's shape, words left out: whether boxes repeat (cards, columns).
-const shapeOf = (n) => `${n.tag}(${n.kids.filter((k) => !offscreen(k)).map(shapeOf).join(',')})`;
+// A box's shape: its tag and its children's shapes, as a number (the same for the same shape in a
+// page), each box's worked out once: spelled out again at every level, a deep page took long (the
+// review of #225, information 1).
+const SHAPE_IDS = new WeakMap();
+const SHAPE_OF = new WeakMap();
+const NO_PAGE = {};
+function shapeOf(n) {
+  let id = SHAPE_OF.get(n);
+  if (id !== undefined) return id;
+  const page = n.page ?? NO_PAGE;
+  let ids = SHAPE_IDS.get(page);
+  if (ids === undefined) {
+    ids = new Map();
+    SHAPE_IDS.set(page, ids);
+  }
+  const key = `${n.tag}(${n.kids.filter((k) => !offscreen(k)).map(shapeOf).join(',')})`;
+  id = ids.get(key);
+  if (id === undefined) {
+    id = ids.size;
+    ids.set(key, id);
+  }
+  SHAPE_OF.set(n, id);
+  return id;
+}
 // A box's look and words, positions left out: whether two pages' headers are the same.
 const slider = (n) => {
   if (n.cls.some((c) => SLIDER.test(c))) return true;
@@ -1822,10 +1851,11 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     }
     // The top page's lists of the latest posts (§3.7.7, B14): the posts are WordPress's when it was
     // measured, so RecentPosts (the site's latest) stands for each; outside the page's own text and the sidebar.
+    let moreRecent = false;
     if (kind === 'front') {
-      for (const news of recentListsOf(p, middle, (n) => inSidebar(n) || content.some((c) => within(n, c) || within(c, n)))) {
-        roleMap.set(news.node, { type: 'part', part: 'RecentPosts', props: news.props, recent: news });
-      }
+      const recent = recentListsOf(p, middle, (n) => inSidebar(n) || content.some((c) => within(n, c) || within(c, n)));
+      for (const news of recent.lists) roleMap.set(news.node, { type: 'part', part: 'RecentPosts', props: news.props, recent: news });
+      moreRecent = recent.more;
     }
     // What else a kind of page shows (§3.7.7); one post's or page's own boxes are said (DYNAMIC).
     const siteHref = (a) => {
@@ -1896,6 +1926,8 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     const others = new Set(wide1280.filter((q) => q !== p).flatMap((q) => middleOf(regions.get(q)).map(signature)));
     const fixed = kind === 'front' ? [] : middle.filter((b) => others.has(signature(b)));
     const before = snapshot(p);
+    // More lists of the latest posts than the top page makes RecentPosts: the rest as measured (said once).
+    if (moreRecent) tell('front-recent-many', area, 'guess', `記事の並び（${MAX_FRONT_RECENT + 1} つ目から）`, `「最近の記事」の部品にするのは、トップページの記事の並び ${MAX_FRONT_RECENT} つまでです。${MAX_FRONT_RECENT + 1} つ目からは、測ったときの記事のタイトルのまま変換しました`, '必要なら、エディタで「最近の記事」の部品に置き換えてください。', [], p.name);
     const conv = converter(p, area, { roles: roleMap, kind, extra: kind === 'front' ? null : (n) => !fixed.some((b) => within(n, b)) });
     const split = splitBands(p, middle);
     gapsAbove([...r.header, ...split, ...r.footer]);
@@ -1974,36 +2006,67 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     const notes = `${dated ? '' : '元のテーマに無い日付が表示されます。'}${termed ? 'カテゴリー・タグは表示されません。' : ''}`;
     return { props, view: { props, notes, many: across > 3 ? across : 0 } };
   }
-  // The top page's lists of the latest posts (§3.7.7, B14): boxes of one shape side by side, two or
-  // more, each one post's: its links to published posts of the export's table (links.json) all to the
-  // same one, or, without the table, one box of WordPress's class for a post (post_class(): type-post)
-  // in it. A box of more than one post (columns of news and of the blog side by side) is no item: the
-  // lists in it are looked at instead. A run of cards that link to pages, or say nothing of posts, is
-  // no such list (converted as measured, as before).
+  // The top page's lists of the latest posts (§3.7.7, B14; the review of #225): boxes of one shape side
+  // by side, each one post's, each another post: its links to published posts of the export's table
+  // (links.json) all to the same one, or, without the table, one box of WordPress's class for a post
+  // (post_class(): type-post) in it. Words of a box's own are a post's only (postWords); the list's box
+  // has none. Three posts or more, or two that each say a post's date or class. Not in a menu (nav,
+  // the plugin's menu mark) nor in a widget area (the widget's own part, its number of posts). A box
+  // of more than one post (columns of news and of the blog) is no item: the lists in it are looked at
+  // instead. Cards that link to pages, features each with a link, a sentence with links, buttons, are
+  // converted as measured, as before. MAX_FRONT_RECENT lists at most; with more, "more" says so.
   function recentListsOf(p, middle, outside) {
     const found = [];
+    const menus = rangesOf(p, 'menu');
+    const areas = [...rangesOf(p, 'widget'), ...rangesOf(p, 'sidebar')];
+    const widgetBoxes = widgetRolesOf(p);
+    const fenced = (n) => {
+      for (let x = n; x; x = x.parent) if (x.tag === 'nav' || x.attrs.role === 'navigation' || widgetBoxes.has(x)) return true;
+      return menus.some((r) => inRange(n, r)) || areas.some((r) => inRange(n, r));
+    };
+    const excerpts = rangesOf(p, 'excerpt');
+    const postClass = (x) => hasCls(x, ['type-post']);
+    // A box's own words that say the post (its link's, a date, its category or tags, its excerpt, its
+    // title around its link), or none of its own.
+    const postWords = (x, item) => {
+      if (x.text === '' && !x.runs) return true;
+      for (let y = x; y && y !== item.parent; y = y.parent) {
+        if (y.tag === 'a' || y.tag === 'time' || [y.id, ...y.cls].some((c) => c && !POST_CLASS.test(c) && POST_INFO.test(c))) return true;
+      }
+      if (excerpts.some((r) => inRange(x, r)) || POST_DATE.test(cleanWords(x.text))) return true;
+      const link = [...walk(x)].find((y) => y !== x && y.tag === 'a');
+      return link !== undefined && cleanWords(x.text) === cleanWords(textOf(link));
+    };
+    const dated = (item) => [...walk(item)].some((x) => x.tag === 'time' || postClass(x) || POST_DATE.test(cleanWords(x.text)) || [x.id, ...x.cls].some((c) => c && /(?:^|[-_])(?:date|posted)(?:$|[-_])/.test(c)));
+    // The post an item is (its address, or without the table its first link's), or null.
     const postOf = (item) => {
-      if (postPaths === null) return [...walk(item)].filter((x) => hasCls(x, ['type-post'])).length === 1 ? '' : null;
+      for (const x of walk(item)) if (!offscreen(x) && !postWords(x, item)) return null;
+      if (postPaths === null && [...walk(item)].filter(postClass).length !== 1) return null;
       const linked = new Set();
       for (const a of walk(item)) {
         if (a.tag !== 'a' || offscreen(a)) continue;
         const t = linkTarget(a.attrs.href, home, p.box.url);
         const path = typeof t.href === 'string' ? t.href.split('#')[0] : null;
-        if (path !== null && postPaths.has(path)) linked.add(path);
+        if (path === null) continue;
+        if (postPaths === null) return path;
+        if (postPaths.has(path)) linked.add(path);
+        if (linked.size > 1) return null;
       }
       return linked.size === 1 ? [...linked][0] : null;
     };
     for (const b of middle) {
       for (const n of walk(b)) {
-        if (outside(n) || found.some((f) => within(n, f.node) || within(f.node, n))) continue;
+        if (outside(n) || fenced(n) || n.text !== '' || n.runs || found.some((f) => within(n, f.node) || within(f.node, n))) continue;
         const flow = n.kids.filter((k) => !offscreen(k));
         if (flow.length < 2 || !flow.every((k) => shapeOf(k) === shapeOf(flow[0]))) continue;
+        if (flow.length < 3 && !flow.every(dated)) continue;
         const paths = flow.map(postOf);
-        if (paths.some((x) => x === null)) continue;
-        found.push({ node: n, ...recentProps(flow, paths) });
+        if (paths.some((x) => x === null) || new Set(paths).size !== paths.length) continue;
+        if (found.length === MAX_FRONT_RECENT) return { lists: found, more: true };
+        found.push({ node: n, ...recentProps(flow, postPaths === null ? null : paths) });
       }
     }
-    return found;
+    return { lists: found, more: false };
   }
   // A list of the latest posts as RecentPosts (B14, 推奨で決定): with pictures, its look as a list's
   // (postListProps); without, its dates as rows, else its titles; its count, the posts measured (20 at
