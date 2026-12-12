@@ -714,8 +714,11 @@ function wgi_write_whole($file, $content, $private = false)
 // A file with a secret in it (MySQL's password in settings.php, mysql.md §4.1): its owner's alone
 // whoever PHP runs as and whether that can be told (not as wgi_private() says), from its first byte:
 // written aside under umask 077, then 0600, then renamed. Whether it ended so is wgi_secret_open's.
-function wgi_write_secret($file, $content)
-{
+function wgi_write_secret(
+    $file,
+    #[\SensitiveParameter]
+    $content
+) {
     $tmp = wgi_aside($file);
     $mask = function_exists('umask') ? umask(077) : null;
     $written = @file_put_contents($tmp, $content) === strlen($content);
