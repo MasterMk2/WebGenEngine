@@ -672,6 +672,22 @@ test('the line of the site\'s top: where it sends, changed by hand, taken away, 
   assert.deepEqual(topTargets(list.editions.map((e) => (e.id === '2025' ? { ...e, visibility: 'private' } : e))).map((e) => e.id), ['2026']);
 });
 
+test('the line of the site\'s top where each edition is at an address of its own (§14.11.4)', () => {
+  const list = folderList();
+  const away = readTop({ id: '2026', url: 'https://2026.fest.example/', kind: 'redirect', state: 'ok', rootUrl: 'https://fest.example/' });
+  assert.equal(away.rootUrl, 'https://fest.example/', 'the top\'s address is read');
+  assert.equal(topRootUrl(away, list.editions), 'https://fest.example/', 'said by the server: not made from where it sends');
+  assert.deepEqual(topLine(away, list.editions), { text: 'サイトのトップ（https://fest.example/）は、「2026 年のサイト」（https://2026.fest.example/）へ転送しています。', tone: 'ok', canChange: true });
+  assert.equal(topRootUrl({ ...away, rootUrl: undefined }, list.editions), null, 'without it, none made from another host');
+  assert.equal(readTop({ id: '2026', url: null, kind: 'redirect', state: 'ok', rootUrl: 'javascript:x' }).rootUrl, undefined, 'only an http(s) address');
+  assert.equal('rootUrl' in readTop(list.top), false, 'without it, the top read as before');
+  const [problem] = readProblems([{ reason: 'folder-host', host: 'www.fest.example', message: 'x' }]);
+  assert.equal(problem.host, 'www.fest.example');
+  assert.equal(problemWords(problem), 'このフォルダ名から作るアドレス（www.fest.example）は、サイトのトップ・確認用サイト・管理画面のどれかと同じになるため使えません。別の名前にしてください。');
+  assert.equal(readProblems([{ reason: 'folder-taken', host: 'x' }])[0].host, undefined, 'a host only with folder-host');
+  assert.match(manageRefusal({ reason: 'folder-host' }), /管理画面のどれかと同じ/);
+});
+
 test('what the list read again says of a move to folders and of a change of the top whose answer did not come', () => {
   const before = folderList({ editions: folderList().editions.map((e) => ({ ...e, folder: e.id === '2026' ? undefined : e.folder })), top: null });
   assert.equal(foldersOutcome(before, '2026'), 'not-done');
