@@ -398,8 +398,8 @@ check(array_values(array_diff($withTable['tables'], $without['tables'])) === $me
 
 // ------------------------------------------------- part 7: a backup put back brings a file back, without its row
 
-// A backup is a copy of SQLite's file; MySQL's form is still to come (mysql.md §6, 6).
-if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+// A backup is a copy of SQLite's file, or on MySQL its tables' rows (mysql.md §4.2).
+{
     $bkData = $tmp . '/bk-data';
     $bkSite = $tmp . '/bk-data/site';
     mkdir($bkSite, 0775, true);

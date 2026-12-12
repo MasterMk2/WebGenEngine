@@ -3843,9 +3843,9 @@ $lyFront = null;
 removeTree($lyDir);
 
 // A backup puts back the layouts with the pages, which pages are without one and which titles moved.
-// (A backup is a copy of SQLite's file; MySQL's form is still to come, mysql.md §6, 6.)
+// (A backup is a copy of SQLite's file, or on MySQL its tables' rows: mysql.md §4.2.)
 require_once __DIR__ . '/Backups.php';
-if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+{
     $lbDir =sys_get_temp_dir() . '/wge-test-lyb-' . bin2hex(random_bytes(4));
     mkdir($lbDir . '/site', 0775, true);
     $lbDb = TestDb::open('sqlite:' . $lbDir . '/wge.sqlite');
