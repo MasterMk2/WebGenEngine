@@ -186,13 +186,124 @@ $rvPost('/api/pages/part-header/draft', ['source' => $rvBody('新しいヘッダ
 [$publishStatus] = $rvPost('/api/pages/part-header/publish', ['revision' => 1, 'request' => $body['review']['id'] ?? 0], 'e1');
 check($status === 200 && $publishStatus === 200 && $rvOf('part-header')['state'] === 'published', 'the header is asked for and published as a page is');
 
-// Things of data types have no way to ask yet (review.md §7).
+// Things of data types are asked for, sent back, taken back and published from a request as pages
+// are (review.md §4.7), with their own form's rule: what is asked for has its required fields.
+$rvEvent = static fn (array $more = []): array => ['id' => 'event', 'label' => '企画', 'title' => 'name', 'fields' => [
+    ['name' => 'name', 'label' => '名前', 'type' => 'text'],
+    ['name' => 'place', 'label' => '場所', 'type' => 'text', 'required' => true],
+    ['name' => 'memo', 'label' => 'メモ', 'type' => 'text'] + $more,
+]];
+$rvTypes = Data::fromDeclaration(['version' => 1, 'types' => [$rvEvent()]]);
+$rvThing = static fn (array $fields): string => json_encode(['v' => 1, 'fields' => $fields], JSON_UNESCAPED_UNICODE) . "\n";
 $dataDir = sys_get_temp_dir() . '/wge-test-review-data-' . bin2hex(random_bytes(4));
 mkdir($dataDir);
-$withData = new Api(PageStore::openDatabase('sqlite::memory:'), $dataDir, $format, $renderer, site: new Site('合成の祭', $schema), data: Data::fromDeclaration(['version' => 1, 'types' => [['id' => 'event', 'label' => '企画', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]]));
-$withData->handle('POST', '/api/pages/data-event-a/load', json_encode(['initialSource' => "{\"v\":1,\"fields\":{\"name\":\"合成\"}}\n", 'create' => true]), $json);
-[$status, $body] = $withData->handle('POST', '/api/pages/data-event-a/request', json_encode(['revision' => 0]), $json);
-check($status === 409 && $body['reason'] === 'entry', 'a thing of a data type cannot be asked for yet');
+$dataDb = PageStore::openDatabase('sqlite::memory:');
+$dataClock = 2_000_000_000_000;
+$dataNow = static function () use (&$dataClock): int {
+    return $dataClock += 1000;
+};
+$dataApi = static fn (?Data $data): Api => new Api($dataDb, $dataDir, $format, $renderer, $dataNow, site: new Site('合成の祭', $schema), data: $data);
+$withData = $dataApi($rvTypes);
+// By reference: the Api is made again below with other declarations, on the same database.
+$dPost = static function (string $path, array $body, ?string $as = null) use (&$withData, $json): array {
+    return $withData->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json + ($as === null ? [] : ['x-svc-actor' => $as]));
+};
+$dGet = static function (string $path, ?string $as = null) use (&$withData): array {
+    return $withData->handle('GET', $path, '', $as === null ? [] : ['x-svc-actor' => $as]);
+};
+$dTables = static fn (): array => $dataDb->query("SELECT name FROM sqlite_master WHERE type IN ('table', 'index') ORDER BY name")->fetchAll(PDO::FETCH_COLUMN);
+$dOf = static function (string $page, string $as = 'w1') use ($dGet): ?array {
+    [, $body] = $dGet('/api/reviews', $as);
+    foreach ($body['reviews'] as $r) {
+        if ($r['page'] === $page) {
+            return $r;
+        }
+    }
+    return null;
+};
+$dKinds = static fn (string $page): array => array_column($dGet("/api/pages/{$page}/versions")[1]['versions'], 'kind');
+
+$dPost('/api/pages/data-event-a/load', ['initialSource' => $rvThing(['name' => '合成の夕べ']), 'create' => true], 'w1');
+$dTablesBefore = $dTables();
+[$status, $body] = $dPost('/api/pages/data-event-a/request', ['revision' => 0, 'note' => '見てください'], 'w1');
+check($status === 409 && ($body['reason'] ?? null) === 'incomplete' && ($body['field'] ?? null) === 'place' && $dTables() === $dTablesBefore && !in_array('request', $dKinds('data-event-a'), true), 'a thing without a required field is not asked for (the field named), and nothing is kept: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+$dPost('/api/pages/data-event-a/draft', ['source' => $rvThing(['name' => '', 'place' => '講堂']), 'baseRevision' => 0], 'w1');
+[$status, $body] = $dPost('/api/pages/data-event-a/request', ['revision' => 1], 'w1');
+check($status === 409 && ($body['reason'] ?? null) === 'incomplete' && ($body['field'] ?? null) === 'name', 'nor one without its title');
+$dPost('/api/pages/data-event-a/draft', ['source' => $rvThing(['name' => '合成の夕べ', 'place' => '講堂']), 'baseRevision' => 1], 'w1');
+[$status, $body] = $dPost('/api/pages/data-event-a/request', ['revision' => 1], 'w1');
+check($status === 409 && ($body['reason'] ?? null) === 'stale' && $dTables() === $dTablesBefore, 'a request at a revision that is not the thing\'s draft\'s is stale (someone saved since), and keeps nothing');
+[$status, $body] = $dPost('/api/pages/data-event-a/request', ['revision' => 2, 'note' => '確認を'], 'w1');
+$dAsked = $body['review'] ?? [];
+check($status === 200 && $dAsked['page'] === 'data-event-a' && $dAsked['state'] === 'open' && $dAsked['by'] === 'w1' && $dAsked['note'] === '確認を' && $dAsked['live'] === null && $dAsked['revision'] === 2, 'with its fields, a thing is asked for: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[, $source] = $dGet('/api/pages/data-event-a/versions/' . ($dAsked['version'] ?? 0));
+check(($source['source'] ?? null) === $rvThing(['name' => '合成の夕べ', 'place' => '講堂']) && ($dOf('data-event-a')['id'] ?? null) === ($dAsked['id'] ?? -1), 'the content asked for is kept as a version, and the request is in the list');
+[$status, $body] = $dPost('/api/pages/data-event-a/withdraw', ['request' => $dAsked['id'] ?? 0], 'w2');
+check($status === 403 && ($body['reason'] ?? null) === 'not-yours' && ($dOf('data-event-a')['state'] ?? null) === 'open', 'another writer cannot take back a thing\'s request');
+
+// Another thing's request is never answered by naming it here (an older or another screen).
+$dPost('/api/pages/data-event-b/load', ['initialSource' => $rvThing(['name' => '別の企画', 'place' => '中庭']), 'create' => true], 'w2');
+$dPost('/api/pages/data-event-b/draft', ['source' => $rvThing(['name' => '別の企画', 'place' => '体育館']), 'baseRevision' => 0], 'w2');
+[, $body] = $dPost('/api/pages/data-event-b/request', ['revision' => 1], 'w2');
+$dOther = $body['review'] ?? ['id' => 0];
+[$publishA] = $dPost('/api/pages/data-event-a/publish', ['revision' => 2, 'request' => $dOther['id']], 'e1');
+[$publishB, $body] = $dPost('/api/pages/data-event-b/publish', ['revision' => 1, 'request' => $dAsked['id'] ?? 0], 'e1');
+[$rejectB] = $dPost('/api/pages/data-event-b/reject', ['request' => $dAsked['id'] ?? 0, 'reason' => '取り違え'], 'e1');
+[$withdrawB] = $dPost('/api/pages/data-event-b/withdraw', ['request' => $dAsked['id'] ?? 0], 'w1');
+check($publishA === 409 && $publishB === 409 && ($body['reason'] ?? null) === 'closed' && $rejectB === 409 && $withdrawB === 409 && !in_array('publish', $dKinds('data-event-a'), true) && !in_array('publish', $dKinds('data-event-b'), true) && ($dOf('data-event-a')['state'] ?? null) === 'open' && ($dOf('data-event-b')['state'] ?? null) === 'open', 'a thing\'s request named on another thing is closed there: nothing published, sent back nor taken back');
+
+// Written again by someone else after asking: what was asked for is no longer the draft.
+$dPost('/api/pages/data-event-a/draft', ['source' => $rvThing(['name' => '合成の夕べ', 'place' => '講堂', 'memo' => '書き足し']), 'baseRevision' => 2], 'w2');
+check(($dOf('data-event-a')['changed'] ?? null) === true && ($dOf('data-event-a')['revision'] ?? null) === 3, 'written again after asking, the thing\'s request says so');
+[$status, $body] = $dPost('/api/pages/data-event-a/publish', ['revision' => 3, 'request' => $dAsked['id'] ?? 0], 'e1');
+check($status === 409 && ($body['reason'] ?? null) === 'changed' && !in_array('publish', $dKinds('data-event-a'), true), 'what was not asked for is not published as the thing\'s request');
+[$status, $body] = $dPost('/api/pages/data-event-a/reject', ['request' => $dAsked['id'] ?? 0, 'reason' => '場所を確かめてください'], 'e1');
+check($status === 200 && $body['review']['state'] === 'rejected' && $body['review']['reason'] === '場所を確かめてください' && $dOf('data-event-a')['reason'] === '場所を確かめてください', 'an editor sends a thing\'s request back, with the reason the writer sees');
+[, $body] = $dPost('/api/pages/data-event-a/request', ['revision' => 3, 'note' => '直しました'], 'w1');
+$dAgain = $body['review'] ?? ['id' => 0];
+[$status, $body] = $dPost('/api/pages/data-event-a/publish', ['revision' => 3, 'request' => $dAgain['id']], 'e1');
+check($status === 200 && $body['version']['kind'] === 'publish' && $body['review']['state'] === 'published' && $body['review']['decidedBy'] === 'e1' && $body['review']['asRequested'] === true, 'asked again, an editor publishes the thing from the request: ' . json_encode($body['review'] ?? $body, JSON_UNESCAPED_UNICODE));
+check(($dOf('data-event-a')['live'] ?? null) === ($body['version']['id'] ?? -1) && ($dOf('data-event-a')['changed'] ?? null) === false, 'and it is the thing\'s version live');
+[$status, $body] = $dPost('/api/pages/data-event-a/request', ['revision' => 3], 'w1');
+check($status === 409 && ($body['reason'] ?? null) === 'same', 'the thing as it is on the site is not asked for again');
+
+// Published from the thing's form at once: the request is done all the same.
+$dPost('/api/pages/data-event-a/draft', ['source' => $rvThing(['name' => '合成の夕べ', 'place' => '大講堂']), 'baseRevision' => 3], 'w1');
+[, $body] = $dPost('/api/pages/data-event-a/request', ['revision' => 4], 'w1');
+$dThird = $body['review'] ?? ['id' => 0];
+[$status] = $dPost('/api/pages/data-event-a/publish', ['revision' => 4], 'e1');
+$dDone = $dOf('data-event-a') ?? [];
+check($status === 200 && ($dDone['id'] ?? null) === $dThird['id'] && ($dDone['state'] ?? null) === 'published' && array_key_exists('decidedBy', $dDone) && $dDone['decidedBy'] === null, 'a thing published from its form at once answers its request: ' . json_encode($dDone, JSON_UNESCAPED_UNICODE));
+
+// A field made required after asking: the request is not published without it, and stays open.
+$dPost('/api/pages/data-event-a/draft', ['source' => $rvThing(['name' => '合成の夕べ', 'place' => '大講堂', 'memo' => '']), 'baseRevision' => 4], 'w1');
+[, $body] = $dPost('/api/pages/data-event-a/request', ['revision' => 5], 'w1');
+$dFourth = $body['review'] ?? ['id' => 0];
+$withData = $dataApi(Data::fromDeclaration(['version' => 1, 'types' => [$rvEvent(['required' => true])]]));
+[$status, $body] = $dPost('/api/pages/data-event-a/publish', ['revision' => 5, 'request' => $dFourth['id']], 'e1');
+check($status === 409 && ($body['reason'] ?? null) === 'incomplete' && ($body['field'] ?? null) === 'memo' && ($dOf('data-event-a')['state'] ?? null) === 'open', 'a field required since the request is asked for when it is published, as from the form');
+$withData = $dataApi($rvTypes);
+
+// A deleted thing's request is not waiting; restored, it is again.
+$dPost('/api/pages/data-event-b/delete', [], 'e1');
+[$status] = $dPost('/api/pages/data-event-b/publish', ['revision' => 1, 'request' => $dOther['id']], 'e1');
+check($dOf('data-event-b') === null && $status === 404, 'a deleted thing\'s request leaves the list, and is not answered');
+$dPost('/api/pages/data-event-b/restore', [], 'e1');
+check(($dOf('data-event-b')['state'] ?? null) === 'open', 'restored, it waits again');
+
+// A type no longer declared: its things are not opened (data.md §7), so their requests are not listed.
+[$status, $body] = $dPost('/api/pages/data-room-a/request', ['revision' => 0], 'w1');
+check($status === 404 && ($body['reason'] ?? null) === 'not-found', 'a thing of a type not declared is not asked for');
+$dPost('/api/pages/about/load', ['initialSource' => $rvBody('概要'), 'meta' => ['title' => '概要', 'path' => 'about.html']]);
+$dPost('/api/pages/about/draft', ['source' => $rvBody('概要二'), 'baseRevision' => 0]);
+$dPost('/api/pages/about/request', ['revision' => 1], 'w1');
+foreach (['another type declared' => Data::fromDeclaration(['version' => 1, 'types' => [array_merge($rvEvent(), ['id' => 'room', 'label' => '部屋'])]]), 'no types' => null] as $what => $declared) {
+    $withData = $dataApi($declared);
+    [, $body] = $dGet('/api/reviews', 'e1');
+    check(array_column($body['reviews'], 'page') === ['about'], "with {$what}, the things' requests leave the list, a page's stays: " . json_encode(array_column($body['reviews'], 'page')));
+}
+$withData = $dataApi($rvTypes);
+check(array_column($dGet('/api/reviews', 'e1')[1]['reviews'], 'page') === ['data-event-b', 'data-event-a', 'about'], 'declared again, they are back (the latest request of each, oldest first)');
 $withData = null;
 removeTree($dataDir);
 
@@ -321,6 +432,50 @@ check(is_file($rsSite . '/.htaccess'), 'published as a request, the site\'s .hta
 $rsLines = array_map(static fn (string $l): array => json_decode($l, true), file($rsAudit, FILE_IGNORE_NEW_LINES));
 $rsPaths = array_map(static fn (array $l): string => $l['actor'] . ' ' . $l['path'] . ' ' . $l['status'], $rsLines);
 check(in_array('wr /api/pages/news/request 200', $rsPaths, true) && in_array('ed /api/pages/news/reject 200', $rsPaths, true) && in_array('wr2 /api/pages/news/withdraw 403', $rsPaths, true) && in_array('ed /api/pages/news/publish 200', $rsPaths, true), 'each request, sending back and publishing is in the record of changes, with who');
+
+// A thing of a data type at the gate: the same rows, the same roles as a page (review.md §4.7).
+$rdDb = PageStore::openDatabase('sqlite::memory:');
+$rdAccounts = new Accounts($rdDb, $rsNow, hashOptions: ['cost' => 4]);
+foreach (['ed' => 'editor', 'wr' => 'writer', 'wr2' => 'writer'] as $name => $role) {
+    $rdAccounts->addUser($name, $role, $rsPw[$name]);
+}
+$rdSite = sys_get_temp_dir() . '/wge-test-review-sd-' . bin2hex(random_bytes(4));
+mkdir($rdSite);
+$rdApi = new Api($rdDb, $rdSite, $format, $renderer, $rsNow, hosts: [$rsHost], site: new Site('合成の祭', $schema), data: $rvTypes);
+$rdSa = new Standalone($rdAccounts, $rdApi, $rdDb, dirname(__DIR__), $rdSite, ['http://127.0.0.1:8772'], null, $rsNow, copySamples: false);
+$rdJar = [];
+$rdReq = static function (string $method, string $target, ?array $body = null, ?string $as = null, array $headers = []) use ($rdSa, &$rdJar, $json, $rsHost): array {
+    $h = $headers + ['host' => $rsHost] + ($method === 'POST' ? $json + ['origin' => 'http://127.0.0.1:8772', 'sec-fetch-site' => 'same-origin'] : []);
+    if ($as !== null && isset($rdJar[$as])) {
+        $h += ['cookie' => 'wge-session=' . $rdJar[$as]];
+    }
+    [$status, $replyHeaders, $out] = $rdSa->handle($method, $target, $body === null ? '' : json_encode($body, JSON_UNESCAPED_UNICODE), $h);
+    if ($as !== null && preg_match('/^wge-session=([^;]+)/', $replyHeaders['Set-Cookie'] ?? '', $m) === 1) {
+        $rdJar[$as] = $m[1];
+    }
+    return [$status, json_decode($out, true) ?? $out];
+};
+foreach (['ed', 'wr', 'wr2'] as $name) {
+    $rdReq('POST', '/api/login', ['name' => $name, 'password' => $rsPw[$name]], $name);
+}
+$rdReq('POST', '/api/pages/data-event-s/load', ['initialSource' => $rvThing(['name' => '合成の市', 'place' => '広場']), 'create' => true], 'wr');
+$rdReq('POST', '/api/pages/data-event-s/draft', ['source' => $rvThing(['name' => '合成の市', 'place' => '中央広場']), 'baseRevision' => 0], 'wr');
+[$status] = $rdReq('POST', '/api/pages/data-event-s/request', ['revision' => 1]);
+check($status === 401, 'a thing is not asked for before signing in');
+[$status, $body] = $rdReq('POST', '/api/pages/data-event-s/request', ['revision' => 1, 'note' => '確認をお願いします'], 'wr', ['x-svc-actor' => 'ed']);
+$rdAsked = $body['review'] ?? ['id' => 0];
+check($status === 200 && ($rdAsked['by'] ?? null) === 'wr', 'a writer asks for a thing, under the name signed in: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[$status, $body] = $rdReq('POST', '/api/pages/data-event-s/withdraw', ['request' => $rdAsked['id']], 'wr2', ['x-svc-actor' => 'wr']);
+check($status === 403 && ($body['reason'] ?? null) === 'not-yours', 'another writer cannot take it back, whatever header they send');
+[$publishStatus, $publishBody] = $rdReq('POST', '/api/pages/data-event-s/publish', ['revision' => 1, 'request' => $rdAsked['id']], 'wr');
+[$rejectStatus, $rejectBody] = $rdReq('POST', '/api/pages/data-event-s/reject', ['request' => $rdAsked['id'], 'reason' => '自分で'], 'wr');
+check($publishStatus === 403 && ($publishBody['need'] ?? null) === 'publish' && $rejectStatus === 403 && ($rejectBody['need'] ?? null) === 'publish', 'a writer neither publishes nor sends back a thing\'s request (both are "publish")');
+[$status, $body] = $rdReq('POST', '/api/pages/data-event-s/publish', ['revision' => 1, 'request' => $rdAsked['id']], 'ed');
+check($status === 200 && ($body['review']['state'] ?? null) === 'published' && ($body['review']['decidedBy'] ?? null) === 'ed', 'an editor publishes the thing asked for, under their name');
+$rdSa = null;
+$rdApi = null;
+$rdDb = null;
+removeTree($rdSite);
 
 $rsSa = null;
 $rsApi = null;

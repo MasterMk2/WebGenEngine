@@ -1024,7 +1024,7 @@ final class Standalone
             // A request to publish, its answer, and a publishing that answers one, told by e-mail (mail.md §14).
             $open = $this->notices?->openRequest($target, self::input($body));
             [$status, $reply] = $this->api->handle($method, $target, $body, $headers);
-            $this->notices?->afterApi($target, $status, $reply, $open, $account['name'] ?? '');
+            $this->notices?->afterApi($target, $status, $reply, $open, $account['name'] ?? '', $this->api->entryTitle(...));
             if ($status === 200 && preg_match('#^/api/pages/([a-z0-9-]+)/(publish|undo-publish)$#D', $target, $m) === 1) {
                 if ($this->copySamples) {
                     $this->copySampleImages();

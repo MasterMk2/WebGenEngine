@@ -805,6 +805,12 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
   .review-settings { grid-template-columns: minmax(0, 1fr); }
   .review-settings dd { margin-bottom: 4px; }
 }
+/* A thing of a data type in that window, field by field in the same list: its longer texts keep their
+   lines, its pictures are small. */
+.review-fields { max-height: 50vh; overflow: auto; }
+.review-fields .review-summary { padding: 0 0 4px; border-bottom: 0; }
+.review-fields .review-value { white-space: pre-wrap; }
+.review-image { display: block; max-width: min(240px, 100%); max-height: 160px; margin-top: 4px; border: 1px solid var(--line); border-radius: 4px; }
 .review-diff { max-height: 50vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font: 12px/1.5 var(--mono); }
 .review-summary { margin: 0; padding: 4px 8px; border-bottom: 1px solid var(--line); font-family: system-ui, sans-serif; color: var(--muted); }
 .review-line { display: flex; white-space: pre-wrap; overflow-wrap: anywhere; }
