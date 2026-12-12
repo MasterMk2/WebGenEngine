@@ -693,7 +693,7 @@ final class MysqlDb extends PDO
      *   throwaway prefix in place of the site's (an update's self-check, THROWAWAY)
      * @param int $readSeconds each read waits this long at most (READ_SECONDS; the tests give less)
      */
-    public function __construct(private readonly array $settings, int $readSeconds = self::READ_SECONDS)
+    public function __construct(#[\SensitiveParameter] private readonly array $settings, int $readSeconds = self::READ_SECONDS)
     {
         $problem = self::problem($settings, preg_match(self::THROWAWAY, (string) ($settings['prefix'] ?? '')) === 1);
         if ($problem !== null) {
@@ -771,7 +771,7 @@ final class MysqlDb extends PDO
      * value is (the password). $throwaway: the prefix is an update's self-check's own (MysqlDb's
      * constructor), of THROWAWAY's form.
      */
-    public static function problem(mixed $settings, bool $throwaway = false): ?string
+    public static function problem(#[\SensitiveParameter] mixed $settings, bool $throwaway = false): ?string
     {
         if (!is_array($settings)) {
             return 'settings.php: database must be null, or the MySQL settings as an array';
@@ -819,7 +819,7 @@ final class MysqlDb extends PDO
      *
      * @return array{timeout: int, multiStatements: false, sslCa: ?string, sslVerify: bool}
      */
-    public static function connectOptions(array $settings): array
+    public static function connectOptions(#[\SensitiveParameter] array $settings): array
     {
         $ssl = is_array($settings['ssl'] ?? null) ? $settings['ssl'] : [];
         $ca = is_string($ssl['ca'] ?? null) ? $ssl['ca'] : null;
@@ -1450,7 +1450,7 @@ final class MysqlDb extends PDO
         return $q->fetchColumn() !== false;
     }
 
-    private static function dsn(array $settings): string
+    private static function dsn(#[\SensitiveParameter] array $settings): string
     {
         return 'mysql:host=' . $settings['host'] . ';port=' . (int) ($settings['port'] ?? 3306) . ';dbname=' . $settings['name'] . ';charset=utf8mb4';
     }
@@ -1462,7 +1462,7 @@ final class MysqlDb extends PDO
      *
      * @return array<int, mixed>
      */
-    private static function options(array $settings): array
+    private static function options(#[\SensitiveParameter] array $settings): array
     {
         $mysql = static fn (string $name): ?int => defined('Pdo\Mysql::' . $name) ? constant('Pdo\Mysql::' . $name) : (defined('PDO::MYSQL_' . $name) ? constant('PDO::MYSQL_' . $name) : null);
         $foundRows = $mysql('ATTR_FOUND_ROWS');

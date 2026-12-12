@@ -78,6 +78,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-editions-admin.php
       - name: Edition visibility tests (public, noindex, private; the way of viewing a private one)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-edition-visibility.php
+      - name: Edition folders tests (each edition in its own folder, the page at the site's top)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-edition-folders.php
       - name: Page for addresses not found tests (404.html, its .htaccess line)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-notfound.php
       - name: Search Console and Google Analytics tests (the token, the tag, where the site may run scripts)

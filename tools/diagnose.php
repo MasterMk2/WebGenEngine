@@ -554,8 +554,10 @@ function wge_mysql_input()
 }
 
 // 入力の形。インストーラーの欄の確かめと同じ決まり。空の文字列なら問題なし
-function wge_mysql_problem($in)
-{
+function wge_mysql_problem(
+    #[\SensitiveParameter]
+    $in
+) {
     if (strlen($in['host']) > 255 || !preg_match('/^[A-Za-z0-9._-]+$/D', $in['host'])) {
         return 'ホスト名は、管理画面に表示されるものをそのまま入れる（ポート番号は付けない）';
     }
@@ -603,8 +605,10 @@ function wge_mysql_code($e)
 // MySQL・MariaDB に接続して、WebGenEngine が使えるかを確かめる（mysql.md §4.1。MysqlDb::installCheck と同じ判定）。
 // 行に出すのはバージョン・照合順序・エラー番号・足りない権限・テーブル接頭辞だけで、ホスト名・データベース名・
 // ユーザー名・パスワード・サーバーの文は出さない。例外は 1 つも外に出さない
-function wge_check_mysql($in)
-{
+function wge_check_mysql(
+    #[\SensitiveParameter]
+    $in
+) {
     $rows = array();
     $g = 'MySQL・MariaDB の接続';
     $drivers = class_exists('PDO') ? PDO::getAvailableDrivers() : array();
@@ -630,8 +634,12 @@ function wge_check_mysql($in)
     return $rows;
 }
 
-function wge_check_mysql_connect($rows, $g, $in)
-{
+function wge_check_mysql_connect(
+    $rows,
+    $g,
+    #[\SensitiveParameter]
+    $in
+) {
     try {
         $pdo = new PDO('mysql:host=' . $in['host'] . ';port=' . (int)$in['port'] . ';dbname=' . $in['name'] . ';charset=utf8mb4',
             $in['user'], $in['password'], array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 5));

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
+import { editable, editionLine, editionOf, pinnedHref } from './edition-core.mjs';
 
 const prepared = { id: '2027', label: '2027 年のサイト', state: 'preparing' };
 
@@ -46,4 +46,19 @@ test('ping says how it is shown when it is not its state\'s own, and the line sa
   assert.equal(editionLine({ ...prepared, visibility: 'public' }), '2027 年のサイト（準備中）を編集しています。公開すると確認用サイトに表示されます（検索エンジンにも表示されます）。');
   assert.equal(editionLine(live), '2026 年のサイト（公開中）を編集しています。', 'its own: as before');
   assert.equal(editionLine({ id: '2025', label: '2025 年のサイト', state: 'past', visibility: 'private' }), '2025 年のサイト（過去）です。閲覧のみで、編集はできません。');
+});
+
+test('a past one kept in its own folder may be edited: ping names its folder, and the line says where publishing puts a page', () => {
+  const past = { id: '2025', label: '2025 年のサイト', state: 'past' };
+  const ping = { wge: 1, siteUrl: 'https://fest.example/2025/', edition: { ...past, folder: '2025' } };
+  assert.deepEqual(editionOf(ping), { ...past, folder: '2025', url: 'https://fest.example/2025/' });
+  assert.deepEqual(editionOf({ wge: 1, edition: { ...past, folder: '../x' } }), past, 'not a folder: none said');
+  assert.equal(editable(editionOf(ping)), true);
+  assert.equal(editable(past), false, 'a past one at the root\'s way is only seen');
+  assert.equal(editable({ ...past, state: 'live' }), true);
+  assert.equal(editionLine(editionOf(ping)), '2025 年のサイト（過去）を編集しています。過去のエディションですが編集できます。公開すると https://fest.example/2025/ に表示されます。');
+  assert.equal(editionLine({ ...past, folder: '2025', url: null, visibility: 'noindex' }), '2025 年のサイト（過去）を編集しています。過去のエディションですが編集できます。公開するとサイトの 2025/ に表示されます（検索エンジンには表示されません）。');
+  assert.equal(editionLine({ ...past, folder: '2025', url: null, visibility: 'private' }), '2025 年のサイト（過去）を編集しています。過去のエディションですが編集できます。公開すると非公開の保管場所に置かれ、「関係者に見せる」からだけ見られます。');
+  assert.equal(editionLine(past), '2025 年のサイト（過去）です。閲覧のみで、編集はできません。', 'at the root\'s way: as before');
+  assert.equal(editionLine({ id: '2026', label: '2026 年のサイト', state: 'live', visibility: 'private', folder: '2026', url: null }), '2026 年のサイト（公開中・停止中）を編集しています。公開すると非公開の保管場所に置かれ、サイトの 2026/ には表示されません。', 'the live one stopped in its folder: the root is not said to be stopped');
 });

@@ -991,6 +991,13 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .last-switch[hidden] { display: none; }
 .last-switch h2 { margin: 0; }
 .last-switch-line { margin: 0; overflow-wrap: anywhere; }
+/* The site's top while the editions are in folders (editions.md §14.12): where it sends, above the list. */
+.site-top { display: grid; gap: 8px; margin: 0 0 8px; padding: 8px 12px; border-left: 4px solid var(--line); background: var(--panel); min-width: 0; }
+.site-top[hidden] { display: none; }
+.site-top:has(.site-top-line.warn) { border-color: var(--warn); }
+.site-top-line { margin: 0; overflow-wrap: anywhere; }
+.site-top-line.warn { color: var(--warn); }
+.site-top .edition-tools:has(button[hidden]) { display: none; }
 
 /* An edition's theme and data types (theme.html, types.html; docs/design/editions.md §8.5): opened from a
    row of the editions' screen, the form in groups, and its buttons held at the foot of the screen

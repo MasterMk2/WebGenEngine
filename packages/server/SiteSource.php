@@ -80,6 +80,8 @@ final class SiteSource
         'moved_pages_hidden' => 'left',
         'edition_visibility' => 'left',
         'stopped_pages' => 'left',
+        'edition_folders' => 'left',
+        'top_page' => 'left',
         'view_tickets' => 'left',
         // A blog's categories and tags and which posts have them (taxonomy.md): not in a post's source,
         // and set on their own screen (terms.html) and the editor's panel, as a post's title and date
