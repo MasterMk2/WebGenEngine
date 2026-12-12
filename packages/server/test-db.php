@@ -207,6 +207,14 @@ $pwRefused = [
     'two lines' => [$noPassword + ['passwordFile' => $pwWrite('two', "file-secret-1\nfile-secret-2\n")], 'settings.php: database.passwordFile must hold one line of at most 512 bytes in UTF-8 (one line end at its end is taken off)'],
     'longer than 512 bytes' => [$noPassword + ['passwordFile' => $pwWrite('long', str_repeat('p', 513))], 'settings.php: database.passwordFile must hold one line of at most 512 bytes in UTF-8 (one line end at its end is taken off)'],
     'larger than a password can be' => [$noPassword + ['passwordFile' => $pwWrite('huge', str_repeat('p', 5000))], 'settings.php: database.passwordFile is larger than a password can be (at most 512 bytes)'],
+    // One line of UTF-8 with no control character, as one written in settings.php (the review, low 2).
+    'a tab inside' => [$noPassword + ['passwordFile' => $pwWrite('tab', "file\tsecret-1")], 'settings.php: database.passwordFile must hold one line of at most 512 bytes in UTF-8 (one line end at its end is taken off)'],
+    'a CR alone at its end' => [$noPassword + ['passwordFile' => $pwWrite('cr', "file-secret-1\r")], 'settings.php: database.passwordFile must hold one line of at most 512 bytes in UTF-8 (one line end at its end is taken off)'],
+    'a DEL inside' => [$noPassword + ['passwordFile' => $pwWrite('del', "file\x7Fsecret-1")], 'settings.php: database.passwordFile must hold one line of at most 512 bytes in UTF-8 (one line end at its end is taken off)'],
+    'a NUL inside' => [$noPassword + ['passwordFile' => $pwWrite('nul', "file\0secret-1")], 'settings.php: database.passwordFile must hold one line of at most 512 bytes in UTF-8 (one line end at its end is taken off)'],
+    'not UTF-8' => [$noPassword + ['passwordFile' => $pwWrite('latin1', "file-secret-1\xE9")], 'settings.php: database.passwordFile must hold one line of at most 512 bytes in UTF-8 (one line end at its end is taken off)'],
+    // A password that is empty is a password too (MySQL takes one): with a passwordFile, both (the review, info 1).
+    'an empty password with a passwordFile' => [$noPassword + ['password' => '', 'passwordFile' => $pwDir . '/crlf-bom'], 'settings.php: database.password and database.passwordFile go one or the other, never both'],
     'inside the site\'s folder' => [$noPassword + ['passwordFile' => $pwWrite('site/inside/db-password', "file-secret-1\n")], 'settings.php: database.passwordFile is inside the site\'s folder (siteDir), which the web server hands out as it is; put it outside'],
 ];
 foreach ($pwRefused as $what => [$settingsWithFile, $says]) {
@@ -487,6 +495,23 @@ foreach ([
     $said = (string) stream_get_contents($pipes[2]);
     $code = proc_close($proc);
     check($code === 1 && str_contains($said, $expected) && !str_contains($said, 'change-me') && !str_contains($said, 'file-secret') && !is_file($kit . '/data/wge.sqlite'), "the entry and {$what}: " . trim($said));
+}
+// The updater's self-check (updates.md §5) reads settings.php through the entry again: its passwordFile
+// too (the review, low 1). Nothing listens here: past the settings, it stops at the database, never at
+// a key it does not know.
+$checkDirs = [$tmp . '-check-data', $tmp . '-check-site', $tmp . '-check-rows'];
+foreach ($checkDirs as $folder) {
+    mkdir($folder, 0777, true);
+}
+file_put_contents($kit . '/settings.php', "<?php\nreturn ['siteDir' => __DIR__ . '/site', 'data' => 'data', 'database' => " . var_export($fileHere, true) . "];\n");
+$entry = 'define("WGE_HOME", ' . var_export($kit, true) . '); require ' . var_export(__DIR__ . '/standalone-entry.php', true) . ';';
+$proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-r', $entry, '--', '--self-check', $checkDirs[0], $checkDirs[1], '--rows=' . $checkDirs[2], '--db-prefix=' . MysqlDb::throwawayPrefix()], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, array_diff_key(getenv(), ['WGE_DATA' => 1, 'WGE_SITE_DIR' => 1]));
+fclose($pipes[0]);
+$said = (string) stream_get_contents($pipes[1]) . (string) stream_get_contents($pipes[2]);
+$code = proc_close($proc);
+check($code !== 0 && !str_contains($said, 'does not know') && (str_contains($said, 'no pdo_mysql') || str_contains($said, 'its database')) && !str_contains($said, 'file-secret'), 'the updater\'s self-check reads passwordFile too: past the settings, stopped at the database not here (' . $code . ' ' . trim($said) . ')');
+foreach ($checkDirs as $folder) {
+    removeTree($folder);
 }
 removeTree($kit);
 removeTree($pwDir);
