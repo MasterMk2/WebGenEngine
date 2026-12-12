@@ -4195,14 +4195,20 @@ $fsp('/api/pages/20261201-s001/load', ['initialSource' => "<Section>\n  <Text>�
 $fsp('/api/pages/20261201-s001/publish', ['revision' => 0]);
 $fsFirstShared = $fiOg($fsRead('blog/20261201-s001/index.html'));
 $fsFirstListed = str_contains($fsRead('blog/index.html'), "src=\"../media/{$fsFirst}\"");
+// Published before the picture is set, a site's page listing the latest posts as cards (RecentPosts):
+// it changes at once too.
+[$status] = $fsp('/api/pages/news/load', ['initialSource' => "<Section>\n  <RecentPosts view=\"cards\" />\n</Section>\n", 'meta' => ['title' => 'お知らせ', 'path' => 'news.html']]);
+$fsp('/api/pages/news/publish', ['revision' => 0]);
+$fsCardFirst = str_contains($fsRead('news.html'), "src=\"media/{$fsFirst}\"");
 [$status] = $fsp('/api/pages/20261201-s001/meta', ['title' => 'サイトの記事', 'date' => '2026-12-01', 'featured' => $fsPic]);
 // As the same file would be as the post's first picture: the same address, from where it is seen.
 check($status === 200 && $fsFirstShared === "https://fest.example/media/{$fsFirst}" && $fiOg($fsRead('blog/20261201-s001/index.html')) === "https://fest.example/media/{$fsPic}", 'in a site\'s blog, shared from the site\'s media/ as a first picture is: ' . json_encode([$fsFirstShared, $fiOg($fsRead('blog/20261201-s001/index.html'))]));
 check($fsFirstListed && str_contains($fsRead('blog/index.html'), "src=\"../media/{$fsPic}\""), "the blog's contents page lists it from the site's media/, as a first picture");
-// A site's page listing the latest posts as cards (RecentPosts): its picture from the page's depth.
-[$status] = $fsp('/api/pages/news/load', ['initialSource' => "<Section>\n  <RecentPosts view=\"cards\" />\n</Section>\n", 'meta' => ['title' => 'お知らせ', 'path' => 'news.html']]);
-$fsp('/api/pages/news/publish', ['revision' => 0]);
-check(str_contains($fsRead('news.html'), "src=\"media/{$fsPic}\""), "a site's page listing the posts as cards shows the featured picture: " . (preg_match('#<img[^>]*>#', $fsRead('news.html'), $m) === 1 ? $m[0] : 'no picture'));
+check($fsCardFirst && str_contains($fsRead('news.html'), "src=\"media/{$fsPic}\"") && !str_contains($fsRead('news.html'), $fsFirst), "a site's page published before, listing the posts as cards, shows the featured picture at once, from its depth: " . (preg_match('#<img[^>]*>#', $fsRead('news.html'), $m) === 1 ? $m[0] : 'no picture'));
+// The list's layout (classic-theme-import.md §3.7): its PostList's cards take it, as the contents page did.
+[$status] = $fsp('/api/pages/part-posts/load', ['initialSource' => "<Section width=\"narrow\">\n  <Stack>\n    <ListTitle />\n    <PostList view=\"cards\" columns=\"3\" />\n  </Stack>\n</Section>\n"]);
+[$lyStatus] = $fsp('/api/pages/part-posts/publish', ['revision' => 0]);
+check($status === 200 && $lyStatus === 200 && str_contains($fsRead('blog/index.html'), "src=\"../media/{$fsPic}\"") && str_contains($fsRead('blog/index.html'), 'wge-post'), "the list's layout (PostList, cards) shows the featured picture: " . (preg_match('#<img[^>]*>#', $fsRead('blog/index.html'), $m) === 1 ? $m[0] : 'no picture'));
 // A site's page takes none.
 [$status, $body] = $fsp('/api/pages/news/meta', ['title' => 'お知らせ', 'path' => 'news.html', 'featured' => $fsPic]);
 check($status === 422 && ($body['reason'] ?? null) === 'invalid-featured', "a site's page takes no featured picture");

@@ -5088,9 +5088,13 @@ final class Api
     private function contentsImage(string $pageId): ?string
     {
         $source = (new PageStore($this->db, $pageId, $this->now))->publishedSource();
+        if ($source === null) {
+            return null;
+        }
+        // As written in the post (../media/…), which contentsImageOf reads; the source read only without one.
+        $featured = $this->featuredOf($pageId);
         try {
-            // As written in the post (../media/…), which contentsImageOf reads.
-            $src = $source === null ? null : $this->postImage($pageId, $this->featuredOf($pageId) !== null ? null : $this->format->parse($source), 1);
+            $src = $featured !== null ? '../media/' . $featured : self::firstImage($this->format->parse($source));
         } catch (SourceError) {
             return null;
         }

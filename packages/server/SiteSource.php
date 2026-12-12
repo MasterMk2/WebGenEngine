@@ -130,6 +130,8 @@ final class SiteSource
     private const MEDIA_FILE = '#^media/([0-9a-f]{16})\.(jpg|png|gif|webp|pdf)$#D';
     /** An attribute's or a field's whole value naming a picture or a PDF the editor sent. */
     private const MEDIA_REF = '#^\.\./media/([0-9a-f]{16}\.(?:jpg|png|gif|webp|pdf))$#D';
+    /** A post's featured picture as page_meta keeps it (blog.md §14): only a name of this form is taken as a file's. */
+    private const FEATURED = '/^[0-9a-f]{16}\.(?:jpg|png|gif|webp)$/D';
     /** The files of settings, put in for reading; never put back (site-export.md §4.4). */
     private const SETTINGS = ['site.json', 'theme.json', 'types.json', 'design.json'];
     private const README = 'README.txt';
@@ -328,9 +330,17 @@ final class SiteSource
         foreach ($this->settingsMedia() as $name) {
             $out['draft']['media'][$name] = $out['published']['media'][$name] = true;
         }
-        // The posts' featured pictures (blog.md §14), named in their meta: with either choice, as the files above.
-        foreach ($this->db->query("SELECT featured FROM page_meta WHERE featured <> '' AND id NOT IN (SELECT id FROM deleted_pages)")->fetchAll(PDO::FETCH_COLUMN) as $name) {
-            $out['draft']['media'][(string) $name] = $out['published']['media'][(string) $name] = true;
+        // The posts' featured pictures (blog.md §14), named in their meta: with the drafts, and with what is
+        // published for a post published (as the export of each takes them, collect).
+        $q = $this->db->query("SELECT m.featured, p.published FROM page_meta m JOIN pages p ON p.id = m.id WHERE m.featured <> '' AND m.id NOT IN (SELECT id FROM deleted_pages)");
+        while (($r = $q->fetch(PDO::FETCH_NUM)) !== false) {
+            if (preg_match(self::FEATURED, (string) $r[0]) !== 1) {
+                continue;
+            }
+            $out['draft']['media'][(string) $r[0]] = true;
+            if ($r[1] !== null) {
+                $out['published']['media'][(string) $r[0]] = true;
+            }
         }
         foreach ($out as $of => $o) {
             $names = array_map('strval', array_keys($o['media']));
@@ -490,7 +500,7 @@ final class SiteSource
                 $item['date'] = (string) ($m['date'] ?? '');
                 $item['description'] = (string) ($m['description'] ?? '');
                 // Its featured picture's name, when one is set (blog.md §14); its file goes with the pictures below.
-                if ((string) ($m['featured'] ?? '') !== '') {
+                if (preg_match(self::FEATURED, (string) ($m['featured'] ?? '')) === 1) {
                     $item['featured'] = (string) $m['featured'];
                 }
             } elseif ($kind['kind'] === 'entry') {
@@ -860,7 +870,7 @@ final class SiteSource
             foreach ($this->db->query('SELECT id, title, date, description, path, featured FROM page_meta')->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $meta[(string) $r['id']] = $r;
                 // A post's featured picture (blog.md §14) is its use too, as Media::uses counts it.
-                if ((string) $r['featured'] !== '') {
+                if (preg_match(self::FEATURED, (string) $r['featured']) === 1) {
                     $media[(string) $r['featured']] = true;
                 }
             }
@@ -1010,8 +1020,9 @@ final class SiteSource
         }
         $m = $server['meta'][$id];
         $differ = [];
-        foreach (['title', 'description', 'date', 'path'] as $key) {
-            if (is_string($item[$key] ?? null) && $m[$key] !== null && $item[$key] !== (string) $m[$key] && !($key === 'path' && (string) $m[$key] === '')) {
+        // A post's featured picture (blog.md §14) too: said, never put back, as the rest.
+        foreach (['title', 'description', 'date', 'path', 'featured'] as $key) {
+            if (is_string($item[$key] ?? null) && ($m[$key] ?? null) !== null && $item[$key] !== (string) $m[$key] && !($key === 'path' && (string) $m[$key] === '')) {
                 $differ[] = $key;
             }
         }

@@ -331,9 +331,16 @@ $fiItem = array_column(json_decode($fiFiles['manifest.json'], true)['files'], nu
 [, $fiInfo] = $admin('GET', '/api/site-source');
 check($fiSet === 200 && $status === 200 && ($fiItem['featured'] ?? null) === $fiName && isset($fiFiles['media/' . $fiName]) && ($fiInfo['media']['published']['count'] ?? null) === 2,
     'a post\'s featured picture: in its item, its file with the pictures, counted: ' . json_encode([$fiSet, $fiItem, array_keys($fiFiles), $fiInfo['media'] ?? null]));
+// Read back: the same; once the site's is cleared, the manifest's said and never put back (site-export.md §4.4).
+[$status, $fiBack] = $admin('POST', '/api/site-source/check', ['zip' => base64_encode($fiZip)]);
+$fiHello = array_column($fiBack['items'] ?? [], null, 'file')['posts/hello.wge'] ?? [];
+check($status === 200 && ($fiHello['state'] ?? null) === 'same' && !isset($fiHello['meta']), 'its export read back: the post the same: ' . json_encode($fiHello, JSON_UNESCAPED_UNICODE));
 [$fiOff] = $admin('POST', '/api/pages/hello/meta', ['title' => '合成の記事', 'date' => '2026-12-01', 'featured' => '']);
+[$status, $fiBack] = $admin('POST', '/api/site-source/check', ['zip' => base64_encode($fiZip)]);
+$fiHello = array_column($fiBack['items'] ?? [], null, 'file')['posts/hello.wge'] ?? [];
+check($fiOff === 200 && $status === 200 && ($fiHello['meta'] ?? null) === ['featured'], 'cleared on the site: the manifest\'s featured picture said, not put back: ' . json_encode($fiHello, JSON_UNESCAPED_UNICODE));
 [$fiGone] = $admin('POST', '/api/media/' . $fiName . '/delete', []);
-check($fiOff === 200 && $fiGone === 200, 'back as it was');
+check($fiGone === 200, 'back as it was');
 foreach ([['of' => 'all'], ['of' => 'draft', 'media' => 'yes'], [1, 2], 'x'] as $body) {
     [$status] = $admin('POST', '/api/site-source/export', $body);
     check($status === 400, 'a choice not known is refused: ' . json_encode($body));
