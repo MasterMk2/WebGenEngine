@@ -1576,12 +1576,19 @@ final class Backups
         return null;
     }
 
+    /**
+     * Whether the day's backup is there: an auto taken at or after today's 0:00 in the site's zone,
+     * one ahead of now too while within CLOCK_AHEAD_MS (one taken after a clock ahead follows it, past
+     * midnight even, newIdAt: the day's all the same; the review of #252). One more ahead is a wrong
+     * clock's, not the day's.
+     */
     private function hasToday(): bool
     {
-        $today = substr($this->local(($this->now)()), 0, 10);
+        $now = ($this->now)();
+        $midnight = (new \DateTimeImmutable('@' . intdiv($now, 1000)))->setTimezone($this->zone)->setTime(0, 0)->getTimestamp() * 1000;
         foreach ($this->list() as $b) {
             // (One whose database was never all copied, a try cut off, is not the day's: taken again.)
-            if ($b['kind'] === 'auto' && !isset($b['broken']) && substr($b['local'], 0, 10) === $today) {
+            if ($b['kind'] === 'auto' && !isset($b['broken']) && $b['at'] >= $midnight && $b['at'] <= $now + self::CLOCK_AHEAD_MS) {
                 return true;
             }
         }

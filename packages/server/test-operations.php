@@ -894,8 +894,9 @@ foreach ([40, 45, 50, 55] as $minute) {
     $tonight[] = $nb->cronStep();
 }
 $takenTonight = array_values(array_filter(array_map(static fn (array $r): ?string => $r['backup']['id'] ?? null, $tonight)));
-$autosLeft = array_values(array_filter($nb->list(), static fn (array $b): bool => $b['kind'] === 'auto'));
-check(count($takenTonight) === 1 && count($autosLeft) === 9, 'the day\'s one taken after a clock ahead past midnight is the day\'s: cron takes no other that night, none let go for it: ' . json_encode([$takenTonight, array_column($autosLeft, 'id')]));
+$autosLeft = array_column(array_values(array_filter($nb->list(), static fn (array $b): bool => $b['kind'] === 'auto')), 'id');
+// (12-04 goes by the weekly rule, as it would with the day's one taken once: 7 days and one of its week.)
+check(count($takenTonight) === 1 && count($autosLeft) === 8 && array_diff(['20261205-030000-auto', '20261206-030000-auto', '20261207-030000-auto', '20261211-030000-auto'], $autosLeft) === [], 'the day\'s one taken after a clock ahead past midnight is the day\'s: cron takes no other that night, and lets none of the days before go for it: ' . json_encode([$takenTonight, $autosLeft]));
 // More than the hour ahead (put back by hand, say): not the day's; the day's is taken.
 [$xdb, $xapi, $xb, $xdata] = $mk('clock-far-auto', []);
 $call($xapi, 'POST', '/api/pages/top/load', ['initialSource' => $page('遠い先')]);
