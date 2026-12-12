@@ -57,8 +57,8 @@ export function checkFiles(files) {
   return { take, refused };
 }
 
-// What is wrong with the shape of a parsed file, walked without recursion; null when nothing.
-function shapeProblem(root) {
+/** What is wrong with the shape of a parsed file, walked without recursion; null when nothing (also the site editor's styles', wp-global-styles-core.mjs). */
+export function shapeProblem(root) {
   const stack = [[root, 1]];
   let count = 0;
   while (stack.length > 0) {
@@ -497,7 +497,9 @@ function propWords(rest) {
   const state = rest.length > 0 && Object.hasOwn(STATE_WORDS, rest[0]) ? STATE_WORDS[rest[0]] : null;
   const p = state === null ? rest : rest.slice(1);
   const two = p.slice(0, 2).join('.');
-  const words = PROP_WORDS[two] ?? PROP_WORDS[p[0]] ?? p.slice(0, 2).join('.');
+  // The file's keys: words of the table's own only (a key "toString" is no function's words).
+  const own = (k) => (Object.hasOwn(PROP_WORDS, k) ? PROP_WORDS[k] : undefined);
+  const words = own(two) ?? own(p[0]) ?? p.slice(0, 2).join('.');
   return state ? `${state}の${words}` : words;
 }
 
@@ -593,7 +595,9 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
   const assign = (k, found, basis) => {
     const paths = [found.path, ...(found.entry ? [found.entry.path] : [])].filter(Boolean);
     use(...paths);
-    if (found.entry) (roles[found.entry.slug] ??= []).push(k);
+    // A slug is the file's value: one named as an object's own word (toString, constructor) is its own key, __proto__ none.
+    const slug = found.entry?.slug;
+    if (found.entry && !FORBIDDEN.has(slug)) (Object.hasOwn(roles, slug) ? roles[slug] : (roles[slug] = [])).push(k);
     put(`color.${k}`, found.hex, basis, paths);
     return found.hex;
   };
@@ -1073,7 +1077,7 @@ function reportRest(data, used, reported, tell) {
       }
       case 'element': {
         const el = ls[0].path[2];
-        tell('element', `${ELEMENT_WORDS[el] ?? el}: ${props(3)}`, 'WebGenEngine ではまだテーマで変えられない項目です', '', paths);
+        tell('element', `${Object.hasOwn(ELEMENT_WORDS, el) ? ELEMENT_WORDS[el] : el}: ${props(3)}`, 'WebGenEngine ではまだテーマで変えられない項目です', '', paths);
         break;
       }
       case 'variations':
