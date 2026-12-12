@@ -745,7 +745,10 @@ final class Standalone
             // it is advised: the screens show a link to it (standalone.md §10.3).
             $external = $this->externalOf($account);
             $suggest = $external === [] && !$this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']);
-            return self::json($status, $reply + ($status === 200 ? ['account' => $account + $external + ($suggest ? ['secondFactor' => 'suggested'] : [])] : []));
+            // Where the server has WebGenEngine's own updates (a rental server's kit), the admins are
+            // told so: their page asks for them only then (updates.md §9; no 404 elsewhere).
+            $updates = $this->updates !== null && ($account['role'] ?? null) === 'admin' ? ['updates' => true] : [];
+            return self::json($status, $reply + ($status === 200 ? ['account' => $account + $external + ($suggest ? ['secondFactor' => 'suggested'] : [])] + $updates : []));
         }
         if ($target === '/api/login') {
             return $this->login($body, $token, $headers);
