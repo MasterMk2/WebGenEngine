@@ -474,11 +474,16 @@ h3.wge-heading { font-size: 1.125rem; }
 @media (max-width: 40rem) {
   .wge-grid { grid-template-columns: minmax(0, 1fr); }
   /* Below the breakpoint a header whose menu does not fold (no button of the bundled plugin
-     "nav-menu") is as tall as its links, taller than the screen with large text: it is not kept at
-     the top there, so that nothing the keyboard reaches is hidden under it (WCAG 2.4.11,
-     rendering.md §7.22). */
-  .wge-site-header:not(:has(.wge-nav-toggle)) { position: static; }
-  html:not(:has(.wge-nav-toggle)) { scroll-padding-top: auto; }
+     "nav-menu"), or that has a menu shown as a list there (Nav narrow="list"), is as tall as its
+     links, taller than the screen with large text: it is not kept at the top there, so that nothing
+     the keyboard reaches is hidden under it (WCAG 2.4.11, rendering.md §7.22). */
+  .wge-site-header:not(:has(.wge-nav-toggle)), .wge-site-header:has(.wge-nav-narrow-list) { position: static; }
+  html:not(:has(.wge-nav-toggle)), html:has(.wge-site-header .wge-nav-narrow-list) { scroll-padding-top: auto; }
+  /* A header kept there with its folding menu open is no taller than the screen: it stays at the top
+     as the menu opens and closes (not static: opened far down a page, the menu would go up with the
+     page's top), and the links under the screen's bottom are reached by scrolling it, which the
+     keyboard's place does (rendering.md §7.22.6). */
+  .wge-site-header:has(.wge-nav-toggle[aria-expanded="true"]) { max-height: 100vh; max-height: 100dvh; overflow-y: auto; }
   .wge-button-width-full-narrow { display: block; width: 100%; }
   /* Below the theme's breakpoint a row's heading gives up its least width, so that the content beside
      it stays wide enough to read with large text (rendering.md §7.22). A table marked so
