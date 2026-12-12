@@ -9,7 +9,7 @@ import { inlineFromDom } from './inline-dom.mjs';
 import { colorOf, markedThroughout, putMark, takeMark, touches } from './inline-marks.mjs';
 import { createPageStore } from './store.mjs';
 import { openServerPage } from './http-store.mjs';
-import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, NOT_FOUND, notFoundTemplate, PAGE_ID, partLang, partTemplate, postTemplate, readAddress, shownLater, unsavedWords, youtubeEmbedFrom } from './posts-core.mjs';
+import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, NOT_FOUND, notFoundTemplate, PAGE_ID, partLang, partTemplate, postTemplate, readAddress, shownLater, titleHint, unsavedWords, youtubeEmbedFrom } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import { currentAccount, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
@@ -3606,6 +3606,8 @@ function showMeta(meta) {
   $('page-name').hidden = true;
   $('page-meta').hidden = false;
   $('page-title').value = meta.title;
+  // A site's top page shows the site's name in the tab, not its title (rendering.md §5.2).
+  $('page-title').title = titleHint({ site: siteMode, id: pageId, of: meta.of ?? null });
   $('page-date').value = meta.date;
   $('page-description').value = meta.description ?? '';
   if (siteMode && meta.kind !== 'post') {

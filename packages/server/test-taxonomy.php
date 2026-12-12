@@ -85,6 +85,24 @@ function snapshot(string $dir): array
     return $out;
 }
 
+/**
+ * The pages in $dir as the version before 2026-12-12 wrote them: each <title> its own title (its
+ * og:title), without the name (rendering.md §5.2). The paths of those changed.
+ *
+ * @return list<string>
+ */
+function asBefore(string $dir): array
+{
+    $changed = [];
+    foreach (snapshot($dir) as $path => $html) {
+        if (str_ends_with($path, '.html') && preg_match('#<meta property="og:title" content="([^"]*)">#', $html, $og) === 1 && preg_match('#<title>[^<]*</title>#', $html, $t) === 1 && $t[0] !== '<title>' . $og[1] . '</title>') {
+            file_put_contents($dir . '/' . $path, str_replace($t[0], '<title>' . $og[1] . '</title>', $html));
+            $changed[] = $path;
+        }
+    }
+    return $changed;
+}
+
 function tables(PDO $db): array
 {
     return $db->query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN);
@@ -282,6 +300,7 @@ check(str_contains($newsPage, 'href="../../20261202-a002/"') && str_contains($ne
 check(!str_contains($newsPage, '20261203-a003') && !str_contains($newsPage, '20261204-a004'), 'never a draft, nor a post without it');
 check(str_contains($eventPage, '20261201-a001') && !str_contains($eventPage, 'href="../../20261202-a002/"'), 'a child\'s page lists its own');
 check(str_contains($tagPage, '20261201-a001') && str_contains($tagPage, '<title>タグ：Summer Fest – 合成のブログ</title>'), 'a tag\'s page');
+check(str_contains($newsPage, '<meta property="og:title" content="カテゴリー：お知らせ">') && str_contains($tagPage, '<meta property="og:title" content="タグ：Summer Fest">'), 'og:title is the list\'s own title, without the blog\'s name (rendering.md §5.2)');
 check(str_contains($newsPage, '<title>カテゴリー：お知らせ – 合成のブログ</title>') && str_contains($newsPage, '<h1 class="wge-heading">お知らせ</h1>') && str_contains($newsPage, '<p class="wge-text">祭のお知らせ</p>') && str_contains($newsPage, '<p class="wge-text wge-size-sm wge-tone-muted">カテゴリー</p>'), 'its band says what it is, its name and description');
 check(str_contains($newsPage, 'href="../../style.css"') && str_contains($newsPage, "<p class=\"wge-post-crumb\"><a href=\"../../\">‹ 合成のブログ</a></p>") && str_contains($newsPage, '<a class="wge-post-back" href="../../">‹ 記事の一覧へ</a>') && !str_contains($newsPage, 'feed.xml'), 'the way back to the contents, before and after; no feed link');
 check(str_contains($newsPage, '<link rel="canonical" href="https://blog.example/' . $news['address'] . '">') && str_contains($newsPage, '<meta name="description" content="祭のお知らせ">'), 'its address and description in its head');
@@ -313,6 +332,10 @@ check(snapshot($blogDir) === $snap, '--rebuild writes the same files, to the byt
 unlink($blogDir . '/tag/summer-fest/index.html');
 $api->rebuildSite();
 check(snapshot($blogDir) === $snap, 'a page whose file went missing is written again from its row');
+// Pages written before the blog's name was in a post's title (rendering.md §5.2): each written again.
+$retitled = asBefore($blogDir);
+$api->rebuildSite();
+check(in_array('20261201-a001/index.html', $retitled, true) && in_array('tag/summer-fest/index.html', $retitled, true) && snapshot($blogDir) === $snap, 'a blog alone: --rebuild writes the title of every page written before: ' . implode(' ', $retitled));
 
 // A name changed: its page and the posts' links say it, at the same address.
 [$status] = $post('/api/terms/' . $event['id'], ['name' => '催し <b>&"', 'description' => '']);
@@ -668,15 +691,25 @@ $sc2 = $psRead('blog/category/many/page/2/index.html');
 check($items($sc2) === 1 && str_contains($sc2, '<a class="wge-nav-link" href="../../../../../">トップ</a>') && str_contains($sc2, 'href="../../../../../blog/" aria-current="page"') && str_contains($sc2, 'href="../../../../' . $pgId(1) . '/"'), 'its category\'s second from five folders down: ' . $sc2);
 $psMap = $psRead('sitemap.xml');
 check(str_contains($psMap, '<loc>https://fest.example/blog/category/many/</loc>') && !str_contains($psMap, 'page/2'), 'the sitemap has the lists\' first pages only: ' . $psMap);
+// The site's name after each list's own title (rendering.md §5.2), og:title the list's own title.
+$psTitles = static fn (string $path): array => [preg_match('#<title>([^<]*)</title>#', $psRead($path), $m) === 1 ? $m[1] : null, preg_match('#<meta property="og:title" content="([^"]*)">#', $psRead($path), $m) === 1 ? $m[1] : null];
+$psLists = ['index.html', 'blog/index.html', 'blog/page/2/index.html', 'blog/category/many/index.html', 'blog/category/many/page/2/index.html'];
+$psFramed = array_map($psTitles, $psLists);
+check($psFramed === [['合成の祭', 'トップ'], ['合成のブログ – 合成の祭', '合成のブログ'], ['合成のブログ（2 ページ目） – 合成の祭', '合成のブログ（2 ページ目）'], ['カテゴリー：Many – 合成の祭', 'カテゴリー：Many'], ['カテゴリー：Many（2 ページ目） – 合成の祭', 'カテゴリー：Many（2 ページ目）']],
+    'a site\'s blog: its top page the site\'s name alone, each list its own title and the site\'s name: ' . json_encode($psFramed, JSON_UNESCAPED_UNICODE));
 $psPost('/api/pages/part-posts/load', ['initialSource' => "<Stack>\n  <ListTitle />\n  <PostList />\n</Stack>\n"]);
 $psPost('/api/pages/part-posts/publish', ['revision' => 0]);
 [$l1, $l2, $lc2] = [$psRead('blog/index.html'), $psRead('blog/page/2/index.html'), $psRead('blog/category/many/page/2/index.html')];
-check(str_contains($l1, '<ol class="wge-posts-list">') && $items($l1) === 10 && str_contains($l1, 'href="page/2/" rel="next"') && $items($l2) === 1 && str_contains($l2, 'href="../../" rel="prev"') && str_contains($l2, 'href="../../' . $pgId(1) . '/"') && str_contains($l2, '<title>合成のブログ（2 ページ目）</title>'),
+check(array_map($psTitles, $psLists) === $psFramed, 'in the list\'s layout: the same titles and og:title');
+check(str_contains($l1, '<ol class="wge-posts-list">') && $items($l1) === 10 && str_contains($l1, 'href="page/2/" rel="next"') && $items($l2) === 1 && str_contains($l2, 'href="../../" rel="prev"') && str_contains($l2, 'href="../../' . $pgId(1) . '/"') && str_contains($l2, '<title>合成のブログ（2 ページ目） – 合成の祭</title>'),
     'in the list\'s layout (PostList): the same pages and the way between them: ' . $l2);
-check($items($lc2) === 1 && str_contains($lc2, '<title>カテゴリー：Many（2 ページ目） – 合成のブログ</title>') && str_contains($lc2, 'href="../../" rel="prev"') && str_contains($lc2, '<a class="wge-nav-link" href="../../../../../">トップ</a>'), 'and a category\'s second: ' . $lc2);
+check($items($lc2) === 1 && str_contains($lc2, '<title>カテゴリー：Many（2 ページ目） – 合成の祭</title>') && str_contains($lc2, 'href="../../" rel="prev"') && str_contains($lc2, '<a class="wge-nav-link" href="../../../../../">トップ</a>'), 'and a category\'s second: ' . $lc2);
 $psSnap = snapshot($psDir);
 $psApi->rebuildSite();
 check(snapshot($psDir) === $psSnap, 'a site\'s: --rebuild writes the same files, to the byte');
+$psRetitled = asBefore($psDir);
+$psApi->rebuildSite();
+check(in_array('index.html', $psRetitled, true) && in_array('blog/category/many/page/2/index.html', $psRetitled, true) && snapshot($psDir) === $psSnap, 'a site\'s blog in its layout: --rebuild writes the title of every page written before: ' . implode(' ', $psRetitled));
 
 removeTree($tmp);
 if ($failures !== []) {
