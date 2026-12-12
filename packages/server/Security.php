@@ -199,6 +199,79 @@ final class Security
         }
     }
 
+    /**
+     * The admins told by e-mail of what turned bad or good again (security-status.md §13,
+     * Notices::securityAlarms). Cron's runs look each time (after the day's check and the updates);
+     * opening the editor ($opening: GET /api/ping, whoever signed in) looks only while cron is not
+     * running, since then cron cannot. It never throws: what stopped it is answered for cron's
+     * record (never among its errors, which cron would print every five minutes; a database
+     * server's error by its number alone, Db::errorShown), or, on opening, in the server's error log.
+     *
+     * @return array<string, mixed> for cron's record: what each topic told sent, or what stopped it; [] when nothing was told
+     */
+    public function tell(?Notices $notices, bool $opening = false): array
+    {
+        if ($notices === null) {
+            return [];
+        }
+        try {
+            if ($opening && $this->cron->status()['state'] === 'ok') {
+                return [];
+            }
+            $told = $notices->securityAlarms($this->alarms());
+            return $told === [] ? [] : ['securityNotices' => $told];
+        } catch (\Throwable $e) {
+            if ($opening) {
+                error_log('wge: security notices: ' . Db::errorShown($e));
+                return [];
+            }
+            return ['securityNotices' => ['error' => Db::errorShown($e)]];
+        }
+    }
+
+    /**
+     * What the admins are told of by e-mail when it changes (security-status.md §13), as the items
+     * have it: cron stopped (stale, or a run stopped on its way), the files' last check with something
+     * to do, WebGenEngine's update gone back, stuck or failed (an admin's own going back is not).
+     * Only what is known: cron that never ran, no check yet, the updates off, not ready, or on their
+     * way (applying, on trial, trying again, not checked for a week: a failure told of is not "solved"
+     * while a new version is tried), and an item that cannot be made now are left out, and change
+     * nothing. The files are never checked here: the last check's findings are counted (cron checks
+     * once a day, the screen and the mark too). Quiet: the screen's own items log the same failures.
+     *
+     * @return array<string, array<string, mixed>> by topic: "bad", and the facts a notice says
+     */
+    public function alarms(): array
+    {
+        $alarms = [];
+        $cron = self::known(fn (): array => $this->cronItem());
+        if (is_array($cron) && $cron['state'] !== 'never') {
+            $alarms['cron'] = ['bad' => $cron['level'] === 'alert', 'state' => $cron['state'], 'lastRun' => $cron['lastRun'], 'stopped' => $cron['stopped'] ?? 0];
+        }
+        $last = $this->integrity === null ? null : self::known(fn (): ?array => $this->integrity->latest());
+        $files = is_array($last) ? self::known(fn (): array => $this->filesItem(['state' => 'checked'] + $last)) : null;
+        if (is_array($files) && $files['state'] === 'checked') {
+            $alarms['files'] = ['bad' => $files['level'] === 'alert', 'total' => $files['total']];
+        }
+        $updates = $this->setup['updates'] ?? null;
+        $item = $updates instanceof \Closure ? self::known($updates) : null;
+        if (is_array($item) && !in_array($item['state'], ['off', 'not-ready', 'applying', 'trial', 'retrying', 'stale'], true)) {
+            $bad = in_array($item['state'], ['rolled-back', 'stuck'], true) || ($item['state'] === 'failed' && ($item['reason'] ?? null) !== 'reverted');
+            $alarms['updates'] = ['bad' => $bad, 'state' => $item['state'], 'version' => $item['version'], 'latest' => $item['latest']];
+        }
+        return $alarms;
+    }
+
+    /** $make's value, or null when it throws (not known now; nothing logged). */
+    private static function known(\Closure $make): mixed
+    {
+        try {
+            return $make();
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
     // ------------------------------------------------------------ the items
 
     /**
