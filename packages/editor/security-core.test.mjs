@@ -152,10 +152,13 @@ test('the files\' checks not completed (§13.1): when they last were, a result n
   assert.equal(itemWords({ id: 'files', level: 'alert', state: 'error', lastChecked: last }, now, 2026).text,
     '本体ファイルを確認できませんでした（確認の途中で止まりました）。最後に確認できたのは 12月10日（木）18:05 です。サーバー管理者に、サーバーのエラーログを確認してもらってください。');
   assert.doesNotMatch(itemWords({ id: 'files', level: 'alert', state: 'error' }, now).text, /最後に確認できた/);
-  const unkept = itemWords({ id: 'files', level: 'alert', state: 'checked', total: 0, known: 120, checkedAt: last, unkept: true }, now, 2026).text;
+  const unkept = itemWords({ id: 'files', level: 'alert', state: 'checked', total: 0, known: 120, checkedAt: last, unkept: 'write' }, now, 2026).text;
   assert.match(unkept, /^本体ファイル 120 個に、書き換えや見覚えのないファイルはありません（12月10日（木）18:05 に確認）。/);
   assert.match(unkept, /ただし、確認の結果を保存できませんでした。.*サーバー管理者に、データのフォルダの空き容量と書き込みの権限を確認してもらってください。$/);
   assert.doesNotMatch(itemWords({ id: 'files', level: 'ok', state: 'checked', total: 0, known: 120, checkedAt: last }, now, 2026).text, /保存できませんでした/);
+  // Too large to be kept (findings with long paths, in their thousands): the list below is what to look at.
+  assert.equal(itemWords({ id: 'files', level: 'alert', state: 'checked', total: 1000, known: 120, checkedAt: last, unkept: 'large' }, now, 2026).text,
+    '本体ファイルに、書き換えられたファイルや見覚えのないファイルが 1000 件あります（12月10日（木）18:05 に確認）。下の一覧を確認してください。見つかったものが多すぎて、確認の結果を保存できませんでした。このままでは、定期実行（cron）での確認とメールでのお知らせが、前の結果のままになります。');
 });
 
 test('the security review of 2026-12-10: a check that stops, what is told of besides, the mark when the server cannot say', () => {

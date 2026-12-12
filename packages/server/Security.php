@@ -273,11 +273,12 @@ final class Security
     }
 
     /**
-     * The files' checks (security-status.md §13.1): bad when checks are tried (one begun and not
-     * completed is marked, or cron runs, which checks once a day) and none completed for
-     * Integrity::FAILING_MS: counted from the last completed check, else from the first try marked.
-     * A time dated over Integrity::FAILING_AHEAD_MS ahead is from a clock set back since: not taken
-     * (a check "completed" days ahead must not hold the notice off).
+     * The files' checks (security-status.md §13.1): bad when checks are tried (one begun
+     * RUN_STOPPED_MS ago or more and not completed is marked: one begun later may be under way; or
+     * cron runs, which checks once a day, before this) and none completed for Integrity::FAILING_MS:
+     * counted from the last completed check, else from the first try marked. A time dated over
+     * Integrity::FAILING_AHEAD_MS ahead is from a clock set back since: not taken (a check
+     * "completed" days ahead must not hold the notice off).
      *
      * @param array<string, mixed>|null $last the last check kept (Integrity::latest)
      * @param array{since: int, last: int}|null $tries the checks begun and not completed (Integrity::tries)
@@ -289,7 +290,7 @@ final class Security
         $taken = static fn (mixed $at): ?int => is_int($at) && $at <= $now + Integrity::FAILING_AHEAD_MS ? $at : null;
         $lastChecked = $taken($last['at'] ?? null);
         $from = $lastChecked ?? $taken($tries['since'] ?? null);
-        $tried = $tries !== null || in_array($cron, ['ok', 'stopping'], true);
+        $tried = ($tries !== null && $now - $tries['since'] >= self::RUN_STOPPED_MS) || in_array($cron, ['ok', 'stopping'], true);
         return ['bad' => $tried && $from !== null && $now - $from >= Integrity::FAILING_MS, 'lastChecked' => $lastChecked];
     }
 
@@ -346,9 +347,10 @@ final class Security
             return $checked === null ? ['id' => 'files', 'level' => 'notice', 'state' => 'none'] : $this->filesItem($checked);
         }, ['id' => 'files', 'level' => 'alert', 'state' => 'error']);
         if ($item['state'] === 'error' && $this->integrity !== null) {
-            // When the files were last checked (§13.1): how long nothing has been seen.
+            // When the files were last checked (§13.1): how long nothing has been seen. Not one dated
+            // days ahead (a clock set back since), as the e-mail does not take it either.
             $at = self::known(fn (): ?int => $this->integrity->latest()['at'] ?? null);
-            if (is_int($at)) {
+            if (is_int($at) && $at <= $now + Integrity::FAILING_AHEAD_MS) {
                 $item['lastChecked'] = $at;
             }
         }
@@ -672,16 +674,16 @@ final class Security
         usort($findings, static fn (array $a, array $b): int => [self::rank($a), $a['scope'], $a['path']] <=> [self::rank($b), $b['scope'], $b['path']]);
         return [
             'id' => 'files',
-            // A result that could not be written (§13.1): cron and the e-mail go on with the last one
-            // kept, so that it needs doing too.
-            'level' => $alert || ($checked['kept'] ?? true) === false ? 'alert' : ($notice ? 'notice' : 'ok'),
+            // A result that could not be written, or was too large to be (§13.1): cron and the e-mail
+            // go on with the last one kept, so that it needs doing too.
+            'level' => $alert || isset($checked['unkept']) ? 'alert' : ($notice ? 'notice' : 'ok'),
             'state' => 'checked',
             'checkedAt' => $checked['at'],
             'made' => $checked['made'],
             'known' => $checked['known'],
             'findings' => array_slice($findings, 0, self::SHOW_FINDINGS),
             'total' => count($findings),
-        ] + (($checked['kept'] ?? true) === false ? ['unkept' => true] : []);
+        ] + (isset($checked['unkept']) ? ['unkept' => $checked['unkept']] : []);
     }
 
     private static function rank(array $f): int

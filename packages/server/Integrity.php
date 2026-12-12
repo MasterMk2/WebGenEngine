@@ -2196,12 +2196,15 @@ final class Integrity
         unset($f);
         $state = ['v' => 1, 'at' => $at, 'by' => $by, 'list' => $listHash, 'made' => $made, 'known' => $known, 'incomplete' => in_array('incomplete', array_column($findings, 'kind'), true), 'findings' => $findings];
         // Completed once its result is written: the mark of checks begun taken away (§13.1). A result
-        // that cannot be written leaves it, and is said ("kept": the screen tells of it).
-        $kept = self::writeFile($this->data . '/' . self::STATE_FILE, self::json($state) . "\n");
-        if ($kept) {
+        // that cannot be written leaves it, and is said ("kept": the screen tells of it). So does one
+        // too large for latest() to read back (findings with long paths): never written, so that the
+        // last one kept stays, and the e-mail is not left without one.
+        $text = self::json($state) . "\n";
+        $unkept = strlen($text) > self::READ_STATE ? 'large' : (self::writeFile($this->data . '/' . self::STATE_FILE, $text) ? null : 'write');
+        if ($unkept === null) {
             @unlink($this->data . '/' . self::TRIES_FILE);
         }
-        return ['state' => 'checked', 'kept' => $kept] + $state;
+        return ['state' => 'checked', 'kept' => $unkept === null] + ($unkept === null ? [] : ['unkept' => $unkept]) + $state;
     }
 
     /** JSON that never fails on what a file system may hold. */

@@ -131,8 +131,10 @@ export function itemWords(item, now, thisYear = null) {
       // The kit's time is UTC ("2026-12-09T15:00:00Z"): its day as here.
       const madeAt = item.made ? new Date(item.made) : null;
       const made = madeAt && !Number.isNaN(madeAt.getTime()) ? `この WebGenEngine の一式は ${madeAt.getFullYear()}年${madeAt.getMonth() + 1}月${madeAt.getDate()}日に作成されたものです。` : '';
-      // A result that could not be written (§13.1): cron and the e-mail go on with the last one kept.
-      const unkept = item.unkept ? 'ただし、確認の結果を保存できませんでした。このままでは、定期実行（cron）での確認とメールでのお知らせが、前の結果のままになります。サーバー管理者に、データのフォルダの空き容量と書き込みの権限を確認してもらってください。' : '';
+      // A result that could not be written, or was too large to be (§13.1): cron and the e-mail go on with the last one kept.
+      const after = 'このままでは、定期実行（cron）での確認とメールでのお知らせが、前の結果のままになります。';
+      const unkept = item.unkept === 'large' ? `見つかったものが多すぎて、確認の結果を保存できませんでした。${after}`
+        : item.unkept ? `ただし、確認の結果を保存できませんでした。${after}サーバー管理者に、データのフォルダの空き容量と書き込みの権限を確認してもらってください。` : '';
       if (item.total === 0) return { title, text: `本体ファイル ${item.known} 個に、書き換えや見覚えのないファイルはありません${checked}。${made}${unkept}` };
       return { title, text: `本体ファイルに、書き換えられたファイルや見覚えのないファイルが ${item.total} 件あります${checked}。下の一覧を確認してください。${unkept}` };
     }
