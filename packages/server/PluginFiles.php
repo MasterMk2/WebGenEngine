@@ -52,6 +52,8 @@ final class PluginFiles
 
     public const MESSAGES = [
         'scripts' => 'スクリプトを含むプラグインは、画面からインポートできません。サーバー管理者がサーバーに置きます。',
+        // Nor styles (plugins.md §12.1): they change every page's look.
+        'styles' => 'スタイル（CSS）を含むプラグインは、画面からインポートできません。サーバー管理者がサーバーに置きます。',
         'reserved-id' => 'サーバー管理者が置いたプラグインか、WebGenEngine に同梱のプラグインと同じ id のため、インポートできません。',
         'manifest' => 'zip に plugin.json がありません。プラグインのフォルダ（plugin.json のあるフォルダ）ごと圧縮した zip を選択してください。',
         'on' => '有効なプラグインは削除できません。先に「無効にする」を押してください。',
@@ -468,13 +470,13 @@ final class PluginFiles
         $text = Zip::extract($bytes, $files['plugin.json']);
         $raw = json_decode($text, true);
         $id = is_array($raw) && is_string($raw['id'] ?? null) && preg_match('/^' . Plugins::ID . '$/D', $raw['id']) === 1 ? $raw['id'] : null;
-        if ($id === null && is_array($raw) && !array_key_exists('scripts', $raw)) {
+        if ($id === null && is_array($raw) && !array_key_exists('scripts', $raw) && !array_key_exists('styles', $raw)) {
             return $invalid('id', '英小文字で始まる英小文字・数字・ハイフン 32 文字までにしてください');
         }
-        // Scripts never come in this way (the reader refuses them too, Plugins::decode). Rules where they are read.
+        // Scripts and styles never come in this way (the reader refuses them too, Plugins::decode). Rules where they are read.
         [$manifest, $problem] = Plugins::decode((string) $id, $text, true, $this->plugins->readsRules());
         if ($problem !== null) {
-            return $problem[0] === 'scripts' ? $refuse(422, 'scripts') : $invalid($problem[0], $problem[1]);
+            return in_array($problem[0], ['scripts', 'styles'], true) ? $refuse(422, $problem[0]) : $invalid($problem[0], $problem[1]);
         }
         $read = static function (string $name) use ($files, $bytes): string|false|null {
             if (!isset($files[$name])) {

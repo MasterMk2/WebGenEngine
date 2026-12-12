@@ -2120,6 +2120,13 @@ $pzRefused = static function (string $zip) use ($b): array {
 check($status === 422 && ($reply['reason'] ?? null) === 'scripts' && $reply['message'] === \WebGenEngine\Server\PluginFiles::MESSAGES['scripts'] && $status2 === 422 && $same, 'a plugin with scripts is refused, checked or added, and nothing written');
 [$status, $reply, $status2, $same] = $pzRefused($pzBuild('ticker2', ['name' => '流れる文字', 'permissions' => ['viewer-script', 'parts'], 'scripts' => [['file' => 'ticker.js', 'on' => 'nav']], 'parts' => $pzManifest['parts']], ['ticker2/ticker.js' => '//', 'ticker2/staff-card.wge' => $pzCard, "ticker2/media/{$pzPngName}" => $pzPng]));
 check($status === 422 && ($reply['reason'] ?? null) === 'scripts' && $same, 'and so is one with parts and scripts');
+// Styles (plugins.md §12.1): placed by the operator only; a zip with them is refused, checked or added.
+[$status, $reply, $status2, $same] = $pzRefused($pzBuild('cafe-css', ['name' => '色', 'permissions' => ['styles'], 'styles' => [['file' => 'card.css']]], ['cafe-css/card.css' => 'a{color:red}']));
+check($status === 422 && ($reply['reason'] ?? null) === 'styles' && ($reply['message'] ?? null) === \WebGenEngine\Server\PluginFiles::MESSAGES['styles'] && $status2 === 422 && $same, 'a plugin with styles is refused, checked or added, and nothing written: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+[$status, $reply, , $same] = $pzRefused($pzBuild('cafe-css', ['name' => '色とカード', 'permissions' => ['parts', 'styles'], 'parts' => $pzManifest['parts'], 'styles' => [['file' => 'card.css']]], ['cafe-css/card.css' => 'a{color:red}', 'cafe-css/staff-card.wge' => $pzCard, "cafe-css/media/{$pzPngName}" => $pzPng]));
+check($status === 422 && ($reply['reason'] ?? null) === 'styles' && $same, 'and so is one with parts and styles');
+[$status, $reply, , $same] = $pzRefused(base64_encode(\WebGenEngine\Server\Zip::build([['plugin.json', json_encode(['version' => 1, 'id' => 'Bad Id', 'name' => 'x', 'permissions' => ['styles'], 'styles' => [['file' => 'a.css']]])]], 1_765_500_000)));
+check($status === 422 && ($reply['reason'] ?? null) === 'styles' && $same, 'one with styles is refused for them before its id (as one with scripts)');
 [$status, $reply, , $same] = $pzRefused($pzBuild('ticker', ['name' => '運営者と同じ id', 'permissions' => ['parts'], 'parts' => $pzManifest['parts']], ['ticker/staff-card.wge' => $pzCard, "ticker/media/{$pzPngName}" => $pzPng]));
 check($status === 409 && ($reply['reason'] ?? null) === 'reserved-id' && ($reply['by'] ?? null) === 'operator' && $same, 'the id of the operator\'s plugin is refused');
 [$status, $reply, , $same] = $pzRefused($pzBuild('nav-menu', ['name' => '同梱と同じ id', 'permissions' => ['parts'], 'parts' => $pzManifest['parts']], ['nav-menu/staff-card.wge' => $pzCard, "nav-menu/media/{$pzPngName}" => $pzPng]));
@@ -2137,6 +2144,13 @@ file_put_contents("{$b['added']}/sneaked/x.js", '//');
 $b['plugins']->reread();
 [$status, $reply] = $b['req']('POST', '/api/plugins/sneaked/enable', ['permissions' => ['viewer-script']]);
 check($status === 422 && ($reply['problem']['key'] ?? null) === 'scripts' && !is_dir("{$b['dir']}/site/_wge"), 'a folder with scripts put in plugins-added/ by hand never turns on: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+// Nor one with styles (plugins.md §12.1).
+mkdir("{$b['added']}/sneaked-css", 0775, true);
+file_put_contents("{$b['added']}/sneaked-css/plugin.json", json_encode(['version' => 1, 'id' => 'sneaked-css', 'name' => '置かれた色', 'permissions' => ['styles'], 'styles' => [['file' => 'x.css']]]));
+file_put_contents("{$b['added']}/sneaked-css/x.css", 'body{display:none}');
+$b['plugins']->reread();
+[$status, $reply] = $b['req']('POST', '/api/plugins/sneaked-css/enable', ['permissions' => ['styles']]);
+check($status === 422 && ($reply['problem']['key'] ?? null) === 'styles' && $b['plugins']->styles() === [], 'a folder with styles put in plugins-added/ by hand never turns on: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
 
 // The review of 2026-12-11 (high): an update from the screen takes no name from a plugin that is on.
 $c = $pzSite('c');
@@ -2569,6 +2583,17 @@ check(($adRecord['parts']['card'] ?? null) === hash('sha256', $adCard) && ($adRe
 [$status, , $body] = $ad('POST', '/api/plugin-files/adopt', ['zip' => base64_encode($adExported)]);
 check($status === 200 && $adState($body['parts'] ?? []) === ['card' => 'already'] && $adState($body['types'] ?? [], 'id') === ['stall' => 'already'] && ($body['exported'] ?? null) === true, 'taken back as exported: as the site has them already: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 check($ad('POST', '/api/plugin-files/adopt', ['zip' => base64_encode($adExported)], 'editor')[0] === 403, 'an editor may not take one into the site');
+// One with styles is refused as one with scripts is (plugins.md §12.1): the site keeps no CSS of its own.
+$adStyled = $adEntries;
+$adStyledPlugin = json_decode($adEntries['fest/plugin.json'], true);
+$adStyledPlugin['permissions'][] = 'styles';
+$adStyledPlugin['styles'] = [['file' => 'card.css']];
+$adStyled['fest/plugin.json'] = json_encode($adStyledPlugin, JSON_UNESCAPED_UNICODE);
+$adStyled['fest/card.css'] = 'a{color:red}';
+$adNow = static fn (): array => [$adDb->query('SELECT id, draft_revision FROM pages ORDER BY id')->fetchAll(PDO::FETCH_NUM), (string) @file_get_contents($adDir . '/types.json')];
+$adBefore = $adNow();
+[$status, , $body] = $ad('POST', '/api/plugin-files/adopt', ['zip' => $adZip($adStyled)]);
+check($status === 422 && ($body['reason'] ?? null) === 'styles' && ($body['message'] ?? null) === \WebGenEngine\Server\PluginFiles::MESSAGES['styles'] && $adNow() === $adBefore,'a zip with styles is not taken into the site, nothing written: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 // Changed by hand: the part's words and the type's label; the part goes in as a draft.
 $adChanged = $adEntries;
 $adChanged['fest/card.wge'] = str_replace('固定の文', '手で直した文', $adCard);
@@ -2647,6 +2672,9 @@ check($ad('POST', '/api/plugins/owner/enable', ['permissions' => ['data-types']]
 check($status === 200 && (array_column($body['types'] ?? [], null, 'id')['owned']['state'] ?? null) === 'refused' && (array_column($body['types'] ?? [], null, 'id')['owned']['plugin']['id'] ?? null) === 'owner', 'a type a plugin that is on has: refused, naming it: ' . json_encode($body['types'] ?? $body, JSON_UNESCAPED_UNICODE));
 $adDb = null;
 removeTree($adDir);
+
+// The plugins' styles (plugins.md §12), in a file of their own.
+require __DIR__ . '/test-plugin-styles.php';
 
 
 $db = null;

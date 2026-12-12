@@ -221,6 +221,12 @@ final class SiteAdmin
         $renderer = $renderer->withFormStyles(static fn (): bool => Forms::anyPublished($db));
         // And the layouts' rules while it uses layouts or their parts (rendering.md §7.21).
         $renderer = $renderer->withLayoutStyles(static fn (): bool => Api::layoutsUsed($db));
+        // And the styles of the plugins that are on, at its end (plugins.md §12): asked when it is
+        // written, of the plugins read below (none until then; none where there are none).
+        $stylesFrom = null;
+        $renderer = $renderer->withPluginStyles(static function () use (&$stylesFrom): array {
+            return $stylesFrom instanceof Plugins ? $stylesFrom->styles() : [];
+        });
         // The site's name, languages, icon and blog, checked as they always were (site.md, i18n.md,
         // blog.md) and as an edition's are (Editions::checkSettings).
         $checked = Editions::checkSettings($settings, self::nameOf(...));
@@ -282,6 +288,7 @@ final class SiteAdmin
         if ($plugins !== null) {
             $types = $plugins->resolve()['data'];
         }
+        $stylesFrom = $plugins;
         // The uploaded files to choose again (media.md): the icon and share picture as merged, and
         // site.json as it is (a value the operator's settings hide is kept there), name files too.
         // The pictures the parts of the plugins that are on use are in use too (nocode-plugins.md §4.2).
@@ -611,7 +618,7 @@ final class SiteAdmin
     public static function plugins(string $packages, string $data, PDO $db, ?array $declared, bool $onlyBundled, SourceFormat $format): ?Plugins
     {
         return is_dir($data . '/plugins') || is_dir($packages . '/plugins') || is_dir($data . '/' . Plugins::ADDED)
-            ? Plugins::open($db, $data . '/plugins', $declared, $packages . '/plugins', $onlyBundled, $data . '/' . Plugins::ADDED, $format, rules: true) : null;
+            ? Plugins::open($db, $data . '/plugins', $declared, $packages . '/plugins', $onlyBundled, $data . '/' . Plugins::ADDED, $format, rules: true, styles: true) : null;
     }
 
     /**

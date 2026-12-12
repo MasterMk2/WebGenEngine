@@ -98,6 +98,11 @@ export function typesLine(plugin) {
   return addsLine('データの種類', (Array.isArray(plugin?.types) ? plugin.types : []).map((t) => t.label));
 }
 
+/** Its stylesheets (plugins.md §12.3), by their files' names, as one line in segments (none without them). */
+export function stylesLine(plugin) {
+  return addsLine('スタイル（CSS）', (Array.isArray(plugin?.styles) ? plugin.styles : []).filter((f) => typeof f === 'string'));
+}
+
 // ------------------------------------------------------------ a plugin's rules (nocode-plugins.md §5.9)
 
 // A condition in words, by the field's name (the plugin's list knows no form's labels). As rules-core.mjs
@@ -370,7 +375,7 @@ export function adoptedText(res) {
 
 /** Why a zip was not checked or added, in words; null when the reason is not one of these (said as the server says it). */
 export function importRefusal(res) {
-  if (['scripts', 'reserved-id', 'manifest', 'storage', 'on', 'too-many', 'too-large', 'clash'].includes(res?.reason) && typeof res.message === 'string') return res.message;
+  if (['scripts', 'styles', 'reserved-id', 'manifest', 'storage', 'on', 'too-many', 'too-large', 'clash'].includes(res?.reason) && typeof res.message === 'string') return res.message;
   if (res?.reason === 'invalid') {
     const key = res.problem?.key ?? '';
     return `プラグインを読み込めません（plugin.json の ${key}）: ${res.problem?.message ?? ''}。`;

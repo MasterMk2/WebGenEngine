@@ -452,7 +452,7 @@ function render() {
     // The theme's fonts, as the published pages load them (design.md §7); checked once loaded.
     fontsUi?.fontLinks(theme) ?? '',
     // The layouts' styles too (rendering.md §7.21): a layout, or a page drawn in one, looks as published.
-    `<style>${renderer.stylesheet({ forms: true, layout: true })}${PREVIEW_CSS}</style></head><body>`,
+    `<style>${renderer.stylesheet({ forms: true, layout: true, plugins: pluginStyles })}${PREVIEW_CSS}</style></head><body>`,
     part('header', 'wge-site-header', siteParts.header, `ヘッダー（${shared(siteParts.headerLang)}）`),
     ...mainHtml(),
     part('footer', 'wge-site-footer', siteParts.footer, `フッター（${shared(siteParts.footerLang)}）`),
@@ -517,7 +517,15 @@ function partLabel(name, code) {
 // Until the list is read, the preview is drawn without parts (a Part draws nothing, as before): never
 // "no such part" for one that is there.
 let partsRead = false;
+// The plugins' styles the preview ends its stylesheet with (readUserParts); null: none.
+let pluginStyles = null;
 function readUserParts(res) {
+  // The styles of the plugins that are on, as the site's style.css ends with them (plugins.md §12.3):
+  // the preview draws with them. Each {id, css}, as the server checked them (the renderer checks again).
+  if (res?.ok === true) {
+    const styles = Array.isArray(res.pluginStyles) ? res.pluginStyles : [];
+    pluginStyles = styles.every((s) => s !== null && typeof s === 'object' && Object.keys(s).join(',') === 'id,css' && typeof s.id === 'string' && typeof s.css === 'string') && styles.length > 0 ? styles : null;
+  }
   if (!partsUi || res?.ok !== true) return;
   partsRead = true;
   // The site's own and those of the plugins that are on (nocode-plugins.md §4.5): placed alike.
@@ -636,7 +644,8 @@ async function loadSiteParts() {
   // Never while writing: rendering would drop what is being typed. The next render draws them.
   // The panel offers to save a block as a part once the list says it may (propsKey: drawn again).
   propsKey = null;
-  if ((siteParts.header || siteParts.footer || partRows.size > 0 || pageLayout) && !state.editing) render();
+  // The plugins' styles too: the page drawn again with them (plugins.md §12.3).
+  if ((siteParts.header || siteParts.footer || partRows.size > 0 || pageLayout || pluginStyles !== null) && !state.editing) render();
   else if (!state.editing) renderProps();
 }
 
@@ -4624,7 +4633,7 @@ function fixPreviewHtml(doc, changed, removed) {
   return [
     `<!doctype html><html lang="${pageLang}"><head><meta charset="utf-8">`,
     fontsUi?.fontLinks(theme) ?? '',
-    `<style>${renderer.stylesheet({ forms: true })}${PREVIEW_CSS}`,
+    `<style>${renderer.stylesheet({ forms: true, plugins: pluginStyles })}${PREVIEW_CSS}`,
     'body { padding-top: 16px; } [data-wge-path] { cursor: default; } a, button, input, select, textarea, summary { pointer-events: none; }',
     mark(changed, 'outline: 3px solid #0b57d0; outline-offset: 2px;'),
     mark(removed, 'outline: 3px dashed #b3261e; outline-offset: 2px;'),
@@ -5143,7 +5152,8 @@ else if (serverMode && siteMode && isPart(pageId)) {
   siteList().then((res) => {
     readUserParts(res);
     propsKey = null;
-    if (partRows.size > 0 && !state.editing) render();
+    // With the plugins' styles too (plugins.md §12.3).
+    if ((partRows.size > 0 || pluginStyles !== null) && !state.editing) render();
   });
 }
 if (serverMode && siteMode) loadLinkChoices();
