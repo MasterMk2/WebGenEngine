@@ -406,7 +406,8 @@ check($locs === ['https://fest.example/', 'https://fest.example/blog/', 'https:/
 // Each page and post says when it was published (its live version's time, site.md §4.1); the blog's lists, nothing.
 $lastmods = preg_match_all('#<url><loc>([^<]+)</loc>(?:<lastmod>([^<]+)</lastmod>)?</url>#', $sitemap, $m) ? array_combine($m[1], $m[2]) : [];
 $sPostAt = gmdate('Y-m-d\TH:i:s+00:00', intdiv((int) $sDb->query("SELECT v.at FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published WHERE p.id = '20261201-b001'")->fetchColumn(), 1000));
-check(($lastmods['https://fest.example/blog/20261201-b001/'] ?? null) === $sPostAt && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00$/D', $lastmods['https://fest.example/'] ?? '') === 1
+// (This site's clock starts at 1_764_000_000_000 ms: 2025-11-24T16:00:00 UTC, a second more at each reading.)
+check(($lastmods['https://fest.example/blog/20261201-b001/'] ?? null) === $sPostAt && str_starts_with($sPostAt, '2025-11-24T16:') && preg_match('/^2025-11-24T16:\d\d:\d\d\+00:00$/D', $lastmods['https://fest.example/'] ?? '') === 1
     && ($lastmods['https://fest.example/blog/'] ?? null) === '' && ($lastmods['https://fest.example/blog/category/news/'] ?? null) === '', 'each page and post says when it was published, the blog\'s lists nothing: ' . $sitemap);
 $sSnap = snapshot($siteDir);
 $sApi->rebuildSite();
