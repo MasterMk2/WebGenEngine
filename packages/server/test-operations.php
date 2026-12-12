@@ -852,6 +852,21 @@ $clock = $noon + 3 * 3_600_000;
 $back = $takeNow($cb)['id'];
 check(str_starts_with($back, gmdate('Ymd-His', intdiv($clock, 1000))), 'a backup more than an hour ahead of now is not followed (that clock was wrong): ' . $back . ' after ' . $ahead);
 $cdb = $capi = $cb = null;
+// The known limit (operations.md §3.2.1): three taken by hand while the clock was more than an hour
+// ahead, one taken now is listed as the oldest, and the pruning after taking it ("今すぐバックアップ")
+// lets it go at once. Kept here so that the limit is seen, not hidden.
+$clock = $noon + 10 * 3_600_000;
+[$fdb, $fapi, $fb] = $mk('clock-far', []);
+$call($fapi, 'POST', '/api/pages/top/load', ['initialSource' => $page('先の時計')]);
+foreach ([0, 1_000, 2_000] as $step) {
+    $clock = $noon + 10 * 3_600_000 + $step;
+    $takeNow($fb);
+}
+$clock = $noon;
+[$status, $taken] = $call($fapi, 'POST', '/api/backups', []);
+$takenId = (string) ($taken['backup']['id'] ?? '');
+check($status === 200 && $takenId !== '' && !in_array($takenId, array_column($fb->list(), 'id'), true), 'the known limit: after a clock more than an hour ahead, one taken now by hand is let go by the pruning after it (' . $status . ' ' . $takenId . ')');
+$fdb = $fapi = $fb = null;
 
 // ------------------------------------------------- part 11: putting one back
 

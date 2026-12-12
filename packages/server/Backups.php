@@ -1599,7 +1599,7 @@ final class Backups
      * A new backup's id and its time (operations.md §3.2.1): never before the newest one there (of any
      * kind, finished or not), so that one taken after the wall clock was set back (a time service
      * correcting it) is still listed first, never the one let go as the oldest, and its id sorts
-     * after theirs. The clock is followed again where the newest is more than CLOCK_AHEAD_MS ahead of
+     * after those of its kind. The clock is followed again where the newest is more than CLOCK_AHEAD_MS ahead of
      * it (that clock was wrong, not this one). In its second, the number after the highest there
      * (the order is the time's, which only goes up); past the ninth, the start of the next second,
      * so that none is refused for want of a name.
