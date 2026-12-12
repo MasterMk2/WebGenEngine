@@ -8,7 +8,7 @@
 
 import { adoptedText, adoptLines, adoptWrites, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, partsLine, rulesLines, rulesOffNote, stylesLine, typesLine } from './plugins-core.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
-import { readersWords, rulesInto, rulesIntoWords, screenRow } from './plugin-host-core.mjs';
+import { readerLinesOf, rulesInto, rulesIntoWords, screenRow } from './plugin-host-core.mjs';
 
 // The plugins' screens on and approved (GET /api/plugin-ui) and the site's own form rules (GET
 // /api/rules), for the lines of plugin-admin-ui.md §2.4 の 2 and §6; read with the list, none where
@@ -18,7 +18,9 @@ let siteRules = [];
 async function readAround() {
   // The site's rules only where its forms work (a site's address set: nav-core.mjs asks the same of the
   // messages' screen); elsewhere that way answers 404, and nothing copies into a type.
-  const [ui, rules] = await Promise.all([call('/plugin-ui'), typeof ping?.siteUrl === 'string' ? call('/rules') : Promise.resolve({ ok: false })]);
+  // The screens where WebGenEngine runs on its own (an account in ping): behind a front that way is not
+  // there, and each screen's row says it cannot be opened in that setup.
+  const [ui, rules] = await Promise.all([ping?.account ? call('/plugin-ui') : Promise.resolve({ ok: false }), typeof ping?.siteUrl === 'string' ? call('/rules') : Promise.resolve({ ok: false })]);
   screens = ui.ok === true && Array.isArray(ui.screens) ? ui.screens : [];
   siteRules = rules.ok === true && Array.isArray(rules.rules?.rules) ? rules.rules.rules : [];
 }
@@ -117,14 +119,16 @@ function render(plugins) {
     if (stylesLine(p).length > 0) li.append(segmented('p', 'plugin-adds', stylesLine(p)));
     // Its screen in the admin screens (plugin-admin-ui.md §6): who opens it, the drafts it writes, the
     // mark that it runs scripts, and the form rules (the site's, the plugins') copying into its types.
-    const screen = screenRow(p);
+    const screen = screenRow(p, { listed: screens.map((s) => s.id), secure: globalThis.isSecureContext === true });
     if (screen !== null) {
-      const adds = text('p', 'plugin-adds', screen.line);
+      const adds = segmented('p', 'plugin-adds', screen.line);
       adds.append(' ', text('span', 'plugin-screen-mark', screen.mark));
       li.append(adds);
       if (screen.drafts !== null) li.append(text('p', 'plugin-adds', screen.drafts));
       const into = rulesIntoWords(rulesInto(p, siteRules, allPlugins), allPlugins);
-      if (into !== null) li.append(text('p', 'plugin-adds plugin-readers', into));
+      if (into !== null) li.append(segmented('p', 'plugin-adds plugin-readers', into));
+      // On, but not here (a front; no https): why it cannot be opened (§4.1, §1.5).
+      if (screen.cannot !== null) li.append(text('p', 'plugin-note', screen.cannot));
     }
     // Its rules (nocode-plugins.md §5.9), each as declared, above the rights they need; a rule copying into
     // a type a plugin's screen reads says so after it (§2.4 の 2).
@@ -135,10 +139,7 @@ function render(plugins) {
       ul.className = 'plugin-import-lines';
       (p.rules ?? []).forEach((rule, k) => {
         ul.append(line(rules[k]));
-        for (const action of rule?.do ?? []) {
-          const readers = readersWords(action, screens);
-          if (readers !== null) ul.append(text('li', 'plugin-readers', readers));
-        }
+        for (const readers of readerLinesOf([rule], screens)) ul.append(segmented('li', 'plugin-readers', readers));
       });
       li.append(ul);
       // Those an admin turned off are turned back on where they were turned off (the rules' screen).
@@ -419,7 +420,8 @@ function showCheck(res) {
     item.append(`${r.label} `, text('span', 'plugin-right-id', `（${r.id}）`));
     return item;
   }));
-  $('import-lines').replaceChildren(...checkLines(res).map(line));
+  // With them, the rules copying into a type a plugin's screen reads, each said (§2.4 の 2).
+  $('import-lines').replaceChildren(...checkLines(res).map(line), ...readerLinesOf(res?.plugin?.rules, screens).map(line));
   $('import-run').textContent = res.update ? 'インポートして更新' : 'インポート';
   $('import-report').hidden = false;
 }

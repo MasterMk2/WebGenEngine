@@ -5,7 +5,7 @@
 
 import { blankRule, checkRefs, checkRules, copyable, copyTargets, doWords, entryLimitsNote, hourNote, ifWords, MAX_ACTIONS, MAX_CONDITIONS, MAX_RULES, notCopyable, notifyWords, opsFor, picksChoice, pluginRuleRefused, pluginRuleSwitch, pluginRuleTurned, PRIVACY_NOTE, reasonWords, rulesFile, ruleId, runOf, takesValue, testWords, timeWords } from './rules-core.mjs';
 import { call, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
-import { readersWords } from './plugin-host-core.mjs';
+import { readerLinesOf, readersParts } from './plugin-host-core.mjs';
 
 const $ = (id) => document.getElementById(id);
 const TITLE = 'フォームのルール – WebGenEngine';
@@ -45,7 +45,9 @@ const copy = (v) => JSON.parse(JSON.stringify(v));
 let screens = [];
 
 // The lines that say which plugins' screens read what a rule's "entry" actions copy (§2.4 の 2).
-const readerLines = (rule) => (rule.do ?? []).map((a) => readersWords(a, screens)).filter((w) => w !== null).map((w) => el('p', { className: 'rule-readers', textContent: w }));
+// Each as a line, the plugins' names apart in a <bdi> (as this screen writes a plugin's name).
+const readerLine = (className, segments) => el('p', { className }, ...segments.map((s) => (s.value ? el('bdi', { textContent: s.text }) : s.text)));
+const readerLines = (rule) => readerLinesOf([rule], screens).map((segments) => readerLine('rule-readers', segments));
 
 async function load() {
   // Asked only where plugins have a place (ping.plugins; elsewhere that way answers 404).
@@ -521,10 +523,10 @@ function entryBox(action, k, fields) {
     table.append(el('div', { className: 'rule-map-row' }, el('label', { htmlFor: id, textContent: `${item.label}${item.required || item.name === t.title ? '（公開に必須）' : ''}` }), pick));
   }
   // Where the type chosen is one a plugin's screen reads, that it does, while the rule is being made (§2.4 の 2).
-  const readers = readersWords(action, screens);
+  const readers = readersParts(action, screens);
   box.append(table,
     el('p', { className: 'rule-privacy', textContent: PRIVACY_NOTE }),
-    ...(readers === null ? [] : [el('p', { className: 'rule-privacy rule-readers', textContent: readers })]),
+    ...(readers === null ? [] : [readerLine('rule-privacy rule-readers', readers)]),
     el('p', { className: 'posts-hint', textContent: entryLimitsNote(state.limits, state.unseen) }));
   return box;
 }

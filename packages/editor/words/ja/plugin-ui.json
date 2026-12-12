@@ -51,6 +51,8 @@
   "plugin-ui.row.drafts": "この画面から、このプラグインのデータの種類の件を、下書きとして作成・保存します。",
   "plugin-ui.row.mark": "スクリプトで動く画面",
   "plugin-ui.row.open": "画面を開く",
+  "plugin-ui.row.cannot": "この形では画面を開けません。",
+  "plugin-ui.row.cannot-https": "この形では画面を開けません（編集画面が https でないため）。",
   "plugin-ui.row.open-aria": "画面を開く（{name}）",
   "plugin-ui.row.rules-into": "この画面が読むデータの種類にコピーするフォームのルール: {rules}",
   "plugin-ui.row.rule-site": "サイトのルール「{label}」",

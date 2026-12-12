@@ -5,7 +5,7 @@
 // answerOf() gives back only fixed fields. The plugin never gives a path, a header nor a method.
 
 import { checkEntry, decode, decodeTr, encode, entryId, PREFIX, randomKey } from './data-core.mjs';
-import { words } from './words.mjs';
+import { words, wordsParts } from './words.mjs';
 
 /** The operations (§2.3) and their kind: what a minute's limit they count in. */
 export const OPS = Object.freeze({
@@ -483,17 +483,42 @@ export function hostSession({ post, fetchIt, now = () => Date.now(), notify, res
 // every screen on and approved) whose plugin declares that type (the row naming it by id or declaration).
 const screensOfType = (typeId, screens) => (typeof typeId === 'string' && Array.isArray(screens) ? screens.filter((s) => s && Array.isArray(s.types) && s.types.some((t) => (typeof t === 'string' ? t : t?.id) === typeId)) : []);
 
+// A plugin's own words among WGE's, as the plugins' page draws them (plugins.mjs's segmented): each value
+// given as { value: text } apart ({ text, value: true }: in a <bdi>, the review of ⑤b), the rest words.
+const VALUE = Symbol('value');
+const apart = (text) => ({ [VALUE]: String(text ?? '') });
+function segmentsOf(parts) {
+  return parts.flatMap((p) => (Array.isArray(p) ? p : [p])).map((p) => (p !== null && typeof p === 'object' && VALUE in p ? { text: p[VALUE], value: true } : p !== null && typeof p === 'object' && 'text' in p ? p : { text: String(p) }));
+}
+const textOf = (segments) => segments.map((s) => s.text).join('');
+
 /**
  * The line §2.4 の 2 adds to a rule's "entry" action (the rules screen, a plugin's row and its check
  * before it is turned on), where what it copies goes to a type a plugin's screen reads: プラグイン「名前」
- * の画面が読み、サイトの外へ送れます. Null for another action, or a type no screen reads. Made each time
- * from the screens and the rules as they are now (never kept), so the order they came in does not matter.
+ * の画面が読み、サイトの外へ送れます, as segments (each plugin's name apart). Null for another action, or a
+ * type no screen reads. Made each time from the screens and the rules as they are now (never kept), so
+ * the order they came in does not matter.
  */
-export function readersWords(action, screens) {
+export function readersParts(action, screens) {
   if (action?.action !== 'entry') return null;
   const names = screensOfType(action.type, screens).map(nameOf);
   if (names.length === 0) return null;
-  return words('plugin-ui.readers.line', { names: names.map((name) => words('plugin-ui.readers.name', { name })).join(words('plugin-ui.readers.separator')) });
+  const list = names.flatMap((name, i) => [...(i > 0 ? [{ text: words('plugin-ui.readers.separator') }] : []), ...segmentsOf(wordsParts('plugin-ui.readers.name', { name: apart(name) }))]);
+  return segmentsOf(wordsParts('plugin-ui.readers.line', { names: list }));
+}
+
+/** readersParts() as one string. */
+export function readersWords(action, screens) {
+  const parts = readersParts(action, screens);
+  return parts === null ? null : textOf(parts);
+}
+
+/**
+ * The §2.4 の 2 lines of a list of rules (a plugin's, being added or turned on: its row, the import's
+ * check): one per "entry" action whose type a screen reads, in the rules' order, as segments.
+ */
+export function readerLinesOf(rules, screens) {
+  return (Array.isArray(rules) ? rules : []).flatMap((rule) => (Array.isArray(rule?.do) ? rule.do : []).map((a) => readersParts(a, screens)).filter((p) => p !== null));
 }
 
 /**
@@ -513,32 +538,42 @@ export function rulesInto(screen, siteRules, plugins) {
 
 /**
  * What a plugin's row says of its screen (plugin-admin-ui.md §6), from GET /api/plugins's row (its
- * adminUi: label, who, drafts): the line of what it adds and who opens it, the drafts it writes (or
- * null), the mark 「スクリプトで動く画面」, and the way to open it where the plugin is on (else null).
- * Null for a plugin without a screen.
+ * adminUi: label, who, drafts): the line of what it adds and who opens it (segments, its label apart),
+ * the drafts it writes (or null), the mark 「スクリプトで動く画面」, and, where the plugin is on, either
+ * the way to open it or why it cannot be opened here (`cannot`; §4.1: not among the screens the server
+ * gives, as behind a front; §1.5: not a secure context). `where`: { listed: the ids GET /api/plugin-ui
+ * gave, secure: the page's isSecureContext }; without it, never opened. Null for a plugin without a screen.
  */
-export function screenRow(plugin) {
+export function screenRow(plugin, where = {}) {
   const ui = plugin?.adminUi;
   if (!ui || typeof plugin.id !== 'string' || !PLUGIN_ID.test(plugin.id)) return null;
   const who = { admin: words('plugin-ui.row.who.admin'), publish: words('plugin-ui.row.who.publish'), edit: words('plugin-ui.row.who.edit') }[ui.who] ?? words('plugin-ui.row.who.admin');
   const name = typeof plugin.name === 'string' && plugin.name !== '' ? plugin.name : plugin.id;
+  const on = plugin.state === 'on';
+  const listed = Array.isArray(where.listed) && where.listed.includes(plugin.id);
+  const opens = on && listed && where.secure === true;
   return {
-    line: words('plugin-ui.row.screen', { label: String(ui.label ?? ''), who }),
+    line: segmentsOf(wordsParts('plugin-ui.row.screen', { label: apart(ui.label), who })),
     drafts: ui.drafts === true ? words('plugin-ui.row.drafts') : null,
     mark: words('plugin-ui.row.mark'),
-    open: plugin.state === 'on' ? { href: `plugin-ui.html#id=${plugin.id}`, text: words('plugin-ui.row.open'), aria: words('plugin-ui.row.open-aria', { name }) } : null,
+    open: opens ? { href: `plugin-ui.html#id=${plugin.id}`, text: words('plugin-ui.row.open'), aria: words('plugin-ui.row.open-aria', { name }) } : null,
+    cannot: !on || opens || where.listed === undefined ? null : where.secure !== true ? words('plugin-ui.row.cannot-https') : words('plugin-ui.row.cannot'),
   };
 }
 
 /**
  * The line of a screen's plugin row naming the form rules that copy into its types (§2.4 の 2), from
- * rulesInto()'s list; `plugins` (GET /api/plugins's rows) give the other plugins' names. Null for none.
+ * rulesInto()'s list, as segments (each rule's and plugin's name apart); `plugins` (GET /api/plugins's
+ * rows) give the other plugins' names. Null for none.
  */
 export function rulesIntoWords(list, plugins) {
   if (!Array.isArray(list) || list.length === 0) return null;
   const nameOfPlugin = (id) => (Array.isArray(plugins) ? plugins : []).find((p) => p?.id === id)?.name || id;
-  const named = list.map((r) => (r.from === 'site' ? words('plugin-ui.row.rule-site', { label: r.label }) : words('plugin-ui.row.rule-plugin', { plugin: nameOfPlugin(r.from), label: r.label })));
-  return words('plugin-ui.row.rules-into', { rules: named.join(words('plugin-ui.row.rule-separator')) });
+  const named = list.flatMap((r, i) => [
+    ...(i > 0 ? [{ text: words('plugin-ui.row.rule-separator') }] : []),
+    ...segmentsOf(r.from === 'site' ? wordsParts('plugin-ui.row.rule-site', { label: apart(r.label) }) : wordsParts('plugin-ui.row.rule-plugin', { plugin: apart(nameOfPlugin(r.from)), label: apart(r.label) })),
+  ]);
+  return segmentsOf(wordsParts('plugin-ui.row.rules-into', { rules: named }));
 }
 
 // A refusal from the server, as the plugin is told it: its reason and words, nothing else of the answer.

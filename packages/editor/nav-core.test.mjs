@@ -77,6 +77,8 @@ test('the plugins\' screens: their group before the admin\'s, as the server gave
   assert.deepEqual(navItems(site(admin), everyAnswer, [{ id: 'Bad Id', label: 'x' }, { id: 'ok', label: '' }, null, { id: 'ok2' }]).filter((i) => i.group === 'プラグイン'), []);
   // The label is the plugin's, as the server gave it (the page writes it as text).
   assert.equal(navItems(site(admin), everyAnswer, [{ id: 'p', label: '<b>x</b>' }]).find((i) => i.id === 'plugin-ui-p').label, '<b>x</b>');
+  // In the plugins' ids' order (§3.2), whatever order they came in.
+  assert.deepEqual(navItems(site(admin), everyAnswer, [{ id: 'zeta', label: 'Z' }, { id: 'alpha', label: 'A' }, { id: 'mid-1', label: 'M' }]).filter((i) => i.group === 'プラグイン').map((i) => i.id), ['plugin-ui-alpha', 'plugin-ui-mid-1', 'plugin-ui-zeta']);
 });
 
 test('the screen\'s own item, for aria-current', () => {

@@ -98,13 +98,14 @@ const PLUGIN_ID = /^[a-z][a-z0-9-]{0,31}$/;
 
 /**
  * The plugins' screens as items (plugin-admin-ui.md §3.2), from GET /api/plugin-ui's rows: those the
- * server gives this person (it gives one only the screens one may open), in its order, each under its
- * plugin's label as given (the page writes it as text), in the group 「プラグイン」.
+ * server gives this person (it gives one only the screens one may open), in the plugins' ids' order,
+ * each under its plugin's label as given (the page writes it as text), in the group 「プラグイン」.
  */
 function screenItems(screens) {
   const group = words('nav.group.plugins');
   return (Array.isArray(screens) ? screens : [])
     .filter((s) => s && typeof s.id === 'string' && PLUGIN_ID.test(s.id) && typeof s.label === 'string' && s.label !== '')
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .map((s) => ({ id: `plugin-ui-${s.id}`, href: `plugin-ui.html#id=${s.id}`, label: s.label, group }));
 }
 

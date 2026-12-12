@@ -2,7 +2,7 @@
 // plugin-admin-ui.md §2): the request read, the limits, the plan from fixed paths, the answers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HEIGHT, LIMITS, LIST_MAX, NOTIFY_MAX, OPS, READY_MS, WORDS, answerOf, contextOf, fetchOf, frameLoads, isReady, limits, planOf, readRequest, readersWords, replyOf, roleOf, rulesInto, rulesIntoWords, screenIdOf, screenOf, screenRow, screenTitle } from './plugin-host-core.mjs';
+import { HEIGHT, LIMITS, LIST_MAX, NOTIFY_MAX, OPS, READY_MS, WORDS, answerOf, contextOf, fetchOf, frameLoads, isReady, limits, planOf, readRequest, readerLinesOf, readersParts, readersWords, replyOf, roleOf, rulesInto, rulesIntoWords, screenIdOf, screenOf, screenRow, screenTitle } from './plugin-host-core.mjs';
 
 const STALL = { id: 'stall', label: '出展', title: 'name', fields: [{ name: 'name', label: '名前', type: 'text', required: true, max: 60 }, { name: 'size', label: '広さ', type: 'int' }, { name: 'note', label: 'ひとこと', type: 'text', max: 40, translate: true }] };
 const MAP = { id: 'map', label: '地図', title: 'place', fields: [{ name: 'place', label: '場所', type: 'text', max: 60 }] };
@@ -293,26 +293,50 @@ test('§2.4 の 2: a rule\'s copy into a type a screen reads says so, whoever\'s
   assert.deepEqual(rulesInto(writer, null, null), []);
 });
 
+// Segments as the plugins' page draws them: what a plugin wrote apart (value: in a <bdi>), the rest as words.
+const joined = (segments) => (Array.isArray(segments) ? segments.map((s) => s.text).join('') : segments);
+const valuesOf = (segments) => segments.filter((s) => s.value).map((s) => s.text);
+
 test('a plugin\'s row (plugin-admin-ui.md §6): its screen, who opens it, the drafts, the mark; the rules copying into its types', () => {
-  // GET /api/plugins's row: adminUi { label, who, drafts }.
-  assert.deepEqual(screenRow({ id: 'stall-map', name: '出展の地図', state: 'on', adminUi: { label: '出展の地図', who: 'publish', drafts: true } }), {
-    line: '追加するもの: 管理画面に追加する画面「出展の地図」（開ける人: 編集者と管理者）',
-    drafts: 'この画面から、このプラグインのデータの種類の件を、下書きとして作成・保存します。',
-    mark: 'スクリプトで動く画面',
-    open: { href: 'plugin-ui.html#id=stall-map', text: '画面を開く', aria: '画面を開く（出展の地図）' },
-  });
-  const admin = screenRow({ id: 'tally', name: '集計', state: 'on', adminUi: { label: '集計', who: 'admin', drafts: false } });
-  assert.equal(admin.line, '追加するもの: 管理画面に追加する画面「集計」（開ける人: 管理者）');
+  // GET /api/plugins's row: adminUi { label, who, drafts }; the screens GET /api/plugin-ui gave; a secure context.
+  const here = { listed: ['stall-map', 'tally'], secure: true };
+  const row = screenRow({ id: 'stall-map', name: '出展の地図', state: 'on', adminUi: { label: '出展の地図', who: 'publish', drafts: true } }, here);
+  assert.equal(joined(row.line), '追加するもの: 管理画面に追加する画面「出展の地図」（開ける人: 編集者と管理者）');
+  assert.deepEqual(valuesOf(row.line), ['出展の地図'], 'the plugin\'s label apart, in a <bdi> (the review of ⑤b)');
+  assert.deepEqual([row.drafts, row.mark, row.open, row.cannot], ['この画面から、このプラグインのデータの種類の件を、下書きとして作成・保存します。', 'スクリプトで動く画面', { href: 'plugin-ui.html#id=stall-map', text: '画面を開く', aria: '画面を開く（出展の地図）' }, null]);
+  const admin = screenRow({ id: 'tally', name: '集計', state: 'on', adminUi: { label: '集計', who: 'admin', drafts: false } }, here);
+  assert.equal(joined(admin.line), '追加するもの: 管理画面に追加する画面「集計」（開ける人: 管理者）');
   assert.equal(admin.drafts, null);
-  assert.equal(screenRow({ id: 'w', name: 'W', state: 'on', adminUi: { label: 'W', who: 'edit' } }).line, '追加するもの: 管理画面に追加する画面「W」（開ける人: 書き手・編集者・管理者）');
-  // Not on: no way to open it (the server would not give its shell).
-  for (const state of ['off', 'changed', 'broken', 'clash']) assert.equal(screenRow({ id: 'p', name: 'P', state, adminUi: { label: 'P' } }).open, null, state);
+  assert.equal(joined(screenRow({ id: 'w', name: 'W', state: 'on', adminUi: { label: 'W', who: 'edit' } }, here).line), '追加するもの: 管理画面に追加する画面「W」（開ける人: 書き手・編集者・管理者）');
+  // Not on: no way to open it (the server would not give its shell), and nothing said of it.
+  for (const state of ['off', 'changed', 'broken', 'clash']) assert.deepEqual([screenRow({ id: 'stall-map', name: 'P', state, adminUi: { label: 'P' } }, here).open, screenRow({ id: 'stall-map', name: 'P', state, adminUi: { label: 'P' } }, here).cannot], [null, null], state);
+  // On, but where it cannot be opened (§4.1, §1.5): not among the screens given (a front), or no https.
+  const away = screenRow({ id: 'stall-map', name: 'P', state: 'on', adminUi: { label: 'P' } }, { listed: [], secure: true });
+  assert.deepEqual([away.open, away.cannot], [null, 'この形では画面を開けません。']);
+  const plain = screenRow({ id: 'stall-map', name: 'P', state: 'on', adminUi: { label: 'P' } }, { listed: ['stall-map'], secure: false });
+  assert.deepEqual([plain.open, plain.cannot], [null, 'この形では画面を開けません（編集画面が https でないため）。']);
+  assert.equal(screenRow({ id: 'stall-map', name: 'P', state: 'on', adminUi: { label: 'P' } }).open, null, 'nothing said of where: not opened');
   // A plugin without a screen: nothing.
-  assert.equal(screenRow({ id: 'p', name: 'P', state: 'on' }), null);
-  assert.equal(screenRow({ id: 'Bad', name: 'P', state: 'on', adminUi: { label: 'P' } }), null);
-  // The rules that copy into its types, the site's and the plugins' (rulesInto), as one line.
-  assert.equal(rulesIntoWords([{ from: 'site', label: '受付をコピー' }, { from: 'forms-x', label: '別のプラグインの' }], [{ id: 'forms-x', name: 'フォームの拡張' }]),
-    'この画面が読むデータの種類にコピーするフォームのルール: サイトのルール「受付をコピー」、プラグイン「フォームの拡張」のルール「別のプラグインの」');
-  assert.equal(rulesIntoWords([{ from: 'gone', label: 'r' }], []), 'この画面が読むデータの種類にコピーするフォームのルール: プラグイン「gone」のルール「r」', 'a plugin not listed: its id');
+  assert.equal(screenRow({ id: 'p', name: 'P', state: 'on' }, here), null);
+  assert.equal(screenRow({ id: 'Bad', name: 'P', state: 'on', adminUi: { label: 'P' } }, here), null);
+  // The rules that copy into its types, the site's and the plugins' (rulesInto), as one line, each name apart.
+  const into = rulesIntoWords([{ from: 'site', label: '受付をコピー' }, { from: 'forms-x', label: '別のプラグインの' }], [{ id: 'forms-x', name: 'フォームの拡張' }]);
+  assert.equal(joined(into), 'この画面が読むデータの種類にコピーするフォームのルール: サイトのルール「受付をコピー」、プラグイン「フォームの拡張」のルール「別のプラグインの」');
+  assert.deepEqual(valuesOf(into), ['受付をコピー', 'フォームの拡張', '別のプラグインの']);
+  assert.equal(joined(rulesIntoWords([{ from: 'gone', label: 'r' }], [])), 'この画面が読むデータの種類にコピーするフォームのルール: プラグイン「gone」のルール「r」', 'a plugin not listed: its id');
   assert.equal(rulesIntoWords([], []), null);
+});
+
+test('§2.4 の 2 as segments, and a check\'s rules: each entry action copying into a type a screen reads, its line', () => {
+  const screens = answer.screens;
+  const parts = readersParts({ action: 'entry', type: 'stall', map: {} }, screens);
+  assert.equal(joined(parts), 'プラグイン「出展の地図」・プラグイン「読むだけ」の画面が読み、サイトの外へ送れます');
+  assert.deepEqual(valuesOf(parts), ['出展の地図', '読むだけ'], 'the plugins\' names apart');
+  assert.equal(readersParts({ action: 'entry', type: 'event' }, screens), null);
+  // The rules of a plugin being added or checked (the import's check, a plugin's row): one line per entry
+  // action whose type a screen reads, in the rules' order.
+  const rules = [{ id: 'a', do: [{ action: 'notify' }, { action: 'entry', type: 'map' }] }, { id: 'b', do: [{ action: 'entry', type: 'event' }] }, { id: 'c', do: [{ action: 'entry', type: 'stall' }] }];
+  assert.deepEqual(readerLinesOf(rules, screens).map(joined), ['プラグイン「出展の地図」の画面が読み、サイトの外へ送れます', 'プラグイン「出展の地図」・プラグイン「読むだけ」の画面が読み、サイトの外へ送れます']);
+  assert.deepEqual(readerLinesOf(null, screens), []);
+  assert.deepEqual(readerLinesOf(rules, []), []);
 });

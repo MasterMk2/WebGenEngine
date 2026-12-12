@@ -51,6 +51,8 @@
   "plugin-ui.row.drafts": "From this screen, it creates and saves items of this plugin's data types as drafts.",
   "plugin-ui.row.mark": "A screen run by scripts",
   "plugin-ui.row.open": "Open the screen",
+  "plugin-ui.row.cannot": "The screen cannot be opened in this setup.",
+  "plugin-ui.row.cannot-https": "The screen cannot be opened in this setup (the admin screens are not on https).",
   "plugin-ui.row.open-aria": "Open the screen ({name})",
   "plugin-ui.row.rules-into": "Form rules that copy into the data types this screen reads: {rules}",
   "plugin-ui.row.rule-site": "the site's rule “{label}”",
