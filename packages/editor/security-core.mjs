@@ -209,7 +209,7 @@ export function siteScriptWords(item) {
     case 'runs':
       return { title, text: '公開サイトのフォルダに置いた PHP のファイルが、ブラウザから開くと実行される状態です。公開サイトの .htaccess の設定が効いていないおそれがあります。すぐにサーバー管理者に連絡してください。' };
     case 'refused':
-      return { title, text: '公開サイトのフォルダに確認用の PHP のファイル（.php）を置き、このブラウザから開いて確かめました。PHP の実行は見つかりませんでした。' };
+      return { title, text: '公開サイトのフォルダに確認用の PHP のファイル（.php）を置き、このブラウザから開いて確認しました。PHP の実行は見つかりませんでした。' };
     case 'failed':
       return { title, text: '確認用のファイルを公開サイトのフォルダに置けなかったため、確認できませんでした。フォルダに書き込めるかを、サーバー管理者に確認してもらってください。' };
     default:
