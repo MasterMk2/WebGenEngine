@@ -21,8 +21,8 @@
 
 ### 0.1 名前
 
-- コードの名前は **admin-ui**：plugin.json の `adminUi`、権限 `admin-ui`・`admin-ui-drafts`・`admin-ui-publish`・`admin-ui-edit`、道 `/editor/plugin-ui/<id>/`（ファイルは `/editor/plugin-ui/<id>/s.<期限>.<利用者の番号>.<署名>/<ファイル>`）、エディタの画面 `plugin-ui.html#id=<id>`、狭い読みの道 `GET /api/plugin-ui`（§2.6）、仲介のモジュール `plugin-host.mjs`、プラグインが読む決まったモジュール `/editor/plugin-ui/_wge/api.mjs` と見た目 `/editor/plugin-ui/_wge/plugin-ui.css`（§1.3・§2.2。`_wge` はプラグインの id にできない名前。id は英小文字で始まる：`Plugins::ID`）
-- 道に `?` と `~` を使わない：入口は、問いの付いた要求も、英数字・`.`・`_`・`/`・`-` のほかの文字を含む道も 404 で断る（`Standalone::respond()` の「Plain paths only」の検査）。だから画面の id は `#id=` で渡し（サーバーには届かない）、枠の `src` に問いを付けず、印は `s.` で始まる 1 つの区切りにする（署名は base64url なので `[A-Za-z0-9_-]`。`.` を続けて書かないので `..` にならない）
+- コードの名前は **admin-ui**：plugin.json の `adminUi`、権限 `admin-ui`・`admin-ui-drafts`・`admin-ui-publish`・`admin-ui-edit`、道 `/editor/plugin-ui/<id>/`（ファイルは `/editor/plugin-ui/<id>/s.<期限>.<利用者の印>.<署名>/<ファイル>`）、エディタの画面 `plugin-ui.html#id=<id>`、狭い読みの道 `GET /api/plugin-ui`（§2.6）、仲介のモジュール `plugin-host.mjs`、プラグインが読む決まったモジュール `/editor/plugin-ui/_wge/api.mjs` と見た目 `/editor/plugin-ui/_wge/plugin-ui.css`（§1.3・§2.2。`_wge` はプラグインの id にできない名前。id は英小文字で始まる：`Plugins::ID`）
+- 道に `?` と `~` を使わない：入口は、問いの付いた要求も、英数字・`.`・`_`・`/`・`-` のほかの文字を含む道も 404 で断る（`Standalone::respond()` の「Plain paths only」の検査）。だから画面の id は `#id=` で渡し（サーバーには届かない）、枠の `src` に問いを付けず、印は `s.` で始まる 1 つの区切りにする（利用者の印と署名は base64url なので `[A-Za-z0-9_-]`。`.` を続けて書かないので `..` にならない）
 - 画面の言葉は「プラグインの画面」。左のナビのまとまりは「プラグイン」、項目はプラグインが決める名前（§3.2）。wording.md には作るときに加える
 
 ## 1. 隔離の仕方
@@ -77,23 +77,25 @@
 | 道 | 中身 | 条件（どれか 1 つでも満たさなければ 404） |
 |---|---|---|
 | `GET /editor/plugin-ui/<id>/` | WGE が作る殻の HTML（§1.4） | ログインしていて、`who` の役割を持ち、プラグインが有効で、承認した権限に `admin-ui` があること。`Sec-Fetch-Dest: iframe` かつ `Sec-Fetch-Site: same-origin`（エディタの画面が枠に入れる要求。同じサイトの要求なのでクッキーが付く。Chromium 159 で見た。§1.5） |
-| `GET /editor/plugin-ui/<id>/s.<期限>.<利用者の番号>.<署名>/<ファイル>` | プラグインのフォルダのファイル | 印が正しいこと（下）。`adminUi` の `scripts`・`styles` にあるもの、または `media/` のラスター画像（`.png`・`.jpg`・`.jpeg`・`.gif`・`.webp`）だけ。SVG・PDF ほかは配らない（`media/` は PDF も持てるが、枠をその道へ移すと文書として開くため。SVG はスクリプトを持てる）。リンク・`..`・隠しファイルは読まない。拡張子で型を決める（`.mjs`・`.js` は `text/javascript`、`.css` は `text/css`、画像はその型）。Fetch Metadata：`Sec-Fetch-Site: cross-site` で、スクリプトは `Sec-Fetch-Dest: script`・`Sec-Fetch-Mode: cors`・`Origin: null`、スタイルは `Sec-Fetch-Dest: style`、画像は `Sec-Fetch-Dest: image`（スタイルと画像は no-cors の読み込みなので `Origin` が付かない。付いていれば断る）。宣言の種類と `Sec-Fetch-Dest` が合わなければ断る（`.mjs` を `style` で求めるなど） |
+| `GET /editor/plugin-ui/<id>/s.<期限>.<利用者の印>.<署名>/<ファイル>` | プラグインのフォルダのファイル | 印が正しいこと（下）。`adminUi` の `scripts`・`styles` にあるもの、または `media/` のラスター画像（`.png`・`.jpg`・`.jpeg`・`.gif`・`.webp`）だけ。SVG・PDF ほかは配らない（`media/` は PDF も持てるが、枠をその道へ移すと文書として開くため。SVG はスクリプトを持てる）。リンク・`..`・隠しファイルは読まない。拡張子で型を決める（`.mjs`・`.js` は `text/javascript`、`.css` は `text/css`、画像はその型）。Fetch Metadata：`Sec-Fetch-Site: cross-site` で、スクリプトは `Sec-Fetch-Dest: script`・`Sec-Fetch-Mode: cors`・`Origin: null`、スタイルは `Sec-Fetch-Dest: style`、画像は `Sec-Fetch-Dest: image`（スタイルと画像は no-cors の読み込みなので `Origin` が付かない。付いていれば断る）。宣言の種類と `Sec-Fetch-Dest` が合わなければ断る（`.mjs` を `style` で求めるなど） |
 | `GET /editor/plugin-ui/_wge/api.mjs`・`…/_wge/plugin-ui.css` | WGE の決まったモジュール（§2.2）と見た目 | ログインも印も求めない（WGE のファイル。`packages/editor/plugin-ui/` に置く。エディタの `.mjs` と同じく、だれに見えてもよいもの）。Fetch Metadata はファイルの道と同じ（`api.mjs` はスクリプト、`plugin-ui.css` はスタイル）。枠の移動（`Sec-Fetch-Dest: iframe`）や最上位で開いたもの（`document`）には 404 |
 
+- 今のエディタのファイルの道（`GET /editor/…`、だれにでも配る）は、`packages/editor/plugin-ui/api.mjs` を `/editor/plugin-ui/api.mjs` としても配ってしまう。新しい道が `/editor/plugin-ui/` の下をすべて先に受け、上の 3 つの形のほかは 404 にする（今のファイルの道には回さない）。試験で縛る
 - 上の Fetch Metadata の値は、Chromium 159 で、枠の中の殻・モジュール・スタイル（`<link>`）・画像（`<img>` と CSS の `url()`）の要求ごとに記録したもの（§11）。Firefox と Safari は PR 2 の初めに確かめる
-- **ファイルの道の印**：枠の中からの読み込みにはクッキーが付かない（不透明なオリジンからの要求は「よそのサイト」。Chromium 159 で `Sec-Fetch-Site: cross-site`・クッキーなしを見た）。そこで、殻を作るときに、その人とプラグインと版と期限（12 時間。セッションの最長と同じ）に署名した印を道に入れる（`s.<期限>.<利用者の番号>.<署名>`）
+- **ファイルの道の印**：枠の中からの読み込みにはクッキーが付かない（不透明なオリジンからの要求は「よそのサイト」。Chromium 159 で `Sec-Fetch-Site: cross-site`・クッキーなしを見た）。そこで、殻を作るときに、その人とプラグインと版と期限（12 時間。セッションの最長と同じ）に署名した印を道に入れる（`s.<期限>.<利用者の印>.<署名>`）
   - 選択肢：(a) ログインを求めない（だれにでも配る）、(b) 殻だけログインを求め、ファイルは求めない、(c) 殻はログインを求め、ファイルの道に署名つきの印（推奨）
   - 推奨：**(c)**
   - 理由：(a)・(b) では、ログインしていない人や、ほかのサイトのページ（モジュールは `Access-Control-Allow-Origin: *` なので読める）に、管理画面にどのプラグインの画面があるか（404 と 200 の違い）と、そのコードが見える。コードに秘密は無い前提だが、管理画面の作りを外に見せない。(c) の印は、殻の答えの中にしか出ない
   - 印が漏れても（ブラウザの履歴・画面の共有）、読めるのはそのプラグインの画面のファイルだけで、期限で切れる
-  - **署名**：HMAC-SHA256。署名するのは、期限・利用者の番号・プラグインの id・版（plugin.json の中身のハッシュ）。比べ方は一定時間の比較（`hash_equals`）。署名は base64url
-  - **配るときに見ること**（印が正しくても、どれか 1 つでも違えば 404）：期限内であること、印の利用者が今も有効で（止められていない・消されていない）、`who` の役割を今も持つこと、プラグインが今も有効で承認されていること、版（plugin.json のハッシュ）が印を作ったときと同じこと
+  - **利用者の印**：利用者は名前（`users.name`。番号の列は無い）で引くが、名前をそのまま道に入れない（道はアクセスの記録やブラウザの履歴に残り、ログインの名前を出さないため）。同じ鍵で名前から作る HMAC の先頭 16 文字（base64url）を入れる。配るときは、有効な利用者の中から、印が合う人を探す（利用者の数は少ない）
+  - **署名**：HMAC-SHA256。署名するのは、期限・利用者の名前・プラグインの id・版（plugin.json の中身のハッシュ）。比べ方は一定時間の比較（`hash_equals`）。署名は base64url
+  - **配るときに見ること**（印が正しくても、どれか 1 つでも違えば 404）：期限内であること、印の利用者が今もいて、止められていない（`users.disabled` が 0）こと、`who` の役割を今も持つこと、プラグインが今も有効で承認されていること、版（plugin.json のハッシュ）が印を作ったときと同じこと
   - **鍵**：この印のためだけの鍵（32 バイト。ほかの秘密と兼ねない）。新しい表 `plugin_ui_secrets` に、初めて使うときに作る。パスキーの確かめの鍵（`passkey_secrets`。passkey.md §4）と同じく、バックアップに写さず（`Backups::NOT_COPIED`）、データベースのエクスポートにも入れない（`Backups::EXPORT_SKIPPED`）。戻したサイト・移したサイトでは新しい鍵ができ、古い印が使えなくなるだけ（殻を開き直せば新しい印が出る）
   - **推奨で決定（2026-12-12。レビュー（a306d74）の情報をもとに担当が書いた）**：上の署名・配るときに見ること・鍵の置き場。§11 の「確かめていない」に挙げていた鍵の置き場は、これで決めた
 
 すべての答え（殻・ファイル・`_wge/`・404 と入口の早い段階の断りを含む）に付ける見出し（エディタの `HEADERS` とは別の定数）：
 
-殻の答え（`<印>` は `s.<期限>.<利用者の番号>.<署名>`）：
+殻の答え（`<印>` は `s.<期限>.<利用者の印>.<署名>`）：
 
 ```
 Content-Security-Policy: sandbox allow-scripts; default-src 'none';
@@ -152,7 +154,7 @@ Access-Control-Allow-Origin: *（モジュール（`.mjs`・`.js` と `_wge/api.
 - 理由：プラグインの HTML に、書いたスクリプト・属性のハンドラ・`<base>` を入れさせない（CSP でも止まるが、入口で無くす）。殻は WGE のものなので、見出しと合わせて試験で縛れる
 - `plugin-ui.css`：WGE の画面に近い見た目（文字・色・ボタン・入力欄）を渡す。プラグインは使わなくてもよい
 - プラグインのスクリプトは ES モジュール。`/editor/plugin-ui/_wge/api.mjs`（§2.2）を `import` して API を使う
-- 殻の道には印が無いので、殻から見た相対の道（`<img src="media/…">`）ではプラグインのファイルを読めない。スクリプトは `new URL('media/a.png', import.meta.url)` で道を作り、スタイルの `url(media/…)` はスタイルのファイルから見た相対の道なので、そのまま読める（Chromium 159 で、印の付いた道の CSS の `url()` の画像が求められるのを見た）。`<base>` は `base-uri 'none'` で使えない
+- 殻の道には印が無いので、殻から見た相対の道（`<img src="media/…">`）ではプラグインのファイルを読めない。スクリプトは `new URL('media/a.png', import.meta.url)` で道を作り、スタイルの `url(media/…)` はスタイルのファイルから見た相対の道なので、そのまま読める（Chromium 159 で、印の形の区切りを入れた道に置いたスタイルとモジュールで見た：`url()` の画像は印の付いた `media/` へ求められ、`new URL(…, import.meta.url)` の `<img>` は読み込まれ（幅 1px の画像の `naturalWidth` が 1）、`img-src` を `<印>/media/` に絞っても CSP の違反は 0 件。§11 の 3 度目の試し）。`<base>` は `base-uri 'none'` で使えない
 
 ### 1.5 枠が道の下へ移ったとき・Fetch Metadata の扱い（2026-12-12、レビュー a306d74 の低-1・低-2）
 
@@ -496,12 +498,22 @@ wge.notify('保存しました');
 | 試したこと | 見たこと |
 |---|---|
 | 要求ごとの Fetch Metadata（`127.0.0.1`） | §1.5 の表のとおり。モジュールだけ `Origin: null`・`cors`。スタイルと画像は `Origin` 無し・`no-cors`。どれも `cross-site`・クッキー無し |
-| `Access-Control-Allow-Origin` の無いスタイル | 読まれた（中の `url()` の画像が、印の付いた道へ求められた） |
+| `Access-Control-Allow-Origin` の無いスタイル | 読まれた（中の相対の `url()` の画像が、スタイルの道から解かれて求められた） |
 | 枠の中の文書が、自分の枠を殻の道へ移す | 要求は `cross-site`・`iframe`・クッキー無し。`load` が 2 度目に来た |
 | 枠の中の文書が、自分の枠をモジュールの道へ移す | 要求は `cross-site`・`iframe`・`Origin` 無し |
 | 殻を最上位で開く（クッキーあり） | `Sec-Fetch-Site: none`・`Sec-Fetch-Dest: document`・クッキーあり |
 | 同じオリジンのページの、属性の無い `<iframe>` に殻を入れる | `same-origin`・`iframe`・クッキーあり（エディタの画面の枠と同じ） |
 | `localhost` でない `http://` のオリジン（`cms.example`） | どの要求にも `Sec-Fetch-*` が無かった。モジュールの `Origin: null` と、クッキーの付き方は `127.0.0.1` と同じ |
+
+**3 度目の試し**（同じ日。2 度目の配り手を、ファイルの道に印の形の区切り（`s.<数字>.<base64url>.<base64url>`。署名は確かめない作り物）を入れた形にし、殻の CSP を §1.3 のとおり `script-src`・`style-src` は `<印>/`、`img-src` は `<印>/media/` に絞った。`127.0.0.1` だけ）
+
+| 試したこと | 見たこと |
+|---|---|
+| 印の区切りを含む道の、スタイル・モジュール・画像 | どれも求められ、Fetch Metadata は 2 度目と同じ |
+| モジュールの中で `new URL('media/a.png', import.meta.url)` を `<img>` に入れる | 読み込まれた（`naturalWidth` が 1） |
+| スタイルの中の `url(media/b.png)` | 印の付いた `media/` の道に解かれ、`body` の背景になった |
+| 絞った `img-src`（`<印>/media/`）での CSP の違反 | 0 件（枠の中で `securitypolicyviolation` を数えた） |
+| 枠の中の文書が、自分の枠を印の付いたモジュールの道へ移す | 要求は `cross-site`・`iframe`・`Origin` 無し（2 度目と同じ） |
 
 **レビュー（a306d74）が見たこと**（担当は試していない）
 - WebRTC は開いている：Chromium 159 で、枠の中から STUN の問い合わせが外へ届いた。CSP の `webrtc 'block'` は認識されなかった（§1.3・§7 の 6）
@@ -511,6 +523,7 @@ wge.notify('保存しました');
 - DNS の先読みなど、WebRTC のほかに CSP で止まらない通り道が、上の見出しのもとで使えるか（§7 の 6。使えるものとして言葉を決めた）
 - Fetch Metadata を付けるのは信頼できるオリジンへの要求だけ、という読みの、ブラウザごとの確かめ（Chromium 159 の `http://cms.example` だけ見た）。Fetch Metadata を実装していない古いブラウザがどの版までか
 - 置き方 B（同じオリジンのフォルダ）での、枠を置く画面の `frame-src` の道の書き方（`/cms/editor/plugin-ui/` のように前置きが入る）
+- 枠が `about:blank`・`blob:`・`data:` へ移るとき（`frame-src` を道に絞った形で止まるか）。§1.5 の「道の下で枠に入りうる文書は殻と 404 だけ」は、これらが止まることを前提にしている。PR 3 の悪いことをする試験用プラグインに加える
 - 前の版で「確かめていない」に挙げていた、ファイルの道の印の鍵の置き場は、§1.3 で決めた（表 `plugin_ui_secrets`）
 
 ### 11.1 ほかの CMS の作り（読んだもの）
