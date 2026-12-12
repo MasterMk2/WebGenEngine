@@ -812,28 +812,24 @@ final class SourceFormat
     /**
      * The step the file indents each level by (§8): what a container's children add to its own
      * indentation, in each pair of a container and a child the source has on a line of its own; the
-     * step most pairs have, the first seen on a tie. Two spaces where nothing nested tells (§7). Only
-     * whitespace read from the source counts: a part added or moved has none of its own. As
+     * step most pairs have, the one seen first in the file on a tie. The page is no container: how far
+     * its top-level parts stand in is their own base, not a step. Two spaces where nothing nested tells
+     * (§7). Only whitespace read from the source counts: a part added or moved has none of its own. As
      * source-format.mjs stepOf, to the byte.
      */
     private function stepOf(Document $doc): string
     {
+        // Each step, in the order first seen, with how many pairs have it.
         $counts = [];
-        $best = '  ';
-        $most = 0;
-        $walk = function (Node $parent, ?string $indent, bool $top) use (&$walk, &$counts, &$best, &$most): void {
+        $walk = function (Node $parent, ?string $indent, bool $top) use (&$walk, &$counts): void {
             foreach ($parent->children as $c) {
                 if ($c->type === 'text') {
                     continue;
                 }
                 $at = self::ownIndent($c, $top);
-                if ($indent !== null && $at !== null && strlen($at) > strlen($indent) && str_starts_with($at, $indent)) {
+                if (!$top && $indent !== null && $at !== null && strlen($at) > strlen($indent) && str_starts_with($at, $indent)) {
                     $step = substr($at, strlen($indent));
                     $counts[$step] = ($counts[$step] ?? 0) + 1;
-                    if ($counts[$step] > $most) {
-                        $most = $counts[$step];
-                        $best = $step;
-                    }
                 }
                 if ($c->type !== 'comment' && $this->kind($c->type) === 'container') {
                     $walk($c, $at, false);
@@ -841,6 +837,14 @@ final class SourceFormat
             }
         };
         $walk($doc, '', true);
+        $best = '  ';
+        $most = 0;
+        foreach ($counts as $step => $n) {
+            if ($n > $most) {
+                $most = $n;
+                $best = (string) $step;
+            }
+        }
         return $best;
     }
 

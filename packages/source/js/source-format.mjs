@@ -502,13 +502,13 @@ export function createSourceFormat(schema) {
   /**
    * The step the file indents each level by (§8): what a container's children add to its own
    * indentation, in each pair of a container and a child the source has on a line of its own; the
-   * step most pairs have, the first seen on a tie. Two spaces where nothing nested tells (§7). Only
-   * whitespace read from the source counts: a part added or moved has none of its own.
+   * step most pairs have, the one seen first in the file on a tie. The page is no container: how far
+   * its top-level parts stand in is their own base, not a step. Two spaces where nothing nested tells
+   * (§7). Only whitespace read from the source counts: a part added or moved has none of its own.
    */
   function stepOf(doc) {
+    // Each step, in the order first seen, with how many pairs have it.
     const counts = new Map();
-    let best = '  ';
-    let most = 0;
     // A part's own indentation: after the line break before it; a part first on the page's first
     // line, the whitespace before it; else (on its parent's line, or added) not known.
     const own = (c, top) => {
@@ -521,19 +521,22 @@ export function createSourceFormat(schema) {
       for (const c of parent.children) {
         if (c.type === 'text') continue;
         const at = own(c, top);
-        if (indent !== null && at !== null && at.length > indent.length && at.startsWith(indent)) {
+        if (!top && indent !== null && at !== null && at.length > indent.length && at.startsWith(indent)) {
           const step = at.slice(indent.length);
-          const n = (counts.get(step) ?? 0) + 1;
-          counts.set(step, n);
-          if (n > most) {
-            most = n;
-            best = step;
-          }
+          counts.set(step, (counts.get(step) ?? 0) + 1);
         }
         if (c.type !== 'comment' && components.get(c.type)?.kind === 'container') walk(c, at, false);
       }
     };
     walk(doc, '', true);
+    let best = '  ';
+    let most = 0;
+    for (const [step, n] of counts) {
+      if (n > most) {
+        most = n;
+        best = step;
+      }
+    }
     return best;
   }
 
