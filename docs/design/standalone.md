@@ -52,6 +52,7 @@
 | `WGE_SECOND_FACTOR` | 2 段階認証：`required`（既定。全員が設定してから使う）・`optional`（各人が選ぶ）。`settings.php` では `secondFactor`（§10.3） |
 | `WGE_MAIL_FROM` | メールの送り元のアドレス（お問い合わせの通知）。無ければ `noreply@<公開サイトのドメイン>`。`settings.php` では `mailFrom`（2026-12-09。mail.md §3） |
 | `WGE_SMTP_FILE` | SMTP で送るときの設定（`settings.php` の `smtp` と同じ形の配列を返す PHP のファイル）。無ければ `mail()`。`settings.php` では `smtp`（2026-12-09。mail.md §16）。パスワードは、`password` の代わりに `passwordFile`（パスワードだけを書いたファイルの絶対パス）でも書ける（2026-12-12。mail.md §16.5） |
+| `WGE_EXTERNAL_LOGIN_FILE` | 外のアカウントでログイン（OpenID Connect）の設定（`settings.php` の `externalLogin` と同じ形の配列を返す PHP のファイル）。無ければ使わない。クライアントの秘密はさらに別のファイル（`clientSecretFile`）から読む（2026-12-12。external-login.md §2） |
 
 `theme.json`・`types.json`・`plugins/` も `trusted-front.php` と同じく `WGE_DATA` に置く。最初の管理者の合言葉は `WGE_DATA/first-admin.txt`（§8.4）。
 
@@ -110,6 +111,9 @@
 | POST | パスキーでのログイン（`/api/login/passkey/begin`・`/api/login/passkey`） | だれでも（2026-12-09、passkey.md §3） |
 | GET・POST | 自分のパスキー（`/api/account/passkeys`・`…/begin`・`…/{番号}/delete`） | ログインしていれば（追加はパスワードとコード、削除は本人確認も要る。passkey.md §3） |
 | POST | `/api/users/{名前}/passkeys` | `admin`（その人のパスキーだけを外す。本人確認が要る。2026-12-10、passkey.md §2.8） |
+| POST | `/api/login/external/begin` | だれでも（外のアカウントでログインを始める。2026-12-12、external-login.md §3） |
+| GET | `/api/login/external/callback?…` | だれでも（発行元からの戻り。クエリのある唯一の道で、平らな道の検査の前に分ける） |
+| POST | `/api/account/reauth/external` | ログインしていれば（外のアカウントだけ。発行元で本人確認し直す。external-login.md §7） |
 
 - 道の形は先に `Front.php` と同じ規則で弾く（クエリ・`%`・`..`・`//` は 404）
 - 断るときの答え：ログインしていない＝401 `unauthenticated`。権限が足りない＝403 `forbidden` に `need`（足りない権限）と `message`。エディタは `message` をそのまま出す（server.md §6.3 と同じ扱い）
@@ -288,6 +292,8 @@ form-action 'self'; frame-ancestors 'none'
 5. **API の JSON や画像の答えにも同じ見出しを付ける。** 見出しは 1 つの定数にまとめているため。害は無い。
 
 **前段の形**：エディタのファイルは前段のアプリが中継する（`Front.php` は見出しを付けない）。CSP は前段のアプリが出す（今の前段は `style-src 'self' 'unsafe-inline'`・`font-src 'self'` など。design.md §7）。WebGenEngine の側は変えていない。前段で同じ形にするなら、上の値をそのまま使える。
+
+**プラグインの画面（設計、2026-12-12、v1 の残りの A15。plugin-admin-ui.md §1）**：管理画面に加えるプラグインの画面は、同じホストの `/editor/plugin-ui/<id>/` から配り、枠の `sandbox` 属性と、その道だけの別の CSP（`sandbox allow-scripts`・`connect-src 'none'` など）で隔離する。上のエディタの CSP は、枠を置く画面 `plugin-ui.html` の答えの `frame-src` だけを、この道に絞る（枠がほかのアドレスへ移るのを止めるため）。この道の答えには `HEADERS` の `X-Frame-Options: DENY` と CSP を付けず、別の定数を付ける。`handle()` は今すべての答えにエディタの CSP を付けるが、`/editor/plugin-ui/` の下への答え（404 と、道の検査で断ったものを含む）にだけは、エディタの CSP の代わりにこの道の定数を付ける。殻とファイルは、ブラウザが付ける Fetch Metadata（`Sec-Fetch-Site`・`Sec-Fetch-Dest`）が合うときだけ配り、無ければ断る（POST の §4.8 の「あれば確かめる」とは違う。plugin-admin-ui.md §1.5）。この道の下では 3xx を返さない。管理者でない人が開ける画面の一覧は、狭い道 `GET /api/plugin-ui`（役割 `edit`。呼んだ人が開けるものだけを返す。plugin-admin-ui.md §2.6）で読む。
 
 **開発用の入口**（`router.php`・`serve.mjs`）は変えていない。
 
