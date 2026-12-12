@@ -22,6 +22,9 @@ require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Forms.php';
 require __DIR__ . '/Mail.php';
 require __DIR__ . '/FormNotices.php';
+// Its data in SQLite, or in MySQL where WGE_TEST_MYSQL names a server (CI's mysql jobs); the watch of
+// SQLite's own lock (LockWatchingPdo, part 9) stays on SQLite.
+require __DIR__ . '/test-db-open.php';
 require __DIR__ . '/FormRules.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
@@ -239,7 +242,7 @@ $queuedAtAnswer = 0;
 // True: what waits is left waiting (sent below by the test itself).
 $holdQueue = false;
 $serve = static function (array $origins, bool $required = true, string $base = '', ?string $resetFile = null, bool $passkeys = true, ?\Closure $onAdded = null, bool $allowed = true, ?Mail $mail = null) use ($now, $cheap, $tmp, $format, $renderer, $packages, &$laters): array {
-    $db = PageStore::openDatabase('sqlite::memory:');
+    $db = TestDb::open('sqlite::memory:');
     $accounts = new Accounts($db, $now, nameLimit: 5, allLimit: 1000, hashOptions: $cheap);
     $audit = $tmp . '/audit-' . bin2hex(random_bytes(4)) . '.jsonl';
     $api = new Api($db, $tmp . '/site', $format, $renderer, $now, hosts: array_map(Standalone::hostOf(...), $origins));

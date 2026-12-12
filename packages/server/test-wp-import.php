@@ -486,8 +486,8 @@ check($status === 422 && $refused['code'] === 'broken' && (int) $db->query('SELE
 
 // ------------------------------------------------- part 10: a restore takes the pages back, then they are taken in again
 
-// (A backup is a copy of SQLite's file; MySQL's form is still to come, mysql.md §6, 6.)
-if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+// (A backup is a copy of SQLite's file, or on MySQL its tables' rows: mysql.md §4.2.)
+{
     $rData = $tmp . '/restore-data';
     $rSite = $tmp . '/restore-site';
     mkdir($rData, 0775, true);
@@ -1713,8 +1713,9 @@ check($formsOf22($srcK22(43)) === [] && str_contains($srcK22(43), '<ListItem>項
 [$db22k, $api22k] = [null, null];
 
 // A restore to before the import takes the names back with the pages (Backups::RESTORED); taken in
-// again, the same names are made again. (A backup is a copy of SQLite's file: mysql.md §6, 6.)
-if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+// again, the same names are made again. (A backup is a copy of SQLite's file, or on MySQL its
+// tables' rows: mysql.md §4.2.)
+{
     $kData22 = $tmp . '/cf7-restore-data';
     mkdir($kData22, 0775, true);
     $kdb22 = TestDb::open('sqlite:' . $kData22 . '/wge.sqlite');
@@ -2120,9 +2121,9 @@ if (TestDb::sqliteOnly('a table of an older version, made by hand')) {
 }
 
 // Information (a): the record's new columns have defaults: a backup of before them (site, cf7, name,
-// run) is put back over the table as it is now, and the next import works. (A backup is a copy of
-// SQLite's file, and the table of before is made by hand: mysql.md §6, 6.)
-if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+// run) is put back over the table as it is now, and the next import works. (The table of before is
+// made by hand: on MySQL the catalog makes it as this version has it, so there is no table of before.)
+if (TestDb::sqliteOnly('a table of an older version, made by hand')) {
     $kData24 = $tmp . '/cf7-old-backup';
     mkdir($kData24, 0775, true);
     $kdb24 = TestDb::open('sqlite:' . $kData24 . '/wge.sqlite');

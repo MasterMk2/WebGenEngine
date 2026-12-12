@@ -437,8 +437,8 @@ check(snapshot($schedDir) === $snap, 'as a publish or --rebuild writes it');
 
 // ------------------------------------------------- part 7: a backup put back
 
-// A backup is a copy of SQLite's file; MySQL's form is still to come (mysql.md §6, 6).
-if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+// A backup is a copy of SQLite's file, or on MySQL its tables' rows (mysql.md §4.2).
+{
     $data = $tmp . '/backup-data';
     $bsite = $tmp . '/backup-site';
     mkdir($data);

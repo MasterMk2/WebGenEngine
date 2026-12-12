@@ -1708,8 +1708,8 @@ check(str_contains(json_encode($reply, JSON_UNESCAPED_SLASHES), '"runs":{}'), 'n
 // Backups: rules.json is copied with theme.json and types.json; what the rules did is not (it is about
 // the messages, which are not copied either), and a restore keeps it as it is.
 require_once __DIR__ . '/Schedules.php';
-// (A backup is a copy of SQLite's file; MySQL's form is still to come, mysql.md §6, 6.)
-if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+// (A backup is a copy of SQLite's file, or on MySQL its tables' rows: mysql.md §4.2.)
+{
     $rBackups = new \WebGenEngine\Server\Backups($rDb, $rData, $rSite);
     $taken = $rBackups->take('manual');
     // The tables it holds, as its manifest lists them.
