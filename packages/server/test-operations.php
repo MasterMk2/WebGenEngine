@@ -1400,6 +1400,110 @@ check($status === 200 && ($reply['ok'] ?? null) === true, 'a backup that cannot 
 check(defined(Backups::class . '::OPEN_BUDGET_MS') && constant(Backups::class . '::OPEN_BUDGET_MS') <= 5_000,'on opening, the pictures are copied for 5 s at most (the request\'s own time is bounded; the rest for the next time)');
 $odb = $oapi = $ob = $ocron = $ndb = $napi = $nb = $fdb = $fapi = $fb = null;
 
+// ------------------------------------------------- part 14: a backup taken out from the screen (C19, operations.md §3.4)
+// Admins only, having confirmed who they are again; a ticket of one use, for a minute, for the session
+// that asked; the zip written as it is sent (Zip::stream): the backup's folder as it is, the pictures
+// it names and a README; said in the record of changes, and told by e-mail to every admin.
+require_once __DIR__ . '/Zip.php';
+require_once __DIR__ . '/Mail.php';
+require_once __DIR__ . '/Notices.php';
+$clock = $noon;
+$ddata = "{$tmp}/download-data";
+$dsite = "{$tmp}/download-site";
+mkdir($ddata, 0775, true);
+mkdir($dsite . '/media', 0775, true);
+$ddb = TestDb::open('sqlite:' . $ddata . '/wge.sqlite');
+$daccounts = new Accounts($ddb, $now, hashOptions: ['cost' => 4]);
+foreach (['chief' => 'admin', 'second' => 'admin', 'ed' => 'editor'] as $name => $role) {
+    $daccounts->addUser($name, $role, "{$name}-password-1");
+}
+$ddb->exec('CREATE TABLE IF NOT EXISTS user_mail ( user TEXT PRIMARY KEY REFERENCES users(name) ON DELETE CASCADE, address TEXT, confirmed_at INTEGER, pending TEXT, code_hash TEXT, pending_at INTEGER, tries INTEGER NOT NULL DEFAULT 0, login INTEGER NOT NULL DEFAULT 1, review INTEGER NOT NULL DEFAULT 1, changed_at INTEGER NOT NULL )');
+foreach (['chief', 'second', 'ed'] as $name) {
+    $ddb->prepare('INSERT INTO user_mail (user, address, confirmed_at, changed_at) VALUES (?, ?, 1, 1)')->execute([$name, "{$name}@example.com"]);
+}
+$mailed = [];
+$dmail = new \WebGenEngine\Server\Mail('wge@example.com', 'WGE', static function (string $to, string $subject) use (&$mailed): bool {
+    $mailed[] = [$to, mb_decode_mimeheader($subject)];
+    return true;
+});
+$dbackups = new Backups($ddb, $ddata, $dsite, now: $now, deny: Htaccess::denyAll());
+$dapi = new Api($ddb, $dsite, $format, $renderer, $now, hosts: ['127.0.0.1:8770'], schedules: new Schedules($ddb), backups: $dbackups, cron: new Cron($ddb, $ddata, $now));
+$dgate = new Standalone($daccounts, $dapi, $ddb, $packages, $dsite, ['http://127.0.0.1:8770'], $ddata . '/audit.jsonl', $now, notices: new \WebGenEngine\Server\Notices($ddb, $dmail, '合成の祭', 'http://127.0.0.1:8770/editor/', 'Asia/Tokyo', $now));
+$dcookies = [];
+foreach (['chief', 'second', 'ed'] as $name) {
+    [, $h] = $dgate->handle('POST', '/api/login', json_encode(['name' => $name, 'password' => "{$name}-password-1"]), $json + ['host' => '127.0.0.1:8770']);
+    preg_match('/^wge-session=([^;]*)/', is_array($h['Set-Cookie']) ? $h['Set-Cookie'][0] : $h['Set-Cookie'], $m);
+    $dcookies[$name] = $m[1];
+}
+$dask = static function (string $name, string $method, string $target, ?array $body = null) use ($dgate, $json, &$dcookies): array {
+    return $dgate->handle($method, $target, $body === null ? '' : json_encode($body), $json + ['host' => '127.0.0.1:8770', 'cookie' => 'wge-session=' . $dcookies[$name]]);
+};
+file_put_contents($ddata . '/theme.json', '{"color": {}}');
+file_put_contents($dsite . '/media/0123456789abcdef.png', $png);
+$did = $takeNow($dbackups)['id'];
+$mailed = [];
+[$status] = $dask('ed', 'POST', "/api/backups/{$did}/download", []);
+check($status === 403, 'an editor may not take a backup out');
+[$status, , $out] = $dask('chief', 'POST', "/api/backups/{$did}/download", []);
+check($status === 403 && (json_decode($out, true)['reason'] ?? null) === 'reauth', 'an admin is asked to confirm who they are again first');
+$dask('chief', 'POST', '/api/account/reauth', ['password' => 'chief-password-1']);
+[$status, , $out] = $dask('chief', 'POST', "/api/backups/{$did}/download", []);
+$ticket = (string) (json_decode($out, true)['ticket'] ?? '');
+check($status === 200 && preg_match('/^[0-9a-f]{64}$/D', $ticket) === 1, 'then a ticket for it: ' . $out);
+[$status] = $dask('second', 'GET', "/api/backups/download/{$ticket}");
+check($status === 404, 'the ticket is the session\'s that asked for it: another admin\'s session gets nothing');
+[$status, $headers, $out] = $dask('chief', 'GET', "/api/backups/download/{$ticket}");
+$zipBytes = '';
+if ($out instanceof \Closure) {
+    ob_start();
+    $out();
+    $zipBytes = (string) ob_get_clean();
+}
+$names = [];
+try {
+    foreach (\WebGenEngine\Server\Zip::read($zipBytes) as $e) {
+        $names[$e['name']] = \WebGenEngine\Server\Zip::extract($zipBytes, $e);
+    }
+} catch (\Throwable $e) {
+    $names = ['refused' => $e->getMessage()];
+}
+$db1 = TestDb::onMysql() ? "{$did}/tables/pages.jsonl" : "{$did}/wge.sqlite";
+check($status === 200 && ($headers['Content-Type'] ?? '') === 'application/zip' && ($headers['Content-Disposition'] ?? '') === "attachment; filename=\"wge-backup-{$did}.zip\"" && ($headers['Cache-Control'] ?? '') === 'no-store, private' && (int) ($headers['Content-Length'] ?? -1) === strlen($zipBytes), 'the zip sent as a file, never kept by a cache, its length said: ' . json_encode($headers));
+check(isset($names["{$did}/manifest.json"], $names[$db1], $names["{$did}/data/theme.json"], $names['media/0123456789abcdef.png'], $names['README.txt']) && $names["{$did}/manifest.json"] === file_get_contents("{$ddata}/backups/{$did}/manifest.json") && $names['media/0123456789abcdef.png'] === $png && !isset($names['settings.php']), 'it holds the backup\'s folder as it is, the pictures it names, and a README: ' . json_encode(array_keys($names)));
+[$status] = $dask('chief', 'GET', "/api/backups/download/{$ticket}");
+check($status === 404, 'the ticket is used once');
+check(str_contains((string) file_get_contents($ddata . '/audit.jsonl'), '"actor":"chief","path":"/api/backups/' . $did . '/download","status":200'), 'said in the record of changes: who took which out');
+$told = array_column($mailed, 0);
+sort($told);
+check($told === ['chief@example.com', 'second@example.com'] && str_contains((string) ($mailed[0][1] ?? ''), 'バックアップ'), 'every admin told by e-mail, not the editor: ' . json_encode($mailed, JSON_UNESCAPED_UNICODE));
+// A minute at most; none while another takes or puts one back; none for a backup not finished.
+[, , $out] = $dask('chief', 'POST', "/api/backups/{$did}/download", []);
+$late = (string) (json_decode($out, true)['ticket'] ?? '');
+$clock += 61_000;
+[$status] = $dask('chief', 'GET', "/api/backups/download/{$late}");
+check($late !== '' && $status === 404, 'a ticket a minute old is no more');
+$dask('chief', 'POST', '/api/account/reauth', ['password' => 'chief-password-1']);
+[, , $out] = $dask('chief', 'POST', "/api/backups/{$did}/download", []);
+$busyTicket = (string) (json_decode($out, true)['ticket'] ?? '');
+$held = $dbackups->lock();
+[$status] = $dask('chief', 'GET', "/api/backups/download/{$busyTicket}");
+$dbackups->unlock($held);
+[$status2, , $out2] = $dask('chief', 'GET', "/api/backups/download/{$busyTicket}");
+if ($out2 instanceof \Closure) {
+    ob_start();
+    $out2();
+    ob_end_clean();
+}
+check($status === 409 && $status2 === 200, 'while another holds the backups\' lock: busy, the ticket kept; then sent');
+$free = $dbackups->lock();
+check($free !== null, 'the lock let go once the zip is sent');
+if ($free !== null) {
+    $dbackups->unlock($free);
+}
+[$status] = $dask('chief', 'POST', '/api/backups/20200101-000000-manual/download', []);
+check($status === 409, 'a backup not there (or not finished) is not taken out');
+$ddb = $daccounts = $dbackups = $dapi = $dgate = null;
+
 $db = null;
 $api = null;
 $cron = null;
