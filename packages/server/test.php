@@ -4597,6 +4597,24 @@ $capPut($capDir, 'a', 5);
 $pl = Plugins::open($capDb, $capDir, null);
 check($capOn === [null, null, null] && $capStates($pl) === ['a' => 'changed:scripts-many', 'b' => 'on', 'c' => 'on'] && $capHolds($pl), 'one that shrank and grew again after another was approved waits: ' . json_encode([$capOn, $capStates($pl)]));
 
+// One approved but not on when another was approved (its folder taken away, a plugin.json that cannot be
+// read, one waiting) counts as none from there: h (5) and a (5) on; h's folder away; z (1) on; h put back.
+// h waits, not z, which did not change.
+[$capDir, $capDb] = $capCase('away');
+$capPut($capDir, 'h', 5);
+$capPut($capDir, 'a', 5);
+$capPut($capDir, 'z', 1);
+$pl = Plugins::open($capDb, $capDir, null);
+$capOn = [$pl->enable('h', $capRights, 1), $pl->enable('a', $capRights, 2)];
+removeTree($capDir . '/h');
+$pl = Plugins::open($capDb, $capDir, null);
+$capOn[] = $pl->enable('z', $capRights, 3);
+$capPut($capDir, 'h', 5);
+$pl = Plugins::open($capDb, $capDir, null);
+$capH = array_column($pl->resolve()['list'], null, 'id')['h'] ?? [];
+check($capOn === [null, null, null] && $capStates($pl) === ['a' => 'on', 'h' => 'changed:scripts-many', 'z' => 'on'] && $capHolds($pl) && str_contains($capH['problem']['message'] ?? '', 'このプラグインを加えると') && str_contains($capH['problem']['message'] ?? '', '11 個'),
+    'one away when another was approved, put back: it waits, not the other: ' . json_encode([$capOn, $capStates($pl), $capH['problem'] ?? null], JSON_UNESCAPED_UNICODE));
+
 // Approvals with no count (made before it was kept, or put in the database by hand): none grew; the one
 // approved last waits, then the one before it, until it fits.
 [$capDir, $capDb] = $capCase('uncounted');
@@ -4613,34 +4631,41 @@ check($capStates($pl) === ['p1' => 'on', 'p2' => 'changed:scripts-many', 'p3' =>
     'with no counts, the one approved last waits: ' . json_encode([$capStates($pl), $capP2['problem'] ?? null], JSON_UNESCAPED_UNICODE));
 // Turning one on keeps the count of each that is on (so it counts from there).
 check($pl->enable('p2', $capRights, 4) !== null && $pl->disable('p3') === null && $pl->enable('p2', $capRights, 5) === null
-    && array_map('intval', array_column($capDb->query('SELECT id, scripts FROM plugin_state ORDER BY id')->fetchAll(PDO::FETCH_ASSOC), 'scripts', 'id')) === ['p1' => 4, 'p2' => 4],'turned on: the counts of those on are kept: ' . json_encode($capDb->query('SELECT id, scripts FROM plugin_state ORDER BY id')->fetchAll(PDO::FETCH_ASSOC)));
+    && array_map('intval', array_column($capDb->query('SELECT id, scripts FROM plugin_state ORDER BY id')->fetchAll(PDO::FETCH_ASSOC), 'scripts', 'id')) === ['p1' => 4, 'p2' => 4], 'turned on: the counts of those on are kept: ' . json_encode($capDb->query('SELECT id, scripts FROM plugin_state ORDER BY id')->fetchAll(PDO::FETCH_ASSOC)));
 
-// Any order of new versions, turning on and off (a fixed seed): it always holds, and the cap is met often.
+// Any order of new versions, versions that cannot be read, turning on and off (a fixed seed): it always
+// holds, and the cap is met often; and one waits only for having more than when counted (the second rule,
+// the one approved last, is for approvals never counted: none here).
 [$capDir, $capDb] = $capCase('random');
 mt_srand(20261212);
-$capIds = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6'];
+$capIds = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8'];
 foreach ($capIds as $id) {
-    $capPut($capDir, $id, mt_rand(1, 5));
+    $capPut($capDir, $id, mt_rand(2, 5));
 }
 $capBroke = [];
 $capMet = 0;
-for ($step = 1; $step <= 300; $step++) {
+for ($step = 1; $step <= 600; $step++) {
     $id = $capIds[mt_rand(0, count($capIds) - 1)];
-    $what = mt_rand(0, 2);
+    // A new version (3 in 10), turning on (4), off (2), a version that cannot be read (1).
+    $r = mt_rand(0, 9);
+    $what = $r < 3 ? 0 : ($r < 7 ? 1 : ($r < 9 ? 2 : 3));
     if ($what === 0) {
         $capPut($capDir, $id, mt_rand(1, 5));
+    } elseif ($what === 3) {
+        file_put_contents($capDir . '/' . $id . '/plugin.json', '{');
     }
     $pl = Plugins::open($capDb, $capDir, null);
     $said = $what === 1 ? $pl->enable($id, $capRights, $step) : ($what === 2 ? $pl->disable($id) : null);
     $pl = Plugins::open($capDb, $capDir, null);
-    if (!$capHolds($pl)) {
-        $capBroke[] = [$step, $what, $id, $capStates($pl)];
+    $last = array_column(array_filter($pl->resolve()['list'], static fn (array $r): bool => str_contains($r['problem']['message'] ?? '', 'あとから有効にした')), 'id');
+    if (!$capHolds($pl) || $last !== []) {
+        $capBroke[] = [$step, $what, $id, $capStates($pl), $last];
     }
     if (($said[1]['reason'] ?? null) === 'scripts-many' || in_array('changed:scripts-many', $capStates($pl), true)) {
         $capMet++;
     }
 }
-check($capBroke === [] && $capMet >= 30, 'any order: the scripts of those on always fit (the cap met ' . $capMet . ' times): ' . json_encode(array_slice($capBroke, 0, 3)));
+check($capBroke === [] && $capMet >= 30, 'any order: the scripts of those on always fit, none waits by the second rule (the cap met ' . $capMet . ' times): ' . json_encode(array_slice($capBroke, 0, 3)));
 $pl = $capDb = null;
 
 // A database whose table was made before the count (2026-12-12): the column is added, its approvals kept.

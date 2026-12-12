@@ -2024,7 +2024,8 @@ final class Api
      * data, when it has one, those for pages with a menu that folds (Nav narrow="menu", plugins.md
      * §8.4), when it or its header or footer has one, and those for all pages (§8.6: every page this
      * asks for). Nothing ([]) otherwise, so a page is as before. Plugins::MAX_PAGE_SCRIPTS at most (the
-     * renderer takes no more): those past it, of a plugin's new version past what was let on, are logged.
+     * renderer takes no more): Plugins::resolve() keeps the scripts of the plugins on within it (one past
+     * it waits, plugins.md §8.6.1 の 5), so the cut below is a guard only, logged if ever reached.
      */
     private function pageScripts(Document $doc, int|string $depth, ?Document ...$parts): array
     {

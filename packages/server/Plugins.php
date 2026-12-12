@@ -1340,8 +1340,9 @@ final class Plugins
     /**
      * Those to wait when the scripts of the plugins on are past MAX_PAGE_SCRIPTS, by id => why, until
      * the rest fit: first those with more scripts than when they were last counted (when one was turned
-     * on, enable()), in the order of their ids; then the others, the one approved last first ($newest,
-     * being approved now, before all). A plugin without scripts never waits.
+     * on, enable(); one not on then counts as none), in the order of their ids; then the others, the one
+     * approved last first ($newest, being approved now, before all; else only approvals never counted get
+     * here). A plugin without scripts never waits.
      *
      * @param list<array{plugin: string, file: string}> $scripts
      * @return array<string, string>
@@ -1377,7 +1378,9 @@ final class Plugins
             if ($left <= self::MAX_PAGE_SCRIPTS) {
                 break;
             }
-            $out[$id] = (isset($grown[$id]) ? "新しいバージョンでスクリプトが {$grown[$id]} 個から {$of[$id]} 個に増え、" : '')
+            // Why, as the list says it: grown by a new version; counted as none (not on when another was
+            // turned on); or by the second rule.
+            $out[$id] = (!isset($grown[$id]) ? '' : ($grown[$id] > 0 ? "新しいバージョンでスクリプトが {$grown[$id]} 個から {$of[$id]} 個に増え、" : 'このプラグインを加えると、'))
                 . "有効なプラグインのスクリプトが合わせて {$total} 個になり、1 ページに読み込める " . self::MAX_PAGE_SCRIPTS . ' 個を超えるため、'
                 . (isset($grown[$id]) ? '' : 'あとから有効にした') . 'このプラグインは動作していません';
             $left -= $of[$id];
@@ -1685,12 +1688,16 @@ final class Plugins
         sort($sorted, SORT_STRING);
         $q = $this->db->prepare('INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at, scripts) VALUES (?, ?, ?, ?)');
         $q->execute([$id, json_encode($sorted, JSON_THROW_ON_ERROR), $now, count($p['manifest']['scripts'] ?? [])]);
-        // The scripts of each on with it counted (pastCap()): from here, a version with more is one that grew.
-        // So those on add up to MAX_PAGE_SCRIPTS at most, and those that grew are always enough to wait.
+        // Every approval counted with it (pastCap()): each on, its scripts; each approved and not on (waiting,
+        // new rights, held, not read, its folder away), none. From here, a version with more, or one coming
+        // back, is one that grew. So the counts add up to MAX_PAGE_SCRIPTS at most, and those that grew are
+        // always enough to wait (the second rule is for approvals never counted).
+        $rows = array_column($tried['list'], null, 'id');
         $count = $this->db->prepare('UPDATE plugin_state SET scripts = ? WHERE id = ?');
-        foreach ($tried['list'] as $row) {
-            if ($row['state'] === 'on' && $row['id'] !== $id) {
-                $count->execute([count($row['scripts'] ?? []), $row['id']]);
+        foreach (array_keys($this->approved()) as $one) {
+            $one = (string) $one;
+            if ($one !== $id) {
+                $count->execute([($rows[$one]['state'] ?? null) === 'on' ? count($rows[$one]['scripts'] ?? []) : 0, $one]);
             }
         }
         return null;
