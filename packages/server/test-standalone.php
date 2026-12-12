@@ -715,6 +715,13 @@ $pr('POST', '/api/logout', [], 'wr');
 [, $b10] = $beat('ed', $tabE);
 // (chief's twenty tabs above are still there.)
 check(($b10['others'] ?? null) === ['chief'], 'signed out: not shown: ' . json_encode($b10));
+// Disabled by an admin: not shown (their sessions end with it).
+$beat('hanako-pr', str_repeat('h', 22));
+[, $b11] = $beat('ed', $tabE);
+$prAccounts->setDisabled('hanako-pr', true);
+[, $b12] = $beat('ed', $tabE);
+$prAccounts->setDisabled('hanako-pr', false);
+check(in_array('hanako-pr', $b11['others'] ?? [], true) && !in_array('hanako-pr', $b12['others'] ?? [], true), 'disabled: not shown');
 // Beats never keep a session open (standalone.md §4.2: two hours left alone): only a beat for 2 h 1 min, and it is over.
 $pr('POST', '/api/login', ['name' => 'wr', 'password' => 'wr-password-12'], 'wr');
 for ($i = 0; $i < 5; $i++) {
@@ -724,6 +731,15 @@ for ($i = 0; $i < 5; $i++) {
 $prClock += 60_000;
 [$sIdle] = $pr('GET', '/api/pages', null, 'wr');
 check($sIdle === 401, 'beats alone never keep the session open: two hours left alone, it is over (' . $sIdle . ')');
+// Nor the list's reading every minute (posts.html left open): two hours of it alone, and it is over.
+$pr('POST', '/api/login', ['name' => 'wr', 'password' => 'wr-password-12'], 'wr');
+for ($i = 0; $i < 5; $i++) {
+    $prClock += 25 * 60_000;
+    $pr('GET', '/api/presence', null, 'wr');
+}
+$prClock += 60_000;
+[$sIdleList] = $pr('GET', '/api/pages', null, 'wr');
+check($sIdleList === 401, 'the list\'s reading never keeps the session open either (' . $sIdleList . ')');
 // A beat is light: it never does what a ping does where cron has stopped (publishing the pages due,
 // Api::catchUp), however many come; a ping does. (Signed in again: two hours have passed.)
 foreach (['chief', 'hanako-pr'] as $prName) {
