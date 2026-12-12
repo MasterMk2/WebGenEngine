@@ -631,8 +631,7 @@ final class Reviews
  * here. Kept in this file, beside the pages' tables PageStore::openDatabase makes, so that every entry
  * and test that reads PageStore has it (as Reviews). A database named in settings.php ("database":
  * MySQL or MariaDB, requirements D13) is opened through MysqlDb (MysqlDb.php and its catalog of the
- * tables, Schema.php, read by the entry); the entry still refuses one (NOT_YET) until the tests run
- * whole on MySQL too (§6, 5).
+ * tables, Schema.php, read by the entry).
  */
 final class Db
 {
@@ -648,9 +647,6 @@ final class Db
     {
         return new PDO($dsn, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
     }
-
-    /** What the entry says to settings.php's database while MySQL is not yet ready to be used. */
-    public const NOT_YET = 'settings.php: database (MySQL or MariaDB) cannot be used by this version of WebGenEngine yet; leave it out, or null, to keep the data in SQLite (docs/design/mysql.md)';
 
     /**
      * The site's database: in $dataDir, wge.sqlite, made when missing; or, when settings.php's

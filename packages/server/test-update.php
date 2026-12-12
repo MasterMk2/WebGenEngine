@@ -1578,7 +1578,11 @@ foreach ([[], ['--rows=' . "{$data}/c-rows"], ['--rows=' . "{$data}/c-rows", '--
     check($code === 1 && str_contains($said, 'never on the site\'s own') && !str_contains($said, 'change-me'), 'MySQL: a self-check without a throwaway prefix of its form is refused before anything is opened: ' . json_encode($more) . ' ' . $said);
 }
 [$code, $said] = $selfCheck(['--rows=' . "{$data}/c-rows", '--db-prefix=wgck0123abcd_']);
-check($code === 1 && str_contains($said, \WebGenEngine\Server\Db::NOT_YET), 'MySQL with a throwaway prefix: then refused as the entry refuses MySQL for now (Db::NOT_YET): ' . $said);
+// With its throwaway prefix, it opens its database: nothing listens on port 9, so its copy is not made
+// ready (the server's own condition, Updates::NOT_PREPARED); a PHP without pdo_mysql refuses it as
+// the server's setting. Never the password.
+$withDriver = in_array('mysql', PDO::getAvailableDrivers(), true);
+check(($withDriver ? $code === Updates::NOT_PREPARED_CODE && str_contains($said, Updates::NOT_PREPARED) : $code === 1 && str_contains($said, 'this PHP has no pdo_mysql')) && !str_contains($said, 'change-me'), 'MySQL with a throwaway prefix: taken, then ' . ($withDriver ? 'not prepared (nothing listens)' : 'refused without pdo_mysql') . ': ' . $said);
 file_put_contents("{$home}/settings.php", $siteSettings);
 // A check that could not be made ready (its database not opened, or the server refusing the rows:
 // the server's limit of connections, a full disk) says so in a line of its own and exit code 3

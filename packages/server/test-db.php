@@ -3,7 +3,7 @@
 // catalog (Schema.php; §2.4, §6 3):
 //   1  SQLite does not go through it: Db::open gives a plain PDO, as before
 //   2  settings.php's database: what is refused and why, never saying its password; the entry
-//      refuses one written right too (Db::NOT_YET) until the tests run whole on MySQL (§6, 5)
+//      takes one written right (settings.php's, never the tests' constant with WGE_HOME)
 //   3  the reading, as strings: the tables' names prefixed where they stand as tables (not "terms"
 //      the column, not in strings), sqlite_master as the ledger, INSERT OR IGNORE and OR REPLACE,
 //      ON CONFLICT … DO UPDATE, RELEASE, the PRAGMAs, what is refused (ATTACH, DROP, …); and every
@@ -175,7 +175,7 @@ mkdir($tmp);
 $sqlite = Db::open($tmp);
 check(get_class($sqlite) === PDO::class && is_file($tmp . '/wge.sqlite'), 'SQLite: Db::open gives a plain PDO on wge.sqlite, as before (' . get_class($sqlite) . ')');
 check((int) $sqlite->query('PRAGMA busy_timeout')->fetchColumn() === Db::BUSY_MS && (int) $sqlite->query('PRAGMA foreign_keys')->fetchColumn() === 1, 'SQLite: the busy timeout and the foreign keys as before');
-check(Db::databaseProblem(null) === null && str_contains(Db::NOT_YET, 'database'), 'settings.php without a database: SQLite; the entry\'s words for one while MySQL is not ready');
+check(Db::databaseProblem(null) === null && !defined(Db::class . '::NOT_YET'), 'settings.php without a database: SQLite; with one written right, MySQL (no longer refused, Db::NOT_YET gone)');
 $sqlite = null;
 
 // ------------------------------------------------- part 2: settings.php's database
@@ -428,22 +428,28 @@ foreach ([
     check(is_string($problem) && str_starts_with($problem, 'settings.php: database') && !str_contains($problem, 'change-me'), "refused, saying why and not the password: {$what} (" . ($problem ?? 'taken') . ')');
 }
 check(str_contains((string) thrown(static fn () => Db::open($tmp, ['driver' => 'mysql'] + $good + ['x' => 1])), 'does not know'), 'Db::open refuses settings refused');
-// The entry refuses MySQL's settings written right too (Db::NOT_YET), before anything is made: the
-// layer and the catalog are tested here (part 5), but the code as a whole is not yet run on MySQL
-// (mysql.md §6, 5). Until it is, this must hold.
+// The entry reads settings.php's database (a server's, WGE_HOME), never the tests' constant there
+// (WGE_TEST_DATABASE, test-db-open.php): settings.php's written wrong is refused, though the constant
+// names one written right; settings.php's written right is taken (nothing listens on its port here:
+// not reached, or, without pdo_mysql, the server's setting), the password never said.
 $kit = $tmp . '-kit';
 mkdir($kit . '/site', 0777, true);
-file_put_contents($kit . '/settings.php', "<?php\nreturn ['siteDir' => __DIR__ . '/site', 'data' => 'data', 'database' => " . var_export($good, true) . "];\n");
-// The tests' constant (WGE_TEST_DATABASE, test-db-open.php) does not let settings.php's by: with
-// WGE_HOME it is not read at all.
-foreach (['' => 'settings.php\'s', 'define("WGE_TEST_DATABASE", ' . var_export($good, true) . '); ' => 'settings.php\'s, the tests\' constant defined too,'] as $before => $what) {
+$probe = stream_socket_server('tcp://127.0.0.1:0');
+$nobody = (int) substr((string) strrchr((string) stream_socket_get_name($probe, false), ':'), 1);
+fclose($probe);
+$rightHere = ['host' => '127.0.0.1', 'port' => $nobody] + $good;
+foreach ([
+    'settings.php\'s written wrong, the tests\' constant right' => [['charset' => 'utf8'] + $rightHere, 'define("WGE_TEST_DATABASE", ' . var_export($rightHere, true) . '); ', 'does not know'],
+    'settings.php\'s written right' => [$rightHere, '', in_array('mysql', PDO::getAvailableDrivers(), true) ? 'could not be reached' : 'this PHP has no pdo_mysql'],
+] as $what => [$database, $before, $expected]) {
+    file_put_contents($kit . '/settings.php', "<?php\nreturn ['siteDir' => __DIR__ . '/site', 'data' => 'data', 'database' => " . var_export($database, true) . "];\n");
     $entry = $before . 'define("WGE_HOME", ' . var_export($kit, true) . '); require ' . var_export(__DIR__ . '/standalone-entry.php', true) . ';';
     $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-r', $entry, '--', '--rebuild'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, array_diff_key(getenv(), ['WGE_DATA' => 1, 'WGE_SITE_DIR' => 1]));
     fclose($pipes[0]);
     stream_get_contents($pipes[1]);
     $said = (string) stream_get_contents($pipes[2]);
     $code = proc_close($proc);
-    check($code === 1 && str_contains($said, Db::NOT_YET) && !str_contains($said, 'change-me') && !is_dir($kit . '/data'), "the entry refuses MySQL's settings written right ({$what}), until it is decided (Db::NOT_YET), making nothing: " . trim($said));
+    check($code === 1 && str_contains($said, $expected) && !str_contains($said, 'change-me') && !is_file($kit . '/data/wge.sqlite'), "the entry and {$what}: " . trim($said));
 }
 removeTree($kit);
 check(str_contains((string) file_get_contents(__DIR__ . '/standalone-entry.php'), "\$testDatabase = \$home === null && defined('WGE_TEST_DATABASE')"), 'the entry reads the tests\' constant only without WGE_HOME (a server\'s index.php defines WGE_HOME)');
@@ -452,8 +458,8 @@ check(str_contains((string) file_get_contents(__DIR__ . '/standalone-entry.php')
 $entryText = (string) file_get_contents(__DIR__ . '/standalone-entry.php');
 $rentalText = (string) file_get_contents(dirname(__DIR__, 2) . '/tools/build-rental.php');
 check(str_contains($entryText, "require __DIR__ . '/MysqlDb.php';\nrequire __DIR__ . '/Schema.php';") && str_contains($rentalText, "'MysqlDb.php', 'Schema.php'"), 'the entry reads MysqlDb.php and its catalog, Schema.php; tools/build-rental.php puts both in a rental server\'s files');
-// A server not reached (mysql.md §3.7), through the tests' constant (the only way to MySQL while
-// Db::NOT_YET stands): nothing listens on its port. The entry ends with an error and the server's
+// A server not reached (mysql.md §3.7), through the tests' constant (as the tests' kits run the
+// entry; settings.php's above, and the Web's 503 in test-installer-db.php): nothing listens on its port. The entry ends with an error and the server's
 // error number alone (cron does so), and notes it in the data folder for the security status screen
 // (MysqlOutage); never the password, the user or the host. A PHP without pdo_mysql is refused as a
 // setting of the server's, before anything is made, noting nothing.
