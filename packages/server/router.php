@@ -145,6 +145,13 @@ if (preg_match('#^/(?:site/)?media/([0-9a-f]{16}\.(?:jpg|png|gif|webp|pdf))$#D',
     return true;
 }
 
+// No plugin's screen here (plugin-admin-ui.md §4.1, as behind a front): nothing of its way is an
+// editor's file. Judged on the request as it came, before the path was decoded.
+if (str_starts_with((string) ($_SERVER['REQUEST_URI'] ?? ''), '/editor/plugin-ui/') || str_starts_with($path, '/editor/plugin-ui/')) {
+    http_response_code(404);
+    return true;
+}
+
 if (preg_match('#^/(editor|source)/(.*)$#D', $path, $m) === 1) {
     StaticFiles::send($packages . '/' . $m[1], $m[2]);
     return true;

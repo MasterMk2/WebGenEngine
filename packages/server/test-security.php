@@ -20,6 +20,7 @@ require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/Accounts.php';
 require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
+require __DIR__ . '/PluginUi.php';
 require __DIR__ . '/Forms.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
@@ -847,6 +848,8 @@ $samples = [
     ['GET', '/api/plugin-files'], ['POST', '/api/plugin-files/check'],
     // A plugin's zip taken into the site (nocode-plugins.md §4.9).
     ['POST', '/api/plugin-files/adopt'],
+    // A plugin's screen in the admin (plugin-admin-ui.md §1.3, §2.6): its shell, the rest of its way, the screens one may open.
+    ['GET', '/editor/plugin-ui/map/'], ['GET', '/editor/plugin-ui/_wge/api.mjs'], ['GET', '/api/plugin-ui'],
     // WebGenEngine's own updates (updates.md §9).
     ['GET', '/api/updates'], ['POST', '/api/updates/check'],
     // The lines outside a .htaccess's block, accepted (security-status.md §4.8).

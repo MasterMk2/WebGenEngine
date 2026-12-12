@@ -116,6 +116,8 @@ $server = [...$server, 'Zip.php', 'SiteSource.php'];
 $server[] = 'PluginFiles.php';
 // A plugin's zip taken into the site, its parts, types and rules the site's own (nocode-plugins.md §4.9).
 $server[] = 'PluginAdopt.php';
+// A plugin's screen in the admin: its shell, files and headers (docs/design/plugin-admin-ui.md).
+$server[] = 'PluginUi.php';
 // WebGenEngine's own updates, signed (docs/design/updates.md); its version, keys and the releases'
 // address as given here (Updates::stamp).
 $server[] = 'Updates.php';

@@ -117,6 +117,11 @@ final class Front
             $theme = $theme ?? json_decode((string) file_get_contents($this->packages . '/source/theme.default.json'), true, 512, JSON_THROW_ON_ERROR);
             return [200, ['Content-Type' => 'application/json; charset=utf-8', 'Cache-Control' => 'no-store'], json_encode($theme, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)];
         }
+        // No plugin's screen behind a front (plugin-admin-ui.md §4.1): nothing of its way, nor WGE's files
+        // for it, is given as the editor's files.
+        if (str_starts_with($target, '/editor/plugin-ui/')) {
+            return self::NOT_FOUND;
+        }
         if ($method === 'GET' && preg_match('#^/(editor|source)/(.*)$#D', $target, $m) === 1) {
             $file = StaticFiles::read($this->packages . '/' . $m[1], $m[2]);
             return $file === null ? self::NOT_FOUND : [200, ['Content-Type' => $file[0], 'Cache-Control' => 'no-store'], $file[1]];

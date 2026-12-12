@@ -292,6 +292,25 @@ $json = ['x-wge-request' => '1', 'content-type' => 'application/json'];
 check($status === 200 && is_file($site . '/index.html') && is_file($site . '/sample/coffee.svg'), 'publish writes the page, with the sample images beside it');
 $lines = array_map(static fn (string $l) => json_decode($l, true), file($audit, FILE_IGNORE_NEW_LINES) ?: []);
 check(count($lines) === 2 && $lines[1]['actor'] === '21000002' && $lines[1]['path'] === '/api/pages/top/publish' && $lines[1]['status'] === 200, 'each change is recorded with who made it');
+// No plugin's screen behind a front (plugin-admin-ui.md §4.1): nothing under its way, though the
+// files are in the editor's packages (made here: they are the editor's of A15's PR 3).
+$frontPackages = $site . '-packages';
+@mkdir("{$frontPackages}/editor/plugin-ui", 0775, true);
+file_put_contents("{$frontPackages}/editor/plugin-ui/api.mjs", "export const wge = {};\n");
+file_put_contents("{$frontPackages}/editor/index.html", "<!doctype html>\n<title>WebGenEngine</title>\n");
+$uiFront = new Front(new SvcAuth($key, 'front-app', $frontDb, static function () use (&$clock): int {
+    return $clock;
+}), new Api($frontDb, $site, SourceFormat::fromSchemaFile($packages . '/source/schema.json'), Renderer::fromFiles($packages . '/source')), $frontPackages, $site);
+$frontStatus = [];
+foreach (['/editor/index.html', '/editor/plugin-ui/api.mjs', '/editor/plugin-ui/_wge/api.mjs', '/editor/plugin-ui/map/'] as $path) {
+    $frontStatus[] = $uiFront->handle('GET', $path, '', $signed('GET', $path, ''))[0];
+}
+check($frontStatus === [200, 404, 404, 404], 'behind a front, nothing under the way of the plugins\' screens: ' . json_encode($frontStatus));
+unlink("{$frontPackages}/editor/plugin-ui/api.mjs");
+unlink("{$frontPackages}/editor/index.html");
+rmdir("{$frontPackages}/editor/plugin-ui");
+rmdir("{$frontPackages}/editor");
+rmdir($frontPackages);
 
 array_map('unlink', glob($site . '/*/*') ?: []);
 array_map('rmdir', glob($site . '/*', GLOB_ONLYDIR) ?: []);
@@ -5299,6 +5318,117 @@ $psDb->prepare('INSERT INTO plugin_styles (hash, result, at) VALUES (?, ?, ?)')-
 check(!str_contains($psStyles(), 'url(') && Plugins::styleKey($psDense, 'another-version') !== Plugins::styleKey($psDense), 'an answer kept by another WGE version is not used');
 $psDb = null;
 removeTree($psDir);
+
+// ------------------------------------------------------- part 36: a plugin's screen in the admin (plugin-admin-ui.md §2.4, §2.5; A15, PR 2)
+
+// adminUi and its rights: admin-ui; admin-ui-drafts for drafts; admin-ui-publish or admin-ui-edit for
+// who; exactly those (plugins.md §2.1), each mistake refused where it is.
+$auType = ['id' => 'stall', 'label' => '出展', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]];
+$au = static fn (array $adminUi, array $rights, bool $types = true): array => ['version' => 1, 'id' => 'g', 'name' => '出展の地図', 'permissions' => $rights, 'adminUi' => $adminUi] + ($types ? ['types' => [$auType]] : []);
+$auUi = ['label' => '出展の地図', 'scripts' => ['admin.mjs']];
+check(Plugins::check('g', $au($auUi, ['data-types', 'admin-ui'])) === null, 'a screen: adminUi with admin-ui');
+check(Plugins::check('g', $au($auUi, ['admin-ui'], false)) === null, 'a screen alone, without types (it reads the site\'s name only)');
+check(Plugins::check('g', $au($auUi + ['who' => 'admin', 'styles' => ['admin.css', 'b_2.css'], 'drafts' => false] + ['scripts' => ['admin.mjs', 'b.js']], ['data-types', 'admin-ui'])) === null, 'who admin, styles, .mjs and .js, drafts false: no more rights');
+check(Plugins::check('g', $au($auUi + ['drafts' => true], ['data-types', 'admin-ui', 'admin-ui-drafts'])) === null
+    && Plugins::check('g', $au($auUi + ['who' => 'publish'], ['data-types', 'admin-ui', 'admin-ui-publish'])) === null
+    && Plugins::check('g', $au($auUi + ['who' => 'edit', 'drafts' => true], ['admin-ui-edit', 'data-types', 'admin-ui', 'admin-ui-drafts'])) === null, 'drafts, who publish, who edit: each with its right');
+$auRefused = [
+    'adminUi without admin-ui' => [$au($auUi, ['data-types']), 'permissions'],
+    'admin-ui without adminUi' => [['version' => 1, 'id' => 'g', 'name' => 'g', 'permissions' => ['data-types', 'admin-ui'], 'types' => [$auType]], 'permissions'],
+    'drafts without admin-ui-drafts' => [$au($auUi + ['drafts' => true], ['data-types', 'admin-ui']), 'permissions'],
+    'admin-ui-drafts without drafts' => [$au($auUi, ['data-types', 'admin-ui', 'admin-ui-drafts']), 'permissions'],
+    'who publish without admin-ui-publish' => [$au($auUi + ['who' => 'publish'], ['data-types', 'admin-ui']), 'permissions'],
+    'who publish with admin-ui-edit too' => [$au($auUi + ['who' => 'publish'], ['data-types', 'admin-ui', 'admin-ui-publish', 'admin-ui-edit']), 'permissions'],
+    'who edit with admin-ui-publish' => [$au($auUi + ['who' => 'edit'], ['data-types', 'admin-ui', 'admin-ui-publish']), 'permissions'],
+    'who edit with both' => [$au($auUi + ['who' => 'edit'], ['data-types', 'admin-ui', 'admin-ui-publish', 'admin-ui-edit']), 'permissions'],
+    'who admin with admin-ui-publish' => [$au($auUi + ['who' => 'admin'], ['data-types', 'admin-ui', 'admin-ui-publish']), 'permissions'],
+    'who left out with admin-ui-edit' => [$au($auUi, ['data-types', 'admin-ui', 'admin-ui-edit']), 'permissions'],
+    'drafts without types' => [$au($auUi + ['drafts' => true], ['admin-ui', 'admin-ui-drafts'], false), 'adminUi.drafts'],
+    'drafts not true or false' => [$au($auUi + ['drafts' => 'yes'], ['data-types', 'admin-ui']), 'adminUi.drafts'],
+    'a who WGE does not know' => [$au($auUi + ['who' => 'everyone'], ['data-types', 'admin-ui']), 'adminUi.who'],
+    'adminUi as a list (two screens)' => [$au([$auUi, $auUi], ['data-types', 'admin-ui']), 'adminUi'],
+    'a key WGE does not know' => [$au($auUi + ['pages' => ['top']], ['data-types', 'admin-ui']), 'adminUi.pages'],
+    'no label' => [$au(['scripts' => ['admin.mjs']], ['data-types', 'admin-ui']), 'adminUi.label'],
+    'a label of 21 letters' => [$au(['label' => str_repeat('あ', 21)] + $auUi, ['data-types', 'admin-ui']), 'adminUi.label'],
+    'a label of two lines' => [$au(['label' => "出展\n地図"] + $auUi, ['data-types', 'admin-ui']), 'adminUi.label'],
+    'a label with a direction mark' => [$au(['label' => "地図\u{202E}"] + $auUi, ['data-types', 'admin-ui']), 'adminUi.label'],
+    'a label of a WGE screen' => [$au(['label' => 'セキュリティ'] + $auUi, ['data-types', 'admin-ui']), 'adminUi.label'],
+    'a label of the list\'s screen' => [$au(['label' => '記事・ページ一覧'] + $auUi, ['data-types', 'admin-ui']), 'adminUi.label'],
+    'no scripts' => [$au(['label' => '地図'], ['data-types', 'admin-ui']), 'adminUi.scripts'],
+    'no script listed' => [$au(['label' => '地図', 'scripts' => []], ['data-types', 'admin-ui']), 'adminUi.scripts'],
+    'six scripts' => [$au(['label' => '地図', 'scripts' => ['a.mjs', 'b.mjs', 'c.mjs', 'd.mjs', 'e.mjs', 'f.mjs']], ['data-types', 'admin-ui']), 'adminUi.scripts'],
+    'a script in a folder' => [$au(['label' => '地図', 'scripts' => ['ui/admin.mjs']], ['data-types', 'admin-ui']), 'adminUi.scripts[0]'],
+    'a script that is not a module' => [$au(['label' => '地図', 'scripts' => ['admin.ts']], ['data-types', 'admin-ui']), 'adminUi.scripts[0]'],
+    'a hidden script' => [$au(['label' => '地図', 'scripts' => ['.admin.mjs']], ['data-types', 'admin-ui']), 'adminUi.scripts[0]'],
+    'a script twice' => [$au(['label' => '地図', 'scripts' => ['a.mjs', 'a.mjs']], ['data-types', 'admin-ui']), 'adminUi.scripts[1]'],
+    'four styles' => [$au($auUi + ['styles' => ['a.css', 'b.css', 'c.css', 'd.css']], ['data-types', 'admin-ui']), 'adminUi.styles'],
+    'a style that is not .css' => [$au($auUi + ['styles' => ['a.scss']], ['data-types', 'admin-ui']), 'adminUi.styles[0]'],
+    'a style twice' => [$au($auUi + ['styles' => ['a.css', 'a.css']], ['data-types', 'admin-ui']), 'adminUi.styles[1]'],
+];
+$auWrong = [];
+foreach ($auRefused as $what => [$manifest, $where]) {
+    $got = Plugins::check('g', $manifest);
+    if (($got[0] ?? null) !== $where) {
+        $auWrong[] = "{$what}: " . json_encode($got, JSON_UNESCAPED_UNICODE);
+    }
+}
+check($auWrong === [], 'each mistake in adminUi or its rights refused where it is: ' . implode('; ', $auWrong));
+// The names of WGE's own screens a label may not take: those of the editor's menu (nav-core.mjs).
+$auNav = (string) file_get_contents(dirname(__DIR__) . '/editor/nav-core.mjs');
+preg_match_all("/label: '([^']+)'/u", $auNav, $auLabels);
+preg_match("/listLabel\(ping\) \{\s*return \{([^}]*)\}/u", $auNav, $auList);
+preg_match_all("/'([^']+)'/u", $auList[1] ?? '', $auListLabels);
+$auReserved = array_values(array_unique([...$auLabels[1], ...$auListLabels[1]]));
+sort($auReserved);
+$auKept = Plugins::SCREEN_NAMES;
+sort($auKept);
+check($auReserved !== [] && $auKept === $auReserved, 'the names a label may not take are the editor menu\'s (nav-core.mjs): ' . json_encode([$auReserved, $auKept], JSON_UNESCAPED_UNICODE));
+// The rights in WGE's words, said before it is approved (§2.4).
+check(str_contains(Plugins::RIGHTS['admin-ui'] ?? '', 'サイトの外へ送れます') && str_contains(Plugins::RIGHTS['admin-ui'] ?? '', 'フォームのルールがコピーした訪問者の内容')
+    && str_contains(Plugins::RIGHTS['admin-ui-drafts'] ?? '', '下書き') && str_contains(Plugins::RIGHTS['admin-ui-publish'] ?? '', '編集者も開けます') && str_contains(Plugins::RIGHTS['admin-ui-edit'] ?? '', '書き手も開けます'), 'the four rights in WGE\'s words');
+// Never added from the screen (§4.1): the reader refuses it, as scripts.
+[$auNone, $auWhy] = Plugins::decode('g', (string) json_encode($au($auUi, ['data-types', 'admin-ui'])), true);
+check($auNone === null && ($auWhy[0] ?? null) === 'adminUi', 'a plugin added from the screen with a screen: refused by the reader: ' . json_encode($auWhy, JSON_UNESCAPED_UNICODE));
+
+// Read from the folder: its files there (each within its size), its screen listed only while it is on;
+// a version that opens it to more people, or to fewer, waits to be approved again.
+$auDir = sys_get_temp_dir() . '/wge-test-admin-ui-' . bin2hex(random_bytes(4));
+$auPut = static function (string $id, array $manifest, array $files) use ($auDir): void {
+    @mkdir("{$auDir}/{$id}", 0775, true);
+    file_put_contents("{$auDir}/{$id}/plugin.json", json_encode(['id' => $id] + $manifest, JSON_UNESCAPED_UNICODE));
+    foreach ($files as $name => $bytes) {
+        file_put_contents("{$auDir}/{$id}/{$name}", $bytes);
+    }
+};
+$auMap = static fn (array $ui, array $rights): array => ['version' => 1, 'name' => '出展の地図', 'pluginVersion' => '1.2.0', 'permissions' => $rights, 'types' => [$auType], 'adminUi' => ['label' => '出展の地図', 'scripts' => ['admin.mjs'], 'styles' => ['admin.css']] + $ui];
+$auPut('map', $auMap([], ['data-types', 'admin-ui']), ['admin.mjs' => "export {};\n", 'admin.css' => "body { margin: 0; }\n"]);
+$auPut('nofile', $auMap([], ['data-types', 'admin-ui']), ['admin.mjs' => "export {};\n"]);
+$auPut('large', $auMap([], ['data-types', 'admin-ui']), ['admin.mjs' => str_repeat('/', 262_145), 'admin.css' => '']);
+$auDb = TestDb::open('sqlite::memory:');
+$auPlugins = static fn (): Plugins => Plugins::open($auDb, $auDir, null);
+$auRows = static fn (): array => array_column($auPlugins()->resolve()['list'], null, 'id');
+$rows = $auRows();
+check(($rows['map']['state'] ?? null) === 'off' && ($rows['nofile']['state'] ?? null) === 'broken' && ($rows['nofile']['problem']['key'] ?? null) === 'adminUi.styles[0]'
+    && ($rows['large']['state'] ?? null) === 'broken' && ($rows['large']['problem']['key'] ?? null) === 'adminUi.scripts[0]', 'its files must be there, each within its size: ' . json_encode([$rows['nofile']['problem'] ?? null, $rows['large']['problem'] ?? null], JSON_UNESCAPED_UNICODE));
+check($auPlugins()->resolve()['screens'] === [], 'off: no screen');
+check($auPlugins()->enable('map', ['data-types', 'admin-ui'], 1000) === null, 'turned on with its rights');
+$auScreens = $auPlugins()->resolve()['screens'];
+$auText = (string) file_get_contents("{$auDir}/map/plugin.json");
+check(count($auScreens) === 1 && array_diff_key($auScreens[0], ['types' => 1]) === ['id' => 'map', 'name' => '出展の地図', 'pluginVersion' => '1.2.0', 'label' => '出展の地図', 'who' => 'admin', 'drafts' => false, 'scripts' => ['admin.mjs'], 'styles' => ['admin.css'], 'dir' => "{$auDir}/map", 'version' => hash('sha256', $auText)]
+    && ($auScreens[0]['types'][0]['id'] ?? null) === 'stall' && ($auScreens[0]['types'][0]['fields'][0]['name'] ?? null) === 'name', 'on: its screen, with its own types as declared and the hash of its plugin.json: ' . json_encode($auScreens, JSON_UNESCAPED_UNICODE));
+// Opened to editors by a new version: other rights, so approved again; not listed meanwhile.
+$auPut('map', $auMap(['who' => 'publish'], ['data-types', 'admin-ui', 'admin-ui-publish']), []);
+check(($auRows()['map']['state'] ?? null) === 'changed' && $auPlugins()->resolve()['screens'] === [], 'opened to more people: changed, no screen until approved again');
+$auPlugins()->enable('map', ['data-types', 'admin-ui', 'admin-ui-publish'], 2000);
+$auScreens = $auPlugins()->resolve()['screens'];
+check(($auScreens[0]['who'] ?? null) === 'publish', 'approved again: its screen, for editors too');
+// To admins only again (fewer people): changed too (§2.4).
+$auPut('map', $auMap(['drafts' => true], ['data-types', 'admin-ui', 'admin-ui-drafts']), []);
+check(($auRows()['map']['state'] ?? null) === 'changed' && $auPlugins()->resolve()['screens'] === [], 'to admins only, writing drafts: changed as well');
+$auPlugins()->enable('map', ['data-types', 'admin-ui', 'admin-ui-drafts'], 3000);
+check(($auPlugins()->resolve()['screens'][0]['drafts'] ?? null) === true, 'approved: it writes drafts');
+$auDb = null;
+removeTree($auDir);
 
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";

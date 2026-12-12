@@ -45,7 +45,7 @@
 | `rules` | サイトのフォームのルールの並び。1〜10 個、`rules.json` の `rules[]` と同じ形・同じ検査（2026-12-11。nocode-plugins.md §5.9） |
 | `styles` | サイトの `style.css` の末尾に足すスタイルシートの並び。1〜3 個、`{"file": "<名前>.css"}`（2026-12-12。§12） |
 | `displays`（設計。まだ作っていない） | データの一覧の表示テンプレート（件の出し方）の並び。定義はソース形式の `.wge`、差し込み口と欄の対応つき。権限 `displays`（2026-12-12、v1 の残りの A14。display-templates.md。コードの「template」はレイアウトの意味で使っているので、名前は display にした） |
-| `adminUi`（設計。まだ作っていない） | 管理画面に加えるプラグインの画面（隔離した iframe で動くスクリプトと、決まった API）。運営者が置くものだけ。権限 `admin-ui`・`admin-ui-drafts`・`admin-ui-publish`・`admin-ui-edit`（2026-12-12、v1 の残りの A15。plugin-admin-ui.md）。最上位の `styles`（§12。公開サイトの CSS）とは別に、`adminUi.styles` は画面の枠の中だけに読む |
+| `adminUi`（サーバーの側は 2026-12-12 の A15 PR 2 で作った。エディタの側は PR 3） | 管理画面に加えるプラグインの画面（隔離した iframe で動くスクリプトと、決まった API）。運営者が置くものだけ。権限 `admin-ui`・`admin-ui-drafts`・`admin-ui-publish`・`admin-ui-edit`（2026-12-12、v1 の残りの A15。plugin-admin-ui.md）。最上位の `styles`（§12。公開サイトの CSS）とは別に、`adminUi.styles` は画面の枠の中だけに読む |
 
 - 知らない項目は断る（書き間違いを黙って読み飛ばさない。`types.json` と同じ）
 - ファイルは UTF-8 で 64 KB まで。リンク（シンボリックリンク）のフォルダとファイルは読まない
@@ -63,7 +63,7 @@
 | `rule-mail` | `Plugins::RIGHTS` の文（nocode-plugins.md §5.9）。管理者が決めた宛先にだけ、組み込みの通知の代わりに送ること、通知の設定がオフでも送ること | `rules` に動作 `notify` があるとき（2026-12-11） |
 | `rule-entries` | `Plugins::RIGHTS` の文（同）。データの下書きを作ること、メールアドレスと電話番号の欄はコピーしないこと、コピーした内容がだれに見えどこに残るか | `rules` に動作 `entry` があるとき（2026-12-11） |
 | `styles` | `Plugins::RIGHTS` の文（§12.1）。すべてのページの見た目を変えること、内容を隠す・文字を追加する・ページ全体を覆うこともできること、ほかのサイトからは何も読み込まないこと | `styles` があるとき（2026-12-12） |
-| `admin-ui`・`admin-ui-drafts`・`admin-ui-publish`・`admin-ui-edit`（設計。まだ作っていない） | plugin-admin-ui.md §2.4 の文。管理画面にプラグインの画面を加えること、切り離して動くこと、自分のデータの種類の件を読めること（フォームのルールがコピーした訪問者の内容を含む）、読んだ内容を外へ送れること。`admin-ui-drafts` は下書きを作成・保存すること。`admin-ui-publish`・`admin-ui-edit` は、編集者・書き手も画面を開けること | `adminUi` があるとき（`admin-ui-drafts` は `adminUi.drafts` が真のとき、`admin-ui-publish` は `who` が `publish`、`admin-ui-edit` は `who` が `edit` のとき。2026-12-12、A15） |
+| `admin-ui`・`admin-ui-drafts`・`admin-ui-publish`・`admin-ui-edit`（`Plugins::RIGHTS`。A15 PR 2） | plugin-admin-ui.md §2.4 の文。管理画面にプラグインの画面を加えること、切り離して動くこと、自分のデータの種類の件を読めること（フォームのルールがコピーした訪問者の内容を含む）、読んだ内容を外へ送れること。`admin-ui-drafts` は下書きを作成・保存すること。`admin-ui-publish`・`admin-ui-edit` は、編集者・書き手も画面を開けること | `adminUi` があるとき（`admin-ui-drafts` は `adminUi.drafts` が真のとき、`admin-ui-publish` は `who` が `publish`、`admin-ui-edit` は `who` が `edit` のとき。2026-12-12、A15） |
 
 - 権限の言葉は WGE が持つ。プラグインが自分の権限を軽く書くことはできない
 - `permissions` は、使うものに要る権限と**ちょうど同じ**でなければ断る。足りなくても、使わないものがあっても断る。承認した権限が、そのプラグインのすることのすべてになるようにするため

@@ -110,6 +110,8 @@ final class SiteSource
         'passkeys' => 'left',
         'passkey_challenges' => 'left',
         'passkey_secrets' => 'left',
+        // The key of the marks of the plugins' screens' files (plugin-admin-ui.md §1.3): this server's, never the site's source.
+        'plugin_ui_secrets' => 'left',
         // The old addresses sent on (redirects.md §7): addresses of this site's past on the web, and the
         // pages put at them, which follow the site's folder as the ledger does; not the site's source.
         'redirects' => 'left',
