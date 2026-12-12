@@ -585,6 +585,18 @@ check($policyOf([['font' => ['stylesheet' => ['https://use.typekit.net/abc.css',
 $badSheets = ['http://a.example/x.css', 'https://B.example/x.css', 'https://*.example/x.css', "https://a.example\n/x.css", 'https://a.example', 'https://a.example;font-src */x.css', 'https://a b.example/x.css', '//a.example/x.css', 1, null];
 check($policyOf([['font' => ['stylesheet' => [...$badSheets, ['https://a.example/x.css']]]]]) === $plain && $policyOf(array_map(static fn (mixed $s): array => ['font' => ['stylesheet' => $s]], $badSheets)) === $plain && $policyOf([['font' => 'x'], 'x', ['font' => ['stylesheet' => []]]]) === $plain,
     'anything not an https host (a scheme, upper case, a wildcard, a line break, no path, a space, not a string, a list in the list) is passed over');
+// The public site's origin, where it is http:// (the night's e2e, e2e-checks.md §1.4 の 3): the security
+// screen's check of the public folder loads pictures from there, which img-src https: does not let in.
+// That one origin only; an https site is in https: already, and nothing else is taken from the address.
+$imgOf = static fn (?string $siteUrl): ?string => $sourceOf(Standalone::policy([], $siteUrl), 'img-src');
+check($imgOf(null) === "img-src 'self' blob: https:" && $imgOf('https://example.com/fest/') === "img-src 'self' blob: https:" && $imgOf('http://site.example:8845/fest/') === "img-src 'self' blob: https: http://site.example:8845"
+    && $imgOf('http://Example.COM/') === "img-src 'self' blob: https: http://example.com" && $imgOf('http://example.com:80/') === "img-src 'self' blob: https: http://example.com",
+    'an http:// public site: its origin let in for pictures, one origin, as originOf gives it; https and none: as before');
+foreach (['http://a.example;img-src */', 'http://[::1]:8080/', 'http://a b.example/', 'javascript:alert(1)', 'http://a.example/x y', '//a.example/', 'ftp://a.example/', ''] as $odd) {
+    check(in_array($imgOf($odd), ["img-src 'self' blob: https:", "img-src 'self' blob: https: http://a.example"], true) && !str_contains((string) Standalone::policy([], $odd), ';img-src') && substr_count((string) Standalone::policy([], $odd), 'img-src') === 1,
+        'an odd site address adds no more than its plain origin: ' . json_encode([$odd, $imgOf($odd)]));
+}
+check(Standalone::policy([]) === Standalone::policy([], null), 'without a site address, the policy as before');
 [$status, $headers] = $req('GET', '/');
 check($status === 302 && $headers['Location'] === '/editor/', '/ goes to the editor');
 [$status, , $theme] = $req('GET', '/source/theme.json', null, 'writer');

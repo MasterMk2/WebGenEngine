@@ -373,6 +373,8 @@ final class Standalone
          * @var list<array<string, mixed>|null>
          */
         array $fontThemes = [],
+        /** The public site's address (siteUrl): an http:// one's origin is let in for pictures (policy()) */
+        ?string $siteUrl = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -387,7 +389,7 @@ final class Standalone
         // folder the path is the folder's, which __Host- does not allow: __Secure- keeps the rest.
         $this->cookie = !$this->secure ? 'wge-session' : ($base === '' ? '__Host-wge-session' : '__Secure-wge-session');
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
-        $this->policy = self::policy([$theme, ...$fontThemes]);
+        $this->policy = self::policy([$theme, ...$fontThemes], $siteUrl);
     }
 
     /**
@@ -399,8 +401,13 @@ final class Standalone
      *
      * @param list<mixed> $themes
      */
-    public static function policy(array $themes): string
+    public static function policy(array $themes, ?string $siteUrl = null): string
     {
+        // The public site's origin where it is http:// (an https one is in "https:" already): the
+        // security screen's check of the public folder loads pictures from it (security.mjs). That one
+        // origin only, and only in its plain form (the night's e2e, e2e-checks.md §1.4 の 3).
+        $site = $siteUrl === null ? null : self::originOf($siteUrl);
+        $images = $site !== null && preg_match('#^http://[a-z0-9.-]+(?::[0-9]{1,5})?$#D', $site) === 1 ? " {$site}" : '';
         $styles = [self::GOOGLE_STYLES];
         foreach ($themes as $theme) {
             $sheets = is_array($theme) && is_array($theme['font'] ?? null) ? ($theme['font']['stylesheet'] ?? []) : [];
@@ -411,7 +418,7 @@ final class Standalone
             }
         }
         $fonts = count($styles) > 1 ? 'https:' : self::GOOGLE_FONTS;
-        return str_replace(["style-src 'self' 'unsafe-inline';", "font-src 'self';"], ["style-src 'self' 'unsafe-inline' " . implode(' ', $styles) . ';', "font-src 'self' {$fonts};"], self::POLICY);
+        return str_replace(["style-src 'self' 'unsafe-inline';", "font-src 'self';", "img-src 'self' blob: https:;"], ["style-src 'self' 'unsafe-inline' " . implode(' ', $styles) . ';', "font-src 'self' {$fonts};", "img-src 'self' blob: https:{$images};"], self::POLICY);
     }
 
     /**
