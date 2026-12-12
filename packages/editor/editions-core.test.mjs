@@ -695,6 +695,10 @@ test('the new reasons are in words, both as refusals and as problems of a look; 
   assert.match(problemWords({ reason: 'folder-taken', by: 'stub' }), /案内ページ/);
   assert.match(problemWords({ reason: 'folder-taken', by: 'root' }), /ファイルかフォルダ/);
   assert.deepEqual(readProblems([{ reason: 'folder-taken', by: 'stub', message: 'm' }]), [{ reason: 'folder-taken', message: 'm', path: undefined, id: undefined, ids: undefined, by: 'stub' }]);
+  // A page of an edition written again whose place begins with that name (§14.2): its place said.
+  assert.match(problemWords({ reason: 'folder-taken', by: 'page', id: '2025', path: 'next/a.html' }), /next\/a\.html/);
+  assert.doesNotMatch(problemWords({ reason: 'folder-taken', by: 'page', id: '2025', path: 'next/a.html' }), /サイトのトップにすでにあります/);
+  assert.deepEqual(readProblems([{ reason: 'folder-taken', by: 'page', id: '2025', path: 'next/a.html', message: 'm' }]), [{ reason: 'folder-taken', message: 'm', path: 'next/a.html', id: '2025', ids: undefined, by: 'page' }]);
   assert.match(problemWords({ reason: 'path-occupied', path: 'index.html' }, 'folder-switch'), /準備中に戻す場所/);
   assert.match(problemWords({ reason: 'path-reserved', path: '2025/x.html' }, 'folder-switch'), /ほかのエディションのフォルダ/);
   assert.match(problemWords({ reason: 'path-reserved', path: '2025/x.html' }), /現在のサイトを残すフォルダ名/, 'the root\'s way: as before');

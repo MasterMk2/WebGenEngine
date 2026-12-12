@@ -677,8 +677,9 @@ export function readProblems(v) {
     path: typeof p.path === 'string' ? p.path : undefined,
     id: typeof p.id === 'string' ? p.id : undefined,
     ids: Array.isArray(p.ids) ? strings(p.ids) : undefined,
-    // What has the folder asked for (folder-taken, §14.2): another edition, the root, a page put there.
-    ...(['edition', 'root', 'stub'].includes(p.by) ? { by: p.by } : {}),
+    // What has the folder asked for (folder-taken, §14.2): another edition, the root, a page put there,
+    // a page of an edition written again whose place begins with it.
+    ...(['edition', 'root', 'stub', 'page'].includes(p.by) ? { by: p.by } : {}),
   })) : [];
 }
 
@@ -932,6 +933,7 @@ export function problemWords(p, kind = null) {
     case 'folder-taken': return {
       edition: 'このフォルダ名は、ほかのエディションが使っています。別の名前にしてください。',
       stub: 'このフォルダ名は、サイトのトップに置いた案内ページの場所に使われています。別の名前にしてください。',
+      page: `このフォルダ名は、${id ? `エディション${id}の` : ''}ページの場所${path}の最初のフォルダと同じです。別の名前にするか、そのページの場所を変更してください。`,
     }[p.by] ?? 'このフォルダ名と同じ名前のファイルかフォルダが、サイトのトップにすでにあります。別の名前にしてください。';
     case 'folder-needed': return '公開するフォルダ名を入力してください（例: 2027）。';
     case 'top-occupied': return REFUSED['top-occupied'];

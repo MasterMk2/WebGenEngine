@@ -1065,6 +1065,7 @@ final class EditionSwitch
         }
         $firsts = $this->editions->archiveFirsts();
         $folderOk = Editions::validFolder($folder);
+        $aLedger = $this->ledger($a['db']);
         if (!$folderOk) {
             $problems[] = ['reason' => 'folder-name', 'message' => 'フォルダ名は、英小文字・数字・ハイフンの名前 1 つにしてください（例: 2026。端にハイフンは使えません）。media・blog と xn-- で始まる名前は使えません'];
         } else {
@@ -1075,9 +1076,10 @@ final class EditionSwitch
                     'stub' => $folder . '/ は、サイトのトップに置いた案内ページの場所に使われています',
                     default => $folder . '/ と同じ名前のファイルかフォルダが、サイトのトップにすでにあります',
                 }];
+            } elseif (($page = $this->pageTaken($folder, $live['id'], $aLedger)) !== null) {
+                $problems[] = self::pageTakenProblem($folder, $page);
             }
         }
-        $aLedger = $this->ledger($a['db']);
         // The root's index.html becomes the page at the top: never over the operator's (§14.4).
         $index = $this->siteDir . '/' . TopPage::PATH;
         if ((file_exists($index) || is_link($index)) && !isset($aLedger[TopPage::PATH]) && !$this->isStubAt(TopPage::PATH) && !($this->top?->isRecorded($this->siteDir) ?? false)) {
@@ -1710,6 +1712,9 @@ final class EditionSwitch
                     'stub' => $folder . '/ は、サイトのトップに置いた案内ページの場所に使われています',
                     default => $folder . '/ と同じ名前のファイルかフォルダが、サイトのトップにすでにあります',
                 }];
+            } elseif (($page = $this->pageTaken($folder, $to['id'], [])) !== null) {
+                // Its own pages in its folder are its own (written one folder down): only the others'.
+                $problems[] = self::pageTakenProblem($folder, $page);
             }
         }
         // Its pages never take another edition's folder's name (written in its folder, they would be
@@ -2580,6 +2585,51 @@ final class EditionSwitch
                 . ($failed === [] ? '' : ' pages that cannot be made: ' . implode(', ', array_slice($failed, 0, 20)))
                 . ($unsaved === [] ? '' : ' files not written: ' . implode(', ', array_slice($unsaved, 0, 20))));
         }
+    }
+
+    /**
+     * The first page of an edition written again (§14.2: the live one, one past in its folder, one
+     * prepared; not a past one at the root's way, read only) whose place begins with $folder: once
+     * the folder is an edition's, that page's place would be taken (reserved) and the links to it
+     * sent to the folder. $ownLedger is the ledger of $id, the edition the folder is for, as read
+     * already ([]: not looked at); the others are opened here, one that cannot be is passed over
+     * (nothing of it is written while it cannot be opened).
+     *
+     * @return array{id: string, label: string, path: string}|null
+     */
+    private function pageTaken(string $folder, string $id, array $ownLedger): ?array
+    {
+        $first = static function (array $ledger) use ($folder): ?string {
+            foreach (array_keys($ledger) as $path) {
+                if (explode('/', (string) $path)[0] === $folder) {
+                    return (string) $path;
+                }
+            }
+            return null;
+        };
+        $rows = $this->editions->all();
+        foreach ($rows as $row) {
+            if ($row['id'] === $id && ($path = $first($ownLedger)) !== null) {
+                return ['id' => $row['id'], 'label' => $row['label'], 'path' => $path];
+            }
+        }
+        foreach ($rows as $row) {
+            if ($row['id'] === $id || Editions::pastAtRoot($row)) {
+                continue;
+            }
+            $opened = ($this->open)($row);
+            if (!is_string($opened) && ($path = $first($this->ledger($opened['db']))) !== null) {
+                return ['id' => $row['id'], 'label' => $row['label'], 'path' => $path];
+            }
+        }
+        return null;
+    }
+
+    /** @param array{id: string, label: string, path: string} $page @return array<string, string> */
+    private static function pageTakenProblem(string $folder, array $page): array
+    {
+        return ['reason' => 'folder-taken', 'by' => 'page', 'id' => $page['id'], 'path' => $page['path'],
+            'message' => $folder . '/ は、「' . $page['label'] . '」のページの場所（' . $page['path'] . '）と重なります'];
     }
 
     /** The blog's posts' folders in $dir/blog that the edition does not publish (now elsewhere), taken away. */

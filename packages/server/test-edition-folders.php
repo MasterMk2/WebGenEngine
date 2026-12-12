@@ -761,6 +761,17 @@ $db = $db25();
 $db->exec("DELETE FROM site_files WHERE path = '404.html'");
 $db->prepare('INSERT INTO site_files (path, page) VALUES (?, ?)')->execute([$topRow['path'], $topRow['page']]);
 unset($db);
+// A page of its ledger whose file is gone from the root (taken away by hand): its first folder is
+// still the live one's (§14.2), never the folder's name.
+$db = $db25();
+$db->exec("INSERT INTO site_files (path, page) VALUES ('events/a.html', 'gone-by-hand')");
+unset($db);
+[, $r] = $look(['folder' => 'events']);
+$taken = array_values(array_filter($r['problems'] ?? [], static fn (array $p): bool => $p['reason'] === 'folder-taken'));
+check(($taken[0]['by'] ?? null) === 'page' && ($taken[0]['id'] ?? null) === '2025' && ($taken[0]['path'] ?? null) === 'events/a.html', 'taken by a page of its own ledger, its file gone from the root: ' . json_encode($r['problems'] ?? null, JSON_UNESCAPED_UNICODE));
+$db = $db25();
+$db->exec("DELETE FROM site_files WHERE path = 'events/a.html'");
+unset($db);
 // Private (stopped): refused.
 $db = $database();
 $db->exec("CREATE TABLE IF NOT EXISTS edition_visibility (id TEXT PRIMARY KEY, visibility TEXT NOT NULL CHECK (visibility IN ('public', 'noindex', 'private')), since INTEGER, written TEXT)");
@@ -1040,6 +1051,15 @@ check($status === 409 && ($r['reason'] ?? null) === 'nothing-to-undo', 'nothing 
 check($code === 0 && ($r['folders'] ?? null) === [] && ($r['topPage'] ?? null) === false, 'the check before going back ends 0 again');
 [$code, $r, $err] = $run(['--edition-folders', '--folder', '2025', '--dry-run']);
 check($code === 0 && ($r['ready'] ?? null) === true, 'and it may be moved again: ' . $err);
+// Never into the first folder of a page of another edition that is written again (one prepared).
+$db = new PDO('sqlite:' . $data . '/editions/2026/wge.sqlite');
+$db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$db->exec("INSERT INTO site_files (path, page) VALUES ('later/a.html', 'later')");
+[$code, $r] = $run(['--edition-folders', '--folder', 'later', '--dry-run']);
+$taken = array_values(array_filter($r['problems'] ?? [], static fn (array $p): bool => $p['reason'] === 'folder-taken'));
+check($code === 1 && ($taken[0]['by'] ?? null) === 'page' && ($taken[0]['id'] ?? null) === '2026' && ($taken[0]['path'] ?? null) === 'later/a.html', 'taken by a page of the one prepared: ' . json_encode($r['problems'] ?? null, JSON_UNESCAPED_UNICODE));
+$db->exec("DELETE FROM site_files WHERE path = 'later/a.html'");
+unset($db);
 
 // A kind this version does not know is never taken back as a switch.
 $db = $database();
@@ -1143,6 +1163,15 @@ file_put_contents($root . '/index.html', $pageTop25 . '<!-- by hand -->');
 [, $r] = $look($ready);
 check(($r['ready'] ?? null) === true && str_contains(implode(' ', $r['notes'] ?? []), 'トップの転送は書き換えられています'), 'the top changed by hand: said, not refused');
 file_put_contents($root . '/index.html', $pageTop25);
+// Never into the first folder of a page of another edition written again: the one live now (past
+// after, in its folder, and still edited).
+$db = $db25();
+$db->exec("INSERT INTO site_files (path, page) VALUES ('next/a.html', 'next')");
+[, $r] = $look(['folder' => 'next'] + $ready);
+$taken = array_values(array_filter($r['problems'] ?? [], static fn (array $p): bool => $p['reason'] === 'folder-taken'));
+check(($taken[0]['by'] ?? null) === 'page' && ($taken[0]['id'] ?? null) === '2025' && ($taken[0]['path'] ?? null) === 'next/a.html', 'taken by a page of the one live now: ' . json_encode($r['problems'] ?? null, JSON_UNESCAPED_UNICODE));
+$db->exec("DELETE FROM site_files WHERE path = 'next/a.html'");
+unset($db);
 $siteBefore = $snapshot($root);
 $prepBefore = $snapshot($preview26);
 $stateBefore = $state();
