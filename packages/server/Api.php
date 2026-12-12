@@ -3305,7 +3305,8 @@ final class Api
         }
         try {
             $taken = $this->backups->take('manual');
-            $this->backups->prune();
+            // Never the one just taken, answered 200 (operations.md §3.2.1: after a clock ahead, it may be listed as the oldest).
+            $this->backups->prune($taken['id']);
             return self::reply(200, ['ok' => true, 'backup' => $taken]);
         } catch (\Throwable $e) {
             error_log('wge: taking a backup: ' . $e->getMessage());
