@@ -597,6 +597,8 @@ final class Standalone
         if ($this->secondFactorResetFile !== null) {
             foreach ($this->accounts->resetFromFile($this->secondFactorResetFile) as $name) {
                 $this->notices?->forgetDevices($name);
+                // Their invitations waiting go too (invites.md §3.1), as their browsers do.
+                $this->invitations?->dropBy($name);
                 $this->record('#operator', '/api/users/' . $name . '/second-factor', 200);
             }
         }
@@ -1014,6 +1016,10 @@ final class Standalone
         // second step to another phone: a page opened before one was added sends nothing (passkey.md §2.8,
         // the re-review's N2).
         $removed = ($input['keepPasskeys'] ?? null) !== true ? ($this->passkeys?->removeAll($account['name']) ?? 0) : 0;
+        // A new password of one's own cleans one's account up: one's invitations waiting go too (whoever
+        // had the account may have sent them; sent again in a moment where they were one's own:
+        // invites.md §3.1, the re-review of #262, low A).
+        $this->invitations?->dropBy($account['name']);
         return self::json(200, ['ok' => true, 'account' => $result['account']] + ($removed > 0 ? ['passkeysRemoved' => $removed] : []), ['Set-Cookie' => $this->cookieFor($result['token'])]);
     }
 
@@ -1182,6 +1188,8 @@ final class Standalone
         $done = $this->accounts->resetSecondFactor($name);
         if ($done['ok']) {
             $this->notices?->forgetDevices($name);
+            // An admin's second step taken off by another: their invitations waiting go too (invites.md §3.1).
+            $this->invitations?->dropBy($name);
         }
         return self::result($done);
     }

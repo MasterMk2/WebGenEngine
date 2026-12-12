@@ -477,6 +477,50 @@ foreach ([
 }
 $accounts->setDisabled('boss', false);
 $accounts->setRole('boss', 'admin');
+// Each of the two guards alone (the re-review of #262, low B): the claim's own condition, the inviter
+// disabled between the check and the claim (no clean-up in between)...
+$n2 = $invite('chief', 'n2', 'admin');
+$onClaim = static function () use ($db): void {
+    // (Inside the user's write lock: as another request's change would be, already there.)
+    $db->exec("UPDATE users SET disabled = 1 WHERE name = 'chief'");
+};
+[$status] = $req('POST', '/api/invites/accept', ['token' => $n2, 'password' => 'n2-password-123'], 'n2-pc');
+$accounts->setDisabled('chief', false);
+check($status === 404 && !isset($users()['n2']), 'the inviter disabled between the check and the claim: no one is made (' . $status . ')');
+// ...and the check's, the inviter disabled without the admins' way (which would take the invitation away).
+$login('chief');
+$reauth('chief');
+$n1 = $invite('chief', 'n1');
+$accounts->setDisabled('chief', true);
+[$status, , $body] = $req('POST', '/api/invites/check', ['token' => $n1]);
+$accounts->setDisabled('chief', false);
+check($status === 404 && ($body['reason'] ?? '') === 'invite-invalid' && $row('n1') !== null, 'the inviter disabled (the row still there): checking says the link is no one\'s');
+// An admin cleaning their own account up (a new password of their own), or another taking their second
+// step off, takes their invitations away too (the re-review of #262, low A).
+// (The loop above gave boss another password: theirs again.)
+$accounts->setPassword('boss', $pw['boss']);
+$login('chief');
+$reauth('chief');
+$login('boss');
+$reauth('boss');
+[$status, , $body] = $req('POST', '/api/invites', ['name' => 'own-pw', 'role' => 'writer', 'address' => 'own-pw@example.jp'], 'boss');
+$newMail();
+check($row('own-pw') !== null, 'boss invites own-pw (' . $status . ' ' . json_encode($body) . ')');
+$req('POST', '/api/account/password', ['current' => $pw['boss'], 'password' => 'boss-password-new1'], 'boss');
+check($row('own-pw') === null, 'boss changed their own password: their invitations waiting are taken away');
+$accounts->setPassword('boss', $pw['boss']);
+$login('boss');
+$reauth('boss');
+$bossKey = (string) Accounts::base32Decode($accounts->beginSecondFactor('boss')['secret']);
+$accounts->confirmSecondFactor('boss', $pw['boss'], Accounts::totp($bossKey, intdiv($clock, 30_000)));
+$clock += 30_000;
+$req('POST', '/api/login', ['name' => 'boss', 'password' => $pw['boss'], 'code' => Accounts::totp($bossKey, intdiv($clock, 30_000))], 'boss');
+$clock += 30_000;
+$req('POST', '/api/account/reauth', ['password' => $pw['boss'], 'current' => Accounts::totp($bossKey, intdiv($clock, 30_000))], 'boss');
+$invite('boss', 'two-off');
+check($row('two-off') !== null, 'boss (with the second step now) invites two-off');
+$req('POST', '/api/users/boss/second-factor', ['reset' => true], 'chief');
+check($row('two-off') === null, 'chief took boss\'s second step off: boss\'s invitations waiting are taken away');
 // M13: an accepted invitation is not taken back (its row stays in the list).
 [$status, , $body] = $req('POST', '/api/invites/hanako/revoke', null, 'chief');
 check($status === 404 && $body['reason'] === 'no-invite' && $row('hanako')['state'] === 'accepted', 'an accepted invitation is not taken back');
