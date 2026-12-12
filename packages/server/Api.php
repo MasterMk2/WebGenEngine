@@ -1966,7 +1966,13 @@ final class Api
                     error_log('wge: the picture ' . $name . ' of the plugin ' . $part['plugin'] . ' is not there as it was checked; not put in media/');
                     continue;
                 }
-                $this->saveMedia(['data' => base64_encode((string) $bytes), 'kind' => str_ends_with($name, '.pdf') ? 'document' : 'image']);
+                // Held to what mediaProblem held it to, so only the folder (full, say) is left to refuse
+                // it: said in the log and in what --rebuild says it could not write (the review of #260, low 2).
+                [$status] = $this->saveMedia(['data' => base64_encode((string) $bytes), 'kind' => str_ends_with($name, '.pdf') ? 'document' : 'image']);
+                if ($status !== 200) {
+                    error_log('wge: the picture ' . $name . ' of the plugin ' . $part['plugin'] . ' could not be put in media/ (' . $status . ')');
+                    $this->notWritten[] = 'media/' . $name;
+                }
             }
         }
     }
@@ -4837,18 +4843,12 @@ final class Api
         if ($ext === null) {
             return self::reply(415, ['ok' => false, 'reason' => $kind === 'image' ? 'not-image' : 'not-pdf']);
         }
-        // Its pixels as its head says them, never read (media.md §10.2 の 7): a WebP whose head cannot be
-        // read is broken; a picture over MAX_PIXELS or a side over 20,000 is refused, before it is written.
-        // A PNG's size is taken from its head only where that is its IHDR chunk (getimagesize reads the
-        // same bytes either way; a PNG without one is kept without a size, as before).
+        // Its pixels as its head says them, never read (media.md §10.2 の 7): refused before it is written.
+        $problem = $ext === 'pdf' ? null : self::headProblem($bytes, $ext);
+        if ($problem !== null) {
+            return self::reply($problem === 'too-many-pixels' ? 413 : 415, ['ok' => false, 'reason' => $problem]);
+        }
         $head = $ext === 'pdf' ? null : @getimagesizefromstring($bytes);
-        if ($ext === 'webp' && (!is_array($head) || $head[0] < 1 || $head[1] < 1)) {
-            return self::reply(415, ['ok' => false, 'reason' => 'not-image']);
-        }
-        $sized = is_array($head) && ($ext !== 'png' || substr($bytes, 12, 4) === 'IHDR');
-        if ($sized && ($head[0] > 20000 || $head[1] > 20000 || $head[0] * $head[1] > self::MAX_PIXELS)) {
-            return self::reply(413, ['ok' => false, 'reason' => 'too-many-pixels']);
-        }
         $name = substr(hash('sha256', $bytes), 0, 16) . '.' . $ext;
         $file = $this->siteDir . '/media/' . $name;
         // Not written whole (the folder full, say): refused, as nothing could link to it.
@@ -4866,6 +4866,66 @@ final class Api
             ? ['width' => (int) $size[0], 'height' => (int) $size[1]] : [];
         $this->media?->noteUpload($name, $given, $named, strlen($bytes), $dims['width'] ?? null, $dims['height'] ?? null);
         return self::reply(200, ['ok' => true, 'src' => '../media/' . $name] + $dims);
+    }
+
+    /**
+     * What is wrong with a picture of kind $ext (imageType's) by its head, never its pixels (media.md
+     * §10.2 の 7), or null: 'not-image' for a WebP whose head cannot be read (broken), 'too-many-pixels'
+     * when it says a side over 20,000 px or more than MAX_PIXELS. A PNG's size is taken only where its
+     * head is its IHDR chunk (getimagesize reads the same bytes either way; a PNG without one is kept
+     * without a size, as before). A GIF's first frame too, which may be larger than its screen and is
+     * drawn so by some browsers (the review of #260, low 1). Uploads (saveMedia) and a plugin's pictures
+     * (Plugins::mediaProblem) both hold to it.
+     */
+    public static function headProblem(string $bytes, string $ext): ?string
+    {
+        $head = @getimagesizefromstring($bytes);
+        if ($ext === 'webp' && (!is_array($head) || $head[0] < 1 || $head[1] < 1)) {
+            return 'not-image';
+        }
+        $sizes = is_array($head) && ($ext !== 'png' || substr($bytes, 12, 4) === 'IHDR') ? [[(int) $head[0], (int) $head[1]]] : [];
+        if ($ext === 'gif' && ($frame = self::gifFrame($bytes)) !== null) {
+            $sizes[] = $frame;
+        }
+        foreach ($sizes as [$w, $h]) {
+            if ($w > 20000 || $h > 20000 || $w * $h > self::MAX_PIXELS) {
+                return 'too-many-pixels';
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A GIF's first frame's width and height (its first image descriptor, 0x2C), after its screen's
+     * descriptor, its global colour table when it has one and the extensions before it (each read as
+     * its sub-blocks, never past the end); null when there is none to read.
+     *
+     * @return array{0: int, 1: int}|null
+     */
+    private static function gifFrame(string $bytes): ?array
+    {
+        $n = strlen($bytes);
+        if ($n < 13) {
+            return null;
+        }
+        $flags = ord($bytes[10]);
+        $at = 13 + (($flags & 0x80) !== 0 ? 3 * (2 << ($flags & 0x07)) : 0);
+        while ($at < $n) {
+            $block = ord($bytes[$at]);
+            if ($block === 0x2C) {
+                return $at + 9 <= $n ? [unpack('v', substr($bytes, $at + 5, 2))[1], unpack('v', substr($bytes, $at + 7, 2))[1]] : null;
+            }
+            if ($block !== 0x21 || $at + 2 > $n) {
+                return null;
+            }
+            // An extension: its label, then sub-blocks (a length, that many bytes) until one of 0.
+            $at += 2;
+            while ($at < $n && ($size = ord($bytes[$at])) !== 0) {
+                $at += 1 + $size;
+            }
+            $at++;
+        }
+        return null;
     }
 
     public static function imageType(string $bytes): ?string

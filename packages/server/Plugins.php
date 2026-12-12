@@ -1122,11 +1122,25 @@ final class Plugins
         }
         $ext = substr($name, 17);
         $kind = $ext === 'pdf' ? Api::documentType($bytes) : Api::imageType($bytes);
+        // A WebP Api::imageType no longer takes (made firm in D15, media.md §10.2 の 7): said as such,
+        // so a plugin made before says why it stopped reading.
+        if ($ext === 'webp' && $kind === null && str_starts_with($bytes, 'RIFF') && substr($bytes, 8, 4) === 'WEBP') {
+            return 'WebP の形が正しくありません（RIFF の長さがファイルの長さと合わないか、後ろに別のものが付いているか、最初のかたまりが絵のものでありません）';
+        }
         if ($kind !== $ext) {
             return '名前の拡張子と中身の種類が違います（使えるのは JPEG・PNG・GIF・WebP の画像と PDF です）';
         }
         if (substr(hash('sha256', $bytes), 0, 16) !== substr($name, 0, 16)) {
             return '名前が中身の SHA-256 の先頭 16 桁と違います';
+        }
+        // As an upload is held to (Api::headProblem): put in the site's media/ as one, so refused here
+        // first, not when it is put (the review of #260, low 2).
+        $head = $ext === 'pdf' ? null : Api::headProblem($bytes, $ext);
+        if ($head === 'too-many-pixels') {
+            return '縦横が大きすぎます（4,000 万画素、1 辺 20,000px まで）';
+        }
+        if ($head !== null) {
+            return '画像の先頭の情報（縦横）を読めません';
         }
         return null;
     }

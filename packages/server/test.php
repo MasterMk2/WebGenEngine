@@ -1618,6 +1618,16 @@ $prJpeg = "\xFF\xD8\xFF" . str_repeat("\3", 40);
 $prJpegAsPng = substr(hash('sha256', $prJpeg), 0, 16) . '.png';
 $prPut('plugins', 'badkind', $prManifest, ['staff-card.wge' => str_replace($prPngName, $prJpegAsPng, $prCard), "media/{$prJpegAsPng}" => $prJpeg]);
 $prPut('plugins', 'large', $prManifest, ['staff-card.wge' => "<Stack>\n  <Heading level=\"2\" slot=\"name\">x</Heading>\n  <Text slot=\"role\">" . str_repeat('あ', 90_000) . "</Text>\n</Stack>\n"]);
+// Its pictures held to what an upload is (media.md §10.2 の 7, the review of #260 low 2): one whose head
+// says 48 million pixels, and a WebP with something after it (taken before the WebP check was made firm).
+$prIhdr = 'IHDR' . pack('NNCCCCC', 8000, 6000, 8, 2, 0, 0, 0);
+$prHuge = "\x89PNG\r\n\x1A\n" . pack('N', 13) . $prIhdr . pack('N', crc32($prIhdr));
+$prHugeName = substr(hash('sha256', $prHuge), 0, 16) . '.png';
+$prPut('plugins', 'hugepic', $prManifest, ['staff-card.wge' => str_replace($prPngName, $prHugeName, $prCard), "media/{$prHugeName}" => $prHuge]);
+$prVp8l = 'VP8L' . pack('V', 13) . "\x2f" . pack('V', 9 | (9 << 14)) . str_repeat("\x11", 8) . "\0";
+$prTail = 'RIFF' . pack('V', 4 + strlen($prVp8l)) . 'WEBP' . $prVp8l . '<html>';
+$prTailName = substr(hash('sha256', $prTail), 0, 16) . '.webp';
+$prPut('plugins', 'tailwebp', $prManifest, ['staff-card.wge' => str_replace($prPngName, $prTailName, $prCard), "media/{$prTailName}" => $prTail]);
 $prPut('plugins', 'linked', $prManifest, ['real.wge' => $prCard]);
 symlink("{$prDir}/plugins/linked/real.wge", "{$prDir}/plugins/linked/staff-card.wge");
 $prPut('plugins', 'plain', ['name' => '型だけ', 'permissions' => ['data-types'], 'types' => [$stallType]], []);
@@ -1643,6 +1653,8 @@ check(str_starts_with($prProblem('fewer'), 'parts[0].slots staff-card.wge の差
 check(str_contains($prProblem('nopicture'), "media/{$prPngName}: ありません") && str_contains($prProblem('badhash'), '名前が中身の SHA-256') && str_contains($prProblem('badkind'), '拡張子と中身の種類が違います'), 'a picture it links to must be in media/, named by its hash, of its kind: ' . $prProblem('badkind'));
 check(str_contains($prProblem('large'), '256 KB') && $prProblem('linked') === 'parts[0].file staff-card.wge がありません', 'a definition of 256 KB at most, and never a link: ' . $prProblem('large') . ' / ' . $prProblem('linked'));
 check(($prList['plain']['state'] ?? null) === 'off' && !isset($prList['plain']['parts']), 'a plugin without parts lists as before (no parts key)');
+check(($prList['hugepic']['state'] ?? null) === 'broken' && str_contains($prProblem('hugepic'), "media/{$prHugeName}: 縦横が大きすぎます（4,000 万画素、1 辺 20,000px まで）"), 'a plugin\'s picture over the limit of pixels is said, as an upload refuses it: ' . $prProblem('hugepic'));
+check(($prList['tailwebp']['state'] ?? null) === 'broken' && str_contains($prProblem('tailwebp'), "media/{$prTailName}: WebP の形が正しくありません"), 'a plugin\'s WebP not whole is said as such: ' . $prProblem('tailwebp'));
 check(($prList['scripted']['state'] ?? null) === 'broken' && ($prList['scripted']['problem']['key'] ?? null) === 'scripts' && ($prList['scripted']['from'] ?? null) === 'added', 'one added with scripts never reads, whatever its plugin.json says');
 check(($prList['extra']['from'] ?? null) === 'added' && ($prList['extra']['state'] ?? null) === 'off' && !isset($prList['nav-menu']) && ($prList['cards']['name'] ?? null) === '合成のカード', 'one added is marked so; one of the operator\'s id or of WGE\'s own is not used: ' . json_encode(array_keys($prList)));
 check($prRead->reservedBy('cards') === 'operator' && $prRead->reservedBy('nav-menu') === 'wge' && $prRead->reservedBy('collection-filter') === 'wge' && $prRead->reservedBy('extra') === null, 'the ids that may not be added: the operator\'s and WGE\'s own, whether given or not');
@@ -4084,6 +4096,14 @@ check($status === 409 && ($reply['reason'] ?? null) === 'clash' && ($reply['prob
 [$status, $reply] = $pp("/api/media/{$ppPngName}/delete", []);
 [, $ppFiles] = $ppApi->handle('GET', '/api/media', '', $json);
 $ppUsed = array_column($ppFiles['files'] ?? [], null, 'file')[$ppPngName]['usedBy'] ?? [];
+// A plugin's picture that could not be put back in media/ (something else at its name here) is not
+// let go of quietly: the rebuild's first step says it among what it could not write (the review of #260, low 2).
+rename("{$ppSite}/media/{$ppPngName}", "{$ppSite}/media/{$ppPngName}.kept");
+mkdir("{$ppSite}/media/{$ppPngName}");
+$ppRebuilt = $ppApi->rebuildUnit('@prepare');
+check(in_array("media/{$ppPngName}", $ppRebuilt['failed'], true), 'a plugin\'s picture not put back is said by the rebuild: ' . json_encode($ppRebuilt));
+rmdir("{$ppSite}/media/{$ppPngName}");
+rename("{$ppSite}/media/{$ppPngName}.kept", "{$ppSite}/media/{$ppPngName}");
 check($status === 409 && ($reply['reason'] ?? null) === 'in-use' && is_file("{$ppSite}/media/{$ppPngName}") && in_array(['id' => 'plugin:cards', 'title' => 'プラグイン「合成のカード」の共通パーツ', 'kind' => 'plugin', 'how' => ['published']], $ppUsed, true), 'its picture is in use (by the plugin\'s parts), and not deleted: ' . json_encode($ppUsed, JSON_UNESCAPED_UNICODE));
 
 // Updated (a new definition), the pages placing it are written with it at once (a reference, §8 の 7 A).
@@ -4503,6 +4523,16 @@ foreach (['a WebP of 16384×16384' => $wpBig(16384, 16384), 'a PNG of 8000×6000
 }
 [$status, $body] = $wpp('/api/media', ['data' => base64_encode($wpIhdr(8000, 5000))]);
 check($status === 200 && ($body['width'] ?? null) === 8000, 'a PNG of 40 million pixels is taken');
+// A GIF's first frame too (the review of #260, low 1): its screen 1×1 and its frame 60000×60000 is
+// refused; read past a colour table and an extension. A GIF goes as it is from the editor.
+$wpGif = static fn (int $sw, int $sh, int $fw, int $fh, string $before = ''): string => 'GIF89a' . pack('vv', $sw, $sh) . ($before === '' ? "\x00" : "\x80") . "\x00\x00" . ($before === '' ? '' : "\0\0\0\xff\xff\xff")
+    . ($before === '' ? '' : "\x21\xF9\x04\x00\x0A\x00\x00\x00") . "\x2C" . pack('vvvv', 0, 0, $fw, $fh) . "\x00" . "\x02\x02\x44\x01\x00" . ';';
+foreach (['a frame of 60000×60000 in a screen of 1×1' => $wpGif(1, 1, 60000, 60000), 'the same after a colour table and an extension' => $wpGif(1, 1, 60000, 60000, 'x'), 'a frame of 7000×7000' => $wpGif(10, 10, 7000, 7000)] as $what => $bytes) {
+    [$status, $body] = $wpp('/api/media', ['data' => base64_encode($bytes)]);
+    check($status === 413 && ($body['reason'] ?? null) === 'too-many-pixels', "a GIF with {$what} is refused: " . json_encode([$status, $body]));
+}
+[$status, $body] = $wpp('/api/media', ['data' => base64_encode($wpGif(40, 40, 40, 40, 'x'))]);
+check($status === 200 && ($body['width'] ?? null) === 40, 'a GIF of 40×40 is taken');
 check(!is_file($wpDir . '/site/media/' . substr(hash('sha256', $wpIhdr(8000, 6000)), 0, 16) . '.png'), 'what was refused was not written');
 // The share picture (og:image, media.md §10.2 の 3): a page's own pictures that are not WebP, else the site's.
 $wpJpeg = (string) ($wpp('/api/media', ['data' => base64_encode("\xFF\xD8\xFF\xE0" . str_repeat("\1", 40))])[1]['src'] ?? '');
