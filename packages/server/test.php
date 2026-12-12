@@ -5054,11 +5054,22 @@ check(!str_contains($seRead('sitemap.xml'), '20261201-s001') && str_contains($se
 $se->rebuildSite();
 check($seTitle($seRead('about.html')) === str_repeat('あ', 120) && $seRobots($seRead('about.html')) === 'noindex, follow' && $seTitle($seRead('blog/20261201-s001/index.html')) === '合成の記事を読む' && !str_contains($seRead('sitemap.xml'), 'about.html'), 'a rebuild writes them as they are');
 
+// The list of pages says them, only when set, as the meta does: the window that publishes a writer's
+// request shows them (review.md §5).
+$seListed = static function () use ($se, $json): array {
+    [, $listed] = $se->handle('GET', '/api/pages', '', $json);
+    return array_column([...$listed['pages'] ?? [], ...$listed['sitePages'] ?? []], null, 'id');
+};
+$seRows = $seListed();
+check(($seRows['about']['seoTitle'] ?? null) === str_repeat('あ', 120) && ($seRows['about']['noindex'] ?? null) === true && ($seRows['20261201-s001']['seoTitle'] ?? null) === '合成の記事を読む' && ($seRows['20261201-s001']['noindex'] ?? null) === true
+    && !array_key_exists('seoTitle', $seRows['top'] ?? []) && !array_key_exists('noindex', $seRows['top'] ?? []), 'the list of pages says them where set: ' . json_encode([$seRows['about'] ?? null, $seRows['top'] ?? null], JSON_UNESCAPED_UNICODE));
+
 // Taken off: as before, to the byte.
 $sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html', 'description' => '', 'seoTitle' => '', 'noindex' => false]);
 [$status, $body] = $sep('/api/pages/about/meta', ['title' => '私たちについて', 'path' => 'about.html']);
 check($status === 200 && !array_key_exists('seoTitle', $body['meta']) && !array_key_exists('noindex', $body['meta']) && $seRead('about.html') === $seAboutFirst && str_contains($seRead('sitemap.xml'), 'about.html'), 'taken off: the page as it was first, to the byte, and in the sitemap again');
 check($seDb->query("SELECT seo_title, noindex FROM page_meta WHERE id = 'about'")->fetch(PDO::FETCH_NUM) === ['', 0], 'page_meta keeps them as seo_title (empty for none) and noindex (0 or 1)');
+check(!array_key_exists('seoTitle', $seListed()['about'] ?? []) && !array_key_exists('noindex', $seListed()['about'] ?? []), 'taken off: the list says neither');
 $se = null;
 removeTree($seDir);
 
