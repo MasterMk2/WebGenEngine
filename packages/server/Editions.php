@@ -80,6 +80,19 @@ final class Editions
         private readonly ?\Closure $testHook = null,
         /** WGE_VIEW_ORIGIN: the origin private editions are viewed on, with a ticket of the front's (server.md §6.5); null: none */
         private readonly ?string $viewOrigin = null,
+        /**
+         * WGE_EDITION_URL: where an edition kept in its own folder is seen at an address of its own
+         * (https://{folder}.fest.example/, editions.md §14.11), checked by validEditionUrl; null: in
+         * its folder of the site, as before
+         */
+        private readonly ?string $editionUrl = null,
+        /**
+         * The hosts no folder may make with WGE_EDITION_URL, by the setting they are of (WGE_SITE_URL,
+         * WGE_PREVIEW_URL, WGE_VIEW_ORIGIN as set, WGE_VIEW_LINK: the front's): host[:port], lower case
+         *
+         * @var array<string, string>
+         */
+        private readonly array $otherHosts = [],
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -467,13 +480,130 @@ final class Editions
         }
         $folder = $this->folderOf($row);
         if ($folder !== null) {
-            return $this->siteUrl === null ? null : rtrim($this->siteUrl, '/') . '/' . $folder . '/';
+            // At its own address where the server says one (§14.11), else in its folder of the site.
+            return $this->hostUrlOf($folder) ?? ($this->siteUrl === null ? null : rtrim($this->siteUrl, '/') . '/' . $folder . '/');
         }
         return match ($row['state']) {
             'live' => $this->siteUrl,
             'past' => $this->siteUrl === null ? null : rtrim($this->siteUrl, '/') . '/' . $row['archive_path'] . '/',
             default => $this->previewUrl === null ? null : rtrim($this->previewUrl, '/') . '/' . $row['id'] . '/',
         };
+    }
+
+    // ------------------------------------------------------------ each at an address of its own (editions.md §14.11)
+
+    /**
+     * WGE_EDITION_URL's form (§14.11.1): http(s), "{folder}" as the whole first name of the host, the
+     * rest of the host lower-case names of letters, digits and hyphens, a port at most, and the path
+     * "/" alone (no one's name before "@", no query, no "#"). A folder's name (FOLDER) is a name a
+     * host may have, so the address made is one.
+     */
+    private const EDITION_URL = '#^https?://\{folder\}((?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)(?::([0-9]{1,5}))?/$#D';
+
+    /** Whether $url may be WGE_EDITION_URL (§14.11.1). */
+    public static function validEditionUrl(mixed $url): bool
+    {
+        if (!is_string($url) || preg_match(self::EDITION_URL, $url, $m) !== 1) {
+            return false;
+        }
+        return !isset($m[2]) || $m[2] === '' || ((int) $m[2] >= 1 && (int) $m[2] <= 65535);
+    }
+
+    /** The host of an http(s) address, lower case, without its port (a cookie is the host's whatever the port); null when none. */
+    public static function hostOf(?string $url): ?string
+    {
+        $parts = $url === null ? false : parse_url($url);
+        return is_array($parts) && isset($parts['host']) && $parts['host'] !== '' ? strtolower($parts['host']) : null;
+    }
+
+    /** WGE_EDITION_URL, or null: the editions in folders are then seen in their folders of the site (as before §14.11). */
+    public function editionUrl(): ?string
+    {
+        return $this->editionUrl;
+    }
+
+    /** WGE_SITE_URL: the site's top, or null. */
+    public function rootUrl(): ?string
+    {
+        return $this->siteUrl;
+    }
+
+    /**
+     * What the host WGE_EDITION_URL makes of $folder would be the same as (§14.11.1 5): the setting
+     * whose host it is (WGE_SITE_URL, WGE_PREVIEW_URL, WGE_VIEW_ORIGIN, WGE_VIEW_LINK), or "length"
+     * when it is longer than a host may be. Null when it is free, and always without WGE_EDITION_URL.
+     */
+    public function folderHostTaken(string $folder): ?string
+    {
+        if ($this->editionUrl === null) {
+            return null;
+        }
+        $host = self::hostOf(str_replace('{folder}', $folder, $this->editionUrl));
+        if ($host === null || strlen($host) > 253) {
+            return 'length';
+        }
+        foreach ($this->otherHosts as $name => $other) {
+            if ($other === $host) {
+                return (string) $name;
+            }
+        }
+        return null;
+    }
+
+    /** The host WGE_EDITION_URL makes of $folder (said with the refusal folder-host); null without one. */
+    public function hostFor(string $folder): ?string
+    {
+        return $this->editionUrl === null ? null : self::hostOf(str_replace('{folder}', $folder, $this->editionUrl));
+    }
+
+    /**
+     * Where the edition kept in $folder is seen at an address of its own (§14.11.2): WGE_EDITION_URL
+     * with $folder for {folder}. Made of the setting checked when the server started and a folder's
+     * name (validFolder) alone, never of what a request says. Null without WGE_EDITION_URL, and for a
+     * folder whose host is another's (folderHostTaken): it is then seen in its folder of the site.
+     */
+    public function hostUrlOf(string $folder): ?string
+    {
+        if ($this->editionUrl === null || !self::validFolder($folder) || $this->folderHostTaken($folder) !== null) {
+            return null;
+        }
+        return str_replace('{folder}', $folder, $this->editionUrl);
+    }
+
+    /**
+     * The addresses the edition $row's pages give the other years at (Site::withOuter's $absolute,
+     * §14.11.3): by the first folder of an address from the root, the absolute address that takes
+     * the place of "/<first>". An edition in a folder at an address of its own: every other year's
+     * (their own addresses, else under WGE_SITE_URL); any other: the other editions' own addresses
+     * alone (the rest are reached in the site as before). None without WGE_EDITION_URL.
+     *
+     * @return array<string, string>
+     */
+    public function outerUrls(array $row): array
+    {
+        if ($this->editionUrl === null) {
+            return [];
+        }
+        $folder = $this->folderOf($row);
+        $root = $this->siteUrl === null ? null : rtrim($this->siteUrl, '/');
+        $away = $folder !== null && $this->hostUrlOf($folder) !== null && $root !== null;
+        $out = [];
+        foreach ($this->all() as $other) {
+            if ($other['id'] === ($row['id'] ?? null)) {
+                continue;
+            }
+            $first = $other['folder'] ?? ($other['state'] === 'past' && $other['archive_path'] !== null ? explode('/', $other['archive_path'])[0] : null);
+            if ($first === null || isset($out[$first])) {
+                continue;
+            }
+            $own = $other['folder'] !== null ? $this->hostUrlOf($other['folder']) : null;
+            if ($own !== null) {
+                $out[$first] = rtrim($own, '/');
+            } elseif ($away) {
+                $out[$first] = $root . '/' . $first;
+            }
+        }
+        return $out;
     }
 
     /** What ping says of the edition (editions.md §6). */

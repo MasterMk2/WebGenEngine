@@ -30,6 +30,12 @@
 //   WGE_PREVIEW_DIR, WGE_PREVIEW_URL  where editions being prepared are written and seen, each in a
 //                     folder of its id (docs/design/editions.md §5). Without the folder, each is
 //                     written to WGE_DATA/editions/<id>/site/; without the address, none is linked
+//   WGE_EDITION_URL   https://{folder}.fest.example/: each edition kept in its own folder of the site
+//                     is seen at this address, its folder's name for {folder} (editions.md §14.11): its
+//                     pages' canonical address, sitemap and feed, the links to the other years and the
+//                     page at the site's top say it. Still written in WGE_SITE_DIR/<folder>/ (the web
+//                     server serves that folder at that host). Needs WGE_SITE_URL; after setting it,
+//                     changing it or taking it away, run --rebuild once
 // A site's plugins go in WGE_DATA/plugins/<id>/ (docs/design/plugins.md); each does nothing until
 // an admin turns it on.
 // A theme of the site's own goes in WGE_DATA/theme.json (docs/design/rendering.md §4); without
@@ -200,6 +206,15 @@ if ($previewUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $previewUrl) !
     return $refuse('WGE_PREVIEW_URL must be an http:// or https:// address');
 }
 $previewDir = getenv('WGE_PREVIEW_DIR') ?: null;
+// Each edition in its own folder at an address of its own (editions.md §14.11): none, and they are
+// seen in their folders of the site, as before.
+$editionUrl = getenv('WGE_EDITION_URL') ?: null;
+if ($editionUrl !== null && !Editions::validEditionUrl($editionUrl)) {
+    return $refuse('WGE_EDITION_URL must be http(s)://{folder}.<host>/ ({folder} once, as the whole first name of the host; the path / alone; lower case)');
+}
+if ($editionUrl !== null && $siteUrl === null) {
+    return $refuse('WGE_EDITION_URL needs WGE_SITE_URL (the site\'s top)');
+}
 // The origin private editions are viewed on (editions.md §5.1): none, and there is no such way.
 $viewOrigin = getenv('WGE_VIEW_ORIGIN') ?: null;
 // The front's way in to view a private edition (editions.md §8.6): its address with {id} for the
@@ -289,7 +304,16 @@ if ($viewOrigin !== null) {
         }
     }
 }
-$editions = new Editions($db, $data, $site, $siteUrl, $previewDir, $previewUrl, testHook: $testHook, viewOrigin: $viewOrigin);
+// No folder may make the host of the site, of the place editions are prepared, of the way of viewing
+// (as set, even when it is turned off) nor of the front (editions.md §14.11.1 5).
+$otherHosts = [];
+foreach (['WGE_SITE_URL' => $siteUrl, 'WGE_PREVIEW_URL' => $previewUrl, 'WGE_VIEW_ORIGIN' => getenv('WGE_VIEW_ORIGIN') ?: null, 'WGE_VIEW_LINK' => $viewLink] as $name => $url) {
+    $host = Editions::hostOf($url);
+    if ($host !== null) {
+        $otherHosts[$name] = $host;
+    }
+}
+$editions = new Editions($db, $data, $site, $siteUrl, $previewDir, $previewUrl, testHook: $testHook, viewOrigin: $viewOrigin, editionUrl: $editionUrl, otherHosts: $otherHosts);
 // The way of viewing a private edition (server.md §6.5): on its own origin, with a ticket of the
 // front's, never with its signature; answered before the live edition is opened, so a request from
 // outside costs no more. Without WGE_VIEW_ORIGIN there is none: the front's, as before.
@@ -316,7 +340,7 @@ $topPage = new TopPage($db);
  *
  * @param \Closure(string): string $get its settings, by key of Editions::SETTINGS
  * @param \Closure(string): string $nameOf a setting's name, for what is wrong
- * @param array{depth: int, first: list<string>}|null $outer a past edition, in a folder of the site
+ * @param array{depth: int, first: list<string>, urls?: array<string, string>}|null $outer a past edition, in a folder of the site
  *   (editions.md §9): its addresses from the root stay in it, but those to the blog and to other past
  *   editions; its blog is not written (the posts went with the live site, §9.1)
  * @param MovedPages|null $moved the pages switches put at the root, for the edition written there (§9.2)
@@ -359,7 +383,7 @@ $open = static function (string $dataDir, string $siteDir, ?string $url, \Closur
     $blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl, noindex: $noindex);
     $sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs, $share, $names);
     if ($sitePages !== null && $outer !== null) {
-        $sitePages = $sitePages->withOuter($outer['depth'], $outer['first']);
+        $sitePages = $sitePages->withOuter($outer['depth'], $outer['first'], $outer['urls'] ?? []);
     }
     // A site's data types (data.md §2): refused as a wrong theme is, so nothing half-declared is served.
     $types = null;
@@ -416,11 +440,12 @@ $openEdition = static function (array $row) use ($editions, $env, $envNames, $op
         // other editions' folders and the past ones' are the site's root's. It writes as a live one
         // (its blog, its structured data, its token), never at the root (no pages switches put).
         $others = $editions->archiveFirsts($row['id']);
-        [$outer, $reserved, $moved, $past] = [['depth' => 1, 'first' => $others], $others, null, false];
+        // At an address of its own (§14.11.3), the other years at theirs or under the site's top.
+        [$outer, $reserved, $moved, $past] = [['depth' => 1, 'first' => $others, 'urls' => $editions->outerUrls($row)], $others, null, false];
     } else {
         // A past one: the blog and the other past ones' folders are the site's root's (editions.md §9).
         $outer = $row['state'] === 'past' && is_string($row['archive_path'] ?? null)
-            ? ['depth' => substr_count($row['archive_path'], '/') + 1, 'first' => array_merge(['blog'], $editions->archiveFirsts($row['id']))]
+            ? ['depth' => substr_count($row['archive_path'], '/') + 1, 'first' => array_merge(['blog'], $editions->archiveFirsts($row['id'])), 'urls' => $editions->outerUrls($row)]
             : null;
         // Only the one written at the root may write over the pages switches put there (§9.2): a
         // private live one is written in its data.
@@ -579,6 +604,28 @@ if ($switchRun || $undoRun || $foldersRun) {
     fwrite(STDOUT, json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
     $fine = $status === 200 && ($reply['ok'] ?? false) === true && (!$dry || ($reply['ready'] ?? false) === true);
     exit($fine ? 0 : 1);
+}
+// After WGE_EDITION_URL is set, changed or taken away (editions.md §14.11.1 6), --rebuild writes the
+// page at the site's top again first, where it sends on and is as it was put, if the page made now
+// differs: as "--edition-top" to the same one does, under its own lock, taken and let go before the
+// editions are written again. A folder whose host is another's is said: it stays in its folder.
+if ($rebuild && $editions->exist()) {
+    if ($editionUrl !== null) {
+        foreach ($editions->folders() as $id => $folder) {
+            if (($by = $editions->folderHostTaken($folder)) !== null) {
+                fwrite(STDERR, 'wge: edition ' . $id . ': ' . $editions->hostFor($folder) . ' would be the host of ' . $by . ': it is seen in its folder of the site (' . $folder . "/)\n");
+            }
+        }
+    }
+    $topRow = $topPage->row();
+    if ($topRow !== null && $topRow['kind'] === 'redirect' && $topPage->mayRewrite($site) && in_array($option('--edition'), [null, $topRow['id']], true)) {
+        [$status, $reply] = $switcher->changeTop(['id' => $topRow['id']]);
+        if ($status !== 200) {
+            fwrite(STDERR, 'wge: the page at the site\'s top was not written again: ' . (string) ($reply['reason'] ?? $status) . "\n");
+        } elseif (($reply['changed'] ?? false) === true) {
+            fwrite(STDOUT, "wge: wrote the page at the site's top again\n");
+        }
+    }
 }
 // While a switch runs, nothing else writes (it holds the lock; editions.md §9); and while these write,
 // none starts: they hold the same lock, shared, to their end (held until the process ends).

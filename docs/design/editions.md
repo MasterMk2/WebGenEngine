@@ -772,7 +772,7 @@ php packages/server/trusted-front.php --edition-switch-undo [--dry-run]
 
 ## 14. フォルダ式：どの年もフォルダに置き、サイトのトップから転送する（2026-12-12）
 
-- 状態: 段 A（フォルダ式・トップの転送・フォルダへ移す・フォルダ式の切り替え・画面）を実装（2026-12-13、ブランチ `feat/edition-folders-20261212`。試験 `test-edition-folders.php`）。前段（ポータル）が `POST /api/editions/folders`・`POST /api/editions/top` を中継するまで、前段の形では画面の操作が 403 になる（workflow.md §5）。段 B（年ごとの別アドレス `2026.hoge.com`）は §14.11 のとおり次の PR
+- 状態: 段 A（フォルダ式・トップの転送・フォルダへ移す・フォルダ式の切り替え・画面）を実装（2026-12-13、ブランチ `feat/edition-folders-20261212`。試験 `test-edition-folders.php`）。前段（ポータル）が `POST /api/editions/folders`・`POST /api/editions/top` を中継するまで、前段の形では画面の操作が 403 になる（workflow.md §5）。段 B（年ごとの別アドレス `2026.hoge.com`）は §14.11 のとおり実装（2026-12-13、ブランチ `feat/edition-hosts-20261213`。試験 `test-edition-hosts.php`）
 - 依頼（利用者、2026-12-12）: 「毎年違うページを使うイベントなど向けに、現行の物とは別バージョンの HP を作れるように。`hoge.com/2026/~`・`hoge.com/2025/~` または `2026.hoge.com/~`・`2025.hoge.com/~` を両方管理できるようにして、`hoge.com` にアクセスが来たときは自動的に設定されたものに飛ぶ」
 - 今の形（§5・§9。以下「根に置く形」）との違い: 根に置く形では、公開中のエディションがサイトの根そのもので、過去になると `2026/` へ移る（URL が変わる）。フォルダ式では、どのエディションも自分のフォルダ（`2026/`）に置き、切り替えても URL が変わらない。サイトのトップ（根の `index.html`）は、どのエディションのページでもなく、選んだエディションへ転送する 1 枚になる
 - 設計の反証（2026-12-12、3 観点・約 30 件）を受けて、最初の案（フォルダ式へは切り替えでだけ入る・過去は読むだけ・転送先は公開中に固定・記事の判断なし）を組み直した。指摘のうち入れたものは各節に、入れなかったものは §14.10 に書く
@@ -901,11 +901,97 @@ php packages/server/trusted-front.php --edition-switch-undo [--dry-run]
 - 前の版の WGE でも止まる目印（`site.json` に鍵を足す）: §11 と同じ理由で見送り（最初の版は `site.json` が無い）。確かめのコマンドだけ
 - フォルダ式の過去のページに「最新のサイトへ」の帯: §12（準備中の帯と同じ論点）
 
-### 14.11 段 B（次の PR）: 年ごとの別アドレス
+### 14.11 段 B: 年ごとの別アドレス（2026-12-13）
 
 - 環境変数 `WGE_EDITION_URL`（`https://{folder}.hoge.com/` の形。`{folder}` をちょうど 1 つ）で、フォルダ式のエディションの URL を別アドレスにする。書き出し先は段 A と同じ `WGE_SITE_DIR/<folder>/`（運営者は、そのフォルダを別アドレスのドキュメントルートにする）
 - フォルダ式のエディションはブログも自分の中なので、ページの中のリンクは別アドレスでもそのまま届く。ほかの年へのリンク（`withOuter` で根へ向けたもの）は別アドレスでは届かないので、絶対の URL に直す。絶対の URL（`canonical`・`og:url`・サイトマップ・RSS・CSP）とトップの 1 枚の行き先も別アドレスになる
 - 出す前に要る守り: フォルダ名から作るホストが `WGE_VIEW_ORIGIN`・`WGE_SITE_URL`・`WGE_PREVIEW_URL` のホストと同じなら、フォルダ名を断る（`folder-host`。起動時でなく、フォルダを決める操作ごとに）。同じファイルが `hoge.com/2026/` でも開ける（二重のアドレス）ことを運営者向けに書き、`canonical` は別アドレスに向ける
+
+**`WGE_EDITION_URL` を設定しないサーバーでは、何も変わらない**（データベース・答え・書き出すファイル・画面。試験は段 A の `test-edition-folders.php` を 1 行も変えずに通すことと、`test-edition-hosts.php` の比べ合わせで確かめる）。空の値は設定しないのと同じ。
+
+#### 14.11.1 持ち主の判断（推奨で決定。2026-12-13、持ち主の指示「判断系は一旦お勧めで進めよう」）
+
+1. **型は狭くする。** `http(s)://{folder}.<ホスト>[:<ポート>]/` だけ。`{folder}` はホストの最初の名前（ラベル）そのもので、ちょうど 1 つ。道は `/` だけ（`https://{folder}.hoge.com/fest/` のような道つきは受けない）。ホストは英小文字・数字・ハイフンのラベルを `.` でつないだもの。利用者情報（`@`）・クエリ・`#`・大文字・空白は受けない。型に合わなければ**起動しない**（`trusted-front.php` の `$refuse`）。フォルダ名の形（§14.2。英小文字・数字・ハイフンの 1 つの名前、63 字まで、`xn--` なし）はもともと DNS のラベルとして通るように決めてあるので、型とフォルダ名だけからホストが作れる
+2. **`WGE_SITE_URL` が要る。** `WGE_EDITION_URL` があって `WGE_SITE_URL` が無ければ起動しない。根に置く形の過去へのリンクと、トップの 1 枚の行き先の比べ合わせに根の URL が要るため
+3. **ディスクの置き方は段 A のまま。** 別アドレスにしても `WGE_SITE_DIR/<folder>/` に書く（`siteDirOf` は変えない）。だから設定を入れても外しても、ファイルは動かない（ページの中の絶対の URL だけが変わる）。運営者は、そのフォルダを別アドレスのドキュメントルートにする（§14.11.6）
+4. **別アドレスの年が正のアドレス。** `hoge.com/2026/` でも同じファイルが開ける（二重のアドレス）が、`canonical`・サイトマップ・RSS・`og:url` は別アドレスを指す。運営者には、`hoge.com/<folder>/` から別アドレスへの 301 を勧める（§14.11.6）。404 のページ（`404.html` と `.htaccess`）は、エディションでは段 A までと同じく書かない（`Api::notFoundRoot` はエディションの無いサイトだけ。試験で確かめた）ので、別アドレスの 404 は運営者の Web サーバーの既定のまま
+5. **ぶつかるフォルダは段 A の形のまま。** フォルダ名から作るホストが、`WGE_SITE_URL`・`WGE_PREVIEW_URL`・`WGE_VIEW_ORIGIN`・`WGE_VIEW_LINK`（前段のアドレス）のどれかのホストと同じ、またはホストが 253 字を超えるときは、そのフォルダだけ別アドレスにしない（URL は段 A の `WGE_SITE_URL` ＋ `<folder>/`）。起動は止めない（今の `WGE_VIEW_ORIGIN` の same-host と同じく、構成を止めない）。新しくフォルダを決める操作（フォルダへ移す §14.4・フォルダ式の切り替え §14.7）では、事前チェックの問題 `folder-host`（`host` つき）で断る。`--rebuild` はぶつかるフォルダを標準エラーに 1 行ずつ出す
+6. **移った後の書き直しは `--rebuild` 1 回。** 設定を入れた・外した・型を変えたあと、運営者は `--rebuild` を回す（各エディションのページの URL を書き直す）。`--rebuild` は、書き直しの前に、トップの 1 枚が記録のまま・転送（`redirect`）のときだけ、今の設定で作ったバイトと違えば書き直す（`EditionSwitch::changeTop` を同じ転送先で呼ぶ。排他の錠を取ってから放し、そのあと今までどおり共有の錠で書き直す。錠が取れなければ 1 行出して書き直しだけ続ける）。`changeTop` は、同じ転送先でもバイトが違えば書き直して `changed: true`（段 A では、バイトはいつも同じなので今までどおり `changed: false`）。運営者が書き換えたトップ（記録のままでない）は今までどおり上書きしない
+7. **「フォルダへ移す」の案内ページ（§14.5）は、移すときの設定で作る。** 設定があるときに移せば、根の案内ページの行き先（`meta refresh`・リンク・`canonical`）は別アドレスの絶対の URL（`https://2026.hoge.com/access/`）。設定の前に置いた案内ページは書き直さない（バイトの記録だけで、作ったときの表示名を持たないため。相対の行き先 `2026/access/` は二重のアドレスで届き、301 を入れればそのまま別アドレスへ寄る）
+8. **前段の Host の検査は足さない。** 別アドレスの要求は WGE にも前段にも届かない（入口の Web サーバーが静的なファイルとして配る）ので、WGE が見る `Host` は増えない。見せる道（server.md §6.5）は今までどおり `WGE_VIEW_ORIGIN` の `Host` にだけ答える。守りは、(a) 前段・見せる道・サイト・試しの場所のホストになるフォルダ名を断る（5）、(b) 運営者向けに「別アドレスのホストを前段・WGE へ通さない」「前段は自分のホストにだけ答える」と書く（§14.11.6）、の 2 つ
+9. **新しい道（API）は足さない。** 前段の中継（workflow.md §5）は変えなくてよい。一覧の答えに足す鍵は、設定があるときだけ出す（`top.rootUrl`）
+
+#### 14.11.2 URL（`Editions`）
+
+- `Editions` のコンストラクタに `editionUrl`（`WGE_EDITION_URL`。起動時に `Editions::validEditionUrl` で確かめたもの）と `otherHosts`（`WGE_SITE_URL`・`WGE_PREVIEW_URL`・`WGE_VIEW_ORIGIN`・`WGE_VIEW_LINK` のホスト。`WGE_VIEW_ORIGIN` は same-host で切る前の値）を足す。どちらも無ければ段 A と同じ
+- `hostUrlOf(string $folder): ?string`: 型の `{folder}` をフォルダ名に替えた URL。型が無い、フォルダ名が §14.2 の形でない、`folderHostTaken` がぶつかりを返すときは null
+- `folderHostTaken(string $folder): ?string`: ぶつかる相手の環境変数の名前（`WGE_SITE_URL` など）、ホストが長すぎれば `length`、無ければ null。型が無ければいつも null
+- `siteUrlOf`: フォルダ式（非公開でない）のエディションは `hostUrlOf($folder) ?? <段 A の URL>`。非公開は今までどおり見せる道。根に置く形の過去・準備中・根の公開中は変えない
+- 転送先の URL を作るのは「起動時に確かめた型」と「`validFolder` を通ったフォルダ名」だけ（要求の値を混ぜない）。だからトップの 1 枚と案内ページは、運営者の決めたホストの外へ人を送らない（開いたリダイレクトにならない）
+
+#### 14.11.3 ほかの年へのリンク（`Site::withOuter`）
+
+- `withOuter($depth, $first, $absolute = [])`: `$absolute` は「最初のフォルダ名 → 置き換える絶対の URL（末尾の `/` なし）」。根からの道 `/<first>…` の `/<first>` を置き換える（`/2025/access/` → `https://2025.hoge.com/access/`、`/2019/a.html` → `https://hoge.com/2019/a.html`）。クエリと `#` はそのまま残す。`$absolute` に無い名前は今までどおり相対（`../`）。深さを文字列で渡す `relink`（エディションの無いサイトの 404 のページ）でも同じ形（`outerUp` を通らない）
+- `trusted-front.php` の `$openEdition` が `$absolute` を作る（`Editions::outerUrls($row)`）:
+  - ほかのフォルダ式のエディションで `hostUrlOf` があるもの → その URL（非公開でも公開のときの URL。見せる道ではない）
+  - そのエディション自身が別アドレスにいるとき、残りの外向きの名前（ぶつかって段 A の形のフォルダ、根に置く形の過去の最初のフォルダ）→ `WGE_SITE_URL` ＋ その名前
+  - 根に置く形の過去（`hoge.com/2019/` に置くもの）も、フォルダ式の年へのリンクは別アドレスにする（`blog` とほかの過去は相対のまま）
+- 準備中・根の公開中は今までどおり外向きのリンクを持たない
+
+#### 14.11.4 トップの 1 枚・案内ページ・一覧・画面
+
+- `TopPage::pageFor($kind, $folder, $checked, $public, $url = null)`・`redirect(…, $url = null)`: `$url`（`hostUrlOf`）があれば、`meta refresh`・リンク・本文の行き先をその絶対の URL にする（無ければ段 A の相対の `<folder>/`）。呼ぶところ（`pageOf`・`EditionSwitch` のフォルダへ移す・`topBytes`）はどれも `hostUrlOf` を渡す
+- `MovedPages::page($path, $archivePath, $label, $siteUrl, $base = null)`: `$base` があれば、行き先・リンク・`canonical` を `$base` ＋ そのページのアドレスにし、文の「（2026/）」を「（https://2026.hoge.com/）」にする。「フォルダへ移す」だけが渡す（根に置く形の切り替えの案内ページは変えない）
+- 「フォルダへ移す」の事前チェック: `stubs.sample[].to` を絶対の URL に、`notes` のサイトマップの送り直し先を `https://2026.hoge.com/sitemap.xml`（「別アドレスは Search Console に新しいプロパティとして追加します」）にする
+- 一覧の `top` に `rootUrl`（`WGE_SITE_URL`）を、設定があるときだけ足す。画面の `topRootUrl` はそれを先に使い、`topLine` の転送先の括弧は、転送先の URL がフォルダの道で終わらないとき（別アドレス）は URL を出す
+- 新しい理由 `folder-host` は `editions-core.mjs` の `problemWords` と `REFUSED` に足す。文: 「このフォルダ名から作るアドレス（<host>）は、サイトのトップ・確認用サイト・管理画面のどれかと同じになるため使えません。別の名前にしてください。」
+
+#### 14.11.5 運営の注意
+
+- `--cron` と `--rebuild` も、前段の WGE と同じ環境変数で動かす（`WGE_EDITION_URL` が片方にだけあると、書き直すたびに `canonical` などが行き来する）
+- 別アドレスと前段・見せる道が同じ登録ドメイン（`hoge.com`）の下にあると、別アドレスのページのスクリプトから見て前段が「同じサイト」（same-site）になり、`SameSite` の Cookie の守りが効かない。前段・見せる道は別の登録ドメインに置くのを勧める（今の `WGE_SITE_URL` と同じ注意）。サイトのページにスクリプト（プラグイン）を入れるサーバーでは特に
+- 別アドレスごとに TLS の証明書が要る（ワイルドカードか、ホストごと）
+
+#### 14.11.6 Web サーバーの設定の例（運営者向け。WGE は書かない）
+
+ホストごとに 1 つずつ書く（ワイルドカードで `{ラベル}.hoge.com` → `<WGE_SITE_DIR>/{ラベル}` にしない。`media.hoge.com`・`blog.hoge.com`・運営者のフォルダ・根に置く形の過去がホストとして配られてしまうため）。どれも静的なファイルだけを配り、WGE（`/_view/`・`/api/`）にも前段にも通さない。
+
+- nginx:
+  ```
+  server { listen 443 ssl; server_name 2026.hoge.com; root /srv/wge-site/2026; }
+  # hoge.com の server の中に: 二重のアドレスを別アドレスへ寄せる
+  location ^~ /2026/ { rewrite ^/2026/(.*)$ https://2026.hoge.com/$1 permanent; }
+  ```
+- Caddy:
+  ```
+  2026.hoge.com {
+      root * /srv/wge-site/2026
+      file_server
+  }
+  # hoge.com { … } の中に（handle_path が /2026 を外してから {uri} を作る）
+  handle_path /2026/* {
+      redir https://2026.hoge.com{uri} 301
+  }
+  ```
+- Apache:
+  ```
+  <VirtualHost *:443>
+      ServerName 2026.hoge.com
+      DocumentRoot /srv/wge-site/2026
+  </VirtualHost>
+  # hoge.com の VirtualHost の中に
+  RedirectMatch 301 ^/2026/(.*)$ https://2026.hoge.com/$1
+  ```
+- 前段（ポータル）は自分のホストにだけ答える（`Host` が違えば断る）。ワイルドカードの DNS を使うときは、前段の Web サーバーの既定のサイト（`default_server` など）が別アドレスの要求を前段に渡さないようにする
+
+#### 14.11.7 試験（`test-edition-hosts.php`、新しいファイル）
+
+- 型の確かめ（通るもの・断るもの）と、`hostUrlOf`・`folderHostTaken`・`siteUrlOf`（ぶつかるフォルダは段 A の形）
+- 起動の断り（型に合わない・`WGE_SITE_URL` が無い）。空の `WGE_EDITION_URL=` は設定なしと同じ
+- 設定なしのサーバーと、設定はあるがフォルダ式を使わないサーバーで、書き出すファイルと一覧の答えが段 A と同じ
+- 段 A の形で作ったフォルダ式のサイトに設定を入れて `--rebuild`: 各年のページの `canonical`・`og:url`・サイトマップ・RSS が別アドレス、ほかの年へのリンクが絶対の URL（`../<ほかのフォルダ>/` が残らない）、根に置く形の過去へのリンクは `WGE_SITE_URL` の下（クエリと `#` を残す）、エディションは 404 のページを書かない（段 A のまま）、絶対の URL のホストが決めた集合の中、トップの 1 枚が別アドレスへ転送。設定を外して `--rebuild` で段 A のバイトに戻る
+- 設定があるときの「フォルダへ移す」と、フォルダ式の切り替え: 案内ページ・トップの 1 枚・事前チェックの `stubs`・`notes` が別アドレス、`folder-host` で断る名前（`www` が `WGE_SITE_URL` のホスト、`preview`・`view`・前段のホスト）
+- トップの 1 枚が書き換えられているとき、`--rebuild` は上書きしない
 
 ### 14.12 画面（「エディション」の画面に足す）
 
