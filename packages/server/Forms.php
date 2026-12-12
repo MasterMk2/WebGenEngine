@@ -352,16 +352,17 @@ final class Forms
         }
         $fields = self::all($form, 'Field');
         $declared = array_map(static fn (Node $f): string => $f->props['name'], $fields);
+        // A field the form does not have (now): the page was opened before it was published again
+        // (a group of check boxes since taken out says so too, however many of its boxes are sent).
+        if (array_diff(array_keys($input), $declared) !== []) {
+            return $this->resultUrl('error-changed', $lang);
+        }
         // A name sent twice: a group of check boxes' only (a value for each box checked).
         $groups = array_map(static fn (Node $f): string => $f->props['name'], array_filter($fields, static fn (Node $f): bool => $f->props['type'] === 'checkboxes'));
         foreach ($input as $name => $sent) {
             if (count($sent) > 1 && !in_array((string) $name, $groups, true)) {
                 return $this->resultUrl('error-invalid', $lang);
             }
-        }
-        // A field the form does not have (now): the page was opened before it was published again.
-        if (array_diff(array_keys($input), $declared) !== []) {
-            return $this->resultUrl('error-changed', $lang);
         }
         $values = [];
         $total = 0;
@@ -872,13 +873,13 @@ final class Forms
         $zone = new \DateTimeZone($this->timeZone);
         $time = static fn (int $ms, string $format): string => (new \DateTimeImmutable('@' . intdiv($ms, 1000)))->setTimezone($zone)->format($format);
         $labels = [];
-        $count = 0;
+        $last = 0;
         if ($this->hasTable()) {
-            foreach ($this->db->query('SELECT fields FROM form_messages ORDER BY at, id') as $r) {
+            foreach ($this->db->query('SELECT id, fields FROM form_messages ORDER BY at, id') as $r) {
                 foreach (self::fieldsOf($r['fields']) as $f) {
                     $labels[$f['name']] = $f['label'] !== '' ? $f['label'] : $f['name'];
                 }
-                $count++;
+                $last = max($last, (int) $r['id']);
             }
         }
         $seen = array_count_values(array_values($labels));
@@ -887,8 +888,13 @@ final class Forms
             $heads[] = $seen[$label] > 1 ? "{$label}（{$name}）" : $label;
         }
         $csv = "\xEF\xBB\xBF" . self::csvLine([...self::CSV_HEAD, ...$heads]);
-        if ($count > 0) {
-            foreach ($this->db->query('SELECT m.id, m.page, m.form, m.at, m.fields, m.read_at, t.title FROM form_messages m LEFT JOIN page_meta t ON t.id = m.page ORDER BY m.at, m.id') as $r) {
+        $count = 0;
+        if ($last > 0) {
+            // Those the columns were made from: one that came between the two reads (a field of no
+            // column) waits for the next CSV; the count is of the rows written.
+            $q = $this->db->prepare('SELECT m.id, m.page, m.form, m.at, m.fields, m.read_at, t.title FROM form_messages m LEFT JOIN page_meta t ON t.id = m.page WHERE m.id <= ? ORDER BY m.at, m.id');
+            $q->execute([$last]);
+            foreach ($q as $r) {
                 $by = [];
                 foreach (self::fieldsOf($r['fields']) as $f) {
                     $by[$f['name']] = $f;
@@ -900,6 +906,7 @@ final class Forms
                     $cells[] = isset($by[$name]) ? self::csvValue($by[$name]) : '';
                 }
                 $csv .= self::csvLine($cells);
+                $count++;
             }
         }
         return ['csv' => $csv, 'filename' => 'inquiries-' . $time(($this->now)(), 'Ymd-Hi') . '.csv', 'count' => $count];

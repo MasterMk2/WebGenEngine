@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { blankRule, checkRefs, checkRules, conditionWords, copyable, entryLimitsNote, hourNote, ifWords, notCopyable, opsFor, pluginRuleRefused, pluginRuleSwitch, pluginRuleTurned, PRIVACY_NOTE, readRules, reasonWords, ruleId, rulesFile, runOf, testWords } from './rules-core.mjs';
+import { blankRule, checkRefs, checkRules, conditionWords, copyable, entryLimitsNote, hourNote, ifWords, notCopyable, opsFor, picksChoice, pluginRuleRefused, pluginRuleSwitch, pluginRuleTurned, PRIVACY_NOTE, readRules, reasonWords, ruleId, rulesFile, runOf, testWords } from './rules-core.mjs';
 
 const fixture = JSON.parse(readFileSync(new URL('../server/fixtures/rules.json', import.meta.url), 'utf8'));
 
@@ -43,6 +43,19 @@ test('an e-mail address, a telephone number and a check box are never offered to
   assert.equal(copyable({ type: 'textarea' }), true);
   assert.equal(notCopyable({ type: 'email' }), 'メールアドレスの欄はコピーできません');
   assert.equal(notCopyable({ type: 'text' }), '');
+});
+
+test('the kinds of D26 (forms.md §2.2): a group of check boxes has no "equals" and is never copied; its "contains", a radio\'s "equals", picked from the choices', () => {
+  assert.deepEqual(opsFor('checkboxes').map((o) => o.value), ['contains', 'filled', 'empty']);
+  for (const t of ['radio', 'date', 'number']) assert.deepEqual(opsFor(t).map((o) => o.value), ['equals', 'contains', 'filled', 'empty'], t);
+  assert.equal(copyable({ type: 'checkboxes' }), false);
+  assert.equal(notCopyable({ type: 'checkboxes' }), 'チェックボックス（複数選択）の欄はコピーできません');
+  for (const t of ['radio', 'date', 'number']) assert.equal(copyable({ type: t }), true, t);
+  const picks = (type, is) => picksChoice({ type }, is);
+  assert.deepEqual([picks('select', 'equals'), picks('radio', 'equals'), picks('checkboxes', 'contains')], [true, true, true]);
+  assert.deepEqual([picks('select', 'contains'), picks('radio', 'contains'), picks('checkboxes', 'equals'), picks('text', 'equals'), picks('date', 'equals')], [false, false, false, false, false]);
+  assert.equal(picksChoice(undefined, 'equals'), false);
+  assert.equal(conditionWords({ field: 'days', is: 'contains', value: '1 日目' }, [{ name: 'days', label: '参加する日', type: 'checkboxes' }]), '「参加する日」が「1 日目」を含む');
 });
 
 test('a new rule: an id not taken, the first form, a notice with every field', () => {

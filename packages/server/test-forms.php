@@ -2291,6 +2291,8 @@ foreach ([
 }
 check(array_unique(array_values($refused)) === ['error-invalid'], 'refused as invalid: ' . json_encode($refused, JSON_UNESCAPED_UNICODE));
 check($tSend($base . '&people=' . str_repeat('9', 15)) === 'sent' && $tSend('name=a&style=' . $enc('見学') . '&day=9999-12-31') === 'sent', '15 digits, and the last day of the year 9999: taken');
+// A group since taken out of the form, two of its boxes sent from a page opened before: the page changed (not invalid).
+check($tSend($base . '&gone=a&gone=b') === 'error-changed', 'a name the form no longer has, sent twice: changed, so the visitor opens the page again');
 // In the CSV and the e-mail notice, the boxes checked: one to a line in the CSV's cell, on one line in the notice.
 $csv = $tForms->manage('POST', '/api/inquiries/export', [])[1]['csv'];
 $field = new ReflectionMethod(FormNotices::class, 'field');

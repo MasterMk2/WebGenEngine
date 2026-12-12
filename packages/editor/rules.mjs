@@ -362,7 +362,8 @@ function renderIf() {
     op.value = c.is;
     op.addEventListener('change', () => {
       rows[j] = { field: c.field, is: op.value };
-      if (takesValue(op.value)) rows[j].value = c.value ?? (picksChoice(field, op.value) ? (field.options?.[0] ?? '') : '');
+      // Picked from the choices with none yet (a comparison of another kind before): the first, not an empty one 「（選択肢にありません）」.
+      if (takesValue(op.value)) rows[j].value = picksChoice(field, op.value) && (c.value ?? '') === '' ? (field.options?.[0] ?? '') : (c.value ?? '');
       setRows(rows);
       renderIf();
     });
