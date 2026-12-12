@@ -508,6 +508,9 @@ export function createEntries(types, deps) {
   }
 
   const typeLabel = (id) => byId.get(id)?.label ?? id;
+  // The things a ref may point to: none while the plugin type it points to is not on the site
+  // ("absent", data.md §9.15), never those of another type of the same id.
+  const targetsOf = (field) => (field.absent === true ? [] : (form.targets ?? []).filter((e) => e.type === field.to));
 
   // A ref (data.md §9.1): one of the things of the type it points to, by its title (with its name
   // when two have the same title), a draft marked so; or none. A name that is not among them (one
@@ -516,14 +519,14 @@ export function createEntries(types, deps) {
     const select = document.createElement('select');
     select.id = fieldId(field);
     select.append(new Option('（選ばない）', ''));
-    const things = (form.targets ?? []).filter((e) => e.type === field.to);
+    const things = targetsOf(field);
     const titles = things.map((e) => e.title || NO_TITLE);
     const twice = new Set(titles.filter((t, i) => titles.indexOf(t) !== i));
     things.forEach((e, i) => {
       select.append(new Option(`${titles[i]}${twice.has(titles[i]) ? ` #${e.key}` : ''}${e.published ? '' : '（下書き）'}`, e.key));
     });
     if (value !== '' && !things.some((e) => e.key === value)) {
-      select.append(new Option(form.targets === null ? `#${value}` : `#${value}（見つかりません）`, value));
+      select.append(new Option(form.targets === null || field.absent === true ? `#${value}` : `#${value}（見つかりません）`, value));
     }
     select.value = value;
     select.addEventListener('change', () => {
@@ -539,9 +542,10 @@ export function createEntries(types, deps) {
     if (!el) return;
     const label = typeLabel(field.to);
     const key = valueOf(field);
-    const thing = (form.targets ?? []).find((e) => e.type === field.to && e.key === key);
+    const thing = targetsOf(field).find((e) => e.key === key);
     let words = '';
-    if (form.targets === null) words = `${label}の一覧を読み込めませんでした。開き直すと選択できます。`;
+    if (field.absent === true) words = `参照先のデータの種類（${field.to}）は、プラグイン「${field.plugin ?? ''}」が無効か、サイトにないため、今は選べません。選んだ値は残りますが、公開ページには表示されません。`;
+    else if (form.targets === null) words = `${label}の一覧を読み込めませんでした。開き直すと選択できます。`;
     else if (key !== '' && !thing) words = `この${label}（#${key}）は見つかりません。削除されたか、まだ作成されていません。公開ページではリンクになりません。`;
     else if (thing && !thing.published) words = `「${thing.title || NO_TITLE}」はまだ下書きです。公開するまで、公開ページではリンクになりません。`;
     else if (!form.targets.some((e) => e.type === field.to)) words = `まだ${label}がありません。一覧の「${label}」で追加してから選んでください。`;
