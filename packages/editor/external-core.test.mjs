@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { fragmentValue, loginWords, reauthWords, startLink, whenShown } from './external-core.mjs';
+import { LINK_GAP_MS, fragmentValue, linkMayStart, loginWords, reauthWords, startLink, whenShown } from './external-core.mjs';
 import { nextPage } from './session.mjs';
 
 test('the provider\'s refusals have words, ending with 。', () => {
@@ -80,4 +80,18 @@ test('a link opened in a tab behind begins only once the tab is in front', async
   const front = new EventTarget();
   front.visibilityState = 'visible';
   await whenShown(front);
+});
+
+test('a link begins by itself at most once in two minutes in one browser (the link\'s review, medium 1)', () => {
+  const now = 1_800_000_000_000;
+  assert.equal(LINK_GAP_MS, 120_000);
+  assert.equal(linkMayStart(null, now), true, 'never before');
+  assert.equal(linkMayStart(String(now - LINK_GAP_MS - 1), now), true, 'two minutes ago');
+  assert.equal(linkMayStart(String(now - 1_000), now), false, 'a second ago');
+  assert.equal(linkMayStart(String(now + 60_000), now), true, 'a time ahead of now (the clock set back) does not stop it for good');
+  assert.equal(linkMayStart('not a time', now), true);
+});
+
+test('words for a link that did not begin by itself', () => {
+  assert.match(loginWords('link-limit'), /ボタン/);
 });

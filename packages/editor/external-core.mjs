@@ -15,7 +15,17 @@ const LOGIN = {
   'name-taken': 'このサイトのアカウントと名前が重なったため、ログインできません。サイトの管理者に連絡してください。',
   'last-admin': 'このサイトの最後の管理者の役割が外れるため、ログインできません。サイトの管理者に連絡してください。',
   throttled: 'ログインが続けて始められたため、しばらく受け付けません。10 分ほど待ってから、もう一度試してください。',
+  'link-limit': 'リンクからのログインが続けて始められたため、自動では始めませんでした。ログインするときは、ボタンを押してください。',
 };
+
+/** A link begins by itself at most once in this long in one browser (external-login.md §8.1). */
+export const LINK_GAP_MS = 120_000;
+
+/** Whether a link may begin by itself now: the last time one did ($last, as kept in localStorage) LINK_GAP_MS ago or more. */
+export function linkMayStart(last, now) {
+  const at = Number(last);
+  return last === null || !Number.isFinite(at) || at > now || now - at >= LINK_GAP_MS;
+}
 
 const REAUTH = {
   session: 'この画面のログインの期限が切れていたため、本人確認できませんでした。ログインし直してから、もう一度操作してください。',

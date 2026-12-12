@@ -2,7 +2,7 @@
 // (#next=), one of the editor's own pages only. Opened by a link "#external=start" (with "&next="),
 // it begins signing in with the provider by itself (external-login.md §8.1).
 
-import { fragmentValue, loginWords, startLink, whenShown } from './external-core.mjs';
+import { fragmentValue, linkMayStart, loginWords, startLink, whenShown } from './external-core.mjs';
 import { addedWords, markSeen, passkeysHere, signInWithPasskey, unseenPasskeys } from './passkey.mjs';
 import { call, enrollNeeded, loginNeeded, nextPage, said } from './session.mjs';
 
@@ -11,7 +11,7 @@ const $ = (id) => document.getElementById(id);
 // that reloading this page, or coming back to it, never begins again (§8.1).
 const start = startLink(location.hash);
 const next = start === null ? nextPage(location.hash) : nextPage(`#next=${encodeURIComponent(start.next)}`);
-if (start !== null) history.replaceState(null, '', `${location.pathname}#next=${encodeURIComponent(next)}`);
+if (start !== null) history.replaceState(null, '', `#next=${encodeURIComponent(next)}`);
 // The link followed on this page already open: only its fragment changes, and nothing runs again. Read afresh.
 addEventListener('hashchange', () => {
   if (startLink(location.hash) !== null) location.reload();
@@ -111,16 +111,27 @@ $('passkey-signin').addEventListener('click', async () => {
 
 // Another provider's account (external-login.md §8): the server gives the provider's address, and the
 // browser goes there; it comes back to the page asked for (#next=), or here with why not (#external=).
-$('external-signin').addEventListener('click', async () => {
+// Begun by a link (§8.1), the server is told so: it counts those apart from the button's.
+async function beginExternal(link) {
   $('external-signin').disabled = true;
   status('外部のアカウントのログイン画面に移動します…');
-  const res = await call('/login/external/begin', { next });
+  const res = await call('/login/external/begin', link ? { next, link: true } : { next });
   if (res.ok === true && typeof res.url === 'string') {
     location.assign(res.url);
     return;
   }
   $('external-signin').disabled = false;
-  status(said(res, '外部のアカウントでのログインを始められませんでした。もう一度試してください。'), 'error');
+  status(res.reason === 'link-limit' ? loginWords('link-limit') : said(res, '外部のアカウントでのログインを始められませんでした。もう一度試してください。'), 'error');
+  $('external-signin').focus();
+}
+$('external-signin').addEventListener('click', () => beginExternal(false));
+
+// Back from the provider's page to this page as it was kept (the browser's back-forward cache): the
+// button as it was before it was pressed, and nothing begun again (the link's review, low 1).
+addEventListener('pageshow', (e) => {
+  if (!e.persisted) return;
+  $('external-signin').disabled = false;
+  status('');
 });
 
 // This site's own accounts, folded under the provider's button (the operator's admin, for when the provider is down).
@@ -161,7 +172,21 @@ if (enrollNeeded(ping)) {
   // a provider, the page stays as it is.
   if (start !== null && !$('external-step').hidden) {
     await whenShown(document);
-    $('external-signin').click();
+    // At most once in LINK_GAP_MS in this browser (a site opening the link again and again): else the
+    // button waits to be pressed (the link's review, medium 1).
+    let last = null;
+    try {
+      last = localStorage.getItem('wge-external-link-at');
+      localStorage.setItem('wge-external-link-at', String(Date.now()));
+    } catch {
+      // No storage (a private window that refuses it): the server's count still holds.
+    }
+    if (linkMayStart(last, Date.now())) {
+      await beginExternal(true);
+    } else {
+      status(loginWords('link-limit'), 'error');
+      $('external-signin').focus();
+    }
   }
   // Not when something is typed already (the page was quick to type into).
   if (document.activeElement === document.body && !$('local-step').hidden) $('login-name').focus();

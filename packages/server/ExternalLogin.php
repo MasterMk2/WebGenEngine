@@ -22,6 +22,12 @@ final class ExternalLogin
      * all together: a limit of all would let a few sources stop everyone (medium 2).
      */
     public const BEGINS_PER_SOURCE = 20;
+    /**
+     * Sign-ins begun by a link (§8.1: the sign-in page pressing the button by itself), within FLOW_MS
+     * from one source, counted apart from the button's: another site can have a browser open the link
+     * again and again, and must not use up the button's (the link's review, medium 1).
+     */
+    public const LINK_BEGINS_PER_SOURCE = 3;
     /** After the provider's discovery document could not be read, it is not asked again for this long (ms). */
     private const FAILED_MS = 60_000;
     /**
@@ -245,25 +251,28 @@ final class ExternalLogin
      *
      * @return array{ok: true, url: string, binding: string}|array{ok: false, reason: string}
      */
-    public function begin(string $purpose, string $origin, string $base, string $next, string $source, ?string $sessionHash = null, ?string $device = null): array
+    public function begin(string $purpose, string $origin, string $base, string $next, string $source, ?string $sessionHash = null, ?string $device = null, bool $link = false): array
     {
         $now = ($this->now)();
+        // Begun by a link: counted under a source of its own, to a limit of its own (§8.1).
+        $limit = $link ? self::LINK_BEGINS_PER_SOURCE : $this->beginsPerSource;
+        $counted = $link ? 'link ' . $source : $source;
         $this->run('DELETE FROM external_flows WHERE created_at <= ?', [$now - self::FLOW_MS]);
         // Counted before anything is asked of the provider, and whatever comes of it.
         $this->db->exec('BEGIN IMMEDIATE');
         try {
             $this->run('DELETE FROM external_begins WHERE at <= ?', [$now - self::FLOW_MS]);
-            $mine = (int) $this->value('SELECT COUNT(*) FROM external_begins WHERE source = ? AND at > ?', [$source, $now - self::FLOW_MS]);
-            if ($mine < $this->beginsPerSource) {
-                $this->run('INSERT INTO external_begins (source, at) VALUES (?, ?)', [$source, $now]);
+            $mine = (int) $this->value('SELECT COUNT(*) FROM external_begins WHERE source = ? AND at > ?', [$counted, $now - self::FLOW_MS]);
+            if ($mine < $limit) {
+                $this->run('INSERT INTO external_begins (source, at) VALUES (?, ?)', [$counted, $now]);
             }
             $this->db->exec('COMMIT');
         } catch (\Throwable $e) {
             $this->db->exec('ROLLBACK');
             throw $e;
         }
-        if ($mine >= $this->beginsPerSource) {
-            return ['ok' => false, 'reason' => 'throttled'];
+        if ($mine >= $limit) {
+            return ['ok' => false, 'reason' => $link ? 'link-limit' : 'throttled'];
         }
         $provider = $this->discovery();
         if (is_string($provider)) {
