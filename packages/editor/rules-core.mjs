@@ -251,7 +251,10 @@ export function checkRefs(rules, forms, types) {
         const f = of(c.field)[0];
         if (f.type === 'checkbox' && (c.is === 'equals' || c.is === 'contains')) {
           say(`${where}.is`, 'op-kind', `チェックの欄「${f.label}」は、「チェックあり」か「チェックなし」の条件にしてください`);
-        } else if (f.type === 'select' && c.is === 'equals' && !(f.options ?? []).includes(strip(c.value))) {
+        } else if (f.type === 'checkboxes' && c.is === 'equals') {
+          // A group's choices checked are any number of them: one of them is "contains" (forms.md §2.2).
+          say(`${where}.is`, 'op-kind', `チェックボックス（複数選択）の欄「${f.label}」は、「を含む」「が空でない」「が空」の条件にしてください`);
+        } else if (picksChoice(f, c.is) && !(f.options ?? []).includes(strip(c.value))) {
           say(`${where}.value`, 'no-choice', `「${c.value}」は欄「${f.label}」の選択肢にありません`);
         }
       });
@@ -280,6 +283,8 @@ export function checkRefs(rules, forms, types) {
           say(here, 'copy-private', `欄「${priv[0].label}」は${what}の欄のため、データにコピーできません。メールアドレスと電話番号は、お問い合わせ一覧にだけ残ります`, true);
         } else if (of(name).some((f) => f.type === 'checkbox')) {
           say(here, 'map-kind', `チェックの欄「${of(name)[0].label}」は、データにコピーできません`);
+        } else if (of(name).some((f) => f.type === 'checkboxes')) {
+          say(here, 'map-kind', `チェックボックス（複数選択）の欄「${of(name)[0].label}」は、データにコピーできません`);
         }
       }
     });
@@ -289,23 +294,27 @@ export function checkRefs(rules, forms, types) {
 
 // ------------------------------------------------ the screen's words and helpers
 
-/** The ways a field may be compared, by its kind: a check box is checked or not. */
+/** The ways a field may be compared, by its kind: a check box is checked or not; a group of them has no "equals". */
 export function opsFor(kind) {
   if (kind === 'checkbox') return [{ value: 'filled', label: 'チェックあり' }, { value: 'empty', label: 'チェックなし' }];
-  return [
+  const ops = [
     { value: 'equals', label: 'と等しい' },
     { value: 'contains', label: 'を含む' },
     { value: 'filled', label: 'が空でない' },
     { value: 'empty', label: 'が空' },
   ];
+  return kind === 'checkboxes' ? ops.slice(1) : ops;
 }
 
 /** Whether a comparison takes a value. */
 export const takesValue = (is) => is === 'equals' || is === 'contains';
 
-/** The form fields whose values may be copied into data: neither an e-mail address, a telephone number nor a check box. */
+/** Whether a condition's value is one of the field's choices, picked from them: a select's or radio buttons' "equals", a group of check boxes' "contains" (FormRules::picksChoice). */
+export const picksChoice = (field, is) => ((field?.type === 'select' || field?.type === 'radio') && is === 'equals') || (field?.type === 'checkboxes' && is === 'contains');
+
+/** The form fields whose values may be copied into data: neither an e-mail address, a telephone number nor a check box (or a group of them). */
 export function copyable(field) {
-  return !PRIVATE.includes(field.type) && field.type !== 'checkbox';
+  return !PRIVATE.includes(field.type) && field.type !== 'checkbox' && field.type !== 'checkboxes';
 }
 
 /** Why a field cannot be copied, in the screen's words ('' when it can). */
@@ -313,6 +322,7 @@ export function notCopyable(field) {
   if (field.type === 'email') return 'メールアドレスの欄はコピーできません';
   if (field.type === 'tel') return '電話番号の欄はコピーできません';
   if (field.type === 'checkbox') return 'チェックの欄はコピーできません';
+  if (field.type === 'checkboxes') return 'チェックボックス（複数選択）の欄はコピーできません';
   return '';
 }
 

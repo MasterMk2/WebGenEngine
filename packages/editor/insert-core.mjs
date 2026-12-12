@@ -28,6 +28,7 @@ export const GROUP_OF = {
   Section: 'layout', Stack: 'layout', Grid: 'layout', Card: 'layout', Notice: 'layout',
   Nav: 'site', NavLink: 'site', SkipLink: 'site', LangSwitch: 'site',
   ContactForm: 'form', FieldText: 'form', FieldEmail: 'form', FieldTel: 'form', FieldTextarea: 'form', FieldSelect: 'form', FieldCheckbox: 'form', Submit: 'form',
+  FieldRadio: 'form', FieldCheckboxes: 'form', FieldDate: 'form', FieldNumber: 'form',
   Collection: 'data',
 };
 
@@ -42,6 +43,7 @@ export const KEYWORDS = {
   Section: 'くかく セクション Section', Stack: 'ならび たて よこ Stack', Grid: 'こうし れつ 列 Grid', Card: 'かーど 囲み', Notice: 'おしらせ 囲み 枠',
   Nav: 'めにゅー ナビ Nav', NavLink: 'めにゅー こうもく', SkipLink: 'ほんぶん スキップ', LangSwitch: 'げんご 英語 English',
   ContactForm: 'おといあわせ ふぉーむ Form', FieldText: 'らん 欄', FieldEmail: 'めーる 欄', FieldTel: 'でんわ 欄', FieldTextarea: 'らん 欄', FieldSelect: 'せんたく 欄', FieldCheckbox: 'ちぇっく 同意 欄', Submit: 'そうしん ボタン',
+  FieldRadio: 'らじお せんたく 欄 Radio', FieldCheckboxes: 'ちぇっく ふくすう 複数 欄', FieldDate: 'ひづけ にちじ 日 欄 Date', FieldNumber: 'すう かず 数字 にんずう 欄 Number',
   Collection: 'でーた いちらん 一覧',
 };
 
