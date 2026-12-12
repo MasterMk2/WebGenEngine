@@ -109,7 +109,7 @@ final class Plugins
         ],
         'nav-menu' => [
             'plugin.json' => '7cdd715b074cfdbdfd149f14c101bb3043c276d9cfbbd5d8ff89ed0d80cddadf',
-            'menu.js' => 'e2e3ff0ae95a1e9a69aaf20c3ca2c5a58924960ae3ed26ef537e1888e55a0cd8',
+            'menu.js' => 'c35a0ea1080852a062f6674ad8b8ed9e6a73a0f177f31f64dd2ac1c7d7e2508c',
         ],
     ];
 
