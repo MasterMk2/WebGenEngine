@@ -64,6 +64,14 @@ final class Site
      */
     private array $outerFirst = [];
     private int $outerDepth = 0;
+    /**
+     * Of those, the ones seen at another address (an edition at an address of its own, or the site's
+     * own top seen from one; editions.md §14.11.3): by the first folder, the absolute address that
+     * takes the place of "/<first>".
+     *
+     * @var array<string, string>
+     */
+    private array $outerUrls = [];
 
     /** The site's icon and share picture (site.md §10): a path from the site's root, or an http(s) address. */
     private const SHARED = '#^(?:https?://[^\s"<>]+|/(?!/)(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$#D';
@@ -212,13 +220,18 @@ final class Site
      * an address from the root whose first folder is one of $first is written to the site's root,
      * every other one stays in the edition's folder.
      *
+     * Those named in $absolute (by the first folder, an absolute address without its last "/") are
+     * written as that address instead, whatever the page's depth (editions.md §14.11.3).
+     *
      * @param list<string> $first
+     * @param array<string, string> $absolute
      */
-    public function withOuter(int $depth, array $first): self
+    public function withOuter(int $depth, array $first, array $absolute = []): self
     {
         $site = clone $this;
         $site->outerDepth = max(0, $depth);
         $site->outerFirst = array_values(array_unique(array_filter($first, static fn (string $f): bool => $f !== '')));
+        $site->outerUrls = array_filter($absolute, static fn (string $url, string|int $f): bool => in_array((string) $f, $site->outerFirst, true) && preg_match('#^https?://[^\s"<>]+$#D', $url) === 1, ARRAY_FILTER_USE_BOTH);
         return $site;
     }
 
@@ -541,12 +554,31 @@ final class Site
         foreach ($this->urlAttributes[$node->type] ?? [] as $attr) {
             $value = $node->props[$attr] ?? null;
             if (is_string($value) && ($fromRoot || str_starts_with($value, '../media/'))) {
-                $node->props[$attr] = $fromRoot && $this->isOuter($value) ? $this->outerUp($depth) . substr($value, 1) : self::relative($value, $up);
+                $node->props[$attr] = $fromRoot && $this->isOuter($value) ? $this->outerOf($value, $depth) : self::relative($value, $up);
             }
         }
         foreach ($node->children ?? [] as $child) {
             $this->relink($child, $depth, $fromRoot);
         }
+    }
+
+    // An address from the root that leaves the edition's folder: at another address where it is seen
+    // at one (§14.11.3), else up to the site's root.
+    private function outerOf(string $value, int|string $depth): string
+    {
+        $first = $this->firstOf($value);
+        if (isset($this->outerUrls[$first])) {
+            // What follows the first folder starts with "/", "?", "#" or nothing: the tabs and line
+            // breaks a browser drops, dropped (as relative() does).
+            return $this->outerUrls[$first] . str_replace(["\t", "\n", "\r"], '', substr($value, 1 + strlen($first)));
+        }
+        return $this->outerUp($depth) . substr($value, 1);
+    }
+
+    /** The first folder of an address from the root, its query and fragment left off. */
+    private function firstOf(string $value): string
+    {
+        return explode('/', (string) preg_replace('/[?#].*$/s', '', substr($value, 1)))[0];
     }
 
     // The site's root seen from a page of a past edition's folder: up from the page and the folder,

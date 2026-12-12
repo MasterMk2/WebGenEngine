@@ -1017,3 +1017,10 @@ main に入ったもの（#266 のあと）。安全性に関わるものは、�
 - #285：`database` の `passwordFile`（mysql.md §3.1）。入口が `database` を読んだ直後に置き換える
 - やめたもの：招待のメール（#262 は閉じてブランチも消した）とメールでのパスワードの再設定（push せず）。持ち主が、編集画面のユーザーを外のアカウントのログイン（OpenID Connect）に寄せると決めたため
 - 残り：前からある `#[\SensitiveParameter]` の抜け（`Db::open`・`MysqlDb::__construct`・`MysqlDb::problem`・`Updates` の `$database`。#285 のレビューの情報 2）。`passwordFile` を知らない前の版に戻すと 503（戻す前に `password` に書き戻す。mysql.md §3.1）
+
+## 自動更新の本番鍵登録と、外部アカウントの 2 段階認証警告の修正（2026-12-13。ブランチ `feat/auto-update-keys-and-external-2fa-20261213`）
+
+- 外部アカウントの 2 段階認証警告のバグ修正（`Security::secondFactorItem`、external-login.md §6.1）：外部アカウント（`$user['external'] === true`）は WGE 側にパスワードも 2 段階認証も持たせないため、「2 段階認証が未設定」の一覧から除外。先に失敗する試験（`test-security.php`）を入れてから修正
+- 自動更新の本番鍵（updates.md §10・§17）：主鍵 `release-2026` と予備鍵 `backup-2026` をリポジトリ外（権限 `0600`）に作成し、両方の公開鍵を `Updates::KEYS` に登録。`tools/build-rental.php` の `--update-keys=` が空ファイル（鍵なし）を受けられるようにし、`test-update.php`・`test-apache.sh`・`test-installer.php` がテスト中に GitHub へ接続しないよう調整
+- 確かめたこと（`php:8.3-apache`）：`test-security.php` 441 件、`test-update.php` 231 件、`test-external-login.php` 199 件、`test-apache.sh` 407 件（337＋19＋51）、`test-installer.sh` 216 件（211＋5）すべて通過。本番鍵 2 本それぞれで `tools/build-update.php` と `tools/build-installer.php` のビルド、および `Updates::open`（sodium・同梱 `sodium_compat` の両方）の検証を通過
+- 未実施・承認待ち：ブランチの push・PR 作成・マージ、初回の GitHub Release（`v<版>` と `wge-update.json`・`wge-update-<版>.zip`）の公開、秘密鍵 2 本のパスワードマネージャ／オフライン媒体へのバックアップ

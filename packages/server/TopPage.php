@@ -188,7 +188,7 @@ final class TopPage
      * one is seen (null while it is private), what it is and how it is now. Null without one, so the
      * list is as before.
      *
-     * @return array{id: string, url: string|null, kind: string, state: string, stopped?: true}|null
+     * @return array{id: string, url: string|null, kind: string, state: string, stopped?: true, rootUrl?: string}|null
      */
     public function said(Editions $editions, string $root): ?array
     {
@@ -198,7 +198,10 @@ final class TopPage
         }
         $target = $editions->find($row['id']);
         $url = $target === null || Editions::isPrivate($target) ? null : $editions->siteUrlOf($target);
-        return ['id' => $row['id'], 'url' => $url, 'kind' => $row['kind'], 'state' => (string) $this->state($root)] + ($row['kind'] === 'stopped' ? ['stopped' => true] : []);
+        return ['id' => $row['id'], 'url' => $url, 'kind' => $row['kind'], 'state' => (string) $this->state($root)] + ($row['kind'] === 'stopped' ? ['stopped' => true] : [])
+            // The site's top's own address, where the editions are at addresses of their own (§14.11.4):
+            // the screen cannot tell it from where the top sends then.
+            + ($editions->editionUrl() !== null && $editions->rootUrl() !== null ? ['rootUrl' => $editions->rootUrl()] : []);
     }
 
     /**
@@ -224,16 +227,17 @@ final class TopPage
         }
         $get = $editions->settingsOf($row, $env);
         $checked = $get instanceof \Closure ? Editions::checkSettings($get, static fn (string $k): string => $k) : null;
-        return self::pageFor($kind, $folder, is_array($checked) ? $checked : null, Editions::visibilityOf($row) === 'public');
+        return self::pageFor($kind, $folder, is_array($checked) ? $checked : null, Editions::visibilityOf($row) === 'public', $editions->hostUrlOf($folder));
     }
 
     /**
      * The page for the edition kept in $folder (§14.6), as $kind says: one that sends the reader on
      * to it, or the words of a stopped site (StoppedPages', byte for byte). $checked is that edition's
      * settings (Editions::checkSettings; null when they cannot be read: the folder's name alone);
-     * its Search Console token is said only while it is shown to everyone ($public).
+     * its Search Console token is said only while it is shown to everyone ($public). $url: the
+     * edition's address of its own (Editions::hostUrlOf, §14.11.4), where it sends instead of the folder.
      */
-    public static function pageFor(string $kind, string $folder, ?array $checked, bool $public): string
+    public static function pageFor(string $kind, string $folder, ?array $checked, bool $public, ?string $url = null): string
     {
         if ($kind === 'stopped') {
             return $checked === null ? StoppedPages::page($folder . '/', null) : StoppedPages::pageFor($checked);
@@ -243,7 +247,7 @@ final class TopPage
         }
         [$name, $nameEn] = $checked !== null && ($checked['siteName'] ?? '') !== '' ? StoppedPages::namesFor($checked) : [null, null];
         $verification = $public && $checked !== null ? ($checked['google']['verification'] ?? null) : null;
-        return self::redirect($folder, $name, $nameEn, $verification);
+        return self::redirect($folder, $name, $nameEn, $verification, $url);
     }
 
     /**
@@ -253,11 +257,13 @@ final class TopPage
      * never the editions' name tags (the screens' own words), and in English too where the site has
      * English ($nameEn). With Search Console's token ($verification, checked by
      * Editions::checkSettings), its tag, so a property of the site's URL can be confirmed at the root.
+     * With $url (the edition's address of its own, made by Editions::hostUrlOf of the server's
+     * setting and the folder's name alone, §14.11.2), it sends there instead of to $folder/.
      */
-    public static function redirect(string $folder, ?string $name, ?string $nameEn, ?string $verification): string
+    public static function redirect(string $folder, ?string $name, ?string $nameEn, ?string $verification, ?string $url = null): string
     {
         $h = static fn (string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        $to = $folder . '/';
+        $to = self::destination($folder, $url);
         $link = '<a href="' . $h($to) . '">' . $h($to) . '</a>';
         $english = $nameEn === null ? '' : '<p lang="en">' . $h($nameEn) . ' is at ' . $link . '.</p>' . "\n";
         return "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
@@ -269,6 +275,21 @@ final class TopPage
             . '<p>' . ($name === null ? 'このサイト' : $h($name)) . 'は ' . $link . " にあります。</p>\n"
             . $english
             . "</body>\n</html>\n";
+    }
+
+    /**
+     * Where the page for $folder sends (§14.11.4): its address of its own ($url, Editions::hostUrlOf)
+     * when it is of the form, else the folder.
+     */
+    public static function destination(string $folder, ?string $url): string
+    {
+        return $url !== null && preg_match('#^https?://[a-z0-9.-]+(?::[0-9]{1,5})?/$#D', $url) === 1 ? $url : $folder . '/';
+    }
+
+    /** Where a page put at the top sends (its refresh's address), or null when it sends nowhere. */
+    public static function sendsTo(string $bytes): ?string
+    {
+        return preg_match('#<meta http-equiv="refresh" content="0; url=([^"]*)">#', $bytes, $m) === 1 ? html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8') : null;
     }
 
     private function make(): void

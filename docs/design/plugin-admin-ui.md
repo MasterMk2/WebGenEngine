@@ -225,7 +225,12 @@ Access-Control-Allow-Origin: *（モジュール（`.mjs`・`.js` と `_wge/api.
   - 枠の中の `api.mjs` は、口を受け取るために、枠の窓の `message` を 1 回だけ聞く。受けるのは、`event.source === window.parent`（自分の窓ではない）で、`event.ports.length === 1` で、中身がちょうど `{wge: 'plugin-ui', v: 1}` のものだけ。受けたら、聞くのをやめる（`plugin-ui-api.test.mjs` で縛る）
   - 受けた口に、すぐ `{wge: 'ready', v: 1}` を送る。エディタはこれを 10 秒（`READY_MS`）待ち、来なければ「プラグインの画面を読み込めませんでした。」と言って枠を捨てる。これより前に来たものは何もしない
   - だから、プラグインのモジュールは `api.mjs` を最初に（静的な `import` で）読む。あとから動的に読むと、口を受け取り損ねることがある
-  - 「窓の `message` を聞かない」の試験（`no-window-message.test.mjs`）は、枠の中で動く `packages/editor/plugin-ui/` を除いて、エディタのすべてのモジュールとページを読む。口（`port…`）の `onmessage` だけを許し、`addEventListener('message', …)` はどこにも書かない
+  - 「窓の `message` を聞かない」の試験（`no-window-message.test.mjs`）は、枠の中で動く `packages/editor/plugin-ui/` を除いて、エディタのすべてのモジュールとページを読む。口（`port`・`port1`・`port2`）と、自分で作った専用の Worker（変数 `worker`）の `onmessage` だけを許し、`addEventListener('message', …)` はどこにも書かない
+    - 専用の Worker の答えは、その Worker からしか来ない（枠やほかの窓からは来ない）ので、`worker.onmessage`・`worker.onmessageerror` は許す。許す名前は `worker` の 1 つだけ（`myWorker`・`workers` などは捕まえる）（B15、2026-12-13）
+    - Worker の入口のファイル（名前が `-worker.mjs` で終わるもの。今は `classic-worker.mjs` だけ）は読まない。Worker の中でしか動かず、Worker の大域（`self`）には窓が無いので、そこで `message` を聞いてよい。そのかわり、同じ試験で次を縛る（B15。classic-theme-import.md §3.8）
+      - どのモジュール・ページも、そのファイルを読み込まない（`from`・`import(…)`・ページの `<script src>`）
+      - そのファイルの名前は、`new Worker(new URL('./…-worker.mjs', import.meta.url), { type: 'module' })` の形でだけ出る
+      - 読まないファイルは、ちょうど `classic-worker.mjs` だけ（増えたら試験が落ちるので、目に入る）
     - この試験はソースの文字を見る仕掛け。`message` と `messageerror` を同じに扱い、`??=`・`||=`・`&&=`、`?.(`、名前の前のコメント、かっこや呼び出しのあとの `.onmessage`、文字列の中の名前（`window['onmessage']`・`Reflect.set`）、オブジェクトの鍵（`Object.assign(window, { onmessage })`）も捕まえる（#286 のレビュー）。捕まえないのは、変数に入れた名前や組み立てた名前（`window[name] = f`）。動かして確かめるのは、PR 3 の後半の Playwright の通し（窓へ `postMessage` しても何も起きないこと）
 
 ### 2.2 プラグインが使うモジュール

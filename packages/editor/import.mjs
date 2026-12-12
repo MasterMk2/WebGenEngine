@@ -19,6 +19,8 @@ const fileNote = $('file-note').textContent;
 // The file checked, its bytes as sent, and the check's report (null: none yet).
 let checked = null;
 let busy = false;
+// The zip's part (classic-import.mjs), once read.
+let zip = null;
 
 const ping = await call('/ping');
 if (loginNeeded(ping)) await goToLogin();
@@ -52,6 +54,8 @@ $('run').addEventListener('click', () => run());
 
 async function check() {
   const file = $('file').files[0] ?? null;
+  // A zip still being opened and converted is stopped (classic-theme-import.md §3.8, B15).
+  zip?.cancelCheck();
   checked = null;
   $('check').hidden = true;
   $('result').hidden = true;
@@ -129,9 +133,8 @@ function checkBlock(report) {
 
 /** The zip's part (classic-import.mjs), read the first time a zip is chosen; what it needs of this page is handed to it. */
 async function checkZip(file) {
-  let zip;
   try {
-    zip = await import('./classic-import.mjs');
+    zip ??= await import('./classic-import.mjs');
   } catch {
     status($('status'), '画面の一部を読み込めませんでした。再読み込みしてから、もう一度選択してください。', 'error');
     return;
@@ -141,9 +144,10 @@ async function checkZip(file) {
     limits: state.limits,
     checkBlock,
     resultBlock,
-    busy: (on) => {
+    // canChoose: another file may be chosen meanwhile (the zip opened and converted: choosing stops it).
+    busy: (on, { canChoose = false } = {}) => {
       busy = on;
-      $('file').disabled = on;
+      $('file').disabled = on && !canChoose;
     },
     done: async () => {
       $('file').value = '';
