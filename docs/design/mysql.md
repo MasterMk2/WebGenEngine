@@ -782,6 +782,25 @@ WGE_DATA/backups/20261211-150000-auto/
   - 目録の DDL が 120 秒の読みの上限を超えた場合：その要求は誤りになり、次に開いたとき、無いものだけを作り直して進む（レビュー担当の読み。計測していない）
   - インストーラーの `'wgck'` の直書き：`MysqlDb::THROWAWAY_STEM` と同じであることを `test-installer-db.php` で縛った
 
+### 6.5 統合試験の MySQL での飛ばしを減らす（2026-12-12、`test/mysql-integration-20261212`。§6.3 の「外す前に要る」の残り）
+
+**飛ばさなくしたもの**（`TestDb::sqliteOnly` の 16 か所のうち 8 か所）：
+- バックアップと復元の 7 か所（`test-forms`・`test-media`・`test-standalone`・`test-taxonomy`・`test-wp-import` の 2 か所・`test`）。どれもバックアップを Api か `Backups` を通して取って戻すだけで、写しそのものを読まないので、MySQL では行の形のバックアップでそのまま回る
+- `test-operations` の第 8 部から最後まで（バックアップの中身、別のプロセスが書くあいだの写し、残す数、戻すこと、ページの書き直し）。バックアップそのものを読む所は、ある形で読む：
+  - 第 8 部：写しの表の一覧と行は、MySQL では manifest の `tables` と `tables/*.jsonl`（`Backups::checkTables` で読み戻し、利用者 1 人と公開中のページ 1 つ）
+  - 第 9 部：書き手のプロセスは、MySQL では試験と同じ前置き（`TestDb::entryArgs` の定数）に書き、写しごとにページと版が合うかを `tables/pages.jsonl`・`versions.jsonl` から数える（書き込みの錠を取ったトランザクションで読む、§4.2 の一貫性の確かめ）
+  - 第 11 部：読み戻せないバックアップは、MySQL では表の行（`tables/pages.jsonl`）を壊す。前の版のバックアップは、`page_meta` の行から新しい列を除き、manifest のハッシュを書き直して作る
+
+**飛ばしたままのもの**（8 か所。SQLite に固有のこと。`test-wp-import` の 1 か所は、前はバックアップの名で飛ばしていたが、前の版の表を手で作るのが本体なので、その名にした）：`PRAGMA query_only` で書き込みを断る DB（`test-forms`）、表の代わりに置いた `CREATE VIEW`（`test-forms`）、前の版の表を手で作ること（`test` の 2 か所、`test-wp-import` の 2 か所。MySQL では目録が今の版の形で表を作るので、前の版の表は無い）、trusted-front.php（前段の形、データは SQLite。§3.5）の 2 か所（`test-forms`・`test-operations`）
+
+**mysql の組に載せたもの**：`test-site-source`・`test-theme-parts`・`test-passkeys`（どれも DB を 1 か所で開いていたので `TestDb::open` にした。`test-passkeys` の第 9 部の `LockWatchingPdo` は SQLite の錠を見る試験なので、SQLite のまま）
+
+**載せないもの（理由）**：
+- `test-editions`・`test-switch`（と `test-editions-admin`・`test-edition-visibility`）：エディションは範囲の外（§3.5。エディションの DB は SQLite）
+- `test-security`（DB を開く所が 23）・`test-mail`（10）・`test-analytics`（7）・`test-tag-manager`（7）・`test-design`（6）：開く所が多く、`TestDb` に替える費用が大きい。試しているのは DB の外のこと（安全性の状態の判定・メールと SMTP・ページの頭に書くタグ・テーマ）で、DB に読み書きする道（`Accounts`・`Api`・`Notices`・`Design` の保存）は、組に載っている `test`・`test-standalone`・`test-forms`・`test-operations` で MySQL を通る。`test-security` の「保存先のサーバー」の項目は、SQLite の PDO をサーバーの代わりにして試し、本物の接続は `test-db.php` の第 5 部で通る
+- `test-plugin-tools`：プラグインの開発者向けの JSON Schema とサーバーの確かめを突き合わせる試験で、DB は道具として開くだけ（SQLite に固有の所は無いが、MySQL で回す意味が薄い）
+- `test-sql-portable`（SQLite の版の幅を見る試験）・`test-php-serialized`・`test-zip`（DB を使わない）
+
 ## 7. 持ち主の判断
 
 2026-12-12 にすべて決まった（§7.1）。下の表は、聞いたときの選択肢と推奨のまま残す。

@@ -423,6 +423,8 @@ h3.wge-heading { font-size: 1.125rem; }
 .wge-posts-categories-title { margin: 0 0 var(--wge-space-sm); font-size: 1rem; }
 .wge-posts-categories-list { display: flex; flex-wrap: wrap; gap: var(--wge-space-xs) var(--wge-space-sm); margin: 0; padding: 0; list-style: none; }
 .wge-posts-back { margin-block: var(--wge-space-lg) 0; }
+/* The way to a list's other pages under its posts (blog.md §14): the posts' pager, set off from the list. */
+.wge-posts-pager { margin-block: var(--wge-space-lg) 0; }
 /* The theme sets second-level headings on a light band of the main colour (rendering.md §4.1), on the
    page's own ground only, as the line of "rule". In a post the band stands in place of the frame's
    line under them, which weighs more (classic-theme-import.md §3.7.9). */

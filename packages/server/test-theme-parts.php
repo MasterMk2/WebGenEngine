@@ -24,6 +24,8 @@ require __DIR__ . '/Accounts.php';
 require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Wxr.php';
+// Its data in SQLite, or in MySQL where WGE_TEST_MYSQL names a server (CI's mysql jobs).
+require __DIR__ . '/test-db-open.php';
 require __DIR__ . '/WpContent.php';
 require __DIR__ . '/PhpSerialized.php';
 require __DIR__ . '/WpData.php';
@@ -119,7 +121,7 @@ $send = static fn (array $files, bool $dryRun, array $more = []): string => json
  * contact.html, and the converter of its theme's parts. [db, api, site folder, the converter].
  */
 $cafe = static function (string $name, array $o = []) use ($tmp, $format, $renderer, $schema, $now, $json): array {
-    $db = PageStore::openDatabase('sqlite::memory:');
+    $db = TestDb::open('sqlite::memory:');
     $dir = $tmp . '/' . $name;
     $api = new Api($db, $dir, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: ($o['blog'] ?? true) ? new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/') : null, site: ($o['site'] ?? true) ? new Site($o['siteName'] ?? '合成の喫茶店', $schema, $o['langs'] ?? null) : null, edition: $o['edition'] ?? null, hosts: $o['hosts'] ?? null);
     foreach ($o['pages'] ?? [['top', 'index.html', 'トップ'], ['about-index', 'about/index.html', '店について'], ['menu', 'menu.html', 'メニュー表'], ['contact', 'contact.html', 'お問い合わせ']] as [$id, $path, $title]) {

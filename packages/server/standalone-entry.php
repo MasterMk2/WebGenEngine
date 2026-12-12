@@ -805,6 +805,8 @@ $standalone = new Standalone(
     forms: $forms,
     // The forms' rules, seen and changed by admins (rules.md).
     rules: $opened['rules'],
+    // Why the forms are off, when they are: their ways' 404 says it (no site's address set).
+    formsOff: $opened['formsOff'] ?? null,
     secondFactorRequired: $secondFactor === 'required',
     secondFactorResetFile: $data . '/reset-second-factor.txt',
     // The site's settings, theme and data types from the admins' screen (site-settings.md).

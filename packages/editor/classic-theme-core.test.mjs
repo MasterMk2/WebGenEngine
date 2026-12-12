@@ -236,6 +236,116 @@ test('without marks or landmarks: the names, matched whole (#primary is not #pri
   layoutsHold(r);
 });
 
+// Boxes a plugin puts in the body beside the theme's wrapper (a banner placed over the top, a line after
+// the page): found in a real export (classic-theme-import.md §3.12, 1). Each page's body gets both.
+const besideWrapper = (data) => {
+  const out = plain(data);
+  for (const box of Object.values(out.pages)) {
+    const s = { display: 'block', fontSize: '12px', fontWeight: '400', lineHeight: '18px', color: 'rgb(51, 51, 51)' };
+    const end = Math.max(...box.body.kids.map((k) => k.rect.y + k.rect.h));
+    const n = box.body.kids.length;
+    box.body.kids.push(
+      { key: `0/${n}`, tag: 'div', cls: 'banner-over', rect: { x: 0, y: 0, w: 200, h: 20 }, s: { ...s, position: 'absolute' }, text: 'お知らせの帯' },
+      { key: `0/${n + 1}`, tag: 'p', cls: 'plugin-credit', rect: { x: 0, y: end, w: box.viewport, h: 18 }, s, text: 'このサイトはプラグインを使っています' },
+    );
+    box.body.rect.h = end + 18;
+  }
+  return out;
+};
+
+test('boxes beside the theme\'s wrapper in the body: the same header, the wrapper\'s sections still found', () => {
+  const data = load(P0);
+  const base = inferClassicTheme(data, opts);
+  const beside = besideWrapper(data);
+  const r = inferClassicTheme(beside, opts);
+  assert.ok(r.header, `the header made: ${r.report.filter((l) => l.code === 'no-header').map(lineOf)}`);
+  assert.equal(r.header.source, base.header.source);
+  assert.ok(r.footer);
+  assert.equal(r.layouts.post.source, base.layouts.post.source);
+  assert.ok(!r.report.some((l) => l.code === 'no-header'));
+  // The banner placed over the page is said, once; the line after the page is the footer's last.
+  assert.deepEqual(r.report.filter((l) => l.code === 'overlay').map((l) => l.title), ['「お知らせの帯」']);
+  assert.ok(r.footer.source.includes('このサイトはプラグインを使っています'), r.footer.source);
+  assert.deepEqual(uncovered(beside, r), []);
+});
+
+// A long page: the theme's content row 9 in 10 of the wrapper's height, its header and footer each
+// under 1 in 10. They are the theme's own rows, not boxes beside it: the wrapper is not gone through
+// to the content row (the review of the fix of §3.12's 1). The content row and its columns grown, what is
+// after it moved down.
+const tall = (data, by = 3000) => {
+  const out = plain(data);
+  for (const box of Object.values(out.pages)) {
+    const path = [box.body];
+    while (path.at(-1).kids.length === 1 && path.at(-1).kids[0].kids.length > 0) path.push(path.at(-1).kids[0]);
+    const wrap = path.at(-1);
+    if (wrap.kids.length < 2) continue;
+    const mid = [...wrap.kids].sort((a, b) => b.rect.h - a.rect.h)[0];
+    const end = mid.rect.y + mid.rect.h;
+    const grow = (n, bottom) => {
+      n.rect.h += by;
+      for (const k of n.kids ?? []) if (Math.abs(k.rect.y + k.rect.h - bottom) < 60) grow(k, k.rect.y + k.rect.h);
+    };
+    const down = (n) => {
+      n.rect.y += by;
+      (n.kids ?? []).forEach(down);
+    };
+    grow(mid, end);
+    for (const k of wrap.kids) if (k !== mid && k.rect.y >= end - 1) down(k);
+    for (const n of path) n.rect.h += by;
+  }
+  return out;
+};
+for (const name of ['footer-widgets', 'no-sidebar']) {
+  test(`a long page (${name}): the theme's header, footer and layouts as on a short one`, () => {
+    const data = load(cases.find((c) => c.dir.endsWith(`/${name}`)));
+    const base = inferClassicTheme(data, opts);
+    const r = inferClassicTheme(tall(data), opts);
+    assert.equal(r.header?.source, base.header?.source);
+    assert.equal(r.footer?.source, base.footer?.source);
+    for (const k of Object.keys(base.layouts)) assert.equal(r.layouts[k]?.source ?? null, base.layouts[k]?.source ?? null, k);
+  });
+}
+test('a long page with boxes beside the theme\'s wrapper: the same header and layouts as without them', () => {
+  const long = tall(load(P0));
+  const base = inferClassicTheme(long, opts);
+  const r = inferClassicTheme(besideWrapper(long), opts);
+  assert.equal(r.header?.source, base.header?.source);
+  for (const k of Object.keys(base.layouts)) assert.equal(r.layouts[k]?.source ?? null, base.layouts[k]?.source ?? null, k);
+  assert.deepEqual(r.report.filter((l) => l.code === 'overlay').map((l) => l.title), ['「お知らせの帯」']);
+});
+
+// The top page's title outside its text (a theme's entry-title over a static front page): in WGE the
+// top page's own text holds it, as its first heading 1 (the import from WordPress's front page), so the
+// top page's layout must not write it again (classic-theme-import.md §3.12, 2).
+const withFrontTitle = (data, words) => {
+  const out = plain(data);
+  for (const [name, box] of Object.entries(out.pages)) {
+    if (!name.startsWith('front-')) continue;
+    const find = (n) => ((n.marks ?? []).some((m) => m.mark === 'content') ? n : (n.kids ?? []).map(find).find(Boolean) ?? null);
+    const findParent = (n, kid) => ((n.kids ?? []).includes(kid) ? n : (n.kids ?? []).map((k) => findParent(k, kid)).find(Boolean) ?? null);
+    const content = find(box.body);
+    const article = findParent(box.body, content);
+    // (After its other boxes in the list, as the export's keys go; drawn above the text.)
+    article.kids.push({ key: `${article.key}/${article.kids.length}`, tag: 'h1', cls: 'entry-title', rect: { x: content.rect.x, y: content.rect.y - 44, w: content.rect.w, h: 40 }, s: { display: 'block', fontSize: '30px', fontWeight: '700', lineHeight: '40px', color: 'rgb(51, 51, 51)' }, text: words });
+  }
+  return out;
+};
+
+test('the top page\'s title over its text: not written again in the top page\'s layout (its text holds it)', () => {
+  const data = load(P0);
+  const title = data.site.front.page.title;
+  const r = inferClassicTheme(withFrontTitle(data, title), opts);
+  assert.ok(r.layouts.front, 'the top page\'s layout made');
+  assert.ok(r.layouts.front.source.includes('<Content'), r.layouts.front.source);
+  assert.ok(!r.layouts.front.source.includes(title), r.layouts.front.source);
+  assert.ok(!r.report.some((l) => l.code === 'heading1' && l.title.includes(title)), r.report.filter((l) => l.code === 'heading1').map(lineOf).join('\n'));
+  // Another heading 1 there (not the page's title) is the theme's own: kept, as a heading 2, and said.
+  const other = inferClassicTheme(withFrontTitle(data, '季節のおすすめ'), opts);
+  assert.ok(other.layouts.front.source.includes('季節のおすすめ'), other.layouts.front.source);
+  assert.ok(other.report.some((l) => l.code === 'heading1' && l.title.includes('季節のおすすめ')));
+});
+
 test('without marks, landmarks or names: the first band is the header and the last the footer', () => {
   const data = load(P0);
   const marked = inferClassicTheme(data, opts);

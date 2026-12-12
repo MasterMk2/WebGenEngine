@@ -486,8 +486,8 @@ check($status === 422 && $refused['code'] === 'broken' && (int) $db->query('SELE
 
 // ------------------------------------------------- part 10: a restore takes the pages back, then they are taken in again
 
-// (A backup is a copy of SQLite's file; MySQL's form is still to come, mysql.md §6, 6.)
-if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+// (A backup is a copy of SQLite's file, or on MySQL its tables' rows: mysql.md §4.2.)
+{
     $rData = $tmp . '/restore-data';
     $rSite = $tmp . '/restore-site';
     mkdir($rData, 0775, true);
@@ -1713,8 +1713,9 @@ check($formsOf22($srcK22(43)) === [] && str_contains($srcK22(43), '<ListItem>項
 [$db22k, $api22k] = [null, null];
 
 // A restore to before the import takes the names back with the pages (Backups::RESTORED); taken in
-// again, the same names are made again. (A backup is a copy of SQLite's file: mysql.md §6, 6.)
-if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+// again, the same names are made again. (A backup is a copy of SQLite's file, or on MySQL its
+// tables' rows: mysql.md §4.2.)
+{
     $kData22 = $tmp . '/cf7-restore-data';
     mkdir($kData22, 0775, true);
     $kdb22 = TestDb::open('sqlite:' . $kData22 . '/wge.sqlite');
@@ -2120,9 +2121,9 @@ if (TestDb::sqliteOnly('a table of an older version, made by hand')) {
 }
 
 // Information (a): the record's new columns have defaults: a backup of before them (site, cf7, name,
-// run) is put back over the table as it is now, and the next import works. (A backup is a copy of
-// SQLite's file, and the table of before is made by hand: mysql.md §6, 6.)
-if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+// run) is put back over the table as it is now, and the next import works. (The table of before is
+// made by hand: on MySQL the catalog makes it as this version has it, so there is no table of before.)
+if (TestDb::sqliteOnly('a table of an older version, made by hand')) {
     $kData24 = $tmp . '/cf7-old-backup';
     mkdir($kData24, 0775, true);
     $kdb24 = TestDb::open('sqlite:' . $kData24 . '/wge.sqlite');
@@ -2580,6 +2581,80 @@ $maps25 = json_decode($out25, true);
 check($code25 === 0 && is_array($maps25) && array_slice($maps25, 0, 4) === [413, null, false, true] && $maps25[4] < 64, 'choices of 380,000 pairs in all: 413 before they are decoded, at 128M (' . substr($out25, 0, 300) . ')');
 
 [$db25, $api25, $imp25] = [null, null, null];
+
+// ------------------------------------------------- part 25b: what ACF's values point to, across the export's files (classic-theme-import.md §3.12, 3 and 4)
+// Found in a real export: a reference to a post of another of the export's WXR files was said to be
+// "not in the export", and a page link to the old site's list of a post type kept the old address
+// though the import made that list. With the export's table of addresses (content/links.json) sent:
+// a post of another file is said as such (not moved: its title is not in this file), and an address of
+// the old site goes where the import put it (a page, the list of a data type), else is said.
+[$db25b, $api25b, $imp25b] = $acfSite25('acf-links', $shared25['declaration']);
+$xml25b = $export25([
+    $wp(2, 'page', '<p>会社の紹介。</p>', ['title' => '会社概要', 'name' => 'company', 'link' => 'https://old.example.com/company/']),
+    $wp(31, 'product', '', ['title' => 'スニーカー', 'name' => 'sneaker', 'extra' => $f25('guide_page', 'field_prod_guide', '70') . $f25('related', 'field_prod_related', serialize(['99', '98']))]),
+    $wp(36, 'product', '', ['title' => '一覧へ', 'name' => 'to-list', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://old.example.com/product/')]),
+    $wp(37, 'product', '', ['title' => '会社へ', 'name' => 'to-company', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://old.example.com/company/')]),
+    $wp(38, 'product', '', ['title' => 'どこにも', 'name' => 'to-gone', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://old.example.com/gone/')]),
+    $wp(39, 'product', '', ['title' => 'よそへ', 'name' => 'to-other', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://other.example.org/page/')]),
+    // The old site's host as the import takes it: "www.", a port and no last "/" are the same list.
+    $wp(40, 'product', '', ['title' => 'wwwへ', 'name' => 'to-www', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://www.old.example.com:8443/product')]),
+    // A post's table (made before the things): the list's address too.
+    $wp(63, 'post', '<p>本文。</p>', ['title' => '一覧のお知らせ', 'extra' => $f25('list_link', 'field_post_list', 'https://old.example.com/product/')]),
+]);
+$links25b = ['version' => 1, 'base' => 'https://old.example.com', 'items' => [
+    ['id' => 70, 'type' => 'post', 'status' => 'publish', 'guid' => 'https://old.example.com/?p=70', 'link' => 'https://old.example.com/2026/12/far/', 'date' => '2026-12-01 10:00:00', 'name' => 'far', 'parent' => 0, 'file' => 2],
+    ['id' => 99, 'type' => 'product', 'status' => 'publish', 'guid' => 'https://old.example.com/?p=99', 'link' => 'https://old.example.com/product/far/', 'date' => '2026-12-01 10:00:00', 'name' => 'far', 'parent' => 0, 'file' => 2],
+    // One the table puts in no file: not said to be in another.
+    ['id' => 98, 'type' => 'product', 'status' => 'publish', 'guid' => 'https://old.example.com/?p=98', 'link' => 'https://old.example.com/product/nowhere/', 'date' => '2026-12-01 10:00:00', 'name' => 'nowhere', 'parent' => 0, 'file' => null],
+]];
+$acfL25b = $acf25;
+$acfL25b['posts'][] = ['label' => '一覧へのリンク', 'kind' => 'text', 'how' => 'post', 'from' => 'acf', 'key' => 'field_post_list', 'meta' => 'list_link', 'max' => 500];
+$sendL25b = static fn (bool $dryRun): string => json_encode(['name' => 'acf.xml', 'data' => base64_encode($xml25b), 'dryRun' => $dryRun, 'acf' => $acfL25b, 'links' => $links25b]);
+[$s, $done25b] = $imp25b->handle('POST', '/api/import', $sendL25b(false), 'chief');
+$r25b = $done25b['report'] ?? null;
+check($s === 200 && ($r25b['acf'] ?? null) !== null, 'with the table of addresses: 200: ' . json_encode([$s, $done25b['reason'] ?? null, $done25b['message'] ?? null], JSON_UNESCAPED_UNICODE));
+check($codes25($entryOf25($r25b, 31)) === ['guide_page:elsewhere', 'related:elsewhere', 'related:missing'], 'a post and a product of another of the export\'s files: said as such, not as missing (one of no file: missing): ' . json_encode($entryOf25($r25b, 31), JSON_UNESCAPED_UNICODE));
+check(str_contains(AcfValue::NOTES['elsewhere'] ?? '', '別の WordPress のエクスポートファイル'), 'and in words that say so: ' . (AcfValue::NOTES['elsewhere'] ?? '(none)'));
+check(($fields25($db25b, 'data-product-to-list')['guide_page'] ?? null) === '/product/' && $codes25($entryOf25($r25b, 36)) === [], 'a page link to the old list of the post type: the list the import made (/product/): ' . json_encode([$fields25($db25b, 'data-product-to-list'), $entryOf25($r25b, 36)], JSON_UNESCAPED_UNICODE));
+check(($fields25($db25b, 'data-product-to-company')['guide_page'] ?? null) === '/company/' && $codes25($entryOf25($r25b, 37)) === [], 'a page link to a page taken in: its new address: ' . json_encode($fields25($db25b, 'data-product-to-company'), JSON_UNESCAPED_UNICODE));
+check(($fields25($db25b, 'data-product-to-gone')['guide_page'] ?? null) === 'https://old.example.com/gone/' && $codes25($entryOf25($r25b, 38)) === ['guide_page:old-address'], 'an address of the old site where nothing was taken in: kept, and said: ' . json_encode([$fields25($db25b, 'data-product-to-gone'), $entryOf25($r25b, 38)], JSON_UNESCAPED_UNICODE));
+check(($fields25($db25b, 'data-product-to-other')['guide_page'] ?? null) === 'https://other.example.org/page/' && $codes25($entryOf25($r25b, 39)) === [], 'an address of another site: as it is, nothing said');
+check(($fields25($db25b, 'data-product-to-www')['guide_page'] ?? null) === '/product/', 'the old site\'s host with "www.", a port, no last "/": the same list: ' . json_encode($fields25($db25b, 'data-product-to-www'), JSON_UNESCAPED_UNICODE));
+$post25b = $sourceOf($db25b, itemOf($r25b, 63)['id'] ?? null);
+check(str_contains($post25b, '<Cell>/product/</Cell>') && !str_contains($post25b, 'old.example.com/product'), 'a post\'s table, made before the things: the list\'s address too: ' . $post25b);
+// The list's page moved in the editor after the first import, and another page put at its old place
+// (#214's review, low 1): a second import's page link to the old list goes where the list is now.
+$listId25b = '';
+foreach ($r25b['acf']['types'] ?? [] as $t) {
+    if (($t['cpt'] ?? null) === 'product') {
+        $listId25b = (string) ($t['archive']['id'] ?? '');
+    }
+}
+[$sMoved25b] = $api25b->handle('POST', '/api/pages/' . $listId25b . '/meta', json_encode(['title' => '商品', 'path' => 'items/index.html']), $json);
+[$sOther25b] = $api25b->handle('POST', '/api/pages/campaign/load', json_encode(['initialSource' => "<Text>キャンペーン</Text>\n", 'meta' => ['title' => 'キャンペーン', 'path' => 'product/index.html']]), $json);
+$xmlMoved25b = $export25([$wp(41, 'product', '', ['title' => '移した一覧へ', 'name' => 'to-moved', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://old.example.com/product/')])]);
+[$s, $moved25b] = $imp25b->handle('POST', '/api/import', $send25($xmlMoved25b, false, $acfL25b), 'chief');
+check($listId25b !== '' && $sMoved25b === 200 && $sOther25b === 200 && $s === 200 && ($fields25($db25b, 'data-product-to-moved')['guide_page'] ?? null) === '/items/', 'the list moved after the first import, another page at its old place: a second import\'s page link to the old list goes where the list is now (/items/), not to that page: ' . json_encode([$listId25b, $sMoved25b, $sOther25b, $s, $fields25($db25b, 'data-product-to-moved'), $entryOf25($moved25b['report'] ?? null, 41)], JSON_UNESCAPED_UNICODE));
+// An old site in a folder (#214's review, info 2): an address of the same host outside the folder is not
+// one of its lists (WordPress did not make it): kept, and said as an old address.
+[$dbBase25b, , $impBase25b] = $acfSite25('acf-base', $shared25['declaration']);
+$xmlBase25b = str_replace(
+    ['<wp:base_site_url>https://old.example.com</wp:base_site_url>', '<wp:base_blog_url>https://old.example.com</wp:base_blog_url>'],
+    ['<wp:base_site_url>https://old.example.com/wp</wp:base_site_url>', '<wp:base_blog_url>https://old.example.com/wp</wp:base_blog_url>'],
+    $export25([
+        $wp(42, 'product', '', ['title' => '中の一覧へ', 'name' => 'in-base', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://old.example.com/wp/product/')]),
+        $wp(43, 'product', '', ['title' => '外の一覧へ', 'name' => 'out-of-base', 'extra' => $f25('guide_page', 'field_prod_guide', 'https://old.example.com/product/')]),
+    ]),
+);
+[$s, $based25b] = $impBase25b->handle('POST', '/api/import', $send25($xmlBase25b, false, $acfL25b), 'chief');
+check($s === 200 && ($fields25($dbBase25b, 'data-product-in-base')['guide_page'] ?? null) === '/product/', 'an old site in /wp: its list\'s address (/wp/product/) goes to the list made: ' . json_encode([$s, $based25b['reason'] ?? null, $fields25($dbBase25b, 'data-product-in-base')], JSON_UNESCAPED_UNICODE));
+check(($fields25($dbBase25b, 'data-product-out-of-base')['guide_page'] ?? null) === 'https://old.example.com/product/' && $codes25($entryOf25($based25b['report'] ?? null, 43)) === ['guide_page:old-address'], 'and the same host\'s /product/ outside /wp: not its list; kept and said: ' . json_encode([$fields25($dbBase25b, 'data-product-out-of-base'), $entryOf25($based25b['report'] ?? null, 43)], JSON_UNESCAPED_UNICODE));
+[$dbBase25b, $impBase25b] = [null, null];
+// Without the table of addresses, as before: the post of the other file is "missing".
+[$dbN25b, , $impN25b] = $acfSite25('acf-nolinks', $shared25['declaration']);
+[$s, $noLinks25b] = $impN25b->handle('POST', '/api/import', $send25($xml25b, false, $acfL25b), 'chief');
+check($s === 200 && $codes25($entryOf25($noLinks25b['report'] ?? null, 31)) === ['guide_page:missing', 'related:missing'], 'without the table of addresses: missing, as before: ' . json_encode($entryOf25($noLinks25b['report'] ?? null, 31), JSON_UNESCAPED_UNICODE));
+[$db25b, $api25b, $imp25b, $dbN25b, $impN25b] = [null, null, null, null, null];
 
 // ------------------------------------------------- part 26: a top page as it was made (classic-theme-import.md §3.11)
 

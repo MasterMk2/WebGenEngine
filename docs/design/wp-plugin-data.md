@@ -1176,7 +1176,7 @@ WordPress
    - 文字：1 行は制御文字（改行・タブも）を空白にし、前後の空白を除き、`max` 字（コードポイント）で切る。複数行は `\r\n`・`\r` を `\n` にし、改行とタブのほかの制御文字を除く。孤立したサロゲートは除く（PHP では UTF-8 の誤りとして来ない）
    - HTML（`wysiwyg`・本文）を文字に（`htmlToText`。描かない）：前から 1 回読む。`<p>`・`<div>`・`<h1>`〜`<h6>`・`<blockquote>`・`<pre>`・`<ul>`・`<ol>`・`<table>`・`<section>`・`<article>`・`<header>`・`<footer>`・`<figure>`・`<hr>`・`<dl>`・`<address>` は開きも閉じも空行、`<br>`・`<li>`・`<tr>`・`<dt>`・`<dd>`・`<figcaption>`・`<caption>` は開きだけ改行、ほかのタグは消す。`<script>`・`<style>` は閉じのタグ（英字の大文字小文字を問わない）まで消し、閉じが無ければ残りを全部消す。閉じない `<!--` も残りを消す。`>` の無い `<` から後は文字のまま。参照は `&amp;`・`&lt;`・`&gt;`・`&quot;`・`&apos;`・`&#39;`・`&nbsp;`（空白）と数の参照（0・サロゲート・範囲外は消す）だけ読み、ほかはそのまま。最後に空白とタブの続きを 1 つに、行の前後の空白を除き、3 つ以上の改行を 2 つに、前後を除く
    - アドレスは `data-core.mjs`（`Data.php`）と同じ形と 2,000 字。整数は `^[-+]?[0-9]{1,10}$` で ±10 億。選択肢は `map` でラベルに直し、`values` に無ければ空。`ref` は件の名前が `data-<to>-<名前>` に収まる形のときだけ
-   - 注記（`notes`）：`cut`・`not-int`・`not-url`・`not-choice`・`missing`・`unread`・`as-is`・`image`（`url` つき）。文は `NOTE_WORDS`
+   - 注記（`notes`）：`cut`・`not-int`・`not-url`・`not-choice`・`missing`・`unread`・`as-is`・`image`（`url` つき）。文は `NOTE_WORDS`。2026-12-12 に `elsewhere`（参照先が別の WordPress のエクスポートファイルにある）と `old-address`（旧サイトのアドレスのまま）を足した（classic-theme-import.md §3.12 の見つけたことの 3・4）
 7. 1 件の値は `Data::checkEntry` を通す。合わない値は空にして、件と項目を報告する（§3.5）
 8. 記事・固定ページの表：`posts`・`pages` の項目の順に、値が空でないものを行にする（見出しは `label`）。`how: "image"` は表に入れず、元のアドレスを画像の一覧に出す
 9. `password`・`user` などの移さない種類は `importData` に入らない。入ってきても `convertValue` は読まない（`unread`）
@@ -1293,7 +1293,7 @@ WordPress
 
 - 実物の ACF の書き出しと WXR（移行用プラグイン #138 の今の書き出しで、ACF の無料版のグループと値を持つ WordPress から）。§6 の手元の Docker の WordPress での通しの試験は D3b のあと → 2026-12-12 に確かめた（B16。ACF 6.8.13。classic-theme-import.md §3.12）：ACF で作った投稿タイプ `product` の 2 件が WXR（15 個に分けたうちの 1 つ）に入り、値は `名前`・`_名前`（フィールドのキー）の組の postmeta で入る。WGE の画面で選ぶと、データの種類「商品」・下書きの件 2 件・一覧のページ（`/products/`）・記事の表ができた
 - `acf.json` の `postTypes`・`taxonomies` の形（`post_type`・`labels.name`・`has_archive`・`has_archive_slug`・`taxonomy`）は ACF のソースの記憶による → 6.8.13 の書き出しで確かめた：`postTypes` の 1 件は `key`・`title`・`post_type`・`labels`（`name`・`singular_name`）・`public`・`has_archive`（真偽）・`has_archive_slug`・`taxonomies`・`supports`・`rewrite`・`can_export` など。`taxonomies` の 1 件は `key`・`title`・`taxonomy`・`object_type`・`labels`・`hierarchical`・`public` など。どちらも ACF の画面の書き出しと同じ `acf_prepare_internal_post_type_for_export()` の形
-- ACF の値の保存の形（§8.2 のまま）。`number` の `step` が空のときにブラウザが整数しか受けないこと、`page_link` がアーカイブのアドレスを文字で持つこと、1 つの `taxonomy` が id の文字列で入ること → 1 つの `taxonomy` は画面が id の文字列で書くことを確かめた。`page_link` は、入れたアーカイブのアドレスの文字を画面がそのまま書き戻した（§8.2 の行。どちらも画面で選び直してはいない）。`page_link` の値は旧サイトのアドレスのまま件に入る（classic-theme-import.md §3.12 の見つけたことの 4）。`number` の `step` が空のときのブラウザは見ていない（値は `480` で、整数だけ）
+- ACF の値の保存の形（§8.2 のまま）。`number` の `step` が空のときにブラウザが整数しか受けないこと、`page_link` がアーカイブのアドレスを文字で持つこと、1 つの `taxonomy` が id の文字列で入ること → 1 つの `taxonomy` は画面が id の文字列で書くことを確かめた。`page_link` は、入れたアーカイブのアドレスの文字を画面がそのまま書き戻した（§8.2 の行。どちらも画面で選び直してはいない）。`page_link` の値は旧サイトのアドレスのまま件に入った（classic-theme-import.md §3.12 の見つけたことの 4）→ 2026-12-12 に直した：値がアドレス（記事やページの id でない文字）のとき、同じインポートで作る一覧のページ（旧サイトの一覧と同じアドレス）か、インポートした記事・ページのアドレス（本文のリンクの読み替えと同じ `WpImport::linkToOf`）に読み替える。旧サイトのアドレスで、インポートしたものを指していないものはそのままにし、`old-address`（「旧サイトのページを指しています。インポートした記事・ページではないため、旧サイトのアドレスのままです。」）で報告する。ほかのサイトのアドレスはそのまま。読み替えは本番と事前チェックの件の値と、記事・ページの ACF の表の値で行い（一覧のページの行き先は、表を作る前に `ImportData::planLists` で決める）、画面の核（`convertValue`）は `ctx.linkTo` があるときだけ同じことをする。旧サイトのホストは、インポートの比べ方と同じく、大文字小文字・先頭の `www.`・ポートを見ない。記事・ページのアドレスへの読み替えは本文のリンクと同じ対応を通るので、報告のアドレスの対応表の数（読み替えたリンク `used`・あとのファイル）にも入る（意図どおり。一覧のページへの読み替えは入らない）。一覧のページがファイルの大きさで作られなかったとき（`too-big-file`）は見越せず、値は作られなかった一覧のアドレスを指す（確かめていない）。`number` の `step` が空のときのブラウザは見ていない（値は `480` で、整数だけ）
 - WordPress の `maybe_serialize` の二重の直列化（§9.6 の 3）
 - 注意の印の語の取りこぼし・誤検知の割合（実在のサイトでは試していない。合成の見本と語の試験だけ）
 - 上限いっぱいの `acf.json` での時間
@@ -1355,6 +1355,7 @@ WordPress
    - インポート済み（`wp_import_items` の `entry`）はもう作らない（`exists`）
    - **guid 1 つに記録は 1 つ**（`wp_import_items` の主キー）。このファイルの記事・ページと同じ guid の件、前に記事・ページとして取り込んだ guid の件は `duplicate` にする。逆に、前に件として取り込んだ guid の記事・ページも `duplicate`（記録が上書きされ、記事のアドレスや転送がありもしない `data-…` を指すのを防ぐ）。`acf` の種類の `cpt` に、インポートがほかの形で扱う種類（`post`・`page`・`attachment`・`nav_menu_item`・`wp_block`・`wpcf7_contact_form`、WordPress の内部の 11 種類、ACF の設定の 5 種類）を送ると 422
 7. **ref の先**：同じファイルの件の予定の名前と、前にインポートした件の名前。ほかのファイルの件は引かない（`content/links.json` は記事・ページしか載せず、タイトルも無い。`missing`）。添付とタームも同じファイルのものだけ
+   - → 2026-12-12（classic-theme-import.md §3.12 の見つけたことの 3）：移さないのは同じ。ただ、`content/links.json` が送られていて、指す id がその表にある（ほかのファイルの件・記事・ページ・添付）ときは、`missing`（「エクスポートファイルに無い」）ではなく `elsewhere`（「別の WordPress のエクスポートファイルにあるため、移せない値があります」）と言う。表は、記事・ページの住所の読み替えのため記事・ページだけを残していたので、ほかの種類も id と種類だけを持つようにした（`WpImport::readLinks` の `all`。表がファイルの番号（`file`）を持つものだけ。番号の無いものを指す値は `missing` のまま）。移す道（全部のファイルを読んだあとに埋める）は、件の値が下書きで、題名を持たない表から名前を決められないので作らなかった（推奨で決定）
 8. **件の値**：指定の順に直し、`Data::checkEntry` が断る項目を空にして、通るまで繰り返す（注記 `invalid`）。書き方はエディタと同じ（`FormRules::encodeEntry` と同じ JSON）。`page_meta` は作らない（data.md §3）
    - 非公開・パスワード・予約の件は、記事と同じ注記（`was-private` など）を件に付ける
 9. **記事・固定ページの表**（§3.6・決定 8）

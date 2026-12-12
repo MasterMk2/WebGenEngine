@@ -636,9 +636,13 @@ check(str_contains($top, '<meta property="og:site_name" content="合成の祭">'
 [, $body] = $siteApi->handle('GET', '/api/pages', '', []);
 check(array_column($body['pages'], 'id') === ['top', 'deep', 'en-top'] && array_column($body['pages'], 'livePath', 'id') === ['top' => 'index.html', 'deep' => 'a/b/deep.html', 'en-top' => 'en/index.html'], 'the list has the top page first, then by path, with where each is written');
 
-// The site's map for search engines (site.md §4.1): the published pages at their addresses, the first page first.
-$sitemap = static fn (array $urls): string => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n" . implode('', array_map(static fn (string $u): string => "  <url><loc>{$u}</loc></url>\n", $urls)) . "</urlset>\n";
-check($sread('sitemap.xml') === $sitemap(['https://fest.example/', 'https://fest.example/a/b/deep.html', 'https://fest.example/en/']), 'the sitemap lists the published pages at their addresses: ' . $sread('sitemap.xml'));
+// The site's map for search engines (site.md §4.1): the published pages at their addresses, the first page
+// first, each with when it was published (lastmod: its live version's time, in UTC).
+// A sitemap of these addresses, each with its lastmod ($urls: address => the time, or null for none).
+$sitemapAt = static fn (array $urls): string => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n" . implode('', array_map(static fn (string $u, ?string $at): string => "  <url><loc>{$u}</loc>" . ($at === null ? '' : "<lastmod>{$at}</lastmod>") . "</url>\n", array_keys($urls), $urls)) . "</urlset>\n";
+// When page $id of $db was published, as the sitemap says it.
+$publishedAt = static fn ($db, string $id): string => gmdate('Y-m-d\TH:i:s+00:00', intdiv((int) $db->query('SELECT v.at FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published WHERE p.id = ' . $db->quote($id))->fetchColumn(), 1000));
+check($sread('sitemap.xml') === $sitemapAt(['https://fest.example/' => $publishedAt($siteDb, 'top'), 'https://fest.example/a/b/deep.html' => $publishedAt($siteDb, 'deep'), 'https://fest.example/en/' => $publishedAt($siteDb, 'en-top')]), 'the sitemap lists the published pages at their addresses, each with when it was published: ' . $sread('sitemap.xml'));
 check($siteDb->query("SELECT page FROM site_files WHERE path = 'sitemap.xml'")->fetchColumn() === '', 'the sitemap is in the list of files WGE wrote, as no page\'s');
 
 // The list of files WGE wrote (site.md §4).
@@ -900,7 +904,7 @@ $sbContents = $sbr('blog/index.html');
 check(str_contains($sbContents, 'href="20261120-aaaa/"') && str_contains($sbContents, 'src="../media/' . $pic . '"'), "the contents page lists the post, its picture from the site's media/");
 check(str_contains($sbr('blog/feed.xml'), '<link>https://fest.example/blog/20261120-aaaa/</link>') && is_file($sbDir . '/blog/style.css'), 'the feed links the post where it is seen');
 check($sbr('index.html') === 'not written by WGE' && $sbr('css/style.css') === 'not written by WGE' && !is_file($sbDir . '/style.css'), 'files WGE did not write stay, and no page of the site is written yet');
-check($sbr('sitemap.xml') === $sitemap(['https://fest.example/blog/', 'https://fest.example/blog/20261120-aaaa/']), 'the sitemap has the blog and its post');
+check($sbr('sitemap.xml') === $sitemapAt(['https://fest.example/blog/' => null, 'https://fest.example/blog/20261120-aaaa/' => $publishedAt($sbDb, '20261120-aaaa')]), 'the sitemap has the blog and its post, which says when it was published: ' . $sbr('sitemap.xml'));
 
 // The list: "pages" stay the blog's posts, as a front made for the blog reads them; the site's pages come apart.
 [, $body] = $sb->handle('GET', '/api/pages', '', []);
@@ -924,7 +928,7 @@ check($status === 409 && $body['reason'] === 'path-occupied' && $sbr('index.html
 [$status2] = $sbp('/api/pages/20261122-cccc/publish', ['revision' => 0]);
 check($status === 200 && $status2 === 200 && str_contains($sbr('about.html'), '<title>について</title>') && str_contains($sbr('blog/20261122-cccc/index.html'), '新しい記事') && str_contains($sbr('blog/index.html'), 'href="20261122-cccc/"'), 'a page goes where its path says, a post under blog/');
 check(!is_file($sbDir . '/20261122-cccc.html') && is_file($sbDir . '/style.css'), 'a post is not written as a page of the site');
-check($sbr('sitemap.xml') === $sitemap(['https://fest.example/about.html', 'https://fest.example/blog/', 'https://fest.example/blog/20261122-cccc/', 'https://fest.example/blog/20261120-aaaa/']), 'the sitemap has the pages, then the blog and its posts, newest first');
+check($sbr('sitemap.xml') === $sitemapAt(['https://fest.example/about.html' => $publishedAt($sbDb, 'about'), 'https://fest.example/blog/' => null, 'https://fest.example/blog/20261122-cccc/' => $publishedAt($sbDb, '20261122-cccc'), 'https://fest.example/blog/20261120-aaaa/' => $publishedAt($sbDb, '20261120-aaaa')]), 'the sitemap has the pages, then the blog and its posts, newest first: ' . $sbr('sitemap.xml'));
 [, $body] = $sb->handle('GET', '/api/pages', '', []);
 check(array_column($body['pages'], 'id') === ['20261122-cccc', '20261120-aaaa', '20261121-bbbb'] && array_column($body['sitePages'], 'id') === ['top', 'about'] && $body['sitePages'][1]['livePath'] === 'about.html' && $body['sitePages'][1]['kind'] === 'page', 'the list has the posts by date and the pages by path');
 
@@ -3839,9 +3843,9 @@ $lyFront = null;
 removeTree($lyDir);
 
 // A backup puts back the layouts with the pages, which pages are without one and which titles moved.
-// (A backup is a copy of SQLite's file; MySQL's form is still to come, mysql.md §6, 6.)
+// (A backup is a copy of SQLite's file, or on MySQL its tables' rows: mysql.md §4.2.)
 require_once __DIR__ . '/Backups.php';
-if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
+{
     $lbDir =sys_get_temp_dir() . '/wge-test-lyb-' . bin2hex(random_bytes(4));
     mkdir($lbDir . '/site', 0775, true);
     $lbDb = TestDb::open('sqlite:' . $lbDir . '/wge.sqlite');

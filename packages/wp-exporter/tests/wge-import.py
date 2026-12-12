@@ -6,7 +6,10 @@ values, and the drafts of the header, the footer, the layouts and the sidebar. W
 screenshots of the WordPress pages), the converted pages are published in this throwaway site and drawn
 at 1280px and 375px beside the originals (classic-theme-import.md §5.1).
 
-python -B -P wge-import.py --base <WGE> --zip <zip> --secrets <secrets.json> --out <folder> --container <name> [--originals <folder>]
+With --no-site-url (the site without its address, its forms off) the screen must say why the rules and the
+recipients are not made, and none is made.
+
+python -B -P wge-import.py --base <WGE> --zip <zip> --secrets <secrets.json> --out <folder> --container <name> [--originals <folder>] [--no-site-url]
 Writes <folder>/results.json (and the screenshots); exits 1 when something failed.
 """
 
@@ -27,7 +30,8 @@ $out = [];
 foreach ($rows as $r) {
     $s = (string) $r["draft_source"];
     preg_match_all('/<Form name="([a-z0-9-]+)"/', $s, $f);
-    $out[] = ["id" => $r["id"], "title" => $r["title"], "published" => $r["published"], "forms" => $f[1], "acfTable" => str_contains($s, "WordPress のカスタムフィールド（ACF）"), "rows" => substr_count($s, "<HeaderCell"), "fields" => (json_decode($s, true)["fields"] ?? null), "head" => mb_substr($s, 0, 400)];
+    preg_match_all('/<Heading level="[1-6]">([^<]*)<\/Heading>/', $s, $hh);
+    $out[] = ["id" => $r["id"], "title" => $r["title"], "published" => $r["published"], "forms" => $f[1], "acfTable" => str_contains($s, "WordPress のカスタムフィールド（ACF）"), "rows" => substr_count($s, "<HeaderCell"), "fields" => (json_decode($s, true)["fields"] ?? null), "headings" => $hh[1], "head" => mb_substr($s, 0, 400)];
 }
 echo json_encode($out, JSON_UNESCAPED_UNICODE);'''
 
@@ -48,6 +52,7 @@ def main():
     ap.add_argument('--out', required=True)
     ap.add_argument('--container', required=True)
     ap.add_argument('--originals', default='')
+    ap.add_argument('--no-site-url', action='store_true')
     a = ap.parse_args()
     base = a.base.rstrip('/')
     out = Path(a.out)
@@ -140,7 +145,13 @@ def main():
         # What the screen itself met (this script's own reads below may be refused where nothing is).
         results['screen_console'] = list(results['console'])
         results['screen_refused'] = list(results['refused'])
-        check(not [c for c in results['screen_console'] if c.startswith(('error', 'pageerror'))], 'no error in the console, from signing in to the result', json.dumps([results['screen_console'], results['screen_refused']], ensure_ascii=False)[:600])
+        errors = [c for c in results['screen_console'] if c.startswith(('error', 'pageerror'))]
+        if a.no_site_url:
+            # The forms' ways answer 404 without the site's address (the browser logs each): those only.
+            expected = {'404 GET /api/rules', '404 GET /api/inquiries/notify'}
+            check(set(results['screen_refused']) <= expected, 'without the site\'s address: only the forms\' ways refused (404)', json.dumps(results['screen_refused']))
+            errors = [c for c in errors if 'status of 404' not in c]
+        check(not errors, 'no error in the console, from signing in to the result', json.dumps([results['screen_console'], results['screen_refused']], ensure_ascii=False)[:600])
 
         # ---------------------------------------------- what WGE holds now
         listed = api('/pages')['body'] or {}
@@ -195,7 +206,14 @@ def seeded(a, results, pages, check, api):
         check(inquiry.get('forms'), 'Contact Form 7: the form whose block (as the block editor saved it) お問い合わせフォーム has, put there as a Form', json.dumps(inquiry, ensure_ascii=False)[:300])
         rules = ((results.get('rules') or {}).get('rules')) or []
         results['rules_made'] = [[r.get('id'), (r.get('on') or {}).get('form')] for r in rules]
-        check(len(rules) >= 2, 'Contact Form 7: the rules chosen made, one a form put', json.dumps(results['rules_made'], ensure_ascii=False))
+        if a.no_site_url:
+            # §3.12 の 5: the screen says why, at the check; nothing chosen, nothing made, the server says why too.
+            forms = (results.get('offered') or {}).get('zip-forms') or ''
+            check('公開サイトのアドレスが設定されていないため、フォームのルールは作成しません。' in forms and '公開サイトのアドレスが設定されていないため、通知の宛先は追加しません。' in forms and '（設定名: settings.php の siteUrl）' in forms, 'Contact Form 7 without the site\'s address: the check says why no rule and no recipient is made (§3.12 の 5)', forms[:800])
+            there = api('/rules')
+            check(there['status'] == 404 and (there['body'] or {}).get('reason') == 'no-site-url' and rules == [], 'and the server says why (404, no-site-url); no rule made', json.dumps(there, ensure_ascii=False)[:400])
+        else:
+            check(len(rules) >= 2, 'Contact Form 7: the rules chosen made, one a form put', json.dumps(results['rules_made'], ensure_ascii=False))
     if acf and any(g.get('title') == '商品の詳細' for g in acf['groups']):
         declared = ((results.get('types') or {}).get('types')) or []
         results['types_declared'] = [[t.get('id'), t.get('label'), [f.get('id') for f in t.get('fields', [])]] for t in declared]
@@ -210,9 +228,19 @@ def seeded(a, results, pages, check, api):
         check(len(lists) == 1, 'ACF: the items\' list page made as a draft', json.dumps([x['id'] for x in pages]))
         post = by_title.get('はじめての記事') or {}
         check(post.get('acfTable'), 'ACF: the post\'s values as a table at the end of its draft', json.dumps(post, ensure_ascii=False)[:300])
-    if cf7 and any(f.get('title') == '全部の欄のフォーム' for f in cf7['forms']):
-        # The quiet site's export (e2e.py --phase wge): nothing but the theme's own boxes on its pages.
-        check('ヘッダーの下書きを作成しました' in result, 'the theme: the header made', result[:600])
+        # §3.12 の 3: 「関連の記事」 names はじめての記事, of another of the export's WXR files: said as such.
+        check('別の WordPress のエクスポートファイルにあるため' in result and '「関連の記事」：参照先（記事・ファイル・カテゴリーなど）がエクスポートファイルに無いため' not in result, 'ACF: a reference to a post of another of the export\'s files said as such, not as missing (§3.12 の 3)', result[result.find('確認が要るデータ'):][:600])
+        # §3.12 の 4: 「一覧へのリンク」 (page_link) pointed to the old site's list, made here at /products/.
+        links = {k: (v['fields'] or {}).get('page_link_v') for k, v in results['items'].items()}
+        check(links and all(v == '/products/' for v in links.values()), 'ACF: a page link to the old list read as the list made here (§3.12 の 4)', json.dumps(links, ensure_ascii=False))
+    # §3.12 の 1: the header made, also where a plugin puts boxes beside the theme's wrapper.
+    check('ヘッダーの下書きを作成しました' in result and 'ヘッダーが見つからなかった' not in result, 'the theme: the header made (§3.12 の 1)', result[:600])
+    # §3.12 の 2: WordPress's front page a page: its title once, in the top page's text, not again in the top's layout.
+    front = site.get('front') or {}
+    title = ((front.get('page') or {}).get('title')) if front.get('show') == 'page' else None
+    if title:
+        heads = {x['id']: x.get('headings') or [] for x in pages if x['id'] in ('top', 'part-front')}
+        check(sum(h.count(title) for h in heads.values()) == 1, f'the top page\'s title 「{title}」 once, in its text, not again in the top\'s layout (§3.12 の 2)', json.dumps(heads, ensure_ascii=False))
 
 
 def side_by_side(browser, api, container, page, base, originals, outdir, zip_path, pages, check):

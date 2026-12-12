@@ -22,6 +22,9 @@ require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Forms.php';
 require __DIR__ . '/Mail.php';
 require __DIR__ . '/FormNotices.php';
+// Its data in SQLite, or in MySQL where WGE_TEST_MYSQL names a server (CI's mysql jobs); the watch of
+// SQLite's own lock (LockWatchingPdo, part 9) stays on SQLite.
+require __DIR__ . '/test-db-open.php';
 require __DIR__ . '/FormRules.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
@@ -239,7 +242,7 @@ $queuedAtAnswer = 0;
 // True: what waits is left waiting (sent below by the test itself).
 $holdQueue = false;
 $serve = static function (array $origins, bool $required = true, string $base = '', ?string $resetFile = null, bool $passkeys = true, ?\Closure $onAdded = null, bool $allowed = true, ?Mail $mail = null) use ($now, $cheap, $tmp, $format, $renderer, $packages, &$laters): array {
-    $db = PageStore::openDatabase('sqlite::memory:');
+    $db = TestDb::open('sqlite::memory:');
     $accounts = new Accounts($db, $now, nameLimit: 5, allLimit: 1000, hashOptions: $cheap);
     $audit = $tmp . '/audit-' . bin2hex(random_bytes(4)) . '.jsonl';
     $api = new Api($db, $tmp . '/site', $format, $renderer, $now, hosts: array_map(Standalone::hostOf(...), $origins));
@@ -1062,7 +1065,11 @@ $req($sa, $host, 'POST', '/api/login', ['name' => 'only', 'password' => 'only-pa
 $reauth('only');
 $onlyKey = new TestAuthenticator(-7);
 $register('only', $onlyKey, '鍵');
-$written = static fn (): int => (int) $fdb->query('SELECT total_changes()')->fetchColumn();
+// What was written: SQLite counts it (total_changes()); MySQL has no such count, so every table's
+// rows are read (the ledger's tables, through the layer) and their fingerprint compared.
+$written = TestDb::onMysql()
+    ? static fn (): string => hash('sha256', json_encode(array_map(static fn (string $table): array => $fdb->query('SELECT * FROM ' . $table)->fetchAll(PDO::FETCH_NUM), $fdb->query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN)), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE))
+    : static fn (): int => (int) $fdb->query('SELECT total_changes()')->fetchColumn();
 $rows = static fn (): int => (int) $fdb->query('SELECT COUNT(*) FROM passkey_challenges')->fetchColumn();
 [$changes, $kept] = [$written(), $rows()];
 for ($i = 0; $i < 300; $i++) {

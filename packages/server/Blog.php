@@ -16,6 +16,14 @@ use WebGenEngine\Source\SourceFormat;
 
 final class Blog
 {
+    /**
+     * How many posts a page of a list shows (blog.md §14): the contents page and the pages of categories
+     * and tags. WordPress's own default, so that a blog taken from one keeps the addresses of its lists' pages.
+     */
+    public const PER_PAGE = 10;
+    /** The folder of a list's pages after its first, in the list's own folder: page/<n>/ (as WordPress). */
+    public const PAGES = 'page';
+
     public function __construct(
         private readonly string $title,
         private readonly SourceFormat $format,
@@ -44,14 +52,89 @@ final class Blog
      * @param array<string, mixed> $scripts the plugins' scripts for it (rendering.md §7.9): a site's menu that folds
      * @param list<array{id: int, name: string, href: string}> $categories the categories with published posts (taxonomy.md §5.3), listed under the posts; none: as before
      * @param Renderer|null $renderer the one to write it with (a site's, with the blog's boxes in its header and footer filled, Api::blogIn); null: the blog's own
+     * @param bool $paged whether the list is in pages (blog.md §14): the first PER_PAGE posts here and the way to the others; else all of them, as before
      * @return array<string, string|null> null removes the file
      */
-    public function files(array $posts, ?Document $header = null, ?Document $footer = null, array $more = [], array $scripts = [], array $categories = [], ?Renderer $renderer = null): array
+    public function files(array $posts, ?Document $header = null, ?Document $footer = null, array $more = [], array $scripts = [], array $categories = [], ?Renderer $renderer = null, bool $paged = false): array
     {
         $head = $this->contentsHead($more);
         // In a site (site.md §9) the contents page carries the site's header and footer, made for it.
         $html = ($renderer ?? $this->renderer)->renderPage($this->format->parse($this->contentsSource()), $this->title, 'ja', 'style.css', false, $head, $header, $footer, $scripts);
-        return ['index.html' => self::insertIntoMain($html, '', $this->contentsList($posts, '', $categories)), 'feed.xml' => $this->feed($posts)];
+        $pages = $paged ? self::pageCount(count($posts)) : 1;
+        $list = $pages > 1 ? self::pageOf($posts, 1) : $posts;
+        return ['index.html' => self::insertIntoMain($html, '', $this->contentsList($list, '', $categories, null, false, self::listPagerBox(1, $pages, ''))), 'feed.xml' => $this->feed($posts)];
+    }
+
+    /**
+     * Page $n (2 and after) of the contents (blog.md §14), $up below the blog's folder ("../../" for
+     * page/<n>/): the heading of the first, the way back to it, its posts and the way to the others.
+     *
+     * @param list<array{id: string, title: string, date: string, description?: string, image?: string|null}> $posts all the published posts, newest first, their pictures as seen from this page
+     * @param list<array{id: int, name: string, href: string}> $categories as files() takes them
+     * @param array<string, mixed> $head
+     * @param array<string, mixed> $scripts
+     */
+    public function contentsPage(int $n, array $posts, string $up, array $categories, ?Document $header, ?Document $footer, array $head, array $scripts = [], ?Renderer $renderer = null): string
+    {
+        $html = ($renderer ?? $this->renderer)->renderPage($this->format->parse($this->contentsSource()), self::pageTitle($this->title, $n), 'ja', $up . 'style.css', false, $head, $header, $footer, $scripts);
+        return self::insertIntoMain($html, $this->crumb($up), $this->contentsList(self::pageOf($posts, $n), $up, $categories, null, false, self::listPagerBox($n, self::pageCount(count($posts)), '')));
+    }
+
+    /** How many pages a list of $count posts takes (blog.md §14): one at least, which says there are none yet. */
+    public static function pageCount(int $count): int
+    {
+        return max(1, intdiv($count + self::PER_PAGE - 1, self::PER_PAGE));
+    }
+
+    /**
+     * The posts on page $n of a list.
+     *
+     * @template T
+     * @param list<T> $posts
+     * @return list<T>
+     */
+    public static function pageOf(array $posts, int $n): array
+    {
+        return array_slice($posts, ($n - 1) * self::PER_PAGE, self::PER_PAGE);
+    }
+
+    /** Where page $n of a list is, from the list's own folder: "" for the first, page/<n>/ after it. */
+    public static function pageAddress(int $n): string
+    {
+        return $n <= 1 ? '' : self::PAGES . '/' . $n . '/';
+    }
+
+    /** The title of page $n of a list called $title: as it is on the first, with which page it is after it. */
+    public static function pageTitle(string $title, int $n): string
+    {
+        return $n <= 1 ? $title : $title . '（' . $n . ' ページ目）';
+    }
+
+    /**
+     * The way from page $n of a list of $pages to the pages beside it (blog.md §14), as the lines inside
+     * a box one step in from $indent: the older posts (the next page) on the left and the newer (the
+     * page before) on the right, as the posts on either side of a post; each says which page it opens.
+     * Null with one page, so a list of PER_PAGE posts or fewer is as it was.
+     */
+    public static function listPagerBox(int $n, int $pages, string $indent): ?string
+    {
+        if ($pages <= 1) {
+            return null;
+        }
+        // From the first page, the others are in page/<k>/; from page/<n>/, the first is two folders up.
+        $root = $n <= 1 ? '' : '../../';
+        $link = static fn (int $k, string $class, string $rel, string $label): string => $indent . '    <a class="wge-post-pager-link ' . $class . '" href="' . self::h($k <= 1 ? $root : $root . self::pageAddress($k)) . '" rel="' . $rel . '">'
+            . '<span class="wge-post-pager-label">' . $label . '</span><span class="wge-post-pager-title">' . $k . ' / ' . $pages . " ページ</span></a>\n";
+        return $indent . "  <nav class=\"wge-post-pager wge-posts-pager\" aria-label=\"記事の一覧のページ\">\n"
+            . ($n < $pages ? $link($n + 1, 'wge-post-older', 'next', '‹ 古い記事') : '')
+            . ($n > 1 ? $link($n - 1, 'wge-post-newer', 'prev', '新しい記事 ›') : '')
+            . $indent . "  </nav>\n";
+    }
+
+    /** The way back to the contents above a page of a category or tag, or above the contents' pages after the first. */
+    private function crumb(string $up): string
+    {
+        return "<div class=\"wge-archive-head\">\n  <div>\n    <p class=\"wge-post-crumb\"><a href=\"" . self::h($up) . '">‹ ' . self::h($this->title) . "</a></p>\n  </div>\n</div>\n";
     }
 
     /** The head of the contents page: for search engines and sharing where the site has an address, and $more. */
@@ -228,15 +311,16 @@ final class Blog
      * @param array<string, mixed> $head
      * @param array<string, mixed> $scripts
      * @param Renderer|null $renderer as files() takes it
+     * @param int $n which of its pages this is (blog.md §14): its posts, its title and the way to the others; 0, all of them on one, as before
      */
-    public function archive(string $kind, int $id, string $name, string $description, array $posts, string $up, array $categories, ?Document $header, ?Document $footer, array $head, array $scripts = [], ?Renderer $renderer = null): string
+    public function archive(string $kind, int $id, string $name, string $description, array $posts, string $up, array $categories, ?Document $header, ?Document $footer, array $head, array $scripts = [], ?Renderer $renderer = null, int $n = 0): string
     {
         $words = self::KIND_WORDS[$kind] ?? $kind;
         $source = "<Section background=\"subtle\" padding=\"md\" width=\"narrow\">\n  <Stack>\n    <Text size=\"sm\" tone=\"muted\">" . self::text($words) . "</Text>\n    <Heading level=\"1\">" . self::text($name) . "</Heading>\n"
             . ($description !== '' ? '    <Text>' . self::text($description) . "</Text>\n" : '') . "  </Stack>\n</Section>\n";
-        $html = ($renderer ?? $this->renderer)->renderPage($this->format->parse($source), $words . '：' . $name . ' – ' . $this->title, 'ja', $up . 'style.css', false, $head, $header, $footer, $scripts);
-        $before = "<div class=\"wge-archive-head\">\n  <div>\n    <p class=\"wge-post-crumb\"><a href=\"" . self::h($up) . '">‹ ' . self::h($this->title) . "</a></p>\n  </div>\n</div>\n";
-        return self::insertIntoMain($html, $before, $this->contentsList($posts, $up, $categories, $kind === 'category' ? $id : null, true));
+        $html = ($renderer ?? $this->renderer)->renderPage($this->format->parse($source), self::pageTitle($words . '：' . $name, $n) . ' – ' . $this->title, 'ja', $up . 'style.css', false, $head, $header, $footer, $scripts);
+        $pager = $n > 0 ? self::listPagerBox($n, self::pageCount(count($posts)), '') : null;
+        return self::insertIntoMain($html, $this->crumb($up), $this->contentsList($n > 0 ? self::pageOf($posts, $n) : $posts, $up, $categories, $kind === 'category' ? $id : null, true, $pager));
     }
 
     // The contents page's heading: the blog's name on a pale band (2026-11-26: the site's header
@@ -256,8 +340,9 @@ final class Blog
      *
      * @param list<array{id: string, title: string, date: string, description?: string, image?: string|null}> $posts
      * @param list<array{id: int, name: string, href: string}> $categories
+     * @param string|null $pager the way to the list's other pages under its posts (listPagerBox); null: none, as before
      */
-    public function contentsList(array $posts, string $up = '', array $categories = [], ?int $current = null, bool $archive = false): string
+    public function contentsList(array $posts, string $up = '', array $categories = [], ?int $current = null, bool $archive = false, ?string $pager = null): string
     {
         if ($posts === []) {
             return "<div class=\"wge-posts\">\n  <p class=\"wge-posts-empty\">まだ記事はありません。</p>\n</div>\n";
@@ -279,6 +364,9 @@ final class Blog
             $lines[] = '    </li>';
         }
         $lines[] = '  </ol>';
+        if ($pager !== null) {
+            $lines[] = rtrim($pager, "\n");
+        }
         if ($categories !== []) {
             $lines[] = '  <nav class="wge-posts-categories" aria-label="カテゴリー">';
             $lines[] = '    <h2 class="wge-posts-categories-title">カテゴリー</h2>';
@@ -292,7 +380,7 @@ final class Blog
         if ($archive) {
             $lines[] = '  <p class="wge-posts-back"><a class="wge-post-back" href="' . self::h($up) . '">‹ 記事の一覧へ</a></p>';
         } elseif ($this->siteUrl !== null && !$this->noindex) {
-            $lines[] = '  <p class="wge-posts-feed"><a href="feed.xml">RSS フィード（新しい記事の知らせを受け取る）</a></p>';
+            $lines[] = '  <p class="wge-posts-feed"><a href="' . self::h($up . 'feed.xml') . '">RSS フィード（新しい記事の知らせを受け取る）</a></p>';
         }
         $lines[] = '</div>';
         return implode("\n", $lines) . "\n";
