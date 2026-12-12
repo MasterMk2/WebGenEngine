@@ -763,6 +763,8 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .review-list .review-note { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .review-list .review-reason { color: var(--danger); }
 .post-review { font-size: 13px; font-weight: 600; color: var(--accent); }
+/* Who has a page open, in the list (editor-ux.md §6.1). */
+.post-presence { font-size: 13px; font-weight: 600; color: var(--warn); }
 .post-review.review-rejected { color: var(--danger); }
 .post-review.review-done { color: var(--ok); font-weight: 400; }
 .review-dialog { width: min(52em, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; overflow: auto; }
@@ -774,6 +776,17 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .review-dialog input { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 .review-who, .review-note { color: var(--muted); }
 .review-warn { color: var(--warn); font-weight: 600; }
+/* The page's settings in the window that publishes a request (review.md §5): a label and its value a
+   row each, one under the other on a phone; what differs from the site and "not shown" said in words. */
+.review-settings { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; }
+.review-settings dt { color: var(--muted); }
+.review-settings dd { margin: 0; overflow-wrap: anywhere; }
+.review-settings .review-changed { color: var(--accent); font-weight: 600; }
+.review-setting-note { display: block; font-weight: 400; }
+@media (max-width: 520px) {
+  .review-settings { grid-template-columns: minmax(0, 1fr); }
+  .review-settings dd { margin-bottom: 4px; }
+}
 .review-diff { max-height: 50vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font: 12px/1.5 var(--mono); }
 .review-summary { margin: 0; padding: 4px 8px; border-bottom: 1px solid var(--line); font-family: system-ui, sans-serif; color: var(--muted); }
 .review-line { display: flex; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -824,6 +837,9 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .edition-bar { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 13px; }
 .edition-bar[hidden] { display: none; }
 .font-bar[hidden] { display: none; }
+/* Who else has this page open (editor-ux.md §6.1): said, never locking anything. */
+.presence-bar { flex-basis: 100%; margin: 0; color: var(--warn); font-size: 13px; font-weight: 600; }
+.presence-bar[hidden] { display: none; }
 .design-note.problem { border-color: var(--danger); color: var(--danger); }
 .preview-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .preview-page { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }

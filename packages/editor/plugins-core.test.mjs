@@ -21,6 +21,17 @@ test('changed rights ask for a new approval, saying what was approved', () => {
   assert.match(describePlugin({ state: 'changed', approved: ['data-types'] }).note, /data-types/);
 });
 
+test('a new version with scripts past what a page loads waits, saying why and what to do (plugins.md §8.6.1 の 5)', () => {
+  const message = '新しいバージョンでスクリプトが 4 個から 5 個に増え、有効なプラグインのスクリプトが合わせて 11 個になり、1 ページに読み込める 10 個を超えるため、このプラグインは動作していません';
+  const d = describePlugin({ state: 'changed', reason: 'scripts-many', approved: ['viewer-script'], problem: { key: 'scripts', message } });
+  assert.equal(d.state, '無効（スクリプトの数が上限を超えます）');
+  assert.deepEqual(d.action, { kind: 'enable', text: '有効にし直す', primary: true });
+  assert.equal(d.note, `${message}。ほかのスクリプトのプラグインを無効にしてから、有効にし直してください。`);
+  assert.doesNotMatch(d.note, /権限/);
+  // Changed rights read as before.
+  assert.equal(describePlugin({ state: 'changed', approved: [] }).state, '無効（必要な権限が変わりました）');
+});
+
 test('one that cannot be turned on says why and who can fix it, with no button', () => {
   for (const state of ['broken', 'clash']) {
     const d = describePlugin({ state, problem: { key: 'types', message: '型「event」は、types.json の型と同じ名前です' } });

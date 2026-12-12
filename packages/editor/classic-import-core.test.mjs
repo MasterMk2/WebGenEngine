@@ -402,6 +402,16 @@ test('what is sent for each WXR file: the file with the table of addresses and Y
   assert.deepEqual(Object.keys(wxrBody('wge-export-shop.zip', sends.items[0], 'QUJD', narrow.extras, true)), ['name', 'data', 'dryRun', 'links', 'yoast', 'pageWidth']);
   assert.equal(wxrBody('wge-export-shop.zip', sends.items[0], 'QUJD', narrow.extras, true).pageWidth, 'narrow');
   for (const other of [null, 'normal', 'wide', 'full', 3]) assert.equal(wxrSends(checked, 1e9, null, 0, other).extras.pageWidth, null, String(other));
+  // Whether the site let search engines in (site.json's blogPublic, the review of #253 I1): sent with
+  // each file when the export says it (0 or 1), and counted; an older export's none, as before.
+  for (const v of [0, 1]) {
+    const told = wxrSends({ ...checked, site: { ...checked.site, blogPublic: v } }, 8 * 1024 * 1024);
+    assert.equal(told.extras.blogPublic, v);
+    assert.equal(told.extraBytes, sends.extraBytes + 1);
+    assert.equal(wxrBody('wge-export-shop.zip', sends.items[0], 'QUJD', told.extras, true).blogPublic, v);
+  }
+  assert.equal(sends.extras.blogPublic, null);
+  assert.ok(!('blogPublic' in body), 'none when the export does not say it');
 });
 
 test('the imports taken together, and whether they make the top page', () => {
@@ -647,6 +657,12 @@ test('the major plugins\' data: Yoast SEO with the posts and pages, Contact Form
   const lines = pluginLines(checked);
   assert.match(lines[0], /^Yoast SEO のデータ（記事・ページ 5 件）/);
   assert.equal(lines.length, 1, 'Contact Form 7 and ACF are said in their own sections (cf7-import-core.mjs, acf-import-core.mjs)');
+  // A site that discouraged search engines (blogPublic 0, the review of #253 I1): said once, with the SEO plugins' data.
+  const hidden = pluginLines({ ...checked, site: { ...checked.site, blogPublic: 0 } });
+  assert.equal(hidden.length, 2);
+  assert.equal(hidden[1], 'WordPress の設定で「検索エンジンがサイトをインデックスしないようにする」が選ばれていたため、SEO プラグインのデータの「検索結果に表示しない」は使いません（記事・ページごとに決めた値は使います）。');
+  assert.equal(pluginLines({ ...checked, site: { ...checked.site, blogPublic: 1 } }).length, 1);
+  assert.equal(pluginLines({ site: { blogPublic: 0 }, plugins: { yoast: null, aioseo: null } }).length, 1, 'without their data, nothing of it');
   assert.deepEqual(pluginLines({ plugins: { yoast: null, cf7: null, acf: null } }), ['主要プラグイン（Yoast SEO・All in One SEO・Contact Form 7・ACF）のデータはありません。']);
   // All in One SEO's: the posts and pages it has, and those whose values were not read.
   const aioseo = pluginLines({ plugins: { aioseo: { posts: [{}, {}], unread: 3 } } });
