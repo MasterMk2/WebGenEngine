@@ -2491,6 +2491,9 @@ final class Api
             // The parts of the plugins that are on, once there is one (nocode-plugins.md §4.5).
             $pluginParts = $this->listPluginParts();
             $entries += $pluginParts === [] ? [] : ['pluginParts' => $pluginParts];
+            // The styles of the plugins that are on, as style.css ends with them, for the preview (plugins.md §12.3).
+            $pluginStyles = $this->hasPlugins() ? $this->plugins->styles() : [];
+            $entries += $pluginStyles === [] ? [] : ['pluginStyles' => $pluginStyles];
             // The layouts, apart from both, once there is one (classic-theme-import.md §3.7.5).
             $layouts = $this->takesParts() ? $this->listLayouts() : [];
             $entries += $layouts === [] ? [] : ['layouts' => $layouts];

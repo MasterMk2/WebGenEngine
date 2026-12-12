@@ -31,7 +31,11 @@ final class Plugins
     private const MAX_NAME = 60;
     private const MAX_DESCRIPTION = 300;
     private const VERSION = '/^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/D';
-    private const KEYS = ['$schema', 'version', 'id', 'name', 'description', 'pluginVersion', 'permissions', 'types', 'scripts', 'parts', 'rules'];
+    private const KEYS = ['$schema', 'version', 'id', 'name', 'description', 'pluginVersion', 'permissions', 'types', 'scripts', 'parts', 'rules', 'styles'];
+    /** Why a plugin with styles does not read where they are not written (behind a front, router.php; plugins.md §12.1). */
+    private const NO_STYLES_HERE = 'この置き方では、スタイル（CSS）を持つプラグインは使えません';
+    /** The styles of all the plugins read, at most (plugins.md §12.3): checking them takes a request's time. */
+    private const MAX_STYLES_ALL = 262_144;
     /** A plugin's rules for the site's forms (nocode-plugins.md §5.9): as rules.json's, this many at most. */
     public const MAX_RULES = 10;
     /** The right each action of a rule needs (nocode-plugins.md §4.2). */
@@ -120,7 +124,9 @@ final class Plugins
         // The rules (nocode-plugins.md §5.9): they attach to the site's forms by their names, as a site's own rule does.
         'rule-mail' => 'このサイトのフォームが送信されたとき、ルールの条件に合えば、管理者が決めた宛先（お問い合わせの通知の設定の宛先）にメールで知らせます。宛先はプラグインでは決められません。件名と、含める欄はプラグインが決め、その送信では組み込みの通知の代わりになります（1 回の送信でメールは 1 通まで。サイトのルールが先です）。お問い合わせのメール通知がオフでも送信します。内容を含めるかは通知の設定に従います',
         // As the rules screen says it (rules-core.mjs's PRIVACY_NOTE; the review of ⑤b, 低-4), and the limits shared (低-3).
-        'rule-entries' => 'このサイトのフォームが送信されたとき、ルールの条件に合えば、送信内容からデータの下書きを作成します。公開はしません。メールアドレスと電話番号の入力形式の欄はコピーしませんが、ほかの欄（1 行の文字・複数行の文字など）に書かれたメールアドレスや電話番号、氏名はそのままコピーされます。コピーした内容は、データを編集できるすべての人（書き手を含む）に表示され、変更履歴・バックアップ・サイトのエクスポートにも残ります。下書きの数の上限（1 時間・1 日・未確認の全体）はサイトのルールと共有し、プラグインのルールが使えるのはそれぞれの半分までです',
+        'rule-entries' =>'このサイトのフォームが送信されたとき、ルールの条件に合えば、送信内容からデータの下書きを作成します。公開はしません。メールアドレスと電話番号の入力形式の欄はコピーしませんが、ほかの欄（1 行の文字・複数行の文字など）に書かれたメールアドレスや電話番号、氏名はそのままコピーされます。コピーした内容は、データを編集できるすべての人（書き手を含む）に表示され、変更履歴・バックアップ・サイトのエクスポートにも残ります。下書きの数の上限（1 時間・1 日・未確認の全体）はサイトのルールと共有し、プラグインのルールが使えるのはそれぞれの半分までです',
+        // The styles (plugins.md §12.1): every page's, not scoped; nothing loaded from elsewhere (the checker).
+        'styles' => '公開サイトのすべてのページに、このプラグインのスタイルシート（CSS）を追加します。サイト全体の色・大きさ・配置などの見た目を変えるほか、ページの内容を隠したり、文字を足したり、ページ全体を覆ったりすることもできます。ほかのサイトからは何も読み込みません（画像・フォントの読み込みと @import は WebGenEngine が断ります）',
     ];
 
     /**
@@ -144,6 +150,10 @@ final class Plugins
 
     /** @var list<array<string, mixed>> the plugins as read, by id (read()) */
     private array $found;
+    /** The styles' bytes read so far in this reading of the folders (MAX_STYLES_ALL). */
+    private int $styleBytes = 0;
+    /** @var array{0: string, 1: list<array{id: string, css: string}>}|null styles() kept, by what it was of */
+    private ?array $stylesNow = null;
 
     /**
      * @param list<array<string, mixed>> $base the types of types.json, which come first and always win
@@ -157,6 +167,7 @@ final class Plugins
         private readonly ?string $added,
         private readonly ?SourceFormat $format,
         private readonly bool $rules,
+        private readonly bool $styles = false,
     ) {
         $this->found = $this->readAll();
     }
@@ -184,14 +195,14 @@ final class Plugins
      * forms, FormRules.php loaded; nocode-plugins.md §5.9). Without (behind a front, router.php: no
      * forms there), a plugin with rules cannot be read, as one with parts.
      */
-    public static function open(PDO $db, string $dir, ?array $base, ?string $bundled = null, bool $onlyBundled = false, ?string $added = null, ?SourceFormat $format = null, bool $rules = false): self
+    public static function open(PDO $db, string $dir, ?array $base, ?string $bundled = null, bool $onlyBundled = false, ?string $added = null, ?SourceFormat $format = null, bool $rules = false, bool $styles = false): self
     {
         $db->exec('CREATE TABLE IF NOT EXISTS plugin_state (
             id TEXT PRIMARY KEY,
             permissions TEXT NOT NULL,
             approved_at INTEGER NOT NULL
         )');
-        return new self($db, $dir, $base['types'] ?? [], $bundled, $onlyBundled, $added, $format, $rules);
+        return new self($db, $dir, $base['types'] ?? [], $bundled, $onlyBundled, $added, $format, $rules, $styles);
     }
 
     /**
@@ -203,9 +214,31 @@ final class Plugins
         $this->found = $this->readAll();
     }
 
+    /**
+     * The styles of the plugins that are on, as resolve() gives them (plugins.md §12): what style.css
+     * ends with. Asked each time a style.css is written (once a page as the site is written again), so
+     * kept while the plugins read and those approved are the same; none at once where no plugin read has
+     * styles (the stylesheet as before, no question of the database).
+     *
+     * @return list<array{id: string, css: string}>
+     */
+    public function styles(): array
+    {
+        if (array_filter($this->found, static fn (array $p): bool => isset($p['css'])) === []) {
+            return [];
+        }
+        $approved = $this->approved();
+        $key = json_encode([array_map(static fn (array $p): string => $p['id'] . ':' . md5($p['css'] ?? ''), $this->found), $approved], JSON_THROW_ON_ERROR);
+        if ($this->stylesNow === null || $this->stylesNow[0] !== $key) {
+            $this->stylesNow = [$key, $this->resolve($approved)['styles']];
+        }
+        return $this->stylesNow[1];
+    }
+
     /** @return list<array<string, mixed>> */
     private function readAll(): array
     {
+        $this->styleBytes = 0;
         $found = [];
         foreach (self::folders($this->dir) as $name) {
             if (count($found) === self::MAX_PLUGINS) {
@@ -557,6 +590,37 @@ final class Plugins
                 return $broken("scripts[{$i}].file", '256 KB までにしてください');
             }
         }
+        // The styles (plugins.md §12.2): files of the folder itself, each checked and written again here;
+        // what goes on the pages is that, never the files as they are.
+        $css = null;
+        if (isset($manifest['styles'])) {
+            if (!$this->styles) {
+                return $broken('styles', self::NO_STYLES_HERE);
+            }
+            $written = [];
+            foreach ($manifest['styles'] as $i => $style) {
+                $path = $dir . '/' . $name . '/' . $style['file'];
+                if (!is_file($path) || is_link($path)) {
+                    return $broken("styles[{$i}].file", "{$style['file']} がありません");
+                }
+                $size = (int) filesize($path);
+                if ($size > self::MAX_STYLE_BYTES) {
+                    return $broken("styles[{$i}].file", "{$style['file']}：64 KB までにしてください");
+                }
+                $this->styleBytes += $size;
+                if ($this->styleBytes > self::MAX_STYLES_ALL) {
+                    return $broken('styles', 'プラグインの CSS の合計が 256 KB を超えるため、使えません（ほかのプラグインの CSS を減らしてください）');
+                }
+                [$one, $why] = self::checkStyles((string) file_get_contents($path));
+                if ($one === null) {
+                    return $broken("styles[{$i}].file", "{$style['file']} の {$why[2]} 行目：{$why[1]}");
+                }
+                if ($one !== '') {
+                    $written[] = $one;
+                }
+            }
+            $css = implode("\n", $written);
+        }
         $parts = [];
         if (isset($manifest['parts'])) {
             if ($this->format === null) {
@@ -574,7 +638,7 @@ final class Plugins
                 $parts = self::withoutSources($parts, $folder);
             }
         }
-        return ['id' => $name, 'manifest' => $manifest, 'problem' => null, 'text' => $text, 'parts' => $parts];
+        return ['id' => $name, 'manifest' => $manifest, 'problem' => null, 'text' => $text, 'parts' => $parts] + ($css === null ? [] : ['css' => $css]);
     }
 
     /**
@@ -601,6 +665,10 @@ final class Plugins
         }
         if ($added && is_array($manifest) && array_key_exists('scripts', $manifest)) {
             return [null, ['scripts', 'スクリプトを含むプラグインは、画面から追加できません。サーバー管理者がサーバーに置きます']];
+        }
+        // Nor styles (plugins.md §12.1): they change every page's look, with the checker alone to guard.
+        if ($added && is_array($manifest) && array_key_exists('styles', $manifest)) {
+            return [null, ['styles', 'スタイル（CSS）を含むプラグインは、画面から追加できません。サーバー管理者がサーバーに置きます']];
         }
         $raw = null;
         if (is_array($manifest) && array_key_exists('rules', $manifest)) {
@@ -661,8 +729,33 @@ final class Plugins
                 return ["permissions[{$i}]", implode('・', array_keys(self::RIGHTS)) . ' のどれかにしてください'];
             }
         }
-        if (!array_key_exists('types', $m) && !array_key_exists('scripts', $m) && !array_key_exists('parts', $m) && !array_key_exists('rules', $m)) {
-            return ['types', '追加するもの（types・scripts・parts・rules のどれか）がありません'];
+        if (!array_key_exists('types', $m) && !array_key_exists('scripts', $m) && !array_key_exists('parts', $m) && !array_key_exists('rules', $m) && !array_key_exists('styles', $m)) {
+            return ['types', '追加するもの（types・scripts・parts・rules・styles のどれか）がありません'];
+        }
+        if (array_key_exists('styles', $m)) {
+            $styles = $m['styles'];
+            if (!is_array($styles) || !array_is_list($styles) || $styles === [] || count($styles) > self::MAX_STYLES) {
+                return ['styles', 'スタイルシートを 1〜' . self::MAX_STYLES . ' 個、[ ] で囲んで並べてください'];
+            }
+            $files = [];
+            foreach ($styles as $i => $style) {
+                if (!is_array($style) || array_is_list($style)) {
+                    return ["styles[{$i}]", '{ } で囲んだ形にしてください'];
+                }
+                foreach (array_keys($style) as $k) {
+                    if ($k !== 'file') {
+                        return ["styles[{$i}].{$k}", '使えない項目です'];
+                    }
+                }
+                $file = $style['file'] ?? null;
+                if (!is_string($file) || preg_match(self::STYLE_FILE, $file) !== 1) {
+                    return ["styles[{$i}].file", 'プラグインのフォルダの中の .css の名前（英小文字・数字・_・- で 64 文字まで）にしてください'];
+                }
+                if (in_array($file, $files, true)) {
+                    return ["styles[{$i}].file", "{$file} が 2 つあります"];
+                }
+                $files[] = $file;
+            }
         }
         if (array_key_exists('types', $m)) {
             try {
@@ -733,7 +826,7 @@ final class Plugins
         // rule that tells by e-mail needs rule-mail, one that makes a draft rule-entries (§4.2).
         $actions = array_merge([], ...array_map(static fn (array $r): array => array_column($r['do'], 'action'), array_key_exists('rules', $m) ? $m['rules'] : []));
         $needs = array_merge(array_key_exists('types', $m) ? ['data-types'] : [], array_key_exists('scripts', $m) ? ['viewer-script'] : [], array_key_exists('parts', $m) ? ['parts'] : [],
-            array_values(array_unique(array_map(static fn (string $a): string => self::RULE_RIGHTS[$a], $actions))));
+            array_values(array_unique(array_map(static fn (string $a): string => self::RULE_RIGHTS[$a], $actions))), array_key_exists('styles', $m) ? ['styles'] : []);
         foreach ($needs as $right) {
             if (!in_array($right, $asked, true)) {
                 return ['permissions', "使う機能に必要な権限 {$right} がありません"];
@@ -1337,7 +1430,7 @@ final class Plugins
      * @param array<string, list<string>>|null $approved by id, in place of what is saved (to try a change first)
      * @param array<string, array<string, mixed>|null>|null $instead plugins as read, by id, in place of those read (null: none), to try one first (candidate())
      * @param string|null $newest the one approved now, after all the others (to try turning it on)
-     * @return array{data: ?Data, list: list<array<string, mixed>>, scripts: list<array{plugin: string, file: string, on: string, path: string, bytes?: string}>, parts: array<string, array<string, mixed>>, rules: list<array{plugin: string, pluginName: string, rule: array<string, mixed>}>}
+     * @return array{data: ?Data, list: list<array<string, mixed>>, scripts: list<array{plugin: string, file: string, on: string, path: string, bytes?: string}>, parts: array<string, array<string, mixed>>, rules: list<array{plugin: string, pluginName: string, rule: array<string, mixed>}>, styles: list<array{id: string, css: string}>}
      */
     public function resolve(?array $approved = null, ?array $instead = null, ?string $newest = null): array
     {
@@ -1357,6 +1450,7 @@ final class Plugins
         // What each plugin that is on brings, by id: put in the order of the ids at the end, as before.
         $scriptsOf = [];
         $partsOf = [];
+        $stylesOf = [];
         $from = [];
         foreach ($this->base as $t) {
             $from[$t['id']] = 'types.json';
@@ -1389,7 +1483,9 @@ final class Plugins
                 'types' => array_map(static fn (array $t): array => ['id' => $t['id'], 'label' => $t['label']], $m['types'] ?? []),
                 'scripts' => array_map(static fn (array $s): array => ['file' => $s['file'], 'on' => $s['on']], $m['scripts'] ?? []),
             ] + (isset($m['parts']) ? ['parts' => array_map(static fn (array $q): array => ['name' => $q['name'], 'label' => $q['label']], array_values($p['parts']))] : [])
-              + (isset($m['rules']) ? ['rules' => $m['rules']] : []) + $marks;
+              + (isset($m['rules']) ? ['rules' => $m['rules']] : [])
+              // Its stylesheets' names (plugins.md §12.3): what the screen says it adds.
+              + (isset($m['styles']) ? ['styles' => array_column($m['styles'], 'file')] : []) + $marks;
             if (isset($m['rules'])) {
                 $declared[$p['id']] = $m['types'] ?? [];
             }
@@ -1450,6 +1546,10 @@ final class Plugins
                 // WGE's own with the bytes checked when it was read, so those are what is written.
                 $scriptsOf[$p['id']][] = ['plugin' => $p['id'], 'file' => $s['file'], 'on' => $s['on'], 'path' => $p['dir'] . '/' . $s['file']] + (isset($p['bytes'][$s['file']]) ? ['bytes' => $p['bytes'][$s['file']]] : []);
             }
+            // Its styles as checked and written again when it was read (plugins.md §12.2).
+            if (($p['css'] ?? '') !== '') {
+                $stylesOf[$p['id']] = ['id' => $p['id'], 'css' => $p['css']];
+            }
             foreach ($p['parts'] as $name => $part) {
                 $partFrom[$name] = "プラグイン「{$m['name']}」の共通パーツ";
                 $partsOf[$p['id']][$name] = ['plugin' => $p['id'], 'pluginName' => $m['name']] + array_diff_key($part, ['file' => true, 'source' => true]) + ['dir' => $p['dir']];
@@ -1485,6 +1585,7 @@ final class Plugins
         ksort($list, SORT_STRING);
         ksort($scriptsOf, SORT_STRING);
         ksort($partsOf, SORT_STRING);
+        ksort($stylesOf, SORT_STRING);
         return [
             // With whose each plugin's type is: a ref of types.json naming a plugin points to its type only (data.md §9.15).
             'data' => $types === [] ? null : Data::fromDeclaration(['version' => 1, 'types' => $types], array_map(static fn (array $o): string => $o['id'], $typeOwner)),
@@ -1492,6 +1593,8 @@ final class Plugins
             'scripts' => array_merge([], ...array_values($scriptsOf)),
             'parts' => array_merge([], ...array_values($partsOf)),
             'rules' => $rules,
+            // The styles of those on, in the order of the ids (plugins.md §12.1): the end of style.css.
+            'styles' => array_values($stylesOf),
         ];
     }
 

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { adoptedText, adoptLines, adoptWrites, afterWords, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, pagesLine, partsLine, ruleLine, RULES_PRIVACY, rulesLines, rulesOffNote, segmentsText, typesLine } from './plugins-core.mjs';
+import { adoptedText, adoptLines, adoptWrites, afterWords, changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, pagesLine, partsLine, ruleLine, RULES_PRIVACY, rulesLines, rulesOffNote, segmentsText, stylesLine, typesLine } from './plugins-core.mjs';
 import { PRIVACY_NOTE } from './rules-core.mjs';
 
 test('a plugin that is off offers to be turned on with its rights', () => {
@@ -92,6 +92,13 @@ test('a part of the same name keeps one off: said as a clash of parts', () => {
 test('its parts in one line, and nothing for one without', () => {
   assert.equal(segmentsText(partsLine({ parts: [{ name: 'a', label: 'カード' }, { name: 'b', label: '帯' }] })), '追加するもの: 共通パーツ 「カード」「帯」');
   assert.deepEqual(partsLine({}), []);
+});
+
+test('its stylesheets in one line (plugins.md §12.3), and nothing for one without', () => {
+  assert.equal(segmentsText(stylesLine({ styles: ['card.css', 'print.css'] })), '追加するもの: スタイル（CSS） 「card.css」「print.css」');
+  assert.deepEqual(stylesLine({}), []);
+  assert.deepEqual(stylesLine({ styles: [1] }), []);
+  assert.equal(importRefusal({ reason: 'styles', message: 'スタイル（CSS）を含むプラグインは、画面からインポートできません。' }), 'スタイル（CSS）を含むプラグインは、画面からインポートできません。');
 });
 
 test('the second review of ⑤b (低-b): what it adds says each name the plugin wrote apart (its parts, its data types)', () => {

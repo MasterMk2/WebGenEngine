@@ -414,6 +414,7 @@ foreach ([
     'types' => [$pp->types->maxItems, $const(Data::class, 'MAX_TYPES')],
     'types.json types' => [$types->root->properties->types->maxItems, $const(Data::class, 'MAX_TYPES')],
     'scripts' => [$pp->scripts->maxItems, $const(Plugins::class, 'MAX_SCRIPTS')],
+    'styles' => [$pp->styles->maxItems, $const(Plugins::class, 'MAX_STYLES')],
     'parts' => [$pp->parts->maxItems, Plugins::MAX_PARTS],
     'slots' => [$pd->part->properties->slots->maxItems, $const(Plugins::class, 'MAX_SLOTS')],
     'part label' => [$pd->part->properties->label->maxLength, $const(Plugins::class, 'MAX_PART_LABEL')],
@@ -445,7 +446,8 @@ foreach ([
 $names = ['a', 'a1', 'ab-c', 'a-b-c', 'a--b', '-a', 'a-', 'A', 'aB', '1a', '1', '0abc', 'a_b', 'a.b', 'a b', 'á', "a\n", '', 'é1',
     str_repeat('a', 15), str_repeat('a', 16), str_repeat('a', 17), str_repeat('a', 31), str_repeat('a', 32), str_repeat('a', 33), str_repeat('a', 64), str_repeat('a', 65),
     'header', 'footer', 'post', 'posts', 'page', 'front', 'header-x', 'footer-1', 'headers', 'footer2', 'page-en', 'page-ja', 'front-en', 'front-ja', 'page-fr', 'pages', 'x-header',
-    'x.js', 'x.wge', 'a-b_c.js', '_x.js', 'X.js', 'x.JS', 'a/x.js', str_repeat('a', 64) . '.js', str_repeat('a', 63) . '.js', 'x.html', 'a/b.html', 'a/b/c/d.html', 'a/b/c/d/e.html',
+    'x.js', 'x.wge', 'a-b_c.js', '_x.js', 'X.js', 'x.JS', 'a/x.js', str_repeat('a', 64) . '.js', str_repeat('a', 63) . '.js',
+    'x.css', 'a-b_c.css', '_x.css', 'X.css', 'x.CSS', 'a/x.css', '../x.css', 'x.css.js', 'x.scss', str_repeat('a', 64) . '.css', str_repeat('a', 63) . '.css', 'x.html', 'a/b.html', 'a/b/c/d.html', 'a/b/c/d/e.html',
     'media.html', 'media/x.html', 'blog/x.html', 'blogs/x.html', 'a//b.html', '/a.html', 'a.html/', 'A.html', 'a-b/c-d.html',
     '1.0.0', '1.0.0-beta+3', '.1', 'v2', 'a b', '1.0 beta', str_repeat('1', 32), str_repeat('1', 33), 'stall', 'stall2', 'stall_2', 'name_2', '_x'];
 $sameNames = [
@@ -453,6 +455,7 @@ $sameNames = [
     'a version' => [static fn (string $s): bool => preg_match($const(Plugins::class, 'VERSION'), $s) === 1, '#/properties/pluginVersion'],
     'a script\'s file' => [static fn (string $s): bool => preg_match($const(Plugins::class, 'SCRIPT_FILE'), $s) === 1, '#/definitions/script/properties/file'],
     'a part\'s file' => [static fn (string $s): bool => preg_match(Plugins::PART_FILE, $s) === 1, '#/definitions/part/properties/file'],
+    'a stylesheet\'s file' => [static fn (string $s): bool => preg_match($const(Plugins::class, 'STYLE_FILE'), $s) === 1, '#/properties/styles/items/properties/file'],
     'a part\'s name' => [static fn (string $s): bool => Site::isUserPart(Site::PART_PREFIX . $s), '#/definitions/partName'],
     'a slot\'s name' => [static fn (string $s): bool => strlen($s) <= SourceFormat::MAX_IDENT && preg_match(SourceFormat::IDENT, $s) === 1, '#/definitions/ident'],
     'a type\'s id' => [static fn (string $s): bool => preg_match($const(Data::class, 'TYPE_ID'), $s) === 1, '#/definitions/typeId'],
@@ -558,6 +561,9 @@ $samples = [
     'empty maps written as []' => ['plain', '{"version": 1, "id": "plain", "name": "空の対応", "permissions": ["data-types"], "types": [{ "id": "note", "label": "メモ", "title": "title", "fields": [{ "name": "title", "label": "題", "type": "text" }, { "name": "kind", "label": "種類", "type": "choice", "values": ["a"], "notes": [] }], "card": [], "links": [], "i18n": [] }]}'],
     'a rule with no conditions, off' => ['quiet', '{"version": 1, "id": "quiet", "name": "止めたルール", "permissions": ["rule-entries"], "rules": [{ "id": "keep", "label": "すべて保存", "enabled": false, "on": { "form": "contact" }, "do": [{ "action": "entry", "type": "inquiry", "map": { "body": "message" } }] }]}'],
     'scripts and a type' => ['both', '{"version": 1, "id": "both", "name": "両方", "permissions": ["data-types", "viewer-script"], "types": [{ "id": "item", "label": "品", "title": "name", "fields": [{ "name": "name", "label": "名前", "type": "text" }] }], "scripts": [{ "file": "a.js", "on": "collection" }, { "file": "b_2.js", "on": "nav" }]}'],
+    // plugins.md §12: styles, alone and with parts.
+    'styles alone (plugins.md §12)' => ['cafe', '{"version": 1, "id": "cafe", "name": "喫茶の色", "permissions": ["styles"], "styles": [{ "file": "card.css" }, { "file": "print_2.css" }]}'],
+    'styles and a part' => ['cafe-card', '{"version": 1, "id": "cafe-card", "name": "喫茶のカード", "permissions": ["parts", "styles"], "parts": [{ "name": "hello", "label": "あいさつ", "file": "hello.wge" }], "styles": [{ "file": "card.css" }]}'],
 ];
 foreach (array_keys(Plugins::BUNDLED) as $id) {
     $samples["WebGenEngine's own {$id}"] = [$id, (string) file_get_contents("{$repo}/packages/plugins/{$id}/plugin.json")];
@@ -715,6 +721,16 @@ $changes = [
     ['a script on a page not known', [['scripts', $o('[{"file": "a.js", "on": "page"}]')], ['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "viewer-script"]')]]],
     ['a script with an unknown name', [['scripts', $o('[{"file": "a.js", "on": "nav", "defer": true}]')], ['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "viewer-script"]')]]],
     ['six scripts', [['scripts', json_decode(json_encode(array_map(static fn (int $i): array => ['file' => "s{$i}.js", 'on' => 'nav'], range(1, 6))))], ['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "viewer-script"]')]]],
+    // Styles (plugins.md §12): the right exactly with them, the files' shape.
+    ['styles without their right', [['styles', $o('[{"file": "a.css"}]')]]],
+    ['the right styles not used', [['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "styles"]')]]],
+    ['no styles in the list', [['styles', $o('[]')], ['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "styles"]')]]],
+    ['four stylesheets', [['styles', $o('[{"file": "a.css"}, {"file": "b.css"}, {"file": "c.css"}, {"file": "d.css"}]')], ['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "styles"]')]]],
+    ['a stylesheet as words', [['styles', $o('["a.css"]')], ['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "styles"]')]]],
+    ['a stylesheet not .css', [['styles', $o('[{"file": "a.scss"}]')], ['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "styles"]')]]],
+    ['a stylesheet in a folder', [['styles', $o('[{"file": "css/a.css"}]')], ['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "styles"]')]]],
+    ['a stylesheet with an unknown name', [['styles', $o('[{"file": "a.css", "media": "print"}]')], ['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "styles"]')]]],
+    ['a stylesheet without its file', [['styles', $o('[{}]')], ['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "styles"]')]]],
     ['no rules', [['rules', $o('[]')]]],
     ['eleven rules', [['rules', json_decode(json_encode(array_map(static fn (int $i): array => ['id' => "r{$i}", 'label' => "ルール{$i}", 'on' => ['form' => 'a'], 'do' => [['action' => 'notify', 'subject' => '件名'], ['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'name']]]], range(1, 11))))]]],
     ['a rule with an unknown name', [['rules.0.when', 'now']]],
@@ -763,6 +779,7 @@ $changes = [
     ['two parts of one name', [['parts', $o('[{"name": "card", "label": "a", "file": "a.wge"}, {"name": "card", "label": "b", "file": "b.wge"}]')]], 'gap'],
     ['two slots of one name', [['parts.0.slots.1.name', 'title']], 'gap'],
     ['two scripts of one file', [['scripts', $o('[{"file": "a.js", "on": "nav"}, {"file": "a.js", "on": "collection"}]')], ['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "viewer-script"]')]], 'gap'],
+    ['two stylesheets of one file', [['styles', $o('[{"file": "a.css"}, {"file": "a.css"}]')], ['permissions', $o('["data-types", "parts", "rule-mail", "rule-entries", "styles"]')]], 'gap'],
     ['two rules of one id', [['rules.1.id', 'apply']], 'gap'],
     ['two notices in a rule', [['rules.0.do.1', $o('{"action": "notify", "subject": "二通目"}')], ['permissions', $o('["data-types", "parts", "rule-mail"]')]], 'gap'],
 ];
@@ -784,7 +801,7 @@ foreach ($changes as $change) {
         check(!$plugin->valid(asObjects($text)), "plugin.json with {$what} is refused by the schema too (the server: " . json_encode($server, JSON_UNESCAPED_UNICODE) . ')');
     }
 }
-check($gaps === 20, "the things a schema cannot say are named ({$gaps})");
+check($gaps === 21, "the things a schema cannot say are named ({$gaps})");
 // And the ways the schema is stricter than the server: $schema not words; a list that may be empty written as
 // {} (read as an empty list: a part's slots, a type's sort, a card's meta).
 $stricter = [
@@ -887,6 +904,9 @@ $folders = [
     'my-menu' => [['plugin.json' => '{"version": 1, "id": "my-menu", "name": "メニュー", "permissions": ["viewer-script"], "scripts": [{"file": "menu.js", "on": "nav"}]}', 'menu.js' => "// menu\n"], 0],
     'elsewhere' => [['plugin.json' => '{"version": 1, "id": "elsewhere", "name": "よその種類へ", "permissions": ["rule-entries"], "rules": [{"id": "keep", "label": "保存する", "on": {"form": "contact"}, "do": [{"action": "entry", "type": "inquiry", "map": {"body": "message"}}]}]}'], 0],
     'no-json' => [['plugin.json' => '{"version": 1,'], 1],
+    // Styles (plugins.md §12): read as the site on its own reads them, checked; one loading from elsewhere refused.
+    'cafe' => [['plugin.json' => '{"version": 1, "id": "cafe", "name": "喫茶の色", "permissions": ["styles"], "styles": [{"file": "card.css"}]}', 'card.css' => "/* buttons */\n.wge-button { border-radius: 999px }\n"], 0],
+    'cafe-bad' => [['plugin.json' => '{"version": 1, "id": "cafe-bad", "name": "よその画像", "permissions": ["styles"], "styles": [{"file": "card.css"}]}', 'card.css' => ".wge-button {\n  background: url(https://e.example/x.png)\n}\n"], 1],
     // A part as large as a page holds (each drawn on a page of its own, never two on one), one with a list of data.
     'big' => [['plugin.json' => Plugins::starter('big')['plugin.json'], 'big.wge' => "<Section>\n  <Text slot=\"message\">a</Text>\n" . str_repeat("  <Text>x</Text>\n", 11999) . "</Section>\n"], 0],
     'listing' => [['plugin.json' => '{"version": 1, "id": "listing", "name": "一覧のパーツ", "permissions": ["data-types", "parts"], "types": [{"id": "stall", "label": "出展", "title": "name", "fields": [{"name": "name", "label": "名前", "type": "text"}]}], "parts": [{"name": "stalls", "label": "出展の一覧", "file": "stalls.wge", "slots": [{"name": "title", "label": "見出し"}]}]}',
@@ -904,7 +924,7 @@ foreach ($folders as $name => [$files]) {
 check($exit === 0 && str_contains($out, "php tools/check-plugin.php {$base}/made") && str_contains($out, "php tools/plugin-dev.php {$base}/made"), 'new-plugin says how to see and check what it made: ' . $out);
 $folders['made'] = [[], 0];
 // What the server says of each, reading the folder they are in as the site on its own does, and behind a front.
-$server =array_column(Plugins::open(new PDO('sqlite::memory:'), $base, null, null, false, null, $format, true)->resolve()['list'], null, 'id');
+$server =array_column(Plugins::open(new PDO('sqlite::memory:'), $base, null, null, false, null, $format, true, true)->resolve()['list'], null, 'id');
 $front = array_column(Plugins::open(new PDO('sqlite::memory:'), $base, null)->resolve()['list'], null, 'id');
 $answers = [];
 foreach ($folders as $name => [, $status]) {
@@ -934,6 +954,13 @@ check($answers['nav-menu']['import']['ok'] === false && count($answers['nav-menu
     && $answers['my-menu']['import']['reasons'] === [\WebGenEngine\Server\PluginFiles::MESSAGES['scripts']],
     'a plugin with scripts is not added from the screen (nor one of WebGenEngine\'s own ids), and is read behind a front: ' . json_encode($answers['nav-menu']['import'], JSON_UNESCAPED_UNICODE));
 check(count(array_filter($answers['elsewhere']['notes'], static fn (string $n): bool => str_contains($n, 'inquiry'))) === 1, 'a rule\'s draft into a data type the plugin does not declare is noted');
+$cafe = $answers['cafe'];
+check($cafe['import']['reasons'] === [\WebGenEngine\Server\PluginFiles::MESSAGES['styles']] && $cafe['plain']['ok'] === false && ($cafe['plugin']['styleFiles'] ?? null) === ['card.css']
+    && ($cafe['plugin']['styles'] ?? null) === [Plugins::checkStyles(".wge-button { border-radius: 999px }")[0]] && array_column($cafe['plugin']['permissions'], 'label', 'id') === ['styles' => Plugins::RIGHTS['styles']] && $cafe['notes'] === [],
+    'a plugin with styles: read and written again as the site would, not added from the screen, not read behind a front, its right in WGE\'s words: ' . json_encode($cafe, JSON_UNESCAPED_UNICODE));
+check(($answers['cafe-bad']['problem']['key'] ?? null) === 'styles[0].file' && str_contains($answers['cafe-bad']['problem']['message'] ?? '', 'card.css の 2 行目'), 'one whose styles load from elsewhere: refused, the file and line said: ' . json_encode($answers['cafe-bad']['problem'] ?? null, JSON_UNESCAPED_UNICODE));
+[$exit, $out] = tool("{$base}/cafe");
+check($exit === 0 && str_contains($out, 'スタイル（CSS）: card.css') && str_contains($out, Plugins::RIGHTS['styles']), 'styles said as text: ' . $out);
 check($answers['made']['import']['ok'] === true && $answers['made']['notes'] === [] && count($answers['made']['plugin']['parts']) === 1, 'the starter new-plugin made: read, may be added from the screen, nothing to note');
 // Said as text, the same.
 [$exit, $out] = tool("{$base}/hello");

@@ -225,7 +225,8 @@ function frame(Renderer $renderer, SourceFormat $format, string $title): array
  */
 function readAs(string $parent, string $id, ?SourceFormat $format, bool $rules): array
 {
-    $plugins = Plugins::open(new PDO('sqlite::memory:'), $parent, null, null, false, null, $format, $rules);
+    // The styles are read where the rules are (the site on its own), nowhere else (plugins.md §12.1).
+    $plugins = Plugins::open(new PDO('sqlite::memory:'), $parent, null, null, false, null, $format, $rules, $rules);
     return [$plugins, array_column($plugins->resolve()['list'], null, 'id')[$id] ?? null];
 }
 
@@ -560,13 +561,16 @@ if ($problem === null) {
         'parts' => array_values(array_map(static fn (array $p): array => ['name' => $p['name'], 'label' => $p['label'], 'slots' => $p['slots'], 'media' => array_map('strval', array_keys($p['media'])), 'external' => $p['external']], $parts)),
         'rules' => array_map(static fn (array $r): array => ['id' => $r['id'], 'label' => $r['label'], 'enabled' => $r['enabled'] ?? true, 'form' => $r['on']['form'], 'do' => $r['do']], $row['rules'] ?? []),
         'scripts' => $row['scripts'],
+        // Its styles as WGE writes them again at the end of style.css (plugins.md §12.2).
+        'styles' => array_values(array_map(static fn (array $s): string => $s['css'], array_filter($on['styles'] ?? [], static fn (array $s): bool => $s['id'] === $id))),
+        'styleFiles' => $row['styles'] ?? [],
     ];
 
     // Added from the screen (PluginFiles::plan): the same reading of plugin.json, with no scripts; never
     // the id of one of WebGenEngine's own; its definitions and files within the limits.
     [, $refused] = Plugins::decode($id, $text, true, true);
     if ($refused !== null) {
-        $out['import']['reasons'][] = $refused[0] === 'scripts' ? PluginFiles::MESSAGES['scripts'] : "plugin.json の {$refused[0]}: {$refused[1]}";
+        $out['import']['reasons'][] = in_array($refused[0], ['scripts', 'styles'], true) ? PluginFiles::MESSAGES[$refused[0]] : "plugin.json の {$refused[0]}: {$refused[1]}";
     }
     if (isset(Plugins::BUNDLED[$id])) {
         $out['import']['reasons'][] = 'WebGenEngine に同梱のプラグインと同じ id のため、画面からはインポートできません。';
@@ -583,7 +587,7 @@ if ($problem === null) {
             $written['media/' . $m] = true;
         }
     }
-    $named = $written + array_fill_keys(array_column($manifest['scripts'] ?? [], 'file'), true);
+    $named = $written + array_fill_keys(array_column($manifest['scripts'] ?? [], 'file'), true) + array_fill_keys(array_column($manifest['styles'] ?? [], 'file'), true);
     $limits = PluginFiles::ADDED_LIMITS;
     if ($definitions > $limits['definitions']) {
         $out['import']['reasons'][] = '共通パーツの定義が合わせて大きすぎるため、画面からはインポートできません（' . number_format($limits['definitions']) . ' バイトまでです）。';
@@ -661,6 +665,9 @@ if ($problem !== null) {
     }
     foreach ($p['scripts'] as $s) {
         $lines[] = "スクリプト: {$s['file']}（{$s['on']}）";
+    }
+    if ($p['styleFiles'] !== []) {
+        $lines[] = 'スタイル（CSS）: ' . implode('、', $p['styleFiles']) . '（WebGenEngine が書き直して style.css の最後に追加するもの、' . strlen(implode("\n", $p['styles'])) . ' バイト。--json で中身を見られます）';
     }
     if ($out['notes'] !== []) {
         $lines[] = '注意:';

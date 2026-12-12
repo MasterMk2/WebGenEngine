@@ -1407,7 +1407,7 @@ check(Plugins::check('f', ['version' => 1, 'id' => 'f', 'name' => 'f', 'permissi
 $badManifests = [
     'a list' => [[1], 'plugin.json'],
     'a string' => ['stalls', 'plugin.json'],
-    'an unknown name' => [$withManifest(['styles' => []]), 'styles'],
+    'an unknown name' => [$withManifest(['fonts' => []]), 'fonts'],
     'another version' => [$withManifest(['version' => 2]), 'version'],
     'version as a string' => [$withManifest(['version' => '1']), 'version'],
     'an id that is not the folder' => [$withManifest(['id' => 'other']), 'id'],
@@ -1433,7 +1433,20 @@ $badManifests = [
     'a script for every page' => [$withManifest(['scripts' => [['file' => 'a.js', 'on' => 'all']]]), 'scripts[0].on'],
     'a script with more' => [$withManifest(['scripts' => [['file' => 'a.js', 'on' => 'collection', 'async' => true]]]), 'scripts[0].async'],
     'scripts without their right' => [$withManifest(['scripts' => [['file' => 'a.js', 'on' => 'collection']]]), 'permissions'],
+    // Styles (plugins.md §12): the files' shape, and the right "styles" exactly when there are styles.
+    'styles without their right' => [$withManifest(['styles' => [['file' => 'a.css']]]), 'permissions'],
+    'the right styles without styles' => [$withManifest(['permissions' => ['data-types', 'styles']]), 'permissions'],
+    'no styles in the list' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => []]), 'styles'],
+    'too many stylesheets' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => [['file' => 'a.css'], ['file' => 'b.css'], ['file' => 'c.css'], ['file' => 'd.css']]]), 'styles'],
+    'a stylesheet as a string' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => ['a.css']]), 'styles[0]'],
+    'a stylesheet in a folder' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => [['file' => 'css/a.css']]]), 'styles[0].file'],
+    'a stylesheet up a folder' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => [['file' => '../a.css']]]), 'styles[0].file'],
+    'a stylesheet that is no .css' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => [['file' => 'a.scss']]]), 'styles[0].file'],
+    'a stylesheet twice' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => [['file' => 'a.css'], ['file' => 'a.css']]]), 'styles[1].file'],
+    'a stylesheet with more' => [$withManifest(['permissions' => ['data-types', 'styles'], 'styles' => [['file' => 'a.css', 'media' => 'print']]]), 'styles[0].media'],
 ];
+check(Plugins::check('f', ['version' => 1, 'id' => 'f', 'name' => 'f', 'permissions' => ['styles'], 'styles' => [['file' => 'a.css'], ['file' => 'print_2.css']]]) === null, 'plugin.json: styles alone, with their right');
+check(Plugins::decode('f', (string) json_encode(['version' => 1, 'id' => 'f', 'name' => 'f', 'permissions' => ['styles'], 'styles' => [['file' => 'a.css']]]), true)[1][0] === 'styles', 'plugin.json: styles in one added from the screen are refused before anything else');
 foreach ($badManifests as $what => [$manifest, $key]) {
     $problem = Plugins::check('stalls', $manifest);
     check($problem !== null && $problem[0] === $key, "plugin.json: {$what} is refused at {$key}: " . json_encode($problem, JSON_UNESCAPED_UNICODE));
