@@ -1054,10 +1054,11 @@ check($status === 200 && str_contains($hp['source'] ?? '', "<Nav aria-label=\"�
     . "    <NavLink href=\"/\">ホーム</NavLink>\n    <NavLink href=\"/about/\">店について</NavLink>\n    <NavLink href=\"/menu.html\">メニュー表</NavLink>\n"
     . "    <NavLink href=\"/contact.html#map\">ご案内</NavLink>\n    <NavLink href=\"https://other.example/shop\">ほかのお店</NavLink>\n  </Nav>"),
     'the navigation named (ref 5): its home, the old site\'s pages (in its folder, www. or not, http or not) as this site\'s, a submenu one level, another site\'s link kept; its title the name (tags and references read): ' . json_encode([$hp['source'] ?? null], JSON_UNESCAPED_UNICODE));
-// A navigation's title or link with what turns or hides the words: the header refused, as a theme's (the review of #200, L-1).
-foreach (['its title' => [$navPost(5, "\u{202E}x", '2026-11-01 10:00:00', $link('a', '/about/'))], 'a link' => [$navPost(5, 'x', '2026-11-01 10:00:00', $link("a\u{2066}b", '/about/'))]] as $whatB => $postsB) {
-    [$status, $b] = $post($tpN, $send([$header('<!-- wp:navigation {"ref":5} /-->')], true, $navSend($postsB)));
-    check($status === 200 && (partOf($b, 'header')['reason'] ?? null) === 'unexpected', "a direction mark in a navigation's {$whatB}: the header refused: " . json_encode(partOf($b, 'header')['reason'] ?? partOf($b, 'header'), JSON_UNESCAPED_UNICODE));
+// A navigation's title (the menu's name) with what turns or hides the words: the header refused, as with a
+// theme's name (the review of #200, L-1). (A link's words are words of the page, as a theme's link's are.)
+foreach (['a right-to-left override' => "\u{202E}x", 'an isolate' => "x\u{2066}y", 'only what is not seen' => "\u{200B}"] as $whatB => $titleB) {
+    [$status, $b] = $post($tpN, $send([$header('<!-- wp:navigation {"ref":5} /-->')], true, $navSend([$navPost(5, $titleB, '2026-11-01 10:00:00', $link('a', '/about/'))])));
+    check($status === 200 && (partOf($b, 'header')['reason'] ?? null) === 'unexpected', "{$whatB} in a navigation's title: the header refused: " . json_encode(partOf($b, 'header')['reason'] ?? partOf($b, 'header'), JSON_UNESCAPED_UNICODE));
 }
 check($detailsOf($hp, 'theme-nav-post') === ['「メインの&メニュー」（番号 5）'] && $detailsOf($hp, 'theme-nav-link') === ['古い記事（https://old.example.com/wp/2026/01/hello/）', '危険（javascript:alert(1)）', 'ない（https://old.example.com/wp/?page_id=99）', '外（https://old.example.com/other/）']
     && in_array('theme-submenu', kindsOf($hp), true) && $detailsOf($hp, 'dynamic') === ['core/navigation', 'core/search'] && !in_array('theme-nav', kindsOf($hp), true),

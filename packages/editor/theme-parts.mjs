@@ -15,8 +15,8 @@ import { groupNotes, refusalWords } from './import-core.mjs';
 import { previewDocument, previewFailed } from './preview-core.mjs';
 import { call, offerSignIn, signedOut } from './session.mjs';
 import {
-  actionWords, AREA_WORDS, canImport, confirmNeeded, folderFiles, hasLayouts, ignoredLines, importBody, LAYOUT_AREAS, nowWords, partFiles, partHref, partWords, previewPlan,
-  previewSources, resultLines, siteEditorFiles, siteEditorWords, templateFiles, themeFilesProblem, themeSummary,
+  actionWords, AREA_WORDS, canImport, confirmNeeded, folderFiles, hasLayouts, ignoredLines, importBody, LAYOUT_AREAS, navigationBytes, navigationPosts, navigationsSent, navigationWords,
+  nowWords, partFiles, partHref, partWords, previewPlan, previewSources, resultLines, siteEditorFiles, siteEditorWords, templateFiles, themeFilesProblem, themeSummary,
 } from './theme-parts-core.mjs';
 import { BLOCK_HAND_KEY, GS_LIMITS, globalStylesOf, globalStylesWords, handOverBlock } from './wp-global-styles-core.mjs';
 
@@ -39,6 +39,9 @@ const confirmed = new Set();
 let busy = false;
 let drawing = null;
 const files = () => (themeFiles === null ? null : [...themeFiles, ...editedFiles]);
+// The export's menus (navigationPosts; theme-import.md §14), and those sent with the files chosen.
+let navigations = null;
+const navigationsNow = () => navigationsSent(navigations, files());
 // The theme's colours and styles (theme-import.md §13), read here and handed to 「色・スタイル」, never
 // sent: the folder's own theme.json ({ name, text }) or why not, the folder's name, and the export's posts.
 let themeJson = null;
@@ -169,6 +172,7 @@ async function chosen(from) {
     status($('theme-status'), 'ファイルを読めませんでした。もう一度選択してください。', 'error');
     return;
   }
+  if (!sendable()) return;
   await check(undefined);
 }
 
@@ -178,49 +182,70 @@ async function exportChosen() {
   editedFiles = [];
   exportItems = null;
   siteTheme = '';
+  navigations = null;
   if (file === undefined) {
     noteExport(null);
   } else if (file.size > MAX_EXPORT) {
     noteExport('エクスポートファイルが大きすぎるため、この画面では読めません（100 MB まで）。', true);
   } else {
-    let items = null;
+    let read = null;
     try {
-      items = siteEditorItems(await file.text());
+      read = siteEditorItems(await file.text());
     } catch {
-      items = null;
+      read = null;
     }
-    if (items === null) {
+    if (read === null) {
       noteExport('WordPress のエクスポートファイルとして読めませんでした。WordPress の「ツール → エクスポート」でエクスポートした .xml ファイルを選択してください。', true);
     } else {
-      const taken = siteEditorFiles(items, limits);
+      const taken = siteEditorFiles(read.items, limits);
       editedFiles = taken.files;
-      exportItems = items;
+      exportItems = read.items;
       siteTheme = taken.theme ?? '';
-      noteExport(siteEditorWords(taken));
+      // Its menus (theme-import.md §14): sent with the files, those they name and the newest.
+      navigations = navigationPosts(read.items, read.site, limits);
+      noteExport([siteEditorWords(taken), navigationWords(navigations)].filter(Boolean).join(''));
     }
   }
   drawColors();
   // Chosen again by their names: a template the site editor made (none in the theme) is then used.
-  if (themeFiles !== null) await check(undefined);
+  if (themeFiles !== null && sendable()) await check(undefined);
 }
 
 /**
- * An export's posts as the site editor's templates, parts and styles are read of them (type, slug, status,
- * theme: its wp_theme's slug, themeName: its name, which WordPress looks the styles up by; date, text);
- * null where it is not XML.
+ * Whether the files and the export's menus they take may be sent together (their bytes within the limit,
+ * as the server weighs them); else why not, said under the files.
+ */
+function sendable() {
+  const all = files() ?? [];
+  const problem = themeFilesProblem(all.map((f) => ({ name: f.name, size: new TextEncoder().encode(f.text).length })), limits, navigationBytes(navigationsNow()));
+  if (problem) noteFiles(problem);
+  return problem === null;
+}
+
+/**
+ * An export's posts as the site editor's templates, parts and styles and its menus are read of them (type,
+ * slug, status, theme: its wp_theme's slug, themeName: its name, which WordPress looks the styles up by;
+ * id, title, date, text), and the site's addresses (blog: wp:base_blog_url, link: the channel's, site:
+ * wp:base_site_url; theme-import.md §14.3); null where it is not XML.
  */
 function siteEditorItems(xml) {
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
   if (doc.getElementsByTagName('parsererror').length > 0) return null;
   const one = (el, tag) => el.getElementsByTagName(tag)[0]?.textContent ?? '';
-  return [...doc.getElementsByTagName('item')].map((item) => {
+  const channel = doc.getElementsByTagName('channel')[0];
+  const own = (tag) => [...(channel?.children ?? [])].find((el) => el.tagName === tag)?.textContent.trim() ?? '';
+  const items = [...doc.getElementsByTagName('item')].map((item) => {
     const theme = [...item.getElementsByTagName('category')].find((c) => c.getAttribute('domain') === 'wp_theme');
-    return { type: one(item, 'wp:post_type'), slug: one(item, 'wp:post_name'), status: one(item, 'wp:status'), theme: theme ? theme.getAttribute('nicename') || theme.textContent : '', themeName: theme ? theme.textContent : '', date: one(item, 'wp:post_date'), text: one(item, 'content:encoded') };
+    return {
+      type: one(item, 'wp:post_type'), slug: one(item, 'wp:post_name'), status: one(item, 'wp:status'), theme: theme ? theme.getAttribute('nicename') || theme.textContent : '', themeName: theme ? theme.textContent : '',
+      id: one(item, 'wp:post_id').trim(), title: one(item, 'title'), date: one(item, 'wp:post_date'), text: one(item, 'content:encoded'),
+    };
   });
+  return { items, site: { blog: own('wp:base_blog_url'), link: own('link'), site: own('wp:base_site_url') } };
 }
 
 function noteExport(words, problem = false) {
-  $('theme-wxr-note').textContent = words ?? 'サイトエディターで変更したテンプレート・パーツと色・スタイルを、テーマのファイルより先に使います。ファイルはこの画面の中で読み、サーバーに送るのはテンプレートとパーツだけです。';
+  $('theme-wxr-note').textContent = words ?? 'サイトエディターで変更したテンプレート・パーツと色・スタイル、ナビゲーション（メニュー）を、テーマのファイルより先に使います。ファイルはこの画面の中で読み、サーバーに送るのはテンプレート・パーツとナビゲーションだけです。';
   $('theme-wxr-note').classList.toggle('problem', problem);
   $('theme-wxr').setAttribute('aria-invalid', String(problem));
 }
@@ -232,7 +257,8 @@ async function check(assign) {
   busy = true;
   disable(true);
   status($('theme-status'), '変換して、事前チェックしています…');
-  const res = await call('/import/theme-parts', { files: sent, dryRun: true, ...(assign === undefined ? {} : { assign }) });
+  const navs = navigationsNow();
+  const res = await call('/import/theme-parts', { files: sent, dryRun: true, ...(assign === undefined ? {} : { assign }), ...(navs === undefined ? {} : { navigations: navs }) });
   busy = false;
   disable(false);
   if (!res.ok) {
@@ -379,7 +405,7 @@ async function run() {
   $('theme-run').setAttribute('aria-disabled', 'true');
   $('theme-run').textContent = 'インポートしています…';
   status($('theme-run-status'), '');
-  const res = await call('/import/theme-parts', importBody(files(), report, confirmed));
+  const res = await call('/import/theme-parts', importBody(files(), report, confirmed, navigationsNow()));
   busy = false;
   disable(false);
   $('theme-run').textContent = '下書きとしてインポート';
@@ -391,6 +417,7 @@ async function run() {
   }
   themeFiles = null;
   editedFiles = [];
+  navigations = null;
   report = null;
   confirmed.clear();
   for (const id of INPUTS) $(id).value = '';
