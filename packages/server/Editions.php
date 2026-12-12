@@ -1230,6 +1230,75 @@ final class Editions
     }
 
     /**
+     * The ledger after a switch between editions each in its own folder (editions.md §14.7), in one
+     * transaction: $from (live in $fromFolder) is past there, its folder as its archive path; $to is
+     * live in its new folder $folder; the switch is recorded as number $n (record.kind =
+     * "folder-switch", the archive path the folder of the one that was live). $also runs in the same
+     * transaction (the page at the top, how the one made live is shown).
+     *
+     * @param array<string, mixed> $record
+     */
+    public function recordFolderSwitch(string $from, string $to, string $fromFolder, string $folder, array $record, int $n, ?\Closure $also = null): void
+    {
+        $now = ($this->now)();
+        $this->db->beginTransaction();
+        try {
+            $this->makeSwitches();
+            // Two live ones for a moment would break the index: the one going first.
+            $this->db->prepare("UPDATE editions SET state = 'past', archive_path = ?, switched_at = ? WHERE id = ? AND state = 'live'")->execute([$fromFolder, $now, $from]);
+            $this->db->prepare("UPDATE editions SET state = 'live', archive_path = NULL, switched_at = ? WHERE id = ? AND state = 'preparing'")->execute([$now, $to]);
+            $this->setFolder($to, $folder);
+            $this->db->prepare('INSERT INTO ' . self::SWITCHES . ' (n, at, from_id, to_id, archive_path, record, undone_at) VALUES (?, ?, ?, ?, ?, ?, NULL)')
+                ->execute([$n, $now, $from, $to, $fromFolder, json_encode(['kind' => 'folder-switch', 'folder' => $folder] + $record, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)]);
+            if ((int) $this->db->lastInsertId() !== $n) {
+                throw new \RuntimeException('the switch was not recorded as number ' . $n);
+            }
+            if ($also !== null) {
+                $also();
+            }
+            if ((int) $this->db->query("SELECT COUNT(*) FROM editions WHERE state = 'live'")->fetchColumn() !== 1
+                || $this->db->query("SELECT state FROM editions WHERE id = " . $this->db->quote($to))->fetchColumn() !== 'live'
+                || ($this->folders()[$from] ?? null) !== $fromFolder) {
+                throw new \RuntimeException('the ledger did not change as asked');
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * The ledger after taking the switch between folders $n back (editions.md §14.7), in one
+     * transaction: $from is live again (in its folder, shown as it is now: its folder was not written
+     * again), $to is being prepared again, shown as before the switch ($toVisibility), its folder's row
+     * gone; the switch is marked as taken back. $also runs in the same transaction (the page at the top).
+     */
+    public function recordFolderSwitchUndo(int $n, string $from, string $to, ?string $toVisibility, ?\Closure $also = null): void
+    {
+        $now = ($this->now)();
+        $this->db->beginTransaction();
+        try {
+            $this->db->prepare("UPDATE editions SET state = 'preparing', archive_path = NULL, switched_at = ? WHERE id = ? AND state = 'live'")->execute([$now, $to]);
+            $this->setFolder($to, null);
+            $this->setVisibility($to, $toVisibility);
+            $this->db->prepare("UPDATE editions SET state = 'live', archive_path = NULL, switched_at = ? WHERE id = ? AND state = 'past'")->execute([$now, $from]);
+            $this->db->prepare('UPDATE ' . self::SWITCHES . ' SET undone_at = ? WHERE n = ? AND undone_at IS NULL')->execute([$now, $n]);
+            if ($also !== null) {
+                $also();
+            }
+            if ($this->db->query("SELECT state FROM editions WHERE id = " . $this->db->quote($from))->fetchColumn() !== 'live'
+                || $this->db->query("SELECT state FROM editions WHERE id = " . $this->db->quote($to))->fetchColumn() !== 'preparing') {
+                throw new \RuntimeException('the ledger did not change as asked');
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
      * The ledger after taking switch $n back, in one transaction: $from is live again, $to is being
      * prepared again, and the switch is marked as taken back. $also runs in the same transaction (the
      * tables of the folders and of the page at the top, editions.md §14.14).

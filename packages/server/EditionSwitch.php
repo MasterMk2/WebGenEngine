@@ -10,8 +10,9 @@
 // private (stopped) live one stays private, written in its data, its stubs kept apart. A switch with
 // a private one on either side is not taken back (it says so). The live one at the root may also be
 // moved to its own folder, a page at the site's top sending the reader on to it, and that move taken
-// back (2026-12-12, §14.4); where that page sends is then chosen (§14.6). Spec: docs/design/editions.md
-// §9, §14.
+// back (2026-12-12, §14.4); where that page sends is then chosen (§14.6), and a switch then writes
+// the new live one in a folder of its own, leaving the one that was live in its folder as it is
+// (§14.7). Spec: docs/design/editions.md §9, §14.
 
 declare(strict_types=1);
 
@@ -93,6 +94,9 @@ final class EditionSwitch
             if (!$plan['report']['ready']) {
                 return [409, ['ok' => false, 'reason' => 'not-ready'] + $plan['report']];
             }
+            if (($plan['kind'] ?? null) === 'folder-switch') {
+                return $this->folderSwitchNow($plan);
+            }
             return $this->switchNow($plan);
         } finally {
             $this->editions->unlock($lock);
@@ -113,11 +117,15 @@ final class EditionSwitch
         if ($to === null || $from === null) {
             return $fail(404, 'edition-unknown');
         }
-        $problems = [];
-        // The live one in its own folder (editions.md §14.7): a switch then names the new one's folder.
+        // The live one in its own folder (editions.md §14.7): the new one goes to a folder of its own,
+        // the live one left where it is. One at the root never names a folder (moved to folders first).
         if ($from['folder'] !== null) {
-            $problems[] = ['reason' => 'folder-needed', 'message' => '公開中のエディションはフォルダにあります。切り替えには、公開するフォルダ名（folder）が要ります'];
+            return $this->folderPlan($from, $to, $input);
         }
+        if (($input['folder'] ?? null) !== null) {
+            return $fail(422, 'folder-switch', '公開中のエディションはサイトのトップにあります。フォルダを指定して切り替えるには、先に公開中のエディションをフォルダへ移してください');
+        }
+        $problems = [];
         if ($to['state'] !== 'preparing') {
             $problems[] = ['reason' => 'not-preparing', 'message' => '公開に切り替えられるのは準備中のエディションだけです'];
         }
@@ -651,6 +659,9 @@ final class EditionSwitch
             $kind = is_array($last['record']) ? ($last['record']['kind'] ?? null) : null;
             if ($kind === 'folders') {
                 return $this->undoFolders($last, $dryRun);
+            }
+            if ($kind === 'folder-switch') {
+                return $this->undoFolderSwitch($last, $dryRun);
             }
             if ($kind !== null) {
                 return [409, ['ok' => false, 'reason' => 'switch-unknown', 'message' => 'この操作は、この版の WebGenEngine では取り消せません']];
@@ -1620,6 +1631,535 @@ final class EditionSwitch
             });
         }
         return $errors;
+    }
+
+    // ------------------------------------------------------------ switching between folders (editions.md §14.7)
+
+    /**
+     * What a switch to $to would do while the live one $from is in its own folder (editions.md §14.7),
+     * changing nothing: $to written live in a folder of its own ($input['folder']), $from left past in
+     * its folder as it is (its files neither moved nor written again), no post moved (each edition has
+     * its own blog): only the prepared one's posts are chosen one by one. The root's way's archivePath,
+     * copy, retire and stubs are not for it (422 folder-switch).
+     *
+     * @return array{0: int, 1: array{report: array<string, mixed>}&array<string, mixed>}
+     */
+    private function folderPlan(array $from, array $to, array $input): array
+    {
+        $fail = static fn (int $status, string $reason, string $message = ''): array => [$status, ['report' => ['ok' => false, 'ready' => false, 'reason' => $reason] + ($message === '' ? [] : ['message' => $message])]];
+        // Their defaults (none, an empty list, pages put) are no choice of the root's way (§14.14).
+        $archive = $input['archivePath'] ?? null;
+        if (($archive !== null && $archive !== '') || ($input['copy'] ?? []) !== [] || ($input['retire'] ?? []) !== [] || ($input['stubs'] ?? true) !== true) {
+            return $fail(422, 'folder-switch', '公開中のエディションはフォルダにあります。この切り替えでは archivePath・copy・retire・stubs は使いません（今の公開中のエディションのフォルダは、そのまま残ります）');
+        }
+        $lists = [];
+        foreach (['keepPosts', 'dropPosts'] as $key) {
+            $value = $input[$key] ?? [];
+            if (!is_array($value) || !array_is_list($value) || array_filter($value, static fn (mixed $v): bool => !is_string($v)) !== []) {
+                return $fail(400, 'bad-request', $key . ' は文字列の並びです');
+            }
+            $lists[$key] = array_values(array_unique($value));
+        }
+        $folder = $input['folder'] ?? null;
+        if ($folder !== null && !is_string($folder)) {
+            return $fail(400, 'bad-request', 'folder は文字列です');
+        }
+        $folder = $folder === '' ? null : $folder;
+        $problems = [];
+        if ($folder === null) {
+            $problems[] = ['reason' => 'folder-needed', 'message' => '公開中のエディションはフォルダにあります。切り替えには、公開するフォルダ名（folder）が要ります'];
+        }
+        if ($to['state'] !== 'preparing') {
+            $problems[] = ['reason' => 'not-preparing', 'message' => '公開に切り替えられるのは準備中のエディションだけです'];
+        }
+        $a = ($this->open)($from);
+        $b = ($this->open)($to);
+        if (is_string($a) || is_string($b)) {
+            $problems[] = ['reason' => 'edition-unserved', 'message' => is_string($a) ? 'edition ' . $from['id'] . ': ' . $a : 'edition ' . $to['id'] . ': ' . $b];
+            return [200, ['report' => ['ok' => true, 'ready' => false, 'kind' => 'folder-switch', 'from' => $from['id'], 'to' => $to['id'], 'problems' => $problems]]];
+        }
+        if (!$a['api']->isSite() || !$b['api']->isSite()) {
+            $problems[] = ['reason' => 'not-a-site', 'message' => '公開を切り替えられるのは、サイト名を設定したサイトどうしだけです'];
+        }
+        // Its folder: of the right form, and free (§14.2).
+        $folderOk = $folder !== null && Editions::validFolder($folder);
+        if ($folder !== null && !$folderOk) {
+            $problems[] = ['reason' => 'folder-name', 'message' => 'フォルダ名は、英小文字・数字・ハイフンの名前 1 つにしてください（例: 2027。端にハイフンは使えません）。media・blog と xn-- で始まる名前は使えません'];
+        } elseif ($folderOk) {
+            $by = $this->editions->folderTaken($folder, $to['id']);
+            if ($by !== null || !$this->linkFree($folder)) {
+                $problems[] = ['reason' => 'folder-taken', 'by' => $by ?? 'root', 'message' => match ($by) {
+                    'edition' => $folder . '/ はほかのエディションが使っています',
+                    'stub' => $folder . '/ は、サイトのトップに置いた案内ページの場所に使われています',
+                    default => $folder . '/ と同じ名前のファイルかフォルダが、サイトのトップにすでにあります',
+                }];
+            }
+        }
+        // Its pages never take another edition's folder's name (written in its folder, they would be
+        // shadowed by the links to that edition).
+        $bLedger = $this->ledger($b['db']);
+        $firsts = $this->editions->archiveFirsts($to['id']);
+        foreach (array_keys($bLedger) as $path) {
+            if (in_array(explode('/', (string) $path)[0], $firsts, true)) {
+                $problems[] = ['reason' => 'path-reserved', 'path' => (string) $path, 'message' => '新しく公開するページの場所が、ほかのエディションのフォルダと重なります'];
+            }
+        }
+
+        // The prepared one's posts, chosen one by one as a switch has them (§9.1); none moves.
+        $bPosts = $b['api']->postIds();
+        $bDeleted = $this->deletedIds($b['db']);
+        $keep = $lists['keepPosts'];
+        $drop = $lists['dropPosts'];
+        foreach (array_merge($keep, $drop) as $post) {
+            if (!in_array($post, $bPosts, true)) {
+                $problems[] = ['reason' => 'post-unknown', 'id' => $post, 'message' => '準備中のエディションにその記事はありません'];
+            }
+        }
+        foreach (array_intersect($keep, $drop) as $post) {
+            $problems[] = ['reason' => 'post-decision', 'id' => $post, 'message' => '残す記事と削除する記事の両方に指定されています'];
+        }
+        $undecided = [];
+        foreach ($bPosts as $post) {
+            if (!in_array($post, $bDeleted, true) && !in_array($post, $keep, true) && !in_array($post, $drop, true)) {
+                $undecided[] = $post;
+            }
+        }
+        if ($undecided !== []) {
+            $problems[] = ['reason' => 'post-decision', 'ids' => $undecided, 'message' => '準備中のエディションの記事を、1 件ずつ残す（keepPosts）か削除する（dropPosts）か選んでください'];
+        }
+        $dropped = array_values(array_unique(array_merge(array_intersect($drop, $bPosts), array_values(array_diff(array_intersect($bDeleted, $bPosts), $keep)))));
+
+        // The page at the site's top: sent on to the new live one, where it is as it was put (§14.6).
+        $live = ['folder' => $folderOk ? $folder : null, 'visibility_set' => null] + Editions::placed($to, 'live');
+        $topRow = $this->top?->row();
+        $topNow = null;
+        if ($topRow !== null) {
+            $target = $this->editions->find($topRow['id']);
+            $topNow = ['id' => $topRow['id'], 'url' => $target === null || Editions::isPrivate($target) ? null : $this->editions->siteUrlOf($target)];
+        }
+        $notes = [];
+        if ($this->top !== null && !$this->top->mayRewrite($this->siteDir)) {
+            $notes[] = 'トップの転送は書き換えられています。切り替えてもトップの転送先は変わりません';
+        } elseif ($topRow !== null && $topRow['kind'] === 'stopped') {
+            $notes[] = 'サイトのトップは今、停止中の表示です。切り替えると「' . $to['label'] . '」へ転送します';
+        } elseif ($topRow !== null && $topRow['id'] !== $from['id']) {
+            $notes[] = 'サイトのトップは今「' . ($target['label'] ?? $topRow['id']) . '」へ転送しています。切り替えると「' . $to['label'] . '」へ付け替えます';
+        }
+        $report = [
+            'ok' => true,
+            'ready' => $problems === [],
+            'kind' => 'folder-switch',
+            'from' => Editions::said($from),
+            'to' => Editions::said($to),
+            'folder' => ['name' => $folder, 'url' => $folderOk ? $this->editions->siteUrlOf($live) : null],
+            'top' => ['now' => $topNow, 'after' => ['id' => $to['id'], 'url' => $folderOk ? $this->editions->siteUrlOf($live) : null]],
+            'problems' => $problems,
+            'posts' => ['move' => [], 'prepared' => $this->postRows($b['db'], $bPosts, $keep, $dropped)],
+            'pending' => ['from' => $this->pending($a['db']), 'to' => $this->pending($b['db'])],
+            'files' => ['live' => count($this->ledger($a['db'])), 'prepared' => count($bLedger)],
+            'notes' => $notes,
+        ];
+        // How each is shown (§5.1): the live one keeps its way as a past one, where it is; the new one is made public.
+        $fromNow = Editions::visibilityOf($from);
+        $toNow = Editions::visibilityOf($to);
+        if ($fromNow !== Editions::DEFAULT_VISIBILITY['live'] || $toNow !== Editions::DEFAULT_VISIBILITY['preparing']) {
+            $seen = [];
+            if ($fromNow === 'private') {
+                $seen[] = '現在のサイト「' . $from['label'] . '」は非公開（公開の停止）のまま過去のエディションになります（' . $from['folder'] . '/ は表示されないままです）';
+            } elseif ($fromNow === 'noindex') {
+                $seen[] = '現在のサイト「' . $from['label'] . '」は、公開範囲が「検索エンジンに表示しない」のまま過去のエディションになります';
+            }
+            if ($toNow !== 'public') {
+                $seen[] = '「' . $to['label'] . '」は切り替えで公開になります（準備中のときの公開範囲は解除されます。切り替えを取り消すと元に戻ります）';
+            }
+            $report['visibility'] = ['from' => ['now' => $fromNow, 'after' => $fromNow], 'to' => ['now' => $toNow, 'after' => 'public'], 'notes' => $seen];
+        }
+        return [200, ['report' => $report, 'kind' => 'folder-switch', 'from' => $from, 'to' => $to, 'a' => $a, 'b' => $b, 'folder' => $folder, 'live' => $live, 'kept' => array_values(array_intersect($keep, $bPosts)), 'dropped' => $dropped]];
+    }
+
+    /** @return array{0: int, 1: array<string, mixed>} */
+    private function folderSwitchNow(array $plan): array
+    {
+        ['from' => $from, 'to' => $to, 'a' => $a, 'b' => $b, 'folder' => $folder, 'live' => $live] = $plan;
+        $root = $this->siteDir;
+        $dir = $root . '/' . $folder;
+        $previewDir = $b['siteDir'];
+        // As they are under the lock: a failure puts them back (writing it in its folder changes its ledger).
+        $plan['ledger'] = $this->ledger($b['db']);
+        $plan['topBefore'] = $this->top?->snapshot($root);
+        $n = $this->editions->nextSwitch();
+
+        // 1. A backup of both, before anything changes (as an admin's).
+        $backups = $this->backupBoth([$from['id'] => $a['backups'], $to['id'] => $b['backups']]);
+        if (isset($backups['reason'])) {
+            return [409, ['ok' => false] + $backups];
+        }
+        $topBefore = $plan['topBefore'];
+        $record = ['moved' => [], 'kept' => $plan['kept'], 'dropped' => $plan['dropped'], 'removed' => [], 'copied' => [], 'retired' => [], 'stubs' => [], 'stubsReplaced' => [], 'backups' => $backups,
+            'top' => $topBefore !== null && $topBefore['row'] !== null ? ['row' => $topBefore['row'], 'html' => $topBefore['bytes']] : null];
+        // The ways the two were shown before (§5.1), for its undo: the one made live is made public.
+        if ($to['visibility_set'] !== null) {
+            $record['visibilityTo'] = $to['visibility_set'];
+        }
+        if ($from['visibility_set'] !== null) {
+            $record['visibilityFrom'] = $from['visibility_set'];
+        }
+        $done = [];
+        try {
+            // 2. The prepared posts not kept, deleted as "削除" does (a switch's own way, §9.1).
+            $done['dropped'] = $this->dropPosts($b['db'], $plan['dropped'], []);
+            $record['removed'] = $done['dropped']['removed'];
+            $this->failAt('posts');
+
+            // 3. The new live one in its own folder: its pictures from where it was prepared (its data's
+            // private-site/ when private), then every page, its blog, its sitemap and feed.
+            $done['folder'] = true;
+            $this->copyMedia($previewDir, $dir);
+            $there = ($this->open)($live);
+            if (is_string($there)) {
+                throw new \RuntimeException('cannot open ' . $to['id'] . ' as the live edition in its folder: ' . $there);
+            }
+            $there['api']->rebuildSite();
+            $this->failAt('live');
+
+            // 4. Its files taken off the place it was prepared in (its pictures stay: copies, never moved).
+            $done['preview'] = true;
+            $this->removeFiles($previewDir, array_keys($plan['ledger']));
+            self::removeTree($previewDir . '/blog');
+            $this->failAt('preview');
+
+            // 5. The page at the top sent on to it, where it is as it was put (§14.6).
+            if ($this->top !== null && $this->top->mayRewrite($root)) {
+                $done['top'] = $this->top->put($root, $this->topBytes($live, 'redirect'));
+            }
+            $this->failAt('root');
+
+            // 6. The states, its folder, the page at the top and the record, in one transaction. The
+            // live one's files are not touched: past, it stays in its folder as it is.
+            $this->failAt('ledger');
+            $topSha = $done['top'] ?? null;
+            $this->editions->recordFolderSwitch($from['id'], $to['id'], (string) $from['folder'], $folder, $record, $n, function () use ($topSha, $to): void {
+                if ($topSha !== null) {
+                    $this->top?->record($to['id'], 'redirect', $topSha);
+                }
+                if ($to['visibility_set'] !== null) {
+                    $this->editions->setVisibility($to['id'], null);
+                }
+            });
+        } catch (\Throwable $e) {
+            error_log('wge: the switch to ' . $to['id'] . ' in its folder failed: ' . $e->getMessage());
+            $errors = $this->putBackFolderSwitch($done, $plan);
+            return [500, [
+                'ok' => false,
+                'reason' => 'switch-failed',
+                'message' => $e->getMessage(),
+                'recovered' => $errors === [],
+                'errors' => $errors,
+                'backups' => $backups,
+            ]];
+        }
+        $left = $this->leftIn($previewDir);
+        $top = $this->top?->said($this->editions, $root);
+        return [200, [
+            'ok' => true,
+            'editions' => $this->editions->described(),
+            'n' => $n,
+            'kind' => 'folder-switch',
+            'from' => $from['id'],
+            'to' => $to['id'],
+            'folder' => ['name' => $folder, 'url' => $this->editions->siteUrlOf($live)],
+            'moved' => [],
+            'kept' => $plan['kept'],
+            'dropped' => $plan['dropped'],
+            'removed' => $record['removed'],
+            'backups' => $backups,
+        ] + ($top === null ? [] : ['top' => $top]) + ($left === [] ? [] : ['leftInPreview' => $left])];
+    }
+
+    /**
+     * After a failed switch between folders: the prepared posts' marks taken off, the page at the top
+     * as it was, the prepared one's ledger as it was (and its place written again when its files were
+     * taken off there), and the new folder taken away (the switch made it). The tables are written
+     * only at the end: not touched. Returns what could not be put back.
+     *
+     * @return list<string>
+     */
+    private function putBackFolderSwitch(array $done, array $plan): array
+    {
+        $errors = [];
+        $try = static function (string $what, \Closure $do) use (&$errors): void {
+            try {
+                $do();
+            } catch (\Throwable $e) {
+                $errors[] = $what . ': ' . $e->getMessage();
+            }
+        };
+        ['to' => $to, 'b' => $b] = $plan;
+        $root = $this->siteDir;
+        if (isset($done['dropped']) && $done['dropped']['rows'] !== []) {
+            $try('the prepared posts removed', fn () => $this->putRows($b['db'], $done['dropped']['rows']));
+        }
+        if (isset($done['dropped']) && $done['dropped']['marked'] !== []) {
+            $try('the prepared posts deleted', function () use ($b, $done): void {
+                $q = $b['db']->prepare('DELETE FROM deleted_pages WHERE id = ?');
+                foreach ($done['dropped']['marked'] as $id) {
+                    $q->execute([$id]);
+                }
+            });
+        }
+        if (isset($done['top']) && $this->top !== null) {
+            $try('the page at the top', fn () => $this->top->restore($plan['topBefore'], $root, [$done['top']]));
+        }
+        if ($done['folder'] ?? false) {
+            $try('the prepared one', function () use ($to, $b, $plan, $done): void {
+                $this->setLedger($b['db'], $plan['ledger']);
+                if ($done['preview'] ?? false) {
+                    $prepared = ($this->open)($to);
+                    if (is_string($prepared)) {
+                        throw new \RuntimeException($prepared);
+                    }
+                    $prepared['api']->rebuildSite();
+                    $this->pruneBlog($prepared['siteDir'], $prepared['api'], $prepared['db']);
+                }
+            });
+            $try('the new folder', fn () => self::removeTree($root . '/' . $plan['folder']));
+        }
+        return $errors;
+    }
+
+    /**
+     * Takes the switch between folders $last back (editions.md §14.7): the one made live prepared
+     * again where it was (its pictures copied there first, from its folder), the page at the top sent
+     * back where it sent before (only while it sends to the one made live, as it was put; to the words
+     * of a stopped site when that one is private now), its folder taken away, the states back. No post
+     * moves; those deleted at the switch stay deleted. The one that was live is not touched: its folder
+     * is as it is, and so is how it is shown. $dryRun only says what it would do. Under the caller's lock.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private function undoFolderSwitch(array $last, bool $dryRun): array
+    {
+        $record = $last['record'];
+        $folder = $record['folder'] ?? null;
+        $from = $this->editions->find($last['from']);
+        $to = $this->editions->find($last['to']);
+        if ($from === null || $to === null || !is_string($folder) || !Editions::validFolder($folder)
+            || $from['state'] !== 'past' || $from['archive_path'] !== $last['archive_path'] || $from['folder'] !== $last['archive_path']
+            || $to['state'] !== 'live' || $to['folder'] !== $folder) {
+            return [409, ['ok' => false, 'reason' => 'switch-changed', 'message' => 'エディションの状態が、切り替えたときから変わっています']];
+        }
+        $a = ($this->open)($from);
+        $b = ($this->open)($to);
+        if (is_string($a) || is_string($b)) {
+            return [409, ['ok' => false, 'reason' => 'edition-unserved', 'message' => is_string($a) ? $a : $b]];
+        }
+        $root = $this->siteDir;
+        $problems = [];
+        // A private one made live is in its data, not in its folder (§5.1): shown again first.
+        if (Editions::isPrivate($to)) {
+            $problems[] = ['reason' => 'edition-private', 'id' => $to['id'], 'message' => '「' . $to['label'] . '」は非公開です。取り消す前に、公開範囲を「公開」か「検索エンジンに表示しない」に変更してください'];
+        }
+        // The page at the top sent back only as it was put: one changed by hand is never written over.
+        $topRow = $this->top?->row();
+        if ($topRow !== null && $topRow['id'] === $to['id'] && !$this->top->isRecorded($root)) {
+            $problems[] = ['reason' => 'top-changed', 'path' => TopPage::PATH, 'message' => 'サイトのトップの転送のページが、切り替えたときから変わっています（WebGenEngine 以外で書き換えられたファイルは上書きしません）'];
+        }
+        // Where it is prepared again: free (what the switch took off there is not there).
+        $prepared = ['folder' => null, 'visibility_set' => is_string($record['visibilityTo'] ?? null) ? $record['visibilityTo'] : null] + Editions::placed($to, 'preparing');
+        $previewDir = $this->editions->siteDirOf($prepared);
+        $ledger = $this->ledger($b['db']);
+        $blogPaths = $this->blogPaths($b['api'], $b['db']);
+        foreach (array_unique(array_merge(array_map('strval', array_keys($ledger)), $blogPaths)) as $path) {
+            if (self::occupiedIn($previewDir, $path)) {
+                $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => '準備中の書き出し先に、ほかのファイルがあります'];
+            }
+        }
+        $report = [
+            'ok' => true,
+            'ready' => $problems === [],
+            'switch' => ['n' => $last['n'], 'at' => $last['at'], 'from' => $last['from'], 'to' => $last['to'], 'archivePath' => $last['archive_path'], 'kind' => 'folder-switch', 'folder' => $folder],
+            'problems' => $problems,
+            'postsBack' => [],
+            'postsStay' => array_values(array_intersect(array_filter($record['kept'] ?? [], 'is_string'), $b['api']->postIds())),
+            'stubs' => ['count' => 0, 'sample' => []],
+            'retired' => [],
+        ];
+        if ($dryRun) {
+            return [200, $report];
+        }
+        if ($problems !== []) {
+            return [409, ['ok' => false, 'reason' => 'not-ready'] + $report];
+        }
+        return $this->undoFolderSwitchNow($last, $from, $to, $a, $b, $folder, $prepared, $previewDir, $ledger, $blogPaths);
+    }
+
+    /** @return array{0: int, 1: array<string, mixed>} */
+    private function undoFolderSwitchNow(array $last, array $from, array $to, array $a, array $b, string $folder, array $prepared, string $previewDir, array $ledger, array $blogPaths): array
+    {
+        $root = $this->siteDir;
+        $dir = $root . '/' . $folder;
+        $record = $last['record'];
+        $backups = $this->backupBoth([$to['id'] => $b['backups'], $from['id'] => $a['backups']]);
+        if (isset($backups['reason'])) {
+            return [409, ['ok' => false] + $backups];
+        }
+        $before = ['ledger' => $ledger, 'top' => $this->top?->snapshot($root)];
+        $done = [];
+        $left = [];
+        try {
+            // 1. Its pictures to where it is prepared (checked byte for byte): its folder has the only
+            // copy of those put in after the switch.
+            $done['media'] = $this->copyMedia($dir, $previewDir);
+            foreach ($done['media'] as $name) {
+                if (hash_file('sha256', $previewDir . '/media/' . $name) !== hash_file('sha256', $dir . '/media/' . $name)) {
+                    throw new \RuntimeException('the picture ' . $name . ' was not copied whole');
+                }
+            }
+            $this->failAt('media');
+
+            // 2. Written again where it was prepared, shown as it was before the switch (§5.1).
+            $done['preview'] = true;
+            $p = ($this->open)($prepared);
+            if (is_string($p)) {
+                throw new \RuntimeException('cannot open ' . $to['id'] . ' as prepared: ' . $p);
+            }
+            $p['api']->rebuildSite();
+            $this->pruneBlog($previewDir, $p['api'], $p['db']);
+            $done['previewLedger'] = $this->ledger($b['db']);
+            $this->failAt('preview');
+
+            // 3. The page at the top, while it sends to the one made live as it was put: sent back where
+            // it sent before (the one that was live when that one is no longer in a folder), from that
+            // one's settings as they are now; the words of a stopped site when it is private now.
+            $topRow = $this->top?->row();
+            if ($topRow !== null && $topRow['id'] === $to['id'] && $this->top->mayRewrite($root)) {
+                $was = is_array($record['top']['row'] ?? null) && is_string($record['top']['row']['id'] ?? null) ? $this->editions->find($record['top']['row']['id']) : null;
+                $target = $was !== null && $was['folder'] !== null && $was['id'] !== $to['id'] ? $was : $from;
+                $kind = Editions::isPrivate($target) ? 'stopped' : 'redirect';
+                $done['top'] = ['id' => $target['id'], 'kind' => $kind, 'sha' => $this->top->put($root, $this->topBytes($target, $kind))];
+            }
+            $this->failAt('root');
+
+            // 4. Its folder (the switch made it): what it wrote there, and the pictures now where it is
+            // prepared; the folder with them when nothing else is left.
+            $done['folder'] = true;
+            $this->removeFiles($dir, array_merge(array_keys($ledger), $blogPaths));
+            foreach ($this->mediaNames($dir) as $name) {
+                if (is_file($previewDir . '/media/' . $name) && hash_file('sha256', $previewDir . '/media/' . $name) === hash_file('sha256', $dir . '/media/' . $name)) {
+                    $this->removeFile($dir, 'media/' . $name);
+                }
+            }
+            self::removeEmpty($dir);
+            $left = $this->leftIn($dir);
+            $this->failAt('archive');
+
+            // 5. The states, its folder's row and the page at the top, in one transaction.
+            $this->failAt('ledger');
+            $topDone = $done['top'] ?? null;
+            $this->editions->recordFolderSwitchUndo($last['n'], $from['id'], $to['id'], $prepared['visibility_set'], function () use ($topDone): void {
+                if ($topDone !== null) {
+                    $this->top?->record($topDone['id'], $topDone['kind'], $topDone['sha']);
+                }
+            });
+        } catch (\Throwable $e) {
+            error_log('wge: taking the switch between folders back failed: ' . $e->getMessage());
+            $errors = $this->putForwardFolderSwitch($done, $to, $b, $folder, $previewDir, $before);
+            return [500, ['ok' => false, 'reason' => 'undo-failed', 'message' => $e->getMessage(), 'recovered' => $errors === [], 'errors' => $errors, 'backups' => $backups]];
+        }
+        return [200, [
+            'ok' => true,
+            'editions' => $this->editions->described(),
+            'live' => $from['id'],
+            'prepared' => $to['id'],
+            'folder' => $folder,
+            'postsBack' => [],
+            'stubsRemoved' => 0,
+            'retiredBack' => [],
+            'backups' => $backups,
+        ] + ($left === [] ? [] : ['leftInFolder' => $left])];
+    }
+
+    /**
+     * After a failed undo of a switch between folders: everything as the switch had left it. The
+     * folder is written again first (its pictures from where they were copied), so the pictures
+     * copied there go only where the folder has them.
+     *
+     * @return list<string>
+     */
+    private function putForwardFolderSwitch(array $done, array $to, array $b, string $folder, string $previewDir, array $before): array
+    {
+        $errors = [];
+        $try = static function (string $what, \Closure $do) use (&$errors): bool {
+            try {
+                $do();
+                return true;
+            } catch (\Throwable $e) {
+                $errors[] = $what . ': ' . $e->getMessage();
+                return false;
+            }
+        };
+        $root = $this->siteDir;
+        $dir = $root . '/' . $folder;
+        $folderBack = true;
+        if ($done['preview'] ?? false) {
+            $try('the prepared place', function () use ($done, $b, $previewDir, $before): void {
+                $written = $done['previewLedger'] ?? array_merge($this->ledger($b['db']), $before['ledger']);
+                $this->removeFiles($previewDir, array_keys($written));
+                self::removeTree($previewDir . '/blog');
+                $this->setLedger($b['db'], $before['ledger']);
+            });
+        }
+        if ($done['folder'] ?? false) {
+            $folderBack = $try('the folder', function () use ($to, $b, $dir, $previewDir, $before): void {
+                $this->copyMedia($previewDir, $dir);
+                $this->setLedger($b['db'], $before['ledger']);
+                $there = ($this->open)($to);
+                if (is_string($there)) {
+                    throw new \RuntimeException($there);
+                }
+                $there['api']->rebuildSite();
+            });
+        }
+        if (isset($done['top']) && $before['top'] !== null) {
+            $try('the page at the top', fn () => $this->top->restore($before['top'], $root, [$done['top']['sha']]));
+        }
+        // The pictures copied to where it is prepared go, where the folder has them byte for byte.
+        if ($folderBack && ($done['media'] ?? []) !== []) {
+            $try('the pictures copied', function () use ($done, $dir, $previewDir): void {
+                foreach ($done['media'] as $name) {
+                    if (is_file($dir . '/media/' . $name) && is_file($previewDir . '/media/' . $name) && hash_file('sha256', $dir . '/media/' . $name) === hash_file('sha256', $previewDir . '/media/' . $name)) {
+                        $this->removeFile($previewDir, 'media/' . $name);
+                    }
+                }
+            });
+        }
+        return $errors;
+    }
+
+    /**
+     * The page at the site's top for the edition $row, kept in its own folder, as $kind says (§14.6):
+     * from its settings as they are now (its folder's name alone without the environment).
+     */
+    private function topBytes(array $row, string $kind): string
+    {
+        if ($this->env !== null) {
+            return TopPage::pageOf($this->editions, $this->env, $row, $kind);
+        }
+        return TopPage::pageFor($kind, (string) $this->editions->folderOf($row), null, Editions::visibilityOf($row) === 'public');
+    }
+
+    /** Whether something is at $path in $dir (a file, or a file where one of its folders goes). */
+    private static function occupiedIn(string $dir, string $path): bool
+    {
+        if (file_exists($dir . '/' . $path) || is_link($dir . '/' . $path)) {
+            return true;
+        }
+        for ($sub = dirname($path); $sub !== '.' && $sub !== ''; $sub = dirname($sub)) {
+            if (file_exists($dir . '/' . $sub) && !is_dir($dir . '/' . $sub)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ------------------------------------------------------------ where the site's top sends (editions.md §14.6)

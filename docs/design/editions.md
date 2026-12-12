@@ -978,5 +978,11 @@ $isTop    = $folder !== null && <top_page の id> === $row['id'];
 - トップの中身は `TopPage::pageOf`（転送先の今の設定から。読めなければフォルダ名だけ）。停止中の文の記録は `top_page.kind = 'stopped'` だけで、`stopped_pages` には入れない。転送先でないフォルダ式の公開中を非公開にするときも表示名を求める（`state === 'live'`）
 - 設定の置き換え（`putSettings`）でトップの書き直しが失敗しても、設定はそのまま通す（トップは前のバイトに戻し、ログに書くだけ。答えは変えない）。トップが古い名前のままなら、転送先の変更か設定の保存をもう一度すれば書き直る
 
+**実装で決めたこと（2026-12-12・段 4: フォルダ式の切り替えと取り消し）**:
+
+- 本文の「空でなければ 422 `folder-switch`」は、`archivePath` が null・空でない、`copy`・`retire` が空の並びでない、`stubs` が `true`（既定）でない、のどれか（コマンドラインはいつも `stubs: true` と空の並びを送るため）。事前チェックの答えは `kind: "folder-switch"` と、`archive`・`outside`・`stubs`・`rootOther` を出さない。`--edition-switch <id> --folder <name>` を足した。段 2 の暫定の `folder-needed`（フォルダを送らない切り替えを断る）はこの事前チェックの問題に置き換わった。記事を移さないので `blog-needed` は起きない。準備中のページの最初の名前がほかのエディションのフォルダと同じなら `path-reserved`
+- 取り消しで断るのは、新しい公開中が今非公開のとき（`edition-private`）だけ。前の公開中は書き直さないので、非公開でも取り消せ、公開範囲は今のまま公開中に戻る（`visibilityFrom` で戻さない。記録には残す。`Editions::recordFolderSwitchUndo` は準備中の公開範囲だけ戻す）。トップの行が新しい公開中を指しているのに記録のままでなければ `top-changed` で断る（行だけ前の転送先に戻すと、行とファイルが食い違うため）。戻す先は記録の前の転送先（無い・フォルダ式でなければ前の公開中）で、今の設定から作り、非公開なら停止中の文。準備中の書き出し先の空きは、新しい公開中の台帳とブログの道に何かあれば `path-occupied`
+- 失敗の段の名前は、切り替えが `posts`・`live`・`preview`・`root`（トップを書いた直後）・`ledger`、取り消しが `media`・`preview`・`root`・`archive`・`ledger`（どれも今の `STEPS` の名前）
+
 **画面**: `lastSwitch` の `kind` で、直前の切り替えの文・取り消しのパネルの説明・見出し・ボタンを分ける（`folders`: 「サイトのトップを転送に変えました」「取り消すと、<表示名> はサイトのトップに戻ります」、`folder-switch`: 「<folder>/ のページを削除し、準備中に戻します。<前の年>/ には触りません」）。取り消しの答えの `leftInFolder` も読む。新しい理由は `problemWords` と `REFUSED` の両方に足す
 

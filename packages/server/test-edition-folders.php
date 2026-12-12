@@ -8,7 +8,10 @@
 // in the database by hand. Then, on a server of its own, the move to folders itself (§14.4): its look
 // and what refuses it, a failure at each step put back byte for byte, the folder and the root after
 // it (the pages put, the page at the top, a past one's link to a post reaching it), and taking it
-// back (what refuses it, a failure put forward, the site as before byte for byte). The entry behind a
+// back (what refuses it, a failure put forward, the site as before byte for byte); then a switch while
+// the live one is in its folder (§14.7): its look, a failure at each step put back, the folder of the
+// one that was live not changed by a byte, no post moved, and its undo (the folder gone, the top sent
+// back, to the words of a stopped site when that one is private since). The entry behind a
 // front (trusted-front.php) runs with PHP's built-in server and is called as a front calls it; the
 // command line is run as the operator runs it.
 // Run: php packages/server/test-edition-folders.php
@@ -841,8 +844,10 @@ check($reasonsOf($r) === ['already-folders'], 'moved once: already in folders');
 check($code === 1 && ($r['folders'] ?? null) === [['id' => '2025', 'folder' => '2025']] && ($r['topPage'] ?? null) === true, 'the check before going back ends 1');
 // A switch of the root's way is not for a live one in its folder.
 [$code, , $err] = $run(['--edition-create', '2026', '--label', '2026 年のサイト']);
-[$code2, $r] = $run(['--edition-switch', '2026', '--dry-run', '--archive-path', 'old']);
+[$code2, $r] = $run(['--edition-switch', '2026', '--dry-run']);
 check($code === 0 && $code2 === 1 && in_array('folder-needed', $reasonsOf($r), true), 'a switch then needs the new one\'s folder: ' . $err . json_encode($r['problems'] ?? null, JSON_UNESCAPED_UNICODE));
+[$code2, $r] = $run(['--edition-switch', '2026', '--dry-run', '--archive-path', 'old']);
+check($code2 === 1 && ($r['reason'] ?? null) === 'folder-switch', 'and never a past folder of the root\'s way (422): ' . json_encode($r, JSON_UNESCAPED_UNICODE));
 
 // ------------------------------------------------- how the top's edition is shown: the page at the top follows (§14.14)
 
@@ -988,6 +993,210 @@ $db->exec("INSERT INTO edition_switches (n, at, from_id, to_id, archive_path, re
 unset($db);
 [$status, $r] = $post('/api/editions/undo-switch', ['dryRun' => true]);
 check($status === 409 && ($r['reason'] ?? null) === 'switch-unknown', 'a kind not known: refused');
+$db = $database();
+$db->exec('DELETE FROM edition_switches WHERE n = 3');
+unset($db);
+
+// ------------------------------------------------- the switch while the live one is in its folder (§14.7)
+
+$db26 = static function () use ($data): PDO {
+    $db = new PDO('sqlite:' . $data . '/editions/2026/wge.sqlite');
+    $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    return $db;
+};
+$preview26 = $data . '/editions/2026/site';
+$private26 = $data . '/editions/2026/' . Editions::PRIVATE_DIR;
+/** The editions' states and places, their posts, and the prepared one's posts deleted. */
+$ledgerOf = static function () use ($database, $db25, $db26): array {
+    $ids = static fn (PDO $db, string $sql): array => $db->query($sql)->fetchAll(PDO::FETCH_COLUMN);
+    return [
+        'editions' => $database()->query('SELECT id, state, archive_path FROM editions ORDER BY id')->fetchAll(PDO::FETCH_ASSOC),
+        'pages25' => $ids($db25(), 'SELECT id FROM pages ORDER BY id'),
+        'pages26' => $ids($db26(), 'SELECT id FROM pages ORDER BY id'),
+        'deleted26' => $ids($db26(), 'SELECT id FROM deleted_pages ORDER BY id'),
+    ];
+};
+$changed = static fn (array $a, array $b): array => array_keys(array_diff_assoc($a, $b) + array_diff_assoc($b, $a));
+$in = static fn (array $files, string $folder): array => array_filter($files, static fn (string $p): bool => str_starts_with($p, $folder . '/'), ARRAY_FILTER_USE_KEY);
+
+// One at the root never names a folder: it is moved to folders first.
+[$code, $r] = $run(['--edition-switch', '2026', '--folder', '2026', '--dry-run']);
+check($code === 1 && ($r['reason'] ?? null) === 'folder-switch', 'the live one at the root: a folder named is refused (422): ' . json_encode($r, JSON_UNESCAPED_UNICODE));
+[$status, $r] = $post('/api/editions/2026/switch/preview', ['folder' => '2026']);
+check($status === 422 && ($r['reason'] ?? null) === 'folder-switch', 'and by the front');
+$roomForBackups();
+[$code, , $err] = $run(['--edition-folders', '--folder', '2025']);
+$pageTop25 = (string) @file_get_contents($root . '/index.html');
+check($code === 0 && $pageTop25 === $topFor('2025', 'redirect', true), '2025 moved to its folder again, the top sending on to it: ' . $err);
+
+$look = static fn (array $more): array => $post('/api/editions/2026/switch/preview', $more);
+// Not a site: its name taken away for a moment.
+$settingsFile = $data . '/editions/2026/site.json';
+$settingsBytes = (string) file_get_contents($settingsFile);
+file_put_contents($settingsFile, json_encode(['name' => ''] + json_decode($settingsBytes, true), JSON_UNESCAPED_UNICODE));
+[$status, $r] = $look(['folder' => '2026']);
+check($status === 200 && ($r['kind'] ?? null) === 'folder-switch' && in_array('not-a-site', $reasonsOf($r), true), 'the prepared one without a name: not a site: ' . json_encode($r['problems'] ?? null, JSON_UNESCAPED_UNICODE));
+file_put_contents($settingsFile, $settingsBytes);
+[, $settings] = $get('/api/editions/2026/settings');
+[$status] = $post('/api/editions/2026/settings', ['settings' => ['name' => '合成の祭 2026'] + $settings['settings'], 'expectedHash' => $settings['hash']]);
+check($status === 200, '2026 named');
+[, $m] = $post('/e/2026/api/media', ['data' => base64_encode($png . '2026')]);
+$pic26 = $m['src'] ?? '';
+check($pic26 !== '' && $publish('/e/2026', 'top', "<Section>\n  <Heading level=\"1\">合成の祭 2026</Heading>\n  <Image src=\"{$pic26}\" alt=\"会場\" />\n  <Text><Link href=\"/2025/\">2025 年</Link>・<Link href=\"/blog/\">ブログ</Link></Text>\n</Section>\n", ['title' => 'トップ', 'path' => 'index.html']), '2026: its first page');
+check($publish('/e/2026', 'news26', "<Text>2026 年のお知らせ</Text>\n", ['title' => 'お知らせ', 'date' => '2026-10-01']), '2026: a post to keep');
+check($publish('/e/2026', 'drop26', "<Text>2026 年の下書きの記事</Text>\n", ['title' => '仮の記事', 'date' => '2026-10-02']), '2026: a post to drop');
+check(is_file($preview26 . '/index.html') && is_file($preview26 . '/blog/drop26/index.html'), 'written where it is prepared');
+
+// The look: what refuses it.
+[$status, $r] = $look([]);
+check($status === 200 && ($r['ready'] ?? null) === false && in_array('folder-needed', $reasonsOf($r), true) && in_array('post-decision', $reasonsOf($r), true), 'without a folder nor its posts chosen: ' . json_encode($r['problems'] ?? null, JSON_UNESCAPED_UNICODE));
+[, $r] = $look(['folder' => 'Bad']);
+check(in_array('folder-name', $reasonsOf($r), true), 'not a folder\'s name');
+foreach (['2025' => 'edition', '2024' => 'edition', 'info' => 'root'] as $name => $by) {
+    [, $r] = $look(['folder' => (string) $name]);
+    $taken = array_values(array_filter($r['problems'] ?? [], static fn (array $p): bool => $p['reason'] === 'folder-taken'));
+    check(($taken[0]['by'] ?? null) === $by, 'taken: ' . $name . ' by ' . $by);
+}
+foreach ([['archivePath' => 'old'], ['copy' => ['notes.txt']], ['retire' => ['robots.txt']], ['stubs' => false]] as $more) {
+    [$status, $r] = $look(['folder' => '2026'] + $more);
+    check($status === 422 && ($r['reason'] ?? null) === 'folder-switch', 'the root\'s way\'s ' . array_key_first($more) . ' is not for it (422)');
+}
+[$status] = $look(['folder' => 2026]);
+check($status === 400, 'a folder is a string');
+$ready = ['folder' => '2026', 'keepPosts' => ['news26'], 'dropPosts' => ['drop26']];
+[$status, $r] = $look($ready);
+check($status === 200 && ($r['ready'] ?? null) === true && ($r['folder'] ?? null) === ['name' => '2026', 'url' => 'https://fest.example/2026/'], 'ready: its folder said: ' . json_encode($r, JSON_UNESCAPED_UNICODE));
+check(($r['top'] ?? null) === ['now' => ['id' => '2025', 'url' => 'https://fest.example/2025/'], 'after' => ['id' => '2026', 'url' => 'https://fest.example/2026/']] && ($r['notes'] ?? null) === [], 'where the top sends now and after: ' . json_encode($r['top'] ?? null));
+check(($r['posts']['move'] ?? null) === [] && array_column($r['posts']['prepared'] ?? [], 'decision', 'id') === ['drop26' => 'drop', 'news26' => 'keep'] && isset($r['pending']['from']['schedules'], $r['pending']['to']['schedules']) && !isset($r['visibility']) && !isset($r['archive']), 'no post moves; its own chosen; what waits; nothing of the root\'s way');
+file_put_contents($root . '/index.html', $pageTop25 . '<!-- by hand -->');
+[, $r] = $look($ready);
+check(($r['ready'] ?? null) === true && str_contains(implode(' ', $r['notes'] ?? []), 'トップの転送は書き換えられています'), 'the top changed by hand: said, not refused');
+file_put_contents($root . '/index.html', $pageTop25);
+$siteBefore = $snapshot($root);
+$prepBefore = $snapshot($preview26);
+$stateBefore = $state();
+$ledgerBefore = $ledgerOf();
+[, $r] = $look($ready);
+check($snapshot($root) === $siteBefore && $snapshot($preview26) === $prepBefore && $state() === $stateBefore && $ledgerOf() === $ledgerBefore, 'the look changes nothing');
+
+// A failure at each step: put back as it was.
+$switchArgs = ['--edition-switch', '2026', '--folder', '2026', '--keep-posts', 'news26', '--drop-posts', 'drop26'];
+foreach (['posts', 'live', 'preview', 'root', 'ledger'] as $step) {
+    $roomForBackups();
+    [$code, $r, $err] = $run($switchArgs, ['WGE_TEST_SWITCH_FAIL' => $step]);
+    check($code === 1 && ($r['reason'] ?? null) === 'switch-failed' && ($r['recovered'] ?? null) === true, 'the switch made to fail at ' . $step . ': all put back: ' . $err . json_encode($r['errors'] ?? null));
+    check($snapshot($root) === $siteBefore && $snapshot($preview26) === $prepBefore, 'made to fail at ' . $step . ': the site and the prepared place byte for byte: ' . json_encode([$changed($snapshot($root), $siteBefore), $changed($snapshot($preview26), $prepBefore)]));
+    check($state() === $stateBefore && $ledgerOf() === $ledgerBefore, 'made to fail at ' . $step . ': the tables, the states and the posts deleted as they were');
+}
+
+// The switch, by the front.
+$roomForBackups();
+[$status, $r] = $post('/api/editions/2026/switch', $ready);
+check($status === 200 && ($r['ok'] ?? null) === true && ($r['kind'] ?? null) === 'folder-switch' && ($r['folder'] ?? null) === ['name' => '2026', 'url' => 'https://fest.example/2026/'] && ($r['dropped'] ?? null) === ['drop26'] && ($r['moved'] ?? null) === [] && ($r['top']['id'] ?? null) === '2026', 'switched, never busy: ' . $status . ' ' . json_encode($r, JSON_UNESCAPED_UNICODE));
+$switched = $snapshot($root);
+check($in($switched, '2025') === $in($siteBefore, '2025'), 'the folder of the one that was live: not a byte changed: ' . json_encode($changed($in($switched, '2025'), $in($siteBefore, '2025'))));
+foreach (['2026/index.html', '2026/blog/index.html', '2026/blog/news26/index.html', '2026/blog/feed.xml', '2026/sitemap.xml', '2026/style.css', '2026/media/' . basename($pic26)] as $path) {
+    check(isset($switched[$path]), 'in its folder: ' . $path);
+}
+check(!isset($switched['2026/blog/drop26/index.html']), 'the post dropped is not published');
+$html26 = (string) file_get_contents($root . '/2026/index.html');
+check($reach('2026/index.html') === [] && str_contains($html26, 'href="../2025/"') && str_contains($html26, 'href="blog/"') && str_contains($html26, '<link rel="canonical" href="https://fest.example/2026/">'), 'its links reach the other year\'s folder and its own blog: ' . json_encode($reach('2026/index.html')));
+$pageTop26 = $topFor('2026', 'redirect', true);
+check((string) file_get_contents($root . '/index.html') === $pageTop26 && $topRecorded() === ['id' => '2026', 'kind' => 'redirect', 'sha256' => hash('sha256', $pageTop26)], 'the top sends on to the new live one');
+$rest = static fn (array $files): array => array_filter($files, static fn (string $p): bool => !str_starts_with($p, '2026/') && $p !== 'index.html', ARRAY_FILTER_USE_KEY);
+check($rest($switched) === $rest($siteBefore), 'nothing else at the root changes: ' . json_encode($changed($rest($switched), $rest($siteBefore))));
+check(!is_file($preview26 . '/index.html') && !is_dir($preview26 . '/blog') && is_file($preview26 . '/media/' . basename($pic26)), 'taken off where it was prepared (its pictures stay)');
+$after = $ledgerOf();
+check($after['pages25'] === $ledgerBefore['pages25'] && $after['pages26'] === $ledgerBefore['pages26'] && in_array('drop26', $after['deleted26'], true), 'no post moves; the one dropped is deleted');
+check($after['editions'] === [['id' => '2024', 'state' => 'past', 'archive_path' => '2024'], ['id' => '2025', 'state' => 'past', 'archive_path' => '2025'], ['id' => '2026', 'state' => 'live', 'archive_path' => null]], 'the states: ' . json_encode($after['editions']));
+$stateSwitched = $state();
+$last = end($stateSwitched['switches']);
+$record = json_decode((string) $last['record'], true);
+check(array_column($stateSwitched['folders'], 'folder', 'id') === ['2025' => '2025', '2026' => '2026'] && $last['from_id'] === '2025' && $last['to_id'] === '2026' && $last['archive_path'] === '2025' && ($record['kind'] ?? null) === 'folder-switch' && ($record['folder'] ?? null) === '2026' && ($record['top']['row']['id'] ?? null) === '2025' && ($record['top']['html'] ?? null) === $pageTop25 && ($record['dropped'] ?? null) === ['drop26'], 'recorded: the folders, the switch with its kind, its folder and the top before');
+[, $list, $by] = $listed();
+check(($by['2026']['folder'] ?? null) === '2026' && ($by['2026']['state'] ?? null) === 'live' && ($by['2025']['state'] ?? null) === 'past' && ($by['2025']['url'] ?? null) === 'https://fest.example/2025/' && ($list['lastSwitch']['kind'] ?? null) === 'folder-switch' && ($list['lastSwitch']['folder'] ?? null) === '2026' && ($list['top']['id'] ?? null) === '2026', 'the list says the switch');
+[$code] = $run(['--rebuild']);
+check($code === 0 && $snapshot($root) === $switched, '--rebuild changes nothing of it: ' . json_encode($changed($snapshot($root), $switched)));
+
+// Taking it back: what refuses it.
+$prepSwitched = $snapshot($preview26);
+$ledgerSwitched = $ledgerOf();
+[$status, $r] = $post('/api/editions/undo-switch', ['dryRun' => true]);
+check($status === 200 && ($r['ready'] ?? null) === true && ($r['switch']['kind'] ?? null) === 'folder-switch' && ($r['switch']['folder'] ?? null) === '2026' && ($r['postsBack'] ?? null) === [] && ($r['postsStay'] ?? null) === ['news26'], 'the look at the undo: ready, no post back: ' . json_encode($r, JSON_UNESCAPED_UNICODE));
+$db = $database();
+$db->exec("INSERT INTO edition_visibility (id, visibility, since, written) VALUES ('2026', 'private', 1, NULL)");
+unset($db);
+[, $r] = $post('/api/editions/undo-switch', ['dryRun' => true]);
+check(in_array('edition-private', $reasonsOf($r), true), 'the one made live private: refused');
+$db = $database();
+$db->exec("DELETE FROM edition_visibility WHERE id = '2026'");
+unset($db);
+file_put_contents($preview26 . '/index.html', 'the operator\'s');
+[$status, $r] = $post('/api/editions/undo-switch', []);
+check($status === 409 && array_column(array_filter($r['problems'] ?? [], static fn (array $p): bool => $p['reason'] === 'path-occupied'), 'path') === ['index.html'] && file_get_contents($preview26 . '/index.html') === 'the operator\'s', 'a file where it is prepared again: refused, never written over: ' . json_encode($r['problems'] ?? null, JSON_UNESCAPED_UNICODE));
+unlink($preview26 . '/index.html');
+file_put_contents($root . '/index.html', $pageTop26 . '<!-- by hand -->');
+[, $r] = $post('/api/editions/undo-switch', ['dryRun' => true]);
+check(in_array('top-changed', $reasonsOf($r), true), 'the top sending to it changed by hand: refused');
+file_put_contents($root . '/index.html', $pageTop26);
+$db = $database();
+$db->exec("UPDATE edition_folders SET folder = 'other' WHERE id = '2026'");
+unset($db);
+[$status, $r] = $post('/api/editions/undo-switch', ['dryRun' => true]);
+check($status === 409 && ($r['reason'] ?? null) === 'switch-changed', 'its folder changed since: refused');
+$db = $database();
+$db->exec("UPDATE edition_folders SET folder = '2026' WHERE id = '2026'");
+unset($db);
+check($snapshot($root) === $switched && $snapshot($preview26) === $prepSwitched && $state() === $stateSwitched && $ledgerOf() === $ledgerSwitched, 'nothing changed');
+
+// The undo made to fail: everything as the switch left it.
+foreach (['media', 'preview', 'root', 'archive', 'ledger'] as $step) {
+    $roomForBackups();
+    [$code, $r, $err] = $run(['--edition-switch-undo'], ['WGE_TEST_SWITCH_FAIL' => $step]);
+    check($code === 1 && ($r['reason'] ?? null) === 'undo-failed' && ($r['recovered'] ?? null) === true, 'the undo made to fail at ' . $step . ': all put back: ' . $err . json_encode($r['errors'] ?? null));
+    check($snapshot($root) === $switched && $snapshot($preview26) === $prepSwitched, 'the undo made to fail at ' . $step . ': the site and the prepared place as the switch left them: ' . json_encode([$changed($snapshot($root), $switched), $changed($snapshot($preview26), $prepSwitched)]));
+    check($state() === $stateSwitched && $ledgerOf() === $ledgerSwitched, 'the undo made to fail at ' . $step . ': the tables and the states as the switch left them');
+}
+
+// Taken back: no post moves, its folder goes, the top sends back, the one that was live untouched.
+$roomForBackups();
+[$status, $r] = $post('/api/editions/undo-switch', []);
+check($status === 200 && ($r['ok'] ?? null) === true && ($r['live'] ?? null) === '2025' && ($r['prepared'] ?? null) === '2026' && ($r['postsBack'] ?? null) === [] && !isset($r['leftInFolder']), 'taken back: ' . $status . ' ' . json_encode($r, JSON_UNESCAPED_UNICODE));
+check($snapshot($root) === $siteBefore, 'the site as before the switch, byte for byte (the top sending to 2025 again): ' . json_encode($changed($snapshot($root), $siteBefore)));
+check(!file_exists($root . '/2026'), 'its folder is gone');
+$notBlog = static fn (array $files): array => array_filter($files, static fn (string $p): bool => !str_starts_with($p, 'blog/'), ARRAY_FILTER_USE_KEY);
+check($notBlog($snapshot($preview26)) === $notBlog($prepBefore) && is_file($preview26 . '/blog/news26/index.html') && !is_file($preview26 . '/blog/drop26/index.html'), 'prepared again where it was, the post dropped still deleted: ' . json_encode($changed($notBlog($snapshot($preview26)), $notBlog($prepBefore))));
+$back = $ledgerOf();
+check($back['editions'] === $ledgerBefore['editions'] && $back['pages25'] === $ledgerBefore['pages25'] && $back['pages26'] === $ledgerBefore['pages26'] && in_array('drop26', $back['deleted26'], true), 'the states as before; no post moved; the one dropped stays deleted');
+$stateBack = $state();
+check($stateBack['folders'] === $stateBefore['folders'] && $stateBack['top'] === $stateBefore['top'] && $stateBack['moved'] === $stateBefore['moved'] && end($stateBack['switches'])['undone_at'] !== null, 'the folders, the top and the pages put as before; the switch taken back');
+[$status, $r] = $post('/api/editions/undo-switch', ['dryRun' => true]);
+check($status === 409 && ($r['reason'] ?? null) === 'nothing-to-undo', 'nothing more to take back');
+
+// Prepared privately: its pictures from its data; taken back with the top's edition private since,
+// the top says the site is stopped.
+[$status] = $post('/api/editions/2026/visibility', ['visibility' => 'private']);
+check($status === 200 && is_file($private26 . '/index.html') && !is_file($preview26 . '/index.html'), '2026 made private while prepared');
+[, $r] = $look(['folder' => '2026', 'keepPosts' => ['news26']]);
+check(($r['ready'] ?? null) === true && ($r['visibility']['to'] ?? null) === ['now' => 'private', 'after' => 'public'], 'the look says it is made public: ' . json_encode($r, JSON_UNESCAPED_UNICODE));
+$roomForBackups();
+[$code, $r, $err] = $run(['--edition-switch', '2026', '--folder', '2026', '--keep-posts', 'news26']);
+[, , $by] = $listed();
+check($code === 0 && is_file($root . '/2026/index.html') && is_file($root . '/2026/media/' . basename($pic26)) && !is_file($private26 . '/index.html') && ($by['2026']['visibility'] ?? null) === 'public', 'switched from private: written in its folder with its pictures, public: ' . $err);
+$switches = $state()['switches'];
+$record = json_decode((string) end($switches)['record'], true);
+check(($record['visibilityTo'] ?? null) === 'private', 'how it was shown is recorded');
+[$status] = $post('/api/editions/2025/visibility', ['visibility' => 'private']);
+check($status === 200 && (string) file_get_contents($root . '/index.html') === $pageTop26 && !is_file($root . '/2025/index.html'), 'the one that was live made private: the top, sending to 2026, stays');
+$roomForBackups();
+[$status, $r] = $post('/api/editions/undo-switch', []);
+$stopped25 = $topFor('2025', 'stopped', false);
+check($status === 200 && (string) file_get_contents($root . '/index.html') === $stopped25 && $topRecorded() === ['id' => '2025', 'kind' => 'stopped', 'sha256' => hash('sha256', $stopped25)], 'taken back: the top says the site is stopped (2025 is private): ' . $status . ' ' . json_encode($r, JSON_UNESCAPED_UNICODE));
+[, , $by] = $listed();
+check(!file_exists($root . '/2026') && is_file($private26 . '/index.html') && ($by['2026']['visibility'] ?? null) === 'private' && ($by['2026']['state'] ?? null) === 'preparing' && ($by['2025']['state'] ?? null) === 'live' && ($by['2025']['visibility'] ?? null) === 'private', '2026 private again where it was prepared; 2025 live, private as it was made');
+[$status] = $post('/api/editions/2025/visibility', ['visibility' => 'public']);
+[$status2] = $post('/api/editions/2026/visibility', ['visibility' => 'noindex']);
+check($status === 200 && $status2 === 200 && (string) file_get_contents($root . '/index.html') === $pageTop25 && $snapshot($root) === $siteBefore, 'shown again: the site as before, byte for byte: ' . json_encode($changed($snapshot($root), $siteBefore)));
 
 $version = PHP_VERSION;
 fwrite($failures === 0 ? STDOUT : STDERR, "php {$version} (edition folders): {$passes} passed, {$failures} failed\n");

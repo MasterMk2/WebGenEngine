@@ -65,6 +65,10 @@
 // changed with
 //   php packages/server/trusted-front.php --edition-top <id>
 // or by the front with POST /api/editions/top ({id}).
+// While the live edition is in its own folder, a switch writes the prepared one in a folder of its own
+// and leaves the live one in its folder as it is (no post moves; editions.md §14.7), with
+//   php packages/server/trusted-front.php --edition-switch <id> --folder <name> [--keep-posts <id,…>] [--drop-posts <id,…>] [--dry-run]
+// or by the front with …/switch ({folder, keepPosts?, dropPosts?}); it is taken back as a switch is.
 // The front may also change an edition's settings, theme and types, and take one being prepared off
 // (GET|POST /api/editions/<id>/settings, …/theme, …/types; POST …/remove; editions.md §4, §6, §8.1).
 // How an edition is shown (public, noindex or private; editions.md §5.1) is changed with
@@ -560,6 +564,10 @@ if ($switchRun || $undoRun || $foldersRun) {
         $input = ['copy' => $list($option('--copy')), 'retire' => $list($option('--retire')), 'keepPosts' => $list($option('--keep-posts')), 'dropPosts' => $list($option('--drop-posts')), 'stubs' => !in_array('--no-stubs', $args, true)];
         if ($option('--archive-path') !== null) {
             $input['archivePath'] = $option('--archive-path');
+        }
+        // The new live one's folder, while the live one is in its own (editions.md §14.7).
+        if ($option('--folder') !== null) {
+            $input['folder'] = $option('--folder');
         }
         $id = (string) $option('--edition-switch');
         [$status, $reply] = $dry ? $switcher->preview($id, $input) : $switcher->run($id, $input);
