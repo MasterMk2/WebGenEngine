@@ -190,11 +190,13 @@ else
 	fi
 	docker run -d --name "$WP" --network "$NET" -p "127.0.0.1:$PORT:80" --pull never -e PHP_CLI_SERVER_WORKERS=4 -e WGE_OPC="$OPC" \
 		-v "$DL/wordpress-6.0/x/wordpress:/src:ro" "$@" "$IMG74" \
-		sh -c 'mkdir -p /var/www/html && cp -r /src/. /var/www/html/ && exec php -d memory_limit=128M -d max_execution_time=30 $WGE_OPC -S 0.0.0.0:80 -t /var/www/html /opt/tests/router.php' >/dev/null
+		sh -c 'mkdir -p /var/www/html && cp -r /src/. /var/www/html/ && touch /var/tmp/wge-wordpress-copied && exec php -d memory_limit=128M -d max_execution_time=30 $WGE_OPC -S 0.0.0.0:80 -t /var/www/html /opt/tests/router.php' >/dev/null
 	wpc() { docker exec "$WP" php -d memory_limit=512M /opt/wp-cli.phar --allow-root --path=/var/www/html "$@"; }
-	# (The copy from Windows' disk took 54 s once with the Docker shared by others: up to 3 minutes.)
+	# (The copy from Windows' disk took 54 s once with the Docker shared by others: up to 3 minutes.) Its end
+	# is the mark made after it, outside the site's folder: wp-settings.php alone may be there before the
+	# rest of WordPress is (the copy's order is the disk's), and WP-CLI then stops (B13's run).
 	i=0
-	until docker exec "$WP" test -e /var/www/html/wp-settings.php; do
+	until docker exec "$WP" test -e /var/tmp/wge-wordpress-copied; do
 		i=$((i + 1))
 		[ "$i" -gt 180 ] && { echo "WordPress 6.0 was not copied"; exit 1; }
 		sleep 1
