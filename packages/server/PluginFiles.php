@@ -512,6 +512,13 @@ final class PluginFiles
         // this site's forms make of them now (a form not published, a field not there, a copy refused).
         $rules = isset($manifest['rules']) ? (array_column($tried['list'], null, 'id')[$id]['rules'] ?? $manifest['rules']) : null;
         $ruleNotes = $rules === null ? [] : $this->ruleNotes($manifest, $tried['data']);
+        // An update of one with rules an admin turned off (A9; the review of #216, 中-1): what becomes of
+        // them is said, and its new rules come in off (install()); each line of a rule that will be off says so.
+        $ruleOffs = $before === null ? null : $this->ruleOffsOf($id, $before['manifest'], $manifest);
+        if ($ruleOffs !== null && $rules !== null) {
+            $offIds = array_column([...$ruleOffs['kept'], ...$ruleOffs['new']], 'id');
+            $rules = array_map(static fn (array $r): array => in_array((string) $r['id'], $offIds, true) ? $r + ['off' => true] : $r, $rules);
+        }
         $plan = [
             'id' => $id,
             'bytes' => $bytes,
@@ -535,11 +542,12 @@ final class PluginFiles
             'stops' => $this->api->pagesUsingParts(array_map('strval', $gone)),
             'offToo' => $offToo,
             'ignored' => $ignored,
-        ] + ($rules === null ? [] : ['ruleNotes' => $ruleNotes]);
-        // What it was judged by: what this site's forms make of its rules too (they change apart from it).
-        // Without rules, the fingerprint is as before ⑤b.
+        ] + ($rules === null ? [] : ['ruleNotes' => $ruleNotes]) + ($ruleOffs === null ? [] : ['ruleOffs' => $ruleOffs]);
+        // What it was judged by: what this site's forms make of its rules too (they change apart from it),
+        // and its rules turned off (an admin may turn one meanwhile). Without rules, and without any turned
+        // off, the fingerprint is as before.
         $plan['hash'] = hash('sha256', json_encode([hash('sha256', $bytes), $write, $before === null ? null : [$before['manifest'], array_map(static fn (array $p): string => (string) ($p['sha256'] ?? ''), $before['parts'])], $approved, $wasOn, $after, $clashes, $plan['stops'], $offToo]
-            + ($rules === null ? [] : [9 => $ruleNotes]), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+            + ($rules === null ? [] : [9 => $ruleNotes]) + ($ruleOffs === null ? [] : [10 => $ruleOffs]), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
         $plan['parts'] = $parts;
         $plan['text'] = $text;
         $plan['forget'] = $forget;
@@ -599,7 +607,59 @@ final class PluginFiles
     /** What the admin is shown of a plan (never its bytes). */
     private static function said(array $plan): array
     {
-        return ['plan' => $plan['hash']] + array_intersect_key($plan, array_flip(['plugin', 'update', 'previous', 'after', 'clashes', 'stops', 'offToo', 'ignored', 'ruleNotes']));
+        return ['plan' => $plan['hash']] + array_intersect_key($plan, array_flip(['plugin', 'update', 'previous', 'after', 'clashes', 'stops', 'offToo', 'ignored', 'ruleNotes', 'ruleOffs']));
+    }
+
+    /**
+     * What an update does to the rules of $id an admin turned off one by one (A9, nocode-plugins.md §5.10;
+     * the review of #216, 中-1), or null when it has none turned off (an update as before) or nothing is
+     * to be said. They are kept by the rule's id: "kept", those of this version still off (the same id);
+     * "gone", those of the version now that this one has not. Where any of its rules is turned off (one
+     * of a version before too: a rule dropped, then brought back under another id, is caught so), "new",
+     * the rules that run in this version and did not in the one now, come in off until an admin turns
+     * them on (install()): those it adds, and those the plugin had off ("wasOff": no switch on the rules'
+     * screen, so no admin could turn them off beforehand; the second review of #216, 低-1). One the
+     * plugin has off in this version is left as it is: the update that turns it on is judged then. Each
+     * a rule's id and label. Unreadable (a table of that name not as made here): none, as nothing can be
+     * turned off then, and no plugin's rule runs (FormRules).
+     *
+     * @param array<string, mixed>|null $old the manifest of the version now (null: unreadable)
+     * @param array<string, mixed> $new
+     * @return array{kept: list<array{id: string, label: string}>, gone: list<array{id: string, label: string}>, new: list<array{id: string, label: string, wasOff?: true}>}|null
+     */
+    private function ruleOffsOf(string $id, ?array $old, array $new): ?array
+    {
+        try {
+            $marks = $this->plugins->ruleOffs()[$id] ?? [];
+        } catch (\Throwable $e) {
+            error_log('wge: the plugins\' rules turned off could not be read: ' . $e->getMessage());
+            return null;
+        }
+        if ($marks === []) {
+            return null;
+        }
+        $shown = static fn (array $r): array => ['id' => (string) $r['id'], 'label' => (string) $r['label']];
+        $was = [];
+        foreach ($old['rules'] ?? [] as $r) {
+            $was[(string) $r['id']] = $r;
+        }
+        $out = ['kept' => [], 'gone' => [], 'new' => []];
+        $now = [];
+        foreach ($new['rules'] ?? [] as $r) {
+            $rule = (string) $r['id'];
+            $now[$rule] = true;
+            if (isset($marks[$rule])) {
+                $out['kept'][] = $shown($r);
+            } elseif (($r['enabled'] ?? true) !== false && (!isset($was[$rule]) || ($was[$rule]['enabled'] ?? true) === false)) {
+                $out['new'][] = $shown($r) + (isset($was[$rule]) ? ['wasOff' => true] : []);
+            }
+        }
+        foreach ($was as $rule => $r) {
+            if (isset($marks[$rule]) && !isset($now[(string) $rule])) {
+                $out['gone'][] = $shown($r);
+            }
+        }
+        return $out === ['kept' => [], 'gone' => [], 'new' => []] ? null : $out;
     }
 
     /**
@@ -651,7 +711,8 @@ final class PluginFiles
      * (never read as a plugin) with each file the plan names, as checked, then put in place of the
      * one before at once. A plugin new here forgets any approval of its id (one deleted before, or
      * an operator's of that id taken away): it is off until an admin turns it on. One that was on
-     * stays on with the same rights, and the pages are written with its new parts.
+     * stays on with the same rights, and the pages are written with its new parts. An update of one with
+     * rules an admin turned off has the rules it adds turned off too (plan()'s "ruleOffs").
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
@@ -663,6 +724,7 @@ final class PluginFiles
             return [409, ['ok' => false, 'reason' => 'storage', 'message' => self::MESSAGES['storage']]];
         }
         $temp = $added . '/.new-' . bin2hex(random_bytes(8));
+        $marked = [];
         try {
             if (!@mkdir($temp, 0775)) {
                 throw new \RuntimeException('cannot make ' . $temp);
@@ -687,6 +749,13 @@ final class PluginFiles
             if (@file_put_contents($temp . '/' . Plugins::CHECKED, $record) !== strlen($record)) {
                 throw new \RuntimeException('cannot write ' . Plugins::CHECKED);
             }
+            // The new rules of one with rules turned off come in off (plan(); the review of #216, 中-1):
+            // marked before the folder is put in place, so that no request reads them on meanwhile.
+            $at = ($this->now !== null ? ($this->now)() : time()) * 1000;
+            foreach ($plan['ruleOffs']['new'] ?? [] as $r) {
+                $this->plugins->setRuleOff($plan['id'], $r['id'], true, $at);
+                $marked[] = $r['id'];
+            }
             $old = null;
             if (is_dir($target)) {
                 $old = $added . '/.old-' . bin2hex(random_bytes(8));
@@ -702,6 +771,14 @@ final class PluginFiles
             }
         } catch (\Throwable $e) {
             self::removeTree($temp);
+            // Not added: the rules marked for it are as they were (none of them was turned off before).
+            foreach ($marked as $rule) {
+                try {
+                    $this->plugins->setRuleOff($plan['id'], $rule, false, 0);
+                } catch (\Throwable) {
+                    // Left off: a rule of that id, if a version brings one, comes in off (the safe side).
+                }
+            }
             error_log('wge: a plugin was not added: ' . $e->getMessage());
             return [500, ['ok' => false, 'reason' => 'storage', 'message' => self::MESSAGES['storage']]];
         }
@@ -710,6 +787,8 @@ final class PluginFiles
         }
         if (!$plan['update']) {
             $this->plugins->forget($plan['id']);
+            // A plugin added anew starts as new: none of its rules turned off (nocode-plugins.md §5.9, A9).
+            $this->plugins->forgetRuleOffs($plan['id']);
         }
         // The approvals of those that would come on by themselves, or stay approved in a clash (plan()).
         foreach ($plan['forget'] as $one) {
@@ -750,6 +829,7 @@ final class PluginFiles
             }
             self::removeTree($old);
             $this->plugins->forget($id);
+            $this->plugins->forgetRuleOffs($id);
             $this->plugins->reread();
             return [200, ['ok' => true, 'deleted' => $id, 'plugins' => $this->api->pluginList()]];
         });

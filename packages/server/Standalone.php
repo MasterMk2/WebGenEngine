@@ -97,7 +97,8 @@ final class Standalone
         // The forms' rules (FormRules.php, rules.md): they send the notices and make data from what was
         // typed, so admins only, as the notices' settings. The test sends nothing and makes nothing.
         ['GET', '#^/api/rules$#D', 'admin'],
-        ['POST', '#^/api/rules(?:/test)?$#D', 'admin'],
+        // The rules saved, tested, and a plugin's rule turned off or back on (nocode-plugins.md §5.9, A9).
+        ['POST', '#^/api/rules(?:/test|/plugin)?$#D', 'admin'],
         // Publishing at a set time (operations.md §2): seen by all who write, set and cancelled as
         // publishing is. Cron's state shows the server's paths, so admins only (operations.md §1).
         ['GET', '#^/api/schedules$#D', 'edit'],
@@ -645,7 +646,7 @@ final class Standalone
             return self::json($status, $reply);
         }
         // The forms' rules (rules.md): what they name is checked against the forms published now.
-        if ($target === '/api/rules' || $target === '/api/rules/test') {
+        if ($target === '/api/rules' || $target === '/api/rules/test' || $target === '/api/rules/plugin') {
             if ($this->rules === null || $this->forms === null) {
                 return self::json(404, $this->formsOffReply());
             }

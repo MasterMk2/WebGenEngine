@@ -166,6 +166,35 @@ test('a plugin\'s rules, each in a line as declared: the form, the conditions, w
   assert.ok(!checkLines({ plugin: { rules: [tell] }, update: true, after: 'changed' }).includes(again) && !checkLines({ plugin: { parts: [] }, update: true, after: 'on' }).includes(again));
 });
 
+test('the review of #216 (中-1): an update of a plugin with rules turned off says what becomes of them, each name apart', () => {
+  const tell2 = { id: 'tell-2', label: '申し込みの通知', on: { form: 'apply' }, do: [{ action: 'notify', subject: 'x' }], off: true };
+  // A rule that comes in off (an admin's, kept or new): its line says so.
+  assert.deepEqual(ruleLine(tell2)[0], { text: '無効', state: 'off' });
+  const lines = checkLines({ plugin: { rules: [tell2] }, update: true, after: 'on', ruleOffs: {
+    kept: [{ id: 'keep', label: '申し込みをデータに' }], gone: [{ id: 'tell', label: '申し込みの通知' }], new: [{ id: 'tell-2', label: '申し込みの通知」は有効です（' }],
+  } });
+  const said = lines.filter((l) => Array.isArray(l) && l !== lines[0]);
+  assert.deepEqual(said.map(segmentsText), [
+    'ルール「申し込みをデータに」は、無効にしてあるため、更新しても無効のままです。',
+    '無効にしてあるルール「申し込みの通知」は、この版に無いため無くなります。',
+    '新しいルール「申し込みの通知」は有効です（」は、このプラグインに無効にしたルールがあるため、無効のまま入ります。使うときは、「フォームのルール」の画面で有効にしてください。',
+  ]);
+  // What the plugin wrote (a label) is a value of its own.
+  assert.deepEqual(said[2].filter((s) => s.value).map((s) => s.text), ['申し込みの通知」は有効です（']);
+  // One the plugin had off in the version before, on in this one (the second review of #216, 低-1): said as such.
+  const woken = checkLines({ plugin: { rules: [] }, update: true, after: 'on', ruleOffs: { kept: [], gone: [], new: [{ id: 'later', label: 'あとで使う通知', wasOff: true }] } });
+  assert.deepEqual(woken.filter(Array.isArray).map(segmentsText), ['プラグインが無効にしていたルール「あとで使う通知」は、この版で有効になりますが、このプラグインに無効にしたルールがあるため、無効のまま入ります。使うときは、「フォームのルール」の画面で有効にしてください。']);
+  // None said: nothing.
+  assert.equal(checkLines({ plugin: { rules: [] }, update: true, after: 'on' }).filter(Array.isArray).length, 0);
+  // Kept on with the same rights: the line on running never says that rules said off run.
+  const again = '権限が同じため、ルールも承認し直さずに、インポートした時点から上の新しい内容で実行されます';
+  const tell = { id: 'tell', label: 'x', on: { form: 'apply' }, do: [] };
+  assert.ok(!lines.some((l) => typeof l === 'string' && l.startsWith(again)), 'all off: nothing said of running');
+  assert.ok(checkLines({ plugin: { rules: [tell, tell2] }, update: true, after: 'on' }).includes(`${again}（「無効」のルールは実行されません）。`));
+  assert.ok(checkLines({ plugin: { rules: [tell, { ...tell, id: 'idle', enabled: false }] }, update: true, after: 'on' }).includes(`${again}（「無効」のルールは実行されません）。`));
+  assert.ok(checkLines({ plugin: { rules: [tell] }, update: true, after: 'on' }).includes(`${again}。`));
+});
+
 test('the review of ⑤b (低-1・低-2): what a plugin wrote is shown apart from WGE\'s words, the state before it; all fields, and whose type', () => {
   // A label that closes the 「」 and says it is off: a value of its own, after the state WGE says.
   const spoof = { id: 'tell', label: '集計の通知」（プラグインで無効にされています', on: { form: 'apply' }, if: { all: [{ field: 'kind', is: 'equals', value: '模擬店」と等しい' }] }, do: [{ action: 'notify', subject: '集計」、内容を含めない' }, { action: 'entry', type: 'zz', typeLabel: '名簿', typeFrom: { plugin: '名簿のプラグイン' }, map: { note: 'contact' } }] };
