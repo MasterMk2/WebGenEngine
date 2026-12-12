@@ -89,14 +89,16 @@ final class Blog
     }
 
     // The way back (‹ words) and the way on (words ›): the arrows for the eye only (rendering.md §7.22).
+    // The space goes with the arrow, unbreakable: in a link laid out as a flex box (the way back), the
+    // arrow and the words are two items, and a plain space between them would be dropped.
     private static function back(string $words): string
     {
-        return '<span aria-hidden="true">‹</span> ' . $words;
+        return '<span aria-hidden="true">‹&nbsp;</span>' . $words;
     }
 
     private static function on(string $words): string
     {
-        return $words . ' <span aria-hidden="true">›</span>';
+        return $words . '<span aria-hidden="true">&nbsp;›</span>';
     }
 
     /** The title of the page of a category or tag: what it is, its name, which page, the blog's name. */
