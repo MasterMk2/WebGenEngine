@@ -146,6 +146,8 @@ final class Schema
             "ALTER TABLE page_meta ADD COLUMN description TEXT NOT NULL DEFAULT ''",
             'ALTER TABLE page_meta ADD COLUMN path TEXT',
             "ALTER TABLE page_meta ADD COLUMN featured TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE page_meta ADD COLUMN seo_title TEXT NOT NULL DEFAULT ''",
+            'ALTER TABLE page_meta ADD COLUMN noindex INTEGER NOT NULL DEFAULT 0',
         ],
         'site_files' => [
             'CREATE TABLE IF NOT EXISTS site_files ( path TEXT PRIMARY KEY, page TEXT NOT NULL )',
