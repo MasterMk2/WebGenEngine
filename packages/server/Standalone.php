@@ -44,6 +44,12 @@ final class Standalone
      */
     public const ROUTES = [
         ['GET', '#^/$#D', 'open'],
+        // A plugin's screen in the admin (plugin-admin-ui.md §1.3, PluginUi): its shell to one signed in
+        // (the second step too), who it is opened to (answer()); its files by their mark and WGE's two
+        // files to the shell's document; nothing else under the way. Before the editor's files' row, so
+        // that no file of packages/editor/plugin-ui/ is given there as an editor's file.
+        ['GET', '#^/editor/plugin-ui/' . Plugins::ID . '/$#D', 'edit'],
+        ['GET', '#^/editor/plugin-ui/#', 'open'],
         // The editor's files and the source's, as in the repository; the sign-in page is one of them.
         ['GET', '#^/editor/[A-Za-z0-9._/-]*$#D', 'open'],
         // The site's theme, before the row for the source's other files.
@@ -89,6 +95,9 @@ final class Standalone
         // The site's plugins, listed and turned on or off by admins (plugins.md §5).
         ['GET', '#^/api/plugins$#D', 'admin'],
         ['POST', '#^/api/plugins/' . Plugins::ID . '/(?:enable|disable)$#D', 'admin'],
+        // The plugins' screens in the admin one may open (plugin-admin-ui.md §2.6): to all signed in,
+        // each answered only those opened to them.
+        ['GET', '#^/api/plugin-ui$#D', 'edit'],
         // A plugin as a zip (PluginFiles, nocode-plugins.md §4.3, §4.4): the site's parts and types
         // taken out, and one without scripts added from the screen and deleted again, by admins only.
         ['GET', '#^/api/plugin-files$#D', 'admin'],
@@ -304,6 +313,8 @@ final class Standalone
     private bool $presenceReady = false;
     /** What a request adds to its line of the audit (a plugin's zip taken into the site: what went in); written once, then gone. */
     private ?array $auditMore = null;
+    /** The answer the way of the plugins' screens gave in this request (handle() gives it as it is), or null. */
+    private ?array $pluginUiReply = null;
     /** Whether the one asking is signed in but must set up the second step before anything else (§10.3). */
     private bool $enroll = false;
     /** The words of this request's answers, in its language (admin-english.md §4.3): never a right. */
@@ -615,12 +626,35 @@ final class Standalone
      */
     public function handle(string $method, string $target, string $body, array $headers): array
     {
+        $this->pluginUiReply = null;
         // Its header, else its cookie, else the browser's, each only when it is ja or en: it picks
         // the words of "message" and nothing else (admin-english.md §3.3, §4.3).
         $this->words = Words::forRequest($headers);
         $reply = $this->respond($method, $target, $body, $headers);
+        // Under the way of the plugins' screens (plugin-admin-ui.md §1.3, §1.5), judged on the target as
+        // received (the folder's base, a query, escapes), in any case of its letters (a server whose
+        // files' names take any case would give /editor/Plugin-UI/… as the editor's files): the way's own
+        // answer, or its 404, with the way's headers alone. Never the editor's (its CSP would undo the
+        // sandbox), never a 3xx.
+        $raw = strtolower($target);
+        $base = strtolower($this->base);
+        if (str_starts_with($raw, $base . '/editor/plugin-ui/')) {
+            return $this->pluginUiReply ?? PluginUi::notFound($this->requestOrigin($headers));
+        }
         $reply[1]['Content-Security-Policy'] = $this->policy;
+        // The page that frames a screen (§1.2, §9.1): its frames go to the way only, never elsewhere on
+        // this origin. Failing to narrow it fails the page, never the guard.
+        if (explode('?', $raw, 2)[0] === $base . '/editor/plugin-ui.html') {
+            $reply[1]['Content-Security-Policy'] = PluginUi::pagePolicy($this->policy, $this->requestOrigin($headers), $this->base)
+                ?? throw new \LogicException('the editor\'s policy has no single frame-src \'self\' to narrow');
+        }
         return $reply;
+    }
+
+    /** The editor's origin a request came to (by its Host; the first where it is none of them). */
+    private function requestOrigin(array $headers): string
+    {
+        return $this->origins[(int) array_search(strtolower($headers['host'] ?? ''), $this->hosts, true)];
     }
 
     /**
@@ -708,6 +742,12 @@ final class Standalone
             $reply[1]['Set-Cookie'] = $this->cookieFor('');
         }
         if ($method === 'POST' && $this->actor !== null) {
+            // A change a plugin's screen asked for (plugin-admin-ui.md §2.3): the editor's code says so, and
+            // the record says it. A mark, not a guard: any code of the editor's origin could send it. A
+            // plugin's id only (Plugins::ID); anything else is not written.
+            if (preg_match('/^plugin:(' . Plugins::ID . ')$/D', $headers['x-wge-via'] ?? '', $via) === 1) {
+                $this->auditMore = ($this->auditMore ?? []) + ['via' => 'plugin:' . $via[1]];
+            }
             $this->record($this->actor, $target, $reply[0]);
         }
         return $reply;
@@ -715,6 +755,16 @@ final class Standalone
 
     private function answer(string $method, string $target, string $body, array $headers, ?string $token, ?array $account): array
     {
+        // A plugin's screen in the admin (plugin-admin-ui.md §1.3): everything under its way is answered
+        // here, never as the editor's files (handle() gives what this kept, or the way's 404).
+        if (str_starts_with($target, '/editor/plugin-ui/')) {
+            return $this->pluginUi($target, $headers, $account);
+        }
+        if ($target === '/api/plugin-ui') {
+            // The screens this person may open (§2.6): none where there are no plugins (as /api/plugins).
+            return $this->plugins === null ? self::json(404, ['ok' => false, 'reason' => 'not-found'])
+                : self::json(200, ['ok' => true, 'screens' => $this->pluginScreens()->screensFor($account['can'] ?? [])]);
+        }
         // Api is told who asks (review.md §4): the name signed in, never what the browser sent.
         $headers = ['x-svc-actor' => $account['name'] ?? ''] + $headers;
         if ($target === '/') {
@@ -1680,6 +1730,34 @@ final class Standalone
         } catch (PageNotLoaded) {
             return false;
         }
+    }
+
+    /** The plugins' screens (PluginUi): those of the plugins that are on, read when asked; none without plugins. */
+    private function pluginScreens(): PluginUi
+    {
+        $plugins = $this->plugins;
+        return new PluginUi($this->db, static fn (): array => $plugins === null ? [] : $plugins->resolve()['screens'], $this->accounts, $this->packages, $this->now, $this->secondFactorRequired);
+    }
+
+    /**
+     * Under the way of the plugins' screens (plugin-admin-ui.md §1.3): the shell (respond() checked the
+     * sign-in and the second step), a plugin's file by its mark, or WGE's two files; kept for handle(),
+     * which gives it as it is. Anything else is the way's 404 (handle()).
+     *
+     * @param array<string, string> $headers lower-case names
+     */
+    private function pluginUi(string $target, array $headers, ?array $account): array
+    {
+        $origin = $this->requestOrigin($headers);
+        $screens = $this->pluginScreens();
+        if (preg_match(PluginUi::SHELL, $target, $m) === 1) {
+            $this->pluginUiReply = $account === null ? null : $screens->shell($m[1], $account, $headers, $origin, $this->base, $this->words()->lang());
+        } elseif (preg_match(PluginUi::WGE, $target, $m) === 1) {
+            $this->pluginUiReply = $screens->wgeFile($m[1], $headers, $origin);
+        } elseif (preg_match(PluginUi::FILE, $target, $m) === 1) {
+            $this->pluginUiReply = $screens->file($m[1], $m[2], $m[3], $headers, $origin);
+        }
+        return $this->pluginUiReply ?? PluginUi::notFound($origin);
     }
 
     private function file(string $target): array

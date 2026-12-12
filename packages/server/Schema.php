@@ -201,6 +201,10 @@ final class Schema
         'passkey_secrets' => [
             'CREATE TABLE IF NOT EXISTS passkey_secrets ( name TEXT PRIMARY KEY, value TEXT NOT NULL )',
         ],
+        // PluginUi.php
+        'plugin_ui_secrets' => [
+            'CREATE TABLE IF NOT EXISTS plugin_ui_secrets ( name TEXT PRIMARY KEY, value TEXT NOT NULL )',
+        ],
         // Plugins.php
         'plugin_state' => [
             'CREATE TABLE IF NOT EXISTS plugin_state ( id TEXT PRIMARY KEY, permissions TEXT NOT NULL, approved_at INTEGER NOT NULL, scripts INTEGER )',
