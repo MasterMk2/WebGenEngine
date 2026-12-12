@@ -5784,6 +5784,18 @@ final class Api
     }
 
     /**
+     * The files of the ledger this one writes no more (editions.md §14.14): the pages of the blog's
+     * categories and tags and of the lists after their first, written before it was an edition (an
+     * edition has none, taxonomy.md §2.2); none where they are written (taxonomy() is not null).
+     *
+     * @return list<string>
+     */
+    public function filesNotWritten(): array
+    {
+        return $this->taxonomy() === null ? $this->termFiles(null, true) : [];
+    }
+
+    /**
      * The files WGE wrote for the pages of categories and tags, from the ledger: those under $base
      * (the blog's folder, "blog/" in a site), the categories' then the tags', each by path; or, with
      * $base null, those under either (a blog alone may have become a site's, or the other way). Their

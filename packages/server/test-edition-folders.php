@@ -1325,6 +1325,75 @@ check(!file_exists($root . '/2026') && is_file($private26 . '/index.html') && ($
 [$status2] = $post('/api/editions/2026/visibility', ['visibility' => 'noindex']);
 check($status === 200 && $status2 === 200 && (string) file_get_contents($root . '/index.html') === $pageTop25 && $snapshot($root) === $siteBefore, 'shown again: the site as before, byte for byte: ' . json_encode($changed($snapshot($root), $siteBefore)));
 
+// ------------------------------------------------- what an edition writes no more: left at the root as it is
+
+// A site whose blog had categories and more posts than a page lists before it was an edition: their
+// pages are in its ledger (taxonomy.md §1), never written again once it is one (taxonomy.md §2.2,
+// blog.md §14). The move leaves them at the root as they are: never taken away for nothing written
+// in the folder, no page put that sends to nothing, none in the folder's sitemap; undone, the root as
+// before, byte for byte. On a site of its own, by the command line.
+$data3 = $tmp . '/data3';
+$root3 = $tmp . '/site3';
+mkdir($data3, 0775, true);
+mkdir($root3, 0775, true);
+$at3 = ['WGE_DATA' => $data3, 'WGE_SITE_DIR' => $root3];
+[$code, , $err] = $run(['--rebuild'], $at3);
+check($code === 0, 'a site of its own, before editions: ' . $err);
+$db = new PDO('sqlite:' . $data3 . '/wge.sqlite');
+$db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$oldPages = ['blog/category/news/index.html' => "<html>the category news, written before editions</html>\n", 'blog/page/2/index.html' => "<html>the second page of the list, written before editions</html>\n"];
+foreach ($oldPages as $path => $html) {
+    $db->prepare("INSERT INTO site_files (path, page) VALUES (?, '')")->execute([$path]);
+    mkdir(dirname($root3 . '/' . $path), 0775, true);
+    file_put_contents($root3 . '/' . $path, $html);
+}
+unset($db);
+[$code, , $err] = $run(['--edition-create', '2025', '--label', '2025', '--first', '2024', '--first-label', '2024', '--site-name', '合成の祭 2025'], $at3);
+check($code === 0, '2025 made, 2024 the first: ' . $err);
+[$code, , $err] = $run(['--rebuild'], $at3);
+check($code === 0, 'written again as an edition: ' . $err);
+$ledger3 = static function () use ($data3): array {
+    $db = new PDO('sqlite:' . $data3 . '/wge.sqlite');
+    return $db->query('SELECT path, page FROM site_files ORDER BY path')->fetchAll(PDO::FETCH_KEY_PAIR);
+};
+$before3 = $snapshot($root3);
+$ledgerBefore3 = $ledger3();
+check(isset($before3['blog/category/news/index.html'], $before3['blog/page/2/index.html'], $ledgerBefore3['blog/category/news/index.html']), 'its old pages at the root, in its ledger');
+[$code, $r, $err] = $run(['--edition-folders', '--folder', 'y2024', '--dry-run'], $at3);
+$sample3 = array_column($r['stubs']['sample'] ?? [], 'path');
+check($code === 0 && ($r['ready'] ?? null) === true && !in_array('blog/category/news/index.html', $sample3, true) && !in_array('blog/page/2/index.html', $sample3, true), 'the look puts no page where nothing is written in the folder: ' . $err . json_encode($r['stubs'] ?? null));
+check(str_contains(implode(' ', $r['notes'] ?? []), 'blog/category/news/index.html'), 'and says those left at the root: ' . json_encode($r['notes'] ?? null, JSON_UNESCAPED_UNICODE));
+foreach (['archive', 'root'] as $step) {
+    [$code, $r, $err] = $run(['--edition-folders', '--folder', 'y2024'], $at3 + ['WGE_TEST_SWITCH_FAIL' => $step]);
+    check($code === 1 && ($r['recovered'] ?? null) === true && $snapshot($root3) === $before3 && $ledger3() === $ledgerBefore3, 'made to fail at ' . $step . ': the root and its ledger as they were: ' . $err . json_encode($r['errors'] ?? null));
+}
+[$code, $r, $err] = $run(['--edition-folders', '--folder', 'y2024'], $at3);
+check($code === 0 && ($r['ok'] ?? null) === true, 'moved to y2024/: ' . $err . json_encode($r, JSON_UNESCAPED_UNICODE));
+$moved3 = $snapshot($root3);
+foreach ($oldPages as $path => $html) {
+    check(($moved3[$path] ?? null) === hash('sha256', $html) && !isset($moved3['y2024/' . $path]), 'left at the root as it was, not in the folder: ' . $path);
+}
+$db = new PDO('sqlite:' . $data3 . '/wge.sqlite');
+$put3 = $db->query('SELECT path FROM moved_pages')->fetchAll(PDO::FETCH_COLUMN);
+unset($db);
+$nowhere = array_values(array_filter($put3, static fn (string $p): bool => !is_file($root3 . '/y2024/' . $p)));
+check($put3 !== [] && $nowhere === [], 'every page put sends to a page in the folder: ' . json_encode($nowhere));
+preg_match_all('#<loc>https://fest\.example/y2024/([^<]*)</loc>#', (string) @file_get_contents($root3 . '/y2024/sitemap.xml'), $m);
+$missing3 = array_values(array_filter($m[1], static fn (string $a): bool => !is_file($root3 . '/y2024/' . ($a === '' || str_ends_with($a, '/') ? $a . 'index.html' : $a))));
+check($m[1] !== [] && $missing3 === [], 'the folder\'s sitemap says no page that is not there: ' . json_encode($missing3));
+check(glob($data3 . '/switch-removed/*') === [], 'nothing kept aside is left');
+$ledgerMoved3 = $ledger3();
+check(!isset($ledgerMoved3['blog/category/news/index.html']), 'its ledger says no page the folder does not have');
+foreach (['live', 'archive'] as $step) {
+    [$code, $r, $err] = $run(['--edition-switch-undo'], $at3 + ['WGE_TEST_SWITCH_FAIL' => $step]);
+    check($code === 1 && ($r['recovered'] ?? null) === true && $snapshot($root3) === $moved3 && $ledger3() === $ledgerMoved3, 'the undo made to fail at ' . $step . ': what was left at the root stays, the ledger as the move left it: ' . $err . json_encode([$r['errors'] ?? null, array_keys(array_diff_assoc($moved3, $snapshot($root3)))]));
+}
+[$code, $r, $err] = $run(['--edition-switch-undo'], $at3);
+check($code === 0 && ($r['ok'] ?? null) === true, 'taken back: ' . $err . json_encode($r, JSON_UNESCAPED_UNICODE));
+$undone3 = $snapshot($root3);
+check($undone3 === $before3, 'the root as before the move, byte for byte: ' . json_encode(array_keys(array_diff_assoc($undone3, $before3) + array_diff_assoc($before3, $undone3))));
+check($ledger3() === $ledgerBefore3, 'its ledger as before the move');
+
 $version = PHP_VERSION;
 fwrite($failures === 0 ? STDOUT : STDERR, "php {$version} (edition folders): {$passes} passed, {$failures} failed\n");
 exit($failures === 0 ? 0 : 1);

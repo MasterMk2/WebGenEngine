@@ -1113,7 +1113,10 @@ final class EditionSwitch
             array_push($retired, ...$this->filesUnder($item));
         }
         $blogPaths = $this->blogPaths($a['api'], $a['db']);
-        $stubPaths = $this->moved === null ? [] : self::folderStubPaths(array_keys($aLedger), $blogPaths, $retired);
+        // What it writes no more is not written in the folder: left at the root, no page put there (§14.14).
+        $notWritten = $a['api']->filesNotWritten();
+        $stubPaths = $this->moved === null ? [] : self::folderStubPaths(array_diff(array_map('strval', array_keys($aLedger)), $notWritten), $blogPaths, $retired);
+        $leftAtRoot = array_values(array_filter($notWritten, fn (string $p): bool => is_file($this->siteDir . '/' . $p) && !is_link($this->siteDir . '/' . $p) && !$this->isStubAt($p)));
         $get = $this->env === null ? null : $this->editions->settingsOf($live, $this->env);
         $checked = $get instanceof \Closure ? Editions::checkSettings($get, static fn (string $k): string => $k) : null;
         $checked = is_array($checked) ? $checked : null;
@@ -1123,6 +1126,9 @@ final class EditionSwitch
             $notes[] = 'sitemap.xml' . ($a['api']->hasSiteBlog() ? ' と blog/feed.xml' : '') . ' はサイトのトップから無くなります。Search Console に送ったサイトマップは ' . $folder . '/sitemap.xml に送り直してください';
             if ($stubPaths !== []) {
                 $notes[] = '案内ページを置くアドレスは ' . $folder . '/ のページへ案内します（以後の切り替えでも変わりません）';
+            }
+            if ($leftAtRoot !== []) {
+                $notes[] = 'エディションになる前に書いた、ブログのカテゴリー・タグのページと一覧の 2 ページ目以降（' . count($leftAtRoot) . ' 件: ' . implode('、', array_slice($leftAtRoot, 0, 5)) . (count($leftAtRoot) > 5 ? ' ほか' : '') . '）は、エディションでは書き直さないため、フォルダへ移さずサイトのトップにそのまま残します';
             }
             if (!$this->linkFree('media')) {
                 $notes[] = 'サイトのトップの media/ はリンクのため、画像は ' . $folder . '/media/ にコピーし、リンク先からは削除しません';
@@ -1185,6 +1191,33 @@ final class EditionSwitch
                 throw new \RuntimeException('cannot open ' . $live['id'] . ' in its folder: ' . $there);
             }
             self::rebuildWhole($there['api'], 'in ' . $folder . '/');
+            // What was not written in the folder (§14.14: the pages of its blog's categories and tags
+            // and of the lists after their first, written before it was an edition, which it writes no
+            // more) is left at the root as it is, no page put there; its rows off the ledger, so that
+            // the folder's sitemap says none of them (the ledger is put back on a failure; the undo
+            // puts the rows back of those still as they were).
+            $left = [];
+            foreach (array_merge(array_keys($plan['ledger']), $plan['blogPaths']) as $path) {
+                $path = (string) $path;
+                if (isset($left[$path]) || is_file($dir . '/' . $path) || is_link($dir . '/' . $path)) {
+                    continue;
+                }
+                $file = $root . '/' . $path;
+                $left[$path] = ['page' => isset($plan['ledger'][$path]) ? (string) $plan['ledger'][$path] : null,
+                    'sha256' => is_file($file) && !is_link($file) && !$this->isStubAt($path) ? (string) hash_file('sha256', $file) : null];
+            }
+            $offLedger = array_keys(array_filter($left, static fn (array $row): bool => $row['page'] !== null));
+            if ($offLedger !== []) {
+                $drop = $a['db']->prepare('DELETE FROM site_files WHERE path = ?');
+                foreach ($offLedger as $path) {
+                    $drop->execute([(string) $path]);
+                }
+                $r = $there['api']->rebuildUnit('@sitemap');
+                if ($r['failed'] !== [] || $r['unsaved'] !== []) {
+                    throw new \RuntimeException('not written whole in ' . $folder . '/: ' . implode(', ', array_merge($r['failed'], $r['unsaved'])));
+                }
+            }
+            $record['left'] = $left;
             $this->failAt('archive');
 
             // 3. Its files off the root (their bytes kept in switch-removed/<n>/, to be put back), its
@@ -1196,7 +1229,7 @@ final class EditionSwitch
             foreach (array_merge(array_keys($plan['ledger']), $plan['blogPaths']) as $path) {
                 $path = (string) $path;
                 $file = $root . '/' . $path;
-                if (!is_file($file) || is_link($file) || isset($done['removed'][$path]) || $this->isStubAt($path)) {
+                if (isset($left[$path]) || !is_file($file) || is_link($file) || isset($done['removed'][$path]) || $this->isStubAt($path)) {
                     continue;
                 }
                 $done['removed'][$path] = $this->keep($file, $plan['removedStore'] . '/' . $path, $path);
@@ -1217,7 +1250,7 @@ final class EditionSwitch
             // at the top (§14.6), over a page a switch put there only (kept in the record).
             foreach ($plan['stubPaths'] as $path) {
                 $file = $root . '/' . $path;
-                if (file_exists($file) || is_link($file) || !$this->linkFree($path)) {
+                if (isset($left[$path]) || file_exists($file) || is_link($file) || !$this->linkFree($path)) {
                     continue;
                 }
                 $html = MovedPages::page($path, $folder, $plan['name'], $plan['rootUrl']);
@@ -1282,6 +1315,7 @@ final class EditionSwitch
         }
         self::removeTree($plan['removedStore']);
         $stubPaths = array_map('strval', array_keys($record['stubs']));
+        $leftAtRoot = array_map('strval', array_keys(array_filter($record['left'], static fn (array $row): bool => $row['sha256'] !== null)));
         return [200, [
             'ok' => true,
             'editions' => $this->editions->described(),
@@ -1293,7 +1327,7 @@ final class EditionSwitch
             'retired' => array_keys($record['retired']),
             'stubs' => ['count' => count($stubPaths), 'sample' => array_slice($stubPaths, 0, 20)],
             'backups' => $backups,
-        ]];
+        ] + ($leftAtRoot === [] ? [] : ['leftAtRoot' => $leftAtRoot])];
     }
 
     /**
@@ -1520,6 +1554,19 @@ final class EditionSwitch
             if (is_string($atRoot)) {
                 throw new \RuntimeException('cannot open ' . $live['id'] . ' at the root: ' . $atRoot);
             }
+            // The rows of what the move left at the root (§14.14) back in its ledger, of those still as
+            // they were (one changed since is the operator's now), so that the root's sitemap says them.
+            $back = $a['db']->prepare('INSERT OR IGNORE INTO site_files (path, page) VALUES (?, ?)');
+            foreach (is_array($record['left'] ?? null) ? $record['left'] : [] as $path => $row) {
+                if (!is_string($path) || !is_array($row) || !is_string($row['page'] ?? null)) {
+                    continue;
+                }
+                $file = $root . '/' . $path;
+                $sha = $row['sha256'] ?? null;
+                if (is_string($sha) ? is_file($file) && !is_link($file) && hash_file('sha256', $file) === $sha : !file_exists($file) && !is_link($file)) {
+                    $back->execute([$path, $row['page']]);
+                }
+            }
             // Not pruneBlog: the root's blog/ is no more the live one's, what is left there is not WGE's
             // (the pages the move put are taken off above, their folders with them).
             self::rebuildWhole($atRoot['api'], 'at the root');
@@ -1611,9 +1658,11 @@ final class EditionSwitch
             });
         }
         if ($done['root'] ?? false) {
-            $try('the root', function () use ($a, $before, $blogPaths, $root): void {
-                // What the live one wrote at the root goes (the paths were free or WGE's, §14.14).
-                $this->removeFiles($root, array_unique(array_merge(array_keys($this->ledger($a['db'])), array_keys($before['ledger']), $blogPaths)));
+            $try('the root', function () use ($a, $before, $blogPaths, $root, $last): void {
+                // What the live one wrote at the root goes (the paths were free or WGE's, §14.14), but
+                // what the move left there (its rows put back in the ledger above): it stays.
+                $left = array_map('strval', array_keys(is_array($last['record']['left'] ?? null) ? $last['record']['left'] : []));
+                $this->removeFiles($root, array_diff(array_unique(array_merge(array_map('strval', array_keys($this->ledger($a['db']))), array_map('strval', array_keys($before['ledger'])), $blogPaths)), $left));
                 $this->setLedger($a['db'], $before['ledger']);
             });
             if (($done['retiredBack'] ?? []) !== []) {
