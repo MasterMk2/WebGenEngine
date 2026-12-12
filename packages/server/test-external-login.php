@@ -722,6 +722,7 @@ for ($i = 0; $i < ExternalLogin::LINK_BEGINS_PER_SOURCE + 2; $i++) {
     [$status, , $body] = $req($sL, 'POST', '/api/login/external/begin', ['next' => 'home.html', 'link' => true], 'link');
     $linkStatuses[] = $status === 200 ? 200 : $status . ':' . ($body['reason'] ?? '');
 }
+check(ExternalLogin::LINK_BEGINS_PER_SOURCE === 5, 'five links in 10 minutes from one source (people behind one address arrive by the link too; the re-review\'s low 1)');
 check($linkStatuses === array_merge(array_fill(0, ExternalLogin::LINK_BEGINS_PER_SOURCE, 200), ['429:link-limit', '429:link-limit']), 'begun by a link: ' . ExternalLogin::LINK_BEGINS_PER_SOURCE . ' in 10 minutes, then 429 link-limit (' . json_encode($linkStatuses) . ')');
 $pressed = 0;
 for ($i = 0; $i < ExternalLogin::BEGINS_PER_SOURCE; $i++) {

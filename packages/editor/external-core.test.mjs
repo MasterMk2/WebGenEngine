@@ -92,6 +92,7 @@ test('a link begins by itself at most once in two minutes in one browser (the li
   assert.equal(linkMayStart('not a time', now), true);
 });
 
-test('words for a link that did not begin by itself', () => {
-  assert.match(loginWords('link-limit'), /ボタン/);
+test('words for a link that did not begin by itself: a plain direction, not an alarm (the re-review\'s low 1)', () => {
+  assert.match(loginWords('link-limit'), /ボタンを押して/);
+  assert.doesNotMatch(loginWords('link-limit'), /続けて始められた|受け付けません/);
 });

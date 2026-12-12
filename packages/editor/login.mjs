@@ -121,7 +121,8 @@ async function beginExternal(link) {
     return;
   }
   $('external-signin').disabled = false;
-  status(res.reason === 'link-limit' ? loginWords('link-limit') : said(res, '外部のアカウントでのログインを始められませんでした。もう一度試してください。'), 'error');
+  // The link's limit is a direction, not a fault (the re-review's low 1).
+  status(res.reason === 'link-limit' ? loginWords('link-limit') : said(res, '外部のアカウントでのログインを始められませんでした。もう一度試してください。'), res.reason === 'link-limit' ? '' : 'error');
   $('external-signin').focus();
 }
 $('external-signin').addEventListener('click', () => beginExternal(false));
@@ -184,7 +185,7 @@ if (enrollNeeded(ping)) {
     if (linkMayStart(last, Date.now())) {
       await beginExternal(true);
     } else {
-      status(loginWords('link-limit'), 'error');
+      status(loginWords('link-limit'));
       $('external-signin').focus();
     }
   }
