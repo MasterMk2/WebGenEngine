@@ -293,12 +293,13 @@ export function planOf(op, args, screen, langs = [], random = randomKey) {
 
 /**
  * The fetch for a plan (fetch's url and init), as session.mjs's call() makes it, with the mark of the
- * screen on writing (X-WGE-Via: plugin:<id>; §2.3; the server records it as a mark, not a guard).
- * `api` is where the API is from the page ("../api" from /editor/plugin-ui.html).
+ * screen on every request the go-between sends, reading ones too (X-WGE-Via: plugin:<id>; §2.3: a POST
+ * that only reads, as entries.get's …/load, is recorded as well; the server records the mark, which is
+ * not a guard). `api` is where the API is from the page ("../api" from /editor/plugin-ui.html).
  */
 export function fetchOf(plan, screen, api = '../api') {
-  const headers = { 'content-type': 'application/json', 'x-wge-request': '1', ...(plan.write ? { 'x-wge-via': `plugin:${screen.id}` } : {}) };
-  return [`${api}${plan.path}`, plan.body === null ? { cache: 'no-store', credentials: 'same-origin' } : { method: 'POST', cache: 'no-store', credentials: 'same-origin', headers, body: JSON.stringify(plan.body) }];
+  const via = { 'x-wge-via': `plugin:${screen.id}` };
+  return [`${api}${plan.path}`, plan.body === null ? { cache: 'no-store', credentials: 'same-origin', headers: via } : { method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-wge-request': '1', ...via }, body: JSON.stringify(plan.body) }];
 }
 
 /**

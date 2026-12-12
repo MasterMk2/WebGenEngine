@@ -64,8 +64,8 @@ test('through the port: the context, a list, a thing, a save with the mark, a li
   assert.equal(await t.api.resize(9000), 4000);
   assert.deepEqual(t.lines, ['プラグイン「出展の地図」：保存しました']);
   assert.deepEqual(t.heights, [4000]);
-  // What went to the server: fixed paths; the mark on the save only.
-  assert.deepEqual(t.asked.map((a) => [a.method, a.url, a.headers['x-wge-via'] ?? null]), [['GET', '../api/pages', null], ['POST', '../api/pages/data-stall-a1/load', null], ['POST', '../api/pages/data-stall-a1/draft', 'plugin:stall-map']]);
+  // What went to the server: fixed paths, each with the screen's mark (reading ones too).
+  assert.deepEqual(t.asked.map((a) => [a.method, a.url, a.headers['x-wge-via'] ?? null]), [['GET', '../api/pages', 'plugin:stall-map'], ['POST', '../api/pages/data-stall-a1/load', 'plugin:stall-map'], ['POST', '../api/pages/data-stall-a1/draft', 'plugin:stall-map']]);
   assert.deepEqual(t.asked[2].body, { source: '{\n  "v": 1,\n  "fields": {\n    "name": "合成の店（改）"\n  }\n}\n', baseRevision: 4 });
   assert.equal(t.session.waiting, 0);
   t.end();

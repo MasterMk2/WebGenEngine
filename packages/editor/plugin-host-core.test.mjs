@@ -160,15 +160,17 @@ test('writing: only with the screen\'s drafts, checked as the server checks a th
   assert.equal(planOf('entries.create', { type: 'stall', key: 'my-shop', values: {} }, writer).path, '/pages/data-stall-my-shop/load');
   for (const key of ['My Shop', '../x', '', 1]) assert.equal(planOf('entries.create', { type: 'stall', key, values: {} }, writer).reason, 'invalid', String(key));
   assert.equal(planOf('entries.create', { type: 'event', values: {} }, writer).reason, 'not-own-type');
-  // The mark goes with writing only; never a header from the plugin.
+  // The mark goes with every request the go-between sends, reading ones too (a POST that reads is
+  // recorded as well; 主担当の判断 2026-12-12); never a header from the plugin.
   const [url, init] = fetchOf(saved, writer);
   assert.equal(url, '../api/pages/data-stall-a1/draft');
   assert.deepEqual(init.headers, { 'content-type': 'application/json', 'x-wge-request': '1', 'x-wge-via': 'plugin:stall-map' });
   assert.equal(init.method, 'POST');
   const [listUrl, listInit] = fetchOf(planOf('entries.list', { type: 'stall' }, writer), writer);
-  assert.deepEqual([listUrl, listInit.method, listInit.headers], ['../api/pages', undefined, undefined]);
-  assert.equal(fetchOf(got(), writer)[1].headers['x-wge-via'], undefined);
-  function got() { return planOf('entries.get', { id: 'data-stall-a1' }, writer); }
+  assert.deepEqual([listUrl, listInit.method, listInit.headers, listInit.body], ['../api/pages', undefined, { 'x-wge-via': 'plugin:stall-map' }, undefined]);
+  const [getUrl, getInit] = fetchOf(planOf('entries.get', { id: 'data-stall-a1' }, writer), writer);
+  assert.deepEqual([getUrl, getInit.method, getInit.headers], ['../api/pages/data-stall-a1/load', 'POST', { 'content-type': 'application/json', 'x-wge-request': '1', 'x-wge-via': 'plugin:stall-map' }]);
+  assert.equal(fetchOf(planOf('entries.list', { type: 'stall' }, reader), reader)[1].headers['x-wge-via'], 'plugin:reader');
 });
 
 test('notify and resize: one line after the plugin\'s name; the height kept in 120–4000', () => {
