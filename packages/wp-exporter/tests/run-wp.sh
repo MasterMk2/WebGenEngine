@@ -25,6 +25,10 @@
 # its containers. wge: only the export WGE's import is tried with (e2e.py --phase wge, then wge-import.sh
 # on its out/export.zip), with the requests' times and memory (the large site's, with more posts).
 #
+# WGE_TEST_BASES=1: the seed sets the categories' and the tags' bases (/topics/, /label/) as WordPress's
+# permalink screen does; links.json then says them, and WGE's import keeps the terms' old addresses there
+# (wge-import.sh checks it: docs/design/redirects.md §2.2).
+#
 # What it needs, fetched beforehand (never into Git): the Docker images wordpress:php8.3-apache,
 # wordpress:cli (only its WP-CLI is used), php:7.4, mariadb:11, php:8.3-apache; and, unpacked under
 # packages/server/data/wp-exporter-downloads/<name>/x/: WordPress 6.0 and the three plugins from
@@ -43,6 +47,8 @@
 set -eu
 MODE="${1:-latest}"
 MORE="${2:-0}"
+BASES=
+[ "${WGE_TEST_BASES:-}" != 1 ] || BASES=bases
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 DL="$ROOT/packages/server/data/wp-exporter-downloads"
@@ -176,7 +182,9 @@ wpc theme activate wge-sample-classic >/dev/null
 if [ "$MODE" = latest ]; then
 	wpc plugin activate wordpress-seo contact-form-7 advanced-custom-fields >/dev/null
 fi
-wpc eval-file /opt/tests/seed.php "$EPW" "$XPW" "$MORE" > "$DATA/seed.json"
+wpc eval-file /opt/tests/seed.php "$EPW" "$XPW" "$MORE" $BASES > "$DATA/seed.json"
+# (Bases set in the seed's request are WordPress's from the next one: its rules made again there.)
+[ -z "$BASES" ] || wpc rewrite flush >/dev/null
 [ "$MORE" -eq 0 ] && wpc option update wge_test_chunk_items 4 >/dev/null
 echo "seeded: $(cat "$DATA/seed.json")"
 BASE=$(wpc eval 'echo untrailingslashit( get_temp_dir() );')

@@ -343,6 +343,70 @@ check($status === 403 && isset($redirects->all()['/old-post.html']), 'without th
 [$status] = $api->handle('DELETE', '/api/redirects', '', []);
 check($status === 405, 'another method: 405');
 
+// ------------------------------------------------- part 3b: the categories' and tags' bases the old site set (redirects.md §2.2)
+
+// The export's table of addresses says where the categories' and tags' addresses start, as the old site's
+// permalink settings made them (links.json's terms): their old addresses are kept there, not under
+// WordPress's defaults. A site without pretty addresses (null) keeps none of that kind; an export of an
+// older plugin (none said) keeps the defaults, as above.
+$linksOf = static fn (mixed $terms): array => ['version' => 1, 'base' => 'https://old.example.com', 'items' => []] + ($terms === false ? [] : ['terms' => $terms]);
+$sendL = static fn (string $xml, bool $dryRun, array $links): string => json_encode(['name' => 'export.xml', 'data' => base64_encode($xml), 'dryRun' => $dryRun, 'links' => $links], JSON_UNESCAPED_SLASHES);
+/** A site with a blog of its own folder: [Redirects, Api, WpImport, its folder]. */
+$termSite = static function () use ($format, $renderer, $schema, $now, $tmp): array {
+    static $n = 0;
+    $n++;
+    $db = TestDb::open('sqlite::memory:');
+    $redirects = new Redirects($db);
+    $dir = $tmp . '/bases-' . $n;
+    $api = new Api($db, $dir, $format, $renderer, $now, siteUrl: 'https://fest.example/fest/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/fest/blog/'), site: new Site('合成の祭', $schema), redirects: $redirects);
+    return [$redirects, $api, new WpImport($db, $api, $format, now: $now), $dir];
+};
+$idOf = static function (array $report, int $wp): ?string {
+    foreach ($report['items'] ?? [] as $it) {
+        if ($it['wp'] === $wp) {
+            return $it['id'] ?? null;
+        }
+    }
+    return null;
+};
+$termRows = static fn (Redirects $r): array => array_values(array_filter(array_keys($r->all()), static fn (string $from): bool => ($r->all()[$from]['kind'] ?? null) === 'term'));
+// Changed bases, one of them written encoded (話題): the check counts them as the import keeps them.
+[$rB, $apiB, $impB] = $termSite();
+$bases = ['category' => '/topics/', 'tag' => '/%E8%A9%B1%E9%A1%8C/'];
+[$status, $dryB] = $impB->handle('POST', '/api/import', $sendL($xml, true, $linksOf($bases)), 'chief');
+[$status2, $doneB] = $impB->handle('POST', '/api/import', $sendL($xml, false, $linksOf($bases)), 'chief');
+check($status === 200 && $status2 === 200 && $termRows($rB) === ['/topics/news/', '/topics/news/event/', '/話題/季節/'] && ($dryB['report']['redirects']['made'] ?? null) === ($doneB['report']['redirects']['made'] ?? false), 'the bases the old site set: its categories (the child under its parent) and its tag kept there, counted alike by the check: ' . json_encode([$status, $status2, $termRows($rB), $dryB['report']['redirects'] ?? null, $doneB['report']['redirects'] ?? null, $doneB['message'] ?? null], JSON_UNESCAPED_UNICODE));
+// Published, the post's category goes on from its old address under the base the old site set.
+$apiB->handle('POST', '/api/pages/' . $idOf($doneB['report'] ?? [], 31) . '/publish', json_encode(['revision' => 0]), $json);
+[, $listB] = $apiB->handle('GET', '/api/redirects', '', []);
+check((rowOf($listB, '/topics/news/event/')['state'] ?? null) === 'active' && (rowOf($listB, '/topics/news/event/')['to'] ?? null) === '/blog/category/event/' && in_array(['/fest/topics/news/event/', '/fest/blog/category/event/'], $apiB->redirectLines(), true), 'published: the category\'s old address under its base goes on to it, a 301 line too: ' . json_encode([rowOf($listB, '/topics/news/event/'), $apiB->redirectLines()], JSON_UNESCAPED_UNICODE));
+// A site without pretty addresses for its categories (null), its tags at the default: only the tag's.
+[$rN, , $impN] = $termSite();
+[$status] = $impN->handle('POST', '/api/import', $sendL($xml, false, $linksOf(['category' => null, 'tag' => '/tag/'])), 'chief');
+check($status === 200 && $termRows($rN) === ['/tag/季節/'], 'categories at ?cat= (null): none kept for them; the tag as said: ' . json_encode($termRows($rN), JSON_UNESCAPED_UNICODE));
+// Without terms in the table (an older plugin's export): the defaults, as before; an empty object too.
+foreach ([false, []] as $none) {
+    [$rD, , $impD] = $termSite();
+    [$status] = $impD->handle('POST', '/api/import', $sendL($xml, false, $linksOf($none)), 'chief');
+    check($status === 200 && $termRows($rD) === ['/category/news/', '/category/news/event/', '/tag/季節/'], 'without the bases said: WordPress\'s defaults: ' . json_encode([$none, $termRows($rD)], JSON_UNESCAPED_UNICODE));
+}
+// A base of one of WGE's own folders (media/): kept, and it goes nowhere (WGE's first), said in the list.
+[$rM, $apiM, $impM, $dirM] = $termSite();
+[$status, $doneM] = $impM->handle('POST', '/api/import', $sendL($xml, false, $linksOf(['category' => '/media/', 'tag' => '/tag/'])), 'chief');
+$apiM->handle('POST', '/api/pages/' . $idOf($doneM['report'] ?? [], 32) . '/publish', json_encode(['revision' => 0]), $json);
+[, $listM] = $apiM->handle('GET', '/api/redirects', '', []);
+check($status === 200 && (rowOf($listM, '/media/news/')['state'] ?? null) === 'reserved' && !is_dir($dirM . '/media/news') && $apiM->redirectLines() === [], 'a base of WGE\'s own folder: kept, going nowhere, no page put there, no 301 line: ' . json_encode([rowOf($listM, '/media/news/'), $apiM->redirectLines()], JSON_UNESCAPED_UNICODE));
+// What the export cannot say is refused, nothing written: a base that is not a path from the home
+// address as the plugin writes one (another host's, "..", decoded "%", a space, no last "/", not a string).
+foreach (['//evil.example/', '/../', '/%2e%2e/', '/a%25b/', '/a%20b/', '/topics', 'topics/', '/a//b/', 7, ['/x/']] as $bad) {
+    [$rX, , $impX] = $termSite();
+    [$status, $out] = $impX->handle('POST', '/api/import', $sendL($xml, false, $linksOf(['category' => $bad])), 'chief');
+    check($status === 422 && ($out['code'] ?? null) === 'links' && str_contains($out['message'] ?? '', 'terms.category') && $rX->all() === [], 'a base the plugin never writes: refused, nothing kept: ' . json_encode([$bad, $status, $out['message'] ?? null], JSON_UNESCAPED_UNICODE));
+}
+[$status, $out] = $impX->handle('POST', '/api/import', $sendL($xml, false, $linksOf(['/topics/'])), 'chief');
+check($status === 422 && str_contains($out['message'] ?? '', 'terms'), 'terms as a list: refused');
+[$rB, $apiB, $impB, $rN, $impN, $rD, $impD, $rM, $apiM, $impM, $rX, $impX, $doneB, $doneM] = array_fill(0, 14, null);
+
 // ------------------------------------------------- part 4: a published page's path that changed
 
 $post('/api/pages/access/load', ['initialSource' => "<Text>合成のアクセス</Text>\n", 'meta' => ['title' => '合成のアクセス', 'path' => 'access.html']]);
