@@ -577,6 +577,28 @@ check(TestDb::onMysql() === is_file($entryData . '/backups/' . ($taken[0] ?? '-'
 check($code === 0 && !is_dir($entryData . '-off/backups'), 'WGE_BACKUPS=0: cron takes none');
 $edb = null;
 
+// A thing of a data type scheduled from its own form (operations.md §2.3), published by the entry
+// cron runs: its site has the data types of types.json, and the page with the type's list is written
+// again with it. Scheduled an hour ahead of a clock two hours back, so that it is due an hour ago
+// by the entry's own clock.
+$thingEntry = $tmp . '/thing-entry';
+mkdir($thingEntry, 0775, true);
+file_put_contents($thingEntry . '/types.json', json_encode(['version' => 1, 'types' => [['id' => 'event', 'label' => '企画', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true]]]]], JSON_UNESCAPED_UNICODE));
+$tedb = TestDb::open('sqlite:' . $thingEntry . '/wge.sqlite');
+$early = static fn (): int => (int) floor(microtime(true) * 1000) - 2 * 3_600_000;
+$teapi = new Api($tedb, $thingEntry . '/site', $format, $renderer, $early, site: new Site('合成の祭', $schema), data: $events, schedules: new Schedules($tedb));
+$call($teapi, 'POST', '/api/pages/list/load', ['initialSource' => "<Section>\n  <Collection type=\"event\" />\n</Section>\n", 'meta' => ['title' => '企画', 'path' => 'list.html']]);
+$call($teapi, 'POST', '/api/pages/list/publish', ['revision' => 0]);
+$call($teapi, 'POST', '/api/pages/data-event-a/load', ['initialSource' => '{"v": 1, "fields": {"name": "入口で出る企画"}}', 'create' => true]);
+$due = (new DateTimeImmutable('-1 hour'))->setTimezone(new DateTimeZone('Asia/Tokyo'))->format('Y-m-d\TH:i');
+[$status] = $call($teapi, 'POST', '/api/pages/data-event-a/schedule', ['revision' => 0, 'at' => $due]);
+$entryList = static fn (): string => (string) @file_get_contents($thingEntry . '/site/list.html');
+check($status === 200 && !str_contains($entryList(), '入口で出る企画'), "a thing is scheduled at {$due}, not listed yet ({$status})");
+[$code, $out, $err] = $run('standalone-entry.php', ['--cron'], ['WGE_DATA' => $thingEntry, 'WGE_SITE_NAME' => '合成の祭']);
+[, $state] = $call($teapi, 'POST', '/api/pages/data-event-a/load', ['initialSource' => '{"v": 1, "fields": {}}']);
+check($code === 0 && $err === '' && str_contains($entryList(), '入口で出る企画') && ($state['published']['revision'] ?? null) === 0 && (int) $tedb->query('SELECT COUNT(*) FROM schedules')->fetchColumn() === 0, "standalone-entry.php --cron publishes the thing due, and writes the page with its type's list again ({$code} {$out} {$err})");
+$tedb = null;
+
 // ------------------------------------------------- part 7: which tables a backup holds and a restore puts back
 
 $made = [];

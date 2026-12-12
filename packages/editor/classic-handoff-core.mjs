@@ -16,7 +16,7 @@ const MAX_TEXT = 500;
 // The keys of the theme the conversion sets (classic-theme-core.mjs's inferTheme), and no other: what
 // is in sessionStorage can be written by any page of this origin (the review of E3a, I1). Never the
 // fonts' names or where they load from, which the screen leaves to 「フォント」.
-const KEYS = /^(?:color\.[a-z]+(?:-[a-z]+)*|fontSize\.(?:sm|md|lg)|width\.(?:narrow|normal)|radius|breakpoint|decor\.(?:header|heading2|heading3)|font\.lineHeight)$/;
+const KEYS = /^(?:color\.[a-z]+(?:-[a-z]+)*|fontSize\.(?:sm|md|lg|h[1-3])|width\.(?:narrow|normal)|radius|breakpoint|decor\.(?:header|heading2|heading3)|font\.lineHeight)$/;
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const plain = (v) => JSON.parse(JSON.stringify(v));

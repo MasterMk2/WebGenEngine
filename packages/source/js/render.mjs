@@ -22,6 +22,8 @@ const FONT = /^[A-Za-z0-9 ,"-]{1,200}$/;
 const LINE_HEIGHT = /^[1-3](\.[0-9]{1,2})?$/;
 const WEIGHT = /^[1-9]00$/;
 const SIZE = /^[0-9]+(\.[0-9]+)?(rem|em|px)$/;
+// A heading's size (fontSize.h1-h3, rendering.md §4.1): as SIZE, and more than 0.
+const HEADING_SIZE = /^(?=[0-9.]*[1-9])[0-9]+(\.[0-9]+)?(rem|em|px)$/;
 const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 const ABSOLUTE_URL = /^https?:\/\/[^\s"<>]+$/;
 // A font's stylesheet (theme.font.stylesheet): https only, and no quote, space or angle bracket.
@@ -330,7 +332,7 @@ function checkScalar(theme, key, re) {
 export function validateTheme(schema, theme) {
   if (!isObject(theme)) throw new RenderError('E_THEME', '', 'テーマはオブジェクトで指定してください');
   checkGroup(theme, 'space', schema.tokens.space, LENGTH);
-  checkGroup(theme, 'fontSize', schema.theme.fontSize, LENGTH);
+  checkGroup(theme, 'fontSize', schema.theme.fontSize, LENGTH, Object.fromEntries(schema.theme.fontSizeOptional.map((k) => [k, HEADING_SIZE])));
   checkGroup(theme, 'width', schema.theme.width, LENGTH);
   checkScalar(theme, 'radius', LENGTH);
   checkScalar(theme, 'breakpoint', BREAKPOINT);
@@ -785,6 +787,8 @@ export function createRenderer(schema, theme, baseCss) {
     const vars = [];
     for (const k of schema.tokens.space) vars.push(`  --wge-space-${k}: ${theme.space[k]};`);
     for (const k of schema.theme.fontSize) vars.push(`  --wge-font-size-${k}: ${theme.fontSize[k]};`);
+    // The headings' sizes on a wide screen, only when the theme has them: base.css falls back to its own.
+    for (const k of schema.theme.fontSizeOptional) if (theme.fontSize[k] !== undefined) vars.push(`  --wge-font-size-${k}: ${theme.fontSize[k]};`);
     for (const k of schema.theme.width) vars.push(`  --wge-width-${k}: ${theme.width[k]};`);
     vars.push(`  --wge-radius: ${theme.radius};`);
     for (const k of schema.theme.color) vars.push(`  --wge-color-${k}: ${theme.color[k]};`);
