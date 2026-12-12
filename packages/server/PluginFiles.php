@@ -169,12 +169,19 @@ final class PluginFiles
 
     // ------------------------------------------------------------ taking one out (§4.3)
 
-    /** What an export may take: the parts people made (only published ones go), the data types of types.json. */
+    /**
+     * What an export may take: the parts people made (only published ones go), each with whether its
+     * draft is not as published ("changed": the export takes the published one, and taking the zip back
+     * in here is a conflict while the draft stays so; the screen asks for it to be published first, the
+     * review of #233, information 3), and the data types of types.json.
+     */
     private function info(): array
     {
         $parts = [];
         foreach ($this->api->userPartsForExport() as $p) {
-            $parts[] = ['name' => $p['name'], 'label' => $p['label'], 'published' => $p['published'], 'types' => $p['source'] === null ? [] : $this->typesIn((string) $p['source'])];
+            $draft = $p['published'] ? $this->api->partDraft((string) $p['name']) : null;
+            $parts[] = ['name' => $p['name'], 'label' => $p['label'], 'published' => $p['published'], 'changed' => $draft !== null && $draft['source'] !== $p['source'],
+                'types' => $p['source'] === null ? [] : $this->typesIn((string) $p['source'])];
         }
         return [
             'ok' => true,

@@ -346,6 +346,9 @@
   {"name": "page head: noindex first, before the description and the address (editions.md §5)", "source": "", "page": {"title": "t", "head": {"url": "https://fest.example/2027/a.html", "description": "d", "robots": "noindex", "icon": "img/icon.png"}}, "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>t</title>\n<meta name=\"robots\" content=\"noindex, nofollow\">\n<meta name=\"description\" content=\"d\">\n<link rel=\"canonical\" href=\"https://fest.example/2027/a.html\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"t\">\n<meta property=\"og:url\" content=\"https://fest.example/2027/a.html\">\n<meta property=\"og:description\" content=\"d\">\n<meta name=\"twitter:card\" content=\"summary\">\n<link rel=\"icon\" href=\"img/icon.png\">\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"},
   {"name": "page head: noindex without an address", "source": "", "page": {"title": "t", "head": {"robots": "noindex"}}, "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>t</title>\n<meta name=\"robots\" content=\"noindex, nofollow\">\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"},
   {"name": "page head: noindex is the only value of robots", "source": "", "page": {"title": "t", "head": {"robots": "index"}}, "renderError": {"code": "E_HEAD", "key": "head.robots"}},
+  {"name": "page head: a page not shown in search results, its links followed (noindex-follow, wp-import.md §12.9): its own title for search results in <title>, og:title the page's, no structured data", "source": "", "page": {"title": "合成の記事", "head": {"url": "https://fest.example/blog/a/", "description": "d", "robots": "noindex-follow", "documentTitle": "合成の記事を読む | 合成の祭", "type": "article", "structuredData": {"type": "BlogPosting", "datePublished": "2026-12-01"}}}, "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>合成の記事を読む | 合成の祭</title>\n<meta name=\"robots\" content=\"noindex, follow\">\n<meta name=\"description\" content=\"d\">\n<link rel=\"canonical\" href=\"https://fest.example/blog/a/\">\n<meta property=\"og:type\" content=\"article\">\n<meta property=\"og:title\" content=\"合成の記事\">\n<meta property=\"og:url\" content=\"https://fest.example/blog/a/\">\n<meta property=\"og:description\" content=\"d\">\n<meta name=\"twitter:card\" content=\"summary\">\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"},
+  {"name": "page head: noindex-follow without an address", "source": "", "page": {"title": "t", "head": {"robots": "noindex-follow"}}, "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>t</title>\n<meta name=\"robots\" content=\"noindex, follow\">\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"},
+  {"name": "page head: robots is noindex or noindex-follow only", "source": "", "page": {"title": "t", "head": {"robots": "noindex, follow"}}, "renderError": {"code": "E_HEAD", "key": "head.robots"}},
   {"name": "page head: the site's icon as a script", "source": "", "page": {"title": "t", "head": {"icon": "javascript:alert(1)"}}, "renderError": {"code": "E_HEAD", "key": "head.icon"}},
   {"name": "page head: the site's icon as a number", "source": "", "page": {"title": "t", "head": {"icon": 1}}, "renderError": {"code": "E_HEAD", "key": "head.icon"}},
   {"name": "page head: the site's icon is checked after the other languages, before unknown keys", "source": "", "page": {"title": "t", "head": {"zzz": 1, "icon": "x\"", "alternates": "x"}}, "renderError": {"code": "E_HEAD", "key": "head.alternates"}},
@@ -2154,7 +2157,7 @@
     }
   },
   {
-    "name": "structured data: a post with an author (not written: rendering.md §5.1)",
+    "name": "structured data: a post with an author of its own (the author is written from the publisher only: rendering.md §5.1.3.1)",
     "source": "",
     "page": {
       "title": "t",
@@ -2164,6 +2167,159 @@
           "type": "BlogPosting",
           "datePublished": "2026-11-24",
           "author": "x"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.structuredData"
+    }
+  },
+  {
+    "name": "structured data: a post's author and publisher, the site as an Organization with its address, every value escaped (rendering.md §5.1.3.1)",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "description": "",
+        "url": "https://fest.example/blog/20261124-a1b2/",
+        "type": "article",
+        "structuredData": {
+          "type": "BlogPosting",
+          "datePublished": "2026-11-24",
+          "breadcrumb": [
+            {
+              "name": "合成のブログ",
+              "url": "https://fest.example/blog/"
+            }
+          ],
+          "publisher": {
+            "name": "合成の祭 </script><!-- & \"引用\" \\",
+            "url": "https://fest.example/"
+          }
+        }
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>t</title>\n<link rel=\"canonical\" href=\"https://fest.example/blog/20261124-a1b2/\">\n<meta property=\"og:type\" content=\"article\">\n<meta property=\"og:title\" content=\"t\">\n<meta property=\"og:url\" content=\"https://fest.example/blog/20261124-a1b2/\">\n<meta name=\"twitter:card\" content=\"summary\">\n<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"BlogPosting\",\"headline\":\"t\",\"datePublished\":\"2026-11-24\",\"inLanguage\":\"ja\",\"url\":\"https://fest.example/blog/20261124-a1b2/\",\"author\":{\"@type\":\"Organization\",\"name\":\"合成の祭 \\u003c/script\\u003e\\u003c!-- \\u0026 \\\"引用\\\" \\\\\",\"url\":\"https://fest.example/\"},\"publisher\":{\"@type\":\"Organization\",\"name\":\"合成の祭 \\u003c/script\\u003e\\u003c!-- \\u0026 \\\"引用\\\" \\\\\",\"url\":\"https://fest.example/\"}}</script>\n<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"BreadcrumbList\",\"itemListElement\":[{\"@type\":\"ListItem\",\"position\":1,\"name\":\"合成のブログ\",\"item\":\"https://fest.example/blog/\"},{\"@type\":\"ListItem\",\"position\":2,\"name\":\"t\",\"item\":\"https://fest.example/blog/20261124-a1b2/\"}]}</script>\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "structured data: a publisher not an object",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "url": "https://fest.example/blog/20261124-a1b2/",
+        "structuredData": {
+          "type": "BlogPosting",
+          "datePublished": "2026-11-24",
+          "publisher": "合成の祭"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.structuredData"
+    }
+  },
+  {
+    "name": "structured data: a publisher null",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "url": "https://fest.example/blog/20261124-a1b2/",
+        "structuredData": {
+          "type": "BlogPosting",
+          "datePublished": "2026-11-24",
+          "publisher": null
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.structuredData"
+    }
+  },
+  {
+    "name": "structured data: a publisher without its address",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "url": "https://fest.example/blog/20261124-a1b2/",
+        "structuredData": {
+          "type": "BlogPosting",
+          "datePublished": "2026-11-24",
+          "publisher": {
+            "name": "合成の祭"
+          }
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.structuredData"
+    }
+  },
+  {
+    "name": "structured data: a publisher to a relative address",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "url": "https://fest.example/blog/20261124-a1b2/",
+        "structuredData": {
+          "type": "BlogPosting",
+          "datePublished": "2026-11-24",
+          "publisher": {
+            "name": "合成の祭",
+            "url": "/"
+          }
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.structuredData"
+    }
+  },
+  {
+    "name": "structured data: a publisher with an empty name",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "url": "https://fest.example/blog/20261124-a1b2/",
+        "structuredData": {
+          "type": "BlogPosting",
+          "datePublished": "2026-11-24",
+          "publisher": {
+            "name": "",
+            "url": "https://fest.example/"
+          }
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.structuredData"
+    }
+  },
+  {
+    "name": "structured data: a publisher with a logo (not written: §5.1.3.1)",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "url": "https://fest.example/blog/20261124-a1b2/",
+        "structuredData": {
+          "type": "BlogPosting",
+          "datePublished": "2026-11-24",
+          "publisher": {
+            "name": "合成の祭",
+            "url": "https://fest.example/",
+            "logo": "https://fest.example/img/logo.png"
+          }
         }
       }
     },

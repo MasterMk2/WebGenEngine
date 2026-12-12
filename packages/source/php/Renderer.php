@@ -1099,8 +1099,10 @@ final class Renderer
 
     /**
      * Structured data (rendering.md §5.1): {type: "WebSite"} for the site's top page, or
-     * {type: "BlogPosting", datePublished, dateModified?, breadcrumb?} for a post, the breadcrumb
-     * the pages above it ({name, url}, the page itself added last). The rest comes from the head and the page.
+     * {type: "BlogPosting", datePublished, dateModified?, breadcrumb?, publisher?} for a post, the
+     * breadcrumb the pages above it ({name, url}, the page itself added last), the publisher the site
+     * ({name, url}: written as the post's author and publisher, §5.1.3.1). The rest comes from the
+     * head and the page.
      */
     private static function structuredDataOk(mixed $v): bool
     {
@@ -1111,13 +1113,16 @@ final class Renderer
         if ($type === 'WebSite') {
             return count($v) === 1;
         }
-        if ($type !== 'BlogPosting' || array_diff(array_map('strval', array_keys($v)), ['type', 'datePublished', 'dateModified', 'breadcrumb']) !== []) {
+        if ($type !== 'BlogPosting' || array_diff(array_map('strval', array_keys($v)), ['type', 'datePublished', 'dateModified', 'breadcrumb', 'publisher']) !== []) {
             return false;
         }
         if (!is_string($v['datePublished'] ?? null) || preg_match(self::ISO_DATE, $v['datePublished']) !== 1) {
             return false;
         }
         if (array_key_exists('dateModified', $v) && (!is_string($v['dateModified']) || preg_match(self::ISO_DATE, $v['dateModified']) !== 1)) {
+            return false;
+        }
+        if (array_key_exists('publisher', $v) && !self::namedLinkOk($v['publisher'])) {
             return false;
         }
         if (!array_key_exists('breadcrumb', $v)) {
@@ -1128,11 +1133,17 @@ final class Renderer
             return false;
         }
         foreach ($crumbs as $c) {
-            if (!is_array($c) || count($c) !== 2 || !is_string($c['name'] ?? null) || $c['name'] === '' || !is_string($c['url'] ?? null) || preg_match(self::ABSOLUTE_URL, $c['url']) !== 1) {
+            if (!self::namedLinkOk($c)) {
                 return false;
             }
         }
         return true;
+    }
+
+    /** {name, url} and nothing more: a name not empty, an absolute http(s) address (a crumb, the publisher). */
+    private static function namedLinkOk(mixed $c): bool
+    {
+        return is_array($c) && count($c) === 2 && is_string($c['name'] ?? null) && $c['name'] !== '' && is_string($c['url'] ?? null) && preg_match(self::ABSOLUTE_URL, $c['url']) === 1;
     }
 
     /** @var array<string, string>|null what jsonString writes for each character it escapes */
@@ -1194,6 +1205,11 @@ final class Renderer
             $post[] = ['dateModified', $s($d['dateModified'])];
         }
         array_push($post, ['inLanguage', $s($lang)], ['url', $s($head['url'])]);
+        if (isset($d['publisher'])) {
+            // The site, as the post's author and its publisher (rendering.md §5.1.3.1): never a person.
+            $org = self::jsonObject([['@type', $s('Organization')], ['name', $s($d['publisher']['name'])], ['url', $s($d['publisher']['url'])]]);
+            array_push($post, ['author', $org], ['publisher', $org]);
+        }
         $lines = [$ld('BlogPosting', $post)];
         if (isset($d['breadcrumb'])) {
             $items = [];
@@ -1244,7 +1260,7 @@ final class Renderer
                 'type' => $v === 'website' || $v === 'article',
                 'alternates' => self::alternatesOk($v),
                 'icon' => is_string($v) && preg_match(self::ICON, $v) === 1,
-                'robots' => $v === 'noindex',
+                'robots' => $v === 'noindex' || $v === 'noindex-follow',
                 'verification' => is_string($v) && preg_match(self::VERIFICATION, $v) === 1,
                 'analytics' => self::googleTagOk($v, self::MEASUREMENT_ID, self::ANALYTICS_SRC),
                 'tagManager' => self::googleTagOk($v, self::CONTAINER_ID, self::TAG_MANAGER_SRC),
@@ -1274,9 +1290,10 @@ final class Renderer
             ...($has('verification') ? [$meta('name', 'google-site-verification', $head['verification'])] : []),
         ];
         $lines = [];
-        // A page not for search engines (a site being prepared, editions.md §5) says so first.
+        // A page not for search engines (a site being prepared, editions.md §5) says so first; one page kept
+        // out of the search results (noindex-follow, wp-import.md §12.9) lets its links be followed.
         if ($has('robots')) {
-            $lines[] = $meta('name', 'robots', 'noindex, nofollow');
+            $lines[] = $meta('name', 'robots', $head['robots'] === 'noindex-follow' ? 'noindex, follow' : 'noindex, nofollow');
         }
         if ($description !== '') {
             $lines[] = $meta('name', 'description', $description);

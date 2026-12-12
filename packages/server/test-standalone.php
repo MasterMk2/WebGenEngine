@@ -548,15 +548,40 @@ foreach ([['GET', '/editor/', null, null], ['GET', '/editor/login.html', null, n
 check($framed === [], 'no answer may be put in a frame, by any page: ' . implode(', ', $framed));
 // The editor's pages run this server's scripts alone (standalone.md §7.1, v1's C21): none inline, no
 // handler in an attribute, no eval (editor-csp.test.mjs keeps packages/editor/ so); styles inline too
-// (the previews, srcdoc frames that take this policy) and from https addresses (the theme's fonts).
+// (the previews, srcdoc frames that take this policy). Stylesheets and fonts from this server and Google
+// Fonts only (the design screen's), and the hosts of the operator's font.stylesheet (below); pictures from
+// https addresses as pages show them (2026-12-12, the review of #238).
 [, $headers] = $req('GET', '/editor/');
 $csp = array_map('trim', explode(';', $headers['Content-Security-Policy'] ?? ''));
 $scriptSrc = array_values(array_filter($csp, static fn (string $d): bool => str_starts_with($d, 'script-src ')));
 check($scriptSrc === ["script-src 'self'"] && in_array("default-src 'self'", $csp, true) && in_array("object-src 'none'", $csp, true) && in_array("base-uri 'none'", $csp, true)
     && in_array("connect-src 'self'", $csp, true) && in_array("form-action 'self'", $csp, true) && in_array("frame-ancestors 'none'", $csp, true), 'the editor\'s pages run this server\'s scripts alone: ' . ($headers['Content-Security-Policy'] ?? ''));
+$sourceOf = static fn (string $policy, string $name): ?string => array_values(array_filter(array_map('trim', explode(';', $policy)), static fn (string $d): bool => str_starts_with($d, $name . ' ')))[0] ?? null;
+$csp = $headers['Content-Security-Policy'] ?? '';
+check($sourceOf($csp, 'style-src') === "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com" && $sourceOf($csp, 'font-src') === "font-src 'self' https://fonts.gstatic.com" && $sourceOf($csp, 'img-src') === "img-src 'self' blob: https:",
+    'with the default theme, stylesheets from this server and Google Fonts only, fonts from this server and Google\'s, pictures from https addresses: ' . $csp);
+// The Google address the design screen loads its candidates from (fonts.json) is one the policy lets in.
+$googleCss = (string) (json_decode((string) file_get_contents($packages . '/source/fonts.json'), true)['google']['css'] ?? '');
+check(preg_match('#^(https://[^/]+)/#', $googleCss, $gm) === 1 && str_contains((string) $sourceOf($csp, 'style-src'), ' ' . $gm[1]), 'fonts.json\'s Google stylesheets are let in: ' . $googleCss);
 [, $loginHeaders] = $req('GET', '/editor/login.html');
 [, $apiHeaders] = $req('GET', '/api/ping', null, 'admin');
-check(($loginHeaders['Content-Security-Policy'] ?? null) === $headers['Content-Security-Policy'] && ($apiHeaders['Content-Security-Policy'] ?? null) === $headers['Content-Security-Policy'], 'the same policy on every answer (the sign-in page, the API)');
+[$s403, $otherHost] = $req('GET', '/editor/', null, null, ['host' => 'evil.example']);
+[$s404, $missing] = $req('GET', '/editor/nothing.html');
+[$s302, $root] = $req('GET', '/');
+$same = array_map(static fn (array $h): ?string => $h['Content-Security-Policy'] ?? null, [$loginHeaders, $apiHeaders, $otherHost, $missing, $root]);
+check([$s403, $s404, $s302] === [403, 404, 302] && $same === array_fill(0, 5, $csp), 'the same policy on every answer (the sign-in page, the API, another Host refused, one not found, the way to the editor)');
+// The policy from the themes' font.stylesheet (Standalone::policy): each https host and port as it is
+// (the path never: it may hold ";"), Google's once; with one not Google's, fonts from any https address,
+// since a stylesheet names its fonts' hosts itself (standalone.md §7.1). Anything else is passed over.
+$policyOf = static fn (array $themes): array => [$sourceOf(Standalone::policy($themes), 'style-src'), $sourceOf(Standalone::policy($themes), 'font-src')];
+$plain = ["style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", "font-src 'self' https://fonts.gstatic.com"];
+check($policyOf([null]) === $plain && $policyOf([]) === $plain && $policyOf([['font' => ['body' => 'serif']]]) === $plain, 'no stylesheet: Google\'s only');
+check($policyOf([['font' => ['stylesheet' => 'https://fonts.googleapis.com/css2?family=Noto+Sans+JP&display=swap']]]) === $plain, 'Google\'s own: as without');
+check($policyOf([['font' => ['stylesheet' => ['https://use.typekit.net/abc.css', 'https://cdn.example:8443/f/a.css;font-src*', 'https://use.typekit.net/def.css']]], ['font' => ['stylesheet' => 'https://fonts.googleapis.com/css2?family=X']]])
+    === ["style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://use.typekit.net https://cdn.example:8443", "font-src 'self' https:"], 'the operator\'s hosts, each once, in order; fonts from any https address then');
+$badSheets = ['http://a.example/x.css', 'https://B.example/x.css', 'https://*.example/x.css', "https://a.example\n/x.css", 'https://a.example', 'https://a.example;font-src */x.css', 'https://a b.example/x.css', '//a.example/x.css', 1, null];
+check($policyOf([['font' => ['stylesheet' => [...$badSheets, ['https://a.example/x.css']]]]]) === $plain && $policyOf(array_map(static fn (mixed $s): array => ['font' => ['stylesheet' => $s]], $badSheets)) === $plain && $policyOf([['font' => 'x'], 'x', ['font' => ['stylesheet' => []]]]) === $plain,
+    'anything not an https host (a scheme, upper case, a wildcard, a line break, no path, a space, not a string, a list in the list) is passed over');
 [$status, $headers] = $req('GET', '/');
 check($status === 302 && $headers['Location'] === '/editor/', '/ goes to the editor');
 [$status, , $theme] = $req('GET', '/source/theme.json', null, 'writer');
@@ -1386,7 +1411,8 @@ $ssMake = static function (string $dir) use (&$ssOperator, $packages, $format, $
         if (is_string($opened)) {
             return [503, [], $opened];
         }
-        $sa = new Standalone($accounts, $opened['api'], $db, $packages, $dir . '/site', $origins, null, $now, copySamples: $opened['copySamples'], theme: $opened['theme'], forms: $opened['forms'], siteAdmin: new SiteAdmin($dir, $operator, $open, $db, $packages . '/source'));
+        // As the entry makes it: the theme with the design applied, theme.json's own fonts let in too.
+        $sa = new Standalone($accounts, $opened['api'], $db, $packages, $dir . '/site', $origins, null, $now, copySamples: $opened['copySamples'], theme: $opened['design']->live() === null ? $opened['theme'] : $opened['design']->theme(), forms: $opened['forms'], siteAdmin: new SiteAdmin($dir, $operator, $open, $db, $packages . '/source'), fontThemes: [$opened['theme']]);
         if (!isset($jar[$as])) {
             [, $h] = $sa->handle('POST', '/api/login', json_encode(['name' => $as, 'password' => $pw[$as]]), ['host' => $host] + $json);
             preg_match('/^wge-session=([^;]*)/', $h['Set-Cookie'] ?? '', $m);
@@ -1400,6 +1426,24 @@ $ssMake = static function (string $dir) use (&$ssOperator, $packages, $format, $
 $ssDir = $site . '-screen';
 $ssSite = $ssDir . '/site';
 $ss = $ssMake($ssDir);
+// The operator's font.stylesheet (theme.json) is let in by the editor's policy (standalone.md §7.1), and
+// still once a design sets every font from Google's: the theme with it applied has none of the operator's,
+// but the design screen shows the theme's own fonts (design.md), so the entry gives theme.json's too.
+$fontsDir = $site . '-screen-fonts';
+mkdir($fontsDir, 0775, true);
+$opTheme = json_decode((string) file_get_contents($packages . '/source/theme.default.json'), true);
+$opTheme['font']['stylesheet'] = 'https://use.typekit.net/abc.css';
+file_put_contents($fontsDir . '/theme.json', json_encode($opTheme, JSON_UNESCAPED_SLASHES));
+$fontsSs = $ssMake($fontsDir);
+[, $beforeDesign] = $fontsSs('GET', '/editor/');
+$fontsSs('POST', '/api/design/draft', ['design' => ['fonts' => ['body' => 'noto-sans-jp', 'heading' => 'zen-maru-gothic']], 'baseRevision' => 0]);
+[$designed] = $fontsSs('POST', '/api/design/publish', ['revision' => 1]);
+[, $afterDesign, $applied] = $fontsSs('GET', '/source/theme.json');
+$opPolicy = ["style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://use.typekit.net", "font-src 'self' https:"];
+$policyIn = static fn (array $h): array => [$sourceOf($h['Content-Security-Policy'] ?? '', 'style-src'), $sourceOf($h['Content-Security-Policy'] ?? '', 'font-src')];
+check($policyIn($beforeDesign) === $opPolicy && $designed === 200 && !str_contains(json_encode($applied), 'typekit') && $policyIn($afterDesign) === $opPolicy,
+    'the operator\'s stylesheet host is let in, before a design and with one that leaves it out of the theme: ' . json_encode([$policyIn($beforeDesign), $designed, $policyIn($afterDesign)]));
+$fontsSs = null;
 
 // Opened without the site's address, the forms are off and why is kept for their ways' 404
 // (Standalone::formsOffReply; classic-theme-import.md §3.12, 5); with it, none.
@@ -1971,6 +2015,15 @@ $a['req']('POST', '/api/pages/part-draft-only/load', ['initialSource' => "<Text>
 check($a['req']('GET', '/api/plugin-files', null, 'editor')[0] === 403 && $a['req']('POST', '/api/plugin-files/export', ['id' => 'x'], 'editor')[0] === 403, 'an editor neither sees nor takes an export');
 [$status, $info] = $a['req']('GET', '/api/plugin-files');
 check($status === 200 && ($info['adds'] ?? null) === true && array_column($info['parts'] ?? [], 'published', 'name') === ['draft-only' => false, 'staff-card' => true] && ($info['types'] ?? null) === [['id' => 'stall', 'label' => '出展']], 'an admin sees the parts (published or not) and the types an export may take: ' . json_encode($info, JSON_UNESCAPED_UNICODE));
+// A published part with a draft not published (the review of #233, information 3): the export takes
+// the published one, so the screen asks for the draft to be published first. Said for each part.
+check(array_column($info['parts'] ?? [], 'changed', 'name') === ['draft-only' => false, 'staff-card' => false], 'nothing changed since publishing: said so for each part: ' . json_encode(array_column($info['parts'] ?? [], 'changed', 'name')));
+$a['req']('POST', '/api/pages/part-staff-card/draft', ['source' => str_replace('役割', '担当', $pzCard), 'baseRevision' => 0]);
+[, $changedInfo] = $a['req']('GET', '/api/plugin-files');
+check(array_column($changedInfo['parts'] ?? [], 'changed', 'name') === ['draft-only' => false, 'staff-card' => true], 'a draft not published: the part says it has changes not published: ' . json_encode(array_column($changedInfo['parts'] ?? [], 'changed', 'name')));
+$a['req']('POST', '/api/pages/part-staff-card/draft', ['source' => $pzCard, 'baseRevision' => 1]);
+[, $changedInfo] = $a['req']('GET', '/api/plugin-files');
+check((array_column($changedInfo['parts'] ?? [], 'changed', 'name')['staff-card'] ?? null) === false, 'the draft back as published: no changes');
 check(($a['req']('POST', '/api/plugin-files/export', ['id' => 'staff', 'name' => 'x', 'parts' => ['draft-only']])[1]['reason'] ?? null) === 'part', 'a part never published is not taken out');
 check(($a['req']('POST', '/api/plugin-files/export', ['id' => 'nav-menu', 'name' => 'x', 'parts' => ['staff-card']])[1]['problem']['key'] ?? null) === 'id', 'nor under the id of a plugin of WGE\'s own');
 check(($a['req']('POST', '/api/plugin-files/export', ['id' => 'staff', 'name' => 'x'])[1]['reason'] ?? null) === 'invalid', 'nor nothing');
