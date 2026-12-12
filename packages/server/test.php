@@ -302,10 +302,10 @@ $uiFront = new Front(new SvcAuth($key, 'front-app', $frontDb, static function ()
     return $clock;
 }), new Api($frontDb, $site, SourceFormat::fromSchemaFile($packages . '/source/schema.json'), Renderer::fromFiles($packages . '/source')), $frontPackages, $site);
 $frontStatus = [];
-foreach (['/editor/index.html', '/editor/plugin-ui/api.mjs', '/editor/plugin-ui/_wge/api.mjs', '/editor/plugin-ui/map/'] as $path) {
+foreach (['/editor/index.html', '/editor/plugin-ui/api.mjs', '/editor/plugin-ui/_wge/api.mjs', '/editor/plugin-ui/map/', '/api/plugin-ui'] as $path) {
     $frontStatus[] = $uiFront->handle('GET', $path, '', $signed('GET', $path, ''))[0];
 }
-check($frontStatus === [200, 404, 404, 404], 'behind a front, nothing under the way of the plugins\' screens: ' . json_encode($frontStatus));
+check($frontStatus === [200, 404, 404, 404, 404], 'behind a front, nothing under the way of the plugins\' screens, nor the list of them (the editor says it cannot open them): ' . json_encode($frontStatus));
 unlink("{$frontPackages}/editor/plugin-ui/api.mjs");
 unlink("{$frontPackages}/editor/index.html");
 rmdir("{$frontPackages}/editor/plugin-ui");
