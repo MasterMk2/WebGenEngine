@@ -390,7 +390,10 @@ final class Security
             ($this->now)() - $latest['at'] > self::BACKUP_OLD_MS => 'old',
             default => 'ok',
         };
-        return ['id' => 'backups', 'level' => match ($state) { 'ok' => 'ok', 'off' => 'notice', default => 'alert' }, 'state' => $state, 'latest' => $latest];
+        // The backups on opening the editor given up, the tries cut off day after day (operations.md §3.2).
+        $cutOff = $daily ? $this->backups->openedCutOff() : null;
+        return ['id' => 'backups', 'level' => match ($state) { 'ok' => 'ok', 'off' => 'notice', default => 'alert' }, 'state' => $state, 'latest' => $latest]
+            + ($cutOff !== null ? ['cutOff' => $cutOff] : []);
     }
 
     // Those who sign in with a password alone. Where the second step is required they are asked to

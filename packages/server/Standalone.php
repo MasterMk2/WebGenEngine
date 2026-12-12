@@ -109,6 +109,9 @@ final class Standalone
         ['GET', '#^/api/backups$#D', 'admin'],
         ['POST', '#^/api/backups$#D', 'admin'],
         ['POST', '#^/api/backups/' . self::BACKUP . '/restore$#D', 'admin'],
+        // One taken out (operations.md §3.3): its ticket, then the zip with the ticket (admins only).
+        ['POST', '#^/api/backups/' . self::BACKUP . '/download$#D', 'admin'],
+        ['GET', '#^/api/backups/download/[0-9a-f]{64}$#D', 'admin'],
         // The site's design: its fonts, seen, drafted, published and taken back by admins (design.md §5).
         ['GET', '#^/api/design$#D', 'admin'],
         ['POST', '#^/api/design/(?:draft|publish|undo-publish)$#D', 'admin'],
@@ -802,6 +805,14 @@ final class Standalone
             }
             return self::json($status, $reply);
         }
+        // A backup taken out (operations.md §3.3): a ticket first (admins, having confirmed who they are
+        // again, as for the weighty changes, §10.6), then the zip with it: for the session that asked,
+        // once, within a minute (Backups::DOWNLOAD_MS), sent as it is written (Zip::stream: the
+        // request's memory stays small however large the backup) under the backups' lock. Said in the
+        // record of changes, and told by e-mail to every admin.
+        if (str_starts_with($target, '/api/backups/') && (str_ends_with($target, '/download') || str_starts_with($target, '/api/backups/download/'))) {
+            return $this->backupTakenOut($method, $target, $headers, $token, $account);
+        }
         if (str_starts_with($target, '/api/')) {
             // A request to publish, its answer, and a publishing that answers one, told by e-mail (mail.md §14).
             $open = $this->notices?->openRequest($target, self::input($body));
@@ -1367,6 +1378,94 @@ final class Standalone
     private static function json(int $status, array $body, array $headers = []): array
     {
         return [$status, $headers + ['Content-Type' => 'application/json; charset=utf-8'] + self::HEADERS, json_encode(['wge' => 1] + $body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)];
+    }
+
+    /**
+     * POST /api/backups/{id}/download: the ticket. GET /api/backups/download/{ticket}: the zip (its
+     * body a function that sends it, the entry calling it in place of printing a string).
+     */
+    private function backupTakenOut(string $method, string $target, array $headers, ?string $token, array $account): array
+    {
+        $backups = $this->api->backups();
+        if ($backups === null || $token === null) {
+            return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+        }
+        if ($method === 'POST' && preg_match('#^/api/backups/(' . self::BACKUP . ')/download$#D', $target, $m) === 1) {
+            if (($headers['x-wge-request'] ?? '') !== '1') {
+                return self::json(403, ['ok' => false, 'reason' => 'forbidden']);
+            }
+            if (!$this->accounts->identityConfirmed($token)) {
+                return self::failed('reauth', 403);
+            }
+            try {
+                $ticket = $backups->downloadTicket($m[1], (string) $account['name'], $token);
+            } catch (\Throwable $e) {
+                // (Its file cannot be written: a full disk, or a link there.)
+                error_log('wge: a backup taken out: ' . get_class($e) . ': ' . Db::errorShown($e));
+                return self::json(500, ['ok' => false, 'reason' => 'failed']);
+            }
+            return $ticket === null ? self::json(409, ['ok' => false, 'reason' => 'not-complete']) : self::json(200, ['ok' => true, 'ticket' => $ticket, 'seconds' => intdiv(Backups::DOWNLOAD_MS, 1000)]);
+        }
+        if ($method !== 'GET' || preg_match('#^/api/backups/download/([0-9a-f]{64})$#D', $target, $t) !== 1) {
+            return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+        }
+        // The lock first: while another takes or puts one back, nothing is used up.
+        $lock = $backups->lock();
+        if ($lock === null) {
+            return self::json(409, ['ok' => false, 'reason' => 'busy']);
+        }
+        // No time limit from here: the copy without the secrets and the zip's first reading of every
+        // file (Zip::stream) come before the first byte, and may take long on a large backup. A
+        // ticket used up by a request cut off is taken again by asking again (a new one each time).
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(0);
+        }
+        try {
+            $taken = $backups->useDownloadTicket($t[1], $token);
+            $entries = $taken === null ? null : $backups->downloadEntries($taken['id']);
+            $zip = $entries === null ? null : Zip::stream($entries, intdiv(($this->now)(), 1000));
+        } catch (\Throwable $e) {
+            $backups->downloadDone();
+            $backups->unlock($lock);
+            error_log('wge: a backup taken out: ' . get_class($e) . ': ' . Db::errorShown($e));
+            return self::json(500, ['ok' => false, 'reason' => 'failed']);
+        }
+        if ($taken === null || $zip === null) {
+            $backups->downloadDone();
+            $backups->unlock($lock);
+            return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+        }
+        $name = (string) $account['name'];
+        // (The ticket's POST is in the record as every POST is; this, that the zip was sent.)
+        $this->record($name, '/api/backups/' . $taken['id'] . '/downloaded', 200);
+        // Every admin told (sent before the zip by the entry: told even if its sending is cut off).
+        if ($this->notices !== null) {
+            foreach ($this->accounts->users() as $user) {
+                if ($user['role'] === 'admin' && !$user['disabled']) {
+                    $this->notices->toOwner((string) $user['name'], 'backup-downloaded', 'バックアップがダウンロードされました', [
+                        "{$name} が、バックアップ（{$taken['id']}）のダウンロードを始めました。",
+                        'ダウンロードされるのは、ページ・下書き・履歴などサイトの中身です。ユーザーのパスワードのハッシュ、2 段階認証の秘密、パスキー、ユーザーとフォームの通知先のメールアドレスは入れていません。',
+                        '心当たりがなければ、ほかの管理者に確認してください。だれもダウンロードしていないときは、ログイン中の端末を確認し、パスワードを変更してください。',
+                    ]);
+                }
+            }
+        }
+        $send = static function () use ($zip, $backups, $lock): void {
+            try {
+                // (Again: the entry may have counted the notices' time in between.)
+                if (function_exists('set_time_limit')) {
+                    @set_time_limit(0);
+                }
+                ($zip['send'])(static function (string $piece): void {
+                    echo $piece;
+                    flush();
+                });
+            } finally {
+                $backups->downloadDone();
+                $backups->unlock($lock);
+            }
+        };
+        return [200, ['Content-Type' => 'application/zip', 'Content-Disposition' => 'attachment; filename="wge-backup-' . $taken['id'] . '.zip"', 'Content-Length' => (string) $zip['length']] + self::HEADERS, $send];
     }
 
     // Who changed what, kept beside the data (not in the server's log, which others may read).

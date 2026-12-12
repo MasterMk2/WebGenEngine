@@ -592,6 +592,12 @@ $at = $clock;
 check(($taken['complete'] ?? null) === true && $item($security()->report(), 'backups')['state'] === 'ok' && $item($security()->report(), 'backups')['latest']['at'] === $at, 'a backup now: fine');
 $clock += 2 * 86_400_000 + 1;
 check($item($security()->report(), 'backups')['state'] === 'old' && $item($security()->report(), 'backups')['level'] === 'alert', 'the newest two days old: an alert');
+// Cut off on opening the editor three days in a row, so none tried there any more (Backups::whenOpened,
+// operations.md §3.2; the review of #223): said with the backups, until one is made another way.
+file_put_contents("{$data}/backups/.opened.json", json_encode(['at' => $clock, 'day' => gmdate('Y-m-d', intdiv($clock, 1000)), 'state' => 'stopped', 'cut' => 3]));
+check(($item($security()->report(), 'backups')['cutOff'] ?? null) === 3, 'the backups on opening given up after three cut off in a row: said with the backups');
+unlink("{$data}/backups/.opened.json");
+check(!array_key_exists('cutOff', $item($security()->report(), 'backups')), 'not given up: nothing said of it');
 $off = new Backups($db, $data, $siteDir, now: $now, daily: false);
 check($item($security([], null, $off)->report(), 'backups')['state'] === 'off' && $item($security([], null, $off)->report(), 'backups')['level'] === 'notice', 'the daily ones off by the operator\'s setting: a notice');
 $clock = $at + 60_000;
@@ -816,7 +822,7 @@ $samples = [
     ['GET', '/api/reviews'], ['POST', '/api/pages/nopage/request'], ['POST', '/api/pages/nopage/reject'], ['GET', '/api/users'], ['POST', '/api/users'],
     ['POST', '/api/users/nobody/role'], ['POST', '/api/forms/nopage/inquiry'], ['GET', '/api/inquiries'], ['POST', '/api/inquiries/1/read'], ['POST', '/api/inquiries/delete'],
     ['GET', '/api/inquiries/notify'], ['POST', '/api/inquiries/notify'], ['POST', '/api/inquiries/notify/add'], ['GET', '/api/rules'], ['POST', '/api/rules/test'], ['POST', '/api/rules/plugin'], ['GET', '/api/schedules'], ['POST', '/api/pages/nopage/schedule'], ['GET', '/api/cron'],
-    ['GET', '/api/backups'], ['POST', '/api/backups'], ['POST', '/api/backups/20261201-000000-auto/restore'], ['GET', '/api/design'], ['POST', '/api/design/draft'],
+    ['GET', '/api/backups'], ['POST', '/api/backups'], ['POST', '/api/backups/20261201-000000-auto/restore'], ['POST', '/api/backups/20261201-000000-auto/download'], ['GET', '/api/backups/download/' . str_repeat('0', 64)], ['GET', '/api/design'], ['POST', '/api/design/draft'],
     ['GET', '/api/settings'], ['POST', '/api/settings'], ['GET', '/api/account'], ['POST', '/api/account/reauth'], ['POST', '/api/account/second-factor/begin'],
     ['POST', '/api/account/sessions/end-others'], ['POST', '/api/users/nobody/second-factor'], ['GET', '/api/security'], ['POST', '/api/security/quarantine'],
     // The theme's versions before, and one put back (site-settings.md §6.1).
