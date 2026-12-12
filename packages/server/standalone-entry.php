@@ -206,6 +206,7 @@ use WebGenEngine\Server\MysqlOutage;
 use WebGenEngine\Server\Notices;
 use WebGenEngine\Server\Outbox;
 use WebGenEngine\Server\Passkeys;
+use WebGenEngine\Server\PluginAdopt;
 use WebGenEngine\Server\PluginFiles;
 use WebGenEngine\Server\Redirects;
 use WebGenEngine\Server\Rewrites;
