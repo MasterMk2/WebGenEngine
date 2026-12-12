@@ -61,7 +61,7 @@ async function load() {
   const s = state;
   $('second-factor-state').textContent = s.on
     ? `設定済みです（${day(s.since)} から）。バックアップコードの残りは ${s.codesLeft} 個です。${s.codesLeft <= 3 ? '残りが少ないため、再発行してください。' : ''}`
-    : s.required ? '未設定です。このサイトでは必須です。' : '未設定です。';
+    : s.required ? '未設定です。このサイトでは必須です。' : '未設定です。パスワードが知られてもログインされにくくなるよう、設定をおすすめします。';
   // Wrong codes before the last right one: someone may know the password.
   if (s.on && s.missed > 0) status('second-factor-status', `前回のログインまでに、誤った確認コードの入力が ${s.missed} 回ありました。心当たりがなければ、パスワードを変更してください。`, 'error');
   $('second-factor-begin').textContent = s.on ? '再設定（機種変更したとき）' : '設定する';
@@ -192,12 +192,50 @@ $('recovery-save').addEventListener('click', () => {
   URL.revokeObjectURL(url);
 });
 
+// Printed (standalone.md §10.4): a sheet of their own, filled only while printing and emptied after.
+// Nothing goes to an address (the page's address and title, which a browser may print at the page's
+// top and bottom, are this page's own, without the codes) nor to the history; the codes are never
+// in a page another request could fetch (they came in the answer of a POST, never kept).
+const sheet = $('recovery-sheet');
+function emptySheet() {
+  sheet.replaceChildren();
+  document.body.classList.remove('printing-codes');
+}
+$('recovery-print').addEventListener('click', () => {
+  const title = document.createElement('h1');
+  title.textContent = 'WebGenEngine のバックアップコード';
+  const about = document.createElement('p');
+  about.textContent = `${location.host}、${me.name}、${day(Date.now())} に発行`;
+  const how = document.createElement('p');
+  how.textContent = '6 桁の確認コードの代わりに入力します。各コードは 1 回だけ使えます。人に見られない場所に保管してください。';
+  const list = document.createElement('ol');
+  list.append(...shown.map((c) => Object.assign(document.createElement('li'), { textContent: c })));
+  sheet.replaceChildren(title, about, how, list);
+  document.body.classList.add('printing-codes');
+  window.print();
+});
+// Emptied when the print dialog closes (afterprint; some browsers return from print() before the page
+// is printed, so not right after it), else with 閉じる or when the page is left.
+window.addEventListener('afterprint', emptySheet);
+
+// Left (another page, the browser's back): the codes go with it, so that the page kept to go back to
+// (the back-forward cache) does not show them again. "Shown once" holds there too.
+window.addEventListener('pagehide', () => {
+  emptySheet();
+  if (shown.length === 0) return;
+  shown = [];
+  $('recovery-codes').replaceChildren();
+  $('recovery').hidden = true;
+  $('second-factor-actions').hidden = false;
+});
+
 $('recovery-kept').addEventListener('change', () => {
   $('recovery-done').disabled = !$('recovery-kept').checked;
 });
 
 $('recovery-done').addEventListener('click', () => {
   shown = [];
+  emptySheet();
   $('recovery-codes').replaceChildren();
   $('recovery').hidden = true;
   $('second-factor-actions').hidden = false;

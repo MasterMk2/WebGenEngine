@@ -124,3 +124,22 @@ test('signing in again tells of passkeys added lately that this browser has not 
   delete globalThis.localStorage;
   delete globalThis.fetch;
 });
+
+test('the second step advised where it is optional and not set up: a link to it beside the name (standalone.md §10.3)', () => {
+  const nudgeIn = (account, pathname) => {
+    const { toolbar, document } = fakePage();
+    Object.assign(globalThis, { document, location: { pathname } });
+    showAccount(account);
+    delete globalThis.document;
+    delete globalThis.location;
+    return toolbar.find((e) => e.className === 'link second-factor-nudge');
+  };
+  const writer = { name: 'writer', role: 'writer', can: ['edit'] };
+  const link = nudgeIn({ ...writer, secondFactor: 'suggested' }, '/editor/posts.html');
+  assert.equal(link?.href, 'account.html#second-factor');
+  assert.equal(link?.textContent, '2 段階認証を設定する');
+  // Set up, or where it is required (ping says nothing then): none.
+  assert.equal(nudgeIn(writer, '/editor/posts.html'), null);
+  // On the account page its section says it: none in the toolbar.
+  assert.equal(nudgeIn({ ...writer, secondFactor: 'suggested' }, '/editor/account.html'), null);
+});

@@ -109,6 +109,17 @@ export function showAccount(a, { beforeSignOut } = {}) {
     await call('/logout', {});
     location.replace('login.html');
   });
+  // Where the second step is each one's choice and this person has not set it up (ping's account says
+  // "suggested"): advised, with the way to it; not on the account page, which says it in its section
+  // (standalone.md §10.3).
+  if (a.secondFactor === 'suggested' && !/(?:^|\/)account\.html$/.test(globalThis.location?.pathname ?? '')) {
+    const nudge = document.createElement('a');
+    nudge.className = 'link second-factor-nudge';
+    nudge.href = 'account.html#second-factor';
+    nudge.textContent = '2 段階認証を設定する';
+    nudge.title = '2 段階認証が未設定です。設定すると、パスワードが知られてもログインされにくくなります。';
+    box.append(nudge);
+  }
   box.append(who, out);
   document.querySelector('.toolbar')?.append(box);
   // The way to the security status, with a mark while something needs doing (security-status.md §2).

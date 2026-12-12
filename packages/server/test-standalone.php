@@ -181,6 +181,8 @@ $rows = $db->query('SELECT token_hash FROM sessions')->fetchAll(PDO::FETCH_COLUM
 check($rows === [hash('sha256', $token)], 'only the token\'s hash is kept');
 [$status, $headers, $body] = $req('GET', '/api/ping', null, 'admin');
 check($status === 200 && $body['ok'] === true && $body['account']['name'] === 'admin' && !isset($headers['Set-Cookie']), 'signed in, ping is the API\'s with the account');
+// The second step optional here (the default of this class), and not set up: advised (standalone.md §10.3).
+check(($body['account']['secondFactor'] ?? null) === 'suggested' && array_keys($body['account']) === ['name', 'role', 'can', 'secondFactor'], 'where the second step is optional and not set up, ping\'s account says it is advised');
 [$status, , $body] = $req('GET', '/api/pages', null, 'admin');
 check($status === 200 && $body['ok'] === true, 'signed in, the save API answers');
 // No contact forms (none made here): their rules and notices are not there, 404 as before. Without the
@@ -919,6 +921,7 @@ $tfAccounts->addUser('pen', 'writer', 'pen-password-12');
 check($status === 200 && ($body['enroll'] ?? null) === true && $body['account']['name'] === 'chief' && isset($tfJar['chief']), 'where it is required, the password alone signs in only to set the second step up');
 [$status, , $body] = $tfReq('GET', '/api/ping', null, 'chief');
 check($status === 403 && $body['reason'] === 'enroll' && $body['enroll'] === true && $body['account']['name'] === 'chief' && !isset($body['siteName']) && !isset($body['blog']), 'ping says the second step comes first, and nothing of the site');
+check(!isset($body['account']['secondFactor']), 'where it is required, nothing advised (it is asked for)');
 foreach ([['GET', '/api/pages'], ['POST', '/api/pages/top/load'], ['GET', '/api/users'], ['POST', '/api/users/pen/second-factor'], ['GET', '/source/theme.json'], ['POST', '/api/media'], ['GET', '/api/plugins']] as [$m, $p]) {
     [$status, , $body] = $tfReq($m, $p, $m === 'POST' ? [] : null, 'chief');
     check($status === 403 && ($body['reason'] ?? null) === 'enroll', "{$m} {$p} before the second step is set up: 403 enroll ({$status})");
@@ -945,6 +948,14 @@ $stored = $tfDb->query("SELECT code_hash FROM recovery_codes WHERE user = 'chief
 check(count($stored) === 10 && !in_array(str_replace('-', '', $codes[0]), $stored, true) && in_array(hash('sha256', str_replace('-', '', $codes[0])), $stored, true), 'only the recovery codes\' hashes are kept');
 [$status, , $body] = $tfReq('GET', '/api/ping', null, 'chief');
 check($status === 200 && $body['ok'] === true && $body['account']['name'] === 'chief', 'set up, the editor opens');
+check(!isset($body['account']['secondFactor']), 'set up, nothing advised');
+// The same people where it is optional: chief, who set it up, is not advised; pen, who has not, is.
+$optSa = new Standalone($tfAccounts, $tfApi, $tfDb, $packages, $tfSite, ['http://127.0.0.1:8770'], null, $tfNow);
+$tfReq('POST', '/api/login', ['name' => 'pen', 'password' => 'pen-password-12'], 'pen');
+$optPing = static fn (string $as): array => json_decode($optSa->handle('GET', '/api/ping', '', ['host' => $host, 'cookie' => 'wge-session=' . ($tfJar[$as] ?? '')])[2], true);
+check(($optPing('chief')['account']['name'] ?? null) === 'chief' && !isset($optPing('chief')['account']['secondFactor']) && ($optPing('pen')['account']['secondFactor'] ?? null) === 'suggested', 'where it is optional: advised only to one who has not set it up');
+$tfReq('POST', '/api/logout', [], 'pen');
+$optSa = null;
 
 $signIn = static fn (array $with, string $as = 'chief'): array => $tfReq('POST', '/api/login', ['name' => 'chief', 'password' => 'chief-password-1'] + $with, $as);
 $tfReq('POST', '/api/logout', [], 'chief');
