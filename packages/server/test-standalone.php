@@ -612,12 +612,13 @@ $prNow = static function () use (&$prClock): int {
 };
 $prDb = TestDb::open('sqlite::memory:');
 $prAccounts = new Accounts($prDb, $prNow, hashOptions: $cheap);
-foreach (['chief' => 'admin', 'ed' => 'editor', 'wr' => 'writer'] as $prName => $prRole) {
+foreach (['chief' => 'admin', 'ed' => 'editor', 'wr' => 'writer', 'hanako-pr' => 'editor'] as $prName => $prRole) {
     $prAccounts->addUser($prName, $prRole, "{$prName}-password-12");
 }
 @mkdir($site . '-presence', 0775, true);
 $prAudit = $site . '-presence-audit.jsonl';
-$prSa = new Standalone($prAccounts, new Api($prDb, $site . '-presence', $format, $renderer, $prNow, hosts: [$host]), $prDb, $packages, $site . '-presence', ['http://127.0.0.1:8770'], $prAudit, $prNow);
+// (With pages published at a set time, and no cron: a ping publishes those due, Api::catchUp.)
+$prSa = new Standalone($prAccounts, new Api($prDb, $site . '-presence', $format, $renderer, $prNow, hosts: [$host], schedules: new Schedules($prDb)), $prDb, $packages, $site . '-presence', ['http://127.0.0.1:8770'], $prAudit, $prNow);
 $prJar = [];
 $pr = static function (string $method, string $target, ?array $body, string $as) use ($prSa, &$prJar, $json, $host): array {
     $h = ['host' => $host] + ($method === 'POST' ? $json + ['origin' => 'http://127.0.0.1:8770', 'sec-fetch-site' => 'same-origin'] : []) + (isset($prJar[$as]) ? ['cookie' => 'wge-session=' . $prJar[$as]] : []);
@@ -627,7 +628,7 @@ $pr = static function (string $method, string $target, ?array $body, string $as)
     }
     return [$status, json_decode((string) $out, true)];
 };
-foreach (['chief', 'ed', 'wr'] as $prName) {
+foreach (['chief', 'ed', 'wr', 'hanako-pr'] as $prName) {
     $pr('POST', '/api/login', ['name' => $prName, 'password' => "{$prName}-password-12"], $prName);
 }
 $pr('POST', '/api/pages/news/load', ['initialSource' => $page], 'chief');
@@ -687,7 +688,8 @@ check(!str_contains((string) @file_get_contents($prAudit), '/presence') && str_c
 $beat('wr', $tabW);
 $pr('POST', '/api/logout', [], 'wr');
 [, $b10] = $beat('ed', $tabE);
-check(($b10['others'] ?? null) === [], 'signed out: not shown');
+// (chief's twenty tabs above are still there.)
+check(($b10['others'] ?? null) === ['chief'], 'signed out: not shown: ' . json_encode($b10));
 // Beats never keep a session open (standalone.md §4.2: two hours left alone): only a beat for 2 h 1 min, and it is over.
 $pr('POST', '/api/login', ['name' => 'wr', 'password' => 'wr-password-12'], 'wr');
 for ($i = 0; $i < 5; $i++) {
@@ -697,6 +699,26 @@ for ($i = 0; $i < 5; $i++) {
 $prClock += 60_000;
 [$sIdle] = $pr('GET', '/api/pages', null, 'wr');
 check($sIdle === 401, 'beats alone never keep the session open: two hours left alone, it is over (' . $sIdle . ')');
+// A beat is light: it never does what a ping does where cron has stopped (publishing the pages due,
+// Api::catchUp), however many come; a ping does. (Signed in again: two hours have passed.)
+foreach (['chief', 'hanako-pr'] as $prName) {
+    $pr('POST', '/api/login', ['name' => $prName, 'password' => "{$prName}-password-12"], $prName);
+}
+$pr('POST', '/api/pages/later/load', ['initialSource' => $page], 'chief');
+$prAt = (new DateTimeImmutable('@' . intdiv($prClock + 120_000, 1000)))->setTimezone(new DateTimeZone('Asia/Tokyo'))->format('Y-m-d\TH:i');
+[$sSched] = $pr('POST', '/api/pages/later/schedule', ['revision' => 0, 'at' => $prAt], 'chief');
+$prClock += 5 * 60_000;
+for ($i = 0; $i < 3; $i++) {
+    $beat('chief', $tabE, 'later');
+}
+$afterBeats = is_file($site . '-presence/later/index.html');
+$pr('GET', '/api/ping', null, 'chief');
+check($sSched === 200 && !$afterBeats && is_file($site . '-presence/later/index.html'), 'beats never publish the pages due (a ping does): ' . $sSched);
+// Never on the public pages, never to those not signed in.
+$beat('hanako-pr', str_repeat('h', 22), 'later');
+$pr('POST', '/api/pages/later/publish', ['revision' => 0], 'chief');
+[$sOut, , $out] = $prSa->handle('GET', '/api/presence', '', ['host' => $host]);
+check(!str_contains((string) @file_get_contents($site . '-presence/later/index.html'), 'hanako-pr') && $sOut === 401 && !str_contains((string) $out, 'hanako-pr'), 'the names are on no public page, nor told to one not signed in');
 $prSa = $prDb = $prAccounts = null;
 
 // ------------------------------------------------- part 9: plugins, turned on by admins only (plugins.md §5)
