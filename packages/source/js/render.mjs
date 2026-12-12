@@ -134,20 +134,28 @@ function analyticsLines(head) {
 }
 
 // Structured data (rendering.md §5.1): {type: "WebSite"} for the site's top page, or
-// {type: "BlogPosting", datePublished, dateModified?, breadcrumb?} for a post, the breadcrumb the
-// pages above it ({name, url}, the page itself added last). The rest comes from the head and the page.
+// {type: "BlogPosting", datePublished, dateModified?, breadcrumb?, publisher?} for a post, the
+// breadcrumb the pages above it ({name, url}, the page itself added last), the publisher the site
+// ({name, url}: written as the post's author and publisher, §5.1.3.1). The rest comes from the head
+// and the page.
 function structuredDataOk(v) {
   if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
   const keys = Object.keys(v);
   if (v.type === 'WebSite') return keys.length === 1;
-  if (v.type !== 'BlogPosting' || !keys.every((k) => ['type', 'datePublished', 'dateModified', 'breadcrumb'].includes(k))) return false;
+  if (v.type !== 'BlogPosting' || !keys.every((k) => ['type', 'datePublished', 'dateModified', 'breadcrumb', 'publisher'].includes(k))) return false;
   if (typeof v.datePublished !== 'string' || !ISO_DATE.test(v.datePublished)) return false;
   if (keys.includes('dateModified') && (typeof v.dateModified !== 'string' || !ISO_DATE.test(v.dateModified))) return false;
+  if (keys.includes('publisher') && !namedLinkOk(v.publisher)) return false;
   if (!keys.includes('breadcrumb')) return true;
   const crumbs = v.breadcrumb;
   if (!Array.isArray(crumbs) || crumbs.length === 0 || crumbs.length > MAX_CRUMBS) return false;
-  return crumbs.every((c) => c !== null && typeof c === 'object' && !Array.isArray(c) && Object.keys(c).length === 2
-    && typeof c.name === 'string' && c.name !== '' && typeof c.url === 'string' && ABSOLUTE_URL.test(c.url));
+  return crumbs.every(namedLinkOk);
+}
+
+// {name, url} and nothing more: a name not empty, an absolute http(s) address (a crumb, the publisher).
+function namedLinkOk(c) {
+  return c !== null && typeof c === 'object' && !Array.isArray(c) && Object.keys(c).length === 2
+    && typeof c.name === 'string' && c.name !== '' && typeof c.url === 'string' && ABSOLUTE_URL.test(c.url);
 }
 
 // A string in JSON, written here so that PHP writes the same bytes. "<", ">" and "&" are escapes
@@ -178,6 +186,11 @@ function structuredLines(title, lang, head) {
   post.push(['datePublished', s(d.datePublished)]);
   if (d.dateModified !== undefined) post.push(['dateModified', s(d.dateModified)]);
   post.push(['inLanguage', s(lang)], ['url', s(head.url)]);
+  if (d.publisher !== undefined) {
+    // The site, as the post's author and its publisher (rendering.md §5.1.3.1): never a person.
+    const org = jsonObject([['@type', s('Organization')], ['name', s(d.publisher.name)], ['url', s(d.publisher.url)]]);
+    post.push(['author', org], ['publisher', org]);
+  }
   const lines = [ld('BlogPosting', post)];
   if (d.breadcrumb !== undefined) {
     const items = [...d.breadcrumb, { name: title, url: head.url }]
