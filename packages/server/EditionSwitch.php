@@ -1743,7 +1743,7 @@ final class EditionSwitch
         } elseif ($topRow !== null && $topRow['kind'] === 'stopped') {
             $notes[] = 'サイトのトップは今、停止中の表示です。切り替えると「' . $to['label'] . '」へ転送します';
         } elseif ($topRow !== null && $topRow['id'] !== $from['id']) {
-            $notes[] = 'サイトのトップは今「' . ($target['label'] ?? $topRow['id']) . '」へ転送しています。切り替えると「' . $to['label'] . '」へ付け替えます';
+            $notes[] = 'サイトのトップは今「' . ($target['label'] ?? $topRow['id']) . '」へ転送しています。切り替えると、転送先を「' . $to['label'] . '」に変更します';
         }
         $report = [
             'ok' => true,
@@ -1971,7 +1971,7 @@ final class EditionSwitch
         $blogPaths = $this->blogPaths($b['api'], $b['db']);
         foreach (array_unique(array_merge(array_map('strval', array_keys($ledger)), $blogPaths)) as $path) {
             if (self::occupiedIn($previewDir, $path)) {
-                $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => '準備中の書き出し先に、ほかのファイルがあります'];
+                $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => '準備中に戻す場所に、WebGenEngine 以外で置かれたファイルがあります'];
             }
         }
         $report = [

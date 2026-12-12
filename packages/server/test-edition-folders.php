@@ -1118,6 +1118,12 @@ check(($by['2026']['folder'] ?? null) === '2026' && ($by['2026']['state'] ?? nul
 [$code] = $run(['--rebuild']);
 check($code === 0 && $snapshot($root) === $switched, '--rebuild changes nothing of it: ' . json_encode($changed($snapshot($root), $switched)));
 
+// A picture put in after the switch: its folder has the only copy of it.
+[, $m] = $post('/api/media', ['data' => base64_encode($png . '2026 after')]);
+$picAfter = basename((string) ($m['src'] ?? ''));
+check($picAfter !== '' && is_file($root . '/2026/media/' . $picAfter) && !is_file($preview26 . '/media/' . $picAfter), 'a picture put in after it, in its folder only');
+$switched = $snapshot($root);
+
 // Taking it back: what refuses it.
 $prepSwitched = $snapshot($preview26);
 $ledgerSwitched = $ledgerOf();
@@ -1165,7 +1171,10 @@ check($status === 200 && ($r['ok'] ?? null) === true && ($r['live'] ?? null) ===
 check($snapshot($root) === $siteBefore, 'the site as before the switch, byte for byte (the top sending to 2025 again): ' . json_encode($changed($snapshot($root), $siteBefore)));
 check(!file_exists($root . '/2026'), 'its folder is gone');
 $notBlog = static fn (array $files): array => array_filter($files, static fn (string $p): bool => !str_starts_with($p, 'blog/'), ARRAY_FILTER_USE_KEY);
-check($notBlog($snapshot($preview26)) === $notBlog($prepBefore) && is_file($preview26 . '/blog/news26/index.html') && !is_file($preview26 . '/blog/drop26/index.html'), 'prepared again where it was, the post dropped still deleted: ' . json_encode($changed($notBlog($snapshot($preview26)), $notBlog($prepBefore))));
+$prepBack = $snapshot($preview26);
+check(($prepBack['media/' . $picAfter] ?? null) === hash('sha256', $png . '2026 after'), 'the picture put in after the switch is kept where it is prepared');
+unset($prepBack['media/' . $picAfter]);
+check($notBlog($prepBack) === $notBlog($prepBefore) && is_file($preview26 . '/blog/news26/index.html') && !is_file($preview26 . '/blog/drop26/index.html'), 'prepared again where it was, the post dropped still deleted: ' . json_encode($changed($notBlog($prepBack), $notBlog($prepBefore))));
 $back = $ledgerOf();
 check($back['editions'] === $ledgerBefore['editions'] && $back['pages25'] === $ledgerBefore['pages25'] && $back['pages26'] === $ledgerBefore['pages26'] && in_array('drop26', $back['deleted26'], true), 'the states as before; no post moved; the one dropped stays deleted');
 $stateBack = $state();
