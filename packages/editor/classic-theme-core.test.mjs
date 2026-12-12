@@ -131,6 +131,8 @@ for (const c of cases) {
     assert.equal(r.footer?.source ?? null, sourceOf(c.footer), 'footer');
     assert.equal(r.top?.source ?? null, sourceOf(c.top), 'top');
     if (c.top !== null) assert.deepEqual(r.top.sections.map((s) => s.inside), c.topSections);
+    // The fixed pages' sections' width for the import of the posts and pages (B14): normal (null) unless said.
+    assert.equal(r.pageWidth, c.pageWidth ?? null, 'pageWidth');
     for (const part of [r.header, r.footer, r.top].filter(Boolean)) assert.ok(roundTrips(part.source), part.source);
     // The layouts and sidebars (E2b): as written, of their kind, and put together without a fault.
     for (const kind of KINDS) {
@@ -890,4 +892,129 @@ test('a box\'s words beside its boxes: before them all or after them all, there;
   assert.deepEqual(placed(3), [false, []]);
   assert.deepEqual(placed(1), [true, ['top']]);
   assert.deepEqual(placed(null), [true, ['top']], 'without texts: as before');
+});
+
+// ------------------------------------------------------------ the top page's latest posts (B14)
+
+// The left sidebar's sample with a band of news between its hero and its text: a heading, a list of
+// posts (each a date and a link), a link to them all. The posts' table (links.json) as the screen passes it.
+const NEWS_POSTS = [['/2026/12/third/', '2026-12-03'], ['/2026/12/second/', '2026-12-02'], ['/2026/12/first/', '2026-12-01']];
+function withNews({ hrefs = NEWS_POSTS.map(([h]) => h), table = 'posts', item = {}, pictures = false, inContent = false } = {}) {
+  const c = cases.find((x) => x.dir === 'classic-theme/left-sidebar');
+  const data = plain(load(c));
+  const page = data.pages['front-1280'];
+  const shift = (n, dy) => {
+    n.rect.y += dy;
+    (n.kids ?? []).forEach((k) => shift(k, dy));
+  };
+  const site = page.body.kids[0];
+  // A box's key is its parent's and its place (the export's check): given from the top down.
+  const keyed = (n, key) => {
+    n.key = key;
+    (n.kids ?? []).forEach((k, i) => keyed(k, `${key}/${i}`));
+    return n;
+  };
+  // The list at (x, y), w wide: its items one under another, each its picture, date and link.
+  const text = site.kids[2].kids[0].kids[0].kids[0];
+  const [x0, y0, w0] = inContent ? [text.rect.x, text.rect.y, text.rect.w] : [100, 352, 1080];
+  const row = Math.min(28, inContent ? Math.floor(text.rect.h / hrefs.length) : 28);
+  const li = (href, i) => ({
+    tag: 'li', cls: item.cls ?? '', rect: { x: x0, y: y0 + row * i, w: w0, h: row },
+    kids: [
+      ...(pictures ? [{ tag: 'img', attrs: { src: `https://books.example.com/wp-content/uploads/${i}.jpg`, alt: '' }, rect: { x: x0, y: y0 + row * i, w: 40, h: row } }] : []),
+      { tag: 'time', rect: { x: x0 + 50, y: y0 + row * i, w: 100, h: row }, text: `2026年12月${3 - (i % 3)}日` },
+      { tag: 'a', attrs: { href: `https://books.example.com${href}` }, rect: { x: x0 + 160, y: y0 + row * i, w: 300, h: row }, text: `測ったときの記事 ${i + 1}` },
+    ],
+  });
+  const list = { tag: 'ul', rect: { x: x0, y: y0, w: w0, h: row * hrefs.length }, kids: hrefs.map(li) };
+  if (inContent) {
+    // In the page's own text instead, before the mark that ends it (the import of the pages writes it): never the layout's.
+    text.kids.push(keyed(list, `${text.key}/${text.kids.length}`));
+    text.marks = text.marks.map((m) => (m.mark === '/content' ? { ...m, at: text.kids.length } : m));
+  } else {
+    const H = 40 + 28 * hrefs.length + 40;
+    const band = {
+      tag: 'section', cls: 'front-news', rect: { x: 0, y: 296, w: 1280, h: H },
+      kids: [
+        { tag: 'h2', rect: { x: 100, y: 312, w: 1080, h: 32 }, text: 'お知らせ' },
+        list,
+        { tag: 'a', attrs: { href: 'https://books.example.com/news/' }, rect: { x: 100, y: 352 + 28 * hrefs.length + 8, w: 120, h: 24 }, text: '一覧を見る' },
+      ],
+    };
+    for (const n of site.kids.slice(2)) shift(n, H);
+    page.body.rect.h += H;
+    site.rect.h += H;
+    site.kids.splice(2, 0, band);
+    site.kids.forEach((k, i) => keyed(k, `${site.key}/${i}`));
+  }
+  if (table === 'posts') data.links = { version: 1, base: 'https://books.example.com', items: NEWS_POSTS.map(([h, d], i) => ({ id: 10 + i, type: 'post', status: 'publish', link: `https://books.example.com${h}`, date: `${d} 09:00:00` })) };
+  if (table === 'pages') data.links = { version: 1, base: 'https://books.example.com', items: NEWS_POSTS.map(([h, d], i) => ({ id: 10 + i, type: 'page', status: 'publish', link: `https://books.example.com${h}`, date: `${d} 09:00:00` })) };
+  return data;
+}
+const frontOf = (data) => {
+  const r = inferClassicTheme(data, opts);
+  return { r, front: r.layouts.front?.source ?? '', said: r.report.filter((l) => l.code === 'front-recent') };
+};
+
+test('the top page\'s list of the latest posts (B14): RecentPosts, its count the posts measured, their titles not kept, said', () => {
+  const data = withNews();
+  const { r, front, said } = frontOf(data);
+  assert.match(front, /<RecentPosts view="rows" thumb="none" count="3" \/>/, front);
+  assert.ok(front.includes('<Heading level="2">お知らせ</Heading>') && front.includes('一覧を見る'), 'its heading and its link as measured');
+  assert.ok(!front.includes('測ったときの記事'), 'no title of a post measured');
+  assert.equal(said.length, 1);
+  assert.equal(said[0].title, '記事の並び（3 件）→ 最近の記事: 行（画像なし）');
+  assert.match(said[0].why, /^WebGenEngine の「最近の記事」の部品にしました（3 件）。測ったときの記事のタイトルは使わず、公開した記事を新しい順に表示します。説明文のある記事は、説明文も表示されます。見た目は WebGenEngine の形になります$/);
+  layoutsHold(r);
+  assert.deepEqual(uncovered(data, r), []);
+  assert.ok(rolesOf(r).includes('front-1280 0/0/2/1 RecentPosts'), rolesOf(r).join(', '));
+});
+
+test('the latest posts: other orders, pictures, many, without the table: said or as the class says', () => {
+  // Not the latest in their order (a category's, fixed ones): converted, said.
+  assert.match(frontOf(withNews({ hrefs: [NEWS_POSTS[1][0], NEWS_POSTS[0][0]] })).said[0].why, /元の並びは、最新の記事の順と違います/);
+  // With pictures: as a list's look (rows, the picture first).
+  assert.match(frontOf(withNews({ pictures: true })).front, /<RecentPosts view="rows" thumb="start" count="3" \/>/);
+  // More than 20: 20, said.
+  const many = frontOf(withNews({ hrefs: Array.from({ length: 22 }, (_, i) => NEWS_POSTS[i % 3][0]) }));
+  assert.match(many.front, /count="20"/);
+  assert.match(many.said[0].why, /元の 22 件は、20 件までにしました/);
+  // Without the table: WordPress's class for a post (post_class()) tells them; without it, nothing changes.
+  assert.match(frontOf(withNews({ table: null, item: { cls: 'post-12 post type-post status-publish hentry' } })).front, /<RecentPosts/);
+  assert.ok(!frontOf(withNews({ table: null })).front.includes('<RecentPosts'));
+});
+
+test('no list of posts: links to pages, two of one shape that are not posts, the page\'s own text: as measured', () => {
+  for (const [what, data] of [['links to pages', withNews({ table: 'pages' })], ['links to no post', withNews({ hrefs: ['/about/', '/access/', '/shop/'] })], ['a page\'s class', withNews({ table: null, item: { cls: 'type-page' } })]]) {
+    const { r, front, said } = frontOf(data);
+    assert.ok(!front.includes('<RecentPosts') && said.length === 0, `${what}: ${front}`);
+    assert.ok(front.includes('測ったときの記事 1'), `${what}: converted as measured`);
+    assert.deepEqual(uncovered(data, r), [], what);
+  }
+  // A list in the page's own text is the page's (Content): never the layout's, never RecentPosts.
+  const inText = frontOf(withNews({ inContent: true }));
+  assert.ok(!inText.front.includes('<RecentPosts') && !inText.front.includes('測ったときの記事') && inText.said.length === 0, inText.front);
+  // One post alone is no list.
+  assert.ok(!frontOf(withNews({ hrefs: [NEWS_POSTS[0][0]] })).front.includes('<RecentPosts'));
+});
+
+test('the fixed pages\' width (B14): normal where a sidebar stands beside the text, however narrow its column', () => {
+  // The left sidebar's post page given as its fixed page: its column (788px) is the narrow width the theme takes.
+  const c = cases.find((x) => x.dir === 'classic-theme/left-sidebar');
+  const data = plain(load(c));
+  const asPage = (page) => ({ ...plain(page), page: 'page', url: 'https://books.example.com/about/' });
+  data.pages['page-1280'] = asPage(data.pages['single-1280']);
+  const beside = inferClassicTheme(data, opts);
+  assert.equal(beside.layouts.page?.sidebar, 'start', 'the sidebar beside the text');
+  assert.equal(beside.pageWidth, null);
+  assert.ok(!beside.report.some((l) => l.code === 'page-width'));
+  // Without the sidebar: narrow, said.
+  const page = data.pages['page-1280'];
+  const row = page.body.kids[0].kids[1];
+  const before = row.kids.length;
+  row.kids = row.kids.filter((k) => !(k.marks ?? []).some((m) => m.mark.startsWith('sidebar')));
+  assert.equal(row.kids.length, before - 1, 'the sidebar taken out');
+  const alone = inferClassicTheme(data, opts);
+  assert.equal(alone.pageWidth, 'narrow');
+  assert.deepEqual(alone.report.filter((l) => l.code === 'page-width').map(lineOf), ['page-width/layout-page/guess: 固定ページの本文の幅 788px → 狭い（788px）']);
 });

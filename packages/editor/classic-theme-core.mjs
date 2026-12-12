@@ -757,6 +757,19 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   const templates = createTemplates(schema);
   const partsOf = createParts(schema);
   const widgetById = (id) => (widgets?.areas ?? []).flatMap((a) => a.widgets ?? []).find((x) => x.id === id) ?? null;
+  // The export's published posts (content/links.json, checkExport's "links"), their paths newest first,
+  // or null without the table: what tells the top page's list of the latest posts (§3.7.7, B14).
+  const posts = (() => {
+    const items = isObject(input.links) && Array.isArray(input.links.items) ? input.links.items : null;
+    if (items === null) return null;
+    const out = [];
+    for (const it of items) {
+      if (!isObject(it) || it.type !== 'post' || it.status !== 'publish') continue;
+      const t = linkTarget(it.link, home);
+      if (typeof t.href === 'string' && t.href.startsWith('/')) out.push({ path: t.href, date: typeof it.date === 'string' ? it.date : '' });
+    }
+    return out.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  })();
 
   // ---- the report
   const lines = [];
@@ -1183,6 +1196,12 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
             const v = role.view;
             tell('post-list', area, 'guess', `記事一覧: ${v.props.view === 'rows' ? '行' : `カード ${v.props.columns} 列`}（${THUMB_WORDS[v.props.thumb]}）`, `WebGenEngine の「記事一覧」の部品にしました。${v.notes}見た目は WebGenEngine の形になります`, '', [], null, n);
             if (v.many) tell('list-columns', area, 'round', `記事一覧の ${v.many} 列`, '記事一覧のカードは 3 列までです。3 列にしました', '', [n]);
+          }
+          if (role.part === 'RecentPosts' && role.recent) {
+            // The posts measured are not kept: the part shows the site's latest (B14).
+            const r = role.recent;
+            const how = r.props.view === 'titles' ? 'タイトルだけ' : `${r.props.view === 'rows' ? '行' : `カード ${r.props.columns} 列`}（${THUMB_WORDS[r.props.thumb]}）`;
+            tell('front-recent', area, 'guess', `記事の並び（${r.measured} 件）→ 最近の記事: ${how}`, `WebGenEngine の「最近の記事」の部品にしました（${r.count} 件）。測ったときの記事のタイトルは使わず、公開した記事を新しい順に表示します。${r.notes}見た目は WebGenEngine の形になります`, '', [], null, n);
           }
           return [E(role.part, role.props ?? {})];
         }
@@ -1800,6 +1819,13 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       const part = sidebarParts.get(sb.key);
       sideNodes.forEach((n, i) => roleMap.set(n, i === 0 ? { type: 'sidebar', name: part?.name ?? null, label: part?.label ?? 'サイドバー' } : { type: 'none' }));
     }
+    // The top page's lists of the latest posts (§3.7.7, B14): the posts are WordPress's when it was
+    // measured, so RecentPosts (the site's latest) stands for each; outside the page's own text and the sidebar.
+    if (kind === 'front') {
+      for (const news of recentListsOf(p, middle, (n) => inSidebar(n) || content.some((c) => within(n, c) || within(c, n)))) {
+        roleMap.set(news.node, { type: 'part', part: 'RecentPosts', props: news.props, recent: news });
+      }
+    }
     // What else a kind of page shows (§3.7.7); one post's or page's own boxes are said (DYNAMIC).
     const siteHref = (a) => {
       const t = linkTarget(a.attrs.href, home, p.box.url);
@@ -1947,6 +1973,56 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     const notes = `${dated ? '' : '元のテーマに無い日付が表示されます。'}${termed ? 'カテゴリー・タグは表示されません。' : ''}`;
     return { props, view: { props, notes, many: across > 3 ? across : 0 } };
   }
+  // The top page's lists of the latest posts (§3.7.7, B14): boxes of one shape side by side, two or
+  // more, each a post's: linking to a published post of the export's table (links.json), or, without
+  // the table, of WordPress's class for a post (post_class(): type-post). A run of cards that link to
+  // pages, or say nothing of posts, is no such list (converted as measured, as before).
+  function recentListsOf(p, middle, outside) {
+    const found = [];
+    const postOf = (item) => {
+      if (posts === null) return [...walk(item)].some((x) => hasCls(x, ['type-post'])) ? '' : null;
+      for (const a of walk(item)) {
+        if (a.tag !== 'a' || offscreen(a)) continue;
+        const t = linkTarget(a.attrs.href, home, p.box.url);
+        const path = typeof t.href === 'string' ? t.href.split('#')[0] : null;
+        if (path !== null && posts.some((x) => x.path === path)) return path;
+      }
+      return null;
+    };
+    for (const b of middle) {
+      for (const n of walk(b)) {
+        if (outside(n) || found.some((f) => within(n, f.node) || within(f.node, n))) continue;
+        const flow = n.kids.filter((k) => !offscreen(k));
+        if (flow.length < 2 || !flow.every((k) => shapeOf(k) === shapeOf(flow[0]))) continue;
+        const paths = flow.map(postOf);
+        if (paths.some((x) => x === null)) continue;
+        found.push({ node: n, ...recentProps(flow, paths) });
+      }
+    }
+    return found;
+  }
+  // A list of the latest posts as RecentPosts (B14, 推奨で決定): with pictures, its look as a list's
+  // (postListProps); without, its dates as rows, else its titles; its count, the posts measured (20 at
+  // most). What WGE shows otherwise, in words: a list that was not the latest posts in their order
+  // (a category's, fixed ones) shows the latest.
+  function recentProps(items, paths) {
+    const pictured = items.some((it) => [...walk(it)].some((x) => x.tag === 'img' && !offscreen(x)));
+    const dated = items.some((it) => [...walk(it)].some((x) => x.tag === 'time'));
+    let notes = '';
+    let props;
+    if (pictured) {
+      const look = postListProps({ items });
+      props = { ...look.props };
+      notes += look.view.notes;
+      if (look.view.many) notes += `カードは 3 列までのため、3 列にしました（元は ${look.view.many} 列）。`;
+    } else props = dated ? { view: 'rows', thumb: 'none' } : { view: 'titles' };
+    const count = Math.min(items.length, MAX_RECENT);
+    props.count = count;
+    if (props.view !== 'titles') notes += '説明文のある記事は、説明文も表示されます。';
+    if (items.length > MAX_RECENT) notes += `元の ${items.length} 件は、${MAX_RECENT} 件までにしました。`;
+    if (posts !== null && !paths.every((path, i) => posts[i]?.path === path)) notes += '元の並びは、最新の記事の順と違います（カテゴリーなどで選んだ記事の可能性があります）。WebGenEngine は最新の記事を表示します。';
+    return { props, notes, count, measured: items.length };
+  }
   // The page's own text out of the section around it, to the top of the page, when only groups of
   // one column stand between them: a post's text is sections of its own (blog.md §7).
   function liftContent(section) {
@@ -1983,6 +2059,22 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   for (const kind of KINDS) if (layoutPages[kind]) layouts[kind] = layoutOf(kind, layoutPages[kind]);
   const unmeasured = ['post', 'posts', 'page'].filter((k) => !layoutPages[k]);
   if (ref !== null && unmeasured.length > 0) tell('no-layout', 'page', 'skip', `レイアウト（${unmeasured.map((k) => LAYOUT_WORDS[k]).join('・')}）`, `${unmeasured.map((k) => UNMEASURED_WORDS[k]).join('・')}を測っていないため、作成していません`, '', [], null);
+
+  // ---- the width of a fixed page's own text (§3.7.7, B14, 推奨で決定): the width the import of the
+  // posts and pages gives the pages' sections, narrow or normal (as wp-import.md §2.4 has them; never
+  // wide nor full), the nearer to the measured column. Normal, and nothing said, where a sidebar stands
+  // beside the text (the grid's column is its width: a section fills it) or the page is not measured.
+  const pageWidth = (() => {
+    const p = layoutPages.page;
+    const column = p ? contentOf(p) : [];
+    if (column.length === 0 || sidebarAt.get(p) != null) return null;
+    const w = column.length === 1 ? inner(column[0]).w : union(column.map((n) => n.rect)).w;
+    const scale = ['narrow', 'normal'].map((k) => [k, widthPx(k)]).filter(([, v]) => v !== null).sort((a, b) => a[1] - b[1]);
+    const t = w >= p.viewport - 2 * RULES.edge ? null : nearestToken(w, scale);
+    if (t === null || t.name === 'normal') return null;
+    tell('page-width', 'layout-page', t.d > RULES.edge ? 'round' : 'guess', `固定ページの本文の幅 ${pxWords(w)} → ${WIDTH_WORDS[t.name]}（${pxWords(t.px)}）`, '記事とページのインポートで作るページの、セクションの幅にします（WebGenEngine のセクションの幅は、テーマの段階から選びます）', '', [], p.name);
+    return t.name;
+  })();
 
   // ---- the top page's body (§3.1): measured, both the theme's sections and the page's words
   const front = pages['front-1280'] ?? null;
@@ -2059,6 +2151,8 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     top,
     layouts,
     sidebars,
+    // The pages' sections' width for the import of the posts and pages (B14): "narrow", or null (normal).
+    pageWidth,
     theme: themeOut === null ? null : { theme: themeOut.theme, changes: themeOut.changes, same: themeOut.same, fonts: themeOut.fonts, refusal: themeOut.refusal },
     images,
     report: grouped,

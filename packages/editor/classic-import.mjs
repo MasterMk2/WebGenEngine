@@ -104,7 +104,8 @@ export async function checkZip(file, context) {
   // fields (D3c): each file checked first with an empty "acf", which brings its summary.
   const cf7 = cf7Of(checked, assets.schema);
   const acf = acfOf(checked);
-  const sends = wxrSends(checked, ctx.limits?.bytes, cf7?.ok ? cf7.send : null, acf ? acfBytes(acfEmpty()) : 0);
+  // The fixed pages' width as the theme's measured pages say it (B14), with each file.
+  const sends = wxrSends(checked, ctx.limits?.bytes, cf7?.ok ? cf7.send : null, acf ? acfBytes(acfEmpty()) : 0, plan?.result?.pageWidth ?? null);
   const tooLarge = tooLargeWords(sends, ctx.limits?.bytes, sizeLabel);
   const reports = [];
   // The first CHECK_FILES files are checked; the rest only when they are imported (the review of E3a, L2).
