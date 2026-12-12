@@ -100,7 +100,8 @@ test('inserted, a form\'s fields and a field are named from what they say', () =
     sf.edit.insert(doc, [0], doc.children[0].children.length, node);
     return node.props.name;
   });
-  assert.deepEqual(names, ['field-1', 'email-2', 'tel', 'message-2', 'field-2', 'field-3']);
+  // Radio buttons, a group of check boxes, a date and a number (D26) are numbered as a select is.
+  assert.deepEqual(names, ['field-1', 'email-2', 'tel', 'message-2', 'field-2', 'field-3', 'field-4', 'field-5', 'field-6', 'field-7']);
   assert.ok(sf.parse(sf.serialize(doc)));
 });
 
@@ -192,6 +193,11 @@ test('a select field\'s choices, one to a line', () => {
 test('the panel shows what a field\'s kind uses', () => {
   assert.ok(fieldAttrShown('select', 'options') && !fieldAttrShown('text', 'options'));
   assert.ok(!fieldAttrShown('checkbox', 'autocomplete') && fieldAttrShown('email', 'autocomplete') && fieldAttrShown('checkbox', 'label'));
+  // D26: choices for radio buttons and a group of check boxes; no autocomplete for them, a date nor a
+  // number; a group of check boxes is never required (forms.md §2.2).
+  for (const t of ['radio', 'checkboxes']) assert.ok(fieldAttrShown(t, 'options') && !fieldAttrShown(t, 'autocomplete'), t);
+  for (const t of ['date', 'number']) assert.ok(!fieldAttrShown(t, 'options') && !fieldAttrShown(t, 'autocomplete') && fieldAttrShown(t, 'required'), t);
+  assert.ok(!fieldAttrShown('checkboxes', 'required') && fieldAttrShown('radio', 'required'));
 });
 
 test('every kind of field and every kind of autocomplete has its words', () => {

@@ -434,20 +434,38 @@ export function createRenderer(schema, theme, baseCss) {
 
   // A field of a form (rendering.md §7.15): its label (with "required" in words when it is), its
   // hint and its control, in a box of its own. The ids come from the form's name and the field's.
+  // Radio buttons and a group of check boxes are a fieldset named by its legend, each choice's id the
+  // field's and its number after "_" (which no field's name has, so no other field's id is one).
   function renderField(node, indent, at, labels) {
     const p = node.props;
     const has = (k) => Object.prototype.hasOwnProperty.call(p, k);
     const words = wordsFor(labels.lang ?? 'ja');
     const id = `wge-${labels.form?.name ?? ''}_${p.name}`;
-    const required = p.required === 'true';
+    // A group of check boxes is never required: no browser checks "one at least" without a script (forms.md §2.2).
+    const required = p.required === 'true' && p.type !== 'checkboxes';
     const check = p.type === 'checkbox';
+    const group = p.type === 'radio' || p.type === 'checkboxes';
     const hint = has('hint') && p.hint !== '' ? `<p class="wge-field-hint" id="${id}_hint">${escapeText(p.hint)}</p>` : null;
-    const label = `<label class="wge-field-label" for="${id}">${escapeText(p.label)}${required ? ` <span class="wge-field-required">${escapeText(words.required)}</span>` : ''}</label>`;
+    const mark = required ? ` <span class="wge-field-required">${escapeText(words.required)}</span>` : '';
+    const label = group ? `<legend class="wge-field-label">${escapeText(p.label)}${mark}</legend>` : `<label class="wge-field-label" for="${id}">${escapeText(p.label)}${mark}</label>`;
     const named = ` id="${id}" name="${p.name}"`;
-    const tail = (required ? ' required=""' : '') + (has('autocomplete') && !check ? ` autocomplete="${p.autocomplete}"` : '') + (hint ? ` aria-describedby="${id}_hint"` : '');
+    const typed = ['text', 'email', 'tel', 'textarea', 'select'].includes(p.type);
+    const tail = (required ? ' required=""' : '') + (has('autocomplete') && typed ? ` autocomplete="${p.autocomplete}"` : '') + (hint ? ` aria-describedby="${id}_hint"` : '');
     const max = forms.maxLength[p.type];
+    if (group) {
+      const box = p.type === 'radio' ? 'radio' : 'checkbox';
+      const choices = (has('options') ? p.options.split('|') : []).map((c, i) => `<div class="wge-field-choice"><input class="wge-field-check" type="${box}" id="${id}_${i + 1}" name="${p.name}" value="${escapeAttr(c)}"${required ? ' required=""' : ''}><label for="${id}_${i + 1}">${escapeText(c)}</label></div>`);
+      const lines = [label, ...(hint ? [hint] : []), ...choices];
+      return `<fieldset${at} class="wge-field" id="${id}"${hint ? ` aria-describedby="${id}_hint"` : ''}>${lines.map((l) => `\n${indent}  ${l}`).join('')}\n${indent}</fieldset>`;
+    }
     let control;
-    if (p.type === 'textarea') {
+    if (p.type === 'date') {
+      // max: a year of four digits, as the server takes (a browser lets one type six).
+      control = [`<input class="wge-field-input" type="date"${named} max="9999-12-31"${tail}>`];
+    } else if (p.type === 'number') {
+      // Digits only, as the server takes: a text box the browser checks (pattern, maxlength) and phones type in digits.
+      control = [`<input class="wge-field-input" type="text" inputmode="numeric" pattern="[0-9]*"${named} maxlength="${max}" title="${escapeAttr(words.digits)}"${tail}>`];
+    } else if (p.type === 'textarea') {
       control = [`<textarea class="wge-field-input"${named} rows="6" maxlength="${max}"${tail}></textarea>`];
     } else if (p.type === 'select') {
       const choices = has('options') ? p.options.split('|') : [];

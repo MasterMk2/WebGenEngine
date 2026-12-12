@@ -380,6 +380,33 @@ check($status === 404 && $status2 === 404, 'one that is not there: 404');
 check($status === 403, 'changes to them need the editor\'s header (CSRF), as every other change');
 check(str_contains((string) file_get_contents($audit), '/api/inquiries/' . $first['id'] . '/delete'), 'deleting one is in the record of changes, as every change by someone signed in');
 [, , $listed] = $req('GET', '/api/inquiries', null, 'editor');
+// All of them as a CSV file (forms.md §7.2): for those who publish, a POST with the editor's header,
+// in the record of changes (its way only); the file as it is, oldest first, never kept by a cache.
+[$status, $headers, $csvSend] = $req('POST', '/api/inquiries/export', [], 'editor');
+// Written by the entry as it is read from its temporary file (never held as one string), its length said first.
+ob_start();
+if ($csvSend instanceof \Closure) {
+    $csvSend();
+}
+$csv = (string) ob_get_clean();
+check($csvSend instanceof \Closure && ($headers['Content-Length'] ?? null) === (string) strlen($csv) && strlen($csv) > 100, 'the CSV is sent as it is read, its length said: ' . json_encode([get_debug_type($csvSend), $headers['Content-Length'] ?? null, strlen($csv)]));
+$csvSend = null;
+$rows = explode("\r\n", substr($csv, 3));
+$numbers = array_map(static fn (string $r): int => (int) trim(explode(',', $r)[0], '"'), array_slice($rows, 1, -1));
+$sorted = array_column($listed['inquiries'], 'id');
+sort($sorted);
+check($status === 200 && $headers['Content-Type'] === 'text/csv; charset=utf-8' && preg_match('/^attachment; filename="inquiries-\d{8}-\d{4}\.csv"$/D', $headers['Content-Disposition'] ?? '') === 1
+    && $headers['Cache-Control'] === 'no-store, private' && $headers['X-Content-Type-Options'] === 'nosniff' && ($headers['X-WGE-Count'] ?? null) === (string) $listed['kept'],
+    'the CSV of them all: a file to save, never kept by a cache, how many said: ' . json_encode([$status, $headers['Content-Type'] ?? null, $headers['Content-Disposition'] ?? null]));
+// The forms "inquiry" and "other" both have a field "name": one column, headed by the newest message's label ("名").
+check($rows[0] === "\"番号\",\"受信日時\",\"ページ\",\"フォーム\",\"状態\",\"名\",\"メールアドレス\",\"電話番号\",\"種類\",\"内容\",\"同意する\"" && str_starts_with((string) $csv, "\xEF\xBB\xBF") && end($rows) === '' && $numbers === $sorted,
+    'UTF-8 with its BOM, a row for each (CRLF), oldest first, a column for each field\'s name: ' . json_encode([$rows[0], $numbers], JSON_UNESCAPED_UNICODE));
+check(preg_match('/^"\d+","\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}","お問い合わせ","inquiry","(?:既読|未読)"/u', $rows[1]) === 1, 'each row: its number, when it came, its page, its form, read or not: ' . $rows[1]);
+[$status] = $req('POST', '/api/inquiries/export', [], 'writer');
+[$status2] = $req('POST', '/api/inquiries/export', [], 'editor', ['x-wge-request' => '']);
+[$status3] = $req('GET', '/api/inquiries/export', null, 'editor');
+check($status === 403 && $status2 === 403 && $status3 !== 200, 'a writer may not take them out, nor a request without the editor\'s header, nor a GET: ' . json_encode([$status, $status2, $status3]));
+check(str_contains((string) file_get_contents($audit), '"path":"/api/inquiries/export","status":200') && !str_contains((string) file_get_contents($audit), '合成'), 'taking them out is in the record of changes, without what they say');
 [$status, , $body] = $req('GET', '/api/inquiries/count', null, 'editor');
 check($status === 200 && $body === ['wge' => 1, 'ok' => true, 'unread' => $listed['unread'], 'kept' => $listed['kept'], 'limit' => $listed['limit']], 'how many only (the list of pages asks this), as the list says');
 [$status] = $req('GET', '/api/inquiries/count', null, 'writer');
@@ -2166,6 +2193,229 @@ $clock += 600_001;
 ($psw->send)($applicant);
 check($psRan($psw) === ['wide:tell-2 notify skipped one-mail', 'wide:tell-1 notify ok'], 'six notices that meet: one sent, the rest one row: ' . json_encode($psRan($psw)));
 $ps = $psl = $psu = $psh = $psw = null;
+
+// ------------------------------------------------- part 13: the CSV of the messages (forms.md §7.2)
+
+// The CSV of an answer of Forms::manage, read from its temporary file.
+$csvOf = static fn (array $reply): ?string => is_resource($reply['file'] ?? null) ? (string) stream_get_contents($reply['file'], -1, 0) : null;
+// Two forms on a page, a field of each with the same label; what anyone types starts as a formula does.
+$cDb = TestDb::open('sqlite::memory:');
+$cDir = $tmp . '/csv';
+$cForms = new Forms($cDb, $format, $plain, $cDir, 'https://example.com/', $editor, [$editor], null, $now, timeZone: 'UTC');
+$cApi = new Api($cDb, $cDir, $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('x', $schema), formAction: $cForms->actionFor(...));
+$cPage = static fn (string $nameLabel): string => "<Form name=\"a\">\n  <Field type=\"text\" name=\"name\" label=\"{$nameLabel}\" />\n  <Field type=\"textarea\" name=\"note\" label=\"内容\" />\n  <Field type=\"checkbox\" name=\"agree\" label=\"同意\" />\n  <Submit>送る</Submit>\n</Form>\n"
+    . "<Form name=\"b\">\n  <Field type=\"text\" name=\"who\" label=\"お名前\" />\n  <Submit>送る</Submit>\n</Form>\n";
+$cCall = static function (string $path, array $body) use ($cApi, $call): array {
+    return $call($cApi, $path, $body);
+};
+$cCall('/api/pages/top/load', ['initialSource' => $cPage('お名前')]);
+$cCall('/api/pages/top/publish', ['revision' => 0]);
+$cSend = static fn (string $form, array $fields): string => $cForms->receive('top', $form, http_build_query($fields, '', '&', PHP_QUERY_RFC1738), ['content-type' => 'application/x-www-form-urlencoded', 'origin' => 'https://example.com']);
+$clock = 1_800_000_000_000;
+$cAt = static function () use (&$clock): string {
+    return gmdate('Y-m-d H:i:s', intdiv($clock, 1000));
+};
+$sentAll = [$cSend('a', ['name' => '=1+2', 'note' => "\"引用\", カンマ\r\n2 行目", 'agree' => 'on'])];
+$t1 = $cAt();
+$clock += 61_000;
+$sentAll[] = $cSend('b', ['who' => '＠全角']);
+$t2 = $cAt();
+$clock += 61_000;
+$sentAll[] = $cSend('a', ['name' => '-5', 'note' => "\tタブ"]);
+$t3 = $cAt();
+$cForms->manage('POST', '/api/inquiries/1/read', ['read' => true]);
+[$status, $out] = $cForms->manage('POST', '/api/inquiries/export', []);
+$want = "\xEF\xBB\xBF" . '"番号","受信日時","ページ","フォーム","状態","お名前（name）","内容","同意","お名前（who）"' . "\r\n"
+    . "\"1\",\"{$t1}\",\"トップページ\",\"a\",\"既読\",\"'=1+2\",\"\"\"引用\"\", カンマ\n2 行目\",\"チェックあり\",\"\"\r\n"
+    . "\"2\",\"{$t2}\",\"トップページ\",\"b\",\"未読\",\"\",\"\",\"\",\"'＠全角\"\r\n"
+    . "\"3\",\"{$t3}\",\"トップページ\",\"a\",\"未読\",\"'-5\",\"'\tタブ\",\"チェックなし\",\"\"\r\n";
+check($sentAll === array_fill(0, 3, 'https://example.com/_wge/forms/sent.html') && $status === 200 && $csvOf($out) === $want && $out['length'] === strlen($want) && $out['count'] === 3 && $out['filename'] === 'inquiries-' . gmdate('Ymd-Hi', intdiv($clock, 1000)) . '.csv',
+    'the CSV: oldest first, times in the site\'s zone, a column a field name (labels alike told apart by the name), quotes doubled, line ends in a cell kept, a check box in words, and what starts as a formula starts with \' : ' . json_encode([$csvOf($out)], JSON_UNESCAPED_UNICODE));
+// The label a field has now heads its column; a message whose fields cannot be read is a row of its own still.
+[, $saved] = $cCall('/api/pages/top/draft', ['source' => $cPage('氏名'), 'baseRevision' => 0]);
+[$status] = $cCall('/api/pages/top/publish', ['revision' => $saved['revision'] ?? -1]);
+$clock += 61_000;
+$cSend('a', ['name' => '合成 花子']);
+$cDb->prepare("INSERT INTO form_messages (page, form, at, fields, read_at) VALUES ('top', 'a', ?, 'not json', NULL)")->execute([$clock + 1]);
+[, $out] = $cForms->manage('POST', '/api/inquiries/export', []);
+$lines = explode("\r\n", (string) $csvOf($out));
+check($status === 200 && $lines[0] === "\xEF\xBB\xBF" . '"番号","受信日時","ページ","フォーム","状態","氏名","内容","同意","お名前"' && str_ends_with($lines[4], '"未読","合成 花子","","チェックなし",""') && str_ends_with($lines[5], '"a","未読","","","",""') && $out['count'] === 5,
+    'the newest label heads the column; a message that cannot be read is a row with its cells empty: ' . json_encode(array_slice($lines, 0, 6), JSON_UNESCAPED_UNICODE));
+// Each cell: quoted; what a spreadsheet would take for a formula made words (=, +, -, @, |, a tab, a line end, the wide ones).
+$cells = [];
+foreach (['=A1', '+1', '-1', '@x', "\tx", "\rx", "\nx", '＝1', '＋1', '－1', '＠x', 'a=b', '', '"', '合成'] as $v) {
+    $cells[] = Forms::csvCell($v);
+}
+check($cells === ['"\'=A1"', '"\'+1"', '"\'-1"', '"\'@x"', "\"'\tx\"", "\"'\rx\"", "\"'\nx\"", '"\'＝1"', '"\'＋1"', '"\'－1"', '"\'＠x"', '"a=b"', '""', '""""', '"合成"'],
+    'a cell: quoted, its quotes doubled, a formula\'s start made words: ' . json_encode($cells, JSON_UNESCAPED_UNICODE));
+// Past spaces and marks not seen, the pipe, the small ＝＋ and the minus sign (the review of #240, low 1), and bytes
+// not UTF-8 (its info 1: the test cannot read them): made words too. Spaces before words stay as they are.
+$guarded = [' =1+1', '  +1', "\u{00A0}=1+1", "\u{3000}=1+1", "\u{200B}=1+1", "\u{FEFF}=1+1", "\u{202E}=1+1", "\u{2066}@x", "\x0B=1", "\x00=1", "\u{0085}+1", "\u{00AD}=1", "\u{061C}=1", "\u{2060}-1", "\u{202F}=1", "\t =1",
+    '|cmd', "\u{2212}1+1", "\u{FE66}1", "\u{FE62}1", "=1+1\xFF", "\xFF=1", "a\xFF"];
+$cells = array_map(Forms::csvCell(...), $guarded);
+$notGuarded = array_map(Forms::csvCell(...), [' 合成', "\u{3000}花子", ' ', 'a|b', '1−2']);
+check($cells === array_map(static fn (string $v): string => '"\'' . $v . '"', $guarded) && $notGuarded === ['" 合成"', "\"\u{3000}花子\"", '" "', '"a|b"', '"1−2"'],
+    'a formula past spaces or marks not seen, a pipe, the small and the minus sign, bytes not UTF-8: made words; spaces before words kept as they are: '
+    . json_encode([$cells, $notGuarded], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+// None kept: the header only.
+$eForms = new Forms(TestDb::open('sqlite::memory:'), $format, $plain, $tmp . '/csv-none', 'https://example.com/', $editor, [$editor], null, $now);
+check($csvOf($eForms->manage('POST', '/api/inquiries/export', [])[1]) === "\xEF\xBB\xBF\"番号\",\"受信日時\",\"ページ\",\"フォーム\",\"状態\"\r\n", 'none kept (no table yet): the header only');
+// Not made (here: a table without a column the second read asks for): a 500 that says so, so the record of
+// changes has it (the review's info 7). (On MySQL the table made so still had the column: SQLite's only.)
+if (TestDb::sqliteOnly('a table made without a column (SQLite\'s CREATE TABLE as written)')) {
+    $fDb = TestDb::open('sqlite::memory:');
+    $fDb->exec('CREATE TABLE form_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, page TEXT NOT NULL, form TEXT NOT NULL, at INTEGER NOT NULL, fields TEXT NOT NULL)');
+    $fDb->exec("INSERT INTO form_messages (page, form, at, fields) VALUES ('top', 'a', 1, '[]')");
+    $fForms = new Forms($fDb, $format, $plain, $tmp . '/csv-failed', 'https://example.com/', $editor, [$editor], null, $now);
+    $logged = ini_set('error_log', $tmp . '/csv-failed.log');
+    [$status, $failed] = $fForms->manage('POST', '/api/inquiries/export', []);
+    ini_set('error_log', (string) $logged);
+    check($status === 500 && $failed['reason'] === 'export-failed' && !isset($failed['file']) && str_contains($failed['message'] ?? '', 'CSV ファイルを作成できませんでした'), 'a CSV not made: a 500 that says so: ' . json_encode([$status, array_diff_key($failed, ['file' => 1])], JSON_UNESCAPED_UNICODE));
+    $fForms = $fDb = $failed = null;
+}
+$cDb = $cForms = $cApi = $eForms = null;
+
+// Made a few rows at a time and never held whole (the review of #240, middle 1: 2,000 messages of
+// 10,000 four-byte characters took a CSV of some 80 MB at once, and a server of 128 MB stopped): 300 such
+// messages (a CSV of some 12 MB) take a few MB more than none, not the CSV's size and more.
+$mDbig = TestDb::open('sqlite::memory:');
+$mBig = new Forms($mDbig, $format, $plain, $tmp . '/csv-big', 'https://example.com/', $editor, [$editor], null, $now, ['form' => 1000, 'all' => 1000, 'windowMs' => 600_000, 'kept' => 2000], timeZone: 'UTC');
+$mApi = new Api($mDbig, $tmp . '/csv-big', $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('x', $schema), formAction: $mBig->actionFor(...));
+$call($mApi, '/api/pages/top/load', ['initialSource' => "<Form name=\"a\">\n  <Field type=\"textarea\" name=\"note\" label=\"内容\" />\n  <Submit>送る</Submit>\n</Form>\n"]);
+$call($mApi, '/api/pages/top/publish', ['revision' => 0]);
+$mBig->receive('top', 'a', 'note=x', ['content-type' => 'application/x-www-form-urlencoded']);
+$bigFields = json_encode([['name' => 'note', 'label' => '内容', 'type' => 'textarea', 'value' => str_repeat("\u{1F600}", 10_000)]], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+$insert = $mDbig->prepare("INSERT INTO form_messages (page, form, at, fields, read_at) VALUES ('top', 'a', ?, ?, NULL)");
+$mDbig->exec('BEGIN');
+for ($i = 0; $i < 300; $i++) {
+    $insert->execute([$clock + 1 + $i, $bigFields]);
+}
+$mDbig->exec('COMMIT');
+gc_collect_cycles();
+memory_reset_peak_usage();
+$before = memory_get_usage();
+[$status, $big] = $mBig->manage('POST', '/api/inquiries/export', []);
+$grew = memory_get_peak_usage() - $before;
+check($status === 200 && $big['count'] === 301 && $big['length'] > 12_000_000 && $grew < 8 * 1048576, 'a CSV of some 12 MB (300 messages of 10,000 4-byte characters) made with a few MB, never held whole: ' . round($grew / 1048576, 1) . ' MB more at the most');
+// And sent as it is read (as the entry sends it, Forms::sendCsv; PHP's output passed on a piece at a time): its bytes all, in a few MB.
+$sentBytes = 0;
+$hash = hash_init('sha256');
+memory_reset_peak_usage();
+$before = memory_get_usage();
+ob_start(static function (string $piece) use (&$sentBytes, $hash): string {
+    $sentBytes += strlen($piece);
+    hash_update($hash, $piece);
+    return '';
+}, 65_536);
+Forms::sendCsv($big['file']);
+ob_end_clean();
+$grew = memory_get_peak_usage() - $before;
+// (What was sent is what was written: its last row the last message's.)
+$whole = (string) stream_get_contents($big['file'], -1, 0);
+check($sentBytes === $big['length'] && $grew < 8 * 1048576 && hash_final($hash) === hash('sha256', $whole) && str_ends_with($whole, '"a","未読","' . str_repeat("\u{1F600}", 10_000) . "\"\r\n") && substr_count($whole, "\r\n") === 302,
+    'the CSV sent a piece at a time, every byte of it, in a few MB: ' . json_encode([$sentBytes, $big['length'], round($grew / 1048576, 1)]));
+Forms::csvDone($big['file'], $big['path']);
+$big = $whole = $insert = $mBig = $mApi = $mDbig = $hash = null;
+
+// Its temporary file (the review of #240's second look, low 1): in WGE's data folder, 0600, its name gone
+// at once where the system lets it (so a process killed while it sends leaves nothing); one a request cut
+// off left is taken away at the next CSV, nothing else of the folder, a link neither followed nor written.
+$lDir = $tmp . '/csv-data';
+mkdir($lDir, 0700, true);
+$lDb = TestDb::open('sqlite::memory:');
+$lForms = new Forms($lDb, $format, $plain, $tmp . '/csv-data-site', 'https://example.com/', $editor, [$editor], null, $now, dataDir: $lDir);
+file_put_contents($lDir . '/.csv-0123456789abcdef.tmp', "\xEF\xBB\xBF\"番号\" left by a request cut off");
+file_put_contents($lDir . '/.csv-keep.tmp', 'not of the name');
+file_put_contents($lDir . '/wge.json', '{}');
+$target = $tmp . '/csv-link-target.txt';
+file_put_contents($target, 'never written');
+$linked = DIRECTORY_SEPARATOR === '/' && @symlink($target, $lDir . '/.csv-fedcba9876543210.tmp');
+[$status, $lOut] = $lForms->manage('POST', '/api/inquiries/export', []);
+$meta = is_resource($lOut['file'] ?? null) ? stream_get_meta_data($lOut['file']) : [];
+$mode = is_resource($lOut['file'] ?? null) ? fstat($lOut['file'])['mode'] & 0777 : -1;
+$during = array_values(array_filter(scandir($lDir) ?: [], static fn (string $f): bool => str_starts_with($f, '.csv-')));
+Forms::csvDone($lOut['file'], $lOut['path']);
+$after = array_values(array_filter(scandir($lDir) ?: [], static fn (string $f): bool => str_starts_with($f, '.csv-')));
+check($status === 200 && dirname((string) ($meta['uri'] ?? '')) === $lDir && (DIRECTORY_SEPARATOR !== '/' || ($mode === 0600 && $lOut['path'] === null))
+    && $during === array_values(array_filter(['.csv-fedcba9876543210.tmp', '.csv-keep.tmp'], static fn (string $f): bool => $f !== '.csv-fedcba9876543210.tmp' || $linked))
+    && $after === $during && is_file($lDir . '/wge.json') && file_get_contents($target) === 'never written',
+    'the CSV\'s temporary file: in the data folder, 0600, its name gone while it is held; the one left before taken away, nothing else, the link left as it is: ' . json_encode([$meta['uri'] ?? null, decoct($mode), $lOut['path'] ?? null, $during, $after]));
+$lForms = $lDb = $lOut = null;
+
+// ------------------------------------------------- part 14: radio buttons, a group of check boxes, a date, a number (forms.md §2.2)
+
+$tDb = TestDb::open('sqlite::memory:');
+$tDir = $tmp . '/kinds';
+$tForms = new Forms($tDb, $format, $plain, $tDir, 'https://example.com/', $editor, [$editor], null, $now, timeZone: 'UTC');
+$tApi = new Api($tDb, $tDir, $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('x', $schema), formAction: $tForms->actionFor(...));
+$tSource = static fn (string $fields): string => "<Form name=\"apply\">\n  <Field type=\"text\" name=\"name\" label=\"お名前\" />\n{$fields}  <Submit>送る</Submit>\n</Form>\n";
+$kinds = "  <Field type=\"radio\" name=\"style\" label=\"参加の形\" options=\"見学|出展 &amp; 協賛\" required=\"true\" />\n"
+    . "  <Field type=\"checkboxes\" name=\"days\" label=\"参加する日\" options=\"1 日目|2 日目|3 日目\" />\n"
+    . "  <Field type=\"date\" name=\"day\" label=\"希望日\" required=\"true\" />\n"
+    . "  <Field type=\"number\" name=\"people\" label=\"人数\" />\n";
+// Publishing: choices for radio buttons and a group; a group is never required; the longest each lets one type counted.
+$tProblem = static function (string $id, string $fields) use ($tDb, $tForms, $call, $tApi, $tSource): ?string {
+    $call($tApi, "/api/pages/{$id}/load", ['initialSource' => $tSource($fields), 'meta' => ['title' => $id, 'path' => "{$id}.html"]]);
+    return $tForms->publishProblem($id, 0)['problem'] ?? null;
+};
+check($tProblem('p1', $kinds) === null, 'a form of radio buttons, a group of check boxes, a date and a number is published');
+check($tProblem('p2', "  <Field type=\"radio\" name=\"r\" label=\"R\" />\n") === 'no-choices' && $tProblem('p3', "  <Field type=\"checkboxes\" name=\"c\" label=\"C\" />\n") === 'no-choices', 'radio buttons and a group without choices: refused');
+$call($tApi, '/api/pages/p4/load', ['initialSource' => $tSource("  <Field type=\"checkboxes\" name=\"c\" label=\"C\" options=\"a|b\" required=\"true\" />\n")]);
+$required = $tForms->publishProblem('p4', 0);
+check(($required['problem'] ?? null) === 'checkboxes-required' && ($required['field'] ?? null) === 'c' && str_contains($required['message'] ?? '', '必須にできません'), 'a group of check boxes required: refused (no browser checks "one at least" without a script): ' . json_encode($required, JSON_UNESCAPED_UNICODE));
+$many = implode('|', array_map(static fn (int $i): string => sprintf('%02d', $i) . str_repeat('あ', 98), range(1, 30)));
+check($tProblem('p5', "  <Field type=\"textarea\" name=\"t1\" label=\"T\" />\n  <Field type=\"textarea\" name=\"t2\" label=\"T\" />\n  <Field type=\"checkboxes\" name=\"c\" label=\"C\" options=\"{$many}\" />\n") === 'too-long',
+    'a group counts all its choices, one to a line (2 × 4,000 + 30 × 100 + 29 > 10,000): too long to take');
+check($tProblem('p6', "  <Field type=\"textarea\" name=\"t1\" label=\"T\" />\n  <Field type=\"textarea\" name=\"t2\" label=\"T\" />\n  <Field type=\"radio\" name=\"c\" label=\"C\" options=\"{$many}\" />\n") === null, 'radio buttons count their longest choice only');
+$call($tApi, '/api/pages/p1/publish', ['revision' => 0]);
+$html = (string) file_get_contents($tDir . '/p1.html');
+check(str_contains($html, '<fieldset class="wge-field" id="wge-apply_style">') && str_contains($html, 'type="date" id="wge-apply_day" name="day" max="9999-12-31" required=""') && str_contains($html, 'inputmode="numeric" pattern="[0-9]*" id="wge-apply_people"'), 'published as fieldsets, a date field and a field of digits');
+// Taking them: what a browser sends, kept; anything else refused as invalid.
+$tSend = static function (string $body) use ($tForms): string {
+    return basename($tForms->receive('p1', 'apply', $body, ['content-type' => 'application/x-www-form-urlencoded', 'origin' => 'https://example.com']), '.html');
+};
+$enc = static fn (string $s): string => rawurlencode($s);
+$base = 'name=a&style=' . $enc('見学') . '&day=2026-12-24';
+$taken = [$tSend($base . '&days=' . $enc('3 日目') . '&days=' . $enc('1 日目') . '&people=0042'), $tSend('style=' . $enc('出展 & 協賛') . '&day=2028-02-29'), $tSend($base . '&people=')];
+$kept = array_map(static fn (string $f): array => array_column(json_decode($f, true), 'value', 'name'), $tDb->query('SELECT fields FROM form_messages ORDER BY id')->fetchAll(PDO::FETCH_COLUMN));
+check($taken === ['sent', 'sent', 'sent'] && $kept[0] === ['name' => 'a', 'style' => '見学', 'days' => "1 日目\n3 日目", 'day' => '2026-12-24', 'people' => '0042'] && $kept[1]['days'] === '' && $kept[1]['style'] === '出展 & 協賛' && $kept[2]['people'] === '',
+    'taken: a radio button\'s choice, the boxes checked (in the field\'s order, one to a line), a date that is, digits as typed; none checked, none typed, empty: ' . json_encode([$taken, $kept], JSON_UNESCAPED_UNICODE));
+$refused = [];
+foreach ([
+    'a choice the radio buttons do not have' => 'name=a&style=' . $enc('飲食') . '&day=2026-12-24',
+    'radio buttons left (required)' => 'name=a&day=2026-12-24',
+    'a radio button twice' => $base . '&style=' . $enc('見学'),
+    'a box the group does not have' => $base . '&days=' . $enc('4 日目'),
+    'more boxes than the group has' => $base . str_repeat('&days=' . $enc('1 日目'), 4),
+    'a day there is not' => 'name=a&style=' . $enc('見学') . '&day=2026-02-30',
+    'a date of another shape' => 'name=a&style=' . $enc('見学') . '&day=2026%2F12%2F24',
+    'a year of five digits' => 'name=a&style=' . $enc('見学') . '&day=12026-12-24',
+    'the year 0' => 'name=a&style=' . $enc('見学') . '&day=0000-01-01',
+    'a date left (required)' => 'name=a&style=' . $enc('見学') . '&day=',
+    'a number with a letter' => $base . '&people=12a',
+    'a number below zero' => $base . '&people=-1',
+    'wide digits' => $base . '&people=' . $enc('１２'),
+    'a number of 16 digits' => $base . '&people=' . str_repeat('9', 16),
+    'a decimal' => $base . '&people=1.5',
+    'a one-line field twice' => $base . '&name=b',
+] as $what => $body) {
+    $refused[$what] = $tSend($body);
+}
+check(array_unique(array_values($refused)) === ['error-invalid'], 'refused as invalid: ' . json_encode($refused, JSON_UNESCAPED_UNICODE));
+check($tSend($base . '&people=' . str_repeat('9', 15)) === 'sent' && $tSend('name=a&style=' . $enc('見学') . '&day=9999-12-31') === 'sent', '15 digits, and the last day of the year 9999: taken');
+// A group since taken out of the form, two of its boxes sent from a page opened before: the page changed (not invalid).
+check($tSend($base . '&gone=a&gone=b') === 'error-changed', 'a name the form no longer has, sent twice: changed, so the visitor opens the page again');
+// In the CSV and the e-mail notice, the boxes checked: one to a line in the CSV's cell, on one line in the notice.
+$csv = (string) $csvOf($tForms->manage('POST', '/api/inquiries/export', [])[1]);
+$field = new ReflectionMethod(FormNotices::class, 'field');
+check(str_contains($csv, "\"1 日目\n3 日目\"") && $field->invoke(null, ['name' => 'days', 'label' => '参加する日', 'type' => 'checkboxes', 'value' => "1 日目\n3 日目"]) === ['参加する日：1 日目、3 日目'] && $field->invoke(null, ['name' => 'days', 'label' => '参加する日', 'type' => 'checkboxes', 'value' => '']) === ['参加する日：（未入力）'],
+    'the boxes checked: in the CSV one to a line, in the notice on one line');
+// A rule's "contains" of a group is one of its choices whole; a radio's "equals" as a select's (rules.md).
+check(FormRules::meets(['if' => ['all' => [['field' => 'days', 'is' => 'contains', 'value' => '1 日目']]]], [['name' => 'days', 'type' => 'checkboxes', 'value' => "1 日目\n3 日目"]])
+    && !FormRules::meets(['if' => ['all' => [['field' => 'days', 'is' => 'contains', 'value' => '日目']]]], [['name' => 'days', 'type' => 'checkboxes', 'value' => "1 日目\n3 日目"]])
+    && FormRules::meets(['if' => ['all' => [['field' => 'days', 'is' => 'contains', 'value' => '日目']]]], [['name' => 'days', 'type' => 'text', 'value' => '1 日目']]),
+    'a group\'s "contains": one of its choices whole, never part of one (another kind of field: part of its words, as before)');
+$tDb = $tForms = $tApi = null;
 
 removeTree($tmp);
 if (is_file($audit)) {

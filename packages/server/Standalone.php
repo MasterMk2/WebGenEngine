@@ -90,7 +90,8 @@ final class Standalone
         ['POST', self::FORM_POST, 'open'],
         ['GET', '#^/api/inquiries(?:/\d{1,12}|/count)?$#D', 'publish'],
         ['POST', '#^/api/inquiries/\d{1,12}/(?:read|delete)$#D', 'publish'],
-        ['POST', '#^/api/inquiries/delete$#D', 'publish'],
+        // Many deleted at once, or all taken out as a CSV file (forms.md §7.2): as the list, for those who publish.
+        ['POST', '#^/api/inquiries/(?:delete|export)$#D', 'publish'],
         // Telling people by e-mail that a message came (mail.md §4): where someone's personal data
         // may be sent, so admins only. The list says to editors whether it is on, without the addresses.
         ['GET', '#^/api/inquiries/notify$#D', 'admin'],
@@ -516,7 +517,7 @@ final class Standalone
     /**
      * @param string $target the request target as received (path and query, not decoded)
      * @param array<string, string> $headers lower-case names
-     * @return array{0: int, 1: array<string, string>, 2: string}
+     * @return array{0: int, 1: array<string, string>, 2: string|\Closure(): void} the body, or what writes it (the CSV of the messages)
      */
     public function handle(string $method, string $target, string $body, array $headers): array
     {
@@ -622,6 +623,11 @@ final class Standalone
                 return self::json(403, ['ok' => false, 'reason' => 'enroll', 'enroll' => true, 'account' => $account, 'message' => self::MESSAGES['enroll']]);
             }
             [$status, $reply] = $this->api->handle('GET', '/api/ping', '', $headers);
+            // While cron is not running, opening the editor tells the admins by e-mail what turned bad or
+            // good again (security-status.md §13): sent once the answer is out, the answer unchanged.
+            if ($status === 200) {
+                $this->security?->tell($this->notices, opening: true);
+            }
             // Where the second step is each one's choice (optional), one who has not set it up is told
             // it is advised: the screens show a link to it (standalone.md §10.3).
             $suggest = !$this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']);
@@ -665,6 +671,19 @@ final class Standalone
                 return self::json(404, $this->formsOffReply());
             }
             [$status, $reply] = $this->forms->manage($method, $target, self::input($body));
+            // The CSV of them all is sent as the file it is (forms.md §7.2), from its temporary file as
+            // it is read: never held as one string (it may weigh some 80 MB).
+            if ($status === 200 && isset($reply['file'])) {
+                [$file, $path] = [$reply['file'], $reply['path']];
+                $send = static function () use ($file, $path): void {
+                    try {
+                        Forms::sendCsv($file);
+                    } finally {
+                        Forms::csvDone($file, $path);
+                    }
+                };
+                return [200, ['Content-Type' => 'text/csv; charset=utf-8', 'Content-Disposition' => 'attachment; filename="' . $reply['filename'] . '"', 'Content-Length' => (string) $reply['length'], 'X-WGE-Count' => (string) $reply['count']] + self::HEADERS, $send];
+            }
             return self::json($status, $reply);
         }
         // The forms' rules (rules.md): what they name is checked against the forms published now.
