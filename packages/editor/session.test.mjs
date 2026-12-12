@@ -67,6 +67,9 @@ test('after signing in, it goes back to one of the editor\'s own pages only', ()
   assert.equal(nextPage('#next=import.html'), 'import.html');
   assert.equal(nextPage('#next=design.html'), 'design.html');
   assert.equal(nextPage('#next=home.html'), 'home.html');
+  // A plugin's screen (plugin-admin-ui.md §3), with the id after #id=.
+  assert.equal(nextPage('#next=plugin-ui.html%23id%3Dstall-map'), 'plugin-ui.html#id=stall-map');
+  assert.equal(nextPage('#next=plugin-ui.html'), 'plugin-ui.html');
   // The editor without a page (/editor/, where the server's root goes) is the home; with one, that page.
   assert.equal(nextPage('#next=index.html'), 'home.html');
   assert.equal(nextPage('#next=index.html%23p%3Dtop'), 'index.html#p=top');

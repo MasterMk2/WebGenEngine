@@ -5591,21 +5591,52 @@ foreach ($auRefused as $what => [$manifest, $where]) {
     }
 }
 check($auWrong === [], 'each mistake in adminUi or its rights refused where it is: ' . implode('; ', $auWrong));
-// The names of WGE's own screens a label may not take: those of the editor's menu in both languages
-// (words/ja|en/nav.json: its items, but the one with a count in it, and the list's names).
+// The names of WGE's own screens a label may not take (the review of #299, low 1): in both languages,
+// the editor menu's items, lists and groups (words/ja|en/nav.json, but the words with a count in them),
+// each screen's name and title in the words' tables (<group>.name, <group>.title without " – WebGenEngine"),
+// and the title of every page of the editor (<title>, those not in the tables yet: Japanese).
 $auReserved = [];
+$auSuffix = ' – WebGenEngine';
 foreach (['ja', 'en'] as $auLang) {
-    foreach (json_decode((string) file_get_contents(dirname(__DIR__) . "/editor/words/{$auLang}/nav.json"), true, 512, JSON_THROW_ON_ERROR) as $auKey => $auWord) {
-        if (preg_match('/^nav\.(?:item|list)\./', $auKey) === 1 && !str_contains($auWord, '{')) {
-            $auReserved[] = $auWord;
+    foreach (glob(dirname(__DIR__) . "/editor/words/{$auLang}/*.json") as $auFile) {
+        foreach (json_decode((string) file_get_contents($auFile), true, 512, JSON_THROW_ON_ERROR) as $auKey => $auWord) {
+            if (!is_string($auWord) || str_contains($auWord, '{')) {
+                continue;
+            }
+            if (preg_match('/^nav\.(?:item|list|group)\./', $auKey) === 1 || preg_match('/^[a-z-]+\.(?:name|title)$/D', $auKey) === 1) {
+                $auReserved[] = str_ends_with($auWord, $auSuffix) ? substr($auWord, 0, -strlen($auSuffix)) : $auWord;
+            }
         }
+    }
+}
+foreach (glob(dirname(__DIR__) . '/editor/*.html') as $auPage) {
+    if (preg_match('#<title[^>]*>([^<]+)' . preg_quote($auSuffix, '#') . '</title>#u', (string) file_get_contents($auPage), $auTitle) === 1) {
+        $auReserved[] = $auTitle[1];
     }
 }
 $auReserved = array_values(array_unique($auReserved));
 sort($auReserved);
 $auKept = Plugins::SCREEN_NAMES;
 sort($auKept);
-check(count($auReserved) >= 30 && $auKept === $auReserved, 'the names a label may not take are the editor menu\'s, in Japanese and English (words/*/nav.json): ' . json_encode([$auReserved, $auKept], JSON_UNESCAPED_UNICODE));
+check(count($auReserved) >= 50 && $auKept === $auReserved, 'the names a label may not take are the editor\'s screens\', menu\'s and groups\', in Japanese and English (words/*/*.json, the pages\' titles): ' . json_encode([array_values(array_diff($auReserved, $auKept)), array_values(array_diff($auKept, $auReserved))], JSON_UNESCAPED_UNICODE));
+// Nor one of them followed by a bracket, as the menu's items with a count are (「セキュリティ（要対応 1）」).
+$auCounted = [];
+$auCounts = ['セキュリティ（要対応 1）', 'お問い合わせ（未読 3）', 'セキュリティ（確認できません）', 'Security (2 to fix)', 'Inquiries (3 unread)', 'Security (cannot be checked)', 'ﾎｰﾑ(1)', 'アカウント（2）', '管理（3）'];
+foreach (['ja', 'en'] as $auLang) {
+    foreach (json_decode((string) file_get_contents(dirname(__DIR__) . "/editor/words/{$auLang}/nav.json"), true, 512, JSON_THROW_ON_ERROR) as $auWord) {
+        if (is_string($auWord) && str_contains($auWord, '{')) {
+            $auCounts[] = str_replace(['{count}'], ['1'], $auWord);
+        }
+    }
+}
+foreach ($auCounts as $auLabel) {
+    $auCounted[$auLabel] = Plugins::check('g', $au(['label' => $auLabel] + $auUi, ['data-types', 'admin-ui']))[0] ?? null;
+}
+$auOther = [];
+foreach (['セキュリティ対策', 'ホームの地図（試作）', 'Security memo (1)', '(ホーム)'] as $auLabel) {
+    $auOther[$auLabel] = Plugins::check('g', $au(['label' => $auLabel] + $auUi, ['data-types', 'admin-ui']));
+}
+check(array_values(array_unique($auCounted)) === ['adminUi.label'] && array_values($auOther) === [null, null, null, null], 'a WGE screen\'s name with a bracket after it (a count): refused; a name only beginning with one: taken: ' . json_encode([array_filter($auCounted, static fn ($p) => $p === null), array_filter($auOther)], JSON_UNESCAPED_UNICODE));
 // Nor those written another way that reads the same (§9.2): padded, spaced inside, in another case,
 // in the other width (half-width kana, full-width letters and signs), with a blank (U+2800).
 $auPadded = [];

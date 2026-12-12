@@ -93,21 +93,48 @@ export function questionsFor(ping) {
   return asks;
 }
 
+// A plugin's id (Plugins::ID), as its screen's address and item take it.
+const PLUGIN_ID = /^[a-z][a-z0-9-]{0,31}$/;
+
 /**
- * The items to show, in their order, for this person and place: those `who` lets whose question (if
- * any) answered yes ($answered, a set of the questions' names). Each {id, href, label, group}.
+ * The plugins' screens as items (plugin-admin-ui.md §3.2), from GET /api/plugin-ui's rows: those the
+ * server gives this person (it gives one only the screens one may open), in the plugins' ids' order,
+ * each under its plugin's label as given (the page writes it as text), in the group 「プラグイン」.
  */
-export function navItems(ping, answered) {
-  const role = roleOf(ping?.account);
-  const yes = answered instanceof Set ? answered : new Set(answered ?? []);
-  return NAV_ITEMS
-    .filter((item) => mayHave(role, item.who) && (item.ask === undefined || yes.has(item.ask)))
-    .map(({ id, href, label, group }) => ({ id, href, label: id === 'list' ? listLabel(ping) : label, group }));
+function screenItems(screens) {
+  const group = words('nav.group.plugins');
+  return (Array.isArray(screens) ? screens : [])
+    .filter((s) => s && typeof s.id === 'string' && PLUGIN_ID.test(s.id) && typeof s.label === 'string' && s.label !== '')
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((s) => ({ id: `plugin-ui-${s.id}`, href: `plugin-ui.html#id=${s.id}`, label: s.label, group }));
 }
 
-/** The item of the screen at `pathname` (its last name), for aria-current; null for a screen without the navigation. */
-export function currentOf(pathname) {
+/**
+ * The items to show, in their order, for this person and place: those `who` lets whose question (if
+ * any) answered yes ($answered, a set of the questions' names), and the plugins' screens (`screens`,
+ * GET /api/plugin-ui's rows) as their own group before the admin's (§3.2). Each {id, href, label, group}.
+ */
+export function navItems(ping, answered, screens = []) {
+  const role = roleOf(ping?.account);
+  const yes = answered instanceof Set ? answered : new Set(answered ?? []);
+  const items = NAV_ITEMS
+    .filter((item) => mayHave(role, item.who) && (item.ask === undefined || yes.has(item.ask)))
+    .map(({ id, href, label, group }) => ({ id, href, label: id === 'list' ? listLabel(ping) : label, group }));
+  const plugins = screenItems(screens);
+  const at = items.findIndex((item) => item.group === ADMIN);
+  return at === -1 ? [...items, ...plugins] : [...items.slice(0, at), ...plugins, ...items.slice(at)];
+}
+
+/**
+ * The item of the screen at `pathname` (its last name), for aria-current; null for a screen without the
+ * navigation. A plugin's screen (plugin-ui.html#id=<id>) is its own item, by `hash`.
+ */
+export function currentOf(pathname, hash = '') {
   const name = String(pathname ?? '').split('/').pop() || '';
+  if (name === 'plugin-ui.html') {
+    const m = /^#id=([a-z][a-z0-9-]{0,31})$/.exec(String(hash ?? ''));
+    return m ? `plugin-ui-${m[1]}` : null;
+  }
   return SCREENS[name] ?? null;
 }
 

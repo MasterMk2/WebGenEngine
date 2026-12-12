@@ -60,7 +60,31 @@ test('the items: an admin\'s are those the server gave, in their order and group
   for (const item of all) assert.ok(item.label !== '' && /^[a-z]+\.html$/.test(item.href), item.id);
 });
 
+test('the plugins\' screens: their group before the admin\'s, as the server gave them to this person (plugin-admin-ui.md §3.2)', () => {
+  const screens = [{ id: 'stall-map', label: '出展の地図', who: 'edit' }, { id: 'tally', label: '集計', who: 'admin' }];
+  // An admin: the group 「プラグイン」 between the design's and the admin's.
+  const all = navItems(site(admin), everyAnswer, screens);
+  assert.deepEqual([...new Set(all.map((i) => i.group))], ['', 'デザイン', 'プラグイン', '管理']);
+  assert.deepEqual(all.filter((i) => i.group === 'プラグイン'), [
+    { id: 'plugin-ui-stall-map', href: 'plugin-ui.html#id=stall-map', label: '出展の地図', group: 'プラグイン' },
+    { id: 'plugin-ui-tally', href: 'plugin-ui.html#id=tally', label: '集計', group: 'プラグイン' },
+  ]);
+  // A writer: what the server gave (it gives one only the screens it may open); no admin's group then.
+  const writerItems = navItems(site(writer), everyAnswer, [screens[0]]);
+  assert.deepEqual(writerItems.map((i) => i.id), ['home', 'list', 'media', 'plugin-ui-stall-map']);
+  // None given, or a row not well formed: nothing, and no empty group.
+  assert.deepEqual(navItems(site(admin), everyAnswer, []), navItems(site(admin), everyAnswer));
+  assert.deepEqual(navItems(site(admin), everyAnswer, [{ id: 'Bad Id', label: 'x' }, { id: 'ok', label: '' }, null, { id: 'ok2' }]).filter((i) => i.group === 'プラグイン'), []);
+  // The label is the plugin's, as the server gave it (the page writes it as text).
+  assert.equal(navItems(site(admin), everyAnswer, [{ id: 'p', label: '<b>x</b>' }]).find((i) => i.id === 'plugin-ui-p').label, '<b>x</b>');
+  // In the plugins' ids' order (§3.2), whatever order they came in.
+  assert.deepEqual(navItems(site(admin), everyAnswer, [{ id: 'zeta', label: 'Z' }, { id: 'alpha', label: 'A' }, { id: 'mid-1', label: 'M' }]).filter((i) => i.group === 'プラグイン').map((i) => i.id), ['plugin-ui-alpha', 'plugin-ui-mid-1', 'plugin-ui-zeta']);
+});
+
 test('the screen\'s own item, for aria-current', () => {
+  assert.equal(currentOf('/editor/plugin-ui.html', '#id=stall-map'), 'plugin-ui-stall-map', 'a plugin\'s screen: its own item');
+  assert.equal(currentOf('/editor/plugin-ui.html', '#id=Bad'), null);
+  assert.equal(currentOf('/editor/plugin-ui.html'), null);
   assert.equal(currentOf('/editor/home.html'), 'home');
   assert.equal(currentOf('/e/2027/editor/posts.html'), 'list');
   assert.equal(currentOf('/editor/terms.html'), 'list', 'categories and tags are the list\'s');
