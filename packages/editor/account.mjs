@@ -202,9 +202,9 @@ $('recovery-done').addEventListener('click', () => {
   $('recovery').hidden = true;
   $('second-factor-actions').hidden = false;
   if (enrolling) {
-    // Set up now: the editor opens.
+    // Set up now: the home opens (editor-ux.md §4.1.1).
     enrolling = false;
-    location.replace('index.html');
+    location.replace('home.html');
   }
 });
 

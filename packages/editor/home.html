@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ホーム – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body class="posts-body with-nav">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <span class="page-name" id="site-name">ホーム</span>
+  <div class="group end">
+    <a id="view-site" class="link" href="../site/" target="_blank" rel="noopener" hidden>サイトを見る</a>
+  </div>
+  <p class="edition-bar" id="edition-bar" hidden></p>
+</header>
+<!-- The admin screens' navigation (editor-ux.md §4.1.1): drawn by admin-nav.mjs. -->
+<nav class="admin-nav" id="admin-nav" hidden></nav>
+<!-- The admin home (editor-ux.md §4.1.1, home.mjs): the ways to make a post or a page, what is left of setting
+     the site up, the security summary for admins, the drafts never published and the last saved. -->
+<main class="posts home" id="home">
+  <h1 class="home-title">ホーム</h1>
+  <div class="home-actions" id="home-actions"></div>
+  <p class="posts-status" id="status" role="status" aria-live="polite"></p>
+  <section class="home-steps" id="home-steps" aria-labelledby="steps-title" hidden>
+    <h2 id="steps-title">はじめにすること</h2>
+    <ol class="home-step-list" id="step-list"></ol>
+  </section>
+  <section class="home-security" id="home-security" aria-labelledby="security-title" hidden>
+    <h2 id="security-title">セキュリティ</h2>
+    <p class="home-security-line" id="security-line"><span id="security-words"></span> <a href="security.html">セキュリティの状態を確認</a></p>
+  </section>
+  <section aria-labelledby="drafts-title">
+    <h2 id="drafts-title">未公開の下書き</h2>
+    <ul class="post-list" id="draft-list"><li class="empty">読み込んでいます…</li></ul>
+    <p class="posts-hint" id="drafts-more" hidden><a href="posts.html" id="drafts-all"></a></p>
+  </section>
+  <section aria-labelledby="recent-title">
+    <h2 id="recent-title">最近の編集</h2>
+    <ul class="post-list" id="recent-list"><li class="empty">読み込んでいます…</li></ul>
+  </section>
+</main>
+<script type="module" src="admin-nav.mjs"></script>
+<script type="module" src="home.mjs"></script>
+</body>
+</html>
