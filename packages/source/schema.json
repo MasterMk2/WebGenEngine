@@ -14,11 +14,11 @@
     }
   },
   "forms": {
-    "maxLength": { "text": 200, "email": 254, "tel": 30, "textarea": 4000 },
+    "maxLength": { "text": 200, "email": 254, "tel": 30, "textarea": 4000, "date": 10, "number": 15 },
     "trap": "wge_trap",
     "words": {
-      "ja": { "required": "必須", "choose": "選んでください", "trap": "この欄は空のままにしてください", "closed": "このフォームは、いまは送れません。" },
-      "en": { "required": "Required", "choose": "Choose one", "trap": "Leave this empty", "closed": "This form cannot be sent now." }
+      "ja": { "required": "必須", "choose": "選んでください", "trap": "この欄は空のままにしてください", "closed": "このフォームは、いまは送れません。", "digits": "半角の数字（0〜9）で入力してください" },
+      "en": { "required": "Required", "choose": "Choose one", "trap": "Leave this empty", "closed": "This form cannot be sent now.", "digits": "Use the digits 0 to 9" }
     }
   },
   "layouts": ["post", "posts", "page", "front"],
@@ -273,7 +273,7 @@
       "kind": "void",
       "parents": ["Form"],
       "attributes": [
-        { "name": "type", "type": "enum", "values": ["text", "email", "tel", "textarea", "select", "checkbox"], "required": true },
+        { "name": "type", "type": "enum", "values": ["text", "email", "tel", "textarea", "select", "checkbox", "radio", "checkboxes", "date", "number"], "required": true },
         { "name": "name", "type": "ident", "required": true },
         { "name": "label", "type": "string", "required": true },
         { "name": "required", "type": "enum", "values": ["true"] },

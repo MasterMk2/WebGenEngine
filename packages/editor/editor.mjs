@@ -3120,6 +3120,8 @@ function renderProps() {
     const follows = node.type === 'Field' && ['type', 'label', 'autocomplete'].includes(attr.name);
     const set = (value) => apply((doc) => {
       sf.edit.setProp(doc, path, attr.name, value);
+      // A group of check boxes is never required (forms.md §2.2): made one, it is no longer (its panel has no 「必須」 to undo it).
+      if (node.type === 'Field' && attr.name === 'type' && value === 'checkboxes') sf.edit.setProp(doc, path, 'required', null);
       if (follows) followName(doc, path);
     }, path, { name: attr.name, words });
     // A picture: chosen from those uploaded; its address typed under 「アドレスを入力」 (media.md §4.5).
