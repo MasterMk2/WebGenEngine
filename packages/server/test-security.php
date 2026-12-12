@@ -797,6 +797,11 @@ check($status === 404 && ($reply['reason'] ?? null) === 'no-quarantine', 'once')
 $clock += 11 * 60_000;
 [$status, $reply] = $as('admin', 'POST', '/api/security/quarantine', ['id' => $gateId]);
 check($status === 403 && $reply['reason'] === 'reauth', 'ten minutes later it is asked again');
+// The look that the published site refuses scripts (§3.2) writes two harmless files of its own and
+// takes them away: an admin's, not asked to confirm who they are again (the screen does it each time).
+[$status, $reply] = $as('admin', 'POST', '/api/security/site-probe', []);
+[$editorStatus] = $as('editor', 'POST', '/api/security/site-probe', []);
+check(($reply['reason'] ?? null) !== 'reauth' && $status !== 403 && $editorStatus === 403, 'the look at the site\'s scripts: an admin\'s, without confirming again; never an editor\'s (' . $status . ' ' . json_encode($reply) . ')');
 unlink("{$home}/gate.php");
 // Without a Security (another entry): the ways answer 404 for an admin, and nothing else changes.
 $plain = new Standalone($gAccounts, $gApi, $gdb, $packages, $gSite, ['http://127.0.0.1:8770'], null, $now);
@@ -838,6 +843,8 @@ $samples = [
     ['GET', '/api/updates'], ['POST', '/api/updates/check'],
     // The lines outside a .htaccess's block, accepted (security-status.md §4.8).
     ['POST', '/api/security/htaccess/accept'],
+    // The look that the published site refuses scripts (§3.2).
+    ['POST', '/api/security/site-probe'],
     // Last: it ends the sessions the rows before are asked with.
     ['POST', '/api/logout'],
 ];
@@ -2050,7 +2057,107 @@ check(!in_array('above::above-unseen', $noBasedir, true), 'L4 without open_based
 $level = $try('L4 a notice', static fn (): array => (new \ReflectionMethod(Security::class, 'filesItem'))->invoke(new Security($accounts, $cron, $backups, null, $setup, $now), ['state' => 'checked', 'at' => $clock, 'made' => null, 'known' => 1, 'findings' => [['id' => 'x', 'scope' => 'above', 'path' => '', 'kind' => 'above-unseen', 'since' => $clock]]]));
 check(($level['level'] ?? null) === 'notice', 'L4 a notice, not an alert (nothing is known to be wrong): ' . json_encode($level['level'] ?? null));
 
-// ------------------------------------------------- part 13: the e-mail to the admins (§13)
+// ------------------------------------------------- part 13: the published site refusing scripts, seen from the browser (C15, §3.2)
+// The server puts a picture and a script beside it in the site's folder, by an unguessable name; the
+// script, run, answers the same picture and nothing else. The screen loads both as pictures (another
+// origin's pictures load without CORS): the picture alone is the site refusing scripts, the script too
+// is scripts running, neither is not known. Taken away once looked at, or else by the next report or
+// cron's step two minutes on; only the ones it put there.
+$probeSite = "{$tmp}/probe-site";
+$probeData = "{$tmp}/probe-data";
+mkdir($probeSite, 0775, true);
+mkdir($probeData, 0775, true);
+$probeSetup = ['siteDir' => $probeSite, 'siteUrl' => 'https://example.com/', 'data' => $probeData] + $setup;
+$probeMs = defined(Security::class . '::SITE_PROBE_MS') ? constant(Security::class . '::SITE_PROBE_MS') : 120_000;
+$sec = new Security($accounts, $cron, $backups, null, $probeSetup, $now);
+check(($sec->report()['siteProbe'] ?? null) === true, 'the screen is told the look can be made');
+[$status, $made] = $sec->handle('POST', '/api/security/site-probe', '', 'chief');
+$probeName = basename((string) ($made['script'] ?? ''), '.php');
+check($status === 200 && preg_match('/^wge-check-[0-9a-f]{16}$/D', $probeName) === 1 && ($made['image'] ?? null) === "https://example.com/{$probeName}.gif" && is_file("{$probeSite}/{$probeName}.gif") && is_file("{$probeSite}/{$probeName}.php"), 'a picture and a script put in the site\'s folder, by an unguessable name: ' . json_encode($made));
+$probeScript = (string) @file_get_contents("{$probeSite}/{$probeName}.php");
+$ran = (string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg("{$probeSite}/{$probeName}.php"));
+check($ran !== '' && $ran === file_get_contents("{$probeSite}/{$probeName}.gif") && preg_match('/\$_|\$GLOBALS|getenv|php:\/\/|include|require|eval|exec/i', $probeScript) === 0, 'the script, run, answers the picture alone, and reads nothing');
+[$status, $probeDone] = $sec->handle('POST', '/api/security/site-probe/done', '', 'chief');
+check($status === 200 && !file_exists("{$probeSite}/{$probeName}.gif") && !file_exists("{$probeSite}/{$probeName}.php"), 'taken away once the screen has looked');
+// Run, the script leaves a mark beside it (<name>.ran, empty): told to the screen by "done", so that a
+// script that ran and answered what is not a picture (a php.ini's auto_prepend_file that prints, an
+// error shown before it: the review of #232, low 1) is not taken for refused. The mark goes too.
+check(($probeDone['ran'] ?? null) === true && !file_exists("{$probeSite}/{$probeName}.ran"), 'the script run leaves a mark, told by "done" and taken away: ' . json_encode($probeDone));
+[, $unrun] = $sec->handle('POST', '/api/security/site-probe', '', 'chief');
+[, $unrunDone] = $sec->handle('POST', '/api/security/site-probe/done', '', 'chief');
+check(($unrun['ok'] ?? null) === true && ($unrunDone['ran'] ?? null) === false, 'not run: no mark ("ran" false)');
+[, $left] = $sec->handle('POST', '/api/security/site-probe', '', 'chief');
+$leftName = basename((string) ($left['script'] ?? ''), '.php');
+file_put_contents("{$probeSite}/wge-check-0123456789abcdef.php", 'not the look\'s own');
+$clock += 30_000;
+$sec->report();
+$early = is_file("{$probeSite}/{$leftName}.php");
+$clock += $probeMs;
+$sec->report();
+check($early && !is_file("{$probeSite}/{$leftName}.php") && !is_file("{$probeSite}/{$leftName}.gif") && is_file("{$probeSite}/wge-check-0123456789abcdef.php"), 'one left behind (the screen closed): taken away by the next report two minutes on, only the ones it put there');
+[, $again] = $sec->handle('POST', '/api/security/site-probe', '', 'chief');
+$againName = basename((string) ($again['script'] ?? ''), '.php');
+$clock += $probeMs + 1;
+$sec->cronStep();
+check($againName !== '' && !is_file("{$probeSite}/{$againName}.php"), 'and by cron\'s step');
+[, $first] = $sec->handle('POST', '/api/security/site-probe', '', 'chief');
+[, $second] = $sec->handle('POST', '/api/security/site-probe', '', 'chief');
+check(!is_file($probeSite . '/' . basename((string) ($first['script'] ?? 'x'), '.php') . '.php') && is_file($probeSite . '/' . basename((string) ($second['script'] ?? 'x'), '.php') . '.php'), 'one look at a time: a new one takes the one before away');
+$sec->handle('POST', '/api/security/site-probe/done', '', 'chief');
+$noUrl = new Security($accounts, $cron, $backups, null, ['siteUrl' => null] + $probeSetup, $now);
+[$status, $reply] = $noUrl->handle('POST', '/api/security/site-probe', '', 'chief');
+check(($noUrl->report()['siteProbe'] ?? null) === false && $status === 404 && ($reply['reason'] ?? null) === 'no-site', 'no address of the site: no look (404 no-site)');
+// A note whose time is ahead (a clock set back since, or written by another): taken as old, so that
+// the report and cron take its files away (the review of #232, information).
+file_put_contents("{$probeSite}/wge-check-aaaaaaaaaaaaaaaa.gif", 'x');
+file_put_contents("{$probeSite}/wge-check-aaaaaaaaaaaaaaaa.php", 'x');
+file_put_contents("{$probeData}/site-probe.json", json_encode(['name' => 'wge-check-aaaaaaaaaaaaaaaa', 'at' => $clock + 86_400_000]));
+$sec->report();
+check(!is_file("{$probeSite}/wge-check-aaaaaaaaaaaaaaaa.php") && !is_file("{$probeSite}/wge-check-aaaaaaaaaaaaaaaa.gif"), 'a note whose time is ahead is taken as old: its files go at the next report');
+// Two looks at once (two tabs of the screen, two processes): each one's taking away, noting and
+// putting is one step under a lock in the data folder, so that no file is put that the note does not
+// name (the review of #232, low 2: 668 left by 2 × 300 before).
+$race = "{$tmp}/probe-race.php";
+file_put_contents($race, <<<'PHP'
+    <?php
+    declare(strict_types=1);
+    [, $server, $site, $data, $start, $n] = $argv;
+    foreach (['../source/php/SourceFormat.php', '../source/php/Renderer.php', 'PageStore.php', 'Api.php', 'Taxonomy.php', 'Media.php', 'Blog.php', 'Site.php', 'Data.php', 'Plugins.php', 'StaticFiles.php', 'Accounts.php', 'Htaccess.php', 'Standalone.php', 'Forms.php', 'Schedules.php', 'Cron.php', 'Backups.php', 'Integrity.php', 'Security.php', 'MysqlDb.php', 'Passkeys.php'] as $f) {
+        require_once $server . '/' . $f;
+    }
+    $db = WebGenEngine\Server\PageStore::openDatabase('sqlite::memory:');
+    $now = static fn (): int => (int) floor(microtime(true) * 1000);
+    $sec = new WebGenEngine\Server\Security(new WebGenEngine\Server\Accounts($db, $now, hashOptions: ['cost' => 4]), new WebGenEngine\Server\Cron($db, $data, $now), new WebGenEngine\Server\Backups($db, $data, $site, now: $now), null, ['siteDir' => $site, 'siteUrl' => 'https://example.com/', 'data' => $data], $now);
+    while (microtime(true) < (float) $start) {
+        usleep(1000);
+    }
+    $bad = 0;
+    for ($i = 0; $i < (int) $n; $i++) {
+        [$s] = $sec->handle('POST', '/api/security/site-probe', '', 'chief');
+        $bad += $s === 200 ? 0 : 1;
+    }
+    echo $bad;
+    PHP);
+$raceSite = "{$tmp}/race-site";
+$raceData = "{$tmp}/race-data";
+mkdir($raceSite, 0775, true);
+mkdir($raceData, 0775, true);
+$raceStart = (string) (microtime(true) + 1.5);
+$racers = [];
+foreach ([1, 2] as $r) {
+    $racers[] = proc_open([PHP_BINARY, $race, __DIR__, $raceSite, $raceData, $raceStart, '150'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $racePipes[$r]);
+}
+$raceBad = '';
+foreach ($racers as $i => $p) {
+    $raceBad .= stream_get_contents($racePipes[$i + 1][1]) . stream_get_contents($racePipes[$i + 1][2]);
+    proc_close($p);
+}
+$raceSec = new Security($accounts, $cron, $backups, null, ['siteDir' => $raceSite, 'siteUrl' => 'https://example.com/', 'data' => $raceData] + $setup, $now);
+$raceSec->handle('POST', '/api/security/site-probe/done', '', 'chief');
+$raceLeft = array_values(array_filter(scandir($raceSite) ?: [], static fn (string $f): bool => str_starts_with($f, 'wge-check-')));
+check($raceBad === '00' && $raceLeft === [], 'two looks at once: once looked at, no file of theirs is left in the site\'s folder (' . count($raceLeft) . ' left; ' . $raceBad . ')');
+
+// ------------------------------------------------- part 14: the e-mail to the admins (§13)
 
 $mDb = PageStore::openDatabase('sqlite::memory:');
 $mAccounts = new Accounts($mDb, $now, hashOptions: ['cost' => 4]);
