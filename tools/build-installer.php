@@ -3,6 +3,8 @@
 // editor is to be opened from, and open in a browser. It is tools/installer.php with every file
 // tools/build-rental.php makes packed after its __halt_compiler() (README.txt aside, which is for
 // putting the files by hand). Nothing is listed again here: what build-rental puts in, goes in.
+// tools/diagnose.php's text goes in too, after the line that turns it on (WGE_DIAGNOSE): the installer
+// uses its checks (installer.md §16), so there is one of them.
 //
 //   php tools/build-installer.php [<out file>]          (default: wge-install.php)
 //       [--index-history=<folder>]   the index.php templates (default: tools/index-templates/): the
@@ -30,6 +32,7 @@ const HOME_MARK = 'wge-installer-home';
 const SHA_LINE = "define('WGE_PAYLOAD_SHA256', '');";
 const MYSQL_LINE = "define('WGE_MYSQL', false);";
 const NO_SQLITE_LINE = "define('WGE_TRY_NO_SQLITE', false);";
+const DIAGNOSE_LINE = "define('WGE_DIAGNOSE', false);";
 
 $out = null;
 $tryMysql = false;
@@ -54,9 +57,18 @@ if (file_exists($out)) {
     fail("{$out} is there already; nothing was written");
 }
 $template = read(__DIR__ . '/installer.php');
-if (substr_count($template, SHA_LINE) !== 1 || substr_count($template, MYSQL_LINE) !== 1 || substr_count($template, NO_SQLITE_LINE) !== 1 || !str_ends_with(rtrim($template), '__halt_compiler();')) {
-    fail('tools/installer.php must have one empty WGE_PAYLOAD_SHA256, one WGE_MYSQL false, one WGE_TRY_NO_SQLITE false, and end with __halt_compiler();');
+if (substr_count($template, SHA_LINE) !== 1 || substr_count($template, MYSQL_LINE) !== 1 || substr_count($template, NO_SQLITE_LINE) !== 1 || substr_count($template, DIAGNOSE_LINE) !== 1 || !str_ends_with(rtrim($template), '__halt_compiler();')) {
+    fail('tools/installer.php must have one empty WGE_PAYLOAD_SHA256, one WGE_MYSQL false, one WGE_TRY_NO_SQLITE false, one WGE_DIAGNOSE false, and end with __halt_compiler();');
 }
+// tools/diagnose.php put in as it is, its own way in held back (it runs only where WGE_DIAGNOSE is not
+// defined). Nothing in it may end the installer's code early or change how the rest is read.
+$diagnose = read(__DIR__ . '/diagnose.php');
+if (!str_starts_with($diagnose, "<?php\n") || substr_count($diagnose, "if (!defined('WGE_DIAGNOSE')) {") !== 1 || str_ends_with(rtrim($diagnose), '?>')
+    || preg_match('/__halt_compiler|^\s*(?:namespace|declare)\b/mi', $diagnose) === 1) {
+    fail('tools/diagnose.php must start with <?php, run only where WGE_DIAGNOSE is not defined, and have no __halt_compiler, namespace, declare, nor a closing tag at its end');
+}
+$template = str_replace(DIAGNOSE_LINE, "define('WGE_DIAGNOSE', true);\n// ---------- tools/diagnose.php (put in by tools/build-installer.php) ----------\n"
+    . rtrim(substr($diagnose, 6)) . "\n// ---------- end of tools/diagnose.php ----------", $template);
 if ($tryNoSqlite) {
     $template = str_replace(NO_SQLITE_LINE, "define('WGE_TRY_NO_SQLITE', true);", $template);
 }

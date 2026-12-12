@@ -162,6 +162,16 @@ $images = mysqlRows($page, '画像');
 check(isset($images['GD'], $images['Imagick']) && array_filter($images, static fn (array $r): bool => $r[0] !== 'info') === []
     && str_contains($images['GD'][2], 'サーバーで画像を処理しないため、無くても困らない') && ($images['GD'][1] === 'なし') === !function_exists('gd_info'),
     'the rows of GD and Imagick are information only (' . (function_exists('gd_info') ? 'with GD' : 'without GD') . '): ' . json_encode($images, JSON_UNESCAPED_UNICODE));
+// The limits of time and memory, as measured by wge_measure_limits (the installer keeps the same
+// measure, installer.md §16): the time limit read before set_time_limit is tried, then 60 s made.
+$limits = mysqlRows($page, 'PHP の設定');
+// (PHP's built-in server's own limit, 30 s, not 60: read before.)
+check(preg_match('/^(?:0（無制限）|[1-9][0-9]* 秒)$/uD', $limits['max_execution_time'][1] ?? '') === 1 && ($limits['max_execution_time'][1] ?? '') !== '60 秒'
+    && ($limits['set_time_limit で延ばせるか'] ?? [])[0] === 'ok' && ($limits['set_time_limit で延ばせるか'] ?? [])[1] === '60 秒に延ばせた'
+    && in_array(($limits['memory_limit を実行中に上げられるか'] ?? [''])[0], ['ok', 'info'], true),
+    'the limits of time and memory said as before: ' . json_encode(array_intersect_key($limits, array_flip(['max_execution_time', 'set_time_limit で延ばせるか', 'memory_limit を実行中に上げられるか'])), JSON_UNESCAPED_UNICODE));
+// Put in the installer, its own way in is not run (only its functions are used).
+check(substr_count($source, "if (!defined('WGE_DIAGNOSE')) {") === 1 && preg_match('/^function wge_measure_limits\(\)$/m', $source) === 1, 'diagnose.php runs its page only where the installer has not put it in');
 
 $send = static function (array $fields) use ($url, $cookie, $csrf): array {
     [$status, , $page] = http('POST', $url, ['op' => 'mysql', 'csrf' => $csrf] + $fields, $cookie);

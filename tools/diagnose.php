@@ -19,6 +19,9 @@
  * 置いたディレクトリの下に「wge-diag-（英数字）」というテスト用ディレクトリを作る。
  * 外への通信の確認で、OUTBOUND_TEST_URL に 1 ページの表示につき最大 2 回アクセスする。
  * 古い PHP が選ばれているサイトでも結果を出せるよう、PHP 7.0 で動く書き方にしてある。
+ * インストーラー（tools/installer.php）にも、tools/build-installer.php がこの本文を埋め込む。
+ * そのため、名前空間と declare は使わず、ファイルの最後に PHP 以外のデータを置かない。関数名は wge_ で始め、
+ * 定数名はインストーラーの定数（WGE_ で始まる）と重ならない名前にする。
  */
 
 // 16 文字以上のランダムな文字列に書き換える。空のままでは動かない。
@@ -43,39 +46,43 @@ const COOKIE_NAME = 'wge_diag';
 // テスト用の PHP ファイルが実行されたときだけ応答に出る文字列。そのファイルのソースには、この形では現れない。
 const PROBE_MARKER = 'WGE-PROBE-EXECUTED-42';
 
-error_reporting(E_ALL);
-// PHP 8 では、無効化された関数を呼ぶと止まる。以下でも無効化されうる関数は function_exists で確かめる
-if (function_exists('ini_set')) {
-    ini_set('display_errors', '0');
-}
+// インストーラー（tools/installer.php）は、build-installer.php でこのファイルの本文を埋め込み、
+// WGE_DIAGNOSE を先に定義して関数だけを使う（docs/design/installer.md §16）。そのときは下を実行しない
+if (!defined('WGE_DIAGNOSE')) {
+    error_reporting(E_ALL);
+    // PHP 8 では、無効化された関数を呼ぶと止まる。以下でも無効化されうる関数は function_exists で確かめる
+    if (function_exists('ini_set')) {
+        ini_set('display_errors', '0');
+    }
 
-if (wge_is_command_line()) {
-    wge_run_cron_mode();
-    exit(0);
-}
+    if (wge_is_command_line()) {
+        wge_run_cron_mode();
+        exit(0);
+    }
 
-$wge_action = isset($_GET['action']) && is_string($_GET['action']) ? $_GET['action'] : '';
-if ($wge_action === 'nonce') {
-    wge_handle_nonce();
+    $wge_action = isset($_GET['action']) && is_string($_GET['action']) ? $_GET['action'] : '';
+    if ($wge_action === 'nonce') {
+        wge_handle_nonce();
+        exit;
+    }
+
+    wge_send_security_headers();
+
+    if (!wge_key_configured()) {
+        wge_render_setup_page();
+        exit;
+    }
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        wge_handle_post();
+        exit;
+    }
+    if (!wge_is_authed()) {
+        wge_render_login_page('');
+        exit;
+    }
+    wge_render_report_page();
     exit;
 }
-
-wge_send_security_headers();
-
-if (!wge_key_configured()) {
-    wge_render_setup_page();
-    exit;
-}
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    wge_handle_post();
-    exit;
-}
-if (!wge_is_authed()) {
-    wge_render_login_page('');
-    exit;
-}
-wge_render_report_page();
-exit;
 
 
 /* ---------- 起動と認証 ---------- */
@@ -878,26 +885,56 @@ function wge_check_ini(&$rows)
     wge_add($rows, $g, 'date.timezone', 'info', $timezone === '' ? '（未設定。UTC になる）' : $timezone);
 
     // 処理を分けずに済む範囲を知るため、実行中に上限を上げられるかを試す
-    if ($memoryBytes < 0 || $memoryBytes >= 256 * $mb) {
+    $limits = wge_measure_limits();
+    if ($limits['memory']['raise'] === null) {
         wge_add($rows, $g, 'memory_limit を実行中に上げられるか', 'info', '確認不要（すでに 256M 以上か無制限）');
     } elseif (!function_exists('ini_set')) {
         wge_add($rows, $g, 'memory_limit を実行中に上げられるか', 'warn', 'ini_set が無効', '処理を細かく分ける');
     } else {
-        $result = @ini_set('memory_limit', '256M');
-        $raised = $result !== false && wge_bytes(ini_get('memory_limit')) >= 256 * $mb;
-        @ini_set('memory_limit', $memory);
+        $raised = $limits['memory']['raise'];
         wge_add($rows, $g, 'memory_limit を実行中に上げられるか', $raised ? 'ok' : 'warn',
             $raised ? '256M まで上げられた' : '上げられない', $raised ? '' : '処理を細かく分ける');
     }
     if (function_exists('set_time_limit')) {
-        $result = @set_time_limit(60);
-        $after = (int)ini_get('max_execution_time');
-        $extended = $result !== false && $after === 60;
+        $extended = $limits['time']['extend'];
         wge_add($rows, $g, 'set_time_limit で延ばせるか', $extended ? 'ok' : 'warn',
-            $extended ? '60 秒に延ばせた' : '延ばせない（' . $after . ' 秒のまま）', $extended ? '' : '処理を細かく分ける');
+            $extended ? '60 秒に延ばせた' : '延ばせない（' . $limits['time']['after'] . ' 秒のまま）', $extended ? '' : '処理を細かく分ける');
     } else {
         wge_add($rows, $g, 'set_time_limit で延ばせるか', 'warn', 'set_time_limit が無効', '処理を細かく分ける');
     }
+}
+
+/*
+ * 実行時間とメモリの上限を測る。インストーラーも、この結果をデータのフォルダに残す（installer.md §16）。
+ *   time:   limit = 試す前の max_execution_time（秒。0 は無制限）、extend = set_time_limit(60) で 60 秒にできたか、
+ *           after = 試した後の max_execution_time
+ *   memory: limit = memory_limit（バイト。-1 は無制限）、raise = 256M まで上げられたか（試さないときは null）
+ * memory_limit は試した後で元に戻す。max_execution_time は 60 秒のまま残る。
+ */
+function wge_measure_limits()
+{
+    $mb = 1024 * 1024;
+    $memory = (string)ini_get('memory_limit');
+    $memoryBytes = wge_bytes($memory);
+    $raise = null;
+    if ($memoryBytes >= 0 && $memoryBytes < 256 * $mb) {
+        $raise = false;
+        if (function_exists('ini_set')) {
+            $result = @ini_set('memory_limit', '256M');
+            $raise = $result !== false && wge_bytes(ini_get('memory_limit')) >= 256 * $mb;
+            @ini_set('memory_limit', $memory);
+        }
+    }
+    $limit = (int)ini_get('max_execution_time');
+    $extend = false;
+    if (function_exists('set_time_limit')) {
+        $result = @set_time_limit(60);
+        $extend = $result !== false && (int)ini_get('max_execution_time') === 60;
+    }
+    return array(
+        'time' => array('limit' => $limit, 'extend' => $extend, 'after' => (int)ini_get('max_execution_time')),
+        'memory' => array('limit' => $memoryBytes, 'raise' => $raise),
+    );
 }
 
 function wge_check_files(&$rows, $workFailed)

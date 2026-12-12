@@ -131,6 +131,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-db-rows.php
       - name: Installer's database step without a server (the switch, the fields, the refusals)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-installer-db.php
+      - name: Installer's check of the server (tools/diagnose.php put in; its notices, the one call out, the limits kept)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-installer-diagnose.php
       - name: Entries parse
         run: php -l packages/server/trusted-front.php && php -l packages/server/router.php && php -l packages/server/standalone-entry.php && php -l tools/build-rental.php && php -l tools/build-installer.php && php -l tools/installer.php && php -l tools/build-update.php
 

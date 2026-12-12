@@ -606,13 +606,14 @@ $indexFile = realpath((string) (get_included_files()[0] ?? ''));
 // What is left of the published pages to write again, and the version that last wrote them all (site.md
 // §3.2, §3.3): by cron, or where it does not run by the editors' requests, for this version once it is
 // out of its trial. Written all for an update, the pages a contact form answers with too, and the
-// update's history says how many, and which stayed as they were.
+// update's history says how many, and which stayed as they were. A step's time is shorter where the
+// installer found the server's max_execution_time short (Rewrites::LIMITS_FILE).
 $rewrites = new Rewrites($data . '/' . Rewrites::FILE, version: Updates::VERSION, onTrial: static function () use (&$updates): bool {
     return $updates?->onTrial() ?? false;
 }, finished: static function (array $done) use (&$updates, &$forms): void {
     $forms?->writePages();
     $updates?->rewritten((string) $done['version'], $done['pages'], $done['failed']);
-});
+}, limits: $data . '/' . Rewrites::LIMITS_FILE);
 $updates = $kit !== null && $check === null
     ? new Updates($kit, $home, $indexFile !== false && basename($indexFile) === 'index.php' ? $indexFile : null, $data, $autoUpdate, backups: $backups, php: $cli ? PHP_BINARY : null, database: is_array($database) ? $database : null)
     : null;
