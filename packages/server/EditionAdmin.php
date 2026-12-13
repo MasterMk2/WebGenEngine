@@ -56,7 +56,7 @@ final class EditionAdmin
         return [200, ['ok' => true, 'editions' => $this->editions->described(), 'switching' => $this->editions->switching(), 'lastSwitch' => $this->editions->lastSwitchSaid()] + ($top === null ? [] : ['top' => $top])];
     }
 
-    /** GET /api/editions/{id}/(settings|theme|types|theme/history|types/history). @return array{0: int, 1: array<string, mixed>} */
+    /** GET /api/editions/{id}/(settings|theme|types|settings/history|theme/history|types/history). @return array{0: int, 1: array<string, mixed>} */
     public function get(string $id, string $what): array
     {
         $row = $this->editions->find($id);
@@ -65,6 +65,11 @@ final class EditionAdmin
         }
         return match ($what) {
             'settings' => $this->settings($row),
+            // The settings' versions before (site-settings.md §6.2.6), read as the edition reads its site.json
+            // (a key it does not have: not read); listed for a past edition too. The first edition's are the
+            // environment's: none is kept.
+            'settings/history' => Editions::isFirst($row) ? [200, ['ok' => true, 'versions' => [], 'hash' => null, 'kept' => self::HISTORY]]
+                : $this->files($row)->settingsHistory(array_keys(Editions::SETTINGS), true),
             'theme' => $this->theme($row),
             // The theme's versions before (site-settings.md §6).
             'theme/history' => $this->files($row)->themeHistory(),
@@ -74,7 +79,7 @@ final class EditionAdmin
         };
     }
 
-    /** POST /api/editions/{id}/(settings|theme|types|remove|theme/restore|types/restore). @return array{0: int, 1: array<string, mixed>} */
+    /** POST /api/editions/{id}/(settings|theme|types|remove|settings/restore|theme/restore|types/restore). @return array{0: int, 1: array<string, mixed>} */
     public function post(string $id, string $what, string $body): array
     {
         $row = $this->editions->find($id);
@@ -91,6 +96,7 @@ final class EditionAdmin
         }
         return match ($what) {
             'settings' => $this->putSettings($row, $input),
+            'settings/restore' => $this->restoreSettings($row, $input),
             'theme' => $this->putTheme($row, $input, $raw),
             'theme/restore' => $this->restoreTheme($row, $input),
             'types' => $this->putTypes($row, $input, $raw),
@@ -122,10 +128,47 @@ final class EditionAdmin
         return [200, ['ok' => true, 'settings' => $values, 'fromEnvironment' => false, 'hash' => $hash] + (is_string($read) ? ['problem' => $read] : [])];
     }
 
-    private function putSettings(array $row, array $input): array
+    /**
+     * A version before of the edition's settings put back (site-settings.md §6.2.6): saved as the screen
+     * saves them (putSettings: the kind stays, Editions::checkSettings), site.json before kept in
+     * history/. Its look first (dryRun, not held). The first edition's (the environment's) and a past
+     * one's at the root, never.
+     */
+    private function restoreSettings(array $row, array $input): array
     {
         if (Editions::isFirst($row)) {
-            return [409, ['ok' => false, 'reason' => 'edition-first-settings', 'message' => '最初のエディションの設定は、サーバーの設定で決まっているため、画面からは変更できません']];
+            return self::firstSettings();
+        }
+        if (Editions::pastAtRoot($row)) {
+            return [409, ['ok' => false, 'reason' => 'edition-past']];
+        }
+        $files = $this->files($row);
+        $refused = $files->checkSettingsRestore($input);
+        if ($refused !== null) {
+            return $refused;
+        }
+        [$refused, $values] = $files->settingsToRestore($input, array_keys(Editions::SETTINGS), true);
+        if ($refused !== null) {
+            return $refused;
+        }
+        return $this->putSettings($row, ['settings' => $values, 'expectedHash' => $input['expectedHash']], (string) $input['name'], $input['dryRun'] ?? false);
+    }
+
+    /** 409: the first edition's settings are the environment's (editions.md §4). */
+    private static function firstSettings(): array
+    {
+        return [409, ['ok' => false, 'reason' => 'edition-first-settings', 'message' => '最初のエディションの設定は、サーバーの設定で決まっているため、画面からは変更できません']];
+    }
+
+    /**
+     * POST /api/editions/{id}/settings (editions.md §4), and a version before put back ($restored: its
+     * name, said in the answer). $dry: checked as it would be written, but not held nor written: the
+     * settings as they would be, and the hash now.
+     */
+    private function putSettings(array $row, array $input, ?string $restored = null, bool $dry = false): array
+    {
+        if (Editions::isFirst($row)) {
+            return self::firstSettings();
         }
         if (Editions::pastAtRoot($row)) {
             return [409, ['ok' => false, 'reason' => 'edition-past']];
@@ -158,10 +201,10 @@ final class EditionAdmin
         if (is_string($checked)) {
             return $refuse($key, $checked);
         }
-        return $this->locked($row, function (array $row) use ($settings, $refuse, $checkHash, $input): array {
+        $change = function (array $row) use ($settings, $refuse, $checkHash, $input, $restored, $dry): array {
             $file = $this->editions->dataOf($row) . '/' . Editions::SETTINGS_FILE;
+            $hash = is_file($file) ? hash_file('sha256', $file) : null;
             if ($checkHash) {
-                $hash = is_file($file) ? hash_file('sha256', $file) : null;
                 if ($hash !== $input['expectedHash']) {
                     return [409, ['ok' => false, 'reason' => 'settings-changed', 'hash' => $hash, 'message' => 'サイト設定がほかの人によって変更されました。再読み込みしてから編集してください']];
                 }
@@ -189,19 +232,25 @@ final class EditionAdmin
                     return $refuse($k, $word . 'を空にしたり、空から設定したりはできません（サイトの種類が変わるため）');
                 }
             }
-            $bytes = json_encode((object) $settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
-            $this->hook('write');
-            [$error, $rewrote, $unserved, $more] = $this->files($row)->replace($file, $bytes, null);
-            if ($error !== null) {
-                return $error;
-            }
-            $this->topAgain($row);
             $out = [];
             foreach (array_keys(Editions::SETTINGS) as $k) {
                 $out[$k] = $settings[$k] ?? '';
             }
-            return [200, ['ok' => true, 'edition' => Editions::said($row) + ['url' => $this->editions->siteUrlOf($row), 'createdAt' => $row['created_at']], 'settings' => $out, 'hash' => hash('sha256', $bytes), 'rewrote' => $rewrote] + ($unserved === null ? [] : ['unserved' => $unserved]) + $more];
-        });
+            if ($dry) {
+                return [200, ['ok' => true, 'settings' => $out, 'hash' => $hash]];
+            }
+            $bytes = json_encode((object) $settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+            $this->hook('write');
+            // site.json before kept in history/ (site-settings.md §6.2.6).
+            [$error, $rewrote, $unserved, $more] = $this->files($row)->replace($file, $bytes, 'site');
+            if ($error !== null) {
+                return $error;
+            }
+            $this->topAgain($row);
+            return [200, ['ok' => true, 'edition' => Editions::said($row) + ['url' => $this->editions->siteUrlOf($row), 'createdAt' => $row['created_at']], 'settings' => $out, 'hash' => hash('sha256', $bytes), 'rewrote' => $rewrote]
+                + ($restored === null ? [] : ['restored' => $restored]) + ($unserved === null ? [] : ['unserved' => $unserved]) + $more];
+        };
+        return $dry ? $change($row) : $this->locked($row, $change);
     }
 
     /**

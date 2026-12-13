@@ -202,7 +202,8 @@ $defaultTheme = json_decode((string) file_get_contents(dirname(__DIR__) . '/sour
 // ------------------------------------------------- without editions: none of these ways
 
 [$sNo, $bNo] = $post('/api/no-such-way', ['x' => 1]);
-foreach ([['GET', '/api/editions/2027/settings'], ['GET', '/api/editions/2027/theme'], ['GET', '/api/editions/2027/types'], ['POST', '/api/editions/2027/settings'], ['POST', '/api/editions/2027/theme'], ['POST', '/api/editions/2027/types'], ['POST', '/api/editions/2027/remove']] as [$method, $path]) {
+foreach ([['GET', '/api/editions/2027/settings'], ['GET', '/api/editions/2027/theme'], ['GET', '/api/editions/2027/types'], ['POST', '/api/editions/2027/settings'], ['POST', '/api/editions/2027/theme'], ['POST', '/api/editions/2027/types'], ['POST', '/api/editions/2027/remove'],
+    ['GET', '/api/editions/2027/settings/history'], ['POST', '/api/editions/2027/settings/restore']] as [$method, $path]) {
     [$s, $b] = $request($method, $path, $method === 'POST' ? ['x' => 1] : null);
     [$s2, $b2] = $request($method, '/api/no-such-way', $method === 'POST' ? ['x' => 1] : null);
     check($s === 404 && $s === $s2 && $b === $b2, "without editions, {$method} {$path} is answered as any way the API does not have");
@@ -332,6 +333,67 @@ check($code === 0 && !str_contains((string) file_get_contents($root . '/index.ht
 [$status] = $post('/api/editions/2027/settings', ['settings' => $new]);
 check($status === 200 && json_decode((string) file_get_contents($siteJson), true) === $new, 'and taken away from the edition again (Google Tag Manager)');
 
+// The settings' versions before (site-settings.md §6.2.6; v1's D4, the latter half): each save kept site.json
+// before it in history/ (site-*.json); listed, the newest first, and one put back through a save's checks.
+$siteVersions = static fn (): array => array_map('basename', glob($data . '/editions/2027/history/site-*.json') ?: []);
+[$status, $raw, $body] = $get('/api/editions/2027/settings/history');
+$versions = $body['versions'] ?? [];
+check($status === 200 && count($versions) === 7 && count($siteVersions()) === 7 && ($body['hash'] ?? null) === $sha($siteJson) && ($body['kept'] ?? null) === 20
+    && ($versions[0]['settings'] ?? null) === ['name' => '合成の祭 2027 改', 'nameEn' => 'Synthetic fest 2027', 'langs' => 'ja,en', 'image' => '/img/ogp.png', 'blogTitle' => '合成の祭ブログ', 'tagManager' => $gtmId]
+    && array_keys(array_filter(array_column($versions, 'current'))) === [1, 3, 5] && ($versions[4]['settings'] ?? null) === ['name' => '合成の祭 2027 別', 'blogTitle' => '合成の祭ブログ']
+    && is_int($versions[0]['at'] ?? null) && ($versions[0]['hash'] ?? null) === $sha($data . '/editions/2027/history/' . ($versions[0]['name'] ?? '-')),
+    'each save kept the settings before it; listed, the newest first, each in the order of the keys: ' . $explain($status, $raw));
+foreach (['../site.json', 'site.json', 'history/' . ($versions[0]['name'] ?? ''), '..%2Fsite.json', ($versions[0]['name'] ?? '') . '/../../site.json', 'theme-20000101-000000.json', 'types-20000101-000000.json', '', null] as $name) {
+    [$status, , $body] = $post('/api/editions/2027/settings/restore', ['name' => $name, 'expectedHash' => $sha($siteJson)]);
+    check($status === 400 && ($body['reason'] ?? null) === 'bad-request', 'a name not of a settings version is refused: ' . json_encode($name));
+}
+$hashNow = $sha($siteJson);
+[$status, , $body] = $post('/api/editions/2027/settings/restore', ['name' => 'site-20000101-000000.json', 'expectedHash' => $hashNow]);
+check($status === 404 && ($body['reason'] ?? null) === 'version-unknown', 'a version not kept: 404');
+[$status, , $body] = $post('/api/editions/2027/settings/restore', ['name' => $versions[4]['name'] ?? '', 'expectedHash' => str_repeat('a', 64)]);
+[$s2, , $b2] = $post('/api/editions/2027/settings/restore', ['name' => $versions[4]['name'] ?? '', 'expectedHash' => null, 'dryRun' => true]);
+check($status === 409 && ($body['reason'] ?? null) === 'settings-changed' && ($body['hash'] ?? null) === $hashNow && $s2 === 409 && ($b2['reason'] ?? null) === 'settings-changed' && $sha($siteJson) === $hashNow,
+    'read before another\'s change (or the look of it): refused, the hash now said, nothing written');
+[$status] = $post('/api/editions/2027/settings/restore', ['name' => $versions[4]['name'] ?? '']);
+[$s2] = $post('/api/editions/2027/settings/restore', ['name' => $versions[4]['name'] ?? '', 'expectedHash' => $hashNow, 'dryRun' => null]);
+check($status === 400 && $s2 === 400 && $sha($siteJson) === $hashNow && count($siteVersions()) === 7, 'the hash read is needed (a save\'s may be left out by a front\'s older screen; this way is new); dryRun is true or false');
+// Put there by hand: a version of another kind (refused as a save is), a key an edition does not have (its site.json would not be read).
+file_put_contents($data . '/editions/2027/history/site-20000101-000000.json', json_encode(['name' => '合成の祭 2027'], JSON_UNESCAPED_UNICODE));
+file_put_contents($data . '/editions/2027/history/site-20000102-000000.json', json_encode(['name' => '合成の祭 2027', 'blogTitle' => '合成の祭ブログ', 'timeZone' => 'Europe/London'], JSON_UNESCAPED_UNICODE));
+[, , $body] = $get('/api/editions/2027/settings/history');
+$byName = array_column($body['versions'] ?? [], null, 'name');
+check(($byName['site-20000101-000000.json']['settings'] ?? null) === ['name' => '合成の祭 2027'] && array_key_exists('settings', $byName['site-20000102-000000.json'] ?? []) && $byName['site-20000102-000000.json']['settings'] === null
+    && is_string($byName['site-20000102-000000.json']['problem'] ?? null), 'one put there by hand is listed as an edition reads its site.json (a key it does not have: not read, with why): ' . json_encode($byName, JSON_UNESCAPED_UNICODE));
+foreach (['site-20000101-000000.json' => 'blogTitle', 'site-20000102-000000.json' => 'timeZone'] as $name => $key) {
+    foreach ([false, true] as $dry) {
+        [$status, , $body] = $post('/api/editions/2027/settings/restore', ['name' => $name, 'expectedHash' => $hashNow, 'dryRun' => $dry]);
+        check($status === 422 && ($body['reason'] ?? null) === 'site-settings' && ($body['key'] ?? null) === $key && $sha($siteJson) === $hashNow && count($siteVersions()) === 9,
+            "{$name}: 422, {$key} named" . ($dry ? ' (the look too)' : '') . ', nothing written: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    }
+}
+unlink($data . '/editions/2027/history/site-20000101-000000.json');
+unlink($data . '/editions/2027/history/site-20000102-000000.json');
+// The look, then the version put back: site.json as it was, the pages written again with it, the one before kept.
+[$status, , $body] = $post('/api/editions/2027/settings/restore', ['name' => $versions[4]['name'] ?? '', 'expectedHash' => $hashNow, 'dryRun' => true]);
+check($status === 200 && ($body['settings']['name'] ?? null) === '合成の祭 2027 別' && array_key_exists('nameEn', $body['settings'] ?? []) && $body['settings']['nameEn'] === '' && !isset($body['restored'])
+    && ($body['hash'] ?? null) === $hashNow && $sha($siteJson) === $hashNow && count($siteVersions()) === 7, 'the look: the version\'s settings, every key said; nothing written: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[$status, $raw, $body] = $post('/api/editions/2027/settings/restore', ['name' => $versions[4]['name'] ?? '', 'expectedHash' => $hashNow]);
+check($status === 200 && ($body['restored'] ?? null) === ($versions[4]['name'] ?? '') && $sha($siteJson) === ($versions[4]['hash'] ?? '') && ($body['hash'] ?? null) === $sha($siteJson) && ($body['rewrote'] ?? 0) >= 1
+    && ($body['edition']['id'] ?? null) === '2027' && count($siteVersions()) === 8 && str_contains((string) file_get_contents($preview . '/2027/index.html'), '<meta property="og:site_name" content="合成の祭 2027 別">'),
+    'a version put back: site.json as it was, its pages written again, the one before kept: ' . $explain($status, $raw));
+$before = array_column($get('/api/editions')[2]['editions'] ?? [], 'id');
+[$status] = $request('GET', '/api/editions/2027/settings/restore');
+[$s2] = $post('/api/editions/2027/settings/history', ['label' => 'x', 'id' => 'x5']);
+check($status === 405 && $s2 === 405 && $before !== [] && array_column($get('/api/editions')[2]['editions'] ?? [], 'id') === $before, 'settings versions read only by GET, put back only by POST (405 otherwise; no edition made)');
+// The first edition's settings are the environment's: no version of them, none put back.
+[$status, $raw, $body] = $get('/api/editions/2026/settings/history');
+[$s2, , $b2] = $post('/api/editions/2026/settings/restore', ['name' => 'site-20000101-000000.json', 'expectedHash' => null]);
+check($status === 200 && ($body['versions'] ?? null) === [] && array_key_exists('hash', $body ?? []) && $body['hash'] === null && $s2 === 409 && ($b2['reason'] ?? null) === 'edition-first-settings',
+    'the first edition: none listed, none put back: ' . $explain($status, $raw));
+[$status] = $post('/api/editions/2027/settings', ['settings' => $new, 'expectedHash' => $sha($siteJson)]);
+check($status === 200 && json_decode((string) file_get_contents($siteJson), true) === $new && count($siteVersions()) === 9, 'and saved as before again (a version more)');
+unset($siteVersions, $versions, $byName, $hashNow);
+
 // ------------------------------------------------- the theme (editions.md §4, rendering.md §4)
 
 $themeFile = $data . '/editions/2027/theme.json';
@@ -359,7 +421,8 @@ check(str_contains((string) file_get_contents($themeFile), '"decor": {}'), 'an e
 [$status, $raw, $body] = $get('/api/editions/2027/theme');
 check($status === 200 && ($body['hash'] ?? null) === $sha($themeFile) && str_contains($raw, '"decor":{}') && ($body['theme']['color']['primary'] ?? null) === '#123456', 'read again: the same hash, and {} said as {}');
 check(str_contains((string) file_get_contents($preview . '/2027/style.css'), '#123456'), 'its pages are written with it');
-check(!is_dir($data . '/editions/2027/history'), 'nothing was there before: nothing kept');
+// (Its site.json's versions are kept there by now: only the theme's are looked for.)
+check(glob($data . '/editions/2027/history/theme-*.json') === [], 'nothing was there before: nothing kept');
 [$status, , $body] = $post('/api/editions/2027/theme', ['theme' => $defaultTheme, 'expectedHash' => null]);
 check($status === 409 && ($body['reason'] ?? null) === 'theme-changed' && ($body['hash'] ?? null) === $sha($themeFile), 'a theme changed since it was read is not written over');
 $firstBytes = (string) file_get_contents($themeFile);
@@ -590,13 +653,17 @@ check($status === 422 && ($body['reason'] ?? null) === 'site-settings' && ($body
 $db = new PDO('sqlite:' . $data . '/wge.sqlite');
 $db->exec("UPDATE editions SET state = 'past', archive_path = '2025' WHERE id = 'old'");
 foreach (['settings' => ['settings' => ['name' => 'x', 'blogTitle' => 'y']], 'theme' => ['theme' => null, 'expectedHash' => null], 'types' => ['types' => null, 'expectedHash' => null],
-    'theme/restore' => ['name' => 'theme-20000101-000000.json', 'expectedHash' => null], 'types/restore' => ['name' => 'types-20000101-000000.json', 'expectedHash' => null]] as $what => $json) {
+    'theme/restore' => ['name' => 'theme-20000101-000000.json', 'expectedHash' => null], 'types/restore' => ['name' => 'types-20000101-000000.json', 'expectedHash' => null],
+    'settings/restore' => ['name' => 'site-20000101-000000.json', 'expectedHash' => null]] as $what => $json) {
     [$status, , $body] = $post('/api/editions/old/' . $what, $json);
     check($status === 409 && ($body['reason'] ?? null) === 'edition-past', "a past edition's {$what} are not written");
 }
 // A past edition's types versions are listed (only not put back: §6.2.4).
 [$status, $raw, $body] = $get('/api/editions/old/types/history');
 check($status === 200 && ($body['versions'] ?? null) === [], 'a past edition\'s types versions are listed: ' . $explain($status, $raw));
+// And its settings' versions (§6.2.6): listed, only not put back.
+[$status, $raw, $body] = $get('/api/editions/old/settings/history');
+check($status === 200 && is_array($body['versions'] ?? null) && ($body['kept'] ?? null) === 20, 'a past edition\'s settings versions are listed: ' . $explain($status, $raw));
 
 // ------------------------------------------------- the server's lock
 

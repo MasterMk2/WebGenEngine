@@ -152,6 +152,9 @@ final class Standalone
         // The data types' versions before, and one put back (site-settings.md §6.2.5): admins, as the types.
         ['GET', '#^/api/types/history$#D', 'admin'],
         ['POST', '#^/api/types/restore$#D', 'admin'],
+        // The site's settings' versions before, and one put back (site-settings.md §6.2.6): admins, as the settings.
+        ['GET', '#^/api/settings/history$#D', 'admin'],
+        ['POST', '#^/api/settings/restore$#D', 'admin'],
         // The site's source as a zip, taken out and put back as drafts (SiteSource, site-export.md §6):
         // every draft and the site's settings at once, so admins only.
         ['GET', '#^/api/site-source$#D', 'admin'],
@@ -922,9 +925,10 @@ final class Standalone
             return self::json($status, $reply);
         }
         // The site's settings, theme and data types (site-settings.md): written, and every published page again.
-        // The theme's and the data types' versions before, and one put back (site-settings.md §6), as the
-        // theme and the types; one put back says in the audit's line which version it was (§6.2.5).
-        if ($this->siteAdmin !== null && preg_match('#^/api/(settings|theme|types|theme/history|theme/restore|types/history|types/restore)$#D', $target, $m) === 1) {
+        // The theme's, the data types' and the settings' versions before, and one put back (site-settings.md
+        // §6, §6.2.6), as the theme, the types and the settings; one put back says in the audit's line which
+        // version it was (§6.2.5).
+        if ($this->siteAdmin !== null && preg_match('#^/api/(settings|theme|types|settings/history|settings/restore|theme/history|theme/restore|types/history|types/restore)$#D', $target, $m) === 1) {
             [$status, $reply] = $this->siteAdmin->handle($method, $m[1], $body);
             if ($status === 200 && isset($reply['restored']) && is_string($reply['restored'])) {
                 $this->auditMore = ['restored' => $reply['restored']];

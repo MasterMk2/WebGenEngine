@@ -760,9 +760,9 @@ $front = new Front(
             if (preg_match('#^/api/editions/(' . Editions::ID . ')/switch(/preview)?$#D', $path, $m) === 1) {
                 return isset($m[2]) ? $switcher->preview($m[1], json_decode($body, true)) : $switcher->run($m[1], json_decode($body, true));
             }
-            // The theme's and the types' versions before: one put back (site-settings.md §6), as the
-            // theme and the types are written.
-            if (preg_match('#^/api/editions/(' . Editions::ID . ')/(settings|theme|types|remove|theme/restore|types/restore)$#D', $path, $m) === 1) {
+            // The settings', the theme's and the types' versions before: one put back (site-settings.md §6,
+            // §6.2.6), as the settings, the theme and the types are written.
+            if (preg_match('#^/api/editions/(' . Editions::ID . ')/(settings|theme|types|remove|settings/restore|theme/restore|types/restore)$#D', $path, $m) === 1) {
                 return $admin->post($m[1], $m[2], $body);
             }
             if (preg_match('#^/api/editions/(' . Editions::ID . ')/visibility$#D', $path, $m) === 1) {
@@ -774,10 +774,10 @@ $front = new Front(
             }
             return $editions->create(json_decode($body, true), $env, $copier);
         }
-        if (preg_match('#^/api/editions/(' . Editions::ID . ')/(settings|theme|types|theme/history|types/history)$#D', $path, $m) === 1) {
+        if (preg_match('#^/api/editions/(' . Editions::ID . ')/(settings|theme|types|settings/history|theme/history|types/history)$#D', $path, $m) === 1) {
             return $method === 'GET' ? $admin->get($m[1], $m[2]) : [405, ['ok' => false, 'reason' => 'method']];
         }
-        if (preg_match('#^/api/editions/' . Editions::ID . '/(?:theme|types)/restore$#D', $path) === 1) {
+        if (preg_match('#^/api/editions/' . Editions::ID . '/(?:settings|theme|types)/restore$#D', $path) === 1) {
             return [405, ['ok' => false, 'reason' => 'method']];
         }
         if (preg_match('#^/api/editions/' . Editions::ID . '/visibility$#D', $path) === 1) {
@@ -824,7 +824,7 @@ $headers = array_change_key_case(function_exists('getallheaders') ? getallheader
 // end, so no switch nor change of how one is shown starts while it writes (§5.1); a switch and its
 // undo take it exclusively themselves, and are only turned away while another runs, as before.
 $uri = (string) ($_SERVER['REQUEST_URI'] ?? '');
-$own = preg_match('#^/api/editions/' . Editions::ID . '/(?:settings|theme|types|remove|visibility|theme/restore|types/restore)$#D', $uri) === 1;
+$own = preg_match('#^/api/editions/' . Editions::ID . '/(?:settings|theme|types|remove|visibility|settings/restore|theme/restore|types/restore)$#D', $uri) === 1;
 // The move to folders and the change of the page at the top take it exclusively too (editions.md §14.14).
 $exclusive = preg_match('#^/api/editions/(?:' . Editions::ID . '/switch|undo-switch|folders|top)$#D', $uri) === 1;
 $writing = null;

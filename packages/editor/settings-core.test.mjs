@@ -6,6 +6,7 @@ import {
   ANALYTICS_BLOCKED, ANALYTICS_PRIVACY, analyticsState, CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, kindOf, MAX_SIDES, mediaSetting, pastedValue, previewOf,
   readSiteSettings, sameValues, SCRIPT_KEYS, sentValues, shownFields, siteProblems, siteRefusal, siteSettingsBody, TAG_MANAGER_PRIVACY, withKind,
   DEFAULT_ZONE, SITE_KEYS, zoneChoices, zoneLabel, zoneOffset,
+  readSettingsHistory, settingsChanges, settingsRestoredWords, settingsRestoreQuestion, settingsRestoreRefusal, settingsVersionNames,
 } from './settings-core.mjs';
 
 const empty = Object.fromEntries(SITE_KEYS.map((k) => [k, '']));
@@ -220,4 +221,60 @@ test('the time zone (site-settings.md §12): any kind\'s, Japan\'s as none, chos
   assert.equal(label, 'タイムゾーン');
   assert.equal(group, 'time');
   assert.match(hint, /予約した公開が実行される時刻と、記事の日付は変わりません/);
+});
+
+// ------------------------------------------------------------ the versions before (site-settings.md §6.2.6)
+
+test('the settings\' versions are read as the server lists them; a name not of its form is left out', () => {
+  const hash = 'a'.repeat(64);
+  const got = readSettingsHistory({
+    wge: 1, ok: true, hash, kept: 20, versions: [
+      { name: 'site-20261213-050837-2.json', at: 1797139717000, hash, settings: { name: ' 合成の喫茶 ', timeZone: 'Asia/Tokyo', analytics: 7, other: 'x' }, current: true },
+      { name: 'site-20000103-000000.json', at: 946857600000, hash: 'b'.repeat(64), settings: null, current: false, problem: 'site-20000103-000000.json is not JSON' },
+      { name: 'site-20000107-000000.json', at: 946857600000, hash: null, settings: null, current: false, problem: 'larger than 64 KB' },
+      { name: '../site.json', at: 1, hash, settings: {}, current: false },
+      { name: 'theme-20000101-000000.json', at: 1, hash, settings: {}, current: false },
+      { name: 'site-20000101-000000.json', at: 'soon', hash, settings: {}, current: false },
+      'site-20000101-000000.json',
+    ],
+  });
+  assert.deepEqual(got.versions.map((v) => v.name), ['site-20261213-050837-2.json', 'site-20000103-000000.json', 'site-20000107-000000.json']);
+  assert.deepEqual(got.versions[0].settings, { ...empty, name: '合成の喫茶' }, 'each key a string, trimmed; Japan\'s zone is ""; a key not the site\'s left out');
+  assert.equal(got.versions[0].current, true);
+  assert.equal(got.versions[1].settings, null);
+  assert.equal(got.versions[1].problem, 'site-20000103-000000.json is not JSON');
+  assert.equal(got.versions[2].hash, null);
+  assert.equal(got.kept, 20);
+  assert.equal(got.hash, hash);
+  assert.equal(readSettingsHistory({ wge: 1, ok: false, reason: 'not-found' }), null, 'a server without the way: none');
+  assert.equal(readSettingsHistory({ wge: 1, ok: true }), null);
+});
+
+test('what a version would change: the fields by their names, the kind first, the operator\'s values apart', () => {
+  const loaded = readSiteSettings(answer({ settings: { ...empty, name: '合成の喫茶', icon: '/media/0123456789abcdef.png' }, kind: 'site', firstTime: false }));
+  assert.deepEqual(settingsChanges({ ...empty, name: '合成の喫茶', icon: '/media/0123456789abcdef.png' }, loaded), { changes: [], held: [] });
+  assert.deepEqual(settingsChanges({ ...empty, name: '合成の喫茶店', blogTitle: 'お知らせ', timeZone: 'UTC' }, loaded),
+    { changes: ['サイトの種類', 'サイト名', 'ブログ名', 'アイコン', 'タイムゾーン'], held: [] });
+  const fixed = readSiteSettings(answer({ settings: { ...empty, name: '運営者の名前' }, fixed: ['name'], kind: 'site', firstTime: false }));
+  assert.deepEqual(settingsChanges({ ...empty, name: '画面の名前', blogTitle: 'ニュース' }, fixed), { changes: ['サイトの種類', 'ブログ名'], held: ['サイト名'] },
+    'a value the operator gives is not the version\'s (the kind is made with the operator\'s name)');
+  assert.deepEqual(settingsChanges({ ...empty }, fixed), { changes: [], held: [] }, 'none in the version for the operator\'s key: nothing held back to say');
+  // Every field's name is one the page shows.
+  for (const [, label] of FIELDS) assert.ok(settingsChanges({ ...empty, ...Object.fromEntries(SITE_KEYS.map((k) => [k, 'x'])) }, readSiteSettings(answer())).changes.includes(label));
+});
+
+test('the words of putting a version back', () => {
+  assert.equal(settingsVersionNames({ ...empty, name: '合成の喫茶', blogTitle: 'お知らせ' }), '「合成の喫茶」・「お知らせ」');
+  assert.equal(settingsVersionNames({ ...empty }), '');
+  assert.equal(settingsVersionNames(null), '');
+  const asked = settingsRestoreQuestion('2026/12/13 14:08:37', { changes: ['サイト名'], held: ['アイコン'] }, true, true);
+  assert.equal(asked, '「2026/12/13 14:08:37」のサイト設定を復元しますか？\n変わる項目: サイト名\nサーバーの設定ファイル（settings.php）で決まっている項目（アイコン）は、今の値のままです。\n今のサイト設定は変更履歴に残るので、あとで元に戻せます。公開中のページも更新します。\nこの画面で保存していない変更は失われます。');
+  assert.equal(settingsRestoreQuestion('L', { changes: ['ブログ名'], held: [] }, false, false), '「L」のサイト設定を復元しますか？\n変わる項目: ブログ名\n今のサイト設定は変更履歴に残るので、あとで元に戻せます。');
+  assert.equal(settingsRestoredWords('L', 3), '「L」のサイト設定を復元しました。公開中のページ 3 件を更新しました。');
+  assert.equal(settingsRestoredWords('L', 0), '「L」のサイト設定を復元しました。');
+  assert.equal(settingsRestoreRefusal({ ok: false, reason: 'version-unknown' }), 'この版は見つかりません。履歴を再読み込みしてください。');
+  assert.match(settingsRestoreRefusal({ ok: false, reason: 'settings-changed' }), /再読み込み/);
+  assert.equal(settingsRestoreRefusal({ ok: false, reason: 'site-settings', key: 'name', message: '一度公開したため、サイトの種類は変更できません' }), 'この版は復元できません。一度公開したため、サイトの種類は変更できません。');
+  assert.equal(settingsRestoreRefusal({ ok: false, reason: 'site-settings', key: null, message: 'not english only <b>' }), 'この版は復元できません。', 'a message not in the screen\'s words is not said');
+  assert.equal(settingsRestoreRefusal({ ok: false, reason: 'forbidden' }), 'サイト設定を変更できるのは管理者だけです。');
 });
