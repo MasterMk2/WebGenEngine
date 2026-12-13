@@ -53,6 +53,7 @@ use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Site;
+use WebGenEngine\Server\Limits;
 use WebGenEngine\Server\Standalone;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
@@ -472,6 +473,9 @@ $ways = [
     // The site's settings, theme and data types from the screen (site-settings.md): admins only.
     ['GET', '/api/settings', 'admin'],
     ['POST', '/api/settings', 'admin'],
+    // The limits of time and memory measured again from the screen (installer.md §16.1): admins only.
+    ['GET', '/api/limits', 'admin'],
+    ['POST', '/api/limits/measure', 'admin'],
     ['GET', '/api/theme', 'admin'],
     ['POST', '/api/theme', 'admin'],
     ['GET', '/api/types', 'admin'],
@@ -1121,6 +1125,21 @@ check($code === 1, 'a name that cannot be used is refused');
 check($code === 1 && str_contains($err, 'php -S'), 'without a task, it says how to run it');
 [$code, $out] = $run(['--rebuild'], '');
 check($code === 0 && str_contains($out, 'wrote 0'), '--rebuild writes the published pages again');
+// The limits measured again from the command line (installer.md §16.1, 2026-12-13): the command line's
+// own record (cron's PHP) in a file of its own, the web's left as it is.
+$webRecord = json_encode(['v' => 1, 'at' => 1, 'php' => '8.3.0', 'sapi' => 'apache2handler', 'time' => ['limit' => 30, 'extend' => false], 'memory' => ['limit' => -1, 'raise' => null]]);
+file_put_contents($data . '/php-limits.json', $webRecord);
+@unlink($data . '/php-limits-cli.json');
+[$code, $out, $err] = $run(['--measure-limits'], '');
+$cliRecord = json_decode((string) @file_get_contents($data . '/php-limits-cli.json'), true);
+check($code === 0 && str_contains($out, 'php-limits-cli.json') && ($cliRecord['v'] ?? null) === 1 && ($cliRecord['sapi'] ?? null) === 'cli' && is_int($cliRecord['time']['limit'] ?? null) && file_get_contents($data . '/php-limits.json') === $webRecord,
+    '--measure-limits writes the command line\'s record beside the web\'s: ' . trim($out . $err));
+[$code, , $err] = $run(['--measure-limits', 'now'], '');
+check($code === 1 && str_contains($err, 'usage') && str_contains($err, '--measure-limits'), '--measure-limits takes nothing after it');
+[$code, , $err] = $run([], '');
+check($code === 1 && str_contains($err, '--measure-limits'), 'the tasks said without one name it');
+@unlink($data . '/php-limits.json');
+@unlink($data . '/php-limits-cli.json');
 // The second step (§10): required unless the operator says otherwise, and taken off from the command line.
 [$code, $out] = $run(['--add-admin', 'deputy'], "deputy-password-1\n");
 check($code === 0 && str_contains($out, 'sets up the second step'), '--add-admin says the second step comes next, where it is required');
@@ -1562,7 +1581,7 @@ $ssOperator = [];
 // The point (rebuild, write, lock) where the screen's change fails, for the tests that stop one; null: none.
 $ssFail = null;
 $ssPng = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
-$ssMake = static function (string $dir) use (&$ssOperator, &$ssFail, $packages, $format, $now, $cheap, $pw, $json, $host): \Closure {
+$ssMake = static function (string $dir, ?Limits $limits = null) use (&$ssOperator, &$ssFail, $packages, $format, $now, $cheap, $pw, $json, $host): \Closure {
     mkdir($dir . '/site', 0775, true);
     $db = TestDb::open('sqlite:' . $dir . '/wge.sqlite');
     $accounts = new Accounts($db, $now, hashOptions: $cheap);
@@ -1585,13 +1604,13 @@ $ssMake = static function (string $dir) use (&$ssOperator, &$ssFail, $packages, 
         }
     };
     $jar = [];
-    return static function (string $method, string $target, mixed $body = null, string $as = 'admin') use ($open, $accounts, $db, $packages, $dir, $origins, $operator, $now, &$jar, $json, $host, $pw, $hook): array {
+    return static function (string $method, string $target, mixed $body = null, string $as = 'admin') use ($open, $accounts, $db, $packages, $dir, $origins, $operator, $now, &$jar, $json, $host, $pw, $hook, $limits): array {
         $opened = $open();
         if (is_string($opened)) {
             return [503, [], $opened];
         }
         // As the entry makes it: the theme with the design applied, theme.json's own fonts let in too.
-        $sa = new Standalone($accounts, $opened['api'], $db, $packages, $dir . '/site', $origins, null, $now, copySamples: $opened['copySamples'], theme: $opened['design']->live() === null ? $opened['theme'] : $opened['design']->theme(), forms: $opened['forms'], siteAdmin: new SiteAdmin($dir, $operator, $open, $db, $packages . '/source', $hook), fontThemes: [$opened['theme']]);
+        $sa = new Standalone($accounts, $opened['api'], $db, $packages, $dir . '/site', $origins, null, $now, copySamples: $opened['copySamples'], theme: $opened['design']->live() === null ? $opened['theme'] : $opened['design']->theme(), forms: $opened['forms'], siteAdmin: new SiteAdmin($dir, $operator, $open, $db, $packages . '/source', $hook), fontThemes: [$opened['theme']], limits: $limits);
         if (!isset($jar[$as])) {
             [, $h] = $sa->handle('POST', '/api/login', json_encode(['name' => $as, 'password' => $pw[$as]]), ['host' => $host] + $json);
             preg_match('/^wge-session=([^;]*)/', $h['Set-Cookie'] ?? '', $m);
@@ -1660,6 +1679,27 @@ check($status === 422 && $body['key'] === 'nameJa' && !is_file($ssDir . '/site.j
 $written = (string) @file_get_contents($ssDir . '/site.json');
 check($status === 200 && $body['kind'] === 'site' && $body['settings']['name'] === '合成の喫茶' && $body['rewrote'] === 0 && $body['hash'] === hash('sha256', $written) && json_decode($written, true) === ['name' => '合成の喫茶'], 'a site of pages is chosen: site.json keeps the screen\'s values only: ' . $written);
 check((scandir($ssSite) ?: []) === ['.', '..'], 'choosing it writes nothing in the site\'s folder');
+// The saves that write every published page again (installer.md §16.1, 2026-12-13): where the record
+// says a short time limit that cannot be extended, their answer says the rewrite may stop halfway.
+$tlDir = $site . '-screen-time';
+$tl = $ssMake($tlDir, new Limits($tlDir . '/' . Limits::FILE));
+$tlRecord = static fn (bool $extend): string => json_encode(['v' => 1, 'at' => 1, 'php' => PHP_VERSION, 'sapi' => PHP_SAPI, 'time' => ['limit' => 30, 'extend' => $extend], 'memory' => ['limit' => -1, 'raise' => null]]);
+file_put_contents($tlDir . '/' . Limits::FILE, $tlRecord(false));
+[$status, , $body] = $tl('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'color' => 'red'], 'expectedHash' => null]);
+check($status === 422 && !isset($body['timeLimit']), 'a save refused: nothing said of the time');
+[$status, , $body] = $tl('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶'], 'expectedHash' => null]);
+check($status === 200 && ($body['timeLimit']['seconds'] ?? null) === 30 && str_contains((string) ($body['timeLimit']['note'] ?? ''), '30 秒') && str_contains((string) ($body['timeLimit']['note'] ?? ''), '途中で止まる') && $body['kind'] === 'site',
+    'a short time limit that cannot be extended: the save\'s answer says the pages\' rewrite may stop halfway: ' . json_encode($body['timeLimit'] ?? null, JSON_UNESCAPED_UNICODE));
+[, , $body] = $tl('GET', '/api/settings');
+[$status, , $body] = $tl('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶店'], 'expectedHash' => $body['hash']]);
+check($status === 200 && ($body['timeLimit']['seconds'] ?? null) === 30, 'each save says it');
+// (A record is read once a request, as the entry makes Limits for each: a new one for the next.)
+$tlDir2 = $site . '-screen-time-2';
+$tl2 = $ssMake($tlDir2, new Limits($tlDir2 . '/' . Limits::FILE));
+file_put_contents($tlDir2 . '/' . Limits::FILE, $tlRecord(true));
+[$status, , $body] = $tl2('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶'], 'expectedHash' => null]);
+check($status === 200 && !isset($body['timeLimit']), 'one that can be extended: nothing said');
+$tl = null;
 [$status, , $body] = $ss('GET', '/api/ping');
 check($status === 200 && $body['site'] === true && $body['siteName'] === '合成の喫茶' && !isset($body['blog']), 'the next request serves a site of pages, with no settings.php');
 [, , $body] = $ss('GET', '/api/settings');

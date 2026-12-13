@@ -194,3 +194,20 @@ export function downloadWords(reason) {
 }
 
 const majorMinor = (v) => String(v).split('.').slice(0, 2).join('.');
+
+/**
+ * The PHP's limits as the server measured them (GET /api/limits' record; installer.md §16.1): one
+ * line each, the time they were measured, and what a short limit that cannot be extended means.
+ */
+export function limitsLines(record) {
+  if (!record) return ['まだ測っていません。「上限を測り直す」を押すと測ります。'];
+  const { time, memory } = record;
+  const mb = (bytes) => `${Math.round(bytes / (1024 * 1024))} MB`;
+  const lines = [
+    `処理時間の上限：${time.limit === 0 ? 'なし' : `${time.limit} 秒`}${time.limit === 0 || time.extend === null ? '' : time.extend ? '（延ばせます）' : '（延ばせません）'}`,
+    `メモリの上限：${memory.limit === null ? '不明' : memory.limit === -1 ? 'なし' : mb(memory.limit)}${memory.raise === null ? '' : memory.raise ? '（256 MB まで上げられます）' : '（上げられません）'}`,
+  ];
+  if (record.at > 0) lines.push(`測った日時：${new Date(record.at).toLocaleString('ja-JP')}`);
+  if (typeof record.short === 'number') lines.push(`処理時間を ${record.short} 秒より延ばせないため、大きなインポートやバックアップのダウンロード、公開中のページが多いときの保存のあとの書き直しが、途中で止まることがあります。止まるときは、サーバー会社に相談してください。`);
+  return lines;
+}

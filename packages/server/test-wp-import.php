@@ -279,6 +279,23 @@ $timed = class_exists(\WebGenEngine\Server\Limits::class) ? new WpImport($db, $a
 [$status, $timedState] = $timed?->handle('GET', '/api/import', '', 'chief') ?? [0, []];
 check($status === 200 && ($timedState['timeLimit']['seconds'] ?? null) === 30 && str_contains((string) ($timedState['timeLimit']['note'] ?? ''), '30 秒') && str_contains((string) ($timedState['timeLimit']['note'] ?? ''), '途中で止まる'),
     'GET: a short time limit that cannot be extended is said before the file is chosen: ' . json_encode($timedState['timeLimit'] ?? null, JSON_UNESCAPED_UNICODE));
+check(!isset($timedState['memoryLimit']), 'GET: a record without memory to say: nothing said of it');
+// The record's memory.raise (installer.md §16.1, 2026-12-13): where 256M could not be had and the
+// PHP's memory_limit is small (the running PHP's, given here), said before the file is chosen; where it
+// could be had, the import asks for it (Limits::raiseMemory, test-operations.php) and nothing is said.
+$memoryFile = $tmp . '/php-limits-memory.json';
+$memorySays = static function (?bool $raise, string $memory) use ($memoryFile, $db, $api, $format, $now): ?array {
+    if (!class_exists(\WebGenEngine\Server\Limits::class)) {
+        return ['no Limits'];
+    }
+    file_put_contents($memoryFile, json_encode(['v' => 1, 'at' => 1, 'php' => PHP_VERSION, 'sapi' => PHP_SAPI, 'time' => ['limit' => 0, 'extend' => true], 'memory' => ['limit' => 64 * 1024 * 1024, 'raise' => $raise]]));
+    [, $state] = (new WpImport($db, $api, $format, now: $now, limits: new \WebGenEngine\Server\Limits($memoryFile, PHP_SAPI, static fn (): string => $memory)))->handle('GET', '/api/import', '', 'chief');
+    return isset($state['timeLimit']) ? ['timeLimit' => $state['timeLimit']] : ($state['memoryLimit'] ?? null);
+};
+$memorySmall = $memorySays(false, '64M');
+check(($memorySmall['bytes'] ?? null) === 64 * 1024 * 1024 && str_contains((string) ($memorySmall['note'] ?? ''), '64 MB') && str_contains((string) ($memorySmall['note'] ?? ''), '途中で止まる'),
+    'GET: a small memory_limit that cannot be raised is said before the file is chosen: ' . json_encode($memorySmall, JSON_UNESCAPED_UNICODE));
+check($memorySays(true, '64M') === null && $memorySays(null, '64M') === null && $memorySays(false, '256M') === null && $memorySays(false, '-1') === null, 'GET: one that can be raised, not known, or not small: nothing said');
 $send = static fn (string $xml, bool $dryRun, string $name = 'export.xml'): string => json_encode(['name' => $name, 'data' => base64_encode($xml), 'dryRun' => $dryRun]);
 [$status, $dry] = $importer->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
 $report = $dry['report'] ?? [];

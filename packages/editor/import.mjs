@@ -49,6 +49,11 @@ if (!state.available) {
     $('time-note').textContent = state.timeLimit.note;
     $('time-note').hidden = false;
   }
+  // A memory_limit the server cannot raise and small (installer.md §16.1, 2026-12-13): said the same way.
+  if (typeof state.memoryLimit?.note === 'string') {
+    $('memory-note').textContent = state.memoryLimit.note;
+    $('memory-note').hidden = false;
+  }
 }
 showRuns(state.runs);
 
