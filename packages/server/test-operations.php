@@ -31,6 +31,7 @@ use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\Htaccess;
+use WebGenEngine\Server\Limits;
 use WebGenEngine\Server\Outbox;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Rewrites;
@@ -1467,7 +1468,8 @@ if ($rwHas) {
         $rw = new Rewrites("{$rwLimits}/" . Rewrites::FILE, $now, requestSeconds: $request, limits: $file);
         return [$rw->cronSeconds(), $rw->requestSeconds()];
     };
-    $rwRecord = static fn (mixed $limit, int $v = 1): string => json_encode(['v' => $v, 'at' => 1, 'php' => '8.3.0', 'sapi' => 'apache2handler', 'time' => ['limit' => $limit, 'extend' => true], 'memory' => ['limit' => 1, 'raise' => false]]) . "\n";
+    // (A record of this PHP's sapi: one of another, the web's read by the command line's cron, is not gone by.)
+    $rwRecord = static fn (mixed $limit, int $v = 1, string $sapi = PHP_SAPI, mixed $extend = true): string => json_encode(['v' => $v, 'at' => 1, 'php' => '8.3.0', 'sapi' => $sapi, 'time' => ['limit' => $limit, 'extend' => $extend], 'memory' => ['limit' => 1, 'raise' => false]]) . "\n";
     check(defined(Rewrites::class . '::LIMITS_FILE') && $rwSeconds(null) === [20.0, 3.0] && $rwSeconds($rwRecord(30)) === [20.0, 3.0] && $rwSeconds($rwRecord(0)) === [20.0, 3.0],
         'the limits file: none, 30 s (the usual) or 0 (none): the fixed 20 s and 3 s: ' . json_encode([$rwSeconds(null), $rwSeconds($rwRecord(30))]));
     check($rwSeconds($rwRecord(9)) === [6.0, 3.0] && $rwSeconds($rwRecord(3)) === [2.0, 2.0] && $rwSeconds($rwRecord(9), 0.0) === [6.0, 0.0],
@@ -1475,6 +1477,40 @@ if ($rwHas) {
     $rwOdd = ['version 2' => $rwRecord(9, 2), 'broken' => '{"v":1,"time":', 'a string' => $rwRecord('9'), 'below 0' => $rwRecord(-5), 'a float' => $rwRecord(9.5), 'not JSON' => 'nine'];
     $rwOddSeen = array_filter(array_map($rwSeconds, $rwOdd), static fn (?array $s): bool => $s !== [20.0, 3.0]);
     check($rwOddSeen === [], 'a limits file this version cannot read: the fixed seconds: ' . json_encode($rwOddSeen));
+    // The record of another PHP (the installer measured the web's; cron runs on the command line, whose
+    // max_execution_time is usually none): not gone by for the time (installer.md §16.1, 2026-12-13).
+    check($rwSeconds($rwRecord(9, 1, PHP_SAPI === 'cli' ? 'apache2handler' : 'cli')) === [20.0, 3.0] && $rwSeconds($rwRecord(9, 1, '')) === [20.0, 3.0],
+        'a record of another sapi (the web\'s read by the command line): the fixed seconds');
+    // One reading of the record (Limits), for the steps and for the long ways that cannot extend their
+    // time (set_time_limit(0) refused): cutShort() is the seconds they are cut at, when short.
+    $limitsOf = static function (?string $record, ?string $sapi = null) use ($rwLimits): ?Limits {
+        if (!class_exists(Limits::class)) {
+            return null;
+        }
+        $file = "{$rwLimits}/" . bin2hex(random_bytes(4)) . '.json';
+        if ($record !== null) {
+            file_put_contents($file, $record);
+        }
+        return $sapi === null ? new Limits($file) : new Limits($file, $sapi);
+    };
+    $limitsSeen = static fn (?Limits $l): ?array => $l === null ? null : [$l->seconds(), $l->cutShort()];
+    check(class_exists(Limits::class) && Limits::FILE === Rewrites::LIMITS_FILE
+        && $limitsSeen($limitsOf($rwRecord(30, 1, PHP_SAPI, false))) === [30, 30]
+        && $limitsSeen($limitsOf($rwRecord(30))) === [30, null]
+        && $limitsSeen($limitsOf($rwRecord(Limits::SHORT, 1, PHP_SAPI, false))) === [Limits::SHORT, null]
+        && $limitsSeen($limitsOf($rwRecord(Limits::SHORT - 1, 1, PHP_SAPI, false))) === [Limits::SHORT - 1, Limits::SHORT - 1]
+        && $limitsSeen($limitsOf($rwRecord(30, 1, PHP_SAPI, 'no'))) === [30, null]
+        && $limitsSeen($limitsOf($rwRecord(30, 1, 'apache2handler', false), 'cli')) === [null, null]
+        && $limitsSeen($limitsOf($rwRecord(30, 1, 'apache2handler', false), 'apache2handler')) === [30, 30]
+        && $limitsSeen($limitsOf(null)) === [null, null] && $limitsSeen(new Limits(null)) === [null, null],
+        'Limits: the seconds of this PHP\'s record; cut short where it could not extend them and they are under ' . (class_exists(Limits::class) ? Limits::SHORT : '?') . ' s');
+    $limitsOddSeen = class_exists(Limits::class) ? array_filter(array_map(static fn (string $r): ?array => $limitsSeen($limitsOf($r)), $rwOdd + ['a float, not extended' => $rwRecord(9.5, 1, PHP_SAPI, false)]), static fn (?array $s): bool => $s !== [null, null]) : null;
+    check($limitsOddSeen === [], 'Limits: a record this version cannot read is none: ' . json_encode($limitsOddSeen));
+    if (class_exists(Limits::class)) {
+        file_put_contents("{$rwLimits}/given.json", $rwRecord(9));
+        $rwGiven = new Rewrites("{$rwLimits}/" . Rewrites::FILE, $now, limits: new Limits("{$rwLimits}/given.json"));
+        check([$rwGiven->cronSeconds(), $rwGiven->requestSeconds()] === [6.0, 3.0], 'Rewrites given a Limits: the same seconds');
+    }
     // The record's memory is not gone by (the share is of the PHP running: cron's may differ): a record
     // of 1 byte writes all the same.
     if (method_exists(Rewrites::class, 'cronSeconds')) {
@@ -1731,6 +1767,28 @@ check(is_array($zipManifest) && ($zipManifest['withheld'] ?? null) === $withheld
 check(TestDb::onMysql()
     ? array_intersect(array_map(static fn (string $t): string => "{$did}/tables/{$t}.jsonl", $withheldTables), array_keys($names)) === [] && array_intersect($withheldTables, array_keys($zipManifest['tables'] ?? [])) === [] && array_intersect($withheldTables, array_keys($zipManifest['sha256'] ?? [])) === []
     : array_filter(array_intersect_key($zipManifest['tables'] ?? [], array_flip($withheldTables)), static fn (int $n): bool => $n !== 0) === [] && ($zipManifest['tables']['pages'] ?? null) === $serverManifest['tables']['pages'], 'the manifest\'s counts agree with what the zip holds');
+// Where the installer found the time limit short and not to be extended (php-limits.json, installer.md
+// §16.1, 2026-12-13): the ticket's answer says a large one may be cut off (the screen shows it); where
+// it could extend it, or without a record, nothing is said.
+$dlimits = "{$ddata}/" . Rewrites::LIMITS_FILE;
+$dlimitsRecord = static fn (bool $extend): string => json_encode(['v' => 1, 'at' => 1, 'php' => PHP_VERSION, 'sapi' => PHP_SAPI, 'time' => ['limit' => 30, 'extend' => $extend], 'memory' => ['limit' => -1, 'raise' => null]]);
+$dticketSays = static function (?string $record) use ($daccounts, $dapi, $ddb, $packages, $dsite, $ddata, $now, $json, $dcookies, $did, $dlimits): array {
+    @unlink($dlimits);
+    if ($record !== null) {
+        file_put_contents($dlimits, $record);
+    }
+    $gate = class_exists(Limits::class)
+        ? new Standalone($daccounts, $dapi, $ddb, $packages, $dsite, ['http://127.0.0.1:8770'], $ddata . '/audit.jsonl', $now, limits: new Limits($dlimits))
+        : new Standalone($daccounts, $dapi, $ddb, $packages, $dsite, ['http://127.0.0.1:8770'], $ddata . '/audit.jsonl', $now);
+    [$status, , $out] = $gate->handle('POST', "/api/backups/{$did}/download", '[]', $json + ['host' => '127.0.0.1:8770', 'cookie' => 'wge-session=' . $dcookies['chief']]);
+    $reply = json_decode($out, true);
+    return [$status, is_string($reply['ticket'] ?? null), $reply['timeLimit'] ?? null];
+};
+$dshort = $dticketSays($dlimitsRecord(false));
+check($dshort[0] === 200 && $dshort[1] && ($dshort[2]['seconds'] ?? null) === 30 && str_contains((string) ($dshort[2]['note'] ?? ''), '30 秒') && str_contains((string) ($dshort[2]['note'] ?? ''), '途中で止まる'),
+    'a short time limit that cannot be extended: the ticket\'s answer says a large backup may stop halfway: ' . json_encode($dshort, JSON_UNESCAPED_UNICODE));
+check($dticketSays($dlimitsRecord(true)) === [200, true, null] && $dticketSays(null) === [200, true, null], 'one that can be extended, or no record: nothing said');
+@unlink($dlimits);
 // The README's promise: put back as it says, it works, and the people stay as they are now. Into another
 // site's backups/ (its own people), put back: the pages come, the people and their second step stay.
 $rdata = "{$tmp}/download-back-data";

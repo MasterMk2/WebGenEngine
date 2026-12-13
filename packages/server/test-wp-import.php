@@ -269,6 +269,16 @@ $tablesBefore = tablesOf($db);
 $importer = new WpImport($db, $api, $format, now: $now);
 [$status, $state] = $importer->handle('GET', '/api/import', '', 'chief');
 check($status === 200 && $state['available'] === true && $state['site'] === ['pages' => true, 'blog' => true] && $state['runs'] === [] && !isset($state['refused']) && $state['limits']['bytes'] === WpImport::screenLimit((string) ini_get('post_max_size'), (string) ini_get('memory_limit')) && $state['limits']['bytes'] <= WpImport::MAX_BYTES, 'GET: it can take one in here, none taken yet, the limit of the screen as post_max_size lets it (' . ini_get('post_max_size') . ')');
+check(!isset($state['timeLimit']), 'GET: without a record of the limits, nothing said of the time');
+// Where the installer found the time limit short and not to be extended (php-limits.json, installer.md
+// §16.1, 2026-12-13): the screen is told first that a large import may stop halfway (the import is one
+// transaction: cut off, nothing of it is kept, so it is said, not split).
+$limitsFile = $tmp . '/php-limits-short.json';
+file_put_contents($limitsFile, json_encode(['v' => 1, 'at' => 1, 'php' => PHP_VERSION, 'sapi' => PHP_SAPI, 'time' => ['limit' => 30, 'extend' => false], 'memory' => ['limit' => -1, 'raise' => null]]));
+$timed = class_exists(\WebGenEngine\Server\Limits::class) ? new WpImport($db, $api, $format, now: $now, limits: new \WebGenEngine\Server\Limits($limitsFile)) : null;
+[$status, $timedState] = $timed?->handle('GET', '/api/import', '', 'chief') ?? [0, []];
+check($status === 200 && ($timedState['timeLimit']['seconds'] ?? null) === 30 && str_contains((string) ($timedState['timeLimit']['note'] ?? ''), '30 秒') && str_contains((string) ($timedState['timeLimit']['note'] ?? ''), '途中で止まる'),
+    'GET: a short time limit that cannot be extended is said before the file is chosen: ' . json_encode($timedState['timeLimit'] ?? null, JSON_UNESCAPED_UNICODE));
 $send = static fn (string $xml, bool $dryRun, string $name = 'export.xml'): string => json_encode(['name' => $name, 'data' => base64_encode($xml), 'dryRun' => $dryRun]);
 [$status, $dry] = $importer->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
 $report = $dry['report'] ?? [];

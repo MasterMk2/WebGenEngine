@@ -655,6 +655,12 @@ final class WpImport
          * @var (\Closure(): list<string>)|null
          */
         private readonly ?\Closure $ruleForms = null,
+        /**
+         * The installer's record of the time limit (Limits; installer.md §16.1): where it could not be
+         * extended and is short, the screen is told first that a large import may stop halfway (the
+         * import is one transaction, not split). Null: nothing said.
+         */
+        private readonly ?Limits $limits = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -911,7 +917,8 @@ final class WpImport
         }
         return ['ok' => true, 'available' => Wxr::available(), 'site' => ['pages' => $site['site'], 'blog' => $site['blog']]]
             + ($usable === null ? [] : ['refused' => $usable])
-            + ['limits' => ['bytes' => self::screenLimit((string) ini_get('post_max_size'), (string) ini_get('memory_limit')), 'items' => Wxr::MAX_ITEMS, 'links' => self::MAX_LINKS], 'runs' => $runs];
+            + ['limits' => ['bytes' => self::screenLimit((string) ini_get('post_max_size'), (string) ini_get('memory_limit')), 'items' => Wxr::MAX_ITEMS, 'links' => self::MAX_LINKS], 'runs' => $runs]
+            + (($seconds = $this->limits?->cutShort()) === null ? [] : ['timeLimit' => ['seconds' => $seconds, 'note' => "このサーバーでは処理時間を {$seconds} 秒より延ばせないため、大きなファイルのインポートは途中で止まることがあります。止まったときは、WordPress のエクスポートで期間や種類を分けて何回かに分けてインポートするか、サーバー会社に相談してください。"]]);
     }
 
     /** One import's report, each page said to be here or not (a restore may have taken it away). */

@@ -231,6 +231,7 @@ use WebGenEngine\Server\ExternalLogin;
 use WebGenEngine\Server\FormRules;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Integrity;
+use WebGenEngine\Server\Limits;
 use WebGenEngine\Server\Mail;
 use WebGenEngine\Server\MysqlOutage;
 use WebGenEngine\Server\Notices;
@@ -608,13 +609,15 @@ $indexFile = realpath((string) (get_included_files()[0] ?? ''));
 // §3.2, §3.3): by cron, or where it does not run by the editors' requests, for this version once it is
 // out of its trial. Written all for an update, the pages a contact form answers with too, and the
 // update's history says how many, and which stayed as they were. A step's time is shorter where the
-// installer found the server's max_execution_time short (Rewrites::LIMITS_FILE).
+// installer found the server's max_execution_time short (Limits: the record of this PHP alone; the
+// web's is not the command line's).
+$limits = new Limits($data . '/' . Limits::FILE);
 $rewrites = new Rewrites($data . '/' . Rewrites::FILE, version: Updates::VERSION, onTrial: static function () use (&$updates): bool {
     return $updates?->onTrial() ?? false;
 }, finished: static function (array $done) use (&$updates, &$forms): void {
     $forms?->writePages();
     $updates?->rewritten((string) $done['version'], $done['pages'], $done['failed']);
-}, limits: $data . '/' . Rewrites::LIMITS_FILE);
+}, limits: $limits);
 $updates = $kit !== null && $check === null
     ? new Updates($kit, $home, $indexFile !== false && basename($indexFile) === 'index.php' ? $indexFile : null, $data, $autoUpdate, backups: $backups, php: $cli ? PHP_BINARY : null, database: is_array($database) ? $database : null)
     : null;
@@ -763,7 +766,7 @@ $ruleForms = static function () use ($data): array {
     }
     return $names;
 };
-$wpImport = new WpImport($db, $api, $format, $timeZone, ruleForms: $ruleForms);
+$wpImport = new WpImport($db, $api, $format, $timeZone, ruleForms: $ruleForms, limits: $limits);
 if ($cli && ($args[0] ?? '') === '--import-wxr') {
     // The file, then in any order: --dry-run, --links <links.json> (one of the migration plugin's split
     // files: where the posts and pages of the others are, wp-import.md §12.1), --yoast <yoast.json>
@@ -884,6 +887,8 @@ $standalone = new Standalone(
     fontThemes: [$theme],
     // An http:// public site's origin, for the security screen's check of its folder (standalone.md §7.1.2).
     siteUrl: $siteUrl,
+    // Where the time limit is short and cannot be extended, a backup's ticket says so (installer.md §16.1).
+    limits: $limits,
     base: $base,
     // Plugins' scripts only where the site is on an origin of its own, or where the operator said so (§8.3).
     viewerScripts: $viewerScripts,
