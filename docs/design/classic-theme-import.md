@@ -2000,11 +2000,11 @@ R4 との関係: テンプレートを直しても、記事とページのソー
 zip を開く所（`openExport`：ファイルの展開・SHA-256・JSON の読み取りと検査）と、テーマの見た目の推定（`classicPlan`。中で `inferClassicTheme`）を、モジュールの Web Worker で動かすようにした。変換の間も画面は動き、別のファイルを選び直せる。Worker が使えないときや失敗したときは、前と同じく主スレッドで動かす（その間は画面が止まるが、変換はできる）。
 
 - ファイル
-  - `packages/editor/classic-work-core.mjs`（新規）：DOM を使わない、Worker とのやり取り。試験は `classic-work-core.test.mjs`（13 件。ブラウザの Worker の代わりに、メッセージを `structuredClone` で写す偽の Worker を渡して回す）
+  - `packages/editor/classic-work-core.mjs`（新規）：DOM を使わない、Worker とのやり取り。試験は `classic-work-core.test.mjs`（16 件。ブラウザの Worker の代わりに、メッセージを `structuredClone` で写し、渡された `MessageChannel` の口で答える偽の Worker を渡して回す。入口の `classic-worker.mjs` の守りも読み込んで見る）
     - `prepare`：仕事そのもの（zip を開く → 推定 → 画面に渡す形にする）。Worker の中でも主スレッドでも、この同じ関数を通る
-    - `answerRequest`：Worker の側（受けた 1 通に答える）。`startWork`：画面の側（Worker を作り、進み具合を受け、答えを確かめ、取り消し、失敗したら主スレッドでやり直す）
+    - `answerRequest`：Worker の側（受けた 1 通に答える）。`answerOnPort`：要求と一緒に渡された口（`port`）で `answerRequest` の答えを返す（口が無い要求には答えない）。`startWork`：画面の側（Worker を作り、進み具合を受け、答えを確かめ、取り消し、失敗したら主スレッドでやり直す）
     - `answerOf`：Worker の答えの形の確かめ。`forScreen`：画面に渡す形
-  - `packages/editor/classic-worker.mjs`（新規）：Worker の入口。`self` の `message` を聞いて `answerRequest` に渡すだけ
+  - `packages/editor/classic-worker.mjs`（新規）：Worker の入口。最初の文で、専用の Worker の中でなければ止まる（`DedicatedWorkerGlobalScope` の守り）。そのあと `self` の `message` を聞いて `answerOnPort` に渡すだけ
   - `classic-import.mjs`：`startWork` で変換する。取り消し（`cancelCheck`）を足した
   - `import.mjs`：ファイルを選び直すと、前の変換を止める。変換の間もファイルの欄を使える
   - `classic-theme-core.mjs`（`inferClassicTheme`）・`wp-export-core.mjs`（`checkExport`）・`classic-import-core.mjs`（`openExport`）：進み具合を知らせる任意の `onProgress`・`onCheck` を足した。答えは変わらない（渡したときと渡さないときの答えが同じことを試験で見た）
@@ -2042,8 +2042,8 @@ zip を開く所（`openExport`：ファイルの展開・SHA-256・JSON の読�
   - 形の違う進み具合は、失敗とせず、表示しないだけ
   - zip そのものの断り（目録と合わない・zip でないなど）は、主スレッドでやり直さず、そのまま出す
 - 窓の `message` を聞かない決まり（plugin-admin-ui.md §2.1 の 3、`no-window-message.test.mjs`）との合わせ方
-  - Worker の側：`message` を聞くのは `classic-worker.mjs` だけ。Worker の中でしか動かず、Worker の大域（`self`）には窓が無い。試験は、名前が `-worker.mjs` で終わるファイルを読まない。そのかわり、どこからも読み込まれず（`import`・`<script src>`）、`new Worker(new URL('./classic-worker.mjs', import.meta.url), { type: 'module' })` の形でだけ名前が出ること、読まないファイルが `classic-worker.mjs` だけであることを縛る
-  - 画面の側：自分で作った Worker の答えは、`addEventListener` ではなく、変数 `worker` の `onmessage`・`onmessageerror` で受ける。答えはその Worker からしか来ないので、試験はこの名前だけを許す（`error` は `message` ではないので `addEventListener` のまま）
+  - Worker の側：`message` を聞くのは `classic-worker.mjs` だけ。その最初の文（`import` の後）は、専用の Worker の中でなければ例外で止まる守り（`if (typeof DedicatedWorkerGlobalScope !== 'function' || !(self instanceof DedicatedWorkerGlobalScope)) throw …`）。どの経路で窓に読み込まれても、聞く前に止まる。試験はこのファイルも読み、守りが最初の文であることと、守りの後に `self.addEventListener('message', …)` がちょうど 1 つで、ほかに聞く所が無いことを縛る。重ねて、どこからも読み込まれず（`import`・`<script src>`）、`new Worker(new URL('./classic-worker.mjs', import.meta.url), { type: 'module' })` の形でだけ名前が出ること、`-worker.mjs` のファイルが `classic-worker.mjs` だけであることも縛る（2026-12-13、独立レビューの低-4。前は、このファイルを丸ごと試験から外していたため、組み立てた名前などで窓に読み込ませられた）
+  - 画面の側：自分で作った Worker の答えは、`MessageChannel` の `port1` の `onmessage`・`onmessageerror` で受ける。`port2` は最初の要求（`{ file, opts, port }`）と一緒に Worker へ渡す（transfer）。答えは `port2` を受けた Worker からしか来ない。試験が許すのは口の名前（`port`・`port1`・`port2`）だけ（2026-12-13、独立レビューの低-5。前は変数 `worker` の `onmessage` を許していたが、`const worker = window` も通った）。Worker の `error` は `message` ではないので `addEventListener` のまま。止めるときは、Worker を `terminate` し、`port1` を閉じる
 - CSP は変えていない
   - 方針は `script-src 'self'` で、`worker-src`・`child-src` は無い。Worker のスクリプトは `script-src` に従うので、同じオリジンの `classic-worker.mjs` は読める
   - `blob:` の Worker は使わない
@@ -2072,6 +2072,7 @@ zip を開く所（`openExport`：ファイルの展開・SHA-256・JSON の読�
 - 確かめたこと
   - node：`cd packages/editor && node --test` で、関係する 13 ファイル 335 件が通過（`classic-work-core` 13・`classic-import-core` 30・`classic-theme-core` 53・`classic-measure` 14・`wp-export-core` 28・`editor-csp` 3・`import-core` 17・`acf-import-core` 19・`cf7-import-core` 13・`preview-core` 3・`theme-parts-core` 12・`acf-core` 108・`cf7-core` 22）
   - main（#286 まで）に合わせて、窓の `message` を聞かない決まりに直したあと：エディタの試験一式（`cd packages/editor && node --test`）1,312 件が通過（`no-window-message` 4 件を含む）。下のブラウザの通しを 1 回やり直し、Worker の道は前と同じく動いた（`grid-rows` で最長 0.28 秒、表示は主スレッドの道と同じ、CSP 違反 0、選び直し・選択解除・ページ離脱で止まる）
+  - 独立レビューの低-4・低-5 を直したあと（入口の守りと `MessageChannel`）：エディタの試験一式 1,354 件が通過（`no-window-message` 5 件・`classic-work-core` 16 件を含む）。Worker の道は node の試験で見た：偽の Worker が本物の `MessageChannel` の `port2` を `structuredClone` の transfer で受け、`answerOnPort` で答え、画面の側が `port1` で受けて、主スレッドの道と同じ答えになる。`classic-worker.mjs` を node で読み込むと、`DedicatedWorkerGlobalScope` が無いとき・`self` がその型でないときは聞く前に例外で止まり、型を合わせたときは `self` の `message` を 1 つだけ聞いて、渡した口で答える。ブラウザの通しは、この直しの後はやり直していない
 
   - ブラウザ（`pw.py`。`serve-csp.mjs` が `packages/` を配り、全部の答えに `Standalone.php` の CSP と同じ文字列を付ける。API は最初の 2 つだけ答える偽物で、ほかは断る）
     - Worker の道と主スレッドの道で、事前チェックの表示が同じ（サイトの説明・記事とページ・テーマの見た目・主要プラグイン、4 ページ × 2 幅ごとの骨組みの数・説明・元のサイトへのリンク・プレビューの文書）。見本の zip と `grid-rows` の両方

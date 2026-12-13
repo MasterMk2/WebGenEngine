@@ -1,6 +1,7 @@
 // Tests of the zip's work off the page's main thread (docs/design/classic-theme-import.md §3.8, B15):
-// the Worker's way (answerRequest, driven here through a stand-in of the browser's Worker that copies each
-// message as postMessage does) and the page's way give the same; the progress; cancelling; and each
+// the Worker's way (answerOnPort, driven here through a stand-in of the browser's Worker that copies each
+// message as postMessage does, and answers on the MessageChannel's port it is handed) and the page's way
+// give the same; the progress; cancelling; and each
 // failure of the Worker (none to be had, an error, a failed or malformed answer) done again on the page.
 
 import test from 'node:test';
@@ -8,7 +9,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { deflateRawSync } from 'node:zlib';
 import { classicPlan, crc32, openExport, skeleton } from './classic-import-core.mjs';
-import { answerOf, answerRequest, forScreen, prepare, readerOf, SHARES, startWork, UNREADABLE } from './classic-work-core.mjs';
+import { answerOf, answerOnPort, answerRequest, forScreen, prepare, readerOf, SHARES, startWork, UNREADABLE } from './classic-work-core.mjs';
 import { inferClassicTheme } from './classic-theme-core.mjs';
 import { checkExport } from './wp-export-core.mjs';
 
@@ -86,31 +87,40 @@ function zip(files) {
 
 const SAMPLE = zip(sampleFiles());
 
+// The page's port1 of each port2 made (startWork hands port2 to the Worker): a test says what the Worker
+// answers on it (emit) at once, as the page would hear it.
+const pagePorts = new WeakMap();
+globalThis.MessageChannel = class extends MessageChannel {
+  constructor() {
+    super();
+    pagePorts.set(this.port2, this.port1);
+  }
+};
+
 /**
- * A stand-in of the browser's Worker. serve: answer behind it as classic-worker.mjs does (answerRequest,
- * each message copied, with what it hands over, as postMessage does, and delivered later); else it
- * answers nothing by itself, and the test says what it answers (emit). Its answers go to what is set on
- * onmessage / onmessageerror (as startWork sets them), its "error" to its listeners. Counts what it was
- * sent and whether it was ended.
+ * A stand-in of the browser's Worker. serve: answer behind it as classic-worker.mjs does (answerOnPort:
+ * the request copied, with what it hands over (the port), as postMessage does, and answered on that
+ * port, each answer copied by the port); else it answers nothing by itself, and the test says what it
+ * answers (emit: on the page's port1 at once). Its "error" goes to its listeners. Counts what it was sent
+ * (with what was handed over) and whether it was ended. It has no onmessage: its answers come on the port.
  */
 function fakeWorker({ serve = true } = {}) {
   const errors = [];
   const w = {
     sent: [],
+    handed: [],
+    page: null,
     terminated: false,
-    onmessage: null,
-    onmessageerror: null,
     addEventListener(type, f) {
       if (type === 'error') errors.push(f);
     },
-    postMessage(data) {
+    postMessage(data, transfer = []) {
       w.sent.push(data);
-      const copy = structuredClone(data);
+      w.handed.push(transfer);
+      w.page = pagePorts.get(data?.port) ?? null;
+      const copy = structuredClone(data, { transfer });
       setImmediate(() => {
-        if (!w.terminated && serve) answerRequest(copy, (message, transfer = []) => {
-          const back = structuredClone(message, { transfer });
-          setImmediate(() => w.emit('message', back));
-        });
+        if (!w.terminated && serve) answerOnPort(copy);
       });
     },
     terminate() {
@@ -119,7 +129,7 @@ function fakeWorker({ serve = true } = {}) {
     emit(type, data) {
       if (w.terminated) return;
       if (type === 'error') for (const f of errors) f({ data });
-      else w[`on${type}`]?.({ data });
+      else w.page?.[`on${type}`]?.({ data });
     },
   };
   return w;
@@ -137,6 +147,10 @@ test('the Worker\'s way and the page\'s way give the screen the same, and the sa
   assert.equal(a.via, 'worker');
   assert.equal(b.via, 'page');
   assert.equal(worker.terminated, true, 'the Worker is ended once it has answered');
+  // The answers came on the port handed to it (the review of B15, 低-5), nothing set on the Worker.
+  assert.ok(worker.sent[0].port instanceof MessagePort);
+  assert.deepEqual(worker.handed[0], [worker.sent[0].port]);
+  assert.ok(!('onmessage' in worker) && !('onmessageerror' in worker));
   assert.equal(a.checked.ok, true);
   assert.ok(a.plan !== null && a.plan.drafts.header !== null);
   assert.deepEqual(plainOf(a), plainOf(b));
@@ -359,6 +373,63 @@ test('answerRequest: a request out of shape is answered "failed"; the WXR files\
   const throwing = (data, transfer) => (data.type === 'done' ? (() => { throw new Error('DataCloneError'); })() : answers.push({ data, transfer }));
   await answerRequest({ file: SAMPLE, opts: OPTS }, throwing);
   assert.deepEqual(answers.at(-1).data, { type: 'failed' });
+});
+
+test('answerOnPort: the request answered on the port it hands; without a port it is left', async () => {
+  const answers = [];
+  const port = { postMessage: (data, transfer = []) => answers.push({ data, transfer }) };
+  for (const bad of [null, 'x', { file: SAMPLE, opts: OPTS }, { file: SAMPLE, opts: OPTS, port: null }, { file: SAMPLE, opts: OPTS, port: {} }]) {
+    await answerOnPort(bad);
+  }
+  assert.deepEqual(answers, []);
+  await answerOnPort({ file: SAMPLE, opts: OPTS, port });
+  assert.equal(answers.at(-1).data.type, 'done');
+  assert.equal(answers.at(-1).transfer.length, 2, 'the WXR files\' bytes handed over');
+  answers.length = 0;
+  await answerOnPort({ file: null, opts: OPTS, port });
+  assert.deepEqual(answers.map((a) => a.data), [{ type: 'failed' }]);
+});
+
+test('classic-worker.mjs: where it is not a dedicated Worker it throws before it listens; in one it listens once and answers on the port', async () => {
+  const heard = [];
+  class Scope {
+    addEventListener(type, f) {
+      heard.push([type, f]);
+    }
+  }
+  const had = { self: Object.getOwnPropertyDescriptor(globalThis, 'self'), scope: Object.getOwnPropertyDescriptor(globalThis, 'DedicatedWorkerGlobalScope') };
+  const put = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  const restore = (name, d) => (d ? Object.defineProperty(globalThis, name, d) : delete globalThis[name]);
+  try {
+    // As in a window: no DedicatedWorkerGlobalScope, or self not one.
+    put('self', new Scope());
+    delete globalThis.DedicatedWorkerGlobalScope;
+    await assert.rejects(import('./classic-worker.mjs?as=window'), /only in a dedicated Worker/);
+    put('DedicatedWorkerGlobalScope', class {});
+    await assert.rejects(import('./classic-worker.mjs?as=other'), /only in a dedicated Worker/);
+    assert.deepEqual(heard, []);
+    // As in a dedicated Worker: one listening, on self's "message"; the answer on the port handed.
+    put('DedicatedWorkerGlobalScope', Scope);
+    await import('./classic-worker.mjs?as=worker');
+    assert.deepEqual(heard.map(([type]) => type), ['message']);
+    const channel = new MessageChannel();
+    const answers = [];
+    const done = new Promise((resolve) => {
+      channel.port1.onmessage = (event) => {
+        answers.push(event.data);
+        if (event.data?.type !== 'progress') resolve();
+      };
+    });
+    heard[0][1]({ data: structuredClone({ file: SAMPLE, opts: OPTS, port: channel.port2 }, { transfer: [channel.port2] }) });
+    await done;
+    channel.port1.close();
+    assert.equal(answers.at(-1).type, 'done');
+    assert.notEqual(answerOf(answers.at(-1)), null);
+    assert.ok(answers.slice(0, -1).every((m) => m.type === 'progress'));
+  } finally {
+    restore('self', had.self);
+    restore('DedicatedWorkerGlobalScope', had.scope);
+  }
 });
 
 test('answerOf: the shapes taken and refused', () => {

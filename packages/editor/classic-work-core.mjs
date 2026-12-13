@@ -95,11 +95,9 @@ export async function prepare(read, size, opts, { onProgress = null, stopped = (
 }
 
 /**
- * The Worker's side: one request answered. classic-worker.mjs (the Worker's entry) hears its messages
- * and hands each one's data here, with post(message, transfer) its postMessage; the listening stays in
- * that file, which runs only in the Worker (no-window-message.test.mjs). data: { file, opts } (file a
- * Blob), answered with { type: 'progress', value, stage } as it goes, then { type: 'done', checked,
- * plan } (the WXR files' bytes handed over, not copied) or { type: 'failed' }.
+ * The Worker's side: one request answered, with post(message, transfer) to answer on. data: { file,
+ * opts } (file a Blob), answered with { type: 'progress', value, stage } as it goes, then { type: 'done',
+ * checked, plan } (the WXR files' bytes handed over, not copied) or { type: 'failed' }.
  */
 export async function answerRequest(data, post) {
   const { file, opts } = isObject(data) ? data : {};
@@ -110,6 +108,19 @@ export async function answerRequest(data, post) {
   } catch {
     post({ type: 'failed' });
   }
+}
+
+/**
+ * The Worker's side as classic-worker.mjs (the Worker's entry) uses it: each message it hears is a
+ * request with the port to answer on (data.port: port2 of the page's MessageChannel, handed over with
+ * it), answered on that port (answerRequest). The listening stays in that file, which stops before it
+ * listens anywhere but in a dedicated Worker (no-window-message.test.mjs). A request without a port
+ * cannot be answered, and is left (the page's own Worker always hands one).
+ */
+export function answerOnPort(data) {
+  const port = isObject(data) ? data.port : null;
+  if (!isObject(port) || typeof port.postMessage !== 'function') return Promise.resolve();
+  return answerRequest(data, (message, transfer = []) => port.postMessage(message, transfer));
 }
 
 /** The buffers of the WXR files' bytes, each once (handed over with the answer). */
@@ -145,7 +156,8 @@ const isProgress = (m) => isObject(m) && m.type === 'progress' && Number.isFinit
  * had), else on the page. { result, cancel }: result resolves to { via: 'worker' | 'page', checked,
  * plan } (prepare's), or null once cancelled; cancel() stops the Worker (or the page's work at its next
  * step). onProgress(fraction, stage) as prepare's, from whichever side does the work (the page's starts
- * again from 0 when the Worker fails).
+ * again from 0 when the Worker fails). The Worker's answers come on a MessageChannel made for it: port2
+ * is handed to the Worker with the request, and port1 is heard here (closed when the Worker is stopped).
  */
 export function startWork({ file, opts, makeWorker = null, onProgress = null }) {
   let settle;
@@ -154,6 +166,7 @@ export function startWork({ file, opts, makeWorker = null, onProgress = null }) 
   });
   let over = false;
   let current = null;
+  let channel = null;
   const end = (value) => {
     if (over) return;
     over = true;
@@ -162,6 +175,12 @@ export function startWork({ file, opts, makeWorker = null, onProgress = null }) 
   const stopWorker = () => {
     const w = current;
     current = null;
+    try {
+      channel?.port1.close();
+    } catch {
+      // Closed already.
+    }
+    channel = null;
     try {
       w?.terminate();
     } catch {
@@ -184,30 +203,34 @@ export function startWork({ file, opts, makeWorker = null, onProgress = null }) 
   }
   if (current === null) onPage();
   else {
-    // Its own dedicated Worker's answers, set on that Worker (they come from it alone): no listener on
-    // "message" anywhere in the editor (no-window-message.test.mjs lets onmessage be set on `worker`).
+    // Its own dedicated Worker's answers, on a port made for them (MessageChannel): port1 heard here,
+    // port2 handed to the Worker with the request. No listener on "message", nor onmessage on anything
+    // but a port, anywhere in the editor (no-window-message.test.mjs; the review of B15, 低-5).
     const worker = current;
-    worker.onmessage = (event) => {
-      if (over || current !== worker) return;
-      const m = event.data;
-      // Progress is only shown: one out of shape is left unsaid, and the work goes on.
-      if (isObject(m) && m.type === 'progress') {
-        if (isProgress(m)) onProgress?.(Math.max(0, Math.min(1, m.value)), m.stage);
-        return;
-      }
-      const got = answerOf(m);
-      if (got === null || (!got.checked.ok && WORKER_CODES.has(got.checked.code))) {
-        fallBack();
-        return;
-      }
-      stopWorker();
-      end({ via: 'worker', ...got });
-    };
-    worker.onmessageerror = () => current === worker && fallBack();
     worker.addEventListener('error', () => current === worker && fallBack());
     try {
-      worker.postMessage({ file, opts });
+      channel = new MessageChannel();
+      const { port1, port2 } = channel;
+      port1.onmessage = (event) => {
+        if (over || current !== worker) return;
+        const m = event.data;
+        // Progress is only shown: one out of shape is left unsaid, and the work goes on.
+        if (isObject(m) && m.type === 'progress') {
+          if (isProgress(m)) onProgress?.(Math.max(0, Math.min(1, m.value)), m.stage);
+          return;
+        }
+        const got = answerOf(m);
+        if (got === null || (!got.checked.ok && WORKER_CODES.has(got.checked.code))) {
+          fallBack();
+          return;
+        }
+        stopWorker();
+        end({ via: 'worker', ...got });
+      };
+      port1.onmessageerror = () => current === worker && fallBack();
+      worker.postMessage({ file, opts, port: port2 }, [port2]);
     } catch {
+      // No MessageChannel, or the request could not be sent: the page does the work.
       fallBack();
     }
   }

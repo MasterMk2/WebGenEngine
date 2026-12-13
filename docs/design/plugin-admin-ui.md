@@ -225,12 +225,15 @@ Access-Control-Allow-Origin: *（モジュール（`.mjs`・`.js` と `_wge/api.
   - 枠の中の `api.mjs` は、口を受け取るために、枠の窓の `message` を 1 回だけ聞く。受けるのは、`event.source === window.parent`（自分の窓ではない）で、`event.ports.length === 1` で、中身がちょうど `{wge: 'plugin-ui', v: 1}` のものだけ。受けたら、聞くのをやめる（`plugin-ui-api.test.mjs` で縛る）
   - 受けた口に、すぐ `{wge: 'ready', v: 1}` を送る。エディタはこれを 10 秒（`READY_MS`）待ち、来なければ「プラグインの画面を読み込めませんでした。」と言って枠を捨てる。これより前に来たものは何もしない
   - だから、プラグインのモジュールは `api.mjs` を最初に（静的な `import` で）読む。あとから動的に読むと、口を受け取り損ねることがある
-  - 「窓の `message` を聞かない」の試験（`no-window-message.test.mjs`）は、枠の中で動く `packages/editor/plugin-ui/` を除いて、エディタのすべてのモジュールとページを読む。口（`port`・`port1`・`port2`）と、自分で作った専用の Worker（変数 `worker`）の `onmessage` だけを許し、`addEventListener('message', …)` はどこにも書かない
-    - 専用の Worker の答えは、その Worker からしか来ない（枠やほかの窓からは来ない）ので、`worker.onmessage`・`worker.onmessageerror` は許す。許す名前は `worker` の 1 つだけ（`myWorker`・`workers` などは捕まえる）（B15、2026-12-13）
-    - Worker の入口のファイル（名前が `-worker.mjs` で終わるもの。今は `classic-worker.mjs` だけ）は読まない。Worker の中でしか動かず、Worker の大域（`self`）には窓が無いので、そこで `message` を聞いてよい。そのかわり、同じ試験で次を縛る（B15。classic-theme-import.md §3.8）
-      - どのモジュール・ページも、そのファイルを読み込まない（`from`・`import(…)`・ページの `<script src>`）
-      - そのファイルの名前は、`new Worker(new URL('./…-worker.mjs', import.meta.url), { type: 'module' })` の形でだけ出る
-      - 読まないファイルは、ちょうど `classic-worker.mjs` だけ（増えたら試験が落ちるので、目に入る）
+  - 「窓の `message` を聞かない」の試験（`no-window-message.test.mjs`）は、枠の中で動く `packages/editor/plugin-ui/` を除いて、エディタのすべてのモジュールとページを読む。口（`port`・`port1`・`port2`）の `onmessage` だけを許し、`addEventListener('message', …)` はどこにも書かない
+    - 自分で作った専用の Worker の答えも、口で受ける。画面の側で `MessageChannel` を作り、`port1.onmessage` で受け、`port2` を最初の要求と一緒に Worker へ渡す（transfer）。Worker は受けた口で答える。前は変数 `worker` の `onmessage` を許していたが、`const worker = window; worker.onmessage = f` も通ってしまうため、許す名前から外した（B15 の独立レビューの低-5。**推奨で決定（2026-12-13、担当が推奨を書いた）**。理由：口なら、答えは `port2` を持つ Worker からしか来ず、名前で区別する必要が無い）
+    - Worker の入口のファイル（名前が `-worker.mjs` で終わるもの。今は `classic-worker.mjs` だけ）も読む。許すのは 1 つだけ多い：ファイルの最初の文（`import` の後）が「専用の Worker の中でなければ止まる」守り（`if (typeof DedicatedWorkerGlobalScope !== 'function' || !(self instanceof DedicatedWorkerGlobalScope)) throw new Error('…')`）で、その後にある `self.addEventListener('message', …)` 1 つだけ。どの経路で窓に読み込まれても（組み立てた名前・`%2D`・`\x2d`・大文字・`Worker` の差し替えなど、文字では捕まえきれないもの）、聞く前に止まる（B15 の独立レビューの低-4。**推奨で決定（2026-12-13、担当が推奨を書いた）**。理由：前はファイルを丸ごと読まず、読み込みの書き方を文字で捕まえることに頼っていたが、それには抜けがあった。守りをファイルに置けば、経路を数え上げなくてよい）
+      - 守りの前に置けるのは、このフォルダのモジュールの `import { … } from './x.mjs';` だけ（`import` は守りより先に動くが、読み込まれる側も同じ試験で読む）。守りの文の `Error` の言葉は文字列 1 つだけ（中で何かを呼べない）
+      - `self.addEventListener('message', …)` は、元の本文でも注釈を取り除いた本文でも、ちょうど 1 つ。ほかの聞く書き方（`self.onmessage` など）は、ほかのファイルと同じく捕まえる
+      - あわせて、これまでどおり次も縛る（重ねての守り。B15。classic-theme-import.md §3.8）
+        - どのモジュール・ページも、そのファイルを読み込まない（`from`・`import(…)`・ページの `<script src>`）
+        - そのファイルの名前は、`new Worker(new URL('./…-worker.mjs', import.meta.url), { type: 'module' })` の形でだけ出る。注釈を取り除いた本文で見る。注釈の取り除き方は、文字列・テンプレート・正規表現を区別する（`'/*'` … `'*/'` の間や `'//'` の後ろの名前も見える。低-4）
+        - `-worker.mjs` のファイルは、ちょうど `classic-worker.mjs` だけ（増えたら試験が落ちるので、目に入る）
     - この試験はソースの文字を見る仕掛け。`message` と `messageerror` を同じに扱い、`??=`・`||=`・`&&=`、`?.(`、名前の前のコメント、かっこや呼び出しのあとの `.onmessage`、文字列の中の名前（`window['onmessage']`・`Reflect.set`）、オブジェクトの鍵（`Object.assign(window, { onmessage })`）も捕まえる（#286 のレビュー）。捕まえないのは、変数に入れた名前や組み立てた名前（`window[name] = f`）。動かして確かめるのは、PR 3 の後半の Playwright の通し（窓へ `postMessage` しても何も起きないこと）
 
 ### 2.2 プラグインが使うモジュール
