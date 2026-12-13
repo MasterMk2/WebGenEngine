@@ -458,3 +458,45 @@
 ### 14.6 ついでに直したもの
 
 - エディタのプレビューで、フッターが 2 回描かれていた（3d411af で同じ行が 2 つになった）。1 つにした
+
+## 17. 段 1b で作ったもの・決めたこと（2026-12-14）
+
+### 17.1 作ったもの
+
+- 表へ移したファイル：`posts.mjs`・`posts.html`・`entries.mjs`・`parts-ui.mjs`・`parts-core.mjs`（`words.test.mjs` の `MOVED` に入れた）、`posts-core.mjs`・`patterns.mjs`（画面の文だけ。サイトの中身の文が残るので `MOVED` には入れない。17.2 の 2）
+- 表（日本語・英語とも同じ鍵）：`pages` 22（`posts-core.mjs`）、`parts` 98（`parts-core.mjs` 39・`parts-ui.mjs` 59）、`patterns` 26（パターンの名前と探す言葉、仮の写真・地図が残っているときの文）、`entry` 99（`entries.mjs`、データの件の画面）、`posts` 130（`posts.mjs` だけ 98・`posts.html` だけ 25・両方 7。`posts.html` は `entry` の 5 つも使う）。計 375。日本語の文は移す前と 1 字も変えていない
+- `posts.html`：`data-words-groups="posts entry"`、`words-boot.js`、文字と要素が混じる所（ラジオボタンの文字）は `span` で包んだ。ゴミ箱の見出しは `data-words-parts="posts.trash.summary"`（「{label}（{count} 件）」）
+- `posts.mjs`：読み込んだらすぐ `applyWords()`。`fetch` のすべて（`call`・`plugin-files`・`terms`）に見出し `x-wge-lang` を足した（§14.2 の 9）
+- `words.mjs` の `ALWAYS` に `pages`・`parts`・`patterns` を足した（17.2 の 1）
+
+### 17.2 推奨で決定したこと（推奨は担当が書いた）
+
+1. **`pages`・`parts`・`patterns` はいつも読む表にする。** `posts-core.mjs`・`parts-core.mjs`・`patterns.mjs` は多くの画面（エディタ、エディション、確認の依頼、スターターなど）が読み、読み込みのときに `words()` を呼ぶ（`SHOWN_LATER`・`LANG_WORDS`・`SLOT_WORDS`・`PATTERNS`）。画面ごとに `data-words-groups` へ書くと、書き忘れた画面で鍵がそのまま出る（日本語でも）。エディタの `index.html` は段 1d の担当
+2. **サイトの中身になる文は移さない。** 新しいページの最初の文（`postTemplate` の「ここに本文を書きます。」）、見つからないときのページ（`notFoundTemplate`）、ヘッダーのスキップリンク「本文へ移動」、パターンの見本の文は、画面の言語でなくサイトの言語（D11、§4.6）に従うべきなので、そのままにした。そのため `posts-core.mjs`・`patterns.mjs` は `MOVED` に入れない（D11 のときに一緒に決める）
+3. **`placeholderWords(found, what)` の `what` は画面の言語の動詞句。** 既定は `patterns.placeholders.publish`（「公開」/「publish」）。エディタ（段 1d）は今「公開」「予約」「公開を依頼」を日本語で渡しているので、英語にするときは英語の句（`schedule` など）を渡す。何も残っていないときは空文字を返す（呼ぶ側はそのときに呼ばない）
+4. **日付**：`dateLabel` は英語で `{month}/{day}/{year}`（11/23/2026）。§2.3 のとおり `Intl` は使わない
+5. **文の中の部品の名前**：`parts-ui.mjs` の `SLOT_NOUNS`（`parts.noun.*`）と `posts.parts.noun.*` は、英語の文の中で小文字にする名前（heading・header）。見出しに出す名前（Heading・Header）とは別の鍵
+6. **「表示が変わるまで数分かかる」を足す所**（`shownLater`）は、文の終わりの句点を言語ごとに見る（日本語は「。」、英語は「.」）
+7. **`entries.test.mjs` は先に `words.mjs` を読む。** 試験が置く仮のページ（`document`）を見て `words.mjs` がブラウザと思い、`location` が無くて落ちたため
+8. **データの件の表は `entry`（`entries` でない）。** プラグインの操作名 `'entries.list'`・`'entries.get'`・`'entries.create'`（`plugin-host-core.mjs`）が鍵と見なされ、表の照合の試験が落ちたため
+9. **区切り**：記事の状態の区切りは `posts.state.separator`（「・」/「 · 」）、カテゴリーの並びは `common.list.separator`。ページの名前の並び（「A」「B」ほか 2 ページ）は `parts.pages.separator`（日本語は空、英語は「, 」）
+10. **英語の用語**は wording-en.md §3.2 に足した（切り離す → Detach、差し込み口 → Slot など）
+
+### 17.3 確かめたこと
+
+- 表へ移した 6 つの `.mjs` から消えた日本語の文字列（338）は、すべて日本語の表の値に（`${…}` を値の所として）含まれる。含まれなかった 6 つは、`join` で組んだもの（`document.title` 2、`parts.impact.more`）、文を鍵に分けたもの（`entry.ref.draft`、`embedLabel` の時刻）で、組むと元と同じになることを手で確かめた
+- `posts-core.mjs`・`parts-core.mjs`・`patterns.mjs` は、移す前（HEAD）と後の出力を日本語で 218 の場合（`deletedWords` の全組み合わせ、`readAddress` の断り、`partImpactWords`・`partRefusalWords` の全理由、`PATTERNS`、パターンの文、`placeholderWords` など）比べ、すべて同じだった
+- `posts.html` の文は、`words.test.mjs` の照合で日本語の表と同じ（足したのは属性と `span` だけ）
+- 英語（`WGE_LANG=en`）で上の 3 つのモジュールの文 57 に、日本語も鍵も残っていない（言語の名前「日本語」だけ）
+- `cd packages/editor && node --test`：1380 通過、失敗 0
+
+### 17.4 直す前に落ちた試験
+
+- `entries.test.mjs`：`words.mjs` を読む前に仮のページを置いたので、`location` が無くて止まった（17.2 の 7）
+- `words.test.mjs`：英語の表に全角の「＋」（3 つ。「+」にした）、`plugin-host-core.mjs` の `'entries.list'` などが無い鍵（17.2 の 8）、`parts-ui.mjs` に「：」の残り（`parts.dialog.slot-now` にした）、テンプレートの中のテンプレートで呼んだ鍵が使われていないと見なされた（`parts.impact.more` を外で組んだ）
+
+### 17.5 確かめていないこと・ほかの段への申し送り
+
+- 画面の通し（Playwright）と、英語を母語にする人の見直しはしていない。英語での 375px の幅も見ていない
+- `posts.html` が読むほかの段のモジュール（`review.mjs`・`media-library.mjs`・`layout-core.mjs`・`operations-ui.mjs`・`edition-core.mjs`・`starter.mjs` など）の文は日本語のまま。段 1a がそれらを表へ移したら、`posts.html` の `data-words-groups` か `ALWAYS` にその表を足す
+- 文の中のボタンの名前（「元の内容に戻す」「共通パーツとして保存…」「レイアウトを使わない」「＋」など）は、エディタ（段 1d）の英語とそろえる

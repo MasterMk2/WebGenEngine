@@ -1,0 +1,27 @@
+{
+  "pages.deleted.blog-post": "This post has been deleted. Restore it from “Trash” in Posts to open and save it again.",
+  "pages.deleted.post": "This post has been deleted. Restore it from “Trash” in the list to open and save it again.",
+  "pages.deleted.page": "This page has been deleted. Restore it from “Trash” in the list to open and save it again.",
+  "pages.deleted.site-page": "This page has been deleted. Restore it from “Trash” in Pages to open and save it again.",
+  "pages.unsaved.one": "Published, but some files could not be written to the server ({path}). The site still has the previous files. Check the free space on the server, then publish again.",
+  "pages.unsaved.more": {
+    "one": "Published, but some files could not be written to the server ({path} and 1 more). The site still has the previous files. Check the free space on the server, then publish again.",
+    "other": "Published, but some files could not be written to the server ({path} and {count} more). The site still has the previous files. Check the free space on the server, then publish again."
+  },
+  "pages.shown-later": "It may take a few minutes for the site to show the change",
+  "pages.shown-later.after-sentence": "{text} {later}.",
+  "pages.shown-later.after": "{text}. {later}",
+  "pages.title-hint.top": "Title (shown in the list and when shared on social media. The browser tab of the top page shows the site name)",
+  "pages.title-hint": "Title (shown in the list and in the browser tab)",
+  "pages.lang.ja": "Japanese",
+  "pages.lang.en": "English",
+  "pages.address.letters": "Use lowercase letters, numbers and hyphens (for example: access, sponsors). It cannot start with a hyphen",
+  "pages.address.not-ascii": "Only lowercase letters, numbers and hyphens can be used (for example: access, sponsors)",
+  "pages.address.reserved": "“{name}” is reserved by the site. Use another name",
+  "pages.address.too-deep": "Folders can be up to 3 levels deep",
+  "pages.address.too-long": "Each name can be up to 64 characters",
+  "pages.address.taken": "“{title}” already uses this address",
+  "pages.embed.video": "Video (YouTube): {title} (ID {id})",
+  "pages.embed.video-at": "Video (YouTube): {title} (ID {id} · from {time})",
+  "pages.date": "{month}/{day}/{year}"
+}

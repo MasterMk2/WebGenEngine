@@ -1,50 +1,52 @@
 <!doctype html>
-<html lang="ja">
+<html lang="ja" data-words-groups="posts entry">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>記事一覧 – WebGenEngine</title>
+<title data-words="posts.title">記事一覧 – WebGenEngine</title>
 <link rel="stylesheet" href="editor.css">
+<!-- The page's language before it is drawn (docs/design/admin-english.md §8). -->
+<script src="words-boot.js"></script>
 </head>
 <body class="posts-body with-nav">
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
-  <span class="page-name" id="site-name">記事一覧</span>
+  <span class="page-name" id="site-name" data-words="posts.list.blog">記事一覧</span>
   <!-- The ways in to the other screens are the navigation's on the left (editor-ux.md §4.1.1, admin-nav.mjs). -->
   <div class="group end">
-    <a id="view-site" class="link" href="../site/" target="_blank" rel="noopener" hidden>サイトを見る</a>
+    <a id="view-site" class="link" href="../site/" target="_blank" rel="noopener" hidden data-words="posts.view-site">サイトを見る</a>
   </div>
   <p class="edition-bar" id="edition-bar" hidden></p>
 </header>
 <nav class="admin-nav" id="admin-nav" hidden></nav>
 <main class="posts" id="posts">
   <form class="new-post" id="new-post">
-    <h1 id="new-heading">新しい記事</h1>
-    <div class="new-kind" id="new-kind" role="radiogroup" aria-label="作成する種類" hidden>
-      <label><input type="radio" name="kind" value="post" checked> ブログの記事</label>
-      <label><input type="radio" name="kind" value="page"> サイトのページ</label>
+    <h1 id="new-heading" data-words="posts.new.post">新しい記事</h1>
+    <div class="new-kind" id="new-kind" role="radiogroup" aria-label="作成する種類" data-words-aria-label="posts.new.kind" hidden>
+      <label><input type="radio" name="kind" value="post" checked> <span data-words="posts.kind.post">ブログの記事</span></label>
+      <label><input type="radio" name="kind" value="page"> <span data-words="posts.kind.page">サイトのページ</span></label>
     </div>
     <div class="new-post-row">
-      <label for="new-title">タイトル</label>
+      <label for="new-title" data-words="posts.new.title">タイトル</label>
       <input id="new-title" name="title" maxlength="120" required autocomplete="off">
       <span class="new-field" id="new-date-field">
-        <label for="new-date">日付</label>
+        <label for="new-date" data-words="posts.new.date">日付</label>
         <input id="new-date" name="date" type="date" required>
       </span>
       <!-- A page's address (site.md §3.1): the site's address and a folder are chosen, only the name is
            typed, and .html is added (posts-core.mjs readAddress). -->
       <span class="new-field" id="new-path-field" hidden>
-        <label for="new-path">アドレス</label>
+        <label for="new-path" data-words="posts.new.address">アドレス</label>
         <span class="address-box">
-          <label class="sr-only" for="new-folder">フォルダ</label>
+          <label class="sr-only" for="new-folder" data-words="posts.new.folder">フォルダ</label>
           <select id="new-folder" disabled hidden></select>
           <span class="address-root" id="new-root">/</span>
-          <input id="new-path" name="path" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" placeholder="例: access" aria-describedby="new-path-hint" disabled>
+          <input id="new-path" name="path" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" placeholder="例: access" data-words-placeholder="posts.new.path-example" aria-describedby="new-path-hint" disabled>
           <span class="address-ext" id="new-ext" aria-hidden="true">.html</span>
         </span>
       </span>
       <!-- Usable once the list is read (posts.mjs). autocomplete="off": Firefox would otherwise bring back the state it had before a reload. -->
-      <button type="submit" class="primary" id="create" disabled autocomplete="off">作成</button>
+      <button type="submit" class="primary" id="create" disabled autocomplete="off" data-words="posts.create">作成</button>
     </div>
     <p class="posts-hint address-check" id="new-path-hint" aria-live="polite" hidden></p>
   </form>
@@ -52,71 +54,71 @@
   <!-- The published pages their parts do not go into as written (nocode-plugins.md §2.5): shown once there is one. -->
   <div class="part-problems" id="part-problems" hidden></div>
   <section aria-labelledby="list-title">
-    <h2 id="list-title">記事</h2>
+    <h2 id="list-title" data-words="posts.list-title.posts">記事</h2>
     <!-- A blog's categories (taxonomy.md §6.2): shown once the server answers their list. -->
     <div class="post-filter" id="post-filter" hidden>
       <span class="post-filter-pick" id="filter-pick" hidden>
-        <label for="category-filter">カテゴリー</label>
+        <label for="category-filter" data-words="posts.filter.label">カテゴリー</label>
         <select id="category-filter"></select>
         <span class="post-meta" id="filter-count" aria-live="polite"></span>
       </span>
-      <a class="link needs-publish" id="terms-link" href="terms.html">カテゴリー・タグを管理</a>
+      <a class="link needs-publish" id="terms-link" href="terms.html" data-words="posts.filter.manage">カテゴリー・タグを管理</a>
     </div>
     <ul class="post-list" id="post-list"></ul>
-    <p class="posts-hint" id="list-hint">下書きの記事は「削除」でゴミ箱に移せます。公開中の記事は、「非公開にする」で下書きにしてから削除します。</p>
+    <p class="posts-hint" id="list-hint" data-words="posts.hint.posts">下書きの記事は「削除」でゴミ箱に移せます。公開中の記事は、「非公開にする」で下書きにしてから削除します。</p>
   </section>
   <section id="site-pages" aria-labelledby="site-pages-title" hidden>
-    <h2 id="site-pages-title">サイトのページ</h2>
+    <h2 id="site-pages-title" data-words="posts.site-pages">サイトのページ</h2>
     <ul class="post-list" id="page-list"></ul>
-    <p class="posts-hint">下書きのページは「削除」でゴミ箱に移せます。公開中のページは、「非公開にする」で下書きにしてから削除します。アドレスを変更したページは、次に公開したときに新しいアドレスへ移ります。WebGenEngine 以外で置かれたページと同じアドレスには公開できません。</p>
+    <p class="posts-hint" data-words="posts.hint.site-pages">下書きのページは「削除」でゴミ箱に移せます。公開中のページは、「非公開にする」で下書きにしてから削除します。アドレスを変更したページは、次に公開したときに新しいアドレスへ移ります。WebGenEngine 以外で置かれたページと同じアドレスには公開できません。</p>
   </section>
   <div class="types" id="types" hidden></div>
   <section id="parts" aria-labelledby="parts-title" hidden>
-    <h2 id="parts-title">共通パーツ</h2>
+    <h2 id="parts-title" data-words="posts.parts.title">共通パーツ</h2>
     <!-- The header and footer, then the parts people made (nocode-plugins.md §3.3), where they are offered. -->
-    <h3 class="parts-sub" id="site-parts-title" hidden>最初からある共通パーツ</h3>
+    <h3 class="parts-sub" id="site-parts-title" hidden data-words="posts.parts.built-in">最初からある共通パーツ</h3>
     <ul class="post-list" id="part-list"></ul>
-    <p class="posts-hint" id="parts-hint">ヘッダーとフッターは、すべてのページに表示されます。公開すると、公開中のすべてのページに反映されます。</p>
+    <p class="posts-hint" id="parts-hint" data-words="posts.parts.hint">ヘッダーとフッターは、すべてのページに表示されます。公開すると、公開中のすべてのページに反映されます。</p>
     <div id="user-parts" hidden>
-      <h3 class="parts-sub">作成した共通パーツ</h3>
+      <h3 class="parts-sub" data-words="posts.parts.made">作成した共通パーツ</h3>
       <ul class="post-list" id="user-part-list"></ul>
-      <p class="posts-hint">作成した共通パーツは、エディタの ＋ の「共通パーツ」から、どのページにも置けます。直して公開すると、置いたすべてのページに反映されます。公開中のページで使われている共通パーツは、非公開にも削除にもできません（先に各ページで「切り離す」か削除します）。</p>
+      <p class="posts-hint" data-words="posts.parts.made-hint">作成した共通パーツは、エディタの ＋ の「共通パーツ」から、どのページにも置けます。直して公開すると、置いたすべてのページに反映されます。公開中のページで使われている共通パーツは、非公開にも削除にもできません（先に各ページで「切り離す」か削除します）。</p>
       <!-- Taking them out as a plugin another site imports (nocode-plugins.md §4.3): admins only. -->
-      <p class="parts-export"><button type="button" class="needs-admin" id="export-plugin" hidden>プラグインとしてエクスポート…</button></p>
+      <p class="parts-export"><button type="button" class="needs-admin" id="export-plugin" hidden data-words="posts.parts.export">プラグインとしてエクスポート…</button></p>
     </div>
     <!-- The layouts (classic-theme-import.md §3.7.5): the frame of each kind of page, where the site takes them. -->
     <div id="layouts" hidden>
-      <h3 class="parts-sub">レイアウト</h3>
+      <h3 class="parts-sub" data-words="posts.layouts.title">レイアウト</h3>
       <ul class="post-list" id="layout-list"></ul>
-      <p class="posts-hint">レイアウトは、記事やページの周りの枠（日付・カテゴリー・サイドバーなど）です。開くと、今の見た目と同じ形から作成します。公開すると、その種類の公開中のページすべてがレイアウトに入ります（ページごとに「レイアウトを使わない」も選べます）。非公開にすると、今の決まった見た目に戻ります。</p>
+      <p class="posts-hint" data-words="posts.layouts.hint">レイアウトは、記事やページの周りの枠（日付・カテゴリー・サイドバーなど）です。開くと、今の見た目と同じ形から作成します。公開すると、その種類の公開中のページすべてがレイアウトに入ります（ページごとに「レイアウトを使わない」も選べます）。非公開にすると、今の決まった見た目に戻ります。</p>
     </div>
   </section>
   <!-- The page for addresses the site does not have (site.md §11): a site with its address only. -->
   <section id="not-found" aria-labelledby="not-found-title" hidden>
-    <h2 id="not-found-title">見つからないときのページ</h2>
+    <h2 id="not-found-title" data-words="posts.not-found.heading">見つからないときのページ</h2>
     <ul class="post-list" id="not-found-list"></ul>
-    <p class="posts-hint">サイトに無いアドレスを開いた人に表示するページです。アドレスは /404.html で固定され、検索エンジンやリンク先の候補には表示されません。</p>
+    <p class="posts-hint" data-words="posts.not-found.hint">サイトに無いアドレスを開いた人に表示するページです。アドレスは /404.html で固定され、検索エンジンやリンク先の候補には表示されません。</p>
   </section>
   <details class="trash" id="trash" hidden>
-    <summary><span id="trash-label">ゴミ箱</span>（<span id="trash-count">0</span> 件）</summary>
-    <p class="posts-hint">復元すると、下書きとして一覧に戻ります。</p>
+    <summary data-words-parts="posts.trash.summary"><span id="trash-label" data-words-slot="label" data-words="posts.trash">ゴミ箱</span>（<span id="trash-count" data-words-slot="count">0</span> 件）</summary>
+    <p class="posts-hint" data-words="posts.trash.hint">復元すると、下書きとして一覧に戻ります。</p>
     <ul class="post-list" id="trash-list"></ul>
   </details>
 </main>
 <main class="posts entry-view" id="entry" aria-labelledby="entry-title" hidden>
-  <p class="entry-back"><a href="#" id="entry-back">‹ 一覧に戻る</a></p>
+  <p class="entry-back"><a href="#" id="entry-back" data-words="entry.form.back">‹ 一覧に戻る</a></p>
   <div class="entry-head">
-    <h1 id="entry-title">読み込んでいます…</h1>
+    <h1 id="entry-title" data-words="entry.form.loading">読み込んでいます…</h1>
     <code class="post-path" id="entry-key"></code>
   </div>
   <p class="entry-state" id="entry-state"></p>
   <form class="entry-form" id="entry-form" novalidate>
     <div class="entry-fields" id="entry-fields"></div>
   </form>
-  <p class="posts-hint">入力すると自動で下書きに保存されます。「公開に必須」の欄は、公開するときに必要です。</p>
+  <p class="posts-hint" data-words="entry.form.hint">入力すると自動で下書きに保存されます。「公開に必須」の欄は、公開するときに必要です。</p>
   <div class="entry-actions" id="entry-actions">
-    <button type="button" class="primary needs-publish" id="entry-publish">公開</button>
-    <button type="button" class="needs-publish" id="entry-unpublish" hidden>非公開にする</button>
+    <button type="button" class="primary needs-publish" id="entry-publish" data-words="entry.form.publish">公開</button>
+    <button type="button" class="needs-publish" id="entry-unpublish" hidden data-words="entry.row.unpublish">非公開にする</button>
     <span class="save-state" id="entry-save" role="status" aria-live="polite"></span>
   </div>
   <p class="posts-status" id="entry-status" role="status" aria-live="polite"></p>

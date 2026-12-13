@@ -1,0 +1,34 @@
+{
+  "patterns.features.name": "Features (3-column cards)",
+  "patterns.features.keywords": "features strengths reasons why choose us 3 columns cards",
+  "patterns.services.name": "Services & menu (cards)",
+  "patterns.services.keywords": "services menu products dishes courses cards",
+  "patterns.pricing.name": "Pricing table",
+  "patterns.pricing.keywords": "pricing prices fees plans table",
+  "patterns.faq.name": "FAQ",
+  "patterns.faq.keywords": "questions FAQ Q&A collapsible accordion",
+  "patterns.outline.name": "Company or shop overview (table)",
+  "patterns.outline.keywords": "overview company about shop store information table",
+  "patterns.access.name": "Access (map, address, hours)",
+  "patterns.access.keywords": "access map address opening hours directions location",
+  "patterns.cta.name": "Call to contact",
+  "patterns.cta.keywords": "contact call to action booking reservation apply button",
+  "patterns.voices.name": "Customer testimonials",
+  "patterns.voices.keywords": "testimonials customer voices feedback reviews quotes",
+  "patterns.staff.name": "Staff & instructors",
+  "patterns.staff.keywords": "staff instructors team members people photos",
+  "patterns.media-text.name": "Image and text (2 columns)",
+  "patterns.media-text.keywords": "image photo text 2 columns side by side",
+  "patterns.news.name": "News (link to the blog)",
+  "patterns.news.keywords": "news announcements blog latest updates",
+  "patterns.placeholders.publish": "publish",
+  "patterns.placeholders.images": {
+    "one": "1 placeholder photo is left, so you cannot {what}. To replace a photo, select it and use “Select image…” or “Select from media…” in the settings panel (below the preview on a phone). If you do not need it, delete it.",
+    "other": "{count} placeholder photos are left, so you cannot {what}. To replace a photo, select it and use “Select image…” or “Select from media…” in the settings panel (below the preview on a phone). If you do not need them, delete them."
+  },
+  "patterns.placeholders.maps": {
+    "one": "1 map with no location is left, so you cannot {what}. To set a map, select it and paste the HTML copied with “Embed a map” in Google Maps into “Embed address” in the settings panel (below the preview on a phone). If you do not need it, delete it.",
+    "other": "{count} maps with no location are left, so you cannot {what}. To set a map, select it and paste the HTML copied with “Embed a map” in Google Maps into “Embed address” in the settings panel (below the preview on a phone). If you do not need them, delete them."
+  },
+  "patterns.placeholders.both": "Placeholder photos ({images}) and maps with no location ({maps}) are left, so you cannot {what}. To replace a photo, select it and use “Select image…” or “Select from media…” in the settings panel (below the preview on a phone). To set a map, select it and paste the HTML copied with “Embed a map” in Google Maps into “Embed address” in the settings panel (below the preview on a phone). If you do not need them, delete them."
+}

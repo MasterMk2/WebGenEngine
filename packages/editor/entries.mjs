@@ -7,12 +7,13 @@
 import { asFormReads, checkEntry, decode, decodeTr, encode, entryId, firstMissing, keyExample, maxSideOf, mergeFields, randomKey, readKey, readValue, unknownFields } from './data-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import { LANG_NAMES, LANG_WORDS } from './posts-core.mjs';
+import { words } from './words.mjs';
 
 const $ = (id) => document.getElementById(id);
 const SAVE_DELAY = 800;
 const INT_MAX = 1_000_000_000;
 const length = (s) => [...s].length;
-const NO_TITLE = '（タイトルなし）';
+const NO_TITLE = words('entry.no-title');
 
 /**
  * @param {object} deps from posts.mjs
@@ -73,7 +74,7 @@ export function createEntries(types, deps) {
     list.className = 'post-list';
     const hint = document.createElement('p');
     hint.className = 'posts-hint';
-    hint.textContent = `データは 1 件ずつ公開します。公開した${type.label}は、「データ一覧」を置いたページに表示されます。下書きは「削除」でゴミ箱に移せます。公開中のものは、「非公開にする」で下書きにしてから削除します。`;
+    hint.textContent = words('entry.list.hint', { type: type.label });
     const { form, showKey } = newForm(type);
     section.append(heading, form, list, hint);
     return { section, heading, list, showKey };
@@ -82,12 +83,12 @@ export function createEntries(types, deps) {
   function fillSection({ heading, list, showKey }, type, entries) {
     // The names in use may have changed: the example and what is being typed are read again.
     showKey();
-    heading.textContent = `${type.label}（${entries.length} 件）`;
+    heading.textContent = words('entry.list.heading', { type: type.label, count: entries.length });
     list.replaceChildren();
     if (entries.length === 0) {
       const li = document.createElement('li');
       li.className = 'empty';
-      li.textContent = `まだ${type.label}はありません。上で${titleField(type).label}を入力して追加してください。`;
+      li.textContent = words('entry.list.empty', { type: type.label, field: titleField(type).label });
       list.append(li);
     }
     for (const e of entries) list.append(entryRow(type, e));
@@ -105,7 +106,7 @@ export function createEntries(types, deps) {
     key.textContent = `#${e.key}`;
     const meta = document.createElement('span');
     meta.className = 'post-meta';
-    meta.textContent = e.published ? '公開中' : '下書き';
+    meta.textContent = e.published ? words('entry.state.published') : words('entry.state.draft');
     side.append(key, meta);
     // A translated field written in the main language and not in another (i18n.md §6), in words.
     for (const lang of others) {
@@ -116,8 +117,8 @@ export function createEntries(types, deps) {
       side.append(mark);
     }
     const name = e.title || NO_TITLE;
-    if (!e.published) side.append(deps.rowButton('削除', `「${name}」を削除`, 'danger needs-publish', () => remove(type, e)));
-    else side.append(deps.rowButton('非公開にする', `「${name}」を非公開にする`, 'needs-publish', () => unpublish(type, e)));
+    if (!e.published) side.append(deps.rowButton(words('entry.row.delete'), words('entry.row.delete-label', { name }), 'danger needs-publish', () => remove(type, e)));
+    else side.append(deps.rowButton(words('entry.row.unpublish'), words('entry.row.unpublish-label', { name }), 'needs-publish', () => unpublish(type, e)));
     li.append(a, side);
     if (e.published) li.classList.add('live');
     return li;
@@ -137,7 +138,7 @@ export function createEntries(types, deps) {
     const titleId = `new-${type.id}-title`;
     const keyId = `new-${type.id}-key`;
     const hintId = `new-${type.id}-hint`;
-    row.append(label(titleId, tf.label), input(titleId, 'text'), label(keyId, 'ページ内リンク名（任意）'));
+    row.append(label(titleId, tf.label), input(titleId, 'text'), label(keyId, words('entry.new.key')));
     const keyInput = input(keyId, 'text');
     keyInput.spellcheck = false;
     keyInput.autocapitalize = 'off';
@@ -145,7 +146,7 @@ export function createEntries(types, deps) {
     const add = document.createElement('button');
     add.type = 'submit';
     add.className = 'primary';
-    add.textContent = '追加';
+    add.textContent = words('entry.new.add');
     row.append(keyInput, add);
     const hint = document.createElement('p');
     hint.className = 'posts-hint address-check';
@@ -155,13 +156,13 @@ export function createEntries(types, deps) {
     const showKey = () => {
       const taken = deps.taken();
       const example = keyExample(type.id, taken);
-      keyInput.placeholder = `例: ${example}`;
+      keyInput.placeholder = words('entry.new.example', { example });
       const { key, problem } = readKey(type.id, keyInput.value, taken);
       hint.classList.toggle('problem', problem !== null);
       keyInput.setAttribute('aria-invalid', String(problem !== null));
       if (problem !== null) hint.textContent = problem;
-      else if (key !== null) hint.textContent = `ページ内では「#${key}」でこのデータを指します。あとから変更できません。`;
-      else hint.textContent = 'ページ内でこのデータへリンクするときの名前（アドレスの「#」のあとの部分）です。英小文字・数字・ハイフンで入力します。空欄のときは自動で付けます。あとから変更できません。';
+      else if (key !== null) hint.textContent = words('entry.new.key-is', { key });
+      else hint.textContent = words('entry.new.key-hint');
     };
     keyInput.addEventListener('input', showKey);
     showKey();
@@ -184,11 +185,11 @@ export function createEntries(types, deps) {
     const read = readKey(type.id, keyText, deps.taken());
     const key = read.problem === null && read.key === null ? randomKey() : read.key;
     if (title === '') {
-      deps.status(`${tf.label}を入力してください。`, 'error');
+      deps.status(words('entry.new.enter', { field: tf.label }), 'error');
       return;
     }
     if (read.problem !== null) {
-      deps.status(`ページ内リンク名：${read.problem}`, 'error');
+      deps.status(words('entry.new.key-problem', { problem: read.problem }), 'error');
       keyInput.focus();
       return;
     }
@@ -196,17 +197,17 @@ export function createEntries(types, deps) {
     const source = encode(type, { [type.title]: title });
     const problem = checkEntry(type, source);
     if (problem) {
-      deps.status(`${tf.label}は 1 行、${tf.max} 文字以内にしてください。`, 'error');
+      deps.status(words('entry.new.too-long', { field: tf.label, max: tf.max }), 'error');
       return;
     }
     if (deps.taken().has(id)) {
-      deps.status(`「${key}」はすでに使われています（ゴミ箱のデータを含む）。別のページ内リンク名にしてください。`, 'error');
+      deps.status(words('entry.new.key-taken', { key }), 'error');
       keyInput.focus();
       return;
     }
     const res = await deps.call(`/pages/${id}/load`, { initialSource: source, create: true });
     if (!res.ok) {
-      deps.status(res.reason === 'exists' ? `「${key}」はすでに使われています（ゴミ箱のデータを含む）。別のページ内リンク名にしてください。` : deps.said(res, '作成できませんでした。もう一度押してください。'), 'error');
+      deps.status(res.reason === 'exists' ? words('entry.new.key-taken', { key }) : deps.said(res, words('entry.new.failed')), 'error');
       return;
     }
     // Made: the form is kept across the lists' redrawing, so it is emptied here for the next one.
@@ -220,31 +221,31 @@ export function createEntries(types, deps) {
     const name = e.title || NO_TITLE;
     const res = await deps.call(`/pages/${e.id}/delete`, {});
     await deps.refresh();
-    if (res.ok) deps.status(`「${name}」を削除しました。`, '', { label: '元に戻す', run: () => restore(e) });
-    else deps.status(res.reason === 'published' ? `公開中の${type.label}は削除できません。「非公開にする」を押してから削除してください。` : deps.said(res, '削除できませんでした。もう一度押してください。'), 'error');
+    if (res.ok) deps.status(words('entry.delete.done', { name }), '', { label: words('entry.undo'), run: () => restore(e) });
+    else deps.status(res.reason === 'published' ? words('entry.delete.published', { type: type.label }) : deps.said(res, words('entry.delete.failed')), 'error');
   }
 
   async function restore(e) {
     const res = await deps.call(`/pages/${e.id}/restore`, {});
     await deps.refresh();
-    deps.status(res.ok ? `「${e.title || NO_TITLE}」を復元しました。下書きとして一覧にあります。` : deps.said(res, '復元できませんでした。もう一度押してください。'), res.ok ? '' : 'error');
+    deps.status(res.ok ? words('entry.restore.done', { name: e.title || NO_TITLE }) : deps.said(res, words('entry.restore.failed')), res.ok ? '' : 'error');
   }
 
   // It leaves the pages at once, so it asks first. The draft stays.
   async function unpublish(type, e) {
     const name = e.title || NO_TITLE;
-    if (!window.confirm(`「${name}」を非公開にしますか？\nページの${type.label}一覧に表示されなくなります。内容は下書きに残り、もう一度公開すれば元に戻ります。`)) return false;
+    if (!window.confirm(words('entry.unpublish.ask', { name, type: type.label }))) return false;
     const versions = await deps.call(`/pages/${e.id}/versions`);
     const live = versions.ok ? versions.versions.find((v) => v.live) : undefined;
     if (!live) {
       await deps.refresh();
-      deps.status(versions.ok ? 'すでに公開されていません。' : deps.said(versions, '非公開にできませんでした。もう一度押してください。'), versions.ok ? '' : 'error');
+      deps.status(versions.ok ? words('entry.unpublish.already') : deps.said(versions, words('entry.unpublish.failed')), versions.ok ? '' : 'error');
       return false;
     }
     const res = await deps.call(`/pages/${e.id}/undo-publish`, { versionId: live.id, unpublish: true });
     await deps.refresh();
-    if (res.ok) deps.status(`「${name}」を非公開にしました。下書きとして一覧にあります。`);
-    else deps.status(res.reason === 'not-live' ? 'ほかの人が公開し直したため、非公開にできませんでした。もう一度押してください。' : deps.said(res, '非公開にできませんでした。もう一度押してください。'), 'error');
+    if (res.ok) deps.status(words('entry.unpublish.done', { name }));
+    else deps.status(res.reason === 'not-live' ? words('entry.unpublish.not-live') : deps.said(res, words('entry.unpublish.failed')), 'error');
     return res.ok;
   }
 
@@ -294,10 +295,10 @@ export function createEntries(types, deps) {
   }
 
   function showState() {
-    $('entry-state').textContent = !form.live ? '下書き（まだ公開していません）' : form.changed ? '公開中（変更はまだ公開していません）' : '公開中';
+    $('entry-state').textContent = !form.live ? words('entry.form.draft') : form.changed ? words('entry.form.changed') : words('entry.state.published');
     $('entry-state').classList.toggle('live', form.live);
     $('entry-unpublish').hidden = !form.live;
-    $('entry-publish').textContent = form.live ? '変更を公開' : '公開';
+    $('entry-publish').textContent = form.live ? words('entry.form.publish-changes') : words('entry.form.publish');
     $('entry-publish').disabled = form.live && !form.changed;
   }
 
@@ -324,21 +325,21 @@ export function createEntries(types, deps) {
     entryStatus('');
     saveState('');
     if (!of) {
-      $('entry-title').textContent = 'データが見つかりません';
-      entryStatus('このデータは見つかりません。一覧から開き直してください。', 'error');
+      $('entry-title').textContent = words('entry.form.not-found-title');
+      entryStatus(words('entry.form.not-found'), 'error');
       return;
     }
     $('entry-title').textContent = of.type.label;
-    entryStatus('読み込んでいます…');
+    entryStatus(words('entry.form.loading'));
     // Read as it is: without "create" the server makes nothing, so the content given is never kept.
     const res = await deps.call(`/pages/${id}/load`, { initialSource: encode(of.type, {}) });
     if (ticket !== opening) return;
     if (!res.ok) {
       const why = {
-        deleted: 'このデータは削除されています。一覧の「ゴミ箱」から復元できます。',
-        'not-loaded': 'このデータは見つかりません。一覧から開き直してください。',
+        deleted: words('entry.form.deleted'),
+        'not-loaded': words('entry.form.not-found'),
       }[res.reason];
-      entryStatus(why ?? deps.said(res, '読み込めませんでした。開き直してください。'), 'error');
+      entryStatus(why ?? deps.said(res, words('entry.form.load-failed')), 'error');
       return;
     }
     // What its refs may point to, as they are now (another person may have just added one).
@@ -354,11 +355,11 @@ export function createEntries(types, deps) {
     entryStatus('');
     $('entry-actions').hidden = false;
     showState();
-    document.title = `${of.type.label}：${titleNow()} – WebGenEngine`;
+    document.title = words('entry.form.doc-title', { type: of.type.label, title: titleNow() });
     // Publishing at a set time (operations.md §2.3), as the editor's: the draft saved, at its revision.
     deps.schedules?.show({ id, revision: () => form.revision, ready: () => scheduleReady(id), status: entryStatus });
     // A writer's request to publish it (review.md §5): asked for as saved, with the fields 「公開」 needs.
-    deps.reviews?.show({ id, source: () => form.savedSource, ready: () => askReady(id), status: entryStatus, missing: (name) => missingField(name, '依頼') });
+    deps.reviews?.show({ id, source: () => form.savedSource, ready: () => askReady(id), status: entryStatus, missing: (name) => missingField(name, 'request') });
   }
 
   // Before a request to publish is sent: what is written saved, and checked as 「公開」 checks it, its
@@ -371,12 +372,12 @@ export function createEntries(types, deps) {
     if (!form.ready || form.id !== id) return null;
     const source = check();
     if (source === null) {
-      entryStatus('修正するまで依頼できません。赤字の欄を修正してください。', 'error');
+      entryStatus(words('entry.request.invalid'), 'error');
       return null;
     }
     // Compared by what the form shows, as before scheduling: the version asked for is what is seen.
     if (source !== form.savedSource && source !== asFormReads(form.type, form.savedSource, others)) {
-      entryStatus('保存できていないため、依頼できません。しばらくしてから、もう一度押してください。', 'error');
+      entryStatus(words('entry.request.unsaved'), 'error');
       return null;
     }
     const missing = firstMissing(form.type, form.savedSource);
@@ -388,16 +389,16 @@ export function createEntries(types, deps) {
   // when it may be scheduled, else why not (said in the dialog).
   async function scheduleReady(id) {
     await flush();
-    if (!form.ready || form.id !== id) return '開いている内容が変わったため、予約しませんでした。';
+    if (!form.ready || form.id !== id) return words('entry.schedule.changed');
     const source = check();
-    if (source === null) return '修正するまで予約できません。赤字の欄を修正してください。';
+    if (source === null) return words('entry.schedule.invalid');
     // Compared by what the form shows: one made through the API may be written otherwise than the form
     // writes it, and is scheduled as it is saved (「公開」 does not compare them at all).
-    if (source !== form.savedSource && source !== asFormReads(form.type, form.savedSource, others)) return '保存できていないため、予約できません。しばらくしてから、もう一度押してください。';
+    if (source !== form.savedSource && source !== asFormReads(form.type, form.savedSource, others)) return words('entry.schedule.unsaved');
     const missing = firstMissing(form.type, form.savedSource);
     if (missing !== null) {
       const field = form.type.fields.find((f) => f.name === missing);
-      return `「${field?.label ?? missing}」を入力してから予約してください。下書きは保存されています。`;
+      return words('entry.schedule.missing', { field: field?.label ?? missing });
     }
     return null;
   }
@@ -411,13 +412,13 @@ export function createEntries(types, deps) {
   function fill(values, tr = {}) {
     const box = $('entry-fields');
     box.replaceChildren();
-    $('entry-title').textContent = `${form.type.label}：${values[form.type.title] || NO_TITLE}`;
+    $('entry-title').textContent = words('entry.form.title', { type: form.type.label, title: values[form.type.title] || NO_TITLE });
     $('entry-key').textContent = `#${form.key}`;
     if (translated(form.type).length > 0) {
       const note = document.createElement('p');
       note.className = 'posts-hint';
       const main = LANG_WORDS[deps.langs[0]] ?? deps.langs[0];
-      note.textContent = others.map((l) => `「${LANG_NAMES[l] ?? l}」の欄は${LANG_WORDS[l] ?? l}のページに表示されます。`).join('') + `空欄のときは${main}の内容が表示されます。`;
+      note.textContent = [...others.map((l) => words('entry.tr.where', { name: LANG_NAMES[l] ?? l, lang: LANG_WORDS[l] ?? l })), words('entry.tr.empty', { main })].join(words('entry.tr.separator'));
       box.append(note);
     }
     // Values of fields the type no longer has (site-settings.md §6.2.2): named, never shown; nothing is sent.
@@ -425,7 +426,7 @@ export function createEntries(types, deps) {
     if (unknown.length > 0) {
       const note = document.createElement('p');
       note.className = 'posts-hint entry-unknown';
-      note.textContent = `今のデータの種類に無い項目の値があります（${unknown.join('、')}）。保存すると、この値は下書きから外れます。公開中の版と履歴には残るので、データの種類を元に戻せば使えます。`;
+      note.textContent = words('entry.form.unknown', { fields: unknown.join(words('common.list.separator')) });
       box.append(note);
     }
     for (const field of form.type.fields) box.append(fieldRow(field, values[field.name], tr));
@@ -443,7 +444,7 @@ export function createEntries(types, deps) {
     if (field.required || field.name === form.type.title) {
       const req = document.createElement('span');
       req.className = 'entry-required';
-      req.textContent = '公開に必須';
+      req.textContent = words('entry.form.required');
       l.append(' ', req);
     }
     row.append(l);
@@ -458,7 +459,7 @@ export function createEntries(types, deps) {
       control.id = id;
       const none = document.createElement('option');
       none.value = '';
-      none.textContent = '（選ばない）';
+      none.textContent = words('entry.form.none');
       control.append(none);
       for (const v of field.values) {
         const o = document.createElement('option');
@@ -530,7 +531,7 @@ export function createEntries(types, deps) {
     control.lang = lang;
     if (field.type === 'longtext') control.rows = 4;
     control.value = typeof value === 'string' ? value : '';
-    control.setAttribute('aria-label', `${field.label}（${name}）`);
+    control.setAttribute('aria-label', words('entry.field.in-lang', { field: field.label, lang: name }));
     control.setAttribute('aria-describedby', `${id}-count ${id}-problem`);
     control.addEventListener('input', changed);
     const count = document.createElement('p');
@@ -557,15 +558,16 @@ export function createEntries(types, deps) {
   function refControl(field, value) {
     const select = document.createElement('select');
     select.id = fieldId(field);
-    select.append(new Option('（選ばない）', ''));
+    select.append(new Option(words('entry.form.none'), ''));
     const things = targetsOf(field);
     const titles = things.map((e) => e.title || NO_TITLE);
     const twice = new Set(titles.filter((t, i) => titles.indexOf(t) !== i));
     things.forEach((e, i) => {
-      select.append(new Option(`${titles[i]}${twice.has(titles[i]) ? ` #${e.key}` : ''}${e.published ? '' : '（下書き）'}`, e.key));
+      const shown = `${titles[i]}${twice.has(titles[i]) ? ` #${e.key}` : ''}`;
+      select.append(new Option(e.published ? shown : words('entry.ref.draft', { title: shown }), e.key));
     });
     if (value !== '' && !things.some((e) => e.key === value)) {
-      select.append(new Option(form.targets === null || field.absent === true ? `#${value}` : `#${value}（見つかりません）`, value));
+      select.append(new Option(form.targets === null || field.absent === true ? `#${value}` : words('entry.ref.missing', { key: value }), value));
     }
     select.value = value;
     select.addEventListener('change', () => {
@@ -582,13 +584,13 @@ export function createEntries(types, deps) {
     const label = typeLabel(field.to);
     const key = valueOf(field);
     const thing = targetsOf(field).find((e) => e.key === key);
-    let words = '';
-    if (field.absent === true) words = `参照先のデータの種類（${field.to}）は、プラグイン「${field.plugin ?? ''}」が無効か、サイトにないため、今は選べません。選んだ値は残りますが、公開ページには表示されません。`;
-    else if (form.targets === null) words = `${label}の一覧を読み込めませんでした。開き直すと選択できます。`;
-    else if (key !== '' && !thing) words = `この${label}（#${key}）は見つかりません。削除されたか、まだ作成されていません。公開ページではリンクになりません。`;
-    else if (thing && !thing.published) words = `「${thing.title || NO_TITLE}」はまだ下書きです。公開するまで、公開ページではリンクになりません。`;
-    else if (!form.targets.some((e) => e.type === field.to)) words = `まだ${label}がありません。一覧の「${label}」で追加してから選んでください。`;
-    el.textContent = words;
+    let said = '';
+    if (field.absent === true) said = words('entry.ref.absent', { type: field.to, plugin: field.plugin ?? '' });
+    else if (form.targets === null) said = words('entry.ref.unread', { type: label });
+    else if (key !== '' && !thing) said = words('entry.ref.gone', { type: label, key });
+    else if (thing && !thing.published) said = words('entry.ref.unpublished', { title: thing.title || NO_TITLE });
+    else if (!form.targets.some((e) => e.type === field.to)) said = words('entry.ref.none', { type: label });
+    el.textContent = said;
     el.hidden = words === '';
   }
 
@@ -608,17 +610,17 @@ export function createEntries(types, deps) {
     const choose = document.createElement('button');
     choose.type = 'button';
     choose.id = fieldId(field);
-    choose.textContent = value ? '画像を変更…' : '画像を選択…';
+    choose.textContent = value ? words('entry.image.change') : words('entry.image.choose');
     const clear = document.createElement('button');
     clear.type = 'button';
-    clear.textContent = '削除';
+    clear.textContent = words('entry.image.remove');
     clear.hidden = value === '';
     const set = (v) => {
       wrap.dataset.value = v;
       img.hidden = v === '';
       if (v) img.src = v;
       else img.removeAttribute('src');
-      choose.textContent = v ? '画像を変更…' : '画像を選択…';
+      choose.textContent = v ? words('entry.image.change') : words('entry.image.choose');
       clear.hidden = v === '';
       changed();
     };
@@ -628,22 +630,22 @@ export function createEntries(types, deps) {
       const picked = file.files?.[0];
       file.value = '';
       if (!picked) return;
-      entryStatus('画像をアップロードしています…');
+      entryStatus(words('entry.image.uploading'));
       let blob;
       try {
         blob = await imageForUpload(picked, maxSideOf(field));
       } catch {
-        entryStatus('この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。', 'error');
+        entryStatus(words('entry.image.not-image'), 'error');
         return;
       }
       if (blob.size > IMAGE_MAX) {
-        entryStatus('画像が大きすぎます（2.5MB まで）。小さくしてから選んでください。', 'error');
+        entryStatus(words('entry.image.too-large-choose'), 'error');
         return;
       }
       const res = await deps.call('/media', { data: await base64Of(blob), name: uploadName(picked) });
       if (!res.ok) {
-        const why = { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。', 'too-large': '画像が大きすぎます（2.5MB まで）。', 'too-many-pixels': '画像の縦横が大きすぎます（4,000 万画素、1 辺 20,000px まで）。小さくしてから選んでください。' }[res.reason];
-        entryStatus(deps.said(res, why ?? '画像をアップロードできませんでした。もう一度選択してください。'), 'error');
+        const why = { 'not-image': words('entry.image.not-image'), 'too-large': words('entry.image.too-large'), 'too-many-pixels': words('entry.image.too-many-pixels') }[res.reason];
+        entryStatus(deps.said(res, why ?? words('entry.image.failed')), 'error');
         return;
       }
       // Chosen in a form since closed (another thing opened while it was sent): nothing to set.
@@ -658,7 +660,7 @@ export function createEntries(types, deps) {
     if (deps.media) {
       const pick = document.createElement('button');
       pick.type = 'button';
-      pick.textContent = 'メディアから選択…';
+      pick.textContent = words('entry.image.from-media');
       pick.addEventListener('click', async () => {
         const chosen = await deps.media.chooseMedia({ kind: 'image', current: wrap.dataset.value ?? '', maxSide: maxSideOf(field), opener: pick });
         if (chosen && wrap.isConnected) set(chosen.src);
@@ -695,20 +697,20 @@ export function createEntries(types, deps) {
   function problemWith(field, value) {
     if (value === '') return '';
     if (field.type === 'int') {
-      if (typeof value !== 'number') return '整数で入力してください（例: 3）。';
-      return Math.abs(value) <= INT_MAX ? '' : '-1000000000〜1000000000 の整数にしてください。';
+      if (typeof value !== 'number') return words('entry.field.int');
+      return Math.abs(value) <= INT_MAX ? '' : words('entry.field.int-range');
     }
-    if ((field.type === 'text' || field.type === 'longtext') && length(value) > field.max) return `${field.max} 文字以内にしてください（現在 ${length(value)} 文字）。`;
-    if (field.type === 'text' && /[\n\r\t]/.test(value)) return '1 行で入力してください。';
-    if (field.type === 'url') return '「https://」か「http://」で始まる URL、または「/」で始まるサイト内の場所を入力してください（空白は使えません）。';
-    return '使えない文字が入っています。';
+    if ((field.type === 'text' || field.type === 'longtext') && length(value) > field.max) return words('entry.field.too-long', { max: field.max, count: length(value) });
+    if (field.type === 'text' && /[\n\r\t]/.test(value)) return words('entry.field.one-line');
+    if (field.type === 'url') return words('entry.field.url');
+    return words('entry.field.bad-chars');
   }
 
   function showCount(field, lang = null) {
     const el = $(`${lang === null ? fieldId(field) : trId(field, lang)}-count`);
     if (!el) return;
     const v = valueOf(field, lang);
-    el.textContent = `${length(String(v))} / ${field.max} 文字`;
+    el.textContent = words('entry.field.count', { count: length(String(v)), max: field.max });
     el.classList.toggle('over', length(String(v)) > field.max);
   }
 
@@ -717,8 +719,7 @@ export function createEntries(types, deps) {
   function showProblem(field, lang, problem, value) {
     const id = lang === null ? fieldId(field) : trId(field, lang);
     const el = $(`${id}-problem`);
-    const words = problem?.field === (lang === null ? field.name : `tr.${lang}.${field.name}`) ? problemWith(field, value) || '使えない値です。' : '';
-    el.textContent = words;
+    el.textContent = problem?.field === (lang === null ? field.name : `tr.${lang}.${field.name}`) ? problemWith(field, value) || words('entry.field.bad-value') : '';
     el.hidden = words === '';
     $(id)?.setAttribute('aria-invalid', words === '' ? 'false' : 'true');
     showCount(field, lang);
@@ -740,10 +741,10 @@ export function createEntries(types, deps) {
   function changed() {
     if (!form.ready) return;
     clearTimeout(form.timer);
-    $('entry-title').textContent = `${form.type.label}：${titleNow()}`;
+    $('entry-title').textContent = words('entry.form.title', { type: form.type.label, title: titleNow() });
     const source = check();
     if (source === null) {
-      saveState('修正するまで保存されません', 'error');
+      saveState(words('entry.save.invalid'), 'error');
       return;
     }
     // Back to what is saved: nothing waits, and what was said of the change is over.
@@ -752,12 +753,12 @@ export function createEntries(types, deps) {
       saveState(...savedLine());
       return;
     }
-    saveState('未保存の変更があります');
+    saveState(words('entry.save.unsaved'));
     form.timer = setTimeout(() => queueSave(), SAVE_DELAY);
   }
 
   // The save line when what is written is saved: nothing until this form saves.
-  const savedLine = () => (form.savedHere ? ['保存しました', 'ok'] : ['', '']);
+  const savedLine = () => (form.savedHere ? [words('entry.save.saved'), 'ok'] : ['', '']);
 
   function queueSave() {
     clearTimeout(form.timer);
@@ -771,7 +772,7 @@ export function createEntries(types, deps) {
     const id = form.id;
     const source = check();
     if (source === null || source === form.savedSource) return true;
-    saveState('保存中…');
+    saveState(words('entry.save.saving'));
     const res = await deps.call(`/pages/${id}/draft`, { source, baseRevision: form.revision });
     // The form holds another thing now: this answer is of a thing it no longer shows.
     if (!form.ready || form.id !== id) return res.ok === true;
@@ -793,7 +794,7 @@ export function createEntries(types, deps) {
       // The translations the same way, each language's fields named with the language.
       const mergedTr = {};
       for (const lang of others) {
-        const fields = translated(form.type).map((f) => ({ ...f, label: `${f.label}（${LANG_NAMES[lang] ?? lang}）` }));
+        const fields = translated(form.type).map((f) => ({ ...f, label: words('entry.field.in-lang', { field: f.label, lang: LANG_NAMES[lang] ?? lang }) }));
         const one = mergeFields({ fields }, decodeTr(form.savedSource)[lang] ?? {}, decodeTr(source)[lang] ?? {}, decodeTr(res.draft.source)[lang] ?? {});
         mergedTr[lang] = one.merged;
         clashes.push(...one.clashes);
@@ -804,13 +805,13 @@ export function createEntries(types, deps) {
       fill(merged, mergedTr);
       saveState('');
       entryStatus(clashes.length > 0
-        ? `ほかの人が先に同じ欄（${clashes.join('、')}）を編集していたため、その欄はその人の内容にしました。ほかの欄は、あなたの編集内容を残しています。`
-        : 'ほかの人が先にこのデータを保存していました。その人の編集とあなたの編集を合わせて保存します。', clashes.length > 0 ? 'error' : '');
+        ? words('entry.save.clash', { fields: clashes.join(words('common.list.separator')) })
+        : words('entry.save.merged'), clashes.length > 0 ? 'error' : '');
       // What is left of ours goes on top of theirs.
       if (check() !== res.draft.source) return save();
       return false;
     }
-    saveState(res.reason === 'invalid' ? '保存できない値があります' : '保存できませんでした。入力した内容はこの画面に残っています。しばらくしてから編集すると、もう一度保存します。', 'error');
+    saveState(res.reason === 'invalid' ? words('entry.save.bad-value') : words('entry.save.failed'), 'error');
     return false;
   }
 
@@ -837,7 +838,7 @@ export function createEntries(types, deps) {
       await flush();
       if (!form.ready || form.id !== id) return;
       if (check() === null) {
-        entryStatus('修正するまで公開できません。赤字の欄を修正してください。', 'error');
+        entryStatus(words('entry.publish.invalid'), 'error');
         return;
       }
       const missing = firstMissing(form.type, form.savedSource);
@@ -850,7 +851,7 @@ export function createEntries(types, deps) {
       if (form.id !== id) return;
       if (res.ok) {
         Object.assign(form, { live: true, changed: false });
-        const done = `公開しました。${form.type.label}の一覧を置いたページに表示されます。`;
+        const done = words('entry.publish.done', { type: form.type.label });
         entryStatus(done, 'ok');
         // A schedule of this draft or an older one has nothing left to do (operations.md §2.2).
         const note = await deps.schedules?.afterPublish();
@@ -861,9 +862,9 @@ export function createEntries(types, deps) {
         missingField(res.field);
       } else if (res.reason === 'stale') {
         await open(form.id);
-        entryStatus('ほかの人がこのデータを編集していたため、公開しませんでした。再読み込みした内容を確認して、もう一度押してください。', 'error');
+        entryStatus(words('entry.publish.conflict'), 'error');
       } else {
-        entryStatus(deps.said(res, '公開できませんでした。もう一度押してください。'), 'error');
+        entryStatus(deps.said(res, words('entry.publish.failed')), 'error');
         // Refused the right to publish (behind a front that lets this person edit only): ask instead.
         deps.reviews?.refused(res);
       }
@@ -872,10 +873,10 @@ export function createEntries(types, deps) {
     }
   }
 
-  // A required field empty, named and focused; `doing` is what it stops (公開, or 依頼 of a request).
-  function missingField(name, doing = '公開') {
+  // A required field empty, named and focused; `doing` is what it stops ('publish', or 'request' of a request).
+  function missingField(name, doing = 'publish') {
     const field = form.type.fields.find((f) => f.name === name);
-    entryStatus(`「${field?.label ?? name}」を入力してから${doing}してください。下書きは保存されています。`, 'error');
+    entryStatus(doing === 'request' ? words('entry.missing.request', { field: field?.label ?? name }) : words('entry.missing.publish', { field: field?.label ?? name }), 'error');
     $(fieldId(field ?? { name }))?.focus();
   }
 
@@ -887,7 +888,7 @@ export function createEntries(types, deps) {
     if (ok && form.id === id) {
       form.live = false;
       form.changed = true;
-      entryStatus('非公開にしました。ページに表示されなくなりました。内容は下書きに残っています。', 'ok');
+      entryStatus(words('entry.unpublish.form-done'), 'ok');
       showState();
     }
   }
@@ -922,7 +923,7 @@ export function createEntries(types, deps) {
 }
 
 // The list's mark for a thing not translated into a language: 英訳なし for English.
-const missingWords = (lang) => (lang === 'en' ? '英訳なし' : `${LANG_WORDS[lang] ?? lang}訳なし`);
+const missingWords = (lang) => (lang === 'en' ? words('entry.untranslated.en') : words('entry.untranslated', { lang: LANG_WORDS[lang] ?? lang }));
 
 function label(forId, text) {
   const l = document.createElement('label');

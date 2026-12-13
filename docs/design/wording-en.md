@@ -90,6 +90,19 @@
 | ゴミ箱 | Trash | |
 | 復元 | Restore | |
 | 完全に削除 | Delete permanently | |
+| 切り離す | Detach | 共通パーツをページの中身に戻す |
+| 差し込み口 | Slot | ページごとに変えられる所 |
+| 元の内容に戻す | Restore original content | 差し込み口の中身 |
+| ページ内リンク名 | Anchor name | |
+| 表示の形（データ一覧の） | Display | 「data list display」 |
+| データ一覧 | Data list | |
+| 公開に必須 | Required to publish | |
+| 見つからないときのページ | Not-found page | |
+| 非公開にする | Unpublish | |
+| 元に戻す | Undo | |
+| 予約する | Schedule | |
+| 英語版を作成 | Create English version | 「{lang}版」→「{lang} version」 |
+| レイアウト | Layouts | |
 
 ## 4. 試験と見直し
 
