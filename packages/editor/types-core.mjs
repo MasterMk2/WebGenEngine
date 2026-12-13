@@ -720,3 +720,142 @@ export const typeWords = (t) => (typeof t?.label === 'string' && t.label.trim() 
 
 /** Whether two declarations say the same (what the server read back after a lost answer). */
 export const sameDecl = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+// ------------------------------------------------------------ the versions before (site-settings.md §6.2)
+
+/** A version's name as the server makes it (SiteFiles::TYPES_VERSION). */
+const VERSION_NAME = /^types-\d{8}-\d{6}(?:-\d{1,4})?\.json$/;
+
+/**
+ * GET …/types/history read: the versions kept before, the newest first ({ name, at, hash, summary (each
+ * type's { id, label, fields }, or null when unreadable), current, problem }), the hash now and how many
+ * are kept; null when not answered as such (a front without the way). A version not named as the server
+ * names them is left out. The summary is of a file not checked: its words are shown as text alone.
+ */
+export function readTypesHistory(data) {
+  if (data?.ok !== true || !Array.isArray(data.versions)) return null;
+  const versions = data.versions.filter((v) => isObject(v) && typeof v.name === 'string' && VERSION_NAME.test(v.name) && Number.isFinite(v.at)).map((v) => ({
+    name: v.name,
+    at: v.at,
+    hash: typeof v.hash === 'string' && /^[0-9a-f]{64}$/.test(v.hash) ? v.hash : null,
+    summary: Array.isArray(v.summary) ? v.summary.filter(isObject).map((t) => ({
+      id: typeof t.id === 'string' ? t.id : '',
+      label: typeof t.label === 'string' ? t.label : '',
+      fields: Number.isInteger(t.fields) && t.fields >= 0 ? t.fields : 0,
+    })) : null,
+    current: v.current === true,
+    problem: typeof v.problem === 'string' && v.problem !== '' ? v.problem : null,
+  }));
+  return { versions, hash: typeof data.hash === 'string' && /^[0-9a-f]{64}$/.test(data.hash) ? data.hash : null, kept: Number.isInteger(data.kept) ? data.kept : null };
+}
+
+/** A version's types in a line: up to three names (the id where one has none), then how many more; '' for none read. */
+export function summaryWords(summary) {
+  if (!Array.isArray(summary)) return '';
+  if (summary.length === 0) return '（データの種類なし）';
+  const name = (t) => (t.label.trim() !== '' ? t.label.trim() : t.id.trim() !== '' ? t.id : '（名前の無いデータの種類）');
+  return `${summary.slice(0, 3).map(name).join('・')}${summary.length > 3 ? ` ほか ${summary.length - 3} 種類` : ''}`;
+}
+
+// How a type's list and card look (site-settings.md §6.2.3): said as one line for each type.
+const SHOWN_KEYS = ['card', 'sort', 'table', 'logo', 'page', 'links', 'i18n'];
+// What the lines name of a field; the rest of it (its name's words, hint, size, …) is "anything else".
+const FIELD_SAID = ['name', 'type', 'required', 'values', 'notes'];
+const TYPE_SAID = [...SHOWN_KEYS, 'id', 'label', 'title', 'fields'];
+const typesIn = (d) => (isObject(d) && Array.isArray(d.types) ? d.types.filter(isObject) : []);
+const fieldsIn = (t) => (Array.isArray(t.fields) ? t.fields.filter(isObject) : []);
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const without = (o, keys) => Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));
+const valuesOf = (f) => (Array.isArray(f.values) ? f.values.filter((v) => typeof v === 'string') : []);
+const kindWords = (k) => (Object.hasOwn(KIND_WORDS, k) ? KIND_WORDS[k] : String(k ?? ''));
+const byKey = (list, key) => new Map(list.filter((o) => typeof o[key] === 'string').map((o) => [o[key], o]));
+
+/**
+ * What putting a version back changes, as lines to show (site-settings.md §6.2.3): $now, the declaration
+ * read (null: none), against $then, the version's (from the dry run). Types by id: added, removed,
+ * renamed, moved; their fields by name: added, removed, the kind, required, choices no longer offered
+ * or added, the title field; how the list is shown (one line for each type), and anything else (one
+ * more). Read as data, never trusted to be of the form; the words are put on the page as text alone.
+ */
+export function versionChanges(now, then) {
+  const before = byKey(typesIn(now), 'id');
+  const after = byKey(typesIn(then), 'id');
+  const lines = [];
+  for (const [id, t] of after) if (!before.has(id)) lines.push(`データの種類「${typeWords(t)}」が追加されます。`);
+  for (const [id, t] of before) if (!after.has(id)) lines.push(`データの種類「${typeWords(t)}」が削除されます。`);
+  const kept = [...after.keys()].filter((id) => before.has(id));
+  if (!same([...before.keys()].filter((id) => after.has(id)), kept)) lines.push('データの種類の並び順が変わります。');
+  for (const id of kept) {
+    const a = before.get(id);
+    const b = after.get(id);
+    const name = typeWords(a);
+    if (name !== typeWords(b)) lines.push(`データの種類「${name}」の名前が「${typeWords(b)}」に変わります。`);
+    const fa = byKey(fieldsIn(a), 'name');
+    const fb = byKey(fieldsIn(b), 'name');
+    for (const [n, f] of fa) if (!fb.has(n)) lines.push(`「${name}」の項目「${fieldWords(f)}」が削除されます。`);
+    for (const [n, f] of fb) if (!fa.has(n)) lines.push(`「${name}」に項目「${fieldWords(f)}」が追加されます。`);
+    const both = [...fb.keys()].filter((n) => fa.has(n));
+    let other = !same([...fa.keys()].filter((n) => fb.has(n)), both) || !same(without(a, TYPE_SAID), without(b, TYPE_SAID));
+    let shown = SHOWN_KEYS.some((k) => !same(a[k], b[k]));
+    for (const n of both) {
+      const x = fa.get(n);
+      const y = fb.get(n);
+      const field = `「${name}」の項目「${fieldWords(x)}」`;
+      if (x.type !== y.type) lines.push(`${field}の入力形式が「${kindWords(x.type)}」から「${kindWords(y.type)}」に変わります。`);
+      if ((x.required === true) !== (y.required === true)) lines.push(y.required === true ? `${field}が必須になります。` : `${field}が必須でなくなります。`);
+      const gone = valuesOf(x).filter((v) => !valuesOf(y).includes(v));
+      const added = valuesOf(y).filter((v) => !valuesOf(x).includes(v));
+      if (gone.length > 0) lines.push(`${field}で、選択肢${gone.map((v) => `「${v}」`).join('')}が選べなくなります。`);
+      if (added.length > 0) lines.push(`${field}に、選択肢${added.map((v) => `「${v}」`).join('')}が追加されます。`);
+      // The choices in another order (the order things are sorted in): anything else.
+      if (gone.length === 0 && added.length === 0 && !same(valuesOf(x), valuesOf(y))) other = true;
+      if (!same(x.notes, y.notes)) shown = true;
+      if (!same(without(x, FIELD_SAID), without(y, FIELD_SAID))) other = true;
+    }
+    if (a.title !== b.title) {
+      const title = (f, n) => (f === undefined ? String(n ?? '') : fieldWords(f));
+      lines.push(`「${name}」のタイトルにする項目が「${title(fa.get(a.title), a.title)}」から「${title(fb.get(b.title), b.title)}」に変わります。`);
+    }
+    if (shown) lines.push(`「${name}」の表示の設定（カード・並び順・表・ロゴ・ページ・リンク・英語の名前・選択肢の補足）が変わります。`);
+    if (other) lines.push(`「${name}」のそのほかの設定（項目の名前・説明・並び順など）が変わります。`);
+  }
+  return lines;
+}
+
+/** The heading of the box asking before a version is put back. */
+export const restoreQuestion = (label) => `「${label}」のデータの種類を復元しますか？`;
+
+/** The last words of that box; $unsaved: the form holds changes not saved. */
+export const restoreClosing = (unsaved) => `データ（件）は書き換えません。今のデータの種類は変更履歴に残るので、あとで元に戻せます。公開中のページも更新します。${unsaved ? 'この画面で保存していない変更は失われます。' : ''}`;
+
+/** Said once a version is put back, with the published pages written again. */
+export const restoredWords = (label, rewrote) => `「${label}」のデータの種類を復元しました。${Number.isInteger(rewrote) && rewrote > 0 ? `公開中のページ ${rewrote} 件を更新しました。` : ''}`;
+
+/** The pages a first declaration would close (the dry run's dataPages), in words; '' for none. */
+export function dataPagesWords(dp) {
+  if (!isObject(dp) || !Number.isInteger(dp.count) || dp.count <= 0) return '';
+  const pages = (Array.isArray(dp.pages) ? dp.pages : []).filter(isObject).slice(0, 5).map((p) => (typeof p.title === 'string' && p.title.trim() !== '' ? p.title.trim() : String(p.id ?? '')));
+  const more = dp.count > pages.length ? ` ほか ${dp.count - pages.length} 件` : '';
+  return `識別名が「data-」で始まるページ ${dp.count} 件が、エディタで開けなくなります${pages.length > 0 ? `（${pages.join('、')}${more}）` : ''}。`;
+}
+
+/**
+ * The server's refusal of putting a version back, in the screen's words. types-invalid's message is of
+ * a version not checked (its detail may hold any words): shown as text alone.
+ */
+export function restoreRefusal(res, manageRefusal) {
+  switch (res?.reason) {
+    case 'types-changed': return 'ほかの人が先にこのサイトのデータの種類を変更しました。「再読み込み」を押してから、もう一度選んでください。';
+    case 'version-unknown': return 'この版は見つかりません。「再読み込み」を押して、変更履歴を読み直してください。';
+    case 'bad-request': return '復元する版を正しく送れませんでした。「再読み込み」を押してから、もう一度試してください。';
+    case 'types-invalid': {
+      const message = typeof res.message === 'string' ? res.message.trim() : '';
+      const rules = /^この版は今の決まりに合わないため、復元できません:\s*/;
+      if (message === '') return 'この版は今のデータの種類の決まりに合わないため、復元できません。';
+      if (rules.test(message)) return `この版は今のデータの種類の決まりに合わないため、復元できません（詳細: ${message.replace(rules, '')}）。`;
+      if (message.startsWith('この版は')) return `${message.replace(/。$/, '')}。`;
+      return `この版は今のデータの種類の決まりに合わないため、復元できません（詳細: ${message}）。`;
+    }
+    default: return manageRefusal(res, '復元できませんでした。もう一度試してください。');
+  }
+}

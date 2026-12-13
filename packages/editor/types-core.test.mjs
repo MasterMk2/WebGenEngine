@@ -4,9 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  addField, addType, affectedWords, changed, declToSend, FIELD_NAME, fieldsFor, fieldWords, formOf, idFromName, KIND_WORDS, KINDS, LIMITS, OPERATIONS, otherLangs, pageAddress,
-  pageChoices, pagePathOf, placeOf, PLACES, pluginTargets, pointing, readAffected, readTypes, refusalWords, removeType, renameType, sameDecl, setTypeKey, setWords, splitAffected, TYPE_ID,
-  typeIdTyped, typesBody, typeWords, uniqueId, withAutoIds,
+  addField, addType, affectedWords, changed, dataPagesWords, declToSend, FIELD_NAME, fieldsFor, fieldWords, formOf, idFromName, KIND_WORDS, KINDS, LIMITS, OPERATIONS, otherLangs, pageAddress,
+  pageChoices, pagePathOf, placeOf, PLACES, pluginTargets, pointing, readAffected, readTypes, readTypesHistory, refusalWords, removeType, renameType, restoreClosing, restoredWords, restoreQuestion, restoreRefusal, sameDecl, setTypeKey, setWords, splitAffected, TYPE_ID,
+  summaryWords, typeIdTyped, typesBody, typeWords, uniqueId, versionChanges, withAutoIds,
 } from './types-core.mjs';
 
 const fixture = JSON.parse(readFileSync(new URL('../server/fixtures/declarations.json', import.meta.url), 'utf8'));
@@ -247,4 +247,133 @@ test('the words of a type and a field without a name yet', () => {
   assert.equal(typeWords({ label: '' }), '（名前の無いデータの種類）');
   assert.equal(fieldWords({ label: '', type: 'image' }), '（名前の無い画像の項目）');
   assert.equal(fieldWords({ label: '', type: 'text' }), '（名前の無い 1 行テキストの項目）');
+});
+
+// ------------------------------------------------------------ the versions before (site-settings.md §6.2, PR 2)
+
+test('GET …/types/history read: the versions as named, each one\'s summary or why it has none', () => {
+  const hash = 'a'.repeat(64);
+  const got = readTypesHistory({
+    ok: true, hash, kept: 20,
+    versions: [
+      { name: 'types-20261213-101500.json', at: 1797149700000, hash, summary: [{ id: 'exhibitor', label: '出展', fields: 3 }, { id: 'x', label: '', fields: 'many' }, null], current: true },
+      { name: 'types-20261213-101400-2.json', at: 1797149640000, hash: null, summary: null, current: false, problem: 'larger than 1024 KB' },
+      { name: '../types.json', at: 1, hash, summary: [] },
+      { name: 'theme-20261213-101400.json', at: 1, hash, summary: [] },
+      { name: 'types-20261213-101300.json', at: 'x', hash, summary: [] },
+      null,
+    ],
+  });
+  assert.deepEqual(got, {
+    hash, kept: 20,
+    versions: [
+      { name: 'types-20261213-101500.json', at: 1797149700000, hash, summary: [{ id: 'exhibitor', label: '出展', fields: 3 }, { id: 'x', label: '', fields: 0 }], current: true, problem: null },
+      { name: 'types-20261213-101400-2.json', at: 1797149640000, hash: null, summary: null, current: false, problem: 'larger than 1024 KB' },
+    ],
+  });
+  assert.equal(readTypesHistory({ ok: false, reason: 'not-found' }), null, 'a front without the way: no history');
+  assert.equal(readTypesHistory({ ok: true }), null);
+  assert.equal(readTypesHistory({ ok: true, versions: [], hash: 5, kept: 'x' }).hash, null);
+  assert.equal(readTypesHistory({ ok: true, versions: [], hash: null, kept: 'x' }).kept, null);
+});
+
+test('a version\'s types in a line: three names, then how many more', () => {
+  const s = (...labels) => labels.map((label, i) => ({ id: `t${i}`, label, fields: 1 }));
+  assert.equal(summaryWords(s('出展', '協賛', 'タイムテーブル')), '出展・協賛・タイムテーブル');
+  assert.equal(summaryWords(s('出展', '協賛', 'タイムテーブル', 'スタッフ', '会場')), '出展・協賛・タイムテーブル ほか 2 種類');
+  assert.equal(summaryWords(s('', '協賛')), 't0・協賛', 'no name: its id');
+  assert.equal(summaryWords([{ id: '', label: '  ', fields: 0 }]), '（名前の無いデータの種類）');
+  assert.equal(summaryWords([]), '（データの種類なし）');
+  assert.equal(summaryWords(null), '');
+});
+
+const declOf = (...types) => ({ version: 1, types });
+const exhibitor = (more = {}) => ({
+  id: 'exhibitor', label: '出展', title: 'name',
+  fields: [
+    { name: 'name', label: '名前', type: 'text', required: true },
+    { name: 'area', label: 'エリア', type: 'choice', values: ['A', 'B', 'C'] },
+    { name: 'booth', label: 'ブース番号', type: 'text' },
+  ],
+  card: { badge: 'area' },
+  ...more,
+});
+const sponsor = { id: 'sponsor', label: '協賛', title: 'name', fields: [{ name: 'name', label: '名前', type: 'text' }] };
+const OTHER_CHANGE = '「出展」のそのほかの設定（項目の名前・説明・並び順など）が変わります。';
+const SHOWN_CHANGE = '「出展」の表示の設定（カード・並び順・表・ロゴ・ページ・リンク・英語の名前・選択肢の補足）が変わります。';
+
+test('versionChanges: the same declaration, nothing', () => {
+  assert.deepEqual(versionChanges(declOf(exhibitor()), declOf(exhibitor())), []);
+});
+
+test('versionChanges: types added, removed, renamed and moved', () => {
+  assert.deepEqual(versionChanges(declOf(exhibitor()), declOf(exhibitor(), sponsor)), ['データの種類「協賛」が追加されます。']);
+  assert.deepEqual(versionChanges(declOf(exhibitor(), sponsor), declOf(sponsor)), ['データの種類「出展」が削除されます。']);
+  assert.deepEqual(versionChanges(declOf(exhibitor()), declOf(exhibitor({ label: '出展者' }))), ['データの種類「出展」の名前が「出展者」に変わります。']);
+  assert.deepEqual(versionChanges(null, declOf(exhibitor())), ['データの種類「出展」が追加されます。'], 'no types.json now: every type is added');
+  assert.deepEqual(versionChanges(declOf(exhibitor(), sponsor), declOf(sponsor, exhibitor())), ['データの種類の並び順が変わります。']);
+});
+
+test('versionChanges: fields added and removed, a kind changed, required, choices, the title field', () => {
+  const now = declOf(exhibitor());
+  const then = (fn) => {
+    const t = exhibitor();
+    fn(t);
+    return declOf(t);
+  };
+  assert.deepEqual(versionChanges(now, then((t) => t.fields.push({ name: 'url', label: 'サイト', type: 'url' }))), ['「出展」に項目「サイト」が追加されます。']);
+  assert.deepEqual(versionChanges(now, then((t) => t.fields.splice(2, 1))), ['「出展」の項目「ブース番号」が削除されます。']);
+  assert.deepEqual(versionChanges(now, then((t) => { t.fields[2].type = 'int'; })), ['「出展」の項目「ブース番号」の入力形式が「1 行テキスト」から「整数」に変わります。']);
+  assert.deepEqual(versionChanges(now, then((t) => { t.fields[2].required = true; })), ['「出展」の項目「ブース番号」が必須になります。']);
+  assert.deepEqual(versionChanges(now, then((t) => { t.fields[0].required = false; })), ['「出展」の項目「名前」が必須でなくなります。']);
+  assert.deepEqual(versionChanges(now, then((t) => { t.fields[1].values = ['A', 'D']; })), ['「出展」の項目「エリア」で、選択肢「B」「C」が選べなくなります。', '「出展」の項目「エリア」に、選択肢「D」が追加されます。']);
+  assert.deepEqual(versionChanges(now, then((t) => { t.title = 'booth'; })), ['「出展」のタイトルにする項目が「名前」から「ブース番号」に変わります。']);
+  // A field renamed (its name, the id) is one removed and one added: the things' values are kept by name.
+  assert.deepEqual(versionChanges(now, then((t) => { t.fields[2].name = 'stand'; })), ['「出展」の項目「ブース番号」が削除されます。', '「出展」に項目「ブース番号」が追加されます。']);
+  assert.deepEqual(versionChanges(now, then((t) => { t.fields.reverse(); })), [OTHER_CHANGE], 'the fields in another order');
+});
+
+test('versionChanges: how the type is shown, one line for each type; anything else, one more', () => {
+  const now = declOf(exhibitor());
+  for (const more of [{ card: { badge: 'area', sub: 'booth' } }, { sort: ['area'] }, { table: { columns: ['name'] } }, { logo: { image: 'x' } }, { page: 'exhibitors' }, { links: [] }, { i18n: { en: { label: 'Exhibitors' } } }]) {
+    assert.deepEqual(versionChanges(now, declOf(exhibitor(more))), [SHOWN_CHANGE], JSON.stringify(more));
+  }
+  const noted = exhibitor();
+  noted.fields[1].notes = { A: '東側' };
+  assert.deepEqual(versionChanges(now, declOf(noted)), [SHOWN_CHANGE], 'a choice\'s note');
+  assert.deepEqual(versionChanges(now, declOf({ ...exhibitor(), card: { sub: 'booth' }, sort: ['area'] })), [SHOWN_CHANGE], 'said once');
+  const hinted = exhibitor();
+  hinted.fields[2].hint = '例: A-12';
+  assert.deepEqual(versionChanges(now, declOf(hinted)), [OTHER_CHANGE]);
+  const relabelled = exhibitor();
+  relabelled.fields[2].label = 'ブース';
+  assert.deepEqual(versionChanges(now, declOf(relabelled)), [OTHER_CHANGE]);
+});
+
+test('versionChanges: what the version says is read as data, never trusted to be of the form', () => {
+  assert.deepEqual(versionChanges(declOf(exhibitor()), { types: 'x' }), ['データの種類「出展」が削除されます。']);
+  assert.deepEqual(versionChanges(declOf(exhibitor()), declOf(null, { id: 'exhibitor', label: '出展', title: 'name', fields: 'x' })).slice(0, 1), ['「出展」の項目「名前」が削除されます。']);
+  assert.deepEqual(versionChanges({ types: [{ id: '__proto__', label: '<b>x</b>', fields: [] }] }, declOf()), ['データの種類「<b>x</b>」が削除されます。'], 'the words as they are: the page puts them as text');
+  assert.deepEqual(versionChanges(declOf(), { types: [{ id: 'constructor', label: 'c', fields: [{ name: 'toString', label: 't', type: 'text' }] }] }), ['データの種類「c」が追加されます。']);
+});
+
+test('putting a version back: the question, the closing words, the result and the refusals', () => {
+  assert.equal(restoreQuestion('2026/12/13 10:15:00'), '「2026/12/13 10:15:00」のデータの種類を復元しますか？');
+  assert.equal(restoreClosing(false), 'データ（件）は書き換えません。今のデータの種類は変更履歴に残るので、あとで元に戻せます。公開中のページも更新します。');
+  assert.match(restoreClosing(true), /あとで元に戻せます。公開中のページも更新します。この画面で保存していない変更は失われます。$/);
+  assert.equal(restoredWords('2026/12/13 10:15:00', 3), '「2026/12/13 10:15:00」のデータの種類を復元しました。公開中のページ 3 件を更新しました。');
+  assert.equal(restoredWords('2026/12/13 10:15:00', 0), '「2026/12/13 10:15:00」のデータの種類を復元しました。');
+  const manage = (res, fallback) => `manage:${res?.reason}:${fallback}`;
+  assert.match(restoreRefusal({ reason: 'types-changed' }, manage), /ほかの人が先にこのサイトのデータの種類を変更しました/);
+  assert.match(restoreRefusal({ reason: 'version-unknown' }, manage), /この版は見つかりません/);
+  assert.equal(restoreRefusal({ reason: 'types-invalid', message: 'この版は今の決まりに合わないため、復元できません: types[0].title: タイトルにする text の項目の名前にしてください' }, manage),
+    'この版は今のデータの種類の決まりに合わないため、復元できません（詳細: types[0].title: タイトルにする text の項目の名前にしてください）。');
+  assert.equal(restoreRefusal({ reason: 'types-invalid', message: 'この版は大きすぎるため、復元できません' }, manage), 'この版は大きすぎるため、復元できません。');
+  assert.equal(restoreRefusal({ reason: 'types-invalid' }, manage), 'この版は今のデータの種類の決まりに合わないため、復元できません。');
+  assert.match(restoreRefusal({ reason: 'bad-request', message: 'name…' }, manage), /復元する版を正しく送れませんでした。「再読み込み」を押してから/);
+  assert.equal(restoreRefusal({ reason: 'edition-past' }, manage), 'manage:edition-past:復元できませんでした。もう一度試してください。');
+  assert.equal(dataPagesWords({ count: 7, pages: [{ id: 'data-a', title: 'A' }, { id: 'data-b', title: '' }, { id: 'data-c', title: 'C' }, { id: 'data-d', title: 'D' }, { id: 'data-e', title: 'E' }, { id: 'data-f', title: 'F' }] }),
+    '識別名が「data-」で始まるページ 7 件が、エディタで開けなくなります（A、data-b、C、D、E ほか 2 件）。');
+  assert.equal(dataPagesWords(null), '');
+  assert.equal(dataPagesWords({ count: 0, pages: [] }), '');
 });
