@@ -45,7 +45,7 @@ final class ImportPaused extends \RuntimeException
  * what is known of it (step.json: whose it is, when it last went on, what decides how its pages are
  * made, how many are done of how many, the converter's counters; the first request's memory_limit and
  * time, which the requests after take as theirs; the run being written, while it is), and the pages each request converted
- * (part-N.bin, PHP's serialize read back with no classes). The owner's alone (0700, 0600). One import
+ * (part-N.bin, JSON: no unserialize() in WGE, test-php-serialized.php). The owner's alone (0700, 0600). One import
  * goes on at a time: one lock over the folder for each request (another request meanwhile is refused,
  * never waited for), and a new import refused while another admin's goes on (the same admin's is
  * given up: the screen opened again). Its mark is its admin's alone: another's, one given up or gone
@@ -304,7 +304,7 @@ final class ImportSteps
     {
         $folder = $this->folder();
         if ($this->fresh !== []) {
-            self::write($folder . '/' . sprintf(self::PART, $this->meta['parts']), serialize($this->fresh));
+            self::write($folder . '/' . sprintf(self::PART, $this->meta['parts']), json_encode($this->fresh, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
             $this->meta['parts']++;
             $this->meta['state'] = $this->state;
         }
@@ -346,7 +346,8 @@ final class ImportSteps
     }
 
     /**
-     * The pages the requests before converted, as kept: each part read back with no classes, every
+     * The pages the requests before converted, as kept: each part read back as JSON (its records' numbers, keys of the
+     * object or list it writes, come back as integers), every
      * record of the shape this writes, within the plan; else it failed (said as an import that failed).
      *
      * @return array<int, array{id: string, key: string, outcome: array}>
@@ -357,7 +358,7 @@ final class ImportSteps
         for ($i = 0; $i < $this->meta['parts']; $i++) {
             $file = $this->folder() . '/' . sprintf(self::PART, $i);
             $bytes = is_link($file) ? false : @file_get_contents($file);
-            $part = is_string($bytes) ? @unserialize($bytes, ['allowed_classes' => false, 'max_depth' => 64]) : false;
+            $part = is_string($bytes) ? json_decode($bytes, true, 64) : null;
             if (!is_array($part)) {
                 throw new \RuntimeException('a part of an import in steps could not be read');
             }

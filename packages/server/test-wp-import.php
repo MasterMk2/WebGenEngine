@@ -3432,10 +3432,10 @@ if ($hasSteps35) {
         [$db, , $imp] = $stepper35($name);
         [, $r] = $imp->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
         $file = $stepsDir35 . '/' . $r['step'] . '/part-0.bin';
-        $part = unserialize((string) file_get_contents($file), ['allowed_classes' => false]);
+        $part = json_decode((string) file_get_contents($file), true);
         $n = array_key_first($part);
         $part[$n]['outcome']['made'] = $change($part[$n]['outcome']['made']);
-        file_put_contents($file, serialize($part));
+        file_put_contents($file, json_encode($part, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         $s = 200;
         $k = 0;
         while ($s === 200 && ($r['more'] ?? false) === true && $k++ < 100) {
@@ -3474,7 +3474,9 @@ if ($hasSteps35) {
         return [$s, $pages, $s2, $r2['run'] ?? ($r2['reason'] ?? null), $r2['report']['counts']['create'] ?? null, (int) $db->query('SELECT COUNT(*) FROM pages')->fetchColumn(), (int) $db->query('SELECT COUNT(*) FROM wp_imports')->fetchColumn(), $sessions35() === []];
     };
     $beforeCommit35 = $stopped35('steps-stopped-write', 'write');
-    check($beforeCommit35 === [500, 0, 200, 1, 12, 12, 1, true], 'stopped before COMMIT, sent again: written then, once: ' . json_encode($beforeCommit35));
+    // The run's number is not held: MySQL's AUTO_INCREMENT keeps the one a rolled-back insert took, so the
+    // run written on the second try may be 2 there (1 on SQLite). One run, written once, is what is held.
+    check(is_int($beforeCommit35[3]) && $beforeCommit35[3] >= 1 && array_replace($beforeCommit35, [3 => 1]) === [500, 0, 200, 1, 12, 12, 1, true], 'stopped before COMMIT, sent again: written then, once: ' . json_encode($beforeCommit35));
     $afterCommit35 = $stopped35('steps-stopped-committed', 'committed');
     check($afterCommit35 === [500, 12, 200, 1, 12, 12, 1, true], 'stopped after COMMIT, sent again: what was written is the answer, nothing written twice: ' . json_encode($afterCommit35));
 }
