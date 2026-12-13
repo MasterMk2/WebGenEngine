@@ -18,7 +18,9 @@ import {
   addField, addType, addValue, affectedWords, CARD_PLACES, changed, fieldNameTyped, fieldsFor, fieldWords, formOf, KIND_WORDS, KINDS, LIMITS, moveField, moveType, moveValue, otherLangs,
   pageAddress, pageChoices, pagePathOf, placeOf, PLACES, pluginTargets, pointing, readAffected, readTypes, refusalWords, removeField, removeType, removeValue, sameDecl, setCard, setField,
   setKind, setLink, setLogo, setNote, setRefTo, setTypeKey, setValue, setWords, splitAffected, stopAuto, typeIdTyped, typesBody, typeWords,
+  dataPagesWords, readTypesHistory, restoreClosing, restoredWords, restoreQuestion, restoreRefusal, summaryWords, versionChanges,
 } from './types-core.mjs';
+import { historyLabel, themeUnsavedWords } from './theme-core.mjs';
 
 const $ = (id) => document.getElementById(id);
 
@@ -43,6 +45,10 @@ let asked = 0;
 let notes = new Map();
 // An address being typed for "ほかのアドレス…", by type (kept while the form is drawn again).
 const pageTyped = new Map();
+// GET …/types/history as read (site-settings.md §6.2), or null (not read, or a front without the way).
+let history = null;
+// The version whose putting back is being asked about (its name), or null.
+let restoring = null;
 
 const dirty = () => form !== null && changed(form);
 holdWhile(dirty);
@@ -650,6 +656,7 @@ function hideConfirm() {
 async function saveClicked() {
   if (sending) return;
   hideConfirm();
+  closeRestore(false);
   if (!dirty()) {
     status($('save-status'), '変更はありません。');
     return;
@@ -715,8 +722,14 @@ async function save() {
   if (res.ok === true) {
     const rewrote = Number.isInteger(res.rewrote) && res.rewrote > 0 ? `公開中のページ ${res.rewrote} 件を更新しました。` : '';
     const types = res.types !== null && typeof res.types === 'object' ? res.types : null;
+    // A file of the site not written (the server's folder full): said in red, the site looking as before.
+    const unsaved = themeUnsavedWords('データの種類を保存しました', res.unsaved, res.later === true);
     if (typeof res.unserved === 'string') saved(types, res.hash ?? null, `データの種類を保存しましたが、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
+    else if (unsaved !== '') saved(types, res.hash ?? null, unsaved, 'error');
     else saved(types, res.hash ?? null, `データの種類を保存しました。${rewrote}`);
+    // The types before are now one of the versions kept (site-settings.md §6.2).
+    status($('history-status'), '');
+    readVersions();
     return;
   }
   if (res.reason === 'no-answer') {
@@ -734,6 +747,7 @@ async function save() {
     buttons();
     if (outcome === 'done') {
       saved(again.types, again.hash, 'データの種類を保存しました（応答はありませんでしたが、再読み込みして確認しました）。');
+      readVersions();
       return;
     }
     status($('save-status'), outcome === 'not-done' ? 'サーバーから応答がなく、データの種類は保存されていませんでした。もう一度「保存」を押してください。' : 'サーバーから応答がなく、保存されたかどうかを確認できませんでした。しばらくしてから開き直して確認してください。', 'error');
@@ -771,6 +785,149 @@ $('add-type').addEventListener('click', () => {
   apply(next, { focus: `t${sel}.label` });
 });
 
+// ------------------------------------------------------------ the versions before (site-settings.md §6.2)
+// A version's summary and a refusal's message are of a file not checked: put as text alone, and no id
+// of a type is made an element's id or a selector (§6.2.9). A version's row is found by its place.
+
+/** The types' versions kept before, read again and shown; the part stays hidden where the way is not there. */
+async function readVersions() {
+  history = readTypesHistory(await call(`/editions/${edition.id}/types/history`));
+  drawVersions();
+}
+
+function drawVersions() {
+  if (history === null) {
+    $('history').hidden = true;
+    return;
+  }
+  $('history').hidden = false;
+  $('history-hint').textContent = history.versions.length === 0
+    ? '保存すると、それまでのデータの種類がここに残ります。'
+    : `保存するたびに、それまでのデータの種類が新しい順に${history.kept === null ? '' : ` ${history.kept} 件まで`}残ります。復元しても今のデータの種類は残るので、元に戻せます。`;
+  $('history-list').replaceChildren(...history.versions.map((v) => {
+    const label = historyLabel(v.at);
+    const tag = v.current ? text('span', 'look-history-tag', '今のデータの種類と同じ') : v.summary === null ? text('span', 'look-history-tag', '読み込めない版です') : null;
+    // A past edition: the list alone (its types are not changed).
+    const restore = readOnly ? null : h('button', { type: 'button', text: 'この版を復元', disabled: sending || v.current || v.summary === null, 'aria-label': `この版を復元（${label}）`, onclick: () => askRestore(v, label) });
+    return h('li', {}, text('span', 'look-history-when', label), text('span', 'look-history-what', summaryWords(v.summary)), tag, restore);
+  }));
+}
+
+/** The button of the version named, found by its place in the list (focus goes back to it), if it can take focus. */
+function focusVersion(name) {
+  const i = history?.versions.findIndex((x) => x.name === name) ?? -1;
+  const button = i < 0 ? null : $('history-list').children[i]?.querySelector('button');
+  if (button && !button.disabled) button.focus();
+}
+
+/** The box asking before putting a version back, closed; $back: focus goes back to the version's button. */
+function closeRestore(back) {
+  const name = restoring;
+  restoring = null;
+  $('history-confirm').hidden = true;
+  $('history-confirm').replaceChildren();
+  if (back && name !== null) focusVersion(name);
+}
+
+function busy(on) {
+  sending = on;
+  buttons();
+  drawVersions();
+}
+
+/** Asked first (dryRun): what putting the version back changes, said in a box before it is done. */
+async function askRestore(v, label) {
+  if (sending) return;
+  closeRestore(false);
+  busy(true);
+  status($('history-status'), 'この版に戻すと何が変わるかを確認しています…');
+  const res = await call(`/editions/${edition.id}/types/restore`, { name: v.name, expectedHash: loaded.hash, dryRun: true });
+  busy(false);
+  if (res.ok !== true || res.types === null || typeof res.types !== 'object') {
+    refused(res, v);
+    return;
+  }
+  status($('history-status'), '');
+  const changes = versionChanges(loaded.types, res.types);
+  const things = readAffected(res.affected);
+  const pagesWords = dataPagesWords(res.dataPages);
+  const box = $('history-confirm');
+  // Only the parts there are (replaceChildren would put a null as the words "null").
+  box.replaceChildren(...[
+    h('h3', { id: 'history-confirm-title', tabindex: '-1' }, restoreQuestion(label)),
+    text('p', '', changes.length > 0 ? '今のデータの種類から、次のように変わります。' : '今のデータの種類と変わる点はありません。'),
+    changes.length > 0 ? h('ul', {}, changes.map((c) => text('li', '', c))) : null,
+    things.length > 0 ? text('p', '', '既存のデータは次のようになります。') : null,
+    things.length > 0 ? h('ul', {}, things.map((a) => h('li', {}, affectedWords(a), a.ids.length > 0 ? text('span', 'switch-note', `（${a.ids.slice(0, 5).map((x) => x.replace(/^data-[a-z0-9]+-/, '')).join('、')}${a.ids.length > 5 ? ' ほか' : ''}）`) : null))) : null,
+    pagesWords !== '' ? text('p', '', pagesWords) : null,
+    text('p', '', restoreClosing(dirty())),
+    h('p', { class: 'form-actions' },
+      h('button', { type: 'button', class: 'primary', onclick: () => restore(v, label, res.types) }, '復元する'),
+      h('button', { type: 'button', onclick: () => closeRestore(true) }, 'キャンセル')),
+  ].filter((part) => part !== null));
+  restoring = v.name;
+  box.hidden = false;
+  $('history-confirm-title').focus();
+}
+
+/** Put back, once asked: the form becomes the version's, the list is read again. */
+async function restore(v, label, types) {
+  if (sending) return;
+  closeRestore(false);
+  busy(true);
+  status($('history-status'), edition.state === 'live' ? '復元して、公開中のページを更新しています…' : '復元しています…');
+  const res = await call(`/editions/${edition.id}/types/restore`, { name: v.name, expectedHash: loaded.hash });
+  busy(false);
+  if (res.ok === true && res.types !== null && typeof res.types === 'object') {
+    saved(res.types, res.hash ?? null, '');
+    // A file of the site not written (the server's folder full): said in red, the site looking as before.
+    const unsaved = themeUnsavedWords(restoredWords(label, 0).replace(/。$/, ''), res.unsaved, res.later === true);
+    if (typeof res.unserved === 'string') status($('history-status'), `${restoredWords(label, 0)}ただし、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
+    else if (unsaved !== '') status($('history-status'), unsaved, 'error');
+    else status($('history-status'), restoredWords(label, res.rewrote), 'ok');
+    $('history-status').focus();
+    await readVersions();
+    return;
+  }
+  if (res.reason === 'no-answer') {
+    await settleRestore(v, label, types);
+    return;
+  }
+  refused(res, v);
+}
+
+/** No answer came: the types read again tell whether the version was put back (as a save's settle). */
+async function settleRestore(v, label, types) {
+  busy(true);
+  status($('history-status'), 'サーバーから応答がありませんでした。復元されたかどうかを確認しています…');
+  let again = null;
+  const outcome = await settle(async (list) => {
+    if (list === null) return null;
+    if (list.switching) return 'running';
+    again = readTypes(await call(`/editions/${edition.id}/types`));
+    if (again === null) return null;
+    return (again.hash !== null && again.hash === v.hash) || sameDecl(again.types, types) ? 'done' : 'not-done';
+  }, () => status($('history-status'), '公開の切り替えなどの処理が実行中です。終わるのを待って確認します…'));
+  busy(false);
+  if (outcome === 'done') {
+    saved(again.types, again.hash, '');
+    status($('history-status'), `${restoredWords(label, 0)}（応答はありませんでしたが、再読み込みして確認しました）`, 'ok');
+    $('history-status').focus();
+    await readVersions();
+    return;
+  }
+  status($('history-status'), outcome === 'not-done' ? 'サーバーから応答がなく、データの種類は復元されていませんでした。「再読み込み」を押してから、もう一度試してください。' : 'サーバーから応答がなく、復元されたかどうかを確認できませんでした。しばらくしてから「再読み込み」を押して確認してください。', 'error');
+  $('history-status').append(' ', h('button', { type: 'button', text: '再読み込み', onclick: read }));
+}
+
+/** A refusal of the dry run or of putting back, said under the list; focus back on the version's button. */
+function refused(res, v) {
+  status($('history-status'), res.reason === 'no-answer' ? 'サーバーから応答がありませんでした。「再読み込み」を押してから、もう一度試してください。' : restoreRefusal(res, manageRefusal), 'error');
+  // Another changed it first, or the list is old: read again (what was typed here is let go).
+  if (['types-changed', 'version-unknown', 'bad-request', 'no-answer'].includes(res.reason)) $('history-status').append(' ', h('button', { type: 'button', text: '再読み込み', onclick: read }));
+  focusVersion(v.name);
+}
+
 // ------------------------------------------------------------ start
 
 function drawNotes() {
@@ -783,6 +940,8 @@ function drawNotes() {
 
 async function read() {
   status($('status'), 'データの種類を読み込んでいます…');
+  status($('history-status'), '');
+  closeRestore(false);
   const res = await call(`/editions/${edition.id}/types`);
   const got = readTypes(res);
   if (got === null) {
@@ -802,6 +961,7 @@ async function read() {
   $('body').hidden = false;
   draw();
   baseline();
+  await readVersions();
 }
 
 async function start() {
