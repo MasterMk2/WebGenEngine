@@ -2126,6 +2126,28 @@ check($status === 200 && count($versions) >= 5 && count($versions) === count($si
     && preg_match('/^site-\d{8}-\d{6}(?:-\d+)?\.json$/D', (string) ($newest['name'] ?? '')) === 1 && is_int($newest['at'] ?? null) && ($newest['hash'] ?? null) === hash_file('sha256', $ssDir . '/history/' . ($newest['name'] ?? '-'))
     && ($newest['settings'] ?? null) === ['name' => '合成の喫茶', 'icon' => $icon, 'blogTitle' => 'ニュース'] && ($newest['current'] ?? null) === false,
     'each save of the settings kept site.json before it; the versions listed, the newest first: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+// The same bytes saved again keep nothing (the review of #311, 低-2): saves of the same settings do not push
+// the older versions out of the newest 20.
+$keptNow = $siteKept();
+[, , $body] = $ss('GET', '/api/settings');
+$same = array_filter(['name' => $body['settings']['name'] ?? '', 'blogTitle' => $body['settings']['blogTitle'] ?? '', 'icon' => $body['settings']['icon'] ?? ''], static fn (string $v): bool => $v !== '');
+$codes = [];
+for ($i = 0; $i < 3; $i++) {
+    [$codes[]] = $ss('POST', '/api/settings', ['settings' => $same, 'expectedHash' => $siteHash]);
+}
+check($codes === [200, 200, 200] && hash_file('sha256', $siteFile) === $siteHash && $siteKept() === $keptNow, 'the same settings saved again: no version kept: ' . json_encode([$codes, $same, count($siteKept()), count($keptNow)], JSON_UNESCAPED_UNICODE));
+// A version the same as site.json is not put back (the screen's button cannot be pressed either).
+copy($siteFile, $ssDir . '/history/site-20000101-000009.json');
+[, , $body] = $ss('GET', '/api/settings/history');
+$byName = array_column($body['versions'] ?? [], null, 'name');
+check(($byName['site-20000101-000009.json']['current'] ?? null) === true, 'a version the same as now is listed as current');
+foreach ([false, true] as $dry) {
+    [$status, , $body] = $ss('POST', '/api/settings/restore', ['name' => 'site-20000101-000009.json', 'expectedHash' => $siteHash, 'dryRun' => $dry]);
+    check($status === 409 && ($body['reason'] ?? null) === 'version-current' && hash_file('sha256', $siteFile) === $siteHash && count($siteKept()) === count($keptNow) + 1,
+        'a version the same as now: 409' . ($dry ? ' (the look too)' : '') . ', nothing kept: ' . json_encode([$status, $body], JSON_UNESCAPED_UNICODE));
+}
+unlink($ssDir . '/history/site-20000101-000009.json');
+unset($keptNow, $same, $codes, $byName);
 // Names only as keep() makes them for site.json; read in history/ alone, never a path made of what was sent.
 $otherKinds = array_map('basename', array_merge(array_slice(glob($ssDir . '/history/theme-*.json') ?: [], 0, 1), array_slice(glob($ssDir . '/history/types-*.json') ?: [], 0, 1)));
 foreach (array_merge(['../site.json', 'site.json', 'history/' . ($newest['name'] ?? ''), ($newest['name'] ?? '') . '/../../types.json', '..%2Fsite.json', ($newest['name'] ?? '') . '%2F..%2F..%2Fsite.json', '%2e%2e/site.json',
@@ -3375,7 +3397,9 @@ unset($adTheme, $adColor, $adSaved, $adHistory);
 // A version of the settings put back is named in the audit as well (site-settings.md §6.2.6); its look is not.
 [, , $adSettings] = $ad('GET', '/api/settings');
 $adValues = array_filter($adSettings['settings'] ?? [], static fn (string $v): bool => $v !== '');
-[, , $adSaved] = $ad('POST', '/api/settings', ['settings' => $adValues, 'expectedHash' => $adSettings['hash'] ?? null]);
+// (Another time zone first: the same bytes saved again keep no version, the review of #311.)
+$adZone = ['timeZone' => ($adValues['timeZone'] ?? '') === 'UTC' ? 'Europe/London' : 'UTC'] + $adValues;
+[, , $adSaved] = $ad('POST', '/api/settings', ['settings' => $adZone, 'expectedHash' => $adSettings['hash'] ?? null]);
 [, , $adSaved] = $ad('POST', '/api/settings', ['settings' => $adValues, 'expectedHash' => $adSaved['hash'] ?? null]);
 [, , $adHistory] = $ad('GET', '/api/settings/history');
 $adAuditBefore = count(file($adDir . '/audit.jsonl'));
@@ -3384,7 +3408,7 @@ $adAuditBefore = count(file($adDir . '/audit.jsonl'));
 $adAudit = array_map(static fn (string $l): array => (array) json_decode($l, true), array_slice(file($adDir . '/audit.jsonl'), $adAuditBefore));
 check($s1 === 200 && $status === 200 && array_map(static fn (array $l): array => [$l['path'] ?? null, $l['status'] ?? null, $l['restored'] ?? null], $adAudit) === [['/api/settings/restore', 200, null], ['/api/settings/restore', 200, $adHistory['versions'][0]['name'] ?? '']],
     'the settings\' version put back is named in the audit too (not the look\'s): ' . json_encode([$s1, $status, $adAudit], JSON_UNESCAPED_UNICODE));
-unset($adSettings, $adValues, $adSaved, $adHistory);
+unset($adSettings, $adValues, $adZone, $adSaved, $adHistory);
 // A zip with a screen in the admin (plugin-admin-ui.md §4.1) is refused for taking in, as one with scripts.
 [$status, , $body] = $ad('POST', '/api/plugin-files/adopt', ['zip' => $adZip(['ui/plugin.json' => json_encode(['version' => 1, 'id' => 'ui', 'name' => 'ui', 'permissions' => ['admin-ui'], 'adminUi' => ['label' => 'ui', 'scripts' => ['a.mjs']]]), 'ui/a.mjs' => 'export {};'])]);
 check($status === 422 && ($body['reason'] ?? null) === 'scripts', 'a zip with a screen in the admin is refused for taking in too: ' . json_encode([$status, $body], JSON_UNESCAPED_UNICODE));

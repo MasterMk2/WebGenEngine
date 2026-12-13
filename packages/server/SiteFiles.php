@@ -765,7 +765,12 @@ final class SiteFiles
         if ((int) @filesize($this->dataDir . '/history/' . $name) > self::VERSION_BYTES) {
             return [[422, ['ok' => false, 'reason' => 'site-settings', 'key' => null, 'message' => 'この版は大きすぎるため、復元できません']], null];
         }
-        [$values, , $problem, $key] = $this->settingsVersion($name, $keys, $strict);
+        [$values, $versionHash, $problem, $key] = $this->settingsVersion($name, $keys, $strict);
+        // The same as site.json now: nothing to put back (the screen's button cannot be pressed either;
+        // the review of #311, 低-2).
+        if ($versionHash !== null && $versionHash === $hash) {
+            return [[409, ['ok' => false, 'reason' => 'version-current', 'message' => 'この版は今のサイト設定と同じです']], null];
+        }
         if ($values === null) {
             return [[422, ['ok' => false, 'reason' => 'site-settings', 'key' => $key, 'message' => 'この版は読み込めないため、復元できません: ' . $problem]], null];
         }
@@ -850,7 +855,9 @@ final class SiteFiles
         $opened = !is_string(($this->open)());
         $old = is_file($file) ? (string) file_get_contents($file) : null;
         try {
-            $kept = $kind !== null && $old !== null ? self::keep(dirname($file), $kind, $old, prune: false) : null;
+            // The same bytes written again keep nothing: saves of the same content would push the older
+            // versions out of the newest HISTORY (the review of #311, 低-2).
+            $kept = $kind !== null && $old !== null && $old !== $bytes ? self::keep(dirname($file), $kind, $old, prune: false) : null;
         } catch (\RuntimeException $e) {
             error_log('wge: ' . $this->name . ': ' . $e->getMessage() . '; ' . basename($file) . ' is left as it was');
             return [[500, ['ok' => false, 'reason' => 'storage', 'message' => '変更前の内容を履歴に残せなかったため、変更していません。サーバーの空き容量を確認してください']], 0, null, []];

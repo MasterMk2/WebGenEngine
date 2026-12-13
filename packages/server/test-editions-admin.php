@@ -392,7 +392,28 @@ check($status === 200 && ($body['versions'] ?? null) === [] && array_key_exists(
     'the first edition: none listed, none put back: ' . $explain($status, $raw));
 [$status] = $post('/api/editions/2027/settings', ['settings' => $new, 'expectedHash' => $sha($siteJson)]);
 check($status === 200 && json_decode((string) file_get_contents($siteJson), true) === $new && count($siteVersions()) === 9, 'and saved as before again (a version more)');
-unset($siteVersions, $versions, $byName, $hashNow);
+// What would be written is measured too (the review of #311, 低-3): a value a site without a name does
+// not use is not checked, and a line separator is written escaped (six bytes for three).
+$plainJson = $data . '/editions/plain/site.json';
+$plainHash = $sha($plainJson);
+[, , $body] = $get('/api/editions/plain/settings');
+$plainBlog = ($body['settings']['blogTitle'] ?? '') !== '' ? $body['settings']['blogTitle'] : 'ブログ';
+$wide = ['blogTitle' => $plainBlog, 'nameEn' => str_repeat("\u{2028}", 21500)];
+@mkdir($data . '/editions/plain/history', 0775, true);
+$wideBytes = json_encode($wide, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_LINE_TERMINATORS);
+file_put_contents($data . '/editions/plain/history/site-20000101-000000.json', $wideBytes);
+$plainKept = static fn (): int => count(glob($data . '/editions/plain/history/site-*.json') ?: []);
+$plainCount = $plainKept();
+foreach ([false, true] as $dry) {
+    [$status, , $body] = $post('/api/editions/plain/settings/restore', ['name' => 'site-20000101-000000.json', 'expectedHash' => $plainHash, 'dryRun' => $dry]);
+    check(strlen($wideBytes) <= SiteFiles::VERSION_BYTES && $status === 422 && ($body['reason'] ?? null) === 'site-settings' && array_key_exists('key', $body) && $body['key'] === null && str_contains((string) ($body['message'] ?? ''), '64 KB')
+        && $sha($plainJson) === $plainHash && $plainKept() === $plainCount,
+        'a version that would be written larger than a version may be: 422' . ($dry ? ' (the look too)' : '') . ', nothing written: ' . json_encode([$status, $body], JSON_UNESCAPED_UNICODE));
+}
+[$status, , $body] = $post('/api/editions/plain/settings', ['settings' => $wide, 'expectedHash' => $plainHash]);
+check($status === 422 && ($body['reason'] ?? null) === 'site-settings' && $sha($plainJson) === $plainHash && $plainKept() === $plainCount, 'saved the same: refused the same: ' . json_encode([$status, $body], JSON_UNESCAPED_UNICODE));
+unlink($data . '/editions/plain/history/site-20000101-000000.json');
+unset($siteVersions, $versions, $byName, $hashNow, $plainJson, $plainHash, $plainBlog, $wide, $wideBytes, $plainKept, $plainCount);
 
 // ------------------------------------------------- the theme (editions.md §4, rendering.md §4)
 

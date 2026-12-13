@@ -236,10 +236,16 @@ final class EditionAdmin
             foreach (array_keys(Editions::SETTINGS) as $k) {
                 $out[$k] = $settings[$k] ?? '';
             }
+            $bytes = json_encode((object) $settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+            // What is written is measured (the review of #311, 低-3): a value the site does not use is
+            // not checked, and a line separator is written escaped; past VERSION_BYTES, site.json kept
+            // before the next save would be a version that cannot be read nor put back. The look too.
+            if (strlen($bytes) > SiteFiles::VERSION_BYTES) {
+                return $refuse(null, 'サイト設定が大きすぎます（' . intdiv(SiteFiles::VERSION_BYTES, 1024) . ' KB まで）');
+            }
             if ($dry) {
                 return [200, ['ok' => true, 'settings' => $out, 'hash' => $hash]];
             }
-            $bytes = json_encode((object) $settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
             $this->hook('write');
             // site.json before kept in history/ (site-settings.md §6.2.6).
             [$error, $rewrote, $unserved, $more] = $this->files($row)->replace($file, $bytes, 'site');
