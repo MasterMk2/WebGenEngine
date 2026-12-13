@@ -457,7 +457,9 @@ async function runImport() {
   render(res.plugins);
   // On to turning it on: the button is next to its rights, in its row.
   document.querySelector(`li[data-id="${res.id}"] .plugin-actions button`)?.focus();
-  status(row?.state === 'off' ? `「${row.name}」をインポートしました。必要な権限を確認して「上の権限を許可して有効にする」を押すと、使えるようになります。` : `「${row?.name ?? res.id}」を更新しました。`, 'ok');
+  // A time limit the server cannot extend (installer.md §16.1): the pages' rewrite may stop halfway.
+  const cut = typeof res.timeLimit?.note === 'string' ? res.timeLimit.note : '';
+  status(`${row?.state === 'off' ? `「${row.name}」をインポートしました。必要な権限を確認して「上の権限を許可して有効にする」を押すと、使えるようになります。` : `「${row?.name ?? res.id}」を更新しました。`}${cut}`, 'ok');
 }
 
 const ping = await call('/ping');

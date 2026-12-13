@@ -1524,6 +1524,77 @@ if ($rwHas) {
     $rwApi = $rwApi2 = $rwApi3 = $rwPApi = $rwDb = null;
 }
 
+// ------------------------------------------------- part 12b: the limits measured again after setting up
+// (installer.md §16.1, 2026-12-13): the same measure as tools/diagnose.php's wge_measure_limits (the
+// installer's), written for the PHP that measured: the web's in php-limits.json, the command line's
+// (cron's) in php-limits-cli.json; read back at once. And the record's memory.raise, for the import.
+$lmDir = $tmp . '/limits-again';
+@mkdir($lmDir, 0700, true);
+$lmHas = class_exists(Limits::class) && method_exists(Limits::class, 'measure') && method_exists(Limits::class, 'measureAgain') && defined(Limits::class . '::CLI_FILE');
+check($lmHas, 'Limits measures again (measure, measureAgain, CLI_FILE)');
+// A PHP of its own for each measure (measuring moves the time limit), with the settings given.
+$lmRun = static function (string $code, array $ini): ?array {
+    $args = [PHP_BINARY];
+    foreach ($ini as $k => $v) {
+        array_push($args, '-d', "{$k}={$v}");
+    }
+    array_push($args, '-r', $code);
+    $proc = proc_open($args, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    $out = (string) stream_get_contents($pipes[1]);
+    $err = (string) stream_get_contents($pipes[2]);
+    proc_close($proc);
+    $reply = json_decode($out, true);
+    return is_array($reply) ? $reply : ['out' => $out, 'err' => $err];
+};
+$lmLoad = implode(' ', array_map(static fn (string $f): string => 'require ' . var_export($f, true) . ';', [__DIR__ . '/../source/php/SourceFormat.php', __DIR__ . '/../source/php/Renderer.php', __DIR__ . '/PageStore.php', __DIR__ . '/Api.php']));
+if ($lmHas) {
+    check(Limits::CLI_FILE === 'php-limits-cli.json' && Limits::fileFor('cli') === Limits::CLI_FILE && Limits::fileFor('apache2handler') === Limits::FILE && Limits::fileFor('fpm-fcgi') === Limits::FILE
+        && Limits::in($lmDir, 'cli') == new Limits("{$lmDir}/" . Limits::CLI_FILE, 'cli') && Limits::in($lmDir, 'fpm-fcgi') == new Limits("{$lmDir}/" . Limits::FILE, 'fpm-fcgi'),
+        'the command line\'s record in a file of its own beside the web\'s (cron is the command line\'s PHP)');
+    $theirs = 'define("WGE_DIAGNOSE", true); require ' . var_export(dirname(__DIR__, 2) . '/tools/diagnose.php', true) . '; echo json_encode(wge_measure_limits());';
+    $ours = $lmLoad . ' echo json_encode(\WebGenEngine\Server\Limits::measure());';
+    $lmSeen = [];
+    foreach (['small' => ['memory_limit' => '64M', 'max_execution_time' => '30'], 'none' => ['memory_limit' => '-1', 'max_execution_time' => '0'], 'large' => ['memory_limit' => '512M', 'max_execution_time' => '9'],
+        'turned off' => ['memory_limit' => '64M', 'max_execution_time' => '30', 'disable_functions' => 'ini_set,set_time_limit']] as $what => $ini) {
+        $lmSeen[$what] = [$lmRun($ours, $ini), $lmRun($theirs, $ini)];
+        check(isset($lmSeen[$what][0]['time']) && $lmSeen[$what][0] === $lmSeen[$what][1], "the same measure as tools/diagnose.php's ({$what}): " . json_encode($lmSeen[$what]));
+    }
+    check(($lmSeen['small'][0] ?? null) === ['time' => ['limit' => 30, 'extend' => true, 'after' => 60], 'memory' => ['limit' => 64 * 1024 * 1024, 'raise' => true]]
+        && ($lmSeen['turned off'][0] ?? null) === ['time' => ['limit' => 30, 'extend' => false, 'after' => 30], 'memory' => ['limit' => 64 * 1024 * 1024, 'raise' => false]]
+        && ($lmSeen['none'][0]['memory'] ?? null) === ['limit' => -1, 'raise' => null],
+        'what it says: the time before and whether it could be made 60 s; the memory and whether 256M could be had (none tried at -1): ' . json_encode(array_map(static fn (array $two): mixed => $two[0], $lmSeen)));
+    // Written whole as the installer writes it, for the PHP named, and read again at once (the record
+    // read before is forgotten). The limits as they were afterwards (the time's too, unlike diagnose's).
+    $lmFile = "{$lmDir}/" . Limits::FILE;
+    file_put_contents($lmFile, json_encode(['v' => 1, 'at' => 1, 'php' => '8.3.0', 'sapi' => 'apache2handler', 'time' => ['limit' => 30, 'extend' => false], 'memory' => ['limit' => -1, 'raise' => null]]));
+    $lm = new Limits($lmFile, 'apache2handler');
+    $lmBefore = [$lm->cutShort(), ini_get('max_execution_time'), ini_get('memory_limit')];
+    $lmSaved = $lm->measureAgain(1_765_000_000_000);
+    $lmRecord = json_decode((string) @file_get_contents($lmFile), true);
+    clearstatcache();
+    check($lmBefore[0] === 30 && is_array($lmSaved) && is_array($lmRecord) && array_keys($lmRecord) === ['v', 'at', 'php', 'sapi', 'time', 'memory'] && $lmRecord['v'] === 1 && $lmRecord['at'] === 1_765_000_000_000 && $lmRecord['sapi'] === 'apache2handler' && $lmRecord['php'] === PHP_VERSION
+        && array_keys($lmRecord['time']) === ['limit', 'extend'] && is_int($lmRecord['time']['limit']) && is_bool($lmRecord['time']['extend']) && array_keys($lmRecord['memory']) === ['limit', 'raise'] && is_int($lmRecord['memory']['limit'])
+        && (fileperms($lmFile) & 0777) === 0600 && glob("{$lmDir}/*") === [$lmFile],
+        'measured again: written whole as the installer writes it, its owner\'s alone, nothing left beside it: ' . json_encode($lmRecord));
+    check($lm->cutShort() === null && $lm->seconds() === ($lmRecord['time']['limit'] >= 1 ? $lmRecord['time']['limit'] : null) && $lmSaved === $lm->record(),
+        'read again at once: the short limit of before is gone; the answer is the record as read: ' . json_encode($lmSaved));
+    check([ini_get('max_execution_time'), ini_get('memory_limit')] === array_slice($lmBefore, 1), 'the time limit and the memory limit as they were before measuring');
+    check((new Limits(null))->measureAgain(1) === null && (new Limits("{$lmDir}/none/" . Limits::FILE))->measureAgain(1) === null && !is_dir("{$lmDir}/none"), 'nowhere to write it: none, nothing made');
+    check((new Limits(null))->record() === null && (new Limits($lmFile, 'cli'))->record() === null, 'no record, or another PHP\'s: none');
+    // memory.raise (installer.md §16.1, 2026-12-13): where 256M could be had, the import asks for it;
+    // where it could not and the limit is small, it is said (memoryLow).
+    $lmCli = "{$lmDir}/" . Limits::CLI_FILE;
+    $lmMemory = static function (?bool $raise, string $memory) use ($lmRun, $lmLoad, $lmCli): ?array {
+        file_put_contents($lmCli, json_encode(['v' => 1, 'at' => 1, 'php' => PHP_VERSION, 'sapi' => 'cli', 'time' => ['limit' => 0, 'extend' => true], 'memory' => ['limit' => 1, 'raise' => $raise]]));
+        return $lmRun($lmLoad . ' $l = new \WebGenEngine\Server\Limits(' . var_export($lmCli, true) . ', "cli"); $low = $l->memoryLow(); $raised = $l->raiseMemory(); echo json_encode([$raised, ini_get("memory_limit"), $low, $l->memoryLow()]);', ['memory_limit' => $memory]);
+    };
+    check($lmMemory(true, '64M') === [true, '256M', null, null], 'it could be raised: raised to 256M before the work, nothing said: ' . json_encode($lmMemory(true, '64M')));
+    check($lmMemory(false, '64M') === [false, '64M', 64 * 1024 * 1024, 64 * 1024 * 1024], 'it could not: left as it is, and said while under ' . (defined(Limits::class . '::MEMORY_LOW') ? Limits::MEMORY_LOW : '?') . ' bytes: ' . json_encode($lmMemory(false, '64M')));
+    check($lmMemory(false, '128M') === [false, '128M', null, null] && $lmMemory(null, '64M') === [false, '64M', null, null] && $lmMemory(true, '-1') === [false, '-1', null, null] && $lmMemory(true, '512M') === [false, '512M', null, null],
+        'not small, not known, no limit, or above 256M already: nothing done or said');
+    @unlink($lmCli);
+}
+
 // ------------------------------------------------- part 13: the day's backup when the editor opens, cron stopped
 // (operations.md §3.2, requirements §3.3 "管理画面を開いたときにまとめて処理する"). Where cron has stopped or
 // never ran, opening the editor (GET /api/ping) takes the day's backup as a cron run would: once a day,
@@ -1789,6 +1860,43 @@ check($dshort[0] === 200 && $dshort[1] && ($dshort[2]['seconds'] ?? null) === 30
     'a short time limit that cannot be extended: the ticket\'s answer says a large backup may stop halfway: ' . json_encode($dshort, JSON_UNESCAPED_UNICODE));
 check($dticketSays($dlimitsRecord(true)) === [200, true, null] && $dticketSays(null) === [200, true, null], 'one that can be extended, or no record: nothing said');
 @unlink($dlimits);
+// The record measured again from the screen (installer.md §16.1, 2026-12-13): GET /api/limits says this
+// PHP's record, POST /api/limits/measure measures it again and writes it (the web's file: this PHP's).
+// Admins only, guarded as any POST (the custom header, the JSON type, the origin); said in the record of changes.
+if (class_exists(Limits::class) && method_exists(Limits::class, 'measureAgain')) {
+    $lgate = new Standalone($daccounts, $dapi, $ddb, $packages, $dsite, ['http://127.0.0.1:8770'], $ddata . '/audit.jsonl', $now, limits: new Limits($dlimits));
+    $lask = static fn (string $name, string $method, string $target, array $headers = []): array => (static function (array $r): array {
+        return [$r[0], json_decode($r[2], true)];
+    })($lgate->handle($method, $target, $method === 'POST' ? '{}' : '', array_filter($headers + $json + ['host' => '127.0.0.1:8770', 'cookie' => 'wge-session=' . $dcookies[$name]], static fn (?string $v): bool => $v !== null)));
+    @unlink($dlimits);
+    [$status, $reply] = $lask('chief', 'GET', '/api/limits');
+    check($status === 200 && $reply['ok'] === true && array_key_exists('record', $reply) && $reply['record'] === null && ($reply['sapi'] ?? null) === PHP_SAPI, 'GET /api/limits without a record: none, and which PHP answers: ' . json_encode($reply));
+    foreach (['without the custom header' => ['x-wge-request' => null], 'not JSON' => ['content-type' => 'text/plain'], 'from another origin' => ['origin' => 'https://evil.example'], 'from another site' => ['sec-fetch-site' => 'cross-site']] as $what => $h) {
+        [$status, $reply] = $lask('chief', 'POST', '/api/limits/measure', $h);
+        check($status === 403 && !is_file($dlimits), "measuring again {$what}: refused, nothing written ({$status})");
+    }
+    [$status, $reply] = $lask('ed', 'POST', '/api/limits/measure');
+    [$edGet, $edReply] = $lask('ed', 'GET', '/api/limits');
+    check($status === 403 && $edGet === 403 && ($edReply['need'] ?? null) === 'admin' && !is_file($dlimits), 'an editor neither sees nor measures them');
+    $auditBefore = (string) @file_get_contents($ddata . '/audit.jsonl');
+    [$status, $reply] = $lask('chief', 'POST', '/api/limits/measure');
+    $written = json_decode((string) @file_get_contents($dlimits), true);
+    check($status === 200 && $reply['ok'] === true && ($reply['record']['sapi'] ?? null) === PHP_SAPI && ($written['sapi'] ?? null) === PHP_SAPI && ($written['at'] ?? null) === $now() && $reply['record'] === (new Limits($dlimits))->record(),
+        'an admin measures again: this PHP\'s record written and said: ' . json_encode($reply));
+    check(str_contains(substr((string) file_get_contents($ddata . '/audit.jsonl'), strlen($auditBefore)), '"path":"/api/limits/measure"'), 'said in the record of changes');
+    [$status, $reply] = $lask('chief', 'GET', '/api/limits');
+    check($status === 200 && $reply['record'] === (new Limits($dlimits))->record() && $reply['record'] !== null, 'GET says it then');
+    [$status] = $lask('chief', 'GET', '/api/limits/measure');
+    [$status2] = $lask('chief', 'POST', '/api/limits');
+    check($status === 403 && $status2 === 403, 'no GET of the measure, no POST of the record (not in the table)');
+    // Without a record to write (the gate given none): not here.
+    $none = new Standalone($daccounts, $dapi, $ddb, $packages, $dsite, ['http://127.0.0.1:8770'], $ddata . '/audit.jsonl', $now);
+    [$status] = $none->handle('POST', '/api/limits/measure', '{}', $json + ['host' => '127.0.0.1:8770', 'cookie' => 'wge-session=' . $dcookies['chief']]);
+    check($status === 404, 'a gate without the record: 404');
+    @unlink($dlimits);
+} else {
+    check(false, 'the ways to measure the limits again (GET /api/limits, POST /api/limits/measure)');
+}
 // The README's promise: put back as it says, it works, and the people stay as they are now. Into another
 // site's backups/ (its own people), put back: the pages come, the people and their second step stay.
 $rdata = "{$tmp}/download-back-data";

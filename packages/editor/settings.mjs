@@ -356,7 +356,7 @@ function saved(res, label = null) {
   const done = label === null ? `サイト設定を保存しました。${rewrote}` : settingsRestoredWords(label, res.rewrote);
   const words = typeof res.unserved === 'string'
     ? `${label === null ? '保存しました' : `「${label}」のサイト設定を復元しました`}が、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`
-    : `${done}${later}${loaded.kind !== kindWas ? 'サイトの種類が変わったため、一覧を開き直してください。' : ''}`;
+    : `${done}${later}${loaded.kind !== kindWas ? 'サイトの種類が変わったため、一覧を開き直してください。' : ''}${typeof res.timeLimit?.note === 'string' ? res.timeLimit.note : ''}`;
   const where = label === null ? 'save-status' : 'history-status';
   status($(label === null ? 'history-status' : 'save-status'), '');
   status($(where), words, typeof res.unserved === 'string' ? 'warn' : 'ok');

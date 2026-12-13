@@ -130,3 +130,18 @@ test('sizes, refusals of a backup and the restore question', () => {
   assert.equal(q.title, '12月1日（火）0:00 の時点に復元しますか？');
   assert.match(q.lines[0], /取り消せません/);
 });
+
+// The PHP's limits as measured (installer.md §16.1, 2026-12-13): what the operations screen says.
+test('limitsLines says the record, and what it means', () => {
+  assert.deepEqual(core.limitsLines(null), ['まだ測っていません。「上限を測り直す」を押すと測ります。']);
+  const short = core.limitsLines({ at: Date.UTC(2026, 11, 13, 3, 0), time: { limit: 30, extend: false }, memory: { limit: 64 * 1024 * 1024, raise: false }, short: 30 });
+  assert.equal(short[0], '処理時間の上限：30 秒（延ばせません）');
+  assert.equal(short[1], 'メモリの上限：64 MB（上げられません）');
+  assert.match(short[2], /^測った日時：2026/);
+  assert.match(short[3], /30 秒より延ばせない/);
+  const free = core.limitsLines({ at: 0, time: { limit: 0, extend: null }, memory: { limit: -1, raise: null }, short: null });
+  assert.deepEqual(free.slice(0, 2), ['処理時間の上限：なし', 'メモリの上限：なし']);
+  assert.equal(free.length, 2);
+  const raised = core.limitsLines({ at: 0, time: { limit: 30, extend: true }, memory: { limit: 128 * 1024 * 1024, raise: true }, short: null });
+  assert.deepEqual(raised.slice(0, 2), ['処理時間の上限：30 秒（延ばせます）', 'メモリの上限：128 MB（256 MB まで上げられます）']);
+});

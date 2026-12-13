@@ -247,7 +247,9 @@ function showResult(res) {
   $('groups').replaceChildren(...blocks);
   $('run').hidden = true;
   $('run-note').textContent = '';
-  status('import-status', failed.length > 0 ? `${failed.length} 件はインポートできませんでした。` : 'インポートしました。', failed.length > 0 ? 'error' : 'ok');
+  // A time limit the server cannot extend (installer.md §16.1): the pages' rewrite may stop halfway.
+  const cut = typeof res.timeLimit?.note === 'string' ? res.timeLimit.note : '';
+  status('import-status', `${failed.length > 0 ? `${failed.length} 件はインポートできませんでした。` : 'インポートしました。'}${cut}`, failed.length > 0 ? 'error' : 'ok');
 }
 
 function resultBlock(title, results, problem) {

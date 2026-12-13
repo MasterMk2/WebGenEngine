@@ -658,7 +658,9 @@ final class WpImport
         /**
          * The installer's record of the time limit (Limits; installer.md §16.1): where it could not be
          * extended and is short, the screen is told first that a large import may stop halfway (the
-         * import is one transaction, not split). Null: nothing said.
+         * import is one transaction, not split). Its memory.raise (2026-12-13): where 256M could be had,
+         * the import asks for it first (raiseMemory); where it could not and memory_limit is small, that
+         * is said first too (memoryLow). Null: nothing said, nothing asked.
          */
         private readonly ?Limits $limits = null,
     ) {
@@ -675,6 +677,11 @@ final class WpImport
      */
     public function handle(string $method, string $target, string $body, string $actor): array
     {
+        // The memory the record says can be had, asked for before the limit of the screen is worked out
+        // from memory_limit: the state says what the import is then given.
+        if ($target === '/api/import') {
+            $this->limits?->raiseMemory();
+        }
         if ($target === '/api/import' && $method === 'GET') {
             return [200, $this->state()];
         }
@@ -769,6 +776,7 @@ final class WpImport
             return [404, self::refusal('import-invalid', 'ファイルがありません: ' . $path)];
         }
         $size = (int) filesize($path);
+        $this->limits?->raiseMemory();
         $limit = self::commandLineLimit((string) ini_get('memory_limit'));
         if ($size > $limit) {
             return [413, self::refusal('import-too-large', 'ファイルが大きすぎます（' . self::megabytes($limit) . ' まで）。WordPress の「ツール → エクスポート」で、期間や種類を分けてエクスポートしてください（詳細: memory_limit の 1/' . self::MEMORY_FACTOR . '、最大 ' . self::megabytes(self::MAX_BYTES_CLI) . '。php -d memory_limit=… で増やせます）。')];
@@ -918,7 +926,8 @@ final class WpImport
         return ['ok' => true, 'available' => Wxr::available(), 'site' => ['pages' => $site['site'], 'blog' => $site['blog']]]
             + ($usable === null ? [] : ['refused' => $usable])
             + ['limits' => ['bytes' => self::screenLimit((string) ini_get('post_max_size'), (string) ini_get('memory_limit')), 'items' => Wxr::MAX_ITEMS, 'links' => self::MAX_LINKS], 'runs' => $runs]
-            + (($seconds = $this->limits?->cutShort()) === null ? [] : ['timeLimit' => ['seconds' => $seconds, 'note' => "このサーバーでは処理時間を {$seconds} 秒より延ばせないため、大きなファイルのインポートは途中で止まることがあります。止まったときは、WordPress のエクスポートで期間や種類を分けて何回かに分けてインポートするか、サーバー会社に相談してください。"]]);
+            + (($seconds = $this->limits?->cutShort()) === null ? [] : ['timeLimit' => ['seconds' => $seconds, 'note' => "このサーバーでは処理時間を {$seconds} 秒より延ばせないため、大きなファイルのインポートは途中で止まることがあります。止まったときは、WordPress のエクスポートで期間や種類を分けて何回かに分けてインポートするか、サーバー会社に相談してください。"]])
+            + (($memory = $this->limits?->memoryLow()) === null ? [] : ['memoryLimit' => ['bytes' => $memory, 'note' => 'このサーバーでは PHP のメモリの上限を ' . self::megabytes($memory) . ' より上げられないため、大きなファイルのインポートは途中で止まることがあります。止まったときは、WordPress のエクスポートで期間や種類を分けて何回かに分けてインポートするか、サーバー会社に相談してください。']]);
     }
 
     /** One import's report, each page said to be here or not (a restore may have taken it away). */

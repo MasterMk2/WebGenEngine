@@ -42,6 +42,13 @@ final class Standalone
      * A fourth value is what the way needs instead when the page is published: a published page's
      * title and date are written to the site at once (Api's "meta").
      */
+    /**
+     * The saves under /api/ that may write every published page again (the site's settings, theme and
+     * data types, a site's source or a plugin's zip taken in): the entry lets them run past PHP's time
+     * limit, and their answer says where that could not be done (respond()).
+     */
+    public const LONG_WRITES = '(?:settings|theme|types|site-source/import|plugin-files/import)';
+
     public const ROUTES = [
         ['GET', '#^/$#D', 'open'],
         // A plugin's screen in the admin (plugin-admin-ui.md §1.3, PluginUi): its shell to one signed in
@@ -132,6 +139,10 @@ final class Standalone
         ['GET', '#^/api/schedules$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:schedule|unschedule)$#D', 'publish'],
         ['GET', '#^/api/cron$#D', 'admin'],
+        // The limits of time and memory this PHP was found to have, and measuring them again after the
+        // server's settings changed (Limits, installer.md §16.1): admins only, as cron's state.
+        ['GET', '#^/api/limits$#D', 'admin'],
+        ['POST', '#^/api/limits/measure$#D', 'admin'],
         // The backups: listed, taken and put back by admins only (operations.md §3).
         ['GET', '#^/api/backups$#D', 'admin'],
         ['POST', '#^/api/backups$#D', 'admin'],
@@ -762,6 +773,15 @@ final class Standalone
             }
             $this->record($this->actor, $target, $reply[0]);
         }
+        // The saves that write every published page again (the entry lifts the time limit for them):
+        // where it could not be lifted and is short, the answer says the rewrite may stop halfway on a
+        // large site (installer.md §16.1, 2026-12-13). The screens show it after their own words.
+        if ($method === 'POST' && $reply[0] === 200 && preg_match('#^/api/' . self::LONG_WRITES . '$#D', $target) === 1 && ($short = $this->limits?->cutShort()) !== null) {
+            $said = is_string($reply[2]) ? json_decode($reply[2], true) : null;
+            if (is_array($said) && ($said['ok'] ?? null) === true) {
+                $reply[2] = json_encode($said + ['timeLimit' => ['seconds' => $short, 'note' => "このサーバーでは処理時間を {$short} 秒より延ばせないため、公開中のページが多いと、保存のあとのページの書き直しが途中で止まることがあります。公開サイトに変更が反映されていないときは、サーバー会社に相談してください。"]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            }
+        }
         return $reply;
     }
 
@@ -1036,6 +1056,18 @@ final class Standalone
         // record of changes, and told by e-mail to every admin.
         if (str_starts_with($target, '/api/backups/') && (str_ends_with($target, '/download') || str_starts_with($target, '/api/backups/download/'))) {
             return $this->backupTakenOut($method, $target, $headers, $token, $account);
+        }
+        // The limits of time and memory of the PHP answering (installer.md §16.1, 2026-12-13): its record,
+        // and measuring it again after the server's settings changed (the installer measured them once).
+        // The web's PHP's record alone: the command line's is measured there (--measure-limits).
+        if ($target === '/api/limits' || $target === '/api/limits/measure') {
+            if ($this->limits === null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+            }
+            if ($method === 'POST' && $this->limits->measureAgain(($this->now)()) === null) {
+                return self::json(500, ['ok' => false, 'reason' => 'not-saved']);
+            }
+            return self::json(200, ['ok' => true, 'sapi' => PHP_SAPI, 'record' => $this->limits->record()]);
         }
         if (str_starts_with($target, '/api/')) {
             // A request to publish, its answer, and a publishing that answers one, told by e-mail (mail.md §14).

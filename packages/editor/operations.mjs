@@ -3,7 +3,7 @@
 // cannot be undone. The server decides who may (admins); this page shows its answers.
 
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
-import { backupFolderWords, backupRefusal, backupsHint, downloadWords, KIND_WORDS, localLabel, operatorFilesSteps, restoreQuestion, sizeLabel } from './operations-core.mjs';
+import { backupFolderWords, backupRefusal, backupsHint, downloadWords, KIND_WORDS, limitsLines, localLabel, operatorFilesSteps, restoreQuestion, sizeLabel } from './operations-core.mjs';
 import { cronPanel } from './operations-ui.mjs';
 import { weighty } from './reauth.mjs';
 import { updatesPanel } from './updates-ui.mjs';
@@ -41,6 +41,32 @@ await listBackups();
 // WebGenEngine's own updates (updates.md §9): only where the server has them, as the ping says
 // (elsewhere the section stays hidden, and nothing is asked: no 404 in the console).
 if (ping.updates === true) await updatesPanel($('updates'));
+// The PHP's limits as measured, and measured again here (installer.md §16.1): only where the server
+// has them (elsewhere the section stays hidden).
+await showLimits();
+
+async function showLimits(res) {
+  const got = res ?? (await call('/limits'));
+  if (!got.ok) return got;
+  $('limits-lines').replaceChildren(...limitsLines(got.record).map((line) => Object.assign(document.createElement('li'), { textContent: line })));
+  $('limits-hint').textContent = 'PHP の設定を変えたあとは、測り直してください。cron などコマンドラインの PHP は、サーバー管理者が php index.php --measure-limits で測ります。';
+  $('limits').hidden = false;
+  return got;
+}
+
+$('limits-measure').addEventListener('click', async () => {
+  $('limits-measure').disabled = true;
+  status('limits-status', '測っています…');
+  const res = await call('/limits/measure', {});
+  $('limits-measure').disabled = false;
+  if (!res.ok) {
+    if (signedOut(res)) offerSignIn();
+    status('limits-status', said(res, '測り直せませんでした。もう一度押してください。'), 'error');
+    return;
+  }
+  await showLimits(res);
+  status('limits-status', '測り直しました。', 'ok');
+});
 
 async function listBackups() {
   const res = await call('/backups');
