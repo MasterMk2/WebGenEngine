@@ -448,7 +448,12 @@ test('before it is asked for, what is written is saved; a field needed to publis
   assert.equal(await thing.ready(), 2);
   assert.deepEqual(api.saves.map((s) => nameOf(s.source)), ['合成の合唱 2']);
   typeInto('f-name', '');
-  assert.equal(await thing.ready(), null);
+  // Only named here: the request's window is still open, a field behind it cannot take the focus, and
+  // closing the window gives the focus back to 「公開を依頼」 (seen in Chromium, 2026-12-13). The window
+  // closes first and then has it said and focused, as when the server finds it empty.
+  assert.deepEqual(await thing.ready(), { missing: 'name' });
+  assert.notEqual(document.getElementById('f-name').focused, true);
+  thing.missing('name');
   assert.equal(line(), '「名前」を入力してから依頼してください。下書きは保存されています。');
   assert.equal(document.getElementById('f-name').focused, true);
   typeInto('f-name', 'x'.repeat(201));

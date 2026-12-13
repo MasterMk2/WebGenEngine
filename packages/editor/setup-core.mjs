@@ -12,3 +12,19 @@ export function afterEnroll(account, cron) {
   if (!admin || cron?.ok !== true) return 'home';
   return cronWords(cron).kind === 'never' ? 'cron' : 'home';
 }
+
+/**
+ * Setting up gone on to cron's first run, on the account page (C13): `draw` loads the cron panel and
+ * draws it. When that throws (the panel's module not loaded: the network gone, a front that passes the
+ * editor's files one by one), `home` is taken, as when cron's state is not read (afterEnroll), so that the
+ * page is not left with the panel's heading over nothing. Which was taken: 'cron' or 'home'.
+ */
+export async function cronOrHome(draw, home) {
+  try {
+    await draw();
+    return 'cron';
+  } catch {
+    home();
+    return 'home';
+  }
+}
