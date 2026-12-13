@@ -1,7 +1,8 @@
 <?php
 // One site's files that the screen may change (2026-12-09): its theme (theme.json) and its data
 // types (types.json), each checked as it is read before anything is written, the file before kept
-// in history/, and the pages published written again with the new one. Shared by an edition's ways
+// in history/, and the pages published written again with the new one; and its settings' versions
+// kept there (site.json, 2026-12-13), read for the caller's save. Shared by an edition's ways
 // for a front (EditionAdmin, editions.md §4) and by the site on its own (SiteAdmin,
 // docs/design/site-settings.md). Where it is held (the locks) and which site it is are the caller's:
 // this is given the site's data folder and how to open it. Spec: editions.md §4, site-settings.md §4.
@@ -16,7 +17,7 @@ use WebGenEngine\Source\Renderer;
 
 final class SiteFiles
 {
-    /** The versions before of a theme or of the types kept in history/, the newest. */
+    /** The versions before of a theme, of the types or of the settings kept in history/, the newest. */
     public const HISTORY = 20;
 
     /** The source package's schema once read (schema()). */
@@ -317,7 +318,7 @@ final class SiteFiles
     }
 
     /**
-     * The versions of a kind in history/ ($pattern: THEME_VERSION, TYPES_VERSION), the newest first:
+     * The versions of a kind in history/ ($pattern: THEME_VERSION, TYPES_VERSION, SITE_VERSION), the newest first:
      * name => when it was replaced (ms, UTC). Only regular files named as keep() names them (no link,
      * nothing else of the folder).
      *
@@ -846,6 +847,146 @@ final class SiteFiles
         return [$out, true];
     }
 
+    // ------------------------------------------------------------ the settings' versions before (site-settings.md §6.2.6)
+
+    /** A version of site.json kept in history/ (keep()): its name as GET …/settings/history gives it and POST …/settings/restore takes it. */
+    public const SITE_VERSION = '/^site-(\d{8})-(\d{6})(?:-(\d{1,4}))?\.json$/D';
+
+    /**
+     * GET …/settings/history: the settings' versions kept before they were replaced (keep(), the newest
+     * HISTORY), the newest first: each one's name, when it was replaced (ms, from its name: UTC), its
+     * SHA-256, its settings (each of $keys it gives, in their order, trimmed, the empty ones left out;
+     * null when it cannot be read: "problem" says why) and whether it is site.json now. $keys are the
+     * settings the site has (SiteAdmin::KEYS' on its own, Editions::SETTINGS' for an edition). $strict:
+     * a key not of them makes a version unread, as an edition reads its site.json (Editions::readSettings);
+     * else it is passed over, as the site on its own reads it (SiteAdmin::readScreen).
+     *
+     * @param list<string> $keys
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    public function settingsHistory(array $keys, bool $strict): array
+    {
+        $file = $this->dataDir . '/' . Editions::SETTINGS_FILE;
+        $now = is_file($file) ? hash_file('sha256', $file) : null;
+        $versions = [];
+        foreach ($this->versions(self::SITE_VERSION) as $name => $at) {
+            [$values, $hash, $problem] = $this->settingsVersion($name, $keys, $strict);
+            $settings = null;
+            if ($values !== null) {
+                $settings = [];
+                foreach ($keys as $key) {
+                    if (($values[$key] ?? '') !== '') {
+                        $settings[$key] = $values[$key];
+                    }
+                }
+                $settings = (object) $settings;
+            }
+            $versions[] = ['name' => $name, 'at' => $at, 'hash' => $hash, 'settings' => $settings, 'current' => $hash !== null && $hash === $now] + ($problem === null ? [] : ['problem' => $problem]);
+        }
+        return [200, ['ok' => true, 'versions' => $versions, 'hash' => $now, 'kept' => self::HISTORY]];
+    }
+
+    /** What is wrong with a POST …/settings/restore before anything is held: its form. Null: nothing. */
+    public function checkSettingsRestore(array $input): ?array
+    {
+        // dryRun, when sent, is true or false: null is not taken as without it (as the types', the review of #304).
+        if (!is_string($input['name'] ?? null) || preg_match(self::SITE_VERSION, $input['name']) !== 1 || !array_key_exists('expectedHash', $input) || !self::hashOrNull($input['expectedHash'])
+            || (array_key_exists('dryRun', $input) && !is_bool($input['dryRun']))) {
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'name（履歴の版の名前）と expectedHash（読んだときの hash。無ければ null）が要ります。dryRun は真偽です']];
+        }
+        return null;
+    }
+
+    /**
+     * The settings of the version a POST …/settings/restore names (checked: checkSettingsRestore), for
+     * the caller to save as the screen saves them (its save's checks: the kind of site once published,
+     * the operator's values, Editions::checkSettings): [a refusal or null, the version's values by key of
+     * $keys in the order of its file, trimmed]. The hash read is looked at first (and again by the save,
+     * under the locks). Only a name of history/ as keep() makes them is taken, read in that folder alone;
+     * one larger than a theme may be (VERSION_BYTES) is not read. $keys, $strict: as settingsHistory().
+     *
+     * @param list<string> $keys
+     * @return array{0: array{0: int, 1: array<string, mixed>}|null, 1: array<string, string>|null}
+     */
+    public function settingsToRestore(array $input, array $keys, bool $strict): array
+    {
+        $file = $this->dataDir . '/' . Editions::SETTINGS_FILE;
+        $hash = is_file($file) ? hash_file('sha256', $file) : null;
+        if ($hash !== $input['expectedHash']) {
+            return [[409, ['ok' => false, 'reason' => 'settings-changed', 'hash' => $hash, 'message' => 'サイト設定がほかの人によって変更されました。再読み込みしてから操作してください']], null];
+        }
+        $name = (string) $input['name'];
+        if (!array_key_exists($name, $this->versions(self::SITE_VERSION))) {
+            return [[404, ['ok' => false, 'reason' => 'version-unknown', 'message' => 'その版は見つかりません。履歴に残るのは新しい ' . self::HISTORY . ' 件までです。再読み込みしてください']], null];
+        }
+        if ((int) @filesize($this->dataDir . '/history/' . $name) > self::VERSION_BYTES) {
+            return [[422, ['ok' => false, 'reason' => 'site-settings', 'key' => null, 'message' => 'この版は大きすぎるため、復元できません']], null];
+        }
+        [$values, $versionHash, $problem, $key] = $this->settingsVersion($name, $keys, $strict);
+        // The same as site.json now: nothing to put back (the screen's button cannot be pressed either;
+        // the review of #311, 低-2).
+        if ($versionHash !== null && $versionHash === $hash) {
+            return [[409, ['ok' => false, 'reason' => 'version-current', 'message' => 'この版は今のサイト設定と同じです']], null];
+        }
+        if ($values === null) {
+            return [[422, ['ok' => false, 'reason' => 'site-settings', 'key' => $key, 'message' => 'この版は読み込めないため、復元できません: ' . $problem]], null];
+        }
+        return [null, $values];
+    }
+
+    /**
+     * A version of site.json in history/, read as the site reads its site.json (settingsHistory()'s $keys
+     * and $strict): [its values by key in the order of the file, trimmed (null when it cannot be read),
+     * its SHA-256, what is wrong with it, the key that is]. One larger than VERSION_BYTES is not read.
+     *
+     * @param list<string> $keys
+     * @return array{0: array<string, string>|null, 1: string|null, 2: string|null, 3: string|null}
+     */
+    private function settingsVersion(string $name, array $keys, bool $strict): array
+    {
+        $file = $this->dataDir . '/history/' . $name;
+        $large = 'larger than ' . intdiv(self::VERSION_BYTES, 1024) . ' KB';
+        if ((int) @filesize($file) > self::VERSION_BYTES) {
+            return [null, null, $large, null];
+        }
+        $bytes = @file_get_contents($file, false, null, 0, self::VERSION_BYTES + 1);
+        if (!is_string($bytes)) {
+            return [null, null, $name . ' cannot be read', null];
+        }
+        // (Grown past it since it was measured: not read either.)
+        if (strlen($bytes) > self::VERSION_BYTES) {
+            return [null, null, $large, null];
+        }
+        $hash = hash('sha256', $bytes);
+        try {
+            // As deep as the site reads its site.json (SiteAdmin::readScreen, Editions::readSettings).
+            $value = json_decode($bytes, false, 8, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return [null, $hash, $name . ' is not JSON', null];
+        }
+        // An object only: [] is not one (decoded as arrays, it would be taken as {}).
+        if (!$value instanceof \stdClass) {
+            return [null, $hash, $name . ' is not a JSON object', null];
+        }
+        $values = [];
+        foreach (get_object_vars($value) as $key => $v) {
+            $key = (string) $key;
+            if (!in_array($key, $keys, true)) {
+                if (!$strict) {
+                    continue;
+                }
+                // Cut, as what is said of a version is not checked (the review of #304).
+                $key = mb_substr($key, 0, 100);
+                return [null, $hash, $name . ': ' . $key . ' is not known', $key];
+            }
+            if (!is_string($v)) {
+                return [null, $hash, $name . ': ' . $key . ' must be a string', $key];
+            }
+            $values[$key] = trim($v);
+        }
+        return [$values, $hash, null, null];
+    }
+
     // ------------------------------------------------------------ writing a file and the pages again
 
     /**
@@ -871,7 +1012,9 @@ final class SiteFiles
         $opened = !is_string(($this->open)());
         $old = is_file($file) ? (string) file_get_contents($file) : null;
         try {
-            $kept = $kind !== null && $old !== null ? self::keep(dirname($file), $kind, $old, prune: false) : null;
+            // The same bytes written again keep nothing: saves of the same content would push the older
+            // versions out of the newest HISTORY (the review of #311, 低-2).
+            $kept = $kind !== null && $old !== null && $old !== $bytes ? self::keep(dirname($file), $kind, $old, prune: false) : null;
         } catch (\RuntimeException $e) {
             error_log('wge: ' . $this->name . ': ' . $e->getMessage() . '; ' . basename($file) . ' is left as it was');
             return [[500, ['ok' => false, 'reason' => 'storage', 'message' => '変更前の内容を履歴に残せなかったため、変更していません。サーバーの空き容量を確認してください']], 0, null, []];

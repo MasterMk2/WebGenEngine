@@ -4,7 +4,7 @@
 // of an edition's settings (editions.md §4), and their checks are the editions' screen's
 // (editions-core.mjs settingsProblems); what the operator's settings.php gives is shown, never sent.
 
-import { LANG_CHOICES, otherNameKey, PASTE_PROBLEMS, pastedFrom, SEARCH_KEYS, settingsProblems, settingsRefusal, SETTING_KEYS } from './editions-core.mjs';
+import { LANG_CHOICES, otherNameKey, PASTE_PROBLEMS, pastedFrom, SEARCH_KEYS, searchFormOk, settingsProblems, settingsRefusal, SETTING_KEYS } from './editions-core.mjs';
 
 /** The kinds of site, as the server names them (SiteAdmin::KINDS but none, which is no kind chosen). */
 export const KINDS = ['site', 'blog', 'site-blog'];
@@ -291,4 +291,101 @@ export function kindNote(loaded) {
   }
   if (byFile) return 'サーバーの設定ファイル（settings.php）で決まっている名前があるため、選べる種類が限られます。';
   return 'まだ何も公開していないため、種類を変更できます。一度公開すると変更できなくなります。';
+}
+
+// ------------------------------------------------------------ the versions before (site-settings.md §6.2.6)
+
+/** A version's name as the server makes it (SiteFiles::SITE_VERSION). */
+const SITE_VERSION = /^site-\d{8}-\d{6}(?:-\d{1,4})?\.json$/;
+
+/**
+ * GET /api/settings/history read: the versions kept before, the newest first ({ name, at, hash,
+ * settings (each of SITE_KEYS, a string, "" where it has none; null when unreadable), current,
+ * problem }), the hash now and how many are kept; null when not answered as such (a server without
+ * the way). A version not named as the server names them is left out. What the server says of a
+ * version is not checked by it: the screen shows it as text only.
+ */
+export function readSettingsHistory(data) {
+  if (data?.ok !== true || !Array.isArray(data.versions)) return null;
+  const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const versions = data.versions.filter((v) => isObject(v) && typeof v.name === 'string' && SITE_VERSION.test(v.name) && Number.isFinite(v.at)).map((v) => {
+    let settings = null;
+    if (isObject(v.settings)) {
+      settings = Object.fromEntries(SITE_KEYS.map((k) => [k, typeof v.settings[k] === 'string' ? v.settings[k].trim() : '']));
+      // Japan's is the default, chosen as "" (as readSiteSettings).
+      if (settings.timeZone === DEFAULT_ZONE) settings.timeZone = '';
+    }
+    return {
+      name: v.name,
+      at: v.at,
+      hash: typeof v.hash === 'string' && /^[0-9a-f]{64}$/.test(v.hash) ? v.hash : null,
+      settings,
+      current: v.current === true,
+      problem: typeof v.problem === 'string' && v.problem !== '' ? v.problem : null,
+    };
+  });
+  return { versions, hash: typeof data.hash === 'string' ? data.hash : null, kept: Number.isInteger(data.kept) ? data.kept : null };
+}
+
+/**
+ * What putting $version (its settings, readSettingsHistory) back would change of $loaded (readSiteSettings):
+ * { changes: the fields' names whose values differ, in the page's order ("サイトの種類" first when the
+ * kind would change), held: the fields the operator's settings.php gives that the version had another
+ * value of (not used: they stay as they are), values: [name, now, then] of Search Console's token and
+ * Google's IDs that would change (the review of #311, 低-1: a script taken away is not put back unseen) }.
+ * A value is said only when it is of the form the server takes (letters, digits, "-" and "_"); one of
+ * another form (put there by hand: the server refuses it) is said as such, never shown.
+ */
+export function settingsChanges(version, loaded) {
+  const now = loaded.settings;
+  const fixed = loaded.fixed ?? [];
+  const differs = (k) => (version[k] ?? '').trim() !== (now[k] ?? '').trim();
+  const changes = FIELDS.filter(([k]) => !fixed.includes(k) && differs(k)).map(([, label]) => label);
+  const held = FIELDS.filter(([k]) => fixed.includes(k) && (version[k] ?? '') !== '' && differs(k)).map(([, label]) => label);
+  // The operator's values are the version's too, as the server saves it (SiteAdmin::merged).
+  const after = Object.fromEntries(SITE_KEYS.map((k) => [k, fixed.includes(k) ? now[k] ?? '' : version[k] ?? '']));
+  if (kindOf(after) !== kindOf(now)) changes.unshift('サイトの種類');
+  const shown = (k, v) => (v === '' ? 'なし' : searchFormOk(k, v) ? v : '（使えない値）');
+  const values = FIELDS.filter(([k]) => SEARCH_KEYS.includes(k) && !fixed.includes(k) && differs(k))
+    .map(([k, label]) => [label, shown(k, (now[k] ?? '').trim()), shown(k, (version[k] ?? '').trim())]);
+  return { changes, held, values };
+}
+
+/** A version's names, to tell it apart in the list: its site's name and its blog's, as it has them ('' when none). */
+export function settingsVersionNames(settings) {
+  if (settings === null) return '';
+  return [settings.name, settings.blogTitle].filter((n) => (n ?? '') !== '').map((n) => `「${n}」`).join('・');
+}
+
+/** Asked before a version is put back ($label: when, historyLabel); $unsaved: the form holds changes not saved. */
+export function settingsRestoreQuestion(label, { changes, held, values = [] }, published, unsaved) {
+  return [
+    `「${label}」のサイト設定を復元しますか？`,
+    `変わる項目: ${changes.join('、')}`,
+    // What runs on the published pages, or says who owns the site: its values, now → then.
+    ...values.map(([name, from, to]) => `${name}: ${from} → ${to}`),
+    held.length > 0 ? `サーバーの設定ファイル（settings.php）で決まっている項目（${held.join('、')}）は、今の値のままです。` : null,
+    `今のサイト設定は変更履歴に残るので、あとで元に戻せます。${published ? '公開中のページも更新します。' : ''}`,
+    unsaved ? 'この画面で保存していない変更は失われます。' : null,
+  ].filter((line) => line !== null).join('\n');
+}
+
+/** Said once a version is put back, with the published pages written again. */
+export function settingsRestoredWords(label, rewrote) {
+  return `「${label}」のサイト設定を復元しました。${Number.isInteger(rewrote) && rewrote > 0 ? `公開中のページ ${rewrote} 件を更新しました。` : ''}`;
+}
+
+/**
+ * The server's refusal of putting a version back, in the screen's words: the list is old, another
+ * changed the settings first, or the version is refused as a save would be (the server's words, said as text).
+ */
+export function settingsRestoreRefusal(res) {
+  if (res?.reason === 'version-unknown') return 'この版は見つかりません。履歴を再読み込みしてください。';
+  if (res?.reason === 'version-current') return 'この版は今のサイト設定と同じです。';
+  if (res?.reason === 'settings-changed') return 'サイト設定がほかの人によって変更されました。再読み込みしてから操作してください。';
+  if (res?.reason === 'site-settings') {
+    const why = typeof res.message === 'string' && /[぀-ヿ一-鿿]/.test(res.message) ? res.message.replace(/。?$/, '。') : '';
+    return `この版は復元できません。${why}`;
+  }
+  return siteRefusal(res).text;
 }

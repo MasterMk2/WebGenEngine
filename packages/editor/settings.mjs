@@ -11,8 +11,10 @@ import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, said, showAccount } from './session.mjs';
 import {
   ANALYTICS_BLOCKED, ANALYTICS_PRIVACY, ANALYTICS_WHY, analyticsState, CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, MAX_SIDES, mediaSetting, pastedValue, previewOf,
-  readSiteSettings, sameValues, SCRIPT_KEYS, sentValues, shownFields, siteProblems, siteRefusal, siteSettingsBody, TAG_MANAGER_PRIVACY, withKind, zoneChoices,
+  readSettingsHistory, readSiteSettings, sameValues, SCRIPT_KEYS, sentValues, settingsChanges, settingsRestoredWords, settingsRestoreQuestion, settingsRestoreRefusal,
+  settingsVersionNames, shownFields, siteProblems, siteRefusal, siteSettingsBody, TAG_MANAGER_PRIVACY, withKind, zoneChoices,
 } from './settings-core.mjs';
+import { historyLabel } from './theme-core.mjs';
 
 const $ = (id) => document.getElementById(id);
 // The uploaded files to choose the icon and share picture from (media.md §4.2): a module of its own,
@@ -29,6 +31,8 @@ let inputs = {};
 let tried = false;
 let sending = false;
 let firstTime = false;
+// GET /api/settings/history as read (site-settings.md §6.2.6), or null (not read, or a server without the way).
+let history = null;
 
 const dirty = () => loaded !== null && draft !== null && (kind !== loaded.kind || !sameValues(loaded.settings, draft));
 window.addEventListener('beforeunload', (event) => {
@@ -316,7 +320,9 @@ function sync() {
 
 async function read() {
   status($('status'), 'サイト設定を読み込んでいます…');
+  status($('history-status'), '');
   $('form').hidden = true;
+  $('history').hidden = true;
   const res = await call('/settings');
   const got = readSiteSettings(res);
   if (got === null) {
@@ -327,9 +333,11 @@ async function read() {
   loaded = got;
   status($('status'), '');
   render();
+  await readVersions();
 }
 
-function saved(res) {
+/** Saved ($label null), or a version put back ($label: when it was replaced): the form drawn again, and said. */
+function saved(res, label = null) {
   const got = readSiteSettings(res);
   const rewrote = Number.isInteger(res.rewrote) && res.rewrote > 0 ? `公開中のページ ${res.rewrote} 件を更新しました。` : '';
   if (firstTime) {
@@ -345,11 +353,70 @@ function saved(res) {
   // Search Console's token, Google Analytics and Google Tag Manager go in with the pages: none published yet, none written yet.
   const searchSet = SEARCH_KEYS.some((k) => loaded.settings[k] !== '' && loaded.settings[k] !== before[k]);
   const later = searchSet && !loaded.published ? 'まだ公開したページが無いため、Search Console とアクセス解析・タグ マネージャーのタグは、ページを公開したときに書き込みます（Search Console の確認には、トップページの公開が必要です）。' : '';
+  const done = label === null ? `サイト設定を保存しました。${rewrote}` : settingsRestoredWords(label, res.rewrote);
   const words = typeof res.unserved === 'string'
-    ? `保存しましたが、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`
-    : `サイト設定を保存しました。${rewrote}${later}${loaded.kind !== kindWas ? 'サイトの種類が変わったため、一覧を開き直してください。' : ''}`;
-  status($('save-status'), words, typeof res.unserved === 'string' ? 'warn' : 'ok');
-  if (loaded.kind !== kindWas) $('save-status').append(' ', h('a', { href: 'posts.html', text: '一覧へ' }));
+    ? `${label === null ? '保存しました' : `「${label}」のサイト設定を復元しました`}が、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`
+    : `${done}${later}${loaded.kind !== kindWas ? 'サイトの種類が変わったため、一覧を開き直してください。' : ''}`;
+  const where = label === null ? 'save-status' : 'history-status';
+  status($(label === null ? 'history-status' : 'save-status'), '');
+  status($(where), words, typeof res.unserved === 'string' ? 'warn' : 'ok');
+  if (loaded.kind !== kindWas) $(where).append(' ', h('a', { href: 'posts.html', text: '一覧へ' }));
+  // The settings before are now one of the versions kept (site-settings.md §6.2.6).
+  readVersions();
+}
+
+// ------------------------------------------------------------ the versions before (site-settings.md §6.2.6)
+
+/** The settings' versions kept before, read again and shown; the part stays hidden where the way is not there. */
+async function readVersions() {
+  history = readSettingsHistory(await call('/settings/history'));
+  drawVersions();
+}
+
+function drawVersions() {
+  // On the first time, the kind and the names only (as the rest of the page).
+  if (history === null || loaded === null || firstTime) {
+    $('history').hidden = true;
+    return;
+  }
+  $('history').hidden = false;
+  $('history-hint').textContent = history.versions.length === 0
+    ? '保存すると、それまでのサイト設定がここに残ります。'
+    : `保存するたびに、それまでのサイト設定が新しい順に${history.kept === null ? '' : ` ${history.kept} 件まで`}残ります。復元しても今のサイト設定は残るので、元に戻せます。`;
+  // What the server says of a version is not checked by it: as text only.
+  $('history-list').replaceChildren(...history.versions.map((v) => {
+    const label = historyLabel(v.at);
+    const change = v.settings === null ? null : settingsChanges(v.settings, loaded);
+    const same = v.current || (change !== null && change.changes.length === 0);
+    const names = text('span', 'look-history-names', settingsVersionNames(v.settings));
+    const tag = same ? text('span', 'look-history-tag', '今のサイト設定と同じ')
+      : v.settings === null ? text('span', 'look-history-tag', '読み込めない版です')
+        : text('span', 'look-history-tag', `今と違う項目: ${change.changes.join('、')}`);
+    const restore = h('button', { type: 'button', text: 'この版を復元', disabled: sending || same || v.settings === null, 'aria-label': `この版を復元（${label}）`, onclick: () => restoreVersion(v, label, change) });
+    return h('li', {}, text('span', 'look-history-when', label), names, tag, restore);
+  }));
+}
+
+async function restoreVersion(v, label, change) {
+  if (sending || !window.confirm(settingsRestoreQuestion(label, change, loaded.published, dirty()))) return;
+  sending = true;
+  sync();
+  drawVersions();
+  status($('history-status'), loaded.published ? '復元して、公開中のページに反映しています…' : '復元しています…');
+  const res = await call('/settings/restore', { name: v.name, expectedHash: loaded.hash });
+  sending = false;
+  if (res.ok === true && readSiteSettings(res) !== null) {
+    saved(res, label);
+    return;
+  }
+  sync();
+  drawVersions();
+  const noAnswer = res.reason === 'network' || res.reason === 'blocked';
+  if (noAnswer) status($('history-status'), 'サーバーから応答がありませんでした。「再読み込み」を押して、復元されたかを確認してください。', 'error');
+  else if (loginNeeded(res) || res.reason === 'unauthenticated') status($('history-status'), 'ログインの期限が切れました。ログインし直してから、もう一度操作してください。', 'error');
+  else status($('history-status'), settingsRestoreRefusal(res), 'error');
+  // Another changed them first, or the list is old: read again (what was typed here is let go).
+  if (noAnswer || ['settings-changed', 'version-unknown'].includes(res.reason)) $('history-status').append(' ', h('button', { type: 'button', text: '再読み込み', onclick: read }));
 }
 
 async function save(event) {

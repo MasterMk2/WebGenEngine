@@ -382,13 +382,17 @@ final class SiteAdmin
     /**
      * One of the screen's ways, after Standalone let an admin in: $what is settings, theme or types,
      * or the theme's versions before (GET theme/history) and one put back (POST theme/restore,
-     * site-settings.md §6.1), and the types' alike (GET types/history, POST types/restore: §6.2).
+     * site-settings.md §6.1), the types' alike (GET types/history, POST types/restore: §6.2), and the
+     * settings' (GET settings/history, POST settings/restore: §6.2.6).
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
     public function handle(string $method, string $what, string $body): array
     {
-        $ways = ['GET' => ['settings', 'theme', 'types', 'theme/history', 'types/history'], 'POST' => ['settings', 'theme', 'types', 'theme/restore', 'types/restore']];
+        $ways = [
+            'GET' => ['settings', 'theme', 'types', 'theme/history', 'types/history', 'settings/history'],
+            'POST' => ['settings', 'theme', 'types', 'theme/restore', 'types/restore', 'settings/restore'],
+        ];
         if (!in_array($what, $ways[$method] ?? [], true)) {
             return [405, ['ok' => false, 'reason' => 'method']];
         }
@@ -399,6 +403,8 @@ final class SiteAdmin
                 'theme/history' => $this->files()->themeHistory(),
                 'types' => $this->notASite() ?? $this->files()->types(),
                 'types/history' => $this->notASite() ?? $this->files()->typesHistory(),
+                // Read as the site reads site.json (readScreen): a key this version does not know is passed over.
+                'settings/history' => $this->files()->settingsHistory(array_keys(self::KEYS), false),
             };
         }
         $input = json_decode($body, true);
@@ -414,6 +420,7 @@ final class SiteAdmin
             'theme/restore' => $this->files()->checkRestore($input) ?? $this->locked(fn (): array => $this->files()->restoreTheme($input)),
             'types' => $this->putTypes($input, $raw),
             'types/restore' => $this->restoreTypes($input),
+            'settings/restore' => $this->restoreSettings($input),
         };
     }
 
@@ -520,7 +527,35 @@ final class SiteAdmin
         };
     }
 
-    private function putSettings(array $input): array
+    /**
+     * A version before of the settings put back (site-settings.md §6.2.6): saved as the screen saves them
+     * (putSettings: the kind once published, Editions::checkSettings, the time zone, Google's scripts),
+     * site.json before kept in history/ (so going back is a version too). What the operator wrote is
+     * never the version's: it is not sent, and the screen's value for it stays in site.json as it is
+     * now, as a save keeps it. A key this version does not know stays as it is now too. Its look first
+     * (dryRun, not held), as the types'.
+     */
+    private function restoreSettings(array $input): array
+    {
+        $files = $this->files();
+        $refused = $files->checkSettingsRestore($input);
+        if ($refused !== null) {
+            return $refused;
+        }
+        [$refused, $values] = $files->settingsToRestore($input, array_keys(self::KEYS), false);
+        if ($refused !== null) {
+            return $refused;
+        }
+        $sent = ['settings' => array_diff_key($values, array_flip($this->fixed())), 'expectedHash' => $input['expectedHash']];
+        return $this->putSettings($sent, (string) $input['name'], $input['dryRun'] ?? false);
+    }
+
+    /**
+     * POST /api/settings (site-settings.md §3), and a version before put back ($restored: its name,
+     * said in the answer). $dry: checked as it would be written, but not held nor written: the
+     * settings as they would be served, and the hash now.
+     */
+    private function putSettings(array $input, ?string $restored = null, bool $dry = false): array
     {
         $refuse = static fn (?string $key, string $message): array => [422, ['ok' => false, 'reason' => 'site-settings', 'key' => $key, 'message' => $message]];
         if (!array_key_exists('expectedHash', $input) || !SiteFiles::hashOrNull($input['expectedHash'])) {
@@ -575,7 +610,7 @@ final class SiteAdmin
         if (is_string($checked)) {
             return $refuse($key, $checked);
         }
-        return $this->locked(function () use ($screen, $after, $refuse, $input, $fixed): array {
+        $change = function () use ($screen, $after, $refuse, $input, $fixed, $restored, $dry): array {
             $file = $this->dataDir . '/' . self::FILE;
             $hash = is_file($file) ? hash_file('sha256', $file) : null;
             if ($hash !== $input['expectedHash']) {
@@ -607,14 +642,20 @@ final class SiteAdmin
                 }
             }
             $bytes = $object === [] ? null : SiteFiles::encode((object) $object);
+            if ($dry) {
+                return [200, ['ok' => true] + $this->said($after) + ['hash' => $hash]];
+            }
             $this->hook('write');
-            // Nothing ever published: nothing is written again (files() says so); the site is only opened with them.
-            [$error, $rewrote, $unserved, $more] = $this->files()->replace($file, $bytes, null);
+            // site.json before kept in history/ (site-settings.md §6.2.6). Nothing ever published: nothing
+            // is written again (files() says so); the site is only opened with them.
+            [$error, $rewrote, $unserved, $more] = $this->files()->replace($file, $bytes, 'site');
             if ($error !== null) {
                 return $error;
             }
-            return [200, ['ok' => true] + $this->said($after) + ['hash' => $bytes === null ? null : hash('sha256', $bytes), 'rewrote' => $rewrote] + ($unserved === null ? [] : ['unserved' => $unserved]) + $more];
-        });
+            return [200, ['ok' => true] + $this->said($after) + ['hash' => $bytes === null ? null : hash('sha256', $bytes), 'rewrote' => $rewrote]
+                + ($restored === null ? [] : ['restored' => $restored]) + ($unserved === null ? [] : ['unserved' => $unserved]) + $more];
+        };
+        return $dry ? $change() : $this->locked($change);
     }
 
     /**

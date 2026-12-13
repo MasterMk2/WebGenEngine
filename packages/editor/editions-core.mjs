@@ -529,6 +529,9 @@ const PASTED = {
   tagManager: [tagManagerFrom, CONTAINER_ID],
 };
 
+/** Whether $value is of the form the server takes for a pasted setting ($key of SEARCH_KEYS): '' is not. */
+export const searchFormOk = (key, value) => Object.hasOwn(PASTED, key) && typeof value === 'string' && PASTED[key][1].test(value);
+
 /** The value of a pasted setting ($key of SEARCH_KEYS) from what was pasted or typed: {value, picked, problem}. */
 export const pastedFrom = (key, text) => PASTED[key][0](text);
 
