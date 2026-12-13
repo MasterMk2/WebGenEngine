@@ -1,8 +1,13 @@
 // Requests to publish (docs/design/review.md), the parts that need no page: a note as the server
 // keeps it, the lines that changed between two versions, and the words for a request's state.
-// review.mjs draws them; the tests run here in node.
+// review.mjs draws them; the tests run here in node. The words are in the tables
+// (words/<language>/review.json, docs/design/admin-english.md).
 
 import { decode, decodeTr } from './data-core.mjs';
+import { words } from './words.mjs';
+
+// Sentences one after another: nothing between them in Japanese, a space in English.
+const sentences = (list) => list.filter(Boolean).join(words('common.sentence.separator'));
 
 /**
  * Whether the server answered GET /api/reviews: it has requests to publish, and a front in front of
@@ -137,15 +142,15 @@ export function ownToSee(reviews) {
 /** What a request says in its page's row of the list: { text, tone }, or null (taken back). */
 export function markOf(review) {
   if (!review) return null;
-  if (review.state === 'open') return { text: review.changed ? '公開依頼中（依頼後に変更あり）' : '公開依頼中', tone: 'waiting' };
-  if (review.state === 'rejected') return { text: '差し戻し', tone: 'rejected' };
-  if (review.state === 'published') return { text: '依頼は公開済み', tone: 'done' };
+  if (review.state === 'open') return { text: words(review.changed ? 'review.mark.open-changed' : 'review.mark.open'), tone: 'waiting' };
+  if (review.state === 'rejected') return { text: words('review.mark.rejected'), tone: 'rejected' };
+  if (review.state === 'published') return { text: words('review.mark.published'), tone: 'done' };
   return null;
 }
 
 /** "名前、日時" for who did something when; a name not known is left out. */
 export function whoWhen(name, at, when) {
-  return [name, when(at)].filter(Boolean).join('、');
+  return [name, when(at)].filter(Boolean).join(words('common.list.separator'));
 }
 
 /**
@@ -155,42 +160,31 @@ export function whoWhen(name, at, when) {
  */
 export function barWords(review, { canPublish, when }) {
   if (!review) return null;
-  const note = review.note ? `ひとこと：「${review.note}」` : '';
+  const note = review.note ? words('review.bar.note', { note: review.note }) : '';
   if (review.state === 'open' && !review.mine) {
-    const next = canPublish ? '公開すると、この依頼は完了します。差し戻すときは一覧の「確認待ち」から操作します。' : '編集者か管理者が確認します。';
+    const next = words(canPublish ? 'review.bar.next-publisher' : 'review.bar.next-writer');
     return {
-      text: [`公開の依頼があります（${whoWhen(review.by, review.at, when)}）。`, note, review.changed ? '依頼後に変更されています。' : '', next].filter(Boolean).join(''),
+      text: sentences([words('review.bar.asked', { who: whoWhen(review.by, review.at, when) }), note, review.changed ? words('review.bar.changed') : '', next]),
       tone: 'waiting',
     };
   }
   if (review.state === 'open') {
-    return {
-      text: review.changed
-        ? `公開を依頼しています（${when(review.at)}）。依頼後に変更しました。確認されるのは依頼したときの内容です。変更も確認してほしいときは、依頼し直してください。`
-        : `公開を依頼しています（${when(review.at)}）。編集者か管理者が確認します。`,
-      tone: 'waiting',
-    };
+    return { text: words(review.changed ? 'review.bar.mine-changed' : 'review.bar.mine', { at: when(review.at) }), tone: 'waiting' };
   }
   if (review.state === 'rejected') {
-    return {
-      text: `差し戻されました（${whoWhen(review.decidedBy, review.decidedAt, when)}）。理由：「${review.reason}」${review.mine ? '修正してから、もう一度依頼してください。' : ''}`,
-      tone: 'rejected',
-    };
+    const who = whoWhen(review.decidedBy, review.decidedAt, when);
+    return { text: words(review.mine ? 'review.bar.rejected-mine' : 'review.bar.rejected', { who, reason: review.reason }), tone: 'rejected' };
   }
   if (review.state === 'published') {
-    return {
-      text: review.asRequested
-        ? `依頼した内容が公開されました（${whoWhen(review.decidedBy, review.decidedAt, when)}）。`
-        : `依頼後に、ほかの内容が公開されました（${whoWhen(review.decidedBy, review.decidedAt, when)}）。依頼は完了しました。`,
-      tone: 'done',
-    };
+    const who = whoWhen(review.decidedBy, review.decidedAt, when);
+    return { text: words(review.asRequested ? 'review.bar.published' : 'review.bar.published-other', { who }), tone: 'done' };
   }
   return null;
 }
 
 /** What the request's window says of its Html that goes out as written (rendering.md §7.23.5): n of them. */
 export function rawHtmlWords(n) {
-  return `管理者が許可した HTML（${n} 個）は、公開すると書いたとおりに公開されます（スクリプトも動きます）。許可できるのは管理者だけで、内容が変わると許可は解除されます。`;
+  return words('review.raw-html', { count: n });
 }
 
 /**
@@ -209,19 +203,19 @@ export function rawHtmlWords(n) {
  */
 export function settingsLines(page, { first, address }) {
   if (!page) return [];
-  const lines = [{ label: 'タイトル', value: page.title || '（タイトルなし）' }];
+  const lines = [{ label: words('review.setting.title'), value: page.title || words('review.no-title') }];
   if (typeof page.path === 'string') {
     const moving = !first && typeof page.livePath === 'string' && page.livePath !== page.path;
     lines.push(moving
-      ? { label: 'アドレス', value: address(page.path), note: `公開中は ${address(page.livePath)} です。公開すると変わります。`, tone: 'changed' }
-      : { label: 'アドレス', value: address(page.path) });
+      ? { label: words('review.setting.address'), value: address(page.path), note: words('review.setting.address-moving', { address: address(page.livePath) }), tone: 'changed' }
+      : { label: words('review.setting.address'), value: address(page.path) });
   }
-  lines.push({ label: '説明文', value: page.description || 'なし' });
-  lines.push({ label: '検索結果のタイトル', value: page.seoTitle || 'なし（タイトルを使います）' });
+  lines.push({ label: words('review.setting.description'), value: page.description || words('review.none') });
+  lines.push({ label: words('review.setting.seo-title'), value: page.seoTitle || words('review.setting.seo-title-none') });
   // Named as the editor's panel heads them (「検索エンジンでの表示」), so that neither says "not ... no".
   lines.push(page.noindex === true
-    ? { label: '検索エンジンでの表示', value: '検索エンジンに表示しない', note: '公開しても検索結果に表示されず、サイトマップにも入りません。', tone: 'warn' }
-    : { label: '検索エンジンでの表示', value: '表示する' });
+    ? { label: words('review.setting.search'), value: words('review.setting.noindex'), note: words('review.setting.noindex-note'), tone: 'warn' }
+    : { label: words('review.setting.search'), value: words('review.setting.shown') });
   return lines;
 }
 
@@ -230,8 +224,8 @@ const emptyValue = (v) => v === '' || v === null || v === undefined;
 // A field's value in words: "なし" when empty, a picture as "画像あり" (drawn beside it), a reference as
 // the title of the thing it points to where known.
 function valueWords(field, v, refTitle) {
-  if (emptyValue(v)) return 'なし';
-  if (field.type === 'image') return '画像あり';
+  if (emptyValue(v)) return words('review.none');
+  if (field.type === 'image') return words('review.value.image');
   if (field.type === 'ref') return refTitle(field.to, String(v)) ?? `#${v}`;
   return String(v);
 }
@@ -258,16 +252,16 @@ export function entryLines(type, live, asked, { langName = (lang) => lang, refTi
   const line = (field, label, value, old) => {
     const out = { label, value: valueWords(field, value, refTitle), ...(field.type === 'image' && !emptyValue(value) ? { image: String(value) } : {}) };
     if (before === null || (emptyValue(value) && emptyValue(old)) || value === old) return out;
-    const note = emptyValue(old) ? '公開中は空欄です。公開すると変わります。'
-      : field.type === 'image' && !emptyValue(value) ? '公開中は別の画像です。公開すると変わります。'
-        : `公開中は「${valueWords(field, old, refTitle)}」です。公開すると変わります。`;
+    const note = emptyValue(old) ? words('review.entry.was-empty')
+      : field.type === 'image' && !emptyValue(value) ? words('review.entry.was-other-image')
+        : words('review.entry.was', { value: valueWords(field, old, refTitle) });
     return { ...out, note, tone: 'changed' };
   };
   const lines = type.fields.map((f) => line(f, f.label, now[f.name], before?.[f.name]));
   const langs = [...new Set([...Object.keys(trBefore), ...Object.keys(trNow)])].sort();
   for (const lang of langs) {
     for (const f of type.fields) {
-      if (f.translate === true) lines.push(line(f, `${f.label}（${langName(lang)}）`, trNow[lang]?.[f.name], trBefore[lang]?.[f.name]));
+      if (f.translate === true) lines.push(line(f, words('review.entry.translated', { label: f.label, lang: langName(lang) }), trNow[lang]?.[f.name], trBefore[lang]?.[f.name]));
     }
   }
   return lines;
@@ -277,7 +271,7 @@ export function entryLines(type, live, asked, { langName = (lang) => lang, refTi
 export function entrySummary(lines, first) {
   if (first) return null;
   const n = lines.filter((l) => l.tone === 'changed').length;
-  return n === 0 ? '違いはありません。' : `${n} 個の項目を変更しています。`;
+  return n === 0 ? words('review.no-change') : words('review.entry.changed', { count: n });
 }
 
 /**
@@ -286,7 +280,7 @@ export function entrySummary(lines, first) {
  * the field's name. (The writer asking is told in the thing's form, as 「公開」 tells it.)
  */
 export function incompleteWords(label) {
-  return `「${label}」が入力されていないため、公開できません。差し戻すか、データを開いて入力してから公開してください。`;
+  return words('review.incomplete', { label });
 }
 
 /**
@@ -295,25 +289,25 @@ export function incompleteWords(label) {
  * them (null: a page without them, a part); null when neither is set.
  */
 export function askSearchNote(settings) {
-  const title = typeof settings?.seoTitle === 'string' && settings.seoTitle !== '' ? `検索結果のタイトルは「${settings.seoTitle}」です。` : '';
-  const hidden = settings?.noindex === true ? '「検索エンジンに表示しない」にしているため、公開されても検索結果に表示されません。' : '';
-  return title + hidden || null;
+  const title = typeof settings?.seoTitle === 'string' && settings.seoTitle !== '' ? words('review.ask.seo-title', { title: settings.seoTitle }) : '';
+  const hidden = settings?.noindex === true ? words('review.ask.noindex') : '';
+  return sentences([title, hidden]) || null;
 }
 
 /** What the writer's button says: ask, ask again, or asked already (not pressable). */
 export function askButton(review) {
-  if (review?.state === 'open' && review.mine && !review.changed) return { text: '依頼済み', disabled: true };
-  if (review?.state === 'open' && review.mine) return { text: '依頼し直す', disabled: false };
-  return { text: '公開を依頼', disabled: false };
+  if (review?.state === 'open' && review.mine && !review.changed) return { text: words('review.ask.done'), disabled: true };
+  if (review?.state === 'open' && review.mine) return { text: words('review.ask.again'), disabled: false };
+  return { text: words('review.ask.button'), disabled: false };
 }
 
 /** The words for a refusal of a request, a taking back, a sending back or a publish of one. */
 export const REFUSED = {
-  stale: '別の画面で保存された変更があります。再読み込みしてから、もう一度押してください。',
-  same: '公開中の内容と同じです。変更してから依頼してください。',
-  changed: '依頼後に変更されているため、依頼された内容としては公開できません。書き手にもう一度依頼してもらうか、エディタで開いて今の内容を確認してから公開してください。',
-  closed: 'この依頼は、もう確認待ちではありません（取り下げられたか、ほかの人が対応しました）。',
-  'not-yours': 'ほかの人の依頼は取り下げられません。',
-  deleted: 'このページは削除されています。',
-  'path-occupied': 'アドレスに、WebGenEngine 以外で置かれたファイルがあるため公開できません。アドレスを変更するか、サーバー管理者にファイルの削除か移動を依頼してください。',
+  stale: words('review.refused.stale'),
+  same: words('review.refused.same'),
+  changed: words('review.refused.changed'),
+  closed: words('review.refused.closed'),
+  'not-yours': words('review.refused.not-yours'),
+  deleted: words('review.refused.deleted'),
+  'path-occupied': words('review.refused.path-occupied'),
 };

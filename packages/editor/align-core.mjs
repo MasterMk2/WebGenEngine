@@ -1,7 +1,10 @@
 // Layout drift in a page's tree (docs/design/align.md §3, R5): what is found, what each finding says
 // and how it is fixed. The tree only, with no DOM and no sizes measured, so node can test it; the
 // editor lists the findings, fixes one, or many after a preview. A fix is an intent (an attribute's
-// token or value, or a block taken away), never a number.
+// token or value, or a block taken away), never a number. What a finding says is in the tables
+// (words/<language>/align.json, docs/design/admin-english.md).
+
+import { words } from './words.mjs';
 
 /** The attributes of placing and spacing that blocks of one shape should share (align.md §3.1). */
 export const LAYOUT_ATTRS = {
@@ -55,8 +58,8 @@ export function excerptOf(node) {
     if (n.type !== 'text' && !INLINE.has(n.type)) parts.push(' ');
   };
   walk(node);
-  const words = [...parts.join('').replace(/\s+/g, ' ').trim()];
-  return words.length > WORDS_CUT ? `${words.slice(0, WORDS_CUT).join('')}…` : words.join('');
+  const chars = [...parts.join('').replace(/\s+/g, ' ').trim()];
+  return chars.length > WORDS_CUT ? `${chars.slice(0, WORDS_CUT).join('')}…` : chars.join('');
 }
 
 // Whether words (inline children) hold anything to read: a Br or spaces alone do not.
@@ -207,25 +210,27 @@ export function comparePaths(a, b) {
  */
 export function driftWords(f, w) {
   const name = w.name(f.type, f.node);
-  const about = f.excerpt ? `「${f.excerpt}」` : '';
+  const about = f.excerpt ? words('align.excerpt', { excerpt: f.excerpt }) : '';
   switch (f.kind) {
     case 'repeat': {
-      const inside = f.rel === '' ? '' : `の${name}`;
-      const member = w.name(f.member.type, f.member);
-      const what = `${w.name(f.container, f.containerNode)}の中の${member} ${f.count} つのうち、${f.nth} 番目${about}${inside}だけ${w.attr(f.type, f.attr)}が「${w.value(f.type, f.attr, f.value)}」です（ほかは「${w.value(f.type, f.attr, f.to)}」）`;
-      const fix = f.to === null ? '修正すると指定を解除して、ほかと揃えます' : `修正すると「${w.value(f.type, f.attr, f.to)}」に揃えます`;
+      const values = {
+        container: w.name(f.container, f.containerNode), member: w.name(f.member.type, f.member), count: f.count, nth: f.nth, about, name,
+        attr: w.attr(f.type, f.attr), value: w.value(f.type, f.attr, f.value), to: w.value(f.type, f.attr, f.to),
+      };
+      const what = words(f.rel === '' ? 'align.repeat.what' : 'align.repeat.what-inside', values);
+      const fix = f.to === null ? words('align.repeat.fix-unset') : words('align.repeat.fix', { value: values.to });
       return { what, fix };
     }
     case 'empty-box':
-      return { what: `中身の無い${name}があります。公開ページでは空白になります`, fix: '修正すると削除します' };
+      return { what: words('align.empty-box.what', { name }), fix: words('align.fix.delete') };
     case 'empty-text':
-      return { what: `${f.breaks ? '改行だけの' : '空の'}${name}があります。公開ページでは空白になります`, fix: '修正すると削除します' };
+      return { what: words(f.breaks ? 'align.empty-text.what-breaks' : 'align.empty-text.what', { name }), fix: words('align.fix.delete') };
     case 'edge-break': {
-      const where = f.lead && f.trail ? '最初と最後' : f.lead ? '最初' : '最後';
-      return { what: `${name}${about}の${where}に改行があります。公開ページでは 1 行分の空白になります`, fix: '修正すると、その改行を削除します' };
+      const key = f.lead && f.trail ? 'align.edge-break.both' : f.lead ? 'align.edge-break.lead' : 'align.edge-break.trail';
+      return { what: words(key, { name, about }), fix: words('align.edge-break.fix') };
     }
     case 'break-run':
-      return { what: `${name}${about}の中で、改行を重ねて行を空けています。段落を分けると、テーマの間隔で空きます`, fix: `修正すると段落を ${f.parts} つに分けます` };
+      return { what: words('align.break-run.what', { name, about }), fix: words('align.break-run.fix', { parts: f.parts }) };
     default:
       return { what: f.kind, fix: '' };
   }

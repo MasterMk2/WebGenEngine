@@ -1,22 +1,25 @@
 // The insert menu in groups, with a field to narrow it down by words (docs/design/patterns.md §2),
 // apart from the DOM so that node can test it. The editor gives the blocks that may stand where the
 // new one goes (the schema's rules); here they are put in their groups and matched with what is typed.
+// The groups' names and the words to find a block by are in the tables (words/<language>/insert.json).
+
+import { words } from './words.mjs';
 
 /** The groups, in the menu's order: what is used most first, then what is used to build a page. */
 export const GROUPS = [
   // A layout's own parts (classic-theme-import.md §3.7.5): the editor gives them this group in a layout only.
-  { id: 'layout-parts', label: 'レイアウトの部品' },
-  { id: 'basic', label: '基本' },
-  { id: 'media', label: '画像・動画・地図' },
-  { id: 'lists', label: '表・リスト' },
-  { id: 'patterns', label: 'パターン（組み合わせで追加）' },
+  { id: 'layout-parts', label: words('insert.group.layout-parts') },
+  { id: 'basic', label: words('insert.group.basic') },
+  { id: 'media', label: words('insert.group.media') },
+  { id: 'lists', label: words('insert.group.lists') },
+  { id: 'patterns', label: words('insert.group.patterns') },
   // The site's own published parts (nocode-plugins.md §3.1): the editor gives them this group.
-  { id: 'parts', label: '共通パーツ' },
-  { id: 'layout', label: '並べ方・枠' },
-  { id: 'site', label: 'ヘッダー・フッター' },
-  { id: 'form', label: 'フォーム' },
-  { id: 'data', label: 'データ' },
-  { id: 'other', label: 'その他' },
+  { id: 'parts', label: words('insert.group.parts') },
+  { id: 'layout', label: words('insert.group.layout') },
+  { id: 'site', label: words('insert.group.site') },
+  { id: 'form', label: words('insert.group.form') },
+  { id: 'data', label: words('insert.group.data') },
+  { id: 'other', label: words('insert.group.other') },
 ];
 
 /** Each block's group by the menu's name for it; a name not here goes in 「そのほか」, so nothing added elsewhere is lost. */
@@ -34,17 +37,45 @@ export const GROUP_OF = {
 
 /** More words to find a block by: readings in hiragana (typed before converting), other names, and the source's name. */
 export const KEYWORDS = {
-  Heading: 'みだし たいとる 題名 Heading', Text: 'ぶんしょう だんらく 段落 テキスト Text', Button: 'ぼたん リンク りんく Button',
-  Quote: 'いんよう 声 Quote', Details: 'おりたたみ しつもん 質問 FAQ Details', Divider: 'くぎりせん 線 せん Divider',
-  Image: 'がぞう しゃしん 写真 Image', Video: 'どうが ゆーちゅーぶ YouTube ビデオ', Embed: 'ちず マップ うめこみ Google Embed',
-  BulletList: 'かじょうがき りすと リスト List', NumberedList: 'ばんごう りすと リスト List', ListItem: 'りすと こうもく 項目', Table: 'ひょう テーブル Table',
-  Row: 'ぎょう 行 Row', HeaderCell: 'みだし せる セル', Cell: 'せる セル Cell',
-  Hero: 'ぼうとう ひーろー ヒーロー 題名 メインビジュアル',
-  Section: 'くかく セクション Section', Stack: 'ならび たて よこ Stack', Grid: 'こうし れつ 列 Grid', Card: 'かーど 囲み', Notice: 'おしらせ 囲み 枠',
-  Nav: 'めにゅー ナビ Nav', NavLink: 'めにゅー こうもく', SkipLink: 'ほんぶん スキップ', LangSwitch: 'げんご 英語 English',
-  ContactForm: 'おといあわせ ふぉーむ Form', FieldText: 'らん 欄', FieldEmail: 'めーる 欄', FieldTel: 'でんわ 欄', FieldTextarea: 'らん 欄', FieldSelect: 'せんたく 欄', FieldCheckbox: 'ちぇっく 同意 欄', Submit: 'そうしん ボタン',
-  FieldRadio: 'らじお せんたく 欄 Radio', FieldCheckboxes: 'ちぇっく ふくすう 複数 欄', FieldDate: 'ひづけ にちじ 日 欄 Date', FieldNumber: 'すう かず 数字 にんずう 欄 Number',
-  Collection: 'でーた いちらん 一覧',
+  Heading: words('insert.find.heading'),
+  Text: words('insert.find.text'),
+  Button: words('insert.find.button'),
+  Quote: words('insert.find.quote'),
+  Details: words('insert.find.details'),
+  Divider: words('insert.find.divider'),
+  Image: words('insert.find.image'),
+  Video: words('insert.find.video'),
+  Embed: words('insert.find.embed'),
+  BulletList: words('insert.find.bullet-list'),
+  NumberedList: words('insert.find.numbered-list'),
+  ListItem: words('insert.find.list-item'),
+  Table: words('insert.find.table'),
+  Row: words('insert.find.row'),
+  HeaderCell: words('insert.find.header-cell'),
+  Cell: words('insert.find.cell'),
+  Hero: words('insert.find.hero'),
+  Section: words('insert.find.section'),
+  Stack: words('insert.find.stack'),
+  Grid: words('insert.find.grid'),
+  Card: words('insert.find.card'),
+  Notice: words('insert.find.notice'),
+  Nav: words('insert.find.nav'),
+  NavLink: words('insert.find.nav-link'),
+  SkipLink: words('insert.find.skip-link'),
+  LangSwitch: words('insert.find.lang-switch'),
+  ContactForm: words('insert.find.contact-form'),
+  FieldText: words('insert.find.field-text'),
+  FieldEmail: words('insert.find.field-email'),
+  FieldTel: words('insert.find.field-tel'),
+  FieldTextarea: words('insert.find.field-textarea'),
+  FieldSelect: words('insert.find.field-select'),
+  FieldCheckbox: words('insert.find.field-checkbox'),
+  Submit: words('insert.find.submit'),
+  FieldRadio: words('insert.find.field-radio'),
+  FieldCheckboxes: words('insert.find.field-checkboxes'),
+  FieldDate: words('insert.find.field-date'),
+  FieldNumber: words('insert.find.field-number'),
+  Collection: words('insert.find.collection'),
 };
 
 /** Up to this many blocks, the menu is a plain list (in a table, a list, a form, a quotation): groups would only add lines. */
@@ -57,14 +88,14 @@ export function normalize(text) {
 }
 
 // Words that find a whole group (「パターン」 lists the patterns). Not the groups' names: 「地図」 would find every picture.
-const GROUP_WORDS = { patterns: 'パターン まとまり ひな形', form: 'フォーム', data: 'データ' };
+const GROUP_WORDS = { patterns: words('insert.find.group-patterns'), form: words('insert.find.group-form'), data: words('insert.find.group-data') };
 
 /** Whether an item ({ label, keywords, group }) has every word of what is typed (words apart by spaces). */
 export function matches(item, query) {
-  const words = String(query ?? '').normalize('NFKC').trim().split(/\s+/).map(normalize).filter(Boolean);
-  if (words.length === 0) return true;
+  const typed = String(query ?? '').normalize('NFKC').trim().split(/\s+/).map(normalize).filter(Boolean);
+  if (typed.length === 0) return true;
   const hay = normalize(`${item.label} ${item.keywords ?? ''} ${GROUP_WORDS[item.group] ?? ''}`);
-  return words.every((w) => hay.includes(w));
+  return typed.every((w) => hay.includes(w));
 }
 
 /**

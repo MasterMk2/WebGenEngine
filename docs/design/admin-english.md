@@ -458,3 +458,34 @@
 ### 14.6 ついでに直したもの
 
 - エディタのプレビューで、フッターが 2 回描かれていた（3d411af で同じ行が 2 つになった）。1 つにした
+
+## 15. 段 1a で移したもの・決めたこと（2026-12-13）
+
+### 15.1 移したもの
+
+- 表（エディタ）：`align`（15 鍵）・`insert`（59 鍵。まとまりの名前、検索語、メニュー）・`media`（79 鍵）・`review`（113 鍵）。`common` に `common.close` と `common.sentence.separator` を足した。日本語の文は移す前と変えていない
+- 表へ移したファイル（`words.test.mjs` の `MOVED` に足した）：`align-core.mjs`・`insert-core.mjs`・`insert-menu.mjs`・`media-library-core.mjs`・`media-library.mjs`・`media-page.mjs`・`media.html`・`review-core.mjs`・`review.mjs`
+- ページの `data-words-groups`：`media.html`（`media`。`words-boot.js` も読む）、`index.html`（`align insert media review`）、`posts.html`（`media review`）、`settings.html`（`media`）。後の 3 つは、ページそのものはまだ移していないので `words-boot.js` は読まない
+- 移していないファイルの日本語の文字列：8,800（123 ファイル）から 8,507（115 ファイル）へ
+
+### 15.2 推奨で決定したこと（2026-12-13、担当が推奨を書いた）
+
+1. **文と文をつなぐ `common.sentence.separator` を足した**（日本語は空、英語は空白 1 つ）。条件で付いたり付かなかったりする文（依頼の知らせ、検索エンジンの注意、複数のアップロードの結果）を並べるときに使う。日本語は今までどおり句点のすぐあとに次の文が続く
+2. **配置のチェックの引用「{excerpt}」は `align.excerpt` の 1 つの鍵にした**（英語は ` (“…”)`）。引用の有無で文の鍵を倍にしないため。値として文の中に入れる
+3. **確認待ちの差分の読み上げ用の文**（「削除した行：」「追加した行：」）は `review.line.del`・`review.line.add` にし、コロンまで鍵の中に入れた
+4. **エディタの知らせで句点の無い文**（「依頼を取り下げました」など）は、句点のある文とは別の鍵（`review.editor.*`）にした。句点の有無を組み立てないため
+5. **部品の追加の検索語（読みがな・別名）も表に移した。** 英語の表は英語の検索語にした（英語の人が英語で探せるように）
+6. **メディアの `fetch`（`media-library.mjs`）に `x-wge-lang` を足した**（§14.2 の 9）。`review.mjs` の要求は、まだ移していない `posts.mjs`・`editor.mjs` の `call` を通るので、見出しはそれぞれの段で足す
+7. **`media-library-core.mjs` の言葉は、呼ばれたときに引く**（モジュールの最上位で引かない）。どの管理画面もナビ（`admin-nav.mjs`）が `media-library.mjs` を読むので、`media` の表が無い画面で引くと、開発の形で「表に無い」と知らせが出るため。これに合わせて `shareNote` を関数にした（試験の 1 行も `shareNote()` にした）
+8. **日本語では「」で文を区切っていた所**（依頼のひとこと、差し戻しの理由）のあとに文が続くときは、英語だけ「.」を付けた。ひとことは、一覧の中（あとに文が無い）の `review.note` と、エディタの知らせの中（あとに文が続く）の `review.bar.note` に分けた
+9. **配置のチェックの英語は、部品の名前の前に冠詞を置かない**（“One {name} …”）。部品の名前によって a と an が変わるため
+
+### 15.3 確かめたこと
+
+- `packages/editor` で `node --test`：1,380 件がすべて通る
+- 日本語の文：HEAD の `align-core`・`insert-core`・`media-library-core`・`review-core` と新しいものを、同じ入力（配置のずれのすべての種類と引用の有無、検索語 23 個、使用状況と「何も無い」ときの文のすべての組み合わせ、依頼の状態のすべての組み合わせなど）で 2,427 回比べ、すべて同じだった
+- DOM のファイル（`insert-menu`・`media-library`・`media-page`・`review`）から消えた日本語の文字列 147 個は、すべて日本語の表の値に含まれる（`${…}` は値の所として扱う）
+
+### 15.4 直す前に落ちた試験
+
+- 9 つのファイルを HEAD のものに戻した写しで、新しい `words.test.mjs` を回すと 3 つ落ちる：表の鍵がコードで使われていない（6）、移したファイルに日本語がある（8）、`media.html` の日本語に鍵が付いていない（9）

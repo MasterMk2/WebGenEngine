@@ -1,0 +1,17 @@
+{
+  "align.excerpt": "「{excerpt}」",
+  "align.repeat.what": "{container}の中の{member} {count} つのうち、{nth} 番目{about}だけ{attr}が「{value}」です（ほかは「{to}」）",
+  "align.repeat.what-inside": "{container}の中の{member} {count} つのうち、{nth} 番目{about}の{name}だけ{attr}が「{value}」です（ほかは「{to}」）",
+  "align.repeat.fix": "修正すると「{value}」に揃えます",
+  "align.repeat.fix-unset": "修正すると指定を解除して、ほかと揃えます",
+  "align.empty-box.what": "中身の無い{name}があります。公開ページでは空白になります",
+  "align.empty-text.what": "空の{name}があります。公開ページでは空白になります",
+  "align.empty-text.what-breaks": "改行だけの{name}があります。公開ページでは空白になります",
+  "align.fix.delete": "修正すると削除します",
+  "align.edge-break.both": "{name}{about}の最初と最後に改行があります。公開ページでは 1 行分の空白になります",
+  "align.edge-break.lead": "{name}{about}の最初に改行があります。公開ページでは 1 行分の空白になります",
+  "align.edge-break.trail": "{name}{about}の最後に改行があります。公開ページでは 1 行分の空白になります",
+  "align.edge-break.fix": "修正すると、その改行を削除します",
+  "align.break-run.what": "{name}{about}の中で、改行を重ねて行を空けています。段落を分けると、テーマの間隔で空きます",
+  "align.break-run.fix": "修正すると段落を {parts} つに分けます"
+}
