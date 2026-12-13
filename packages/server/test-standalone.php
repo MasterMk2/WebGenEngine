@@ -3898,14 +3898,26 @@ proc_close($uiServer);
 // The development server (router.php, §4.1): no plugin's screen, nothing of its way in any case of its
 // letters, and, as Standalone and a front, no editor's or source's file by a path with "//" in it (it
 // would reach the way as /editor//plugin-ui/…). Asked as sent, never made tidy by a client.
-$uiDevPort = random_int(20000, 59999);
-$uiDev = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$uiDevPort}", '-t', dirname(__DIR__), __DIR__ . '/router.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $uiPipes, null, ['WGE_DATA' => "{$uiRoot}/dev-data"] + array_diff_key(getenv(), array_flip(['WGE_DATA', 'WGE_SITE_NAME', 'WGE_BLOG_TITLE'])));
-for ($i = 0; $i < 100 && ($sock = @fsockopen('127.0.0.1', $uiDevPort, $errno, $errstr, 0.1)) === false; $i++) {
-    usleep(50_000);
+// Started on a port picked at random; when it does not answer (the port taken, a slow start under a
+// loaded CI runner: every path once read 0 on a MariaDB job), it is stopped and started again on another,
+// three times at most, so that what is checked below is the router, not the start.
+$uiDevUp = false;
+for ($try = 0; $try < 3 && !$uiDevUp; $try++) {
+    $uiDevPort = random_int(20000, 59999);
+    $uiDev = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$uiDevPort}", '-t', dirname(__DIR__), __DIR__ . '/router.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $uiPipes, null, ['WGE_DATA' => "{$uiRoot}/dev-data"] + array_diff_key(getenv(), array_flip(['WGE_DATA', 'WGE_SITE_NAME', 'WGE_BLOG_TITLE'])));
+    for ($i = 0; $i < 200 && proc_get_status($uiDev)['running'] && ($sock = @fsockopen('127.0.0.1', $uiDevPort, $errno, $errstr, 0.1)) === false; $i++) {
+        usleep(50_000);
+    }
+    if (isset($sock) && $sock !== false) {
+        fclose($sock);
+        $uiDevUp = true;
+    } else {
+        proc_terminate($uiDev);
+        proc_close($uiDev);
+    }
+    unset($sock);
 }
-if ($sock !== false) {
-    fclose($sock);
-}
+check($uiDevUp, 'the development server (php -S with router.php) answers on one of three ports tried');
 $uiDevStatus = [];
 foreach (['/editor/index.html', '/editor//index.html', '/editor///index.html', '/source//schema.json', '/editor/%2Findex.html', '/editor//plugin-ui/api.mjs', '/editor/plugin-ui/api.mjs', '/editor/Plugin-UI/api.mjs', '/editor/plugin-ui%2Fapi.mjs'] as $path) {
     $sock = @fsockopen('127.0.0.1', $uiDevPort, $errno, $errstr, 5);
@@ -3917,8 +3929,10 @@ foreach (['/editor/index.html', '/editor//index.html', '/editor///index.html', '
     $uiDevStatus[$path] = preg_match('#^HTTP/\S+ (\d{3})#', (string) stream_get_contents($sock), $mm) === 1 ? (int) $mm[1] : 0;
     fclose($sock);
 }
-proc_terminate($uiDev);
-proc_close($uiDev);
+if ($uiDevUp) {
+    proc_terminate($uiDev);
+    proc_close($uiDev);
+}
 check(array_values($uiDevStatus) === [200, 404, 404, 404, 404, 404, 404, 404, 404], 'the development server: the editor\'s file, and nothing by a path with "//" nor under the way: ' . json_encode($uiDevStatus));
 $uiDb = null;
 removeTree($uiRoot);
