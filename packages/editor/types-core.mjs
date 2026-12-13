@@ -121,9 +121,12 @@ export function readAffected(v) {
   return Array.isArray(v) ? v.filter((a) => a && typeof a.type === 'string' && Number.isInteger(a.items) && a.items > 0).map((a) => ({
     type: a.type,
     label: typeof a.label === 'string' && a.label !== '' ? a.label : a.type,
-    reason: a.reason === 'removed' ? 'removed' : 'invalid',
+    reason: a.reason === 'removed' || a.reason === 'incomplete' ? a.reason : 'invalid',
     items: a.items,
     ids: Array.isArray(a.ids) ? a.ids.filter((x) => typeof x === 'string') : [],
+    // How many are set to be published at a time and fail then: of a type gone, or lacking a value
+    // publishing needs in what is set to be published (the review of #312).
+    ...(Number.isInteger(a.scheduled) && a.scheduled > 0 ? { scheduled: Math.min(a.scheduled, a.items) } : {}),
   })) : [];
 }
 
@@ -149,11 +152,94 @@ export function splitAffected(affected, already = []) {
   return { fresh, old };
 }
 
-/** What a change does to the things, in words (editions.md §4: removed, invalid). */
+/** What a change does to the things, in words (editions.md §4: removed, invalid; site-settings.md §6.2.2: incomplete). */
 export function affectedWords(a) {
-  return a.reason === 'removed'
-    ? `データの種類「${a.label}」を削除するため、そのデータ ${a.items} 件がページにも一覧にも表示されなくなります（データは削除されず、データの種類を元に戻すと再び表示されます）。`
-    : `「${a.label}」のデータ ${a.items} 件が、変更後の項目に合わなくなります。公開中のものはページに表示されたままですが、修正するまで保存も再公開もできません。`;
+  if (a.reason === 'removed') {
+    const later = Number.isInteger(a.scheduled) && a.scheduled > 0 ? `このうち ${a.scheduled} 件には予約公開があり、その時刻までにデータの種類を元に戻さないと、公開できずに失敗になります。` : '';
+    return `データの種類「${a.label}」を削除するため、そのデータ ${a.items} 件がページにも一覧にも表示されなくなります（データは削除されず、データの種類を元に戻すと再び表示されます）。${later}`;
+  }
+  const failing = Number.isInteger(a.scheduled) && a.scheduled > 0 ? `このうち ${a.scheduled} 件には予約公開があり、予約した内容に必須の項目が空のため、その時刻に公開できずに失敗になります。` : '';
+  if (a.reason === 'incomplete') return `「${a.label}」のデータ ${a.items} 件で、必須の項目が空になります。公開中のものはページに表示されたままですが、入力するまで再公開できません。${failing}`;
+  return `「${a.label}」のデータ ${a.items} 件が、変更後の項目に合わなくなります。公開中のものはページに表示されたままですが、修正するまで保存も再公開もできません。${failing}`;
+}
+
+/**
+ * The rest of the look of putting a version back (site-settings.md §6.2.3): the lists of the published
+ * pages it would write as empty frames, or without their display ("collections"), and the forms' rules it
+ * would leave naming what it does not have ("rules"), as the server writes them. Only what is new.
+ */
+export function readRestoreLook(res) {
+  const list = (v) => (Array.isArray(v) ? v.filter(isObject) : []);
+  const str = (v) => (typeof v === 'string' ? v : '');
+  const collections = list(res?.collections).filter((c) => typeof c.id === 'string' && typeof c.type === 'string' && typeof c.reason === 'string')
+    .map((c) => ({ id: c.id, title: str(c.title), type: c.type, reason: c.reason, ...(typeof c.display === 'string' ? { display: c.display } : {}) }));
+  return {
+    collections,
+    // The server says the first of the lists and how many there are (the review of #312).
+    collectionsTotal: Number.isInteger(res?.collectionsTotal) && res.collectionsTotal > collections.length ? res.collectionsTotal : collections.length,
+    rules: list(res?.rules).map((r) => ({ id: str(r.id), label: str(r.label), problems: list(r.problems).map((p) => ({ code: str(p.code), message: str(p.message) })) }))
+      .filter((r) => r.problems.length > 0),
+    unchecked: readUnchecked(res?.unchecked),
+  };
+}
+
+// What a look could not look at whole (the review of #312), in the order said.
+const UNCHECKED = { collections: '公開中のページのデータの一覧', rules: 'フォームのルール', schedules: '予約公開' };
+
+/** A look's "unchecked", those known only. */
+export function readUnchecked(v) {
+  return Array.isArray(v) ? Object.keys(UNCHECKED).filter((k) => v.includes(k)) : [];
+}
+
+/** What a look could not look at whole, in words; "" for none. */
+export function uncheckedWords(v) {
+  const names = readUnchecked(v).map((k) => UNCHECKED[k]);
+  return names.length === 0 ? '' : `${names.join('・')}への影響は、全部は確かめられませんでした。`;
+}
+
+/** The labels of the types of declarations ({ types: [...] } or null), by id; an id not found is itself. */
+export function labelsOf(...decls) {
+  const labels = new Map();
+  for (const d of decls) for (const t of Array.isArray(d?.types) ? d.types.filter(isObject) : []) {
+    if (typeof t.id === 'string' && typeof t.label === 'string' && t.label !== '' && !labels.has(t.id)) labels.set(t.id, t.label);
+  }
+  return (id) => labels.get(id) ?? id;
+}
+
+// Why a list would be an empty frame (Data::emptyListWhy), in the words of the page editor's attributes.
+const LIST_WHY = {
+  type: 'データの種類がなくなるため、空の枠になります',
+  group: '分類する項目が選択肢の項目でなくなるため、空の枠になります',
+  table: 'データの種類に表の列がなくなるため、空の枠になります（表示形式「表」）',
+  logos: 'データの種類にロゴの画像がなくなるため、空の枠になります（表示形式「ロゴを並べる」）',
+};
+
+const SHOWN = 5;
+
+/** The look's collections in words: { lead, items } (5 at most, then "ほか N 件"), or null for none. */
+export function listsLostWords(collections, labelOf = (id) => id, total = collections?.length ?? 0) {
+  if (!Array.isArray(collections) || collections.length === 0) return null;
+  const items = collections.slice(0, SHOWN).map((c) => {
+    const page = c.title.trim() !== '' ? c.title.trim() : c.id;
+    const why = c.reason === 'display' ? `表示の形${c.display ? `「${c.display}」` : ''}が使えなくなるため、表示の形なしで表示されます` : LIST_WHY[c.reason] ?? '空の枠になります';
+    return `ページ「${page}」の「${labelOf(c.type)}」の一覧：${why}。`;
+  });
+  const all = Math.max(total, collections.length);
+  if (all > SHOWN) items.push(`ほか ${all - SHOWN} 件`);
+  return { lead: `公開中のページのデータの一覧 ${all} 件が、次のように変わります。`, items };
+}
+
+/** The look's rules in words: { lead, items } (5 at most, then "ほか N 件"; 3 problems a rule), or null for none. */
+export function rulesLostWords(rules) {
+  if (!Array.isArray(rules) || rules.length === 0) return null;
+  const items = rules.slice(0, SHOWN).map((r) => {
+    const name = r.label.trim() !== '' ? r.label.trim() : r.id;
+    const said = r.problems.map((p) => p.message.trim().replace(/。$/, '')).filter((m) => m !== '');
+    const more = said.length > 3 ? `（ほか ${said.length - 3} 件）` : '';
+    return `ルール「${name}」：${said.length > 0 ? `${said.slice(0, 3).join('。')}。${more}` : 'データの下書きの作り方が、データの種類に合わなくなります。'}`;
+  });
+  if (rules.length > SHOWN) items.push(`ほか ${rules.length - SHOWN} 件`);
+  return { lead: `フォームのルール ${rules.length} 件に、ルールの画面で知らせが付きます（ルールは変更しません）。`, items };
 }
 
 /** The pages a type's things may be listed on, from GET /api/pages ({ path, label }), the translations and the header and footer left out; null when there is no list. */

@@ -447,10 +447,10 @@ final class SiteAdmin
             return $refused;
         }
         if ($input['dryRun'] ?? false) {
-            [$refused, $affected] = $this->files()->lookTypes($input['types']);
+            [$refused, $affected, $unchecked] = $this->files()->lookTypes($input['types']);
             // A first declaration: the pages of data- ids it would close, named (closedPages).
             $closed = $this->files()->closedPages($input['types']);
-            return $refused ?? [200, ['ok' => true, 'affected' => $affected] + ($closed === null ? [] : ['dataPages' => $closed])];
+            return $refused ?? [200, ['ok' => true, 'affected' => $affected] + $unchecked + ($closed === null ? [] : ['dataPages' => $closed])];
         }
         return $this->locked(fn (): array => $this->files()->putTypes($input, $raw));
     }
@@ -736,6 +736,8 @@ final class SiteAdmin
             published: fn (): bool => !$this->neverPublished(),
             // The plugins as the site opens them, those added from the screen too (open(); the review of 2026-12-11).
             plugins: fn (?array $base): ?Plugins => self::plugins(dirname($this->source), $this->dataDir, $this->db, $base, !$this->scriptsAllowed, SourceFormat::fromSchemaFile($this->source . '/schema.json')),
+            // The site on its own has the forms' rules (rules.json): a version's look says those it leaves wrong.
+            rules: true,
         );
     }
 

@@ -351,8 +351,8 @@ final class EditionAdmin
         }
         // What is there now (the plugins and the things), looked at under the locks when it is written.
         if ($input['dryRun'] ?? false) {
-            [$refused, $affected] = $files->lookTypes($input['types']);
-            return $refused ?? [200, ['ok' => true, 'affected' => $affected]];
+            [$refused, $affected, $unchecked] = $files->lookTypes($input['types']);
+            return $refused ?? [200, ['ok' => true, 'affected' => $affected] + $unchecked];
         }
         return $this->locked($row, fn (array $row): array => $this->files($row)->putTypes($input, $raw));
     }
@@ -389,6 +389,8 @@ final class EditionAdmin
             fn (): \Closure|string => $this->editions->settingsOf($row, $this->env),
             $this->testHook,
             name: 'the edition ' . $row['id'],
+            // An edition has no forms' rules (the front's; the review of #312: said, not guessed).
+            rules: false,
         );
     }
 

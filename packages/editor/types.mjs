@@ -18,7 +18,7 @@ import {
   addField, addType, addValue, affectedWords, CARD_PLACES, changed, fieldNameTyped, fieldsFor, fieldWords, formOf, KIND_WORDS, KINDS, LIMITS, moveField, moveType, moveValue, otherLangs,
   pageAddress, pageChoices, pagePathOf, placeOf, PLACES, pluginTargets, pointing, readAffected, readTypes, refusalWords, removeField, removeType, removeValue, sameDecl, setCard, setField,
   setKind, setLink, setLogo, setNote, setRefTo, setTypeKey, setValue, setWords, splitAffected, stopAuto, typeIdTyped, typesBody, typeWords,
-  dataPagesWords, readTypesHistory, restoreClosing, restoredWords, restoreQuestion, restoreRefusal, summaryWords, versionChanges,
+  dataPagesWords, labelsOf, listsLostWords, readRestoreLook, readTypesHistory, restoreClosing, rulesLostWords, uncheckedWords, restoredWords, restoreQuestion, restoreRefusal, summaryWords, versionChanges,
 } from './types-core.mjs';
 import { historyLabel, themeUnsavedWords } from './theme-core.mjs';
 
@@ -593,16 +593,20 @@ function showCheck() {
     return;
   }
   const { fresh, old } = splitAffected(checked.affected, already);
+  // What could not be counted (the things set to be published, say: the review of #312) is said too.
+  const notAll = checked.notAll ?? '';
   if (fresh.length === 0) {
-    line.textContent = `保存できます。既存のデータへの影響はありません。${oldWords(old)}`;
+    line.textContent = `保存できます。既存のデータへの影響はありません。${oldWords(old)}${notAll}`;
     return;
   }
   line.classList.add('warn');
-  line.append('保存すると次のようになります: ', h('ul', {}, fresh.map((a) => text('li', '', affectedWords(a)))), oldWords(old));
+  line.append('保存すると次のようになります: ', h('ul', {}, fresh.map((a) => text('li', '', affectedWords(a)))), oldWords(old), notAll);
 }
 
 /** The things that do not fit already (the change leaves them as they are), in words; "" for none. */
 function oldWords(old) {
+  // A draft not filled in yet is ordinary: the server says only the things a change empties (incomplete).
+  old = old.filter((a) => a.reason !== 'incomplete');
   if (old.length === 0) return '';
   return `（以前から項目に合っていないデータが、${old.map((a) => `「${a.label}」に ${a.items} 件`).join('・')}あります。この保存では変わりません。）`;
 }
@@ -633,7 +637,7 @@ async function ask() {
   showCheck();
   const res = await call(`/editions/${edition.id}/types`, body);
   if (n !== asked) return checked;
-  if (res.ok === true) checked = { body: JSON.stringify(body), state: 'ok', affected: readAffected(res.affected) };
+  if (res.ok === true) checked = { body: JSON.stringify(body), state: 'ok', affected: readAffected(res.affected), notAll: uncheckedWords(res.unchecked) };
   else if (res.reason === 'types-invalid') {
     const place = placeOf(res.key);
     checked = { body: JSON.stringify(body), state: 'problem', place, words: refusalWords(place, res, form) };
@@ -851,6 +855,10 @@ async function askRestore(v, label) {
   const changes = versionChanges(loaded.types, res.types);
   const things = readAffected(res.affected);
   const pagesWords = dataPagesWords(res.dataPages);
+  const look = readRestoreLook(res);
+  const lists = listsLostWords(look.collections, labelsOf(loaded.types, res.types), look.collectionsTotal);
+  const rules = rulesLostWords(look.rules);
+  const notAll = uncheckedWords(look.unchecked);
   const box = $('history-confirm');
   // Only the parts there are (replaceChildren would put a null as the words "null").
   box.replaceChildren(...[
@@ -860,6 +868,11 @@ async function askRestore(v, label) {
     things.length > 0 ? text('p', '', '既存のデータは次のようになります。') : null,
     things.length > 0 ? h('ul', {}, things.map((a) => h('li', {}, affectedWords(a), a.ids.length > 0 ? text('span', 'switch-note', `（${a.ids.slice(0, 5).map((x) => x.replace(/^data-[a-z0-9]+-/, '')).join('、')}${a.ids.length > 5 ? ' ほか' : ''}）`) : null))) : null,
     pagesWords !== '' ? text('p', '', pagesWords) : null,
+    lists !== null ? text('p', '', lists.lead) : null,
+    lists !== null ? h('ul', {}, lists.items.map((x) => text('li', '', x))) : null,
+    rules !== null ? text('p', '', rules.lead) : null,
+    rules !== null ? h('ul', {}, rules.items.map((x) => text('li', '', x))) : null,
+    notAll !== '' ? text('p', '', notAll) : null,
     text('p', '', restoreClosing(dirty())),
     h('p', { class: 'form-actions' },
       h('button', { type: 'button', class: 'primary', onclick: () => restore(v, label, res.types) }, '復元する'),

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { checkEntry, cleanKey, decode, decodeTr, defaultGroup, encode, entryId, firstMissing, groupAfter, groupChoices, keyExample, keyMax, maxSideOf, mergeFields, randomKey, readKey, titleOf, typeChoices } from './data-core.mjs';
+import { checkEntry, cleanKey, decode, decodeTr, defaultGroup, encode, entryId, firstMissing, groupAfter, groupChoices, keyExample, keyMax, maxSideOf, mergeFields, randomKey, readKey, titleOf, typeChoices, unknownFields } from './data-core.mjs';
 
 const fixture = JSON.parse(readFileSync(new URL('../server/fixtures/data.json', import.meta.url), 'utf8'));
 const type = fixture.editor;
@@ -15,6 +15,8 @@ for (const c of fixture.cases) {
       assert.equal(firstMissing(type, c.source), c.missing);
       assert.equal(titleOf(type, c.source), c.title);
     }
+    // The names of values the type does not have (site-settings.md §6.2.2), as Data.php's unknownFields.
+    if ('unknown' in c) assert.deepEqual(unknownFields(type, c.source), c.unknown);
   });
 }
 

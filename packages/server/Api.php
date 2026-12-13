@@ -2089,21 +2089,121 @@ final class Api
         }
         $display = $this->pluginDisplays()[$name] ?? null;
         $type = $this->hasData() ? $this->data->type($typeId) : null;
-        $usable = null;
-        if ($display !== null && $display['type'] === $typeId && $type !== null && ($source = Plugins::partSource($display)) !== null) {
+        return $this->displaysUsable[$key] = $this->fitDisplay($name, $display, $typeId, $type, true);
+    }
+
+    /**
+     * usableDisplay's check, of a display as a plugin has it ($display, null for none) and the type as
+     * declared ($type, null for none): what writes with it, or null. $log: one that does not fit is logged.
+     *
+     * @return array{def: Document, fields: array<string, string>, declaration: array<string, array<string, mixed>>}|null
+     */
+    private function fitDisplay(string $name, ?array $display, string $typeId, ?array $type, bool $log): ?array
+    {
+        if ($display === null || $display['type'] !== $typeId || $type === null || ($source = Plugins::partSource($display)) === null) {
+            return null;
+        }
+        try {
+            $def = $this->format->parse($source);
+            $problem = $this->displays()->displayProblem($def, $display['fields'], $type['fields']);
+            if ($problem === null) {
+                return ['def' => $def, 'fields' => $display['fields'], 'declaration' => $type['fields']];
+            }
+            if ($log) {
+                error_log('wge: the display ' . $name . ' of the plugin ' . $display['plugin'] . ' does not fit the type ' . $typeId . ' now: ' . $problem['message']);
+            }
+        } catch (SourceError) {
+            // As one not there.
+        }
+        return null;
+    }
+
+    /**
+     * The lists (Collection) of the published pages that the types $after (null: none) and the plugins'
+     * displays $afterDisplays (Plugins::resolve's, by name) would write as empty frames, or without the
+     * display they name, and that the types and displays now ($before, $beforeDisplays) do not: for the look
+     * of putting a version of the types back (site-settings.md §6.2.3). Only a list that is not an empty frame
+     * now, said once, with one reason: the empty frame's (Data::emptyListWhy: type, group, table, logos) when
+     * it would be written as one; else "display", when its display can be used now and not then. By page in
+     * the order of their ids, each page's lists in their order. Things of data types and pages that cannot be
+     * read are passed over. Reads, writes nothing.
+     *
+     * Bounded (the review of #312: the look read every such page whole, twice, and kept every list): the ids
+     * are read first, then each page once, its lists looked at with both; the first $limit lists are kept and
+     * all are counted ("total"). Once $seconds have gone by, the pages left are not read ("complete": false,
+     * and the total is of the pages read).
+     *
+     * @param array<string, array<string, mixed>> $beforeDisplays
+     * @param array<string, array<string, mixed>> $afterDisplays
+     * @return array{lists: list<array{id: string, title: string, type: string, reason: string, display?: string}>, total: int, complete: bool}
+     */
+    public function listsLostWith(?Data $before, array $beforeDisplays, ?Data $after, array $afterDisplays, int $limit = 20, float $seconds = 5.0): array
+    {
+        if ($this->site === null) {
+            return ['lists' => [], 'total' => 0, 'complete' => true];
+        }
+        $started = hrtime(true);
+        // Behind a front a display is never used (pluginDisplays): the lists are written as naming none.
+        if (!$this->takesParts()) {
+            $beforeDisplays = $afterDisplays = [];
+        }
+        $ids = $this->db->query("SELECT p.id FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published
+            WHERE p.id NOT LIKE 'data-%' AND p.id NOT IN (SELECT id FROM deleted_pages) AND instr(v.source, '<Collection') > 0 ORDER BY p.id")->fetchAll(PDO::FETCH_COLUMN);
+        $read = $this->db->prepare('SELECT v.source, m.title FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published LEFT JOIN page_meta m ON m.id = p.id WHERE p.id = ?');
+        // Whether a display fits, checked once a look for each side, name and type (fitDisplay parses it).
+        $fits = [];
+        $usable = function (string $side, string $name, string $typeId, ?Data $data, array $displays) use (&$fits): bool {
+            return $fits[$side . "\0" . $name . "\0" . $typeId] ??= $this->fitDisplay($name, $displays[$name] ?? null, $typeId, $data?->type($typeId), false) !== null;
+        };
+        $lists = [];
+        $total = 0;
+        $complete = true;
+        $last = count($ids) - 1;
+        foreach ($ids as $i => $id) {
+            $read->execute([(string) $id]);
+            $r = $read->fetch(PDO::FETCH_ASSOC);
+            $read->closeCursor();
             try {
-                $def = $this->format->parse($source);
-                $problem = $this->displays()->displayProblem($def, $display['fields'], $type['fields']);
-                if ($problem === null) {
-                    $usable = ['def' => $def, 'fields' => $display['fields'], 'declaration' => $type['fields']];
-                } else {
-                    error_log('wge: the display ' . $name . ' of the plugin ' . $display['plugin'] . ' does not fit the type ' . $typeId . ' now: ' . $problem['message']);
-                }
+                $doc = is_array($r) ? $this->format->parse((string) $r['source']) : null;
             } catch (SourceError) {
-                // As one not there.
+                $doc = null;
+            }
+            if ($doc !== null) {
+                $title = mb_substr((string) $r['title'], 0, 200);
+                $walk = function (array $nodes) use (&$walk, &$lists, &$total, $id, $title, $limit, $before, $beforeDisplays, $after, $afterDisplays, $usable): void {
+                    foreach ($nodes as $n) {
+                        if ($n->type === 'Collection') {
+                            $props = array_filter($n->props, 'is_string');
+                            $typeId = $props['type'] ?? '';
+                            $name = $props['display'] ?? null;
+                            $was = $name !== null && $usable('before', $name, $typeId, $before, $beforeDisplays);
+                            $will = $name !== null && $usable('after', $name, $typeId, $after, $afterDisplays);
+                            $whyNow = $before === null ? 'type' : $before->emptyListWhy($props, $was);
+                            $whyThen = $after === null ? 'type' : $after->emptyListWhy($props, $will);
+                            // Only a list not written as an empty frame now; an empty frame says more than its
+                            // display not being used, so the list is said once.
+                            $reason = $whyNow !== null ? null : ($whyThen ?? ($was && !$will ? 'display' : null));
+                            if ($reason !== null) {
+                                if (count($lists) < $limit) {
+                                    $lists[] = ['id' => (string) $id, 'title' => $title, 'type' => $typeId, 'reason' => $reason] + ($name === null ? [] : ['display' => $name]);
+                                }
+                                $total++;
+                            }
+                        } elseif ($n->type !== 'text' && $n->type !== 'comment' && $n->children !== null) {
+                            $walk($n->children);
+                        }
+                    }
+                };
+                $walk($doc->children);
+                $walk = null;
+            }
+            unset($r, $doc);
+            if ($i < $last && (hrtime(true) - $started) / 1e9 >= $seconds) {
+                $complete = false;
+                break;
             }
         }
-        return $this->displaysUsable[$key] = $usable;
+        return ['lists' => $lists, 'total' => $total, 'complete' => $complete];
     }
 
     /**
