@@ -557,6 +557,24 @@ final class Renderer
         }
     }
 
+    /**
+     * The theme's font stylesheets as links. A page that loads a stylesheet of Google Fonts connects to
+     * its two hosts first (design.md §4): the stylesheet's, and the fonts' it names (fetched without
+     * credentials, hence crossorigin). An operator's stylesheet elsewhere gets none: where its fonts
+     * come from is not known.
+     *
+     * @return list<string>
+     */
+    private static function fontLinks(mixed $stylesheet): array
+    {
+        $hrefs = (array) ($stylesheet ?? []);
+        $google = array_filter($hrefs, static fn (string $href): bool => str_starts_with($href, 'https://fonts.googleapis.com/')) !== [];
+        return [
+            ...($google ? ['<link rel="preconnect" href="https://fonts.googleapis.com">', '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'] : []),
+            ...array_map(static fn (string $href): string => '<link rel="stylesheet" href="' . self::escapeAttr($href) . '">', $hrefs),
+        ];
+    }
+
     private static function fontStylesheetsOk(mixed $v): bool
     {
         $one = static fn (mixed $s): bool => is_string($s) && preg_match(self::FONT_STYLESHEET, $s) === 1;
@@ -1177,8 +1195,8 @@ final class Renderer
             ...self::tagManagerLines($head),
             '<title>' . self::escapeText($shown) . '</title>',
             ...$headLines,
-            // The theme's fonts, before the site's own stylesheet (rendering.md §4).
-            ...array_map(static fn (string $href): string => '<link rel="stylesheet" href="' . self::escapeAttr($href) . '">', (array) ($this->theme()['font']['stylesheet'] ?? [])),
+            // The theme's fonts, before the site's own stylesheet (rendering.md §4), Google's hosts connected first.
+            ...self::fontLinks($this->theme()['font']['stylesheet'] ?? null),
             '<link rel="stylesheet" href="' . self::escapeAttr($stylesheetHref) . '">',
             ...$scriptTags,
             // Google Analytics (head.analytics, checked with the head above) last.

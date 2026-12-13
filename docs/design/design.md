@@ -100,6 +100,10 @@ https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=Zen+M
 
 - テーマの `font.heading`（任意。`font.body` と同じ形）。`font` のグループの最後に調べる（前からの誤りの順は変わらない）
 - テーマの `font.stylesheet` は、文字列のほか、1〜4 本の並びも受ける（どれも前と同じ形の URL）。`<head>` には並びの順に `<link rel="stylesheet">` を書き、サイトの `style.css` の前に置く。文字列 1 本の出力は前と同じ
+- Google Fonts のスタイルシート（`https://fonts.googleapis.com/` で始まるもの）を 1 本でも読むページは、書体の `<link rel="stylesheet">` の並びの前に `<link rel="preconnect" href="https://fonts.googleapis.com">` と `<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>` の 2 行を書く（速さのため。書体のファイルは資格情報なしの CORS で読まれるので、`fonts.gstatic.com` の行に `crossorigin` を付ける）。書体を読まないページ、運営者のホストのスタイルシートだけのページには何も足さない
+  - **推奨で決定（2026-12-13、担当が推奨を書いた）：運営者のホストには `preconnect` を書かない。** 理由：運営者の `font.stylesheet` は URL が 1 本あるだけで、書体のファイルがどのホストから来るかは分からない（スタイルシートのホストと別のことが多い）。スタイルシートのホストだけを先につないでも、`<link rel="stylesheet">` がすぐ後ろにあるので得は小さい。見分けは URL がどこから来たか（デザインか運営者か）ではなく URL の頭で行うので、運営者が自分で Google Fonts の URL を書いたときも 2 行が出る。`https://fonts.googleapis.com.example/` のような似たホストは Google のものとしない（見本で縛った）
+  - CSP：公開ページの CSP は、プラグインのスクリプトを読むページの `<meta>`（`script-src …; object-src 'none'; base-uri 'none'`、analytics.md §3.4）だけで、`default-src`・`connect-src`・`style-src`・`font-src` を決めていない。`.htaccess`（`Htaccess.php`）も CSP を書かない。なので `preconnect` も、そのあとのスタイルシートと書体も、この CSP では止まらない。CSP の仕様（Level 3）でも、`preconnect` を受け持つ指示は無いと読んだ（`connect-src` は `fetch` などの要求の指示で、先につなぐだけの接続は要求ではない）。仮にエディタの CSP（`default-src 'self'`）のような厳しい CSP の下に置かれても、止まるのは速さのための接続だけで、表示は変わらない。ブラウザごとの扱いは確かめていない（§10）
+  - 共通の見本（`render/design.json`）：「Google の書体を選んだページ」「運営者の Google Fonts の URL」に 2 行があること、「運営者のホストだけ（似たホストを含む）」「書体を読まないページ」に無いこと。前からの 2 件（Google の書体のページ、運営者のと Google のの両方）の期待も 2 行を足して直した
 - PHP の `Renderer::withTheme(\Closure)`：書き出す（`renderPage`・`stylesheet`）たびにテーマを問い合わせる。入口は運営者のテーマに公開中のデザインを重ねたテーマを返す関数を渡す。前と違うテーマが返れば、コンストラクタと同じ検査をする（同じものは 1 回だけ）。`Api`・`Blog`・`Forms` は同じ書き出し器の写しを持つので、**デザインを公開した要求の中で全ページを新しい書体で書き直せる**（`withFormStyles` と同じ形）。JS（エディタ）は、テーマが変われば書き出し器を作り直すので、この関数は無い
 
 ## 5. 保存と公開
@@ -280,7 +284,7 @@ WGE の新しい版で `fonts.json` から候補を外すと、DB の版がそ�
 - PHP 8.4（CI だけで回る）
 - Chromium 以外（Safari・Firefox）での見本・プレビュー・読めないときの見分け方
 - 実機のスマートフォン、読み上げソフト
-- `<link rel="preconnect">`（`fonts.gstatic.com` へ先につなぐ）。速さのための行で、まだ書いていない
+- `<link rel="preconnect">`（§4。2026-12-13 に書いた）を、ブラウザで速くなるか・CSP の下で止まらないか（Chromium・Firefox・Safari）は見ていない。共通の見本（JS・PHP）で出力を縛っただけ
 - 枠ごとの太さや大きさ、行間をデザインで変えること（テーマの `font.lineHeight` などは運営者のまま）
 - 色など、書体のほかのデザイン（③ が色の枠を足すなら、`design` に `colors` を足せる形にしてある：検査は知らない項目を断る）
 - 書体だけの組み（「本文：ゴシック、見出し：明朝」などの決まった組み合わせを 1 回で選ぶ）

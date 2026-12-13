@@ -30,6 +30,18 @@ const ABSOLUTE_URL = /^https?:\/\/[^\s"<>]+$/;
 const FONT_STYLESHEET = /^https:\/\/[a-z0-9.-]+(:[0-9]+)?\/[A-Za-z0-9._~:\/?#@!$&()*+,;=%-]*$/;
 // One stylesheet, or a list of up to four: the operator's and a design's (design.md §3).
 const MAX_FONT_STYLESHEETS = 4;
+// A page that loads a stylesheet of Google Fonts connects to its two hosts first (design.md §4):
+// the stylesheet's, and the fonts' it names (fetched without credentials, hence crossorigin). An
+// operator's stylesheet elsewhere gets none: where its fonts come from is not known.
+const GOOGLE_FONTS_CSS = 'https://fonts.googleapis.com/';
+const GOOGLE_FONTS_PRECONNECT = ['<link rel="preconnect" href="https://fonts.googleapis.com">', '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'];
+const fontLinks = (stylesheet) => {
+  const hrefs = [stylesheet ?? []].flat();
+  return [
+    ...(hrefs.some((href) => href.startsWith(GOOGLE_FONTS_CSS)) ? GOOGLE_FONTS_PRECONNECT : []),
+    ...hrefs.map((href) => `<link rel="stylesheet" href="${escapeAttr(href)}">`),
+  ];
+};
 const fontStylesheetsOk = (v) => (typeof v === 'string' && FONT_STYLESHEET.test(v))
   || (Array.isArray(v) && v.length >= 1 && v.length <= MAX_FONT_STYLESHEETS && v.every((s) => typeof s === 'string' && FONT_STYLESHEET.test(s)));
 const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots', 'verification', 'analytics', 'tagManager', 'structuredData', 'documentTitle'];
@@ -854,8 +866,8 @@ export function createRenderer(schema, theme, baseCss) {
       ...tagManagerLines(head),
       `<title>${escapeText(shown)}</title>`,
       ...headPart,
-      // The theme's fonts, before the site's own stylesheet (rendering.md §4).
-      ...[theme.font.stylesheet ?? []].flat().map((href) => `<link rel="stylesheet" href="${escapeAttr(href)}">`),
+      // The theme's fonts, before the site's own stylesheet (rendering.md §4), Google's hosts connected first.
+      ...fontLinks(theme.font.stylesheet),
       `<link rel="stylesheet" href="${escapeAttr(stylesheetHref)}">`,
       ...scriptTags,
       // Google Analytics (head.analytics, checked with the head above) last.
