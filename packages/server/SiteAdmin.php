@@ -382,13 +382,13 @@ final class SiteAdmin
     /**
      * One of the screen's ways, after Standalone let an admin in: $what is settings, theme or types,
      * or the theme's versions before (GET theme/history) and one put back (POST theme/restore,
-     * site-settings.md §6).
+     * site-settings.md §6.1), and the types' alike (GET types/history, POST types/restore: §6.2).
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
     public function handle(string $method, string $what, string $body): array
     {
-        $ways = ['GET' => ['settings', 'theme', 'types', 'theme/history'], 'POST' => ['settings', 'theme', 'types', 'theme/restore']];
+        $ways = ['GET' => ['settings', 'theme', 'types', 'theme/history', 'types/history'], 'POST' => ['settings', 'theme', 'types', 'theme/restore', 'types/restore']];
         if (!in_array($what, $ways[$method] ?? [], true)) {
             return [405, ['ok' => false, 'reason' => 'method']];
         }
@@ -398,6 +398,7 @@ final class SiteAdmin
                 'theme' => $this->files()->theme(),
                 'theme/history' => $this->files()->themeHistory(),
                 'types' => $this->notASite() ?? $this->files()->types(),
+                'types/history' => $this->notASite() ?? $this->files()->typesHistory(),
             };
         }
         $input = json_decode($body, true);
@@ -412,7 +413,24 @@ final class SiteAdmin
             'theme' => $this->files()->checkTheme($input, $raw) ?? $this->locked(fn (): array => $this->files()->putTheme($input, $raw)),
             'theme/restore' => $this->files()->checkRestore($input) ?? $this->locked(fn (): array => $this->files()->restoreTheme($input)),
             'types' => $this->putTypes($input, $raw),
+            'types/restore' => $this->restoreTypes($input),
         };
+    }
+
+    // A version before of the types put back (site-settings.md §6.2): its look first (dryRun, not held), as a save is.
+    private function restoreTypes(array $input): array
+    {
+        $refused = $this->notASite() ?? $this->files()->checkTypesRestore($input);
+        if ($refused !== null) {
+            return $refused;
+        }
+        if ($input['dryRun'] ?? false) {
+            [$status, $reply] = $this->files()->restoreTypes($input);
+            // Put back where there is no types.json: the pages of data- ids it would close, named (closedPages).
+            $closed = $status === 200 ? $this->files()->closedPages(json_decode(json_encode($reply['types']), true)) : null;
+            return [$status, $reply + ($closed === null ? [] : ['dataPages' => $closed])];
+        }
+        return $this->locked(fn (): array => $this->files()->restoreTypes($input));
     }
 
     private function putTypes(array $input, \stdClass $raw): array

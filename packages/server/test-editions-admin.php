@@ -510,6 +510,36 @@ check($status === 200 && !is_file($typesFile) && !str_contains((string) file_get
 [, , $body] = $get('/api/editions/2027/types');
 check(array_key_exists('types', $body ?? []) && $body['types'] === null && count($body['pluginTypes'] ?? []) === 1, 'the plugin\'s type stays on');
 
+// The types' versions before (site-settings.md §6.2.4): listed, the newest first, and one put back as a save is.
+[$status, $raw, $body] = $get('/api/editions/2027/types/history');
+$versions = $body['versions'] ?? [];
+check($status === 200 && count($versions) === 2 && array_key_exists('hash', $body) && $body['hash'] === null && array_column($versions, 'summary') === [[['id' => 'event', 'label' => '企画', 'fields' => 2]], [['id' => 'event', 'label' => '企画', 'fields' => 2]]]
+    && array_filter(array_column($versions, 'current')) === [], 'an edition\'s types versions before, the newest first: ' . $explain($status, $raw));
+foreach (['../types.json', '..%2Ftypes.json', 'history/' . ($versions[0]['name'] ?? ''), 'theme-20000101-000000.json'] as $name) {
+    [$status, , $body] = $post('/api/editions/2027/types/restore', ['name' => $name, 'expectedHash' => null]);
+    check($status === 400 && ($body['reason'] ?? null) === 'bad-request', 'a name not of a types version is refused: ' . $name);
+}
+[$status, , $body] = $post('/api/editions/2027/types/restore', ['name' => 'types-20000101-000000.json', 'expectedHash' => null]);
+check($status === 404 && ($body['reason'] ?? null) === 'version-unknown', 'a version not kept: 404');
+[$status, , $body] = $post('/api/editions/2027/types/restore', ['name' => $versions[0]['name'] ?? '', 'expectedHash' => str_repeat('a', 64)]);
+check($status === 409 && ($body['reason'] ?? null) === 'types-changed' && !is_file($typesFile), 'read before another\'s change: refused');
+// One of a type a plugin that is on has (put there by hand): not put back.
+file_put_contents($data . '/editions/2027/history/types-20000101-000000.json', json_encode($clash, JSON_UNESCAPED_UNICODE));
+[$status, , $body] = $post('/api/editions/2027/types/restore', ['name' => 'types-20000101-000000.json', 'expectedHash' => null]);
+check($status === 422 && ($body['reason'] ?? null) === 'types-invalid' && str_contains((string) ($body['message'] ?? ''), '出展の一覧') && !is_file($typesFile), 'a version with a plugin\'s type that is on is not put back');
+unlink($data . '/editions/2027/history/types-20000101-000000.json');
+[$status, , $body] = $post('/api/editions/2027/types/restore', ['name' => $versions[1]['name'] ?? '', 'expectedHash' => null, 'dryRun' => true]);
+check($status === 200 && ($body['types'] ?? null) === $event(['a', 'b']) && ($body['affected'] ?? null) === [] && !is_file($typesFile), 'the look: the version\'s declaration, nothing written: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[$status, $raw, $body] = $post('/api/editions/2027/types/restore', ['name' => $versions[0]['name'] ?? '', 'expectedHash' => null]);
+check($status === 200 && ($body['restored'] ?? null) === $versions[0]['name'] && $sha($typesFile) === $versions[0]['hash'] && ($body['rewrote'] ?? 0) >= 1 && str_contains((string) file_get_contents($preview . '/2027/list.html'), '合成の合唱')
+    && count(glob($data . '/editions/2027/history/types-*.json') ?: []) === 2, 'a version put back: the types as they were, the list written with its thing again: ' . $explain($status, substr($raw, 0, 300)));
+$before = $editionsNow();
+[$status] = $request('GET', '/api/editions/2027/types/restore');
+[$s2] = $post('/api/editions/2027/types/history', ['label' => 'x', 'id' => 'x3']);
+check($status === 405 && $s2 === 405 && $editionsNow() === $before, 'types read only by GET, put back only by POST (405 otherwise; no edition made)');
+[$status] = $post('/api/editions/2027/types', ['types' => null, 'expectedHash' => $sha($typesFile)]);
+check($status === 200 && !is_file($typesFile), 'and taken away again');
+
 // ------------------------------------------------- files broken by hand are mended here
 
 // A theme.json that is not JSON: the edition is not served; the theme said as none, with why; a theme put mends it.
@@ -560,10 +590,13 @@ check($status === 422 && ($body['reason'] ?? null) === 'site-settings' && ($body
 $db = new PDO('sqlite:' . $data . '/wge.sqlite');
 $db->exec("UPDATE editions SET state = 'past', archive_path = '2025' WHERE id = 'old'");
 foreach (['settings' => ['settings' => ['name' => 'x', 'blogTitle' => 'y']], 'theme' => ['theme' => null, 'expectedHash' => null], 'types' => ['types' => null, 'expectedHash' => null],
-    'theme/restore' => ['name' => 'theme-20000101-000000.json', 'expectedHash' => null]] as $what => $json) {
+    'theme/restore' => ['name' => 'theme-20000101-000000.json', 'expectedHash' => null], 'types/restore' => ['name' => 'types-20000101-000000.json', 'expectedHash' => null]] as $what => $json) {
     [$status, , $body] = $post('/api/editions/old/' . $what, $json);
     check($status === 409 && ($body['reason'] ?? null) === 'edition-past', "a past edition's {$what} are not written");
 }
+// A past edition's types versions are listed (only not put back: §6.2.4).
+[$status, $raw, $body] = $get('/api/editions/old/types/history');
+check($status === 200 && ($body['versions'] ?? null) === [], 'a past edition\'s types versions are listed: ' . $explain($status, $raw));
 
 // ------------------------------------------------- the server's lock
 
@@ -674,6 +707,39 @@ $before = (string) file_get_contents($data . '/editions/next/theme.json');
 unlink($data . '/.test-fail-rebuild');
 check($status === 500 && ($body['reason'] ?? null) === 'storage' && ($body['restored'] ?? null) === true && file_get_contents($data . '/editions/next/theme.json') === $before, 'a rewrite that stops in the middle is answered in JSON (500 storage), the theme before put back: ' . json_encode($body));
 check(str_contains((string) file_get_contents($preview . '/next/style.css'), '#111111'), 'and its pages written with it again');
+// With 20 versions kept already, the oldest stays when it stops (the review of #304: keep() pruned it before
+// the file was written, and the one kept was taken back: one fewer, and the oldest put back was gone): a
+// theme saved, types saved, and the oldest of the types put back.
+$nextTheme = $data . '/editions/next/theme.json';
+$nextTypes = $data . '/editions/next/types.json';
+$shop = static fn (string $label): array => ['version' => 1, 'types' => [['id' => 'shop', 'label' => $label, 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]];
+[$status] = $post('/api/editions/next/types', ['types' => $shop('店'), 'expectedHash' => $sha($nextTypes)]);
+foreach (['theme' => json_encode($t1), 'types' => null] as $kind => $bytes) {
+    // An hour apart and long ago (keep() takes its own second): the oldest is <kind>-20000101-000000.json.
+    for ($i = 1, $n = 20 - count(glob($data . "/editions/next/history/{$kind}-*.json") ?: []); $i <= $n; $i++) {
+        file_put_contents(sprintf('%s/editions/next/history/%s-200001%02d-000000.json', $data, $kind, $i), $bytes ?? json_encode($shop('店 ' . $i), JSON_UNESCAPED_UNICODE));
+    }
+}
+$themeBefore = (string) file_get_contents($nextTheme);
+$typesBefore = (string) file_get_contents($nextTypes);
+file_put_contents($data . '/.test-fail-rebuild', '');
+[$s1, , $b1] = $post('/api/editions/next/theme', ['theme' => $t2, 'expectedHash' => $sha($nextTheme)]);
+[$s2, , $b2] = $post('/api/editions/next/types', ['types' => $shop('店 改'), 'expectedHash' => $sha($nextTypes)]);
+[$s3, , $b3] = $post('/api/editions/next/types/restore', ['name' => 'types-20000101-000000.json', 'expectedHash' => $sha($nextTypes)]);
+unlink($data . '/.test-fail-rebuild');
+$kept = static fn (string $kind): array => array_map('basename', glob($data . "/editions/next/history/{$kind}-*.json") ?: []);
+check($status === 200 && [$s1, $b1['reason'] ?? null, $b1['restored'] ?? null, $s2, $b2['reason'] ?? null, $b2['restored'] ?? null, $s3, $b3['reason'] ?? null, $b3['restored'] ?? null] === [500, 'storage', true, 500, 'storage', true, 500, 'storage', true]
+    && file_get_contents($nextTheme) === $themeBefore && file_get_contents($nextTypes) === $typesBefore
+    && count($kept('theme')) === 20 && in_array('theme-20000101-000000.json', $kept('theme'), true) && count($kept('types')) === 20 && in_array('types-20000101-000000.json', $kept('types'), true),
+    'stopped with 20 versions kept: the files as they were, the 20 versions as they were, the oldest still there: ' . json_encode([$status, $s1, $s2, $s3, $b3['reason'] ?? null, count($kept('theme')), count($kept('types')), $kept('types')[0] ?? null]));
+// Once it goes through, the oldest is pruned after (20 kept, the types before among them).
+[$status, , $body] = $post('/api/editions/next/types/restore', ['name' => 'types-20000101-000000.json', 'expectedHash' => $sha($nextTypes)]);
+$keptBytes = array_map(static fn (string $name): string => (string) file_get_contents($data . '/editions/next/history/' . $name), $kept('types'));
+check($status === 200 && ($body['restored'] ?? null) === 'types-20000101-000000.json' && count($kept('types')) === 20 && !in_array('types-20000101-000000.json', $kept('types'), true) && in_array($typesBefore, $keptBytes, true),
+    'put back once it goes through: the oldest pruned after, the types before kept: ' . json_encode([$status, $body['reason'] ?? null, $kept('types')]));
+[$status] = $post('/api/editions/next/types', ['types' => null, 'expectedHash' => $sha($nextTypes)]);
+check($status === 200 && !is_file($nextTypes), 'and the types taken away again');
+unset($nextTheme, $nextTypes, $shop, $themeBefore, $typesBefore, $kept, $keptBytes);
 
 // ------------------------------------------------- two made with one id at once
 

@@ -836,6 +836,8 @@ $samples = [
     ['POST', '/api/account/sessions/end-others'], ['POST', '/api/users/nobody/second-factor'], ['GET', '/api/security'], ['POST', '/api/security/quarantine'],
     // The theme's versions before, and one put back (site-settings.md §6.1).
     ['GET', '/api/theme/history'], ['POST', '/api/theme/restore'],
+    // The data types' versions before, and one put back (site-settings.md §6.2).
+    ['GET', '/api/types/history'], ['POST', '/api/types/restore'],
     // The media list (media.md) and a blog's categories and tags (taxonomy.md).
     ['GET', '/api/media'], ['POST', '/api/media/0123456789abcdef.png/delete'], ['GET', '/api/terms'], ['POST', '/api/terms'], ['POST', '/api/pages/nopage/terms'],
     // Taking a WordPress export in (wp-import.md), a block theme's header and footer (theme-import.md §11),

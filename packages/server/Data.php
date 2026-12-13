@@ -33,7 +33,8 @@ final class Data
     /** A picture the editor sent (Api::saveMedia), as written in a page one folder down. */
     private const MEDIA = '#^\.\./media/[0-9a-f]{16}\.(?:jpg|png|gif|webp)$#D';
     private const TYPES = ['text', 'longtext', 'choice', 'image', 'url', 'int', 'ref'];
-    private const MAX_TYPES = 20;
+    /** The types a declaration may have at most (a version of more is listed with no summary: SiteFiles::typesHistory). */
+    public const MAX_TYPES = 20;
     private const MAX_FIELDS = 30;
     private const MAX_VALUES = 50;
     private const MAX_LABEL = 40;

@@ -56,7 +56,7 @@ final class EditionAdmin
         return [200, ['ok' => true, 'editions' => $this->editions->described(), 'switching' => $this->editions->switching(), 'lastSwitch' => $this->editions->lastSwitchSaid()] + ($top === null ? [] : ['top' => $top])];
     }
 
-    /** GET /api/editions/{id}/(settings|theme|types|theme/history). @return array{0: int, 1: array<string, mixed>} */
+    /** GET /api/editions/{id}/(settings|theme|types|theme/history|types/history). @return array{0: int, 1: array<string, mixed>} */
     public function get(string $id, string $what): array
     {
         $row = $this->editions->find($id);
@@ -69,10 +69,12 @@ final class EditionAdmin
             // The theme's versions before (site-settings.md §6).
             'theme/history' => $this->files($row)->themeHistory(),
             'types' => $this->types($row),
+            // The types' versions before (site-settings.md §6.2.4): listed for a past edition too.
+            'types/history' => $this->notASite($row) ?? $this->files($row)->typesHistory(),
         };
     }
 
-    /** POST /api/editions/{id}/(settings|theme|types|remove|theme/restore). @return array{0: int, 1: array<string, mixed>} */
+    /** POST /api/editions/{id}/(settings|theme|types|remove|theme/restore|types/restore). @return array{0: int, 1: array<string, mixed>} */
     public function post(string $id, string $what, string $body): array
     {
         $row = $this->editions->find($id);
@@ -92,6 +94,7 @@ final class EditionAdmin
             'theme' => $this->putTheme($row, $input, $raw),
             'theme/restore' => $this->restoreTheme($row, $input),
             'types' => $this->putTypes($row, $input, $raw),
+            'types/restore' => $this->restoreTypes($row, $input),
             'remove' => $this->remove($row, $input),
         };
     }
@@ -297,6 +300,23 @@ final class EditionAdmin
             return $refused ?? [200, ['ok' => true, 'affected' => $affected]];
         }
         return $this->locked($row, fn (array $row): array => $this->files($row)->putTypes($input, $raw));
+    }
+
+    // A version before of the edition's types put back (site-settings.md §6.2.4), as a save is: its look
+    // first (dryRun, not held); a past edition's at the root, never.
+    private function restoreTypes(array $row, array $input): array
+    {
+        if (Editions::pastAtRoot($row)) {
+            return [409, ['ok' => false, 'reason' => 'edition-past']];
+        }
+        $refused = $this->notASite($row) ?? $this->files($row)->checkTypesRestore($input);
+        if ($refused !== null) {
+            return $refused;
+        }
+        if ($input['dryRun'] ?? false) {
+            return $this->files($row)->restoreTypes($input);
+        }
+        return $this->locked($row, fn (array $row): array => $this->files($row)->restoreTypes($input));
     }
 
     /**
