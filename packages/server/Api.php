@@ -2089,21 +2089,95 @@ final class Api
         }
         $display = $this->pluginDisplays()[$name] ?? null;
         $type = $this->hasData() ? $this->data->type($typeId) : null;
-        $usable = null;
-        if ($display !== null && $display['type'] === $typeId && $type !== null && ($source = Plugins::partSource($display)) !== null) {
+        return $this->displaysUsable[$key] = $this->fitDisplay($name, $display, $typeId, $type, true);
+    }
+
+    /**
+     * usableDisplay's check, of a display as a plugin has it ($display, null for none) and the type as
+     * declared ($type, null for none): what writes with it, or null. $log: one that does not fit is logged.
+     *
+     * @return array{def: Document, fields: array<string, string>, declaration: array<string, array<string, mixed>>}|null
+     */
+    private function fitDisplay(string $name, ?array $display, string $typeId, ?array $type, bool $log): ?array
+    {
+        if ($display === null || $display['type'] !== $typeId || $type === null || ($source = Plugins::partSource($display)) === null) {
+            return null;
+        }
+        try {
+            $def = $this->format->parse($source);
+            $problem = $this->displays()->displayProblem($def, $display['fields'], $type['fields']);
+            if ($problem === null) {
+                return ['def' => $def, 'fields' => $display['fields'], 'declaration' => $type['fields']];
+            }
+            if ($log) {
+                error_log('wge: the display ' . $name . ' of the plugin ' . $display['plugin'] . ' does not fit the type ' . $typeId . ' now: ' . $problem['message']);
+            }
+        } catch (SourceError) {
+            // As one not there.
+        }
+        return null;
+    }
+
+    /**
+     * The lists (Collection) of the published pages, as they would be written with the types $data (null:
+     * none) and the plugins' displays $displays (Plugins::resolve's, by name), for the look of putting a
+     * version of the types back (site-settings.md §6.2.3): each list written as an empty frame
+     * (Data::emptyListWhy: type, group, table, logos) or naming a display that could not be used
+     * ("display", as displayProblemsIn finds them), by page in the order of their ids. A list is told by
+     * its place among the page's lists ("at"), so that two looks of the same pages can be compared.
+     * Things of data types and pages that cannot be read are passed over. Reads, writes nothing.
+     *
+     * @param array<string, array<string, mixed>> $displays
+     * @return list<array{id: string, title: string, lists: list<array{at: int, type: string, reasons: list<string>, display?: string}>}>
+     */
+    public function listProblemsWith(?Data $data, array $displays): array
+    {
+        if ($this->site === null) {
+            return [];
+        }
+        // Behind a front a display is never used (pluginDisplays): the lists are written as naming none.
+        $displays = $this->takesParts() ? $displays : [];
+        $rows = $this->db->query("SELECT p.id, v.source, m.title FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published LEFT JOIN page_meta m ON m.id = p.id
+            WHERE p.id NOT LIKE 'data-%' AND p.id NOT IN (SELECT id FROM deleted_pages) AND instr(v.source, '<Collection') > 0 ORDER BY p.id")->fetchAll(PDO::FETCH_ASSOC);
+        $out = [];
+        foreach ($rows as $r) {
             try {
-                $def = $this->format->parse($source);
-                $problem = $this->displays()->displayProblem($def, $display['fields'], $type['fields']);
-                if ($problem === null) {
-                    $usable = ['def' => $def, 'fields' => $display['fields'], 'declaration' => $type['fields']];
-                } else {
-                    error_log('wge: the display ' . $name . ' of the plugin ' . $display['plugin'] . ' does not fit the type ' . $typeId . ' now: ' . $problem['message']);
-                }
+                $doc = $this->format->parse((string) $r['source']);
             } catch (SourceError) {
-                // As one not there.
+                continue;
+            }
+            $lists = [];
+            $at = 0;
+            $walk = function (array $nodes) use (&$walk, &$lists, &$at, $data, $displays): void {
+                foreach ($nodes as $n) {
+                    if ($n->type === 'Collection') {
+                        $props = array_filter($n->props, 'is_string');
+                        $typeId = $props['type'] ?? '';
+                        $name = $props['display'] ?? null;
+                        $usable = $name !== null && $this->fitDisplay($name, $displays[$name] ?? null, $typeId, $data?->type($typeId), false) !== null;
+                        $reasons = [];
+                        if ($name !== null && !$usable) {
+                            $reasons[] = 'display';
+                        }
+                        $why = $data === null ? 'type' : $data->emptyListWhy($props, $usable);
+                        if ($why !== null) {
+                            $reasons[] = $why;
+                        }
+                        if ($reasons !== []) {
+                            $lists[] = ['at' => $at, 'type' => $typeId, 'reasons' => $reasons] + ($name === null ? [] : ['display' => $name]);
+                        }
+                        $at++;
+                    } elseif ($n->type !== 'text' && $n->type !== 'comment' && $n->children !== null) {
+                        $walk($n->children);
+                    }
+                }
+            };
+            $walk($doc->children);
+            if ($lists !== []) {
+                $out[] = ['id' => (string) $r['id'], 'title' => mb_substr((string) $r['title'], 0, 200), 'lists' => $lists];
             }
         }
-        return $this->displaysUsable[$key] = $usable;
+        return $out;
     }
 
     /**

@@ -4,7 +4,7 @@
 // rules the server checks it by (data-core.mjs). The front in front of the server passes only
 // index.html and posts.html, so the form is a view of posts.html.
 
-import { asFormReads, checkEntry, decode, decodeTr, encode, entryId, firstMissing, keyExample, maxSideOf, mergeFields, randomKey, readKey, readValue } from './data-core.mjs';
+import { asFormReads, checkEntry, decode, decodeTr, encode, entryId, firstMissing, keyExample, maxSideOf, mergeFields, randomKey, readKey, readValue, unknownFields } from './data-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import { LANG_NAMES, LANG_WORDS } from './posts-core.mjs';
 
@@ -418,6 +418,14 @@ export function createEntries(types, deps) {
       note.className = 'posts-hint';
       const main = LANG_WORDS[deps.langs[0]] ?? deps.langs[0];
       note.textContent = others.map((l) => `「${LANG_NAMES[l] ?? l}」の欄は${LANG_WORDS[l] ?? l}のページに表示されます。`).join('') + `空欄のときは${main}の内容が表示されます。`;
+      box.append(note);
+    }
+    // Values of fields the type no longer has (site-settings.md §6.2.2): named, never shown; nothing is sent.
+    const unknown = unknownFields(form.type, form.savedSource ?? '');
+    if (unknown.length > 0) {
+      const note = document.createElement('p');
+      note.className = 'posts-hint entry-unknown';
+      note.textContent = `今のデータの種類に無い項目の値があります（${unknown.join('、')}）。保存すると、この値は下書きから外れます。公開中の版と履歴には残るので、データの種類を元に戻せば使えます。`;
       box.append(note);
     }
     for (const field of form.type.fields) box.append(fieldRow(field, values[field.name], tr));

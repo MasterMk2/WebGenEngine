@@ -2076,6 +2076,51 @@ check($status === 200 && hash_file('sha256', $typesFile) === $typesHash && $entr
     'and can be gone back from: the types as before, the things untouched and found again, the published files the same bytes: ' . json_encode([$status, $body['reason'] ?? null, $there, array_keys(array_diff_assoc($bytesAfter, $bytesBefore) + array_diff_key($bytesBefore, $bytesAfter))]));
 $ss('POST', '/api/pages/data-stalls-b/delete', []);
 $ss('POST', '/api/pages/data-sponsors-a/delete', []);
+// What else the types would change (site-settings.md §6.2.3, PR 3). Things that would lack a value
+// publishing needs ("incomplete", the save's look too); things of a type gone that are set to be published
+// at a time ("scheduled", which fails then); and, in the look of a version alone, the lists of the
+// published pages written as empty frames with it ("collections") and the forms' rules left naming what it
+// does not have ("rules"). Only what is new: what is so already is said where it is.
+$decl3 = $decl2;
+$decl3['types'][0]['fields'][1]['required'] = true;
+file_put_contents($ssDir . '/history/types-20000110-000000.json', json_encode($decl3, JSON_UNESCAPED_UNICODE));
+$soon = (new DateTimeImmutable('+2 days', new DateTimeZone('Asia/Tokyo')))->format('Y-m-d\TH:i');
+[$s1] = $ss('POST', '/api/pages/data-sponsors-c/load', ['initialSource' => $ssEntry(['name' => '合成の書店']), 'create' => true]);
+[$s2] = $ss('POST', '/api/pages/data-stalls-d/load', ['initialSource' => $ssEntry(['name' => '合成の焼きそば']), 'create' => true]);
+$ss('POST', '/api/pages/data-sponsors-e/load', ['initialSource' => $ssEntry([]), 'create' => true]);
+[$s3] = $ss('POST', '/api/pages/data-stalls-d/schedule', ['revision' => 0, 'at' => $soon]);
+$ss('POST', '/api/pages/lists/load', ['initialSource' => "<Section>\n  <Collection type=\"stalls\" />\n  <Collection type=\"sponsors\" view=\"table\" />\n  <Collection type=\"gone\" />\n</Section>\n", 'meta' => ['title' => '一覧', 'path' => 'lists.html']]);
+[$s4] = $ss('POST', '/api/pages/lists/publish', ['revision' => 0]);
+file_put_contents($ssDir . '/rules.json', json_encode(['version' => 1, 'rules' => [
+    ['id' => 'stall-apply', 'label' => '出展の申し込み', 'on' => ['form' => 'apply'], 'do' => [['action' => 'entry', 'type' => 'stalls', 'map' => ['name' => 'name']]]],
+    ['id' => 'sponsor-apply', 'label' => '協賛の申し込み', 'on' => ['form' => 'sponsor'], 'do' => [['action' => 'entry', 'type' => 'sponsors', 'map' => ['name' => 'name', 'url' => 'site', 'nope' => 'x']]]],
+    ['id' => 'notice', 'label' => '知らせ', 'on' => ['form' => 'apply'], 'do' => [['action' => 'notify', 'subject' => '申し込み']]],
+]], JSON_UNESCAPED_UNICODE));
+check($s1 === 200 && $s2 === 200 && $s3 === 200 && $s4 === 200, 'a thing with no address, one set to be published, a page of lists, rules: ' . json_encode([$s1, $s2, $s3, $s4]));
+[$status, , $body] = $ss('POST', '/api/types/restore', ['name' => 'types-20000110-000000.json', 'expectedHash' => $typesHash, 'dryRun' => true]);
+check($status === 200 && ($body['affected'] ?? null) === [['type' => 'sponsors', 'label' => '協賛', 'reason' => 'incomplete', 'items' => 2, 'ids' => ['data-sponsors-a', 'data-sponsors-c']]]
+    && ($body['collections'] ?? null) === [] && ($body['rules'] ?? null) === [] && hash_file('sha256', $typesFile) === $typesHash,
+    'a version making an item required: the things it would leave without it (not the draft empty already: data-sponsors-e), nothing else: ' . json_encode($body['affected'] ?? $body, JSON_UNESCAPED_UNICODE));
+[$status, , $body] = $ss('POST', '/api/types', ['types' => $decl3, 'expectedHash' => $typesHash, 'dryRun' => true]);
+check($status === 200 && ($body['affected'] ?? null) === [['type' => 'sponsors', 'label' => '協賛', 'reason' => 'incomplete', 'items' => 2, 'ids' => ['data-sponsors-a', 'data-sponsors-c']]]
+    && !array_key_exists('collections', $body) && !array_key_exists('rules', $body), 'the save\'s look says them too (the lists and the rules are the version\'s only): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[$status, , $body] = $ss('POST', '/api/types/restore', ['name' => $kept['name'] ?? '', 'expectedHash' => $typesHash, 'dryRun' => true]);
+check($status === 200 && ($body['affected'] ?? null) === [['type' => 'stalls', 'label' => '出展', 'reason' => 'removed', 'items' => 2, 'ids' => ['data-stalls-b', 'data-stalls-d'], 'scheduled' => 1]],
+    'a version without the type: its things, and how many are set to be published (they would fail): ' . json_encode($body['affected'] ?? $body, JSON_UNESCAPED_UNICODE));
+check(($body['collections'] ?? null) === [['id' => 'lists', 'title' => '一覧', 'type' => 'stalls', 'reason' => 'type']],
+    'the lists it would write as empty frames, not those that are so now (a table the type does not say how, a type there is not): ' . json_encode($body['collections'] ?? null, JSON_UNESCAPED_UNICODE));
+check(($body['rules'] ?? null) === [
+    ['rule' => 0, 'id' => 'stall-apply', 'label' => '出展の申し込み', 'problems' => [['code' => 'no-type', 'message' => 'データの種類「stalls」がありません']]],
+    ['rule' => 1, 'id' => 'sponsor-apply', 'label' => '協賛の申し込み', 'problems' => [['code' => 'no-item', 'message' => 'データの種類「協賛」に項目「url」がありません']]],
+], 'the rules it would leave naming a type or an item there is not, not what is so now (the item nope) nor of the forms: ' . json_encode($body['rules'] ?? null, JSON_UNESCAPED_UNICODE));
+check(hash_file('sha256', $typesFile) === $typesHash, 'the looks write nothing');
+unlink($ssDir . '/rules.json');
+unlink($ssDir . '/history/types-20000110-000000.json');
+foreach (['lists', 'data-stalls-d', 'data-sponsors-c', 'data-sponsors-e'] as $id) {
+    $ss('POST', '/api/pages/' . $id . '/delete', []);
+}
+unset($decl3, $soon);
+
 unset($decl2, $kept, $back, $byName, $large, $noName, $tablesBefore, $bytesBefore, $bytesAfter, $entryTables, $siteBytes);
 
 // What settings.php gives comes first, and is shown read only.

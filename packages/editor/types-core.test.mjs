@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   addField, addType, affectedWords, changed, dataPagesWords, declToSend, FIELD_NAME, fieldsFor, fieldWords, formOf, idFromName, KIND_WORDS, KINDS, LIMITS, OPERATIONS, otherLangs, pageAddress,
-  pageChoices, pagePathOf, placeOf, PLACES, pluginTargets, pointing, readAffected, readTypes, readTypesHistory, refusalWords, removeType, renameType, restoreClosing, restoredWords, restoreQuestion, restoreRefusal, sameDecl, setTypeKey, setWords, splitAffected, TYPE_ID,
+  labelsOf, listsLostWords, pageChoices, pagePathOf, placeOf, readRestoreLook, rulesLostWords, PLACES, pluginTargets, pointing, readAffected, readTypes, readTypesHistory, refusalWords, removeType, renameType, restoreClosing, restoredWords, restoreQuestion, restoreRefusal, sameDecl, setTypeKey, setWords, splitAffected, TYPE_ID,
   summaryWords, typeIdTyped, typesBody, typeWords, uniqueId, versionChanges, withAutoIds,
 } from './types-core.mjs';
 
@@ -376,4 +376,55 @@ test('putting a version back: the question, the closing words, the result and th
     '識別名が「data-」で始まるページ 7 件が、エディタで開けなくなります（A、data-b、C、D、E ほか 2 件）。');
   assert.equal(dataPagesWords(null), '');
   assert.equal(dataPagesWords({ count: 0, pages: [] }), '');
+});
+
+test('the look of a change: things emptied of a required value, things of a type gone set to be published (site-settings.md §6.2.2)', () => {
+  const a = readAffected([
+    { type: 'exhibitor', label: '出展', reason: 'incomplete', items: 2, ids: ['data-exhibitor-a', 'data-exhibitor-b'] },
+    { type: 'slot', label: '枠', reason: 'removed', items: 3, ids: [], scheduled: 1 },
+    { type: 'slot', label: '枠', reason: 'invalid', items: 1, ids: [], scheduled: 4 },
+    { type: 'x', label: 'X', reason: 'later', items: 1, ids: [] },
+  ]);
+  assert.deepEqual(a.map((x) => [x.reason, x.scheduled]), [['incomplete', undefined], ['removed', 1], ['invalid', undefined], ['invalid', undefined]]);
+  assert.equal(affectedWords(a[0]), '「出展」のデータ 2 件で、必須の項目が空になります。公開中のものはページに表示されたままですが、入力するまで再公開できません。');
+  assert.match(affectedWords(a[1]), /再び表示されます）。このうち 1 件には予約公開があり、その時刻までにデータの種類を元に戻さないと、公開できずに失敗になります。$/);
+  assert.doesNotMatch(affectedWords({ ...a[1], scheduled: undefined }), /予約/);
+  // The save's look: an emptied one fresh, one empty already old.
+  const { fresh, old } = splitAffected(a.slice(0, 1), [{ type: 'exhibitor', reason: 'incomplete', ids: ['data-exhibitor-a'] }]);
+  assert.deepEqual([fresh[0].ids, old[0].ids], [['data-exhibitor-b'], ['data-exhibitor-a']]);
+});
+
+test('the look of putting a version back: the lists and the rules it would change, read and said (site-settings.md §6.2.3)', () => {
+  const look = readRestoreLook({
+    collections: [
+      { id: 'lists', title: '一覧', type: 'stalls', reason: 'type' },
+      { id: 'top', title: ' ', type: 'sponsors', reason: 'table' },
+      { id: 'logos', title: 'ロゴ', type: 'sponsors', reason: 'display', display: 'cards-big' },
+      { id: 'bad', type: 7, reason: 'type' }, null,
+    ],
+    rules: [
+      { rule: 0, id: 'stall-apply', label: '出展の申し込み', problems: [{ code: 'no-type', message: 'データの種類「stalls」がありません' }] },
+      { rule: 1, id: 'empty', label: 'x', problems: [] },
+      { rule: 2, id: 'many', label: '', problems: [1, 2, 3, 4].map((n) => ({ code: 'no-item', message: `項目${n}がありません。` })) },
+    ],
+  });
+  assert.equal(look.collections.length, 3);
+  assert.deepEqual(look.rules.map((r) => r.id), ['stall-apply', 'many']);
+  const lists = listsLostWords(look.collections, labelsOf({ types: [{ id: 'sponsors', label: '協賛' }] }, null, { types: [{ id: 'stalls', label: '出展' }] }));
+  assert.equal(lists.lead, '公開中のページのデータの一覧 3 件が、次のように変わります。');
+  assert.deepEqual(lists.items, [
+    'ページ「一覧」の「出展」の一覧：データの種類がなくなるため、空の枠になります。',
+    'ページ「top」の「協賛」の一覧：データの種類に表の列がなくなるため、空の枠になります（表示形式「表」）。',
+    'ページ「ロゴ」の「協賛」の一覧：表示の形「cards-big」が使えなくなるため、表示の形なしで表示されます。',
+  ]);
+  const seven = listsLostWords(Array.from({ length: 7 }, (_, i) => ({ id: `p${i}`, title: '', type: 'gone', reason: 'group' })));
+  assert.equal(seven.items.length, 6);
+  assert.equal(seven.items[0], 'ページ「p0」の「gone」の一覧：分類する項目が選択肢の項目でなくなるため、空の枠になります。');
+  assert.equal(seven.items[5], 'ほか 2 件');
+  const rules = rulesLostWords(look.rules);
+  assert.equal(rules.lead, 'フォームのルール 2 件に、ルールの画面で知らせが付きます（ルールは変更しません）。');
+  assert.deepEqual(rules.items, ['ルール「出展の申し込み」：データの種類「stalls」がありません。', 'ルール「many」：項目1がありません。項目2がありません。項目3がありません。（ほか 1 件）']);
+  assert.equal(listsLostWords([]), null);
+  assert.equal(rulesLostWords(readRestoreLook({}).rules), null);
+  assert.deepEqual(readRestoreLook(null), { collections: [], rules: [] });
 });

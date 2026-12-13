@@ -530,9 +530,28 @@ check($status === 422 && ($body['reason'] ?? null) === 'types-invalid' && str_co
 unlink($data . '/editions/2027/history/types-20000101-000000.json');
 [$status, , $body] = $post('/api/editions/2027/types/restore', ['name' => $versions[1]['name'] ?? '', 'expectedHash' => null, 'dryRun' => true]);
 check($status === 200 && ($body['types'] ?? null) === $event(['a', 'b']) && ($body['affected'] ?? null) === [] && !is_file($typesFile), 'the look: the version\'s declaration, nothing written: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+check(($body['collections'] ?? null) === [] && ($body['rules'] ?? null) === [], 'with no types now, the look of one bringing the type back finds no list made empty, and no rules: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+
 [$status, $raw, $body] = $post('/api/editions/2027/types/restore', ['name' => $versions[0]['name'] ?? '', 'expectedHash' => null]);
 check($status === 200 && ($body['restored'] ?? null) === $versions[0]['name'] && $sha($typesFile) === $versions[0]['hash'] && ($body['rewrote'] ?? 0) >= 1 && str_contains((string) file_get_contents($preview . '/2027/list.html'), '合成の合唱')
     && count(glob($data . '/editions/2027/history/types-*.json') ?: []) === 2, 'a version put back: the types as they were, the list written with its thing again: ' . $explain($status, substr($raw, 0, 300)));
+// What else a version would change (site-settings.md §6.2.3, PR 3), put there by hand: one making a new
+// item required leaves the things without it ("incomplete"); one without the type writes the list as an empty
+// frame ("collections"). The edition has no rules.
+$withPlace = $event(['a', 'b']);
+$withPlace['types'][0]['fields'][] = ['name' => 'place', 'label' => '場所', 'type' => 'text', 'required' => true];
+file_put_contents($data . '/editions/2027/history/types-20000102-000000.json', json_encode($withPlace, JSON_UNESCAPED_UNICODE));
+file_put_contents($data . '/editions/2027/history/types-20000103-000000.json', json_encode(['version' => 1, 'types' => [['id' => 'other', 'label' => '別', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]], JSON_UNESCAPED_UNICODE));
+[$status, $raw, $body] = $post('/api/editions/2027/types/restore', ['name' => 'types-20000102-000000.json', 'expectedHash' => $sha($typesFile), 'dryRun' => true]);
+check($status === 200 && ($body['affected'] ?? null) === [['type' => 'event', 'label' => '企画', 'reason' => 'incomplete', 'items' => 2, 'ids' => ['data-event-x', 'data-event-y']]]
+    && ($body['collections'] ?? null) === [] && ($body['rules'] ?? null) === [], 'the look of a version making an item required: the things left without it: ' . $explain($status, $raw));
+[$status, $raw, $body] = $post('/api/editions/2027/types/restore', ['name' => 'types-20000103-000000.json', 'expectedHash' => $sha($typesFile), 'dryRun' => true]);
+check($status === 200 && ($body['affected'] ?? null) === [['type' => 'event', 'label' => '企画', 'reason' => 'removed', 'items' => 2, 'ids' => ['data-event-x', 'data-event-y']]]
+    && ($body['collections'] ?? null) === [['id' => 'list', 'title' => '企画', 'type' => 'event', 'reason' => 'type']] && ($body['rules'] ?? null) === [],
+    'the look of a version without the type: its things, and the list it would write as an empty frame: ' . $explain($status, $raw));
+unlink($data . '/editions/2027/history/types-20000102-000000.json');
+unlink($data . '/editions/2027/history/types-20000103-000000.json');
+
 $before = $editionsNow();
 [$status] = $request('GET', '/api/editions/2027/types/restore');
 [$s2] = $post('/api/editions/2027/types/history', ['label' => 'x', 'id' => 'x3']);

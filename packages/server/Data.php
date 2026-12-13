@@ -711,6 +711,28 @@ final class Data
         return strlen($key) <= self::MAX_ID - strlen(self::PREFIX) - strlen($type) - 1 && preg_match(self::KEY, $key) === 1;
     }
 
+    /**
+     * The names of the values a thing's content has that its type does not declare (a type changed since
+     * it was saved, site-settings.md §6.2.2): of its fields and its translations, each once, in code point
+     * order; [] for content that cannot be read. The same as data-core.mjs's unknownFields (fixtures/data.json).
+     *
+     * @return list<string>
+     */
+    public static function unknownFields(array $type, mixed $source): array
+    {
+        $doc = self::parse($source);
+        if ($doc === null) {
+            return [];
+        }
+        $names = array_map('strval', array_keys($doc['fields']));
+        foreach ($doc['tr'] ?? [] as $of) {
+            array_push($names, ...array_map('strval', array_keys($of)));
+        }
+        $unknown = array_values(array_unique(array_filter($names, static fn (string $k): bool => !isset($type['fields'][$k]))));
+        sort($unknown, SORT_STRING);
+        return $unknown;
+    }
+
     /** The first required field that is empty, in the declared order (publishing needs them, data.md §3). */
     public static function firstMissing(array $type, string $source): ?string
     {
@@ -845,20 +867,13 @@ final class Data
     public function render(array $props, \Closure $published, string $indent, \Closure $relative, ?string $here = null, string $lang = 'ja', ?string $translate = null, ?\Closure $pageIn = null, ?\Closure $display = null): ?string
     {
         $words = self::WORDS[$lang] ?? self::WORDS['ja'];
-        $type = $this->types[$props['type'] ?? ''] ?? null;
-        if ($type === null) {
+        if ($this->emptyListWhy($props, $display !== null) !== null) {
             return null;
         }
+        $type = $this->types[$props['type']];
         $group = $props['group'] ?? null;
-        if ($group !== null && ($type['fields'][$group]['type'] ?? null) !== 'choice') {
-            return null;
-        }
-        // A table or logos of a type that does not say how is left empty (data.md §9.5). A display
-        // writes the things itself: "view" is not its.
+        // A display writes the things itself: "view" is not its.
         $view = $display === null ? $props['view'] ?? 'cards' : 'display';
-        if (($view === 'table' && $type['table'] === []) || ($view === 'logos' && $type['logo'] === null)) {
-            return null;
-        }
         $level = isset($props['level']) ? (int) $props['level'] : 2;
         $in = $indent . '  ';
         $things = $published($type['id']);
@@ -940,6 +955,33 @@ final class Data
             $out .= $in . "</section>\n";
         }
         return $out;
+    }
+
+    /**
+     * Why a list (a Collection's attributes) is written as an empty frame with these types (render()
+     * gives null), or null when it is not: "type" (no such type), "group" (its group is not a choice
+     * field of it), "table" or "logos" (the type does not say how, data.md §9.5; not with a display that
+     * can be used, $display, which writes the things itself). Asked by the look of putting types back
+     * too (site-settings.md §6.2.3).
+     */
+    public function emptyListWhy(array $props, bool $display = false): ?string
+    {
+        $type = $this->types[$props['type'] ?? ''] ?? null;
+        if ($type === null) {
+            return 'type';
+        }
+        $group = $props['group'] ?? null;
+        if ($group !== null && ($type['fields'][$group]['type'] ?? null) !== 'choice') {
+            return 'group';
+        }
+        $view = $display ? 'display' : $props['view'] ?? 'cards';
+        if ($view === 'table' && $type['table'] === []) {
+            return 'table';
+        }
+        if ($view === 'logos' && $type['logo'] === null) {
+            return 'logos';
+        }
+        return null;
     }
 
     /**

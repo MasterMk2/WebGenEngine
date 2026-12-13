@@ -136,6 +136,21 @@ export function checkEntry(type, source, langs = []) {
   return null;
 }
 
+/**
+ * The names of the values a thing's content has that its type does not declare (a type changed since
+ * it was saved, site-settings.md §6.2.2): of its fields and its translations, each once, in code point
+ * order; [] for content that cannot be read. Saving the thing leaves them out of its draft (encode).
+ * The same as Data.php's unknownFields (fixtures/data.json).
+ */
+export function unknownFields(type, source) {
+  const doc = parse(source);
+  if (doc === null) return [];
+  const byName = new Set(type.fields.map((f) => f.name));
+  const names = new Set(Object.keys(doc.fields));
+  for (const of of Object.values(doc.tr ?? {})) for (const name of Object.keys(of)) names.add(name);
+  return [...names].filter((n) => !byName.has(n)).sort(byCodePoint);
+}
+
 const isEmpty = (v) => v === '' || v === null || v === undefined;
 
 /** The first required field that is empty (the title's always is), in the declared order. */

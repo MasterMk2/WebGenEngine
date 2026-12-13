@@ -575,7 +575,7 @@ final class SiteFiles
             return $refused;
         }
         if ($input['dryRun'] ?? false) {
-            return [200, ['ok' => true, 'types' => $raw, 'affected' => $affected]];
+            return [200, ['ok' => true, 'types' => $raw, 'affected' => $affected] + $this->restoreLook($types)];
         }
         $this->hook('write');
         [$error, $rewrote, $unserved, $more] = $this->replace($file, $bytes, 'types');
@@ -641,11 +641,15 @@ final class SiteFiles
 
     /**
      * The things that the new types leave out or no longer fit (editions.md §4): of each type, those
-     * not deleted. "removed": the type is gone (they are on no page, and cannot be opened); "invalid":
+     * not deleted. "removed": the type is gone (they are on no page, and cannot be opened), with how many
+     * of them are set to be published at a time ("scheduled", when any: that fails then); "invalid":
      * the draft or the version published is not of the new type (it stays on the pages as published,
-     * but cannot be saved or published again as it is).
+     * but cannot be saved or published again as it is); "incomplete": of the new type, but a value
+     * publishing needs that the types now do not is empty in either (site-settings.md §6.2.2: it stays
+     * published, but cannot be published again until it is filled in). Each thing is said once, for
+     * the first of these.
      *
-     * @return list<array{type: string, label: string, reason: string, items: int, ids: list<string>}>
+     * @return list<array{type: string, label: string, reason: string, items: int, ids: list<string>, scheduled?: int}>
      */
     private function affected(array|string $before, array|string $after): array
     {
@@ -675,16 +679,131 @@ final class SiteFiles
                 || ($r['live'] !== null && Data::checkEntry($type, (string) $r['live'], $langs) !== null);
             if ($bad) {
                 $found[$of[0]]['invalid'][] = (string) $r['id'];
+                continue;
+            }
+            // Of the type, but a field publishing needs (required, or the title) left empty by it, in the
+            // draft or the version published (§6.2.2). Not one empty already: a draft not filled in yet
+            // (one a form's rule made, say) is as it was, and would be said at every look.
+            $was = $now->type($of[0]);
+            $emptied = static fn (string $source): bool => Data::firstMissing($type, $source) !== null && Data::firstMissing($was, $source) === null;
+            if ($emptied((string) $r['draft_source']) || ($r['live'] !== null && $emptied((string) $r['live']))) {
+                $found[$of[0]]['incomplete'][] = (string) $r['id'];
             }
         }
         $out = [];
         foreach ($now->typeIds() as $typeId) {
-            foreach (['removed', 'invalid'] as $reason) {
+            foreach (['removed', 'invalid', 'incomplete'] as $reason) {
                 if (isset($found[$typeId][$reason])) {
                     $label = ($reason === 'removed' ? $now->type($typeId) : $next->type($typeId))['label'];
-                    $out[] = ['type' => $typeId, 'label' => (string) $label, 'reason' => $reason, 'items' => count($found[$typeId][$reason]), 'ids' => $found[$typeId][$reason]];
+                    $ids = $found[$typeId][$reason];
+                    // A thing of a type gone that is set to be published fails at its time (Api::publishDue): how many.
+                    $scheduled = $reason === 'removed' ? $this->scheduled($db, $ids) : 0;
+                    $out[] = ['type' => $typeId, 'label' => (string) $label, 'reason' => $reason, 'items' => count($ids), 'ids' => $ids] + ($scheduled > 0 ? ['scheduled' => $scheduled] : []);
                 }
             }
+        }
+        return $out;
+    }
+
+    /** How many of the pages $ids are set to be published at a time and have not failed (Schedules); 0 without the table. */
+    private function scheduled(PDO $db, array $ids): int
+    {
+        $n = 0;
+        try {
+            foreach (array_chunk($ids, 500) as $chunk) {
+                $q = $db->prepare('SELECT COUNT(*) FROM schedules WHERE failed IS NULL AND page IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')');
+                $q->execute($chunk);
+                $n += (int) $q->fetchColumn();
+            }
+        } catch (\PDOException) {
+            // No schedule was ever made (the table is made with the first).
+            return 0;
+        }
+        return $n;
+    }
+
+    /**
+     * What else putting a version of the types back would change (site-settings.md §6.2.3), for its
+     * look: "collections", the lists of the published pages that are written as empty frames, or lose
+     * their display, with the version and not now (Api::listProblemsWith; by page, each list and why);
+     * "rules", the forms' rules (rules.json) the version leaves naming a type or an item there is not,
+     * or one data cannot be copied into (FormRules::refs: no-type, no-item, item-kind), not so now.
+     * Only what is new: what is so already is said where it is (the list of pages, the rules' screen).
+     *
+     * @return array{collections: list<array<string, mixed>>, rules: list<array<string, mixed>>}
+     */
+    private function restoreLook(?array $types): array
+    {
+        [$base] = self::readJson($this->dataDir . '/types.json', true);
+        $before = $this->pluginsOf(is_array($base) ? $base : null);
+        $after = $this->pluginsOf($types);
+        if (!is_array($before) || !is_array($after)) {
+            return ['collections' => [], 'rules' => []];
+        }
+        return ['collections' => $this->listsLost($before, $after), 'rules' => $this->rulesLost($before, $after)];
+    }
+
+    /** @return list<array{id: string, title: string, type: string, reason: string, display?: string}> */
+    private function listsLost(array $before, array $after): array
+    {
+        $site = ($this->open)();
+        if (is_string($site)) {
+            return [];
+        }
+        $was = [];
+        foreach ($site['api']->listProblemsWith($before['data'], $before['displays'] ?? []) as $page) {
+            foreach ($page['lists'] as $list) {
+                $was[$page['id'] . "\0" . $list['at']] = $list['reasons'];
+            }
+        }
+        $out = [];
+        foreach ($site['api']->listProblemsWith($after['data'], $after['displays'] ?? []) as $page) {
+            foreach ($page['lists'] as $list) {
+                $new = array_values(array_diff($list['reasons'], $was[$page['id'] . "\0" . $list['at']] ?? []));
+                // An empty frame says more than its display not being used: the list is said once.
+                if (count($new) > 1) {
+                    $new = array_values(array_diff($new, ['display']));
+                }
+                foreach ($new as $reason) {
+                    $out[] = ['id' => $page['id'], 'title' => $page['title'], 'type' => $list['type'], 'reason' => $reason] + (isset($list['display']) ? ['display' => $list['display']] : []);
+                }
+            }
+        }
+        return $out;
+    }
+
+    /** @return list<array{rule: int, id: string, label: string, problems: list<array{code: string, message: string}>}> */
+    private function rulesLost(array $before, array $after): array
+    {
+        // The forms' rules are the standalone site's (its entry loads them; the front's editions have none).
+        if (!class_exists(FormRules::class, false)) {
+            return [];
+        }
+        $file = $this->dataDir . '/' . FormRules::FILE;
+        if (!is_file($file)) {
+            return [];
+        }
+        [$doc] = FormRules::read((string) file_get_contents($file));
+        if ($doc === null) {
+            return [];
+        }
+        $rules = json_decode(json_encode($doc, JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR)['rules'] ?? [];
+        // Only what the types decide: the forms are not asked (no form is given, so none of theirs is said).
+        $typed = static fn (array $p): bool => in_array($p['code'], ['no-type', 'no-item', 'item-kind'], true);
+        $refs = static fn (array $of): array => array_values(array_filter(FormRules::refs($rules, [], $of['data']?->forEditor() ?? []), $typed));
+        $was = [];
+        foreach ($refs($before) as $p) {
+            $was[$p['rule'] . "\0" . $p['at'] . "\0" . $p['code']] = true;
+        }
+        $by = [];
+        foreach ($refs($after) as $p) {
+            if (!isset($was[$p['rule'] . "\0" . $p['at'] . "\0" . $p['code']])) {
+                $by[$p['rule']][] = ['code' => $p['code'], 'message' => $p['message']];
+            }
+        }
+        $out = [];
+        foreach ($by as $i => $problems) {
+            $out[] = ['rule' => (int) $i, 'id' => (string) ($rules[$i]['id'] ?? ''), 'label' => (string) ($rules[$i]['label'] ?? ''), 'problems' => $problems];
         }
         return $out;
     }

@@ -1092,6 +1092,10 @@ foreach ($dataFixture['cases'] as $c) {
         check(Data::firstMissing($fixtureType, $c['source']) === $c['missing'], "data.json: {$c['name']}: missing");
         check(Data::titleOf($fixtureType, $c['source']) === $c['title'], "data.json: {$c['name']}: title");
     }
+    // The names of values the type does not have (site-settings.md §6.2.2), as data-core.mjs's unknownFields.
+    if (array_key_exists('unknown', $c)) {
+        check(Data::unknownFields($fixtureType, $c['source']) === $c['unknown'], "data.json: {$c['name']}: unknown");
+    }
 }
 
 // The declaration as the form of the editions' screen changes it (fixtures/declarations.json, run by
