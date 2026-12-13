@@ -6851,6 +6851,70 @@ final class Api
 }
 
 /**
+ * The limits of time the installer found this server's PHP to have (php-limits.json in the data
+ * folder: tools/installer.php's wge_measure_limits; docs/design/installer.md §16.1), read in one place:
+ * {"v":1, "at", "php", "sapi", "time":{"limit":seconds (0: none), "extend":bool}, "memory":{...}}.
+ * A record this version cannot read (no file, a link, not JSON, "v" not 1, a limit not a whole number
+ * of 1 to 86400 seconds) is none. So is one of another PHP than the one running (its "sapi": the web's
+ * PHP measured, read by the command line's cron, whose max_execution_time is usually none). The
+ * memory is not gone by: the PHP running reads its own memory_limit (Rewrites).
+ */
+final class Limits
+{
+    /** The same name as Rewrites::LIMITS_FILE and the installer's WGE_LIMITS_FILE. */
+    public const FILE = Rewrites::LIMITS_FILE;
+    /**
+     * Below so many seconds, a time limit set_time_limit(0) could not lift is said before the long ways
+     * that cannot be split (a WordPress import, a backup taken out): a large one may be cut off there.
+     */
+    public const SHORT = 300;
+
+    /** @var array{0: ?int, 1: ?bool}|null the seconds and whether they could be extended, once read */
+    private ?array $time = null;
+
+    public function __construct(
+        /** The record (FILE in the data folder); null: none. */
+        private readonly ?string $file,
+        /** The PHP running (PHP_SAPI; the tests give another). */
+        private readonly string $sapi = PHP_SAPI,
+    ) {
+    }
+
+    /** The record's max_execution_time, when it is of this PHP; null: none to go by. */
+    public function seconds(): ?int
+    {
+        return $this->time()[0];
+    }
+
+    /**
+     * The seconds the long ways are cut off at: the record's, where set_time_limit could not extend
+     * them and they are below SHORT; null: not known to be short.
+     */
+    public function cutShort(): ?int
+    {
+        [$seconds, $extend] = $this->time();
+        return $seconds !== null && $extend === false && $seconds < self::SHORT ? $seconds : null;
+    }
+
+    /** @return array{0: ?int, 1: ?bool} */
+    private function time(): array
+    {
+        if ($this->time === null) {
+            $this->time = [null, null];
+            $text = $this->file === null || is_link($this->file) ? false : @file_get_contents($this->file, false, null, 0, 4096);
+            $record = is_string($text) ? json_decode($text, true) : null;
+            $time = is_array($record) && ($record['v'] ?? null) === 1 && ($record['sapi'] ?? null) === $this->sapi && is_array($record['time'] ?? null) ? $record['time'] : null;
+            $limit = $time['limit'] ?? null;
+            if (is_int($limit) && $limit >= 1 && $limit <= 86400) {
+                $this->time = [$limit, is_bool($time['extend'] ?? null) ? $time['extend'] : null];
+            }
+        }
+        return $this->time;
+    }
+}
+
+
+/**
  * The published pages written again a step at a time (site.md §3.2, classic-theme-import.md §8.3 の
  * 6), what is left kept in the data folder (rewrite.json):
  * - after a new version of WebGenEngine: every page, once the version is out of its trial (the update
@@ -6880,8 +6944,8 @@ final class Rewrites
     public const FILE = 'rewrite.json';
     /**
      * In the data folder: the limits of time and memory the installer found this server's PHP to have
-     * (tools/installer.php's WGE_LIMITS_FILE, the same name; docs/design/installer.md §16). Read for
-     * the time of a step alone: {"v":1, "time":{"limit":seconds, ...}, ...}.
+     * (tools/installer.php's WGE_LIMITS_FILE, the same name; docs/design/installer.md §16). Read by
+     * Limits, here for the time of a step alone: {"v":1, "sapi", "time":{"limit":seconds, ...}, ...}.
      */
     public const LIMITS_FILE = 'php-limits.json';
     /** A cron run's time for writing, at most: a step stops after the page it is on (a page takes milliseconds). */
@@ -6898,8 +6962,8 @@ final class Rewrites
 
     /** @var \Closure(): int */
     private \Closure $now;
-    /** The limits file's max_execution_time, once read (null: none to go by); false before it is read. */
-    private float|false|null $limitSeconds = false;
+    /** The installer's record of the limits (null: none to go by). */
+    private readonly ?Limits $limits;
 
     public function __construct(
         private readonly string $file,
@@ -6916,10 +6980,11 @@ final class Rewrites
         private readonly ?\Closure $onTrial = null,
         /** @var (\Closure(array): void)|null told when every page was written again for an update (the report of step()): the forms' pages, the update's history */
         private readonly ?\Closure $finished = null,
-        /** The limits file (LIMITS_FILE in the data folder); null: the fixed seconds alone. */
-        private readonly ?string $limits = null,
+        /** The limits file (LIMITS_FILE in the data folder), or it read (Limits); null: the fixed seconds alone. */
+        string|Limits|null $limits = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
+        $this->limits = is_string($limits) ? new Limits($limits) : $limits;
     }
 
     /** A request's time for writing: REQUEST_SECONDS (or the one given), less where the server's limit is short. */
@@ -6937,24 +7002,11 @@ final class Rewrites
     // At most two thirds of the max_execution_time the installer found (the rest for what the request
     // or the run does besides, and for the page it is on when the time is up). Without a record, or
     // one this version cannot read, the seconds as they are (docs/design/site.md §3.2).
+    // A record of another PHP (the web's, read by the command line's cron) is none (Limits::seconds).
     private function underLimit(float $seconds): float
     {
-        $limit = $this->limitSeconds();
+        $limit = $this->limits?->seconds();
         return $limit === null ? $seconds : min($seconds, $limit * 2 / 3);
-    }
-
-    private function limitSeconds(): ?float
-    {
-        if ($this->limitSeconds === false) {
-            $this->limitSeconds = null;
-            $text = $this->limits === null || is_link($this->limits) ? false : @file_get_contents($this->limits, false, null, 0, 4096);
-            $record = is_string($text) ? json_decode($text, true) : null;
-            $limit = is_array($record) && ($record['v'] ?? null) === 1 && is_array($record['time'] ?? null) ? ($record['time']['limit'] ?? null) : null;
-            if (is_int($limit) && $limit >= 1 && $limit <= 86400) {
-                $this->limitSeconds = (float) $limit;
-            }
-        }
-        return $this->limitSeconds;
     }
 
     /** The units a request writes at most (null: as its time allows). */

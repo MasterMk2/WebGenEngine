@@ -112,7 +112,9 @@ async function downloadBackup(backup, button) {
     return;
   }
   location.assign(`../api/backups/download/${encodeURIComponent(res.ticket)}`);
-  status('backups-status', downloadWords('started'), 'ok');
+  // A time limit the server cannot extend (installer.md §16.1): a large zip may be cut off.
+  const cut = typeof res.timeLimit?.note === 'string' ? ` ${res.timeLimit.note}` : '';
+  status('backups-status', `${downloadWords('started')}${cut}`, 'ok');
 }
 
 $('take').addEventListener('click', async () => {

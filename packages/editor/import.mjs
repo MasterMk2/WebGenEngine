@@ -44,6 +44,11 @@ if (!state.available) {
 } else {
   status($('status'), '');
   $('choose').hidden = false;
+  // A time limit the server cannot extend (installer.md §16.1): said before a file is chosen.
+  if (typeof state.timeLimit?.note === 'string') {
+    $('time-note').textContent = state.timeLimit.note;
+    $('time-note').hidden = false;
+  }
 }
 showRuns(state.runs);
 

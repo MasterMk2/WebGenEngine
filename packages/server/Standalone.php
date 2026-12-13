@@ -421,6 +421,11 @@ final class Standalone
         array $fontThemes = [],
         /** The public site's address (siteUrl): an http:// one's origin is let in for pictures (policy()) */
         ?string $siteUrl = null,
+        /**
+         * The installer's record of the time limit (Limits; installer.md §16.1): where it could not be
+         * extended and is short, a backup's ticket says a large one may be cut off. Null: nothing said.
+         */
+        private readonly ?Limits $limits = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -1926,7 +1931,14 @@ final class Standalone
                 error_log('wge: a backup taken out: ' . get_class($e) . ': ' . Db::errorShown($e));
                 return self::json(500, ['ok' => false, 'reason' => 'failed']);
             }
-            return $ticket === null ? self::json(409, ['ok' => false, 'reason' => 'not-complete']) : self::json(200, ['ok' => true, 'ticket' => $ticket, 'seconds' => intdiv(Backups::DOWNLOAD_MS, 1000)]);
+            if ($ticket === null) {
+                return self::json(409, ['ok' => false, 'reason' => 'not-complete']);
+            }
+            // Where the time cannot be extended (set_time_limit(0) refused), a large zip may be cut off
+            // before its end: said before it starts (installer.md §16.1, 2026-12-13).
+            $short = $this->limits?->cutShort();
+            return self::json(200, ['ok' => true, 'ticket' => $ticket, 'seconds' => intdiv(Backups::DOWNLOAD_MS, 1000)]
+                + ($short === null ? [] : ['timeLimit' => ['seconds' => $short, 'note' => "このサーバーでは処理時間を {$short} 秒より延ばせないため、大きなバックアップのダウンロードは途中で止まることがあります。保存したファイルが開けないときは、サーバー会社に相談してください。"]]));
         }
         if ($method !== 'GET' || preg_match('#^/api/backups/download/([0-9a-f]{64})$#D', $target, $t) !== 1) {
             return self::json(404, ['ok' => false, 'reason' => 'not-found']);
