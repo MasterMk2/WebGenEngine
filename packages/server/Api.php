@@ -2119,65 +2119,91 @@ final class Api
     }
 
     /**
-     * The lists (Collection) of the published pages, as they would be written with the types $data (null:
-     * none) and the plugins' displays $displays (Plugins::resolve's, by name), for the look of putting a
-     * version of the types back (site-settings.md §6.2.3): each list written as an empty frame
-     * (Data::emptyListWhy: type, group, table, logos) or naming a display that could not be used
-     * ("display", as displayProblemsIn finds them), by page in the order of their ids. A list is told by
-     * its place among the page's lists ("at"), so that two looks of the same pages can be compared.
-     * Things of data types and pages that cannot be read are passed over. Reads, writes nothing.
+     * The lists (Collection) of the published pages that the types $after (null: none) and the plugins'
+     * displays $afterDisplays (Plugins::resolve's, by name) would write as empty frames, or without the
+     * display they name, and that the types and displays now ($before, $beforeDisplays) do not: for the look
+     * of putting a version of the types back (site-settings.md §6.2.3). Only a list that is not an empty frame
+     * now, said once, with one reason: the empty frame's (Data::emptyListWhy: type, group, table, logos) when
+     * it would be written as one; else "display", when its display can be used now and not then. By page in
+     * the order of their ids, each page's lists in their order. Things of data types and pages that cannot be
+     * read are passed over. Reads, writes nothing.
      *
-     * @param array<string, array<string, mixed>> $displays
-     * @return list<array{id: string, title: string, lists: list<array{at: int, type: string, reasons: list<string>, display?: string}>}>
+     * Bounded (the review of #312: the look read every such page whole, twice, and kept every list): the ids
+     * are read first, then each page once, its lists looked at with both; the first $limit lists are kept and
+     * all are counted ("total"). Once $seconds have gone by, the pages left are not read ("complete": false,
+     * and the total is of the pages read).
+     *
+     * @param array<string, array<string, mixed>> $beforeDisplays
+     * @param array<string, array<string, mixed>> $afterDisplays
+     * @return array{lists: list<array{id: string, title: string, type: string, reason: string, display?: string}>, total: int, complete: bool}
      */
-    public function listProblemsWith(?Data $data, array $displays): array
+    public function listsLostWith(?Data $before, array $beforeDisplays, ?Data $after, array $afterDisplays, int $limit = 20, float $seconds = 5.0): array
     {
         if ($this->site === null) {
-            return [];
+            return ['lists' => [], 'total' => 0, 'complete' => true];
         }
+        $started = hrtime(true);
         // Behind a front a display is never used (pluginDisplays): the lists are written as naming none.
-        $displays = $this->takesParts() ? $displays : [];
-        $rows = $this->db->query("SELECT p.id, v.source, m.title FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published LEFT JOIN page_meta m ON m.id = p.id
-            WHERE p.id NOT LIKE 'data-%' AND p.id NOT IN (SELECT id FROM deleted_pages) AND instr(v.source, '<Collection') > 0 ORDER BY p.id")->fetchAll(PDO::FETCH_ASSOC);
-        $out = [];
-        foreach ($rows as $r) {
+        if (!$this->takesParts()) {
+            $beforeDisplays = $afterDisplays = [];
+        }
+        $ids = $this->db->query("SELECT p.id FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published
+            WHERE p.id NOT LIKE 'data-%' AND p.id NOT IN (SELECT id FROM deleted_pages) AND instr(v.source, '<Collection') > 0 ORDER BY p.id")->fetchAll(PDO::FETCH_COLUMN);
+        $read = $this->db->prepare('SELECT v.source, m.title FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published LEFT JOIN page_meta m ON m.id = p.id WHERE p.id = ?');
+        // Whether a display fits, checked once a look for each side, name and type (fitDisplay parses it).
+        $fits = [];
+        $usable = function (string $side, string $name, string $typeId, ?Data $data, array $displays) use (&$fits): bool {
+            return $fits[$side . "\0" . $name . "\0" . $typeId] ??= $this->fitDisplay($name, $displays[$name] ?? null, $typeId, $data?->type($typeId), false) !== null;
+        };
+        $lists = [];
+        $total = 0;
+        $complete = true;
+        $last = count($ids) - 1;
+        foreach ($ids as $i => $id) {
+            $read->execute([(string) $id]);
+            $r = $read->fetch(PDO::FETCH_ASSOC);
+            $read->closeCursor();
             try {
-                $doc = $this->format->parse((string) $r['source']);
+                $doc = is_array($r) ? $this->format->parse((string) $r['source']) : null;
             } catch (SourceError) {
-                continue;
+                $doc = null;
             }
-            $lists = [];
-            $at = 0;
-            $walk = function (array $nodes) use (&$walk, &$lists, &$at, $data, $displays): void {
-                foreach ($nodes as $n) {
-                    if ($n->type === 'Collection') {
-                        $props = array_filter($n->props, 'is_string');
-                        $typeId = $props['type'] ?? '';
-                        $name = $props['display'] ?? null;
-                        $usable = $name !== null && $this->fitDisplay($name, $displays[$name] ?? null, $typeId, $data?->type($typeId), false) !== null;
-                        $reasons = [];
-                        if ($name !== null && !$usable) {
-                            $reasons[] = 'display';
+            if ($doc !== null) {
+                $title = mb_substr((string) $r['title'], 0, 200);
+                $walk = function (array $nodes) use (&$walk, &$lists, &$total, $id, $title, $limit, $before, $beforeDisplays, $after, $afterDisplays, $usable): void {
+                    foreach ($nodes as $n) {
+                        if ($n->type === 'Collection') {
+                            $props = array_filter($n->props, 'is_string');
+                            $typeId = $props['type'] ?? '';
+                            $name = $props['display'] ?? null;
+                            $was = $name !== null && $usable('before', $name, $typeId, $before, $beforeDisplays);
+                            $will = $name !== null && $usable('after', $name, $typeId, $after, $afterDisplays);
+                            $whyNow = $before === null ? 'type' : $before->emptyListWhy($props, $was);
+                            $whyThen = $after === null ? 'type' : $after->emptyListWhy($props, $will);
+                            // Only a list not written as an empty frame now; an empty frame says more than its
+                            // display not being used, so the list is said once.
+                            $reason = $whyNow !== null ? null : ($whyThen ?? ($was && !$will ? 'display' : null));
+                            if ($reason !== null) {
+                                if (count($lists) < $limit) {
+                                    $lists[] = ['id' => (string) $id, 'title' => $title, 'type' => $typeId, 'reason' => $reason] + ($name === null ? [] : ['display' => $name]);
+                                }
+                                $total++;
+                            }
+                        } elseif ($n->type !== 'text' && $n->type !== 'comment' && $n->children !== null) {
+                            $walk($n->children);
                         }
-                        $why = $data === null ? 'type' : $data->emptyListWhy($props, $usable);
-                        if ($why !== null) {
-                            $reasons[] = $why;
-                        }
-                        if ($reasons !== []) {
-                            $lists[] = ['at' => $at, 'type' => $typeId, 'reasons' => $reasons] + ($name === null ? [] : ['display' => $name]);
-                        }
-                        $at++;
-                    } elseif ($n->type !== 'text' && $n->type !== 'comment' && $n->children !== null) {
-                        $walk($n->children);
                     }
-                }
-            };
-            $walk($doc->children);
-            if ($lists !== []) {
-                $out[] = ['id' => (string) $r['id'], 'title' => mb_substr((string) $r['title'], 0, 200), 'lists' => $lists];
+                };
+                $walk($doc->children);
+                $walk = null;
+            }
+            unset($r, $doc);
+            if ($i < $last && (hrtime(true) - $started) / 1e9 >= $seconds) {
+                $complete = false;
+                break;
             }
         }
-        return $out;
+        return ['lists' => $lists, 'total' => $total, 'complete' => $complete];
     }
 
     /**

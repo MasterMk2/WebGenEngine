@@ -530,7 +530,7 @@ check($status === 422 && ($body['reason'] ?? null) === 'types-invalid' && str_co
 unlink($data . '/editions/2027/history/types-20000101-000000.json');
 [$status, , $body] = $post('/api/editions/2027/types/restore', ['name' => $versions[1]['name'] ?? '', 'expectedHash' => null, 'dryRun' => true]);
 check($status === 200 && ($body['types'] ?? null) === $event(['a', 'b']) && ($body['affected'] ?? null) === [] && !is_file($typesFile), 'the look: the version\'s declaration, nothing written: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
-check(($body['collections'] ?? null) === [] && ($body['rules'] ?? null) === [], 'with no types now, the look of one bringing the type back finds no list made empty, and no rules: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+check(($body['collections'] ?? null) === [] && ($body['collectionsTotal'] ?? null) === 0 && ($body['rules'] ?? null) === [] && !array_key_exists('unchecked', $body), 'with no types now, the look of one bringing the type back finds no list made empty, and no rules: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 
 [$status, $raw, $body] = $post('/api/editions/2027/types/restore', ['name' => $versions[0]['name'] ?? '', 'expectedHash' => null]);
 check($status === 200 && ($body['restored'] ?? null) === $versions[0]['name'] && $sha($typesFile) === $versions[0]['hash'] && ($body['rewrote'] ?? 0) >= 1 && str_contains((string) file_get_contents($preview . '/2027/list.html'), '合成の合唱')
@@ -547,10 +547,43 @@ check($status === 200 && ($body['affected'] ?? null) === [['type' => 'event', 'l
     && ($body['collections'] ?? null) === [] && ($body['rules'] ?? null) === [], 'the look of a version making an item required: the things left without it: ' . $explain($status, $raw));
 [$status, $raw, $body] = $post('/api/editions/2027/types/restore', ['name' => 'types-20000103-000000.json', 'expectedHash' => $sha($typesFile), 'dryRun' => true]);
 check($status === 200 && ($body['affected'] ?? null) === [['type' => 'event', 'label' => '企画', 'reason' => 'removed', 'items' => 2, 'ids' => ['data-event-x', 'data-event-y']]]
-    && ($body['collections'] ?? null) === [['id' => 'list', 'title' => '企画', 'type' => 'event', 'reason' => 'type']] && ($body['rules'] ?? null) === [],
+    && ($body['collections'] ?? null) === [['id' => 'list', 'title' => '企画', 'type' => 'event', 'reason' => 'type']] && ($body['collectionsTotal'] ?? null) === 1 && ($body['rules'] ?? null) === [] && !array_key_exists('unchecked', $body),
     'the look of a version without the type: its things, and the list it would write as an empty frame: ' . $explain($status, $raw));
+// The schedules cannot be counted (a table that is not as Schedules makes it): said so, not taken as none
+// (the review of #312). A rules.json in the edition's folder is not looked at (an edition has no rules).
+$edDb = new PDO('sqlite:' . $data . '/editions/2027/wge.sqlite');
+$edDb->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$edHad = $edDb->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schedules'")->fetchColumn() !== false;
+if ($edHad) {
+    $edDb->exec('ALTER TABLE schedules RENAME TO schedules_kept');
+}
+$edDb->exec('CREATE TABLE schedules (page TEXT PRIMARY KEY)');
+file_put_contents($data . '/editions/2027/rules.json', '{');
+[$status, $raw, $body] = $post('/api/editions/2027/types/restore', ['name' => 'types-20000103-000000.json', 'expectedHash' => $sha($typesFile), 'dryRun' => true]);
+check($status === 200 && ($body['affected'] ?? null) === [['type' => 'event', 'label' => '企画', 'reason' => 'removed', 'items' => 2, 'ids' => ['data-event-x', 'data-event-y']]]
+    && ($body['unchecked'] ?? null) === ['schedules'] && ($body['rules'] ?? null) === [], 'schedules that cannot be counted are said so; the edition\'s rules are not looked at: ' . $explain($status, $raw));
+[$status, $raw, $body] = $post('/api/editions/2027/types', ['types' => json_decode((string) file_get_contents($data . '/editions/2027/history/types-20000103-000000.json'), true), 'expectedHash' => $sha($typesFile), 'dryRun' => true]);
+check($status === 200 && ($body['unchecked'] ?? null) === ['schedules'], 'the save\'s look too: ' . $explain($status, $raw));
+$edDb->exec('DROP TABLE schedules');
+if ($edHad) {
+    $edDb->exec('ALTER TABLE schedules_kept RENAME TO schedules');
+}
+$edDb = null;
+unlink($data . '/editions/2027/rules.json');
 unlink($data . '/editions/2027/history/types-20000102-000000.json');
 unlink($data . '/editions/2027/history/types-20000103-000000.json');
+// The forms' rules are looked at only where the site says it has them (SiteAdmin), and then FormRules must be
+// there (the review of #312: not guessed from whether the class was loaded). This test loads no FormRules.
+$thrown = static function (bool $rules) use ($tmp): ?string {
+    try {
+        new SiteFiles($tmp, static fn (): string => 'none', static fn (): PDO => new PDO('sqlite::memory:'), dirname(__DIR__) . '/source', static fn (): string => 'none', rules: $rules);
+        return null;
+    } catch (\Throwable $e) {
+        return get_class($e);
+    }
+};
+check(!class_exists(\WebGenEngine\Server\FormRules::class, false) && $thrown(false) === null && $thrown(true) === \LogicException::class, 'a site said to have rules without FormRules loaded is a mistake of the code: ' . json_encode([$thrown(false), $thrown(true)]));
+unset($edDb, $edHad, $thrown);
 
 $before = $editionsNow();
 [$status] = $request('GET', '/api/editions/2027/types/restore');

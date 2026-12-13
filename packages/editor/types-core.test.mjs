@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   addField, addType, affectedWords, changed, dataPagesWords, declToSend, FIELD_NAME, fieldsFor, fieldWords, formOf, idFromName, KIND_WORDS, KINDS, LIMITS, OPERATIONS, otherLangs, pageAddress,
-  labelsOf, listsLostWords, pageChoices, pagePathOf, placeOf, readRestoreLook, rulesLostWords, PLACES, pluginTargets, pointing, readAffected, readTypes, readTypesHistory, refusalWords, removeType, renameType, restoreClosing, restoredWords, restoreQuestion, restoreRefusal, sameDecl, setTypeKey, setWords, splitAffected, TYPE_ID,
+  labelsOf, listsLostWords, pageChoices, pagePathOf, placeOf, readRestoreLook, rulesLostWords, uncheckedWords, PLACES, pluginTargets, pointing, readAffected, readTypes, readTypesHistory, refusalWords, removeType, renameType, restoreClosing, restoredWords, restoreQuestion, restoreRefusal, sameDecl, setTypeKey, setWords, splitAffected, TYPE_ID,
   summaryWords, typeIdTyped, typesBody, typeWords, uniqueId, versionChanges, withAutoIds,
 } from './types-core.mjs';
 
@@ -385,7 +385,7 @@ test('the look of a change: things emptied of a required value, things of a type
     { type: 'slot', label: '枠', reason: 'invalid', items: 1, ids: [], scheduled: 4 },
     { type: 'x', label: 'X', reason: 'later', items: 1, ids: [] },
   ]);
-  assert.deepEqual(a.map((x) => [x.reason, x.scheduled]), [['incomplete', undefined], ['removed', 1], ['invalid', undefined], ['invalid', undefined]]);
+  assert.deepEqual(a.map((x) => [x.reason, x.scheduled]), [['incomplete', undefined], ['removed', 1], ['invalid', 1], ['invalid', undefined]]);
   assert.equal(affectedWords(a[0]), '「出展」のデータ 2 件で、必須の項目が空になります。公開中のものはページに表示されたままですが、入力するまで再公開できません。');
   assert.match(affectedWords(a[1]), /再び表示されます）。このうち 1 件には予約公開があり、その時刻までにデータの種類を元に戻さないと、公開できずに失敗になります。$/);
   assert.doesNotMatch(affectedWords({ ...a[1], scheduled: undefined }), /予約/);
@@ -426,5 +426,28 @@ test('the look of putting a version back: the lists and the rules it would chang
   assert.deepEqual(rules.items, ['ルール「出展の申し込み」：データの種類「stalls」がありません。', 'ルール「many」：項目1がありません。項目2がありません。項目3がありません。（ほか 1 件）']);
   assert.equal(listsLostWords([]), null);
   assert.equal(rulesLostWords(readRestoreLook({}).rules), null);
-  assert.deepEqual(readRestoreLook(null), { collections: [], rules: [] });
+  assert.deepEqual(readRestoreLook(null), { collections: [], collectionsTotal: 0, rules: [], unchecked: [] });
+});
+
+test('the review of #312: the first lists of many, what could not be looked at, what set to be published would fail at its time', () => {
+  // The server says the first 20 lists and how many there are: the words count them all.
+  const look = readRestoreLook({ collections: Array.from({ length: 20 }, (_, i) => ({ id: `p${i}`, title: '', type: 'gone', reason: 'type' })), collectionsTotal: 21, rules: [], unchecked: ['collections', 'x', 'schedules', 7] });
+  assert.equal(look.collectionsTotal, 21);
+  assert.deepEqual(look.unchecked, ['collections', 'schedules']);
+  const lists = listsLostWords(look.collections, (id) => id, look.collectionsTotal);
+  assert.equal(lists.lead, '公開中のページのデータの一覧 21 件が、次のように変わります。');
+  assert.equal(lists.items[5], 'ほか 16 件');
+  // A total less than the lists given is not believed.
+  assert.equal(readRestoreLook({ collections: [{ id: 'a', type: 't', reason: 'type' }], collectionsTotal: 0 }).collectionsTotal, 1);
+  assert.equal(uncheckedWords(look.unchecked), '公開中のページのデータの一覧・予約公開への影響は、全部は確かめられませんでした。');
+  assert.equal(uncheckedWords(['rules']), 'フォームのルールへの影響は、全部は確かめられませんでした。');
+  assert.equal(uncheckedWords(undefined), '');
+  // Incomplete or not fitting, set to be published lacking a value publishing needs: it fails at its time.
+  const a = readAffected([
+    { type: 's', label: '協賛', reason: 'incomplete', items: 2, ids: [], scheduled: 1 },
+    { type: 's', label: '協賛', reason: 'invalid', items: 1, ids: [], scheduled: 1 },
+  ]);
+  assert.deepEqual(a.map((x) => x.scheduled), [1, 1]);
+  assert.match(affectedWords(a[0]), /再公開できません。このうち 1 件には予約公開があり、予約した内容に必須の項目が空のため、その時刻に公開できずに失敗になります。$/);
+  assert.match(affectedWords(a[1]), /再公開もできません。このうち 1 件には予約公開があり、予約した内容に必須の項目が空のため、その時刻に公開できずに失敗になります。$/);
 });

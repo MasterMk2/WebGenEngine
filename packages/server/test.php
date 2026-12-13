@@ -5701,6 +5701,55 @@ check(($auPlugins()->resolve()['screens'][0]['drafts'] ?? null) === true, 'appro
 $auDb = null;
 removeTree($auDir);
 
+// The lists a version of the types would make empty frames of, or write without their display
+// (site-settings.md §6.2.3, Api::listsLostWith): only what is new with it, one reason a list, the published
+// pages alone (not a draft, not one in the trash), the first $limit of them with all counted, and the pages
+// not read past the time given (the review of #312: a look over many large pages was neither bounded in time
+// nor in memory, nor in the size of its answer).
+$llDir = sys_get_temp_dir() . '/wge-lists-lost-' . bin2hex(random_bytes(4));
+mkdir($llDir . '/site', 0775, true);
+$llDb = PageStore::openDatabase('sqlite:' . $llDir . '/wge.sqlite');
+$llApi = new Api($llDb, $llDir . '/site', $format, $renderer, static fn (): int => 1797000000000, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema));
+$llFull = ['id' => 't', 'label' => 'T', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => 'N', 'type' => 'text'], ['name' => 'kind', 'label' => 'K', 'type' => 'choice', 'values' => ['a', 'b']], ['name' => 'img', 'label' => 'I', 'type' => 'image']], 'table' => ['name'], 'logo' => ['image' => 'img']];
+$llBare = ['id' => 't', 'label' => 'T', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => 'N', 'type' => 'text'], ['name' => 'kind', 'label' => 'K', 'type' => 'text']]];
+$llBefore = Data::fromDeclaration(['version' => 1, 'types' => [$llFull]]);
+$llAfter = Data::fromDeclaration(['version' => 1, 'types' => [$llBare]]);
+$llSource = "<Section>\n  <Collection type=\"t\" group=\"kind\" />\n  <Collection type=\"t\" view=\"table\" />\n  <Collection type=\"t\" view=\"logos\" />\n  <Collection type=\"t\" display=\"nope\" />\n  <Collection type=\"gone\" />\n  <Collection type=\"t\" />\n</Section>\n";
+$llPage = static function (string $id, string $source, bool $published, bool $deleted = false) use ($llDb): void {
+    $llDb->prepare('INSERT INTO pages (id, draft_source, draft_revision, draft_saved_at, published, next_id) VALUES (?, ?, 0, 0, ?, 2)')->execute([$id, $source, $published ? 1 : null]);
+    if ($published) {
+        $llDb->prepare("INSERT INTO versions (page, id, kind, at, revision, source, previous) VALUES (?, 1, 'publish', 0, 0, ?, NULL)")->execute([$id, $source]);
+        $llDb->prepare("INSERT INTO page_meta (id, title, date) VALUES (?, ?, '')")->execute([$id, '題名 ' . $id]);
+    }
+    if ($deleted) {
+        $llDb->prepare('INSERT INTO deleted_pages (id, at) VALUES (?, 0)')->execute([$id]);
+    }
+};
+$llPage('p', $llSource, true);
+$llPage('q-draft', $llSource, false);
+$llPage('r-trash', $llSource, true, true);
+$llPage('s-broken', "<Section>\n  <Collection type=\"t\" view=\"table\" />\n  <Nope\n", true);
+$llPage('data-t-x', $llSource, true);
+$ll = $llApi->listsLostWith($llBefore, [], $llAfter, []);
+check($ll === ['lists' => [
+    ['id' => 'p', 'title' => '題名 p', 'type' => 't', 'reason' => 'group'],
+    ['id' => 'p', 'title' => '題名 p', 'type' => 't', 'reason' => 'table'],
+    ['id' => 'p', 'title' => '題名 p', 'type' => 't', 'reason' => 'logos'],
+], 'total' => 3, 'complete' => true], 'each list made an empty frame by the version, with why; not a display not used before either, nor a type there is not now, nor a draft, a page in the trash, one that cannot be read or a thing: ' . json_encode($ll, JSON_UNESCAPED_UNICODE));
+$ll = $llApi->listsLostWith(Data::fromDeclaration(['version' => 1, 'types' => [$llFull, ['id' => 'gone', 'label' => 'G', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => 'N', 'type' => 'text']]]]]), [], null, []);
+check(array_column($ll['lists'], 'reason') === ['type', 'type', 'type', 'type', 'type', 'type'] && $ll['total'] === 6, 'no types with the version: every list, once each (a display not used before is not said again): ' . json_encode($ll, JSON_UNESCAPED_UNICODE));
+$ll = $llApi->listsLostWith(null, [], $llAfter, []);
+check($ll === ['lists' => [], 'total' => 0, 'complete' => true], 'no types now: nothing new');
+$llPage('p2', $llSource, true);
+$ll = $llApi->listsLostWith($llBefore, [], $llAfter, [], limit: 4);
+check(count($ll['lists']) === 4 && $ll['total'] === 6 && $ll['complete'] && ($ll['lists'][3]['id'] ?? null) === 'p2', 'the first of them, all counted: ' . json_encode($ll, JSON_UNESCAPED_UNICODE));
+$ll = $llApi->listsLostWith($llBefore, [], $llAfter, [], seconds: 0.0);
+check($ll['complete'] === false && $ll['total'] === 3 && count($ll['lists']) === 3, 'past the time given, the pages left are not read, and it says so: ' . json_encode($ll, JSON_UNESCAPED_UNICODE));
+$llDb = null;
+$llApi = null;
+removeTree($llDir);
+unset($ll, $llFull, $llBare, $llBefore, $llAfter, $llSource, $llPage);
+
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";
 }
