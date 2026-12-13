@@ -382,9 +382,17 @@ const STEP_MARK = /^[0-9a-f]{32}$/;
  * is ({ done, total }) between them. The last answer is given as it came: the report, or a refusal
  * (one halfway: the server kept nothing). An answer not as the server makes it (a mark not of its
  * form, no further than the one before) stops it there, said as an import that failed.
+ *
+ * A next request stopped by the server (an answer not the API's, 5xx: its time limit, a gateway that
+ * gave up) is sent again once by its mark: stopped before the COMMIT, it writes again; after, the
+ * server answers what was written. Stopped again, or refused by another answer not the API's (a WAF),
+ * the import is cancelled (another admin's need not wait 15 minutes) and, where stopped, said so: as
+ * one that may have been written, never as a WAF's refusal (the review of #319). The first request
+ * stopped is never sent again (it has no mark, and may have written).
  */
 export async function inSteps(call, body, onStep = () => {}) {
   let res = await call('/import', body);
+  if (stoppedHere(res)) return stopped(body);
   let before = -1;
   while (res?.ok === true && res.more === true) {
     const { step, done, total } = res;
@@ -396,8 +404,23 @@ export async function inSteps(call, body, onStep = () => {}) {
     before = done;
     onStep({ done, total });
     res = await call(`/import/steps/${step}`, {});
+    if (stoppedHere(res)) res = await call(`/import/steps/${step}`, {});
+    if (res?.reason === 'blocked') {
+      await call(`/import/steps/${step}/cancel`, {});
+      if (stoppedHere(res)) return stopped(body);
+    }
   }
   return res;
+}
+
+// An answer not the API's of a status 5xx: the request stopped by the server (its time limit).
+const stoppedHere = (res) => res?.reason === 'blocked' && Number.isInteger(res.status) && res.status >= 500;
+
+function stopped(body) {
+  const message = body?.dryRun === true
+    ? 'サーバーの時間の上限などで、事前チェックが途中で止まりました。何も作成していません。もう一度試してください。'
+    : 'サーバーの時間の上限などで、インポートが途中で止まりました。最後の書き込みの途中で止まったときは、作成されていることがあります。記事・ページの一覧か、この画面を開き直して「過去のインポート」で確かめてから、もう一度試してください。';
+  return { ok: false, reason: 'stopped', message };
 }
 
 /** How far an import in steps is: the pages converted of those to make (「4 / 12 件」), or '' when not said. */

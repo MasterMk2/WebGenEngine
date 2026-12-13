@@ -652,6 +652,23 @@ final class WpContent
      *
      * @return array{source: string, notes: list<array>, images: list<array>, oneByOne: bool}
      */
+    /**
+     * Whether $source is as a page this makes is checked (finished): within the bytes the parser
+     * reads, UTF-8, read back as it was written. For a page kept by an import in steps, read back
+     * from the data folder before it is written (wp-import.md §13.1).
+     */
+    public function readsBack(string $source): bool
+    {
+        if (strlen($source) > $this->format->schema()['limits']['bytes'] || !mb_check_encoding($source, 'UTF-8')) {
+            return false;
+        }
+        try {
+            return $this->format->serializeCanonical($this->format->parse($source)) === $source;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
     private function finished(Document $doc, bool $oneByOne): array
     {
         $source = $this->format->serializeCanonical($doc);

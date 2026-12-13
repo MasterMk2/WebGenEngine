@@ -318,6 +318,47 @@ test('an import in steps: a refusal or a lost connection halfway is the answer; 
   assert.deepEqual(uncounted.asked.slice(1), [[`/import/steps/${MARK}/cancel`, {}]]);
 });
 
+test('an import in steps stopped by the server (a 5xx not the API\'s: its time limit): sent again once by its mark, then cancelled and said as stopped (the review of #319)', async () => {
+  const more = { ok: true, more: true, step: MARK, done: 2, total: 2 };
+  const last = { ok: true, run: 3, report: { counts: { create: 2 } } };
+  const gateway = { ok: false, reason: 'blocked', status: 504 };
+  // Once: the same request again (before COMMIT it writes again; after, the server answers what was written).
+  const once = caller([more, gateway, last]);
+  assert.equal(await inSteps(once.call, { dryRun: false }), last);
+  assert.deepEqual(once.asked.slice(1), [[`/import/steps/${MARK}`, {}], [`/import/steps/${MARK}`, {}]]);
+  // Twice: cancelled (another admin does not wait 15 minutes), said as stopped, not as a WAF's refusal.
+  const twice = caller([more, gateway, { ok: false, reason: 'blocked', status: 502 }, { ok: true }]);
+  const res = await inSteps(twice.call, { dryRun: false });
+  assert.equal(res.ok, false);
+  assert.equal(res.reason, 'stopped');
+  assert.deepEqual(twice.asked.slice(1), [[`/import/steps/${MARK}`, {}], [`/import/steps/${MARK}`, {}], [`/import/steps/${MARK}/cancel`, {}]]);
+  const words = refusalWords(res);
+  assert.match(words, /時間/);
+  assert.match(words, /過去のインポート/);
+  assert.doesNotMatch(words, /WAF/);
+  // The check writes nothing: said so.
+  const check = caller([more, gateway, gateway, { ok: true }]);
+  const checked = await inSteps(check.call, { dryRun: true });
+  assert.equal(checked.reason, 'stopped');
+  assert.match(refusalWords(checked), /事前チェック/);
+  assert.match(refusalWords(checked), /何も作成していません/);
+  // The first request stopped (no mark yet): never sent again (it may have written), said as stopped.
+  const first = caller([gateway]);
+  const firstRes = await inSteps(first.call, { dryRun: false });
+  assert.equal(firstRes.reason, 'stopped');
+  assert.equal(first.asked.length, 1);
+  assert.match(refusalWords(firstRes), /過去のインポート/);
+  // A WAF's refusal (403) of a next request: not sent again, cancelled, said as before.
+  const waf = caller([more, { ok: false, reason: 'blocked', status: 403 }, { ok: true }]);
+  assert.equal((await inSteps(waf.call, {})).reason, 'blocked');
+  assert.deepEqual(waf.asked.slice(1), [[`/import/steps/${MARK}`, {}], [`/import/steps/${MARK}/cancel`, {}]]);
+  // The API's own failure (in its form): the server cleared it; as it came, not sent again.
+  const failed = { ok: false, reason: 'import-failed', message: 'インポートの途中でサーバーのエラーが起きたため、インポートできませんでした。' };
+  const own = caller([more, failed]);
+  assert.equal(await inSteps(own.call, {}), failed);
+  assert.equal(own.asked.length, 2);
+});
+
 test('how far an import in steps is: the pages converted of those to make', () => {
   assert.equal(stepWords({ done: 4, total: 12 }), '4 / 12 件');
   assert.equal(stepWords({ done: 12, total: 12 }), '12 / 12 件');

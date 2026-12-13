@@ -15,12 +15,16 @@ const headers = { 'content-type': 'application/json', 'x-wge-request': '1', ...l
 // The account signed in, once ping has said who (null: no accounts here, or not yet known).
 let account = null;
 
-/** The save API's answer, or a refusal in the same form (network, or a page that is not the API's). */
+/**
+ * The save API's answer, or a refusal in the same form (network, or a page that is not the API's:
+ * "blocked", with its status, so that a 5xx — a request stopped at its time limit — is told from a
+ * WAF's refusal; the review of #319).
+ */
 export async function call(path, body) {
   try {
     const res = await fetch(`../api${path}`, body === undefined ? { cache: 'no-store', headers: lang } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
     const data = await res.json().catch(() => null);
-    return data?.wge === 1 ? data : { ok: false, reason: 'blocked' };
+    return data?.wge === 1 ? data : { ok: false, reason: 'blocked', status: res.status };
   } catch {
     return { ok: false, reason: 'network' };
   }

@@ -1579,6 +1579,12 @@ if ($lmHas) {
     check($lm->cutShort() === null && $lm->seconds() === ($lmRecord['time']['limit'] >= 1 ? $lmRecord['time']['limit'] : null) && $lmSaved === $lm->record(),
         'read again at once: the short limit of before is gone; the answer is the record as read: ' . json_encode($lmSaved));
     check([ini_get('max_execution_time'), ini_get('memory_limit')] === array_slice($lmBefore, 1), 'the time limit and the memory limit as they were before measuring');
+    // Written as an import in steps writes its files (ImportSteps::write; the review of #319): the file
+    // beside made its owner's alone (umask 0077), never another's to read before its chmod (umask 022).
+    @mkdir("{$lmDir}/aside", 0700);
+    $lmAside = $lmRun('namespace WebGenEngine\Server { function chmod(string $f, int $m): bool { $GLOBALS["made"][] = fileperms($f) & 0777; return \chmod($f, $m); } } namespace { ' . $lmLoad
+        . ' umask(022); $saved = (new \WebGenEngine\Server\Limits(' . var_export("{$lmDir}/aside/" . Limits::FILE, true) . ', "cli"))->measureAgain(1); echo json_encode([is_array($saved), $GLOBALS["made"] ?? null, umask()]); }', []);
+    check($lmAside === [true, [0600], 022], 'the file beside, as made: its owner\'s alone, umask as it was after: ' . json_encode($lmAside));
     check((new Limits(null))->measureAgain(1) === null && (new Limits("{$lmDir}/none/" . Limits::FILE))->measureAgain(1) === null && !is_dir("{$lmDir}/none"), 'nowhere to write it: none, nothing made');
     check((new Limits(null))->record() === null && (new Limits($lmFile, 'cli'))->record() === null, 'no record, or another PHP\'s: none');
     // memory.raise (installer.md §16.1, 2026-12-13): where 256M could be had, the import asks for it;
