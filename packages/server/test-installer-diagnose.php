@@ -228,8 +228,8 @@ $places = [$tmp];
 $runs = [];
 
 /** tools/build-installer.php run in $cwd (a copy, or the repository) to write $out: [its exit code, what it said]. */
-$building = static function (string $cwd, string $out): array {
-    $run = proc_open([PHP_BINARY, "{$cwd}/tools/build-installer.php", $out], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd);
+$building = static function (string $cwd, string $out, array $ini = []): array {
+    $run = proc_open([PHP_BINARY, ...$ini, "{$cwd}/tools/build-installer.php", $out], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd);
     $said = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     return [proc_close($run), trim($said)];
 };
@@ -247,6 +247,9 @@ $release = $build($root, "{$tmp}/release.php", 'S');
 $code = substr($release, 0, (int) strpos($release, "__halt_compiler();\n"));
 check(substr_count($template, "define('WGE_DIAGNOSE', false);") === 1 && preg_match('/^function wge_/m', $template) === 0 && !str_contains($template, 'const OUTBOUND_TEST_URL'), 'S: the installer\'s own text has the check turned off, and none of its code');
 check(substr_count($code, "define('WGE_DIAGNOSE', true);") === 1 && !str_contains($code, "define('WGE_DIAGNOSE', false);"), 'S: the build has the check turned on, once');
+// An old PHP may read diagnose.php's text otherwise than the build's check: none of it runs before the version is checked.
+$checked = strpos($code, "if (version_compare(PHP_VERSION, WGE_MIN_PHP, '<')) {\n    wgi_old_php();\n    exit;\n}\n");
+check($checked !== false && $checked < (int) strpos($code, "define('WGE_DIAGNOSE', true);") && strpos($code, "\nwgi_headers();\n") < $checked, 'S: the installer checks the version before diagnose.php\'s text');
 preg_match_all('/^function (wge_\w+)\(/m', $diagnose, $m);
 $once = array_filter($m[1], static fn (string $f): bool => substr_count($code, "function {$f}(") === 1);
 check(count($m[1]) > 30 && count($once) === count($m[1]), 'S: each of diagnose.php\'s functions is in the build once (' . count($once) . ' of ' . count($m[1]) . ')');
@@ -277,13 +280,36 @@ $spoilt = [
     'a closing tag in a // comment outside the functions' => str_replace($anchor, "\n// the version ?> DIAG-RAN <?php" . $anchor, $diagnose),
     'text after a closing tag at the end' => rtrim($diagnose) . "\n?>\nDIAG-RAN\n",
     'a function PHP cannot read' => rtrim($diagnose) . "\n\nfunction wge_spoilt()\n{\n    return 1 +;\n}\n",
+    // Read otherwise by PHP 7 (where an attribute is a comment to the end of the line, and a heredoc's
+    // end may not be indented): statements outside the functions there.
+    'an attribute that PHP 7 reads as a comment' => rtrim($diagnose) . "\n\nfunction wge_spoilt(#[A] /*\n) {} echo 'DIAG-RAN'; function wge_spoilt2( /*\n*/ \$a) {}\n",
+    'an attribute not alone on its line' => str_replace("    #[\\SensitiveParameter]\n", "    #[\\SensitiveParameter] // and so on\n", $diagnose),
+    'a heredoc whose end is indented' => rtrim($diagnose) . "\n\nfunction wge_spoilt(\$a = <<<'EOT'\n  EOT, \$b = <<<'X'\nEOT\n) {} echo 'DIAG-RAN'; function wge_spoilt2(\$c = <<<'X'\nX\n) {}\n",
+    // Read otherwise where short_open_tag differs (each is built with it on and off, below).
+    'a short opening tag in a function' => rtrim($diagnose) . "\n\nfunction wge_spoilt() { ?><? /* ?><?php } echo 'DIAG-RAN'; function wge_spoilt2() { /* */ ?><?php }\n",
+    'text with a short opening tag in a function' => rtrim($diagnose) . "\n\nfunction wge_spoilt() { ?><? } echo 'DIAG-RAN'; function wge_spoilt2() { ?><?php }\n",
+    // A comment not closed would take in the installer's code after it, to its next */.
+    'a comment not closed at the end' => rtrim($diagnose) . "\n/*\n",
+    'a doc comment not closed at the end' => rtrim($diagnose) . "\n/**\n",
 ];
-foreach (array_keys($spoilt) as $n => $what) {
-    file_put_contents("{$copy}/tools/diagnose.php", $spoilt[$what]);
-    [$exit, $said] = $building($copy, "{$tmp}/spoilt-{$n}.php");
-    check($exit !== 0 && glob("{$tmp}/spoilt-{$n}.php*") === [], "S: {$what} in diagnose.php stops the build, nothing written ({$exit}: {$said})");
+check(substr_count($spoilt['an attribute not alone on its line'], "#[\\SensitiveParameter] // and so on\n") > 0, 'S: diagnose.php has the attributes the test changes');
+$shortTags = [['-d', 'short_open_tag=1'], ['-d', 'short_open_tag=0']];
+$n = 0;
+foreach ($spoilt as $what => $text) {
+    file_put_contents("{$copy}/tools/diagnose.php", $text);
+    foreach ($shortTags as $ini) {
+        $n++;
+        [$exit, $said] = $building($copy, "{$tmp}/spoilt-{$n}.php", $ini);
+        check($exit !== 0 && glob("{$tmp}/spoilt-{$n}.php*") === [], "S: {$what} in diagnose.php stops the build ({$ini[1]}), nothing written ({$exit}: {$said})");
+    }
 }
 file_put_contents("{$copy}/tools/diagnose.php", $diagnose);
+// The real one is taken either way.
+foreach ($shortTags as $ini) {
+    $n++;
+    [$exit, $said] = $building($copy, "{$tmp}/spoilt-{$n}.php", $ini);
+    check($exit === 0 && is_file("{$tmp}/spoilt-{$n}.php"), "S: the real diagnose.php is taken with {$ini[1]} ({$exit}: {$said})");
+}
 
 // ------------------------------------------------- U: the notices, case by case
 /** wgi_notices of the build for each [rows, limited]: run by the installer's code under the CLI (it stops there, its functions declared). */

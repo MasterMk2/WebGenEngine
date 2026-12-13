@@ -39,10 +39,9 @@ define('WGE_STATE_HEAD', "<?php http_response_code(404); exit; __halt_compiler()
 // In WebGenEngine's data folder: what this server's PHP let the installer do with its limits of time
 // and memory (§16), read by the rewrites' budget (Rewrites::LIMITS_FILE, the same name).
 define('WGE_LIMITS_FILE', 'php-limits.json');
-// Made true by tools/build-installer.php, which puts tools/diagnose.php's text right after this line:
-// the server's check (§16) is that one's, never a copy. False here: no check, nothing said of it.
-define('WGE_DIAGNOSE', false);
-
+// Before diagnose.php's text below: an old PHP may read some of it otherwise than PHP 8.3 does (an
+// attribute is a comment to the end of the line there), and none of it may run before the version is
+// checked. The functions here are declared before any line runs.
 wgi_headers();
 if (PHP_SAPI === 'cli') {
     fwrite(STDERR, "wge: open this file in a browser, on the server it is to set up (docs/design/installer.md)\n");
@@ -52,6 +51,11 @@ if (version_compare(PHP_VERSION, WGE_MIN_PHP, '<')) {
     wgi_old_php();
     exit;
 }
+
+// Made true by tools/build-installer.php, which puts tools/diagnose.php's text right after this line:
+// the server's check (§16) is that one's, never a copy. False here: no check, nothing said of it.
+define('WGE_DIAGNOSE', false);
+
 wgi_main();
 exit;
 
