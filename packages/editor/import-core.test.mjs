@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   KIND_LABELS, addressRows, checkListLabel, detailLine, editorHref, fileProblem, groupNotes, hasWork, imageRows, imagesOf, itemMeta, madeItems, nextSteps, noPagesWords, otherItems,
-  othersLines, refusalWords, runLabel, sizeLabel, statusWord, summaryLines, termLines, typeWord, redirectLines, addressHint,
+  othersLines, refusalWords, runLabel, sizeLabel, statusWord, summaryLines, termLines, typeWord, redirectLines, addressHint, inSteps, stepWords,
 } from './import-core.mjs';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -265,4 +265,113 @@ test('the screen says what the server says (third review, L3): インポート�
 
 test('the screen\'s own line of the placeholder photos ends as the server\'s notes beside it do (third review, L7)', () => {
   for (const file of ['./import.mjs', './theme-parts.mjs']) assert.match(read(file), /：公開する前に、本物の(?:写真|画像)に差し替えてください。`/, file);
+});
+
+// An import in steps (wp-import.md §13): where the server's time limit is short, it answers "more" with
+// its mark until the last request, which brings the report. A server that does not need it answers at once.
+const MARK = 'a1'.repeat(16);
+/** A made-up `call` answering in turn; the requests it was asked kept. */
+function caller(answers) {
+  const asked = [];
+  const call = async (path, body) => {
+    asked.push([path, body]);
+    return answers.shift() ?? { ok: false, reason: 'network' };
+  };
+  return { call, asked };
+}
+
+test('an import in steps: each next request by its mark, how far it is said, the last answer as it came', async () => {
+  const body = { name: 'export.xml', data: 'PD94', dryRun: false };
+  const last = { ok: true, run: 3, report: { counts: { create: 5 } } };
+  const { call, asked } = caller([{ ok: true, more: true, step: MARK, done: 2, total: 5 }, { ok: true, more: true, step: MARK, done: 5, total: 5 }, last]);
+  const seen = [];
+  const res = await inSteps(call, body, (s) => seen.push(s));
+  assert.equal(res, last);
+  assert.deepEqual(asked, [['/import', body], [`/import/steps/${MARK}`, {}], [`/import/steps/${MARK}`, {}]]);
+  assert.deepEqual(seen, [{ done: 2, total: 5 }, { done: 5, total: 5 }]);
+  // At once (no record of the limits): one request, nothing said of steps.
+  const once = caller([last]);
+  const none = [];
+  assert.equal(await inSteps(once.call, body, (s) => none.push(s)), last);
+  assert.equal(once.asked.length, 1);
+  assert.deepEqual(none, []);
+});
+
+test('an import in steps: a refusal or a lost connection halfway is the answer; an answer not as the server makes it stops it', async () => {
+  const busy = { ok: false, reason: 'import-busy', message: 'インポートの途中で、ほかの画面でページが作成されたか、サイトの設定が変わりました。' };
+  const halfway = caller([{ ok: true, more: true, step: MARK, done: 1, total: 3 }, busy]);
+  assert.equal(await inSteps(halfway.call, {}), busy);
+  const lost = caller([{ ok: true, more: true, step: MARK, done: 1, total: 3 }, { ok: false, reason: 'network' }]);
+  assert.equal((await inSteps(lost.call, {})).reason, 'network');
+  // A mark not of the form is never put in a path.
+  const odd = caller([{ ok: true, more: true, step: '../x', done: 1, total: 3 }]);
+  const res = await inSteps(odd.call, {});
+  assert.equal(res.ok, false);
+  assert.equal(odd.asked.length, 1);
+  assert.equal(refusalWords(res), 'インポートできませんでした。もう一度試してください。');
+  // No further than the answer before (the server always goes on): cancelled there, not asked again.
+  const stuck = caller([{ ok: true, more: true, step: MARK, done: 2, total: 3 }, { ok: true, more: true, step: MARK, done: 2, total: 3 }, { ok: true }]);
+  assert.equal((await inSteps(stuck.call, {})).ok, false);
+  assert.deepEqual(stuck.asked.slice(1), [[`/import/steps/${MARK}`, {}], [`/import/steps/${MARK}/cancel`, {}]]);
+  const uncounted = caller([{ ok: true, more: true, step: MARK, done: 2 }, { ok: true }]);
+  assert.equal((await inSteps(uncounted.call, {})).ok, false);
+  assert.deepEqual(uncounted.asked.slice(1), [[`/import/steps/${MARK}/cancel`, {}]]);
+});
+
+test('an import in steps stopped by the server (a 5xx not the API\'s: its time limit): sent again once by its mark, then cancelled and said as stopped (the review of #319)', async () => {
+  const more = { ok: true, more: true, step: MARK, done: 2, total: 2 };
+  const last = { ok: true, run: 3, report: { counts: { create: 2 } } };
+  const gateway = { ok: false, reason: 'blocked', status: 504 };
+  // Once: the same request again (before COMMIT it writes again; after, the server answers what was written).
+  const once = caller([more, gateway, last]);
+  assert.equal(await inSteps(once.call, { dryRun: false }), last);
+  assert.deepEqual(once.asked.slice(1), [[`/import/steps/${MARK}`, {}], [`/import/steps/${MARK}`, {}]]);
+  // Twice: cancelled (another admin does not wait 15 minutes), said as stopped, not as a WAF's refusal.
+  const twice = caller([more, gateway, { ok: false, reason: 'blocked', status: 502 }, { ok: true }]);
+  const res = await inSteps(twice.call, { dryRun: false });
+  assert.equal(res.ok, false);
+  assert.equal(res.reason, 'stopped');
+  assert.deepEqual(twice.asked.slice(1), [[`/import/steps/${MARK}`, {}], [`/import/steps/${MARK}`, {}], [`/import/steps/${MARK}/cancel`, {}]]);
+  const words = refusalWords(res);
+  assert.match(words, /時間/);
+  assert.match(words, /過去のインポート/);
+  assert.doesNotMatch(words, /WAF/);
+  // The check writes nothing: said so.
+  const check = caller([more, gateway, gateway, { ok: true }]);
+  const checked = await inSteps(check.call, { dryRun: true });
+  assert.equal(checked.reason, 'stopped');
+  assert.match(refusalWords(checked), /事前チェック/);
+  assert.match(refusalWords(checked), /何も作成していません/);
+  // The first request stopped (no mark yet): never sent again (it may have written), said as stopped.
+  const first = caller([gateway]);
+  const firstRes = await inSteps(first.call, { dryRun: false });
+  assert.equal(firstRes.reason, 'stopped');
+  assert.equal(first.asked.length, 1);
+  assert.match(refusalWords(firstRes), /過去のインポート/);
+  // A WAF's refusal (403) of a next request: not sent again, cancelled, said as before.
+  const waf = caller([more, { ok: false, reason: 'blocked', status: 403 }, { ok: true }]);
+  assert.equal((await inSteps(waf.call, {})).reason, 'blocked');
+  assert.deepEqual(waf.asked.slice(1), [[`/import/steps/${MARK}`, {}], [`/import/steps/${MARK}/cancel`, {}]]);
+  // The API's own failure (in its form): the server cleared it; as it came, not sent again.
+  const failed = { ok: false, reason: 'import-failed', message: 'インポートの途中でサーバーのエラーが起きたため、インポートできませんでした。' };
+  const own = caller([more, failed]);
+  assert.equal(await inSteps(own.call, {}), failed);
+  assert.equal(own.asked.length, 2);
+});
+
+test('how far an import in steps is: the pages converted of those to make', () => {
+  assert.equal(stepWords({ done: 4, total: 12 }), '4 / 12 件');
+  assert.equal(stepWords({ done: 12, total: 12 }), '12 / 12 件');
+  assert.equal(stepWords({ done: 13, total: 12 }), '12 / 12 件');
+  assert.equal(stepWords({ done: 0, total: 0 }), '');
+  assert.equal(stepWords({ done: '4', total: 12 }), '');
+  assert.equal(stepWords(null), '');
+});
+
+test('the screens send a check or an import through inSteps (wp-import.md §13), never POST /api/import alone', () => {
+  for (const file of ['./import.mjs', './classic-import.mjs']) {
+    const source = read(file);
+    assert.doesNotMatch(source, /call\('\/import', /, file);
+    assert.match(source, /inSteps\(call, /, file);
+  }
 });

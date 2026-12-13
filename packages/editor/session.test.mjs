@@ -122,6 +122,16 @@ function fakePage() {
   return { toolbar, body, document: { body, createElement: (tag) => new El(tag), querySelector: (s) => (s === '.toolbar' ? toolbar : null) } };
 }
 
+test('an answer not the API\'s keeps its status: a 5xx (a time limit) is told from a WAF\'s refusal (the review of #319)', async () => {
+  for (const status of [403, 504]) {
+    globalThis.fetch = async () => ({ status, ok: false, json: async () => Promise.reject(new SyntaxError('not JSON')) });
+    assert.deepEqual(await session.call('/import/steps/x', {}), { ok: false, reason: 'blocked', status });
+  }
+  globalThis.fetch = async () => ({ status: 409, ok: false, json: async () => ({ wge: 1, ok: false, reason: 'import-busy' }) });
+  assert.deepEqual(await session.call('/import', {}), { wge: 1, ok: false, reason: 'import-busy' });
+  delete globalThis.fetch;
+});
+
 test('signing in again tells of passkeys added lately that this browser has not seen (passkey.md §2.8, the re-review\'s I1)', async () => {
   const { toolbar, body, document } = fakePage();
   const store = new Map();

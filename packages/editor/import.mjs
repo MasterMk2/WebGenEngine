@@ -10,8 +10,8 @@ import { base64Of } from './media.mjs';
 import { h, status, text } from './admin-dom.mjs';
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import {
-  addressHint, addressRows, checkListLabel, editorHref, fileProblem, groupNotes, hasWork, imageRows, imagesOf, itemMeta, madeItems, nextSteps, noPagesWords, otherItems, othersLines,
-  redirectLines, refusalWords, runLabel, summaryLines, termLines,
+  addressHint, addressRows, checkListLabel, editorHref, fileProblem, groupNotes, hasWork, imageRows, imagesOf, inSteps, itemMeta, madeItems, nextSteps, noPagesWords, otherItems, othersLines,
+  redirectLines, refusalWords, runLabel, stepWords, summaryLines, termLines,
 } from './import-core.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -90,7 +90,8 @@ async function check() {
     status($('status'), 'ファイルを読めませんでした。もう一度選択してください。', 'error');
     return;
   }
-  const res = await call('/import', { name: file.name, data, dryRun: true });
+  // Where the server's time limit is short, in steps (wp-import.md §13): how far it is, said meanwhile.
+  const res = await inSteps(call, { name: file.name, data, dryRun: true }, (s) => status($('status'), `「${file.name}」を事前チェックしています…（${stepWords(s)}）`));
   finish();
   if (!res.ok) {
     if (signedOut(res)) offerSignIn(check);
@@ -176,7 +177,7 @@ async function run() {
   $('file').disabled = true;
   $('run').textContent = 'インポートしています…';
   status($('run-status'), '');
-  const res = await call('/import', { name: checked.name, data: checked.data, dryRun: false });
+  const res = await inSteps(call, { name: checked.name, data: checked.data, dryRun: false }, (s) => status($('run-status'), `インポートしています…（${stepWords(s)}）`));
   busy = false;
   $('file').disabled = false;
   if (!res.ok) {

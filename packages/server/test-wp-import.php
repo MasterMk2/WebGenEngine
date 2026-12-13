@@ -633,7 +633,7 @@ check($status === 404, 'without the importer, the way answers 404');
 // The WordPress import's own ways (the site source has an import of its own, site-export.md; a theme's
 // header and footer theirs, test-theme-parts.php), with its block markup made components (§12.3).
 $rows = array_filter(Standalone::ROUTES, static fn (array $r): bool => str_starts_with($r[1], '#^/api/import') && !str_contains($r[1], 'theme-parts'));
-check(count($rows) === 3 && array_column(array_values($rows), 2) === ['admin', 'admin', 'admin'] && Standalone::routeOf('POST', '/api/import/blocks') === ['POST', '#^/api/import/blocks$#D', 'admin'], 'the ways in are in the table, for admins');
+check(count($rows) === 4 && array_column(array_values($rows), 2) === ['admin', 'admin', 'admin', 'admin'] && Standalone::routeOf('POST', '/api/import/blocks') === ['POST', '#^/api/import/blocks$#D', 'admin'] && (Standalone::routeOf('POST', '/api/import/steps/' . str_repeat('0', 32))[2] ?? null) === 'admin' && (Standalone::routeOf('POST', '/api/import/steps/' . str_repeat('0', 32) . '/cancel')[2] ?? null) === 'admin', 'the ways in are in the table, for admins');
 $blocksBody = json_encode(['base' => 'https://old.example.com', 'items' => [['key' => 'a', 'markup' => '<p>a</p>']]]);
 [$status, , $out] = $sa->handle('POST', '/api/import/blocks', $blocksBody, $as);
 check($status === 200 && (json_decode($out, true)['items'][0]['source'] ?? null) === "<Text>a</Text>\n", 'an admin converts block markup through the site on its own: ' . $status);
@@ -3211,6 +3211,276 @@ foreach (['0', '1', 2, -1, true, [0], 0.5] as $bad34) {
     check($s === 422 && ($body34['reason'] ?? null) === 'import-invalid' && ($body34['code'] ?? null) === 'blogPublic' && (int) $dbb34->query("SELECT COUNT(*) FROM page_meta WHERE date <> ''")->fetchColumn() === 0, 'blogPublic is 0 or 1 only, nothing made: ' . json_encode([$bad34, $s, $body34['code'] ?? null]));
 }
 $db34 = $api34 = $imp34 = $r34 = $rd34 = $dbh34 = $dbs34 = $dbb34 = null;
+
+// ------------------------------------------------- part 35: an import in steps, where the time limit is short (wp-import.md §13, 2026-12-13)
+
+// Where the installer found the time limit short (php-limits.json), the reading and converting is done
+// a request's time at a time (here two pages a request, stepPages), kept in a folder of the data folder,
+// then written in one transaction as before. The screen sends the next request until it is done.
+$limits35 = $tmp . '/php-limits-steps.json';
+file_put_contents($limits35, json_encode(['v' => 1, 'at' => 1, 'php' => PHP_VERSION, 'sapi' => PHP_SAPI, 'time' => ['limit' => 30, 'extend' => false], 'memory' => ['limit' => -1, 'raise' => null]]));
+$stepsDir35 = $tmp . '/steps-data/import-steps';
+$hasSteps35 = class_exists(\WebGenEngine\Server\ImportSteps::class);
+/** An importer in steps of two pages, on a site of its own. */
+$stepper35 = static function (string $name) use ($siteWithBlog, $format, $now, $limits35, $stepsDir35): array {
+    [$db, $api] = $siteWithBlog($name);
+    $imp = new WpImport($db, $api, $format, now: $now, limits: new \WebGenEngine\Server\Limits($limits35), steps: $stepsDir35, stepPages: 2);
+    return [$db, $api, $imp];
+};
+/** Every request until the last: [status, the last answer, the answers that said there is more]. */
+$steps35 = static function (WpImport $imp, string $body, string $actor = 'chief'): array {
+    [$s, $r] = $imp->handle('POST', '/api/import', $body, $actor);
+    $more = [];
+    while ($s === 200 && ($r['more'] ?? false) === true && count($more) < 100) {
+        $more[] = $r;
+        [$s, $r] = $imp->handle('POST', '/api/import/steps/' . $r['step'], '', $actor);
+    }
+    return [$s, $r, $more];
+};
+$rows35 = static fn (PDO $db): array => $db->query('SELECT p.id, p.draft_source, p.draft_revision, p.published, m.title, m.date, m.description, m.path, m.seo_title, m.noindex FROM pages p JOIN page_meta m ON m.id = p.id ORDER BY p.id')->fetchAll(PDO::FETCH_ASSOC);
+$sessions35 = static fn (): array => is_dir($stepsDir35) ? array_values(array_filter(scandir($stepsDir35), static fn (string $n): bool => preg_match('/^[0-9a-f]{32}$/D', $n) === 1)) : [];
+check($hasSteps35, 'an import can be done in steps (ImportSteps)');
+if ($hasSteps35) {
+    // The same file at once, on a site of its own, to compare with.
+    [$dbOne35, $apiOne35] = $siteWithBlog('steps-at-once');
+    $one35 = new WpImport($dbOne35, $apiOne35, $format, now: $now);
+    [, $dryOne35] = $one35->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
+    [, $doneOne35] = $one35->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+
+    [$db35, $api35, $imp35] = $stepper35('steps');
+    $tables35 = tablesOf($db35);
+    [$s, $dry35, $more35] = $steps35($imp35, $send($blocksXml, true));
+    check($s === 200 && count($more35) >= 5 && preg_match('/^[0-9a-f]{32}$/D', (string) ($more35[0]['step'] ?? '')) === 1 && ($more35[0]['done'] ?? null) === 2 && ($more35[0]['total'] ?? null) === 12 && count(array_unique(array_column($more35, 'step'))) === 1,
+        'the check in steps: each answer says what is done of the whole, under one mark that cannot be guessed: ' . json_encode(array_map(static fn (array $m): array => [$m['done'] ?? null, $m['total'] ?? null], $more35)));
+    check(($dry35['dryRun'] ?? null) === true && json_encode($dry35['report'] ?? null) === json_encode($dryOne35['report']), 'and its report is the one of the check at once');
+    check(tablesOf($db35) === $tables35 && (int) $db35->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 0 && $sessions35() === [], 'the check in steps writes nothing, and what it kept is gone at the end');
+    [$s, $done35, $more35] = $steps35($imp35, $send($blocksXml, false));
+    check($s === 200 && count($more35) >= 5 && ($done35['run'] ?? null) === 1 && !isset($done35['more']), 'the import in steps: taken in at the last request: ' . json_encode([$s, $done35['reason'] ?? null, $done35['message'] ?? null, count($more35)], JSON_UNESCAPED_UNICODE));
+    check(json_encode($done35['report'] ?? null) === json_encode($doneOne35['report']), 'its report is the one of the import at once');
+    check($rows35($db35) === $rows35($dbOne35) && count($rows35($db35)) === 12, 'and the pages are the same, written as at once');
+    check($sessions35() === [], 'what was kept between the requests is gone once it is taken in');
+    // Taken in in steps, the same file again: nothing made twice.
+    [$s, $again35] = $steps35($imp35, $send($blocksXml, false));
+    check($s === 200 && ($again35['report']['counts']['create'] ?? null) === 0 && ($again35['report']['counts']['exists'] ?? null) === 12, 'the same file again in steps: all taken in before');
+
+    // Stopped halfway (the screen's cancel): nothing written, what was kept is gone, the mark no more.
+    [$dbC35, , $impC35] = $stepper35('steps-cancel');
+    $tablesC35 = tablesOf($dbC35);
+    [$s, $first35] = $impC35->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+    [$s2, $second35] = $impC35->handle('POST', '/api/import/steps/' . ($first35['step'] ?? ''), '', 'chief');
+    check($s === 200 && $s2 === 200 && ($second35['more'] ?? null) === true && ($second35['done'] ?? null) === 4 && count($sessions35()) === 1, 'halfway: two requests, four pages converted, kept');
+    check(tablesOf($dbC35) === $tablesC35 && (int) $dbC35->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 0, 'halfway, nothing is written (not even the tables)');
+    [$s, $other35] = $impC35->handle('POST', '/api/import/steps/' . ($first35['step'] ?? '') . '/cancel', '', 'someone');
+    check($s === 404 && count($sessions35()) === 1, 'another admin cannot cancel it: ' . json_encode([$s, $other35['reason'] ?? null]));
+    [$s, $cancel35] = $impC35->handle('POST', '/api/import/steps/' . ($first35['step'] ?? '') . '/cancel', '', 'chief');
+    check($s === 200 && ($cancel35['ok'] ?? null) === true && $sessions35() === [] && tablesOf($dbC35) === $tablesC35 && (int) $dbC35->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 0, 'cancelled: nothing written, what was kept gone');
+    [$s, $after35] = $impC35->handle('POST', '/api/import/steps/' . ($first35['step'] ?? ''), '', 'chief');
+    check($s === 404 && ($after35['reason'] ?? null) === 'import-step-unknown' && str_contains((string) ($after35['message'] ?? ''), 'もう一度'), 'its mark goes on to nothing after: ' . json_encode($after35, JSON_UNESCAPED_UNICODE));
+
+    // The marks: one not given, another's, one not of the form.
+    [$dbM35, $apiM35, $impM35] = $stepper35('steps-marks');
+    [, $firstM35] = $impM35->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+    $markM35 = (string) ($firstM35['step'] ?? '');
+    [$s, $r] = $impM35->handle('POST', '/api/import/steps/' . bin2hex(random_bytes(16)), '', 'chief');
+    check($s === 404 && ($r['reason'] ?? null) === 'import-step-unknown', 'a mark not given: 404');
+    [$s, $r] = $impM35->handle('POST', '/api/import/steps/' . $markM35, '', 'someone');
+    check($s === 404 && ($r['reason'] ?? null) === 'import-step-unknown', 'another admin\'s mark: 404, as one not given');
+    [$s] = $impM35->handle('POST', '/api/import/steps/' . strtoupper($markM35), '', 'chief');
+    [$s2] = $impM35->handle('POST', '/api/import/steps/../' . $markM35, '', 'chief');
+    [$s3] = $impM35->handle('GET', '/api/import/steps/' . $markM35, '', 'chief');
+    check($s === 404 && $s2 === 404 && $s3 === 405, 'a mark not of the form (upper case, a path) is not one; GET is not the way: ' . json_encode([$s, $s2, $s3]));
+    [$s, $r] = $impM35->handle('POST', '/api/import', $send($blocksXml, false), 'someone');
+    check($s === 409 && ($r['reason'] ?? null) === 'import-running' && count($sessions35()) === 1, 'another admin cannot start one while it goes on: ' . json_encode([$s, $r['reason'] ?? null]));
+    // The one lock: another request of the import holding it, the next is refused (never two at once).
+    $lock35 = fopen($stepsDir35 . '/.lock', 'c');
+    flock($lock35, LOCK_EX);
+    [$s, $r] = $impM35->handle('POST', '/api/import/steps/' . $markM35, '', 'chief');
+    flock($lock35, LOCK_UN);
+    fclose($lock35);
+    check($s === 409 && ($r['reason'] ?? null) === 'import-running', 'while another request of an import runs, the next is refused: ' . json_encode([$s, $r['reason'] ?? null]));
+    [$s, $r] = $impM35->handle('POST', '/api/import/steps/' . $markM35, '', 'chief');
+    check($s === 200 && ($r['more'] ?? null) === true && ($r['done'] ?? null) === 4, 'and goes on once it is free: ' . json_encode([$s, $r['reason'] ?? null, $r['done'] ?? null]));
+    // The same admin starting again (the screen opened anew): the one before is given up.
+    [$s, $r] = $impM35->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+    [$s2] = $impM35->handle('POST', '/api/import/steps/' . $markM35, '', 'chief');
+    check($s === 200 && ($r['step'] ?? '') !== $markM35 && $s2 === 404 && count($sessions35()) === 1, 'the same admin starting again gives up the one before');
+    // The site changed between two requests (a page made on another screen): what was kept is not used.
+    $markN35 = (string) ($r['step'] ?? '');
+    $apiM35->handle('POST', '/api/pages/made-meanwhile/load', json_encode(['initialSource' => "<Text>あいだに</Text>\n", 'meta' => ['title' => 'あいだに', 'path' => 'meanwhile.html']]), $json);
+    [$s, $r] = $impM35->handle('POST', '/api/import/steps/' . $markN35, '', 'chief');
+    check($s === 409 && ($r['reason'] ?? null) === 'import-busy' && $sessions35() === [] && (int) $dbM35->query("SELECT COUNT(*) FROM pages WHERE id <> 'made-meanwhile'")->fetchColumn() === 0, 'the site changed between two requests: refused, nothing written, what was kept gone: ' . json_encode([$s, $r['reason'] ?? null]));
+
+    // The browser closed halfway: nothing written; what was kept is gone after a while (when the
+    // screen is next opened, or another import starts), and its mark with it.
+    [$dbB35, , $impB35] = $stepper35('steps-closed');
+    $tablesB35 = tablesOf($dbB35);
+    [, $firstB35] = $impB35->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+    [$s] = $impB35->handle('GET', '/api/import', '', 'chief');
+    check($s === 200 && count($sessions35()) === 1, 'opening the screen meanwhile leaves one that is still going');
+    $clock += \WebGenEngine\Server\ImportSteps::STALE_MS + 1;
+    [$s] = $impB35->handle('GET', '/api/import', '', 'chief');
+    check($s === 200 && $sessions35() === [] && tablesOf($dbB35) === $tablesB35 && (int) $dbB35->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 0, 'left longer than ' . (\WebGenEngine\Server\ImportSteps::STALE_MS / 60000) . ' minutes: gone when the screen is opened, nothing written');
+    [$s, $r] = $impB35->handle('POST', '/api/import/steps/' . ($firstB35['step'] ?? ''), '', 'chief');
+    check($s === 404 && ($r['reason'] ?? null) === 'import-step-unknown', 'and its mark goes on to nothing');
+    // One left by another admin, old, does not stop a new one (it is cleared first).
+    [, $old35] = $impB35->handle('POST', '/api/import', $send($blocksXml, false), 'someone');
+    $clock += \WebGenEngine\Server\ImportSteps::STALE_MS + 1;
+    [$s, $r] = $impB35->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+    check($s === 200 && ($r['more'] ?? null) === true && count($sessions35()) === 1 && !in_array($old35['step'] ?? '', $sessions35(), true), 'another admin\'s, old, is cleared when a new one starts');
+    $impB35->handle('POST', '/api/import/steps/' . ($r['step'] ?? '') . '/cancel', '', 'chief');
+    // What is kept is the request as sent and the pages converted, only in that folder, the owner's alone.
+    [, , $impP35] = $stepper35('steps-perms');
+    [, $p35] = $impP35->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+    $kept35 = $stepsDir35 . '/' . ($p35['step'] ?? 'x');
+    check(is_dir($kept35) && (fileperms($kept35) & 0077) === 0 && array_filter(scandir($kept35), static fn (string $n): bool => is_file("{$kept35}/{$n}") && (fileperms("{$kept35}/{$n}") & 0077) !== 0) === [], 'the folder and its files are the owner\'s alone');
+    $impP35->handle('POST', '/api/import/steps/' . ($p35['step'] ?? 'x') . '/cancel', '', 'chief');
+    // A file refused (not an export) is refused at the first request, nothing kept.
+    [$s, $r] = $impP35->handle('POST', '/api/import', $send('<html><body>x</body></html>', false), 'chief');
+    check($s === 422 && ($r['reason'] ?? null) === 'import-invalid' && $sessions35() === [], 'a file refused: refused at once, nothing kept: ' . json_encode([$s, $r['reason'] ?? null]));
+    // Without a record of the limits, all at once as before.
+    [$dbW35, $apiW35] = $siteWithBlog('steps-without');
+    [$s, $r] = (new WpImport($dbW35, $apiW35, $format, now: $now, steps: $stepsDir35, stepPages: 2))->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+    check($s === 200 && ($r['run'] ?? null) === 1 && !isset($r['more']), 'without a record of the limits: at once, as before');
+    // The command line: at once, whatever the record (its PHP has no limit as a rule).
+    [$dbL35, $apiL35] = $siteWithBlog('steps-cli');
+    [$s, $r] = (new WpImport($dbL35, $apiL35, $format, now: $now, limits: new \WebGenEngine\Server\Limits($limits35), steps: $stepsDir35, stepPages: 2))->fromFile($fixtures . '/blocks.xml', false, 'cli');
+    check($s === 200 && ($r['run'] ?? null) === 1 && !isset($r['more']), 'the command line: at once');
+
+    // The review of #319 (2026-12-13, wp-import.md §13.1). M1: memory_limit raised by each request of
+    // the import (#318's raiseMemory, the next ones too), and what it decides (the screen's limit, the
+    // sources kept, a page's elements) taken from the first request's, kept: never "busy" by it.
+    // In a PHP of its own at 128M (as each request's PHP starts), the record saying 256M can be had.
+    $raiseR35 = <<<'PHP'
+        $limits = sys_get_temp_dir() . '/php-limits-raise-' . bin2hex(random_bytes(4)) . '.json';
+        file_put_contents($limits, json_encode(['v' => 1, 'at' => 1, 'php' => PHP_VERSION, 'sapi' => PHP_SAPI, 'time' => ['limit' => 30, 'extend' => false], 'memory' => ['limit' => 134217728, 'raise' => true]]));
+        $steps = sys_get_temp_dir() . '/steps-raise-' . bin2hex(random_bytes(4));
+        $imp = new WebGenEngine\Server\WpImport($db, $api, $format, limits: new WebGenEngine\Server\Limits($limits), steps: $steps, stepPages: 2);
+        $body = json_encode(['name' => 'export.xml', 'data' => base64_encode((string) file_get_contents($packages . '/server/fixtures/wxr/blocks.xml')), 'dryRun' => false]);
+        [$s, $r] = $imp->handle('POST', '/api/import', $body, 'chief');
+        $seen = [(string) ini_get('memory_limit')];
+        $n = 0;
+        while ($s === 200 && ($r['more'] ?? false) === true && $n++ < 100) {
+            $back = ini_set('memory_limit', '128M') !== false; // the next request's PHP, as it starts
+            [$s, $r] = $imp->handle('POST', '/api/import/steps/' . $r['step'], '', 'chief');
+            $seen[] = ($back ? '' : 'not set back: ') . ini_get('memory_limit');
+        }
+        echo json_encode([$s, $r['run'] ?? ($r['reason'] ?? null), $n, array_values(array_unique($seen)), (int) $db->query('SELECT COUNT(*) FROM pages')->fetchColumn()]);
+        PHP;
+    [$code, $out] = $isolated($raiseR35, '128M');
+    $raisedR35 = json_decode($out, true);
+    check($code === 0 && is_array($raisedR35) && $raisedR35[0] === 200 && $raisedR35[1] === 1 && $raisedR35[2] >= 5 && $raisedR35[3] === ['256M'] && $raisedR35[4] === 12,
+        'memory_limit 128M in each request, 256M to be had: every request of the import raises it, and it goes on to the end: ' . $code . ' ' . mb_substr($out, 0, 300));
+    // Another memory_limit in a next request (another PHP of the server): the first's is asked for and
+    // its values used, not refused as a change of the site.
+    [, , $impT35] = $stepper35('steps-memory');
+    $memory35 = (string) ini_get('memory_limit');
+    @ini_set('memory_limit', '512M');
+    [$s, $r] = $impT35->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+    @ini_set('memory_limit', '256M');
+    [$s2, $r2] = $impT35->handle('POST', '/api/import/steps/' . ($r['step'] ?? ''), '', 'chief');
+    $afterT35 = (string) ini_get('memory_limit');
+    @ini_set('memory_limit', $memory35);
+    check($s === 200 && $s2 === 200 && ($r2['more'] ?? null) === true && ($r2['done'] ?? null) === 4 && $afterT35 === '512M', 'memory_limit 512M, then 256M in the next request: the first\'s asked for, not "busy": ' . json_encode([$s2, $r2['reason'] ?? ($r2['done'] ?? null), $afterT35]));
+    $impT35->handle('POST', '/api/import/steps/' . ($r['step'] ?? '') . '/cancel', '', 'chief');
+
+    // T4: a post of no date made on the first request's day, the requests across midnight (Tokyo).
+    $clockWas35 = $clock;
+    $clock = 1_796_914_790_000; // 2026-12-10 23:59:50 JST
+    $nodate35 = str_replace('<wp:post_date><![CDATA[2024-05-10 09:00:00]]></wp:post_date>', '<wp:post_date><![CDATA[]]></wp:post_date>', $blocksXml);
+    [$dbD35, , $impD35] = $stepper35('steps-midnight');
+    [$s, $r] = $impD35->handle('POST', '/api/import', $send($nodate35, false), 'chief');
+    $nD35 = 0;
+    while ($s === 200 && ($r['more'] ?? false) === true && $nD35++ < 100) {
+        $clock += 20_000;
+        [$s, $r] = $impD35->handle('POST', '/api/import/steps/' . $r['step'], '', 'chief');
+    }
+    $daysD35 = $dbD35->query("SELECT DISTINCT date FROM page_meta WHERE date <> '' AND date NOT LIKE '2024-%' ORDER BY date")->fetchAll(PDO::FETCH_COLUMN);
+    $clock = $clockWas35;
+    check($nodate35 !== $blocksXml && $s === 200 && ($r['run'] ?? null) === 1 && $daysD35 === ['2026-12-10'], 'a post of no date, the requests across midnight: taken in, dated the first request\'s day: ' . json_encode([$s, $r['reason'] ?? null, $daysD35]));
+
+    // M2: a request's time is two thirds of the limit, 25 seconds at most (a CDN may stop a request
+    // at 100); no limit (0): at once.
+    $secondsOf35 = static function (int $limit) use ($dbOne35, $apiOne35, $format, $now, $tmp, $stepsDir35): ?float {
+        $file = $tmp . '/php-limits-' . $limit . '.json';
+        file_put_contents($file, json_encode(['v' => 1, 'at' => 1, 'php' => PHP_VERSION, 'sapi' => PHP_SAPI, 'time' => ['limit' => $limit, 'extend' => false], 'memory' => ['limit' => -1, 'raise' => null]]));
+        return (new \ReflectionMethod(WpImport::class, 'stepSeconds'))->invoke(new WpImport($dbOne35, $apiOne35, $format, now: $now, limits: new \WebGenEngine\Server\Limits($file), steps: $stepsDir35));
+    };
+    $timesOf35 = [$secondsOf35(30), $secondsOf35(300), $secondsOf35(0)];
+    check($timesOf35 === [20.0, 25.0, null], 'a request\'s time: 20 s of 30, 25 s of 300, none without a limit: ' . json_encode($timesOf35));
+
+    // T6, T7: a file of what is kept that is a link (one who can write the data folder) is not read through.
+    $linked35 = static function (string $name, string $file) use ($stepper35, $send, $blocksXml, $stepsDir35, $tmp, $sessions35): array {
+        [$db, , $imp] = $stepper35($name);
+        [, $r] = $imp->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+        $imp->handle('POST', '/api/import/steps/' . $r['step'], '', 'chief');
+        $at = $stepsDir35 . '/' . $r['step'] . '/' . $file;
+        $elsewhere = $tmp . '/elsewhere-' . $name;
+        copy($at, $elsewhere);
+        unlink($at);
+        symlink($elsewhere, $at);
+        [$s, $r] = $imp->handle('POST', '/api/import/steps/' . $r['step'], '', 'chief');
+        return [$s, $r['reason'] ?? null, $sessions35() === [], (int) $db->query('SELECT COUNT(*) FROM pages')->fetchColumn(), is_file($elsewhere)];
+    };
+    $linkPart35 = $linked35('steps-link-part', 'part-0.bin');
+    check($linkPart35 === [500, 'import-failed', true, 0, true], 'a part that is a link: not read, the import failed, nothing written: ' . json_encode($linkPart35));
+    $linkRequest35 = $linked35('steps-link-request', 'request.json');
+    check($linkRequest35 === [500, 'import-failed', true, 0, true], 'the request kept that is a link: not read, the import failed, nothing written: ' . json_encode($linkRequest35));
+
+    // T1, T3b: a part read back is checked as the page made was (its source reads back as written,
+    // its forms of the shape made), never written as it is.
+    $tampered35 = static function (string $name, \Closure $change) use ($stepper35, $send, $blocksXml, $stepsDir35, $sessions35, $steps35): array {
+        [$db, , $imp] = $stepper35($name);
+        [, $r] = $imp->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+        $file = $stepsDir35 . '/' . $r['step'] . '/part-0.bin';
+        $part = json_decode((string) file_get_contents($file), true);
+        $n = array_key_first($part);
+        $part[$n]['outcome']['made'] = $change($part[$n]['outcome']['made']);
+        file_put_contents($file, json_encode($part, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $s = 200;
+        $k = 0;
+        while ($s === 200 && ($r['more'] ?? false) === true && $k++ < 100) {
+            [$s, $r] = $imp->handle('POST', '/api/import/steps/' . $r['step'], '', 'chief');
+        }
+        return [$s, $r['reason'] ?? null, $sessions35() === [], (int) $db->query('SELECT COUNT(*) FROM pages')->fetchColumn()];
+    };
+    check($tampered35('steps-tampered-source', static fn (array $m): array => ['source' => "this is not a source <<< <script>alert(1)</script>\n"] + $m) === [500, 'import-failed', true, 0], 'a part\'s source changed in the data folder: not written, the import failed');
+    check($tampered35('steps-tampered-forms', static fn (array $m): array => ['forms' => 'not a list'] + $m) === [500, 'import-failed', true, 0], 'a part\'s forms not of the shape made: the import failed');
+    check($tampered35('steps-tampered-form', static fn (array $m): array => ['forms' => [['id' => 'x', 'name' => 1, 'placed' => true, 'kind' => null]]] + $m) === [500, 'import-failed', true, 0], 'a part\'s form not of the shape made: the import failed');
+
+    // The request that writes stopped (its time limit; here a failure kept as a fatal error leaves it):
+    // sent again by its mark, before COMMIT it writes again; after COMMIT it answers what was written,
+    // never "nothing made" nor a second time.
+    $stopped35 = static function (string $name, string $where) use ($siteWithBlog, $format, $now, $limits35, $stepsDir35, $send, $blocksXml, $tmp, $sessions35): array {
+        [$db, $api] = $siteWithBlog($name);
+        $mark = '';
+        $hook = static function (string $at) use ($where, $stepsDir35, $tmp, $name, &$mark): void {
+            if ($at === $where) {
+                // What a fatal error would leave: the folder as it was (the failure clears it, here).
+                exec('cp -a ' . escapeshellarg($stepsDir35 . '/' . $mark) . ' ' . escapeshellarg($tmp . '/kept-' . $name));
+                throw new \RuntimeException('stopped here');
+            }
+        };
+        $imp = new WpImport($db, $api, $format, testHook: $hook, now: $now, limits: new \WebGenEngine\Server\Limits($limits35), steps: $stepsDir35, stepPages: 2);
+        [$s, $r] = $imp->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+        $k = 0;
+        while ($s === 200 && ($r['more'] ?? false) === true && $k++ < 100) {
+            $mark = $r['step'];
+            [$s, $r] = $imp->handle('POST', '/api/import/steps/' . $mark, '', 'chief');
+        }
+        @rename($tmp . '/kept-' . $name, $stepsDir35 . '/' . $mark);
+        $pages = (int) $db->query('SELECT COUNT(*) FROM pages')->fetchColumn();
+        $again = new WpImport($db, $api, $format, now: $now, limits: new \WebGenEngine\Server\Limits($limits35), steps: $stepsDir35, stepPages: 2);
+        [$s2, $r2] = $again->handle('POST', '/api/import/steps/' . $mark, '', 'chief');
+        return [$s, $pages, $s2, $r2['run'] ?? ($r2['reason'] ?? null), $r2['report']['counts']['create'] ?? null, (int) $db->query('SELECT COUNT(*) FROM pages')->fetchColumn(), (int) $db->query('SELECT COUNT(*) FROM wp_imports')->fetchColumn(), $sessions35() === []];
+    };
+    $beforeCommit35 = $stopped35('steps-stopped-write', 'write');
+    // The run's number is not held: MySQL's AUTO_INCREMENT keeps the one a rolled-back insert took, so the
+    // run written on the second try may be 2 there (1 on SQLite). One run, written once, is what is held.
+    check(is_int($beforeCommit35[3]) && $beforeCommit35[3] >= 1 && array_replace($beforeCommit35, [3 => 1]) === [500, 0, 200, 1, 12, 12, 1, true], 'stopped before COMMIT, sent again: written then, once: ' . json_encode($beforeCommit35));
+    $afterCommit35 = $stopped35('steps-stopped-committed', 'committed');
+    check($afterCommit35 === [500, 12, 200, 1, 12, 12, 1, true], 'stopped after COMMIT, sent again: what was written is the answer, nothing written twice: ' . json_encode($afterCommit35));
+}
+$dbOne35 = $apiOne35 = $one35 = $db35 = $api35 = $imp35 = $dbC35 = $impC35 = $dbM35 = $apiM35 = $impM35 = $dbB35 = $impB35 = $impP35 = $dbW35 = $apiW35 = $dbL35 = $apiL35 = $impT35 = $dbD35 = $impD35 = null;
 
 $db16 = $api16 = $db = $api = $importer = $db7 =$api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;

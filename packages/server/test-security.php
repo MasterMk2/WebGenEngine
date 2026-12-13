@@ -847,6 +847,8 @@ $samples = [
     ['GET', '/api/import'], ['POST', '/api/import'], ['GET', '/api/import/theme-parts'], ['POST', '/api/import/theme-parts'],
     // Block markup of the migration plugin's export made components (classic-theme-import.md §7 T5).
     ['POST', '/api/import/blocks'],
+    // The next request of an import in steps, and its cancel (wp-import.md §13).
+    ['POST', '/api/import/steps/' . str_repeat('0', 32)],
     ['GET', '/api/redirects'], ['POST', '/api/redirects/delete'],
     // One's own e-mail notices, and how this server sends (mail.md §12.2).
     ['GET', '/api/notices'], ['POST', '/api/notices/address'], ['GET', '/api/notices/mail'],

@@ -324,6 +324,25 @@ final class WpContent
     }
 
     /**
+     * What carries over the pages made with this converter (one file's): the bytes and the reusable
+     * blocks expanded over all of them, and the forms' components put. An import in steps
+     * (ImportSteps, wp-import.md §13) keeps it after each request and gives it to the next one's
+     * converter (resumeFile), so that a page converted there is made as it would be at once.
+     *
+     * @return array{0: int, 1: int, 2: int}
+     */
+    public function fileState(): array
+    {
+        return [$this->fileExpanded, $this->fileExpansions, $this->placedParts];
+    }
+
+    /** @param array{0: int, 1: int, 2: int} $state as fileState gave it */
+    public function resumeFile(array $state): void
+    {
+        [$this->fileExpanded, $this->fileExpansions, $this->placedParts] = array_map('intval', array_values($state) + [0, 0, 0]);
+    }
+
+    /**
      * The page: its title as its first heading (as the editor's new post), the featured picture,
      * then the content, then $tail as it is (ACF's table, wp-plugin-data.md §9.11). Throws when the
      * source made does not read back as it was written. $heading false: no heading of the title (a
@@ -633,6 +652,23 @@ final class WpContent
      *
      * @return array{source: string, notes: list<array>, images: list<array>, oneByOne: bool}
      */
+    /**
+     * Whether $source is as a page this makes is checked (finished): within the bytes the parser
+     * reads, UTF-8, read back as it was written. For a page kept by an import in steps, read back
+     * from the data folder before it is written (wp-import.md §13.1).
+     */
+    public function readsBack(string $source): bool
+    {
+        if (strlen($source) > $this->format->schema()['limits']['bytes'] || !mb_check_encoding($source, 'UTF-8')) {
+            return false;
+        }
+        try {
+            return $this->format->serializeCanonical($this->format->parse($source)) === $source;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
     private function finished(Document $doc, bool $oneByOne): array
     {
         $source = $this->format->serializeCanonical($doc);

@@ -790,7 +790,9 @@ $ruleForms = static function () use ($data): array {
     }
     return $names;
 };
-$wpImport = new WpImport($db, $api, $format, $timeZone, ruleForms: $ruleForms, limits: $limits);
+// Where the installer found a request's time short, an import from the screen goes in steps, what it
+// read and converted kept between its requests in the data folder (wp-import.md §13; no backup copies it).
+$wpImport = new WpImport($db, $api, $format, $timeZone, ruleForms: $ruleForms, limits: $limits, steps: $data . '/import-steps');
 if ($cli && ($args[0] ?? '') === '--import-wxr') {
     // The file, then in any order: --dry-run, --links <links.json> (one of the migration plugin's split
     // files: where the posts and pages of the others are, wp-import.md §12.1), --yoast <yoast.json>

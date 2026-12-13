@@ -6968,8 +6968,16 @@ final class Limits
             'time' => ['limit' => $measured['time']['limit'], 'extend' => $measured['time']['extend']],
             'memory' => ['limit' => $measured['memory']['limit'], 'raise' => $measured['memory']['raise']],
         ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+        // Beside it, its owner's alone from the start (umask 0077, as ImportSteps::write; the review of
+        // #319), then put in its place whole.
         $aside = $this->file . '.' . bin2hex(random_bytes(6)) . '.tmp';
-        if (@file_put_contents($aside, $text) !== strlen($text) || !@chmod($aside, 0600) || !@rename($aside, $this->file)) {
+        $umask = umask(0077);
+        try {
+            $put = @file_put_contents($aside, $text);
+        } finally {
+            umask($umask);
+        }
+        if ($put !== strlen($text) || !@chmod($aside, 0600) || !@rename($aside, $this->file)) {
             @unlink($aside);
             error_log('wge: the limits measured could not be written: ' . $this->file);
             return null;
