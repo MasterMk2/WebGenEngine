@@ -6851,18 +6851,28 @@ final class Api
 }
 
 /**
- * The limits of time the installer found this server's PHP to have (php-limits.json in the data
+ * The limits of time and memory this server's PHP was found to have (php-limits.json in the data
  * folder: tools/installer.php's wge_measure_limits; docs/design/installer.md §16.1), read in one place:
- * {"v":1, "at", "php", "sapi", "time":{"limit":seconds (0: none), "extend":bool}, "memory":{...}}.
- * A record this version cannot read (no file, a link, not JSON, "v" not 1, a limit not a whole number
- * of 1 to 86400 seconds) is none. So is one of another PHP than the one running (its "sapi": the web's
- * PHP measured, read by the command line's cron, whose max_execution_time is usually none). The
- * memory is not gone by: the PHP running reads its own memory_limit (Rewrites).
+ * {"v":1, "at", "php", "sapi", "time":{"limit":seconds (0: none), "extend":bool}, "memory":{"limit":
+ * bytes (-1: none), "raise":bool|null}}. A record this version cannot read (no file, a link, not JSON,
+ * "v" not 1, a limit not a whole number of 1 to 86400 seconds) is none. So is one of another PHP than
+ * the one running (its "sapi": the web's PHP measured, read by the command line's cron, whose
+ * max_execution_time is usually none). Measured again after setting up (measureAgain: the admins'
+ * screen, POST /api/limits/measure, for the web's PHP; the entry's --measure-limits for the command
+ * line's), each PHP in a file of its own (fileFor), so that neither takes the other's place. The
+ * steps' memory is not gone by: the PHP running reads its own memory_limit (Rewrites); memory.raise
+ * is, for the import (raiseMemory, memoryLow).
  */
 final class Limits
 {
-    /** The same name as Rewrites::LIMITS_FILE and the installer's WGE_LIMITS_FILE. */
+    /** The same name as Rewrites::LIMITS_FILE and the installer's WGE_LIMITS_FILE: the web's PHP. */
     public const FILE = Rewrites::LIMITS_FILE;
+    /** The command line's PHP (cron's, the entry's tasks), measured by --measure-limits. */
+    public const CLI_FILE = 'php-limits-cli.json';
+    /** What the import asks memory_limit to be where the record says it could be had (the measure tries it). */
+    public const MEMORY_RAISE = 256 * 1024 * 1024;
+    /** Below so many bytes, a memory_limit that could not be raised is said before the import. */
+    public const MEMORY_LOW = 128 * 1024 * 1024;
     /**
      * Below so many seconds, a time limit set_time_limit(0) could not lift is said before the long ways
      * that cannot be split (a WordPress import, a backup taken out): a large one may be cut off there.
@@ -6871,13 +6881,182 @@ final class Limits
 
     /** @var array{0: ?int, 1: ?bool}|null the seconds and whether they could be extended, once read */
     private ?array $time = null;
+    /** @var array<string, mixed>|false|null the record as read (false: none), once read */
+    private array|false|null $record = null;
 
     public function __construct(
-        /** The record (FILE in the data folder); null: none. */
+        /** The record (fileFor() in the data folder); null: none. */
         private readonly ?string $file,
         /** The PHP running (PHP_SAPI; the tests give another). */
         private readonly string $sapi = PHP_SAPI,
+        /** @var (\Closure(): string)|null the running PHP's memory_limit for memoryLow (the tests give one); null: ini_get */
+        private readonly ?\Closure $memory = null,
     ) {
+    }
+
+    /** The record's file of a PHP: the command line's of its own, the web's the installer's. */
+    public static function fileFor(string $sapi): string
+    {
+        return $sapi === 'cli' ? self::CLI_FILE : self::FILE;
+    }
+
+    /** The record of the PHP running (or the one named), in the data folder. */
+    public static function in(string $data, string $sapi = PHP_SAPI): self
+    {
+        return new self($data . '/' . self::fileFor($sapi), $sapi);
+    }
+
+    /**
+     * The limits of the PHP running, measured as tools/diagnose.php's wge_measure_limits measures them
+     * (the installer's record; test-operations.php compares the two):
+     * time: limit = max_execution_time before (seconds, 0: none), extend = whether set_time_limit(60)
+     * made it 60, after = max_execution_time then; memory: limit = memory_limit (bytes, -1: none),
+     * raise = whether it could be made 256M (null: not tried, being 256M or more, or none).
+     * memory_limit is put back as it was, and, unlike diagnose's, the time limit too (where it moved).
+     *
+     * @return array{time: array{limit: int, extend: bool, after: int}, memory: array{limit: int, raise: ?bool}}
+     */
+    public static function measure(): array
+    {
+        $mb = 1024 * 1024;
+        $memory = (string) ini_get('memory_limit');
+        $memoryBytes = self::bytes($memory);
+        $raise = null;
+        if ($memoryBytes >= 0 && $memoryBytes < 256 * $mb) {
+            $raise = false;
+            if (function_exists('ini_set')) {
+                $result = @ini_set('memory_limit', '256M');
+                $raise = $result !== false && self::bytes((string) ini_get('memory_limit')) >= 256 * $mb;
+                @ini_set('memory_limit', $memory);
+            }
+        }
+        $limit = (int) ini_get('max_execution_time');
+        $extend = false;
+        if (function_exists('set_time_limit')) {
+            $result = @set_time_limit(60);
+            $extend = $result !== false && (int) ini_get('max_execution_time') === 60;
+        }
+        $after = (int) ini_get('max_execution_time');
+        if ($extend) {
+            @set_time_limit($limit);
+        }
+        return [
+            'time' => ['limit' => $limit, 'extend' => $extend, 'after' => $after],
+            'memory' => ['limit' => $memoryBytes, 'raise' => $raise],
+        ];
+    }
+
+    /**
+     * Measures the PHP running again and writes its record whole (beside it, then renamed over it; its
+     * owner's alone), as the installer writes it; read again at once. The record as read, or null where
+     * it could not be written (no file given, its folder not there, the folder full): the one before
+     * stays.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function measureAgain(int $at): ?array
+    {
+        if ($this->file === null || !is_dir(dirname($this->file))) {
+            return null;
+        }
+        $measured = self::measure();
+        $text = json_encode([
+            'v' => 1,
+            'at' => $at,
+            'php' => PHP_VERSION,
+            'sapi' => $this->sapi,
+            'time' => ['limit' => $measured['time']['limit'], 'extend' => $measured['time']['extend']],
+            'memory' => ['limit' => $measured['memory']['limit'], 'raise' => $measured['memory']['raise']],
+        ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+        $aside = $this->file . '.' . bin2hex(random_bytes(6)) . '.tmp';
+        if (@file_put_contents($aside, $text) !== strlen($text) || !@chmod($aside, 0600) || !@rename($aside, $this->file)) {
+            @unlink($aside);
+            error_log('wge: the limits measured could not be written: ' . $this->file);
+            return null;
+        }
+        $this->time = null;
+        $this->record = null;
+        return $this->record();
+    }
+
+    /**
+     * The record of this PHP as read, for the screen: {sapi, php, at, time: {limit, extend}, memory:
+     * {limit, raise}, short: cutShort()}; null: none to go by (none, unreadable, another PHP's).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function record(): ?array
+    {
+        if ($this->record === null) {
+            $this->record = false;
+            $read = $this->read();
+            $limit = $read['time']['limit'] ?? null;
+            if ($read !== null && is_int($limit) && $limit >= 0 && $limit <= 86400) {
+                $memory = is_array($read['memory'] ?? null) ? $read['memory'] : [];
+                $this->record = [
+                    'sapi' => $this->sapi,
+                    'php' => is_string($read['php'] ?? null) ? mb_substr($read['php'], 0, 40) : '',
+                    'at' => is_int($read['at'] ?? null) ? $read['at'] : 0,
+                    'time' => ['limit' => $limit, 'extend' => is_bool($read['time']['extend'] ?? null) ? $read['time']['extend'] : null],
+                    'memory' => ['limit' => is_int($memory['limit'] ?? null) && $memory['limit'] >= -1 ? $memory['limit'] : null, 'raise' => is_bool($memory['raise'] ?? null) ? $memory['raise'] : null],
+                    'short' => $this->cutShort(),
+                ];
+            }
+        }
+        return $this->record === false ? null : $this->record;
+    }
+
+    /**
+     * Before the import (installer.md §16.1, 2026-12-13): where the record says memory_limit could be
+     * made 256M and it is less now, it is asked for. Whether it was raised.
+     */
+    public function raiseMemory(): bool
+    {
+        $now = self::bytes((string) ini_get('memory_limit'));
+        if (($this->read()['memory']['raise'] ?? null) !== true || $now < 0 || $now >= self::MEMORY_RAISE || !function_exists('ini_set')) {
+            return false;
+        }
+        return @ini_set('memory_limit', '256M') !== false && self::bytes((string) ini_get('memory_limit')) >= self::MEMORY_RAISE;
+    }
+
+    /**
+     * The running PHP's memory_limit in bytes where the record says it could not be raised and it is
+     * below MEMORY_LOW: a large import may stop there. Null: not known to be small.
+     */
+    public function memoryLow(): ?int
+    {
+        if (($this->read()['memory']['raise'] ?? null) !== false) {
+            return null;
+        }
+        $now = self::bytes((string) ($this->memory === null ? ini_get('memory_limit') : ($this->memory)()));
+        return $now > 0 && $now < self::MEMORY_LOW ? $now : null;
+    }
+
+    /** As diagnose's wge_bytes: "128M" in bytes, "-1" none, "" 0. */
+    private static function bytes(string $value): int
+    {
+        $value = trim($value);
+        if ($value === '') {
+            return 0;
+        }
+        if ($value === '-1') {
+            return -1;
+        }
+        $number = (float) $value;
+        $number *= match (strtolower(substr($value, -1))) { 'g' => 1024 ** 3, 'm' => 1024 ** 2, 'k' => 1024, default => 1 };
+        return (int) $number;
+    }
+
+    /**
+     * The record's file decoded, where it is version 1 of this PHP; null: none.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function read(): ?array
+    {
+        $text = $this->file === null || is_link($this->file) ? false : @file_get_contents($this->file, false, null, 0, 4096);
+        $record = is_string($text) ? json_decode($text, true) : null;
+        return is_array($record) && ($record['v'] ?? null) === 1 && ($record['sapi'] ?? null) === $this->sapi && is_array($record['time'] ?? null) ? $record : null;
     }
 
     /** The record's max_execution_time, when it is of this PHP; null: none to go by. */
@@ -6901,9 +7080,7 @@ final class Limits
     {
         if ($this->time === null) {
             $this->time = [null, null];
-            $text = $this->file === null || is_link($this->file) ? false : @file_get_contents($this->file, false, null, 0, 4096);
-            $record = is_string($text) ? json_decode($text, true) : null;
-            $time = is_array($record) && ($record['v'] ?? null) === 1 && ($record['sapi'] ?? null) === $this->sapi && is_array($record['time'] ?? null) ? $record['time'] : null;
+            $time = $this->read()['time'] ?? null;
             $limit = $time['limit'] ?? null;
             if (is_int($limit) && $limit >= 1 && $limit <= 86400) {
                 $this->time = [$limit, is_bool($time['extend'] ?? null) ? $time['extend'] : null];

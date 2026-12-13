@@ -141,6 +141,9 @@
 //       .htaccess, .user.ini, php.ini and links below the site's folder, or in the .htaccess of the
 //       folders above both, accepted as it is now (what the security screen cannot show whole;
 //       docs/design/security-status.md §4.8)
+//   php index.php --measure-limits   measures the command line's PHP again (cron's): how long it may
+//       run and how much memory it may take, written to the data folder's php-limits-cli.json; the
+//       web's PHP is measured again on the operations screen (docs/design/installer.md §16.1)
 // On a rental server only (index.php, docs/design/updates.md):
 //   php <public folder>/index.php --update     looks for a new version now and switches to it,
 //       whatever autoUpdate says (the operator asks)
@@ -511,6 +514,27 @@ if ($cli && ($args[0] ?? '') === '--reset-2fa') {
     exit(0);
 }
 
+// The limits of the command line's PHP measured again (installer.md §16.1): cron's PHP, whose
+// max_execution_time and memory_limit are not the web's. Written to a file of its own
+// (Limits::CLI_FILE); the web's record, the installer's or the screen's, stays as it is.
+if ($cli && ($args[0] ?? '') === '--measure-limits') {
+    if (count($args) !== 1) {
+        $refuse('usage: php index.php --measure-limits (the command line\'s PHP measured again: how long it may run and how much memory it may take, written to the data folder\'s ' . Limits::CLI_FILE . ')');
+    }
+    $measured = Limits::in($data)->measureAgain((int) floor(microtime(true) * 1000));
+    file_put_contents($data . '/audit.jsonl', json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z'), 'actor' => '#command-line', 'path' => '/command-line/measure-limits', 'status' => $measured !== null ? 200 : 500], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
+    if ($measured === null) {
+        $refuse('not measured: the data folder\'s ' . Limits::CLI_FILE . ' could not be written');
+    }
+    $seconds = $measured['time']['limit'];
+    $bytes = $measured['memory']['limit'];
+    $can = static fn (?bool $yes, string $what): string => $yes === null ? '' : ($yes ? ', can be ' : ', cannot be ') . $what;
+    fwrite(STDOUT, 'wge: measured; time limit ' . ($seconds === 0 ? 'none' : $seconds . ' s') . $can($measured['time']['extend'], 'extended')
+        . '; memory limit ' . match (true) { $bytes === null => 'unknown', $bytes === -1 => 'none', default => round($bytes / 1048576) . ' MB' } . $can($measured['memory']['raise'], 'raised')
+        . '; written to data/' . Limits::CLI_FILE . "\n");
+    exit(0);
+}
+
 // Where people open the editor: its origins, and the folder it is in on its host.
 if ($home !== null) {
     $at = Standalone::editorAt($setting('editorUrl', ''));
@@ -610,8 +634,8 @@ $indexFile = realpath((string) (get_included_files()[0] ?? ''));
 // out of its trial. Written all for an update, the pages a contact form answers with too, and the
 // update's history says how many, and which stayed as they were. A step's time is shorter where the
 // installer found the server's max_execution_time short (Limits: the record of this PHP alone; the
-// web's is not the command line's).
-$limits = new Limits($data . '/' . Limits::FILE);
+// web's is not the command line's, which --measure-limits writes in a file of its own).
+$limits = Limits::in($data);
 $rewrites = new Rewrites($data . '/' . Rewrites::FILE, version: Updates::VERSION, onTrial: static function () use (&$updates): bool {
     return $updates?->onTrial() ?? false;
 }, finished: static function (array $done) use (&$updates, &$forms): void {
@@ -867,7 +891,7 @@ if ($cli && ($args[0] ?? '') === '--accept-htaccess') {
     exit(0);
 }
 if ($cli) {
-    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild, --cron, --import-wxr <file>, --accept-htaccess public|site|site-configs|above, --update or --rollback');
+    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild, --cron, --import-wxr <file>, --accept-htaccess public|site|site-configs|above, --measure-limits, --update or --rollback');
 }
 // The site's settings, theme and data types from the admins' screen (site-settings.md); a plugin's zip
 // taken into the site writes its types through the same (nocode-plugins.md §4.9).
@@ -938,7 +962,7 @@ $standalone = new Standalone(
 // Changing them writes every published page again: let it finish however long it takes, and if the
 // browser goes meanwhile (as an edition's are, editions.md §6). A rental server may have turned
 // either off (disable_functions): then as it is.
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/(?:settings|theme|types|site-source/import|plugin-files/import)$#D', (string) ($_SERVER['REQUEST_URI'] ?? '')) === 1) {
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/' . Standalone::LONG_WRITES . '$#D', (string) ($_SERVER['REQUEST_URI'] ?? '')) === 1) {
     if (function_exists('ignore_user_abort')) {
         ignore_user_abort(true);
     }
