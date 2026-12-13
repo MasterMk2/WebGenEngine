@@ -482,6 +482,9 @@ $ways = [
     // The data types' versions before, and one put back (site-settings.md §6.2.5): admins only, as the types.
     ['GET', '/api/types/history', 'admin'],
     ['POST', '/api/types/restore', 'admin'],
+    // The site's settings' versions before, and one put back (site-settings.md §6.2.6): admins only, as the settings.
+    ['GET', '/api/settings/history', 'admin'],
+    ['POST', '/api/settings/restore', 'admin'],
 ];
 $can = ['admin' => ['edit', 'publish', 'admin'], 'editor' => ['edit', 'publish'], 'writer' => ['edit']];
 foreach ($ways as [$method, $path, $need]) {
@@ -529,6 +532,7 @@ $outside = [
     ['GET', '/api/settings/name'], ['PUT', '/api/theme'], ['POST', '/api/site'], ['GET', '/api/editions/site/theme'], ['POST', '/api/types/dry-run'],
     ['POST', '/api/theme/history'], ['GET', '/api/theme/restore'], ['POST', '/api/theme/restore/x'],
     ['POST', '/api/types/history'], ['GET', '/api/types/restore'], ['POST', '/api/types/restore/x'], ['POST', '/api/types/history/types-20000101-000000.json'],
+    ['POST', '/api/settings/history'], ['GET', '/api/settings/restore'], ['POST', '/api/settings/restore/x'], ['POST', '/api/settings/history/site-20000101-000000.json'],
     // Passkeys: no GET of the sign-in, no number that is not one, no name that is not one, no list of another's.
     ['GET', '/api/login/passkey'], ['POST', '/api/account/passkeys/x/delete'], ['POST', '/api/users/Admin/passkeys'], ['GET', '/api/users/nobody/passkeys'],
 ];
@@ -541,7 +545,7 @@ foreach (['/editor/../server/Api.php', '/api/pages?x=1', '/editor/%2e%2e/server/
     check($status === 404, "{$path}: not a plain path or a hidden file, 404 ({$status})");
 }
 // Nor a way of the types' versions with a name in it (site-settings.md §6.2.1): the name is in the body only.
-foreach (['/api/types/restore/..%2F..%2Fsite.json', '/api/types/restore/../../site.json', '/api/types/history/%2e%2e'] as $path) {
+foreach (['/api/types/restore/..%2F..%2Fsite.json', '/api/types/restore/../../site.json', '/api/types/history/%2e%2e', '/api/settings/restore/..%2Fsite.json', '/api/settings/history/%2e%2e'] as $path) {
     [$status] = $req('POST', $path, [], 'admin');
     check($status === 404, "POST {$path}: not a plain path, 404 ({$status})");
 }
@@ -1555,8 +1559,10 @@ $tfSa = $opSa = $suSa = $tfApi = $tfAccounts = $tfDb = $suDb = null;
 // A site on its own in a folder of its own, opened from its files at each request as the entry opens it
 // (SiteAdmin::open); $ssOperator is what settings.php (or the environment) says, by key of SiteAdmin::KEYS.
 $ssOperator = [];
+// The point (rebuild, write, lock) where the screen's change fails, for the tests that stop one; null: none.
+$ssFail = null;
 $ssPng = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
-$ssMake = static function (string $dir) use (&$ssOperator, $packages, $format, $now, $cheap, $pw, $json, $host): \Closure {
+$ssMake = static function (string $dir) use (&$ssOperator, &$ssFail, $packages, $format, $now, $cheap, $pw, $json, $host): \Closure {
     mkdir($dir . '/site', 0775, true);
     $db = TestDb::open('sqlite:' . $dir . '/wge.sqlite');
     $accounts = new Accounts($db, $now, hashOptions: $cheap);
@@ -1573,14 +1579,19 @@ $ssMake = static function (string $dir) use (&$ssOperator, $packages, $format, $
         $screen = SiteAdmin::readScreen($dir . '/' . SiteAdmin::FILE);
         return is_string($screen) ? $screen : SiteAdmin::open($packages, $dir, $dir . '/site', 'http://127.0.0.1:8771/', $db, $format, SiteAdmin::merged($operator, $screen), $origins, '', [$host], $schedules, $cron, $backups);
     };
+    $hook = static function (string $point) use (&$ssFail): void {
+        if ($ssFail === $point) {
+            throw new \RuntimeException('the test stops it at ' . $point);
+        }
+    };
     $jar = [];
-    return static function (string $method, string $target, mixed $body = null, string $as = 'admin') use ($open, $accounts, $db, $packages, $dir, $origins, $operator, $now, &$jar, $json, $host, $pw): array {
+    return static function (string $method, string $target, mixed $body = null, string $as = 'admin') use ($open, $accounts, $db, $packages, $dir, $origins, $operator, $now, &$jar, $json, $host, $pw, $hook): array {
         $opened = $open();
         if (is_string($opened)) {
             return [503, [], $opened];
         }
         // As the entry makes it: the theme with the design applied, theme.json's own fonts let in too.
-        $sa = new Standalone($accounts, $opened['api'], $db, $packages, $dir . '/site', $origins, null, $now, copySamples: $opened['copySamples'], theme: $opened['design']->live() === null ? $opened['theme'] : $opened['design']->theme(), forms: $opened['forms'], siteAdmin: new SiteAdmin($dir, $operator, $open, $db, $packages . '/source'), fontThemes: [$opened['theme']]);
+        $sa = new Standalone($accounts, $opened['api'], $db, $packages, $dir . '/site', $origins, null, $now, copySamples: $opened['copySamples'], theme: $opened['design']->live() === null ? $opened['theme'] : $opened['design']->theme(), forms: $opened['forms'], siteAdmin: new SiteAdmin($dir, $operator, $open, $db, $packages . '/source', $hook), fontThemes: [$opened['theme']]);
         if (!isset($jar[$as])) {
             [, $h] = $sa->handle('POST', '/api/login', json_encode(['name' => $as, 'password' => $pw[$as]]), ['host' => $host] + $json);
             preg_match('/^wge-session=([^;]*)/', $h['Set-Cookie'] ?? '', $m);
@@ -2100,6 +2111,157 @@ file_put_contents($ssDir . '/site.json', json_encode($kept + ['laterKey' => 'x']
 [, , $body] = $ss('GET', '/api/settings');
 [$status] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'blogTitle' => 'ニュース', 'icon' => ''], 'expectedHash' => $body['hash']]);
 check($status === 200 && json_decode((string) file_get_contents($ssDir . '/site.json'), true) == ['name' => '合成の喫茶', 'blogTitle' => 'ニュース', 'laterKey' => 'x'], 'a key this version does not know is kept; an icon taken away goes');
+
+// The site's settings' versions before (site-settings.md §6.2.6; v1's D4, the latter half): each save keeps
+// site.json before it in history/ (site-*.json); listed, and one put back through the checks of a save
+// (the kind once published, the operator's values, Editions::checkSettings, the time zone).
+$siteFile = $ssDir . '/site.json';
+$siteKept = static fn (): array => array_map('basename', glob($ssDir . '/history/site-*.json') ?: []);
+[, , $body] = $ss('GET', '/api/settings');
+$siteHash = $body['hash'];
+[$status, , $body] = $ss('GET', '/api/settings/history');
+$versions = $body['versions'] ?? [];
+$newest = $versions[0] ?? [];
+check($status === 200 && count($versions) >= 5 && count($versions) === count($siteKept()) && ($body['hash'] ?? null) === $siteHash && ($body['kept'] ?? null) === 20
+    && preg_match('/^site-\d{8}-\d{6}(?:-\d+)?\.json$/D', (string) ($newest['name'] ?? '')) === 1 && is_int($newest['at'] ?? null) && ($newest['hash'] ?? null) === hash_file('sha256', $ssDir . '/history/' . ($newest['name'] ?? '-'))
+    && ($newest['settings'] ?? null) === ['name' => '合成の喫茶', 'icon' => $icon, 'blogTitle' => 'ニュース'] && ($newest['current'] ?? null) === false,
+    'each save of the settings kept site.json before it; the versions listed, the newest first: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+// The same bytes saved again keep nothing (the review of #311, 低-2): saves of the same settings do not push
+// the older versions out of the newest 20.
+$keptNow = $siteKept();
+[, , $body] = $ss('GET', '/api/settings');
+$same = array_filter(['name' => $body['settings']['name'] ?? '', 'blogTitle' => $body['settings']['blogTitle'] ?? '', 'icon' => $body['settings']['icon'] ?? ''], static fn (string $v): bool => $v !== '');
+$codes = [];
+for ($i = 0; $i < 3; $i++) {
+    [$codes[]] = $ss('POST', '/api/settings', ['settings' => $same, 'expectedHash' => $siteHash]);
+}
+check($codes === [200, 200, 200] && hash_file('sha256', $siteFile) === $siteHash && $siteKept() === $keptNow, 'the same settings saved again: no version kept: ' . json_encode([$codes, $same, count($siteKept()), count($keptNow)], JSON_UNESCAPED_UNICODE));
+// A version the same as site.json is not put back (the screen's button cannot be pressed either).
+copy($siteFile, $ssDir . '/history/site-20000101-000009.json');
+[, , $body] = $ss('GET', '/api/settings/history');
+$byName = array_column($body['versions'] ?? [], null, 'name');
+check(($byName['site-20000101-000009.json']['current'] ?? null) === true, 'a version the same as now is listed as current');
+foreach ([false, true] as $dry) {
+    [$status, , $body] = $ss('POST', '/api/settings/restore', ['name' => 'site-20000101-000009.json', 'expectedHash' => $siteHash, 'dryRun' => $dry]);
+    check($status === 409 && ($body['reason'] ?? null) === 'version-current' && hash_file('sha256', $siteFile) === $siteHash && count($siteKept()) === count($keptNow) + 1,
+        'a version the same as now: 409' . ($dry ? ' (the look too)' : '') . ', nothing kept: ' . json_encode([$status, $body], JSON_UNESCAPED_UNICODE));
+}
+unlink($ssDir . '/history/site-20000101-000009.json');
+unset($keptNow, $same, $codes, $byName);
+// Names only as keep() makes them for site.json; read in history/ alone, never a path made of what was sent.
+$otherKinds = array_map('basename', array_merge(array_slice(glob($ssDir . '/history/theme-*.json') ?: [], 0, 1), array_slice(glob($ssDir . '/history/types-*.json') ?: [], 0, 1)));
+foreach (array_merge(['../site.json', 'site.json', 'history/' . ($newest['name'] ?? ''), ($newest['name'] ?? '') . '/../../types.json', '..%2Fsite.json', ($newest['name'] ?? '') . '%2F..%2F..%2Fsite.json', '%2e%2e/site.json',
+    'site-20261212-000000.json/', 'theme-20261212-000000.json', 'types-20261212-000000.json', 'rules-20261212-000000.json', '', 7, null], $otherKinds) as $name) {
+    [$status, , $body] = $ss('POST', '/api/settings/restore', ['name' => $name, 'expectedHash' => $siteHash]);
+    [$s2] = $ss('POST', '/api/settings/restore', ['name' => $name, 'expectedHash' => $siteHash, 'dryRun' => true]);
+    check($status === 400 && ($body['reason'] ?? null) === 'bad-request' && $s2 === 400 && hash_file('sha256', $siteFile) === $siteHash, 'a name not of a settings version is refused before anything: ' . json_encode($name));
+}
+check(count($otherKinds) === 2, 'a theme\'s and a types\' version kept are among the names refused: ' . json_encode($otherKinds));
+// Of the form, but not in history/: never kept, in the data folder, a link out of history/.
+file_put_contents($ssDir . '/site-20000101-000001.json', '{"name":"合成の喫茶","blogTitle":"ニュース"}');
+$linked = @symlink($siteFile, $ssDir . '/history/site-20000101-000003.json');
+[, , $body] = $ss('GET', '/api/settings/history');
+check(array_column($body['versions'] ?? [], 'name') === array_column($versions, 'name'), 'only the versions of history/ are listed (no link, nothing of another folder): ' . json_encode(array_column($body['versions'] ?? [], 'name')));
+foreach (array_merge(['site-20000101-000000.json', 'site-20000101-000001.json'], $linked ? ['site-20000101-000003.json'] : []) as $name) {
+    [$status, , $body] = $ss('POST', '/api/settings/restore', ['name' => $name, 'expectedHash' => $siteHash]);
+    [$s2] = $ss('POST', '/api/settings/restore', ['name' => $name, 'expectedHash' => $siteHash, 'dryRun' => true]);
+    check($status === 404 && ($body['reason'] ?? null) === 'version-unknown' && $s2 === 404 && hash_file('sha256', $siteFile) === $siteHash, "{$name} not of history/: 404, nothing changed");
+}
+@unlink($ssDir . '/site-20000101-000001.json');
+@unlink($ssDir . '/history/site-20000101-000003.json');
+// The hash read: needed, and as now (the look too); dryRun is a truth value (null too: refused, never put back).
+$siteCount = count($siteKept());
+[$status, , $body] = $ss('POST', '/api/settings/restore', ['name' => $newest['name'] ?? '', 'expectedHash' => str_repeat('0', 64)]);
+[$s2, , $b2] = $ss('POST', '/api/settings/restore', ['name' => $newest['name'] ?? '', 'expectedHash' => null, 'dryRun' => true]);
+check($status === 409 && ($body['reason'] ?? null) === 'settings-changed' && ($body['hash'] ?? null) === $siteHash && $s2 === 409 && ($b2['reason'] ?? null) === 'settings-changed' && hash_file('sha256', $siteFile) === $siteHash,
+    'read before another\'s change (or the look of it): 409 with the hash now, nothing changed: ' . json_encode([$body, $b2], JSON_UNESCAPED_UNICODE));
+[$status] = $ss('POST', '/api/settings/restore', ['name' => $newest['name'] ?? '']);
+[$s2] = $ss('POST', '/api/settings/restore', ['name' => $newest['name'] ?? '', 'expectedHash' => $siteHash, 'dryRun' => 'yes']);
+[$s3, , $b3] = $ss('POST', '/api/settings/restore', ['name' => $newest['name'] ?? '', 'expectedHash' => $siteHash, 'dryRun' => null]);
+check($status === 400 && $s2 === 400 && $s3 === 400 && ($b3['reason'] ?? null) === 'bad-request' && hash_file('sha256', $siteFile) === $siteHash && count($siteKept()) === $siteCount,
+    'the hash read is needed; dryRun is true or false (null: 400, not put back): ' . json_encode([$status, $s2, $s3]));
+// Only admins: an editor is refused at the gate.
+[$status, , $body] = $ss('GET', '/api/settings/history', null, 'editor');
+[$s2, , $b2] = $ss('POST', '/api/settings/restore', ['name' => $newest['name'] ?? '', 'expectedHash' => $siteHash], 'editor');
+check($status === 403 && ($body['need'] ?? null) === 'admin' && $s2 === 403 && ($b2['need'] ?? null) === 'admin' && hash_file('sha256', $siteFile) === $siteHash, 'an editor neither lists nor puts back the settings\' versions');
+// Published: a version of another kind (the addresses of what was published would move) is refused as a save is.
+$siteOnly = array_values(array_filter($versions, static fn (array $v): bool => ($v['settings'] ?? null) === ['name' => '合成の喫茶']))[0] ?? [];
+file_put_contents($ssDir . '/history/site-20000102-000000.json', json_encode(['blogTitle' => '合成の日記'], JSON_UNESCAPED_UNICODE));
+foreach ([[$siteOnly['name'] ?? '-', 'blogTitle'], ['site-20000102-000000.json', 'name']] as [$name, $key]) {
+    [$status, , $body] = $ss('POST', '/api/settings/restore', ['name' => $name, 'expectedHash' => $siteHash]);
+    [$s2, , $b2] = $ss('POST', '/api/settings/restore', ['name' => $name, 'expectedHash' => $siteHash, 'dryRun' => true]);
+    check($status === 422 && ($body['reason'] ?? null) === 'site-settings' && ($body['key'] ?? null) === $key && str_contains((string) ($body['message'] ?? ''), '一度公開した') && $s2 === 422 && ($b2['key'] ?? null) === $key
+        && hash_file('sha256', $siteFile) === $siteHash && count($siteKept()) === $siteCount + 1, "a version of another kind, once published: 422 ({$name}), nothing changed: " . json_encode($body, JSON_UNESCAPED_UNICODE));
+}
+// Put there by hand: not JSON, not an object, a value not a string, a value a save refuses, larger than a version may be, a time zone PHP does not know.
+file_put_contents($ssDir . '/history/site-20000103-000000.json', '{"name": ');
+file_put_contents($ssDir . '/history/site-20000104-000000.json', '[]');
+file_put_contents($ssDir . '/history/site-20000105-000000.json', '{"name": 7}');
+file_put_contents($ssDir . '/history/site-20000106-000000.json', json_encode(['name' => '合成の喫茶', 'blogTitle' => 'ニュース', 'icon' => 'javascript:alert(1)'], JSON_UNESCAPED_UNICODE));
+file_put_contents($ssDir . '/history/site-20000107-000000.json', json_encode(['name' => '合成の喫茶', 'blogTitle' => 'ニュース', 'x' => str_repeat('a', 65536)], JSON_UNESCAPED_UNICODE));
+file_put_contents($ssDir . '/history/site-20000108-000000.json', json_encode(['name' => '合成の喫茶', 'blogTitle' => 'ニュース', 'timeZone' => 'Mars/Base'], JSON_UNESCAPED_UNICODE));
+[, , $body] = $ss('GET', '/api/settings/history');
+$byName = array_column($body['versions'] ?? [], null, 'name');
+$unread = array_map(static fn (string $n): array => [array_key_exists('settings', $byName[$n] ?? []) && $byName[$n]['settings'] === null, is_string($byName[$n]['problem'] ?? null)], ['site-20000103-000000.json', 'site-20000104-000000.json', 'site-20000105-000000.json', 'site-20000107-000000.json']);
+check($unread === array_fill(0, 4, [true, true]) && array_key_exists('hash', $byName['site-20000107-000000.json'] ?? []) && $byName['site-20000107-000000.json']['hash'] === null && str_contains((string) ($byName['site-20000107-000000.json']['problem'] ?? ''), '64 KB')
+    && ($byName['site-20000106-000000.json']['settings']['icon'] ?? null) === 'javascript:alert(1)',
+    'one that cannot be read is listed with why (one too large not read); one read is listed as it is: ' . json_encode(array_map(static fn (array $v): array => array_diff_key($v, ['at' => 1]), $byName), JSON_UNESCAPED_UNICODE));
+foreach (['03' => null, '04' => null, '05' => 'name', '06' => 'icon', '07' => null, '08' => 'timeZone'] as $n => $key) {
+    [$status, , $body] = $ss('POST', '/api/settings/restore', ['name' => "site-200001{$n}-000000.json", 'expectedHash' => $siteHash]);
+    [$s2, , $b2] = $ss('POST', '/api/settings/restore', ['name' => "site-200001{$n}-000000.json", 'expectedHash' => $siteHash, 'dryRun' => true]);
+    check($status === 422 && ($body['reason'] ?? null) === 'site-settings' && ($key === null || ($body['key'] ?? null) === $key) && $s2 === 422 && ($b2['reason'] ?? null) === 'site-settings'
+        && hash_file('sha256', $siteFile) === $siteHash && count($siteKept()) === $siteCount + 7, "site-200001{$n}: 422 site-settings (the look too), nothing changed: " . json_encode($body, JSON_UNESCAPED_UNICODE));
+}
+foreach (['02', '03', '04', '05', '06', '07', '08'] as $n) {
+    @unlink($ssDir . "/history/site-200001{$n}-000000.json");
+}
+// The look, and the version put back: the operator's value is never the version's (the screen's value
+// for that key stays as it is now, the operator's served); the time zone the version's; the key this
+// version does not know (laterKey) stays as it is now, as a save keeps it; every published page written again.
+file_put_contents($ssDir . '/history/site-20000109-000000.json', json_encode(['name' => '前の喫茶', 'blogTitle' => 'お知らせ', 'icon' => $icon, 'timeZone' => 'Europe/London', 'laterKey' => 'old'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+$ssOperator = ['name' => '運営者の喫茶'];
+[$status, , $body] = $ss('POST', '/api/settings/restore', ['name' => 'site-20000109-000000.json', 'expectedHash' => $siteHash, 'dryRun' => true]);
+check($status === 200 && ($body['settings']['name'] ?? null) === '運営者の喫茶' && ($body['settings']['blogTitle'] ?? null) === 'お知らせ' && ($body['settings']['timeZone'] ?? null) === 'Europe/London' && ($body['fixed'] ?? null) === ['name']
+    && !isset($body['restored']) && hash_file('sha256', $siteFile) === $siteHash && count($siteKept()) === $siteCount + 1,
+    'the look of a version put back: the settings as they would be served, the operator\'s name first; nothing written: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[$status, , $body] = $ss('POST', '/api/settings/restore', ['name' => 'site-20000109-000000.json', 'expectedHash' => $siteHash, 'dryRun' => false]);
+$siteNow = json_decode((string) file_get_contents($siteFile), true);
+check($status === 200 && ($body['restored'] ?? null) === 'site-20000109-000000.json' && ($body['hash'] ?? null) === hash_file('sha256', $siteFile) && ($body['rewrote'] ?? 0) >= 1
+    && $siteNow == ['name' => '合成の喫茶', 'blogTitle' => 'お知らせ', 'icon' => $icon, 'timeZone' => 'Europe/London', 'laterKey' => 'x'] && $titleIn('blog/index.html') === 'お知らせ – 運営者の喫茶'
+    && count($siteKept()) === $siteCount + 2 && ($body['settings']['timeZone'] ?? null) === 'Europe/London',
+    'a version put back: its values but the operator\'s, the published pages written again with them, site.json before kept: ' . json_encode([$body, $siteNow], JSON_UNESCAPED_UNICODE));
+// With the operator's time zone, the version's is never used either (nor checked: one PHP does not know is not the value).
+$ssOperator = ['timeZone' => 'Europe/Paris'];
+file_put_contents($ssDir . '/history/site-20000108-000000.json', json_encode(['name' => '合成の喫茶', 'blogTitle' => 'ニュース', 'timeZone' => 'Mars/Base'], JSON_UNESCAPED_UNICODE));
+[$status, , $body] = $ss('POST', '/api/settings/restore', ['name' => 'site-20000108-000000.json', 'expectedHash' => hash_file('sha256', $siteFile), 'dryRun' => true]);
+check($status === 200 && ($body['settings']['timeZone'] ?? null) === 'Europe/Paris' && ($body['settings']['blogTitle'] ?? null) === 'ニュース', 'the operator\'s time zone stays; the version\'s is not used: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+@unlink($ssDir . '/history/site-20000108-000000.json');
+@unlink($ssDir . '/history/site-20000109-000000.json');
+$ssOperator = [];
+// Going back is a version too, and can be gone back from: the settings as before (the time zone Japan's again: the one before had none).
+[, , $body] = $ss('GET', '/api/settings/history');
+$back = $body['versions'][0] ?? [];
+[$status, , $body] = $ss('POST', '/api/settings/restore', ['name' => $back['name'] ?? '', 'expectedHash' => hash_file('sha256', $siteFile)]);
+check($status === 200 && ($back['hash'] ?? null) === $siteHash && json_decode((string) file_get_contents($siteFile), true) == ['name' => '合成の喫茶', 'blogTitle' => 'ニュース', 'laterKey' => 'x'] && ($body['settings']['timeZone'] ?? null) === ''
+    && $titleIn('blog/index.html') === 'ニュース – 合成の喫茶', 'and gone back from: the settings as before, the pages with them: ' . json_encode([$status, $body['reason'] ?? null, $body['message'] ?? null], JSON_UNESCAPED_UNICODE));
+// With 20 versions kept already, the oldest stays when putting it back stops (prune() after replace(), the
+// review of #304); once it goes through, the oldest is pruned after.
+$siteHash = hash_file('sha256', $siteFile);
+$siteBefore = (string) file_get_contents($siteFile);
+for ($i = 1, $n = 20 - count($siteKept()); $i <= $n; $i++) {
+    file_put_contents(sprintf('%s/history/site-200001%02d-000000.json', $ssDir, $i), json_encode(['name' => '合成の喫茶', 'blogTitle' => 'ニュース ' . $i], JSON_UNESCAPED_UNICODE));
+}
+$ssFail = 'rebuild';
+[$status, , $body] = $ss('POST', '/api/settings/restore', ['name' => 'site-20000101-000000.json', 'expectedHash' => $siteHash]);
+$ssFail = null;
+check($status === 500 && ($body['reason'] ?? null) === 'storage' && ($body['restored'] ?? null) === true && file_get_contents($siteFile) === $siteBefore && count($siteKept()) === 20 && in_array('site-20000101-000000.json', $siteKept(), true),
+    'stopped with 20 versions kept: site.json as it was, the oldest still there: ' . json_encode([$status, $body, count($siteKept())], JSON_UNESCAPED_UNICODE));
+[$status, , $body] = $ss('POST', '/api/settings/restore', ['name' => 'site-20000101-000000.json', 'expectedHash' => $siteHash]);
+check($status === 200 && ($body['restored'] ?? null) === 'site-20000101-000000.json' && count($siteKept()) === 20 && !in_array('site-20000101-000000.json', $siteKept(), true) && ($body['settings']['blogTitle'] ?? null) === 'ニュース 1',
+    'put back once it goes through: the oldest pruned after: ' . json_encode([$status, $body['reason'] ?? null, $body['message'] ?? null], JSON_UNESCAPED_UNICODE));
+[$status] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'blogTitle' => 'ニュース'], 'expectedHash' => $body['hash'] ?? null]);
+check($status === 200 && json_decode((string) file_get_contents($siteFile), true) == ['name' => '合成の喫茶', 'blogTitle' => 'ニュース', 'laterKey' => 'x'], 'and saved as it was again');
+unset($siteKept, $versions, $newest, $otherKinds, $siteOnly, $byName, $unread, $siteNow, $back, $siteBefore);
 
 // The backups take site.json with theme.json and types.json; a restore does not put them back (site-settings.md §6).
 // (A backup is a copy of SQLite's file, or on MySQL its tables' rows: mysql.md §4.2.)
@@ -3232,6 +3394,21 @@ $adAuditBefore = count(file($adDir . '/audit.jsonl'));
 $adAudit = array_map(static fn (string $l): array => (array) json_decode($l, true), array_slice(file($adDir . '/audit.jsonl'), $adAuditBefore));
 check($status === 200 && count($adAudit) === 1 && ($adAudit[0]['restored'] ?? null) === ($adHistory['versions'][0]['name'] ?? ''), 'the theme\'s version put back is named in the audit too: ' . json_encode([$status, $adAudit], JSON_UNESCAPED_UNICODE));
 unset($adTheme, $adColor, $adSaved, $adHistory);
+// A version of the settings put back is named in the audit as well (site-settings.md §6.2.6); its look is not.
+[, , $adSettings] = $ad('GET', '/api/settings');
+$adValues = array_filter($adSettings['settings'] ?? [], static fn (string $v): bool => $v !== '');
+// (Another time zone first: the same bytes saved again keep no version, the review of #311.)
+$adZone = ['timeZone' => ($adValues['timeZone'] ?? '') === 'UTC' ? 'Europe/London' : 'UTC'] + $adValues;
+[, , $adSaved] = $ad('POST', '/api/settings', ['settings' => $adZone, 'expectedHash' => $adSettings['hash'] ?? null]);
+[, , $adSaved] = $ad('POST', '/api/settings', ['settings' => $adValues, 'expectedHash' => $adSaved['hash'] ?? null]);
+[, , $adHistory] = $ad('GET', '/api/settings/history');
+$adAuditBefore = count(file($adDir . '/audit.jsonl'));
+[$s1] = $ad('POST', '/api/settings/restore', ['name' => $adHistory['versions'][0]['name'] ?? '', 'expectedHash' => $adSaved['hash'] ?? null, 'dryRun' => true]);
+[$status] = $ad('POST', '/api/settings/restore', ['name' => $adHistory['versions'][0]['name'] ?? '', 'expectedHash' => $adSaved['hash'] ?? null]);
+$adAudit = array_map(static fn (string $l): array => (array) json_decode($l, true), array_slice(file($adDir . '/audit.jsonl'), $adAuditBefore));
+check($s1 === 200 && $status === 200 && array_map(static fn (array $l): array => [$l['path'] ?? null, $l['status'] ?? null, $l['restored'] ?? null], $adAudit) === [['/api/settings/restore', 200, null], ['/api/settings/restore', 200, $adHistory['versions'][0]['name'] ?? '']],
+    'the settings\' version put back is named in the audit too (not the look\'s): ' . json_encode([$s1, $status, $adAudit], JSON_UNESCAPED_UNICODE));
+unset($adSettings, $adValues, $adZone, $adSaved, $adHistory);
 // A zip with a screen in the admin (plugin-admin-ui.md §4.1) is refused for taking in, as one with scripts.
 [$status, , $body] = $ad('POST', '/api/plugin-files/adopt', ['zip' => $adZip(['ui/plugin.json' => json_encode(['version' => 1, 'id' => 'ui', 'name' => 'ui', 'permissions' => ['admin-ui'], 'adminUi' => ['label' => 'ui', 'scripts' => ['a.mjs']]]), 'ui/a.mjs' => 'export {};'])]);
 check($status === 422 && ($body['reason'] ?? null) === 'scripts', 'a zip with a screen in the admin is refused for taking in too: ' . json_encode([$status, $body], JSON_UNESCAPED_UNICODE));

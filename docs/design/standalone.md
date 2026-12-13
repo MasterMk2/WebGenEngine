@@ -106,7 +106,7 @@
 | POST | `/api/account/sessions/{16 桁}/end`、`/api/account/sessions/end-others` | ログインしていれば（自分のセッションだけ。§10.5） |
 | GET・POST | サイトのデザイン（`/api/design`・`/api/design/draft`・`/publish`・`/undo-publish`） | `admin`（書体を選んで公開する。2026-12-03、design.md §5.3） |
 | GET・POST | サイトの設定・テーマ・データの型（`/api/settings`・`/api/theme`・`/api/types`） | `admin`（2026-12-09、site-settings.md §3） |
-| GET・POST | 色・スタイルとデータの種類の変更履歴（GET `/api/theme/history`・`/api/types/history`、POST `/api/theme/restore`・`/api/types/restore`） | `admin`（本人確認はし直さない。戻したら監査の記録の行に戻した版の名前 `restored`。テーマは 2026-12-12、データの種類は 2026-12-13。site-settings.md §6.1・§6.2.5） |
+| GET・POST | 色・スタイル・データの種類・サイト設定の変更履歴（GET `/api/theme/history`・`/api/types/history`・`/api/settings/history`、POST `/api/theme/restore`・`/api/types/restore`・`/api/settings/restore`） | `admin`（本人確認はし直さない。戻したら監査の記録の行に戻した版の名前 `restored`。テーマは 2026-12-12、データの種類・サイト設定は 2026-12-13。site-settings.md §6.1・§6.2.5・§6.2.10） |
 | GET | セキュリティの状態（`/api/security`・`/api/security/summary`） | `admin`（2026-12-10、security-status.md §6） |
 | POST | 本体ファイルの隔離と復元（`/api/security/quarantine`・`/{16 桁}/restore`） | `admin`。10 分以内の本人確認も要る（§10.6 と同じ。security-status.md §5） |
 | POST | `.htaccess` の区画の外の行・公開サイトのフォルダの下の設定ファイルの変更を確認済みにする（`/api/security/htaccess/accept`） | `admin`。10 分以内の本人確認も要る。画面にすべて出せる変更だけ（2026-12-11、security-status.md §4.8） |
@@ -210,7 +210,7 @@ server.md §2.2 の `X-WGE-Request: 1` と `application/json` を、`Api` の道
 - ログインは、パスワードを照合したものだけ。成功は名前、失敗は空の `actor`（打った名前は残さない。パスワードを名前の欄に打つことがあるため）
 - 制限・CSRF・ログイン前で断ったものは残さない（だれでも記録を膨らませられないように）
 - 読み出し（GET）は残さない
-- 色・スタイルとデータの種類を変更履歴の版に戻したときは、その行に戻した版の名前 `restored` を足す（下見 `dryRun` の行には足さない。2026-12-13、site-settings.md §6.2.5）
+- 色・スタイル・データの種類・サイト設定を変更履歴の版に戻したときは、その行に戻した版の名前 `restored` を足す（下見 `dryRun` の行には足さない。2026-12-13、site-settings.md §6.2.5）
 
 ### 4.10 そのほか
 

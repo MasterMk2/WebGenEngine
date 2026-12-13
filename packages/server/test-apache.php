@@ -267,7 +267,7 @@ if (in_array('--no-rewrite', $argv, true)) {
     [$status, , $body] = http('GET', "{$b}/index.html");
     check($status === 200 && str_contains($body, '合成の祭へようこそ'), 'the published site is still served');
     // What D's screen kept in the data folder (site-settings.md §2): its folder's own .htaccess still refuses it.
-    $historyD = array_map('basename', glob("/var/www/d/cms/{$homeD}/data/history/*.json") ?: []);
+    $historyD = array_map('basename', glob("/var/www/d/cms/{$homeD}/data/history/theme-*.json") ?: []);
     check($historyD !== [], 'without rewrite, D has a theme kept in history/ to look for');
     foreach (['data/site.json' => '画面で作った店', 'data/theme.json' => '7a3e9d', 'data/types.json' => 'sponsors', 'data/history/' => 'theme-', 'data/history/' . ($historyD[0] ?? 'none') => 'color'] as $path => $not) {
         refused("{$wgeD}/{$path}", 'without rewrite, what D\'s screen kept', $not);
@@ -696,7 +696,8 @@ check($status === 200 && $siteStatus === 200 && str_contains($html, '合成の�
 [$status, , $body] = http('GET', "{$d}/api/settings", null, $asD);
 check((json_decode($body, true)['kinds'] ?? null) === ['site', 'site-blog'], "D: once published, the kind stays (a blog may be added): {$body}");
 // What the screen keeps is in the data folder, inside the editor's public folder here: never served.
-$historyD = array_map('basename', glob("/var/www/d/cms/{$homeD}/data/history/*.json") ?: []);
+// (The site's settings keep their versions there too by now, site-settings.md §6.2.6: only the theme's are counted.)
+$historyD = array_map('basename', glob("/var/www/d/cms/{$homeD}/data/history/theme-*.json") ?: []);
 check(count($historyD) === 1, 'D: the theme before is kept in history/');
 foreach (['data/site.json' => '画面で作った店', 'data/theme.json' => '7a3e9d', 'data/types.json' => 'sponsors', 'data/history/' => 'theme-', 'data/history/' . ($historyD[0] ?? 'none') => 'color', 'data/.admin.lock' => 'nothing-in-a-lock'] as $path => $not) {
     refused("{$wgeD}/{$path}", 'D: what the screen keeps in the data folder', $not);
