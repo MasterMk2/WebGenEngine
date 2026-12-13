@@ -33,6 +33,7 @@ const SHA_LINE = "define('WGE_PAYLOAD_SHA256', '');";
 const MYSQL_LINE = "define('WGE_MYSQL', false);";
 const NO_SQLITE_LINE = "define('WGE_TRY_NO_SQLITE', false);";
 const DIAGNOSE_LINE = "define('WGE_DIAGNOSE', false);";
+const DIAGNOSE_END = '// ---------- end of tools/diagnose.php ----------';
 
 $out = null;
 $tryMysql = false;
@@ -71,8 +72,17 @@ $outside = outsideDiagnose($diagnose);
 if ($outside !== null) {
     fail("tools/diagnose.php: {$outside}; outside its functions there may be only comments, const statements, and the one if (!defined('WGE_DIAGNOSE')) { … } with no else");
 }
+$misread = misreadDiagnose($diagnose);
+if ($misread !== null) {
+    fail("tools/diagnose.php: {$misread}; it must be read alike by PHP 7 and 8, with short_open_tag on or off, and leave nothing open");
+}
 $template = str_replace(DIAGNOSE_LINE, "define('WGE_DIAGNOSE', true);\n// ---------- tools/diagnose.php (put in by tools/build-installer.php) ----------\n"
-    . rtrim(substr($diagnose, 6)) . "\n// ---------- end of tools/diagnose.php ----------", $template);
+    . rtrim(substr($diagnose, 6)) . "\n" . DIAGNOSE_END, $template);
+// The installer's code after diagnose.php's text is read as in tools/installer.php, token by token:
+// none of it was taken into a comment, or anything else left open.
+if (tokensAfter($template, DIAGNOSE_END) !== tokensAfter(read(__DIR__ . '/installer.php'), DIAGNOSE_LINE)) {
+    fail('tools/diagnose.php changes how the installer\'s code after it is read');
+}
 if ($tryNoSqlite) {
     $template = str_replace(NO_SQLITE_LINE, "define('WGE_TRY_NO_SQLITE', true);", $template);
 }
@@ -301,6 +311,69 @@ function outsideDiagnose(string $text): ?string
         return $what($i);
     }
     return $guards === 1 ? null : 'no if (!defined(\'WGE_DIAGNOSE\')) { … }';
+}
+
+/**
+ * What in tools/diagnose.php's text (in its functions too) is read otherwise by an old PHP or with
+ * short_open_tag set the other way, or would take in the installer's code after it, or null. The
+ * installer checks the version before diagnose.php's text, so none of it runs on an old PHP; this keeps
+ * the text to what every PHP reads alike, so that this build's checks hold on the server.
+ *  - An attribute is a comment to the end of its line in PHP 7: only #[\SensitiveParameter] alone on
+ *    its line, which is then nothing.
+ *  - A heredoc's end may be indented, and followed on its line, from PHP 7.3 on: no heredoc.
+ *  - <? opens PHP's code where short_open_tag is on alone: none in the text outside the code, and each
+ *    opening tag <?php and a space or a line end (<?= is read alike either way).
+ *  - A comment not closed runs on to the installer's next end of a comment.
+ */
+function misreadDiagnose(string $text): ?string
+{
+    $at = 0;
+    foreach (token_get_all($text) as $token) {
+        [$type, $part, $line] = is_array($token) ? $token : [null, $token, 0];
+        $start = $at;
+        $at += strlen($part);
+        if ($type === null) {
+            continue;
+        }
+        $where = "line {$line}: " . token_name($type) . ' ' . json_encode(substr($part, 0, 40));
+        if ($type === T_ATTRIBUTE) {
+            $from = strrpos(substr($text, 0, $start), "\n");
+            $from = $from === false ? 0 : $from + 1;
+            $to = strpos($text, "\n", $start);
+            if (preg_match('/^[ \t]*#\[\\\\SensitiveParameter\][ \t]*$/D', substr($text, $from, ($to === false ? strlen($text) : $to) - $from)) !== 1) {
+                return "{$where}: an attribute other than #[\\SensitiveParameter] alone on its line";
+            }
+        } elseif ($type === T_START_HEREDOC) {
+            return "{$where}: a heredoc";
+        } elseif ($type === T_INLINE_HTML && str_contains($part, '<?')) {
+            return "{$where}: <? in the text outside the code";
+        } elseif ($type === T_OPEN_TAG && preg_match('/^<\?php\s+$/Di', $part) !== 1) {
+            return "{$where}: an opening tag other than <?php and a space or a line end";
+        } elseif (in_array($type, [T_COMMENT, T_DOC_COMMENT], true) && str_starts_with($part, '/*') && (strlen($part) < 4 || !str_ends_with($part, '*/'))) {
+            return "{$where}: a comment not closed";
+        }
+    }
+    return null;
+}
+
+/** @return list<array{0: int|string, 1: string}> $code's tokens after the last $mark (each its kind and text), or none where $mark is not there */
+function tokensAfter(string $code, string $mark): array
+{
+    $from = strrpos($code, $mark);
+    if ($from === false) {
+        return [];
+    }
+    $from += strlen($mark);
+    $tokens = [];
+    $at = 0;
+    foreach (token_get_all($code) as $token) {
+        $part = is_array($token) ? $token[1] : $token;
+        if ($at >= $from) {
+            $tokens[] = [is_array($token) ? $token[0] : $part, $part];
+        }
+        $at += strlen($part);
+    }
+    return $tokens;
 }
 
 function removeTree(string $path): void
