@@ -26,6 +26,414 @@ final class ImportRefused extends \RuntimeException
     }
 }
 
+/** A request of an import in steps whose time is up: what it converted is kept, the next goes on (ImportSteps). */
+final class ImportPaused extends \RuntimeException
+{
+}
+
+/**
+ * An import done in steps where a request's time is short (docs/design/wp-import.md §13): the
+ * installer found the server's time limit (Limits), and an export of many pages may take longer to
+ * read and convert than one request may run. Each request goes through the request sent first again
+ * (kept as it was sent, every check again), reads the file, plans it, and converts the pages its time
+ * allows (two thirds of the limit), after those the requests before converted (kept, as they were
+ * made); the last writes everything in one transaction, as an import at once does. Nothing of the
+ * site is written before it: given up halfway, nothing is left but this folder, cleared.
+ *
+ * Kept in a folder of the data folder (WpImport's $steps, import-steps/; no backup nor export copies
+ * it), one folder an import, named by its mark (16 random bytes as hex): the request (request.json),
+ * what is known of it (step.json: whose it is, when it last went on, what decides how its pages are
+ * made, how many are done of how many, the converter's counters), and the pages each request converted
+ * (part-N.bin, PHP's serialize read back with no classes). The owner's alone (0700, 0600). One import
+ * goes on at a time: one lock over the folder for each request (another request meanwhile is refused,
+ * never waited for), and a new import refused while another admin's goes on (the same admin's is
+ * given up: the screen opened again). Its mark is its admin's alone: another's, one given up or gone
+ * are the same "unknown". One not gone on for STALE_MS is cleared when the import's screen is opened
+ * or another import starts.
+ */
+final class ImportSteps
+{
+    /** A mark, as the ways in read it. */
+    public const ID = '[0-9a-f]{32}';
+    /** An import not gone on for so long (a browser closed) is cleared. */
+    public const STALE_MS = 900_000;
+    /** A request's time where the record of the limits is gone meanwhile (Limits::seconds). */
+    public const SECONDS = 20.0;
+    public const UNKNOWN = 'このインポートの続きが見つかりません。取り消されたか、長い間（15 分）続きが無かったため、取り消されました。何も作成していません。もう一度ファイルを選択して、インポートしてください。';
+    private const RUNNING = 'ほかの管理者のインポートが進んでいるため、今はインポートできません。終わってから、もう一度インポートしてください（途中で止まったものは、15 分たつと取り消されます）。';
+    private const BUSY = 'インポートの途中で、ほかの画面でページが作成されたか、サイトの設定が変わりました。何も作成していません。もう一度インポートしてください。';
+    private const LOCK = '.lock';
+    private const REQUEST = 'request.json';
+    private const META = 'step.json';
+    private const PART = 'part-%d.bin';
+
+    /** @var array<int, array{id: string, key: string, outcome: array}>|null the pages converted, by their place in the plan (begin) */
+    private ?array $records = null;
+    /** @var array<int, array{id: string, key: string, outcome: array}> those this request converted */
+    private array $fresh = [];
+    private int $converted = 0;
+    private bool $resumed = false;
+    /** The converter's counters after this request's last page (WpContent::fileState). */
+    private ?array $state = null;
+    private readonly float $started;
+
+    /**
+     * @param resource $lock
+     * @param array{v: int, actor: string, touched: int, fingerprint: ?string, done: int, total: int, parts: int, state: ?array} $meta
+     */
+    private function __construct(
+        private readonly string $dir,
+        private readonly string $id,
+        private $lock,
+        private array $meta,
+        private readonly \Closure $now,
+        private readonly float $seconds,
+        private readonly ?int $pages,
+    ) {
+        $this->started = microtime(true);
+        // What is kept between the requests is written whole even when the browser goes.
+        if (function_exists('ignore_user_abort')) {
+            ignore_user_abort(true);
+        }
+    }
+
+    public function __destruct()
+    {
+        $this->unlock();
+    }
+
+    /**
+     * A new import in steps: $body kept for the requests after. Refused while another admin's goes on
+     * (or a request of one runs: the lock); the same admin's before is given up.
+     */
+    public static function start(string $dir, string $body, string $actor, \Closure $now, float $seconds, ?int $pages): self
+    {
+        $lock = self::lock($dir);
+        try {
+            self::clear($dir, $now, $actor);
+            $id = bin2hex(random_bytes(16));
+            $folder = $dir . '/' . $id;
+            if (!@mkdir($folder, 0700)) {
+                throw new \RuntimeException('the folder of an import in steps could not be made');
+            }
+            @chmod($folder, 0700);
+            self::write($folder . '/' . self::REQUEST, $body);
+            $meta = ['v' => 1, 'actor' => $actor, 'touched' => $now(), 'fingerprint' => null, 'done' => 0, 'total' => 0, 'parts' => 0, 'state' => null];
+            self::write($folder . '/' . self::META, json_encode($meta, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+        } catch (\Throwable $e) {
+            if (isset($folder) && is_dir($folder)) {
+                self::remove($folder);
+            }
+            flock($lock, LOCK_UN);
+            fclose($lock);
+            throw $e;
+        }
+        return new self($dir, $id, $lock, $meta, $now, $seconds, $pages);
+    }
+
+    /** The import of $mark, $actor's and not left too long; null: none such (one too old is cleared). */
+    public static function resume(string $dir, string $mark, string $actor, \Closure $now, float $seconds, ?int $pages): ?self
+    {
+        if (preg_match('/^' . self::ID . '$/D', $mark) !== 1 || !is_dir($dir) || is_link($dir)) {
+            return null;
+        }
+        $lock = self::lock($dir);
+        $folder = $dir . '/' . $mark;
+        $meta = is_dir($folder) && !is_link($folder) ? self::meta($folder) : null;
+        if ($meta !== null && self::stale($meta, $now)) {
+            self::remove($folder);
+            $meta = null;
+        }
+        if ($meta === null || !hash_equals($meta['actor'], $actor)) {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+            return null;
+        }
+        return new self($dir, $mark, $lock, $meta, $now, $seconds, $pages);
+    }
+
+    /** Clears the imports left longer than STALE_MS, unless a request of one runs (it is left to the next time). */
+    public static function sweep(string $dir, \Closure $now): void
+    {
+        if (!is_dir($dir) || is_link($dir)) {
+            return;
+        }
+        try {
+            $lock = self::lock($dir);
+        } catch (\Throwable) {
+            return;
+        }
+        self::clear($dir, $now, null);
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+
+    public function id(): string
+    {
+        return $this->id;
+    }
+
+    /** The request sent first, as it was kept. */
+    public function body(): string
+    {
+        $body = @file_get_contents($this->folder() . '/' . self::REQUEST);
+        if (!is_string($body)) {
+            throw new \RuntimeException('the request of an import in steps could not be read');
+        }
+        return $body;
+    }
+
+    /**
+     * Where the conversion starts: what decides how the pages are made ($fingerprint) must be what it
+     * was at the first request, or what was kept is not used (refused, to be started again). $total:
+     * the pages to convert.
+     */
+    public function begin(string $fingerprint, int $total): void
+    {
+        if ($this->meta['fingerprint'] === null) {
+            $this->meta['fingerprint'] = $fingerprint;
+            $this->meta['total'] = $total;
+        } elseif (!hash_equals($this->meta['fingerprint'], $fingerprint)) {
+            throw new ImportRefused(409, 'import-busy', self::BUSY);
+        }
+        $this->records = $this->parts();
+    }
+
+    /** The outcome of the page at $n of the plan converted by a request before, or null. */
+    public function taken(int $n, string $id, string $key): ?array
+    {
+        $r = $this->records[$n] ?? null;
+        if ($r === null) {
+            return null;
+        }
+        if ($r['id'] !== $id || $r['key'] !== $key) {
+            throw new ImportRefused(409, 'import-busy', self::BUSY);
+        }
+        return $r['outcome'];
+    }
+
+    /**
+     * Before a page is converted here: the request's time up (after one page at least, so that each
+     * request goes on), it stops (ImportPaused); the first, the converter given the counters the
+     * request before left.
+     */
+    public function next(WpContent $content): void
+    {
+        if ($this->converted > 0 && $this->due(1.0)) {
+            throw new ImportPaused('the time of this request is up');
+        }
+        if (!$this->resumed) {
+            $this->resumed = true;
+            if (is_array($this->meta['state'])) {
+                $content->resumeFile($this->meta['state']);
+            }
+        }
+        $this->converted++;
+    }
+
+    /** A page converted here, kept. */
+    public function keep(int $n, string $id, string $key, array $outcome, WpContent $content): void
+    {
+        $this->records[$n] = $this->fresh[$n] = ['id' => $id, 'key' => $key, 'outcome' => $outcome];
+        $this->state = $content->fileState();
+    }
+
+    /**
+     * Before everything is written: a request that converted pages for half its time and more leaves
+     * the writing to the next one (it reads what is kept, converts nothing, and writes).
+     */
+    public function beforeWrite(): void
+    {
+        if ($this->converted > 0 && $this->due(0.5)) {
+            throw new ImportPaused('the writing is left to the next request');
+        }
+    }
+
+    /**
+     * What this request converted, kept (a part of its own, then what is known of the import, each
+     * written whole); the answer that says there is more.
+     *
+     * @return array{more: true, step: string, done: int, total: int}
+     */
+    public function pause(): array
+    {
+        $folder = $this->folder();
+        if ($this->fresh !== []) {
+            self::write($folder . '/' . sprintf(self::PART, $this->meta['parts']), serialize($this->fresh));
+            $this->meta['parts']++;
+            $this->meta['state'] = $this->state;
+        }
+        $this->meta['done'] = count($this->records ?? []);
+        $this->meta['touched'] = ($this->now)();
+        self::write($folder . '/' . self::META, json_encode($this->meta, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+        $this->fresh = [];
+        $answer = ['more' => true, 'step' => $this->id, 'done' => $this->meta['done'], 'total' => $this->meta['total']];
+        $this->unlock();
+        return $answer;
+    }
+
+    /** Taken in, refused, failed or cancelled: what was kept is gone. */
+    public function end(): void
+    {
+        if (is_dir($this->folder())) {
+            self::remove($this->folder());
+        }
+        $this->unlock();
+    }
+
+    private function due(float $share): bool
+    {
+        return ($this->pages !== null && $this->converted >= $this->pages) || microtime(true) - $this->started >= $this->seconds * $share;
+    }
+
+    private function folder(): string
+    {
+        return $this->dir . '/' . $this->id;
+    }
+
+    private function unlock(): void
+    {
+        if (is_resource($this->lock)) {
+            flock($this->lock, LOCK_UN);
+            fclose($this->lock);
+        }
+        $this->lock = null;
+    }
+
+    /**
+     * The pages the requests before converted, as kept: each part read back with no classes, every
+     * record of the shape this writes, within the plan; else it failed (said as an import that failed).
+     *
+     * @return array<int, array{id: string, key: string, outcome: array}>
+     */
+    private function parts(): array
+    {
+        $records = [];
+        for ($i = 0; $i < $this->meta['parts']; $i++) {
+            $bytes = @file_get_contents($this->folder() . '/' . sprintf(self::PART, $i));
+            $part = is_string($bytes) ? @unserialize($bytes, ['allowed_classes' => false, 'max_depth' => 64]) : false;
+            if (!is_array($part)) {
+                throw new \RuntimeException('a part of an import in steps could not be read');
+            }
+            foreach ($part as $n => $r) {
+                if (!is_int($n) || $n < 0 || isset($records[$n]) || !self::record($r)) {
+                    throw new \RuntimeException('a part of an import in steps is not as written');
+                }
+                $records[$n] = $r;
+            }
+        }
+        if (count($records) !== $this->meta['done'] || count($records) > $this->meta['total']) {
+            throw new \RuntimeException('an import in steps has not the pages it says');
+        }
+        return $records;
+    }
+
+    private static function record(mixed $r): bool
+    {
+        if (!is_array($r) || !is_string($r['id'] ?? null) || !is_string($r['key'] ?? null) || !is_array($r['outcome'] ?? null)) {
+            return false;
+        }
+        $o = $r['outcome'];
+        if (isset($o['skip'])) {
+            return is_string($o['skip']) && count($o) === 1;
+        }
+        $made = $o['made'] ?? null;
+        return is_bool($o['tableLeft'] ?? null) && is_array($made) && is_string($made['source'] ?? null) && is_array($made['notes'] ?? null) && is_array($made['images'] ?? null);
+    }
+
+    /** The lock over the folder (made if need be), taken at once or refused. @return resource */
+    private static function lock(string $dir)
+    {
+        if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+            throw new \RuntimeException('the folder of the imports in steps could not be made');
+        }
+        if (is_link($dir) || is_link($dir . '/' . self::LOCK)) {
+            throw new \RuntimeException('the folder of the imports in steps is a link');
+        }
+        $lock = @fopen($dir . '/' . self::LOCK, 'c');
+        if ($lock === false) {
+            throw new \RuntimeException('the lock of the imports in steps could not be opened');
+        }
+        if (!flock($lock, LOCK_EX | LOCK_NB)) {
+            fclose($lock);
+            throw new ImportRefused(409, 'import-running', self::RUNNING);
+        }
+        return $lock;
+    }
+
+    /**
+     * Under the lock: the imports left too long (and folders not as written) cleared; with $actor (a
+     * new import), that admin's own given up, and another admin's still going refuses it.
+     */
+    private static function clear(string $dir, \Closure $now, ?string $actor): void
+    {
+        $other = false;
+        foreach (scandir($dir) ?: [] as $name) {
+            $folder = $dir . '/' . $name;
+            if (preg_match('/^' . self::ID . '$/D', $name) !== 1 || is_link($folder) || !is_dir($folder)) {
+                continue;
+            }
+            $meta = self::meta($folder);
+            if ($meta === null || self::stale($meta, $now) || ($actor !== null && hash_equals($meta['actor'], $actor))) {
+                self::remove($folder);
+            } else {
+                $other = true;
+            }
+        }
+        if ($actor !== null && $other) {
+            throw new ImportRefused(409, 'import-running', self::RUNNING);
+        }
+    }
+
+    private static function stale(array $meta, \Closure $now): bool
+    {
+        return abs($now() - $meta['touched']) > self::STALE_MS;
+    }
+
+    /** What is known of an import (step.json), or null when it is not as written. */
+    private static function meta(string $folder): ?array
+    {
+        $file = $folder . '/' . self::META;
+        $text = is_link($file) ? false : @file_get_contents($file, false, null, 0, 65536);
+        $m = is_string($text) ? json_decode($text, true) : null;
+        $ok = is_array($m) && ($m['v'] ?? null) === 1 && is_string($m['actor'] ?? null) && is_int($m['touched'] ?? null) && (($m['fingerprint'] ?? null) === null || is_string($m['fingerprint']))
+            && is_int($m['done'] ?? null) && is_int($m['total'] ?? null) && is_int($m['parts'] ?? null) && $m['parts'] >= 0 && $m['parts'] <= Wxr::MAX_ITEMS + 1
+            && (($m['state'] ?? null) === null || (is_array($m['state']) && count($m['state']) === 3 && array_filter($m['state'], 'is_int') === $m['state']));
+        return $ok ? $m : null;
+    }
+
+    /** Written whole (beside it, then renamed over it), the owner's alone. */
+    private static function write(string $file, string $bytes): void
+    {
+        $part = $file . '.' . bin2hex(random_bytes(4)) . '.tmp';
+        $old = umask(0077);
+        try {
+            if (@file_put_contents($part, $bytes) !== strlen($bytes)) {
+                @unlink($part);
+                throw new \RuntimeException('a file of an import in steps could not be written');
+            }
+        } finally {
+            umask($old);
+        }
+        @chmod($part, 0600);
+        if (!@rename($part, $file)) {
+            @unlink($part);
+            throw new \RuntimeException('a file of an import in steps could not be written');
+        }
+    }
+
+    /** One import's folder and its files (none of them a folder; a link removed as itself). */
+    private static function remove(string $folder): void
+    {
+        foreach (scandir($folder) ?: [] as $name) {
+            if ($name !== '.' && $name !== '..') {
+                @unlink($folder . '/' . $name);
+            }
+        }
+        @rmdir($folder);
+    }
+}
+
 /**
  * The forms of Contact Form 7 an import is sent with ("forms"; docs/design/wp-plugin-data.md §2.5,
  * §2.10): what the browser's core (cf7-core.mjs, toImport) made of the migration plugin's
@@ -661,6 +1069,15 @@ final class WpImport
          * import is one transaction, not split). Null: nothing said.
          */
         private readonly ?Limits $limits = null,
+        /**
+         * The folder an import in steps keeps what it has read and converted in between its requests
+         * (ImportSteps; the data folder's import-steps/, which no backup or export copies; wp-import.md
+         * §13). Used where the record of the limits says the time of a request (Limits::seconds); null:
+         * every import at once, as before.
+         */
+        private readonly ?string $steps = null,
+        /** For the tests only: the pages a request of an import in steps converts at most (null: as its time allows). */
+        private readonly ?int $stepPages = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -684,12 +1101,72 @@ final class WpImport
         if ($target === '/api/import/blocks') {
             return $method === 'POST' ? $this->blocks($body) : [405, ['ok' => false, 'reason' => 'method']];
         }
+        // The next request of an import in steps, or its cancel (§13): by its mark alone.
+        if (preg_match('#^/api/import/steps/(' . ImportSteps::ID . ')(/cancel)?$#D', $target, $m) === 1) {
+            return $method === 'POST' ? $this->resume($m[1], ($m[2] ?? '') !== '', $actor) : [405, ['ok' => false, 'reason' => 'method']];
+        }
         if ($target !== '/api/import') {
             return [404, ['ok' => false, 'reason' => 'not-found']];
         }
         if ($method !== 'POST') {
             return [405, ['ok' => false, 'reason' => 'method']];
         }
+        return $this->post($body, $actor);
+    }
+
+    /**
+     * The seconds a request of an import in steps reads and converts, at most (§13): two thirds of the
+     * time limit the installer found, where it found one and there is a folder for the steps; null: at
+     * once, as before.
+     */
+    private function stepSeconds(): ?float
+    {
+        $seconds = $this->steps === null ? null : $this->limits?->seconds();
+        return $seconds === null ? null : $seconds * 2 / 3;
+    }
+
+    /**
+     * POST /api/import/steps/{mark} (the next request of an import in steps) and …/cancel (§13): only
+     * its admin's (another's mark, one given up or never given are the same 404). The request sent
+     * first, as it was kept, is gone through again (every check of the file and what comes with it).
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private function resume(string $mark, bool $cancel, string $actor): array
+    {
+        try {
+            $steps = $this->steps === null ? null : ImportSteps::resume($this->steps, $mark, $actor, $this->now, $this->stepSeconds() ?? ImportSteps::SECONDS, $this->stepPages);
+        } catch (ImportRefused $e) {
+            return [$e->status, self::refusal($e->reason, $e->getMessage())];
+        }
+        if ($steps === null) {
+            return [404, self::refusal('import-step-unknown', ImportSteps::UNKNOWN)];
+        }
+        if ($cancel) {
+            $steps->end();
+            return [200, ['ok' => true]];
+        }
+        return $this->post($steps->body(), $actor, $steps);
+    }
+
+    /**
+     * POST /api/import, or its next request in steps ($steps). What is kept for the steps is gone once
+     * an answer says nothing more is to come (taken in, checked, refused, failed).
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private function post(string $body, string $actor, ?ImportSteps $steps = null): array
+    {
+        $answer = $this->posted($body, $actor, $steps);
+        if (($answer[1]['more'] ?? false) !== true) {
+            $steps?->end();
+        }
+        return $answer;
+    }
+
+    /** @return array{0: int, 1: array<string, mixed>} */
+    private function posted(string $body, string $actor, ?ImportSteps &$steps): array
+    {
         if (!Wxr::available()) {
             return [503, self::refusal('import-unavailable', 'このサーバーの PHP には、エクスポートファイルを読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 XMLReader と DOM）。')];
         }
@@ -743,7 +1220,20 @@ final class WpImport
             unset($input['links'], $input['yoast'], $input['aioseo'], $input['forms'], $input['acf'], $input['pageWidth'], $input['blogPublic']);
             $fields = ImportData::wanted($extras['acf']);
             $read = static fn (): array => Wxr::fromString($bytes, $fields);
+            // Where a request's time is short (§13): read and converted in steps, the request kept as
+            // it was sent (checked above, and again by each next request).
+            $seconds = $this->stepSeconds();
+            if ($steps === null && $seconds !== null) {
+                $steps = ImportSteps::start((string) $this->steps, $body, $actor, $this->now, $seconds, $this->stepPages);
+            }
+            $extras['steps'] = $steps;
             return [200, ['ok' => true] + (($input['dryRun'] ?? false) ? ['dryRun' => true, 'report' => $this->check($read, $file, $extras)] : $this->import($read, $file, $actor, $extras))];
+        } catch (ImportPaused) {
+            try {
+                return [200, ['ok' => true] + $steps->pause()];
+            } catch (\Throwable $e) {
+                return self::failed($e);
+            }
         } catch (ImportRefused $e) {
             return [$e->status, self::refusal($e->reason, $e->getMessage()) + $e->extra];
         } catch (\Throwable $e) {
@@ -906,6 +1396,10 @@ final class WpImport
     /** What the screen is told first: whether this site can take one in, and the past imports. */
     public function state(): array
     {
+        // What imports in steps left longer than ImportSteps::STALE_MS (a browser closed) is cleared.
+        if ($this->steps !== null) {
+            ImportSteps::sweep($this->steps, $this->now);
+        }
         $site = $this->api->forImport();
         $usable = $this->usable($site);
         $runs = [];
@@ -974,6 +1468,8 @@ final class WpImport
     private function import(\Closure $read, array $file, string $actor, array $extras = []): array
     {
         $plan = $this->plan($read, $file, $extras);
+        // In steps (§13): written by a request of its own when this one converted pages for long.
+        ($extras['steps'] ?? null)?->beforeWrite();
         $report = $plan['report'];
         // Written out (not self::ITEMS): test-operations.php reads every CREATE TABLE for Backups' lists.
         $this->db->exec('CREATE TABLE IF NOT EXISTS wp_import_items (
@@ -1780,6 +2276,13 @@ final class WpImport
         $writes = [];
         $posts = [];
         $existing = [];
+        // In steps (§13): the pages converted by the requests before are taken as they were made, while
+        // all that decides how they are made is as it was then (the site's pages, addresses and ids,
+        // what was taken in before, the layout, the data types, this PHP's memory_limit, the file and
+        // what came with it, as planned above); else the import is refused, to be started again.
+        $steps = $extras['steps'] ?? null;
+        $steps?->begin(hash('sha256', serialize([$site, $known, $knownKind, $topAsMade, $postsInLayout, $memory, $this->api->dataTypes(), $entries, $map, $via, $ids, $paths, $linked, array_diff_key($extras, ['steps' => true])])),
+            count(array_filter($entries, static fn (array $e): bool => $e['action'] === 'create')));
         foreach ($entries as $n => $e) {
             if ($e['action'] === 'exists' && $e['kind'] === 'post') {
                 $existing[] = [$e['id'], $e['key'], self::giveOf($e['terms'], $lists)[0]];
@@ -1842,23 +2345,36 @@ final class WpImport
             // Its ACF values' table, at the end (§3.6): one that makes the page too large is left out, said.
             $table = $data?->table($it, $e['kind'], $this->elements);
             $heading = !($postsInLayout && $e['kind'] === 'post');
-            try {
+            // Converted here, or by a request before (in steps): the page made and whether its ACF table
+            // was left out, or why none was made.
+            $outcome = $steps?->taken($n, $e['id'], $e['key']);
+            if ($outcome === null) {
+                $steps?->next($content);
                 try {
-                    $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? ($extras['pageWidth'] ?? 'normal') : 'narrow', $featured, $it['link'], $it['id'], $table['nodes'] ?? [], $heading);
-                } catch (ContentTooBig $tooBig) {
-                    if (($table['nodes'] ?? []) === [] || $tooBig->reason === 'too-big-file') {
-                        throw $tooBig;
+                    try {
+                        $outcome = ['made' => $content->page($title, $it['content'], $e['kind'] === 'page' ? ($extras['pageWidth'] ?? 'normal') : 'narrow', $featured, $it['link'], $it['id'], $table['nodes'] ?? [], $heading), 'tableLeft' => false];
+                    } catch (ContentTooBig $tooBig) {
+                        if (($table['nodes'] ?? []) === [] || $tooBig->reason === 'too-big-file') {
+                            throw $tooBig;
+                        }
+                        $outcome = ['made' => $content->page($title, $it['content'], $e['kind'] === 'page' ? ($extras['pageWidth'] ?? 'normal') : 'narrow', $featured, $it['link'], $it['id'], [], $heading), 'tableLeft' => true];
                     }
-                    $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? ($extras['pageWidth'] ?? 'normal') : 'narrow', $featured, $it['link'], $it['id'], [], $heading);
-                    $table = ['nodes' => [], 'notes' => [ImportData::tableLeft()], 'images' => $table['images']];
+                } catch (ContentTooBig $tooBig) {
+                    $outcome = ['skip' => $tooBig->reason];
+                } catch (\Throwable) {
+                    $outcome = ['skip' => 'unconvertible'];
                 }
-            } catch (ContentTooBig $tooBig) {
-                $full = $tooBig->reason === 'too-big-file';
-                $entries[$n] = ['action' => 'skip', 'reason' => $tooBig->reason, 'message' => $this->skipMessage($tooBig->reason)] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
+                $steps?->keep($n, $e['id'], $e['key'], $outcome, $content);
+            }
+            if (isset($outcome['skip'])) {
+                $reason = $outcome['skip'];
+                $full = $reason === 'too-big-file';
+                $entries[$n] = ['action' => 'skip', 'reason' => $reason, 'message' => $reason === 'unconvertible' ? self::SKIPS['unconvertible'] : $this->skipMessage($reason)] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
                 continue;
-            } catch (\Throwable) {
-                $entries[$n] = ['action' => 'skip', 'reason' => 'unconvertible', 'message' => self::SKIPS['unconvertible']] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
-                continue;
+            }
+            $made = $outcome['made'];
+            if ($outcome['tableLeft']) {
+                $table = ['nodes' => [], 'notes' => [ImportData::tableLeft()], 'images' => $table['images'] ?? []];
             }
             if (strlen($made['source']) > self::MAX_SOURCE) {
                 $entries[$n] = ['action' => 'skip', 'reason' => 'too-long', 'message' => self::SKIPS['too-long']] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));

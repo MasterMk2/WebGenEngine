@@ -371,3 +371,38 @@ export function refusalWords(res) {
   if (res?.reason === 'blocked') return 'サーバーに拒否されました。サーバーの防御機能（WAF）が止めたか、ファイルが大きすぎた可能性があります。';
   return 'インポートできませんでした。もう一度試してください。';
 }
+
+// An import's mark, as the server makes it (WpImport.php, ImportSteps::ID): 16 random bytes as hex.
+const STEP_MARK = /^[0-9a-f]{32}$/;
+
+/**
+ * A check or an import sent (POST /api/import, `body`), then, where the server's time limit is short
+ * and it reads and converts in steps (wp-import.md §13), each next request by the mark it answered
+ * (POST /api/import/steps/{mark}) until the last, which brings the report; `onStep` is told how far it
+ * is ({ done, total }) between them. The last answer is given as it came: the report, or a refusal
+ * (one halfway: the server kept nothing). An answer not as the server makes it (a mark not of its
+ * form, no further than the one before) stops it there, said as an import that failed.
+ */
+export async function inSteps(call, body, onStep = () => {}) {
+  let res = await call('/import', body);
+  let before = -1;
+  while (res?.ok === true && res.more === true) {
+    const { step, done, total } = res;
+    if (typeof step !== 'string' || !STEP_MARK.test(step)) return { ok: false, reason: 'steps' };
+    if (!Number.isInteger(done) || !Number.isInteger(total) || done <= before || done > total) {
+      await call(`/import/steps/${step}/cancel`, {});
+      return { ok: false, reason: 'steps' };
+    }
+    before = done;
+    onStep({ done, total });
+    res = await call(`/import/steps/${step}`, {});
+  }
+  return res;
+}
+
+/** How far an import in steps is: the pages converted of those to make (「4 / 12 件」), or '' when not said. */
+export function stepWords(step) {
+  const { done, total } = step ?? {};
+  if (!Number.isInteger(done) || !Number.isInteger(total) || total <= 0) return '';
+  return `${Math.min(Math.max(done, 0), total)} / ${total} 件`;
+}

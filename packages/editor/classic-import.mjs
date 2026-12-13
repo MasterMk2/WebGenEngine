@@ -24,7 +24,7 @@ import {
   PREVIEW_SANDBOX, previewDocument, previewParts, refusedLines, RENAME_ROUNDS, renameSidebars, restWords, sourcesOf, tooLargeOf, tooLargeWords, writePlan, wxrBody, wxrSends,
 } from './classic-import-core.mjs';
 import { startWork } from './classic-work-core.mjs';
-import { refusalWords, sizeLabel } from './import-core.mjs';
+import { inSteps, refusalWords, sizeLabel, stepWords } from './import-core.mjs';
 import { base64Of } from './media.mjs';
 import { call, offerSignIn, signedOut } from './session.mjs';
 import { keyWords, themeFields, themeGroups } from './theme-core.mjs';
@@ -149,7 +149,9 @@ export async function checkZip(file, context) {
   if (tooLarge === null) {
     for (const [i, item] of check.entries()) {
       status(line, `記事とページを事前チェックしています…（${i + 1} / ${check.length}）`);
-      const res = await call('/import', wxrBody(file.name, item, await base64Of(new Blob([item.bytes])), sends.extras, true, acf ? acfEmpty() : null));
+      // Where the server's time limit is short, in steps (wp-import.md §13): how far it is, said meanwhile.
+      const res = await inSteps(call, wxrBody(file.name, item, await base64Of(new Blob([item.bytes])), sends.extras, true, acf ? acfEmpty() : null),
+        (s) => status(line, `記事とページを事前チェックしています…（ファイル ${i + 1} / ${check.length}・${stepWords(s)}）`));
       if (!res.ok) {
         if (signedOut(res)) offerSignIn(() => checkZip(file, context));
         reports.push({ name: item.name, why: isFormsRefusal(res) ? FORMS_REFUSAL : refusalWords(res) });
@@ -211,7 +213,8 @@ async function acfCheck(acf, reports, sends, check, file, line, postTypes = null
     const r = reports[i];
     if (probe === null || !r?.report || !fileWants(r.report.acf?.summary, probe)) continue;
     status(line, `${sectionName(noAcf)}を事前チェックしています…（${i + 1} / ${check.length}）`);
-    const res = await call('/import', wxrBody(file.name, item, await base64Of(new Blob([item.bytes])), sends.extras, true, probe));
+    const res = await inSteps(call, wxrBody(file.name, item, await base64Of(new Blob([item.bytes])), sends.extras, true, probe),
+      (s) => status(line, `${sectionName(noAcf)}を事前チェックしています…（ファイル ${i + 1} / ${check.length}・${stepWords(s)}）`));
     if (!res.ok) {
       state.factsWhy = isFormsRefusal(res) ? FORMS_REFUSAL : refusalWords(res);
       break;
@@ -644,7 +647,8 @@ async function run() {
   if (take.has('content')) {
     for (const [i, item] of sends.items.entries()) {
       status($('zip-run-status'), `記事とページをインポートしています…（${i + 1} / ${sends.items.length}）`);
-      const res = await call('/import', wxrBody(file.name, item, await base64Of(new Blob([item.bytes])), sends.extras, false, done.acf?.data ?? null));
+      const res = await inSteps(call, wxrBody(file.name, item, await base64Of(new Blob([item.bytes])), sends.extras, false, done.acf?.data ?? null),
+        (s) => status($('zip-run-status'), `記事とページをインポートしています…（ファイル ${i + 1} / ${sends.items.length}・${stepWords(s)}）`));
       if (!res.ok) {
         done.contentWhy = `${item.name} をインポートできませんでした：${isFormsRefusal(res) ? FORMS_REFUSAL : refusalWords(res)}`;
         break;

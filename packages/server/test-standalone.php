@@ -535,6 +535,9 @@ $outside = [
     ['POST', '/api/settings/history'], ['GET', '/api/settings/restore'], ['POST', '/api/settings/restore/x'], ['POST', '/api/settings/history/site-20000101-000000.json'],
     // Passkeys: no GET of the sign-in, no number that is not one, no name that is not one, no list of another's.
     ['GET', '/api/login/passkey'], ['POST', '/api/account/passkeys/x/delete'], ['POST', '/api/users/Admin/passkeys'], ['GET', '/api/users/nobody/passkeys'],
+    // An import in steps (wp-import.md §13): POST with a mark of 32 small hex only, no GET, nothing after its cancel.
+    ['GET', '/api/import/steps/' . str_repeat('0', 32)], ['POST', '/api/import/steps/xyz'], ['POST', '/api/import/steps/' . str_repeat('A', 32)],
+    ['POST', '/api/import/steps/' . str_repeat('0', 31)], ['POST', '/api/import/steps/' . str_repeat('0', 32) . '/cancel/x'], ['POST', '/api/import/steps'],
 ];
 foreach ($outside as [$method, $path]) {
     [$status] = $req($method, $path, $method === 'POST' ? [] : null, 'admin');
