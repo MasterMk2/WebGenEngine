@@ -514,9 +514,9 @@ export async function editorReview(deps) {
  */
 export function entryReview(deps) {
   // The thing the form holds, as entries.mjs gives it: { id, source() (its draft as saved), ready() (saves
-  // what is written and checks it: the draft's revision, or null when it may not be asked for, said under
-  // the form), status(text, tone, action) (the line under the form), missing(name) (a required field
-  // empty, named there) }; null while none is held.
+  // what is written and checks it: the draft's revision, null when it may not be asked for, said under
+  // the form, or { missing } for a required field empty), status(text, tone, action) (the line under the
+  // form), missing(name) (a required field empty, named there and focused) }; null while none is held.
   let shown = null;
   let showing = 0;
   let review = null;
@@ -614,10 +614,17 @@ export function entryReview(deps) {
         return;
       }
       send.disabled = true;
-      // Why not, where it may not be asked for, is said under the form, by the field to write in.
+      // Why not, where it may not be asked for, is said under the form, by the field to write in. That field
+      // is focused once the window is closed: behind the open window it cannot take the focus, and closing
+      // gives the focus back to the button.
       const revision = await thing.ready();
       if (revision === null || thing !== shown) {
         d.close();
+        return;
+      }
+      if (typeof revision === 'object') {
+        d.close();
+        thing.missing(revision.missing);
         return;
       }
       const res = await deps.call(`/pages/${thing.id}/request`, { revision, note: text });

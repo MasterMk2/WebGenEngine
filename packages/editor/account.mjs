@@ -6,7 +6,7 @@
 import { attestationBody, browserProblem, creationOptions, markSeen, passkeysHere } from './passkey.mjs';
 import { qrCode } from './qr.mjs';
 import { askBeforeLeaving } from './recovery-core.mjs';
-import { afterEnroll } from './setup-core.mjs';
+import { afterEnroll, cronOrHome } from './setup-core.mjs';
 import { call, deviceName, enrollNeeded, goToLogin, loginNeeded, offerSignIn, ROLE_NAMES, said, showAccount, signedOut } from './session.mjs';
 import { applyWords, endSentence, keepLang, langFor, words, wordsLang, wordsLocale } from './words.mjs';
 
@@ -293,7 +293,11 @@ $('recovery-done').addEventListener('click', async () => {
     enrolling = false;
     const cron = me.can?.includes('admin') ? await call('/cron') : null;
     if (afterEnroll(me, cron) === 'cron') {
-      await setupCron();
+      // The panel not drawn (its module not loaded): the home, as when cron's state is not read.
+      await cronOrHome(setupCron, () => {
+        $('setup-cron')?.remove();
+        location.replace('home.html');
+      });
       return;
     }
     location.replace('home.html');

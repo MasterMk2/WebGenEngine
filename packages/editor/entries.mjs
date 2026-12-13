@@ -363,7 +363,9 @@ export function createEntries(types, deps) {
 
   // Before a request to publish is sent: what is written saved, and checked as 「公開」 checks it, its
   // required fields too (the server checks them again, review.md §4.7). The draft's revision, or null
-  // when it may not be asked for, said under the form.
+  // when it may not be asked for, said under the form; a required field empty is only named ({ missing }):
+  // the request's window is still open, so a field behind it cannot take the focus, and the window has it
+  // said and focused once closed (missing()), as when the server finds it empty.
   async function askReady(id) {
     await flush();
     if (!form.ready || form.id !== id) return null;
@@ -378,10 +380,7 @@ export function createEntries(types, deps) {
       return null;
     }
     const missing = firstMissing(form.type, form.savedSource);
-    if (missing !== null) {
-      missingField(missing, '依頼');
-      return null;
-    }
+    if (missing !== null) return { missing };
     return form.revision;
   }
 
