@@ -15,8 +15,8 @@
 export const LANGS = ['ja', 'en'];
 /** The cookie that keeps the choice made before signing in, or the person's (§4.2). */
 export const LANG_COOKIE = 'wge_lang';
-/** The groups any screen may show (session.mjs, reauth.mjs, passkey.mjs, external.mjs, admin-nav.mjs). */
-const ALWAYS = ['common', 'session', 'reauth', 'passkey', 'external', 'nav'];
+/** The groups any screen may show (session.mjs, reauth.mjs, passkey.mjs, external.mjs, admin-nav.mjs, and shared core modules). */
+const ALWAYS = ['common', 'session', 'reauth', 'passkey', 'external', 'nav', 'theme-ui'];
 /** A group's name, a file's: no path in it. */
 const GROUP = /^[a-z0-9-]+$/;
 const PLACE = /\{([A-Za-z][A-Za-z0-9]*)\}/g;

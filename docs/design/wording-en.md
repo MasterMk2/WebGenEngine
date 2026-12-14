@@ -119,6 +119,10 @@
 | 絞り込み | Filter | 「ファイル名で絞り込み」→「Filter by file name」 |
 | 修正（配置のチェック） | Fix | 「修正すると…」→「Fixing it …」 |
 | 件（数え方） | 数える物の名前 | 「12 件」→「12 files」「3 blocks」（数の形で）。「12 件中 3 件」→「3 of 12」 |
+| 変更履歴／変更を取り消す | Change history / Discard changes | 段 2a・2b |
+| 既定値／既定値に戻す | Default / Reset to defaults | 段 2b（`theme-ui`） |
+| 配色／メインカラー／読みやすさ | Color scheme / Primary color / Readability | 段 2b（`palette`） |
+| 詳細設定 | Advanced settings | 段 2b（`theme-ui`） |
 
 ## 4. 試験と見直し
 

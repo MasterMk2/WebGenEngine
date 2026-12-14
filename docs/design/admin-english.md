@@ -489,3 +489,19 @@
 ### 15.4 直す前に落ちた試験
 
 - 9 つのファイルを HEAD のものに戻した写しで、新しい `words.test.mjs` を回すと 3 つ落ちる：表の鍵がコードで使われていない（6）、移したファイルに日本語がある（8）、`media.html` の日本語に鍵が付いていない（9）
+
+## 20. 段 2b：色・スタイル（テーマ・パレット）
+
+- 移したファイル（5）：
+  - テーマ（色・スタイル）：`theme.html`・`theme.mjs`・`theme-core.mjs`（143 鍵：`words/<言語>/theme-ui.json`）
+  - パレット・読みやすさ：`palette-core.mjs`・`theme-palette.mjs`（129 鍵：`words/<言語>/palette.json`）
+- 表のグループ名と鍵の付け方：
+  - `theme` をグループ名にすると `wp-export-core.mjs` の項目名文字列（`theme.name`・`theme.version`・`theme.stylesheet` など）と衝突するため、`theme-ui` にした
+  - `theme-ui.size.md`・`space.md`・`logo.md` は `words.test.mjs` のファイル名判定（`.md`）を避けるため `theme-ui.*.medium` にした
+  - `theme-core.mjs` は `types.mjs`（`themeUnsavedWords`）から読まれるため、`words.mjs` の `ALWAYS` に `'theme-ui'` を追加した（`palette` は `theme.html` の `data-words-groups` で読む）
+  - `theme-core.mjs` の `historyLabel`（`new Intl.DateTimeFormat('en', …)`）は数値の `YYYY/MM/DD HH:MM:SS` 成形用のため `'en'` のままにした
+- 段 4 へ送ったもの：`theme-parts.mjs` と `theme-parts-core.mjs` は `import.html`（WordPress からインポート）に属し、`import-core.test.mjs` が `theme-parts.mjs` 内の日本語文字列を直接検査しているため、段 4（`import`）でまとめて移す
+- 確かめたこと：
+  - `node --test packages/editor/words.test.mjs`（18/18 通過、`not moved yet: 8261 strings in 111 files`）
+  - `node --test packages/editor/*.test.mjs`（1380/1380 通過）
+  - `WGE_LANG=en` で `theme-core.mjs`・`palette-core.mjs` の代表 16 値を調べ、日本語・全角記号・未解決の鍵が無いことを確かめた
