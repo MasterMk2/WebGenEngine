@@ -21,7 +21,7 @@ export const LANG_COOKIE = 'wge_lang';
  * parts; patterns.mjs: patterns; data-core.mjs: data; editor-aux; terms), whose words some of them make
  * as they are read (admin-english.md §17, §18).
  */
-const ALWAYS = ['common', 'session', 'reauth', 'passkey', 'external', 'nav', 'pages', 'parts', 'patterns', 'data', 'editor-aux', 'terms'];
+const ALWAYS = ['common', 'session', 'reauth', 'passkey', 'external', 'nav', 'pages', 'parts', 'patterns', 'data', 'editor-aux', 'terms', 'forms', 'inquiry', 'rules'];
 /** A group's name, a file's: no path in it. */
 const GROUP = /^[a-z0-9-]+$/;
 const PLACE = /\{([A-Za-z][A-Za-z0-9]*)\}/g;

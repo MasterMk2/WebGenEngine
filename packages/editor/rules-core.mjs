@@ -4,6 +4,8 @@
 // { id, label, enabled, on: { form }, if?: { all | any: [{ field, is, value? }] },
 //   do: [{ action: "notify", subject, fields? } | { action: "entry", type, map: { item: field } }] }.
 
+import { words } from './words.mjs';
+
 export const MAX_RULES = 20;
 export const MAX_CONDITIONS = 10;
 export const MAX_ACTIONS = 3;
@@ -30,32 +32,37 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const SPACES = /^[ \t\n\r　]+|[ \t\n\r　]+$/g;
 
-const WORDS = {
-  json: 'JSON として読めません',
-  shape: '{ } で囲んだ形にしてください',
-  top: '全体を { } で囲んだ形にしてください',
-  unknown: '「%s」は使えない項目です',
-  version: '1 にしてください',
-  rules: `ルールを ${MAX_RULES} 個まで、[ ] で囲んで並べてください`,
-  id: `英小文字で始まり、英小文字・数字・ハイフンでつないだ ${MAX_IDENT} 文字までの名前にしてください`,
-  twice: '「%s」が 2 つあります',
-  label: `空白だけでない 1〜${MAX_LABEL} 文字の 1 行にしてください`,
-  bool: 'true か false にしてください',
-  form: `フォームの識別名（英小文字で始まり、英小文字・数字・ハイフンでつないだ ${MAX_IDENT} 文字まで）にしてください`,
-  if: '{ } で囲み、all か any のどちらか 1 つを書いてください',
-  conditions: `条件を 1〜${MAX_CONDITIONS} 個、[ ] で囲んで並べてください`,
-  field: 'フォームの欄の識別名にしてください',
-  is: 'equals・contains・filled・empty のどれかにしてください',
-  value: `空白だけでない 1〜${MAX_VALUE} 文字の 1 行にしてください`,
-  'no-value': 'filled・empty には value を書きません',
-  do: `動作を 1〜${MAX_ACTIONS} 個、[ ] で囲んで並べてください`,
-  action: 'notify か entry にしてください',
-  'notify-twice': 'メールで通知する動作は、1 つのルールに 1 つまでです',
-  subject: `空白だけでない 1〜${MAX_SUBJECT} 文字の 1 行にしてください`,
-  fields: `フォームの欄の識別名を ${MAX_FIELDS} 個まで、[ ] で囲んで並べてください`,
-  type: 'データの種類の id（英小文字で始まる英小文字・数字 16 文字まで）にしてください',
-  map: `データの項目とフォームの欄の対応を 1〜${MAX_FIELDS} 個、{ } で囲んで書いてください`,
-  item: 'データの項目の名前（英小文字で始まる英小文字・数字・_ 32 文字まで）にしてください',
+const WORD_KEYS = {
+  json: 'rules.err.bad-json',
+  shape: 'rules.err.shape',
+  top: 'rules.err.top',
+  unknown: 'rules.err.unknown',
+  version: 'rules.err.version',
+  rules: 'rules.err.rules',
+  id: 'rules.err.id',
+  twice: 'rules.err.twice',
+  label: 'rules.err.label',
+  bool: 'rules.err.bool',
+  form: 'rules.err.form',
+  if: 'rules.err.if',
+  conditions: 'rules.err.conditions',
+  field: 'rules.err.field',
+  is: 'rules.err.is',
+  value: 'rules.err.value',
+  'no-value': 'rules.err.no-value',
+  do: 'rules.err.do',
+  action: 'rules.err.action',
+  'notify-twice': 'rules.err.notify-twice',
+  subject: 'rules.err.subject',
+  fields: 'rules.err.fields',
+  type: 'rules.err.type',
+  map: 'rules.err.map',
+  item: 'rules.err.item',
+};
+const MAX_FOR = {
+  rules: MAX_RULES, id: MAX_IDENT, label: MAX_LABEL, form: MAX_IDENT,
+  conditions: MAX_CONDITIONS, value: MAX_VALUE, do: MAX_ACTIONS, subject: MAX_SUBJECT,
+  fields: MAX_FIELDS, map: MAX_FIELDS,
 };
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -88,7 +95,7 @@ function unreadableInPhp(v) {
   return Object.entries(v).some(([k, c]) => LONE_SURROGATE.test(k) || (!Array.isArray(v) && k.startsWith('\u0000')) || unreadableInPhp(c));
 }
 
-const wrong = (at, code, name = '') => ({ at, code, message: WORDS[code].replace('%s', name) });
+const wrong = (at, code, name = '') => ({ at, code, message: words(WORD_KEYS[code], { name, ...(has(MAX_FOR, code) ? { max: MAX_FOR[code] } : {}) }) });
 const ident = (v) => typeof v === 'string' && v.length <= MAX_IDENT && IDENT.test(v);
 const line = (v, max) => typeof v === 'string' && !CONTROL.test(v) && strip(v) !== '' && length(v) <= max;
 const whole = (v) => (typeof v === 'number' && Number.isInteger(v) ? v : null);
@@ -234,11 +241,11 @@ export function checkRefs(rules, forms, types) {
     const form = rule.on.form;
     const fields = has(forms, form) ? forms[form] : null;
     const say = (where, code, message, blocking = false) => out.push({ rule: i, at: where, code, message, blocking });
-    if (fields === null) say(`${at}.on.form`, 'no-form', `フォーム「${form}」は公開中のページにありません。ページを公開するまで、このルールは実行されません`);
+    if (fields === null) say(`${at}.on.form`, 'no-form', words('rules.ref.no-form', { form }));
     const of = (name) => (fields === null ? [] : fields.filter((f) => f.name === name));
     const missing = (where, name) => {
       if (fields !== null && of(name).length === 0) {
-        say(where, 'no-field', `フォーム「${form}」に欄「${name}」がありません`);
+        say(where, 'no-field', words('rules.ref.no-field', { form, name }));
         return true;
       }
       return false;
@@ -250,12 +257,12 @@ export function checkRefs(rules, forms, types) {
         if (missing(`${where}.field`, c.field) || fields === null) return;
         const f = of(c.field)[0];
         if (f.type === 'checkbox' && (c.is === 'equals' || c.is === 'contains')) {
-          say(`${where}.is`, 'op-kind', `チェックの欄「${f.label}」は、「チェックあり」か「チェックなし」の条件にしてください`);
+          say(`${where}.is`, 'op-kind', words('rules.ref.op-checkbox', { label: f.label }));
         } else if (f.type === 'checkboxes' && c.is === 'equals') {
           // A group's choices checked are any number of them: one of them is "contains" (forms.md §2.2).
-          say(`${where}.is`, 'op-kind', `チェックボックス（複数選択）の欄「${f.label}」は、「を含む」「が空でない」「が空」の条件にしてください`);
+          say(`${where}.is`, 'op-kind', words('rules.ref.op-checks', { label: f.label }));
         } else if (picksChoice(f, c.is) && !(f.options ?? []).includes(strip(c.value))) {
-          say(`${where}.value`, 'no-choice', `「${c.value}」は欄「${f.label}」の選択肢にありません`);
+          say(`${where}.value`, 'no-choice', words('rules.ref.no-choice', { value: c.value, label: f.label }));
         }
       });
     }
@@ -266,25 +273,25 @@ export function checkRefs(rules, forms, types) {
         return;
       }
       const type = byType.get(action.type) ?? null;
-      if (type === null) say(`${where}.type`, 'no-type', `データの種類「${action.type}」がありません`);
+      if (type === null) say(`${where}.type`, 'no-type', words('rules.ref.no-type', { type: action.type }));
       const items = new Map((type?.fields ?? []).map((f) => [f.name, f]));
       for (const item of Object.keys(action.map).sort(byCodePoint)) {
         const name = action.map[item];
         const here = `${where}.map.${item}`;
         if (type !== null && !items.has(item)) {
-          say(here, 'no-item', `データの種類「${type.label}」に項目「${item}」がありません`);
+          say(here, 'no-item', words('rules.ref.no-item', { type: type.label, item }));
         } else if (type !== null && !COPIED_TO.includes(items.get(item).type)) {
-          say(here, 'item-kind', `項目「${items.get(item).label}」には、フォームの内容をコピーできません（コピーできるのは、1 行・複数行の文字と選択肢の項目です）。このままでは下書きを作成しません`);
+          say(here, 'item-kind', words('rules.ref.item-kind', { label: items.get(item).label }));
         }
         if (missing(here, name) || fields === null) continue;
         const priv = of(name).filter((f) => PRIVATE.includes(f.type));
         if (priv.length > 0) {
-          const what = priv[0].type === 'email' ? 'メールアドレス' : '電話番号';
-          say(here, 'copy-private', `欄「${priv[0].label}」は${what}の欄のため、データにコピーできません。メールアドレスと電話番号は、お問い合わせ一覧にだけ残ります`, true);
+          const what = words(priv[0].type === 'email' ? 'rules.ref.email' : 'rules.ref.tel');
+          say(here, 'copy-private', words('rules.ref.copy-priv', { label: priv[0].label, what }), true);
         } else if (of(name).some((f) => f.type === 'checkbox')) {
-          say(here, 'map-kind', `チェックの欄「${of(name)[0].label}」は、データにコピーできません`);
+          say(here, 'map-kind', words('rules.ref.copy-cb', { label: of(name)[0].label }));
         } else if (of(name).some((f) => f.type === 'checkboxes')) {
-          say(here, 'map-kind', `チェックボックス（複数選択）の欄「${of(name)[0].label}」は、データにコピーできません`);
+          say(here, 'map-kind', words('rules.ref.copy-cbs', { label: of(name)[0].label }));
         }
       }
     });
@@ -296,12 +303,12 @@ export function checkRefs(rules, forms, types) {
 
 /** The ways a field may be compared, by its kind: a check box is checked or not; a group of them has no "equals". */
 export function opsFor(kind) {
-  if (kind === 'checkbox') return [{ value: 'filled', label: 'チェックあり' }, { value: 'empty', label: 'チェックなし' }];
+  if (kind === 'checkbox') return [{ value: 'filled', label: words('rules.op.checked') }, { value: 'empty', label: words('rules.op.unchecked') }];
   const ops = [
-    { value: 'equals', label: 'と等しい' },
-    { value: 'contains', label: 'を含む' },
-    { value: 'filled', label: 'が空でない' },
-    { value: 'empty', label: 'が空' },
+    { value: 'equals', label: words('rules.op.equals') },
+    { value: 'contains', label: words('rules.op.contains') },
+    { value: 'filled', label: words('rules.op.filled') },
+    { value: 'empty', label: words('rules.op.empty') },
   ];
   return kind === 'checkboxes' ? ops.slice(1) : ops;
 }
@@ -317,13 +324,16 @@ export function copyable(field) {
   return !PRIVATE.includes(field.type) && field.type !== 'checkbox' && field.type !== 'checkboxes';
 }
 
+const NOT_COPYABLE_KEYS = {
+  email: 'rules.nocopy.email',
+  tel: 'rules.nocopy.tel',
+  checkbox: 'rules.nocopy.checkbox',
+  checkboxes: 'rules.nocopy.checkboxes',
+};
+
 /** Why a field cannot be copied, in the screen's words ('' when it can). */
 export function notCopyable(field) {
-  if (field.type === 'email') return 'メールアドレスの欄はコピーできません';
-  if (field.type === 'tel') return '電話番号の欄はコピーできません';
-  if (field.type === 'checkbox') return 'チェックの欄はコピーできません';
-  if (field.type === 'checkboxes') return 'チェックボックス（複数選択）の欄はコピーできません';
-  return '';
+  return has(NOT_COPYABLE_KEYS, field.type) ? words(NOT_COPYABLE_KEYS[field.type]) : '';
 }
 
 /** A data type's fields a form's value may be copied into. */
@@ -362,50 +372,57 @@ export function rulesFile(rules) {
 /** A condition in words: 「種類」が「模擬店」と等しい. */
 export function conditionWords(c, fields) {
   const f = fields.find((x) => x.name === c.field);
-  const name = `「${f?.label ?? c.field}」`;
-  if (f?.type === 'checkbox') return `${name}が${c.is === 'filled' ? 'チェックあり' : 'チェックなし'}`;
+  const label = f?.label ?? c.field;
+  if (f?.type === 'checkbox') {
+    const state = words(c.is === 'filled' ? 'rules.op.checked' : 'rules.op.unchecked');
+    return words('rules.cond.checkbox', { label, state });
+  }
   const op = opsFor('text').find((o) => o.value === c.is)?.label ?? '';
-  return takesValue(c.is) ? `${name}が「${c.value}」${op}` : `${name}${op}`;
+  return takesValue(c.is)
+    ? words('rules.cond.value', { label, value: c.value, op })
+    : words('rules.cond.unary', { label, op });
 }
 
 /** A rule's conditions in a line, for the list. */
 export function ifWords(rule, fields) {
-  if (!rule.if) return '条件なし（このフォームのすべての送信）';
+  if (!rule.if) return words('rules.if.none');
   const how = rule.if.all ? 'all' : 'any';
-  const words = rule.if[how].map((c) => conditionWords(c, fields));
-  return words.length === 1 ? words[0] : `${words.join(how === 'all' ? '、かつ ' : '、または ')}`;
+  const list = rule.if[how].map((c) => conditionWords(c, fields));
+  return list.length === 1 ? list[0] : list.join(words(how === 'all' ? 'rules.if.and' : 'rules.if.or'));
 }
 
 /** A rule's actions in a line, for the list. */
 export function doWords(rule, types) {
+  const sep = words('common.list.separator');
   return rule.do.map((a) => (a.action === 'notify'
-    ? `メールで通知（件名「${a.subject}」）`
-    : `データ「${(types ?? []).find((t) => t.id === a.type)?.label ?? a.type}」の下書きを作成`)).join('、');
+    ? words('rules.do.notify', { subject: a.subject })
+    : words('rules.do.entry', { type: (types ?? []).find((t) => t.id === a.type)?.label ?? a.type }))).join(sep);
 }
+
+const REASON_KEYS = {
+  'no-type': 'rules.why.no-type',
+  'limit-hour': 'rules.why.limit-hour',
+  'limit-day': 'rules.why.limit-day',
+  'limit-all': 'rules.why.limit-all',
+  'no-recipients': 'rules.why.no-recip',
+  limit: 'rules.why.limit',
+  'mail-failed': 'rules.why.mail-fail',
+  'not-ready': 'rules.why.not-ready',
+  stopped: 'rules.why.stopped',
+  storage: 'rules.why.storage',
+  error: 'rules.why.error',
+};
 
 /** Why an action did not go, as the record or the test says it (rule_runs' reason), in words. */
 export function reasonWords(reason) {
   const r = String(reason ?? '');
   const [code, detail] = [r.split(':')[0], r.split(':').slice(1).join(':')];
-  const words = {
-    'no-type': 'データの種類がありません',
-    'copy-private': `メールアドレスか電話番号の欄（${detail}）はコピーできないため、作成しませんでした`,
-    invalid: `データの検査に通りませんでした${detail ? `（項目「${detail}」）` : ''}`,
-    'item-kind': `項目「${detail}」には、フォームの内容をコピーできないため、作成しませんでした`,
-    'limit-hour': '1 時間に作成できる数の上限に達しました',
-    'limit-day': '1 日に作成できる数の上限に達しました',
-    'limit-all': 'ルールが作成した未確認の下書き（未公開で、ゴミ箱に無いもの）が上限に達しました。下書きを公開するか削除すると、また作成します',
-    'no-recipients': 'お問い合わせの「通知の設定」に宛先がありません',
-    limit: '1 時間の通知の上限に達しました',
-    'mail-failed': 'サーバーのメール送信機能が、メールを受け付けませんでした',
-    'not-ready': 'このサーバーでは、現在メールを送信できません',
-    stopped: '途中で停止しました',
-    storage: 'データを保存できませんでした',
-    error: '処理の途中でエラーが発生しました',
-  };
-  if (has(words, code)) return words[code];
-  if (code.startsWith('smtp-')) return '外部のメールサーバー（SMTP）に送信できませんでした';
-  return `送信または作成できませんでした（エラーコード: ${r}）`;
+  if (code === 'copy-private') return words('rules.why.copy-priv', { detail });
+  if (code === 'invalid') return words(detail ? 'rules.why.invalid-at' : 'rules.why.invalid', { detail });
+  if (code === 'item-kind') return words('rules.why.item-kind', { detail });
+  if (has(REASON_KEYS, code)) return words(REASON_KEYS[code]);
+  if (code.startsWith('smtp-')) return words('rules.why.smtp');
+  return words('rules.why.other', { code: r });
 }
 
 /**
@@ -414,20 +431,20 @@ export function reasonWords(reason) {
  * admin turned it off here.
  */
 export function pluginRuleSwitch(rule) {
-  if (rule?.pluginEnabled === false) return { switch: false, words: '無効（プラグインで設定）' };
-  return { switch: true, on: rule?.off !== true, words: rule?.off === true ? '無効' : '有効' };
+  if (rule?.pluginEnabled === false) return { switch: false, words: words('rules.pswitch.off') };
+  return { switch: true, on: rule?.off !== true, words: words(rule?.off === true ? 'rules.line.off' : 'rules.line.on') };
 }
 
 /** What the list says once a plugin's rule was turned on or off here. */
 export function pluginRuleTurned(rule, on) {
-  return `プラグイン「${rule?.plugin?.name ?? ''}」のルール「${rule?.label ?? ''}」を${on ? '有効' : '無効'}にしました。`;
+  return words(on ? 'rules.pturn.on' : 'rules.pturn.off', { plugin: rule?.plugin?.name ?? '', label: rule?.label ?? '' });
 }
 
 /** Why turning a plugin's rule did not go, in words (the answer of POST /api/rules/plugin). */
 export function pluginRuleRefused(res) {
-  if (res?.reason === 'plugin-rules-changed') return 'プラグインのルールが変わりました（ほかの人の操作か、プラグインの更新・有効化）。再読み込みしてから操作してください。';
-  if (res?.reason === 'not-found') return 'このルールは、有効なプラグインのルールにありません。再読み込みしてください。';
-  return 'プラグインのルールを変更できませんでした。しばらくしてから操作してください。';
+  if (res?.reason === 'plugin-rules-changed') return words('rules.prefuse.changed');
+  if (res?.reason === 'not-found') return words('rules.prefuse.missing');
+  return words('rules.prefuse.other');
 }
 
 /**
@@ -442,34 +459,35 @@ export function runOf(runs, id) {
  * Who sees what a rule copies into data, and where it stays (nocode-plugins.md §8.1, 9 A; the
  * independent review's note): only the kind of a field is looked at, never its name or what is in it.
  */
-export const PRIVACY_NOTE = 'コピーした内容は、データを編集できるすべての人（書き手を含む）に表示され、変更履歴に残り、バックアップとサイトのエクスポートにも含まれます。下書きをゴミ箱に移しても、お問い合わせを削除しても、データベースと変更履歴・バックアップには残ります。メールアドレスと電話番号の入力形式の欄はコピーできませんが、ほかの欄（1 行の文字・複数行の文字など）に書かれたメールアドレスや電話番号、氏名はそのままコピーされます。公開してよい内容の欄だけをコピーしてください。データは下書きとして作成され、公開はされません。';
+export const PRIVACY_NOTE = words('rules.privacy');
 
 /** The drafts' limits, and how many the rules have left that no one has looked at yet. */
 export function entryLimitsNote(limits, unseen) {
   if (!limits) return '';
-  return `ルールが作成する下書きは 1 時間 ${limits.entriesPerHour} 件・1 日 ${limits.entriesPerDay} 件まで、未確認のもの（未公開で、ゴミ箱に無いもの）は全体で ${limits.entries} 件までです（現在 ${unseen ?? 0} 件）。下書きを公開するか削除すると、また作成します。`;
+  return words('rules.entry.limits', { hour: limits.entriesPerHour, day: limits.entriesPerDay, all: limits.entries, unseen: unseen ?? 0 });
 }
 
 /** What a rule's notice does past the hour's limit, by whether the built-in notices are on. */
 export function hourNote(notify) {
   if (!notify) return '';
-  return notify.on
-    ? `1 時間に ${notify.perHour} 通を超えた分は、上限が空いてから、ほかのお問い合わせとまとめて 1 通で通知します（内容は含めません）。`
-    : `組み込みの通知がオフのため、1 時間に ${notify.perHour} 通を超えた分は送信されず、あとからまとめて送ることもありません（お問い合わせ一覧で確認してください）。`;
+  return words(notify.on ? 'rules.hour.on' : 'rules.hour.off', { perHour: notify.perHour });
 }
 
 /** A time as the screen says it (the browser's time zone): 12月11日 10:05. */
 export function timeWords(ms) {
   const d = new Date(ms);
-  return `${d.getMonth() + 1}月${d.getDate()}日 ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return words('rules.time', { month: d.getMonth() + 1, day: d.getDate(), hour: d.getHours(), minute: String(d.getMinutes()).padStart(2, '0') });
 }
 
 /** The line about the built-in notices at the top of the screen. */
 export function notifyWords(notify) {
-  if (!notify) return 'このサーバーの構成では、メール通知を使えません。';
+  if (!notify) return words('rules.notify.none');
   const to = notify.to?.length ?? 0;
-  if (!notify.on) return `お問い合わせのメール通知（組み込み）：オフ。${to > 0 ? `ルールの「メールで通知」は、通知の設定の宛先（${to} 件）に送信します。` : 'ルールの「メールで通知」を使うには、通知の設定で宛先を入力してください。'}`;
-  return `お問い合わせのメール通知（組み込み）：オン（宛先 ${to} 件、${notify.content ? '内容を含める' : '内容を含めない'}）。`;
+  if (!notify.on) {
+    return to > 0 ? words('rules.notify.off-to', { count: to }) : words('rules.notify.off-no-to');
+  }
+  const content = words(notify.content ? 'rules.notify.inc' : 'rules.notify.exc');
+  return words('rules.notify.on', { count: to, content });
 }
 
 /**
@@ -478,45 +496,59 @@ export function notifyWords(notify) {
  */
 export function testWords(result, fields) {
   const lines = [];
+  const sep = words('common.list.separator');
   for (const r of result.rules.filter((x) => x.applies || x.enabled === false)) {
     // A plugin's rule (nocode-plugins.md §5.9) says whose it is; they come after the site's.
-    const name = r.plugin ? `プラグイン「${r.plugin.name}」のルール「${r.label}」` : `ルール「${r.label}」`;
+    const name = r.plugin
+      ? words('rules.test.prule', { plugin: r.plugin.name, label: r.label })
+      : words('rules.test.rule', { label: r.label });
     if (!r.applies) {
-      lines.push({ kind: 'off', text: `${name}：無効のため実行されません。` });
+      lines.push({ kind: 'off', text: words('rules.test.off', { name }) });
       continue;
     }
     if (!r.meets) {
-      lines.push({ kind: 'no', text: `${name}：条件に合いません。` });
+      lines.push({ kind: 'no', text: words('rules.test.no', { name }) });
       continue;
     }
-    lines.push({ kind: 'yes', text: `${name}：条件に合います。` });
+    lines.push({ kind: 'yes', text: words('rules.test.yes', { name }) });
     for (const a of r.actions) {
       if (a.action === 'entry') {
-        if (a.state === 'would') lines.push({ kind: 'act', text: `データ「${a.typeLabel}」の下書きを作成します：${a.values.map((v) => `${v.label}「${v.value}」`).join('、') || '（コピーする内容なし）'}` });
-        else if (a.state === 'refused') lines.push({ kind: 'warn', text: `データ「${a.typeLabel ?? a.type}」の下書きは作成しません：${reasonWords(a.reason)}` });
-        else if (a.state === 'skipped') lines.push({ kind: 'warn', text: `データの下書きは作成しません：1 回の送信で実行する動作は ${MAX_RUN} 個までです` });
+        if (a.state === 'would') {
+          const vals = a.values.map((v) => words('rules.test.entry-val', { label: v.label, value: v.value })).join(sep) || words('rules.test.entry-empty');
+          lines.push({ kind: 'act', text: words('rules.test.entry-would', { type: a.typeLabel, values: vals }) });
+        } else if (a.state === 'refused') {
+          lines.push({ kind: 'warn', text: words('rules.test.entry-refused', { type: a.typeLabel ?? a.type, reason: reasonWords(a.reason) }) });
+        } else if (a.state === 'skipped') {
+          lines.push({ kind: 'warn', text: words('rules.test.entry-skip', { max: MAX_RUN }) });
+        }
       } else if (a.state === 'skipped') {
-        lines.push({ kind: 'note', text: a.reason === 'one-mail' ? 'メールで通知：先のルールの通知が送信されるため、このルールからは送信しません（1 回の送信でメールは 1 通まで）。' : 'メールで通知：1 回の送信で実行する動作の上限のため、送信しません。' });
+        lines.push({ kind: 'note', text: words(a.reason === 'one-mail' ? 'rules.test.skip-mail' : 'rules.test.skip-max') });
       }
     }
   }
-  if (lines.length === 0) lines.push({ kind: 'no', text: 'このフォームのルールはありません。' });
+  if (lines.length === 0) lines.push({ kind: 'no', text: words('rules.test.none') });
   const m = result.mail;
-  const to = (m.to ?? []).join('、');
+  const to = (m.to ?? []).join(sep);
   if (m.by === 'rule') {
-    const state = {
-      would: `件名「${m.subject}」で ${to} 宛てに送信します。${m.content ? `内容（${m.fields.join('・') || 'なし'}）を含めます。` : '通知の設定で内容を含めないため、件名だけが変わります。'}`,
-      'no-recipients': '通知の設定に宛先がないため、送信しません。',
-      limit: '1 時間の通知の上限に達しているため、送信しません。',
-      held: '1 時間の通知の上限に達しているため、上限が空いてから、ほかのお問い合わせとまとめて通知します（内容は含めません）。',
-      together: '通知を待っているお問い合わせがあるため、それらとまとめて 1 通で通知します（内容は含めません）。',
-    }[m.state] ?? '';
-    lines.push({ kind: 'mail', text: `メール：${m.plugin ? `プラグイン「${m.plugin}」の` : ''}ルール「${m.rule}」の通知。${state}` });
+    const body = m.content
+      ? words('rules.test.mail-body', { fields: m.fields.join(words('rules.test.mail-sep')) || words('rules.test.mail-none') })
+      : words('rules.test.mail-subonly');
+    const ruleMailKeys = {
+      would: () => words('rules.test.mail-would', { subject: m.subject, to, body }),
+      'no-recipients': () => words('rules.test.mail-no-to'),
+      limit: () => words('rules.test.mail-limit'),
+      held: () => words('rules.test.mail-held'),
+      together: () => words('rules.test.mail-tog'),
+    };
+    const stateText = ruleMailKeys[m.state] ? ruleMailKeys[m.state]() : '';
+    const pluginPart = m.plugin ? words('rules.test.mail-plugin', { plugin: m.plugin }) : '';
+    lines.push({ kind: 'mail', text: words('rules.test.mail-rule', { plugin: pluginPart, rule: m.rule, state: stateText }) });
   } else if (m.by === 'built-in') {
-    lines.push({ kind: 'mail', text: m.state === 'off' ? 'メール：送信しません（組み込みの通知はオフで、ルールの通知も当たりません）。' : `メール：組み込みの通知を ${to} 宛てに送信します${m.state === 'held' ? '（1 時間の上限のため、あとでまとめて）' : m.state === 'together' ? '（待っているお問い合わせとまとめて）' : ''}。` });
+    const suffix = m.state === 'held' ? words('rules.test.bi-held') : m.state === 'together' ? words('rules.test.bi-tog') : '';
+    lines.push({ kind: 'mail', text: m.state === 'off' ? words('rules.test.mail-off') : words('rules.test.mail-bi', { to, suffix }) });
   } else {
-    lines.push({ kind: 'mail', text: 'メール：このサーバーの構成では送信しません。' });
+    lines.push({ kind: 'mail', text: words('rules.test.mail-unavail') });
   }
-  lines.push({ kind: 'end', text: 'テストでは、メールの送信もデータの作成もしていません。' });
+  lines.push({ kind: 'end', text: words('rules.test.end') });
   return lines;
 }
