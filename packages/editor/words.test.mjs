@@ -37,7 +37,7 @@ const SIDES = {
  * page's e-mail notices: stage 3, §9).
  */
 const MOVED = {
-  editor: ['account.html', 'account.mjs', 'admin-nav.mjs', 'external-core.mjs', 'external.mjs', 'login.html', 'login.mjs', 'nav-core.mjs', 'passkey.mjs', 'plugin-host-core.mjs', 'plugin-host.mjs', 'plugin-ui-page.mjs', 'plugin-ui.html', 'reauth.mjs', 'session.mjs', 'setup.html', 'setup.mjs', 'words-boot.js', 'words.mjs'],
+  editor: ['account.html', 'account.mjs', 'admin-nav.mjs', 'align-core.mjs', 'external-core.mjs', 'external.mjs', 'insert-core.mjs', 'insert-menu.mjs', 'login.html', 'login.mjs', 'media-library-core.mjs', 'media-library.mjs', 'media-page.mjs', 'media.html', 'nav-core.mjs', 'passkey.mjs', 'plugin-host-core.mjs', 'plugin-host.mjs', 'plugin-ui-page.mjs', 'plugin-ui.html', 'reauth.mjs', 'review-core.mjs', 'review.mjs', 'session.mjs', 'setup.html', 'setup.mjs', 'words-boot.js', 'words.mjs'],
   server: ['Accounts.php', 'Words.php'],
 };
 const NOT_YET = { 'account.html': ['mail-notices'] };

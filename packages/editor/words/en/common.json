@@ -10,5 +10,7 @@
   "common.password": "Password",
   "common.current-password": "Current password",
   "common.code-or-backup": "Verification code (6 digits from your authenticator app, or a backup code)",
-  "common.list.separator": ", "
+  "common.list.separator": ", ",
+  "common.close": "Close",
+  "common.sentence.separator": " "
 }
