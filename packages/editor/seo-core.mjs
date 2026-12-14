@@ -2,6 +2,8 @@
 // (docs/design/wp-import.md §12.9): kept as the server keeps it, and refused as it refuses it
 // (Api::seoTitleOk), so that the field says so before it is sent.
 
+import { words } from './words.mjs';
+
 export const SEO_TITLE_MAX = 120;
 
 // The characters that turn the writing's direction (U+202A–202E, U+2066–2069) and the control ones.
@@ -14,8 +16,8 @@ export function seoTitleValue(raw) {
 
 /** What is wrong with a title (as seoTitleValue gives it), or null. Counted in characters, as the server counts them. */
 export function seoTitleProblem(value) {
-  if ([...value].length > SEO_TITLE_MAX) return `検索結果のタイトルは ${SEO_TITLE_MAX} 文字以内にしてください`;
-  if (REFUSED.test(value)) return '検索結果のタイトルに、書字方向を変える文字や表示されない文字は使えません';
+  if ([...value].length > SEO_TITLE_MAX) return words('seo.problem.too-long', { max: SEO_TITLE_MAX });
+  if (REFUSED.test(value)) return words('seo.problem.bad-chars');
   return null;
 }
 
@@ -26,8 +28,8 @@ export function seoTitleProblem(value) {
  */
 export function seoTitleHint(value, { top = false } = {}) {
   const n = [...value].length;
-  if (n > 0) return `${n} / ${SEO_TITLE_MAX} 文字（サイトの名前は付けません）`;
-  return top ? '空のときは「サイトの名前」になります' : '空のときは「ページのタイトル – サイトの名前」になります';
+  if (n > 0) return words('seo.hint.count', { count: n, max: SEO_TITLE_MAX });
+  return words(top ? 'seo.hint.empty-top' : 'seo.hint.empty-page');
 }
 
 /**

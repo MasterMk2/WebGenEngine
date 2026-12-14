@@ -458,3 +458,21 @@
 ### 14.6 ついでに直したもの
 
 - エディタのプレビューで、フッターが 2 回描かれていた（3d411af で同じ行が 2 つになった）。1 つにした
+
+## 19. 段 2a：サイト設定・SEO・フォント・アドレスの転送・レイアウト
+
+- 移したファイル（11）：
+  - サイト設定：`settings.html`・`settings.mjs`・`settings-core.mjs`（152 鍵：`words/<言語>/settings.json`）
+  - SEO：`seo-core.mjs`（5 鍵：`words/<言語>/seo.json`）
+  - フォント：`design.html`・`design.mjs`・`design-core.mjs`（82 鍵：`words/<言語>/design.json`）
+  - アドレスの転送：`redirects.html`・`redirects.mjs`・`redirects-core.mjs`（67 鍵：`words/<言語>/redirects.json`）
+  - レイアウト：`layout-core.mjs`（43 鍵：`words/<言語>/layout.json`）
+- いつも読む表（`packages/editor/words.mjs` の `ALWAYS`）に `'design'`・`'layout'`・`'seo'` を足した（`design-core.mjs`・`layout-core.mjs`・`seo-core.mjs` は `editor.mjs` や `posts.mjs` からも読み込まれるため、`index.html`・`posts.html` とのぶつかりを避ける）。`settings`・`redirects` はそれぞれの HTML の `data-words-groups` だけで読む
+- 日付と時刻の扱い：
+  - `design.mjs` の履歴日時は `toLocaleString(wordsLocale(), …)` に移した
+  - `settings-core.mjs` の `zoneOffset`（`new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' })`）は GMT オフセット取得用のため `'en-US'` のままにした
+  - `redirects-core.mjs` の `originOf` は月日・年月日の表鍵（`redirects.origin.day`・`redirects.origin.day-year`）で組み、日本語の表示を変えずに英語化できるようにした
+- 確かめたこと：
+  - `node --test packages/editor/words.test.mjs`（18/18 通過、`not moved yet: 8494 strings in 115 files`）
+  - `node --test packages/editor/*.test.mjs`（1380/1380 通過）
+  - `WGE_LANG=en` で `settings-core.mjs`・`seo-core.mjs`・`design-core.mjs`・`redirects-core.mjs`・`layout-core.mjs` の 44 箇所の代表値を調べ、日本語・全角記号・未解決の鍵が無いことを確かめた

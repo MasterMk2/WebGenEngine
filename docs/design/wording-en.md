@@ -90,6 +90,12 @@
 | ゴミ箱 | Trash | |
 | 復元 | Restore | |
 | 完全に削除 | Delete permanently | |
+| サイトの種類／ホームページ／ブログ／ホームページとブログ | Site kind / Website / Blog / Website & blog | 段 2a（`settings`） |
+| 変更履歴／変更を取り消す | Change history / Discard changes | 段 2a（`settings`） |
+| 検索結果のタイトル | Search result title | 段 2a（`seo`） |
+| 端末のフォント／テーマのまま | System fonts / Theme default | 段 2a（`design`） |
+| 案内ページ／サーバーの設定／転送中／停止中 | Redirect page / Server config / Active / Stopped | 段 2a（`redirects`） |
+| レイアウト／記事一覧／トップ | Layout / Posts list / Top page | 段 2a（`layout`） |
 
 ## 4. 試験と見直し
 
