@@ -137,6 +137,22 @@
 | 修正（配置のチェック） | Fix | 「修正すると…」→「Fixing it …」 |
 | 件（数え方） | 数える物の名前 | 「12 件」→「12 files」「3 blocks」（数の形で）。「12 件中 3 件」→「3 of 12」 |
 
+### 3.x 段 2d で使った言葉（案。2026-12-15）
+
+データの種類の表（`types`）で使った。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| 1 行テキスト / 複数行テキスト | Single-line text / Multi-line text | 入力形式 |
+| 整数 / データの参照 | Whole number / Data reference | |
+| 変更を取り消す | Discard changes | データの種類の未保存取り消し |
+| それでも保存 | Save anyway | 影響確認後の続行 |
+| 識別名（英字） | Identifier (letters/digits) | |
+| タイトルにする項目 | Title field | |
+| 並び順（データの種類） | Sort order | |
+| 項目名と値の組 | Label-and-value pairs | カードの `meta` |
+| 詳細設定（項目の） | Advanced | |
+
 ## 4. 試験と見直し
 
 - 表の照合（`packages/editor/words.test.mjs`）：英語の表に日本語の字が残っていないこと（言語の名前「日本語」だけ例外）、`{name}` が日本語の表とそろうこと、数の形に `one` と `other` があること、サーバーの文が「.」で終わること
