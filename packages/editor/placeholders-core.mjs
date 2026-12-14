@@ -12,6 +12,7 @@
 import { joinSections, PATTERNS, patternSource, sections } from './patterns.mjs';
 import { footerSource, headerSource, KINDS, pagesOf, pageSource } from './starter-core.mjs';
 import { FOOTER, HEADER, partTemplate, postTemplate } from './posts-core.mjs';
+import { words } from './words.mjs';
 
 // 〇 (one or more, with the separators a price is written with) before a unit; 000-0000 as a whole.
 const NUMBER = /〇[〇,，.．]*\s?(?:円|時|分|秒|曜|回|席|台|年|月|日|駅|名|人|件|歳|才|階|号|番|割|%|％)/u;
@@ -103,13 +104,19 @@ const head = (words, max = 20) => {
  * What the editor asks before it publishes with placeholder words left (`what`: 公開, 予約, 公開を依頼):
  * how many, the first, whether to go on, and what 「キャンセル」 does.
  */
-export function placeholderTextWords(found, what = '公開') {
+export function placeholderTextWords(found, what = words('editor-aux.placeholder.publish')) {
   const n = found.length;
-  return `ひな形の仮の文が ${n} か所に残っています（「${head(found[0].words)}」${n > 1 ? 'など' : ''}）。このまま${what}しますか？\n「キャンセル」を押すと、${n > 1 ? '最初の' : 'その'}仮の文を選択します。`;
+  const first = head(found[0].words);
+  return n === 1
+    ? words('editor-aux.placeholder.text-ask.one', { first, what })
+    : words('editor-aux.placeholder.text-ask.many', { count: n, first, what });
 }
 
 /** What the editor says once it chose the `i`th of them (from 0). */
 export function placeholderChosenWords(found, i) {
   const rest = found.length - i - 1;
-  return `仮の文「${head(found[i].words)}」を選択しました。書き換えるか、不要な場合は削除してください。${rest > 0 ? `ほかに ${rest} か所あります。` : ''}`;
+  const first = head(found[i].words);
+  return rest > 0
+    ? words('editor-aux.placeholder.chosen.more', { first, count: rest })
+    : words('editor-aux.placeholder.chosen.only', { first });
 }

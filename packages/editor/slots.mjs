@@ -2,6 +2,8 @@
 // never a coordinate. Pure functions of rectangles and paths, so they run in node.
 // Spec: docs/design/editor.md §3.
 
+import { words } from './words.mjs';
+
 // Groups rects that share a line (wrapping horizontal Stack, Grid rows).
 function rows(rects) {
   const out = [];
@@ -74,40 +76,52 @@ export function placeAfterDrop(k, self = -1) {
 export function placeWords(type, props, place) {
   if (type === 'Grid') {
     const columns = Math.max(1, Number(props?.columns) || 1);
-    return `${Math.floor(place / columns) + 1} 行目・${(place % columns) + 1} 列目`;
+    return words('editor-aux.slots.grid-place', { row: Math.floor(place / columns) + 1, col: (place % columns) + 1 });
   }
-  return `${place + 1} 番目`;
+  return words('editor-aux.slots.place', { place: place + 1 });
 }
 
-const ACROSS = { start: '左揃え', center: '中央揃え', end: '右揃え', between: '両端揃え' };
-const UPDOWN = { start: '上揃え', center: '上下中央', end: '下揃え' };
+const ACROSS = {
+  start: words('editor-aux.slots.align.start'),
+  center: words('editor-aux.slots.align.center'),
+  end: words('editor-aux.slots.align.end'),
+  between: words('editor-aux.slots.align.between'),
+};
+const UPDOWN = {
+  start: words('editor-aux.slots.valign.start'),
+  center: words('editor-aux.slots.valign.center'),
+  end: words('editor-aux.slots.valign.end'),
+};
 
 // The lines a group lines its blocks up on (R5's centre line and edges, align.md §2), in `box` (the
 // group's room inside its padding), with their words. A vertical group places across by `align`; a
 // horizontal one by `justify`, and up and down by `align`. None set, or stretched: no line.
 export function alignGuide(type, props = {}, box) {
   const lines = [];
-  const words = [];
-  if (type !== 'Stack') return { lines, words };
+  const lineWords = [];
+  if (type !== 'Stack') return { lines, words: lineWords };
   const horizontal = props.direction === 'horizontal';
   const across = horizontal ? props.justify : props.align;
   const x = { start: box.left, center: (box.left + box.right) / 2, end: box.right }[across];
   if (x !== undefined) lines.push({ x1: x, y1: box.top, x2: x, y2: box.bottom });
-  if (ACROSS[across] && (x !== undefined || across === 'between')) words.push(ACROSS[across]);
+  if (ACROSS[across] && (x !== undefined || across === 'between')) lineWords.push(ACROSS[across]);
   if (horizontal) {
     const y = { start: box.top, center: (box.top + box.bottom) / 2, end: box.bottom }[props.align];
     if (y !== undefined) {
       lines.push({ x1: box.left, y1: y, x2: box.right, y2: y });
-      words.push(UPDOWN[props.align]);
+      lineWords.push(UPDOWN[props.align]);
     }
   }
-  return { lines, words };
+  return { lines, words: lineWords };
 }
 
 // What the drag says (align.md §2): "ボタン → グループ（中央揃え）の 2 番目", or that it stays.
 export function dropWords({ name, container, align = [], place, stays = false }) {
-  const how = align.length > 0 ? `（${align.join('・')}）` : '';
-  return `${name} → ${container}${how}の ${place}${stays ? '（今の位置のまま）' : ''}`;
+  if (align.length > 0) {
+    const how = align.join(words('editor-aux.slots.align-separator'));
+    return words(stays ? 'editor-aux.slots.drop-align-stays' : 'editor-aux.slots.drop-align', { name, container, how, place });
+  }
+  return words(stays ? 'editor-aux.slots.drop-stays' : 'editor-aux.slots.drop', { name, container, place });
 }
 
 const startsWith = (path, prefix) => prefix.length <= path.length && prefix.every((v, i) => path[i] === v);
@@ -116,7 +130,7 @@ const startsWith = (path, prefix) => prefix.length <= path.length && prefix.ever
 // into the arguments of edit.move, whose parent and index are counted after `from` is detached.
 // Returns { noop: true } when nothing would change, or { error } when the drop is impossible.
 export function moveArgs(from, parent, index) {
-  if (startsWith(parent, from)) return { error: '部品をその部品自身の中には移動できません' };
+  if (startsWith(parent, from)) return { error: words('editor-aux.slots.move-into-self') };
   const depth = from.length - 1;
   const fromIndex = from[depth];
   const fromParent = from.slice(0, depth);

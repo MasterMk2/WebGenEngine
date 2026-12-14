@@ -90,6 +90,10 @@
 | ゴミ箱 | Trash | |
 | 復元 | Restore | |
 | 完全に削除 | Delete permanently | |
+| アイキャッチ画像 | Featured image | |
+| カテゴリー／タグ | Categories / Tags | |
+| 記事の設定 | Post settings | |
+| 変更なし（エクスポート・インポート） | Unchanged | |
 
 ## 4. 試験と見直し
 

@@ -37,7 +37,14 @@ const SIDES = {
  * page's e-mail notices: stage 3, §9).
  */
 const MOVED = {
-  editor: ['account.html', 'account.mjs', 'admin-nav.mjs', 'external-core.mjs', 'external.mjs', 'login.html', 'login.mjs', 'nav-core.mjs', 'passkey.mjs', 'plugin-host-core.mjs', 'plugin-host.mjs', 'plugin-ui-page.mjs', 'plugin-ui.html', 'reauth.mjs', 'session.mjs', 'setup.html', 'setup.mjs', 'words-boot.js', 'words.mjs'],
+  editor: [
+    'account.html', 'account.mjs', 'admin-nav.mjs', 'data-core.mjs', 'external-core.mjs', 'external.mjs',
+    'featured-core.mjs', 'featured-panel.mjs', 'http-store.mjs', 'keys-core.mjs', 'link-core.mjs', 'lists-core.mjs',
+    'login.html', 'login.mjs', 'nav-core.mjs', 'passkey.mjs', 'placeholders-core.mjs', 'plugin-host-core.mjs',
+    'plugin-host.mjs', 'plugin-ui-page.mjs', 'plugin-ui.html', 'presence-core.mjs', 'presence.mjs', 'reauth.mjs',
+    'session.mjs', 'setup.html', 'setup.mjs', 'slots.mjs', 'source-core.mjs', 'source.html', 'source.mjs',
+    'terms-core.mjs', 'terms-panel.mjs', 'terms.html', 'terms.mjs', 'words-boot.js', 'words.mjs',
+  ],
   server: ['Accounts.php', 'Words.php'],
 };
 const NOT_YET = { 'account.html': ['mail-notices'] };

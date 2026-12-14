@@ -3,6 +3,8 @@
 // gives the blocks the preview draws, in its order, as paths (lists of indexes in the source's tree);
 // what is chosen next, where a block cut goes, and the words a screen reader is told come from here.
 
+import { words } from './words.mjs';
+
 const same = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
 const under = (prefix, path) => prefix.length < path.length && prefix.every((v, i) => path[i] === v);
 
@@ -104,28 +106,30 @@ const clip = (s, max) => {
  * and where it is (the box it is in, and its place there).
  */
 export function chosenBlockWords({ name, text = '', box, place }) {
-  const words = clip(text, 30);
-  return `${name}${words ? `「${words}」` : ''}を選択しました。${box}の ${place} 番目です。`;
+  const clipped = clip(text, 30);
+  return clipped
+    ? words('editor-aux.keys.chosen-text', { name, text: clipped, box, place })
+    : words('editor-aux.keys.chosen', { name, box, place });
 }
 
 /** What is said when a block was moved by the keys (Alt+↑↓, Ctrl+V): where it is now. */
-export const movedWords = ({ name, box, place }) => `${name}を移動しました。${box}の ${place} 番目です。`;
+export const movedWords = ({ name, box, place }) => words('editor-aux.keys.moved', { name, box, place });
 
 /** What is said when the keys find no block that way (step's edge). */
 export const EDGE_WORDS = {
-  first: '最初の部品です。',
-  last: '最後の部品です。',
-  inside: 'この部品の中に部品はありません。',
-  outside: 'いちばん外側の部品です。',
-  empty: 'このページには部品がありません。',
+  first: words('editor-aux.keys.edge.first'),
+  last: words('editor-aux.keys.edge.last'),
+  inside: words('editor-aux.keys.edge.inside'),
+  outside: words('editor-aux.keys.edge.outside'),
+  empty: words('editor-aux.keys.edge.empty'),
 };
 
 /** What is said of a block cut, waiting for where it goes (Ctrl+X). */
-export const cutWords = (name) => `${name}を移動します。移動先の部品を選んで Ctrl+V を押してください（セクション・グループ・グリッドなどを選ぶとその中の最後に、それ以外の部品を選ぶとその後ろに移動します）。Esc で移動をやめます。`;
+export const cutWords = (name) => words('editor-aux.keys.cut', { name });
 
 /** What is said when a block cut cannot go where it is pasted. */
 export const pasteRefusal = (why, name, box) => ({
-  self: `${name}を、${name}自身の中には移動できません。`,
-  place: `${name}は、${box}の中には移動できません。`,
-  stale: '移動する部品を選んでから時間がたち、ページが変わりました。もう一度、部品を選んで Ctrl+X を押してください。',
-}[why] ?? `${name}を移動できませんでした。`);
+  self: words('editor-aux.keys.refuse.self', { name }),
+  place: words('editor-aux.keys.refuse.place', { name, box }),
+  stale: words('editor-aux.keys.refuse.stale'),
+}[why] ?? words('editor-aux.keys.refuse.generic', { name }));

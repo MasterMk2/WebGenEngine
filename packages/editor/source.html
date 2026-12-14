@@ -1,50 +1,52 @@
 <!doctype html>
-<html lang="ja">
+<html lang="ja" data-words-groups="source">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>エクスポート・インポート – WebGenEngine</title>
+<title data-words="source.page.title">エクスポート・インポート – WebGenEngine</title>
 <link rel="stylesheet" href="editor.css">
+<!-- The page's language before it is drawn (docs/design/admin-english.md §8). -->
+<script src="words-boot.js"></script>
 </head>
 <body class="posts-body with-nav">
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
-  <span class="page-name">エクスポート・インポート</span>
+  <span class="page-name" data-words="source.page.heading">エクスポート・インポート</span>
   <div class="group end">
-    <a class="link" href="posts.html">‹ 一覧に戻る</a>
+    <a class="link" href="posts.html" data-words="source.page.back">‹ 一覧に戻る</a>
   </div>
 </header>
 <main class="posts" id="source">
-  <p class="posts-status" id="page-status" role="status" aria-live="polite">読み込んでいます…</p>
+  <p class="posts-status" id="page-status" role="status" aria-live="polite" data-words="source.page.loading">読み込んでいます…</p>
   <section class="ops-section" id="export" aria-labelledby="export-title" hidden>
-    <h1 id="export-title">エクスポート</h1>
-    <p class="posts-hint">サイトのソース一式（ページ・共通パーツ・記事・データ）を zip ファイルでダウンロードします。テキストエディタで編集して、下の「インポート」で戻せます。</p>
+    <h1 id="export-title" data-words="source.page.export-heading">エクスポート</h1>
+    <p class="posts-hint" data-words="source.page.export-hint">サイトのソース一式（ページ・共通パーツ・記事・データ）を zip ファイルでダウンロードします。テキストエディタで編集して、下の「インポート」で戻せます。</p>
     <fieldset class="form-choices" id="of-choices">
-      <legend>内容</legend>
-      <label><input type="radio" name="of" value="draft" checked> 下書き（いま編集している内容）</label>
-      <label><input type="radio" name="of" value="published"> 公開中の内容 <span class="choice-note">編集して戻すときは「下書き」を選んでください</span></label>
+      <legend data-words="source.page.of-legend">内容</legend>
+      <label><input type="radio" name="of" value="draft" checked> <span data-words="source.page.of-draft">下書き（いま編集している内容）</span></label>
+      <label><input type="radio" name="of" value="published"> <span data-words="source.page.of-published">公開中の内容</span> <span class="choice-note" data-words="source.page.of-published-note">編集して戻すときは「下書き」を選んでください</span></label>
     </fieldset>
-    <label class="source-check"><input type="checkbox" id="media"> 画像・PDF も含める <span class="choice-note" id="media-note"></span></label>
+    <label class="source-check"><input type="checkbox" id="media"> <span data-words="source.page.include-media">画像・PDF も含める</span> <span class="choice-note" id="media-note"></span></label>
     <div class="ops-actions">
-      <button type="button" class="primary" id="download">ダウンロード</button>
+      <button type="button" class="primary" id="download" data-words="source.page.download">ダウンロード</button>
       <p class="posts-status" id="export-status" role="status" aria-live="polite"></p>
     </div>
   </section>
   <section class="ops-section" id="import" aria-labelledby="import-title" hidden>
-    <h2 id="import-title">インポート</h2>
-    <p class="posts-hint">エクスポートして編集した zip ファイルを選ぶと、何が変わるかを事前チェックします。インポートすると、編集したページは下書きになります。公開中のページは変わらず、zip から削除したページも、サイトからは削除しません。ページで使われている画像・PDF だけは、エディタで追加したときと同じく、サイトの画像・PDF のフォルダにすぐ追加します。</p>
+    <h2 id="import-title" data-words="source.page.import-heading">インポート</h2>
+    <p class="posts-hint" data-words="source.page.import-hint">エクスポートして編集した zip ファイルを選ぶと、何が変わるかを事前チェックします。インポートすると、編集したページは下書きになります。公開中のページは変わらず、zip から削除したページも、サイトからは削除しません。ページで使われている画像・PDF だけは、エディタで追加したときと同じく、サイトの画像・PDF のフォルダにすぐ追加します。</p>
     <div class="ops-actions">
-      <button type="button" id="choose">ファイルを選択…</button>
+      <button type="button" id="choose" data-words="source.page.choose-file">ファイルを選択…</button>
       <input type="file" id="file" accept=".zip,application/zip" hidden>
       <span class="posts-hint source-file-name" id="file-name"></span>
     </div>
     <p class="posts-status" id="import-status" role="status" aria-live="polite"></p>
     <div class="source-report" id="report" hidden>
-      <h3 class="source-summary" id="report-title">事前チェックの結果</h3>
+      <h3 class="source-summary" id="report-title" data-words="source.import.report-title">事前チェックの結果</h3>
       <p class="source-count" id="summary"></p>
       <div class="source-groups" id="groups"></div>
       <div class="ops-actions" id="run-row">
-        <button type="button" class="primary" id="run">下書きとしてインポート</button>
+        <button type="button" class="primary" id="run" data-words="source.import.run">下書きとしてインポート</button>
         <p class="posts-hint" id="run-note"></p>
       </div>
     </div>

@@ -1,13 +1,12 @@
 // Who else has a page open (docs/design/editor-ux.md §6.1): the words above the editor and the mark
 // in the list of pages, from what the server answered. Pure functions, for presence.mjs and posts.mjs.
 
+import { words } from './words.mjs';
+
 // A name as the server keeps them (Accounts::NAME): anything else is not shown.
 const NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 // Names shown at most; the rest are counted.
 const MOST = 3;
-// What saving does when both save (§3.3: the one who saves later chooses which to keep).
-const SAVE_NOTE = '相手が先に保存した場合は、あなたが保存するときに、どちらの内容を残すか選べます。';
-const ELSEWHERE = 'このページを別のタブ（または別の端末）でも開いています。';
 
 /** The names in an answer, each once, in its order; what is not a name is left out. */
 export function namesOf(res) {
@@ -17,8 +16,8 @@ export function namesOf(res) {
 
 // "hanako さん、taro さん", and "ほか N 人" past three.
 function nameList(names) {
-  const shown = names.slice(0, MOST).map((n) => `${n} さん`).join('、');
-  return names.length > MOST ? `${shown}ほか ${names.length - MOST} 人` : shown;
+  const shown = names.slice(0, MOST).map((n) => words('editor-aux.presence.person', { name: n })).join(words('editor-aux.presence.names-separator'));
+  return names.length > MOST ? words('editor-aux.presence.and-more', { names: shown, count: names.length - MOST }) : shown;
 }
 
 /**
@@ -29,9 +28,9 @@ export function presenceWords(res) {
   if (res === null || typeof res !== 'object' || res.ok !== true) return '';
   const names = Array.isArray(res.others) ? namesOf(res) : [];
   const parts = [];
-  if (names.length > 0) parts.push(`${nameList(names)}がこのページを編集中です。${SAVE_NOTE}`);
-  if (res.elsewhere === true) parts.push(ELSEWHERE);
-  return parts.join('');
+  if (names.length > 0) parts.push(words(names.length === 1 ? 'editor-aux.presence.editing-one' : 'editor-aux.presence.editing-many', { names: nameList(names) }));
+  if (res.elsewhere === true) parts.push(words('editor-aux.presence.elsewhere'));
+  return parts.join(words('editor-aux.sentence.separator'));
 }
 
 /**
@@ -49,7 +48,7 @@ export function presenceStep(status, res) {
 /** The mark beside a page in the list: "編集中：hanako さん"; '' for none. */
 export function presenceMark(names) {
   const list = namesOf(names);
-  return list.length === 0 ? '' : `編集中：${nameList(list)}`;
+  return list.length === 0 ? '' : words('editor-aux.presence.mark', { names: nameList(list) });
 }
 
 /** A tab's own mark: 16 random bytes in base64url, made in memory (never kept: a copied tab is another). */
