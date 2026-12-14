@@ -90,6 +90,14 @@
 | ゴミ箱 | Trash | |
 | 復元 | Restore | |
 | 完全に削除 | Delete permanently | |
+| 配置のチェック | Layout check | |
+| まとめて修正 | Fix all | |
+| ソース | Source | |
+| プレビュー | Preview | |
+| 検索結果のタイトル | Search result title | |
+| 検索エンジンに表示しない | Hide from search engines | |
+| 選択／選択する（部品を） | Select | |
+| 複製 | Duplicate | |
 
 ## 4. 試験と見直し
 
