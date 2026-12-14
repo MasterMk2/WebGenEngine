@@ -5,8 +5,12 @@
 
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import { exportRefusal, failedWords, fileRefusal, filenameOf, groupItems, importable, itemLabel, itemNote, mediaNote, resultLine, sizeLabel, skippedNote, sourcesTooLarge, summaryLine, zipRefusal } from './source-core.mjs';
+import { applyWords, words, wordsLang } from './words.mjs';
+
+applyWords();
 
 const $ = (id) => document.getElementById(id);
+const langHeader = { 'x-wge-lang': wordsLang() };
 let info = null;
 /** The zip chosen (base64), its name, and the check's plan; null before one is chosen. */
 let chosen = null;
@@ -25,7 +29,7 @@ if (ping.ok === true) showAccount(ping.account);
 
 info = await call('/site-source');
 if (info.ok !== true) {
-  status('page-status', info.reason === 'forbidden' ? 'この画面は管理者だけが利用できます。' : said(info, 'このサーバーでは、この画面を使えません。'), 'error');
+  status('page-status', info.reason === 'forbidden' ? words('source.admin-only') : said(info, words('source.unavailable')), 'error');
   await new Promise(() => {});
 }
 status('page-status', '');
@@ -58,9 +62,9 @@ const tooLargeNow = () => sourcesTooLarge(info.bytes?.[of()], info.sourceLimit) 
 
 async function download() {
   $('download').disabled = true;
-  status('export-status', 'zip ファイルを作成しています…');
+  status('export-status', words('source.export.working'));
   try {
-    const res = await fetch('../api/site-source/export', { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json', 'x-wge-request': '1' }, body: JSON.stringify({ of: of(), media: $('media').checked }) });
+    const res = await fetch('../api/site-source/export', { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json', 'x-wge-request': '1', ...langHeader }, body: JSON.stringify({ of: of(), media: $('media').checked }) });
     if (res.ok && (res.headers.get('content-type') ?? '').startsWith('application/zip')) {
       const blob = await res.blob();
       const name = filenameOf(res.headers.get('content-disposition'));
@@ -71,17 +75,19 @@ async function download() {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
       const skipped = skippedNote(res.headers.get('x-wge-skipped'));
-      status('export-status', `ダウンロードしました（${name}・${sizeLabel(blob.size)}）。${skipped}`, skipped ? 'error' : 'ok');
+      status('export-status', skipped
+        ? words('source.export.downloaded-skipped', { name, size: sizeLabel(blob.size), skipped })
+        : words('source.export.downloaded', { name, size: sizeLabel(blob.size) }), skipped ? 'error' : 'ok');
       return;
     }
     const data = await res.json().catch(() => null);
     const answer = data?.wge === 1 ? data : { ok: false, reason: 'blocked' };
     if (signedOut(answer)) {
       offerSignIn(download);
-      status('export-status', 'ログインし直すと、ダウンロードを続けます。', 'error');
+      status('export-status', words('source.export.reauth'), 'error');
       return;
     }
-    status('export-status', exportRefusal(answer) ?? said(answer, 'ダウンロードできませんでした。もう一度試してください。'), 'error');
+    status('export-status', exportRefusal(answer) ?? said(answer, words('source.export.download-failed')), 'error');
   } catch {
     status('export-status', said({ reason: 'network' }, ''), 'error');
   } finally {
@@ -100,23 +106,23 @@ async function chooseFile() {
   showMedia();
   chosen = null;
   $('report').hidden = true;
-  $('file-name').textContent = `${file.name}（${sizeLabel(file.size)}）`;
+  $('file-name').textContent = words('source.import.file-size', { name: file.name, size: sizeLabel(file.size) });
   const tooLarge = fileRefusal(file.size, info.limit);
   if (tooLarge) {
     status('import-status', tooLarge, 'error');
     return;
   }
-  status('import-status', '事前チェックをしています…');
+  status('import-status', words('source.import.checking'));
   $('choose').disabled = true;
   try {
     const zip = await base64Of(file);
     chosen = { zip, name: file.name, plan: null };
     await check();
   } catch {
-    status('import-status', 'ファイルを読み込めませんでした。もう一度選択してください。', 'error');
+    status('import-status', words('source.import.read-failed'), 'error');
   } finally {
     $('choose').disabled = false;
-    $('choose').textContent = '別のファイルを選択…';
+    $('choose').textContent = words('source.import.choose-another');
   }
 }
 
@@ -125,10 +131,10 @@ async function check() {
   if (!res.ok) {
     if (signedOut(res)) {
       offerSignIn(check);
-      status('import-status', 'ログインし直すと、確認を続けます。', 'error');
+      status('import-status', words('source.import.reauth-check'), 'error');
       return;
     }
-    status('import-status', zipRefusal(res, info.limit) ?? said(res, '確認できませんでした。もう一度選択してください。'), 'error');
+    status('import-status', zipRefusal(res, info.limit) ?? said(res, words('source.import.check-failed')), 'error');
     return;
   }
   showReport(res);
@@ -146,15 +152,15 @@ function base64Of(file) {
 
 function showReport(res) {
   chosen.plan = res.plan;
-  $('report-title').textContent = '事前チェックの結果';
+  $('report-title').textContent = words('source.import.report-title');
   $('summary').textContent = summaryLine(res.items);
   $('groups').replaceChildren(...groupItems(res.items).map(groupBlock));
   const n = importable(res.items);
   $('run').hidden = false;
   $('run').disabled = n === 0;
-  $('run').textContent = n > 0 ? `下書きとしてインポート（${n} 件）` : '下書きとしてインポート';
+  $('run').textContent = n > 0 ? words('source.import.run-count', { count: n }) : words('source.import.run');
   const pictures = (res.items ?? []).some((it) => it.kind === 'media' && it.state === 'new');
-  $('run-note').textContent = n === 0 ? 'インポートする変更はありません。' : `インポートしても公開はされません。公開は各ページの編集画面で行います。${pictures ? 'ただし、ページで使われている画像・PDF は、エディタで追加したときと同じく、すぐにサイトの画像・PDF のフォルダに追加します。' : ''}`;
+  $('run-note').textContent = words(n === 0 ? 'source.import.run-note.none' : pictures ? 'source.import.run-note.media' : 'source.import.run-note');
   $('report').hidden = false;
 }
 
@@ -163,7 +169,7 @@ function groupBlock(group) {
   const list = document.createElement('ul');
   list.className = 'post-list';
   list.append(...group.items.map((item) => itemRow(item)));
-  const title = `${group.title}（${group.items.length} 件）`;
+  const title = words('source.import.group-title', { title: group.title, count: group.items.length });
   if (group.key === 'same') {
     const details = document.createElement('details');
     details.className = 'source-group';
@@ -210,7 +216,7 @@ async function run() {
   if (!chosen?.plan) return;
   $('run').disabled = true;
   $('choose').disabled = true;
-  status('import-status', 'インポートしています…');
+  status('import-status', words('source.import.running'));
   const res = await call('/site-source/import', { zip: chosen.zip, plan: chosen.plan });
   $('choose').disabled = false;
   if (res.ok) {
@@ -219,29 +225,29 @@ async function run() {
   }
   if (res.reason === 'plan-changed') {
     showReport(res);
-    status('import-status', '確認したあとに、サイトの内容が変わりました。下の結果を確認してから、もう一度インポートしてください。', 'error');
+    status('import-status', words('source.import.plan-changed'), 'error');
     return;
   }
   $('run').disabled = false;
   if (signedOut(res)) {
     offerSignIn(run);
-    status('import-status', 'ログインし直すと、インポートを続けます。', 'error');
+    status('import-status', words('source.import.reauth-run'), 'error');
     return;
   }
-  status('import-status', zipRefusal(res, info.limit) ?? said(res, 'インポートできませんでした。もう一度試してください。'), 'error');
+  status('import-status', zipRefusal(res, info.limit) ?? said(res, words('source.import.failed')), 'error');
 }
 
 function showResult(res) {
   chosen = null;
-  $('report-title').textContent = 'インポートの結果';
+  $('report-title').textContent = words('source.import.result-title');
   $('summary').textContent = resultLine(res);
   const failed = (res.results ?? []).filter((r) => r.state === 'failed');
   const done = (res.results ?? []).filter((r) => r.state === 'done');
   const blocks = [];
-  if (failed.length > 0) blocks.push(resultBlock('インポートできなかったもの', failed, true));
-  if (done.length > 0) blocks.push(resultBlock('下書きとしてインポートしたもの', done, false));
+  if (failed.length > 0) blocks.push(resultBlock(words('source.import.result-group-failed'), failed, true));
+  if (done.length > 0) blocks.push(resultBlock(words('source.import.result-group-done'), done, false));
   const back = document.createElement('p');
-  const link = Object.assign(document.createElement('a'), { className: 'link', href: 'posts.html', textContent: 'ページ一覧に戻る' });
+  const link = Object.assign(document.createElement('a'), { className: 'link', href: 'posts.html', textContent: words('source.import.back-to-posts') });
   back.append(link);
   blocks.push(back);
   $('groups').replaceChildren(...blocks);
@@ -249,14 +255,17 @@ function showResult(res) {
   $('run-note').textContent = '';
   // A time limit the server cannot extend (installer.md §16.1): the pages' rewrite may stop halfway.
   const cut = typeof res.timeLimit?.note === 'string' ? res.timeLimit.note : '';
-  status('import-status', `${failed.length > 0 ? `${failed.length} 件はインポートできませんでした。` : 'インポートしました。'}${cut}`, failed.length > 0 ? 'error' : 'ok');
+  const statusText = failed.length > 0
+    ? words(cut ? 'source.import.status-failed-note' : 'source.import.status-failed', { count: failed.length, ...(cut ? { note: cut } : {}) })
+    : words(cut ? 'source.import.status-done-note' : 'source.import.status-done', cut ? { note: cut } : {});
+  status('import-status', statusText, failed.length > 0 ? 'error' : 'ok');
 }
 
 function resultBlock(title, results, problem) {
   const box = document.createElement('section');
   box.className = `source-group${problem ? ' problem' : ''}`;
   const heading = document.createElement('h4');
-  heading.textContent = `${title}（${results.length} 件）`;
+  heading.textContent = words('source.import.group-title', { title, count: results.length });
   const list = document.createElement('ul');
   list.className = 'post-list';
   list.append(...results.map((r) => itemRow(r, problem ? failedWords(r) : '')));

@@ -6,8 +6,11 @@
 //   a page that a server's WAF or error handler sent in its place (requirements §3.3)
 // Spec: docs/design/server.md.
 
+import { words, wordsLang } from './words.mjs';
+
 // keepalive lets a save started while the page closes finish, but browsers cap its body.
 const KEEPALIVE_LIMIT = 60_000;
+const langHeader = { 'x-wge-lang': wordsLang() };
 
 export class StoreError extends Error {
   constructor(reason, serverMessage = '') {
@@ -20,12 +23,12 @@ export class StoreError extends Error {
 
 // What the editor says when a page cannot be opened from the server and the API gave no words.
 const LOAD_WORDS = {
-  network: 'サーバーに接続できませんでした。しばらくしてから開き直してください。',
+  network: words('editor-aux.store.network'),
   // An answer not of the API: a WAF's page, which stops the same request again (server.md §2.3).
-  blocked: 'サーバーの応答を読み込めませんでした。サーバーの防御機能（WAF）が止めた可能性があります。サーバーの管理画面で、この管理画面のアドレスを WAF の対象から除外してください。',
-  forbidden: 'このページを開く権限がありません。',
-  unauthenticated: 'ログインの期限が切れました。ログインし直してから開き直してください。',
-  unavailable: 'サーバーが一時的に使えません。しばらくしてから開き直してください。',
+  blocked: words('editor-aux.store.blocked'),
+  forbidden: words('editor-aux.store.forbidden'),
+  unauthenticated: words('editor-aux.store.unauthenticated'),
+  unavailable: words('editor-aux.store.unavailable'),
 };
 
 /**
@@ -40,21 +43,21 @@ export async function openServerPage(base, pageId, initialSource, { fetch = glob
     return { store, page: await store.load(initialSource) };
   } catch (e) {
     const reason = e instanceof StoreError ? e.reason : 'network';
-    const message = (e instanceof StoreError && e.serverMessage) || LOAD_WORDS[reason] || `サーバーの保存先を開けませんでした（エラーコード: ${reason}）。開き直してください。`;
+    const message = (e instanceof StoreError && e.serverMessage) || LOAD_WORDS[reason] || words('editor-aux.store.open-failed', { reason });
     return { refused: { reason, message } };
   }
 }
 
 export function createHttpStore(base, pageId, { fetch = globalThis.fetch } = {}) {
   async function call(path, body) {
-    const init = { cache: 'no-store' };
+    const init = { cache: 'no-store', headers: langHeader };
     if (body !== undefined) {
       const json = JSON.stringify(body);
       Object.assign(init, {
         method: 'POST',
         // The custom header and JSON type make a cross-site request need a preflight,
         // which the API never grants (CSRF).
-        headers: { 'content-type': 'application/json', 'x-wge-request': '1' },
+        headers: { 'content-type': 'application/json', 'x-wge-request': '1', ...langHeader },
         body: json,
         keepalive: json.length < KEEPALIVE_LIMIT,
       });

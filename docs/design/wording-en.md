@@ -103,6 +103,10 @@
 | 予約する | Schedule | |
 | 英語版を作成 | Create English version | 「{lang}版」→「{lang} version」 |
 | レイアウト | Layouts | |
+| アイキャッチ画像 | Featured image | |
+| カテゴリー／タグ | Categories / Tags | |
+| 記事の設定 | Post settings | |
+| 変更なし（エクスポート・インポート） | Unchanged | |
 
 ### 3.3 段 1a で使った言葉（案。2026-12-13）
 

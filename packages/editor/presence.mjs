@@ -4,10 +4,12 @@
 // editor alone in a browser), nothing is shown and nothing more is sent.
 
 import { newTab, presenceMark, presenceStep, presenceWords } from './presence-core.mjs';
+import { wordsLang } from './words.mjs';
 
 const BEAT_MS = 30_000;
 const LIST_MS = 60_000;
-const HEADERS = { 'content-type': 'application/json', 'x-wge-request': '1' };
+const langHeader = { 'x-wge-lang': wordsLang() };
+const HEADERS = { 'content-type': 'application/json', 'x-wge-request': '1', ...langHeader };
 
 /**
  * Beats for page `pageId` and says in `bar` who else has it open. The tab's mark is made here, in
@@ -90,7 +92,7 @@ export function listPresence() {
     let status = 0;
     let res = null;
     try {
-      const r = await fetch('../api/presence', { cache: 'no-store' });
+      const r = await fetch('../api/presence', { cache: 'no-store', headers: langHeader });
       status = r.status;
       res = await r.json().catch(() => null);
     } catch {

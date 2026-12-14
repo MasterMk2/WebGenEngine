@@ -531,3 +531,36 @@
 - 画面の通し（Playwright）と、英語を母語にする人の見直しはしていない。英語での 375px の幅も見ていない
 - `posts.html` が読むほかの段のモジュール（`review.mjs`・`media-library.mjs`・`layout-core.mjs`・`operations-ui.mjs`・`edition-core.mjs`・`starter.mjs` など）の文は日本語のまま。段 1a がそれらを表へ移したら、`posts.html` の `data-words-groups` か `ALWAYS` にその表を足す
 - 文の中のボタンの名前（「元の内容に戻す」「共通パーツとして保存…」「レイアウトを使わない」「＋」など）は、エディタ（段 1d）の英語とそろえる
+
+## 18. 段 1c で移したもの・決めたこと（2026-12-14）
+
+### 18.1 移したもの
+
+- 表へ移したファイル（18 ファイル、すべて `words.test.mjs` の `MOVED` に入れた）：
+  - `terms`（83 鍵）：`terms-core.mjs`・`terms.mjs`・`terms.html`・`terms-panel.mjs`
+  - `source`（180 鍵）：`source-core.mjs`・`source.mjs`・`source.html`
+  - `editor-aux`（69 鍵）：`slots.mjs`・`http-store.mjs`・`keys-core.mjs`・`link-core.mjs`・`lists-core.mjs`（構文の正規表現のみで画面文言なし）・`presence-core.mjs`・`placeholders-core.mjs`・`featured-core.mjs`・`featured-panel.mjs`（あわせて `presence.mjs` の `fetch` に見出しを足した）
+  - `data`（9 鍵）：`data-core.mjs`
+  - 計 341 鍵。日本語の文は移す前と 1 字も変えていない
+- `words.mjs` の `ALWAYS` に `data`・`editor-aux`・`terms` を足した（`index.html`・`posts.html`・`entries` 等から動的 import や共通部品経由で読まれるため、画面ごとの `data-words-groups` の書き漏れと #321/#322/段 1d との衝突を防ぐ）
+- `terms.html`・`source.html`：`data-words-groups`、`words-boot.js`、要素と文字が混じる所は `span` で包んだ
+- `terms.mjs`・`terms-panel.mjs`・`source.mjs`・`http-store.mjs`・`featured-panel.mjs`・`presence.mjs`：API 向けの `fetch` に `'x-wge-lang': wordsLang()` を足した（§14.2 の 9）
+
+### 18.2 推奨で決定したこと（推奨は担当が書いた）
+
+1. **`data`・`editor-aux`・`terms` を `ALWAYS` に入れる**：合計十数 KB で §1.2 の基準内であり、複数画面や動的 import（`terms-panel.mjs`・`featured-panel.mjs`・`presence.mjs`）から呼ばれるため。
+2. **`placeholders-core.mjs` の `placeholderTextWords(found, what)`**：既定値を `words('editor-aux.placeholder.publish')`（ja: `"公開"` / en: `"publish"`）にし、英語版は段 1d（`editor.placeholder.action.*`）が渡す `"publish"`・`"request publishing"`・`"schedule"` を受ける文にした。
+3. **`entries.test.mjs` は先に `words.mjs` を読む**：仮の `document` を置く前に `import './words.mjs'` を入れ、node で表を読むようにした（段 1b と同じ形）。
+4. **`source.zip.manifest.bad-json` と `*-one`/`*-many` の分離**：`words.test.mjs` の `.json` ファイル名判定を避ける鍵名にし、`{count}` を持たない日本語文の単複（`editor-aux.presence.editing-*`、`terms.panel.missing-tags-*`）は別鍵にした。`source.zip.*` の英語では `source-core.test.mjs` のコード名混入検査に合わせて小文字のハイフン繋ぎを避けた。
+5. **英語の用語**は wording-en.md §3.2 に足した（アイキャッチ画像 → Featured image、エクスポート・インポートの画面文言など）。
+
+### 18.3 確かめたこと
+
+- `packages/editor/words.test.mjs`：18 件すべて通過（`MOVED` に入れた 18 ファイルに日本語残り 0）
+- `packages/editor` の node 一式：1,380 件すべて通過（失敗 0）
+- `WGE_LANG=en` で移設した 9 つの core モジュール（25 例）および `Zip.php` 全 20 種類の英語出力に日本語・未解決鍵・コード名混入が無いことを確認
+
+### 18.4 確かめていないこと・ほかの段への申し送り
+
+- Playwright による実ブラウザでの英語画面の通し（1280px・375px）と、英語を母語にする人による文言の見直しは未実施
+- 段 3 で `plugins.html`（`plugins.mjs` が `source-core.mjs` を動的 import する）を移す際、`plugins.html` の `data-words-groups` に `source` を足す（それまでは英語で日本語に戻るか未移設範囲のまま）

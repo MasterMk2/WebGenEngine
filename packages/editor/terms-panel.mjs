@@ -4,13 +4,15 @@
 // does not pass this file or that way leaves the editor as it was.
 
 import { MAX_ON_POST, splitTagNames, tagNamed, tagNamesProblem, tagSuggestions, termProblem } from './terms-core.mjs';
+import { words, wordsLang } from './words.mjs';
 
-const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
+const langHeader = { 'x-wge-lang': wordsLang() };
+const headers = { 'content-type': 'application/json', 'x-wge-request': '1', ...langHeader };
 
 // The API's answer, or a refusal in the same form (network, or a page that is not the API's).
 async function call(path, body) {
   try {
-    const res = await fetch(`../api${path}`, body === undefined ? { cache: 'no-store' } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
+    const res = await fetch(`../api${path}`, body === undefined ? { cache: 'no-store', headers: langHeader } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
     const data = await res.json().catch(() => null);
     return data?.wge === 1 ? data : { ok: false, reason: 'blocked' };
   } catch {
@@ -44,23 +46,23 @@ export async function termsPanel({ pageId, initial, status, published, canPublis
 
   const root = el('section', { className: 'post-settings' });
   root.setAttribute('aria-labelledby', 'post-settings-title');
-  const catGroup = el('fieldset', { className: 'term-group' }, el('legend', { textContent: 'カテゴリー' }));
+  const catGroup = el('fieldset', { className: 'term-group' }, el('legend', { textContent: words('terms.page.categories') }));
   const checks = el('div', { className: 'term-checks' });
   const noCats = el('p', { className: 'note' });
   catGroup.append(checks, noCats);
-  const tagGroup = el('fieldset', { className: 'term-group' }, el('legend', { textContent: 'タグ' }));
+  const tagGroup = el('fieldset', { className: 'term-group' }, el('legend', { textContent: words('terms.page.tags') }));
   const chips = el('ul', { className: 'term-chips' });
-  chips.setAttribute('aria-label', '付いているタグ');
-  const input = el('input', { id: 'post-tag-input', autocomplete: 'off', maxLength: 400, placeholder: '例: 夏祭り, 屋台' });
-  const add = el('button', { type: 'button', textContent: '追加' });
+  chips.setAttribute('aria-label', words('terms.panel.tags-aria'));
+  const input = el('input', { id: 'post-tag-input', autocomplete: 'off', maxLength: 400, placeholder: words('terms.panel.tag-placeholder') });
+  const add = el('button', { type: 'button', textContent: words('terms.page.add') });
   const suggest = el('div', { className: 'term-suggest' });
   const hint = el('p', { className: 'note', id: 'post-tag-hint' });
   hint.setAttribute('aria-live', 'polite');
   input.setAttribute('aria-describedby', 'post-tag-hint');
-  tagGroup.append(chips, el('div', { className: 'term-add' }, el('label', { htmlFor: 'post-tag-input', className: 'sr-only', textContent: 'タグを追加' }), input, add), suggest, hint);
+  tagGroup.append(chips, el('div', { className: 'term-add' }, el('label', { htmlFor: 'post-tag-input', className: 'sr-only', textContent: words('terms.panel.tag-add-label') }), input, add), suggest, hint);
   const note = el('p', { className: 'note term-note' });
-  const manage = el('a', { className: 'link needs-publish term-manage', href: 'terms.html', textContent: 'カテゴリー・タグを管理' });
-  root.append(el('h2', { id: 'post-settings-title', textContent: '記事の設定' }), catGroup, tagGroup, note, el('p', { className: 'term-manage-line' }, manage));
+  const manage = el('a', { className: 'link needs-publish term-manage', href: 'terms.html', textContent: words('terms.panel.manage') });
+  root.append(el('h2', { id: 'post-settings-title', textContent: words('terms.panel.title') }), catGroup, tagGroup, note, el('p', { className: 'term-manage-line' }, manage));
 
   const locked = () => published() && !canPublish();
   // The boxes are made again only when the categories change, so one being pressed keeps the focus.
@@ -89,13 +91,13 @@ export async function termsPanel({ pageId, initial, status, published, canPublis
       box.disabled = off;
     }
     noCats.hidden = categories.length > 0;
-    noCats.textContent = 'カテゴリーはまだありません。';
+    noCats.textContent = words('terms.panel.no-categories');
     const byId = new Map(tags.map((t) => [t.id, t]));
     chips.replaceChildren(...chosen.tags.filter((id) => byId.has(id)).map((id) => {
       const t = byId.get(id);
       const off2 = el('button', { type: 'button', className: 'term-chip-off', textContent: '×', disabled: off });
-      off2.setAttribute('aria-label', `タグ「${t.name}」を解除`);
-      off2.title = '解除';
+      off2.setAttribute('aria-label', words('terms.panel.chip-remove', { name: t.name }));
+      off2.title = words('terms.panel.chip-remove-title');
       off2.addEventListener('click', () => {
         // Its button goes with it: the focus stays in the group, on 追加 (the field would open a
         // phone's keyboard).
@@ -104,21 +106,19 @@ export async function termsPanel({ pageId, initial, status, published, canPublis
       });
       return el('li', { className: 'term-chip' }, el('span', { textContent: t.name }), off2);
     }));
-    if (chosen.tags.length === 0) chips.append(el('li', { className: 'term-chip-none', textContent: 'タグはありません' }));
+    if (chosen.tags.length === 0) chips.append(el('li', { className: 'term-chip-none', textContent: words('terms.panel.no-tags') }));
     input.disabled = off;
     add.disabled = off;
     drawSuggestions();
-    note.textContent = off
-      ? '公開中の記事のカテゴリーとタグは、編集者か管理者が変更できます。'
-      : published() ? '変更するとすぐに保存され、公開中の記事にも反映されます。' : '変更するとすぐに保存されます。公開すると記事に表示されます。';
+    note.textContent = words(off ? 'terms.panel.note.locked' : published() ? 'terms.panel.note.live' : 'terms.panel.note.draft');
   }
 
   // Existing tags to add with one press (the touch screens' way, with no typing): those with what is typed.
   function drawSuggestions() {
     const list = locked() ? [] : tagSuggestions(tags, input.value, chosen.tags, 6);
     suggest.replaceChildren(...list.map((t) => {
-      const b = el('button', { type: 'button', textContent: `＋ ${t.name}` });
-      b.setAttribute('aria-label', `タグ「${t.name}」を追加`);
+      const b = el('button', { type: 'button', textContent: words('terms.panel.suggest', { name: t.name }) });
+      b.setAttribute('aria-label', words('terms.panel.suggest-aria', { name: t.name }));
       b.addEventListener('click', () => {
         add.focus();
         save({ categories: chosen.categories, tags: [...chosen.tags, t.id] });
@@ -136,14 +136,14 @@ export async function termsPanel({ pageId, initial, status, published, canPublis
       const res = await call(`/pages/${pageId}/terms`, chosen);
       if (res.ok) {
         saved = { categories: res.terms.categories, tags: res.terms.tags };
-        status(published() ? 'カテゴリーとタグを保存しました。公開中の記事にも反映されています' : 'カテゴリーとタグを保存しました', 'ok');
+        status(words(published() ? 'terms.panel.saved-live' : 'terms.panel.saved'), 'ok');
         return;
       }
       // What the server has is shown again; a category or tag deleted meanwhile leaves the list too.
       chosen = { categories: [...saved.categories], tags: [...saved.tags] };
       if (res.reason === 'invalid-terms') await reload();
       draw();
-      status(said(res, 'カテゴリーとタグを保存できませんでした。もう一度操作してください'), 'error');
+      status(said(res, words('terms.panel.save-failed')), 'error');
     });
     return queue;
   }
@@ -183,7 +183,7 @@ export async function termsPanel({ pageId, initial, status, published, canPublis
             await reload();
             found = tagNamed(tags, name);
           } else {
-            hint.textContent = said(made, `タグ「${name}」を作成できませんでした。`, 'tag');
+            hint.textContent = said(made, words('terms.panel.tag-create-failed', { name }), 'tag');
             return;
           }
         }
@@ -194,11 +194,14 @@ export async function termsPanel({ pageId, initial, status, published, canPublis
       add.disabled = locked();
     }
     if (ids.length > MAX_ON_POST.tag) {
-      hint.textContent = `タグは 1 つの記事に ${MAX_ON_POST.tag} 個までです。`;
+      hint.textContent = words('terms.panel.too-many-tags', { max: MAX_ON_POST.tag });
       return;
     }
     input.value = '';
-    if (missing.length > 0) hint.textContent = `「${missing.join('」「')}」というタグはありません。新しいタグは編集者か管理者が作成できます。`;
+    if (missing.length > 0) {
+      const namesText = missing.map((n) => words('terms.panel.tag-quote', { name: n })).join(words('terms.panel.tag-separator'));
+      hint.textContent = words(missing.length === 1 ? 'terms.panel.missing-tags-one' : 'terms.panel.missing-tags-many', { names: namesText });
+    }
     if (ids.length !== chosen.tags.length) await save({ categories: chosen.categories, tags: ids });
     else drawSuggestions();
   }
