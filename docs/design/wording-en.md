@@ -90,10 +90,52 @@
 | ゴミ箱 | Trash | |
 | 復元 | Restore | |
 | 完全に削除 | Delete permanently | |
+| 切り離す | Detach | 共通パーツをページの中身に戻す |
+| 差し込み口 | Slot | ページごとに変えられる所 |
+| 元の内容に戻す | Restore original content | 差し込み口の中身 |
+| ページ内リンク名 | Anchor name | |
+| 表示の形（データ一覧の） | Display | 「data list display」 |
+| データ一覧 | Data list | |
+| 公開に必須 | Required to publish | |
+| 見つからないときのページ | Not-found page | |
+| 非公開にする | Unpublish | |
+| 元に戻す | Undo | |
+| 予約する | Schedule | |
+| 英語版を作成 | Create English version | 「{lang}版」→「{lang} version」 |
+| レイアウト | Layouts | |
 | アイキャッチ画像 | Featured image | |
 | カテゴリー／タグ | Categories / Tags | |
 | 記事の設定 | Post settings | |
 | 変更なし（エクスポート・インポート） | Unchanged | |
+
+### 3.3 段 1a で使った言葉（案。2026-12-13）
+
+メディア・公開の依頼（確認待ち）・部品の追加・配置のチェックの表（`media`・`review`・`insert`・`align`）で使った。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| 確認待ち | Awaiting review | 一覧の見出し。「確認待ち（3 件）」→「Awaiting review (3)」 |
+| 公開を依頼／公開を依頼する | Request publishing | ボタンと窓の見出し |
+| 依頼し直す／依頼済み | Request again / Requested | |
+| 公開依頼中 | Publish requested | 一覧の印 |
+| あなたの公開依頼 | Your publish requests | |
+| 差し戻す／差し戻し | Send back / Sent back | 「Reject」は使わない（書き手に戻して直してもらう意味なので） |
+| 取り下げる | Withdraw | |
+| ひとこと（依頼に添える文） | Note | |
+| 確認する（依頼を） | Review | |
+| 公開を取り消す（公開した直後の「元に戻す」） | Undo publishing | §3.2 の「公開の取り消し（Unpublish）」とは別の操作 |
+| 新しくアップロード… | Upload new… | |
+| メディアから選択… | Choose from media… | 窓の見出しは「Choose an image from media」「Choose a PDF from media」 |
+| 未使用／使用中 | Not used / In use | 「3 ページで使用中」→「Used on 3 pages」 |
+| 選択中 | Selected | |
+| 共有用の画像 | Share image | サイト設定の欄の名前 |
+| 予約（公開の予約） | Scheduled | |
+| 履歴 | History | |
+| さらに表示 | Show more | |
+| 部品（エディタのブロック） | Block | 「部品を追加」→「Add block」 |
+| 絞り込み | Filter | 「ファイル名で絞り込み」→「Filter by file name」 |
+| 修正（配置のチェック） | Fix | 「修正すると…」→「Fixing it …」 |
+| 件（数え方） | 数える物の名前 | 「12 件」→「12 files」「3 blocks」（数の形で）。「12 件中 3 件」→「3 of 12」 |
 
 ## 4. 試験と見直し
 
