@@ -12,6 +12,9 @@ import {
   colorForPicker, colorFromPicker, historyLabel, historySwatches, keyWords, markedOptional, otherProblem, readHistory, readTheme, restoredWords, restoreQuestion, restoreRefusal, sameJson,
   themeBody, themeFields, themeGroups, themeProblems, themeRefusal, themeUnsavedWords, themeValue, withDefaults, withThemeValue,
 } from './theme-core.mjs';
+import { applyWords, words } from './words.mjs';
+
+applyWords();
 
 const $ = (id) => document.getElementById(id);
 const plain = (v) => JSON.parse(JSON.stringify(v));
@@ -44,19 +47,19 @@ function fieldOf(g, f, readOnly) {
   const value = themeValue(draft, f.path);
   let input;
   if (f.kind === 'choice' || f.kind === 'weight') {
-    const choices = f.optional ? [['', '既定'], ...f.choices] : f.choices;
+    const choices = f.optional ? [['', words('theme-ui.default-choice')], ...f.choices] : f.choices;
     input = h('select', {}, choices.map(([v, w]) => h('option', { value: v, text: w })), choices.some(([v]) => v === value) ? null : h('option', { value, text: value }));
     input.value = value;
   } else {
-    input = h('input', { value, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: f.optional ? '既定' : null });
+    input = h('input', { value, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: f.optional ? words('theme-ui.default-choice') : null });
   }
   const one = field(f.label, input, f.hint);
-  if (markedOptional(g, f)) one.el.querySelector('label').append(text('span', 'field-tag', '（任意）'));
+  if (markedOptional(g, f)) one.el.querySelector('label').append(text('span', 'field-tag', words('theme-ui.optional-tag')));
   one.el.dataset.key = f.key;
   one.el.classList.add('look-field');
   let swatch = null;
   if (f.kind === 'color') {
-    swatch = h('input', { type: 'color', 'aria-label': `${f.label}を選ぶ`, disabled: readOnly });
+    swatch = h('input', { type: 'color', 'aria-label': words('theme-ui.color-picker-aria', { label: f.label }), disabled: readOnly });
     const row = h('span', { class: 'color-row' });
     input.replaceWith(row);
     row.append(swatch, input);
@@ -135,9 +138,9 @@ function render() {
   draft = plain(base);
   inputs = {};
   tried = false;
-  const notes = [editionNote(edition, '色・スタイル')];
-  if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `このサイトの色・スタイルを読み込めませんでした（詳細: ${loaded.problem}）。既定の色・スタイルを表示しています。保存すると、この画面の内容で置き換えます。`));
-  else if (loaded.theme === null) notes.push(text('p', 'edition-note', '現在は既定の色・スタイルです。保存すると、このサイトの色・スタイルになります。'));
+  const notes = [editionNote(edition, words('theme-ui.title'))];
+  if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', words('theme-ui.note.problem', { detail: loaded.problem })));
+  else if (loaded.theme === null) notes.push(text('p', 'edition-note', words('theme-ui.note.default')));
   $('notes').replaceChildren(...notes);
   const groups = themeGroups(schema);
   fields = themeFields(groups);
@@ -232,13 +235,13 @@ function mountImporter(readOnly) {
 }
 
 async function read() {
-  status($('status'), '色・スタイルを読み込んでいます…');
+  status($('status'), words('theme-ui.status.loading'));
   status($('history-status'), '');
   const res = await call(`/editions/${edition.id}/theme`);
   const got = readTheme(res);
   if (got === null) {
-    status($('status'), manageRefusal(res, '色・スタイルを読み込めませんでした。'), 'error');
-    $('status').append(' ', h('button', { type: 'button', text: '再読み込み', onclick: read }));
+    status($('status'), manageRefusal(res, words('theme-ui.status.load-failed')), 'error');
+    $('status').append(' ', h('button', { type: 'button', text: words('theme-ui.reload'), onclick: read }));
     return;
   }
   loaded = got;
@@ -263,8 +266,8 @@ function drawVersions() {
   $('history').hidden = false;
   const readOnly = !editable(edition);
   $('history-hint').textContent = history.versions.length === 0
-    ? '保存すると、それまでの色・スタイルがここに残ります。'
-    : `保存するたびに、それまでの色・スタイルが新しい順に${history.kept === null ? '' : ` ${history.kept} 件まで`}残ります。復元しても今の色・スタイルは残るので、元に戻せます。`;
+    ? words('theme-ui.history.empty-hint')
+    : history.kept === null ? words('theme-ui.history.hint') : words('theme-ui.history.hint-kept', { count: history.kept });
   $('history-list').replaceChildren(...history.versions.map((v) => {
     const label = historyLabel(v.at);
     const swatches = h('span', { class: 'look-swatches', 'aria-hidden': 'true' }, historySwatches(v.theme, loaded.defaults).map((c) => {
@@ -272,8 +275,8 @@ function drawVersions() {
       s.style.backgroundColor = c;
       return s;
     }));
-    const tag = v.current ? text('span', 'look-history-tag', '今の色・スタイルと同じ') : v.theme === null ? text('span', 'look-history-tag', '読み込めない版です') : null;
-    const restore = readOnly ? null : h('button', { type: 'button', text: 'この版を復元', disabled: sending || v.current || v.theme === null, 'aria-label': `この版を復元（${label}）`, onclick: () => restoreVersion(v, label) });
+    const tag = v.current ? text('span', 'look-history-tag', words('theme-ui.history.tag-same')) : v.theme === null ? text('span', 'look-history-tag', words('theme-ui.history.tag-unreadable')) : null;
+    const restore = readOnly ? null : h('button', { type: 'button', text: words('theme-ui.history.restore'), disabled: sending || v.current || v.theme === null, 'aria-label': words('theme-ui.history.restore-aria', { label }), onclick: () => restoreVersion(v, label) });
     return h('li', {}, text('span', 'look-history-when', label), swatches, tag, restore);
   }));
 }
@@ -283,15 +286,16 @@ async function restoreVersion(v, label) {
   sending = true;
   sync();
   drawVersions();
-  status($('history-status'), edition.state === 'live' ? '復元して、公開中のページを更新しています…' : '復元しています…');
+  status($('history-status'), words(edition.state === 'live' ? 'theme-ui.restore.progress-live' : 'theme-ui.restore.progress'));
   const res = await call(`/editions/${edition.id}/theme/restore`, { name: v.name, expectedHash: loaded.hash });
   sending = false;
   if (res.ok === true && res.theme !== null && typeof res.theme === 'object') {
     saved(res.theme, res.hash ?? null, '');
     fill();
     // A file of the site not written (the server's folder full): said in red, the site looking as before.
-    const unsaved = themeUnsavedWords(restoredWords(label, 0).replace(/。$/, ''), res.unsaved, res.later === true);
-    if (typeof res.unserved === 'string') status($('history-status'), `${restoredWords(label, 0)}ただし、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
+    const done = restoredWords(label, 0);
+    const unsaved = themeUnsavedWords(done.replace(/[。.]$/, ''), res.unsaved, res.later === true);
+    if (typeof res.unserved === 'string') status($('history-status'), words('theme-ui.restore.unserved', { done, detail: res.unserved }), 'warn');
     else if (unsaved !== '') status($('history-status'), unsaved, 'error');
     else status($('history-status'), restoredWords(label, res.rewrote), 'ok');
     await readVersions();
@@ -299,22 +303,22 @@ async function restoreVersion(v, label) {
   }
   sync();
   drawVersions();
-  status($('history-status'), res.reason === 'no-answer' ? 'サーバーから応答がありませんでした。「再読み込み」を押して、復元されたかを確認してください。' : restoreRefusal(res, manageRefusal), 'error');
+  status($('history-status'), res.reason === 'no-answer' ? words('theme-ui.restore.no-answer') : restoreRefusal(res, manageRefusal), 'error');
   // Another changed it first, or the list is old: read again (what was typed here is let go).
-  if (['theme-changed', 'version-unknown', 'no-answer'].includes(res.reason)) $('history-status').append(' ', h('button', { type: 'button', text: '再読み込み', onclick: read }));
+  if (['theme-changed', 'version-unknown', 'no-answer'].includes(res.reason)) $('history-status').append(' ', h('button', { type: 'button', text: words('theme-ui.reload'), onclick: read }));
 }
 
 // ------------------------------------------------------------ saving
 
-function saved(theme, hash, words, tone = 'ok') {
+function saved(theme, hash, message, tone = 'ok') {
   loaded = { ...loaded, theme, hash, problem: null };
   base = plain(theme ?? loaded.defaults);
   draft = plain(base);
   tried = false;
   for (const x of Object.values(inputs)) x.check = true;
-  if (theme !== null) $('notes').replaceChildren(editionNote(edition, '色・スタイル'));
+  if (theme !== null) $('notes').replaceChildren(editionNote(edition, words('theme-ui.title')));
   sync();
-  status($('save-status'), words, tone);
+  status($('save-status'), message, tone);
 }
 
 async function save(event) {
@@ -325,33 +329,32 @@ async function save(event) {
   const first = fields.find((f) => problems[f.key] !== undefined);
   if (first !== undefined) {
     inputs[first.key].input.focus();
-    status($('save-status'), '入力内容に誤りがあります。赤字の欄を確認してください。', 'error');
+    status($('save-status'), words('theme-ui.save.invalid'), 'error');
     return;
   }
   if (other !== null) {
-    status($('save-status'), '保存できません。上の赤字を確認してください。', 'error');
+    status($('save-status'), words('theme-ui.save.other-invalid'), 'error');
     return;
   }
   if (!dirty()) {
-    status($('save-status'), '変更はありません。');
+    status($('save-status'), words('theme-ui.save.unchanged'));
     return;
   }
   const sent = plain(draft);
   sending = true;
   sync();
-  $('save').textContent = '保存しています…';
-  status($('save-status'), edition.state === 'live' ? '保存して、公開中のページを更新しています…' : '保存しています…');
+  $('save').textContent = words('theme-ui.save.saving');
+  status($('save-status'), words(edition.state === 'live' ? 'theme-ui.save.progress-live' : 'theme-ui.save.saving'));
   const res = await call(`/editions/${edition.id}/theme`, themeBody(sent, loaded.hash));
   sending = false;
-  $('save').textContent = '保存';
+  $('save').textContent = words('theme-ui.save');
   if (res.ok === true) {
-    const rewrote = Number.isInteger(res.rewrote) && res.rewrote > 0 ? `公開中のページ ${res.rewrote} 件を更新しました。` : '';
     const theme = res.theme !== null && typeof res.theme === 'object' ? res.theme : sent;
     // A file of the site not written (the server's folder full): said in red, the site looking as before.
-    const unsaved = themeUnsavedWords('色・スタイルを保存しました', res.unsaved, res.later === true);
-    if (typeof res.unserved === 'string') saved(theme, res.hash ?? null, `色・スタイルを保存しましたが、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
+    const unsaved = themeUnsavedWords(words('theme-ui.save.done-bare'), res.unsaved, res.later === true);
+    if (typeof res.unserved === 'string') saved(theme, res.hash ?? null, words('theme-ui.save.unserved', { detail: res.unserved }), 'warn');
     else if (unsaved !== '') saved(theme, res.hash ?? null, unsaved, 'error');
-    else saved(theme, res.hash ?? null, `色・スタイルを保存しました。${rewrote}`);
+    else saved(theme, res.hash ?? null, Number.isInteger(res.rewrote) && res.rewrote > 0 ? words('theme-ui.save.done-rewrote', { count: res.rewrote }) : words('theme-ui.save.done'));
     // The theme before is now one of the versions kept (site-settings.md §6).
     status($('history-status'), '');
     readVersions();
@@ -360,21 +363,21 @@ async function save(event) {
   if (res.reason === 'no-answer') {
     sending = true;
     sync();
-    status($('save-status'), 'サーバーから応答がありませんでした。保存されたかどうかを確認しています…');
+    status($('save-status'), words('theme-ui.save.no-answer-checking'));
     let again = null;
     const outcome = await settle(async (list) => {
       if (list === null) return null;
       if (list.switching) return 'running';
       again = readTheme(await call(`/editions/${edition.id}/theme`));
       return again === null ? null : sameJson(again.theme, sent) ? 'done' : 'not-done';
-    }, () => status($('save-status'), '公開の切り替えなどの処理中です。終わるまで待ってから確認します…'));
+    }, () => status($('save-status'), words('theme-ui.save.switching')));
     sending = false;
     if (outcome === 'done') {
-      saved(again.theme, again.hash, '色・スタイルを保存しました（応答はありませんでしたが、再読み込みして確認しました）。');
+      saved(again.theme, again.hash, words('theme-ui.save.no-answer-saved'));
       return;
     }
     sync();
-    status($('save-status'), outcome === 'not-done' ? 'サーバーから応答がなく、色・スタイルは保存されていませんでした。もう一度「保存」を押してください。' : 'サーバーから応答がなく、保存されたかどうかを確認できませんでした。しばらくしてから開き直して確認してください。', 'error');
+    status($('save-status'), words(outcome === 'not-done' ? 'theme-ui.save.no-answer-not-saved' : 'theme-ui.save.no-answer-unknown'), 'error');
     return;
   }
   sync();
@@ -384,12 +387,12 @@ async function save(event) {
     x.refused = why.text;
     sync();
     x.input.focus();
-    status($('save-status'), '保存できませんでした。赤字の欄を確認してください。', 'error');
+    status($('save-status'), words('theme-ui.save.refused-field'), 'error');
     return;
   }
   status($('save-status'), why.text, 'error');
   // Another changed it first: read again (what was typed here is let go).
-  if (res.reason === 'theme-changed') $('save-status').append(' ', h('button', { type: 'button', text: '再読み込み', onclick: read }));
+  if (res.reason === 'theme-changed') $('save-status').append(' ', h('button', { type: 'button', text: words('theme-ui.reload'), onclick: read }));
 }
 
 $('form').addEventListener('submit', save);
@@ -402,21 +405,21 @@ $('undo').addEventListener('click', () => {
 $('defaults').addEventListener('click', () => {
   draft = withDefaults(draft, loaded.defaults, fields);
   fill();
-  status($('save-status'), dirty() ? '既定値を入力しました。「保存」を押すと保存されます。' : 'すでに既定値です。');
+  status($('save-status'), words(dirty() ? 'theme-ui.defaults.applied' : 'theme-ui.defaults.already'));
 });
 
 // ------------------------------------------------------------ start
 
 async function start() {
-  edition = await thisEdition($('status'), '色・スタイル');
+  edition = await thisEdition($('status'), words('theme-ui.title'));
   if (edition === null) return;
-  $('title').textContent = `「${edition.label}」の色・スタイル`;
+  $('title').textContent = words('theme-ui.edition-title', { label: edition.label });
   try {
     const res = await fetch('../source/schema.json', { cache: 'no-store' });
     if (!res.ok) throw new Error(String(res.status));
     schema = await res.json();
   } catch {
-    status($('status'), '画面を読み込めませんでした。開き直してください。', 'error');
+    status($('status'), words('theme-ui.error.schema'), 'error');
     return;
   }
   await read();

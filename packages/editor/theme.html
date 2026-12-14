@@ -1,47 +1,48 @@
 <!doctype html>
-<html lang="ja">
+<html lang="ja" data-words-groups="theme-ui palette">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>色・スタイル – WebGenEngine</title>
+<title data-words="theme-ui.page-title">色・スタイル – WebGenEngine</title>
 <link rel="stylesheet" href="editor.css">
+<script src="words-boot.js"></script>
 </head>
 <body class="posts-body with-nav">
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
-  <span class="page-name">色・スタイル</span>
+  <span class="page-name" data-words="theme-ui.title">色・スタイル</span>
   <div class="group end">
-    <a class="link" href="editions.html">‹ エディション一覧に戻る</a>
+    <a class="link" href="editions.html" data-words="theme-ui.back">‹ エディション一覧に戻る</a>
   </div>
 </header>
 <main class="look" id="look">
   <div class="look-head">
-    <h1 id="title">色・スタイル</h1>
-    <p class="posts-hint">サイト全体の色・文字サイズ・余白・幅などを設定します。フォントは「フォント」の画面で選びます。</p>
+    <h1 id="title" data-words="theme-ui.title">色・スタイル</h1>
+    <p class="posts-hint" data-words="theme-ui.lead">サイト全体の色・文字サイズ・余白・幅などを設定します。フォントは「フォント」の画面で選びます。</p>
   </div>
-  <p class="posts-status" id="status" role="status" aria-live="polite">読み込んでいます…</p>
+  <p class="posts-status" id="status" role="status" aria-live="polite" data-words="theme-ui.loading">読み込んでいます…</p>
   <form class="look-form" id="form" novalidate hidden>
     <div class="look-notes" id="notes"></div>
     <section class="look-palette" id="palette"></section>
     <details class="look-more look-import" id="import" hidden>
-      <summary>WordPress のテーマをインポート</summary>
+      <summary data-words="theme-ui.import.title">WordPress のテーマをインポート</summary>
       <div id="import-body"></div>
     </details>
     <details class="look-more" id="more">
-      <summary>詳細設定（色の値・文字サイズ・余白・幅など）</summary>
+      <summary data-words="theme-ui.more.title">詳細設定（色の値・文字サイズ・余白・幅など）</summary>
       <div class="look-groups" id="groups"></div>
     </details>
     <p class="look-other problem" id="other" role="alert" hidden></p>
     <div class="look-actions" id="actions">
-      <button type="submit" class="primary" id="save">保存</button>
-      <button type="button" id="undo" hidden>変更を取り消す</button>
-      <button type="button" id="defaults">既定値に戻す</button>
+      <button type="submit" class="primary" id="save" data-words="theme-ui.save">保存</button>
+      <button type="button" id="undo" hidden data-words="theme-ui.undo">変更を取り消す</button>
+      <button type="button" id="defaults" data-words="theme-ui.defaults">既定値に戻す</button>
       <p class="posts-status" id="save-status" role="status" aria-live="polite"></p>
       <p class="look-warn" id="readable-note" hidden></p>
     </div>
   </form>
   <details class="look-more look-history" id="history" hidden>
-    <summary>変更履歴</summary>
+    <summary data-words="theme-ui.history.title">変更履歴</summary>
     <p class="posts-hint" id="history-hint"></p>
     <ol class="look-history-list" id="history-list"></ol>
     <p class="posts-status" id="history-status" role="status" aria-live="polite"></p>
