@@ -76,7 +76,7 @@ test('looked for by every word typed, full-width and upper case as typed, and by
   assert.deepEqual(filterFiles(withWebp, { kind: 'image', query: 'ロゴ', share: true }).map((f) => f.file), ['0123456789abcdef.png']);
   assert.deepEqual(filterFiles([{ ...files[0], file: '2222222222222222.WEBP' }], { share: true }), []);
   // Said for the icon too, which a WebP may not show as (media.md §10.2 の 3).
-  assert.equal(shareNote, 'この欄では WebP の画像を使わないため、表示していません（SNS などでの共有やアイコンで表示されないことがあるため）。');
+  assert.equal(shareNote(), 'この欄では WebP の画像を使わないため、表示していません（SNS などでの共有やアイコンで表示されないことがあるため）。');
   // A name given decomposed (as a Mac gives it) is composed when uploaded, so it is found as typed.
   assert.equal(uploadName({ name: 'ガイド.png'.normalize('NFD') }), 'ガイド.png');
   assert.equal(uploadName({}), '');

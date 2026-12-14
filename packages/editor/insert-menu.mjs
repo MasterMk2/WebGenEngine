@@ -4,6 +4,7 @@
 // the plain list it was, and editor.mjs's own keys move in it (role "menu").
 
 import { menuSections } from './insert-core.mjs';
+import { words } from './words.mjs';
 
 function el(tag, props = {}, children = []) {
   const node = Object.assign(document.createElement(tag), props);
@@ -27,14 +28,14 @@ export function fillMenu(menu, items) {
   const start = menuSections(items);
   if (start.flat) {
     menu.setAttribute('role', 'menu');
-    menu.setAttribute('aria-label', '追加する部品');
+    menu.setAttribute('aria-label', words('insert.menu.flat-label'));
     menu.append(...start.sections[0].items.map((item) => itemButton(item, 'menuitem')));
     return;
   }
   menu.setAttribute('role', 'dialog');
-  menu.setAttribute('aria-label', '部品を追加');
-  const filter = el('input', { type: 'search', className: 'insert-filter', placeholder: '名前で絞り込む（例：地図、料金、見出し）', autocomplete: 'off', spellcheck: false });
-  filter.setAttribute('aria-label', '追加する部品を名前で絞り込む');
+  menu.setAttribute('aria-label', words('insert.menu.label'));
+  const filter = el('input', { type: 'search', className: 'insert-filter', placeholder: words('insert.filter.placeholder'), autocomplete: 'off', spellcheck: false });
+  filter.setAttribute('aria-label', words('insert.filter.label'));
   const head = el('div', { className: 'insert-head' }, [filter]);
   const list = el('div', { className: 'insert-list' });
   const empty = el('p', { className: 'insert-empty', hidden: true });
@@ -52,8 +53,8 @@ export function fillMenu(menu, items) {
       return group;
     }));
     empty.hidden = shown > 0;
-    empty.textContent = shown > 0 ? '' : `「${filter.value.trim()}」に合う部品はありません。ここに置けない部品は表示されません。`;
-    count.textContent = filter.value.trim() === '' ? '' : `${shown} 件`;
+    empty.textContent = shown > 0 ? '' : words('insert.empty', { query: filter.value.trim() });
+    count.textContent = filter.value.trim() === '' ? '' : words('insert.count', { count: shown });
   }
 
   filter.addEventListener('input', draw);
