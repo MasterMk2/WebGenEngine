@@ -1,91 +1,93 @@
 <!doctype html>
-<html lang="ja" data-words-groups="align insert media review">
+<html lang="ja" data-words-groups="align editor editor-parts insert media review">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WebGenEngine エディタ（試作）</title>
+<title data-words="editor.page.title">WebGenEngine エディタ（試作）</title>
 <link rel="stylesheet" href="editor.css">
+<!-- The page's language before it is drawn (docs/design/admin-english.md §8). -->
+<script src="words-boot.js"></script>
 </head>
 <body>
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
-  <a id="posts-link" class="link posts-link" href="posts.html" hidden>記事一覧</a>
-  <span class="page-name" id="page-name">トップページ</span>
+  <a id="posts-link" class="link posts-link" href="posts.html" data-words="editor.page.posts-link" hidden>記事一覧</a>
+  <span class="page-name" id="page-name" data-words="editor.default.top-title">トップページ</span>
   <div class="page-meta" id="page-meta" hidden>
-    <label class="sr-only" for="page-title">タイトル</label>
-    <input id="page-title" maxlength="120" autocomplete="off" title="タイトル（一覧とブラウザのタブに表示されます）">
-    <label class="sr-only" for="page-date">日付</label>
-    <input id="page-date" type="date" title="記事の日付（一覧はこの順に並びます）">
+    <label class="sr-only" for="page-title" data-words="editor.page.title-label">タイトル</label>
+    <input id="page-title" maxlength="120" autocomplete="off" data-words-title="editor.page.title-hint" title="タイトル（一覧とブラウザのタブに表示されます）">
+    <label class="sr-only" for="page-date" data-words="editor.page.date-label">日付</label>
+    <input id="page-date" type="date" title="記事の日付（一覧はこの順に並びます）" data-words-title="editor.page.date-hint">
     <!-- A site's page: its address as a name (site.md §3.1), as the list's new page has it. -->
-    <span class="address-box page-address" id="page-address" hidden title="ページのアドレス。英小文字・数字・ハイフンで入力します（.html は不要。例: access、en/about）。変更すると、次に公開したときに反映されます">
+    <span class="address-box page-address" id="page-address" hidden title="ページのアドレス。英小文字・数字・ハイフンで入力します（.html は不要。例: access、en/about）。変更すると、次に公開したときに反映されます" data-words-title="editor.page.address-hint">
       <span class="address-root" aria-hidden="true">/</span>
-      <label class="sr-only" for="page-path">アドレス</label>
+      <label class="sr-only" for="page-path" data-words="editor.page.address-label">アドレス</label>
       <input id="page-path" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url">
       <span class="address-ext" id="page-path-ext" aria-hidden="true">.html</span>
     </span>
     <span class="page-path-note" id="page-path-note" hidden></span>
-    <button type="button" id="page-description-open" popovertarget="page-description-pop" title="検索結果や SNS でタイトルの下に表示される文">説明文</button>
+    <button type="button" id="page-description-open" popovertarget="page-description-pop" title="検索結果や SNS でタイトルの下に表示される文" data-words-title="editor.page.description-open-title" data-words="editor.page.description-open">説明文</button>
     <div popover id="page-description-pop" class="description-pop">
-      <label for="page-description">説明文</label>
-      <textarea id="page-description" rows="4" maxlength="300" placeholder="内容を 1〜2 文で。検索結果や SNS でタイトルの下に表示されます"></textarea>
+      <label for="page-description" data-words="editor.page.description-open">説明文</label>
+      <textarea id="page-description" rows="4" maxlength="300" placeholder="内容を 1〜2 文で。検索結果や SNS でタイトルの下に表示されます" data-words-placeholder="editor.page.description-placeholder"></textarea>
       <p class="description-count" id="page-description-count" aria-live="polite"></p>
     </div>
     <!-- A blog post's categories and tags (taxonomy.md §6.1): the right panel's, opened here too, for a
          narrow screen (where the panel is below the preview) and while a block is selected. -->
-    <button type="button" id="page-terms-open" popovertarget="page-terms-pop" title="記事のカテゴリーとタグ" hidden>カテゴリー・タグ</button>
-    <div popover id="page-terms-pop" class="description-pop terms-pop" aria-label="カテゴリー・タグ"></div>
+    <button type="button" id="page-terms-open" popovertarget="page-terms-pop" title="記事のカテゴリーとタグ" data-words-title="editor.page.terms-title" data-words="editor.page.terms" hidden>カテゴリー・タグ</button>
+    <div popover id="page-terms-pop" class="description-pop terms-pop" aria-label="カテゴリー・タグ" data-words-aria-label="editor.page.terms"></div>
   </div>
-  <div class="group" role="group" aria-label="操作の履歴">
-    <button type="button" id="undo" title="元に戻す (Ctrl+Z)">元に戻す</button>
-    <button type="button" id="redo" title="やり直す (Ctrl+Y)">やり直す</button>
+  <div class="group" role="group" aria-label="操作の履歴" data-words-aria-label="editor.page.toolbar-history">
+    <button type="button" id="undo" title="元に戻す (Ctrl+Z)" data-words-title="editor.page.undo-title" data-words="editor.undo">元に戻す</button>
+    <button type="button" id="redo" title="やり直す (Ctrl+Y)" data-words-title="editor.page.redo-title" data-words="editor.page.redo">やり直す</button>
   </div>
-  <div class="group" role="group" aria-label="プレビューの幅">
-    <button type="button" id="width-pc" aria-pressed="true">PC</button>
-    <button type="button" id="width-sp" aria-pressed="false">スマホ</button>
+  <div class="group" role="group" aria-label="プレビューの幅" data-words-aria-label="editor.page.preview-width">
+    <button type="button" id="width-pc" aria-pressed="true" data-words="editor.page.width-pc">PC</button>
+    <button type="button" id="width-sp" aria-pressed="false" data-words="editor.page.width-sp">スマホ</button>
   </div>
   <span class="save-state" id="save-state" role="status" aria-live="polite"></span>
   <div class="group end">
-    <a id="view-site" class="link" href="../site/" target="_blank" rel="noopener" hidden>サイトを見る</a>
-    <button type="button" id="layout-toggle" aria-pressed="false" aria-controls="layout-check" title="配置のチェック（揃わない所・余分な空白の一覧）" hidden>配置<span class="count"></span></button>
-    <button type="button" id="history-toggle" aria-pressed="false" aria-controls="history">履歴</button>
-    <button type="button" id="source-toggle" aria-pressed="false" title="ソースの表示・非表示 (Ctrl+/)">ソース</button>
-    <button type="button" id="publish" class="primary needs-publish">公開</button>
+    <a id="view-site" class="link" href="../site/" target="_blank" rel="noopener" data-words="editor.publish.view-site" hidden>サイトを見る</a>
+    <button type="button" id="layout-toggle" aria-pressed="false" aria-controls="layout-check" title="配置のチェック（揃わない所・余分な空白の一覧）" data-words-title="editor.page.layout-toggle-title" hidden><span data-words="editor.page.layout-toggle">配置</span><span class="count"></span></button>
+    <button type="button" id="history-toggle" aria-pressed="false" aria-controls="history" data-words="editor.history.title">履歴</button>
+    <button type="button" id="source-toggle" aria-pressed="false" title="ソースの表示・非表示 (Ctrl+/)" data-words-title="editor.page.source-title" data-words="editor.page.source">ソース</button>
+    <button type="button" id="publish" class="primary needs-publish" data-words="editor.publish">公開</button>
   </div>
   <p class="edition-bar" id="edition-bar" hidden></p>
   <!-- Who else has this page open (editor-ux.md §6.1): written only when it changes. -->
   <p class="presence-bar" id="presence-bar" role="status" aria-live="polite" hidden></p>
   <p class="font-bar" id="font-bar" role="status" hidden></p>
-  <p class="lang-bar" id="lang-bar" hidden><span id="lang-bar-of"></span><span class="lang-stale" id="lang-bar-stale" hidden>元のページが更新されました。内容を見比べて修正し、公開し直すとこの表示は消えます</span></p>
+  <p class="lang-bar" id="lang-bar" hidden><span id="lang-bar-of"></span><span class="lang-stale" id="lang-bar-stale" data-words="editor.page.lang-bar-stale" hidden>元のページが更新されました。内容を見比べて修正し、公開し直すとこの表示は消えます</span></p>
   <!-- The page for addresses not found (site.md §11): what it is, in place of its address's field. -->
-  <p class="lang-bar" id="not-found-bar" hidden>見つからないときのページです。サイトに無いアドレスを開いた人に表示されます。アドレスは /404.html で固定され、検索エンジンには表示されません。</p>
+  <p class="lang-bar" id="not-found-bar" data-words="editor.page.not-found-bar" hidden>見つからないときのページです。サイトに無いアドレスを開いた人に表示されます。アドレスは /404.html で固定され、検索エンジンには表示されません。</p>
 </header>
 <main class="workspace no-source" id="workspace">
-  <section class="preview-pane" aria-label="プレビュー">
+  <section class="preview-pane" aria-label="プレビュー" data-words-aria-label="editor.fix-all.preview">
     <!-- The keys choose, write and move blocks here (editor-ux.md §4.3, keys-core.mjs); what is chosen is said in canvas-said. -->
-    <p class="sr-only" id="canvas-help">↑↓ で部品を選択、→ で中の部品へ、← で外側の部品へ。Enter で入力を始め、Esc で入力を終える。Alt+↑↓ で前後へ移動、Ctrl+X のあと移動先を選んで Ctrl+V でほかの場所へ移動。Ctrl+D で複製、Delete で削除、Ctrl+Z で元に戻す。</p>
+    <p class="sr-only" id="canvas-help" data-words="editor.page.canvas-help">↑↓ で部品を選択、→ で中の部品へ、← で外側の部品へ。Enter で入力を始め、Esc で入力を終える。Alt+↑↓ で前後へ移動、Ctrl+X のあと移動先を選んで Ctrl+V でほかの場所へ移動。Ctrl+D で複製、Delete で削除、Ctrl+Z で元に戻す。</p>
     <p class="sr-only" id="canvas-said" aria-live="polite"></p>
-    <div class="preview-frame" id="frame-wrap" tabindex="0" role="application" aria-label="プレビューの部品" aria-describedby="canvas-help">
-      <iframe id="preview" title="プレビュー" sandbox="allow-same-origin"></iframe>
+    <div class="preview-frame" id="frame-wrap" tabindex="0" role="application" aria-label="プレビューの部品" data-words-aria-label="editor.page.frame-label" aria-describedby="canvas-help">
+      <iframe id="preview" title="プレビュー" data-words-title="editor.fix-all.preview" sandbox="allow-same-origin"></iframe>
       <div class="overlay" id="overlay" aria-hidden="true"></div>
-      <div class="blockbar" id="blockbar" role="toolbar" aria-label="選んだ部品の操作" hidden></div>
-      <button type="button" class="insert-point" id="insert-point" title="ここに部品を追加" aria-label="ここに部品を追加" hidden>＋</button>
-      <div class="insert-menu" id="insert-menu" role="menu" aria-label="追加する部品" hidden></div>
-      <div class="link-box" id="link-box" role="dialog" aria-label="リンク" hidden></div>
-      <div class="mark-menu" id="mark-menu" role="menu" aria-label="文字の色" data-keeps-editing hidden></div>
+      <div class="blockbar" id="blockbar" role="toolbar" aria-label="選んだ部品の操作" data-words-aria-label="editor.page.blockbar-label" hidden></div>
+      <button type="button" class="insert-point" id="insert-point" title="ここに部品を追加" aria-label="ここに部品を追加" data-words-title="editor.page.insert-point-title" data-words-aria-label="editor.page.insert-point-title" data-words="editor.blockbar.add" hidden>＋</button>
+      <div class="insert-menu" id="insert-menu" role="menu" aria-label="追加する部品" data-words-aria-label="editor.insert.menu" hidden></div>
+      <div class="link-box" id="link-box" role="dialog" aria-label="リンク" data-words-aria-label="editor.blockbar.link" hidden></div>
+      <div class="mark-menu" id="mark-menu" role="menu" aria-label="文字の色" data-words-aria-label="editor.page.mark-menu-label" data-keeps-editing hidden></div>
     </div>
   </section>
   <aside class="side">
-    <section class="history" id="history" aria-label="履歴" hidden></section>
-    <section class="history layout-check" id="layout-check" aria-label="配置のチェック" hidden></section>
-    <section class="props" id="props" aria-label="選んだ部品"></section>
-    <section class="source-pane" aria-label="ソース">
+    <section class="history" id="history" aria-label="履歴" data-words-aria-label="editor.history.title" hidden></section>
+    <section class="history layout-check" id="layout-check" aria-label="配置のチェック" data-words-aria-label="editor.layout.title" hidden></section>
+    <section class="props" id="props" aria-label="選んだ部品" data-words-aria-label="editor.page.props-label"></section>
+    <section class="source-pane" aria-label="ソース" data-words-aria-label="editor.page.source">
       <div class="pane-head">
-        <span>ソース</span>
+        <span data-words="editor.page.source">ソース</span>
         <span id="diff" class="diff"></span>
       </div>
       <div class="code">
         <pre class="backdrop" id="backdrop" aria-hidden="true"></pre>
-        <textarea id="source" spellcheck="false" wrap="off" aria-label="ページのソース"></textarea>
+        <textarea id="source" spellcheck="false" wrap="off" aria-label="ページのソース" data-words-aria-label="editor.page.source-label"></textarea>
       </div>
     </section>
   </aside>
@@ -93,7 +95,7 @@
 <footer class="statusbar">
   <span class="status" id="status" role="status" aria-live="polite"></span>
   <span class="status-actions" id="status-actions"></span>
-  <button type="button" id="reset" class="quiet" title="サンプルに戻す（開発用）">サンプルに戻す</button>
+  <button type="button" id="reset" class="quiet" title="サンプルに戻す（開発用）" data-words-title="editor.page.reset-title" data-words="editor.page.reset">サンプルに戻す</button>
 </footer>
 <script type="module" src="editor.mjs"></script>
 </body>

@@ -107,6 +107,14 @@
 | カテゴリー／タグ | Categories / Tags | |
 | 記事の設定 | Post settings | |
 | 変更なし（エクスポート・インポート） | Unchanged | |
+| 配置のチェック | Layout check | |
+| まとめて修正 | Fix all | |
+| ソース | Source | |
+| プレビュー | Preview | |
+| 検索結果のタイトル | Search result title | |
+| 検索エンジンに表示しない | Hide from search engines | |
+| 選択／選択する（部品を） | Select | |
+| 複製 | Duplicate | |
 
 ### 3.3 段 1a で使った言葉（案。2026-12-13）
 
