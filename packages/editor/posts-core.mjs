@@ -1,5 +1,10 @@
 // Small pure helpers for the list of pages (posts.mjs) and the editor: page IDs, a new post's
 // first source, titles, and making a photo smaller before it is sent. Spec: docs/design/blog.md.
+// Their words are the table's (words/<language>/pages.json, admin-english.md §17); a new page's first
+// contents (postTemplate, notFoundTemplate, partTemplate's skip link) are the site's, not the screen's,
+// and stay as they are.
+
+import { words, wordsLang } from './words.mjs';
 
 export const PAGE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const MAX_TITLE = 120;
@@ -17,9 +22,9 @@ export function newPostId(date, random = crypto.getRandomValues(new Uint8Array(2
  */
 export function deletedWords({ site, blog, post = false, id = '', types = false }) {
   const isPost = !site || (blog && (post || /^\d{8}-[0-9a-f]{4}$/.test(id)));
-  const list = !site ? '記事一覧' : blog ? '一覧' : 'ページ一覧';
-  const trash = 'ゴミ箱';
-  return `この${isPost ? '記事' : 'ページ'}は削除されています。${list}の「${trash}」から復元すると、また開いて保存できます。`;
+  if (!site) return words('pages.deleted.blog-post');
+  if (blog) return isPost ? words('pages.deleted.post') : words('pages.deleted.page');
+  return words('pages.deleted.site-page');
 }
 
 /**
@@ -29,8 +34,7 @@ export function deletedWords({ site, blog, post = false, id = '', types = false 
  */
 export function unsavedWords(paths) {
   if (!Array.isArray(paths) || paths.length === 0) return '';
-  const more = paths.length > 1 ? ` ほか ${paths.length - 1} 件` : '';
-  return `公開しましたが、サーバーに書き込めなかったファイルがあります（${paths[0]}${more}）。サイトでは前のファイルのままです。サーバーの空き容量を確認してから、もう一度公開してください。`;
+  return paths.length > 1 ? words('pages.unsaved.more', { path: paths[0], count: paths.length - 1 }) : words('pages.unsaved.one', { path: paths[0] });
 }
 
 // A part made by a module loaded on its own (review.mjs): null when the module is not there, or when
@@ -44,7 +48,7 @@ export function madeOr(make) {
 }
 
 /** Said after a page is published, its publishing taken back or taken off the site (requirements §3.3, editor-ux.md §6). */
-export const SHOWN_LATER = 'サイトの表示が変わるまで、数分かかることがあります';
+export const SHOWN_LATER = words('pages.shown-later');
 
 /**
  * `text` (a publish's or an unpublish's result) with SHOWN_LATER after it, on a server (`server`):
@@ -54,7 +58,7 @@ export const SHOWN_LATER = 'サイトの表示が変わるまで、数分かか�
  */
 export function shownLater(text, server = true) {
   if (!server || text === '' || text.includes(SHOWN_LATER)) return text;
-  return text.endsWith('。') ? `${text}${SHOWN_LATER}。` : `${text}。${SHOWN_LATER}`;
+  return text.endsWith(wordsLang() === 'en' ? '.' : '。') ? words('pages.shown-later.after-sentence', { text, later: SHOWN_LATER }) : words('pages.shown-later.after', { text, later: SHOWN_LATER });
 }
 
 /**
@@ -118,8 +122,8 @@ export function cleanTitle(value) {
  */
 export function titleHint({ site, id, of = null }) {
   return site && (id === 'top' || of === 'top')
-    ? 'タイトル（一覧と、SNS などで共有したときに表示されます。トップページのブラウザのタブには、サイト名が表示されます）'
-    : 'タイトル（一覧とブラウザのタブに表示されます）';
+    ? words('pages.title-hint.top')
+    : words('pages.title-hint');
 }
 
 /** The size to draw a photo at so its longer side is at most `max` (never larger than it is). */
@@ -158,9 +162,9 @@ export const isPart = (id, others = []) => id === HEADER || id === FOOTER || oth
 // ------------------------------------------------ pages in two languages (docs/design/i18n.md)
 
 /** The languages WGE has words for, by the names a language switch shows. */
-export const LANG_NAMES = { ja: '日本語', en: 'English' };
+export const LANG_NAMES = { ja: words('common.lang.ja'), en: words('common.lang.en') };
 /** The languages in the editor's own words (英語版を作る, ヘッダー（英語）). */
-export const LANG_WORDS = { ja: '日本語', en: '英語' };
+export const LANG_WORDS = { ja: words('pages.lang.ja'), en: words('pages.lang.en') };
 
 /** The language of a language's own header or footer (part-header-en → en), else null. */
 export function partLang(id) {
@@ -242,15 +246,15 @@ export function readAddress(folder, name, pages = [], self = null) {
   const path = pathFromName(folder, name);
   if (path === null) {
     const names = `${folder ?? ''}${typed}`.split('/').filter(Boolean);
-    let problem = '英小文字・数字・ハイフンで入力します（例: access、sponsors）。先頭にハイフンは使えません';
-    if (/[^\x00-\x7f]/.test(typed)) problem = '日本語などは使えません。英小文字・数字・ハイフンで入力します（例: access、sponsors）';
-    else if (RESERVED_FOLDERS.includes(names[0])) problem = `「${names[0]}」はサイトで予約されている名前です。ほかの名前にしてください`;
-    else if (names.length > 4) problem = 'フォルダは 3 階層までです';
-    else if (names.some((n) => n.replace(/\.html$/, '').length > 64)) problem = '1 つの名前は 64 文字以内です';
+    let problem = words('pages.address.letters');
+    if (/[^\x00-\x7f]/.test(typed)) problem = words('pages.address.not-ascii');
+    else if (RESERVED_FOLDERS.includes(names[0])) problem = words('pages.address.reserved', { name: names[0] });
+    else if (names.length > 4) problem = words('pages.address.too-deep');
+    else if (names.some((n) => n.replace(/\.html$/, '').length > 64)) problem = words('pages.address.too-long');
     return { path: null, problem };
   }
   const other = pages.find((p) => p?.path === path && p.id !== self);
-  return { path, problem: other ? `このアドレスは「${other.title || other.path}」が使っています` : null };
+  return { path, problem: other ? words('pages.address.taken', { title: other.title || other.path }) : null };
 }
 
 /** The width of a name's field in ch, so that ".html" after it stands right after the name: what is
@@ -373,14 +377,15 @@ export function embedLabel(props) {
   if (!m) return null;
   const s = Number(m[2] ?? 0);
   const two = (n) => String(n).padStart(2, '0');
-  const at = s === 0 ? '' : `・${s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}` : Math.floor(s / 60)}:${two(s % 60)} から`;
-  return `動画（YouTube）：${props.title ?? ''}（ID ${m[1]}${at}）`;
+  if (s === 0) return words('pages.embed.video', { title: props.title ?? '', id: m[1] });
+  const time = `${s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}` : Math.floor(s / 60)}:${two(s % 60)}`;
+  return words('pages.embed.video-at', { title: props.title ?? '', id: m[1], time });
 }
 
-/** "2026-11-23" → "2026年11月23日" */
+/** "2026-11-23" → "2026年11月23日" (11/23/2026 in English) */
 export function dateLabel(date) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date ?? '');
-  return m ? `${Number(m[1])}年${Number(m[2])}月${Number(m[3])}日` : '';
+  return m ? words('pages.date', { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) }) : '';
 }
 
 /**

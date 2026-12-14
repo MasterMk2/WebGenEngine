@@ -8,16 +8,22 @@ import { createEntries } from './entries.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { markScheduled, scheduleInEntries, showOperations } from './operations-ui.mjs';
 import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
+import { applyWords, words, wordsLang } from './words.mjs';
+
+// The page's own words in the person's language (docs/design/admin-english.md §8).
+applyWords();
 
 const $ = (id) => document.getElementById(id);
 
 // The ways in to the other screens are the navigation's on the left (admin-nav.mjs, editor-ux.md §4.1.1).
-const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
+// The screen's language goes with every request, for the server's words (admin-english.md §4.3).
+const langHeader = { 'x-wge-lang': wordsLang() };
+const headers = { 'content-type': 'application/json', 'x-wge-request': '1', ...langHeader };
 
-// The words that differ between a blog and a site of pages.
+// The words that differ between a blog and a site of pages: their keys in the tables (words.mjs).
 const WORDS = {
-  blog: { page: '記事', list: '記事一覧', empty: 'まだ記事はありません。上でタイトルを入力して作成してください。' },
-  site: { page: 'ページ', list: 'ページ一覧', empty: 'まだページはありません。上でタイトルとアドレスを入力して作成してください。' },
+  blog: { list: 'posts.list.blog', empty: 'posts.empty.blog', unread: 'posts.unread.blog', published: 'posts.published.blog', deleted: 'posts.deleted.blog', notLive: 'posts.not-live.blog', notDeleted: 'posts.not-deleted.blog' },
+  site: { list: 'posts.list.site', empty: 'posts.empty.site', unread: 'posts.unread.site', published: 'posts.published.site', deleted: 'posts.deleted.site', notLive: 'posts.not-live.site', notDeleted: 'posts.not-deleted.site' },
 };
 // The site's pages as listed ({id, title, path}): a new page's address is checked against them as it
 // is typed, and their folders are offered to put it in.
@@ -26,7 +32,7 @@ let sitePagesNow = [];
 let siteUrl = null;
 // The site's time zone, from ping (site-settings.md §12): "today", a new post's date, is its.
 let zone = 'Asia/Tokyo';
-let words = WORDS.blog;
+let kindWords = WORDS.blog;
 let siteMode = false;
 // A site with a blog (site.md §9): the blog's posts and the site's pages, each in a list of its own.
 let withBlog = false;
@@ -76,7 +82,7 @@ function status(text, kind = '', action = null) {
 // The API's answer, or a refusal in the same form (network, or a page that is not the API's).
 async function call(path, body) {
   try {
-    const res = await fetch(`../api${path}`, body === undefined ? { cache: 'no-store' } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
+    const res = await fetch(`../api${path}`, body === undefined ? { cache: 'no-store', headers: langHeader } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
     const data = await res.json().catch(() => null);
     // Signed out meanwhile (standalone.md §5): the page stays, and offers to sign in again.
     if (signedOut(data)) offerSignIn(refresh);
@@ -90,13 +96,13 @@ const said = (res, fallback) => (typeof res.message === 'string' && res.message 
 
 // A site's page: where it is written now, and where it goes when next published.
 function pageState(page) {
-  if (!siteMode || page.kind === 'post') return [dateLabel(page.date), page.published ? '公開中' : '下書き'].filter(Boolean).join('・');
-  if (!page.published) return '下書き';
-  if (page.livePath && page.livePath !== page.path) return `公開中（${addressShown(page.livePath)}）・次の公開でアドレスが変わります`;
-  return '公開中';
+  if (!siteMode || page.kind === 'post') return [dateLabel(page.date), words(page.published ? 'posts.state.published' : 'posts.state.draft')].filter(Boolean).join(words('posts.state.separator'));
+  if (!page.published) return words('posts.state.draft');
+  if (page.livePath && page.livePath !== page.path) return words('posts.state.moving', { path: addressShown(page.livePath) });
+  return words('posts.state.published');
 }
 
-function render(pages, list = $('post-list'), empty = words.empty) {
+function render(pages, list = $('post-list'), empty = words(kindWords.empty)) {
   list.replaceChildren();
   if (pages.length === 0) {
     const li = document.createElement('li');
@@ -114,7 +120,7 @@ function render(pages, list = $('post-list'), empty = words.empty) {
       li.append(translationList(page, translations));
       list.append(li);
     }
-    for (const page of orphans) list.append(pageRow(page, `${LANG_WORDS[page.lang] ?? page.lang}版・元のページがありません（削除されています）`));
+    for (const page of orphans) list.append(pageRow(page, words('posts.orphan', { lang: LANG_WORDS[page.lang] ?? page.lang })));
     return;
   }
   for (const page of pages) list.append(pageRow(page));
@@ -143,28 +149,28 @@ function rowSide(page, note = '') {
   }
   const meta = document.createElement('span');
   meta.className = 'post-meta';
-  meta.textContent = [pageState(page), note].filter(Boolean).join('・');
+  meta.textContent = [pageState(page), note].filter(Boolean).join(words('posts.state.separator'));
   side.append(meta);
   // A post's categories, when it has any (taxonomy.md §6.2).
   const cats = termsNow && termsCore ? termsCore.categoryNames(page, termsNow.categories) : [];
   if (cats.length > 0) {
     const line = document.createElement('span');
     line.className = 'post-meta post-cats';
-    line.textContent = `カテゴリー：${cats.join('、')}`;
+    line.textContent = words('posts.categories', { names: cats.join(words('common.list.separator')) });
     side.append(line);
   }
   // A translation behind its original, said in words and not by colour alone (i18n.md §2).
   if (page.stale === true) {
     const mark = document.createElement('span');
     mark.className = 'post-stale';
-    mark.textContent = '元のページが更新されました';
+    mark.textContent = words('posts.stale');
     side.append(mark);
   }
   // A published page is made a draft first (非公開に戻す), so deleting never changes the site.
   // A site's first page stays (the editor opens it by default).
-  if (!page.published && !(siteMode && page.id === 'top')) side.append(rowButton('削除', `「${page.title}」を削除`, 'danger needs-publish', () => remove(page)));
+  if (!page.published && !(siteMode && page.id === 'top')) side.append(rowButton(words('posts.row.delete'), words('posts.row.delete-label', { title: page.title }), 'danger needs-publish', () => remove(page)));
   // A published page can be taken off the site here; its draft stays. A site's first page stays up.
-  if (page.published && !(siteMode && page.id === 'top')) side.append(rowButton('非公開にする', `「${page.title}」を非公開にする`, 'needs-publish', () => unpublish(page)));
+  if (page.published && !(siteMode && page.id === 'top')) side.append(rowButton(words('posts.row.unpublish'), words('posts.row.unpublish-label', { title: page.title }), 'needs-publish', () => unpublish(page)));
   return side;
 }
 
@@ -173,7 +179,7 @@ function rowSide(page, note = '') {
 function translationList(page, translations) {
   const ul = document.createElement('ul');
   ul.className = 'post-langs';
-  ul.setAttribute('aria-label', `「${page.title}」のほかの言語`);
+  ul.setAttribute('aria-label', words('posts.langs.label', { title: page.title }));
   for (const lang of siteLangs.slice(1)) {
     const name = LANG_NAMES[lang] ?? lang;
     const t = translations[lang];
@@ -183,11 +189,11 @@ function translationList(page, translations) {
       a.href = `index.html#p=${t.id}`;
       a.lang = lang;
       a.textContent = name;
-      a.setAttribute('aria-label', `${name}：${t.title}`);
+      a.setAttribute('aria-label', words('posts.langs.link', { lang: name, title: t.title }));
       li.append(a, rowSide(t));
       if (t.published) li.classList.add('live');
     } else {
-      const make = rowButton(`${LANG_WORDS[lang] ?? name}版を作成`, `「${page.title}」の${LANG_WORDS[lang] ?? name}版を作成`, '', () => makeTranslation(page, lang));
+      const make = rowButton(words('posts.langs.make', { lang: LANG_WORDS[lang] ?? name }), words('posts.langs.make-label', { title: page.title, lang: LANG_WORDS[lang] ?? name }), '', () => makeTranslation(page, lang));
       const where = document.createElement('code');
       where.className = 'post-path';
       const at = translationPath(page.path, lang);
@@ -218,13 +224,13 @@ async function makeTranslation(page, lang) {
   const name = LANG_WORDS[lang] ?? lang;
   const path = translationPath(page.path, lang);
   if (!path) {
-    status(`「${page.title}」は 3 階層のフォルダの中（${addressShown(page.path)}）にあるため、${lang}/ を付けると 4 階層になり作成できません。元のページのアドレスの階層を浅くしてから押してください。`, 'error');
+    status(words('posts.translate.too-deep', { title: page.title, path: addressShown(page.path), folder: lang }), 'error');
     return;
   }
   const source = await contentOf(page);
   if (source === null) {
     await refresh();
-    status(`「${page.title}」の内容を読み込めませんでした。もう一度押してください。`, 'error');
+    status(words('posts.translate.unread', { title: page.title }), 'error');
     return;
   }
   const meta = { title: page.title, path, lang, of: page.id };
@@ -243,11 +249,11 @@ async function makeTranslation(page, lang) {
   if (!res.ok) {
     await refresh();
     const why = {
-      exists: `「${page.title}」の${name}版はすでにあります。一覧に無い場合はゴミ箱にあるので、そこから復元してください。`,
-      'path-taken': `アドレス「${addressShown(path)}」は、ほかのページ（ゴミ箱のページを含む）が使っています。そのページのアドレスを変更してから、もう一度押してください。`,
-      invalid: `「${page.title}」の${name}版は作成できません（元のページが削除されたか、ほかの人が変更しました）。一覧を再読み込みしました。`,
+      exists: words('posts.translate.exists', { title: page.title, lang: name }),
+      'path-taken': words('posts.translate.path-taken', { path: addressShown(path) }),
+      invalid: words('posts.translate.invalid', { title: page.title, lang: name }),
     }[res.reason];
-    status(why ?? said(res, `${name}版を作成できませんでした。もう一度押してください。`), 'error');
+    status(why ?? said(res, words('posts.translate.failed', { lang: name })), 'error');
     return;
   }
   location.href = `index.html#p=${id}`;
@@ -317,12 +323,12 @@ function renderPartProblems(listed) {
     const a = document.createElement('a');
     a.href = `index.html#p=${p.id}`;
     a.textContent = p.title || p.id;
-    li.append(a, `：${partsCore.partProblemWords(p, labelOf, slotLabel)}`);
+    li.append(a, words('posts.problems.after', { problem: partsCore.partProblemWords(p, labelOf, slotLabel) }));
     list.append(li);
   }
   if (problems.length > PROBLEMS_SHOWN) {
     const li = document.createElement('li');
-    li.textContent = `ほか ${problems.length - PROBLEMS_SHOWN} 件`;
+    li.textContent = words('posts.problems.more', { count: problems.length - PROBLEMS_SHOWN });
     list.append(li);
   }
   box.replaceChildren(head, list);
@@ -343,7 +349,7 @@ function renderUserParts(listed) {
   if (rows.length === 0) {
     const li = document.createElement('li');
     li.className = 'empty';
-    li.textContent = 'まだありません。エディタでページの部品を選び、右の欄の「共通パーツとして保存…」を押すと、ここに並びます。';
+    li.textContent = words('posts.parts.made-empty');
     list.append(li);
   }
   for (const part of rows) {
@@ -358,10 +364,10 @@ function renderUserParts(listed) {
     meta.textContent = partsCore.partStateWords(part);
     side.append(meta);
     if (!part.published) {
-      side.append(rowButton('公開', `共通パーツ「${part.label}」を公開`, 'needs-publish', () => publishPart(part)));
-      side.append(rowButton('削除', `共通パーツ「${part.label}」を削除`, 'danger needs-publish', () => removePart(part)));
+      side.append(rowButton(words('posts.part.publish'), words('posts.part.publish-label', { label: part.label }), 'needs-publish', () => publishPart(part)));
+      side.append(rowButton(words('posts.row.delete'), words('posts.part.delete-label', { label: part.label }), 'danger needs-publish', () => removePart(part)));
     } else {
-      side.append(rowButton('非公開にする', `共通パーツ「${part.label}」を非公開にする`, 'needs-publish', () => unpublishPart(part)));
+      side.append(rowButton(words('posts.row.unpublish'), words('posts.part.unpublish-label', { label: part.label }), 'needs-publish', () => unpublishPart(part)));
     }
     li.append(a, side);
     if (part.published) li.classList.add('live');
@@ -386,14 +392,14 @@ async function showExportPlugin(any) {
   const button = $('export-plugin');
   button.hidden = true;
   if (!any || !ping.account || !mayBeAdmin(ping.account)) return;
-  exportShown ??= fetch('../api/plugin-files', { cache: 'no-store' }).then((r) => r.json()).then((d) => d?.wge === 1 && d.ok === true).catch(() => false);
+  exportShown ??= fetch('../api/plugin-files', { cache: 'no-store', headers: langHeader }).then((r) => r.json()).then((d) => d?.wge === 1 && d.ok === true).catch(() => false);
   button.hidden = !(await exportShown);
 }
 $('export-plugin').addEventListener('click', async (e) => {
   const opener = e.currentTarget;
   const ui = await import('./plugin-export.mjs').catch(() => null);
   if (ui === null) {
-    status('プラグインとしてエクスポートする画面を読み込めませんでした。開き直してください。', 'error');
+    status(words('posts.export.unread'), 'error');
     return;
   }
   ui.openExportDialog({ opener, status });
@@ -403,36 +409,38 @@ async function publishPart(part) {
   const opened = await call(`/pages/${part.id}/load`, { initialSource: '' });
   const res = opened.ok ? await call(`/pages/${part.id}/publish`, { revision: opened.draft.revision }) : opened;
   await refresh();
-  if (res.ok) status(`共通パーツ「${part.label}」を公開しました。エディタの ＋ の「共通パーツ」から、ページに置けます。`);
-  else status(said(res, '公開できませんでした。もう一度押してください。'), 'error');
+  if (res.ok) status(words('posts.part.published', { label: part.label }));
+  else status(said(res, words('posts.part.publish-failed')), 'error');
 }
 
 // A part pages on the site use is not taken off it (409 part-in-use): the pages are named.
 async function unpublishPart(part) {
-  if (!window.confirm(`共通パーツ「${part.label}」を非公開にしますか？\n新しくページに置けなくなります。内容は下書きに残り、もう一度公開すれば元に戻ります。`)) return;
+  if (!window.confirm(words('posts.part.unpublish-ask', { label: part.label }))) return;
   const versions = await call(`/pages/${part.id}/versions`);
   const live = versions.ok ? versions.versions.find((v) => v.live) : undefined;
   const res = live ? await call(`/pages/${part.id}/undo-publish`, { versionId: live.id, unpublish: true }) : versions;
   await refresh();
-  if (res.ok && live) status(`共通パーツ「${part.label}」を非公開にしました。`);
+  if (res.ok && live) status(words('posts.part.unpublished', { label: part.label }));
   else if (res.reason === 'part-in-use') status(partsCore.inUseWords(part.label, res.pages, 'unpublish'), 'error');
-  else status(res.ok ? 'この共通パーツはすでに公開されていません。' : said(res, '非公開にできませんでした。もう一度押してください。'), res.ok ? '' : 'error');
+  else status(res.ok ? words('posts.part.not-live') : said(res, words('posts.unpublish.failed')), res.ok ? '' : 'error');
 }
 
 // Deleting can be undone (the bin), so it asks nothing first; a part in use is not deleted.
 async function removePart(part) {
   const res = await call(`/pages/${part.id}/delete`, {});
   await refresh();
-  if (res.ok) status(`共通パーツ「${part.label}」を削除しました。`, '', { label: '元に戻す', run: () => restore({ id: part.id, title: part.label }) });
+  if (res.ok) status(words('posts.part.deleted', { label: part.label }), '', { label: words('posts.undo'), run: () => restore({ id: part.id, title: part.label }) });
   else if (res.reason === 'part-in-use') status(partsCore.inUseWords(part.label, res.pages, 'delete'), 'error');
-  else status(res.reason === 'published' ? '公開中の共通パーツは削除できません。「非公開にする」を押してから削除してください。' : said(res, '削除できませんでした。もう一度押してください。'), 'error');
+  else status(res.reason === 'published' ? words('posts.part.delete-published') : said(res, words('posts.delete.failed')), 'error');
 }
 
 // The header and footer, each opened in the editor like a page.
 function renderParts(parts) {
   const list = $('part-list');
   list.replaceChildren();
-  const names = { [HEADER]: 'ヘッダー', [FOOTER]: 'フッター' };
+  const names = { [HEADER]: words('posts.parts.header'), [FOOTER]: words('posts.parts.footer') };
+  // The same in a sentence (lower case in English).
+  const nouns = { [HEADER]: words('posts.parts.noun.header'), [FOOTER]: words('posts.parts.noun.footer') };
   for (const part of parts) {
     const li = document.createElement('li');
     const a = document.createElement('a');
@@ -441,14 +449,14 @@ function renderParts(parts) {
     // is published, and the main one's is on its pages meanwhile (i18n.md §5).
     const own = siteLangs.length > 1 ? partLang(part.id) : null;
     const base = own ? part.id.slice(0, -own.length - 1) : part.id;
-    a.textContent = siteLangs.length > 1 ? `${names[base] ?? part.id}（${LANG_WORDS[own ?? siteLangs[0]] ?? own}）` : names[part.id] ?? part.id;
+    a.textContent = siteLangs.length > 1 ? words('posts.parts.in-lang', { part: names[base] ?? part.id, lang: LANG_WORDS[own ?? siteLangs[0]] ?? own }) : names[part.id] ?? part.id;
     const meta = document.createElement('span');
     meta.className = 'post-meta';
-    const main = `${LANG_WORDS[siteLangs[0]] ?? ''}の${names[base] ?? ''}`;
-    const pages = `${LANG_WORDS[own] ?? own}のページ`;
+    const main = words('posts.parts.main', { lang: LANG_WORDS[siteLangs[0]] ?? '', part: nouns[base] ?? '' });
+    const pages = words('posts.parts.pages', { lang: LANG_WORDS[own] ?? own });
     meta.textContent = own
-      ? !part.loaded ? `まだありません（開くと${main}のものをコピーして作成します。それまで${pages}には${main}のものが表示されます）` : part.published ? '公開中' : `下書き（${pages}には${main}のものが表示されています）`
-      : !part.loaded ? 'まだありません（開くと作成します）' : part.published ? '公開中' : '下書き（どのページにも表示されていません）';
+      ? !part.loaded ? words('posts.parts.lang-none', { main, pages }) : part.published ? words('posts.state.published') : words('posts.parts.lang-draft', { main, pages })
+      : !part.loaded ? words('posts.open-creates') : part.published ? words('posts.state.published') : words('posts.parts.draft');
     li.append(a, meta);
     if (part.published) li.classList.add('live');
     list.append(li);
@@ -474,14 +482,14 @@ function renderNotFound(page) {
   if (other) {
     const title = document.createElement('span');
     title.className = 'post-title';
-    title.textContent = 'ページが見つかりません';
-    meta.textContent = `作成できません。「${other.title}」がこのアドレスを使っています。そのページのアドレスを変更すると作成できます`;
+    title.textContent = words('posts.not-found.title');
+    meta.textContent = words('posts.not-found.taken', { title: other.title });
     li.append(title, side);
   } else {
     const a = document.createElement('a');
     a.href = `index.html#p=${NOT_FOUND}`;
-    a.textContent = page?.title ?? 'ページが見つかりません';
-    meta.textContent = !page ? 'まだありません（開くと作成します）' : page.published ? '公開中' : '下書き（まだ表示されていません）';
+    a.textContent = page?.title ?? words('posts.not-found.title');
+    meta.textContent = !page ? words('posts.open-creates') : page.published ? words('posts.state.published') : words('posts.not-found.draft');
     li.append(a, side);
   }
   if (page?.published) li.classList.add('live');
@@ -497,13 +505,13 @@ function renderDeleted(pages) {
     const li = document.createElement('li');
     const title = document.createElement('span');
     title.className = 'post-title';
-    title.textContent = page.title || '（タイトルなし）';
+    title.textContent = page.title || words('posts.no-title');
     const side = document.createElement('span');
     side.className = 'post-side';
     const meta = document.createElement('span');
     meta.className = 'post-meta';
-    meta.textContent = `${dateLabel(today(new Date(page.deletedAt), zone))}に削除`;
-    side.append(meta, rowButton('復元', `「${page.title || '（タイトルなし）'}」を復元`, 'needs-publish', () => restore(page)));
+    meta.textContent = words('posts.trash.deleted-on', { date: dateLabel(today(new Date(page.deletedAt), zone)) });
+    side.append(meta, rowButton(words('posts.trash.restore'), words('posts.trash.restore-label', { title: page.title || words('posts.no-title') }), 'needs-publish', () => restore(page)));
     li.append(title, side);
     list.append(li);
   }
@@ -529,7 +537,7 @@ function rowButton(text, label, className, run) {
 // answer leaves the list of posts as it was and says nothing.
 async function readTerms() {
   try {
-    const data = await (await fetch('../api/terms', { cache: 'no-store' })).json();
+    const data = await (await fetch('../api/terms', { cache: 'no-store', headers: langHeader })).json();
     return data?.wge === 1 && data.ok === true && Array.isArray(data.categories) && Array.isArray(data.tags) ? data : null;
   } catch {
     return null;
@@ -553,7 +561,7 @@ function fillFilter() {
 function renderPosts() {
   const choice = termsNow && !$('filter-pick').hidden ? $('category-filter').value : '';
   const shown = choice === '' ? postsNow : termsCore.filterPosts(postsNow, choice, termsNow.categories);
-  $('filter-count').textContent = choice === '' ? '' : `${shown.length} 件`;
+  $('filter-count').textContent = choice === '' ? '' : words('posts.filter.count', { count: shown.length });
   if (shown.length > 0 || postsNow.length === 0) {
     render(shown);
     return;
@@ -561,7 +569,7 @@ function renderPosts() {
   const list = $('post-list');
   const li = document.createElement('li');
   li.className = 'empty';
-  li.append(choice === 'none' ? 'カテゴリーの無い記事はありません。' : 'このカテゴリーの記事はありません。', ' ', rowButton('絞り込みを解除', '絞り込みを解除して、すべての記事を表示', '', async () => {
+  li.append(words(choice === 'none' ? 'posts.filter.none-uncategorized' : 'posts.filter.none'), ' ', rowButton(words('posts.filter.clear'), words('posts.filter.clear-label'), '', async () => {
     $('category-filter').value = '';
     sessionStorage.removeItem(FILTER_KEY);
     renderPosts();
@@ -589,7 +597,7 @@ async function refresh() {
     postsNow = listed.pages;
     postsLayoutOn = postsInLayout(listed);
     renderPosts();
-    if (withBlog) render(listed.sitePages ?? [], $('page-list'), WORDS.site.empty);
+    if (withBlog) render(listed.sitePages ?? [], $('page-list'), words(WORDS.site.empty));
     if (Array.isArray(listed.parts)) renderParts(listed.parts);
     await partsCoreRead;
     renderUserParts(listed);
@@ -598,7 +606,7 @@ async function refresh() {
     renderLayouts(listed);
     if (entries && Array.isArray(listed.entries)) entries.renderLists(listed.entries);
   } else {
-    status(said(listed, `${words.list}を読み込めませんでした。`), 'error');
+    status(said(listed, words(kindWords.unread)), 'error');
   }
   if (deleted.ok) renderDeleted(gone);
   if (listed.ok && siteMode) {
@@ -621,58 +629,58 @@ async function remove(page) {
   const res = await call(`/pages/${page.id}/delete`, {});
   if (res.ok) {
     await refresh();
-    status(`「${page.title}」を削除しました。`, '', { label: '元に戻す', run: () => restore(page) });
+    status(words('posts.delete.done', { title: page.title }), '', { label: words('posts.undo'), run: () => restore(page) });
     return;
   }
   const why = {
-    published: `この${words.page}は公開中のため削除できません。「非公開にする」を押してから削除してください。`,
-    deleted: `この${words.page}はすでに削除されています。`,
+    published: words(kindWords.published),
+    deleted: words(kindWords.deleted),
   }[res.reason];
   await refresh();
-  status(why ?? said(res, '削除できませんでした。もう一度押してください。'), 'error');
+  status(why ?? said(res, words('posts.delete.failed')), 'error');
 }
 
 // The page leaves the public site at once, so it asks first. The draft stays; publishing it again
 // in the editor brings it back.
 async function unpublish(page) {
-  const kind = page.kind === 'page' || (siteMode && !withBlog) ? WORDS.site.page : WORDS.blog.page;
-  if (!window.confirm(`「${page.title}」を非公開にしますか？\nサイトに表示されなくなります。内容は下書きに残り、エディタでもう一度公開すれば元に戻ります。`)) return;
+  const kind = page.kind === 'page' || (siteMode && !withBlog) ? WORDS.site : WORDS.blog;
+  if (!window.confirm(words('posts.unpublish.ask', { title: page.title }))) return;
   const versions = await call(`/pages/${page.id}/versions`);
   const live = versions.ok ? versions.versions.find((v) => v.live) : undefined;
   if (!versions.ok || live === undefined) {
     await refresh();
-    status(versions.ok ? `この${kind}はすでに公開されていません。` : said(versions, '非公開にできませんでした。もう一度押してください。'), versions.ok ? '' : 'error');
+    status(versions.ok ? words(kind.notLive) : said(versions, words('posts.unpublish.failed')), versions.ok ? '' : 'error');
     return;
   }
   const res = await call(`/pages/${page.id}/undo-publish`, { versionId: live.id, unpublish: true });
   await refresh();
   // The site may show it only some minutes later (a cache in front, requirements §3.3).
-  if (res.ok) status(shownLater(`「${page.title}」を非公開にしました。下書きとして一覧にあります。`));
-  else status(res.reason === 'not-live' ? 'ほかの人が公開し直したため、非公開にできませんでした。もう一度押してください。' : said(res, '非公開にできませんでした。もう一度押してください。'), 'error');
+  if (res.ok) status(shownLater(words('posts.unpublish.done', { title: page.title })));
+  else status(res.reason === 'not-live' ? words('posts.unpublish.republished') : said(res, words('posts.unpublish.failed')), 'error');
 }
 
 async function restore(page) {
   const res = await call(`/pages/${page.id}/restore`, {});
   await refresh();
-  if (res.ok) status(`「${page.title}」を復元しました。下書きとして一覧にあります。`);
-  else status(res.reason === 'not-deleted' ? `この${words.page}はすでに一覧に戻っています。` : said(res, '復元できませんでした。もう一度押してください。'), 'error');
+  if (res.ok) status(words('posts.restore.done', { title: page.title }));
+  else status(res.reason === 'not-deleted' ? words(kindWords.notDeleted) : said(res, words('posts.restore.failed')), 'error');
 }
 
 // A site of pages: the form takes a path instead of a date, and the header and footer are listed.
 function useSiteWords(siteName) {
   siteMode = true;
-  words = WORDS.site;
+  kindWords = WORDS.site;
   $('site-name').textContent = siteName;
-  document.title = `${siteName} – ${words.list}`;
-  $('new-heading').textContent = '新しいページ';
-  $('create').textContent = '作成';
+  document.title = [siteName, words(kindWords.list)].join(' – ');
+  $('new-heading').textContent = words('posts.new.page');
+  $('create').textContent = words('posts.create');
   $('new-date-field').hidden = true;
   $('new-date').disabled = true;
   showAddress(true);
-  $('list-title').textContent = 'ページ';
-  $('list-hint').textContent = '下書きのページは「削除」でゴミ箱に移せます。公開中のページは、「非公開にする」で下書きにしてから削除します。アドレスを変更したページは、次に公開したときに新しいアドレスへ移ります。';
+  $('list-title').textContent = words('posts.list-title.pages');
+  $('list-hint').textContent = words('posts.hint.pages');
   $('parts').hidden = false;
-  $('trash-label').textContent = 'ゴミ箱';
+  $('trash-label').textContent = words('posts.trash');
 }
 
 // A site with a blog: the form makes a post or a page, the blog's posts are listed first (written
@@ -681,12 +689,12 @@ function useSiteWithBlog(siteName) {
   siteMode = true;
   withBlog = true;
   $('site-name').textContent = siteName;
-  document.title = `${siteName} – 一覧`;
+  document.title = [siteName, words('posts.list.both')].join(' – ');
   $('new-kind').hidden = false;
-  $('list-title').textContent = 'ブログの記事';
+  $('list-title').textContent = words('posts.list-title.blog');
   $('site-pages').hidden = false;
   $('parts').hidden = false;
-  $('trash-label').textContent = 'ゴミ箱';
+  $('trash-label').textContent = words('posts.trash');
   for (const radio of document.querySelectorAll('input[name="kind"]')) radio.addEventListener('change', showKind);
   showKind();
 }
@@ -696,9 +704,9 @@ const kindChosen = () => document.querySelector('input[name="kind"]:checked')?.v
 // The fields of what is made: a post's date, or a page's path.
 function showKind() {
   const page = kindChosen() === 'page';
-  words = page ? WORDS.site : WORDS.blog;
-  $('new-heading').textContent = page ? '新しいページ' : '新しい記事';
-  $('create').textContent = '作成';
+  kindWords = page ? WORDS.site : WORDS.blog;
+  $('new-heading').textContent = words(page ? 'posts.new.page' : 'posts.new.post');
+  $('create').textContent = words('posts.create');
   $('new-date-field').hidden = page;
   $('new-date').disabled = page;
   showAddress(page);
@@ -744,17 +752,17 @@ function checkAddress(submitting = false) {
   let problem = null;
   let path = null;
   if (typed === '' && folder === '') {
-    if (submitting) problem = 'アドレスを入力してください（例: access）。';
+    if (submitting) problem = words('posts.address.enter');
   } else {
     // Its address is the page for addresses not found's, made or not (site.md §11).
-    const pages = notFoundOn ? [...sitePagesNow, { id: NOT_FOUND, title: notFoundNow?.title ?? '見つからないときのページ', path: NOT_FOUND_PATH }] : sitePagesNow;
+    const pages = notFoundOn ? [...sitePagesNow, { id: NOT_FOUND, title: notFoundNow?.title ?? words('posts.not-found.heading'), path: NOT_FOUND_PATH }] : sitePagesNow;
     ({ path, problem } = readAddress(folder, name, pages));
   }
   line.classList.toggle('problem', problem !== null);
   $('new-path').setAttribute('aria-invalid', String(problem !== null));
   if (problem !== null) line.textContent = problem;
-  else if (path !== null) line.textContent = `公開すると ${addressShown(path, siteUrl)} に表示されます。あとから変更できます。`;
-  else line.textContent = '英小文字・数字・ハイフンで入力します（例: access、sponsors）。.html は不要です。あとから変更できます。';
+  else if (path !== null) line.textContent = words('posts.address.at', { address: addressShown(path, siteUrl) });
+  else line.textContent = words('posts.address.hint');
   return problem === null ? path : null;
 }
 
@@ -772,7 +780,7 @@ const ping = await call('/ping');
 if (loginNeeded(ping)) await goToLogin();
 if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === false) {
-  status(said(ping, 'サーバーに接続できません。しばらくしてから開き直してください。'), 'error');
+  status(said(ping, words('posts.no-server')), 'error');
 } else {
   // Which edition (editions.md §6): opened without /e/<id>, the page goes to itself under it, so that
   // it keeps saving to the edition it opened even if another is made live meanwhile.
@@ -798,7 +806,7 @@ if (ping.ok === false) {
     useSiteWords(ping.siteName);
   } else if (typeof ping.blogTitle === 'string') {
     $('site-name').textContent = ping.blogTitle;
-    document.title = `${ping.blogTitle} – 記事一覧`;
+    document.title = [ping.blogTitle, words('posts.list.blog')].join(' – ');
   }
   // The page for addresses not found (site.md §11): a site with its address, not an edition's, whose
   // folders a switch moves.
@@ -807,12 +815,12 @@ if (ping.ok === false) {
   // A blog has a header and footer too (blog.md §8): in its contents page and every post.
   if (ping.parts === true && !siteMode) {
     $('parts').hidden = false;
-    $('parts-hint').textContent = 'ヘッダーとフッターは、記事一覧とすべての記事に表示されます。公開すると、公開中の記事と記事一覧に反映されます。';
+    $('parts-hint').textContent = words('posts.parts.hint-blog');
   }
   // Each language has its header and footer; another language's own is on its pages once published.
   if (siteLangs.length > 1) {
     const [main, other] = [LANG_WORDS[siteLangs[0]], LANG_WORDS[siteLangs[1]]];
-    $('parts-hint').textContent = `ヘッダーとフッターは、その言語のすべてのページに表示されます。${other}のものを公開するまでは、${other}のページにも${main}のものが表示されます。公開すると、公開中のページに反映されます。`;
+    $('parts-hint').textContent = words('posts.parts.hint-langs', { main, other });
   }
   // The ways in to the admins' screens (the plugins, the design, the settings, the import, the editions,
   // the forms' messages) are the navigation's (admin-nav.mjs), asked only by one who may be an admin
@@ -836,7 +844,7 @@ if (ping.ok === false) {
     // 「日時を指定して公開」 in a thing's form too (operations.md §2.3), where the server has schedules,
     // and a writer's 「公開を依頼」 (review.md §5).
     entries = createEntries(ping.types, { call, said, rowButton, refresh, status, taken: () => taken, langs: siteLangs, media: mediaUi, schedules: scheduleInEntries(), reviews: madeOr(() => reviewUi?.entryReview({ call })) });
-    $('trash-label').textContent = 'ゴミ箱';
+    $('trash-label').textContent = words('posts.trash');
     window.addEventListener('hashchange', route);
   }
   // The requests waiting, a thing's named with its type and opened in its form.
@@ -896,8 +904,8 @@ async function createPage(title) {
   }
   if (!res.ok) {
     const why = {
-      'path-taken': `アドレス「${addressShown(path, siteUrl)}」は、ほかのページ（ゴミ箱のページを含む）が使っています。別の名前にしてください。`,
-      'invalid-path': 'このアドレスは使えません。英小文字・数字・ハイフンで入力してください。',
+      'path-taken': words('posts.create.path-taken', { address: addressShown(path, siteUrl) }),
+      'invalid-path': words('posts.create.invalid-path'),
     }[res.reason];
     if (why) {
       status('');
@@ -907,7 +915,7 @@ async function createPage(title) {
       $('new-path').focus();
       return;
     }
-    status(said(res, 'ページを作成できませんでした。もう一度押してください。'), 'error');
+    status(said(res, words('posts.create.page-failed')), 'error');
     return;
   }
   location.href = `index.html#p=${id}`;
@@ -917,7 +925,7 @@ $('new-post').addEventListener('submit', async (event) => {
   event.preventDefault();
   const title = cleanTitle($('new-title').value);
   if (!title) {
-    status('タイトルは 1 行、120 文字以内にしてください。', 'error');
+    status(words('posts.create.title'), 'error');
     return;
   }
   $('create').disabled = true;
@@ -928,13 +936,13 @@ $('new-post').addEventListener('submit', async (event) => {
     }
     const date = $('new-date').value;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      status('日付を入力してください。', 'error');
+      status(words('posts.create.date'), 'error');
       return;
     }
     const id = newPostId(date);
     const res = await call(`/pages/${id}/load`, { initialSource: postTemplate(title, !postsLayoutOn), meta: { title, date } });
     if (!res.ok) {
-      status(said(res, '記事を作成できませんでした。もう一度押してください。'), 'error');
+      status(said(res, words('posts.create.post-failed')), 'error');
       return;
     }
     location.href = `index.html#p=${id}`;
