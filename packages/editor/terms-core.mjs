@@ -2,6 +2,8 @@
 // the list of posts and terms.html decide without the DOM, tested by terms-core.test.mjs. The server
 // checks the same (Taxonomy.php); these say it before a request is sent.
 
+import { words } from './words.mjs';
+
 export const MAX_NAME = 80;
 export const MAX_DESCRIPTION = 300;
 export const MAX_ON_POST = { category: 20, tag: 50 };
@@ -56,14 +58,14 @@ export function withDescendants(categories, id) {
 }
 
 /** How deep a category is drawn: the server's depth, as the list gives it in tree order. */
-const indent = (c) => '　'.repeat(Math.min(c.depth ?? 0, 6));
+const indent = (c) => '\u3000'.repeat(Math.min(c.depth ?? 0, 6));
 
 /** The choices of the list's filter: all, each category (indented under its parent), and none. */
 export function filterChoices(categories) {
   return [
-    { value: '', label: 'すべて' },
+    { value: '', label: words('terms.filter.all') },
     ...categories.map((c) => ({ value: String(c.id), label: `${indent(c)}${c.name}` })),
-    { value: 'none', label: 'カテゴリーなし' },
+    { value: 'none', label: words('terms.filter.none') },
   ];
 }
 
@@ -93,7 +95,7 @@ export function categoryNames(post, categories) {
 /** The parents a category may be given: none, or any other but those under it (and itself). */
 export function parentChoices(categories, id = null) {
   const out = id === null ? [] : withDescendants(categories, id);
-  return [{ value: '', label: 'なし（一番上）' }, ...categories.filter((c) => !out.includes(c.id)).map((c) => ({ value: String(c.id), label: `${indent(c)}${c.name}` }))];
+  return [{ value: '', label: words('terms.parent.none') }, ...categories.filter((c) => !out.includes(c.id)).map((c) => ({ value: String(c.id), label: `${indent(c)}${c.name}` }))];
 }
 
 /**
@@ -115,20 +117,20 @@ export function tagSuggestions(tags, typed, chosen, max = 8) {
 export function tagNamesProblem(text) {
   const parts = String(text ?? '').split(/[,、，\n]/).map((p) => p.replace(/^[\s　]*[#＃]+/, '').replace(EDGES, '')).filter((p) => p !== '');
   const long = parts.find((p) => [...p].length > MAX_NAME);
-  if (long !== undefined) return `タグの名前は 1 つ ${MAX_NAME} 文字以内にしてください（${[...long].length} 文字の名前があります）。`;
-  return 'タグの名前を入力してください（, で区切ると一度に複数追加できます）。';
+  if (long !== undefined) return words('terms.tag.too-long', { max: MAX_NAME, length: [...long].length });
+  return words('terms.tag.empty');
 }
 
 /** How many posts have it, as the list says it. */
-export const countLabel = (t) => ((t.posts ?? 0) === 0 ? '記事なし' : `記事 ${t.posts} 件（公開中 ${t.published ?? 0} 件）`);
+export const countLabel = (t) => ((t.posts ?? 0) === 0 ? words('terms.count.none') : words('terms.count', { count: t.posts, published: t.published ?? 0 }));
 
 /** Where its page is on the site, from its root: /category/news/, or /blog/category/news/ in a site's blog. */
 export const addressShown = (term, inSite) => `/${inSite ? 'blog/' : ''}${term.address}`;
 
 /** A name taken, in the words of its kind (taxonomy.md §2.3): a category's among its parent's, a tag's among all the tags. */
 const NAME_TAKEN = {
-  category: 'その名前はすでに使われています。カテゴリーは、同じ親カテゴリーの中で同じ名前にできません。',
-  tag: 'その名前のタグはすでにあります（大文字と小文字は区別しません）。別の名前にしてください。',
+  category: words('terms.error.name-taken.category'),
+  tag: words('terms.error.name-taken.tag'),
 };
 
 /**
@@ -137,13 +139,13 @@ const NAME_TAKEN = {
  */
 export function termProblem(reason, kind) {
   return {
-    'invalid-name': '名前は 1 行・80 文字以内で入力してください。',
-    'name-taken': NAME_TAKEN[kind] ?? 'その名前はすでに使われています。別の名前にしてください。',
-    'invalid-parent': 'その親カテゴリーは選べません。自分自身や、その下のカテゴリーは選べません。',
-    'invalid-description': '説明は 1 行・300 文字以内にしてください。',
-    'too-many': '作成できる数の上限（2,000）に達しました。使っていないものを削除してください。',
-    'not-found': 'すでに削除されています。',
-    'invalid-terms': '選んだカテゴリーかタグが削除されたか、数が上限（カテゴリー 20・タグ 50）を超えています。',
-    'not-post': 'カテゴリーとタグは、ブログの記事にだけ付けられます。',
+    'invalid-name': words('terms.error.invalid-name'),
+    'name-taken': NAME_TAKEN[kind] ?? words('terms.error.name-taken'),
+    'invalid-parent': words('terms.error.invalid-parent'),
+    'invalid-description': words('terms.error.invalid-description'),
+    'too-many': words('terms.error.too-many'),
+    'not-found': words('terms.error.not-found'),
+    'invalid-terms': words('terms.error.invalid-terms'),
+    'not-post': words('terms.error.not-post'),
   }[reason];
 }

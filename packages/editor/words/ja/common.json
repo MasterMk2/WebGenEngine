@@ -10,5 +10,7 @@
   "common.password": "パスワード",
   "common.current-password": "現在のパスワード",
   "common.code-or-backup": "確認コード（認証アプリの 6 桁、またはバックアップコード）",
-  "common.list.separator": "、"
+  "common.list.separator": "、",
+  "common.close": "閉じる",
+  "common.sentence.separator": ""
 }

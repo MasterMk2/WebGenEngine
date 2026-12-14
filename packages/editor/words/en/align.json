@@ -1,0 +1,17 @@
+{
+  "align.excerpt": " (“{excerpt}”)",
+  "align.repeat.what": "Of the {count} {member} blocks in the {container}, only number {nth}{about} has {attr} set to “{value}” (the others: “{to}”)",
+  "align.repeat.what-inside": "Of the {count} {member} blocks in the {container}, only the {name} in number {nth}{about} has {attr} set to “{value}” (the others: “{to}”)",
+  "align.repeat.fix": "Fixing it sets it to “{value}”, as the others are",
+  "align.repeat.fix-unset": "Fixing it removes the setting, as the others have none",
+  "align.empty-box.what": "One {name} has nothing in it. It shows as blank space on the published page",
+  "align.empty-text.what": "One {name} is empty. It shows as blank space on the published page",
+  "align.empty-text.what-breaks": "One {name} has only line breaks. It shows as blank space on the published page",
+  "align.fix.delete": "Fixing it deletes it",
+  "align.edge-break.both": "One {name}{about} starts and ends with a line break. Each shows as a blank line on the published page",
+  "align.edge-break.lead": "One {name}{about} starts with a line break. It shows as a blank line on the published page",
+  "align.edge-break.trail": "One {name}{about} ends with a line break. It shows as a blank line on the published page",
+  "align.edge-break.fix": "Fixing it removes the line break",
+  "align.break-run.what": "One {name}{about} uses several line breaks in a row to leave space. Split it into paragraphs to use the theme's spacing",
+  "align.break-run.fix": "Fixing it splits it into {parts} paragraphs"
+}
