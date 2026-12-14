@@ -5,6 +5,7 @@
 // pages (starter-core.mjs) are built from the same patterns.
 
 import { sourceText } from './posts-core.mjs';
+import { words } from './words.mjs';
 
 /** The picture a pattern leaves to be chosen: drawn as "ここに写真" in the preview. */
 export const PLACEHOLDER_IMAGE = 'sample/photo.svg';
@@ -158,17 +159,17 @@ function news(o = {}, links = {}) {
  * ("blog": a site with its blog, where /blog/ is its list), and its lines from (words, links).
  */
 export const PATTERNS = [
-  { id: 'PatternFeatures', name: '特長（3 列のカード）', keywords: 'とくちょう えらばれるりゆう つよみ 強み 選ばれる理由 3列 カード', lines: features },
-  { id: 'PatternServices', name: 'サービス・メニュー（カード）', keywords: 'さーびす めにゅー しょうひん 商品 料理 コース カード', lines: services },
-  { id: 'PatternPricing', name: '料金表', keywords: 'りょうきん ねだん 値段 価格 プラン ひょう 表', lines: pricing },
-  { id: 'PatternFaq', name: 'よくある質問', keywords: 'しつもん FAQ Q&A おりたたみ 折りたたみ', lines: faq },
-  { id: 'PatternOutline', name: '会社・お店の概要（表）', keywords: 'がいよう かいしゃ 会社概要 店舗 てんぽ じょうほう ひょう 表', lines: outline },
-  { id: 'PatternAccess', name: 'アクセス（地図・住所・営業時間）', keywords: 'あくせす ちず じゅうしょ えいぎょうじかん マップ 行き方 交通', lines: access },
-  { id: 'PatternCta', name: 'お問い合わせへの誘導', keywords: 'おといあわせ ゆうどう よやく 予約 申し込み もうしこみ ボタン', lines: cta },
-  { id: 'PatternVoices', name: 'お客様の声', keywords: 'おきゃくさまのこえ かんそう 感想 口コミ くちこみ いんよう 引用 レビュー', lines: voices },
-  { id: 'PatternStaff', name: 'スタッフ・講師の紹介', keywords: 'すたっふ こうし しょうかい メンバー 人 しゃしん 写真', lines: staff },
-  { id: 'PatternMediaText', name: '画像と文章の 2 列', keywords: 'がぞう しゃしん 写真 ぶんしょう 2列 にれつ 横並び', lines: mediaText },
-  { id: 'PatternNews', name: 'お知らせの案内（ブログへ）', keywords: 'おしらせ ぶろぐ ニュース 新着 しんちゃく', needs: 'blog', lines: news },
+  { id: 'PatternFeatures', name: words('patterns.features.name'), keywords: words('patterns.features.keywords'), lines: features },
+  { id: 'PatternServices', name: words('patterns.services.name'), keywords: words('patterns.services.keywords'), lines: services },
+  { id: 'PatternPricing', name: words('patterns.pricing.name'), keywords: words('patterns.pricing.keywords'), lines: pricing },
+  { id: 'PatternFaq', name: words('patterns.faq.name'), keywords: words('patterns.faq.keywords'), lines: faq },
+  { id: 'PatternOutline', name: words('patterns.outline.name'), keywords: words('patterns.outline.keywords'), lines: outline },
+  { id: 'PatternAccess', name: words('patterns.access.name'), keywords: words('patterns.access.keywords'), lines: access },
+  { id: 'PatternCta', name: words('patterns.cta.name'), keywords: words('patterns.cta.keywords'), lines: cta },
+  { id: 'PatternVoices', name: words('patterns.voices.name'), keywords: words('patterns.voices.keywords'), lines: voices },
+  { id: 'PatternStaff', name: words('patterns.staff.name'), keywords: words('patterns.staff.keywords'), lines: staff },
+  { id: 'PatternMediaText', name: words('patterns.media-text.name'), keywords: words('patterns.media-text.keywords'), lines: mediaText },
+  { id: 'PatternNews', name: words('patterns.news.name'), keywords: words('patterns.news.keywords'), needs: 'blog', lines: news },
 ];
 const BY_ID = new Map(PATTERNS.map((p) => [p.id, p]));
 
@@ -218,12 +219,15 @@ export function placeholdersIn(doc) {
   return found;
 }
 
-/** What the editor says when it will not publish with placeholders left (`what`: 公開する, 予約する, 依頼する). */
-export function placeholderWords(found, what = '公開') {
+/**
+ * What the editor says when it will not publish with placeholders left (`what`: what it will not do,
+ * in the screen's words: 公開, 予約, 公開を依頼). Nothing when nothing is left (no caller asks then).
+ */
+export function placeholderWords(found, what = words('patterns.placeholders.publish')) {
   const images = found.filter((f) => f.kind === 'image').length;
   const maps = found.filter((f) => f.kind === 'map').length;
-  const left = [images > 0 ? `仮の写真が ${images} 枚` : '', maps > 0 ? `場所が設定されていない地図が ${maps} つ` : ''].filter(Boolean).join('と、');
   // Where the settings are on a phone: under the preview (editor.css, 900px and less).
-  const how = [images > 0 ? '写真は、選択して設定欄（スマートフォンではプレビューの下）の「画像を選択…」か「メディアから選択…」で置き換えます' : '', maps > 0 ? '地図は、選択して設定欄（スマートフォンではプレビューの下）の「埋め込むアドレス」に、Google マップの「地図を埋め込む」でコピーした HTML を貼り付けます' : ''].filter(Boolean).join('。');
-  return `${left}残っているため、${what}できません。${how}。不要な場合は削除してください。`;
+  if (images > 0 && maps > 0) return words('patterns.placeholders.both', { images, maps, what });
+  if (images > 0) return words('patterns.placeholders.images', { count: images, what });
+  return maps > 0 ? words('patterns.placeholders.maps', { count: maps, what }) : '';
 }
