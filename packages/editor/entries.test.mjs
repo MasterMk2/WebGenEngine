@@ -4,6 +4,9 @@
 // Usage: node --test packages/editor/entries.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+// The words' tables, read as node reads them (WGE_LANG, else Japanese) before the stand-in for the
+// page below makes words.mjs take this for a browser.
+import './words.mjs';
 
 // ------------------------------------------------------------ a stand-in for the page
 

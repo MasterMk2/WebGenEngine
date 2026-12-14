@@ -90,6 +90,31 @@
 | ゴミ箱 | Trash | |
 | 復元 | Restore | |
 | 完全に削除 | Delete permanently | |
+| 切り離す | Detach | 共通パーツをページの中身に戻す |
+| 差し込み口 | Slot | ページごとに変えられる所 |
+| 元の内容に戻す | Restore original content | 差し込み口の中身 |
+| ページ内リンク名 | Anchor name | |
+| 表示の形（データ一覧の） | Display | 「data list display」 |
+| データ一覧 | Data list | |
+| 公開に必須 | Required to publish | |
+| 見つからないときのページ | Not-found page | |
+| 非公開にする | Unpublish | |
+| 元に戻す | Undo | |
+| 予約する | Schedule | |
+| 英語版を作成 | Create English version | 「{lang}版」→「{lang} version」 |
+| レイアウト | Layouts | |
+| アイキャッチ画像 | Featured image | |
+| カテゴリー／タグ | Categories / Tags | |
+| 記事の設定 | Post settings | |
+| 変更なし（エクスポート・インポート） | Unchanged | |
+| 配置のチェック | Layout check | |
+| まとめて修正 | Fix all | |
+| ソース | Source | |
+| プレビュー | Preview | |
+| 検索結果のタイトル | Search result title | |
+| 検索エンジンに表示しない | Hide from search engines | |
+| 選択／選択する（部品を） | Select | |
+| 複製 | Duplicate | |
 
 ### 3.3 段 1a で使った言葉（案。2026-12-13）
 

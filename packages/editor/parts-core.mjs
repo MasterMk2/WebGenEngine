@@ -4,6 +4,7 @@
 // (source-format.md §13).
 
 import { nameFromWords } from './forms-core.mjs';
+import { words } from './words.mjs';
 
 export const PART_PREFIX = 'part-';
 /** Names a part people make may not take (Site::RESERVED_PARTS): the header's and footer's, the layouts'. */
@@ -18,7 +19,7 @@ export const LABEL_MAX = 40;
 
 /** The parts that may be a slot (§8 の 4 A), and what the screens call each. */
 export const SLOT_TYPES = ['Heading', 'Text', 'Button', 'Image'];
-export const SLOT_WORDS = { Heading: '見出し', Text: '文章', Button: 'ボタン', Image: '画像' };
+export const SLOT_WORDS = { Heading: words('parts.slot.heading'), Text: words('parts.slot.text'), Button: words('parts.slot.button'), Image: words('parts.slot.image') };
 
 /** Whether $id is a part people make: part-<name>, not one of the reserved names nor header-…/footer-…. */
 export function isUserPartId(id) {
@@ -290,9 +291,9 @@ export function blockProblem(node) {
   let found = null;
   const walk = (n) => {
     if (found || !n || n.type === 'text' || n.type === 'comment') return;
-    if (n.type === 'Part') found = { code: 'part-nested', words: '共通パーツの中に共通パーツは入れられません。中の共通パーツを「切り離す」か、外してから保存してください。' };
-    else if (['Form', 'Field', 'Submit'].includes(n.type)) found = { code: 'part-form', words: 'フォームを含むまとまりは共通パーツにできません。フォームはページごとに置いてください。' };
-    else if (n.type === 'Heading' && n.props?.level === '1') found = { code: 'part-heading1', words: '見出し 1（ページのタイトル）を含むまとまりは共通パーツにできません。見出し 2〜6 にしてから保存してください。' };
+    if (n.type === 'Part') found = { code: 'part-nested', words: words('parts.block.nested') };
+    else if (['Form', 'Field', 'Submit'].includes(n.type)) found = { code: 'part-form', words: words('parts.block.form') };
+    else if (n.type === 'Heading' && n.props?.level === '1') found = { code: 'part-heading1', words: words('parts.block.heading1') };
     (n.children ?? []).forEach(walk);
   };
   walk(node);
@@ -352,30 +353,30 @@ export function slotWrite(part, slot, list, now, own) {
 
 /** A part's row in the list of pages (posts.html): its state (a plugin's: whose) and how many pages use it. */
 export function partStateWords(part) {
-  const state = part.plugin ? `プラグイン「${part.plugin.name}」` : part.published ? '公開中' : '下書き（どのページにも表示されていません）';
-  if (part.uses === 0) return `${state}・まだどのページにも置いていません`;
-  const live = part.usesLive === part.uses ? '' : `（公開中は ${part.usesLive} ページ）`;
-  return `${state}・${part.uses} ページで使用${live}`;
+  const state = part.plugin ? words('parts.state.plugin', { name: part.plugin.name }) : part.published ? words('parts.state.published') : words('parts.state.draft');
+  if (part.uses === 0) return words('parts.state.unused', { state });
+  return part.usesLive === part.uses ? words('parts.state.used', { state, count: part.uses }) : words('parts.state.used-live', { state, count: part.uses, live: part.usesLive });
 }
 
 /** The pages a refusal (409 part-in-use) names, as one line: 「A」「B」ほか 2 ページ. */
 export function pagesWords(pages, max = 3) {
-  const titles = (Array.isArray(pages) ? pages : []).map((p) => `「${p.title || p.id}」`);
-  return titles.length > max ? `${titles.slice(0, max).join('')}ほか ${titles.length - max} ページ` : titles.join('');
+  const titles = (Array.isArray(pages) ? pages : []).map((p) => words('parts.pages.quoted', { title: p.title || p.id }));
+  const separator = words('parts.pages.separator');
+  return titles.length > max ? words('parts.pages.more', { list: titles.slice(0, max).join(separator), count: titles.length - max }) : titles.join(separator);
 }
 
 /** Why a part was not deleted or taken off the site (409 part-in-use), and what to do. */
 export function inUseWords(label, pages, doing) {
   const where = pagesWords(pages);
   return doing === 'delete'
-    ? `共通パーツ「${label}」は${where}で使われているため削除できません。各ページで共通パーツを「切り離す」か削除してから、もう一度押してください。`
-    : `共通パーツ「${label}」は公開中のページ${where}で使われているため非公開にできません。各ページで共通パーツを「切り離す」か削除して公開してから、もう一度押してください。`;
+    ? words('parts.in-use.delete', { label, pages: where })
+    : words('parts.in-use.unpublish', { label, pages: where });
 }
 
 /** What publishing a part does to the site, said before it is published (§2.6); null when no page on the site uses it. */
 export function publishImpactWords(label, usesLive) {
   if (!Number.isInteger(usesLive) || usesLive <= 0) return null;
-  return `共通パーツ「${label}」は公開中のページ ${usesLive} 件で使われています。公開すると、それらのページもすぐに更新されます。公開しますか？`;
+  return words('parts.publish.impact', { label, count: usesLive });
 }
 
 /**
@@ -402,18 +403,18 @@ export function partProblemsFrom(listed) {
 /** The words above the list of those pages: its parts', or its parts' and its lists' displays' when one is of a display. */
 export function partProblemsHead(problems) {
   return problems.some((p) => p.code === 'display-missing')
-    ? '共通パーツやデータ一覧の表示の形の都合で、意図どおりに公開できていないページがあります。ページを開いて確認してください。'
-    : '共通パーツの都合で、意図どおりに公開できていないページがあります。ページを開いて、共通パーツか、そのページに入れた内容を直してください。';
+    ? words('parts.problems.head-display')
+    : words('parts.problems.head');
 }
 
 /** What became of a page its part did not go into as written, in the list's words ($labelOf names a part, $slotLabel a part's slot). */
 export function partProblemWords(problem, labelOf = (name) => name, slotLabel = (part, slot) => slot) {
   // A list whose display cannot be used (the plugin off, the type or its fields not as it takes them).
-  if (problem.code === 'display-missing') return `データ一覧の表示の形「${problem.display}」が使えないため、表示の形なしで表示されています。プラグインが有効か、データの種類が合っているか確認してください。`;
-  const part = `共通パーツ「${labelOf(problem.part)}」`;
-  if (problem.code === 'part-fill') return `${part}の「${slotLabel(problem.part, problem.slot)}」に入れた内容が合わないため、共通パーツの元の内容で表示されています。`;
-  const why = problem.reason === 'part-too-large' ? 'を入れるとページが大きくなりすぎるため' : problem.reason === 'part-missing' ? 'がないため' : 'を入れられないため';
-  return `${part}${why}、更新できず、前の内容のまま公開されています。`;
+  if (problem.code === 'display-missing') return words('parts.problem.display-missing', { display: problem.display });
+  const part = labelOf(problem.part);
+  if (problem.code === 'part-fill') return words('parts.problem.fill', { part, slot: slotLabel(problem.part, problem.slot) });
+  if (problem.reason === 'part-too-large') return words('parts.problem.too-large', { part });
+  return problem.reason === 'part-missing' ? words('parts.problem.missing', { part }) : words('parts.problem.kept', { part });
 }
 
 /** The Fills listed before a part is published, at most (the rest counted). */
@@ -429,28 +430,28 @@ const UNFIT_SHOWN = 5;
 export function partImpactWords(label, impact, slotLabel = (name) => name) {
   const pages = Array.isArray(impact?.pages) ? impact.pages : [];
   if (pages.length === 0) return null;
-  const head = `共通パーツ「${label}」は公開中のページ ${pages.length} 件（${pagesWords(pages)}）で使われています。公開すると、それらのページもすぐに更新されます。`;
+  const head = words('parts.impact.head', { label, count: pages.length, pages: pagesWords(pages) });
   const unfit = (Array.isArray(impact?.unfit) ? impact.unfit : []).filter((u) => u && ['part-unused', 'part-fill', 'kept'].includes(u.code));
-  if (unfit.length === 0) return `${head}公開しますか？`;
+  if (unfit.length === 0) return words('parts.impact.ask', { head });
   const line = (u) => {
-    const page = `「${u.title || u.id}」`;
-    if (u.code === 'part-unused') return `・${page}の「${slotLabel(u.slot)}」：差し込み口がなくなるため、入れた内容は表示されません。`;
-    if (u.code === 'part-fill') return `・${page}の「${slotLabel(u.slot)}」：入れた内容が合わないため、共通パーツの元の内容で表示されます。`;
-    return `・${page}：${u.reason === 'part-too-large' ? 'ページが大きくなりすぎるため' : '共通パーツを入れられないため'}、前の内容のまま更新されません。`;
+    const page = u.title || u.id;
+    if (u.code === 'part-unused') return words('parts.impact.unused', { page, slot: slotLabel(u.slot) });
+    if (u.code === 'part-fill') return words('parts.impact.fill', { page, slot: slotLabel(u.slot) });
+    return u.reason === 'part-too-large' ? words('parts.impact.too-large', { page }) : words('parts.impact.kept', { page });
   };
-  const more = unfit.length > UNFIT_SHOWN ? `ほか ${unfit.length - UNFIT_SHOWN} 件\n` : '';
-  return `${head}\n次のページでは、差し込み口が合わなくなります。\n${unfit.slice(0, UNFIT_SHOWN).map(line).join('\n')}\n${more}公開しますか？`;
+  const more = unfit.length > UNFIT_SHOWN ? [words('parts.impact.more', { count: unfit.length - UNFIT_SHOWN }), ''].join('\n') : '';
+  return words('parts.impact.unfit', { head, lines: unfit.slice(0, UNFIT_SHOWN).map(line).join('\n'), more });
 }
 
 /** The words of a refusal of a page's publish because of its parts (§2.5), with the part's name to show. */
 export function partRefusalWords(res, labelOf = (name) => name) {
   const label = typeof res?.part === 'string' ? labelOf(res.part) : '';
   switch (res?.reason) {
-    case 'part-missing': return `共通パーツ「${label}」がありません（削除されたか、名前が違います）。ページから外すか、共通パーツを作り直してから公開してください`;
-    case 'part-unpublished': return `共通パーツ「${label}」をまだ公開していません。ページ一覧の「共通パーツ」から開いて公開してから、このページを公開してください`;
-    case 'part-fill': return `共通パーツ「${label}」の「${res.slot ?? ''}」に、入れられない内容があります（画像のところに文字、ボタンにリンクなど）。右の欄の「元の内容に戻す」で戻してから公開してください`;
-    case 'part-too-large': return `共通パーツ「${label}」を入れると、ページが大きくなりすぎます。置く数を減らしてから公開してください`;
-    case 'part-slot': return '「slot」は共通パーツの中だけで使えます。ソースから slot="…" を削除してから保存してください';
+    case 'part-missing': return words('parts.refusal.missing', { label });
+    case 'part-unpublished': return words('parts.refusal.unpublished', { label });
+    case 'part-fill': return words('parts.refusal.fill', { label, slot: res.slot ?? '' });
+    case 'part-too-large': return words('parts.refusal.too-large', { label });
+    case 'part-slot': return words('parts.refusal.slot');
     default: return null;
   }
 }

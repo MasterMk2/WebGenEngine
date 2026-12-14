@@ -4,6 +4,7 @@
 // hand before (pageHref: /access.html, /, /en/, /blog/), so the server and the writer are unchanged.
 
 import { isPart, LANG_WORDS, pageHref, pairPages } from './posts-core.mjs';
+import { words } from './words.mjs';
 
 /** The choice that shows the field to type an address of somewhere else. No page's address
  *  (they all start with "/"). */
@@ -31,7 +32,7 @@ export function linkChoices(res, langs = []) {
   ordered.push(...orphans);
   const label = (p) => {
     const title = typeof p.title === 'string' && p.title.trim() !== '' ? p.title.trim() : pageHref(p.path);
-    return typeof p.lang === 'string' && typeof p.of === 'string' ? `${title}（${LANG_WORDS[p.lang] ?? p.lang}）` : title;
+    return typeof p.lang === 'string' && typeof p.of === 'string' ? words('editor-aux.link.lang-suffix', { title, lang: LANG_WORDS[p.lang] ?? p.lang }) : title;
   };
   const choices = [];
   for (const p of ordered) {
@@ -39,11 +40,11 @@ export function linkChoices(res, langs = []) {
     if (choices.some((c) => c.href === href)) continue;
     choices.push({ href, label: label(p), alt: `/${p.path}` });
   }
-  if (Array.isArray(res.sitePages) && !choices.some((c) => c.href === BLOG_HREF)) choices.push({ href: BLOG_HREF, label: 'ブログ（記事一覧）', alt: `${BLOG_HREF}index.html` });
+  if (Array.isArray(res.sitePages) && !choices.some((c) => c.href === BLOG_HREF)) choices.push({ href: BLOG_HREF, label: words('editor-aux.link.blog'), alt: `${BLOG_HREF}index.html` });
   // Two pages of the same title are told apart by their address.
   const seen = new Map();
   for (const c of choices) seen.set(c.label, (seen.get(c.label) ?? 0) + 1);
-  return choices.map((c) => (seen.get(c.label) > 1 ? { ...c, label: `${c.label}（${c.href}）` } : c));
+  return choices.map((c) => (seen.get(c.label) > 1 ? { ...c, label: words('editor-aux.link.duplicate-href', { label: c.label, href: c.href }) } : c));
 }
 
 /** The choice an address written is, or null (somewhere else, a place in a page, or not one of them). */

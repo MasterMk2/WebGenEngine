@@ -4,6 +4,10 @@
 // without it stays as it was.
 
 import { blockProblem, blockWord, definitionFrom, fillIndex, fillUsed, headOf, isUserPartId, labelOk, nameFor, nameOk, partIdOf, partNode, slotCandidates, SLOT_IDS, slotLabels, SLOT_MAX, slotsOf, SLOT_WORDS, wordsOf } from './parts-core.mjs';
+import { words, wordsParts } from './words.mjs';
+
+// What a slot's switch calls its block, inside a sentence ("this heading").
+const SLOT_NOUNS = { Heading: words('parts.noun.heading'), Text: words('parts.noun.text'), Button: words('parts.noun.button'), Image: words('parts.noun.image') };
 
 const el = (tag, props = {}, kids = []) => {
   const e = Object.assign(document.createElement(tag), props);
@@ -22,9 +26,9 @@ export function openSaveDialog(ctx) {
   const { sf, node } = ctx;
   const dialog = el('dialog', { className: 'align-dialog parts-dialog' });
   dialog.setAttribute('aria-labelledby', 'parts-dialog-title');
-  const title = el('h2', { id: 'parts-dialog-title', textContent: '共通パーツとして保存' });
+  const title = el('h2', { id: 'parts-dialog-title', textContent: words('parts.dialog.title') });
   const problem = blockProblem(node);
-  const close = el('button', { type: 'button', textContent: 'キャンセル' });
+  const close = el('button', { type: 'button', textContent: words('common.cancel') });
   close.addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => {
     dialog.remove();
@@ -37,11 +41,11 @@ export function openSaveDialog(ctx) {
     close.focus();
     return;
   }
-  const intro = el('p', { className: 'note', textContent: '選んだまとまりを、ほかのページにも置ける共通パーツにします。共通パーツを直すと、置いたすべてのページに反映されます。' });
+  const intro = el('p', { className: 'note', textContent: words('parts.dialog.intro') });
 
   // The name, first: what the list and the insert menu call it.
   const label = el('input', { id: 'part-label', type: 'text', maxLength: 40, autocomplete: 'off', required: true });
-  const labelField = el('div', { className: 'field' }, [el('label', { htmlFor: 'part-label', textContent: '共通パーツの名前' }), label]);
+  const labelField = el('div', { className: 'field' }, [el('label', { htmlFor: 'part-label', textContent: words('parts.dialog.label') }), label]);
   const taken = new Set([...ctx.rows.keys()]);
   const nameInput = el('input', { id: 'part-name', type: 'text', maxLength: 32, autocomplete: 'off', spellcheck: false });
   nameInput.setAttribute('autocapitalize', 'off');
@@ -57,9 +61,9 @@ export function openSaveDialog(ctx) {
     nameShown.textContent = nameInput.value;
   });
   const nameMore = el('details', { className: 'parts-name-more' }, [
-    el('summary', {}, ['ソースでの名前：', nameShown, '（変更する）']),
-    el('div', { className: 'field' }, [el('label', { htmlFor: 'part-name', textContent: 'ソースでの名前（英小文字・数字・ハイフン、32 文字まで）' }), nameInput]),
-    el('p', { className: 'note', textContent: 'ページのソースに <Part name="…"> と書かれる名前です。名前から作るので、ふつうは変更しなくてかまいません。' }),
+    el('summary', {}, wordsParts('parts.dialog.name-shown', { name: nameShown })),
+    el('div', { className: 'field' }, [el('label', { htmlFor: 'part-name', textContent: words('parts.dialog.name') }), nameInput]),
+    el('p', { className: 'note', textContent: words('parts.dialog.name-note') }),
   ]);
 
   // The slots: what may change on each page. All at first; one left out is the same on every page.
@@ -67,33 +71,33 @@ export function openSaveDialog(ctx) {
   const labels = slotLabels(candidates);
   const boxes = candidates.map((c, i) => {
     const box = el('input', { type: 'checkbox', checked: true, id: `part-slot-${i}` });
-    const now = c.now === '' ? '' : `：${c.now}`;
-    return { c, label: labels[i], box, row: el('li', {}, [box, el('label', { htmlFor: box.id, textContent: `${labels[i]}${now}` })]) };
+    const text = c.now === '' ? labels[i] : words('parts.dialog.slot-now', { label: labels[i], now: c.now });
+    return { c, label: labels[i], box, row: el('li', {}, [box, el('label', { htmlFor: box.id, textContent: text })]) };
   });
-  const slotsHead = el('p', { className: 'parts-slots-head', textContent: candidates.length > 0 ? 'ページごとに変えられるところ（差し込み口）' : '' });
+  const slotsHead = el('p', { className: 'parts-slots-head', textContent: candidates.length > 0 ? words('parts.dialog.slots') : '' });
   const slotsNote = el('p', { className: 'note', textContent: candidates.length > 0
-    ? '印を付けたところは、置いたページごとに文字や画像を変えられます。外したところは、どのページでも同じ内容になります。'
-    : 'このまとまりには、ページごとに変えられる見出し・文章・ボタン・画像がありません。どのページでも同じ内容になります。' });
+    ? words('parts.dialog.slots-note')
+    : words('parts.dialog.no-slots') });
   const list = el('ul', { className: 'align-choices parts-slots' }, boxes.map((b) => b.row));
   const said = el('p', { className: 'problem' });
   said.setAttribute('aria-live', 'polite');
   const publishing = ctx.canPublish();
-  const save = el('button', { type: 'submit', className: 'primary', textContent: publishing ? '保存して公開' : '下書きとして保存' });
+  const save = el('button', { type: 'submit', className: 'primary', textContent: publishing ? words('parts.dialog.save-publish') : words('parts.dialog.save-draft') });
   const after = el('p', { className: 'note', textContent: publishing
-    ? '保存すると共通パーツを公開し、このページの選んだまとまりを共通パーツに置き換えます（このページは、公開するまで公開中のページに反映されません）。'
-    : '公開する権限が無いため、共通パーツを下書きとして保存します。公開する権限のある人が公開すると、ページに置けるようになります。このページは変わりません。' });
+    ? words('parts.dialog.publish-note')
+    : words('parts.dialog.draft-note') });
   const form = el('form', { className: 'parts-form' }, [labelField, nameMore, slotsHead, slotsNote, list, after, said, el('div', { className: 'align-actions' }, [save, close])]);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     said.textContent = '';
     const name = nameInput.value.trim();
     if (!labelOk(label.value)) {
-      said.textContent = '共通パーツの名前を、1 行・40 文字以内で入力してください。書字方向を変える文字や表示されない文字は使えません。';
+      said.textContent = words('parts.dialog.label-bad');
       label.focus();
       return;
     }
     if (!nameOk(name) || !isUserPartId(partIdOf(name)) || taken.has(name)) {
-      said.textContent = taken.has(name) ? `ソースでの名前「${name}」は、ほかの共通パーツが使っています。別の名前にしてください。` : 'ソースでの名前は、英小文字で始まる英小文字・数字・ハイフンにしてください（header・footer・page などは使えません）。';
+      said.textContent = taken.has(name) ? words('parts.dialog.name-taken', { name }) : words('parts.dialog.name-bad');
       nameMore.open = true;
       nameInput.focus();
       return;
@@ -103,7 +107,7 @@ export function openSaveDialog(ctx) {
     try {
       done = await saveAsPart(ctx, { label: label.value.trim(), name, chosen: boxes.filter((b) => b.box.checked), publishing });
     } catch (err) {
-      done = { ok: false, words: `保存できませんでした（${err?.message ?? err}）。` };
+      done = { ok: false, words: words('parts.save.failed', { why: err?.message ?? err }) };
     }
     save.disabled = false;
     if (done.ok) dialog.close();
@@ -132,22 +136,22 @@ async function saveAsPart(ctx, { label, name, chosen, publishing }) {
   const meta = { label, slots: slots.map((s) => ({ name: s.name, label: s.label })) };
   // The page must take the Part where the block is, before the part is made and published.
   const misfit = publishing ? ctx.canReplace(partNode(name, meta.slots)) : null;
-  if (misfit) return { ok: false, words: `ここには共通パーツを置けないため、保存しませんでした（${misfit}）。` };
+  if (misfit) return { ok: false, words: words('parts.save.misfit', { why: misfit }) };
   const id = partIdOf(name);
   const made = await ctx.postJson(`../api/pages/${id}/load`, { initialSource: source, meta });
   // A part of that name made meanwhile (or in the bin) answers with its own draft: never written over.
   if (!made.ok || made.draft?.revision !== 0 || made.draft?.source !== source) {
-    return { ok: false, words: made.ok ? `ソースでの名前「${name}」は、ほかの共通パーツ（ゴミ箱のものを含む）が使っています。別の名前にしてください。` : (made.message || '共通パーツを保存できませんでした。もう一度押してください。') };
+    return { ok: false, words: made.ok ? words('parts.save.name-taken', { name }) : (made.message || words('parts.save.retry')) };
   }
   if (!publishing) {
     await ctx.reload();
-    ctx.status(`共通パーツ「${label}」を下書きとして保存しました。公開する権限のある人が「ページ一覧」の「共通パーツ」から公開すると、ページに置けるようになります`, 'ok');
+    ctx.status(words('parts.save.draft', { label }), 'ok');
     return { ok: true };
   }
   const published = await ctx.postJson(`../api/pages/${id}/publish`, { revision: 0 });
   await ctx.reload();
   if (!published.ok) {
-    ctx.status(`共通パーツ「${label}」を下書きとして保存しましたが、公開できませんでした（${published.message || 'もう一度お試しください'}）。このページは変わっていません。「ページ一覧」の「共通パーツ」から公開できます`, 'error');
+    ctx.status(words('parts.save.not-published', { label, why: published.message || words('parts.save.try-again') }), 'error');
     return { ok: true };
   }
   const at = ctx.path;
@@ -156,7 +160,7 @@ async function saveAsPart(ctx, { label, name, chosen, publishing }) {
     sf.edit.remove(doc, at);
     sf.edit.insert(doc, parent, at.at(-1), partNode(name, meta.slots));
   }, at);
-  if (put) ctx.status(`共通パーツ「${label}」を保存して公開し、このまとまりを共通パーツに置き換えました。ほかのページには、＋ の「共通パーツ」から置けます`, 'ok', { label: '元に戻す（置き換えだけ）', run: ctx.undo });
+  if (put) ctx.status(words('parts.save.done', { label }), 'ok', { label: words('parts.save.undo'), run: ctx.undo });
   return { ok: true };
 }
 
@@ -170,26 +174,26 @@ async function saveAsPart(ctx, { label, name, chosen, publishing }) {
 export function slotSwitch(ctx) {
   const { node } = ctx;
   const name = typeof node.props?.slot === 'string' ? node.props.slot : null;
-  const what = SLOT_WORDS[node.type] ?? '部品';
+  const what = SLOT_NOUNS[node.type] ?? words('parts.noun.block');
   const box = el('input', { type: 'checkbox', id: 'slot-switch', checked: name !== null, disabled: name === null && ctx.full });
   box.addEventListener('change', () => (box.checked ? ctx.onAdd() : ctx.onRemove()));
-  const row = el('div', { className: 'slot-switch-row' }, [box, el('label', { htmlFor: 'slot-switch', textContent: 'ページごとに変えられるようにする（差し込み口）' })]);
+  const row = el('div', { className: 'slot-switch-row' }, [box, el('label', { htmlFor: 'slot-switch', textContent: words('parts.slot-switch.label') })]);
   const out = el('div', { className: 'slot-switch' }, [row]);
   if (name === null) {
     out.append(el('p', { className: 'note', textContent: ctx.full
-      ? `差し込み口は 1 つの共通パーツに ${SLOT_MAX} 個までです。ほかの差し込み口を解除してから、チェックを付けてください。`
-      : `チェックを付けると、この共通パーツを置いたページごとに、この${what}の内容を変えられるようになります。公開するまで、置いたページは変わりません。` }));
+      ? words('parts.slot-switch.full', { count: SLOT_MAX })
+      : words('parts.slot-switch.off', { what }) }));
     return [out];
   }
-  const said = el('p', { className: 'slot-switch-name' }, [`差し込み口の名前：${ctx.label ?? name}`]);
+  const said = el('p', { className: 'slot-switch-name' }, [words('parts.slot-switch.name', { name: ctx.label ?? name })]);
   if (ctx.sourceShown) said.append(' ', el('code', { textContent: `slot="${name}"` }));
   out.append(said);
   if (ctx.twice) {
-    out.append(el('p', { className: 'problem', textContent: `ほかの部品にも同じ差し込み口「${ctx.label ?? name}」が付いています。このままでは保存できません。どちらかの差し込み口を解除してください。` }));
+    out.append(el('p', { className: 'problem', textContent: words('parts.slot-switch.twice', { name: ctx.label ?? name }) }));
   }
   out.append(el('p', { className: 'note', textContent: ctx.live
-    ? `置いたページごとに、この${what}の内容を変えられます。チェックを外して公開すると、各ページでこの差し込み口に入れた内容は表示されなくなります（ページのソースには残ります）。公開の前に、影響するページを確認できます。`
-    : `置いたページごとに、この${what}の内容を変えられます（公開すると、置いたページで変えられるようになります）。` }));
+    ? words('parts.slot-switch.live', { what })
+    : words('parts.slot-switch.draft', { what }) }));
   return [out];
 }
 
@@ -200,10 +204,10 @@ export function slotSwitch(ctx) {
  */
 export function pageSlotNote(ctx) {
   const name = ctx.node.props.slot;
-  const words = el('p', { className: 'problem', textContent: 'この部品には差し込み口が付いています。差し込み口は共通パーツの中でだけ使えるため、このままではページを保存できません。' });
-  if (ctx.sourceShown) words.append(' ', el('code', { textContent: `slot="${name}"` }));
-  const off = ctx.button('差し込み口を解除', ctx.onRemove);
-  return [el('div', { className: 'slot-switch' }, [words, el('div', {}, [off])])];
+  const note = el('p', { className: 'problem', textContent: words('parts.page-slot.note') });
+  if (ctx.sourceShown) note.append(' ', el('code', { textContent: `slot="${name}"` }));
+  const off = ctx.button(words('parts.page-slot.remove'), ctx.onRemove);
+  return [el('div', { className: 'slot-switch' }, [note, el('div', {}, [off])])];
 }
 
 /**
@@ -217,10 +221,10 @@ export function partPanel(ctx) {
   const out = [];
   const label = row?.label ?? node.props.name;
   // A plugin's part (nocode-plugins.md §4.1): the plugin decides its content; it is not opened here.
-  const state = !row ? 'この名前の共通パーツはありません（削除されたか、名前が違います）。このままでは公開できません。'
-    : row.plugin ? `プラグイン「${row.plugin.name}」の共通パーツです。内容はプラグインで決まっていて、ここでは編集できません。ページごとに変えられるのは、下の差し込み口だけです。`
-      : !row.published ? 'この共通パーツはまだ公開されていません。公開するまで、このページを公開できません。'
-        : '共通パーツの内容は、すべてのページで共通です。ページごとに変えられるのは、下の差し込み口だけです。';
+  const state = !row ? words('parts.settings.missing')
+    : row.plugin ? words('parts.settings.plugin', { name: row.plugin.name })
+      : !row.published ? words('parts.settings.unpublished')
+        : words('parts.settings.shared');
   out.push(el('p', { className: 'part-name' }, [el('strong', { textContent: `「${label}」` }), el('span', { className: 'note', textContent: ` ${state}` })]));
   const slots = def ? slotsOf(ctx.sf.toJSON(def).children) : [];
   const slotLabel = (s) => row?.slots.find((m) => m.name === s.name)?.label ?? SLOT_WORDS[s.type] ?? s.name;
@@ -231,42 +235,42 @@ export function partPanel(ctx) {
     const changed = fillUsed(fill);
     const own = s.path.reduce((n, k) => n.children[k], ctx.sf.toJSON(def));
     const shown = s.type === 'Image' ? String(fill?.props?.src ?? own.props.src ?? '').split('/').pop() : headOf(wordsOf(fill && fill.children.length > 0 ? fill : own), 30);
-    box.append(el('p', { className: 'part-slot-head' }, [el('strong', { textContent: slotLabel(s) }), el('span', { className: 'note', textContent: changed ? '（このページ用に変更）' : '（共通パーツの内容のまま）' })]));
+    box.append(el('p', { className: 'part-slot-head' }, [el('strong', { textContent: slotLabel(s) }), el('span', { className: 'note', textContent: changed ? words('parts.settings.changed') : words('parts.settings.unchanged') })]));
     if (shown) box.append(el('p', { className: 'part-slot-now', textContent: shown }));
     if (s.type === 'Image') {
-      box.append(ctx.button('画像を選択…', (e) => ctx.chooseImage(s.name, fill?.props?.src ?? own.props.src ?? '', e.currentTarget)));
+      box.append(ctx.button(words('parts.settings.choose-image'), (e) => ctx.chooseImage(s.name, fill?.props?.src ?? own.props.src ?? '', e.currentTarget)));
       const alt = el('input', { type: 'text', value: fill?.props?.alt ?? own.props.alt ?? '', autocomplete: 'off', id: `slot-alt-${s.name}` });
       alt.addEventListener('change', () => ctx.setFill(s.name, 'alt', alt.value));
-      box.append(ctx.field('代替テキスト（読み上げ用）', `slot-alt-${s.name}`, alt));
+      box.append(ctx.field(words('parts.settings.alt'), `slot-alt-${s.name}`, alt));
     } else if (s.type === 'Button') {
       const picker = ctx.linkPicker({ id: `slot-href-${s.name}`, value: fill?.props?.href ?? own.props.href ?? '', onChange: (v) => ctx.setFill(s.name, 'href', v) });
       if (picker) box.append(picker);
-      box.append(el('p', { className: 'note', textContent: 'ボタンの文字は、プレビューのボタンをクリックしてそのまま入力できます。' }));
+      box.append(el('p', { className: 'note', textContent: words('parts.settings.button-note') }));
     } else {
-      box.append(el('p', { className: 'note', textContent: 'プレビューの文字をクリックして、そのまま書き換えられます。' }));
+      box.append(el('p', { className: 'note', textContent: words('parts.settings.text-note') }));
     }
-    if (changed) box.append(ctx.button('元の内容に戻す', () => ctx.revertFill(s.name)));
+    if (changed) box.append(ctx.button(words('parts.settings.revert'), () => ctx.revertFill(s.name)));
     out.push(box);
   }
   // A Fill whose slot the part no longer has: shown nowhere (§2.5), so it may go.
   node.children.forEach((c, i) => {
     if (c.type !== 'Fill' || slots.some((s) => s.name === c.props.slot) || !def) return;
     out.push(el('div', { className: 'part-slot' }, [
-      el('p', { className: 'note', textContent: `「${c.props.slot}」は、この共通パーツにありません（入れた内容は表示されません）。` }),
-      ctx.button('削除', () => ctx.removeFill(i), 'danger'),
+      el('p', { className: 'note', textContent: words('parts.settings.no-slot', { slot: c.props.slot }) }),
+      ctx.button(words('parts.settings.delete'), () => ctx.removeFill(i), 'danger'),
     ]));
   });
-  if (def && slots.length === 0) out.push(el('p', { className: 'note', textContent: 'この共通パーツには、ページごとに変えられるところがありません。' }));
+  if (def && slots.length === 0) out.push(el('p', { className: 'note', textContent: words('parts.settings.no-slots') }));
   const actions = el('div', { className: 'table-actions' });
-  if (row && !row.plugin) actions.append(ctx.button('共通パーツを編集', ctx.openPart));
+  if (row && !row.plugin) actions.append(ctx.button(words('parts.settings.edit'), ctx.openPart));
   if (def) {
-    const off = ctx.button('切り離す', ctx.detach);
-    off.title = 'このページの分だけ、ふつうの部品に戻します。共通パーツを直しても、このページには反映されなくなります';
+    const off = ctx.button(words('parts.settings.detach'), ctx.detach);
+    off.title = words('parts.settings.detach-title');
     actions.append(off);
   }
   out.push(actions);
   out.push(el('p', { className: 'note', textContent: row?.plugin
-    ? 'プラグインを新しいバージョンに更新すると、置いたすべてのページに反映されます。「切り離す」と、このページの分だけ、ふつうの部品（見出し・文章など）に戻り、自由に変えられるようになります。'
-    : '「共通パーツを編集」で開いて直し、公開すると、置いたすべてのページに反映されます。「切り離す」と、このページの分だけ、ふつうの部品（見出し・文章など）に戻り、自由に変えられるようになります。' }));
+    ? words('parts.settings.plugin-note')
+    : words('parts.settings.note') }));
   return out;
 }

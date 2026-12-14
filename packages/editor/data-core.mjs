@@ -4,6 +4,7 @@
 // fields: [{ name, label, type, required, max?, maxSide?, values?, to?, hint? }] }.
 
 import { MAX_SIDE, MAX_SIDE_MAX, MAX_SIDE_MIN } from './media-core.mjs';
+import { words } from './words.mjs';
 
 export const PREFIX = 'data-';
 const KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -275,11 +276,11 @@ export function readKey(type, value, taken = new Set()) {
   const typed = typedKey(value);
   if (typed === '') return { key: null, problem: null };
   const example = keyExample(type, taken);
-  if (/[^\x00-\x7f]/.test(typed)) return { key: null, problem: `日本語などは使えません。英小文字・数字・ハイフンで入力してください（例: ${example}）。` };
+  if (/[^\x00-\x7f]/.test(typed)) return { key: null, problem: words('data.key.non-ascii', { example }) };
   const key = cleanKey(value);
-  if (key === null) return { key: null, problem: `英小文字・数字をハイフンでつないで入力してください（例: ${example}）。` };
-  if (key.length > keyMax(type)) return { key: null, problem: `${keyMax(type)} 文字以内にしてください（現在 ${key.length} 文字）。` };
-  if (taken.has(`${PREFIX}${type}-${key}`)) return { key, problem: `「${key}」はすでに使われています（ゴミ箱のデータを含む）。別の名前にしてください。` };
+  if (key === null) return { key: null, problem: words('data.key.invalid', { example }) };
+  if (key.length > keyMax(type)) return { key: null, problem: words('data.key.too-long', { max: keyMax(type), length: key.length }) };
+  if (taken.has(`${PREFIX}${type}-${key}`)) return { key, problem: words('data.key.taken', { key }) };
   return { key, problem: null };
 }
 
@@ -289,7 +290,7 @@ export function readKey(type, value, taken = new Set()) {
 function apart(choices) {
   const labels = choices.map((c) => c.label);
   const twice = new Set(labels.filter((l, i) => labels.indexOf(l) !== i));
-  return choices.map((c) => (twice.has(c.label) ? { ...c, label: `${c.label}（${c.value}）` } : c));
+  return choices.map((c) => (twice.has(c.label) ? { ...c, label: words('data.choice.apart', { label: c.label, value: c.value }) } : c));
 }
 
 /**
@@ -300,7 +301,7 @@ function apart(choices) {
 export function typeChoices(types, value) {
   const choices = apart((Array.isArray(types) ? types : []).map((t) => ({ value: t.id, label: t.label })));
   if (typeof value === 'string' && value !== '' && !choices.some((c) => c.value === value)) {
-    choices.push({ value, label: `${value}（このデータの種類はありません）`, missing: true });
+    choices.push({ value, label: words('data.choice.missing-type', { value }), missing: true });
   }
   return choices;
 }
@@ -315,10 +316,10 @@ const choiceFields = (type) => (Array.isArray(type?.fields) ? type.fields.filter
  */
 export function groupChoices(type, value) {
   const fields = choiceFields(type);
-  const none = type && fields.length === 0 ? '（分類しない。このデータの種類は分類できません）' : '（分類しない）';
+  const none = words(type && fields.length === 0 ? 'data.choice.ungrouped-unusable' : 'data.choice.ungrouped');
   const choices = [{ value: '', label: none }, ...apart(fields.map((f) => ({ value: f.name, label: f.label })))];
   if (typeof value === 'string' && value !== '' && !fields.some((f) => f.name === value)) {
-    choices.push({ value, label: `${value}（分類できない項目）`, missing: true });
+    choices.push({ value, label: words('data.choice.missing-field', { value }), missing: true });
   }
   return choices;
 }
