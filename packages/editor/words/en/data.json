@@ -1,0 +1,11 @@
+{
+  "data.key.non-ascii": "Only ASCII lowercase letters, digits and hyphens can be used (e.g. {example}).",
+  "data.key.invalid": "Use lowercase letters and digits joined by hyphens (e.g. {example}).",
+  "data.key.too-long": "Use at most {max} characters (currently {length}).",
+  "data.key.taken": "“{key}” is already used (including in Trash). Choose another name.",
+  "data.choice.apart": "{label} ({value})",
+  "data.choice.missing-type": "{value} (this data type does not exist)",
+  "data.choice.ungrouped-unusable": "(Do not group; this data type cannot be grouped)",
+  "data.choice.ungrouped": "(Do not group)",
+  "data.choice.missing-field": "{value} (cannot group by this field)"
+}

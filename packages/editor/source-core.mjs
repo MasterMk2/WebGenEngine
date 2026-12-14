@@ -4,23 +4,24 @@
 
 import { sizeLabel } from './operations-core.mjs';
 import { addressShown } from './posts-core.mjs';
+import { words } from './words.mjs';
 
 export { sizeLabel };
 
 /** What each part's id is called. */
-const PARTS = { 'part-header': 'ヘッダー', 'part-footer': 'フッター', 'part-404': '見つからないときのページ' };
-const LANGS = { en: '英語', ja: '日本語' };
-const KINDS = { page: 'ページ', other: 'ページ', part: '共通パーツ', post: '記事', entry: 'データ', media: '画像', settings: '設定' };
+const PARTS = { 'part-header': words('source.part.header'), 'part-footer': words('source.part.footer'), 'part-404': words('source.part.not-found') };
+const LANGS = { en: words('source.lang.en'), ja: words('source.lang.ja') };
+const KINDS = { page: words('source.kind.page'), other: words('source.kind.page'), part: words('source.kind.part'), post: words('source.kind.post'), entry: words('source.kind.entry'), media: words('source.kind.media'), settings: words('source.kind.settings') };
 
 /** The groups of the check, in the order the screen shows them, each with its heading. */
 export const GROUPS = [
-  { key: 'problem', title: 'インポートできないもの', states: ['error', 'conflict', 'refused'] },
-  { key: 'change', title: '変更されるもの', states: ['change'] },
-  { key: 'new', title: '新しく作成されるもの', states: ['new'] },
-  { key: 'kept', title: 'インポートしない変更', states: ['kept'] },
-  { key: 'missing', title: 'zip に無いもの（削除しません）', states: ['missing'] },
-  { key: 'unread', title: '読み込めないファイル', states: ['unread'] },
-  { key: 'same', title: '変更なし', states: ['same'] },
+  { key: 'problem', title: words('source.group.problem'), states: ['error', 'conflict', 'refused'] },
+  { key: 'change', title: words('source.group.change'), states: ['change'] },
+  { key: 'new', title: words('source.group.new'), states: ['new'] },
+  { key: 'kept', title: words('source.group.kept'), states: ['kept'] },
+  { key: 'missing', title: words('source.group.missing'), states: ['missing'] },
+  { key: 'unread', title: words('source.group.unread'), states: ['unread'] },
+  { key: 'same', title: words('source.group.same'), states: ['same'] },
 ];
 
 /** The check's items by group, the empty groups left out; each group's items as they came. */
@@ -35,15 +36,15 @@ export const importable = (items) => (items ?? []).filter((it) => it?.state === 
 export function summaryLine(items) {
   const count = (states) => (items ?? []).filter((it) => states.includes(it?.state)).length;
   const parts = [
-    ['変更', count(['change'])],
-    ['新規', count(['new'])],
-    ['インポートできない', count(['error', 'conflict', 'refused'])],
-    ['インポートしない変更', count(['kept'])],
-    ['zip に無い', count(['missing'])],
-    ['読み込めない', count(['unread'])],
-    ['変更なし', count(['same'])],
+    [words('source.summary.change'), count(['change'])],
+    [words('source.summary.new'), count(['new'])],
+    [words('source.summary.problem'), count(['error', 'conflict', 'refused'])],
+    [words('source.summary.kept'), count(['kept'])],
+    [words('source.summary.missing'), count(['missing'])],
+    [words('source.summary.unread'), count(['unread'])],
+    [words('source.summary.same'), count(['same'])],
   ].filter(([, n]) => n > 0);
-  return parts.length === 0 ? 'zip にファイルがありません。' : parts.map(([w, n]) => `${w} ${n} 件`).join('・');
+  return parts.length === 0 ? words('source.summary.empty') : parts.map(([w, n]) => words('source.summary.item', { what: w, count: n })).join(words('source.summary.separator'));
 }
 
 /**
@@ -51,27 +52,27 @@ export function summaryLine(items) {
  * page's address: the server says them, never the manifest; review 2026-12-10), else what it is.
  */
 export function itemLabel(item) {
-  const kind = item?.kind === 'media' && /\.pdf$/.test(item.file ?? '') ? 'PDF' : KINDS[item?.kind] ?? 'ファイル';
+  const kind = item?.kind === 'media' && /\.pdf$/.test(item.file ?? '') ? 'PDF' : KINDS[item?.kind] ?? words('source.kind.file');
   if (item?.kind === 'part') {
     const lang = /^part-(header|footer)-([a-z]{2})$/.exec(item.id ?? '');
-    const name = PARTS[item.id] ?? (lang ? `${PARTS[`part-${lang[1]}`]}（${LANGS[lang[2]] ?? lang[2]}）` : item.id ?? item.file);
-    return `${kind}: ${name}`;
+    const name = PARTS[item.id] ?? (lang ? words('source.part.lang', { part: PARTS[`part-${lang[1]}`], lang: LANGS[lang[2]] ?? lang[2] }) : item.id ?? item.file);
+    return words('source.item.kind-name', { kind, name });
   }
-  const where = (item?.kind === 'page' || item?.kind === 'other') && typeof item.path === 'string' ? `（${addressShown(item.path)}）` : '';
-  if (typeof item?.title === 'string' && item.title !== '') return `${kind}: ${item.title}${where}`;
-  if (item?.kind === 'settings') return `${kind}: ${item.file}`;
-  return item?.kind in KINDS ? `${kind}: ${item.file}` : item?.file ?? '';
+  const where = (item?.kind === 'page' || item?.kind === 'other') && typeof item.path === 'string' ? words('source.item.where', { path: addressShown(item.path) }) : '';
+  if (typeof item?.title === 'string' && item.title !== '') return words('source.item.labeled', { kind, title: item.title, where });
+  if (item?.kind === 'settings') return words('source.item.kind-name', { kind, name: item.file });
+  return item?.kind in KINDS ? words('source.item.kind-name', { kind, name: item.file }) : item?.file ?? '';
 }
 
 /** Words for what the server's parser said of a page, as the editor says them: 「3 行 1 列: …」. */
 function sourceWords(error) {
-  if (error?.code === 'too-large') return 'ファイルが大きすぎます（2 MB まで）。';
-  if (Number.isInteger(error?.line)) return `${error.line} 行 ${error.column} 列: ${error.message ?? error.code}`;
-  if (error?.code === 'E_DATA_JSON') return 'データとして読めません（JSON の形が違います）。';
-  if (error?.code === 'E_DATA_FIELD') return `「${error.field}」という項目は、このデータの種類にありません。`;
-  if (error?.code === 'E_DATA_VALUE') return `「${error.field}」の値が正しくありません（入力形式・長さ・選択肢を確認してください）。`;
-  if (error?.code === 'no-type') return `データの種類「${error.field}」がありません。`;
-  return 'ソースに誤りがあります。';
+  if (error?.code === 'too-large') return words('source.error.too-large');
+  if (Number.isInteger(error?.line)) return words('source.error.at', { line: error.line, column: error.column, message: error.message ?? error.code });
+  if (error?.code === 'E_DATA_JSON') return words('source.error.data-json');
+  if (error?.code === 'E_DATA_FIELD') return words('source.error.data-field', { field: error.field });
+  if (error?.code === 'E_DATA_VALUE') return words('source.error.data-value', { field: error.field });
+  if (error?.code === 'no-type') return words('source.error.no-type', { field: error.field });
+  return words('source.error.generic');
 }
 
 /** Why a file is refused or not read, or what is said of it, in words; '' for nothing to say. */
@@ -81,14 +82,14 @@ export function itemNote(item) {
     case 'error':
       return sourceWords(item.error);
     case 'conflict':
-      return 'エクスポートしたあとに編集画面で変更されています。上書きしないため、インポートしません。もう一度エクスポートしてから編集してください。';
+      return words('source.note.conflict');
     case 'missing':
-      return item.kind === 'settings' || item.kind === 'media' ? 'zip にありません。' : 'zip にありません。サイトからは削除しません。';
+      return words(item.kind === 'settings' || item.kind === 'media' ? 'source.note.missing-keep' : 'source.note.missing');
     case 'kept':
-      if (reason === 'unused') return 'どのページからも、画像やリンクとして使われていない画像・PDF です（本文や <!-- --> のコメントにファイル名を書いただけでは、使っていることになりません）。インポートでは追加しません。';
-      return 'インポートでは変更しません。サイト設定・色・スタイル・データの種類・フォントの画面で変更してください。';
+      if (reason === 'unused') return words('source.note.kept-unused');
+      return words('source.note.kept');
     case 'same':
-      return reason === 'already' ? 'インポート済みです。' : '';
+      return reason === 'already' ? words('source.note.same-already') : '';
     case 'change':
     case 'new':
       return newWords(item);
@@ -99,119 +100,127 @@ export function itemNote(item) {
 
 function newWords(item) {
   const notes = [];
-  if (item.state === 'new' && item.kind === 'post' && item.date) notes.push(`日付 ${item.date}`);
-  if (item.state === 'new' && item.kind === 'media') notes.push('ページで画像やリンクとして使われているため、そのページをインポートできたら、サイトの画像・PDF のフォルダに追加します（エディタで追加したときと同じ）');
+  if (item.state === 'new' && item.kind === 'post' && item.date) notes.push(words('source.note.new-date', { date: item.date }));
+  if (item.state === 'new' && item.kind === 'media') notes.push(words('source.note.new-media'));
   if (Array.isArray(item.meta) && item.meta.length > 0) notes.push(metaWords(item.meta));
-  if (Array.isArray(item.missingMedia) && item.missingMedia.length > 0) notes.push(`使っている画像がサイトにありません（${item.missingMedia.join('、')}）。画像は編集画面から追加してください`);
-  return notes.join('。');
+  if (Array.isArray(item.missingMedia) && item.missingMedia.length > 0) notes.push(words('source.note.missing-media', { files: item.missingMedia.join(words('common.list.separator')) }));
+  return notes.join(words('source.note.sentences-separator'));
 }
 
-const META = { title: 'タイトル', description: '説明', date: '日付', path: 'アドレス', featured: 'アイキャッチ画像', seoTitle: '検索結果のタイトル', noindex: '検索エンジンに表示しない' };
+const META = {
+  title: words('source.meta.title'),
+  description: words('source.meta.description'),
+  date: words('source.meta.date'),
+  path: words('source.meta.path'),
+  featured: words('source.meta.featured'),
+  seoTitle: words('source.meta.seo-title'),
+  noindex: words('source.meta.noindex'),
+};
 
 /** The titles and such the manifest says otherwise than the site: never put back. */
 export function metaWords(keys) {
-  return `manifest.json の${keys.map((k) => META[k] ?? k).join('・')}はインポートでは変更しません。編集画面で変更してください`;
+  return words('source.meta.kept', { names: keys.map((k) => META[k] ?? k).join(words('source.meta.separator')) });
 }
 
 function refusalWords(item) {
   const forPost = item?.kind === 'post';
   return {
-    deleted: 'ゴミ箱にあります。ゴミ箱から復元してからインポートしてください。',
-    moved: `ファイルの名前（${addressShown(item?.fileAddress ?? '')}）と、書き込み先のページのアドレス（${addressShown(item?.path ?? '')}）が違います。取り違えて書き込まないため、インポートしません。ファイルの名前を変えたときは元に戻し、ページのアドレスを変えたときはエクスポートし直してください。`,
-    'too-many-new': '一度に作成できる数を超えました。このインポートのあとで、もう一度同じ zip をインポートしてください。',
-    gone: 'サイトにありません（エクスポートしたあとに削除されたか、別のサイトの zip です）。',
-    kind: 'サイトでは別の種類です。manifest.json の内容が変わっています。',
-    translation: '翻訳ページはファイルからは作成できません。日本語のページを作成したあと、ページ一覧の「英語版を作成」から作成してください。',
-    path: 'ファイル名をページのアドレスにできません。英小文字・数字・ハイフンで、フォルダは 3 階層までにしてください。',
-    'path-taken': 'このアドレスは、ほかのページ（ゴミ箱を含む）が使っています。',
-    'not-site': 'このサイトの種類では、ファイルからページを作成できません。',
-    'not-blog': 'このサイトにはブログがありません。',
-    id: forPost ? 'ファイル名を記事の名前にできません。英小文字・数字・ハイフンで、top・part-・data- で始まらない名前にしてください。' : 'ファイル名をデータの名前にできません。英小文字・数字とハイフンにしてください。',
-    exists: 'この名前はすでに使われています（ゴミ箱を含む）。',
-    part: 'この名前の共通パーツはありません（header・footer など）。',
-    'no-type': 'このデータの種類はありません。先に「データの種類」で追加してください。',
-    'manifest-item': 'manifest.json のこのファイルの項目を読めません。',
-    unknown: 'WebGenEngine のエクスポートに無い種類のファイルです。',
-    name: 'ファイル名を読めません（UTF-8 ではない名前）。',
-    'too-large': 'ファイルが大きすぎます。',
-    encoding: '文字コードが UTF-8 ではありません。UTF-8 で保存し直してください。',
-    media: '画像の中身とファイル名が合いません。新しい画像は編集画面から追加してください。',
+    deleted: words('source.refusal.deleted'),
+    moved: words('source.refusal.moved', { fileAddress: addressShown(item?.fileAddress ?? ''), path: addressShown(item?.path ?? '') }),
+    'too-many-new': words('source.refusal.too-many-new'),
+    gone: words('source.refusal.gone'),
+    kind: words('source.refusal.kind'),
+    translation: words('source.refusal.translation'),
+    path: words('source.refusal.path'),
+    'path-taken': words('source.refusal.path-taken'),
+    'not-site': words('source.refusal.not-site'),
+    'not-blog': words('source.refusal.not-blog'),
+    id: words(forPost ? 'source.refusal.id-post' : 'source.refusal.id-entry'),
+    exists: words('source.refusal.exists'),
+    part: words('source.refusal.part'),
+    'no-type': words('source.refusal.no-type'),
+    'manifest-item': words('source.refusal.manifest-item'),
+    unknown: words('source.refusal.unknown'),
+    name: words('source.refusal.name'),
+    'too-large': words('source.refusal.too-large'),
+    encoding: words('source.refusal.encoding'),
+    media: words('source.refusal.media'),
   }[item?.reason] ?? '';
 }
 
 /** Why the server refused a zip as a whole, in words. `limit` is the server's limit in bytes. */
 export function zipRefusal(res, limit) {
-  const which = typeof res?.entry === 'string' && res.entry !== '' ? `zip の中の「${res.entry}」: ` : '';
-  if (res?.reason === 'too-large') return `ファイルが大きすぎます。このサーバーで読み込めるのは ${sizeLabel(res.limit ?? limit)} までです。画像を含めずにエクスポートした zip を使ってください。`;
+  const which = typeof res?.entry === 'string' && res.entry !== '' ? words('source.zip.entry', { entry: res.entry }) : '';
+  if (res?.reason === 'too-large') return words('source.zip.too-large', { limit: sizeLabel(res.limit ?? limit) });
   if (res?.reason === 'manifest') {
     return {
-      missing: 'manifest.json がありません。WebGenEngine でエクスポートした zip を、ファイルを減らさずに使ってください。',
-      names: 'zip の中のファイル名を読めません（日本語などの名前を、文字コードを記録せずに圧縮した zip です）。フォルダやファイルの名前を英数字に戻してから、圧縮し直してください。',
-      json: 'manifest.json を読めません。書き換えずに使ってください。',
-      format: 'WebGenEngine でエクスポートした zip ではありません。',
-      version: '新しい版の WebGenEngine でエクスポートした zip です。この版では読み込めません。',
-      files: 'manifest.json を読めません。書き換えずに使ってください。',
-    }[res.problem] ?? 'manifest.json を読めません。';
+      missing: words('source.zip.manifest.missing'),
+      names: words('source.zip.manifest.names'),
+      json: words('source.zip.manifest.bad-json'),
+      format: words('source.zip.manifest.format'),
+      version: words('source.zip.manifest.version'),
+      files: words('source.zip.manifest.bad-json'),
+    }[res.problem] ?? words('source.zip.manifest.fallback');
   }
-  if (res?.reason === 'failed') return 'サーバーでエラーが起きたため、確認できませんでした。しばらくしてから、もう一度試してください。';
+  if (res?.reason === 'failed') return words('source.zip.failed');
   if (res?.reason !== 'zip') return null;
-  const remake = 'エクスプローラーでフォルダを右クリックし、「送る」→「圧縮 (zip 形式) フォルダー」でもう一度作成してください。';
-  const words = {
-    'too-large': `ファイルが大きすぎます。このサーバーで読み込めるのは ${sizeLabel(limit)} までです。`,
-    'not-zip': 'zip ファイルとして読めません。この画面でエクスポートした zip ファイル（編集したあと、もう一度圧縮したものを含む）を選択してください。',
-    backslash: `フォルダの区切りに「\\」を使った zip です（Windows PowerShell 5.1 の Compress-Archive が作る形）。${remake}`,
-    zip64: `この形式の zip（大きなファイル用の形式）は読み込めません。${remake}`,
-    'multi-disk': `分割された zip は読み込めません。${remake}`,
-    encrypted: 'パスワード付きの zip は読み込めません。パスワードを付けずに、もう一度作成してください。',
-    flags: `この形式の zip は読み込めません。${remake}`,
-    method: `この圧縮方式の zip は読み込めません。${remake}`,
-    'no-zlib': 'このサーバーでは圧縮された zip を読み込めません。サーバー管理者に相談してください。',
-    name: '安全のため読み込めません。ファイル名に使えない文字か、フォルダの外を指す名前があります。',
-    symlink: '安全のため読み込めません。リンクなど、通常のファイルでないものが入っています。',
-    duplicate: '安全のため読み込めません。同じ名前のファイル（大文字と小文字だけが違う名前を含む）が 2 つあります。',
-    'too-many': '中のファイルが多すぎます。',
-    'entry-too-large': '中のファイルが大きすぎます。',
-    'total-too-large': '中のファイルが合計で大きすぎます。',
-    layout: `zip ファイルが壊れているか、読み込めない形です。${remake}`,
-    mismatch: `zip ファイルが壊れているか、読み込めない形です。${remake}`,
-    overlap: '安全のため読み込めません。中のファイルが重なり合っています。',
-    corrupt: 'zip ファイルが壊れています。もう一度作成してください。',
-    crc: 'zip ファイルが壊れています（中身が合いません）。もう一度作成してください。',
+  const remake = words('source.zip.remake');
+  const reasons = {
+    'too-large': words('source.zip.entry-too-large-limit', { limit: sizeLabel(limit) }),
+    'not-zip': words('source.zip.not-zip'),
+    backslash: words('source.zip.backslash', { remake }),
+    zip64: words('source.zip.zip64', { remake }),
+    'multi-disk': words('source.zip.multi-disk', { remake }),
+    encrypted: words('source.zip.encrypted'),
+    flags: words('source.zip.flags', { remake }),
+    method: words('source.zip.method', { remake }),
+    'no-zlib': words('source.zip.no-zlib'),
+    name: words('source.zip.name'),
+    symlink: words('source.zip.symlink'),
+    duplicate: words('source.zip.duplicate'),
+    'too-many': words('source.zip.too-many'),
+    'entry-too-large': words('source.zip.entry-too-large'),
+    'total-too-large': words('source.zip.total-too-large'),
+    layout: words('source.zip.corrupt-layout', { remake }),
+    mismatch: words('source.zip.corrupt-layout', { remake }),
+    overlap: words('source.zip.overlap'),
+    corrupt: words('source.zip.corrupt'),
+    crc: words('source.zip.crc'),
   };
-  return which + (words[res.zip] ?? 'zip ファイルを読み込めません。');
+  return which + (reasons[res.zip] ?? words('source.zip.unreadable'));
 }
 
 /** Why a file is not sent at all: larger than the server takes. Null when it may be sent. */
 export function fileRefusal(size, limit) {
   if (!Number.isFinite(size) || !Number.isFinite(limit) || size <= limit) return null;
-  return `ファイルが大きすぎます（${sizeLabel(size)}）。このサーバーで読み込めるのは ${sizeLabel(limit)} までです。画像を含めずにエクスポートした zip を使ってください。`;
+  return words('source.file.too-large', { size: sizeLabel(size), limit: sizeLabel(limit) });
 }
 
 /** Why the download was not made, in words (what was too large: the sources, the pictures, the zip). */
 export function exportRefusal(res) {
-  if (res?.reason !== 'too-large') return res?.reason === 'failed' ? 'サーバーでエラーが起きたため、ダウンロードできませんでした。しばらくしてから、もう一度試してください。' : null;
+  if (res?.reason !== 'too-large') return res?.reason === 'failed' ? words('source.export.failed') : null;
   if (res.what === 'sources') return sourcesTooLarge(res.bytes, res.limit);
-  if (res.what === 'zip') return `zip ファイルが ${sizeLabel(res.bytes)} になり、このサーバーの上限（${sizeLabel(res.limit)}）を超えます。画像を含めずにダウンロードしてください。`;
-  return `画像を含めると ${sizeLabel(res.bytes)} になり、このサーバーの上限（${sizeLabel(res.limit)}）を超えます。画像を含めずにダウンロードしてください。`;
+  if (res.what === 'zip') return words('source.export.zip-too-large', { bytes: sizeLabel(res.bytes), limit: sizeLabel(res.limit) });
+  return words('source.export.media-too-large', { bytes: sizeLabel(res.bytes), limit: sizeLabel(res.limit) });
 }
 
 /** The sources of a choice larger than an export of this server can hold: why it cannot be had, or null. */
 export function sourcesTooLarge(bytes, limit) {
   if (!Number.isFinite(bytes) || !Number.isFinite(limit) || bytes <= limit) return null;
-  return `ページの合計が ${sizeLabel(bytes)} あり、このサーバーで一度にエクスポートできる大きさ（${sizeLabel(limit)}）を超えます。いまの版では分けてエクスポートできません。サーバー管理者に相談してください。`;
+  return words('source.export.sources-too-large', { bytes: sizeLabel(bytes), limit: sizeLabel(limit) });
 }
 
 /** What is said after a download whose zip left pages out (two pages with one file's name). */
 export function skippedNote(count) {
   const n = Number.parseInt(String(count ?? '0'), 10);
-  return n > 0 ? `${n} 件のページは、ほかのページとファイルの名前が重なるため含めていません（zip の manifest.json の skipped に一覧があります）。アドレスを変えてから、もう一度ダウンロードしてください。` : '';
+  return n > 0 ? words('source.export.skipped', { count: n }) : '';
 }
 
 /** The line about the pictures' choice: how large they make the zip, and whether it can be. */
 export function mediaNote(media, limit) {
-  if (!media || media.count === 0) return { text: '（使っている画像・PDF はありません）', disabled: true };
-  const text = `（${media.count} 個・約 ${sizeLabel(media.bytes)}）`;
-  if (Number.isFinite(limit) && media.bytes > limit) return { text: `${text}。このサーバーの上限（${sizeLabel(limit)}）を超えるため含められません`, disabled: true };
+  if (!media || media.count === 0) return { text: words('source.media.none'), disabled: true };
+  const text = words('source.media.size', { count: media.count, size: sizeLabel(media.bytes) });
+  if (Number.isFinite(limit) && media.bytes > limit) return { text: words('source.media.over-limit', { text, limit: sizeLabel(limit) }), disabled: true };
   return { text, disabled: false };
 }
 
@@ -219,25 +228,26 @@ export function mediaNote(media, limit) {
 export function resultLine(res) {
   const done = res?.done ?? 0;
   const failed = res?.failed ?? 0;
-  if (done === 0 && failed === 0) return 'インポートする変更はありませんでした。';
-  const head = done > 0 ? `${done} 件を下書きとしてインポートしました。公開中のページは変わっていません。公開するには、ページ一覧から各ページを開いて「公開」を押します。` : '';
-  return failed > 0 ? `${head}${failed} 件はインポートできませんでした（下の一覧）。` : head;
+  if (done === 0 && failed === 0) return words('source.result.none');
+  if (done > 0 && failed === 0) return words('source.result.done', { count: done });
+  if (done === 0) return words('source.result.failed', { count: failed });
+  return words('source.result.mixed', { done, failed });
 }
 
 /** Why one file failed while being put back. */
 export function failedWords(result) {
   return {
-    conflict: '保存の直前に、ほかの人が変更しました。もう一度エクスポートしてから編集してください。',
-    'path-taken': 'このアドレスは、ほかのページが使っています。',
-    exists: 'この名前はすでに使われています。',
-    invalid: result?.error ? sourceWords(result.error) : 'ソースに誤りがあります。',
-    'invalid-path': 'アドレスにできない名前です。',
-    'invalid-title': 'タイトルにできない見出しです。',
-    'not-loaded': 'サイトにありません。',
-    deleted: 'ゴミ箱にあります。',
-    changed: '確認のあとに zip の中身が変わりました。もう一度ファイルを選択してください。',
-    'not-used': '使っているページをインポートできなかったため、追加しませんでした。',
-  }[result?.reason] ?? 'インポートできませんでした。';
+    conflict: words('source.failed.conflict'),
+    'path-taken': words('source.failed.path-taken'),
+    exists: words('source.failed.exists'),
+    invalid: result?.error ? sourceWords(result.error) : words('source.error.generic'),
+    'invalid-path': words('source.failed.invalid-path'),
+    'invalid-title': words('source.failed.invalid-title'),
+    'not-loaded': words('source.failed.not-loaded'),
+    deleted: words('source.failed.deleted'),
+    changed: words('source.failed.changed'),
+    'not-used': words('source.failed.not-used'),
+  }[result?.reason] ?? words('source.failed.generic');
 }
 
 /** The file name a download says (Content-Disposition), or a plain one. */

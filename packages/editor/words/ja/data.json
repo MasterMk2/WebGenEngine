@@ -1,0 +1,11 @@
+{
+  "data.key.non-ascii": "日本語などは使えません。英小文字・数字・ハイフンで入力してください（例: {example}）。",
+  "data.key.invalid": "英小文字・数字をハイフンでつないで入力してください（例: {example}）。",
+  "data.key.too-long": "{max} 文字以内にしてください（現在 {length} 文字）。",
+  "data.key.taken": "「{key}」はすでに使われています（ゴミ箱のデータを含む）。別の名前にしてください。",
+  "data.choice.apart": "{label}（{value}）",
+  "data.choice.missing-type": "{value}（このデータの種類はありません）",
+  "data.choice.ungrouped-unusable": "（分類しない。このデータの種類は分類できません）",
+  "data.choice.ungrouped": "（分類しない）",
+  "data.choice.missing-field": "{value}（分類できない項目）"
+}

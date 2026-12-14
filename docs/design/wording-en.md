@@ -103,6 +103,10 @@
 | 予約する | Schedule | |
 | 英語版を作成 | Create English version | 「{lang}版」→「{lang} version」 |
 | レイアウト | Layouts | |
+| アイキャッチ画像 | Featured image | |
+| カテゴリー／タグ | Categories / Tags | |
+| 記事の設定 | Post settings | |
+| 変更なし（エクスポート・インポート） | Unchanged | |
 | 配置のチェック | Layout check | |
 | まとめて修正 | Fix all | |
 | ソース | Source | |

@@ -37,7 +37,17 @@ const SIDES = {
  * page's e-mail notices: stage 3, §9).
  */
 const MOVED = {
-  editor: ['account.html', 'account.mjs', 'admin-nav.mjs', 'align-core.mjs', 'editor.mjs', 'entries.mjs', 'external-core.mjs', 'external.mjs', 'index.html', 'insert-core.mjs', 'insert-menu.mjs', 'login.html', 'login.mjs', 'media-library-core.mjs', 'media-library.mjs', 'media-page.mjs', 'media.html', 'nav-core.mjs', 'parts-core.mjs', 'parts-ui.mjs', 'passkey.mjs', 'plugin-host-core.mjs', 'plugin-host.mjs', 'plugin-ui-page.mjs', 'plugin-ui.html', 'posts.html', 'posts.mjs', 'reauth.mjs', 'review-core.mjs', 'review.mjs', 'session.mjs', 'setup.html', 'setup.mjs', 'words-boot.js', 'words.mjs'],
+  editor: [
+    'account.html', 'account.mjs', 'admin-nav.mjs', 'align-core.mjs', 'data-core.mjs', 'editor.mjs', 'entries.mjs',
+    'external-core.mjs', 'external.mjs', 'featured-core.mjs', 'featured-panel.mjs', 'http-store.mjs',
+    'index.html', 'insert-core.mjs', 'insert-menu.mjs', 'keys-core.mjs', 'link-core.mjs', 'lists-core.mjs',
+    'login.html', 'login.mjs', 'media-library-core.mjs', 'media-library.mjs', 'media-page.mjs', 'media.html',
+    'nav-core.mjs', 'parts-core.mjs', 'parts-ui.mjs', 'passkey.mjs', 'placeholders-core.mjs',
+    'plugin-host-core.mjs', 'plugin-host.mjs', 'plugin-ui-page.mjs', 'plugin-ui.html', 'posts.html',
+    'posts.mjs', 'presence-core.mjs', 'presence.mjs', 'reauth.mjs', 'review-core.mjs', 'review.mjs',
+    'session.mjs', 'setup.html', 'setup.mjs', 'slots.mjs', 'source-core.mjs', 'source.html', 'source.mjs',
+    'terms-core.mjs', 'terms-panel.mjs', 'terms.html', 'terms.mjs', 'words-boot.js', 'words.mjs',
+  ],
   server: ['Accounts.php', 'Words.php'],
 };
 const NOT_YET = { 'account.html': ['mail-notices'] };
