@@ -20,6 +20,7 @@ export const NAV_ICONS = {
   history: ['M3 12a9 9 0 1 0 2.6-6.4L3 8', 'M3 3v5h5', 'M12 7v5l3 2'],
   'arrows-up-down': ['M7 20V4', 'M3 8l4-4 4 4', 'M17 4v16', 'M13 16l4 4 4-4'],
   download: ['M12 3v12', 'M7 10l5 5 5-5', 'M4 20h16'],
+  search: ['M17 10.5a6.5 6.5 0 1 1-13 0a6.5 6.5 0 1 1 13 0', 'M15.2 15.2 21 21'],
 };
 
 const SVG = 'http://www.w3.org/2000/svg';
