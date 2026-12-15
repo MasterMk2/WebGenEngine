@@ -75,7 +75,8 @@ let lastSwitch = null;
 let standalone = false;
 let unavailable = null;
 const firstTime = () => standalone && unavailable === null && editions.length === 0;
-const atRootHere = (e) => standalone && e.state === 'live' && !e.folder;
+// (Kept in its own folder, the live one is still the site the screens edit: standalone-editions.md §0.5.)
+const atRootHere = (e) => standalone && e.state === 'live';
 // The front's way in to view a private one, or why there is none (§8.6), and the page at the site's
 // top (§14.6, null at the root's way): { viewLink, viewOff, top }.
 let view = { viewLink: null, viewOff: null, top: null, standalone: false };
@@ -196,8 +197,7 @@ function tools(e) {
   const p = h('p', { class: 'edition-tools' });
   const kinds = e.state === 'preparing' && liveOne() !== null ? ['settings', 'visibility', 'switch', 'remove']
     : e.state === 'live' && !e.folder && e.visibility !== 'private' ? ['settings', 'visibility', 'folders'] : ['settings', 'visibility'];
-  // A server on its own keeps none in folders yet (standalone-editions.md §0.4).
-  for (const kind of kinds.filter((k) => !standalone || k !== 'folders')) {
+  for (const kind of kinds) {
     const isOpen = open !== null && open.kind === kind && open.id === e.id;
     p.append(h('button', {
       type: 'button',

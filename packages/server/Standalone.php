@@ -132,6 +132,8 @@ final class Standalone
         ['POST', '#^/api/editions$#D', 'admin'],
         ['POST', '#^/api/editions/' . self::EDITION . '/switch(?:/preview)?$#D', 'admin'],
         ['POST', '#^/api/editions/undo-switch$#D', 'admin'],
+        // Each kept in its own folder: the live one moved to one, and where the site's top sends (§0.5).
+        ['POST', '#^/api/editions/(?:folders|top)$#D', 'admin'],
         // An edition's settings, theme and data types, their versions before, and taking one off (§2.3).
         ['GET', '#^/api/editions/' . self::EDITION . '/(?:settings|theme|types)(?:/history)?$#D', 'admin'],
         ['POST', '#^/api/editions/' . self::EDITION . '/(?:settings|theme|types)(?:/restore)?$#D', 'admin'],
@@ -961,13 +963,15 @@ final class Standalone
             // the command line instead, as cron is (§2.5). Their looks first change nothing.
             $input = self::input($body);
             $weighty = $method === 'POST' && (preg_match('#^/api/editions/' . self::EDITION . '/switch$#D', $target) === 1
-                || ($target === '/api/editions/undo-switch' && ($input['dryRun'] ?? false) !== true));
+                || (in_array($target, ['/api/editions/undo-switch', '/api/editions/folders'], true) && ($input['dryRun'] ?? false) !== true));
             if ($weighty && ($token === null || !$this->accounts->identityConfirmed($token))) {
                 return $this->failed('reauth', 403);
             }
             if ($weighty && ($short = $this->limits?->cutShort()) !== null) {
                 return self::json(409, ['ok' => false, 'reason' => 'edition-time-limit', 'seconds' => $short,
-                    'message' => "このサーバーでは処理時間を {$short} 秒より延ばせないため、公開の切り替えは画面からはできません。サーバーのコマンドラインで php <公開フォルダ>/index.php --edition-switch <id> --archive-path <フォルダ> を実行してください（取り消しは --edition-switch-undo）"]);
+                    'message' => $target === '/api/editions/folders'
+                        ? "このサーバーでは処理時間を {$short} 秒より延ばせないため、フォルダへ移す操作は画面からはできません。サーバーのコマンドラインで php <公開フォルダ>/index.php --edition-folders --folder <フォルダ名> を実行してください（取り消しは --edition-switch-undo）"
+                        : "このサーバーでは処理時間を {$short} 秒より延ばせないため、公開の切り替えは画面からはできません。サーバーのコマンドラインで php <公開フォルダ>/index.php --edition-switch <id> --archive-path <フォルダ> を実行してください（取り消しは --edition-switch-undo）"]);
             }
             $said = ($this->editions)($method, $target, $body, $headers);
             return $said === null ? self::json(404, ['ok' => false, 'reason' => 'not-found']) : self::json($said[0], $said[1]);
@@ -1967,8 +1971,9 @@ final class Standalone
             // Why is the operator's to read on the server (a missing database, its site.json): not said here.
             return self::json(503, ['ok' => false, 'reason' => 'edition-unavailable']);
         }
-        // A past edition is seen, never changed (editions.md §9).
-        if ($method === 'POST' && ($opened['state'] ?? null) === 'past' && str_starts_with($inner, '/api/')) {
+        // A past edition is seen, never changed (editions.md §9); but one kept in its own folder, whose
+        // addresses never move, is written as a live one (§14.3).
+        if ($method === 'POST' && ($opened['state'] ?? null) === 'past' && ($opened['folder'] ?? null) === null && str_starts_with($inner, '/api/')) {
             return self::json(409, ['ok' => false, 'reason' => 'edition-past']);
         }
         return $this->forEdition($id, $opened)->respond($method, $this->base . $inner, $body, $headers);

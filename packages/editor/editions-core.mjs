@@ -213,7 +213,7 @@ export function readList(data) {
   // The front's way in to view a private one (§8.6), or why there is none.
   const viewLink = typeof data.viewLink === 'string' && /^https?:\/\/[^\s"<>{}]*\{id\}[^\s"<>{}]*$/.test(data.viewLink) ? data.viewLink : null;
   const viewOff = ['origin-missing', 'link-missing', 'same-host'].includes(data.viewOff) ? data.viewOff : null;
-  // A server on its own (standalone-editions.md §2.3): none may be made yet, and it has no private ones nor folders yet.
+  // A server on its own (standalone-editions.md §2.3): its first may be made here, and why there are none, if none may be.
   return { editions, switching: data.switching === true, lastSwitch, viewLink, viewOff, top: readTop(data.top), standalone: data.standalone === true,
     unavailable: typeof data.unavailable === 'string' && data.unavailable !== '' ? data.unavailable : null };
 }

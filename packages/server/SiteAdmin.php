@@ -252,6 +252,12 @@ final class SiteAdmin
          * @var array{depth: int, first: list<string>, urls?: array<string, string>}|null
          */
         ?array $outer = null,
+        /**
+         * Whether it is written as a past one (its blog not written, no old address sent on): by
+         * default where it has $outer. An edition in its own folder of the site has $outer but writes
+         * as a live one (editions.md §14.3, standalone-editions.md §0.5).
+         */
+        ?bool $past = null,
     ): array|string {
         $theme = null;
         $unused = [];
@@ -368,7 +374,7 @@ final class SiteAdmin
         // editors' requests write it, and the pages after a new version (§3.3). The day's backup they
         // take while cron has stopped waits for the answer to be out, with the entry's $outbox (operations.md §3.2).
         $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, tagManager: $tagManager, media: $media, redirects: $redirects, rewrites: $rewrites ?? new Rewrites($data . '/' . Rewrites::FILE), outbox: $outbox, rawHtml: $rawHtml, noForms: $edition !== null, edition: $edition, noindex: $noindex,
-            past: $outer !== null, reserved: $reserved, moved: $moved,
+            past: $past ?? $outer !== null, reserved: $reserved, moved: $moved,
             // Links that show a draft to someone not signed in, at the root only (editor-ux.md §3.15).
             previewLinks: $edition === null, atRoot: $edition === null);
         // Data is a site's only (data.md §2): a blog's rules make no drafts.
