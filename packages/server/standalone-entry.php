@@ -197,11 +197,6 @@ require __DIR__ . '/../source/php/Fonts.php';
 require __DIR__ . '/Editions.php';
 // An edition made as a copy of another (standalone-editions.md §3, editions.md §8).
 require __DIR__ . '/EditionCopy.php';
-// The switch, and the pages it puts where pages left the root (standalone-editions.md §2.5, editions.md §9).
-require __DIR__ . '/EditionSwitch.php';
-require __DIR__ . '/MovedPages.php';
-require __DIR__ . '/StoppedPages.php';
-require __DIR__ . '/TopPage.php';
 require __DIR__ . '/SiteFiles.php';
 require __DIR__ . '/SiteAdmin.php';
 // The security status, and WebGenEngine's own files checked against the kit's list (security-status.md).
@@ -706,9 +701,17 @@ $rawHtml = $setting('rawHtml', 'WGE_RAW_HTML') === '1' && $origins !== null && S
 // anything. On SQLite only (§1.3).
 $editions = $database === null ? new Editions($db, $data, $site, $siteUrl) : null;
 $editionsKept = $editions?->exist() ?? false;
+// The switch, and the pages it puts where pages left the root (standalone-editions.md §2.5, editions.md
+// §9): read only where the server keeps editions, so a site without them carries none of it.
+if ($editionsKept) {
+    require_once __DIR__ . '/EditionSwitch.php';
+    require_once __DIR__ . '/MovedPages.php';
+    require_once __DIR__ . '/StoppedPages.php';
+    require_once __DIR__ . '/TopPage.php';
+}
 // The pages a switch put at the root for those moved to a past edition's folder (editions.md §9.2):
 // the live one at the root may write over them; kept in the first database, as the ledger.
-$movedPages = $editions === null ? null : new MovedPages($db);
+$movedPages = $editionsKept ? new MovedPages($db) : null;
 // The past editions' folders at the root, which the live one's pages may not use (editions.md §5).
 $reservedAtRoot = $editionsKept ? $editions->archiveFirsts() : [];
 $open = static function () use ($packages, $siteData, $site, $siteUrl, $siteDb, $format, $siteOperator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml, $reservedAtRoot, $editionsKept, $movedPages): array|string {
@@ -818,7 +821,7 @@ if ($rootRow !== null) {
 // site as a past one, the one prepared written at the root, and the pages put where pages left. Its
 // failures for the tests only (WGE_TEST_SWITCH_FAIL, WGE_TEST_SWITCH_IO), never on a rental server.
 $failAt = $home === null ? (string) getenv('WGE_TEST_SWITCH_FAIL') : '';
-$switcher = $editions === null ? null : new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages, null, null, $editionEnv, $home === null ? (((string) getenv('WGE_TEST_SWITCH_IO')) ?: null) : null);
+$switcher = !$editionsKept ? null : new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages, null, null, $editionEnv, $home === null ? (((string) getenv('WGE_TEST_SWITCH_IO')) ?: null) : null);
 // The security status (security-status.md). WebGenEngine's own files are checked only in a rental
 // server's kit (WGE_HOME), against its list; the public folder is index.php's. Without the list,
 // nothing is checked and nothing written. A public folder that cannot be found is said so (§4.3).
@@ -1253,7 +1256,7 @@ $standalone = new Standalone(
                 : [409, ['ok' => false, 'reason' => 'edition-sqlite-only', 'message' => 'エディションは、データを SQLite に置いたサーバーでだけ使えます（MySQL・MariaDB では使えません）']];
         }
         if ($path !== '/api/editions') {
-            if ($method !== 'POST' || !$editions->exist()) {
+            if ($method !== 'POST' || $switcher === null) {
                 return null;
             }
             // A switch writes two whole sites: it runs to its end even when the browser stops waiting.
