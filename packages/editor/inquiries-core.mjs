@@ -2,6 +2,8 @@
 // apart from the DOM so that node can test it. Everything shown here was typed by anyone on the
 // published site: the page puts it in with textContent only, never as HTML.
 
+import { words } from './words.mjs';
+
 /** The message the address asks for (#i=<number>), or null for the list. */
 export function idInAddress(hash) {
   const m = /^#i=([1-9][0-9]{0,11})$/.exec(hash);
@@ -13,13 +15,19 @@ const pad = (n) => String(n).padStart(2, '0');
 /** When it came, in the browser's own time: 2026年12月2日 14:05. */
 export function timeLabel(ms) {
   const d = new Date(ms);
-  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${d.getHours()}:${pad(d.getMinutes())}`;
+  return words('inquiry.time', {
+    year: d.getFullYear(),
+    month: d.getMonth() + 1,
+    day: d.getDate(),
+    hour: d.getHours(),
+    minute: pad(d.getMinutes()),
+  });
 }
 
 /** A field's value as words: a check box's as checked or not, an empty one as such. */
 export function valueText(field) {
-  if (field.type === 'checkbox') return field.value === 'on' ? 'チェックあり' : 'チェックなし';
-  return field.value === '' ? '（未入力）' : field.value;
+  if (field.type === 'checkbox') return words(field.value === 'on' ? 'inquiry.value.checked' : 'inquiry.value.unchecked');
+  return field.value === '' ? words('inquiry.value.empty') : field.value;
 }
 
 // An e-mail address plain enough to put in a mailto: link as it is (the server took it as the
@@ -36,8 +44,8 @@ export function replyHref(fields) {
 /** The line a message has in the list: who (or that no name was written) and where it came from. */
 export function listLine(item) {
   return {
-    who: item.who !== '' ? item.who : '（名前やメールアドレスの欄なし）',
-    where: `${timeLabel(item.at)}・ページ「${item.pageTitle}」のフォーム「${item.form}」`,
+    who: item.who !== '' ? item.who : words('inquiry.list.no-who'),
+    where: words('inquiry.list.where', { time: timeLabel(item.at), page: item.pageTitle, form: item.form }),
     summary: item.summary,
   };
 }
@@ -45,14 +53,14 @@ export function listLine(item) {
 /** The name a message is shown under: the first line or e-mail address written, else the form's. */
 export function titleOf(fields) {
   const first = fields.find((f) => (f.type === 'text' || f.type === 'email') && f.value !== '');
-  return first ? first.value : 'お問い合わせ';
+  return first ? first.value : words('inquiry.heading');
 }
 
 /** What is said of how many are kept: and, near the limit, that new ones will be refused. */
 export function keptNote(kept, limit) {
-  const base = `${kept} 件（未読を含む）。保存できるのは ${limit} 件までです。`;
-  if (kept >= limit) return `${base}上限に達したため、新しいお問い合わせを受け付けていません。対応済みのものを削除してください。`;
-  if (kept >= limit * 0.9) return `${base}もうすぐ上限に達します。対応済みのものを削除してください。`;
+  const base = words('inquiry.kept.base', { count: kept, limit });
+  if (kept >= limit) return words('inquiry.kept.full', { base });
+  if (kept >= limit * 0.9) return words('inquiry.kept.near', { base });
   return base;
 }
 
@@ -75,13 +83,13 @@ export function validAddress(address) {
  */
 export function readRecipients(text) {
   const to = String(text).normalize('NFKC').split(/[\s,;、，；]+/).filter((a) => a !== '');
-  if (to.length > MAX_RECIPIENTS) return { to, problem: 'too-many', message: `宛先は ${MAX_RECIPIENTS} 件までです` };
+  if (to.length > MAX_RECIPIENTS) return { to, problem: 'too-many', message: words('inquiry.to.too-many', { max: MAX_RECIPIENTS }) };
   const seen = new Set();
   for (const address of to) {
     if (!validAddress(address)) {
-      return { to, problem: 'invalid-address', address, message: `「${address}」は宛先にできません。英数字と . _ + - の名前、@、ドメイン名（example.jp など）の形にしてください` };
+      return { to, problem: 'invalid-address', address, message: words('inquiry.to.invalid', { address }) };
     }
-    if (seen.has(address.toLowerCase())) return { to, problem: 'address-twice', address, message: `「${address}」が 2 回入っています` };
+    if (seen.has(address.toLowerCase())) return { to, problem: 'address-twice', address, message: words('inquiry.to.twice', { address }) };
     seen.add(address.toLowerCase());
   }
   return { to, problem: null, message: '' };
@@ -89,40 +97,40 @@ export function readRecipients(text) {
 
 /** The line everyone who sees the list reads: whether people are told by e-mail, and how much. */
 export function notifyLine(notify) {
-  if (!notify?.on) return 'メール通知：オフ（お問い合わせはこの一覧で確認します）';
-  return notify.content ? 'メール通知：オン（お問い合わせの内容を含めて通知します）' : 'メール通知：オン（届いたことだけを通知します。内容はこの一覧で確認します）';
+  if (!notify?.on) return words('inquiry.notify.line-off');
+  return words(notify.content ? 'inquiry.notify.line-full' : 'inquiry.notify.line-brief');
 }
 
 const FAILED_WHY = {
-  'mail-failed': 'サーバーのメール送信機能が受け付けませんでした',
-  'not-ready': 'このサーバーは現在メールを送信できない状態です',
+  'mail-failed': 'inquiry.why.mail-failed',
+  'not-ready': 'inquiry.why.not-ready',
   // Through SMTP (docs/design/mail.md §16.4).
-  'smtp-connect': '外部のメールサーバー（SMTP）に接続できませんでした',
-  'smtp-no-starttls': '外部のメールサーバー（SMTP）が暗号化に対応していません',
-  'smtp-tls': '外部のメールサーバー（SMTP）との暗号化に失敗しました（証明書を確認できません）',
-  'smtp-auth': '外部のメールサーバー（SMTP）の認証に失敗しました',
-  'smtp-rejected': '外部のメールサーバー（SMTP）がメールを受け付けませんでした',
-  'smtp-timeout': '外部のメールサーバー（SMTP）から応答がありませんでした',
-  'smtp-protocol': '外部のメールサーバー（SMTP）との通信が途中で切れました',
-  'smtp-message': 'メールの形式が正しくありませんでした',
+  'smtp-connect': 'inquiry.why.smtp-connect',
+  'smtp-no-starttls': 'inquiry.why.smtp-starttls',
+  'smtp-tls': 'inquiry.why.smtp-tls',
+  'smtp-auth': 'inquiry.why.smtp-auth',
+  'smtp-rejected': 'inquiry.why.smtp-reject',
+  'smtp-timeout': 'inquiry.why.smtp-timeout',
+  'smtp-protocol': 'inquiry.why.smtp-proto',
+  'smtp-message': 'inquiry.why.smtp-message',
 };
 
 /** Why a notice was not sent, in words. */
 export function failedWhy(reason) {
-  return FAILED_WHY[reason] ?? '送信の途中で停止しました';
+  return words(FAILED_WHY[reason] ?? 'inquiry.why.default');
 }
 
 /** The words over the list when the last notice could not be sent; admins are told where to look. */
 export function failedNote(failed, isAdmin) {
   if (!failed) return '';
-  const base = `最後のメール通知を送信できませんでした（${timeLabel(failed.at)}。${failedWhy(failed.reason)}）。お問い合わせはこの一覧で確認してください。`;
-  return isAdmin ? `${base}「メール通知」の「テストメールを送信」で、メールを送信できるか確認できます。` : `${base}続くときは管理者に連絡してください。`;
+  const base = words('inquiry.failed.base', { time: timeLabel(failed.at), reason: failedWhy(failed.reason) });
+  return words(isAdmin ? 'inquiry.failed.admin' : 'inquiry.failed.other', { base });
 }
 
 /** A message's mark in the list: its notice not sent, or waiting for the hour's to have room. */
 export function noticeLabel(state) {
-  if (state === 'failed') return '通知を送信できませんでした';
-  if (state === 'held') return '通知待ち（1 時間の上限のため、あとでまとめて送信）';
+  if (state === 'failed') return words('inquiry.notice.failed');
+  if (state === 'held') return words('inquiry.notice.held');
   return '';
 }
 
@@ -130,18 +138,18 @@ export function noticeLabel(state) {
 // shows in the same panel: the plain words, then for the server's administrator the setting
 // （設定名: …） or what PHP says （詳細: …） (wording.md, after §3.5).
 const NOT_READY = {
-  'no-from': 'このサーバーでは、現在メールを送信できません。送信者のアドレスが設定されていません（公開サイトのアドレスがドメイン名でないため）。サーバー管理者に、送信者のアドレスの設定を依頼してください（設定名: settings.php の mailFrom）',
-  'no-mail-function': 'このサーバーでは、現在メールを送信できません。サーバーのメール送信機能が無効になっています。サーバー管理者に相談してください（詳細: PHP の mail 関数が無効）',
-  'no-sendmail': 'このサーバーでは、現在メールを送信できません。メール送信プログラムが設定されていません。サーバー管理者に相談してください（設定名: PHP の sendmail_path）',
-  'no-sendmail-program': 'このサーバーでは、現在メールを送信できません。メール送信プログラムが見つかりません。サーバー管理者に相談してください（設定名: PHP の sendmail_path）',
-  'smtp-no-tls': 'このサーバーでは、現在メールを送信できません。外部のメールサーバー（SMTP）への送信に必要なサーバーの機能がありません。サーバー管理者に相談してください（詳細: PHP の openssl 拡張が無い）',
-  'smtp-no-socket': 'このサーバーでは、現在メールを送信できません。外部のメールサーバー（SMTP）への接続が、このサーバーで無効になっています。サーバー管理者に相談してください（詳細: PHP の stream_socket_client が無効）',
+  'no-from': 'inquiry.ready.no-from',
+  'no-mail-function': 'inquiry.ready.no-mail',
+  'no-sendmail': 'inquiry.ready.no-sm',
+  'no-sendmail-program': 'inquiry.ready.no-sm-prog',
+  'smtp-no-tls': 'inquiry.ready.smtp-tls',
+  'smtp-no-socket': 'inquiry.ready.smtp-sock',
 };
 
 /** What the settings say when this server cannot send now, or '' when it can. */
 export function mailStateNote(mail) {
   if (!mail || mail.ready) return '';
-  return `${NOT_READY[mail.reason] ?? NOT_READY['no-sendmail']}。通知をオンにしても届きません。`;
+  return words('inquiry.ready.note', { message: words(NOT_READY[mail.reason] ?? NOT_READY['no-sendmail']) });
 }
 
 // ------------------------------------------------------------ the CSV of them all (forms.md §7.2)
@@ -154,15 +162,15 @@ export function csvName(disposition) {
 
 /** What the list says once the CSV is saved: how many, and that it holds personal data. */
 export function csvDone(name, count) {
-  const n = Number.isInteger(count) && count >= 0 ? `・${count} 件` : '';
-  return `ダウンロードしました（${name}${n}）。個人情報を含むファイルのため、使い終わったら削除してください。`;
+  const countPart = Number.isInteger(count) && count >= 0 ? words('inquiry.export.count', { count }) : '';
+  return words('inquiry.export.done', { name, countPart });
 }
 
 /** How the last notice went, for the settings. */
 export function lastNote(last) {
-  if (!last) return 'まだ通知を送信していません。';
-  const what = `${timeLabel(last.at)}（${last.count} 件分）`;
-  if (last.state === 'sent') return `最後の通知：${what}、サーバーのメール送信機能に渡しました。`;
-  if (last.state === 'sending') return `最後の通知：${what}、送信中です。`;
-  return `最後の通知：${what}、送信できませんでした（${failedWhy(last.reason)}）。`;
+  if (!last) return words('inquiry.last.none');
+  const what = words('inquiry.last.what', { time: timeLabel(last.at), count: last.count });
+  if (last.state === 'sent') return words('inquiry.last.sent', { what });
+  if (last.state === 'sending') return words('inquiry.last.sending', { what });
+  return words('inquiry.last.failed', { what, reason: failedWhy(last.reason) });
 }
