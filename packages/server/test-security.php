@@ -870,6 +870,8 @@ $samples = [
     ['POST', '/api/security/htaccess/accept'],
     // The look that the published site refuses scripts (§3.2).
     ['POST', '/api/security/site-probe'],
+    // The editions, listed and made (standalone-editions.md §3).
+    ['GET', '/api/editions'], ['POST', '/api/editions'],
     // Last: it ends the sessions the rows before are asked with.
     ['POST', '/api/logout'],
 ];

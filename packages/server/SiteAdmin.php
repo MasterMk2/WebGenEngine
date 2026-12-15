@@ -225,6 +225,17 @@ final class SiteAdmin
         ?Redirects $redirects = null,
         ?Rewrites $rewrites = null,
         bool $rawHtml = false,
+        /**
+         * The edition opened, where it is not the one served at the site's root (standalone-editions.md
+         * §2.4): its id, name tag and state, said by ping. Its pages take no contact form (written as
+         * forms that cannot send, as behind a front) and nothing at the site's root is written for it
+         * (no .htaccess, no page for addresses not found). Null: the site as it always was.
+         *
+         * @var array{id: string, label: string, state: string}|null
+         */
+        ?array $edition = null,
+        /** With $edition: its pages say noindex, and no sitemap nor feed is written (editions.md §5). */
+        bool $noindex = false,
     ): array|string {
         $theme = null;
         $unused = [];
@@ -278,7 +289,7 @@ final class SiteAdmin
         $tagManager = $onlyBundled ? null : ($google['tagManager'] ?? null);
         // With both, the blog is the site's blog/ (site.md §9).
         $blogUrl = $siteName !== '' && $siteUrl !== null ? rtrim($siteUrl, '/') . '/blog/' : $siteUrl;
-        $blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl, timeZone: $timeZone);
+        $blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl, timeZone: $timeZone, noindex: $edition !== null && $noindex);
         $sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs, $share, $names);
         $types = null;
         $declared = null;
@@ -297,7 +308,8 @@ final class SiteAdmin
         // the operator named a server (§16). The people's own notices send with it too (§12). Once the
         // visitor is answered, with the entry's $outbox (§22).
         $mail = new Mail(Mail::fromSetting($mailFrom, $siteUrl), $siteName ?: $blogTitle, null, $smtp);
-        $notices = $origins !== null && $base !== null && $siteUrl !== null
+        // An edition not at the root takes no form, nor their notices and rules (§2.4).
+        $notices = $edition === null && $origins !== null && $base !== null && $siteUrl !== null
             ? new FormNotices($db, $mail, $siteName ?: ($blogTitle ?: (string) parse_url($siteUrl, PHP_URL_HOST)), $origins[0] . $base . '/editor/inquiries.html', $timeZone, outbox: $outbox)
             : null;
         // The forms' rules (rules.md): what admins write in rules.json, run after a message is kept. They
@@ -309,7 +321,7 @@ final class SiteAdmin
         }, outbox: $outbox) : null;
         // Contact forms (forms.md): sent to the editor's address and answered with the site's own pages, so
         // only with the site's address; without it the forms say they cannot be sent.
-        $forms = $origins !== null && $base !== null && $siteUrl !== null
+        $forms = $edition === null && $origins !== null && $base !== null && $siteUrl !== null
             ? new Forms($db, $format, $renderer, $siteDir, $siteUrl, $origins[0] . $base, $origins, $langs, notices: $notices, analytics: $analytics, rules: $rules, tagManager: $tagManager,
                 // Their pages are titled with the site's name, as its pages are (rendering.md §5.2).
                 nameIn: $sitePages !== null ? $sitePages->nameIn(...) : static fn (): string => $blogTitle,
@@ -336,14 +348,14 @@ final class SiteAdmin
         // (Rewrites, site.md §3.2): the data folder keeps what is left. Where cron does not run, the
         // editors' requests write it, and the pages after a new version (§3.3). The day's backup they
         // take while cron has stopped waits for the answer to be out, with the entry's $outbox (operations.md §3.2).
-        $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, tagManager: $tagManager, media: $media, redirects: $redirects, rewrites: $rewrites ?? new Rewrites($data . '/' . Rewrites::FILE), outbox: $outbox, rawHtml: $rawHtml);
+        $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, tagManager: $tagManager, media: $media, redirects: $redirects, rewrites: $rewrites ?? new Rewrites($data . '/' . Rewrites::FILE), outbox: $outbox, rawHtml: $rawHtml, noForms: $edition !== null, edition: $edition, noindex: $edition !== null && $noindex);
         // Data is a site's only (data.md §2): a blog's rules make no drafts.
         $late = ['api' => $api, 'data' => $sitePages !== null ? $types : null, 'plugins' => $plugins];
         return [
             'api' => $api,
             'forms' => $forms,
             // Why the forms are off, for their ways' 404 to say (Standalone::formsOffReply).
-            'formsOff' => $forms === null && $siteUrl === null ? 'no-site-url' : null,
+            'formsOff' => $forms === null && $siteUrl === null && $edition === null ? 'no-site-url' : null,
             'notices' => $notices,
             'rules' => $forms === null ? null : $rules,
             'plugins' => $plugins,
