@@ -230,13 +230,13 @@ function setSetting(string $file, string $from, string $to): void
 }
 $page = "<Section>\n  <Heading level=\"1\">合成の祭へようこそ</Heading>\n</Section>\n";
 
-// E (standalone-editions.md §0.7): an edition's folder served as a host of its own (localhost:8088 is
-// /var/www/e/site/2027, localhost:8089 the site's top, /var/www/e/site; test-apache.sh). The 301 lines
+// E (standalone-editions.md §0.7): an edition's folder served as a host of its own (localhost:8101 is
+// /var/www/e/site/2027, localhost:8102 the site's top, /var/www/e/site; test-apache.sh). The 301 lines
 // WebGenEngine writes in the folder's block send its old addresses on from that host's root, whatever
 // their form; the top's block keeps scripts from running in the folder too; and the folder's lines say
 // nothing of the same files at the top's /2027/. With and without mod_headers and mod_rewrite alike.
-$e = 'http://localhost:8088';
-$topE = 'http://localhost:8089';
+$e = 'http://localhost:8101';
+$topE = 'http://localhost:8102';
 foreach (['/old' => '/new/', '/old/' => '/new/'] as $from => $to) {
     [$status, $headers] = http('GET', $e . $from);
     check($status === 301 && str_ends_with((string) ($headers['location'] ?? ''), $to), "E: {$from} at the edition's own address goes on to {$to} ({$status} " . ($headers['location'] ?? '') . ')');

@@ -1942,7 +1942,7 @@ check($status === 200 && $cfgOf($watchCheck()) === null, "R4 accepted as it is n
 
 // R4b: an edition's folder's .htaccess whose block WebGenEngine writes (standalone-editions.md §0.7): its
 // own writing is no change, whatever 301 lines it has; anything else in it, inside the block or out, is.
-$own = new Integrity($h, $p, $d, $siteL, $now, db: $lineDb, ownBlocks: ['2027/.htaccess']);
+$own = new Integrity($hL, $pL, $dL, $siteL, $now, db: $lineDb, ownBlocks: ['2027/.htaccess']);
 mkdir("{$siteL}/2027", 0775, true);
 Htaccess::ensureSite("{$siteL}/2027", true, [], null, [['/old/', '/new/']]);
 check($cfgOf($watchCheck($own)) === null, 'R4b WebGenEngine\'s block in an edition\'s folder: not told of');
