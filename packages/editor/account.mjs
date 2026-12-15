@@ -9,6 +9,7 @@ import { askBeforeLeaving } from './recovery-core.mjs';
 import { afterEnroll, cronOrHome } from './setup-core.mjs';
 import { call, deviceName, enrollNeeded, goToLogin, loginNeeded, offerSignIn, ROLE_NAMES, said, showAccount, signedOut } from './session.mjs';
 import { applyWords, endSentence, keepLang, langFor, words, wordsLang, wordsLocale } from './words.mjs';
+import { keepLook, readLook } from './look.mjs';
 
 applyWords();
 // A user's row: who they are to the list, one word for each (admin-english.md §2.5). Here, above the
@@ -533,6 +534,15 @@ $('lang-choice').addEventListener('change', async () => {
     return;
   }
   status('lang-status', words('account.lang.saved'), 'ok');
+});
+
+// ------------------------------------------------------------ the look (admin-look.md)
+
+// Kept on this browser only (look.mjs), and put on this page at once: no server, nothing to wait for.
+$('look-choice').value = readLook();
+$('look-choice').addEventListener('change', () => {
+  const kept = keepLook($('look-choice').value);
+  status('look-status', words(kept ? 'account.look.saved' : 'account.look.not-kept'), kept ? 'ok' : 'error');
 });
 
 await load();

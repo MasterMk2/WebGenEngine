@@ -14,8 +14,9 @@ const read = (f) => readFileSync(join(here, f), 'utf8');
 test('no page has a script written in it, nor one from another site', () => {
   for (const f of files('.html')) {
     for (const [tag] of read(f).matchAll(/<script\b[^>]*>/gi)) {
-      // A module, or the editor's one classic script (words-boot.js: the page's language before it is drawn).
-      assert.match(tag, /\bsrc="(?:[a-z0-9-]+\.mjs|words-boot\.js)"/, `${f}: ${tag}`);
+      // A module, or the editor's two classic scripts (words-boot.js: the page's language before it is
+      // drawn; look-boot.js: its look, light or dark).
+      assert.match(tag, /\bsrc="(?:[a-z0-9-]+\.mjs|words-boot\.js|look-boot\.js)"/, `${f}: ${tag}`);
       assert.doesNotMatch(tag, /src="(?:https?:)?\/\//, `${f}: ${tag}`);
     }
   }
