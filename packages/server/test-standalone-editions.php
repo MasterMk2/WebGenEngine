@@ -42,7 +42,7 @@ $data = $root . '/data';
 $siteDir = $root . '/site';
 mkdir($data, 0775, true);
 mkdir($siteDir, 0775, true);
-$port = random_int(20000, 59999);
+$port = TestDb::freePort();
 $origin = "http://127.0.0.1:{$port}";
 $env = ['WGE_DATA' => $data, 'WGE_SITE_DIR' => $siteDir, 'WGE_ORIGIN' => $origin, 'WGE_SITE_URL' => 'https://fest.example/', 'WGE_SITE_NAME' => '合成の祭', 'WGE_SECOND_FACTOR' => 'optional', 'WGE_BACKUPS' => '0', 'WGE_SITE_HTACCESS' => 'always']
     + array_diff_key(getenv(), array_flip(['WGE_SITE_HTACCESS', 'WGE_ORIGIN', 'WGE_BASE', 'WGE_SITE_NAME', 'WGE_BLOG_TITLE', 'WGE_SITE_URL', 'WGE_TIME_ZONE', 'WGE_SITE_DIR', 'WGE_HOME']));
@@ -60,12 +60,7 @@ $run = static function (array $args, string $stdin = '') use ($entry, $data, $en
 check($code === 0, 'an admin made from the command line');
 
 $server = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$port}", TestDb::entryRouter($data, $entry)], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, $env);
-for ($i = 0; $i < 100 && ($sock = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.1)) === false; $i++) {
-    usleep(50_000);
-}
-if ($sock !== false) {
-    fclose($sock);
-}
+TestDb::waitForServer($server, $port);
 
 // A request as the editor sends it, with the cookie of whoever is named (null: none): [status, body, headers].
 $cookies = [];
