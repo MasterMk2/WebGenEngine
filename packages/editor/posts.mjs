@@ -841,6 +841,19 @@ if (ping.ok === false) {
       ui.openBatch({ call, said, refresh, langNames: LANG_WORDS });
     });
   }
+  // Last year still written in the pages (editor-ux.md §3.18): a module of its own, loaded once pressed.
+  if (siteMode) {
+    const years = $('find-years');
+    years.hidden = false;
+    years.addEventListener('click', async () => {
+      const ui = await import('./year-check.mjs').catch(() => null);
+      if (ui === null) {
+        status(words('posts.years.unread'), 'error');
+        return;
+      }
+      ui.openYears({ call, said, langNames: LANG_WORDS, edition, today: today(new Date(), zone) });
+    });
+  }
   if (typeof ping.siteUrl === 'string' && /^https?:\/\//.test(ping.siteUrl)) {
     $('view-site').href = ping.siteUrl;
     $('view-site').hidden = false;

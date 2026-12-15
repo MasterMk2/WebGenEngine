@@ -1732,3 +1732,23 @@ body.with-nav > :not(.toolbar, .admin-nav) { grid-column: 2; min-width: 0; }
 .batch-said:empty { display: none; }
 .batch-said { margin: 10px 0 0; }
 .batch-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
+/* 「去年の表記を探す」's box (editor-ux.md §3.18, year-check.mjs): a year, then the pages that still say
+   it, each with its places and a way to open it. */
+.years-dialog { width: min(40rem, calc(100vw - 32px)); max-height: calc(100vh - 64px); overflow: auto; padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; }
+.years-dialog::backdrop { background: rgb(0 0 0 / 0.3); }
+.years-dialog h2 { margin: 0 0 8px; font-size: 1.1rem; }
+.years-lead { margin: 0 0 12px; font-size: 0.9rem; line-height: 1.6; }
+.years-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.years-form input { width: 6em; font: inherit; padding: 4px 6px; }
+.years-said:empty { display: none; }
+.years-said { margin: 10px 0 0; }
+.years-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.years-list > li { padding: 8px 0; border-top: 1px solid var(--line); }
+.years-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.years-count, .years-more { color: var(--muted); font-size: 0.85rem; }
+.years-head .link { margin-left: auto; }
+.years-hits { margin: 4px 0 0; padding-left: 1.2em; font-size: 0.9rem; }
+.years-what { display: inline-block; min-width: 3em; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: 0.8rem; text-align: center; }
+.years-more { margin: 4px 0 0; }
+.years-foot { display: flex; justify-content: flex-end; margin-top: 16px; }

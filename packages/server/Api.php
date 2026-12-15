@@ -11,6 +11,8 @@ namespace WebGenEngine\Server;
 
 // Links that show a page's draft to someone not signed in (PreviewLinks, editor-ux.md §3.15).
 require_once __DIR__ . '/PreviewLinks.php';
+// Last year still written in the pages, for a new year's site (YearCheck, editor-ux.md §3.18).
+require_once __DIR__ . '/YearCheck.php';
 
 use PDO;
 use WebGenEngine\Source\Displays;
@@ -3009,6 +3011,10 @@ final class Api
         if ($path === '/api/unpublished') {
             return $method === 'GET' ? self::reply(200, ['ok' => true, 'pages' => $this->listUnpublished()]) : self::reply(405, ['ok' => false, 'reason' => 'method']);
         }
+        // Last year's year, its 令和 and the 第N回 still in the pages, for a new year's site (editor-ux.md §3.18).
+        if (preg_match('#^/api/year-check/(\d{4})$#D', $path, $m) === 1) {
+            return $method === 'GET' ? self::reply(200, ['ok' => true, 'year' => (int) $m[1], 'pages' => $this->yearCheck((int) $m[1])]) : self::reply(405, ['ok' => false, 'reason' => 'method']);
+        }
         if ($this->cron !== null && $path === '/api/cron') {
             return $method === 'GET' ? self::reply(200, ['ok' => true] + $this->cron->status()) : self::reply(405, ['ok' => false, 'reason' => 'method']);
         }
@@ -5292,6 +5298,48 @@ final class Api
                 + $changed[$page['id']];
         }
         return $out;
+    }
+
+    /**
+     * The pages whose draft (or title or description) still says $year, its 令和 year, or a 第N回: each
+     * with up to five of the places, as text with a little around it. Nothing is changed: the editor
+     * lists them and opens each one (editor-ux.md §3.18).
+     */
+    private function yearCheck(int $year): array
+    {
+        $pages = [];
+        foreach ($this->hasParts() ? $this->listParts() : [] as $part) {
+            $pages[] = ['id' => $part['id'], 'kind' => 'part', 'title' => '', 'description' => ''];
+        }
+        $lists = $this->site !== null && $this->blog !== null ? [...$this->listPages(false, 'page'), ...$this->listPages(false, 'post')] : $this->listPages(false);
+        foreach ($lists as $page) {
+            $pages[] = ['id' => $page['id'], 'kind' => $this->isPost($page['id']) ? 'post' : 'page', 'title' => $page['title'], 'description' => $page['description'] ?? ''];
+        }
+        $out = [];
+        foreach ($pages as $page) {
+            $q = $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?');
+            $q->execute([$page['id']]);
+            $source = $q->fetchColumn();
+            $text = implode("\n", [$page['title'], $page['description'], is_string($source) ? self::textOfSource($source) : '']);
+            $found = YearCheck::find($text, $year);
+            if ($found['count'] === 0) {
+                continue;
+            }
+            $out[] = ['id' => $page['id'], 'kind' => $page['kind'], 'title' => $page['title']] + $found;
+        }
+        return $out;
+    }
+
+    // The words of a source as a reader sees them: the tags taken out, the text of the attributes that
+    // are words (alt, title, label, caption, text, description) kept; addresses (src, href) are not words.
+    private static function textOfSource(string $source): string
+    {
+        $words = [];
+        if (preg_match_all('/\b(?:alt|title|label|caption|text|description|placeholder)="([^"]*)"/u', $source, $m) > 0) {
+            $words = $m[1];
+        }
+        $text = preg_replace('/<[^>]*>/u', ' ', $source) ?? '';
+        return html_entity_decode(implode("\n", [...explode("\n", $text), ...$words]), ENT_QUOTES | ENT_HTML5, 'UTF-8');
     }
 
     private function listPages(bool $publishedOnly, ?string $kind = null): array
