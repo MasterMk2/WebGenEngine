@@ -67,9 +67,14 @@ final class PreviewLinks
         }
         $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
         $until = $now + $hours * 3_600_000;
+        $hash = self::hashOf($token);
         $this->db->prepare('INSERT INTO preview_links (page, token_hash, made_by, made_at, until) VALUES (?, ?, ?, ?, ?)')
-            ->execute([$page, self::hashOf($token), $by, $now, $until]);
-        return ['id' => (int) $this->db->lastInsertId(), 'token' => $token, 'until' => $until];
+            ->execute([$page, $hash, $by, $now, $until]);
+        // Read back by its hash, not lastInsertId(): on MySQL the write is committed in a statement of
+        // its own (MysqlDb::writing), after which the connection's last id is no longer this row's.
+        $q = $this->db->prepare('SELECT id FROM preview_links WHERE token_hash = ?');
+        $q->execute([$hash]);
+        return ['id' => (int) $q->fetchColumn(), 'token' => $token, 'until' => $until];
     }
 
     /**
