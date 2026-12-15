@@ -154,6 +154,7 @@
 | レイアウト／記事一覧／トップ | Layout / Posts list / Top page | 段 2a（`layout`） |
 | 既定値／既定値に戻す | Default / Reset to defaults | 段 2b（`theme-ui`） |
 | 配色／メインカラー／読みやすさ | Color scheme / Primary color / Readability | 段 2b（`palette`） |
+| 表示モード（自動・ライト・ダーク） | Appearance (Automatic / Light / Dark) | 管理画面の明るさ（admin-look.md。2026-12-15） |
 | 詳細設定 | Advanced settings | 段 2b（`theme-ui`） |
 
 ### 3.x 段 2c で使った言葉（案。2026-12-15）

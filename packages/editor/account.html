@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-words="account.title">アカウント – WebGenEngine</title>
 <link rel="stylesheet" href="editor.css">
+<!-- The editor's look before the page is drawn (docs/design/admin-look.md). -->
+<script src="look-boot.js"></script>
 <!-- The page's language before it is drawn (docs/design/admin-english.md §8). -->
 <script src="words-boot.js"></script>
 </head>
@@ -173,6 +175,19 @@
     </select>
     <p class="posts-hint" id="lang-hint" data-words="account.lang.hint">管理画面の言葉の言語です。サイトの言語とは別に設定します。変更すると、この画面を再読み込みします。</p>
     <p class="posts-status" id="lang-status" role="status" aria-live="polite"></p>
+  </section>
+
+  <!-- The admin screens' look (docs/design/admin-look.md): automatic (the device's), light or dark, kept on this browser. -->
+  <section class="new-post account-section" id="look" aria-labelledby="look-title">
+    <h2 id="look-title" data-words="account.look.title">表示モード</h2>
+    <label for="look-choice" data-words="account.look.label">管理画面の表示モード</label>
+    <select id="look-choice" aria-describedby="look-hint">
+      <option value="auto" data-words="account.look.auto">自動（端末の設定に合わせる）</option>
+      <option value="light" data-words="account.look.light">ライト</option>
+      <option value="dark" data-words="account.look.dark">ダーク</option>
+    </select>
+    <p class="posts-hint" id="look-hint" data-words="account.look.hint">この端末のブラウザに保存します。ほかの端末では、それぞれ選びます。サイトの色（色・スタイル）は変わりません。</p>
+    <p class="posts-status" id="look-status" role="status" aria-live="polite"></p>
   </section>
 
   <!-- One's e-mail notices (docs/design/mail.md §17); account-mail.mjs. -->
