@@ -45,11 +45,12 @@ mkdir($siteDir, 0775, true);
 $port = TestDb::freePort();
 $origin = "http://127.0.0.1:{$port}";
 $env = ['WGE_DATA' => $data, 'WGE_SITE_DIR' => $siteDir, 'WGE_ORIGIN' => $origin, 'WGE_SITE_URL' => 'https://fest.example/', 'WGE_SITE_NAME' => '合成の祭', 'WGE_SECOND_FACTOR' => 'optional', 'WGE_BACKUPS' => '0', 'WGE_SITE_HTACCESS' => 'always']
-    + array_diff_key(getenv(), array_flip(['WGE_SITE_HTACCESS', 'WGE_ORIGIN', 'WGE_BASE', 'WGE_SITE_NAME', 'WGE_BLOG_TITLE', 'WGE_SITE_URL', 'WGE_TIME_ZONE', 'WGE_SITE_DIR', 'WGE_HOME']));
+    + array_diff_key(getenv(), array_flip(['WGE_SITE_HTACCESS', 'WGE_ORIGIN', 'WGE_BASE', 'WGE_SITE_NAME', 'WGE_BLOG_TITLE', 'WGE_SITE_URL', 'WGE_TIME_ZONE', 'WGE_SITE_DIR', 'WGE_HOME', 'WGE_EDITION_URL']));
 
-// The entry on the command line: [exit code, stdout, stderr].
-$run = static function (array $args, string $stdin = '') use ($entry, $data, $env): array {
-    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', ...TestDb::entryArgs($data), $entry, ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+// The entry on the command line, with the server's settings ($env as it is then; $more over them):
+// [exit code, stdout, stderr].
+$run = static function (array $args, string $stdin = '', array $more = []) use ($entry, $data, &$env): array {
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', ...TestDb::entryArgs($data), $entry, ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $more + $env);
     fwrite($pipes[0], $stdin);
     fclose($pipes[0]);
     $out = stream_get_contents($pipes[1]);
@@ -64,7 +65,7 @@ TestDb::waitForServer($server, $port);
 
 // A request as the editor sends it, with the cookie of whoever is named (null: none): [status, body, headers].
 $cookies = [];
-$http = static function (string $method, string $path, ?array $input = null, ?string $who = 'chief') use ($origin, &$cookies): array {
+$http = static function (string $method, string $path, ?array $input = null, ?string $who = 'chief') use (&$origin, &$cookies): array {
     $headers = ["Origin: {$origin}", 'Content-Type: application/json', 'X-WGE-Request: 1'];
     if ($who !== null && isset($cookies[$who])) {
         $headers[] = 'Cookie: ' . $cookies[$who];
@@ -207,9 +208,9 @@ if (TestDb::onMysql()) {
     $formPage = "<Section>\n  <Heading level=\"1\">申し込み</Heading>\n  <Form name=\"apply\">\n    <Field type=\"text\" name=\"name\" label=\"お名前\" />\n    <Submit>送る</Submit>\n  </Form>\n</Section>\n";
     [$status, $body] = $http('POST', '/e/2027/api/pages/entry/load', ['initialSource' => $formPage]);
     check($status === 422 && ($body['reason'] ?? null) === 'form-closed', 'a form in 2027 while it is being prepared: none: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
-    // A form as a visitor's browser sends it: no cookie, no Origin. [status, Location]
-    $sendForm = static function (string $pageId) use ($origin): array {
-        $context = stream_context_create(['http' => ['method' => 'POST', 'header' => 'Content-Type: application/x-www-form-urlencoded', 'content' => 'name=' . rawurlencode('合成 太郎'), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 30]]);
+    // A form as a visitor's browser sends it: no cookie; no Origin, or the page's ($from). [status, Location]
+    $sendForm = static function (string $pageId, ?string $from = null) use (&$origin): array {
+        $context = stream_context_create(['http' => ['method' => 'POST', 'header' => 'Content-Type: application/x-www-form-urlencoded' . ($from === null ? '' : "\r\nOrigin: {$from}"), 'content' => 'name=' . rawurlencode('合成 太郎'), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 30]]);
         @file_get_contents($origin . "/api/forms/{$pageId}/apply", false, $context);
         $head = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
         $location = '';
@@ -483,6 +484,93 @@ if (TestDb::onMysql()) {
     check(str_contains((string) @file_get_contents($siteDir . '/index.html'), 'url=2026/') && is_file($siteDir . '/2026/quiet2/index.html') && str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument 404 /2026/404.html'), 'the top sends to it again, with the page published meanwhile and its 404 page');
     [$status] = $http('GET', '/api/users');
     check($status === 200, 'the people as before');
+
+    // ------------------------------------------------ stage 4: each at an address of its own (editions.md §14.11, standalone-editions.md §0.6)
+    // The setting checked before anything starts, as the front's.
+    [$code, , $err] = $run(['--rebuild'], '', ['WGE_EDITION_URL' => 'https://{folder}.Fest.example/']);
+    check($code === 1 && str_contains($err, 'editionUrl (WGE_EDITION_URL) must be'), 'an address of the wrong form is refused: ' . $err);
+    [$code, , $err] = $run(['--rebuild'], '', ['WGE_EDITION_URL' => 'https://fest.example/{folder}/']);
+    check($code === 1 && str_contains($err, 'editionUrl (WGE_EDITION_URL) must be'), 'so is a folder in the path: ' . $err);
+    [$code, , $err] = $run(['--rebuild'], '', ['WGE_EDITION_URL' => 'https://{folder}.fest.example/', 'WGE_SITE_URL' => '']);
+    check($code === 1 && str_contains($err, 'needs siteUrl'), 'and one without the site\'s top: ' . $err);
+    $topBefore = (string) @file_get_contents($siteDir . '/index.html');
+    [$code, $out, $err] = $run(['--rebuild'], '', ['WGE_EDITION_URL' => '']);
+    check($code === 0 && !str_contains($out, 'the site\'s top again') && (string) @file_get_contents($siteDir . '/index.html') === $topBefore, 'an empty one is none: ' . $out . $err);
+
+    // Set, and every page written again: each year at its own address, the top sending there.
+    $env['WGE_EDITION_URL'] = 'https://{folder}.fest.example/';
+    [$code, $out, $err] = $run(['--rebuild']);
+    check($code === 0 && str_contains($out, 'wrote the page at the site\'s top again'), '--rebuild writes the page at the site\'s top again first: ' . $out . $err);
+    check(str_contains((string) @file_get_contents($siteDir . '/index.html'), 'url=https://2026.fest.example/'), 'the top sends to 2026\'s own address: ' . (string) @file_get_contents($siteDir . '/index.html'));
+    $page2026 = (string) @file_get_contents($siteDir . '/2026/index.html');
+    check(str_contains($page2026, 'href="https://2026.fest.example/"') && !str_contains($page2026, 'fest.example/2026/'), '2026\'s pages say its own address: ' . $page2026);
+    check(str_contains((string) @file_get_contents($siteDir . '/2026/sitemap.xml'), 'https://2026.fest.example/'), 'its sitemap too');
+    $htaccess = (string) @file_get_contents($siteDir . '/.htaccess');
+    check(str_contains($htaccess, '# BEGIN WebGenEngine') && !str_contains($htaccess, 'ErrorDocument 404') && preg_match('#Redirect(?:Match)?\s+301#', $htaccess) !== 1, 'the site\'s top keeps its block, without 2026\'s 404 page nor its old addresses (they are that host\'s): ' . $htaccess);
+    [$code, $out, $err] = $run(['--rebuild']);
+    check($code === 0 && !str_contains($out, 'the site\'s top again') && !str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument 404'), 'again: nothing to change at the top: ' . $out . $err);
+
+    // The server with it: the site's screens are 2026's, seen at its own address.
+    proc_terminate($server);
+    proc_close($server);
+    $port = TestDb::freePort();
+    $origin = "http://127.0.0.1:{$port}";
+    $env['WGE_ORIGIN'] = $origin;
+    $server = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:{$port}", TestDb::entryRouter($data, $entry)], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, $env);
+    TestDb::waitForServer($server, $port);
+    $http('POST', '/api/login', ['name' => 'chief', 'password' => 'chief-password-1']);
+    $http('POST', '/api/account/reauth', ['password' => 'chief-password-1']);
+    [$status, $body] = $http('GET', '/api/ping');
+    check($status === 200 && ($body['siteUrl'] ?? null) === 'https://2026.fest.example/', 'ping says 2026\'s own address: ' . json_encode($body['siteUrl'] ?? null));
+    [$status, $listed] = $http('GET', '/api/editions');
+    $row = array_values(array_filter($listed['editions'] ?? [], static fn (array $e): bool => $e['id'] === '2026'))[0] ?? [];
+    check(($row['url'] ?? null) === 'https://2026.fest.example/' && ($listed['top']['url'] ?? null) === 'https://2026.fest.example/' && ($listed['top']['rootUrl'] ?? null) === 'https://fest.example/', 'the list says it, and the site\'s top apart: ' . json_encode([$row['url'] ?? null, $listed['top'] ?? null]));
+    check($publish('', 'h1', '別アドレスのお知らせ', 'host-news/index.html') === 200 && str_contains((string) @file_get_contents($siteDir . '/2026/host-news/index.html'), 'https://2026.fest.example/host-news/'), 'a page published there');
+    $http('POST', '/api/pages/h1/meta', ['title' => '別アドレスのお知らせ', 'path' => 'host-topics/index.html']);
+    [$status] = $http('POST', '/api/pages/h1/publish', ['revision' => 0]);
+    $htaccess = (string) @file_get_contents($siteDir . '/.htaccess');
+    check($status === 200 && str_contains($htaccess, '# BEGIN WebGenEngine') && !str_contains($htaccess, 'ErrorDocument 404') && preg_match('#Redirect(?:Match)?\s+301#', $htaccess) !== 1, 'publishing writes the block without them too: ' . $htaccess);
+    check(str_contains((string) @file_get_contents($siteDir . '/2026/host-news/index.html'), 'host-topics/'), 'the page moved leaves a page that sends on, in its folder');
+    // A folder whose address would be the site's own (www. or not) is refused.
+    [$status, $body] = $http('POST', '/api/editions/2027/switch/preview', ['folder' => 'www']);
+    $problem = array_values(array_filter($body['problems'] ?? [], static fn (array $p): bool => ($p['reason'] ?? null) === 'folder-host'))[0] ?? null;
+    check($status === 200 && ($body['ready'] ?? null) === false && ($problem['host'] ?? null) === 'www.fest.example', 'a folder named www would be the site\'s top: folder-host: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+
+    // 2027 made live in its own folder: at its own address.
+    [$status, $body] = $http('POST', '/api/editions/2027/switch', ['folder' => '2027']);
+    check($status === 200 && ($body['ok'] ?? null) === true && !isset($body['rootNotWritten']), 'switched to 2027/: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    check(str_contains((string) @file_get_contents($siteDir . '/index.html'), 'url=https://2027.fest.example/'), 'the top sends to 2027\'s own address');
+    check(str_contains((string) @file_get_contents($siteDir . '/2027/topics/index.html'), 'href="https://2027.fest.example/topics/"'), '2027\'s pages say its own address');
+    $htaccess = (string) @file_get_contents($siteDir . '/.htaccess');
+    check(is_file($siteDir . '/2027/404.html') && !str_contains($htaccess, 'ErrorDocument 404') && preg_match('#Redirect(?:Match)?\s+301#', $htaccess) !== 1, '2027\'s 404 page in its folder, and none at the site\'s top: ' . $htaccess);
+    [$status, $body] = $http('GET', '/api/ping');
+    check(($body['siteUrl'] ?? null) === 'https://2027.fest.example/' && ($body['edition']['id'] ?? null) === '2027', 'the site\'s screens are 2027\'s, at its own address: ' . json_encode([$body['siteUrl'] ?? null, $body['edition'] ?? null]));
+    check(str_contains((string) @file_get_contents($siteDir . '/2026/host-topics/index.html'), 'https://2026.fest.example/host-topics/'), '2026 stays at its own');
+
+    // Its contact form (standalone-editions.md §0.6): the page at that address, served as files, sends to the editor.
+    check(str_contains((string) @file_get_contents($siteDir . '/2027/entry/index.html'), 'action="' . $origin . '/api/forms/entry/apply"'), 'the form at 2027\'s address sends to the editor\'s, not to that host');
+    [$status, $location] = $sendForm('entry', 'https://2027.fest.example');
+    check($status === 303 && $location === 'https://2027.fest.example/_wge/forms/sent.html' && is_file($siteDir . '/2027/_wge/forms/sent.html'), 'sent from 2027\'s address: taken, and answered there: ' . $status . ' ' . $location);
+    [$status, $location] = $sendForm('entry', 'https://fest.example');
+    check($status === 303 && $location === 'https://2027.fest.example/_wge/forms/sent.html', 'from the same page at the site\'s top (fest.example/2027/): taken too: ' . $status . ' ' . $location);
+    [$status, $location] = $sendForm('entry', 'https://other.example');
+    check($status === 303 && str_contains($location, 'error-refused'), 'from another site: refused, as always: ' . $status . ' ' . $location);
+
+    // A folder whose host is another's: said by --rebuild, and seen in its folder of the site.
+    [$code, $out, $err] = $run(['--rebuild'], '', ['WGE_SITE_URL' => 'https://2027.fest.example/']);
+    check($code === 0 && str_contains($err, 'edition 2027: 2027.fest.example would be the host of siteUrl (WGE_SITE_URL)') && str_contains((string) @file_get_contents($siteDir . '/index.html'), 'url=2027/'), '--rebuild says a folder whose address is taken, and the top sends to its folder: ' . $out . $err);
+    [$code, $out, $err] = $run(['--rebuild', '--edition', '2026']);
+    check($code === 0 && str_contains((string) @file_get_contents($siteDir . '/index.html'), 'url=2027/'), 'one other than the top\'s named: the top left as it is: ' . $out . $err);
+    [$code, $out, $err] = $run(['--rebuild']);
+    check($code === 0 && !str_contains($err, 'would be the host') && str_contains($out, 'the site\'s top again') && str_contains((string) @file_get_contents($siteDir . '/index.html'), 'url=https://2027.fest.example/'), 'as set again: the top at its own address: ' . $out . $err);
+
+    // Taken away: as before, each year in its folder of the site.
+    unset($env['WGE_EDITION_URL']);
+    [$code, $out, $err] = $run(['--rebuild']);
+    check($code === 0 && str_contains($out, 'the site\'s top again') && str_contains((string) @file_get_contents($siteDir . '/index.html'), 'url=2027/'), 'taken away, --rebuild sends the top to 2027/ again: ' . $out . $err);
+    check(str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument 404 /2027/404.html'), 'and the site\'s top shows its 404 page again: ' . (string) @file_get_contents($siteDir . '/.htaccess'));
+    $page2027 = (string) @file_get_contents($siteDir . '/2027/topics/index.html');
+    check(str_contains($page2027, 'https://fest.example/2027/topics/') && !str_contains($page2027, '2027.fest.example'), '2027\'s pages in its folder of the site again: ' . $page2027);
 }
 
 proc_terminate($server);
