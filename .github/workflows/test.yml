@@ -88,6 +88,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-notfound.php
       - name: links that show a draft (docs/design/editor-ux.md §3.15)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-preview-links.php
+      - name: drafts published together (docs/design/editor-ux.md §3.17)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-publish-together.php
       - name: Search Console and Google Analytics tests (the token, the tag, where the site may run scripts)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-analytics.php
       - name: Google Tag Manager tests (the container ID, never with Google Analytics, the site's file first)
@@ -204,7 +206,7 @@ jobs:
           WGE_UPGRADE_FROM: ${{ runner.temp }}/wge-older
         run: |
           status=0
-          for test in test-db.php test-db-upgrade.php test-db-rows.php test-installer-db.php test-diagnose.php test-notfound.php test-preview-links.php test-redirects.php test-media.php test-taxonomy.php test-operations.php test-forms.php test-wp-import.php test-update.php test-site-source.php test-theme-parts.php test-passkeys.php test-external-login.php test-standalone.php test-standalone-editions.php test.php; do
+          for test in test-db.php test-db-upgrade.php test-db-rows.php test-installer-db.php test-diagnose.php test-notfound.php test-preview-links.php test-publish-together.php test-redirects.php test-media.php test-taxonomy.php test-operations.php test-forms.php test-wp-import.php test-update.php test-site-source.php test-theme-parts.php test-passkeys.php test-external-login.php test-standalone.php test-standalone-editions.php test.php; do
             started=$(date +%s)
             php -d error_reporting=-1 -d display_errors=1 "packages/server/$test" || { status=1; echo "FAILED: $test"; }
             echo "$test: $(( $(date +%s) - started )) s"

@@ -874,6 +874,8 @@ $samples = [
     ['GET', '/api/editions'], ['POST', '/api/editions'],
     // Links that show a draft without signing in (editor-ux.md §3.15): made and listed, and one opened.
     ['GET', '/api/pages/nopage/preview-links'], ['POST', '/api/pages/nopage/preview-links'], ['GET', '/preview/' . str_repeat('A', 43) . '/'],
+    // The drafts not yet on the site, to publish together (editor-ux.md §3.17).
+    ['GET', '/api/unpublished'],
     // Last: it ends the sessions the rows before are asked with.
     ['POST', '/api/logout'],
 ];

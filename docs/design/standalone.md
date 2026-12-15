@@ -99,6 +99,7 @@
 | POST | `/api/inquiries/{番号}/read`、`/delete`、`/api/inquiries/delete`（まとめて） | `publish` |
 | GET・POST | `/api/inquiries/notify`、POST `/api/inquiries/notify/test`・`/api/inquiries/notify/add` | `admin`（届いたことのメールの通知の設定と、試しに送る。2026-12-09。宛先を足すだけの道は 2026-12-12。mail.md §4.7） |
 | GET・POST | `/api/rules`、POST `/api/rules/test` | `admin`（フォームのルール。テストは何も送らず作らない。2026-12-11。rules.md §6） |
+| GET | `/api/unpublished` | `publish`（サイトに出ていない下書きの一覧。まとめて公開する箱が読む。editor-ux.md §3.17） |
 | GET・POST | 予約（`/api/schedules`・`/api/pages/{id}/schedule`・`/unschedule`）、cron の状態（`/api/cron`）、バックアップ（`/api/backups`・`/api/backups/{id}/restore`） | operations.md §2・§3 の表（予約は `edit`／`publish`、ほかは `admin`） |
 | POST | `/api/users/{名前}/second-factor` | `admin`（その人の 2 段階認証を外す。§10.6） |
 | GET | `/api/account` | ログインしていれば（自分の 2 段階認証の状態とセッションの一覧、表示する言語。§10、admin-english.md §4.1） |
