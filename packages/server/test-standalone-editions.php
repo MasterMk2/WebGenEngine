@@ -44,8 +44,8 @@ mkdir($data, 0775, true);
 mkdir($siteDir, 0775, true);
 $port = random_int(20000, 59999);
 $origin = "http://127.0.0.1:{$port}";
-$env = ['WGE_DATA' => $data, 'WGE_SITE_DIR' => $siteDir, 'WGE_ORIGIN' => $origin, 'WGE_SITE_URL' => 'https://fest.example/', 'WGE_SITE_NAME' => '合成の祭', 'WGE_SECOND_FACTOR' => 'optional', 'WGE_BACKUPS' => '0']
-    + array_diff_key(getenv(), array_flip(['WGE_ORIGIN', 'WGE_BASE', 'WGE_SITE_NAME', 'WGE_BLOG_TITLE', 'WGE_SITE_URL', 'WGE_TIME_ZONE', 'WGE_SITE_DIR', 'WGE_HOME']));
+$env = ['WGE_DATA' => $data, 'WGE_SITE_DIR' => $siteDir, 'WGE_ORIGIN' => $origin, 'WGE_SITE_URL' => 'https://fest.example/', 'WGE_SITE_NAME' => '合成の祭', 'WGE_SECOND_FACTOR' => 'optional', 'WGE_BACKUPS' => '0', 'WGE_SITE_HTACCESS' => 'always']
+    + array_diff_key(getenv(), array_flip(['WGE_SITE_HTACCESS', 'WGE_ORIGIN', 'WGE_BASE', 'WGE_SITE_NAME', 'WGE_BLOG_TITLE', 'WGE_SITE_URL', 'WGE_TIME_ZONE', 'WGE_SITE_DIR', 'WGE_HOME']));
 
 // The entry on the command line: [exit code, stdout, stderr].
 $run = static function (array $args, string $stdin = '') use ($entry, $data, $env): array {
@@ -205,6 +205,102 @@ if (TestDb::onMysql()) {
     [$code, $out, $err] = $run(['--rebuild']);
     check($code === 1 && str_contains($out, 'edition 2027: wrote') && str_contains($err, 'edition 2028'), '--rebuild writes the rest and says which failed: ' . $out . $err);
     rename($data . '/editions/2028/wge.sqlite.away', $data . '/editions/2028/wge.sqlite');
+
+    // ------------------------------------------------ stage 2: the switch (standalone-editions.md §2)
+    // The contact forms are the root's: an edition being prepared has none (they would have nowhere to go).
+    $formPage = "<Section>\n  <Heading level=\"1\">申し込み</Heading>\n  <Form name=\"apply\">\n    <Field type=\"text\" name=\"name\" label=\"お名前\" />\n    <Submit>送る</Submit>\n  </Form>\n</Section>\n";
+    [$status, $body] = $http('POST', '/e/2027/api/pages/entry/load', ['initialSource' => $formPage]);
+    check($status === 422 && ($body['reason'] ?? null) === 'form-closed', 'a form in 2027 while it is being prepared: none: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    // A form as a visitor's browser sends it: no cookie, no Origin. [status, Location]
+    $sendForm = static function (string $pageId) use ($origin): array {
+        $context = stream_context_create(['http' => ['method' => 'POST', 'header' => 'Content-Type: application/x-www-form-urlencoded', 'content' => 'name=' . rawurlencode('合成 太郎'), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 30]]);
+        @file_get_contents($origin . "/api/forms/{$pageId}/apply", false, $context);
+        $head = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
+        $location = '';
+        foreach ($head as $line) {
+            if (preg_match('/^Location: (.*)$/i', $line, $m) === 1) {
+                $location = trim($m[1]);
+            }
+        }
+        return [preg_match('#^HTTP/\S+ (\d{3})#', $head[0] ?? '', $m) === 1 ? (int) $m[1] : 0, $location];
+    };
+
+    // Who may: an admin who has just signed in again; a writer never.
+    [$status] = $http('POST', '/api/editions/2027/switch/preview', ['archivePath' => '2026'], 'kaki');
+    check($status === 403, 'a writer may not even look at a switch');
+    [$status, $body] = $http('POST', '/api/editions/2027/switch/preview', ['archivePath' => '2026']);
+    check($status === 200 && ($body['ok'] ?? null) === true, 'the switch looked at first: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    check(!is_dir($siteDir . '/2026') && !is_file($siteDir . '/news/index.html'), 'and looking changes nothing');
+    $chiefSession = $cookies['chief'];
+    $http('POST', '/api/login', ['name' => 'chief', 'password' => 'chief-password-1']);
+    [$status, $body] = $http('POST', '/api/editions/2027/switch', ['archivePath' => '2026']);
+    check($status === 403 && ($body['reason'] ?? null) === 'reauth', 'the switch itself needs the password again: ' . $status . ' ' . json_encode($body));
+    [$code, $out, $err] = $run(['--edition-switch', '2027', '--archive-path', '2026', '--dry-run']);
+    check($code === 0 && ($decoded = json_decode($out, true)) !== null && ($decoded['ok'] ?? null) === true && !is_dir($siteDir . '/2026'), 'the command line looks at it too (--dry-run): ' . $out . $err);
+
+    $http('POST', '/api/account/reauth', ['password' => 'chief-password-1']);
+    [$status, $body] = $http('POST', '/api/editions/2027/switch', ['archivePath' => '2026']);
+    check($status === 200 && ($body['ok'] ?? null) === true && !isset($body['rootNotWritten']), 'switched: 2027 at the root, 2026 under /2026/: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    check(str_contains((string) @file_get_contents($siteDir . '/2026/index.html'), 'トップ'), '2026\'s top page now in its folder');
+    check(str_contains((string) @file_get_contents($siteDir . '/news/index.html'), '2027年のお知らせ'), '2027\'s page at the root');
+    check(!str_contains((string) @file_get_contents($siteDir . '/news/index.html'), 'noindex'), 'no longer saying noindex');
+    check(str_contains((string) @file_get_contents($siteDir . '/index.html'), '2026/'), 'where 2026\'s top was, a page that sends to its new place');
+    [$status, $body] = $http('GET', '/api/ping');
+    check($status === 200 && ($body['edition']['id'] ?? null) === '2027' && ($body['edition']['state'] ?? null) === 'live', 'ping at the root says 2027: ' . json_encode($body['edition'] ?? null, JSON_UNESCAPED_UNICODE));
+    [, $rootPages] = $http('GET', '/api/pages');
+    check(str_contains(json_encode($rootPages), '"news"') && !str_contains(json_encode($rootPages), '"top"'), 'the root lists 2027\'s pages');
+    [$status, $body] = $http('GET', '/e/2026/api/ping');
+    check($status === 200 && ($body['edition']['state'] ?? null) === 'past', '/e/2026/ is the past one: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    [$status] = $http('POST', '/e/2026/api/pages/top/publish', ['revision' => 1]);
+    check($status === 409, 'and is not written: ' . $status);
+
+    // The people are where they were: signing in, the list of them, the writer's session.
+    [$status, $body] = $http('GET', '/api/users');
+    check($status === 200 && in_array('kaki', array_column($body['users'] ?? [], 'name'), true), 'the people as before: ' . $status);
+    [$status] = $http('GET', '/api/pages', null, 'kaki');
+    check($status === 200, 'the writer still signed in');
+    $http('POST', '/api/login', ['name' => 'kaki', 'password' => 'writer-password-1'], 'kaki');
+    [$status] = $http('GET', '/api/pages', null, 'kaki');
+    check($status === 200, 'and signs in again');
+    [$status, $body] = $http('POST', '/api/pages/news/presence', ['tab' => str_repeat('c', 22)]);
+    [$status2, $body2] = $http('GET', '/api/presence');
+    check($status === 200 && $status2 === 200, 'who is editing what, after the switch: ' . $status . ' ' . $status2 . ' ' . json_encode([$body, $body2]));
+
+    // The root's own: the contact form, the 404 page and the redirects (standalone-editions.md §2.4).
+    [$status, $body] = $http('POST', '/api/pages/entry/load', ['initialSource' => $formPage]);
+    $http('POST', '/api/pages/entry/meta', ['title' => '申し込み', 'path' => 'entry/index.html']);
+    [$status2, $body2] = $http('POST', '/api/pages/entry/publish', ['revision' => 0]);
+    check($status === 200 && $status2 === 200, 'a page with a form published at the root after the switch: ' . json_encode([$body, $body2], JSON_UNESCAPED_UNICODE));
+    [$status, $location] = $sendForm('entry');
+    check($status === 303 && str_contains($location, 'sent') && !str_contains($location, 'error'), 'the root takes 2027\'s form: ' . $status . ' ' . $location);
+    check(is_file($siteDir . '/.htaccess'), 'the site\'s .htaccess written');
+    $http('POST', '/api/pages/part-404/load', ['initialSource' => $page('見つかりません')]);
+    [$status, $body] = $http('POST', '/api/pages/part-404/publish', ['revision' => 0]);
+    check($status === 200, 'a 404 page at the root after the switch: ' . $status . ' ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    check(str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument 404'), 'and the web server told of it: ' . (string) @file_get_contents($siteDir . '/.htaccess'));
+    [$status, $body] = $http('POST', '/api/pages/news/meta', ['title' => '2027年のお知らせ', 'path' => 'topics/index.html']);
+    [$status2, $body2] = $http('POST', '/api/pages/news/publish', ['revision' => 0]);
+    $htaccess = (string) @file_get_contents($siteDir . '/.htaccess');
+    check($status2 === 200 && preg_match('#Redirect(?:Match)?\s+301\s+\S*news#', $htaccess) === 1, 'a page moved at the root leaves a redirect: ' . $status2 . ' ' . json_encode($body2, JSON_UNESCAPED_UNICODE) . ' ' . $htaccess);
+    check(is_file($siteDir . '/2026/index.html'), '2026\'s folder left as it is');
+
+    // The command line after the switch.
+    [$code, $out, $err] = $run(['--rebuild']);
+    check($code === 0 && str_contains($out, 'edition 2028: wrote') && !str_contains($out, 'edition 2027'), '--rebuild: the root is 2027, the rest by name: ' . $out . $err);
+    check(str_contains((string) @file_get_contents($siteDir . '/topics/index.html'), '2027年のお知らせ') && str_contains((string) @file_get_contents($siteDir . '/2026/index.html'), 'トップ'), 'and writes 2027 at the root, 2026 in its folder');
+    [$code, $out, $err] = $run(['--cron']);
+    check($code === 0, '--cron after the switch: ' . $out . $err);
+
+    // Undone: as it was.
+    [$status, $body] = $http('POST', '/api/editions/undo-switch', ['dryRun' => true]);
+    check($status === 200 && ($body['ok'] ?? null) === true && is_dir($siteDir . '/2026'), 'the undo looked at first: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    [$status, $body] = $http('POST', '/api/editions/undo-switch', []);
+    check($status === 200 && ($body['ok'] ?? null) === true, 'undone: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    [$status, $body] = $http('GET', '/api/ping');
+    check(($body['edition']['id'] ?? null) === '2026', 'ping says 2026 again: ' . json_encode($body['edition'] ?? null));
+    check(str_contains((string) @file_get_contents($siteDir . '/index.html'), 'トップ') && !is_file($siteDir . '/2026/index.html'), '2026 at the root again');
+    [$status] = $http('GET', '/api/users');
+    check($status === 200, 'the people as before');
 }
 
 proc_terminate($server);

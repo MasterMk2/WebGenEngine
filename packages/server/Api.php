@@ -244,6 +244,13 @@ final class Api
          * way in for them (it would have to relay them), nor an edition. False: none, as before.
          */
         private readonly bool $previewLinks = false,
+        /**
+         * The live edition at the site's root of a server on its own (standalone-editions.md §2.4):
+         * it writes the site's .htaccess, so its old addresses go on there while past editions are
+         * kept in folders beside it ($reserved, whose addresses it never sends on). False: as before
+         * (behind a front, where the server keeps editions, none goes out).
+         */
+        private readonly bool $atRoot = false,
     ) {
         // A translation's language, its original and the original's version it was last published
         // from (i18n.md §2). Made only for a site with languages, so other databases stay as they were.
@@ -4829,10 +4836,13 @@ final class Api
         return $this->site !== null || $this->blog !== null ? $this->redirects : null;
     }
 
-    /** Where the server keeps editions (editions.md): none goes out, and no page's path that changes adds one. */
+    /**
+     * Where the server keeps editions (editions.md): none goes out, and no page's path that changes adds
+     * one. The live edition at a server on its own's root goes on with them (standalone-editions.md §2.4).
+     */
     private function redirectsStopped(): bool
     {
-        return $this->edition !== null || $this->past || $this->reserved !== [];
+        return $this->edition !== null || $this->past || ($this->reserved !== [] && !$this->atRoot);
     }
 
     /**

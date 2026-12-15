@@ -125,10 +125,13 @@ final class Standalone
         ['GET', '#^/api/reviews$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:request|withdraw)$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/reject$#D', 'publish'],
-        // The editions (standalone-editions.md §3): listed and made by admins. The rest of their ways
-        // (an edition's settings, the switch) come with the stages after; until then not here.
+        // The editions (standalone-editions.md §3): listed and made by admins, and the switch, its look
+        // first and taking the last one back (§2.3; the switch and its undo ask who one is again). An
+        // edition's settings come with the stage after; until then not here.
         ['GET', '#^/api/editions$#D', 'admin'],
         ['POST', '#^/api/editions$#D', 'admin'],
+        ['POST', '#^/api/editions/' . self::EDITION . '/switch(?:/preview)?$#D', 'admin'],
+        ['POST', '#^/api/editions/undo-switch$#D', 'admin'],
         ['GET', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users/' . Accounts::NAME . '/(?:role|password|disabled)$#D', 'admin'],
@@ -486,6 +489,12 @@ final class Standalone
         private readonly ?\Closure $editions = null,
         /** The edition this one answers for, said by ping (id, label, state); null: none said, as before. */
         private readonly ?array $here = null,
+        /**
+         * The database of the people and their sessions, where it is not $db: after a switch of editions
+         * the site at the root is the live edition's own, the people stay in the first's
+         * (standalone-editions.md §2.4). Who has a page open is kept there. Null: $db, as before.
+         */
+        private readonly ?\PDO $people = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -918,9 +927,25 @@ final class Standalone
             $updates = $this->updates !== null && ($account['role'] ?? null) === 'admin' ? ['updates' => true] : [];
             return self::json($status, $reply + ($status === 200 ? ['account' => $account + $external + ($suggest ? ['secondFactor' => 'suggested'] : []) + $this->chosenLang($account['name'])] + $updates : []));
         }
-        // The editions, listed and made (standalone-editions.md §3): where the entry gives no way, not here.
-        if ($target === '/api/editions') {
-            $said = $this->editions === null ? null : ($this->editions)($method, $target, $body, $headers);
+        // The editions, listed, made and switched (standalone-editions.md §3): where the entry gives no way, not here.
+        if ($target === '/api/editions' || str_starts_with($target, '/api/editions/')) {
+            if ($this->editions === null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+            }
+            // The switch and its undo change the whole published site: who one is, confirmed again
+            // (§2.3, standalone.md §10.6); and where PHP's time cannot be lifted and is short, run from
+            // the command line instead, as cron is (§2.5). Their looks first change nothing.
+            $input = self::input($body);
+            $weighty = $method === 'POST' && (preg_match('#^/api/editions/' . self::EDITION . '/switch$#D', $target) === 1
+                || ($target === '/api/editions/undo-switch' && ($input['dryRun'] ?? false) !== true));
+            if ($weighty && ($token === null || !$this->accounts->identityConfirmed($token))) {
+                return $this->failed('reauth', 403);
+            }
+            if ($weighty && ($short = $this->limits?->cutShort()) !== null) {
+                return self::json(409, ['ok' => false, 'reason' => 'edition-time-limit', 'seconds' => $short,
+                    'message' => "このサーバーでは処理時間を {$short} 秒より延ばせないため、公開の切り替えは画面からはできません。サーバーのコマンドラインで php <公開フォルダ>/index.php --edition-switch <id> --archive-path <フォルダ> を実行してください（取り消しは --edition-switch-undo）"]);
+            }
+            $said = ($this->editions)($method, $target, $body, $headers);
             return $said === null ? self::json(404, ['ok' => false, 'reason' => 'not-found']) : self::json($said[0], $said[1]);
         }
         if ($target === '/api/login') {
@@ -1778,21 +1803,21 @@ final class Standalone
         $now = ($this->now)();
         $session = hash('sha256', $token);
         $id = hash('sha256', $page . "\n" . $session . "\n" . $tab);
-        $this->db->prepare('DELETE FROM page_presence WHERE seen_at <= ? OR seen_at > ?')->execute([$now - self::PRESENCE_MS, $now + self::PRESENCE_MS]);
+        $this->peopleDb()->prepare('DELETE FROM page_presence WHERE seen_at <= ? OR seen_at > ?')->execute([$now - self::PRESENCE_MS, $now + self::PRESENCE_MS]);
         if (($input['leave'] ?? false) === true) {
-            $this->db->prepare('DELETE FROM page_presence WHERE id = ?')->execute([$id]);
+            $this->peopleDb()->prepare('DELETE FROM page_presence WHERE id = ?')->execute([$id]);
             return self::json(200, ['ok' => true, 'others' => [], 'elsewhere' => false]);
         }
-        $this->db->prepare('INSERT INTO page_presence (id, page, session, user, seen_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET seen_at = excluded.seen_at')->execute([$id, $page, $session, $name, $now]);
+        $this->peopleDb()->prepare('INSERT INTO page_presence (id, page, session, user, seen_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET seen_at = excluded.seen_at')->execute([$id, $page, $session, $name, $now]);
         // A session's rows beyond PRESENCE_ROWS, the oldest, go (tabs and pages it left without saying).
-        $mine = $this->db->prepare('SELECT id FROM page_presence WHERE session = ? ORDER BY seen_at DESC, id');
+        $mine = $this->peopleDb()->prepare('SELECT id FROM page_presence WHERE session = ? ORDER BY seen_at DESC, id');
         $mine->execute([$session]);
         $old = array_slice($mine->fetchAll(\PDO::FETCH_COLUMN), self::PRESENCE_ROWS);
         foreach ($old as $gone) {
-            $this->db->prepare('DELETE FROM page_presence WHERE id = ?')->execute([$gone]);
+            $this->peopleDb()->prepare('DELETE FROM page_presence WHERE id = ?')->execute([$gone]);
         }
         // Those with the page open now: sessions still there, people not disabled.
-        $q = $this->db->prepare('SELECT p.id, p.user FROM page_presence p JOIN sessions s ON s.token_hash = p.session JOIN users u ON u.name = p.user AND u.disabled = 0 WHERE p.page = ? AND p.id <> ?');
+        $q = $this->peopleDb()->prepare('SELECT p.id, p.user FROM page_presence p JOIN sessions s ON s.token_hash = p.session JOIN users u ON u.name = p.user AND u.disabled = 0 WHERE p.page = ? AND p.id <> ?');
         $q->execute([$page, $id]);
         $others = [];
         $elsewhere = false;
@@ -1813,14 +1838,20 @@ final class Standalone
     {
         $this->presenceTable();
         $now = ($this->now)();
-        $this->db->prepare('DELETE FROM page_presence WHERE seen_at <= ? OR seen_at > ?')->execute([$now - self::PRESENCE_MS, $now + self::PRESENCE_MS]);
-        $q = $this->db->prepare('SELECT DISTINCT p.page, p.user FROM page_presence p JOIN sessions s ON s.token_hash = p.session JOIN users u ON u.name = p.user AND u.disabled = 0 WHERE p.user <> ? ORDER BY p.page, p.user');
+        $this->peopleDb()->prepare('DELETE FROM page_presence WHERE seen_at <= ? OR seen_at > ?')->execute([$now - self::PRESENCE_MS, $now + self::PRESENCE_MS]);
+        $q = $this->peopleDb()->prepare('SELECT DISTINCT p.page, p.user FROM page_presence p JOIN sessions s ON s.token_hash = p.session JOIN users u ON u.name = p.user AND u.disabled = 0 WHERE p.user <> ? ORDER BY p.page, p.user');
         $q->execute([$name]);
         $pages = [];
         foreach ($q->fetchAll(\PDO::FETCH_ASSOC) as $row) {
             $pages[(string) $row['page']][] = (string) $row['user'];
         }
         return self::json(200, ['ok' => true, 'pages' => (object) $pages]);
+    }
+
+    /** Where the people and their sessions are (and who has a page open). */
+    private function peopleDb(): \PDO
+    {
+        return $this->people ?? $this->db;
     }
 
     // The beats' rows: one a page, session (its token's hash, as sessions keeps it) and tab. Not backed
@@ -1830,18 +1861,18 @@ final class Standalone
         if ($this->presenceReady) {
             return;
         }
-        $this->db->exec('CREATE TABLE IF NOT EXISTS page_presence (
+        $this->peopleDb()->exec('CREATE TABLE IF NOT EXISTS page_presence (
             id TEXT PRIMARY KEY,
             page TEXT NOT NULL,
             session TEXT NOT NULL,
             user TEXT NOT NULL,
             seen_at INTEGER NOT NULL
         )');
-        $this->db->exec('CREATE INDEX IF NOT EXISTS page_presence_page ON page_presence (page, seen_at)');
+        $this->peopleDb()->exec('CREATE INDEX IF NOT EXISTS page_presence_page ON page_presence (page, seen_at)');
         // The cleaning goes by seen_at, the count of a session's rows by session (the review of #261,
         // information 2): neither is served by the one above.
-        $this->db->exec('CREATE INDEX IF NOT EXISTS page_presence_seen ON page_presence (seen_at)');
-        $this->db->exec('CREATE INDEX IF NOT EXISTS page_presence_session ON page_presence (session)');
+        $this->peopleDb()->exec('CREATE INDEX IF NOT EXISTS page_presence_seen ON page_presence (seen_at)');
+        $this->peopleDb()->exec('CREATE INDEX IF NOT EXISTS page_presence_session ON page_presence (session)');
         $this->presenceReady = true;
     }
 

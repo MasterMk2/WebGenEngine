@@ -236,6 +236,22 @@ final class SiteAdmin
         ?array $edition = null,
         /** With $edition: its pages say noindex, and no sitemap nor feed is written (editions.md §5). */
         bool $noindex = false,
+        /**
+         * Where the server keeps editions (standalone-editions.md §2.4): the past editions' first folders,
+         * which its pages may not use (editions.md §5). None: as before.
+         *
+         * @var list<string>
+         */
+        array $reserved = [],
+        /** The pages switches put at the root (editions.md §9.2), for the live edition written there; null: none */
+        ?MovedPages $moved = null,
+        /**
+         * A past edition, in a folder of the site (editions.md §9): its addresses from the root stay in
+         * it, but those to the blog and to the other past editions; its blog is not written. Null: as before.
+         *
+         * @var array{depth: int, first: list<string>, urls?: array<string, string>}|null
+         */
+        ?array $outer = null,
     ): array|string {
         $theme = null;
         $unused = [];
@@ -291,6 +307,9 @@ final class SiteAdmin
         $blogUrl = $siteName !== '' && $siteUrl !== null ? rtrim($siteUrl, '/') . '/blog/' : $siteUrl;
         $blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl, timeZone: $timeZone, noindex: $edition !== null && $noindex);
         $sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs, $share, $names);
+        if ($sitePages !== null && $outer !== null) {
+            $sitePages = $sitePages->withOuter($outer['depth'], $outer['first'], $outer['urls'] ?? []);
+        }
         $types = null;
         $declared = null;
         if ($sitePages !== null && is_file($data . '/types.json')) {
@@ -349,8 +368,9 @@ final class SiteAdmin
         // editors' requests write it, and the pages after a new version (§3.3). The day's backup they
         // take while cron has stopped waits for the answer to be out, with the entry's $outbox (operations.md §3.2).
         $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, tagManager: $tagManager, media: $media, redirects: $redirects, rewrites: $rewrites ?? new Rewrites($data . '/' . Rewrites::FILE), outbox: $outbox, rawHtml: $rawHtml, noForms: $edition !== null, edition: $edition, noindex: $edition !== null && $noindex,
+            past: $outer !== null, reserved: $reserved, moved: $moved,
             // Links that show a draft to someone not signed in, at the root only (editor-ux.md §3.15).
-            previewLinks: $edition === null);
+            previewLinks: $edition === null, atRoot: $edition === null);
         // Data is a site's only (data.md §2): a blog's rules make no drafts.
         $late = ['api' => $api, 'data' => $sitePages !== null ? $types : null, 'plugins' => $plugins];
         return [
