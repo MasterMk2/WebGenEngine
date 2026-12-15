@@ -10,6 +10,7 @@
 import { editionOf } from './edition-core.mjs';
 import { markWords } from './security-core.mjs';
 import { cacheKey, currentOf, inquiriesLabel, navItems, NAV_WORDS, questionsFor, roleOf } from './nav-core.mjs';
+import { navIcon } from './nav-icons.mjs';
 
 // A screen may leave the element out: it is made after the screen's toolbar, and the body takes the
 // class that gives it its column (editor.css), before anything else runs.
@@ -96,7 +97,11 @@ function draw(ping, answered, screens = []) {
     }
     n += 1;
     for (const item of items) {
-      const link = Object.assign(document.createElement('a'), { id: `nav-${item.id}`, href: item.href, textContent: item.label });
+      // The icon, then the words in their own element: the counts rewrite the words alone (labelOf).
+      const link = Object.assign(document.createElement('a'), { id: `nav-${item.id}`, href: item.href });
+      const icon = navIcon(item.icon);
+      if (icon) link.append(icon);
+      link.append(Object.assign(document.createElement('span'), { className: 'admin-nav-label', textContent: item.label }));
       if (item.id === here) link.setAttribute('aria-current', 'page');
       const li = document.createElement('li');
       li.append(link);
@@ -107,6 +112,9 @@ function draw(ping, answered, screens = []) {
   nav.replaceChildren(...parts);
   nav.hidden = false;
 }
+
+// An item's words, without its icon (the element the counts rewrite).
+const labelOf = (link) => link.querySelector('.admin-nav-label') ?? link;
 
 // On a phone: 「メニュー」 at the end of the toolbar opens it as a list of full rows (editor.css).
 function addToggle() {
@@ -137,7 +145,7 @@ async function counts(ping) {
   const inquiries = document.getElementById('nav-inquiries');
   if (inquiries) {
     const data = await read('../api/inquiries/count');
-    if (data?.ok === true) inquiries.textContent = inquiriesLabel(data.unread);
+    if (data?.ok === true) labelOf(inquiries).textContent = inquiriesLabel(data.unread);
   }
   const security = document.getElementById('nav-security');
   if (!security || roleOf(ping.account) !== 'admin') {
@@ -149,7 +157,7 @@ async function counts(ping) {
   // Not this person's (signed out, the second step to set up): the item without a count.
   if (summary?.ok !== true && ['unauthenticated', 'forbidden', 'enroll'].includes(summary?.reason)) return;
   const failed = summary?.ok !== true;
-  security.textContent = markWords(failed ? null : summary, true);
+  labelOf(security).textContent = markWords(failed ? null : summary, true);
   security.classList.toggle('alert', failed || summary.alerts > 0);
 }
 
