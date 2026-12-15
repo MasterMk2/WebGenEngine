@@ -251,9 +251,20 @@ export function failureWords(p) {
 // ------------------------------------------------------------ schemes
 
 // The colours a scheme makes from its main colour, so that they follow it when the main colour is
-// changed: the words, a light ground and the lines in a little of its hue, and a dark ground of it.
+// changed. Each kind of scheme (KINDS) makes them its own way, each a function of the main colour and
+// the page's ground (p, bg). On a white page: the words, a light ground and the lines in a little of
+// its hue, and a dark ground of it; the page's ground is the theme's own.
 const NEAR_BLACK = parseColor('#15171b');
 const DEEP = parseColor('#0d0f12');
+const BLACK = parseColor('#000000');
+// A dark page: a ground of near black and words of near white, each with a little of the main colour.
+const NIGHT = parseColor('#16191e');
+const DAY = parseColor('#eef0f3');
+// The two colours base.css makes for a light page (rendering.md §7.18.4) read poorly on a dark one: a
+// dark scheme writes them, a light red and a marker of a little yellow on the dark ground.
+const LIGHT_RED = parseColor('#ff8a80');
+const YELLOW = parseColor('#ffd43b');
+
 export const DERIVED = {
   text: (p) => mix(p, NEAR_BLACK, 0.08),
   subtle: (p, bg) => mix(p, bg, 0.07),
@@ -261,42 +272,100 @@ export const DERIVED = {
   inverse: (p) => mix(p, DEEP, 0.3),
 };
 
+const darkText = (p) => mix(p, DAY, 0.06);
+
+/**
+ * The kinds of schemes (docs/design/palettes.md §2): a white page, a page of a pale colour, and a dark
+ * page. $derive gives the colours a scheme of the kind makes from its main colour; a kind whose page is
+ * made from it too has `background` (the ground is then the first colour made, and the others are made
+ * on it). A scheme's kind is not saved: it is read again from the colours (kindOf).
+ */
+export const KINDS = [
+  { id: 'white', name: words('palette.kind.white'), derive: DERIVED },
+  {
+    id: 'pale',
+    name: words('palette.kind.pale'),
+    derive: {
+      background: (p) => mix(p, WHITE, 0.06),
+      text: DERIVED.text,
+      subtle: (p, bg) => mix(p, bg, 0.08),
+      border: (p, bg) => mix(p, bg, 0.2),
+      inverse: DERIVED.inverse,
+    },
+  },
+  {
+    id: 'dark',
+    name: words('palette.kind.dark'),
+    derive: {
+      background: (p) => mix(p, NIGHT, 0.05),
+      text: darkText,
+      // On a dark page the "light" ground is a little lighter than the page, and the "dark" one darker.
+      subtle: (p, bg) => mix(p, bg, 0.1),
+      border: (p, bg) => mix(p, bg, 0.3),
+      inverse: (p) => mix(p, BLACK, 0.06),
+      alert: (p) => mix(LIGHT_RED, darkText(p), 0.85),
+      marker: (p, bg) => mix(YELLOW, bg, 0.18),
+    },
+  },
+];
+const kindById = (id) => KINDS.find((k) => k.id === id) ?? KINDS[0];
+
 /**
  * The schemes offered (docs/design/palettes.md §2): the default theme's colours, and schemes made from
- * one main colour each on a white page. The optional colours a scheme does not name are taken out of
- * the theme when it is chosen (base.css then uses its own, which follow the scheme's).
+ * one main colour each, of the three kinds. The optional colours a scheme does not name are taken out
+ * of the theme when it is chosen (base.css then uses its own, which follow the scheme's).
  */
 export const PALETTES = [
-  { id: 'standard', name: words('palette.scheme.standard.name'), note: words('palette.scheme.standard.note'), colors: { text: '#1f2328', background: '#ffffff', subtle: '#f3f4f6', primary: '#0b57d0', 'on-primary': '#ffffff', inverse: '#1f2328', 'on-inverse': '#ffffff' } },
-  { id: 'blue', name: words('palette.scheme.blue'), primary: '#1559b7' },
-  { id: 'navy', name: words('palette.scheme.navy'), primary: '#233f7a' },
-  { id: 'green', name: words('palette.scheme.green'), primary: '#17693b' },
-  { id: 'brown', name: words('palette.scheme.brown'), primary: '#7c4f22' },
-  { id: 'red', name: words('palette.scheme.red'), primary: '#b3202f' },
-  { id: 'orange', name: words('palette.scheme.orange'), primary: '#9a4000' },
-  { id: 'purple', name: words('palette.scheme.purple'), primary: '#653a9b' },
-  { id: 'ink', name: words('palette.scheme.ink.name'), note: words('palette.scheme.ink.note'), primary: '#33373d' },
+  { id: 'standard', kind: 'white', name: words('palette.scheme.standard.name'), note: words('palette.scheme.standard.note'), colors: { text: '#1f2328', background: '#ffffff', subtle: '#f3f4f6', primary: '#0b57d0', 'on-primary': '#ffffff', inverse: '#1f2328', 'on-inverse': '#ffffff' } },
+  { id: 'blue', kind: 'white', name: words('palette.scheme.blue'), primary: '#1559b7' },
+  { id: 'navy', kind: 'white', name: words('palette.scheme.navy'), primary: '#233f7a' },
+  { id: 'green', kind: 'white', name: words('palette.scheme.green'), primary: '#17693b' },
+  { id: 'brown', kind: 'white', name: words('palette.scheme.brown'), primary: '#7c4f22' },
+  { id: 'red', kind: 'white', name: words('palette.scheme.red'), primary: '#b3202f' },
+  { id: 'orange', kind: 'white', name: words('palette.scheme.orange'), primary: '#9a4000' },
+  { id: 'purple', kind: 'white', name: words('palette.scheme.purple'), primary: '#653a9b' },
+  { id: 'ink', kind: 'white', name: words('palette.scheme.ink.name'), note: words('palette.scheme.ink.note'), primary: '#33373d' },
+  { id: 'pale-blue', kind: 'pale', name: words('palette.scheme.pale-blue'), primary: '#1559b7' },
+  { id: 'pale-green', kind: 'pale', name: words('palette.scheme.pale-green'), primary: '#17693b' },
+  { id: 'pale-pink', kind: 'pale', name: words('palette.scheme.pale-pink'), primary: '#a3245a' },
+  { id: 'pale-purple', kind: 'pale', name: words('palette.scheme.pale-purple'), primary: '#653a9b' },
+  { id: 'dark-blue', kind: 'dark', name: words('palette.scheme.dark-blue'), primary: '#8ab4f8' },
+  { id: 'dark-green', kind: 'dark', name: words('palette.scheme.dark-green'), primary: '#7fd1a0' },
+  { id: 'dark-orange', kind: 'dark', name: words('palette.scheme.dark-orange'), primary: '#ffb26b' },
+  { id: 'dark-gray', kind: 'dark', name: words('palette.scheme.dark-gray'), primary: '#c4c8ce' },
 ];
 
 /** The colours a scheme sets (theme.color, #rrggbb): its own, or those made from its main colour. */
 export function paletteColors(palette) {
   if (isObject(palette.colors)) return { ...palette.colors };
-  return colorsFromMain(palette.primary, '#ffffff');
+  return colorsFromMain(kindById(palette.kind), palette.primary);
 }
 
-function colorsFromMain(primary, background) {
+function colorsFromMain(kind, primary) {
   const p = parseColor(primary);
-  const bg = parseColor(background);
-  return {
-    text: toHex(DERIVED.text(p, bg)),
+  const d = kind.derive;
+  const bg = d.background ? d.background(p) : WHITE;
+  const out = {
+    text: toHex(d.text(p, bg)),
     background: toHex(bg),
-    subtle: toHex(DERIVED.subtle(p, bg)),
+    subtle: toHex(d.subtle(p, bg)),
     primary: toHex(p),
     'on-primary': onColor(p),
-    inverse: toHex(DERIVED.inverse(p, bg)),
-    'on-inverse': onColor(DERIVED.inverse(p, bg)),
-    border: toHex(DERIVED.border(p, bg)),
+    inverse: toHex(d.inverse(p, bg)),
+    'on-inverse': onColor(d.inverse(p, bg)),
+    border: toHex(d.border(p, bg)),
   };
+  for (const k of ['alert', 'marker']) if (d[k]) out[k] = toHex(d[k](p, bg));
+  return out;
+}
+
+/**
+ * The kind of scheme the theme's colours were made as, from their main colour: the kind whose page's
+ * ground is the one that main colour makes; else a white page (whose ground is the theme's own).
+ */
+function kindOf(colors, p) {
+  const bg = colors.background;
+  return KINDS.find((k) => k.derive.background && same(bg, toHex(k.derive.background(p)))) ?? KINDS[0];
 }
 
 
@@ -316,24 +385,29 @@ const same = (a, b) => typeof a === 'string' && typeof b === 'string' && parseCo
 /**
  * The theme with a new main colour ($hex, #rrggbb): the words on it white or dark, whichever reads
  * better, and the colours made from the old main colour (a scheme's words, light ground, lines and dark
- * ground) made again from the new one. A colour chosen by hand stays.
+ * ground; the page's ground of a pale or dark scheme, and a dark one's warning and marker) made again
+ * from the new one, the way its kind makes them. A colour chosen by hand stays.
  */
 export function withMainColor(theme, hex) {
   const next = plain(theme ?? {});
   const colors = isObject(next.color) ? next.color : {};
   const oldP = parseColor(colors.primary);
-  const bg = parseColor(colors.background);
+  const oldBg = parseColor(colors.background);
   const p = parseColor(hex);
   if (p === null) return next;
-  if (oldP !== null && bg !== null && bg.a >= 1 && oldP.a >= 1) {
+  if (oldP !== null && oldBg !== null && oldBg.a >= 1 && oldP.a >= 1) {
+    const d = kindOf(colors, oldP).derive;
+    // A page whose ground was made from the main colour: made again first, the others on it.
+    const bg = d.background ? d.background(p) : oldBg;
+    if (d.background) colors.background = toHex(bg);
     const followed = new Set();
-    for (const [k, make] of Object.entries(DERIVED)) {
-      if (!same(colors[k], toHex(make(oldP, bg)))) continue;
+    for (const [k, make] of Object.entries(d)) {
+      if (k === 'background' || !same(colors[k], toHex(make(oldP, oldBg)))) continue;
       colors[k] = toHex(make(p, bg));
       followed.add(k);
     }
     // The words on a dark ground that followed: white or dark again, if they were what it gave.
-    if (followed.has('inverse') && same(colors['on-inverse'], onColor(DERIVED.inverse(oldP, bg)))) colors['on-inverse'] = onColor(DERIVED.inverse(p, bg));
+    if (followed.has('inverse') && same(colors['on-inverse'], onColor(d.inverse(oldP, oldBg)))) colors['on-inverse'] = onColor(d.inverse(p, bg));
   }
   colors.primary = toHex(p);
   colors['on-primary'] = onColor(p);

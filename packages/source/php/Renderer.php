@@ -584,6 +584,17 @@ final class Renderer
         return array_is_list($v) && $v !== [] && count($v) <= self::MAX_FONT_STYLESHEETS && array_filter($v, static fn (mixed $s): bool => !$one($s)) === [];
     }
 
+    /** The relative luminance of WCAG 2.2 of a theme's colour (#rgb, #rrggbb, #rrggbbaa; its alpha left out), as JS gives it. */
+    private static function luminance(string $hex): float
+    {
+        $h = strlen($hex) === 4 ? $hex[1] . $hex[1] . $hex[2] . $hex[2] . $hex[3] . $hex[3] : substr($hex, 1, 6);
+        $lin = static function (int $i) use ($h): float {
+            $s = hexdec(substr($h, $i, 2)) / 255;
+            return $s <= 0.04045 ? $s / 12.92 : (($s + 0.055) / 1.055) ** 2.4;
+        };
+        return 0.2126 * $lin(0) + 0.7152 * $lin(2) + 0.0722 * $lin(4);
+    }
+
     private static function checkScalar(array $theme, string $key, string $re): void
     {
         if (!is_string($theme[$key] ?? null) || preg_match($re, $theme[$key]) !== 1) {
@@ -1592,6 +1603,11 @@ final class Renderer
             if (isset($t['color'][$k])) {
                 $lines[] = "  --wge-color-{$k}: {$t['color'][$k]};";
             }
+        }
+        // A dark page (its words lighter than its ground): the browser draws its own parts dark too (a
+        // form's fields and lists, the scroll bar; rendering.md §4.1). A light page writes nothing.
+        if (self::luminance($t['color']['background']) < self::luminance($t['color']['text'])) {
+            $lines[] = '  color-scheme: dark;';
         }
         $lines[] = "  --wge-font-body: {$t['font']['body']};";
         // The headings' font (design.md), only when the theme has one: base.css falls back to the body's.

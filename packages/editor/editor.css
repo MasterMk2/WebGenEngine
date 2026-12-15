@@ -1049,8 +1049,15 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .palette-block h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .palette-block .posts-hint { margin: 0; }
 .palette-now { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
-.palette-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr)); gap: 6px; }
+/* The schemes under their kinds (a white page, a pale one, a dark one); each scheme's name with its
+   swatches under it, so that a longer name (「ダーク（オレンジ）」) keeps to one line in two columns
+   at 375px. */
+.palette-list { display: grid; gap: 10px; }
+.palette-kind { display: grid; gap: 4px; }
+.palette-kind-title { margin: 0; color: var(--muted); font-size: 12px; font-weight: 600; }
+.palette-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr)); gap: 6px; }
 .palette-option { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer; }
+.palette-name .palette-swatches { justify-self: start; margin-block-start: 4px; }
 .palette-option:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
 .palette-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
 .palette-option input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }

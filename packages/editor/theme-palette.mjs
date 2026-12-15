@@ -8,7 +8,7 @@ import { h, newId, text } from './admin-dom.mjs';
 import { createRenderer } from '../source/js/render.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
 import {
-  DECOR_CHOICES, DECOR_TICKS, decorChoice, decorTicked, failureWords, mainColorSuggestion, PAIRS, paletteColors, paletteOf, PALETTES, parseColor, ratioWords, readability, toHex, withDecorChoice, withDecorTick, withMainColor, withPalette,
+  DECOR_CHOICES, DECOR_TICKS, decorChoice, decorTicked, failureWords, KINDS, mainColorSuggestion, PAIRS, paletteColors, paletteOf, PALETTES, parseColor, ratioWords, readability, toHex, withDecorChoice, withDecorTick, withMainColor, withPalette,
 } from './palette-core.mjs';
 import { words, wordsLang } from './words.mjs';
 
@@ -72,8 +72,9 @@ const SAMPLE_PAGE = [
   '',
 ].join('\n');
 
-// The swatches of a scheme, beside its name (no words on them).
-const SWATCHES = [['primary', words('palette.swatch.primary')], ['subtle', words('palette.swatch.subtle')], ['inverse', words('palette.swatch.inverse')]];
+// The swatches of a scheme, under its name (no words on them): the page's ground first, as the kinds
+// of schemes differ in it.
+const SWATCHES = [['background', words('palette.swatch.background')], ['primary', words('palette.swatch.primary')], ['subtle', words('palette.swatch.subtle')], ['inverse', words('palette.swatch.inverse')]];
 const MAIN_HINT = words('palette.main.hint');
 
 /** A square of a colour (its colour set through the style object, not an attribute). */
@@ -103,26 +104,34 @@ export function mountPalette({ host, note, schema, readOnly, setDraft, colorWord
   // The scheme chosen last on this screen: the one named when the main colour was changed after it.
   let basedOn = null;
 
-  // ---- the schemes
+  // ---- the schemes, under their kinds (a white page, a pale one, a dark one): one radio group each,
+  // named by the list's title and the kind's. The radios share one name, so the arrow keys go on from
+  // one kind to the next.
   const now = text('p', 'palette-now', '');
-  const list = h('div', { class: 'palette-list' });
-  const radios = PALETTES.map((p) => {
-    const colors = paletteColors(p);
-    const radio = h('input', { type: 'radio', name: 'palette', value: p.id });
-    radio.addEventListener('change', () => {
-      if (!radio.checked) return;
-      basedOn = p;
-      setDraft(withPalette(draft, p));
-    });
-    list.append(h('label', { class: 'palette-option' },
-      radio,
-      h('span', { class: 'palette-swatches', 'aria-hidden': 'true' }, SWATCHES.map(([k, w]) => swatch(colors[k], 'palette-swatch', w))),
-      h('span', { class: 'palette-name' }, text('span', '', p.name), p.note ? text('span', 'palette-note', p.note) : null)));
-    return { p, radio };
-  });
   const listTitle = newId('pl');
-  list.setAttribute('role', 'radiogroup');
-  list.setAttribute('aria-labelledby', listTitle);
+  const list = h('div', { class: 'palette-list' });
+  const radios = [];
+  for (const kind of KINDS) {
+    const kindTitle = newId('pk');
+    const options = h('div', { class: 'palette-options', role: 'radiogroup', 'aria-labelledby': `${listTitle} ${kindTitle}` });
+    for (const p of PALETTES.filter((x) => x.kind === kind.id)) {
+      const colors = paletteColors(p);
+      const radio = h('input', { type: 'radio', name: 'palette', value: p.id });
+      radio.addEventListener('change', () => {
+        if (!radio.checked) return;
+        basedOn = p;
+        setDraft(withPalette(draft, p));
+      });
+      options.append(h('label', { class: 'palette-option' },
+        radio,
+        h('span', { class: 'palette-name' },
+          text('span', '', p.name),
+          p.note ? text('span', 'palette-note', p.note) : null,
+          h('span', { class: 'palette-swatches', 'aria-hidden': 'true' }, SWATCHES.map(([k, w]) => swatch(colors[k], 'palette-swatch', w))))));
+      radios.push({ p, radio });
+    }
+    list.append(h('div', { class: 'palette-kind' }, h('p', { class: 'palette-kind-title', id: kindTitle, text: kind.name }), options));
+  }
 
   // ---- the main colour
   const mainId = newId('pm');
