@@ -1633,6 +1633,28 @@ body.with-nav > :not(.toolbar, .admin-nav) { grid-column: 2; min-width: 0; }
 .admin-nav-list a:hover { background: var(--accent-soft); color: var(--accent); }
 .admin-nav-list a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .admin-nav-list a.alert { color: var(--danger); font-weight: 700; }
+/* 「探して開く」 (editor-ux.md §4.1.3): the button at the top of the navigation, and its box (find-open.mjs). */
+.admin-nav-find { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; margin: 0 0 8px; padding: 4px 8px; border-radius: 6px; color: var(--muted); text-align: left; }
+.admin-nav-find .admin-nav-label { flex: 1; }
+.admin-nav-key { flex: none; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; font: inherit; font-size: 11px; }
+.find-dialog { width: min(36rem, calc(100vw - 32px)); max-height: min(32rem, calc(100vh - 64px)); margin-top: 8vh; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; }
+.find-dialog[open] { display: flex; flex-direction: column; gap: 6px; }
+.find-dialog::backdrop { background: rgb(0 0 0 / 0.3); }
+.find-field { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: inherit; font-size: 15px; }
+.find-said, .find-help { margin: 0; color: var(--muted); font-size: 12px; }
+.find-said:empty { display: none; }
+.find-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; }
+.find-row { display: flex; align-items: baseline; gap: 8px; min-height: 32px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.find-row[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); }
+.find-label { min-width: 0; overflow-wrap: anywhere; }
+.find-sub { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.find-kind { flex: none; color: var(--muted); font-size: 12px; }
+@media (max-width: 640px) {
+  .admin-nav-find { min-height: 44px; }
+  .admin-nav-key { display: none; }
+  .find-dialog { margin-top: 16px; }
+  .find-row { min-height: 44px; }
+}
 .nav-toggle { display: none; }
 @media (max-width: 640px) {
   /* One column in the page's order: the toolbar, the navigation when opened, the screen. */

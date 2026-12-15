@@ -25,5 +25,22 @@
   "nav.list.pages": "Pages",
   "nav.list.both": "Posts & pages",
   "nav.security.unknown": "Security (cannot be checked)",
-  "nav.security.alerts": "Security ({count} to fix)"
+  "nav.security.alerts": "Security ({count} to fix)",
+  "nav.find.open": "Find and open",
+  "nav.find.title": "Find and open",
+  "nav.find.label": "Find a screen, page or post",
+  "nav.find.help": "Use ↑↓ to choose and Enter to open. Press Esc to close.",
+  "nav.find.count": "{count} found",
+  "nav.find.none": "Nothing found. Try other words.",
+  "nav.find.loading": "Loading pages…",
+  "nav.find.unread": "The list of pages could not be loaded. You can still find screens and actions.",
+  "nav.find.no-title": "(No title)",
+  "nav.find.kind.action": "Action",
+  "nav.find.kind.screen": "Screen",
+  "nav.find.kind.page": "Page",
+  "nav.find.kind.post": "Post",
+  "nav.find.kind.entry": "Data",
+  "nav.find.action.new-post": "Create post",
+  "nav.find.action.new-page": "Create page",
+  "nav.find.action.view-site": "View site"
 }
