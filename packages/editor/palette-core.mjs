@@ -365,6 +365,9 @@ function colorsFromMain(kind, primary) {
  */
 function kindOf(colors, p) {
   const bg = colors.background;
+  // A white page is a white page's scheme first: a main colour of channels 247 and more makes a pale
+  // ground that rounds to white too, and the page would turn pale at the next main colour.
+  if (same(bg, '#ffffff')) return KINDS[0];
   return KINDS.find((k) => k.derive.background && same(bg, toHex(k.derive.background(p)))) ?? KINDS[0];
 }
 
