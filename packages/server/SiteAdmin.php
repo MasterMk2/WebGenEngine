@@ -262,7 +262,8 @@ final class SiteAdmin
          * The site's top (siteUrl), where the site is an edition seen at an address of its own
          * (editions.md §14.11, standalone-editions.md §0.6): its contact forms take what is sent from
          * the top's origin too (the same files are at <top>/<folder>/, as before the address was set),
-         * and e-mail goes from noreply@ the top's domain, not the edition's. Null: the site's address alone, as before.
+         * and e-mail goes from noreply@ the top's domain, not the edition's; its old addresses are sent
+         * on by the pages put there alone (Api's siteAway). Null: the site's address alone, as before.
          */
         ?string $siteTop = null,
     ): array|string {
@@ -385,7 +386,9 @@ final class SiteAdmin
         $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, tagManager: $tagManager, media: $media, redirects: $redirects, rewrites: $rewrites ?? new Rewrites($data . '/' . Rewrites::FILE), outbox: $outbox, rawHtml: $rawHtml, noForms: $edition !== null, edition: $edition, noindex: $noindex,
             past: $past ?? $outer !== null, reserved: $reserved, moved: $moved,
             // Links that show a draft to someone not signed in, at the root only (editor-ux.md §3.15).
-            previewLinks: $edition === null, atRoot: $edition === null);
+            previewLinks: $edition === null, atRoot: $edition === null,
+            // Seen at an address of its own: its old addresses only by the pages put there (no 301 line).
+            siteAway: $siteTop !== null);
         // Data is a site's only (data.md §2): a blog's rules make no drafts.
         $late = ['api' => $api, 'data' => $sitePages !== null ? $types : null, 'plugins' => $plugins];
         return [

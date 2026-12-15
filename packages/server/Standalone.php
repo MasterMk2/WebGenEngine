@@ -1247,8 +1247,10 @@ final class Standalone
                 }
             }
             // Whether the site's folder has the block those lines are in: the screen says so (redirects.md §5).
+            // "away": the site is seen at an address of its own, whose old addresses that block never has
+            // (standalone-editions.md §0.6).
             if ($status === 200 && $method === 'GET' && $target === '/api/redirects') {
-                $reply['siteBlock'] = $this->siteHtaccess === false ? 'off' : (Htaccess::blockAt(is_file($this->siteDir . '/.htaccess') ? (string) @file_get_contents($this->siteDir . '/.htaccess') : '')[0] !== null ? 'on' : 'none');
+                $reply['siteBlock'] = $this->siteAway ? 'away' : ($this->siteHtaccess === false ? 'off' : (Htaccess::blockAt(is_file($this->siteDir . '/.htaccess') ? (string) @file_get_contents($this->siteDir . '/.htaccess') : '')[0] !== null ? 'on' : 'none'));
             }
             // A new design writes the pages a form answers with again too, in the new fonts (design.md §5).
             if ($status === 200 && preg_match('#^/api/design/(?:publish|undo-publish)$#D', $target) === 1) {

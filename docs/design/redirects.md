@@ -134,12 +134,12 @@ RedirectMatch 301 ^/fest/old\.html$ /fest/guide/
 
 - **`Redirect` でなく `RedirectMatch` にした**（依頼の「`Redirect 301`」と違う）。`Redirect` は前方一致で、残りのパスを行き先に付け足す：`/company` の行は `/company/history/`（WGE のページかもしれない）にも当たり、旧アドレスが `/` ならサイト全体が飛ぶ。`RedirectMatch` は同じ mod_alias（mod_rewrite は要らない）で、`^…$` で自分のアドレスだけに当てる。フォルダは最後の `/` があってもなくても当たる（`/?$`）。Apache の試験に「下のアドレス・隣のアドレスは飛ばない」を入れた
 - 書けるのは ASCII の名前（英数字と `. _ ~ -`、`.` で始まらない）のアドレスだけ。mod_alias は `%xx` を解いたパスと比べるので、日本語のスラッグは `%xx` で書いても当たらない。その分は案内ページだけになり、一覧とインポートの報告でそう言う（`lineWhy: not-ascii`）。行き先も同じ決まり（WGE の書き出し先とスラッグは ASCII）
-- パスの根はサイトのアドレスのパス（`Site::rootOf`、見つからないときのページと同じ）。サイトのアドレスが無いか、フォルダの名前が ASCII でないときは行を書かない（`no-site-url`。案内ページだけ）
+- パスの根はサイトのアドレスのパス（`Site::rootOf`、見つからないときのページと同じ）。サイトのアドレスが無いか、フォルダの名前が ASCII でないときは行を書かない（`no-site-url`。案内ページだけ）。単独の形で、サイトが年ごとの別アドレスにあるエディションのとき（standalone-editions.md §0.6）も書かない（`site-away`。区画はサイトのトップのもので、その行は別アドレスの `/` からのものになるため。案内ページだけ）
 - 正規表現の特別な文字は、許す文字の中では `.` だけなので `\.` にする。`Htaccess::site()` は、行の形（1 行・空白なし・引用符なし・`$` なし・`//` で始まらない・ほかのサイトのアドレスでない・旧アドレスが `/` だけでない）を確かめてから書き、外れれば例外（見つからないときのページと同じ。値は人が送ったファイルから来るため）
 - 1,000 行まで（`Htaccess::MAX_REDIRECTS`・`Redirects::MAX_LINES`。Apache は `.htaccess` を要求ごとに読み、`RedirectMatch` の正規表現を毎回組み立てるため）。超えた分は案内ページだけ（`lineWhy: too-many`）。1 つのアドレスは 400 バイトまで。いちばん長い区画でも 1 MB 未満で、セキュリティの状態が読める大きさ（`Integrity::readText`）に収まる
 - 区画の中の位置は `ErrorDocument` のあと。行の順は旧アドレスの順（決まった順）
 - 書くとき：単独の形で区画を書くとき全部（公開・公開の取り消し・最初の管理者・`--rebuild`・cron の公開・復元のあと）に加え、インポート（事前チェックでないとき。画面とコマンドラインの `--import-wxr`）・カテゴリーとタグの変更・転送の削除・ページの書き出し先の設定のあと（この 4 つは転送の表があるサイトだけ。無ければ前と同じく書かない）。どれも `Standalone::siteBlock()`（入口のコマンドラインは `ensureSite` に `Api::redirectLines()` を渡す）。`--add-admin` はページを知らないので、区画にある行を保つ（`ensureSite` の第 5 引数 `false`。WGE の形でない行は保たない）
-- `siteHtaccess` が `false` のとき、`'auto'` でサイトにスクリプトがあって区画を書かないときは、301 は無く案内ページだけ。一覧の画面がそう言う（`siteBlock`：`off`・`none`）
+- `siteHtaccess` が `false` のとき、`'auto'` でサイトにスクリプトがあって区画を書かないときは、301 は無く案内ページだけ。一覧の画面がそう言う（`siteBlock`：`off`・`none`）。サイトが年ごとの別アドレスにあるときは `away`（301 の行を数えず、各行の `lineWhy` は `site-away`。案内ページを置けない行は停止中で、そのアドレスのサーバーで設定するよう言う）
 - **改ざん検知**（`Security::siteState` の `siteBlockIsOurs`）：区画から 301 の行を読み戻し（`Htaccess::redirectsIn`）、その行で `Htaccess::site()` を作り直して 1 バイトずつ比べる。WGE の形でない行（ほかのサイトへ向ける・自前の正規表現・`Redirect`・間に挟んだ行）があれば「変わった」になる（試験で 4 通り）。区画の外の読み方（`Integrity::outsideProblems`・`Htaccess::outside`）には触っていない（別の担当が作り直しているため）
   - 2026-12-11（security-status.md §4.8 の取り込みのとき）：読み戻すだけでは、`.htaccess` を書ける者が同じ形の行を区画に足すと WGE のものとして通った。いまは、区画の 301 の行がどれもデータベースの転送（`Api::redirectLines()`。入口が `Security` の設定の `redirectLines` で渡す）にあることも確かめ、無い行があれば「変わった」。データベースにあって区画に無い行（区画を書き直す前に足された転送）は変更にしない（次の公開で書かれる）。`test-redirects.php` に 3 件。逆に、設定の変更（`siteUrl`、エディションを置く設定）で行がデータベースから減ると、次の公開まで「書き換えられている」と出る（security-status.md §11）。依頼は「データベースから作った区画と 1 バイトずつ比べる」だったが、それだと区画を書き直す前に足された転送（インポートの直後など）でも誤報になるので、「区画の形は読み戻して比べ、各行はデータベースにあること」にした（足された行は見つかる。データベースにある行が区画に無いこと・順番は見ない）
 - `RedirectMatch` は `ErrorDocument` と同じく `.htaccess` に `AllowOverride FileInfo` が要る。編集画面の `RewriteRule` や `ErrorDocument` が動く契約なら通る見込み（実機では未確認）
@@ -175,7 +175,7 @@ RedirectMatch 301 ^/fest/old\.html$ /fest/guide/
 
 | 要求 | 権限（単独の形） | 答え |
 |---|---|---|
-| `GET /api/redirects` | admin | `redirects`（各行：`from`・`to`・`kind`・`id`・`title`・`origin`・`run`・`at`・`state`・`line`・`page`・`lineWhy`・`pageWhy`。新しい順）、`counts`（`total`・`active`・`lines`・`pages`・`linesOver`・`pagesOver`）、`limits`。単独の形は `siteBlock`（`on`・`off`・`none`）を足す |
+| `GET /api/redirects` | admin | `redirects`（各行：`from`・`to`・`kind`・`id`・`title`・`origin`・`run`・`at`・`state`・`line`・`page`・`lineWhy`・`pageWhy`。新しい順）、`counts`（`total`・`active`・`lines`・`pages`・`linesOver`・`pagesOver`）、`limits`。単独の形は `siteBlock`（`on`・`off`・`none`・`away`）を足す |
 | `POST /api/redirects/delete` | admin | 本文 `{"from": [旧アドレス…]}`（10,000 個まで）。行と案内ページを消し、残りを片付け直す。`deleted`（消した数） |
 
 - Api の道。転送を持たない Api（`redirects` を渡さない入口・エディション）では 404（前と同じ）

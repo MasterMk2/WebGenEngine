@@ -531,6 +531,10 @@ if (TestDb::onMysql()) {
     $htaccess = (string) @file_get_contents($siteDir . '/.htaccess');
     check($status === 200 && str_contains($htaccess, '# BEGIN WebGenEngine') && !str_contains($htaccess, 'ErrorDocument 404') && preg_match('#Redirect(?:Match)?\s+301#', $htaccess) !== 1, 'publishing writes the block without them too: ' . $htaccess);
     check(str_contains((string) @file_get_contents($siteDir . '/2026/host-news/index.html'), 'host-topics/'), 'the page moved leaves a page that sends on, in its folder');
+    // The screen of old addresses counts no 301 line there, and says why (lineWhy site-away, siteBlock away).
+    [$status, $body] = $http('GET', '/api/redirects');
+    $moved = array_values(array_filter($body['redirects'] ?? [], static fn (array $r): bool => $r['from'] === '/host-news/'))[0] ?? [];
+    check($status === 200 && ($body['siteBlock'] ?? null) === 'away' && ($body['counts']['lines'] ?? null) === 0 && ($moved['line'] ?? null) === false && ($moved['lineWhy'] ?? null) === 'site-away' && ($moved['page'] ?? null) === true && ($moved['state'] ?? null) === 'active', 'the screen of old addresses counts no 301 line, and says why: ' . json_encode([$body['siteBlock'] ?? null, $body['counts'] ?? null, $moved], JSON_UNESCAPED_UNICODE));
     // A folder whose address would be the site's own (www. or not) is refused.
     [$status, $body] = $http('POST', '/api/editions/2027/switch/preview', ['folder' => 'www']);
     $problem = array_values(array_filter($body['problems'] ?? [], static fn (array $p): bool => ($p['reason'] ?? null) === 'folder-host'))[0] ?? null;
