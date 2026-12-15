@@ -255,6 +255,26 @@ test('a new main colour: the words on it, and the colours made from the old one,
   assert.equal(paletteOf({ ...defaults, color: { ...defaults.color, text: '#000000' } }), null);
 });
 
+test('a white page stays white whatever main colour it is given, a very light one too (it is not taken for a pale scheme)', () => {
+  // A main colour of channels 247 and more makes a pale ground that rounds to white.
+  const light = ['#ffffff', '#f8f8f8', '#fafafa', '#f7fbff', '#fff8f0'];
+  for (const palette of PALETTES.filter((x) => x.kind === 'white')) {
+    for (const hex of light) {
+      const t = withMainColor(withPalette(defaults, palette), hex);
+      assert.equal(t.color.background, '#ffffff', `${palette.id} ${hex}`);
+      const next = withMainColor(t, '#3366cc');
+      assert.equal(next.color.background, '#ffffff', `${palette.id} ${hex} → #3366cc`);
+      // The main colour's suggestion goes the same way.
+      const s = mainColorSuggestion(t);
+      assert.notEqual(s, null, `${palette.id} ${hex}`);
+      assert.equal(s.theme.color.background, '#ffffff', `${palette.id} ${hex}: suggestion ${s.color}`);
+    }
+  }
+  // A theme on a white page whose colours are not a scheme's (chosen by hand) keeps its page too.
+  const hand = { ...defaults, color: { ...defaults.color, primary: '#f9f9f9', subtle: '#fafafa' } };
+  assert.equal(withMainColor(hand, '#3366cc').color.background, '#ffffff');
+});
+
 test('a new main colour on a pale or a dark page: the page and the colours its kind made follow, as that kind makes them', () => {
   for (const kind of ['pale', 'dark']) {
     const schemes = PALETTES.filter((x) => x.kind === kind);
