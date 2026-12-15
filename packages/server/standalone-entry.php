@@ -8,6 +8,14 @@
 //   editorUrl          where people open the editor: https://cms.example.com/ or https://example.com/cms/
 //   siteDir            folder the published pages are written to (the site's public folder)
 //   siteUrl            where the published site is seen
+//   editionUrl         where each edition kept in its own folder of the site is seen, at an address of
+//                      its own: https://{folder}.example.com/ ({folder} once, as the whole first name of
+//                      the host; the path / alone; lower case). The web server serves siteDir/<folder>/
+//                      as that host's files, nothing else (no script, nor the editor). Needs siteUrl. A
+//                      folder whose host would be the site's (www. or not) or the editor's stays in its
+//                      folder of the site. After setting, changing or taking it away, run --rebuild
+//                      (editions.md §14.11, docs/design/standalone-editions.md §0.6). Default: none
+//                      (each edition in its folder of the site, siteUrl/<folder>/)
 //   siteName, blogTitle  as WGE_SITE_NAME and WGE_BLOG_TITLE below
 //   siteLangs          as WGE_SITE_LANGS below
 //   siteNameEn, siteNameJa  as WGE_SITE_NAME_EN and WGE_SITE_NAME_JA below
@@ -72,6 +80,8 @@
 //   WGE_SITE_DIR    folder the published pages are written to (default: WGE_DATA/site). It is not
 //                   served here: a web server serves it (§8)
 //   WGE_SITE_URL    where the published site is seen (http:// or https://), for "サイトを見る"
+//   WGE_EDITION_URL as editionUrl above (cron and --rebuild with the same value: else each writes the
+//                   editions' addresses its own way)
 //   WGE_BLOG_TITLE  when set, the site is a blog with this name (docs/design/blog.md)
 //   WGE_SITE_NAME   when set, the site is pages written where their paths say (docs/design/site.md)
 //   WGE_SITE_LANGS  with a site name, its languages, the main one first: ja,en or en,ja (docs/design/i18n.md)
@@ -556,6 +566,31 @@ $siteUrl = $setting('siteUrl', 'WGE_SITE_URL') ?: null;
 if ($siteUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $siteUrl) !== 1) {
     return $refuse('the site\'s address (siteUrl / WGE_SITE_URL) must be an http:// or https:// address');
 }
+// Each edition kept in its own folder seen at an address of its own (editions.md §14.11, standalone-
+// editions.md §0.6): none, and they are seen in their folders of the site, as before. As trusted-front.php's.
+$editionUrl = $setting('editionUrl', 'WGE_EDITION_URL') ?: null;
+if ($editionUrl !== null && !Editions::validEditionUrl($editionUrl)) {
+    return $refuse('editionUrl (WGE_EDITION_URL) must be http(s)://{folder}.<host>/ ({folder} once, as the whole first name of the host; the path / alone; lower case)');
+}
+if ($editionUrl !== null && $siteUrl === null) {
+    return $refuse('editionUrl (WGE_EDITION_URL) needs siteUrl (WGE_SITE_URL): the site\'s top');
+}
+// No folder may make the host of the site (by its other usual name too, www. or not: a web server often
+// serves both, and a folder named www would send the top on to itself) nor of the editor (editions.md
+// §14.11.1 5): such a folder is seen in its folder of the site. Hosts without their ports, as Editions
+// compares them. The command line may not know the editor's address (WGE_ORIGIN unset): there only the
+// site's are known.
+$otherHosts = [];
+if (($h = Editions::hostOf($siteUrl)) !== null) {
+    $otherHosts['siteUrl (WGE_SITE_URL)'] = $h;
+    $otherHosts['siteUrl (WGE_SITE_URL), www'] = str_starts_with($h, 'www.') ? substr($h, 4) : 'www.' . $h;
+}
+foreach ($origins ?? [] as $i => $o) {
+    if (($h = Editions::hostOf($o)) !== null) {
+        $otherHosts['editorUrl (WGE_ORIGIN)' . ($i === 0 ? '' : ', ' . ($i + 1))] = $h;
+    }
+}
+unset($h, $i, $o);
 // The edition written at the site's root (standalone-editions.md §2.4): the live one. Without the
 // ledger, and before a switch, the first, kept in the data folder itself, exactly as always. After one,
 // the live edition's own data folder and database: its settings, theme, types, pages, forms, old
@@ -579,15 +614,22 @@ $rootFolder = null;
 // made private, its private folder and the way of viewing it.
 $rootSiteDir = $site;
 $rootSiteUrl = $siteUrl;
+// Whether the live edition in its own folder is seen at an address of its own (editions.md §14.11,
+// standalone-editions.md §0.6). The site's .htaccess block (Htaccess::ensureSite: publishing, cron,
+// --rebuild, an import, a switch) is then the site's top's, another host's root: it says nothing of the
+// edition's page for addresses not found nor of its old addresses, which Api says from that host's "/"
+// ("/404.html", "/old/"). The block itself is written all the same.
+$rootAway = false;
 $viewBase = $origins === null ? null : $origins[0] . $base . '/view/';
 if ($database === null && $check === null) {
-    $ledger = new Editions($db, $data, $site, $siteUrl, viewBase: $viewBase);
+    $ledger = new Editions($db, $data, $site, $siteUrl, viewBase: $viewBase, editionUrl: $editionUrl, otherHosts: $otherHosts);
     $liveNow = $ledger->exist() ? $ledger->live() : null;
     $rootLive = $liveNow;
     if ($liveNow !== null && Editions::isPrivate($liveNow)) {
         $rootPrivate = $liveNow;
     }
     $rootFolder = $liveNow === null ? null : $ledger->folderOf($liveNow);
+    $rootAway = $rootPrivate === null && $rootFolder !== null && $ledger->hostUrlOf($rootFolder) !== null;
     if ($rootPrivate !== null || $rootFolder !== null) {
         $rootSiteDir = $ledger->siteDirOf($liveNow);
         $rootSiteUrl = $ledger->siteUrlOf($liveNow);
@@ -723,7 +765,7 @@ $rawHtml = $setting('rawHtml', 'WGE_RAW_HTML') === '1' && $origins !== null && S
 // always was (no 404 page, old address nor contact form stops because editions are kept): before a
 // switch the first, after one the live edition's own (§2.4). Without the ledger nothing here changes
 // anything. On SQLite only (§1.3).
-$editions = $database === null ? new Editions($db, $data, $site, $siteUrl, viewBase: $viewBase) : null;
+$editions = $database === null ? new Editions($db, $data, $site, $siteUrl, viewBase: $viewBase, editionUrl: $editionUrl, otherHosts: $otherHosts) : null;
 
 $editionsKept = $editions?->exist() ?? false;
 // The switch, and the pages it puts where pages left the root (standalone-editions.md §2.5, editions.md
@@ -756,13 +798,13 @@ if ($editionsKept && $rootFolder !== null && $rootLive !== null) {
     $reservedAtRoot = $editions->archiveFirsts($rootLive['id']);
     $rootOuter = ['depth' => 1, 'first' => $reservedAtRoot, 'urls' => $editions->outerUrls($rootLive)];
 }
-$open = static function () use ($packages, $siteData, $rootSiteDir, $rootSiteUrl, $siteDb, $format, $siteOperator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml, $reservedAtRoot, $editionsKept, $movedPages, $rootLive, $rootPrivate, $rootFolder, $rootOuter): array|string {
+$open = static function () use ($packages, $siteData, $rootSiteDir, $rootSiteUrl, $siteDb, $format, $siteOperator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml, $reservedAtRoot, $editionsKept, $movedPages, $rootLive, $rootPrivate, $rootFolder, $rootOuter, $rootAway, $siteUrl): array|string {
     $screen = SiteAdmin::readScreen($siteData . '/' . SiteAdmin::FILE);
     // Made private, it is said to be an edition (no 404 page, old address nor form at the root, which
     // keeps the stopped pages); shown with noindex, its pages say so (standalone-editions.md §3).
     $said = $rootPrivate === null ? null : Editions::said($rootPrivate) + ['visibility' => 'private'] + ($rootFolder !== null ? ['folder' => $rootFolder] : []);
     $noindex = $rootLive !== null && Editions::noindexOf($rootLive);
-    return is_string($screen) ? $screen : SiteAdmin::open($packages, $siteData, $rootSiteDir, $rootSiteUrl, $siteDb, $format, SiteAdmin::merged($siteOperator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml, $said, $noindex, $reservedAtRoot, $editionsKept && $rootPrivate === null && $rootFolder === null ? $movedPages : null, $rootOuter, $rootOuter === null ? null : false);
+    return is_string($screen) ? $screen : SiteAdmin::open($packages, $siteData, $rootSiteDir, $rootSiteUrl, $siteDb, $format, SiteAdmin::merged($siteOperator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml, $said, $noindex, $reservedAtRoot, $editionsKept && $rootPrivate === null && $rootFolder === null ? $movedPages : null, $rootOuter, $rootOuter === null ? null : false, $rootAway ? $siteUrl : null);
 };
 $opened = $open();
 if (is_string($opened)) {
@@ -814,7 +856,7 @@ $openAtRoot = static function (array $row) use ($editions, $databaseOf, $setting
         $edDb = $databaseOf($dir);
         $zone = SiteAdmin::timeZoneOf($get);
         $edBackups = new Backups($edDb, $dir, $dirOut, $zone, deny: Htaccess::denyAll(), daily: false, settingsFile: SiteAdmin::FILE);
-        $o = SiteAdmin::open($packages, $dir, $dirOut, $urlOut, $edDb, $format, $get, $origins, $base, $hosts, new Schedules($edDb, $zone), $cron, $edBackups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, new Redirects($edDb, Redirects::foldersUnder($site, $skip)), null, $rawHtml, null, Editions::noindexOf($row), $others, $folder === null ? $movedPages : null, $outer, $outer === null ? null : false);
+        $o = SiteAdmin::open($packages, $dir, $dirOut, $urlOut, $edDb, $format, $get, $origins, $base, $hosts, new Schedules($edDb, $zone), $cron, $edBackups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, new Redirects($edDb, Redirects::foldersUnder($site, $skip)), null, $rawHtml, null, Editions::noindexOf($row), $others, $folder === null ? $movedPages : null, $outer, $outer === null ? null : false, $folder !== null && $editions->hostUrlOf($folder) !== null ? $siteUrl : null);
     } catch (\Throwable $e) {
         return $e->getMessage();
     }
@@ -959,13 +1001,16 @@ $afterSwitch = static function () use ($editions, $openEdition, $site, $siteHtac
         return $now;
     }
     // Made private (standalone-editions.md §3), the root has no 404 page nor old addresses: its pages
-    // say it is stopped.
+    // say it is stopped. Nor where the live one is now seen at an address of its own (§0.6): those are
+    // that host's (as $rootAway says; from the ledger as it is now, the move to folders being this request's).
     $private = Editions::isPrivate($live);
+    $folder = $editions->folderOf($live);
+    $none = $private || ($folder !== null && $editions->hostUrlOf($folder) !== null);
     if (!$private) {
         ($now['forms'] ?? null)?->writePages();
     }
     if (is_dir($site)) {
-        $security->siteBlockWritten(Htaccess::ensureSite($site, $siteHtaccess, $skip, $private ? null : $now['api']->notFoundAddress(), $private ? [] : $now['api']->redirectLines(), hadBlock: $security->siteHadBlock()));
+        $security->siteBlockWritten(Htaccess::ensureSite($site, $siteHtaccess, $skip, $none ? null : $now['api']->notFoundAddress(), $none ? [] : $now['api']->redirectLines(), hadBlock: $security->siteHadBlock()));
     }
     return null;
 };
@@ -1047,6 +1092,31 @@ if ($cli && in_array($args[0] ?? '', ['--edition-switch', '--edition-switch-undo
     fwrite(STDOUT, json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
     exit($status === 200 && ($reply['ok'] ?? false) === true && (!$dry || ($reply['ready'] ?? true) === true) ? 0 : 1);
 }
+// After editionUrl (WGE_EDITION_URL) is set, changed or taken away (editions.md §14.11.1 6, standalone-
+// editions.md §0.6), --rebuild writes the page at the site's top again first, where it sends on and is
+// as it was put, if where it sends differs from where the server says now: as "--edition-top" to the same
+// one does, under its own lock, taken and let go before the editions are written again (the shared lock
+// below). Not with --edition naming another. A folder whose host is another's is said: it stays in its
+// folder of the site. As trusted-front.php's.
+if ($cli && $editionsKept && ($args[0] ?? '') === '--rebuild') {
+    if ($editionUrl !== null) {
+        foreach ($editions->folders() as $id => $folder) {
+            if (($by = $editions->folderHostTaken($folder)) !== null) {
+                fwrite(STDERR, 'wge: edition ' . $id . ': ' . $editions->hostFor($folder) . ' would be the host of ' . $by . ': it is seen in its folder of the site (' . $folder . "/)\n");
+            }
+        }
+    }
+    $topRow = $topPage?->row();
+    $named = ($args[1] ?? null) === '--edition' ? (string) ($args[2] ?? '') : null;
+    if ($topRow !== null && $topRow['kind'] === 'redirect' && $topPage->mayRewrite($site) && in_array($named, [null, $topRow['id']], true)) {
+        [$status, $reply] = $switcher->changeTop(['id' => $topRow['id']]);
+        if ($status !== 200) {
+            fwrite(STDERR, 'wge: the page at the site\'s top was not written again: ' . (string) ($reply['reason'] ?? $status) . "\n");
+        } elseif (($reply['changed'] ?? false) === true) {
+            fwrite(STDOUT, "wge: wrote the page at the site's top again\n");
+        }
+    }
+}
 // While a switch runs, cron and --rebuild do not write (it holds the lock, editions.md §9); while they
 // write, none starts: they hold the same lock, shared, to their end (until the process ends).
 if ($cli && $editionsKept && in_array($args[0] ?? '', ['--cron', '--rebuild'], true) && $editions->lockShared() === null) {
@@ -1115,7 +1185,7 @@ if ($cli && ($args[0] ?? '') === '--cron') {
     }
     // A page published now gets the site's folder its block, as one published from the screen (§8.2).
     if (array_filter($report['published'] ?? [], static fn (array $p): bool => $p['ok']) !== [] && is_dir($site)) {
-        $security->siteBlockWritten(Htaccess::ensureSite($site, $siteHtaccess, $skip, $api->notFoundAddress(), $api->redirectLines(), hadBlock: $security->siteHadBlock()));
+        $security->siteBlockWritten(Htaccess::ensureSite($site, $siteHtaccess, $skip, $rootAway ? null : $api->notFoundAddress(), $rootAway ? [] : $api->redirectLines(), hadBlock: $security->siteHadBlock()));
     }
     foreach ($report['errors'] ?? [] as $error) {
         fwrite(STDERR, 'wge: ' . $error . "\n");
@@ -1189,7 +1259,7 @@ if ($cli && ($args[0] ?? '') === '--import-wxr') {
         . (($f = $out['report']['forms'] ?? null) !== null ? sprintf("wge: %s %d of the %d forms of Contact Form 7 in the pages (%d places); %d places left as words, %d of them naming no form sent\n", $dryRun ? 'would put' : 'put', count(array_filter($f['items'], static fn (array $i): bool => $i['placed'] > 0)), $f['sent'], $f['placed'], $f['notPlaced'] + $f['missing'], $f['missing']) : '')
         . ($dryRun ? '' : 'wge: the report is on the screen "WordPress からインポート" (import ' . $out['run'] . ")\n")
         // Old addresses that lead to pages published already: their 301 lines in the site's block (redirects.md §4).
-        . ($dryRun || !($api->redirects()?->exists() ?? false) ? '' : siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress(), $api->redirectLines(), $security)));
+        . ($dryRun || !($api->redirects()?->exists() ?? false) ? '' : siteHtaccessNote($site, $siteHtaccess, $skip, $rootAway ? null : $api->notFoundAddress(), $rootAway ? [] : $api->redirectLines(), $security)));
     exit(0);
 }
 if ($cli && ($args[0] ?? '') === '--rebuild' && ($args[1] ?? '') === '--edition') {
@@ -1238,7 +1308,7 @@ if ($cli && ($args[0] ?? '') === '--rebuild') {
     }
     // Every page written by this version: cron has nothing left to write again (site.md §3.2).
     $rewrites->markWritten(Updates::VERSION);
-    fwrite(STDOUT,'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress(), $api->redirectLines(), $security));
+    fwrite(STDOUT,'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip, $rootAway ? null : $api->notFoundAddress(), $rootAway ? [] : $api->redirectLines(), $security));
     exit($editionsFailed ? 1 : 0);
 }
 // A backup put back from the command line, for when the screen cannot be opened (standalone.md
@@ -1474,6 +1544,9 @@ $standalone = new Standalone(
         $row = $editions->find($id);
         return $row === null || !Editions::isPrivate($row) ? null : \WebGenEngine\Server\PrivateView::fileOf($editions, $method, $row, $rest, $viewBase);
     },
+    // The live edition seen at an address of its own: the site's .htaccess block says nothing of its
+    // page for addresses not found nor of its old addresses (standalone-editions.md §0.6).
+    siteAway: $rootAway,
 );
 // While a switch of editions runs, every other write waits (editions.md §9): the answer says so and
 // nothing is changed. Each write holds the lock, shared, to its end. Without editions, as before.

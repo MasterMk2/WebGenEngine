@@ -95,14 +95,16 @@ final class Forms
 
     /** @var array{form: int, all: int, windowMs: int, kept: int} */
     private readonly array $limits;
-    /** @var list<string> the origins a form may be sent from: the site's and the editor's */
+    /** @var list<string> the origins a form may be sent from: the site's and the editor's (and the site's top's, $origins) */
     private readonly array $from;
     /** @var \Closure(): int */
     private readonly \Closure $now;
 
     /**
      * @param string $endpoint the editor's origin and folder, such as https://cms.example.com or https://example.com/cms
-     * @param list<string> $origins the editor's origins (Standalone::origins)
+     * @param list<string> $origins the editor's origins (Standalone::origins), and the site's top's where
+     *        the site is an edition seen at an address of its own (SiteAdmin::open's $siteTop): the
+     *        origins besides the site's a form may be sent from
      * @param list<string>|null $langs the site's languages, the main one first (i18n.md §1); null for Japanese alone
      * @param FormNotices|null $notices the e-mail notices (mail.md §4); null: none
      */

@@ -510,6 +510,13 @@ final class Standalone
          * @var (\Closure(string, string, string, string): (array{0: int, 1: array<string, string>, 2: string}|null))|null
          */
         private readonly ?\Closure $view = null,
+        /**
+         * Whether the site the screens edit is an edition seen at an address of its own (editions.md
+         * §14.11, standalone-editions.md §0.6): the site's folder is then the site's top, another host's
+         * root, and its .htaccess block says nothing of the edition's page for addresses not found nor
+         * of its old addresses (Api says them from that host's "/"). False: as before.
+         */
+        private readonly bool $siteAway = false,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -1676,7 +1683,8 @@ final class Standalone
 
     /**
      * The site's .htaccess block as the site is now (§8.2): with the page for addresses not found while
-     * it is published (site.md §11) and the old addresses' 301 lines (redirects.md §4), all from Api.
+     * it is published (site.md §11) and the old addresses' 301 lines (redirects.md §4), all from Api;
+     * neither where the site is seen at an address of its own ($siteAway).
      *
      * @return array{state: string, scripts?: list<string>, notFound?: string}
      */
@@ -1684,7 +1692,7 @@ final class Standalone
     {
         // Where the block was once and is gone, written again whatever scripts are there; written, it is
         // kept at once as seen (security-status.md §4.8).
-        $written = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress(), $this->api->redirectLines(), hadBlock: $this->security?->siteHadBlock() ?? false);
+        $written = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->siteAway ? null : $this->api->notFoundAddress(), $this->siteAway ? [] : $this->api->redirectLines(), hadBlock: $this->security?->siteHadBlock() ?? false);
         $this->security?->siteBlockWritten($written);
         return $written;
     }

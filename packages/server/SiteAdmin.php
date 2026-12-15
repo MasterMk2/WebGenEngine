@@ -258,6 +258,13 @@ final class SiteAdmin
          * as a live one (editions.md §14.3, standalone-editions.md §0.5).
          */
         ?bool $past = null,
+        /**
+         * The site's top (siteUrl), where the site is an edition seen at an address of its own
+         * (editions.md §14.11, standalone-editions.md §0.6): its contact forms take what is sent from
+         * the top's origin too (the same files are at <top>/<folder>/, as before the address was set),
+         * and e-mail goes from noreply@ the top's domain, not the edition's. Null: the site's address alone, as before.
+         */
+        ?string $siteTop = null,
     ): array|string {
         $theme = null;
         $unused = [];
@@ -332,7 +339,7 @@ final class SiteAdmin
         // messages (mail.md): sent from mailFrom, else noreply@ the site's domain; through SMTP when
         // the operator named a server (§16). The people's own notices send with it too (§12). Once the
         // visitor is answered, with the entry's $outbox (§22).
-        $mail = new Mail(Mail::fromSetting($mailFrom, $siteUrl), $siteName ?: $blogTitle, null, $smtp);
+        $mail = new Mail(Mail::fromSetting($mailFrom, $siteTop ?? $siteUrl), $siteName ?: $blogTitle, null, $smtp);
         // An edition not at the root takes no form, nor their notices and rules (§2.4).
         $notices = $edition === null && $origins !== null && $base !== null && $siteUrl !== null
             ? new FormNotices($db, $mail, $siteName ?: ($blogTitle ?: (string) parse_url($siteUrl, PHP_URL_HOST)), $origins[0] . $base . '/editor/inquiries.html', $timeZone, outbox: $outbox)
@@ -346,8 +353,10 @@ final class SiteAdmin
         }, outbox: $outbox) : null;
         // Contact forms (forms.md): sent to the editor's address and answered with the site's own pages, so
         // only with the site's address; without it the forms say they cannot be sent.
+        // Sent from the site's top too, where the site is seen at an address of its own ($siteTop).
+        $topOrigin = $siteTop === null ? null : Standalone::originOf($siteTop);
         $forms = $edition === null && $origins !== null && $base !== null && $siteUrl !== null
-            ? new Forms($db, $format, $renderer, $siteDir, $siteUrl, $origins[0] . $base, $origins, $langs, notices: $notices, analytics: $analytics, rules: $rules, tagManager: $tagManager,
+            ? new Forms($db, $format, $renderer, $siteDir, $siteUrl, $origins[0] . $base, $topOrigin === null ? $origins : [...$origins, $topOrigin], $langs, notices: $notices, analytics: $analytics, rules: $rules, tagManager: $tagManager,
                 // Their pages are titled with the site's name, as its pages are (rendering.md §5.2).
                 nameIn: $sitePages !== null ? $sitePages->nameIn(...) : static fn (): string => $blogTitle,
                 // The CSV of the messages is made in the data folder, never the system's temporary one (forms.md §7.2).
