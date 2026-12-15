@@ -154,6 +154,24 @@
 | 配色／メインカラー／読みやすさ | Color scheme / Primary color / Readability | 段 2b（`palette`） |
 | 詳細設定 | Advanced settings | 段 2b（`theme-ui`） |
 
+### 3.x 段 2c で使った言葉（案。2026-12-15）
+
+お問い合わせ・フォームのブロック・フォームのルールの表（`inquiry`・`forms`・`rules`）で使った。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| フォームのルール | Form rules | 画面名・見出し |
+| プラグインのルール | Plugin rules | 一覧内の見出し |
+| 通知の設定 | Notification settings | |
+| 識別名（フォーム・欄） | Identifier | 技術用語 slug は避ける |
+| 見出し（欄の） | Label | |
+| 補足説明 | Help text | |
+| 自動入力の種類 | Autofill | |
+| 送信後に表示するページ | Page shown after sending | |
+| テストメールを送信 | Send test email | |
+| データの下書きを作成 | Create draft entry | ルールの動作 |
+| 送信者（メール通知の） | Sender | |
+
 ### 3.x 段 2d で使った言葉（案。2026-12-15）
 
 データの種類の表（`types`）で使った。

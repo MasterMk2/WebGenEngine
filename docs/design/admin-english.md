@@ -625,6 +625,37 @@
   - `node --test packages/editor/*.test.mjs`（1380/1380 通過）
   - `WGE_LANG=en` で `theme-core.mjs`・`palette-core.mjs` の代表 16 値を調べ、日本語・全角記号・未解決の鍵が無いことを確かめた
 
+## 21. 段 2c で移したもの・決めたこと（2026-12-15）
+
+### 21.1 移したもの
+
+- 表へ移したファイル（7 ファイル、すべて `words.test.mjs` の `MOVED` に入れた）：
+  - `inquiry`（`inquiries.html`・`inquiries.mjs`・`inquiries-core.mjs`）
+  - `forms`（`forms-core.mjs`）
+  - `rules`（`rules.html`・`rules.mjs`・`rules-core.mjs`）
+- `words.mjs` の `ALWAYS` に `forms`・`inquiry`・`rules` を足した（`forms-core.mjs`・`inquiries-core.mjs`・`rules-core.mjs` が他の画面からも読まれ、最上位の定数や共通判定で `words()` を呼ぶため）
+- `inquiries.html`：`data-words-groups="inquiry"`、`words-boot.js`、送信者・通知上限の `data-words-parts`、チェックボックス横のテキストを `span` で包んだ
+- `rules.html`：既存の `data-words-groups="plugin-ui"` を `data-words-groups="plugin-ui rules"` に広げ、`words-boot.js` を入れ、通知設定・プラグイン画面へのリンクを含む段落を `data-words-parts` + `data-words-slot` にした
+- `inquiries.mjs`：読み込み時に `applyWords()`。`fetch('../api/inquiries/export')` に `'x-wge-lang': wordsLang()` を足した（§14.2 の 9）
+- 日本語の文は移す前と 1 字も変えていない
+
+### 21.2 推奨で決定したこと（推奨は担当が書いた）
+
+1. **お問い合わせの表のグループ名は単数形 `inquiry` にする**：`inquiries-core.mjs` に `'inquiries.csv'` が残っており、`words.test.mjs` の拡張子除外（`FILE`）に `.csv` が無いため、`inquiries` にすると未登録キーとして検出されるのを避けた（段 1b の `entry` と同じ判断）。
+2. **`forms`・`inquiry`・`rules` を `ALWAYS` に入れる**：`forms-core.mjs`（`editor.mjs`・`starter-core.mjs` 等が参照）、`inquiries-core.mjs`（`account-mail-core.mjs`・`cf7-core.mjs` が参照）、`rules-core.mjs`（`cf7-core.mjs` が参照）が他画面から import されるため、読み込み漏れを防ぐ。
+3. **`FORM_TEMPLATES` の見出しも `forms` 表に移す**：エディタでフォーム欄を挿入するときに画面言語に合わせ、同時に `forms-core.mjs` の残存日本語を 0 にした（`choicesFromText` の区切り文字置換 `｜` は文字リテラル検査を避けるため `\uff5c` で表現）。
+
+### 21.3 確かめたこと
+
+- `packages/editor/words.test.mjs`：18 件すべて通過
+- `packages/editor` の node 一式：1,380 件すべて通過（失敗 0）
+- `WGE_LANG=en` で `inquiries-core.mjs`・`forms-core.mjs`・`rules-core.mjs` の主要関数の英語出力に日本語や未解決キーが残っていないことを確認
+
+### 21.4 確かめていないこと・ほかの段への申し送り
+
+- Playwright による実ブラウザでの英語画面の通し（1280px・375px）およびネイティブ見直しは未実施
+- サーバー側 `FormNotices.php`・`FormRules.php` 等の英語化（§5）はサーバー側の段で行う
+
 ## 22. 段 2d で移したもの・決めたこと（2026-12-15）
 
 ### 22.1 移したもの
