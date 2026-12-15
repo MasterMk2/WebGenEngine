@@ -35,7 +35,7 @@ export function fold(text) {
 /** The typed words: cut at spaces (also the full-width one), each folded; none for nothing typed. */
 export const termsOf = (query) => fold(query).split(/\s+/).filter((t) => t !== '');
 
-const NO_TITLE = () => words('nav.find.no-title');
+const NO_TITLE = () => words('common.find.no-title');
 
 /**
  * The everyday actions, for everyone signed in: make a post or a page as the list's form does
@@ -44,12 +44,12 @@ const NO_TITLE = () => words('nav.find.no-title');
 export function actionsFor(ping) {
   const place = placeOf(ping);
   const out = [];
-  if (place === 'site') out.push({ id: 'action-new-page', label: words('nav.find.action.new-page'), href: 'posts.html#new' });
-  else out.push({ id: 'action-new-post', label: words('nav.find.action.new-post'), href: 'posts.html#new' });
-  if (place === 'both') out.push({ id: 'action-new-page', label: words('nav.find.action.new-page'), href: 'posts.html#new-page' });
+  if (place === 'site') out.push({ id: 'action-new-page', label: words('common.find.action.new-page'), href: 'posts.html#new' });
+  else out.push({ id: 'action-new-post', label: words('common.find.action.new-post'), href: 'posts.html#new' });
+  if (place === 'both') out.push({ id: 'action-new-page', label: words('common.find.action.new-page'), href: 'posts.html#new-page' });
   // Only an address of the site's own (http or https), as the list of pages opens it.
   if (typeof ping?.siteUrl === 'string' && /^https?:\/\//i.test(ping.siteUrl)) {
-    out.push({ id: 'action-view-site', label: words('nav.find.action.view-site'), href: ping.siteUrl });
+    out.push({ id: 'action-view-site', label: words('common.find.action.view-site'), href: ping.siteUrl });
   }
   return out.map((a) => ({ ...a, kind: 'action', sub: '' }));
 }
@@ -138,11 +138,11 @@ export function findRows(all, query) {
 /** The word for a row's kind, shown at its end (each key written whole: words.test.mjs). */
 export function kindWord(kind) {
   switch (kind) {
-    case 'action': return words('nav.find.kind.action');
-    case 'screen': return words('nav.find.kind.screen');
-    case 'page': return words('nav.find.kind.page');
-    case 'post': return words('nav.find.kind.post');
-    case 'entry': return words('nav.find.kind.entry');
+    case 'action': return words('common.find.kind.action');
+    case 'screen': return words('common.find.kind.screen');
+    case 'page': return words('common.find.kind.page');
+    case 'post': return words('common.find.kind.post');
+    case 'entry': return words('common.find.kind.entry');
     default: return '';
   }
 }

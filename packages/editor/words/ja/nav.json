@@ -25,22 +25,5 @@
   "nav.list.pages": "ページ一覧",
   "nav.list.both": "記事・ページ一覧",
   "nav.security.unknown": "セキュリティ（確認できません）",
-  "nav.security.alerts": "セキュリティ（要対応 {count}）",
-  "nav.find.open": "探して開く",
-  "nav.find.title": "探して開く",
-  "nav.find.label": "画面・ページ・記事を探す",
-  "nav.find.help": "↑↓ で選び、Enter で開きます。Esc で閉じます。",
-  "nav.find.count": "{count} 件",
-  "nav.find.none": "見つかりません。別の言葉で探してください。",
-  "nav.find.loading": "ページを読み込んでいます…",
-  "nav.find.unread": "ページの一覧を読み込めませんでした。画面と操作だけを探せます。",
-  "nav.find.no-title": "（無題）",
-  "nav.find.kind.action": "操作",
-  "nav.find.kind.screen": "画面",
-  "nav.find.kind.page": "ページ",
-  "nav.find.kind.post": "記事",
-  "nav.find.kind.entry": "データ",
-  "nav.find.action.new-post": "記事を作成",
-  "nav.find.action.new-page": "ページを作成",
-  "nav.find.action.view-site": "サイトを見る"
+  "nav.security.alerts": "セキュリティ（要対応 {count}）"
 }

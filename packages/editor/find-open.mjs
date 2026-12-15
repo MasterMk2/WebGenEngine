@@ -19,20 +19,20 @@ let pagesNote = '';
 function make() {
   box = Object.assign(document.createElement('dialog'), { className: 'find-dialog' });
   box.setAttribute('aria-labelledby', 'find-title');
-  const title = Object.assign(document.createElement('h2'), { id: 'find-title', className: 'sr-only', textContent: words('nav.find.title') });
-  field = Object.assign(document.createElement('input'), { type: 'text', id: 'find-field', className: 'find-field', autocomplete: 'off', spellcheck: false, placeholder: words('nav.find.label') });
+  const title = Object.assign(document.createElement('h2'), { id: 'find-title', className: 'sr-only', textContent: words('common.find.title') });
+  field = Object.assign(document.createElement('input'), { type: 'text', id: 'find-field', className: 'find-field', autocomplete: 'off', spellcheck: false, placeholder: words('common.find.label') });
   field.setAttribute('role', 'combobox');
-  field.setAttribute('aria-label', words('nav.find.label'));
+  field.setAttribute('aria-label', words('common.find.label'));
   field.setAttribute('aria-expanded', 'true');
   field.setAttribute('aria-controls', 'find-list');
   field.setAttribute('aria-autocomplete', 'list');
   field.setAttribute('aria-describedby', 'find-help');
   list = Object.assign(document.createElement('ul'), { id: 'find-list', className: 'find-list' });
   list.setAttribute('role', 'listbox');
-  list.setAttribute('aria-label', words('nav.find.title'));
+  list.setAttribute('aria-label', words('common.find.title'));
   said = Object.assign(document.createElement('p'), { className: 'find-said' });
   said.setAttribute('role', 'status');
-  const help = Object.assign(document.createElement('p'), { id: 'find-help', className: 'find-help', textContent: words('nav.find.help') });
+  const help = Object.assign(document.createElement('p'), { id: 'find-help', className: 'find-help', textContent: words('common.find.help') });
   box.append(title, field, said, list, help);
   field.addEventListener('input', () => draw(0));
   field.addEventListener('keydown', onKey);
@@ -98,7 +98,7 @@ function draw(first = 0) {
     return li;
   });
   list.replaceChildren(...rows);
-  const counted = field.value.trim() === '' ? '' : shown.length === 0 ? words('nav.find.none') : words('nav.find.count', { count: shown.length });
+  const counted = field.value.trim() === '' ? '' : shown.length === 0 ? words('common.find.none') : words('common.find.count', { count: shown.length });
   said.textContent = [counted, pagesNote].filter(Boolean).join(' ');
   choose(shown.length > 0 ? first : -1);
 }
@@ -116,7 +116,7 @@ export async function openFind(nav) {
   back = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const { ping, answered, screens } = nav();
   all = candidates(ping, answered, screens);
-  pagesNote = words('nav.find.loading');
+  pagesNote = words('common.find.loading');
   field.value = '';
   draw();
   box.showModal();
@@ -130,7 +130,7 @@ export async function openFind(nav) {
   }
   const ok = listed?.wge === 1 && listed.ok === true;
   all = candidates(ping, answered, screens, ok ? listed : null);
-  pagesNote = ok ? '' : words('nav.find.unread');
+  pagesNote = ok ? '' : words('common.find.unread');
   // What is typed meanwhile stays, and so does the first row's choice.
   if (box.open) draw();
 }

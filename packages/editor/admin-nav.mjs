@@ -100,7 +100,7 @@ function findButton() {
   const icon = navIcon('search');
   if (icon) button.append(icon);
   button.append(
-    Object.assign(document.createElement('span'), { className: 'admin-nav-label', textContent: words('nav.find.open') }),
+    Object.assign(document.createElement('span'), { className: 'admin-nav-label', textContent: words('common.find.open') }),
     Object.assign(document.createElement('kbd'), { className: 'admin-nav-key', textContent: keyName(mac) }),
   );
   button.addEventListener('click', find);
