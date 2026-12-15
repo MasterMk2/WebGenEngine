@@ -411,6 +411,18 @@ test('the front\'s way in to show a private one, or why there is none', () => {
   assert.match(viewLinkOf({}, e).reason, /サーバー管理者が設定すると表示されます/, 'a server that says nothing');
 });
 
+test('a server on its own shows a private one to whoever is signed in', () => {
+  const e = { ...prep, visibility: 'private', viewUrl: 'https://cms.example/view/2028/' };
+  assert.deepEqual(viewLinkOf({ standalone: true }, e), { href: 'https://cms.example/view/2028/' });
+  assert.match(viewLinkOf({ standalone: true }, { ...e, viewUrl: undefined }).reason, /WGE_ORIGIN/);
+  assert.equal(readEditions({ wge: 1, ok: true, editions: [{ id: '2028', label: 'x', state: 'preparing', visibility: 'private', url: null, viewUrl: 'https://cms.example/view/2028/' }] })[0].viewUrl, 'https://cms.example/view/2028/');
+  assert.equal('viewUrl' in readEditions({ wge: 1, ok: true, editions: [{ id: '2028', label: 'x', state: 'preparing', viewUrl: 'javascript:alert(1)' }] })[0], false, 'only an address');
+  const said = visibilityEffects({ ...prep, visibility: 'public' }, 'private', { standalone: true, top: null }).join('');
+  assert.match(said, /ログインした人だけ/);
+  assert.doesNotMatch(said, /ポータル/);
+  assert.match(visibilityChoices({ ...prep }, { standalone: true }).find((c) => c.value === 'private').note, /WebGenEngine にログインした人だけ/);
+});
+
 test('a change whose answer did not come, and the refusals in words', () => {
   const after = (v, switching = false) => readList(listedOf([{ ...prep, visibility: v }], { switching }));
   assert.equal(visibilityOutcome(after('private'), '2028', 'private'), 'done');

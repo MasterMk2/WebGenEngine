@@ -92,6 +92,8 @@ $server = [...$server, 'Editions.php', 'SiteFiles.php', 'SiteAdmin.php'];
 $server[] = 'EditionCopy.php';
 // And switched: the pages put where pages left the root (standalone-editions.md §2.5).
 $server = [...$server, 'EditionSwitch.php', 'MovedPages.php', 'StoppedPages.php', 'TopPage.php'];
+// Their settings, theme and types, and how each is shown: a private one at /view/<id>/ (§3).
+$server = [...$server, 'EditionAdmin.php', 'EditionVisibility.php', 'PrivateView.php'];
 // E-mail, and the notices that a contact form took a message (docs/design/mail.md).
 $server = [...$server, 'Mail.php', 'FormNotices.php'];
 // The forms' rules (docs/design/rules.md).

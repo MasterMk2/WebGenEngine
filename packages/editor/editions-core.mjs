@@ -58,6 +58,8 @@ export function readEditions(data) {
     foreign: Number.isInteger(e.foreign) && e.foreign > 0 ? e.foreign : 0,
     // Kept in its own folder (editions.md §14.2): said only then, so the list is as before without.
     ...(typeof e.folder === 'string' && FOLDER.test(e.folder) ? { folder: e.folder } : {}),
+    // A private one on a server on its own (standalone-editions.md §3): where whoever is signed in sees it.
+    ...(typeof e.viewUrl === 'string' && /^https?:\/\//.test(e.viewUrl) ? { viewUrl: e.viewUrl } : {}),
   }));
 }
 
@@ -1069,11 +1071,14 @@ export function needsConfirm(e, to, list = null) {
   return to === 'private' && e.visibility !== 'private' && (e.state === 'live' || isTopOf(e, list));
 }
 
+/** Who sees a private edition: the portal's members, or on a server on its own whoever is signed in (standalone-editions.md §3). */
+const whoSees = (list) => (list?.standalone === true ? 'この WebGenEngine にログインした人だけが（役割を問わず）' : 'ポータルにログインした人だけが');
+
 /** The three ways, as the panel offers them for the edition's state: each with what it means there, its state's own said. */
 export function visibilityChoices(e, list = null) {
   const where = placeWords(e);
   // In its own folder (§14.14): private is the folder not served; the top stops only if it sends there.
-  const folderPrivate = `${where}での公開をやめ、「関係者に見せる」から（ポータルにログインした人だけが）見られるようにします。${isTopOf(e, list) ? 'サイトのトップは「ただいま公開を停止しています」のページに替わります。' : ''}`;
+  const folderPrivate = `${where}での公開をやめ、「関係者に見せる」から（${whoSees(list)}）見られるようにします。${isTopOf(e, list) ? 'サイトのトップは「ただいま公開を停止しています」のページに替わります。' : ''}`;
   const notes = {
     public: e.state === 'live' ? 'だれでも見られ、検索エンジンにも表示されます。'
       : e.state === 'preparing' ? '確認用サイトをだれでも見られ、検索エンジンにも表示されます。'
@@ -1082,7 +1087,7 @@ export function visibilityChoices(e, list = null) {
       : `${where}でだれでも見られますが、検索エンジンには表示されません。`,
     private: e.folder ? folderPrivate
       : e.state === 'live' ? 'サイトには「ただいま公開を停止しています」のページを表示します。実際のページは「関係者に見せる」からだけ見られます。'
-      : `${where}での公開をやめ、「関係者に見せる」から（ポータルにログインした人だけが）見られるようにします。`,
+      : `${where}での公開をやめ、「関係者に見せる」から（${whoSees(list)}）見られるようにします。`,
   };
   return VISIBILITIES.map((value) => ({
     value,
@@ -1098,6 +1103,10 @@ export function visibilityChoices(e, list = null) {
  */
 export function viewLinkOf(list, e) {
   if (e.visibility !== 'private') return null;
+  // A server on its own shows it to whoever is signed in, at its own address (standalone-editions.md §3).
+  if (list?.standalone === true) {
+    return e.viewUrl ? { href: e.viewUrl } : { reason: '非公開のエディションを見るアドレスは、編集画面のアドレス（WGE_ORIGIN）が設定されていると表示されます。' };
+  }
   if (list?.viewLink) return { href: list.viewLink.replace('{id}', encodeURIComponent(e.id)) };
   const why = {
     'link-missing': '「関係者に見せる」リンクは、サーバー管理者がポータルの入口（WGE_VIEW_LINK）を設定すると表示されます。',
@@ -1140,7 +1149,8 @@ export function visibilityEffects(e, to, list = null) {
       lines.push('以前の切り替えでサイトのトップに置いた、このエディションへの案内ページを削除します（公開に戻すと置き直します）。');
     }
     const link = viewLinkOf(list, { ...e, visibility: 'private' });
-    lines.push(link?.href ? '見られるのは、ポータルから「関係者に見せる」で開いた人だけです。' : link.reason);
+    lines.push(list?.standalone === true ? '見られるのは、この WebGenEngine にログインした人だけです（役割を問いません）。ログアウトした人、アカウントを停止した人は見られません。'
+      : link?.href ? '見られるのは、ポータルから「関係者に見せる」で開いた人だけです。' : link.reason);
     return lines;
   }
   // From private, back where it is served.

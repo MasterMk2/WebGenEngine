@@ -234,7 +234,7 @@ final class SiteAdmin
          * @var array{id: string, label: string, state: string}|null
          */
         ?array $edition = null,
-        /** With $edition: its pages say noindex, and no sitemap nor feed is written (editions.md §5). */
+        /** Its pages say noindex, and no sitemap nor feed is written (editions.md §5): an edition's, or the site at the root shown so (standalone-editions.md §3). */
         bool $noindex = false,
         /**
          * Where the server keeps editions (standalone-editions.md §2.4): the past editions' first folders,
@@ -305,7 +305,7 @@ final class SiteAdmin
         $tagManager = $onlyBundled ? null : ($google['tagManager'] ?? null);
         // With both, the blog is the site's blog/ (site.md §9).
         $blogUrl = $siteName !== '' && $siteUrl !== null ? rtrim($siteUrl, '/') . '/blog/' : $siteUrl;
-        $blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl, timeZone: $timeZone, noindex: $edition !== null && $noindex);
+        $blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl, timeZone: $timeZone, noindex: $noindex);
         $sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs, $share, $names);
         if ($sitePages !== null && $outer !== null) {
             $sitePages = $sitePages->withOuter($outer['depth'], $outer['first'], $outer['urls'] ?? []);
@@ -367,7 +367,7 @@ final class SiteAdmin
         // (Rewrites, site.md §3.2): the data folder keeps what is left. Where cron does not run, the
         // editors' requests write it, and the pages after a new version (§3.3). The day's backup they
         // take while cron has stopped waits for the answer to be out, with the entry's $outbox (operations.md §3.2).
-        $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, tagManager: $tagManager, media: $media, redirects: $redirects, rewrites: $rewrites ?? new Rewrites($data . '/' . Rewrites::FILE), outbox: $outbox, rawHtml: $rawHtml, noForms: $edition !== null, edition: $edition, noindex: $edition !== null && $noindex,
+        $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, tagManager: $tagManager, media: $media, redirects: $redirects, rewrites: $rewrites ?? new Rewrites($data . '/' . Rewrites::FILE), outbox: $outbox, rawHtml: $rawHtml, noForms: $edition !== null, edition: $edition, noindex: $noindex,
             past: $outer !== null, reserved: $reserved, moved: $moved,
             // Links that show a draft to someone not signed in, at the root only (editor-ux.md §3.15).
             previewLinks: $edition === null, atRoot: $edition === null);

@@ -565,9 +565,26 @@ if ($siteUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $siteUrl) !== 1) 
 $rootRow = null;
 $siteData = $data;
 $siteDb = $db;
+// The live edition, whichever it is (null: no ledger): how the root is shown follows it (standalone-
+// editions.md §3): its pages say noindex when it is shown so; made private, the site at the root is
+// written in its private folder, seen at /view/<id>/ by whoever is signed in, and the root keeps the
+// pages that say it is stopped.
+$rootLive = null;
+$rootPrivate = null;
+// Where the site at the root is written and seen: the site's folder and address, or, the live edition
+// made private, its private folder and the way of viewing it.
+$rootSiteDir = $site;
+$rootSiteUrl = $siteUrl;
+$viewBase = $origins === null ? null : $origins[0] . $base . '/view/';
 if ($database === null && $check === null) {
-    $ledger = new Editions($db, $data, $site, $siteUrl);
+    $ledger = new Editions($db, $data, $site, $siteUrl, viewBase: $viewBase);
     $liveNow = $ledger->exist() ? $ledger->live() : null;
+    $rootLive = $liveNow;
+    if ($liveNow !== null && Editions::isPrivate($liveNow)) {
+        $rootPrivate = $liveNow;
+        $rootSiteDir = $ledger->siteDirOf($liveNow);
+        $rootSiteUrl = $ledger->siteUrlOf($liveNow);
+    }
     if ($liveNow !== null && !Editions::isFirst($liveNow)) {
         $rootRow = $liveNow;
         $siteData = $ledger->dataOf($liveNow);
@@ -650,7 +667,7 @@ if (!is_bool($daily)) {
 // site.json goes with theme.json and types.json into each backup (site-settings.md §6). The site at the
 // root's; after a switch, the first edition's too, every day, for the people kept in its database
 // (standalone-editions.md §2.6): written where it is now, a past edition's folder.
-$backups = new Backups($siteDb, $siteData, $site, $timeZone, deny: Htaccess::denyAll(), daily: $daily, settingsFile: SiteAdmin::FILE);
+$backups = new Backups($siteDb, $siteData, $rootSiteDir, $timeZone, deny: Htaccess::denyAll(), daily: $daily, settingsFile: SiteAdmin::FILE);
 $firstBackups = null;
 // WebGenEngine's own updates, signed (updates.md): only a rental server's kit, run through its
 // index.php (whose one line names the program); cron switches, and tries a version first with the
@@ -699,7 +716,8 @@ $rawHtml = $setting('rawHtml', 'WGE_RAW_HTML') === '1' && $origins !== null && S
 // always was (no 404 page, old address nor contact form stops because editions are kept): before a
 // switch the first, after one the live edition's own (§2.4). Without the ledger nothing here changes
 // anything. On SQLite only (§1.3).
-$editions = $database === null ? new Editions($db, $data, $site, $siteUrl) : null;
+$editions = $database === null ? new Editions($db, $data, $site, $siteUrl, viewBase: $viewBase) : null;
+
 $editionsKept = $editions?->exist() ?? false;
 // The switch, and the pages it puts where pages left the root (standalone-editions.md §2.5, editions.md
 // §9): read only where the server keeps editions, so a site without them carries none of it.
@@ -709,15 +727,23 @@ if ($editionsKept) {
     require_once __DIR__ . '/StoppedPages.php';
     require_once __DIR__ . '/TopPage.php';
     require_once __DIR__ . '/EditionAdmin.php';
+    require_once __DIR__ . '/EditionVisibility.php';
+    require_once __DIR__ . '/PrivateView.php';
 }
 // The pages a switch put at the root for those moved to a past edition's folder (editions.md §9.2):
 // the live one at the root may write over them; kept in the first database, as the ledger.
 $movedPages = $editionsKept ? new MovedPages($db) : null;
+// The pages put at the root while the live edition is private (editions.md §5.2).
+$stoppedPages = $editionsKept ? new \WebGenEngine\Server\StoppedPages($db) : null;
 // The past editions' folders at the root, which the live one's pages may not use (editions.md §5).
 $reservedAtRoot = $editionsKept ? $editions->archiveFirsts() : [];
-$open = static function () use ($packages, $siteData, $site, $siteUrl, $siteDb, $format, $siteOperator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml, $reservedAtRoot, $editionsKept, $movedPages): array|string {
+$open = static function () use ($packages, $siteData, $rootSiteDir, $rootSiteUrl, $siteDb, $format, $siteOperator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml, $reservedAtRoot, $editionsKept, $movedPages, $rootLive, $rootPrivate): array|string {
     $screen = SiteAdmin::readScreen($siteData . '/' . SiteAdmin::FILE);
-    return is_string($screen) ? $screen : SiteAdmin::open($packages, $siteData, $site, $siteUrl, $siteDb, $format, SiteAdmin::merged($siteOperator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml, null, false, $reservedAtRoot, $editionsKept ? $movedPages : null);
+    // Made private, it is said to be an edition (no 404 page, old address nor form at the root, which
+    // keeps the stopped pages); shown with noindex, its pages say so (standalone-editions.md §3).
+    $said = $rootPrivate === null ? null : Editions::said($rootPrivate) + ['visibility' => 'private'];
+    $noindex = $rootLive !== null && Editions::noindexOf($rootLive);
+    return is_string($screen) ? $screen : SiteAdmin::open($packages, $siteData, $rootSiteDir, $rootSiteUrl, $siteDb, $format, SiteAdmin::merged($siteOperator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, $redirects, $rewrites, $rawHtml, $said, $noindex, $reservedAtRoot, $editionsKept && $rootPrivate === null ? $movedPages : null);
 };
 $opened = $open();
 if (is_string($opened)) {
@@ -762,7 +788,7 @@ $openAtRoot = static function (array $row) use ($editions, $databaseOf, $setting
         $edDb = $databaseOf($dir);
         $zone = SiteAdmin::timeZoneOf($get);
         $edBackups = new Backups($edDb, $dir, $site, $zone, deny: Htaccess::denyAll(), daily: false, settingsFile: SiteAdmin::FILE);
-        $o = SiteAdmin::open($packages, $dir, $site, $siteUrl, $edDb, $format, $get, $origins, $base, $hosts, new Schedules($edDb, $zone), $cron, $edBackups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, new Redirects($edDb, Redirects::foldersUnder($site, $skip)), null, $rawHtml, null, false, $editions->archiveFirsts(), $movedPages);
+        $o = SiteAdmin::open($packages, $dir, $site, $siteUrl, $edDb, $format, $get, $origins, $base, $hosts, new Schedules($edDb, $zone), $cron, $edBackups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, new Redirects($edDb, Redirects::foldersUnder($site, $skip)), null, $rawHtml, null, Editions::noindexOf($row), $editions->archiveFirsts(), $movedPages);
     } catch (\Throwable $e) {
         return $e->getMessage();
     }
@@ -771,11 +797,13 @@ $openAtRoot = static function (array $row) use ($editions, $databaseOf, $setting
     }
     return ['api' => $o['api'], 'db' => $edDb, 'siteDir' => $site, 'theme' => $o['design']->live() === null ? $o['theme'] : $o['design']->theme(), 'copySamples' => $o['copySamples'], 'backups' => $edBackups, 'forms' => $o['forms']];
 };
-$openEdition = static function (array $row) use ($editions, $api, $siteDb, $site, $design, $theme, $opened, $backups, $forms, $rootRow, $openAtRoot, $databaseOf, $settingsOf, $packages, $format, $origins, $base, $hosts, $cron, $mailFrom, $viewerScripts, $smtp, $outbox): array|string {
+$openEdition = static function (array $row) use ($editions, $api, $siteDb, $site, $design, $theme, $opened, $backups, $forms, $rootRow, $rootPrivate, $rootLive, $openAtRoot, $databaseOf, $settingsOf, $packages, $format, $origins, $base, $hosts, $cron, $mailFrom, $viewerScripts, $smtp, $outbox): array|string {
     // The live one is written at the root (§2.4): the one this request serves there is the site opened
     // above; another (the switch's new live one, the first again by its undo) is opened as it is.
     if ($row['state'] === 'live' && $editions->folderOf($row) === null && !Editions::isPrivate($row)) {
-        if ($rootRow === null ? Editions::isFirst($row) : $row['id'] === $rootRow['id']) {
+        // (Not where this request opened it private: shown again, it is opened at the root anew.)
+        // Nor where it is now shown otherwise than this request opened it (noindex or not).
+        if ($rootPrivate === null && Editions::noindexOf($row) === ($rootLive !== null && Editions::noindexOf($rootLive)) && ($rootRow === null ? Editions::isFirst($row) : $row['id'] === $rootRow['id'])) {
             return ['api' => $api, 'db' => $siteDb, 'siteDir' => $site, 'theme' => $design->live() === null ? $theme : $design->theme(), 'copySamples' => $opened['copySamples'], 'backups' => $backups, 'forms' => $forms];
         }
         return $openAtRoot($row);
@@ -800,7 +828,7 @@ $openEdition = static function (array $row) use ($editions, $api, $siteDb, $site
         // Its own backups, taken from the screen and by a switch (cron takes the day's of the root's,
         // and of the first's, where the people are).
         $edBackups = new Backups($edDb, $dir, $siteDir, $zone, deny: Htaccess::denyAll(), daily: false, settingsFile: SiteAdmin::FILE);
-        $o = SiteAdmin::open($packages, $dir, $siteDir, $editions->siteUrlOf($row), $edDb, $format, $get, $origins, $base, $hosts, new Schedules($edDb, $zone), $cron, $edBackups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, new Redirects($edDb), null, false, Editions::said($row), Editions::noindexOf($row), $outer === null ? $editions->archiveFirsts() : [], null, $outer);
+        $o = SiteAdmin::open($packages, $dir, $siteDir, $editions->siteUrlOf($row), $edDb, $format, $get, $origins, $base, $hosts, new Schedules($edDb, $zone), $cron, $edBackups, $mailFrom, Schedules::DEFAULT_TIME_ZONE, !$viewerScripts, $smtp, $outbox, new Redirects($edDb), null, false, Editions::said($row) + (Editions::visibilityOf($row) === Editions::DEFAULT_VISIBILITY[$row['state']] ? [] : ['visibility' => Editions::visibilityOf($row)]), Editions::noindexOf($row), $outer === null ? $editions->archiveFirsts() : [], null, $outer);
     } catch (\Throwable $e) {
         return $e->getMessage();
     }
@@ -822,11 +850,15 @@ if ($rootRow !== null) {
 // site as a past one, the one prepared written at the root, and the pages put where pages left. Its
 // failures for the tests only (WGE_TEST_SWITCH_FAIL, WGE_TEST_SWITCH_IO), never on a rental server.
 $failAt = $home === null ? (string) getenv('WGE_TEST_SWITCH_FAIL') : '';
-$switcher = !$editionsKept ? null : new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages, null, null, $editionEnv, $home === null ? (((string) getenv('WGE_TEST_SWITCH_IO')) ?: null) : null);
+$switcher = !$editionsKept ? null : new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages, $stoppedPages, null, $editionEnv, $home === null ? (((string) getenv('WGE_TEST_SWITCH_IO')) ?: null) : null);
 // An edition's settings, theme and data types, their versions before, and taking one off (editions.md
 // §8.4, standalone-editions.md §2.3): as the front's. The one at the root has them on the site's own
 // screens (サイト設定・デザイン・データの種類), so here they are only read (§2.1).
 $editionAdmin = !$editionsKept ? null : new \WebGenEngine\Server\EditionAdmin($editions, $openEdition, $databaseOf, $packages . '/source', $editionEnv, null);
+// How each is shown: public, noindex or private (editions.md §5.1, standalone-editions.md §3). A private
+// one is written in its data and seen at /view/<id>/ by whoever is signed in; the live one made private
+// leaves the root the pages that say it is stopped.
+$visibility = !$editionsKept ? null : new \WebGenEngine\Server\EditionVisibility($editions, $openEdition, $editionEnv, $site, $movedPages, $stoppedPages, $databaseOf, null, null);
 // The security status (security-status.md). WebGenEngine's own files are checked only in a rental
 // server's kit (WGE_HOME), against its list; the public folder is index.php's. Without the list,
 // nothing is checked and nothing written. A public folder that cannot be found is said so (§4.3).
@@ -889,9 +921,14 @@ $afterSwitch = static function () use ($editions, $openEdition, $site, $siteHtac
     if (is_string($now)) {
         return $now;
     }
-    $now['forms']?->writePages();
+    // Made private (standalone-editions.md §3), the root has no 404 page nor old addresses: its pages
+    // say it is stopped.
+    $private = Editions::isPrivate($live);
+    if (!$private) {
+        ($now['forms'] ?? null)?->writePages();
+    }
     if (is_dir($site)) {
-        $security->siteBlockWritten(Htaccess::ensureSite($site, $siteHtaccess, $skip, $now['api']->notFoundAddress(), $now['api']->redirectLines(), hadBlock: $security->siteHadBlock()));
+        $security->siteBlockWritten(Htaccess::ensureSite($site, $siteHtaccess, $skip, $private ? null : $now['api']->notFoundAddress(), $private ? [] : $now['api']->redirectLines(), hadBlock: $security->siteHadBlock()));
     }
     return null;
 };
@@ -1252,7 +1289,7 @@ $standalone = new Standalone(
     // the site at the root named too (first: {id, label}). On MySQL or MariaDB there are none (§1.3).
     // The switch, its look first, and taking the last one back (§2.3, §2.5): Standalone asks who one is
     // again first, and turns them away where PHP's time is short.
-    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $editionEnv, $editionCopy, $switcher, $afterSwitch, $editionAdmin): ?array {
+    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $editionEnv, $editionCopy, $switcher, $afterSwitch, $editionAdmin, $visibility): ?array {
         if ($editions === null) {
             if ($path !== '/api/editions') {
                 return null;
@@ -1287,6 +1324,24 @@ $standalone = new Standalone(
             }
             if (preg_match('#^/api/editions/(' . Editions::ID . ')/remove$#D', $path, $m) === 1) {
                 return $method === 'POST' ? $editionAdmin->post($m[1], 'remove', $body) : null;
+            }
+            // How it is shown (editions.md §5.1): its files move, so it runs to its end as a switch does.
+            // The live one changed, the root is written again as it is shown now (standalone-editions.md §3).
+            if (preg_match('#^/api/editions/(' . Editions::ID . ')/visibility$#D', $path, $m) === 1) {
+                if ($method !== 'POST' || $visibility === null) {
+                    return null;
+                }
+                if (function_exists('ignore_user_abort')) {
+                    ignore_user_abort(true);
+                }
+                if (function_exists('set_time_limit')) {
+                    @set_time_limit(0);
+                }
+                [$status, $reply] = $visibility->change($m[1], json_decode($body, true));
+                if ($status === 200 && ($reply['ok'] ?? false) === true && ($editions->live()['id'] ?? null) === $m[1] && ($why = $afterSwitch()) !== null) {
+                    $reply['rootNotWritten'] = $why;
+                }
+                return [$status, $reply];
             }
             if ($method !== 'POST') {
                 return null;
@@ -1335,13 +1390,18 @@ $standalone = new Standalone(
     here: $editionsKept && ($liveRow = $editions->live()) !== null ? Editions::said($liveRow) : null,
     // After a switch, the people and their sessions are in the first database, the site's in the live one's.
     people: $rootRow === null ? null : $db,
+    // A private edition's pages, at /view/<id>/ to whoever is signed in (standalone-editions.md §3).
+    view: !$editionsKept ? null : static function (string $id, string $rest, string $viewBase, string $method) use ($editions): ?array {
+        $row = $editions->find($id);
+        return $row === null || !Editions::isPrivate($row) ? null : \WebGenEngine\Server\PrivateView::fileOf($editions, $method, $row, $rest, $viewBase);
+    },
 );
 // While a switch of editions runs, every other write waits (editions.md §9): the answer says so and
 // nothing is changed. Each write holds the lock, shared, to its end. Without editions, as before.
 $editionsWriting = null;
 // The editions' own ways are not held: making one waits for nothing, and the switch takes the lock
 // itself, for itself alone.
-if ($editionsKept && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/editions(?:/[^/]+/(?:switch(?:/preview)?|settings|theme|types|remove|settings/restore|theme/restore|types/restore)|/undo-switch)?$#D', explode('?', (string) ($_SERVER['REQUEST_URI'] ?? ''), 2)[0]) !== 1) {
+if ($editionsKept && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/editions(?:/[^/]+/(?:switch(?:/preview)?|settings|theme|types|remove|visibility|settings/restore|theme/restore|types/restore)|/undo-switch)?$#D', explode('?', (string) ($_SERVER['REQUEST_URI'] ?? ''), 2)[0]) !== 1) {
     $editionsWriting = $editions->lockShared();
     if ($editionsWriting === null) {
         http_response_code(409);

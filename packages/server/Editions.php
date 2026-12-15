@@ -94,6 +94,12 @@ final class Editions
          * @var array<string, string>
          */
         private readonly array $otherHosts = [],
+        /**
+         * A server on its own's way of viewing a private edition (standalone-editions.md §3): the
+         * editor's address and folder with view/ (https://cms.example/view/), to which the edition's id
+         * and "/" are added; whoever is signed in sees it there. Null: WGE_VIEW_ORIGIN's, as before.
+         */
+        private readonly ?string $viewBase = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -455,9 +461,12 @@ final class Editions
         return $this->previewDir !== null ? $this->previewDir . '/' . $row['id'] : $this->dataOf($row) . '/site';
     }
 
-    /** Where a private edition is seen with a ticket (server.md §6.5); null without WGE_VIEW_ORIGIN. */
+    /** Where a private edition is seen: with a ticket (server.md §6.5), or on a server on its own signed in; null without either. */
     public function viewUrlOf(array $row): ?string
     {
+        if ($this->viewBase !== null) {
+            return $this->viewBase . $row['id'] . '/';
+        }
         return $this->viewOrigin === null ? null : rtrim($this->viewOrigin, '/') . self::VIEW_PATH . $row['id'] . '/';
     }
 

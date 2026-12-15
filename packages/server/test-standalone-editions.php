@@ -330,6 +330,69 @@ if (TestDb::onMysql()) {
     [$status, $body] = $http('POST', '/api/editions/2028/remove', ['confirm' => '2028']);
     [, $listed] = $http('GET', '/api/editions');
     check($status === 200 && !in_array('2028', array_column($listed['editions'] ?? [], 'id'), true), 'taken off the list: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+
+    // ------------------------------------------------ stage 4: how each is shown (standalone-editions.md §3)
+    // 2026 at the root again, with a page for addresses not found of its own (2027's went with it).
+    $http('POST', '/api/pages/part-404/load', ['initialSource' => $page('見つかりません')]);
+    [$status] = $http('POST', '/api/pages/part-404/publish', ['revision' => 0]);
+    check($status === 200 && str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument 404'), '2026 at the root has its 404 page: ' . $status);
+    [$status, $body] = $http('POST', '/api/editions/2026/visibility', ['visibility' => 'noindex'], 'kaki');
+    check($status === 403, 'not by a writer');
+    [$status, $body] = $http('POST', '/api/editions/2026/visibility', ['visibility' => 'noindex']);
+    check($status === 200 && ($body['ok'] ?? null) === true, 'the one at the root shown with noindex: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    check(str_contains((string) @file_get_contents($siteDir . '/index.html'), 'noindex'), 'its pages at the root say so');
+    check($publish('', 'n1', 'お知らせ', 'notice/index.html') === 200 && str_contains((string) @file_get_contents($siteDir . '/notice/index.html'), 'noindex'), 'and one published at the root now says so too');
+    check(str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument 404'), 'the root keeps its 404 page: ' . (string) @file_get_contents($siteDir . '/.htaccess'));
+    [$status] = $http('POST', '/api/editions/2026/visibility', ['visibility' => 'public']);
+    check($status === 200 && !str_contains((string) @file_get_contents($siteDir . '/index.html'), 'noindex'), 'shown to all again');
+
+    // One being prepared, private: seen at /view/<id>/ by whoever is signed in.
+    [$status, $body] = $http('POST', '/api/editions/2027/visibility', ['visibility' => 'private']);
+    check($status === 200 && ($body['ok'] ?? null) === true, '2027 made private: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    check($publish('/e/2027', 'v1', '準備中のお知らせ', 'v/index.html') === 200, 'a page published in it');
+    check(is_file($data . '/editions/2027/private-site/v/index.html'), 'written in its private folder');
+    [, $listed] = $http('GET', '/api/editions');
+    $row = array_values(array_filter($listed['editions'] ?? [], static fn (array $e): bool => $e['id'] === '2027'))[0] ?? [];
+    check(($row['visibility'] ?? null) === 'private' && array_key_exists('url', $row) && $row['url'] === null && ($row['viewUrl'] ?? null) === $origin . '/view/2027/', 'listed private, seen at /view/2027/: ' . json_encode($row, JSON_UNESCAPED_UNICODE));
+    [$status, $body, $headers] = $http('GET', '/view/2027/v/');
+    check($status === 200 && str_contains((string) $body, '準備中のお知らせ'), 'an admin sees it: ' . $status);
+    check(str_contains($headers['content-security-policy'] ?? '', "script-src 'none'") && str_contains($headers['content-security-policy'] ?? '', "form-action 'none'") && str_contains($headers['x-robots-tag'] ?? '', 'noindex'), 'no script runs there, no form is sent, and it is not indexed: ' . ($headers['content-security-policy'] ?? ''));
+    [$status, $body] = $http('GET', '/view/2027/v/', null, 'kaki');
+    check($status === 200 && str_contains((string) $body, '準備中のお知らせ'), 'so does a writer (any account)');
+    [$status, , $headers] = $http('GET', '/view/2027/v/', null, null);
+    check($status === 302 && ($headers['location'] ?? null) === '/editor/login.html', 'signed out: to the sign-in page: ' . $status);
+    [$status, , $headers] = $http('GET', '/view/2027/v');
+    check($status === 301 && ($headers['location'] ?? null) === '/view/2027/v/', 'a folder without its "/": sent on to it');
+    [$status] = $http('GET', '/view/2027/../wge.sqlite');
+    [$status2] = $http('GET', '/view/2027/nope.html');
+    [$status3] = $http('GET', '/view/2026/');
+    check($status === 404 && $status2 === 404 && $status3 === 404, 'nothing outside it, nothing not there, none not private: ' . $status . $status2 . $status3);
+    [$status] = $http('POST', '/view/2027/v/', []);
+    check($status === 405, 'only looked at');
+
+    // The live one at the root made private: the root stops, the site is seen at /view/2026/.
+    $htaccess = (string) @file_get_contents($siteDir . '/.htaccess');
+    [$status, $body] = $http('POST', '/api/editions/2026/visibility', ['visibility' => 'private']);
+    check($status === 422 && ($body['reason'] ?? null) === 'confirm-needed', 'only with its name tag typed');
+    [$status, $body] = $http('POST', '/api/editions/2026/visibility', ['visibility' => 'private', 'confirm' => '2026年']);
+    check($status === 200 && !isset($body['rootNotWritten']), 'made private: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    check(!str_contains((string) @file_get_contents($siteDir . '/index.html'), 'トップ') && is_file($data . '/private-site/index.html'), 'the root says it is stopped; its pages are in its private folder');
+    check(!str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument 404'), 'the root has no 404 page meanwhile');
+    [$status, $body] = $http('GET', '/view/2026/');
+    check($status === 200 && str_contains((string) $body, 'トップ'), 'seen at /view/2026/');
+    [$status, $body] = $http('GET', '/api/ping');
+    check(($body['siteUrl'] ?? null) === $origin . '/view/2026/', 'the editor\'s "see the site" goes there: ' . json_encode($body['siteUrl'] ?? null));
+    check($publish('', 'p1', '非公開の間のお知らせ', 'quiet/index.html') === 200 && is_file($data . '/private-site/quiet/index.html') && !is_file($siteDir . '/quiet/index.html'), 'a page published at the root meanwhile is written in the private folder');
+    [$status] = $http('GET', '/api/users');
+    check($status === 200, 'the people as before');
+    [$status, $body] = $http('POST', '/api/editions/2026/visibility', ['visibility' => 'public']);
+    check($status === 200 && !isset($body['rootNotWritten']), 'shown again: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    check(str_contains((string) @file_get_contents($siteDir . '/index.html'), 'トップ') && is_file($siteDir . '/quiet/index.html'), 'the root as it was, with the page published meanwhile');
+    check(str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument 404'), 'and its 404 page again: ' . $htaccess);
+    [$status] = $http('GET', '/view/2026/');
+    check($status === 404, 'and no longer at /view/2026/');
+    [$status, $body] = $http('GET', '/api/ping');
+    check(($body['siteUrl'] ?? null) === 'https://fest.example/', 'ping says the site\'s address again');
 }
 
 proc_terminate($server);
