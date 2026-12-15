@@ -4,6 +4,7 @@
 // is to find, how a typed word matches it and in which order; find-open.mjs draws the box.
 
 import { navItems, placeOf } from './nav-core.mjs';
+import { editorHrefOf, pageForHref } from './walk-core.mjs';
 import { words } from './words.mjs';
 
 /** How many rows the box shows at most: the rest is found by typing more. */
@@ -155,4 +156,48 @@ export function moveChoice(index, count, key) {
   if (key === 'ArrowDown') return index < 0 ? 0 : (index + 1) % count;
   if (key === 'ArrowUp') return index < 0 ? count - 1 : (index - 1 + count) % count;
   return Math.min(Math.max(index, 0), count - 1);
+}
+
+/**
+ * Whether what is typed is an address rather than words: one of the web (http, https) or a path
+ * from the site's root ("/access.html").
+ */
+export function looksLikeAddress(query) {
+  const q = String(query ?? '').trim();
+  return /^https?:\/\/\S+$/i.test(q) || /^\/\S*$/.test(q);
+}
+
+/**
+ * The page of the site's own address pasted (one copied from the public site, editor-ux.md §4.1.3),
+ * as a row that opens its editor, or null: another site's address, words, or an address that is no
+ * page the list knows (a file, the blog's contents). `ping.siteUrl` is the site's address (an
+ * edition's own, in a folder or not); `listed` the answer of GET /api/pages. Nothing on the public
+ * site points here: the person brings the address.
+ */
+export function addressRow(query, ping, listed) {
+  if (!looksLikeAddress(query) || listed?.ok !== true) return null;
+  const q = String(query).trim();
+  let base = null;
+  try {
+    base = typeof ping?.siteUrl === 'string' && /^https?:\/\//i.test(ping.siteUrl) ? new URL(ping.siteUrl.endsWith('/') ? ping.siteUrl : `${ping.siteUrl}/`) : null;
+  } catch {
+    base = null;
+  }
+  let path;
+  if (q.startsWith('/')) {
+    // A path alone: from the site's root, or from its folder when written with it.
+    path = base !== null && base.pathname !== '/' && q.startsWith(base.pathname) ? q.slice(base.pathname.length) : q.slice(1);
+  } else {
+    let url;
+    try {
+      url = new URL(q);
+    } catch {
+      return null;
+    }
+    if (base === null || url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) return null;
+    path = url.pathname.slice(base.pathname.length);
+  }
+  const page = pageForHref(`/${path.split(/[?#]/)[0]}`, listed);
+  if (page === null) return null;
+  return { id: `address-${page.id}`, kind: page.kind, label: page.title, sub: words('common.find.by-address'), href: editorHrefOf(page.id), savedAt: 0 };
 }
