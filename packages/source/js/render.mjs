@@ -383,6 +383,21 @@ export function validateTheme(schema, theme) {
   }
 }
 
+// The relative luminance of WCAG 2.2 of a theme's colour (#rgb, #rrggbb, #rrggbbaa; its alpha left out).
+function luminance(hex) {
+  const h = hex.length === 4 ? [...hex.slice(1)].map((c) => c + c).join('') : hex.slice(1, 7);
+  const lin = (i) => {
+    const s = parseInt(h.slice(i, i + 2), 16) / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(0) + 0.7152 * lin(2) + 0.0722 * lin(4);
+}
+
+/** Whether a theme's page is dark: its words lighter than its ground (the same in PHP). */
+function darkPage(color) {
+  return luminance(color.background) < luminance(color.text);
+}
+
 // A look chosen by a name that a later version may add (decor): a name, not any text.
 const DECOR_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 // Strings in the order of their code points (as PHP's strcmp orders UTF-8), not of UTF-16's units.
@@ -948,6 +963,9 @@ export function createRenderer(schema, theme, baseCss) {
     // The optional tokens are written only when the theme has them: where base.css uses one, it
     // falls back to the default look (rendering.md §4.1).
     for (const k of schema.theme.colorOptional) if (theme.color[k] !== undefined) vars.push(`  --wge-color-${k}: ${theme.color[k]};`);
+    // A dark page (its words lighter than its ground): the browser draws its own parts dark too (a
+    // form's fields and lists, the scroll bar; rendering.md §4.1). A light page writes nothing.
+    if (darkPage(theme.color)) vars.push('  color-scheme: dark;');
     vars.push(`  --wge-font-body: ${theme.font.body};`);
     // The headings' font (design.md), only when the theme has one: base.css falls back to the body's.
     if (theme.font.heading !== undefined) vars.push(`  --wge-font-heading: ${theme.font.heading};`);
