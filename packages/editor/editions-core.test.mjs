@@ -74,6 +74,10 @@ test('the body sent for each way', () => {
   assert.deepEqual(createBody({ ...chosen, what: { look: false } }).copy, { from: '2026', pages: true, parts: true, look: false, design: true, entries: [] }, 'no things without the look; what is not said is copied');
   assert.deepEqual(createBody({ ...chosen, way: 'look' }), { id: '2027', label: '2027 年のサイト', filesFrom: '2026' });
   assert.deepEqual(createBody({ ...chosen, way: 'blank' }), { id: '2027', label: '2027 年のサイト' });
+  // The first time on a server on its own, the site as it is is named too.
+  const first = { id: '2026', label: ' 2026 年のサイト ' };
+  assert.deepEqual(createBody({ ...chosen, way: 'blank', first }), { id: '2027', label: '2027 年のサイト', first: { id: '2026', label: '2026 年のサイト' } });
+  assert.deepEqual(createBody({ ...chosen, first }, true).first, { id: '2026', label: '2026 年のサイト' }, 'and in its look');
 });
 
 const plan = {
@@ -139,6 +143,10 @@ test('the list with its switch, as read again', () => {
   assert.equal(l.editions[0].switchedAt, 5);
   assert.equal(readList(listed({ lastSwitch: { n: 'x' } })).lastSwitch, null, 'a last switch not in its form');
   assert.equal(readList(listed({ switching: true })).switching, true);
+  assert.equal(readList(listed()).standalone, false);
+  assert.equal(readList(listed({ standalone: true })).standalone, true, 'a server on its own');
+  assert.equal(readList(listed()).unavailable, null);
+  assert.equal(readList(listed({ standalone: true, unavailable: 'SQLite だけ' })).unavailable, 'SQLite だけ', 'none may be made on this server');
   assert.equal(readList({ wge: 1, ok: false, reason: 'not-found' }), null);
 });
 
@@ -191,6 +199,8 @@ test('the settings, as read', () => {
   assert.equal(read.problem, null);
   const env = readSettings({ wge: 1, ok: true, settings: { name: '合成の祭' }, fromEnvironment: true, hash: null });
   assert.equal(env.fromEnvironment, true);
+  assert.equal(env.atRoot, false);
+  assert.equal(readSettings({ wge: 1, ok: true, settings: {}, fromEnvironment: true, hash: null, atRoot: true }).atRoot, true, 'the one at a server on its own\'s root');
   assert.equal(env.settings.blogTitle, '', 'a key not said is ""');
   assert.equal(readSettings({ wge: 1, ok: true, settings: {}, fromEnvironment: false, hash: 'nope', problem: 'site.json is not JSON' }).problem, 'site.json is not JSON');
   assert.equal(readSettings({ wge: 1, ok: false, reason: 'forbidden' }), null);

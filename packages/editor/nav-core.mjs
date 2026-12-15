@@ -80,7 +80,8 @@ const mayHave = (role, who) => RANK[role] >= RANK[who];
  * - design, cron: asked of an admin, or behind a front
  * - plugins: where the operator made a place for them (ping.plugins)
  * - types: the settings' yes, for a site
- * - editions: an edition's settings at the server's root, for an edition
+ * - editions: an edition's settings at the server's root, for an edition; for an admin's own account
+ *   on a server on its own, its list of editions (it may make the first, standalone-editions.md §2.3)
  * - security: an admin's account (its count is the security mark's, security-ui.mjs)
  */
 export function questionsFor(ping) {
@@ -93,7 +94,7 @@ export function questionsFor(ping) {
   if (own) asks.push('settings', 'import', 'security');
   if (own && ping?.site === true) asks.push('types');
   if (ping?.plugins === true) asks.push('plugins');
-  if (editionOf(ping) !== null) asks.push('editions');
+  if (editionOf(ping) !== null || (own && ping?.site === true)) asks.push('editions');
   return asks;
 }
 

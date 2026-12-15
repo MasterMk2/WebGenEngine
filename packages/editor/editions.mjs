@@ -40,8 +40,10 @@ const root = serverRoot(location.pathname) ?? '../';
 let here = editionIn(location.pathname);
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
 
-// The server's answer, or a refusal in the same form: "no-answer" when none came (answerOf).
-async function call(path, body) {
+// The server's answer, or a refusal in the same form: "no-answer" when none came (answerOf). A server
+// on its own asks who one is again before a switch and its undo (standalone.md §10.6): asked, and the
+// change sent once more.
+async function call(path, body, again = false) {
   let code = 0;
   let data = null;
   try {
@@ -51,7 +53,12 @@ async function call(path, body) {
   } catch {
     code = 0;
   }
-  return answerOf(code, data);
+  const answer = answerOf(code, data);
+  if (body !== undefined && !again && answer.reason === 'reauth') {
+    const { confirmWho } = await import('./reauth.mjs');
+    if (await confirmWho(answer)) return call(path, body, true);
+  }
+  return answer;
 }
 
 const day = (ms) => {
@@ -63,6 +70,12 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let editions = [];
 let switching = false;
 let lastSwitch = null;
+// A server on its own (standalone-editions.md): the first may be made here, and the one at the root is
+// changed on the site's own screens.
+let standalone = false;
+let unavailable = null;
+const firstTime = () => standalone && unavailable === null && editions.length === 0;
+const atRootHere = (e) => standalone && e.state === 'live' && !e.folder;
 // The front's way in to view a private one, or why there is none (§8.6), and the page at the site's
 // top (§14.6, null at the root's way): { viewLink, viewOff, top }.
 let view = { viewLink: null, viewOff: null, top: null };
@@ -120,7 +133,7 @@ function renderList() {
     const actions = document.createElement('p');
     actions.className = 'edition-actions';
     const editor = text('a', '', editable(e) ? '編集画面を開く' : '編集画面で見る');
-    editor.href = `${root}e/${e.id}/editor/posts.html`;
+    editor.href = atRootHere(e) ? `${root}editor/posts.html` : `${root}e/${e.id}/editor/posts.html`;
     actions.append(editor);
     // Its theme and data types (theme.html, types.html; §8.5: beside this page, the edition named after
     // #, since one whose files are wrong cannot serve its own editor) and the fonts, chosen on the design
@@ -129,7 +142,7 @@ function renderList() {
     if (manage && editable(e)) {
       for (const [page, words] of [['theme', '色・スタイル'], ['design', 'フォント'], ['types', 'データの種類']]) {
         const link = text('a', '', words);
-        link.href = page === 'design' ? `${root}e/${e.id}/editor/design.html` : editionPageHref(page, e.id);
+        link.href = atRootHere(e) ? `${root}editor/${page}.html` : page === 'design' ? `${root}e/${e.id}/editor/design.html` : editionPageHref(page, e.id);
         actions.append(link);
       }
     }
@@ -160,6 +173,11 @@ function renderList() {
   // The editions to copy from, the live one first (and chosen).
   const from = $('from');
   const was = from.value;
+  // The first time, only the site as it is (named in the fields above).
+  if (firstTime()) {
+    from.replaceChildren(h('option', { value: '', text: '今のサイト' }));
+    return;
+  }
   from.replaceChildren(...editions.map((e) => {
     const option = text('option', '', `${e.label}（${STATE_WORDS[e.state]}）`);
     option.value = e.id;
@@ -178,7 +196,8 @@ function tools(e) {
   const p = h('p', { class: 'edition-tools' });
   const kinds = e.state === 'preparing' && liveOne() !== null ? ['settings', 'visibility', 'switch', 'remove']
     : e.state === 'live' && !e.folder && e.visibility !== 'private' ? ['settings', 'visibility', 'folders'] : ['settings', 'visibility'];
-  for (const kind of kinds) {
+  // A server on its own has no private ones nor folders yet (standalone-editions.md §0.3).
+  for (const kind of kinds.filter((k) => !standalone || (k !== 'visibility' && k !== 'folders'))) {
     const isOpen = open !== null && open.kind === kind && open.id === e.id;
     p.append(h('button', {
       type: 'button',
@@ -283,6 +302,9 @@ function apply(list) {
   editions = list.editions;
   switching = list.switching;
   lastSwitch = list.lastSwitch;
+  standalone = list.standalone;
+  unavailable = list.unavailable;
+  $('first-field').hidden = !firstTime();
   view = { viewLink: list.viewLink ?? null, viewOff: list.viewOff ?? null, top: list.top ?? null };
   // The edition this page was opened in was taken off: the page is the live one's from now on, so going
   // back (and reloading) leads somewhere that is there.
@@ -415,10 +437,14 @@ function settingsPanel(e) {
   }
 
   function form() {
-    const readOnly = loaded.fromEnvironment || !editable(e);
+    const readOnly = loaded.atRoot || loaded.fromEnvironment || !editable(e);
     const before = loaded.problem === null ? loaded.settings : null;
     const notes = [];
-    if (loaded.fromEnvironment) notes.push(text('p', 'edition-note', 'このエディションの設定はサーバー側で決められているため、画面からは変更できません。変更はサーバー管理者に依頼してください。'));
+    if (loaded.atRoot) {
+      const there = text('a', '', 'サイト設定');
+      there.href = `${root}editor/settings.html`;
+      notes.push(h('p', { class: 'edition-note' }, '公開中のエディションの設定は、', there, ' で変更します。'));
+    } else if (loaded.fromEnvironment) notes.push(text('p', 'edition-note', 'このエディションの設定はサーバー側で決められているため、画面からは変更できません。変更はサーバー管理者に依頼してください。'));
     else if (!editable(e)) notes.push(text('p', 'edition-note', '過去のエディションは編集できません。'));
     else if (e.state === 'past') notes.push(text('p', 'edition-note', `過去のエディションですが、フォルダ ${e.folder}/ にあるため編集できます。保存すると、このエディションの公開済みのページに反映されます。`));
     if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `このエディションの設定に誤りがあるため、現在このサイトを開けません（詳細: ${loaded.problem}）。修正して保存すると上書きします。`));
@@ -1409,8 +1435,12 @@ let entriesChosen = new Set();
 let typesOf = null;
 
 function chosen() {
-  return { way: way(), label: $('new-label').value, id: $('new-id').value.trim(), from: $('from').value, what: whatChosen(), entries: [...entriesChosen] };
+  const first = firstTime() ? { label: $('first-label').value, id: $('first-id').value.trim() } : null;
+  return { way: way(), label: $('new-label').value, id: $('new-id').value.trim(), from: first === null ? $('from').value : first.id, what: whatChosen(), entries: [...entriesChosen], first };
 }
+
+// The site as it is, named the first time: what is wrong with its fields (null: nothing).
+const firstProblems = (c) => (c.first === null ? { label: null, id: null } : checkNew(c.first.label, c.first.id, c.id === '' ? [] : [c.id]));
 
 function showWay() {
   const w = way();
@@ -1455,12 +1485,19 @@ let planAsked = 0;
 // What a copy would take, asked again a moment after the choices change (the last one asked wins).
 function refreshPlan() {
   clearTimeout(planTimer);
-  if (way() !== 'copy' || $('from').value === '') return;
+  if (way() !== 'copy') return;
   const box = $('plan');
+  const c = chosen();
+  const named = firstProblems(c);
+  if (c.first !== null && (named.label !== null || named.id !== null)) {
+    box.replaceChildren(text('p', 'plan-line', '今のサイトの表示名とアドレスに使う名前を入力すると、コピーする内容が表示されます。'));
+    return;
+  }
+  if (c.from === '') return;
   planTimer = setTimeout(async () => {
     const asked = ++planAsked;
     box.classList.add('loading');
-    const res = await call('/editions', createBody(chosen(), true));
+    const res = await call('/editions', createBody(c, true));
     if (asked !== planAsked) return;
     box.classList.remove('loading');
     const plan = res.ok === true ? readPlan(res.plan) : null;
@@ -1480,19 +1517,26 @@ form.addEventListener('change', (event) => {
   if (event.target.id === 'from') $('from-note').hidden = true;
   if (event.target.id === 'from' || WHAT.some((key) => event.target.id === `copy-${key}`)) refreshPlan();
 });
-for (const [input, note] of [['new-label', 'new-label-note'], ['new-id', 'new-id-note']]) {
+for (const [input, note] of [['new-label', 'new-label-note'], ['new-id', 'new-id-note'], ['first-label', 'first-label-note'], ['first-id', 'first-id-note']]) {
   $(input).addEventListener('input', () => fieldNote($(input), $(note), null));
 }
+for (const input of ['first-label', 'first-id']) $(input).addEventListener('input', () => refreshPlan());
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   const done = $('create-status');
   const c = chosen();
-  const problems = checkNew(c.label, c.id, editions.map((e) => e.id));
+  const problems = checkNew(c.label, c.id, editions.map((e) => e.id).concat(c.first === null || c.first.id === '' ? [] : [c.first.id]));
+  const named = firstProblems(c);
   fieldNote($('new-label'), $('new-label-note'), problems.label);
   fieldNote($('new-id'), $('new-id-note'), problems.id);
-  if (problems.label !== null || problems.id !== null) {
-    $(problems.label !== null ? 'new-label' : 'new-id').focus();
+  if (c.first !== null) {
+    fieldNote($('first-label'), $('first-label-note'), named.label);
+    fieldNote($('first-id'), $('first-id-note'), named.id);
+  }
+  const wrong = [['first-label', named.label], ['first-id', named.id], ['new-label', problems.label], ['new-id', problems.id]].find(([, p]) => p !== null);
+  if (wrong !== undefined) {
+    $(wrong[0]).focus();
     status(done, '');
     return;
   }
@@ -1566,8 +1610,14 @@ async function load() {
     return;
   }
   editions = list.editions;
-  manage = await canManage();
+  // A server on its own gives its list to admins only, who manage them all (the first made here).
+  manage = list.standalone ? true : await canManage();
   apply(list);
+  if (list.unavailable !== null) {
+    status($('status'), list.unavailable);
+    return;
+  }
+  if (firstTime()) status($('status'), 'エディションはまだありません。下で今のサイトと次のエディションに名前を付けて作成します。今のサイトは公開中のエディションになり、URL は変わりません。');
   if (!manage) {
     status($('status'), 'エディションの作成・設定・公開の切り替えは、サイトの管理者だけが行えます。');
     return;

@@ -56,7 +56,10 @@ async function ask(name, ping) {
     case 'editions': {
       const { serverRoot } = await import('./editions-core.mjs').catch(() => ({ serverRoot: () => null }));
       const root = serverRoot(location.pathname);
-      return root === null ? 'no' : given(`${root}api/editions/${editionOf(ping).id}/settings`);
+      if (root === null) return 'no';
+      // A server on its own without editions yet: its list, given to admins only (standalone-editions.md §2.3).
+      const edition = editionOf(ping);
+      return given(edition === null ? `${root}api/editions` : `${root}api/editions/${edition.id}/settings`);
     }
     default: return 'no';
   }

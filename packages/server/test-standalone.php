@@ -533,7 +533,7 @@ $outside = [
     ['POST', '/api/users/Admin/role'], ['POST', '/api/users/admin/delete'],
     ['GET', '/api/account/second-factor/begin'], ['POST', '/api/account'], ['POST', '/api/account/second-factor/enable'],
     ['POST', '/api/account/sessions/0123/end'], ['POST', '/api/account/sessions/0123456789ABCDEF/end'], ['GET', '/api/account/sessions'],
-    ['GET', '/api/settings/name'], ['PUT', '/api/theme'], ['POST', '/api/site'], ['GET', '/api/editions/site/theme'], ['POST', '/api/types/dry-run'],
+    ['GET', '/api/settings/name'], ['PUT', '/api/theme'], ['POST', '/api/site'], ['GET', '/api/editions/site/theme/x'], ['PUT', '/api/editions/site/settings'], ['POST', '/api/types/dry-run'],
     ['POST', '/api/theme/history'], ['GET', '/api/theme/restore'], ['POST', '/api/theme/restore/x'],
     ['POST', '/api/types/history'], ['GET', '/api/types/restore'], ['POST', '/api/types/restore/x'], ['POST', '/api/types/history/types-20000101-000000.json'],
     ['POST', '/api/settings/history'], ['GET', '/api/settings/restore'], ['POST', '/api/settings/restore/x'], ['POST', '/api/settings/history/site-20000101-000000.json'],

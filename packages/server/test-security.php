@@ -874,6 +874,8 @@ $samples = [
     ['GET', '/api/editions'], ['POST', '/api/editions'],
     // A switch of editions, looked at first and made, and undone (standalone-editions.md §2).
     ['POST', '/api/editions/2027/switch/preview'], ['POST', '/api/editions/2027/switch'], ['POST', '/api/editions/undo-switch'],
+    // An edition's settings, theme and data types, and taking one off (standalone-editions.md §2.3).
+    ['GET', '/api/editions/2027/settings'], ['POST', '/api/editions/2027/theme'], ['POST', '/api/editions/2027/remove'],
     // Links that show a draft without signing in (editor-ux.md §3.15): made and listed, and one opened.
     ['GET', '/api/pages/nopage/preview-links'], ['POST', '/api/pages/nopage/preview-links'], ['GET', '/preview/' . str_repeat('A', 43) . '/'],
     // The drafts not yet on the site, to publish together (editor-ux.md §3.17).
