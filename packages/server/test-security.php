@@ -872,6 +872,8 @@ $samples = [
     ['POST', '/api/security/site-probe'],
     // The editions, listed and made (standalone-editions.md §3).
     ['GET', '/api/editions'], ['POST', '/api/editions'],
+    // Links that show a draft without signing in (editor-ux.md §3.15): made and listed, and one opened.
+    ['GET', '/api/pages/nopage/preview-links'], ['POST', '/api/pages/nopage/preview-links'], ['GET', '/preview/' . str_repeat('A', 43) . '/'],
     // Last: it ends the sessions the rows before are asked with.
     ['POST', '/api/logout'],
 ];
