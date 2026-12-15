@@ -1,60 +1,61 @@
 <!doctype html>
-<html lang="ja" data-words-groups="media">
+<html lang="ja" data-words-groups="media settings">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>サイト設定 – WebGenEngine</title>
+<title data-words="settings.page-title">サイト設定 – WebGenEngine</title>
 <link rel="stylesheet" href="editor.css">
+<script src="words-boot.js"></script>
 </head>
 <body class="posts-body with-nav">
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
-  <span class="page-name">サイト設定</span>
+  <span class="page-name" data-words="settings.title">サイト設定</span>
   <div class="group end">
-    <a class="link" href="posts.html" id="back">‹ 一覧に戻る</a>
+    <a class="link" href="posts.html" id="back" data-words="settings.back">‹ 一覧に戻る</a>
   </div>
 </header>
 <main class="look" id="look">
   <div class="look-head">
-    <h1 id="title">サイト設定</h1>
-    <p class="posts-hint" id="lead">サイトの種類と名前、言語、アイコン、共有用の画像、検索とアクセス解析、タイムゾーンを設定します。色とスタイル、フォントは、それぞれ「色・スタイル」「フォント」の画面で設定します。</p>
+    <h1 id="title" data-words="settings.title">サイト設定</h1>
+    <p class="posts-hint" id="lead" data-words="settings.lead">サイトの種類と名前、言語、アイコン、共有用の画像、検索とアクセス解析、タイムゾーンを設定します。色とスタイル、フォントは、それぞれ「色・スタイル」「フォント」の画面で設定します。</p>
   </div>
-  <p class="posts-status" id="status" role="status" aria-live="polite">読み込んでいます…</p>
+  <p class="posts-status" id="status" role="status" aria-live="polite" data-words="settings.loading">読み込んでいます…</p>
   <form class="look-form" id="form" novalidate hidden>
     <div class="look-notes" id="notes"></div>
     <fieldset class="look-group" id="kind-group">
-      <legend>サイトの種類</legend>
+      <legend data-words="settings.group.kind">サイトの種類</legend>
       <div class="kind-choices" id="kinds"></div>
       <p class="posts-hint" id="kind-note"></p>
     </fieldset>
     <fieldset class="look-group" id="names-group">
-      <legend>名前</legend>
+      <legend data-words="settings.group.names">名前</legend>
       <div class="site-fields" id="names"></div>
     </fieldset>
     <fieldset class="look-group" id="langs-group">
-      <legend>言語</legend>
+      <legend data-words="settings.group.langs">言語</legend>
       <div class="site-fields" id="langs"></div>
     </fieldset>
     <fieldset class="look-group" id="share-group">
-      <legend>アイコンと共有用の画像</legend>
+      <legend data-words="settings.group.share">アイコンと共有用の画像</legend>
       <div class="site-fields" id="share"></div>
     </fieldset>
     <fieldset class="look-group" id="search-group">
-      <legend>検索とアクセス解析</legend>
+      <legend data-words="settings.group.search">検索とアクセス解析</legend>
       <div class="site-fields" id="search"></div>
     </fieldset>
     <fieldset class="look-group" id="time-group">
-      <legend>日付と時刻</legend>
+      <legend data-words="settings.group.time">日付と時刻</legend>
       <div class="site-fields" id="time"></div>
     </fieldset>
     <div class="look-actions" id="actions">
-      <button type="submit" class="primary" id="save">保存</button>
-      <button type="button" id="undo" hidden>変更を取り消す</button>
+      <button type="submit" class="primary" id="save" data-words="settings.save">保存</button>
+      <button type="button" id="undo" hidden data-words="settings.undo">変更を取り消す</button>
       <p class="posts-status" id="save-status" role="status" aria-live="polite"></p>
     </div>
   </form>
   <details class="look-more look-history" id="history" hidden>
-    <summary>変更履歴</summary>
+    <summary data-words="settings.history.title">変更履歴</summary>
     <p class="posts-hint" id="history-hint"></p>
     <ol class="look-history-list" id="history-list"></ol>
     <p class="posts-status" id="history-status" role="status" aria-live="polite"></p>

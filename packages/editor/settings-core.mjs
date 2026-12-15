@@ -5,16 +5,17 @@
 // (editions-core.mjs settingsProblems); what the operator's settings.php gives is shown, never sent.
 
 import { LANG_CHOICES, otherNameKey, PASTE_PROBLEMS, pastedFrom, SEARCH_KEYS, searchFormOk, settingsProblems, settingsRefusal, SETTING_KEYS } from './editions-core.mjs';
+import { words } from './words.mjs';
 
 /** The kinds of site, as the server names them (SiteAdmin::KINDS but none, which is no kind chosen). */
 export const KINDS = ['site', 'blog', 'site-blog'];
 
 /** Each kind in words: what it is called and what it makes. */
 export const KIND_WORDS = {
-  site: { title: 'ホームページ', hint: '会社・お店・団体の紹介のように、ページを並べたサイトです。ヘッダーとフッターをすべてのページで共通にします。' },
-  blog: { title: 'ブログ', hint: '日付のある記事を、新しい順に並べたサイトです。' },
-  'site-blog': { title: 'ホームページとブログ', hint: 'ホームページの中に、お知らせなどのブログ（/blog/）を置きます。' },
-  none: { title: '未設定', hint: '' },
+  site: { title: words('settings.kind.site.title'), hint: words('settings.kind.site.hint') },
+  blog: { title: words('settings.kind.blog.title'), hint: words('settings.kind.blog.hint') },
+  'site-blog': { title: words('settings.kind.site-blog.title'), hint: words('settings.kind.site-blog.hint') },
+  none: { title: words('settings.kind.none.title'), hint: '' },
 };
 
 /**
@@ -25,18 +26,18 @@ export const KIND_WORDS = {
  * (SiteAdmin::KEYS) is shown by adding its row here (site-settings.md §8).
  */
 export const FIELDS = [
-  ['name', 'サイト名', 'ブラウザのタブや検索結果のタイトルに「ページのタイトル – サイト名」の形で使います（トップページはサイト名だけ）。SNS などで共有したときのサイト名と、テンプレートで作るヘッダーにも使います。', 'names'],
-  ['blogTitle', 'ブログ名', '記事一覧の見出しとブラウザのタブに表示されます（例: お知らせ、ブログ）。', 'names'],
-  ['langs', '言語', '英語のページも作成するときに選びます。メインの言語のページから、もう一方の言語の翻訳を作成できるようになります。', 'langs'],
-  ['nameEn', 'サイト名（英語）', '英語のページのヘッダーなどに表示されます。空欄のときはサイト名を使います。', 'langs'],
-  ['nameJa', 'サイト名（日本語）', '日本語のページのヘッダーなどに表示されます。空欄のときはサイト名を使います。', 'langs'],
-  ['icon', 'アイコン', 'ブラウザのタブ、ブックマーク、スマートフォンのホーム画面に表示される小さな画像です。正方形の画像を選んでください。', 'share'],
-  ['image', '共有用の画像', 'SNS やチャットでページのリンクが共有されたときに表示される画像です。横長（1200×630 ピクセル程度）をおすすめします。画像のあるページでは、そのページの画像が表示されます。', 'share'],
-  ['pageType', 'ページの種類（共有されたときの扱い）', 'リンクが共有されたときに、ページを何として紹介するかを選びます。迷ったときは「サイト」のままにしてください。', 'share'],
-  ['verification', 'Search Console の所有権の確認', 'Search Console で「URL プレフィックス」のプロパティを追加し、確認方法で「HTML タグ」を選ぶと表示されるタグ（<meta name="google-site-verification" …>）を、そのまま貼り付けてください。中の文字列だけを取り出して、サイトのトップページに書き込みます。', 'search'],
-  ['analytics', 'Google アナリティクスの測定 ID', '「G-」で始まる測定 ID か、Google アナリティクスの「Google タグ」のコードをそのまま貼り付けてください。ID だけを取り出して、公開するすべてのページに書き込みます。', 'search'],
-  ['tagManager', 'Google タグ マネージャー', '「GTM-」で始まるコンテナ ID か、タグ マネージャーの管理画面に表示される設置用のコードをそのまま貼り付けてください（以前の形のコードでもかまいません）。ID だけを取り出して、公開するすべてのページに書き込みます。Google アナリティクスとはどちらか一方だけです。タグ マネージャーを使うときは、Google アナリティクスをコンテナの中で設定し、上の測定 ID の欄は空にしてください。', 'search'],
-  ['timeZone', 'タイムゾーン', '予約した公開の日時、新しい記事の日付、通知メールの日時、毎日のバックアップの日付の区切りに使います。変更しても、予約した公開が実行される時刻と、記事の日付は変わりません（予約の日時は新しいタイムゾーンで表示されます）。', 'time'],
+  ['name', words('settings.field.name.label'), words('settings.field.name.hint'), 'names'],
+  ['blogTitle', words('settings.field.blog-title.label'), words('settings.field.blog-title.hint'), 'names'],
+  ['langs', words('settings.field.langs.label'), words('settings.field.langs.hint'), 'langs'],
+  ['nameEn', words('settings.field.name-en.label'), words('settings.field.name-en.hint'), 'langs'],
+  ['nameJa', words('settings.field.name-ja.label'), words('settings.field.name-ja.hint'), 'langs'],
+  ['icon', words('settings.field.icon.label'), words('settings.field.icon.hint'), 'share'],
+  ['image', words('settings.field.image.label'), words('settings.field.image.hint'), 'share'],
+  ['pageType', words('settings.field.page-type.label'), words('settings.field.page-type.hint'), 'share'],
+  ['verification', words('settings.field.verification.label'), words('settings.field.verification.hint'), 'search'],
+  ['analytics', words('settings.field.analytics.label'), words('settings.field.analytics.hint'), 'search'],
+  ['tagManager', words('settings.field.tag-manager.label'), words('settings.field.tag-manager.hint'), 'search'],
+  ['timeZone', words('settings.field.time-zone.label'), words('settings.field.time-zone.hint'), 'time'],
 ];
 
 /**
@@ -50,8 +51,16 @@ export const DEFAULT_ZONE = 'Asia/Tokyo';
 
 /** The first part of a zone's name in words, the groups of the list (IANA's regions). */
 const REGIONS = {
-  Asia: 'アジア', Europe: 'ヨーロッパ', America: 'アメリカ', Africa: 'アフリカ', Australia: 'オーストラリア', Pacific: '太平洋',
-  Atlantic: '大西洋', Indian: 'インド洋', Antarctica: '南極', Arctic: '北極',
+  Asia: words('settings.region.asia'),
+  Europe: words('settings.region.europe'),
+  America: words('settings.region.america'),
+  Africa: words('settings.region.africa'),
+  Australia: words('settings.region.australia'),
+  Pacific: words('settings.region.pacific'),
+  Atlantic: words('settings.region.atlantic'),
+  Indian: words('settings.region.indian'),
+  Antarctica: words('settings.region.antarctica'),
+  Arctic: words('settings.region.arctic'),
 };
 
 /**
@@ -72,7 +81,7 @@ export function zoneOffset(zone, now = new Date()) {
 /** A zone as the list says it: its name and, where the browser can say, how far it is from UTC. */
 export function zoneLabel(zone, now = new Date()) {
   const offset = zoneOffset(zone, now);
-  return offset === null ? zone : `${zone}（${offset}）`;
+  return offset === null ? zone : words('settings.zone.label', { zone, offset });
 }
 
 /**
@@ -84,28 +93,32 @@ export function zoneLabel(zone, now = new Date()) {
  */
 export function zoneChoices(zones, current = '', now = new Date()) {
   const offset = zoneOffset(DEFAULT_ZONE, now);
-  const top = [['', `日本時間（${DEFAULT_ZONE}${offset === null ? '' : `、${offset}`}）`], ['UTC', 'UTC（協定世界時）']];
+  const tokyo = offset === null
+    ? words('settings.zone.tokyo', { zone: DEFAULT_ZONE })
+    : words('settings.zone.tokyo-offset', { zone: DEFAULT_ZONE, offset });
+  const top = [['', tokyo], ['UTC', words('settings.zone.utc')]];
   const list = Array.isArray(zones) ? zones.filter((z) => typeof z === 'string') : [];
   if (current !== '' && current !== 'UTC' && !list.includes(current)) top.push([current, zoneLabel(current, now)]);
+  const other = words('settings.region.other');
   const groups = new Map();
   for (const zone of list) {
     if (zone === DEFAULT_ZONE || zone === 'UTC') continue;
-    const region = REGIONS[zone.split('/')[0]] ?? 'その他';
+    const region = REGIONS[zone.split('/')[0]] ?? other;
     if (!groups.has(region)) groups.set(region, []);
     groups.get(region).push([zone, zoneLabel(zone, now)]);
   }
-  const order = [...Object.values(REGIONS), 'その他'];
+  const order = [...Object.values(REGIONS), other];
   return { top, groups: [...groups.entries()].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b)) };
 }
 
 /** Said under Google Analytics' field, whatever its state (the owner's words; not legal advice). */
-export const ANALYTICS_PRIVACY = '公開したページを開くと、閲覧者の端末が Google に接続し、閲覧の記録が Google に送られます。プライバシーポリシーなどで、サイトを見る人に知らせることをおすすめします。';
+export const ANALYTICS_PRIVACY = words('settings.analytics.privacy');
 /** Said under Google Tag Manager's field the same way: what the container's tags send is the admins' choice there. */
-export const TAG_MANAGER_PRIVACY = '公開したページを開くと、閲覧者の端末が Google に接続し、コンテナに入れたタグ（Google アナリティクスなど）が閲覧の記録を Google やタグの送り先に送ります。プライバシーポリシーなどで、サイトを見る人に知らせることをおすすめします。';
+export const TAG_MANAGER_PRIVACY = words('settings.tag-manager.privacy');
 
 /** Why Google Analytics cannot be on here (the server's refusal says the same, SiteAdmin::ANALYTICS_REFUSED). */
-export const ANALYTICS_WHY = '編集画面と公開サイトが同じアドレス（オリジン）にあるため、Google のスクリプトが管理画面と同じ権限で動いてしまいます。公開サイトを別のサブドメインに分けるか、サーバー管理者に相談してください。';
-export const ANALYTICS_BLOCKED = `このサーバーの構成では使えません。${ANALYTICS_WHY}`;
+export const ANALYTICS_WHY = words('settings.analytics.why');
+export const ANALYTICS_BLOCKED = words('settings.analytics.blocked', { why: ANALYTICS_WHY });
 
 /**
  * The value of Search Console's, Google Analytics' or Google Tag Manager's field from what was pasted
@@ -129,7 +142,7 @@ export function analyticsState(loaded, key = 'analytics') {
 /** The choices of a field that is chosen, not typed: [value, words]. */
 export const CHOICES = {
   langs: LANG_CHOICES,
-  pageType: [['', 'サイト（会社・お店の紹介など）'], ['article', '記事（読み物が中心）']],
+  pageType: [['', words('settings.page-type.site')], ['article', words('settings.page-type.article')]],
 };
 
 /** The longer side each picture is made at most before it is sent (media.mjs imageForUpload). */
@@ -223,17 +236,17 @@ export function sentValues(s, kind, fixed = []) {
  */
 export function siteProblems(s, kind, fixed = []) {
   const out = {};
-  if (kind === 'none') out.kind = 'サイトの種類を選んでください。';
-  if (named(kind) && (s.name ?? '').trim() === '') out.name = 'サイト名を入力してください。';
-  if (blogged(kind) && (s.blogTitle ?? '').trim() === '') out.blogTitle = 'ブログ名を入力してください。';
+  if (kind === 'none') out.kind = words('settings.problem.kind');
+  if (named(kind) && (s.name ?? '').trim() === '') out.name = words('settings.problem.name');
+  if (blogged(kind) && (s.blogTitle ?? '').trim() === '') out.blogTitle = words('settings.problem.blog-title');
   const all = settingsProblems({ ...Object.fromEntries(SETTING_KEYS.map((x) => [x, ''])), ...s }, null);
   // Google Analytics with Google Tag Manager the operator's file gives: said on the field that may change.
   if (all.tagManager === PASTE_PROBLEMS.tagManager.both && fixed.includes('tagManager')) {
     delete all.tagManager;
     all.analytics ??= PASTE_PROBLEMS.tagManager.both;
   }
-  for (const [k, words] of Object.entries(all)) {
-    if (!fixed.includes(k) && out[k] === undefined && shownFields(kind, s.langs).includes(k)) out[k] = words;
+  for (const [k, problem] of Object.entries(all)) {
+    if (!fixed.includes(k) && out[k] === undefined && shownFields(kind, s.langs).includes(k)) out[k] = problem;
   }
   return out;
 }
@@ -249,9 +262,9 @@ export function siteSettingsBody(s, fixed, hash) {
 /** The server's refusal on the field it names (or the kind's), in the screen's words: as an edition's settings are refused. */
 export function siteRefusal(res) {
   const why = settingsRefusal(res);
-  if (res?.reason === 'forbidden') return { field: null, text: 'サイト設定を変更できるのは管理者だけです。' };
+  if (res?.reason === 'forbidden') return { field: null, text: words('settings.status.forbidden') };
   // The time zone is a site's own (not an edition's): its field, in the server's words or these.
-  if (res?.reason === 'site-settings' && res.key === 'timeZone') return { field: 'timeZone', text: /[぀-ヿ一-鿿]/.test(res.message ?? '') ? res.message : 'タイムゾーンは一覧から選んでください。' };
+  if (res?.reason === 'site-settings' && res.key === 'timeZone') return { field: 'timeZone', text: /[぀-ヿ一-鿿]/.test(res.message ?? '') ? res.message : words('settings.refusal.timezone') };
   return why;
 }
 
@@ -283,14 +296,14 @@ export function previewOf(value, siteUrl = null) {
  */
 export function kindNote(loaded) {
   const byFile = loaded.fixed.includes('name') || loaded.fixed.includes('blogTitle');
-  if (loaded.fixed.includes('name') && loaded.fixed.includes('blogTitle')) return 'サイトの種類は、サーバーの設定ファイル（settings.php）で決まっています。';
+  if (loaded.fixed.includes('name') && loaded.fixed.includes('blogTitle')) return words('settings.kind-note.fixed-both');
   if (loaded.published) {
-    return loaded.kinds.includes('site-blog') && loaded.kind === 'site'
-      ? '公開済みのため、ほかの種類には変更できません（公開したページのアドレスが変わるため）。ホームページにブログを追加することだけできます。'
-      : '公開済みのため、サイトの種類は変更できません（公開したページのアドレスが変わるため）。';
+    return words(loaded.kinds.includes('site-blog') && loaded.kind === 'site'
+      ? 'settings.kind-note.published-add-blog'
+      : 'settings.kind-note.published-fixed');
   }
-  if (byFile) return 'サーバーの設定ファイル（settings.php）で決まっている名前があるため、選べる種類が限られます。';
-  return 'まだ何も公開していないため、種類を変更できます。一度公開すると変更できなくなります。';
+  if (byFile) return words('settings.kind-note.fixed-name');
+  return words('settings.kind-note.mutable');
 }
 
 // ------------------------------------------------------------ the versions before (site-settings.md §6.2.6)
@@ -344,8 +357,8 @@ export function settingsChanges(version, loaded) {
   const held = FIELDS.filter(([k]) => fixed.includes(k) && (version[k] ?? '') !== '' && differs(k)).map(([, label]) => label);
   // The operator's values are the version's too, as the server saves it (SiteAdmin::merged).
   const after = Object.fromEntries(SITE_KEYS.map((k) => [k, fixed.includes(k) ? now[k] ?? '' : version[k] ?? '']));
-  if (kindOf(after) !== kindOf(now)) changes.unshift('サイトの種類');
-  const shown = (k, v) => (v === '' ? 'なし' : searchFormOk(k, v) ? v : '（使えない値）');
+  if (kindOf(after) !== kindOf(now)) changes.unshift(words('settings.kind-label'));
+  const shown = (k, v) => (v === '' ? words('settings.history.none') : searchFormOk(k, v) ? v : words('settings.history.invalid'));
   const values = FIELDS.filter(([k]) => SEARCH_KEYS.includes(k) && !fixed.includes(k) && differs(k))
     .map(([k, label]) => [label, shown(k, (now[k] ?? '').trim()), shown(k, (version[k] ?? '').trim())]);
   return { changes, held, values };
@@ -354,25 +367,31 @@ export function settingsChanges(version, loaded) {
 /** A version's names, to tell it apart in the list: its site's name and its blog's, as it has them ('' when none). */
 export function settingsVersionNames(settings) {
   if (settings === null) return '';
-  return [settings.name, settings.blogTitle].filter((n) => (n ?? '') !== '').map((n) => `「${n}」`).join('・');
+  return [settings.name, settings.blogTitle]
+    .filter((n) => (n ?? '') !== '')
+    .map((n) => words('settings.version.name-wrap', { name: n }))
+    .join(words('settings.version.name-separator'));
 }
 
 /** Asked before a version is put back ($label: when, historyLabel); $unsaved: the form holds changes not saved. */
 export function settingsRestoreQuestion(label, { changes, held, values = [] }, published, unsaved) {
+  const sep = words('common.list.separator');
   return [
-    `「${label}」のサイト設定を復元しますか？`,
-    `変わる項目: ${changes.join('、')}`,
+    words('settings.restore.ask-title', { label }),
+    words('settings.restore.ask-changes', { changes: changes.join(sep) }),
     // What runs on the published pages, or says who owns the site: its values, now → then.
     ...values.map(([name, from, to]) => `${name}: ${from} → ${to}`),
-    held.length > 0 ? `サーバーの設定ファイル（settings.php）で決まっている項目（${held.join('、')}）は、今の値のままです。` : null,
-    `今のサイト設定は変更履歴に残るので、あとで元に戻せます。${published ? '公開中のページも更新します。' : ''}`,
-    unsaved ? 'この画面で保存していない変更は失われます。' : null,
+    held.length > 0 ? words('settings.restore.ask-held', { held: held.join(sep) }) : null,
+    words(published ? 'settings.restore.ask-keep-published' : 'settings.restore.ask-keep'),
+    unsaved ? words('settings.restore.ask-unsaved') : null,
   ].filter((line) => line !== null).join('\n');
 }
 
 /** Said once a version is put back, with the published pages written again. */
 export function settingsRestoredWords(label, rewrote) {
-  return `「${label}」のサイト設定を復元しました。${Number.isInteger(rewrote) && rewrote > 0 ? `公開中のページ ${rewrote} 件を更新しました。` : ''}`;
+  return Number.isInteger(rewrote) && rewrote > 0
+    ? words('settings.restore.done-rewrote', { label, count: rewrote })
+    : words('settings.restore.done', { label });
 }
 
 /**
@@ -380,12 +399,12 @@ export function settingsRestoredWords(label, rewrote) {
  * changed the settings first, or the version is refused as a save would be (the server's words, said as text).
  */
 export function settingsRestoreRefusal(res) {
-  if (res?.reason === 'version-unknown') return 'この版は見つかりません。履歴を再読み込みしてください。';
-  if (res?.reason === 'version-current') return 'この版は今のサイト設定と同じです。';
-  if (res?.reason === 'settings-changed') return 'サイト設定がほかの人によって変更されました。再読み込みしてから操作してください。';
+  if (res?.reason === 'version-unknown') return words('settings.restore.unknown');
+  if (res?.reason === 'version-current') return words('settings.restore.current');
+  if (res?.reason === 'settings-changed') return words('settings.restore.changed');
   if (res?.reason === 'site-settings') {
     const why = typeof res.message === 'string' && /[぀-ヿ一-鿿]/.test(res.message) ? res.message.replace(/。?$/, '。') : '';
-    return `この版は復元できません。${why}`;
+    return why ? words('settings.restore.refused-why', { why }) : words('settings.restore.refused');
   }
   return siteRefusal(res).text;
 }

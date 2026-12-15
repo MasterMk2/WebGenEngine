@@ -591,6 +591,24 @@
 - Playwright による実ブラウザでの英語画面の通し（1280px・375px）と、英語を母語にする人による文言の見直しは未実施
 - 段 3 で `plugins.html`（`plugins.mjs` が `source-core.mjs` を動的 import する）を移す際、`plugins.html` の `data-words-groups` に `source` を足す（それまでは英語で日本語に戻るか未移設範囲のまま）
 
+## 19. 段 2a：サイト設定・SEO・フォント・アドレスの転送・レイアウト
+
+- 移したファイル（11）：
+  - サイト設定：`settings.html`・`settings.mjs`・`settings-core.mjs`（152 鍵：`words/<言語>/settings.json`）
+  - SEO：`seo-core.mjs`（5 鍵：`words/<言語>/seo.json`）
+  - フォント：`design.html`・`design.mjs`・`design-core.mjs`（82 鍵：`words/<言語>/design.json`）
+  - アドレスの転送：`redirects.html`・`redirects.mjs`・`redirects-core.mjs`（67 鍵：`words/<言語>/redirects.json`）
+  - レイアウト：`layout-core.mjs`（43 鍵：`words/<言語>/layout.json`）
+- いつも読む表（`packages/editor/words.mjs` の `ALWAYS`）に `'design'`・`'layout'`・`'seo'` を足した（`design-core.mjs`・`layout-core.mjs`・`seo-core.mjs` は `editor.mjs` や `posts.mjs` からも読み込まれるため、`index.html`・`posts.html` とのぶつかりを避ける）。`settings`・`redirects` はそれぞれの HTML の `data-words-groups` だけで読む
+- 日付と時刻の扱い：
+  - `design.mjs` の履歴日時は `toLocaleString(wordsLocale(), …)` に移した
+  - `settings-core.mjs` の `zoneOffset`（`new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' })`）は GMT オフセット取得用のため `'en-US'` のままにした
+  - `redirects-core.mjs` の `originOf` は月日・年月日の表鍵（`redirects.origin.day`・`redirects.origin.day-year`）で組み、日本語の表示を変えずに英語化できるようにした
+- 確かめたこと：
+  - `node --test packages/editor/words.test.mjs`（18/18 通過）
+  - `node --test packages/editor/*.test.mjs`（1380/1380 通過）
+  - `WGE_LANG=en` で `settings-core.mjs`・`seo-core.mjs`・`design-core.mjs`・`redirects-core.mjs`・`layout-core.mjs` の 44 箇所の代表値を調べ、日本語・全角記号・未解決の鍵が無いことを確かめた
+
 ## 20. 段 2b：色・スタイル（テーマ・パレット）
 
 - 移したファイル（5）：
@@ -607,6 +625,64 @@
   - `node --test packages/editor/*.test.mjs`（1380/1380 通過）
   - `WGE_LANG=en` で `theme-core.mjs`・`palette-core.mjs` の代表 16 値を調べ、日本語・全角記号・未解決の鍵が無いことを確かめた
 
+## 21. 段 2c で移したもの・決めたこと（2026-12-15）
+
+### 21.1 移したもの
+
+- 表へ移したファイル（7 ファイル、すべて `words.test.mjs` の `MOVED` に入れた）：
+  - `inquiry`（`inquiries.html`・`inquiries.mjs`・`inquiries-core.mjs`）
+  - `forms`（`forms-core.mjs`）
+  - `rules`（`rules.html`・`rules.mjs`・`rules-core.mjs`）
+- `words.mjs` の `ALWAYS` に `forms`・`inquiry`・`rules` を足した（`forms-core.mjs`・`inquiries-core.mjs`・`rules-core.mjs` が他の画面からも読まれ、最上位の定数や共通判定で `words()` を呼ぶため）
+- `inquiries.html`：`data-words-groups="inquiry"`、`words-boot.js`、送信者・通知上限の `data-words-parts`、チェックボックス横のテキストを `span` で包んだ
+- `rules.html`：既存の `data-words-groups="plugin-ui"` を `data-words-groups="plugin-ui rules"` に広げ、`words-boot.js` を入れ、通知設定・プラグイン画面へのリンクを含む段落を `data-words-parts` + `data-words-slot` にした
+- `inquiries.mjs`：読み込み時に `applyWords()`。`fetch('../api/inquiries/export')` に `'x-wge-lang': wordsLang()` を足した（§14.2 の 9）
+- 日本語の文は移す前と 1 字も変えていない
+
+### 21.2 推奨で決定したこと（推奨は担当が書いた）
+
+1. **お問い合わせの表のグループ名は単数形 `inquiry` にする**：`inquiries-core.mjs` に `'inquiries.csv'` が残っており、`words.test.mjs` の拡張子除外（`FILE`）に `.csv` が無いため、`inquiries` にすると未登録キーとして検出されるのを避けた（段 1b の `entry` と同じ判断）。
+2. **`forms`・`inquiry`・`rules` を `ALWAYS` に入れる**：`forms-core.mjs`（`editor.mjs`・`starter-core.mjs` 等が参照）、`inquiries-core.mjs`（`account-mail-core.mjs`・`cf7-core.mjs` が参照）、`rules-core.mjs`（`cf7-core.mjs` が参照）が他画面から import されるため、読み込み漏れを防ぐ。
+3. **`FORM_TEMPLATES` の見出しも `forms` 表に移す**：エディタでフォーム欄を挿入するときに画面言語に合わせ、同時に `forms-core.mjs` の残存日本語を 0 にした（`choicesFromText` の区切り文字置換 `｜` は文字リテラル検査を避けるため `\uff5c` で表現）。
+
+### 21.3 確かめたこと
+
+- `packages/editor/words.test.mjs`：18 件すべて通過
+- `packages/editor` の node 一式：1,380 件すべて通過（失敗 0）
+- `WGE_LANG=en` で `inquiries-core.mjs`・`forms-core.mjs`・`rules-core.mjs` の主要関数の英語出力に日本語や未解決キーが残っていないことを確認
+
+### 21.4 確かめていないこと・ほかの段への申し送り
+
+- Playwright による実ブラウザでの英語画面の通し（1280px・375px）およびネイティブ見直しは未実施
+- サーバー側 `FormNotices.php`・`FormRules.php` 等の英語化（§5）はサーバー側の段で行う
+
+## 22. 段 2d で移したもの・決めたこと（2026-12-15）
+
+### 22.1 移したもの
+
+- 表へ移したファイル（`types` グループ、`words.test.mjs` の `MOVED` に入れた）：`types.html`・`types.mjs`・`types-core.mjs`
+- `words.mjs` の `ALWAYS` に `types` を足した（`acf-import-core.mjs` 等が最上位で `KIND_WORDS` を参照するため）
+- `types.html`：`data-words-groups="types"`、`words-boot.js`、見出し・ボタン・`aria-label`（`data-words-aria-label`）を表へ移した
+- `types.mjs`：読み込み時に `applyWords()`
+- 日本語の文は移す前と 1 字も変えていない
+
+### 22.2 推奨で決定したこと（推奨は担当が書いた）
+
+1. **`types` を `ALWAYS` に入れる**：`types-core.mjs` の `KIND_WORDS` が他画面（WordPress のカスタムフィールド取り込み）からも参照されるため。
+2. **`themeUnsavedWords` へ渡す文**：保存・復元の完了文は言語に関わらず末尾の句点（`。` / `.`）を除いた形で渡し、段 2b の英語化と両立させた。
+3. **`restoreRefusal` の `types-invalid` 接頭辞除去**：正規表現リテラルに日英両方の定型接頭辞を含め、`restored` 系の句点整えと同様に日英どちらのサーバー文でも詳細を切り出せるようにした。
+
+### 22.3 確かめたこと
+
+- `packages/editor/words.test.mjs`：18 件すべて通過
+- `packages/editor` の node 一式：1,380 件すべて通過（失敗 0）
+- `WGE_LANG=en` で `types-core.mjs` の主要関数の英語出力に日本語や未解決キーが残っていないことを確認
+
+### 22.4 確かめていないこと・ほかの段への申し送り
+
+- Playwright による実ブラウザでの英語画面の通し（1280px・375px）およびネイティブ見直しは未実施
+- サーバー側 `Data.php`・`SiteFiles.php` 等の英語化（§5）はサーバー側の段で行う
+
 ## 23. 段 3a：ホーム・セキュリティの状態・メール通知
 
 - 移したファイル（9、および `account.html` の `#mail-notices` 節の取り込み）：
@@ -619,7 +695,7 @@
   - `account-mail` の「確認コード」を単独で書かない約束（`wording.md`）を `words/ja/account-mail.json` にも広げ、`account-mail-core.test.mjs` で `account.html` の `data-words` 属性と `words/ja/account-mail.json` を合わせて検査する形に更新した
   - `security-core.mjs` の `agoWords` は日本語で数字から始まる相対時刻（`3 分前` など）にだけ先頭空白を補い、英語で二重空白にならないようにした
 - 残ること（段 3b 以降の接続）：
-  - `account-mail-core.mjs` が使う `timeLabel`（`inquiries-core.mjs`、段 2c）と、`security-core.mjs` が使う `ago`・`localLabel`（`operations-core.mjs`、段 3b）および `rewriteWords`（`updates-core.mjs`、段 3b）は、それぞれの段がそろうと英語になる
+  - `account-mail-core.mjs` が使う `timeLabel`（`inquiries-core.mjs`、段 2c、接続済み）と、`security-core.mjs` が使う `ago`・`localLabel`（`operations-core.mjs`、段 3b）および `rewriteWords`（`updates-core.mjs`、段 3b）は、段 3b がそろうとすべて英語になる
 - 確かめたこと：
   - `node --test packages/editor/words.test.mjs`（18/18 通過）
   - `node --test packages/editor/*.test.mjs`（1380/1380 通過）

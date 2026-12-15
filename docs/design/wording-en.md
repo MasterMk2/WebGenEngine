@@ -144,7 +144,12 @@
 | 絞り込み | Filter | 「ファイル名で絞り込み」→「Filter by file name」 |
 | 修正（配置のチェック） | Fix | 「修正すると…」→「Fixing it …」 |
 | 件（数え方） | 数える物の名前 | 「12 件」→「12 files」「3 blocks」（数の形で）。「12 件中 3 件」→「3 of 12」 |
+| サイトの種類／ホームページ／ブログ／ホームページとブログ | Site kind / Website / Blog / Website & blog | 段 2a（`settings`） |
 | 変更履歴／変更を取り消す | Change history / Discard changes | 段 2a・2b |
+| 検索結果のタイトル | Search result title | 段 2a（`seo`） |
+| 端末のフォント／テーマのまま | System fonts / Theme default | 段 2a（`design`） |
+| 案内ページ／サーバーの設定／転送中／停止中 | Redirect page / Server config / Active / Stopped | 段 2a（`redirects`） |
+| レイアウト／記事一覧／トップ | Layout / Posts list / Top page | 段 2a（`layout`） |
 | 既定値／既定値に戻す | Default / Reset to defaults | 段 2b（`theme-ui`） |
 | 配色／メインカラー／読みやすさ | Color scheme / Primary color / Readability | 段 2b（`palette`） |
 | 詳細設定 | Advanced settings | 段 2b（`theme-ui`） |
@@ -152,6 +157,40 @@
 | メール通知／メールアドレスの確認コード／メールに届いた確認コード | Email notifications / Email verification code / Verification code sent to your email | 段 3a（`account-mail`） |
 | セキュリティの状態／再チェック／対応が必要／確認をおすすめ／問題なし | Security status / Check again / Action required / Recommended checks / OK | 段 3a（`security`） |
 | 隔離／復元／確認済みにする | Quarantine / Restore / Mark as reviewed | 段 3a（`security`） |
+
+### 3.x 段 2c で使った言葉（案。2026-12-15）
+
+お問い合わせ・フォームのブロック・フォームのルールの表（`inquiry`・`forms`・`rules`）で使った。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| フォームのルール | Form rules | 画面名・見出し |
+| プラグインのルール | Plugin rules | 一覧内の見出し |
+| 通知の設定 | Notification settings | |
+| 識別名（フォーム・欄） | Identifier | 技術用語 slug は避ける |
+| 見出し（欄の） | Label | |
+| 補足説明 | Help text | |
+| 自動入力の種類 | Autofill | |
+| 送信後に表示するページ | Page shown after sending | |
+| テストメールを送信 | Send test email | |
+| データの下書きを作成 | Create draft entry | ルールの動作 |
+| 送信者（メール通知の） | Sender | |
+
+### 3.x 段 2d で使った言葉（案。2026-12-15）
+
+データの種類の表（`types`）で使った。
+
+| 日本語 | 英語 | 注 |
+|---|---|---|
+| 1 行テキスト / 複数行テキスト | Single-line text / Multi-line text | 入力形式 |
+| 整数 / データの参照 | Whole number / Data reference | |
+| 変更を取り消す | Discard changes | データの種類の未保存取り消し |
+| それでも保存 | Save anyway | 影響確認後の続行 |
+| 識別名（英字） | Identifier (letters/digits) | |
+| タイトルにする項目 | Title field | |
+| 並び順（データの種類） | Sort order | |
+| 項目名と値の組 | Label-and-value pairs | カードの `meta` |
+| 詳細設定（項目の） | Advanced | |
 
 ## 4. 試験と見直し
 

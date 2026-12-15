@@ -6,9 +6,11 @@
 import { blankRule, checkRefs, checkRules, copyable, copyTargets, doWords, entryLimitsNote, hourNote, ifWords, MAX_ACTIONS, MAX_CONDITIONS, MAX_RULES, notCopyable, notifyWords, opsFor, picksChoice, pluginRuleRefused, pluginRuleSwitch, pluginRuleTurned, PRIVACY_NOTE, reasonWords, rulesFile, ruleId, runOf, takesValue, testWords, timeWords } from './rules-core.mjs';
 import { call, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import { readerLinesOf, readersParts } from './plugin-host-core.mjs';
+import { applyWords, words, wordsParts } from './words.mjs';
 
+applyWords();
 const $ = (id) => document.getElementById(id);
-const TITLE = 'フォームのルール – WebGenEngine';
+const TITLE = words('rules.page.title');
 
 function el(tag, props = {}, ...children) {
   const e = Object.assign(document.createElement(tag), props);
@@ -16,8 +18,8 @@ function el(tag, props = {}, ...children) {
   return e;
 }
 
-function status(id, words, kind = '') {
-  $(id).textContent = words;
+function status(id, textWords, kind = '') {
+  $(id).textContent = textWords;
   $(id).className = `posts-status ${kind}`;
 }
 
@@ -58,9 +60,9 @@ async function load() {
     if (signedOut(res)) offerSignIn(route);
     $('rule-list').hidden = true;
     $('list-actions').hidden = true;
-    status('status', res.reason === 'forbidden' ? 'フォームのルールは、管理者だけが表示・変更できます。'
-      : res.reason === 'not-found' ? 'このサーバーの構成では、公開サイトのフォームを受け付けていないため、ルールを使えません（WebGenEngine 単独で動かし、公開サイトのアドレスを設定した場合に使えます）。'
-        : said(res, 'ルールを読み込めませんでした。しばらくしてから開き直してください。'), 'error');
+    status('status', res.reason === 'forbidden' ? words('rules.load.forbidden')
+      : res.reason === 'not-found' ? words('rules.load.not-found')
+        : said(res, words('rules.load.err')), 'error');
     return false;
   }
   state = res;
@@ -75,7 +77,9 @@ function showList() {
   document.title = TITLE;
   $('notify').hidden = false;
   $('notify-state').textContent = notifyWords(state.notify);
-  const broken = state.problem ? `rules.json を読み込めません（${state.problem.at || '全体'}：${state.problem.message}）。ルールは動いていません。ルールを追加して保存すると、この内容で置き換えます。` : '';
+  const broken = state.problem
+    ? words('rules.list.broken', { at: state.problem.at || words('rules.list.broken-all'), message: state.problem.message })
+    : '';
   $('problem').textContent = broken;
   $('problem').hidden = broken === '';
   const list = $('rule-list');
@@ -84,9 +88,7 @@ function showList() {
   const rules = rulesNow();
   const noForms = (state.forms ?? []).length === 0;
   if (rules.length === 0) {
-    list.append(el('li', { className: 'empty', textContent: noForms
-      ? 'ルールはまだありません。フォームのあるページを公開すると、そのフォームのルールを追加できます。'
-      : 'ルールはまだありません。「＋ ルールを追加」から、フォームが送信されたときの動作を設定できます。' }));
+    list.append(el('li', { className: 'empty', textContent: words(noForms ? 'rules.list.empty-none' : 'rules.list.empty') }));
   }
   rules.forEach((rule, i) => list.append(ruleLine(rule, i)));
   // The plugins' rules that run after these (nocode-plugins.md §5.9): shown, each turned off or on here (A9).
@@ -95,7 +97,7 @@ function showList() {
   $('plugin-rule-list').replaceChildren(...plugin.map(pluginRuleLine));
   $('list-actions').hidden = false;
   $('add').disabled = noForms || rules.length >= MAX_RULES;
-  $('add').title = noForms ? 'フォームのあるページを公開すると追加できます' : rules.length >= MAX_RULES ? `ルールは ${MAX_RULES} 個までです` : '';
+  $('add').title = noForms ? words('rules.list.add-no-forms') : rules.length >= MAX_RULES ? words('rules.list.add-max', { max: MAX_RULES }) : '';
   if (backWith) {
     status('status', backWith, 'ok');
     backWith = null;
@@ -104,35 +106,45 @@ function showList() {
   }
 }
 
+function whereLine(form, formName) {
+  if (!form) return words('rules.line.not-live', { form: formName });
+  const pages = form.pages.map((p) => words('rules.line.page', { title: p.title })).join(words('common.list.separator'));
+  return words('rules.line.where', { form: formName, pages });
+}
+
+function ruleBody(rule, form, fields, problems) {
+  const body = el('div', { className: 'rule-body' },
+    el('p', { className: 'post-meta', textContent: whereLine(form, rule.on.form) }),
+    el('p', { textContent: words('rules.line.if', { text: ifWords(rule, fields) }) }),
+    el('p', { textContent: words('rules.line.do', { text: doWords(rule, state.types) }) }),
+    ...readerLines(rule));
+  for (const p of problems) body.append(el('p', { className: 'rule-warn', textContent: words('rules.line.warn', { message: p.message }) }));
+  const runs = runOf(state.runs, rule.id);
+  for (const f of runs?.failed ?? []) {
+    body.append(el('p', { className: 'rule-warn', textContent: words(f.action === 'notify' ? 'rules.line.fail-notify' : 'rules.line.fail-entry', { time: timeWords(f.at), reason: reasonWords(f.reason) }) }));
+  }
+  if (runs && (runs.failed ?? []).length === 0) body.append(el('p', { className: 'posts-hint', textContent: words('rules.line.last-run', { time: timeWords(runs.at) }) }));
+  return body;
+}
+
 function ruleLine(rule, i) {
   const fields = fieldsOf(rule.on.form);
   const form = formOf(rule.on.form);
   const li = el('li', { className: rule.enabled === false ? 'rule off' : 'rule' });
   const on = el('input', { type: 'checkbox', checked: rule.enabled !== false });
-  on.setAttribute('aria-label', `ルール「${rule.label}」を有効にする`);
+  on.setAttribute('aria-label', words('rules.line.toggle-label', { label: rule.label }));
   on.addEventListener('change', () => toggle(i, on));
   const head = el('div', { className: 'rule-head' },
-    el('label', { className: 'notify-check rule-on' }, on, el('span', { textContent: '有効' })),
+    el('label', { className: 'notify-check rule-on' }, on, el('span', { textContent: words('rules.line.on') })),
     el('a', { className: 'rule-name', href: `#edit=${encodeURIComponent(rule.id)}`, textContent: rule.label }));
-  const where = form ? `フォーム「${rule.on.form}」（${form.pages.map((p) => `ページ「${p.title}」`).join('、')}）` : `フォーム「${rule.on.form}」（公開中のページにありません）`;
-  const body = el('div', { className: 'rule-body' },
-    el('p', { className: 'post-meta', textContent: where }),
-    el('p', { textContent: `条件：${ifWords(rule, fields)}` }),
-    el('p', { textContent: `動作：${doWords(rule, state.types)}` }),
-    ...readerLines(rule));
-  for (const p of (state.problems ?? []).filter((x) => x.rule === i)) body.append(el('p', { className: 'rule-warn', textContent: `注意：${p.message}` }));
-  const runs = runOf(state.runs, rule.id);
-  for (const f of runs?.failed ?? []) {
-    body.append(el('p', { className: 'rule-warn', textContent: `最後の${f.action === 'notify' ? 'メール通知' : 'データの作成'}が失敗しました（${timeWords(f.at)}。${reasonWords(f.reason)}）` }));
-  }
-  if (runs && (runs.failed ?? []).length === 0) body.append(el('p', { className: 'posts-hint', textContent: `最後に実行した日時：${timeWords(runs.at)}` }));
+  const body = ruleBody(rule, form, fields, (state.problems ?? []).filter((x) => x.rule === i));
   const actions = el('div', { className: 'account-actions rule-buttons' });
-  const edit = el('a', { className: 'link', href: `#edit=${encodeURIComponent(rule.id)}`, textContent: '編集' });
-  const up = el('button', { type: 'button', textContent: '上へ移動', hidden: i === 0 });
-  up.setAttribute('aria-label', `ルール「${rule.label}」を上へ移動`);
+  const edit = el('a', { className: 'link', href: `#edit=${encodeURIComponent(rule.id)}`, textContent: words('rules.line.edit') });
+  const up = el('button', { type: 'button', textContent: words('rules.line.up'), hidden: i === 0 });
+  up.setAttribute('aria-label', words('rules.line.up-label', { label: rule.label }));
   up.addEventListener('click', () => move(i));
-  const del = el('button', { type: 'button', className: 'danger', textContent: '削除' });
-  del.setAttribute('aria-label', `ルール「${rule.label}」を削除`);
+  const del = el('button', { type: 'button', className: 'danger', textContent: words('rules.line.delete') });
+  del.setAttribute('aria-label', words('rules.line.del-label', { label: rule.label }));
   del.addEventListener('click', () => remove(i));
   actions.append(edit, up, del);
   li.append(head, body, actions);
@@ -151,9 +163,9 @@ function pluginRuleLine(rule) {
   let mark;
   if (sw.switch) {
     const on = el('input', { type: 'checkbox', checked: sw.on });
-    on.setAttribute('aria-label', `プラグイン「${rule.plugin?.name ?? ''}」のルール「${rule.label}」を有効にする`);
+    on.setAttribute('aria-label', words('rules.plugin.toggle', { plugin: rule.plugin?.name ?? '', label: rule.label }));
     on.addEventListener('change', () => turnPluginRule(rule, on));
-    mark = el('label', { className: 'notify-check rule-on' }, on, el('span', { textContent: '有効' }));
+    mark = el('label', { className: 'notify-check rule-on' }, on, el('span', { textContent: words('rules.line.on') }));
   } else {
     mark = el('span', { className: 'rule-state rule-state-off', textContent: sw.words });
   }
@@ -162,20 +174,8 @@ function pluginRuleLine(rule) {
   li.append(el('div', { className: 'rule-head' },
     mark,
     el('bdi', { className: 'rule-name', textContent: rule.label }),
-    el('span', { className: 'post-meta' }, 'プラグイン「', el('bdi', { textContent: rule.plugin?.name ?? '' }), '」')));
-  const where = form ? `フォーム「${rule.on.form}」（${form.pages.map((p) => `ページ「${p.title}」`).join('、')}）` : `フォーム「${rule.on.form}」（公開中のページにありません）`;
-  const body = el('div', { className: 'rule-body' },
-    el('p', { className: 'post-meta', textContent: where }),
-    el('p', { textContent: `条件：${ifWords(rule, fields)}` }),
-    el('p', { textContent: `動作：${doWords(rule, state.types)}` }),
-    ...readerLines(rule));
-  for (const p of rule.problems ?? []) body.append(el('p', { className: 'rule-warn', textContent: `注意：${p.message}` }));
-  const runs = runOf(state.runs, rule.id);
-  for (const f of runs?.failed ?? []) {
-    body.append(el('p', { className: 'rule-warn', textContent: `最後の${f.action === 'notify' ? 'メール通知' : 'データの作成'}が失敗しました（${timeWords(f.at)}。${reasonWords(f.reason)}）` }));
-  }
-  if (runs && (runs.failed ?? []).length === 0) body.append(el('p', { className: 'posts-hint', textContent: `最後に実行した日時：${timeWords(runs.at)}` }));
-  li.append(body);
+    el('span', { className: 'post-meta' }, ...wordsParts('rules.plugin.owner', { name: el('bdi', { textContent: rule.plugin?.name ?? '' }) }))));
+  li.append(ruleBody(rule, form, fields, rule.problems ?? []));
   return li;
 }
 
@@ -188,14 +188,14 @@ async function save(rules, statusId) {
   if (!res.ok) {
     if (signedOut(res)) offerSignIn();
     if (res.reason === 'rules-changed') {
-      const again = el('button', { type: 'button', textContent: '再読み込み' });
+      const again = el('button', { type: 'button', textContent: words('rules.save.reload') });
       again.addEventListener('click', async () => {
         if (await load()) route();
       });
-      $(statusId).replaceChildren('ほかの人がルールを変更しました。再読み込みしてから、もう一度変更してください（この画面の変更は失われます）。', again);
+      $(statusId).replaceChildren(...wordsParts('rules.save.changed', { reload: again }));
       $(statusId).className = 'posts-status error';
     } else {
-      status(statusId, said(res, '保存できませんでした。もう一度押してください。'), 'error');
+      status(statusId, said(res, words('rules.save.err')), 'error');
     }
     return false;
   }
@@ -217,11 +217,11 @@ async function turnPluginRule(rule, box) {
       offerSignIn(route);
     } else if (res.reason === 'plugin-rules-changed' || res.reason === 'not-found') {
       // As a save refused for another's change: the way back on the line that says so.
-      const again = el('button', { type: 'button', textContent: '再読み込み' });
+      const again = el('button', { type: 'button', textContent: words('rules.save.reload') });
       again.addEventListener('click', async () => {
         if (await load()) route();
       });
-      $('status').replaceChildren(pluginRuleRefused(res), again);
+      $('status').replaceChildren(...wordsParts('rules.plugin.reload-line', { message: pluginRuleRefused(res), reload: again }));
       $('status').className = 'posts-status error';
     } else {
       status('status', pluginRuleRefused(res), 'error');
@@ -244,7 +244,7 @@ async function toggle(i, box) {
     box.checked = !box.checked;
     return;
   }
-  backWith = `ルール「${rules[i].label}」を${box.checked ? '有効' : '無効'}にしました。`;
+  backWith = words(box.checked ? 'rules.toggle.on' : 'rules.toggle.off', { label: rules[i].label });
   showList();
 }
 
@@ -252,17 +252,17 @@ async function move(i) {
   const rules = copy(rulesNow());
   [rules[i - 1], rules[i]] = [rules[i], rules[i - 1]];
   if (await save(rules, 'status')) {
-    backWith = `ルール「${rules[i - 1].label}」を上へ移動しました。`;
+    backWith = words('rules.move.done', { label: rules[i - 1].label });
     showList();
   }
 }
 
 async function remove(i) {
   const rule = rulesNow()[i];
-  if (!window.confirm(`ルール「${rule.label}」を削除しますか？\n作成済みのデータの下書きや、送信済みのメールはそのまま残ります。`)) return;
+  if (!window.confirm(words('rules.del.confirm', { label: rule.label }))) return;
   const rules = copy(rulesNow()).filter((_, k) => k !== i);
   if (await save(rules, 'status')) {
-    backWith = `ルール「${rule.label}」を削除しました。`;
+    backWith = words('rules.del.done', { label: rule.label });
     showList();
   }
 }
@@ -279,8 +279,9 @@ function showEdit(index) {
   editing = index;
   draft = index === null ? blankRule(state.forms ?? [], takenIds()) : copy(rulesNow()[index]);
   draft.enabled = draft.enabled !== false;
-  $('edit-title').textContent = index === null ? 'ルールを追加' : 'ルールを編集';
-  document.title = `${$('edit-title').textContent} – ${TITLE}`;
+  const heading = words(index === null ? 'rules.edit.add-title' : 'rules.edit.title');
+  $('edit-title').textContent = heading;
+  document.title = words('rules.page.edit-title', { what: heading, title: TITLE });
   $('rule-label').value = draft.label;
   $('rule-enabled').checked = draft.enabled;
   labelProblem('');
@@ -300,10 +301,11 @@ function renderAll() {
 function fillForms() {
   const select = $('rule-form');
   select.replaceChildren();
+  const sep = words('common.list.separator');
   for (const f of state.forms ?? []) {
-    select.append(el('option', { value: f.name, textContent: `${f.name}（${f.pages.map((p) => p.title).join('、')}）` }));
+    select.append(el('option', { value: f.name, textContent: words('rules.form.opt', { name: f.name, pages: f.pages.map((p) => p.title).join(sep) }) }));
   }
-  if (!formOf(draft.on.form) && draft.on.form !== '') select.append(el('option', { value: draft.on.form, textContent: `${draft.on.form}（公開中のページにありません）` }));
+  if (!formOf(draft.on.form) && draft.on.form !== '') select.append(el('option', { value: draft.on.form, textContent: words('rules.form.opt-missing', { name: draft.on.form }) }));
   select.value = draft.on.form;
 }
 
@@ -332,9 +334,9 @@ $('rule-enabled').addEventListener('change', () => {
   draft.enabled = $('rule-enabled').checked;
 });
 
-function labelProblem(words) {
-  $('rule-label-error').textContent = words;
-  if (words === '') $('rule-label').removeAttribute('aria-invalid');
+function labelProblem(textWords) {
+  $('rule-label-error').textContent = textWords;
+  if (textWords === '') $('rule-label').removeAttribute('aria-invalid');
   else $('rule-label').setAttribute('aria-invalid', 'true');
 }
 
@@ -362,7 +364,7 @@ function renderIf() {
     const fieldId = nextId('if-field');
     const pick = el('select', { id: fieldId });
     for (const f of fields) pick.append(el('option', { value: f.name, textContent: f.label }));
-    if (!field) pick.append(el('option', { value: c.field, textContent: `${c.field}（フォームにありません）` }));
+    if (!field) pick.append(el('option', { value: c.field, textContent: words('rules.if.field-missing', { field: c.field }) }));
     pick.value = c.field;
     pick.addEventListener('change', () => {
       const f = fields.find((x) => x.name === pick.value);
@@ -389,7 +391,7 @@ function renderIf() {
       if (picksChoice(field, c.is)) {
         value = el('select', { id: valueId });
         for (const o of field.options ?? []) value.append(el('option', { value: o, textContent: o }));
-        if (!(field.options ?? []).includes(c.value)) value.append(el('option', { value: c.value, textContent: `${c.value}（選択肢にありません）` }));
+        if (!(field.options ?? []).includes(c.value)) value.append(el('option', { value: c.value, textContent: words('rules.if.val-missing', { value: c.value }) }));
         value.value = c.value;
         value.addEventListener('change', () => {
           rows[j].value = value.value;
@@ -400,12 +402,12 @@ function renderIf() {
           rows[j].value = value.value;
         });
       }
-      value.setAttribute('aria-label', `条件 ${j + 1} の値`);
+      value.setAttribute('aria-label', words('rules.if.val-label', { index: j + 1 }));
     }
-    pick.setAttribute('aria-label', `条件 ${j + 1} の欄`);
-    op.setAttribute('aria-label', `条件 ${j + 1} の比較方法`);
-    const del = el('button', { type: 'button', className: 'danger', textContent: '削除' });
-    del.setAttribute('aria-label', `条件 ${j + 1} を削除`);
+    pick.setAttribute('aria-label', words('rules.if.field-label', { index: j + 1 }));
+    op.setAttribute('aria-label', words('rules.if.op-label', { index: j + 1 }));
+    const del = el('button', { type: 'button', className: 'danger', textContent: words('rules.line.delete') });
+    del.setAttribute('aria-label', words('rules.if.del-label', { index: j + 1 }));
     del.addEventListener('click', () => {
       rows.splice(j, 1);
       setRows(rows);
@@ -439,18 +441,18 @@ function renderDo() {
   list.replaceChildren();
   const fields = fieldsOf(draft.on.form);
   draft.do.forEach((action, k) => list.append(action.action === 'notify' ? notifyBox(action, k, fields) : entryBox(action, k, fields)));
-  if (draft.do.length === 0) list.append(el('p', { className: 'posts-hint', textContent: '動作がありません。「＋ メールで通知」か「＋ データの下書きを作成」から追加してください。' }));
+  if (draft.do.length === 0) list.append(el('p', { className: 'posts-hint', textContent: words('rules.do.empty') }));
   const full = draft.do.length >= MAX_ACTIONS;
   $('do-notify').disabled = full || draft.do.some((a) => a.action === 'notify');
   const types = state.types ?? [];
   $('do-entry').hidden = types.length === 0;
   $('do-entry').disabled = full;
-  $('do-note').textContent = types.length === 0 ? 'データの下書きを作成するには、先にサイト設定の「データの種類」でデータの種類を作成してください。' : full ? `動作は 1 つのルールに ${MAX_ACTIONS} 個までです。` : '';
+  $('do-note').textContent = types.length === 0 ? words('rules.do.no-types') : full ? words('rules.do.max', { max: MAX_ACTIONS }) : '';
 }
 
 function actionHead(title, k) {
-  const del = el('button', { type: 'button', className: 'danger', textContent: '削除' });
-  del.setAttribute('aria-label', `動作「${title}」を削除`);
+  const del = el('button', { type: 'button', className: 'danger', textContent: words('rules.line.delete') });
+  del.setAttribute('aria-label', words('rules.do.del-label', { title }));
   del.addEventListener('click', () => {
     draft.do.splice(k, 1);
     renderDo();
@@ -465,14 +467,14 @@ function notifyBox(action, k, fields) {
   subject.addEventListener('input', () => {
     action.subject = subject.value;
   });
-  const site = state.notify ? '【サイト名】' : '';
-  const box = el('div', { className: 'rule-action' }, actionHead('メールで通知', k),
-    el('div', { className: 'rule-field' }, el('label', { htmlFor: subjectId, textContent: '件名' }), subject,
-      el('p', { className: 'posts-hint', textContent: `件名の先頭には${site}が付きます。送信された内容は件名に入りません。` })));
+  const site = state.notify ? words('rules.notify.site-tag') : '';
+  const box = el('div', { className: 'rule-action' }, actionHead(words('rules.do.notify-title'), k),
+    el('div', { className: 'rule-field' }, el('label', { htmlFor: subjectId, textContent: words('rules.notify.subject') }), subject,
+      el('p', { className: 'posts-hint', textContent: words('rules.notify.sub-hint', { site }) })));
   // A rule that names no fields (written by hand) names them all: said so here, so one taken off leaves the rest.
   if (!Array.isArray(action.fields)) action.fields = fields.map((f) => f.name);
   const chosen = new Set(action.fields);
-  const group = el('fieldset', { className: 'rule-checks' }, el('legend', { textContent: '本文に含める欄' }));
+  const group = el('fieldset', { className: 'rule-checks' }, el('legend', { textContent: words('rules.notify.fields') }));
   for (const f of fields) {
     const box2 = el('input', { type: 'checkbox', checked: chosen.has(f.name), value: f.name });
     box2.addEventListener('change', () => {
@@ -485,7 +487,7 @@ function notifyBox(action, k, fields) {
   }
   const content = state.notify?.content === true;
   const to = state.notify?.to?.length ?? 0;
-  box.append(group, el('p', { className: 'posts-hint', textContent: `宛先は、お問い合わせの「通知の設定」の宛先です（現在 ${to} 件）。${content ? '通知の設定で「内容を含める」がオンのため、選んだ欄を本文に含めます。' : '通知の設定で「内容を含める」がオフのため、本文に欄の内容は含めず、件名だけがこのルールの件名になります。'}${hourNote(state.notify)}` }));
+  box.append(group, el('p', { className: 'posts-hint', textContent: words(content ? 'rules.notify.hint-body' : 'rules.notify.hint-sub', { count: to, hour: hourNote(state.notify) }) }));
   return box;
 }
 
@@ -493,34 +495,35 @@ function entryBox(action, k, fields) {
   const typeId = nextId('type');
   const type = el('select', { id: typeId });
   for (const t of state.types ?? []) type.append(el('option', { value: t.id, textContent: t.label }));
-  if (!typeOf(action.type)) type.append(el('option', { value: action.type, textContent: `${action.type}（このデータの種類はありません）` }));
+  if (!typeOf(action.type)) type.append(el('option', { value: action.type, textContent: words('rules.entry.type-missing', { type: action.type }) }));
   type.value = action.type;
   type.addEventListener('change', () => {
     action.type = type.value;
     action.map = defaultMap(typeOf(type.value), fields);
     renderDo();
   });
-  const box = el('div', { className: 'rule-action' }, actionHead('データの下書きを作成', k),
-    el('div', { className: 'rule-field' }, el('label', { htmlFor: typeId, textContent: 'データの種類' }), type));
+  const box = el('div', { className: 'rule-action' }, actionHead(words('rules.do.entry-title'), k),
+    el('div', { className: 'rule-field' }, el('label', { htmlFor: typeId, textContent: words('rules.entry.type-label') }), type));
   const t = typeOf(action.type);
   const table = el('div', { className: 'rule-map' });
-  table.append(el('p', { className: 'rule-map-title', textContent: 'データの項目に、フォームのどの欄をコピーするか' }));
+  table.append(el('p', { className: 'rule-map-title', textContent: words('rules.entry.map-title') }));
   for (const item of copyTargets(t)) {
     const id = nextId('map');
     const pick = el('select', { id });
-    pick.append(el('option', { value: '', textContent: '（コピーしない）' }));
+    pick.append(el('option', { value: '', textContent: words('rules.entry.no-copy') }));
     for (const f of fields) {
       const why = notCopyable(f);
-      pick.append(el('option', { value: f.name, textContent: why === '' ? f.label : `${f.label}（${why}）`, disabled: !copyable(f) }));
+      pick.append(el('option', { value: f.name, textContent: why === '' ? f.label : words('rules.entry.not-copyable', { label: f.label, why }), disabled: !copyable(f) }));
     }
     const now = action.map[item.name] ?? '';
-    if (now !== '' && !fields.some((f) => f.name === now)) pick.append(el('option', { value: now, textContent: `${now}（フォームにありません）` }));
+    if (now !== '' && !fields.some((f) => f.name === now)) pick.append(el('option', { value: now, textContent: words('rules.if.field-missing', { field: now }) }));
     pick.value = now;
     pick.addEventListener('change', () => {
       if (pick.value === '') delete action.map[item.name];
       else action.map[item.name] = pick.value;
     });
-    table.append(el('div', { className: 'rule-map-row' }, el('label', { htmlFor: id, textContent: `${item.label}${item.required || item.name === t.title ? '（公開に必須）' : ''}` }), pick));
+    const labelText = item.required || item.name === t.title ? words('rules.entry.required', { label: item.label }) : item.label;
+    table.append(el('div', { className: 'rule-map-row' }, el('label', { htmlFor: id, textContent: labelText }), pick));
   }
   // Where the type chosen is one a plugin's screen reads, that it does, while the rule is being made (§2.4 の 2).
   const readers = readersParts(action, screens);
@@ -570,7 +573,7 @@ function renderTest() {
       continue;
     }
     if (f.type === 'select') {
-      input = el('select', { id }, el('option', { value: '', textContent: '（未選択）' }), ...(f.options ?? []).map((o) => el('option', { value: o, textContent: o })));
+      input = el('select', { id }, el('option', { value: '', textContent: words('rules.test.unselected') }), ...(f.options ?? []).map((o) => el('option', { value: o, textContent: o })));
     } else if (f.type === 'textarea') {
       input = el('textarea', { id, rows: 2 });
     } else {
@@ -591,16 +594,16 @@ $('test-run').addEventListener('click', async () => {
   const problem = checkRules(rulesFile(rules) ?? { version: 1, rules: [] });
   const result = $('test-result');
   if (problem) {
-    result.replaceChildren(el('li', { className: 'warn', textContent: `テストできません：${describe(problem)}` }));
+    result.replaceChildren(el('li', { className: 'warn', textContent: words('rules.test.bad', { reason: describe(problem) }) }));
     return;
   }
   $('test-run').disabled = true;
-  result.replaceChildren(el('li', { textContent: 'テストしています…' }));
+  result.replaceChildren(el('li', { textContent: words('rules.test.running') }));
   const res = await call('/rules/test', { form: draft.on.form, values, rules: rulesFile(rules) ?? { version: 1, rules: [] } });
   $('test-run').disabled = false;
   if (!res.ok) {
     if (signedOut(res)) offerSignIn();
-    result.replaceChildren(el('li', { className: 'warn', textContent: said(res, 'テストできませんでした。もう一度押してください。') }));
+    result.replaceChildren(el('li', { className: 'warn', textContent: said(res, words('rules.test.err')) }));
     return;
   }
   result.replaceChildren(...testWords(res, fieldsOf(draft.on.form)).map((l) => el('li', { className: l.kind, textContent: l.text })));
@@ -622,20 +625,20 @@ function withDraft() {
 // A problem of checkRules in the screen's words: what it is about, then why.
 function describe(problem) {
   const at = problem.at;
-  const where = /\.label$/.test(at) ? 'ルール名'
-    : /\.subject$/.test(at) ? 'メールの件名'
-      : /\.value$/.test(at) ? '条件の値'
-        : /\.map/.test(at) ? 'データにコピーする欄'
-          : /\.do$/.test(at) ? '動作' : '';
-  if (/\.map$/.test(at)) return 'データにコピーする欄を 1 つ以上選んでください';
-  if (/\.do$/.test(at)) return '動作を 1 つ以上追加してください';
-  return where === '' ? problem.message : `${where}：${problem.message}`;
+  const where = /\.label$/.test(at) ? words('rules.desc.label')
+    : /\.subject$/.test(at) ? words('rules.desc.subject')
+      : /\.value$/.test(at) ? words('rules.desc.value')
+        : /\.map/.test(at) ? words('rules.desc.map')
+          : /\.do$/.test(at) ? words('rules.desc.do') : '';
+  if (/\.map$/.test(at)) return words('rules.desc.need-map');
+  if (/\.do$/.test(at)) return words('rules.desc.need-do');
+  return where === '' ? problem.message : words('rules.desc.at', { where, message: problem.message });
 }
 
 $('edit-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (draft.label.trim() === '') {
-    labelProblem('ルール名を入力してください');
+    labelProblem(words('rules.save.need-label'));
     $('rule-label').focus();
     return;
   }
@@ -644,20 +647,20 @@ $('edit-form').addEventListener('submit', async (event) => {
   const problem = checkRules(rulesFile(rules));
   if (problem) {
     if (/\.label$/.test(problem.at)) labelProblem(problem.message);
-    status('edit-status', `保存できません。${describe(problem)}`, 'error');
+    status('edit-status', words('rules.save.bad', { reason: describe(problem) }), 'error');
     return;
   }
   const blocking = checkRefs(rules, Object.fromEntries((state.forms ?? []).map((f) => [f.name, f.fields])), state.types).find((p) => p.blocking);
   if (blocking) {
-    status('edit-status', `保存できません。ルール「${rules[blocking.rule].label}」：${blocking.message}`, 'error');
+    status('edit-status', words('rules.save.blocking', { label: rules[blocking.rule].label, message: blocking.message }), 'error');
     return;
   }
   $('save').disabled = true;
-  status('edit-status', '保存しています…');
+  status('edit-status', words('rules.save.saving'));
   const ok = await save(rules, 'edit-status');
   $('save').disabled = false;
   if (!ok) return;
-  backWith = `ルール「${draft.label.trim()}」を保存しました。`;
+  backWith = words('rules.save.done', { label: draft.label.trim() });
   if (location.hash === '') showList();
   else location.hash = '';
 });
@@ -691,7 +694,7 @@ function route() {
 const ping = await call('/ping');
 if (loginNeeded(ping)) await goToLogin();
 if (ping.ok === false) {
-  status('status', said(ping, 'サーバーに接続できません。しばらくしてから開き直してください。'), 'error');
+  status('status', said(ping, words('rules.load.ping')), 'error');
 } else {
   showAccount(ping.account);
   if (await load()) {

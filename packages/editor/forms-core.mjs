@@ -3,35 +3,36 @@
 // and in a form, and the choices of a select field written one to a line.
 
 import { isPart, LANG_WORDS, pageHref } from './posts-core.mjs';
+import { words } from './words.mjs';
 
 /** The words for a field's kinds and the like, by attribute (editor.mjs's VALUES_OF). */
 export const FORM_VALUES = {
   type: {
-    text: '1 行', email: 'メールアドレス', tel: '電話番号', textarea: '複数行', select: '選択', checkbox: 'チェックボックス',
-    radio: 'ラジオボタン', checkboxes: 'チェックボックス（複数選択）', date: '日付', number: '数値（半角数字）',
+    text: words('forms.type.text'), email: words('forms.type.email'), tel: words('forms.type.tel'), textarea: words('forms.type.textarea'), select: words('forms.type.select'), checkbox: words('forms.type.checkbox'),
+    radio: words('forms.type.radio'), checkboxes: words('forms.type.checkboxes'), date: words('forms.type.date'), number: words('forms.type.number'),
   },
-  required: { true: '必須にする' },
+  required: { true: words('forms.required.true') },
   autocomplete: {
-    name: '氏名', 'family-name': '姓', 'given-name': '名', organization: '会社・団体の名前', email: 'メールアドレス', tel: '電話番号',
-    'postal-code': '郵便番号', 'address-level1': '都道府県', 'address-level2': '市区町村', 'address-line1': '住所（番地まで）', 'address-line2': '住所（建物名など）',
+    name: words('forms.auto.name'), 'family-name': words('forms.auto.family-name'), 'given-name': words('forms.auto.given-name'), organization: words('forms.auto.organization'), email: words('forms.auto.email'), tel: words('forms.auto.tel'),
+    'postal-code': words('forms.auto.postal-code'), 'address-level1': words('forms.auto.address-level1'), 'address-level2': words('forms.auto.address-level2'), 'address-line1': words('forms.auto.address-line1'), 'address-line2': words('forms.auto.address-line2'),
   },
 };
 
 /** The names of the form's blocks and their attributes (editor.mjs's NAMES and ATTRS_OF). */
-export const FORM_NAMES = { Form: 'お問い合わせフォーム', Field: '欄', Submit: '送信ボタン' };
+export const FORM_NAMES = { Form: words('forms.block.form'), Field: words('forms.block.field'), Submit: words('forms.block.submit') };
 export const FORM_ATTRS = {
-  Form: { name: '識別名', 'aria-label': 'フォームの名前（読み上げ用）', thanks: '送信後に表示するページ' },
+  Form: { name: words('forms.attr.form-name'), 'aria-label': words('forms.attr.form-aria'), thanks: words('forms.attr.form-thanks') },
   Field: {
-    type: '欄の種類', name: '識別名', label: '見出し', required: '必須', autocomplete: '自動入力の種類',
-    options: '選択肢（1 行に 1 つ）', hint: '補足説明（見出しの下に表示）',
-    min: '最小値', max: '最大値', step: '刻み（0.1 なら小数第 1 位まで。空欄なら整数）',
+    type: words('forms.attr.field-type'), name: words('forms.attr.field-name'), label: words('forms.attr.field-label'), required: words('forms.attr.field-req'), autocomplete: words('forms.attr.field-auto'),
+    options: words('forms.attr.field-opts'), hint: words('forms.attr.field-hint'),
+    min: words('forms.attr.field-min'), max: words('forms.attr.field-max'), step: words('forms.attr.field-step'),
   },
 };
 
 /** A date's range in its own words (forms.md §2.3); null: the attribute's words (FORM_ATTRS). */
 export function fieldAttrWords(type, attr) {
-  if (type === 'date' && attr === 'min') return '選べる最初の日';
-  if (type === 'date' && attr === 'max') return '選べる最後の日';
+  if (type === 'date' && attr === 'min') return words('forms.attr.date-min');
+  if (type === 'date' && attr === 'max') return words('forms.attr.date-max');
   return null;
 }
 
@@ -50,12 +51,13 @@ export function thanksChoices(res, langs = [], current = null) {
   const pages = list.filter((p) => typeof p?.id === 'string' && typeof p.path === 'string' && !isPart(p.id, others) && !p.id.startsWith('part-'));
   const label = (p) => {
     const title = typeof p.title === 'string' && p.title.trim() !== '' ? p.title.trim() : pageHref(p.path);
-    const lang = typeof p.lang === 'string' && typeof p.of === 'string' ? `（${LANG_WORDS[p.lang] ?? p.lang}）` : '';
-    return `${title}${lang}${p.published === false ? '（未公開）' : ''}`;
+    const lang = typeof p.lang === 'string' && typeof p.of === 'string' ? words('forms.thanks.lang', { lang: LANG_WORDS[p.lang] ?? p.lang }) : '';
+    const unpub = p.published === false ? words('forms.thanks.unpub') : '';
+    return `${title}${lang}${unpub}`;
   };
-  const choices = [{ value: '', label: '（「送信しました」と表示する決まったページ）' }];
+  const choices = [{ value: '', label: words('forms.thanks.default') }];
   for (const p of [...pages.filter((p) => p.published !== false), ...pages.filter((p) => p.published === false)]) choices.push({ value: p.id, label: label(p) });
-  if (typeof current === 'string' && current !== '' && !choices.some((c) => c.value === current)) choices.push({ value: current, label: `（見つからないページ：${current}）`, missing: true });
+  if (typeof current === 'string' && current !== '' && !choices.some((c) => c.value === current)) choices.push({ value: current, label: words('forms.thanks.missing', { id: current }), missing: true });
   return choices;
 }
 
@@ -66,7 +68,7 @@ const field = (type, name, label, more = {}) => ({ type: 'Field', props: { type,
  * front, forms.md §8: 422 "form-closed"), and the words to show: the server's, else these.
  */
 export const isFormClosed = (res) => res?.reason === 'form-closed';
-export const FORM_CLOSED_WORDS = 'このサイトでは、お問い合わせフォームを使えません。フォーム（欄と送信ボタンも）を削除すると保存できます。書いた内容はこの画面に残っています。';
+export const FORM_CLOSED_WORDS = words('forms.closed');
 export function formClosedWords(res) {
   return typeof res?.message === 'string' && res.message !== '' ? res.message : FORM_CLOSED_WORDS;
 }
@@ -75,27 +77,27 @@ export function formClosedWords(res) {
 export const FORM_TEMPLATES = {
   // The template the task asks for: name, e-mail, the message, and the button.
   ContactForm: { type: 'Form', props: { name: 'contact' }, children: [
-    field('text', 'name', 'お名前', { required: 'true', autocomplete: 'name' }),
-    field('email', 'email', 'メールアドレス', { required: 'true', autocomplete: 'email' }),
-    field('textarea', 'message', 'お問い合わせの内容', { required: 'true' }),
-    { type: 'Submit', props: {}, children: [{ type: 'text', value: '送信する' }] },
+    field('text', 'name', words('forms.tpl.name'), { required: 'true', autocomplete: 'name' }),
+    field('email', 'email', words('forms.tpl.email'), { required: 'true', autocomplete: 'email' }),
+    field('textarea', 'message', words('forms.tpl.message-inq'), { required: 'true' }),
+    { type: 'Submit', props: {}, children: [{ type: 'text', value: words('forms.tpl.submit') }] },
   ] },
-  FieldText: field('text', 'item', '項目'),
-  FieldEmail: field('email', 'email', 'メールアドレス', { autocomplete: 'email' }),
-  FieldTel: field('tel', 'tel', '電話番号', { autocomplete: 'tel' }),
-  FieldTextarea: field('textarea', 'message', '内容'),
-  FieldSelect: field('select', 'choice', '種類', { options: '選択肢 1|選択肢 2' }),
-  FieldCheckbox: field('checkbox', 'agree', '個人情報の扱いに同意する', { required: 'true' }),
-  FieldRadio: field('radio', 'choice', '種類', { options: '選択肢 1|選択肢 2' }),
-  FieldCheckboxes: field('checkboxes', 'choices', '当てはまるもの', { options: '選択肢 1|選択肢 2' }),
-  FieldDate: field('date', 'date', '日付'),
-  FieldNumber: field('number', 'number', '数'),
-  Submit: { type: 'Submit', props: {}, children: [{ type: 'text', value: '送信する' }] },
+  FieldText: field('text', 'item', words('forms.tpl.item')),
+  FieldEmail: field('email', 'email', words('forms.tpl.email'), { autocomplete: 'email' }),
+  FieldTel: field('tel', 'tel', words('forms.tpl.tel'), { autocomplete: 'tel' }),
+  FieldTextarea: field('textarea', 'message', words('forms.tpl.content')),
+  FieldSelect: field('select', 'choice', words('forms.tpl.choice'), { options: words('forms.tpl.options') }),
+  FieldCheckbox: field('checkbox', 'agree', words('forms.tpl.agree'), { required: 'true' }),
+  FieldRadio: field('radio', 'choice', words('forms.tpl.choice'), { options: words('forms.tpl.options') }),
+  FieldCheckboxes: field('checkboxes', 'choices', words('forms.tpl.checkboxes'), { options: words('forms.tpl.options') }),
+  FieldDate: field('date', 'date', words('forms.tpl.date')),
+  FieldNumber: field('number', 'number', words('forms.tpl.number')),
+  Submit: { type: 'Submit', props: {}, children: [{ type: 'text', value: words('forms.tpl.submit') }] },
 };
 export const FORM_PRESET_NAMES = {
-  ContactForm: 'お問い合わせフォーム', FieldText: '欄（1 行）', FieldEmail: '欄（メールアドレス）', FieldTel: '欄（電話番号）',
-  FieldTextarea: '欄（複数行）', FieldSelect: '欄（選択）', FieldCheckbox: '欄（チェック）',
-  FieldRadio: '欄（ラジオボタン）', FieldCheckboxes: '欄（チェックボックス・複数選択）', FieldDate: '欄（日付）', FieldNumber: '欄（数値）', Submit: '送信ボタン',
+  ContactForm: words('forms.preset.contact'), FieldText: words('forms.preset.text'), FieldEmail: words('forms.preset.email'), FieldTel: words('forms.preset.tel'),
+  FieldTextarea: words('forms.preset.textarea'), FieldSelect: words('forms.preset.select'), FieldCheckbox: words('forms.preset.checkbox'),
+  FieldRadio: words('forms.preset.radio'), FieldCheckboxes: words('forms.preset.checkboxes'), FieldDate: words('forms.preset.date'), FieldNumber: words('forms.preset.number'), Submit: words('forms.preset.submit'),
 };
 /** The menu's group of a form's own blocks (shown in a form only: the schema's "parents"). */
 export const FORM_MENU = ['FieldText', 'FieldEmail', 'FieldTel', 'FieldTextarea', 'FieldSelect', 'FieldRadio', 'FieldCheckbox', 'FieldCheckboxes', 'FieldDate', 'FieldNumber', 'Submit'];
@@ -111,14 +113,13 @@ const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 const isName = (s) => typeof s === 'string' && s.length <= NAME_MAX && NAME.test(s);
 const NUMBERED = /^field-[1-9][0-9]*$/;
 
-/**
- * A name from the Latin letters and digits of words ("E-mail" → e-mail, "Company name" → company-name,
+/** A name from the Latin letters and digits of words ("E-mail" → e-mail, "Company name" → company-name,
  * full-width ones too), or null when they have none (a heading in Japanese: no reading of kanji here).
  * Numbers before the first word are left out ("1. Name" → name; "10/1" alone gives none).
  */
-export function nameFromWords(words) {
-  if (typeof words !== 'string') return null;
-  const runs = words.normalize('NFKC').toLowerCase().match(/[a-z0-9]+/g) ?? [];
+export function nameFromWords(labelWords) {
+  if (typeof labelWords !== 'string') return null;
+  const runs = labelWords.normalize('NFKC').toLowerCase().match(/[a-z0-9]+/g) ?? [];
   while (runs.length > 0 && !/^[a-z]/.test(runs[0])) runs.shift();
   const name = runs.join('-').slice(0, NAME_MAX).replace(/-+$/, '');
   return name === '' ? null : name;
@@ -289,11 +290,11 @@ export function readName(typed, taken) {
 
 /** The words for a name typed that is not taken (readName's problems), by the block it names. */
 export function nameProblemWords(problem, type) {
-  const where = type === 'Form' ? 'このページのほかのフォーム' : 'このフォームのほかの欄';
+  const where = words(type === 'Form' ? 'forms.name.where-form' : 'forms.name.where-field');
   return {
-    empty: '識別名を入力してください。',
-    shape: `識別名は、英小文字で始まる英小文字・数字・ハイフンの名前（${NAME_MAX} 文字まで）にしてください。`,
-    taken: `${where}と同じ識別名です。別の名前にしてください。`,
+    empty: words('forms.name.empty'),
+    shape: words('forms.name.shape', { max: NAME_MAX }),
+    taken: words('forms.name.taken', { where }),
   }[problem];
 }
 
@@ -336,7 +337,7 @@ export function choicesFromText(text) {
   const seen = new Set();
   for (const line of text.split(/\r?\n/)) {
     // "|" separates choices in the source, so one typed is kept as the wide one.
-    const item = line.replace(/\|/g, '｜').replace(/^[ \t　]+|[ \t　]+$/g, '');
+    const item = line.replace(/\|/g, '\uff5c').replace(/^[ \t\u3000]+|[ \t\u3000]+$/g, '');
     if (item !== '') seen.add(item);
   }
   return seen.size === 0 ? null : [...seen].join('|');

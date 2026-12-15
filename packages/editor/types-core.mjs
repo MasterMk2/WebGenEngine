@@ -18,10 +18,19 @@
 
 import { MAX_SIDE_MAX, MAX_SIDE_MIN } from './media-core.mjs';
 import { addressOf, cleanPath, isPart, LANG_WORDS } from './posts-core.mjs';
+import { words } from './words.mjs';
 
 /** The kinds of field, in the order offered, with their words. */
 export const KINDS = ['text', 'longtext', 'choice', 'image', 'url', 'int', 'ref'];
-export const KIND_WORDS = { text: '1 行テキスト', longtext: '複数行テキスト', choice: '選択肢', image: '画像', url: 'アドレス（URL）', int: '整数', ref: 'データの参照' };
+export const KIND_WORDS = {
+  text: words('types.kind.text'),
+  longtext: words('types.kind.longtext'),
+  choice: words('types.kind.choice'),
+  image: words('types.kind.image'),
+  url: words('types.kind.url'),
+  int: words('types.kind.int'),
+  ref: words('types.kind.ref'),
+};
 
 /**
  * Where a field may be put, with the kinds each place takes and how many it holds (Data.php: title,
@@ -64,12 +73,12 @@ export const FIELD_NAME = /^[a-z][a-z0-9_]{0,31}$/;
 
 /** The card's places in the order the form shows them, with their words (data.md §4.1, §9.13). */
 export const CARD_PLACES = [
-  ['image', '写真'],
-  ['badge', 'タイトルの上のラベル'],
-  ['sub', 'タイトルの下の 1 行'],
-  ['meta', '項目名と値の組'],
-  ['text', '本文'],
-  ['button', '下部のボタン'],
+  ['image', words('types.card.image')],
+  ['badge', words('types.card.badge')],
+  ['sub', words('types.card.sub')],
+  ['meta', words('types.card.meta')],
+  ['text', words('types.card.text')],
+  ['button', words('types.card.button')],
 ];
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -154,13 +163,17 @@ export function splitAffected(affected, already = []) {
 
 /** What a change does to the things, in words (editions.md §4: removed, invalid; site-settings.md §6.2.2: incomplete). */
 export function affectedWords(a) {
+  const sep = words('common.sentence.separator');
   if (a.reason === 'removed') {
-    const later = Number.isInteger(a.scheduled) && a.scheduled > 0 ? `このうち ${a.scheduled} 件には予約公開があり、その時刻までにデータの種類を元に戻さないと、公開できずに失敗になります。` : '';
-    return `データの種類「${a.label}」を削除するため、そのデータ ${a.items} 件がページにも一覧にも表示されなくなります（データは削除されず、データの種類を元に戻すと再び表示されます）。${later}`;
+    const base = words('types.aff.removed', { label: a.label, count: a.items });
+    if (!(Number.isInteger(a.scheduled) && a.scheduled > 0)) return base;
+    const sched = words('types.aff.rem-sched', { count: a.scheduled });
+    return `${base}${sep}${sched}`;
   }
-  const failing = Number.isInteger(a.scheduled) && a.scheduled > 0 ? `このうち ${a.scheduled} 件には予約公開があり、予約した内容に必須の項目が空のため、その時刻に公開できずに失敗になります。` : '';
-  if (a.reason === 'incomplete') return `「${a.label}」のデータ ${a.items} 件で、必須の項目が空になります。公開中のものはページに表示されたままですが、入力するまで再公開できません。${failing}`;
-  return `「${a.label}」のデータ ${a.items} 件が、変更後の項目に合わなくなります。公開中のものはページに表示されたままですが、修正するまで保存も再公開もできません。${failing}`;
+  const base = words(a.reason === 'incomplete' ? 'types.aff.incomplete' : 'types.aff.invalid', { label: a.label, count: a.items });
+  if (!(Number.isInteger(a.scheduled) && a.scheduled > 0)) return base;
+  const sched = words('types.aff.fail-sched', { count: a.scheduled });
+  return `${base}${sep}${sched}`;
 }
 
 /**
@@ -184,7 +197,7 @@ export function readRestoreLook(res) {
 }
 
 // What a look could not look at whole (the review of #312), in the order said.
-const UNCHECKED = { collections: '公開中のページのデータの一覧', rules: 'フォームのルール', schedules: '予約公開' };
+const UNCHECKED = { collections: 'types.unchk.collections', rules: 'types.unchk.rules', schedules: 'types.unchk.schedules' };
 
 /** A look's "unchecked", those known only. */
 export function readUnchecked(v) {
@@ -193,8 +206,8 @@ export function readUnchecked(v) {
 
 /** What a look could not look at whole, in words; "" for none. */
 export function uncheckedWords(v) {
-  const names = readUnchecked(v).map((k) => UNCHECKED[k]);
-  return names.length === 0 ? '' : `${names.join('・')}への影響は、全部は確かめられませんでした。`;
+  const names = readUnchecked(v).map((k) => words(UNCHECKED[k]));
+  return names.length === 0 ? '' : words('types.unchk.line', { names: names.join(words('types.unchk.sep')) });
 }
 
 /** The labels of the types of declarations ({ types: [...] } or null), by id; an id not found is itself. */
@@ -208,10 +221,10 @@ export function labelsOf(...decls) {
 
 // Why a list would be an empty frame (Data::emptyListWhy), in the words of the page editor's attributes.
 const LIST_WHY = {
-  type: 'データの種類がなくなるため、空の枠になります',
-  group: '分類する項目が選択肢の項目でなくなるため、空の枠になります',
-  table: 'データの種類に表の列がなくなるため、空の枠になります（表示形式「表」）',
-  logos: 'データの種類にロゴの画像がなくなるため、空の枠になります（表示形式「ロゴを並べる」）',
+  type: 'types.list-why.type',
+  group: 'types.list-why.group',
+  table: 'types.list-why.table',
+  logos: 'types.list-why.logos',
 };
 
 const SHOWN = 5;
@@ -221,25 +234,30 @@ export function listsLostWords(collections, labelOf = (id) => id, total = collec
   if (!Array.isArray(collections) || collections.length === 0) return null;
   const items = collections.slice(0, SHOWN).map((c) => {
     const page = c.title.trim() !== '' ? c.title.trim() : c.id;
-    const why = c.reason === 'display' ? `表示の形${c.display ? `「${c.display}」` : ''}が使えなくなるため、表示の形なしで表示されます` : LIST_WHY[c.reason] ?? '空の枠になります';
-    return `ページ「${page}」の「${labelOf(c.type)}」の一覧：${why}。`;
+    const why = c.reason === 'display'
+      ? words('types.list-why.display', { name: c.display ? words('types.list-why.display-name', { name: c.display }) : '' })
+      : words(Object.hasOwn(LIST_WHY, c.reason) ? LIST_WHY[c.reason] : 'types.list-why.fallback');
+    return words('types.lost.list-item', { page, type: labelOf(c.type), why });
   });
   const all = Math.max(total, collections.length);
-  if (all > SHOWN) items.push(`ほか ${all - SHOWN} 件`);
-  return { lead: `公開中のページのデータの一覧 ${all} 件が、次のように変わります。`, items };
+  if (all > SHOWN) items.push(words('types.lost.more', { count: all - SHOWN }));
+  return { lead: words('types.lost.list-lead', { count: all }), items };
 }
 
 /** The look's rules in words: { lead, items } (5 at most, then "ほか N 件"; 3 problems a rule), or null for none. */
 export function rulesLostWords(rules) {
   if (!Array.isArray(rules) || rules.length === 0) return null;
+  const probSep = words('types.lost.prob-sep');
+  const endDot = words('types.lost.prob-sep').trim();
   const items = rules.slice(0, SHOWN).map((r) => {
     const name = r.label.trim() !== '' ? r.label.trim() : r.id;
-    const said = r.problems.map((p) => p.message.trim().replace(/。$/, '')).filter((m) => m !== '');
-    const more = said.length > 3 ? `（ほか ${said.length - 3} 件）` : '';
-    return `ルール「${name}」：${said.length > 0 ? `${said.slice(0, 3).join('。')}。${more}` : 'データの下書きの作り方が、データの種類に合わなくなります。'}`;
+    const said = r.problems.map((p) => p.message.trim().replace(/[。.]$/, '')).filter((m) => m !== '');
+    const more = said.length > 3 ? words('types.lost.rule-more', { count: said.length - 3 }) : '';
+    const detail = said.length > 0 ? `${said.slice(0, 3).join(probSep)}${endDot}${more}` : words('types.lost.rule-default');
+    return words('types.lost.rule-item', { name, detail });
   });
-  if (rules.length > SHOWN) items.push(`ほか ${rules.length - SHOWN} 件`);
-  return { lead: `フォームのルール ${rules.length} 件に、ルールの画面で知らせが付きます（ルールは変更しません）。`, items };
+  if (rules.length > SHOWN) items.push(words('types.lost.more', { count: rules.length - SHOWN }));
+  return { lead: words('types.lost.rule-lead', { count: rules.length }), items };
 }
 
 /** The pages a type's things may be listed on, from GET /api/pages ({ path, label }), the translations and the header and footer left out; null when there is no list. */
@@ -251,7 +269,7 @@ export function pageChoices(res, langs = []) {
   for (const p of list) {
     if (typeof p?.id !== 'string' || isPart(p.id, langs.slice(1)) || typeof p.of === 'string' || typeof p.path !== 'string' || cleanPath(p.path) !== p.path || out.some((c) => c.path === p.path)) continue;
     const title = typeof p.title === 'string' && p.title.trim() !== '' ? p.title.trim() : `/${addressOf(p.path)}`;
-    out.push({ path: p.path, label: `${title}（/${addressOf(p.path)}）` });
+    out.push({ path: p.path, label: words('types.page.choice', { title, path: `/${addressOf(p.path)}` }) });
   }
   return out;
 }
@@ -380,12 +398,12 @@ export function mendType(type) {
     }
   }
   if (isObject(t.i18n)) {
-    for (const words of Object.values(t.i18n)) {
-      if (!isObject(words) || !isObject(words.fields)) continue;
-      for (const [name, w] of Object.entries(words.fields)) {
+    for (const langEntry of Object.values(t.i18n)) {
+      if (!isObject(langEntry) || !isObject(langEntry.fields)) continue;
+      for (const [name, w] of Object.entries(langEntry.fields)) {
         const f = t.fields.find((x) => x.name === name);
         if (!has(name)) {
-          delete words.fields[name];
+          delete langEntry.fields[name];
           continue;
         }
         if (!isObject(w)) continue;
@@ -395,11 +413,11 @@ export function mendType(type) {
           else for (const v of Object.keys(w[k])) if (!(f.values ?? []).includes(v)) delete w[k][v];
           if (isObject(w[k]) && Object.keys(w[k]).length === 0) delete w[k];
         }
-        if (Object.keys(w).length === 0) delete words.fields[name];
+        if (Object.keys(w).length === 0) delete langEntry.fields[name];
       }
-      if (Object.keys(words.fields).length === 0) delete words.fields;
+      if (Object.keys(langEntry.fields).length === 0) delete langEntry.fields;
     }
-    for (const [lang, words] of Object.entries(t.i18n)) if (isObject(words) && Object.keys(words).length === 0) delete t.i18n[lang];
+    for (const [lang, langEntry] of Object.entries(t.i18n)) if (isObject(langEntry) && Object.keys(langEntry).length === 0) delete t.i18n[lang];
     if (Object.keys(t.i18n).length === 0) delete t.i18n;
   }
   return t;
@@ -441,7 +459,7 @@ function setText(root, path, text) {
 export function addType(form) {
   const next = copy(form);
   const id = uniqueId('type', typeIdsTaken(next, -1), 16);
-  next.decl.types.push({ id, label: '', title: 'name', fields: [{ name: 'name', label: '名前', type: 'text', required: true }] });
+  next.decl.types.push({ id, label: '', title: 'name', fields: [{ name: 'name', label: words('types.default-name'), type: 'text', required: true }] });
   next.marks.push({ isNew: true, auto: true, fields: [{ isNew: true, auto: true }] });
   return next;
 }
@@ -749,10 +767,10 @@ export function placeOf(key) {
   if (card !== null) return { ...out, part: 'card', ...(card[1] ? { place: card[1] } : {}) };
   if (/^\.links(?:\..*)?$/s.test(rest)) return { ...out, part: 'links' };
   if (/^\.logo(?:\.(?:image|url))?$/.test(rest)) return { ...out, part: 'logo' };
-  const words = /^\.i18n(?:\.([^.]*)(.*))?$/s.exec(rest);
-  if (words !== null) {
-    const lang = words[1];
-    const after = words[2] ?? '';
+  const i18nMatch = /^\.i18n(?:\.([^.]*)(.*))?$/s.exec(rest);
+  if (i18nMatch !== null) {
+    const lang = i18nMatch[1];
+    const after = i18nMatch[2] ?? '';
     const fw = /^\.fields\.([^.]+)(?:\.(label|values|notes)(?:\.(.*))?)?$/s.exec(after);
     if (fw !== null) return { ...out, part: 'words', lang, fieldName: fw[1], ...(fw[2] ? { what: fw[2] } : {}), ...(fw[3] !== undefined ? { value: fw[3] } : {}) };
     return { ...out, part: 'words', ...(lang !== undefined ? { lang } : {}), ...(after === '.label' ? { what: 'label' } : {}) };
@@ -768,41 +786,46 @@ export function refusalWords(place, res, form) {
   const t = place.type !== null ? form.decl.types[place.type] : null;
   const f = t !== null && place.field !== null ? t?.fields[place.field] : null;
   const limit = f && LIMITS.max[f.type];
-  const words = {
-    type: 'データの種類の設定が正しくありません。',
-    id: '識別名は、英小文字で始まる英小文字・数字の 16 文字以内にしてください。ほかのデータの種類と同じ識別名は使えません。',
-    label: place.field === null ? `データの種類の名前を、1 行・${LIMITS.label} 文字以内で入力してください。` : `項目名を、1 行・${LIMITS.label} 文字以内で入力してください。`,
-    fields: `項目は 1〜${LIMITS.fields} 個にしてください。`,
-    field: '項目の設定が正しくありません。',
-    name: '識別名は、英小文字で始まる英小文字・数字・_ の 32 文字以内にしてください。同じデータの種類のほかの項目と同じ識別名は使えません。',
-    hint: `説明は 1 行・${LIMITS.hint} 文字以内にしてください。`,
-    max: limit ? `文字数の上限は 1〜${limit} の整数にしてください。` : 'この入力形式の項目には、文字数の上限を設定できません。',
-    maxSide: `${LIMITS.maxSide.min}〜${LIMITS.maxSide.max} の整数にしてください。`,
-    values: place.index !== undefined ? `選択肢は、どれも 1 行・${LIMITS.label} 文字以内で入力してください。` : `選択肢を 1〜${LIMITS.values} 個、重複しないように入力してください。`,
-    notes: `補足は 1 行・${LIMITS.note} 文字以内にしてください。`,
-    to: '参照するデータの種類を、このデータの種類以外から選んでください。',
-    translate: '翻訳を入力できるのは、1 行テキストと複数行テキストの項目だけです。',
-    title: 'タイトルにする項目（1 行テキストの項目）を選んでください。',
-    sort: `並び順に使えるのは、選択肢・整数・1 行テキストの項目で、${PLACES.sort.max} つまでです。`,
-    page: 'データを表示するページのアドレスが正しくありません。ページ一覧から選び直してください。',
-    card: 'カードの配置に使えない項目があります。選び直してください。',
-    table: `表の列は 1〜${PLACES.table.max} 個にし、同じ項目は 1 回だけ選んでください。`,
-    links: 'リンクにする項目を選び直してください。',
-    logo: 'ロゴにする画像の項目を選び直してください。',
-    words: 'ほかの言語での名前が正しくありません。1 行・40 文字以内（補足は 200 文字以内）にしてください。',
+  const partWords = {
+    type: words('types.err.type'),
+    id: words('types.err.id'),
+    label: words(place.field === null ? 'types.err.type-label' : 'types.err.field-label', { max: LIMITS.label }),
+    fields: words('types.err.fields', { max: LIMITS.fields }),
+    field: words('types.err.field'),
+    name: words('types.err.name'),
+    hint: words('types.err.hint', { max: LIMITS.hint }),
+    max: limit ? words('types.err.max', { limit }) : words('types.err.no-max'),
+    maxSide: words('types.err.max-side', { min: LIMITS.maxSide.min, max: LIMITS.maxSide.max }),
+    values: place.index !== undefined ? words('types.err.val-item', { max: LIMITS.label }) : words('types.err.values', { max: LIMITS.values }),
+    notes: words('types.err.notes', { max: LIMITS.note }),
+    to: words('types.err.to'),
+    translate: words('types.err.translate'),
+    title: words('types.err.title'),
+    sort: words('types.err.sort', { max: PLACES.sort.max }),
+    page: words('types.err.page'),
+    card: words('types.err.card'),
+    table: words('types.err.table', { max: PLACES.table.max }),
+    links: words('types.err.links'),
+    logo: words('types.err.logo'),
+    words: words('types.err.words'),
   }[place.part];
-  if (words !== undefined) return words;
-  if (place.part === 'unknown') return `この画面で扱えない設定があります（設定名: ${res?.key}）。サーバー管理者に連絡してください。`;
+  if (partWords !== undefined) return partWords;
+  if (place.part === 'unknown') return words('types.err.unknown', { key: res?.key });
   const said = messageOf(res);
-  return said !== '' ? said : 'データの種類の設定が正しくありません。';
+  return said !== '' ? said : words('types.err.type');
 }
 
 /** The words of a field in the lists of the form: its name, or its kind while it has none. */
 // A space before a kind's words that start with a digit ("1 行テキスト"), as the screens write digits.
-export const fieldWords = (f) => (typeof f?.label === 'string' && f.label.trim() !== '' ? f.label.trim() : `（名前の無い${/^[0-9]/.test(KIND_WORDS[f?.type] ?? '') ? ' ' : ''}${KIND_WORDS[f?.type] ?? ''}の項目）`);
+export const fieldWords = (f) => {
+  if (typeof f?.label === 'string' && f.label.trim() !== '') return f.label.trim();
+  const raw = KIND_WORDS[f?.type] ?? '';
+  const kind = /^[0-9]/.test(raw) ? ` ${raw}` : raw;
+  return words('types.field.unnamed', { kind });
+};
 
 /** The words of a type: its name, or "名前の無いデータの種類" while it has none. */
-export const typeWords = (t) => (typeof t?.label === 'string' && t.label.trim() !== '' ? t.label.trim() : '（名前の無いデータの種類）');
+export const typeWords = (t) => (typeof t?.label === 'string' && t.label.trim() !== '' ? t.label.trim() : words('types.type.unnamed'));
 
 /** Whether two declarations say the same (what the server read back after a lost answer). */
 export const sameDecl = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -838,9 +861,11 @@ export function readTypesHistory(data) {
 /** A version's types in a line: up to three names (the id where one has none), then how many more; '' for none read. */
 export function summaryWords(summary) {
   if (!Array.isArray(summary)) return '';
-  if (summary.length === 0) return '（データの種類なし）';
-  const name = (t) => (t.label.trim() !== '' ? t.label.trim() : t.id.trim() !== '' ? t.id : '（名前の無いデータの種類）');
-  return `${summary.slice(0, 3).map(name).join('・')}${summary.length > 3 ? ` ほか ${summary.length - 3} 種類` : ''}`;
+  if (summary.length === 0) return words('types.sum.empty');
+  const name = (t) => (t.label.trim() !== '' ? t.label.trim() : t.id.trim() !== '' ? t.id : words('types.type.unnamed'));
+  const head = summary.slice(0, 3).map(name).join(words('types.unchk.sep'));
+  const more = summary.length > 3 ? words('types.sum.more', { count: summary.length - 3 }) : '';
+  return `${head}${more}`;
 }
 
 // How a type's list and card look (site-settings.md §6.2.3): said as one line for each type.
@@ -867,32 +892,33 @@ export function versionChanges(now, then) {
   const before = byKey(typesIn(now), 'id');
   const after = byKey(typesIn(then), 'id');
   const lines = [];
-  for (const [id, t] of after) if (!before.has(id)) lines.push(`データの種類「${typeWords(t)}」が追加されます。`);
-  for (const [id, t] of before) if (!after.has(id)) lines.push(`データの種類「${typeWords(t)}」が削除されます。`);
+  const valSep = words('types.ver.val.separator');
+  for (const [id, t] of after) if (!before.has(id)) lines.push(words('types.ver.add-type', { name: typeWords(t) }));
+  for (const [id, t] of before) if (!after.has(id)) lines.push(words('types.ver.del-type', { name: typeWords(t) }));
   const kept = [...after.keys()].filter((id) => before.has(id));
-  if (!same([...before.keys()].filter((id) => after.has(id)), kept)) lines.push('データの種類の並び順が変わります。');
+  if (!same([...before.keys()].filter((id) => after.has(id)), kept)) lines.push(words('types.ver.reorder'));
   for (const id of kept) {
     const a = before.get(id);
     const b = after.get(id);
     const name = typeWords(a);
-    if (name !== typeWords(b)) lines.push(`データの種類「${name}」の名前が「${typeWords(b)}」に変わります。`);
+    if (name !== typeWords(b)) lines.push(words('types.ver.rename-type', { from: name, to: typeWords(b) }));
     const fa = byKey(fieldsIn(a), 'name');
     const fb = byKey(fieldsIn(b), 'name');
-    for (const [n, f] of fa) if (!fb.has(n)) lines.push(`「${name}」の項目「${fieldWords(f)}」が削除されます。`);
-    for (const [n, f] of fb) if (!fa.has(n)) lines.push(`「${name}」に項目「${fieldWords(f)}」が追加されます。`);
+    for (const [n, f] of fa) if (!fb.has(n)) lines.push(words('types.ver.del-field', { type: name, field: fieldWords(f) }));
+    for (const [n, f] of fb) if (!fa.has(n)) lines.push(words('types.ver.add-field', { type: name, field: fieldWords(f) }));
     const both = [...fb.keys()].filter((n) => fa.has(n));
     let other = !same([...fa.keys()].filter((n) => fb.has(n)), both) || !same(without(a, TYPE_SAID), without(b, TYPE_SAID));
     let shown = SHOWN_KEYS.some((k) => !same(a[k], b[k]));
     for (const n of both) {
       const x = fa.get(n);
       const y = fb.get(n);
-      const field = `「${name}」の項目「${fieldWords(x)}」`;
-      if (x.type !== y.type) lines.push(`${field}の入力形式が「${kindWords(x.type)}」から「${kindWords(y.type)}」に変わります。`);
-      if ((x.required === true) !== (y.required === true)) lines.push(y.required === true ? `${field}が必須になります。` : `${field}が必須でなくなります。`);
+      const field = words('types.ver.field-prefix', { type: name, field: fieldWords(x) });
+      if (x.type !== y.type) lines.push(words('types.ver.field-kind', { field, from: kindWords(x.type), to: kindWords(y.type) }));
+      if ((x.required === true) !== (y.required === true)) lines.push(words(y.required === true ? 'types.ver.field-req' : 'types.ver.field-opt', { field }));
       const gone = valuesOf(x).filter((v) => !valuesOf(y).includes(v));
       const added = valuesOf(y).filter((v) => !valuesOf(x).includes(v));
-      if (gone.length > 0) lines.push(`${field}で、選択肢${gone.map((v) => `「${v}」`).join('')}が選べなくなります。`);
-      if (added.length > 0) lines.push(`${field}に、選択肢${added.map((v) => `「${v}」`).join('')}が追加されます。`);
+      if (gone.length > 0) lines.push(words('types.ver.val-del', { field, values: gone.map((v) => words('types.ver.val-quote', { value: v })).join(valSep) }));
+      if (added.length > 0) lines.push(words('types.ver.val-add', { field, values: added.map((v) => words('types.ver.val-quote', { value: v })).join(valSep) }));
       // The choices in another order (the order things are sorted in): anything else.
       if (gone.length === 0 && added.length === 0 && !same(valuesOf(x), valuesOf(y))) other = true;
       if (!same(x.notes, y.notes)) shown = true;
@@ -900,29 +926,40 @@ export function versionChanges(now, then) {
     }
     if (a.title !== b.title) {
       const title = (f, n) => (f === undefined ? String(n ?? '') : fieldWords(f));
-      lines.push(`「${name}」のタイトルにする項目が「${title(fa.get(a.title), a.title)}」から「${title(fb.get(b.title), b.title)}」に変わります。`);
+      lines.push(words('types.ver.title', { type: name, from: title(fa.get(a.title), a.title), to: title(fb.get(b.title), b.title) }));
     }
-    if (shown) lines.push(`「${name}」の表示の設定（カード・並び順・表・ロゴ・ページ・リンク・英語の名前・選択肢の補足）が変わります。`);
-    if (other) lines.push(`「${name}」のそのほかの設定（項目の名前・説明・並び順など）が変わります。`);
+    if (shown) lines.push(words('types.ver.shown', { type: name }));
+    if (other) lines.push(words('types.ver.other', { type: name }));
   }
   return lines;
 }
 
 /** The heading of the box asking before a version is put back. */
-export const restoreQuestion = (label) => `「${label}」のデータの種類を復元しますか？`;
+export const restoreQuestion = (label) => words('types.res.question', { label });
 
 /** The last words of that box; $unsaved: the form holds changes not saved. */
-export const restoreClosing = (unsaved) => `データ（件）は書き換えません。今のデータの種類は変更履歴に残るので、あとで元に戻せます。公開中のページも更新します。${unsaved ? 'この画面で保存していない変更は失われます。' : ''}`;
+export const restoreClosing = (unsaved) => {
+  const base = words('types.res.close');
+  if (!unsaved) return base;
+  const dirtyNote = words('types.res.close-dirty');
+  return base + words('common.sentence.separator') + dirtyNote;
+};
 
 /** Said once a version is put back, with the published pages written again. */
-export const restoredWords = (label, rewrote) => `「${label}」のデータの種類を復元しました。${Number.isInteger(rewrote) && rewrote > 0 ? `公開中のページ ${rewrote} 件を更新しました。` : ''}`;
+export const restoredWords = (label, rewrote) => {
+  const base = words('types.res.done', { label });
+  if (!(Number.isInteger(rewrote) && rewrote > 0)) return base;
+  const pagesNote = words('types.res.done-pages', { count: rewrote });
+  return base + words('common.sentence.separator') + pagesNote;
+};
 
 /** The pages a first declaration would close (the dry run's dataPages), in words; '' for none. */
 export function dataPagesWords(dp) {
   if (!isObject(dp) || !Number.isInteger(dp.count) || dp.count <= 0) return '';
   const pages = (Array.isArray(dp.pages) ? dp.pages : []).filter(isObject).slice(0, 5).map((p) => (typeof p.title === 'string' && p.title.trim() !== '' ? p.title.trim() : String(p.id ?? '')));
-  const more = dp.count > pages.length ? ` ほか ${dp.count - pages.length} 件` : '';
-  return `識別名が「data-」で始まるページ ${dp.count} 件が、エディタで開けなくなります${pages.length > 0 ? `（${pages.join('、')}${more}）` : ''}。`;
+  const more = dp.count > pages.length ? words('types.res.dp-more', { count: dp.count - pages.length }) : '';
+  const pagesPart = pages.length > 0 ? words('types.res.dp-wrap', { list: pages.join(words('common.list.separator')), more }) : '';
+  return words('types.res.data-pages', { count: dp.count, pages: pagesPart });
 }
 
 /**
@@ -931,17 +968,17 @@ export function dataPagesWords(dp) {
  */
 export function restoreRefusal(res, manageRefusal) {
   switch (res?.reason) {
-    case 'types-changed': return 'ほかの人が先にこのサイトのデータの種類を変更しました。「再読み込み」を押してから、もう一度選んでください。';
-    case 'version-unknown': return 'この版は見つかりません。「再読み込み」を押して、変更履歴を読み直してください。';
-    case 'bad-request': return '復元する版を正しく送れませんでした。「再読み込み」を押してから、もう一度試してください。';
+    case 'types-changed': return words('types.res.changed');
+    case 'version-unknown': return words('types.res.unknown');
+    case 'bad-request': return words('types.res.bad-req');
     case 'types-invalid': {
       const message = typeof res.message === 'string' ? res.message.trim() : '';
-      const rules = /^この版は今の決まりに合わないため、復元できません:\s*/;
-      if (message === '') return 'この版は今のデータの種類の決まりに合わないため、復元できません。';
-      if (rules.test(message)) return `この版は今のデータの種類の決まりに合わないため、復元できません（詳細: ${message.replace(rules, '')}）。`;
-      if (message.startsWith('この版は')) return `${message.replace(/。$/, '')}。`;
-      return `この版は今のデータの種類の決まりに合わないため、復元できません（詳細: ${message}）。`;
+      const rules = /^(?:この版は今の決まりに合わないため、復元できません|This version does not match the current rules and cannot be restored):\s*/;
+      if (message === '') return words('types.res.invalid');
+      if (rules.test(message)) return words('types.res.invalid-det', { detail: message.replace(rules, '') });
+      if (message.startsWith(words('types.res.prefix'))) return `${message.replace(/。$/, '')}${words('types.lost.prob-sep').trim()}`;
+      return words('types.res.invalid-det', { detail: message });
     }
-    default: return manageRefusal(res, '復元できませんでした。もう一度試してください。');
+    default: return manageRefusal(res, words('types.res.err'));
   }
 }

@@ -7,9 +7,11 @@
 
 import { csvDone, csvName, failedNote, idInAddress, keptNote, lastNote, listLine, mailStateNote, noticeLabel, notifyLine, readRecipients, replyHref, timeLabel, titleOf, valueText } from './inquiries-core.mjs';
 import { call, currentAccount, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
+import { applyWords, words, wordsLang } from './words.mjs';
 
+applyWords();
 const $ = (id) => document.getElementById(id);
-const TITLE = 'お問い合わせ – WebGenEngine';
+const TITLE = words('inquiry.page.title');
 // The hash of the notices' settings read: a save made with it is refused (409) when they were changed
 // meanwhile (another admin's save, or recipients added by the import of WordPress's forms). (Here, before
 // the module's first await: the panel may be opened from the address, #notify, before the rest is read.)
@@ -22,15 +24,15 @@ function text(tag, className, content) {
   return el;
 }
 
-function status(id, words, kind = '') {
+function status(id, textWords, kind = '') {
   const el = $(id);
-  el.textContent = words;
+  el.textContent = textWords;
   el.className = `posts-status ${kind}`;
 }
 
 // The words for a refusal of the list or of one message.
 function refusal(res, fallback) {
-  if (res.reason === 'forbidden') return 'お問い合わせは個人情報のため、編集者と管理者だけが閲覧できます。';
+  if (res.reason === 'forbidden') return words('inquiry.err.forbidden');
   return said(res, fallback);
 }
 
@@ -53,27 +55,27 @@ async function showList() {
     $('kept').textContent = '';
     showNotify(undefined);
     status('status', res.reason === 'not-found'
-      ? 'このサーバーの構成では、公開サイトのフォームからのお問い合わせを受け付けていません（WebGenEngine 単独で動かし、公開サイトのアドレスを設定した場合に受け付けます）。'
-      : refusal(res, 'お問い合わせを読み込めませんでした。しばらくしてから開き直してください。'), 'error');
+      ? words('inquiry.err.not-found')
+      : refusal(res, words('inquiry.err.load')), 'error');
     return;
   }
   list.replaceChildren();
-  if (res.inquiries.length === 0) list.append(text('li', 'empty', 'お問い合わせはまだありません。公開サイトのフォームから送信されると、ここに新しい順に表示されます。'));
+  if (res.inquiries.length === 0) list.append(text('li', 'empty', words('inquiry.empty')));
   $('bulk').hidden = res.inquiries.length === 0;
-  $('delete-all').textContent = `すべて削除（${res.inquiries.length} 件）`;
+  $('delete-all').textContent = words('inquiry.delete-all.count', { count: res.inquiries.length });
   shownUpTo = res.inquiries.reduce((most, item) => Math.max(most, item.id), 0);
   for (const item of res.inquiries) {
     const line = listLine(item);
     const li = document.createElement('li');
     li.className = item.read ? 'inquiry' : 'inquiry unread';
     const pick = Object.assign(document.createElement('input'), { type: 'checkbox', className: 'inquiry-pick', value: String(item.id) });
-    pick.setAttribute('aria-label', `${line.who}（${timeLabel(item.at)}）を選択`);
+    pick.setAttribute('aria-label', words('inquiry.list.pick-label', { who: line.who, time: timeLabel(item.at) }));
     pick.addEventListener('change', picked);
     li.append(pick);
     const open = document.createElement('a');
     open.className = 'inquiry-open';
     open.href = `#i=${item.id}`;
-    if (!item.read) open.append(text('span', 'inquiry-mark', '未読'));
+    if (!item.read) open.append(text('span', 'inquiry-mark', words('inquiry.list.unread-badge')));
     open.append(text('span', 'inquiry-who', line.who));
     li.append(open, text('span', 'post-meta', line.where));
     if (line.summary !== '') li.append(text('p', 'inquiry-summary', line.summary));
@@ -88,7 +90,7 @@ async function showList() {
     status('status', backWith, 'ok');
     backWith = null;
   } else {
-    status('status', res.unread > 0 ? `未読が ${res.unread} 件あります。` : '');
+    status('status', res.unread > 0 ? words('inquiry.list.unread-count', { count: res.unread }) : '');
   }
   // Back from one: the keyboard is where it was, on that message's line.
   const again = lastOpened === null ? null : list.querySelector(`a[href="#i=${lastOpened}"]`);
@@ -98,7 +100,7 @@ async function showList() {
 async function showOne(id) {
   $('list-view').hidden = true;
   $('one-view').hidden = false;
-  $('one-title').textContent = '読み込んでいます…';
+  $('one-title').textContent = words('inquiry.loading');
   $('one-state').textContent = '';
   $('one-fields').replaceChildren();
   $('one-actions').hidden = true;
@@ -106,8 +108,8 @@ async function showOne(id) {
   const res = await call(`/inquiries/${id}`);
   if (!res.ok) {
     if (signedOut(res)) offerSignIn(() => showOne(id));
-    $('one-title').textContent = 'お問い合わせ';
-    status('one-status', res.reason === 'not-found' ? 'このお問い合わせは見つかりません（削除された可能性があります）。' : refusal(res, '読み込めませんでした。しばらくしてから開き直してください。'), 'error');
+    $('one-title').textContent = words('inquiry.heading');
+    status('one-status', res.reason === 'not-found' ? words('inquiry.one.not-found') : refusal(res, words('inquiry.one.load-err')), 'error');
     return;
   }
   const m = res.inquiry;
@@ -115,8 +117,8 @@ async function showOne(id) {
   const title = titleOf(m.fields);
   $('one-title').textContent = title;
   // Not the sender's name or address: the title stays in the browser's history.
-  document.title = `#${m.id} – ${TITLE}`;
-  $('one-state').textContent = `${timeLabel(m.at)} に、ページ「${m.pageTitle}」のフォーム「${m.form}」から届きました。`;
+  document.title = words('inquiry.page.one-title', { id: m.id, title: TITLE });
+  $('one-state').textContent = words('inquiry.one.from', { time: timeLabel(m.at), page: m.pageTitle, form: m.form });
   for (const f of m.fields) {
     // Many lines kept as they are: a long answer's, and a group of check boxes' choices (one to a line).
     $('one-fields').append(text('dt', '', f.label), text('dd', f.type === 'textarea' || f.type === 'checkboxes' ? 'inquiry-long' : '', valueText(f)));
@@ -138,30 +140,30 @@ async function showOne(id) {
 // The button that marks it unread, or read again.
 function showRead(id, read, title) {
   const button = $('one-read');
-  button.textContent = read ? '未読にする' : '既読にする';
+  button.textContent = words(read ? 'inquiry.one.mark-unread' : 'inquiry.one.mark-read');
   button.onclick = async () => {
     button.disabled = true;
     const res = await call(`/inquiries/${id}/read`, { read: !read });
     button.disabled = false;
     if (!res.ok) {
       if (signedOut(res)) offerSignIn();
-      status('one-status', refusal(res, '変更できませんでした。もう一度押してください。'), 'error');
+      status('one-status', refusal(res, words('inquiry.one.read-err')), 'error');
       return;
     }
-    status('one-status', res.read ? '既読にしました。' : '未読にしました。', 'ok');
+    status('one-status', words(res.read ? 'inquiry.one.marked-read' : 'inquiry.one.marked-unread'), 'ok');
     showRead(id, res.read, title);
   };
   $('one-delete').onclick = async () => {
     // Someone's personal data, gone for good: asked once.
-    if (!window.confirm(`「${title}」のお問い合わせを削除しますか？\n削除すると元に戻せません。`)) return;
+    if (!window.confirm(words('inquiry.one.delete-confirm', { title }))) return;
     const res = await call(`/inquiries/${id}/delete`, {});
     if (!res.ok) {
       if (signedOut(res)) offerSignIn();
-      status('one-status', refusal(res, '削除できませんでした。もう一度押してください。'), 'error');
+      status('one-status', refusal(res, words('inquiry.one.delete-err')), 'error');
       return;
     }
     lastOpened = null;
-    backWith = `「${title}」のお問い合わせを削除しました。`;
+    backWith = words('inquiry.one.deleted', { title });
     location.hash = '';
   };
 }
@@ -177,7 +179,7 @@ async function route() {
 const ping = await call('/ping');
 if (loginNeeded(ping)) await goToLogin();
 if (ping.ok === false) {
-  status('status', said(ping, 'サーバーに接続できません。しばらくしてから開き直してください。'), 'error');
+  status('status', said(ping, words('inquiry.err.ping')), 'error');
 } else {
   showAccount(ping.account);
   window.addEventListener('hashchange', route);
@@ -189,7 +191,7 @@ if (ping.ok === false) {
 function picked() {
   const n = document.querySelectorAll('.inquiry-pick:checked').length;
   $('delete-selected').disabled = n === 0;
-  $('delete-selected').textContent = n === 0 ? '選択した項目を削除' : `選択した ${n} 件を削除`;
+  $('delete-selected').textContent = n === 0 ? words('inquiry.delete-sel.none') : words('inquiry.delete-sel.count', { count: n });
 }
 
 async function deleteMany(body, question) {
@@ -197,23 +199,23 @@ async function deleteMany(body, question) {
   const res = await call('/inquiries/delete', body);
   if (!res.ok) {
     if (signedOut(res)) offerSignIn();
-    status('status', refusal(res, '削除できませんでした。'), 'error');
+    status('status', refusal(res, words('inquiry.delete.err')), 'error');
     return;
   }
   backWith = body.all && res.kept > 0
-    ? `${res.deleted} 件を削除しました。一覧を開いた後に届いた ${res.kept} 件は削除していません。`
-    : `${res.deleted} 件を削除しました。`;
+    ? words('inquiry.delete.done-kept', { count: res.kept, deleted: res.deleted })
+    : words('inquiry.delete.done', { count: res.deleted });
   await showList();
 }
 
 $('delete-selected').addEventListener('click', () => {
   const ids = [...document.querySelectorAll('.inquiry-pick:checked')].map((c) => Number(c.value));
-  if (ids.length > 0) deleteMany({ ids }, `選択した ${ids.length} 件を削除しますか？\n削除すると元に戻せません。`);
+  if (ids.length > 0) deleteMany({ ids }, words('inquiry.delete.sel-confirm', { count: ids.length }));
 });
 
 $('delete-all').addEventListener('click', () => {
   const n = document.querySelectorAll('.inquiry-pick').length;
-  deleteMany({ all: true, upTo: shownUpTo }, `未読を含むすべてのお問い合わせ（${n} 件）を削除しますか？\n削除すると元に戻せません。`);
+  deleteMany({ all: true, upTo: shownUpTo }, words('inquiry.delete.all-confirm', { count: n }));
 });
 
 // ------------------------------------------------------------ all of them as a CSV file (forms.md §7.2)
@@ -221,9 +223,9 @@ $('delete-all').addEventListener('click', () => {
 // A POST with the editor's header (so it is in the record of changes), the file saved as the server names it.
 async function exportCsv() {
   $('export-csv').disabled = true;
-  status('status', 'CSV ファイルを作成しています…');
+  status('status', words('inquiry.export.creating'));
   try {
-    const res = await fetch('../api/inquiries/export', { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json', 'x-wge-request': '1' }, body: '{}' });
+    const res = await fetch('../api/inquiries/export', { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json', 'x-wge-request': '1', 'x-wge-lang': wordsLang() }, body: '{}' });
     if (res.ok && (res.headers.get('content-type') ?? '').startsWith('text/csv')) {
       const blob = await res.blob();
       const name = csvName(res.headers.get('content-disposition'));
@@ -240,10 +242,10 @@ async function exportCsv() {
     const answer = data?.wge === 1 ? data : { ok: false, reason: 'blocked' };
     if (signedOut(answer)) {
       offerSignIn(exportCsv);
-      status('status', 'ログインし直すと、ダウンロードを続けます。', 'error');
+      status('status', words('inquiry.export.reauth'), 'error');
       return;
     }
-    status('status', refusal(answer, 'ダウンロードできませんでした。もう一度試してください。'), 'error');
+    status('status', refusal(answer, words('inquiry.export.err')), 'error');
   } catch {
     status('status', said({ reason: 'network' }, ''), 'error');
   } finally {
@@ -269,16 +271,16 @@ function showNotify(notify) {
   $('notify-failed').hidden = failed === '';
 }
 
-function notifyStatus(words, kind = '') {
+function notifyStatus(textWords, kind = '') {
   const el = $('notify-status');
-  el.textContent = words;
+  el.textContent = textWords;
   el.className = `posts-status ${kind}`;
 }
 
 // A problem with the addresses, beside the box (and cleared once they are typed again).
-function toProblem(words) {
-  $('notify-to-error').textContent = words;
-  if (words === '') $('notify-to').removeAttribute('aria-invalid');
+function toProblem(textWords) {
+  $('notify-to-error').textContent = textWords;
+  if (textWords === '') $('notify-to').removeAttribute('aria-invalid');
   else $('notify-to').setAttribute('aria-invalid', 'true');
 }
 
@@ -293,7 +295,7 @@ function fillNotify(res) {
   const note = mailStateNote(res.mail);
   $('notify-ready').textContent = note;
   $('notify-ready').hidden = note === '';
-  $('notify-from').textContent = res.mail?.from ?? '（未設定）';
+  $('notify-from').textContent = res.mail?.from ?? words('inquiry.notify.from-unset');
   $('notify-per-hour').textContent = String(res.perHour);
   $('notify-last').textContent = lastNote(res.last);
   toProblem('');
@@ -303,14 +305,14 @@ async function openNotify() {
   const open = $('notify-panel').hidden;
   $('notify-panel').hidden = !open;
   $('notify-open').setAttribute('aria-expanded', String(open));
-  $('notify-open').textContent = open ? '通知の設定を閉じる' : '通知の設定';
+  $('notify-open').textContent = words(open ? 'inquiry.notify.close' : 'inquiry.notify.open');
   if (!open) return;
-  notifyStatus('読み込んでいます…');
+  notifyStatus(words('inquiry.loading'));
   $('notify-title').focus();
   const res = await call('/inquiries/notify');
   if (!res.ok) {
     if (signedOut(res)) offerSignIn(() => { $('notify-panel').hidden = true; openNotify(); });
-    notifyStatus(said(res, '通知の設定を読み込めませんでした。開き直してください。'), 'error');
+    notifyStatus(said(res, words('inquiry.notify.load-err')), 'error');
     return;
   }
   fillNotify(res);
@@ -321,7 +323,7 @@ async function openNotify() {
 function recipients(needOne) {
   const read = readRecipients($('notify-to').value);
   if (read.problem === null && needOne && read.to.length === 0) {
-    toProblem('宛先を 1 件以上入力してください');
+    toProblem(words('inquiry.notify.need-to'));
     return null;
   }
   toProblem(read.message);
@@ -342,7 +344,7 @@ $('notify-form').addEventListener('submit', async (event) => {
   if (to === null) return;
   const button = event.submitter ?? $('notify-form').querySelector('button[type="submit"]');
   button.disabled = true;
-  notifyStatus('保存しています…');
+  notifyStatus(words('inquiry.notify.saving'));
   const res = await call('/inquiries/notify', { on, to, content: $('notify-content').checked, ...(notifyHash === null ? {} : { expectedHash: notifyHash }) });
   button.disabled = false;
   if (!res.ok) {
@@ -352,22 +354,22 @@ $('notify-form').addEventListener('submit', async (event) => {
       notifyStatus('');
       $('notify-to').focus();
     } else {
-      notifyStatus(said(res, '保存できませんでした。もう一度押してください。'), 'error');
+      notifyStatus(said(res, words('inquiry.notify.save-err')), 'error');
     }
     return;
   }
   fillNotify(res);
   $('notify-state').textContent = notifyLine(res);
   notifyStatus(res.on
-    ? `保存しました。お問い合わせが届くと、${res.to.length} 件の宛先に${res.content ? '内容を含めて' : ''}通知します。`
-    : '保存しました。メール通知はオフです。', 'ok');
+    ? words(res.content ? 'inquiry.notify.saved-body' : 'inquiry.notify.saved-on', { count: res.to.length })
+    : words('inquiry.notify.saved-off'), 'ok');
 });
 
 $('notify-test').addEventListener('click', async () => {
   const to = recipients(true);
   if (to === null) return;
   $('notify-test').disabled = true;
-  notifyStatus('送信しています…');
+  notifyStatus(words('inquiry.notify.sending'));
   const res = await call('/inquiries/notify/test', { to });
   $('notify-test').disabled = false;
   if (!res.ok) {
@@ -376,10 +378,10 @@ $('notify-test').addEventListener('click', async () => {
       toProblem(res.message);
       notifyStatus('');
     } else {
-      notifyStatus(said(res, '送信できませんでした。しばらくしてから、もう一度押してください。'), 'error');
+      notifyStatus(said(res, words('inquiry.notify.send-err')), 'error');
     }
     return;
   }
   // Taken by the server's mail, which is not yet that it arrived (mail.md §5).
-  notifyStatus(`${res.to.join('、')} 宛てのテストメールを、サーバーのメール送信機能に渡しました。数分たっても届かないときは、迷惑メールフォルダを確認してください。届いたら、設定を保存してください。`, 'ok');
+  notifyStatus(words('inquiry.notify.test-sent', { to: res.to.join(words('common.list.separator')) }), 'ok');
 });
