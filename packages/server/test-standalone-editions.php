@@ -393,6 +393,101 @@ if (TestDb::onMysql()) {
     check($status === 404, 'and no longer at /view/2026/');
     [$status, $body] = $http('GET', '/api/ping');
     check(($body['siteUrl'] ?? null) === 'https://fest.example/', 'ping says the site\'s address again');
+
+    // ------------------------------------------------ stage 4: each in its own folder (editions.md §14, standalone-editions.md §0.5)
+    [$status] = $http('POST', '/api/editions/2027/visibility', ['visibility' => 'noindex']);
+    check($status === 200, '2027 hidden from search engines again (as one being prepared is)');
+    [$status, $body] = $http('POST', '/api/editions/folders', ['folder' => '2026', 'dryRun' => true], 'kaki');
+    check($status === 403, 'a writer may not even look at the move to folders');
+    [$status, $body] = $http('POST', '/api/editions/folders', ['folder' => '2026', 'dryRun' => true]);
+    check($status === 200 && ($body['ready'] ?? null) === true && !is_dir($siteDir . '/2026'), 'the move of 2026 to its folder looked at first, nothing changed: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    [$code, $out, $err] = $run(['--edition-folders', '--folder', '2026', '--dry-run']);
+    check($code === 0 && (json_decode($out, true)['ready'] ?? null) === true && !is_dir($siteDir . '/2026'), 'the command line looks at it too: ' . $out . $err);
+    [$code, , $err] = $run(['--edition-folders', '--dry-run']);
+    check($code === 1 && str_contains($err, 'usage'), 'and wants the folder named');
+    $http('POST', '/api/login', ['name' => 'chief', 'password' => 'chief-password-1']);
+    [$status, $body] = $http('POST', '/api/editions/folders', ['folder' => '2026', 'confirm' => '2026年']);
+    check($status === 403 && ($body['reason'] ?? null) === 'reauth', 'the move itself needs the password again');
+    $http('POST', '/api/account/reauth', ['password' => 'chief-password-1']);
+    [$status, $body] = $http('POST', '/api/editions/folders', ['folder' => '2026']);
+    check($status === 422 && ($body['reason'] ?? null) === 'confirm-needed', 'and its name tag typed');
+    [$status, $body] = $http('POST', '/api/editions/folders', ['folder' => '2026', 'confirm' => '2026年']);
+    check($status === 200 && ($body['ok'] ?? null) === true && !isset($body['rootNotWritten']), 'moved to its folder: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    $top = (string) @file_get_contents($siteDir . '/index.html');
+    check(str_contains($top, 'url=2026/') && !str_contains($top, 'トップ'), 'the site\'s top sends to 2026/: ' . $top);
+    check(str_contains((string) @file_get_contents($siteDir . '/2026/index.html'), 'トップ') && is_file($siteDir . '/2026/quiet/index.html'), '2026\'s pages in its folder');
+    check(str_contains((string) @file_get_contents($siteDir . '/notice/index.html'), '2026/notice/'), 'its old addresses lead there');
+    check(str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument 404 /2026/404.html') && is_file($siteDir . '/2026/404.html'), 'the web server shows its 404 page, now in its folder: ' . (string) @file_get_contents($siteDir . '/.htaccess'));
+    [$status, $body] = $http('GET', '/api/ping');
+    check(($body['siteUrl'] ?? null) === 'https://fest.example/2026/' && ($body['edition']['id'] ?? null) === '2026', 'the site\'s screens are 2026\'s, seen in its folder: ' . json_encode([$body['siteUrl'] ?? null, $body['edition'] ?? null], JSON_UNESCAPED_UNICODE));
+    [$status, $body] = $http('GET', '/api/editions/2026/settings');
+    check($status === 200 && ($body['atRoot'] ?? null) === true, 'its settings still those of the site\'s own screens');
+
+    // At work in its folder: published pages, contact forms, old addresses.
+    check($publish('', 'f1', 'フォルダのお知らせ', 'folder-news/index.html') === 200, 'a page published');
+    check(is_file($siteDir . '/2026/folder-news/index.html') && !is_file($siteDir . '/folder-news/index.html'), 'written in 2026/, not at the top');
+    check(str_contains((string) @file_get_contents($siteDir . '/2026/folder-news/index.html'), '../style.css'), 'its links stay in its folder');
+    [$status, $body] = $http('POST', '/api/pages/entry/load', ['initialSource' => $formPage]);
+    $http('POST', '/api/pages/entry/meta', ['title' => '申し込み', 'path' => 'entry/index.html']);
+    [$status2, $body2] = $http('POST', '/api/pages/entry/publish', ['revision' => 0]);
+    check($status === 200 && $status2 === 200, 'a page with a form published: ' . json_encode([$body, $body2], JSON_UNESCAPED_UNICODE));
+    [$status, $location] = $sendForm('entry');
+    check($status === 303 && str_contains($location, 'fest.example/2026/') && str_contains($location, 'sent'), 'its form is taken, and answered in its folder: ' . $status . ' ' . $location);
+    $http('POST', '/api/pages/f1/meta', ['title' => 'フォルダのお知らせ', 'path' => 'folder-topics/index.html']);
+    [$status] = $http('POST', '/api/pages/f1/publish', ['revision' => 0]);
+    $htaccess = (string) @file_get_contents($siteDir . '/.htaccess');
+    check($status === 200 && str_contains($htaccess, '/2026/folder-news') && str_contains($htaccess, '/2026/folder-topics/'), 'a page moved in it leaves a redirect: ' . $htaccess);
+    [$code, $out, $err] = $run(['--rebuild']);
+    check($code === 0 && is_file($siteDir . '/2026/folder-topics/index.html') && !is_file($siteDir . '/folder-topics/index.html') && str_contains((string) @file_get_contents($siteDir . '/index.html'), 'url=2026/'), '--rebuild writes 2026 in its folder and leaves the top: ' . $out . $err);
+    [$code, $out, $err] = $run(['--cron']);
+    check($code === 0, '--cron: ' . $out . $err);
+
+    // 2027 made live in a folder of its own: 2026 stays where it is, and may still be edited.
+    [$status, $body] = $http('POST', '/api/editions/2027/switch/preview', ['folder' => '2027']);
+    check($status === 200 && ($body['ready'] ?? null) === true, 'the switch to 2027/ looked at: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    [$status, $body] = $http('POST', '/api/editions/2027/switch', ['folder' => '2027', 'archivePath' => '2026']);
+    check($status === 422 && ($body['reason'] ?? null) === 'folder-switch', 'no archive path then: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    [$status, $body] = $http('POST', '/api/editions/2027/switch', ['folder' => '2027']);
+    check($status === 200 && ($body['ok'] ?? null) === true && !isset($body['rootNotWritten']), 'switched: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    check(str_contains((string) @file_get_contents($siteDir . '/index.html'), 'url=2027/'), 'the site\'s top sends to 2027/');
+    check(str_contains((string) @file_get_contents($siteDir . '/2027/topics/index.html'), '2027年のお知らせ') && !str_contains((string) @file_get_contents($siteDir . '/2027/topics/index.html'), 'noindex'), '2027\'s pages in its folder, shown to all');
+    check(str_contains((string) @file_get_contents($siteDir . '/2026/index.html'), 'トップ') && is_file($siteDir . '/2026/folder-topics/index.html') && str_contains((string) @file_get_contents($siteDir . '/notice/index.html'), '2026/notice/'), '2026\'s addresses all as they were');
+    check(str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument 404 /2027/404.html'), 'the 404 page is 2027\'s: ' . (string) @file_get_contents($siteDir . '/.htaccess'));
+    [$status, $body] = $http('GET', '/api/ping');
+    check(($body['siteUrl'] ?? null) === 'https://fest.example/2027/' && ($body['edition']['id'] ?? null) === '2027', 'the site\'s screens are 2027\'s: ' . json_encode([$body['siteUrl'] ?? null, $body['edition'] ?? null], JSON_UNESCAPED_UNICODE));
+    check($publish('/e/2026', 'f2', '結果報告', 'report/index.html') === 200 && is_file($siteDir . '/2026/report/index.html'), 'the past one in its folder is still written');
+    [$status, $location] = $sendForm('entry');
+    check($status === 303 && str_contains($location, 'fest.example/2027/') && str_contains($location, 'sent'), 'the forms are 2027\'s now, answered in its folder: ' . $status . ' ' . $location);
+
+    // Where the top sends.
+    [$status, $body] = $http('POST', '/api/editions/top', ['id' => '2026'], 'kaki');
+    check($status === 403, 'not chosen by a writer');
+    [$status, $body] = $http('POST', '/api/editions/top', ['id' => '2026']);
+    check($status === 200 && str_contains((string) @file_get_contents($siteDir . '/index.html'), 'url=2026/'), 'the top sent to 2026/ for now: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    [$code, $out, $err] = $run(['--edition-top', '2027']);
+    check($code === 0 && str_contains((string) @file_get_contents($siteDir . '/index.html'), 'url=2027/'), 'and to 2027/ again from the command line: ' . $out . $err);
+
+    // Undone: 2026 live in its folder again, 2027 being prepared.
+    [$status, $body] = $http('POST', '/api/editions/undo-switch', []);
+    check($status === 200 && ($body['ok'] ?? null) === true && !isset($body['rootNotWritten']), 'the switch undone: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    [$status, $body] = $http('GET', '/api/ping');
+    check(($body['edition']['id'] ?? null) === '2026' && ($body['siteUrl'] ?? null) === 'https://fest.example/2026/' && !is_dir($siteDir . '/2027'), '2026 live in its folder again: ' . json_encode($body['edition'] ?? null));
+    check(str_contains((string) @file_get_contents($siteDir . '/index.html'), 'url=2026/') && str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument 404 /2026/404.html'), 'the top and the 404 page 2026\'s');
+
+    // The live one in its folder made private: the site's top says it is stopped, and it is seen at /view/2026/.
+    [$status, $body] = $http('POST', '/api/editions/2026/visibility', ['visibility' => 'private', 'confirm' => '2026年']);
+    check($status === 200 && !isset($body['rootNotWritten']), 'made private: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    $top = (string) @file_get_contents($siteDir . '/index.html');
+    check($top !== '' && !str_contains($top, 'url=2026/') && !is_file($siteDir . '/2026/index.html'), 'the top no longer sends, and its folder is no longer served: ' . $top);
+    check(!str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument 404'), 'no 404 page meanwhile');
+    [$status, $body] = $http('GET', '/view/2026/');
+    check($status === 200 && str_contains((string) $body, 'トップ'), 'seen at /view/2026/');
+    check($publish('', 'p2', '非公開の間のお知らせ 2', 'quiet2/index.html') === 200 && is_file($data . '/private-site/quiet2/index.html'), 'a page published meanwhile is written in the private folder');
+    [$status, $body] = $http('POST', '/api/editions/2026/visibility', ['visibility' => 'public']);
+    check($status === 200 && !isset($body['rootNotWritten']), 'shown again: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    check(str_contains((string) @file_get_contents($siteDir . '/index.html'), 'url=2026/') && is_file($siteDir . '/2026/quiet2/index.html') && str_contains((string) @file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument 404 /2026/404.html'), 'the top sends to it again, with the page published meanwhile and its 404 page');
+    [$status] = $http('GET', '/api/users');
+    check($status === 200, 'the people as before');
 }
 
 proc_terminate($server);
