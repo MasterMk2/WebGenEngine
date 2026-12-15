@@ -31,7 +31,7 @@ test('a writer\'s and an editor\'s screens ask for none of an admin\'s screens',
   assert.deepEqual(questionsFor(site(writer)), ['media']);
   assert.deepEqual(questionsFor(site(editor)), ['media', 'inquiries']);
   assert.deepEqual(questionsFor(site(editor, { siteUrl: undefined })), ['media'], 'no site address: no forms to read');
-  assert.deepEqual(questionsFor(site(admin, { plugins: true })), ['media', 'inquiries', 'design', 'cron', 'settings', 'import', 'security', 'types', 'plugins']);
+  assert.deepEqual(questionsFor(site(admin, { plugins: true })), ['media', 'inquiries', 'design', 'cron', 'settings', 'import', 'security', 'types', 'plugins', 'editions'], 'an admin\'s own account on a site: the editions too (on its own, the first is made there)');
   assert.deepEqual(questionsFor({ wge: 1, ok: true, blog: true, account: admin }), ['media', 'design', 'cron', 'settings', 'import', 'security'], 'a blog: no data types, no forms without an address');
   // Behind a front: no account, so neither the settings nor the import (theirs on its own), nor the forms' messages.
   assert.deepEqual(questionsFor({ wge: 1, ok: true, site: true, siteUrl: 'https://fest.example/' }), ['media', 'design', 'cron']);

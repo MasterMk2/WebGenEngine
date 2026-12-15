@@ -132,6 +132,10 @@ final class Standalone
         ['POST', '#^/api/editions$#D', 'admin'],
         ['POST', '#^/api/editions/' . self::EDITION . '/switch(?:/preview)?$#D', 'admin'],
         ['POST', '#^/api/editions/undo-switch$#D', 'admin'],
+        // An edition's settings, theme and data types, their versions before, and taking one off (§2.3).
+        ['GET', '#^/api/editions/' . self::EDITION . '/(?:settings|theme|types)(?:/history)?$#D', 'admin'],
+        ['POST', '#^/api/editions/' . self::EDITION . '/(?:settings|theme|types)(?:/restore)?$#D', 'admin'],
+        ['POST', '#^/api/editions/' . self::EDITION . '/remove$#D', 'admin'],
         ['GET', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users/' . Accounts::NAME . '/(?:role|password|disabled)$#D', 'admin'],

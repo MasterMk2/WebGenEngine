@@ -105,8 +105,10 @@ export function checkNew(label, id, taken = []) {
  * "look" (見た目だけ写す: the theme, the types and the plugins, as filesFrom always did) or
  * "blank" (白紙から). $dryRun asks what a copy would take, and needs no name tag nor id.
  */
-export function createBody({ way, label = '', id = '', from = '', what = {}, entries = [] }, dryRun = false) {
+export function createBody({ way, label = '', id = '', from = '', what = {}, entries = [], first = null }, dryRun = false) {
   const body = dryRun ? {} : { id, label: label.trim() };
+  // The first time on a server on its own, the site as it is named too (standalone-editions.md §2.3).
+  if (first !== null) body.first = { id: first.id, label: first.label.trim() };
   if (way === 'copy') {
     body.copy = { from };
     for (const key of WHAT) body.copy[key] = what[key] !== false;
@@ -209,7 +211,9 @@ export function readList(data) {
   // The front's way in to view a private one (§8.6), or why there is none.
   const viewLink = typeof data.viewLink === 'string' && /^https?:\/\/[^\s"<>{}]*\{id\}[^\s"<>{}]*$/.test(data.viewLink) ? data.viewLink : null;
   const viewOff = ['origin-missing', 'link-missing', 'same-host'].includes(data.viewOff) ? data.viewOff : null;
-  return { editions, switching: data.switching === true, lastSwitch, viewLink, viewOff, top: readTop(data.top) };
+  // A server on its own (standalone-editions.md §2.3): none may be made yet, and it has no private ones nor folders yet.
+  return { editions, switching: data.switching === true, lastSwitch, viewLink, viewOff, top: readTop(data.top), standalone: data.standalone === true,
+    unavailable: typeof data.unavailable === 'string' && data.unavailable !== '' ? data.unavailable : null };
 }
 
 /**
@@ -557,6 +561,8 @@ export function readSettings(data) {
   return {
     settings,
     fromEnvironment: data.fromEnvironment === true,
+    // The one at a server on its own's root: changed on the site's own screens (standalone-editions.md §2.1).
+    atRoot: data.atRoot === true,
     problem: typeof data.problem === 'string' && data.problem !== '' ? data.problem : null,
     hash: typeof data.hash === 'string' && /^[0-9a-f]{64}$/.test(data.hash) ? data.hash : null,
   };

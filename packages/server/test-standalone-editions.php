@@ -113,7 +113,7 @@ $http('POST', '/api/login', ['name' => 'kaki', 'password' => 'writer-password-1'
 if (TestDb::onMysql()) {
     // On MySQL or MariaDB the server keeps no editions (standalone-editions.md §1.3).
     [$status, $body] = $http('GET', '/api/editions');
-    check($status === 200 && ($body['editions'] ?? null) === [], 'on MySQL: none listed');
+    check($status === 200 && ($body['editions'] ?? null) === [] && is_string($body['unavailable'] ?? null), 'on MySQL: none listed, and the screen told why');
     [$status, $body] = $http('POST', '/api/editions', ['id' => '2027', 'label' => '2027', 'first' => ['id' => '2026', 'label' => '2026']]);
     check($status === 409 && ($body['reason'] ?? null) === 'edition-sqlite-only', 'on MySQL: none made, 409 edition-sqlite-only: ' . json_encode($body));
 } else {
@@ -123,6 +123,7 @@ if (TestDb::onMysql()) {
     check($status === 200 && !isset($body['edition']), 'without editions ping says none');
     [$status, $body] = $http('GET', '/api/editions');
     check($status === 200 && ($body['ok'] ?? null) === true && ($body['editions'] ?? null) === [] && !$ledger(), 'none listed, and the list makes no ledger: ' . json_encode($body));
+    check(($body['standalone'] ?? null) === true && !isset($body['unavailable']), 'the list says a server on its own, where one may be made');
     [$status] = $http('GET', '/e/2027/api/ping');
     check($status === 403, 'without editions /e/ is no way, as before: ' . $status);
     [$status, $body] = $http('GET', '/api/editions', null, 'kaki');
@@ -301,6 +302,34 @@ if (TestDb::onMysql()) {
     check(str_contains((string) @file_get_contents($siteDir . '/index.html'), 'トップ') && !is_file($siteDir . '/2026/index.html'), '2026 at the root again');
     [$status] = $http('GET', '/api/users');
     check($status === 200, 'the people as before');
+
+    // ------------------------------------------------ stage 3: an edition's own ways, for the screen
+    [$status, $body] = $http('GET', '/api/editions');
+    check($status === 200 && ($body['standalone'] ?? null) === true && ($body['lastSwitch']['undone'] ?? null) === true && array_key_exists('switching', $body), 'the list says the last switch and that it is a server on its own\'s: ' . json_encode($body['lastSwitch'] ?? null));
+    [$status, $body] = $http('GET', '/api/editions/2027/settings');
+    check($status === 200 && ($body['settings']['name'] ?? null) === '合成の祭' && !isset($body['atRoot']) && is_string($body['hash'] ?? null), 'one being prepared: its settings read: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    [$status, $body] = $http('POST', '/api/editions/2027/settings', ['settings' => ['name' => '合成の祭 2027'] + $body['settings'], 'expectedHash' => $body['hash']]);
+    check($status === 200, 'and changed: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    check((json_decode((string) file_get_contents($data . '/editions/2027/site.json'), true)['name'] ?? null) === '合成の祭 2027', 'in its own site.json');
+    [$status, $body] = $http('GET', '/api/editions/2026/settings');
+    check($status === 200 && ($body['atRoot'] ?? null) === true && ($body['settings']['name'] ?? null) === '合成の祭', 'the one at the root: read, and said to be there: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+    foreach (['settings', 'theme', 'types', 'theme/restore'] as $what) {
+        [$status, $body] = $http('POST', "/api/editions/2026/{$what}", ['settings' => []]);
+        check($status === 409 && ($body['reason'] ?? null) === 'edition-at-root', "the one at the root: its {$what} changed on the site's own screens (409): " . json_encode($body, JSON_UNESCAPED_UNICODE));
+    }
+    [$status, $body] = $http('GET', '/api/editions/2027/theme');
+    [$status2] = $http('GET', '/api/editions/2027/theme/history');
+    [$status3] = $http('GET', '/api/editions/2027/types');
+    check($status === 200 && $status2 === 200 && $status3 === 200, 'its theme, its versions before and its data types read: ' . $status . $status2 . $status3);
+    [$status] = $http('GET', '/api/editions/2027/settings', null, 'kaki');
+    check($status === 403, 'not by a writer');
+    [$status] = $http('GET', '/api/editions/nope/settings');
+    check($status === 404, 'one not kept: 404');
+    [$status, $body] = $http('POST', '/api/editions/2028/remove', []);
+    check($status === 422 && ($body['reason'] ?? null) === 'confirm-needed', 'taken off only with its id typed');
+    [$status, $body] = $http('POST', '/api/editions/2028/remove', ['confirm' => '2028']);
+    [, $listed] = $http('GET', '/api/editions');
+    check($status === 200 && !in_array('2028', array_column($listed['editions'] ?? [], 'id'), true), 'taken off the list: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 }
 
 proc_terminate($server);

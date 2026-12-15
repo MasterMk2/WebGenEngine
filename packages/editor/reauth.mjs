@@ -13,7 +13,8 @@ export async function weighty(path, body) {
   return (await confirmWho(res)) ? call(path, body) : res;
 }
 
-async function confirmWho(refusal) {
+/** Asks who one is (the password, and a code where one is set up); true once the server took it. */
+export async function confirmWho(refusal) {
   // Another provider's account confirms who it is there (external-login.md §7): this page is left.
   if (currentAccount()?.external === true) return (await import('./external.mjs')).reauthAtProvider(call, said);
   const own = await call('/account');

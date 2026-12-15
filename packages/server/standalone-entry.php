@@ -708,6 +708,7 @@ if ($editionsKept) {
     require_once __DIR__ . '/MovedPages.php';
     require_once __DIR__ . '/StoppedPages.php';
     require_once __DIR__ . '/TopPage.php';
+    require_once __DIR__ . '/EditionAdmin.php';
 }
 // The pages a switch put at the root for those moved to a past edition's folder (editions.md §9.2):
 // the live one at the root may write over them; kept in the first database, as the ledger.
@@ -822,6 +823,10 @@ if ($rootRow !== null) {
 // failures for the tests only (WGE_TEST_SWITCH_FAIL, WGE_TEST_SWITCH_IO), never on a rental server.
 $failAt = $home === null ? (string) getenv('WGE_TEST_SWITCH_FAIL') : '';
 $switcher = !$editionsKept ? null : new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages, null, null, $editionEnv, $home === null ? (((string) getenv('WGE_TEST_SWITCH_IO')) ?: null) : null);
+// An edition's settings, theme and data types, their versions before, and taking one off (editions.md
+// §8.4, standalone-editions.md §2.3): as the front's. The one at the root has them on the site's own
+// screens (サイト設定・デザイン・データの種類), so here they are only read (§2.1).
+$editionAdmin = !$editionsKept ? null : new \WebGenEngine\Server\EditionAdmin($editions, $openEdition, $databaseOf, $packages . '/source', $editionEnv, null);
 // The security status (security-status.md). WebGenEngine's own files are checked only in a rental
 // server's kit (WGE_HOME), against its list; the public folder is index.php's. Without the list,
 // nothing is checked and nothing written. A public folder that cannot be found is said so (§4.3).
@@ -1247,16 +1252,43 @@ $standalone = new Standalone(
     // the site at the root named too (first: {id, label}). On MySQL or MariaDB there are none (§1.3).
     // The switch, its look first, and taking the last one back (§2.3, §2.5): Standalone asks who one is
     // again first, and turns them away where PHP's time is short.
-    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $editionEnv, $editionCopy, $switcher, $afterSwitch): ?array {
+    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $editionEnv, $editionCopy, $switcher, $afterSwitch, $editionAdmin): ?array {
         if ($editions === null) {
             if ($path !== '/api/editions') {
                 return null;
             }
-            return $method === 'GET' ? [200, ['ok' => true, 'editions' => []]]
+            return $method === 'GET' ? [200, ['ok' => true, 'editions' => [], 'standalone' => true, 'unavailable' => 'エディションは、データを SQLite に置いたサーバーでだけ使えます（MySQL・MariaDB では使えません）']]
                 : [409, ['ok' => false, 'reason' => 'edition-sqlite-only', 'message' => 'エディションは、データを SQLite に置いたサーバーでだけ使えます（MySQL・MariaDB では使えません）']];
         }
         if ($path !== '/api/editions') {
-            if ($method !== 'POST' || $switcher === null) {
+            if ($switcher === null || $editionAdmin === null) {
+                return null;
+            }
+            // Its settings, theme and data types, and their versions before (as the front's).
+            if (preg_match('#^/api/editions/(' . Editions::ID . ')/(settings|theme|types)(/history|/restore)?$#D', $path, $m) === 1) {
+                $what = $m[2] . ($m[3] ?? '');
+                $row = $editions->find($m[1]);
+                $atRoot = $row !== null && $row['state'] === 'live' && $editions->folderOf($row) === null;
+                if ($method === 'GET') {
+                    if (($m[3] ?? '') === '/restore') {
+                        return null;
+                    }
+                    [$status, $reply] = $editionAdmin->get($m[1], $what);
+                    return [$status, $reply + ($atRoot && $status === 200 ? ['atRoot' => true] : [])];
+                }
+                if (($m[3] ?? '') === '/history') {
+                    return null;
+                }
+                // The one at the root is changed on the site's own screens, which write the same files (§2.1).
+                if ($atRoot) {
+                    return [409, ['ok' => false, 'reason' => 'edition-at-root', 'message' => '公開中のエディションの設定・色とスタイル・データの種類は、サイト設定・デザイン・データの種類の画面で変更します']];
+                }
+                return $editionAdmin->post($m[1], $what, $body);
+            }
+            if (preg_match('#^/api/editions/(' . Editions::ID . ')/remove$#D', $path, $m) === 1) {
+                return $method === 'POST' ? $editionAdmin->post($m[1], 'remove', $body) : null;
+            }
+            if ($method !== 'POST') {
                 return null;
             }
             // A switch writes two whole sites: it runs to its end even when the browser stops waiting.
@@ -1291,7 +1323,13 @@ $standalone = new Standalone(
             }
             return $editions->create(json_decode($body, true), $editionEnv, $editionCopy);
         }
-        return [200, ['ok' => true, 'editions' => $editions->exist() ? $editions->described() : []]];
+        // The list as the front's (whether a switch runs, the last one, for its undo), said to be a
+        // server on its own's: the screen offers what this one has (standalone-editions.md §2.3).
+        if ($editionAdmin !== null) {
+            [$status, $listed] = $editionAdmin->list();
+            return [$status, $listed + ['standalone' => true]];
+        }
+        return [200, ['ok' => true, 'editions' => $editions->exist() ? $editions->described() : [], 'standalone' => true]];
     },
     // The live edition, said by ping at the root, once the server keeps editions.
     here: $editionsKept && ($liveRow = $editions->live()) !== null ? Editions::said($liveRow) : null,
@@ -1303,7 +1341,7 @@ $standalone = new Standalone(
 $editionsWriting = null;
 // The editions' own ways are not held: making one waits for nothing, and the switch takes the lock
 // itself, for itself alone.
-if ($editionsKept && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/editions(?:/[^/]+/switch(?:/preview)?|/undo-switch)?$#D', explode('?', (string) ($_SERVER['REQUEST_URI'] ?? ''), 2)[0]) !== 1) {
+if ($editionsKept && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/editions(?:/[^/]+/(?:switch(?:/preview)?|settings|theme|types|remove|settings/restore|theme/restore|types/restore)|/undo-switch)?$#D', explode('?', (string) ($_SERVER['REQUEST_URI'] ?? ''), 2)[0]) !== 1) {
     $editionsWriting = $editions->lockShared();
     if ($editionsWriting === null) {
         http_response_code(409);
