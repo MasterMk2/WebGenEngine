@@ -10,6 +10,7 @@
 // everything the form does not show is kept as it was read.
 
 import { validateTheme } from '../source/js/render.mjs';
+import { words } from './words.mjs';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const plain = (v) => JSON.parse(JSON.stringify(v));
@@ -17,42 +18,50 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 // The words of the names schema.json gives (rendering.md §4, §4.1). A name it gives that is not here
 // is shown as it is (a schema newer than these words).
 const COLOR_WORDS = {
-  text: '文字色',
-  background: 'ページの背景色',
-  subtle: '薄い色（セクションの背景・表）',
-  primary: 'メインカラー（ボタン・リンク）',
-  'on-primary': 'メインカラーの上の文字色',
-  inverse: '濃い色（セクションの背景）',
-  'on-inverse': '濃い色の上の文字色',
-  border: '線の色（表・カード・ヘッダーなど）',
-  muted: '控えめな文字色',
-  notice: 'お知らせ枠の背景色',
-  'notice-border': 'お知らせ枠の線の色',
-  alert: '「注意」の文字色',
-  marker: 'マーカーの色',
+  text: words('theme-ui.color.text'),
+  background: words('theme-ui.color.background'),
+  subtle: words('theme-ui.color.subtle'),
+  primary: words('theme-ui.color.primary'),
+  'on-primary': words('theme-ui.color.on-primary'),
+  inverse: words('theme-ui.color.inverse'),
+  'on-inverse': words('theme-ui.color.on-inverse'),
+  border: words('theme-ui.color.border'),
+  muted: words('theme-ui.color.muted'),
+  notice: words('theme-ui.color.notice'),
+  'notice-border': words('theme-ui.color.notice-border'),
+  alert: words('theme-ui.color.alert'),
+  marker: words('theme-ui.color.marker'),
 };
-const SIZE_WORDS = { sm: '小さい文字', md: '本文の文字', lg: '大きい文字' };
-const SPACE_WORDS = { none: 'なし', xs: 'ごく小', sm: '小', md: '中', lg: '大', xl: '特大', '2xl': '最大' };
-const WIDTH_WORDS = { narrow: '狭い本文の幅', normal: '本文の幅', wide: '広い本文の幅' };
-const LOGO_WORDS = { lg: '大', md: '中', sm: '小' };
+const SIZE_WORDS = { sm: words('theme-ui.size.sm'), md: words('theme-ui.size.medium'), lg: words('theme-ui.size.lg') };
+const SPACE_WORDS = {
+  none: words('theme-ui.space.none'), xs: words('theme-ui.space.xs'), sm: words('theme-ui.space.sm'), md: words('theme-ui.space.medium'),
+  lg: words('theme-ui.space.lg'), xl: words('theme-ui.space.xl'), '2xl': words('theme-ui.space.2xl'),
+};
+const WIDTH_WORDS = { narrow: words('theme-ui.width.narrow'), normal: words('theme-ui.width.normal'), wide: words('theme-ui.width.wide') };
+const LOGO_WORDS = { lg: words('theme-ui.logo.lg'), md: words('theme-ui.logo.medium'), sm: words('theme-ui.logo.sm') };
 const DECOR_WORDS = {
-  heading2: ['見出し 2 のスタイル', { plain: 'なし', rule: 'メインカラーの文字と下の線', band: 'メインカラーを薄く敷いた帯', bar: '左にメインカラーの線' }],
-  heading3: ['見出し 3 のスタイル', { plain: 'なし', rule: '下にメインカラーの細い線', bar: '左にメインカラーの線' }],
-  shadow: ['カードの影', { soft: '影あり', none: '影なし' }],
-  header: ['サイトのヘッダー', { static: 'ページと一緒にスクロール', sticky: '画面の上部に固定' }],
+  heading2: [words('theme-ui.decor.heading2.label'), {
+    plain: words('theme-ui.decor.heading2.plain'), rule: words('theme-ui.decor.heading2.rule'),
+    band: words('theme-ui.decor.heading2.band'), bar: words('theme-ui.decor.heading2.bar'),
+  }],
+  heading3: [words('theme-ui.decor.heading3.label'), {
+    plain: words('theme-ui.decor.heading3.plain'), rule: words('theme-ui.decor.heading3.rule'), bar: words('theme-ui.decor.heading3.bar'),
+  }],
+  shadow: [words('theme-ui.decor.shadow.label'), { soft: words('theme-ui.decor.shadow.soft'), none: words('theme-ui.decor.shadow.none') }],
+  header: [words('theme-ui.decor.header.label'), { static: words('theme-ui.decor.header.static'), sticky: words('theme-ui.decor.header.sticky') }],
 };
 /** The button's weights offered: what the renderer takes (100 to 900 by 100), named where it helps. */
-export const WEIGHTS = [['100', '100'], ['200', '200'], ['300', '300'], ['400', '400（標準）'], ['500', '500'], ['600', '600'], ['700', '700（太字）'], ['800', '800'], ['900', '900']];
+export const WEIGHTS = [['100', '100'], ['200', '200'], ['300', '300'], ['400', words('theme-ui.weight.400')], ['500', '500'], ['600', '600'], ['700', words('theme-ui.weight.700')], ['800', '800'], ['900', '900']];
 
 // What to write in a field of each kind, said when the renderer refuses its value.
 const KIND_WORDS = {
-  color: '#rrggbb の形で入力してください（#rgb・#rrggbbaa も使えます）。例: #0b57d0',
-  length: '0 か、数値と単位（rem・em・px・%）で入力してください。例: 1rem',
-  breakpoint: '数値と単位（rem・em・px）で入力してください。例: 40rem',
-  size: '数値と単位（rem・em・px）で入力してください。例: 6.5rem',
-  lineHeight: '1〜3.99 の数値（小数点以下 2 桁まで）で入力してください。例: 1.7',
-  weight: '一覧から選んでください。',
-  choice: '一覧から選んでください。',
+  color: words('theme-ui.kind.color'),
+  length: words('theme-ui.kind.length'),
+  breakpoint: words('theme-ui.kind.breakpoint'),
+  size: words('theme-ui.kind.size'),
+  lineHeight: words('theme-ui.kind.line-height'),
+  weight: words('theme-ui.kind.weight'),
+  choice: words('theme-ui.kind.choice'),
 };
 /**
  * The form's groups of fields, from schema.json: each field's place in the theme (path: [group, name]
@@ -66,43 +75,43 @@ export function themeGroups(schema) {
   const f = (path, label, kind, { optional = false, choices, hint = '' } = {}) => ({ path, key: path.join('.'), label, kind, optional, hint, ...(choices ? { choices } : {}) });
   return [
     {
-      title: '色',
-      hint: '#rrggbb の形で入力するか、左の四角を押して選びます。「任意」の色は、空欄にすると使う場所ごとの既定の色になります。',
+      title: words('theme-ui.group.color.title'),
+      hint: words('theme-ui.group.color.hint'),
       fields: [
         ...list(t.color).map((k) => f(['color', k], COLOR_WORDS[k] ?? k, 'color')),
         ...list(t.colorOptional).map((k) => f(['color', k], COLOR_WORDS[k] ?? k, 'color', { optional: true })),
       ],
     },
     {
-      title: '文字サイズと行間',
-      hint: '文字サイズは、数値と単位（rem・em・px・%）で入力します。例: 1rem',
+      title: words('theme-ui.group.font.title'),
+      hint: words('theme-ui.group.font.hint'),
       fields: [
         ...list(t.fontSize).map((k) => f(['fontSize', k], SIZE_WORDS[k] ?? k, 'length')),
-        f(['font', 'lineHeight'], '本文の行間', 'lineHeight', { optional: true, hint: '単位なしの 1〜3.99 の数値です。例: 1.7。空欄なら既定値（1.7）' }),
-        f(['font', 'buttonWeight'], 'ボタンの文字の太さ', 'weight', { optional: true, choices: WEIGHTS }),
+        f(['font', 'lineHeight'], words('theme-ui.field.line-height.label'), 'lineHeight', { optional: true, hint: words('theme-ui.field.line-height.hint') }),
+        f(['font', 'buttonWeight'], words('theme-ui.field.button-weight.label'), 'weight', { optional: true, choices: WEIGHTS }),
       ],
     },
-    { title: '余白', hint: '0 か、数値と単位（rem・em・px・%）で入力します。例: 1rem', fields: list(schema?.tokens?.space).map((k) => f(['space', k], SPACE_WORDS[k] ?? k, 'length')) },
+    { title: words('theme-ui.group.space.title'), hint: words('theme-ui.group.space.hint'), fields: list(schema?.tokens?.space).map((k) => f(['space', k], SPACE_WORDS[k] ?? k, 'length')) },
     {
-      title: '幅と角',
-      hint: '0 か、数値と単位（rem・em・px・%）で入力します。例: 64rem',
+      title: words('theme-ui.group.width.title'),
+      hint: words('theme-ui.group.width.hint'),
       fields: [
         ...list(t.width).map((k) => f(['width', k], WIDTH_WORDS[k] ?? k, 'length')),
-        f(['breakpoint'], 'スマホ表示に切り替える幅', 'breakpoint', { hint: '画面幅がこれより狭いと、スマホ表示になります。0 と % は使えません。' }),
-        f(['radius'], '角の丸み', 'length'),
+        f(['breakpoint'], words('theme-ui.field.breakpoint.label'), 'breakpoint', { hint: words('theme-ui.field.breakpoint.hint') }),
+        f(['radius'], words('theme-ui.field.radius.label'), 'length'),
       ],
     },
     {
-      title: 'スタイル',
-      hint: 'どれも任意です。「既定」はこれまでの見た目のままです。',
+      title: words('theme-ui.group.decor.title'),
+      hint: words('theme-ui.group.decor.hint'),
       fields: Object.entries(isObject(t.decor) ? t.decor : {}).map(([k, values]) => {
-        const [label, words] = DECOR_WORDS[k] ?? [k, {}];
-        return f(['decor', k], label, 'choice', { optional: true, choices: list(values).map((v) => [v, words[v] ?? v]) });
+        const [label, valueLabels] = DECOR_WORDS[k] ?? [k, {}];
+        return f(['decor', k], label, 'choice', { optional: true, choices: list(values).map((v) => [v, valueLabels[v] ?? v]) });
       }),
     },
     {
-      title: 'ロゴのサイズ',
-      hint: '一覧でロゴを正方形の枠に並べるときの、枠の 1 辺の長さです。どれも任意で、数値と単位（rem・em・px）で入力します。例: 6.5rem',
+      title: words('theme-ui.group.logo.title'),
+      hint: words('theme-ui.group.logo.hint'),
       fields: list(t.logo).map((k) => f(['logo', k], LOGO_WORDS[k] ?? k, 'size', { optional: true })),
     },
   ].filter((g) => g.fields.length > 0);
@@ -113,9 +122,9 @@ export const themeFields = (groups) => groups.flatMap((g) => g.fields);
 
 // Values of the theme no field shows, kept as read, that an import may set (rendering.md §8): their words.
 const UNSHOWN_WORDS = {
-  'fontSize.h1': '見出し 1 の文字サイズ（広い画面）',
-  'fontSize.h2': '見出し 2 の文字サイズ（広い画面）',
-  'fontSize.h3': '見出し 3 の文字サイズ（広い画面）',
+  'fontSize.h1': words('theme-ui.unshown.h1'),
+  'fontSize.h2': words('theme-ui.unshown.h2'),
+  'fontSize.h3': words('theme-ui.unshown.h3'),
 };
 
 /** A theme's key in words: its field's name, else the words of one no field shows, else the key itself. */
@@ -176,7 +185,7 @@ export function themeProblems(schema, theme, defaults, fields) {
     const value = themeValue(theme, f.path);
     if (value === '' && f.optional) continue;
     const refused = refusalOf(schema, withThemeValue(defaults, f, value));
-    if (refused !== null && refused.key === f.key) out[f.key] = value === '' ? '値を入力してください。' : KIND_WORDS[f.kind];
+    if (refused !== null && refused.key === f.key) out[f.key] = value === '' ? words('theme-ui.problem.required') : KIND_WORDS[f.kind];
   }
   return out;
 }
@@ -188,9 +197,9 @@ export function themeProblems(schema, theme, defaults, fields) {
 export function otherProblem(schema, theme, fields) {
   const refused = refusalOf(schema, theme);
   if (refused === null || fields.some((f) => f.key === refused.key)) return null;
-  const where = refused.key === '' ? '' : `（設定名: ${refused.key}）`;
-  if (refused.key === 'font' || refused.key.startsWith('font.')) return `フォントの指定に、使えない値があります${where}。「フォント」の画面で選び直すか、サーバー管理者に連絡してください。`;
-  return `この画面に無い項目に、使えない値があります${where}。サーバー管理者に連絡してください。`;
+  const where = refused.key === '' ? '' : words('theme-ui.other.where', { key: refused.key });
+  if (refused.key === 'font' || refused.key.startsWith('font.')) return words('theme-ui.other.font', { where });
+  return words('theme-ui.other.field', { where });
 }
 
 /** A colour the colour chooser can show (#rrggbb), or null; a #rrggbbaa shows its colour, its alpha kept in the text. */
@@ -230,8 +239,8 @@ export function themeBody(theme, hash) {
 }
 
 const REFUSED = {
-  'theme-stylesheet': 'フォントの読み込み先は、この画面では変更できません。フォントは「フォント」の画面で選んでください。',
-  'theme-changed': 'ほかの人が先にこのサイトの色・スタイルを変更しました。「再読み込み」を押してから、もう一度変更してください。',
+  'theme-stylesheet': words('theme-ui.refused.stylesheet'),
+  'theme-changed': words('theme-ui.refused.changed'),
 };
 
 /**
@@ -243,10 +252,15 @@ export function themeRefusal(res, fields, manageRefusal) {
   if (res?.reason === 'theme-invalid') {
     const field = fields.find((f) => f.key === res.key) ?? null;
     if (field !== null) return { field: field.key, text: KIND_WORDS[field.kind] };
-    return { field: null, text: `色・スタイルに使えない値があります${typeof res.key === 'string' && res.key !== '' ? `（設定名: ${res.key}）` : ''}。` };
+    return {
+      field: null,
+      text: typeof res.key === 'string' && res.key !== ''
+        ? words('theme-ui.refused.invalid-key', { key: res.key })
+        : words('theme-ui.refused.invalid'),
+    };
   }
   if (Object.hasOwn(REFUSED, res?.reason)) return { field: null, text: REFUSED[res.reason] };
-  return { field: null, text: manageRefusal(res, '保存できませんでした。もう一度試してください。') };
+  return { field: null, text: manageRefusal(res, words('theme-ui.refused.save-failed')) };
 }
 
 // ------------------------------------------------------------ the versions before (site-settings.md §6)
@@ -290,7 +304,7 @@ export function historySwatches(theme, defaults) {
 
 /** Asked before a version is put back; $unsaved: the form holds changes not saved. */
 export function restoreQuestion(label, unsaved) {
-  return `「${label}」の色・スタイルを復元しますか？\n公開中のページも更新します。今の色・スタイルは履歴に残るので、あとで戻せます。${unsaved ? '\nこの画面で保存していない変更は失われます。' : ''}`;
+  return words(unsaved ? 'theme-ui.restore.ask-unsaved' : 'theme-ui.restore.ask', { label });
 }
 
 /**
@@ -300,24 +314,26 @@ export function restoreQuestion(label, unsaved) {
  */
 export function themeUnsavedWords(done, paths, later) {
   if (!Array.isArray(paths) || paths.length === 0) return '';
-  const more = paths.length > 1 ? ` ほか ${paths.length - 1} 件` : '';
-  return `${done}が、サーバーに書き込めなかったファイルがあります（${paths[0]}${more}）。公開中のページは前の見た目のままです。サーバーの空き容量を確認してください。${later ? '書き込めるようになれば、自動で書き直します。' : '空きができたら、もう一度操作してください。'}`;
+  const files = paths.length > 1 ? paths[0] + words('theme-ui.unsaved.more', { count: paths.length - 1 }) : paths[0];
+  return words(later ? 'theme-ui.unsaved.later' : 'theme-ui.unsaved.retry', { done, files });
 }
 
 /** Said once a version is put back, with the published pages written again. */
 export function restoredWords(label, rewrote) {
-  return `「${label}」の色・スタイルを復元しました。${Number.isInteger(rewrote) && rewrote > 0 ? `公開中のページ ${rewrote} 件を更新しました。` : ''}`;
+  return Number.isInteger(rewrote) && rewrote > 0
+    ? words('theme-ui.restore.done-rewrote', { label, count: rewrote })
+    : words('theme-ui.restore.done', { label });
 }
 
 const RESTORE_REFUSED = {
   'theme-changed': REFUSED['theme-changed'],
-  'version-unknown': 'この版は見つかりません。履歴を再読み込みしてください。',
-  'theme-invalid': 'この版は今の色・スタイルの決まりに合わないため、復元できません。',
-  'theme-stylesheet': 'この版はフォントの読み込み先が今と違うため、この画面では復元できません。フォントは「フォント」の画面で選んでください。',
+  'version-unknown': words('theme-ui.restore-refused.version-unknown'),
+  'theme-invalid': words('theme-ui.restore-refused.theme-invalid'),
+  'theme-stylesheet': words('theme-ui.restore-refused.theme-stylesheet'),
 };
 
 /** The server's refusal of putting a version back, in the screen's words. */
 export function restoreRefusal(res, manageRefusal) {
-  return Object.hasOwn(RESTORE_REFUSED, res?.reason) ? RESTORE_REFUSED[res.reason] : manageRefusal(res, '復元できませんでした。もう一度試してください。');
+  return Object.hasOwn(RESTORE_REFUSED, res?.reason) ? RESTORE_REFUSED[res.reason] : manageRefusal(res, words('theme-ui.restore-refused.failed'));
 }
 

@@ -1,0 +1,7 @@
+{
+  "seo.problem.too-long": "Search result title must be {max} characters or fewer.",
+  "seo.problem.bad-chars": "Search result title cannot contain direction-changing or invisible characters.",
+  "seo.hint.count": "{count} / {max} characters (site name is not appended)",
+  "seo.hint.empty-top": "When empty, uses “Site name”.",
+  "seo.hint.empty-page": "When empty, uses “Page title – Site name”."
+}

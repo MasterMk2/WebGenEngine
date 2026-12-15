@@ -4,9 +4,11 @@
 // part-post (posts), part-posts (the blog's lists), part-page (pages) or part-front (the top page),
 // and with languages part-page-en, part-front-en (§3.7.11).
 
+import { words } from './words.mjs';
+
 export const LAYOUT_KINDS = ['post', 'posts', 'page', 'front'];
 /** What the screens call each kind (wording.md §3.7: 「レイアウト（記事）」). */
-export const KIND_WORDS = { post: '記事', posts: '記事一覧', page: 'ページ', front: 'トップ' };
+export const KIND_WORDS = { post: words('layout.kind.post'), posts: words('layout.kind.posts'), page: words('layout.kind.page'), front: words('layout.kind.front') };
 const LAYOUT_ID = /^part-(post|posts|page|front)(?:-([a-z]{2}))?$/;
 
 /** The id of the layout of `kind` (in `lang` for another language's pages and top). */
@@ -23,7 +25,9 @@ export function layoutOf(id) {
 
 /** A layout's name: レイアウト（記事）, レイアウト（ページ・英語）. */
 export function layoutTitle(kind, langWords = null) {
-  return `レイアウト（${KIND_WORDS[kind]}${langWords ? `・${langWords}` : ''}）`;
+  return langWords
+    ? words('layout.title-lang', { kind: KIND_WORDS[kind], lang: langWords })
+    : words('layout.title', { kind: KIND_WORDS[kind] });
 }
 
 /**
@@ -59,9 +63,9 @@ export function layoutRows(ping, listed, langWords = {}) {
 /** What each row says of its state, and what its button does. */
 export function layoutStateWords(row) {
   if (!row.made) {
-    return row.kind === 'front' ? 'まだありません（無いときは、トップにもページのレイアウトを使います）' : 'まだありません（今の決まった見た目で表示しています）';
+    return words(row.kind === 'front' ? 'layout.state.none-front' : 'layout.state.none');
   }
-  return row.published ? '公開中' : '下書き（まだ使われていません）';
+  return words(row.published ? 'layout.state.published' : 'layout.state.draft');
 }
 
 /**
@@ -129,14 +133,14 @@ export function layoutMenu(schema, kind, doc = null) {
     .filter((c) => (c.layout?.kinds ?? []).includes(kind) || (anywhere.includes(c.name) && kind !== null))
     .filter((c) => !(c.layout?.once && has(c.name)))
     .flatMap((c) => (c.name === 'PostTerms' || c.name === 'TermList'
-      ? [['categories', 'カテゴリー'], ['tags', 'タグ']].map(([k, w]) => ({ name: c.name, props: { kind: k }, label: `${PART_NAMES[c.name]}（${w}）` }))
-      : [{ name: c.name, props: c.name === 'Aside' ? { 'aria-label': 'サイドバー' } : {}, label: PART_NAMES[c.name] ?? c.name }]));
+      ? [['categories', words('layout.term.categories')], ['tags', words('layout.term.tags')]].map(([k, w]) => ({ name: c.name, props: { kind: k }, label: words('layout.menu.term-label', { part: PART_NAMES[c.name], kind: w }) }))
+      : [{ name: c.name, props: c.name === 'Aside' ? { 'aria-label': words('layout.part.aside') } : {}, label: PART_NAMES[c.name] ?? c.name }]));
 }
 
 /** The layouts' parts as the screens name them (wording.md §3.7). */
 export const PART_NAMES = {
-  Content: '本文', PostTitle: '記事のタイトル', PostDate: '日付', PostTerms: '記事のカテゴリー・タグ', PostPager: '前後の記事',
-  ListTitle: '一覧の見出し', PostList: '記事の一覧', RecentPosts: '最近の記事', TermList: 'カテゴリー・タグの一覧', Aside: 'サイドバー', BlogLink: 'ブログへのリンク',
+  Content: words('layout.part.content'), PostTitle: words('layout.part.post-title'), PostDate: words('layout.part.post-date'), PostTerms: words('layout.part.post-terms'), PostPager: words('layout.part.post-pager'),
+  ListTitle: words('layout.part.list-title'), PostList: words('layout.part.post-list'), RecentPosts: words('layout.part.recent-posts'), TermList: words('layout.part.term-list'), Aside: words('layout.part.aside'), BlogLink: words('layout.part.blog-link'),
 };
 
 /**
@@ -145,15 +149,15 @@ export const PART_NAMES = {
  */
 export function frameWords(type, props, { kind = 'post', title = null, date = null, blogTitle = '' } = {}) {
   switch (type) {
-    case 'Content': return kind === 'post' ? '（ここに記事の本文が入ります）' : '（ここにページの内容が入ります）';
-    case 'PostTitle': return title ?? '記事のタイトル（見本）';
-    case 'PostDate': return date ?? '2026年12月11日（見本の日付）';
-    case 'PostTerms': return props?.kind === 'tags' ? 'タグ：見本のタグ' : 'カテゴリー：見本のカテゴリー';
-    case 'PostPager': return '‹ 前の記事（見本）　次の記事 ›（見本）';
-    case 'ListTitle': return `${blogTitle || 'ブログの名前'}（一覧の見出し。カテゴリーのページでは、その名前と説明）`;
-    case 'PostList': return '（ここに記事の一覧が入ります。公開中の記事が新しい順に並びます）';
-    case 'RecentPosts': return `最近の記事（新しい ${props?.count ?? 5} 件）`;
-    case 'TermList': return props?.kind === 'tags' ? 'タグの一覧' : 'カテゴリーの一覧';
+    case 'Content': return words(kind === 'post' ? 'layout.frame.content-post' : 'layout.frame.content-page');
+    case 'PostTitle': return title ?? words('layout.frame.post-title');
+    case 'PostDate': return date ?? words('layout.frame.post-date');
+    case 'PostTerms': return words(props?.kind === 'tags' ? 'layout.frame.post-terms-tags' : 'layout.frame.post-terms-categories');
+    case 'PostPager': return words('layout.frame.post-pager');
+    case 'ListTitle': return words('layout.frame.list-title', { blog: blogTitle || words('layout.frame.list-title-default') });
+    case 'PostList': return words('layout.frame.post-list');
+    case 'RecentPosts': return words('layout.frame.recent-posts', { count: props?.count ?? 5 });
+    case 'TermList': return words(props?.kind === 'tags' ? 'layout.frame.term-list-tags' : 'layout.frame.term-list-categories');
     default: return PART_NAMES[type] ?? type;
   }
 }
@@ -163,7 +167,7 @@ export function frameWords(type, props, { kind = 'post', title = null, date = nu
  * (Blog::framePost, Blog::contentsList), so that publishing it at once changes little. A page and the
  * top have no frame: their layout is their words alone, to put a sidebar or the like around.
  */
-export function layoutSource(kind, { blogTitle = 'ブログ' } = {}) {
+export function layoutSource(kind, { blogTitle = words('layout.source.default-blog-title') } = {}) {
   const name = String(blogTitle).replace(/[<>&]/g, '');
   if (kind === 'post') {
     return [
@@ -181,7 +185,7 @@ export function layoutSource(kind, { blogTitle = 'ブログ' } = {}) {
       '  <Stack gap="sm">',
       '    <PostTerms kind="tags" />',
       '    <PostPager />',
-      '    <Text size="sm"><BlogLink>‹ 記事の一覧へ</BlogLink></Text>',
+      '    <Text size="sm"><BlogLink>' + words('layout.source.to-posts') + '</BlogLink></Text>',
       '  </Stack>',
       '</Section>',
       '',
@@ -209,17 +213,17 @@ export function layoutSource(kind, { blogTitle = 'ブログ' } = {}) {
  */
 export function layoutImpactWords(layout, listed, mainLang = null) {
   const rows = [...(Array.isArray(listed?.pages) ? listed.pages : []), ...(Array.isArray(listed?.sitePages) ? listed.sitePages : [])].filter((p) => p?.published === true);
-  if (layout.kind === 'posts') return '公開すると、ブログの記事一覧と、カテゴリー・タグのページの見た目がすぐに変わります。公開しますか？';
+  if (layout.kind === 'posts') return words('layout.impact.posts');
   if (layout.kind === 'post') {
     const n = rows.filter((p) => p.kind === 'post').length;
-    return n === 0 ? null : `公開すると、公開中の記事 ${n} 件の見た目がすぐに変わります（「レイアウトを使わない」にしたものを除く）。公開しますか？`;
+    return n === 0 ? null : words('layout.impact.post', { count: n });
   }
   // A site's pages of the layout's language (the main one's: those with no language or the main one).
   const own = (p) => (layout.lang === null ? (p.lang ?? mainLang) === mainLang : p.lang === layout.lang);
   const pages = rows.filter((p) => p.kind !== 'post' && typeof p.path === 'string' && p.path !== '404.html' && own(p));
   const isTop = (p) => p.id === 'top' || p.path === 'index.html' || p.path === `${layout.lang}/index.html`;
-  if (layout.kind === 'front') return pages.some(isTop) ? '公開すると、トップの見た目がすぐに変わります。公開しますか？' : null;
+  if (layout.kind === 'front') return pages.some(isTop) ? words('layout.impact.front') : null;
   const frontLive = (listed?.layouts ?? []).some((l) => l?.id === layoutId('front', layout.lang) && l.published === true);
   const n = pages.filter((p) => !(frontLive && isTop(p))).length;
-  return n === 0 ? null : `公開すると、公開中のページ ${n} 件の見た目がすぐに変わります（「レイアウトを使わない」にしたものを除く）。公開しますか？`;
+  return n === 0 ? null : words('layout.impact.page', { count: n });
 }

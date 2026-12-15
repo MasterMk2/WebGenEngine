@@ -1,0 +1,7 @@
+{
+  "seo.problem.too-long": "検索結果のタイトルは {max} 文字以内にしてください",
+  "seo.problem.bad-chars": "検索結果のタイトルに、書字方向を変える文字や表示されない文字は使えません",
+  "seo.hint.count": "{count} / {max} 文字（サイトの名前は付けません）",
+  "seo.hint.empty-top": "空のときは「サイトの名前」になります",
+  "seo.hint.empty-page": "空のときは「ページのタイトル – サイトの名前」になります"
+}

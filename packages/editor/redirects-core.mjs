@@ -2,29 +2,31 @@
 // without the DOM: its state in words, where it came from, the summary, and the rows a filter leaves.
 // The server decides each one's state (Api::redirectPlan); these only put it in words.
 
+import { words } from './words.mjs';
+
 /** Why one is stopped, by the server's state. */
 const STOPPED = {
-  same: '転送先と同じアドレスです',
-  page: 'このアドレスには WebGenEngine のページがあります（ページが優先です）',
-  reserved: 'WebGenEngine が使うアドレスです',
-  file: 'このアドレスには WebGenEngine が作成したファイルがあります',
-  occupied: 'このアドレスには WebGenEngine 以外で置かれたファイルがあります（そのファイルは削除しません）',
-  editor: '編集画面のアドレスです',
-  edition: 'エディションを使うサイトでは転送しません',
-  none: '転送できません',
+  same: words('redirects.stopped.same'),
+  page: words('redirects.stopped.page'),
+  reserved: words('redirects.stopped.reserved'),
+  file: words('redirects.stopped.file'),
+  occupied: words('redirects.stopped.occupied'),
+  editor: words('redirects.stopped.editor'),
+  edition: words('redirects.stopped.edition'),
+  none: words('redirects.stopped.none'),
 };
 
 /** Why one goes without the server's own 301 (lineWhy). */
 const NO_LINE = {
-  'not-ascii': '日本語などを含むアドレスはサーバーの設定に書けないため、案内ページだけで転送します',
-  'too-many': 'サーバーの設定に書けるのは 1,000 件までのため、案内ページだけで転送します',
-  'no-site-url': 'サイトのアドレスが設定されていないため、案内ページだけで転送します',
+  'not-ascii': words('redirects.no-line.not-ascii'),
+  'too-many': words('redirects.no-line.too-many'),
+  'no-site-url': words('redirects.no-line.no-site-url'),
 };
 
 /** Why one goes without a page put at the old address (pageWhy). */
 const NO_PAGE = {
-  'not-a-page': 'このアドレスには案内ページを置けないため（.php などのファイル名）、サーバーの設定だけで転送します',
-  'too-many': '案内ページは 5,000 件までのため、サーバーの設定だけで転送します',
+  'not-a-page': words('redirects.no-page.not-a-page'),
+  'too-many': words('redirects.no-page.too-many'),
 };
 
 /**
@@ -34,29 +36,35 @@ const NO_PAGE = {
  */
 export function stateOf(row, siteBlock = 'on') {
   if (row.state === 'not-live') {
-    return { label: '停止中', active: false, why: row.title === null ? '転送先のページは削除されています' : `転送先「${row.title}」が公開されていません（公開すると転送します）` };
+    return {
+      label: words('redirects.state.stopped'),
+      active: false,
+      why: row.title === null ? words('redirects.state.not-live-deleted') : words('redirects.state.not-live-draft', { title: row.title }),
+    };
   }
-  if (row.state !== 'active') return { label: '停止中', active: false, why: STOPPED[row.state] ?? STOPPED.none };
+  if (row.state !== 'active') return { label: words('redirects.state.stopped'), active: false, why: STOPPED[row.state] ?? STOPPED.none };
   const line = row.line && siteBlock === 'on';
-  if (line && row.page) return { label: '転送中', active: true, why: '' };
-  if (row.page) return { label: '転送中（案内ページ）', active: true, why: row.line ? '' : (NO_LINE[row.lineWhy] ?? '') };
-  if (line) return { label: '転送中（サーバーの設定）', active: true, why: NO_PAGE[row.pageWhy] ?? '' };
+  if (line && row.page) return { label: words('redirects.state.active'), active: true, why: '' };
+  if (row.page) return { label: words('redirects.state.active-page'), active: true, why: row.line ? '' : (NO_LINE[row.lineWhy] ?? '') };
+  if (line) return { label: words('redirects.state.active-server'), active: true, why: NO_PAGE[row.pageWhy] ?? '' };
   // A 301 line only, while the site's folder has no block for it: nothing sends the reader on.
-  return { label: '停止中', active: false, why: 'このアドレスには案内ページを置けず、サーバーの設定にもまだ書いていないため、転送できません' };
+  return { label: words('redirects.state.stopped'), active: false, why: words('redirects.state.neither') };
 }
 
 /** Where one came from, and when (「WordPress からインポート・12月11日」). */
 export function originOf(row, now = new Date()) {
-  const what = row.origin === 'moved' ? 'ページのアドレスの変更' : 'WordPress からインポート';
+  const what = words(row.origin === 'moved' ? 'redirects.origin.moved' : 'redirects.origin.import');
   const d = new Date(row.at);
-  const day = d.getFullYear() === now.getFullYear() ? `${d.getMonth() + 1}月${d.getDate()}日` : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
-  return `${what}・${day}`;
+  const day = d.getFullYear() === now.getFullYear()
+    ? words('redirects.origin.day', { month: d.getMonth() + 1, day: d.getDate() })
+    : words('redirects.origin.day-year', { year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate() });
+  return words('redirects.origin.format', { what, day });
 }
 
 /** Where it leads, for its line: the title and the address, or why there is none. */
 export function targetOf(row) {
-  if (row.to === null) return row.title === null ? '（削除されたページ）' : `${row.title}（公開されていません）`;
-  return row.title === null ? row.to : `${row.title}（${row.to}）`;
+  if (row.to === null) return row.title === null ? words('redirects.target.deleted') : words('redirects.target.unpublished', { title: row.title });
+  return row.title === null ? row.to : words('redirects.target.with-title', { title: row.title, to: row.to });
 }
 
 /**
@@ -66,25 +74,29 @@ export function targetOf(row) {
 export function summaryLines(counts, siteBlock) {
   if (counts.total === 0) return [];
   const stopped = counts.total - counts.active;
-  const lines = [`転送 ${counts.total} 件（転送中 ${counts.active} 件${stopped > 0 ? `・停止中 ${stopped} 件` : ''}）`];
+  const lines = [
+    stopped > 0
+      ? words('redirects.summary.totals-stopped', { count: counts.total, active: counts.active, stopped })
+      : words('redirects.summary.totals', { count: counts.total, active: counts.active }),
+  ];
   if (siteBlock === 'off') {
-    lines.push('このサーバーではサーバーの設定に書かない設定のため、すべて案内ページで転送します（設定名: siteHtaccess）。');
+    lines.push(words('redirects.summary.site-off'));
   } else if (siteBlock === 'none') {
-    lines.push('まだサイトのフォルダにサーバーの設定を書いていないため、今は案内ページで転送します。ページを公開すると書きます。サイトにほかのプログラムがあるときは書きません（詳細: .htaccess）。');
+    lines.push(words('redirects.summary.site-none'));
   } else if (counts.active > 0) {
-    lines.push(`サーバーの設定で転送 ${counts.lines} 件・案内ページで転送 ${counts.pages} 件`);
+    lines.push(words('redirects.summary.breakdown', { lines: counts.lines, pages: counts.pages }));
   }
   // Past a limit (redirects.md §8): said here too, not only in each row.
-  if ((counts.linesOver ?? 0) > 0) lines.push(`サーバーの設定に書けるのは 1,000 件までのため、${counts.linesOver} 件は案内ページだけで転送します。`);
-  if ((counts.pagesOver ?? 0) > 0) lines.push(`案内ページは 5,000 件までのため、${counts.pagesOver} 件はサーバーの設定だけで転送します。`);
+  if ((counts.linesOver ?? 0) > 0) lines.push(words('redirects.summary.lines-over', { count: counts.linesOver }));
+  if ((counts.pagesOver ?? 0) > 0) lines.push(words('redirects.summary.pages-over', { count: counts.pagesOver }));
   return lines;
 }
 
 /** The filter's choices: all, sent on, stopped. */
 export const FILTERS = [
-  { value: 'all', label: 'すべて' },
-  { value: 'active', label: '転送中' },
-  { value: 'stopped', label: '停止中' },
+  { value: 'all', label: words('redirects.filter.all') },
+  { value: 'active', label: words('redirects.filter.active') },
+  { value: 'stopped', label: words('redirects.filter.stopped') },
 ];
 
 /** The rows a filter leaves: by state, and by words in the old address, the new one or the title. */
@@ -101,6 +113,6 @@ export function filterRows(rows, { state = 'all', query = '' } = {}) {
 /** The line that says how many the filter shows (「12 件を表示」「該当する転送はありません」). */
 export function shownLine(shown, total, filtered) {
   if (total === 0) return '';
-  if (shown === 0) return '条件に一致する転送はありません。絞り込みを解除してください。';
-  return filtered ? `${total} 件中 ${shown} 件を表示` : `${shown} 件`;
+  if (shown === 0) return words('redirects.shown.empty');
+  return filtered ? words('redirects.shown.filtered', { count: total, shown }) : words('redirects.shown.all', { count: shown });
 }
