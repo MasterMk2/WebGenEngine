@@ -535,6 +535,14 @@ if (TestDb::onMysql()) {
     [$status, $body] = $http('GET', '/api/redirects');
     $moved = array_values(array_filter($body['redirects'] ?? [], static fn (array $r): bool => $r['from'] === '/host-news/'))[0] ?? [];
     check($status === 200 && ($body['siteBlock'] ?? null) === 'away' && ($body['counts']['lines'] ?? null) === 0 && ($moved['line'] ?? null) === false && ($moved['lineWhy'] ?? null) === 'site-away' && ($moved['page'] ?? null) === true && ($moved['state'] ?? null) === 'active', 'the screen of old addresses counts no 301 line, and says why: ' . json_encode([$body['siteBlock'] ?? null, $body['counts'] ?? null, $moved], JSON_UNESCAPED_UNICODE));
+    // Old addresses that are neither a folder nor a page's file, as an import may keep them: there no 301 line
+    // sends them on, so the page is put as a folder's (/host-plain → host-plain/index.html), never for a script's name.
+    (new PDO('sqlite:' . $data . '/wge.sqlite'))->exec("INSERT INTO redirects (from_path, to_kind, to_id, origin, run, at) VALUES ('/host-plain', 'page', 'h1', 'import', NULL, 0), ('/host-old.php', 'page', 'h1', 'import', NULL, 0)");
+    check($publish('', 'h2', '別アドレスのお知らせ 2', 'host-more/index.html') === 200, 'another page published there');
+    check(str_contains((string) @file_get_contents($siteDir . '/2026/host-plain/index.html'), '../host-topics/') && !file_exists($siteDir . '/2026/host-old.php'), '/host-plain gets its page as a folder\'s, a script\'s name none');
+    [$status, $body] = $http('GET', '/api/redirects');
+    $byFrom = array_column($body['redirects'] ?? [], null, 'from');
+    check(($byFrom['/host-plain']['page'] ?? null) === true && ($byFrom['/host-plain']['state'] ?? null) === 'active' && ($byFrom['/host-plain']['lineWhy'] ?? null) === 'site-away' && ($byFrom['/host-old.php']['state'] ?? null) === 'none' && ($byFrom['/host-old.php']['pageWhy'] ?? null) === 'not-a-page', 'the screen: /host-plain sent on by its page, /host-old.php stopped: ' . json_encode([$byFrom['/host-plain'] ?? null, $byFrom['/host-old.php'] ?? null], JSON_UNESCAPED_UNICODE));
     // A folder whose address would be the site's own (www. or not) is refused.
     [$status, $body] = $http('POST', '/api/editions/2027/switch/preview', ['folder' => 'www']);
     $problem = array_values(array_filter($body['problems'] ?? [], static fn (array $p): bool => ($p['reason'] ?? null) === 'folder-host'))[0] ?? null;

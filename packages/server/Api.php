@@ -255,7 +255,8 @@ final class Api
          * The site is an edition seen at an address of its own (editions.md §14.11, standalone-
          * editions.md §0.6): the site's .htaccess is the site's top's, another host's root, so no old
          * address goes out by a 301 line there (lineWhy "site-away"); the pages put at the old
-         * addresses send them on. False: as before.
+         * addresses send them on, those that are neither a folder nor a page's file as a folder's
+         * (Redirects::stubOf's $asFolder). False: as before.
          */
         private readonly bool $siteAway = false,
     ) {
@@ -4883,7 +4884,8 @@ final class Api
         foreach ($all as $from => $row) {
             $target = $targets[$row['kind'] . ':' . $row['id']] ?? ['address' => null, 'title' => null];
             $address = $target['address'];
-            $stub = Redirects::stubOf($from);
+            // Seen at an address of its own, an address of any form but a script's has its page (as a folder's).
+            $stub = Redirects::stubOf($from, $this->siteAway);
             $state = match (true) {
                 $this->redirectsStopped() => 'edition',
                 $address === null => 'not-live',
