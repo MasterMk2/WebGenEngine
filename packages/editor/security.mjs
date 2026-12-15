@@ -7,6 +7,9 @@
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import { acceptQuestion, acceptRefusal, acceptReloads, configsWords, findingWords, itemWords, LEVEL_WORDS, lineAtWords, linesWords, movedWords, moveRefusal, PLACE_WORDS, placeWords, quarantineQuestion, refusalReloads, restoreQuestion, siteScriptItem, siteScriptResult, sinceWords, summaryWords } from './security-core.mjs';
 import { weighty } from './reauth.mjs';
+import { applyWords, endSentence, words } from './words.mjs';
+
+applyWords();
 
 const $ = (id) => document.getElementById(id);
 const LEVELS = ['alert', 'notice', 'ok'];
@@ -77,15 +80,15 @@ async function readable(path) {
 
 async function load() {
   $('recheck').disabled = true;
-  status('確認しています…');
+  status(words('security.checking'));
   const res = await call('/security');
   $('recheck').disabled = false;
   if (!res.ok) {
     if (signedOut(res)) offerSignIn(load);
     // An answer that is not the server's (an error page): say so, not only that a WAF may have stopped it.
-    status(res.reason === 'forbidden' ? 'この画面は管理者だけが利用できます。'
-      : res.reason === 'blocked' ? 'セキュリティの状態を確認できませんでした。サーバーが正しい応答を返しませんでした（サーバー内のエラーか、サーバーの防御機能（WAF）が止めた可能性があります）。サーバー管理者に、サーバーのエラーログを確認してもらってください。'
-        : said(res, 'このサーバーでは、この画面を利用できません。'), 'error');
+    status(res.reason === 'forbidden' ? words('security.err.forbidden')
+      : res.reason === 'blocked' ? words('security.err.blocked')
+        : said(res, words('security.err.unavail')), 'error');
     return;
   }
   report = res;
@@ -109,15 +112,15 @@ function draw() {
     $(`group-${level}`).hidden = mine.length === 0;
   }
   const at = new Date(report.now);
-  status(`${summaryWords(counts)}（${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')} に確認）`, counts.alert > 0 ? 'alert' : '');
+  status(words('security.status.line', { summary: summaryWords(counts), hour: at.getHours(), minute: String(at.getMinutes()).padStart(2, '0') }), counts.alert > 0 ? 'alert' : '');
   $('recheck').hidden = false;
   $('security-hint').hidden = false;
 }
 
 function row(item, thisYear) {
-  const words = itemWords(item, report.now, thisYear);
-  const body = el('div', { className: 'sec-body' }, el('h3', { textContent: words.title }), el('p', { textContent: words.text }));
-  if (words.link) body.append(el('p', {}, el('a', { className: 'link', href: words.link.href, textContent: words.link.text })));
+  const itemText = itemWords(item, report.now, thisYear);
+  const body = el('div', { className: 'sec-body' }, el('h3', { textContent: itemText.title }), el('p', { textContent: itemText.text }));
+  if (itemText.link) body.append(el('p', {}, el('a', { className: 'link', href: itemText.link.href, textContent: itemText.link.text })));
   if (item.id === 'files' && item.state === 'checked') body.append(...filesDetail(item, thisYear));
   return el('li', { className: `sec-item ${item.level}` }, el('span', { className: 'sec-level', textContent: LEVEL_WORDS[item.level] }), body);
 }
@@ -171,8 +174,8 @@ function configsDetail(configs, scope, thisYear) {
 
 // Shown only when every line of the change is on the screen (the server refuses it otherwise too).
 function acceptButton(f, change, scope) {
-  const b = el('button', { type: 'button', textContent: '確認済みにする' });
-  b.setAttribute('aria-label', `${f.path ? placeWords(f) : PLACE_WORDS[f.scope]} の変更を確認済みにする`);
+  const b = el('button', { type: 'button', textContent: words('security.btn.accept') });
+  b.setAttribute('aria-label', words('security.btn.accept-label', { where: f.path ? placeWords(f) : PLACE_WORDS[f.scope] }));
   b.addEventListener('click', () => accept(f, change, scope, b));
   return b;
 }
@@ -193,11 +196,11 @@ function filesDetail(item, thisYear) {
       const text = el('div', { className: 'sec-finding' },
         where(f),
         el('span', { className: 'sec-what', textContent: w.what }),
-        el('span', { className: 'posts-hint', textContent: [w.todo, f.since ? `${sinceWords(f.since, thisYear)}。` : ''].filter(Boolean).join(' ') }));
+        el('span', { className: 'posts-hint', textContent: [w.todo, f.since ? endSentence(sinceWords(f.since, thisYear)) : ''].filter(Boolean).join(' ') }));
       const li = el('li', {}, text);
       if (f.kind === 'unknown') {
-        const b = el('button', { type: 'button', className: 'danger', textContent: '隔離' });
-        b.setAttribute('aria-label', `${placeWords(f)} を隔離`);
+        const b = el('button', { type: 'button', className: 'danger', textContent: words('security.btn.quarantine') });
+        b.setAttribute('aria-label', words('security.btn.quar-label', { place: placeWords(f) }));
         b.addEventListener('click', () => quarantine(f, b));
         li.append(b);
       }
@@ -210,14 +213,14 @@ function filesDetail(item, thisYear) {
       }
       return li;
     })));
-    if (item.total > item.findings.length) parts.push(el('p', { className: 'posts-hint', textContent: `ほかに ${item.total - item.findings.length} 件あります（先頭の ${item.findings.length} 件を表示しています）。` }));
+    if (item.total > item.findings.length) parts.push(el('p', { className: 'posts-hint', textContent: words('security.find.more', { count: item.total - item.findings.length, shown: item.findings.length }) }));
   }
   parts.push(statusLine());
   if ((item.quarantined ?? []).length > 0) {
-    parts.push(el('h4', { id: 'quarantined-title', textContent: '隔離したファイル' }));
+    parts.push(el('h4', { id: 'quarantined-title', textContent: words('security.quar.title') }));
     const list = el('ul', { className: 'sec-findings', id: 'quarantined' }, ...item.quarantined.map((q) => {
-      const b = el('button', { type: 'button', textContent: '復元' });
-      b.setAttribute('aria-label', `${placeWords(q)} を元の場所に復元`);
+      const b = el('button', { type: 'button', textContent: words('security.btn.restore') });
+      b.setAttribute('aria-label', words('security.btn.rest-label', { place: placeWords(q) }));
       b.addEventListener('click', () => restore(q, b));
       return el('li', {}, el('div', { className: 'sec-finding' },
         where(q),
@@ -236,7 +239,7 @@ function ask(question, yesText, file) {
     d.setAttribute('aria-labelledby', 'move-title');
     d.setAttribute('aria-describedby', 'move-lines');
     const yes = el('button', { type: 'button', className: 'danger', textContent: yesText });
-    const no = el('button', { type: 'button', textContent: 'キャンセル' });
+    const no = el('button', { type: 'button', textContent: words('common.cancel') });
     let answer = false;
     yes.addEventListener('click', () => {
       answer = true;
@@ -261,32 +264,33 @@ function ask(question, yesText, file) {
 }
 
 async function quarantine(f, from) {
-  if (!(await ask(quarantineQuestion(f), '隔離', f))) {
+  if (!(await ask(quarantineQuestion(f), words('security.btn.quarantine'), f))) {
     from.focus();
     return;
   }
   const res = await weighty('/security/quarantine', { id: f.id });
-  await after(res, `${placeWords(f)} を隔離しました。`, '隔離できませんでした。', from, moveRefusal(res.reason, f, false), refusalReloads(res.reason, false));
+  await after(res, words('security.quar.done', { place: placeWords(f) }), words('security.quar.fail'), from, moveRefusal(res.reason, f, false), refusalReloads(res.reason, false));
 }
 
 async function restore(q, from) {
-  if (!(await ask(restoreQuestion(q), '復元', q))) {
+  if (!(await ask(restoreQuestion(q), words('security.btn.restore'), q))) {
     from.focus();
     return;
   }
   const res = await weighty(`/security/quarantine/${q.id}/restore`, {});
-  await after(res, `${placeWords(q)} を元の場所に復元しました。`, '復元できませんでした。', from, moveRefusal(res.reason, q, true), refusalReloads(res.reason, true));
+  await after(res, words('security.rest.done', { place: placeWords(q) }), words('security.rest.fail'), from, moveRefusal(res.reason, q, true), refusalReloads(res.reason, true));
 }
 
 // The change shown is sent back by its hashes (what is there, and what it was compared with): either
 // changed since, it is refused and read again; the server takes only a change shown whole (§4.8).
 async function accept(f, change, scope, from) {
-  if (!(await ask(acceptQuestion(f), '確認済みにする', f))) {
+  if (!(await ask(acceptQuestion(f), words('security.btn.accept'), f))) {
     from.focus();
     return;
   }
   const res = await weighty('/security/htaccess/accept', { scope, sha256: change.sha256, base: change.base ?? '' });
-  await after(res, `${f.path ? placeWords(f) : `${PLACE_WORDS[f.scope]}の中の設定ファイル`} の変更を確認済みにしました。`, '確認済みにできませんでした。', from, acceptRefusal(res.reason, scope), acceptReloads(res.reason));
+  const whereText = f.path ? placeWords(f) : words('security.acc.cfg-place', { scope: PLACE_WORDS[f.scope] });
+  await after(res, words('security.acc.done', { where: whereText }), words('security.acc.fail'), from, acceptRefusal(res.reason, scope), acceptReloads(res.reason));
 }
 
 // The page is read again either way; what happened is said under the files, and the focus goes there.

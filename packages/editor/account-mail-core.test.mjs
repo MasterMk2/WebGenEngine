@@ -75,8 +75,8 @@ test('a code as typed', () => {
 test('the page has the section, and account.mjs starts it but while the second step must be set up first', () => {
   const html = readFileSync(new URL('./account.html', import.meta.url), 'utf8');
   for (const id of ['mail-notices', 'mail-address-form', 'mail-address', 'mail-code-form', 'mail-code', 'mail-login', 'mail-review', 'mail-status', 'mail-admin', 'mail-people']) assert.match(html, new RegExp(`id="${id}"`), id);
-  assert.match(html, /<label for="mail-address" id="mail-address-label">/);
-  assert.match(html, /<label for="mail-code">/);
+  assert.match(html, /<label for="mail-address" id="mail-address-label"[^>]*>/);
+  assert.match(html, /<label for="mail-code"[^>]*>/);
   const js = readFileSync(new URL('./account.mjs', import.meta.url), 'utf8');
   assert.match(js, /if \(!enrolling\) import\('\.\/account-mail\.mjs'\)/);
 });
@@ -88,6 +88,7 @@ test('the code sent to an address is never called "確認コード" alone: that 
     'account.html (the mail section)': section,
     'account-mail.mjs': readFileSync(new URL('./account-mail.mjs', import.meta.url), 'utf8'),
     'account-mail-core.mjs': readFileSync(new URL('./account-mail-core.mjs', import.meta.url), 'utf8'),
+    'words/ja/account-mail.json': readFileSync(new URL('./words/ja/account-mail.json', import.meta.url), 'utf8'),
   };
   assert.ok(section.length > 500);
   for (const [where, text] of Object.entries(texts)) {
@@ -95,5 +96,5 @@ test('the code sent to an address is never called "確認コード" alone: that 
     assert.deepEqual(bare.map((m) => text.slice(Math.max(0, m.index - 12), m.index + 5)), [], where);
   }
   assert.match(section, />メールアドレスの確認コードを送信</);
-  assert.match(section, /<label for="mail-code">メールに届いた確認コード（6 桁）<\/label>/);
+  assert.match(section, /<label for="mail-code"[^>]*>メールに届いた確認コード（6 桁）<\/label>/);
 });

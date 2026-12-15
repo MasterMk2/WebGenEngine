@@ -6,28 +6,29 @@
 import { editionOf } from './edition-core.mjs';
 import { placeOf, roleOf } from './nav-core.mjs';
 import { summaryWords } from './security-core.mjs';
+import { words, wordsLocale } from './words.mjs';
 
 /** How many rows each list shows; the rest are in the list of pages. */
 export const SHOWN = 5;
 
-/** The screen's words (one place, for the translation to come). */
+/** The screen's words (moved to words/<lang>/home.json). */
 export const HOME_WORDS = {
-  title: 'ホーム',
-  steps: 'はじめにすること',
-  done: '完了',
-  drafts: '未公開の下書き',
-  noDrafts: '未公開の下書きはありません。',
-  allDrafts: (n) => `すべての下書きを表示（${n} 件）`,
-  recent: '最近の編集',
-  noRecent: 'まだ保存したページはありません。',
-  security: 'セキュリティ',
-  securityOpen: 'セキュリティの状態を確認',
-  listFailed: 'ページの一覧を読み込めませんでした。再読み込みしてください。',
-  offline: 'サーバーに接続できません。しばらくしてから開き直してください。',
-  untitled: '（タイトルなし）',
+  title: words('home.title'),
+  steps: words('home.steps'),
+  done: words('home.done'),
+  drafts: words('home.drafts'),
+  noDrafts: words('home.no-drafts'),
+  allDrafts: (n) => words('home.drafts.all', { count: n }),
+  recent: words('home.recent'),
+  noRecent: words('home.no-recent'),
+  security: words('home.security'),
+  securityOpen: words('home.security.open'),
+  listFailed: words('home.list-failed'),
+  offline: words('home.offline'),
+  untitled: words('home.untitled'),
 };
 
-const KIND_WORDS = { post: '記事', page: 'ページ' };
+const KIND_WORDS = { post: 'home.kind.post', page: 'home.kind.page' };
 
 /**
  * The posts and pages of the list (GET /api/pages), each {id, title, kind, published, savedAt}: a
@@ -49,7 +50,7 @@ export function itemsOf(listed, ping) {
 }
 
 // The last saved first; never saved after them, by title.
-const bySaved = (a, b) => (b.savedAt ?? -1) - (a.savedAt ?? -1) || a.title.localeCompare(b.title, 'ja');
+const bySaved = (a, b) => (b.savedAt ?? -1) - (a.savedAt ?? -1) || a.title.localeCompare(b.title, wordsLocale());
 
 /** The posts and pages never published, the last saved first: the first SHOWN of them, and how many there are. */
 export function draftsOf(items) {
@@ -66,7 +67,7 @@ export function recentOf(items) {
 export const editorHref = (id) => `index.html#p=${encodeURIComponent(id)}`;
 
 /** What one is, in a row: 「記事・下書き」. */
-export const rowKind = (p) => `${KIND_WORDS[p.kind] ?? KIND_WORDS.post}・${p.published ? '公開中' : '下書き'}`;
+export const rowKind = (p) => words(p.published ? 'home.row.live' : 'home.row.draft', { kind: words(KIND_WORDS[p.kind] ?? KIND_WORDS.post) });
 
 /** When it was saved, as a row says it, in the browser's time: 今日 14:02, 昨日 9:05, 12月11日, 2025年12月11日. */
 export function savedWords(ms, now = Date.now()) {
@@ -76,10 +77,10 @@ export function savedWords(ms, now = Date.now()) {
   const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const time = `${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}`;
   const days = Math.round((day(today) - day(at)) / 86_400_000);
-  if (days === 0) return `今日 ${time} に保存`;
-  if (days === 1) return `昨日 ${time} に保存`;
-  const date = `${at.getMonth() + 1}月${at.getDate()}日`;
-  return at.getFullYear() === today.getFullYear() ? `${date}に保存` : `${at.getFullYear()}年${date}に保存`;
+  if (days === 0) return words('home.saved.today', { time });
+  if (days === 1) return words('home.saved.yesterday', { time });
+  const date = words('home.saved.date', { month: at.getMonth() + 1, day: at.getDate() });
+  return at.getFullYear() === today.getFullYear() ? words('home.saved.same-year', { date }) : words('home.saved.other-year', { year: at.getFullYear(), date });
 }
 
 /**
@@ -89,9 +90,9 @@ export function savedWords(ms, now = Date.now()) {
  */
 export function createActions(ping) {
   const place = placeOf(ping);
-  if (place === 'site') return [{ href: 'posts.html#new', label: 'ページを作成', primary: true }];
-  if (place === 'both') return [{ href: 'posts.html#new', label: '記事を作成', primary: true }, { href: 'posts.html#new-page', label: 'ページを作成', primary: false }];
-  return [{ href: 'posts.html#new', label: '記事を作成', primary: true }];
+  if (place === 'site') return [{ href: 'posts.html#new', label: words('home.action.page'), primary: true }];
+  if (place === 'both') return [{ href: 'posts.html#new', label: words('home.action.post'), primary: true }, { href: 'posts.html#new-page', label: words('home.action.page'), primary: false }];
+  return [{ href: 'posts.html#new', label: words('home.action.post'), primary: true }];
 }
 
 /**
@@ -112,16 +113,16 @@ export function firstSteps({ ping, listed, firstTime = false, importOn = false }
   const posts = items.filter((p) => p.kind === 'post');
   const steps = [];
   if (role === 'admin' && place === 'plain' && firstTime === true) {
-    steps.push({ key: 'kind', text: 'サイトの種類と名前を設定', href: 'settings.html', done: false, ...(importOn ? { also: { text: 'WordPress から移行する場合はインポート', href: 'import.html' } } : {}) });
+    steps.push({ key: 'kind', text: words('home.step.kind'), href: 'settings.html', done: false, ...(importOn ? { also: { text: words('home.step.import'), href: 'import.html' } } : {}) });
   }
   if (role !== 'edit' && (place === 'site' || place === 'both')) {
-    steps.push({ key: 'top', text: 'トップページを編集して公開', href: editorHref('top'), done: items.some((p) => p.id === 'top' && p.published) });
+    steps.push({ key: 'top', text: words('home.step.top'), href: editorHref('top'), done: items.some((p) => p.id === 'top' && p.published) });
   }
   if (place === 'blog' || place === 'both') {
-    steps.push({ key: 'post', text: '最初の記事を作成', href: 'posts.html#new', done: posts.length > 0 });
+    steps.push({ key: 'post', text: words('home.step.first-post'), href: 'posts.html#new', done: posts.length > 0 });
     if (role !== 'edit') {
       const draft = posts.filter((p) => !p.published).sort(bySaved)[0];
-      steps.push({ key: 'publish', text: '記事を公開', href: draft ? editorHref(draft.id) : 'posts.html', done: posts.some((p) => p.published) });
+      steps.push({ key: 'publish', text: words('home.step.publish'), href: draft ? editorHref(draft.id) : 'posts.html', done: posts.some((p) => p.published) });
     }
   }
   return steps.length === 0 || steps.every((s) => s.done) ? null : steps;
@@ -135,7 +136,7 @@ export function firstSteps({ ping, listed, firstTime = false, importOn = false }
  */
 export function securityWords(summary) {
   if (summary?.wge === 1 && summary.ok !== true && ['unauthenticated', 'forbidden', 'enroll'].includes(summary.reason)) return null;
-  if (summary?.wge !== 1 || summary.ok !== true || !Number.isInteger(summary.alerts) || !Number.isInteger(summary.notices)) return { text: 'セキュリティの状態を確認できませんでした。', kind: 'error' };
+  if (summary?.wge !== 1 || summary.ok !== true || !Number.isInteger(summary.alerts) || !Number.isInteger(summary.notices)) return { text: words('home.security.error'), kind: 'error' };
   const text = summaryWords({ alert: summary.alerts, notice: summary.notices });
   return { text, kind: summary.alerts > 0 ? 'alert' : summary.notices > 0 ? 'notice' : 'ok' };
 }

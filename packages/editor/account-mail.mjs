@@ -5,6 +5,7 @@
 
 import { addressLine, lastLine, notReadyNote, pendingLine, personLine, plainCode, removeQuestion, reviewChoice, securityNote, validAddress, viaLine } from './account-mail-core.mjs';
 import { ROLE_NAMES, said } from './session.mjs';
+import { words } from './words.mjs';
 
 const $ = (id) => document.getElementById(id);
 
@@ -29,8 +30,8 @@ export async function start({ me, send, weighty }) {
     const note = notReadyNote(s.mail);
     $('mail-not-ready').textContent = note;
     $('mail-not-ready').hidden = note === '';
-    $('mail-from').textContent = s.mail?.from ?? '未設定';
-    $('mail-address-label').textContent = s.address ? '新しいメールアドレス' : 'メールアドレス';
+    $('mail-from').textContent = s.mail?.from ?? words('account-mail.from-unset');
+    $('mail-address-label').textContent = words(s.address ? 'account-mail.new-label' : 'account-mail.label');
     $('mail-remove').hidden = !s.address;
     $('mail-code-form').hidden = !s.pending;
     $('mail-pending').textContent = pendingLine(s.pending);
@@ -40,13 +41,13 @@ export async function start({ me, send, weighty }) {
     for (const id of ['mail-login', 'mail-review']) $(id).disabled = !s.address;
     $('mail-login').checked = Boolean(s.address) && s.login;
     $('mail-review').checked = Boolean(s.address) && s.review;
-    $('mail-choices-hint').textContent = s.address ? '変更はすぐに保存されます。ログインの通知を止めるときは、パスワードをもう一度確認します。' : 'メールアドレスを登録して確認すると選べます。';
+    $('mail-choices-hint').textContent = words(s.address ? 'account-mail.choices.on' : 'account-mail.choices.off');
   }
 
   async function load() {
     const res = await send('/notices', undefined, load);
     if (!res.ok) {
-      status(said(res, 'メール通知の設定を読み込めませんでした。'), 'error');
+      status(said(res, words('account-mail.load-err')), 'error');
       return;
     }
     show(res);
@@ -63,31 +64,31 @@ export async function start({ me, send, weighty }) {
     e.preventDefault();
     const address = $('mail-address').value.trim();
     if (!validAddress(address)) {
-      problem('mail-address', 'mail-address-error', address === '' ? 'メールアドレスを入力してください。' : `「${address}」は通知先にできません。英数字と . _ + - の名前、@、ドメイン名（example.jp など）の形で入力してください。`);
+      problem('mail-address', 'mail-address-error', address === '' ? words('account-mail.err.empty') : words('account-mail.err.invalid', { address }));
       $('mail-address').focus();
       return;
     }
     problem('mail-address', 'mail-address-error', '');
-    status('送信しています…');
+    status(words('account-mail.sending'));
     const res = await weighty('/notices/address', { address });
     if (!res.ok) {
       if (res.reason === 'notice-invalid') {
-        problem('mail-address', 'mail-address-error', said(res, '通知先にできないアドレスです。'));
+        problem('mail-address', 'mail-address-error', said(res, words('account-mail.send.bad')));
         $('mail-address').focus();
         status('');
       } else if (res.reason === 'mail-not-ready') {
         // Why is said once, above the form (#mail-not-ready), shown now if this page did not know yet.
         await load();
-        status('メールアドレスの確認コードを送信できませんでした。理由は、上に表示しています。', 'error');
+        status(words('account-mail.send.not-ready'), 'error');
       } else {
-        status(said(res, 'メールアドレスの確認コードを送信できませんでした。'), 'error');
+        status(said(res, words('account-mail.send.failed')), 'error');
       }
       return;
     }
     sentTo = res.sent;
     $('mail-address').value = '';
     show(res);
-    status('メールアドレスの確認コードを送信しました。', 'ok');
+    status(words('account-mail.send.done'), 'ok');
     $('mail-code').value = '';
     $('mail-code').focus();
   });
@@ -96,19 +97,19 @@ export async function start({ me, send, weighty }) {
     e.preventDefault();
     const code = plainCode($('mail-code').value);
     if (!/^\d{6}$/.test(code)) {
-      problem('mail-code', 'mail-code-error', 'メールに届いた確認コード（6 桁の数字）を入力してください。');
+      problem('mail-code', 'mail-code-error', words('account-mail.code.empty'));
       $('mail-code').focus();
       return;
     }
     const res = await send('/notices/confirm', { code });
     if (!res.ok) {
       if (res.reason === 'code-failed' && res.left > 0) {
-        problem('mail-code', 'mail-code-error', said(res, 'メールに届いた確認コードと違います。'));
+        problem('mail-code', 'mail-code-error', said(res, words('account-mail.code.wrong')));
         $('mail-code').select();
       } else {
         // Gone (too many wrong codes, or past its time): back to the address, which is kept on the page.
         problem('mail-code', 'mail-code-error', '');
-        status(said(res, 'もう一度、メールアドレスの確認コードを送信してください。'), 'error');
+        status(said(res, words('account-mail.code.expired')), 'error');
         await load();
         $('mail-address').value = sentTo;
         $('mail-address').focus();
@@ -117,7 +118,7 @@ export async function start({ me, send, weighty }) {
     }
     problem('mail-code', 'mail-code-error', '');
     show(res);
-    status(`${res.address} を通知先にしました。この端末からのログインは通知しません。`, 'ok');
+    status(words('account-mail.confirmed', { address: res.address }), 'ok');
     await admins();
   });
 
@@ -126,7 +127,7 @@ export async function start({ me, send, weighty }) {
     const res = await send('/notices/address', { address: state?.address ?? '' });
     if (res.ok) show(res);
     problem('mail-code', 'mail-code-error', '');
-    status(res.ok ? 'キャンセルしました。' : said(res, 'キャンセルできませんでした。'), res.ok ? '' : 'error');
+    status(res.ok ? words('account-mail.canceled') : said(res, words('account-mail.cancel-err')), res.ok ? '' : 'error');
     $('mail-address').focus();
   });
 
@@ -134,7 +135,7 @@ export async function start({ me, send, weighty }) {
     if (state?.address && !window.confirm(removeQuestion(state.address, me.can))) return;
     const res = await weighty('/notices/address', { address: '' });
     if (res.ok) show(res);
-    status(res.ok ? 'メールアドレスを削除しました。' : said(res, '削除できませんでした。'), res.ok ? 'ok' : 'error');
+    status(res.ok ? words('account-mail.removed') : said(res, words('account-mail.remove-err')), res.ok ? 'ok' : 'error');
     if (res.ok) await admins();
   });
 
@@ -145,11 +146,11 @@ export async function start({ me, send, weighty }) {
         // As it was: the server did not change it.
         $('mail-login').checked = state.login;
         $('mail-review').checked = state.review;
-        status(said(res, '変更できませんでした。'), 'error');
+        status(said(res, words('account-mail.save-err')), 'error');
         return;
       }
       show(res);
-      status('通知の設定を保存しました。', 'ok');
+      status(words('account-mail.saved'), 'ok');
       await admins();
     });
   }
@@ -169,7 +170,7 @@ export async function start({ me, send, weighty }) {
       const head = Object.assign(document.createElement('span'), { className: 'post-side' });
       head.append(
         Object.assign(document.createElement('span'), { className: 'post-title', textContent: p.name }),
-        Object.assign(document.createElement('span'), { className: 'post-meta', textContent: `${ROLE_NAMES[p.role] ?? p.role}・${personLine(p)}` }),
+        Object.assign(document.createElement('span'), { className: 'post-meta', textContent: words('account-mail.person.row', { role: ROLE_NAMES[p.role] ?? p.role, detail: personLine(p) }) }),
       );
       li.append(head);
       return li;

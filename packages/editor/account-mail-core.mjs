@@ -2,6 +2,7 @@
 // what the server's answers say, as the person reads it. account-mail.mjs puts them on the page.
 
 import { timeLabel, validAddress } from './inquiries-core.mjs';
+import { words } from './words.mjs';
 
 export { validAddress };
 
@@ -11,97 +12,106 @@ export { validAddress };
  * §3.5). As inquiries-core.mjs and FormNotices.php say them.
  */
 const NOT_READY = {
-  'no-from': 'このサーバーでは、現在メールを送信できません。送信者のアドレスが設定されていません（公開サイトのアドレスがドメイン名でないため）。サーバー管理者に、送信者のアドレスの設定を依頼してください（設定名: settings.php の mailFrom）',
-  'no-mail-function': 'このサーバーでは、現在メールを送信できません。サーバーのメール送信機能が無効になっています。サーバー管理者に相談してください（詳細: PHP の mail 関数が無効）',
-  'no-sendmail': 'このサーバーでは、現在メールを送信できません。メール送信プログラムが設定されていません。サーバー管理者に相談してください（設定名: PHP の sendmail_path）',
-  'no-sendmail-program': 'このサーバーでは、現在メールを送信できません。メール送信プログラムが見つかりません。サーバー管理者に相談してください（設定名: PHP の sendmail_path）',
-  'smtp-no-tls': 'このサーバーでは、現在メールを送信できません。外部のメールサーバー（SMTP）への送信に必要なサーバーの機能がありません。サーバー管理者に相談してください（詳細: PHP の openssl 拡張が無い）',
-  'smtp-no-socket': 'このサーバーでは、現在メールを送信できません。外部のメールサーバー（SMTP）への接続が、このサーバーで無効になっています。サーバー管理者に相談してください（詳細: PHP の stream_socket_client が無効）',
+  'no-from': 'account-mail.ready.no-from',
+  'no-mail-function': 'account-mail.ready.no-mail',
+  'no-sendmail': 'account-mail.ready.no-sm',
+  'no-sendmail-program': 'account-mail.ready.no-prog',
+  'smtp-no-tls': 'account-mail.ready.no-tls',
+  'smtp-no-socket': 'account-mail.ready.no-sock',
 };
 
 /** Why a notice was not sent (mail.md §15.3, §16.4). */
 const NOT_SENT = {
-  limit: '1 時間あたりの上限に達したため、送信しませんでした',
-  'not-tried': '直前の送信でメールサーバーが応答しなかったため、送信を見送りました',
-  'not-ready': 'このサーバーは現在メールを送信できない状態です',
-  'mail-failed': 'サーバーのメール送信機能が受け付けませんでした',
-  error: '送信の途中で停止しました',
-  'smtp-connect': '外部のメールサーバー（SMTP）に接続できませんでした',
-  'smtp-no-starttls': '外部のメールサーバー（SMTP）が暗号化に対応していません',
-  'smtp-tls': '外部のメールサーバー（SMTP）との暗号化に失敗しました（証明書を確認できません）',
-  'smtp-auth': '外部のメールサーバー（SMTP）の認証に失敗しました（ユーザー名かパスワードが違います）',
-  'smtp-rejected': '外部のメールサーバー（SMTP）がメールを受け付けませんでした',
-  'smtp-timeout': '外部のメールサーバー（SMTP）から応答がありませんでした',
-  'smtp-protocol': '外部のメールサーバー（SMTP）との通信が途中で切れました',
-  'smtp-message': 'メールの形式が正しくありませんでした',
+  limit: 'account-mail.why.limit',
+  'not-tried': 'account-mail.why.not-tried',
+  'not-ready': 'account-mail.why.not-ready',
+  'mail-fail': 'account-mail.why.mail-fail',
+  error: 'account-mail.why.error',
+  'smtp-connect': 'account-mail.why.smtp-conn',
+  'smtp-no-starttls': 'account-mail.why.smtp-tls0',
+  'smtp-tls': 'account-mail.why.smtp-tls',
+  'smtp-auth': 'account-mail.why.smtp-auth',
+  'smtp-rejected': 'account-mail.why.smtp-rej',
+  'smtp-timeout': 'account-mail.why.smtp-time',
+  'smtp-protocol': 'account-mail.why.smtp-prot',
+  'smtp-message': 'account-mail.why.smtp-msg',
 };
 
 /** Which notice. */
 const KINDS = {
-  confirm: 'メールアドレスの確認コード',
-  changed: '通知先の変更のお知らせ',
-  'login-off': 'ログインの通知の停止のお知らせ',
-  login: 'ログインの通知',
-  'review-request': '公開の依頼の通知',
-  'review-rejected': '差し戻しの通知',
-  'review-published': '公開の通知',
-  form: 'お問い合わせの通知',
-  security: 'セキュリティのお知らせ',
+  confirm: 'account-mail.kind.confirm',
+  changed: 'account-mail.kind.changed',
+  'login-off': 'account-mail.kind.login-off',
+  login: 'account-mail.kind.login',
+  'review-request': 'account-mail.kind.rev-req',
+  'review-rejected': 'account-mail.kind.rev-rej',
+  'review-published': 'account-mail.kind.rev-pub',
+  form: 'account-mail.kind.form',
+  security: 'account-mail.kind.security',
 };
 
 const SECURITY = { starttls: 'STARTTLS', tls: 'TLS' };
 
 /** Where notices go, in one line: the address confirmed, or none. */
 export function addressLine(state) {
-  if (state?.address) return `通知先：${state.address}（確認済み）`;
-  return 'メールアドレスは未登録です。';
+  if (state?.address) return words('account-mail.addr.set', { address: state.address });
+  return words('account-mail.addr.none');
 }
 
 /** The address waiting for its code, and until when. */
 export function pendingLine(pending) {
   if (!pending) return '';
-  return `${pending.address} にメールアドレスの確認コードを送信しました。メールに届いた確認コード（6 桁）を、${timeLabel(pending.until)} までに入力してください。`;
+  return words('account-mail.pending', { address: pending.address, until: timeLabel(pending.until) });
 }
 
 /** What the page says when this server cannot send now, or '' when it can. */
 export function notReadyNote(mail) {
   if (!mail || mail.ready) return '';
-  return `${NOT_READY[mail.reason] ?? 'このサーバーでは、現在メールを送信できません。管理者に連絡してください'}。登録しても通知は届きません。`;
+  return words('account-mail.ready.note', { message: words(NOT_READY[mail.reason] ?? 'account-mail.ready.other') });
 }
 
 /** Why a notice was not sent, in words. */
 export function notSentWhy(reason) {
-  return NOT_SENT[reason] ?? NOT_SENT.error;
+  return words(NOT_SENT[reason] ?? NOT_SENT.error);
 }
 
 /** How this server sends, for admins (mail.md §15.4). */
 export function viaLine(mail) {
   if (mail?.via === 'smtp' && mail.smtp) {
     const s = mail.smtp;
-    return `外部のメールサーバー（SMTP）を経由して送信しています（サーバー: ${s.host}、ポート ${s.port}、暗号化 ${SECURITY[s.security] ?? s.security}${s.auth ? '、認証あり' : ''}）。設定はサーバー管理者が行います（設定名: settings.php の smtp）。`;
+    return words('account-mail.via.smtp', {
+      host: s.host,
+      port: s.port,
+      security: SECURITY[s.security] ?? s.security,
+      auth: s.auth ? words('account-mail.via.auth') : '',
+    });
   }
-  return 'このサーバーのメール送信機能で送信しています。外部のメールサーバー（SMTP）を経由して送信する設定は、サーバー管理者が行います（設定名: settings.php の smtp）。';
+  return words('account-mail.via.local');
 }
 
 /** The last notice not sent and whether one went since, for admins. */
 export function lastLine(lastFailed, lastSent) {
-  if (!lastFailed) return lastSent ? `送信できなかった通知はありません（最後の送信：${timeLabel(lastSent)}）。` : 'まだ通知を送信していません。';
-  const base = `最後に送信できなかった通知：${timeLabel(lastFailed.at)}、${KINDS[lastFailed.kind] ?? '通知'}（${notSentWhy(lastFailed.reason)}）。`;
-  return lastSent && lastSent > lastFailed.at ? `${base}その後の通知は送信できています（${timeLabel(lastSent)}）。` : base;
+  if (!lastFailed) return lastSent ? words('account-mail.last.ok', { time: timeLabel(lastSent) }) : words('account-mail.last.none');
+  const base = words('account-mail.last.failed', {
+    time: timeLabel(lastFailed.at),
+    kind: words(KINDS[lastFailed.kind] ?? 'account-mail.kind.default'),
+    why: notSentWhy(lastFailed.reason),
+  });
+  return lastSent && lastSent > lastFailed.at ? words('account-mail.last.after', { base, time: timeLabel(lastSent) }) : base;
 }
 
 /** One person's line in the admins' list: where their notices go, and which. */
 export function personLine(p) {
-  const where = p.address ? p.address : p.pending ? '未登録（確認待ち）' : '未登録';
-  const which = p.address ? `・${[p.login ? 'ログイン' : '', p.review ? '公開の依頼' : ''].filter(Boolean).join('と') || '通知なし'}` : '';
-  return `${where}${which}${p.disabled ? '・無効のユーザー' : ''}`;
+  const where = p.address ? p.address : words(p.pending ? 'account-mail.person.pend' : 'account-mail.person.none');
+  const items = [p.login ? words('account-mail.person.login') : '', p.review ? words('account-mail.person.review') : ''].filter(Boolean).join(words('account-mail.person.and')) || words('account-mail.person.quiet');
+  const which = p.address ? words('account-mail.person.which', { items }) : '';
+  const off = p.disabled ? words('account-mail.person.off') : '';
+  return `${where}${which}${off}`;
 }
 
 /** What the review notices are, for whom (writers are told of answers; editors and admins of requests). */
 export function reviewChoice(can) {
-  return (can ?? []).includes('publish')
-    ? '公開の依頼が届いたとき（書き手からの依頼）'
-    : '公開の依頼が差し戻されたとき・公開されたとき';
+  return words((can ?? []).includes('publish') ? 'account-mail.rev.publish' : 'account-mail.rev.writer');
 }
 
 /**
@@ -109,15 +119,13 @@ export function reviewChoice(can) {
  * to every admin with an address confirmed, and not to be turned off. '' for the others.
  */
 export function securityNote(can) {
-  return (can ?? []).includes('admin')
-    ? '管理者には、セキュリティのお知らせ（定期実行（cron）の停止、本体ファイルの書き換え、本体ファイルの照合が完了しない状態、WebGenEngine の更新の失敗と、それぞれの解消）もメールで届きます。この通知は止められません。'
-    : '';
+  return (can ?? []).includes('admin') ? words('account-mail.sec-note') : '';
 }
 
 /** Asked before the address is deleted: what will no longer come (for an admin, the security notices too). */
 export function removeQuestion(address, can) {
-  const what = (can ?? []).includes('admin') ? 'ログインや公開の依頼の通知と、セキュリティのお知らせ' : 'ログインや公開の依頼の通知';
-  return `通知先のメールアドレス（${address}）を削除しますか？\n${what}が届かなくなります。削除したことは、このアドレスに通知します。`;
+  const what = words((can ?? []).includes('admin') ? 'account-mail.rem.admin' : 'account-mail.rem.user');
+  return words('account-mail.rem.ask', { address, what });
 }
 
 /** A code as people type it: full-width digits made plain, spaces and hyphens aside. */
