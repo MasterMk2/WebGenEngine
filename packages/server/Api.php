@@ -5344,7 +5344,9 @@ final class Api
 
     private function listPages(bool $publishedOnly, ?string $kind = null): array
     {
-        $rows = $this->db->query('SELECT p.id, p.published, p.draft_saved_at, m.title, m.date, m.description, m.seo_title, m.noindex FROM pages p LEFT JOIN page_meta m ON m.id = p.id
+        $rows = $this->db->query('SELECT p.id, p.published, p.draft_saved_at, m.title, m.date, m.description, m.seo_title, m.noindex,
+            CASE WHEN p.published IS NOT NULL AND (v.source IS NULL OR v.source <> p.draft_source) THEN 1 ELSE 0 END AS changed
+            FROM pages p LEFT JOIN page_meta m ON m.id = p.id LEFT JOIN versions v ON v.page = p.id AND v.id = p.published
             WHERE p.id NOT IN (SELECT id FROM deleted_pages)')->fetchAll(PDO::FETCH_ASSOC);
         $pages = [];
         foreach ($rows as $r) {
@@ -5370,6 +5372,11 @@ final class Api
             }
             if ((int) ($r['noindex'] ?? 0) === 1) {
                 $page['noindex'] = true;
+            }
+            // Published, with a draft saved since that is not what the site shows (editor-ux.md §3.20):
+            // only in the lists of the admin screens, never in what is made for the public site.
+            if (!$publishedOnly && (int) $r['changed'] === 1) {
+                $page['unpublishedChanges'] = true;
             }
             // A site's page: where it goes when next published, and where it is now (site.md §3).
             // A post's categories and tags, when it has any (taxonomy.md §4).

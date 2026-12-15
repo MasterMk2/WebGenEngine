@@ -23,6 +23,7 @@ import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeE
 import { joinParagraphNext, joinParagraphPrevious } from './paragraphs-core.mjs';
 import { blockOrder, canvasAction, chosenBlockWords, cutWords, EDGE_WORDS, movedWords, pasteRefusal, pasteTarget, step } from './keys-core.mjs';
 import { backToSaved, lostSaveFound } from './save-core.mjs';
+import { liveStateKey, liveStateOf } from './live-state-core.mjs';
 import { editorHrefOf, pageForHref } from './walk-core.mjs';
 import { oneAtATime, seoState, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
 import { applyWords, words, wordsLang, wordsLocale } from './words.mjs';
@@ -3814,7 +3815,6 @@ function showSaveState(kind) {
     blocked: words('editor.save-state.blocked'),
     conflict: words('editor.save-state.conflict'),
   }[kind];
-  el.textContent = text;
   el.className = `save-state ${kind === 'failed' || kind === 'blocked' || kind === 'conflict' ? 'error' : ''}`;
   $('view-site').hidden = !serverMode || saving.publishedSource === null;
   // Published or taken back: who may change the post's categories and tags (and its featured picture), and what it says.
@@ -3828,6 +3828,11 @@ function showSaveState(kind) {
   // A translation behind its original is published again to say it follows it, even unchanged (i18n.md §2).
   const behind = translationOf !== null && !$('lang-bar-stale').hidden;
   const live = !moving && !behind && state.source === saving.publishedSource && !state.editing?.dirty;
+  // Saved: whether the site shows it too (editor-ux.md §3.20). Only once saved, so that it never
+  // stands beside "未保存の変更があります".
+  const liveKey = kind === 'saved' ? liveStateKey(liveStateOf({ serverMode, source: state.source, publishedSource: saving.publishedSource, moving, behind })) : null;
+  el.textContent = liveKey === null ? text : text === '' ? words(liveKey) : words('editor.save-state.with-live', { saved: text, live: words(liveKey) });
+  el.dataset.live = liveKey === null ? '' : liveKey.slice('editor.save-state.live.'.length);
   const pub = $('publish');
   pub.disabled = live;
   pub.textContent = words(live ? 'editor.published' : 'editor.publish');

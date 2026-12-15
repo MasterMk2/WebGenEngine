@@ -176,5 +176,6 @@
   "posts.years.count-in": "{count} か所",
   "posts.years.more": "ほかに {count} か所あります（開いて確かめてください）",
   "posts.years.open": "開く",
-  "posts.years.open-label": "「{name}」をエディタで開く"
+  "posts.years.open-label": "「{name}」をエディタで開く",
+  "posts.state.changed": "公開中・未公開の変更あり"
 }

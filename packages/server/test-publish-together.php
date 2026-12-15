@@ -102,6 +102,17 @@ $by = array_column($body['pages'], null, 'id');
 check($by['about'] === ['id' => 'about', 'kind' => 'page', 'title' => '案内', 'published' => true, 'path' => 'about.html', 'revision' => 1, 'savedAt' => $clock], 'a page changed since: its title, path and the draft\'s revision: ' . json_encode($by['about']));
 check($by['plan']['published'] === false && $by['plan']['revision'] === 0 && $by['news-1']['kind'] === 'post' && !isset($by['news-1']['path']) && $by['part-header']['kind'] === 'part' && $by['part-header']['revision'] === 1 && !isset($by['part-header']['title']), 'never published, a post, and the header (named by the screen)');
 
+// The lists of the admin screens mark a published page whose draft is not on the site (editor-ux.md §3.20).
+[$ls, $lb] = $call('GET', '/api/pages');
+$marked = [];
+foreach ([...($lb['pages'] ?? []), ...($lb['sitePages'] ?? [])] as $p) {
+    if (($p['unpublishedChanges'] ?? false) === true) {
+        $marked[] = $p['id'];
+    }
+}
+sort($marked);
+check($ls === 200 && $marked === ['about'], 'the list marks the published page changed since, not one never published or changed back: ' . json_encode($marked));
+
 // Published with the revision listed, it is no longer listed.
 foreach (['part-header', 'about', 'plan', 'news-1'] as $id) {
     [$status] = $call('POST', "/api/pages/{$id}/publish", ['revision' => $by[$id]['revision']]);
@@ -109,6 +120,11 @@ foreach (['part-header', 'about', 'plan', 'news-1'] as $id) {
 }
 [$status, $body] = $call('GET', '/api/unpublished');
 check($status === 200 && $body['pages'] === [], 'all on the site: none left');
+$noneMarked = true;
+foreach ([...($call('GET', '/api/pages')[1]['pages'] ?? []), ...($call('GET', '/api/pages')[1]['sitePages'] ?? [])] as $p) {
+    $noneMarked = $noneMarked && !isset($p['unpublishedChanges']);
+}
+check($noneMarked, 'published: no mark left in the list');
 check(str_contains((string) file_get_contents($siteDir . '/about.html'), '二つ目') && str_contains((string) file_get_contents($siteDir . '/about.html'), '合成の祭 当日'), 'the page carries the header published with it');
 
 // A deleted page is not listed.
