@@ -348,7 +348,9 @@ final class SiteAdmin
         // (Rewrites, site.md §3.2): the data folder keeps what is left. Where cron does not run, the
         // editors' requests write it, and the pages after a new version (§3.3). The day's backup they
         // take while cron has stopped waits for the answer to be out, with the entry's $outbox (operations.md §3.2).
-        $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, tagManager: $tagManager, media: $media, redirects: $redirects, rewrites: $rewrites ?? new Rewrites($data . '/' . Rewrites::FILE), outbox: $outbox, rawHtml: $rawHtml, noForms: $edition !== null, edition: $edition, noindex: $edition !== null && $noindex);
+        $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, tagManager: $tagManager, media: $media, redirects: $redirects, rewrites: $rewrites ?? new Rewrites($data . '/' . Rewrites::FILE), outbox: $outbox, rawHtml: $rawHtml, noForms: $edition !== null, edition: $edition, noindex: $edition !== null && $noindex,
+            // Links that show a draft to someone not signed in, at the root only (editor-ux.md §3.15).
+            previewLinks: $edition === null);
         // Data is a site's only (data.md §2): a blog's rules make no drafts.
         $late = ['api' => $api, 'data' => $sitePages !== null ? $types : null, 'plugins' => $plugins];
         return [

@@ -1691,3 +1691,20 @@ body.with-nav > :not(.toolbar, .admin-nav) { grid-column: 2; min-width: 0; }
 .plugin-ui-notify[hidden], .plugin-ui-reopen[hidden] { display: none; }
 .plugin-ui-reopen { margin: 0 0 8px; }
 .plugin-screen-mark { display: inline-block; margin-left: 6px; padding: 0 8px; border: 1px solid var(--warn); border-radius: 999px; color: var(--warn); font-size: 12px; font-weight: 600; }
+
+/* 「プレビューを共有」's box (editor-ux.md §3.15, preview-share.mjs): how long a link lasts and the button
+   that makes it, the address made (shown once, to copy), and the links still open, each with its button. */
+.share-dialog { width: min(34rem, calc(100vw - 32px)); max-height: calc(100vh - 64px); overflow: auto; padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; }
+.share-dialog::backdrop { background: rgb(0 0 0 / 0.3); }
+.share-dialog h2 { margin: 0 0 8px; font-size: 1.1rem; }
+.share-dialog h3 { margin: 16px 0 6px; font-size: 0.95rem; }
+.share-lead, .share-note { margin: 0 0 12px; font-size: 0.9rem; line-height: 1.6; }
+.share-make, .share-url { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.share-made { margin-top: 12px; }
+.share-url input { flex: 1 1 16rem; min-width: 0; font: inherit; padding: 4px 6px; }
+.share-said:empty { display: none; }
+.share-said { margin: 10px 0 0; }
+.share-list { list-style: none; margin: 0; padding: 0; }
+.share-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+.share-list li.share-empty { display: block; color: var(--muted); }
+.share-foot { display: flex; justify-content: flex-end; margin-top: 16px; }

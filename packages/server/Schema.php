@@ -221,6 +221,11 @@ final class Schema
         'plugin_styles' => [
             'CREATE TABLE IF NOT EXISTS plugin_styles ( hash TEXT PRIMARY KEY, result TEXT NOT NULL, at INTEGER NOT NULL )',
         ],
+        // PreviewLinks.php
+        'preview_links' => [
+            'CREATE TABLE IF NOT EXISTS preview_links ( id INTEGER PRIMARY KEY, page TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, made_by TEXT NOT NULL, made_at INTEGER NOT NULL, until INTEGER NOT NULL, revoked_at INTEGER )',
+            'CREATE INDEX IF NOT EXISTS preview_links_page ON preview_links (page)',
+        ],
         // PrivateView.php
         'view_tickets' => [
             'CREATE TABLE IF NOT EXISTS view_tickets (nonce TEXT PRIMARY KEY, until INTEGER NOT NULL)',
