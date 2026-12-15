@@ -20,7 +20,7 @@ PHP で動く CMS です。ブラウザの画面でページを作ると、人�
 | 運用 | ログイン（パスキー、2 段階認証）、役割（管理者・編集者・書き手）、承認の流れ、予約公開、バックアップと復元、お問い合わせフォームとメールの知らせ、安全性の状態の画面、改ざんの検知、Google アナリティクスとタグ マネージャー |
 | 取り込み | WordPress の書き出し（WXR）から記事・固定ページ・カテゴリー・タグと、元の URL からの転送。Yoast SEO・Contact Form 7・ACF のデータ。テーマの見た目（従来型テーマは移行用プラグインで測って推定、ブロックテーマはヘッダーとフッター） |
 
-設計と決めたことは [docs/design/](docs/design/) に、要件は [docs/requirements.md](docs/requirements.md) にあります。
+使い方（設置・ページの作成と公開・運用・WordPress からの移行・開発）は [マニュアル](docs/manual/README.md) にあります。設計と決めたことは [docs/design/](docs/design/) に、要件は [docs/requirements.md](docs/requirements.md) にあります。
 
 ## 構成
 
