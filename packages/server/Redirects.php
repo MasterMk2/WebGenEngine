@@ -291,6 +291,17 @@ final class Redirects
     }
 
     /**
+     * Whether $from's last name is a script's (.php and the like, with its last "/" or not): the site's
+     * .htaccess block refuses it before a 301 line could send it on (Apache decides Require before the
+     * fixups where a .htaccess's RedirectMatch runs; test-apache.php's E), so it has no line, as it has no
+     * page (stubOf). As Htaccess::refusedName.
+     */
+    public static function refusedName(string $from): bool
+    {
+        return preg_match(self::SCRIPT_NAME, rtrim($from, '/')) === 1;
+    }
+
+    /**
      * Where the page put at the old address $from is, from the site's root: a folder's index.html,
      * or a file of a page (.html, .htm). Null where none is put: another file (an old "x.php" or a
      * picture), or a name a web server may run on the way.

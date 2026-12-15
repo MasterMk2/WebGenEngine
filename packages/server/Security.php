@@ -685,7 +685,9 @@ final class Security
             $known[$r[0] . "\0" . $r[1]] = true;
         }
         foreach ($lines as [$from, $to]) {
-            if (!isset($known[$from . "\0" . $to])) {
+            // A script's name's line (WebGenEngine wrote them before 2026-12-16): the block refuses that
+            // address before it, so it sends nothing on, whoever put it there.
+            if (!isset($known[$from . "\0" . $to]) && !Htaccess::refusedName($from)) {
                 return false;
             }
         }
