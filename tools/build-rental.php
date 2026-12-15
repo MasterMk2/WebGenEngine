@@ -127,6 +127,8 @@ $server[] = 'Updates.php';
 $server[] = 'Redirects.php';
 // Links that show a page's draft to someone not signed in (docs/design/editor-ux.md §3.15).
 $server[] = 'PreviewLinks.php';
+// Last year still written in the pages (docs/design/editor-ux.md §3.18).
+$server[] = 'YearCheck.php';
 // The server's words in each language, and their tables (docs/design/admin-english.md).
 $server[] = 'Words.php';
 copyTree($repo . '/packages/server/words', $home . '/packages/server/words', static fn (string $f): bool => str_ends_with($f, '.json'));

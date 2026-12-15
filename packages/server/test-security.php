@@ -876,6 +876,7 @@ $samples = [
     ['GET', '/api/pages/nopage/preview-links'], ['POST', '/api/pages/nopage/preview-links'], ['GET', '/preview/' . str_repeat('A', 43) . '/'],
     // The drafts not yet on the site, to publish together (editor-ux.md §3.17).
     ['GET', '/api/unpublished'],
+    ['GET', '/api/year-check/2026'],
     // Last: it ends the sessions the rows before are asked with.
     ['POST', '/api/logout'],
 ];

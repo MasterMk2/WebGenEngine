@@ -153,6 +153,7 @@ final class Standalone
         ['GET', '#^/api/schedules$#D', 'edit'],
         // The drafts not yet on the site, to publish together (editor-ux.md §3.17).
         ['GET', '#^/api/unpublished$#D', 'publish'],
+        ['GET', '#^/api/year-check/\d{4}$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:schedule|unschedule)$#D', 'publish'],
         ['GET', '#^/api/cron$#D', 'admin'],
         // The limits of time and memory this PHP was found to have, and measuring them again after the
