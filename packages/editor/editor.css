@@ -1675,6 +1675,9 @@ body.with-nav > :not(.toolbar, .admin-nav) { grid-column: 2; min-width: 0; }
 .home-step-list li.done { color: var(--muted); }
 .home-step-list .home-step-also { margin-left: 8px; font-weight: normal; font-size: 13px; }
 .home-step-done { color: var(--ok); }
+.home-inbox .inbox-kind { display: inline-block; min-width: 6em; font-size: 12px; font-weight: 600; color: var(--muted); }
+.home-inbox .inbox-rejected .inbox-kind, .home-inbox .inbox-schedule .inbox-kind { color: var(--danger); }
+.home-inbox .inbox-review .inbox-kind { color: var(--warn); }
 .home-security-line { margin: 0; padding: 10px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
 .home-security-line.alert, .home-security-line.error { border-color: var(--danger); color: var(--danger); font-weight: 600; }
 .home-security-line.notice { border-color: var(--warn); color: var(--warn); }

@@ -20,5 +20,22 @@
   "pages.address.taken": "このアドレスは「{title}」が使っています",
   "pages.embed.video": "動画（YouTube）：{title}（ID {id}）",
   "pages.embed.video-at": "動画（YouTube）：{title}（ID {id}・{time} から）",
-  "pages.date": "{year}年{month}月{day}日"
+  "pages.date": "{year}年{month}月{day}日",
+  "pages.inbox.title": "あなたの番",
+  "pages.inbox.none": "いま、あなたの番のものはありません",
+  "pages.inbox.more": "ほかに {count} 件あります（ここには {shown} 件まで）",
+  "pages.inbox.untitled": "（無題）",
+  "pages.inbox.rejected": "差し戻されました。直して、もう一度公開を頼めます",
+  "pages.inbox.rejected-why": "差し戻されました：{reason}",
+  "pages.inbox.review": "公開の依頼が届いています",
+  "pages.inbox.review-changed": "公開の依頼が届いています（依頼後に変更あり）",
+  "pages.inbox.schedule-failed": "予約した時刻に公開できませんでした",
+  "pages.inbox.inquiries": "未読の問い合わせ {count} 件",
+  "pages.inbox.changed": "公開中・未公開の変更あり",
+  "pages.inbox.changed-more": "ほかにも未公開の変更があるページ {count} 件",
+  "pages.inbox.kind.rejected": "差し戻し",
+  "pages.inbox.kind.review": "確認待ち",
+  "pages.inbox.kind.schedule": "予約",
+  "pages.inbox.kind.inquiry": "問い合わせ",
+  "pages.inbox.kind.changed": "未公開の変更"
 }
