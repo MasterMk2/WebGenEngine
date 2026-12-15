@@ -15,7 +15,7 @@
   "common.sentence.separator": " ",
   "common.find.open": "Find and open",
   "common.find.title": "Find and open",
-  "common.find.label": "Find a screen, page or post",
+  "common.find.label": "Find a screen, page or post (or paste a page's address)",
   "common.find.help": "Use ↑↓ to choose and Enter to open. Press Esc to close.",
   "common.find.count": "{count} found",
   "common.find.none": "Nothing found. Try other words.",
@@ -29,5 +29,7 @@
   "common.find.kind.entry": "Data",
   "common.find.action.new-post": "Create post",
   "common.find.action.new-page": "Create page",
-  "common.find.action.view-site": "View site"
+  "common.find.action.view-site": "View site",
+  "common.find.by-address": "The page at this address",
+  "common.find.address-none": "No page at this address. Paste the address of one of the site's pages or posts."
 }

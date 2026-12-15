@@ -15,7 +15,7 @@
   "common.sentence.separator": "",
   "common.find.open": "探して開く",
   "common.find.title": "探して開く",
-  "common.find.label": "画面・ページ・記事を探す",
+  "common.find.label": "画面・ページ・記事を探す（サイトのアドレスも貼れます）",
   "common.find.help": "↑↓ で選び、Enter で開きます。Esc で閉じます。",
   "common.find.count": "{count} 件",
   "common.find.none": "見つかりません。別の言葉で探してください。",
@@ -29,5 +29,7 @@
   "common.find.kind.entry": "データ",
   "common.find.action.new-post": "記事を作成",
   "common.find.action.new-page": "ページを作成",
-  "common.find.action.view-site": "サイトを見る"
+  "common.find.action.view-site": "サイトを見る",
+  "common.find.by-address": "貼ったアドレスのページ",
+  "common.find.address-none": "このアドレスのページは見つかりません。サイトのページか記事のアドレスを貼ってください。"
 }
