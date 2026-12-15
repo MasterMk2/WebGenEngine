@@ -226,6 +226,15 @@ final class Integrity
          * @var (\Closure(): ?string)|null
          */
         private readonly ?\Closure $trial = null,
+        /**
+         * The .htaccess below the site's folder whose block WebGenEngine writes, by their paths from it:
+         * the editions' folders' (standalone-editions.md §0.7). Where its block is the one WebGenEngine
+         * writes (ownBlockOutside()), the configs the check compares (configsNow()) leave the block out:
+         * WebGenEngine's own writing is no change, any other is. None: as before.
+         *
+         * @var list<string>
+         */
+        private readonly array $ownBlocks = [],
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -1583,6 +1592,32 @@ final class Integrity
         return ['sha256' => $sha, 'base' => $kept['sha256']] + $this->configChanges($kept['files'], $now, $which) + ['accepted' => ['at' => $kept['at'], 'by' => $kept['by']]];
     }
 
+    /**
+     * The lines of a .htaccess outside WebGenEngine's block, where the block is the site's block
+     * WebGenEngine writes, with no page for addresses not found and its old addresses' lines (as
+     * Htaccess::site(null, …) writes it, to the byte, as Security::siteState compares the site's own;
+     * line ends as LF): "" when nothing else is there. Null when it has no such block (another's, one
+     * changed, none): then the file counts as it is.
+     */
+    private static function ownBlockOutside(string $text): ?string
+    {
+        $block = self::block($text);
+        if ($block === null) {
+            return null;
+        }
+        try {
+            $ours = (string) self::block(Htaccess::site(null, Htaccess::redirectsIn($block)));
+        } catch (\InvalidArgumentException) {
+            return null;
+        }
+        if ($block !== $ours) {
+            return null;
+        }
+        [$begin, $end] = Htaccess::blockAt($text);
+        $outside = substr($text, 0, (int) $begin) . "\0" . substr($text, (int) $end);
+        return trim(str_replace("\0", '', $outside)) === '' ? '' : str_replace("\r\n", "\n", $outside);
+    }
+
     /** The files of a set now: "site-configs" (configsNow()) or "above" (aboveNow()). */
     private function setNow(string $which): ?array
     {
@@ -1620,7 +1655,13 @@ final class Integrity
                 continue;
             }
             $text = $type === 'file' ? self::readSmall($this->site . '/' . $rel, self::READ_TEXT) : null;
-            $files[$rel] = $type !== 'file' ? $type : ($text === null ? 'unreadable' : hash('sha256', $text));
+            // One whose block WebGenEngine writes: the block left out where it is WebGenEngine's to the
+            // byte, the file gone from the set where nothing else is in it (standalone-editions.md §0.7).
+            $outside = $text !== null && in_array($rel, $this->ownBlocks, true) ? self::ownBlockOutside($text) : null;
+            if ($outside === '') {
+                continue;
+            }
+            $files[$rel] = $type !== 'file' ? $type : ($text === null ? 'unreadable' : ($outside !== null ? 'wge-block:' . hash('sha256', $outside) : hash('sha256', $text)));
         }
         if ($this->budget['site'] < 0) {
             return null;

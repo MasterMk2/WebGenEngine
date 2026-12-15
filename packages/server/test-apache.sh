@@ -10,13 +10,15 @@
 #   D  the editor (localhost:8086) with the WebGenEngine folder inside its public folder, the site on
 #      another origin (localhost:8087); settings.php says only where things are (editorUrl, siteUrl,
 #      siteDir): the kind of site, its name, theme and types are chosen on the screen (site-settings.md)
+#   E  an edition's folder served as a host of its own (localhost:8101), the site's top on another
+#      (localhost:8102), their .htaccess as WebGenEngine writes them (standalone-editions.md §0.7)
 # mod_rewrite and mod_headers on first. Then with mod_headers off: everything is served as before,
 # without Apache's nosniff (never a 500). Then with mod_rewrite off too: the editor stops, and
 # nothing of WebGenEngine is given out.
 # Usage: sh packages/server/test-apache.sh          in WSL: runs it in php:8.3-apache (--pull never)
 #        sh packages/server/test-apache.sh --here   inside a php:*-apache container (CI)
 #        sh packages/server/test-apache.sh --serve  lays it out and leaves Apache running in the
-#            foreground, on 127.0.0.1:8081-8087 only, to try in a browser (container
+#            foreground, on 127.0.0.1:8081-8087 and 8101-8102 only, to try in a browser (container
 #            wge-rental-dev; the passphrases are in the data folders, first-admin.txt)
 set -eu
 cd "$(dirname "$0")/../.."
@@ -25,7 +27,7 @@ case "${1:-}" in
   --here | --serve-here) ;;
   --serve)
     docker rm -f wge-rental-dev >/dev/null 2>&1 || true
-    exec docker run --rm --pull never --name wge-rental-dev -p 127.0.0.1:8081-8087:8081-8087 -v "$PWD":/w:ro -w /w "$image" sh packages/server/test-apache.sh --serve-here ;;
+    exec docker run --rm --pull never --name wge-rental-dev -p 127.0.0.1:8081-8087:8081-8087 -p 127.0.0.1:8101-8102:8101-8102 -v "$PWD":/w:ro -w /w "$image" sh packages/server/test-apache.sh --serve-here ;;
   *) exec docker run --rm --pull never -v "$PWD":/w:ro -w /w "$image" sh packages/server/test-apache.sh --here ;;
 esac
 
@@ -108,7 +110,15 @@ for f in /var/www/b/cms/evil.php /var/www/b/cms/evil.PHP \
 done
 # A's site has a script of its own (a form): it keeps running until the operator says otherwise.
 printf '<?php echo "FORM-" . "RAN";\n' > /var/www/a/site/contact.php
-chown -R www-data:www-data /var/www/a /var/www/b /var/www/c /var/www/d
+# E: an edition's folder served as a host of its own (standalone-editions.md §0.7): localhost:8101 is the
+# folder 2027 of E's site, localhost:8102 the site's top; their blocks as WebGenEngine writes them.
+# (Not 8080 nor 8088-8098: test-installer.sh, run next in the same container, listens there.)
+rm -rf /var/www/e
+mkdir -p /var/www/e/site/2027
+printf '<!doctype html><title>2027</title>\n' > /var/www/e/site/2027/index.html
+printf '<?php echo "RAN-" . "SCRIPT";\n' > /var/www/e/site/2027/evil.php
+php -r 'require "packages/server/Htaccess.php"; file_put_contents("/var/www/e/site/.htaccess", WebGenEngine\Server\Htaccess::site()); file_put_contents("/var/www/e/site/2027/.htaccess", WebGenEngine\Server\Htaccess::site(null, [["/old/", "/new/"], ["/old.php", "/new/"]]));'
+chown -R www-data:www-data /var/www/a /var/www/b /var/www/c /var/www/d /var/www/e
 
 cat > /etc/apache2/sites-enabled/wge-test.conf <<'EOF'
 Listen 8081
@@ -118,6 +128,8 @@ Listen 8084
 Listen 8085
 Listen 8086
 Listen 8087
+Listen 8101
+Listen 8102
 <VirtualHost *:8081>
     DocumentRoot /var/www/a/cms
 </VirtualHost>
@@ -143,6 +155,12 @@ Listen 8087
 </VirtualHost>
 <VirtualHost *:8087>
     DocumentRoot /var/www/d/site
+</VirtualHost>
+<VirtualHost *:8101>
+    DocumentRoot /var/www/e/site/2027
+</VirtualHost>
+<VirtualHost *:8102>
+    DocumentRoot /var/www/e/site
 </VirtualHost>
 EOF
 echo 'ServerName localhost' > /etc/apache2/conf-enabled/wge-test-name.conf

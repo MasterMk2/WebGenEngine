@@ -230,6 +230,27 @@ function setSetting(string $file, string $from, string $to): void
 }
 $page = "<Section>\n  <Heading level=\"1\">合成の祭へようこそ</Heading>\n</Section>\n";
 
+// E (standalone-editions.md §0.7): an edition's folder served as a host of its own (localhost:8101 is
+// /var/www/e/site/2027, localhost:8102 the site's top, /var/www/e/site; test-apache.sh). The 301 lines
+// WebGenEngine writes in the folder's block send its old addresses on from that host's root, whatever
+// their form; the top's block keeps scripts from running in the folder too; and the folder's lines say
+// nothing of the same files at the top's /2027/. With and without mod_headers and mod_rewrite alike.
+$e = 'http://localhost:8101';
+$topE = 'http://localhost:8102';
+foreach (['/old' => '/new/', '/old/' => '/new/'] as $from => $to) {
+    [$status, $headers] = http('GET', $e . $from);
+    check($status === 301 && str_ends_with((string) ($headers['location'] ?? ''), $to), "E: {$from} at the edition's own address goes on to {$to} ({$status} " . ($headers['location'] ?? '') . ')');
+}
+// A script's name is refused by the block before mod_alias sends it on (Require is decided before the
+// fixups where a .htaccess's RedirectMatch is): its 301 line does nothing, at the site's top too.
+refused("{$e}/old.php", 'E: an old address of a script\'s name, though it has a 301 line');
+[$status] = http('GET', "{$e}/");
+check($status === 200, "E: the folder's top page at its own address ({$status})");
+refused("{$e}/evil.php", 'E: a script in the edition\'s folder, at its own address');
+refused("{$topE}/2027/evil.php", 'E: and at the site\'s top');
+[$status] = http('GET', "{$topE}/2027/old");
+check($status !== 301, "E: the folder's lines say nothing of the top's /2027/old ({$status})");
+
 if (in_array('--no-headers', $argv, true)) {
     // Without mod_headers the site's block skips its <IfModule> (standalone.md §8.2): everything is
     // served as before, never a 500, only without nosniff from Apache. The editor's PHP says it itself.

@@ -253,10 +253,11 @@ final class Api
         private readonly bool $atRoot = false,
         /**
          * The site is an edition seen at an address of its own (editions.md §14.11, standalone-
-         * editions.md §0.6): the site's .htaccess is the site's top's, another host's root, so no old
-         * address goes out by a 301 line there (lineWhy "site-away"); the pages put at the old
-         * addresses send them on, those that are neither a folder nor a page's file as a folder's
-         * (Redirects::stubOf's $asFolder). False: as before.
+         * editions.md §0.6, §0.7): its 301 lines, from that host's "/", go to its own folder's
+         * .htaccess (the entry and Standalone write them there, never in the site's top's), which only
+         * Apache reads; so the pages put at the old addresses that are neither a folder nor a page's
+         * file are put as a folder's too (Redirects::stubOf's $asFolder), for a web server that reads
+         * no .htaccess. False: as before.
          */
         private readonly bool $siteAway = false,
     ) {
@@ -4897,7 +4898,6 @@ final class Api
             $page = false;
             if ($state === 'active') {
                 $why['line'] = match (true) {
-                    $this->siteAway => 'site-away',
                     $root === null => 'no-site-url',
                     !Redirects::lineable($from) || !Redirects::lineable('/' . $address) => 'not-ascii',
                     count($plan['lines']) >= Redirects::MAX_LINES => 'too-many',

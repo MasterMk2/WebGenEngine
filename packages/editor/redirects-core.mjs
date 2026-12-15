@@ -21,7 +21,6 @@ const NO_LINE = {
   'not-ascii': words('redirects.no-line.not-ascii'),
   'too-many': words('redirects.no-line.too-many'),
   'no-site-url': words('redirects.no-line.no-site-url'),
-  'site-away': words('redirects.no-line.site-away'),
 };
 
 /** Why one goes without a page put at the old address (pageWhy). */
@@ -32,8 +31,8 @@ const NO_PAGE = {
 
 /**
  * One's state: a short label, a sentence (or ""), and whether it is sent on now. `siteBlock` is
- * whether the site's folder has WebGenEngine's .htaccess block ("on", "off", "none", "away" as in
- * summaryLines): without it, a 301 line is not in effect, and the page put there is what sends the reader on.
+ * whether the site's folder has WebGenEngine's .htaccess block ("on", "off", "none"): without it, a
+ * 301 line is not in effect, and the page put there is what sends the reader on.
  */
 export function stateOf(row, siteBlock = 'on') {
   if (row.state === 'not-live') {
@@ -43,8 +42,6 @@ export function stateOf(row, siteBlock = 'on') {
       why: row.title === null ? words('redirects.state.not-live-deleted') : words('redirects.state.not-live-draft', { title: row.title }),
     };
   }
-  // Neither, the site seen at an address of its own: no line can be written for it (lineWhy site-away).
-  if (row.state === 'none' && row.lineWhy === 'site-away') return { label: words('redirects.state.stopped'), active: false, why: words('redirects.stopped.site-away') };
   if (row.state !== 'active') return { label: words('redirects.state.stopped'), active: false, why: STOPPED[row.state] ?? STOPPED.none };
   const line = row.line && siteBlock === 'on';
   if (line && row.page) return { label: words('redirects.state.active'), active: true, why: '' };
@@ -72,8 +69,7 @@ export function targetOf(row) {
 
 /**
  * The summary's lines: how many, how many sent on, and how the server sends them on (siteBlock: the
- * site's .htaccess block is there "on", the operator chose not to write it "off", not written yet "none",
- * the site seen at an address of its own, whose old addresses that block never has, "away").
+ * site's .htaccess block is there "on", the operator chose not to write it "off", not written yet "none").
  */
 export function summaryLines(counts, siteBlock) {
   if (counts.total === 0) return [];
@@ -83,9 +79,7 @@ export function summaryLines(counts, siteBlock) {
       ? words('redirects.summary.totals-stopped', { count: counts.total, active: counts.active, stopped })
       : words('redirects.summary.totals', { count: counts.total, active: counts.active }),
   ];
-  if (siteBlock === 'away') {
-    lines.push(words('redirects.summary.site-away'));
-  } else if (siteBlock === 'off') {
+  if (siteBlock === 'off') {
     lines.push(words('redirects.summary.site-off'));
   } else if (siteBlock === 'none') {
     lines.push(words('redirects.summary.site-none'));

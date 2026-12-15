@@ -13,8 +13,10 @@
 //                      the host; the path / alone; lower case). The web server serves siteDir/<folder>/
 //                      as that host's files, nothing else (no script, nor the editor). Needs siteUrl. A
 //                      folder whose host would be the site's (www. or not) or the editor's stays in its
-//                      folder of the site. After setting, changing or taking it away, run --rebuild
-//                      (editions.md §14.11, docs/design/standalone-editions.md §0.6). Default: none
+//                      folder of the site. WebGenEngine writes the old addresses' 301 lines of the live
+//                      one in the block of its folder's .htaccess (Apache reads it as that host's).
+//                      After setting, changing or taking it away, run --rebuild
+//                      (editions.md §14.11, docs/design/standalone-editions.md §0.6, §0.7). Default: none
 //                      (each edition in its folder of the site, siteUrl/<folder>/)
 //   siteName, blogTitle  as WGE_SITE_NAME and WGE_BLOG_TITLE below
 //   siteLangs          as WGE_SITE_LANGS below
@@ -951,7 +953,9 @@ $script = isset($_SERVER['SCRIPT_FILENAME']) ? realpath((string) $_SERVER['SCRIP
 $integrity = $kit !== null ? new Integrity($kit, $script === false ? null : dirname($script), $data, $site, db: $db, siteCompared: $siteHtaccess !== false,
     publicServed: !$cli && isset($_SERVER['SCRIPT_FILENAME']) ? dirname((string) $_SERVER['SCRIPT_FILENAME']) : null,
     program: $home === $kit ? null : $home, signed: static fn (string $folder, string $list): ?bool => Updates::listSigned($folder, $list, Updates::KEYS),
-    trial: $updates === null ? null : $updates->switchedTrial(...)) : null;
+    trial: $updates === null ? null : $updates->switchedTrial(...),
+    // The editions' folders' .htaccess, whose block WebGenEngine writes (standalone-editions.md §0.7).
+    ownBlocks: $editionsKept ? array_map(static fn (string $f): string => $f . '/.htaccess', array_values($editions->folders())) : []) : null;
 // Passkeys where the site is apart, or where the operator said so (passkey.md §2.4): the security
 // status says when they are on although the site shares the editor's origin.
 $sameOriginPasskeys = $setting('sameOriginPasskeys', 'WGE_SAME_ORIGIN_PASSKEYS') === '1';
@@ -991,13 +995,40 @@ if ($check !== null) {
     fwrite(STDOUT, 'wge: self-check ok ' . Updates::VERSION . ' (' . count($ids) . " published pages written)\n");
     exit(0);
 }
+// The editions' own folders' blocks (standalone-editions.md §0.7): the live edition's folder, where it
+// is seen at an address of its own, has the site's block with its old addresses' 301 lines from that
+// host's "/" (the web server serves the folder as that host's root; only Apache reads them), and no page
+// for addresses not found (the same files are at <top>/<folder>/ too, where "/404.html" is the top's).
+// Every other edition's folder has WebGenEngine's block taken out: a past one sends no old address on
+// (its Api's are stopped), and a folder an operation may take away keeps nothing of WebGenEngine's but
+// what its ledger has. $api: the live edition's Api; null takes every block out (before such an operation).
+$folderBlocks = static function ($api) use ($editions, $site, $siteHtaccess, $skip): void {
+    if ($editions === null || !$editions->exist()) {
+        return;
+    }
+    $live = $editions->live();
+    $folder = $api === null || $live === null || Editions::isPrivate($live) ? null : $editions->folderOf($live);
+    $keep = $folder !== null && $siteHtaccess !== false && $editions->hostUrlOf($folder) !== null ? $folder : null;
+    foreach ($editions->folders() as $f) {
+        $dir = $site . '/' . $f;
+        if (!is_dir($dir) || is_link($dir)) {
+            continue;
+        }
+        if ($f === $keep) {
+            Htaccess::ensureSite($dir, $siteHtaccess, $skip, null, $api->redirectLines());
+        } else {
+            Htaccess::takeOut($dir);
+        }
+    }
+};
 // After a switch or its undo, the site at the root is another edition's (standalone-editions.md §2.4):
 // the pages its forms answer with and the site's .htaccess (its old addresses, its 404 page) written as
 // it has them, as a publish there writes them. A string says why it could not be opened.
-$afterSwitch = static function () use ($editions, $openEdition, $site, $siteHtaccess, $skip, $security): ?string {
+$afterSwitch = static function () use ($editions, $openEdition, $site, $siteHtaccess, $skip, $security, $folderBlocks): ?string {
     $live = $editions?->live();
     $now = $live === null ? 'no edition is live' : $openEdition($live);
     if (is_string($now)) {
+        $folderBlocks(null);
         return $now;
     }
     // Made private (standalone-editions.md §3), the root has no 404 page nor old addresses: its pages
@@ -1012,6 +1043,8 @@ $afterSwitch = static function () use ($editions, $openEdition, $site, $siteHtac
     if (is_dir($site)) {
         $security->siteBlockWritten(Htaccess::ensureSite($site, $siteHtaccess, $skip, $none ? null : $now['api']->notFoundAddress(), $none ? [] : $now['api']->redirectLines(), hadBlock: $security->siteHadBlock()));
     }
+    // Its own folder's block where it is seen at an address of its own; every other folder's out (§0.7).
+    $folderBlocks($private ? null : $now['api']);
     return null;
 };
 // The switch from the command line (standalone-editions.md §2.5), where the screen's request may be cut
@@ -1057,6 +1090,11 @@ if ($cli && in_array($args[0] ?? '', ['--edition-switch', '--edition-switch-undo
     }
     $dry = isset($flags['--dry-run']);
     $list = static fn (?string $value): array => $value === null ? [] : array_values(array_filter(array_map('trim', explode(',', $value)), static fn (string $v): bool => $v !== ''));
+    // One that may take a folder away finds no block of WebGenEngine's there (standalone-editions.md
+    // §0.7): taken out first, put back after, whatever became of it.
+    if (!$dry && $run !== '--edition-top') {
+        $folderBlocks(null);
+    }
     if ($undoRun) {
         [$status, $reply] = $switcher->undo($dry);
         $path = '/api/editions/undo-switch';
@@ -1083,8 +1121,12 @@ if ($cli && in_array($args[0] ?? '', ['--edition-switch', '--edition-switch-undo
         $path = '/api/editions/' . $args[1] . '/switch';
     }
     // The page at the site's top changes nothing else at the root.
-    if (!$dry && $run !== '--edition-top' && $status === 200 && ($reply['ok'] ?? false) === true && ($why = $afterSwitch()) !== null) {
+    $after = !$dry && $run !== '--edition-top' && $status === 200 && ($reply['ok'] ?? false) === true;
+    if ($after && ($why = $afterSwitch()) !== null) {
         $reply['rootNotWritten'] = $why;
+    }
+    if (!$dry && $run !== '--edition-top' && !$after) {
+        $folderBlocks($api);
     }
     if (!$dry) {
         file_put_contents($data . '/audit.jsonl', json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z'), 'actor' => '#command-line', 'path' => $path, 'status' => $status], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
@@ -1186,6 +1228,7 @@ if ($cli && ($args[0] ?? '') === '--cron') {
     // A page published now gets the site's folder its block, as one published from the screen (§8.2).
     if (array_filter($report['published'] ?? [], static fn (array $p): bool => $p['ok']) !== [] && is_dir($site)) {
         $security->siteBlockWritten(Htaccess::ensureSite($site, $siteHtaccess, $skip, $rootAway ? null : $api->notFoundAddress(), $rootAway ? [] : $api->redirectLines(), hadBlock: $security->siteHadBlock()));
+        $folderBlocks($api);
     }
     foreach ($report['errors'] ?? [] as $error) {
         fwrite(STDERR, 'wge: ' . $error . "\n");
@@ -1260,6 +1303,9 @@ if ($cli && ($args[0] ?? '') === '--import-wxr') {
         . ($dryRun ? '' : 'wge: the report is on the screen "WordPress からインポート" (import ' . $out['run'] . ")\n")
         // Old addresses that lead to pages published already: their 301 lines in the site's block (redirects.md §4).
         . ($dryRun || !($api->redirects()?->exists() ?? false) ? '' : siteHtaccessNote($site, $siteHtaccess, $skip, $rootAway ? null : $api->notFoundAddress(), $rootAway ? [] : $api->redirectLines(), $security)));
+    if (!$dryRun && ($api->redirects()?->exists() ?? false)) {
+        $folderBlocks($api);
+    }
     exit(0);
 }
 if ($cli && ($args[0] ?? '') === '--rebuild' && ($args[1] ?? '') === '--edition') {
@@ -1309,6 +1355,8 @@ if ($cli && ($args[0] ?? '') === '--rebuild') {
     // Every page written by this version: cron has nothing left to write again (site.md §3.2).
     $rewrites->markWritten(Updates::VERSION);
     fwrite(STDOUT,'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip, $rootAway ? null : $api->notFoundAddress(), $rootAway ? [] : $api->redirectLines(), $security));
+    // The editions' folders' blocks as the setting says now (§0.7): taken out where it was taken away.
+    $folderBlocks($api);
     exit($editionsFailed ? 1 : 0);
 }
 // A backup put back from the command line, for when the screen cannot be opened (standalone.md
@@ -1430,7 +1478,7 @@ $standalone = new Standalone(
     // the site at the root named too (first: {id, label}). On MySQL or MariaDB there are none (§1.3).
     // The switch, its look first, and taking the last one back (§2.3, §2.5): Standalone asks who one is
     // again first, and turns them away where PHP's time is short.
-    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $editionEnv, $editionCopy, $switcher, $afterSwitch, $editionAdmin, $visibility): ?array {
+    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $editionEnv, $editionCopy, $switcher, $afterSwitch, $editionAdmin, $visibility, $folderBlocks, $api): ?array {
         if ($editions === null) {
             if ($path !== '/api/editions') {
                 return null;
@@ -1479,9 +1527,15 @@ $standalone = new Standalone(
                 if (function_exists('set_time_limit')) {
                     @set_time_limit(0);
                 }
+                // Its folder may be taken away: no block of WebGenEngine's left in it (standalone-editions.md §0.7).
+                $folderBlocks(null);
                 [$status, $reply] = $visibility->change($m[1], json_decode($body, true));
-                if ($status === 200 && ($reply['ok'] ?? false) === true && ($editions->live()['id'] ?? null) === $m[1] && ($why = $afterSwitch()) !== null) {
-                    $reply['rootNotWritten'] = $why;
+                if ($status === 200 && ($reply['ok'] ?? false) === true && ($editions->live()['id'] ?? null) === $m[1]) {
+                    if (($why = $afterSwitch()) !== null) {
+                        $reply['rootNotWritten'] = $why;
+                    }
+                } else {
+                    $folderBlocks($api);
                 }
                 return [$status, $reply];
             }
@@ -1496,15 +1550,26 @@ $standalone = new Standalone(
                 @set_time_limit(0);
             }
             $input = json_decode($body, true);
+            // One that may take a folder away finds no block of WebGenEngine's there (standalone-editions.md
+            // §0.7): taken out first, put back after, whatever became of it.
             if ($path === '/api/editions/undo-switch') {
                 $dry = is_array($input) && ($input['dryRun'] ?? false) === true;
+                if (!$dry) {
+                    $folderBlocks(null);
+                }
                 [$status, $reply] = $switcher->undo($dry);
             } elseif (preg_match('#^/api/editions/(' . Editions::ID . ')/switch(/preview)?$#D', $path, $m) === 1) {
                 $dry = isset($m[2]);
+                if (!$dry) {
+                    $folderBlocks(null);
+                }
                 [$status, $reply] = $dry ? $switcher->preview($m[1], $input) : $switcher->run($m[1], $input);
             } elseif ($path === '/api/editions/folders') {
                 // The live one moved to its own folder, its look first with dryRun (editions.md §14.4).
                 $dry = is_array($input) && ($input['dryRun'] ?? false) === true;
+                if (!$dry) {
+                    $folderBlocks(null);
+                }
                 [$status, $reply] = $switcher->folders($input);
             } elseif ($path === '/api/editions/top') {
                 // Where the page at the site's top sends (§14.6): nothing else at the root changes.
@@ -1512,8 +1577,12 @@ $standalone = new Standalone(
             } else {
                 return null;
             }
-            if (!$dry && $status === 200 && ($reply['ok'] ?? false) === true && ($why = $afterSwitch()) !== null) {
+            $after = !$dry && $status === 200 && ($reply['ok'] ?? false) === true;
+            if ($after && ($why = $afterSwitch()) !== null) {
                 $reply['rootNotWritten'] = $why;
+            }
+            if (!$dry && !$after) {
+                $folderBlocks($api);
             }
             return [$status, $reply];
         }
@@ -1545,8 +1614,9 @@ $standalone = new Standalone(
         return $row === null || !Editions::isPrivate($row) ? null : \WebGenEngine\Server\PrivateView::fileOf($editions, $method, $row, $rest, $viewBase);
     },
     // The live edition seen at an address of its own: the site's .htaccess block says nothing of its
-    // page for addresses not found nor of its old addresses (standalone-editions.md §0.6).
-    siteAway: $rootAway,
+    // page for addresses not found nor of its old addresses (standalone-editions.md §0.6); its own
+    // folder's block has its 301 lines (§0.7).
+    siteAwayDir: $rootAway ? $rootSiteDir : null,
 );
 // While a switch of editions runs, every other write waits (editions.md §9): the answer says so and
 // nothing is changed. Each write holds the lock, shared, to its end. Without editions, as before.
