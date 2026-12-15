@@ -23,6 +23,7 @@ import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeE
 import { joinParagraphNext, joinParagraphPrevious } from './paragraphs-core.mjs';
 import { blockOrder, canvasAction, chosenBlockWords, cutWords, EDGE_WORDS, movedWords, pasteRefusal, pasteTarget, step } from './keys-core.mjs';
 import { backToSaved, lostSaveFound } from './save-core.mjs';
+import { editorHrefOf, pageForHref } from './walk-core.mjs';
 import { oneAtATime, seoState, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
 import { applyWords, words, wordsLang, wordsLocale } from './words.mjs';
 import { previewable } from './preview-share-core.mjs';
@@ -704,6 +705,7 @@ const pinged = new Promise((done) => {
 });
 
 frame.addEventListener('load', () => {
+  hideWalk();
   frame.contentWindow.scrollTo(0, previewScroll);
   watchPreview(previewDoc());
   drawOverlay();
@@ -907,6 +909,7 @@ overlay.addEventListener('pointerdown', (e) => {
 overlay.addEventListener('pointermove', (e) => {
   const point = overlayPoint(e);
   if (!pointer) {
+    if (e.pointerType !== 'touch') walkHover(point);
     const path = hitPath(point);
     const at = insertPointAt(point);
     if (!samePath(path, state.hover) || !sameInsert(at, state.insertAt)) {
@@ -925,6 +928,7 @@ overlay.addEventListener('pointermove', (e) => {
     const moved = Math.hypot(point.x - pointer.start.x, point.y - pointer.start.y);
     if (moved < 5 || !pointer.drag || pointer.drag.length === 0) return;
     pointer.dragging = true;
+    hideWalk();
     state.selected = pointer.drag;
     renderProps();
     renderBackdrop();
@@ -968,6 +972,7 @@ overlay.addEventListener('pointerleave', (e) => {
   if (pointer) return;
   // Moving onto the insertion point keeps it; it sits above the overlay.
   if (e.relatedTarget === insertPoint) return;
+  if (e.relatedTarget !== walkTo) hideWalk();
   state.hover = null;
   state.insertAt = null;
   drawOverlay();
@@ -978,6 +983,7 @@ overlay.addEventListener('wheel', (e) => {
   e.preventDefault();
   frame.contentWindow.scrollBy(e.deltaX, e.deltaY);
   drawOverlay();
+  placeWalk();
 }, { passive: false });
 
 // ------------------------------------------------- editing text in place
@@ -1714,6 +1720,16 @@ function fillLinkBox(href) {
     }
   }
   if (existing) actions.append(button(words('editor.link.remove'), removeLink));
+  // The page the link goes to, opened from here without the pointer (§3.16): the address saved, not one being typed.
+  const goes = existing ? walkTarget(href) : null;
+  if (goes) {
+    const b = button(words('editor.walk.link-box'), () => {
+      closeLinkBox(false);
+      walkOver(goes.id);
+    });
+    b.title = words('editor.walk.open-title', { title: goes.title });
+    actions.append(b);
+  }
   actions.append(button(words('common.cancel'), () => closeLinkBox(true)));
   linkBox.replaceChildren(label, picker.el, hint, problem, actions);
   picker.input.addEventListener('keydown', (e) => {
@@ -1940,7 +1956,9 @@ function watchPreview(d) {
     else if (result === 'changed') afterLoad = pick;
     else afterLoad = () => select(null);
   }, true);
-  d.defaultView.addEventListener('scroll', () => drawOverlay());
+  d.defaultView.addEventListener('scroll', () => { drawOverlay(); placeWalk(); });
+  // While words are written the pointer goes through the overlay: links are seen here (§3.16).
+  d.addEventListener('pointermove', (e) => { if (e.pointerType !== 'touch') walkHover({ x: e.clientX, y: e.clientY }); });
   // While words are written the pointer goes through the overlay: files dragged there land here
   // (editor-ux.md §3.14). The preview's own points are the overlay's.
   d.addEventListener('dragover', (e) => onFilesOver(e, { x: e.clientX, y: e.clientY }));
@@ -1961,6 +1979,98 @@ window.addEventListener('pagehide', () => {
   saveNow();
 });
 
+// ------------------------------------------------------- walking the site
+// A link in the preview to another of the site's pages, or to a post (editor-ux.md §3.16): the pointer
+// on it shows a button beside it that opens that page's editor, after the page open is saved. Pressing
+// the link itself still chooses its block or puts the caret in its words; the button is the one way
+// over. Without the pointer: the link box and the block's toolbar have the same button.
+
+const walkTo = $('walk-to');
+let walkAt = null;
+let walkHide = null;
+
+// The page a link's address opens, or null (somewhere else, the page open, the list not read).
+function walkTarget(href) {
+  if (!siteListNow) return null;
+  return pageForHref(href, siteListNow, { from: sitePaths.livePath ?? sitePaths.path ?? '', current: PAGE });
+}
+
+// Under the pointer at `point` (the preview's own points): the button beside the link it is on.
+function walkHover(point) {
+  if (!siteListNow || walkTo.contains(document.activeElement)) return;
+  const a = previewDoc()?.elementFromPoint(point.x, point.y)?.closest?.('a[href]');
+  const page = a ? walkTarget(a.getAttribute('href')) : null;
+  if (!page) {
+    if (walkAt && !walkHide) walkHide = setTimeout(hideWalk, 400);
+    return;
+  }
+  clearTimeout(walkHide);
+  walkHide = null;
+  if (walkAt?.el === a && walkAt.id === page.id) return;
+  walkAt = { ...page, el: a };
+  walkTo.textContent = words('editor.walk.open', { title: page.title });
+  walkTo.title = words('editor.walk.open-title', { title: page.title });
+  walkTo.hidden = false;
+  placeWalk();
+}
+
+// Right under the link, touching it so the pointer can go over; above it when there is no room below.
+function placeWalk() {
+  if (!walkAt) return;
+  if (!walkAt.el.isConnected) {
+    hideWalk();
+    return;
+  }
+  const wrap = frameWrap.getBoundingClientRect();
+  const f = $('preview').getBoundingClientRect();
+  const r = walkAt.el.getBoundingClientRect();
+  const w = walkTo.offsetWidth;
+  const h = walkTo.offsetHeight;
+  let top = f.top - wrap.top + r.bottom;
+  if (top + h > wrap.height && f.top - wrap.top + r.top - h >= 0) top = f.top - wrap.top + r.top - h;
+  const left = Math.max(4, Math.min(f.left - wrap.left + r.left, wrap.width - w - 4));
+  Object.assign(walkTo.style, { left: `${left}px`, top: `${Math.max(4, top)}px` });
+}
+
+function hideWalk() {
+  clearTimeout(walkHide);
+  walkHide = null;
+  walkAt = null;
+  walkTo.hidden = true;
+}
+
+// Saved first (what is being written too): a page that could not be saved is not left.
+async function walkOver(id) {
+  if (state.editing) finishEditing();
+  status(words('editor.walk.saving'));
+  await saveNow();
+  if (restingSaveState() !== 'saved') {
+    status(words('editor.walk.unsaved'), 'error');
+    return;
+  }
+  location.href = editorHrefOf(id);
+}
+
+walkTo.addEventListener('pointerenter', () => {
+  clearTimeout(walkHide);
+  walkHide = null;
+});
+walkTo.addEventListener('pointerleave', (e) => {
+  if (e.relatedTarget === overlay || frame.contains(e.relatedTarget)) return;
+  hideWalk();
+});
+walkTo.addEventListener('click', () => {
+  const page = walkAt;
+  hideWalk();
+  if (page) walkOver(page.id);
+});
+walkTo.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    hideWalk();
+    frameWrap.focus();
+  }
+});
+
 // ------------------------------------------------------- block toolbar
 // Shown next to the selected block (editor-ux.md §3.1): the handle that drags it, the trail
 // of its parents, moving, adding after it, duplicating and removing. Built only when the
@@ -1977,7 +2087,9 @@ const trailTypes = (path) => path.map((_, i) => nodeAt(state.doc, path.slice(0, 
 
 function renderBlockbar() {
   const path = state.selected;
-  const key = path ? JSON.stringify([path, trailTypes(path)]) : null;
+  // With the page its link goes to (§3.16): drawn again when the link changes, or the list is read.
+  const href = path ? nodeAt(state.doc, path)?.props?.href : null;
+  const key = path ? JSON.stringify([path, trailTypes(path), typeof href === 'string' ? walkTarget(href)?.id ?? null : null]) : null;
   if (key === blockbarKey) return;
   blockbarKey = key;
   blockbar.replaceChildren();
@@ -2056,7 +2168,15 @@ function renderBlockbar() {
   dup.title = words('editor.blockbar.duplicate.title');
   const del = button(words('editor.blockbar.delete'), removeSelected, 'danger');
   del.title = words('editor.blockbar.delete.title');
-  blockbar.append(handle, crumbs, ...textTools, sep(), up, down, sep(), add, dup, del);
+  // A button's (or another block's) own link to another page (§3.16), read again when pressed.
+  const goes = typeof node?.props?.href === 'string' ? walkTarget(node.props.href) : null;
+  const walk = goes ? button(words('editor.walk.blockbar'), () => {
+    const now = state.selected && nodeAt(state.doc, state.selected);
+    const page = typeof now?.props?.href === 'string' ? walkTarget(now.props.href) : null;
+    if (page) walkOver(page.id);
+  }) : null;
+  if (walk) walk.title = words('editor.walk.open-title', { title: goes.title });
+  blockbar.append(handle, crumbs, ...textTools, sep(), up, down, sep(), add, dup, del, ...(walk ? [sep(), walk] : []));
 }
 
 // Above the block when there is room, else below it, so the toolbar never covers what is selected

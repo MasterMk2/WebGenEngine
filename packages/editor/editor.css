@@ -1692,6 +1692,24 @@ body.with-nav > :not(.toolbar, .admin-nav) { grid-column: 2; min-width: 0; }
 .plugin-ui-reopen { margin: 0 0 8px; }
 .plugin-screen-mark { display: inline-block; margin-left: 6px; padding: 0 8px; border: 1px solid var(--warn); border-radius: 999px; color: var(--warn); font-size: 12px; font-weight: 600; }
 
+/* The button beside a link to another page in the preview (editor-ux.md §3.16): above the overlay, as
+   the insertion point is. */
+.walk-to {
+  position: absolute;
+  z-index: 2;
+  max-width: 20em;
+  padding: 2px 10px;
+  min-height: 28px;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.2);
+}
+.walk-to[hidden] { display: none; }
 /* 「プレビューを共有」's box (editor-ux.md §3.15, preview-share.mjs): how long a link lasts and the button
    that makes it, the address made (shown once, to copy), and the links still open, each with its button. */
 .share-dialog { width: min(34rem, calc(100vw - 32px)); max-height: calc(100vh - 64px); overflow: auto; padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; }
