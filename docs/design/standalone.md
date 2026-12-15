@@ -84,6 +84,8 @@
 | GET | `/api/pages/{id}/versions`、`/versions/{n}` | `edit` |
 | POST | `/api/pages/{id}/presence` | `edit`（エディタの心拍。変更の記録に残さず、セッションの放置の時刻を延ばさない。editor-ux.md §6.1） |
 | GET | `/api/presence` | `edit`（一覧の「編集中」の印。セッションの放置の時刻を延ばさない） |
+| GET・POST | `/api/pages/{id}/preview-links`、POST `/api/pages/{id}/preview-links/{番号}/revoke` | `publish`（ログインなしで下書きを見せる期限つきのリンク。editor-ux.md §3.15） |
+| GET | `/preview/{印}/…` | だれでも（印が使えるうちだけ。そのページと決まった種類のファイルだけを、sandbox の CSP と noindex つきで返す。ほかは 404。editor-ux.md §3.15） |
 | POST | `/api/pages/{id}/publish`、`/undo-publish`、`/delete`、`/restore` | `publish` |
 | GET | `/api/plugins` | `admin`（plugins.md §5） |
 | POST | `/api/plugins/{id}/enable`、`/disable` | `admin` |

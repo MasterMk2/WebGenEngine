@@ -25,6 +25,7 @@ import { blockOrder, canvasAction, chosenBlockWords, cutWords, EDGE_WORDS, moved
 import { backToSaved, lostSaveFound } from './save-core.mjs';
 import { oneAtATime, seoState, seoTitleHint, seoTitleProblem, seoTitleValue } from './seo-core.mjs';
 import { applyWords, words, wordsLang, wordsLocale } from './words.mjs';
+import { previewable } from './preview-share-core.mjs';
 
 applyWords();
 const langHeader = { 'x-wge-lang': wordsLang() };
@@ -5425,6 +5426,14 @@ if (serverMode) {
   // Who else has this page open (editor-ux.md §6.1): a module of its own, so that a front without its
   // way, or a page not answered, says nothing. Told only: saving keeps its 409.
   import('./presence.mjs').then((m) => m.startPresence(pageId, $('presence-bar'))).catch(() => {});
+  // A link that shows this page's saved draft to someone not signed in (editor-ux.md §3.15): where the
+  // server gives them, for a site's page or post, to those who publish (the button's needs-publish).
+  if (previewable(pageId, ping)) {
+    $('share-preview').hidden = false;
+    $('share-preview').addEventListener('click', () => {
+      import('./preview-share.mjs').then((m) => m.openShare(pageId, { headers: langHeader, format: (d) => dateClock.format(d) })).catch(() => {});
+    });
+  }
   // "サンプルに戻す" is for trying the editor alone; on the server it would replace a real page.
   $('reset').hidden = true;
   postInSite = siteMode && page.meta?.kind === 'post';

@@ -83,6 +83,8 @@ final class SiteSource
         'edition_folders' => 'left',
         'top_page' => 'left',
         'view_tickets' => 'left',
+        // Links that show a page's draft to someone not signed in (editor-ux.md §3.15): they open this server's pages only.
+        'preview_links' => 'left',
         // A blog's categories and tags and which posts have them (taxonomy.md): not in a post's source,
         // and set on their own screen (terms.html) and the editor's panel, as a post's title and date
         // are; v0 neither writes them out nor puts them back (site-export.md §4.4, §13). A post made

@@ -27,6 +27,8 @@ final class Standalone
     private const PRESENCE_MS = 120_000;
     /** Rows a session may have at most (its tabs and pages); the oldest go. */
     private const PRESENCE_ROWS = 20;
+    /** A link's token that shows a page's draft, as PreviewLinks::TOKEN (written out, as the others). */
+    private const PREVIEW_TOKEN = '[A-Za-z0-9_-]{43}';
     /** A backup's id, as Backups::ID (written out: the table is read where Backups.php is not loaded). */
     private const BACKUP = '[0-9]{8}-[0-9]{6}-(?:auto|manual|restore|update)(?:-[2-9])?';
 
@@ -90,6 +92,12 @@ final class Standalone
         ['POST', self::PRESENCE, 'edit'],
         ['GET', '#^/api/presence$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:publish|undo-publish|delete|restore)$#D', 'publish'],
+        // A page's links that show its draft to someone not signed in (editor-ux.md §3.15): listed, made
+        // and made unusable by those who publish, as a link shows the draft as publishing would. The
+        // draft shown by one to anyone who has it, sandboxed (Api::preview); handle() keeps its headers.
+        ['GET', '#^/api/pages/' . self::PAGE . '/preview-links$#D', 'publish'],
+        ['POST', '#^/api/pages/' . self::PAGE . '/preview-links(?:/\d{1,9}/revoke)?$#D', 'publish'],
+        ['GET', '#^/preview/' . self::PREVIEW_TOKEN . '(?:/[A-Za-z0-9._/-]*)?$#D', 'open'],
         // A part's: the pages its publishing would change, asked before it is published (nocode-plugins.md §2.6).
         ['GET', '#^/api/pages/' . self::PAGE . '/impact$#D', 'publish'],
         // Raw HTML of admins (rendering.md §7.23): which contents go out as written, seen by all who write
@@ -702,6 +710,12 @@ final class Standalone
         if (str_starts_with($raw, $base . '/editor/plugin-ui/')) {
             return $this->pluginUiReply ?? PluginUi::notFound($this->requestOrigin($headers));
         }
+        // A draft shown by a link (editor-ux.md §3.15): its own headers (Api::PREVIEW_HEADERS, a sandbox
+        // without scripts), never the editor's policy, which would let its scripts and frames run. An
+        // answer refused before it (another host) has the editor's headers, which allow no less.
+        if (str_starts_with($raw, $base . '/preview/')) {
+            return $reply;
+        }
         $reply[1]['Content-Security-Policy'] = $this->policy;
         // The page that frames a screen (§1.2, §9.1): its frames go to the way only, never elsewhere on
         // this origin. Failing to narrow it fails the page, never the guard.
@@ -838,6 +852,10 @@ final class Standalone
             // The screens this person may open (§2.6): none where there are no plugins (as /api/plugins).
             return $this->plugins === null ? self::json(404, ['ok' => false, 'reason' => 'not-found'])
                 : self::json(200, ['ok' => true, 'screens' => $this->pluginScreens()->screensFor($account['can'] ?? [])]);
+        }
+        // A page's draft by a link (editor-ux.md §3.15), to anyone who has it: Api answers it as it is.
+        if ($method === 'GET' && preg_match('#^/preview/(' . self::PREVIEW_TOKEN . ')(?:/(.*))?$#D', $target, $m) === 1) {
+            return isset($m[2]) ? $this->api->preview($m[1], $m[2]) : [302, ['Location' => $m[1] . '/', 'Content-Type' => 'text/plain; charset=utf-8'] + Api::PREVIEW_HEADERS, ''];
         }
         // Api is told who asks (review.md §4): the name signed in, never what the browser sent.
         $headers = ['x-svc-actor' => $account['name'] ?? ''] + $headers;
