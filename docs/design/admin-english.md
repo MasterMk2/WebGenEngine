@@ -655,3 +655,30 @@
 
 - Playwright による実ブラウザでの英語画面の通し（1280px・375px）およびネイティブ見直しは未実施
 - サーバー側 `FormNotices.php`・`FormRules.php` 等の英語化（§5）はサーバー側の段で行う
+
+## 22. 段 2d で移したもの・決めたこと（2026-12-15）
+
+### 22.1 移したもの
+
+- 表へ移したファイル（`types` グループ、`words.test.mjs` の `MOVED` に入れた）：`types.html`・`types.mjs`・`types-core.mjs`
+- `words.mjs` の `ALWAYS` に `types` を足した（`acf-import-core.mjs` 等が最上位で `KIND_WORDS` を参照するため）
+- `types.html`：`data-words-groups="types"`、`words-boot.js`、見出し・ボタン・`aria-label`（`data-words-aria-label`）を表へ移した
+- `types.mjs`：読み込み時に `applyWords()`
+- 日本語の文は移す前と 1 字も変えていない
+
+### 22.2 推奨で決定したこと（推奨は担当が書いた）
+
+1. **`types` を `ALWAYS` に入れる**：`types-core.mjs` の `KIND_WORDS` が他画面（WordPress のカスタムフィールド取り込み）からも参照されるため。
+2. **`themeUnsavedWords` へ渡す文**：保存・復元の完了文は言語に関わらず末尾の句点（`。` / `.`）を除いた形で渡し、段 2b の英語化と両立させた。
+3. **`restoreRefusal` の `types-invalid` 接頭辞除去**：正規表現リテラルに日英両方の定型接頭辞を含め、`restored` 系の句点整えと同様に日英どちらのサーバー文でも詳細を切り出せるようにした。
+
+### 22.3 確かめたこと
+
+- `packages/editor/words.test.mjs`：18 件すべて通過
+- `packages/editor` の node 一式：1,380 件すべて通過（失敗 0）
+- `WGE_LANG=en` で `types-core.mjs` の主要関数の英語出力に日本語や未解決キーが残っていないことを確認
+
+### 22.4 確かめていないこと・ほかの段への申し送り
+
+- Playwright による実ブラウザでの英語画面の通し（1280px・375px）およびネイティブ見直しは未実施
+- サーバー側 `Data.php`・`SiteFiles.php` 等の英語化（§5）はサーバー側の段で行う
