@@ -60,10 +60,12 @@
 | 記事一覧／ページ一覧／記事・ページ一覧 | Posts / Pages / Posts & pages | |
 | メディア | Media | |
 | お問い合わせ | Inquiries | 「Messages」と迷った。フォームの答えの一覧。持ち主に見てもらう |
+| コンテンツ（ナビのまとまり） | Content | 2026-12-15（editor-ux.md §4.1.2） |
 | デザイン（ナビのまとまり） | Design | |
 | 色・スタイル | Colors & style | |
 | フォント | Fonts | |
-| 管理（ナビのまとまり） | Administration | |
+| 設定（ナビのまとまり） | Settings | 2026-12-15。前の「管理（Administration）」を分けた |
+| ツール（ナビのまとまり） | Tools | 2026-12-15 |
 | プラグイン | Plugins | |
 | セキュリティ | Security | |
 | サイト設定 | Site settings | |
