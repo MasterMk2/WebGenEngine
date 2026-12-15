@@ -78,7 +78,7 @@ const firstTime = () => standalone && unavailable === null && editions.length ==
 const atRootHere = (e) => standalone && e.state === 'live' && !e.folder;
 // The front's way in to view a private one, or why there is none (§8.6), and the page at the site's
 // top (§14.6, null at the root's way): { viewLink, viewOff, top }.
-let view = { viewLink: null, viewOff: null, top: null };
+let view = { viewLink: null, viewOff: null, top: null, standalone: false };
 // The front lets this one manage the site (its GET of an edition's settings answered): only then are
 // the managing buttons and the form shown (a front passes the list to those who edit, too).
 let manage = false;
@@ -196,8 +196,8 @@ function tools(e) {
   const p = h('p', { class: 'edition-tools' });
   const kinds = e.state === 'preparing' && liveOne() !== null ? ['settings', 'visibility', 'switch', 'remove']
     : e.state === 'live' && !e.folder && e.visibility !== 'private' ? ['settings', 'visibility', 'folders'] : ['settings', 'visibility'];
-  // A server on its own has no private ones nor folders yet (standalone-editions.md §0.3).
-  for (const kind of kinds.filter((k) => !standalone || (k !== 'visibility' && k !== 'folders'))) {
+  // A server on its own keeps none in folders yet (standalone-editions.md §0.4).
+  for (const kind of kinds.filter((k) => !standalone || k !== 'folders')) {
     const isOpen = open !== null && open.kind === kind && open.id === e.id;
     p.append(h('button', {
       type: 'button',
@@ -305,7 +305,7 @@ function apply(list) {
   standalone = list.standalone;
   unavailable = list.unavailable;
   $('first-field').hidden = !firstTime();
-  view = { viewLink: list.viewLink ?? null, viewOff: list.viewOff ?? null, top: list.top ?? null };
+  view = { viewLink: list.viewLink ?? null, viewOff: list.viewOff ?? null, top: list.top ?? null, standalone: list.standalone };
   // The edition this page was opened in was taken off: the page is the live one's from now on, so going
   // back (and reloading) leads somewhere that is there.
   if (here !== null && !editions.some((e) => e.id === here) && liveOne() !== null) {
@@ -739,7 +739,8 @@ function visibilityPanel(e) {
       h('div', { class: 'tool-row' },
         h('button', { type: 'button', 'data-kind': 'sweep', text: '残ったファイルを削除', disabled: sending || switching, onclick: ask({ sweep: true }, (res) => sweepDone(res, e)) }),
         text('p', 'posts-hint', `${e.folder ? `フォルダ ${e.folder}/` : e.state === 'live' ? 'サイトのトップ' : '以前公開していた場所'}に残った、WebGenEngine が作成したファイルを削除します。WebGenEngine 以外で置かれたファイルや、変更されたファイルは削除しません（ある場合はファイル名を表示します）。`)),
-      h('div', { class: 'tool-row' },
+      // A server on its own lets in whoever is signed in: signing out or a stopped account ends it.
+      standalone ? '' : h('div', { class: 'tool-row' },
         h('button', { type: 'button', 'data-kind': 'revoke', text: '閲覧を取り消す', disabled: sending || switching, onclick: ask({ revoke: true }, (res) => ({ words: revokeDone(res, e), details: [] })) }),
         text('p', 'posts-hint', 'これまでに「関係者に見せる」から開いた人が、見られなくなります。もう一度見るには、ポータルから開き直します。')),
       said));

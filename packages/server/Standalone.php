@@ -136,6 +136,7 @@ final class Standalone
         ['GET', '#^/api/editions/' . self::EDITION . '/(?:settings|theme|types)(?:/history)?$#D', 'admin'],
         ['POST', '#^/api/editions/' . self::EDITION . '/(?:settings|theme|types)(?:/restore)?$#D', 'admin'],
         ['POST', '#^/api/editions/' . self::EDITION . '/remove$#D', 'admin'],
+        ['POST', '#^/api/editions/' . self::EDITION . '/visibility$#D', 'admin'],
         ['GET', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users/' . Accounts::NAME . '/(?:role|password|disabled)$#D', 'admin'],
@@ -499,6 +500,14 @@ final class Standalone
          * (standalone-editions.md §2.4). Who has a page open is kept there. Null: $db, as before.
          */
         private readonly ?\PDO $people = null,
+        /**
+         * A private edition's pages, for whoever is signed in (standalone-editions.md §3): given the id,
+         * the rest of the way after /view/<id>/, the way's base and the method, the file's answer, or null
+         * where no edition by that id is private (404). Null: no /view/ at all.
+         *
+         * @var (\Closure(string, string, string, string): (array{0: int, 1: array<string, string>, 2: string}|null))|null
+         */
+        private readonly ?\Closure $view = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -732,6 +741,13 @@ final class Standalone
         if (str_starts_with($raw, $base . '/preview/')) {
             return $reply;
         }
+        // A private edition's page (standalone-editions.md §3): on the editor's origin, with its cookie,
+        // so it runs no script at all, sends no form and is framed by nothing; its pictures, styles and
+        // fonts load as on the site.
+        if ($this->view !== null && preg_match('#^' . preg_quote($base, '#') . '/view/#', $raw) === 1) {
+            $reply[1]['Content-Security-Policy'] = self::VIEW_POLICY;
+            return $reply;
+        }
         $reply[1]['Content-Security-Policy'] = $this->policy;
         // The page that frames a screen (§1.2, §9.1): its frames go to the way only, never elsewhere on
         // this origin. Failing to narrow it fails the page, never the guard.
@@ -785,6 +801,10 @@ final class Standalone
         // Plain paths only, as Front.php: no query, no escapes, no dot segments.
         if (preg_match('#^/[A-Za-z0-9._/-]*$#D', $target) !== 1 || str_contains($target, '..') || str_contains($target, '//')) {
             return self::NOT_FOUND;
+        }
+        // A private edition's pages (standalone-editions.md §3): to whoever is signed in, whatever their role.
+        if ($this->view !== null && preg_match('#^/view/(' . self::EDITION . ')(/.*)?$#D', $target, $v) === 1) {
+            return $this->viewed($v[1], $v[2] ?? '', $method, $headers);
         }
         // An edition's own ways (standalone-editions.md §2.3): only where the server keeps editions.
         if ($this->edition !== null && preg_match('#^/e/(' . self::EDITION . ')(/.*)$#D', $target, $e) === 1) {
@@ -1878,6 +1898,33 @@ final class Standalone
         $this->peopleDb()->exec('CREATE INDEX IF NOT EXISTS page_presence_seen ON page_presence (seen_at)');
         $this->peopleDb()->exec('CREATE INDEX IF NOT EXISTS page_presence_session ON page_presence (session)');
         $this->presenceReady = true;
+    }
+
+    /** A private edition's pages: nothing of the editor's runs there (standalone-editions.md §3). */
+    public const VIEW_POLICY = "default-src 'self' https: data:; style-src 'self' https: 'unsafe-inline'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+    /**
+     * A private edition's page, /view/<id>/… (standalone-editions.md §3): only to someone signed in
+     * (any role; signed out, or their account stopped, from then on not); the sign-in page otherwise.
+     *
+     * @param array<string, string> $headers lower-case names
+     * @return array{0: int, 1: array<string, string>, 2: string}
+     */
+    private function viewed(string $id, string $rest, string $method, array $headers): array
+    {
+        if ($method !== 'GET' && $method !== 'HEAD') {
+            return [405, ['Allow' => 'GET, HEAD', 'Content-Type' => 'text/plain; charset=utf-8'] + self::HEADERS, ''];
+        }
+        $token = self::cookieOf($headers['cookie'] ?? '', $this->cookie);
+        if ($token === null || $this->accounts->session($token, false) === null) {
+            return [302, ['Location' => $this->base . '/editor/login.html', 'Cache-Control' => 'no-store'] + self::HEADERS, ''];
+        }
+        $base = $this->base . '/view/' . $id . '/';
+        if ($rest === '') {
+            return [301, ['Location' => $base, 'Cache-Control' => 'no-store'] + self::HEADERS, ''];
+        }
+        $reply = ($this->view)($id, substr($rest, 1), $base, $method);
+        return $reply ?? self::NOT_FOUND;
     }
 
     /**
