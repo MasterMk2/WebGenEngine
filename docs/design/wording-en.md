@@ -63,7 +63,9 @@
 | デザイン（ナビのまとまり） | Design | |
 | 色・スタイル | Colors & style | |
 | フォント | Fonts | |
-| 管理（ナビのまとまり） | Administration | |
+| コンテンツ（ナビのまとまり） | Content | 2026-12-15。前の「管理（Administration）」は「設定」と「ツール」に分けた |
+| 設定（ナビのまとまり） | Settings | 2026-12-15 |
+| ツール（ナビのまとまり） | Tools | 2026-12-15 |
 | プラグイン | Plugins | |
 | セキュリティ | Security | |
 | サイト設定 | Site settings | |

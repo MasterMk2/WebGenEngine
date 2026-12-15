@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cacheKey, currentOf, inquiriesLabel, listLabel, navItems, NAV_ITEMS, placeOf, questionsFor, roleOf } from './nav-core.mjs';
+import { cacheKey, currentOf, inquiriesLabel, listLabel, NAV_ICONS, navItems, NAV_ITEMS, placeOf, questionsFor, roleOf } from './nav-core.mjs';
 
 const writer = { name: 'kaku', role: 'writer', can: ['edit'] };
 const editor = { name: 'hen', role: 'editor', can: ['edit', 'publish'] };
@@ -52,7 +52,15 @@ test('the items: an admin\'s are those the server gave, in their order and group
   assert.deepEqual(navItems(site(admin), new Set()).map((i) => i.id), ['home', 'list'], 'nothing answered: the home and the list only');
   const all = navItems(site(admin), everyAnswer);
   assert.deepEqual(all.map((i) => i.id), NAV_ITEMS.map((i) => i.id));
-  assert.deepEqual([...new Set(all.map((i) => i.group))], ['', 'デザイン', '管理']);
+  assert.deepEqual([...new Set(all.map((i) => i.group))], ['', 'コンテンツ', 'デザイン', 'プラグイン', '設定', 'ツール']);
+  assert.deepEqual(Object.fromEntries(['', 'コンテンツ', 'デザイン', 'プラグイン', '設定', 'ツール'].map((g) => [g, all.filter((i) => i.group === g).map((i) => i.id)])), {
+    '': ['home'],
+    コンテンツ: ['list', 'media', 'inquiries'],
+    デザイン: ['theme', 'design'],
+    プラグイン: ['plugins'],
+    設定: ['settings', 'types', 'editions', 'redirects', 'security'],
+    ツール: ['operations', 'source', 'import'],
+  });
   assert.deepEqual(navItems(site(admin), new Set(['settings'])).map((i) => i.id), ['home', 'list', 'theme', 'settings', 'source'], 'the settings answer the theme and the source too');
   assert.deepEqual(navItems(site(admin), new Set(['import'])).map((i) => i.id), ['home', 'list', 'redirects', 'import']);
   assert.equal(navItems(site(admin), everyAnswer).find((i) => i.id === 'list').label, 'ページ一覧');
@@ -60,25 +68,44 @@ test('the items: an admin\'s are those the server gave, in their order and group
   for (const item of all) assert.ok(item.label !== '' && /^[a-z]+\.html$/.test(item.href), item.id);
 });
 
-test('the plugins\' screens: their group before the admin\'s, as the server gave them to this person (plugin-admin-ui.md §3.2)', () => {
+test('each item has its own picture, drawn of known parts only', () => {
+  const all = navItems(site(admin), everyAnswer, [{ id: 'p', label: 'P' }]);
+  for (const item of all) assert.ok(Object.hasOwn(NAV_ICONS, item.icon), item.id);
+  const fixed = NAV_ITEMS.map((i) => i.icon);
+  assert.equal(new Set(fixed).size, fixed.length, 'no two items share a picture');
+  assert.ok(!fixed.includes('screen'), 'the plugins\' screens\' picture is theirs alone');
+  // Only shapes, with only geometry: nothing that loads, links or runs.
+  for (const [name, parts] of Object.entries(NAV_ICONS)) {
+    for (const [tag, attrs] of parts) {
+      assert.ok(['path', 'rect', 'circle', 'ellipse'].includes(tag), `${name}: ${tag}`);
+      for (const k of Object.keys(attrs)) assert.ok(['d', 'x', 'y', 'width', 'height', 'rx', 'cx', 'cy', 'r', 'ry'].includes(k), `${name}: ${k}`);
+    }
+  }
+});
+
+test('the plugins\' screens: in the group 「プラグイン」, after the plugins\' item, as the server gave them to this person (plugin-admin-ui.md §3.2)', () => {
   const screens = [{ id: 'stall-map', label: '出展の地図', who: 'edit' }, { id: 'tally', label: '集計', who: 'admin' }];
-  // An admin: the group 「プラグイン」 between the design's and the admin's.
+  // An admin: the group 「プラグイン」 between the design's and the settings', its screens after the plugins' item.
   const all = navItems(site(admin), everyAnswer, screens);
-  assert.deepEqual([...new Set(all.map((i) => i.group))], ['', 'デザイン', 'プラグイン', '管理']);
-  assert.deepEqual(all.filter((i) => i.group === 'プラグイン'), [
-    { id: 'plugin-ui-stall-map', href: 'plugin-ui.html#id=stall-map', label: '出展の地図', group: 'プラグイン' },
-    { id: 'plugin-ui-tally', href: 'plugin-ui.html#id=tally', label: '集計', group: 'プラグイン' },
+  assert.deepEqual([...new Set(all.map((i) => i.group))], ['', 'コンテンツ', 'デザイン', 'プラグイン', '設定', 'ツール']);
+  assert.deepEqual(all.filter((i) => i.group === 'プラグイン').map((i) => i.id), ['plugins', 'plugin-ui-stall-map', 'plugin-ui-tally']);
+  assert.deepEqual(all.filter((i) => i.group === 'プラグイン' && i.id !== 'plugins'), [
+    { id: 'plugin-ui-stall-map', href: 'plugin-ui.html#id=stall-map', label: '出展の地図', group: 'プラグイン', icon: 'screen' },
+    { id: 'plugin-ui-tally', href: 'plugin-ui.html#id=tally', label: '集計', group: 'プラグイン', icon: 'screen' },
   ]);
   // A writer: what the server gave (it gives one only the screens it may open); no admin's group then.
   const writerItems = navItems(site(writer), everyAnswer, [screens[0]]);
   assert.deepEqual(writerItems.map((i) => i.id), ['home', 'list', 'media', 'plugin-ui-stall-map']);
-  // None given, or a row not well formed: nothing, and no empty group.
+  // Without the plugins' item (not answered): the screens still in their group, before the settings'.
+  assert.deepEqual(navItems(site(admin), new Set(['settings']), [screens[0]]).map((i) => i.id), ['home', 'list', 'theme', 'plugin-ui-stall-map', 'settings', 'source']);
+  // None given, or a row not well formed: nothing (the group has the plugins' item alone; a writer's has none).
   assert.deepEqual(navItems(site(admin), everyAnswer, []), navItems(site(admin), everyAnswer));
-  assert.deepEqual(navItems(site(admin), everyAnswer, [{ id: 'Bad Id', label: 'x' }, { id: 'ok', label: '' }, null, { id: 'ok2' }]).filter((i) => i.group === 'プラグイン'), []);
+  assert.deepEqual(navItems(site(admin), everyAnswer, [{ id: 'Bad Id', label: 'x' }, { id: 'ok', label: '' }, null, { id: 'ok2' }]).filter((i) => i.group === 'プラグイン').map((i) => i.id), ['plugins']);
+  assert.deepEqual(navItems(site(writer), everyAnswer, [{ id: 'Bad Id', label: 'x' }]).filter((i) => i.group === 'プラグイン'), [], 'no empty group');
   // The label is the plugin's, as the server gave it (the page writes it as text).
   assert.equal(navItems(site(admin), everyAnswer, [{ id: 'p', label: '<b>x</b>' }]).find((i) => i.id === 'plugin-ui-p').label, '<b>x</b>');
   // In the plugins' ids' order (§3.2), whatever order they came in.
-  assert.deepEqual(navItems(site(admin), everyAnswer, [{ id: 'zeta', label: 'Z' }, { id: 'alpha', label: 'A' }, { id: 'mid-1', label: 'M' }]).filter((i) => i.group === 'プラグイン').map((i) => i.id), ['plugin-ui-alpha', 'plugin-ui-mid-1', 'plugin-ui-zeta']);
+  assert.deepEqual(navItems(site(admin), everyAnswer, [{ id: 'zeta', label: 'Z' }, { id: 'alpha', label: 'A' }, { id: 'mid-1', label: 'M' }]).filter((i) => i.group === 'プラグイン').map((i) => i.id), ['plugins', 'plugin-ui-alpha', 'plugin-ui-mid-1', 'plugin-ui-zeta']);
 });
 
 test('the screen\'s own item, for aria-current', () => {

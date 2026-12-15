@@ -1,9 +1,11 @@
 {
   "nav.name": "管理メニュー",
   "nav.toggle": "メニュー",
+  "nav.group.content": "コンテンツ",
   "nav.group.design": "デザイン",
-  "nav.group.admin": "管理",
   "nav.group.plugins": "プラグイン",
+  "nav.group.settings": "設定",
+  "nav.group.tools": "ツール",
   "nav.item.home": "ホーム",
   "nav.item.media": "メディア",
   "nav.item.inquiries": "お問い合わせ",

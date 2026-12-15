@@ -5625,7 +5625,7 @@ sort($auKept);
 check(count($auReserved) >= 50 && $auKept === $auReserved, 'the names a label may not take are the editor\'s screens\', menu\'s and groups\', in Japanese and English (words/*/*.json, the pages\' titles): ' . json_encode([array_values(array_diff($auReserved, $auKept)), array_values(array_diff($auKept, $auReserved))], JSON_UNESCAPED_UNICODE));
 // Nor one of them followed by a bracket, as the menu's items with a count are (「セキュリティ（要対応 1）」).
 $auCounted = [];
-$auCounts = ['セキュリティ（要対応 1）', 'お問い合わせ（未読 3）', 'セキュリティ（確認できません）', 'Security (2 to fix)', 'Inquiries (3 unread)', 'Security (cannot be checked)', 'ﾎｰﾑ(1)', 'アカウント（2）', '管理（3）'];
+$auCounts = ['セキュリティ（要対応 1）', 'お問い合わせ（未読 3）', 'セキュリティ（確認できません）', 'Security (2 to fix)', 'Inquiries (3 unread)', 'Security (cannot be checked)', 'ﾎｰﾑ(1)', 'アカウント（2）', '設定（3）', 'Tools (1)'];
 foreach (['ja', 'en'] as $auLang) {
     foreach (json_decode((string) file_get_contents(dirname(__DIR__) . "/editor/words/{$auLang}/nav.json"), true, 512, JSON_THROW_ON_ERROR) as $auWord) {
         if (is_string($auWord) && str_contains($auWord, '{')) {

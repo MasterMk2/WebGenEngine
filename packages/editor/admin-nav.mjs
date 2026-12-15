@@ -9,7 +9,7 @@
 
 import { editionOf } from './edition-core.mjs';
 import { markWords } from './security-core.mjs';
-import { cacheKey, currentOf, inquiriesLabel, navItems, NAV_WORDS, questionsFor, roleOf } from './nav-core.mjs';
+import { cacheKey, currentOf, inquiriesLabel, NAV_ICONS, navItems, NAV_WORDS, questionsFor, roleOf } from './nav-core.mjs';
 
 // A screen may leave the element out: it is made after the screen's toolbar, and the body takes the
 // class that gives it its column (editor.css), before anything else runs.
@@ -77,6 +77,23 @@ function keep(key, answered) {
   }
 }
 
+// An item's picture as an SVG element (made, not parsed: the policy's img-src takes no data: address),
+// hidden from screen readers: the label beside it says what the item is.
+const SVG = 'http://www.w3.org/2000/svg';
+function icon(name) {
+  const svg = document.createElementNS(SVG, 'svg');
+  for (const [k, v] of Object.entries({ class: 'admin-nav-icon', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' })) svg.setAttribute(k, v);
+  for (const [tag, attrs] of NAV_ICONS[name] ?? NAV_ICONS.screen) {
+    const part = document.createElementNS(SVG, tag);
+    for (const [k, v] of Object.entries(attrs)) part.setAttribute(k, v);
+    svg.append(part);
+  }
+  return svg;
+}
+
+// The label of an item (its words, without the picture), for the counts to write into.
+const labelOf = (link) => link.querySelector('.admin-nav-label');
+
 function draw(ping, answered, screens = []) {
   const here = currentOf(location.pathname, location.hash);
   const groups = new Map();
@@ -96,7 +113,8 @@ function draw(ping, answered, screens = []) {
     }
     n += 1;
     for (const item of items) {
-      const link = Object.assign(document.createElement('a'), { id: `nav-${item.id}`, href: item.href, textContent: item.label });
+      const link = Object.assign(document.createElement('a'), { id: `nav-${item.id}`, href: item.href });
+      link.append(icon(item.icon), Object.assign(document.createElement('span'), { className: 'admin-nav-label', textContent: item.label }));
       if (item.id === here) link.setAttribute('aria-current', 'page');
       const li = document.createElement('li');
       li.append(link);
@@ -137,7 +155,7 @@ async function counts(ping) {
   const inquiries = document.getElementById('nav-inquiries');
   if (inquiries) {
     const data = await read('../api/inquiries/count');
-    if (data?.ok === true) inquiries.textContent = inquiriesLabel(data.unread);
+    if (data?.ok === true) labelOf(inquiries).textContent = inquiriesLabel(data.unread);
   }
   const security = document.getElementById('nav-security');
   if (!security || roleOf(ping.account) !== 'admin') {
@@ -149,7 +167,7 @@ async function counts(ping) {
   // Not this person's (signed out, the second step to set up): the item without a count.
   if (summary?.ok !== true && ['unauthenticated', 'forbidden', 'enroll'].includes(summary?.reason)) return;
   const failed = summary?.ok !== true;
-  security.textContent = markWords(failed ? null : summary, true);
+  labelOf(security).textContent = markWords(failed ? null : summary, true);
   security.classList.toggle('alert', failed || summary.alerts > 0);
 }
 

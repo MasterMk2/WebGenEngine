@@ -1,9 +1,11 @@
 {
   "nav.name": "Admin menu",
   "nav.toggle": "Menu",
+  "nav.group.content": "Content",
   "nav.group.design": "Design",
-  "nav.group.admin": "Administration",
   "nav.group.plugins": "Plugins",
+  "nav.group.settings": "Settings",
+  "nav.group.tools": "Tools",
   "nav.item.home": "Home",
   "nav.item.media": "Media",
   "nav.item.inquiries": "Inquiries",

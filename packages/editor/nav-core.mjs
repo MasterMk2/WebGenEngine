@@ -5,31 +5,63 @@
 import { editionOf } from './edition-core.mjs';
 import { words } from './words.mjs';
 
+const CONTENT = words('nav.group.content');
 const DESIGN = words('nav.group.design');
-const ADMIN = words('nav.group.admin');
+const PLUGINS = words('nav.group.plugins');
+const SETTINGS = words('nav.group.settings');
+const TOOLS = words('nav.group.tools');
+
+/** The groups in their order (the first without a heading); the items are drawn group by group. */
+const GROUPS = ['', CONTENT, DESIGN, PLUGINS, SETTINGS, TOOLS];
 
 /**
  * The items in their order. `who` is what one must be able to do to have the item: everyone signed in
  * ("edit"), editors and admins ("publish"), admins ("admin"). `ask` names the question whose yes shows
- * it (questionsFor); without one, it shows for whoever `who` lets.
+ * it (questionsFor); without one, it shows for whoever `who` lets. `icon` names its picture (NAV_ICONS).
  */
 export const NAV_ITEMS = [
-  { id: 'home', href: 'home.html', label: words('nav.item.home'), group: '', who: 'edit' },
-  { id: 'list', href: 'posts.html', label: '', group: '', who: 'edit' },
-  { id: 'media', href: 'media.html', label: words('nav.item.media'), group: '', who: 'edit', ask: 'media' },
-  { id: 'inquiries', href: 'inquiries.html', label: words('nav.item.inquiries'), group: '', who: 'publish', ask: 'inquiries' },
-  { id: 'theme', href: 'theme.html', label: words('nav.item.theme'), group: DESIGN, who: 'admin', ask: 'settings' },
-  { id: 'design', href: 'design.html', label: words('nav.item.fonts'), group: DESIGN, who: 'admin', ask: 'design' },
-  { id: 'plugins', href: 'plugins.html', label: words('nav.item.plugins'), group: ADMIN, who: 'admin', ask: 'plugins' },
-  { id: 'security', href: 'security.html', label: words('nav.item.security'), group: ADMIN, who: 'admin', ask: 'security' },
-  { id: 'settings', href: 'settings.html', label: words('nav.item.settings'), group: ADMIN, who: 'admin', ask: 'settings' },
-  { id: 'types', href: 'types.html', label: words('nav.item.types'), group: ADMIN, who: 'admin', ask: 'types' },
-  { id: 'editions', href: 'editions.html', label: words('nav.item.editions'), group: ADMIN, who: 'admin', ask: 'editions' },
-  { id: 'redirects', href: 'redirects.html', label: words('nav.item.redirects'), group: ADMIN, who: 'admin', ask: 'import' },
-  { id: 'operations', href: 'operations.html', label: words('nav.item.operations'), group: ADMIN, who: 'admin', ask: 'cron' },
-  { id: 'source', href: 'source.html', label: words('nav.item.source'), group: ADMIN, who: 'admin', ask: 'settings' },
-  { id: 'import', href: 'import.html', label: words('nav.item.import'), group: ADMIN, who: 'admin', ask: 'import' },
+  { id: 'home', href: 'home.html', label: words('nav.item.home'), group: '', icon: 'home', who: 'edit' },
+  { id: 'list', href: 'posts.html', label: '', group: CONTENT, icon: 'list', who: 'edit' },
+  { id: 'media', href: 'media.html', label: words('nav.item.media'), group: CONTENT, icon: 'media', who: 'edit', ask: 'media' },
+  { id: 'inquiries', href: 'inquiries.html', label: words('nav.item.inquiries'), group: CONTENT, icon: 'inquiries', who: 'publish', ask: 'inquiries' },
+  { id: 'theme', href: 'theme.html', label: words('nav.item.theme'), group: DESIGN, icon: 'theme', who: 'admin', ask: 'settings' },
+  { id: 'design', href: 'design.html', label: words('nav.item.fonts'), group: DESIGN, icon: 'fonts', who: 'admin', ask: 'design' },
+  { id: 'plugins', href: 'plugins.html', label: words('nav.item.plugins'), group: PLUGINS, icon: 'plugins', who: 'admin', ask: 'plugins' },
+  { id: 'settings', href: 'settings.html', label: words('nav.item.settings'), group: SETTINGS, icon: 'settings', who: 'admin', ask: 'settings' },
+  { id: 'types', href: 'types.html', label: words('nav.item.types'), group: SETTINGS, icon: 'types', who: 'admin', ask: 'types' },
+  { id: 'editions', href: 'editions.html', label: words('nav.item.editions'), group: SETTINGS, icon: 'editions', who: 'admin', ask: 'editions' },
+  { id: 'redirects', href: 'redirects.html', label: words('nav.item.redirects'), group: SETTINGS, icon: 'redirects', who: 'admin', ask: 'import' },
+  { id: 'security', href: 'security.html', label: words('nav.item.security'), group: SETTINGS, icon: 'security', who: 'admin', ask: 'security' },
+  { id: 'operations', href: 'operations.html', label: words('nav.item.operations'), group: TOOLS, icon: 'operations', who: 'admin', ask: 'cron' },
+  { id: 'source', href: 'source.html', label: words('nav.item.source'), group: TOOLS, icon: 'source', who: 'admin', ask: 'settings' },
+  { id: 'import', href: 'import.html', label: words('nav.item.import'), group: TOOLS, icon: 'import', who: 'admin', ask: 'import' },
 ];
+
+/**
+ * Each item's picture: line drawings on a 24×24 grid, in the text's colour (admin-nav.mjs draws them as
+ * SVG elements, hidden from screen readers; the label says what the item is). Each part is
+ * [element, attributes]. Drawn for WebGenEngine, from no icon set. `screen` is every plugin's screen's:
+ * a plugin gives no picture of its own.
+ */
+export const NAV_ICONS = {
+  home: [['path', { d: 'M3 10.5 12 3l9 7.5' }], ['path', { d: 'M5 9v12h14V9' }], ['path', { d: 'M10 21v-6h4v6' }]],
+  list: [['path', { d: 'M14 3H6v18h12V7z' }], ['path', { d: 'M14 3v4h4' }], ['path', { d: 'M9 12h6M9 16h6' }]],
+  media: [['rect', { x: '3', y: '4', width: '18', height: '16', rx: '2' }], ['circle', { cx: '9', cy: '10', r: '1.5' }], ['path', { d: 'm21 16-5-5-9 9' }]],
+  inquiries: [['rect', { x: '3', y: '5', width: '18', height: '14', rx: '2' }], ['path', { d: 'm3 7 9 6 9-6' }]],
+  theme: [['path', { d: 'M12 3a9 9 0 1 0 0 18c1.1 0 1.5-.8 1.5-1.5 0-.9-.7-1.3-.7-2.2 0-.8.7-1.3 1.5-1.3H17a4 4 0 0 0 4-4C21 6.8 17 3 12 3z' }],
+    ['circle', { cx: '7.5', cy: '11', r: '1' }], ['circle', { cx: '10.5', cy: '7', r: '1' }], ['circle', { cx: '15', cy: '7.5', r: '1' }]],
+  fonts: [['path', { d: 'm3 19 5-14h1l5 14M5 14h7' }], ['circle', { cx: '18', cy: '16.5', r: '2.5' }], ['path', { d: 'M20.5 13v6' }]],
+  plugins: [['path', { d: 'M9 3v5M15 3v5' }], ['path', { d: 'M6 8h12v3a6 6 0 0 1-12 0z' }], ['path', { d: 'M12 17v4' }]],
+  screen: [['rect', { x: '3', y: '4', width: '18', height: '16', rx: '2' }], ['path', { d: 'M3 9h18' }], ['path', { d: 'M7 13h4M7 16h7' }]],
+  settings: [['path', { d: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12' }], ['circle', { cx: '16', cy: '6', r: '2' }], ['circle', { cx: '10', cy: '12', r: '2' }], ['circle', { cx: '18', cy: '18', r: '2' }]],
+  types: [['ellipse', { cx: '12', cy: '6', rx: '7', ry: '3' }], ['path', { d: 'M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6' }], ['path', { d: 'M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3' }]],
+  editions: [['rect', { x: '3', y: '5', width: '18', height: '16', rx: '2' }], ['path', { d: 'M3 10h18M8 3v4M16 3v4' }]],
+  redirects: [['path', { d: 'M4 20v-7a4 4 0 0 1 4-4h12' }], ['path', { d: 'm15 4 5 5-5 5' }]],
+  security: [['path', { d: 'M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6z' }], ['path', { d: 'm9 12 2 2 4-4' }]],
+  operations: [['path', { d: 'M3 12a9 9 0 1 0 3-6.7' }], ['path', { d: 'M3 4v4h4' }], ['path', { d: 'M12 7v5l3 2' }]],
+  source: [['path', { d: 'M7 4v14M3 14l4 4 4-4' }], ['path', { d: 'M17 20V6M13 10l4-4 4 4' }]],
+  import: [['path', { d: 'M12 3v12M7 10l5 5 5-5' }], ['path', { d: 'M4 17v4h16v-4' }]],
+};
 
 /**
  * The screens with the navigation and the item each is (terms.html is the list's: categories are posts'
@@ -99,30 +131,30 @@ const PLUGIN_ID = /^[a-z][a-z0-9-]{0,31}$/;
 /**
  * The plugins' screens as items (plugin-admin-ui.md §3.2), from GET /api/plugin-ui's rows: those the
  * server gives this person (it gives one only the screens one may open), in the plugins' ids' order,
- * each under its plugin's label as given (the page writes it as text), in the group 「プラグイン」.
+ * each under its plugin's label as given (the page writes it as text), in the group 「プラグイン」,
+ * after the item of the plugins' own screen (an admin's).
  */
 function screenItems(screens) {
-  const group = words('nav.group.plugins');
   return (Array.isArray(screens) ? screens : [])
     .filter((s) => s && typeof s.id === 'string' && PLUGIN_ID.test(s.id) && typeof s.label === 'string' && s.label !== '')
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    .map((s) => ({ id: `plugin-ui-${s.id}`, href: `plugin-ui.html#id=${s.id}`, label: s.label, group }));
+    .map((s) => ({ id: `plugin-ui-${s.id}`, href: `plugin-ui.html#id=${s.id}`, label: s.label, group: PLUGINS, icon: 'screen' }));
 }
 
 /**
  * The items to show, in their order, for this person and place: those `who` lets whose question (if
  * any) answered yes ($answered, a set of the questions' names), and the plugins' screens (`screens`,
- * GET /api/plugin-ui's rows) as their own group before the admin's (§3.2). Each {id, href, label, group}.
+ * GET /api/plugin-ui's rows) in the group 「プラグイン」 (§3.2), group by group in GROUPS' order.
+ * Each {id, href, label, group, icon}.
  */
 export function navItems(ping, answered, screens = []) {
   const role = roleOf(ping?.account);
   const yes = answered instanceof Set ? answered : new Set(answered ?? []);
   const items = NAV_ITEMS
     .filter((item) => mayHave(role, item.who) && (item.ask === undefined || yes.has(item.ask)))
-    .map(({ id, href, label, group }) => ({ id, href, label: id === 'list' ? listLabel(ping) : label, group }));
-  const plugins = screenItems(screens);
-  const at = items.findIndex((item) => item.group === ADMIN);
-  return at === -1 ? [...items, ...plugins] : [...items.slice(0, at), ...plugins, ...items.slice(at)];
+    .map(({ id, href, label, group, icon }) => ({ id, href, label: id === 'list' ? listLabel(ping) : label, group, icon }));
+  // A stable sort: within a group, the items keep their order, the plugins' screens after the plugins' item.
+  return [...items, ...screenItems(screens)].sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));
 }
 
 /**

@@ -53,9 +53,9 @@ final class Plugins
      * review of #299, low 1).
      */
     public const SCREEN_NAMES = ['ホーム', '記事一覧', 'ページ一覧', '記事・ページ一覧', 'メディア', 'お問い合わせ', '色・スタイル', 'フォント', 'プラグイン', 'セキュリティ', 'サイト設定', 'データの種類', 'エディション', 'アドレスの転送', 'バックアップと定期実行', 'エクスポート・インポート', 'WordPress からインポート',
-        'デザイン', '管理', '管理メニュー', 'アカウント', 'ログイン', 'セットアップ', '本人確認', 'フォームのルール', 'カテゴリー・タグ', 'プラグインの画面',
+        'コンテンツ', 'デザイン', '設定', 'ツール', '管理メニュー', 'アカウント', 'ログイン', 'セットアップ', '本人確認', 'フォームのルール', 'カテゴリー・タグ', 'プラグインの画面',
         'Home', 'Posts', 'Pages', 'Posts & pages', 'Media', 'Inquiries', 'Colors & style', 'Fonts', 'Plugins', 'Security', 'Site settings', 'Data types', 'Editions', 'Redirects', 'Backups & scheduled tasks', 'Export & import', 'Import from WordPress',
-        'Design', 'Administration', 'Admin menu', 'Account', 'Sign in', 'Setup', 'Confirm it’s you', 'Plugin screen'];
+        'Content', 'Design', 'Settings', 'Tools', 'Admin menu', 'Account', 'Sign in', 'Setup', 'Confirm it’s you', 'Plugin screen'];
     /** Why a plugin with styles does not read where they are not written (behind a front, router.php; plugins.md §12.1). */
     private const NO_STYLES_HERE = 'この置き方では、スタイル（CSS）を持つプラグインは使えません';
     /** The styles of all the plugins read, at most (plugins.md §12.3): checking them takes a request's time. */
