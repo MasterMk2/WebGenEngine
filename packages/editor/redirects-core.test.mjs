@@ -12,6 +12,12 @@ test('each state in words: sent on (by both, by a page only and why, by the serv
   assert.deepEqual(stateOf(row({ line: false, lineWhy: 'not-ascii', from: '/2024/05/会社/' })), { label: '転送中（案内ページ）', active: true, why: '日本語などを含むアドレスはサーバーの設定に書けないため、案内ページだけで転送します' });
   assert.match(stateOf(row({ line: false, lineWhy: 'too-many' })).why, /1,000 件まで/);
   assert.match(stateOf(row({ line: false, lineWhy: 'no-site-url' })).why, /サイトのアドレス/);
+  // The site seen at an address of its own (standalone-editions.md §0.6): by its page alone, or, where it can have none, stopped and why.
+  assert.deepEqual(stateOf(row({ line: false, lineWhy: 'site-away' }), 'away'), { label: '転送中（案内ページ）', active: true, why: 'このサイトはサイトのトップとは別のアドレスで公開しているため、案内ページだけで転送します' });
+  const away = stateOf(row({ state: 'none', line: false, lineWhy: 'site-away', page: false, pageWhy: 'not-a-page', from: '/old' }), 'away');
+  assert.equal(away.label, '停止中');
+  assert.equal(away.active, false);
+  assert.match(away.why, /案内ページを置けません.*そのアドレスのサーバーで設定してください/);
   assert.deepEqual(stateOf(row({ page: false, pageWhy: 'not-a-page', from: '/old.php' })), { label: '転送中（サーバーの設定）', active: true, why: 'このアドレスには案内ページを置けないため（.php などのファイル名）、サーバーの設定だけで転送します' });
   // Without the site's block, a line is not in effect: the page is what sends on, and one with a line only is stopped.
   assert.deepEqual(stateOf(row(), 'off'), { label: '転送中（案内ページ）', active: true, why: '' });
@@ -41,7 +47,7 @@ test('every state and every reason the server gives has words (Api.php)', () => 
   const line = plan.slice(plan.indexOf("$why['line'] = match"), plan.indexOf("if ($why['line'] === null)"));
   const page = plan.slice(plan.indexOf("$why['page'] = match"), plan.indexOf("if ($why['page'] === null)"));
   const reasons = (part) => [...part.matchAll(/=> '([a-z-]+)'/g)].map((m) => m[1]);
-  assert.deepEqual(reasons(line), ['no-site-url', 'not-ascii', 'too-many']);
+  assert.deepEqual(reasons(line), ['site-away', 'no-site-url', 'not-ascii', 'too-many']);
   assert.deepEqual(reasons(page), ['not-a-page', 'too-many']);
   for (const r of reasons(line)) assert.notEqual(stateOf(row({ line: false, lineWhy: r })).why, '', r);
   for (const r of reasons(page)) assert.notEqual(stateOf(row({ page: false, pageWhy: r })).why, '', r);
@@ -62,6 +68,8 @@ test('the summary: how many, and how the server sends them on', () => {
   assert.deepEqual(summaryLines({ total: 3, active: 3, lines: 3, pages: 3 }, 'on'), ['転送 3 件（転送中 3 件）', 'サーバーの設定で転送 3 件・案内ページで転送 3 件']);
   assert.match(summaryLines({ total: 1, active: 1, lines: 1, pages: 1 }, 'off')[1], /すべて案内ページで転送します（設定名: siteHtaccess）/);
   assert.match(summaryLines({ total: 1, active: 1, lines: 1, pages: 1 }, 'none')[1], /今は案内ページで転送します.*（詳細: \.htaccess）/);
+  // At an address of its own: no line counted, and why (standalone-editions.md §0.6).
+  assert.deepEqual(summaryLines({ total: 2, active: 1, lines: 0, pages: 1 }, 'away'), ['転送 2 件（転送中 1 件・停止中 1 件）', 'このサイトはサイトのトップとは別のアドレスで公開しているため、サーバーの設定では転送せず、案内ページで転送します（設定名: editionUrl）。']);
   // Past a limit: said in the summary, not only in each row.
   assert.deepEqual(summaryLines({ total: 1205, active: 1205, lines: 1000, pages: 1205, linesOver: 205, pagesOver: 0 }, 'on').slice(2), ['サーバーの設定に書けるのは 1,000 件までのため、205 件は案内ページだけで転送します。']);
   assert.deepEqual(summaryLines({ total: 5003, active: 5003, lines: 1000, pages: 5000, linesOver: 4003, pagesOver: 3 }, 'on').slice(3), ['案内ページは 5,000 件までのため、3 件はサーバーの設定だけで転送します。']);

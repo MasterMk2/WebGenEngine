@@ -33,9 +33,11 @@
   "redirects.stopped.editor": "Reserved for the editor",
   "redirects.stopped.edition": "Redirects are disabled on sites using editions",
   "redirects.stopped.none": "Cannot redirect",
+  "redirects.stopped.site-away": "Cannot place a redirect page at this URL. This site is published at an address apart from the site's top, so server config cannot be used either (configure the server of that address)",
   "redirects.no-line.not-ascii": "URLs containing non-ASCII characters cannot be written to server config, so only a redirect page is used",
   "redirects.no-line.too-many": "Server config supports up to 1,000 rules, so only a redirect page is used",
   "redirects.no-line.no-site-url": "The site URL is not configured, so only a redirect page is used",
+  "redirects.no-line.site-away": "This site is published at an address apart from the site's top, so only a redirect page is used",
   "redirects.no-page.not-a-page": "Cannot place a redirect page at this URL (e.g., a .php filename), so only server config is used",
   "redirects.no-page.too-many": "Up to 5,000 redirect pages are supported, so only server config is used",
   "redirects.state.stopped": "Stopped",
@@ -62,6 +64,7 @@
     "other": "{count} redirects ({active} active · {stopped} stopped)"
   },
   "redirects.summary.site-off": "This server is configured not to edit server config, so all redirects use redirect pages (setting: siteHtaccess).",
+  "redirects.summary.site-away": "This site is published at an address apart from the site's top, so redirects use redirect pages, not server config (setting: editionUrl).",
   "redirects.summary.site-none": "Server config has not been written to the site folder yet, so redirect pages are used for now. It will be written when a page is published, unless other programs are present on the site (detail: .htaccess).",
   "redirects.summary.breakdown": "By server config: {lines} · By redirect page: {pages}",
   "redirects.summary.lines-over": {

@@ -251,6 +251,13 @@ final class Api
          * (behind a front, where the server keeps editions, none goes out).
          */
         private readonly bool $atRoot = false,
+        /**
+         * The site is an edition seen at an address of its own (editions.md §14.11, standalone-
+         * editions.md §0.6): the site's .htaccess is the site's top's, another host's root, so no old
+         * address goes out by a 301 line there (lineWhy "site-away"); the pages put at the old
+         * addresses send them on. False: as before.
+         */
+        private readonly bool $siteAway = false,
     ) {
         // A translation's language, its original and the original's version it was last published
         // from (i18n.md §2). Made only for a site with languages, so other databases stay as they were.
@@ -4888,6 +4895,7 @@ final class Api
             $page = false;
             if ($state === 'active') {
                 $why['line'] = match (true) {
+                    $this->siteAway => 'site-away',
                     $root === null => 'no-site-url',
                     !Redirects::lineable($from) || !Redirects::lineable('/' . $address) => 'not-ascii',
                     count($plan['lines']) >= Redirects::MAX_LINES => 'too-many',
